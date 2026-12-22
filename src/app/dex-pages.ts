@@ -11,6 +11,8 @@ import type { AppPlatform } from './device.ts';
 const STORAGE_KEY = 'dexPages';
 /** Pages younger than this are not read again. */
 export const DEX_PAGES_MAX_AGE_MS = 60 * 60_000;
+/** Some pages did not answer: read again after this time. */
+const PARTIAL_AGE_MS = 5 * 60_000;
 const TIMEOUT_MS = 30_000;
 /** Pause between two calls, and before the second try of a refused one. */
 const PAUSE_MS = 2_500;
@@ -88,7 +90,7 @@ export class DexPages {
     if (!answered) return;
     // all pages read: what is in none of them any more goes, else it stays for this time
     if (answered === calls.length) this.kept = [...found.values()];
-    this.updatedAt = Date.now();
+    this.updatedAt = Date.now() - (answered === calls.length ? 0 : DEX_PAGES_MAX_AGE_MS - PARTIAL_AGE_MS);
     try {
       const saved: Saved = { updatedAt: this.updatedAt, pools: this.kept };
       this.platform.storage.set(STORAGE_KEY, JSON.stringify(saved));

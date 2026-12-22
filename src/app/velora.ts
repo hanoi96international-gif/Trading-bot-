@@ -3,7 +3,7 @@
 // transaction before it is signed and checks it: the tokens, exactly the amount, this wallet as the receiver, at
 // least the agreed minimum, no partner and no fee. Augustus keeps what a swap brings above the quoted amount; the
 // user gets the quote (or more than the minimum, if the price moved).
-import { Interface } from 'ethers';
+import { lazyInterface } from '../lazy-interface.ts';
 import {
   AggregatorError,
   type AggregatorRoute,
@@ -30,7 +30,7 @@ const CHAINS = new Set(['1', '10', '56', '130', '137', '8453', '42161', '43114']
 /** Partner fee in basis points, the lowest 14 bits of partnerAndFee; the partner is in its top 160 bits. */
 const FEE_MASK = 0x3fffn;
 
-const augustus = new Interface([
+const augustus = lazyInterface([
   'function swapExactAmountIn(address executor,(address srcToken,address destToken,uint256 fromAmount,uint256 toAmount,uint256 quotedAmount,bytes32 metadata,address beneficiary) swapData,uint256 partnerAndFee,bytes permit,bytes executorData) payable returns (uint256 receivedAmount,uint256 paraswapShare,uint256 partnerShare)',
 ]);
 

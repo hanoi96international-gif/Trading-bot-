@@ -127,7 +127,7 @@ export class EtfView {
     const search = h('input', {
       type: 'search',
       class: 'pool-search',
-      placeholder: 'ETF, Ticker, Gold, Emittent oder Adresse',
+      placeholder: 'ETF, Ticker oder Gold',
       value: filter.query ?? '',
       autocomplete: 'off',
       enterkeyhint: 'search',

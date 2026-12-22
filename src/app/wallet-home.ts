@@ -1,7 +1,8 @@
 // The wallet part of the app: balances on all chains, and sending coins or tokens to another address. Every
 // transfer is shown in full and confirmed by the user (and, with the app lock, by fingerprint or PIN) before it
 // is signed.
-import { Contract, Interface, Transaction, ZeroAddress, formatUnits, getAddress, isAddress, parseUnits } from 'ethers';
+import { Contract, Transaction, ZeroAddress, formatUnits, getAddress, isAddress, parseUnits } from 'ethers';
+import { lazyInterface } from '../lazy-interface.ts';
 import { ERC20_ABI } from '../abis.ts';
 import { isDefinite } from '../apr.ts';
 import { nextNonce, revertMeaning } from '../chain.ts';
@@ -97,9 +98,9 @@ interface Hooks {
   post: PostFn;
 }
 
-const erc20 = new Interface(ERC20_ABI);
+const erc20 = lazyInterface(ERC20_ABI);
 const TRANSFER_ABI = ['function transfer(address to, uint256 amount) returns (bool)'];
-const transferIface = new Interface(TRANSFER_ABI);
+const transferIface = lazyInterface(TRANSFER_ABI);
 const NPM_FACTORY_ABI = ['function factory() view returns (address)'];
 
 export class WalletHome {

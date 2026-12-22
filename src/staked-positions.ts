@@ -3,11 +3,12 @@
 // depositors (stakedValues); the gauges come from the pools of the factory (pool.gauge()). Reads go through
 // Multicall3 in large batches: a few requests per chain, the pool list is remembered (a factory only adds pools).
 import { Interface, ZeroAddress, getAddress } from 'ethers';
+import { lazyInterface } from './lazy-interface.ts';
 import { type MulticallFn, readMany } from './gauge-pools.ts';
 
-const FACTORY = new Interface(['function allPoolsLength() view returns (uint256)', 'function allPools(uint256) view returns (address)']);
-const POOL = new Interface(['function gauge() view returns (address)']);
-const GAUGE = new Interface(['function stakedValues(address) view returns (uint256[])']);
+const FACTORY = lazyInterface(['function allPoolsLength() view returns (uint256)', 'function allPools(uint256) view returns (address)']);
+const POOL = lazyInterface(['function gauge() view returns (address)']);
+const GAUGE = lazyInterface(['function stakedValues(address) view returns (uint256[])']);
 
 /** Pools of a factory read before, by lower-case factory address. */
 export type PoolListMemory = Map<string, string[]>;

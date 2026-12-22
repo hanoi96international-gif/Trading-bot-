@@ -1,7 +1,6 @@
 import { COMPOUND_AUTO_MIN_HOURS, compoundTarget, hoursToTarget } from './compound-timing.ts';
 import {
   Contract,
-  Interface,
   type Provider,
   type TransactionReceipt,
   type TransactionRequest,
@@ -13,6 +12,7 @@ import {
   isError,
   parseUnits,
 } from 'ethers';
+import { lazyInterface } from './lazy-interface.ts';
 import {
   ERC20_ABI,
   CLASSIC_GAUGE_ABI,
@@ -151,12 +151,12 @@ const FEE_APR_PENDING =
   'Gebühren-APR: kommt mit der nächsten Prüfung, wenn der RPC ältere Blöcke kennt; sonst misst die App selbst, solange sie läuft (erster Wert nach etwa 10 Minuten).';
 // decreaseLiquidity, collect, increaseLiquidity, multicall and approve are the same at Aero and Uniswap V3; mint,
 // swaps and quotes go through the DEX adapter
-const npmIface = new Interface(POSITION_MANAGER_ABI);
-const gaugeIface = new Interface(GAUGE_ABI);
-const classicGaugeIface = new Interface(CLASSIC_GAUGE_ABI);
-const erc20Iface = new Interface(ERC20_ABI);
+const npmIface = lazyInterface(POSITION_MANAGER_ABI);
+const gaugeIface = lazyInterface(GAUGE_ABI);
+const classicGaugeIface = lazyInterface(CLASSIC_GAUGE_ABI);
+const erc20Iface = lazyInterface(ERC20_ABI);
 /** WETH of a chain (Robinhood Chain: aeWETH, Transfer events on deposit and withdraw like a mint and a burn). */
-const wethIface = new Interface(['function deposit() payable', 'function withdraw(uint256 amount)']);
+const wethIface = lazyInterface(['function deposit() payable', 'function withdraw(uint256 amount)']);
 /**
  * Steps that take native ETH as it is (a Fables deposit pays it as value), bring more of it (the fees of a range) or do
  * not touch WETH (the reward swap sells the reward). The swap of a rebalance or compound wraps only before it sells

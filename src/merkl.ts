@@ -1,7 +1,8 @@
 // Merkl rewards of a wallet (paid for liquidity in many pools and for deposits in vaults such as Morpho's): what
 // Merkl's API says the wallet can claim, and the claim at Merkl's Distributor. The amounts in Merkl's tree add up
 // over time: a claim names the whole amount earned so far, the Distributor pays what was not claimed yet.
-import { Interface, getAddress, isAddress } from 'ethers';
+import { getAddress, isAddress } from 'ethers';
+import { lazyInterface } from './lazy-interface.ts';
 import type { MerklClaimable } from './bots.ts';
 import { isNoAnswer } from './chain.ts';
 
@@ -14,7 +15,7 @@ export const MERKL_DISTRIBUTOR_ABI = [
   'function claimed(address user, address token) view returns (uint208 amount, uint48 timestamp, bytes32 merkleRoot)',
 ];
 
-const distributor = new Interface(MERKL_DISTRIBUTOR_ABI);
+const distributor = lazyInterface(MERKL_DISTRIBUTOR_ABI);
 
 /** Rewards of `user` on one chain, or on several (chain ids joined by commas) in one answer. */
 export function merklRewardsUrl(user: string, chainId: string): string {

@@ -4,7 +4,8 @@
 // position manager's increaseLiquidity, decreaseLiquidity, collect and multicall with the same parameters (only the
 // position's user may decrease and collect). A farmed position keeps earning its swap fees; there is no minimum stake
 // time. Source: pancake-v3-contracts, projects/masterchef-v3/contracts/MasterChefV3.sol.
-import { Contract, Interface, type Provider, ZeroAddress, getAddress } from 'ethers';
+import { Contract, type Provider, ZeroAddress, getAddress } from 'ethers';
+import { lazyInterface } from './lazy-interface.ts';
 import { FeeGrowthReader, type GaugeRatesReader, type PoolRates } from './apr.ts';
 import { PANCAKE_MASTERCHEFS } from './dexes.ts';
 
@@ -43,8 +44,8 @@ export const CAKE_RATE_PRECISION = 10n ** 12n;
 const FARM_MAX_AGE_MS = 10 * 60_000;
 const MAX_UINT128 = (1n << 128n) - 1n;
 
-const chefIface = new Interface(MASTERCHEF_V3_ABI);
-const transferIface = new Interface(SAFE_TRANSFER_ABI);
+const chefIface = lazyInterface(MASTERCHEF_V3_ABI);
+const transferIface = lazyInterface(SAFE_TRANSFER_ABI);
 
 /** The MasterChefs the app trusts (any chain): a pool's lmPool may name another, that one is ignored. */
 export const KNOWN_MASTERCHEFS: ReadonlySet<string> = new Set(Object.values(PANCAKE_MASTERCHEFS).map(({ masterChef }) => getAddress(masterChef)));

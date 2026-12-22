@@ -2,7 +2,8 @@
 // pool finder (swap to the ratio the range needs, mint, stake at Aero). Everything is worked out and shown first;
 // nothing is signed before the user confirmed it (and, with the app lock, gave the fingerprint or PIN). Every swap
 // and mint carries a minimum the chain enforces, approvals are for the amount needed only.
-import { Contract, Interface, ZeroAddress, formatUnits, getAddress, parseUnits } from 'ethers';
+import { Contract, ZeroAddress, formatUnits, getAddress, parseUnits } from 'ethers';
+import { lazyInterface } from '../lazy-interface.ts';
 import { ERC20_ABI, GAUGE_ABI } from '../abis.ts';
 import { AlgebraFarming, type IncentiveKey, approveForFarmingData, enterFarmingData, feesToVoters as poolFeesToVoters } from '../algebra-farming.ts';
 import { isNoAnswer, nativeBalanceChange } from '../chain.ts';
@@ -66,9 +67,9 @@ export class TradeError extends Error {}
 
 const WETH_ABI = ['function deposit() payable', 'function withdraw(uint256 amount)'];
 const NFT_APPROVE_ABI = ['function approve(address to, uint256 tokenId)'];
-const weth9 = new Interface(WETH_ABI);
-const nft = new Interface(NFT_APPROVE_ABI);
-const gaugeIface = new Interface(GAUGE_ABI);
+const weth9 = lazyInterface(WETH_ABI);
+const nft = lazyInterface(NFT_APPROVE_ABI);
+const gaugeIface = lazyInterface(GAUGE_ABI);
 /** Below this share of the value a swap to the ratio is not worth its gas. */
 const DUST_FRACTION = 0.001;
 /** Rough gas of each step, only for the "at most" line and the balance check before anything is sent. */

@@ -8,7 +8,8 @@
 // eternal farming tells the key of a pool; Thena's does not, there the nonces are tried (keccak of the key = the
 // incentive id) until the incentive of the active virtual pool comes up. Swap fees of these pools go to the voters
 // (community fee 100 %): unfarmed positions earn nothing.
-import { AbiCoder, Contract, Interface, type Provider, ZeroAddress, getAddress, keccak256 } from 'ethers';
+import { AbiCoder, Contract, type Provider, ZeroAddress, getAddress, keccak256 } from 'ethers';
+import { lazyInterface } from './lazy-interface.ts';
 import {
   ETERNAL_FARMING_ABI,
   FARMING_CENTER_ABI,
@@ -48,8 +49,8 @@ export interface FarmRates {
   liquidity: bigint;
 }
 
-const npmIface = new Interface(INTEGRAL_POSITION_MANAGER_ABI);
-const centerIface = new Interface(FARMING_CENTER_ABI);
+const npmIface = lazyInterface(INTEGRAL_POSITION_MANAGER_ABI);
+const centerIface = lazyInterface(FARMING_CENTER_ABI);
 const coder = AbiCoder.defaultAbiCoder();
 
 /** The id of an incentive (IncentiveId.compute of Algebra: keccak256(abi.encode(key))). */

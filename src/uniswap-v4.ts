@@ -10,6 +10,7 @@
 // So each token flow is an ERC-20 transfer in the receipt (exact, like at the V3 DEXes), the gas coin of the wallet
 // is never touched, and leftovers stay in WETH.
 import { AbiCoder, Contract, type Provider, ZeroAddress, getAddress, keccak256, toBeHex, zeroPadValue } from 'ethers';
+import { lazyInterface } from './lazy-interface.ts';
 import {
   PERMIT2_ABI,
   UNISWAP_V4_KEYS,
@@ -287,8 +288,8 @@ class ActionList {
   }
 }
 
-const npmIface = new Contract(ZeroAddress, V4_POSITION_MANAGER_ABI).interface;
-const routerIface = new Contract(ZeroAddress, UNIVERSAL_ROUTER_ABI).interface;
+const npmIface = lazyInterface(V4_POSITION_MANAGER_ABI);
+const routerIface = lazyInterface(UNIVERSAL_ROUTER_ABI);
 
 function modifyLiquidities(list: ActionList, deadline: bigint): string {
   return npmIface.encodeFunctionData('modifyLiquidities', [list.encode(), deadline]);
@@ -810,7 +811,7 @@ export const PERMIT2_EXPIRY_SECONDS = 7 * 24 * 3600;
  * the rest a native pool hands back, is gone after that; a new signature costs nothing).
  */
 export const PERMIT2_SIGNATURE_SECONDS = 3600;
-const permit2Iface = new Contract(ZeroAddress, PERMIT2_ABI).interface;
+const permit2Iface = lazyInterface(PERMIT2_ABI);
 
 /** Permit2.approve: `spender` may take `amount` of `token` from the caller until `expiration` (unix seconds). */
 export function permit2ApproveData(token: string, spender: string, amount: bigint, expiration: number): string {

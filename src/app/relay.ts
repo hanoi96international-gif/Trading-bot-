@@ -2,7 +2,8 @@
 // send, and the status of the transfer. The quote is checked before anything is shown: only plain transactions
 // on the chain the money leaves from, sent from this wallet, an approval of exactly the amount to the contract the
 // deposit goes to, no more coin than the amount, and the money arrives at the address the user chose.
-import { Interface, formatUnits, getAddress, getBytes, isAddress } from 'ethers';
+import { formatUnits, getAddress, getBytes, isAddress } from 'ethers';
+import { lazyInterface } from '../lazy-interface.ts';
 import { SOLANA_RELAY_ID } from '../chains.ts';
 import { isSolanaAddress } from '../solana/base.ts';
 import type { Instruction } from '../solana/tx.ts';
@@ -26,8 +27,8 @@ export function isNativeToken(token: { chainId: string; address: string }): bool
 }
 const TIMEOUT_MS = 25_000;
 const CHAINS_TTL_MS = 6 * 3600_000;
-const approveIface = new Interface(['function approve(address spender, uint256 amount)']);
-const APPROVE_SELECTOR = approveIface.getFunction('approve')!.selector;
+const approveIface = lazyInterface(['function approve(address spender, uint256 amount)']);
+const APPROVE_SELECTOR = '0x095ea7b3';
 
 export class RelayError extends Error {}
 

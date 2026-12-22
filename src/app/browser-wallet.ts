@@ -17,6 +17,7 @@ import {
   isHexString,
   toUtf8String,
 } from 'ethers';
+import { lazyInterface } from '../lazy-interface.ts';
 import { ERC20_ABI, GAUGE_ABI, PERMIT2_ABI, POSITION_MANAGER_ABI, ROUTER_ABI, UNISWAP_POSITION_MANAGER_ABI } from '../abis.ts';
 import { BlockGasError, TRANSFER_TOPIC, fitGasLimit, nextNonce, usesBigBlocks } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
@@ -207,8 +208,8 @@ const NPM_EXTRA = [
   'function unwrapWETH9(uint256 amountMinimum, address recipient) payable',
   'function sweepToken(address token, uint256 amountMinimum, address recipient) payable',
 ];
-const UNI_NPM = new Interface([...UNISWAP_POSITION_MANAGER_ABI, ...NPM_EXTRA] as InterfaceAbi);
-const NPM = new Interface([
+const UNI_NPM = lazyInterface([...UNISWAP_POSITION_MANAGER_ABI, ...NPM_EXTRA] as InterfaceAbi);
+const NPM = lazyInterface([
   ...POSITION_MANAGER_ABI,
   'function burn(uint256 tokenId) payable',
   'function transferFrom(address from, address to, uint256 tokenId)',
@@ -216,10 +217,10 @@ const NPM = new Interface([
   'function safeTransferFrom(address from, address to, uint256 tokenId, bytes data)',
   'function setApprovalForAll(address operator, bool approved)',
 ] as InterfaceAbi);
-const ERC20 = new Interface([...ERC20_ABI, 'function transfer(address to, uint256 amount) returns (bool)'] as InterfaceAbi);
-const GAUGE = new Interface(GAUGE_ABI as unknown as InterfaceAbi);
-const ROUTER = new Interface(ROUTER_ABI as unknown as InterfaceAbi);
-const PERMIT2_IFACE = new Interface(PERMIT2_ABI as unknown as InterfaceAbi);
+const ERC20 = lazyInterface([...ERC20_ABI, 'function transfer(address to, uint256 amount) returns (bool)'] as InterfaceAbi);
+const GAUGE = lazyInterface(GAUGE_ABI as unknown as InterfaceAbi);
+const ROUTER = lazyInterface(ROUTER_ABI as unknown as InterfaceAbi);
+const PERMIT2_IFACE = lazyInterface(PERMIT2_ABI as unknown as InterfaceAbi);
 const UNLIMITED = 2n ** 128n;
 
 interface TokenInfo {

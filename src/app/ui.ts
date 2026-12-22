@@ -1695,7 +1695,7 @@ export class AppUi {
     const search = h('input', {
       type: 'search',
       class: 'pool-search',
-      placeholder: 'Token, Adresse, DEX oder Chain',
+      placeholder: 'Token, DEX oder Chain',
       value: filter.query ?? '',
       autocomplete: 'off',
       autocapitalize: 'characters',

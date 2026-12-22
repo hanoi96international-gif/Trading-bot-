@@ -3,7 +3,8 @@
 // token of the vault must be the one DefiLlama names, the vault must hold money, the preview of the shares must match
 // their price, and the deposit is simulated before it is sent. Approvals are for the amount only. ERC-4626 has no
 // minimum for the shares, so the simulation right before sending (in the same send lock) stands in for it.
-import { Contract, Interface, getAddress } from 'ethers';
+import { Contract, getAddress } from 'ethers';
+import { lazyInterface } from '../lazy-interface.ts';
 import { ERC20_ABI } from '../abis.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { knownWeth } from '../prices.ts';
@@ -32,8 +33,8 @@ export const VAULT_ABI = [
   'function withdraw(uint256 assets, address receiver, address owner) returns (uint256 shares)',
 ] as const;
 
-const vaultIface = new Interface(VAULT_ABI);
-const weth9 = new Interface(['function deposit() payable', 'function withdraw(uint256 amount)']);
+const vaultIface = lazyInterface(VAULT_ABI);
+const weth9 = lazyInterface(['function deposit() payable', 'function withdraw(uint256 amount)']);
 /** Rough gas of each step (the "at most" line and the balance check). */
 const GAS = { wrap: 60_000n, approve: 70_000n, deposit: 450_000n, redeem: 450_000n, unwrap: 60_000n };
 /** The shares of a deposit may be this much below their price (entry fee, rounding) before the app refuses. */

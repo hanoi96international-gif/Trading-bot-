@@ -14,7 +14,8 @@
 // Two kinds of signature, as in Hyperliquid's Python SDK (hyperliquid/utils/signing.py), tested against its vectors:
 // a transfer is EIP-712 data anyone can read in the wallet ("HyperliquidSignTransaction"); an order or the block
 // switch ("L1 action") is signed as a hash of its MessagePack form (domain "Exchange", chain id 1337).
-import { Interface, Signature, ZeroAddress, getAddress, keccak256, toUtf8Bytes } from 'ethers';
+import { Signature, ZeroAddress, getAddress, keccak256, toUtf8Bytes } from 'ethers';
+import { lazyInterface } from './lazy-interface.ts';
 import { HL_INFO_URL } from './hyperliquid-funds.ts';
 
 export const HL_EXCHANGE_URL = 'https://api.hyperliquid.xyz/exchange';
@@ -590,8 +591,8 @@ export function coreAmountToEvm(token: BridgeToken, amount: number): string {
   return wireNumber(floorTo(amount, Math.min(token.evmDecimals, token.coreDecimals, 8)), Math.min(token.evmDecimals, token.coreDecimals, 8));
 }
 
-const erc20Iface = new Interface(['function transfer(address to, uint256 amount) returns (bool)']);
-const depositIface = new Interface(['function deposit(uint256 amount, uint32 destinationDex)']);
+const erc20Iface = lazyInterface(['function transfer(address to, uint256 amount) returns (bool)']);
+const depositIface = lazyInterface(['function deposit(uint256 amount, uint32 destinationDex)']);
 
 /** HyperEVM → HyperCore: the ERC-20 transfer to the token's system address. */
 export function toCoreTransferData(token: BridgeToken, wei: bigint): string {

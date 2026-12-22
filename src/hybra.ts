@@ -11,7 +11,8 @@
 //   Multicall3 is placed at the wallet's own address for one eth_call (a state override): its calls then come from the
 //   wallet. The NFTs a gauge holds come from the position manager (balanceOf, tokenOfOwnerByIndex);
 // - no minimum stake time; unstaked positions earn no fees (unstakedFee 100 %), staked ones' fees go to the voters.
-import { Contract, Interface, ZeroAddress, getAddress, isError, type Provider } from 'ethers';
+import { Contract, ZeroAddress, getAddress, isError, type Provider } from 'ethers';
+import { lazyInterface } from './lazy-interface.ts';
 import { type MulticallFn, readMany } from './gauge-pools.ts';
 import { MULTICALL3_CODE } from './multicall3-code.ts';
 import type { RawCaller } from './swap-quoter.ts';
@@ -29,16 +30,16 @@ export const HYBRA_GAUGE_ABI = [
   'function DISTRIBUTION() view returns (address)',
 ] as const;
 
-const GAUGE = new Interface(HYBRA_GAUGE_ABI);
-const MANAGER = new Interface(['function claimRewards(address _gauge, uint256[] _nftIds, uint8 _redeemType)']);
-const RHYBR = new Interface(['function fixedConversionRate() view returns (uint256)']);
-const NPM = new Interface([
+const GAUGE = lazyInterface(HYBRA_GAUGE_ABI);
+const MANAGER = lazyInterface(['function claimRewards(address _gauge, uint256[] _nftIds, uint8 _redeemType)']);
+const RHYBR = lazyInterface(['function fixedConversionRate() view returns (uint256)']);
+const NPM = lazyInterface([
   'function balanceOf(address owner) view returns (uint256)',
   'function tokenOfOwnerByIndex(address owner, uint256 index) view returns (uint256)',
 ]);
-const FACTORY = new Interface(['function allPoolsLength() view returns (uint256)', 'function allPools(uint256) view returns (address)']);
-const POOL = new Interface(['function gauge() view returns (address)']);
-const AGGREGATE3 = new Interface([
+const FACTORY = lazyInterface(['function allPoolsLength() view returns (uint256)', 'function allPools(uint256) view returns (address)']);
+const POOL = lazyInterface(['function gauge() view returns (address)']);
+const AGGREGATE3 = lazyInterface([
   'function aggregate3((address target, bool allowFailure, bytes callData)[] calls) payable returns ((bool success, bytes returnData)[] returnData)',
 ]);
 

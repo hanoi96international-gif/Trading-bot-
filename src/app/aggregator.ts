@@ -3,7 +3,8 @@
 // brings the most after gas. The route comes from the aggregator's API; before the transaction is signed the app
 // decodes it and checks that it is a call of the aggregator's known router with this wallet as the receiver, exactly
 // the amount, at least the minimum the user agreed to and no fee taken by anybody.
-import { Interface, getAddress, isAddress } from 'ethers';
+import { getAddress, isAddress } from 'ethers';
+import { lazyInterface } from '../lazy-interface.ts';
 import type { ApiRequest } from './device.ts';
 import type { HttpResponse } from './platform.ts';
 
@@ -29,7 +30,7 @@ const CHAINS: Record<string, string> = {
 
 const DESC =
   '(address srcToken,address dstToken,address[] srcReceivers,uint256[] srcAmounts,address[] feeReceivers,uint256[] feeAmounts,address dstReceiver,uint256 amount,uint256 minReturnAmount,uint256 flags,bytes permit)';
-const routerIface = new Interface([
+const routerIface = lazyInterface([
   `function swap((address callTarget,address approveTarget,bytes targetData,${DESC} desc,bytes clientData) execution) payable returns (uint256 returnAmount, uint256 gasUsed)`,
   `function swapSimpleMode(address caller,${DESC} desc,bytes executorData,bytes clientData) returns (uint256 returnAmount, uint256 gasUsed)`,
 ]);

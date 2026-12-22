@@ -3705,6 +3705,13 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
     await until('ohne die Solana-Pools', async () => (await yieldCalls()) === before + 2, 20);
 
     // the pages of the DEXes DefiLlama does not list join the list on their own
+    // (a reading that runs would take the first pages without them)
+    const pageCalls = () => apiCalls.filter((call) => call.url.includes('api.geckoterminal.com') && call.url.includes('/dexes/')).length;
+    await until('Seiten der DEXe zu Ende gefragt', async () => {
+      const asked = pageCalls();
+      await sleep(1_500);
+      return asked > 0 && asked % 15 === 0 && pageCalls() === asked;
+    }, 60);
     pagesLive = true;
     await refreshFinder(finder);
     await finder.getByLabel('Pools suchen').fill('pons');

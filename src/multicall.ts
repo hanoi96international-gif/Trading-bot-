@@ -1,10 +1,10 @@
 // Multicall3: many read-only calls in one eth_call. The contract has the same address on almost every EVM chain
 // (github.com/mds1/multicall3); where it is missing the calls go out one by one.
-import { Interface } from 'ethers';
+import { lazyInterface } from './lazy-interface.ts';
 
 export const MULTICALL3 = '0xcA11bde05977b3631167028862bE2a173976CA11';
 
-const iface = new Interface([
+const iface = lazyInterface([
   'function aggregate3((address target, bool allowFailure, bytes callData)[] calls) payable returns ((bool success, bytes returnData)[] returnData)',
 ]);
 

@@ -7027,3 +7027,12 @@ button.finder-active-chip .icon-svg {
 .range-aprs-note[open] > summary {
   margin-bottom: 4px;
 }
+
+/* placeholders that do not fit next to the two buttons end in dots */
+.pool-search {
+  text-overflow: ellipsis;
+}
+
+.pool-search::placeholder {
+  text-overflow: ellipsis;
+}

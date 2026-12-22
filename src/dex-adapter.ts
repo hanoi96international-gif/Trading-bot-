@@ -2,7 +2,8 @@
 // concentrated-liquidity design (Slipstream is a fork of Uniswap V3): positions, ticks, liquidity, decrease /
 // collect / increase are the same. Different are the key of a pool (tick spacing or fee), the mint parameters,
 // router and quoter, and the gauges (only Aero pools have one).
-import { Contract, Interface, type Provider, type Result, ZeroAddress, getAddress } from 'ethers';
+import { Contract, type Provider, type Result, ZeroAddress, getAddress } from 'ethers';
+import { lazyInterface } from './lazy-interface.ts';
 import {
   ALGEBRA_FACTORY_ABI,
   ALGEBRA_POOL_ABI,
@@ -196,11 +197,11 @@ function v3Pool(address: string, provider: Provider): PoolContract {
   return new Contract(address, COMMON_POOL_ABI, provider) as unknown as PoolContract;
 }
 
-const aeroNpm = new Interface(POSITION_MANAGER_ABI);
-const aeroRouter = new Interface(ROUTER_ABI);
-const uniNpm = new Interface(UNISWAP_POSITION_MANAGER_ABI);
-const uniRouter = new Interface(UNISWAP_ROUTER_ABI);
-const pancakeRouter = new Interface(PANCAKE_ROUTER_ABI);
+const aeroNpm = lazyInterface(POSITION_MANAGER_ABI);
+const aeroRouter = lazyInterface(ROUTER_ABI);
+const uniNpm = lazyInterface(UNISWAP_POSITION_MANAGER_ABI);
+const uniRouter = lazyInterface(UNISWAP_ROUTER_ABI);
+const pancakeRouter = lazyInterface(PANCAKE_ROUTER_ABI);
 
 function aeroMintParams(input: MintInput) {
   return {
@@ -445,8 +446,8 @@ export const PROJECT_X_FEE_TIERS: readonly number[] = [100, 500, 3000, 10000, 20
 export const PROJECT_X_ADAPTER: DexAdapter = hyperEvmV3Adapter('project-x', 'Project X', PROJECT_X_FEE_TIERS);
 export const HYPERSWAP_V3_ADAPTER: DexAdapter = hyperEvmV3Adapter('hyperswap-v3', 'HyperSwap V3', UNISWAP_FEE_TIERS);
 
-const algebraNpm = new Interface(ALGEBRA_POSITION_MANAGER_ABI);
-const algebraRouter = new Interface(ALGEBRA_ROUTER_ABI);
+const algebraNpm = lazyInterface(ALGEBRA_POSITION_MANAGER_ABI);
+const algebraRouter = lazyInterface(ALGEBRA_ROUTER_ABI);
 
 /**
  * An Algebra pool behind the names of a Uniswap V3 pool: globalState holds price, tick and the current fee (Camelot:
@@ -559,8 +560,8 @@ export const QUICKSWAP_V3_ADAPTER: DexAdapter = algebraAdapter('quickswap-v3', '
 /** Camelot V3 on Arbitrum (Algebra 1.9: tick spacing per pool, fees by direction). */
 export const CAMELOT_V3_ADAPTER: DexAdapter = algebraAdapter('camelot-v3', 'Camelot V3');
 
-const pharaohNpm = new Interface(PHARAOH_POSITION_MANAGER_ABI);
-const pharaohRouter = new Interface(PHARAOH_ROUTER_ABI);
+const pharaohNpm = lazyInterface(PHARAOH_POSITION_MANAGER_ABI);
+const pharaohRouter = lazyInterface(PHARAOH_ROUTER_ABI);
 
 function pharaohMintParams(input: MintInput) {
   const { sqrtPriceX96: _none, ...params } = aeroMintParams(input);
@@ -659,8 +660,8 @@ export const RAMSES_V3_ADAPTER: DexAdapter = {
       : PHARAOH_V3_ADAPTER.quote(quoter, input, from),
 };
 
-const integralNpm = new Interface(INTEGRAL_POSITION_MANAGER_ABI);
-const integralRouter = new Interface(INTEGRAL_ROUTER_ABI);
+const integralNpm = lazyInterface(INTEGRAL_POSITION_MANAGER_ABI);
+const integralRouter = lazyInterface(INTEGRAL_ROUTER_ABI);
 
 /** Key of a pool whose deployer the adapter does not know (Thena's own pools, e.g.): no pool for the bot. */
 export const UNKNOWN_KEY = -1;

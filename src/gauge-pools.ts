@@ -21,6 +21,7 @@
 // virtual pool); the share of the fee the community vault takes (globalState's communityFee, at most pools all of it)
 // is taken off the fees, which DexScreener brings like those of the CAKE farms.
 import { Interface, ZeroAddress, getAddress } from 'ethers';
+import { lazyInterface } from './lazy-interface.ts';
 import type { DexId } from './dexes.ts';
 import { FINDER_RANGES, type FinderPool, type GaugeAprs, MAX_APY, classify, dexName, feesPerDay } from './pools.ts';
 import { type BatchCall, aggregate3Data, decodeAggregate3 } from './multicall.ts';
@@ -38,13 +39,13 @@ const MIN_PRICE_DEPTH_USD = 500;
 /** Rounds of going from pool to pool for prices (stablecoin → WETH → token → …). */
 const PRICE_ROUNDS = 6;
 
-const NPM_ABI = new Interface(['function factory() view returns (address)']);
-const FACTORY_ABI = new Interface([
+const NPM_ABI = lazyInterface(['function factory() view returns (address)']);
+const FACTORY_ABI = lazyInterface([
   'function allPoolsLength() view returns (uint256)',
   'function allPools(uint256) view returns (address)',
   'function clPoolTape() view returns (address)',
 ]);
-const POOL_ABI = new Interface([
+const POOL_ABI = lazyInterface([
   'function gauge() view returns (address)',
   'function token0() view returns (address)',
   'function token1() view returns (address)',
@@ -55,14 +56,14 @@ const POOL_ABI = new Interface([
   'function fee() view returns (uint24)',
   'function unstakedFee() view returns (uint24)',
 ]);
-const CHEF_ABI = new Interface([
+const CHEF_ABI = lazyInterface([
   'function poolLength() view returns (uint256)',
   'function poolInfo(uint256 pid) view returns (uint256 allocPoint, address v3Pool, address token0, address token1, uint24 fee, uint256 totalLiquidity, uint256 totalBoostLiquidity)',
   'function getLatestPeriodInfo(address pool) view returns (uint256 cakePerSecond, uint256 endTime)',
 ]);
-const LM_ABI = new Interface(['function lmPool() view returns (address)', 'function lmLiquidity() view returns (uint128)']);
+const LM_ABI = lazyInterface(['function lmPool() view returns (address)', 'function lmLiquidity() view returns (uint128)']);
 /** slot0 of a PancakeSwap V3 pool: the protocol's share of the swap fee in its sixth word. */
-const PANCAKE_POOL_ABI = new Interface([
+const PANCAKE_POOL_ABI = lazyInterface([
   'function slot0() view returns (uint160 sqrtPriceX96, int24 tick, uint16 observationIndex, uint16 observationCardinality, uint16 observationCardinalityNext, uint32 feeProtocol, bool unlocked)',
 ]);
 /**
@@ -71,47 +72,47 @@ const PANCAKE_POOL_ABI = new Interface([
  */
 const PROTOCOL_FEE_DENOMINATOR = 10_000;
 /** Algebra Integral: the pool, its plugin's farm (virtual pool) and the factory's pool of a pair. */
-const ALGEBRA_POOL_ABI = new Interface([
+const ALGEBRA_POOL_ABI = lazyInterface([
   'function globalState() view returns (uint160 price, int24 tick, uint16 lastFee, uint8 pluginConfig, uint16 communityFee, bool unlocked)',
   'function plugin() view returns (address)',
   'function fee() view returns (uint16)',
 ]);
-const ALGEBRA_PLUGIN_ABI = new Interface(['function incentive() view returns (address)']);
-const VIRTUAL_POOL_ABI = new Interface([
+const ALGEBRA_PLUGIN_ABI = lazyInterface(['function incentive() view returns (address)']);
+const VIRTUAL_POOL_ABI = lazyInterface([
   'function rewardRates() view returns (uint128 rate0, uint128 rate1)',
   'function rewardReserves() view returns (uint128 reserve0, uint128 reserve1)',
   'function currentLiquidity() view returns (uint128)',
   'function deactivated() view returns (bool)',
 ]);
-const ALGEBRA_FACTORY_ABI = new Interface([
+const ALGEBRA_FACTORY_ABI = lazyInterface([
   'function poolByPair(address, address) view returns (address)',
   'function customPoolByPair(address deployer, address, address) view returns (address)',
 ]);
-const LIST_ABI = new Interface(['function pools(uint256) view returns (address)', 'function list() view returns (address[])']);
-const VOTER_ABI = new Interface(['function getAllPools() view returns (address[])', 'function gaugeForPool(address) view returns (address)']);
-const RAMSES_GAUGE_ABI = new Interface(['function rewardRate(address token) view returns (uint256)']);
+const LIST_ABI = lazyInterface(['function pools(uint256) view returns (address)', 'function list() view returns (address[])']);
+const VOTER_ABI = lazyInterface(['function getAllPools() view returns (address[])', 'function gaugeForPool(address) view returns (address)']);
+const RAMSES_GAUGE_ABI = lazyInterface(['function rewardRate(address token) view returns (uint256)']);
 /** communityFee of an Algebra pool is in thousandths of the swap fee. */
 const COMMUNITY_FEE_DENOMINATOR = 1000;
 /** Pools read from an indexed list at a time (pools(i) until it reverts). */
 const LIST_STEP = 100;
 /** cakePerSecond of the MasterChef carries 12 more decimals. */
 const CHEF_RATE_PRECISION = 1e12;
-const ERC20 = new Interface([
+const ERC20 = lazyInterface([
   'function balanceOf(address) view returns (uint256)',
   'function decimals() view returns (uint8)',
   'function symbol() view returns (string)',
 ]);
-const ERC20_BYTES32 = new Interface(['function symbol() view returns (bytes32)']);
-const GAUGE_ABI = new Interface([
+const ERC20_BYTES32 = lazyInterface(['function symbol() view returns (bytes32)']);
+const GAUGE_ABI = lazyInterface([
   'function gaugeFactory() view returns (address)',
   'function rewardRate() view returns (uint256)',
   'function periodFinish() view returns (uint256)',
 ]);
-const GAUGE_FACTORY_ABI = new Interface(['function clGaugeTape() view returns (address)']);
-const GAUGE_TAPE_ABI = new Interface([
+const GAUGE_FACTORY_ABI = lazyInterface(['function clGaugeTape() view returns (address)']);
+const GAUGE_TAPE_ABI = lazyInterface([
   'function observe(address gauge, uint48[] secondsAgo) view returns (tuple(uint112 cumulativeEffective, uint112 cumulativeCredited, uint32 blockTimestamp)[])',
 ]);
-const POOL_TAPE_ABI = new Interface([
+const POOL_TAPE_ABI = lazyInterface([
   'function observe(address pool, uint48[] secondsAgo) view returns (tuple(uint160 secondsPerStakedLiquidityCumulativeX128, uint40 blockTimestamp, uint32 swapCount, int24 closeTick, uint160 secondsPerLiquidityCumulativeX128, uint48 volatilityCorrob, uint120 cumulativeVolume0, uint120 cumulativeVolume1, uint120 cumulativeFee0, uint120 cumulativeFee1, uint120 cumulativeMevVolume0, uint120 cumulativeMevVolume1, uint120 cumulativeMevFee0, uint120 cumulativeMevFee1)[])',
 ]);
 

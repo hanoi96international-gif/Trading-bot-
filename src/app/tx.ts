@@ -1,7 +1,8 @@
 // Signs one transaction of the app's wallet, sends it and waits until it is mined. Used by the trades (swap, new
 // position), the bridge and the aggregator swaps. The caller holds the chain's send lock (engine.sendLock), so the
 // nonce cannot clash with the bot or a transfer.
-import { Contract, Interface, Transaction, type Provider, type TransactionReceipt } from 'ethers';
+import { Contract, Transaction, type Provider, type TransactionReceipt } from 'ethers';
+import { lazyInterface } from '../lazy-interface.ts';
 import { ERC20_ABI } from '../abis.ts';
 import {
   BlockGasError,
@@ -23,7 +24,7 @@ import { sleep } from '../timers.ts';
 import type { PostRpcProvider } from './platform.ts';
 import { type WalletHome, shortError } from './wallet-home.ts';
 
-const erc20 = new Interface(ERC20_ABI);
+const erc20 = lazyInterface(ERC20_ABI);
 
 /**
  * The approve calls (calldata to the token) that let `spender` take `amount` of the token: none if it may already,

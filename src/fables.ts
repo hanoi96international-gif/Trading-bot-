@@ -13,7 +13,8 @@
 // github.com/FablesFi/fables (BUSL-1.1, audited by Sherlock); the hook flags are beforeInitialize and beforeSwap (0x2080),
 // no return-delta, so swaps through the UniversalRouter work as in any V4 pool.
 
-import { AbiCoder, Contract, Interface, getAddress, keccak256, zeroPadValue, type Provider } from 'ethers';
+import { AbiCoder, Contract, getAddress, id as topicOf, keccak256, zeroPadValue, type Provider } from 'ethers';
+import { lazyInterface } from './lazy-interface.ts';
 import { sleep } from './timers.ts';
 import { isNativeCurrency, keyFromResult, namedLogLimit, poolIdOf, type PoolKey } from './uniswap-v4.ts';
 
@@ -75,7 +76,7 @@ export const FABLES_CURRENT_HOOKS: readonly string[] = [
 export const FABLES_HOOKS: readonly string[] = [...FABLES_CURRENT_HOOKS, ...FABLES_LEGACY_HOOKS];
 
 const KEY = 'tuple(address currency0,address currency1,uint24 fee,int24 tickSpacing,address hooks)';
-export const FABLES_HOOK_ABI = new Interface([
+export const FABLES_HOOK_ABI = lazyInterface([
   `function deposit(${KEY} key,int24 tickLower,int24 tickUpper,uint128 liquidity,uint128 amount0Max,uint128 amount1Max,uint256 deadline) payable`,
   `function withdraw(${KEY} key,int24 tickLower,int24 tickUpper,uint128 liquidity,address to,uint128 amount0Min,uint128 amount1Min,uint256 deadline)`,
   `function withdrawAndClaim(${KEY} key,int24 tickLower,int24 tickUpper,uint128 liquidity,address to,uint128 amount0Min,uint128 amount1Min,uint256 deadline,uint16 maxFeeBps)`,
@@ -97,7 +98,7 @@ export const FABLES_HOOK_ABI = new Interface([
 ]);
 const REGISTRY_ABI = [`function activePools() view returns (tuple(${KEY} key, bytes32 id, bool active)[])`];
 const GATE_ABI = ['function isGaugeEarning(bytes32 poolId) view returns (bool)'];
-export const FABLES_STREAM_ABI = new Interface([
+export const FABLES_STREAM_ABI = lazyInterface([
   'function claim(uint8 kind,uint256 id,uint256 cumulative,bytes32[] proof) returns (uint256)',
   'function claimedOf(bytes32 key) view returns (uint256)',
   'function rootCount() view returns (uint256)',
@@ -106,7 +107,7 @@ export const FABLES_STREAM_ABI = new Interface([
 /** Roots the stream accepts a proof for: the latest few (CLAIM_ROOT_DEPTH() was 3). */
 const ROOT_DEPTH = 3;
 /** Selector of stake with the minimum gauge weight: only the current build has it. */
-const STAKE5 = FABLES_HOOK_ABI.getFunction('stake((address,address,uint24,int24,address),int24,int24,uint128,uint256)')!.selector;
+const STAKE5 = topicOf('stake((address,address,uint24,int24,address),int24,int24,uint128,uint256)').slice(0, 10);
 
 const coder = AbiCoder.defaultAbiCoder();
 const keyTuple = (key: PoolKey) => [key.currency0, key.currency1, key.fee, key.tickSpacing, key.hooks] as const;
@@ -667,7 +668,7 @@ export const FABLES_LOG_GAP_MS = 500;
 /** How often a request the RPC limited in its answer (code 429) is sent again, after `FABLES_LOG_RETRY_MS`. */
 const FABLES_LOG_RETRIES = 4;
 const FABLES_LOG_RETRY_MS = 4000;
-const SHARE_TRANSFER = FABLES_HOOK_ABI.getEvent('Transfer')!.topicHash;
+const SHARE_TRANSFER = topicOf('Transfer(address,address,address,uint256,uint256)');
 
 /**
  * Ranges of a wallet found in the hooks' share transfers. `block`: every hook is searched up to there. `next`: a search

@@ -20,7 +20,8 @@
 // null for a wallet without LUTE; the deadline is about 30 days ahead. An eth_call of the claim from a wallet that
 // claimed before went through (90,721 gas), from another address it reverts with InvalidSignature(). Alandale's app
 // reports nothing to its server (the server counts the positions itself).
-import { Contract, Interface, type Provider, ZeroHash, getAddress, isHexString } from 'ethers';
+import { Contract, type Provider, ZeroHash, getAddress, isHexString } from 'ethers';
+import { lazyInterface } from './lazy-interface.ts';
 import { NEST_REWARDER_ABI } from './abis.ts';
 
 export const NEST_API = 'https://app.usenest.xyz/api';
@@ -100,8 +101,8 @@ export const CLAIM_MARGIN_S = 5 * 60;
 /** The server's answer for a wallet counts this long for the card (claims ask again). */
 export const OWED_KEEP_MS = 2 * 60_000;
 
-const rewarder = new Interface(NEST_REWARDER_ABI);
-const claimThree = new Interface(['function claim(uint256 totalAmount, uint256 deadline, bytes signature)']);
+const rewarder = lazyInterface(NEST_REWARDER_ABI);
+const claimThree = lazyInterface(['function claim(uint256 totalAmount, uint256 deadline, bytes signature)']);
 
 export function claimDataUrl(account: string): string {
   return `${NEST_API}/blaze/claim/claim-data?publicAddress=${getAddress(account).toLowerCase()}`;

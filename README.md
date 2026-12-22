@@ -3028,6 +3028,11 @@ Gebühren-Pools von Thena und KittenSwap: `hasFeePools(dex)`, Schlüssel `FEE_PO
 Deployer in `src/dex-adapter.ts` (`THENA_FEE_DEPLOYER`, `KITTEN_FEE_DEPLOYER`, `feePools` am Adapter), `FinderPool.feePool`.
 Der Kopf der drei Listen im Reiter „Pools“ kommt aus `src/app/finder-controls.ts` (`FilterPanel`, `sortBar`, `finderPick`).
 
+Start der App (ab 1.60.0): Die ABIs stehen als Text im Code; `lazyInterface` (`src/lazy-interface.ts`) liest einen erst bei
+der ersten Benutzung und gilt überall als `Interface` von ethers. Gemessen mit sechsfach gebremstem Prozessor: Ausführen
+des Skripts beim Start 185 statt 850 ms. Neue ABIs auf Modulebene immer über `lazyInterface`, nie `new Interface`. Die
+eingebetteten Logos (1,6 MB) kosten beim Start nur etwa 40 ms und bleiben deshalb im Skript.
+
 SOL staken (ab 1.60.0): `src/solana/staking.ts` (`SOL_STAKE_TOKENS`, `solStaking` aus DefiLlamas Liste, die der
 Pool-Finder ohnehin lädt), Karte und Dialog in `src/app/solana-ui.ts`; getauscht wird wie jeder Token (`SolanaTrader`).
 
