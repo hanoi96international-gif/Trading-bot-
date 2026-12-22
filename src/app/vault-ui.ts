@@ -237,6 +237,8 @@ export class VaultView {
       }, 250);
     });
     search.addEventListener('change', () => {
+      // the timer of the last key would fold a list again that was opened ("Mehr") right after Enter
+      clearTimeout(typing);
       if (search.value !== filter.query) set({ query: search.value });
     });
     const chains = [...new Set(state.vaults.map((vault) => vault.chain))].sort((a, b) => a.localeCompare(b));

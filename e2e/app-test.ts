@@ -3361,6 +3361,9 @@ console.log('\n=== ETF-Finder: tokenisierte ETFs, Edelmetalle, Rohstoffe ===');
     assert.match(await hl.locator('.hl-state').innerText(), /^Kurse, Volumen und Funding von Hyperliquid, Stand /);
     await hl.getByRole('button', { name: /^Mehr von Hyperliquid/ }).click();
     await until('alle 20', async () => (await markets.count()) === 20);
+    // the search field above was left with Enter just before: its timer must not fold the list again
+    await page.waitForTimeout(400);
+    assert.equal(await markets.count(), 20, 'die Liste bleibt offen');
     // the search of the tab finds them by German words, the group of the tab chooses them
     await page.getByLabel('ETFs suchen').fill('öl');
     await until('Öl auf Hyperliquid', async () => (await markets.count()) === 1 && (await markets.first().innerText()).includes('Rohöl WTI'));

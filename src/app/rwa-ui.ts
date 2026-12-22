@@ -145,6 +145,8 @@ export class EtfView {
       }, 250);
     });
     search.addEventListener('change', () => {
+      // the timer of the last key would fold a list again that was opened ("Mehr") right after Enter
+      clearTimeout(typing);
       if (search.value !== filter.query) set({ query: search.value });
     });
     const groups = h('div', { class: 'segmented groups wide etf-groups', role: 'group', 'aria-label': 'Art' });

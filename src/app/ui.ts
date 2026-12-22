@@ -1709,20 +1709,24 @@ export class AppUi {
       'aria-label': 'Pools suchen',
     }) as HTMLInputElement;
     // the list follows the typing; render() skips while the field has the focus, so it is redrawn here
+    const drawList = () => this.main.querySelector('.pool-results')?.replaceWith(this.poolResults(finder.state().pools));
     let typing: ReturnType<typeof setTimeout> | undefined;
     search.addEventListener('input', () => {
       clearTimeout(typing);
       typing = setTimeout(() => {
         filter.query = search.value;
         this.poolsShown = 25;
-        const list = this.main.querySelector('.pool-results');
-        if (list) list.replaceWith(this.poolResults(finder.state().pools));
+        drawList();
       }, 250);
     });
     // leaving the field fires change: redraw only if the typing has not been applied yet, else the button the user
     // just tapped would be replaced under the finger and the tap lost
     search.addEventListener('change', () => {
-      if (search.value !== filter.query) set({ query: search.value });
+      // the timer of the last key would fold a list again that was opened ("Mehr") right after Enter
+      clearTimeout(typing);
+      if (search.value === filter.query) return;
+      set({ query: search.value });
+      if (document.activeElement === search) drawList();
     });
     const chains = [...new Set(state.pools.map((pool) => pool.chain))].sort((a, b) => a.localeCompare(b));
     const dexes = [...new Set(state.pools.map((pool) => pool.dex))].sort((a, b) => a.localeCompare(b));
