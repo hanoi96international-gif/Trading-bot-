@@ -39,6 +39,7 @@ const CHAINS = {
   arc: { chainId: '5042', network: 'arc' },
   'x-layer': { chainId: '196', network: 'x-layer' },
   mantle: { chainId: '5000', network: 'mantle' },
+  hyperevm: { chainId: '999', network: 'hyperevm' },
 };
 
 /** Public RPCs to read the baskets of index tokens (chains without one here keep their token without a basket). */

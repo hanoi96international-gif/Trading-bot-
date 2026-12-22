@@ -37,7 +37,7 @@ export function depthReadable(pool: FinderPool): boolean {
 /** Who gets the rewards a source counts for the pool: Algebra's farms, Pharaoh's positions, Merkl's campaigns. */
 export function plainRewards(pool: FinderPool): PlainRewards {
   const info = pool.bot ? dexInfo(pool.bot) : undefined;
-  if (info?.farming) return { symbol: info.farming, farm: true };
+  if (info?.farming && !pool.feePool) return { symbol: info.farming, farm: true };
   // Hybra: the gauge pays staked positions (its rewards are not read from the chain here)
   if (pool.bot === 'hybra') return { symbol: info?.gaugeReward, farm: false, gauge: true };
   if (info?.positionRewards) return { symbol: info.positionRewards, farm: false };

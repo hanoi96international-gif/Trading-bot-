@@ -18,6 +18,7 @@ export const DEXSCREENER_CHAINS = {
   4663: 'robinhood',
   5042: 'arc',
   5000: 'mantle',
+  999: 'hyperevm',
 };
 
 /** Pause between two requests: about 240 a minute, below DexScreener's limit. */
@@ -94,8 +95,13 @@ export async function dexscreenerTokens(cached, chainId, addresses, direct, minF
   return out;
 }
 
-/** The DEXes the app swaps in itself, as DexScreener names them: Uniswap V3 and V4, Aero (Slipstream). */
+/**
+ * The DEXes the app swaps in itself, as DexScreener names them: Uniswap V3 and V4, Aero (Slipstream), HyperEVM's
+ * (Project X, HyperSwap V3, Ramses, Nest, Hybra, KittenSwap) and Mantle's Fluxion.
+ */
 export function appDex(dexId, labels) {
   if (dexId === 'uniswap') return labels.includes('v3') || labels.includes('v4');
+  if (dexId === 'hyperswap') return labels.includes('v3');
+  if (/^(prjx|ramses|nest|hybra-finance|kittenswap|fluxion)$/.test(dexId)) return true;
   return /^(aero|aerodrome|aerodrome-slipstream|velodrome|velodrome-slipstream)$/.test(dexId);
 }

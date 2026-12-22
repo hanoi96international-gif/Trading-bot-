@@ -8,9 +8,11 @@ import { isSolanaAddress } from '../solana/base.ts';
 import { exportPrivateKey, newSolanaKeypair, solanaFromMnemonic, solanaFromPrivateKey, type SolanaKeypair } from '../solana/keys.ts';
 import { NATIVE_SOL, SOL_DECIMALS, USDC_MINT, USDT_MINT } from '../solana/programs.ts';
 import { SolanaRpc } from '../solana/rpc.ts';
+import { SOL_STAKE_TOKENS, type SolStaking } from '../solana/staking.ts';
 import { parseSeedPhrase } from '../wallet.ts';
-import { type Child, amount as amountText, h, money, shortAddress, time } from './dom.ts';
+import { type Child, amount as amountText, h, money, percent, shortAddress, time } from './dom.ts';
 import type { LogBuffer } from './engine.ts';
+import { compactDollars } from './apy-chart.ts';
 import { icon } from './icons.ts';
 import { chainLogoUrl, inlineLogo, tokenAvatar } from './logos.ts';
 import type { SolanaSide } from './bridge.ts';
@@ -72,6 +74,8 @@ export interface SolanaViewHooks {
   /** Opens the tab Swap at "Solana", with a token to buy. */
   openSwap(preset?: { mint: string; symbol: string }): void;
   openBridge(): void;
+  /** What staked SOL yields (the pool finder's list; empty until it is read). */
+  staking(): readonly SolStaking[];
   /** The app's limit of rebalances in 24 hours (0: none). */
   dailyLimit(): number;
   /** A message on the phone (a Solana position needs SOL, was closed …). */
@@ -434,6 +438,7 @@ export class SolanaView {
       ),
       this.loadError ? h('p', { class: 'small warning' }, `Solana nicht erreichbar: ${this.loadError}`) : null,
       rows,
+      this.stakingRow(),
       inPositions > 0 || nfts
         ? h(
             'p',
@@ -455,6 +460,78 @@ export class SolanaView {
           h('button', { type: 'button', class: 'secondary danger', onclick: () => void this.removeDialog() }, 'Solana-Wallet entfernen'),
         ),
       ),
+    );
+  }
+
+  /** Idle SOL can earn the staking rewards: the best yield, and the way to it. */
+  private stakingRow(): HTMLElement | null {
+    const best = this.hooks.staking()[0];
+    if (!best) return null;
+    const held = (this.balances?.holdings ?? []).filter((holding) => holding.amount > 0n && SOL_STAKE_TOKENS.some((token) => token.mint === holding.mint));
+    return h(
+      'div',
+      { class: 'solana-staking' },
+      icon('sprout'),
+      h(
+        'span',
+        { class: 'small' },
+        held.length
+          ? `Gestakt: ${held.map((holding) => `${amountText(holding.uiAmount)} ${holding.symbol}`).join(', ')} (wächst um die Staking-Rewards)`
+          : `SOL staken: etwa ${percent(best.apy)} im Jahr, jederzeit zurücktauschbar`,
+      ),
+      h('button', { type: 'button', class: 'secondary small-button', onclick: () => this.stakingDialog() }, held.length ? 'Übersicht' : 'SOL staken'),
+    );
+  }
+
+  private stakingDialog(): void {
+    const options = this.hooks.staking();
+    const sol = this.balances?.holdings.find((holding) => holding.mint === NATIVE_SOL);
+    this.hooks.openDialog(
+      'SOL staken',
+      [
+        h(
+          'p',
+          { class: 'small' },
+          'Du tauschst SOL gegen einen Token, der für gestaktes SOL steht. Er wird gegenüber SOL jeden Tag etwas mehr wert (die Staking-Rewards stecken im Kurs), die Menge im Wallet bleibt gleich. Zurück geht es jederzeit mit einem Tausch, ohne Wartezeit.',
+        ),
+        h(
+          'ul',
+          { class: 'staking-list' },
+          ...options.map((option) => {
+            const holding = this.balances?.holdings.find((entry) => entry.mint === option.mint && entry.amount > 0n);
+            return h(
+              'li',
+              { class: 'staking-option', 'data-key': option.mint },
+              solanaAvatar(option.symbol),
+              h(
+                'span',
+                { class: 'staking-name' },
+                h('strong', {}, option.symbol),
+                h('span', { class: 'small muted' }, `${option.name} · ${compactDollars(option.tvlUsd)} gestakt${holding ? ` · du hast ${amountText(holding.uiAmount)}` : ''}`),
+              ),
+              h('span', { class: 'staking-apy' }, percent(option.apy)),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  class: 'primary small-button',
+                  'aria-label': `SOL gegen ${option.symbol} tauschen`,
+                  onclick: () => this.hooks.openSwap({ mint: option.mint, symbol: option.symbol }),
+                },
+                'Tauschen',
+              ),
+            );
+          }),
+        ),
+        h(
+          'p',
+          { class: 'small muted' },
+          `Ertrag im Jahr laut DefiLlama (Schnitt der letzten 30 Tage), in SOL gerechnet. ${sol ? `Im Wallet: ${amountText(sol.uiAmount)} SOL; lass etwa 0,02 SOL für Gebühren übrig. ` : ''}` +
+            'Risiken: Der Kurs von SOL bleibt dein Risiko, ein Fehler im Vertrag des Anbieters kann Geld kosten, und bei großem Andrang kann der Token kurz etwas unter seinem Wert handeln. In einem Pool mit SOL verdienst du oft mehr, trägst aber den Verlust durch Kursbewegungen.',
+        ),
+      ],
+      'Schließen',
+      () => true,
     );
   }
 

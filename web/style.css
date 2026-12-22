@@ -5334,6 +5334,66 @@ button.link.web-reset {
   width: 100%;
 }
 
+.solana-staking {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(47, 208, 140, 0.1);
+}
+
+.solana-staking > svg {
+  flex: none;
+  color: var(--good);
+}
+
+.solana-staking > span {
+  flex: 1;
+}
+
+.solana-staking > button {
+  flex: none;
+  width: auto;
+}
+
+.staking-list {
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+}
+
+.staking-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.staking-option:last-child {
+  border-bottom: 0;
+}
+
+.staking-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.staking-apy {
+  color: var(--good);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.staking-option button {
+  flex: none;
+  width: auto;
+}
+
 .solana-more {
   margin-top: 10px;
 }

@@ -36,9 +36,20 @@ import {
   UP_ADAPTER,
   dexAdapter,
 } from '../src/dex-adapter.ts';
-import { BOT_DEX_IDS, DEX_IDS, dexChainIds, dexContracts, dexInfo, farmingDex, keyedByTickSpacing, onePoolPerPair } from '../src/dexes.ts';
+import {
+  BOT_DEX_IDS,
+  DEX_IDS,
+  FEE_POOL_KEY,
+  dexChainIds,
+  dexContracts,
+  dexInfo,
+  farmingDex,
+  hasFeePools,
+  keyedByTickSpacing,
+  onePoolPerPair,
+} from '../src/dexes.ts';
 import { keyLabel } from '../src/app/trader.ts';
-import { botDex, findPool, poolKeyOf } from '../src/pools.ts';
+import { botDex, findPool, finderPools, poolKeyOf } from '../src/pools.ts';
 import { SWAP_QUOTER_ADDRESS, SWAP_QUOTER_CODE } from '../src/swap-quoter.ts';
 
 const A = '0x00000000000000000000000000000000000000a1';
@@ -577,12 +588,17 @@ test('Algebra Integral (Blackhole, Thena): pools by deployer, mint, swap and quo
   assert.ok(keyedByTickSpacing('blackhole-clmm') && !onePoolPerPair('blackhole-clmm'));
   assert.ok(onePoolPerPair('thena-integral') && !keyedByTickSpacing('thena-integral'));
   assert.deepEqual(await BLACKHOLE_ADAPTER.keys({} as never), [1, 50, 200]);
-  assert.deepEqual(await THENA_ADAPTER.keys({} as never), [0]);
+  // … and the fee pools of its own deployer (no farm, the fees go to the liquidity)
+  const THENA_FEE = '0xF807462b5ce54A89e2F5B847D8281030eAfE241B';
+  assert.deepEqual(await THENA_ADAPTER.keys({} as never), [0, FEE_POOL_KEY]);
+  assert.ok(hasFeePools('thena-integral') && hasFeePools('kittenswap') && !hasFeePools('blackhole-clmm') && !hasFeePools('quickswap-v3'));
+  assert.equal(THENA_ADAPTER.positionKey({ deployer: THENA_FEE.toLowerCase() } as never), FEE_POOL_KEY);
+  assert.equal(keyLabel('thena-integral', FEE_POOL_KEY), 'ohne Farm, dyn. Gebühr');
   assert.equal(keyLabel('blackhole-clmm', 200), 'CL200');
   assert.equal(keyLabel('thena-integral', 0), 'dyn. Gebühr');
-  assert.ok(!BLACKHOLE_ADAPTER.gauges && BLACKHOLE_ADAPTER.dynamicFee && THENA_ADAPTER.onePoolPerPair);
+  assert.ok(!BLACKHOLE_ADAPTER.gauges && BLACKHOLE_ADAPTER.dynamicFee && THENA_ADAPTER.feePools && !THENA_ADAPTER.onePoolPerPair);
   assert.equal(BLACKHOLE_ADAPTER.positionKey({ deployer: BLACKHOLE_CL200.toLowerCase() } as never), 200);
-  // a deployer the bot does not know (Thena's ALM pools, a new Blackhole one): no pool for the bot
+  // a deployer the bot does not know (a new one): no pool for the bot
   assert.equal(BLACKHOLE_ADAPTER.positionKey({ deployer: A } as never), UNKNOWN_KEY);
   assert.equal(THENA_ADAPTER.positionKey({ deployer: A } as never), UNKNOWN_KEY);
   assert.equal(THENA_ADAPTER.positionKey({ deployer: ZeroAddress } as never), 0);
@@ -596,6 +612,7 @@ test('Algebra Integral (Blackhole, Thena): pools by deployer, mint, swap and quo
   assert.equal(await BLACKHOLE_ADAPTER.poolOf(factory as never, A, B, 50), ZeroAddress);
   assert.equal(await BLACKHOLE_ADAPTER.poolOf(factory as never, A, B, UNKNOWN_KEY), ZeroAddress);
   assert.equal(await THENA_ADAPTER.poolOf(factory as never, A, B, 0), getAddress(ME));
+  assert.equal(await THENA_ADAPTER.poolOf(factory as never, A, B, FEE_POOL_KEY), ZeroAddress);
 
   const npm = new Interface(INTEGRAL_POSITION_MANAGER_ABI);
   const mint = npm.parseTransaction({
@@ -695,9 +712,17 @@ test('Algebra Integral (Blackhole, Thena): pools by deployer, mint, swap and quo
     { bot: 'blackhole-clmm', chainId: '43114', tokens: [A, B], tickSpacing: 200 },
   ];
   assert.equal(findPool(finder as never, { dex: 'blackhole-clmm', chainId: '43114', tokens: [B, A], tickSpacing: 200 }), finder[1]);
-  // Thena: only the farm pools (with rewards) are for the bot, the fee pools of other deployers not
+  // Thena: the entries with rewards are the farm pools, those without the fee pools; the position's own is found
+  // among them (or by its address)
   assert.equal(botDex({ project: 'thena-integral', chain: 'BSC', apyReward: 22.7 }), 'thena-integral');
-  assert.equal(botDex({ project: 'thena-integral', chain: 'BSC', apyReward: null }), undefined);
+  assert.equal(botDex({ project: 'thena-integral', chain: 'BSC', apyReward: null }), 'thena-integral');
+  const thena = [
+    { bot: 'thena-integral', chainId: '56', tokens: [A, B] },
+    { bot: 'thena-integral', chainId: '56', tokens: [A, B], feePool: true, address: '0x00000000000000000000000000000000000000aa' },
+  ];
+  assert.equal(findPool(thena as never, { dex: 'thena-integral', chainId: '56', tokens: [A, B] }), thena[0]);
+  assert.equal(findPool(thena as never, { dex: 'thena-integral', chainId: '56', tokens: [A, B], feePool: true }), thena[1]);
+  assert.equal(findPool(thena as never, { dex: 'thena-integral', chainId: '56', tokens: [A, B], address: '0x00000000000000000000000000000000000000AA' }), thena[1]);
   assert.equal(botDex({ project: 'blackhole-clmm', chain: 'Avalanche', poolMeta: 'CL - 200' }), 'blackhole-clmm');
   assert.equal(botDex({ project: 'blackhole-clmm', chain: 'Base' }), undefined, 'only on Avalanche');
 });
@@ -788,8 +813,9 @@ test('KittenSwap (HyperEVM): Algebra Integral with farms on the default pools, q
   assert.equal(contracts.rewardToken, '0x618275F8EFE54c2afa87bfB9F210A52F0fF89364');
   assert.equal(contracts.bonusRewardToken, '0x5555555555555555555555555555555555555555', 'WHYPE');
   assert.equal(contracts.quoter, SWAP_QUOTER_ADDRESS, 'no quoter on the chain');
-  assert.ok(!KITTENSWAP_ADAPTER.gauges && KITTENSWAP_ADAPTER.dynamicFee && KITTENSWAP_ADAPTER.onePoolPerPair);
-  assert.deepEqual(await KITTENSWAP_ADAPTER.keys({} as never), [0]);
+  assert.ok(!KITTENSWAP_ADAPTER.gauges && KITTENSWAP_ADAPTER.dynamicFee && KITTENSWAP_ADAPTER.feePools);
+  assert.deepEqual(await KITTENSWAP_ADAPTER.keys({} as never), [0, FEE_POOL_KEY]);
+  assert.equal(KITTENSWAP_ADAPTER.positionKey({ deployer: '0xBA7E994915Fa95A534905DC9E2067d08Bb2b19e1' } as never), FEE_POOL_KEY);
   assert.equal(KITTENSWAP_ADAPTER.positionKey({ deployer: ZeroAddress } as never), 0);
   assert.equal(KITTENSWAP_ADAPTER.positionKey({ deployer: A } as never), UNKNOWN_KEY, "KittenSwap's pools of other deployers");
   assert.equal(keyLabel('kittenswap', 0), 'dyn. Gebühr');
@@ -825,9 +851,14 @@ test('KittenSwap (HyperEVM): Algebra Integral with farms on the default pools, q
   assert.equal(tx.to, SWAP_QUOTER_ADDRESS);
   assert.equal(override[SWAP_QUOTER_ADDRESS]!.code, SWAP_QUOTER_CODE);
   assert.deepEqual([...iface.decodeFunctionData('quote', tx.data)], [POOL, true, 10n ** 18n]);
-  // the finder: only KittenSwap's farms (pools of other deployers have fees but no farm)
+  // the finder: KittenSwap's farms, and its fee pools (no farm)
   assert.equal(botDex({ project: 'kittenswap-algebra', chain: 'Hyperliquid L1', poolMeta: 'Dynamic Fees, gauged', apyReward: 245 }), 'kittenswap');
-  assert.equal(botDex({ project: 'kittenswap-algebra', chain: 'Hyperliquid L1', poolMeta: 'Dynamic Fees', apyReward: null }), undefined);
+  assert.equal(botDex({ project: 'kittenswap-algebra', chain: 'Hyperliquid L1', poolMeta: 'Dynamic Fees', apyReward: null }), 'kittenswap');
+  const listed = finderPools([
+    { pool: 'farm', chain: 'Hyperliquid L1', project: 'kittenswap-algebra', symbol: 'WHYPE-USDC', tvlUsd: 80_000, apy: 200, apyReward: 200, underlyingTokens: [WHYPE, USDC], poolMeta: 'Dynamic Fees, gauged' },
+    { pool: 'fees', chain: 'Hyperliquid L1', project: 'kittenswap-algebra', symbol: 'WHYPE-USDC', tvlUsd: 1_059_084, apy: 57.3, apyBase: 57.3, apyReward: null, underlyingTokens: [WHYPE, USDC], poolMeta: 'Dynamic Fees' },
+  ] as never);
+  assert.deepEqual(listed.map((pool) => [pool.id, pool.bot, pool.feePool]), [['farm', 'kittenswap', undefined], ['fees', 'kittenswap', true]]);
 });
 
 test('up. (Robinhood Chain): the first Slipstream of Aero, tick spacing as key, quoter with the tick spacing, UP from the gauge', async () => {

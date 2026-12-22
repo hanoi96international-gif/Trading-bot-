@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { PoolFinder } from '../src/app/pool-finder.ts';
 import type { AppPlatform, ApiRequest } from '../src/app/device.ts';
+import { DexPages } from '../src/app/dex-pages.ts';
 
 const opportunities = readFileSync(new URL('./fixtures/merkl-opportunities.json', import.meta.url), 'utf8');
 const BOLD = '0x5d0ed52610c76d7bf729130ce7ddc0488b2f4bd0a0db1f12adbe6a32deaff893';
@@ -38,4 +39,47 @@ test("pool finder: Merkl's Uniswap V4 pools are checked on the chain, KyberSwap 
   });
   await without.refresh();
   assert.deepEqual(without.state().pools.map((pool) => pool.pair).sort(), ['PAXG/USDC', 'SPC/USDC']);
+});
+
+test('pool finder: the DEX pages join the list page by page and are kept between starts', async () => {
+  const pages = JSON.parse(readFileSync(new URL('./fixtures/gecko-pages.json', import.meta.url), 'utf8')) as Record<string, unknown>;
+  const store = new Map<string, string>();
+  const asked: string[] = [];
+  let refusals = 1;
+  const phone = {
+    storage: { get: (key: string) => store.get(key), set: (key: string, value: string) => void store.set(key, value), remove: (key: string) => void store.delete(key) },
+    request: async (request: ApiRequest) => {
+      asked.push(request.url);
+      const network = /networks\/([^/]+)\/dexes\/.*page=1&/.exec(request.url)?.[1];
+      if (!request.url.includes('/dexes/')) return { status: 503, body: '' };
+      // refused once for too many calls: the page is asked again
+      if (network === 'bsc' && refusals-- > 0) return { status: 429, body: '' };
+      // GeckoTerminal answers the V4 page of Ink, the pages of the other DEXes there are empty
+      const page = network && (network !== 'unichain') && !request.url.includes('sushiswap') && !request.url.includes('pancakeswap-v3-robinhood') ? pages[network] : undefined;
+      return { status: 200, body: JSON.stringify(page ?? { data: [] }) };
+    },
+  } as unknown as AppPlatform;
+  const keys: string[] = [];
+  const v4Key = async (chainId: string, poolId: string) => {
+    keys.push(`${chainId}:${poolId.slice(0, 10)}`);
+    const hooks = poolId.startsWith('0x92775802') ? '0xe449E013004DB4a5681E9622ca10c5Ba0eA610cc' : '0x0000000000000000000000000000000000000000';
+    return { currency0: '0x2D270e6886d130D724215A266106e6832161EAEd', currency1: '0xaD09cD20e513e4D8Cb78036f77aB9AFde8555929', fee: 2500, tickSpacing: 50, hooks };
+  };
+  const reader = new DexPages(phone, v4Key, { between: 0, retry: 0 });
+  const finder = new PoolFinder(phone, () => undefined, undefined, undefined, undefined, reader);
+  await finder.refresh();
+  await reader.refresh();
+  const pairs = () => finder.state().pools.map((pool) => `${pool.pair} ${pool.bot}`).sort();
+  const expected = ['GEOD/USDT quickswap-v3', 'O/USDT pancake-v3', 'PONS/WETH ramses-v3', 'SPY/USDG ramses-v3', 'khype/USDC uniswap-v4'];
+  assert.deepEqual(pairs(), expected);
+  assert.deepEqual(keys.sort(), ['57073:0x92775802', '57073:0xdeb0e93e'], 'the V4 pools with money in them, one has a hook');
+  assert.equal(asked.filter((url) => url.includes('pancakeswap-v3-bsc/pools?page=1&')).length, 2);
+
+  // younger than an hour: not read again, and there at the next start of the app
+  const before = asked.length;
+  await reader.refresh();
+  const next = new DexPages(phone, v4Key, { between: 0, retry: 0 });
+  assert.equal(next.pools().length, 5);
+  await next.refresh();
+  assert.equal(asked.length, before);
 });

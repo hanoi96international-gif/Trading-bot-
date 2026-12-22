@@ -100,7 +100,8 @@ test('GeckoTerminal: live price, liquidity and the most liquid pool of each toke
   assert.deepEqual(pool.categories, ['metal']);
   assert.equal(pool.kind, 'Gold/Gold');
   assert.equal(pool.trending, undefined);
-  assert.ok(Math.abs(pool.apy - ((4_011_680.28 * 100) / 1e6 / 5_920_142.2133) * 365 * 100) < 0.01);
+  // a quarter of the fee goes to Uniswap (0.01 %)
+  assert.ok(Math.abs(pool.apy - ((4_011_680.28 * 100 * 0.75) / 1e6 / 5_920_142.2133) * 365 * 100) < 0.01);
   assert.deepEqual(parseGeckoTopPools({ data: [] }, 'eth'), [], 'ohne Pools nichts');
 });
 
@@ -272,7 +273,8 @@ test('DexScreener: Pools des Katalogs mit APR aus der gespeicherten Gebühr', ()
   assert.equal(gld.fee, 3000);
   assert.deepEqual(gld.sources, ['dexscreener']);
   assert.equal(gld.id, `4663:${catalog[0]!.address}`);
-  const expected = ((152365.55 * 3000) / 1_000_000 / 1504611.79) * 365 * 100;
+  // a sixth of the fee goes to Uniswap (0.3 %)
+  const expected = ((152365.55 * 3000 * 5) / 6 / 1_000_000 / 1504611.79) * 365 * 100;
   assert.ok(Math.abs(gld.apy - expected) < 1e-9, `APR ${gld.apy}`);
   assert.ok(gld.categories.includes('metal'), 'GLD zählt als Edelmetall');
   assert.match(gld.url, /^https:\/\/dexscreener\.com\/robinhood\/0x7a6a/);

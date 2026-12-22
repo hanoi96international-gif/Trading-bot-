@@ -4,7 +4,9 @@
 // checks every proof against a root the stream holds on-chain, so the copy cannot change what a wallet may claim.
 //
 // node scripts/fables-spiegel.mjs <out-dir> [previous-index.json]
-// Writes <out-dir>/stream/00.json … ff.json and stream/index.json; "changed=true|false" goes to $GITHUB_OUTPUT (the
+// Next to them the APR of staked liquidity of the last settled week (stream/apr.json, also closed to other sites).
+//
+// Writes <out-dir>/stream/00.json … ff.json, apr.json and stream/index.json; "changed=true|false" goes to $GITHUB_OUTPUT (the
 // workflow) and stdout: false when the previous index names the same root (nothing to publish).
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -54,7 +56,24 @@ try {
 } catch {
   // no copy yet
 }
-if (old?.root === root) {
+
+/** What staked liquidity in range earned in the last settled week, per pool; undefined if fables.fi does not answer. */
+async function stakedApr() {
+  // like fablesEpoch() in src/fables.ts: weeks from Tuesday 0:00 UTC on, the last one that is over
+  const epoch = Math.floor((Math.floor(Date.now() / 1000) - 432_000) / 604_800) - 1;
+  if (old?.aprEpoch === epoch) return { epoch, kept: true };
+  try {
+    const response = await fetch(`https://www.fables.fi/api/staked-apr?week=${epoch}&v=3`, { signal: AbortSignal.timeout(30_000) });
+    const body = await response.json();
+    const markets = Object.fromEntries(Object.entries(body?.markets ?? {}).filter(([id, apr]) => HASH.test(id) && Number.isFinite(Number(apr))));
+    return Object.keys(markets).length ? { epoch, markets } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+const apr = process.env.FABLES_QUELLE ? undefined : await stakedApr();
+
+if (old?.root === root && !apr?.markets) {
   console.log(`Root ${root} ist schon gespiegelt.`);
   await report(false);
   process.exit(0);
@@ -80,9 +99,16 @@ await mkdir(dir, { recursive: true });
 for (const [prefix, leaves] of shards) {
   await writeFile(join(dir, `${prefix}.json`), JSON.stringify({ root, asOf: String(asOf), leaves }));
 }
+// the branch is written anew each time: a kept week comes from its published copy
+const week = apr?.kept
+  ? await fetch('https://raw.githubusercontent.com/hanoi96international-gif/Trading-bot-/fables-daten/stream/apr.json', { signal: AbortSignal.timeout(30_000) })
+      .then((response) => (response.ok ? response.json() : undefined))
+      .catch(() => undefined)
+  : apr;
+if (week?.markets) await writeFile(join(dir, 'apr.json'), JSON.stringify({ epoch: week.epoch, markets: week.markets }));
 await writeFile(
   join(dir, 'index.json'),
-  JSON.stringify({ root, asOf: String(asOf), wallets: count, source: SOURCE, copiedAt: new Date().toISOString() }, null, 1),
+  JSON.stringify({ root, asOf: String(asOf), ...(week?.markets ? { aprEpoch: week.epoch } : {}), wallets: count, source: SOURCE, copiedAt: new Date().toISOString() }, null, 1),
 );
 console.log(`${count} Wallets, Root ${root}, Abrechnung ${new Date(asOf * 1000).toISOString()}`);
 await report(true);

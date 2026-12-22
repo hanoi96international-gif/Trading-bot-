@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AbiCoder, Contract, JsonRpcProvider, NonceManager, Wallet, formatUnits, getAddress, keccak256, parseEther, parseUnits, toBeHex, zeroPadValue } from 'ethers';
 import { dexAdapter, isV3Style } from '../src/dex-adapter.ts';
-import { type DexId, dexContracts, dexInfo, farmingDex, keyedByTickSpacing, masterChefDex } from '../src/dexes.ts';
+import { FEE_POOL_KEY, hasFeePools, type DexId, dexContracts, dexInfo, farmingDex, keyedByTickSpacing, masterChefDex } from '../src/dexes.ts';
 import type { BotState } from '../src/state.ts';
 import { MasterChef } from '../src/masterchef.ts';
 import { HybraGauges } from '../src/hybra.ts';
@@ -40,9 +40,9 @@ interface ForkChain {
    * slot of the position manager's next token id (uint176 _nextId, as in integral-fork.ts). HyperEVM's RPCs answer every
    * block with the newest state, so positions minted on the chain meanwhile get the fork's next ids and may be farmed
    * there already; the fork's counter moves far ahead. `address`: exactly this pool (a Uniswap V4 pool id), as the
-   * finder's "Im Bot anlegen" names it.
+   * finder's "Im Bot anlegen" names it. `feePool`: the pair's fee pool (Thena, KittenSwap: no farm, src/dexes.ts).
    */
-  targets: { dex: DexId; keys: number[]; other?: string; nextIdSlot?: number; amount?: string; address?: string }[];
+  targets: { dex: DexId; keys: number[]; other?: string; nextIdSlot?: number; amount?: string; address?: string; feePool?: boolean }[];
   /**
    * Swaps from the stablecoin the app must make on this chain (best way, then sent): `dex` is the DEX the best way
    * must take, if given (Robinhood Chain: Uniswap V4, whose newer UniversalRouter decodes swaps differently).
@@ -86,6 +86,8 @@ const FORK_CHAINS: Record<string, ForkChain> = {
       { dex: 'sushi-v3', keys: [500, 3000, 100] },
       // Thena Integral: one pool per pair (key 0), the farm pools give all fees to the voters; the app farms them
       { dex: 'thena-integral', keys: [0] },
+      // and its fee pool BTCB/WBNB (about 320,000 $ in December 2026): with FORK_STABLE, see below
+      { dex: 'thena-integral', keys: [1], feePool: true },
     ],
   },
   '137': {
@@ -199,6 +201,8 @@ const FORK_CHAINS: Record<string, ForkChain> = {
       { dex: 'nest-cl', keys: [0] },
       // KittenSwap: the farm pools (default deployer, one per pair); the app farms the new position for KITTEN
       { dex: 'kittenswap', keys: [0], nextIdSlot: 16 },
+      // and its fee pool WHYPE/USDC (about 1 million $ in December 2026)
+      { dex: 'kittenswap', keys: [1], feePool: true },
       // Hybra: the first Slipstream with a gauge per pool (WHYPE/USDC CL50); the app stakes the new position for HYBR
       { dex: 'hybra', keys: [50] },
     ],
@@ -266,7 +270,10 @@ if (LAG) {
   }).listen(PORT + 1, '127.0.0.1');
 }
 const WRAPPED = chain.wrapped;
-// FORK_STABLE (with FORK_STABLE_SYMBOL) takes another stablecoin of the chain for the deal and the pools
+// FORK_STABLE (with FORK_STABLE_SYMBOL) takes another stablecoin of the chain for the deal and the pools; FORK_AMOUNT is
+// then what each position gets of it (300; Thena's fee pool BTCB/WBNB: FORK_STABLE=0x7130d2A12B9BCbFAe4f2634d864A1Ee1Ce3Ead9c
+// FORK_STABLE_SYMBOL=BTCB FORK_AMOUNT=0.001)
+const AMOUNT = process.env.FORK_AMOUNT ?? '300';
 if (process.env.FORK_STABLE) {
   chain.stable = getAddress(process.env.FORK_STABLE);
   chain.stableSymbol = process.env.FORK_STABLE_SYMBOL ?? 'STABLE';
@@ -376,7 +383,7 @@ for (const swap of process.env.FORK_DEXES ? [] : (chain.swaps ?? [])) {
 const targets = (process.env.FORK_DEXES ? chain.targets.filter((t) => process.env.FORK_DEXES!.split(',').includes(t.dex)) : chain.targets);
 /** Pools the app put a position into (for FORK_REBALANCE). */
 const created: PoolInfo[] = [];
-for (const { dex, keys, other, nextIdSlot, amount: put = '300', address } of targets) {
+for (const { dex, keys, other, nextIdSlot, amount: put = AMOUNT, address, feePool } of targets) {
   if (nextIdSlot !== undefined) {
     const manager = dexContracts(dex, CHAIN_ID)!.positionManager;
     const slot = `0x${nextIdSlot.toString(16)}`;
@@ -393,7 +400,7 @@ for (const { dex, keys, other, nextIdSlot, amount: put = '300', address } of tar
     try {
       const tokens: [string, string] = [getAddress(other ?? WRAPPED), STABLE];
       const found = await trader.poolInfo(
-        keyedByTickSpacing(dex) ? { chainId: CHAIN_ID, dex, tokens, tickSpacing: key } : { chainId: CHAIN_ID, dex, tokens, fee: key, address },
+        keyedByTickSpacing(dex) ? { chainId: CHAIN_ID, dex, tokens, tickSpacing: key } : { chainId: CHAIN_ID, dex, tokens, fee: key, address, feePool },
       );
       const stableIs0 = getAddress(found.token0.address) === getAddress(STABLE);
       plan = await trader.planCreate({
@@ -447,7 +454,10 @@ for (const { dex, keys, other, nextIdSlot, amount: put = '300', address } of tar
     if (rewardServer(dex)?.notices) assert.ok(told, `${dex}: Meldung an den Server`);
     else assert.ok(!told, `${dex}: keine Meldung an den Server`);
   }
-  if (farmingDex(dex)) {
+  if (feePool) {
+    assert.equal(info.key, FEE_POOL_KEY, `${dex}: Gebühren-Pool`);
+    assert.ok(!info.farm && !result.staked, `${dex}: ohne Farm`);
+  } else if (farmingDex(dex)) {
     // farmed: the NFT stays in the wallet, the position manager names the farming center
     assert.ok(info.farm && result.staked, `${dex}: in die Farm gebracht`);
     assert.equal(getAddress(await npm.tokenFarmedIn(BigInt(result.tokenId))), getAddress(info.farm.center), `${dex}: in der Farm`);
@@ -469,7 +479,7 @@ for (const { dex, keys, other, nextIdSlot, amount: put = '300', address } of tar
 const plainV3 = (dex: DexId) =>
   isV3Style(dex) && !dexInfo(dex).gauges && !farmingDex(dex) && !masterChefDex(dex) && !dexInfo(dex).positionRewards && !dexInfo(dex).walletRewards;
 if (process.env.FORK_REBALANCE) {
-  const info = created.find((c) => plainV3(c.dex));
+  const info = created.find((c) => plainV3(c.dex) || (hasFeePools(c.dex) && c.key === FEE_POOL_KEY));
   assert.ok(info, 'FORK_REBALANCE: ein Pool eines einfachen V3-DEX');
   const adapter = dexAdapter(info.dex);
   const npmAddress = dexContracts(info.dex, CHAIN_ID)!.positionManager;
@@ -490,8 +500,8 @@ if (process.env.FORK_REBALANCE) {
   const upper = lower + 10 * spacing;
   // what is left of the stablecoin after the creates, at most 300
   const left = (await token(STABLE).balanceOf(me)) as bigint;
-  const amount = left < stableUnits('300') ? (left * 9n) / 10n : stableUnits('300');
-  assert.ok(amount >= stableUnits('20'), `FORK_REBALANCE: nur ${formatUnits(left, stableDecimals)} ${chain.stableSymbol} übrig`);
+  const amount = left < stableUnits(AMOUNT) ? (left * 9n) / 10n : stableUnits(AMOUNT);
+  assert.ok(amount >= stableUnits(AMOUNT) / 15n, `FORK_REBALANCE: nur ${formatUnits(left, stableDecimals)} ${chain.stableSymbol} übrig`);
   const send = async (tx: Promise<{ hash: string; wait: () => Promise<{ status: number | null; logs: readonly { address: string; topics: readonly string[] }[] } | null> }>) => {
     const receipt = await (await tx).wait();
     assert.equal(receipt?.status, 1, 'Transaktion gescheitert');

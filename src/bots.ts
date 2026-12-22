@@ -258,6 +258,8 @@ export interface MoveTarget {
   tokens: string[];
   fee?: number;
   tickSpacing?: number;
+  /** Thena, KittenSwap: the pair's fee pool. */
+  feePool?: boolean;
   address?: string;
   /** Id of the pool in the finder. */
   poolId: string;
@@ -1513,7 +1515,7 @@ export const BOT_GUIDES: Record<BotKind, BotGuide> = {
   },
   trader: {
     short:
-      'Lernt aus über 300 bekannten Einstiegen (Trendfolge, Ausbrüche, Rückkehr zum Mittel, Kerzenmuster, Fibonacci), handelt nur den mit echtem Vorteil nach Kosten und steigt Level für Level auf: Road to Glory.',
+      'Lernt aus über 300 bekannten Einstiegen (Trendfolge, Ausbrüche, Rückkehr zum Mittel, Kerzenmuster, Fibonacci), handelt nur den mit echtem Vorteil nach Kosten und steigt Level für Level auf: Road to Glory. Im Rückblick über 33 Coins lag er meist im Minus und blieb auf dem Papier: zum Zuschauen gut, für echte Gewinne ist der Portfolio-Trader die bessere Wahl.',
     when:
       'Lernt bei jeder geschlossenen Kerze (1 Stunde, 4 Stunden oder 1 Tag), etwa eine Minute nach ihrem Schluss. Stopp, Ziel und Trailing-Stopp einer offenen Position prüft er bei jedem Durchlauf (im Hintergrund etwa jede Minute).',
     what:

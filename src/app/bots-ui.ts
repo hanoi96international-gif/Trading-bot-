@@ -120,7 +120,7 @@ export interface BotPosition {
   /** A position on Solana: a protection can watch it, the pool switcher does not know it. */
   solana?: boolean;
   /** Its pool (DEX and fee tier or tick spacing), to compare it with the pool finder's (the pool switcher). */
-  ref?: { dex: DexId; fee?: number; tickSpacing?: number };
+  ref?: { dex: DexId; fee?: number; tickSpacing?: number; feePool?: boolean; address?: string };
 }
 
 const KIND_ICONS: Record<BotKind, IconName> = { dca: 'sprout', order: 'target', gas: 'fuel', yield: 'vault', harvest: 'gift', guard: 'shield', switch: 'rebalance', trader: 'medal', portfolio: 'trend', carry: 'swap' };

@@ -101,6 +101,8 @@ export interface ContractSettings {
   wrappedGas?: string;
   /** Only for tests: how long another pool must stay better before the pool switcher moves (a day in the app). */
   switchHoldSeconds?: number;
+  /** Only for tests: the pause between two of GeckoTerminal's DEX pages (dex-pages.ts). */
+  pagePauseMs?: number;
 }
 
 export const DEFAULT_CONTRACTS: ContractSettings = {

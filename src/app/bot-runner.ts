@@ -188,7 +188,7 @@ import {
   simulateMerklClaim,
 } from '../merkl.ts';
 import { knownTokens } from '../prices.ts';
-import { dexInfo, isDexId, keyedByTickSpacing } from '../dexes.ts';
+import { FEE_POOL_KEY, dexInfo, hasFeePools, isDexId, keyedByTickSpacing } from '../dexes.ts';
 import { positionLabel } from '../fables.ts';
 import { type FinderPool, comparableApy as comparableApyOf, findPool } from '../pools.ts';
 import type { PositionView } from '../rebalancer.ts';
@@ -283,7 +283,7 @@ class MoveGone extends Error {}
 function finderPoolName(pool: FinderPool): string {
   const dex = pool.bot;
   if (dex) {
-    const key = keyedByTickSpacing(dex) ? pool.tickSpacing : pool.fee;
+    const key = hasFeePools(dex) ? (pool.feePool ? FEE_POOL_KEY : 0) : keyedByTickSpacing(dex) ? pool.tickSpacing : pool.fee;
     if (key !== undefined) return `${dexInfo(dex).name} ${keyLabel(dex, key)}`;
   }
   return `${pool.dex}${pool.poolMeta ? ` ${pool.poolMeta.replace(/\s*-\s*dynamic fee$/i, '')}` : ''}`;
@@ -1435,10 +1435,10 @@ export class BotRunner {
     const tokens = view?.tokenAddresses?.slice(0, 2);
     if (!view || !tokens || tokens.length < 2) throw new BotSkip('Die Position ist noch nicht gelesen.');
     const dex = slotDex(slot.settings);
-    const ref = { chainId: slot.chainId, tokens, dex, fee: view.feeTier, tickSpacing: view.tickSpacing };
+    const ref = { chainId: slot.chainId, tokens, dex, fee: view.feeTier, tickSpacing: view.tickSpacing, feePool: view.feePool, address: view.pool };
     this.hooks.refreshFinder(SWITCH_FINDER_MAX_AGE_MS);
     const pools = this.hooks.finder().pools;
-    const fromName = `${dexInfo(dex).name} ${keyLabel(dex, keyedByTickSpacing(dex) ? view.tickSpacing : (view.feeTier ?? 0))}`;
+    const fromName = `${dexInfo(dex).name} ${keyLabel(dex, view.feePool ? FEE_POOL_KEY : keyedByTickSpacing(dex) ? view.tickSpacing : (view.feeTier ?? 0))}`;
     if (!findPool(pools, ref)) {
       Object.assign(state, switchHeld(state, undefined, now));
       state.note = pools.length
@@ -1528,6 +1528,7 @@ export class BotRunner {
       dex: targetDex,
       tokens: [...better.tokens!],
       ...(better.fee !== undefined ? { fee: better.fee } : {}),
+      ...(better.feePool ? { feePool: true } : {}),
       ...(better.tickSpacing !== undefined ? { tickSpacing: better.tickSpacing } : {}),
       ...(better.address ? { address: better.address } : {}),
       poolId: better.id,
@@ -1563,6 +1564,7 @@ export class BotRunner {
             tokens: [...tokens],
             ...(view.feeTier !== undefined ? { fee: view.feeTier } : {}),
             tickSpacing: view.tickSpacing,
+            ...(view.feePool ? { feePool: true } : {}),
             poolId: current.id,
             name: fromName,
             apr: candidate.currentApr,
@@ -1631,6 +1633,7 @@ export class BotRunner {
         tokens: target.tokens,
         ...(target.fee !== undefined ? { fee: target.fee } : {}),
         ...(target.tickSpacing !== undefined ? { tickSpacing: target.tickSpacing } : {}),
+        ...(target.feePool ? { feePool: true } : {}),
         ...(target.address ? { address: target.address } : {}),
       });
     } catch (error) {
@@ -1948,6 +1951,7 @@ export class BotRunner {
           tokens: target.tokens,
           ...(target.fee !== undefined ? { fee: target.fee } : {}),
           ...(target.tickSpacing !== undefined ? { tickSpacing: target.tickSpacing } : {}),
+        ...(target.feePool ? { feePool: true } : {}),
           ...(target.address ? { address: target.address } : {}),
         });
         const paid0 = paidOf(info.token0.address);

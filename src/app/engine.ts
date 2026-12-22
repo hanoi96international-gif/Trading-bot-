@@ -2,11 +2,11 @@
 // each chain has its own connection and its own nonce sequence of the one wallet.
 // A cycle is one pass over all positions; the host (Android alarms or a timer) decides when the next one runs.
 import { Contract, type JsonRpcApiProvider, Wallet, ZeroAddress, formatEther, getAddress, parseEther } from 'ethers';
-import { ERC20_ABI } from '../abis.ts';
+import { ERC20_ABI, V4_POSITION_MANAGER_ABI } from '../abis.ts';
 import { dexAdapter, factoryOf } from '../dex-adapter.ts';
 import { BOT_DEX_IDS, type DexId, dexInfo, isDexId } from '../dexes.ts';
 import { type BigBlockSwitch, Chain, SendLock, describeError } from '../chain.ts';
-import { chainInfo, chainLabel } from '../chains.ts';
+import { CHAINS, chainInfo, chainLabel } from '../chains.ts';
 import { type Config, ConfigError } from '../config.ts';
 import { isInRange } from '../math.ts';
 import { type CoreRequest, HyperBigBlocks } from '../hypercore-blocks.ts';
@@ -18,7 +18,8 @@ import { type Notifier, sendTelegram, timestamp } from '../notify.ts';
 import { type PnlSource, type PnlValue, finalResult, totalProfitAndLoss } from '../pnl.ts';
 import { type AprView, type BotStatus, NotInWalletError, PositionGoneError, Rebalancer, watchDelay } from '../rebalancer.ts';
 import { type HistoryEntry, type PaidToken, type Payout, StateStore, type Stats } from '../state.ts';
-import { UniswapV4, findOwnedPositions, hookProblem, isNativeCurrency } from '../uniswap-v4.ts';
+import { type OwnedPositions, UniswapV4, findOwnedPositions, hookProblem, isNativeCurrency } from '../uniswap-v4.ts';
+import { type OwnerScan, parseOwnerScan, scanOwnedIds } from '../owner-scan.ts';
 import {
   FABLES_INDEXER_URL,
   FablesLedger,
@@ -28,6 +29,7 @@ import {
   parseIndexerRanges,
   parseLogScan,
   scanFablesRanges,
+  FABLES_MIRROR_APR_URL,
   fablesAprUrl,
   fablesEpoch,
   parseStakedApr,
@@ -239,6 +241,7 @@ const REMOVED_KEY = 'entfernt';
 const BIG_BLOCKS_KEY = 'grosseBloecke';
 /** Where the search for the wallet's Fables ranges in the logs ended, and what it found (per wallet). */
 const FABLES_SCAN_KEY = 'fablesSuche';
+const V4_SCAN_KEY = 'v4Suche';
 const MAX_REMOVED = 300;
 
 interface RemovedPosition {
@@ -600,6 +603,12 @@ export class Engine {
     this.opts.platform.storage.remove(this.removedKey());
     for (const chainId of this.bigBlockSwitches.keys()) this.opts.platform.storage.remove(this.bigBlocksKey(chainId));
     this.opts.platform.storage.remove(this.fablesScanKey());
+    for (const { id } of CHAINS) this.opts.platform.storage.remove(this.v4ScanKey(id));
+  }
+
+  /** Where the search of the wallet's Uniswap V4 positions keeps what it read (src/owner-scan.ts). */
+  private v4ScanKey(chainId: string): string {
+    return `${V4_SCAN_KEY}:${chainId}:${this.address.toLowerCase()}`;
   }
 
   private fablesScanKey(): string {
@@ -1056,13 +1065,13 @@ export class Engine {
     };
     if (dex === 'fables') return { found: await this.findFables(chainId, provider, symbol), complete: true };
     if (dex === 'uniswap-v4') {
-      // V4 positions cannot be listed by index: the Transfer logs of the recent blocks show them
+      // V4 positions cannot be listed by index: the owners are read from the manager's storage (src/owner-scan.ts)
       if (!contracts.stateView) return { found: [], complete: true };
       const v4 = new UniswapV4(
         { positionManager: npmAddress, stateView: contracts.stateView, quoter: contracts.quoter, swapRouter: contracts.swapRouter },
         provider,
       );
-      const { ids, complete } = await findOwnedPositions(provider, npmAddress, this.address);
+      const { ids, complete } = await this.ownedV4(chainId, provider, npmAddress);
       const open = ids.filter((tokenId) => !this.manages(chainId, tokenId.toString(), dex) && !this.removedByHand(chainId, tokenId.toString(), dex));
       const positions = await Promise.all(open.map((tokenId) => v4.position(tokenId)));
       // pools with a hook that may change amounts are not for the bot
@@ -1134,6 +1143,43 @@ export class Engine {
       }),
     );
     return { found: found.filter((position): position is FoundPosition => position !== undefined), complete: true };
+  }
+
+  /**
+   * The wallet's Uniswap V4 positions on a chain, all of them: the ids read from the manager's storage, newest first.
+   * A search that ran out of time goes on at the next one. An RPC that cannot run that read: the Transfer logs of the
+   * recent blocks.
+   */
+  private async ownedV4(chainId: string, provider: JsonRpcApiProvider, npmAddress: string): Promise<OwnedPositions> {
+    const npm = new Contract(npmAddress, V4_POSITION_MANAGER_ABI, provider);
+    const [balance, next] = (await Promise.all([npm.balanceOf(this.address), npm.nextTokenId()])) as [bigint, bigint];
+    const count = Number(balance);
+    const key = this.v4ScanKey(chainId);
+    const storage = this.opts.platform.storage;
+    if (count === 0) {
+      if (storage.get(key) !== undefined) storage.remove(key);
+      return { ids: [], complete: true };
+    }
+    let kept: OwnerScan | undefined;
+    try {
+      kept = parseOwnerScan(JSON.parse(storage.get(key) ?? 'null'));
+    } catch {
+      kept = undefined;
+    }
+    try {
+      return await scanOwnedIds(provider, npmAddress, this.address, {
+        count,
+        next: Number(next),
+        kept,
+        stillOwned: async (ids) => {
+          const owners = await Promise.all(ids.map((id) => npm.ownerOf(id).then(getAddress, () => undefined)));
+          return ids.filter((_, index) => owners[index] === this.address);
+        },
+        keep: (scan) => storage.set(key, JSON.stringify(scan)),
+      });
+    } catch {
+      return findOwnedPositions(provider, npmAddress, this.address);
+    }
   }
 
   /**
@@ -1261,19 +1307,23 @@ export class Engine {
 
   /**
    * Fables: the APR staked liquidity in range of a pool earned in the last settled week, from fables.fi (what the
-   * stream paid, not an estimate). Undefined until it is read (it is fetched in the background, the app redraws then),
-   * and always where the app may not ask fables.fi (the web app: no CORS).
+   * stream paid, not an estimate). Undefined until it is read (it is fetched in the background, the app redraws then).
+   * The web app may not ask fables.fi (no CORS): it reads the copy scripts/fables-spiegel.mjs publishes.
    */
   fablesStakedApr(poolId: string): number | undefined {
     const epoch = fablesEpoch() - 1;
     const known = this.fablesAprs;
     const request = this.opts.apiRequest;
-    if (known?.epoch !== epoch && request && this.opts.fablesDirect !== false && Date.now() - this.fablesAprAsked > 10 * 60_000) {
+    const mirror = this.opts.fablesDirect === false;
+    if (known?.epoch !== epoch && request && Date.now() - this.fablesAprAsked > 10 * 60_000) {
       this.fablesAprAsked = Date.now();
-      void request({ method: 'GET', url: fablesAprUrl(epoch) }, 30_000)
+      void request({ method: 'GET', url: mirror ? FABLES_MIRROR_APR_URL : fablesAprUrl(epoch) }, 30_000)
         .then((response) => {
           if (response.status !== 200) return;
-          const markets = parseStakedApr(JSON.parse(response.body) as unknown);
+          const body = JSON.parse(response.body) as unknown;
+          // the copy of another week (fables.fi settled the last one just now): the finder's number until it is there
+          if (mirror && (body as { epoch?: unknown })?.epoch !== epoch) return;
+          const markets = parseStakedApr(body);
           if (!markets.size) return;
           this.fablesAprs = { epoch, markets };
           this.opts.onChange?.();

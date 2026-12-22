@@ -46,6 +46,8 @@ export const FABLES_INDEXER_URL = `${FABLES_SITE}/api/indexer`;
 export function fablesAprUrl(epoch: number): string {
   return `${FABLES_SITE}/api/staked-apr?week=${epoch}&v=3`;
 }
+/** The same from the copy next to the proofs (the web app: fables.fi allows no other site); names its week. */
+export const FABLES_MIRROR_APR_URL = `${FABLES_MIRROR_URL}/apr.json`;
 /** Page of a pool on fables.fi. */
 export function fablesPoolUrl(poolId: string): string {
   return `${FABLES_SITE}/deposit/${poolId}`;

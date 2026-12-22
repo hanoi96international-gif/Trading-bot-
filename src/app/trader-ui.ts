@@ -34,7 +34,7 @@ const EXIT_NAMES: Record<string, string> = {
 /** Everything of the learning trader below the common part of its card. */
 export function traderBlock(bot: TraderBot, state: BotState, learner: LearnerState | undefined, hooks: TraderViewHooks): HTMLElement {
   const symbol = tokenLabel(bot, bot.token);
-  const parts: Child[] = [roadToGlory(bot, learner), budgetBox(bot, state, hooks)];
+  const parts: Child[] = [roadToGlory(bot, learner), measuredNote(), budgetBox(bot, state, hooks)];
   if (learner?.halted) {
     parts.push(
       h('p', { class: 'alert warn small trader-halted' }, icon('shield'), learner.halted),
@@ -62,6 +62,16 @@ export function traderBlock(bot: TraderBot, state: BotState, learner: LearnerSta
   }
   parts.push(hooks.folded(`trader-honest-${bot.id}`, 'Ehrlich gesagt', honestList()));
   return h('div', { class: 'trader-block' }, ...parts);
+}
+
+/** What the measurement over many coins gave, in plain sight (not only behind "Ehrlich gesagt"). */
+function measuredNote(): HTMLElement {
+  return h(
+    'p',
+    { class: 'small muted trader-measured' },
+    h('strong', {}, 'Gemessen: '),
+    'Im Rückblick über 33 Coins (Tageskerzen, 0,3 % Kosten je Tausch) lag der Lern-Trader im Mittel 17 % im Minus, nur 4 Coins waren im Plus, und keiner erreichte das Level „Trader“ für echtes Geld. Der Portfolio-Trader schnitt klar besser ab.',
+  );
 }
 
 // ------------------------------------------------------------------ road to glory

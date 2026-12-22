@@ -6,7 +6,8 @@ import { BrowserWallet } from './browser-wallet.ts';
 import { type AppPlatform, StorageError, nativePlatform } from './device.ts';
 import { type CycleHost, CycleDriver, Engine, LogBuffer } from './engine.ts';
 import { chainLabel } from '../chains.ts';
-import type { DexId } from '../dexes.ts';
+import { type DexId, dexContracts } from '../dexes.ts';
+import { type PoolKey, UniswapV4 } from '../uniswap-v4.ts';
 import {
   type AppSettings,
   UnmanageableError,
@@ -22,6 +23,7 @@ import {
 import { ChainPools, gaugeTargets } from './chain-pools.ts';
 import { PostRpcProvider } from './platform.ts';
 import { PoolFinder } from './pool-finder.ts';
+import { DexPages } from './dex-pages.ts';
 import { RwaMarket } from './rwa-market.ts';
 import { HlFunds } from './hl-funds.ts';
 import { AppUi, errorText, runningLabel } from './ui.ts';
@@ -218,7 +220,23 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     // the wallet's oracle prices a farm's reward the farms themselves do not (called once the list is read)
     (chainId: string, token: string): Promise<number | undefined> => ui.tokenUsd(chainId, token),
   );
-  const poolFinder = new PoolFinder(platform, () => ui.update(), rwaMarket, chainPools, (chainId, poolId) => ui.v4Hook(chainId, poolId));
+  // fee and hook of a Uniswap V4 pool by its id, from its chain's position manager (no wallet needed)
+  const v4Readers = new Map<string, UniswapV4>();
+  const v4Key = async (chainId: string, poolId: string): Promise<PoolKey> => {
+    const contracts = dexContracts('uniswap-v4', chainId);
+    if (!contracts?.stateView) throw new Error('Uniswap V4 gibt es dort nicht');
+    const url = rpcUrlOf(settings, chainId);
+    let reader = v4Readers.get(`${chainId}|${url}`);
+    if (!reader) {
+      const provider = new PostRpcProvider(url, platform.post, BigInt(chainId), { fallbacks: rpcFallbacksOf(settings, chainId) });
+      reader = new UniswapV4({ ...contracts, stateView: contracts.stateView }, provider);
+      v4Readers.set(`${chainId}|${url}`, reader);
+    }
+    return reader.poolKey(poolId.toLowerCase());
+  };
+  // GeckoTerminal's pages of the DEXes DefiLlama has no pools of
+  const dexPages = new DexPages(platform, v4Key, contracts.pagePauseMs === undefined ? undefined : { between: contracts.pagePauseMs, retry: contracts.pagePauseMs });
+  const poolFinder = new PoolFinder(platform, () => ui.update(), rwaMarket, chainPools, async (chainId, poolId) => (await v4Key(chainId, poolId)).hooks, dexPages);
   const ui: AppUi = new AppUi(root, {
     poolFinder,
     rwaMarket,

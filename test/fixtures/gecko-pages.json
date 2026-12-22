@@ -1,0 +1,282 @@
+{
+ "robinhood": {
+  "data": [
+   {
+    "id": "robinhood_0x51b6ca77deae9f17c1d89edfb301ae50053c57a5",
+    "type": "pool",
+    "attributes": {
+     "name": "PONS / WETH 1%",
+     "address": "0x51b6ca77deae9f17c1d89edfb301ae50053c57a5",
+     "reserve_in_usd": "397148.6198",
+     "pool_created_at": "2026-08-06T21:01:23Z",
+     "volume_usd": {
+      "h24": "2396952.42106008"
+     }
+    },
+    "relationships": {
+     "base_token": {
+      "data": {
+       "id": "robinhood_0x39dbed3a2bd333467115de45665cc57f813c4571",
+       "type": "token"
+      }
+     },
+     "quote_token": {
+      "data": {
+       "id": "robinhood_0x0bd7d308f8e1639fab988df18a8011f41eacad73",
+       "type": "token"
+      }
+     },
+     "dex": {
+      "data": {
+       "id": "ramses-v3-robinhood",
+       "type": "dex"
+      }
+     }
+    }
+   },
+   {
+    "id": "robinhood_0x38453c115607463ac284820ce959831042f3df4e",
+    "type": "pool",
+    "attributes": {
+     "name": "SPY / USDG 0.01%",
+     "address": "0x38453c115607463ac284820ce959831042f3df4e",
+     "reserve_in_usd": "262594.1266",
+     "pool_created_at": "2026-08-19T22:11:37Z",
+     "volume_usd": {
+      "h24": "782890.854414221"
+     }
+    },
+    "relationships": {
+     "base_token": {
+      "data": {
+       "id": "robinhood_0x117cc2133c37b721f49de2a7a74833232b3b4c0c",
+       "type": "token"
+      }
+     },
+     "quote_token": {
+      "data": {
+       "id": "robinhood_0x5fc5360d0400a0fd4f2af552add042d716f1d168",
+       "type": "token"
+      }
+     },
+     "dex": {
+      "data": {
+       "id": "ramses-v3-robinhood",
+       "type": "dex"
+      }
+     }
+    }
+   }
+  ]
+ },
+ "polygon_pos": {
+  "data": [
+   {
+    "id": "polygon_pos_0x5fe84b85ba7dea0fbc8c4571491aca80d97f5e01",
+    "type": "pool",
+    "attributes": {
+     "name": "GEOD / USDT 0.3%",
+     "address": "0x5fe84b85ba7dea0fbc8c4571491aca80d97f5e01",
+     "reserve_in_usd": "372426.1999",
+     "pool_created_at": "2023-06-11T03:14:34Z",
+     "volume_usd": {
+      "h24": "107154.225820321"
+     }
+    },
+    "relationships": {
+     "base_token": {
+      "data": {
+       "id": "polygon_pos_0xac0f66379a6d7801d7726d5a943356a172549adb",
+       "type": "token"
+      }
+     },
+     "quote_token": {
+      "data": {
+       "id": "polygon_pos_0xc2132d05d31c914a87c6611c10748aeb04b58e8f",
+       "type": "token"
+      }
+     },
+     "dex": {
+      "data": {
+       "id": "quickswap_v3",
+       "type": "dex"
+      }
+     }
+    }
+   },
+   {
+    "id": "polygon_pos_0xeecb5db986c20a8c88d8332e7e252a9671565751",
+    "type": "pool",
+    "attributes": {
+     "name": "USDC / USDC",
+     "address": "0xeecb5db986c20a8c88d8332e7e252a9671565751",
+     "reserve_in_usd": "27786.4016",
+     "pool_created_at": "2023-10-22T19:14:54Z",
+     "volume_usd": {
+      "h24": "24467.381516889"
+     }
+    },
+    "relationships": {
+     "base_token": {
+      "data": {
+       "id": "polygon_pos_0x3c499c542cef5e3811e1192ce70d8cc03d5c3359",
+       "type": "token"
+      }
+     },
+     "quote_token": {
+      "data": {
+       "id": "polygon_pos_0x2791bca1f2de4661ed88a30c99a7a9449aa84174",
+       "type": "token"
+      }
+     },
+     "dex": {
+      "data": {
+       "id": "quickswap_v3",
+       "type": "dex"
+      }
+     }
+    }
+   }
+  ]
+ },
+ "ink": {
+  "data": [
+   {
+    "id": "ink_0x92775802e55807c33896544db8e5d71ef062fd73528764883dbc66b4274676c1",
+    "type": "pool",
+    "attributes": {
+     "name": "kBTC / USDC",
+     "address": "0x92775802e55807c33896544db8e5d71ef062fd73528764883dbc66b4274676c1",
+     "reserve_in_usd": "621158.959",
+     "pool_created_at": "2026-10-05T15:02:38Z",
+     "volume_usd": {
+      "h24": "976184.114510244"
+     }
+    },
+    "relationships": {
+     "base_token": {
+      "data": {
+       "id": "ink_0x73e0c0d45e048d25fc26fa3159b0aa04bfa4db98",
+       "type": "token"
+      }
+     },
+     "quote_token": {
+      "data": {
+       "id": "ink_0x2d270e6886d130d724215a266106e6832161eaed",
+       "type": "token"
+      }
+     },
+     "dex": {
+      "data": {
+       "id": "uniswap-v4-ink",
+       "type": "dex"
+      }
+     }
+    }
+   },
+   {
+    "id": "ink_0xd13abb0e58f9185f1f4cc59264ec30bbfe5f06fe0b8c996aa46d46daa63519aa",
+    "type": "pool",
+    "attributes": {
+     "name": "$Ooze / ETH 0.008%",
+     "address": "0xd13abb0e58f9185f1f4cc59264ec30bbfe5f06fe0b8c996aa46d46daa63519aa",
+     "reserve_in_usd": "3.2297",
+     "pool_created_at": "2026-12-21T17:59:41Z",
+     "volume_usd": {
+      "h24": "58409.7422283036"
+     }
+    },
+    "relationships": {
+     "base_token": {
+      "data": {
+       "id": "ink_0xc8d95f4099537a90e98b8480d0951840987b2919",
+       "type": "token"
+      }
+     },
+     "quote_token": {
+      "data": {
+       "id": "ink_0x0000000000000000000000000000000000000000",
+       "type": "token"
+      }
+     },
+     "dex": {
+      "data": {
+       "id": "uniswap-v4-ink",
+       "type": "dex"
+      }
+     }
+    }
+   },
+   {
+    "id": "ink_0xdeb0e93e49b1fed5cc76a10c5e86033223161e48ca2ce4b68a530f2274348200",
+    "type": "pool",
+    "attributes": {
+     "name": "khype / USDC 0.25%",
+     "address": "0xdeb0e93e49b1fed5cc76a10c5e86033223161e48ca2ce4b68a530f2274348200",
+     "reserve_in_usd": "187737.0724",
+     "pool_created_at": "2026-09-11T14:42:01Z",
+     "volume_usd": {
+      "h24": "57016.9275466164"
+     }
+    },
+    "relationships": {
+     "base_token": {
+      "data": {
+       "id": "ink_0xad09cd20e513e4d8cb78036f77ab9afde8555929",
+       "type": "token"
+      }
+     },
+     "quote_token": {
+      "data": {
+       "id": "ink_0x2d270e6886d130d724215a266106e6832161eaed",
+       "type": "token"
+      }
+     },
+     "dex": {
+      "data": {
+       "id": "uniswap-v4-ink",
+       "type": "dex"
+      }
+     }
+    }
+   }
+  ]
+ },
+ "bsc": {
+  "data": [
+   {
+    "id": "bsc_0x1a9b68ca1dcacb106c4b853e2d9c915f0cfe2e56",
+    "type": "pool",
+    "attributes": {
+     "name": "O / USDT 0.01%",
+     "address": "0x1a9b68ca1dcacb106c4b853e2d9c915f0cfe2e56",
+     "reserve_in_usd": "1335135.6203",
+     "pool_created_at": "2026-06-15T07:36:45Z",
+     "volume_usd": {
+      "h24": "5419594.79677976"
+     }
+    },
+    "relationships": {
+     "base_token": {
+      "data": {
+       "id": "bsc_0x500a02a20b0b0a3f3efccfc0559543f5743bd1c4",
+       "type": "token"
+      }
+     },
+     "quote_token": {
+      "data": {
+       "id": "bsc_0x55d398326f99059ff775485246999027b3197955",
+       "type": "token"
+      }
+     },
+     "dex": {
+      "data": {
+       "id": "pancakeswap-v3-bsc",
+       "type": "dex"
+      }
+     }
+    }
+   }
+  ]
+ }
+}

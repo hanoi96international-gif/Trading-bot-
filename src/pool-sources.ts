@@ -12,6 +12,8 @@ import {
   type MerklRewards,
   type PoolSource,
   MAX_APY,
+  MAX_FEE,
+  MIN_TVL_USD,
   classify,
   depositable,
   dexName,
@@ -413,7 +415,12 @@ const GECKO_NETWORKS: Record<string, string> = {
   avax: '43114',
   robinhood: '4663',
   hyperevm: '999',
+  unichain: '130',
+  ink: '57073',
+  'x-layer': '196',
 };
+/** The networks whose trending pools the finder reads (the others only have their DEX pages, GECKO_PAGES). */
+const TRENDING_NETWORKS = ['eth', 'optimism', 'bsc', 'polygon_pos', 'base', 'arbitrum', 'avax', 'robinhood', 'hyperevm'];
 
 /**
  * GeckoTerminal's ids of the DEXes the bot can manage, with DefiLlama's slug of each. Not Aero (its pools are told
@@ -442,7 +449,31 @@ const GECKO_DEXES: Record<string, { dex: DexId; project: string }> = {
   'camelot-v3': { dex: 'camelot-v3', project: 'camelot-v3' },
   quickswap_v3: { dex: 'quickswap-v3', project: 'quickswap-v3' },
   'uniswap-v3-robinhood': { dex: 'uniswap-v3', project: 'uniswap-v3' },
+  'uniswap-v3-unichain': { dex: 'uniswap-v3', project: 'uniswap-v3' },
+  'pancakeswap-v3-robinhood': { dex: 'pancake-v3', project: 'pancakeswap-amm-v3' },
+  'ramses-v3-robinhood': { dex: 'ramses-v3', project: 'ramses-v3' },
 };
+
+/** GeckoTerminal's ids of Uniswap V4 where the finder reads its pages: fee and hook come from the chain (GeckoV4Pool). */
+const GECKO_V4 = new Set(['uniswap-v4-ink', 'uniswap-v4-unichain', 'uniswap-v4-x-layer']);
+
+/**
+ * DEXes of the bot DefiLlama has no pools of (22.12.2026, checked with its list): GeckoTerminal's pools with the most
+ * volume of the last day, 20 a page. PancakeSwap V3 on BNB Chain (without a CAKE farm), Uniswap V3 on Unichain and V4 on
+ * Ink and X Layer, Ramses V3 and PancakeSwap V3 on Robinhood Chain, QuickSwap V3 and SushiSwap V3 on Polygon; Unichain's
+ * V4 pools DefiLlama has only a few of. SushiSwap on OP Mainnet is left out (its largest pool holds 50,000 $).
+ */
+export const GECKO_PAGES: readonly { network: string; dex: string; pages: number }[] = [
+  { network: 'robinhood', dex: 'ramses-v3-robinhood', pages: 2 },
+  { network: 'unichain', dex: 'uniswap-v3-unichain', pages: 1 },
+  { network: 'bsc', dex: 'pancakeswap-v3-bsc', pages: 5 },
+  { network: 'ink', dex: 'uniswap-v4-ink', pages: 2 },
+  { network: 'x-layer', dex: 'uniswap-v4-x-layer', pages: 1 },
+  { network: 'unichain', dex: 'uniswap-v4-unichain', pages: 1 },
+  { network: 'polygon_pos', dex: 'quickswap_v3', pages: 1 },
+  { network: 'polygon_pos', dex: 'sushiswap-v3-polygon', pages: 1 },
+  { network: 'robinhood', dex: 'pancakeswap-v3-robinhood', pages: 1 },
+];
 
 export const GECKO_API = 'https://api.geckoterminal.com/api/v2';
 
@@ -454,7 +485,18 @@ export function geckoPoolUrl(chainId: string, address: string): string | undefin
 
 /** The trending pools of each network (20 a page, the API allows 30 calls a minute). */
 export function geckoUrls(): { network: string; url: string }[] {
-  return Object.keys(GECKO_NETWORKS).map((network) => ({ network, url: `${GECKO_API}/networks/${network}/trending_pools?page=1` }));
+  return TRENDING_NETWORKS.map((network) => ({ network, url: `${GECKO_API}/networks/${network}/trending_pools?page=1` }));
+}
+
+/** The calls for the pages of GECKO_PAGES: the first page of every DEX before the further ones. */
+export function geckoPageUrls(): { network: string; url: string }[] {
+  const urls: { network: string; page: number; url: string }[] = [];
+  for (const { network, dex, pages } of GECKO_PAGES) {
+    for (let page = 1; page <= pages; page++) {
+      urls.push({ network, page, url: `${GECKO_API}/networks/${network}/dexes/${dex}/pools?page=${page}&sort=h24_volume_usd_desc` });
+    }
+  }
+  return urls.sort((a, b) => a.page - b.page).map(({ network, url }) => ({ network, url }));
 }
 
 /** A trending pool, also of a DEX the finder does not take it from (it marks the entry of another source). */
@@ -503,6 +545,98 @@ export function parseGeckoTopPools(raw: unknown, network: string): FinderPool[] 
   return pools;
 }
 
+/** A Uniswap V4 pool of a GeckoTerminal page: its fee and hook are not named, the chain knows them by the pool id. */
+export interface GeckoV4Pool {
+  chainId: string;
+  network: string;
+  /** Pool id. */
+  address: string;
+  symbols: [string, string];
+  tokens: [string, string];
+  tvlUsd: number;
+  volumeUsd1d: number;
+  createdAt?: number;
+}
+
+/**
+ * One page of a DEX's pools at GeckoTerminal: the entries of the V3-style pools (at least `minTvlUsd`: the pages go by
+ * volume, down to pools with nothing in them), and the Uniswap V4 pools still to be asked on the chain.
+ */
+export function parseGeckoPage(raw: unknown, network: string, minTvlUsd = MIN_TVL_USD): { pools: FinderPool[]; v4: GeckoV4Pool[] } {
+  const list = (raw as { data?: unknown } | undefined)?.data;
+  if (!Array.isArray(list)) throw new Error('unerwartete Antwort');
+  const chainId = GECKO_NETWORKS[network];
+  const pools: FinderPool[] = [];
+  const v4: GeckoV4Pool[] = [];
+  if (!chainId) return { pools, v4 };
+  for (const item of list as GeckoPoolItem[]) {
+    const attributes = item?.attributes ?? {};
+    const tvlUsd = finite(attributes.reserve_in_usd);
+    if (tvlUsd === undefined || tvlUsd < minTvlUsd) continue;
+    if (!GECKO_V4.has(String(item?.relationships?.dex?.data?.id ?? ''))) {
+      const pool = geckoPool(item, network, chainId, false);
+      if (pool) pools.push(pool);
+      continue;
+    }
+    const read = geckoPair(item);
+    const address = typeof attributes.address === 'string' ? attributes.address.toLowerCase() : '';
+    const volumeUsd1d = finite((attributes.volume_usd as Record<string, unknown> | undefined)?.h24);
+    if (!read || !POOL_ID.test(address) || volumeUsd1d === undefined) continue;
+    const created = typeof attributes.pool_created_at === 'string' ? Date.parse(attributes.pool_created_at) : NaN;
+    v4.push({ chainId, network, address, symbols: read.symbols, tokens: read.tokens, tvlUsd, volumeUsd1d, ...(Number.isFinite(created) ? { createdAt: created } : {}) });
+  }
+  return { pools, v4 };
+}
+
+/**
+ * The finder's entry of a V4 pool with the key the chain has of it: only without a hook and with a fixed fee (the
+ * largest pools with a hook the bot may manage paid 1 to 6 % a year on 22.12.2026, and their hooks can refuse
+ * deposits; a dynamic fee is set by a hook). The liquidity gets all of the pool's fee, Uniswap's own comes on top.
+ */
+export function geckoV4Entry(pool: GeckoV4Pool, key: { currency0: string; currency1: string; fee: number; hooks: string }): FinderPool | undefined {
+  if (key.hooks !== ZERO || key.fee > MAX_FEE) return undefined;
+  const weth = knownWeth(pool.chainId)?.toLowerCase();
+  const norm = (token: string) => (token === ZERO && weth ? weth : token.toLowerCase());
+  const currencies = [key.currency0.toLowerCase(), key.currency1.toLowerCase()];
+  // GeckoTerminal may name the pool's native coin as the wrapped one: the pool's own currencies, in its order
+  const tokens = pool.tokens.map((token) => currencies.find((currency) => norm(currency) === norm(token)));
+  if (!tokens[0] || !tokens[1] || tokens[0] === tokens[1]) return undefined;
+  const fees = (pool.volumeUsd1d * key.fee) / 1_000_000;
+  const apy = (fees / pool.tvlUsd) * 365 * 100;
+  return entry({
+    source: 'geckoterminal',
+    chainId: pool.chainId,
+    dex: 'uniswap-v4',
+    project: 'uniswap-v4',
+    address: pool.address,
+    symbols: [...pool.symbols],
+    tokens: tokens as string[],
+    fee: key.fee,
+    tvlUsd: pool.tvlUsd,
+    apy,
+    apyBase: apy,
+    volumeUsd1d: pool.volumeUsd1d,
+    feesUsd1d: fees,
+    createdAt: pool.createdAt,
+    url: `https://www.geckoterminal.com/${pool.network}/pools/${pool.address}`,
+  });
+}
+
+/** Symbols and token addresses of a pool ("WETH / USDC 0.05%"), base first. */
+function geckoPair(item: GeckoPoolItem): { symbols: [string, string]; tokens: [string, string] } | undefined {
+  const name = typeof item?.attributes?.name === 'string' ? item.attributes.name : '';
+  const symbols = name
+    .replace(/\s+\d+(?:[.,]\d+)?\s*%\s*$/, '')
+    .split(/\s+\/\s+/)
+    .map((symbol) => symbol.trim());
+  const tokens = ['base_token', 'quote_token'].map((side) => {
+    const id = item?.relationships?.[side]?.data?.id;
+    return typeof id === 'string' ? tokenAddress(id.slice(id.lastIndexOf('_') + 1)) : undefined;
+  });
+  if (symbols.length !== 2 || symbols.some((symbol) => !symbol) || tokens.some((token) => !token)) return undefined;
+  return { symbols: symbols as [string, string], tokens: tokens as [string, string] };
+}
+
 function geckoPool(item: GeckoPoolItem, network: string, chainId: string, trending: boolean): FinderPool | undefined {
   const attributes = item?.attributes ?? {};
   const address = typeof attributes.address === 'string' ? attributes.address : '';
@@ -510,22 +644,16 @@ function geckoPool(item: GeckoPoolItem, network: string, chainId: string, trendi
   if (!dex || !ADDRESS.test(address) || !botOn(dex.dex, chainId)) return undefined;
   const name = typeof attributes.name === 'string' ? attributes.name : '';
   const fee = feeInName(name);
-  const symbols = name
-    .replace(/\s+\d+(?:[.,]\d+)?\s*%\s*$/, '')
-    .split(/\s+\/\s+/)
-    .map((symbol) => symbol.trim());
-  const ids = ['base_token', 'quote_token'].map((side) => {
-    const id = item?.relationships?.[side]?.data?.id;
-    return typeof id === 'string' ? tokenAddress(id.slice(id.indexOf('_') + 1)) : undefined;
-  });
-  if (symbols.length !== 2 || symbols.some((symbol) => !symbol) || ids.some((token) => !token)) return undefined;
+  const read = geckoPair(item);
+  if (!read) return undefined;
   if (fee === undefined && !onePoolPerPair(dex.dex)) return undefined;
-  const tokens = poolTokens(dex.dex, chainId, ids as string[]);
+  const { symbols } = read;
+  const tokens = poolTokens(dex.dex, chainId, read.tokens);
   const tvl = finite(attributes.reserve_in_usd);
   const volume = finite((attributes.volume_usd as Record<string, unknown> | undefined)?.h24);
   if (!tokens || tvl === undefined || tvl <= 0 || volume === undefined || fee === undefined) return undefined;
-  // what the liquidity keeps of the fees (PancakeSwap gives the protocol a share)
-  const fees = ((volume * fee) / 1_000_000) * lpShare(dex.dex, fee);
+  // what the liquidity keeps of the fees (the protocol takes a share)
+  const fees = ((volume * fee) / 1_000_000) * lpShare(dex.dex, fee, chainId);
   const apy = (fees / tvl) * 365 * 100;
   const created = typeof attributes.pool_created_at === 'string' ? Date.parse(attributes.pool_created_at) : NaN;
   return entry({
@@ -549,13 +677,35 @@ function geckoPool(item: GeckoPoolItem, network: string, chainId: string, trendi
 }
 
 /**
- * The share of a swap's fee a PancakeSwap V3 pool leaves the liquidity, as the pool starts (PancakeV3Pool.initialize:
- * the protocol takes 33 % at 0.01 %, 34 % at 0.05 %, 32 % else; the factory's owner can change it, the CAKE farms
- * read it at the pool). The other DEXes of the finder: all of it.
+ * The share of a swap's fee the pool leaves the liquidity, by DEX, chain and fee tier: read on 22.12.2026 at the two
+ * largest pools of each tier (slot0.feeProtocol, Algebra's communityFee), and the same as in DefiLlama's fee APRs (its
+ * fees over volume times fee). GeckoTerminal and DexScreener name the volume only.
+ * - Uniswap V3: a quarter to the protocol up to 0.05 %, a sixth above (nothing on Avalanche).
+ * - PancakeSwap V3: 12 %, on BNB Chain 33 % at 0.01 %, 34 % at 0.05 %, 32 % else (the CAKE farms read it at the pool).
+ * - SushiSwap, Fluxion, Ramses on Robinhood Chain: a quarter. Project X: a seventh. HyperSwap: a sixth. QuickSwap,
+ *   Camelot: 15 %.
  */
-export function lpShare(dex: DexId, fee: number): number {
-  if (dex !== 'pancake-v3') return 1;
-  return fee === 100 ? 0.67 : fee === 500 ? 0.66 : 0.68;
+export function lpShare(dex: DexId, fee: number, chainId: string): number {
+  switch (dex) {
+    case 'uniswap-v3':
+      return chainId === '43114' ? 1 : fee <= 500 ? 3 / 4 : 5 / 6;
+    case 'pancake-v3':
+      return chainId !== '56' ? 0.88 : fee === 100 ? 0.67 : fee === 500 ? 0.66 : 0.68;
+    case 'sushi-v3':
+    case 'fluxion':
+      return 3 / 4;
+    case 'ramses-v3':
+      return chainId === '4663' ? 3 / 4 : 1;
+    case 'project-x':
+      return 6 / 7;
+    case 'hyperswap-v3':
+      return 5 / 6;
+    case 'quickswap-v3':
+    case 'camelot-v3':
+      return 0.85;
+    default:
+      return 1;
+  }
 }
 
 // ------------------------------------------------------------------ DexScreener (pools of the ETF catalog, CAKE farms)
@@ -685,8 +835,8 @@ export function parseDexscreenerPools(raw: unknown, chainId: string, known: Read
     const tvl = finite(pair.liquidity?.usd);
     const volume = finite(pair.volume?.h24) ?? 0;
     if (tvl === undefined || tvl <= 0) continue;
-    // what the liquidity keeps: the share read at the pool, else PancakeSwap's as its pools start
-    const fees = ((volume * pool.fee) / 1_000_000) * (pool.lpFeeShare ?? lpShare(pool.dex, pool.fee));
+    // what the liquidity keeps: the share read at the pool, else the DEX's
+    const fees = ((volume * pool.fee) / 1_000_000) * (pool.lpFeeShare ?? lpShare(pool.dex, pool.fee, chainId));
     const apy = (fees / tvl) * 365 * 100;
     const created = finite(pair.pairCreatedAt);
     const entered = entry({
@@ -729,7 +879,10 @@ function pairKey(pool: FinderPool): string | undefined {
  */
 function matchLlama(candidates: FinderPool[] | undefined, pool: FinderPool): FinderPool | undefined {
   if (!candidates?.length || !pool.bot) return undefined;
-  if (onePoolPerPair(pool.bot)) return candidates.length === 1 ? candidates[0] : undefined;
+  if (onePoolPerPair(pool.bot)) {
+    const same = candidates.filter((candidate) => !candidate.feePool === !pool.feePool);
+    return same.length === 1 ? same[0] : undefined;
+  }
   // pools read from the chain know their tick spacing, DefiLlama names it ("CL100 - dynamic fee")
   if (keyedByTickSpacing(pool.bot) && pool.tickSpacing !== undefined) {
     const same = candidates.find((candidate) => candidate.tickSpacing === pool.tickSpacing);

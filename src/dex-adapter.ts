@@ -44,7 +44,7 @@ import {
 import { type RawCaller, SWAP_QUOTER_ADDRESS, quoteWithCode } from './swap-quoter.ts';
 import { isDefinite } from './apr.ts';
 import { chefGaugeOf } from './masterchef.ts';
-import type { DexId } from './dexes.ts';
+import { type DexId, FEE_POOL_KEY } from './dexes.ts';
 import { marginalPriceAfter, MARGINAL_PART, priceAfter } from './uniswap-v4.ts';
 
 export interface MintInput {
@@ -130,6 +130,8 @@ export interface DexAdapter {
   readonly masterChef?: boolean;
   /** One pool per pair (Algebra): no fee tier or tick spacing tells pools apart, the key is always 0. */
   readonly onePoolPerPair?: boolean;
+  /** Next to the pair's default pool (key 0) there can be one of the DEX's fee pools (key FEE_POOL_KEY, dexes.ts). */
+  readonly feePools?: boolean;
   /** The fee of a pool changes (Algebra, Pharaoh): shown as read from the pool, not as the key. */
   readonly dynamicFee?: boolean;
   /** The pool of a pair and key at the factory (ZeroAddress: none). */
@@ -805,12 +807,26 @@ export const BLACKHOLE_DEPLOYERS: Readonly<Record<number, string>> = {
 export const BLACKHOLE_ADAPTER: DexAdapter = algebraIntegralAdapter('blackhole-clmm', 'Blackhole', { deployers: BLACKHOLE_DEPLOYERS, defaultPools: false });
 
 /**
- * Thena Integral (BSC): its farms run on the default pools (one per pair). Thena's own pools with a custom deployer
- * (fees for the LPs, mostly managed by vaults) are not known to the bot. Rewards in THE by farming.
+ * Deployers of the fee pools (dexes.ts hasFeePools): found from the newest 6,000 positions of each position manager,
+ * checked at the factories (customPoolByPair) for every pool DefiLlama lists without rewards (22.12.2026: four of Thena,
+ * two of KittenSwap, their plugins with a dynamic fee and no say in deposits: pluginConfig 193).
  */
-export const THENA_ADAPTER: DexAdapter = algebraIntegralAdapter('thena-integral', 'Thena', { deployers: {}, defaultPools: true });
+const THENA_FEE_DEPLOYER = '0xF807462b5ce54A89e2F5B847D8281030eAfE241B';
+const KITTEN_FEE_DEPLOYER = '0xBA7E994915Fa95A534905DC9E2067d08Bb2b19e1';
 
-const KITTEN_BASE = algebraIntegralAdapter('kittenswap', 'KittenSwap', { deployers: {}, defaultPools: true });
+/**
+ * Thena Integral (BSC): its farms run on the default pools (one per pair, rewards in THE), its fee pools of some
+ * pairs come from a deployer of their own (key FEE_POOL_KEY).
+ */
+export const THENA_ADAPTER: DexAdapter = {
+  ...algebraIntegralAdapter('thena-integral', 'Thena', { deployers: { [FEE_POOL_KEY]: THENA_FEE_DEPLOYER }, defaultPools: true }),
+  feePools: true,
+};
+
+const KITTEN_BASE: DexAdapter = {
+  ...algebraIntegralAdapter('kittenswap', 'KittenSwap', { deployers: { [FEE_POOL_KEY]: KITTEN_FEE_DEPLOYER }, defaultPools: true }),
+  feePools: true,
+};
 
 /**
  * KittenSwap (HyperEVM): Algebra Integral 1.2 like Thena, farms on the default pools (rewards in KITTEN). Without a

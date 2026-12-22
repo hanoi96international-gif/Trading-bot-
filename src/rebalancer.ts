@@ -54,7 +54,7 @@ import { type Config, ConfigError } from './config.ts';
 import { AUTO_RANGE_WIDTHS, bestNetRange, earningApr, netRange, rebalanceCosts } from './range-economics.ts';
 import { AlgebraFarming, type IncentiveKey, claimTokens, feesToVoters } from './algebra-farming.ts';
 import { type DexAdapter, UNISWAP_V3_ADAPTER, dexAdapter, factoryOf } from './dex-adapter.ts';
-import { PERMIT2, dexContracts, dexInfo, farmingDex } from './dexes.ts';
+import { FEE_POOL_KEY, PERMIT2, dexContracts, dexInfo, farmingDex } from './dexes.ts';
 import {
   ChefRatesReader,
   MasterChef,
@@ -444,6 +444,8 @@ export interface PositionView {
    * (usually none: the voters get them), the farm pays its reward token. Unfarmed it earns nothing on most pools.
    */
   farming?: boolean;
+  /** Thena, KittenSwap: the position lies in the pair's fee pool (the fees are the liquidity's, no farm). */
+  feePool?: boolean;
   amount0: number;
   amount1: number;
   /** Trading fees not collected yet (unstaked positions). */
@@ -996,7 +998,9 @@ export class Rebalancer {
                   ? ', in der Farm (gestaked)'
                   : position.gauge !== ZeroAddress
                     ? ', nicht in der Farm (verdient dann nichts: die Gebühren gehen an die Voter)'
-                    : ', der Pool hat gerade keine Farm'
+                    : this.dex.feePools && meta.key === FEE_POOL_KEY
+                      ? ', Gebühren-Pool ohne Farm (verdient Handelsgebühren)'
+                      : ', der Pool hat gerade keine Farm'
                 : '')
             : `Gebührenstufe ${formatNumber(meta.key / 10_000)} %, Tick-Spacing ${meta.tickSpacing}` +
               (this.chef
@@ -5206,6 +5210,7 @@ export class Rebalancer {
       dynamicFee: this.dex.dynamicFee || this.fables ? true : undefined,
       positionRewards: this.unstakedRewards || undefined,
       farming: this.farms || undefined,
+      feePool: (this.dex.feePools && meta.key === FEE_POOL_KEY) || undefined,
       amount0,
       amount1,
       fees0,

@@ -666,8 +666,8 @@ export const DEXES: Record<DexId, DexInfo> = {
     chains: {
       // factory 0x5f95…61A7, pool deployer 0x8881…0303, WNativeToken WHYPE; farms on the default pools (one per pair,
       // communityFee 1000), farming center 0x211B…e479 and eternal farming 0xf3b5…2D62 (incentiveKeys(pool) gives the
-      // key: KITTEN, WHYPE, pool, nonce). KittenSwap's pools of other deployers (fees for the LPs, without farm) are
-      // not known to the bot. Checked on-chain 19.12.2026
+      // key: KITTEN, WHYPE, pool, nonce). KittenSwap's fee pools (fees for the LPs, without farm) come from the deployer
+      // 0xBA7E…19e1 (dex-adapter.ts). Checked on-chain 19. and 22.12.2026
       '999': {
         positionManager: '0x9ea4459c8DefBF561495d95414b9CF1E2242a3E2',
         swapRouter: '0x4e73E421480a7E0C24fB3c11019254edE194f736',
@@ -701,6 +701,18 @@ export const DEXES: Record<DexId, DexInfo> = {
 /** Algebra DEXes: one pool per pair (no fee tier or tick spacing), its fee changes with the volatility. */
 export function onePoolPerPair(id: DexId | undefined): boolean {
   return id === 'quickswap-v3' || id === 'camelot-v3' || id === 'thena-integral' || id === 'nest-cl' || id === 'kittenswap' || id === 'alandale';
+}
+
+/** Key of an Algebra DEX's fee pool of a pair (dex-adapter.ts): the pool of its second deployer, next to the farm pool (key 0). */
+export const FEE_POOL_KEY = 1;
+
+/**
+ * Thena and KittenSwap: next to the farm pools (the factory's default pools, all fees to the voters) a second pool of
+ * some pairs from the DEX's own deployer: no farm, the fees go to the liquidity (communityFee 12 % and 7.5 %, read
+ * 22.12.2026).
+ */
+export function hasFeePools(id: DexId | undefined): boolean {
+  return id === 'thena-integral' || id === 'kittenswap';
 }
 
 /** Pools of the DEX are keyed by tick spacing (Aero, up., Hybra, Pharaoh, Ramses, Blackhole, Supernova), not by fee tier. */

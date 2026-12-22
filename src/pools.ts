@@ -3,7 +3,7 @@
 // filtered on the phone, together with the lists of more sources (KyberSwap, Merkl, GeckoTerminal; see
 // pool-sources.ts). The finder shows only pools the bot can deposit into.
 import { CHAINS } from './chains.ts';
-import { type DexId, dexContracts, keyedByTickSpacing, onePoolPerPair } from './dexes.ts';
+import { type DexId, dexContracts, hasFeePools, keyedByTickSpacing, onePoolPerPair } from './dexes.ts';
 import { knownWeth } from './prices.ts';
 import { type RwaKind, rwaPoolCategory, rwaTokenAt, rwaTokenOnSolana } from './rwa.ts';
 import { listedToken } from './token-list.ts';
@@ -234,6 +234,8 @@ export interface FinderPool {
   fee?: number;
   /** Tick spacing of Aero pools ("CL50"). */
   tickSpacing?: number;
+  /** Thena, KittenSwap: the pair's fee pool (fees for the liquidity, no farm), not its farm pool (dexes.ts hasFeePools). */
+  feePool?: boolean;
   categories: PoolCategory[];
   /** E.g. "BTC/Stable", "ETH/ETH", "USD/EUR". */
   kind: string;
@@ -514,9 +516,7 @@ export function botDex(
   const dex = BOT_SLUGS[pool.project.toLowerCase()];
   // a fee of 0 at DefiLlama is a pool whose hook sets the fee
   if (dex === 'uniswap-v4' && (/hook|dynamic/i.test(pool.poolMeta ?? '') || poolKeyOf(pool.poolMeta).fee === 0)) return undefined;
-  if ((dex === 'thena-integral' || dex === 'kittenswap' || dex === 'supernova-cl') && !(typeof pool.apyReward === 'number' && pool.apyReward > 0)) {
-    return undefined;
-  }
+  if (dex === 'supernova-cl' && !(typeof pool.apyReward === 'number' && pool.apyReward > 0)) return undefined;
   return dex && dexContracts(dex, chainId) ? dex : undefined;
 }
 
@@ -690,6 +690,8 @@ export function finderPools(list: readonly YieldPool[]): FinderPool[] {
       networkId: NETWORK_IDS[pool.chain],
       days,
       bot: onSolana ? undefined : botDex(pool),
+      // DefiLlama's entries of these DEXes without rewards are the fee pools (checked on-chain, dex-adapter.ts)
+      ...(!onSolana && hasFeePools(botDex(pool)) && !(apyReward !== undefined && apyReward > 0) ? { feePool: true } : {}),
       ...(onSolana ? { solana: onSolana } : {}),
       ...(pool.project.toLowerCase() === 'fables' && apyReward !== undefined ? { gauge: fablesGauge(apyReward) } : {}),
       ...(narrow && llamaReward !== undefined && llamaReward > 0 ? { narrowReward: llamaReward } : {}),
@@ -949,6 +951,10 @@ export interface PoolRef {
   /** Fee tier (Uniswap, PancakeSwap) or tick spacing (Aero): what tells pools of the same pair apart. */
   fee?: number;
   tickSpacing?: number;
+  /** Thena, KittenSwap: the position lies in the pair's fee pool. */
+  feePool?: boolean;
+  /** The pool contract (Uniswap V4: the pool id), if known: an entry with this address is surely the position's. */
+  address?: string;
 }
 
 /** APR for comparing pools: the 30-day mean where it counts, else that of the last 7 days, else the APR now. */
@@ -1024,6 +1030,9 @@ function samePair(pool: FinderPool, chainId: string, tokens: readonly string[]):
 
 /** The finder's entry of a pool: same chain, DEX, token pair and fee tier or tick spacing. */
 export function findPool(pools: readonly FinderPool[], ref: PoolRef): FinderPool | undefined {
+  const address = ref.address?.toLowerCase();
+  const exact = address && pools.find((pool) => pool.chainId === ref.chainId && pool.address === address);
+  if (exact) return exact;
   if (ref.dex === 'pharaoh-v3' || ref.dex === 'ramses-v3') {
     // DefiLlama names only the (dynamic) fee of a Pharaoh pool, not its tick spacing: only a pair with one pool there
     // is surely the position's own
@@ -1034,6 +1043,7 @@ export function findPool(pools: readonly FinderPool[], ref: PoolRef): FinderPool
     (pool) =>
       pool.bot === ref.dex &&
       samePair(pool, ref.chainId, ref.tokens) &&
+      !pool.feePool === !ref.feePool &&
       (onePoolPerPair(ref.dex) || (keyedByTickSpacing(ref.dex) ? pool.tickSpacing === ref.tickSpacing : pool.fee === ref.fee)),
   );
 }

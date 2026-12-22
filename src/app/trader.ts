@@ -8,7 +8,7 @@ import { AlgebraFarming, type IncentiveKey, approveForFarmingData, enterFarmingD
 import { isNoAnswer, nativeBalanceChange } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { dexAdapter, factoryOf, isV3Style } from '../dex-adapter.ts';
-import { BOT_DEX_IDS, type DexId, PERMIT2, dexInfo, farmingDex, keyedByTickSpacing, masterChefDex, onePoolPerPair } from '../dexes.ts';
+import { BOT_DEX_IDS, type DexId, FEE_POOL_KEY, PERMIT2, dexInfo, farmingDex, hasFeePools, keyedByTickSpacing, masterChefDex, onePoolPerPair } from '../dexes.ts';
 import { type ApiGet, notifyNest, rewardServer } from '../nest.ts';
 import { stakeData as chefStakeData } from '../masterchef.ts';
 import {
@@ -184,6 +184,8 @@ export interface PoolTarget {
   /** Fee tier (Uniswap, PancakeSwap) or tick spacing (Aero), if the finder knows it. */
   fee?: number;
   tickSpacing?: number;
+  /** Thena, KittenSwap: the pair's fee pool, not its farm pool. */
+  feePool?: boolean;
   /** Uniswap V4: the pool itself, once known. */
   v4Key?: PoolKey;
   /** The pool contract (Uniswap V4: the pool id) a source named: exactly this pool, checked against the DEX. */
@@ -960,7 +962,7 @@ export class Trader {
     if (target.address) {
       found = { pool: getAddress(target.address) };
     } else {
-      const wanted = adapter.onePoolPerPair ? 0 : keyedByTickSpacing(dex) ? target.tickSpacing : target.fee;
+      const wanted = adapter.onePoolPerPair ? 0 : adapter.feePools ? (target.feePool ? FEE_POOL_KEY : 0) : keyedByTickSpacing(dex) ? target.tickSpacing : target.fee;
       const keys = wanted !== undefined ? [wanted] : await adapter.keys(factory);
       // without a known key: the pool of the pair with the most liquidity
       const pools = await Promise.all(
@@ -994,8 +996,8 @@ export class Trader {
     let key = found.key;
     if (key === undefined) {
       // a pool a source named: the DEX's factory must name it for its tokens and key, and it must hold the pair
-      key = adapter.onePoolPerPair ? 0 : keyedByTickSpacing(dex) ? Number(spacing) : Number(fee);
-      const listed = await adapter.poolOf(factory, address0, address1, key);
+      key = adapter.onePoolPerPair ? 0 : adapter.feePools ? await adapter.poolKey(found.pool, provider) : keyedByTickSpacing(dex) ? Number(spacing) : Number(fee);
+      const listed = key < 0 ? ZeroAddress : await adapter.poolOf(factory, address0, address1, key);
       if (listed === ZeroAddress || getAddress(listed) !== found.pool) {
         throw new TradeError(`Der Pool ${found.pool} gehört nicht zu ${dexInfo(dex).name} auf ${chainLabel(chainId)}.`);
       }
@@ -1106,12 +1108,6 @@ export class Trader {
       address0: v4.bookToken(key.currency0),
       address1: getAddress(key.currency1),
     };
-  }
-
-  /** Hook of a Uniswap V4 pool as its PositionManager knows it (undefined: no position there yet, or no answer). */
-  async v4Hook(chainId: string, poolId: string): Promise<string | undefined> {
-    const v4 = await this.v4(chainId);
-    return v4 ? (await v4.poolKey(poolId.toLowerCase())).hooks : undefined;
   }
 
   /**
@@ -1877,6 +1873,8 @@ function stakeLine(info: PoolInfo, stake: boolean, positionReward?: string): str
 
 export function keyLabel(dex: DexId, key: number): string {
   // Fables: every pool has a dynamic fee (the key holds V4's marker 0x800000)
+  // Thena, KittenSwap: the pair's fee pool next to its farm pool
+  if (hasFeePools(dex) && key === FEE_POOL_KEY) return 'ohne Farm, dyn. Gebühr';
   if (onePoolPerPair(dex) || dex === 'fables') return 'dyn. Gebühr';
   return keyedByTickSpacing(dex) ? `CL${key}` : `${(key / 10_000).toLocaleString('de-DE', { maximumFractionDigits: 2 })} %`;
 }

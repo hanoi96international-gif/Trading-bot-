@@ -23,6 +23,8 @@ import { type FinderVault, finderVaults, keepBestVaults } from '../vaults.ts';
 import type { AppPlatform, ApiRequest } from './device.ts';
 import type { HttpResponse } from './platform.ts';
 import type { RwaMarket } from './rwa-market.ts';
+import type { DexPages } from './dex-pages.ts';
+import { type SolStaking, solStaking } from '../solana/staking.ts';
 import { CHAINS } from '../chains.ts';
 import { BOT_DEX_IDS } from '../dexes.ts';
 
@@ -46,7 +48,7 @@ const ZERO = '0x0000000000000000000000000000000000000000';
  * list saved by an app with other rules is shown, but read again at once (an update that adds a chain shows its pools
  * at the next start, not only when the kept list is old).
  */
-export const FINDER_RULES = `3|${CHAINS.map((chain) => chain.id).join(',')}|${BOT_DEX_IDS.join(',')}`;
+export const FINDER_RULES = `4|${CHAINS.map((chain) => chain.id).join(',')}|${BOT_DEX_IDS.join(',')}`;
 
 export const POOL_SOURCES: readonly PoolSource[] = ['defillama', 'kyberswap', 'merkl', 'geckoterminal', 'chain'];
 
@@ -72,6 +74,8 @@ export interface PoolFinderState {
   pools: readonly FinderPool[];
   /** Vaults and lending markets of one token (the vault finder). */
   vaults: readonly FinderVault[];
+  /** What staked SOL yields (liquid staking tokens on Solana). */
+  solStaking: readonly SolStaking[];
   /** Time of the data shown (ms). */
   updatedAt?: number;
   /** Entries of DefiLlama's list that were looked at. */
@@ -92,6 +96,7 @@ interface Saved {
   checked: number;
   pools: FinderPool[];
   vaults?: FinderVault[];
+  solStaking?: SolStaking[];
   sources?: SourceStatus[];
 }
 
@@ -106,6 +111,8 @@ interface Got {
   screener?: FinderPool[];
   /** GeckoTerminal's most liquid pools of the tokenized metals, commodities and funds. */
   rwa?: readonly FinderPool[];
+  /** GeckoTerminal's pools by volume of the DEXes DefiLlama does not list (dex-pages.ts). */
+  pages?: readonly FinderPool[];
   trending?: TrendingMark[];
 }
 
@@ -114,6 +121,7 @@ type Requester = (request: ApiRequest, timeoutMs: number) => Promise<HttpRespons
 export class PoolFinder {
   private pools: FinderPool[] = [];
   private vaults: FinderVault[] = [];
+  private staking: SolStaking[] = [];
   private updatedAt?: number;
   private checked?: number;
   private running?: Promise<void>;
@@ -135,6 +143,8 @@ export class PoolFinder {
     private readonly chain?: ChainPoolReader,
     /** Hook of a Uniswap V4 pool as its position manager knows it (undefined: unknown there). */
     private readonly v4Hook?: (chainId: string, poolId: string) => Promise<string | undefined>,
+    /** The pools of the DEXes DefiLlama does not list, read page by page (they join the list as they come). */
+    private readonly pages?: DexPages,
   ) {
     for (const key of OLD_STORAGE_KEYS) {
       try {
@@ -151,6 +161,7 @@ export class PoolFinder {
           // made with other rules: shown (in the groups of now) until the new reading, which starts at once
           this.pools = saved.rules === FINDER_RULES ? saved.pools : saved.pools.map(reclassify);
           this.vaults = Array.isArray(saved.vaults) ? saved.vaults : [];
+          this.staking = Array.isArray(saved.solStaking) ? saved.solStaking : [];
           this.updatedAt = saved.rules === FINDER_RULES ? saved.updatedAt : undefined;
           this.checked = saved.checked;
           this.sources = Array.isArray(saved.sources) ? saved.sources : [];
@@ -165,13 +176,15 @@ export class PoolFinder {
     } catch {
       // no favourites
     }
-    rwa?.onLoaded(() => this.takeRwaPools());
+    rwa?.onLoaded(() => this.takeLatePools());
+    pages?.onLoaded(() => this.takeLatePools());
   }
 
-  /** New live data of the tokenized assets: their pools join the list at once (not only at the next reading). */
-  private takeRwaPools(): void {
-    if (!this.lastGot || !this.rwa) return;
-    this.lastGot.rwa = this.rwa.topPools();
+  /** New pools of the sources that read slowly: they join the list at once (not only at the next reading). */
+  private takeLatePools(): void {
+    if (!this.lastGot) return;
+    this.lastGot.rwa = this.rwa?.topPools();
+    this.lastGot.pages = this.pages?.pools();
     this.pools = compose(this.lastGot, this.lastPrevious);
     this.onChange();
   }
@@ -240,6 +253,7 @@ export class PoolFinder {
     return {
       pools: this.withFavorites(this.pools),
       vaults: this.vaults,
+      solStaking: this.staking,
       updatedAt: this.updatedAt,
       checked: this.checked,
       loading: this.running !== undefined,
@@ -266,7 +280,7 @@ export class PoolFinder {
       return Promise.resolve();
     }
     const previous = this.pools;
-    const got: Got = { rwa: this.rwa?.topPools() };
+    const got: Got = { rwa: this.rwa?.topPools(), pages: this.pages?.pools() };
     this.lastGot = got;
     this.lastPrevious = previous;
     const statuses = new Map<PoolSource, SourceStatus>(POOL_SOURCES.map((source) => [source, { source, loading: true }]));
@@ -289,6 +303,7 @@ export class PoolFinder {
             if (!Array.isArray(list)) throw new Error('unerwartete Antwort');
             got.llama = finderPools(list);
             this.vaults = finderVaults(list);
+            this.staking = solStaking(list);
             this.checked = list.length;
             statuses.set('defillama', { source: 'defillama' });
           } catch (error) {
@@ -352,12 +367,9 @@ export class PoolFinder {
           show();
         })()
       : Promise.resolve(missing('chain', 'braucht eine neuere App-Version')).then(() => undefined);
-    // after the trending pools (GeckoTerminal allows few calls a minute); not waited for, it reads one call after the
-    // other and its pools come in when they are there (takeRwaPools)
-    if (this.rwa && request) {
-      const rwa = this.rwa;
-      void gecko.then(() => rwa.refresh());
-    }
+    // after the trending pools (GeckoTerminal allows few calls a minute); not waited for, they read one call after the
+    // other and their pools come in when they are there (takeLatePools)
+    if (request) void gecko.then(() => this.pages?.refresh()).then(() => this.rwa?.refresh());
     this.running = (async () => {
       try {
         await Promise.all([llama, kyber, merkl, gecko, chain]);
@@ -383,6 +395,7 @@ export class PoolFinder {
           checked: this.checked ?? 0,
           pools: keepBest(this.pools, KEPT_PER_CATEGORY),
           vaults: keepBestVaults(this.vaults),
+          solStaking: this.staking,
           sources: this.sources,
         };
         try {
@@ -487,7 +500,7 @@ function compose(got: Got, previous: readonly FinderPool[]): FinderPool[] {
   if (got.chain) have.add('chain');
   const merged = mergePools(
     got.llama ?? [],
-    [got.chain ?? [], got.screener ?? [], got.kyber ?? [], got.gecko ?? [], [...(got.rwa ?? [])], got.merkl ?? []],
+    [got.chain ?? [], got.screener ?? [], got.kyber ?? [], got.gecko ?? [], [...(got.pages ?? [])], [...(got.rwa ?? [])], got.merkl ?? []],
     got.trending ?? [],
   );
   const ids = new Set(merged.map((pool) => pool.id));

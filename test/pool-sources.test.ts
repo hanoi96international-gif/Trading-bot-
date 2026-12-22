@@ -1,15 +1,20 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { ZeroAddress, getAddress } from 'ethers';
 import {
+  GECKO_PAGES,
   dexPoolUrl,
   dexscreenerPoolUrls,
   farmScreenerPools,
   feeInName,
+  geckoPageUrls,
+  geckoV4Entry,
   lpShare,
   kyberListUrls,
   mergePools,
   merklUrl,
+  parseGeckoPage,
   parseGeckoPools,
   parseKyberPools,
   parseKyberV4Key,
@@ -126,8 +131,8 @@ test('GeckoTerminal: trending pools with the fee APR of the day, Aero and V4 onl
   assert.equal(xdp!.bot, 'uniswap-v3');
   assert.equal(xdp!.fee, 100);
   assert.deepEqual(xdp!.tokens, ['0x07b3d902783c3c12b077508c3b5c00113d1291d0', '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913']);
-  // 3.26 M $ volume × 0.01 % / 600 k $ TVL × 365
-  assert.ok(Math.abs(xdp!.apy - (((3259294.83235795 * 100) / 1_000_000 / 599687.7893) * 365 * 100)) < 1e-6);
+  // 3.26 M $ volume × 0.01 %, a quarter to the protocol, / 600 k $ TVL × 365
+  assert.ok(Math.abs(xdp!.apy - (((3259294.83235795 * 100 * 0.75) / 1_000_000 / 599687.7893) * 365 * 100)) < 1e-6);
   assert.ok(xdp!.trending);
   assert.equal(xdp!.createdAt, Date.parse('2026-09-28T12:52:05Z'));
   assert.equal(parseGeckoPools(fixture('gecko-trending-base.json'), 'solana').pools.length, 0);
@@ -255,9 +260,13 @@ test('CAKE farms: their volume of the day from DexScreener, the fees the liquidi
   // 1,557,548 $ of a day × 0.05 % × 66 %
   assert.ok(Math.abs(usdtWbnb.feesUsd1d! - 1557548.22 * 0.0005 * 0.66) < 1e-6, `${usdtWbnb.feesUsd1d}`);
   const small = screened.find((pool) => pool.fee === 100)!;
-  assert.equal(lpShare('pancake-v3', 100), 0.67);
+  assert.equal(lpShare('pancake-v3', 100, '56'), 0.67);
   assert.ok(Math.abs(small.feesUsd1d! - small.volumeUsd1d! * 0.0001 * 0.67) < 1e-6, 'without the share read: as the pool starts');
-  assert.equal(lpShare('uniswap-v3', 500), 1, 'the other DEXes: all of the fee');
+  assert.equal(lpShare('pancake-v3', 100, '8453'), 0.88, 'the other chains: 12 % to the protocol');
+  // Uniswap's fee switch: a quarter up to 0.05 %, a sixth above, nothing on Avalanche
+  assert.deepEqual([lpShare('uniswap-v3', 500, '1'), lpShare('uniswap-v3', 3000, '1'), lpShare('uniswap-v3', 500, '43114')], [0.75, 5 / 6, 1]);
+  assert.deepEqual([lpShare('ramses-v3', 10_000, '4663'), lpShare('ramses-v3', 10_000, '999')], [0.75, 1]);
+  assert.equal(lpShare('uniswap-v4', 500, '1'), 1, "V4: the protocol's fee comes on top");
   // joined: volume, fees, fee APR over the chain's TVL, the fees of the range table; the CAKE stay
   const merged = mergePools([], [chain, screened]);
   assert.equal(merged.length, 2);
@@ -273,4 +282,42 @@ test('CAKE farms: their volume of the day from DexScreener, the fees the liquidi
   // with the fee tier the finder tells the position's own farm from the other pool of the pair
   assert.equal(findPool(merged, { chainId: '56', dex: 'pancake-v3', tokens: [WBNB, USDT], fee: 100 })?.id, chain[1]!.id);
   assert.equal(findPool(merged, { chainId: '56', dex: 'pancake-v3', tokens: [USDT, WBNB], fee: 500 })?.id, chain[0]!.id);
+});
+
+test("GeckoTerminal's pages of the DEXes DefiLlama does not list: V3-style pools with their fee, V4 pools by the chain", () => {
+  const pages = JSON.parse(readFileSync(new URL('./fixtures/gecko-pages.json', import.meta.url), 'utf8')) as Record<string, unknown>;
+  const urls = geckoPageUrls();
+  assert.ok(urls.length <= 20, 'a few calls: the API allows 30 a minute');
+  assert.equal(urls[0]!.url, 'https://api.geckoterminal.com/api/v2/networks/robinhood/dexes/ramses-v3-robinhood/pools?page=1&sort=h24_volume_usd_desc');
+  assert.ok(urls.findIndex(({ url }) => url.includes('page=2')) >= new Set(GECKO_PAGES.map(({ dex }) => dex)).size, 'every first page before the second ones');
+
+  const robinhood = parseGeckoPage(pages.robinhood, 'robinhood');
+  assert.deepEqual(robinhood.pools.map((pool) => [pool.pair, pool.bot, pool.chainId, pool.fee]), [
+    ['PONS/WETH', 'ramses-v3', '4663', 10_000],
+    ['SPY/USDG', 'ramses-v3', '4663', 100],
+  ]);
+  // 2,396,952 $ of a day × 1 %, a quarter to the protocol
+  assert.ok(Math.abs(robinhood.pools[0]!.feesUsd1d! - 2_396_952.42 * 0.01 * 0.75) < 0.01);
+  assert.ok(Math.abs(robinhood.pools[0]!.apy - ((robinhood.pools[0]!.feesUsd1d! * 365) / 397_148.6198) * 100) < 1e-6);
+  assert.equal(robinhood.pools[0]!.trending, undefined);
+
+  // the network's name has an underscore ("polygon_pos_0x…"); a pool whose fee is not named says nothing about its APR
+  const polygon = parseGeckoPage(pages.polygon_pos, 'polygon_pos');
+  assert.deepEqual(polygon.pools.map((pool) => [pool.pair, pool.bot, pool.tokens?.[1]]), [['GEOD/USDT', 'quickswap-v3', '0xc2132d05d31c914a87c6611c10748aeb04b58e8f']]);
+
+  // Uniswap V4: the chain tells fee and hook; next to nothing in the pool ($Ooze): not even asked
+  const ink = parseGeckoPage(pages.ink, 'ink');
+  assert.equal(ink.pools.length, 0);
+  assert.deepEqual(ink.v4.map((pool) => pool.symbols.join('/')), ['kBTC/USDC', 'khype/USDC']);
+  const khype = ink.v4[1]!;
+  const key = { currency0: getAddress(khype.tokens[1]), currency1: getAddress(khype.tokens[0]), fee: 2500, hooks: ZeroAddress };
+  const entry = geckoV4Entry(khype, key)!;
+  assert.deepEqual([entry.pair, entry.bot, entry.fee, entry.address], ['khype/USDC', 'uniswap-v4', 2500, khype.address]);
+  assert.deepEqual(entry.tokens, khype.tokens);
+  assert.ok(Math.abs(entry.feesUsd1d! - khype.volumeUsd1d * 0.0025) < 1e-6);
+  assert.equal(geckoV4Entry(khype, { ...key, hooks: '0xe449E013004DB4a5681E9622ca10c5Ba0eA610cc' }), undefined, 'with a hook');
+  assert.equal(geckoV4Entry(khype, { ...key, currency0: getAddress(`0x${'12'.repeat(20)}`) }), undefined, 'other tokens');
+  // the native coin, named as WETH by GeckoTerminal: the pool's own currency
+  const weth = { ...khype, tokens: [khype.tokens[0], '0x4200000000000000000000000000000000000006'] as [string, string] };
+  assert.deepEqual(geckoV4Entry(weth, { ...key, currency0: ZeroAddress })?.tokens, [khype.tokens[0], ZeroAddress]);
 });

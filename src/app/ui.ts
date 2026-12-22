@@ -495,7 +495,7 @@ export class AppUi {
               tvlUsd: pool.tvlUsd,
               binStep: meteoraBinStep(pool),
             })
-          : this.trader.poolDepth({ chainId: pool.chainId!, dex: pool.bot!, tokens: pool.tokens!, fee: pool.fee, tickSpacing: pool.tickSpacing, address: pool.address }),
+          : this.trader.poolDepth({ chainId: pool.chainId!, dex: pool.bot!, tokens: pool.tokens!, fee: pool.fee, tickSpacing: pool.tickSpacing, feePool: pool.feePool, address: pool.address }),
       () => this.update(),
     );
     this.history = new WalletHistory(hooks.platform.storage);
@@ -657,7 +657,10 @@ export class AppUi {
       openPage: (url) => this.openPage(url),
       qr: (text) => qrSvg(text),
       secretField: (rows, placeholder, label) => secretField(rows, placeholder, label),
+      staking: () => this.hooks.poolFinder.state().solStaking,
       openSwap: (preset) => {
+        // also from a dialog (the staking tokens)
+        this.closeDialog(false);
         if (preset) this.solanaView.preset(preset);
         this.openSwapTab('solana');
       },
@@ -1031,7 +1034,7 @@ export class AppUi {
       }
       this.hooks.log.flush();
       if (partial.length && !auto) {
-        this.toast(`Uniswap V4 auf ${partial.join(', ')}: nur die letzten Tage durchsucht, ältere Positionen bitte mit Nummer hinzufügen.`, true);
+        this.toast(`Uniswap V4 auf ${partial.join(', ')}: noch nicht alle Positionen gefunden, die nächste Suche macht dort weiter.`, true);
       }
     } catch (error) {
       if (!auto) this.toast(errorText(error), true);
@@ -1953,7 +1956,7 @@ export class AppUi {
       : pool.fee !== undefined
         ? `${num(pool.fee / 10_000, 2)} %`
         : pool.bot && onePoolPerPair(pool.bot)
-          ? 'dyn. Gebühr'
+          ? pool.feePool ? 'Gebühren-Pool' : 'dyn. Gebühr'
           : undefined;
     const star = h(
       'button',
@@ -3533,7 +3536,7 @@ export class AppUi {
       },
     );
     void this.trader
-      .poolInfo({ chainId, dex, tokens: pool.tokens, fee: pool.fee, tickSpacing: pool.tickSpacing, address: pool.address })
+      .poolInfo({ chainId, dex, tokens: pool.tokens, fee: pool.fee, tickSpacing: pool.tickSpacing, feePool: pool.feePool, address: pool.address })
       .then((read) => {
         info = read;
         status.textContent = `Preis jetzt: ${price(read.price)} ${read.token1.symbol} je ${read.token0.symbol} · Pool ${keyLabel(read.dex, read.key)}`;
@@ -4096,10 +4099,11 @@ export class AppUi {
       case 'hyperswap-v3':
         return ['Gebühren', 'Kein Gauge', 'HyperEVM', 'Gas in HYPE'];
       case 'blackhole-clmm':
-      case 'thena-integral':
         return [`${info.farming ?? 'Reward'}-Rewards in der Farm`, 'Gebühren an die Voter', 'Dynamische Gebühr', 'Algebra Integral'];
+      case 'thena-integral':
+        return ['THE-Rewards in der Farm', 'Gebühren-Pools ohne Farm', 'Dynamische Gebühr', 'Algebra Integral'];
       case 'kittenswap':
-        return ['KITTEN-Rewards in der Farm', 'Gebühren an die Voter', 'Dynamische Gebühr', 'HyperEVM'];
+        return ['KITTEN-Rewards in der Farm', 'Gebühren-Pools ohne Farm', 'Dynamische Gebühr', 'HyperEVM'];
       case 'hybra':
         return ['HYBR-Rewards beim Staken', 'Gebühren an die Voter', 'Pools nach Tick-Spacing', 'Keine Mindest-Stakezeit'];
       case 'supernova-cl':
@@ -4147,9 +4151,9 @@ export class AppUi {
       case 'blackhole-clmm':
         return 'Blackhole läuft auf Algebra Integral: Pools nach Tick-Spacing (CL1, CL50, CL200), Gebühr wechselt. Die Handelsgebühren gehen ganz an die Voter, die Position verdient nur in der Farm: BLACK-Rewards. „Staken“ heißt hier Farmen, die Position bleibt dabei in deinem Wallet. Der Bot nimmt sie beim Rebalance aus der Farm, holt die BLACK ab, tauscht sie, legt neu an und bringt die neue Position wieder in die Farm.';
       case 'thena-integral':
-        return 'Thena (Integral) läuft auf Algebra Integral: ein Pool je Paar, Gebühr wechselt. In den Farm-Pools gehen die Handelsgebühren ganz an die Voter, die Position verdient nur in der Farm: THE-Rewards. „Staken“ heißt hier Farmen, die Position bleibt dabei in deinem Wallet. Der Bot verwaltet nur die Standard-Pools von Thena (die mit Farm); Pools mit eigenem Deployer (ALM-Pools) nicht.';
+        return 'Thena (Integral) läuft auf Algebra Integral: ein Pool je Paar, Gebühr wechselt. In den Farm-Pools gehen die Handelsgebühren ganz an die Voter, die Position verdient nur in der Farm: THE-Rewards. „Staken“ heißt hier Farmen, die Position bleibt dabei in deinem Wallet. Für einige Paare gibt es daneben einen Gebühren-Pool ohne Farm (z. B. BTCB/WBNB): Dort bekommt die Position die Handelsgebühren (Thena behält 12 %); der Bot verwaltet beide.';
       case 'kittenswap':
-        return 'KittenSwap ist ein ve(3,3)-DEX auf HyperEVM (der EVM von Hyperliquid) auf Algebra Integral, wie Thena: ein Pool je Paar, Gebühr wechselt. In den Farm-Pools gehen die Handelsgebühren ganz an die Voter, die Position verdient nur in der Farm: KITTEN-Rewards. „Staken“ heißt hier Farmen, die Position bleibt dabei in deinem Wallet. Der Bot nimmt sie beim Rebalance aus der Farm, holt die KITTEN ab, tauscht sie, legt neu an und bringt die neue Position wieder in die Farm. Er verwaltet nur die Standard-Pools (die mit Farm); KittenSwaps Gebühren-Pools ohne Farm (eigener Deployer) nicht. Einen Quoter hat KittenSwap nicht auf der Chain; die App rechnet jeden Tausch in einem simulierten Aufruf direkt am Pool vor. Gas bezahlst du in HYPE.';
+        return 'KittenSwap ist ein ve(3,3)-DEX auf HyperEVM (der EVM von Hyperliquid) auf Algebra Integral, wie Thena: ein Pool je Paar, Gebühr wechselt. In den Farm-Pools gehen die Handelsgebühren ganz an die Voter, die Position verdient nur in der Farm: KITTEN-Rewards. „Staken“ heißt hier Farmen, die Position bleibt dabei in deinem Wallet. Der Bot nimmt sie beim Rebalance aus der Farm, holt die KITTEN ab, tauscht sie, legt neu an und bringt die neue Position wieder in die Farm. Für WHYPE/USDC und WHYPE/USD₮0 gibt es daneben Gebühren-Pools ohne Farm: Dort bekommt die Position die Handelsgebühren (KittenSwap behält 7,5 %); der Bot verwaltet beide. Einen Quoter hat KittenSwap nicht auf der Chain; die App rechnet jeden Tausch in einem simulierten Aufruf direkt am Pool vor. Gas bezahlst du in HYPE.';
       case 'supernova-cl':
         return (
           'Supernova (supernova.xyz) ist ein ve(3,3)-DEX auf Ethereum auf Algebra Integral, gebaut wie Blackhole: Pools nach Tick-Spacing (CL1, CL10, ' +
@@ -4487,10 +4491,6 @@ export class AppUi {
   }
 
   /** Dollar price of a token from the wallet's price oracle of its chain (undefined if it has none). */
-  async v4Hook(chainId: string, poolId: string): Promise<string | undefined> {
-    return this.engine ? this.trader.v4Hook(chainId, poolId) : undefined;
-  }
-
   async tokenUsd(chainId: string, token: string): Promise<number | undefined> {
     return (await this.wallet.oracle(chainId))?.usd(token);
   }
@@ -4987,7 +4987,7 @@ export class AppUi {
               kv('Preis', `${price(view.price)} ${view.token1} je ${view.token0}`),
               kv('Status', view.empty ? 'leer' : view.inRange ? 'im Bereich' : 'außerhalb der Range'),
               view.farming
-                ? kv('In der Farm', view.staked ? `ja (verdient ${view.rewardSymbol ?? 'Rewards'})` : view.hasGauge ? 'nein' : 'der Pool hat gerade keine Farm')
+                ? kv('In der Farm', view.staked ? `ja (verdient ${view.rewardSymbol ?? 'Rewards'})` : view.hasGauge ? 'nein' : view.feePool ? 'Gebühren-Pool (keine Farm)' : 'der Pool hat gerade keine Farm')
                 : null,
               view.farming
                 ? null
@@ -5165,7 +5165,7 @@ export class AppUi {
         label: slot.label,
         tokens,
         stable: poolStableIndex(slot.chainId, tokens),
-        ref: { dex: slotDex(slot.settings), fee: view.feeTier, tickSpacing: view.tickSpacing },
+        ref: { dex: slotDex(slot.settings), fee: view.feeTier, tickSpacing: view.tickSpacing, feePool: view.feePool, address: view.pool },
       });
     }
     out.push(...solana);
@@ -5456,10 +5456,20 @@ export class AppUi {
       dex,
       fee: view.feeTier,
       tickSpacing: view.tickSpacing,
+      feePool: view.feePool,
+      address: view.pool,
     });
     const elsewhere = hint
       ? undefined
-      : betterPoolElsewhere(this.hooks.poolFinder.state().pools, { chainId: slot.chainId, tokens, dex, fee: view.feeTier, tickSpacing: view.tickSpacing });
+      : betterPoolElsewhere(this.hooks.poolFinder.state().pools, {
+          chainId: slot.chainId,
+          tokens,
+          dex,
+          fee: view.feeTier,
+          tickSpacing: view.tickSpacing,
+          feePool: view.feePool,
+          address: view.pool,
+        });
     const found = hint ?? elsewhere;
     if (!found) return null;
     const { current, better } = found;
@@ -5639,7 +5649,7 @@ export class AppUi {
       if (failed.length) this.toast(`Nicht erreichbar: ${failed.join(', ')}.`, true);
       else if (partial.length) {
         this.toast(
-          `Auf ${partial.join(', ')} nur die letzten Tage durchsucht (das RPC liefert nicht mehr): ältere Positionen bitte mit Nummer hinzufügen.`,
+          `Auf ${partial.join(', ')} noch nicht alle Positionen gefunden. Tippe noch einmal, die Suche macht dort weiter (oder füge sie mit ihrer Nummer hinzu).`,
           true,
         );
       } else if (!found.length) this.toast('Keine weiteren Positionen gefunden.');

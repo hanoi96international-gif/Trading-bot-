@@ -341,6 +341,7 @@ const contracts = JSON.stringify({
   endingConfirmSeconds: 4,
   // the pool switcher moves once another pool stayed better this long (a day in the app)
   switchHoldSeconds: 5,
+  pagePauseMs: 20,
 });
 
 /** Stand-in for the Java side (NativeBridge.java); runs in the page before the app. */
@@ -463,6 +464,9 @@ function fakeNative({ contractsJson, finderTokensJson, searchedKey }: { contract
             ]
           : []),
         { ...pool('lend', 'Base', 'aave-v3', 'USDC', 5, 5, 1e9), exposure: 'single' },
+        // staked SOL (the Solana card's "SOL staken")
+        { ...pool('lst-jito', 'Solana', 'jito-liquid-staking', 'JITOSOL', 4.9, 4.97, 566_000_000), exposure: 'single' },
+        { ...pool('lst-jup', 'Solana', 'jupiter-staked-sol', 'JUPSOL', 5.2, 5.22, 278_000_000), exposure: 'single' },
         // a vault of the local USDC, depositable in the app (Morpho is ERC-4626)
         {
           ...pool('vault-usdc', 'Base', 'morpho-blue', 'STEAKUSDC', 7.5, 6.8, 50_000_000),
@@ -879,6 +883,8 @@ const VAULT_PAGE = `https://app.morpho.org/base/vault/${vaultAddress}`;
 const PAXG_ETH = '0x45804880de22913dafe09f4980848ece6ecbaf78';
 /** GeckoTerminal has data for PAXG only from the ETF test on (the pool finder's tests before count without it). */
 let rwaLive = false;
+/** GeckoTerminal answers the pages of the DEXes DefiLlama does not list (Ramses V3 on Robinhood Chain, a real answer). */
+let pagesLive = false;
 /** Uniswap V3's GLD/USDG pool on Robinhood Chain (in the catalog's RWA_POOLS). */
 const GLD_POOL = '0x7a6a053eccf1446a2633e05aa6d40d09381997ec';
 await context.exposeFunction('__apiRequest', async (method: string, url: string, body: string) => {
@@ -1085,6 +1091,10 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
       return [hour - i * 3_600, close, close * 1.001, close * 0.999, close, 20_000];
     });
     return { status: 200, body: JSON.stringify({ data: { attributes: { ohlcv_list: list } } }) };
+  }
+  if (pagesLive && url.startsWith('https://api.geckoterminal.com/api/v2/networks/') && url.includes('/dexes/')) {
+    const pages = JSON.parse(fixture('gecko-pages.json')) as Record<string, unknown>;
+    return { status: 200, body: JSON.stringify(url.includes('/ramses-v3-robinhood/') && url.includes('page=1&') ? pages.robinhood : { data: [] }) };
   }
   if (url.startsWith('https://api.geckoterminal.com/api/v2/networks/') && url.includes('/tokens/multi/')) {
     // GeckoTerminal's live data of the tokenized ETFs and metals: PAXG and XAUt on Ethereum (a real answer), the
@@ -2785,7 +2795,7 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   // KittenSwap (1.37.0): Algebra Integral on HyperEVM like Thena, KITTEN in the farm, quotes through the own quoter
   await page.locator('.dex-picker').getByRole('button', { name: 'KittenSwap', exact: true }).click();
   await until('KittenSwap', async () => (await text()).includes('app.kittenswap.finance'), 10);
-  for (const part of ['KITTEN-Rewards in der Farm', 'Gebühren an die Voter', 'HyperEVM', 'Standard-Pools', 'simulierten Aufruf']) {
+  for (const part of ['KITTEN-Rewards in der Farm', 'Gebühren-Pools ohne Farm', 'HyperEVM', 'WHYPE/USDC', 'simulierten Aufruf']) {
     assert.ok((await text()).includes(part), `KittenSwap-Karte nennt „${part}“`);
   }
   await shot('23f-dexe-kittenswap');
@@ -3407,6 +3417,18 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
   assert.match(await page.locator('section.wallet-card .wallet-split').innerText(), /Solana\s+300,00\s\$/, 'Solana im Gesamtguthaben');
   await shot('39-solana-wallet');
 
+  // staked SOL: the best yield on the card, the tokens in the dialog, a tap leads to the swap with the token to buy
+  const staking = solCard.locator('.solana-staking');
+  assert.match((await staking.innerText()).replace(/[\u00a0\u202f]/g, ' '), /SOL staken: etwa 5,22 % im Jahr/);
+  await staking.getByRole('button', { name: 'SOL staken' }).click();
+  const stakes = page.locator('.dialog .staking-option');
+  assert.deepEqual(await stakes.locator('strong').allInnerTexts(), ['JupSOL', 'JitoSOL'], 'nach Ertrag sortiert');
+  await shot('39a-sol-staken');
+  await page.locator('.dialog').getByRole('button', { name: 'SOL gegen JupSOL tauschen' }).click();
+  await until('Tausch auf Solana mit JupSOL als Ziel', async () => /JupSOL/.test(await page.locator('section.solana-swap').innerText()), 20);
+  assert.equal(await page.locator('.dialog').count(), 0, 'der Dialog ist zu');
+  await gotoTab('Übersicht');
+
   // send: refused to the own address, then 0,25 SOL to another wallet, signed by the app and checked by the node
   const RECIPIENT = newSolanaKeypair().address;
   await solCard.locator('.quick-actions').getByRole('button', { name: 'Senden' }).click();
@@ -3634,8 +3656,8 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
     const before = await yieldCalls();
     await refreshFinder(finder);
     await until('mit den Solana-Pools neu gelesen', async () => (await yieldCalls()) === before + 1, 10);
-    // the reading is shown once DefiLlama's list is in (11 entries and the two of Solana)
-    await until('Liste mit den Solana-Pools gezeigt', async () => /13 Einträge von DefiLlama/.test(await finder.innerText()), 120);
+    // the reading is shown once DefiLlama's list is in (13 entries and the two of Solana)
+    await until('Liste mit den Solana-Pools gezeigt', async () => /15 Einträge von DefiLlama/.test(await finder.innerText()), 120);
     const rows = finder.locator('li.pool');
     const cellsOf = async (box: ReturnType<typeof page.locator>) =>
       (await box.locator('tbody tr').first().locator('td').allInnerTexts()).map((text) => Number(text.replace(/[^\d,]/g, '').replace(',', '.')));
@@ -3671,7 +3693,22 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
     await page.evaluate(() => localStorage.removeItem('__solanaPools'));
     await refreshFinder(finder);
     await until('ohne die Solana-Pools', async () => (await yieldCalls()) === before + 2, 20);
+
+    // the pages of the DEXes DefiLlama does not list join the list on their own
+    pagesLive = true;
+    await refreshFinder(finder);
+    await finder.getByLabel('Pools suchen').fill('pons');
+    const ramses = rows.filter({ hasText: 'PONS/WETH' });
+    await until('Ramses-Pool von GeckoTerminal im Finder', async () => (await ramses.count()) === 1, 40);
+    const ramsesText = (await ramses.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    // 2.4 million $ of a day × 1 %, a quarter to the protocol, over 397,149 $
+    assert.ok(ramsesText.includes('Ramses V3') && ramsesText.includes('Robinhood Chain') && /1\.652 %/.test(ramsesText), ramsesText);
+    assert.ok(apiCalls.some((call) => call.url.includes('/networks/bsc/dexes/pancakeswap-v3-bsc/pools?page=5&')), 'alle Seiten gefragt');
+    await scrollTo(ramses);
+    await shot('13l-pool-ramses-seite');
+    await finder.getByLabel('Pools suchen').fill('');
   }
+  ok('Pool-Finder: Seiten der DEXe, die DefiLlama nicht führt (Ramses V3 auf der Robinhood Chain), Gebühren nach Abzug des Protokolls');
   ok('Pool-Finder auf Solana: „APR je Range“ für Orca (GLDx/USDC, Ticks wie Uniswap) und Meteora (SPYx/SOL, Bins, das Paar an der Adresse seines Presets), echte Konten von Mainnet');
 }
 
