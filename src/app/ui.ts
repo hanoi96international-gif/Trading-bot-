@@ -123,6 +123,8 @@ import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos, pairSymbols, protocolL
 import type { PoolFinder } from './pool-finder.ts';
 import { RangeReader } from './range-reader.ts';
 import type { RwaMarket, RwaMarketState } from './rwa-market.ts';
+import type { StockMarket } from './stock-market.ts';
+import { RWA_SOLANA } from '../rwa.ts';
 import type { HlFunds } from './hl-funds.ts';
 import { Bridge } from './bridge.ts';
 import { BridgeView } from './bridge-ui.ts';
@@ -367,7 +369,9 @@ export interface UiHooks {
   poolFinder: PoolFinder;
   /** Live data of the tokenized ETFs, metals and commodities (the ETF finder). */
   rwaMarket: RwaMarket;
-  /** Hyperliquid's index, ETF, commodity and interest-rate markets (the ETF finder's card "Auf Hyperliquid"). */
+  /** Live data of the tokenized stocks and of what the ETF finder shows on Solana. */
+  stockMarket: StockMarket;
+  /** Hyperliquid's stock, index, ETF, commodity and interest-rate markets (the ETF finder's card "Auf Hyperliquid"). */
   hlFunds: HlFunds;
   /** Contracts of the DEXes (Aero's by default, a test chain's own). */
   contracts: ContractSettings;
@@ -639,10 +643,13 @@ export class AppUi {
       market: () => hooks.rwaMarket.state(),
       refresh: () => {
         void hooks.rwaMarket.refresh(0);
+        void hooks.stockMarket.refresh(0);
         void hooks.hlFunds.refresh(0);
       },
+      stocks: () => hooks.stockMarket.state(),
       hl: () => hooks.hlFunds.state(),
       // after the drawing that asks (a reading tells its start at once, which would draw the page within the drawing)
+      loadStocks: () => void Promise.resolve().then(() => hooks.stockMarket.refresh()),
       loadHl: () => void Promise.resolve().then(() => hooks.hlFunds.refresh()),
       buy: (token, market) => this.buyToken(token.symbol, market.chainId, market.address),
       solanaPools: (token, mint) => this.solanaView.poolsDialog(mint, token.symbol),
@@ -667,8 +674,10 @@ export class AppUi {
       pools: (token) => {
         const seen = new Set<string>();
         const pools: FinderPool[] = [];
-        for (const chain of token.chains) {
-          for (const pool of hooks.poolFinder.poolsWith(chain.chainId, chain.address)) {
+        const places = token.chains.map((chain): [string, string] => [chain.chainId, chain.address]);
+        if (token.solana) places.push([RWA_SOLANA, token.solana.address]);
+        for (const [chainId, address] of places) {
+          for (const pool of hooks.poolFinder.poolsWith(chainId, address)) {
             if (seen.has(pool.id)) continue;
             seen.add(pool.id);
             pools.push(pool);
@@ -678,7 +687,7 @@ export class AppUi {
       },
       poolsLoading: () => hooks.poolFinder.state().loading,
       loadPools: () => hooks.poolFinder.refreshIfOlder(30 * 60_000),
-      createPosition: (pool) => this.createDialog(pool),
+      createPosition: (pool) => this.createFromFinder(pool),
       openPool: (pool) => void this.openPoolPage(pool),
       // at once after a tap; a list or holdings that arrive in the background wait until no finger is on the page
       changed: () => this.update(true),
@@ -1386,7 +1395,7 @@ export class AppUi {
           this.finderMode === 'vaults'
             ? [pageHeader('Vault-Finder'), this.finderModes(), this.vaultView.myVaultsCard(), this.vaultView.finderCard(), this.llamaCard()]
             : this.finderMode === 'etfs'
-              ? [pageHeader('ETF-Finder'), this.finderModes(), this.etfView.finderCard(), this.etfView.hlCard()]
+              ? [pageHeader('ETFs & Aktien'), this.finderModes(), this.etfView.finderCard(), this.etfView.hlCard()]
               : [pageHeader('Pool-Finder'), this.finderModes(), this.poolFinderCard(), this.llamaCard()];
         break;
       case 'swap':
@@ -1583,7 +1592,7 @@ export class AppUi {
       this.etfView.version,
       this.rangeReader.version,
       this.solanaLogos,
-      ...(this.finderMode === 'etfs' ? [...rwaSignature(this.hooks.rwaMarket.state()), this.hooks.hlFunds.version] : []),
+      ...(this.finderMode === 'etfs' ? [...rwaSignature(this.hooks.rwaMarket.state()), this.hooks.stockMarket.version, this.hooks.hlFunds.version] : []),
     ];
   }
 
@@ -1751,10 +1760,10 @@ export class AppUi {
       );
     return h(
       'div',
-      { class: 'segmented finder-modes', role: 'group', 'aria-label': 'Pools, Vaults oder ETFs' },
+      { class: 'segmented finder-modes', role: 'group', 'aria-label': 'Pools, Vaults oder ETFs und Aktien' },
       mode('pools', 'Pools'),
       mode('vaults', 'Vaults'),
-      mode('etfs', 'ETF'),
+      mode('etfs', 'ETF & Aktien'),
     );
   }
 

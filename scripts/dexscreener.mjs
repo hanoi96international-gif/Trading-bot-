@@ -97,11 +97,11 @@ export async function dexscreenerTokens(cached, chainId, addresses, direct, minF
 
 /**
  * The DEXes the app swaps in itself, as DexScreener names them: Uniswap V3 and V4, Aero (Slipstream), HyperEVM's
- * (Project X, HyperSwap V3, Ramses, Nest, Hybra, KittenSwap) and Mantle's Fluxion.
+ * (Project X, HyperSwap V3, Ramses, Nest, Hybra, KittenSwap) and Mantle's Fluxion (DexScreener names it by its factory).
  */
 export function appDex(dexId, labels) {
   if (dexId === 'uniswap') return labels.includes('v3') || labels.includes('v4');
   if (dexId === 'hyperswap') return labels.includes('v3');
-  if (/^(prjx|ramses|nest|hybra-finance|kittenswap|fluxion)$/.test(dexId)) return true;
+  if (/^(prjx|ramses|nest|hybra-finance|kittenswap|fluxion|0xf883162ed9c7e8ef604214c964c678e40c9b737c)$/i.test(dexId)) return true;
   return /^(aero|aerodrome|aerodrome-slipstream|velodrome|velodrome-slipstream)$/.test(dexId);
 }

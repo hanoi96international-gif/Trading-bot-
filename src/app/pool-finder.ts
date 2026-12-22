@@ -28,6 +28,8 @@ import type { FablesPools } from './fables-pools.ts';
 import { type FablesFees, withFablesFees } from '../fables-fees.ts';
 import { type SolStaking, solStaking } from '../solana/staking.ts';
 import { CHAINS } from '../chains.ts';
+import { RWA_SOLANA } from '../rwa.ts';
+import { TOKEN_LIST_DATE } from '../token-list.ts';
 import { BOT_DEX_IDS } from '../dexes.ts';
 
 /** Version 1.13 keeps pools of more sources than DefiLlama and only those for the bot ("poolfinder2" is not read). */
@@ -46,11 +48,12 @@ const KEPT_PER_CATEGORY = 100;
 const MAX_HOOK_LOOKUPS = 25;
 const ZERO = '0x0000000000000000000000000000000000000000';
 /**
- * The rules the kept list was made with: the app's chains and DEXes (and a number raised when the filters change). A
+ * The rules the kept list was made with: the app's chains and DEXes, the date of its lists of tokenized stocks and
+ * funds (they set the groups of the pools) and a number raised when the filters change. A
  * list saved by an app with other rules is shown, but read again at once (an update that adds a chain shows its pools
  * at the next start, not only when the kept list is old).
  */
-export const FINDER_RULES = `4|${CHAINS.map((chain) => chain.id).join(',')}|${BOT_DEX_IDS.join(',')}`;
+export const FINDER_RULES = `5|${TOKEN_LIST_DATE}|${CHAINS.map((chain) => chain.id).join(',')}|${BOT_DEX_IDS.join(',')}`;
 
 export const POOL_SOURCES: readonly PoolSource[] = ['defillama', 'kyberswap', 'merkl', 'geckoterminal', 'chain'];
 
@@ -208,14 +211,15 @@ export class PoolFinder {
   /** The pools by their tokens (chain id and address), built again when the list changes. */
   private index?: { pools: readonly FinderPool[]; byToken: Map<string, FinderPool[]> };
 
-  /** The pools of the whole list with a token (chain id and contract address). */
+  /** The pools of the whole list with a token (chain id and contract address; RWA_SOLANA and the mint). */
   poolsWith(chainId: string, address: string): readonly FinderPool[] {
     if (this.index?.pools !== this.pools) {
       const byToken = new Map<string, FinderPool[]>();
       for (const pool of this.pools) {
-        if (!pool.chainId || !pool.tokens) continue;
+        const chain = pool.solana ? RWA_SOLANA : pool.chainId;
+        if (!chain || !pool.tokens) continue;
         for (const token of pool.tokens) {
-          const key = `${pool.chainId}:${token.toLowerCase()}`;
+          const key = `${chain}:${token.toLowerCase()}`;
           const list = byToken.get(key);
           if (list) list.push(pool);
           else byToken.set(key, [pool]);

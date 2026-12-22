@@ -6,7 +6,6 @@
 import type { DexId } from './dexes.ts';
 import { RWA_POOLS as GENERATED_POOLS, RWA_TOKENS as GENERATED_TOKENS } from './rwa-data.ts';
 
-
 /**
  * The catalog's tokens on chains the catalog script does not read yet (liquidity of their pools on 17.12.2026 from
  * DefiLlama and DexScreener). They join the catalog's token of the same fund or metal:
@@ -34,23 +33,6 @@ const EXTRA_CHAINS: Record<string, Array<[chainId: string, address: string, liqu
 };
 
 /**
- * Tokens the catalog script does not know: THBILL, Theo's fund of short US government bonds on HyperEVM (also on
- * HyperCore's spot market), with its pool USD₮0/THBILL of Project X (about 24 Tsd. $ on 17.12.2026 by DefiLlama).
- */
-const EXTRA_TOKENS: readonly RwaToken[] = [
-  {
-    id: 'theo-short-duration-us-treasury-fund',
-    symbol: 'THBILL',
-    name: 'Theo Short Duration US Treasury Fund',
-    issuer: 'other',
-    kind: 'bonds',
-    provider: 'Theo',
-    fromChain: true,
-    chains: [{ chainId: '999', address: '0xfdd22ce6d1f66bc0ec89b20bf16ccb6670f55a5a', liquidityUsd: 24_015 }],
-  },
-];
-
-/**
  * Pools of the wrapped xStocks the bot can manage that DefiLlama does not list: wSPYx/USDG 0,05 % of Uniswap V3 on Ink
  * (factory 0x6408…3424, about 62 Tsd. $ on 17.12.2026; the other fee tiers there are empty). DexScreener reads its
  * numbers like those of the catalog's pools.
@@ -68,18 +50,15 @@ const EXTRA_POOLS: readonly RwaPool[] = [
 /** The pools of the catalog's tokens the bot can manage: the generated ones and those above. */
 export const RWA_POOLS: readonly RwaPool[] = [...GENERATED_POOLS, ...EXTRA_POOLS];
 
-/** The catalog of tokenized funds, metals and commodities: the generated one with the chains and tokens above. */
-export const RWA_TOKENS: readonly RwaToken[] = [
-  ...GENERATED_TOKENS.map((token) => {
-    const extra = EXTRA_CHAINS[token.id];
-    if (!extra) return token;
-    const added = extra
-      .filter(([chainId]) => !token.chains.some((chain) => chain.chainId === chainId))
-      .map(([chainId, address, liquidityUsd]): RwaChain => ({ chainId, address, liquidityUsd }));
-    return { ...token, chains: [...token.chains, ...added].sort((a, b) => b.liquidityUsd - a.liquidityUsd) };
-  }),
-  ...EXTRA_TOKENS,
-];
+/** The catalog of tokenized funds, metals and commodities: the generated one with the chains above. */
+export const RWA_TOKENS: readonly RwaToken[] = GENERATED_TOKENS.map((token) => {
+  const extra = EXTRA_CHAINS[token.id];
+  if (!extra) return token;
+  const added = extra
+    .filter(([chainId]) => !token.chains.some((chain) => chain.chainId === chainId))
+    .map(([chainId, address, liquidityUsd]): RwaChain => ({ chainId, address, liquidityUsd }));
+  return { ...token, chains: [...token.chains, ...added].sort((a, b) => b.liquidityUsd - a.liquidityUsd) };
+});
 
 export type RwaKind =
   | 'world'
@@ -94,7 +73,11 @@ export type RwaKind =
   | 'silver'
   | 'pgm'
   | 'energy'
-  | 'commodities';
+  | 'commodities'
+  // tokenized stocks and shares before the listing (src/stock-tokens.ts), and what Hyperliquid lists besides
+  | 'stock'
+  | 'preipo'
+  | 'other';
 
 export type RwaIssuer =
   | 'ondo'
@@ -119,6 +102,12 @@ export type RwaIssuer =
   | 'indexcoop'
   | 'alongside'
   | 'sosovalue'
+  | 'ondo-usdy'
+  | 'centrifuge'
+  | 'etherfuse'
+  | 'theo'
+  | 'prestocks'
+  | 'tessera'
   | 'other';
 
 /** One part of an index token's basket ("BTC" with 0.42 of its value). */
@@ -149,6 +138,8 @@ export interface RwaToken {
   provider?: string;
   /** A UCITS fund (EU rules, like the ETFs of European brokers). */
   ucits?: boolean;
+  /** Factor of a leveraged fund (3; -3 for three times short): loses value over time in choppy markets. */
+  leverage?: number;
   /** Ticker before a rename ("ARKB" of TBIT): the search still finds it. */
   formerly?: string;
   /**
@@ -161,12 +152,11 @@ export interface RwaToken {
   image?: string;
   /** Read from the issuer's factory on the chain or added by hand, not (yet) listed at CoinGecko (no page there). */
   fromChain?: boolean;
-  /**
-   * The same token on Solana (mint address), with its DEX liquidity there when the catalog was made: only shown, the
-   * app has no Solana wallet.
-   */
+  /** The same token on Solana (mint address), with its DEX liquidity there when the catalog was made. */
   solana?: { address: string; liquidityUsd: number; dexes?: string[] };
-  /** Most liquidity first. */
+  /** File of the logo at Jupiter's image server, for tokens CoinGecko has none of. */
+  solanaIcon?: string;
+  /** Most liquidity first; empty for a token only on Solana. */
   chains: RwaChain[];
 }
 
@@ -202,6 +192,9 @@ export const RWA_KIND_NAMES: Record<RwaKind, string> = {
   pgm: 'Platin & Palladium',
   energy: 'Öl & Gas',
   commodities: 'Rohstoffe & Minen',
+  stock: 'Aktie',
+  preipo: 'Vorbörslich',
+  other: 'Sonstiges',
 };
 
 /** Words that find a kind in the search besides its name. */
@@ -219,11 +212,15 @@ export const RWA_KIND_WORDS: Record<RwaKind, string> = {
   pgm: 'platin palladium platinum edelmetall edelmetalle',
   energy: 'öl oil gas erdgas energie rohstoff rohstoffe',
   commodities: 'rohstoff rohstoffe minen uran kupfer metalle commodities',
+  stock: 'aktie aktien stock stocks wertpapier wertpapiere firma unternehmen',
+  preipo: 'vorbörslich pre-ipo preipo börsengang aktie aktien stock stocks wertpapier wertpapiere firma unternehmen',
+  other: 'sonstiges',
 };
 
 /** The groups of the tab "ETF". */
 export type RwaGroup =
   | 'all'
+  | 'stocks'
   | 'world'
   | 'usa'
   | 'europe'
@@ -237,6 +234,7 @@ export type RwaGroup =
 
 export const RWA_GROUP_NAMES: Record<RwaGroup, string> = {
   all: 'Alle',
+  stocks: 'Aktien',
   world: 'Welt',
   usa: 'USA',
   europe: 'Europa',
@@ -250,6 +248,7 @@ export const RWA_GROUP_NAMES: Record<RwaGroup, string> = {
 };
 
 const GROUP_KINDS: Record<Exclude<RwaGroup, 'all'>, readonly RwaKind[]> = {
+  stocks: ['stock', 'preipo'],
   world: ['world'],
   usa: ['usa'],
   europe: ['europe'],
@@ -290,7 +289,7 @@ export const RWA_ISSUERS: Record<RwaIssuer, RwaIssuerInfo> = {
   xstocks: {
     name: 'xStocks',
     note:
-      'Tracker-Zertifikat von Backed Assets (Jersey), 1:1 mit Anteilen des ETFs gedeckt. Nicht für Personen in den USA. ' +
+      'Tracker-Zertifikat von Backed Assets (Jersey), 1:1 mit den Aktien oder ETF-Anteilen gedeckt. Nicht für Personen in den USA. ' +
       'Ausgabe und Rücknahme nur über Backed und Partner wie Kraken; gehandelt wird vor allem auf Solana.',
     url: 'https://xstocks.fi',
     fund: true,
@@ -338,7 +337,15 @@ export const RWA_ISSUERS: Record<RwaIssuer, RwaIssuerInfo> = {
   },
   st0x: { name: 'ST0x', note: 'Verpackter Token von ST0x auf Base. Wenig bekannter Emittent: Deckung und Rücknahme selbst prüfen.', fund: true },
   anchored: { name: 'Anchored', note: 'Wenig bekannter Emittent: Deckung und Rücknahme selbst prüfen.', fund: true },
-  backpack: { name: 'Backpack', note: 'Token von Backpack Securities.', fund: true },
+  backpack: {
+    name: 'Backpack',
+    note:
+      'Token von Backpack Securities auf Solana, nach eigener Angabe 1:1 mit den Aktien oder ETF-Anteilen in den USA gedeckt. ' +
+      'Ausgabe und Rücknahme nur über Backpack mit Konto, nicht in den USA, Großbritannien, Japan, den Emiraten und bei ' +
+      'Backpack EU; auf Solana frei handelbar.',
+    url: 'https://backpack.exchange',
+    fund: true,
+  },
   eqx: { name: 'EQX', note: 'Wenig bekannter Emittent: Deckung und Rücknahme selbst prüfen.', fund: true },
   paxos: {
     name: 'Paxos',
@@ -394,6 +401,52 @@ export const RWA_ISSUERS: Record<RwaIssuer, RwaIssuerInfo> = {
     url: 'https://sosovalue.com',
     fund: true,
   },
+  'ondo-usdy': {
+    name: 'Ondo (USDY)',
+    note:
+      'USDY: Schuldverschreibung von Ondo, gedeckt mit kurz laufenden US-Staatsanleihen und Bankguthaben. Der Zins steckt im ' +
+      'Kurs, der langsam steigt. Nicht für Personen in den USA; Ausgabe und Rücknahme nur über Ondo mit Konto.',
+    url: 'https://ondo.finance/usdy',
+    fund: true,
+  },
+  centrifuge: {
+    name: 'Centrifuge',
+    note:
+      'Frei handelbarer Token von Centrifuge auf einen Fonds von Janus Henderson und Anemoy. Die Fondsanteile selbst geben ' +
+      'die Anbieter nur an zugelassene Anleger aus und nehmen sie nur von ihnen zurück: Für alle anderen zählt der Kurs am DEX.',
+    url: 'https://centrifuge.io',
+    fund: true,
+  },
+  etherfuse: {
+    name: 'Etherfuse',
+    note:
+      'Token von Etherfuse auf Staatsanleihen (CETES: Mexiko, TESOURO: Brasilien). Der Kurs hängt auch an der Währung des ' +
+      'Landes: Fällt Peso oder Real gegen den Dollar, fällt der Token.',
+    url: 'https://www.etherfuse.com',
+    fund: true,
+  },
+  theo: {
+    name: 'Theo',
+    note: 'Token von Theo auf einen Fonds mit kurz laufenden US-Staatsanleihen; der Zins steckt im Kurs. Deckung und Einlösung beim Anbieter prüfen.',
+    url: 'https://www.theo.xyz',
+    fund: true,
+  },
+  prestocks: {
+    name: 'PreStocks',
+    note:
+      'Anteil an einer Zweckgesellschaft, die Aktien der Firma hält oder halten soll, vor deren Börsengang. Du besitzt keine ' +
+      'Aktie, und die Firma hat dem meist nicht zugestimmt. Sehr spekulativ: Wert und Einlösung hängen am Anbieter, der ' +
+      'Handel ist dünn. Nach einem Börsengang gelten Sperrfristen und Umtausch-Regeln von PreStocks.',
+    url: 'https://prestocks.com',
+    fund: true,
+  },
+  tessera: {
+    name: 'Tessera',
+    note:
+      'Token von Tessera auf Anteile einer Firma vor deren Börsengang, gehalten über eine Zweckgesellschaft. Du besitzt keine ' +
+      'Aktie. Sehr spekulativ: Deckung und Einlösung selbst prüfen, der Handel ist dünn.',
+    fund: true,
+  },
   other: { name: 'Andere', note: 'Kleiner oder wenig bekannter Emittent: Deckung und Einlösung selbst prüfen.', fund: false },
 };
 
@@ -402,6 +455,20 @@ export const RWA_FUND_NOTE =
   'Ein tokenisierter ETF ist kein Anteil am ETF: Du hältst eine Forderung gegen den Emittenten, der die Anteile verwahrt ' +
   '(Emittentenrisiko). Am DEX kann der Kurs vom ETF abweichen, vor allem außerhalb der Börsenzeiten und bei wenig ' +
   'Liquidität. Dividenden gibt es je nach Emittent als mehr Token oder gar nicht.';
+
+/** The same for the stocks, and what sets the shares before a listing apart. */
+export const RWA_STOCK_NOTE =
+  'Für Aktien-Token gilt dasselbe: keine Aktie im Depot und kein Stimmrecht, sondern eine Forderung gegen den Emittenten. ' +
+  '„Vorbörslich“ sind Token auf Firmen, die noch an keiner Börse sind (PreStocks, Tessera): Es gibt keinen amtlichen Kurs, ' +
+  'und die Firmen haben dem meist nicht zugestimmt.';
+
+/** What a leveraged product does to one who holds it for longer. */
+export function leverageNote(leverage: number): string {
+  const factor = Math.abs(leverage).toLocaleString('de-DE');
+  return leverage < 0
+    ? `Gehebelt gegen den Kurs (−${factor}×): steigt, wenn das Vorbild an einem Tag fällt, und verliert bei schwankenden Kursen über die Zeit an Wert. Nichts zum Liegenlassen.`
+    : `Gehebelt (${factor}×): vervielfacht die Bewegung eines Tages, auch nach unten, und verliert bei schwankenden Kursen über die Zeit an Wert. Nichts zum Liegenlassen.`;
+}
 
 /** For the group "Welt": there is no MSCI World token with trading on the chains of the app. */
 export const RWA_WORLD_NOTE =
@@ -428,6 +495,19 @@ export interface RwaMarketRow extends RwaChain {
   live: boolean;
 }
 
+/** The chain id under which the tab keeps Solana (not a chain of the EVM kind). */
+export const RWA_SOLANA = 'solana';
+
+/** A token on Solana as the tab shows it. */
+export interface RwaSolanaRow {
+  address: string;
+  liquidityUsd: number;
+  priceUsd?: number;
+  volumeUsd?: number;
+  dexes?: string[];
+  live: boolean;
+}
+
 export const rwaKey = (chainId: string, address: string): string => `${chainId}:${address.toLowerCase()}`;
 
 /** The token's chains, most liquidity first. */
@@ -442,12 +522,21 @@ export function rwaMarkets(token: RwaToken, live: ReadonlyMap<string, RwaLive>):
     .sort((a, b) => b.liquidityUsd - a.liquidityUsd);
 }
 
+/** The token on Solana: live data where read, else the catalog's. */
+export function rwaSolana(token: RwaToken, live: ReadonlyMap<string, RwaLive>): RwaSolanaRow | undefined {
+  if (!token.solana) return undefined;
+  const now = live.get(rwaKey(RWA_SOLANA, token.solana.address));
+  return now
+    ? { ...token.solana, liquidityUsd: now.liquidityUsd, volumeUsd: now.volumeUsd, priceUsd: now.priceUsd, live: true }
+    : { ...token.solana, live: false };
+}
+
 export type RwaSort = 'liquidity' | 'apr' | 'volume' | 'marketcap' | 'name';
 
 export interface RwaFilter {
   group: RwaGroup;
   query?: string;
-  /** Chain id. */
+  /** Chain id, or RWA_SOLANA. */
   chain?: string;
   issuer?: RwaIssuer;
   /** The fund's provider ("iShares"). */
@@ -463,7 +552,10 @@ export interface RwaFilter {
 /** A token of the catalog with its markets, as listed. */
 export interface RwaListed {
   token: RwaToken;
+  /** Its EVM chains of the filter, the most liquid first (none for a token only on Solana). */
   markets: RwaMarketRow[];
+  solana?: RwaSolanaRow;
+  /** The most on one chain, Solana included. */
   liquidityUsd: number;
   volumeUsd: number;
   /** APR of the token's best pool (from the pool finder), if it has one. */
@@ -478,6 +570,8 @@ function searchText(token: RwaToken, chainName: (chainId: string) => string): st
     token.formerly ?? '',
     token.provider ?? '',
     token.ucits ? 'ucits' : '',
+    token.leverage !== undefined ? 'gehebelt hebel leverage' : '',
+    token.solana ? `solana ${token.solana.address}` : '',
     // an index token is found by its parts too ("xrp", "hype")
     ...(token.basket ?? []).map((part) => part.symbol),
     RWA_ISSUERS[token.issuer].name,
@@ -512,13 +606,14 @@ export function rankRwa(
     }
     let markets = rwaMarkets(token, live);
     if (filter.chain) markets = markets.filter((market) => market.chainId === filter.chain);
-    if (!markets.length) continue;
-    const liquidityUsd = Math.max(...markets.map((market) => market.liquidityUsd));
+    const solana = !filter.chain || filter.chain === RWA_SOLANA ? rwaSolana(token, live) : undefined;
+    if (!markets.length && !solana) continue;
+    const liquidityUsd = Math.max(solana?.liquidityUsd ?? 0, ...markets.map((market) => market.liquidityUsd));
     if (filter.tradableOnly && liquidityUsd < RWA_TRADABLE_USD) continue;
     const apr = aprOf?.(token);
     if (filter.withYield && !(apr !== undefined && apr > 0)) continue;
-    const volumeUsd = markets.reduce((sum, market) => sum + (market.volumeUsd ?? 0), 0);
-    listed.push({ token, markets, liquidityUsd, volumeUsd, ...(apr !== undefined ? { apr } : {}) });
+    const volumeUsd = markets.reduce((sum, market) => sum + (market.volumeUsd ?? 0), solana?.volumeUsd ?? 0);
+    listed.push({ token, markets, ...(solana ? { solana } : {}), liquidityUsd, volumeUsd, ...(apr !== undefined ? { apr } : {}) });
   }
   const sort = filter.sort ?? 'liquidity';
   const value = (entry: RwaListed): number =>
@@ -543,9 +638,10 @@ export function hiddenIlliquid(
   live: ReadonlyMap<string, RwaLive>,
   chainName?: (chainId: string) => string,
   aprOf?: (token: RwaToken) => number | undefined,
+  tokens: readonly RwaToken[] = RWA_TOKENS,
 ): number {
   if (!filter.tradableOnly) return 0;
-  return rankRwa({ ...filter, tradableOnly: false }, live, chainName, RWA_TOKENS, aprOf).length - rankRwa(filter, live, chainName, RWA_TOKENS, aprOf).length;
+  return rankRwa({ ...filter, tradableOnly: false }, live, chainName, tokens, aprOf).length - rankRwa(filter, live, chainName, tokens, aprOf).length;
 }
 
 // ------------------------------------------------------------------ the pool finder
@@ -575,12 +671,13 @@ export function rwaTokenOnSolana(mint: string | undefined): RwaToken | undefined
 }
 
 /** What a pool's token counts as in the pool finder: precious metal, commodity or (any other) fund. */
-export type RwaPoolCategory = 'metal' | 'commodity' | 'index' | 'etf';
+export type RwaPoolCategory = 'metal' | 'commodity' | 'index' | 'stock' | 'etf';
 
 export function rwaPoolCategory(kind: RwaKind): RwaPoolCategory {
   if (kind === 'gold' || kind === 'silver' || kind === 'pgm') return 'metal';
   if (kind === 'energy' || kind === 'commodities') return 'commodity';
   if (kind === 'index') return 'index';
+  if (kind === 'stock' || kind === 'preipo') return 'stock';
   return 'etf';
 }
 
@@ -688,7 +785,8 @@ export function geckoPoolUrl(chainId: string, pool: string): string | undefined 
   return network ? `https://www.geckoterminal.com/${network}/pools/${pool.toLowerCase()}` : undefined;
 }
 
-/** The logo at CoinGecko's image server (the app's logo service may fetch from there). */
+/** The logo at CoinGecko's or Jupiter's image server (the app's logo service may fetch from there). */
 export function rwaLogoUrl(token: RwaToken): string | undefined {
-  return token.image ? `https://coin-images.coingecko.com/coins/images/${token.image}` : undefined;
+  if (token.image) return `https://coin-images.coingecko.com/coins/images/${token.image}`;
+  return token.solanaIcon ? `https://static.datapi.jup.ag/token-icons/${token.solanaIcon}` : undefined;
 }

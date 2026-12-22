@@ -3,7 +3,8 @@
 // tokenized stocks, funds, metals and commodities of the issuers CoinGecko lists (Robinhood, xStocks, Ondo, bStocks,
 // Anchored, Dinari, Reality …), each with its contract on the chain as CoinGecko names it (tokens with the same name
 // at other addresses are fakes and stay out). A token is kept where DexScreener finds liquidity for it on DEXes
-// (scripts/dexscreener.mjs); on chains without an aggregator of the app (Robinhood Chain, Ink, Arc) only the liquidity
+// (scripts/dexscreener.mjs), on X Layer, which DexScreener does not know, DefiLlama (scripts/wrapped-xstocks.mjs, also
+// the wrapped xStocks CoinGecko does not list); on chains without an aggregator of the app (Robinhood Chain, Ink, Arc) only the liquidity
 // in pools of DEXes the app swaps in directly counts (Uniswap V3 and V4, Aero).
 //
 //   NODE_USE_ENV_PROXY=1 node scripts/token-liste.mjs [cache-folder]
@@ -17,6 +18,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Interface } from 'ethers';
 import { appDex, dexscreenerTokens } from './dexscreener.mjs';
+import { FUND, isCompany, leverageOf } from './rwa-namen.mjs';
+import { llamaLiquidity, wrappedXstocks } from './wrapped-xstocks.mjs';
 
 const CACHE = process.argv[2] ?? join(tmpdir(), 'rwa-katalog');
 mkdirSync(CACHE, { recursive: true });
@@ -68,13 +71,18 @@ const WRAPPED_CATEGORIES = ['wrapped-tokens', 'bridged-weth', 'bridged-wbtc'];
 /** Liquidity a token needs on the chain, in dollars: coins and stablecoins have deep pools, stocks smaller ones. */
 const MIN_LIQUIDITY = { crypto: 25_000, stable: 25_000, stock: 5_000, fund: 5_000, metal: 5_000, commodity: 5_000 };
 
-const FUND = /\b(etf|etp|trust|fund|index|xstock of)\b|spdr|ishares|vanguard|invesco/i;
-/** Leveraged and inverse products: for trading over a day, not for holding (left out). */
-const LEVERAGED = /\b(2x|3x|5x|bull|bear|ultrapro|ultra|inverse|daily target|vix)\b|proshares short|short (qqq|s&p|bitcoin|dow)|\b1x (long|short)\b/i;
+/** A fund by its name (the rules of the ETF catalog): no company such as "Northern Trust", but leveraged ones too. */
+const isFund = (name) => (FUND.test(name) || leverageOf(name) !== undefined) && !isCompany(name);
 
+/** An answer from the cache folder, else read from `url` (or by the function given instead) and kept there. */
 async function cached(name, url, waitMs) {
   const file = join(CACHE, name);
   if (existsSync(file)) return JSON.parse(readFileSync(file, 'utf8'));
+  if (typeof url === 'function') {
+    const value = await url();
+    writeFileSync(file, JSON.stringify(value));
+    return value;
+  }
   // CoinGecko answers 429 for minutes once it throttles: up to 12 tries, a minute apart
   for (let attempt = 0; attempt < 12; attempt++) {
     await new Promise((resolve) => setTimeout(resolve, attempt ? 60_000 : waitMs));
@@ -115,9 +123,9 @@ const found = (coin, kind) => {
   kindsOf.set(coin.id, new Set([...(kindsOf.get(coin.id) ?? []), kind]));
 };
 for (const id of STABLE_CATEGORIES) for (const coin of await category(id)) found(coin, 'stable');
-for (const [id, kind] of Object.entries(METAL_CATEGORIES)) for (const coin of await category(id)) found(coin, FUND.test(coin.name) && kind === 'commodity' ? 'fund' : kind);
+for (const [id, kind] of Object.entries(METAL_CATEGORIES)) for (const coin of await category(id)) found(coin, isFund(coin.name) && kind === 'commodity' ? 'fund' : kind);
 for (const id of FUND_CATEGORIES) for (const coin of await category(id)) found(coin, 'fund');
-for (const id of STOCK_CATEGORIES) for (const coin of await category(id)) found(coin, FUND.test(coin.name) ? 'fund' : 'stock');
+for (const id of STOCK_CATEGORIES) for (const coin of await category(id)) found(coin, isFund(coin.name) ? 'fund' : 'stock');
 for (const id of WRAPPED_CATEGORIES) for (const coin of await category(id)) found(coin, 'crypto');
 for (let page = 1; page <= MARKET_PAGES; page++) {
   const list = await cached(
@@ -156,7 +164,9 @@ function shortName(name) {
     .replace(/\s*\((?:[^)]*\b(?:tokeni[sz]ed|robinhood|ondo|xstocks?|bstocks?|dinari|anchored|backed|reality|astocks?|rstocks?|coinbase)\b[^)]*)\)/gi, ' ')
     .replace(/\b(?:robinhood (?:tokenized )?(?:stock|token)s?|ondo tokenized (?:stock|etf)s?|tokeni[sz]ed (?:stocks?|etfs?|equity)|xstocks?|astocks?|bstocks?)\b/gi, ' ')
     .replace(/\s+/g, ' ')
-    .replace(/[\s,-]+$/, '')
+    // "NVIDIA • Robinhood Token", "Coinbase Global Inc ST0x", "Wrapped Tesla xStock"
+    .replace(/\s+st0x$/i, '')
+    .replace(/[\s,•-]+$/, '')
     .trim();
 }
 
@@ -165,7 +175,6 @@ function shortName(name) {
 const candidates = new Map(); // network:address -> { coin, kind, chain }
 for (const coin of coins.values()) {
   const kind = kindOf(coin.id);
-  if (kind !== 'stable' && kind !== 'crypto' && LEVERAGED.test(coin.name)) continue;
   for (const [platform, address] of Object.entries(platforms.get(coin.id) ?? {})) {
     const chain = CHAINS[platform];
     if (!chain || !/^0x[0-9a-fA-F]{40}$/.test(address ?? '')) continue;
@@ -175,6 +184,16 @@ for (const coin of coins.values()) {
     if (before && (before.coin.market_cap ?? 0) >= (coin.market_cap ?? 0)) continue;
     candidates.set(key, { coin, kind, chain, address: address.toLowerCase() });
   }
+}
+// the wrapped xStocks: what the pools on X Layer, Mantle and HyperEVM hold instead of the xStocks
+const chainOf = (chainId) => Object.values(CHAINS).find((entry) => entry.chainId === chainId);
+for (const wrapped of await wrappedXstocks(cached, coinList)) {
+  const chain = chainOf(wrapped.chainId);
+  const key = `${chain?.network}:${wrapped.address}`;
+  if (!chain || !wrapped.symbol) continue;
+  const coin = coins.get(wrapped.coin) ?? coinList.find((entry) => entry.id === wrapped.coin);
+  const kind = coins.has(coin.id) ? kindOf(coin.id) : isFund(coin.name) ? 'fund' : 'stock';
+  candidates.set(key, { coin, kind, chain, address: wrapped.address, symbol: wrapped.symbol });
 }
 console.log(`${coins.size} Coins, ${candidates.size} Verträge auf den Chains der App`);
 
@@ -225,7 +244,7 @@ async function decimalsOn(chainId, addresses) {
 
 // tokens of the last list that CoinGecko's ranking dropped meanwhile: they stay while their pools are deep enough
 for (const [chainId, rows] of Object.entries(lastList())) {
-  const chain = Object.values(CHAINS).find((entry) => entry.chainId === chainId);
+  const chain = chainOf(chainId);
   for (const row of rows) {
     const key = `${chain?.network}:${row[0]}`;
     if (chain && !candidates.has(key)) candidates.set(key, { last: row, coin: { symbol: row[1], name: row[2] }, kind: row[4], chain, address: row[0] });
@@ -248,6 +267,7 @@ function lastList() {
 const byChain = new Map();
 for (const entry of candidates.values()) byChain.set(entry.chain.chainId, [...(byChain.get(entry.chain.chainId) ?? []), entry.address]);
 const market = new Map();
+for (const [address, liquidity] of await llamaLiquidity(cached, 'Xlayer')) market.set(`196:${address}`, { liquidity });
 for (const [chainId, addresses] of byChain) {
   const directOnly = DIRECT_ONLY_CHAINS.has(chainId);
   const tokens = await dexscreenerTokens(
@@ -273,7 +293,7 @@ const decimalsByChain = {};
 for (const chainId of new Set(listed.map(({ chain }) => chain.chainId))) {
   decimalsByChain[chainId] = await decimalsOn(chainId, listed.filter(({ chain }) => chain.chainId === chainId).map(({ address }) => address));
 }
-for (const { coin, kind, chain, address, last } of listed) {
+for (const { coin, kind, chain, address, last, symbol: written } of listed) {
   const live = market.get(`${chain.chainId}:${address}`);
   // -1: the app reads the decimals from the contract
   const decimals = decimalsByChain[chain.chainId].get(address) ?? -1;
@@ -282,12 +302,12 @@ for (const { coin, kind, chain, address, last } of listed) {
     continue;
   }
   // the symbol as the contract writes it ("NVDAon"); CoinGecko has small letters
-  const symbol = live.symbol && live.symbol.toLowerCase() === coin.symbol.toLowerCase() ? live.symbol : coin.symbol.toUpperCase();
+  const symbol = written ? written : live.symbol && live.symbol.toLowerCase() === coin.symbol.toLowerCase() ? live.symbol : coin.symbol.toUpperCase();
   const image = /\/coins\/images\/(\d+\/)(?:thumb|small|large)\/([^?]+)/.exec(coin.image ?? '');
   const row = [
     address,
     symbol.replace(/\s+/g, ' ').trim(),
-    shortName(coin.name) || symbol,
+    (kind === 'stock' ? shortName(coin.name).replace(/^wrapped\s+/i, '') : shortName(coin.name)) || symbol,
     decimals,
     kind,
     issuerOf(coin, kind),

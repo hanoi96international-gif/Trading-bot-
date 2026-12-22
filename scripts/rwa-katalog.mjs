@@ -4,7 +4,9 @@
 // miss many funds of the issuers), Robinhood's token factory on Robinhood Chain (its funds CoinGecko does not list yet),
 // DexScreener (price, liquidity and volume of the tokens on DEXes, every pool of each token, the liquidity on Solana;
 // scripts/dexscreener.mjs), the pools' own contracts (which of them the bot can manage, scripts/rwa-pools.ts) and the
-// index tokens' own contracts (what their basket holds: Reserve's folios, Index Coop's sets), read over public RPCs.
+// index tokens' own contracts (what their basket holds: Reserve's folios, Index Coop's sets), read over public RPCs, and
+// Jupiter's list of verified tokens (funds and metals that exist on Solana only; scripts/jupiter.mjs), and DefiLlama's
+// pools (the wrapped xStocks, and the liquidity on X Layer, which DexScreener does not know; scripts/wrapped-xstocks.mjs).
 //
 //   NODE_USE_ENV_PROXY=1 npx tsx scripts/rwa-katalog.mjs [cache-folder]
 //
@@ -18,7 +20,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AbiCoder, Interface } from 'ethers';
 import { dexscreenerTokens } from './dexscreener.mjs';
+import { jupiterAssets } from './jupiter.mjs';
+import { FUND, PHYSICAL, isCompany, leverageOf } from './rwa-namen.mjs';
 import { checkPools } from './rwa-pools.ts';
+import { llamaLiquidity, wrappedXstocks } from './wrapped-xstocks.mjs';
 
 const CACHE = process.argv[2] ?? join(tmpdir(), 'rwa-katalog');
 mkdirSync(CACHE, { recursive: true });
@@ -81,25 +86,11 @@ const ISSUER_CATEGORIES = [
 ];
 /** Index tokens: baskets of coins (and a few of stocks). */
 const INDEX_CATEGORIES = ['index-coin', 'reserve-ecosystem'];
-const FUND =
-  /\b(etf|etp|etc|etn|trust|fund|index|xstock of|ucits|msci|ftse|stoxx|dax|s&p|nasdaq|russell|treasury|t-bill|bond|dtf|portfolio)\b|spdr|ishares|vanguard|invesco|global x\b/i;
-/** Physical metal funds whose names say no "ETF" ("abrdn Physical Platinum Shares xStock"). */
-const PHYSICAL = /\b(physical|shares)\b.*\b(gold|silver|platinum|palladium|precious metals?)\b|\b(gold|silver|platinum|palladium|precious metals?)\b.*\b(shares|trust|etf|etc|etp)\b/i;
 /**
  * Tokens of the issuers of tokenized stocks and funds, by their names: in CoinGecko's whole list the funds among them
  * are taken too (its categories miss many, e.g. Vanguard's S&P 500 xStock or most of Reality's funds).
  */
 const ISSUER_MARK = /xstock|\(ondo tokeni[sz]ed|ondo tokenized (etf|stock)\)|dinari tokenized|bstocks|\(reality\)|\bastock\b|^backed |robinhood token|backpack securities|st0x/i;
-/**
- * Companies whose names look like funds: REITs ("Digital Realty Trust"), banks ("Northern Trust"), the index
- * providers and fund companies themselves ("MSCI", "Nasdaq Inc.", "Invesco Ltd."). A name with "ETF", "fund" or
- * "index" stays a fund.
- */
-const COMPANY =
-  /\b(inc|ltd|limited|corp|corporation|plc|holdings|company|llc|n\.v|s\.a)\b\.?|(realty|property|properties|residential|investment|northern) trust\b|^(msci|s&p global|invesco|blackrock|state street|franklin resources|t\. ?rowe price( group)?|wisdomtree|janus henderson( group)?|cboe global markets|intercontinental exchange|cme group)( inc| ltd| corp| group)?\.?\s*(xstock|astock|tokenized stock.*|\(.*\)|• robinhood token)?$/i;
-const FUND_WORD = /\b(etf|etp|etn|etc|fund|index|ucits|bond|treasury|spdr|ishares)\b/i;
-const isCompany = (name) => COMPANY.test(name.replace(/\b(etf|fund|funds) trust\b/gi, '')) && !FUND_WORD.test(name);
-
 /**
  * Tokens CoinGecko keeps in no category above: Backed's tokens of UCITS funds (the ETFs of European brokers) and the
  * index tokens with a known basket.
@@ -125,6 +116,15 @@ const EXTRA_IDS = [
   'paxgy',
   'unitas-gold',
   'gram-platinum',
+  // Centrifuge's freely traded shares of two funds of Janus Henderson (S&P 500, CLOs), Theo's fund of short US
+  // government bonds, Etherfuse's government bonds of Mexico and Brazil, Ondo's note on US government bonds, crude oil
+  'defi-janus-henderson-anemoy-s-p500-fund-token',
+  'defi-janus-henderson-anemoy-aaa-clo-fund',
+  'theo-short-duration-us-treasury-fund',
+  'cetes',
+  'etherfuse-tesouro',
+  'ondo-us-dollar-yield',
+  'energy-substantiation-wti-crude-oil',
 ];
 
 /**
@@ -158,8 +158,6 @@ const NOT_INDEX = /^(index-cooperative|reserve-rights-token|electronic-usd|reser
 
 /** CoinGecko ids that are no commodity or fund (tokens of platforms, memes, unclear prices). */
 const LEFT_OUT = new Set(['brickken', 'labs-on-gold', 'bingold-token', 'gold-dao', 'jersey-mike-s-subs-xstock', 'fundrise-innovation-fund-llc-xstock']);
-/** Leveraged and inverse products: for trading over a day, not for holding (left out). */
-const LEVERAGED = /\b(2x|3x|5x|bull|bear|ultrapro|ultra|inverse|daily target|vix)\b|proshares short|short (qqq|s&p|bitcoin|dow)/i;
 
 /** Funds that changed name and ticker: the search still finds the old ones. */
 const RENAMED = {
@@ -167,9 +165,15 @@ const RENAMED = {
   ARKB: { ticker: 'TBIT', provider: '21Shares', name: (name) => name.replace(/ARK\s*21\s*(Shares)?\s*Bitcoin ETF/i, '21Shares Bitcoin ETF') },
 };
 
+/** An answer from the cache folder, else read from `url` (or by the function given instead) and kept there. */
 async function cached(name, url, waitMs, init) {
   const file = join(CACHE, name);
   if (existsSync(file)) return JSON.parse(readFileSync(file, 'utf8'));
+  if (typeof url === 'function') {
+    const value = await url();
+    writeFileSync(file, JSON.stringify(value));
+    return value;
+  }
   // CoinGecko answers 429 for minutes once it throttles: up to 12 tries, a minute apart
   for (let attempt = 0; attempt < 12; attempt++) {
     await new Promise((resolve) => setTimeout(resolve, attempt ? 60_000 : waitMs));
@@ -224,8 +228,8 @@ for (const id of INDEX_CATEGORIES) {
 const listed = coinList.filter((coin) => {
   if (coins.has(coin.id) || LEFT_OUT.has(coin.id)) return false;
   const name = coin.name.replace(/&amp;/g, '&');
-  if (!ISSUER_MARK.test(name) || !(FUND.test(name) || PHYSICAL.test(name)) || LEVERAGED.test(name) || isCompany(name)) return false;
-  return Object.entries(coin.platforms ?? {}).some(([platform, address]) => CHAINS[platform] && address);
+  if (!ISSUER_MARK.test(name) || !(FUND.test(name) || PHYSICAL.test(name) || leverageOf(name) !== undefined) || isCompany(name)) return false;
+  return Object.entries(coin.platforms ?? {}).some(([platform, address]) => (CHAINS[platform] || platform === 'solana') && address);
 });
 console.log(`Aus der ganzen Liste: ${listed.length} Fonds ohne Kategorie`);
 const extraIds = [...new Set([...EXTRA_IDS, ...Object.keys(INDEX), ...listed.map((coin) => coin.id)])].filter((id) => !coins.has(id));
@@ -245,6 +249,7 @@ function issuerOf(coin) {
   if (INDEX[coin.id]) return INDEX[coin.id].issuer;
   const name = coin.name;
   const symbol = coin.symbol.toLowerCase();
+  if (coin.id === 'ondo-us-dollar-yield') return 'ondo-usdy';
   if (/ondo/i.test(name)) return 'ondo';
   if (/xstock/i.test(name)) return 'xstocks';
   if (/coinbase tokenized/i.test(name)) return 'coinbase';
@@ -258,6 +263,9 @@ function issuerOf(coin) {
   if (/backpack/i.test(name)) return 'backpack';
   if (/\beqx\b/i.test(name)) return 'eqx';
   if (/\bdtf\b|^reserve /i.test(name)) return 'reserve';
+  if (/anemoy/i.test(`${name} ${coin.id}`)) return 'centrifuge';
+  if (/^theo short/i.test(name)) return 'theo';
+  if (/etherfuse/i.test(name)) return 'etherfuse';
   if (/index coop|defi pulse|metaverse index|bankless .*index/i.test(name)) return 'indexcoop';
   if (/\.ssi$/i.test(symbol)) return 'sosovalue';
   if (symbol === 'paxg') return 'paxos';
@@ -271,6 +279,8 @@ function issuerOf(coin) {
 
 /** The ticker of the fund a token follows ("SPYon" -> "SPY"). */
 function tickerOf(coin, issuer) {
+  // Ondo's note on US government bonds follows no fund
+  if (coin.id === 'ondo-us-dollar-yield') return undefined;
   const symbol = coin.symbol.toUpperCase();
   switch (issuer) {
     case 'ondo':
@@ -303,7 +313,7 @@ function tickerOf(coin, issuer) {
 /** Funds by the ticker they follow, where the name does not say it ("SPY (bStocks Tokenized Stock)"). */
 const TICKER_KINDS = {
   // JEPQ and JEPI sell options on their stocks ("Equity Premium Income"): stock funds, no bonds
-  usa: 'SPY IVV VOO SPYM SPLG QQQ QQQM VTI ITOT SCHB SCHX RSP IWM IWB IWF IWD DIA MDY IJH IJR VUG VTV SCHD SPMO MTUM QUAL USMV VIG DGRO NOBL OEF CSPX JEPQ JEPI',
+  usa: 'SPY IVV VOO UVXY VIXY SVXY SPYM SPLG QQQ QQQM VTI ITOT SCHB SCHX RSP IWM IWB IWF IWD DIA MDY IJH IJR VUG VTV SCHD SPMO MTUM QUAL USMV VIG DGRO NOBL OEF CSPX JEPQ JEPI',
   world: 'URTH ACWI VT IOO EFA IEFA VEA VXUS',
   europe: 'VGK FEZ EZU IEV IEUR HEDJ EWG EWQ EWU EWI EWP EWL EWN EWD EUFN DAX FLGR',
   regions: 'EEM IEMG VWO FXI MCHI KWEB EWJ EWY EWT EWZ INDA KSTR',
@@ -311,7 +321,16 @@ const TICKER_KINDS = {
 };
 const TICKER_KIND = new Map(Object.entries(TICKER_KINDS).flatMap(([kind, list]) => list.split(' ').map((ticker) => [ticker, kind])));
 
+const KIND_BY_ID = {
+  'defi-janus-henderson-anemoy-s-p500-fund-token': 'usa',
+  'ondo-us-dollar-yield': 'bonds',
+  cetes: 'bonds',
+  'etherfuse-tesouro': 'bonds',
+  'energy-substantiation-wti-crude-oil': 'energy',
+};
+
 function kindOf(coin, ticker) {
+  if (KIND_BY_ID[coin.id]) return KIND_BY_ID[coin.id];
   if (INDEX[coin.id]) return INDEX[coin.id].kind;
   const name = coin.name.toLowerCase();
   const categories = categoriesOf.get(coin.id) ?? new Set();
@@ -407,15 +426,30 @@ function providerOf(coin, ticker, issuer) {
 
 // ------------------------------------------------------------------ addresses on the chains of the app
 
+/** The token's mint on Solana. */
+const solanaAddress = (coin) => {
+  const address = coin.solana ?? platforms.get(coin.id)?.solana;
+  return typeof address === 'string' && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address) ? address : undefined;
+};
+
+/** The wrapped xStocks of a fund ('wSPYx'): what the pools on X Layer, Mantle and HyperEVM hold. */
+const wrappedOf = new Map();
+for (const wrapped of await wrappedXstocks(cached, coinList)) wrappedOf.set(wrapped.coin, [...(wrappedOf.get(wrapped.coin) ?? []), wrapped]);
+
 const entries = [];
 for (const coin of coins.values()) {
-  if (LEFT_OUT.has(coin.id) || LEVERAGED.test(coin.name) || /^wrapped /i.test(coin.name) || isCompany(coin.name.replace(/&amp;/g, '&'))) continue;
+  if (LEFT_OUT.has(coin.id) || /^wrapped /i.test(coin.name) || isCompany(coin.name.replace(/&amp;/g, '&'))) continue;
   const chains = [];
   for (const [platform, address] of Object.entries(platforms.get(coin.id) ?? {})) {
     const chain = CHAINS[platform];
     if (chain && /^0x[0-9a-fA-F]{40}$/.test(address ?? '')) chains.push({ ...chain, address: address.toLowerCase() });
   }
-  if (!chains.length) continue;
+  for (const wrapped of wrappedOf.get(coin.id) ?? []) {
+    const chain = Object.values(CHAINS).find((entry) => entry.chainId === wrapped.chainId);
+    if (chain && !chains.some((entry) => entry.chainId === wrapped.chainId && entry.address === wrapped.address)) chains.push({ ...chain, address: wrapped.address });
+  }
+  // a token only on Solana counts too (its liquidity there decides when the catalog is written)
+  if (!chains.length && !solanaAddress(coin)) continue;
   const issuer = issuerOf(coin);
   let ticker = tickerOf(coin, issuer);
   let name = coin.name.replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
@@ -431,7 +465,8 @@ for (const coin of coins.values()) {
   const kind = kindOf(coin, ticker);
   // Backed's bTokens follow UCITS funds (bCSPX: iShares Core S&P 500 UCITS ETF); single stocks are no funds
   const ucits = /ucits/i.test(coin.name) || (issuer === 'backed' && ticker !== undefined && TICKER_KIND.has(ticker));
-  entries.push({ coin, issuer, kind, ticker, name, formerly, provider, ucits, chains });
+  const leverage = leverageOf(name, ticker);
+  entries.push({ coin, issuer, kind, ticker, name, formerly, provider, ucits, leverage, chains });
 }
 
 // ------------------------------------------------------------------ Robinhood Chain: the funds of Robinhood's factory
@@ -489,7 +524,7 @@ async function robinhoodTokens() {
     for (const token of await robinhoodTokens()) {
       // "Tema Space Innovators ETF • Robinhood Token": the fund by its name (single stocks are left out)
       const fund = token.name.replace(/\s*•\s*Robinhood Token$/i, '');
-      if (listed.has(token.address) || !FUND.test(fund) || LEVERAGED.test(fund) || isCompany(fund)) continue;
+      if (listed.has(token.address) || !(FUND.test(fund) || leverageOf(fund) !== undefined) || isCompany(fund)) continue;
       const coin = { id: `robinhood-chain-${token.symbol.toLowerCase()}`, symbol: token.symbol, name: token.name };
       const ticker = token.symbol.toUpperCase();
       entries.push({
@@ -500,6 +535,7 @@ async function robinhoodTokens() {
         name: token.name,
         provider: providerOf(coin, ticker, 'robinhood'),
         ucits: false,
+        leverage: leverageOf(fund, ticker),
         fromChain: true,
         chains: [{ ...CHAINS.robinhood, address: token.address }],
       });
@@ -513,11 +549,42 @@ async function robinhoodTokens() {
   }
 }
 
+// ------------------------------------------------------------------ Solana: funds and metals only Jupiter lists
+
+const jupiterLiquidity = new Map();
+{
+  const listed = new Set(entries.map((entry) => solanaAddress(entry.coin)).filter(Boolean));
+  let added = 0;
+  for (const asset of await jupiterAssets(cached, POOL_MIN_USD)) {
+    if (asset.kind === 'stock' || asset.kind === 'preipo') continue;
+    jupiterLiquidity.set(asset.mint, asset.liquidityUsd);
+    if (listed.has(asset.mint)) continue;
+    const coin = { id: `solana-${asset.symbol.toLowerCase()}`, symbol: asset.symbol, name: asset.fullName, solana: asset.mint, solanaIcon: asset.icon, market_cap: asset.marketCapUsd };
+    const ticker = asset.kind === 'fund' ? tickerOf(coin, asset.issuer) : undefined;
+    entries.push({
+      coin,
+      issuer: asset.issuer,
+      kind: kindOf(coin, ticker),
+      ticker,
+      name: asset.fullName,
+      provider: providerOf(coin, ticker, asset.issuer),
+      ucits: false,
+      leverage: leverageOf(asset.name, ticker),
+      fromChain: true,
+      chains: [],
+    });
+    added++;
+    console.log(`Solana (Jupiter): ${asset.symbol} ${asset.fullName} ${asset.liquidityUsd} $`);
+  }
+  console.log(`Solana: ${added} Fonds und Metalle dazu`);
+}
+
 // ------------------------------------------------------------------ liquidity on DEXes (DexScreener)
 
 const byChain = new Map();
 for (const entry of entries) for (const chain of entry.chains) byChain.set(chain.chainId, [...(byChain.get(chain.chainId) ?? []), chain.address]);
 const market = new Map();
+for (const [address, reserve] of await llamaLiquidity(cached, 'Xlayer')) market.set(`196:${address}`, { reserve });
 /** Every pool of the tokens from POOL_MIN_USD on (checked below). */
 const screenedPairs = [];
 for (const [chainId, addresses] of byChain) {
@@ -542,7 +609,7 @@ const pools = (await checkPools(screenedPairs, RPCS, cachedPool)).filter((pool) 
 );
 console.log(`Pools: ${screenedPairs.length} ab ${POOL_MIN_USD} $ bei DexScreener, davon ${pools.length} für den Bot`);
 
-// ------------------------------------------------------------------ Solana (only shown: the app has no Solana wallet)
+// ------------------------------------------------------------------ Solana
 
 /** Liquidity of the tokens on Solana by their mint address (case matters there): sum over pools, the DEXes. */
 async function solanaLiquidity(addresses) {
@@ -563,10 +630,6 @@ async function solanaLiquidity(addresses) {
   }
   return out;
 }
-const solanaAddress = (coin) => {
-  const address = platforms.get(coin.id)?.solana;
-  return typeof address === 'string' && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address) ? address : undefined;
-};
 const solana = await solanaLiquidity(entries.map((entry) => solanaAddress(entry.coin)).filter(Boolean));
 
 // ------------------------------------------------------------------ baskets of index tokens (their contracts)
@@ -661,9 +724,11 @@ function writtenSymbol(symbol, issuer) {
   return upper;
 }
 
+/** The most liquidity of a token on one chain. */
+const most = (token) => Math.max(token.solana?.liquidityUsd ?? 0, ...token.chains.map((chain) => chain.liquidityUsd));
 const rounded = (value) => (value >= 1000 ? Math.round(value) : Math.round(value * 100) / 100);
 const out = entries
-  .map(({ coin, issuer, kind, ticker, name, formerly, provider, ucits, fromChain, chains }) => {
+  .map(({ coin, issuer, kind, ticker, name, formerly, provider, ucits, leverage, fromChain, chains }) => {
     const listed = chains.map((chain) => ({ chain, live: market.get(`${chain.chainId}:${chain.address}`) }));
     // GeckoTerminal mostly has the symbol as the contract writes it ("SPYon"), CoinGecko in small letters; all small
     // letters is upper case, Ondo's "on" stays small
@@ -673,6 +738,7 @@ const out = entries
     const basket = baskets.get(coin.id);
     const onSolana = solanaAddress(coin);
     const solanaLive = onSolana ? solana.get(onSolana) : undefined;
+    const solanaUsd = onSolana ? Math.max(solanaLive?.liquidity ?? 0, jupiterLiquidity.get(onSolana) ?? 0) : 0;
     return {
       id: coin.id,
       symbol,
@@ -682,17 +748,19 @@ const out = entries
       ...(ticker ? { ticker } : {}),
       ...(provider ? { provider } : {}),
       ...(ucits ? { ucits: true } : {}),
+      ...(leverage !== undefined ? { leverage } : {}),
       ...(formerly ? { formerly } : {}),
       ...(basket ? { basket } : {}),
       ...(coin.market_cap ? { marketCapUsd: Math.round(coin.market_cap) } : {}),
       ...(image ? { image: `${image[1]}small/${image[2]}` } : {}),
+      ...(coin.solanaIcon ? { solanaIcon: coin.solanaIcon } : {}),
       ...(fromChain ? { fromChain: true } : {}),
       // only where it trades there (most of the issuers' tokens exist on Solana without a pool)
-      ...(onSolana && (solanaLive?.liquidity ?? 0) >= POOL_MIN_USD
+      ...(onSolana && solanaUsd >= POOL_MIN_USD
         ? {
             solana: {
               address: onSolana,
-              liquidityUsd: rounded(solanaLive?.liquidity ?? 0),
+              liquidityUsd: rounded(solanaUsd),
               ...(solanaLive?.dexes.size ? { dexes: [...solanaLive.dexes].sort() } : {}),
             },
           }
@@ -704,10 +772,14 @@ const out = entries
           liquidityUsd: rounded(live?.reserve ?? 0),
           ...(live?.volume ? { volumeUsd: rounded(live.volume) } : {}),
         }))
-        .sort((a, b) => b.liquidityUsd - a.liquidityUsd),
+        .sort((a, b) => b.liquidityUsd - a.liquidityUsd)
+        // one contract a chain: of an xStock and its wrapper the one with the pools
+        .filter((row, index, rows) => rows.findIndex((other) => other.chainId === row.chainId) === index),
     };
   })
-  .sort((a, b) => Math.max(...b.chains.map((c) => c.liquidityUsd)) - Math.max(...a.chains.map((c) => c.liquidityUsd)) || a.id.localeCompare(b.id));
+  // a token only on Solana, and a leveraged fund (hundreds of them, almost none traded), only where it trades
+  .filter((token) => (token.chains.length || token.solana) && (token.leverage === undefined || most(token) >= POOL_MIN_USD))
+  .sort((a, b) => most(b) - most(a) || a.id.localeCompare(b.id));
 
 const today = new Date().toISOString().slice(0, 10);
 writeFileSync(
@@ -723,9 +795,10 @@ writeFileSync(
 );
 const kinds = {};
 for (const entry of out) kinds[entry.kind] = (kinds[entry.kind] ?? 0) + 1;
+console.log(`Gehebelt: ${out.filter((e) => e.leverage !== undefined).map((e) => `${e.symbol} ${e.leverage}×`).join(', ')}`);
 console.log(
   `${out.length} Token geschrieben (${Object.entries(kinds).map(([k, n]) => `${k} ${n}`).join(', ')}), ` +
-    `davon ${out.filter((e) => e.chains[0].liquidityUsd >= 10_000).length} mit mindestens 10 Tsd. $ Liquidität, ` +
+    `davon ${out.filter((e) => most(e) >= 10_000).length} mit mindestens 10 Tsd. $ Liquidität, ` +
     `${baskets.size} mit Korb, ${out.filter((e) => e.provider).length} mit Anbieter, ` +
     `${out.filter((e) => e.solana?.liquidityUsd).length} mit Liquidität auf Solana, ${pools.length} Pools für den Bot`,
 );

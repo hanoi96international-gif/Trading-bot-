@@ -28,6 +28,7 @@ import { FablesPools } from './fables-pools.ts';
 import { PoolFinder } from './pool-finder.ts';
 import { DexPages } from './dex-pages.ts';
 import { RwaMarket } from './rwa-market.ts';
+import { StockMarket } from './stock-market.ts';
 import { HlFunds } from './hl-funds.ts';
 import { AppUi, errorText, runningLabel } from './ui.ts';
 import { RESTART_NOTE_KEY } from './tools-ui.ts';
@@ -218,6 +219,8 @@ function run(root: HTMLElement, platform: AppPlatform): void {
   // the pool finder reads its list at every start of the app (and when the app comes back after a while)
   // the live prices of the tokenized ETFs and metals (tab "Pools", switch "ETF"); their pools join the pool finder
   const rwaMarket = new RwaMarket(platform, () => ui.update());
+  // the tokenized stocks, and everything of the tab on Solana (read when the tab "ETF" is shown, kept an hour)
+  const stockMarket = new StockMarket(platform, () => ui.update());
   // Hyperliquid's index, ETF, commodity and interest-rate markets (read when the tab "ETF" is shown, kept 15 minutes)
   const hlFunds = new HlFunds(platform, () => ui.update());
   // all pools with a gauge of Aero and up., straight from the chains (DefiLlama lists only the bigger ones)
@@ -261,6 +264,7 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     poolFinder,
     rwaMarket,
     hlFunds,
+    stockMarket,
     contracts,
     platform,
     settings,

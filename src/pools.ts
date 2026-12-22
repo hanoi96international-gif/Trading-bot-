@@ -7,6 +7,7 @@ import { type DexId, dexContracts, hasFeePools, keyedByTickSpacing, onePoolPerPa
 import { knownWeth } from './prices.ts';
 import { type RwaKind, rwaPoolCategory, rwaTokenAt, rwaTokenOnSolana } from './rwa.ts';
 import { reachOfRange } from './solana/meteora-dlmm.ts';
+import { solanaStock } from './stock-tokens.ts';
 import { listedToken } from './token-list.ts';
 
 /** The list everything comes from (Yields.java reads it on Android). */
@@ -569,6 +570,9 @@ const RWA_LABELS: Record<RwaKind, string> = {
   bonds: 'ETF',
   crypto: 'ETF',
   index: 'Index',
+  stock: 'Aktie',
+  preipo: 'Aktie',
+  other: 'ETF',
 };
 
 /**
@@ -613,9 +617,9 @@ export function classify(
   return { categories, kind: labels.length === 1 ? `${labels[0]}/${labels[0]}` : labels.join('/') };
 }
 
-/** classify for a Solana pool: tokenized funds and metals by their mint (the catalog's Solana addresses). */
+/** classify for a Solana pool: tokenized funds, metals and stocks by their mint. */
 function classifySolana(symbol: string, mints: readonly string[]): { categories: PoolCategory[]; kind: string } | undefined {
-  return classify(symbol, undefined, mints, rwaTokenOnSolana, () => false);
+  return classify(symbol, undefined, mints, rwaTokenOnSolana, (mint) => solanaStock(mint) !== undefined);
 }
 
 /** Categories and kind of a pool again, with the rules of now (a list saved by an older app). */
@@ -980,7 +984,7 @@ export interface EarningPool {
  */
 export function earningPools(pools: readonly FinderPool[]): EarningPool[] {
   return pools
-    .filter((pool) => pool.bot !== undefined && pool.tvlUsd >= ETF_POOL_MIN_TVL && !isGamble(pool))
+    .filter((pool) => (pool.bot !== undefined || pool.solana !== undefined) && pool.tvlUsd >= ETF_POOL_MIN_TVL && !isGamble(pool))
     .map((pool) => ({
       pool,
       apr: comparableApy(pool),

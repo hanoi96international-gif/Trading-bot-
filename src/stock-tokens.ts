@@ -1,0 +1,111 @@
+// Tokenized stocks, and shares of companies before their listing, for the tab "ETF" (group "Aktien") and for the pool
+// finder: on the EVM chains from the list of known tokens (src/token-list-data.ts), on Solana from Jupiter's verified
+// tokens (src/solana-list-data.ts). The stocks of one issuer count as one entry with all of its chains, like the funds
+// of the catalog (src/rwa.ts). Matched by address only: anyone can make a token with a company's name.
+import { type RwaIssuer, type RwaToken, RWA_ISSUERS, rwaTokenAt } from './rwa.ts';
+import { SOLANA_STOCKS } from './solana-list-data.ts';
+import { TOKEN_LIST } from './token-list-data.ts';
+
+/** [mint, symbol, name, kind, issuer, liquidity in dollars, icon at Jupiter's image server], as the script writes them. */
+export type SolanaStockRow = readonly [string, string, string, 'stock' | 'preipo', string, number, string];
+
+const issuerOf = (issuer: string): RwaIssuer => (Object.prototype.hasOwnProperty.call(RWA_ISSUERS, issuer) ? (issuer as RwaIssuer) : 'other');
+
+/** The stock's ticker from the symbol of an issuer's token: "NVDAon", "wNVDAx", "EQNVDA" → "NVDA". */
+export function stockTicker(symbol: string, issuer: string): string {
+  const s = symbol.trim();
+  switch (issuer) {
+    case 'ondo':
+      return s.replace(/on$/i, '').toUpperCase();
+    case 'xstocks':
+      return s.replace(/^w(?=[A-Z])/, '').replace(/x$/i, '').toUpperCase();
+    case 'bstocks':
+      return s.replace(/b$/i, '').toUpperCase();
+    case 'coinbase':
+      return s.replace(/c$/i, '').toUpperCase();
+    case 'reality':
+      return s.replace(/^r/i, '').toUpperCase();
+    case 'st0x':
+      return s.replace(/^wt/i, '').toUpperCase();
+    case 'anchored':
+      return s.replace(/^a/i, '').toUpperCase();
+    case 'eqx':
+      return s.replace(/^eq/i, '').toUpperCase();
+    case 'tessera':
+      return s.replace(/^t(?=[A-Z])/, '').toUpperCase();
+    default:
+      return s.toUpperCase();
+  }
+}
+
+let tokens: readonly RwaToken[] | undefined;
+
+/** The tokenized stocks, one entry per issuer and company with its chains (most liquidity first in each). */
+export function stockTokens(): readonly RwaToken[] {
+  if (tokens) return tokens;
+  const byStock = new Map<string, RwaToken>();
+  const entry = (issuer: string, symbol: string, name: string, kind: 'stock' | 'preipo'): RwaToken => {
+    const ticker = stockTicker(symbol, issuer);
+    // the shares before the listing go by the company's name, not by a ticker
+    const key = `${issuerOf(issuer)}:${ticker}`;
+    let token = byStock.get(key);
+    if (!token) {
+      token = {
+        id: `aktie-${issuerOf(issuer)}-${ticker.toLowerCase()}`,
+        symbol,
+        name,
+        issuer: issuerOf(issuer),
+        kind,
+        ...(kind === 'stock' ? { ticker } : {}),
+        fromChain: true,
+        chains: [],
+      };
+      byStock.set(key, token);
+    }
+    return token;
+  };
+  for (const [chainId, rows] of Object.entries(TOKEN_LIST)) {
+    for (const [address, symbol, name, , kind, issuer, logo, liquidityUsd] of rows) {
+      // a fund of the catalog that the list counts as a stock is in the tab already
+      if (kind !== 'stock' || rwaTokenAt(chainId, address)) continue;
+      const token = entry(issuer, symbol, name, 'stock');
+      token.chains.push({ chainId, address: address.toLowerCase(), liquidityUsd });
+      if (logo && !token.image) token.image = logo;
+    }
+  }
+  for (const [mint, symbol, name, kind, issuer, liquidityUsd, icon] of SOLANA_STOCKS) {
+    const token = entry(issuer, symbol, name, kind);
+    // Jupiter lists a second token of the same share rarely: the more liquid one counts
+    if (token.solana && token.solana.liquidityUsd >= liquidityUsd) continue;
+    token.solana = { address: mint, liquidityUsd };
+    if (icon) token.solanaIcon = icon;
+  }
+  for (const token of byStock.values()) token.chains.sort((a, b) => b.liquidityUsd - a.liquidityUsd);
+  tokens = [...byStock.values()];
+  return tokens;
+}
+
+let mints: Map<string, SolanaStockRow> | undefined;
+
+/** A tokenized stock on Solana by its mint. */
+export function solanaStock(mint: string | undefined): SolanaStockRow | undefined {
+  if (!mint) return undefined;
+  mints ??= new Map(SOLANA_STOCKS.map((row) => [row[0], row]));
+  return mints.get(mint);
+}
+
+let names: Map<string, string> | undefined;
+
+/** The company of a ticker, as the lists of tokenized stocks name it ("NVDA" → "NVIDIA"). */
+export function stockName(ticker: string): string | undefined {
+  if (!names) {
+    names = new Map();
+    for (const token of stockTokens()) {
+      if (!token.ticker) continue;
+      const before = names.get(token.ticker);
+      // the shortest name is the plainest ("NVIDIA", not "NVIDIA Corporation")
+      if (!before || token.name.length < before.length) names.set(token.ticker, token.name);
+    }
+  }
+  return names.get(ticker.toUpperCase());
+}

@@ -1,9 +1,10 @@
-// The ETF finder in the tab "Pools" (switch "ETF"): tokenized ETFs, index tokens (baskets of coins or stocks),
-// precious metals and commodities on the chains of the app, from the catalog (src/rwa-data.ts: CoinGecko's lists, the
-// tokens of the issuers and the baskets read from the index tokens' contracts) with the live price and liquidity of
-// GeckoTerminal. Each token shows its pools that earn (the pool finder's APR) with "Im Bot anlegen"; "Kaufen" opens
+// The ETF finder in the tab "Pools" (switch "ETF & Aktien"): tokenized ETFs, index tokens (baskets of coins or
+// stocks), precious metals and commodities on the chains of the app, from the catalog (src/rwa-data.ts: CoinGecko's
+// lists, the tokens of the issuers and the baskets read from the index tokens' contracts) with the live price and
+// liquidity of GeckoTerminal, and the tokenized stocks (src/stock-tokens.ts; live from DexScreener, on Solana from
+// Jupiter). Each token shows its pools that earn (the pool finder's APR) with "Im Bot anlegen"; "Kaufen" opens
 // the swap with the token as the target, "Pools" the pool finder with the token's address. Below, the card "Auf
-// Hyperliquid": the index, ETF, commodity and interest-rate markets of Hyperliquid (perps of the HIP-3 DEXes, fund
+// Hyperliquid": the stock, index, ETF, commodity and interest-rate markets of Hyperliquid (perps of the HIP-3 DEXes, fund
 // and gold tokens on HyperCore), only shown, with the same group and search.
 import { chainInfo, chainLabel } from '../chains.ts';
 import {
@@ -11,6 +12,8 @@ import {
   RWA_GROUP_NAMES,
   RWA_ISSUERS,
   RWA_KIND_NAMES,
+  RWA_SOLANA,
+  RWA_STOCK_NOTE,
   RWA_TOKENS,
   RWA_TRADABLE_USD,
   RWA_WORLD_NOTE,
@@ -19,10 +22,13 @@ import {
   type RwaIssuer,
   type RwaListed,
   type RwaMarketRow,
+  type RwaLive,
+  type RwaSolanaRow,
   type RwaSort,
   type RwaToken,
   geckoPoolUrl,
   hiddenIlliquid,
+  leverageNote,
   rankRwa,
   rwaLogoUrl,
   rwaProviders,
@@ -37,16 +43,24 @@ import { type IconName, icon } from './icons.ts';
 import { chainLogoUrl, inlineLogo, pairLogos, tokenAvatar } from './logos.ts';
 import type { HlFundsState } from './hl-funds.ts';
 import type { RwaMarketState } from './rwa-market.ts';
+import { stockTokens } from '../stock-tokens.ts';
+import { TOKEN_LIST_DATE } from '../token-list.ts';
+import { SOLSCAN } from './solana-ui.ts';
+import type { StockMarketState } from './stock-market.ts';
 
 export interface EtfViewHooks {
   market(): RwaMarketState;
+  /** Live data of the stocks and of everything on Solana. */
+  stocks(): StockMarketState;
+  /** Reads it if it is older than an hour. */
+  loadStocks(): void;
   /** Reads the live data again now. */
   refresh(): void;
   /** Opens the swap with this token as the target. */
   buy(token: RwaToken, market: RwaMarketRow): void;
   /** Opens the tab Swap at "Solana" with this token (its mint) as the target. */
   buySolana(token: RwaToken, mint: string): void;
-  /** Pools of this token on Orca and Raydium, to open a position there. */
+  /** Pools of this token on Orca, Raydium and Meteora, to open a position there. */
   solanaPools(token: RwaToken, mint: string): void;
   /** Opens the pool finder searching for this token. */
   showPools(token: RwaToken, market: RwaMarketRow): void;
@@ -60,7 +74,7 @@ export interface EtfViewHooks {
   poolsLoading(): boolean;
   /** Reads the pool finder's lists if they are old: the APR of the tokens' pools comes from there. */
   loadPools(): void;
-  /** Hyperliquid's index, ETF, commodity and interest-rate markets. */
+  /** Hyperliquid's stock, index, ETF, commodity and interest-rate markets. */
   hl(): HlFundsState;
   /** Reads Hyperliquid's markets if they are older than 15 minutes. */
   loadHl(): void;
@@ -74,6 +88,11 @@ export interface EtfViewHooks {
 const SHOWN_STEP = 25;
 /** Below this a token has a pool in name only: no buying, and the card says so. */
 const MIN_POOL_USD = 1_000;
+/** Everything the tab lists: the catalog's funds, metals and commodities, then the stocks. */
+const allTokens = (): readonly RwaToken[] => (listedTokens ??= [...RWA_TOKENS, ...stockTokens()]);
+let listedTokens: readonly RwaToken[] | undefined;
+/** "Solana" too, which is no chain of the EVM kind. */
+const placeLabel = (chainId: string): string => (chainId === RWA_SOLANA ? 'Solana' : chainLabel(chainId));
 /** Markets of Hyperliquid shown at first, and more with each tap. */
 const HL_STEP = 10;
 
@@ -88,6 +107,18 @@ export class EtfView {
   private hlShown = HL_STEP;
 
   constructor(private readonly hooks: EtfViewHooks) {}
+
+  private merged?: { funds: ReadonlyMap<string, RwaLive>; stocks: ReadonlyMap<string, RwaLive>; size: number; live: ReadonlyMap<string, RwaLive> };
+
+  /** The live data of both sources (the catalog's map grows while it is read). */
+  private live(): ReadonlyMap<string, RwaLive> {
+    const funds = this.hooks.market().live;
+    const stocks = this.hooks.stocks().live;
+    if (this.merged?.funds !== funds || this.merged.stocks !== stocks || this.merged.size !== funds.size) {
+      this.merged = { funds, stocks, size: funds.size, live: new Map([...funds, ...stocks]) };
+    }
+    return this.merged.live;
+  }
 
   /** APR of a token's best pool (for the choice "Mit Ertrag" and the order by APR). */
   private readonly aprOf = (token: RwaToken): number | undefined => earningPools(this.hooks.pools(token))[0]?.apr;
@@ -106,6 +137,7 @@ export class EtfView {
     const filter = this.filter;
     // the APR of the pools comes from the pool finder's lists
     this.hooks.loadPools();
+    this.hooks.loadStocks();
     this.hooks.loadHl();
     const set = (patch: Partial<RwaFilter>) => {
       Object.assign(filter, patch);
@@ -129,7 +161,7 @@ export class EtfView {
     const search = h('input', {
       type: 'search',
       class: 'pool-search',
-      placeholder: 'ETF, Ticker oder Gold',
+      placeholder: 'ETF, Aktie oder Gold',
       value: filter.query ?? '',
       autocomplete: 'off',
       enterkeyhint: 'search',
@@ -173,10 +205,10 @@ export class EtfView {
         set({ query: on ? '' : 'S&P 500', group: on ? filter.group : 'all' });
       }),
     );
-    const chains = [...new Set(RWA_TOKENS.flatMap((token) => token.chains.map((chain) => chain.chainId)))].sort((a, b) =>
-      chainLabel(a).localeCompare(chainLabel(b)),
+    const chains = [RWA_SOLANA, ...new Set(allTokens().flatMap((token) => token.chains.map((chain) => chain.chainId)))].sort((a, b) =>
+      placeLabel(a).localeCompare(placeLabel(b)),
     );
-    const issuers = [...new Set(RWA_TOKENS.map((token) => token.issuer))].sort((a, b) => RWA_ISSUERS[a].name.localeCompare(RWA_ISSUERS[b].name));
+    const issuers = [...new Set(allTokens().map((token) => token.issuer))].sort((a, b) => RWA_ISSUERS[a].name.localeCompare(RWA_ISSUERS[b].name));
     const providers = rwaProviders();
     const sortNames: Record<RwaSort, string> = { liquidity: 'Liquidität', apr: 'APR', volume: 'Volumen 24 h', marketcap: 'Marktwert', name: 'Name' };
     const sortLabels: Record<RwaSort, string> = { liquidity: 'Liquidität', apr: 'APR', volume: 'Volumen', marketcap: 'Marktwert', name: 'Name' };
@@ -195,11 +227,14 @@ export class EtfView {
       ),
     );
     const live = state.live.size > 0;
+    const stocks = this.hooks.stocks();
+    const listedStocks = stockTokens();
     return h(
       'section',
       { class: 'card pool-finder etf-finder' },
       h('div', { class: 'finder-top' }, h('div', { class: 'search-box' }, icon('search'), search), more.button, refresh),
       state.error ? h('p', { class: 'alert warn small' }, state.error) : null,
+      stocks.error ? h('p', { class: 'alert warn small' }, stocks.error) : null,
       more.panel,
       chips,
       groups,
@@ -211,7 +246,7 @@ export class EtfView {
           'Chain',
           filter.chain && chainLogoUrl(filter.chain) ? inlineLogo(chainLogoUrl(filter.chain)) : icon('globe'),
           filter.chain ?? '',
-          [['', 'Alle Chains'], ...chains.map((chain): [string, string] => [chain, chainLabel(chain)])],
+          [['', 'Alle Chains'], ...chains.map((chain): [string, string] => [chain, placeLabel(chain)])],
           (chain) => set({ chain: chain || undefined }),
         ),
         finderPick(
@@ -239,13 +274,24 @@ export class EtfView {
           : live && state.updatedAt
             ? `Kurse und Liquidität von GeckoTerminal, Stand ${new Date(state.updatedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}`
             : `Liquidität vom ${RWA_SNAPSHOT_DATE.split('-').reverse().join('.')} (Kurse noch nicht geladen)`,
-        ` · ${num(RWA_TOKENS.length, 0)} Token aus den Listen von CoinGecko und der Emittenten`,
+        stocks.loading ? ' · Aktien und Solana werden geladen …' : stocks.updatedAt ? ' · Aktien von DexScreener, Solana von Jupiter' : '',
+        ` · ${num(RWA_TOKENS.length, 0)} Fonds, Metalle und Körbe und ${num(listedStocks.length, 0)} Aktien aus den Listen von CoinGecko, Jupiter und der Emittenten` +
+          ` (${TOKEN_LIST_DATE.split('-').reverse().join('.')})`,
       ),
       h(
         'details',
         { class: 'finder-help' },
-        h('summary', { class: 'small muted' }, 'Was tokenisierte ETFs sind'),
+        h('summary', { class: 'small muted' }, 'Was tokenisierte ETFs und Aktien sind'),
         h('p', { class: 'small muted' }, RWA_FUND_NOTE),
+        h('p', { class: 'small muted' }, RWA_STOCK_NOTE),
+        h(
+          'p',
+          { class: 'small muted' },
+          'Aktien stehen hier ab 5.000 $ Liquidität auf den EVM-Chains und ab 1.000 $ auf Solana. Die Emittenten bieten ' +
+            'Tausende weitere an, die an keinem DEX gehandelt werden. Neue kommen fast täglich dazu und stehen nach dem ' +
+            'nächsten Update hier; bis dahin findet der Swap sie über die Adresse. Fonds nur für zugelassene Anleger ' +
+            '(etwa BUIDL von BlackRock) fehlen mit Absicht: Du könntest sie nicht kaufen.',
+        ),
         h(
           'p',
           { class: 'small muted' },
@@ -271,7 +317,7 @@ export class EtfView {
           'p',
           { class: 'small muted' },
           `„Handelbar“ zeigt nur Token mit mindestens ${compact(RWA_TRADABLE_USD)} Liquidität in DEX-Pools auf einer Chain ` +
-            'der App. Die meisten Token werden vor allem beim Emittenten oder auf Solana gehandelt (so alle europäischen ' +
+            'der App oder auf Solana. Die meisten Token werden vor allem beim Emittenten gehandelt (so alle europäischen ' +
             'ETFs): Sie stehen ohne den Chip unten in der Liste, mit dem Hinweis, wo man sie bekommt. Auf den DEXen der App ' +
             'ist bei kleiner Liquidität schon ein Kauf von einigen hundert Dollar teuer (die App zeigt den Kurs vor dem ' +
             'Tausch). Nur über die Adresse aus der Liste: Es gibt Fälschungen mit den Namen echter ETFs.',
@@ -287,10 +333,10 @@ export class EtfView {
   }
 
   private results(): HTMLElement {
-    const state = this.hooks.market();
-    const listed = rankRwa(this.filter, state.live, chainLabel, RWA_TOKENS, this.aprOf);
+    const live = this.live();
+    const listed = rankRwa(this.filter, live, placeLabel, allTokens(), this.aprOf);
     const box = h('div', { class: 'etf-results' });
-    const hidden = hiddenIlliquid(this.filter, state.live, chainLabel, this.aprOf);
+    const hidden = hiddenIlliquid(this.filter, live, placeLabel, this.aprOf, allTokens());
     if (this.filter.withYield && this.hooks.poolsLoading() && !listed.length) {
       box.appendChild(h('p', { class: 'muted empty-list' }, 'Die Pool-Listen werden geladen …'));
       return box;
@@ -359,7 +405,7 @@ export class EtfView {
       h(
         'p',
         { class: 'small muted' },
-        'Indizes, ETFs, Rohstoffe und Zinsen als Perps (Derivate mit Hebel) und als Token auf HyperCore. Gehandelt wird auf ' +
+        'Aktien, Indizes, ETFs, Rohstoffe, Zinsen und Währungen als Perps (Derivate mit Hebel) und als Token auf HyperCore. Gehandelt wird auf ' +
           'Hyperliquid mit einem Konto dort, nicht in der App.',
       ),
       markets.length
@@ -460,11 +506,7 @@ export class EtfView {
             stat('Gehandelt gegen', market.quote ?? 'USDC'),
             stat('Auf HyperEVM', market.evmAddress ? 'ja' : 'nein'),
           ];
-    const lever = market.leverage
-      ? market.leverage < 0
-        ? `Gehebelter Short-ETF (${num(market.leverage, 0)}×): steigt, wenn das Vorbild fällt; verliert bei schwankenden Kursen über die Zeit an Wert.`
-        : `Gehebelter ETF (${num(market.leverage, 0)}×): verliert bei schwankenden Kursen über die Zeit an Wert.`
-      : undefined;
+    const lever = market.leverage ? leverageNote(market.leverage) : undefined;
     return h(
       'li',
       // the key keeps the row when the list is sorted anew (page-memory.ts)
@@ -563,7 +605,7 @@ export class EtfView {
   }
 
   /** The token's liquidity on Solana (catalog), with a button to buy it there with the app's Solana wallet. */
-  private solanaLine(token: RwaToken, solana: NonNullable<RwaToken['solana']>): HTMLElement {
+  private solanaLine(token: RwaToken, solana: RwaSolanaRow): HTMLElement {
     const dexes = (solana.dexes ?? []).map((dex) => dex.charAt(0).toUpperCase() + dex.slice(1));
     return h(
       'div',
@@ -574,7 +616,7 @@ export class EtfView {
         {},
         h('strong', {}, `Solana: ${compact(solana.liquidityUsd)}`),
         dexes.length ? ` Liquidität (${dexes.join(', ')})` : ' Liquidität',
-        h('span', { class: 'muted' }, ` · Stand ${RWA_SNAPSHOT_DATE.split('-').reverse().join('.')}`),
+        solana.live ? null : h('span', { class: 'muted' }, ` · Stand ${RWA_SNAPSHOT_DATE.split('-').reverse().join('.')}`),
       ),
       h(
         'button',
@@ -614,7 +656,7 @@ export class EtfView {
           'div',
           { class: 'etf-pool-main' },
           h('strong', {}, pool.pair),
-          h('span', { class: 'small muted' }, [pool.dex, key, pool.chainId ? chainLabel(pool.chainId) : pool.chain].filter(Boolean).join(' · ')),
+          h('span', { class: 'small muted' }, [pool.dex, key, pool.chainId && !pool.solana ? chainLabel(pool.chainId) : pool.chain].filter(Boolean).join(' · ')),
           stable ? h('span', { class: 'etf-pool-tag small' }, 'mit Stablecoin') : null,
         ),
         h(
@@ -670,14 +712,16 @@ export class EtfView {
   }
 
   private row(entry: RwaListed): HTMLElement {
-    const { token, markets } = entry;
-    const best = markets[0]!;
+    const { token, markets, solana } = entry;
+    // a token only on Solana has no market here: its line "Solana" buys it and shows its pools
+    const best: RwaMarketRow | undefined = markets[0];
     const issuer = RWA_ISSUERS[token.issuer];
-    const price = markets.find((market) => market.priceUsd !== undefined)?.priceUsd;
+    const price = markets.find((market) => market.priceUsd !== undefined)?.priceUsd ?? solana?.priceUsd;
     const stat = (label: string, value: string, className = '') =>
       h('div', { class: `pool-stat ${className}`.trim() }, h('span', { class: 'pool-stat-label' }, label), h('strong', {}, value));
-    const hasPool = best.liquidityUsd >= MIN_POOL_USD;
-    const tradable = hasPool && this.hooks.chainReady(best.chainId);
+    const hasPool = entry.liquidityUsd >= MIN_POOL_USD;
+    const tradable = best !== undefined && best.liquidityUsd >= MIN_POOL_USD && this.hooks.chainReady(best.chainId);
+    const explorer = best ? `${chainInfo(best.chainId)?.explorer ?? ''}/token/${best.address}` : `${SOLSCAN}/token/${solana?.address ?? ''}`;
     const chainRows = markets.slice(0, 4).map((market) =>
       h(
         'li',
@@ -706,11 +750,11 @@ export class EtfView {
       h(
         'div',
         { class: 'pool-head' },
-        h('span', { class: 'pool-logos' }, tokenAvatar(token.symbol, best.chainId, best.address, rwaLogoUrl(token))),
+        h('span', { class: 'pool-logos' }, tokenAvatar(token.symbol, best?.chainId ?? RWA_SOLANA, best?.address, rwaLogoUrl(token))),
         h(
           'div',
           { class: 'pool-name' },
-          h('div', { class: 'pool-pair' }, h('strong', {}, token.symbol), h('span', { class: 'fee-pill' }, RWA_KIND_NAMES[token.kind])),
+          h('div', { class: 'pool-pair' }, h('strong', {}, token.symbol), h('span', { class: 'fee-pill' }, RWA_KIND_NAMES[token.kind]), token.leverage !== undefined ? h('span', { class: 'fee-pill etf-lever-pill' }, 'Gehebelt') : null),
           h('div', { class: 'pool-venue small muted' }, h('span', { class: 'pool-venue-text' }, token.name)),
         ),
         h(
@@ -723,24 +767,25 @@ export class EtfView {
       h(
         'div',
         { class: 'pool-stats' },
-        stat('Liquidität', best.liquidityUsd > 0 ? compact(best.liquidityUsd) : '–', best.liquidityUsd >= RWA_TRADABLE_USD ? 'earn' : ''),
+        stat('Liquidität', entry.liquidityUsd > 0 ? compact(entry.liquidityUsd) : '–', entry.liquidityUsd >= RWA_TRADABLE_USD ? 'earn' : ''),
         stat('Volumen 24 h', entry.volumeUsd > 0 ? compact(entry.volumeUsd) : '–'),
         stat('Marktwert', token.marketCapUsd ? compact(token.marketCapUsd) : '–'),
         stat('Emittent', issuer.name),
         stat(issuer.fund ? 'Folgt' : 'Art', token.basket ? 'Korb' : (token.ticker ?? RWA_KIND_NAMES[token.kind])),
-        token.provider ? stat('Fonds', token.provider) : stat('Chains', num(token.chains.length, 0)),
+        token.provider ? stat('Fonds', token.provider) : stat('Chains', num(token.chains.length + (token.solana ? 1 : 0), 0)),
       ),
+      token.leverage !== undefined ? h('p', { class: 'small etf-lever' }, icon('info'), leverageNote(token.leverage)) : null,
       token.basket ? this.basketLine(token) : null,
       token.formerly ? h('p', { class: 'small muted etf-renamed' }, `Früher ${token.formerly}: Name und Ticker hat der Anbieter geändert.`) : null,
-      h('ul', { class: 'etf-markets', 'aria-label': 'Chains' }, ...chainRows),
-      token.solana && token.solana.liquidityUsd > 0 ? this.solanaLine(token, token.solana) : null,
+      chainRows.length ? h('ul', { class: 'etf-markets', 'aria-label': 'Chains' }, ...chainRows) : null,
+      solana && solana.liquidityUsd > 0 ? this.solanaLine(token, solana) : null,
       hasPool
         ? this.yieldBox(token)
         : h(
             'p',
             { class: 'small etf-untraded' },
             icon('info'),
-            `Noch kein DEX-Pool ${best.liquidityUsd > 0 ? `mit nennenswerter Liquidität (der größte hat ${compact(best.liquidityUsd)})` : 'auf den Chains der App'}: hier nicht zu kaufen. Ausgabe und Handel über ${issuer.name}` +
+            `Noch kein DEX-Pool ${entry.liquidityUsd > 0 ? `mit nennenswerter Liquidität (der größte hat ${compact(entry.liquidityUsd)})` : 'auf den Chains der App'}: hier nicht zu kaufen. Ausgabe und Handel über ${issuer.name}` +
               (issuer.url ? ` (${issuer.url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')})` : '') +
               '; sobald es einen Pool gibt, zeigt die App ihn hier.',
           ),
@@ -755,7 +800,7 @@ export class EtfView {
               'Kaufen',
             )
           : null,
-        best.liquidityUsd > 0
+        best && best.liquidityUsd > 0
           ? h(
               'button',
               { type: 'button', class: 'secondary small-button etf-pools', 'aria-label': `Pools mit ${token.symbol}`, onclick: () => this.hooks.showPools(token, best) },
@@ -769,10 +814,7 @@ export class EtfView {
             class: 'secondary small-button icon-only etf-explorer',
             'aria-label': 'Vertrag im Explorer',
             title: 'Vertrag im Explorer',
-            onclick: () => {
-              const explorer = chainInfo(best.chainId)?.explorer;
-              if (explorer) this.hooks.openUrl(`${explorer}/token/${best.address}`);
-            },
+            onclick: () => this.hooks.openUrl(explorer),
           },
           icon('external'),
         ),
@@ -789,8 +831,8 @@ export class EtfView {
           token.fromChain
             ? h(
                 'button',
-                { type: 'button', class: 'link', onclick: () => this.hooks.openUrl(`${chainInfo(best.chainId)?.explorer ?? ''}/token/${best.address}`) },
-                `${chainLabel(best.chainId)} (Vertrag)`,
+                { type: 'button', class: 'link', onclick: () => this.hooks.openUrl(explorer) },
+                `${placeLabel(best?.chainId ?? RWA_SOLANA)} (Vertrag)`,
               )
             : h('button', { type: 'button', class: 'link', onclick: () => this.hooks.openUrl(`https://www.coingecko.com/de/munze/${token.id}`) }, 'CoinGecko'),
           issuer.url ? ' · ' : '',
