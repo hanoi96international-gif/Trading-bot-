@@ -61,6 +61,8 @@ import {
 } from '../uniswap-v4.ts';
 import { type PoolDepth, algebraFeeShare, ramsesFeeShare, slotFeeShare } from '../gauge-pools.ts';
 import { type BookMemory, PoolBooks, bookStyle } from '../pool-books.ts';
+import type { MarketPool } from '../market-price.ts';
+import { listedTokens } from '../token-list.ts';
 import { FEE_TIER_DEXES } from '../pool-check.ts';
 import { isOffMarket, marketGap, offMarketWarning } from '../pool-health.ts';
 import type { V4KeyParts } from '../pool-sources.ts';
@@ -95,6 +97,11 @@ const GAS = { wrap: 60_000n, approve: 70_000n, swap: 260_000n, unwrap: 60_000n, 
 const TYPICAL_GAS = { direct: 150_000n, directV4: 180_000n, aggregator: 250_000n, approve: 46_000n, permit: 35_000n, wrap: 45_000n, unwrap: 40_000n };
 /** Tokens tried between two direct pools (the wrapped gas coin and stablecoins): each costs the quotes of two pools. */
 const MAX_BETWEEN = 5;
+/** Besides them, tokens the largest pools of the bought or sold token trade against (Ink: wMSTRx against wSPYx). */
+const MAX_BETWEEN_MARKET = 3;
+/** Uniswap V4 pools of a pair tried besides the usual keys, and the least money in one. */
+const MAX_MARKET_KEYS = 4;
+const MIN_MARKET_POOL_USD = 1_000;
 export const DEFAULT_SLIPPAGE = 0.5;
 
 export interface TokenRef {
@@ -116,6 +123,8 @@ export interface SwapRequest {
   /** Amount in whole tokens, as typed ("0,5" or "0.5"). */
   amount: string;
   slippagePercent?: number;
+  /** Only to show what it would cost (a savings plan's form): the wallet need not hold the amount or its gas. */
+  probe?: boolean;
 }
 
 /** One way of a swap as compared: a direct pool of the app or an aggregator. */
@@ -178,6 +187,8 @@ export interface SwapPlan {
   /** Dollars per whole token paid and bought, from the wallet's prices (undefined: it has none). */
   usdIn?: number;
   usdOut?: number;
+  /** A Uniswap V4 pool of the way has a hook: what a swap costs there, and what of it the hook keeps. */
+  hook?: HookFee;
   /** Short name of the way, for the history ("Aero CL100", "KyberSwap"). */
   wayLabel: string;
   /** All ways that were asked, the best first. */
@@ -213,6 +224,8 @@ export interface TraderOptions {
   apiGet?: ApiGet;
   /** The node of a chain for states of yesterday, if not the usual one (src/pool-books.ts). */
   pastNode?: (chainId: string) => Provider | undefined;
+  /** The pools the market knows of a token, the largest first (DexScreener). */
+  marketPools?: (chainId: string, token: string) => Promise<readonly MarketPool[]>;
   /** Remembers the pools' books where no node knows those of yesterday. */
   bookMemory?: BookMemory;
 }
@@ -323,7 +336,8 @@ interface TwoStep {
 
 /** "Uniswap V3 0,05 %", "Aero CL100". */
 function poolLabel(leg: PoolLeg): string {
-  return `${dexInfo(leg.dex).name} ${keyLabel(leg.dex, leg.key)}`;
+  const hooked = leg.v4Key && leg.v4Key.hooks !== ZeroAddress && (leg.key & DYNAMIC_FEE_FLAG) === 0;
+  return `${dexInfo(leg.dex).name} ${keyLabel(leg.dex, leg.key)}${hooked ? ' mit Hook' : ''}`;
 }
 
 /** The pool alone, without its quote. */
@@ -377,12 +391,14 @@ export class Trader {
     const slippage = request.slippagePercent ?? DEFAULT_SLIPPAGE;
     const [native, balanceIn, { tip, maxFee }] = await Promise.all([
       provider.getBalance(engine.address),
-      inRef ? this.heldBalance(chainId, inRef.address, engine.address) : Promise.resolve(0n),
+      inRef && !request.probe ? this.heldBalance(chainId, inRef.address, engine.address) : Promise.resolve(0n),
       this.wallet.fees(provider),
     ]);
     const gas = (inRef ? 0n : GAS.wrap) + GAS.approve + GAS.swap + (outRef ? 0n : GAS.unwrap);
     const gasCost = gas * maxFee;
-    if (inRef) {
+    if (request.probe) {
+      // nothing is sent: what the wallet holds does not matter
+    } else if (inRef) {
       if (amountIn > balanceIn) throw new TradeError(`So viel ${inRef.symbol} hat die Wallet nicht (${formatAmount(balanceIn, inRef.decimals)}).`);
       if (gasCost > native) throw new TradeError(`Zu wenig ${gasSymbol} für das Gas auf ${chainLabel(chainId)}.`);
     } else if (amountIn + gasCost > native) {
@@ -484,10 +500,11 @@ export class Trader {
     const chosenTwoStep = best.twoStep;
     // two pools: a second approval and swap, paid in gas as well
     const twoStepGas = chosenTwoStep ? gasCost + (GAS.approve + GAS.swap) * maxFee : 0n;
-    if (chosenTwoStep && (inRef ? twoStepGas > native : amountIn + twoStepGas > native)) {
+    if (chosenTwoStep && !request.probe && (inRef ? twoStepGas > native : amountIn + twoStepGas > native)) {
       throw new TradeError(`Zu wenig ${gasSymbol} für das Gas der zwei Schritte auf ${chainLabel(chainId)}.`);
     }
     const firstPool: PoolLeg | undefined = useRoute ? undefined : (chosenTwoStep?.first ?? direct);
+    const hook = useRoute ? undefined : await this.hookOf(chainId, chosenTwoStep ? [chosenTwoStep.first, chosenTwoStep.second] : [direct!]);
     const gasRef = (address: string | undefined): TokenRef => ({ address: address ?? ZeroAddress, symbol: gasSymbol, decimals: 18 });
     const tokenIn = useRoute ? (inRef ?? gasRef(weth?.address)) : directIn!;
     const tokenOut = useRoute ? (outRef ?? gasRef(weth?.address)) : directOut!;
@@ -502,6 +519,9 @@ export class Trader {
       if (valueIn > 0 && valueOut < valueIn * 0.97) {
         warnings.push(`Du bekommst etwa ${Math.round((1 - valueOut / valueIn) * 100)} % weniger Wert, als du gibst (wenig Liquidität oder ein großer Betrag).`);
       }
+    }
+    if (hook && hook.hookPips > 0) {
+      warnings.push(`Dieser Pool hat einen Hook: Ein Tausch kostet dort ${pipsText(hook.totalPips)}, davon behält der Betreiber des Hooks ${pipsText(hook.hookPips)}.`);
     }
     // the best way, what it brings more than the next best, and how the others compare
     const others = ways.filter((way) => way !== best);
@@ -565,6 +585,7 @@ export class Trader {
       symbolOut,
       usdIn,
       usdOut,
+      ...(hook ? { hook } : {}),
       wayLabel: best.label,
       quotes,
       wayNote: note,
@@ -684,9 +705,14 @@ export class Trader {
     // the oracle's stablecoins: the chain's known ones and those it learned from the wallet (test chains)
     const oracle = await this.wallet.oracle(chainId).catch(() => undefined);
     const stables = oracle?.stableAddresses?.() ?? knownStables(chainId);
-    const between = [...new Set([...(weth ? [getAddress(weth)] : []), ...stables.map((address) => getAddress(address))])]
+    const usual = [...new Set([...(weth ? [getAddress(weth)] : []), ...stables.map((address) => getAddress(address))])]
       .filter((address) => !exclude.has(address))
       .slice(0, MAX_BETWEEN);
+    const fresh = (addresses: readonly string[]) => addresses.filter((address) => !exclude.has(address) && !usual.includes(address));
+    // where the market does not know the token's pools, the chain's largest tokens (X Layer: shares against xBTC, wSPYx)
+    const market = fresh(await this.marketBetween(chainId, tokenIn, tokenOut));
+    const more = market.length ? market : fresh(listedTokens(chainId).filter((token) => token.kind !== 'stable').map((token) => getAddress(token.address)));
+    const between = [...usual, ...more.slice(0, MAX_BETWEEN_MARKET)];
     const tries = await Promise.all(
       between.map(async (mid) => {
         const first = await this.bestQuote(chainId, tokenIn, mid, amountIn);
@@ -805,28 +831,84 @@ export class Trader {
         }),
       );
     };
-    // Uniswap V4: its hook-less pools of the pair, the native coin standing for WETH
+    // Uniswap V4: its hook-less pools of the pair with the usual fees, the native coin standing for WETH, and those the
+    // market knows besides (another fee, a hook: what it takes is in the quote, and the minimum holds against it)
     const v4Quotes = async (): Promise<(Quote | undefined)[]> => {
       const v4 = await this.v4(chainId);
       if (!v4) return [];
-      return Promise.all(
-        candidateKeys(tokenIn, tokenOut, v4.weth).map(async (key) => {
-          try {
-            const pool = poolIdOf(key);
-            if ((await v4.stateView.getLiquidity(pool)) === 0n) return undefined;
-            const zeroForOne = v4.bookToken(key.currency0) === getAddress(tokenIn);
-            const { amountOut } = await v4.quote(key, zeroForOne, amountIn, from, false);
-            return { dex: 'uniswap-v4' as const, pool, key: key.fee, amountOut, v4Key: key };
-          } catch {
-            return undefined;
-          }
-        }),
-      );
+      const quoteOf = async (key: PoolKey): Promise<Quote | undefined> => {
+        try {
+          const pool = poolIdOf(key);
+          if ((await v4.stateView.getLiquidity(pool)) === 0n) return undefined;
+          const zeroForOne = v4.bookToken(key.currency0) === getAddress(tokenIn);
+          const { amountOut } = await v4.quote(key, zeroForOne, amountIn, from, false);
+          return { dex: 'uniswap-v4' as const, pool, key: key.fee, amountOut, v4Key: key };
+        } catch {
+          return undefined;
+        }
+      };
+      const usual = candidateKeys(tokenIn, tokenOut, v4.weth);
+      const more = this.marketKeys(chainId, v4, tokenIn, tokenOut, usual).then((keys) => Promise.all(keys.map(quoteOf)));
+      return (await Promise.all([Promise.all(usual.map(quoteOf)), more])).flat();
     };
     const all = await Promise.all([...BOT_DEX_IDS.map(v3Quotes), v4Quotes()]);
     let best: Quote | undefined;
     for (const quote of all.flat()) if (quote && (!best || quote.amountOut > best.amountOut)) best = quote;
     return best;
+  }
+
+  /** What a swap costs in the pools of a way that have a hook (the dearest of them); undefined without one. */
+  private async hookOf(chainId: string, legs: readonly PoolLeg[]): Promise<HookFee | undefined> {
+    const hooked = legs.flatMap((leg) => (leg.v4Key && leg.v4Key.hooks !== ZeroAddress ? [leg.v4Key] : []));
+    if (!hooked.length) return undefined;
+    const v4 = await this.v4(chainId);
+    const fees = await Promise.all(hooked.map(async (key) => v4?.hookFee(key)?.catch(() => undefined)));
+    return fees.filter((fee): fee is HookFee => fee !== undefined).sort((a, b) => b.totalPips - a.totalPips)[0];
+  }
+
+  /** The market's pools of a token; none of the chain's main tokens (they have thousands). */
+  private async marketPoolsOf(chainId: string, token: string): Promise<readonly MarketPool[]> {
+    const main = [knownWeth(chainId), ...knownStables(chainId)];
+    if (!this.options.marketPools || main.some((known) => known?.toLowerCase() === token.toLowerCase())) return [];
+    return this.options.marketPools(chainId, token).catch(() => []);
+  }
+
+  /** Keys of the largest Uniswap V4 pools of a pair the market knows, without the `usual` ones. */
+  private async marketKeys(chainId: string, v4: UniswapV4, tokenIn: string, tokenOut: string, usual: readonly PoolKey[]): Promise<PoolKey[]> {
+    const booked = (token: string) => v4.bookToken(getAddress(token)).toLowerCase();
+    const pair = [tokenIn, tokenOut].map((token) => token.toLowerCase()).sort().join();
+    const found = (await Promise.all([this.marketPoolsOf(chainId, tokenOut), this.marketPoolsOf(chainId, tokenIn)])).flat();
+    const known = new Set(usual.map((key) => poolIdOf(key).toLowerCase()));
+    const ids = new Map<string, MarketPool>();
+    for (const pool of found) {
+      if (pool.address.length !== 66 || pool.liquidityUsd < MIN_MARKET_POOL_USD || known.has(pool.address)) continue;
+      if (pool.tokens.map(booked).sort().join() === pair) ids.set(pool.address, pool);
+    }
+    const keys = await Promise.all(
+      [...ids.values()]
+        .sort((a, b) => b.liquidityUsd - a.liquidityUsd)
+        .slice(0, MAX_MARKET_KEYS)
+        .map(async (pool): Promise<PoolKey | undefined> => {
+          try {
+            return await v4.poolKey(pool.address);
+          } catch {
+            const parts = await this.options.v4KeyLookup?.(chainId, pool.address).catch(() => undefined);
+            const key = parts && pairKey(pool.tokens[0], pool.tokens[1], parts.fee, parts.tickSpacing, parts.hooks);
+            return key && poolIdOf(key).toLowerCase() === pool.address ? key : undefined;
+          }
+        }),
+    );
+    return keys.filter((key): key is PoolKey => key !== undefined);
+  }
+
+  /** Tokens the largest pools of two tokens trade against, to go through them. */
+  private async marketBetween(chainId: string, tokenIn: string, tokenOut: string): Promise<string[]> {
+    const lists = await Promise.all([this.marketPoolsOf(chainId, tokenOut), this.marketPoolsOf(chainId, tokenIn)]);
+    const counters = lists.flatMap((pools, index) => {
+      const own = [tokenOut, tokenIn][index]!.toLowerCase();
+      return pools.filter((pool) => pool.liquidityUsd >= MIN_MARKET_POOL_USD).map((pool) => ({ token: pool.tokens.find((token) => token !== own)!, usd: pool.liquidityUsd }));
+    });
+    return [...new Set(counters.filter(({ token }) => token && token !== ZeroAddress).sort((a, b) => b.usd - a.usd).map(({ token }) => getAddress(token)))];
   }
 
   // ---------------------------------------------------------------- new position

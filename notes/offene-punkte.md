@@ -1,4 +1,4 @@
-# Offene Punkte (Stand 23.12.2026, nach 1.66.3)
+# Offene Punkte (Stand 23.12.2026, nach 1.67.0)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
@@ -7,8 +7,7 @@ Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 
 **Vorgeschlagen am 23.12.2026, Antwort steht aus** (Frage des Nutzers: „Was fehlt noch damit die App perfekt ist?“):
 1. **Stablecoin-Wächter:** warnt, wenn ein Stablecoin deiner Positionen oder Bots vom Dollar abweicht, auf Wunsch mit Ausstieg.
-2. **Sparplan direkt für ETF- und Aktien-Token:** Der Sparplan-Bot bietet nur Token an, die schon im Wallet liegen (`tokenChoices` in
-   `bots-ui.ts`). Bis dahin: einmal klein kaufen, dann steht der Token zur Auswahl.
+2. **Sparplan direkt für ETF- und Aktien-Token:** erledigt mit 1.67.0 (Nutzer: „Ja weitermachen“).
 3. **Betrieb ohne Handy** (eigener kleiner Rechner oder Server) und eine **Steuer-Übersicht**.
 
 4. **Angebote der Jupiter-Händler** (RFQ): Damit wären viele Fonds auf Solana kaufbar, die keinen Pool haben (VTx, AIQon, BOTZon, QTUMon,
@@ -33,6 +32,9 @@ Alle Schritte zum Mitmachen: `notes/anleitung-nutzer.md`.
 
 Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Kopien der Chains.
 
+- **Neu in 1.67.0:** „ETF & Aktien“ → bei einem S&P-500-Token (IVVc auf Base oder SPYx auf Solana) auf „Sparplan“: Öffnet sich das Formular mit diesem
+  Token, und steht groß da, was ein Kauf kostet? Einen kleinen Betrag im Testmodus, dann „Vorher fragen“ laufen lassen. Im Formular nach „NVIDIA“ suchen.
+  Im Reiter Swap auf der Robinhood Chain oder X Layer eine Aktie klein kaufen (dort gibt es neue Wege).
 - **Neu in 1.66.3:** „ETF & Aktien“ → „Pools nach APR“, Knöpfe „KI“ und „Quanten“. Einen Uniswap-V4-Pool mit Hook öffnen (gAIX/USDG auf der Robinhood
   Chain): Steht die Gebühr groß da, bevor du etwas einträgst? Klein anlegen und wieder auflösen. QUANTUM/SOL auf Raydium ebenso.
   Suche nach „MSCI World“ (URTHon mit „Noch kein DEX-Pool“), nach „Auxite“ (Warnung auf der Karte), nach

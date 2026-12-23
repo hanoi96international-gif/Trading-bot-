@@ -35,7 +35,7 @@ export const BOT_MODE_NAMES: Record<BotMode, string> = { test: 'Testmodus', ask:
 export type BotToken = string;
 export const NATIVE = 'native';
 /** Solana's id among the chains (SOLANA_RELAY_ID in chains.ts; this file imports nothing). */
-const SOLANA_CHAIN = '792703809';
+export const SOLANA_CHAIN = '792703809';
 
 interface BotCommon {
   id: string;
@@ -1601,16 +1601,16 @@ export const BOT_GUIDES: Record<BotKind, BotGuide> = {
     fits: 'Nur wenn du Merkl-Rewards bekommst. AERO, PHAR, BLACK und THE deiner Positionen holt der Rebalancer selbst ab (Compound).',
   },
   dca: {
-    short: 'Kauft in festen Abständen für einen festen Betrag, auf Wunsch mehr bei Rücksetzern.',
+    short: 'Kauft in festen Abständen für einen festen Betrag: Coins, ETFs, Aktien, Gold oder Körbe. Auf Wunsch mehr bei Rücksetzern.',
     when: 'Der erste Kauf kommt bei der ersten Prüfung nach dem Anlegen, danach im gewählten Abstand. Verpasste Termine (Handy aus) holt er nicht nach. Auf Wunsch erinnert er vorher (z. B. 12 Stunden vor dem Kauf) und sagt, ob das Guthaben reicht.',
     what:
-      'Tauscht den Betrag über den besten Weg (direkte Pools aller DEXe, KyberSwap, Velora). Mit „Mehr bei Rücksetzern“ kauft er das 1,5-Fache, wenn der Kurs mindestens 10 % unter dem Schnitt der letzten 30 Tage liegt, und die Hälfte, wenn er 20 % darüber liegt (sobald er 7 Tageskurse kennt). Nachgerechnet (Dezember 2026, BTC, ETH, SOL, BNB, LINK, AVAX ab 2021 bis 2025, täglich und wöchentlich): im Mittel 1 bis 2,5 % günstigerer Durchschnittskurs, nur in sehr steilen Anstiegen teurer (SOL 2021).',
-    safety: 'Über der Kaufgrenze und bei zu wenig Guthaben lässt er den Kauf aus. Fehlt Geld, meldet er das schon bis zu einen Tag vor dem Kauf, damit du nachfüllen kannst. Das Gas darf höchstens 5 % des Betrags kosten. Der Betrag wird auf die Limits je Aktion und je Tag gekürzt.',
+      'Kaufen kann er alles, was auf der Chain handelt, auch wenn du es noch nicht hast: Im Formular suchst du nach ETF, Aktie, Metall oder Korb, oder du tippst im Reiter „ETF & Aktien“ auf „Sparplan“. Was ein Kauf kostet (Gebühr, Kurs des Tauschs, Gas, Hook- und Transfergebühren), steht groß im Formular, bevor du ihn anlegst. Tauscht den Betrag über den besten Weg (direkte Pools aller DEXe, KyberSwap, Velora). Mit „Mehr bei Rücksetzern“ kauft er das 1,5-Fache, wenn der Kurs mindestens 10 % unter dem Schnitt der letzten 30 Tage liegt, und die Hälfte, wenn er 20 % darüber liegt (sobald er 7 Tageskurse kennt). Nachgerechnet (Dezember 2026, BTC, ETH, SOL, BNB, LINK, AVAX ab 2021 bis 2025, täglich und wöchentlich): im Mittel 1 bis 2,5 % günstigerer Durchschnittskurs, nur in sehr steilen Anstiegen teurer (SOL 2021).',
+    safety: 'Über der Kaufgrenze und bei zu wenig Guthaben lässt er den Kauf aus. Verlöre der Tausch mehr als 2 % (oder deine Slippage plus 1 %), kauft er nicht, ebenso automatisch ohne verlässlichen Kurs. Fehlt Geld, meldet er das schon bis zu einen Tag vor dem Kauf, damit du nachfüllen kannst. Das Gas darf höchstens 5 % des Betrags kosten. Der Betrag wird auf die Limits je Aktion und je Tag gekürzt.',
     example: '50 USDC wöchentlich in ETH: nach einem Jahr 2.600 USDC, verteilt auf 52 Kurse statt alles an einem Tag.',
     fits: 'Für langfristiges Ansparen in einen Token, an den du glaubst. Er macht keinen Gewinn aus Schwankungen, er glättet nur den Einstiegskurs.',
   },
   order: {
-    short: 'Kauf-Limit, Gewinnmitnahme, Stop-Loss, Trailing-Stop oder nur ein Preisalarm, für Token im Wallet.',
+    short: 'Kauf-Limit, Gewinnmitnahme, Stop-Loss, Trailing-Stop oder nur ein Preisalarm, auch für ETFs und Aktien.',
     when: 'Prüft bei jedem Durchlauf (im Hintergrund etwa jede Minute) mit Kursen, die höchstens 5 Sekunden alt sind. Er löst aus, wenn die Bedingung bei zwei Prüfungen mindestens 10 Sekunden auseinander gilt.',
     what:
       'Verkauft den gewählten Anteil eines Tokens im Wallet oder kauft für den eingetragenen Betrag. Große Orders gehen in Schritten innerhalb der Limits, danach ist die Order erledigt. Ein Preisalarm meldet sich einmal und handelt nicht.',

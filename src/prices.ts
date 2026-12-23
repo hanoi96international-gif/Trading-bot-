@@ -189,6 +189,14 @@ interface Quote {
   depth: number;
 }
 
+/**
+ * Tokens a chain's shares trade against besides its main coins (`others`), where the market (DexScreener) does not know
+ * the pools: on X Layer wCRCLx/xBTC holds 1 million $, wCRCLx/USDC 3,000 $ at a price 43 % higher (December 2026).
+ */
+const HUBS: Readonly<Record<string, readonly string[]>> = {
+  '196': ['0xe7e553cd128f0011777323a0b44a7b96ea1cb540'], // wSPYx
+};
+
 /** How many times the larger of two prices is the smaller one. */
 const apart = (a: number, b: number): number => Math.max(a / b, b / a);
 
@@ -207,6 +215,8 @@ export class PriceOracle {
   private readonly sources: ((FactorySource & { list?: Promise<number[]> }) | { v4: V4Source; view: Contract })[];
   /** The main tokens of the chain: their pools are deep enough to believe them. */
   private readonly main: ReadonlySet<string>;
+  /** Coins that price a token its pools against stablecoins and wrapped ETH do not price well (HUBS). */
+  private readonly hubs: readonly string[];
   /** Pools the app knows (learnPool), by address or V4 id. */
   private readonly own = new Map<string, { found: FoundPool; token1: string }>();
 
@@ -229,6 +239,8 @@ export class PriceOracle {
     const known = KNOWN[chainId.toString()];
     this.gasInEth = known !== undefined;
     this.main = new Set(knownTokens(chainId.toString()));
+    const hubs = HUBS[chainId.toString()];
+    this.hubs = hubs ? [...hubs, ...(known?.others ?? [])].map((address) => getAddress(address)) : [];
     const anchors = known ?? ANCHORS[chainId.toString()];
     if (anchors) {
       this.weth = getAddress(anchors.weth);
@@ -307,6 +319,15 @@ export class PriceOracle {
       failure = error;
       return undefined;
     });
+    if ((!best || best.depth < THIN_USD) && !this.hubs.includes(token)) {
+      const quotes = await Promise.all(
+        this.hubs.map(async (hub): Promise<Quote | undefined> => {
+          const [usd, quote] = await Promise.all([this.anchored(hub, maxAgeMs).catch(() => undefined), this.bestPrice(token, hub).catch(() => undefined)]);
+          return usd && quote && { price: quote.price * usd.price, depth: quote.depth * usd.price };
+        }),
+      );
+      best = deeper([best, ...quotes]);
+    }
     if (!best || best.depth < THIN_USD) {
       const quotes = await Promise.all(
         [...this.own.values()].map(async ({ found, token1 }): Promise<Quote | undefined> => {

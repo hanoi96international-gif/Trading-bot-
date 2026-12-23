@@ -1,5 +1,5 @@
 // The bot in a real Uniswap V4 pool whose hook takes a part of every swap and has no say in deposits and withdrawals
-// (Goldstein's gAIX/USDG on Robinhood Chain: 0.3 % to the positions, 0.7 % to the hook, December 2026), on a local
+// (Goldstein's gAIX/USDG on Robinhood Chain: 0.3 % to the positions; its operator raised the hook's part from 0.7 to 1 % on 23.12.2026), on a local
 // fork (no real money). A position with only USDG beside the price is out of range at once: the bot withdraws it,
 // swaps about half with the hook's part paid, and mints a new one around the price. Then the same pool as if its
 // hook took 5 % more: no swap there. npm run e2e:hook-fork (E2E_FORK_URL sets the RPC)
@@ -45,7 +45,7 @@ assert.equal(poolIdOf(key), POOL);
 assert.ok(hookTakesFromSwaps(key.hooks) && !hookProblem(key.hooks), 'Hook nimmt bei Tauschen, der Bot verwaltet den Pool');
 const fee = (await v4.hookFee(key))!;
 console.log(`Hook-Gebühr: ${fee.totalPips} ppm je Tausch, ${fee.lpPips} für die Einzahler, ${fee.hookPips} für den Hook`);
-assert.ok(fee.lpPips === 3000 && fee.hookPips > 6000 && fee.hookPips < 8000, 'Gebühr wie im Dezember 2026 gemessen');
+assert.ok(fee.lpPips === 3000 && fee.hookPips > 0 && fee.totalPips === fee.lpPips + fee.hookPips && fee.totalPips <= 30_000, 'Gebühr in den Grenzen, in denen der Bot tauscht');
 
 const bot = new TestWallet(KEYS[5]!, provider);
 await provider.send('anvil_setCode', [bot.address, '0x']);

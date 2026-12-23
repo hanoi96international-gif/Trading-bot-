@@ -28,7 +28,8 @@ afterEach(() => {
   Date.now = realNow;
 });
 
-const COINS: Record<string, { symbol: string; decimals: number; uiMultiplier?: number }> = {
+const TAKING = 'So1TaKingFeeMint1111111111111111111111111111';
+const COINS: Record<string, { symbol: string; decimals: number; uiMultiplier?: number; transferFeeBps?: number }> = {
   [NATIVE_SOL]: { symbol: 'SOL', decimals: 9 },
   [USDC_MINT]: { symbol: 'USDC', decimals: 6 },
   [SPYX]: { symbol: 'SPYx', decimals: 8, uiMultiplier: FACTOR },
@@ -71,7 +72,7 @@ function makeWorld(bots: BotSettings[], storage = memoryStorage()) {
   const wallet = {
     address: 'Wa11et',
     rpc: {
-      mintInfo: (mint: string) => answer(COINS[mint] ? { program: 'p', decimals: COINS[mint]!.decimals, uiMultiplier: COINS[mint]!.uiMultiplier } : undefined),
+      mintInfo: (mint: string) => answer(COINS[mint] ? { program: 'p', decimals: COINS[mint]!.decimals, uiMultiplier: COINS[mint]!.uiMultiplier, transferFeeBps: COINS[mint]!.transferFeeBps } : undefined),
       blockHeight: () => answer(world.height),
       status: (signature: string) => answer(world.status.get(signature)),
       landed: (signature: string) => answer(world.landed.get(signature)),
@@ -155,6 +156,40 @@ test('savings plan on Solana: buys SOL for USDC, books it, waits for the next tu
   assert.equal(state.funds?.covers, 9);
   await world.runner.run();
   assert.equal(world.swaps, 1);
+});
+
+test('savings plan on Solana: buys a fund the wallet does not hold yet, in its shown amount', async () => {
+  const world = makeWorld([dca({ tokenOut: SPYX, amount: '70' })]);
+  await world.runner.run();
+  assert.equal(world.swaps, 1, world.runner.state('dca').lastError);
+  // 70 $ at 700 $ less 0.1 %
+  assert.match(world.runner.state('dca').history[0]!.text, /^70 USDC → 0,0999 SPYx \(Jupiter\)$/);
+});
+
+test('a token on Solana that keeps a part of every transfer: said before, refused above 3 %, its fee read each time', async () => {
+  COINS[TAKING] = { symbol: 'QUANTUM', decimals: 6, transferFeeBps: 50 };
+  try {
+    const world = makeWorld([dca({ tokenOut: TAKING })]);
+    world.prices.set(TAKING, 2);
+    world.balances.set(USDC_MINT, 0n);
+    // the wallet holds no USDC: the form still says what a buy costs
+    const probe = await world.runner.probeBuy(SOLANA_RELAY_ID, USDC_MINT, TAKING, '50', 0.5);
+    assert.deepEqual([probe.transferFeeBps, probe.symbolOut, probe.way], [50, 'QUANTUM', 'Jupiter (Orca)']);
+    assert.ok(Math.abs(probe.gotUsd! - 49.95) < 0.01 && probe.paidUsd === 50, JSON.stringify(probe));
+    assert.equal(world.swaps, 0);
+    // the issuer raised it to 5 %
+    COINS[TAKING].transferFeeBps = 500;
+    world.balances.set(USDC_MINT, 500_000_000n);
+    await world.runner.run();
+    assert.equal(world.swaps, 0);
+    assert.match(world.runner.state('dca').lastError ?? world.runner.state('dca').note!, /QUANTUM behält 5 % von jeder Bewegung/);
+    COINS[TAKING].transferFeeBps = 300;
+    now += 25 * 3_600_000;
+    await world.runner.run();
+    assert.equal(world.swaps, 1, world.runner.state('dca').lastError);
+  } finally {
+    delete COINS[TAKING];
+  }
 });
 
 test('savings plan on Solana: what the positions keep and the reserve of SOL stay', async () => {

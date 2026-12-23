@@ -128,6 +128,7 @@ export function hookFeeLines(fee: HookFee): string[] {
     ? [
         `Jeder Tausch in diesem Pool kostet ${pipsText(fee.totalPips)}: ${pipsText(fee.lpPips)} bekommen die Einzahler, ${pipsText(fee.hookPips)} behält der Betreiber des Hooks.`,
         'Das zahlst auch du, wenn die App beim Anlegen oder der Bot beim Rebalance in diesem Pool tauscht. Ein- und Auszahlen kostet nichts extra, und sperren kann der Hook es nicht.',
+        `Der Betreiber kann seinen Anteil jederzeit ändern. Kostet ein Tausch über ${pipsText(MAX_HOOK_SWAP_COST_PIPS)}, tauscht die App dort nicht mehr.`,
       ]
     : [`Die Gebühr dieses Pools setzt ein Hook, sie kann sich ändern: gerade ${pipsText(fee.totalPips)} je Tausch. Beim Ein- und Auszahlen hat er keine Rechte.`];
 }

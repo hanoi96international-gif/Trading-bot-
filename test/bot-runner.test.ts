@@ -55,6 +55,8 @@ afterEach(() => {
 });
 
 interface World {
+  /** The trader played by the test. */
+  hooksTrader: Trader;
   followed: [string, string][];
   runner: BotRunner;
   settings: AppSettings;
@@ -521,6 +523,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
       status: async () => ({ state: world.relayState ?? 'pending', inTxHashes: [], txHashes: [] }),
     },
   };
+  world.hooksTrader = trader;
   world.runner = new BotRunner(hooks);
   return world;
 }
@@ -663,6 +666,58 @@ test('bot runner: the test mode works everything out and sends nothing', async (
   // the next pass waits for the next turn
   await world.runner.run();
   assert.equal(world.asked.length, 1);
+});
+
+test('bot runner: without a price of the token a savings plan does not buy on its own, asks in the mode "ask" and keeps its turn', async () => {
+  const world = makeWorld([dca()]);
+  world.prices.delete(WETH.toLowerCase());
+  await world.runner.run();
+  const state = world.runner.state('bot-dca-1');
+  assert.equal(world.asked.length, 0);
+  assert.equal(world.sent.length, 0);
+  assert.match(state.note!, /^Kein Kurs für WETH: Automatisch kauft der Sparplan nur/);
+  assert.equal(state.failures ?? 0, 0, 'kein Fehler des Bots');
+  // the price is back ten minutes later: the turn was not lost
+  world.prices.set(WETH.toLowerCase(), 3000);
+  now += 11 * 60_000;
+  await world.runner.run();
+  assert.equal(world.sent.length, 1, state.note);
+});
+
+test('bot runner: a price that does not fit the pool is no gift: a savings plan does not buy on its own', async () => {
+  const world = makeWorld([dca()]);
+  world.quoteFactor = 1.4;
+  await world.runner.run();
+  assert.equal(world.sent.length, 0);
+  assert.match(world.runner.state('bot-dca-1').note!, /^Der Kurs von WETH passt nicht zum Pool/);
+  // a few percent are the difference of two sources
+  world.quoteFactor = 1.03;
+  now += 11 * 60_000;
+  await world.runner.run();
+  assert.equal(world.sent.length, 1, world.runner.state('bot-dca-1').note);
+});
+
+test('bot runner: the form asks what a buy costs, whatever the wallet holds, and sends nothing', async () => {
+  const world = makeWorld([]);
+  world.balances.set(USDC.toLowerCase(), 0n);
+  world.quoteFactor = 0.99;
+  const probe = await world.runner.probeBuy('8453', USDC, WETH, '300', 0.5);
+  assert.equal((world.asked[0] as { probe?: boolean }).probe, true);
+  assert.ok(Math.abs(probe.paidUsd! - 300) < 1e-6 && Math.abs(probe.gotUsd! - 297) < 1e-3, JSON.stringify(probe));
+  assert.deepEqual([probe.symbolOut, probe.maxLossPercent, probe.gasTooHigh, probe.way], ['WETH', 2, false, 'Aero CL100']);
+  assert.equal((await world.runner.probeBuy('8453', USDC, WETH, '300', 3)).maxLossPercent, 4, 'mit der Slippage des Bots');
+  assert.deepEqual([probe.paid, probe.symbolIn, probe.capped], [300, 'USDC', false]);
+  // more than the bot may move at once: what it would really buy counts
+  const capped = await world.runner.probeBuy('8453', USDC, WETH, '45000', 0.5, 250);
+  assert.ok(capped.capped && Math.abs(capped.paid - 250) < 1e-3 && capped.paidUsd === 250 && Math.abs(capped.gotUsd! - 247.5) < 1e-3, JSON.stringify(capped));
+  assert.equal((await world.runner.probeBuy('8453', USDC, WETH, '250', 0.5, 250)).capped, false);
+  const { prepareSwap } = world.hooksTrader;
+  world.hooksTrader.prepareSwap = async (request) => ({ ...(await prepareSwap(request)), hook: { hook: WETH, lpPips: 3000, hookPips: 7000, totalPips: 10_000 } });
+  assert.equal((await world.runner.probeBuy('8453', USDC, WETH, '300', 0.5)).hook!.hookPips, 7000);
+  // a thousandth of a dollar: the gas alone is more than the bot accepts
+  assert.equal((await world.runner.probeBuy('8453', USDC, WETH, '0.001', 0.5)).gasTooHigh, true);
+  world.hooksTrader.prepareSwap = async (request) => ({ ...(await prepareSwap(request)) });
+  assert.equal(world.sent.length, 0);
 });
 
 test('bot runner: a bot stopped, changed or deleted while its prices come in sends nothing', async () => {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Contract, Interface, ZeroAddress, getAddress } from 'ethers';
 import { COMMON_POOL_ABI, ERC20_ABI, FACTORY_ABI, V4_STATE_VIEW_ABI } from '../src/abis.ts';
-import { type MarketPrice, MarketPrices } from '../src/market-price.ts';
+import { type MarketPrice, MarketPrices, marketPools } from '../src/market-price.ts';
 import { PriceOracle } from '../src/prices.ts';
 import { pairKey, poolIdOf } from '../src/uniswap-v4.ts';
 
@@ -245,4 +245,67 @@ test("the market's price: DexScreener's best pool against a token the app knows;
   answer = { status: 200, body: JSON.stringify([pair(INK_USDC, '66.35', 500)]) };
   assert.equal(await ink(KHYPE), undefined);
   assert.equal(market.on('31337'), undefined);
+});
+
+test('the pools of a token: from the answer that has its price, the largest first, kept for ten minutes', async () => {
+  const TOKEN = address(0x91);
+  const [OTHER, ID] = [address(0x92), `0x${'ab'.repeat(32)}`];
+  const pair = (pairAddress: string, base: string, quote: string, usd: unknown) => ({ pairAddress, baseToken: { address: base }, quoteToken: { address: quote }, priceUsd: '2', priceNative: '2', liquidity: usd === undefined ? undefined : { usd } });
+  const urls: string[] = [];
+  let answer = { status: 200, body: JSON.stringify([pair(address(0x93), TOKEN, OTHER, 5_000), pair(ID.toUpperCase().replace('0X', '0x'), OTHER, TOKEN, 90_000), pair('kaputt', TOKEN, OTHER, 1), pair(address(0x94), TOKEN, 'x', 1), pair(address(0x95), TOKEN, OTHER, undefined)]) };
+  let time = 1_000_000;
+  const market = new MarketPrices(async (url) => (urls.push(url), answer), () => time);
+  const small = [TOKEN.toLowerCase(), OTHER.toLowerCase()];
+  const expected = [
+    { address: ID, tokens: [...small].reverse(), liquidityUsd: 90_000 },
+    { address: address(0x93).toLowerCase(), tokens: small, liquidityUsd: 5_000 },
+    { address: address(0x95).toLowerCase(), tokens: small, liquidityUsd: 0 },
+  ];
+  assert.deepEqual(await market.poolsOf('4663', TOKEN), expected);
+  await market.poolsOf('4663', TOKEN);
+  assert.equal(urls.length, 1);
+  // a market that does not answer: what it said before
+  time += 11 * 60_000;
+  answer = { status: 429, body: '' };
+  assert.deepEqual(await market.poolsOf('4663', TOKEN), expected);
+  assert.deepEqual(await market.poolsOf('4663', OTHER), []);
+  assert.deepEqual(await market.poolsOf('31337', TOKEN), []);
+  assert.deepEqual(marketPools('kein JSON'), []);
+});
+
+test('prices: a share of X Layer over the coin it trades against (xBTC), not over a little pool with a stablecoin', async () => {
+  const XL_USDC = getAddress('0xb6ceceab302e2e4948951ee7843fc24e92933061');
+  const XBTC = getAddress('0xb7c00000bcdeef966b20b3d884b98e64d2b06b4f');
+  const SHARE = address(0xa1);
+  Object.assign(TOKENS, { [XL_USDC]: { symbol: 'USDC', decimals: 6 }, [XBTC]: { symbol: 'xBTC', decimals: 8 }, [SHARE]: { symbol: 'wCRCLx', decimals: 18 } });
+  const pools: Record<string, [string, string, number, bigint]> = {
+    [address(0xb01)]: [SHARE, XL_USDC, 67, 10n ** 12n],
+    [address(0xb02)]: [SHARE, XBTC, 0.001, 10n ** 16n],
+    [address(0xb03)]: [XBTC, XL_USDC, 47_000, 10n ** 14n],
+  };
+  const provider = {
+    call: async (tx: { to: string; data: string }) => {
+      const to = getAddress(tx.to);
+      const parsed = iface.parseTransaction({ data: tx.data })!;
+      const reply = (...values: unknown[]) => iface.encodeFunctionResult(parsed.fragment, values);
+      if (parsed.name === 'getPool') {
+        const pair = [getAddress(parsed.args[0] as string), getAddress(parsed.args[1] as string)];
+        return reply(Object.entries(pools).find(([, pool]) => pair.includes(pool[0]) && pair.includes(pool[1]))?.[0] ?? ZeroAddress);
+      }
+      if (parsed.name === 'slot0') return reply(sqrtFor(pools[to]![0], pools[to]![1], pools[to]![2]), 0n);
+      if (parsed.name === 'liquidity') return reply(pools[to]![3]);
+      throw new Error(`unexpected ${parsed.name}`);
+    },
+  };
+  const on = (chainId: bigint) => {
+    const oracle = new PriceOracle(provider as never, undefined, chainId, undefined, [{ factory: new Contract(UNI_FACTORY, FACTORY_ABI, provider as never), keys: async () => [500] }]);
+    oracle.learn([XL_USDC, XBTC, SHARE].map((at) => ({ address: at, ...TOKENS[at]! })));
+    return oracle;
+  };
+  close(await on(196n).usd(SHARE), 47);
+  close(await on(196n).usd(XBTC), 47_000);
+  close(await on(31337n).usd(SHARE), 67);
+  // deep enough against the stablecoin: that pool counts
+  pools[address(0xb01)]![3] = 10n ** 17n;
+  close(await on(196n).usd(SHARE), 67);
 });

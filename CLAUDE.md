@@ -29,22 +29,22 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (23.12.2026, released ist 1.66.3)
+## Stand und offene Punkte (23.12.2026, released ist 1.67.0)
 
-### Übergabe (23.12.2026 abends, neunundzwanzigster Stand): hier anfangen
+### Übergabe (23.12.2026 nachts, dreißigster Stand): hier anfangen
 
-**Stand:** Auf `main` ist 1.66.3 (versionCode 97). Alles vom Branch ist released, kein Code liegt offen.
+**Stand:** Auf `main` ist 1.67.0 (versionCode 98). Alles vom Branch ist released, kein Code liegt offen.
 
 **Die To-do-Liste ist `notes/offene-punkte.md`.** Sie gilt statt aller älteren Listen in `notes/verlauf.md`.
 
-**Letzter Auftrag** (Branch `claude/peaceful-darwin-288356`): „Am wichtigsten sind mir ETFs Dow Man apr erhalten kann also Pools“, alle Quellen
-(Welt, KI-Infrastruktur, Quanten und Alternativen), „Es fehlen dann ja noch viele weitere v4 Pools wenn die vorher alle ausgelassen wurden mit hook“
-und „Solche entsprechenden Gebühren müssen aber defintiv vorher angezeigt werden und auch so das es direkt ins Auge fällt“: erledigt mit 1.66.3.
+**Letzter Auftrag** (Branch `claude/peaceful-darwin-288356`): „Ja weitermachen“ zum Vorschlag „Sparplan direkt für ETF- und Aktien-Token“: erledigt mit 1.67.0.
+Davor mit 1.66.3: alle Quellen für ETFs mit Pools, V4-Pools mit Hook, „Solche entsprechenden Gebühren müssen aber defintiv vorher angezeigt werden und
+auch so das es direkt ins Auge fällt“. Das gilt weiter für alles Neue, was Geld kostet.
 **Dem Nutzer nicht wieder „vollständig“ melden,** solange nur einzelne Quellen verglichen sind: Er hatte zweimal recht, dass etwas fehlte.
 
 **Als Nächstes:**
 1. Das Wichtigste liegt beim Nutzer (Teil 1 bis 3 der Liste): Prüfung am Handy, Fotos. Meldet er einen Fehler, geht der vor
-   allem anderen. Vorgeschlagen und ohne Antwort: Stablecoin-Wächter, Sparplan direkt für ETF-Token, Angebote der Jupiter-Händler, Betrieb ohne Handy (Teil 0).
+   allem anderen. Vorgeschlagen und ohne Antwort: Stablecoin-Wächter, Angebote der Jupiter-Händler, Betrieb ohne Handy (Teil 0).
 2. Ab dem 24.12.2026 prüfbar: Auf Chains ohne alten Stand gilt am Tag nach dem ersten Ansehen der gemerkte Zähler (Teil 4, Punkt 5).
 3. **Kamino auf Solana:** Frage vom 22.12.2026, Empfehlung nicht bauen, der Nutzer hat nicht geantwortet: nicht bauen, bis er
    es verlangt (`notes/kamino/README.md`).
@@ -52,7 +52,7 @@ und „Solche entsprechenden Gebühren müssen aber defintiv vorher angezeigt we
 **Nicht fragen:** nach dem Relay-Schlüssel für die Cloud-Umgebung (der Nutzer hat das Formular abgelehnt).
 **Nicht wieder vorschlagen:** eine längere oder automatische Wartezeit vor dem Rebalance („Nein daran Nix ändern“).
 
-**Release-Weg, der sich bewährt hat (1.57.0 bis 1.66.3):** Code committen, `git worktree add --detach <ordner> <commit>`,
+**Release-Weg, der sich bewährt hat (1.57.0 bis 1.67.0):** Code committen, `git worktree add --detach <ordner> <commit>`,
 dort `node_modules` und die Artefakte aus `e2e/` als Symlinks (`.soldeps`, `metadex-slipstream-public`,
 `pancake-artefakte`, `pancake-v3-contracts`, `uniswap-v4-artefakte`, `solana-artefakte`, `algebra-artefakte`), `android/local.properties` und
 `android/keystore.properties` als Kopie. Dann `npm run build:web`, `test:app` (eigener `E2E_PORT`, knapp 12 min),
@@ -69,6 +69,24 @@ rpc-gel.inkonchain.com, rpc.xlayer.tech, rpc.mantle.xyz, rpc.mainnet.arc.io, api
 `NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost`. Der Klon ist gekürzt: Die Zählung fehlender Commits je Branch stimmt darin
 nicht, dann nach dem Datum der Branches sehen (`git for-each-ref --sort=-committerdate`).
 Der **Keystore** liegt nur im Scratchpad dieser Session; eine neue Session braucht ihn für ein Release wieder vom Nutzer.
+
+### 1.67.0 (released 23.12.2026, Branch `claude/peaceful-darwin-288356`, versionCode 98): Sparplan auf ETFs und Aktien, mehr Wege beim Tausch
+
+Bedienung in der README („Sparplan auf ETFs und Aktien“), Aufbau dort unter „Für Entwickler“ („Sparplan auf alles, was handelt“). Messungen je Chain:
+`notes/aktien-etf/README.md` („Was der Sparplan kaufen kann“). Was nicht im Code steht:
+- **Uniswap-V4-Pools sind beim Tausch nicht mehr auf vier Gebühren beschränkt.** Schlüssel über DexScreener und PositionManager. Auf der Robinhood Chain
+  (kein Aggregator) lagen die besten Pools vieler Aktien genau dort.
+- **X Layer:** DexScreener antwortet leer, Aktien handeln gegen xBTC, xETH, wSPYx. Deshalb `HUBS` in `prices.ts` und die größten Token der Liste als
+  Zwischenschritt. Der Kurs mancher Aktien war dort bis 1.66.3 um gut 40 % zu hoch.
+- **Ein Kauf, der mehr zu bringen scheint, als er kostet, heißt: Der Kurs ist falsch** (`PRICE_DOUBT_PERCENT`). Nie als „kostet nichts“ anzeigen.
+- **Hooks ändern ihren Anteil:** Goldstein (gAIX) hob ihn am 23.12.2026 von 0,7 auf 1 %. In Tests nie feste Hook-Gebühren prüfen; die App liest sie
+  live. Nachsehen: `notes/hooks/gebuehr-jetzt.ts`.
+- **Suche im Formular statt `openPicker`:** `openDialog` schließt den offenen Dialog.
+- **App-Test:** IVVc liegt auf der lokalen Chain an seiner echten Adresse, mit Pool ohne Gauge, und erst ab dem Abschnitt Bots: Mit Gauge und von Anfang
+  an zählte ihn der Pool-Finder mit („neu gelesen, mit der Chain“ scheiterte).
+- **Forks auf der Robinhood Chain:** Der Fork lädt jeden Speicherplatz einzeln (nur die Wege eines Tauschs: 11 min). `FORK_SWAPS=NBIS,gAIX` rechnet den Weg an der
+  echten Chain aus (nur lesen) und sendet nur den Tausch auf dem Fork, 1 bis 3 min je Token.
+- **Tests:** @@TESTS@@
 
 ### 1.66.3 (released 23.12.2026, Branch `claude/peaceful-darwin-288356`, versionCode 97): Reste der APR-Prüfung, stehendes „lädt …“, Listen
 
@@ -111,31 +129,9 @@ Algebra“). Messungen: `notes/apr-pruefung/README.md`. Was nicht im Code steht:
   `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat geprüft.
   Nicht am Gerät, nicht mit echtem Geld.
 
-### 1.66.2 (released 23.12.2026, Branch `claude/peaceful-darwin-288356`, versionCode 96): „APR je Range“ aus den Büchern
-
-Bedienung in der README („Neu in 1.66.2“ beim Pool-Finder und beim Wert der Position), Aufbau dort unter „Für Entwickler“ („Bücher
-der Pools“). Messungen: `notes/apr-pruefung/README.md`. Was nicht im Code steht:
-- **Eine Tick-Grenze ist keine feste Marke:** Wird ein Tick aufgegeben und neu belegt, zählt der Pool dort von vorn. Drei Fassungen
-  der Rechnung waren deshalb falsch, zwei fielen erst an echten Verträgen auf (`e2e/buecher-pruefung.ts`, U6 und V9). Änderungen
-  an `src/pool-books.ts` immer mit `e2e:uniswap` und `e2e:uniswap-v4` prüfen, danach live mit `grenzen-probe.ts`.
-- **anvil** behält nur einige hundert alte Stände: Im Test sind die Blöcke 6 min lang, `PoolBooks` sieht jeden als 20.
-- **Dollarpreise** (`src/prices.ts`, `src/market-price.ts`): Der tiefste Pool zählt, nicht der erste; unter 250.000 $ Tiefe und bei
-  Nebentoken fragt die App zusätzlich DexScreener. Liquidität bei einem unsinnigen Preis kostet nichts und sieht tief aus.
-- **Farmen von Algebra (Blackhole):** Die Liquidität des Vortags sagt den nächsten Tag schlechter voraus als der Augenblick
-  (`farm-vorhersage.ts`): nicht umbauen.
-- **Kein `.at(-1)` in App-Code:** `build:web` bricht dann ab und lässt `dist/web` ohne `index.html` zurück; der App-Test scheitert
-  danach am ersten Bild.
-- **`e2e/solana-meteora-test.ts`** rechnet mit den heutigen Konten der echten Pools: Ein Anteil am aktiven Bin kann etwas mehr wert sein, als
-  eingezahlt wurde (deshalb die Grenze aus dem Bin selbst).
-- **Ein App-Test von vier brach ab** (Pool-Finder über 3 min „Chain lädt …“): geklärt in 1.66.3.
-- **Tests:** `npm test` 740, `tsc`, `npm run test:app` 113 ✔ (3 von 4 Läufen, siehe oben), `npm run test:web` 14 ✔, `npm run e2e` 80 ✔,
-  `e2e:solana` alle vier Teile, `e2e:uniswap`/`pancake`/`sushi` mit U6, `e2e:uniswap-v4` mit V8 und V9; aus einer sauberen
-  `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert,
-  Zertifikat geprüft. Nicht am Gerät, nicht mit echtem Geld.
-
 ### Ältere Versionen und Übergaben
 
-Alles bis 1.66.1 (Inhalt, Messungen, Befunde an der Chain, Prüfungen, alte Übergaben und To-do-Listen) steht unverändert in
+Alles bis 1.66.2 (Inhalt, Messungen, Befunde an der Chain, Prüfungen, alte Übergaben und To-do-Listen) steht unverändert in
 **`notes/verlauf.md`**. Die Datei ist groß: nicht ganz lesen, sondern darin suchen (`grep -n "1.36.0" notes/verlauf.md`, ein
 DEX- oder Bot-Name, ein Fehlertext), bevor du etwas an einem Teil änderst, der dort beschrieben ist, oder etwas neu
 misst. Verweise unten wie „siehe 1.9.0“ meinen Abschnitte dort.
@@ -304,6 +300,8 @@ Release:
 - `src/algebra-farming.ts`: Eternal Farming von Algebra Integral (aktive Farm eines Pools, Key, offene Rewards,
   Raten, Calldata für Farming-Center und Position-Manager). „Gestaked“ heißt dort „in der Farm“, das NFT bleibt im
   Wallet.
+- `src/buyable.ts` (was Sparplan und Kurs-Order je Chain kaufen können), `src/app/buy-choice-ui.ts` (Suche im Formular, Kostenkasten),
+  `BotRunner.probeBuy` und `SwapRequest.probe` (ein Tausch ohne Guthaben gerechnet).
 - `src/etf-pools.ts` („Pools nach APR“ im ETF-Reiter), `src/hook-pool-data.ts` (V4-Pools mit Hook, erzeugt mit `scripts/hook-pools.ts`),
   `src/app/hook-fee-ui.ts` (auffällige Anzeige von Hook- und Transfergebühren: Karte, Formular, Bestätigung, Position).
 - `src/pool-books.ts`: was ein Pool über den letzten Tag weiß (`PoolBooks`, `BookMemory`), für „APR je Range“; `src/market-price.ts`:

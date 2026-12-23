@@ -659,7 +659,8 @@ export interface RwaListed {
   apr?: number;
 }
 
-function searchText(token: RwaToken, chainName: (chainId: string) => string): string {
+/** What a search looks through: symbol, name, ticker, theme, issuer, kind, chains and addresses, in small letters. */
+export function rwaSearchText(token: RwaToken, chainName: (chainId: string) => string = (chainId) => chainId): string {
   return [
     token.symbol,
     token.name,
@@ -700,7 +701,7 @@ export function rankRwa(
     if (filter.issuer && token.issuer !== filter.issuer) continue;
     if (filter.provider && token.provider !== filter.provider) continue;
     if (words.length) {
-      const text = searchText(token, chainName);
+      const text = rwaSearchText(token, chainName);
       if (!words.every((word) => text.includes(word))) continue;
     }
     let markets = rwaMarkets(token, live);

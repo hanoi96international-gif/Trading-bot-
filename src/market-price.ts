@@ -16,11 +16,22 @@ export interface MarketQuote {
  */
 export type MarketPrice = (address: string, maxAgeMs?: number) => Promise<MarketQuote | undefined>;
 
+/** A pool of a token as DexScreener lists it. */
+export interface MarketPool {
+  /** Pool contract, at Uniswap V4 the pool's id (small letters). */
+  address: string;
+  /** Its two tokens in small letters (Uniswap V4's native coin: the zero address). */
+  tokens: [string, string];
+  liquidityUsd: number;
+}
+
 type Get = (url: string) => Promise<{ status: number; body: string }>;
 
 /** A price is asked again after this time, a token without one after the longer one. */
 const PRICE_MS = 60_000;
 const UNKNOWN_MS = 10 * 60_000;
+/** The pools of a token change slowly: which it has is asked again after this time. */
+const POOLS_MS = 10 * 60_000;
 /** After an error (rate limit, no network) no further question for this long, twice as long after each further one. */
 const PAUSE_MS = 30_000;
 const MAX_PAUSE_MS = 10 * 60_000;
@@ -43,6 +54,7 @@ export function marketPrices(get: Get): MarketPrices {
 export class MarketPrices {
   private readonly known = new Map<string, { at: number; quote?: MarketQuote }>();
   private readonly asking = new Map<string, Promise<MarketQuote | undefined>>();
+  private readonly pools = new Map<string, { at: number; pools: MarketPool[] }>();
   private pausedUntil = 0;
   private pauseMs = PAUSE_MS;
 
@@ -54,6 +66,18 @@ export class MarketPrices {
   /** The market of a chain; undefined where DexScreener does not know the chain. */
   on(chainId: string): MarketPrice | undefined {
     return DEXSCREENER_CHAINS[chainId] ? (address, maxAgeMs) => this.quote(chainId, address.toLowerCase(), maxAgeMs) : undefined;
+  }
+
+  /** The pools of a token, the one with the most money first (at most 30); none where the market does not answer. */
+  async poolsOf(chainId: string, token: string): Promise<readonly MarketPool[]> {
+    if (!DEXSCREENER_CHAINS[chainId]) return [];
+    const address = token.toLowerCase();
+    const key = `${chainId}:${address}`;
+    const kept = this.pools.get(key);
+    if (kept && this.now() - kept.at < POOLS_MS) return kept.pools;
+    // the same answer has the price: it is kept with it
+    await this.quote(chainId, address, 0).catch(() => undefined);
+    return this.pools.get(key)?.pools ?? [];
   }
 
   private quote(chainId: string, address: string, maxAgeMs = PRICE_MS): Promise<MarketQuote | undefined> {
@@ -93,7 +117,21 @@ export class MarketPrices {
       this.pauseMs = Math.min(MAX_PAUSE_MS, this.pauseMs * 2);
       throw error;
     }
+    this.pools.set(`${chainId}:${address}`, { at: this.now(), pools: marketPools(raw) });
     const side = bestPools(raw, chainId, [address]).best.get(address);
     return side?.priceUsd !== undefined && side.liquidityUsd >= MIN_LIQUIDITY_USD ? { usd: side.priceUsd, liquidityUsd: side.liquidityUsd } : undefined;
   }
+}
+
+/** The pools of an answer of DexScreener. */
+export function marketPools(raw: unknown): MarketPool[] {
+  if (!Array.isArray(raw)) return [];
+  const pools: MarketPool[] = [];
+  for (const pair of raw as { pairAddress?: unknown; baseToken?: { address?: unknown }; quoteToken?: { address?: unknown }; liquidity?: { usd?: unknown } }[]) {
+    const [address, base, quote] = [pair?.pairAddress, pair?.baseToken?.address, pair?.quoteToken?.address].map((value) => (typeof value === 'string' ? value.toLowerCase() : ''));
+    const liquidityUsd = Number(pair?.liquidity?.usd);
+    if (!/^0x([0-9a-f]{40}|[0-9a-f]{64})$/.test(address!) || !/^0x[0-9a-f]{40}$/.test(base!) || !/^0x[0-9a-f]{40}$/.test(quote!)) continue;
+    pools.push({ address: address!, tokens: [base!, quote!], liquidityUsd: Number.isFinite(liquidityUsd) ? liquidityUsd : 0 });
+  }
+  return pools.sort((a, b) => b.liquidityUsd - a.liquidityUsd);
 }

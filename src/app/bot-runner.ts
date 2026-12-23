@@ -198,7 +198,7 @@ import {
 import { knownTokens } from '../prices.ts';
 import { type DexId, FEE_POOL_KEY, dexInfo, hasFeePools, isDexId, keyedByTickSpacing } from '../dexes.ts';
 import { positionLabel } from '../fables.ts';
-import { type FinderPool, betterSolanaPool, comparableApy as comparableApyOf, findPool, findSolanaPool, meteoraBinStep, solanaPoolName } from '../pools.ts';
+import { type FinderPool, MAX_TRANSFER_FEE_BPS, betterSolanaPool, comparableApy as comparableApyOf, findPool, findSolanaPool, meteoraBinStep, solanaPoolName } from '../pools.ts';
 import { type LiveTrading, checkedPool } from '../pool-check.ts';
 import { emptiedText, isOffMarket, offMarketText, poolLook } from '../pool-health.ts';
 import type { PositionView } from '../rebalancer.ts';
@@ -278,7 +278,7 @@ import {
 } from '../trading/portfolio.ts';
 import type { BridgeInput, BridgePlan } from './bridge.ts';
 import { type BridgeQuote, type BridgeRequest, type BridgeStatus, isNativeToken } from './relay.ts';
-import { pipsText } from '../uniswap-v4.ts';
+import { type HookFee, pipsText } from '../uniswap-v4.ts';
 import type { VaultInfo, VaultTrader } from './vault-trader.ts';
 import { type WalletHome, formatAmount, shortError } from './wallet-home.ts';
 import type { WalletHistory } from './wallet-history.ts';
@@ -328,6 +328,10 @@ const MIN_ACTION_USD = 1;
 const ROOM_STUB_SHARE = 0.01;
 /** A swap may lose this much more value than its slippage (fees of the pools, gas of the route) before the bot refuses. */
 const LOSS_ROOM_PERCENT = 1;
+/** A buy that seems to bring this much more than it costs (percent) shows that a price is wrong, not a gift. */
+export const PRICE_DOUBT_PERCENT = 5;
+/** A savings plan without a price of its token looks again after this time. */
+const DCA_PRICE_RETRY_MS = 10 * 60_000;
 /** Swaps of the savings plan and the rewards wait while their gas would cost more than this share of their value. */
 const MAX_GAS_SHARE = 0.05;
 /** The gas guard may pay more for its swap: it buys what every later transaction needs. */
@@ -557,8 +561,38 @@ interface TokenMeta {
 /** A swap of a savings plan or a price order, worked out: on an EVM chain over the trader, on Solana over its wallet. */
 interface BotSwap {
   amountIn: bigint;
+  /** What the swap would bring now. */
+  quoteOut: bigint;
   lines: string[];
   run(progress: Progress, signed: (swap: SolanaSigned & { amountIn: bigint }) => void): Promise<{ text: string; hash: string; received: bigint }>;
+}
+
+/** What a buy of a savings plan or a price order would cost now, for its form: nothing is sent. */
+export interface BuyProbe {
+  /** What is paid, as wallets show it; `capped`: less than was asked for, the bot's limit for one action. */
+  paid: number;
+  symbolIn: string;
+  capped: boolean;
+  /** What comes in, as wallets show it. */
+  out: number;
+  symbolOut: string;
+  /** Dollars paid and got, as far as both prices are known. */
+  paidUsd?: number;
+  gotUsd?: number;
+  /** What the gas costs, in dollars. */
+  gasUsd?: number;
+  /** The bot buys only where a swap loses at most this much of the value (percent). */
+  maxLossPercent: number;
+  /** The gas alone would keep the savings plan from buying. */
+  gasTooHigh: boolean;
+  /** "Uniswap V4 0,05 %". */
+  way: string;
+  /** A Uniswap V4 pool of the way has a hook. */
+  hook?: HookFee;
+  /** What the token keeps of every transfer, in hundredths of a percent (Solana). */
+  transferFeeBps?: number;
+  /** What comes on top, once or too small to count. */
+  note?: string;
 }
 
 export function botStateKey(id: string): string {
@@ -1111,8 +1145,17 @@ export class BotRunner {
       }
       return;
     }
+    // without both prices nobody can tell what a buy loses: on its own the bot waits for them, with a tap it buys
+    if (ctx.mode === 'auto' && !ctx.confirmed && (priceIn === undefined || priceOut === undefined)) {
+      state.retryAt = now + DCA_PRICE_RETRY_MS;
+      throw new BotSkip(`Kein Kurs für ${priceOut === undefined ? outMeta.symbol : inMeta.symbol}: Automatisch kauft der Sparplan nur, wenn er prüfen kann, was der Kauf kostet. Er versucht es weiter.`);
+    }
     const usdValue = priceIn !== undefined ? shownAmount(amount, inMeta) * priceIn : undefined;
     const plan = await this.botSwap(chainId, inMeta, outMeta, amount, bot.slippagePercent, priceIn, priceOut, BOT_KIND_NAMES.dca, () => advance());
+    if (ctx.mode === 'auto' && !ctx.confirmed && usdValue !== undefined && priceOut !== undefined && shownAmount(plan.quoteOut, outMeta) * priceOut > usdValue * (1 + PRICE_DOUBT_PERCENT / 100)) {
+      state.retryAt = now + DCA_PRICE_RETRY_MS;
+      throw new BotSkip(`Der Kurs von ${outMeta.symbol} passt nicht zum Pool (${dollarText(usdValue)} brächten angeblich ${dollarText(shownAmount(plan.quoteOut, outMeta) * priceOut)}): Automatisch kauft der Sparplan nur, wenn er prüfen kann, was der Kauf kostet. Er versucht es weiter.`);
+    }
     await this.weighGas(chainId, usdValue, MAX_GAS_SHARE, () => advance());
     const extra = factor > 1 ? ' (mehr: Kurs unter dem Schnitt von 30 Tagen)' : factor < 1 ? ' (weniger: Kurs über dem Schnitt von 30 Tagen)' : '';
     await this.act(bot, state, ctx, {
@@ -5563,7 +5606,7 @@ export class BotRunner {
   ): Promise<BotSwap> {
     if (chainId !== SOLANA_RELAY_ID) {
       const plan = await this.planSwap(chainId, tokenIn, tokenOut, amount, slippagePercent, usdIn, usdOut, onShortage);
-      return { amountIn: plan.amountIn, lines: swapLines(plan), run: (progress) => this.swap(plan, botName, progress) };
+      return { amountIn: plan.amountIn, quoteOut: plan.quoteOut, lines: swapLines(plan), run: (progress) => this.swap(plan, botName, progress) };
     }
     const solana = this.solana();
     let plan: SolanaSwapPlan;
@@ -5576,10 +5619,15 @@ export class BotRunner {
       }
       throw error instanceof SolanaSwapError ? new BotError(error.message) : error;
     }
+    const { transferFeeBps } = await solana.token(tokenOut.token);
+    if (transferFeeBps && transferFeeBps > MAX_TRANSFER_FEE_BPS) {
+      throw new BotError(`${tokenOut.symbol} behält ${percentText(transferFeeBps / 100)} von jeder Bewegung: Über ${percentText(MAX_TRANSFER_FEE_BPS / 100)} kauft der Bot nicht.`);
+    }
     const best = plan.quotes[0]!;
     this.checkLoss(shownAmount(amount, tokenIn), shownAmount(best.outAmount, tokenOut), slippagePercent, usdIn, usdOut);
     return {
       amountIn: amount,
+      quoteOut: best.outAmount,
       lines: [
         `${amountOf(amount, tokenIn)} ${tokenIn.symbol} auf Solana tauschen`,
         `Du bekommst etwa ${amountOf(best.outAmount, tokenOut)} ${tokenOut.symbol}, mindestens ${amountOf(best.minOut, tokenOut)}`,
@@ -5591,6 +5639,50 @@ export class BotRunner {
         this.hooks.history.add({ at: Date.now(), chainId: SOLANA_RELAY_ID, kind: 'swap', title: text, detail: `${botName} · ${result.way}`, hash: result.signature, status: 'ok' });
         return { text, hash: result.signature, received: result.received };
       },
+    };
+  }
+
+  /**
+   * What a buy would cost now, whatever the wallet holds (for the form); throws with a sentence where there is no way.
+   * `limitUsd`: the bot buys for at most this much at once.
+   */
+  async probeBuy(chainId: string, tokenIn: BotToken, tokenOut: BotToken, amount: string, slippagePercent: number, limitUsd = 0): Promise<BuyProbe> {
+    const [inMeta, outMeta, usdIn, usdOut] = await Promise.all([this.meta(chainId, tokenIn), this.meta(chainId, tokenOut), this.usd(chainId, tokenIn), this.usd(chainId, tokenOut)]);
+    const whole = rawAmount(amount, inMeta);
+    const wholeUsd = usdIn !== undefined ? shownAmount(whole, inMeta) * usdIn : undefined;
+    const capped = limitUsd > 0 && wholeUsd !== undefined && wholeUsd > limitUsd;
+    const raw = capped ? (whole * BigInt(Math.floor((limitUsd / wholeUsd) * 1e9))) / 1_000_000_000n : whole;
+    const paidUsd = capped ? limitUsd : wholeUsd;
+    const known = (out: number) => ({
+      paid: shownAmount(raw, inMeta),
+      symbolIn: inMeta.symbol,
+      capped,
+      out,
+      symbolOut: outMeta.symbol,
+      ...(paidUsd !== undefined && usdOut !== undefined ? { paidUsd, gotUsd: out * usdOut } : {}),
+      maxLossPercent: maxLossPercent(slippagePercent),
+    });
+    if (chainId === SOLANA_RELAY_ID) {
+      const [plan, { transferFeeBps }] = await Promise.all([this.solana().probe(tokenIn, tokenOut, raw, slippagePercent), this.solana().token(tokenOut)]);
+      const best = plan.quotes[0]!;
+      return { ...known(shownAmount(best.outAmount, outMeta)), gasTooHigh: false, way: `${SOURCE_NAMES[best.source]}${best.route ? ` (${best.route})` : ''}`, ...(transferFeeBps ? { transferFeeBps } : {}), note: 'Dazu kommt auf Solana weniger als 1 Cent Gebühr, beim ersten Kauf eines Tokens einmal etwa 0,002 SOL Pfand für sein Konto.' };
+    }
+    const plan = await this.hooks.trader.prepareSwap({
+      chainId,
+      tokenIn: tokenIn === NATIVE ? undefined : tokenIn,
+      tokenOut: tokenOut === NATIVE ? undefined : tokenOut,
+      amount: formatUnits(raw, inMeta.decimals),
+      slippagePercent,
+      probe: true,
+    });
+    const usualGas = paidUsd !== undefined ? await this.gasUsd(chainId, SWAP_GAS).catch(() => undefined) : undefined;
+    const gasUsd = plan.quotes.find((quote) => quote.best)?.gasUsd;
+    return {
+      ...known(shownAmount(plan.quoteOut, outMeta)),
+      ...(gasUsd !== undefined ? { gasUsd } : {}),
+      gasTooHigh: usualGas !== undefined && paidUsd !== undefined && usualGas > paidUsd * MAX_GAS_SHARE,
+      way: plan.wayLabel,
+      ...(plan.hook ? { hook: plan.hook } : {}),
     };
   }
 
@@ -5631,7 +5723,7 @@ export class BotRunner {
     if (usdIn === undefined || usdOut === undefined) return;
     const valueIn = amountIn * usdIn;
     const valueOut = amountOut * usdOut;
-    const maxLoss = Math.max(2, slippagePercent + LOSS_ROOM_PERCENT);
+    const maxLoss = maxLossPercent(slippagePercent);
     if (valueIn > 0 && valueOut < valueIn * (1 - maxLoss / 100)) {
       throw new BotError(
         `Der Tausch brächte ${percentText((1 - valueOut / valueIn) * 100)} weniger Wert (${dollarText(valueIn)} → ${dollarText(valueOut)}; erlaubt sind ${percentText(maxLoss)}). Der Bot tauscht nicht.`,
@@ -6294,6 +6386,11 @@ function round8(value: number): number {
 
 function modeText(bot: BotSettings): string {
   return bot.mode === 'test' ? 'Testmodus' : bot.mode === 'ask' ? 'fragt vorher' : 'automatisch';
+}
+
+/** A swap may lose this much of the value (percent): the slippage and some room, at least 2 %. */
+function maxLossPercent(slippagePercent: number): number {
+  return Math.max(2, slippagePercent + LOSS_ROOM_PERCENT);
 }
 
 function swapLines(plan: SwapPlan): string[] {

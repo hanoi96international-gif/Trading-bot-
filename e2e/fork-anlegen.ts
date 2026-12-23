@@ -1,6 +1,8 @@
 // Check against a fork of a chain (real pools and contracts, no real money): the app's swap and „Position anlegen“
 // (src/app/trader.ts) for each DEX of the bot there, wrapped gas coin/stablecoin pools with only the stablecoin in
 // (the app swaps the right part), Aero staked in its gauge. A fresh random wallet gets the gas coin from anvil.
+// FORK_SWAPS=NBIS,gAIX (or 1 for all) only swaps and opens no position: the way comes from the real chain (reads only; a
+// fork loads every storage slot of all the pools one by one, 11 min on the Robinhood Chain), the swap is sent on the fork.
 // FORK_DEAL=1 puts 2000 USDC into the wallet instead of swapping (fewer requests to the public RPC).
 // FORK_CHAIN=8453 (Base, default), 56 (BNB Chain), 137 (Polygon), 42161 (Arbitrum), 43114 (Avalanche), 196 (X Layer), 5000 (Mantle), 999 (HyperEVM), 57073 (Ink), 4663
 // (Robinhood Chain) or 130 (Unichain); FORK_URL overrides the RPC, FORK_DEXES=aero,uniswap-v3 picks DEXes. npm run fork:anlegen
@@ -24,6 +26,7 @@ import type { Engine } from '../src/app/engine.ts';
 import { DEFAULT_CONTRACTS, defaultSettings } from '../src/app/settings.ts';
 import { type CreatePlan, type PoolInfo, Trader } from '../src/app/trader.ts';
 import { WalletHome } from '../src/app/wallet-home.ts';
+import { MarketPrices } from '../src/market-price.ts';
 import { SendLock } from '../src/chain.ts';
 import { chainLabel } from '../src/chains.ts';
 
@@ -47,7 +50,7 @@ interface ForkChain {
    * Swaps from the stablecoin the app must make on this chain (best way, then sent): `dex` is the DEX the best way
    * must take, if given (Robinhood Chain: Uniswap V4, whose newer UniversalRouter decodes swaps differently).
    */
-  swaps?: { token: string; symbol: string; amount: string; dex?: DexId }[];
+  swaps?: { token: string; symbol: string; amount: string; dex?: DexId; hook?: boolean }[];
 }
 
 const FORK_CHAINS: Record<string, ForkChain> = {
@@ -169,8 +172,14 @@ const FORK_CHAINS: Record<string, ForkChain> = {
         address: '0xf50a897ae1b4dfdac5a8d573f0d0f59c75832b7832b7e631e1192d1e64019039',
       },
     ],
-    // SPY (Robinhood): its largest pool with USDG is Uniswap V4 0.01 % (December 2026)
-    swaps: [{ token: '0x117cc2133c37b721f49de2a7a74833232b3b4c0c', symbol: 'SPY', amount: '100', dex: 'uniswap-v4' }],
+    swaps: [
+      // SPY (Robinhood): its largest pool with USDG is Uniswap V4 0.01 % (December 2026)
+      { token: '0x117cc2133c37b721f49de2a7a74833232b3b4c0c', symbol: 'SPY', amount: '100', dex: 'uniswap-v4' },
+      // V4 pools only the market knows: with a fee that is not usual, and with a hook that takes a part of every swap
+      { token: '0x9D9c6684F596F66a64C030B93A886D51Fd4D7931', symbol: 'NBIS', amount: '100', dex: 'uniswap-v4', hook: false },
+      { token: '0x4CB1967BF60DEeb4BE4D3274dC319958EFF2f0AA', symbol: 'HAS', amount: '100' },
+      { token: '0x0a4Be7073bc336e451082502D768E8D644CA780c', symbol: 'gAIX', amount: '100', dex: 'uniswap-v4', hook: true },
+    ],
   },
   '130': {
     rpc: 'https://mainnet.unichain.org',
@@ -339,12 +348,34 @@ const wallet = new WalletHome({
 });
 // Nest's server: the app reports a new position (GET, best effort); here only recorded, never sent
 const notices: string[] = [];
+// the pools the market knows of a token (DexScreener, read only): V4 pools with another fee or a hook
+const market = new MarketPrices(async (url) => {
+  const response = await fetch(url);
+  return { status: response.status, body: await response.text() };
+});
 const trader = new Trader(wallet, DEFAULT_CONTRACTS, [], {
+  marketPools: (chainId, token) => market.poolsOf(chainId, token),
   apiGet: async (url) => {
     notices.push(url);
     return { status: 200, body: '{}' };
   },
 });
+/** Works out swaps on the real chain with reads only: it has no key that signs, and a plan of `probe` sends nothing. */
+const planner = new Trader(
+  new WalletHome({
+    engine: () => ({ address: me, sendLock: () => new SendLock() }) as unknown as Engine,
+    settings: { ...defaultSettings(), chains: { [CHAIN_ID]: { rpcUrl: FORK_URL } } },
+    contracts: DEFAULT_CONTRACTS,
+    post: async (url, body) => {
+      assert.ok(!/eth_send/.test(body), 'an der echten Chain wird nur gelesen');
+      const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+      return { status: response.status, body: await response.text() };
+    },
+  }),
+  DEFAULT_CONTRACTS,
+  [],
+  { marketPools: (chainId, token) => market.poolsOf(chainId, token) },
+);
 const erc20 = (address: string) => new Contract(address, ['function balanceOf(address) view returns (uint256)'], provider);
 const results: string[] = [];
 /** Pools the app refused as too thin for the amount (shown at the end). */
@@ -384,10 +415,13 @@ if (process.env.FORK_DEAL) {
 if (LAG) await provider.send('anvil_mine', ['0x3']);
 
 // ------------------------------------------------------------------ swaps from the stablecoin (the best way)
-for (const swap of process.env.FORK_DEXES ? [] : (chain.swaps ?? [])) {
-  const plan = await trader.prepareSwap({ chainId: CHAIN_ID, tokenIn: STABLE, tokenOut: swap.token, amount: swap.amount, slippagePercent: 0.5 });
+const SWAPS = process.env.FORK_SWAPS;
+for (const swap of process.env.FORK_DEXES ? [] : (chain.swaps ?? []).filter((one) => !SWAPS || SWAPS === '1' || SWAPS.split(',').includes(one.symbol))) {
+  const plan = await (SWAPS ? planner : trader).prepareSwap({ chainId: CHAIN_ID, tokenIn: STABLE, tokenOut: swap.token, amount: swap.amount, slippagePercent: 0.5, probe: !!SWAPS });
   console.log(`=== ${swap.amount} ${chain.stableSymbol} → ${swap.symbol} ===\n${plan.lines.join('\n')}`);
   if (swap.dex) assert.equal(plan.dex, swap.dex, `bester Weg über ${swap.dex} (ist ${plan.wayLabel})`);
+  if (swap.hook !== undefined) assert.equal(plan.hook !== undefined, swap.hook, `Hook auf dem Weg (${plan.wayLabel})`);
+  if (plan.hook?.hookPips) assert.ok(plan.warnings.some((line) => line.includes('Hook')), 'die Bestätigung nennt, was der Hook behält');
   const before = (await erc20(swap.token).balanceOf(me)) as bigint;
   const { received } = await trader.swap(plan, log);
   assert.ok(received >= plan.minOut, `${swap.symbol}: mindestens der Mindestbetrag`);
@@ -396,7 +430,7 @@ for (const swap of process.env.FORK_DEXES ? [] : (chain.swaps ?? [])) {
 }
 
 // ------------------------------------------------------------------ positions: 300 of the stablecoin each, ±5 %
-const targets = (process.env.FORK_DEXES ? chain.targets.filter((t) => process.env.FORK_DEXES!.split(',').includes(t.dex)) : chain.targets);
+const targets = process.env.FORK_SWAPS ? [] : (process.env.FORK_DEXES ? chain.targets.filter((t) => process.env.FORK_DEXES!.split(',').includes(t.dex)) : chain.targets);
 /** Pools the app put a position into (for FORK_REBALANCE). */
 const created: PoolInfo[] = [];
 for (const { dex, keys, other, nextIdSlot, amount: put = AMOUNT, address, feePool } of targets) {

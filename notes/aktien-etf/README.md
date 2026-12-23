@@ -95,6 +95,35 @@ xStocks) kaufen nur Händler über Jupiter, URTHon ist nicht ausgegeben.
 `a860b7a35c0a28a0` + Betrag hinein, Betrag heraus, Ablauf, Gebühr; abgeschickt wird mit `POST /ultra/v1/execute`. Ondo handelt nur gegen USDC. Von 100 $
 kamen hin und zurück an: AIQon 99,66, BOTZon 99,66, DTCRon 99,67, QTUMon 99,64, IVVon 99,70, VTx 99,62.
 
+## Was der Sparplan kaufen kann (23.12.2026, für 1.67.0)
+
+Gemessen mit dem Code der App, je Token 100 $ eines Stablecoins, Verlust gegen den Kurs der App. Skripte: `kaufbar.ts <chain> [Betrag]
+[Mindestliquidität]` (`ALLE=1`, `NUR=SYM,SYM`, `STABLES=3`, `ZUGLEICH=1` bei 429) und `kaufbar-solana.ts [Arten] [ab] [Anzahl]` (hin und zurück, je Weg die
+Hälfte). Velora fehlt in der Sandbox (Host gesperrt), in der App kommt es dazu.
+
+| Chain | höchstens 3 % Verlust | Bemerkung |
+|---|---|---|
+| Base | 73 von 77 | MAG7 86 % (fast leerer Pool), wtWEN, wtPLBY, wtDNUT dünn |
+| BNB Chain | 76 von 85 | der Rest ab 3 bis 9 %; SNXXB und BIGOD ohne brauchbaren Kurs |
+| Ethereum | 45 von 54 | MUx, AAPLx kein Weg; SGOVon, ETHAon kein Kurs |
+| Robinhood Chain | 83 von 105 vor den neuen Wegen | danach auch NBIS, HAS, SONY, SPOT, gAIX, gHOOD, DKNG, QCOM, DDOG, ZM, EWY, SPYon, TSLAon; weiter über 3 %: SOXX 6,6, RKLB 8,6, IREN 3,2, HPE 5, P 4, WYFI 6; AAPLon, MSTRon, GDX nicht nachgemessen (429) |
+| X Layer | 29 von 38 (vor den neuen Wegen 20) | AVGOx, HOODx, TSMx, INTCx, wASMLx, AMDx haben entgegen der Liste fast leere Pools (50 bis 99 %), SLVx 10, AMZNx 3,5, wMRVLx kein Weg |
+| Ink | 7 von 11 vorher | danach auch QQQx, MSTRx, ANTx; XAUt0 nicht |
+| Mantle, HyperEVM, Arbitrum, Avalanche | 10 von 10, 10 von 10, 6 von 6, 1 von 1 | |
+| Polygon | 1 von 3 | DCI und ETH2x-FLI-P ohne verlässlichen Kurs |
+| Arc | 0 von 1 | XAUM kein Weg |
+| Solana | 63 von 64 mit höchstens 2 % | geprüft: alle 24 Fonds und Körbe der Auswahl, die 40 größten Aktien und Metalle; VTIx 11 % |
+
+**Ursachen, die behoben sind:**
+- Uniswap-V4-Pools mit ungewöhnlicher Gebühr oder Hook kannte der Tausch nicht (`candidateKeys` = vier übliche Gebühren). Jetzt kommen sie von DexScreener
+  (`token-pairs`), der Schlüssel vom PositionManager oder aus dem Ereignis `Initialize`.
+- Auf X Layer handeln Aktien gegen xBTC, xETH, wSPYx, PAXGy. DexScreener kennt diese Pools nicht (leere Antwort), GeckoTerminal schon. Der Kurs der App kam
+  dort aus vergessenen Pools gegen USDC (wCRCLx 67,19 statt 46,79 $).
+- **Welcher Stablecoin zahlt, macht auf X Layer viel aus:** Alle 29 gehen am besten mit USDG, manche nur damit, zum Beispiel BMNRx, LLYx, wGSx (mit USDC
+  kein Weg: es wären drei Pools hintereinander). Das Formular zeigt es rot und rät zu einem anderen Token zum Zahlen.
+
+**Welt-ETF:** kein Sparplan möglich. VTx hat keinen Pool (nur Händler über Jupiter), URTHon ist nicht ausgegeben.
+
 ## Coinbase auf Base: Die Adresse beweist den Herausgeber
 
 Coinbases Aktien sind B20-Token, Bases eigener Standard: Eine in die Chain eingebaute Fabrik (`0xb20f…0000`) legt sie an und

@@ -1,0 +1,95 @@
+// The Uniswap V4 pools the usual keys miss (another fee, a hook) and the tokens between two pools, as the market knows them.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { ZeroAddress, getAddress } from 'ethers';
+import { Trader } from '../src/app/trader.ts';
+import type { WalletHome } from '../src/app/wallet-home.ts';
+import type { MarketPool } from '../src/market-price.ts';
+import { knownStables, knownWeth } from '../src/prices.ts';
+import { type HookFee, type PoolKey, type UniswapV4, pairKey, poolIdOf } from '../src/uniswap-v4.ts';
+
+const CHAIN = '4663';
+const USDG = getAddress(knownStables(CHAIN)[0]!);
+const WETH = getAddress(knownWeth(CHAIN)!);
+const NBIS = getAddress(`0x${'11'.repeat(20)}`);
+const SPY = getAddress(`0x${'22'.repeat(20)}`);
+const HOOK = getAddress(`0x${'33'.repeat(19)}cc`);
+
+interface Inner {
+  marketKeys(chainId: string, v4: UniswapV4, a: string, b: string, usual: readonly PoolKey[]): Promise<PoolKey[]>;
+  marketBetween(chainId: string, a: string, b: string): Promise<string[]>;
+  hookOf(chainId: string, legs: readonly unknown[]): Promise<HookFee | undefined>;
+  v4(chainId: string): Promise<UniswapV4 | undefined>;
+}
+
+function makeTrader(pools: Record<string, MarketPool[]>, unknown: ReadonlySet<string> = new Set(), lookup?: PoolKey) {
+  const asked: string[] = [];
+  const keys = new Map<string, PoolKey>();
+  const trader = new Trader({} as WalletHome, {} as never, [], {
+    marketPools: async (_chainId, token) => {
+      asked.push(getAddress(token));
+      const found = pools[getAddress(token)];
+      if (!found) throw new Error('DexScreener antwortet nicht');
+      return found;
+    },
+    v4KeyLookup: async () => lookup && { fee: lookup.fee, tickSpacing: lookup.tickSpacing, hooks: lookup.hooks },
+  }) as unknown as Inner;
+  const v4 = {
+    // the native coin is booked as WETH
+    bookToken: (address: string) => (address === ZeroAddress ? WETH : getAddress(address)),
+    poolKey: async (id: string) => {
+      const key = keys.get(id);
+      if (!key || unknown.has(id)) throw new Error('Der PositionManager kennt den Pool nicht');
+      return key;
+    },
+    hookFee: async (key: PoolKey) => (key.hooks === HOOK ? { hook: HOOK, lpPips: 3000, hookPips: 7000, totalPips: 10_000 } : undefined),
+  } as unknown as UniswapV4;
+  trader.v4 = async () => v4;
+  const add = (key: PoolKey) => (keys.set(poolIdOf(key).toLowerCase(), key), poolIdOf(key).toLowerCase());
+  return { trader, v4, add, asked };
+}
+
+const poolOf = (address: string, a: string, b: string, liquidityUsd: number): MarketPool => ({ address, tokens: [a.toLowerCase(), b.toLowerCase()], liquidityUsd });
+
+test('market keys: V4 pools of the pair with another fee or a hook, none that is usual, small, of another pair or not to be read', async () => {
+  const usual = pairKey(NBIS, USDG, 3000, 60, ZeroAddress);
+  const odd = pairKey(NBIS, USDG, 7500, 75, ZeroAddress);
+  const hooked = pairKey(NBIS, USDG, 3000, 60, HOOK);
+  const small = pairKey(NBIS, USDG, 9100, 91, ZeroAddress);
+  const other = pairKey(NBIS, SPY, 8000, 80, ZeroAddress);
+  const lists: Record<string, MarketPool[]> = {};
+  const world = makeTrader(lists);
+  const id = Object.fromEntries(Object.entries({ usual, odd, hooked, small, other }).map(([name, key]) => [name, world.add(key)])) as Record<string, string>;
+  lists[NBIS] = [
+    poolOf(id.usual!, NBIS, USDG, 1e6),
+    poolOf(id.other!, NBIS, SPY, 9e5),
+    poolOf(id.hooked!, NBIS, USDG, 20_000),
+    poolOf(id.odd!, USDG, NBIS, 80_000),
+    poolOf(id.small!, NBIS, USDG, 900),
+    poolOf(`0x${'44'.repeat(20)}`, NBIS, USDG, 5e6),
+    poolOf(`0x${'55'.repeat(32)}`, NBIS, USDG, 5e6),
+  ];
+  assert.deepEqual(await world.trader.marketKeys(CHAIN, world.v4, USDG, NBIS, [usual]), [odd, hooked]);
+  assert.deepEqual(world.asked, [NBIS], 'der Stablecoin hat Tausende Pools: nicht gefragt');
+  // a market that does not answer is no error: the usual pools remain
+  delete lists[NBIS];
+  assert.deepEqual(await world.trader.marketKeys(CHAIN, world.v4, USDG, NBIS, [usual]), []);
+});
+
+test('market keys: a pool the PositionManager does not know comes from its creation, and only if its id fits', async () => {
+  const native = pairKey(ZeroAddress, NBIS, 7500, 75, ZeroAddress);
+  const id = poolIdOf(native).toLowerCase();
+  const pools = { [NBIS]: [poolOf(id, NBIS, ZeroAddress, 50_000)] };
+  const world = makeTrader(pools, new Set([id]), native);
+  assert.deepEqual(await world.trader.marketKeys(CHAIN, world.v4, WETH, NBIS, []), [native], 'der Coin der Chain steht für WETH');
+  const wrong = makeTrader(pools, new Set([id]), pairKey(ZeroAddress, NBIS, 7600, 75, ZeroAddress));
+  assert.deepEqual(await wrong.trader.marketKeys(CHAIN, wrong.v4, WETH, NBIS, []), []);
+});
+
+test('between two pools: what the largest pools of the token trade against; the hook of a way is the dearest', async () => {
+  const world = makeTrader({ [NBIS]: [poolOf(`0x${'44'.repeat(20)}`, NBIS, USDG, 2_000), poolOf(`0x${'45'.repeat(20)}`, SPY, NBIS, 60_000), poolOf(`0x${'46'.repeat(20)}`, NBIS, HOOK, 10), poolOf(`0x${'47'.repeat(20)}`, NBIS, ZeroAddress, 9_000)] });
+  assert.deepEqual(await world.trader.marketBetween(CHAIN, USDG, NBIS), [SPY, USDG]);
+  const plain = { v4Key: pairKey(SPY, USDG, 3000, 60, ZeroAddress) };
+  assert.equal(await world.trader.hookOf(CHAIN, [plain, {}]), undefined);
+  assert.equal((await world.trader.hookOf(CHAIN, [plain, { v4Key: pairKey(NBIS, SPY, 3000, 60, HOOK) }]))!.hookPips, 7000);
+});

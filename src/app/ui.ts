@@ -4,7 +4,7 @@ import { positionLabel } from '../fables.ts';
 import { getAddress, parseUnits } from 'ethers';
 import qrcode from 'qrcode-generator';
 import LOGO from '../assets/logo.webp';
-import { CHAINS, chainInfo, chainLabel, explorerOf } from '../chains.ts';
+import { CHAINS, SOLANA_RELAY_ID, chainInfo, chainLabel, explorerOf } from '../chains.ts';
 import { MarketPrices } from '../market-price.ts';
 import { isStableSymbol, knownStables, knownTokens, knownWeth, poolStableIndex } from '../prices.ts';
 import {
@@ -131,7 +131,8 @@ import { RangeReader } from './range-reader.ts';
 import { LIVE_SOLANA, LiveTradingReader } from './live-trading.ts';
 import type { RwaMarket, RwaMarketState } from './rwa-market.ts';
 import type { StockMarket } from './stock-market.ts';
-import { RWA_SOLANA } from '../rwa.ts';
+import { RWA_SOLANA, type RwaLive, type RwaToken } from '../rwa.ts';
+import { assetsOf, placesOf, planPlace, symbolOn } from '../buyable.ts';
 import type { HlFunds } from './hl-funds.ts';
 import { Bridge } from './bridge.ts';
 import { BridgeView } from './bridge-ui.ts';
@@ -512,6 +513,8 @@ export class AppUi {
   private readonly merkl: MerklRewardsBook;
   private readonly merklView: MerklView;
   /** The tab "Bots". */
+  /** What the tab "ETF" lists, made once per list of found tokens. */
+  private assetList?: { found: readonly RwaToken[]; tokens: readonly RwaToken[] };
   private readonly botsView: BotsView;
   /** A swap or a new position is being sent (one at a time). */
   private trading = false;
@@ -564,6 +567,7 @@ export class AppUi {
             return response.status === 200 ? parseKyberV4Key(JSON.parse(response.body)) : undefined;
           }
         : undefined,
+      marketPools: market && ((chainId, token) => market.poolsOf(chainId, token)),
       apiGet: requester
         ? async (url) => {
             const response = await requester({ method: 'GET', url }, 30_000);
@@ -705,6 +709,7 @@ export class AppUi {
         this.solanaView.preset({ mint, symbol: token.symbol });
         this.openSwapTab('solana');
       },
+      savingsPlan: (token) => this.savingsPlan(token),
       showPools: (token, market) => {
         this.poolFilter.query = market.address;
         this.poolFilter.group = 'all';
@@ -917,6 +922,7 @@ export class AppUi {
       positions: () => this.guardPositions(),
       solanaPrice: (token) => this.solanaView.priceOf(token),
       solanaTokens: () => this.solanaView.botTokens(),
+      assets: () => this.assets(),
       toast: (text, error) => this.toast(text, error),
       openDialog: (title, content, action, onAction) => this.openDialog(title, content, action, onAction),
       closeDialog: () => this.closeDialog(true),
@@ -934,6 +940,34 @@ export class AppUi {
       openUrl: (url) => platform.openUrl(url),
       // at once after a tap; a list or holdings that arrive in the background wait until no finger is on the page
       changed: () => this.update(true),
+    });
+  }
+
+  /** Everything the tab "ETF" lists, with its live data. */
+  private assets(): { tokens: readonly RwaToken[]; live: ReadonlyMap<string, RwaLive> } {
+    const { found, live } = this.hooks.stockMarket.state();
+    if (this.assetList?.found !== found) this.assetList = { found, tokens: assetsOf(found) };
+    return { tokens: this.assetList.tokens, live: new Map([...live, ...this.hooks.rwaMarket.state().live]) };
+  }
+
+  /** The savings plan's form with this fund, share or metal, on the chain where the wallet can pay for it. */
+  private savingsPlan(token: RwaToken): void {
+    const places = placesOf(token, this.assets().live);
+    const chains = knownChainIds(this.hooks.settings);
+    const solana = this.solanaView.botTokens();
+    const usable = places.filter((place) => (place.chainId === SOLANA_RELAY_ID ? solana !== undefined : chains.includes(place.chainId)));
+    const dollars = (chainId: string) =>
+      chainId === SOLANA_RELAY_ID
+        ? (solana ?? []).reduce((sum, choice) => sum + (choice.stable ? (choice.usd ?? 0) : 0), 0)
+        : (this.balances?.tokens ?? []).reduce((sum, held) => sum + (held.chainId === chainId && held.address && isStableSymbol(held.symbol) ? (held.usd ?? 0) : 0), 0);
+    const place = planPlace(usable, dollars);
+    if (!place) {
+      this.toast(places.length ? `${token.symbol} handelt nur auf Solana: Dafür braucht die App eine Solana-Wallet (Übersicht → Solana).` : `${token.symbol} hat keinen Pool, in dem ein Sparplan kaufen könnte.`, true);
+      return;
+    }
+    this.botsView.editDialog('dca', undefined, {
+      buy: { chainId: place.chainId, token: place.address, symbol: symbolOn(token, place.chainId) },
+      saved: () => this.showTab('bots'),
     });
   }
 

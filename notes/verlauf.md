@@ -1,7 +1,29 @@
-# Verlauf: Versionen, Befunde und alte Übergaben bis 1.66.1
+# Verlauf: Versionen, Befunde und alte Übergaben bis 1.66.2
 
 Aus CLAUDE.md hierher verschoben (22.12.2026), Wortlaut unverändert, neueste zuerst. Offene Punkte hier sind überholt: Es gilt
 `notes/offene-punkte.md`. Zum Nachschlagen mit grep, nicht zum Ganzlesen.
+
+### 1.66.2 (released 23.12.2026, Branch `claude/peaceful-darwin-288356`, versionCode 96): „APR je Range“ aus den Büchern
+
+Bedienung in der README („Neu in 1.66.2“ beim Pool-Finder und beim Wert der Position), Aufbau dort unter „Für Entwickler“ („Bücher
+der Pools“). Messungen: `notes/apr-pruefung/README.md`. Was nicht im Code steht:
+- **Eine Tick-Grenze ist keine feste Marke:** Wird ein Tick aufgegeben und neu belegt, zählt der Pool dort von vorn. Drei Fassungen
+  der Rechnung waren deshalb falsch, zwei fielen erst an echten Verträgen auf (`e2e/buecher-pruefung.ts`, U6 und V9). Änderungen
+  an `src/pool-books.ts` immer mit `e2e:uniswap` und `e2e:uniswap-v4` prüfen, danach live mit `grenzen-probe.ts`.
+- **anvil** behält nur einige hundert alte Stände: Im Test sind die Blöcke 6 min lang, `PoolBooks` sieht jeden als 20.
+- **Dollarpreise** (`src/prices.ts`, `src/market-price.ts`): Der tiefste Pool zählt, nicht der erste; unter 250.000 $ Tiefe und bei
+  Nebentoken fragt die App zusätzlich DexScreener. Liquidität bei einem unsinnigen Preis kostet nichts und sieht tief aus.
+- **Farmen von Algebra (Blackhole):** Die Liquidität des Vortags sagt den nächsten Tag schlechter voraus als der Augenblick
+  (`farm-vorhersage.ts`): nicht umbauen.
+- **Kein `.at(-1)` in App-Code:** `build:web` bricht dann ab und lässt `dist/web` ohne `index.html` zurück; der App-Test scheitert
+  danach am ersten Bild.
+- **`e2e/solana-meteora-test.ts`** rechnet mit den heutigen Konten der echten Pools: Ein Anteil am aktiven Bin kann etwas mehr wert sein, als
+  eingezahlt wurde (deshalb die Grenze aus dem Bin selbst).
+- **Ein App-Test von vier brach ab** (Pool-Finder über 3 min „Chain lädt …“): geklärt in 1.66.3.
+- **Tests:** `npm test` 740, `tsc`, `npm run test:app` 113 ✔ (3 von 4 Läufen, siehe oben), `npm run test:web` 14 ✔, `npm run e2e` 80 ✔,
+  `e2e:solana` alle vier Teile, `e2e:uniswap`/`pancake`/`sushi` mit U6, `e2e:uniswap-v4` mit V8 und V9; aus einer sauberen
+  `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert,
+  Zertifikat geprüft. Nicht am Gerät, nicht mit echtem Geld.
 
 ### 1.66.1 (released 23.12.2026, Branch `claude/peaceful-darwin-288356`, versionCode 95): die APR nachgeprüft
 

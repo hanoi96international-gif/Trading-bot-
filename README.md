@@ -901,6 +901,10 @@ Solana) oder Industrieländer ohne USA (MSCI EAFE: IEFAon, EFAon) zusammen mit e
 gut 70 % aus US-Aktien. Wer einen Fonds wie diesen über einen Sparplan beim Broker kauft, besitzt echte Fondsanteile; ein
 Token ist nur eine Forderung gegen seinen Emittenten.
 
+**Neu in 1.67.0: Sparplan auf ETFs, Aktien, Metalle und Körbe.** Jede Karte, deren Token handelt, hat den Knopf **„Sparplan“**: Er
+öffnet das Formular des Sparplan-Bots mit diesem Token auf der Chain, auf der du am meisten Stablecoins hast (sonst dort, wo er am
+meisten handelt). Du musst ihn vorher nicht besitzen. Mehr unter „Bots“ → „Sparplan auf ETFs und Aktien“.
+
 **Neu in 1.66.3: Pools zuerst, dazu Körbe auf KI und Quanten, alle Quellen verglichen**
 
 - **„Pools nach APR“ steht jetzt ganz oben:** alle Pools, die Ertrag auf einen ETF, Index oder Korb bringen, der beste zuerst, mit „Im Bot
@@ -908,7 +912,7 @@ Token ist nur eine Forderung gegen seinen Emittenten.
   und „schwankt stark“ sind Warnungen: Eine hohe APR aus einem Tag hält dort oft nicht.
 - **„KI“ und „Quanten“** sind neue Knöpfe über der Liste.
   - **KI:** FRONTIER (Anthropic, SpaceX, Meta, Alphabet, OpenAI; Pool auf Raydium), gAIX (NVIDIA, Microsoft, Tesla und andere; Pool auf der
-    Robinhood Chain, 1 % je Tausch), Reserves Körbe BUILDOUT (KI-Infrastruktur), POWER, PHOTON und ROBOTS auf der BNB Chain, dazu die
+    Robinhood Chain, am 23.12.2026 erst 1 %, abends 1,3 % je Tausch: der Betreiber ändert es), Reserves Körbe BUILDOUT (KI-Infrastruktur), POWER, PHOTON und ROBOTS auf der BNB Chain, dazu die
     Halbleiter-ETFs SOXX und SMH.
   - **Quanten:** QUANTUM auf Solana (Google, NVIDIA, IBM, IonQ, QUBT und andere, aber auch 34 % Zcash und NEAR). Den ETF von VanEck gibt es nicht als
     Token; Aktien wie IonQ, IBM und Quantum Computing haben eigene Pools.
@@ -2205,6 +2209,31 @@ Verlauf der Wallet siehst du, ob sie durchging.
 | **Portfolio-Trader** (ab 1.26.0) | Budget freigeben, den Rest macht er: kauft und verkauft große Coins (Standard BTC, ETH, BNB, AVAX, HYPE, LINK, AAVE, UNI, Gold) auf allen gewählten Chains nach einer gemessenen Trendregel; siehe unten |
 | **Funding-Carry** (ab 1.54.0) | hält einen Coin (BTC, ETH, HYPE, SOL) im Spot-Konto von HyperCore und shortet ihn gleich groß auf Hyperliquid: Der Kurs hebt sich auf, übrig bleibt das Funding, das die Longs den Shorts zahlen. Er nimmt den Coin, der in den letzten drei Wochen am meisten zahlte; siehe unten |
 | **Lern-Trader** (ab 1.25.0) | lernt aus über 300 bekannten Einstiegen, welcher bei einem Token nach Kosten wirklich etwas bringt, handelt nur den und steigt Level für Level auf („Road to Glory“). Echtes Geld erst ab Level „Trader“ und nur mit dem Budget, das du ihm zuweist; siehe unten |
+
+#### Sparplan auf ETFs und Aktien (ab 1.67.0)
+
+Bis 1.66.3 bot der Sparplan nur Token an, die schon in der Wallet lagen oder zu den großen Coins gehören. Jetzt kauft er alles, was auf der
+Chain handelt:
+
+- **Aussuchen:** im Reiter „Pools“ → „ETF & Aktien“ mit dem Knopf „Sparplan“, oder im Formular mit „ETF, Aktie, Metall oder Korb suchen“
+  (Name, Kürzel oder Thema, z. B. „S&P 500“, „NVDA“, „Halbleiter“; dazu Knöpfe für ETFs und Fonds, Krypto-Körbe, Aktien, Edelmetalle, Rohstoffe und
+  Krypto). Dieselbe Suche hat die **Kurs-Order** für Kauf-Limit und Preisalarm. Wechselst du die Chain, bleibt derselbe ETF gewählt, wenn er dort handelt.
+- **Was ein Kauf kostet, steht groß im Formular, bevor es den Sparplan gibt:** der Anteil in Prozent und Dollar aus Gebühr, Kurs des Tauschs
+  und Gas, wie viel du bekommst und über welchen Weg. Grün bis 1 %, gelb darüber, rot, wenn der Bot so nicht kaufen würde (mit Grund). Liegt
+  der Betrag über „Höchstens je Aktion“, rechnet der Kasten mit dem, was der Bot dann wirklich kauft.
+  Gebühren eines Hooks oder des Tokens selbst stehen in einem eigenen Kasten.
+- **Hinweise zum Token:** Hebel, Warnung bei kleinen Anbietern, wenig Liquidität, und ob der Kauf in eine Zeit fällt, in der die Börse in New York zu ist
+  (Feiertage kennt die App nicht).
+- **Kein Kauf ins Blaue:** Automatisch kauft der Sparplan nur, wenn er den Kurs beider Token kennt und dieser zum Pool passt. Sonst wartet er und versucht
+  es alle zehn Minuten wieder; mit „Vorher fragen“ entscheidest du. Auf Solana kauft er keinen Token, der mehr als 3 % jeder Bewegung behält.
+- Ein Token ist eine Forderung gegen seinen Emittenten, kein Fondsanteil wie beim Broker. **Für einen Welt-ETF geht der Sparplan nicht:** Vanguard
+  Total World (VTx) hat keinen Pool, ihn verkaufen nur Händler über Jupiter, und der MSCI World von Ondo (URTHon) ist nicht ausgegeben. Am nächsten kommt ein
+  Token auf den S&P 500 (SPYx auf Solana: 0,01 % Verlust bei 100 $, IVVc auf Base).
+
+**Tauschen findet mehr Wege (ab 1.67.0), auch im Reiter „Swap“:** Uniswap-V4-Pools mit ungewöhnlicher Gebühr oder mit Hook zählen jetzt mit (Nebius auf der
+Robinhood Chain: 100 $ verloren vorher 86 %, jetzt 1,1 %; QQQx auf Ink vorher 95 %, jetzt 0,4 %), und zwischen zwei Pools geht die App auch über
+die Token, gegen die ein ETF wirklich handelt (auf X Layer xBTC, xETH und wSPYx: Circle vorher 34 %, jetzt 0,1 %). Behält ein Hook etwas, steht das in der
+Bestätigung. Auf X Layer stimmt damit auch der Dollarwert solcher Aktien-Token; bei Circle stand er rund 43 % zu hoch.
 
 #### Sparplan, Kurs-Order, Gas-Wächter und Zins-Optimierer auf Solana (ab 1.61.0)
 
@@ -3571,6 +3600,17 @@ Freigabe und Tausch wert ist (`rewardWorthSwapping`); behaltene Rewards zählen 
 auf einer Chain handeln, deren offene Vorgänge alle auf Gas warten (`Engine.chainWaitsForGas`). e2e-Szenarien **Q**
 (ETH nach dem Abziehen gekürzt: USDC → WETH9 an der Adresse von Base, umgewandelt; ohne ETH: wartet, eine Meldung,
 läuft nach „Jetzt weiter“) und **K** (teures Gas: AERO behalten, beim nächsten Rebalance mitgetauscht).
+
+Sparplan auf alles, was handelt (ab 1.67.0): `src/buyable.ts` (rein) macht aus Katalog, Aktien, Funden (`StockMarket`) und Token-Liste die Auswahl
+einer Chain (`buyableTokens`, `searchBuyable`), nennt die Orte eines Eintrags (`placesOf`) und den für einen neuen Plan (`planPlace`).
+`src/app/buy-choice-ui.ts`: Suche im Formular (`buySearch`; nicht `openPicker`, das schlösse den Dialog), Kostenkasten (`buyCostBox`) und Hinweise
+(`assetNotes`). Die Zahlen kommen aus `BotRunner.probeBuy`: `SwapRequest.probe` rechnet einen Tausch ohne Blick auf das Guthaben,
+`SolanaBotWallet.probe` dasselbe auf Solana. `BotPreset.buy` öffnet das Formular mit einem Token (`savingsPlan` in `ui.ts`). `stepDca` lässt
+automatische Käufe ohne Kurs oder mit unpassendem Kurs (`PRICE_DOUBT_PERCENT`) aus, ohne den Termin zu verlieren (`retryAt`).
+Wege im Trader: `marketKeys` holt die V4-Pools eines Paars, die der Markt kennt (`MarketPrices.poolsOf`, DexScreener, 10 min gemerkt; Schlüssel vom
+PositionManager oder über `v4KeyLookup`), `marketBetween` die Token zwischen zwei Pools, ohne Antwort des Markts die größten der Token-Liste; `SwapPlan.hook`
+nennt die Kosten eines Hooks. `PriceOracle` fragt auf X Layer auch die Pools gegen xBTC, xETH und wSPYx (`HUBS`). Nachmessen, was kaufbar ist:
+`notes/aktien-etf/kaufbar.ts`; auf einer Kopie der Robinhood Chain wirklich kaufen: `FORK_CHAIN=4663 FORK_DEAL=1 FORK_SWAPS=1 npm run fork:anlegen`.
 
 Sparplan, Kurs-Order und Gas-Wächter auf Solana (ab 1.61.0): Der Ausführer (`bot-runner.ts`) rechnet mit denselben Regeln; bei
 `chainId === SOLANA_RELAY_ID` kommen Token, Kurs, freies Guthaben, Tausch und Bestätigung aus `SolanaBotWallet`

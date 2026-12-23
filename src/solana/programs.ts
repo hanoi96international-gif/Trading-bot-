@@ -141,6 +141,22 @@ export function mintUiMultiplier(owner: string, data: Uint8Array, nowSec: number
   return undefined;
 }
 
+/** What a Token-2022 mint keeps of every transfer, in hundredths of a percent (extension type 1: the fee of now and the one that follows it, the higher one); 0 for every other mint. */
+export function mintTransferFeeBps(owner: string, data: Uint8Array): number {
+  if (owner !== TOKEN_2022_PROGRAM || data.length <= 166 || data[165] !== 1) return 0;
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  let at = 166;
+  while (at + 4 <= data.length) {
+    const type = view.getUint16(at, true);
+    const length = view.getUint16(at + 2, true);
+    const body = at + 4;
+    if (body + length > data.length || (type === 0 && length === 0)) break;
+    if (type === 1 && length >= 108) return Math.max(view.getUint16(body + 88, true), view.getUint16(body + 106, true));
+    at = body + length;
+  }
+  return 0;
+}
+
 /** Fields of a token account (165 bytes, also the base of a Token-2022 account). */
 export interface TokenAccountData {
   mint: string;

@@ -10,7 +10,7 @@ import { amountsForLiquidity, sqrtPriceAtTick, tickAtSqrtPrice } from '../src/so
 import { depositAmounts, openPlan, rangeAround, swapForRange, withdrawPlan, collectPlan } from '../src/solana/clmm-plan.ts';
 import { newSolanaKeypair } from '../src/solana/keys.ts';
 import { anchorDiscriminator } from '../src/solana/layout.ts';
-import { TOKEN_2022_PROGRAM, TOKEN_PROGRAM, USDC_MINT, associatedTokenAddress, mintUiMultiplier } from '../src/solana/programs.ts';
+import { TOKEN_2022_PROGRAM, TOKEN_PROGRAM, USDC_MINT, associatedTokenAddress, mintTransferFeeBps, mintUiMultiplier } from '../src/solana/programs.ts';
 import type { RawAccount } from '../src/solana/rpc.ts';
 import { MAX_TRANSACTION_BYTES, compileLegacyMessage, unsignedTransaction, type Instruction } from '../src/solana/tx.ts';
 import { WHIRLPOOL_PROGRAM, orcaPositionAddress, parseOrcaPool, parseOrcaPosition } from '../src/solana/whirlpool.ts';
@@ -104,6 +104,7 @@ test('Mints: xStock (Token-2022, Transfer-Hook ohne Programm) geht, ein Hook mit
   const taking = mintInfoOf({ ...usdc!, owner: TOKEN_2022_PROGRAM, data: fee }, 5_000)!;
   assert.deepEqual([taking.blocked, taking.transferFee], [undefined, { bps: 50, max: 1_000n }]);
   assert.ok(taking.goodUntil! > 5_000 && taking.goodUntil! < 5_000 + 3_600_000, 'read again soon: its owner can change the fee');
+  assert.deepEqual([mintTransferFeeBps(TOKEN_2022_PROGRAM, fee), mintTransferFeeBps(TOKEN_PROGRAM, fee), mintTransferFeeBps(TOKEN_2022_PROGRAM, usdc!.data), mintTransferFeeBps(TOKEN_2022_PROGRAM, qqqx!.data)], [50, 0, 0, 0]);
   // the program rounds its fee up, at most the cap
   assert.equal(afterTransferFee(10_000n, taking.transferFee), 9_950n);
   assert.equal(afterTransferFee(10_001n, taking.transferFee), 9_950n);
@@ -112,6 +113,7 @@ test('Mints: xStock (Token-2022, Transfer-Hook ohne Programm) geht, ein Hook mit
   // the fee announced for the epoch after next counts already; above 3 % the app stays away
   new DataView(fee.buffer).setUint16(170 + 88, 301, true);
   assert.equal(mintInfoOf({ ...usdc!, owner: TOKEN_2022_PROGRAM, data: fee })!.blocked, 'Der Token nimmt 3,01 % bei jedem Transfer');
+  assert.equal(mintTransferFeeBps(TOKEN_2022_PROGRAM, fee), 301, 'the higher of the fee of now and the announced one');
   assert.equal(mintInfoOf({ ...usdc!, owner: 'ComputeBudget111111111111111111111111111111' }), undefined);
 });
 

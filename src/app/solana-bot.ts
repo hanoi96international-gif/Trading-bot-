@@ -24,6 +24,8 @@ export interface SolanaBotToken {
   decimals: number;
   /** Shown amount = amount × this (xStocks); prices are per shown token. */
   multiplier: number;
+  /** What the token keeps of every transfer, in hundredths of a percent (Token-2022). */
+  transferFeeBps?: number;
 }
 
 /** A swap that was signed: its signature tells later whether it went through. */
@@ -64,9 +66,10 @@ export class SolanaBotWallet {
     const { wallet } = this.need();
     const [mint, infos] = await Promise.all([wallet.rpc.mintInfo(token), wallet.tokens.info([token])]);
     if (!mint) throw new Error(`${token.slice(0, 6)}… ist auf Solana kein Token.`);
-    const meta = { mint: token, symbol: infos.get(token)?.symbol ?? `${token.slice(0, 4)}…`, decimals: mint.decimals, multiplier: mint.uiMultiplier ?? 1 };
-    // the factor of a scaled token changes with its dividends: read again after a start of the app
-    if (infos.has(token)) this.known.set(token, meta);
+    const meta = { mint: token, symbol: infos.get(token)?.symbol ?? `${token.slice(0, 4)}…`, decimals: mint.decimals, multiplier: mint.uiMultiplier ?? 1, ...(mint.transferFeeBps ? { transferFeeBps: mint.transferFeeBps } : {}) };
+    // the factor of a scaled token changes with its dividends: read again after a start of the app; a transfer fee can
+    // change any day: read each time
+    if (infos.has(token) && !mint.transferFeeBps) this.known.set(token, meta);
     return meta;
   }
 
@@ -117,6 +120,14 @@ export class SolanaBotWallet {
           : 'Zu wenig SOL für die Gebühren auf Solana (etwa 0,004 SOL müssen da sein).',
       );
     }
+    return this.need().trader.prepare(holding, tokenOut === NATIVE_TOKEN ? NATIVE_SOL : tokenOut, amount, Math.round(slippagePercent * 100));
+  }
+
+  /** What a swap would bring now, whatever the wallet holds: nothing is sent. */
+  async probe(tokenIn: string, tokenOut: string, amount: bigint, slippagePercent: number): Promise<SolanaSwapPlan> {
+    const paid = await this.token(tokenIn);
+    const uiAmount = (Number(amount) / 10 ** paid.decimals) * paid.multiplier;
+    const holding: SolanaHolding = { mint: paid.mint, symbol: paid.symbol, decimals: paid.decimals, amount, uiAmount, accounts: [], verified: true };
     return this.need().trader.prepare(holding, tokenOut === NATIVE_TOKEN ? NATIVE_SOL : tokenOut, amount, Math.round(slippagePercent * 100));
   }
 

@@ -3769,15 +3769,22 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
     await page.getByRole('button', { name: 'Fonds und Aktien zu Künstliche Intelligenz' }).click();
     const hooked = topRows.filter({ hasText: 'gAIX' });
     await until('KI-Körbe', async () => (await hooked.count()) === 1 && !(await top.innerText()).includes('USDG/GLD'));
-    assert.match(await hooked.locator('.hook-fee.strip').innerText(), /^1\s% je Tausch\s+0,7\s% behält der Hook, 0,3\s% die Einzahler$/);
-    // the deposits get 0.3 % of the day's volume, not the 1 % a swap costs
+    // (the app reads the hook's part on the real chain, and its operator changes it: 0.7 % in the morning of 23.12.2026,
+    // 1 % in the evening; so the numbers must fit together and be the same on the card and in the form)
+    const strip = /^([\d,]+)\s% je Tausch\s+([\d,]+)\s% behält der Hook, 0,3\s% die Einzahler$/.exec(await hooked.locator('.hook-fee.strip').innerText());
+    assert.ok(strip, `Streifen der Karte: ${await hooked.locator('.hook-fee.strip').innerText()}`);
+    const [whole, kept] = [strip[1]!, strip[2]!];
+    const pips = (text: string) => Math.round(Number(text.replace(',', '.')) * 10_000);
+    assert.equal(pips(whole), pips(kept) + 3_000, 'der Hook und die Einzahler ergeben zusammen die Gebühr');
+    assert.ok(pips(kept) > 0 && pips(whole) <= 30_000);
+    // the deposits get 0.3 % of the day's volume, not what a swap costs
     assert.match(await hooked.innerText(), /6,89\s%/);
     await shot('13n-etf-ki-hook');
     await hooked.getByRole('button', { name: /^Im Bot anlegen/ }).click();
     const box = page.locator('.dialog .hook-fee');
     await box.first().waitFor();
     const said = await box.first().innerText();
-    for (const part of [/1\s%/, /Gebühr je Tausch, mit Hook/, /0,3\s% bekommen die Einzahler, 0,7\s% behält der Betreiber/]) assert.match(said, part);
+    for (const part of [new RegExp(`^${whole}\\s%`), /Gebühr je Tausch, mit Hook/, new RegExp(`0,3\\s% bekommen die Einzahler, ${kept}\\s% behält der Betreiber`)]) assert.match(said, part);
     const size = await box.locator('.hook-fee-number').first().evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
     assert.ok(size >= 22, `die Zahl steht groß da: ${size} px`);
     await shot('13o-anlegen-hook-gebuehr');
@@ -4650,6 +4657,122 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await until('keine Meldungen mehr', async () => (await page.locator('.toasts > *').count()) === 0, 30);
   await shot('30-bots-leer');
   ok('Reiter Bots: Statuskarte „Automatik“ mit Schalter „Bots aktiv“ (Not-Aus), zehn Vorlagen mit „So arbeitet er“');
+
+  // a savings plan from the card of a fund: IVVc on Base, which the wallet does not hold
+  {
+    const autoFirst = await authCount('Bot automatisch handeln lassen');
+    // Coinbase's IVVc on Base at its real address (its name, symbol and decimals are in the storage slots 3 to 5), with a
+    // pool against USDC without a gauge: about 140,000 $ within ±10 %, so 100 $ cost next to nothing and 45,000 $ far too much
+    const IVVC = getAddress('0xb200000000000000000000edd89a22daa6fc7810');
+    const model = await (await deploy(d.deployer, 'Mocks', ['iShares Core S&P 500 ETF', 'IVVc', 18], {}, 'TestToken')).getAddress();
+    await provider.send('anvil_setCode', [IVVC, await provider.getCode(model)]);
+    for (const slot of [3, 4, 5]) await provider.send('anvil_setStorageAt', [IVVC, toBeHex(slot, 32), await provider.getStorage(model, slot)]);
+    const ivvc = new Contract(IVVC, d.weth.interface, d.deployer);
+    await (await ivvc.mint(lp.address, weth('1000'))).wait();
+    {
+      const first = BigInt(IVVC) < BigInt(usdcAddress);
+      const raw = first ? 700 / 1e12 : 1e12 / 700;
+      const pair: [Contract, Contract] = first ? [ivvc, d.usdc] : [d.usdc, ivvc];
+      await (await d.factory['createPool(address,address,int24,uint160)'](await pair[0].getAddress(), await pair[1].getAddress(), 50, BigInt(Math.floor(Math.sqrt(raw) * 2 ** 48)) * 2n ** 48n)).wait();
+      const middle = Math.floor(Math.log(raw) / Math.log(1.0001) / 50) * 50;
+      await mint(lp, pair, 50, middle - 1000, middle + 1000, first ? [weth('100'), usdc('70000')] : [usdc('70000'), weth('100')]);
+    }
+    await gotoTab('Pools');
+    await page.locator('.segmented.finder-modes').getByRole('button', { name: /ETF/ }).click();
+    await page.getByLabel('ETFs suchen').fill('IVVc');
+    const fund = page.locator('ol.etf-list > li.etf', { hasText: 'iShares Core S&P 500 ETF' }).filter({ hasText: 'IVVc' });
+    await until('IVVc im ETF-Reiter', async () => (await fund.count()) === 1);
+    await scrollTo(fund);
+    await shot('30a-etf-sparplan-knopf');
+    await fund.getByRole('button', { name: 'Sparplan für IVVc' }).click();
+    const form = page.locator('.dialog', { hasText: 'Sparplan anlegen' });
+    await form.waitFor();
+    const chosen = async (label: string) => form.getByLabel(label, { exact: true }).evaluate((select: HTMLSelectElement) => select.selectedOptions[0]?.textContent ?? '');
+    await until('IVVc und USDC vorgewählt', async () => (await chosen('Kaufen')) === 'IVVc' && (await chosen('Zahlen mit')) === 'USDC', 30);
+    // what a buy costs, before the plan exists
+    const cost = form.locator('.buy-cost');
+    await form.getByLabel('Betrag je Kauf').fill('100');
+    await until('Kosten des Kaufs', async () => /Für 100 USDC bekommst du jetzt etwa 0,14\d* IVVc/.test((await cost.innerText().catch(() => '')).replace(/[\u00a0\u202f]/g, ' ')), 60);
+    const cheap = (await cost.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    assert.match(cheap, /^0,\d+ %\s+kostet jeder Kauf, etwa 0,\d+ \$/, cheap);
+    assert.match(cheap, /Weg: Aero CL50/, cheap);
+    assert.equal(await form.locator('.buy-cost.good').count(), 1, cheap);
+    await scrollTo(cost);
+    await shot('30b-sparplan-kosten');
+    // far too much for the pool: red, and the reason the bot would not buy
+    await form.getByLabel('Betrag je Kauf').fill('45000');
+    // the bot buys only up to its limit: the box says what that costs, not what 45,000 would
+    await until('Kosten bis zum Limit', async () => /Für 250 USDC \(mehr lässt „Höchstens je Aktion“ nicht zu\) bekommst du jetzt etwa 0,3[56]\d* IVVc/.test((await cost.innerText().catch(() => '')).replace(/[\u00a0\u202f]/g, ' ')), 60);
+    assert.equal(await form.locator('.buy-cost.good').count(), 1);
+    const limits = [form.getByLabel('Höchstens am Tag in Dollar'), form.getByLabel('Höchstens je Aktion in Dollar')];
+    const limitsBefore = await Promise.all(limits.map((limit) => limit.inputValue()));
+    for (const limit of limits) await limit.fill('50000');
+    await until('zu teuer', async () => (await form.locator('.buy-cost.bad').count()) === 1 && /So kauft der Bot nicht: Er lässt höchstens 2\s% Verlust zu/.test(await cost.innerText()), 60);
+    await scrollTo(cost);
+    await shot('30c-sparplan-zu-teuer');
+    for (const [index, limit] of limits.entries()) await limit.fill(limitsBefore[index]!);
+    await form.getByLabel('Betrag je Kauf').fill('100');
+    // the search in the form: kinds, words, the most liquid first; a token without a pool here says so
+    await form.getByRole('button', { name: 'ETF, Aktie, Metall oder Korb suchen' }).click();
+    const picks = form.locator('.buy-pick');
+    await until('Liste im Formular', async () => (await picks.count()) === 8);
+    const kinds = await form.locator('.buy-search-kinds button').allInnerTexts();
+    assert.deepEqual(kinds.slice(0, 2), ['Alle', 'ETFs und Fonds']);
+    assert.ok(kinds.includes('Aktien') && kinds.includes('Krypto'), kinds.join());
+    await form.getByLabel('ETF, Aktie oder anderen Token suchen').fill('nvidia');
+    await until('Suche im Formular', async () => (await picks.count()) >= 1 && (await picks.allInnerTexts()).every((text) => /nvidia|nvda/i.test(text)), 10);
+    await scrollTo(form.locator('.buy-search'));
+    await shot('30d-sparplan-suche');
+    await form.getByRole('button', { name: 'NVDAc wählen', exact: true }).click();
+    assert.equal(await chosen('Kaufen'), 'NVDAc');
+    assert.ok(await form.locator('.buy-search-panel').isHidden(), 'Suche zu nach der Wahl');
+    await until('kein Weg für NVDAc', async () => /NVDAc lässt sich hier gerade nicht kaufen/.test(await cost.innerText().catch(() => '')), 60);
+    await form.getByRole('button', { name: 'ETF, Aktie, Metall oder Korb suchen' }).click();
+    await form.getByLabel('ETF, Aktie oder anderen Token suchen').fill('ivv');
+    await until('IVVc gefunden', async () => /IVVc/.test((await picks.allInnerTexts())[0] ?? ''), 10);
+    await form.getByRole('button', { name: 'IVVc wählen', exact: true }).click();
+    await until('Kosten wieder da', async () => (await form.locator('.buy-cost.good').count()) === 1, 60);
+    // the exchange in New York: a date on a Saturday gets a hint, a Wednesday afternoon none
+    const dayAt = (weekday: number, hour: number) =>
+      page.evaluate(
+        ([day, at]) => {
+          const date = new Date(Date.now() + 2 * 86_400_000);
+          while (date.getDay() !== day) date.setDate(date.getDate() + 1);
+          const two = (value: number) => String(value).padStart(2, '0');
+          return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(at!)}:07`;
+        },
+        [weekday, hour],
+      );
+    await form.getByLabel('Erster Kauf', { exact: true }).selectOption('at');
+    await form.getByLabel('Termin des Kaufs').fill(await dayAt(6, 17));
+    await form.getByLabel('Termin des Kaufs').dispatchEvent('change');
+    await until('Hinweis am Samstag', async () => (await form.locator('.buy-hours').count()) === 1, 10);
+    await form.getByLabel('Termin des Kaufs').fill(await dayAt(3, 17));
+    await form.getByLabel('Termin des Kaufs').dispatchEvent('change');
+    await until('kein Hinweis am Mittwoch', async () => (await form.locator('.buy-hours').count()) === 0, 10);
+    await form.getByLabel('Erster Kauf', { exact: true }).selectOption('now');
+    // automatic: the next pass buys the fund for real, once
+    await form.getByRole('button', { name: 'Modus Automatisch' }).click();
+    const usdcFirst = await balance(d.usdc);
+    await form.getByRole('button', { name: 'Anlegen', exact: true }).click();
+    const plan = await added(1);
+    assert.equal(await authCount('Bot automatisch handeln lassen'), autoFirst + 1);
+    // the app goes on in the tab "Bots"
+    await until('Reiter Bots', async () => (await page.locator('nav.tabbar [aria-selected="true"]').getAttribute('aria-label')) === 'Bots', 10);
+    const planCard = card(plan.id);
+    await until('Karte des ETF-Sparplans', async () => (await planCard.innerText()).includes('100 USDC → IVVc wöchentlich'), 10);
+    await until('ETF gekauft', async () => (await balance(ivvc)) > 0n, 90);
+    const got = Number(formatUnits(await balance(ivvc), 18));
+    assert.ok(got > 0.141 && got < 0.1429, `100 $ zu 700 $: ${got}`);
+    assert.equal(usdcFirst - (await balance(d.usdc)), usdc('100'), 'genau 100 USDC');
+    await until('Kauf auf der Karte', async () => /Gekauft: [\d,.]+ IVVc für 100 USDC/.test(await planCard.innerText()), 30);
+    await scrollTo(planCard);
+    await shot('30e-sparplan-etf-gekauft');
+    await planCard.getByRole('button', { name: 'Löschen' }).click();
+    await page.locator('.dialog').getByRole('button', { name: 'Löschen', exact: true }).click();
+    await until('ETF-Sparplan gelöscht', async () => (await savedBots()).length === 0, 10);
+    ok(`Sparplan auf einen ETF: Knopf im ETF-Reiter, Suche im Formular, Kosten vorher groß (grün, zu teuer rot mit Grund), 100 USDC → ${got.toFixed(5)} IVVc gekauft, ohne ihn vorher zu halten`);
+  }
 
   // (the price order on Solana was confirmed before)
   const autoBefore = await authCount('Bot automatisch handeln lassen');

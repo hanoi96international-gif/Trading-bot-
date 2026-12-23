@@ -63,6 +63,8 @@ export interface EtfViewHooks {
   buy(token: RwaToken, market: RwaMarketRow): void;
   /** Opens the tab Swap at "Solana" with this token (its mint) as the target. */
   buySolana(token: RwaToken, mint: string): void;
+  /** A savings plan that buys this token, on the chain where the wallet can pay for it. */
+  savingsPlan(token: RwaToken): void;
   /** Pools of this token on Orca, Raydium and Meteora, to open a position there. */
   solanaPools(token: RwaToken, mint: string): void;
   /** Opens the pool finder searching for this token. */
@@ -932,6 +934,14 @@ export class EtfView {
               { type: 'button', class: 'small-button etf-buy', 'aria-label': `${token.symbol} kaufen`, onclick: () => this.hooks.buy(token, best) },
               icon('swap'),
               'Kaufen',
+            )
+          : null,
+        tradable || (solana && solana.liquidityUsd >= MIN_POOL_USD)
+          ? h(
+              'button',
+              { type: 'button', class: `${tradable ? 'secondary ' : ''}small-button etf-plan`, 'aria-label': `Sparplan für ${token.symbol}`, onclick: () => this.hooks.savingsPlan(token) },
+              icon('sprout'),
+              'Sparplan',
             )
           : null,
         best && best.liquidityUsd > 0

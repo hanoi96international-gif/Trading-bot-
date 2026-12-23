@@ -64,7 +64,7 @@ import { type SolanaPoolRef, betterSolanaPool, comparableApy, solanaPoolName } f
 import { SWITCH_DEFAULT_ADVANTAGE, SWITCH_MIN_TVL_USD, chooseSwitch } from '../pool-switch.ts';
 import type { BotRunner } from './bot-runner.ts';
 import { countdownText, exactWhenText, whenText } from './bot-runner.ts';
-import { type Child, append, glue, h, money, num, numInput, parseNumber, relative } from './dom.ts';
+import { type Child, append, glue, h, money, num, numInput, parseNumber, relative, shortAddress } from './dom.ts';
 import { PERPS_LEVERAGES } from '../trading/portfolio-perps.ts';
 import { CARRY_COINS, CARRY_LEVERAGES, CARRY_MIN_BUDGET_USD } from '../trading/carry.ts';
 import { type IconName, icon } from './icons.ts';
@@ -73,6 +73,9 @@ import type { PoolFinderState } from './pool-finder.ts';
 import { type AppSettings, knownChainIds } from './settings.ts';
 import { carryBlock } from './carry-ui.ts';
 import type { SolanaBotChoice } from './solana-ui.ts';
+import { type BuyableToken, assetAt, assetsOf, buyableTokens, placeOn, symbolOn } from '../buyable.ts';
+import type { RwaLive, RwaToken } from '../rwa.ts';
+import { type BuySearch, assetNotes, buyCostBox, buySearch } from './buy-choice-ui.ts';
 import { parkedBox, portfolioBlock } from './portfolio-ui.ts';
 import { traderBlock } from './trader-ui.ts';
 import { DEFAULT_SLIPPAGE } from './trader.ts';
@@ -97,6 +100,8 @@ export interface BotsViewHooks {
   solanaPrice?(token: string): Promise<number | undefined>;
   /** Tokens on Solana for savings plans and price orders; undefined without a Solana wallet. */
   solanaTokens?(): SolanaBotChoice[] | undefined;
+  /** Everything the tab "ETF" lists, and its live data: what a savings plan can buy without holding it. */
+  assets?(): { tokens: readonly RwaToken[]; live: ReadonlyMap<string, RwaLive> };
   toast(text: string, error?: boolean): void;
   openDialog(title: string, content: Child[], action: string, onAction: () => boolean): void;
   closeDialog(): void;
@@ -110,6 +115,16 @@ export interface BotsViewHooks {
   folded(key: string, summary: string, ...content: Child[]): HTMLDetailsElement;
   openUrl(url: string): void;
   changed(): void;
+}
+
+/** What the form of a new bot starts with. */
+export interface BotPreset {
+  slotId?: string;
+  crossChain?: boolean;
+  chains?: string[];
+  /** The token a savings plan buys (the tab "ETF"), and what happens once the bot is saved. */
+  buy?: { chainId: string; token: BotToken; symbol: string };
+  saved?: () => void;
 }
 
 /** A position of the app, for the protection's form. */
@@ -185,6 +200,9 @@ const INTERVALS: [number, string][] = [
   [336, 'alle 2 Wochen'],
   [720, 'alle 30 Tage'],
 ];
+
+/** The form asks what a buy costs once nothing was typed for this long. */
+const PROBE_WAIT_MS = 500;
 
 interface TokenChoice {
   token: BotToken;
@@ -794,7 +812,7 @@ export class BotsView {
   }
 
   /** The form of a bot: new (from a template) or to change one. */
-  editDialog(kind: BotKind, existing?: BotSettings, preset?: { slotId?: string; crossChain?: boolean; chains?: string[] }): void {
+  editDialog(kind: BotKind, existing?: BotSettings, preset?: BotPreset): void {
     const settings = this.hooks.settings;
     const chains = knownChainIds(settings);
     // savings plans, price orders, the gas guard and the yield optimizer also run on Solana, with the Solana wallet of the app
@@ -848,6 +866,8 @@ export class BotsView {
       prefer?: Prefer;
       /** Only the stablecoins the prices know, or none of them. */
       stables?: 'only' | 'none';
+      /** The search over everything that trades on the chain. */
+      search?: BuySearch;
     }[] = [];
     const tokenSelect = (label: string, value: BotToken | undefined, native = true, filter?: (choice: TokenChoice) => boolean, prefer?: Prefer, stables?: 'only' | 'none') => {
       // until the list is loaded the bot's own token stays chosen (saving early keeps it)
@@ -871,6 +891,9 @@ export class BotsView {
             (!entry.filter || entry.filter(choice)) &&
             (!entry.stables || !oracle || (entry.stables === 'only') === isStable(choice)),
         );
+        // chosen in the search while the list was read
+        const picked = entry.search && entry.value;
+        if (picked && !list.some((choice) => sameToken(choice.token, picked))) list.push({ token: picked, symbol: labels[picked.toLowerCase()] ?? shortAddress(picked) });
         // the token chosen before (if this chain has it), the bot's own, else a sensible one: not twice the gas coin
         const shown = list.some((choice) => sameToken(choice.token, entry.select.value)) ? entry.select.value : undefined;
         const current = shown || entry.value || (entry.prefer === 'stable' ? stable : entry.prefer === 'native' ? NATIVE : undefined);
@@ -881,10 +904,81 @@ export class BotsView {
         entry.select.dispatchEvent(new Event('change'));
       }
     };
+    const assets = () => this.hooks.assets?.() ?? { tokens: assetsOf(), live: new Map<string, RwaLive>() };
+    let shownChain = chainSelect.value;
     chainSelect.addEventListener('change', () => {
-      for (const entry of tokenSelects) entry.value = undefined;
+      const { tokens, live } = assets();
+      for (const entry of tokenSelects) {
+        // the same fund or share on the other chain, where it trades there
+        const asset = entry.search && assetAt(tokens, shownChain, entry.select.value);
+        const place = asset && placeOn(asset, chainSelect.value, live);
+        entry.value = place?.address;
+        if (place) labels[place.address.toLowerCase()] = symbolOn(asset, chainSelect.value);
+        entry.search?.close();
+      }
+      shownChain = chainSelect.value;
       void fillTokens();
     });
+    /** The search under a choice of a token: what it finds is added to the choice and chosen. */
+    const searchFor = (select: HTMLSelectElement): HTMLElement => {
+      const entry = tokenSelects.find((candidate) => candidate.select === select)!;
+      entry.search = buySearch(
+        () => this.buyable(chainSelect.value),
+        () => chainLabel(chainSelect.value),
+        (token) => {
+          entry.value = token.address;
+          labels[token.address.toLowerCase()] = token.symbol;
+          let option = [...select.options].find((candidate) => sameToken(candidate.value, token.address));
+          if (!option) select.append((option = h('option', { value: token.address }, token.symbol)));
+          select.value = option.value;
+          select.dispatchEvent(new Event('change'));
+        },
+      );
+      return entry.search.element;
+    };
+    /** What a buy costs now, asked again whenever the form changes, and what to know of the token. */
+    const costOf = (tokenIn: HTMLSelectElement, tokenOut: HTMLSelectElement, amount: HTMLInputElement, startsAt?: () => number): { element: HTMLElement; refresh(): void } => {
+      const notes = h('div', { class: 'buy-notes' });
+      const box = h('div', { class: 'buy-cost-holder' });
+      let asked = 0;
+      let last = '';
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const refresh = () => {
+        const chainId = chainSelect.value;
+        const [paid, bought] = [tokenIn.value, tokenOut.value];
+        notes.replaceChildren(...assetNotes(bought ? assetAt(assets().tokens, chainId, bought) : undefined, startsAt?.()));
+        const value = normalizeAmount(amount.value);
+        const slip = parseNumber(slippage.value);
+        const limit = parseNumber(maxTrade.value);
+        const question = [chainId, paid, bought, value, slip, limit].join('|');
+        if (question === last) return;
+        last = question;
+        const mine = ++asked;
+        clearTimeout(timer);
+        if (!paid || !bought || paid === bought || !(Number(value) > 0)) {
+          box.replaceChildren();
+          return;
+        }
+        const symbol = tokenOut.selectedOptions[0]?.textContent ?? '';
+        box.replaceChildren(h('p', { class: 'small muted buy-cost-wait' }, 'Prüfe, was ein Kauf kostet …'));
+        timer = setTimeout(() => {
+          this.hooks.runner.probeBuy(chainId, paid, bought, value, slip > 0 ? slip : DEFAULT_SLIPPAGE, limit).then(
+            (probe) => {
+              if (mine === asked) box.replaceChildren(buyCostBox(probe, symbol, kind === 'order'));
+            },
+            (error: unknown) => {
+              if (mine !== asked) return;
+              // asked again with the next change, also with the same numbers
+              last = '';
+              box.replaceChildren(h('div', { class: 'buy-cost bad', role: 'status' }, h('strong', {}, `${symbol} lässt sich hier gerade nicht kaufen`), h('p', { class: 'small' }, (error as Error).message)));
+            },
+          );
+        }, PROBE_WAIT_MS);
+      };
+      for (const element of [tokenIn, tokenOut]) element.addEventListener('change', refresh);
+      for (const element of [amount, slippage, maxTrade]) element.addEventListener('input', refresh);
+      return { element: h('div', {}, notes, box), refresh };
+    };
 
     // an amount typed in a token: the field names the token, a line under it shows its dollars (and the limit per action)
     const amountShows: (() => void)[] = [];
@@ -1001,8 +1095,12 @@ export class BotsView {
         };
         amount.addEventListener('input', showCover);
         tokenIn.addEventListener('change', showCover);
+        const cost = costOf(tokenIn, tokenOut, amount, () => (startMode.value === 'keep' && planned !== undefined ? planned : startMode.value === 'at' ? new Date(startInput.value).getTime() || Date.now() : Date.now()));
+        startMode.addEventListener('change', cost.refresh);
+        startInput.addEventListener('change', cost.refresh);
         append(body, [
           h('div', { class: 'bots-two' }, field('Zahlen mit', tokenIn), field('Kaufen', tokenOut)),
+          searchFor(tokenOut),
           h(
             'div',
             { class: 'bots-two' },
@@ -1010,6 +1108,7 @@ export class BotsView {
             field('Wie oft', every),
           ),
           cover,
+          cost.element,
           field(existing ? 'Nächster Kauf' : 'Erster Kauf', startMode),
           startField,
           h('p', { class: 'small muted' }, 'Ab dem Termin kauft er im gewählten Abstand, immer zur selben Uhrzeit.'),
@@ -1046,6 +1145,8 @@ export class BotsView {
         const sellField = field('Anteil, der verkauft wird (%)', sellPercent);
         const buyField = tokenAmount('Betrag des Kaufs', buyAmount, quote, (_usd, limit) => `über „Höchstens je Aktion“: der Bot kauft in Schritten von höchstens ${dollarText(limit)}`);
         const quoteField = field('Gegen-Token', quote);
+        const orderSearch = searchFor(token);
+        const cost = costOf(quote, token, buyAmount);
         const positionHint = h(
           'div',
           { class: 'alert info small bots-order-hint' },
@@ -1075,6 +1176,9 @@ export class BotsView {
           trailField.classList.toggle('hidden', type !== 'trailing');
           sellField.classList.toggle('hidden', !isSell(type));
           buyField.classList.toggle('hidden', type !== 'limit-buy');
+          cost.element.classList.toggle('hidden', type !== 'limit-buy');
+          // only what the wallet holds can be sold
+          orderSearch.classList.toggle('hidden', isSell(type));
           quoteField.classList.toggle('hidden', isAlarm(type));
           quoteField.querySelector('span')!.textContent = type === 'limit-buy' ? 'Bezahlen mit' : 'Verkaufen in';
           limitsBox.classList.toggle('hidden', isAlarm(type));
@@ -1094,11 +1198,13 @@ export class BotsView {
           field('Art', orderType),
           positionHint,
           h('div', { class: 'bots-two' }, field('Token', token), quoteField),
+          orderSearch,
           priceField,
           now,
           trailField,
           sellField,
           buyField,
+          cost.element,
         ]);
         queueMicrotask(showType);
         build = () => {
@@ -1829,6 +1935,8 @@ export class BotsView {
               : `${BOT_KIND_NAMES[kind]} angelegt${bot.mode === 'test' && !isAlarmBot(bot) ? ' (Testmodus)' : ''}.${this.hooks.backgroundOn() ? '' : ' Er läuft, sobald der Bot im Hintergrund an ist.'}`,
           );
           this.version++;
+          // after the dialog is closed
+          if (preset?.saved) setTimeout(preset.saved, 0);
           return true;
         };
         // acting on its own is confirmed once, like a transaction
@@ -1869,7 +1977,7 @@ export class BotsView {
     }
   }
 
-  private defaults(kind: BotKind, chains: string[], preset?: { slotId?: string; crossChain?: boolean; chains?: string[] }): BotSettings {
+  private defaults(kind: BotKind, chains: string[], preset?: BotPreset): BotSettings {
     const positionChains = this.hooks.positionChains().filter((chainId) => chains.includes(chainId));
     const chainId = positionChains[0] ?? (chains.includes('8453') ? '8453' : chains[0]!);
     const common = {
@@ -1883,7 +1991,18 @@ export class BotsView {
     };
     switch (kind) {
       case 'dca':
-        return { ...common, kind, tokenIn: '', tokenOut: '', amount: '', everyHours: 24, maxPriceUsd: 0, dipBoost: false };
+        return {
+          ...common,
+          ...(preset?.buy ? { chainId: preset.buy.chainId, labels: { [preset.buy.token.toLowerCase()]: preset.buy.symbol } } : {}),
+          kind,
+          tokenIn: '',
+          tokenOut: preset?.buy?.token ?? '',
+          amount: '',
+          // a fund is bought by the week, a coin by the day
+          everyHours: preset?.buy ? 168 : 24,
+          maxPriceUsd: 0,
+          dipBoost: false,
+        };
       case 'order':
         return { ...common, kind, type: 'take-profit', token: '', quote: '', priceUsd: 0, trailPercent: 5, sellPercent: 100, buyAmount: '' };
       case 'gas':
@@ -1987,6 +2106,13 @@ export class BotsView {
       if (meta) add(address, meta.symbol);
     });
     return out;
+  }
+
+  /** What a savings plan or price order can buy on a chain without holding it. */
+  private buyable(chainId: string): BuyableToken[] {
+    const { tokens, live } = this.hooks.assets?.() ?? { tokens: assetsOf(), live: undefined };
+    const coins = chainId === SOLANA_RELAY_ID ? (this.hooks.solanaTokens?.() ?? []).filter((choice) => !choice.stable) : [];
+    return buyableTokens(chainId, tokens, live, coins);
   }
 
   /** The stablecoin a new bot pays with: the one with the most in the wallet on the chain, else the first one known. */
