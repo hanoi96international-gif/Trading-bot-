@@ -81,8 +81,10 @@ function liveFees(pool: FinderPool, live: LiveTrading | undefined, counted: numb
  * means of 7 and 30 days stay the source's.
  */
 export function checkedPool(pool: FinderPool, { heldUsd: read, fee, lpFeeShare, live }: PoolNow): FinderPool {
-  // without Jupiter's prices the chain names no dollars: DexScreener counts Solana's pools right
-  const heldUsd = read ?? (pool.solana ? live?.tvlUsd : undefined);
+  // where the chain names no dollars DexScreener does: on Solana without Jupiter's prices, and for Uniswap V4, whose
+  // tokens lie in one contract for all pools. Worked out from the ticks of 16 V4 pools on 23.12.2026 it was right to
+  // 4 %, where KyberSwap's TVL was 0.3 to 76 times that (notes/apr-pruefung/v4-bestand.ts)
+  const heldUsd = read ?? (pool.solana || pool.bot === 'uniswap-v4' ? live?.tvlUsd : undefined);
   const countedUsd = pool.tvlUsd;
   if (!(countedUsd > 0)) return pool;
   // the chain says something else than the source; if DexScreener agrees with the source, the app's price of a token is off

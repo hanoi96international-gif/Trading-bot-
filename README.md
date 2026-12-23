@@ -531,8 +531,8 @@ tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“
 stimmen TVL oder Volumen darin nicht. Unter den Meteora-Pools mit der höchsten APR war das am 23.12.2026 oft so: Bei 42 der
 ersten 100 fehlte mehr als die Hälfte des Geldes. Es gibt auch das Gegenteil: Bei Uniswap V3 auf Avalanche zählt DefiLlama
 meist mehr als das Doppelte, die echte APR ist dort höher.
-- **Zwei unabhängige Zahlen je Karte:** An der Chain liest die App, wie viel jetzt im Pool liegt (außer bei Uniswap V4, wo
-  die Chain das je Pool nicht nennt), und bei DexScreener, wie viel in den letzten 24 Stunden bis jetzt gehandelt wurde. Weicht
+- **Zwei unabhängige Zahlen je Karte:** An der Chain liest die App, wie viel jetzt im Pool liegt (bei Uniswap V4 nennt das
+  DexScreener, denn dort liegt das Geld aller Pools zusammen), und bei DexScreener, wie viel in den letzten 24 Stunden bis jetzt gehandelt wurde. Weicht
   die Quelle deutlich ab, rechnen APR, „APR je Range“, TVL, Volumen und „1.000 $ → /Tag“ mit den nachgeprüften Zahlen. Auf
   der Karte steht dann „Nachgeprüft: …“ und was die Quelle nennt. Geprüft werden die Karten, die du ansiehst; die Liste
   ordnet sich danach neu. Die Mittel über 7 und 30 Tage bleiben die der Quelle.
@@ -3230,7 +3230,7 @@ Tresore (`usdFromTvl`). Test: `test/solana-depth.test.ts` mit echten Konten (`te
 Nachgeprüfte Zahlen (ab 1.66.1, `src/pool-check.ts`, `checkedPool`): `Trader.poolDepth` liest auch die Bestände des
 Pool-Vertrags (`held0`/`held1`, nicht bei Uniswap V4), seine Adresse und Gebühr, `SolanaPositions.poolDepth` die der Tresore
 (ein fehlendes Konto heißt unbekannt, nicht leer) und bei Orca und Raydium die Gebühren aus deren API; `depthDollars` macht
-daraus Dollar. `LiveTradingReader` (`src/app/live-trading.ts`) fragt DexScreener nach 24 h, 6 h und TVL (bis 30 Pools je
+daraus Dollar, bei Uniswap V4 zählt DexScreeners TVL (aus den Ticks nachgerechnet, es stimmt). `LiveTradingReader` (`src/app/live-trading.ts`) fragt DexScreener nach 24 h, 6 h und TVL (bis 30 Pools je
 Abfrage, 5 min behalten). Unter bzw. über `SAME_TVL` (80 %) gilt das TVL der Chain, außer DexScreener stimmt der Quelle zu;
 ab dem Doppelten (`SAME_FEES`) gelten die Gebühren von jetzt, nach oben nur, solange in den letzten 6 Stunden gehandelt wurde.
 Liegt weniger im Pool, zählt der Handel der letzten 6 Stunden mit; auf Solana (dort zählt DefiLlama das TVL richtig) und ohne

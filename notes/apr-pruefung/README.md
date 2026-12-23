@@ -59,8 +59,20 @@ gesetzt: ORE/GLDX (DexScreener nennt 30 Mio. $ am Tag, in den letzten 6 Stunden 
 (DefiLlama 103.517 $, Chain 3.534 $, Handel wie gemeldet: falsch gezählt, nicht geleert).
 
 **Grenzen:** Die Knoten von HyperEVM und der Robinhood Chain haben einen Teil der Abfragen abgelehnt. X Layer kennt DexScreener
-nicht, zu Uniswap V4 auf Arbitrum und Polygon kam nichts. Bei Uniswap V4 weicht KyberSwaps TVL von DexScreeners ab (Base 10 von
-12, Robinhood 4 von 8 Pools); wer recht hat, ist offen.
+nicht, zu Uniswap V4 auf Arbitrum und Polygon kam nichts.
+
+## Uniswap V4: Wessen TVL stimmt? (23.12.2026, `v4-bestand.ts`)
+
+Bei V4 liegt das Geld aller Pools in einem Vertrag, kein Guthaben nennt den Bestand eines Pools. Aus der Liquidität an jedem Tick
+lässt er sich ausrechnen (16 Pools auf Base und der Robinhood Chain, Tick-Abstand ab 10):
+
+| Quelle | Pools | TVL der Quelle / ausgerechnet |
+|---|---|---|
+| DexScreener | 16 | 0,99 bis 1,04, zwölf davon 1,00 |
+| DefiLlama | 6 | viermal 1,00, dazu 0,93 und 1,29 |
+| KyberSwap | 10 | 0,31 bis 76, nur eins unter 10 % daneben |
+
+Deshalb gilt in der App bei V4 DexScreeners TVL als Bestand (`checkedPool`).
 
 ## Rewards und Ø 30 Tage (23.12.2026, `vergleich-rewards.ts`)
 
@@ -85,4 +97,14 @@ Rewards in Dollar je Jahr, DefiLlama gegen die Rate an der Chain:
 - **Ø 30 Tage:** 80 von 2.762 Pools gegen das einfache Mittel aus DefiLlamas Tagesverlauf: Median 0,99, vier mehr als 1,5-fach
   daneben; bei allen vieren liegt das Mittel des Verlaufs weit über seinem Median (einzelne sehr hohe Tage).
 
-**Noch nicht geprüft:** „APR je Range“ gegen echte Positionen.
+## „APR je Range“ gegen die Bücher der Pools (23.12.2026, `range-gegen-kette.ts`)
+
+Ein V3-Pool führt selbst mit, wie viel Gebühren je Liquidität anfielen (`feeGrowthGlobal`). Der Unterschied über 24 Stunden ist
+genau das, was eine Position von ±3,5 % verdient hat, die den ganzen Tag in der Range war. Dagegen die Zahl der Karte (Gebühren des
+Tages durch die Liquidität am Preis von jetzt, 1.000 $ dazu): **Median Karte/Buch 0,98 über 23 Pools** auf Base, OP Mainnet,
+Unichain und Avalanche (Uniswap, PancakeSwap, SushiSwap), 19 davon zwischen 0,75 und 1,25. Die größten Abweichungen (0,62 bis
+1,92) sind Pools, in denen sich die Liquidität am Preis über den Tag stark ändert.
+
+- Nicht ging es auf Ethereum, BNB Chain, Arbitrum, HyperEVM und der Robinhood Chain: Deren freie Knoten geben den Stand von
+  gestern nicht heraus.
+- Nicht dabei: Uniswap V4, Algebra-DEXe, Solana und die Zeile „Gestaked“ von Aero.

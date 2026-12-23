@@ -67,7 +67,12 @@ test('emptied: the money and the trading are gone (BROK/SOL on Meteora)', () => 
   assert.ok(oblit.check!.emptied && oblit.apy <= 6_720.1, String(oblit.apy));
   // no price from Jupiter: what DexScreener says is left
   assert.equal(checkedPool(brok, { live: { volumeUsd1d: 525, recent: 0.15, tvlUsd: 821 } }).check!.emptied, true);
-  assert.equal(checkedPool(pool(), { live: { volumeUsd1d: 200_000, recent: 1, tvlUsd: 821 } }).check, undefined, 'nur auf Solana');
+  assert.equal(checkedPool(pool(), { live: { volumeUsd1d: 200_000, recent: 1, tvlUsd: 821 } }).check, undefined, 'nicht bei V3: dort nennt es die Chain');
+  // Uniswap V4: no balance of its own on the chain (USDG/NET on Robinhood Chain, KyberSwap 961,975 $, by its ticks 407,804 $)
+  const net = pool({ bot: 'uniswap-v4', chainId: '4663', sources: ['kyberswap'], fee: 3_000, tvlUsd: 961_975, apy: 38, apyBase: 38, volumeUsd1d: 334_000 });
+  const real = checkedPool(net, { live: { volumeUsd1d: 334_000, recent: 1, tvlUsd: 410_618 } });
+  assert.deepEqual([real.tvlUsd, real.check!.emptied], [410_618, false]);
+  near(real.apy, 89);
   // the 1,000 $ join what is left
   assert.ok(dailyPer1000(now, '24h') < 1.5);
   // nothing left at all
