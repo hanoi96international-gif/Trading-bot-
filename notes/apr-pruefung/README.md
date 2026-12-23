@@ -183,7 +183,10 @@ Grenzen nur zwei Stablecoin-Pools von Supernova). **Anteil der Positionen an der
 Pools), QuickSwap USDC/USDT0 85 %, MYST/USDC 100 %. KyberSwap nennt die ganzen Gebühren, DefiLlama und GeckoTerminal rechnen mit 85 %:
 Die App rechnet beides auf den Anteil des Pools um.
 
-SOLANA_PLATZ
+**Orca und Raydium, wessen Umsatz stimmt?** (23.12.2026, je 60 Pools) Orcas eigene Zahl ist im Median genau die von GeckoTerminal,
+DexScreener zählt dort 0,84 davon. Raydiums eigene ist die von DexScreener; bei WSOL/USDC sind das 0,77 von GeckoTerminal, bei ANT/USDC
+0,86. Über 25 h (alte Positionen, `solana-tag.ts`) lag die Karte bei WSOL/USDC bei 0,68 der Bücher. Messung an den Pool-Konten läuft
+(`solana-umsatz.ts`).
 
 Grenzen: Der freie Solana-Knoten gibt keine alten Stände und keine Suche nach Programmkonten heraus. Dort werden Ausreißer nicht
 abgezogen; der Zähler gilt bis zum Dreifachen der Gebühren des Tages. Die Zähler von Thena und Supernova rücken nur bei Tauschen vor.

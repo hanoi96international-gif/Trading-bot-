@@ -1,7 +1,35 @@
-# Verlauf: Versionen, Befunde und alte Übergaben bis 1.66.0
+# Verlauf: Versionen, Befunde und alte Übergaben bis 1.66.1
 
 Aus CLAUDE.md hierher verschoben (22.12.2026), Wortlaut unverändert, neueste zuerst. Offene Punkte hier sind überholt: Es gilt
 `notes/offene-punkte.md`. Zum Nachschlagen mit grep, nicht zum Ganzlesen.
+
+### 1.66.1 (released 23.12.2026, Branch `claude/peaceful-darwin-288356`, versionCode 95): die APR nachgeprüft
+
+Bedienung in der README („Neu in 1.66.1“ beim Pool-Finder), Aufbau dort unter „Für Entwickler“ („Nachgeprüfte Zahlen“).
+Alle Messungen, Tabellen und Skripte: `notes/apr-pruefung/`. Was nicht im Code steht:
+- **Weniger Geld im Pool als gezählt hat zwei Ursachen:** abgezogen (Solana) oder von DefiLlama falsch gezählt (Uniswap V3 auf
+  Avalanche, HyperSwap). Erst der Handel von jetzt (DexScreener) trennt sie. Die erste Fassung der Regel hielt gesunde Pools für
+  leer; `regel-probe.ts` rechnet jede Änderung über die gemessenen 3.406 Pools.
+- **Pharaoh und Ramses:** DefiLlamas Rewards und Gebühren sind dort falsch. Antwortet die Chain nicht, fehlen diese Pools lieber
+  (der Kopf des Finders nennt die Chain).
+- **Uniswap V4:** Der Bestand eines Pools steht in keinem Guthaben, die App nimmt DexScreeners TVL. Aus den Ticks nachgerechnet
+  stimmt es (16 Pools, höchstens 4 % daneben), KyberSwaps TVL nicht (`v4-bestand.ts`).
+- **Der freie Zugang zu Jupiter** lehnt viele Abfragen hintereinander ab. Dann zählen die Kurse von vorher und auf Solana
+  DexScreeners TVL.
+- **App-Test:** Der Pool-Finder liest von selbst alle paar Minuten: Abrufe dort nie auf eine genaue Zahl prüfen. TVL und Rewards
+  der nachgespielten Liste müssen zu den Pools der lokalen Chain passen, sonst zählen deren Zahlen.
+- **Nebenbei gefunden:** In den Suchfeldern von Pools, Vaults und ETF ging ein Tipp auf einen Knopf verloren, wenn er binnen 250 ms
+  nach der letzten Taste kam: `change` feuert zwischen Drücken und Loslassen, und die Seite zeichnete sich ganz neu. Beim
+  Verlassen eines Felds deshalb nie `render(true)`, nur die Liste.
+- **App-Test, zwei falsche Wartebedingungen:** „Zap out“ hielt die AERO-Rewards aus dem Gauge für den Tausch, und „geleerter Pool am
+  Ende der Liste“ prüfte die noch gefilterte Liste (dort ist er immer der letzte). Nach `fill('')` erst auf die ganze Liste
+  warten.
+- **App-Test, Pool-Wechsler:** Die Pools der lokalen Chain gleicht niemand an. Seit 1.66.1 lehnt der Pool-Wechsler einen Pool neben
+  dem Markt ab und schaut erst nach 30 min wieder: vor jedem Umzug im Test also `moveTo(await tick(), 50)`, danach „Jetzt prüfen“.
+- **Tests (alle grün):** `npm test` 727, `tsc`, `npm run test:app` 113 ✔, `npm run test:web` 15 ✔, `npm run e2e` 80 ✔,
+  `e2e:solana` 80 ✔, `e2e:uniswap`/`pancake`/`sushi` je 18 ✔, `e2e:uniswap-v4` 24 ✔; aus einer sauberen `git worktree`:
+  `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat
+  geprüft. Nicht am Gerät, nicht mit echtem Geld.
 
 ### 1.66.0 (released 22.12.2026 nachts, Branch `claude/great-rubin-x7gzs6`, versionCode 94): Aktien, Risiko, Relay-Schlüssel
 

@@ -531,7 +531,18 @@ Die Einstellung „Erträge“ der Position folgt dem Schalter (staken bzw. nich
 nächsten Rebalance. Steht sie auf „wie bisher“, bleibt sie so. Im Modus „Nur beobachten“ zeigt der Bot nur, was er
 tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“.
 
-### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0, 1.23.0, 1.24.0, 1.31.0, 1.33.0, 1.35.0, 1.44.0, 1.60.0, 1.66.1 und 1.66.2)
+### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0, 1.23.0, 1.24.0, 1.31.0, 1.33.0, 1.35.0, 1.44.0, 1.60.0 und 1.66.1 bis 1.66.3)
+
+**Neu in 1.66.3:**
+- **„lädt …“ bleibt nicht mehr stehen.** Wer im Suchfeld stand, während die Liste geladen wurde, sah danach weiter „lädt …“, und
+  „Aktualisieren“ blieb gesperrt, bis er das Feld verließ. Jetzt zeigt die Karte auch beim Tippen, wann alles da ist (Pools,
+  Vaults und ETF & Aktien).
+- **QuickSwap, Camelot, Blackhole und Thena:** Auch hier zieht die App bei „APR je Range“ jetzt ab, was der Pool weit weg vom Preis
+  gezählt hat (siehe „Ausreißer zählen nicht mit“ bei 1.66.2). Vorher galt dort nur eine grobe Grenze.
+- **QuickSwap und Camelot:** Welcher Teil der Gebühren bei den Positionen ankommt, liest die App jetzt aus dem Pool. Bei USDC/USDT0
+  auf Polygon war die APR etwa 18 % zu hoch (die Quelle nennt die ganzen Gebühren), bei MYST/USDC etwa 15 % zu niedrig.
+- **Neue Positionen aus dem Browser** erscheinen nach einer Zeit ohne Netz schneller: Solange die App offen ist, schaut sie alle 15
+  Sekunden nach statt nach bis zu 5 Minuten.
 
 **Neu in 1.66.2: „APR je Range“ steht auf den Büchern der Pools.** Jeder Pool führt auf der Chain selbst mit, wie viel
 Gebühren je Liquidität anfallen. Daran sind die Karten aller Chains und DEXe nachgerechnet und berichtigt.
@@ -3253,14 +3264,17 @@ Verdienst einer Position: `boundsOf` sucht über die Bitmap der Ticks bis zu dre
 `beyondOf` liest, was der Pool dahinter gezählt hat (`feeGrowthOutside`, Uniswap V4 über `getTickInfo`), `around` zieht es ab
 (`near`). Ein Tick, der aufgegeben und neu belegt wurde, zählt von vorn: darüber zu wenig (deshalb gilt der größte Wert der
 Seite), darunter zu viel (erkannt an `secondsOutside`; Uniswap V4 hat das nicht, dort gilt, was mindestens zwei Ticks sagen).
-Für ganze Listen wird nur gefragt, wo der Zähler über dem 1,5-Fachen von `expectedGrowth` liegt; ohne `near` (Algebra,
-Solana, keine passenden Ticks) gilt er bis zum Dreifachen der Gebühren des Tages (`believable`). Gegen echte Positionen
-geprüft in `e2e/buecher-pruefung.ts` (U6 und V9). `growth` wird in `liquidityUsd` zu `ranges[].bookedApr`: die APR einer kleinen
+Algebra (ab 1.66.3): Bitmap `tickTable`, in 1.0 (QuickSwap) ein Bit je Tick-Abstand, bei Camelot und Integral eins je Tick;
+`ticks` hat in Integral 6 Wörter ohne Uhr (dort gilt wie bei V4, was mindestens zwei Ticks sagen).
+Für ganze Listen wird nur gefragt, wo der Zähler über dem 1,5-Fachen von `expectedGrowth` liegt; ohne `near` (Solana,
+keine passenden Ticks) gilt er bis zum Dreifachen der Gebühren des Tages (`believable`). Gegen echte Positionen
+geprüft in `e2e/buecher-pruefung.ts` (U6, V9, A1 und A2). `growth` wird in `liquidityUsd` zu `ranges[].bookedApr`: die APR einer kleinen
 Position; `rangeApr` (`src/pools.ts`) verdünnt sie mit dem eigenen Betrag und gibt nie mehr als alle Gebühren des Pools.
 Aero ohne alten Stand: `tapeGrowth` liest die Gebühren in 24 Teilen des Tages vom Pool-Tape. `usualLiquidity`/`usualStaked` sind
 die mittlere Liquidität am Preis der letzten 24 h aus den Tapes. Den Anteil der Positionen an der Gebühr liest `slotFeeShare`
 aus `slot0` (Uniswap V3, PancakeSwap, SushiSwap, Fluxion, Project X, HyperSwap); damit rechnet `bookedFees`
-(`src/pool-check.ts`) die Gebühren des Tages. Messungen und Skripte: `notes/apr-pruefung/README.md`.
+(`src/pool-check.ts`) die Gebühren des Tages. Bei QuickSwap und Camelot steht er in `globalState` (`algebraFeeShare`);
+`withPoolShare` rechnet damit die Gebühren der Quelle um (KyberSwap nennt die ganzen, die anderen 85 %). Messungen und Skripte: `notes/apr-pruefung/README.md`.
 
 Solana (ab 1.49.0): `depthReadable` nimmt Pools mit `solana`; gelesen wird über `SolanaPositions.poolDepth`
 (`src/app/solana-positions.ts`, ohne Wallet über `hooks.rpc`/`hooks.tokens` der `SolanaView`). Orca/Raydium: Angebot
@@ -3774,6 +3788,12 @@ einer ETH/USDC-Position mit nativem ETH über das echte Startkommando (`DEX=unis
 begrenzt), V2 Compound, V3 ein reiner Token-Pool, V4 Statusabfrage und die Meldung ohne `POSITION_ID`, V5 die App:
 Tauschen ETH↔USDC direkt im V4-Pool und „Im Bot anlegen“ (Trader). Seit 1.42.0 prüft er an den Events von Permit2,
 dass Bot und App nur signierte Permits nutzen (keine `Permit2.approve`-Transaktion).
+
+**Test gegen Algebra** (`npm run e2e:algebra`, ab 1.66.3, Port 8557): die kompilierten Verträge aus den npm-Paketen
+`@cryptoalgebra/core` 2.0.0 und `periphery` 1.0.0 (Algebra 1.0, wie QuickSwap) sowie `integral-core` 1.2.10 und
+`integral-periphery` 1.2.5 (Integral, wie Blackhole und Thena); `e2e/algebra-artefakte.mjs` holt sie aus den Paketen und setzt
+den Code-Hash des Pools in Factory und Position-Manager ein (der veröffentlichte passt nicht zum veröffentlichten Pool). A1 und A2
+vergleichen `PoolBooks.growth` mit dem, was eine echte Position verdient hat, auch nach einem Tausch weit weg vom Preis.
 
 **Test auf einer Kopie von Base** (`npm run e2e:uniswap-v4-fork`, braucht Internet): anvil kopiert den Stand von Base
 (`E2E_FORK_URL`, Standard `https://mainnet.base.org`), der Bot arbeitet mit den echten V4-Verträgen aus

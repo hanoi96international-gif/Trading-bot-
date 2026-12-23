@@ -1,12 +1,12 @@
-# Offene Punkte (Stand 23.12.2026, nach 1.66.2)
+# Offene Punkte (Stand 23.12.2026, nach 1.66.3)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 
 ## 0. Aufträge des Nutzers, die gerade laufen
 
-Keine. „APR je Range überall nachrechnen“ und „Wert muss in Dollar angezeigt werden“ (beide 23.12.2026) sind mit 1.66.2 erledigt;
-Reste der APR-Prüfung stehen in Teil 4.
+Keine. „APR je Range überall nachrechnen“ und „Wert muss in Dollar angezeigt werden“ (beide 23.12.2026) sind mit 1.66.2 erledigt, die
+technischen Reste davon mit 1.66.3; was erst mit der Zeit prüfbar ist, steht in Teil 4.
 
 ## 1. Sofort, nur der Nutzer (Geld und Fristen)
 
@@ -23,6 +23,8 @@ Alle Schritte zum Mitmachen: `notes/anleitung-nutzer.md`.
 
 Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Kopien der Chains.
 
+- **Neu in 1.66.3:** Reiter Pools: ins Suchfeld tippen, während oben noch geladen wird. „lädt …“ muss verschwinden und „Aktualisieren“
+  wieder gehen, ohne das Feld zu verlassen.
 - **Neu in 1.66.2:** Steht bei der Uniswap-V4-Position auf Ink jetzt alles in Dollar und eine APR über 0? Reiter Pools: Auf
   Ethereum, BNB Chain, Arbitrum, Polygon, HyperEVM, Robinhood Chain und Solana denselben Pool an zwei Tagen ansehen, am zweiten
   Tag darf sich „APR je Range“ deutlich ändern (dann zählt, was seit gestern wirklich verdient wurde).
@@ -91,9 +93,8 @@ Geprüft, nicht nötig: Ernte-Bot auf Solana (Merkl hat kein Solana; Rewards der
    V3 1,3 Tsd. $; Scroll nichts. Wenig gegen Base oder die Robinhood Chain; braucht je Chain RPC, Adressen, Fork-Test.
 3. **Merkl „Subscribed“:** Kampagnen, bei denen man die V4-Position anmelden muss (sieben Pools mit TEL zu 100 $ am Tag).
 4. **Web-App:** LUTE von Alandale nicht abholbar (Server ohne CORS, ohne eigenen Server nicht lösbar).
-5. **Reste der APR-Prüfung** (`notes/apr-pruefung/README.md`): der gemerkte Zähler nach einem Tag live (`buecher.ts`), Ausreißer im Zähler
-   bei Algebra-Pools (QuickSwap, Camelot) und auf Solana (dort gilt eine Grenze statt der genauen Rechnung). Das Mittel über
-   30 Tage bleibt überall die Zahl der Quelle.
+5. **Reste der APR-Prüfung** (`notes/apr-pruefung/README.md`): der gemerkte Zähler nach einem Tag live (`buecher.ts`, prüfbar ab dem
+   24.12.2026). Das Mittel über 30 Tage bleibt überall die Zahl der Quelle.
 
 Erledigt in 1.64.0: alle acht Vorschläge aus der Analyse vom 22.12.2026 („Alles umsetzen“): Verdienst je Position,
 Sicherung, Freigaben, Tagesbericht, „Alle Positionen auflösen“, Wächter, privat senden, Tabelle. Dazu Tausch beim
@@ -109,6 +110,9 @@ Hyperliquid-Aktionen an der echten Börse, Durchsicht des Codes von 1.64.0 (zwei
 
 Erledigt in 1.66.0: Aktien und fehlende Fonds (`notes/aktien-etf/README.md`), Risiko des Portfolio-Traders auf der Karte,
 Prüfung des Relay-Schlüssels, Bridge von Solana aus mit Schlüssel.
+
+Erledigt in 1.66.3: Ausreißer im Zähler von Algebra-Pools, Anteil der Positionen bei QuickSwap und Camelot aus dem Pool, stehendes
+„lädt …“ bei aktivem Suchfeld (daran brach ein App-Test von vieren ab), neue Positionen nach einer Zeit ohne Netz schneller gefunden.
 
 Erledigt in 1.66.2: „APR je Range“ auf allen Chains gegen die Bücher der Pools, Beträge immer in Dollar, Schalter „Automatisch
 rebalancen“ im Solana-Formular.
