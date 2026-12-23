@@ -1,15 +1,15 @@
 {
-  "versionCode": 98,
-  "versionName": "1.67.0",
-  "apk": "aero-bot-1.67.0.apk",
-  "size": 3017319,
-  "sha256": "ccc3bd6798177f1df2211b3830d82e79d91fd32e15bbc47de32325c6bede9970",
+  "versionCode": 99,
+  "versionName": "1.68.0",
+  "apk": "aero-bot-1.68.0.apk",
+  "size": 3029743,
+  "sha256": "8b4d78a89b5b07d55cd90b06569f303b0da9be61e5d7a129add70270b15e861d",
   "minSdk": 26,
   "notes": [
-    "Sparplan auf ETFs, Aktien, Metalle und Körbe: Knopf „Sparplan“ im Reiter „ETF & Aktien“ oder Suche im Formular. Du musst den Token vorher nicht besitzen",
-    "Was ein Kauf kostet, steht groß im Formular, bevor es den Sparplan gibt: grün, gelb oder rot, mit Gebühren von Hook oder Token",
-    "Tauschen findet mehr Wege: weitere Uniswap-V4-Pools und auf X Layer Wege über xBTC, xETH und wSPYx. Viele Aktien sind dadurch viel günstiger zu kaufen",
-    "Kurse von Aktien-Token auf X Layer berichtigt",
-    "Automatisch kauft der Sparplan nicht, wenn der Kurs fehlt oder nicht zum Pool passt"
+    "Gewinn und Verlust stimmen jetzt mit dem überein, was du wirklich hast: bei jeder Position (Kosten beim Anlegen, Miete auf Solana, Änderungen auf der Seite des DEX) und beim Gesamtguthaben, wo Ein- und Auszahlungen nicht mehr als Gewinn oder Verlust zählen",
+    "Solana-Positionen sind aufgebaut wie die auf den EVM-Chains: APR live, Range als Balken, „Range & APR“ mit unten und oben, Modus, Jetzt compounden, Wertaufstellung, Verlauf, Einstellungen",
+    "Anlegen auf Solana wie bei den EVM-Pools: eigene Range in Prozent, 25 %, 50 %, 75 % und Max für beide Coins, die erwartete APR für deinen Betrag, und groß vorher, was es kostet und was davon zurückkommt",
+    "25/50/75 %/Max auch beim Anlegen und Erhöhen auf den EVM-Chains, bei Vaults und auf HyperCore; Solana-Positionen stehen auch in der Kurzliste und im Verlauf",
+    "Behoben: Geld, das kurz vor einem Tausch ankam, konnte beim Anlegen mit in die Position gehen"
   ]
 }
