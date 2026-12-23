@@ -807,6 +807,7 @@ export class EtfView {
         token.provider ? stat('Fonds', token.provider) : stat('Chains', num(token.chains.length + (token.solana ? 1 : 0), 0)),
       ),
       token.leverage !== undefined ? h('p', { class: 'small etf-lever' }, icon('info'), leverageNote(token.leverage)) : null,
+      issuer.warning ? h('p', { class: 'small etf-lever etf-warning' }, icon('info'), issuer.warning) : null,
       token.basket ? this.basketLine(token) : null,
       token.formerly ? h('p', { class: 'small muted etf-renamed' }, `Früher ${token.formerly}: Name und Ticker hat der Anbieter geändert.`) : null,
       chainRows.length ? h('ul', { class: 'etf-markets', 'aria-label': 'Chains' }, ...chainRows) : null,

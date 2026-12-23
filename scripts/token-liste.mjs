@@ -30,6 +30,7 @@ import { DEXSCREENER_CHAINS, dexscreenerTokens } from './dexscreener.mjs';
 import { robinhoodTokens } from './robinhood-tokens.mjs';
 import { RPCS, ethCall } from './rpc.mjs';
 import { FUND, isCompany, leverageOf } from './rwa-namen.mjs';
+import { HAND_TOKENS } from './weitere-token.mjs';
 import { llamaLiquidity, wrappedXstocks } from './wrapped-xstocks.mjs';
 
 /** Only the tokens of Robinhood's and Coinbase's own chains the list does not have yet. */
@@ -219,6 +220,14 @@ for (const [chainId, issuer, tokens] of [
     const key = `${chain.network}:${address}`;
     if (candidates.has(key) || known.has(address)) continue;
     candidates.set(key, { coin: { symbol, name }, kind: isFund(name.replace(/\s*•.*$/, '')) ? 'fund' : 'stock', chain, address, symbol, issuer });
+  }
+}
+for (const { symbol, name, issuer, kind, chains } of HAND_TOKENS) {
+  for (const [chainId, address] of Object.entries(chains)) {
+    const chain = chainOf(chainId);
+    const key = `${chain.network}:${address}`;
+    if (candidates.has(key) || (ONLY_NEW && last[chainId]?.some((row) => row[0] === address))) continue;
+    candidates.set(key, { coin: { symbol, name }, kind, chain, address, symbol, issuer });
   }
 }
 // the listed stocks and funds keep their rows and get the liquidity of today

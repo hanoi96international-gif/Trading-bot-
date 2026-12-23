@@ -108,6 +108,7 @@ export type RwaIssuer =
   | 'theo'
   | 'prestocks'
   | 'tessera'
+  | 'auxite'
   | 'other';
 
 /** One part of an index token's basket ("BTC" with 0.42 of its value). */
@@ -276,6 +277,8 @@ export interface RwaIssuerInfo {
   url?: string;
   /** A fund (certificate on a fund's shares), not metal in a vault. */
   fund: boolean;
+  /** What a buyer must know before anything else: open on the card, not in the folded note. */
+  warning?: string;
 }
 
 export const RWA_ISSUERS: Record<RwaIssuer, RwaIssuerInfo> = {
@@ -416,7 +419,7 @@ export const RWA_ISSUERS: Record<RwaIssuer, RwaIssuerInfo> = {
   centrifuge: {
     name: 'Centrifuge',
     note:
-      'Frei handelbarer Token von Centrifuge auf einen Fonds von Janus Henderson und Anemoy. Die Fondsanteile selbst geben ' +
+      'Frei handelbarer Token von Centrifuge auf einen Fonds von Janus Henderson oder New York Life (deHYB), aufgelegt mit Anemoy. Die Fondsanteile selbst geben ' +
       'die Anbieter nur an zugelassene Anleger aus und nehmen sie nur von ihnen zurück: Für alle anderen zählt der Kurs am DEX.',
     url: 'https://centrifuge.io',
     fund: true,
@@ -451,6 +454,16 @@ export const RWA_ISSUERS: Record<RwaIssuer, RwaIssuerInfo> = {
       'Aktie. Sehr spekulativ: Deckung und Einlösung selbst prüfen, der Handel ist dünn.',
     fund: true,
   },
+  auxite: {
+    name: 'Auxite',
+    note:
+      'Token von Auxite (Aurum Ledger Ltd): Ein Stück steht für ein Gramm Metall in einem Tresor in Istanbul. Kleiner, wenig ' +
+      'bekannter Emittent: Deckung und Einlösung selbst prüfen.',
+    fund: false,
+    warning:
+      'In den Pools liegt fast nur das Metall und kaum USDC (am 23.12.2026 je nach Metall 84 bis 489 $): Kaufen geht, ' +
+      'verkaufen kannst du dort nur sehr kleine Beträge.',
+  },
   other: { name: 'Andere', note: 'Kleiner oder wenig bekannter Emittent: Deckung und Einlösung selbst prüfen.', fund: false },
 };
 
@@ -476,9 +489,10 @@ export function leverageNote(leverage: number): string {
 
 /** For the group "Welt": there is no MSCI World token with trading on the chains of the app. */
 export const RWA_WORLD_NOTE =
-  'Einen Token auf den MSCI World mit nennenswertem Handel gibt es auf den Chains der App gerade nicht. Am nächsten kommen ' +
-  'VTx (Vanguard Total World, gehandelt vor allem auf Solana) und die Industrieländer ohne USA (MSCI EAFE: IEFAon, ' +
-  'EFAon) zusammen mit einem S&P-500-Token: Der MSCI World besteht zu gut 70 % aus US-Aktien.';
+  'Einen Token auf den MSCI World, den man kaufen kann, gibt es gerade nicht: Ondo hat URTHon angelegt, aber noch kein Stück ' +
+  'ausgegeben (Stand 23.12.2026). Vorsicht: Andere Token mit demselben Namen sind Fälschungen, die App listet nur den echten. ' +
+  'Am nächsten kommen VTx (Vanguard Total World, gehandelt vor allem auf Solana) und die Industrieländer ohne USA (MSCI EAFE: ' +
+  'IEFAon, EFAon) zusammen mit einem S&P-500-Token: Der MSCI World besteht zu gut 70 % aus US-Aktien.';
 
 /** Liquidity at which a token counts as tradable on a DEX: a swap of a few hundred dollars moves the price little. */
 export const RWA_TRADABLE_USD = 10_000;

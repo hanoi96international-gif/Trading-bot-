@@ -539,6 +539,9 @@ tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“
   Vaults und ETF & Aktien).
 - **QuickSwap, Camelot, Blackhole und Thena:** Auch hier zieht die App bei „APR je Range“ jetzt ab, was der Pool weit weg vom Preis
   gezählt hat (siehe „Ausreißer zählen nicht mit“ bei 1.66.2). Vorher galt dort nur eine grobe Grenze.
+- **Orca und Raydium auf Solana:** „APR je Range“ rechnet mit den Gebühren, die der Pool selbst meldet, statt mit Umsatz mal
+  Gebührensatz. Raydium lässt in der eigenen Zählung einen Teil der Tausche aus (bei WSOL/USDC etwa ein Viertel): Wo GeckoTerminal
+  mehr sieht, gilt dessen Umsatz, höchstens das Doppelte.
 - **QuickSwap und Camelot:** Welcher Teil der Gebühren bei den Positionen ankommt, liest die App jetzt aus dem Pool. Bei USDC/USDT0
   auf Polygon war die APR etwa 18 % zu hoch (die Quelle nennt die ganzen Gebühren), bei MYST/USDC etwa 15 % zu niedrig.
 - **Neue Positionen aus dem Browser** erscheinen nach einer Zeit ohne Netz schneller: Solange die App offen ist, schaut sie alle 15
@@ -871,9 +874,20 @@ solange der Preis drin bleibt (die genaue APR für deine Range zeigt „Range & 
 
 Token, die einen ETF, eine Aktie, einen Korb aus Kryptowerten, Gold, Silber oder einen Rohstoff abbilden, auf den Chains
 der App und auf Solana.
-**Einen MSCI World mit nennenswertem Handel gibt es dort nicht** (Ondos „URTHon“ ist leer, Pools mit diesem Namen sind
-Fälschungen). Am nächsten kommen Vanguard Total World (VTx, gehandelt fast nur auf Solana) oder Industrieländer ohne
-USA (MSCI EAFE: IEFAon, EFAon) zusammen mit einem S&P-500-Token; der MSCI World besteht zu gut 70 % aus US-Aktien.
+**Einen MSCI World zum Kaufen gibt es dort nicht:** Ondo hat „URTHon“ (iShares MSCI World) angelegt, aber bis zum 23.12.2026 kein Stück
+ausgegeben; Pools mit diesem Namen sind Fälschungen. Am nächsten kommen Vanguard Total World (VTx, gehandelt fast nur auf
+Solana) oder Industrieländer ohne USA (MSCI EAFE: IEFAon, EFAon) zusammen mit einem S&P-500-Token; der MSCI World besteht zu
+gut 70 % aus US-Aktien. Wer einen Fonds wie diesen über einen Sparplan beim Broker kauft, besitzt echte Fondsanteile; ein
+Token ist nur eine Forderung gegen seinen Emittenten.
+
+**Neu in 1.66.3 (Listen noch einmal mit allen Quellen verglichen):**
+
+- **Alle Listen sind vom 23.12.2026**, verglichen mit CoinGecko, Jupiter, DefiLlama und den Verträgen von Coinbase und Robinhood.
+- **Der echte MSCI-World-Token von Ondo (URTHon)** steht mit dem Hinweis „Noch kein DEX-Pool“ in der Gruppe „Welt“. Drei andere
+  Token mit demselben Namen sind Fälschungen, die App zeigt sie nicht.
+- **Auxite Gold, Silber, Platin und Palladium** auf Base (Pools auf Aero). In diesen Pools liegt kaum USDC: Kaufen geht, verkaufen nur
+  sehr kleine Beträge. Das steht offen auf der Karte.
+- **deHYB** (Centrifuge): frei handelbarer Token auf einen Fonds mit US-Hochzinsanleihen von New York Life.
 
 **Neu in 1.66.0 (Aktien, Solana, alle Lücken der Listen):**
 
@@ -3664,7 +3678,7 @@ ETF-Reiter (ab 1.16.0): `src/rwa.ts` (Typen, Gruppen, Emittenten, Suche und Sort
 `rwaTokenAt`, Abfragen bei GeckoTerminal `rwaLiveUrls`/`parseRwaLive`), `src/rwa-data.ts` (Katalog `RWA_TOKENS` und
 seit 1.20.0 `RWA_POOLS`, erzeugt mit `NODE_USE_ENV_PROXY=1 npx tsx scripts/rwa-katalog.mjs <cache-ordner>` aus
 CoinGecko (Kategorien und die ganze Liste), der Fabrik von Robinhood, DexScreener (Liquidität, alle Paare je Token,
-Solana) und den Verträgen: `scripts/rwa-pools.ts` prüft jeden Pool gegen die Factory der DEXe der App bzw. über
+Solana), den von Hand eingetragenen Token in `scripts/weitere-token.mjs` und den Verträgen: `scripts/rwa-pools.ts` prüft jeden Pool gegen die Factory der DEXe der App bzw. über
 `poolKeys` des V4-PositionManagers und `hookProblem`; die Index-Token über `totalAssets()` der Reserve-Folios und
 `getComponents()` der Sets von Index Coop. CoinGecko braucht Pausen und drosselt stark, ein Lauf ohne Cache dauerte
 am 17.12.2026 gut eine Stunde), `src/app/rwa-market.ts` (Live-Daten: erst DexScreener für `RWA_POOLS`

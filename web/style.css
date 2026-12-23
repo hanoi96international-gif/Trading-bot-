@@ -4976,8 +4976,9 @@ button.bots-template .icon-svg {
   min-width: 0;
 }
 
-/* a token without any DEX pool on the chains of the app: where to get it instead */
-.etf-untraded {
+/* a token without any DEX pool on the chains of the app: where to get it instead; what a buyer must know first */
+.etf-untraded,
+.etf-lever {
   display: flex;
   gap: 6px;
   align-items: flex-start;
@@ -4989,7 +4990,8 @@ button.bots-template .icon-svg {
   line-height: 1.45;
 }
 
-.etf-untraded .icon-svg {
+.etf-untraded .icon-svg,
+.etf-lever .icon-svg {
   flex: none;
   width: 15px;
   height: 15px;

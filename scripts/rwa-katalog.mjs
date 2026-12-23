@@ -6,8 +6,9 @@
 // DexScreener (price, liquidity and volume of the tokens on DEXes, every pool of each token, the liquidity on Solana;
 // scripts/dexscreener.mjs), the pools' own contracts (which of them the bot can manage, scripts/rwa-pools.ts) and the
 // index tokens' own contracts (what their basket holds: Reserve's folios, Index Coop's sets), read over public RPCs, and
-// Jupiter's list of verified tokens (funds and metals that exist on Solana only; scripts/jupiter.mjs), and DefiLlama's
-// pools (the wrapped xStocks, and the liquidity on X Layer, which DexScreener does not know; scripts/wrapped-xstocks.mjs).
+// Jupiter's list of verified tokens (funds and metals that exist on Solana only; scripts/jupiter.mjs), DefiLlama's
+// pools (the wrapped xStocks, and the liquidity on X Layer, which DexScreener does not know; scripts/wrapped-xstocks.mjs),
+// and a few tokens entered by hand (scripts/weitere-token.mjs).
 //
 //   NODE_USE_ENV_PROXY=1 npx tsx scripts/rwa-katalog.mjs [--nur-neue] [cache-folder]
 //
@@ -30,6 +31,7 @@ import { jupiterAssets } from './jupiter.mjs';
 import { robinhoodTokens } from './robinhood-tokens.mjs';
 import { FUND, PHYSICAL, isCompany, leverageOf } from './rwa-namen.mjs';
 import { checkPools } from './rwa-pools.ts';
+import { HAND_TOKENS } from './weitere-token.mjs';
 import { llamaLiquidity, wrappedXstocks } from './wrapped-xstocks.mjs';
 
 /** Only the funds of Robinhood's and Coinbase's own chains the catalog does not have yet. */
@@ -134,6 +136,8 @@ const EXTRA_IDS = [
   'etherfuse-tesouro',
   'ondo-us-dollar-yield',
   'energy-substantiation-wti-crude-oil',
+  // Centrifuge's freely traded share of New York Life's fund of US high-yield bonds
+  'hyb-derwa',
 ];
 
 /**
@@ -273,7 +277,7 @@ function issuerOf(coin) {
   if (/backpack/i.test(name)) return 'backpack';
   if (/\beqx\b/i.test(name)) return 'eqx';
   if (/\bdtf\b|^reserve /i.test(name)) return 'reserve';
-  if (/anemoy/i.test(`${name} ${coin.id}`)) return 'centrifuge';
+  if (/anemoy|\bderwa\b/i.test(`${name} ${coin.id}`)) return 'centrifuge';
   if (/^theo short/i.test(name)) return 'theo';
   if (/etherfuse/i.test(name)) return 'etherfuse';
   if (/index coop|defi pulse|metaverse index|bankless .*index/i.test(name)) return 'indexcoop';
@@ -337,6 +341,7 @@ const KIND_BY_ID = {
   cetes: 'bonds',
   'etherfuse-tesouro': 'bonds',
   'energy-substantiation-wti-crude-oil': 'energy',
+  'hyb-derwa': 'bonds',
 };
 
 function kindOf(coin, ticker) {
@@ -520,6 +525,20 @@ for (const { issuer, chain, name: place, read } of [
   } catch (error) {
     // without the chain the catalog still has CoinGecko's tokens of the issuer
     console.error(`${place}: ${error.message}`);
+  }
+}
+
+// ------------------------------------------------------------------ what none of these sources has
+
+{
+  const known = new Set([...(ONLY_NEW ? LAST_TOKENS : []), ...entries].flatMap((entry) => entry.chains.map((row) => `${row.chainId}:${row.address}`)));
+  for (const { id, symbol, name, issuer, chains: contracts } of HAND_TOKENS.filter((token) => token.kind !== 'stock')) {
+    const chains = Object.entries(contracts).map(([chainId, address]) => ({ ...Object.values(CHAINS).find((chain) => chain.chainId === chainId), address }));
+    if (chains.some((row) => known.has(`${row.chainId}:${row.address}`))) continue;
+    // the symbol as the contract says it ("deHYB")
+    const coin = { id, symbol, name, exact: true };
+    const ticker = tickerOf(coin, issuer);
+    entries.push({ coin, issuer, kind: kindOf(coin, ticker), ticker, name, provider: providerOf(coin, ticker, issuer), ucits: false, leverage: leverageOf(name, ticker), fromChain: true, chains });
   }
 }
 
@@ -731,7 +750,7 @@ const written = entries
     // GeckoTerminal mostly has the symbol as the contract writes it ("SPYon"), CoinGecko in small letters; all small
     // letters is upper case, Ondo's "on" stays small
     const onChain = listed.map(({ live }) => live?.symbol).find((s) => s && s.toLowerCase() === coin.symbol.toLowerCase() && /[A-Z]/.test(s));
-    const symbol = onChain ?? writtenSymbol(coin.symbol, issuer);
+    const symbol = onChain ?? (coin.exact ? coin.symbol : writtenSymbol(coin.symbol, issuer));
     const image = /\/coins\/images\/(\d+\/)(?:thumb|small|large)\/([^?]+)/.exec(coin.image ?? '');
     const basket = baskets.get(coin.id);
     const onSolana = solanaAddress(coin);

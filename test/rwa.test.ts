@@ -21,12 +21,25 @@ import {
   rwaTokenOnSolana,
 } from '../src/rwa.ts';
 import { RWA_TOKENS } from '../src/rwa-data.ts';
+import { TOKEN_LIST } from '../src/token-list-data.ts';
 
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/gecko-rwa-tokens.json', import.meta.url), 'utf8')) as unknown;
 const PAXG_ETH = '0x45804880de22913dafe09f4980848ece6ecbaf78';
 const XAUT_ETH = '0x68749665ff8d2d112fa859aa293f07a622782f38';
 const PAXG_BASE = '0xe904aea5e1b110c9174728fa2effc8aed19e98ef';
 const USDC_BASE = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
+
+test('MSCI World: only the genuine token of Ondo, none of the three that copy its name', () => {
+  const world = RWA_TOKENS.filter((token) => token.ticker === 'URTH' || /msci world\b/i.test(token.name));
+  assert.deepEqual(
+    world.filter((token) => token.issuer === 'ondo').flatMap((token) => token.chains.map((chain) => `${chain.chainId}:${chain.address}`)).sort(),
+    ['1:0x3be850ca398e9036a78981d4fbc0338303182f19', '56:0xdc8b42d2f2d0a6d4fb0663f8cf53df43f1fd9259'],
+  );
+  // the copies: two on Ethereum (one claims 212 million dollars), one on Robinhood Chain
+  const copies = ['0x78a2822a', '0x9e96dba5', '0xa79d6ed7'];
+  const all = [...RWA_TOKENS.flatMap((token) => token.chains.map((chain) => chain.address)), ...Object.values(TOKEN_LIST).flatMap((rows) => rows.map((row) => row[0]))];
+  assert.deepEqual(all.filter((address) => copies.some((copy) => address.toLowerCase().startsWith(copy))), []);
+});
 
 test('the catalog: valid addresses on known chains, one token per address, most liquidity first', () => {
   assert.ok(RWA_TOKENS.length > 100);

@@ -28,6 +28,28 @@ Namens (auf der Robinhood Chain MCD „Meridian Capital“ und NET „NetNet“,
 Chain (`0x995add4ba29a628a57930a8a185c62ca044ec090`): echt, aber die 59 Tsd. $ lagen in einem Pool gegen einen unbekannten
 Token, gegen bekannte sind es etwa 2.600 $.
 
+## Nachgeprüft am 23.12.2026: noch immer nicht alles, aber fast alles Handelbare
+
+Anlass: die Frage des Nutzers, ob jetzt wirklich alles enthalten ist, und drei ETFs aus Sparplänen (iShares Core MSCI World, iShares AI
+Infrastructure, VanEck Quantum Computing). Verglichen mit CoinGecko (4.117 Token der Emittenten), Jupiter, den Verträgen von
+Coinbase und Robinhood und neu mit **DefiLlamas Liste der „Real World Assets“** (8.987 Einträge, die größte Liste).
+
+- **Die drei ETFs gibt es nicht als Token.** Einzige Spur: Ondo hat für die US-Variante des MSCI World (URTH) den Token **URTHon** angelegt
+  (Ethereum `0x3be850ca398e9036a78981d4fbc0338303182f19`, BNB Chain `0xdc8b42d2f2d0a6d4fb0663f8cf53df43f1fd9259`), ausgegeben ist
+  keiner (`totalSupply` 0). Er steht im Katalog, damit die Suche nach „MSCI World“ den echten findet.
+- **Drei Fälschungen** heißen genauso: Ethereum `0x78a2…5b89` (angeblich 212 Mio. $ im Pool, kein Umsatz) und `0x9e96…eac3`, Robinhood Chain
+  `0xa79d…b497`. Echte Ondo-Token sind Proxys mit Ondos Beacon (Slot `0xa3f0ad74…3d50`): Ethereum
+  `0x985462c9aa4d6c3ad59ae6e1e9c0c11347ed1598`, BNB Chain `0xc046b05a920e4b412815934dd8e58904dda73315`, Robinhood Chain
+  `0xc6fbc077d53d01f73e3195b2b916fd95555ba222`.
+- **DefiLlamas Beträge in Pools täuschen:** 278 Einträge mit mindestens 1.000 $ in DEXen fehlten der App. Nachgesehen sind das vor allem Köder
+  gegen Fantasie-Token (DELLB und INTWB: 30 Tsd. $ gegen „DDD“, davon gut 500 $ echt), Kreditmärkte, Zins-Token und Metric-Pools.
+- **DefiLlamas Seite weist Skripte ab** (403, auch die Datendateien `_next/data`). Sie ist deshalb keine Quelle der Skripte, sondern war
+  ein einmaliger Vergleich. Nicht umgehen. Was sie als einzige kannte, steht von Hand in `scripts/weitere-token.mjs`.
+- **Auxite** (Gold, Silber, Platin, Palladium auf Base, Pools auf Aero): Kurse passen zum Metall (115,4 $ je Gramm Gold), aber in den Pools
+  liegen nur 84 bis 489 $ USDC. Kaufen geht, verkaufen kaum; das steht in der App am Token.
+- **SGLD** („Syncrate Gold“, Base, Uniswap V4): bei DefiLlama 265 Tsd. $, im Pool sind es 3.169 $, ausgegeben 191 Stück, Herausgeber
+  nicht prüfbar. Ausgelassen.
+
 ## Coinbase auf Base: Die Adresse beweist den Herausgeber
 
 Coinbases Aktien sind B20-Token, Bases eigener Standard: Eine in die Chain eingebaute Fabrik (`0xb20f…0000`) legt sie an und
