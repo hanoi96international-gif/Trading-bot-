@@ -278,6 +278,11 @@ export class PriceOracle {
     return this.stables.has(getAddress(address));
   }
 
+  /** One of the chain's main tokens (wrapped gas coin, dollars, large coins): deep pools, a price without doubt. */
+  isMain(address: string): boolean {
+    return this.main.has(getAddress(address)) || this.isStable(address);
+  }
+
   /** The dollar stablecoins the oracle prices with: the chain's known ones, then those learned (test chains). */
   stableAddresses(): string[] {
     return [...this.stables];

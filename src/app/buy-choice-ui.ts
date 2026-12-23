@@ -5,7 +5,7 @@ import { SOLANA_CHAIN } from '../bots.ts';
 import { BUY_KINDS, BUY_KIND_NAMES, BUY_THIN_USD, type BuyKind, type BuyableToken, searchBuyable, usMarketOpen } from '../buyable.ts';
 import { RWA_ISSUERS, RWA_SOLANA, type RwaToken, leverageNote, rwaLogoUrl } from '../rwa.ts';
 import { assetLogoUrl } from '../stock-tokens.ts';
-import { type BuyProbe, PRICE_DOUBT_PERCENT } from './bot-runner.ts';
+import type { BuyProbe } from './bot-runner.ts';
 import { type Child, append, clear, glue, h, money, num } from './dom.ts';
 import { hookFeeStrip, transferFeeStrip } from './hook-fee-ui.ts';
 import { icon } from './icons.ts';
@@ -159,7 +159,7 @@ export function buyCostBox(probe: BuyProbe, symbol: string, order = false): HTML
   const strips: Child[] = [probe.hook ? hookFeeStrip(probe.hook) : null, probe.transferFeeBps ? transferFeeStrip({ bps: probe.transferFeeBps, symbol: probe.symbolOut }) : null];
   const priced = probe.paidUsd !== undefined && probe.gotUsd !== undefined && probe.paidUsd > 0;
   // more than was paid: one of the prices is wrong, so nobody can tell what the buy loses
-  const doubtful = priced && probe.gotUsd! > probe.paidUsd! * (1 + PRICE_DOUBT_PERCENT / 100);
+  const doubtful = priced && probe.doubtful;
   if (!priced || doubtful) {
     return h(
       'div',

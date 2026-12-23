@@ -329,7 +329,7 @@ const ROOM_STUB_SHARE = 0.01;
 /** A swap may lose this much more value than its slippage (fees of the pools, gas of the route) before the bot refuses. */
 const LOSS_ROOM_PERCENT = 1;
 /** A buy that seems to bring this much more than it costs (percent) shows that a price is wrong, not a gift. */
-export const PRICE_DOUBT_PERCENT = 5;
+const PRICE_DOUBT_PERCENT = 5;
 /** A savings plan without a price of its token looks again after this time. */
 const DCA_PRICE_RETRY_MS = 10 * 60_000;
 /** Swaps of the savings plan and the rewards wait while their gas would cost more than this share of their value. */
@@ -579,6 +579,8 @@ export interface BuyProbe {
   /** Dollars paid and got, as far as both prices are known. */
   paidUsd?: number;
   gotUsd?: number;
+  /** The token's price does not fit the pool: nobody can tell what the buy loses. */
+  doubtful: boolean;
   /** What the gas costs, in dollars. */
   gasUsd?: number;
   /** The bot buys only where a swap loses at most this much of the value (percent). */
@@ -1152,9 +1154,10 @@ export class BotRunner {
     }
     const usdValue = priceIn !== undefined ? shownAmount(amount, inMeta) * priceIn : undefined;
     const plan = await this.botSwap(chainId, inMeta, outMeta, amount, bot.slippagePercent, priceIn, priceOut, BOT_KIND_NAMES.dca, () => advance());
-    if (ctx.mode === 'auto' && !ctx.confirmed && usdValue !== undefined && priceOut !== undefined && shownAmount(plan.quoteOut, outMeta) * priceOut > usdValue * (1 + PRICE_DOUBT_PERCENT / 100)) {
+    const gotUsd = priceOut !== undefined ? shownAmount(plan.quoteOut, outMeta) * priceOut : undefined;
+    if (ctx.mode === 'auto' && !ctx.confirmed && (await this.priceDoubt(chainId, bot.tokenOut, usdValue, gotUsd))) {
       state.retryAt = now + DCA_PRICE_RETRY_MS;
-      throw new BotSkip(`Der Kurs von ${outMeta.symbol} passt nicht zum Pool (${dollarText(usdValue)} brächten angeblich ${dollarText(shownAmount(plan.quoteOut, outMeta) * priceOut)}): Automatisch kauft der Sparplan nur, wenn er prüfen kann, was der Kauf kostet. Er versucht es weiter.`);
+      throw new BotSkip(`Der Kurs von ${outMeta.symbol} passt nicht zum Pool (${dollarText(usdValue!)} brächten angeblich ${dollarText(gotUsd!)}): Automatisch kauft der Sparplan nur, wenn er prüfen kann, was der Kauf kostet. Er versucht es weiter.`);
     }
     await this.weighGas(chainId, usdValue, MAX_GAS_SHARE, () => advance());
     const extra = factor > 1 ? ' (mehr: Kurs unter dem Schnitt von 30 Tagen)' : factor < 1 ? ' (weniger: Kurs über dem Schnitt von 30 Tagen)' : '';
@@ -5653,7 +5656,8 @@ export class BotRunner {
     const capped = limitUsd > 0 && wholeUsd !== undefined && wholeUsd > limitUsd;
     const raw = capped ? (whole * BigInt(Math.floor((limitUsd / wholeUsd) * 1e9))) / 1_000_000_000n : whole;
     const paidUsd = capped ? limitUsd : wholeUsd;
-    const known = (out: number) => ({
+    const known = async (out: number) => ({
+      doubtful: await this.priceDoubt(chainId, tokenOut, paidUsd, usdOut !== undefined ? out * usdOut : undefined),
       paid: shownAmount(raw, inMeta),
       symbolIn: inMeta.symbol,
       capped,
@@ -5665,7 +5669,7 @@ export class BotRunner {
     if (chainId === SOLANA_RELAY_ID) {
       const [plan, { transferFeeBps }] = await Promise.all([this.solana().probe(tokenIn, tokenOut, raw, slippagePercent), this.solana().token(tokenOut)]);
       const best = plan.quotes[0]!;
-      return { ...known(shownAmount(best.outAmount, outMeta)), gasTooHigh: false, way: `${SOURCE_NAMES[best.source]}${best.route ? ` (${best.route})` : ''}`, ...(transferFeeBps ? { transferFeeBps } : {}), note: 'Dazu kommt auf Solana weniger als 1 Cent Gebühr, beim ersten Kauf eines Tokens einmal etwa 0,002 SOL Pfand für sein Konto.' };
+      return { ...(await known(shownAmount(best.outAmount, outMeta))), gasTooHigh: false, way: `${SOURCE_NAMES[best.source]}${best.route ? ` (${best.route})` : ''}`, ...(transferFeeBps ? { transferFeeBps } : {}), note: 'Dazu kommt auf Solana weniger als 1 Cent Gebühr, beim ersten Kauf eines Tokens einmal etwa 0,002 SOL Pfand für sein Konto.' };
     }
     const plan = await this.hooks.trader.prepareSwap({
       chainId,
@@ -5678,12 +5682,20 @@ export class BotRunner {
     const usualGas = paidUsd !== undefined ? await this.gasUsd(chainId, SWAP_GAS).catch(() => undefined) : undefined;
     const gasUsd = plan.quotes.find((quote) => quote.best)?.gasUsd;
     return {
-      ...known(shownAmount(plan.quoteOut, outMeta)),
+      ...(await known(shownAmount(plan.quoteOut, outMeta))),
       ...(gasUsd !== undefined ? { gasUsd } : {}),
       gasTooHigh: usualGas !== undefined && paidUsd !== undefined && usualGas > paidUsd * MAX_GAS_SHARE,
       way: plan.wayLabel,
       ...(plan.hook ? { hook: plan.hook } : {}),
     };
+  }
+
+  /** A buy seems to bring clearly more than it costs: the price is wrong. Not so with a main token: there one pool is better. */
+  private async priceDoubt(chainId: string, tokenOut: BotToken, paidUsd: number | undefined, gotUsd: number | undefined): Promise<boolean> {
+    if (paidUsd === undefined || gotUsd === undefined || !(gotUsd > paidUsd * (1 + PRICE_DOUBT_PERCENT / 100)) || tokenOut === NATIVE) return false;
+    if (chainId === SOLANA_RELAY_ID) return true;
+    const oracle = await this.hooks.wallet.oracle(chainId).catch(() => undefined);
+    return !oracle?.isMain?.(tokenOut);
   }
 
   /** Works out a swap; refuses one that loses clearly more value than the slippage allows. */

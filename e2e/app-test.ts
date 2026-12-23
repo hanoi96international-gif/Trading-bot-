@@ -4644,6 +4644,8 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     return (await savedBots()).at(-1)!;
   };
 
+  // the tests before moved the pools apart (nobody trades between them here), by more than a bot accepts of a price
+  await moveTo(await tick(), 50);
   await gotoTab('Bots');
   await status.waitFor();
   assert.ok((await status.innerText()).includes('Noch kein Bot angelegt'), await status.innerText());

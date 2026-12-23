@@ -75,6 +75,8 @@ interface World {
   history: WalletTx[];
   /** Makes the next swaps lose this share of their value (1 = none). */
   quoteFactor: number;
+  /** Tokens whose price is beyond doubt (small letters). */
+  mainTokens: Set<string>;
   /** Error of the next prepareSwap calls. */
   failWith?: Error;
   /** The chain gives no answer (a phone without network). */
@@ -157,6 +159,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     messages: [],
     history: [],
     quoteFactor: 1,
+    mainTokens: new Set(),
     slots: [],
     exits: [],
     holds: new Map(),
@@ -223,6 +226,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     gasWethAddress: WETH,
     usd: async (address: string) => world.prices.get(address.toLowerCase()),
     isStable: (address: string) => address.toLowerCase() === USDC.toLowerCase() || address.toLowerCase() === ARB_USDC.toLowerCase(),
+    isMain: (address: string) => world.mainTokens.has(address.toLowerCase()),
     learn: () => undefined,
   };
   // a chain whose node is down fails every read with an error of the node (it answers, but wrongly)
@@ -690,6 +694,11 @@ test('bot runner: a price that does not fit the pool is no gift: a savings plan 
   await world.runner.run();
   assert.equal(world.sent.length, 0);
   assert.match(world.runner.state('bot-dca-1').note!, /^Der Kurs von WETH passt nicht zum Pool/);
+  assert.equal((await world.runner.probeBuy('8453', USDC, WETH, '300', 0.5)).doubtful, true);
+  // a main token of the chain: its price is beyond doubt, a pool is just better
+  world.mainTokens.add(WETH.toLowerCase());
+  assert.equal((await world.runner.probeBuy('8453', USDC, WETH, '300', 0.5)).doubtful, false);
+  world.mainTokens.clear();
   // a few percent are the difference of two sources
   world.quoteFactor = 1.03;
   now += 11 * 60_000;
