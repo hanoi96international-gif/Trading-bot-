@@ -227,19 +227,21 @@ export class VaultView {
       spellcheck: false,
       'aria-label': 'Vaults suchen',
     }) as HTMLInputElement;
+    const applySearch = () => {
+      filter.query = search.value;
+      this.shown = 25;
+      this.refreshResults();
+    };
     let typing: ReturnType<typeof setTimeout> | undefined;
     search.addEventListener('input', () => {
       clearTimeout(typing);
-      typing = setTimeout(() => {
-        filter.query = search.value;
-        this.shown = 25;
-        this.refreshResults();
-      }, 250);
+      typing = setTimeout(applySearch, 250);
     });
+    // leaving the field by a tap on a button: only the list is drawn anew, else the tap would be lost
     search.addEventListener('change', () => {
       // the timer of the last key would fold a list again that was opened ("Mehr") right after Enter
       clearTimeout(typing);
-      if (search.value !== filter.query) set({ query: search.value });
+      if (search.value !== (filter.query ?? '')) applySearch();
     });
     const chains = [...new Set(state.vaults.map((vault) => vault.chain))].sort((a, b) => a.localeCompare(b));
     const protocols = [...new Set(state.vaults.map((vault) => vault.protocol))].sort((a, b) => a.localeCompare(b));

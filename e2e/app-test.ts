@@ -1768,7 +1768,8 @@ console.log('\n=== Erhöhen, Verringern, Abholen (Zap) ===');
   await dialog.getByRole('button', { name: 'Verringern' }).click();
   await until('verringert (Zap)', () => done(length + 1), 180);
   length++;
-  await until('Auszahlung getauscht', async () => JSON.parse((await storage()).zapQueue ?? '[]').length === 0 && ((await d.aero.balanceOf(bot.address)) as bigint) > aeroBeforeZap, 120);
+  // (more than the AERO rewards of the gauge, which come before the swaps are queued)
+  await until('Auszahlung getauscht', async () => JSON.parse((await storage()).zapQueue ?? '[]').length === 0 && ((await d.aero.balanceOf(bot.address)) as bigint) > aeroBeforeZap + parseUnits('100', 18), 120);
   ok(`Zap out: 20 % von #${id} ausgezahlt und von der App in ${formatUnits(((await d.aero.balanceOf(bot.address)) as bigint) - aeroBeforeZap, 18)} AERO getauscht`);
 }
 
@@ -2302,7 +2303,22 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   await shot('13-pool-finder');
   await finder.getByLabel('Pools suchen').fill('cbbtc');
   await until('nur cbBTC/USDC', async () => (await rows.count()) === 1 && (await rows.first().innerText()).includes('cbBTC/USDC'), 10);
-  await refreshFinder(finder);
+  // a tap right after the last key, before the typing is applied: leaving the field must not replace the button under it
+  const tapAfterTyping = async (what: string, field: import('playwright').Locator, text: string, button: import('playwright').Locator) => {
+    // typed and tapped within one step of the page, as fast as the 250 ms of the search allow
+    const box = (await button.boundingBox())!;
+    await field.fill(text);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    const kept = await button.evaluate((node, at) => node.contains(document.elementFromPoint(at.x, at.y)) && node === (window as any).__tapped, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
+    await page.mouse.up();
+    assert.ok(kept, `${what}: der Knopf unter dem Finger bleibt`);
+  };
+  const reload = finder.getByRole('button', { name: 'Aktualisieren' });
+  await until('Pool-Finder fertig geladen', async () => reload.isEnabled(), 180);
+  await scrollTo(reload);
+  await reload.evaluate((node) => ((window as any).__tapped = node));
+  await tapAfterTyping('Pool-Finder', finder.getByLabel('Pools suchen'), 'cbbtc/usdc', reload);
   await until('neu gelesen', async () => (await yieldCalls()) === callsAtStart + 1, 10);
   await until('neue Werte', async () => (await rows.first().locator('.pool-apr strong').innerText()) === `${41 + callsAtStart} %`, 10);
   finderText = await finder.innerText();
@@ -4235,6 +4251,8 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
     await shot('13k4-pool-neben-dem-markt');
     await poolForm.getByRole('button', { name: 'Abbrechen' }).click();
     await finder.getByLabel('Pools suchen').fill('');
+    // (the whole list again: with the search still applied the pool would be the last one anyway)
+    await until('ganze Liste ohne Suche', async () => (await rows.count()) > 5, 10);
     await until('geleerter Pool am Ende der Liste', async () => {
       while ((await finder.getByRole('button', { name: /Mehr anzeigen|weitere/ }).count()) > 0) await finder.getByRole('button', { name: /Mehr anzeigen|weitere/ }).first().click();
       return /SPYx\/SOL/.test(await rows.last().innerText());
