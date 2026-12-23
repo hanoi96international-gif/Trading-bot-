@@ -536,6 +536,8 @@ export interface SolanaPoolOffer {
   /** Meteora: width of a bin in hundredths of a percent. */
   binStep?: number;
   tvlUsd: number;
+  /** Meteora: no price for either token, so what the pool holds is not known (`tvlUsd` is 0). */
+  unpriced?: boolean;
   /** The pool that was asked for (`SolanaPoolHint`): its fee and bin step, and no other pool closer to its TVL. */
   wanted?: boolean;
   /** What the last day's fees (the LPs' part) and Raydium's rewards bring over the TVL, per year (%). */
@@ -1819,6 +1821,7 @@ export class SolanaPositions {
       feeRate: Number(baseFeeRate(pair)) / 1000,
       binStep: pair.binStep,
       tvlUsd: held[i] ?? 0,
+      ...(held[i] === undefined ? { unpriced: true } : {}),
       logoA: infos.get(pair.mintX)?.logoUrl,
       logoB: infos.get(pair.mintY)?.logoUrl,
     }));

@@ -38,6 +38,11 @@ interface PoolCard {
   countedUsd?: number;
 }
 
+/** What the pool holds, undefined without a price for its tokens (then nothing says it was emptied). */
+function heldUsd(pool: SolanaPoolOffer): number | undefined {
+  return pool.unpriced ? undefined : pool.tvlUsd;
+}
+
 export interface SolanaPositionsUiHooks {
   positions: SolanaPositions;
   /** The wallet's holdings (empty if not read yet). */
@@ -648,7 +653,7 @@ export class SolanaPositionsView {
 
   /** `chosen`: the pool of the finder's card, with what the card says of it. */
   private poolRow(pool: SolanaPoolOffer, chosen?: PoolCard): HTMLElement {
-    const emptied = emptiedWarning(pool.tvlUsd, chosen?.countedUsd);
+    const emptied = emptiedWarning(heldUsd(pool), chosen?.countedUsd);
     return h(
       'div',
       { class: chosen ? 'solana-pool chosen' : 'solana-pool' },
@@ -657,7 +662,7 @@ export class SolanaPositionsView {
         {},
         h('strong', {}, `${pool.symbolA}/${pool.symbolB}`),
         h('span', { class: 'small muted' }, ` · ${DEX_NAMES[pool.dex]} · ${(pool.feeRate / 10_000).toLocaleString('de-DE', { maximumFractionDigits: 3 })} %`),
-        h('p', { class: 'small' }, `TVL ${money(pool.tvlUsd)}`, pool.apr !== undefined ? ` · APR 24 h ${pool.apr.toLocaleString('de-DE', { maximumFractionDigits: 1 })} %` : ''),
+        h('p', { class: 'small' }, pool.unpriced ? 'TVL unbekannt (kein Preis für die Token)' : `TVL ${money(pool.tvlUsd)}`, pool.apr !== undefined ? ` · APR 24 h ${pool.apr.toLocaleString('de-DE', { maximumFractionDigits: 1 })} %` : ''),
         emptied ? h('p', { class: 'small warning' }, `⚠ ${emptied}`) : null,
       ),
       h('button', { type: 'button', class: 'primary small-button', 'aria-label': `In ${pool.symbolA}/${pool.symbolB} (${DEX_NAMES[pool.dex]}) anlegen`, onclick: () => this.createDialog(pool, chosen) }, 'Anlegen'),
@@ -831,7 +836,7 @@ export class SolanaPositionsView {
     const message = h('p', { class: 'error', role: 'alert' });
     // the money goes in right after "Anlegen" (no second look as on the EVM chains): the pool's price is compared with
     // the market's first, and one that is off needs a second tap
-    const emptied = emptiedWarning(pool.tvlUsd, card?.countedUsd);
+    const emptied = emptiedWarning(heldUsd(pool), card?.countedUsd);
     const health = h('div', { class: 'pool-health' }, emptied ? h('p', { class: 'small warning' }, `⚠ ${emptied}`) : null);
     let checking = true;
     let offMarket: string | undefined;

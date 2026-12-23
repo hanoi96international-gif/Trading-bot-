@@ -284,6 +284,9 @@ test('a Meteora pool that lost its money: shown with what is left, but no place 
   // Jupiter without prices: what DefiLlama counted would only be found again, so nothing is said of it
   const blind = positionsWith({ storage: withPresets(), status: 400 });
   assert.equal(((await blind.positions.poolDepth('meteora', SPYX, WSOL_MINT, card)) as BinDepth).heldUsd, undefined);
+  const [unknown] = await blind.positions.poolsForPair(SPYX, WSOL_MINT, 'meteora', card);
+  assert.ok(unknown!.wanted && unknown!.unpriced, 'ohne Preis unbekannt, nicht leer');
+  assert.equal(offer!.unpriced, undefined);
 });
 
 test("the price of a Solana pool against Jupiter's: the pool switcher stays out of one that is off", async () => {

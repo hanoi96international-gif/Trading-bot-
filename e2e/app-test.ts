@@ -474,7 +474,8 @@ function fakeNative({ contractsJson, finderTokensJson, searchedKey }: { contract
                 apyReward: 0,
               },
               {
-                ...pool('meteora-spyx', 'Solana', 'meteora-dlmm', 'SPYx-SOL', 30, 25, 200_000),
+                // (__spyxTvl: what DefiLlama counted before the pool was emptied)
+                ...pool('meteora-spyx', 'Solana', 'meteora-dlmm', 'SPYx-SOL', 30, 25, Number(localStorage.getItem('__spyxTvl') ?? 200_000)),
                 underlyingTokens: ['XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W', 'So11111111111111111111111111111111111111112'],
                 poolMeta: '0.2% - binStep 20',
                 apyBase: 30,
@@ -4184,10 +4185,56 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
     await scrollTo(meteora);
     await shot('13k-pool-meteora-range');
 
-    await finder.getByLabel('Pools suchen').fill('');
-    await page.evaluate(() => localStorage.removeItem('__solanaPools'));
+    // the pair holds 28.4 SPYx and 670.6 SOL (121,000 $ at the prices of the mock) where DefiLlama counted 200,000 $:
+    // the card says so and reckons with the rest
+    const plain = (text: string | null) => (text ?? '').replace(/[\u00a0\u202f]/g, ' ');
+    assert.match(plain(await meteora.locator('p.pool-drained').textContent()), /^Im Pool liegen jetzt 12\d\.\d{3}(,\d+)? \$ statt 200\.000(,\d+)? \$; „APR je Range“ rechnet mit dem Rest\.$/);
+    assert.equal(await meteora.locator('.tag-emptied').count(), 0);
+    assert.match(plain(await meteora.locator('.pool-stats').innerText()), /TVL jetzt/i);
+
+    // emptied: DefiLlama counted 3 million $ when the fees of its APR were paid. The card strikes the APR through, and
+    // the pool goes to the end of the list
+    await page.evaluate(() => localStorage.setItem('__spyxTvl', '3000000'));
     await refreshFinder(finder);
-    await until('ohne die Solana-Pools', async () => (await yieldCalls()) === before + 2, 20);
+    await until('Liste mit dem geleerten Pool', async () => (await yieldCalls()) === before + 2, 20);
+    await until('geleerter Pool erkannt', async () => (await meteora.locator('.tag-emptied').count()) === 1, 60);
+    assert.match(plain(await meteora.locator('p.pool-drained').textContent()), /^Fast leer: Im Pool liegen nur noch 12\d\.\d{3}(,\d+)? \$ statt 3\.000\.000(,\d+)? \$\. Das Geld, das die \d+(,\d+)? % verdient hat, ist abgezogen\.$/);
+    assert.match(plain(await meteora.locator('.pool-apr').innerText()), /gilt nicht mehr/);
+    assert.equal(await meteora.locator('.pool-apr strong.gone s').count(), 1);
+    await scrollTo(meteora);
+    await shot('13k2-pool-geleert');
+    // "Im Bot anlegen": Jupiter knows no route for the pair (HTTP 400), the pool is found on the chain all the same.
+    // Its price is far off the mock's market: the form warns and wants a second tap
+    await meteora.getByRole('button', { name: 'Im Bot anlegen' }).click();
+    const pairDialog = page.getByRole('dialog', { name: 'SPYx/SOL auf Meteora' });
+    await pairDialog.waitFor();
+    await until('Meteora-Pool trotz „keine Route“ gefunden', async () => (await pairDialog.locator('.solana-pool.chosen').count()) === 1, 30);
+    const chosen = plain(await pairDialog.innerText());
+    assert.ok(chosen.includes('Das ist der Pool aus dem Pool-Finder.') && /Im Pool liegen nur noch 12\d\.\d{3} \$ statt 3\.000\.000 \$/.test(chosen), chosen);
+    await shot('13k3-pool-geleert-dialog');
+    await pairDialog.getByRole('button', { name: 'In SPYx/SOL (Meteora) anlegen' }).click();
+    const poolForm = page.getByRole('dialog', { name: 'SPYx/SOL auf Meteora anlegen' });
+    await poolForm.waitFor();
+    await until('Preis mit dem Markt verglichen', async () => /Der Preis im Pool liegt etwa \d+ % über dem Marktpreis/.test(plain(await poolForm.innerText())), 30);
+    await poolForm.getByLabel('Betrag', { exact: true }).fill('0,1');
+    await poolForm.getByRole('button', { name: 'Anlegen', exact: true }).click();
+    assert.match(plain(await poolForm.locator('p.error').innerText()), /tippe noch einmal auf „Anlegen“/);
+    await scrollTo(poolForm.locator('.pool-health'));
+    await shot('13k4-pool-neben-dem-markt');
+    await poolForm.getByRole('button', { name: 'Abbrechen' }).click();
+    await finder.getByLabel('Pools suchen').fill('');
+    await until('geleerter Pool am Ende der Liste', async () => {
+      while ((await finder.getByRole('button', { name: /Mehr anzeigen|weitere/ }).count()) > 0) await finder.getByRole('button', { name: /Mehr anzeigen|weitere/ }).first().click();
+      return /SPYx\/SOL/.test(await rows.last().innerText());
+    }, 20);
+    ok('Pool-Finder: Meteora-Pool, aus dem Geld abgezogen wurde: „Im Pool liegen jetzt …“, fast leer = APR durchgestrichen und letzter Platz; gefunden, obwohl Jupiter keine Route kennt (HTTP 400); Warnung vor dem Anlegen, Preis neben dem Markt braucht ein zweites Tippen');
+
+    await page.evaluate(() => {
+      localStorage.removeItem('__solanaPools');
+      localStorage.removeItem('__spyxTvl');
+    });
+    await refreshFinder(finder);
+    await until('ohne die Solana-Pools', async () => (await yieldCalls()) === before + 3, 20);
 
     // a Meteora pool of GLDx/USDC pays 90 % where the position's Orca pool pays 35 %: its card says so
     await page.evaluate(() => {
