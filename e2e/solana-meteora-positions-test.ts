@@ -47,6 +47,7 @@ const SOL_USD = binPrice(pairOf().activeId, 1) * 1e3;
 const tokens = {
   available: false,
   holdings: async () => [],
+  known: () => undefined,
   info: async (mints: string[]) =>
     new Map(
       mints.flatMap((mint): [string, SolanaTokenInfo][] => {

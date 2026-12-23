@@ -50,6 +50,7 @@ function fakeTokens(prices: Record<string, number>): SolanaTokens {
   return {
     info: async (mints: string[]) =>
       new Map(mints.filter((mint) => prices[mint] !== undefined).map((mint) => [mint, { mint, symbol: '', usdPrice: prices[mint] } as SolanaTokenInfo])),
+    known: () => undefined,
   } as unknown as SolanaTokens;
 }
 
@@ -289,6 +290,10 @@ test('a Meteora pool that lost its money: shown with what is left, but no place 
   const without = positionsWith({ storage: withPresets(), tokens: fakeTokens({ [WSOL_MINT]: 130, [SPYX]: 1_600 }), status: 400, missing: [spyxVault] });
   assert.equal(((await without.positions.poolDepth('meteora', SPYX, WSOL_MINT, card)) as BinDepth).heldUsd, undefined);
   await assert.rejects(() => positions.findPool('meteora', SPYX, WSOL_MINT, card), /Im Pool liegen nur noch 13\d,?\d* \$ statt 200\.000 \$/);
+  // Jupiter refuses the call (too many in a row): SOL's price of before is enough
+  const refused = { info: async () => Promise.reject(new Error('HTTP 429')), known: (mint: string) => (mint === WSOL_MINT ? { mint, symbol: 'SOL', usdPrice: 0.13 } : undefined) } as unknown as SolanaTokens;
+  const kept = (await positionsWith({ storage: withPresets(), tokens: refused, status: 400 }).positions.poolDepth('meteora', SPYX, WSOL_MINT, card)) as BinDepth;
+  assert.ok(kept.heldUsd! > 0 && kept.heldUsd! < 300, String(kept.heldUsd));
   // Jupiter without prices: what DefiLlama counted would only be found again, so nothing is said of it
   const blind = positionsWith({ storage: withPresets(), status: 400 });
   assert.equal(((await blind.positions.poolDepth('meteora', SPYX, WSOL_MINT, card)) as BinDepth).heldUsd, undefined);

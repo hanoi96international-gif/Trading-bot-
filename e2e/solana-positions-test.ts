@@ -59,6 +59,7 @@ const SOL_USD = priceOfSqrt(readPool(TEST_POOLS.solUsdc.address, 'raydium').sqrt
 const tokens = {
   available: false,
   holdings: async () => [],
+  known: () => undefined,
   info: async (mints: string[]) =>
     new Map(
       mints.flatMap((mint): [string, SolanaTokenInfo][] => {

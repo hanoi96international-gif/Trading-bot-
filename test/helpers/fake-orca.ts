@@ -111,6 +111,7 @@ export function fakeOrca(options: { inRange?: boolean } = {}) {
     address: owner.address,
     rpc,
     tokens: {
+      known: () => undefined,
       info: async () =>
         new Map([...prices].map(([mint, usdPrice]) => [mint, { mint, symbol: mint === USDC_MINT ? 'USDC' : mint.slice(0, 4), decimals: decimals(mint), program: TOKEN_PROGRAM, usdPrice, verified: true }])),
     },

@@ -453,7 +453,7 @@ test('Suche nach Meteora-Positionen: über die Transaktionen der Wallet, merkt s
   };
   const storage = memoryStorage();
   const positions = new SolanaPositions({ storage, requester: undefined, log: () => undefined, changed: () => undefined, now: () => 1 });
-  positions.attach({ address: owner, rpc, tokenAccounts: async () => [], tokens: { info: async () => new Map() } } as never, undefined as never);
+  positions.attach({ address: owner, rpc, tokenAccounts: async () => [], tokens: { info: async () => new Map(), known: () => undefined } } as never, undefined as never);
 
   assert.deepEqual(await positions.discover(), [{ dex: 'meteora', mint: mine, pool: pair }], 'nur die eigene Position');
   assert.deepEqual(reads, ['tx-3', 'tx-2', 'tx-1'], 'jede Transaktion einmal, die unlesbare übersprungen');
@@ -476,7 +476,7 @@ test('Suche nach Meteora-Positionen: über die Transaktionen der Wallet, merkt s
     'beide Positionen der Wallet',
   );
   // another wallet starts from the beginning and finds only its own (in the same transaction)
-  positions.attach({ address: stranger, rpc, tokenAccounts: async () => [], tokens: { info: async () => new Map() } } as never, undefined as never);
+  positions.attach({ address: stranger, rpc, tokenAccounts: async () => [], tokens: { info: async () => new Map(), known: () => undefined } } as never, undefined as never);
   assert.deepEqual(
     (await positions.discover()).map((entry) => entry.mint),
     [theirs],
@@ -517,7 +517,7 @@ test('Suche nach Meteora-Positionen: eine Wallet mit mehr als 1.000 Transaktione
     };
     const storage = memoryStorage();
     const positions = new SolanaPositions({ storage, requester: undefined, log: () => undefined, changed: () => undefined, now: () => 1 });
-    positions.attach({ address: owner, rpc, tokenAccounts: async () => [], tokens: { info: async () => new Map() } } as never, undefined as never);
+    positions.attach({ address: owner, rpc, tokenAccounts: async () => [], tokens: { info: async () => new Map(), known: () => undefined } } as never, undefined as never);
     let found: string[] = [];
     let searches = 0;
     while (!found.includes(old) && searches < 40) {

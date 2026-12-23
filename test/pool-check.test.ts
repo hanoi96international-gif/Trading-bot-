@@ -63,6 +63,9 @@ test('emptied: the money and the trading are gone (BROK/SOL on Meteora)', () => 
   // on Solana the sources count right: with money taken out the APR never rises, whatever was traded before
   const oblit = checkedPool(pool({ solana: 'meteora', bot: undefined, tvlUsd: 10_000, apy: 6_720, apyBase: 6_720, volumeUsd1d: 54_000 }), { heldUsd: 1_400, live: { volumeUsd1d: 64_000, recent: 0.9 } });
   assert.ok(oblit.check!.emptied && oblit.apy <= 6_720.1, String(oblit.apy));
+  // no price from Jupiter: what DexScreener says is left
+  assert.equal(checkedPool(brok, { live: { volumeUsd1d: 525, recent: 0.15, tvlUsd: 821 } }).check!.emptied, true);
+  assert.equal(checkedPool(pool(), { live: { volumeUsd1d: 200_000, recent: 1, tvlUsd: 821 } }).check, undefined, 'nur auf Solana');
   // the 1,000 $ join what is left
   assert.ok(dailyPer1000(now, '24h') < 1.5);
   // nothing left at all
@@ -157,6 +160,11 @@ test("a pool read from the chain: its TVL and APRs count, not DefiLlama's of ano
   const [taken] = mergePools([llama], [[chain(2_471_293)]]);
   assert.equal(taken!.id, 'llama');
   assert.deepEqual([taken!.tvlUsd, taken!.apy, taken!.apyReward], [2_471_293, 233, 230]);
+  // fees the chain's reading does not know: over more money they pay less, over less money never more
+  const noFees = (tvlUsd: number) => mergePools([llama], [[{ ...chain(tvlUsd), apy: 230, apyBase: undefined }]])[0]!;
+  assert.equal(noFees(2_342_107).apyBase, 1.9);
+  assert.equal(noFees(9_368_430).apyBase, 0.95);
+  assert.equal(noFees(9_368_430).apy, 230.95);
   // about the same money: DefiLlama's numbers stay
   const [kept] = mergePools([llama], [[chain(4_500_000)]]);
   assert.deepEqual([kept!.tvlUsd, kept!.apy], [4_684_215, 122.9]);

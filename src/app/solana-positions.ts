@@ -1930,7 +1930,8 @@ export class SolanaPositions {
     const infos = await (tokens?.info(list) ?? Promise.resolve(new Map<string, SolanaTokenInfo>())).catch(() => new Map<string, SolanaTokenInfo>());
     const out = new Map<string, number>();
     for (const mint of list) {
-      const price = infos.get(mint)?.usdPrice ?? (SOLANA_DOLLARS.has(mint) ? 1 : undefined);
+      // Jupiter refuses many calls in a row: what it said before still counts (SOL's price alone tells the pool's money)
+      const price = (infos.get(mint) ?? tokens?.known(mint))?.usdPrice ?? (SOLANA_DOLLARS.has(mint) ? 1 : undefined);
       if (price !== undefined && price > 0) out.set(mint, price * (mints.get(mint)?.uiMultiplier ?? 1));
     }
     return out;

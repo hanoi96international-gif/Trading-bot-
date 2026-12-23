@@ -76,7 +76,9 @@ function liveFees(pool: FinderPool, live: LiveTrading | undefined, counted: numb
  * `check` telling what was put right. The same object while the source is about right, or nothing better is known. The
  * means of 7 and 30 days stay the source's.
  */
-export function checkedPool(pool: FinderPool, { heldUsd, fee, live }: PoolNow): FinderPool {
+export function checkedPool(pool: FinderPool, { heldUsd: read, fee, live }: PoolNow): FinderPool {
+  // without Jupiter's prices the chain names no dollars: DexScreener counts Solana's pools right
+  const heldUsd = read ?? (pool.solana ? live?.tvlUsd : undefined);
   const countedUsd = pool.tvlUsd;
   if (!(countedUsd > 0)) return pool;
   // the chain says something else than the source; if DexScreener agrees with the source, the app's price of a token is off

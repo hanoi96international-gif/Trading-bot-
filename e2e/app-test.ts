@@ -436,11 +436,12 @@ function fakeNative({ contractsJson, finderTokensJson, searchedKey }: { contract
       });
       // the WETH/USDC pools of the local chain (standing in for Base): their real token addresses and keys
       const local = JSON.parse(finderTokensJson) as string[];
+      // (TVL as the local chain holds it: where it differs by more than a fifth, the chain's numbers would count)
       const list = [
         pool('btc-aero', 'Base', 'aero-slipstream', 'cbBTC-USDC', 40 + calls, 35, 12_000_000),
         pool('btc-uni', 'Arbitrum', 'uniswap-v3', 'WBTC-WETH', 22, 18, 40_000_000),
-        { ...pool('eth-aero', 'Base', 'aero-slipstream', 'WETH-USDC', 55, 48, 30_000_000), underlyingTokens: local, poolMeta: 'CL100 - dynamic fee' },
-        { ...pool('eth-aero-50', 'Base', 'aero-slipstream', 'WETH-USDC', 84, 75, 20_000_000), underlyingTokens: local, poolMeta: 'CL50 - dynamic fee' },
+        { ...pool('eth-aero', 'Base', 'aero-slipstream', 'WETH-USDC', 55, 48, 12_600_000), underlyingTokens: local, poolMeta: 'CL100 - dynamic fee' },
+        { ...pool('eth-aero-50', 'Base', 'aero-slipstream', 'WETH-USDC', 84, 75, 3_100_000), underlyingTokens: local, poolMeta: 'CL50 - dynamic fee' },
         // its 30-day mean (80 %) is far above the last days (12 %): distorted, it does not count
         pool('xrp', 'BSC', 'pancakeswap-amm-v3', 'XRP-USDT', 12, 80, 900_000),
         pool('eur', 'Base', 'aero-slipstream', 'EURC-USDC', 9, 8, 3_000_000),

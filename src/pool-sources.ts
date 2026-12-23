@@ -913,13 +913,15 @@ function matchLlama(candidates: FinderPool[] | undefined, pool: FinderPool): Fin
 /**
  * DefiLlama's TVL of a pool the app read from the chain is another one: the chain's counts, with its APRs (WETH/VVV on
  * Aero 4.7 million $ at DefiLlama on 23.12.2026, 2.5 million $ on the chain; its rewards then earn twice as much).
+ * Fees the chain's reading does not know stay DefiLlama's: spread over more money, but never more APR for less (the
+ * money may have left with its part of the fees, as in src/pool-check.ts).
  */
 function takeChainTvl(target: FinderPool, other: FinderPool): void {
   if (other.sources?.[0] !== 'chain' || target.sources?.[0] !== 'defillama' || !(other.tvlUsd > 0) || !(target.tvlUsd > 0)) return;
   const ratio = target.tvlUsd / other.tvlUsd;
   if (ratio >= SAME_TVL && ratio <= 1 / SAME_TVL) return;
   const scaled = (apr: number | undefined) => (apr === undefined ? undefined : apr * ratio);
-  const apyBase = other.apyBase ?? scaled(target.apyBase);
+  const apyBase = other.apyBase ?? (ratio < 1 ? scaled(target.apyBase) : target.apyBase);
   const apyReward = other.apyReward ?? scaled(target.apyReward);
   target.apy = apyBase === undefined && apyReward === undefined ? target.apy * ratio : (apyBase ?? 0) + (apyReward ?? 0);
   if (apyBase !== undefined) target.apyBase = apyBase;
