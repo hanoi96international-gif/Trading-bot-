@@ -94,16 +94,23 @@ export function addWorth(history: WorthHistory | undefined, at: number, now: Wor
   if (!Number.isFinite(step.value) || step.value < 0 || !Number.isFinite(step.result)) return history ?? { version: VERSION, points: [], look: step.look, travelling: [] };
   if (!history?.points.length) return { version: VERSION, points: [[at, round2(step.value), 0]], look: step.look, travelling: [] };
   let gain = step.result;
+  // it was there before, only not known: no payment, the line was that much higher all along
+  const seen = Math.min(Math.max(step.flow, 0), step.found);
   let travelling = history.travelling.filter(([t]) => at - t <= TRAVEL_MS);
+  let shift = 0;
   if (step.flow) {
     const back = travelling.findIndex(([, usd]) => usd * step.flow < 0 && Math.abs(usd + step.flow) <= Math.max(SMALL_USD, TRAVEL_SHARE * Math.max(Math.abs(usd), Math.abs(step.flow))));
     if (back >= 0) {
       // the other half: together they are no payment, only what the way cost
       gain += travelling[back]![1] + step.flow;
       travelling = travelling.filter((_, i) => i !== back);
-    } else travelling = [...travelling, [at, step.flow] as [number, number]].slice(-20);
+    } else {
+      shift = seen;
+      const paid = step.flow - seen;
+      if (paid) travelling = [...travelling, [at, paid] as [number, number]].slice(-20);
+    }
   }
-  const points = history.points.filter(([t]) => t >= at - WORTH_KEEP_MS && t <= at);
+  const points = history.points.filter(([t]) => t >= at - WORTH_KEEP_MS && t <= at).map((point): WorthPoint => (shift ? [point[0], round2(point[1] + shift), point[2]] : point));
   const last = history.points[history.points.length - 1]!;
   const point: WorthPoint = [at, round2(step.value), round4(last[2] + gain)];
   const before = points[points.length - 2];
@@ -118,9 +125,10 @@ export function addWorth(history: WorthHistory | undefined, at: number, now: Wor
 
 /**
  * What happened between two looks: `value` of everything now, `result` = profit or loss, `flow` = money in (+) or out
- * (−). The value changed by exactly the two together.
+ * (−). The value changed by exactly the two together. `found`: how much of it was not known before though it may have
+ * been there (a chain read for the first time, a token without a price until now, a position added to the app).
  */
-function compare(old: WorthLook | undefined, at: number, now: WorthNow): { value: number; result: number; flow: number; look: WorthLook } {
+function compare(old: WorthLook | undefined, at: number, now: WorthNow): { value: number; result: number; flow: number; found: number; look: WorthLook } {
   const look: WorthLook = { at, tokens: {}, accounts: { ...now.accounts }, positions: {}, ended: {} };
   let value = 0;
   let result = 0;
@@ -129,6 +137,7 @@ function compare(old: WorthLook | undefined, at: number, now: WorthNow): { value
   let into = 0;
   let out = 0;
   let thenNet = 0;
+  let found = 0;
   const moved = (usd: number, then = usd) => {
     if (usd > 0) into += usd;
     else out -= usd;
@@ -150,7 +159,11 @@ function compare(old: WorthLook | undefined, at: number, now: WorthNow): { value
       before += amount0 * (price0 ?? 0);
       // without a price before, the tokens held show up now: no gain
       if (price0 !== undefined) result += amount0 * (price - price0);
-      else if (amount0 > 0) moved(amount0 * price);
+      else if (amount0 > 0) {
+        moved(amount0 * price);
+        found += amount0 * price;
+      }
+      if (old && !(source in old.tokens)) found += amount * price;
       if (amount !== amount0) moved((amount - amount0) * price, (amount - amount0) * (price0 ?? price));
     }
   }
@@ -160,6 +173,7 @@ function compare(old: WorthLook | undefined, at: number, now: WorthNow): { value
     before += part.before;
     result += part.result;
     if (part.flow) moved(part.flow);
+    if (part.found) found += part.value;
   }
   // an account's change is its own result, unless it answers what the wallet paid in or took out
   const small = Math.max(SMALL_USD, SMALL_SHARE * before);
@@ -179,12 +193,20 @@ function compare(old: WorthLook | undefined, at: number, now: WorthNow): { value
   // tokens for tokens (or into a position): the prices may have moved since, so the one of before counts as well
   const inside = smaller > 0 && (swap(net) || swap(thenNet) || (net * thenNet < 0 && Math.abs(net) < smaller));
   const own = Math.abs(net) <= small || inside || (now.claimed === true && net > 0 && out <= small);
-  return { value, result: own ? result + net : result, flow: own ? 0 : net, look };
+  return { value, result: own ? result + net : result, flow: own ? 0 : net, found, look };
+}
+
+interface PositionPart {
+  value: number;
+  before: number;
+  result: number;
+  flow: number;
+  found?: boolean;
 }
 
 /** The positions' part: value, result and what went into them, against the last look. */
-function positions(old: WorthLook | undefined, at: number, now: WorthNow, look: WorthLook): { add: { value: number; before: number; result: number; flow: number }[] } {
-  const add: { value: number; before: number; result: number; flow: number }[] = [];
+function positions(old: WorthLook | undefined, at: number, now: WorthNow, look: WorthLook): { add: PositionPart[] } {
+  const add: PositionPart[] = [];
   const key = (entry: { id: string; endedAt: number }) => `${entry.id}@${entry.endedAt}`;
   for (const entry of now.ended) look.ended[key(entry)] = [entry.result, entry.since];
   const present = new Set(now.positions.map((entry) => entry.id));
@@ -206,7 +228,8 @@ function positions(old: WorthLook | undefined, at: number, now: WorthNow, look: 
     // begun since the last look (opened in the app), else it was only not known here before
     else gain = !was && old && since > old.at ? result : 0;
     look.positions[entry.id] = [value, result, since];
-    add.push({ value, before: value0, result: gain, flow: value - value0 - gain });
+    // one that has been there for longer than the last look was only added to the app now
+    add.push({ value, before: value0, result: gain, flow: value - value0 - gain, found: !was && old !== undefined && since <= old.at && !taken.has(since) });
   }
   for (const [id, [value0, result0, since0]] of Object.entries(old?.positions ?? {})) {
     if (present.has(id)) continue;

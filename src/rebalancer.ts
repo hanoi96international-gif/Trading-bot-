@@ -1653,8 +1653,10 @@ export class Rebalancer {
 
   /** The position was just opened in the app: its record begins with what that took out of the wallet. */
   opened(opening: Opening): void {
-    if (this.state.stats?.samples.length) return;
-    this.state.opening = opening;
+    const { stats } = this.state;
+    // the first look may have been faster
+    if (stats?.samples.length) recordOpening(stats, opening, stats.samples[0]!.v);
+    else this.state.opening = opening;
     this.save();
   }
 
@@ -5514,9 +5516,7 @@ export class Rebalancer {
             stats.payout,
           );
           if (this.state.opening) {
-            // measured at the wallet: something else moving there at the same time would show as a cost or a gain
-            const share = this.state.opening.usd / totalValue;
-            if (share > 0.97 && share < 2) recordOpening(stats, this.state.opening, totalValue);
+            recordOpening(stats, this.state.opening, totalValue);
             this.state.opening = undefined;
             this.save();
           }

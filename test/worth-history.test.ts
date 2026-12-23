@@ -83,8 +83,10 @@ test('Gesamtguthaben: Positionen zählen mit ihrem eigenen Ergebnis', () => {
 
 test('Gesamtguthaben: eine vorhandene Position kommt dazu wie eingezahltes Geld, alte Ergebnisse zählen nicht nach', () => {
   const history = run([look({ usdc: [100, 1] }), look({ usdc: [100, 1] }, { positions: [{ id: 'x', value: 5000, result: 700, since: T0 - 50 * HOUR }] })]);
+  // it was there before, only not in the app: no payment, and the line was that much higher all along
   near(all(history).change, 0);
-  near(all(history).flow, 5000);
+  near(all(history).flow, 0);
+  assert.deepEqual(history.points.map(([, value]) => value), [5100, 5100]);
   // opened and closed between two looks
   const short = run([look({ usdc: [1000, 1] }), look({ usdc: [988, 1] }, { ended: [{ id: 'y', endedAt: T0 + 50 * MIN, result: -12, since: T0 + 10 * MIN }] })]);
   near(all(short).change, -12);
@@ -119,7 +121,12 @@ test('Gesamtguthaben: eine Bridge unterwegs ist keine Auszahlung', () => {
   // a chain read for the first time brings what lies there: no gain
   const found = addWorth(arrived, T0 + 3 * HOUR, { ...step(500, 548), tokens: { ...step(500, 548).tokens, 'evm:137': { usdc: { amount: 300, usd: 1 } } } });
   near(all(found).change, -2);
-  near(all(found).flow, 300);
+  near(all(found).flow, 0);
+  // a token whose price is known only now
+  const priced = run([look({ usdc: [100, 1], odd: [50, undefined] }), look({ usdc: [100, 1], odd: [50, 2] }), look({ usdc: [150, 1], odd: [50, 3] })]);
+  near(all(priced).change, 50);
+  near(all(priced).flow, 50);
+  assert.equal(priced.points[0]![1], 200);
 });
 
 test('Gesamtguthaben: Konten auf HyperCore', () => {

@@ -135,6 +135,7 @@ import {
   rangeBlock,
   shareButtons,
   shareOf,
+  summaryRow,
   valueParts,
 } from './position-card.ts';
 import { ApprovalNotes } from './approvals.ts';
@@ -2416,6 +2417,7 @@ export class AppUi {
 
   /** All positions in short: tap one to see it in the tab "Positionen". */
   private positionsSummary(status: EngineStatus): HTMLElement {
+    const onSolana = this.solanaView.summaryRows((id) => this.showTab('positionen', `slot-${id}`));
     const card = h(
       'section',
       { class: 'card' },
@@ -2423,14 +2425,14 @@ export class AppUi {
         'div',
         { class: 'card-head' },
         h('h2', {}, 'Positionen'),
-        status.slots.length
+        status.slots.length || onSolana.length
           ? h('button', { type: 'button', class: 'link', onclick: () => this.showTab('positionen') }, 'Alle ansehen')
           : null,
       ),
       status.slots.length ? readAt(status) : null,
-      openTotal(status),
+      openTotal(status, this.solanaView.openEarnings()),
     );
-    if (!status.slots.length) {
+    if (!status.slots.length && !onSolana.length) {
       card.appendChild(
         h(
           'p',
@@ -2452,40 +2454,31 @@ export class AppUi {
         view?.totalValue !== undefined && view.unit ? money(view.totalValue, view.unit) : slot.result && !view ? money(slot.result.value, slot.result.unit) : '–';
       const open = view ? openEarnings(view) : undefined;
       card.appendChild(
-        h(
-          'button',
-          { type: 'button', class: 'summary-row', onclick: () => this.showTab(tabOf(slot), `slot-${slot.id}`) },
-          view ? pairLogos([view.token0, view.token1], 'small', slot.chainId, view.tokenAddresses?.slice(0, 2)) : null,
-          h(
-            'span',
-            { class: 'summary-main' },
-            h('strong', {}, view ? `${view.token0}/${view.token1}` : slot.label),
-            h('span', { class: 'small muted' }, [view ? slot.label : '', `${dexLabel(slot)}${slot.chainName}`, MODE_LABELS[slot.settings.mode]].filter(Boolean).join(' · ')),
-            view ? h('span', { class: 'small muted summary-amounts' }, `${amount(view.amount0)} ${view.token0} + ${amount(view.amount1)} ${view.token1}`) : null,
-            open
-              ? h(
-                  'span',
-                  { class: 'summary-rewards' },
-                  view?.staked && tokenLogoUrl(view.rewardSymbol ?? 'AERO') ? inlineLogo(tokenLogoUrl(view.rewardSymbol ?? 'AERO')) : icon('gift'),
-                  `${open.label} ${open.value !== undefined ? money(open.value, open.unit) : 'nicht lesbar'}`,
-                )
-              : null,
-          ),
-          h(
-            'span',
-            { class: 'summary-side' },
-            h('strong', {}, value),
-            pnlLine(slot.result, 'summary-pnl'),
-            h('span', { class: 'summary-meta' }, apr !== undefined ? h('span', { class: 'small good' }, `APR ${percent(apr)}`) : null, badge(slot)),
-          ),
-        ),
+        summaryRow({
+          logos: view ? pairLogos([view.token0, view.token1], 'small', slot.chainId, view.tokenAddresses?.slice(0, 2)) : null,
+          title: view ? `${view.token0}/${view.token1}` : slot.label,
+          sub: [view ? slot.label : '', `${dexLabel(slot)}${slot.chainName}`, MODE_LABELS[slot.settings.mode]].filter(Boolean).join(' · '),
+          amounts: view ? `${amount(view.amount0)} ${view.token0} + ${amount(view.amount1)} ${view.token1}` : undefined,
+          open: open
+            ? {
+                logo: view?.staked && tokenLogoUrl(view.rewardSymbol ?? 'AERO') ? inlineLogo(tokenLogoUrl(view.rewardSymbol ?? 'AERO')) : icon('gift'),
+                text: `${open.label} ${open.value !== undefined ? money(open.value, open.unit) : 'nicht lesbar'}`,
+              }
+            : undefined,
+          value,
+          result: pnlLine(slot.result, 'summary-pnl'),
+          apr: apr !== undefined ? percent(apr) : undefined,
+          badge: badge(slot),
+          onOpen: () => this.showTab(tabOf(slot), `slot-${slot.id}`),
+        }),
       );
     }
+    for (const row of onSolana) card.appendChild(row);
     return card;
   }
 
   /** Rebalances and compounds of all positions, also of ended ones, newest first. */
-  private historyEntries(status: EngineStatus): HistoryItem[] {
+  private historyEntries(status: EngineStatus): { at: number; line: () => HTMLElement }[] {
     const all: HistoryItem[] = [];
     for (const slot of status.slots) {
       const view = slot.bot?.position;
@@ -2495,7 +2488,7 @@ export class AppUi {
     for (const ended of status.ended) {
       for (const entry of ended.history) all.push({ pair: ended.pair, chainName: ended.chainName, entry, ended: true });
     }
-    return all.sort((a, b) => b.entry.at - a.entry.at);
+    return [...all.map((item) => ({ at: item.entry.at, line: () => this.historyLine(item) })), ...this.solanaView.historyLines()].sort((a, b) => b.at - a.at);
   }
 
   private historyLine({ pair: pairName, chainName, entry, ended }: HistoryItem): HTMLElement {
@@ -2525,7 +2518,7 @@ export class AppUi {
         h('h2', {}, 'Zuletzt'),
         h('button', { type: 'button', class: 'link', onclick: () => this.showTab('verlauf') }, 'Ganzer Verlauf'),
       ),
-      h('ul', { class: 'events' }, ...entries.map((item) => this.historyLine(item))),
+      h('ul', { class: 'events' }, ...entries.map((item) => item.line())),
     );
   }
 
@@ -2536,7 +2529,7 @@ export class AppUi {
       { class: 'card history-card' },
       h('h2', {}, 'Rebalances und Compounds'),
       entries.length
-        ? h('ul', { class: 'events' }, ...entries.slice(0, 100).map((item) => this.historyLine(item)))
+        ? h('ul', { class: 'events' }, ...entries.slice(0, 100).map((item) => item.line()))
         : h(
             'p',
             { class: 'small muted' },
@@ -8307,9 +8300,8 @@ function rewardsHero(view: PositionView, chainId?: string): HTMLElement | null {
 }
 
 /** Sum of the open rewards and fees of all positions (in dollars, where a price is known). */
-function openTotal(status: EngineStatus): HTMLElement | null {
-  let sum = 0;
-  let count = 0;
+function openTotal(status: EngineStatus, solana: { usd: number; count: number }): HTMLElement | null {
+  let { usd: sum, count } = solana;
   let walletCounted = false;
   for (const slot of status.slots) {
     const view = slot.bot?.position;

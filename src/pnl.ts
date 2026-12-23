@@ -52,18 +52,31 @@ export interface Opening {
   usd: number;
 }
 
+/** What opening a position may have taken out of the wallet, as a share of what arrived in it. */
+const OPENING_SHARE_MIN = 0.97;
+const OPENING_SHARE_MAX = 2;
+
 /**
  * The record of a position opened in the app begins with what it took out of the wallet, not with what arrived in it:
  * the way in is the first cost. `value`: what it is worth at the first look. Call it right after that look's `observe`.
+ * `exact`: the sum is from the transactions themselves (Solana), not from the wallet's balances before and after.
  */
-export function recordOpening(stats: Stats, opening: Opening, value: number): boolean {
-  if (stats.samples.length || stats.unit !== 'USD' || !(opening.usd > 0) || !(value > 0)) return false;
+export function recordOpening(stats: Stats, opening: Opening, value: number, exact = false): boolean {
+  if (stats.unit !== 'USD' || stats.opened || !(opening.usd > 0) || !(value > 0)) return false;
+  // a first look that was faster than the sum of the opening is only the second sample
+  const first = stats.samples[0];
+  if (first && first.t < opening.at) return false;
+  // measured at the wallet: something else moving there at the same time would show as a cost or a gain
+  const worth = first?.v ?? value;
+  const share = opening.usd / worth;
+  if (!exact && (share < OPENING_SHARE_MIN || share > OPENING_SHARE_MAX)) return false;
+  const [gas, payout] = [first?.g ?? stats.gas, first?.p ?? stats.payout];
   stats.since = opening.at;
   stats.opened = true;
-  stats.samples.push({ t: opening.at, v: opening.usd, g: stats.gas, p: stats.payout });
+  stats.samples.unshift({ t: opening.at, v: opening.usd, g: gas, p: payout });
   if (stats.earn) {
-    stats.earn.base = { v: opening.usd, g: stats.gas, p: stats.payout };
-    entryCost(stats.earn, opening.usd - value);
+    stats.earn.base = { v: opening.usd, g: gas, p: payout };
+    entryCost(stats.earn, opening.usd - worth);
   }
   return true;
 }

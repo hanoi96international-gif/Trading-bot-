@@ -10,6 +10,7 @@ import { type IconName, icon } from './icons.ts';
 import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos } from './logos.ts';
 import {
   AUTO_RANGE_LABEL,
+  MODE_LABELS,
   RANGE_CHIPS,
   type ValuePart,
   compoundInfo,
@@ -25,6 +26,7 @@ import {
   rangeBlock,
   shareButtons,
   shareOf,
+  summaryRow,
   valueParts,
   widthText,
 } from './position-card.ts';
@@ -45,7 +47,7 @@ import {
 import { switchRow } from './rows.ts';
 import { transferFeeBox, transferFeeStrip } from './hook-fee-ui.ts';
 import { AUTO_RANGE_WIDTHS } from '../range-economics.ts';
-import { resultBox } from './result-ui.ts';
+import { pnlLine, resultBox } from './result-ui.ts';
 import type { SolanaRangeTable } from './solana-market.ts';
 import { type SolanaHolding, rawAmount } from './solana-wallet.ts';
 
@@ -203,7 +205,7 @@ export class SolanaPositionsView {
       'section',
       { class: 'card position solana-position', id: `slot-${slot.id}`, 'data-key': slot.id },
       positionHead({
-        logos: view ? pairLogos([view.tokenA.symbol, view.tokenB.symbol]) : null,
+        logos: view ? this.logos(view) : null,
         title: pair,
         sub: [inlineLogo(dexLogoUrl(slot.dex), 'dex'), inlineLogo(chainLogoUrl('solana')), `${DEX_NAMES[slot.dex]} · Solana`],
         badge: this.badge(slot, view),
@@ -283,6 +285,60 @@ export class SolanaPositionsView {
     return card;
   }
 
+  private logos(view: SolanaPositionView, size: 'small' | 'normal' = 'normal'): HTMLElement {
+    const { tokenA, tokenB } = view;
+    return pairLogos([tokenA.symbol, tokenB.symbol], size, undefined, undefined, [tokenA.logoUrl, tokenB.logoUrl]);
+  }
+
+  /** The positions in the short list of the overview. */
+  summaryRows(onOpen: (id: string) => void): HTMLElement[] {
+    const { positions } = this.hooks;
+    if (positions.list.length) setTimeout(() => void positions.readAll(), 0);
+    return positions.list.map((slot) => {
+      const view = positions.view(slot.id);
+      const result = positions.result(slot);
+      const live = view?.position ? positions.liveApr(slot.id) : undefined;
+      return summaryRow({
+        logos: view ? this.logos(view, 'small') : null,
+        title: view ? `${view.tokenA.symbol}/${view.tokenB.symbol}` : DEX_NAMES[slot.dex],
+        sub: `${DEX_NAMES[slot.dex]} · Solana · ${MODE_LABELS[slot.mode]}`,
+        amounts: view?.position
+          ? `${units(view.amountA, view.tokenA.decimals, view.tokenA.uiMultiplier)} ${view.tokenA.symbol} + ${units(view.amountB, view.tokenB.decimals, view.tokenB.uiMultiplier)} ${view.tokenB.symbol}`
+          : undefined,
+        open: view?.position ? { logo: icon('gift'), text: `Gebühren ${view.earnedUsd !== undefined ? money(view.earnedUsd) : 'nicht lesbar'}` } : undefined,
+        value: view?.position ? this.worthText(slot, view) : result ? money(result.value, result.unit) : '–',
+        result: pnlLine(result, 'summary-pnl'),
+        apr: live?.apr ? percent(live.apr) : undefined,
+        badge: this.badge(slot, view),
+        onOpen: () => onOpen(slot.id),
+      });
+    });
+  }
+
+  /** What was done with the positions, for the history of all positions (notes and errors stay on the card). */
+  historyLines(): { at: number; line: () => HTMLElement }[] {
+    const { positions } = this.hooks;
+    return positions.list.flatMap((slot) => {
+      const view = positions.view(slot.id);
+      const pair = view ? `${view.tokenA.symbol}/${view.tokenB.symbol}` : undefined;
+      return slot.history
+        .filter((entry) => !entry.error && eventKind(entry.text).kind !== 'info')
+        .map((entry) => ({
+          at: entry.at,
+          line: () => {
+            const { kind, icon: name, title } = eventKind(entry.text);
+            return eventLine({
+              icon: name,
+              kind,
+              title: [title, pair ? h('span', { class: 'muted' }, ` · ${pair}`) : null],
+              sub: [`Solana · ${DEX_NAMES[slot.dex]}`],
+              when: dateTime(entry.at),
+            });
+          },
+        }));
+    });
+  }
+
   private badge(slot: SolanaSlot, view: SolanaPositionView | undefined): HTMLElement {
     const badge = (text: string, cls = '') => h('span', { class: `badge${cls ? ` ${cls}` : ''}` }, text);
     if (slot.job) return badge(slot.job.kind === 'exit' && !slot.job.move ? 'Wird aufgelöst' : `${slot.job.move ? 'Umzug' : JOB_TEXT[slot.job.kind]} läuft`, 'busy');
@@ -339,7 +395,7 @@ export class SolanaPositionsView {
   private earnings(view: SolanaPositionView): HTMLElement {
     const fees = `${units(view.feeA, view.tokenA.decimals, view.tokenA.uiMultiplier)} ${view.tokenA.symbol} + ${units(view.feeB, view.tokenB.decimals, view.tokenB.uiMultiplier)} ${view.tokenB.symbol}`;
     return openHero({
-      logo: pairLogos([view.tokenA.symbol, view.tokenB.symbol], 'small'),
+      logo: this.logos(view, 'small'),
       label: view.rewards.length ? 'Offene Gebühren und Rewards' : 'Offene Gebühren',
       detail: [fees, ...view.rewards.map((reward) => `${units(reward.amount, reward.decimals, reward.uiMultiplier)} ${reward.symbol}`)].join(' + '),
       value: view.earnedUsd !== undefined ? money(view.earnedUsd) : '–',

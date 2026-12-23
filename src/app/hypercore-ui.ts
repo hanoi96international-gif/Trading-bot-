@@ -70,6 +70,7 @@ import { type Child, dateTime, h, money } from './dom.ts';
 import type { LogBuffer } from './engine.ts';
 import { tokenAvatar } from './logos.ts';
 import { approveCalls, sendAndWait } from './tx.ts';
+import { shareButtons, shareOf } from './position-card.ts';
 import type { WalletHistory } from './wallet-history.ts';
 import type { WalletHome } from './wallet-home.ts';
 import type { WorthToken } from './worth-history.ts';
@@ -669,23 +670,15 @@ export class HyperCoreView {
     input.addEventListener('input', () => {
       form.amount = input.value;
     });
-    const max = h(
-      'button',
-      {
-        type: 'button',
-        class: 'link small',
-        onclick: () => {
-          if (form.toCore) {
-            const held = evm ?? 0n;
-            const rest = isHype ? (held > GAS_RESERVE ? held - GAS_RESERVE : 0n) : held;
-            form.amount = coreAmountOf(token, crossingWei(token, rest)).replace('.', ',');
-          } else {
-            form.amount = core ? coreAmountToEvm(token, core.available).replace('.', ',') : '';
-          }
-          this.bump();
-        },
+    const shares = shareButtons(
+      input,
+      (share) => {
+        if (!form.toCore) return core ? coreAmountToEvm(token, core.available * share).replace('.', ',') : '';
+        const held = evm ?? 0n;
+        const rest = isHype ? (held > GAS_RESERVE ? held - GAS_RESERVE : 0n) : held;
+        return coreAmountOf(token, crossingWei(token, shareOf(rest, share))).replace('.', ',');
       },
-      'Max',
+      '',
     );
     const side = (label: string, value: string) => h('span', { class: 'split-part' }, h('span', { class: 'muted' }, `${label} `), h('strong', {}, value));
     const explain = form.toCore
@@ -712,7 +705,7 @@ export class HyperCoreView {
         direction(true, 'Nach HyperCore'),
         direction(false, 'Nach HyperEVM'),
       ),
-      h('label', { class: 'field' }, h('span', {}, `Betrag in ${token.name}`), h('div', { class: 'row' }, input, max)),
+      h('div', { class: 'field' }, h('span', {}, `Betrag in ${token.name}`), input, shares),
       h(
         'button',
         { type: 'button', class: 'primary wide core-transfer', onclick: () => this.confirmTransfer() },
@@ -827,18 +820,7 @@ export class HyperCoreView {
     input.addEventListener('input', () => {
       form.amount = input.value;
     });
-    const max = h(
-      'button',
-      {
-        type: 'button',
-        class: 'link small',
-        onclick: () => {
-          form.amount = wireNumber(floorTo(form.toPerp ? (spot?.available ?? 0) : perp.withdrawable, 6), 6).replace('.', ',');
-          this.bump();
-        },
-      },
-      'Max',
-    );
+    const shares = shareButtons(input, (share) => wireNumber(floorTo((form.toPerp ? (spot?.available ?? 0) : perp.withdrawable) * share, 6), 6).replace('.', ','), '');
     const side = (label: string, value: string) => h('span', { class: 'split-part' }, h('span', { class: 'muted' }, `${label} `), h('strong', {}, value));
     return h(
       'section',
@@ -849,7 +831,7 @@ export class HyperCoreView {
         ? h('p', { class: 'small warning' }, `Im Perps-Konto ${perp.positions === 1 ? 'ist eine Position' : `sind ${perp.positions} Positionen`} offen; abziehbar sind ${num(perp.withdrawable, 2)} USDC. Die App handelt keine Perps.`)
         : null,
       h('div', { class: 'segmented core-perp-direction', role: 'group', 'aria-label': 'Richtung (Perps)' }, direction(true, 'Ins Perps-Konto'), direction(false, 'Ins Spot-Konto')),
-      h('label', { class: 'field' }, h('span', {}, 'Betrag in USDC'), h('div', { class: 'row' }, input, max)),
+      h('div', { class: 'field' }, h('span', {}, 'Betrag in USDC'), input, shares),
       h('button', { type: 'button', class: 'primary wide core-perp-transfer', onclick: () => this.confirmPerps() }, form.toPerp ? 'Ins Perps-Konto übertragen' : 'Ins Spot-Konto übertragen'),
       this.perpMessage ? h('p', { class: 'small warning', role: 'alert' }, this.perpMessage) : null,
       h('p', { class: 'small muted' }, 'Spot und Perps sind zwei Konten deiner Adresse auf HyperCore. Die Überweisung dazwischen kostet nichts; die App signiert sie (usdClassTransfer), du siehst sie vorher.'),
@@ -933,18 +915,7 @@ export class HyperCoreView {
     input.addEventListener('input', () => {
       form.amount = input.value;
     });
-    const max = h(
-      'button',
-      {
-        type: 'button',
-        class: 'link small',
-        onclick: () => {
-          form.amount = wireNumber(floorTo(form.deposit ? this.hlpRoom() : (mine?.equity ?? 0), 6), 6).replace('.', ',');
-          this.bump();
-        },
-      },
-      'Max',
-    );
+    const shares = shareButtons(input, (share) => wireNumber(floorTo((form.deposit ? this.hlpRoom() : (mine?.equity ?? 0)) * share, 6), 6).replace('.', ','), '');
     const side = (label: string, value: string) => h('span', { class: 'split-part' }, h('span', { class: 'muted' }, `${label} `), h('strong', {}, value));
     const percent = (value: number) => `${num(value * 100, 1)} %`;
     return h(
@@ -972,7 +943,7 @@ export class HyperCoreView {
           )
         : h('p', { class: 'small muted' }, this.hlpAt === undefined || this.hlpLoading ? 'Lade die Rendite …' : 'Die Rendite ist gerade nicht lesbar.'),
       h('div', { class: 'segmented hlp-direction', role: 'group', 'aria-label': 'Richtung (HLP)' }, direction(true, 'Anlegen'), direction(false, 'Zurückholen')),
-      h('label', { class: 'field' }, h('span', {}, 'Betrag in USDC'), h('div', { class: 'row' }, input, max)),
+      h('div', { class: 'field' }, h('span', {}, 'Betrag in USDC'), input, shares),
       h('button', { type: 'button', class: 'primary wide hlp-transfer', disabled: !form.deposit && (!mine || locked !== undefined), onclick: () => this.confirmHlp() }, form.deposit ? 'In HLP anlegen' : 'Aus HLP zurückholen'),
       this.hlpMessage ? h('p', { class: 'small warning', role: 'alert' }, this.hlpMessage) : null,
       locked === undefined ? null : h('p', { class: 'small warning' }, `Gesperrt bis ${dateTime(locked)}: Nach jeder Einzahlung lässt Hyperliquid ${HLP_LOCK_DAYS} Tage nichts zurück.`),

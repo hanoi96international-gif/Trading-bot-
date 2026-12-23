@@ -249,6 +249,22 @@ export class SolanaView {
     this.reloadKey();
   }
 
+  /** The Solana positions in the short list of the overview, like those of the EVM chains. */
+  summaryRows(onOpen: (id: string) => void): HTMLElement[] {
+    return this.wallet ? this.positionsView.summaryRows(onOpen) : [];
+  }
+
+  /** Open fees and rewards of all positions read so far. */
+  openEarnings(): { usd: number; count: number } {
+    const known = this.positions.list.map((slot) => this.positions.view(slot.id)?.earnedUsd).filter((usd) => usd !== undefined);
+    return { usd: known.reduce((sum, usd) => sum + usd, 0), count: known.length };
+  }
+
+  /** Rebalances, compounds and changes of the Solana positions for the history of all positions. */
+  historyLines(): { at: number; line: () => HTMLElement }[] {
+    return this.positionsView.historyLines();
+  }
+
   /** The section "Solana-Positionen" of the tab Positionen. */
   positionsSection(): HTMLElement | null {
     return this.positionsView.section();

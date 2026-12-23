@@ -1729,6 +1729,28 @@ der Übersicht steht er unter dem Wert. Er zählt seit dem ersten Wert der Posit
 
 „Gewinn/Verlust aller Positionen“ auf der Übersicht zählt die Positionen auf Solana mit.
 
+**Berichtigt in 1.68.0: Gewinn und Verlust stimmen mit dem überein, was du wirklich hast.** Geprüft gegen die echten
+Programme von Orca, Raydium und Meteora und gegen Uniswap, PancakeSwap und SushiSwap: Nach jedem Schritt ist der angezeigte Betrag
+die Änderung von Wallet und Position zusammen, auf wenige Cent.
+
+- **Rebalances auf Solana:** Die Miete der Position kam beim Schließen zurück und zählte als Gewinn, ein Teil der Kosten fehlte.
+  Mit mehreren Rebalances konnte ein Plus dastehen, wo es ein Minus war.
+- **Anlegen und Erhöhen kosten etwas** (Tausch, Gebühren, ein neues Tick- oder Bin-Array). Die Aufzeichnung beginnt jetzt mit dem, was
+  aus der Wallet ging, nicht mit dem, was in der Position ankam. „Woraus es sich ergibt“ nennt es „Kosten beim Einzahlen“.
+- **Geändert auf der Seite des DEX** (oder in einer anderen App): Eingezahltes, Herausgenommenes und Abgeholtes erkennt die App und bucht es
+  als solches; vorher zählte es als Gewinn oder Verlust. Es steht im Protokoll bzw. im Verlauf der Position.
+- **Aufgelöst:** Das Ergebnis endet mit dem, was nach dem letzten Tausch in der Wallet ankam.
+- War ein Kurs beim Abholen oder Verringern gerade nicht lesbar, fehlte der Betrag für immer; jetzt zählt der letzte bekannte Kurs.
+- **Positionen von vorher** behalten ihre Aufzeichnung: Was falsch gebucht ist, lässt sich nicht nachrechnen. Richtig zählt alles ab dem
+  Update, neue Positionen von Anfang an.
+
+**Gesamtguthaben (neu in 1.68.0):** Unter dem Gesamtguthaben steht jetzt **Gewinn oder Verlust**, nicht mehr die Änderung des Betrags.
+Was du einzahlst oder wegschickst, steht getrennt darunter („Eingezahlt in dieser Zeit: … Das zählt nicht als Gewinn“). Tausche, Bridges
+und das Anlegen von Positionen zählen nur mit dem, was sie kosteten. Was gerade nicht lesbar ist (eine Chain, eine Position), behält seinen
+letzten Wert, statt wie ein Verlust auszusehen, und eine neue Chain setzt die Aufzeichnung nicht mehr zurück. Ist die Kurve jünger als der
+gewählte Zeitraum, steht dabei, seit wann sie zählt. Die alte Kurve mischte Einzahlungen und Gewinn, sie beginnt deshalb einmal neu. Chains
+mit Guthaben liest die App nach einem Neustart von selbst wieder.
+
 **Beendete Positionen (ab 1.2.4):** Verlässt eine Position die App (auf aero.xyz geschlossen, geleert, an eine
 andere Wallet geschickt oder mit „Entfernen“ herausgenommen), bleibt ihr Ergebnis erhalten: Im Reiter „Verlauf“
 steht sie unter „Beendete Positionen“ mit Gewinn/Verlust vom ersten bis zum letzten gelesenen Wert, ihre
@@ -1749,7 +1771,7 @@ Zeilen ohne ihn:
   wären. Steht hier dauerhaft ein Minus, lohnt sich die Position nicht, auch wenn der Gewinn insgesamt grün ist.
 
 „Woraus es sich ergibt“ zeigt die Teile: Gebühren, Rewards, Gas, Tauschkosten beim Rebalance, Range (was das
-Verkaufen in steigende und Kaufen in fallende Kurse kostet) und die Kursänderung der Token. Auf der Übersicht steht die
+Verkaufen in steigende und Kaufen in fallende Kurse kostet), ab 1.68.0 die Kosten beim Einzahlen und die Kursänderung der Token. Auf der Übersicht steht die
 Summe aller Positionen. Aufgezeichnet wird ab dem Update; was vorher war, lässt sich nicht nachrechnen.
 
 **Prozent am ersten Tag (behoben in 1.64.0):** Solange erst ein Teil des Tages aufgezeichnet war, bezog sich die
@@ -1944,8 +1966,26 @@ Browser ablehnt); Namen, Preise und Logos kommen von Jupiter. Die Web-App für d
 
 Positionen mit konzentrierter Liquidität auf Solana, in den Pools von **Orca** (Whirlpools) und **Raydium** (CLMM).
 Dort liegt ein großer Teil der Liquidität der xStocks: QQQx/USDC bei Raydium mit rund 2,3 Mio. $, GLDx und SPYx bei
-Orca. Sie stehen im Reiter „Positionen“ unter **„Solana-Positionen“** mit Wert, Range, Beträgen und den offenen
-Gebühren und Rewards.
+Orca. Sie stehen im Reiter „Positionen“ nach denen der EVM-Chains.
+
+**Neu in 1.68.0: gleich aufgebaut wie die EVM-Positionen.** Die Karte einer Solana-Position besteht aus denselben Teilen:
+
+- **Wert und „APR live“** mit dem Ertrag pro Tag (0 außerhalb der Range), Gewinn/Verlust, offene Gebühren.
+- **Range** als Balken mit dem Preis darin und der Range des nächsten Rebalance; **„Range & APR“** öffnet dasselbe Formular: automatisch oder
+  **von Hand, unten und oben verschieden weit**, dazu je Breite die APR und was nach den Rebalances bleibt.
+- **„Erhöhen“, „Verringern“, „Abholen“**, der **Modus** (Aus, Nur beobachten, Automatisch), Auto-Compound mit **„Jetzt compounden“**,
+  „Zusammensetzung des Werts“, Verlauf, „Jetzt neu aufstellen“, „Einstellungen“ (Auto-Compound, Wartezeit), „Schutz“, „Auflösen“, „Entfernen“.
+- **„Nur beobachten“ meldet** jetzt auch auf Solana, wenn eine Position aus der Range ist (einmal, nach der Wartezeit). „Aus“ lässt sie in Ruhe.
+
+**Anlegen (neu in 1.68.0)** geht wie bei den EVM-Pools:
+
+- **Beide Token** mit Betrag und den Knöpfen **25 %, 50 %, 75 %, Max** vom Guthaben (auch bei „Erhöhen“, beim Anlegen und Erhöhen auf den
+  EVM-Chains und beim Einzahlen in Vaults). „Max“ lässt bei SOL übrig, was Miete und Gebühren brauchen.
+- **Range:** ±0,5, ±1,5, ±3,5, ±10 %, ein freies Feld „± Prozent“ oder „Automatisch“, darunter die Preise, bei denen sie endet.
+- **Erwartete APR für deinen Betrag**, nicht mehr immer für 1.000 $.
+- **„Was es kostet“, vor dem Anlegen und aus dem Pool gelesen:** Fehlt dem Pool für die Range ein Tick- oder Bin-Array, steht groß da, was es
+  kostet, wie viel Prozent deines Einsatzes das sind und dass es nicht zurückkommt. Oft reicht eine etwas andere Range. Die Miete der Position
+  kommt beim Auflösen zurück. Reicht das SOL im Wallet nicht, steht es da, bevor du tippst.
 
 - **Reiter DEXe (ab 1.24.1):** Orca und Raydium haben dort eigene Kacheln (Chain Solana, Zahl deiner Positionen) mit
   einer Karte: Seite des DEX (öffnet sich ohne die Wallet der App), was eine Position dort tut, „Pools im Finder“
@@ -1954,33 +1994,33 @@ Gebühren und Rewards.
   konzentrierten Pools von Raydium aus DefiLlama; **„Im Bot anlegen“** zeigt die Pools des Paars bei diesem DEX (der
   aus dem Finder zuerst, markiert). Oder Reiter „Pools“ → „ETF & Aktien“ → beim Token **„Pools auf Solana“**. Die App fragt Raydium und Orca nach den
   Pools des Tokens (ab 1.000 $ Liquidität, die größten zuerst, mit Gebühr, TVL und APR der letzten 24 Stunden). Bei
-  einem Pool **„Anlegen“**: Token der Wallet und Betrag, Range um den Preis (±1 bis ±20 %, Standard ±5 %) und
+  einem Pool **„Anlegen“**: Beträge, Range (siehe oben) und
   wahlweise „Automatisch rebalancen und Erträge einzahlen“. Der Bot tauscht den passenden Teil in den anderen Token
   (über Jupiter, Raydium oder Relay wie beim Tauschen), legt die Position an und zahlt ein. Kosten: Gebühren und die
-  Miete der Position (etwa 0,01 SOL, kommt beim Auflösen zurück); fehlt bei Raydium ein Tick-Array für die Range,
-  kostet es einmalig etwa 0,027 SOL (bleibt im Pool, kommt nicht zurück; bei Orca weniger). Der Bot liest die Miete
+  Miete der Position (Raydium 0,003, Orca 0,005, Meteora 0,02 SOL, kommt beim Auflösen zurück); fehlt ein Tick- oder Bin-Array für die Range,
+  kostet es einmalig etwa 0,027 SOL (bleibt im Pool, kommt nicht zurück; bei Orca meist weniger). Der Bot liest die Miete
   an der Chain und rechnet sie beim Tausch und Einzahlen mit ein.
 - **Vorhandene Positionen:** Beim ersten Start mit einer Solana-Wallet sucht die App in ihr die Positionen von Orca
   und Raydium (deren NFTs) und ab 1.53.0 die von Meteora (siehe unten) und übernimmt sie im Modus „Nur beobachten“; ab 1.25.0 bei jedem Start (von Hand
   entfernte bleiben draußen). Später: **„Positionen der Solana-Wallet suchen“**, oder die Adresse der Position bzw.
   ihres NFTs eintragen (steht auf orca.so bzw. raydium.io bei der Position) und **„Hinzufügen“**. In der Web-App
   liefert der Solana-Knoten die Token-Konten nicht; dort fragt die App ab 1.25.0 Jupiter nach den Token der Wallet.
-- **Modus:** „Nur beobachten“ (Standard) oder **„Automatisch“** (mit Rückfrage; nur auf einem Gerät einschalten).
+- **Modus:** „Nur beobachten“ (Standard), „Aus“ (ab 1.68.0) oder **„Automatisch“** (mit Rückfrage; nur auf einem Gerät einschalten).
   Automatisch rebalanced der Bot, wenn der Preis länger als die **Wartezeit** außerhalb der Range liegt (ab 1.58.0 je
   Position einstellbar, neue 30 Sekunden; vorher fest 10 Minuten, die bestehende automatische Positionen behalten):
   Er zieht alles ab (mit
   Gebühren und Rewards), tauscht ins Verhältnis einer neuen Range um den Preis (Breite wie unter „Range“
   eingestellt) und zahlt wieder ein. Bei **Orca** bleibt es dieselbe Position (dasselbe NFT, nur die Range wird
   verschoben), bei **Raydium** schließt er sie und legt eine neue an (neues NFT). Die Erträge zahlt er automatisch
-  wieder ein, sobald es sich lohnt (siehe unten), oder alle 12, 24 bzw. 72 Stunden (ab 1 $), oder nie. Rewards in anderen Token als denen des Paars (z. B. ORCA,
+  wieder ein, sobald es sich lohnt (siehe unten), oder nach festen Stunden (ab 1 $), oder nie. Rewards in anderen Token als denen des Paars (z. B. ORCA,
   RAY oder ein Token des Projekts) tauscht er ab 1.53.0 bei Rebalance und Compound in den Token des Paars, von dem
   gerade weniger da ist (über Jupiter, Raydium oder Relay wie beim Tauschen), und zahlt sie mit ein. Ein Reward unter
   1 $, ohne Preis bei Jupiter oder ohne Weg zum Tauschen bleibt im Wallet; der Verlauf der Position nennt den Grund.
   „Abholen“ und „Auflösen“ lassen die Rewards wie bisher im Wallet.
-- **Knöpfe an der Karte:** „Abholen“ (Gebühren und Rewards ins Wallet), „Rebalance“ (sofort, auch in „Nur
+- **Knöpfe an der Karte:** „Abholen“ (Gebühren und Rewards ins Wallet), „Jetzt neu aufstellen“ (sofort, auch in „Nur
   beobachten“), „Auflösen“ (alles abziehen und die Position schließen; Token und Miete kommen ins Wallet, ab 1.58.0
-  auf Wunsch gleich alles in einem der beiden Token), „Schutz“ (Positions-Schutz, ab 1.58.0), dazu „Auf
-  Orca“ bzw. „Auf Raydium“, „Solscan“ und „Entfernen“ (nur aus der App).
+  auf Wunsch gleich alles in einem der beiden Token), „Schutz“ (Positions-Schutz, ab 1.58.0) und „Entfernen“ (nur aus der App);
+  „Auf Orca“ bzw. „Auf Raydium“ und „Solscan“ stehen unter „Zusammensetzung des Werts“.
 - **Geprüft vor dem Signieren:** Jede Transaktion ruft nur Orca bzw. Raydium, Token, Token-2022, Token-Konten,
   System, Compute-Budget und Memo auf, und die App simuliert sie vorher: Die Konten der Wallet bleiben ihre, und es
   geht höchstens ab, was der Schritt braucht (dazu Gebühren und Miete, zusammen höchstens 0,1 SOL). Beim Abziehen
@@ -2000,7 +2040,7 @@ Gebühren und Rewards.
   Hintergrund, in der Web-App nur, solange sie offen ist. „Wallet entfernen“ und „Solana-Wallet entfernen“ nehmen
   sie aus der App (auf der Chain bleiben sie).
 
-- **Erhöhen und Verringern:** An der Karte einer Solana-Position „Erhöhen“ (Beträge je Token, „Max“; ein Token
+- **Erhöhen und Verringern:** An der Karte einer Solana-Position „Erhöhen“ (Beträge je Token, 25/50/75 %/Max; ein Token
   allein wird ins Verhältnis getauscht) und „Verringern“ (10, 25, 50, 75 oder 100 %; 100 % schließt die Position).
 - **Genau abgerechnet:** Der Bot bucht jede Transaktion mit den Änderungen aus ihrer Simulation, gespeichert vor dem
   Senden. Nach einem Absturz oder wenn ein Knoten eine Signatur nicht mehr kennt, entscheidet der Zustand an der Chain,
@@ -2011,11 +2051,11 @@ Gebühren und Rewards.
 **Neu in 1.58.0: Solana-Positionen können jetzt fast alles, was der Bot auf den EVM-Chains kann** (Orca, Raydium und
 Meteora):
 
-- **Wartezeit** je Position (30 Sekunden bis 1 Stunde). Kommt der Preis vorher zurück, passiert nichts.
+- **Wartezeit** je Position (in Sekunden, unter „Einstellungen“). Kommt der Preis vorher zurück, passiert nichts.
 - **Tageslimit:** Das Limit für Rebalances in 24 Stunden (Optionen → „Bot und Telegram“, Standard 6) gilt je
-  Solana-Position. Ist es erreicht, wartet der Bot, meldet es einmal und nennt es an der Karte. „Rebalance“ von Hand
+  Solana-Position. Ist es erreicht, wartet der Bot, meldet es einmal und nennt es an der Karte. „Jetzt neu aufstellen“
   geht immer.
-- **„Range & APR“** (aufklappen an der Karte): je Breite die APR, solange der Preis in der Range liegt, und **Netto**,
+- **„Range & APR“** (Knopf an der Karte): je Breite die APR, solange der Preis in der Range liegt, und **Netto**,
   was nach den Verlusten durch Rebalances bleibt (wie auf den EVM-Chains, siehe „Welche Breite lohnt sich?“), dazu die
   Rebalances im Jahr. Die Gebühren des letzten Tages kommen von Orca bzw. Raydium **abzüglich des Anteils des
   Protokolls** (Orca 13 %, Raydium 16 %), bei Meteora aus dem Volumen des Pools; die Schwankung aus den Stundenkursen
@@ -3077,7 +3117,10 @@ Ende des letzten Blicks). Sparplan ab 1.52.0: `DcaBot.remindHours` (`remindHours
 Bot-Runner, Vaults über `cashVaults` aus dem Vault-Finder), Rückblick mit Zinsen (`reviewPortfolio(…, { cashApy })` →
 `review.cash`), Bitcoin immer mitgeladen (`marketRegime` → `book.market`, Werkzeug `market`), Funding aus
 `metaAndAssetCtxs` (`parseHyperliquidContexts` in `src/trading/candles.ts` → `CoinSignal.funding`,
-`openInterestUsd`). Gesamtguthaben über die Zeit: `src/app/worth-history.ts` (Speicher `gesamtwertVerlauf`).
+`openInterestUsd`). Gesamtguthaben über die Zeit: `src/app/worth-history.ts` (Speicher `gesamtwertVerlauf`, seit 1.68.0
+Fassung 2: je Blick alle Bestände mit Menge und Kurs, dazu die Ergebnisse der Positionen aus ihren eigenen Aufzeichnungen; `compare` zerlegt die
+Änderung in Ergebnis und Zahlung, `travelling` hält halbe Wege wie eine Bridge fest). `ui.ts` `worthNow` sammelt den Blick ein: Eine neue Quelle
+für Geld (Chain, Dienst) muss dort hinein, sonst zählt ihr Geld als ausgezahlt.
 Ab 1.30.1: eigene Anteile je Bot (`PortfolioCash.shares`, `ParkedVault.shares`; `cashShares`/`yieldShares` rechnen
 Bücher älterer Versionen einmal aus, `VaultTrader.planWithdraw(…, ownShares)`, `withdraw` gibt `burned`), das freie
 Geld der Portfolio-Trader ist über `spendable` → `portfolioReserved`/`workOutReserve` für alle anderen Bots gesperrt,
@@ -3250,6 +3293,15 @@ gibt es seit 2026 Transaktionen der Version 1, mit 0 lehnt der Knoten sie ab) un
 eines Raydium-Pools, echte Antworten der Pool-Schnittstellen, der Bot auf einer nachgespielten Chain: Rebalance,
 Absturz mitten im Rebalance, Anlegen); im App-Test liegen die Konten von Orca im `SolanaMock`. Die Instruktionen sind
 an Mainnet als echte Besitzer simuliert (nichts gesendet).
+
+Karten und Geld (ab 1.68.0): `src/app/position-card.ts` enthält die Bausteine der Positionskarte (`positionHead`, `positionHero`, `rangeBlock`,
+`opsRow`, `modeSection`, `compoundInfo`, `valueParts`, `eventLine`) und `shareButtons`; `slotCard` in `ui.ts` und `card` in
+`solana-positions-ui.ts` bauen beide daraus: Wer das Aussehen ändert, ändert es dort für beide. Eigene Range: `rangeBelow`/`rangeAbove` am Slot,
+`rangeOf`, `setRange` (`rangePercent` bleibt die gleich dichte ±Breite, `equalWidth`), Meteora über `binsAround`. `createLook` liest vor dem
+Anlegen Range, Miete und fehlende Arrays; `liveApr`/`wantRanges` für „APR live“. Gewinn und Verlust: `putIn` (was Anlegen und Erhöhen aus der
+Wallet nahm), `own` in `send` (Miete der eigenen Konten ist kein Geld der Position), `bookForeignFlows` (`src/pnl.ts`) für Änderungen außerhalb,
+nach jeder eigenen Transaktion `touched`. **Prüfung gegen das wirkliche Vermögen:** `ONLY=result npx tsx e2e/solana-positions-test.ts`,
+`e2e/solana-meteora-positions-test.ts`, `ONLY=U7 npm run e2e:uniswap` (mit `LOG=1` Schritt für Schritt).
 
 Einstellungen und Rechnung (ab 1.58.0): `decide` in `SolanaPositions` (Wartezeit, `holdOf`: `limit` bzw. `guard`,
 `compoundDue`), `src/app/solana-market.ts` (`SolanaCandles` über GeckoTerminal, `solanaRangeTable` aus Liquidität am

@@ -1266,7 +1266,7 @@ export class SolanaPositions {
       stats.payout,
     );
     if (putIn) {
-      if (putIn.open) recordOpening(stats, { at: putIn.at, usd: worthOf(putIn.spentA, putIn.spentB) + openingSol }, value);
+      if (putIn.open) recordOpening(stats, { at: putIn.at, usd: worthOf(putIn.spentA, putIn.spentB) + openingSol }, value, true);
       slot.putIn = undefined;
       booked = true;
     }

@@ -40,6 +40,16 @@ test('Anlegen in der App: der Weg hinein ist der erste Verlust', () => {
   near(view.range, 0, 'der Rest ist nicht die Range');
   // a second time it changes nothing
   assert.equal(recordOpening(stats, { at: T0, usd: 9000 }, 1), false);
+  // the first look was faster than the sum: it goes in front all the same
+  const late = emptyStats('USD', T0);
+  observed(late, first, T0 + 500);
+  addSample(late, worth(first), T0 + 500);
+  assert.ok(recordOpening(late, { at: T0, usd: 6000 }, worth(first)));
+  near(gain(late, T0 + 60_000, worth(first)), -15);
+  near(earningsView(late.earn, worth(first), late.gas, late.payout, T0 + 60_000)!.entry, 15);
+  // something else moved in the wallet at the same time: not taken for the price of the position
+  assert.equal(recordOpening(emptyStats('USD', T0), { at: T0, usd: 500 }, worth(first)), false);
+  assert.equal(recordOpening(emptyStats('USD', T0), { at: T0, usd: 60_000 }, worth(first)), false);
 });
 
 test('Erhöhen: eingezahltes Geld ist kein Gewinn, seine Kosten sind Verlust', () => {

@@ -163,6 +163,41 @@ export function compoundInfo(text: string, onNow: (() => void) | undefined): HTM
   );
 }
 
+/** One position in the short list of the overview; a tap opens its card. */
+export function summaryRow(options: {
+  logos: Node | null;
+  title: string;
+  sub: string;
+  amounts?: string;
+  open?: { logo: Node | null; text: string };
+  value: string;
+  result: Node | null;
+  apr?: string;
+  badge: Node;
+  onOpen: () => void;
+}): HTMLElement {
+  return h(
+    'button',
+    { type: 'button', class: 'summary-row', onclick: options.onOpen },
+    options.logos,
+    h(
+      'span',
+      { class: 'summary-main' },
+      h('strong', {}, options.title),
+      h('span', { class: 'small muted' }, options.sub),
+      options.amounts ? h('span', { class: 'small muted summary-amounts' }, options.amounts) : null,
+      options.open ? h('span', { class: 'summary-rewards' }, options.open.logo, options.open.text) : null,
+    ),
+    h(
+      'span',
+      { class: 'summary-side' },
+      h('strong', {}, options.value),
+      options.result,
+      h('span', { class: 'summary-meta' }, options.apr ? h('span', { class: 'small good' }, `APR ${options.apr}`) : null, options.badge),
+    ),
+  );
+}
+
 export interface ValuePart {
   label: string;
   /** "123,45 $ · 98 %" */
