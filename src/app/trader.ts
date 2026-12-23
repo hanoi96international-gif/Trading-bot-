@@ -54,7 +54,7 @@ import {
   sqrtPriceX96AtTick,
   swapData as v4SwapData,
 } from '../uniswap-v4.ts';
-import type { PoolDepth } from '../gauge-pools.ts';
+import { type PoolDepth, ramsesFeeShare } from '../gauge-pools.ts';
 import { isOffMarket, marketGap, offMarketWarning } from '../pool-health.ts';
 import type { V4KeyParts } from '../pool-sources.ts';
 import { type AggregatorId, type AggregatorRoute, type SwapAggregator, sourceName } from './aggregator.ts';
@@ -75,6 +75,8 @@ const nft = lazyInterface(NFT_APPROVE_ABI);
 const gaugeIface = lazyInterface(GAUGE_ABI);
 /** Below this share of the value a swap to the ratio is not worth its gas. */
 const DUST_FRACTION = 0.001;
+/** slot0() of a pool. */
+const SLOT0_CALL = '0x3850c7bd';
 /** Rough gas of each step, only for the "at most" line and the balance check before anything is sent. */
 const GAS = { wrap: 60_000n, approve: 70_000n, swap: 260_000n, unwrap: 60_000n, mint: 600_000n, stake: 450_000n };
 /**
@@ -910,12 +912,16 @@ export class Trader {
     // what the pool holds now (Uniswap V4 keeps the tokens of all its pools in one place: not known there)
     const holds = (token: string) =>
       isV3Style(dex) ? (new Contract(token, ERC20_ABI, this.wallet.provider(chainId)).balanceOf(found.pool) as Promise<bigint>).catch(() => undefined) : undefined;
-    const [active, token0, token1, held0, held1] = await Promise.all([
+    // Ramses: what its positions get of the swap fee differs from pool to pool
+    const feeShare =
+      dex === 'ramses-v3' ? this.wallet.provider(chainId).call({ to: found.pool, data: SLOT0_CALL }).then(ramsesFeeShare).catch(() => undefined) : undefined;
+    const [active, token0, token1, held0, held1, lpFeeShare] = await Promise.all([
       liquidity,
       this.tokenRef(chainId, found.address0),
       this.tokenRef(chainId, found.address1),
       holds(found.address0),
       holds(found.address1),
+      feeShare,
     ]);
     const [usd0, usd1] = await Promise.all([this.usd(chainId, token0.address), this.usd(chainId, token1.address)]);
     return {
@@ -930,6 +936,7 @@ export class Trader {
       ...(held0 !== undefined && held1 !== undefined ? { held0, held1 } : {}),
       address: found.pool,
       fee: found.fee,
+      ...(lpFeeShare !== undefined ? { lpFeeShare } : {}),
     };
   }
 

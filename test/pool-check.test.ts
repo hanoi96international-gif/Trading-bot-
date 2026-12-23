@@ -3,8 +3,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { AbiCoder } from 'ethers';
 import { LIVE_FRESH_MS, LIVE_SOLANA, LiveTradingReader, parseLiveTrading } from '../src/app/live-trading.ts';
 import type { ApiRequest } from '../src/app/device.ts';
+import { ramsesFeeShare } from '../src/gauge-pools.ts';
 import { checkedPool } from '../src/pool-check.ts';
 import { mergePools } from '../src/pool-sources.ts';
 import { type FinderPool, type YieldPool, dailyPer1000, feesPerDay, finderPools } from '../src/pools.ts';
@@ -118,6 +120,13 @@ test("Ramses changes the fee of its pools: the chain's counts, not the one in th
   const pons = pool({ bot: 'ramses-v3', chainId: '4663', sources: ['geckoterminal'], fee: 10_000, tvlUsd: 406_057, apy: 1_939, apyBase: 1_939, volumeUsd1d: 2_876_353 });
   near(checkedPool(pons, { heldUsd: 402_471, fee: 1_000, live: { volumeUsd1d: 2_793_701, recent: 1 } }).apy, 193.9);
   assert.equal(checkedPool(pons, { heldUsd: 402_471, fee: 10_000 }), pons);
+  assert.equal(checkedPool(pons, { heldUsd: 402_471, fee: 10_000, lpFeeShare: 0.75 }), pons, 'the share the list reckons with');
+  // QQQ/USDG: a half of the fee goes to the protocol there, not a quarter
+  near(checkedPool(pons, { heldUsd: 402_471, fee: 10_000, lpFeeShare: 0.5 }).apy, 1_292.7);
+  // slot0.feeProtocol in millionths
+  const slot0 = (feeProtocol: number) => AbiCoder.defaultAbiCoder().encode(['uint160', 'int24', 'uint16', 'uint16', 'uint16', 'uint24', 'bool'], [1n << 96n, 0, 0, 1, 1, feeProtocol, true]);
+  assert.deepEqual([250_000, 500_000, 1_000_000].map((share) => ramsesFeeShare(slot0(share))), [0.75, 0.5, 0]);
+  assert.equal(ramsesFeeShare('0x'), undefined);
 });
 
 test("DefiLlama's fee APRs of Orca and Raydium are the whole swap fee: the finder shows the liquidity's part", () => {
@@ -168,6 +177,36 @@ test("a pool read from the chain: its TVL and APRs count, not DefiLlama's of ano
   // about the same money: DefiLlama's numbers stay
   const [kept] = mergePools([llama], [[chain(4_500_000)]]);
   assert.deepEqual([kept!.tvlUsd, kept!.apy], [4_684_215, 122.9]);
+});
+
+test("a pool read from the chain: the gauge's rewards count where DefiLlama's are days old or wrong (HYBR/WHYPE)", () => {
+  const tokens = ['0x4200000000000000000000000000000000000006', '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'];
+  const at = { chain: 'Ethereum', chainId: '1', project: 'aero-slipstream', bot: 'aero' as const, tokens, fee: undefined, tickSpacing: 50, tvlUsd: 11_571 };
+  const llama = pool({ ...at, id: 'llama', apy: 420, apyBase: 4, apyReward: 416 });
+  const chain = (rewardsUsdYear: number | undefined) =>
+    pool({ ...at, id: 'chain', address: '0x0BA17E3F3fAbc26Da2819c162C9e2298B8667275', apy: 0, apyBase: undefined, apyReward: undefined, sources: ['chain'], gauge: { ranges: [], stakedShare: 0.9, reward: 'AERO', rewardsUsdYear } });
+  const taken = mergePools([llama], [[chain(7_218)]])[0]!;
+  assert.ok(Math.abs(taken.apyReward! - 62.4) < 0.1 && Math.abs(taken.apy - 66.4) < 0.1, `${taken.apyReward} ${taken.apy}`);
+  // about the same, or no rate (the hour before the new week's): DefiLlama's stay
+  for (const year of [46_000, 0, undefined]) assert.equal(mergePools([llama], [[chain(year)]])[0]!.apyReward, 416);
+});
+
+test('Pharaoh and Ramses: rewards, fee and the share of the positions from the chain, not DefiLlama, and no mean of its own (SAVAX/WAVAX)', () => {
+  const tokens = ['0x2b2c81e08f1af8835a78bb2a90ae924ace0ea4be', '0xb31f66aa3c1e785363f0875a1b74e27b85fd66c7'];
+  const at = { chain: 'Avalanche', chainId: '43114', project: 'pharaoh-v3', bot: 'pharaoh-v3' as const, tokens, tvlUsd: 1_167_294 };
+  const llama = pool({ ...at, id: 'llama', fee: 100, tickSpacing: undefined, apy: 42.46, apyBase: 12.37, apyReward: 30.09, apyMean30d: 1434.5, apyBase7d: 0, volumeUsd1d: 80_654 });
+  const chain = (lpFeeShare: number) =>
+    pool({ ...at, id: 'chain', address: '0x65B9016c376604Fe0aF38c1E336Ffcec0F8ecBbD', fee: undefined, tickSpacing: 1, apy: 0.5, apyBase: undefined, apyReward: 0.5, volumeUsd1d: undefined, sources: ['chain'], gauge: { ranges: [], stakedShare: 1, reward: 'PHAR', plain: 'position', rewardsFromChain: true, rewardsUsdYear: 5_835, swapFee: 100, lpFeeShare } });
+  const kept = mergePools([llama], [[chain(0.75)]])[0]!;
+  // 80,654 $ × 0.01 % × 75 % a day
+  assert.ok(Math.abs(kept.apyBase! - 0.189) < 0.001 && Math.abs(kept.apyReward! - 0.5) < 0.001 && Math.abs(kept.apy - 0.689) < 0.001, `${kept.apyBase} ${kept.apyReward}`);
+  assert.ok(Math.abs(kept.gauge!.feesUsdYear! - 2_208) < 1);
+  assert.deepEqual([kept.apyMean30d, kept.apyBase7d], [undefined, undefined]);
+  // the chain not read: DefiLlama's numbers alone are not shown
+  assert.deepEqual(mergePools([llama], []), []);
+  // all fees to the voters
+  const none = mergePools([llama], [[chain(0)]])[0]!;
+  assert.deepEqual([none.apyBase, none.feesUsd1d, none.gauge!.feesUsdYear], [0, 0, undefined]);
 });
 
 test("DexScreener's live numbers: one call for the pools of a chain, kept for a while, no answer is no number", async () => {

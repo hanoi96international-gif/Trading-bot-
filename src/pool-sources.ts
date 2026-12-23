@@ -911,13 +911,59 @@ function matchLlama(candidates: FinderPool[] | undefined, pool: FinderPool): Fin
 }
 
 /**
+ * DefiLlama's numbers of a pool the app read from the chain, where the chain says otherwise. Its rewards: they are the
+ * gauge's rate over the TVL, on 23.12.2026 in the median the same as DefiLlama's on Aero, Blackhole, Thena, KittenSwap
+ * and Supernova. But DefiLlama keeps the numbers of small pools for days (USDC/cbBTC on Ethereum 416 % instead of 62 %)
+ * and has single ones wrong (HYBR/WHYPE 332 % instead of 6 %). No rate at all may be the hour before the new week's.
+ */
+function takeChain(target: FinderPool, other: FinderPool): void {
+  if (other.sources?.[0] !== 'chain' || target.sources?.[0] !== 'defillama' || !(other.tvlUsd > 0) || !(target.tvlUsd > 0)) return;
+  takeChainTvl(target, other);
+  const year = other.gauge?.rewardsUsdYear;
+  if (!year) return;
+  const reward = (year / target.tvlUsd) * 100;
+  const shown = target.apyReward ?? 0;
+  if (shown * SAME_TVL <= reward && reward * SAME_TVL <= shown) return;
+  target.apy += reward - shown;
+  target.apyReward = reward;
+}
+
+/** A DefiLlama entry of Pharaoh or Ramses the chain was not read for: no numbers worth showing (see ownNumbers). */
+const unread = (pool: FinderPool): boolean =>
+  (pool.bot === 'pharaoh-v3' || pool.bot === 'ramses-v3') && pool.sources?.[0] === 'defillama' && !pool.gauge?.rewardsFromChain;
+
+/**
+ * Pharaoh and Ramses: DefiLlama's APRs are not the pools' (on 23.12.2026 SAVAX/WAVAX 30 % rewards instead of 0.5 %, and
+ * single fee APRs more than 100 times the whole swap fee; its 30-day mean there 1,435 %). So the rewards are the
+ * gauge's, the fees the volume times the fee and the share the pool leaves its positions, all read from the chain, and
+ * there is no mean.
+ */
+function ownNumbers(pool: FinderPool): void {
+  const gauge = pool.gauge;
+  if (!gauge?.rewardsFromChain || !(pool.tvlUsd > 0)) return;
+  const { swapFee, lpFeeShare } = gauge;
+  const fees =
+    lpFeeShare === 0
+      ? 0
+      : pool.volumeUsd1d !== undefined && swapFee !== undefined && lpFeeShare !== undefined
+        ? ((pool.volumeUsd1d * swapFee) / 1_000_000) * lpFeeShare
+        : undefined;
+  pool.feesUsd1d = fees;
+  pool.apyBase = fees === undefined ? undefined : (fees * 36_500) / pool.tvlUsd;
+  pool.apyReward = gauge.rewardsUsdYear === undefined ? undefined : (gauge.rewardsUsdYear / pool.tvlUsd) * 100;
+  pool.apy = (pool.apyBase ?? 0) + (pool.apyReward ?? 0);
+  if (fees) pool.gauge = { ...gauge, feesUsdYear: fees * 365 };
+  delete pool.apyMean30d;
+  delete pool.apyBase7d;
+}
+
+/**
  * DefiLlama's TVL of a pool the app read from the chain is another one: the chain's counts, with its APRs (WETH/VVV on
  * Aero 4.7 million $ at DefiLlama on 23.12.2026, 2.5 million $ on the chain; its rewards then earn twice as much).
  * Fees the chain's reading does not know stay DefiLlama's: spread over more money, but never more APR for less (the
  * money may have left with its part of the fees, as in src/pool-check.ts).
  */
 function takeChainTvl(target: FinderPool, other: FinderPool): void {
-  if (other.sources?.[0] !== 'chain' || target.sources?.[0] !== 'defillama' || !(other.tvlUsd > 0) || !(target.tvlUsd > 0)) return;
   const ratio = target.tvlUsd / other.tvlUsd;
   if (ratio >= SAME_TVL && ratio <= 1 / SAME_TVL) return;
   const scaled = (apr: number | undefined) => (apr === undefined ? undefined : apr * ratio);
@@ -935,7 +981,7 @@ function enrich(target: FinderPool, other: FinderPool): void {
   const source = other.sources?.[0];
   if (source && !target.sources?.includes(source)) target.sources = [...(target.sources ?? ['defillama']), source];
   target.address ??= other.address;
-  takeChainTvl(target, other);
+  takeChain(target, other);
   target.feesUsd1d ??= other.feesUsd1d;
   target.volumeUsd1d ??= other.volumeUsd1d;
   target.volumeUsd7d ??= other.volumeUsd7d;
@@ -1006,13 +1052,15 @@ export function mergePools(llama: readonly FinderPool[], others: readonly Finder
     const pool = byAddress.get(`${mark.chainId}|${mark.address}`);
     if (pool) pool.trending = true;
   }
+  for (const pool of result) ownNumbers(pool);
+  const shown = result.filter((pool) => !unread(pool));
   // Merkl's rewards on top where the shown numbers do not have them yet
-  for (const pool of result) {
+  for (const pool of shown) {
     const primary = pool.sources?.[0] ?? 'defillama';
     if (!pool.merkl || primary === 'merkl' || primary === 'kyberswap') continue;
     if (primary === 'defillama' && (pool.apyReward ?? 0) > 0) continue;
     pool.apyReward = (pool.apyReward ?? 0) + pool.merkl.apr;
     pool.apy += pool.merkl.apr;
   }
-  return result;
+  return shown;
 }

@@ -63,7 +63,7 @@ const CHEF_ABI = lazyInterface([
   'function getLatestPeriodInfo(address pool) view returns (uint256 cakePerSecond, uint256 endTime)',
 ]);
 const LM_ABI = lazyInterface(['function lmPool() view returns (address)', 'function lmLiquidity() view returns (uint128)']);
-/** slot0 of a PancakeSwap V3 pool: the protocol's share of the swap fee in its sixth word. */
+/** slot0 of a PancakeSwap V3 or Ramses V3 pool: the protocol's share of the swap fee in its sixth word. */
 const PANCAKE_POOL_ABI = lazyInterface([
   'function slot0() view returns (uint160 sqrtPriceX96, int24 tick, uint16 observationIndex, uint16 observationCardinality, uint16 observationCardinalityNext, uint32 feeProtocol, bool unlocked)',
 ]);
@@ -72,6 +72,11 @@ const PANCAKE_POOL_ABI = lazyInterface([
  * token1 high), in ten-thousandths ("feeAmount * feeProtocol / PROTOCOL_FEE_DENOMINATOR" in swap).
  */
 const PROTOCOL_FEE_DENOMINATOR = 10_000;
+/**
+ * Ramses V3 (Pharaoh, Ramses): slot0.feeProtocol is the share of the swap fee the positions do not get, in millionths:
+ * all of it in the pools the voters pay much for, a half or a quarter in the others (read on 23.12.2026).
+ */
+const RAMSES_FEE_DENOMINATOR = 1_000_000;
 /** Algebra Integral: the pool, its plugin's farm (virtual pool) and the factory's pool of a pair. */
 const ALGEBRA_POOL_ABI = lazyInterface([
   'function globalState() view returns (uint160 price, int24 tick, uint16 lastFee, uint8 pluginConfig, uint16 communityFee, bool unlocked)',
@@ -203,8 +208,8 @@ export interface GaugePoolRead {
   volume0PerDay?: number;
   volume1PerDay?: number;
   /**
-   * PancakeSwap: the share of the swap fee the liquidity keeps (0 … 1, the mean of both directions), the rest goes to
-   * the protocol; undefined: all of it (or not read).
+   * PancakeSwap (the mean of both directions), Pharaoh, Ramses: the share of the swap fee the liquidity keeps (0 … 1),
+   * the rest goes to the protocol or the voters; undefined: all of it (or not read).
    */
   lpFeeShare?: number;
 }
@@ -458,6 +463,8 @@ export async function scanGaugePools(call: MulticallFn, target: GaugeDexTarget, 
       const rate = uint(RAMSES_GAUGE_ABI, 'rewardRate', at(7));
       if (rate !== undefined) read.emissionsPerSecond = Number(rate);
       read.stakedLiquidity = liquidity;
+      const share = ramsesFeeShare(at(0));
+      if (share !== undefined) read.lpFeeShare = share;
     } else if (target.classic) {
       const rate = uint(GAUGE_ABI, 'rewardRate', at(7));
       const finish = uint(GAUGE_ABI, 'periodFinish', at(8));
@@ -762,6 +769,12 @@ async function scanChefPools(call: MulticallFn, target: GaugeDexTarget, chef: st
   return finishScan(target, memory, tokenSet, reads, length);
 }
 
+/** The share of the swap fee the positions of a Ramses V3 pool get, from the answer of its slot0(). */
+export function ramsesFeeShare(slot0: string | undefined): number | undefined {
+  const slot = decode(PANCAKE_POOL_ABI, 'slot0', slot0);
+  return slot ? 1 - Math.min(Number(slot[5] as bigint) / RAMSES_FEE_DENOMINATOR, 1) : undefined;
+}
+
 /** The share of a swap's fee the liquidity keeps from PancakeSwap's feeProtocol (both directions, mean). */
 export function feeShareOf(feeProtocol: number): number | undefined {
   const share0 = (feeProtocol % 65_536) / PROTOCOL_FEE_DENOMINATOR;
@@ -992,7 +1005,7 @@ export function gaugeFinderPools(scan: GaugeScan, names: GaugeFinderNames, minTv
         reward: names.reward,
         ...(scan.target.masterChef ? { farm: 'masterchef' as const } : scan.target.algebraFarms ? { farm: 'algebra' as const } : {}),
         // Ramses V3: the gauge pays every position in range, read from the chain
-        ...(scan.target.voter ? { plain: 'position' as const, rewardsFromChain: true } : {}),
+        ...(scan.target.voter ? { plain: 'position' as const, rewardsFromChain: true, swapFee: read.fee } : {}),
         ...(read.lpFeeShare !== undefined ? { lpFeeShare: read.lpFeeShare } : {}),
       },
     });
@@ -1021,6 +1034,8 @@ export interface PoolDepth {
   /** The pool's address (Uniswap V4: its id) and its swap fee now, in millionths. */
   address?: string;
   fee?: number;
+  /** Ramses: the share of the swap fee its positions get, read at the pool. */
+  lpFeeShare?: number;
   /** What was traded in it in the 24 hours up to now, where that was asked. */
   live?: LiveTrading;
 }

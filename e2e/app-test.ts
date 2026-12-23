@@ -436,12 +436,12 @@ function fakeNative({ contractsJson, finderTokensJson, searchedKey }: { contract
       });
       // the WETH/USDC pools of the local chain (standing in for Base): their real token addresses and keys
       const local = JSON.parse(finderTokensJson) as string[];
-      // (TVL as the local chain holds it: where it differs by more than a fifth, the chain's numbers would count)
+      // (TVL and rewards as the local chain has them: where they differ by more than a fifth, the chain's count)
       const list = [
         pool('btc-aero', 'Base', 'aero-slipstream', 'cbBTC-USDC', 40 + calls, 35, 12_000_000),
         pool('btc-uni', 'Arbitrum', 'uniswap-v3', 'WBTC-WETH', 22, 18, 40_000_000),
-        { ...pool('eth-aero', 'Base', 'aero-slipstream', 'WETH-USDC', 55, 48, 12_600_000), underlyingTokens: local, poolMeta: 'CL100 - dynamic fee' },
-        { ...pool('eth-aero-50', 'Base', 'aero-slipstream', 'WETH-USDC', 84, 75, 3_100_000), underlyingTokens: local, poolMeta: 'CL50 - dynamic fee' },
+        { ...pool('eth-aero', 'Base', 'aero-slipstream', 'WETH-USDC', 55, 48, 12_600_000), apyBase: 52.5, apyReward: 2.5, underlyingTokens: local, poolMeta: 'CL100 - dynamic fee' },
+        { ...pool('eth-aero-50', 'Base', 'aero-slipstream', 'WETH-USDC', 84, 75, 3_100_000), apyBase: 73.8, apyReward: 10.2, underlyingTokens: local, poolMeta: 'CL50 - dynamic fee' },
         // its 30-day mean (80 %) is far above the last days (12 %): distorted, it does not count
         pool('xrp', 'BSC', 'pancakeswap-amm-v3', 'XRP-USDT', 12, 80, 900_000),
         pool('eur', 'Base', 'aero-slipstream', 'EURC-USDC', 9, 8, 3_000_000),
@@ -4206,7 +4206,8 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
     // the pool goes to the end of the list
     await page.evaluate(() => localStorage.setItem('__spyxTvl', '3000000'));
     await refreshFinder(finder);
-    await until('Liste mit dem geleerten Pool', async () => (await yieldCalls()) === before + 2, 20);
+    // (the finder also reads by itself every few minutes)
+    await until('Liste mit dem geleerten Pool', async () => (await yieldCalls()) >= before + 2, 20);
     await until('geleerter Pool erkannt', async () => (await meteora.locator('.tag-emptied').count()) === 1, 60);
     assert.match(plain(await meteora.locator('p.pool-check').textContent()), /^Fast leer: Im Pool liegen nur noch 12\d\.\d{3}(,\d+)? \$ statt 3\.000\.000(,\d+)? \$\. Das Geld, das die \d+(,\d+)? % verdient hat, ist abgezogen\.$/);
     assert.match(plain(await meteora.locator('.pool-apr').innerText()), /gilt nicht mehr/);
@@ -4245,7 +4246,7 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
       localStorage.removeItem('__spyxTvl');
     });
     await refreshFinder(finder);
-    await until('ohne die Solana-Pools', async () => (await yieldCalls()) === before + 3, 20);
+    await until('ohne die Solana-Pools', async () => /13 Einträge von DefiLlama/.test(await finder.innerText()), 120);
 
     // a Meteora pool of GLDx/USDC pays 90 % where the position's Orca pool pays 30 % (35 % less Orca's 13 % of the fees):
     // its card says so

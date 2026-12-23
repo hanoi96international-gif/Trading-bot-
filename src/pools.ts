@@ -120,10 +120,12 @@ export interface GaugeAprs {
    */
   farm?: 'masterchef' | 'algebra' | 'fables';
   /**
-   * PancakeSwap: the share of the swap fee the liquidity keeps (read at the pool), the rest goes to the protocol.
-   * `feesUsdYear` is already after it.
+   * PancakeSwap, Pharaoh, Ramses: the share of the swap fee the liquidity keeps (read at the pool), the rest goes to
+   * the protocol or the voters. `feesUsdYear` is already after it.
    */
   lpFeeShare?: number;
+  /** Pharaoh, Ramses: the pool's swap fee now, in millionths (`lpFeeShare` of it goes to the positions). */
+  swapFee?: number;
   /** Staked APR in percent that does not depend on the width of the range (Fables: the in-range average). */
   flatApr?: number;
   /**

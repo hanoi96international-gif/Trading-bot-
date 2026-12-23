@@ -536,6 +536,11 @@ meist mehr als das Doppelte, die echte APR ist dort höher.
   die Quelle deutlich ab, rechnen APR, „APR je Range“, TVL, Volumen und „1.000 $ → /Tag“ mit den nachgeprüften Zahlen. Auf
   der Karte steht dann „Nachgeprüft: …“ und was die Quelle nennt. Geprüft werden die Karten, die du ansiehst; die Liste
   ordnet sich danach neu. Die Mittel über 7 und 30 Tage bleiben die der Quelle.
+- **Rewards kommen von der Chain,** sobald die App den Gauge oder die Farm dort gelesen hat. DefiLlama hält die Zahlen
+  kleiner Pools oft tagelang fest und hat einzelne falsch. Bei **Pharaoh und Ramses** stimmten dort weder Rewards noch
+  Gebühren (WAVAX/USDC 316 % statt 64 %, SAVAX/WAVAX 42 % statt 0,7 %): Die App rechnet sie jetzt ganz selbst, mit der
+  Rate des Gauges und dem Teil der Gebühren, den der Pool den Positionen lässt (bei vielen 0 %). Ein Mittel über 30 Tage
+  gibt es für sie nicht.
 - **„Fast leer“:** Ist das Geld abgezogen und der Handel weg, ist die APR durchgestrichen und der Pool steht am Ende der
   Liste. Beim Anlegen steht der Hinweis noch einmal. Der Pool-Wechsler zieht in solche Pools nicht um, auch nicht in Pools,
   die nachgeprüft nicht mehr besser sind.
@@ -3234,7 +3239,9 @@ oder Handel unbekannt) oder unter der Hälfte mit weniger als der halben APR. `R
 (`CHECK_FRESH_MS`), `checkedAll` gibt `rankPools` die Liste damit; gelesen wird immer mit den Zahlen der Quelle, denn sie
 unterscheiden die Pools eines Paars. Schwellen und Messung: `notes/apr-pruefung/README.md`, nachrechnen mit
 `regel-probe.ts` dort. `SOLANA_LP_SHARE` (`src/pools.ts`) ist der Anteil der Liquidität an der Gebühr bei Orca und Raydium,
-`takeChainTvl` (`src/pool-sources.ts`) nimmt für Aero das TVL der Chain statt DefiLlamas. Der Preis im Pool gegen die Dollarkurse steht in `src/pool-health.ts` (`marketGap`, `isOffMarket` ab
+`takeChain` (`src/pool-sources.ts`) nimmt TVL und Rewards der Chain, wo sie mehr als ein Fünftel neben
+DefiLlama liegen, `ownNumbers` rechnet Pharaoh und Ramses ganz von der Chain (`swapFee`, `lpFeeShare` aus `slot0`); ohne
+Lesung fehlen deren Pools. Der Preis im Pool gegen die Dollarkurse steht in `src/pool-health.ts` (`marketGap`, `isOffMarket` ab
 `OFF_MARKET` 2 % + Gebühr, nach oben und unten gleich weit): `Trader.planCreate` hängt die Warnung an den Plan, Solana
 fragt `SolanaPositions.marketGap` im Dialog und nimmt erst das zweite „Anlegen“ an, `findPool` und `poorTarget`
 (`bot-runner.ts`) halten den Pool-Wechsler heraus. Meteoras Paar für „Im Bot anlegen“ findet `meteoraOffers` über

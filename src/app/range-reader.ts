@@ -84,7 +84,8 @@ export class RangeReader {
     if (!known?.depth || pool.check || this.now() - known.at >= CHECK_FRESH_MS) return pool;
     if (known.checked?.from !== pool) {
       const heldUsd = 'binStep' in known.depth ? known.depth.heldUsd : depthDollars(known.depth);
-      known.checked = { from: pool, to: checkedPool(pool, { heldUsd, fee: 'fee' in known.depth ? known.depth.fee : undefined, live: known.depth.live }) };
+      const { fee, lpFeeShare } = 'liquidity' in known.depth ? known.depth : {};
+      known.checked = { from: pool, to: checkedPool(pool, { heldUsd, fee, lpFeeShare, live: known.depth.live }) };
     }
     return known.checked.to;
   }

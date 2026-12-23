@@ -62,4 +62,27 @@ gesetzt: ORE/GLDX (DexScreener nennt 30 Mio. $ am Tag, in den letzten 6 Stunden 
 nicht, zu Uniswap V4 auf Arbitrum und Polygon kam nichts. Bei Uniswap V4 weicht KyberSwaps TVL von DexScreeners ab (Base 10 von
 12, Robinhood 4 von 8 Pools); wer recht hat, ist offen.
 
-**Noch nicht geprüft:** Rewards (Merkl, Farmen), Ø 30 Tage, „APR je Range“ gegen echte Positionen.
+## Rewards und Ø 30 Tage (23.12.2026, `vergleich-rewards.ts`)
+
+Rewards in Dollar je Jahr, DefiLlama gegen die Rate an der Chain:
+
+| DEX | Median DefiLlama/Chain | mehr als 1,5-fach daneben |
+|---|---|---|
+| Aero (alle Chains) | 1,00 | 7 von 231, alle klein: DefiLlamas letzter Wert war dort bis zu 6 Tage alt |
+| Blackhole, Thena, Supernova, KittenSwap | 1,00 (0,98 bei KittenSwap) | 0 von 26 |
+| Hybra | 1,29 (die App zählt rHYBR zu 80 %) | 1 von 9: HYBR/WHYPE 168.401 $ statt 2.292 $ |
+| Pharaoh | 4,06 | 3 von 4 |
+| Ramses auf HyperEVM | 3,04 | 12 von 13 |
+
+- Pharaoh und Ramses an den Gauges nachgelesen: Die Rate mal eine Woche ist genau die Menge, die der Gauge für diese Woche
+  führt, die Wochen davor liegen in derselben Höhe, und außer PHAR bzw. RAM zahlt er nichts. DefiLlama nennt also falsche
+  Rewards. Auch die Gebühren: ZAMA/USDC 1.006 % APR, wo die ganze Tauschgebühr 58 % wäre.
+- **Anteil der Positionen an der Gebühr** (Ramses V3, `slot0.feeProtocol` in Millionsteln): 0 % in den Pools mit vielen Rewards
+  (alle großen auf Avalanche), 50 % oder 75 % in den anderen. Auf der Robinhood Chain 75 % bei 15 und 50 % bei 5 Pools
+  (SPCX, LLY, QQQ, GOOGL, COST gegen USDG): Dort zeigte die App die Hälfte zu viel.
+- **Merkl:** 30 Pools, gezeigte APR zu „Rewards je Tag × 365 / TVL“ im Median 1,15. Merkl teilt durch die Liquidität, die es
+  zählt, nicht durch das ganze TVL (SPY/HIMS 190 % gegen 67 %).
+- **Ø 30 Tage:** 80 von 2.762 Pools gegen das einfache Mittel aus DefiLlamas Tagesverlauf: Median 0,99, vier mehr als 1,5-fach
+  daneben; bei allen vieren liegt das Mittel des Verlaufs weit über seinem Median (einzelne sehr hohe Tage).
+
+**Noch nicht geprüft:** „APR je Range“ gegen echte Positionen.

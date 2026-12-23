@@ -289,7 +289,7 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
         'summary',
         {},
         `${fables ? 'Die echte APR kann darunter liegen, auch 0' : 'Gilt nur, solange der Preis in der Range bleibt'}. ` +
-          (gauge.tick !== undefined && !keeps ? `aero.xyz zeigt ${bigPercent(gauge.tick)} (engste Range, eine Tick-Spanne). ` : ''),
+          (gauge.tick !== undefined && gauge.reward === 'AERO' ? `aero.xyz zeigt ${bigPercent(gauge.tick)} (engste Range, eine Tick-Spanne). ` : ''),
       ),
       plain
         ? 'Die Gebühren der letzten 24 Stunden, geteilt mit der Liquidität, die gerade am Preis liegt ' +
@@ -306,7 +306,7 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
                 ? ` Die ${gauge.reward} laut DefiLlama bekommen gestakte Positionen; gerechnet, als wäre die ganze Liquidität am Preis gestaked (ist es weniger, gibt es mehr)` +
                   (gauge.reward === 'HYBR' ? ', und mit 80 % je rHYBR, wie der Bot sie in HYBR einlöst.' : '.')
                 : gauge.rewardsFromChain
-                ? ` Die ${gauge.reward} des Gauges (Rate dieser Woche, von der Chain gelesen) bekommt jede Position in der Range, auch ohne Staken.`
+                ? ` Die ${gauge.reward} des Gauges (Rate dieser Woche, von der Chain gelesen) bekommt jede Position in der Range, auch ohne Staken.${ramsesFeeNote(gauge.lpFeeShare)}`
                 : ` Die Rewards${gauge.reward ? ` (${gauge.reward})` : ''} laut ${gauge.reward === 'Merkl' ? 'Merkl' : 'DefiLlama'} auf die Liquidität am Preis verteilt (geschätzt).`)
         : fables
         ? 'Fables verteilt die FABLES einer Stunde nach dem Wert der gestakten Liquidität in der Range: jede Breite bekommt dieselbe APR, ' +
@@ -333,6 +333,13 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
     ),
   );
 }
+/** Pharaoh, Ramses: what the positions get of the pool's swap fees (the rest goes to the voters). */
+function ramsesFeeNote(share: number | undefined): string {
+  if (share === undefined || share >= 1) return '';
+  if (share <= 0) return ' Alle Gebühren dieses Pools gehen an die Voter.';
+  return ` Von den Gebühren behält die Position ${num(share * 100, 0)} %, der Rest geht an die Voter; damit ist hier gerechnet.`;
+}
+
 /** Where the fees of an Algebra farm pool go: the share the liquidity keeps (the rest to the voters). */
 function algebraFeeNote(share: number | undefined): string {
   if (share === undefined) return '';

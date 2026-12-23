@@ -432,7 +432,10 @@ test('the pools read from the chain enrich DefiLlama\'s entry of the same pool a
   const other: FinderPool = { ...llama, id: 'llama-weth-usdc-50', tickSpacing: 50, poolMeta: 'CL50 - dynamic fee' };
   const merged = mergePools([llama, other], [fromChain]);
   const entry = merged.find((pool) => pool.id === llama.id)!;
-  assert.equal(entry.apy, 120, 'DefiLlama\'s numbers stay');
+  // DefiLlama's fees stay, the rewards are the gauge's (far from DefiLlama's 100 % here)
+  assert.deepEqual([entry.tvlUsd, entry.apyBase], [410_000, 20]);
+  const paid = (entry.gauge!.rewardsUsdYear! / 410_000) * 100;
+  assert.ok(paid > 0 && Math.abs(entry.apyReward! - paid) < 1e-9 && Math.abs(entry.apy - 20 - paid) < 1e-9, `${entry.apyReward} ${paid}`);
   assert.equal(entry.address, at(20));
   assert.ok(entry.gauge);
   assert.deepEqual(entry.sources, ['defillama', 'chain']);

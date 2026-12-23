@@ -1786,7 +1786,7 @@ export class BotRunner {
     if (!depth) return undefined;
     const look = poolLook(depth);
     const live = await this.hooks.liveTrading?.(target.chainId, depth.address).catch(() => undefined);
-    const now = checkedPool(pool, { heldUsd: look.heldUsd, fee: depth.fee, live });
+    const now = checkedPool(pool, { heldUsd: look.heldUsd, fee: depth.fee, lpFeeShare: depth.lpFeeShare, live });
     if (now.check?.emptied) return emptiedText(look.heldUsd, pool.tvlUsd);
     if (now.check && pool.apy > 0) {
       // the mean of 30 days counts on the same money and trading as the day

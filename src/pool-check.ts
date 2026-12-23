@@ -40,6 +40,8 @@ export interface PoolNow {
   heldUsd?: number;
   /** Its swap fee in millionths. */
   fee?: number;
+  /** Ramses: the share of the swap fee its positions get. */
+  lpFeeShare?: number;
   live?: LiveTrading;
 }
 
@@ -51,11 +53,13 @@ const feesOfApr = (pool: FinderPool): number => feesPerDay({ ...pool, feesUsd1d:
 
 /**
  * GeckoTerminal names no fee but in the pool's name, and Ramses changes the fee of its pools: PONS/WETH, there "1%",
- * took 0.1 % on 23.12.2026 (1,939 % APR instead of 190 %). The fees of such a list with the fee of the chain.
+ * took 0.1 % on 23.12.2026 (1,939 % APR instead of 190 %). The fees of such a list with the fee of the chain, and with the
+ * share its positions get there (QQQ/USDG a half, most others three quarters).
  */
-function withChainFee(pool: FinderPool, fee: number | undefined): number | undefined {
+function withChainFee(pool: FinderPool, fee: number | undefined, lpFeeShare: number | undefined): number | undefined {
   if (pool.bot !== 'ramses-v3' || pool.sources?.[0] !== 'geckoterminal' || !fee || !pool.fee) return undefined;
-  return (feesOfApr(pool) * fee) / pool.fee;
+  const share = lpFeeShare === undefined ? 1 : lpFeeShare / lpShare(pool.bot, pool.fee, pool.chainId ?? '');
+  return ((feesOfApr(pool) * fee) / pool.fee) * share;
 }
 
 /** The fees of the last 24 hours by the live trading; undefined where it does not tell them. */
@@ -76,7 +80,7 @@ function liveFees(pool: FinderPool, live: LiveTrading | undefined, counted: numb
  * `check` telling what was put right. The same object while the source is about right, or nothing better is known. The
  * means of 7 and 30 days stay the source's.
  */
-export function checkedPool(pool: FinderPool, { heldUsd: read, fee, live }: PoolNow): FinderPool {
+export function checkedPool(pool: FinderPool, { heldUsd: read, fee, lpFeeShare, live }: PoolNow): FinderPool {
   // without Jupiter's prices the chain names no dollars: DexScreener counts Solana's pools right
   const heldUsd = read ?? (pool.solana ? live?.tvlUsd : undefined);
   const countedUsd = pool.tvlUsd;
@@ -88,7 +92,7 @@ export function checkedPool(pool: FinderPool, { heldUsd: read, fee, live }: Pool
   const tvlUsd = less || more ? heldUsd! : countedUsd;
 
   const listed = feesOfApr(pool);
-  const countedFees = withChainFee(pool, fee) ?? listed;
+  const countedFees = withChainFee(pool, fee, lpFeeShare) ?? listed;
   let fresh = liveFees(pool, live, countedFees);
   if (fresh !== undefined && fresh > countedFees && live?.recent !== undefined && live.recent < STILL_TRADED) fresh = undefined;
   // a difference of less than one point of APR is not worth a word
