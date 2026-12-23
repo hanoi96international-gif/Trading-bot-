@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Interface, getAddress } from 'ethers';
-import { type GaugeDexTarget, type MulticallFn, gaugeFinderPools, gaugePoolNumbers, newScanMemory, poolDepthGauge, priceTokens, readMany, scanGaugePools } from '../src/gauge-pools.ts';
+import { type GaugeDexTarget, type MulticallFn, gaugeFinderPools, gaugePoolNumbers, newScanMemory, poolDepthGauge, priceTokens, readMany, scanGaugePools, tapeGrowth } from '../src/gauge-pools.ts';
 import { mergePools } from '../src/pool-sources.ts';
 import { type FinderPool, type GaugeAprs, rangeApr } from '../src/pools.ts';
 import { sqrtPriceAtTick } from '../src/math.ts';
@@ -85,7 +85,8 @@ const tokens: Record<string, { symbol: string; decimals: number }> = {
   [NOBODY]: { symbol: 'NOBODY', decimals: 18 },
 };
 
-function fakeChain() {
+/** `past`: the liquidity (staked, all) of the first pool that lay at the price up to so many seconds ago, the newest first. */
+function fakeChain(past: { seconds: number; staked: number; active: number }[] = []) {
   const pools: FakePool[] = [
     {
       // WETH/USDC CL100 at 2,000 $: 200,000 $ WETH and 200,000 $ USDC, 1,000 AERO a day, 2,000 $ fees a day
@@ -172,7 +173,17 @@ function fakeChain() {
       const [volume0, volume1] = pool.volume ?? [0n, 0n];
       const row = (seconds: bigint) => {
         const back = (perDay: bigint) => perDay * 10n - (perDay * seconds) / BigInt(DAY);
-        return [0n, NOW - Number(seconds), 0, 0, 0n, 0n, back(volume0), back(volume1), back(fee0), back(fee1), 0n, 0n, 0n, 0n];
+        // seconds per liquidity over all of the past, up to `seconds` ago
+        const per = (field: 'staked' | 'active') => {
+          if (pool !== pools[0]) return 0n;
+          let [sum, from] = [0, 0];
+          for (const part of past) {
+            sum += Math.max(0, part.seconds - Math.max(from, Number(seconds))) / part[field];
+            from = part.seconds;
+          }
+          return BigInt(Math.round(sum * 2 ** 128));
+        };
+        return [per('staked'), NOW - Number(seconds), 0, 0, per('active'), 0n, back(volume0), back(volume1), back(fee0), back(fee1), 0n, 0n, 0n, 0n];
       };
       return poolTape.encodeFunctionResult('observe', [ago.map(row)]);
     }
@@ -294,6 +305,54 @@ test('the numbers of a pool: TVL, rewards and fees of a year, volume, APR of the
   const wide = numbers.liquidityUsd(10);
   assert.ok(wide.staked > narrow.staked * 5, `${wide.staked} vs ${narrow.staked}`);
   assert.ok(Math.abs(narrow.active / narrow.staked - 1e15 / 6e14) < 1e-9);
+});
+
+test('the liquidity a new position meets: the mean of the last hour, 6 hours and the day, not the moment (Aero)', async () => {
+  const H = 3_600;
+  const read = async (past: { seconds: number; staked: number; active: number }[]) => (await scanGaugePools(fakeChain(past).call, target, newScanMemory(), NOW * 1000)).pools[0]!;
+  // the managers of the large positions have just moved them away from the price: 6e14 staked now, 3e15 before
+  const moved = await read([{ seconds: 24 * H, staked: 3e15, active: 5e15 }]);
+  assert.ok(Math.abs(moved.usualStaked! / 3e15 - 1) < 1e-6 && Math.abs(moved.usualLiquidity! / 5e15 - 1) < 1e-6, `${moved.usualStaked} ${moved.usualLiquidity}`);
+  // one hour of 1e15 after 23 of 3e15: harmonic in time, then over the three windows
+  const mixed = await read([{ seconds: H, staked: 1e15, active: 5e15 }, { seconds: 24 * H, staked: 3e15, active: 5e15 }]);
+  const six = 6 / (1 / 1e15 + 5 / 3e15);
+  const day = 24 / (1 / 1e15 + 23 / 3e15);
+  assert.ok(Math.abs(mixed.usualStaked! / (3 / (1 / 1e15 + 1 / six + 1 / day)) - 1) < 1e-6, String(mixed.usualStaked));
+  // hardly anything there until just now: an eighth of what lies there now, at least
+  assert.equal((await read([{ seconds: 24 * H, staked: 1e10, active: 1e15 }])).usualStaked, 6e14 / 8);
+  // no tape of it: the moment's
+  assert.equal((await read([])).usualStaked, undefined);
+  // the finder's numbers reckon with it
+  const scan = await scanGaugePools(fakeChain([{ seconds: 24 * H, staked: 3e15, active: 5e15 }]).call, target, newScanMemory(), NOW * 1000);
+  const plain = await scanGaugePools(fakeChain().call, target, newScanMemory(), NOW * 1000);
+  const [usual, moment] = [scan, plain].map((each) => gaugePoolNumbers(each.pools[0]!, each)!);
+  assert.ok(Math.abs(moment!.liquidityUsd(3.5).staked / usual!.liquidityUsd(3.5).staked - 0.2) < 1e-6);
+  assert.equal(usual!.tickApr, moment!.tickApr, 'die Zahl von aero.xyz bleibt die des Augenblicks');
+});
+
+test('"Ohne Staken" by what the pool booked: from its growth, or the tape hour by hour; not where all of it is staked', async () => {
+  const H = 3_600;
+  // 23 hours with 5e15 at the price, the last one with 1e15
+  const chain = fakeChain([{ seconds: H, staked: 1e14, active: 1e15 }, { seconds: 24 * H, staked: 1e14, active: 5e15 }]);
+  const scan = await scanGaugePools(chain.call, target, newScanMemory(), NOW * 1000);
+  const growth = await tapeGrowth(chain.call, scan);
+  assert.equal(growth.length, scan.pools.length);
+  // the fees of a day in 24 even parts, less the voters' 10 %
+  const part = (1000e6 * 0.9) / 24;
+  assert.ok(Math.abs(growth[0]!.growth1 / (part / 1e15 + (23 * part) / 5e15) - 1) < 1e-6, String(growth[0]!.growth1));
+  assert.deepEqual(growth.slice(1), [undefined, undefined, undefined], 'ohne Gebühren kein Band');
+  assert.deepEqual(await tapeGrowth(chain.call, { pools: scan.pools }), [undefined, undefined, undefined, undefined]);
+  scan.pools[0]!.growth = growth[0]!;
+  const numbers = gaugePoolNumbers(scan.pools[0]!, scan)!;
+  const usd = (growth[0]!.growth0 / 1e18) * 2000 + growth[0]!.growth1 / 1e6;
+  const { active, bookedApr } = numbers.liquidityUsd(3.5);
+  assert.ok(Math.abs(bookedApr! / (((usd * 365) / (active / scan.pools[0]!.usualLiquidity!)) * 100) - 1) < 1e-3, String(bookedApr));
+  const entry = gaugeFinderPools(scan, names, 10_000)[0]!;
+  assert.ok(entry.gauge!.ranges.every((range) => range.bookedApr! > 0));
+  assert.ok(Math.abs(rangeApr(entry.gauge!, 3.5, 0.01, false)! / bookedApr! - 1) < 1e-3);
+  // everything staked: nothing ever grew for the unstaked, but a new one would earn: the fees over the liquidity
+  const full = { ...scan.pools[0]!, stakedLiquidity: scan.pools[0]!.liquidity, growth: { growth0: 0, growth1: 0 } };
+  assert.equal(gaugePoolNumbers(full, scan)!.liquidityUsd(3.5).bookedApr, undefined);
 });
 
 test('finder entries: DefiLlama-like APR over the whole TVL, the APR by range on top', async () => {

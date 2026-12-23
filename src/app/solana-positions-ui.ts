@@ -19,6 +19,7 @@ import {
   type SolanaSlot,
   solanaPoolRef,
 } from './solana-positions.ts';
+import { switchRow } from './rows.ts';
 import { resultBox } from './result-ui.ts';
 import type { SolanaRangeTable } from './solana-market.ts';
 import { type SolanaHolding, rawAmount } from './solana-wallet.ts';
@@ -862,7 +863,7 @@ export class SolanaPositionsView {
         h('p', { class: 'small muted' }, 'Der Bot tauscht den passenden Teil in den anderen Token (über Jupiter, Raydium oder Relay) und legt die Position an.'),
         h('div', { class: 'field' }, h('span', {}, 'Range um den Preis'), chips),
         expected,
-        h('label', { class: 'switch-row' }, auto, h('span', {}, 'Automatisch rebalancen und Erträge einzahlen')),
+        switchRow('Automatisch rebalancen', auto, 'und Erträge wieder einzahlen'),
         h('p', { class: 'small muted' }, pool.dex === 'meteora' ? 'Kosten: Gebühren und die Miete des Positionskontos (etwa 0,02 SOL, kommt beim Auflösen zurück); fehlt im Pool ein Bin-Array für die Range, kostet es einmalig etwa 0,026 SOL (kommt nicht zurück). Eine Meteora-Position umfasst höchstens 69 Bins; eine breitere Range kürzt der Bot darauf.' : `Kosten: Gebühren und die Miete der Position (etwa 0,01 SOL, kommt beim Auflösen zurück)${pool.dex === 'raydium' ? '; fehlt im Pool ein Tick-Array für die Range, kostet es einmalig etwa 0,027 SOL (kommt nicht zurück)' : '; fehlt im Pool ein Tick-Array für die Range, kostet es einmalig etwas Miete (kommt nicht zurück)'}.`),
         message,
       ],

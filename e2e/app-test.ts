@@ -3769,7 +3769,8 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
     await search.press('Enter');
     await etfGroups.getByRole('button', { name: 'Alle', exact: true }).click();
     await until('wieder alle', async () => (await paxGold.count()) === 1);
-    const alone = apiCalls.slice(callsBefore).filter((call) => call.url.startsWith('https://api.dexscreener.com/token-pairs/v1/'));
+    // (on Base the bot asks for the market's price of the test's own tokens, src/market-price.ts)
+    const alone = apiCalls.slice(callsBefore).filter((call) => call.url.startsWith('https://api.dexscreener.com/token-pairs/v1/robinhood/'));
     assert.ok(alone.length >= 2 && alone.length <= 4, `einzeln gefragt nur AMC und RGTI: ${alone.map((call) => call.url).join(', ')}`);
   }
   ok('Aktien: Kurs und Liquidität von DexScreener und Jupiter, nur echte Pools zählen (AMC, RGTI), neuer Token von Coinbase selbst gefunden, Aktien und vorbörsliche Firmen auf Hyperliquid');

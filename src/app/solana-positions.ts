@@ -39,6 +39,7 @@ import {
 } from '../solana/meteora-dlmm.ts';
 import { COMPOUND_AUTO_MIN_HOURS, compoundTarget } from '../compound-timing.ts';
 import { type BinDepth, type PoolDepth, heldDollars } from '../gauge-pools.ts';
+import { BookMemory } from '../pool-books.ts';
 import {
   type MeteoraKeys,
   meteoraCollectPlan,
@@ -128,6 +129,8 @@ export const SOLANA_POSITIONS_KEY = 'solanaPositions';
 export const SOLANA_REMOVED_KEY = 'solanaRemoved';
 const MAX_REMOVED = 300;
 /** Positions that left the app, with their record (their result stays in the total). */
+/** Readings of the pools' books. */
+export const SOLANA_BOOKS_KEY = 'solanaPoolBooks';
 export const SOLANA_ENDED_KEY = 'solanaEnded';
 const MAX_ENDED = 100;
 /** Where the search for Meteora positions stands: the wallet, its newest transaction seen, those still to read. */
@@ -814,11 +817,15 @@ export class SolanaPositions {
   private solUsd?: number;
   private ended: SolanaEnded[];
 
+  /** The books of the pools the finder looked at: Solana keeps no old states (src/pool-books.ts). */
+  private readonly books: BookMemory;
+
   constructor(private readonly hooks: SolanaPositionsHooks) {
     this.candles = new SolanaCandles(hooks.requester, () => this.now());
     this.slots = loadSlots(hooks.storage.get(SOLANA_POSITIONS_KEY));
     this.removedMints = loadMints(hooks.storage.get(SOLANA_REMOVED_KEY));
     this.ended = loadEnded(hooks.storage.get(SOLANA_ENDED_KEY));
+    this.books = new BookMemory(hooks.storage, SOLANA_BOOKS_KEY, () => this.now());
   }
 
   private now(): number {
@@ -1862,6 +1869,7 @@ export class SolanaPositions {
       const usdB = usdFromTvl(offer.tvlUsd, held, mints.get(pool.mintA)!.decimals, mints.get(pool.mintB)!.decimals, priceAB);
       if (usdB !== undefined) usd.set(pool.mintB, usdB);
     }
+    const growth = this.books.note(offer.address, Number(pool.feeGrowthGlobalA) / 2 ** 64, Number(pool.feeGrowthGlobalB) / 2 ** 64);
     return {
       tick: pool.tickCurrent,
       // Q64.64 as Q64.96: the ticks are Uniswap's (1.0001^tick)
@@ -1874,6 +1882,7 @@ export class SolanaPositions {
       usd1: usd.get(pool.mintB),
       ...(held ? { held0: held[0], held1: held[1] } : {}),
       address: offer.address,
+      ...(growth ? { growth } : {}),
       // the DEX's own fees of the last 24 hours, the liquidity's part
       ...(offer.feesUsd1d !== undefined ? { live: { feesUsd1d: offer.feesUsd1d } } : {}),
     };

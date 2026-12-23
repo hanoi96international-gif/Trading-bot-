@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Contract, Interface, ZeroAddress, getAddress } from 'ethers';
 import { COMMON_POOL_ABI, ERC20_ABI, FACTORY_ABI, V4_STATE_VIEW_ABI } from '../src/abis.ts';
+import { type MarketPrice, MarketPrices } from '../src/market-price.ts';
 import { PriceOracle } from '../src/prices.ts';
 import { pairKey, poolIdOf } from '../src/uniswap-v4.ts';
 
@@ -78,6 +79,38 @@ function chain() {
   return { oracle, calls, failFirst: (fail: boolean) => (failFirstFactory = fail) };
 }
 
+/** A pool-less or thin token and what the oracle makes of it: pools by [token0, token1, price of token0 in token1, liquidity]. */
+function small(pools: [string, string, number, bigint][], market?: MarketPrice) {
+  const at = new Map(pools.map((pool, index) => [address(0x900 + index), pool]));
+  let failing = false;
+  const provider = {
+    call: async (tx: { to: string; data: string }) => {
+      const to = getAddress(tx.to);
+      const parsed = iface.parseTransaction({ data: tx.data })!;
+      const reply = (...values: unknown[]) => iface.encodeFunctionResult(parsed.fragment, values);
+      if (failing) throw new Error('connection reset');
+      // only the first pool has a usual key
+      if (parsed.name === 'getPool') {
+        const [a, b] = parsed.args as unknown as [string, string];
+        const [first] = at;
+        return reply(first && new Set(first[1].slice(0, 2)).has(getAddress(a)) && new Set(first[1].slice(0, 2)).has(getAddress(b)) ? first[0] : ZeroAddress);
+      }
+      const pool = at.get(to)!;
+      if (parsed.name === 'slot0') return reply(sqrtFor(pool[0], pool[1], pool[2]), 0n);
+      if (parsed.name === 'liquidity') return reply(pool[3]);
+      throw new Error(`unexpected ${parsed.name}`);
+    },
+  };
+  const oracle = new PriceOracle(provider as never, undefined, 31337n, undefined, [{ factory: new Contract(UNI_FACTORY, FACTORY_ABI, provider as never), keys: async () => [500] }], market);
+  oracle.learn(Object.entries(TOKENS).map(([where, meta]) => ({ address: where, ...meta })));
+  const know = (index: number) => {
+    const [where, pool] = [...at][index]!;
+    const [token0, token1] = BigInt(pool[0]) < BigInt(pool[1]) ? [pool[0], pool[1]] : [pool[1], pool[0]];
+    oracle.learnPool({ address: where, token0, token1 });
+  };
+  return { oracle, know, fail: (value: boolean) => (failing = value) };
+}
+
 const close = (actual: number | undefined, expected: number) =>
   assert.ok(actual !== undefined && Math.abs(actual / expected - 1) < 1e-6, `${actual} statt ${expected}`);
 
@@ -116,4 +149,100 @@ test('prices: a further source that fails is left out, the first one must answer
   second.failFirst(false);
   close(await second.oracle.usd(TKN), 30); // the failed search is not remembered
   failFirst(false);
+});
+
+test("prices: the position's own pool counts, whatever its fee (USDC/kHYPE on Uniswap V4 of Ink, 0.25 %)", async () => {
+  // no pool with a usual key; the pool of the position has another fee
+  const { oracle, know } = small([[WETH, USDC, 3000, 10n ** 18n], [TKN, USDC, 66, 10n ** 18n], [X, TKN, 2, 10n ** 20n]]);
+  assert.equal(await oracle.usd(TKN), undefined);
+  know(1);
+  close(await oracle.usd(TKN), 66); // at once, not after the minute "no price" is kept
+  // a pool of two tokens neither of which is a stablecoin or wrapped ETH: over the price of the other one
+  assert.equal(await oracle.usd(X), undefined);
+  know(2);
+  close(await oracle.usd(X), 132);
+  // wrapped ETH with a thin pool and a pool against a token priced over wrapped ETH: no waiting for itself
+  const loop = small([[WETH, USDC, 3000, 10n ** 12n], [WETH, TKN, 50, 10n ** 18n]]);
+  loop.know(1);
+  close(await loop.oracle.usd(WETH), 3000);
+  close(await loop.oracle.usd(TKN), 60);
+});
+
+test('prices: the pool with the most money at its price, not the first stablecoin with any pool (LINK on Camelot, 2.2 times its price)', async () => {
+  // TKN/USDC with next to nothing in it at 5 $, TKN/WETH deep at 0.01 WETH
+  const { oracle, know } = small([[WETH, USDC, 3000, 10n ** 18n], [TKN, USDC, 5, 10n ** 9n], [TKN, WETH, 0.01, 10n ** 23n]]);
+  know(1);
+  know(2);
+  close(await oracle.usd(TKN), 30);
+});
+
+test('prices: the market where the pools have no price or next to no money, never for price orders', async () => {
+  const asked: string[] = [];
+  let quote: { usd: number; liquidityUsd: number } | undefined = { usd: 7, liquidityUsd: 50_000 };
+  const market: MarketPrice = async (token) => {
+    asked.push(token);
+    if (!quote) throw new Error('HTTP 429');
+    return quote;
+  };
+  const none = small([[WETH, USDC, 3000, 10n ** 18n]], market);
+  close(await none.oracle.usd(TKN), 7);
+  assert.equal(await none.oracle.usd(TKN, 5_000), undefined, 'eine Preis-Order handelt nach den Pools');
+  // thin: the market's price if it is another one, else the pool's (it is newer)
+  const thin = small([[TKN, USDC, 5, 10n ** 9n]], market);
+  close(await thin.oracle.usd(TKN), 7);
+  quote = { usd: 5.1, liquidityUsd: 50_000 };
+  close(await small([[TKN, USDC, 5, 10n ** 9n]], market).oracle.usd(TKN), 5);
+  // deep at an absurd price: the market counts if real money stands behind it
+  quote = { usd: 7, liquidityUsd: 50_000 };
+  close(await small([[TKN, USDC, 168, 10n ** 18n]], market).oracle.usd(TKN), 7);
+  close(await small([[TKN, USDC, 8, 10n ** 18n]], market).oracle.usd(TKN), 8);
+  quote = { usd: 7, liquidityUsd: 2_000 };
+  close(await small([[TKN, USDC, 168, 10n ** 18n]], market).oracle.usd(TKN), 168);
+  // a market that does not answer changes nothing
+  quote = undefined;
+  close(await small([[TKN, USDC, 5, 10n ** 9n]], market).oracle.usd(TKN), 5);
+  assert.equal(await small([], market).oracle.usd(TKN), undefined);
+  // stablecoins are never asked
+  asked.length = 0;
+  assert.equal(await none.oracle.usd(USDC), 1);
+  assert.equal(asked.length, 0);
+});
+
+test("the market's price: DexScreener's best pool against a token the app knows; kept through a failure, then a pause", async () => {
+  const KHYPE = '0xAd09Cd20e513E4d8cB78036F77Ab9AfdE8555929';
+  const INK_USDC = '0x2D270e6886d130D724215A266106e6832161EAEd';
+  const pair = (other: string, priceUsd: string, usd: number) => ({
+    dexId: 'uniswap',
+    labels: ['v4'],
+    baseToken: { address: KHYPE, symbol: 'kHYPE', name: 'Kraken Wrapped HYPE' },
+    quoteToken: { address: other, symbol: 'Q', name: 'Q' },
+    priceUsd,
+    priceNative: priceUsd,
+    liquidity: { usd, base: usd / 2 / Number(priceUsd), quote: usd / 2 },
+    volume: { h24: 1_000 },
+  });
+  const urls: string[] = [];
+  let answer: { status: number; body: string } = { status: 200, body: JSON.stringify([pair(address(0x77), '900', 9_000_000), pair(INK_USDC, '66.35', 181_049)]) };
+  let time = 1_000_000;
+  const market = new MarketPrices(async (url) => (urls.push(url), answer), () => time);
+  const ink = market.on('57073')!;
+  assert.deepEqual(await ink(KHYPE), { usd: 66.35, liquidityUsd: 181_049 });
+  assert.match(urls[0]!, /^https:\/\/api\.dexscreener\.com\/token-pairs\/v1\/ink\/0xad09cd20/);
+  await ink(KHYPE);
+  assert.equal(urls.length, 1, 'eine Minute lang dieselbe Antwort');
+  // no answer: the last price stays, and nobody is asked for a while
+  time += 61_000;
+  answer = { status: 429, body: '' };
+  assert.equal((await ink(KHYPE))?.usd, 66.35);
+  assert.equal(urls.length, 2);
+  await assert.rejects(ink(address(0x78)), /DexScreener/);
+  assert.equal(urls.length, 2, 'Pause');
+  // after an hour without an answer there is no price any more
+  time += 61 * 60_000;
+  await assert.rejects(ink(KHYPE), /429/);
+  // next to no money in the pool: no price
+  time += 61 * 60_000;
+  answer = { status: 200, body: JSON.stringify([pair(INK_USDC, '66.35', 500)]) };
+  assert.equal(await ink(KHYPE), undefined);
+  assert.equal(market.on('31337'), undefined);
 });

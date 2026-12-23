@@ -23,6 +23,7 @@ import {
 } from './settings.ts';
 import { ChainPools, gaugeTargets } from './chain-pools.ts';
 import { PostRpcProvider } from './platform.ts';
+import { pastNodes } from './wallet-home.ts';
 import { knownWeth } from '../prices.ts';
 import { FABLES_CHAIN_ID, FablesLedger } from '../fables.ts';
 import { FablesPools } from './fables-pools.ts';
@@ -244,6 +245,7 @@ function run(root: HTMLElement, platform: AppPlatform): void {
       }),
     // the wallet's oracle prices a farm's reward the farms themselves do not (called once the list is read)
     (chainId: string, token: string): Promise<number | undefined> => ui.tokenUsd(chainId, token),
+    pastNodes(settings, platform.post),
   );
   // fee and hook of a Uniswap V4 pool by its id, from its chain's position manager (no wallet needed)
   const v4Readers = new Map<string, UniswapV4>();

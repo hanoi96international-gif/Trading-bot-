@@ -4,6 +4,7 @@ import { Contract, type Provider, ZeroAddress, getAddress } from 'ethers';
 import { COMMON_POOL_ABI, ERC20_ABI, FACTORY_ABI, V4_STATE_VIEW_ABI } from './abis.ts';
 import { isDefinite } from './apr.ts';
 import type { DexAdapter } from './dex-adapter.ts';
+import type { MarketPrice, MarketQuote } from './market-price.ts';
 import { candidateKeys, isNativeCurrency, poolIdOf } from './uniswap-v4.ts';
 
 const STABLE_SYMBOLS = new Set(['USDC', 'USDBC', 'USDC.E', 'USDT', 'USDT0', 'USD₮0', 'DAI', 'USDS', 'LUSD', 'GHO', 'PYUSD', 'FRAX', 'CRVUSD', 'USD1']);
@@ -14,6 +15,21 @@ export function isStableSymbol(symbol: string): boolean {
 }
 const WETH_SYMBOLS = new Set(['WETH']);
 const PRICE_TTL_MS = 60_000;
+/**
+ * Below this many dollars on one side of the pool (as if its liquidity at the price went over all prices; moving the
+ * price by 1 % costs about a 200th of it) a pool may name any price: the market is asked as well.
+ */
+const THIN_USD = 250_000;
+/** Pools and the market agree up to this much; the pools' price is the newer one then. */
+const MARKET_AGREES = 1.03;
+/**
+ * Liquidity at an absurd price costs next to nothing and looks deep (23.12.2026: a token at 24 times its price): for a
+ * token that is none of the chain's main ones the market is asked now and then, and one with real money in it that is
+ * this far away counts.
+ */
+const MARKET_FAR = 1.25;
+const MARKET_LIQUIDITY_USD = 10_000;
+const MARKET_CHECK_MS = 10 * 60_000;
 
 /**
  * The wrapped gas coin (WETH, WBNB, WPOL, WAVAX), dollar stablecoins and a few more common tokens per chain, for
@@ -94,6 +110,14 @@ const KNOWN: Record<string, { weth: string; stables: string[]; others?: string[]
   },
 };
 
+/**
+ * Chains whose gas coin is a dollar stablecoin (Arc): price anchors only. The wallet's list and the value of gas do not
+ * use them (USDC is the gas coin there, not a token beside it).
+ */
+const ANCHORS: Record<string, { weth: string; stables: string[] }> = {
+  '5042': { weth: '0x128cc466b61f542da60c70e3aa11c10e19b84edb', stables: ['0x3600000000000000000000000000000000000000'] },
+};
+
 /** The wrapped gas coin of a chain the app knows (WETH, WBNB …; also where Aero has no pools for prices). */
 export function knownWeth(chainId: string): string | undefined {
   const known = KNOWN[chainId];
@@ -156,21 +180,41 @@ interface Token {
   decimals: number;
 }
 
+/** A pool the app holds a position in or shows: it prices its tokens whatever its fee (the keys of `sources` are the usual ones). */
+export type KnownPool = { token0: string; token1: string } & ({ address: string; dex?: Pick<DexAdapter, 'pool'> } | { v4: string; stateView: string });
+
+/** A price with what stands behind it: dollars (or units of the quote token) on one side of the pool. */
+interface Quote {
+  price: number;
+  depth: number;
+}
+
+/** How many times the larger of two prices is the smaller one. */
+const apart = (a: number, b: number): number => Math.max(a / b, b / a);
+
+const deeper = (quotes: readonly (Quote | undefined)[]): Quote | undefined =>
+  quotes.reduce((best, quote) => (quote && (!best || quote.depth > best.depth) ? quote : best), undefined);
+
 export class PriceOracle {
   private readonly tokens = new Map<string, Token | null>();
   private readonly pendingTokens = new Map<string, Promise<Token | undefined>>();
   private readonly pools = new Map<string, Promise<FoundPool[]>>();
-  private readonly prices = new Map<string, { usd: number | undefined; at: number }>();
+  private readonly prices = new Map<string, { usd: number | undefined; at: number; market?: boolean }>();
   private readonly pendingPrices = new Map<string, Promise<number | undefined>>();
   private readonly stables = new Set<string>();
   private weth?: string;
   private readonly gasInEth: boolean;
   private readonly sources: ((FactorySource & { list?: Promise<number[]> }) | { v4: V4Source; view: Contract })[];
+  /** The main tokens of the chain: their pools are deep enough to believe them. */
+  private readonly main: ReadonlySet<string>;
+  /** Pools the app knows (learnPool), by address or V4 id. */
+  private readonly own = new Map<string, { found: FoundPool; token1: string }>();
 
   /**
    * `factory` finds pools by pair and key: tick spacing (Aero) or fee (Uniswap V3); `poolKeys` lists the keys
    * (Aero's factory by default). `more` are further factories of the chain (or Uniswap V4), asked in the same way.
-   * Without `factory` the first of `more` is the one that must answer.
+   * Without `factory` the first of `more` is the one that must answer. `market` prices what these pools do not price,
+   * or only with next to no money in them.
    */
   constructor(
     private readonly provider: Provider,
@@ -178,14 +222,17 @@ export class PriceOracle {
     chainId: bigint,
     poolKeys: (factory: Contract) => Promise<number[]> = async (f) => ((await f.tickSpacings()) as bigint[]).map(Number),
     more: readonly PriceSource[] = [],
+    private readonly market?: MarketPrice,
   ) {
     const rest = more.map((source) => ('v4' in source ? { v4: source.v4, view: new Contract(source.v4.stateView, V4_STATE_VIEW_ABI, provider) } : source));
     this.sources = factory ? [{ factory, keys: poolKeys }, ...rest] : rest;
     const known = KNOWN[chainId.toString()];
     this.gasInEth = known !== undefined;
-    if (known) {
-      this.weth = getAddress(known.weth);
-      for (const address of known.stables) this.stables.add(getAddress(address));
+    this.main = new Set(knownTokens(chainId.toString()));
+    const anchors = known ?? ANCHORS[chainId.toString()];
+    if (anchors) {
+      this.weth = getAddress(anchors.weth);
+      for (const address of anchors.stables) this.stables.add(getAddress(address));
     }
   }
 
@@ -197,6 +244,17 @@ export class PriceOracle {
       if (STABLE_SYMBOLS.has(symbol)) this.stables.add(token.address);
       if (WETH_SYMBOLS.has(symbol) && !this.weth) this.weth = token.address;
     }
+  }
+
+  /** A pool that prices its two tokens besides those found by the usual keys (tokens: WETH for a V4 pool's native coin). */
+  learnPool(pool: KnownPool): void {
+    const id = ('v4' in pool ? pool.v4 : pool.address).toLowerCase();
+    if (this.own.has(id)) return;
+    const [token0, token1] = [getAddress(pool.token0), getAddress(pool.token1)];
+    const found: FoundPool = 'v4' in pool ? { v4: pool.v4, token0, stateView: new Contract(pool.stateView, V4_STATE_VIEW_ABI, this.provider) } : { address: pool.address, token0, dex: pool.dex };
+    this.own.set(id, { found, token1 });
+    // a price without this pool may be none at all: looked at again now
+    for (const token of [token0, token1]) this.prices.delete(token);
   }
 
   /** Address of wrapped ETH, to value gas; undefined on chains not known to pay gas in ETH. */
@@ -214,48 +272,105 @@ export class PriceOracle {
   }
 
   /**
-   * Dollar price of one whole token, undefined if no pool leads to a stablecoin. The pools of all stablecoins are
-   * asked together (the provider batches the reads); the first stablecoin with a pool gives the price. A price
-   * read less than `maxAgeMs` ago is used again (the price orders of the bots ask for fresher ones).
+   * Dollar price of one whole token, undefined if nothing leads to a stablecoin. The pools against all stablecoins and
+   * wrapped ETH are asked together (the provider batches the reads); the one with the most money at its price counts,
+   * so a forgotten little pool does not set the price of a token that trades elsewhere. Then the pools the app knows
+   * (learnPool) against any other token, and for a price with little behind it the market. A price read less than
+   * `maxAgeMs` ago is used again (the price orders of the bots ask for fresher ones, from pools only).
    */
   async usd(address: string, maxAgeMs = PRICE_TTL_MS): Promise<number | undefined> {
     const token = getAddress(address);
     if (this.stables.has(token)) return 1;
+    const market = maxAgeMs >= PRICE_TTL_MS ? this.market : undefined;
     const cached = this.prices.get(token);
-    if (cached && Date.now() - cached.at < maxAgeMs) return cached.usd;
-    const pending = this.pendingPrices.get(token);
+    if (cached && Date.now() - cached.at < maxAgeMs && (market || !cached.market)) return cached.usd;
+    const key = market ? token : `${token} pools`;
+    const pending = this.pendingPrices.get(key);
     if (pending) return pending;
-    const work = (async () => {
-      // in the order of the stablecoins, as one after the other: an error counts only before the first price
-      let usd: number | undefined;
-      for (const result of await Promise.allSettled([...this.stables].map((stable) => this.bestPrice(token, stable)))) {
-        if (result.status === 'rejected') throw result.reason;
-        if (result.value !== undefined) {
-          usd = result.value;
-          break;
-        }
-      }
-      if (usd === undefined && this.weth && token !== this.weth) {
-        const [inWeth, wethUsd] = await Promise.all([this.bestPrice(token, this.weth), this.usd(this.weth, maxAgeMs)]);
-        if (inWeth !== undefined && wethUsd !== undefined) usd = inWeth * wethUsd;
-      }
-      this.prices.set(token, { usd, at: Date.now() });
-      return usd;
-    })();
-    this.pendingPrices.set(token, work);
+    const work = this.price(token, maxAgeMs, market).then((price) => {
+      this.prices.set(token, { ...price, at: Date.now() });
+      return price.usd;
+    });
+    this.pendingPrices.set(key, work);
     try {
       return await work;
     } finally {
-      this.pendingPrices.delete(token);
+      this.pendingPrices.delete(key);
     }
   }
 
-  /** Price of `token` in units of `quote` from the pool of the pair with the most liquidity. */
-  private async bestPrice(token: string, quote: string): Promise<number | undefined> {
+  private async price(token: string, maxAgeMs: number, market: MarketPrice | undefined): Promise<{ usd: number | undefined; market?: boolean }> {
+    // a market that does not answer changes nothing
+    const ask = (address: string, maxAge?: number) => (market ? market(address, maxAge).catch(() => undefined) : Promise.resolve(undefined));
+    let failure: unknown;
+    let best = await this.anchored(token, maxAgeMs).catch((error: unknown) => {
+      failure = error;
+      return undefined;
+    });
+    if (!best || best.depth < THIN_USD) {
+      const quotes = await Promise.all(
+        [...this.own.values()].map(async ({ found, token1 }): Promise<Quote | undefined> => {
+          const other = found.token0 === token ? token1 : token1 === token ? found.token0 : undefined;
+          // against a stablecoin or wrapped ETH it is among the pools asked above
+          if (!other || this.isAnchor(other)) return undefined;
+          // the price of wrapped ETH itself does not wait for one that is found over wrapped ETH
+          const usd = (await this.anchored(other, maxAgeMs, token !== this.weth).catch(() => undefined))?.price ?? (await ask(other))?.usd;
+          if (usd === undefined) return undefined;
+          const quote = await this.bestPrice(token, other).catch(() => undefined);
+          return quote && { price: quote.price * usd, depth: quote.depth * usd };
+        }),
+      );
+      best = deeper([best, ...quotes]);
+    }
+    if (!best || best.depth < THIN_USD) {
+      const quote = await ask(token);
+      if (quote && (!best || apart(quote.usd, best.price) > MARKET_AGREES)) return { usd: quote.usd, market: true };
+    } else if (!this.main.has(token)) {
+      const far = (quote?: MarketQuote) => quote !== undefined && quote.liquidityUsd >= MARKET_LIQUIDITY_USD && apart(quote.usd, best!.price) > MARKET_FAR;
+      if (far(await ask(token, MARKET_CHECK_MS))) {
+        const quote = await ask(token);
+        if (far(quote)) return { usd: quote!.usd, market: true };
+      }
+    }
+    // no answer is not "no price": asked again
+    if (!best && failure !== undefined) throw failure;
+    return { usd: best?.price };
+  }
+
+  private isAnchor(token: string): boolean {
+    return token === this.weth || this.stables.has(token);
+  }
+
+  /** Price and depth in dollars over the pools against the stablecoins and wrapped ETH; an error if one was missing and the rest is thin. */
+  private async anchored(token: string, maxAgeMs: number, overWeth = true): Promise<Quote | undefined> {
+    if (this.stables.has(token)) return { price: 1, depth: Infinity };
+    const { weth } = this;
+    const ways: Promise<Quote | undefined>[] = [...this.stables].map((stable) => this.bestPrice(token, stable));
+    if (overWeth && weth && token !== weth) {
+      ways.push(
+        Promise.all([this.bestPrice(token, weth), this.usd(weth, maxAgeMs)]).then(([quote, usd]) =>
+          quote && usd !== undefined ? { price: quote.price * usd, depth: quote.depth * usd } : undefined,
+        ),
+      );
+    }
+    const results = await Promise.allSettled(ways);
+    const best = deeper(results.map((result) => (result.status === 'fulfilled' ? result.value : undefined)));
+    const failed = results.find((result) => result.status === 'rejected');
+    if (failed && (!best || best.depth < THIN_USD)) throw failed.reason;
+    return best;
+  }
+
+  /** Price of `token` in units of `quote` from the pool of the pair with the most liquidity, and what stands behind it. */
+  private async bestPrice(token: string, quote: string): Promise<Quote | undefined> {
     const [base, other, pools] = await Promise.all([this.token(token), this.token(quote), this.poolsOf(token, quote)]);
     if (!base || !other) return undefined;
+    const mine = [...this.own.values()].flatMap(({ found, token1 }) =>
+      (found.token0 === token && token1 === quote) || (found.token0 === quote && token1 === token) ? [found] : [],
+    );
+    const key = (found: FoundPool) => ('v4' in found ? found.v4 : found.address).toLowerCase();
+    const seen = new Set(pools.map(key));
     const states = await Promise.all(
-      pools.map(async (found) => {
+      [...pools, ...mine.filter((found) => !seen.has(key(found)))].map(async (found) => {
         if ('v4' in found) {
           const [slot0, active] = await Promise.all([found.stateView.getSlot0(found.v4), found.stateView.getLiquidity(found.v4)]);
           return { sqrtPriceX96: slot0.sqrtPriceX96 as bigint, liquidity: active as bigint, token0: found.token0 };
@@ -276,7 +391,8 @@ export class PriceOracle {
         : (1 / raw) * 10 ** (base.decimals - other.decimals);
       if (Number.isFinite(price) && price > 0) best = { price, liquidity };
     }
-    return best?.price;
+    // L · √price in raw units is the quote side of the pool as if its liquidity went over all prices
+    return best && { price: best.price, depth: (Number(best.liquidity) * Math.sqrt(best.price * 10 ** (other.decimals - base.decimals))) / 10 ** other.decimals };
   }
 
   /** The pools of a pair in all sources, asked together; remembered (a failed search is asked again). */

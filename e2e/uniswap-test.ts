@@ -19,6 +19,7 @@ import type { Notifier } from '../src/notify.ts';
 import { Rebalancer } from '../src/rebalancer.ts';
 import { type BotState, StateStore } from '../src/state.ts';
 import { quoteWithCode } from '../src/swap-quoter.ts';
+import { checkPoolBooks } from './buecher-pruefung.ts';
 import { KEYS, TestWallet, deploy } from './deploy.ts';
 
 const BOT = fileURLToPath(new URL('..', import.meta.url));
@@ -560,6 +561,40 @@ console.log(`\n=== U5: ${DEX_NAME}: Gebühren abholen, um 30 % verringern (alles
   assert.ok(spent >= (add * 99n) / 100n, `das WETH ist eingezahlt (${spent})`);
   assert.ok(rest / paid < 0.02, `Rest unter 2 % (${((rest / paid) * 100).toFixed(2)} %)`);
   ok(`U5: ${DEX_NAME}-Position #${id} mit 0,5 WETH erhöht (Teil im Pool getauscht, Rest ${((rest / paid) * 100).toFixed(2)} %)`);
+}
+
+// ================================================================== U6: the pool's books of the last day (finder, "APR je Range")
+console.log(`\n=== U6: ${DEX_NAME}: was der Pool über den letzten Tag weiß, gegen den Verdienst einer echten Position ===`);
+{
+  const [fee, spacing] = [10_000, 200];
+  const now = (await pool.slot0()).sqrtPriceX96 as bigint;
+  await (await npm.createAndInitializePoolIfNecessary(await token0.getAddress(), await token1.getAddress(), fee, now)).wait();
+  const address: string = await factory.getPool(await token0.getAddress(), await token1.getAddress(), fee);
+  const wild = new Contract(address, pool.interface, provider);
+  const base = Math.round((await tick(wild)) / spacing) * spacing;
+  const around = (ticks: number, share: [bigint, bigint]) => mintPosition(lp, base - ticks, base + ticks, share, fee);
+  await around(30_000, amounts('3', '9000'));
+  const id = await around(2_000, amounts('3', '9000'));
+  const nearest = await around(1_200, amounts('3', '9000'));
+  const { liquidity } = await positionOf(id);
+  const max = 2n ** 128n - 1n;
+  const report = await checkPoolBooks({
+    provider,
+    pool: { address, tickSpacing: spacing },
+    centre: base,
+    move: (target) => moveTo(target, fee, wild),
+    reopen: async () => {
+      const own = npm.connect(lp) as Contract;
+      await (await own.decreaseLiquidity({ tokenId: nearest, liquidity: (await positionOf(nearest)).liquidity, amount0Min: 0n, amount1Min: 0n, deadline: 2n ** 40n })).wait();
+      await around(1_200, amounts('3', '9000'));
+    },
+    earned: async (block) => {
+      const [fees0, fees1] = await (npm.connect(provider) as Contract).collect.staticCall({ tokenId: id, recipient: lp.address, amount0Max: max, amount1Max: max }, { from: lp.address, blockTag: block });
+      return [fees0 as bigint, fees1 as bigint];
+    },
+    liquidity,
+  });
+  ok(`U6: ${DEX_NAME}: ${report}`);
 }
 
 console.log(`\nAlle ${DEX_NAME}-Szenarien bestanden:\n${results.join('\n')}`);

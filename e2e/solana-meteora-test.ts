@@ -110,10 +110,13 @@ function run(name: string, address: string, amountX: bigint, amountY: bigint, sw
   let held = positionHoldings(pair, read, binsOf(pair, lowerBinId, upperBinId), BigInt(chain.time));
   assert.equal(held.missing, 0);
   // the active bin holds both tokens: what goes in there is shared out in its mix, the value stays
-  const price = Number(binsOf(pair, pair.activeId, pair.activeId).get(pair.activeId)!.priceX64) / 2 ** 64;
+  const active = binsOf(pair, pair.activeId, pair.activeId).get(pair.activeId)!;
+  const price = Number(active.priceX64) / 2 ** 64;
   const value = (x: bigint, y: bigint) => Number(x) * price + Number(y);
   const worth = value(held.x, held.y) / value(paidX, paidY);
-  assert.ok(worth > 0.997 && worth <= 1.000001, `Wert der Position ${worth} des Eingezahlten`);
+  // (the program hands out shares at the bin's price; in a real bin they can be worth a little more than that by now)
+  const perShare = (value(active.amountX, active.amountY) * 2 ** 64) / Number(active.supply);
+  assert.ok(worth > 0.997 && worth <= Math.max(1, perShare) + 1e-6, `Wert der Position ${worth} des Eingezahlten (Anteil am aktiven Bin ${perShare})`);
   ok(`${name}: ${created.length} Bin-Array(s) angelegt, Position mit 21 Bins, ${paidX} X und ${paidY} Y eingezahlt, gelesen wie in der Reserve (Wert ${(worth * 100).toFixed(3)} %)`);
 
   // 2. a swap in each direction through the range: fees for the position

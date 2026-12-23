@@ -6,8 +6,9 @@ import { REWARD_TOKENS } from '../apr.ts';
 import { chainInfo } from '../chains.ts';
 import { PANCAKE_MASTERCHEFS, dexContracts } from '../dexes.ts';
 import { BLACKHOLE_DEPLOYERS, SUPERNOVA_DEPLOYERS } from '../dex-adapter.ts';
-import { type AlgebraFarmList, type GaugeDexTarget, type GaugeScan, gaugeFinderPools, newScanMemory, scanGaugePools } from '../gauge-pools.ts';
+import { type AlgebraFarmList, type GaugeDexTarget, type GaugeScan, expectedGrowth, gaugeFinderPools, newScanMemory, scanGaugePools, tapeGrowth } from '../gauge-pools.ts';
 import { MULTICALL3 } from '../multicall.ts';
+import { PoolBooks, bookStyle } from '../pool-books.ts';
 import { dexPoolUrl, geckoPoolUrl } from '../pool-sources.ts';
 import { type FinderPool, HYBRA_REDEEM_SHARE, MIN_TVL_USD } from '../pools.ts';
 import { knownStables } from '../prices.ts';
@@ -111,6 +112,7 @@ const FINDER_NAMES: Record<GaugeDexTarget['dex'], { project: string; reward: str
 export class ChainPools implements ChainPoolReader {
   /** Pools of each factory, tokens and tick spacing of each pool, symbols: they never change. */
   private readonly memory = newScanMemory();
+  private readonly books: PoolBooks;
 
   constructor(
     private readonly targets: () => GaugeDexTarget[],
@@ -121,7 +123,11 @@ export class ChainPools implements ChainPoolReader {
      * (NOVA, BLACK: their pools with enough money are not farmed).
      */
     private readonly priceOf?: (chainId: string, token: string) => Promise<number | undefined>,
-  ) {}
+    /** The node of a chain for states of yesterday, if not the usual one (src/pool-books.ts). */
+    pastNode?: (chainId: string) => Provider | undefined,
+  ) {
+    this.books = new PoolBooks({ node: pastNode });
+  }
 
   /**
    * Prices the pools of the scan do not give: the reward token, and at the farms of the smaller DEXes the tokens of
@@ -166,8 +172,15 @@ export class ChainPools implements ChainPoolReader {
       const name = chainInfo(target.chainId)?.name ?? `Chain ${target.chainId}`;
       try {
         const provider = providerOf(target.chainId);
-        const scan = await scanGaugePools((data) => provider.call({ to: MULTICALL3, data }), target, this.memory);
-        await this.addPrices(target, scan);
+        const call = (data: string) => provider.call({ to: MULTICALL3, data });
+        const scan = await scanGaugePools(call, target, this.memory);
+        // what the pools' own books say of the last day (nodes without old states: the finder reckons it)
+        const [growth] = await Promise.all([
+          this.books.growth(target.chainId, provider, scan.pools.map((pool) => ({ address: pool.address, style: bookStyle(target.dex), tickSpacing: pool.tickSpacing, expected: expectedGrowth(pool) }))),
+          this.addPrices(target, scan),
+        ]);
+        const booked = growth.some(Boolean) ? growth : await tapeGrowth(call, scan).catch(() => growth);
+        scan.pools.forEach((pool, index) => (pool.growth = booked[index]));
         pools.push(
           ...gaugeFinderPools(
             scan,

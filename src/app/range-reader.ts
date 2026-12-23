@@ -81,7 +81,8 @@ export class RangeReader {
   /** The pool with its numbers put right by the last reading (src/pool-check.ts), or as it is. */
   checked(pool: FinderPool): FinderPool {
     const known = this.depths.get(pool.id);
-    if (!known?.depth || pool.check || this.now() - known.at >= CHECK_FRESH_MS) return pool;
+    // (small corrections carry no `check`: the pool put right is known by itself)
+    if (!known?.depth || pool.check || known.checked?.to === pool || this.now() - known.at >= CHECK_FRESH_MS) return pool;
     if (known.checked?.from !== pool) {
       const heldUsd = 'binStep' in known.depth ? known.depth.heldUsd : depthDollars(known.depth);
       const { fee, lpFeeShare } = 'liquidity' in known.depth ? known.depth : {};
@@ -109,7 +110,7 @@ export class RangeReader {
       const known = this.depths.get(pool.id);
       if (known && now - known.at < DEPTH_FRESH_MS) continue;
       // with the numbers of its source, not those of the last check: they tell the pool from the others of its pair
-      this.waiting.set(pool.id, pool.check ? (known?.checked?.from ?? pool) : pool);
+      this.waiting.set(pool.id, known?.checked && (pool.check || known.checked.to === pool) ? known.checked.from : pool);
     }
     this.pump();
   }

@@ -84,3 +84,30 @@ test('reads each shown pool once, a few at a time, tells the page, and again aft
   await reader.settled();
   assert.equal(asked.length, 14);
 });
+
+test('fees put right without a word: the corrected pool is not corrected again and is read with its source\'s numbers', async () => {
+  let now = 1_000_000;
+  const asked: FinderPool[] = [];
+  // the chain: a sixth of the 0.3 % fee goes to the protocol, 100,000 $ traded; the source has all of the fees
+  const reader = new RangeReader(
+    async (p) => {
+      asked.push(p);
+      return { ...depth, fee: 3_000, lpFeeShare: 5 / 6, live: { volumeUsd1d: 100_000, recent: 1 } };
+    },
+    () => undefined,
+    () => now,
+  );
+  const listed = pool('p', { fee: 3_000, volumeUsd1d: 100_000, feesUsd1d: 300, apy: 10.95, apyBase: 10.95 });
+  reader.want([listed]);
+  await reader.settled();
+  const right = reader.checked(listed);
+  assert.equal(right.check, undefined);
+  assert.equal(Math.round(right.feesUsd1d!), 250);
+  assert.ok(Math.abs(right.apyBase! - 9.125) < 0.01, `${right.apyBase}`);
+  // the page hands the corrected pool back
+  assert.equal(reader.checked(right), right);
+  now += DEPTH_FRESH_MS + 1;
+  reader.want([right]);
+  await reader.settled();
+  assert.deepEqual([asked.length, asked[1] === listed], [2, true]);
+});

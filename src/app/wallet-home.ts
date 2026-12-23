@@ -9,12 +9,13 @@ import { nextNonce, revertMeaning } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { dexAdapter, factoryOf } from '../dex-adapter.ts';
 import { type DexId, dexContracts } from '../dexes.ts';
+import type { MarketPrice } from '../market-price.ts';
 import { PriceOracle, type PriceSource, factoryContract, knownTokens } from '../prices.ts';
 import { sleep } from '../timers.ts';
 import { listedTokens } from '../token-list.ts';
 import type { Engine } from './engine.ts';
 import { type PostFn, PostRpcProvider } from './platform.ts';
-import { type AppSettings, type ContractSettings, privateRouteFor, publicRpcsOnly, rpcFallbacksOf, rpcUrlOf } from './settings.ts';
+import { type AppSettings, type ContractSettings, pastRpcOf, privateRouteFor, publicRpcsOnly, rpcFallbacksOf, rpcUrlOf } from './settings.ts';
 
 /**
  * Chains where Aero's pools are deep enough for prices; elsewhere the wallet also asks Uniswap, PancakeSwap, Pharaoh,
@@ -96,6 +97,8 @@ interface Hooks {
   settings: AppSettings;
   contracts: ContractSettings;
   post: PostFn;
+  /** The market's prices for tokens the pools of the chain do not price (DexScreener); without it only pools do. */
+  market?(chainId: string): MarketPrice | undefined;
 }
 
 const erc20 = lazyInterface(ERC20_ABI);
@@ -454,7 +457,7 @@ export class WalletHome {
           this.oracles.delete(chainId);
           return undefined;
         }
-        return new PriceOracle(provider, undefined, BigInt(chainId), undefined, sources);
+        return new PriceOracle(provider, undefined, BigInt(chainId), undefined, sources, this.hooks.market?.(chainId));
       })();
       this.oracles.set(chainId, oracle);
     }
@@ -501,4 +504,15 @@ export function shortError(error: unknown): string {
   const text = e?.info?.error?.message ?? e?.error?.message ?? e?.shortMessage ?? e?.message ?? String(error);
   const meaning = revertMeaning(error);
   return meaning ? `${text} (${meaning})` : text;
+}
+
+/** Providers of the nodes to ask for states of yesterday, kept; undefined: the chain's usual node does it well. */
+export function pastNodes(settings: AppSettings, post: PostFn): (chainId: string) => PostRpcProvider | undefined {
+  const known = new Map<string, PostRpcProvider>();
+  return (chainId) => {
+    const url = pastRpcOf(settings, chainId);
+    if (!url) return undefined;
+    if (!known.has(url)) known.set(url, new PostRpcProvider(url, post, BigInt(chainId)));
+    return known.get(url);
+  };
 }

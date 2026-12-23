@@ -103,9 +103,12 @@ export interface GaugeAprs {
   feesUsdYear?: number;
   /**
    * By ±percent around the price, as the bot opens the range (rounded to the tick spacing): the dollar value the
-   * liquidity at the price would have over that width, the staked part and all of it.
+   * liquidity at the price would have over that width, the staked part and all of it. `bookedApr`: what a small
+   * position of that width got in fees over the last day, by the pool's own books (percent, src/pool-books.ts).
    */
-  ranges: { percent: number; stakedUsd: number; activeUsd: number }[];
+  ranges: { percent: number; stakedUsd: number; activeUsd: number; bookedApr?: number }[];
+  /** `ranges` reckon with the liquidity that lay at the price over the last day (Aero's pool tape), not the moment's. */
+  usual?: boolean;
   /** Share of the liquidity at the price that is staked (0 … 1). */
   stakedShare: number;
   /** Symbol of the reward token (AERO, UP, CAKE, FABLES). */
@@ -173,17 +176,26 @@ export const RANGE_APR_USD = 1000;
 /**
  * APR in percent of a new position worth `amountUsd` ±percent around the price, staked (rewards) or unstaked (fees),
  * for the price as it is now and as long as it stays in the range. Between the widths read from the chain the money
- * already there grows with the width.
+ * already there grows with the width. Where the pool's books of the last day are known, the fees are what they say
+ * for a small position; a larger one shares them with the money that must have been there for all the fees to come out
+ * at that.
  */
 export function rangeApr(gauge: GaugeAprs, percent: number, amountUsd: number, staked: boolean): number | undefined {
   if (staked && gauge.flatApr !== undefined) return percent > 0 && amountUsd > 0 ? gauge.flatApr : undefined;
   const income = staked ? gauge.rewardsUsdYear : gauge.feesUsdYear;
-  if (income === undefined || !(percent > 0) || !(amountUsd > 0)) return undefined;
+  if (!(percent > 0) || !(amountUsd > 0)) return undefined;
   let nearest: GaugeAprs['ranges'][number] | undefined;
   for (const range of gauge.ranges) {
     if (!nearest || Math.abs(Math.log(range.percent / percent)) < Math.abs(Math.log(nearest.percent / percent))) nearest = range;
   }
   if (!nearest) return undefined;
+  if (!staked && nearest.bookedApr !== undefined) {
+    const small = nearest.bookedApr * (nearest.percent / percent);
+    if (!(small > 0)) return 0;
+    const others = income !== undefined && income > 0 ? income / (small / 100) : nearest.activeUsd * (percent / nearest.percent);
+    return small * (others / (others + amountUsd));
+  }
+  if (income === undefined) return undefined;
   const there = (staked ? nearest.stakedUsd : nearest.activeUsd) * (percent / nearest.percent);
   return (income / (there + amountUsd)) * 100;
 }

@@ -26,12 +26,14 @@ import type { DexId } from './dexes.ts';
 import type { LiveTrading } from './pool-check.ts';
 import { FINDER_RANGES, type FinderPool, type GaugeAprs, MAX_APY, classify, dexName, feesPerDay } from './pools.ts';
 import { type BatchCall, aggregate3Data, decodeAggregate3 } from './multicall.ts';
+import type { BookGrowth } from './pool-books.ts';
 import { rangeFromPercent, sqrtPriceAtTick, sqrtPriceX96ToNumber } from './math.ts';
 import { isStableSymbol } from './prices.ts';
 import { binsForPercent } from './solana/meteora-dlmm.ts';
 
 const YEAR_SECONDS = 365 * 24 * 3600;
 const DAY_SECONDS = 86_400;
+const HOUR_SECONDS = 3_600;
 /** Calls per aggregate3; a batch the node refuses (too much gas, too large an answer) is split. */
 const BATCH = 400;
 const MIN_SPLIT = 25;
@@ -99,6 +101,8 @@ const VOTER_ABI = lazyInterface(['function getAllPools() view returns (address[]
 const RAMSES_GAUGE_ABI = lazyInterface(['function rewardRate(address token) view returns (uint256)']);
 /** communityFee of an Algebra pool is in thousandths of the swap fee. */
 const COMMUNITY_FEE_DENOMINATOR = 1000;
+/** The usual liquidity is at least this part of the moment's (see tapeLiquidity). */
+const MOMENT_PART = 1 / 8;
 /** Pools read from an indexed list at a time (pools(i) until it reverts). */
 const LIST_STEP = 100;
 /** cakePerSecond of the MasterChef carries 12 more decimals. */
@@ -192,6 +196,11 @@ export interface GaugePoolRead {
   tick: number;
   liquidity: bigint;
   stakedLiquidity: bigint;
+  /** The liquidity at the price as it was over the last day (tapeLiquidity); undefined: only the moment's is known. */
+  usualLiquidity?: number;
+  usualStaked?: number;
+  /** What a unit of (unstaked) liquidity in range earned in fees over the last day, by the pool's books (src/pool-books.ts). */
+  growth?: BookGrowth;
   /** Swap fee now, in millionths. */
   fee: number;
   /** Share of the fees of unstaked liquidity the voters get (0 … 1). */
@@ -224,6 +233,8 @@ export interface GaugeScan {
   /** Dollar prices by lower-case token address. */
   prices: Map<string, number>;
   rewardDecimals: number;
+  /** Aero, up.: the contract that keeps the pools' tapes. */
+  poolTape?: string;
 }
 
 /** Remembered between readings: what never changes (tokens and tick spacing of a pool, a token's symbol). */
@@ -432,7 +443,7 @@ export async function scanGaugePools(call: MulticallFn, target: GaugeDexTarget, 
         ? { to: poolTape, data: POOL_TAPE_ABI.encodeFunctionData('observe', [pool, [0, DAY_SECONDS]]) }
         : { to: pool, data: POOL_ABI.encodeFunctionData('fee') },
       poolTape
-        ? { to: poolTape, data: POOL_TAPE_ABI.encodeFunctionData('observe', [pool, [0, DAY_SECONDS / 4]]) }
+        ? { to: poolTape, data: POOL_TAPE_ABI.encodeFunctionData('observe', [pool, [0, HOUR_SECONDS, DAY_SECONDS / 4]]) }
         : { to: pool, data: POOL_ABI.encodeFunctionData('fee') },
       { to: pool, data: POOL_ABI.encodeFunctionData('fee') },
     );
@@ -473,10 +484,10 @@ export async function scanGaugePools(call: MulticallFn, target: GaugeDexTarget, 
       read.emissionsPerSecond = tapeEmissions(at(7)) ?? tapeEmissions(at(8));
     }
     if (read.emissionsPerSecond !== undefined && target.rewardShare !== undefined) read.emissionsPerSecond *= target.rewardShare;
-    if (poolTape) Object.assign(read, tapeFees(at(9)) ?? tapeFees(at(10)) ?? {});
+    if (poolTape) Object.assign(read, tapeFees(at(9)) ?? tapeFees(at(10)) ?? {}, tapeLiquidity(at(10), at(9), read));
     reads.push(read);
   });
-  return finishScan(target, memory, tokenSet, reads, all.length);
+  return { ...finishScan(target, memory, tokenSet, reads, all.length), ...(poolTape ? { poolTape } : {}) };
 }
 
 /** The factory of the DEX's position manager (once). */
@@ -784,6 +795,20 @@ export function feeShareOf(feeProtocol: number): number | undefined {
   return Math.round((1 - (share0 + share1) / 2) * PROTOCOL_FEE_DENOMINATOR * 2) / (PROTOCOL_FEE_DENOMINATOR * 2);
 }
 
+/**
+ * The share of a swap's fee the liquidity of a V3 pool keeps, from its slot0 (mean of both directions): Uniswap's
+ * feeProtocol has a fraction 1/n for each direction in 4 bits (0: nothing off), PancakeSwap's (and Fluxion's, a fork
+ * of it) ten-thousandths in 16. Undefined for an answer that is neither.
+ */
+export function slotFeeShare(slot0: string | undefined): number | undefined {
+  const slot = decode(PANCAKE_POOL_ABI, 'slot0', slot0);
+  if (!slot) return undefined;
+  const feeProtocol = Number(slot[5] as bigint);
+  if (feeProtocol >= 256) return feeShareOf(feeProtocol);
+  const parts = [feeProtocol % 16, Math.floor(feeProtocol / 16)].map((n) => (n > 0 ? 1 / n : 0));
+  return 1 - (parts[0]! + parts[1]!) / 2;
+}
+
 /** Emissions per second over the window of an answer of the gauge tape (at least 10 minutes of it). */
 function tapeEmissions(data: string | undefined): number | undefined {
   const rows = decode(GAUGE_TAPE_ABI, 'observe', data)?.[0] as { cumulativeEffective: bigint; blockTimestamp: bigint }[] | undefined;
@@ -795,12 +820,49 @@ function tapeEmissions(data: string | undefined): number | undefined {
   return delta > 0n ? Number(delta) / seconds : 0;
 }
 
+/** Parts of the day tapeGrowth reckons in. */
+const TAPE_PARTS = 24;
+
+/**
+ * What a unit of unstaked liquidity earned in the last day, reckoned from the pool tape hour by hour (the fees of the
+ * hour over the liquidity that lay at the price in it): where no node knows the pools' own books of yesterday
+ * (src/pool-books.ts). 0.94 of those in the middle of 151 pools of Base, OP Mainnet and Ink; the day in one piece gives
+ * 0.85: when little lies at the price, a swap crosses more of it (notes/apr-pruefung/ungestaked-probe.ts).
+ */
+export async function tapeGrowth(call: MulticallFn, scan: Pick<GaugeScan, 'pools' | 'poolTape'>): Promise<(BookGrowth | undefined)[]> {
+  const { poolTape, pools } = scan;
+  const traded = pools.filter((pool) => poolTape && ((pool.fees0PerDay ?? 0) > 0 || (pool.fees1PerDay ?? 0) > 0));
+  if (!poolTape || !traded.length) return pools.map(() => undefined);
+  const spans = Array.from({ length: TAPE_PARTS + 1 }, (_, part) => (DAY_SECONDS / TAPE_PARTS) * part);
+  const answers = await readMany(call, traded.map((pool) => ({ to: poolTape, data: POOL_TAPE_ABI.encodeFunctionData('observe', [pool.address, spans]) })), TAPE_BATCH);
+  const found = new Map(traded.map((pool, index) => [pool, growthOf(answers[index], 1 - pool.unstakedFee)]));
+  return pools.map((pool) => found.get(pool));
+}
+/** Pools per call (25 rows of 14 words each). */
+const TAPE_BATCH = 12;
+
+function growthOf(data: string | undefined, keep: number): BookGrowth | undefined {
+  const rows = decode(POOL_TAPE_ABI, 'observe', data)?.[0] as (TapeLiquidity & { cumulativeFee0: bigint; cumulativeFee1: bigint })[] | undefined;
+  if (!rows || rows.length < 2 || Number(rows[rows.length - 1]!.blockTimestamp) === 0) return undefined;
+  const sum = { growth0: 0, growth1: 0 };
+  for (let part = 1; part < rows.length; part++) {
+    const [late, early] = [rows[part - 1]!, rows[part]!];
+    const seconds = Number(late.blockTimestamp) - Number(early.blockTimestamp);
+    const inverse = Number(late.secondsPerLiquidityCumulativeX128 - early.secondsPerLiquidityCumulativeX128) / 2 ** 128 / seconds;
+    if (!(seconds > 0) || !(inverse > 0) || !Number.isFinite(inverse)) continue;
+    sum.growth0 += Number(late.cumulativeFee0 - early.cumulativeFee0) * inverse * keep;
+    sum.growth1 += Number(late.cumulativeFee1 - early.cumulativeFee1) * inverse * keep;
+  }
+  const days = (Number(rows[0]!.blockTimestamp) - Number(rows[rows.length - 1]!.blockTimestamp)) / DAY_SECONDS;
+  return days > 0.5 ? { growth0: sum.growth0 / days, growth1: sum.growth1 / days } : undefined;
+}
+
 /** Fees and volume of a day from an answer of the pool tape (scaled up from a shorter window). */
 function tapeFees(data: string | undefined): Pick<GaugePoolRead, 'fees0PerDay' | 'fees1PerDay' | 'volume0PerDay' | 'volume1PerDay'> | undefined {
   const rows = decode(POOL_TAPE_ABI, 'observe', data)?.[0] as
     | { blockTimestamp: bigint; cumulativeFee0: bigint; cumulativeFee1: bigint; cumulativeVolume0: bigint; cumulativeVolume1: bigint }[]
     | undefined;
-  const [now, then] = rows ?? [];
+  const [now, then] = [rows?.[0], rows?.[rows.length - 1]];
   if (!now || !then || Number(now.blockTimestamp) === 0 || Number(then.blockTimestamp) === 0) return undefined;
   const seconds = Number(now.blockTimestamp) - Number(then.blockTimestamp);
   if (seconds < 600) return undefined;
@@ -811,6 +873,35 @@ function tapeFees(data: string | undefined): Pick<GaugePoolRead, 'fees0PerDay' |
     volume0PerDay: perDay(now.cumulativeVolume0, then.cumulativeVolume0),
     volume1PerDay: perDay(now.cumulativeVolume1, then.cumulativeVolume1),
   };
+}
+
+type TapeLiquidity = { blockTimestamp: bigint; secondsPerStakedLiquidityCumulativeX128: bigint; secondsPerLiquidityCumulativeX128: bigint };
+
+/**
+ * The liquidity at the price as a new position will meet it, from the pool tape: the mean over the last hour, 6 hours
+ * and 24 hours (each the harmonic one the pool pays by), as the harmonic mean of the three. The managers of large
+ * positions on Aero move them all day long, so what lies at the price in one moment tells little of the next day:
+ * tried on 1,415 readings (notes/apr-pruefung/gestaked-probe.ts) the moment's was off by more than 4.7 times for every
+ * tenth pool, this mean by 2.4 times. Never less than MOMENT_PART of the moment's, for a pool that just got its money.
+ */
+function tapeLiquidity(hours: string | undefined, day: string | undefined, moment: Pick<GaugePoolRead, 'liquidity' | 'stakedLiquidity'>): Pick<GaugePoolRead, 'usualLiquidity' | 'usualStaked'> {
+  const windows = [hours, day].flatMap((data) => {
+    const rows = decode(POOL_TAPE_ABI, 'observe', data)?.[0] as TapeLiquidity[] | undefined;
+    const now = rows?.[0];
+    return now ? rows.slice(1).map((then) => ({ now, then })) : [];
+  });
+  const usual = (field: 'secondsPerStakedLiquidityCumulativeX128' | 'secondsPerLiquidityCumulativeX128', at: bigint): number | undefined => {
+    const inverse = windows.flatMap(({ now, then }) => {
+      const seconds = Number(now.blockTimestamp) - Number(then.blockTimestamp);
+      const grown = Number(now[field] - then[field]) / 2 ** 128;
+      return Number(then.blockTimestamp) > 0 && seconds >= 600 && grown > 0 ? [grown / seconds] : [];
+    });
+    if (!inverse.length || at === 0n) return undefined;
+    return Math.max(inverse.length / inverse.reduce((sum, each) => sum + each, 0), Number(at) * MOMENT_PART);
+  };
+  const usualLiquidity = usual('secondsPerLiquidityCumulativeX128', moment.liquidity);
+  const usualStaked = usual('secondsPerStakedLiquidityCumulativeX128', moment.stakedLiquidity);
+  return { ...(usualLiquidity !== undefined ? { usualLiquidity } : {}), ...(usualStaked !== undefined ? { usualStaked } : {}) };
 }
 
 /**
@@ -868,8 +959,11 @@ export interface GaugePoolNumbers {
   volumeUsdDay?: number;
   /** APR as aero.xyz shows it: rewards for the staked liquidity in the tick spacing around the price. */
   tickApr?: number;
-  /** Dollar value of the staked and of all the liquidity at the price over ±percent (the range as the bot opens it). */
-  liquidityUsd: (percent: number) => { staked: number; active: number };
+  /**
+   * Dollar value of the staked and of all the liquidity at the price over ±percent (the range as the bot opens it), and
+   * the fee APR of a small unstaked position there by the pool's books of the last day.
+   */
+  liquidityUsd: (percent: number) => { staked: number; active: number; bookedApr?: number };
 }
 
 /** Dollar numbers and APRs of a pool read from the chain; undefined without prices for both tokens. */
@@ -904,24 +998,57 @@ export function gaugePoolNumbers(read: GaugePoolRead, scan: Pick<GaugeScan, 'tok
       ? ((read.volume0PerDay / 10 ** meta0.decimals) * usd0 + (read.volume1PerDay / 10 ** meta1.decimals) * usd1) / 2
       : undefined;
   const value = (lower: number, upper: number) => unitValue(sqrtP, lower, upper, usd0, usd1, meta0.decimals, meta1.decimals);
-  const staked = Number(read.stakedLiquidity);
-  const active = Number(read.liquidity);
+  const staked = read.usualStaked ?? Number(read.stakedLiquidity);
+  const active = read.usualLiquidity ?? Number(read.liquidity);
+  // (where all the liquidity is staked, nothing grows for unstaked positions, though a new one would earn)
+  const allStaked = !keepsFees(scan.target) && Number(read.liquidity) > 0 && Number(read.stakedLiquidity) / Number(read.liquidity) > ALL_STAKED;
+  const grown = read.growth && !allStaked ? growthUsd(read.growth, usd0, usd1, meta0.decimals, meta1.decimals) * 365 : undefined;
+  const byFees = lpFeesUsdYear !== undefined && active > 0 ? lpFeesUsdYear / active : undefined;
+  const grownUsdYear = grown !== undefined && believable(read.growth!, grown, byFees) ? grown : undefined;
   const low = Math.floor(read.tick / read.tickSpacing) * read.tickSpacing;
-  const tickValue = staked * value(low, low + read.tickSpacing);
+  // the figure of aero.xyz: one tick spacing, the liquidity of this moment
+  const tickValue = Number(read.stakedLiquidity) * value(low, low + read.tickSpacing);
   const tickApr = rewardsUsdYear !== undefined && tickValue > 0 ? (rewardsUsdYear / tickValue) * 100 : undefined;
   return {
     tvlUsd,
     rewardsUsdYear,
-    lpFeesUsdYear,
+    // without the fees of the day (no tape, no volume): what the books give for all that lies there
+    lpFeesUsdYear: lpFeesUsdYear ?? (grownUsdYear !== undefined ? grownUsdYear * active : undefined),
     volumeUsdDay,
     tickApr,
     // the range as the bot would open it: ±percent rounded to the tick spacing, at least one spacing wide
     liquidityUsd: (percent) => {
       const { tickLower, tickUpper } = rangeFromPercent(read.tick, read.tickSpacing, percent, percent);
       const per = value(tickLower, tickUpper);
-      return { staked: staked * per, active: active * per };
+      return { staked: staked * per, active: active * per, ...(grownUsdYear !== undefined && per > 0 ? { bookedApr: (grownUsdYear / per) * 100 } : {}) };
     },
   };
+}
+
+/** More than this share of the liquidity at the price staked: unstaked liquidity hardly was there to earn fees. */
+const ALL_STAKED = 0.999;
+
+/** A MasterChef farm or an Algebra farm leaves every position its fees (an Algebra pool's community fee off, farmed or not). */
+const keepsFees = (target: Pick<GaugeDexTarget, 'masterChef' | 'algebraFarms'>): boolean => target.masterChef !== undefined || target.algebraFarms !== undefined;
+
+/** Growth by the books without a look at the ticks (`near`) counts up to so many times what the fees of the day come to. */
+const FAR_OFF = 3;
+
+/** Whether a growth says what a position around the price got: known, or at least near the fees of the day (both in the same unit). */
+const believable = (growth: BookGrowth, grown: number, byFees: number | undefined): boolean =>
+  growth.near === true || byFees === undefined || !(byFees > 0) || grown <= FAR_OFF * byFees;
+
+/** What the fees of the day come to for a unit of liquidity (see BookedPool); undefined where the scan knows no fees. */
+export function expectedGrowth(pool: Pick<GaugePoolRead, 'fees0PerDay' | 'fees1PerDay' | 'unstakedFee' | 'usualLiquidity' | 'liquidity'>): BookGrowth | undefined {
+  const active = pool.usualLiquidity ?? Number(pool.liquidity);
+  if (pool.fees0PerDay === undefined || pool.fees1PerDay === undefined || !(active > 0)) return undefined;
+  const part = (1 - pool.unstakedFee) / active;
+  return { growth0: pool.fees0PerDay * part, growth1: pool.fees1PerDay * part };
+}
+
+/** Dollars a day a raw unit of liquidity earned. */
+function growthUsd(growth: BookGrowth, usd0: number, usd1: number, decimals0: number, decimals1: number): number {
+  return (growth.growth0 / 10 ** decimals0) * usd0 + (growth.growth1 / 10 ** decimals1) * usd1;
 }
 
 /** Widths of a new position (±percent) the finder shows the APR for: the range chips of the app. */
@@ -961,10 +1088,9 @@ export function gaugeFinderPools(scan: GaugeScan, names: GaugeFinderNames, minTv
     const active = Number(read.liquidity);
     const stakedShare = active > 0 ? Math.min(Number(read.stakedLiquidity) / active, 1) : 0;
     const apyReward = numbers.rewardsUsdYear !== undefined ? (numbers.rewardsUsdYear / numbers.tvlUsd) * 100 : undefined;
-    // Aero, up.: the fees only unstaked liquidity keeps, staked liquidity's share goes to the voters. A MasterChef farm
-    // or an Algebra farm leaves every position its fees (an Algebra pool's community fee off, farmed or not)
-    const keepsFees = scan.target.masterChef !== undefined || scan.target.algebraFarms !== undefined;
-    const feesKept = keepsFees ? 1 : 1 - stakedShare;
+    // Aero, up.: the fees only unstaked liquidity keeps, staked liquidity's share goes to the voters
+    const keeps = keepsFees(scan.target);
+    const feesKept = keeps ? 1 : 1 - stakedShare;
     const apyBase = numbers.lpFeesUsdYear !== undefined ? ((numbers.lpFeesUsdYear * feesKept) / numbers.tvlUsd) * 100 : undefined;
     const apy = (apyReward ?? 0) + (apyBase ?? 0);
     if (!Number.isFinite(apy) || apy > MAX_APY) continue;
@@ -979,7 +1105,7 @@ export function gaugeFinderPools(scan: GaugeScan, names: GaugeFinderNames, minTv
       tokens,
       tickSpacing: read.tickSpacing,
       // PancakeSwap's pools are told apart by their fee tier (the pill shows "0,05 %", not the tick spacing)
-      ...(keepsFees ? { fee: read.fee } : {}),
+      ...(keeps ? { fee: read.fee } : {}),
       categories: kind.categories,
       kind: kind.kind,
       tvlUsd: numbers.tvlUsd,
@@ -999,8 +1125,10 @@ export function gaugeFinderPools(scan: GaugeScan, names: GaugeFinderNames, minTv
         feesUsdYear: round(numbers.lpFeesUsdYear),
         ranges: GAUGE_RANGES.map((percent) => {
           const there = numbers.liquidityUsd(percent);
-          return { percent, stakedUsd: round(there.staked) ?? 0, activeUsd: round(there.active) ?? 0 };
+          const bookedApr = round(there.bookedApr);
+          return { percent, stakedUsd: round(there.staked) ?? 0, activeUsd: round(there.active) ?? 0, ...(bookedApr !== undefined ? { bookedApr } : {}) };
         }),
+        ...(read.usualLiquidity !== undefined || read.usualStaked !== undefined ? { usual: true } : {}),
         stakedShare: Math.round(stakedShare * 1000) / 1000,
         reward: names.reward,
         ...(scan.target.masterChef ? { farm: 'masterchef' as const } : scan.target.algebraFarms ? { farm: 'algebra' as const } : {}),
@@ -1034,8 +1162,10 @@ export interface PoolDepth {
   /** The pool's address (Uniswap V4: its id) and its swap fee now, in millionths. */
   address?: string;
   fee?: number;
-  /** Ramses: the share of the swap fee its positions get, read at the pool. */
+  /** The share of the swap fee its positions get, read at the pool. */
   lpFeeShare?: number;
+  /** What a unit of liquidity in range earned in fees over the last day, by the pool's books (src/pool-books.ts). */
+  growth?: BookGrowth;
   /** What was traded in it in the 24 hours up to now, where that was asked. */
   live?: LiveTrading;
 }
@@ -1089,15 +1219,20 @@ export function poolDepthGauge(depth: PoolDepth, pool: EarningPool, rewards: Pla
     const step = active * unitValue(sqrtP, lower, lower + depth.tickSpacing, usd0, usd1, depth.decimals0, depth.decimals1);
     rewardsYear = step > 0 ? (pool.narrowReward / 100) * step : undefined;
   }
-  if (!Number.isFinite(fees) && rewardsYear === undefined) return undefined;
+  const booked = depth.growth ? growthUsd(depth.growth, usd0, usd1, depth.decimals0, depth.decimals1) * 365 : undefined;
+  const grown = booked !== undefined && believable(depth.growth!, booked, Number.isFinite(fees) && active > 0 ? fees / active : undefined) ? booked : undefined;
+  const feesYear = Number.isFinite(fees) && (fees > 0 || grown === undefined) ? fees : grown !== undefined ? grown * active : undefined;
+  if (feesYear === undefined && rewardsYear === undefined) return undefined;
   return {
-    feesUsdYear: Number.isFinite(fees) ? round(fees) : undefined,
+    feesUsdYear: round(feesYear),
     rewardsUsdYear: round(rewardsYear),
     ranges: widths.map((percent) => {
       const { tickLower, tickUpper } = rangeFromPercent(depth.tick, depth.tickSpacing, percent, percent);
-      const there = round(active * unitValue(sqrtP, tickLower, tickUpper, usd0, usd1, depth.decimals0, depth.decimals1)) ?? 0;
+      const per = unitValue(sqrtP, tickLower, tickUpper, usd0, usd1, depth.decimals0, depth.decimals1);
+      const there = round(active * per) ?? 0;
+      const bookedApr = grown !== undefined && per > 0 ? round((grown / per) * 100) : undefined;
       // the rewards go to the liquidity in range (a farm: the farmed part, here taken as all of it)
-      return { percent, stakedUsd: there, activeUsd: there };
+      return { percent, stakedUsd: there, activeUsd: there, ...(bookedApr !== undefined ? { bookedApr } : {}) };
     }),
     stakedShare: 1,
     reward: rewards.symbol ?? '',

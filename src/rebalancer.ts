@@ -87,6 +87,7 @@ import {
 } from './math.ts';
 import type { Notifier } from './notify.ts';
 import { type PnlValue, type PositionResult, addSample, emptyStats, joinStats, positionResult, profitAndLoss, sampleOf, withRebalances } from './pnl.ts';
+import { type MarketPrice, marketPrices } from './market-price.ts';
 import { PriceOracle, type PriceSource } from './prices.ts';
 import {
   type BotState,
@@ -236,6 +237,8 @@ const DROPPED_CONFIRM_MS = 60_000;
 const HOUR_MS = 60 * 60_000;
 const DAY_MS = 24 * HOUR_MS;
 const HEARTBEAT_MS = 10 * 60_000;
+/** A dollar price that cannot be read now stays on the card this long (as last read). */
+const LAST_PRICE_MS = HOUR_MS;
 /**
  * Swaps smaller than this share of the position value are skipped (the rest stays in the wallet). For a compound or
  * top-up the value of the position it adds to counts too, as long as most of the budget fits without the swap.
@@ -447,6 +450,8 @@ export interface AprView {
   windowHours?: number;
   /** The DEX has no gauges (Uniswap): only fees, no staking. */
   feesOnly?: boolean;
+  /** No dollar price of the tokens: the APR is unknown, not 0. */
+  noPrice?: boolean;
   notes: string[];
 }
 
@@ -688,6 +693,10 @@ export class Rebalancer {
   private readonly quoter: Contract;
   private factory?: Contract;
   private oracle?: PriceOracle;
+  /** The dollar prices last read of the position's tokens, by address (see LAST_PRICE_MS). */
+  private readonly lastPrices = new Map<string, { usd: number; at: number }>();
+  /** The market's price of tokens the DEX's own pools do not price (DexScreener); undefined without a way to ask it. */
+  private readonly market?: MarketPrice;
   private aprReader?: GaugeRatesReader;
   private feeReader?: FeeGrowthReader;
   private keyList?: number[];
@@ -817,6 +826,7 @@ export class Rebalancer {
       this.nest = new NestRewards(chain.provider, options.apiGet, Date.now, server);
     }
     this.inBrowser = options.inBrowser === true;
+    this.market = options.apiGet && marketPrices(options.apiGet).on(chain.chainId.toString());
     this.npm = new Contract(cfg.positionManager, this.dex.positionManagerAbi, chain.provider);
     this.router = new Contract(cfg.swapRouter, this.dex.routerAbi, chain.provider);
     this.quoter = new Contract(cfg.quoter, this.dex.quoterAbi, chain.provider);
@@ -857,9 +867,14 @@ export class Rebalancer {
       throw new ConfigError('Router und Position-Manager gehören zu verschiedenen Factories. Prüfe ROUTER_ADRESSE.');
     }
     this.factory = new Contract(factoryAddress, this.dex.factoryAbi, provider);
-    this.oracle = new PriceOracle(provider, undefined, this.chain.chainId, undefined, [
-      { factory: this.factory, keys: (factory) => this.dex.keys(factory), dex: this.dex },
-    ]);
+    this.oracle = new PriceOracle(
+      provider,
+      undefined,
+      this.chain.chainId,
+      undefined,
+      [{ factory: this.factory, keys: (factory) => this.dex.keys(factory), dex: this.dex }],
+      this.market,
+    );
     if (farmingDex(this.dex.id)) {
       const contracts = dexContracts(this.dex.id, this.chain.chainId.toString());
       this.farming = await AlgebraFarming.connect(this.cfg.positionManager, provider, {
@@ -944,7 +959,14 @@ export class Rebalancer {
         if (isNoAnswer(error)) throw error;
       }
     }
-    return new PriceOracle(provider, undefined, this.chain.chainId, undefined, sources);
+    return new PriceOracle(provider, undefined, this.chain.chainId, undefined, sources, this.market);
+  }
+
+  /** The position's own pool prices its tokens too: its fee may be none of the usual ones the oracle looks for. */
+  private learnPool(pool: string, meta: PoolMeta): void {
+    const [token0, token1] = [meta.token0.address, meta.token1.address];
+    if (!this.v4) this.oracle?.learnPool({ address: pool, token0, token1, dex: this.dex });
+    else if (this.cfg.stateView) this.oracle?.learnPool({ v4: pool, stateView: this.cfg.stateView, token0, token1 });
   }
 
   private async initState(): Promise<void> {
@@ -1010,6 +1032,7 @@ export class Rebalancer {
       provider.getBalance(this.account),
     ]);
     oracle.learn([meta.token0, meta.token1]);
+    this.learnPool(position.pool, meta);
     if (!this.state.stats) {
       const dollars = (await oracle.usd(meta.token1.address)) !== undefined;
       this.state.stats = emptyStats(dollars ? 'USD' : meta.token1.symbol, Date.now());
@@ -5133,6 +5156,7 @@ export class Rebalancer {
   }
 
   private async buildView(position: PositionData, meta: PoolMeta, pool: PoolView): Promise<void> {
+    this.learnPool(position.pool, meta); // also after a move to another pool
     const sqrtP = sqrtPriceX96ToNumber(pool.sqrtPriceX96);
     const amounts = amountsForLiquidity(
       Number(position.liquidity),
@@ -5348,10 +5372,12 @@ export class Rebalancer {
     let usd0: number | undefined;
     let usd1: number | undefined;
     let rewardUsd: number | undefined;
+    // (with the last price the value stays on the card, but is not recorded)
+    const stalePrice = prices[0] === undefined || prices[1] === undefined;
     if (stats) {
       if (stats.unit !== 'USD' && prices[0] !== undefined && prices[1] !== undefined) this.toDollars(stats, prices[1], meta.token1.symbol);
       if (stats.unit === 'USD') {
-        [usd0, usd1] = [prices[0], prices[1]];
+        [usd0, usd1] = [this.usdOrLast(meta.token0.address, prices[0]), this.usdOrLast(meta.token1.address, prices[1])];
         if (usd0 !== undefined && usd1 !== undefined) {
           totalValue = total0 * usd0 + total1 * usd1;
           // the rewards held back in the minimum stake time count as well: forfeiting them is a loss
@@ -5371,8 +5397,8 @@ export class Rebalancer {
       const busy = this.state.rebalance !== undefined || position.liquidity === 0n;
       if (totalValue !== undefined && !busy) {
         // a value without the fees or rewards that could not be read is too low: shown, but not recorded
-        if (!earningsUnknown) {
-          const inUsd = stats.unit === 'USD';
+        const inUsd = stats.unit === 'USD';
+        if (!earningsUnknown && !(inUsd && stalePrice)) {
           stats.earn = observe(
             stats.earn,
             {
@@ -5563,6 +5589,13 @@ export class Rebalancer {
     }
   }
 
+  /** A dollar price that cannot be read right now: the one last read, for an hour. */
+  private usdOrLast(address: string, value: number | undefined): number | undefined {
+    const last = this.lastPrices.get(address);
+    if (value !== undefined) this.lastPrices.set(address, { usd: value, at: Date.now() });
+    return value ?? (last && Date.now() - last.at < LAST_PRICE_MS ? last.usd : undefined);
+  }
+
   private async aprView(
     position: PositionData,
     meta: PoolMeta,
@@ -5573,10 +5606,11 @@ export class Rebalancer {
     const notes: string[] = [];
     const rewardAddress = this.rewardTokenAddress();
     const reward = rewardAddress ? await this.tokenInfo(getAddress(rewardAddress)).catch(() => undefined) : undefined;
+    const usdOf = (address: string) => oracle.usd(address).then((value) => this.usdOrLast(address, value));
     const [rates, usd0, usd1, rewardUsd] = await Promise.all([
       this.farming ? this.farmRates(position) : this.dex.positionRewards ? this.positionRewardRates(position) : this.poolRates(position),
-      oracle.usd(meta.token0.address),
-      oracle.usd(meta.token1.address),
+      usdOf(meta.token0.address),
+      usdOf(meta.token1.address),
       reward ? oracle.usd(reward.address).catch(() => undefined) : Promise.resolve(undefined),
     ]);
     const view: AprView = {
@@ -5663,6 +5697,7 @@ export class Rebalancer {
     }
     if (usd0 === undefined || usd1 === undefined) {
       notes.push(`Kein Dollarpreis für ${meta.token0.symbol}/${meta.token1.symbol}: APR nicht berechenbar.`);
+      view.noPrice = true;
       return view;
     }
     const windows = [rates.emissionWindow, rates.feeWindow].filter((w): w is number => w !== undefined);

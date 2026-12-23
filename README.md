@@ -506,6 +506,12 @@ Unter **„Wert“** steht, woraus er besteht, jeweils in Dollar und als Anteil:
   Position und zählt im Gewinn/Verlust mit. Ab 3 % zahlt der Bot ihn von selbst nach (siehe oben).
 - **Offene Rewards** (gestaked) bzw. **offene Gebühren** (ungestaked).
 
+**Neu in 1.66.2: Alle Beträge stehen in Dollar,** auch bei Token, die nur in einem Pool mit ungewöhnlicher Gebühr oder nur gegen
+einen Stablecoin handeln. Vorher fand die App für solche Token keinen Kurs und zeigte Wert, Gewinn und Gebühren dann in einem
+der beiden Token (zum Beispiel in kHYPE), die APR stand auf 0 %. Jetzt nimmt sie den Pool der Position selbst, die Pools mit
+dem meisten Geld und zur Kontrolle den Marktkurs von DexScreener. Ist gerade kein Kurs zu bekommen, bleibt der letzte bis zu
+einer Stunde stehen; danach steht „–“ statt eines falschen Werts.
+
 Bis 1.2.5 stand dort „Bestand“ nur mit den Tokens der Position, während „Wert“ den Rest im Wallet mitzählte. Daher
 konnte z. B. „Wert 6,38 $“ neben „Bestand ≈ 1,13 $“ stehen.
 
@@ -525,7 +531,29 @@ Die Einstellung „Erträge“ der Position folgt dem Schalter (staken bzw. nich
 nächsten Rebalance. Steht sie auf „wie bisher“, bleibt sie so. Im Modus „Nur beobachten“ zeigt der Bot nur, was er
 tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“.
 
-### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0, 1.23.0, 1.24.0, 1.31.0, 1.33.0, 1.35.0, 1.44.0, 1.60.0 und 1.66.1)
+### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0, 1.23.0, 1.24.0, 1.31.0, 1.33.0, 1.35.0, 1.44.0, 1.60.0, 1.66.1 und 1.66.2)
+
+**Neu in 1.66.2: „APR je Range“ steht auf den Büchern der Pools.** Jeder Pool führt auf der Chain selbst mit, wie viel
+Gebühren je Liquidität anfallen. Daran sind die Karten aller Chains und DEXe nachgerechnet und berichtigt.
+- **Was eine Position wirklich bekommen hat:** Wo der Knoten der Chain den Stand von gestern kennt (Base, OP Mainnet,
+  Unichain, Avalanche, Ink, X Layer, Mantle, Arc), zeigt die Zeile „Gebühren“ bzw. „Ohne Staken“ genau das, was eine Position in
+  der Range seit gestern verdient hat. Vorher teilte die App die Gebühren des Tages durch die Liquidität von diesem
+  Augenblick. Bei der Prüfung am 23.12.2026 lagen danach 87 von 90 Pools höchstens ein Viertel neben den Büchern, der
+  mittlere genau darauf.
+- **Ausreißer zählen nicht mit:** Reißt ein einzelner Tausch den Preis kurz weit weg und der nächste holt ihn zurück, wächst
+  der Zähler des Pools, deine Position bekommt davon aber nichts (in 3 von 107 geprüften Pools waren das 87 bis 97 % des
+  Tages). Die App zieht ab, was der Pool jenseits von etwa ±10 % gezählt hat. Lässt sich das nicht lesen, gilt der
+  Zähler nur bis zum Dreifachen der Gebühren des Tages.
+- **Andere Chains und Solana** (Ethereum, BNB Chain, Arbitrum, Polygon, HyperEVM, Robinhood Chain, Orca, Raydium): Deren Knoten
+  haben den Stand von gestern nicht. Dort rechnet die App beim ersten Ansehen mit dem Umsatz der letzten 24 Stunden, dem
+  Gebührensatz und dem Anteil, den der Pool seinen Positionen lässt (beides vom Pool gelesen). Sie merkt sich dabei den
+  Zähler des Pools: Siehst du dir denselben Pool am nächsten Tag wieder an, steht auch dort die genaue Zahl.
+- **Aero:** „Gestaked“ rechnet mit der Liquidität, die im Lauf der letzten 24 Stunden am Preis lag. Große Anleger verschieben ihre
+  Ranges dort ständig, und ein einzelner Augenblick lag oft weit daneben. Bei Blackhole trifft der Augenblick besser
+  (nachgemessen), dort bleibt es dabei.
+- **HyperSwap** zeigte weniger als die Hälfte der Gebühren, weil die Quelle dort falsch zählt.
+- **Was niemand wissen kann:** Alle Zahlen sagen, was gestern war. Wie viel morgen gehandelt wird, steht nirgends; bei Uniswap
+  liegt der nächste Tag im Mittel etwa 40 % darüber oder darunter.
 
 **Neu in 1.66.1: Die App prüft die APR nach.** Die Listen der Quellen sind bis zu einem Tag alt, und bei manchen Pools
 stimmen TVL oder Volumen darin nicht. Unter den Meteora-Pools mit der höchsten APR war das am 23.12.2026 oft so: Bei 42 der
@@ -3212,6 +3240,27 @@ gemerkt (`DEPTH_FRESH_MS`), die Seite über `version` in `poolSignature`. `poolD
 daraus wie `gaugePoolNumbers` die Liquidität je Breite (`unitValue`, `rangeFromPercent`) und ein `GaugeAprs` mit
 `plain: 'position' | 'farm'` (`plainRewards`: Algebra-Farm, Rewards an der Position, Merkl); `rangeAprBox` zeigt dann
 „Gebühren“, „Rewards (…)“ bzw. „In der Farm (…)“ und „Zusammen“.
+
+Bücher der Pools (ab 1.66.2, `src/pool-books.ts`): `PoolBooks.growth` liest den Zuwachs von `feeGrowthGlobal` (Uniswap V3 und
+Verwandte), `totalFeeGrowth…Token` (Algebra) bzw. `getFeeGrowthGlobals` (Uniswap V4, StateView) seit dem Block von vor 24
+Stunden. Den Block sucht es einmal über die Uhr von Multicall3 (23 bis 25 h alt gilt er weiter); ein Knoten ohne alte Stände oder
+einer, der den Block übergeht (HyperEVM), wird 30 min nicht mehr gefragt, länger als 8 s wartet niemand. Für Avalanche gibt es
+dafür einen eigenen Knoten (`pastRpcUrl` in `src/chains.ts`, nur mit den voreingestellten RPCs, `pastNodes` in
+`wallet-home.ts`). Ohne alten Stand merkt sich `BookMemory` die Zähler der angesehenen Pools (Speicher `poolBooks`, Solana
+`solanaPoolBooks`; höchstens 250 Pools, alle 8 h ein Stand) und vergleicht mit dem Stand von vor 18 bis 48 h. Das Ergebnis
+geht als `growth` in `PoolDepth` bzw. `GaugePoolRead`. Tausche, die den Preis weit wegreißen, stehen im Zähler, nicht im
+Verdienst einer Position: `boundsOf` sucht über die Bitmap der Ticks bis zu drei belegte je Seite jenseits von ±10 %,
+`beyondOf` liest, was der Pool dahinter gezählt hat (`feeGrowthOutside`, Uniswap V4 über `getTickInfo`), `around` zieht es ab
+(`near`). Ein Tick, der aufgegeben und neu belegt wurde, zählt von vorn: darüber zu wenig (deshalb gilt der größte Wert der
+Seite), darunter zu viel (erkannt an `secondsOutside`; Uniswap V4 hat das nicht, dort gilt, was mindestens zwei Ticks sagen).
+Für ganze Listen wird nur gefragt, wo der Zähler über dem 1,5-Fachen von `expectedGrowth` liegt; ohne `near` (Algebra,
+Solana, keine passenden Ticks) gilt er bis zum Dreifachen der Gebühren des Tages (`believable`). Gegen echte Positionen
+geprüft in `e2e/buecher-pruefung.ts` (U6 und V9). `growth` wird in `liquidityUsd` zu `ranges[].bookedApr`: die APR einer kleinen
+Position; `rangeApr` (`src/pools.ts`) verdünnt sie mit dem eigenen Betrag und gibt nie mehr als alle Gebühren des Pools.
+Aero ohne alten Stand: `tapeGrowth` liest die Gebühren in 24 Teilen des Tages vom Pool-Tape. `usualLiquidity`/`usualStaked` sind
+die mittlere Liquidität am Preis der letzten 24 h aus den Tapes. Den Anteil der Positionen an der Gebühr liest `slotFeeShare`
+aus `slot0` (Uniswap V3, PancakeSwap, SushiSwap, Fluxion, Project X, HyperSwap); damit rechnet `bookedFees`
+(`src/pool-check.ts`) die Gebühren des Tages. Messungen und Skripte: `notes/apr-pruefung/README.md`.
 
 Solana (ab 1.49.0): `depthReadable` nimmt Pools mit `solana`; gelesen wird über `SolanaPositions.poolDepth`
 (`src/app/solana-positions.ts`, ohne Wallet über `hooks.rpc`/`hooks.tokens` der `SolanaView`). Orca/Raydium: Angebot

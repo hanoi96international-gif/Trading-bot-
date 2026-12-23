@@ -282,6 +282,11 @@ export function rpcFallbacksOf(settings: AppSettings, chainId: string): string[]
   return [...(own ? [info.rpcUrl] : []), ...(info.fallbackRpcUrls ?? [])].filter((url) => !sameUrl(url, own));
 }
 
+/** The public node to ask for the state of yesterday where the chain's usual one is too slow at it (src/pool-books.ts). */
+export function pastRpcOf(settings: AppSettings, chainId: string): string | undefined {
+  return publicRpcsOnly(settings, chainId) ? chainInfo(chainId)?.pastRpcUrl : undefined;
+}
+
 /** True if the app sends to the chain's public RPCs only (no own RPC URL): signed transactions may go to all of them. */
 export function publicRpcsOnly(settings: AppSettings, chainId: string): boolean {
   return !settings.chains[chainId]?.rpcUrl;

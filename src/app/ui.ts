@@ -5,6 +5,7 @@ import { getAddress, parseUnits } from 'ethers';
 import qrcode from 'qrcode-generator';
 import LOGO from '../assets/logo.webp';
 import { CHAINS, chainInfo, chainLabel, explorerOf } from '../chains.ts';
+import { MarketPrices } from '../market-price.ts';
 import { isStableSymbol, knownStables, knownTokens, knownWeth, poolStableIndex } from '../prices.ts';
 import {
   LISTED_KINDS,
@@ -67,6 +68,7 @@ import type { ApiRequest, AppPlatform, BackgroundStatus, LockStatus, UpdateStatu
 import { KyberClient } from './aggregator.ts';
 import { VeloraClient } from './velora.ts';
 import { tokenSafety } from './token-safety.ts';
+import { BookMemory } from '../pool-books.ts';
 import { dexPoolUrl, kyberPoolUrl, parseKyberV4Key } from '../pool-sources.ts';
 import { isWalletOrigin } from './browser-wallet.ts';
 import { PoolDetailsClient } from './pool-details.ts';
@@ -149,7 +151,7 @@ import {
   keyLabel,
   parseAmount,
 } from './trader.ts';
-import { SendError, type WalletBalances, type WalletToken, WalletHome, formatAmount } from './wallet-home.ts';
+import { SendError, type WalletBalances, type WalletToken, WalletHome, formatAmount, pastNodes } from './wallet-home.ts';
 import { type WalletTx, WalletHistory } from './wallet-history.ts';
 import { type AppSettings, type ContractSettings, type RangeSetting, ValidationError, cleanRelayKey, dexChainIds, knownChainIds, maxGasOf, slotDex } from './settings.ts';
 
@@ -292,8 +294,11 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
           (gauge.tick !== undefined && gauge.reward === 'AERO' ? `aero.xyz zeigt ${bigPercent(gauge.tick)} (engste Range, eine Tick-Spanne). ` : ''),
       ),
       plain
-        ? 'Die Gebühren der letzten 24 Stunden, geteilt mit der Liquidität, die gerade am Preis liegt ' +
-            '(von der Chain gelesen; je breiter die Range, desto mehr Liquidität teilt mit).' +
+        ? (hasBooks(gauge)
+            ? 'Gebühren: was eine Position in der Range seit gestern wirklich bekommen hat (aus den Büchern des Pools auf der Chain, auf einen Tag gerechnet; ' +
+              'je breiter die Range, desto weniger je Dollar). Wie viel in den nächsten Stunden gehandelt wird, weiß niemand.'
+            : 'Die Gebühren der letzten 24 Stunden, geteilt mit der Liquidität, die gerade am Preis liegt ' +
+              '(von der Chain gelesen; je breiter die Range, desto mehr Liquidität teilt mit).') +
             (gauge.bins
               ? ` Meteora legt eine Position auf Bins von je ${num(gauge.bins.step / 100, 2)} %: die Zeile „Bins“ zeigt, wie viele der Bot für die Breite anlegt ` +
                 `(mindestens 3, höchstens 69), gerechnet ist mit genau diesen; die Liquidität am Preis ist der Median der fünf Bins um den Preis.`
@@ -326,13 +331,20 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
         : algebra
         ? `${num(gauge.stakedShare * 100, 0)} % der Liquidität am Preis sind in der Farm ` +
             `(von der Chain gelesen). ${algebraFeeNote(gauge.lpFeeShare)}`
-        : `${num(gauge.stakedShare * 100, 0)} % der Liquidität am Preis sind gestaked.`,
+        : `${num(gauge.stakedShare * 100, 0)} % der Liquidität am Preis sind gerade gestaked.` +
+            (gauge.usual
+              ? ' „Gestaked“ rechnet mit der Liquidität, die im Lauf der letzten 24 Stunden am Preis lag: Große Anleger verschieben ihre Ranges ständig, ein einzelner Augenblick sagt wenig.'
+              : '') +
+            (hasBooks(gauge) ? ' „Ohne Staken“: was eine ungestakte Position in der Range seit gestern wirklich bekommen hat (von der Chain gelesen).' : ''),
       gauge.feesUsdYear === undefined && !fables && !plain && gauge.lpFeeShare !== 0
         ? (keeps ? ' Die Gebühren misst die App hier nicht.' : ' Gebühren für ungestakte Positionen misst die App hier nicht.')
         : '',
     ),
   );
 }
+/** The fees of the table come from the pool's own books of the last day (src/pool-books.ts). */
+const hasBooks = (gauge: GaugeAprs): boolean => gauge.ranges.some((range) => range.bookedApr !== undefined);
+
 /** Pharaoh, Ramses: what the positions get of the pool's swap fees (the rest goes to the voters). */
 function ramsesFeeNote(share: number | undefined): string {
   if (share === undefined || share >= 1) return '';
@@ -528,16 +540,20 @@ export class AppUi {
     append(this.root, [this.main, this.toastBox]);
     document.addEventListener('visibilitychange', () => this.onVisible());
     this.memory.listen(document);
+    const platform = hooks.platform;
+    const requester = platform.request ? (request: ApiRequest, timeoutMs: number) => platform.request!(request, timeoutMs) : undefined;
+    const market = requester ? new MarketPrices((url) => requester({ method: 'GET', url }, 15_000)) : undefined;
     this.wallet = new WalletHome({
       engine: () => this.engine,
       settings: hooks.settings,
       contracts: hooks.contracts,
       post: hooks.platform.post,
+      market: (chainId) => market?.on(chainId),
     });
-    const platform = hooks.platform;
-    const requester = platform.request ? (request: ApiRequest, timeoutMs: number) => platform.request!(request, timeoutMs) : undefined;
     // every swap compares the app's direct pools with these aggregators and takes the best way after gas
     this.trader = new Trader(this.wallet, hooks.contracts, [new KyberClient(requester), new VeloraClient(requester)], {
+      pastNode: pastNodes(hooks.settings, hooks.platform.post),
+      bookMemory: new BookMemory(hooks.platform.storage, 'poolBooks'),
       // a Uniswap V4 pool the PositionManager does not know yet: its key from KyberSwap's pool details
       v4KeyLookup: requester
         ? async (chainId, poolId) => {
@@ -3648,14 +3664,14 @@ export class AppUi {
         ].filter(Boolean);
         expected.textContent =
           `Erwartete APR bei ±${num(range)} %: ${bigPercent((fees ?? 0) + (rewards ?? 0))}${parts.length > 1 ? ` (${parts.join(' + ')})` : ''} ` +
-          `für ${money(size)}, solange der Preis in der Range bleibt (Gebühren des letzten Tages und Liquidität am Preis von jetzt).`;
+          `für ${money(size)}, solange der Preis in der Range bleibt (${hasBooks(gauge) ? 'nach den Büchern des Pools seit gestern' : 'Gebühren des letzten Tages und Liquidität am Preis von jetzt'}).`;
         return;
       }
       const apr = rangeApr(gauge, range, size, stake.checked);
       if (apr === undefined) return;
       expected.textContent =
         `Erwartete APR bei ±${num(range)} % ${stake.checked ? `${farmKeepsFees(gauge) ? 'in der Farm' : 'gestaked'} (${gauge.reward})` : 'ohne Staken (Gebühren)'}: ${bigPercent(apr)} ` +
-        `für ${money(size)}, solange der Preis in der Range bleibt (Ertrag und Liquidität von jetzt)` +
+        `für ${money(size)}, solange der Preis in der Range bleibt (${gauge.usual || (!stake.checked && hasBooks(gauge)) ? 'nach den letzten 24 Stunden gerechnet' : 'Ertrag und Liquidität von jetzt'})` +
         (stake.checked && farmKeepsFees(gauge) && gauge.lpFeeShare !== 0
           ? '; dazu kommen die Gebühren.'
           : stake.checked && gauge.farm === 'fables'
@@ -4773,7 +4789,7 @@ export class AppUi {
         return (
           `Erwartete APR bei ±${num(range)} %${bins}: ${bigPercent((fees ?? 0) + (rewards ?? 0))}` +
           `${fees !== undefined && rewards !== undefined ? ` (Gebühren ${bigPercent(fees)} + Rewards ${bigPercent(rewards)})` : ''} für ${money(RANGE_APR_USD)}, ` +
-          'solange der Preis in der Range bleibt (Gebühren des letzten Tages und Liquidität am Preis von jetzt, wie im Pool-Finder).'
+          `solange der Preis in der Range bleibt (${hasBooks(gauge) ? 'nach den Büchern des Pools seit gestern' : 'Gebühren des letzten Tages und Liquidität am Preis von jetzt'}, wie im Pool-Finder).`
         );
       },
     });
@@ -5661,7 +5677,7 @@ export class AppUi {
    */
   private earningNow(slot: SlotStatus, view: PositionView): { apr?: number; perDayUsd?: number; finder?: string } {
     const current = view.apr?.current;
-    if (!current) return {};
+    if (!current || view.apr?.noPrice) return {};
     const perDay = (apr: number) => (current.valueUsd !== undefined ? (apr / 100 / 365) * current.valueUsd : undefined);
     const walletDex = slotDex(slot.settings);
     if (dexInfo(walletDex).walletRewards && current.earning === 'gebuehren') {

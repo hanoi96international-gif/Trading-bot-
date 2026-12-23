@@ -8,6 +8,8 @@
 // V4: status with POSITION_ID shows the plan; POOL_ADRESSE alone is refused with a clear text
 // V5: the app's trades (swap, „Im Bot anlegen“) in V4 pools
 // V6: pools with a hook: one without rights to change amounts is managed, one with "returns delta" rights refused
+// V8: the value in dollars where only the position's own pool, with an unusual fee, prices the token
+// V9: the pool's books of the last day (finder, "APR je Range") against what a position earned
 // Preparation: e2e/vorbereiten.sh, then: npm run e2e:uniswap-v4
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -50,6 +52,7 @@ import {
   poolIdOf,
   sqrtPriceX96AtTick,
 } from '../src/uniswap-v4.ts';
+import { checkPoolBooks } from './buecher-pruefung.ts';
 import { KEYS, TestWallet, deploy } from './deploy.ts';
 
 const BOT = fileURLToPath(new URL('..', import.meta.url));
@@ -220,7 +223,7 @@ async function moveTo(key: PoolKey, target: number): Promise<void> {
   const current = await tick(key);
   const zeroForOne = target < current;
   const tokenIn = zeroForOne ? key.currency0 : key.currency1;
-  const big = tokenIn === ZeroAddress || tokenIn === otherAddress ? eth('1000000') : usdc('200000000');
+  const big = tokenIn === usdcAddress ? usdc('200000000') : eth('1000000');
   let value = 0n;
   if (tokenIn === ZeroAddress) value = big;
   else {
@@ -531,7 +534,7 @@ console.log('\n=== V5: App: Tauschen und „Im Bot anlegen“ in Uniswap-V4-Pool
     provider: () => provider,
     requireEngine: () => ({ address: user.address, sendLock: () => lock, signerOn: () => user }),
     fees: async () => ({ tip: 1_000_000n, maxFee: 5_000_000_000n }),
-    oracle: async () => ({ gasWethAddress: wethAddress, usd: async () => undefined, stableAddresses: () => [usdcAddress] }),
+    oracle: async () => ({ gasWethAddress: wethAddress, usd: async () => undefined, stableAddresses: () => [usdcAddress], learnPool: () => undefined }),
     token: async (_chain: string, address: string) => {
       const token = new Contract(address, ERC20_ABI, provider);
       return { symbol: (await token.symbol()) as string, decimals: Number(await token.decimals()) };
@@ -750,6 +753,86 @@ console.log('\n=== V7: Uniswap V4 ETH/USDC: Gebühren abholen, halbieren (beide 
   assert.ok(rest / paid < 0.02, `Rest unter 2 % (${((rest / paid) * 100).toFixed(2)} %)`);
   await assertNoStandingAllowances(owner.address, [wethAddress, usdcAddress]);
   ok(`V7: V4-Position #${id} mit 1.500 USDC erhöht (Tausch über den UniversalRouter, Rest ${((rest / paid) * 100).toFixed(2)} %)`);
+}
+
+// ================================================================== V8: dollars where only the position's own pool has a price
+console.log('\n=== V8: Token, den nur der eigene Pool mit einer ungewöhnlichen Gebühr (0,25 %, Tick-Abstand 25) bepreist: Wert in Dollar ===');
+{
+  const rareToken = await deploy(deployer, 'Mocks', ['Rare Token', 'RARE', 18], {}, 'TestToken');
+  const rare = getAddress(await rareToken.getAddress());
+  const key = pairKey(usdcAddress, rare, 2500, 25);
+  const usdcIs0 = getAddress(key.currency0) === usdcAddress;
+  // 80 USDC per RARE
+  await (await poolManager.connect(deployer).getFunction('initialize')(keyTuple(key), sqrtPriceFor(usdcIs0 ? 10 ** (18 - 6) / 80 : 80 * 10 ** (6 - 18)))).wait();
+  const owner = new TestWallet(KEYS[5]!, provider);
+  for (const wallet of [lp, owner]) await (await rareToken.mint(wallet.address, eth('100000'))).wait();
+  const start = Math.floor((await tick(key)) / 25) * 25;
+  const amounts = (dollars: number): [bigint, bigint] => {
+    const both = [usdc(String(dollars)), eth(String(dollars / 80))] as const;
+    return usdcIs0 ? [both[0], both[1]] : [both[1], both[0]];
+  };
+  await mintPosition(lp, key, start - 20_000, start + 20_000, ...amounts(400_000));
+  const id = await mintPosition(owner, key, start - 500, start + 500, ...amounts(1_000));
+  await revokeTestAllowances(owner, [usdcAddress, rare]);
+  const file = join(WORK, 'v8.json');
+  const bot = await inProcessBot('V8', KEYS[5]!, { ZUSTAND_DATEI: file, POSITION_ID: id.toString(), TESTMODUS: 'ja' }, []);
+  await bot.tick();
+  const view = bot.status().position!;
+  assert.equal(view.unit, 'USD');
+  assert.ok(Math.abs((usdcIs0 ? view.usd1! : view.usd0!) / 80 - 1) < 0.01, `RARE zu ${usdcIs0 ? view.usd1 : view.usd0} $`);
+  assert.ok(view.totalValue! > 1_500 && view.totalValue! < 2_010, `Wert ${view.totalValue} $`);
+  assert.equal(view.apr?.noPrice, undefined);
+  ok(`V8: Position #${id} in Dollar bewertet (${view.totalValue!.toFixed(2)} $), obwohl den Token kein anderer Pool bepreist`);
+
+  // the prices cannot be read for a moment: the last ones stay on the card, the course of the value records nothing
+  const silent = (each: Rebalancer) => {
+    (each as unknown as { oracle: { usd: () => Promise<undefined> } }).oracle.usd = async () => undefined;
+  };
+  const course = JSON.stringify(readState(file).stats?.earn);
+  silent(bot);
+  await bot.tick();
+  const kept = bot.status().position!;
+  assert.equal(kept.unit, 'USD');
+  assert.ok(Math.abs(kept.totalValue! / view.totalValue! - 1) < 0.001, `Wert bleibt (${kept.totalValue} $)`);
+  assert.equal(kept.apr?.noPrice, undefined, 'auch die APR rechnet mit den letzten Preisen');
+  assert.equal(JSON.stringify(readState(file).stats?.earn), course, 'mit alten Preisen nichts aufgezeichnet');
+  // no price for longer than an hour: no value and no APR rather than 0 or another unit
+  (bot as unknown as { lastPrices: Map<string, unknown> }).lastPrices.clear();
+  await bot.tick();
+  const without = bot.status().position!;
+  assert.deepEqual([without.unit, without.totalValue, without.apr?.noPrice], ['USD', undefined, true]);
+  ok('V8: ohne Preis bleibt der letzte Wert eine Stunde stehen, danach steht kein Wert statt eines falschen');
+}
+
+// ================================================================== V9: the pool's books of the last day (finder, "APR je Range")
+console.log('\n=== V9: was der Pool über den letzten Tag weiß, gegen den Verdienst einer echten Position ===');
+{
+  const wildToken = await deploy(deployer, 'Mocks', ['Wild Token', 'WILD', 18], {}, 'TestToken');
+  const wild = getAddress(await wildToken.getAddress());
+  const key = pairKey(usdcAddress, wild, 3000, 60);
+  const usdcIs0 = getAddress(key.currency0) === usdcAddress;
+  // 80 USDC per WILD
+  await (await poolManager.connect(deployer).getFunction('initialize')(keyTuple(key), sqrtPriceFor(usdcIs0 ? 10 ** (18 - 6) / 80 : 80 * 10 ** (6 - 18)))).wait();
+  for (const wallet of [lp, trader]) await (await wildToken.mint(wallet.address, eth('100000000'))).wait();
+  const centre = Math.round((await tick(key)) / 60) * 60;
+  const both = [usdc('10000'), eth('125')] as const;
+  const shares: [bigint, bigint] = usdcIs0 ? [both[0], both[1]] : [both[1], both[0]];
+  for (const ticks of [30_000, 1_800, 1_500, 1_200]) await mintPosition(lp, key, centre - ticks, centre + ticks, ...shares);
+  // up to the nearest tick above; below, where ticks this young may have started anew, up to the last one asked
+  const [tickLower, tickUpper, liquidity] = [centre - 1_800, centre + 1_200, 10n ** 18n];
+  const inside = new Contract(await stateView.getAddress(), ['function getFeeGrowthInside(bytes32,int24,int24) view returns (uint256, uint256)'], provider);
+  const report = await checkPoolBooks({
+    provider,
+    pool: { address: poolIdOf(key), style: 'v4', stateView: await stateView.getAddress(), tickSpacing: 60 },
+    centre,
+    move: (target) => moveTo(key, target),
+    earned: async (block) => {
+      const grown = (await inside.getFunction('getFeeGrowthInside')(poolIdOf(key), tickLower, tickUpper, { blockTag: block })) as [bigint, bigint];
+      return grown.map((value) => (BigInt.asIntN(256, value) * liquidity) >> 128n) as [bigint, bigint];
+    },
+    liquidity,
+  });
+  ok(`V9: ${report}`);
 }
 
 console.log(`\nAlle Uniswap-V4-Szenarien bestanden:\n${results.join('\n')}`);

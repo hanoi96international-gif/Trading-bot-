@@ -14,6 +14,8 @@ export interface ChainInfo {
    * or fails. The app checks their chain id before it uses one.
    */
   fallbackRpcUrls?: readonly string[];
+  /** The public node for the state of yesterday, where `rpcUrl` takes half a minute for it (src/pool-books.ts). */
+  pastRpcUrl?: string;
   /** Block explorer, transactions under /tx/<hash>. */
   explorer: string;
   /** Token the chain pays gas in. */
@@ -123,6 +125,7 @@ export const CHAINS: readonly ChainInfo[] = [
     name: 'Avalanche',
     rpcUrl: 'https://avalanche-c-chain-rpc.publicnode.com',
     fallbackRpcUrls: ['https://api.avax.network/ext/bc/C/rpc', 'https://1rpc.io/avax/c'],
+    pastRpcUrl: 'https://api.avax.network/ext/bc/C/rpc',
     explorer: 'https://snowtrace.io',
     gasSymbol: 'AVAX',
     lowBalance: '0.02',

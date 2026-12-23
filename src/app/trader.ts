@@ -2,7 +2,7 @@
 // pool finder (swap to the ratio the range needs, mint, stake at Aero). Everything is worked out and shown first;
 // nothing is signed before the user confirmed it (and, with the app lock, gave the fingerprint or PIN). Every swap
 // and mint carries a minimum the chain enforces, approvals are for the amount needed only.
-import { Contract, ZeroAddress, formatUnits, getAddress, parseUnits } from 'ethers';
+import { Contract, type Provider, ZeroAddress, formatUnits, getAddress, parseUnits } from 'ethers';
 import { lazyInterface } from '../lazy-interface.ts';
 import { ERC20_ABI, GAUGE_ABI } from '../abis.ts';
 import { AlgebraFarming, type IncentiveKey, approveForFarmingData, enterFarmingData, feesToVoters as poolFeesToVoters } from '../algebra-farming.ts';
@@ -54,7 +54,9 @@ import {
   sqrtPriceX96AtTick,
   swapData as v4SwapData,
 } from '../uniswap-v4.ts';
-import { type PoolDepth, ramsesFeeShare } from '../gauge-pools.ts';
+import { type PoolDepth, ramsesFeeShare, slotFeeShare } from '../gauge-pools.ts';
+import { type BookMemory, PoolBooks, bookStyle } from '../pool-books.ts';
+import { FEE_TIER_DEXES } from '../pool-check.ts';
 import { isOffMarket, marketGap, offMarketWarning } from '../pool-health.ts';
 import type { V4KeyParts } from '../pool-sources.ts';
 import { type AggregatorId, type AggregatorRoute, type SwapAggregator, sourceName } from './aggregator.ts';
@@ -203,6 +205,10 @@ export interface TraderOptions {
   v4KeyLookup?: (chainId: string, poolId: string) => Promise<V4KeyParts | undefined>;
   /** Nest: a new position is reported to Nest's server like its app does (the server counts the NEST from it). */
   apiGet?: ApiGet;
+  /** The node of a chain for states of yesterday, if not the usual one (src/pool-books.ts). */
+  pastNode?: (chainId: string) => Provider | undefined;
+  /** Remembers the pools' books where no node knows those of yesterday. */
+  bookMemory?: BookMemory;
 }
 
 export interface PoolInfo {
@@ -318,6 +324,8 @@ function legOf({ dex, pool, key, v4Key }: PoolLeg): PoolLeg {
 export class Trader {
   /** Uniswap V4 per chain, checked once per provider (undefined where the app has none or it does not answer). */
   private readonly v4s = new Map<string, { provider: unknown; v4: Promise<UniswapV4 | undefined> }>();
+  /** The pools' own books of the last day, where a chain's node or the app itself still knows them. */
+  private readonly books: PoolBooks;
   /** Algebra farming per DEX and chain, connected once per provider (undefined: the DEX has none there). */
   private readonly farmings = new Map<string, { provider: unknown; farming: Promise<AlgebraFarming | undefined> }>();
   private readonly fablesLedgers = new Map<string, { provider: unknown; ledger: FablesLedger }>();
@@ -328,7 +336,9 @@ export class Trader {
     /** Aggregators (KyberSwap, Velora): routes over all DEXes of a chain; every swap takes the best way. */
     private readonly aggregators: readonly SwapAggregator[] = [],
     private readonly options: TraderOptions = {},
-  ) {}
+  ) {
+    this.books = new PoolBooks({ node: options.pastNode, memory: options.bookMemory });
+  }
 
   // ---------------------------------------------------------------- swap
 
@@ -867,7 +877,7 @@ export class Trader {
         : { farm: undefined, feesToVoters: undefined };
     const sqrtPriceX96 = found.sqrtPriceX96;
     const sqrtP = sqrtPriceX96ToNumber(sqrtPriceX96);
-    const [usd0, usd1] = await Promise.all([this.usd(chainId, token0.address), this.usd(chainId, token1.address)]);
+    const [usd0, usd1] = await this.poolPrices(chainId, dex, found, token0.address, token1.address);
     return {
       chainId,
       dex,
@@ -912,18 +922,24 @@ export class Trader {
     // what the pool holds now (Uniswap V4 keeps the tokens of all its pools in one place: not known there)
     const holds = (token: string) =>
       isV3Style(dex) ? (new Contract(token, ERC20_ABI, this.wallet.provider(chainId)).balanceOf(found.pool) as Promise<bigint>).catch(() => undefined) : undefined;
-    // Ramses: what its positions get of the swap fee differs from pool to pool
-    const feeShare =
-      dex === 'ramses-v3' ? this.wallet.provider(chainId).call({ to: found.pool, data: SLOT0_CALL }).then(ramsesFeeShare).catch(() => undefined) : undefined;
-    const [active, token0, token1, held0, held1, lpFeeShare] = await Promise.all([
+    // what the positions get of the swap fee differs from pool to pool; in Uniswap V4 the fee of the key is all theirs
+    // (Uniswap's own comes on top of it)
+    const readShare = dex === 'ramses-v3' ? ramsesFeeShare : dex !== 'uniswap-v4' && FEE_TIER_DEXES.has(dex) ? slotFeeShare : undefined;
+    const feeShare = readShare
+      ? this.wallet.provider(chainId).call({ to: found.pool, data: SLOT0_CALL }).then(readShare).catch(() => undefined)
+      : dex === 'uniswap-v4'
+        ? 1
+        : undefined;
+    const [active, token0, token1, held0, held1, lpFeeShare, [growth]] = await Promise.all([
       liquidity,
       this.tokenRef(chainId, found.address0),
       this.tokenRef(chainId, found.address1),
       holds(found.address0),
       holds(found.address1),
       feeShare,
+      dex === 'fables' ? [] : this.books.growth(chainId, this.wallet.provider(chainId), [{ address: found.pool, style: bookStyle(dex), stateView: contracts.stateView, tickSpacing: found.tickSpacing }]),
     ]);
-    const [usd0, usd1] = await Promise.all([this.usd(chainId, token0.address), this.usd(chainId, token1.address)]);
+    const [usd0, usd1] = await this.poolPrices(chainId, dex, found, token0.address, token1.address);
     return {
       tick: found.tick,
       sqrtPriceX96: found.sqrtPriceX96,
@@ -937,6 +953,7 @@ export class Trader {
       address: found.pool,
       fee: found.fee,
       ...(lpFeeShare !== undefined ? { lpFeeShare } : {}),
+      ...(growth ? { growth } : {}),
     };
   }
 
@@ -1791,6 +1808,17 @@ export class Trader {
     } catch {
       return undefined;
     }
+  }
+
+  /** Dollar prices of a pool's tokens; the pool itself is one source of them (its fee may be none of the usual ones). */
+  private async poolPrices(chainId: string, dex: DexId, found: LocatedPool, token0: string, token1: string): Promise<[number | undefined, number | undefined]> {
+    const oracle = await this.wallet.oracle(chainId).catch(() => undefined);
+    if (isV3Style(dex)) oracle?.learnPool({ address: found.pool, token0, token1, dex: dexAdapter(dex) });
+    else {
+      const { stateView } = dexContractsOn(dex, chainId, this.contracts);
+      if (stateView) oracle?.learnPool({ v4: found.pool, stateView, token0, token1 });
+    }
+    return Promise.all([this.usd(chainId, token0), this.usd(chainId, token1)]);
   }
 
   /** At the block of the wallet's last transaction while it is recent: a lagging node would show the amount before it. */

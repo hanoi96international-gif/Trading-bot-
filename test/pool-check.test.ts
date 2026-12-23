@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { AbiCoder } from 'ethers';
 import { LIVE_FRESH_MS, LIVE_SOLANA, LiveTradingReader, parseLiveTrading } from '../src/app/live-trading.ts';
 import type { ApiRequest } from '../src/app/device.ts';
-import { ramsesFeeShare } from '../src/gauge-pools.ts';
+import { ramsesFeeShare, slotFeeShare } from '../src/gauge-pools.ts';
 import { checkedPool } from '../src/pool-check.ts';
 import { mergePools } from '../src/pool-sources.ts';
 import { type FinderPool, type YieldPool, dailyPer1000, feesPerDay, finderPools } from '../src/pools.ts';
@@ -51,8 +51,12 @@ test('a TVL counted too high while the trading goes on: the same fees on less mo
   assert.equal(now.check!.countedUsd, 3_600_000);
   assert.equal(now.check!.countedApy, 9.5);
   assert.equal(now.check!.countedVolumeUsd, undefined);
-  near(now.apy, (9.5 * 3.6 * 0.95) / 1.06);
-  near(feesPerDay(now), (0.095 * 3_600_000 * 0.95) / 365);
+  near(now.apy, (9.5 * 3.6) / 1.06);
+  near(feesPerDay(now), (0.095 * 3_600_000) / 365);
+  // the quiet hours of every night take nothing off, a pool the trading leaves does
+  const later = (recent: number) => checkedPool(pool({ tvlUsd: 3_600_000, apy: 9.5, apyBase: 9.5, volumeUsd1d: 1_900_000 }), { heldUsd: 1_060_000, live: { volumeUsd1d: 1_850_000, recent, tvlUsd: 1_060_000 } });
+  near(later(0.3).apy, (9.5 * 3.6) / 1.06);
+  near(later(0.05).apy, (9.5 * 3.6 * 0.2) / 1.06);
 });
 
 test('emptied: the money and the trading are gone (BROK/SOL on Meteora)', () => {
@@ -119,6 +123,33 @@ test("a volume of yesterday: today's counts, up only while the pool is traded", 
   near(checkedPool({ ...v4, feesUsd1d: 900 }, { live: { volumeUsd1d: 500_000, recent: 0.4 } }).apy, 25);
   // Orca's and Raydium's own fees of the day
   near(checkedPool(pool({ solana: 'orca', bot: undefined }), { live: { feesUsd1d: 20 } }).apy, 7.3);
+});
+
+test('fees as the pool books them: volume of now, times its fee, times the share it leaves its positions', () => {
+  // Uniswap V4 with Uniswap's own fee on top: the source counts 125 of 625 millionths too much
+  const v4 = pool({ bot: 'uniswap-v4', chainId: '8453', tvlUsd: 1_000_000, apy: 22.8, apyBase: 22.8, volumeUsd1d: 1_000_000, fee: 500 });
+  const now = checkedPool(v4, { fee: 500, lpFeeShare: 1, live: { volumeUsd1d: 1_020_000, recent: 0.4, tvlUsd: 1_000_000 } });
+  near(now.apy, (1_020_000 * 0.0005 * 36_500) / 1_000_000);
+  near(feesPerDay(now), 510);
+  assert.deepEqual([now.check, now.tvlUsd, now.volumeUsd1d], [undefined, 1_000_000, 1_020_000], 'eine kleine Berichtigung, ohne Hinweis');
+  // put right once, it stays
+  assert.equal(checkedPool(now, { fee: 500, lpFeeShare: 1, live: { volumeUsd1d: 1_020_000, recent: 0.4, tvlUsd: 1_000_000 } }), now);
+  // the rewards stay as the source has them
+  near(checkedPool({ ...v4, apy: 32.8, apyReward: 10 }, { fee: 500, lpFeeShare: 1, live: { volumeUsd1d: 1_020_000, recent: 0.4 } }).apyReward, 10);
+  // Uniswap V3: a quarter to the protocol, a source with a volume that is off by a third
+  const v3 = checkedPool(pool({ chainId: '8453' }), { heldUsd: 100_000, fee: 500, lpFeeShare: 0.75, live: { volumeUsd1d: 134_000, recent: 0.4 } });
+  near(feesPerDay(v3), 134_000 * 0.0005 * 0.75);
+  assert.equal(v3.check, undefined);
+  // twice as much or half of it is worth a word
+  assert.ok(checkedPool(v4, { fee: 500, lpFeeShare: 1, live: { volumeUsd1d: 2_800_000, recent: 0.4 } }).check);
+  // other DEXes: their voters or their protocol take what the fee alone does not tell
+  const algebra = pool({ bot: 'camelot-v3', chainId: '42161' });
+  assert.equal(checkedPool(algebra, { heldUsd: 100_000, fee: 500, lpFeeShare: 1, live: { volumeUsd1d: 150_000, recent: 0.4 } }), algebra);
+  // the share in slot0: 1/n in 4 bits each (Uniswap), ten-thousandths in 16 (PancakeSwap), nothing
+  const slot0 = (feeProtocol: number) => AbiCoder.defaultAbiCoder().encode(['uint160', 'int24', 'uint16', 'uint16', 'uint16', 'uint32', 'bool'], [1n << 96n, 0, 0, 1, 1, feeProtocol, true]);
+  assert.deepEqual([0, 68, 0x40, 78_644_400, 216_272_100].map((word) => slotFeeShare(slot0(word))), [1, 0.75, 0.875, 0.88, 0.67]);
+  near(slotFeeShare(slot0(102)), 5 / 6);
+  assert.equal(slotFeeShare('0x'), undefined);
 });
 
 test("Ramses changes the fee of its pools: the chain's counts, not the one in the pool's name (PONS/WETH)", () => {
