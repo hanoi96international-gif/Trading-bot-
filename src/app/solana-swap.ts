@@ -224,6 +224,12 @@ export class SolanaTrader {
     };
   }
 
+  /** What one whole token brings in another one when 1,000 of it are sold right now (over Jupiter's best way). */
+  async rate(input: { mint: string; decimals: number }, output: { mint: string; decimals: number }): Promise<number> {
+    const quote = await this.jupiterQuote(input.mint, output.mint, 1_000n * 10n ** BigInt(input.decimals), 50);
+    return Number(quote.outAmount) / 10 ** output.decimals / 1_000;
+  }
+
   private async jupiterQuote(inputMint: string, outputMint: string, amount: bigint, slippageBps: number): Promise<SolanaSwapQuote> {
     const query = new URLSearchParams({
       inputMint: apiMint(inputMint),

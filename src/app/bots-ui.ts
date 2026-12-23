@@ -216,12 +216,14 @@ export class BotsView {
   constructor(private readonly hooks: BotsViewHooks) {}
 
   /** The tab's content. */
-  page(): Child[] {
+  /** `first`: a card of the app itself on top of the bots (the stablecoin watch). */
+  page(first?: HTMLElement): Child[] {
     const runner = this.hooks.runner;
     const bots = runner.list();
     const parts = [
       this.statusCard(),
       this.proposalsCard(),
+      first,
       ...bots.map((bot) => this.botCard(bot, runner.state(bot.id))),
       this.templatesCard(bots.length === 0),
       this.aboutCard(),

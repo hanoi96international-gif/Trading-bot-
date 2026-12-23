@@ -1030,6 +1030,8 @@ const screenerPair = (address: string, symbol: string, name: string, price: numb
   volume: { h24: 441.3 },
   liquidity: { usd, base: usd / 2 / price, quote: usd / 2 },
 });
+/** Dollar price of the test chain's USDC at DexScreener (undefined: it does not answer). */
+let usdcMarket: number | undefined;
 /** The pools DexScreener names for the other stocks of the app's list: with the liquidity the list has, at 100 $ a share. */
 const listedPairs = (url: string): ReturnType<typeof screenerPair>[] => {
   const [, chain, asked] = /\/tokens\/v1\/([a-z]+)\/([0-9a-fx,]+)$/.exec(url) ?? [];
@@ -1292,6 +1294,12 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
       ...(robinhood.includes(HOOK_POOL.address) ? [hookPair] : []),
     ];
     return { status: 200, body: JSON.stringify({ schemaVersion: '1.0.0', pairs: pairs.length ? pairs : null }) };
+  }
+  // the market of the test chain's USDC, once the stablecoin watch is tried (1 $ or less)
+  if (usdcMarket !== undefined && url.startsWith('https://api.dexscreener.com/token-pairs/v1/')) {
+    // (the other tokens it does not know: an error would make the app ask nothing for a while)
+    const asked = url.toLowerCase().endsWith(`/base/${usdcAddress.toLowerCase()}`);
+    return { status: 200, body: JSON.stringify(asked ? [screenerPair(usdcAddress, 'USDC', 'USD Coin', usdcMarket, 5_000_000)] : []) };
   }
   if (rwaLive && url.startsWith('https://api.dexscreener.com/token')) {
     // DexScreener's pools of the tokenized stocks ("tokens/v1": one pool for each asked token, "token-pairs/v1": all of
@@ -2753,6 +2761,79 @@ ok('Nach dem Neustart: Schlüssel aus dem Tresor, Position und Einstellungen da,
   assert.ok(Number(await page.evaluate(() => localStorage.getItem('__yieldCalls') ?? '0')) > 3, 'noch einmal gelesen');
   await gotoTab('Positionen');
   ok('Pool-Finder: nach dem Neustart der App wieder gelesen, nach einem Start ohne Netz von selbst noch einmal');
+}
+
+// ================================================================== stablecoin watch
+console.log('\n=== Stablecoin-Wächter ===');
+{
+  // USDC falls to 0,94 $; the watch saw it low for twelve minutes before this start (one source alone needs ten)
+  usdcMarket = 0.94;
+  await page
+    .evaluate((address) => {
+      const fake = JSON.parse(localStorage.getItem('__fake') ?? '{}');
+      fake.stablecoinStand = JSON.stringify([[`8453:${address.toLowerCase()}`, { symbol: 'USDC', lows: 4, deep: 0, lowSince: Date.now() - 12 * 60_000, last: { at: Date.now() - 60_000, usd: 0.94, liquidityUsd: 5_000_000 } }]]);
+      localStorage.setItem('__fake', JSON.stringify(fake));
+      location.reload();
+    }, usdcAddress)
+    .catch(() => undefined);
+  await page.waitForLoadState();
+  await gotoTab('Übersicht');
+  const alarm = page.locator('section.peg-alarm');
+  await until('Warnung auf der Übersicht', async () => (await alarm.count()) === 1, 90);
+  const plain = async (part: Locator) => (await part.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+  const alarmText = await plain(alarm);
+  assert.match(alarmText, /0,94 \$[\s\S]*USDC ist unter 1 \$[\s\S]*auf Base[\s\S]*nur eine Quelle/);
+  assert.ok((await alarm.locator('.peg-position').count()) >= 1, alarmText);
+  assert.match(alarmText, /WETH\/USDC #\d+[\s\S]*Auflösen in WETH/);
+  await until('Wächter im Protokoll', async () => /USDC auf Base kostet nur noch 0,94/.test((await storage()).protokoll ?? ''), 20);
+  await shot('5b-stablecoin-warnung');
+  // the way out asks first
+  await alarm.locator('.peg-position').first().getByRole('button', { name: 'Auflösen in WETH' }).click();
+  const exitBox = page.locator('.dialog', { hasText: 'Position auflösen?' });
+  assert.match(await plain(exitBox), /tauscht USDC in WETH[\s\S]*USDC kostet gerade 0,94 \$/);
+  await exitBox.getByRole('button', { name: 'Abbrechen' }).click();
+  // the card in the tab Bots: price, one source only, and the settings
+  await gotoTab('Bots');
+  const pegCard = page.locator('section.peg-card');
+  assert.match(await plain(pegCard), /Stablecoin-Wächter[\s\S]*USDC unter 1 \$[\s\S]*Nur eine Kursquelle: USDC \(Base\)[\s\S]*Warnt ab 1 % unter 1 \$\. Verkauft nichts von selbst\./);
+  await pegCard.getByRole('button', { name: 'Einstellen' }).click();
+  const pegForm = page.locator('.dialog', { hasText: 'Positionen von selbst auflösen ab' });
+  await pegForm.getByLabel('Warnen ab').selectOption('3');
+  await pegForm.getByLabel('Von selbst auflösen ab').selectOption('2');
+  await pegForm.getByRole('button', { name: 'Speichern' }).click();
+  await pegForm.getByText('Auflösen kann er erst ab derselben Grenze').waitFor();
+  await pegForm.getByLabel('Warnen ab').selectOption('2');
+  await pegForm.getByLabel('Von selbst auflösen ab').selectOption('5');
+  await shot('5c-stablecoin-einstellungen');
+  await pegForm.getByRole('button', { name: 'Speichern' }).click();
+  assert.deepEqual(JSON.parse((await storage()).stablecoinWaechter!), { on: true, warnPercent: 2, exitPercent: 5 });
+  await until('Einstellung auf der Karte', async () => /Löst Positionen ab 5 % von selbst auf/.test(await plain(pegCard)), 10);
+  // one source alone never closes anything, however low it says
+  const slotsThen = JSON.parse((await storage()).einstellungen!).slots.length;
+  await pegCard.getByRole('button', { name: 'Jetzt prüfen' }).click();
+  await sleep(1_500);
+  assert.equal(JSON.parse((await storage()).einstellungen!).slots.length, slotsThen);
+  assert.ok(!/Stablecoin-Wächter: .* wird aufgelöst/.test((await storage()).protokoll ?? ''), 'nichts verkauft');
+  // back at a dollar (the reader keeps a price for a minute)
+  usdcMarket = 1;
+  await until(
+    'USDC wieder bei 1 $',
+    async () => {
+      await pegCard.getByRole('button', { name: 'Jetzt prüfen' }).click();
+      await sleep(3_000);
+      return /Alle bei 1 \$/.test(await plain(pegCard));
+    },
+    150,
+  );
+  assert.match((await storage()).protokoll ?? '', /USDC auf Base ist wieder bei 1,00/);
+  await pegCard.getByRole('button', { name: 'Einstellen' }).click();
+  await pegForm.getByLabel('Warnen ab').selectOption('1');
+  await pegForm.getByLabel('Von selbst auflösen ab').selectOption('');
+  await pegForm.getByRole('button', { name: 'Speichern' }).click();
+  await gotoTab('Übersicht');
+  assert.equal(await alarm.count(), 0, 'die Warnung ist weg');
+  usdcMarket = undefined;
+  ok('Stablecoin-Wächter: USDC bei 0,94 $ steht rot auf der Übersicht mit den betroffenen Positionen und dem Weg hinaus, eine Quelle allein löst nichts auf, Grenzen einstellbar, Entwarnung bei 1 $');
 }
 
 // ================================================================== positions closed, emptied or sent away on aero.xyz

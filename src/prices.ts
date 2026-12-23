@@ -20,6 +20,8 @@ const PRICE_TTL_MS = 60_000;
  * price by 1 % costs about a 200th of it) a pool may name any price: the market is asked as well.
  */
 const THIN_USD = 250_000;
+/** A pool of two stablecoins says something about their rate from this much behind its price on (as in THIN_USD). */
+const RATE_DEPTH_USD = 100_000;
 /** Pools and the market agree up to this much; the pools' price is the newer one then. */
 const MARKET_AGREES = 1.03;
 /**
@@ -203,6 +205,16 @@ const apart = (a: number, b: number): number => Math.max(a / b, b / a);
 const deeper = (quotes: readonly (Quote | undefined)[]): Quote | undefined =>
   quotes.reduce((best, quote) => (quote && (!best || quote.depth > best.depth) ? quote : best), undefined);
 
+/** Stablecoins that lost their dollar ("chain:address", what they are worth), as the stablecoin watch found them. */
+const OFF_PEG = new Map<string, number>();
+
+/** Tells every price of the app what a stablecoin is worth now; undefined: a dollar, as usual. */
+export function setStablePrice(chainId: string, address: string, usd: number | undefined): void {
+  const key = `${chainId}:${getAddress(address)}`;
+  if (usd === undefined) OFF_PEG.delete(key);
+  else OFF_PEG.set(key, usd);
+}
+
 export class PriceOracle {
   private readonly tokens = new Map<string, Token | null>();
   private readonly pendingTokens = new Map<string, Promise<Token | undefined>>();
@@ -229,7 +241,7 @@ export class PriceOracle {
   constructor(
     private readonly provider: Provider,
     factory: Contract | undefined,
-    chainId: bigint,
+    private readonly chainId: bigint,
     poolKeys: (factory: Contract) => Promise<number[]> = async (f) => ((await f.tickSpacings()) as bigint[]).map(Number),
     more: readonly PriceSource[] = [],
     private readonly market?: MarketPrice,
@@ -297,7 +309,7 @@ export class PriceOracle {
    */
   async usd(address: string, maxAgeMs = PRICE_TTL_MS): Promise<number | undefined> {
     const token = getAddress(address);
-    if (this.stables.has(token)) return 1;
+    if (this.stables.has(token)) return this.stablePrice(token);
     const market = maxAgeMs >= PRICE_TTL_MS ? this.market : undefined;
     const cached = this.prices.get(token);
     if (cached && Date.now() - cached.at < maxAgeMs && (market || !cached.market)) return cached.usd;
@@ -363,15 +375,31 @@ export class PriceOracle {
     return { usd: best?.price };
   }
 
+  /** A dollar, unless the stablecoin watch found that it lost it. */
+  private stablePrice(token: string): number {
+    return OFF_PEG.get(`${this.chainId}:${token}`) ?? 1;
+  }
+
+  /** What a stablecoin costs in another one of the chain, from the pool with the most behind it; undefined without one. */
+  async stableRate(address: string): Promise<{ other: string; rate: number } | undefined> {
+    const token = getAddress(address);
+    const others = [...this.stables].filter((stable) => stable !== token);
+    const quotes = await Promise.all(others.map((other) => this.bestPrice(token, other).then((quote) => quote && { other, rate: quote.price, depth: quote.depth }, () => undefined)));
+    const best = quotes.reduce((deepest, quote) => (quote && (!deepest || quote.depth > deepest.depth) ? quote : deepest), undefined);
+    return best && best.depth >= RATE_DEPTH_USD ? { other: best.other, rate: best.rate } : undefined;
+  }
+
   private isAnchor(token: string): boolean {
     return token === this.weth || this.stables.has(token);
   }
 
   /** Price and depth in dollars over the pools against the stablecoins and wrapped ETH; an error if one was missing and the rest is thin. */
   private async anchored(token: string, maxAgeMs: number, overWeth = true): Promise<Quote | undefined> {
-    if (this.stables.has(token)) return { price: 1, depth: Infinity };
+    if (this.stables.has(token)) return { price: this.stablePrice(token), depth: Infinity };
     const { weth } = this;
-    const ways: Promise<Quote | undefined>[] = [...this.stables].map((stable) => this.bestPrice(token, stable));
+    const ways: Promise<Quote | undefined>[] = [...this.stables].map((stable) =>
+      this.bestPrice(token, stable).then((quote) => quote && { price: quote.price * this.stablePrice(stable), depth: quote.depth * this.stablePrice(stable) }),
+    );
     if (overWeth && weth && token !== weth) {
       ways.push(
         Promise.all([this.bestPrice(token, weth), this.usd(weth, maxAgeMs)]).then(([quote, usd]) =>

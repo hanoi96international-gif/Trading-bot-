@@ -6,7 +6,10 @@ import qrcode from 'qrcode-generator';
 import LOGO from '../assets/logo.webp';
 import { CHAINS, SOLANA_RELAY_ID, chainInfo, chainLabel, explorerOf } from '../chains.ts';
 import { MarketPrices } from '../market-price.ts';
-import { isStableSymbol, knownStables, knownTokens, knownWeth, poolStableIndex } from '../prices.ts';
+import { isStableSymbol, knownStables, knownTokens, knownWeth, poolStableIndex, setStablePrice } from '../prices.ts';
+import { isDollarToken } from '../pegs.ts';
+import { PegUi } from './peg-ui.ts';
+import { type PegHolding, type PegPosition, PegWatch } from './peg-watch.ts';
 import {
   LISTED_KINDS,
   LISTED_KIND_NAMES,
@@ -370,6 +373,8 @@ const TABS: { id: Tab; label: string; short?: string; icon: IconName }[] = [
   { id: 'einstellungen', label: 'Einstellungen', short: 'Optionen', icon: 'sliders' },
 ];
 /** Periods of the profit/loss, short for the switch (the engine names them "1 Tag" … "Gesamt"). */
+/** The stablecoin watch leaves out what lies free in the wallet below this. */
+const PEG_MIN_USD = 5;
 /** The record of the wallet's worth waits this long for a first look that misses nothing. */
 const WORTH_WAIT_MS = 10 * 60_000;
 /** Chains the wallet holds something on, for the next start of the app. */
@@ -487,6 +492,9 @@ export class AppUi {
   private readonly hyperCore: HyperCoreView;
   /** Solana: the wallet card on the overview and the mode "Solana" of the tab Swap. */
   private readonly solanaView: SolanaView;
+  /** Dollar tokens that lose their dollar, and what to do then. */
+  private readonly pegWatch: PegWatch;
+  private readonly pegUi: PegUi;
   /** Pages outside the app's browser (Safari on the iPhone) over WalletConnect; set by main.ts. */
   private walletConnect?: WalletConnectView;
   /** Links to the pages of pools and vaults (DefiLlama's details). */
@@ -842,6 +850,29 @@ export class AppUi {
       log: hooks.log,
       errorText: (error) => tradeErrorText(error),
     });
+    this.pegWatch = new PegWatch({
+      storage: platform.storage,
+      held: () => this.dollarHoldings(),
+      market: async (chainId, address) => (chainId === SOLANA_CHAIN_ID ? this.solanaView.marketOf(address) : market?.on(chainId)?.(address, 50_000)),
+      rate: async (chainId, address) => (chainId === SOLANA_CHAIN_ID ? this.solanaView.dollarRate(address) : (await this.wallet.oracle(chainId))?.stableRate(address)),
+      exit: (position, reason) => this.exitInto(position, reason),
+      mayAct: () => this.pegMayAct(),
+      setPrice: (chainId, address, usd) => {
+        if (chainId !== SOLANA_CHAIN_ID) setStablePrice(chainId, address, usd);
+      },
+      notify: (title, text) => this.botMessage(title, text),
+      log: (level, text) => hooks.log.push(level, undefined, text),
+      changed: () => {
+        if (this.tab === 'bots' || this.tab === 'start') this.update();
+      },
+    });
+    this.pegUi = new PegUi({
+      watch: this.pegWatch,
+      mayAct: () => this.pegMayAct(),
+      openDialog: (title, content, action, onAction) => this.openDialog(title, content, action, onAction),
+      toast: (text, error) => this.toast(text, error),
+      exit: (position, reason) => (hooks.settings.running ? this.exitInto(position, reason) : `Schalte zuerst auf der Übersicht ${this.botSwitchName()} ein.`),
+    });
     this.bots = new BotRunner({
       settings: hooks.settings,
       contracts: hooks.contracts,
@@ -982,7 +1013,9 @@ export class AppUi {
     this.dailyReport();
     // a Solana position waits at the edge of its range (or a job goes on): the next pass comes in time for it
     const solana = this.solanaView.positions.nextLook();
-    return solana === undefined ? wanted : Math.min(wanted ?? Infinity, solana);
+    await this.pegWatch.run().catch(() => undefined);
+    const next = Math.min(wanted ?? Infinity, solana ?? Infinity, this.pegWatch.nextLook() ?? Infinity);
+    return Number.isFinite(next) ? next : undefined;
   }
 
   /** A transaction of the wallet is in its chain (or a name for one): into the ledger. */
@@ -1412,6 +1445,8 @@ export class AppUi {
   private refreshLive(maxAgeMs = LIVE_MS - 2000): void {
     const engine = this.engine;
     if (!engine || this.hidden() || this.browserOpen) return;
+    // the bot's rounds do it in the background; without them while the app is open
+    if (!this.hooks.settings.running) void this.pegWatch.run().catch(() => undefined);
     const last = engine.lastRead;
     if (last !== undefined && Date.now() - last < maxAgeMs) return;
     this.hooks.checkNow();
@@ -1517,7 +1552,7 @@ export class AppUi {
         ];
         break;
       case 'bots':
-        content = [pageHeader('Bots'), ...this.botsView.page()];
+        content = [pageHeader('Bots'), ...this.pegUi.alarms(), ...this.botsView.page(this.pegUi.card())];
         break;
       case 'verlauf':
         content = [pageHeader('Verlauf'), this.historyCard(status), this.endedCard(status), this.tools.tableCard(), this.logCard(status)];
@@ -1534,6 +1569,7 @@ export class AppUi {
       default:
         content = [
           this.header(status),
+          ...this.pegUi.alarms(),
           this.walletCard(status),
           this.solanaView.card(),
           update ? this.updateCard(update, status) : null,
@@ -1659,6 +1695,7 @@ export class AppUi {
       settings.walletConnectProjectId,
       this.bots.version,
       this.botsView.version,
+      this.pegWatch.version,
       this.merklView.version,
       this.zaps.list().map((job) => job.tokens.filter((token) => !token.done).length),
       this.poolSignature(),
@@ -2689,6 +2726,7 @@ export class AppUi {
             this.zaps.clear();
             this.merkl.clear();
             this.solanaView.positions.clear();
+            this.pegWatch.clear();
             this.solanaView.reloadKey();
             this.toast('Wallet entfernt.');
           } catch (error) {
@@ -5520,6 +5558,63 @@ export class AppUi {
           ? `Schutz im Testmodus ausgelöst: ${botSummary(guard)}. Die Position bleibt; „Bearbeiten“ im Reiter Bots startet ihn neu.`
           : `Schutz ausgelöst: ${botSummary(guard)}. Die Position wird aufgelöst.`;
     return { text, watching };
+  }
+
+  /** The background runs and nobody pulled the emergency stop: the stablecoin watch may close positions. */
+  private pegMayAct(): boolean {
+    return this.hooks.settings.running && !this.bots.halted;
+  }
+
+  /** Closes a position into its other token for the stablecoin watch; why it cannot, or undefined. */
+  private exitInto(position: PegPosition, reason: string): string | undefined {
+    try {
+      if (position.solana) {
+        if (this.solanaView.positions.exitPending(position.id)) return undefined;
+        void this.solanaView.positions.requestExit(position.id, position.other.address, reason).catch(() => undefined);
+      } else if (!this.engine) return 'Keine Wallet in der App.';
+      else if (!this.engine.exitPending(position.id)) this.engine.requestExit(position.id, position.other.address, reason);
+      return undefined;
+    } catch (error) {
+      return errorText(error);
+    }
+  }
+
+  /** Every dollar token of the wallet with where it lies: positions on all chains, vaults and free balances. */
+  private dollarHoldings(): PegHolding[] {
+    const found = new Map<string, PegHolding>();
+    const at = (chainId: string, address: string, symbol: string): PegHolding => {
+      const key = `${chainId}:${chainId === SOLANA_CHAIN_ID ? address : address.toLowerCase()}`;
+      let holding = found.get(key);
+      if (!holding) found.set(key, (holding = { chainId, chainName: chainId === SOLANA_CHAIN_ID ? 'Solana' : chainLabel(chainId), address, symbol, places: [], positions: [] }));
+      return holding;
+    };
+    const add = (chainId: string, tokens: readonly { address: string; symbol: string }[], position: Omit<PegPosition, 'other'>) => {
+      tokens.forEach((token, i) => {
+        if (isDollarToken(token.symbol)) at(chainId, token.address, token.symbol).positions.push({ ...position, other: tokens[1 - i]! });
+      });
+    };
+    for (const slot of this.engine?.status().slots ?? []) {
+      const view = slot.bot?.position;
+      const [address0, address1] = view?.tokenAddresses ?? [];
+      if (!view || view.empty || !view.inWallet || slot.bot?.exited || !address0 || !address1) continue;
+      add(slot.chainId, [{ address: address0, symbol: view.token0 }, { address: address1, symbol: view.token1 }], { id: slot.id, solana: false, label: `${view.token0}/${view.token1} ${slot.label}` });
+    }
+    const { positions } = this.solanaView;
+    for (const slot of positions.list) {
+      const view = positions.view(slot.id);
+      if (!view?.position || view.position.liquidity === 0n || view.notOwned) continue;
+      add(SOLANA_CHAIN_ID, [view.tokenA, view.tokenB].map((token) => ({ address: token.mint, symbol: token.symbol })), { id: slot.id, solana: true, label: positions.label(slot) });
+    }
+    for (const token of this.balances?.tokens ?? []) {
+      if (token.address && (token.usd ?? 0) >= PEG_MIN_USD && isDollarToken(token.symbol)) at(token.chainId, token.address, token.symbol).places.push('Wallet');
+    }
+    for (const holding of this.solanaView.holdings()) {
+      if ((holding.usd ?? 0) >= PEG_MIN_USD && isDollarToken(holding.symbol) && holding.verified) at(SOLANA_CHAIN_ID, holding.mint, holding.symbol).places.push('Solana-Wallet');
+    }
+    for (const { vault, usd } of this.vaultView.holdings()) {
+      if ((usd ?? 0) >= PEG_MIN_USD && isDollarToken(vault.assetSymbol)) at(vault.chainId, vault.asset, vault.assetSymbol).places.push(`Vault ${vault.name}`);
+    }
+    return [...found.values()];
   }
 
   /** Volatilities of pairs (Hyperliquid's candles), shared with the engine where it runs. */

@@ -310,6 +310,22 @@ export class SolanaView {
     return (await this.tokens.info([mint], 10_000)).get(mint)?.usdPrice;
   }
 
+  /** Jupiter's price of a token with the money behind it (the stablecoin watch). */
+  async marketOf(mint: string): Promise<{ usd: number; liquidityUsd: number } | undefined> {
+    const info = (await this.tokens.info([mint], 50_000)).get(mint);
+    return info?.usdPrice === undefined ? undefined : { usd: info.usdPrice, liquidityUsd: info.liquidityUsd ?? 0 };
+  }
+
+  /** What a dollar token brings in another dollar when it is really sold: the watch's second source. */
+  async dollarRate(mint: string): Promise<{ other: string; rate: number } | undefined> {
+    if (!this.trader) return undefined;
+    const other = mint === USDC_MINT ? USDT_MINT : USDC_MINT;
+    const infos = await this.tokens.info([mint, other], 24 * 3_600_000);
+    const [from, to] = [infos.get(mint), infos.get(other)];
+    if (!from || !to) return undefined;
+    return { other, rate: await this.trader.rate({ mint, decimals: from.decimals }, { mint: other, decimals: to.decimals }) };
+  }
+
   /** Tokens for the bots' forms: what the wallet holds, and the coins of the swap's list; undefined without a wallet. */
   botTokens(): SolanaBotChoice[] | undefined {
     if (!this.wallet) return undefined;
