@@ -1,4 +1,4 @@
-# Was du selbst erledigen musst: Schritt für Schritt (Stand 22.12.2026 nachts, zu 1.66.0)
+# Was du selbst erledigen musst: Schritt für Schritt (Stand 23.12.2026, zu 1.66.1)
 
 Diese Punkte kann nur der Nutzer erledigen. Knopf-Namen an der App geprüft, die Schritte bei Relay und Google an deren
 Anleitungen. Technische Punkte stehen in `offene-punkte.md`.
@@ -18,7 +18,7 @@ nicht kennt, oder für ein zweites Gerät:
 
 ### 2. Update und Sicherung
 
-1. Übersicht: Steht oben „Update verfügbar“ (1.66.0), **Jetzt aktualisieren** und im Android-Fenster **Aktualisieren** tippen.
+1. Übersicht: Steht oben „Update verfügbar“ (1.66.1), **Jetzt aktualisieren** und im Android-Fenster **Aktualisieren** tippen.
 2. Nachsehen, ob der Gewinn/Verlust noch auf der Übersicht und auf jeder Karte steht.
 3. Optionen → „Sicherung“ → Passwort zweimal eingeben (mindestens 8 Zeichen) → **Datei speichern**.
 4. Die Datei zusätzlich an einen zweiten Ort legen (PC oder Cloud), nicht nur aufs Handy.
@@ -67,7 +67,14 @@ nicht kennt, oder für ein zweites Gerät:
 
 Steht auf der Übersicht „Rewards bei Merkl“: **Abholen** und prüfen, ob es im Wallet ankommt.
 
-### 9a. Neu in 1.66.0
+### 9a. Neu in 1.66.1
+
+1. Reiter **Pools**, nach APR sortiert, langsam durch die ersten Karten scrollen. Auf manchen steht nach ein paar Sekunden
+   „Nachgeprüft: …“ oder „Fast leer“. „Zum Pool“ antippen: Passt der Betrag im Pool ungefähr?
+2. Einen Pool mit „Fast leer“ auf Meteora suchen und **Im Bot anlegen** tippen: Früher kam „Meteora antwortet gerade nicht.“, jetzt
+   öffnet sich das Formular mit einer Warnung. Dort nichts einzahlen, nur schauen, und **Abbrechen**.
+
+### 9b. Neu in 1.66.0
 
 1. Reiter Pools → **ETF & Aktien** → Gruppe **Aktien**: Suchen, sortieren, eine Karte öffnen. Stimmen Name und Kurs grob?
 2. Weiter unten die Karte „Auf Hyperliquid“: Aktien, Rohstoffe, Währungen und Firmen vor dem Börsengang.

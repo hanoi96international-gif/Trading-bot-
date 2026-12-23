@@ -1,16 +1,17 @@
 {
-  "versionCode": 94,
-  "versionName": "1.66.0",
-  "apk": "aero-bot-1.66.0.apk",
-  "size": 2970307,
-  "sha256": "ffee19e9bb383fb53c513cc231b31cc7a83cc63372e58348f463553dcd91a68e",
+  "versionCode": 95,
+  "versionName": "1.66.1",
+  "apk": "aero-bot-1.66.1.apk",
+  "size": 2974487,
+  "sha256": "28b3ed0dab8169a11a0fc42f6a21728327645495deab10057553707aaed1d02d",
   "minSdk": 26,
   "notes": [
-    "Neue Gruppe „Aktien“ unter „ETF & Aktien“: 366 Aktien-Token (Coinbase, Robinhood, xStocks, Ondo, Backpack und andere) und 18 von Firmen vor dem Börsengang, auch auf Solana und X Layer; neue von Coinbase findet die App selbst",
-    "38 weitere ETFs und Fonds, auch gehebelte wie TQQQ und SQQQ (mit Warnung); gezählt werden nur noch echte Pools",
-    "Hyperliquid-Karte: 224 Märkte statt 43, mit Aktien, Rohstoffen, Währungen und Firmen vor dem Börsengang",
-    "Portfolio-Trader: „Ruhig“ oder „Normal“ jederzeit direkt auf der Karte wechseln, mit dem Rückblick für beide",
-    "Bridge: Die App prüft den Relay-Schlüssel beim Speichern und sagt, wenn er falsch ist; mit Schlüssel geht die Bridge jetzt auch von Solana aus",
-    "Bots: Stoppst oder änderst du einen Bot, während er gerade prüft, sendet er nichts mehr"
+    "Die App prüft die APR nach: was gerade im Pool liegt (Chain) und was gerade gehandelt wird (DexScreener). Weicht die Quelle ab, steht auf der Karte „Nachgeprüft: …“",
+    "„Fast leer“: Ist das Geld aus einem Pool abgezogen, ist seine APR durchgestrichen, und er steht am Ende der Liste",
+    "Rewards kommen von der Chain statt aus DefiLlamas alten Zahlen; Pharaoh und Ramses rechnet die App ganz selbst (WAVAX/USDC 64 % statt 316 %)",
+    "Orca und Raydium zeigen nur noch den Teil der Gebühren, den du bekommst",
+    "Behoben: „Meteora antwortet gerade nicht.“ beim Anlegen in manchen Pools",
+    "Warnung vor dem Anlegen, wenn der Preis im Pool neben dem Markt liegt; der Pool-Wechsler zieht dort nicht hin",
+    "Suche: Ein Tipp direkt nach dem Tippen geht nicht mehr verloren"
   ]
 }

@@ -6775,6 +6775,20 @@ button.link {
   background-clip: text;
   color: transparent;
 }
+/* a pool that lost most of its money since it was counted: its APR no longer holds */
+.pool-list .pool-apr strong.gone {
+  background: none;
+  color: var(--muted);
+}
+
+.pool-check {
+  margin: 0;
+}
+
+.pool-health p {
+  margin: 0 0 8px;
+}
+
 .apr-bar .fees,
 .legend.fees::before {
   background: var(--grad-cool);

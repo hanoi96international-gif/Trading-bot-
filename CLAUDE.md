@@ -29,36 +29,30 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (Nacht zum 23.12.2026, released ist 1.66.0)
+## Stand und offene Punkte (23.12.2026, released ist 1.66.1)
 
-### Übergabe (Nacht zum 23.12.2026, fünfundzwanzigster Stand): hier anfangen
+### Übergabe (23.12.2026 vormittags, sechsundzwanzigster Stand): hier anfangen
 
-**Stand:** 1.66.0 (versionCode 94) ist auf `main`, veröffentlicht mit dem Ja des Nutzers. **Angefangen ist 1.66.1** (nur auf dem
-Branch `claude/great-rubin-x7gzs6`, nicht auf `main`): Fehler vom Foto „Meteora antwortet gerade nicht.“ und falsche APR in
-geleerten Pools. Der Kern ist fertig, die Oberfläche und die Tests dazu fehlen; was genau, steht in Teil 0 der Liste.
+**Stand:** 1.66.1 (versionCode 95) ist auf `main`. Angefangen ist nichts.
 
 **Die To-do-Liste ist `notes/offene-punkte.md`.** Sie gilt statt aller älteren Listen in `notes/verlauf.md`.
 
-**Letzte Aufträge** (Branch `claude/great-rubin-x7gzs6`), alle erledigt:
-- 1.66.0 fertig bauen, testen, veröffentlichen (Aktien und fehlende Fonds; Befunde in `notes/aktien-etf/README.md`).
-- Risiko des Portfolio-Traders: „Man soll wählen können und auch immer wechseln können“ → Schalter auf der Karte.
-- Bridge mit Relay-Schlüssel ging nicht: Beim Nutzer war ein falscher Text eingefügt, danach lief sie („Ging“). Die App prüft
-  den Schlüssel jetzt beim Speichern.
-- „Was muss ich alles erledigen? Schreib mir für alles eine step by step Anleitung“: `notes/anleitung-nutzer.md` (gilt für alles,
-  was beim Nutzer liegt; bei Änderungen dort nachziehen).
+**Letzte Aufträge** (Branch `claude/peaceful-darwin-288356`), erledigt:
+- Foto „Meteora antwortet gerade nicht.“ (SQQQ/SOL) und falsche APR in geleerten Pools.
+- „Für wirklich alle Pools die apr auf den Prüfstand stellen“: gemessen und berichtigt, Ergebnisse und was offen blieb in
+  `notes/apr-pruefung/README.md`.
 
 **Als Nächstes:**
-0. Teil 0 der Liste: 1.66.1 fertig bauen, testen, veröffentlichen; dann die APR wirklich aller Pools prüfen
-   (`notes/apr-pruefung/README.md`, Auftrag des Nutzers vom 22.12.2026).
 1. Das Wichtigste liegt beim Nutzer (Teil 1 bis 3 der Liste): Prüfung am Handy, Fotos. Meldet er einen Fehler, geht der vor
    allem anderen.
-2. **Kamino auf Solana:** Frage vom 22.12.2026, Empfehlung nicht bauen, der Nutzer hat nicht geantwortet: nicht bauen, bis er
+2. Reste der APR-Prüfung (Teil 4 der Liste, ohne Auftrag darüber hinaus).
+3. **Kamino auf Solana:** Frage vom 22.12.2026, Empfehlung nicht bauen, der Nutzer hat nicht geantwortet: nicht bauen, bis er
    es verlangt (`notes/kamino/README.md`).
 
 **Nicht fragen:** nach dem Relay-Schlüssel für die Cloud-Umgebung (der Nutzer hat das Formular abgelehnt).
 **Nicht wieder vorschlagen:** eine längere oder automatische Wartezeit vor dem Rebalance („Nein daran Nix ändern“).
 
-**Release-Weg, der sich bewährt hat (1.57.0 bis 1.66.0):** Code committen, `git worktree add --detach <ordner> <commit>`,
+**Release-Weg, der sich bewährt hat (1.57.0 bis 1.66.1):** Code committen, `git worktree add --detach <ordner> <commit>`,
 dort `node_modules` und die Artefakte aus `e2e/` als Symlinks (`.soldeps`, `metadex-slipstream-public`,
 `pancake-artefakte`, `pancake-v3-contracts`, `uniswap-v4-artefakte`, `solana-artefakte`), `android/local.properties` und
 `android/keystore.properties` als Kopie. Dann `npm run build:web`, `test:app` (eigener `E2E_PORT`, knapp 12 min),
@@ -66,15 +60,42 @@ dort `node_modules` und die Artefakte aus `e2e/` als Symlinks (`.soldeps`, `meta
 die Symlinks), Vorfahren-Prüfung, Push auf Branch und `main`. Während ein App-Test läuft, in dessen Ordner kein
 `build:web`, auch nicht über Gradle (das baut die Seite selbst neu). Ketten-Tests und App-Test laufen gut nebeneinander.
 
-**Umgebung:** „Trading-bot-“ (`env_018QiqbEyVEaUDoa4b7ntUho`), zuletzt um api.geckoterminal.com, api.orca.so,
-api-v3.raydium.io, polygon-bor-rpc.publicnode.com, api.merkl.xyz, aggregator-api.kyberswap.com, api.paraswap.io,
-mainnet.unichain.org und die privaten Knoten (rpc.flashbots.net, rpc.mevblocker.io, bscrpc.pancakeswap.finance,
-rpc.48.club, rpc-bsc.48.club) ergänzt. Nicht frei: earn-service.kyberswap.com. **Ein Setup-Skript ist seit dem 22.12.2026
-gespeichert** (Werkzeuge nach `/opt/conan-tools`, `npm ci`, `android/local.properties`, `e2e/vorbereiten.sh`); in einem
-leeren Ordner in 44 s ganz durchgelaufen, in einer frischen Session am 22.12.2026 bestätigt. Diese lief in
-`env_01GqHDCoghTmmiFiPFwmzr1Y` (heißt auch „Trading-bot-“) mit weniger freien Hosts (z. B. ohne CoinGecko und GeckoTerminal;
-dazu kamen docs.relay.link, support.google.com und api.relay.link).
+**Umgebung:** „Trading-bot-“ (`env_013qUU7gmuiNfVY6Vp3pkHne`, 23.12.2026). Frei sind neben Paketquellen und GitHub die Knoten der
+Chains, DefiLlama, Relay, KyberSwap (auch earn-service), Hyperliquid und seit dem 23.12.2026 solana-rpc.publicnode.com,
+lite-api.jup.ag, api.orca.so, api-v3.raydium.io, api.geckoterminal.com, api.dexscreener.com, api.merkl.xyz,
+rpc-gel.inkonchain.com, rpc.xlayer.tech, rpc.mantle.xyz und rpc.mainnet.arc.io. Das Setup-Skript lief (Werkzeuge in
+`/opt/conan-tools`, `npm ci`, `android/local.properties`, e2e-Artefakte). `e2e:solana` braucht in der Sandbox
+`NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost`. Der Klon ist gekürzt: Die Zählung fehlender Commits je Branch stimmt darin
+nicht, dann nach dem Datum der Branches sehen (`git for-each-ref --sort=-committerdate`).
 Der **Keystore** liegt nur im Scratchpad dieser Session; eine neue Session braucht ihn für ein Release wieder vom Nutzer.
+
+### 1.66.1 (released 23.12.2026, Branch `claude/peaceful-darwin-288356`, versionCode 95): die APR nachgeprüft
+
+Bedienung in der README („Neu in 1.66.1“ beim Pool-Finder), Aufbau dort unter „Für Entwickler“ („Nachgeprüfte Zahlen“).
+Alle Messungen, Tabellen und Skripte: `notes/apr-pruefung/`. Was nicht im Code steht:
+- **Weniger Geld im Pool als gezählt hat zwei Ursachen:** abgezogen (Solana) oder von DefiLlama falsch gezählt (Uniswap V3 auf
+  Avalanche, HyperSwap). Erst der Handel von jetzt (DexScreener) trennt sie. Die erste Fassung der Regel hielt gesunde Pools für
+  leer; `regel-probe.ts` rechnet jede Änderung über die gemessenen 3.406 Pools.
+- **Pharaoh und Ramses:** DefiLlamas Rewards und Gebühren sind dort falsch. Antwortet die Chain nicht, fehlen diese Pools lieber
+  (der Kopf des Finders nennt die Chain).
+- **Uniswap V4:** Der Bestand eines Pools steht in keinem Guthaben, die App nimmt DexScreeners TVL. Aus den Ticks nachgerechnet
+  stimmt es (16 Pools, höchstens 4 % daneben), KyberSwaps TVL nicht (`v4-bestand.ts`).
+- **Der freie Zugang zu Jupiter** lehnt viele Abfragen hintereinander ab. Dann zählen die Kurse von vorher und auf Solana
+  DexScreeners TVL.
+- **App-Test:** Der Pool-Finder liest von selbst alle paar Minuten: Abrufe dort nie auf eine genaue Zahl prüfen. TVL und Rewards
+  der nachgespielten Liste müssen zu den Pools der lokalen Chain passen, sonst zählen deren Zahlen.
+- **Nebenbei gefunden:** In den Suchfeldern von Pools, Vaults und ETF ging ein Tipp auf einen Knopf verloren, wenn er binnen 250 ms
+  nach der letzten Taste kam: `change` feuert zwischen Drücken und Loslassen, und die Seite zeichnete sich ganz neu. Beim
+  Verlassen eines Felds deshalb nie `render(true)`, nur die Liste.
+- **App-Test, zwei falsche Wartebedingungen:** „Zap out“ hielt die AERO-Rewards aus dem Gauge für den Tausch, und „geleerter Pool am
+  Ende der Liste“ prüfte die noch gefilterte Liste (dort ist er immer der letzte). Nach `fill('')` erst auf die ganze Liste
+  warten.
+- **App-Test, Pool-Wechsler:** Die Pools der lokalen Chain gleicht niemand an. Seit 1.66.1 lehnt der Pool-Wechsler einen Pool neben
+  dem Markt ab und schaut erst nach 30 min wieder: vor jedem Umzug im Test also `moveTo(await tick(), 50)`, danach „Jetzt prüfen“.
+- **Tests (alle grün):** `npm test` 727, `tsc`, `npm run test:app` 113 ✔, `npm run test:web` 15 ✔, `npm run e2e` 80 ✔,
+  `e2e:solana` 80 ✔, `e2e:uniswap`/`pancake`/`sushi` je 18 ✔, `e2e:uniswap-v4` 24 ✔; aus einer sauberen `git worktree`:
+  `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat
+  geprüft. Nicht am Gerät, nicht mit echtem Geld.
 
 ### 1.66.0 (released 22.12.2026 nachts, Branch `claude/great-rubin-x7gzs6`, versionCode 94): Aktien, Risiko, Relay-Schlüssel
 
@@ -97,29 +118,9 @@ Entwickler“. Was nicht im Code steht:
   `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat
   geprüft. Nicht am Gerät, nicht mit echtem Geld.
 
-### 1.65.0 (released 22.12.2026 nachts, Branch `claude/funny-darwin-aopvyd`, versionCode 93): echte Tauschkosten, Prüfungen
-
-Bedienung in der README („Welche Breite lohnt sich?“, „Sicherung“, Pool-Wechsler „Auch auf anderen Chains“), Aufbau dort
-unter „Für Entwickler“. Was nicht im Code steht:
-- **Range automatisch:** Messung der Tauschkosten in `notes/bot-ideen/README.md`, Abschnitt 10 (`tauschkosten.ts`). In
-  Pools ab 0,3 % wählt der Bot nach dem ersten Rebalance oft eine engere Range als bisher.
-- **Hyperliquid** (`npm run check:hyperliquid`, 22.12.2026): Alle 17 signierten Aktionen (Orders, Stops, Hebel, Storno,
-  Spot, große Blöcke, HLP, Überträge) erkennt die echte Börse, 16 Konten von Händlern liest die App richtig. Dabei
-  gefunden: `floorTo` verlor bei großen Zahlen die letzte Stelle. Nie eine Order mit Geld geschickt.
-- **Relay:** WETH kommt laut Angebot (`details.refundCurrency`) als ETH auf der Start-Chain zurück; vorher fand der
-  Pool-Wechsler dann kein WETH für den alten Pool. Den Status echter Bridge-Vorgänge gibt Relay nur mit Schlüssel heraus:
-  Die Ankunft bleibt nachgespielt.
-- **Durchsicht von 1.64.0:** Eine zurückgeholte Sicherung hätte einen angefangenen Umzug oder wartenden Kauf eines Bots
-  fortgesetzt (`settledBot`), und die im Browser freigegebenen Verträge fehlten darin.
-- **Pendle:** nicht gebaut, Abschnitt 9 in `notes/bot-ideen/README.md`.
-- **Tests (alle grün):** `npm test` 674, `tsc`, `npm run test:app` 109 ✔, `npm run test:web` 15 ✔, `npm run e2e`
-  80 ✔, `e2e:solana` 80 ✔, `e2e:uniswap`/`pancake`/`sushi` je 18 ✔, `e2e:uniswap-v4` 24 ✔; aus einer sauberen `git worktree`:
-  `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat
-  geprüft. Nicht am Gerät, nicht mit echtem Geld.
-
 ### Ältere Versionen und Übergaben
 
-Alles bis 1.64.0 (Inhalt, Messungen, Befunde an der Chain, Prüfungen, alte Übergaben und To-do-Listen) steht unverändert in
+Alles bis 1.65.0 (Inhalt, Messungen, Befunde an der Chain, Prüfungen, alte Übergaben und To-do-Listen) steht unverändert in
 **`notes/verlauf.md`**. Die Datei ist groß: nicht ganz lesen, sondern darin suchen (`grep -n "1.36.0" notes/verlauf.md`, ein
 DEX- oder Bot-Name, ein Fehlertext), bevor du etwas an einem Teil änderst, der dort beschrieben ist, oder etwas neu
 misst. Verweise unten wie „siehe 1.9.0“ meinen Abschnitte dort.

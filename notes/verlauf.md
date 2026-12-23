@@ -1,7 +1,27 @@
-# Verlauf: Versionen, Befunde und alte Übergaben bis 1.64.0
+# Verlauf: Versionen, Befunde und alte Übergaben bis 1.65.0
 
 Aus CLAUDE.md hierher verschoben (22.12.2026), Wortlaut unverändert, neueste zuerst. Offene Punkte hier sind überholt: Es gilt
 `notes/offene-punkte.md`. Zum Nachschlagen mit grep, nicht zum Ganzlesen.
+
+### 1.65.0 (released 22.12.2026 nachts, Branch `claude/funny-darwin-aopvyd`, versionCode 93): echte Tauschkosten, Prüfungen
+
+Bedienung in der README („Welche Breite lohnt sich?“, „Sicherung“, Pool-Wechsler „Auch auf anderen Chains“), Aufbau dort
+unter „Für Entwickler“. Was nicht im Code steht:
+- **Range automatisch:** Messung der Tauschkosten in `notes/bot-ideen/README.md`, Abschnitt 10 (`tauschkosten.ts`). In
+  Pools ab 0,3 % wählt der Bot nach dem ersten Rebalance oft eine engere Range als bisher.
+- **Hyperliquid** (`npm run check:hyperliquid`, 22.12.2026): Alle 17 signierten Aktionen (Orders, Stops, Hebel, Storno,
+  Spot, große Blöcke, HLP, Überträge) erkennt die echte Börse, 16 Konten von Händlern liest die App richtig. Dabei
+  gefunden: `floorTo` verlor bei großen Zahlen die letzte Stelle. Nie eine Order mit Geld geschickt.
+- **Relay:** WETH kommt laut Angebot (`details.refundCurrency`) als ETH auf der Start-Chain zurück; vorher fand der
+  Pool-Wechsler dann kein WETH für den alten Pool. Den Status echter Bridge-Vorgänge gibt Relay nur mit Schlüssel heraus:
+  Die Ankunft bleibt nachgespielt.
+- **Durchsicht von 1.64.0:** Eine zurückgeholte Sicherung hätte einen angefangenen Umzug oder wartenden Kauf eines Bots
+  fortgesetzt (`settledBot`), und die im Browser freigegebenen Verträge fehlten darin.
+- **Pendle:** nicht gebaut, Abschnitt 9 in `notes/bot-ideen/README.md`.
+- **Tests (alle grün):** `npm test` 674, `tsc`, `npm run test:app` 109 ✔, `npm run test:web` 15 ✔, `npm run e2e`
+  80 ✔, `e2e:solana` 80 ✔, `e2e:uniswap`/`pancake`/`sushi` je 18 ✔, `e2e:uniswap-v4` 24 ✔; aus einer sauberen `git worktree`:
+  `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat
+  geprüft. Nicht am Gerät, nicht mit echtem Geld.
 
 ### 1.64.0 (released 22.12.2026 nachts, Branch `claude/funny-darwin-aopvyd`, versionCode 92): Verdienst, Sicherung, Werkzeuge
 

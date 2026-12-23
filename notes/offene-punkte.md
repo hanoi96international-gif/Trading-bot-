@@ -1,36 +1,12 @@
-# Offene Punkte (Stand Nacht zum 23.12.2026, nach 1.66.0)
+# Offene Punkte (Stand 23.12.2026, nach 1.66.1)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 
-## 0. Aufträge des Nutzers, die gerade laufen (zuerst)
+## 0. Aufträge des Nutzers, die gerade laufen
 
-1. **„Meteora antwortet gerade nicht.“ beim Anlegen** (Foto vom 22.12.2026, SQQQ/SOL auf Meteora). Ursache gefunden und mit dem
-   echten Code nachgestellt: Jupiter findet durch diesen Pool nur in einer Richtung einen Weg (HTTP 400 `NO_ROUTES_FOUND`), die
-   App hielt das für einen Ausfall. Der Pool ist außerdem fast leer: etwa 60 $ um den Preis statt 12.857 $ laut DefiLlama. Die
-   14.383 % der Tabelle „APR je Range“ waren damit nicht erreichbar.
-   - **Fertig im Code (Branch, nicht released):** Der Pool wird über Bin-Schritt und Gebühr auf der Chain gefunden, Jupiter
-     ergänzt nur (`offersOf`, `meteoraOffers` in `solana-positions.ts`). Die App liest, was ein Pool jetzt noch hält
-     (`held0/held1`, `heldUsd`); fehlen mehr als 20 %, zählt nur der passende Teil der Gebühren (`leftShare`, `drained` in
-     `gauge-pools.ts`). Pools mit weniger als der Hälfte stehen hinten (`rankPools` mit `emptied`). Der Pool-Wechsler zieht nicht
-     in geleerte Pools um (`findPool`).
-   - **Fehlt noch, Oberfläche:** `ui.ts`: `binStep` in `createFromFinder` mitgeben, `emptied: this.rangeReader.emptied(pools)` in
-     `poolResults`, auf der Karte „Fast leer“ mit altem und neuem Betrag, APR durchgestrichen, `dailyPer1000` mit `drained`,
-     Hinweis in `rangeAprBox` und in beiden Dialogen zum Anlegen. `solana-positions-ui.ts`: `pairPoolsDialog` mit `binStep`,
-     „Der erste ist der Pool aus dem Pool-Finder“ nur bei `wanted`, Warnung bei geleertem Pool.
-   - **Fehlt noch, Prüfung:** neue Unit-Tests (Jupiter 400, beide Richtungen, geleerter Pool), Block im App-Test, README, dann
-     Release 1.66.1 (versionCode 95).
-   - **Dabei überlegen:** In fast leeren Pools kann der Preis neben dem Markt liegen, wer einzahlt, verliert die Differenz. Vor
-     dem Anlegen den Pool-Preis mit dem Marktpreis vergleichen (Solana und EVM; bisher prüft das nur der Tausch).
-2. **APR wirklich aller Pools auf den Prüfstand stellen** (Nutzer, 22.12.2026: „Für alle Pools die apr auf den Prüfstand stellen in
-   die to do“, „Für wirklich alle Pools“). Jeder DEX, jede Chain, jede Quelle: APR 24 h, Ø 30 Tage, APR je Range, Rewards, TVL
-   und Volumen gegen unabhängige Zahlen messen, Fehler beheben, Ergebnis nach `notes/apr-pruefung/`.
-   - **Gemessen bisher, nur Meteora** (22.12.2026, `notes/apr-pruefung/README.md`): Von den 100 Pools mit der höchsten APR ist
-     bei 41 mehr als die Hälfte des Geldes abgezogen, bei 24 mehr als 90 %.
-   - **Offen:** Orca, Raydium, alle EVM-DEXe und Chains, die Quellen KyberSwap, Merkl, GeckoTerminal, DexScreener.
-   - **In der Umgebung gesperrt (22.12.2026):** api.geckoterminal.com, api.orca.so, api-v3.raydium.io, earn-service.kyberswap.com
-     und die Knoten für Arbitrum, Optimism, Polygon und Unichain. Erst alles messen, was ohne sie geht (Base, Ethereum, BNB
-     Chain, Avalanche, Robinhood Chain, HyperEVM, Ink, X Layer), dann um die Freigabe bitten.
+Keine. Beide vom 22.12.2026 (Foto „Meteora antwortet gerade nicht.“, APR aller Pools) sind mit 1.66.1 erledigt; Reste der
+APR-Prüfung stehen in Teil 4.
 
 ## 1. Sofort, nur der Nutzer (Geld und Fristen)
 
@@ -47,6 +23,9 @@ Alle Schritte zum Mitmachen: `notes/anleitung-nutzer.md`.
 
 Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Kopien der Chains.
 
+- **Neu in 1.66.1:** Reiter Pools: Steht auf manchen Karten „Nachgeprüft: …“ oder „Fast leer“, und passt die Zahl zur Seite des
+  Pools? „Im Bot anlegen“ bei einem Meteora-Pool mit „Fast leer“: Jetzt muss sich das Formular öffnen, mit der Warnung (dort
+  nichts einzahlen). Der Pool vom Foto (SQQQ/SOL) steht nicht mehr in DefiLlamas Liste.
 - **Neu in 1.66.0:** Reiter Pools → „ETF & Aktien“ (Gruppe Aktien, Hyperliquid-Karte), eine Aktie klein kaufen und wieder
   verkaufen; auf der Karte des Portfolio-Traders „Ruhig“ und „Normal“ wechseln; mit Relay-Schlüssel ein Angebot der
   Bridge holen, auch von Solana aus (bis 1.65.0 ging das mit Schlüssel nicht).
@@ -109,6 +88,9 @@ Geprüft, nicht nötig: Ernte-Bot auf Solana (Merkl hat kein Solana; Rewards der
    V3 1,3 Tsd. $; Scroll nichts. Wenig gegen Base oder die Robinhood Chain; braucht je Chain RPC, Adressen, Fork-Test.
 3. **Merkl „Subscribed“:** Kampagnen, bei denen man die V4-Position anmelden muss (sieben Pools mit TEL zu 100 $ am Tag).
 4. **Web-App:** LUTE von Alandale nicht abholbar (Server ohne CORS, ohne eigenen Server nicht lösbar).
+5. **Reste der APR-Prüfung** (`notes/apr-pruefung/README.md`): „APR je Range“ gegen die Bücher der Pools auf Ethereum, BNB Chain,
+   Arbitrum, HyperEVM und der Robinhood Chain (deren freie Knoten geben den Stand von gestern nicht heraus), bei Uniswap V4,
+   Algebra und Solana. Das Mittel über 30 Tage bleibt überall die Zahl der Quelle.
 
 Erledigt in 1.64.0: alle acht Vorschläge aus der Analyse vom 22.12.2026 („Alles umsetzen“): Verdienst je Position,
 Sicherung, Freigaben, Tagesbericht, „Alle Positionen auflösen“, Wächter, privat senden, Tabelle. Dazu Tausch beim
@@ -124,6 +106,11 @@ Hyperliquid-Aktionen an der echten Börse, Durchsicht des Codes von 1.64.0 (zwei
 
 Erledigt in 1.66.0: Aktien und fehlende Fonds (`notes/aktien-etf/README.md`), Risiko des Portfolio-Traders auf der Karte,
 Prüfung des Relay-Schlüssels, Bridge von Solana aus mit Schlüssel.
+6. **Optik:** Im Formular „… auf Meteora/Orca/Raydium anlegen“ steht das Kästchen „Automatisch rebalancen und Erträge einzahlen“
+   allein über seinem Text (Klasse `switch-row` in `solana-positions-ui.ts`, seit 1.61.0; Bild `13k4-pool-neben-dem-markt`).
+
+Erledigt in 1.66.1: APR aller Pools gegen Chain, Handel und Bücher der Pools geprüft und berichtigt, Meteora-Pools ohne Route
+bei Jupiter, Preis im Pool gegen den Markt vor dem Anlegen.
 
 ## 5. Fehlende Prüfungen mit echten Verträgen
 
