@@ -16,6 +16,7 @@ import { Chain } from '../src/chain.ts';
 import { readConfig } from '../src/config.ts';
 import { fileDocument } from '../src/files.ts';
 import type { Notifier } from '../src/notify.ts';
+import { finalResult } from '../src/pnl.ts';
 import { Rebalancer } from '../src/rebalancer.ts';
 import { type BotState, StateStore } from '../src/state.ts';
 import { quoteWithCode } from '../src/swap-quoter.ts';
@@ -307,6 +308,8 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** ONLY=U7: one scenario alone (U2 and U3 go on with U1's position: ONLY=U1,U2,U3). */
+const wanted = (name: string) => !process.env.ONLY || process.env.ONLY.split(',').includes(name);
 const results: string[] = [];
 function ok(message: string): void {
   results.push(`✔ ${message}`);
@@ -338,11 +341,11 @@ function ok(message: string): void {
 }
 
 // ================================================================== U1: rebalance with the real start command
-console.log(`\n=== U1: ${DEX_NAME}-Position, Preis steigt über den Bereich (echtes Startkommando) ===`);
 const stateFile = join(WORK, 'u.json');
 let foreign: [bigint, bigint];
 let current: bigint;
-{
+if (wanted('U1')) {
+  console.log(`\n=== U1: ${DEX_NAME}-Position, Preis steigt über den Bereich (echtes Startkommando) ===`);
   const base = Math.floor((await tick()) / SPACING) * SPACING;
   const id = await mintPosition(botA, base - 600, base + 600, amounts('1', '3000'));
   foreign = await balances(botA.address);
@@ -388,8 +391,8 @@ let current: bigint;
 }
 
 // ================================================================== U2: compound
-console.log(`\n=== U2: Compound einer ${DEX_NAME}-Position (Gebühren wieder einzahlen) ===`);
-{
+if (wanted('U2')) {
+  console.log(`\n=== U2: Compound einer ${DEX_NAME}-Position (Gebühren wieder einzahlen) ===`);
   const before = await positionOf(current);
   const mid = Math.round((before.tickLower + before.tickUpper) / 2);
   for (let i = 0; i < 3; i++) {
@@ -420,8 +423,8 @@ console.log(`\n=== U2: Compound einer ${DEX_NAME}-Position (Gebühren wieder ein
 }
 
 // ================================================================== U3: status, position found by pool
-console.log('\n=== U3: Statusabfrage, Position über POOL_ADRESSE gefunden ===');
-{
+if (wanted('U3')) {
+  console.log('\n=== U3: Statusabfrage, Position über POOL_ADRESSE gefunden ===');
   await moveTo((await positionOf(current)).tickLower - 200);
   const other = join(WORK, 'u3.json');
   const run = await runCli('U3-status', ['--einmal'], { ZUSTAND_DATEI: other, POOL_ADRESSE: poolAddress, PRIVATE_KEY: KEYS[2]! });
@@ -432,8 +435,8 @@ console.log('\n=== U3: Statusabfrage, Position über POOL_ADRESSE gefunden ===')
 }
 
 // ================================================================== U4: thin pool
-console.log(`\n=== U4: Rebalance in einem dünnen Pool (0,05 %), der ganze Tausch schöbe den Preis aus der Range ===`);
-{
+if (wanted('U4')) {
+  console.log(`\n=== U4: Rebalance in einem dünnen Pool (0,05 %), der ganze Tausch schöbe den Preis aus der Range ===`);
   const THIN_FEE = 500;
   const THIN_SPACING = 10;
   {
@@ -498,8 +501,8 @@ console.log(`\n=== U4: Rebalance in einem dünnen Pool (0,05 %), der ganze Tausc
 }
 
 // ================================================================== U5: claim, decrease, increase
-console.log(`\n=== U5: ${DEX_NAME}: Gebühren abholen, um 30 % verringern (alles in USDC), mit nur WETH erhöhen ===`);
-{
+if (wanted('U5')) {
+  console.log(`\n=== U5: ${DEX_NAME}: Gebühren abholen, um 30 % verringern (alles in USDC), mit nur WETH erhöhen ===`);
   const owner = new TestWallet(KEYS[5]!, provider);
   await (await wethToken.mint(owner.address, weth('5'))).wait();
   await (await usdcToken.mint(owner.address, usdc('15000'))).wait();
@@ -564,8 +567,8 @@ console.log(`\n=== U5: ${DEX_NAME}: Gebühren abholen, um 30 % verringern (alles
 }
 
 // ================================================================== U6: the pool's books of the last day (finder, "APR je Range")
-console.log(`\n=== U6: ${DEX_NAME}: was der Pool über den letzten Tag weiß, gegen den Verdienst einer echten Position ===`);
-{
+if (wanted('U6')) {
+  console.log(`\n=== U6: ${DEX_NAME}: was der Pool über den letzten Tag weiß, gegen den Verdienst einer echten Position ===`);
   const [fee, spacing] = [10_000, 200];
   const now = (await pool.slot0()).sqrtPriceX96 as bigint;
   await (await npm.createAndInitializePoolIfNecessary(await token0.getAddress(), await token1.getAddress(), fee, now)).wait();
@@ -595,6 +598,124 @@ console.log(`\n=== U6: ${DEX_NAME}: was der Pool über den letzten Tag weiß, ge
     liquidity,
   });
   ok(`U6: ${DEX_NAME}: ${report}`);
+}
+
+// ================================================================== U7: profit and loss against what the wallet really has
+if (wanted('U7')) {
+  console.log(`\n=== U7: ${DEX_NAME}: angezeigter Gewinn/Verlust gegen das wirkliche Vermögen ===`);
+  const owner = new TestWallet(KEYS[6]!, provider);
+  await (await wethToken.mint(owner.address, weth('5'))).wait();
+  await (await usdcToken.mint(owner.address, usdc('15000'))).wait();
+  const wethIndex = isWethToken0 ? 0 : 1;
+  const centre = Math.floor((await tick()) / SPACING) * SPACING;
+  let id = await mintPosition(owner, centre - 5 * SPACING, centre + 5 * SPACING, amounts('1', '3000'));
+  const file = join(WORK, 'u7.json');
+  const lines: string[] = [];
+  const bot = await inProcessBot('U7', KEYS[6]!, { ZUSTAND_DATEI: file, POSITION_ID: id.toString() }, lines);
+  /** The position with its open fees and the bot's rest, in token1 (raw). */
+  const inPosition = async () => {
+    const state = readState(file);
+    const [rest0, rest1] = [BigInt(state.leftover0), BigInt(state.leftover1)];
+    if (!state.tokenId) return value(undefined, rest0, rest1);
+    id = BigInt(state.tokenId);
+    const max = 2n ** 128n - 1n;
+    const [fees0, fees1] = await (npm.connect(provider) as Contract).collect.staticCall({ tokenId: id, recipient: owner.address, amount0Max: max, amount1Max: max }, { from: owner.address });
+    return value(id, rest0 + (fees0 as bigint), rest1 + (fees1 as bigint));
+  };
+  /** The wallet without the bot's rest. */
+  const own = async () => {
+    const state = readState(file);
+    const [wallet0, wallet1] = await balances(owner.address);
+    return [wallet0 - BigInt(state.leftover0), wallet1 - BigInt(state.leftover1)] as const;
+  };
+  // prices are kept for a minute; here they move many times in a second
+  const freshPrices = () => (bot as unknown as { oracle: { prices: Map<string, unknown> } }).oracle.prices.clear();
+  await bot.tick();
+  const start = await inPosition();
+  let wallet = await own();
+  let flows = 0;
+  const unit = 10 ** (isWethToken0 ? 6 : 18);
+  const usd = isWethToken0 ? 1 : 3000;
+  const seen: string[] = [];
+  /** `flows`: what went to the wallet (+) or came from it (−), at the price of that moment. */
+  const check = async (what: string, final = false) => {
+    freshPrices();
+    if (!final) {
+      await bot.tick();
+      // what was asked for swapped and moved the price: once more at the price after it
+      freshPrices();
+      await bot.tick();
+    }
+    const now = await own();
+    flows += await value(undefined, now[0] - wallet[0], now[1] - wallet[1]);
+    wallet = now;
+    const real = (((final ? 0 : await inPosition()) + flows - start) / unit) * usd;
+    const stats = readState(file).stats!;
+    const shown = (final ? finalResult(stats)!.amount : bot.status().result!.pnl.find((entry) => entry.key === 'gesamt')!.amount) * usd;
+    seen.push(`${what} ${shown.toFixed(2)}`);
+    if (process.env.LOG) console.log(JSON.stringify({ ...stats, samples: stats.samples.slice(0, 1) }));
+    console.log(`  ${what}: Bot ${shown.toFixed(3)} $, wirklich ${real.toFixed(3)} $`);
+    assert.ok(Math.abs(shown - real) < 0.5, `${what}: der Bot zeigt ${shown.toFixed(2)} $, wirklich sind es ${real.toFixed(2)} $`);
+  };
+  /** The user works on the position elsewhere, later than the bot's own last transaction. */
+  const elsewhere = async (change: (npm: Contract) => Promise<void>) => {
+    (bot as unknown as { ownTxAt: number }).ownTxAt = 0;
+    await bot.tick();
+    await change(npm.connect(owner) as Contract);
+  };
+  await check('Anfang');
+  for (let round = 1; round <= 2; round++) {
+    const p = await positionOf(id);
+    const mid = Math.round((p.tickLower + p.tickUpper) / 2);
+    await moveTo(mid + 3 * SPACING);
+    await moveTo(mid - 3 * SPACING);
+    await moveTo(round === 1 ? p.tickUpper + 2 * SPACING : p.tickLower - 2 * SPACING);
+    for (let i = 0; i < 6; i++) {
+      freshPrices();
+      await bot.tick();
+      const state = readState(file);
+      if (state.history.length === round && !state.rebalance) break;
+    }
+    assert.equal(readState(file).history.length, round, 'Rebalance fertig');
+    await check(`Rebalance ${round}`);
+  }
+  const earn = async () => {
+    const p = await positionOf(id);
+    const mid = Math.round((p.tickLower + p.tickUpper) / 2);
+    await moveTo(mid + 3 * SPACING);
+    await moveTo(mid - 3 * SPACING);
+    freshPrices();
+  };
+  await earn();
+  bot.requestCompound();
+  await check('Compound');
+  bot.requestDecrease(30, { to: await usdcToken.getAddress() });
+  await check('verringert');
+  await earn();
+  bot.requestClaim();
+  await check('abgeholt');
+  bot.requestIncrease(wethIndex === 0 ? weth('0.5') : 0n, wethIndex === 1 ? weth('0.5') : 0n);
+  await check('erhöht');
+  await earn();
+  await elsewhere(async (manager) => {
+    const { liquidity } = await positionOf(id);
+    const max = 2n ** 128n - 1n;
+    await (await manager.decreaseLiquidity({ tokenId: id, liquidity: liquidity / 4n, amount0Min: 0n, amount1Min: 0n, deadline: 2n ** 40n })).wait();
+    await (await manager.collect({ tokenId: id, recipient: owner.address, amount0Max: max, amount1Max: max })).wait();
+  });
+  await check('woanders ein Viertel abgezogen');
+  assert.ok(lines.some((line) => /außerhalb des Bots geändert: .* herausgenommen, Erträge über .* abgeholt/.test(line)), 'gemeldet');
+  await elsewhere(async (manager) => {
+    const [amount0Desired, amount1Desired] = amounts('0.3', '900');
+    await (await manager.increaseLiquidity({ tokenId: id, amount0Desired, amount1Desired, amount0Min: 0n, amount1Min: 0n, deadline: 2n ** 40n })).wait();
+  });
+  await check('woanders eingezahlt');
+  assert.ok(lines.some((line) => /außerhalb des Bots geändert: .* eingezahlt/.test(line)), 'gemeldet');
+  bot.requestExit(await usdcToken.getAddress(), 'Test');
+  await bot.tick();
+  assert.ok(!readState(file).rebalance, 'aufgelöst');
+  await check('aufgelöst', true);
+  ok(`U7: ${DEX_NAME}: Gewinn/Verlust stimmt bei jedem Schritt mit dem Vermögen überein (${seen.join(', ')} $)`);
 }
 
 console.log(`\nAlle ${DEX_NAME}-Szenarien bestanden:\n${results.join('\n')}`);

@@ -86,7 +86,20 @@ import {
   withdrawMinimums,
 } from './math.ts';
 import type { Notifier } from './notify.ts';
-import { type PnlValue, type PositionResult, addSample, emptyStats, joinStats, positionResult, profitAndLoss, sampleOf, withRebalances } from './pnl.ts';
+import {
+  type Opening,
+  type PnlValue,
+  type PositionResult,
+  addSample,
+  bookForeignFlows,
+  emptyStats,
+  joinStats,
+  positionResult,
+  profitAndLoss,
+  recordOpening,
+  sampleOf,
+  withRebalances,
+} from './pnl.ts';
 import { type MarketPrice, marketPrices } from './market-price.ts';
 import { PriceOracle, type PriceSource } from './prices.ts';
 import {
@@ -246,6 +259,8 @@ const DAY_MS = 24 * HOUR_MS;
 const HEARTBEAT_MS = 10 * 60_000;
 /** A dollar price that cannot be read now stays on the card this long (as last read). */
 const LAST_PRICE_MS = HOUR_MS;
+/** After a transaction of the bot a node may still show the position before it: no look for foreign changes that long. */
+const OWN_TX_SETTLE_MS = 90_000;
 /**
  * Swaps smaller than this share of the position value are skipped (the rest stays in the wallet). For a compound or
  * top-up the value of the position it adds to counts too, as long as most of the budget fits without the swap.
@@ -793,6 +808,8 @@ export class Rebalancer {
   private view?: PositionView;
   /** Value read last while the position held liquidity (samples are kept only once an hour). */
   private lastValue?: Stats['samples'][number];
+  /** When the bot's last transaction on the position was mined. */
+  private ownTxAt = 0;
   private readonly gasRecorded = new Set<string>();
   private readonly oneShot: boolean;
   private readonly hints: (typeof HINTS)['cli' | 'app'];
@@ -1634,6 +1651,13 @@ export class Rebalancer {
     };
   }
 
+  /** The position was just opened in the app: its record begins with what that took out of the wallet. */
+  opened(opening: Opening): void {
+    if (this.state.stats?.samples.length) return;
+    this.state.opening = opening;
+    this.save();
+  }
+
   /**
    * Goes on with the record of the position this one took the place of (closed and opened anew outside this app, or
    * moved to another pool): profit and loss keep their beginning, its rebalances stay in the history. False if the two
@@ -2364,8 +2388,9 @@ export class Rebalancer {
 
   /**
    * Profit and loss: tokens of the pool that leave the position for the wallet (positive amounts) or come into it from
-   * the wallet (negative), valued in the unit of the statistics. Without a price the value is not booked. `kind`: paid in
-   * and taken out count for just holding as well, claimed earnings do not.
+   * the wallet (negative), valued in the unit of the statistics. With the last price when none can be read now: unbooked
+   * money would show as profit or loss for good. `kind`: paid in and taken out count for just holding as well, claimed
+   * earnings do not.
    */
   private async recordPoolPayout(meta: PoolMeta, amount0: bigint, amount1: bigint, kind: 'in' | 'decrease' | 'claim', pool?: PoolView): Promise<void> {
     const stats = this.state.stats;
@@ -2380,16 +2405,24 @@ export class Rebalancer {
       else if (kind === 'decrease') takenOut(stats.earn, value, { price0, price1 });
     };
     if (stats.unit === 'USD') {
-      const [usd0, usd1] = await Promise.all([
-        this.oracle!.usd(meta.token0.address).catch(() => undefined),
-        this.oracle!.usd(meta.token1.address).catch(() => undefined),
-      ]);
+      const [usd0, usd1] = await Promise.all([this.usdNow(meta.token0.address), this.usdNow(meta.token1.address)]);
       if (usd0 !== undefined && usd1 !== undefined) book(usd0, usd1);
       return;
     }
     const now = pool ?? (await this.readPool(meta.address).catch(() => undefined));
     if (!now) return;
     book(humanPrice(sqrtPriceX96ToNumber(now.sqrtPriceX96), meta.token0.decimals, meta.token1.decimals), 1);
+  }
+
+  /** The last value of a position that is closed: what came out of it, after the swaps (its gas is booked already). */
+  private async recordExit(meta: PoolMeta, got0: bigint, got1: bigint, now: number): Promise<void> {
+    const stats = this.state.stats;
+    if (!stats?.samples.length || stats.unit !== 'USD') return;
+    const [usd0, usd1] = await Promise.all([this.usdNow(meta.token0.address), this.usdNow(meta.token1.address)]);
+    if (usd0 === undefined || usd1 === undefined) return;
+    const value = Number(formatUnits(got0, meta.token0.decimals)) * usd0 + Number(formatUnits(got1, meta.token1.decimals)) * usd1;
+    this.lastValue = sampleOf(stats, value, now);
+    stats.samples.push(this.lastValue);
   }
 
   /** What a swap in the position's pool cost: what went in against what came out, at the pool's price right before it. */
@@ -2403,7 +2436,7 @@ export class Rebalancer {
     if (rb.kind !== 'compound') this.state.swapShare = learnSwapShare(this.state.swapShare, lost, Math.max(-value0, -value1));
     const earn = this.state.stats?.earn;
     if (!earn) return;
-    const unit = this.state.stats!.unit === 'USD' ? await this.oracle!.usd(meta.token1.address).catch(() => undefined) : 1;
+    const unit = this.state.stats!.unit === 'USD' ? await this.usdNow(meta.token1.address) : 1;
     if (unit !== undefined && Number.isFinite(lost)) earn.swaps += lost * unit;
   }
 
@@ -2518,6 +2551,7 @@ export class Rebalancer {
       },
     ].slice(-100);
     const reward = rb.rewardKept && rb.rewardToken ? await this.tokenInfo(getAddress(rb.rewardToken)).catch(() => undefined) : undefined;
+    await this.recordExit(meta, got0, got1, now);
     this.state.rebalance = undefined;
     this.state.leftover0 = '0';
     this.state.leftover1 = '0';
@@ -3633,6 +3667,9 @@ export class Rebalancer {
     // Fables pools with native ETH: token0 moves as ETH (no Transfer); what moved is read before anything is booked
     const native = this.nativeFables(meta) ? await this.nativeFlow(rb, kind, receipt, meta) : undefined;
     await this.recordGas(receipt);
+    // what this changes is booked by the bot itself: it must not look like money that went in or out elsewhere
+    this.ownTxAt = Date.now();
+    if (this.state.stats) this.state.stats.look = undefined;
     this.chain.sendLock.report?.(receipt.hash, { kind, title: `${OPERATION_NAMES[operationKind(rb)]} ${meta.token0.symbol}/${meta.token1.symbol}` });
     switch (kind) {
       case 'approve':
@@ -5441,14 +5478,34 @@ export class Rebalancer {
         // a value without the fees or rewards that could not be read is too low: shown, but not recorded
         const inUsd = stats.unit === 'USD';
         if (!earningsUnknown && !(inUsd && stalePrice)) {
+          const price0 = inUsd ? usd0! : price;
+          const price1 = inUsd ? usd1! : 1;
+          if (now - this.ownTxAt < OWN_TX_SETTLE_MS) stats.look = undefined;
+          else {
+            // the user may have put money in, taken some out or collected on the DEX's page
+            const moved = bookForeignFlows(stats, {
+              id: position.tokenId.toString(),
+              liquidity: position.liquidity.toString(),
+              amount0,
+              amount1,
+              fees0,
+              fees1,
+              // rewards of the whole wallet (Fables, Nest): another position may have collected them
+              rewards: rewardsAsOf !== undefined ? 0 : (rewards ?? 0),
+              price0,
+              price1,
+              ...(inUsd && prices[2] !== undefined ? { priceReward: prices[2] } : {}),
+            });
+            if (moved) this.reportForeign(position, moved, stats.unit);
+          }
           stats.earn = observe(
             stats.earn,
             {
               open: { id: position.tokenId.toString(), fees0, fees1, rewards: (rewards ?? 0) + (rewardsLocked ?? 0) },
               total0,
               total1,
-              price0: inUsd ? usd0! : price,
-              price1: inUsd ? usd1! : 1,
+              price0,
+              price1,
               ...(inUsd && prices[2] !== undefined ? { priceReward: prices[2] } : {}),
               value: totalValue,
             },
@@ -5456,6 +5513,13 @@ export class Rebalancer {
             stats.gas,
             stats.payout,
           );
+          if (this.state.opening) {
+            // measured at the wallet: something else moving there at the same time would show as a cost or a gain
+            const share = this.state.opening.usd / totalValue;
+            if (share > 0.97 && share < 2) recordOpening(stats, this.state.opening, totalValue);
+            this.state.opening = undefined;
+            this.save();
+          }
           this.lastValue = sampleOf(stats, totalValue, now);
           const count = stats.samples.length;
           addSample(stats, totalValue, now);
@@ -5637,6 +5701,11 @@ export class Rebalancer {
     const last = this.lastPrices.get(address);
     if (value !== undefined) this.lastPrices.set(address, { usd: value, at: Date.now() });
     return value ?? (last && Date.now() - last.at < LAST_PRICE_MS ? last.usd : undefined);
+  }
+
+  /** The dollar price for the books: the last one while none can be read. */
+  private async usdNow(address: string): Promise<number | undefined> {
+    return this.usdOrLast(address, await this.oracle!.usd(address).catch(() => undefined));
   }
 
   private async aprView(
@@ -5933,11 +6002,23 @@ export class Rebalancer {
     this.out.log(`Gewinn/Verlust der Position jetzt in Dollar (bisher in ${symbol}, umgerechnet zum Kurs von jetzt).`);
   }
 
+  /** Says what went in or out elsewhere and that it counts as such. */
+  private reportForeign(position: PositionData, moved: { paid: number; taken: number; claimed: number }, unit: string): void {
+    const amount = (value: number) => `${value.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${unit === 'USD' ? '$' : unit}`;
+    const parts = [
+      moved.paid ? `${amount(moved.paid)} eingezahlt` : undefined,
+      moved.taken ? `${amount(moved.taken)} herausgenommen` : undefined,
+      moved.claimed ? `Erträge über ${amount(moved.claimed)} abgeholt` : undefined,
+    ].filter(Boolean);
+    this.out.log(`Position #${this.idText(position.tokenId)} wurde außerhalb des Bots geändert: ${parts.join(', ')}. Das zählt nicht als Gewinn oder Verlust.`);
+    this.save();
+  }
+
   /** Rewards that stay in the wallet count as paid out (they leave the position). */
   private async recordPayout(token: TokenInfo, amount: bigint): Promise<void> {
     const stats = this.state.stats;
     if (!stats || stats.unit !== 'USD') return;
-    const usd = await this.oracle!.usd(token.address).catch(() => undefined);
+    const usd = await this.usdNow(token.address);
     if (usd !== undefined) stats.payout += Number(formatUnits(amount, token.decimals)) * usd;
   }
 
@@ -5945,7 +6026,7 @@ export class Rebalancer {
     const oracle = this.oracle!;
     const weth = oracle.gasWethAddress;
     if (!weth || !this.state.stats) return undefined;
-    if (this.state.stats.unit === 'USD') return oracle.usd(weth).catch(() => undefined);
+    if (this.state.stats.unit === 'USD') return this.usdNow(weth);
     const meta = this.state.pool ? this.pools.get(this.state.pool) : undefined;
     return meta?.token1.address === weth ? 1 : undefined;
   }

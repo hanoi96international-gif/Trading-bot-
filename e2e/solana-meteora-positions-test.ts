@@ -5,6 +5,7 @@
 // Before: NODE_USE_ENV_PROXY=1 npx tsx e2e/solana-artefakte.ts
 import assert from 'node:assert/strict';
 import { DEFAULT_WAIT_SECONDS, SolanaPositions, type SolanaSlot } from '../src/app/solana-positions.ts';
+import { finalResult } from '../src/pnl.ts';
 import type { SolanaSwapPlan } from '../src/app/solana-swap.ts';
 import { type SolanaHolding, type SolanaTokenInfo, SolanaWallet } from '../src/app/solana-wallet.ts';
 import { type SolanaKeypair, newSolanaKeypair } from '../src/solana/keys.ts';
@@ -42,7 +43,8 @@ function advance(ms: number): void {
 
 const PAIR = METEORA_TEST_PAIRS.solUsdc;
 const pairOf = (): DlmmPair => parseDlmmPair(PAIR, chain.get(PAIR)!.data);
-const SOL_USD = binPrice(pairOf().activeId, 1) * 1e3;
+const MARKET_BIN = pairOf().activeId;
+const SOL_USD = binPrice(MARKET_BIN, 1) * 1e3;
 
 const tokens = {
   available: false,
@@ -65,7 +67,12 @@ function tokensOf(owner: string, pair: DlmmPair): DlmmTokens {
 /** Swaps for the bot in the pair itself (the app's trader asks Jupiter and others; the bot only needs its interface). */
 function pairTrader(wallet: () => SolanaWallet, owner: SolanaKeypair) {
   return {
-    prepare: async (holding: SolanaHolding, out: string, amount: bigint) => ({ holding, out, amount }) as unknown as SolanaSwapPlan,
+    // the exit compares the offer with the market price: here the price of the pair is the market
+    prepare: async (holding: SolanaHolding, out: string, amount: bigint) => {
+      const price = binPrice(pairOf().activeId, pairOf().binStep);
+      const outAmount = BigInt(Math.floor((holding.mint === NATIVE_SOL ? Number(amount) * price : Number(amount) / price) * 0.997));
+      return { holding, out, amount, quotes: [{ outAmount }] } as unknown as SolanaSwapPlan;
+    },
     swap: async (
       plan: SolanaSwapPlan,
       onStatus?: (text: string) => void,
@@ -253,5 +260,70 @@ async function scenario(): Promise<void> {
   ok('Meteora SOL/USDC: Suche der Wallet findet die offene Position aus ihren Transaktionen, geschlossene nicht, eine fremde Wallet nichts');
 }
 
+/**
+ * The profit or loss the app shows against what the wallet really gained or lost: all its tokens and SOL, the position
+ * and the rent that lies in its account. The price of SOL stands still, so only costs and fees may move either.
+ */
+async function resultScenario(): Promise<void> {
+  const owner = newSolanaKeypair();
+  chain.airdrop(owner.address, 20_000_000_000n);
+  chain.fund(owner, USDC_MINT, chain.get(USDC_MINT)!.owner, 3_000_000_000n);
+  const bot = startBot(owner);
+  const wealth = async (slot?: SolanaSlot) => {
+    const wrapped = chain.get(associatedTokenAddress(owner.address, WSOL_MINT))?.lamports ?? 0n;
+    const account = slot && chain.get(slot.mint);
+    const view = account ? await bot.positions.read(slot!) : undefined;
+    const sol = Number(chain.get(owner.address)!.lamports + wrapped + (account?.lamports ?? 0n)) / 1e9;
+    return sol * SOL_USD + Number(usdcOf(owner.address)) / 1e6 + (view ? view.valueUsd! + view.earnedUsd! : 0);
+  };
+  // the trades above moved the pool away from the market: back to it, or its swaps would bring a gain
+  for (let i = 0; i < 4_000 && pairOf().activeId < MARKET_BIN; i++) strangerSwap(false, 100_000_000n);
+  const start = await wealth();
+  const slot = await bot.positions.create({ dex: 'meteora', pool: PAIR, amountA: 0n, amountB: 1_000_000_000n, rangePercent: 0.3, mode: 'automatisch' }, () => undefined);
+  const shown = () => bot.positions.result(slot)!.pnl.find((entry) => entry.key === 'gesamt')!.amount;
+  const check = async (what: string) => {
+    const real = (await wealth(slot)) - start;
+    if (process.env.LOG) console.log(`  ${what}: App ${shown().toFixed(3)} $, wirklich ${real.toFixed(3)} $`);
+    assert.ok(Math.abs(shown() - real) < 0.25, `${what}: die App zeigt ${shown().toFixed(2)} $, wirklich sind es ${real.toFixed(2)} $`);
+    return real;
+  };
+  const opened = await check('nach dem Anlegen');
+  assert.ok(opened < 0, 'das Anlegen kostet etwas');
+  ok(`Meteora SOL/USDC, Gewinn/Verlust nach dem Anlegen: ${shown().toFixed(2)} $, so viel fehlt der Wallet wirklich`);
+  for (let round = 0; round < 3; round++) {
+    const position = positionOf(slot)!;
+    for (let i = 0; i < 12 && pairOf().activeId >= position.lowerBinId && pairOf().activeId <= position.upperBinId; i++) strangerSwap(round % 2 === 0, round % 2 === 0 ? 60_000_000_000n : 4_000_000_000n);
+    await bot.positions.run();
+    advance(DEFAULT_WAIT_SECONDS * 1000 + 1_000);
+    await bot.positions.run();
+    assert.equal(slot.job, undefined, `Rebalance fertig (${slot.lastError ?? ''})`);
+    advance(200_000);
+    await check(`nach Rebalance ${round + 1}`);
+  }
+  ok(`Meteora SOL/USDC, nach drei Rebalances: ${shown().toFixed(2)} $, wie in der Wallet (die Miete des Kontos ist kein Gewinn)`);
+  await bot.positions.increase(slot.id, 0n, 500_000_000n, () => undefined);
+  advance(200_000);
+  await check('nach dem Erhöhen');
+  await bot.positions.decrease(slot.id, 4_000, () => undefined);
+  advance(200_000);
+  await check('nach dem Verringern');
+  for (let i = 0; i < 6; i++) {
+    strangerSwap(true, 3_000_000_000n);
+    strangerSwap(false, 180_000_000n);
+  }
+  await bot.positions.read(slot);
+  advance(200_000);
+  await bot.positions.collect(slot.id, () => undefined);
+  advance(200_000);
+  await check('nach dem Abholen');
+  ok(`Meteora SOL/USDC, nach Erhöhen, Verringern und Abholen: ${shown().toFixed(2)} $, wie in der Wallet`);
+  await bot.positions.exit(slot.id, () => undefined, USDC_MINT);
+  const real = (await wealth()) - start;
+  const final = finalResult(bot.positions.endedList[0]!.stats)!.amount;
+  assert.ok(Math.abs(final - real) < 0.25, `nach dem Auflösen: die App zeigt ${final.toFixed(2)} $, wirklich sind es ${real.toFixed(2)} $`);
+  ok(`Meteora SOL/USDC, aufgelöst in USDC: Endergebnis ${final.toFixed(2)} $, wie in der Wallet (${real.toFixed(2)} $)`);
+}
+
 await scenario();
+await resultScenario();
 console.log(`\n${passed} ✔ (Meteora-Positionen)`);

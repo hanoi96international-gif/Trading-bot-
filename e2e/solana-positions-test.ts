@@ -7,6 +7,7 @@
 // Before: NODE_USE_ENV_PROXY=1 npx tsx e2e/solana-artefakte.ts
 import assert from 'node:assert/strict';
 import { DEFAULT_WAIT_SECONDS, SolanaPositions, type SolanaSlot } from '../src/app/solana-positions.ts';
+import { finalResult } from '../src/pnl.ts';
 import type { SolanaSwapPlan } from '../src/app/solana-swap.ts';
 import { type SolanaHolding, type SolanaTokenInfo, SolanaWallet } from '../src/app/solana-wallet.ts';
 import type { PostFn } from '../src/http.ts';
@@ -680,8 +681,98 @@ async function transferFeeScenario(): Promise<void> {
   ok('Raydium QUANTUM/SOL: aufgelöst');
 }
 
+// ---------------------------------------------------------------- profit and loss against the wallet
+
+/**
+ * What the app shows as profit or loss against what the user really has (wallet, position, its rent), after each step:
+ * opening with a swap, rebalances over new accounts, compound, increase, decrease, collect, exit.
+ */
+async function resultScenario(): Promise<void> {
+  for (const [name, dex, address] of [
+    ['Raydium SOL/USDC', 'raydium', TEST_POOLS.solUsdc.address],
+    ['Orca GLDx/USDC', 'orca', TEST_POOLS.gldx.address],
+    ['Raydium QQQx/USDC', 'raydium', TEST_POOLS.qqqx.address],
+  ] as const) {
+    const owner = newSolanaKeypair();
+    chain.airdrop(owner.address, 20_000_000_000n);
+    chain.fund(owner, USDC_MINT, chain.get(USDC_MINT)!.owner, 3_000_000_000n);
+    const bot = startBot(owner, address, dex);
+    const first = readPool(address, dex);
+    const usdcIsA = first.mintA === USDC_MINT;
+    const other = usdcIsA ? first.mintB : first.mintA;
+    const usdc = (amount: bigint) => ({ amountA: usdcIsA ? amount : 0n, amountB: usdcIsA ? 0n : amount });
+    const priceNow = () => {
+      const decimals = chain.get(other)!.data[44]!;
+      const raw = priceOfSqrt(readPool(address, dex).sqrtPrice, usdcIsA ? 6 : decimals, usdcIsA ? decimals : 6);
+      return usdcIsA ? 1 / raw : raw;
+    };
+    const wealth = async (slot?: SolanaSlot, otherUsd = priceNow()) => {
+      const view = slot && positionOf(slot) ? await bot.positions.read(slot) : undefined;
+      let sol = chain.get(owner.address)!.lamports;
+      const program = chain.get(first.mintA)!.owner;
+      if (view) {
+        const accounts = [dex === 'orca' ? orcaPositionAddress(slot!.mint) : raydiumPositionAddress(slot!.mint), slot!.mint, associatedTokenAddress(owner.address, slot!.mint, TOKEN_2022_PROGRAM)];
+        sol += accounts.reduce((sum, account) => sum + (chain.get(account)?.lamports ?? 0n), 0n);
+      }
+      // the rent of token accounts that stay open is the user's as well
+      for (const mint of [first.mintA, first.mintB]) if (mint !== WSOL_MINT) sol += chain.get(associatedTokenAddress(owner.address, mint, chain.get(mint)?.owner ?? program))?.lamports ?? 0n;
+      const held = other === WSOL_MINT ? 0 : (Number(walletAmount(owner.address, other)) / 10 ** chain.get(other)!.data[44]!) * otherUsd;
+      return (Number(sol) / 1e9) * SOL_USD + Number(walletAmount(owner.address, USDC_MINT)) / 1e6 + held + (view ? view.valueUsd! + view.earnedUsd! : 0);
+    };
+    const start = await wealth();
+    const slot = await bot.positions.create({ dex, pool: address, ...usdc(1_000_000_000n), rangePercent: 1, mode: 'automatisch' }, () => undefined);
+    const shown = () => bot.positions.result(slot)!.pnl.find((entry) => entry.key === 'gesamt')!.amount;
+    const seen: string[] = [];
+    const check = async (what: string) => {
+      const real = (await wealth(slot)) - start;
+      seen.push(`${what} ${shown().toFixed(2)}`);
+      if (process.env.LOG) console.log(`  ${what}: App ${shown().toFixed(3)} $, wirklich ${real.toFixed(3)} $`);
+      assert.ok(Math.abs(shown() - real) < 0.3, `${name}, ${what}: die App zeigt ${shown().toFixed(2)} $, wirklich sind es ${real.toFixed(2)} $`);
+    };
+    await check('angelegt');
+    for (let round = 1; round <= 3; round++) {
+      priceBelow(address, dex, positionOf(slot)!.tickLower);
+      await bot.positions.run();
+      advance(DEFAULT_WAIT_SECONDS * 1000 + 1_000);
+      await bot.positions.run();
+      assert.equal(slot.job, undefined, `Rebalance fertig (${slot.lastError ?? ''})`);
+      advance(200_000);
+      await check(`Rebalance ${round}`);
+    }
+    await bot.positions.increase(slot.id, usdc(500_000_000n).amountA, usdc(500_000_000n).amountB, () => undefined);
+    advance(200_000);
+    await check('erhöht');
+    await earn(bot, slot, 1);
+    await check('nach Tauschen anderer');
+    bot.positions.update(slot.id, { compoundAuto: false });
+    advance(slot.compoundHours * 3_600_000 + 1_000);
+    await bot.positions.run();
+    assert.equal(slot.job, undefined, `Compound fertig (${slot.lastError ?? ''})`);
+    advance(200_000);
+    await check('Compound');
+    await earn(bot, slot, 0.5);
+    advance(200_000);
+    await bot.positions.collect(slot.id, () => undefined);
+    advance(200_000);
+    await check('abgeholt');
+    // last: from here on the wallet holds some of the other token, whose price is not the position's result (the exit's
+    // own swap moves it)
+    await bot.positions.decrease(slot.id, 4_000, () => undefined);
+    advance(200_000);
+    await check('verringert');
+    const price = priceNow();
+    await bot.positions.exit(slot.id, () => undefined, USDC_MINT);
+    const real = (await wealth(undefined, price)) - start;
+    const final = finalResult(bot.positions.endedList[0]!.stats)!.amount;
+    if (process.env.LOG) console.log(`  aufgelöst: App ${final.toFixed(3)} $, wirklich ${real.toFixed(3)} $`);
+    assert.ok(Math.abs(final - real) < 0.3, `${name}, aufgelöst: die App zeigt ${final.toFixed(2)} $, wirklich sind es ${real.toFixed(2)} $`);
+    ok(`${name}: Gewinn/Verlust stimmt bei jedem Schritt mit dem Vermögen überein (${seen.join(', ')}, aufgelöst ${final.toFixed(2)} $)`);
+  }
+}
+
 // first: the prices of the two pools are still those of the same moment
-const scenarios = { moveScenario, orcaScenario, lowSolScenario, raydiumScenario, raydiumSolScenario, lagScenario, transferFeeScenario };
-// ONLY=transferFee: one of them alone
-for (const [name, run] of Object.entries(scenarios)) if (!process.env.ONLY || name.startsWith(process.env.ONLY)) await run();
+const scenarios = { moveScenario, orcaScenario, lowSolScenario, raydiumScenario, raydiumSolScenario, lagScenario, transferFeeScenario, resultScenario };
+// ONLY=transferFee: one of them alone. resultScenario only that way (npm run e2e:solana does): the others leave the
+// pools where the snapshot has no tick arrays for more large trades.
+for (const [name, run] of Object.entries(scenarios)) if (process.env.ONLY ? name.startsWith(process.env.ONLY) : run !== resultScenario) await run();
 console.log(`${passed} Prüfungen grün`);

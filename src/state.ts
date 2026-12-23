@@ -181,6 +181,23 @@ export interface StartRange {
   percent?: number;
 }
 
+/** What a position held when it was last looked at, to notice money that went in or out without the bot. */
+export interface PositionLook {
+  /** The position (a rebalance opens another one). */
+  id: string;
+  liquidity: string;
+  /** Tokens of the pair in it, open fees and rewards that can be claimed, in whole tokens. */
+  amount0: number;
+  amount1: number;
+  fees0: number;
+  fees1: number;
+  rewards: number;
+  /** Prices then, in the unit of the record. */
+  price0: number;
+  price1: number;
+  priceReward?: number;
+}
+
 /** Value of the position over time, for profit and loss. */
 export interface Stats {
   /** 'USD' or the symbol of token1 when there is no dollar price. */
@@ -198,6 +215,13 @@ export interface Stats {
   samples: StatsSample[];
   /** What it earned, cost and would be worth held (since 1.64.0; it begins with the first look of that version). */
   earn?: Earnings;
+  /**
+   * Opened in the app: the first sample is what it took out of the wallet, with swaps and fees. That is money of its own,
+   * so the record never goes on with the one of a position that ended.
+   */
+  opened?: boolean;
+  /** The last look; unset while the bot works on the position and until it was looked at again. */
+  look?: PositionLook;
 }
 
 export interface StatsSample {
@@ -233,6 +257,8 @@ export interface BotState {
   /** What the swaps of the last rebalances cost, as a share (running average, src/range-economics.ts). */
   swapShare?: number;
   stats?: Stats;
+  /** Opened in the app: what that took out of the wallet, until the first look puts it into the record. */
+  opening?: { at: number; usd: number };
   /** Leftovers of earlier rebalances that are still in the wallet and belong to the position. */
   leftover0: string;
   leftover1: string;

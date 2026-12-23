@@ -3961,7 +3961,10 @@ export class AppUi {
       'Jetzt anlegen',
       () => {
         void this.runTrade('Position anlegen', async (progress) => {
-          await this.afterCreate(plan, await this.trader.create(plan, progress));
+          const at = Date.now();
+          const spent = await this.trader.watchSpending(plan.info.chainId, [plan.info.token0.address, plan.info.token1.address]).catch(() => undefined);
+          const result = await this.trader.create(plan, progress);
+          await this.afterCreate(plan, result, { at, usd: await spent?.() });
         });
         return true;
       },
@@ -3990,6 +3993,10 @@ export class AppUi {
       'Jetzt anlegen',
       () => {
         void this.runTrade('Position anlegen', async (progress) => {
+          const at = Date.now();
+          const spent = await this.trader
+            .watchSpending(info.chainId, [info.token0.address, info.token1.address, ...(swap.nativeIn ? [] : [swap.tokenIn.address])])
+            .catch(() => undefined);
           const swapped = await this.trader.swap(swap, progress);
           const title = `${formatAmount(swap.amountIn, swap.nativeIn ? 18 : swap.tokenIn.decimals)} ${swap.symbolIn} → ${formatAmount(swapped.received, target.decimals)} ${swap.symbolOut}`;
           this.history.add({ at: Date.now(), chainId: info.chainId, kind: 'swap', title, detail: swap.wayLabel, hash: swapped.swapHash, status: 'ok' });
@@ -4007,15 +4014,19 @@ export class AppUi {
           });
           progress('Plane die Position …');
           const plan = await this.trader.planCreate({ ...request, info: fresh, amount0: add(request.amount0, info.token0), amount1: add(request.amount1, info.token1) });
-          await this.afterCreate(plan, await this.trader.create(plan, progress));
+          const result = await this.trader.create(plan, progress);
+          await this.afterCreate(plan, result, { at, usd: await spent?.() });
         });
         return true;
       },
     );
   }
 
-  /** After the mint: history, protocol, the position into the bot and the dialog of its settings. */
-  private async afterCreate(plan: CreatePlan, result: CreateResult): Promise<void> {
+  /**
+   * After the mint: history, protocol, the position into the bot and the dialog of its settings. `spent`: what it took
+   * out of the wallet, for its profit or loss.
+   */
+  private async afterCreate(plan: CreatePlan, result: CreateResult, spent: { at: number; usd?: number }): Promise<void> {
     const { info } = plan;
     const pair = `${info.token0.symbol}/${info.token1.symbol}`;
     const stakedText = info.farm ? 'in die Farm gebracht' : 'gestaked';
@@ -4038,7 +4049,7 @@ export class AppUi {
       result.rest1 > 0n ? `${formatAmount(result.rest1, info.token1.decimals)} ${info.token1.symbol}` : '',
     ].filter(Boolean);
     this.toast(`Position #${positionLabel(result.tokenId)} angelegt${result.staked ? ` und ${stakedText}` : ''}.${rest.length ? ` Rest im Wallet: ${rest.join(' + ')}.` : ''}`);
-    const slot = await this.engine!.addPosition(info.chainId, result.tokenId, info.dex);
+    const slot = await this.engine!.addPosition(info.chainId, result.tokenId, info.dex, spent.usd === undefined ? undefined : { at: spent.at, usd: spent.usd });
     // the dialog "Neue Position" offers the width asked for (the grid may have made this position wider)
     this.wantedRange.set(slot.id, plan.rangePercent);
     void this.refreshAprAll();

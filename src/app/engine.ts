@@ -15,7 +15,7 @@ import { farmedPositions } from '../masterchef.ts';
 import { type PoolListMemory, stakedPositions } from '../staked-positions.ts';
 import { hybraStakedPositions } from '../hybra.ts';
 import { type Notifier, sendTelegram, timestamp } from '../notify.ts';
-import { type PositionResult, type ResultSources, type ResultTotal, finalResult, positionResult, resultTotal, successorScore, withRebalances } from '../pnl.ts';
+import { type Opening, type PositionResult, type ResultSources, type ResultTotal, finalResult, positionResult, resultTotal, successorScore, withRebalances } from '../pnl.ts';
 import { type AprView, type BotStatus, NotInWalletError, PositionGoneError, Rebalancer, watchDelay } from '../rebalancer.ts';
 import { type HistoryEntry, type PaidToken, type Payout, StateStore, type Stats } from '../state.ts';
 import { type OwnedPositions, UniswapV4, findOwnedPositions, hookProblem, isNativeCurrency } from '../uniswap-v4.ts';
@@ -723,7 +723,8 @@ export class Engine {
 
   // ---------------------------------------------------------------- actions from the app
 
-  addPosition(chainInput: unknown, input: unknown, dexInput: unknown = 'aero'): Promise<SlotStatus> {
+  /** `opening`: the app just opened it, and this is what that took out of the wallet. */
+  addPosition(chainInput: unknown, input: unknown, dexInput: unknown = 'aero', opening?: Opening): Promise<SlotStatus> {
     const chainId = parseChainId(this.opts.settings, chainInput);
     const positionId = parsePositionId(input);
     if (!isDexId(dexInput)) throw new ValidationError('Unbekannte DEX.');
@@ -731,10 +732,10 @@ export class Engine {
     if (!dexChainIds(this.opts.settings, dex, this.opts.contracts).includes(chainId)) {
       throw new ValidationError(`${dexInfo(dex).name} unterstützt die App auf ${chainLabel(chainId)} nicht.`);
     }
-    return this.exclusive(() => this.add(chainId, positionId, dex));
+    return this.exclusive(() => this.add(chainId, positionId, dex, opening));
   }
 
-  private async add(chainId: string, positionId: string, dex: DexId): Promise<SlotStatus> {
+  private async add(chainId: string, positionId: string, dex: DexId, opening?: Opening): Promise<SlotStatus> {
     if (this.manages(chainId, positionId, dex)) {
       throw new ValidationError(`Position #${positionLabel(positionId)} auf ${chainLabel(chainId)} wird schon verwaltet.`);
     }
@@ -751,6 +752,7 @@ export class Engine {
     try {
       slot.bot = this.createBot(slot);
       await slot.bot.init();
+      if (opening) slot.bot.opened(opening);
     } catch (error) {
       storage.remove(stateKey(settings.id));
       if (error instanceof ConfigError) throw new UnmanageableError(error.message);
@@ -1667,6 +1669,8 @@ export class Engine {
         if (!status?.position || !first) continue;
         for (const entry of this.ended) {
           const moved = slot.settings.follows === entry.id;
+          // opened in the app with money of its own: not the ended one opened anew
+          if (!moved && status.stats!.opened && entry.id !== slot.settings.id) continue;
           const score = moved ? -1 : succeeds(entry, slot.settings, status, this.slotTokenIds(slot), first);
           if (score !== undefined && entry.stats?.unit === status.stats!.unit && (!best || score < best.score)) best = { slot, entry, score, moved };
         }

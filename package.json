@@ -18,7 +18,7 @@
     "e2e:sushi": "E2E_DEX=sushi-v3 tsx e2e/uniswap-test.ts",
     "fork:anlegen": "tsx e2e/fork-anlegen.ts",
     "e2e:uniswap-v4": "tsx e2e/uniswap-v4-test.ts",
-    "e2e:solana": "tsx e2e/solana-artefakte.ts && tsx e2e/solana-clmm-test.ts && tsx e2e/solana-meteora-test.ts && tsx e2e/solana-positions-test.ts && tsx e2e/solana-meteora-positions-test.ts",
+    "e2e:solana": "tsx e2e/solana-artefakte.ts && tsx e2e/solana-clmm-test.ts && tsx e2e/solana-meteora-test.ts && tsx e2e/solana-positions-test.ts && ONLY=result tsx e2e/solana-positions-test.ts && tsx e2e/solana-meteora-positions-test.ts",
     "e2e:uniswap-v4-fork": "tsx e2e/uniswap-v4-fork.ts",
     "e2e:hook-fork": "tsx e2e/hook-fork.ts",
     "e2e:algebra": "tsx e2e/algebra-test.ts",

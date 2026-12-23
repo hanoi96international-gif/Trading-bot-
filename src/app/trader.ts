@@ -1902,6 +1902,42 @@ export class Trader {
     return this.heldBalance(chainId, getAddress(token), this.wallet.requireEngine().address);
   }
 
+  /**
+   * What the next transactions take out of the wallet, in dollars: call it before them with every token they touch, and
+   * what it returns afterwards. Swaps, approvals and gas are in it, tokens left over are not. Undefined without a price.
+   */
+  async watchSpending(chainId: string, tokens: readonly string[]): Promise<() => Promise<number | undefined>> {
+    const me = this.wallet.requireEngine().address;
+    const list = [...new Set(tokens.map((token) => getAddress(token)))];
+    const read = async () => {
+      const lock = this.wallet.requireEngine().sendLock(chainId);
+      const [native, ...held] = await Promise.all([
+        this.wallet.provider(chainId).getBalance(me, lock.readTag),
+        ...list.map((token) => this.balanceOf(chainId, token, me)),
+      ]);
+      return { native: native!, held };
+    };
+    const before = await read();
+    return async () => {
+      try {
+        const after = await read();
+        const weth = (await this.wrappedGas(chainId))?.address;
+        let usd = 0;
+        const add = async (spent: bigint, token: string | undefined, decimals: number) => {
+          if (spent === 0n) return;
+          const price = token && (await this.usd(chainId, token));
+          if (!price) throw new TradeError('Kein Kurs.');
+          usd += Number(formatUnits(spent, decimals)) * price;
+        };
+        await add(before.native - after.native, weth, 18);
+        for (const [i, token] of list.entries()) await add(before.held[i]! - after.held[i]!, token, (await this.tokenRef(chainId, token)).decimals);
+        return usd;
+      } catch {
+        return undefined; // the record begins with the first value then
+      }
+    };
+  }
+
   private async wrappedGas(chainId: string): Promise<TokenRef | undefined> {
     const oracle = await this.wallet.oracle(chainId);
     const address = oracle?.gasWethAddress ?? knownWeth(chainId);

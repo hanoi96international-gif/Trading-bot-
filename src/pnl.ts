@@ -1,6 +1,6 @@
 // Profit and loss of a position over time intervals, from value samples taken by the bot.
-import { type EarningsView, earningsView, joinEarnings, sumEarnings } from './earnings.ts';
-import type { Stats, StatsSample } from './state.ts';
+import { type EarningsView, earningsView, entryCost, joinEarnings, paidIn, sumEarnings, takenOut } from './earnings.ts';
+import type { PositionLook, Stats, StatsSample } from './state.ts';
 
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
@@ -44,6 +44,77 @@ export function addSample(stats: Stats, value: number, now: number): void {
 export function sampleOf(stats: Stats, value: number, now: number): StatsSample {
   const { earn } = stats;
   return { t: now, v: value, g: stats.gas, p: stats.payout, ...(earn ? { e: earn.fees + earn.rewards, h: earn.hold } : {}) };
+}
+
+/** What opening a position in the app took out of the wallet, in dollars: the tokens, swaps, fees and rents that stay away. */
+export interface Opening {
+  at: number;
+  usd: number;
+}
+
+/**
+ * The record of a position opened in the app begins with what it took out of the wallet, not with what arrived in it:
+ * the way in is the first cost. `value`: what it is worth at the first look. Call it right after that look's `observe`.
+ */
+export function recordOpening(stats: Stats, opening: Opening, value: number): boolean {
+  if (stats.samples.length || stats.unit !== 'USD' || !(opening.usd > 0) || !(value > 0)) return false;
+  stats.since = opening.at;
+  stats.opened = true;
+  stats.samples.push({ t: opening.at, v: opening.usd, g: stats.gas, p: stats.payout });
+  if (stats.earn) {
+    stats.earn.base = { v: opening.usd, g: stats.gas, p: stats.payout };
+    entryCost(stats.earn, opening.usd - value);
+  }
+  return true;
+}
+
+/**
+ * Money put in: `paid` is what it took out of the wallet (swaps and fees included), `arrived` what the position is worth
+ * more. Holding would have the tokens that arrived; the difference is what the way in cost.
+ */
+export function bookIncrease(stats: Stats, paid: number, arrived: { amount0: number; amount1: number; value: number }): void {
+  stats.payout -= paid;
+  if (!stats.earn) return;
+  paidIn(stats.earn, arrived.amount0, arrived.amount1, arrived.value);
+  entryCost(stats.earn, paid - arrived.value);
+}
+
+/** Open fees or rewards that fell below this share of what they were have been collected. */
+const CLAIMED_SHARE = 0.5;
+
+/**
+ * Money that went in or out since the last look though the bot did nothing (on the DEX's page, in another app): booked
+ * like the bot's own, so it is neither profit nor loss. Returns the amounts, undefined if there were none. Keeps the
+ * look for the next time.
+ */
+export function bookForeignFlows(stats: Stats, now: PositionLook): { paid: number; taken: number; claimed: number } | undefined {
+  const before = stats.look;
+  stats.look = now;
+  if (!before || before.id !== now.id) return undefined;
+  const [had, has] = [Number(before.liquidity), Number(now.liquidity)];
+  let paid = 0;
+  let taken = 0;
+  if (had > 0 && has > 0 && before.liquidity !== now.liquidity) {
+    // the tokens of the liquidity that came or went, at the prices of now
+    const share = (has - had) / has;
+    const amount0 = now.amount0 * share;
+    const amount1 = now.amount1 * share;
+    const value = amount0 * now.price0 + amount1 * now.price1;
+    if (value > 0) {
+      paid = value;
+      stats.payout -= value;
+      if (stats.earn) paidIn(stats.earn, amount0, amount1, value);
+    } else {
+      taken = -value;
+      stats.payout += taken;
+      if (stats.earn) takenOut(stats.earn, taken, now);
+    }
+  }
+  const gone = (was: number, is: number, price: number | undefined) => (was > 0 && is < was * CLAIMED_SHARE && price !== undefined ? was * price : 0);
+  const claimed =
+    gone(before.fees0, now.fees0, now.price0) + gone(before.fees1, now.fees1, now.price1) + gone(before.rewards, now.rewards, now.priceReward ?? before.priceReward);
+  stats.payout += claimed;
+  return paid || taken || claimed ? { paid, taken, claimed } : undefined;
 }
 
 /** Fees and rewards of the last `ms`; undefined without a record of them. A younger record: all it has. */
@@ -232,19 +303,34 @@ export function successorScore(last: { t: number; v: number }, first: { t: numbe
 
 /** Beyond this difference between two records' values, money was put in or taken out in between (no profit or loss). */
 const JOIN_FLOW_SHARE = 0.2;
+/** The same where it is known what the first one held: the change of the prices is taken off then. */
+const JOIN_FLOW_SHARE_KNOWN = 0.05;
+
+/** What was put in (+) or taken out (−) between the end of one record and the beginning of the next one. */
+function joinFlow(before: Stats, after: Stats, last: number, first: number): number {
+  const [held, then] = [before.look, after.look];
+  if (held && then) {
+    const rewards = held.rewards * (then.priceReward ?? held.priceReward ?? 0);
+    const kept = (held.amount0 + held.fees0) * then.price0 + (held.amount1 + held.fees1) * then.price1 + rewards;
+    const shown = (held.amount0 + held.fees0) * held.price0 + (held.amount1 + held.fees1) * held.price1 + held.rewards * (held.priceReward ?? 0);
+    // what the look leaves out of the value (leftovers) stays as it was
+    const expected = kept + Math.max(0, last - shown);
+    return expected > 0 && Math.abs(first - expected) > JOIN_FLOW_SHARE_KNOWN * expected ? first - expected : 0;
+  }
+  return Math.abs(first - last) > JOIN_FLOW_SHARE * last ? first - last : 0;
+}
 
 /**
  * One record out of two: a position that was closed and opened again (a rebalance on another device or on the DEX's
  * page, a move to another pool, taken out of the app and added again) goes on with its first value, not from zero. What
- * the value changed in between is part of the result; a larger difference (`JOIN_FLOW_SHARE`) counts as money put in or
- * taken out, unless the bot moved the position itself (`moved`: nothing else went in). Undefined if they do not fit.
+ * the value changed in between is part of the result; a larger difference (`joinFlow`) counts as money put in or taken
+ * out, unless the bot moved the position itself (`moved`: nothing else went in). Undefined if they do not fit.
  */
 export function joinStats(before: Stats, after: Stats, moved = false): Stats | undefined {
   const last = before.samples[before.samples.length - 1];
   const first = after.samples[0];
   if (!last || !first || before.unit !== after.unit || first.t < last.t) return undefined;
-  const change = first.v - last.v;
-  const flow = !moved && Math.abs(change) > JOIN_FLOW_SHARE * last.v ? change : 0;
+  const flow = moved ? 0 : joinFlow(before, after, last.v, first.v);
   // gas and payouts of the first record go on counting: the second one's start at its end
   const gas = before.gas - first.g;
   const payout = before.payout - flow - first.p;
@@ -267,6 +353,8 @@ export function joinStats(before: Stats, after: Stats, moved = false): Stats | u
       })),
     ],
     ...(earn ? { earn } : {}),
+    ...(before.opened ? { opened: true } : {}),
+    ...(after.look ? { look: after.look } : {}),
   };
 }
 
