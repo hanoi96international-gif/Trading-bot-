@@ -831,7 +831,9 @@ export class AppUi {
         return guard && { ...this.guardLine(guard) };
       },
       editGuard: (slotId) => this.botsView.editDialog('guard', this.guardOf(slotId), { slotId }),
-      changed: () => this.update(true),
+      // the pool finder shows nothing of the Solana wallet: a reading of it must not build its many cards anew (what the
+      // finder does take from there, logos and transfer fees, counts in `solanaLogos`)
+      changed: () => this.update(this.tab !== 'pools'),
       record: ({ kind, title, detail, signature }) => this.history.add({ at: Date.now(), chainId: SOLANA_CHAIN_ID, kind, title, detail, hash: signature, status: 'ok' }),
       log: hooks.log,
       errorText: (error) => tradeErrorText(error),

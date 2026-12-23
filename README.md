@@ -551,6 +551,8 @@ tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“
 - **Solana-Wallet sofort da:** Wer die App mit einer Seed-Phrase neu einrichtete, sah bis zum nächsten Start „Solana-Wallet einrichten“,
   obwohl der Schlüssel schon gespeichert war. Und war der Schlüsselspeicher des Handys beim Start kurz nicht bereit, ließ der Bot die
   Positionen auf Solana bis zum nächsten Start liegen. Beides behoben.
+- **Pool-Finder ruckelt nicht mehr mit Solana-Wallet:** Jede Abfrage der Solana-Wallet im Hintergrund baute die ganze Liste neu auf, auch
+  mitten beim Lesen. Jetzt nur noch, wenn sich in der Liste etwas ändert.
 - **„lädt …“ bleibt nicht mehr stehen.** Wer im Suchfeld stand, während die Liste geladen wurde, sah danach weiter „lädt …“, und
   „Aktualisieren“ blieb gesperrt, bis er das Feld verließ. Jetzt zeigt die Karte auch beim Tippen, wann alles da ist (Pools,
   Vaults und ETF & Aktien).
