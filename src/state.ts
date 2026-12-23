@@ -196,6 +196,8 @@ export interface Stats {
    * fees and rewards earned and the result of just holding up to then, as in `earn`.
    */
   samples: StatsSample[];
+  /** Opened by the app just now: the money that went in (gas included) and when. It becomes the first sample. */
+  opened?: { usd: number; at: number };
   /** What it earned, cost and would be worth held (since 1.64.0; it begins with the first look of that version). */
   earn?: Earnings;
 }

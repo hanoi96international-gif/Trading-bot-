@@ -31,6 +31,8 @@ export interface Earnings {
   rewards: number;
   /** Swaps of rebalances and compounds against the price right before (fee, price impact); gas is in the stats. */
   swaps: number;
+  /** What opening it cost: the money put in less its first value (swap into the ratio, fees, rents that do not come back). */
+  opening?: number;
   /** Result of just holding, at the last look. */
   hold: number;
   holding: Holding;
@@ -72,8 +74,11 @@ function holdResult(holding: Holding, look: { price0: number; price1: number }):
   return holding.before + heldValue(holding, look) + holding.paid - holding.start;
 }
 
-/** Adds a look to the record (or begins it). `gas` and `payout`: the stats' sums so far. */
-export function observe(record: Earnings | undefined, look: EarningsLook, now: number, gas: number, payout: number): Earnings {
+/**
+ * Adds a look to the record (or begins it). `gas` and `payout`: the stats' sums so far. `putIn`: the money that went into
+ * a position opened just now (its first value is less by what opening it cost); gas of the stats is its as well then.
+ */
+export function observe(record: Earnings | undefined, look: EarningsLook, now: number, gas: number, payout: number, putIn?: number): Earnings {
   if (!record) {
     return {
       since: now,
@@ -89,7 +94,8 @@ export function observe(record: Earnings | undefined, look: EarningsLook, now: n
         paid: 0,
         before: 0,
       },
-      base: { v: look.value, g: gas, p: payout },
+      base: putIn === undefined ? { v: look.value, g: gas, p: payout } : { v: putIn, g: 0, p: payout },
+      ...(putIn === undefined ? {} : { opening: putIn - look.value }),
       open: { ...look.open, rewards: look.priceReward === undefined ? 0 : look.open.rewards },
       valueTime: 0,
       at: now,
@@ -138,6 +144,7 @@ export function convertEarnings(record: Earnings, factor: number): void {
   record.fees *= factor;
   record.rewards *= factor;
   record.swaps *= factor;
+  if (record.opening !== undefined) record.opening *= factor;
   record.hold *= factor;
   record.valueTime *= factor;
   const { holding, base } = record;
@@ -158,6 +165,7 @@ export function joinEarnings(before: Earnings | undefined, after: Earnings | und
     fees: before.fees + after.fees,
     rewards: before.rewards + after.rewards,
     swaps: before.swaps + after.swaps,
+    ...(before.opening === undefined && after.opening === undefined ? {} : { opening: (before.opening ?? 0) + (after.opening ?? 0) }),
     hold: before.hold + after.hold,
     holding: { ...after.holding, before: before.hold + after.holding.before },
     base: before.base,
@@ -167,7 +175,7 @@ export function joinEarnings(before: Earnings | undefined, after: Earnings | und
   };
 }
 
-/** The result taken apart; all parts add up: price + fees + rewards − gas − swaps + range = result. */
+/** The result taken apart; all parts add up: price + fees + rewards − gas − swaps − opening + range = result. */
 export interface EarningsView {
   since: number;
   fees: number;
@@ -175,6 +183,8 @@ export interface EarningsView {
   earned: number;
   gas: number;
   swaps: number;
+  /** What opening it cost (0: nothing, or not known). */
+  opening: number;
   /** What the tokens' prices did to the money, had it just been held. */
   hold: number;
   /** The rest: concentrated liquidity sells into a rise and buys into a fall (impermanent loss), forfeited rewards. */
@@ -192,7 +202,7 @@ const YEAR_MS = 365 * 24 * 60 * 60_000;
 
 export function earningsView(record: Earnings | undefined, value: number, gas: number, payout: number, now: number): EarningsView | undefined {
   if (!record) return undefined;
-  const { base } = record;
+  const { base, opening = 0 } = record;
   const earned = record.fees + record.rewards;
   const paidGas = gas - base.g;
   const result = value - base.v + (payout - base.p) - paidGas;
@@ -205,8 +215,9 @@ export function earningsView(record: Earnings | undefined, value: number, gas: n
     earned,
     gas: paidGas,
     swaps: record.swaps,
+    opening,
     hold: record.hold,
-    range: result - record.hold - earned + paidGas + record.swaps,
+    range: result - record.hold - earned + paidGas + record.swaps + opening,
     result,
     versusHold: result - record.hold,
     ...(age >= APR_MIN_MS && average > 0 ? { apr: (earned / average) * (YEAR_MS / Math.max(1, record.at - record.since)) * 100 } : {}),
@@ -216,7 +227,7 @@ export function earningsView(record: Earnings | undefined, value: number, gas: n
 /** Several positions together (all in dollars): amounts add up, the rate is over their value and time. */
 export function sumEarnings(list: readonly { record: Earnings; view: EarningsView }[]): EarningsView | undefined {
   if (!list.length) return undefined;
-  const sum = (key: 'fees' | 'rewards' | 'earned' | 'gas' | 'swaps' | 'hold' | 'range' | 'result' | 'versusHold') =>
+  const sum = (key: 'fees' | 'rewards' | 'earned' | 'gas' | 'swaps' | 'opening' | 'hold' | 'range' | 'result' | 'versusHold') =>
     list.reduce((total, { view }) => total + view[key], 0);
   const valueTime = list.reduce((total, { record }) => total + record.valueTime, 0);
   const since = Math.min(...list.map(({ view }) => view.since));
@@ -229,6 +240,7 @@ export function sumEarnings(list: readonly { record: Earnings; view: EarningsVie
     earned,
     gas: sum('gas'),
     swaps: sum('swaps'),
+    opening: sum('opening'),
     hold: sum('hold'),
     range: sum('range'),
     result: sum('result'),

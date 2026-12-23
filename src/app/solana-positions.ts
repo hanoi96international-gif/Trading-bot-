@@ -119,7 +119,7 @@ import type { Requester } from './relay.ts';
 import { GECKO_TRADING, LIVE_SOLANA, LiveTradingReader } from './live-trading.ts';
 import { wholeDay } from '../pool-check.ts';
 import { observe, takenOut } from '../earnings.ts';
-import { type PositionResult, type ResultSources, addSample, emptyStats, joinStats, positionResult, sampleOf, successorScore } from '../pnl.ts';
+import { type PositionResult, type ResultSources, addSample, beginWithMoneyIn, emptyStats, joinStats, positionResult, sampleOf, successorScore } from '../pnl.ts';
 import { AUTO_RANGE_WIDTHS, learnSwapShare } from '../range-economics.ts';
 import type { Stats } from '../state.ts';
 import { SolanaCandles, type SolanaRangeTable, solanaRangeTable } from './solana-market.ts';
@@ -345,6 +345,8 @@ export interface SolanaJob {
   kind: 'rebalance' | 'compound' | 'create' | 'increase' | 'exit';
   /** Increase: what the position was worth before (dollars). */
   valueBefore?: number;
+  /** Create, increase: the money the user puts in, with the dollars per smallest unit then (none without a price). */
+  start?: { a: string; b: string; usdA: number; usdB: number };
   /**
    * withdraw: take out (rebalance) or collect (compound); reward: rewards in other tokens than the pair's into one of
    * them; swap: into the ratio of the range; deposit: put in.
@@ -457,6 +459,10 @@ export interface SolanaSlot {
    * value is that money, no profit or loss.
    */
   flowFrom?: number;
+  /** Opened just now: the money that went in (dollars), the rent it gets back included. Its record begins with it. */
+  opened?: { usd: number; at: number };
+  /** Money the user just put in (dollars), swap and fees included: they count as a cost. */
+  flowIn?: number;
   /** That money was the position's earnings (collected): just holding would not have it. */
   flowEarned?: boolean;
   /** Fees and rents paid in SOL beside the pair and not booked yet (lamports, + paid). */
@@ -519,6 +525,8 @@ export interface SolanaPositionView {
   /** Fee of the pool in millionths. */
   feeRate?: number;
   /** The wallet does not hold the position's NFT (sent away). */
+  /** Rent of its accounts: it comes back when the position is closed. */
+  rentLamports: bigint;
   notOwned: boolean;
   keys?: PositionKeys;
   /** Meteora: what its transactions need (instead of `keys`). */
@@ -946,9 +954,21 @@ export class SolanaPositions {
     return this.errors.get(id);
   }
 
-  /** Dollar value of all positions read so far. */
+  /** Dollar value of all positions read so far, with their open fees and rewards. */
   totalUsd(): number {
-    return this.slots.reduce((sum, slot) => sum + (this.views.get(slot.id)?.valueUsd ?? 0), 0);
+    return this.slots.reduce((sum, slot) => sum + this.worthUsd(slot.id), 0);
+  }
+
+  /** A position with its open fees and rewards (0 while it is not read, or closed). */
+  worthUsd(id: string): number {
+    const view = this.views.get(id);
+    return view ? (view.valueUsd ?? 0) + (view.earnedUsd ?? 0) : 0;
+  }
+
+  /** SOL the positions' accounts hold as rent, which comes back when they are closed: SOL and dollars. */
+  rent(): { sol: number; usd: number | undefined } {
+    const sol = Number(this.slots.reduce((sum, slot) => sum + (this.views.get(slot.id)?.rentLamports ?? 0n), 0n)) / 1e9;
+    return { sol, usd: this.solUsd === undefined ? undefined : sol * this.solUsd };
   }
 
   signature(): unknown[] {
@@ -1108,6 +1128,28 @@ export class SolanaPositions {
     const shown = (token: TokenSide, raw: bigint) => Number(formatUnits(raw, token.decimals)) * (token.uiMultiplier ?? 1);
     const prices = { price0: view.tokenA.usdPrice ?? 0, price1: view.tokenB.usdPrice ?? 0 };
     let booked = false;
+    let moneyIn: number | undefined;
+    if (slot.opened) {
+      // the rent of its account comes back when it is closed: no cost, and no part of the position either
+      const rent = view.rentLamports;
+      const solPrice = [view.tokenA, view.tokenB].find((token) => token.mint === WSOL_MINT)?.usdPrice;
+      if (!count) {
+        stats.opened = solPrice === undefined ? slot.opened : { ...slot.opened, usd: slot.opened.usd - (Number(rent) / 1e9) * solPrice };
+        moneyIn = beginWithMoneyIn(stats, value, now);
+        if (moneyIn !== undefined && solPrice === undefined && slot.costs !== undefined) slot.costs = (big(slot.costs) - rent).toString();
+      }
+      slot.opened = undefined;
+      booked = true;
+    }
+    if (slot.flowIn !== undefined) {
+      if (count) {
+        stats.payout -= slot.flowIn;
+        if (stats.earn) takenOut(stats.earn, -slot.flowIn, prices);
+      }
+      slot.flowIn = undefined;
+      slot.flowFrom = undefined;
+      booked = true;
+    }
     if (slot.flowFrom !== undefined) {
       if (count) {
         stats.payout += slot.flowFrom - value;
@@ -1117,10 +1159,10 @@ export class SolanaPositions {
       slot.flowEarned = undefined;
       booked = true;
     }
-    if (slot.costs !== undefined && (this.solUsd !== undefined || !count)) {
+    if (slot.costs !== undefined && (this.solUsd !== undefined || !stats.samples.length)) {
       const sol = Number(slot.costs) / 1e9;
-      // what opening it cost was before its first value
-      if (count && this.solUsd !== undefined && Number.isFinite(sol)) {
+      // without the money put in, what opening it cost was before its first value
+      if (stats.samples.length && this.solUsd !== undefined && Number.isFinite(sol)) {
         stats.gas += sol * this.solUsd;
         stats.gasEth += sol;
       }
@@ -1146,8 +1188,10 @@ export class SolanaPositions {
       now,
       stats.gas,
       stats.payout,
+      moneyIn,
     );
     this.values.set(slot.id, sampleOf(stats, value, now));
+    if (moneyIn !== undefined) stats.samples.push(sampleOf(stats, value, now));
     const newest = stats.samples[stats.samples.length - 1];
     addSample(stats, value, now);
     if (booked || stats.samples[stats.samples.length - 1] !== newest) this.save();
@@ -1276,7 +1320,7 @@ export class SolanaPositions {
       extra.length ? rpc.accounts(extra) : Promise.resolve([] as (RawAccount | undefined)[]),
       this.mintInfos(rpc, [pool.mintA, pool.mintB, ...pool.rewards.map((reward) => reward.mint)]),
       wallet.tokens
-        .info([pool.mintA, pool.mintB, ...pool.rewards.map((reward) => reward.mint), ...(slot.costs ? [WSOL_MINT] : [])])
+        .info([pool.mintA, pool.mintB, ...pool.rewards.map((reward) => reward.mint), WSOL_MINT])
         .catch(() => new Map<string, SolanaTokenInfo>()),
     ]);
     this.solUsd = infos.get(WSOL_MINT)?.usdPrice ?? this.solUsd;
@@ -1395,6 +1439,8 @@ export class SolanaPositions {
       compoundUsd: feeUsd === undefined ? undefined : feeUsd + rewardUsd(true) + swappedRewardUsd(),
       feeRate,
       notOwned,
+      // closing gives back the rent of the position, of the NFT's account and (Token-2022) of the NFT itself
+      rentLamports: position ? first[1]!.lamports + (second[2]?.lamports ?? 0n) * (nftAccount ? 1n : 0n) + (nftProgram === TOKEN_2022_PROGRAM ? (first[2]?.lamports ?? 0n) : 0n) : 0n,
       keys,
       readAt: this.now(),
     };
@@ -1418,7 +1464,7 @@ export class SolanaPositions {
     const [arrayAccounts, mints, infos] = await Promise.all([
       arrays.length ? rpc.accounts(arrays.map((array) => array.address)) : Promise.resolve([] as (RawAccount | undefined)[]),
       this.mintInfos(rpc, [pool.mintA, pool.mintB, ...rewardMints]),
-      wallet.tokens.info([pool.mintA, pool.mintB, ...rewardMints, ...(slot.costs ? [WSOL_MINT] : [])]).catch(() => new Map<string, SolanaTokenInfo>()),
+      wallet.tokens.info([pool.mintA, pool.mintB, ...rewardMints, WSOL_MINT]).catch(() => new Map<string, SolanaTokenInfo>()),
     ]);
     this.solUsd = infos.get(WSOL_MINT)?.usdPrice ?? this.solUsd;
     const side = (mint: string): TokenSide => {
@@ -1520,6 +1566,7 @@ export class SolanaPositions {
       compoundUsd: feeUsd === undefined ? undefined : feeUsd + rewardUsd(true) + swappedRewardUsd(),
       feeRate: pool.feeRate,
       notOwned: dlmm ? dlmm.owner !== owner : false,
+      rentLamports: dlmm ? first[1]!.lamports : 0n,
       meteora,
       readAt: this.now(),
     };
@@ -2614,7 +2661,14 @@ export class SolanaPositions {
         compoundAuto: true,
         addedAt: this.now(),
         history: [],
-        job: { kind: 'create', step: 'swap', startedAt: this.now(), budgetA: input.amountA.toString(), budgetB: input.amountB.toString() },
+        job: {
+          kind: 'create',
+          step: 'swap',
+          startedAt: this.now(),
+          budgetA: input.amountA.toString(),
+          budgetB: input.amountB.toString(),
+          ...(await this.startOf(pool, mints, input.amountA, input.amountB)),
+        },
       };
       this.slots.push(slot);
       this.save();
@@ -2649,8 +2703,10 @@ export class SolanaPositions {
       const blocked = poolBlocked(view.pool, ['open']);
       if (blocked) throw new SolanaPositionError(blocked);
       const valueBefore = this.values.get(slot.id)?.v;
+      const start = await this.startOf(view.pool, await this.mintInfos(this.need().rpc, [view.pool.mintA, view.pool.mintB]), amountA, amountB);
       slot.job = {
         kind: 'increase',
+        ...start,
         step: 'swap',
         startedAt: this.now(),
         budgetA: amountA.toString(),
@@ -3802,6 +3858,33 @@ export class SolanaPositions {
     return inB(restA, restB) * 10_000 >= inB(big(job.usedA), big(job.usedB)) * TOP_UP_SHARE_BPS;
   }
 
+  /** Dollars the user's money for a job is worth when it starts; without a price nothing (its cost is not known then). */
+  private async startOf(pool: SolanaPool, mints: Map<string, MintInfo>, amountA: bigint, amountB: bigint): Promise<Pick<SolanaJob, 'start'>> {
+    const infos = await this.need()
+      .wallet.tokens.info([pool.mintA, pool.mintB])
+      .catch(() => new Map<string, SolanaTokenInfo>());
+    const perUnit = (mint: string) => {
+      const [info, price] = [mints.get(mint), infos.get(mint)?.usdPrice];
+      return info && price !== undefined ? (price * (info.uiMultiplier ?? 1)) / 10 ** info.decimals : undefined;
+    };
+    let [usdA, usdB] = [perUnit(pool.mintA), perUnit(pool.mintB)];
+    // one side from the other at the pool's price, as the position's value does
+    const ratio = (Number(pool.sqrtPrice) / 2 ** 64) ** 2;
+    if (ratio > 0) {
+      usdA ??= usdB === undefined ? undefined : usdB * ratio;
+      usdB ??= usdA === undefined ? undefined : usdA / ratio;
+    }
+    return usdA === undefined || usdB === undefined ? {} : { start: { a: amountA.toString(), b: amountB.toString(), usdA, usdB } };
+  }
+
+  /** What of the money of a create or increase did not stay in the wallet (dollars, at the prices of its start). */
+  private paidIn(job: SolanaJob): number | undefined {
+    const { start } = job;
+    if (!start) return undefined;
+    const usd = Number(big(start.a) - big(job.budgetA)) * start.usdA + Number(big(start.b) - big(job.budgetB)) * start.usdB;
+    return usd > 0 ? usd : undefined;
+  }
+
   private finish(slot: SolanaSlot, job: SolanaJob, text: string | undefined, signature: string | undefined): void {
     // a rebalance's and compound's rest is the bot's (it goes into the next one); a create's or increase's is the user's
     if (job.kind === 'rebalance' || job.kind === 'compound' || job.move) {
@@ -3829,7 +3912,12 @@ export class SolanaPositions {
               ? 'Neue Position um den Preis angelegt, alles wieder eingezahlt.'
               : 'Neue Range um den Preis, alles wieder eingezahlt.');
     if (job.kind === 'compound' || job.move) slot.lastCompoundAt = this.now();
-    if (job.kind === 'increase' && job.deposits) slot.flowFrom = job.valueBefore;
+    const paidIn = this.paidIn(job);
+    if (job.kind === 'create' && !job.move && job.deposits && paidIn !== undefined) slot.opened = { usd: paidIn, at: job.startedAt };
+    if (job.kind === 'increase' && job.deposits) {
+      if (paidIn !== undefined) slot.flowIn = paidIn;
+      else slot.flowFrom = job.valueBefore;
+    }
     const label = this.label(slot);
     slot.outSince = undefined;
     slot.job = undefined;

@@ -86,7 +86,7 @@ import {
   withdrawMinimums,
 } from './math.ts';
 import type { Notifier } from './notify.ts';
-import { type PnlValue, type PositionResult, addSample, emptyStats, joinStats, positionResult, profitAndLoss, sampleOf, withRebalances } from './pnl.ts';
+import { type PnlValue, type PositionResult, addSample, beginWithMoneyIn, emptyStats, joinStats, positionResult, profitAndLoss, sampleOf, withRebalances } from './pnl.ts';
 import { type MarketPrice, marketPrices } from './market-price.ts';
 import { PriceOracle, type PriceSource } from './prices.ts';
 import {
@@ -1358,6 +1358,14 @@ export class Rebalancer {
   requestRebalance(): void {
     this.assertFree();
     this.manualRequested = true;
+  }
+
+  /** The app opened this position just now with this much money (dollars, gas included): its profit and loss counts from there. */
+  openedWith(usd: number, at: number): void {
+    const { stats } = this.state;
+    if (!stats || stats.samples.length || !(usd > 0)) return;
+    stats.opened = { usd, at };
+    this.save();
   }
 
   /** Compound at the next check, without waiting for the interval. */
@@ -5441,6 +5449,7 @@ export class Rebalancer {
         // a value without the fees or rewards that could not be read is too low: shown, but not recorded
         const inUsd = stats.unit === 'USD';
         if (!earningsUnknown && !(inUsd && stalePrice)) {
+          const moneyIn = beginWithMoneyIn(stats, totalValue, now);
           stats.earn = observe(
             stats.earn,
             {
@@ -5455,9 +5464,11 @@ export class Rebalancer {
             now,
             stats.gas,
             stats.payout,
+            moneyIn,
           );
           this.lastValue = sampleOf(stats, totalValue, now);
           const count = stats.samples.length;
+          if (moneyIn !== undefined) stats.samples.push(this.lastValue);
           addSample(stats, totalValue, now);
           if (stats.samples.length !== count || stats.samples[stats.samples.length - 1]?.t === now) this.save();
         }

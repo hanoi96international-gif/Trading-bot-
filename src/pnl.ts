@@ -46,6 +46,26 @@ export function sampleOf(stats: Stats, value: number, now: number): StatsSample 
   return { t: now, v: value, g: stats.gas, p: stats.payout, ...(earn ? { e: earn.fees + earn.rewards, h: earn.hold } : {}) };
 }
 
+/** The value a position may show right after it was opened, as a share of the money put in: outside, a price was wrong. */
+const OPENED_MIN = 0.2;
+const OPENED_MAX = 1.1;
+
+/**
+ * Begins the record of a position the app opened with the money that went into it (`Stats.opened`), so that the swap into
+ * the ratio, fees and gas count as what they are, a cost. `current`: its first value. Returns the money put in; undefined:
+ * not known, or it does not fit (the record begins with the first value then).
+ */
+export function beginWithMoneyIn(stats: Stats, current: number, now: number): number | undefined {
+  const { opened } = stats;
+  stats.opened = undefined;
+  if (!opened || stats.samples.length || stats.unit !== 'USD' || !(opened.usd > 0) || opened.at > now) return undefined;
+  const share = current / opened.usd;
+  if (!(share >= OPENED_MIN && share <= OPENED_MAX)) return undefined;
+  stats.since = opened.at;
+  stats.samples.push({ t: opened.at, v: opened.usd, g: 0, p: stats.payout });
+  return opened.usd;
+}
+
 /** Fees and rewards of the last `ms`; undefined without a record of them. A younger record: all it has. */
 export function earnedWithin(stats: Stats, ms: number, now: number): number | undefined {
   const { earn } = stats;

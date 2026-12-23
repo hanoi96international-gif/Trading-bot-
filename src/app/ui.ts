@@ -1,7 +1,7 @@
 // The app's screens: wallet setup, overview of the positions with APR, range, compound and profit/loss,
 // dialogs for range and settings, log.
 import { positionLabel } from '../fables.ts';
-import { getAddress, parseUnits } from 'ethers';
+import { formatUnits, getAddress, parseUnits } from 'ethers';
 import qrcode from 'qrcode-generator';
 import LOGO from '../assets/logo.webp';
 import { CHAINS, SOLANA_RELAY_ID, chainInfo, chainLabel, explorerOf } from '../chains.ts';
@@ -112,7 +112,7 @@ import { MerklView } from './merkl-ui.ts';
 import { MERKL_DISTRIBUTOR } from '../merkl.ts';
 import { sleep } from '../timers.ts';
 import { sendAndWait } from './tx.ts';
-import { WORTH_KEY, WORTH_SPANS, type WorthHistory, addWorth, parseWorth, worthChange } from './worth-history.ts';
+import { WORTH_KEY, WORTH_SPANS, type WorthHistory, type WorthPart, addWorth, parseWorth, sourcesOf, worthChange } from './worth-history.ts';
 import { historyView } from './apy-chart.ts';
 import { type ActiveFilter, FilterPanel, finderField, finderPick, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
 import { type IconName, icon } from './icons.ts';
@@ -522,6 +522,8 @@ export class AppUi {
   private balancesLoading = false;
   /** Chains and position tokens the balances were read for: a new position's tokens are read at once. */
   private balancesKey = '';
+  /** The chains the balances were read on last. */
+  private balancesChains = new Set<string>();
   /** Chains whose balances the overview reads (those with positions, Base, and every chain a balance was found on). */
   private readonly walletChains = new Set<string>(['8453']);
   /** Volatility of a pool's pair (Hyperliquid's hourly candles), for the net APR of the ranges. */
@@ -2823,6 +2825,8 @@ export class AppUi {
     if (!engine || this.balancesLoading || this.hidden()) return;
     const status = engine.status();
     for (const chain of status.chains) this.walletChains.add(chain.id);
+    // chains with money and no position: read again after a start of the app, or the total would lack them
+    for (const source of this.worthSources()) if (chainInfo(source)) this.walletChains.add(source);
     const extra = this.positionTokens();
     const ids = (chains ?? [...this.walletChains]).filter((id) => knownChainIds(this.hooks.settings).includes(id));
     const key = JSON.stringify([ids, [...extra.entries()].map(([id, list]) => [id, [...new Set(list)].sort()]).sort()]);
@@ -2830,6 +2834,7 @@ export class AppUi {
     // drawing the page asks for them: without a network every failure would draw it again at once, many times a second
     if (!chains && maxAgeMs > 0 && Date.now() - this.balancesFailedAt < LOAD_RETRY_MS) return;
     this.balancesKey = key;
+    this.balancesChains = new Set(ids);
     this.balancesLoading = true;
     this.update();
     void this.wallet
@@ -2904,8 +2909,27 @@ export class AppUi {
       !balances!.failed.length &&
       status.slots.every((slot) => slot.error || slot.bot?.position) &&
       holdings.rows.every((row) => row.usd !== undefined) &&
-      vaults.every((vault) => vault.usd !== undefined);
-    if (complete) this.recordWorth([this.balancesKey, solanaUsd !== undefined, coreUsd !== undefined, vaults.length].join('|'), total!);
+      vaults.every((vault) => vault.usd !== undefined) &&
+      // nothing on its way: its tokens would be in two places at once, or in none
+      !this.trading &&
+      !status.slots.some((slot) => slot.bot?.rebalance) &&
+      this.solanaView.settled() &&
+      // everything the last point was made of is read again
+      [...this.worthSources()].every((source) => (source === 'core' ? coreUsd !== undefined : !chainInfo(source) || this.balancesChains.has(source)));
+    if (complete) {
+      this.recordWorth([
+        ...balances!.tokens.flatMap((token) =>
+          token.usd === undefined ? [] : [{ key: `${token.chainId}:${token.address ?? NATIVE_TOKEN}`, usd: token.usd, amount: Number(formatUnits(token.amount, token.decimals)) }],
+        ),
+        ...holdings.rows.map(({ slot, usd }) => {
+          const gain = slot.result?.unit === 'USD' ? slot.result.pnl.find((entry) => entry.key === 'gesamt')?.amount : undefined;
+          return { key: `pos:${slot.id}`, usd: usd!, ...(gain === undefined ? {} : { gain }) };
+        }),
+        ...vaults.map(({ vault, usd }) => ({ key: `vault:${vault.chainId}:${vault.address}`, usd: usd! })),
+        ...this.solanaView.worthParts(),
+        ...this.hyperCore.worthParts(),
+      ]);
+    }
     const split = h(
       'div',
       { class: 'wallet-split' },
@@ -2992,12 +3016,17 @@ export class AppUi {
     );
   }
 
+  /** The chains and other places the last recorded total was made of. */
+  private worthSources(): Set<string> {
+    return sourcesOf((this.worth ??= parseWorth(this.hooks.platform.storage.get(WORTH_KEY))));
+  }
+
   /** Adds the total of now to its history (in the storage at most every few minutes). */
-  private recordWorth(key: string, usd: number): void {
+  private recordWorth(parts: WorthPart[]): void {
     const now = Date.now();
     const before = (this.worth ??= parseWorth(this.hooks.platform.storage.get(WORTH_KEY)));
-    this.worth = addWorth(before, key, now, usd);
-    const grew = this.worth.points.length !== (before?.points.length ?? 0) || this.worth.key !== before?.key;
+    this.worth = addWorth(before, parts, now);
+    const grew = this.worth.points.length !== (before?.points.length ?? 0) || this.worth.points.at(-1)?.[2] !== before?.points.at(-1)?.[2];
     if (grew || now - this.worthSavedAt > 5 * 60_000) {
       this.worthSavedAt = now;
       this.hooks.platform.storage.set(WORTH_KEY, JSON.stringify(this.worth));
@@ -3040,8 +3069,11 @@ export class AppUi {
         { class: 'worth-change' },
         h('strong', {}, money(change.change, 'USD', true)),
         h('span', {}, `(${percent(change.share * 100, true)})`),
-        h('span', { class: 'muted' }, since),
+        h('span', { class: 'muted' }, `Gewinn/Verlust ${since}`),
       ),
+      Math.abs(change.moved) >= 0.01
+        ? h('p', { class: 'small muted worth-moved' }, `Nicht mitgezählt: ${money(change.moved, 'USD', true)} ${change.moved > 0 ? 'eingezahlt oder neu dazugekommen' : 'ausgezahlt oder nicht mehr gelesen'}.`)
+        : null,
       sparkline(change.points),
       spans,
     );
@@ -3961,7 +3993,9 @@ export class AppUi {
       'Jetzt anlegen',
       () => {
         void this.runTrade('Position anlegen', async (progress) => {
-          await this.afterCreate(plan, await this.trader.create(plan, progress));
+          const at = Date.now();
+          const spent = await this.trader.spending(plan.info.chainId, [plan.info.token0, plan.info.token1]);
+          await this.afterCreate(plan, await this.trader.create(plan, progress), at, spent);
         });
         return true;
       },
@@ -3990,6 +4024,8 @@ export class AppUi {
       'Jetzt anlegen',
       () => {
         void this.runTrade('Position anlegen', async (progress) => {
+          const at = Date.now();
+          const spent = await this.trader.spending(info.chainId, [swap.tokenIn, info.token0, info.token1]);
           const swapped = await this.trader.swap(swap, progress);
           const title = `${formatAmount(swap.amountIn, swap.nativeIn ? 18 : swap.tokenIn.decimals)} ${swap.symbolIn} → ${formatAmount(swapped.received, target.decimals)} ${swap.symbolOut}`;
           this.history.add({ at: Date.now(), chainId: info.chainId, kind: 'swap', title, detail: swap.wayLabel, hash: swapped.swapHash, status: 'ok' });
@@ -4007,7 +4043,7 @@ export class AppUi {
           });
           progress('Plane die Position …');
           const plan = await this.trader.planCreate({ ...request, info: fresh, amount0: add(request.amount0, info.token0), amount1: add(request.amount1, info.token1) });
-          await this.afterCreate(plan, await this.trader.create(plan, progress));
+          await this.afterCreate(plan, await this.trader.create(plan, progress), at, spent);
         });
         return true;
       },
@@ -4015,7 +4051,7 @@ export class AppUi {
   }
 
   /** After the mint: history, protocol, the position into the bot and the dialog of its settings. */
-  private async afterCreate(plan: CreatePlan, result: CreateResult): Promise<void> {
+  private async afterCreate(plan: CreatePlan, result: CreateResult, at: number, spent: () => Promise<number | undefined>): Promise<void> {
     const { info } = plan;
     const pair = `${info.token0.symbol}/${info.token1.symbol}`;
     const stakedText = info.farm ? 'in die Farm gebracht' : 'gestaked';
@@ -4038,7 +4074,9 @@ export class AppUi {
       result.rest1 > 0n ? `${formatAmount(result.rest1, info.token1.decimals)} ${info.token1.symbol}` : '',
     ].filter(Boolean);
     this.toast(`Position #${positionLabel(result.tokenId)} angelegt${result.staked ? ` und ${stakedText}` : ''}.${rest.length ? ` Rest im Wallet: ${rest.join(' + ')}.` : ''}`);
-    const slot = await this.engine!.addPosition(info.chainId, result.tokenId, info.dex);
+    // its profit and loss counts from the money that went in: swap and gas of the opening are a cost
+    const usd = await spent();
+    const slot = await this.engine!.addPosition(info.chainId, result.tokenId, info.dex, usd === undefined ? undefined : { usd, at });
     // the dialog "Neue Position" offers the width asked for (the grid may have made this position wider)
     this.wantedRange.set(slot.id, plan.rangePercent);
     void this.refreshAprAll();

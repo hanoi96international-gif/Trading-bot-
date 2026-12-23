@@ -35,6 +35,7 @@ function earningsParts(view: EarningsView, unit: string): HTMLElement {
     row('Gebühren', view.fees),
     view.rewards ? row('Rewards', view.rewards) : null,
     row('Gas', -view.gas),
+    view.opening ? row('Anlegen (Tausch, Gebühren)', -view.opening) : null,
     noSwaps ? null : row('Tauschkosten beim Rebalance', -view.swaps),
     row(noSwaps ? 'Range (und Tausche)' : 'Range', view.range),
     row('Gegen nur halten', view.versusHold, 'earnings-sum'),

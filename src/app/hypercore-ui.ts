@@ -3,6 +3,7 @@
 // spot and perps, swapping on HyperCore's spot market (tab Swap → HyperCore) and the switch between HyperEVM's small
 // and big blocks. What is sent is shown in full and confirmed (fingerprint or
 // PIN with the app lock) before it is signed; the signatures are made in the app (src/hypercore.ts).
+import type { WorthPart } from './worth-history.ts';
 import { Contract, formatUnits, parseUnits } from 'ethers';
 import { ERC20_ABI } from '../abis.ts';
 import { forgetBigBlocks } from '../chain.ts';
@@ -342,6 +343,16 @@ export class HyperCoreView {
   totalUsd(): number | undefined {
     if (!this.balances) return undefined;
     return this.holdings().reduce((sum, holding) => sum + (holding.usd ?? 0), 0) + (this.perp?.accountValue ?? 0) + this.vaults.reduce((sum, vault) => sum + vault.equity, 0);
+  }
+
+  /** What `totalUsd` is made of, for the history of the balance. */
+  worthParts(): WorthPart[] {
+    if (!this.balances) return [];
+    return [
+      ...this.holdings().flatMap((holding) => (holding.usd === undefined ? [] : [{ key: `core:${holding.token}`, usd: holding.usd, amount: holding.amount }])),
+      ...(this.perp?.accountValue ? [{ key: 'core:perps', usd: this.perp.accountValue }] : []),
+      ...this.vaults.map((vault) => ({ key: `core-vault:${vault.vault}`, usd: vault.equity })),
+    ];
   }
 
   // ------------------------------------------------------------------ wallet card

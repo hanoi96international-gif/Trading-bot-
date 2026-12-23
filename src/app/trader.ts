@@ -1902,6 +1902,47 @@ export class Trader {
     return this.heldBalance(chainId, getAddress(token), this.wallet.requireEngine().address);
   }
 
+  /**
+   * What an action costs the wallet: reads its gas coin and `tokens` now; the function it returns reads them again and
+   * tells how many dollars went out since (gas included), all at the prices of the start. Undefined without a price.
+   */
+  async spending(chainId: string, tokens: readonly TokenRef[]): Promise<() => Promise<number | undefined>> {
+    const me = this.wallet.requireEngine().address;
+    // a gas coin that is a token as well (Arc's USDC) shows in both balances: counted once
+    const coinIsToken = chainInfo(chainId)?.gasSymbol === 'USDC';
+    const list = [...new Map(tokens.map((token) => [token.address, token])).values()];
+    const read = async () => ({
+      gas: coinIsToken ? 0n : await this.wallet.provider(chainId).getBalance(me, this.wallet.requireEngine().sendLock(chainId).readTag),
+      amounts: await Promise.all(list.map((token) => this.balanceOf(chainId, token.address, me))),
+    });
+    try {
+      const weth = coinIsToken ? undefined : await this.wrappedGas(chainId);
+      const [before, gasUsd, prices] = await Promise.all([read(), weth && this.usd(chainId, weth.address), Promise.all(list.map((token) => this.usd(chainId, token.address)))]);
+      return async () => {
+        try {
+          const after = await read();
+          let usd = 0;
+          const out = before.gas - after.gas;
+          if (out !== 0n) {
+            if (gasUsd === undefined) return undefined;
+            usd += Number(formatUnits(out, 18)) * gasUsd;
+          }
+          for (const [i, token] of list.entries()) {
+            const gone = before.amounts[i]! - after.amounts[i]!;
+            if (gone === 0n) continue;
+            if (prices[i] === undefined) return undefined;
+            usd += Number(formatUnits(gone, token.decimals)) * prices[i]!;
+          }
+          return usd;
+        } catch {
+          return undefined;
+        }
+      };
+    } catch {
+      return async () => undefined;
+    }
+  }
+
   private async wrappedGas(chainId: string): Promise<TokenRef | undefined> {
     const oracle = await this.wallet.oracle(chainId);
     const address = oracle?.gasWethAddress ?? knownWeth(chainId);

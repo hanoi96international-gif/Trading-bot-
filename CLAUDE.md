@@ -33,7 +33,8 @@ aktualisieren.
 
 ### Übergabe (23.12.2026 nachts, dreißigster Stand): hier anfangen
 
-**Stand:** Auf `main` ist 1.67.0 (versionCode 98). Alles vom Branch ist released, kein Code liegt offen.
+**Stand:** Auf `main` ist 1.67.0 (versionCode 98), released und geprüft. **Auf dem Branch liegt angefangener Code für 1.68.0 (Gewinn/Verlust), noch nicht fertig
+und nicht released:** was fertig ist und was fehlt, steht in `notes/offene-punkte.md`, Teil 0, Punkt 4.
 
 **Die To-do-Liste ist `notes/offene-punkte.md`.** Sie gilt statt aller älteren Listen in `notes/verlauf.md`.
 

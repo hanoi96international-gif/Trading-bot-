@@ -723,7 +723,7 @@ export class Engine {
 
   // ---------------------------------------------------------------- actions from the app
 
-  addPosition(chainInput: unknown, input: unknown, dexInput: unknown = 'aero'): Promise<SlotStatus> {
+  addPosition(chainInput: unknown, input: unknown, dexInput: unknown = 'aero', opened?: { usd: number; at: number }): Promise<SlotStatus> {
     const chainId = parseChainId(this.opts.settings, chainInput);
     const positionId = parsePositionId(input);
     if (!isDexId(dexInput)) throw new ValidationError('Unbekannte DEX.');
@@ -731,10 +731,10 @@ export class Engine {
     if (!dexChainIds(this.opts.settings, dex, this.opts.contracts).includes(chainId)) {
       throw new ValidationError(`${dexInfo(dex).name} unterstützt die App auf ${chainLabel(chainId)} nicht.`);
     }
-    return this.exclusive(() => this.add(chainId, positionId, dex));
+    return this.exclusive(() => this.add(chainId, positionId, dex, opened));
   }
 
-  private async add(chainId: string, positionId: string, dex: DexId): Promise<SlotStatus> {
+  private async add(chainId: string, positionId: string, dex: DexId, opened?: { usd: number; at: number }): Promise<SlotStatus> {
     if (this.manages(chainId, positionId, dex)) {
       throw new ValidationError(`Position #${positionLabel(positionId)} auf ${chainLabel(chainId)} wird schon verwaltet.`);
     }
@@ -751,6 +751,7 @@ export class Engine {
     try {
       slot.bot = this.createBot(slot);
       await slot.bot.init();
+      if (opened) slot.bot.openedWith(opened.usd, opened.at);
     } catch (error) {
       storage.remove(stateKey(settings.id));
       if (error instanceof ConfigError) throw new UnmanageableError(error.message);

@@ -10,12 +10,15 @@ Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 2. **Einsatz:** „Und bei Einsatz 25% 50% 75% und Max auswählbar machen“. „Max“ muss Miete, Gebühren und ein fehlendes Bin-Array übrig lassen.
 3. Dabei aufgefallen: Die Kosten (Miete, Bin-Array) stehen klein im Fließtext, bei kleinen Beträgen sind sie ein großer Teil des Einsatzes (Wunsch des Nutzers:
    Kosten vorher und auffällig). Die erwartete APR gilt dort immer für 1.000 $, nicht für den eingetragenen Betrag.
-4. **Fehler, geht vor:** „Gewinn und Verlust beim gesamt Guthaben und einzelpositionen nicht korrekt“ (Fotos).
-   - **Gesamtguthaben, Ursache im Code gefunden, noch nicht nachgestellt:** `walletCard` (`ui.ts`) ruft `recordWorth` mit einem Schlüssel aus gelesenen Chains, „Solana
-     gelesen ja/nein“, „HyperCore ja/nein“ und Zahl der Vaults auf; ändert sich der Schlüssel, **verwirft `addWorth` (`worth-history.ts`) die ganze Aufzeichnung**.
-     Eine neue Chain, ein neuer Vault und vermutlich jeder Start (Solana ist erst später gelesen) setzen sie auf null. Deshalb steht unter „24 h“ nur „seit“ einer
-     Uhrzeit wenige Minuten vorher. Außerdem zählen Einzahlungen und Überweisungen heute als Gewinn bzw. Verlust: Es ist nur die Änderung des Werts.
-   - **Neue Solana-Position:** zählt erst ab dem fertigen Anlegen; was das Anlegen kostete (Tausch, Bin-Array), fehlt. Noch zu prüfen, ebenso die EVM-Positionen.
+4. **Fehler, geht vor:** „Gewinn und Verlust beim gesamt Guthaben und einzelpositionen nicht korrekt“ (Fotos). **In Arbeit auf dem Branch (Stand 23.12.2026 abends):**
+   - **Ursache Gesamtguthaben:** Die Aufzeichnung wurde verworfen, sobald sich die gelesenen Chains, Solana, HyperCore oder die Zahl der Vaults änderten, also bei jedem
+     Start der App. Ein- und Auszahlungen zählten als Gewinn bzw. Verlust. Chains nur mit Guthaben und ohne Position fehlten nach einem Start in der Summe.
+   - **Ursache Positionen:** Der Wert begann erst nach dem Anlegen. Tausch, Gebühren und auf Solana die Miete der Konten fehlten; in Pools mit SOL kann das bei kleinen
+     Beträgen ein großer Teil des Einsatzes sein (ein fehlendes Bin-Array kostet etwa 0,026 SOL und kommt nicht zurück).
+   - **Geschrieben:** `worth-history.ts` neu (Teile des Werts, `moneyMoved` erkennt Geld von außen, 8 Unit-Tests grün), Einbindung in `ui.ts`, `solana-ui.ts`, `hypercore-ui.ts`;
+     `beginWithMoneyIn` (`pnl.ts`), `opening` (`earnings.ts`), `openedWith` (`rebalancer.ts`), `Trader.spending`, `opened`/`flowIn`/`rentLamports` (`solana-positions.ts`).
+   - **Fehlt noch:** Unit-Tests für das Anlegen auf Solana und EVM, ganzer `npm test`, App-Test, `e2e`, `e2e:solana`, README, Release als 1.68.0. Bestehende Positionen
+     lassen sich nicht nachrechnen: Ihre Kosten vom Anlegen kennt die App nicht.
 5. **Design:** Solana-Positionen sollen „genau so vom Design aussehen wie die evm“ (Fotos beider Karten): Range-Block, Knöpfe mit Symbolen, Modus-Leiste, Erträge,
    Auto-Compound mit Knopf, Zusammensetzung des Werts, Verlauf, Einstellungen.
 

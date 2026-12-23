@@ -1,6 +1,7 @@
 // Solana in the app: the card on the overview (set up with a seed phrase, a key from Phantom or a new one; balances,
 // receive, send) and the mode "Solana" of the tab Swap (best of Jupiter, Raydium and Relay). The key is kept in the
 // app's vault next to the EVM key (see vault-secret.ts); only signed transactions leave the phone.
+import type { WorthPart } from './worth-history.ts';
 import { formatUnits } from 'ethers';
 import type { PostFn } from '../http.ts';
 import type { SolanaPoolRef } from '../pools.ts';
@@ -411,10 +412,32 @@ export class SolanaView {
     this.refresh(0);
   }
 
-  /** Dollar value of the Solana wallet with its positions (undefined: no wallet or not read yet). */
+  /** Dollar value of the Solana wallet with its positions and their rent (undefined: no wallet or not read yet). */
   totalUsd(): number | undefined {
     if (!this.wallet || !this.balances) return undefined;
-    return this.balances.totalUsd + this.positions.totalUsd();
+    return this.balances.totalUsd + this.positions.totalUsd() + (this.positions.rent().usd ?? 0);
+  }
+
+  /** Everything here is read and no position is on its way: the total may go into the history of the balance. */
+  settled(): boolean {
+    if (!this.wallet) return true;
+    return this.balances !== undefined && !this.positions.busy() && this.positions.list.every((slot) => !slot.mint || this.positions.view(slot.id) || this.positions.error(slot.id));
+  }
+
+  /** What `totalUsd` is made of, for the history of the balance. */
+  worthParts(): WorthPart[] {
+    if (!this.wallet || !this.balances) return [];
+    const { positions } = this;
+    const rent = positions.rent();
+    return [
+      ...this.balances.holdings.flatMap((holding) => (holding.usd === undefined ? [] : [{ key: `solana:${holding.mint}`, usd: holding.usd, amount: holding.uiAmount }])),
+      ...positions.list.flatMap((slot) => {
+        const usd = positions.worthUsd(slot.id);
+        const gain = positions.result(slot)?.pnl.find((entry) => entry.key === 'gesamt')?.amount;
+        return usd > 0 ? [{ key: `solana-pos:${slot.id}`, usd, ...(gain === undefined ? {} : { gain }) }] : [];
+      }),
+      ...(rent.usd ? [{ key: 'solana:rent', usd: rent.usd, amount: rent.sol }] : []),
+    ];
   }
 
   holdings(): SolanaHolding[] {
@@ -478,6 +501,7 @@ export class SolanaView {
     const rows = h('ul', { class: 'wallet-tokens solana-tokens' });
     const nfts = (balances?.holdings ?? []).filter(isNft).length;
     const inPositions = this.positions.totalUsd();
+    const rent = this.positions.rent();
     for (const holding of balances?.holdings ?? []) {
       if ((holding.mint !== NATIVE_SOL && holding.amount === 0n) || isNft(holding)) continue;
       rows.appendChild(
@@ -532,6 +556,13 @@ export class SolanaView {
       rows,
       this.stakingRow(),
       this.lendingRow(),
+      rent.sol > 0
+        ? h(
+            'p',
+            { class: 'small muted solana-rent' },
+            `Als Miete hinterlegt: ${amountText(rent.sol)} SOL${rent.usd === undefined ? '' : ` (${money(rent.usd)})`}. Sie kommt zurück, wenn du die Positionen auflöst.`,
+          )
+        : null,
       inPositions > 0 || nfts
         ? h(
             'p',
