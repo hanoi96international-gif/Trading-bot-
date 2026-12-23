@@ -4878,7 +4878,10 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     assert.equal((await d.npm.positions(oldId)).liquidity, oldLiquidity, 'die alte Position bleibt, wie sie ist');
     assert.ok(JSON.parse((await storage()).einstellungen!).slots.some((slot: { id: string }) => slot.id === moving!.id), 'und in der App');
     await moveTo(await tick(), 50);
-    // at the market's price the move goes on (exit, then the new position in the CL50 pool)
+    // at the market's price the move goes on (exit, then the new position in the CL50 pool); on its own the switcher looks
+    // again after half an hour
+    await gotoTab('Bots');
+    await card(switcher.id).getByRole('button', { name: 'Jetzt prüfen' }).click();
     await until('Umzug fertig', async () => (await history(switcher.id)).some((line) => /^ok\|WETH\/USDC ist umgezogen: neue Position #\d+ in Aero CL50/.test(line)), 240).catch(async (error: Error) => {
       console.log((await history(switcher.id)).join('\n'), (await botState(switcher.id)).note);
       throw error;
