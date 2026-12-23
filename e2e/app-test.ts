@@ -4380,6 +4380,9 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
   const solGuard = page.locator('.dialog', { hasText: 'Positions-Schutz anlegen' });
   await solGuard.waitFor();
   assert.match(await solGuard.getByLabel('Position', { exact: true }).locator('option:checked').innerText(), /GLDx\/USDC/);
+  await until('Ergebnis im Solana-Formular', async () => /Jetzt [+−][\d,]+\s%[\s\S]*Danach liegt alles in USDC/.test(await solGuard.innerText()), 30);
+  await shot('44d-solana-verlust-stop');
+  await solGuard.getByRole('button', { name: 'Auslöser Kurs-Grenze' }).click();
   await solGuard.getByLabel('Token, dessen Kurs zählt').selectOption({ label: 'GLDx' });
   const limitField = solGuard.getByLabel('Kurs-Grenze in Dollar');
   await until('Kurs von GLDx im Formular', async () => /3\d\d(,\d+)?\s\$/.test(await solGuard.innerText()), 30);
@@ -5242,15 +5245,29 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   const positionPick = dialog.getByLabel('Position', { exact: true });
   const optionValue = await positionPick.locator('option', { hasText: `#${guardedId}` }).getAttribute('value');
   await positionPick.selectOption(optionValue!);
+  // first the loss stop: what the position made so far, the limit, where everything goes and what that costs
+  const spaced = async (part: Locator) => (await part.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+  await until('Ergebnis im Formular', async () => /Jetzt [+−][\d,]+ % \([+−][\d.,]+ \$\)/.test(await spaced(dialog)), 60);
+  await dialog.getByRole('button', { name: 'Verlust 5 %' }).click();
+  await dialog.getByLabel('Verlust zählt ab').selectOption('now');
+  assert.match(await spaced(dialog), /Löst auf, wenn ab jetzt etwa [\d.,]+ \$ verloren sind[\s\S]*Danach liegt alles in USDC\. Kosten dabei: Gas und Tauschgebühr/);
+  await shot('38a-verlust-stop');
+  await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
+  const lossStop = await added(10);
+  assert.deepEqual([lossStop.trigger, lossStop.lossPercent, lossStop.lossFrom, lossStop.sell, lossStop.mode], ['loss', 5, 'now', true, 'test']);
+  await until('Verlust-Stop geprüft', async () => /Gewinn 0 % \(\+0,00 \$\) seit \d\d\.\d\d\. · löst bei 5 % Verlust aus|(Verlust|Gewinn) 0,\d+ % .* · löst bei 5 % Verlust aus/.test((await botState(lossStop.id)).note ?? ''), 90);
+  await card(lossStop.id).getByRole('button', { name: 'Bearbeiten' }).click();
+  dialog = page.locator('.dialog', { hasText: 'Positions-Schutz bearbeiten' });
+  await dialog.getByRole('button', { name: 'Auslöser Kurs-Grenze' }).click();
   await dialog.getByLabel('Token, dessen Kurs zählt').selectOption({ label: 'WETH' });
   const guardPrice = await formPrice(dialog);
   await dialog.getByLabel('Kurs-Grenze in Dollar').fill(priceText(guardPrice * 1.5));
-  await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Speichern', exact: true }).click();
   const guard = await added(10);
-  assert.equal(guard.mode, 'test');
+  assert.deepEqual([guard.id, guard.mode, guard.trigger], [lossStop.id, 'test', 'price']);
   await until('Schutz im Test', async () => (await history(guard.id)).some((line) => /^Test\|ok\|Test: WETH\/USDC auflösen \(Kurs-Grenze, WETH/.test(line)), 90);
   assert.ok((await d.npm.positions(guardedId)).liquidity > 0n, 'im Testmodus bleibt die Position');
-  await until('Hinweis auf der Karte', async () => /Im Testmodus ausgelöst bei/.test(await card(guard.id).innerText()), 10);
+  await until('Hinweis auf der Karte', async () => /Im Testmodus ausgelöst \(Kurs-Grenze/.test(await card(guard.id).innerText()), 10);
   await gotoTab('Positionen');
   const guardedCard = page.locator('section.position', { hasText: `#${guardedId}` });
   // the test run is done until "Bearbeiten": the card says it went off and that the position stays

@@ -8,7 +8,7 @@ import { USDC_MINT, WSOL_MINT } from '../src/solana/programs.ts';
 import { DEFAULT_WAIT_SECONDS, OLD_WAIT_SECONDS, SolanaPositionError, SolanaShortOfSol, loadSlots, shortOfSol } from '../src/app/solana-positions.ts';
 import { SolanaCandles, solanaRangeTable } from '../src/app/solana-market.ts';
 import { parseOrcaPosition } from '../src/solana/whirlpool.ts';
-import { OTHER_POOL, botOn, fakeOrca, memoryStorage } from './helpers/fake-orca.ts';
+import { OTHER_POOL, botOn, fakeOrca, memoryStorage, USDT_MINT } from './helpers/fake-orca.ts';
 
 const START = 1_800_000_000_000;
 const HOUR = 3_600_000;
@@ -238,6 +238,51 @@ test('Auflösen in einen Token: schließen, den anderen tauschen, die Position v
   const slot = await bot.positions.add({ dex: 'orca', mint: fake.position.mint, pool: fake.pool.address });
   await assert.rejects(bot.positions.exit(slot.id, () => undefined, WSOL_MINT), SolanaPositionError);
   assert.equal(slot.job, undefined);
+});
+
+test('Auflösen in einen Dollar-Token, den das Paar nicht hat: beide Seiten, eine nach der anderen; das Ergebnis zählt sie', async () => {
+  for (const way of ['ganz', 'eine Seite zu schlecht', 'Neustart dazwischen'] as const) {
+    const fake = fakeOrca();
+    const clock = { now: START };
+    const storage = memoryStorage();
+    let bot = botOn(fake, storage, clock);
+    const slot = await bot.positions.add({ dex: 'orca', mint: fake.position.mint, pool: fake.pool.address });
+    await bot.positions.readAll(0);
+    // (the played program pays no fees out)
+    const before = bot.positions.view(slot.id)!.valueUsd!;
+    if (way === 'eine Seite zu schlecht') fake.prices.set(fake.pool.mintA, fake.priceUsd() * 2);
+    // (the position holds one side only when the price left its range: some of the other one lies in the wallet for it)
+    fake.state.b += 50_000_000n;
+    slot.leftoverB = '50000000';
+    if (way === 'Neustart dazwischen') {
+      const swap = fake.trader.swap;
+      let calls = 0;
+      fake.trader.swap = (async (...args: Parameters<typeof swap>) => {
+        if (++calls >= 2) throw new Error('App beendet');
+        return swap(...args);
+      }) as typeof swap;
+      await bot.positions.requestExit(slot.id, USDT_MINT, 'Test');
+      assert.deepEqual(fake.state.sent, ['decrease', 'close', 'dollar'], 'die zweite Seite fehlt noch');
+      fake.trader.swap = swap;
+      clock.now += 120_000;
+      bot = botOn(fake, storage, clock);
+      await bot.positions.run();
+    } else await bot.positions.exit(slot.id, () => undefined, USDT_MINT);
+    assert.equal(bot.positions.list.length, 0, way);
+    if (way === 'eine Seite zu schlecht') {
+      assert.ok(fake.state.a > 0n && fake.state.b === 0n, 'nur USDC wurde getauscht');
+      assert.ok(bot.logs.some((text) => /Ein Token blieb ungetauscht/.test(text)), bot.logs.join('\n'));
+      continue;
+    }
+    assert.deepEqual(fake.state.sent, ['decrease', 'close', 'dollar', 'dollar'], way);
+    assert.deepEqual([fake.state.a, fake.state.b], [0n, 0n]);
+    const brought = Number(fake.state.dollars) / 1e6;
+    assert.ok(Math.abs(brought / (before + 50) - 1) < 0.02, `${way}: ${brought} $ statt ${before} + 50 $`);
+    // its last value in the record is what it brought
+    const ended = bot.positions.endedList.at(-1);
+    const last = ended?.stats?.samples.at(-1);
+    assert.ok(last && Math.abs(last.v / brought - 1) < 0.01, `${way}: ${last?.v} statt ${brought}`);
+  }
 });
 
 test('Schutz löst mitten im Rebalance aus: keine neue Position mehr, alles wird getauscht', async () => {

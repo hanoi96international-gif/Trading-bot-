@@ -165,9 +165,28 @@ export interface GuardBot extends BotCommon {
   trailPercent: number;
   /** Sells the token into the other one of the pair (else both tokens stay in the wallet). */
   sell: boolean;
+  /** Loss trigger: closes once the position lost this many percent … */
+  lossPercent?: number;
+  /** … since its record began, or since the protection was set. */
+  lossFrom?: 'start' | 'now';
+  /** Loss trigger, a pair without a stablecoin: both tokens are swapped into this one (a dollar token of the chain). */
+  zap?: string;
 }
 
-export type GuardTrigger = 'price' | 'trailing';
+/** `loss`: the position's own result, over all its rebalances, with fees, rewards, gas and swaps. */
+export type GuardTrigger = 'price' | 'trailing' | 'loss';
+
+/** What a position made at one moment (dollars), as its record says. */
+export interface GuardResult {
+  /** Profit or loss since the record began. */
+  amount: number;
+  percent?: number;
+  /** What it is worth now, and what was taken out (+) or put in (−) so far. */
+  value: number;
+  payout: number;
+  /** Start of its record. */
+  since?: number;
+}
 
 /**
  * Pool switcher: watches a position of the app and moves it into a clearly better pool of the same two tokens on the
@@ -275,7 +294,8 @@ export interface MoveTarget {
   apr: number;
 }
 
-export const GUARD_TRIGGER_NAMES: Record<GuardTrigger, string> = { price: 'Kurs-Grenze', trailing: 'Nachlaufender Schutz' };
+export const GUARD_TRIGGER_NAMES: Record<GuardTrigger, string> = { price: 'Kurs-Grenze', trailing: 'Nachlaufender Schutz', loss: 'Verlust-Stop' };
+export const GUARD_LOSS_CHOICES = [5, 10, 15, 20];
 
 /**
  * The learning trader ("Road to Glory", src/trading/): tests a library of well-known entries (trend following,
@@ -524,6 +544,8 @@ export interface BotState {
   /** Order: the condition held at this check (it fires at the next one if it still holds). */
   armedAt?: number;
   /** Trailing stop and trailing protection: highest price since the start. */
+  /** Loss trigger counted from when it was set: the position's result, value and payouts then. */
+  lossBase?: { at: number; amount: number; value: number; payout: number };
   peakUsd?: number;
   /** Order: what is left to sell or spend once it fired (base units), cut into actions within the limits. */
   orderLeft?: string;
@@ -816,6 +838,10 @@ export const MAX_FAILURES = 5;
 export const PROPOSAL_MS = 60 * 60_000;
 /** Price orders look at most this often (the app's cycle may come more often while it is open). */
 export const ORDER_CHECK_MS = 20_000;
+/** Two looks at a position's loss are at least this far apart before it is closed. */
+const LOSS_CONFIRM_MS = 75_000;
+/** A record that began after the protection was set and was not joined with the old one by then counts anew. */
+const RECORD_JOIN_MS = 30 * 60_000;
 export const GAS_CHECK_MS = 10 * 60_000;
 export const YIELD_CHECK_MS = 6 * 3_600_000;
 /** Another vault must stay this long clearly better before the yield bot moves. */
@@ -955,6 +981,9 @@ export function checkBot(bot: BotSettings): void {
         if (!positive(bot.priceUsd)) fail('Bitte eine Kurs-Grenze eingeben.');
       } else if (bot.trigger === 'trailing') {
         if (!(bot.trailPercent >= 1 && bot.trailPercent <= 90)) fail('Der Abstand zum Höchststand muss zwischen 1 und 90 % liegen.');
+      } else if (bot.trigger === 'loss') {
+        if (!(bot.lossPercent !== undefined && bot.lossPercent >= 1 && bot.lossPercent <= 90)) fail('Der Verlust muss zwischen 1 und 90 % liegen.');
+        if (bot.zap !== undefined && !((isToken(bot.zap) && bot.zap !== NATIVE) || isMint(bot.zap))) fail('Bitte wählen, in was am Ende getauscht wird.');
       } else fail('Bitte wählen, wann der Schutz auslöst.');
       return;
     case 'switch':
@@ -1279,12 +1308,12 @@ export function checkOrder(bot: OrderBot, state: BotState, price: number, now: n
 }
 
 /** The condition held at a check before as well, at least half a check interval ago: it fires now. */
-function confirmed(state: BotState, holds: boolean, now: number): boolean {
+function confirmed(state: BotState, holds: boolean, now: number, apartMs = ORDER_CHECK_MS / 2): boolean {
   if (!holds) {
     state.armedAt = undefined;
     return false;
   }
-  const fire = state.armedAt !== undefined && now - state.armedAt >= ORDER_CHECK_MS / 2;
+  const fire = state.armedAt !== undefined && now - state.armedAt >= apartMs;
   if (state.armedAt === undefined) state.armedAt = now;
   return fire;
 }
@@ -1302,6 +1331,41 @@ export function checkGuard(bot: GuardBot, state: BotState, price: number, now: n
   } else stopUsd = bot.priceUsd;
   const holds = price <= stopUsd;
   return { holds, fire: confirmed(state, holds, now), stopUsd };
+}
+
+/**
+ * How much the position lost, in percent of the money in it (negative: it gained). Since the protection was set: from
+ * the result and the value it had then (kept in `state.lossBase`), with what was put in later.
+ */
+export function guardLoss(bot: GuardBot, state: BotState, result: GuardResult, now: number): { percent: number; amount: number } | undefined {
+  if (bot.lossFrom !== 'now') return result.percent === undefined ? undefined : { percent: -result.percent, amount: result.amount };
+  // moved to another pool: its new record is joined with the old one within minutes; until then nothing is known
+  if (state.lossBase && (result.since ?? 0) > state.lossBase.at) {
+    if (now - result.since! < RECORD_JOIN_MS) return undefined;
+    state.lossBase = undefined;
+  }
+  state.lossBase ??= { at: now, amount: result.amount, value: result.value, payout: result.payout };
+  const { lossBase } = state;
+  const amount = result.amount - lossBase.amount;
+  const money = lossBase.value + Math.max(0, lossBase.payout - result.payout);
+  return money > 0 ? { percent: (-amount / money) * 100, amount } : undefined;
+}
+
+/**
+ * Whether the loss trigger fires: like the prices, only when it held at two checks in a row, here so far apart that they
+ * do not read the same price (the position's dollar prices are kept for a minute).
+ */
+export function checkGuardLoss(bot: GuardBot, state: BotState, loss: { percent: number }, now: number): OrderCheck {
+  const holds = loss.percent >= (bot.lossPercent ?? Infinity) - 1e-9;
+  return { holds, fire: confirmed(state, holds, now, LOSS_CONFIRM_MS) };
+}
+
+/** "Verlust 3,2 % (−32,10 $) seit Beginn · löst bei 5 % aus" */
+export function guardLossNote(bot: GuardBot, loss: { percent: number; amount: number }, check: OrderCheck, base?: { at: number }): string {
+  const part = percentText(Math.abs(Math.round(loss.percent * 100) / 100));
+  const amount = `${loss.amount < 0 ? '−' : '+'}${dollarText(Math.abs(loss.amount))}`;
+  const since = base ? `seit ${new Date(base.at).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })}` : 'seit Beginn';
+  return `${loss.percent > 0 ? 'Verlust' : 'Gewinn'} ${part} (${amount}) ${since} · löst bei ${percentText(bot.lossPercent ?? 0)} Verlust aus${check.holds && !check.fire ? ' · erfüllt, wird bei der nächsten Prüfung bestätigt' : ''}`;
 }
 
 /** What the protection waits for, for its card ("O 0,9120 $ · löst bei 0,80 $ aus"). */
@@ -1485,8 +1549,12 @@ export function botSummary(bot: BotSettings): string {
     case 'guard': {
       const token = tokenLabel(bot, bot.token);
       const when =
-        bot.trigger === 'trailing' ? `${token} ${percentText(bot.trailPercent)} unter seinen Höchstkurs fällt` : `${token} auf ${priceUsdText(bot.priceUsd)} fällt`;
-      return `Löst ${bot.pair} auf, wenn ${when}${bot.sell ? `, und tauscht in ${tokenLabel(bot, bot.other)}` : ''}`;
+        bot.trigger === 'loss'
+          ? `sie ${percentText(bot.lossPercent ?? 0)} verloren hat (${bot.lossFrom === 'now' ? 'ab dem Einschalten' : 'ab Beginn'}, mit Rebalances und Rewards)`
+          : bot.trigger === 'trailing'
+            ? `${token} ${percentText(bot.trailPercent)} unter seinen Höchstkurs fällt`
+            : `${token} auf ${priceUsdText(bot.priceUsd)} fällt`;
+      return `Löst ${bot.pair} auf, wenn ${when}${bot.zap ? `, und tauscht alles in ${tokenLabel(bot, bot.zap)}` : bot.sell ? `, und tauscht in ${tokenLabel(bot, bot.other)}` : ''}`;
     }
     case 'switch':
       return `Zieht ${bot.pair} in einen besseren Pool um${bot.crossChain ? ', auch auf andere Chains' : ''} (ab ${String(bot.minAdvantage).replace('.', ',')} Punkten mehr APR)`;
@@ -1557,11 +1625,11 @@ export const BOT_GUIDES: Record<BotKind, BotGuide> = {
       'Für alle, die automatisch handeln lassen wollen, ohne zu raten. Kein Bot wird ein perfekter Trader: bekannte Einstiege haben nach Kosten meist keinen dauerhaften Vorteil. Dann bleibt er auf dem Papier, und das ist gewollt.',
   },
   guard: {
-    short: 'Stop-Loss für eine Position: löst sie auf, wenn ein Token zu stark fällt, und tauscht ihn in den anderen Token des Paars.',
+    short: 'Stop-Loss für eine Position: löst sie auf, wenn sie zu viel verloren hat (mit allen Rebalances, Gebühren und Rewards) oder ein Token zu stark fällt, und tauscht in den Stablecoin.',
     when:
-      'Prüft bei jedem Durchlauf (im Hintergrund etwa jede Minute) den Kurs, höchstens 5 Sekunden alt. Er löst aus, wenn die Grenze bei zwei Prüfungen mindestens 10 Sekunden auseinander erreicht ist; bis dahin wartet ein automatischer Rebalance der Position.',
+      'Prüft bei jedem Durchlauf (im Hintergrund etwa jede Minute) den Kurs, höchstens 5 Sekunden alt. Er löst aus, wenn die Grenze bei zwei Prüfungen mindestens 10 Sekunden auseinander erreicht ist; bis dahin wartet ein automatischer Rebalance der Position. Beim Verlust-Stop zählt das Ergebnis der Position statt des Kurses, und die zwei Prüfungen liegen mindestens 75 Sekunden auseinander.',
     what:
-      'Nimmt die Position aus Gauge oder Farm, zieht die ganze Liquidität ab, holt Gebühren und Rewards und tauscht den fallenden Token in den anderen (meist den Stablecoin). Danach verwaltet die App die Position nicht mehr; sie steht unter „Beendete Positionen“.',
+      'Nimmt die Position aus Gauge oder Farm, zieht die ganze Liquidität ab, holt Gebühren und Rewards und tauscht den fallenden Token in den anderen (meist den Stablecoin). Der Verlust-Stop tauscht immer in einen Dollar-Token, auch wenn das Paar keinen hat. Danach verwaltet die App die Position nicht mehr und stellt sie nicht neu auf; sie steht unter „Beendete Positionen“.',
     safety:
       'Handelt auch über der Gasgrenze der Chain. Läge der Tausch mehr als 5 % unter dem Marktkurs (zu dünner Pool), bleibt der Token im Wallet und du bekommst eine Meldung. In der Mindest-Stakezeit eines Aero-Gauges verfallen die offenen AERO.',
     example: 'O/USDC mit Grenze 0,80 $ für O: fällt O darauf, liegt danach alles als USDC im Wallet, statt dass jeder Rebalance weiteres USDC in O tauscht.',
@@ -1715,11 +1783,17 @@ export function botExplanation(bot: BotSettings, ctx: ExplainContext): string[] 
       const token = tokenLabel(bot, bot.token);
       const other = tokenLabel(bot, bot.other);
       return [
-        bot.trigger === 'trailing'
+        bot.trigger === 'loss'
+          ? `Löst ${bot.pair} auf ${chain} auf, sobald die Position ${percentText(bot.lossPercent ?? 0)} verloren hat, gerechnet ${bot.lossFrom === 'now' ? 'ab dem Einschalten' : 'ab Beginn'}: Kurse, Gebühren, Rewards, alle Rebalances, Gas und Tauschkosten.`
+          : bot.trigger === 'trailing'
           ? `Merkt sich den Höchstkurs von ${token} seit dem Start und löst ${bot.pair} auf ${chain} auf, sobald der Kurs ${percentText(bot.trailPercent)} darunter liegt.`
           : `Löst ${bot.pair} auf ${chain} auf, sobald ${token} ${priceUsdText(bot.priceUsd)} oder weniger kostet.`,
-        bot.sell ? `Danach tauscht er ${token} in ${other}; ${other} bleibt im Wallet.` : `${token} und ${other} bleiben danach im Wallet.`,
-        'Damit ist der Schutz erledigt: die App verwaltet die Position nicht mehr.',
+        bot.zap
+          ? `Danach tauscht er beide Token in ${tokenLabel(bot, bot.zap)}.`
+          : bot.sell
+            ? `Danach tauscht er ${token} in ${other}; ${other} bleibt im Wallet.`
+            : `${token} und ${other} bleiben danach im Wallet.`,
+        'Damit ist der Schutz erledigt: die App verwaltet die Position nicht mehr und stellt sie nicht neu auf.',
       ];
     }
     case 'switch':

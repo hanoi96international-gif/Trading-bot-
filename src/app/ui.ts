@@ -60,7 +60,7 @@ import {
   windowApy,
   transferFeeRefuses,
 } from '../pools.ts';
-import { DEX_NAMES as SOLANA_DEX_NAMES, SOLANA_DOLLARS, type SolanaDex, solanaPoolRef } from './solana-positions.ts';
+import { DEX_NAMES as SOLANA_DEX_NAMES, SOLANA_DOLLARS, SOLANA_USDC, type SolanaDex, solanaPoolRef } from './solana-positions.ts';
 import { pipsText } from '../uniswap-v4.ts';
 import { feeStrips, hookFeeBox, hookFeeOfPlan } from './hook-fee-ui.ts';
 import { SOLANA_DEXES, poolUrl as solanaPoolUrl } from './solana-positions-ui.ts';
@@ -5631,7 +5631,12 @@ export class AppUi {
     const engine = this.engine;
     if (!engine) return [];
     const out: BotPosition[] = [];
-    const solana: BotPosition[] = this.solanaView.positions.list.flatMap((slot) => {
+    const { positions } = this.solanaView;
+    const resultOf = (result: PositionResult | undefined): { result?: BotPosition['result'] } => {
+      const total = result?.asOf === undefined ? result?.pnl.find((entry) => entry.key === 'gesamt') : undefined;
+      return result && total?.percent !== undefined && result.unit === 'USD' ? { result: { percent: total.percent, amount: total.amount, value: result.value, since: result.since } } : {};
+    };
+    const solana: BotPosition[] = positions.list.flatMap((slot) => {
       const view = this.solanaView.positions.view(slot.id);
       if (!view?.position || view.position.liquidity === 0n || view.notOwned) return [];
       const tokens = [view.tokenA, view.tokenB].map((token) => ({ address: token.mint, symbol: token.symbol }));
@@ -5643,7 +5648,9 @@ export class AppUi {
           pair: tokens.map((token) => token.symbol).join('/'),
           label: SOLANA_DEX_NAMES[slot.dex],
           tokens,
-          ...(stable >= 0 ? { stable } : {}),
+          ...(stable >= 0 ? { stable } : { dollar: { address: SOLANA_USDC, symbol: 'USDC' } }),
+          ...resultOf(positions.result(slot)),
+          ...(view.feeRate !== undefined ? { feePercent: view.feeRate / 10_000 } : {}),
           solana: true,
           solanaRef: solanaPoolRef(slot, view),
         },
@@ -5657,13 +5664,18 @@ export class AppUi {
         { address: addresses[0]!, symbol: view.token0 },
         { address: addresses[1]!, symbol: view.token1 },
       ];
+      const stable = poolStableIndex(slot.chainId, tokens);
+      const dollar = knownStables(slot.chainId)[0];
       out.push({
         slotId: slot.id,
         chainId: slot.chainId,
         pair: `${view.token0}/${view.token1}`,
         label: slot.label,
         tokens,
-        stable: poolStableIndex(slot.chainId, tokens),
+        stable,
+        ...(stable === undefined && dollar ? { dollar: { address: dollar, symbol: this.symbolOn(slot.chainId, dollar) } } : {}),
+        ...resultOf(slot.result),
+        ...(view.hookFee || view.feeTier !== undefined ? { feePercent: (view.hookFee?.totalPips ?? view.feeTier!) / 10_000 } : {}),
         ref: { dex: slotDex(slot.settings), fee: view.feeTier, tickSpacing: view.tickSpacing, feePool: view.feePool, address: view.pool },
       });
     }
@@ -6880,7 +6892,7 @@ export class AppUi {
         h('p', {}, `${value ? `Zusammen gerade etwa ${money(value)}. ` : ''}Der Bot zieht jede Position ganz ab, holt Gebühren und Rewards ab und legt keine neue an.`),
         h('ul', { class: 'small close-all-list' }, ...names.map((name) => h('li', {}, name))),
         h('label', { class: 'field' }, h('span', {}, 'Auszahlen als'), payout),
-        h('p', { class: 'small muted' }, 'In Dollar: Der Bot tauscht im Pool der Position oder danach über den besten Weg. Was beim Tausch zu viel verlöre oder das Gas nicht wert ist, bleibt im Wallet. Auf Solana geht das nur bei Paaren mit einem Dollar-Token, die anderen kommen als beide Token.'),
+        h('p', { class: 'small muted' }, 'In Dollar: Der Bot tauscht im Pool der Position oder danach über den besten Weg. Was beim Tausch zu viel verlöre oder das Gas nicht wert ist, bleibt im Wallet.'),
         locked.length ? h('p', { class: 'small warning' }, `Mindest-Stakezeit: Bei ${locked.length === 1 ? 'einer Position' : `${locked.length} Positionen`} verfallen dabei Rewards.`) : null,
         unread.length ? h('p', { class: 'small warning' }, `Nicht dabei, weil gerade nicht gelesen: ${unread.map((slot) => `${slot.bot?.pair ?? slot.label} (${slot.chainName})`).join(', ')}.`) : null,
       ],
@@ -6915,7 +6927,7 @@ export class AppUi {
     const { positions } = this.solanaView;
     for (const id of solana) {
       const view = positions.view(id);
-      const to = dollar ? [view?.tokenA, view?.tokenB].find((token) => token && SOLANA_DOLLARS.has(token.mint))?.mint : undefined;
+      const to = dollar ? [view?.tokenA, view?.tokenB].find((token) => token && SOLANA_DOLLARS.has(token.mint))?.mint ?? SOLANA_USDC : undefined;
       asked++;
       // one after the other; a step that fails stays at its card and goes on by itself
       void positions.requestExit(id, to, 'Alle auflösen').catch(() => undefined);

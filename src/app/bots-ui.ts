@@ -7,6 +7,7 @@ import {
   BOT_KIND_NAMES,
   BOT_MODE_NAMES,
   BotSettingsError,
+  GUARD_LOSS_CHOICES,
   GUARD_TRIGGER_NAMES,
   type GuardTrigger,
   MAX_ACTIONS_PER_DAY,
@@ -138,6 +139,12 @@ export interface BotPosition {
   tokens: { address: string; symbol: string }[];
   /** Index of the pair's stablecoin, if it has one. */
   stable?: number;
+  /** A pair without a stablecoin: the dollar token of its chain the loss stop swaps into. */
+  dollar?: { address: string; symbol: string };
+  /** What it made since its record began, with every rebalance, fees, rewards and costs (dollars, percent). */
+  result?: { percent: number; amount: number; value: number; since: number };
+  /** Fee of a swap in its pool (percent). */
+  feePercent?: number;
   /** A position on Solana (its own bot keeps it). */
   solana?: boolean;
   /** Its pool on Solana, to compare it with the pool finder's (the pool switcher). */
@@ -1346,8 +1353,8 @@ export class BotsView {
           ),
         );
         const current = () => positions.find((position) => position.slotId === positionSelect.value);
-        let trigger: GuardTrigger = guard?.trigger ?? 'price';
-        const triggers: GuardTrigger[] = ['price', 'trailing'];
+        let trigger: GuardTrigger = guard?.trigger ?? 'loss';
+        const triggers: GuardTrigger[] = ['loss', 'price', 'trailing'];
         const triggerButtons = triggers.map((value) => {
           const button = h('button', { type: 'button', class: value === trigger ? 'active' : '', 'aria-label': `Auslöser ${GUARD_TRIGGER_NAMES[value]}` }, GUARD_TRIGGER_NAMES[value]);
           button.addEventListener('click', () => {
@@ -1366,6 +1373,60 @@ export class BotsView {
         sellTitle.append('Tauschen', sellSub);
         const priceField = field('Auflösen bei Kurs (in $) oder darunter', priceInput);
         const trailField = field('Abstand unter dem Höchstkurs (%)', trail);
+        // the loss stop: the position's own result, whatever its tokens do
+        const loss = h('input', { type: 'text', inputmode: 'decimal', value: numInput(guard?.lossPercent ?? 10), 'aria-label': 'Verlust in Prozent', autocomplete: 'off' });
+        const lossChips = h(
+          'div',
+          { class: 'bots-loss-chips' },
+          ...GUARD_LOSS_CHOICES.map((value) =>
+            h('button', { type: 'button', class: 'secondary small', 'aria-label': `Verlust ${value} %`, onclick: () => {
+              loss.value = String(value);
+              showLoss();
+            } }, `${value} %`),
+          ),
+        );
+        const lossFrom = h(
+          'select',
+          { 'aria-label': 'Verlust zählt ab' },
+          h('option', { value: 'start', selected: guard?.lossFrom !== 'now' }, 'Ab Beginn der Position'),
+          h('option', { value: 'now', selected: guard?.lossFrom === 'now' }, 'Ab jetzt'),
+        );
+        const lossNow = h('div', { class: 'bots-loss-now' });
+        const lossFields = h('div', { class: 'bots-loss' }, field('Auflösen ab diesem Verlust (%)', loss), lossChips, field('Verlust zählt', lossFrom), lossNow);
+        /** The dollar token everything ends in: the pair's own, or the chain's. */
+        const dollarOf = (position: BotPosition | undefined) => (position?.stable !== undefined ? position.tokens[position.stable] : position?.dollar);
+        const showLoss = () => {
+          const position = current();
+          const limit = parseNumber(loss.value);
+          const { result } = position ?? {};
+          const dollar = dollarOf(position);
+          const fromNow = lossFrom.value === 'now';
+          const hit = !fromNow && result !== undefined && limit > 0 && -result.percent >= limit;
+          const fee = result && position?.feePercent !== undefined ? (result.value * position.feePercent) / 100 : undefined;
+          lossNow.replaceChildren(
+            ...[
+              result
+                ? h(
+                    'p',
+                    { class: 'big' },
+                    glue(`Jetzt ${result.percent < 0 ? '−' : '+'}${percentText(Math.abs(Math.round(result.percent * 100) / 100))} (${result.amount < 0 ? '−' : '+'}${dollarText(Math.abs(result.amount))})`),
+                  )
+                : h('p', { class: 'small warning' }, 'Das Ergebnis dieser Position ist gerade nicht bekannt. Der Schutz wartet, bis es gelesen ist.'),
+              limit > 0 && result ? h('p', { class: 'small' }, glue(fromNow ? `Löst auf, wenn ab jetzt etwa ${dollarText((result.value * limit) / 100)} verloren sind.` : `Löst auf, sobald der Verlust ${percentText(limit)} erreicht.`)) : null,
+              hit ? h('p', { class: 'alert warn small' }, 'So viel hat die Position schon verloren: Er würde sofort auflösen. Nimm eine höhere Grenze oder „Ab jetzt“.') : null,
+              h('p', { class: 'small muted' }, 'Zählt alles mit: Kurse, Gebühren, Rewards, jeden Rebalance, Gas und Tauschkosten. Ein- und Auszahlungen zählen nicht als Gewinn oder Verlust. Positionen aus der Zeit vor Version 1.68.0 können beim Beginn ungenau sein; dann nimm „Ab jetzt“.'),
+              dollar
+                ? h(
+                    'p',
+                    { class: 'bots-loss-cost' },
+                    glue(`Danach liegt alles in ${dollar.symbol}. Kosten dabei: Gas und Tauschgebühr${fee !== undefined ? `, höchstens etwa ${dollarText(fee * (position!.stable === undefined ? 2 : 1))}` : ''}.`),
+                  )
+                : h('p', { class: 'small warning' }, 'Auf dieser Chain kennt die App keinen Dollar-Token: Beide Token bleiben im Wallet.'),
+            ].flatMap((line) => line ?? []),
+          );
+        };
+        loss.addEventListener('input', showLoss);
+        lossFrom.addEventListener('change', showLoss);
         const otherOf = (position: BotPosition | undefined, token: string) => position?.tokens.find((entry) => entry.address.toLowerCase() !== token.toLowerCase());
         const showPrice = () => {
           now.textContent = '';
@@ -1402,11 +1463,16 @@ export class BotsView {
           );
           showPrice();
         };
+        const tokenField = field('Token, dessen Kurs zählt', tokenPick);
+        const sellLine = h('label', { class: 'switch' }, sellTitle, sell, h('span', { class: 'slider' }));
         const showTrigger = () => {
           triggerButtons.forEach((button, index) => button.classList.toggle('active', triggers[index] === trigger));
           priceField.classList.toggle('hidden', trigger !== 'price');
           trailField.classList.toggle('hidden', trigger !== 'trailing');
+          lossFields.classList.toggle('hidden', trigger !== 'loss');
+          for (const part of [tokenField, now, sellLine]) part.classList.toggle('hidden', trigger === 'loss');
           showPrice();
+          showLoss();
         };
         positionSelect.addEventListener('change', fillTokens);
         tokenPick.addEventListener('change', showPrice);
@@ -1416,11 +1482,12 @@ export class BotsView {
             ? field('Position', positionSelect)
             : h('p', { class: 'alert warn small' }, 'Noch keine Position in der App. Lege erst eine an (Reiter Pools oder Positionen).'),
           h('div', { class: 'field' }, h('span', {}, 'Auslösen bei'), h('div', { class: 'segmented compact bots-triggers' }, ...triggerButtons)),
-          field('Token, dessen Kurs zählt', tokenPick),
+          lossFields,
+          tokenField,
           priceField,
           trailField,
           now,
-          h('label', { class: 'switch' }, sellTitle, sell, h('span', { class: 'slider' })),
+          sellLine,
           h(
             'p',
             { class: 'small muted' },
@@ -1436,6 +1503,33 @@ export class BotsView {
           const other = otherOf(position, token);
           if (!token || !other) throw new Error('Bitte den Token wählen, dessen Kurs zählt.');
           for (const entry of position.tokens) labels[entry.address.toLowerCase()] = entry.symbol;
+          if (trigger === 'loss') {
+            const dollar = position.stable === undefined ? position.dollar : undefined;
+            // (a protection whose position is not read right now keeps what it was set to)
+            const zap = dollar?.address ?? (position.stable === undefined ? guard?.zap : undefined);
+            if (dollar) labels[dollar.address.toLowerCase()] = dollar.symbol;
+            const lossPercent = parseNumber(loss.value);
+            const from = lossFrom.value === 'now' ? 'now' : 'start';
+            if (from === 'start' && position.result && lossPercent > 0 && -position.result.percent >= lossPercent) {
+              throw new Error('So viel hat die Position schon verloren: Er würde sofort auflösen. Bitte eine höhere Grenze oder „Ab jetzt“ wählen.');
+            }
+            const falling = position.stable !== undefined ? position.tokens[1 - position.stable]! : (position.tokens.find((entry) => sameToken(entry.address, token)) ?? position.tokens[0]!);
+            return {
+              ...common(position.chainId),
+              kind: 'guard',
+              slotId: position.slotId,
+              pair: position.pair,
+              trigger,
+              token: falling.address,
+              other: otherOf(position, falling.address)!.address,
+              priceUsd: 0,
+              trailPercent: parseNumber(trail.value) || 15,
+              sell: position.stable !== undefined,
+              lossPercent,
+              lossFrom: from,
+              ...(zap ? { zap } : {}),
+            };
+          }
           return {
             ...common(position.chainId),
             kind: 'guard',
@@ -2034,12 +2128,14 @@ export class BotsView {
           chainId: position?.chainId ?? chainId,
           slotId: position?.slotId ?? '',
           pair: position?.pair ?? '',
-          trigger: 'price',
+          trigger: 'loss',
           token: '',
           other: '',
           priceUsd: 0,
           trailPercent: 15,
           sell: true,
+          lossPercent: 10,
+          lossFrom: 'start',
         };
       }
       case 'switch': {

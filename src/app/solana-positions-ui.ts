@@ -42,6 +42,8 @@ import {
   type SolanaPositions,
   type SolanaSlot,
   type TokenSide,
+  SOLANA_DOLLARS,
+  SOLANA_USDC,
   rangeOf,
   solanaPoolRef,
 } from './solana-positions.ts';
@@ -820,13 +822,15 @@ export class SolanaPositionsView {
       h('option', { value: '' }, `Beide Token (${view.tokenA.symbol} und ${view.tokenB.symbol})`),
       h('option', { value: view.tokenA.mint }, `Alles in ${view.tokenA.symbol}`),
       h('option', { value: view.tokenB.mint }, `Alles in ${view.tokenB.symbol}`),
+      // a pair without a dollar token: both go into USDC
+      SOLANA_DOLLARS.has(view.tokenA.mint) || SOLANA_DOLLARS.has(view.tokenB.mint) ? null : h('option', { value: SOLANA_USDC }, 'Alles in USDC (zwei Tausche)'),
     );
     this.hooks.openDialog(
       'Position auflösen',
       [
         h('p', {}, 'Alles abziehen, Gebühren und Rewards abholen und die Position schließen. Die Token und die Miete der Position kommen ins Wallet.'),
         h('label', { class: 'field' }, h('span', {}, 'Auszahlen als'), payout),
-        h('p', { class: 'small muted' }, 'Getauscht wird über das beste Angebot von Jupiter, Raydium und Relay; läge es mehr als 5 % unter dem Marktkurs, bleiben beide Token im Wallet.'),
+        h('p', { class: 'small muted' }, 'Getauscht wird über das beste Angebot von Jupiter, Raydium und Relay; läge es mehr als 5 % unter dem Marktkurs, bleibt der Token im Wallet.'),
       ],
       'Auflösen',
       () => {

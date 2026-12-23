@@ -204,8 +204,8 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     updatePosition: (id: string, patch: Record<string, unknown>) => world.updated.push({ id, patch }),
     exitPending: (id: string) => world.exits.some((exit) => exit.id === id),
     holdRebalance: (id: string, until: number | undefined) => world.holds.set(id, until),
-    requestExit: (id: string, to?: string, reason?: string) => {
-      world.exits.push({ id, to, reason });
+    requestExit: (id: string, to?: string, reason?: string, zap?: string) => {
+      world.exits.push({ id, to, reason, ...(zap ? { zap } : {}) });
       return 'Auflösen angefordert.';
     },
   } as unknown as Engine;
@@ -1390,7 +1390,7 @@ test('bot runner: the protection in the test mode only says when it would close;
   assert.equal(world.exits.length, 0);
   assert.equal(state.done, true);
   assert.match(state.history[0]!.text, /^Test: WETH\/USDC auflösen \(Nachlaufender Schutz, WETH 3\.100,00 \$\)$/);
-  assert.match(state.note!, /Im Testmodus ausgelöst bei 3\.100,00 \$: die Position bleibt/);
+  assert.match(state.note!, /Im Testmodus ausgelöst \(Nachlaufender Schutz, WETH 3\.100,00 \$\): die Position bleibt/);
   // „Bearbeiten“ starts it again (here: automatic)
   world.runner.update(guardBot({ mode: 'auto', trigger: 'trailing', priceUsd: 0 }));
   const again = world.runner.state('bot-guard-1');
@@ -1417,6 +1417,98 @@ test('bot runner: a proposal of the protection keeps the rebalance waiting; a dr
   assert.equal(world.holds.get('pos-8453-7'), undefined);
   assert.equal(world.runner.state('bot-guard-1').retryAt, now + 3_600_000);
   assert.equal(world.exits.length, 0);
+});
+
+test('bot runner: the loss stop closes a position by its own result; not while a rebalance runs or the value is old', async () => {
+  const total = (percent: number, extra: Record<string, unknown> = {}) => ({ unit: 'USD', value: 3000 * (1 + percent / 100), since: START - 86_400_000, pnl: [{ key: 'gesamt', label: 'Gesamt', amount: 30 * percent, percent, base: 3000, partial: false }], ...extra });
+  const slotWith = (result: unknown, bot: Record<string, unknown> = {}) => {
+    const slot = positionSlot() as Record<string, any>;
+    return { ...slot, result, bot: { ...slot.bot, ...bot } };
+  };
+  const world = makeWorld([guardBot({ trigger: 'loss', priceUsd: 0, lossPercent: 5, lossFrom: 'start' })]);
+  const state = () => world.runner.state('bot-guard-1');
+  world.slots = [slotWith(total(-3))];
+  await world.runner.run();
+  assert.equal(state().note, 'Verlust 3 % (−90,00 $) seit Beginn · löst bei 5 % Verlust aus');
+  // a token that falls alone closes nothing: only the result counts
+  world.prices.set(WETH.toLowerCase(), 100);
+  now += 120_000;
+  await world.runner.run();
+  assert.equal(world.exits.length, 0);
+  // the tokens are on their way: the value would be wrong
+  world.slots = [slotWith(total(-60), { rebalance: { kind: 'rebalance' } })];
+  now += 120_000;
+  await world.runner.run();
+  assert.match(state().note!, /Ein Vorgang läuft/);
+  world.slots = [slotWith(total(-60, { asOf: START }))];
+  now += 120_000;
+  await world.runner.run();
+  now += 120_000;
+  await world.runner.run();
+  assert.equal(world.exits.length, 0, 'mit einem alten Wert nie');
+  world.slots = [slotWith(total(-60, { unit: 'WETH' }))];
+  now += 120_000;
+  await world.runner.run();
+  assert.match(state().note!, /fehlt ein Dollarkurs/);
+  // the limit: armed, the rebalance waits, closed at a look with another price
+  world.slots = [slotWith(total(-5.4))];
+  now += 120_000;
+  await world.runner.run();
+  assert.equal(world.holds.get('pos-8453-7'), now + 3 * 60_000, 'kein Rebalance mehr');
+  now += 40_000;
+  await world.runner.run();
+  assert.equal(world.exits.length, 0);
+  now += 40_000;
+  await world.runner.run();
+  assert.deepEqual(world.exits, [{ id: 'pos-8453-7', to: USDC, reason: 'Positions-Schutz: Verlust-Stop, 5,4 % Verlust' }]);
+  assert.equal(state().done, true);
+  assert.match(state().history[0]!.text, /WETH\/USDC wird aufgelöst \(Verlust-Stop, 5,4 % Verlust\), WETH wird in USDC getauscht/);
+
+  // a pair without a dollar token: everything into the chain's stablecoin; the limit changed on the way keeps its start
+  const other = makeWorld([guardBot({ trigger: 'loss', priceUsd: 0, lossPercent: 20, lossFrom: 'now', sell: false, zap: USDC })]);
+  other.slots = [slotWith(total(-10))];
+  await other.runner.run();
+  now += 60_000;
+  other.slots = [slotWith(total(-16))];
+  await other.runner.run();
+  assert.match(other.runner.state('bot-guard-1').note!, /^Verlust 6,67 % \(−180 \$\) seit/);
+  other.runner.update(guardBot({ trigger: 'loss', priceUsd: 0, lossPercent: 5, lossFrom: 'now', sell: false, zap: USDC }));
+  await other.runner.run();
+  now += 80_000;
+  await other.runner.run();
+  assert.deepEqual(other.exits, [{ id: 'pos-8453-7', to: undefined, reason: 'Positions-Schutz: Verlust-Stop, 6,7 % Verlust', zap: USDC }]);
+});
+
+test('bot runner: the loss stop on Solana reads the result of its own bot and closes into the dollar token', async () => {
+  const MINT = 'So11111111111111111111111111111111111111112';
+  const JUP = 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN';
+  const SOLANA_USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const world = makeWorld([guardBot({ chainId: '792703809', slotId: 'sol-orca-1', pair: 'SOL/JUP', token: JUP, other: MINT, trigger: 'loss', priceUsd: 0, lossPercent: 10, lossFrom: 'start', sell: false, zap: SOLANA_USDC })]);
+  const exits: unknown[] = [];
+  let percent = -4;
+  let list: { id: string }[] = [{ id: 'sol-orca-1' }];
+  (world.runner as unknown as { hooks: { solana: unknown } }).hooks.solana = {
+    get list() {
+      return list;
+    },
+    // no price for JUP: the loss stop does not need it
+    guardLook: async () => ({ view: { position: {}, tokenA: { mint: MINT, symbol: 'SOL' }, tokenB: { mint: JUP, symbol: 'JUP' }, valueUsd: 900 }, priceUsd: undefined }),
+    result: () => ({ unit: 'USD', value: 900, since: START, pnl: [{ key: 'gesamt', label: 'Gesamt', amount: percent * 10, percent, base: 1000, partial: false }] }),
+    exitPending: () => false,
+    holdRebalance: () => undefined,
+    requestExit: async (id: string, to: string | undefined, reason: string) => {
+      exits.push({ id, to, reason });
+      list = [];
+    },
+  };
+  await world.runner.run();
+  assert.equal(world.runner.state('bot-guard-1').note, 'Verlust 4 % (−40,00 $) seit Beginn · löst bei 10 % Verlust aus');
+  percent = -12;
+  now += 60_000;
+  await world.runner.run();
+  now += 80_000;
+  await world.runner.run();
+  assert.deepEqual(exits, [{ id: 'sol-orca-1', to: SOLANA_USDC, reason: 'Positions-Schutz: Verlust-Stop, 12 % Verlust' }]);
 });
 
 test('bot runner: the protection of a Solana position closes it over the Solana bot; no answer of the node is no failure', async () => {

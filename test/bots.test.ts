@@ -35,6 +35,9 @@ import {
   emptyState,
   everyText,
   gasTopUpUsd,
+  checkGuardLoss,
+  guardLoss,
+  guardLossNote,
   guardNote,
   limitProblem,
   loadBots,
@@ -384,6 +387,37 @@ test('bots: texts of the cards', () => {
   assert.deepEqual([1, 4, 24, 72, 168].map(everyText), ['stündlich', 'alle 4 Stunden', 'täglich', 'alle 3 Tage', 'wöchentlich']);
 });
 
+test('bots: the loss stop counts the position\'s own result, from its start or from now, with money put in later', () => {
+  const stop = (patch: Partial<GuardBot> = {}) => guard({ trigger: 'loss', priceUsd: 0, lossPercent: 10, lossFrom: 'start', ...patch });
+  checkBot(stop());
+  checkBot(stop({ zap: USDC }));
+  throwsSetting(stop({ lossPercent: 0.5 }), /zwischen 1 und 90/);
+  throwsSetting(stop({ lossPercent: undefined }), /zwischen 1 und 90/);
+  throwsSetting(stop({ zap: 'dollar' }), /getauscht wird/);
+  // from the start: the result as the position's card shows it
+  let state = emptyState();
+  assert.deepEqual(guardLoss(stop(), state, { amount: -50, percent: -5, value: 950, payout: 0 }, NOON), { percent: 5, amount: -50 });
+  assert.equal(guardLoss(stop(), state, { amount: -50, value: 950, payout: 0 }, NOON), undefined, 'ohne Prozent keine Entscheidung');
+  // confirmed only when two looks do not share one cached price
+  assert.deepEqual(checkGuardLoss(stop(), state, { percent: 9.99 }, NOON), { holds: false, fire: false });
+  assert.deepEqual(checkGuardLoss(stop(), state, { percent: 10 }, NOON), { holds: true, fire: false });
+  assert.equal(checkGuardLoss(stop(), state, { percent: 11 }, NOON + 40_000).fire, false);
+  assert.equal(checkGuardLoss(stop(), state, { percent: 11 }, NOON + 80_000).fire, true);
+  // from now: what it lost before does not count
+  state = emptyState();
+  const now = stop({ lossFrom: 'now' });
+  assert.deepEqual(guardLoss(now, state, { amount: -300, percent: -30, value: 700, payout: 0, since: NOON - HOUR }, NOON), { percent: -0, amount: 0 });
+  assert.deepEqual(guardLoss(now, state, { amount: -335, percent: -33.5, value: 665, payout: 0, since: NOON - HOUR }, NOON + HOUR), { percent: 5, amount: -35 });
+  // 700 $ put in on top (no loss): the same 35 $ are half as much of the money now
+  assert.deepEqual(guardLoss(now, state, { amount: -335, value: 1365, payout: -700, since: NOON - HOUR }, NOON + HOUR), { percent: 2.5, amount: -35 });
+  // moved to another pool: nothing is known until the records are joined; never joined, it counts from there
+  assert.equal(guardLoss(now, state, { amount: 0, value: 1365, payout: 0, since: NOON + HOUR }, NOON + HOUR + 60_000), undefined);
+  assert.deepEqual(guardLoss(now, state, { amount: -10, value: 1355, payout: 0, since: NOON + HOUR }, NOON + 2 * HOUR), { percent: -0, amount: 0 });
+  assert.equal(guardLossNote(stop(), { percent: 5.123, amount: -51.2 }, { holds: false, fire: false }), 'Verlust 5,12 % (−51,20 $) seit Beginn · löst bei 10 % Verlust aus');
+  assert.match(guardLossNote(now, { percent: -2, amount: 20 }, { holds: false, fire: false }, state.lossBase), /^Gewinn 2 % \(\+20,00 \$\) seit \d\d\.\d\d\. · löst bei 10 % Verlust aus$/);
+  assert.equal(botSummary(stop()), 'Löst O/USDC auf, wenn sie 10 % verloren hat (ab Beginn, mit Rebalances und Rewards), und tauscht in USDC');
+});
+
 test('bots: the protection of a position fires at its price or below its highest price, twice in a row', () => {
   checkBot(guard());
   checkBot(guard({ trigger: 'trailing', priceUsd: 0 }));
@@ -433,7 +467,7 @@ test('bots: explanations name the settings in whole sentences', () => {
   assert.deepEqual(botExplanation(guard(), CTX), [
     'Löst O/USDC auf Base auf, sobald O 0,8 $ oder weniger kostet.',
     'Danach tauscht er O in USDC; USDC bleibt im Wallet.',
-    'Damit ist der Schutz erledigt: die App verwaltet die Position nicht mehr.',
+    'Damit ist der Schutz erledigt: die App verwaltet die Position nicht mehr und stellt sie nicht neu auf.',
   ]);
   assert.equal(botExplanation(guard({ sell: false, trigger: 'trailing' }), CTX)[1], 'O und USDC bleiben danach im Wallet.');
   assert.equal(botSummary(guard()), 'Löst O/USDC auf, wenn O auf 0,8 $ fällt, und tauscht in USDC');

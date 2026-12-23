@@ -168,12 +168,14 @@ export function profitAndLoss(stats: Stats, current: number, now: number): PnlVa
       else break;
     }
     const amount = current - base.v + (stats.payout - base.p) - (stats.gas - base.g);
+    // money put in since then is part of what the result is measured by
+    const money = base.v + Math.max(0, base.p - stats.payout);
     return {
       key,
       label,
       amount,
-      base: base.v,
-      percent: base.v > 0 ? (amount / base.v) * 100 : undefined,
+      base: money,
+      percent: money > 0 ? (amount / money) * 100 : undefined,
       partial: Number.isFinite(ms) && first.t > start,
     };
   });

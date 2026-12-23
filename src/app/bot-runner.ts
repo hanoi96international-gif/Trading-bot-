@@ -57,7 +57,11 @@ import {
   backoffMs,
   candleText,
   checkBot,
+  type OrderCheck,
   checkGuard,
+  checkGuardLoss,
+  guardLoss,
+  guardLossNote,
   checkOrder,
   claimSelection,
   valueUsd as rewardUsd,
@@ -81,6 +85,7 @@ import {
   orderNote,
   parseState,
   percentText,
+  tokenLabel,
   perpsLeverage,
   portfolioCapital,
   portfolioRuleKey,
@@ -97,6 +102,7 @@ import {
   type CarryBot,
   withRisk,
 } from '../bots.ts';
+import type { PositionResult } from '../pnl.ts';
 import { HYPERCORE_ID, SOLANA_RELAY_ID, chainInfo, chainLabel } from '../chains.ts';
 import { type SolanaBotWallet, SolanaShort, type SolanaSigned } from './solana-bot.ts';
 import { SolanaSendError } from '../solana/rpc.ts';
@@ -475,7 +481,7 @@ export interface BotRunnerHooks {
 /** What the protection of a position needs of the Solana positions (src/app/solana-positions.ts). */
 export type BotSolana = Pick<
   SolanaPositions,
-  'list' | 'guardLook' | 'requestExit' | 'exitPending' | 'holdRebalance' | 'look' | 'moving' | 'findPool' | 'lookAtMove' | 'requestMove'
+  'list' | 'result' | 'guardLook' | 'requestExit' | 'exitPending' | 'holdRebalance' | 'look' | 'moving' | 'findPool' | 'lookAtMove' | 'requestMove'
 >;
 
 /** What the portfolio trader needs of the bridge (src/app/bridge.ts). */
@@ -707,6 +713,9 @@ export class BotRunner {
     state.lastError = undefined;
     state.told = undefined;
     if (bot.kind === 'order' || bot.kind === 'guard') {
+      // a loss counted from when it was set goes on, also with another limit or mode (after it fired it starts anew)
+      const goesOn = !state.done && bot.kind === 'guard' && before.kind === 'guard' && bot.trigger === 'loss' && before.trigger === 'loss' && bot.lossFrom === before.lossFrom && bot.slotId === before.slotId;
+      if (!goesOn) state.lossBase = undefined;
       state.done = undefined;
       state.orderLeft = undefined;
       state.orderTotal = undefined;
@@ -1394,31 +1403,44 @@ export class BotRunner {
     const symbol = index === 0 ? view.token0 : view.token1;
     const otherSymbol = index === 0 ? view.token1 : view.token0;
     const price = await this.usd(bot.chainId, bot.token, ORDER_PRICE_MAX_AGE_MS);
-    if (price === undefined) throw new BotError(`Kein Kurs für ${symbol} auf ${chainLabel(bot.chainId)}.`);
-    state.lastPrice = price;
-    samplePrice(state, price, now);
-    const check = checkGuard(bot, state, price, now);
-    state.note = guardNote(bot, symbol, price, check, state.peakUsd);
+    let check: OrderCheck;
+    let why: string;
+    if (bot.trigger === 'loss') {
+      const loss = this.lossOf(bot, state, slot.result, status?.stats?.payout, now, Boolean(status?.rebalance));
+      if (!loss) {
+        if (ctx.confirmed) throw new BotSkip(state.note ?? 'Der Verlust ist gerade nicht bekannt.');
+        return;
+      }
+      ({ check, why } = loss);
+    } else {
+      if (price === undefined) throw new BotError(`Kein Kurs für ${symbol} auf ${chainLabel(bot.chainId)}.`);
+      state.lastPrice = price;
+      samplePrice(state, price, now);
+      check = checkGuard(bot, state, price, now);
+      state.note = guardNote(bot, symbol, price, check, state.peakUsd);
+      why = `${GUARD_TRIGGER_NAMES[bot.trigger]}, ${symbol} ${priceUsdText(price)}`;
+    }
     // while the limit is reached, an automatic rebalance waits for the confirmation (it would buy the falling token)
     engine.holdRebalance(bot.slotId, check.holds && ctx.mode !== 'test' ? now + GUARD_HOLD_MS : undefined);
     if (!check.fire) {
       if (ctx.confirmed) throw new BotSkip(`Die Bedingung gilt nicht mehr: ${state.note}`);
       return;
     }
-    const why = `${GUARD_TRIGGER_NAMES[bot.trigger]}, ${symbol} ${priceUsdText(price)}`;
     // the position's value at the price just read (the view's prices may be a minute old)
-    const usd0 = index === 0 ? price : view.usd0;
-    const usd1 = index === 1 ? price : view.usd1;
+    const usd0 = index === 0 ? (price ?? view.usd0) : view.usd0;
+    const usd1 = index === 1 ? (price ?? view.usd1) : view.usd1;
     const usd =
       usd0 !== undefined && usd1 !== undefined
         ? (view.amount0 + view.fees0) * usd0 + (view.amount1 + view.fees1) * usd1 + (view.rewards ?? 0) * (view.rewardUsd ?? 0)
         : undefined;
     const lines = [
-      `Auslöser: ${state.note.replace(/ · erfüllt.*$/, '')}`,
-      bot.sell
-        ? `Zieht die Liquidität ab, holt Gebühren und Rewards und tauscht ${symbol} in ${otherSymbol}.`
-        : `Zieht die Liquidität ab und holt Gebühren und Rewards; ${symbol} und ${otherSymbol} bleiben im Wallet.`,
-      'Danach verwaltet der Bot die Position nicht mehr.',
+      `Auslöser: ${(state.note ?? why).replace(/ · erfüllt.*$/, '')}`,
+      bot.zap
+        ? `Zieht die Liquidität ab, holt Gebühren und Rewards und tauscht alles in ${tokenLabel(bot, bot.zap)}.`
+        : bot.sell
+          ? `Zieht die Liquidität ab, holt Gebühren und Rewards und tauscht ${symbol} in ${otherSymbol}.`
+          : `Zieht die Liquidität ab und holt Gebühren und Rewards; ${symbol} und ${otherSymbol} bleiben im Wallet.`,
+      'Danach verwaltet der Bot die Position nicht mehr und stellt sie nicht neu auf.',
     ];
     if (view.rewardsLocked && view.rewardsLocked > 0) lines.push(`⚠ Mindest-Stakezeit läuft: ${view.rewardsLocked.toLocaleString('de-DE', { maximumSignificantDigits: 4 })} ${view.rewardSymbol ?? 'AERO'} verfallen.`);
     await this.act(bot, state, ctx, {
@@ -1430,8 +1452,8 @@ export class BotRunner {
       limited: false,
       urgent: true,
       run: async () => {
-        engine.requestExit(bot.slotId, bot.sell ? bot.other : undefined, `Positions-Schutz: ${why}`);
-        return { text: `${bot.pair} wird aufgelöst (${why})${bot.sell ? `, ${symbol} wird in ${otherSymbol} getauscht` : ''}.`, usd };
+        engine.requestExit(bot.slotId, bot.sell && !bot.zap ? bot.other : undefined, `Positions-Schutz: ${why}`, bot.zap);
+        return { text: `${bot.pair} wird aufgelöst (${why})${bot.zap ? `, alles wird in ${tokenLabel(bot, bot.zap)} getauscht` : bot.sell ? `, ${symbol} wird in ${otherSymbol} getauscht` : ''}.`, usd };
       },
       after: (outcome) => {
         state.done = true;
@@ -1439,12 +1461,39 @@ export class BotRunner {
         engine.holdRebalance(bot.slotId, undefined);
         state.note =
           outcome === 'tested'
-            ? `Im Testmodus ausgelöst bei ${priceUsdText(price)}: die Position bleibt. „Bearbeiten“ startet den Schutz neu.`
-            : `Ausgelöst bei ${priceUsdText(price)}: die Position wird aufgelöst (Fortschritt im Protokoll).`;
+            ? `Im Testmodus ausgelöst (${why}): die Position bleibt. „Bearbeiten“ startet den Schutz neu.`
+            : `Ausgelöst (${why}): die Position wird aufgelöst (Fortschritt im Protokoll).`;
       },
     });
     // a proposal waits for the user: the position is not rebalanced meanwhile
     if (state.pending) engine.holdRebalance(bot.slotId, state.pending.expiresAt);
+  }
+
+  /**
+   * The loss trigger's look at a position's result (over all its rebalances, with fees, rewards, gas and swaps). Undefined
+   * while the result is not from now: its tokens are on their way during a rebalance, or the chain does not answer.
+   */
+  private lossOf(bot: GuardBot, state: BotState, result: PositionResult | undefined, payout: number | undefined, now: number, running: boolean): { check: OrderCheck; why: string } | undefined {
+    const total = result?.pnl.find((entry) => entry.key === 'gesamt');
+    if (!result || !total || result.asOf !== undefined || running) {
+      state.armedAt = undefined;
+      state.note = running ? 'Ein Vorgang läuft: Der Verlust zählt wieder, wenn er fertig ist.' : 'Wartet auf den Wert der Position.';
+      return undefined;
+    }
+    if (result.unit !== 'USD') {
+      state.armedAt = undefined;
+      state.note = 'Für diese Position fehlt ein Dollarkurs: Der Verlust-Stop kann gerade nicht rechnen.';
+      return undefined;
+    }
+    const loss = guardLoss(bot, state, { amount: total.amount, percent: total.percent, value: result.value, payout: payout ?? 0, since: result.since }, now);
+    if (!loss) {
+      state.armedAt = undefined;
+      state.note = 'Der Verlust ist gerade nicht bekannt.';
+      return undefined;
+    }
+    const check = checkGuardLoss(bot, state, loss, now);
+    state.note = guardLossNote(bot, loss, check, bot.lossFrom === 'now' ? state.lossBase : undefined);
+    return { check, why: `${GUARD_TRIGGER_NAMES.loss}, ${percentText(Math.round(loss.percent * 10) / 10)} Verlust` };
   }
 
   /** The protection of a position on Solana: the same rules, with its own bot closing the position. */
@@ -1468,27 +1517,40 @@ export class BotRunner {
     const [token, other] = view.tokenA.mint === bot.token ? [view.tokenA, view.tokenB] : [view.tokenB, view.tokenA];
     if (token.mint !== bot.token || other.mint !== bot.other) throw new BotError('Die Position hat andere Token als beim Anlegen des Schutzes. Bitte den Schutz neu anlegen.');
     if (!view.position && !slot.job) throw new BotError('Die Position gibt es auf Solana nicht mehr (dort geschlossen).');
-    if (price === undefined) throw new BotNoAnswer(`Kein Kurs für ${token.symbol} auf Solana.`);
-    state.lastPrice = price;
-    samplePrice(state, price, now);
-    const check = checkGuard(bot, state, price, now);
-    state.note = guardNote(bot, token.symbol, price, check, state.peakUsd);
+    let check: OrderCheck;
+    let why: string;
+    if (bot.trigger === 'loss') {
+      const loss = this.lossOf(bot, state, solana.result(slot), slot.stats?.payout, now, Boolean(slot.job));
+      if (!loss) {
+        if (ctx.confirmed) throw new BotSkip(state.note ?? 'Der Verlust ist gerade nicht bekannt.');
+        return;
+      }
+      ({ check, why } = loss);
+    } else {
+      if (price === undefined) throw new BotNoAnswer(`Kein Kurs für ${token.symbol} auf Solana.`);
+      state.lastPrice = price;
+      samplePrice(state, price, now);
+      check = checkGuard(bot, state, price, now);
+      state.note = guardNote(bot, token.symbol, price, check, state.peakUsd);
+      why = `${GUARD_TRIGGER_NAMES[bot.trigger]}, ${token.symbol} ${priceUsdText(price)}`;
+    }
     solana.holdRebalance(bot.slotId, check.holds && ctx.mode !== 'test' ? now + GUARD_HOLD_MS : undefined);
     if (!check.fire) {
       if (ctx.confirmed) throw new BotSkip(`Die Bedingung gilt nicht mehr: ${state.note}`);
       return;
     }
-    const why = `${GUARD_TRIGGER_NAMES[bot.trigger]}, ${token.symbol} ${priceUsdText(price)}`;
     const usd = view.valueUsd === undefined ? undefined : view.valueUsd + (view.earnedUsd ?? 0);
     await this.act(bot, state, ctx, {
       chainId: bot.chainId,
       title: `${bot.pair} auflösen (${why})`,
       lines: [
-        `Auslöser: ${state.note.replace(/ · erfüllt.*$/, '')}`,
-        bot.sell
-          ? `Zieht die Liquidität ab, holt Gebühren und Rewards und tauscht ${token.symbol} in ${other.symbol}.`
-          : `Zieht die Liquidität ab und holt Gebühren und Rewards; ${token.symbol} und ${other.symbol} bleiben im Wallet.`,
-        'Danach verwaltet der Bot die Position nicht mehr.',
+        `Auslöser: ${(state.note ?? why).replace(/ · erfüllt.*$/, '')}`,
+        bot.zap
+          ? `Zieht die Liquidität ab, holt Gebühren und Rewards und tauscht alles in ${tokenLabel(bot, bot.zap)}.`
+          : bot.sell
+            ? `Zieht die Liquidität ab, holt Gebühren und Rewards und tauscht ${token.symbol} in ${other.symbol}.`
+            : `Zieht die Liquidität ab und holt Gebühren und Rewards; ${token.symbol} und ${other.symbol} bleiben im Wallet.`,
+        'Danach verwaltet der Bot die Position nicht mehr und stellt sie nicht neu auf.',
       ],
       usd,
       // it closes the whole position, whatever its value, and protects it: no limits
@@ -1496,8 +1558,8 @@ export class BotRunner {
       urgent: true,
       run: async () => {
         // the pass waits for it: the phone stays awake until the money is out
-        await solana.requestExit(bot.slotId, bot.sell ? bot.other : undefined, `Positions-Schutz: ${why}`);
-        return { text: `${bot.pair} wird aufgelöst (${why})${bot.sell ? `, ${token.symbol} wird in ${other.symbol} getauscht` : ''}.`, usd };
+        await solana.requestExit(bot.slotId, bot.zap ?? (bot.sell ? bot.other : undefined), `Positions-Schutz: ${why}`);
+        return { text: `${bot.pair} wird aufgelöst (${why})${bot.zap ? `, alles wird in ${tokenLabel(bot, bot.zap)} getauscht` : bot.sell ? `, ${token.symbol} wird in ${other.symbol} getauscht` : ''}.`, usd };
       },
       after: (outcome) => {
         state.done = true;
@@ -1505,8 +1567,8 @@ export class BotRunner {
         solana.holdRebalance(bot.slotId, undefined);
         state.note =
           outcome === 'tested'
-            ? `Im Testmodus ausgelöst bei ${priceUsdText(price)}: die Position bleibt. „Bearbeiten“ startet den Schutz neu.`
-            : `Ausgelöst bei ${priceUsdText(price)}: die Position wird aufgelöst (Fortschritt im Protokoll).`;
+            ? `Im Testmodus ausgelöst (${why}): die Position bleibt. „Bearbeiten“ startet den Schutz neu.`
+            : `Ausgelöst (${why}): die Position wird aufgelöst (Fortschritt im Protokoll).`;
       },
     });
     // a proposal waits for the user: the position is not rebalanced meanwhile

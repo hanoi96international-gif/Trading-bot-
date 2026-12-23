@@ -312,6 +312,8 @@ export const SOLANA_DOLLARS = new Set([
   '2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo',
   'USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB',
 ]);
+/** USDC: what a pair without a dollar token is sold into. */
+export const SOLANA_USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 /** What a job is called in the ledger. */
 const JOB_NAMES: Record<SolanaJob['kind'], string> = { rebalance: 'Rebalance', compound: 'Compound', exit: 'Auflösen', create: 'Anlegen', increase: 'Erhöhen' };
 /** The prices of the finder's Solana pools are asked for together, at most this often. */
@@ -346,6 +348,8 @@ export interface SolanaOutgoing {
   sold?: { side: 'A' | 'B'; amount: string; balance: string; mint?: string };
   /** The swap buys SOL for the job's fees and rents (what it brings does not go into the budget). */
   forSol?: boolean;
+  /** An exit's swap into a dollar token the pair does not have: what it brings (dollars), beside the budget. */
+  dollars?: number;
   /** Other tokens the transaction brings into the wallet (rewards not in the pair; raw, as text). */
   gained?: Record<string, string>;
   /**
@@ -410,8 +414,11 @@ export interface SolanaJob {
   autoPercent?: number;
   /** SOL for the fees was bought from the budget (at most once a job). */
   solBought?: boolean;
-  /** Exit: the token of the pair (mint) everything is swapped into; undefined: both stay in the wallet. */
+  /** Exit: the token (mint: one of the pair, or a dollar token) everything is swapped into; undefined: both stay. */
   to?: string;
+  /** Exit into a dollar token the pair does not have: dollars the swaps brought so far, and sides that stay as they are. */
+  dollars?: number;
+  kept?: ('A' | 'B')[];
   /** Exit: why (a protection fired), for the log. */
   reason?: string;
   /**
@@ -1286,7 +1293,7 @@ export class SolanaPositions {
    * The last value of a position the app closes: what came out of it (raw A and B, after the swaps, with the bot's rest),
    * at the prices of its last reading. Rewards in other tokens count too; the fees in SOL are costs.
    */
-  private recordExit(slot: SolanaSlot, a: bigint, b: bigint): void {
+  private recordExit(slot: SolanaSlot, a: bigint, b: bigint, dollars = 0): void {
     const view = this.views.get(slot.id) ?? this.lastViews.get(slot.id);
     const stats = slot.stats;
     if (!stats?.samples.length || !view || view.tokenA.usdPrice === undefined || view.tokenB.usdPrice === undefined) return;
@@ -1297,7 +1304,7 @@ export class SolanaPositions {
       stats.gasEth += Number(slot.costs) / 1e9;
       slot.costs = undefined;
     }
-    const last = sampleOf(stats, worth(view.tokenA, a) + worth(view.tokenB, b) + other, this.now());
+    const last = sampleOf(stats, worth(view.tokenA, a) + worth(view.tokenB, b) + dollars + other, this.now());
     stats.samples.push(last);
     this.values.set(slot.id, last);
   }
@@ -2593,7 +2600,7 @@ export class SolanaPositions {
 
   /**
    * Takes everything out, collects and closes the position (its rent comes back); the app forgets it. With `to` (mint of
-   * one of its tokens) the other token is swapped into it afterwards; rewards in other tokens stay in the wallet.
+   * one of its tokens, or a dollar token) the rest is swapped into it afterwards; rewards in other tokens stay in the wallet.
    */
   exit(id: string, progress: (text: string) => void, to?: string): Promise<string | undefined> {
     if (!to) return this.decrease(id, 10_000, progress);
@@ -2603,7 +2610,7 @@ export class SolanaPositions {
       const view = await this.read(slot);
       if (slot.dex === 'meteora') this.meteoraKeysOf(view);
       else this.keysOf(view);
-      if (to !== view.tokenA.mint && to !== view.tokenB.mint) throw new SolanaPositionError('Diesen Token hat die Position nicht.');
+      if (to !== view.tokenA.mint && to !== view.tokenB.mint && !SOLANA_DOLLARS.has(to)) throw new SolanaPositionError('Diesen Token hat die Position nicht.');
       this.startExit(slot, { to });
       try {
         await this.runJob(slot, progress);
@@ -3339,7 +3346,9 @@ export class SolanaPositions {
     } else if (job.kind === 'exit') {
       this.note(slot, 'Getauscht.', out.signature);
       job.lastSignature = out.signature;
-      job.step = 'deposit';
+      // into a dollar token beside the pair: the other side is still to come
+      if (out.dollars !== undefined) job.dollars = (job.dollars ?? 0) + out.dollars;
+      else job.step = 'deposit';
     } else {
       this.note(slot, 'Getauscht ins Verhältnis der Range.', out.signature);
       job.step = 'deposit';
@@ -3637,11 +3646,13 @@ export class SolanaPositions {
     forSol = false,
     /** Refuses an offer (its text says why: nothing is swapped and the job goes on without). */
     refuse?: (plan: Awaited<ReturnType<SolanaTrader['prepare']>>) => string | undefined,
+    /** Buys this dollar token instead of the pool's other token. */
+    dollars?: { mint: string; usdOf: (raw: bigint) => number },
   ): Promise<string | undefined> {
     const { wallet } = this.need();
     if (!this.trader) throw new SolanaPositionError('Tauschen geht in dieser App-Version nicht.');
     const sellMint = swap.sell === 'A' ? pool.mintA : pool.mintB;
-    const buyMint = forSol ? WSOL_MINT : swap.sell === 'A' ? pool.mintB : pool.mintA;
+    const buyMint = dollars ? dollars.mint : forSol ? WSOL_MINT : swap.sell === 'A' ? pool.mintB : pool.mintA;
     const balances = await wallet.balances();
     const holding = balances.holdings.find((entry) => entry.mint === (sellMint === WSOL_MINT ? NATIVE_SOL : sellMint));
     if (!holding) throw new SolanaPositionError('Den Token zum Tauschen hat die Wallet nicht.');
@@ -3654,7 +3665,7 @@ export class SolanaPositions {
       await this.trader.swap(plan, progress, (sent) => {
         const sold = (-swap.amount).toString();
         // SOL for the fees is not the pool's: it stays in the wallet beside the budget
-        const got = forSol ? '0' : sent.received.toString();
+        const got = forSol || dollars ? '0' : sent.received.toString();
         job.out = {
           signature: sent.signature,
           lastValid: sent.lastValidBlockHeight,
@@ -3663,6 +3674,7 @@ export class SolanaPositions {
           sold: { side: swap.sell, amount: swap.amount.toString(), balance: balance.toString() },
           // bought from the budget and still the position's money: what it pays later counts then
           ...(forSol ? { forSol: true, sol: sent.received.toString() } : {}),
+          ...(dollars ? { dollars: dollars.usdOf(sent.received) } : {}),
           at: this.now(),
         };
         this.save();
@@ -3750,24 +3762,42 @@ export class SolanaPositions {
     const mints = await this.mintInfos(rpc, [pool.mintA, pool.mintB]);
     const held = await this.held(pool, mints.get(pool.mintA)!.program, mints.get(pool.mintB)!.program, job);
     const use = this.available(pool, held, big(job.budgetA), big(job.budgetB));
-    const sell: 'A' | 'B' = job.to === pool.mintA ? 'B' : 'A';
+    // a dollar token the pair does not have: both sides go into it, one after the other
+    const outside = job.to !== pool.mintA && job.to !== pool.mintB;
+    const left = (['A', 'B'] as const).filter((side) => (side === 'A' ? use.a : use.b) > 0n && !job.kept?.includes(side));
+    const sell: 'A' | 'B' = outside ? (left[0] ?? 'A') : job.to === pool.mintA ? 'B' : 'A';
     const amount = sell === 'A' ? use.a : use.b;
-    if (amount <= 0n) return done();
-    const [from, into] = sell === 'A' ? [pool.mintA, pool.mintB] : [pool.mintB, pool.mintA];
+    if (outside ? !left.length : amount <= 0n) return done(job.kept?.length ? ' Ein Token blieb ungetauscht, weil der Tausch zu weit unter dem Marktkurs lag.' : '');
+    const from = sell === 'A' ? pool.mintA : pool.mintB;
+    const into = job.to;
+    if (outside && !mints.has(into)) for (const [mint, info] of await this.mintInfos(rpc, [into])) mints.set(mint, info);
     const infos = await wallet.tokens.info([from, into], GUARD_PRICE_MAX_AGE_MS).catch(() => new Map<string, SolanaTokenInfo>());
     const worth = (mint: string, raw: bigint) => {
-      const price = infos.get(mint)?.usdPrice;
+      // a dollar token is worth a dollar when nobody names its price: the check of the offer needs one
+      const price = infos.get(mint)?.usdPrice ?? (SOLANA_DOLLARS.has(mint) ? 1 : undefined);
       const info = mints.get(mint)!;
       return price === undefined ? undefined : Number(formatUnits(raw, info.decimals)) * (info.uiMultiplier ?? 1) * price;
     };
     const symbol = from === WSOL_MINT ? 'SOL' : (infos.get(from)?.symbol ?? from.slice(0, 4));
-    const refused = await this.swapStep(slot, job, pool, { sell, amount }, held, progress, false, (plan) => {
+    const refuse = (plan: Awaited<ReturnType<SolanaTrader['prepare']>>) => {
       const pays = worth(from, amount);
       const brings = worth(into, plan.quotes[0]?.outAmount ?? 0n);
       if (pays === undefined || brings === undefined || pays <= 0 || brings >= pays * (1 - EXIT_SWAP_MAX_LOSS)) return undefined;
       return ` Der Tausch von ${symbol} läge ${Math.round((1 - brings / pays) * 100)} % unter dem Marktkurs und unterblieb.`;
-    });
-    if (refused) done(refused);
+    };
+    const dollars = outside ? { mint: into, usdOf: (raw: bigint) => worth(into, raw) ?? 0 } : undefined;
+    // what is not worth a transaction stays (a rest of the pair's other side)
+    const small = outside && (worth(from, amount) ?? Infinity) < REWARD_SWAP_MIN_USD;
+    const refused = small ? '' : await this.swapStep(slot, job, pool, { sell, amount }, held, progress, false, refuse, dollars);
+    if (refused === undefined) return;
+    if (!outside) return done(refused);
+    // this side stays as it is, the other one still goes
+    if (refused) job.kept = [...(job.kept ?? []), sell];
+    else {
+      job.dollars = (job.dollars ?? 0) + (worth(from, amount) ?? 0);
+      job[sell === 'A' ? 'budgetA' : 'budgetB'] = '0';
+    }
+    this.save();
   }
 
   /** Nothing is open any more: the slot goes over to the pool, what came out is what it opens there. */
@@ -4182,7 +4212,7 @@ export class SolanaPositions {
     this.hooks.log((job.kind === 'create' && !job.move) || job.kind === 'increase' ? 'info' : 'meldung', `${label}: ${done}`, label);
     if (!slot.mint || job.closed) {
       // nothing was opened (create without a deposit, or the old position is closed and no new one): the slot goes
-      if (job.kind === 'exit') this.recordExit(slot, big(job.budgetA), big(job.budgetB));
+      if (job.kind === 'exit') this.recordExit(slot, big(job.budgetA), big(job.budgetB), job.dollars);
       this.archive(slot, done);
       this.slots = this.slots.filter((entry) => entry !== slot);
       this.forget(slot.id);

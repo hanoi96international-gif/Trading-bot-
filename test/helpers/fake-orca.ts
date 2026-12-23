@@ -39,6 +39,9 @@ function startsWith(data: Uint8Array, prefix: Uint8Array): boolean {
 }
 
 /** An Orca pool whose price fell below the fixture's position, a wallet holding its NFT, and the programs' effects. */
+/** A dollar token the played pool does not have. */
+export const USDT_MINT = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB';
+
 export function fakeOrca(options: { inRange?: boolean } = {}) {
   const owner = newSolanaKeypair();
   const poolData = new Uint8Array(raw(orcaPool).data);
@@ -66,13 +69,15 @@ export function fakeOrca(options: { inRange?: boolean } = {}) {
     /** Other tokens in the wallet (rewards not in the pair). */
     rewards: new Map<string, bigint>(),
     sent: [] as string[],
+    /** Dollars (raw, 6 decimals) of a token the pair does not have. */
+    dollars: 0n,
     crashAfter: '',
     crashed: false,
     signers: [] as (string | undefined)[],
   };
   /** Dollar prices Jupiter names (a token without one has none). */
   const prices = new Map([[USDC_MINT, 1]]);
-  const decimals = (mint: string) => (mint === USDC_MINT ? 6 : 8);
+  const decimals = (mint: string) => (mint === USDC_MINT || mint === USDT_MINT ? 6 : 8);
   const mintAccount = (mint: string): RawAccount => {
     const data = new Uint8Array(82);
     data[44] = decimals(mint);
@@ -98,7 +103,7 @@ export function fakeOrca(options: { inRange?: boolean } = {}) {
       if (nft) return nftAccount(nft);
       const array = ticks.find((entry) => entry.address === address);
       if (array) return raw(array);
-      if ([pool.mintA, pool.mintB, ...pool.rewards.map((reward) => reward.mint)].includes(address)) return mintAccount(address);
+      if ([pool.mintA, pool.mintB, USDT_MINT, ...pool.rewards.map((reward) => reward.mint)].includes(address)) return mintAccount(address);
       return undefined;
     });
   const rpc = {
@@ -132,10 +137,15 @@ export function fakeOrca(options: { inRange?: boolean } = {}) {
     prepare: async (holding: { mint: string }, out: string, amount: bigint) => {
       const sellA = holding.mint === pool.mintA;
       const outAmount = sellA ? BigInt(Math.floor(Number(amount) * priceRaw() * 0.997)) : BigInt(Math.floor((Number(amount) / priceRaw()) * 0.997));
+      // a dollar token the pair does not have
+      if (out !== NATIVE_SOL && out !== pool.mintA && out !== pool.mintB) {
+        const dollars = BigInt(Math.floor(((sellA ? (Number(amount) / 1e8) * priceUsd() : Number(amount) / 1e6) * 0.997) * 1e6));
+        return { amount, sellA, dollars, quotes: [{ outAmount: dollars }] };
+      }
       return { amount, sellA, ...(out === NATIVE_SOL ? { sol: true } : {}), quotes: [{ outAmount }] };
     },
     swap: async (
-      plan: { amount: bigint; sellA: boolean; sol?: boolean },
+      plan: { amount: bigint; sellA: boolean; sol?: boolean; dollars?: bigint },
       _status: unknown,
       onSigned?: (sent: { signature: string; lastValidBlockHeight: number; received: bigint }) => void,
     ) => {
@@ -149,6 +159,14 @@ export function fakeOrca(options: { inRange?: boolean } = {}) {
         state.sol += received;
         state.sent.push('sol');
         return { signature: 'sol-sig', source: 'jupiter', received, costLamports: 0n };
+      }
+      if (plan.dollars !== undefined) {
+        onSigned?.({ signature: 'dollar-sig', lastValidBlockHeight: 100, received: plan.dollars });
+        if (plan.sellA) state.a -= plan.amount;
+        else state.b -= plan.amount;
+        state.dollars += plan.dollars;
+        state.sent.push('dollar');
+        return { signature: 'dollar-sig', source: 'jupiter', received: plan.dollars, costLamports: 0n };
       }
       // at the pool's price less 0.3 %
       const received = plan.sellA

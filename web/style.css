@@ -7549,3 +7549,37 @@ button.finder-active-chip .icon-svg {
 .peg-token.low .peg-price {
   color: var(--bad);
 }
+
+/* ---------------------------------------------------------------- loss stop of a position (protection bot) */
+.bots-loss {
+  display: grid;
+  gap: 10px;
+}
+
+.bots-loss-chips {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.bots-loss-chips button {
+  padding: 8px 4px;
+}
+
+.bots-loss-now {
+  display: grid;
+  gap: 6px;
+}
+
+.bots-loss-now .big {
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+.bots-loss-cost {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 184, 77, 0.55);
+  background: rgba(255, 184, 77, 0.12);
+  font-weight: 600;
+}
