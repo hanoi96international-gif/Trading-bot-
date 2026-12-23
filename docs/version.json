@@ -1,14 +1,14 @@
 {
-  "versionCode": 96,
-  "versionName": "1.66.2-web",
-  "sw": "96-10cddd478e93",
+  "versionCode": 97,
+  "versionName": "1.66.3-web",
+  "sw": "97-ae6b72678f28",
   "notes": [
-    "Alle Beträge wieder in Dollar: Auch bei Token, die nur in einem ungewöhnlichen Pool handeln (zum Beispiel kHYPE auf Ink), stehen Wert, Gewinn, Gebühren und APR richtig da",
-    "„APR je Range“ kommt jetzt aus den Büchern der Pools: was eine Position seit gestern wirklich bekommen hat. Nachgerechnet auf allen Chains und DEXen",
-    "Ausreißer zählen nicht mit: Tausche, die den Preis nur kurz weit wegreißen, machen die APR nicht mehr zu hoch",
-    "Ethereum, BNB Chain, Arbitrum, Polygon, HyperEVM, Robinhood Chain und Solana: Die App merkt sich den Stand der angesehenen Pools und rechnet ab dem nächsten Tag genauso",
-    "Aero „Gestaked“ rechnet mit der Liquidität der letzten 24 Stunden statt mit einem einzelnen Augenblick",
-    "HyperSwap: Gebühren des Tages richtig (vorher viel zu niedrig)",
-    "Solana: Der Schalter „Automatisch rebalancen“ steht neben seinem Text"
+    "„ETF & Aktien“ beginnt jetzt mit „Pools nach APR“: rund 230 Pools auf ETFs, Körbe, Gold und Rohstoffe, der beste zuerst. Knöpfe für KI und Quanten; für Welt-ETFs stehen die Pools auf den S&P 500 da",
+    "Uniswap-V4-Pools mit Hook sind dabei: 55 Pools auf 8 Chains, die der Bot jetzt verwalten kann",
+    "Zusätzliche Gebühren springen ins Auge: Was ein Hook oder ein Solana-Token einbehält, steht farbig auf der Karte, groß beim Anlegen, in Dollar in der letzten Frage und an der Position",
+    "Neue Körbe auf KI und Quanten, zum Beispiel FRONTIER und QUANTUM auf Solana",
+    "„APR je Range“ genauer bei Orca, Raydium, QuickSwap, Camelot, Blackhole und Thena",
+    "Pool-Finder: neue Pools sofort nach dem Update, kein stehendes „lädt …“ mehr und kein Ruckeln mehr mit Solana-Wallet",
+    "Neu eingerichtet mit Seed-Phrase: Die Solana-Wallet ist sofort da"
   ]
 }

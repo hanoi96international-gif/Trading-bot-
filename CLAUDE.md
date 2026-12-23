@@ -29,21 +29,22 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (23.12.2026, released ist 1.66.2, 1.66.3 in Arbeit)
+## Stand und offene Punkte (23.12.2026, released ist 1.66.3)
 
-### Übergabe (23.12.2026 abends, achtundzwanzigster Stand): hier anfangen
+### Übergabe (23.12.2026 abends, neunundzwanzigster Stand): hier anfangen
 
-**Stand:** Auf `main` ist 1.66.2. **1.66.3 (versionCode 97) ist noch nicht released:** Der Code liegt auf dem Branch, es fehlen die Messung zu
-Raydium (`notes/apr-pruefung/solana-umsatz.ts`), der App-Test mit dem letzten Stand, der Bau und das Release.
+**Stand:** Auf `main` ist 1.66.3 (versionCode 97). Alles vom Branch ist released, kein Code liegt offen.
 
 **Die To-do-Liste ist `notes/offene-punkte.md`.** Sie gilt statt aller älteren Listen in `notes/verlauf.md`.
 
-**Letzter Auftrag** (Branch `claude/peaceful-darwin-288356`): „Weiter / Es sonst alles noch offen ?“ nach 1.66.2: die technischen Reste
-der APR-Prüfung und der ungeklärte Abbruch des App-Tests, im Code erledigt.
+**Letzter Auftrag** (Branch `claude/peaceful-darwin-288356`): „Am wichtigsten sind mir ETFs Dow Man apr erhalten kann also Pools“, alle Quellen
+(Welt, KI-Infrastruktur, Quanten und Alternativen), „Es fehlen dann ja noch viele weitere v4 Pools wenn die vorher alle ausgelassen wurden mit hook“
+und „Solche entsprechenden Gebühren müssen aber defintiv vorher angezeigt werden und auch so das es direkt ins Auge fällt“: erledigt mit 1.66.3.
+**Dem Nutzer nicht wieder „vollständig“ melden,** solange nur einzelne Quellen verglichen sind: Er hatte zweimal recht, dass etwas fehlte.
 
 **Als Nächstes:**
 1. Das Wichtigste liegt beim Nutzer (Teil 1 bis 3 der Liste): Prüfung am Handy, Fotos. Meldet er einen Fehler, geht der vor
-   allem anderen.
+   allem anderen. Vorgeschlagen und ohne Antwort: Stablecoin-Wächter, Sparplan direkt für ETF-Token, Angebote der Jupiter-Händler, Betrieb ohne Handy (Teil 0).
 2. Ab dem 24.12.2026 prüfbar: Auf Chains ohne alten Stand gilt am Tag nach dem ersten Ansehen der gemerkte Zähler (Teil 4, Punkt 5).
 3. **Kamino auf Solana:** Frage vom 22.12.2026, Empfehlung nicht bauen, der Nutzer hat nicht geantwortet: nicht bauen, bis er
    es verlangt (`notes/kamino/README.md`).
@@ -62,13 +63,14 @@ die Symlinks), Vorfahren-Prüfung, Push auf Branch und `main`. Während ein App-
 **Umgebung:** „Trading-bot-“ (`env_013qUU7gmuiNfVY6Vp3pkHne`, 23.12.2026). Frei sind neben Paketquellen und GitHub die Knoten der
 Chains, DefiLlama, Relay, KyberSwap (auch earn-service), Hyperliquid und seit dem 23.12.2026 solana-rpc.publicnode.com,
 lite-api.jup.ag, api.orca.so, api-v3.raydium.io, api.geckoterminal.com, api.dexscreener.com, api.merkl.xyz,
-rpc-gel.inkonchain.com, rpc.xlayer.tech, rpc.mantle.xyz und rpc.mainnet.arc.io. Das Setup-Skript lief (Werkzeuge in
+rpc-gel.inkonchain.com, rpc.xlayer.tech, rpc.mantle.xyz, rpc.mainnet.arc.io, api.coingecko.com, coinmarketcap.com, defillama.com
+(weist Skripte mit 403 ab: nicht umgehen), app.rwa.xyz und xstocks.com. Das Setup-Skript lief (Werkzeuge in
 `/opt/conan-tools`, `npm ci`, `android/local.properties`, e2e-Artefakte). `e2e:solana` braucht in der Sandbox
 `NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost`. Der Klon ist gekürzt: Die Zählung fehlender Commits je Branch stimmt darin
 nicht, dann nach dem Datum der Branches sehen (`git for-each-ref --sort=-committerdate`).
 Der **Keystore** liegt nur im Scratchpad dieser Session; eine neue Session braucht ihn für ein Release wieder vom Nutzer.
 
-### 1.66.3 (in Arbeit, 23.12.2026, Branch `claude/peaceful-darwin-288356`, versionCode 97): Reste der APR-Prüfung, stehendes „lädt …“
+### 1.66.3 (released 23.12.2026, Branch `claude/peaceful-darwin-288356`, versionCode 97): Reste der APR-Prüfung, stehendes „lädt …“, Listen
 
 Bedienung in der README („Neu in 1.66.3“ beim Pool-Finder), Aufbau dort unter „Für Entwickler“ („Bücher der Pools“, „Test gegen
 Algebra“). Messungen: `notes/apr-pruefung/README.md`. Was nicht im Code steht:
@@ -80,8 +82,34 @@ Algebra“). Messungen: `notes/apr-pruefung/README.md`. Was nicht im Code steht:
   (`tapAfterTyping`): Mausklicks von Playwright sind zwei Schritte, dazwischen kann die Seite neu zeichnen.
 - **Algebra-Pakete auf npm:** Der veröffentlichte Code-Hash des Pools passt nicht zum veröffentlichten Pool („only pool can call this“);
   `e2e/algebra-artefakte.mjs` setzt den richtigen ein.
-- **Raydium:** Die eigene Statistik zählt weniger Umsatz als GeckoTerminal (WSOL/USDC 17,5 gegen 22,9 Mio. $ am Tag); Orcas ist gleich.
-- **Tests:** noch nicht alle mit dem letzten Stand gelaufen.
+- **Raydium** zählt im eigenen Umsatz einen Teil der Tausche nicht: 60 min an der Chain gemessen gegen Raydium und GeckoTerminal
+  (`notes/apr-pruefung/README.md`). Die App nimmt den größeren Umsatz, höchstens das Doppelte. Orcas Zahl stimmt.
+- **ETF-Pools** (`notes/aktien-etf/README.md`): Der Reiter beginnt mit „Pools nach APR“. Einen Pool auf einen Welt-ETF, den iShares AI
+  Infrastructure oder einen Quanten-ETF gibt es auf keiner Chain; statt dessen S&P 500, die KI- und Quanten-Körbe und Quanten-Aktien.
+  Neue Quellen, die vorher fehlten: Sitemap von RWA.xyz, Themen-Listen von Jupiter, „Indexes“ von DefiLlama, DiversiFi, Goldstein.
+  Neu suchen: `koerbe-suche.ts`, `pools-nach-apr.ts` (Live-Liste mit dem Code der App), Listen mit `scripts/solana-pools.ts`,
+  `scripts/rwa-pools.ts` und `scripts/hook-pools.ts`.
+- **V4-Pools mit Hook** (`notes/hooks/README.md`): 1.121 Pools gezählt; in die App kommen 53 ab 10.000 $, bei denen der Hook rund um
+  Einzahlungen nichts zu sagen hat und ein Tausch höchstens 3 % kostet. Kosten werden an der Chain gemessen, nie einer Quelle geglaubt.
+- **Transfergebühr auf Solana:** Gut 200 Token in DefiLlamas Solana-Pools behalten etwas von jedem Transfer (bis 10 %), keine Quelle
+  nennt es. `warmMints`/`transferFeeOf` (`solana-positions.ts`) lesen es für die Karten auf dem Bildschirm. Der Nutzer will solche Kosten
+  immer vorher und auffällig sehen: Jede neue Kostenart gehört in `feeStrips` (`hook-fee-ui.ts`).
+- **`showDashboard` lädt den Solana-Schlüssel mit** (`loadKeyIfMissing`): Vorher fehlte die Solana-Wallet nach der Einrichtung und nach einem
+  Start mit unlesbarem Tresor bis zum nächsten Start, im zweiten Fall stand auch der Bot auf Solana still.
+- **Gemerkte Listen nach einem Update:** `RwaMarket` und `DexPages` lesen neu, wenn sich der Katalog (`askedFor`) bzw. die Regel (`RULES`)
+  geändert hat; vorher blieb bis zu 1 h die alte Liste stehen. Wer in `dex-pages.ts` ändert, welche Pools durchkommen, erhöht `RULES`.
+- **Reiter „Pools“ und „ETF & Aktien“ zeigen dasselbe** (Frage des Nutzers, mit Live-Daten geprüft): alle 899 Pools des ETF-Reiters stehen auch
+  unter Pools, und umgekehrt fehlt dort keiner auf ETFs, Aktien, Metalle, Rohstoffe oder Körbe. Reine Krypto-Pools nur unter Pools.
+- **SolanaView zeichnet den Pool-Finder nicht neu** (`update(this.tab !== 'pools')`): Sonst baut jede Abfrage im Hintergrund die Liste neu auf.
+- **App-Test:** Neue Testpools ändern die Zahlen „N Einträge von DefiLlama“ an vier Stellen. Die Suche auf dem neuen Gerät fragt den echten
+  Knoten der Robinhood Chain und dauert rund 2,5 min.
+- **Fork-Test zum Anlegen auf der Robinhood Chain** mit `FORK_DEAL=1` starten: Der erste Tausch (ETH in USDG über alle Pools) lief sonst in 10 min
+  nicht durch.
+- **Tests:** `npm test` 752, `tsc`, `npm run test:app` 114 ✔, `npm run test:web` 14 ✔, `e2e:solana` 91 ✔, `fork:anlegen` für Uniswap V4 auf der
+  Robinhood Chain (`FORK_DEAL=1`, drei Pools, zwei davon mit Hook). Vor den letzten Änderungen an Listen und Oberfläche, seitdem ist der Bot-Kern
+  gleich: `npm run e2e` 80 ✔, `e2e:uniswap`, `pancake`, `sushi`, `uniswap-v4`, `algebra`, `hook-fork`, `uniswap-v4-fork`. Aus einer sauberen
+  `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat geprüft.
+  Nicht am Gerät, nicht mit echtem Geld.
 
 ### 1.66.2 (released 23.12.2026, Branch `claude/peaceful-darwin-288356`, versionCode 96): „APR je Range“ aus den Büchern
 
@@ -223,6 +251,7 @@ PATH=$S/tools:$PATH npm run e2e:sushi     # dasselbe als SushiSwap V3 (Uniswap-B
 PATH=$S/tools:$PATH npm run e2e:uniswap-v4   # Uniswap V4 mit echten Artefakten (V1–V9, Port 8551)
 PATH=$S/tools:$PATH npm run e2e:algebra   # Bücher der Pools: Algebra 1.0 und Integral (Port 8557)
 NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run e2e:uniswap-v4-fork   # Base-Fork, Port 8552
+NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run e2e:hook-fork   # Robinhood-Fork: Rebalance im Pool mit Hook (gAIX), Port 8558
 FORK_CHAIN=8453 NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run fork:anlegen  # Fork: Anlegen je DEX (8453, 56, 137, 43114, 4663, 130)
 NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run fork:vaults   # Base-Fork: Vaults
 NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run e2e:pharaoh-fork   # Avalanche-Fork: Pharaoh mit PHAR (Port 8554)
@@ -275,6 +304,8 @@ Release:
 - `src/algebra-farming.ts`: Eternal Farming von Algebra Integral (aktive Farm eines Pools, Key, offene Rewards,
   Raten, Calldata für Farming-Center und Position-Manager). „Gestaked“ heißt dort „in der Farm“, das NFT bleibt im
   Wallet.
+- `src/etf-pools.ts` („Pools nach APR“ im ETF-Reiter), `src/hook-pool-data.ts` (V4-Pools mit Hook, erzeugt mit `scripts/hook-pools.ts`),
+  `src/app/hook-fee-ui.ts` (auffällige Anzeige von Hook- und Transfergebühren: Karte, Formular, Bestätigung, Position).
 - `src/pool-books.ts`: was ein Pool über den letzten Tag weiß (`PoolBooks`, `BookMemory`), für „APR je Range“; `src/market-price.ts`:
   Marktkurs von DexScreener als Kontrolle für `src/prices.ts` (`PriceOracle`).
 - `src/gauge-rewards.ts`: AERO einer gestakten Position ohne die Strafe der Mindest-Stakezeit (`grossRewards`) und
@@ -379,7 +410,8 @@ Release:
   `nextNonce`. Ein neues Wallet-Gerüst im Test braucht einen echten `SendLock`.
 - **Der Nutzer arbeitet am Handy.** Screenshots aus `dist/screenshots` zuschneiden und schicken.
 - **Uniswap-V4-Hooks:** Die Rechte stehen in den niedrigsten 14 Bits der Hook-Adresse, die vier „returns delta“-Rechte
-  in den niedrigsten 4 (`hookProblem` in `uniswap-v4.ts`). Im e2e-Test braucht ein Hook eine Adresse mit passenden
+  in den niedrigsten 4. Neue Positionen nur, wo der Hook rund um Ein- und Auszahlen gar kein Recht hat (`hookLeavesLiquidityAlone`)
+  und ein Tausch höchstens 3 % kostet (`hookFee`, gemessen); vorhandene prüft `hookProblem` (`uniswap-v4.ts`). Im e2e-Test braucht ein Hook eine Adresse mit passenden
   Bits und Code, der den Selektor zurückgibt (`anvil_setCode`).
 - **Forks gegen öffentliche RPCs:** siehe „Fork-Hinweise“ unter den Tests von 1.11.0 (`FORK_DEAL`, `--retries`,
   `mined()`, eigenes `Network` für Polygon).
