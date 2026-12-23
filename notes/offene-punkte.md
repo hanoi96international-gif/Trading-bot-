@@ -1,4 +1,4 @@
-# Offene Punkte (Stand 23.12.2026 abends; released ist 1.66.3, 1.67.0 liegt fertig auf dem Branch)
+# Offene Punkte (Stand 23.12.2026 abends, nach 1.67.0)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
@@ -21,7 +21,7 @@ Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 
 **Vorgeschlagen am 23.12.2026, Antwort steht aus** (Frage des Nutzers: „Was fehlt noch damit die App perfekt ist?“):
 1. **Stablecoin-Wächter:** warnt, wenn ein Stablecoin deiner Positionen oder Bots vom Dollar abweicht, auf Wunsch mit Ausstieg.
-2. **Sparplan direkt für ETF- und Aktien-Token:** fertig mit 1.67.0 (Nutzer: „Ja weitermachen“).
+2. **Sparplan direkt für ETF- und Aktien-Token:** erledigt mit 1.67.0 (Nutzer: „Ja weitermachen“).
 3. **Betrieb ohne Handy** (eigener kleiner Rechner oder Server) und eine **Steuer-Übersicht**.
 
 4. **Angebote der Jupiter-Händler** (RFQ): Damit wären viele Fonds auf Solana kaufbar, die keinen Pool haben (VTx, AIQon, BOTZon, QTUMon,

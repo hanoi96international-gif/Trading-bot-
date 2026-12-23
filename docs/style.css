@@ -7431,3 +7431,91 @@ button.finder-active-chip .icon-svg {
   width: 100%;
   margin-top: 8px;
 }
+
+/* a bot's form: the search for a token to buy, inside the dialog */
+.buy-search {
+  margin: 4px 0 10px;
+}
+
+.buy-search-open {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.buy-search-panel {
+  margin-top: 8px;
+  padding: 10px 12px 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+}
+
+.buy-search-panel[hidden] {
+  display: none;
+}
+
+.buy-search-kinds {
+  margin: 10px -12px 2px 0;
+}
+
+.buy-search-list {
+  max-height: 46vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.token-pick-side.warning {
+  color: var(--warn);
+}
+
+.buy-notes > * {
+  margin: 8px 0;
+}
+
+/* what a buy costs, said before the bot exists */
+.buy-cost {
+  margin: 10px 0;
+  padding: 12px;
+  border: 2px solid var(--good);
+  border-radius: 14px;
+  background: var(--good-soft);
+}
+
+.buy-cost.warn {
+  border-color: var(--warn);
+  background: var(--warn-soft);
+}
+
+.buy-cost.bad {
+  border-color: var(--bad);
+  background: var(--bad-soft);
+}
+
+.buy-cost-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.buy-cost-number {
+  color: var(--good);
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.buy-cost.warn .buy-cost-number {
+  color: var(--warn);
+}
+
+.buy-cost.bad .buy-cost-number,
+.buy-cost-refused {
+  color: var(--bad);
+}
+
+.buy-cost p {
+  margin: 8px 0 0;
+}

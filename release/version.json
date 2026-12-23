@@ -1,17 +1,15 @@
 {
-  "versionCode": 97,
-  "versionName": "1.66.3",
-  "apk": "aero-bot-1.66.3.apk",
-  "size": 3010223,
-  "sha256": "116179d1b3167f7d35bb1b7a04a646a23b90982523889943a6bfdea8d22cd7cb",
+  "versionCode": 98,
+  "versionName": "1.67.0",
+  "apk": "aero-bot-1.67.0.apk",
+  "size": 3017319,
+  "sha256": "ccc3bd6798177f1df2211b3830d82e79d91fd32e15bbc47de32325c6bede9970",
   "minSdk": 26,
   "notes": [
-    "„ETF & Aktien“ beginnt jetzt mit „Pools nach APR“: rund 230 Pools auf ETFs, Körbe, Gold und Rohstoffe, der beste zuerst. Knöpfe für KI und Quanten; für Welt-ETFs stehen die Pools auf den S&P 500 da",
-    "Uniswap-V4-Pools mit Hook sind dabei: 55 Pools auf 8 Chains, die der Bot jetzt verwalten kann",
-    "Zusätzliche Gebühren springen ins Auge: Was ein Hook oder ein Solana-Token einbehält, steht farbig auf der Karte, groß beim Anlegen, in Dollar in der letzten Frage und an der Position",
-    "Neue Körbe auf KI und Quanten, zum Beispiel FRONTIER und QUANTUM auf Solana",
-    "„APR je Range“ genauer bei Orca, Raydium, QuickSwap, Camelot, Blackhole und Thena",
-    "Pool-Finder: neue Pools sofort nach dem Update, kein stehendes „lädt …“ mehr und kein Ruckeln mehr mit Solana-Wallet",
-    "Neu eingerichtet mit Seed-Phrase: Die Solana-Wallet ist sofort da"
+    "Sparplan auf ETFs, Aktien, Metalle und Körbe: Knopf „Sparplan“ im Reiter „ETF & Aktien“ oder Suche im Formular. Du musst den Token vorher nicht besitzen",
+    "Was ein Kauf kostet, steht groß im Formular, bevor es den Sparplan gibt: grün, gelb oder rot, mit Gebühren von Hook oder Token",
+    "Tauschen findet mehr Wege: weitere Uniswap-V4-Pools und auf X Layer Wege über xBTC, xETH und wSPYx. Viele Aktien sind dadurch viel günstiger zu kaufen",
+    "Kurse von Aktien-Token auf X Layer berichtigt",
+    "Automatisch kauft der Sparplan nicht, wenn der Kurs fehlt oder nicht zum Pool passt"
   ]
 }
