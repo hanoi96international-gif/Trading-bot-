@@ -135,6 +135,9 @@ rebalancen“ im Solana-Formular.
 
 Erledigt in 1.66.1: APR aller Pools gegen Chain, Handel und Bücher der Pools geprüft und berichtigt, Meteora-Pools ohne Route
 bei Jupiter, Preis im Pool gegen den Markt vor dem Anlegen.
+6. **Suche nach Fables-Positionen auf einem neuen Gerät** dauert etwa 2,5 min (139 Abfragen der Logs, eine je Hook und 10 Mio. Blöcke, und
+   die Robinhood Chain wächst schnell). Eine Abfrage für alle 13 Hooks zugleich (`address` als Liste) käme mit etwa 11 aus
+   (`scanFablesRanges` in `src/fables.ts`; den gemerkten Stand je Hook dabei beachten).
 
 ## 5. Fehlende Prüfungen mit echten Verträgen
 

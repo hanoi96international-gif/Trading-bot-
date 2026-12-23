@@ -36,7 +36,7 @@ Chain haben keinen Hook und 0 % Gebühr, YIELD/WETH und AEON/USDC (Arbitrum) ein
 
 In die App kommen Pools ab 10.000 $, bei denen die Einzahler überhaupt etwas bekommen (`scripts/hook-pools.ts`, `src/hook-pool-data.ts`). Mit allen zehn
 Seiten, die GeckoTerminal hergibt (745 V4-Pools ab 10.000 $), waren es am 23.12.2026 **53**: Robinhood Chain 22, Base 14, Ethereum 6, BNB Chain 6, Unichain 2,
-Polygon, Arbitrum und Avalanche je 1. Dazu gHOOD/USDG und USDC/PAXG aus dem ETF-Katalog.
+Polygon, Arbitrum und Avalanche je 1. Dazu gAIX/USDG und USDC/PAXG aus dem ETF-Katalog.
 
 - **16 der 22 auf der Robinhood Chain gehören Fables.** Deren Hook setzt nur die Gebühr. Man kann dort über Fables einzahlen (Anteile im
   Hook, mit Staken FABLES) oder wie in jeden V4-Pool direkt über Uniswaps PositionManager: Dann gibt es nur Handelsgebühren, aber ohne die 10 %
