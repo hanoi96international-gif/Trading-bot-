@@ -720,7 +720,16 @@ async function resultScenario(): Promise<void> {
       return (Number(sol) / 1e9) * SOL_USD + Number(walletAmount(owner.address, USDC_MINT)) / 1e6 + held + (view ? view.valueUsd! + view.earnedUsd! : 0);
     };
     const start = await wealth();
-    const slot = await bot.positions.create({ dex, pool: address, ...usdc(1_000_000_000n), rangePercent: 1, mode: 'automatisch' }, () => undefined);
+    // what the form says before anything is sent, with more room above the price than below
+    const range = { below: 0.8, above: 1.6 };
+    const look = await bot.positions.createLook(dex, address, range);
+    const slot = await bot.positions.create({ dex, pool: address, ...usdc(1_000_000_000n), rangePercent: 1, range, mode: 'automatisch' }, () => undefined);
+    const made = await bot.positions.read(slot);
+    // (the NFT's name holds an address, whose text is a character longer or shorter)
+    assert.ok(Math.abs(Number(made.rentLamports) / Number(look.rent) - 1) < 0.005, `${name}: Miete ${made.rentLamports}, im Formular ${look.rent}`);
+    assert.ok(Math.abs(made.lower! / look.lower - 1) < 0.002 && Math.abs(made.upper! / look.upper - 1) < 0.002, `${name}: Range ${made.lower} bis ${made.upper}, im Formular ${look.lower} bis ${look.upper}`);
+    assert.ok(Math.abs(look.real.below - 0.8) < 0.15 && Math.abs(look.real.above - 1.6) < 0.15, JSON.stringify(look.real));
+    assert.ok(slot.rangeBelow === 0.8 && slot.rangeAbove === 1.6 && slot.rangePercent > 0.8 && slot.rangePercent < 1.6);
     const shown = () => bot.positions.result(slot)!.pnl.find((entry) => entry.key === 'gesamt')!.amount;
     const seen: string[] = [];
     const check = async (what: string) => {
@@ -736,6 +745,8 @@ async function resultScenario(): Promise<void> {
       advance(DEFAULT_WAIT_SECONDS * 1000 + 1_000);
       await bot.positions.run();
       assert.equal(slot.job, undefined, `Rebalance fertig (${slot.lastError ?? ''})`);
+      const { price, lower, upper } = await bot.positions.read(slot);
+      assert.ok(Math.abs((1 - lower! / price) * 100 - 0.8) < 0.25 && Math.abs((upper! / price - 1) * 100 - 1.6) < 0.25, `${name}: nach dem Rebalance wieder −0,8 / +1,6 %: ${[lower, price, upper].join(' ')}`);
       advance(200_000);
       await check(`Rebalance ${round}`);
     }

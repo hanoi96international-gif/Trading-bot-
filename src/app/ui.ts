@@ -18,7 +18,7 @@ import {
   listedTokens,
   searchListed,
 } from '../token-list.ts';
-import { type ResultSources, earnedWithin, finalResult, resultTotal } from '../pnl.ts';
+import { type PositionResult, type ResultSources, earnedWithin, finalResult, resultTotal } from '../pnl.ts';
 import { earningsBox, pnlLine, resultBox, signClass } from './result-ui.ts';
 import {
   type ApyWindow,
@@ -112,17 +112,36 @@ import { MerklView } from './merkl-ui.ts';
 import { MERKL_DISTRIBUTOR } from '../merkl.ts';
 import { sleep } from '../timers.ts';
 import { sendAndWait } from './tx.ts';
-import { WORTH_KEY, WORTH_SPANS, type WorthHistory, addWorth, parseWorth, worthChange } from './worth-history.ts';
+import { WORTH_KEY, WORTH_SPANS, type WorthHistory, type WorthNow, addWorth, parseWorth, worthChange } from './worth-history.ts';
 import { historyView } from './apy-chart.ts';
 import { type ActiveFilter, FilterPanel, finderField, finderPick, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
 import { type IconName, icon } from './icons.ts';
 import { logParts, readableAmounts } from './log-text.ts';
 import { navRow, switchRow } from './rows.ts';
+import {
+  AUTO_RANGE_LABEL,
+  MODE_LABELS,
+  RANGE_CHIPS,
+  compoundInfo,
+  compoundSelect,
+  compoundValue,
+  eventLine,
+  kv,
+  modeSection,
+  openHero,
+  opsRow,
+  positionHead,
+  positionHero,
+  rangeBlock,
+  shareButtons,
+  shareOf,
+  valueParts,
+} from './position-card.ts';
 import { ApprovalNotes } from './approvals.ts';
 import { BACKUP_AT_KEY } from './backup.ts';
 import { REPORT_HOUR, REPORT_KEY, type ReportInput, dayOf, firstDay, reportDue, reportText } from './daily-report.ts';
 import { Heartbeat } from './heartbeat.ts';
-import { Ledger, NATIVE_TOKEN, readEvmTransaction } from './ledger.ts';
+import { LEDGER_KINDS, Ledger, NATIVE_TOKEN, readEvmTransaction } from './ledger.ts';
 import { ToolsView } from './tools-ui.ts';
 import { PageMemory, SETTLE_MS } from './page-memory.ts';
 import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos, pairSymbols, protocolLogoUrl, tokenAvatar, tokenLogoUrl } from './logos.ts';
@@ -172,35 +191,6 @@ const APR_FRESH_MS = 25_000;
 const DIALOG_APR_MS = 20_000;
 /** While the app is on the screen, the positions are read again this often (also when the bot runs). */
 const LIVE_MS = 15_000;
-
-const MODE_LABELS = { aus: 'Aus', beobachten: 'Nur beobachten', automatisch: 'Automatisch' } as const;
-const COMPOUND_CHOICES = [0, 1, 2, 4, 6, 8, 12, 24];
-/** Option of "Automatisch (nach Gas)" in the compound choices (the default of new positions since 1.57.0). */
-const COMPOUND_AUTO_LABEL = 'automatisch (nach Gas)';
-
-/** The choice "Auto-Compound": automatically by the gas, off or at most every n hours. */
-function compoundSelect(auto: boolean, hours: number): HTMLSelectElement {
-  const select = h(
-    'select',
-    { 'aria-label': 'Auto-Compound' },
-    h('option', { value: 'auto', selected: auto }, COMPOUND_AUTO_LABEL),
-    ...COMPOUND_CHOICES.map((choice) =>
-      h('option', { value: String(choice), selected: !auto && hours === choice }, choice === 0 ? 'aus' : `spätestens alle ${choice} h`),
-    ),
-  ) as HTMLSelectElement;
-  if (!auto && !COMPOUND_CHOICES.includes(hours)) {
-    select.appendChild(h('option', { value: String(hours), selected: true }, `spätestens alle ${hours} h`));
-  }
-  return select;
-}
-
-/** The value of `compoundSelect` for the patch of a position ('auto' or hours). */
-function compoundValue(select: HTMLSelectElement): 'auto' | number {
-  return select.value === 'auto' ? 'auto' : Number(select.value);
-}
-const RANGE_CHIPS = [0.5, 1.5, 3.5, 10];
-/** The range optimizer's choice in the range dialogs. */
-const AUTO_RANGE_LABEL = 'Automatisch: die Breite mit der besten Netto-APR nach den Kosten der Rebalances';
 
 /** A percent that can be very large (the APR of the narrowest range of a pool): thousands and millions in words. */
 function bigPercent(value: number | undefined): string {
@@ -378,6 +368,10 @@ const TABS: { id: Tab; label: string; short?: string; icon: IconName }[] = [
   { id: 'einstellungen', label: 'Einstellungen', short: 'Optionen', icon: 'sliders' },
 ];
 /** Periods of the profit/loss, short for the switch (the engine names them "1 Tag" … "Gesamt"). */
+/** The record of the wallet's worth waits this long for a first look that misses nothing. */
+const WORTH_WAIT_MS = 10 * 60_000;
+/** Chains the wallet holds something on, for the next start of the app. */
+const WALLET_CHAINS_KEY = 'walletChains';
 /** What drawing the page loads is tried again this long after a failure at the earliest. */
 const LOAD_RETRY_MS = 15_000;
 const PNL_SHORT: Record<string, string> = { '1 Tag': '1T', '1 Woche': '1W', '1 Monat': '1M', '1 Jahr': '1J', Gesamt: 'Gesamt' };
@@ -535,7 +529,10 @@ export class AppUi {
   /** The wallet's total over time (overview), the span shown, and when it was last written to the storage. */
   private worth?: WorthHistory;
   private worthSpan = '24 h';
-  private worthSavedAt = 0;
+  /** Balances up to this reading are in the record; readings from before `worthHeldAt` fell into something under way. */
+  private worthReadAt = 0;
+  private worthHeldAt = 0;
+  private worthWaitsSince?: number;
   /** Protocol: everything, or only messages and warnings. */
   private logImportant = false;
 
@@ -2506,18 +2503,13 @@ export class AppUi {
     const sign: IconName = entry.staking ? (entry.staking === 'gestaked' ? 'lock' : 'unlock') : HISTORY_ICONS[entry.kind];
     const ids = entry.kind === 'rebalance' ? `#${positionLabel(entry.oldTokenId)} → #${positionLabel(entry.newTokenId)}` : `#${positionLabel(entry.newTokenId)}`;
     const range = entry.kind === 'rebalance' && entry.priceLower !== undefined ? ` · ${price(entry.priceLower)} – ${price(entry.priceUpper)}` : '';
-    return h(
-      'li',
-      { class: 'event' },
-      h('span', { class: `event-icon ${kind}` }, icon(sign)),
-      h(
-        'span',
-        { class: 'event-main' },
-        h('strong', {}, `${operationLabel(entry)}${entry.manual && !entry.staking ? ' (von Hand)' : ''}`, pairName ? h('span', { class: 'muted' }, ` · ${pairName}`) : null),
-        h('span', { class: 'small muted' }, `${chainName} · ${ids}${range}${entry.elsewhere ? ' · außerhalb dieser App' : ''}${ended ? ' · beendet' : ''}`),
-      ),
-      h('span', { class: 'event-when small muted' }, dateTime(entry.at)),
-    );
+    return eventLine({
+      icon: sign,
+      kind,
+      title: [`${operationLabel(entry)}${entry.manual && !entry.staking ? ' (von Hand)' : ''}`, pairName ? h('span', { class: 'muted' }, ` · ${pairName}`) : null],
+      sub: [`${chainName} · ${ids}${range}${entry.elsewhere ? ' · außerhalb dieser App' : ''}${ended ? ' · beendet' : ''}`],
+      when: dateTime(entry.at),
+    });
   }
 
   /** The last three on the overview. */
@@ -2696,6 +2688,7 @@ export class AppUi {
             this.hooks.platform.storage.remove(BACKUP_AT_KEY);
             this.worth = undefined;
             this.hooks.platform.storage.remove(WORTH_KEY);
+            this.hooks.platform.storage.remove(WALLET_CHAINS_KEY);
             this.vaultView.clear();
             this.bots.clearAll();
             await this.walletConnect?.clear().catch(() => undefined);
@@ -2817,12 +2810,22 @@ export class AppUi {
     return [this.balancesLoading, b?.updatedAt, b?.tokens.length];
   }
 
+  /** Chains the wallet held something on when they were last read. */
+  private savedWalletChains(): string[] {
+    try {
+      const list = JSON.parse(this.hooks.platform.storage.get(WALLET_CHAINS_KEY) ?? '[]') as unknown;
+      return Array.isArray(list) ? list.filter((id): id is string => typeof id === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+
   /** Reads the balances again if they are older than `maxAgeMs` (only while the overview is on the screen). */
   private loadBalances(maxAgeMs = 120_000, chains?: string[]): void {
     const engine = this.engine;
     if (!engine || this.balancesLoading || this.hidden()) return;
     const status = engine.status();
-    for (const chain of status.chains) this.walletChains.add(chain.id);
+    for (const id of [...status.chains.map((chain) => chain.id), ...this.savedWalletChains()]) this.walletChains.add(id);
     const extra = this.positionTokens();
     const ids = (chains ?? [...this.walletChains]).filter((id) => knownChainIds(this.hooks.settings).includes(id));
     const key = JSON.stringify([ids, [...extra.entries()].map(([id, list]) => [id, [...new Set(list)].sort()]).sort()]);
@@ -2836,6 +2839,11 @@ export class AppUi {
       .balances(ids, extra)
       .then((balances) => {
         for (const token of balances.tokens) this.walletChains.add(token.chainId);
+        // a chain with money on it is read after the next start too: its money would be missing in the total
+        const filled = new Set(balances.tokens.filter((token) => token.amount > 0n).map((token) => token.chainId));
+        const kept = this.savedWalletChains();
+        const next = [...new Set([...kept.filter((id) => !balances.read.includes(id)), ...filled])].sort();
+        if (next.join() !== kept.join()) this.hooks.platform.storage.set(WALLET_CHAINS_KEY, JSON.stringify(next));
         this.balances = balances;
         this.balancesFailedAt = 0;
       })
@@ -2897,15 +2905,7 @@ export class AppUi {
     const vaultUsd = this.vaultView.holdingsUsd();
     const solanaUsd = this.solanaView.totalUsd();
     const total = balances ? balances.totalUsd + holdings.usd + vaultUsd + (solanaUsd ?? 0) + (coreUsd ?? 0) : undefined;
-    // the total over time: only once everything is read (a chain or a position missing would look like a loss)
-    const complete =
-      total !== undefined &&
-      !this.balancesLoading &&
-      !balances!.failed.length &&
-      status.slots.every((slot) => slot.error || slot.bot?.position) &&
-      holdings.rows.every((row) => row.usd !== undefined) &&
-      vaults.every((vault) => vault.usd !== undefined);
-    if (complete) this.recordWorth([this.balancesKey, solanaUsd !== undefined, coreUsd !== undefined, vaults.length].join('|'), total!);
+    this.recordWorth(status, holdings.rows);
     const split = h(
       'div',
       { class: 'wallet-split' },
@@ -2992,16 +2992,80 @@ export class AppUi {
     );
   }
 
-  /** Adds the total of now to its history (in the storage at most every few minutes). */
-  private recordWorth(key: string, usd: number): void {
-    const now = Date.now();
-    const before = (this.worth ??= parseWorth(this.hooks.platform.storage.get(WORTH_KEY)));
-    this.worth = addWorth(before, key, now, usd);
-    const grew = this.worth.points.length !== (before?.points.length ?? 0) || this.worth.key !== before?.key;
-    if (grew || now - this.worthSavedAt > 5 * 60_000) {
-      this.worthSavedAt = now;
-      this.hooks.platform.storage.set(WORTH_KEY, JSON.stringify(this.worth));
+  /** Adds what the wallet owns now to its history, once for every new reading of the balances. */
+  private recordWorth(status: EngineStatus, rows: ReturnType<typeof walletHoldings>['rows']): void {
+    const balances = this.balances;
+    const solana = this.solanaView.worthTokens();
+    // while something is under way its tokens are in the wallet or nowhere: the next reading after it counts
+    if (this.trading || this.engine?.rebalanceOpen() || this.solanaView.positions.busy()) {
+      this.worthHeldAt = Date.now();
+      return;
     }
+    if (!balances || this.balancesLoading) return;
+    const readAt = Math.max(balances.updatedAt, solana?.at ?? 0);
+    if (balances.updatedAt <= this.worthHeldAt || (solana && solana.at <= this.worthHeldAt) || readAt <= this.worthReadAt) return;
+    const before = (this.worth ??= parseWorth(this.hooks.platform.storage.get(WORTH_KEY)));
+    const now = this.worthNow(status, rows, before?.look.at);
+    const gaps =
+      balances.failed.length > 0 ||
+      now.positions.some((entry) => entry.value === undefined) ||
+      (this.solanaView.address !== undefined && !solana) ||
+      (this.hyperCore.supported && !this.hyperCore.worth()) ||
+      !this.vaultView.worthTokens();
+    // the line begins with a complete look (what shows up later would look like money paid in), but it does not wait
+    // for ever for something that never answers
+    this.worthWaitsSince ??= Date.now();
+    if (gaps && !before && Date.now() - this.worthWaitsSince < WORTH_WAIT_MS) return;
+    this.worthReadAt = readAt;
+    this.worth = addWorth(before, Date.now(), now);
+    this.hooks.platform.storage.set(WORTH_KEY, JSON.stringify(this.worth));
+  }
+
+  /** Everything the wallet owns, from what was read last; what is missing here was not read. */
+  private worthNow(status: EngineStatus, rows: ReturnType<typeof walletHoldings>['rows'], since: number | undefined): WorthNow {
+    const tokens: WorthNow['tokens'] = {};
+    for (const chainId of this.balances?.read ?? []) tokens[`evm:${chainId}`] = {};
+    for (const token of this.balances?.tokens ?? []) {
+      const amount = Number(token.amount) / 10 ** token.decimals;
+      const list = tokens[`evm:${token.chainId}`];
+      if (list) list[token.address?.toLowerCase() ?? 'gas'] = { amount, ...(token.usd !== undefined && amount > 0 ? { usd: token.usd / amount } : {}) };
+    }
+    const solana = this.solanaView.worthTokens();
+    if (solana) tokens.solana = solana.tokens;
+    const vaults = this.vaultView.worthTokens();
+    if (vaults) tokens.vaults = vaults;
+    const core = this.hyperCore.worth();
+    if (core) tokens.hypercore = core.tokens;
+    const { positions: onSolana } = this.solanaView;
+    const total = (result: PositionResult | undefined) => {
+      const all = result?.unit === 'USD' ? result.pnl.find((entry) => entry.key === 'gesamt') : undefined;
+      return all ? { result: all.amount, since: result!.since } : {};
+    };
+    const values = new Map(rows.map((row) => [row.slot.id, row.usd]));
+    const positions = status.slots.map((slot) => {
+      // read, but nothing of it is the wallet's any more: nothing left in it
+      const gone = Boolean(slot.bot?.position) && !values.has(slot.id);
+      return { id: slot.id, value: gone ? 0 : values.get(slot.id), ...total(slot.result) };
+    });
+    for (const slot of onSolana.list) positions.push({ id: slot.id, value: onSolana.worthUsd(slot.id), ...total(onSolana.result(slot)) });
+    const ended = [
+      ...status.ended.flatMap((entry) => (entry.result && entry.unit === 'USD' ? [{ id: entry.id, endedAt: entry.endedAt, result: entry.result.amount, since: entry.result.from }] : [])),
+      ...onSolana.endedList.flatMap((entry) => {
+        const result = entry.stats.unit === 'USD' ? finalResult(entry.stats) : undefined;
+        return result ? [{ id: entry.id, endedAt: entry.endedAt, result: result.amount, since: result.from }] : [];
+      }),
+    ];
+    // what the app itself did since the last look explains tokens that came for tokens that went
+    const own = since === undefined ? [] : this.ledger.entries(since - 60_000, Date.now());
+    const did = (...kinds: string[]) => own.some((entry) => kinds.some((kind) => entry.kind === kind || entry.kind === LEDGER_KINDS[kind]));
+    return {
+      tokens,
+      accounts: core?.accounts ?? {},
+      positions,
+      ended,
+      swapped: did('swap', 'swapReward', 'gasSwap', 'bridge', 'position', 'mint', 'increase', 'vault', 'withdraw'),
+      claimed: did('claim'),
+    };
   }
 
   /** The change of the total over a span with a small chart, under the total of the wallet card. */
@@ -3010,10 +3074,12 @@ export class AppUi {
     const now = Date.now();
     const span = WORTH_SPANS.find((entry) => entry.label === this.worthSpan) ?? WORTH_SPANS[0]!;
     const change = worthChange(history, now, span.ms);
-    if (!change) return h('p', { class: 'small muted worth-start' }, 'Der Verlauf des Gesamtguthabens beginnt jetzt; hier steht bald, wie er sich ändert.');
+    if (!change) return h('p', { class: 'small muted worth-start' }, 'Gewinn und Verlust des Gesamtguthabens zählen ab jetzt; hier stehen sie nach dem nächsten Lesen. Ein- und Auszahlungen zählen nicht mit.');
     const cls = change.change > 0.005 ? 'good' : change.change < -0.005 ? 'bad' : '';
-    // younger than the span: from when the line goes
-    const since = span.ms === undefined || change.since > now - span.ms * 0.98 ? `seit ${relativeStart(change.since, now)}` : span.label;
+    // from when it really counts: the line may be younger than the span, or nothing was read right at its start
+    const off = span.ms === undefined ? Infinity : Math.abs(now - span.ms - change.since) / span.ms;
+    const since = off > 0.1 ? `seit ${relativeStart(change.since, now)}` : span.label;
+    const paid = Math.abs(change.flow) >= 1;
     const spans = h('div', { class: 'segmented worth-spans', role: 'group', 'aria-label': 'Zeitraum des Verlaufs' });
     for (const entry of WORTH_SPANS) {
       spans.appendChild(
@@ -3040,8 +3106,15 @@ export class AppUi {
         { class: 'worth-change' },
         h('strong', {}, money(change.change, 'USD', true)),
         h('span', {}, `(${percent(change.share * 100, true)})`),
-        h('span', { class: 'muted' }, since),
+        h('span', { class: 'muted' }, `Gewinn/Verlust ${since}`),
       ),
+      paid
+        ? h(
+            'p',
+            { class: 'small muted worth-flow' },
+            `${change.flow > 0 ? 'Eingezahlt' : 'Ausgezahlt'} in dieser Zeit: ${money(Math.abs(change.flow))}. Das zählt nicht als ${change.flow > 0 ? 'Gewinn' : 'Verlust'}.`,
+          )
+        : null,
       sparkline(change.points),
       spans,
     );
@@ -3763,16 +3836,12 @@ export class AppUi {
     drawChips();
     const tokenField = (input: HTMLInputElement, token: TokenRef, balance: bigint) => {
       const { symbol, decimals } = token;
-      const max = h('button', { type: 'button', class: 'secondary small-button' }, 'Max');
-      max.addEventListener('click', () => {
-        input.value = fieldAmount(formatUnitsPlain(balance, decimals));
-        showValue();
-      });
       return h(
         'div',
         { class: 'field' },
         h('span', { class: 'logo-line' }, tokenAvatar(symbol, pool.networkId, token.address), `${symbol} (im Wallet ${formatAmount(balance, decimals)})`),
-        h('div', { class: 'row-input' }, input, max),
+        input,
+        balance > 0n ? shareButtons(input, (share) => fieldAmount(formatUnitsPlain(shareOf(balance, share), decimals)), symbol) : null,
       );
     };
     const steady = steadyApy(pool);
@@ -3874,12 +3943,15 @@ export class AppUi {
         payChoices.forEach((token, index) =>
           payToken.appendChild(h('option', { value: String(index) }, `${token.symbol} (im Wallet ${formatAmount(token.amount, token.decimals)})`)),
         );
-        const payMax = h('button', { type: 'button', class: 'secondary small-button' }, 'Max');
-        payMax.addEventListener('click', async () => {
-          const token = payChoices[Number(payToken.value)];
-          if (!token) return;
-          payAmount.value = fieldAmount(token.address ? formatUnitsPlain(token.amount, token.decimals) : formatUnitsPlain(await this.trader.maxNative(token.chainId), 18));
-        });
+        const payShares = shareButtons(
+          payAmount,
+          async (share) => {
+            const token = payToken.value === '' ? undefined : payChoices[Number(payToken.value)];
+            if (!token) return payAmount.value;
+            return fieldAmount(formatUnitsPlain(shareOf(token.address ? token.amount : await this.trader.maxNative(token.chainId), share), token.address ? token.decimals : 18));
+          },
+          'des anderen Tokens',
+        );
         const zap = payChoices.length
           ? this.details(
               'zap',
@@ -3890,7 +3962,7 @@ export class AppUi {
                 `Die App tauscht ihn zuerst in ${zapTarget(read).symbol} (bester Weg über alle DEXe), dann legt sie die Position mit allem an.`,
               ),
               h('label', { class: 'field' }, h('span', {}, 'Token'), payToken),
-              h('div', { class: 'field' }, h('span', {}, 'Betrag'), h('div', { class: 'row-input' }, payAmount, payMax)),
+              h('div', { class: 'field' }, h('span', {}, 'Betrag'), payAmount, payShares),
             )
           : null;
         append(body, [
@@ -4848,17 +4920,17 @@ export class AppUi {
       // its source's number tells the pool from the others of the pair, as in the reading for the card
       tvlUsd: pool.check?.countedUsd ?? pool.tvlUsd,
       countedUsd: countedBefore(pool),
-      expectedApr: (range) => {
+      expectedApr: (range, usd) => {
         // the finder's table for exactly this width (Meteora: the bins the bot opens for it)
         const gauge = this.rangeReader.gauge(pool, [range]);
         if (!gauge) return undefined;
-        const fees = rangeApr(gauge, range, RANGE_APR_USD, false);
-        const rewards = rangeApr(gauge, range, RANGE_APR_USD, true);
+        const fees = rangeApr(gauge, range, usd, false);
+        const rewards = rangeApr(gauge, range, usd, true);
         if (fees === undefined && rewards === undefined) return undefined;
         const bins = gauge.bins ? ` (${num(gauge.bins.counts[0]!, 0)} Bins)` : '';
         return (
           `Erwartete APR bei ±${num(range)} %${bins}: ${bigPercent((fees ?? 0) + (rewards ?? 0))}` +
-          `${fees !== undefined && rewards !== undefined ? ` (Gebühren ${bigPercent(fees)} + Rewards ${bigPercent(rewards)})` : ''} für ${money(RANGE_APR_USD)}, ` +
+          `${fees !== undefined && rewards !== undefined ? ` (Gebühren ${bigPercent(fees)} + Rewards ${bigPercent(rewards)})` : ''} für ${money(usd)}, ` +
           `solange der Preis in der Range bleibt (${hasBooks(gauge) ? 'nach den Büchern des Pools seit gestern' : 'Gebühren des letzten Tages und Liquidität am Preis von jetzt'}, wie im Pool-Finder).`
         );
       },
@@ -5197,24 +5269,16 @@ export class AppUi {
     const card = h(
       'section',
       { class: 'card position', id: `slot-${slot.id}` },
-      h(
-        'div',
-        { class: 'position-head' },
-        view ? pairLogos([view.token0, view.token1], 'normal', slot.chainId, view.tokenAddresses?.slice(0, 2)) : null,
-        h(
-          'div',
-          { class: 'position-title' },
-          h('h2', {}, view ? `${view.token0}/${view.token1}` : slot.label),
-          h(
-            'span',
-            { class: 'small muted logo-line' },
-            inlineLogo(dexLogoUrl(slotDex(slot.settings)), 'dex'),
-            inlineLogo(chainLogoUrl(slot.chainId)),
-            [view ? slot.label : '', `${dexLabel(slot)}${slot.chainName}`].filter(Boolean).join(' · '),
-          ),
-        ),
-        badge(slot),
-      ),
+      positionHead({
+        logos: view ? pairLogos([view.token0, view.token1], 'normal', slot.chainId, view.tokenAddresses?.slice(0, 2)) : null,
+        title: view ? `${view.token0}/${view.token1}` : slot.label,
+        sub: [
+          inlineLogo(dexLogoUrl(slotDex(slot.settings)), 'dex'),
+          inlineLogo(chainLogoUrl(slot.chainId)),
+          [view ? slot.label : '', `${dexLabel(slot)}${slot.chainName}`].filter(Boolean).join(' · '),
+        ],
+        badge: badge(slot),
+      }),
     );
 
     if (slot.ending) {
@@ -5269,21 +5333,14 @@ export class AppUi {
       const now = this.earningNow(slot, view);
       const earning = now.apr;
       append(card, [
-        h(
-          'div',
-          { class: 'position-hero' },
-          h('div', { class: 'stat' }, h('span', { class: 'label' }, 'Wert'), h('strong', { class: 'stat-big' }, money(worth.total, worth.unit))),
-          h(
-            'div',
-            { class: 'stat end' },
-            h('span', { class: 'label' }, apr ? 'APR live' : 'APR'),
-            h('strong', { class: `stat-big${earning ? ' good' : ''}` }, apr ? percent(earning) : '…'),
-            now.perDayUsd !== undefined && current?.earning !== 'nichts'
-              ? h('span', { class: 'small muted' }, `≈ ${money(now.perDayUsd)} pro Tag`)
-              : null,
-            now.finder ? h('span', { class: 'small muted fables-apr' }, now.finder) : null,
-          ),
-        ),
+        positionHero({
+          value: money(worth.total, worth.unit),
+          aprLabel: apr ? 'APR live' : 'APR',
+          apr: apr ? percent(earning) : undefined,
+          earning: Boolean(earning),
+          perDayUsd: current?.earning !== 'nichts' ? now.perDayUsd : undefined,
+          note: now.finder,
+        }),
         resultBox(slot.result, { running: Boolean(bot.rebalance) }),
         rewardsHero(view, slot.chainId),
         this.merklLine(slot, view),
@@ -5297,41 +5354,23 @@ export class AppUi {
       if (!slot.error && !slot.ending) card.appendChild(h('p', { class: 'muted' }, 'Daten werden gelesen …'));
     }
 
-    const modes = h('div', { class: 'segmented', role: 'group', 'aria-label': 'Modus' });
-    for (const mode of ['aus', 'beobachten', 'automatisch'] as const) {
-      modes.appendChild(
-        h(
-          'button',
-          {
-            type: 'button',
-            class: slot.settings.mode === mode ? 'active' : '',
-            onclick: () => {
-              if (slot.settings.mode === mode) return;
-              if (slot.settings.mode === 'automatisch' && this.engine!.positionRebalanceOpen(slot.id)) {
-                // only "Automatisch" finishes an open rebalance
-                this.confirm(
-                  `Auf „${MODE_LABELS[mode]}“ stellen?`,
-                  `${OPEN_OPERATION_WARNING} bis du wieder auf „Automatisch“ stellst.`,
-                  'Trotzdem umstellen',
-                  () => this.setMode(slot.id, mode),
-                );
-              } else if (mode === 'automatisch') {
-                this.confirm(
-                  'Automatisch handeln?',
-                  'Der Bot sendet dann selbst Transaktionen: Rebalance, wenn die Position außerhalb der Range ist, und Auto-Compound. Lass ihn vorher am besten eine Weile „Nur beobachten“.',
-                  'Ja, automatisch',
-                  () => this.setMode(slot.id, mode),
-                );
-              } else {
-                this.setMode(slot.id, mode);
-              }
-            },
-          },
-          MODE_LABELS[mode],
-        ),
-      );
-    }
-    card.appendChild(h('div', { class: 'position-section' }, h('span', { class: 'label' }, 'Modus'), modes));
+    card.appendChild(
+      modeSection(slot.settings.mode, (mode) => {
+        if (slot.settings.mode === 'automatisch' && this.engine!.positionRebalanceOpen(slot.id)) {
+          // only "Automatisch" finishes an open rebalance
+          this.confirm(`Auf „${MODE_LABELS[mode]}“ stellen?`, `${OPEN_OPERATION_WARNING} bis du wieder auf „Automatisch“ stellst.`, 'Trotzdem umstellen', () => this.setMode(slot.id, mode));
+        } else if (mode === 'automatisch') {
+          this.confirm(
+            'Automatisch handeln?',
+            'Der Bot sendet dann selbst Transaktionen: Rebalance, wenn die Position außerhalb der Range ist, und Auto-Compound. Lass ihn vorher am besten eine Weile „Nur beobachten“.',
+            'Ja, automatisch',
+            () => this.setMode(slot.id, mode),
+          );
+        } else {
+          this.setMode(slot.id, mode);
+        }
+      }),
+    );
 
     if (view && bot) {
       append(card, [
@@ -5554,46 +5593,25 @@ export class AppUi {
     return guards[guards.length - 1];
   }
 
-  /** The range as a bar: where the price is between the bounds, and the range the bot uses at the next rebalance. */
+  /** Where the price is in the range, and the range the bot uses at the next rebalance. */
   private rangeBox(slot: SlotStatus, view: PositionView): HTMLElement {
-    const lower = view.range.priceLower;
-    const upper = view.range.priceUpper;
-    const where = upper > lower ? (view.price - lower) / (upper - lower) : 0.5;
-    const marker = h('span', { class: 'range-marker' });
-    // CSSOM, not a style attribute: the page's CSP allows no inline styles
-    marker.style.left = `${Math.min(100, Math.max(0, where * 100))}%`;
-    const state = view.empty ? 'empty' : view.inRange ? 'in' : 'out';
     const range = slot.settings.range;
-    const next =
-      range.art === 'manuell'
-        ? `manuell: −${num(range.unten)} % / +${num(range.oben)} % um den Preis`
-        : range.art === 'auto'
-          ? 'automatisch: die Breite mit der besten Netto-APR'
-          : `wie beim Start: ±${num(view.start?.percent ?? view.next.below)} % um den Preis`;
-    return h(
-      'div',
-      { class: 'range-box' },
-      h(
-        'div',
-        { class: 'range-head' },
-        h('span', { class: 'label' }, 'Range'),
-        h('span', { class: 'small' }, `${price(view.price)} ${view.token1} je ${view.token0}`),
-      ),
-      h('div', { class: `range-track ${state}`, role: 'img', 'aria-label': `Preis ${price(view.price)} in der Range ${price(lower)} bis ${price(upper)}` }, marker),
-      h('div', { class: 'range-ends small muted' }, h('span', {}, price(lower)), h('span', {}, price(upper))),
-      h(
-        'div',
-        { class: 'range-next' },
-        h(
-          'span',
-          { class: 'small' },
-          h('span', { class: 'muted' }, 'Beim Rebalance: '),
-          next,
-          h('span', { class: 'muted' }, ` (jetzt ${price(view.next.priceLower)} – ${price(view.next.priceUpper)})`),
-        ),
-        h('button', { type: 'button', class: 'small-button', onclick: () => this.rangeDialog(slot) }, 'Range & APR'),
-      ),
-    );
+    return rangeBlock({
+      price: view.price,
+      lower: view.range.priceLower,
+      upper: view.range.priceUpper,
+      state: view.empty ? 'empty' : view.inRange ? 'in' : 'out',
+      symbols: [view.token0, view.token1],
+      next:
+        range.art === 'manuell'
+          ? `manuell: −${num(range.unten)} % / +${num(range.oben)} % um den Preis`
+          : range.art === 'auto'
+            ? 'automatisch: die Breite mit der besten Netto-APR'
+            : `wie beim Start: ±${num(view.start?.percent ?? view.next.below)} % um den Preis`,
+      nextLower: view.next.priceLower,
+      nextUpper: view.next.priceUpper,
+      onDialog: () => this.rangeDialog(slot),
+    });
   }
 
   /** What the position earns: AERO rewards when staked or trading fees, both APRs on the switch between them. */
@@ -5959,23 +5977,13 @@ export class AppUi {
       const next = compound.next && compound.next > Date.now() ? relative(compound.next) : 'fällig';
       text = compound.hours > 0 ? `spätestens alle ${compound.hours} h · ${last} · nächster ${next}` : 'aus';
     }
-    return h(
-      'div',
-      { class: 'info-row' },
-      h('span', { class: 'info-main' }, h('span', { class: 'label' }, 'Auto-Compound'), h('span', { class: 'small' }, text)),
+    return compoundInfo(
+      text,
       bot.rebalance
-        ? null
-        : h(
-            'button',
-            {
-              type: 'button',
-              class: 'small-button',
-              onclick: () => {
-                if (this.botRunning()) this.act(() => this.engine!.requestCompound(slot.id));
-              },
-            },
-            'Jetzt compounden',
-          ),
+        ? undefined
+        : () => {
+            if (this.botRunning()) this.act(() => this.engine!.requestCompound(slot.id));
+          },
     );
   }
 
@@ -6138,15 +6146,11 @@ export class AppUi {
       );
     }
     if (view.empty || !view.inWallet || bot.rebalance || bot.exitRequested || slot.ending || slot.error) return null;
-    const button = (cls: string, name: IconName, text: string, onclick: () => void) =>
-      h('button', { type: 'button', class: `op ${cls}`, onclick }, h('span', { class: 'op-icon', 'aria-hidden': 'true' }, icon(name)), h('span', {}, text));
-    return h(
-      'div',
-      { class: 'position-ops', role: 'group', 'aria-label': 'Position ändern' },
-      button('increase-position', 'up', 'Erhöhen', () => this.increaseDialog(slot, view)),
-      button('decrease-position', 'down', 'Verringern', () => this.decreaseDialog(slot, view)),
-      button('claim-position', 'gift', 'Abholen', () => this.claimDialog(slot, view)),
-    );
+    return opsRow({
+      increase: () => this.increaseDialog(slot, view),
+      decrease: () => this.decreaseDialog(slot, view),
+      claim: () => this.claimDialog(slot, view),
+    });
   }
 
   /** The symbol of a token on a chain: from the wallet, the token list, else the short address. */
@@ -6348,15 +6352,14 @@ export class AppUi {
     };
     for (const input of [amount0, amount1, single]) input.addEventListener('input', showValue);
     const field = (input: HTMLInputElement, symbol: string, address: string | undefined, balance: bigint | undefined, decimals: number | undefined) => {
-      const max = h('button', { type: 'button', class: 'secondary small-button' }, 'Max');
-      max.addEventListener('click', async () => {
-        if (!address) {
-          input.value = fieldAmount(formatUnitsPlain(await this.trader.maxNative(chainId), 18));
-        } else if (balance !== undefined && decimals !== undefined) {
-          input.value = fieldAmount(formatUnitsPlain(balance, decimals));
-        }
-        showValue();
-      });
+      const shares = shareButtons(
+        input,
+        async (share) => {
+          if (!address) return fieldAmount(formatUnitsPlain(shareOf(await this.trader.maxNative(chainId), share), 18));
+          return balance !== undefined && decimals !== undefined ? fieldAmount(formatUnitsPlain(shareOf(balance, share), decimals)) : input.value;
+        },
+        symbol,
+      );
       return h(
         'div',
         { class: 'field' },
@@ -6366,7 +6369,8 @@ export class AppUi {
           tokenAvatar(symbol, chainId, address),
           balance !== undefined && decimals !== undefined ? `${symbol} (im Wallet ${formatAmount(balance, decimals)})` : `${symbol} (nichts im Wallet)`,
         ),
-        h('div', { class: 'row-input' }, input, balance !== undefined && balance > 0n ? max : null),
+        input,
+        balance !== undefined && balance > 0n ? shares : null,
       );
     };
     const drawFields = () => {
@@ -8197,22 +8201,9 @@ function valueBlock(view: PositionView): HTMLElement {
   const rewards = earnsRewards(view) && usd && allRewards !== undefined && view.rewardUsd !== undefined ? allRewards * view.rewardUsd : undefined;
   const total = valueOf(view).total;
   const share = (value: number) => (total > 0 ? ` · ${percent((value / total) * 100)}` : '');
-  const row = (label: string, value: string, detail: string, note?: string) =>
-    h(
-      'div',
-      { class: 'part' },
-      h('span', { class: 'label' }, label),
-      h('strong', {}, value),
-      h('span', { class: 'small' }, detail),
-      note ? h('span', { class: 'small muted' }, note) : null,
-    );
+  const row = (label: string, value: string, detail: string, note?: string) => ({ label, value, detail, ...(note ? { note } : {}) });
   const restShare = total > 0 ? rest / total : 0;
-  return h(
-    'div',
-    { class: 'value' },
-    h(
-      'div',
-      { class: 'parts' },
+  return valueParts([
       row('In der Position', `${money(inPosition, unit)}${share(inPosition)}`, tokens(view.amount0, view.amount1)),
       rest > 0
         ? row(
@@ -8242,8 +8233,7 @@ function valueBlock(view: PositionView): HTMLElement {
             'zahlt das Gauge direkt an die Position; der Bot holt sie beim Rebalance und Compound ab',
           )
         : null,
-    ),
-  );
+  ]);
 }
 
 /**
@@ -8303,22 +8293,17 @@ function openEarnings(view: PositionView, withRewards = true): { label: string; 
 function rewardsHero(view: PositionView, chainId?: string): HTMLElement | null {
   const open = openEarnings(view);
   if (!open) return null;
-  return h(
-    'div',
-    { class: 'rewards-hero' },
-    earnsRewards(view) && (tokenLogoUrl(view.rewardSymbol ?? 'AERO') || view.tokenAddresses?.[2])
-      ? tokenAvatar(view.rewardSymbol ?? 'AERO', chainId, view.tokenAddresses?.[2], undefined, false)
-      : !view.staked
-        ? pairLogos([view.token0, view.token1], 'small', chainId, view.tokenAddresses?.slice(0, 2))
-        : h('span', { class: 'rewards-icon', 'aria-hidden': 'true' }, icon('gift')),
-    h(
-      'div',
-      { class: 'rewards-main' },
-      h('span', { class: 'label' }, view.staked || view.positionRewards ? `Offene ${open.label}` : 'Offene Gebühren'),
-      h('span', { class: 'small' }, open.detail),
-    ),
-    h('strong', { class: 'rewards-value' }, open.value !== undefined ? money(open.value, open.unit) : '–'),
-  );
+  return openHero({
+    logo:
+      earnsRewards(view) && (tokenLogoUrl(view.rewardSymbol ?? 'AERO') || view.tokenAddresses?.[2])
+        ? tokenAvatar(view.rewardSymbol ?? 'AERO', chainId, view.tokenAddresses?.[2], undefined, false)
+        : !view.staked
+          ? pairLogos([view.token0, view.token1], 'small', chainId, view.tokenAddresses?.slice(0, 2))
+          : h('span', { class: 'rewards-icon', 'aria-hidden': 'true' }, icon('gift')),
+    label: view.staked || view.positionRewards ? `Offene ${open.label}` : 'Offene Gebühren',
+    detail: open.detail,
+    value: open.value !== undefined ? money(open.value, open.unit) : '–',
+  });
 }
 
 /** Sum of the open rewards and fees of all positions (in dollars, where a price is known). */
@@ -8380,10 +8365,6 @@ function walletHoldings(status: EngineStatus): {
   const usd = rows.reduce((sum, row) => sum + (row.usd ?? 0), 0);
   const stakedUsd = rows.reduce((sum, row) => sum + (row.view.staked ? (row.usd ?? 0) : 0), 0);
   return { rows, usd, stakedUsd };
-}
-
-function kv(label: string, value: string): HTMLElement {
-  return h('div', { class: 'kv' }, h('span', { class: 'label' }, label), h('span', {}, value));
 }
 
 /** "Heute", "Gestern" or the date, above the entries of a day in the protocol. */

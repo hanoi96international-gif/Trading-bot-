@@ -279,7 +279,16 @@ async function resultScenario(): Promise<void> {
   // the trades above moved the pool away from the market: back to it, or its swaps would bring a gain
   for (let i = 0; i < 4_000 && pairOf().activeId < MARKET_BIN; i++) strangerSwap(false, 100_000_000n);
   const start = await wealth();
-  const slot = await bot.positions.create({ dex: 'meteora', pool: PAIR, amountA: 0n, amountB: 1_000_000_000n, rangePercent: 0.3, mode: 'automatisch' }, () => undefined);
+  const range = { below: 0.1, above: 0.25 };
+  const look = await bot.positions.createLook('meteora', PAIR, range);
+  const slot = await bot.positions.create({ dex: 'meteora', pool: PAIR, amountA: 0n, amountB: 1_000_000_000n, rangePercent: 0.3, range, mode: 'automatisch' }, () => undefined);
+  const made = await bot.positions.read(slot);
+  assert.equal(made.rentLamports, look.rent, 'Miete der Position wie im Formular');
+  assert.equal(positionOf(slot)!.upperBinId - positionOf(slot)!.lowerBinId + 1, look.bins, 'Bins wie im Formular');
+  assert.deepEqual([look.bins, look.capped], [36, false]);
+  // more than 69 bins: cut to them, in the same proportion, and said so
+  const wide = await bot.positions.createLook('meteora', PAIR, { below: 1, above: 3 });
+  assert.ok(wide.capped && wide.bins === 69 && Math.abs(wide.real.above / wide.real.below - 3) < 0.3, JSON.stringify(wide.real));
   const shown = () => bot.positions.result(slot)!.pnl.find((entry) => entry.key === 'gesamt')!.amount;
   const check = async (what: string) => {
     const real = (await wealth(slot)) - start;

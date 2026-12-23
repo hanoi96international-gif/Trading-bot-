@@ -23,9 +23,11 @@ import { chainLogoUrl, inlineLogo, protocolLogoUrl, tokenAvatar } from './logos.
 import type { SavedVault, VaultBook } from './my-vaults.ts';
 import type { PoolDetailsClient } from './pool-details.ts';
 import type { PoolFinderState } from './pool-finder.ts';
+import { shareButtons, shareOf } from './position-card.ts';
 import type { VaultDepositPlan, VaultHolding, VaultInfo, VaultTrader, VaultWithdrawPlan } from './vault-trader.ts';
 import type { WalletHistory } from './wallet-history.ts';
 import { formatAmount } from './wallet-home.ts';
+import type { WorthToken } from './worth-history.ts';
 
 export interface VaultViewHooks {
   finder(): PoolFinderState;
@@ -98,6 +100,19 @@ export class VaultView {
     return (this.holdingsList ?? saved.map((vault): VaultHolding => ({ vault, shares: 0n, assets: 0n }))).filter(
       (holding) => holding.shares > 0n || holding.error || !this.holdingsList,
     );
+  }
+
+  /** The shares for the record of the wallet's worth; undefined while they are not read. */
+  worthTokens(): Record<string, WorthToken> | undefined {
+    if (!this.hooks.book.list().length) return {};
+    if (!this.holdingsList) return undefined;
+    const tokens: Record<string, WorthToken> = {};
+    for (const { vault, shares, usd, error } of this.holdingsList) {
+      const amount = Number(shares);
+      // one that could not be read keeps its last amount
+      tokens[`${vault.chainId}:${vault.address.toLowerCase()}`] = error ? {} : { amount, ...(usd !== undefined && amount > 0 ? { usd: usd / amount } : {}) };
+    }
+    return tokens;
   }
 
   /** Dollar value of all vaults (those with a price). */
@@ -563,11 +578,7 @@ export class VaultView {
       .then((read) => {
         info = read;
         status.textContent = `${read.name} (${read.symbol}) · im Vault ${formatAmount(read.totalAssets, read.asset.decimals)} ${read.asset.symbol}`;
-        const max = h('button', { type: 'button', class: 'secondary small-button' }, 'Max');
-        max.addEventListener('click', () => {
-          input.value = plain(read.balance + (read.ethAvailable ?? 0n), read.asset.decimals);
-          input.dispatchEvent(new Event('input'));
-        });
+        const room = read.balance + (read.ethAvailable ?? 0n);
         append(body, [
           h(
             'div',
@@ -578,7 +589,8 @@ export class VaultView {
               tokenAvatar(read.asset.symbol, read.chainId, read.asset.address),
               `${read.asset.symbol} (im Wallet ${formatAmount(read.balance, read.asset.decimals)}${read.ethAvailable ? ` + ${formatAmount(read.ethAvailable, 18)} ETH` : ''})`,
             ),
-            h('div', { class: 'row-input' }, input, max),
+            input,
+            room > 0n ? shareButtons(input, (share) => plain(shareOf(room, share), read.asset.decimals), read.asset.symbol) : null,
           ),
           value,
           read.shares > 0n

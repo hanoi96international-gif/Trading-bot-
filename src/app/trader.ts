@@ -1921,7 +1921,7 @@ export class Trader {
     return async () => {
       try {
         const after = await read();
-        const weth = (await this.wrappedGas(chainId))?.address;
+        const weth = (await this.wrappedGas(chainId).catch(() => undefined))?.address;
         let usd = 0;
         const add = async (spent: bigint, token: string | undefined, decimals: number) => {
           if (spent === 0n) return;
@@ -1929,7 +1929,8 @@ export class Trader {
           if (!price) throw new TradeError('Kein Kurs.');
           usd += Number(formatUnits(spent, decimals)) * price;
         };
-        await add(before.native - after.native, weth, 18);
+        // gas without a price is left out (cents); had more of the coin gone in, the bot would not take the sum
+        await add(before.native - after.native, weth, 18).catch(() => undefined);
         for (const [i, token] of list.entries()) await add(before.held[i]! - after.held[i]!, token, (await this.tokenRef(chainId, token)).decimals);
         return usd;
       } catch {

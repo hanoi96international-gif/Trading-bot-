@@ -34,6 +34,7 @@ import {
   formatSol,
   rawAmount,
 } from './solana-wallet.ts';
+import type { WorthToken } from './worth-history.ts';
 
 export const SOLSCAN = 'https://solscan.io';
 
@@ -419,6 +420,17 @@ export class SolanaView {
 
   holdings(): SolanaHolding[] {
     return this.balances?.holdings ?? [];
+  }
+
+  /** The wallet's tokens for the record of everything; undefined while they are not read. */
+  worthTokens(): { at: number; tokens: Record<string, WorthToken> } | undefined {
+    if (!this.wallet || !this.balances) return undefined;
+    const tokens: Record<string, WorthToken> = {};
+    for (const holding of this.balances.holdings) {
+      if (isNft(holding)) continue;
+      tokens[holding.mint] = { amount: holding.uiAmount, ...(holding.usd !== undefined && holding.uiAmount > 0 ? { usd: holding.usd / holding.uiAmount } : {}) };
+    }
+    return { at: this.balances.updatedAt, tokens };
   }
 
   /** Reads the balances if they are older than `maxAgeMs`. */

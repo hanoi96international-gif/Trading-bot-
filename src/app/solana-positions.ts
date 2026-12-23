@@ -20,7 +20,7 @@ import {
   binArraysFor,
   binLiquidity,
   binPrice,
-  binsForPercent,
+  binsAround,
   feeRate as dlmmFeeRate,
   meteoraBinArrayAddress,
   meteoraPairCandidates,
@@ -57,6 +57,7 @@ import {
   type PositionKeys,
   collectPlan,
   depositAmounts,
+  equalWidth,
   increasePlan,
   openPlan,
   rangeAround,
@@ -252,6 +253,8 @@ const EXIT_SWAP_MAX_LOSS = 0.05;
 const GUARD_PRICE_MAX_AGE_MS = 8_000;
 /** A range table (APR and net APR by width) counts this long. */
 const RANGE_TABLE_MS = 10 * 60_000;
+/** One that could not be reckoned is tried again after this. */
+const RANGE_RETRY_MS = 2 * 60_000;
 const DAY_MS = 86_400_000;
 const YEAR_SECONDS = 31_536_000;
 /** Most SOL a transaction of the bot may cost beyond SOL it puts into a position (fees and rents). */
@@ -263,6 +266,10 @@ const MAX_SOL_COST = 100_000_000n;
  */
 const RAYDIUM_TICK_ARRAY_BYTES = 10_240;
 const ORCA_TICK_ARRAY_BYTES = 9_988;
+/** The accounts of a new position together (its data, the NFT and its token account), with the rent's 128 bytes for the second and third. */
+const OWN_ACCOUNT_BYTES: Record<ClmmDex, number> = { orca: 216 + 450 + 170 + 2 * 128, raydium: 281 + 480 + 170 + 2 * 128 };
+/** Orca lays the rent of the position's two ticks into its account (measured 12/2026; it comes back too). */
+const ORCA_TICK_RENT = 1_508_440n;
 const SLIPPAGE_BPS = 50;
 /** A withdrawal must bring at least the amounts at ±0.5 % price, less this share. */
 const WITHDRAW_PRICE_BAND = 25n; // in 1/10000 of the square root price: ±0.25 % ≈ ±0.5 % price
@@ -312,7 +319,8 @@ const WARM_PRICES_MS = 30_000;
 /** After a failed reading of the tokens on screen the next try waits. */
 const MINTS_RETRY_MS = 60_000;
 
-export type SolanaPositionMode = 'beobachten' | 'automatisch';
+/** As on the EVM chains: "Aus" leaves the position alone, "Nur beobachten" tells when it leaves its range. */
+export type SolanaPositionMode = 'aus' | 'beobachten' | 'automatisch';
 
 export interface SolanaHistoryEntry {
   at: number;
@@ -454,6 +462,9 @@ export interface SolanaSlot {
   mode: SolanaPositionMode;
   /** ± percent around the price of a new range. */
   rangePercent: number;
+  /** A range of its own width below and above the price ("Manuell"; `rangePercent` is then the ± that earns the same). */
+  rangeBelow?: number;
+  rangeAbove?: number;
   /** The width with the best net APR at each rebalance (`rangePercent` when it cannot be reckoned). */
   autoRange?: boolean;
   /** Seconds the price must stay outside the range before a rebalance. */
@@ -466,6 +477,8 @@ export interface SolanaSlot {
   lastCompoundAt?: number;
   /** Since when the price is outside the range. */
   outSince?: number;
+  /** "Nur beobachten": told that it is out (once until it is back). */
+  outTold?: boolean;
   /** Raw amounts the bot kept after its last deposit (they go into the next one). */
   leftoverA?: string;
   leftoverB?: string;
@@ -510,6 +523,35 @@ export interface SolanaEnded {
   endedAt: number;
   reason: string;
   stats: Stats;
+}
+
+/** Percent below and above the price. */
+export interface RangeWidth {
+  below: number;
+  above: number;
+}
+
+/** What a new position in a pool gets and costs, looked at before anything is sent. */
+export interface SolanaCreateLook {
+  /** Price of A in B now and the ends of the range as it will be (whole ticks or bins), and those in percent. */
+  price: number;
+  lower: number;
+  upper: number;
+  real: RangeWidth;
+  /** Meteora: the bins it gets, and whether the wish was wider than a position reaches. */
+  bins?: number;
+  capped: boolean;
+  /** Rent of the pool's arrays this range still needs (how many): it stays with the pool for good. */
+  lost: bigint;
+  missing: number;
+  /** Rent of the position's own accounts: comes back when it is closed. */
+  rent: bigint;
+  /** SOL the wallet must keep for all of it, with a reserve for the fees of later steps when SOL is one of the tokens. */
+  keep: bigint;
+  /** Dollars per SOL and per shown token, where known. */
+  solUsd?: number;
+  usdA?: number;
+  usdB?: number;
 }
 
 export interface TokenSide {
@@ -903,6 +945,7 @@ export class SolanaPositions {
   /** The last reading before a job took the position's view away, and when the app's last transaction on it landed. */
   private readonly lastViews = new Map<string, SolanaPositionView>();
   private readonly ownTxAt = new Map<string, number>();
+  private readonly tableAskedAt = new Map<string, number>();
   private ended: SolanaEnded[];
 
   /** The books of the pools the finder looked at: Solana keeps no old states (src/pool-books.ts). */
@@ -987,9 +1030,16 @@ export class SolanaPositions {
     return this.errors.get(id);
   }
 
-  /** Dollar value of all positions read so far. */
+  /** Dollar value of all positions read so far, with their open fees and rewards and the rent that comes back. */
   totalUsd(): number {
-    return this.slots.reduce((sum, slot) => sum + (this.views.get(slot.id)?.valueUsd ?? 0), 0);
+    return this.slots.reduce((sum, slot) => sum + (this.worthUsd(slot.id) ?? 0), 0);
+  }
+
+  /** What a position is worth without what lies in the wallet; undefined while it is not read (or cannot be valued). */
+  worthUsd(id: string): number | undefined {
+    const view = this.views.get(id);
+    if (!view || view.notOwned || view.valueUsd === undefined) return undefined;
+    return view.valueUsd + (view.earnedUsd ?? 0) + (view.rentUsd ?? 0);
   }
 
   signature(): unknown[] {
@@ -1886,6 +1936,7 @@ export class SolanaPositions {
     this.views.delete(id);
     this.lastViews.delete(id);
     this.ownTxAt.delete(id);
+    this.tableAskedAt.delete(id);
     this.values.delete(id);
     this.errors.delete(id);
     this.tables.delete(id);
@@ -1894,10 +1945,12 @@ export class SolanaPositions {
     this.holds.delete(id);
   }
 
-  update(id: string, change: Partial<Pick<SolanaSlot, 'mode' | 'rangePercent' | 'autoRange' | 'waitSeconds' | 'compoundHours' | 'compoundAuto'>>): void {
+  update(id: string, change: Partial<Pick<SolanaSlot, 'mode' | 'autoRange' | 'waitSeconds' | 'compoundHours' | 'compoundAuto'>> & { range?: RangeWidth }): void {
     const slot = this.slots.find((entry) => entry.id === id);
     if (!slot) return;
-    Object.assign(slot, change);
+    const { range, ...plain } = change;
+    Object.assign(slot, plain);
+    if (range) setRange(slot, range);
     if (change.mode === 'automatisch') {
       slot.failures = 0;
       slot.retryAt = undefined;
@@ -2625,15 +2678,16 @@ export class SolanaPositions {
     let rent: bigint;
     if (pool.dex === 'meteora') {
       const step = pool.pair.binStep;
-      const { side } = binsForPercent(slot.rangePercent, step);
+      const { down, up } = this.binsOf(pool, rangeOf(slot));
       const reach = reachOfRange(slot.rangePercent, step);
       // a pair with small bins ends long before a wide range does (at most 69 bins a position)
       if (!slot.autoRange && !reach.enough) {
         throw new SolanaPositionError(`Meteora schafft in diesem Pool höchstens ±${percentText(reach.percent)} %, die Position hat ±${percentText(slot.rangePercent)} %.`);
       }
-      rent = (await this.binArrayRent(pool.address, pool.pair.activeId - side, pool.pair.activeId + side)).rent;
+      rent = (await this.binArrayRent(pool.address, pool.pair.activeId - down, pool.pair.activeId + up)).rent;
     } else {
-      const range = rangeAround(pool, slot.rangePercent, slot.rangePercent);
+      const { below, above } = rangeOf(slot);
+      const range = rangeAround(pool, below, above);
       rent = await this.tickArrayRent(pool, range.tickLower, range.tickUpper);
     }
     const [feeFrom, feePips] = await Promise.all([this.feePips(rpc, from), this.feePips(rpc, pool)]);
@@ -2713,7 +2767,7 @@ export class SolanaPositions {
 
   /** Opens a new position with the amounts (the bot swaps into the ratio first); it starts in `mode`. */
   create(
-    input: { dex: SolanaDex; pool: string; amountA: bigint; amountB: bigint; rangePercent: number; autoRange?: boolean; mode: SolanaPositionMode },
+    input: { dex: SolanaDex; pool: string; amountA: bigint; amountB: bigint; rangePercent: number; range?: RangeWidth; autoRange?: boolean; mode: SolanaPositionMode },
     progress: (text: string) => void,
   ): Promise<SolanaSlot> {
     return this.exclusive(async () => {
@@ -2739,6 +2793,7 @@ export class SolanaPositions {
         history: [],
         job: { kind: 'create', step: 'swap', startedAt: this.now(), budgetA: input.amountA.toString(), budgetB: input.amountB.toString() },
       };
+      if (input.range) setRange(slot, input.range);
       this.slots.push(slot);
       this.save();
       this.bump();
@@ -2807,6 +2862,31 @@ export class SolanaPositions {
       if (!slot.job) this.startJob(slot, 'rebalance');
       await this.runJob(slot, progress);
     });
+  }
+
+  /** Puts the open fees and rewards back in now, however much they are. */
+  compoundNow(id: string, progress: (text: string) => void): Promise<void> {
+    return this.exclusive(async () => {
+      const slot = this.slotOf(id);
+      if (!slot.job) {
+        const view = await this.read(slot);
+        const blocked = poolBlocked(view.pool, ['collectFee', 'collectReward', 'open']);
+        if (blocked) throw new SolanaPositionError(blocked);
+        if (!view.position || !(view.compoundUsd ?? 0)) throw new SolanaPositionError('Es gibt gerade nichts zum Einzahlen.');
+        this.startJob(slot, 'compound');
+      }
+      await this.runJob(slot, progress);
+    });
+  }
+
+  /** A job that waits after a failure goes on now. */
+  resume(id: string): void {
+    const slot = this.slots.find((entry) => entry.id === id);
+    if (!slot?.job) return;
+    slot.retryAt = undefined;
+    this.save();
+    this.bump();
+    void this.run();
   }
 
   /** Drops the running job (after the step that is out): what it took out stays in the wallet. */
@@ -2883,6 +2963,7 @@ export class SolanaPositions {
         try {
           if (slot.exitAsked) this.exitInstead(slot);
           if (!slot.job && slot.mode === 'automatisch') await this.decide(slot, await this.read(slot));
+          else if (!slot.job && slot.mode === 'beobachten' && slot.mint) this.watchOnly(slot, await this.read(slot));
           if (slot.job) await this.runJob(slot, () => undefined);
           // asked for while the job had a transaction out
           if (slot.exitAsked && !slot.job && this.slots.includes(slot)) {
@@ -2948,6 +3029,29 @@ export class SolanaPositions {
     this.note(slot, `${what}${why}.`);
     this.save();
     this.hooks.log('info', `${what}: ${this.label(slot)}${why}.`, this.label(slot));
+  }
+
+  /** "Nur beobachten": says that the price left the range (once it stayed out for the waiting time), and that it is back. */
+  private watchOnly(slot: SolanaSlot, view: SolanaPositionView): void {
+    if (!view.position || view.notOwned || view.position.liquidity === 0n) return;
+    if (view.inRange) {
+      if (slot.outSince === undefined) return;
+      slot.outSince = undefined;
+      if (slot.outTold) this.hooks.log('info', `${this.label(slot)} ist wieder im Bereich.`, this.label(slot));
+      slot.outTold = undefined;
+      this.save();
+      return;
+    }
+    if (slot.outSince === undefined) {
+      slot.outSince = this.now();
+      this.save();
+    }
+    if (slot.outTold || this.now() - slot.outSince < slot.waitSeconds * 1000) return;
+    slot.outTold = true;
+    this.save();
+    const text = `⚠️ ${this.label(slot)} ist aus dem Bereich und verdient gerade nichts. Modus „Nur beobachten“: Der Bot stellt sie nicht neu auf.`;
+    this.hooks.log('meldung', text, this.label(slot));
+    this.hooks.notify?.(text);
   }
 
   /** Starts a rebalance or compound if the position needs one (only in "Automatisch"). */
@@ -3279,8 +3383,8 @@ export class SolanaPositions {
       job.tickUpper = position.tickUpper;
     }
     if (job.tickLower === undefined || job.tickUpper === undefined) {
-      const percent = await this.jobPercent(slot, job, pool);
-      const range = rangeAround(pool, percent, percent);
+      const { below, above } = await this.jobRange(slot, job, pool);
+      const range = rangeAround(pool, below, above);
       job.tickLower = range.tickLower;
       job.tickUpper = range.tickUpper;
     }
@@ -3416,9 +3520,9 @@ export class SolanaPositions {
       job.tickUpper = position.tickUpper;
     }
     if (job.tickLower === undefined || job.tickUpper === undefined) {
-      const { side } = binsForPercent(await this.jobPercent(slot, job, pool), pair.binStep);
-      job.tickLower = pair.activeId - side;
-      job.tickUpper = pair.activeId + side + 1;
+      const { down, up } = this.binsOf(pool, await this.jobRange(slot, job, pool));
+      job.tickLower = pair.activeId - down;
+      job.tickUpper = pair.activeId + up + 1;
     }
     const lowerBin = job.tickLower;
     const upperBin = job.tickUpper - 1;
@@ -3699,9 +3803,13 @@ export class SolanaPositions {
 
   // ---------------------------------------------------------------- the width of a new range
 
-  /** ± percent of a job's new range: with "Range automatisch" the best width by the numbers of now, else the slot's. */
-  private async jobPercent(slot: SolanaSlot, job: SolanaJob, pool: SolanaPool): Promise<number> {
-    if (!slot.autoRange) return slot.rangePercent;
+  private binsOf(pool: MeteoraPool, { below, above }: RangeWidth): { down: number; up: number; capped: boolean } {
+    return binsAround(below, above, pool.pair.binStep);
+  }
+
+  /** A job's new range: with "Range automatisch" the best width by the numbers of now, else the slot's own. */
+  private async jobRange(slot: SolanaSlot, job: SolanaJob, pool: SolanaPool): Promise<RangeWidth> {
+    if (!slot.autoRange) return rangeOf(slot);
     if (job.autoPercent === undefined) {
       const chosen = await this.bestPercent(slot, job, pool).catch(() => undefined);
       job.autoPercent = chosen?.percent ?? 0;
@@ -3714,7 +3822,60 @@ export class SolanaPositions {
       );
       this.save();
     }
-    return job.autoPercent || slot.rangePercent;
+    const percent = job.autoPercent || slot.rangePercent;
+    return { below: percent, above: percent };
+  }
+
+  /**
+   * What a new position with this range gets and costs: read from the pool before anything is sent, so the form can say
+   * it (rents, what is gone for good, the SOL that has to stay in the wallet).
+   */
+  async createLook(dex: SolanaDex, address: string, range: RangeWidth): Promise<SolanaCreateLook> {
+    const { rpc, tokens } = this.reader();
+    const pool = await this.readPool(rpc, dex, address);
+    const [mints, infos] = await Promise.all([
+      this.mintInfos(rpc, [pool.mintA, pool.mintB]),
+      (tokens?.info([pool.mintA, pool.mintB, WSOL_MINT]) ?? Promise.resolve(new Map<string, SolanaTokenInfo>())).catch(() => new Map<string, SolanaTokenInfo>()),
+    ]);
+    const [a, b] = [mints.get(pool.mintA)!, mints.get(pool.mintB)!];
+    const scale = (b.uiMultiplier ?? 1) / (a.uiMultiplier ?? 1);
+    let look: Pick<SolanaCreateLook, 'price' | 'lower' | 'upper' | 'capped' | 'bins' | 'lost' | 'missing' | 'rent'>;
+    let first = 0n;
+    if (pool.dex === 'meteora') {
+      const { pair } = pool;
+      const { down, up, capped } = this.binsOf(pool, range);
+      const priceOf = (bin: number) => binPrice(bin, pair.binStep) * scale * 10 ** (a.decimals - b.decimals);
+      const arrays = await this.binArrayRent(address, pair.activeId - down, pair.activeId + up);
+      const rent = await rpc.rentExempt(POSITION_BYTES);
+      first = rent;
+      look = { price: priceOf(pair.activeId), lower: priceOf(pair.activeId - down), upper: priceOf(pair.activeId + up), bins: down + up + 1, capped, lost: arrays.rent, missing: arrays.missing.length, rent };
+    } else {
+      const { tickLower, tickUpper } = rangeAround(pool, range.below, range.above);
+      const priceOf = (sqrt: bigint) => priceOfSqrt(sqrt, a.decimals, b.decimals) * scale;
+      const [lost, rent] = await Promise.all([this.tickArrayRent(pool, tickLower, tickUpper), rpc.rentExempt(OWN_ACCOUNT_BYTES[pool.dex])]);
+      const each = lost > 0n ? await rpc.rentExempt(pool.dex === 'raydium' ? RAYDIUM_TICK_ARRAY_BYTES : ORCA_TICK_ARRAY_BYTES) : 1n;
+      look = {
+        price: priceOf(pool.sqrtPrice),
+        lower: priceOf(sqrtPriceAtTick(tickLower, pool.dex)),
+        upper: priceOf(sqrtPriceAtTick(tickUpper, pool.dex)),
+        capped: false,
+        lost,
+        missing: Number(lost / each),
+        rent: rent + (pool.dex === 'orca' ? ORCA_TICK_RENT : 0n),
+      };
+    }
+    const usdOf = (mint: string) => infos.get(mint)?.usdPrice ?? tokens?.known(mint)?.usdPrice ?? (SOLANA_DOLLARS.has(mint) ? 1 : undefined);
+    const [usdA, usdB, solUsd] = [usdOf(pool.mintA), usdOf(pool.mintB), usdOf(WSOL_MINT)];
+    const hasSol = pool.mintA === WSOL_MINT || pool.mintB === WSOL_MINT;
+    return {
+      ...look,
+      real: { below: (1 - look.lower / look.price) * 100, above: (look.upper / look.price - 1) * 100 },
+      keep: (hasSol ? SOL_RESERVE : SOL_NEEDED) + look.lost + first,
+      ...(solUsd !== undefined ? { solUsd } : {}),
+      // one side's price gives the other's over the pool
+      ...(usdA !== undefined ? { usdA } : usdB !== undefined ? { usdA: usdB * look.price } : {}),
+      ...(usdB !== undefined ? { usdB } : usdA !== undefined && look.price > 0 ? { usdB: usdA / look.price } : {}),
+    };
   }
 
   private async bestPercent(slot: SolanaSlot, job: SolanaJob, pool: SolanaPool): Promise<{ percent: number; net: number } | undefined> {
@@ -3728,14 +3889,32 @@ export class SolanaPositions {
     return this.tables.get(id);
   }
 
+  /**
+   * What the position earns a year right now: its share of the pool's fees and rewards of the last day, 0 outside its
+   * range. Undefined while it is not read (the card asks for it, see `wantRanges`) or the pool's fees are not known.
+   */
+  liveApr(id: string): { apr: number; perDayUsd?: number; at: number } | undefined {
+    const view = this.views.get(id);
+    const table = this.tables.get(id);
+    if (!view?.position || !table?.own) return undefined;
+    const apr = view.inRange && view.position.liquidity > 0n ? table.own.apr : 0;
+    return { apr, ...(view.valueUsd !== undefined ? { perDayUsd: (apr / 100 / 365) * view.valueUsd } : {}), at: table.at };
+  }
+
+  /** Reads the numbers of `liveApr` in the background when they are missing or old (a failure is tried again later). */
+  wantRanges(id: string): void {
+    const kept = this.tables.get(id);
+    if (!this.views.get(id)?.position || (kept && this.now() - kept.at < RANGE_TABLE_MS)) return;
+    if (this.now() - (this.tableAskedAt.get(id) ?? -Infinity) < RANGE_RETRY_MS) return;
+    this.tableAskedAt.set(id, this.now());
+    void this.ranges(id).catch(() => undefined);
+  }
+
   /** What each width would earn for a position, before and after its rebalances (kept ten minutes). */
   async ranges(id: string, maxAgeMs = RANGE_TABLE_MS): Promise<SolanaRangeTable | undefined> {
     const kept = this.tables.get(id);
     if (kept && this.now() - kept.at < maxAgeMs) return kept;
-    const slot = this.slotOf(id);
-    const view = this.views.get(id) ?? (await this.read(slot));
-    const own = view.inRange && view.position ? { liquidity: view.position.liquidity, bins: view.position.tickUpper - view.position.tickLower } : undefined;
-    const table = await this.reckon(view.pool, { valueUsd: view.valueUsd, own, widths: [slot.rangePercent], feeRate: view.feeRate, swapShare: slot.swapShare });
+    const table = await this.rangesWith(id);
     if (table) {
       this.tables.set(id, table);
       this.bump();
@@ -3743,9 +3922,24 @@ export class SolanaPositions {
     return table;
   }
 
-  /** What each width would earn in a pool of an offer (the dialog "Anlegen" with "Range automatisch"). */
-  async rangesOf(dex: SolanaDex, address: string, valueUsd?: number): Promise<SolanaRangeTable | undefined> {
-    return this.reckon(await this.readPool(this.reader().rpc, dex, address), { valueUsd });
+  /** The same with one more width (the form "Range & APR"), read now. */
+  async rangesWith(id: string, more?: RangeWidth): Promise<SolanaRangeTable | undefined> {
+    const slot = this.slotOf(id);
+    const view = this.views.get(id) ?? (await this.read(slot));
+    const own = view.inRange && view.position ? { liquidity: view.position.liquidity, bins: view.position.tickUpper - view.position.tickLower } : undefined;
+    const width = ownWidth(view);
+    const table = await this.reckon(view.pool, { valueUsd: view.valueUsd, own, widths: [slot.rangePercent, ...(width ? [width] : []), ...(more ? [equalWidth(more.below, more.above)] : [])], feeRate: view.feeRate, swapShare: slot.swapShare });
+    if (table) {
+      // the row of the range as it is (between the widths the table knows, the nearest)
+      const off = (percent: number) => Math.abs(Math.log(percent / width!));
+      if (width) table.own = table.rows.reduce((best, row) => (off(row.percent) < off(best.percent) ? row : best), table.rows[0]!);
+    }
+    return table;
+  }
+
+  /** What each width would earn in a pool of an offer, for this much money (the dialog "Anlegen"). */
+  async rangesOf(dex: SolanaDex, address: string, valueUsd?: number, widths?: number[]): Promise<SolanaRangeTable | undefined> {
+    return this.reckon(await this.readPool(this.reader().rpc, dex, address), { valueUsd, ...(widths ? { widths } : {}) });
   }
 
   /**
@@ -4058,6 +4252,40 @@ export function meteoraPositionOf(position: DlmmPosition): MeteoraPosition {
     liquidity: position.bins.reduce((sum, bin) => sum + bin.share, 0n),
     dlmm: position,
   };
+}
+
+/** The range a slot's next rebalance takes around the price (without "Range automatisch"). */
+export function rangeOf(slot: Pick<SolanaSlot, 'rangePercent' | 'rangeBelow' | 'rangeAbove'>): RangeWidth {
+  return { below: slot.rangeBelow ?? slot.rangePercent, above: slot.rangeAbove ?? slot.rangePercent };
+}
+
+/** "±5 %" or "−3 % / +8 %". */
+export function solanaRangeText(slot: Pick<SolanaSlot, 'rangePercent' | 'rangeBelow' | 'rangeAbove'>): string {
+  const { below, above } = rangeOf(slot);
+  return below === above ? `±${percentText(below)} %` : `−${percentText(below)} % / +${percentText(above)} %`;
+}
+
+/** The ±percent that holds the money as close to the price of now as the position's range does (0: outside). */
+function ownWidth(view: SolanaPositionView): number {
+  if (!view.position || !view.inRange || view.lower === undefined || view.upper === undefined || !(view.price > 0)) return 0;
+  // evenly over its bins
+  if (view.pool.dex === 'meteora') return percentOfBins(Math.max(1, (view.position.tickUpper - view.position.tickLower - 1) / 2), view.pool.pair.binStep);
+  const [below, above] = [(1 - view.lower / view.price) * 100, (view.upper / view.price - 1) * 100];
+  return below > 0.001 && above > 0.001 ? equalWidth(below, above) : Math.max(0.01, widthPercent(view.position.tickLower, view.position.tickUpper));
+}
+
+/** Sets a slot's range; sides of different width are kept apart, `rangePercent` is the ± that earns the same. */
+function setRange(slot: SolanaSlot, { below, above }: RangeWidth): void {
+  if (!(below > 0 && below < 100 && above > 0 && above <= 1000)) throw new SolanaPositionError('Die Range braucht unten und oben einen Abstand vom Preis über 0 % (unten unter 100 %).');
+  slot.rangePercent = equalWidth(below, above);
+  slot.autoRange = undefined;
+  if (below === above) {
+    slot.rangeBelow = undefined;
+    slot.rangeAbove = undefined;
+  } else {
+    slot.rangeBelow = below;
+    slot.rangeAbove = above;
+  }
 }
 
 /** The accounts of a position that close with it (their rent comes back): its data, and the NFT with its account. */

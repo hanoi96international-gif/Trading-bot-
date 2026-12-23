@@ -15,7 +15,7 @@ const HOUR = 3_600_000;
 
 async function autoSlot(fake: ReturnType<typeof fakeOrca>, bot: ReturnType<typeof botOn>) {
   const slot = await bot.positions.add({ dex: 'orca', mint: fake.position.mint, pool: fake.pool.address });
-  bot.positions.update(slot.id, { mode: 'automatisch', rangePercent: 5 });
+  bot.positions.update(slot.id, { mode: 'automatisch', range: { below: 5, above: 5 } });
   return slot;
 }
 

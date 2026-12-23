@@ -90,6 +90,8 @@ export interface SolanaRangeTable {
   rows: SolanaRange[];
   /** The width with the best net APR (undefined without the volatility). */
   best?: NetRange;
+  /** The row of the position's range as it is now (only for a position in range). */
+  own?: SolanaRange;
   sigma?: number;
   feesUsdDay?: number;
   rewardsUsdYear?: number;

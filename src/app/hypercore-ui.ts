@@ -72,6 +72,7 @@ import { tokenAvatar } from './logos.ts';
 import { approveCalls, sendAndWait } from './tx.ts';
 import type { WalletHistory } from './wallet-history.ts';
 import type { WalletHome } from './wallet-home.ts';
+import type { WorthToken } from './worth-history.ts';
 
 const TIMEOUT_MS = 15_000;
 /** Tokens, pairs and prices of HyperCore's spot market (370 KB): read again after this time. */
@@ -342,6 +343,17 @@ export class HyperCoreView {
   totalUsd(): number | undefined {
     if (!this.balances) return undefined;
     return this.holdings().reduce((sum, holding) => sum + (holding.usd ?? 0), 0) + (this.perp?.accountValue ?? 0) + this.vaults.reduce((sum, vault) => sum + vault.equity, 0);
+  }
+
+  /** Everything on HyperCore for the record of the wallet's worth; undefined before the first reading. */
+  worth(): { tokens: Record<string, WorthToken>; accounts: Record<string, number> } | undefined {
+    if (!this.balances) return undefined;
+    const tokens: Record<string, WorthToken> = {};
+    for (const holding of this.holdings()) tokens[String(holding.token)] = { amount: holding.amount, ...(holding.usd !== undefined ? { usd: holding.usd / holding.amount } : {}) };
+    return {
+      tokens,
+      accounts: { ...(this.perp ? { 'hypercore:perps': this.perp.accountValue } : {}), 'hypercore:vaults': this.vaults.reduce((sum, vault) => sum + vault.equity, 0) },
+    };
   }
 
   // ------------------------------------------------------------------ wallet card

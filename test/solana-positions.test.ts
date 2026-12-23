@@ -282,7 +282,7 @@ test('Bot: Orca-Position außerhalb der Range wird nach der Wartezeit rebalanced
   const clock = { now: 1_800_000_000_000 };
   const { positions, logs } = botOn(fake, storage, clock);
   const slot = await positions.add({ dex: 'orca', mint: fake.position.mint, pool: fake.pool.address });
-  positions.update(slot.id, { mode: 'automatisch', rangePercent: 5 });
+  positions.update(slot.id, { mode: 'automatisch', range: { below: 5, above: 5 } });
   const view = positions.view(slot.id)!;
   assert.equal(view.inRange, false);
   assert.ok(view.amountA > 0n && view.amountB === 0n, 'unter der Range: alles Token A');
@@ -370,7 +370,7 @@ test('Bot: Rewards in einem anderen Token tauscht der Rebalance in den Token des
   }) as typeof swap;
   const { positions } = botOn(fake, storage, clock);
   const slot = await positions.add({ dex: 'orca', mint: fake.position.mint, pool: fake.pool.address });
-  positions.update(slot.id, { mode: 'automatisch', rangePercent: 5 });
+  positions.update(slot.id, { mode: 'automatisch', range: { below: 5, above: 5 } });
   await positions.run();
   clock.now += DEFAULT_WAIT_SECONDS * 1000 + 1_000;
   await positions.run();

@@ -425,6 +425,21 @@ export function binsForPercent(percent: number, binStep: number): { side: number
   return { side: Math.min(want, most), capped: want > most };
 }
 
+/** Bins below and above the price for a range of its own width each side; both together at most what a position holds. */
+export function binsAround(below: number, above: number, binStep: number): { down: number; up: number; capped: boolean } {
+  if (below === above) {
+    const { side, capped } = binsForPercent(below, binStep);
+    return { down: side, up: side, capped };
+  }
+  const bins = (factor: number) => Math.max(1, Math.round(Math.log(factor) / Math.log(1 + binStep / 10_000)));
+  const down = bins(1 / (1 - Math.min(below, 99) / 100));
+  const up = bins(1 + above / 100);
+  const most = 2 * Math.floor((BINS_PER_POSITION - 1) / 2);
+  if (down + up <= most) return { down, up, capped: false };
+  const short = Math.min(most - 1, Math.max(1, Math.round((down * most) / (down + up))));
+  return { down: short, up: most - short, capped: true };
+}
+
 /** Percent the range of `side` bins each side covers. */
 export function percentOfBins(side: number, binStep: number): number {
   return (Math.pow(1 + binStep / 10_000, side) - 1) * 100;

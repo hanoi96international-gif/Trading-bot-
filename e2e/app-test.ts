@@ -57,7 +57,10 @@ import { unlistedCoinbase } from '../src/app/stock-market.ts';
 import { stockTokenAt } from '../src/stock-tokens.ts';
 import { DEXSCREENER_CHAINS } from '../scripts/dexscreener.mjs';
 import { COINBASE_LAST_NUMBER } from '../src/coinbase-tokens.ts';
+import { parseWorth } from '../src/app/worth-history.ts';
+import { positionResult } from '../src/pnl.ts';
 import { RWA_POOLS } from '../src/rwa-data.ts';
+import type { Stats } from '../src/state.ts';
 import { asQuoteV3 } from '../test/helpers/relay-v3.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -3037,8 +3040,16 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
 
   // open a position there: only USDC in, the app swaps the right part, mints and stakes
   const slotsBefore = (await settingsNow()).slots.length;
+  // both pools at one price again (the trades above moved only one): else opening in the cheaper one shows a gain
+  await moveTo(await tick(), 50);
+  // meanwhile 500 USDC arrive from somewhere else: paid in, no profit of the wallet
+  const worthNow = async () => parseWorth((await storage()).gesamtwertVerlauf);
+  await until('Gesamtguthaben aufgezeichnet', async () => ((await worthNow())?.points.length ?? 0) >= 1, 60);
+  const worthBefore = (await worthNow())!;
+  await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('500'))).wait();
   const usdcStart = (await d.usdc.balanceOf(bot.address)) as bigint;
   const wethStart = (await d.weth.balanceOf(bot.address)) as bigint;
+  const gasStart = await provider.getBalance(bot.address);
   await hint.getByRole('button', { name: 'Dort anlegen' }).click();
   dialog = page.locator('.dialog', { hasText: 'Position anlegen · WETH/USDC' });
   await dialog.getByText('Preis jetzt').waitFor({ timeout: 30_000 });
@@ -3072,6 +3083,30 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   assert.equal(await authCount('Position anlegen'), 1, 'neue Position mit Fingerabdruck/PIN');
   await gotoTab('Übersicht');
   await until('Position im Wallet-Verlauf', async () => (await card.locator('.wallet-tx').first().innerText().catch(() => '')).includes(`Position #${createdId} WETH/USDC angelegt`), 30);
+  // its record begins with what it took out of the wallet, so opening it shows as the small loss it is
+  const record = JSON.parse((await storage())[`position/${(created as { id: string }).id}`]!).stats as Stats;
+  const ethPrice = 1.0001 ** ((await tick()) * (BigInt(await token0.getAddress()) === BigInt(wethAddress) ? 1 : -1)) * 1e12;
+  const gasUsd = (Number(gasStart - (await provider.getBalance(bot.address))) / 1e18) * ethPrice;
+  const tookOut = usdcUsed - wethDiff * ethPrice + gasUsd;
+  console.log(`  aus der Wallet: ${tookOut.toFixed(2)} $ (davon Gas ${gasUsd.toFixed(2)} $), Aufzeichnung ${record.samples[0]!.v.toFixed(2)} $`);
+  assert.ok(record.opened && Math.abs(record.samples[0]!.v - tookOut) < 1, `Einsatz ${record.samples[0]!.v} statt ${tookOut}`);
+  const openingResult = positionResult(record, Date.now())!.pnl.find((entry) => entry.key === 'gesamt')!.amount;
+  assert.ok(openingResult < -gasUsd + 0.5 && openingResult > -gasUsd - 3, `Ergebnis gleich nach dem Anlegen: ${openingResult}`);
+  // the whole wallet: the 500 USDC were paid in, only the costs of the way count
+  let worthAfter = worthBefore;
+  await until(
+    'Gesamtguthaben danach',
+    async () => {
+      worthAfter = (await worthNow()) ?? worthBefore;
+      return worthAfter.look.positions[(created as { id: string }).id] !== undefined;
+    },
+    60,
+  );
+  const [, value0, gain0] = worthBefore.points.at(-1)!;
+  const [, value1, gain1] = worthAfter.points.at(-1)!;
+  console.log(`  Anlegen: ${openingResult.toFixed(2)} $; Gesamtguthaben ${value0} → ${value1}, davon Gewinn/Verlust ${(gain1 - gain0).toFixed(2)} $`);
+  assert.ok(Math.abs(gain1 - gain0) < 10 && Math.abs(value1 - value0 - (gain1 - gain0) - 500) < 10, 'eingezahltes Geld ist kein Gewinn');
+  assert.match((await card.innerText()).replace(/[\u00a0\u202f]/g, ' '), /Eingezahlt in dieser Zeit: [\d.]+,\d\d \$\. Das zählt nicht als Gewinn\./);
   await card.scrollIntoViewIfNeeded().catch(() => undefined);
   await shot('22-wallet-verlauf');
   ok(`Position aus dem Hinweis angelegt: #${createdId} im CL50-Pool mit 200 USDC (davon ein Teil getauscht), ±10 %, gestaked, im Bot (nur beobachten)`);
@@ -4142,13 +4177,32 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
   await poolsDialog.getByRole('button', { name: 'In GLDx/USDC (Orca) anlegen' }).click();
   const createDialog = page.getByRole('dialog', { name: 'GLDx/USDC auf Orca anlegen' });
   await createDialog.waitFor();
-  const payWith = await createDialog.getByLabel('Einzahlen mit').locator('option').allInnerTexts();
-  assert.equal(payWith.length, 1, 'nur USDC liegt in der Wallet');
-  assert.match(payWith[0]!, /^USDC \(75/);
-  assert.match(await createDialog.innerText(), /±5 %[\s\S]*Kosten: Gebühren und die Miete der Position/);
-  await createDialog.getByLabel('Betrag', { exact: true }).fill('100');
+  // laid out like the form of the EVM chains: both tokens, the same proposals for the range and a free field
+  assert.match(await createDialog.innerText(), /GLDx \(nichts im Wallet\)[\s\S]*USDC \(im Wallet 75\)/);
+  assert.equal(await createDialog.getByLabel('Betrag GLDx').isDisabled(), true, 'GLDx liegt nicht in der Wallet');
+  assert.deepEqual(await createDialog.locator('.solana-range-chips button').allInnerTexts(), ['±0,5 %', '±1,5 %', '±3,5 %', '±10 %', 'Automatisch']);
+  const usdcField = createDialog.getByLabel('Betrag USDC', { exact: true });
+  for (const [button, text] of [['25 % USDC', '18,75'], ['50 % USDC', '37,5'], ['75 % USDC', '56,25'], ['Max USDC', '75']] as const) {
+    await createDialog.getByRole('button', { name: button, exact: true }).click();
+    assert.equal(await usdcField.inputValue(), text, button);
+  }
+  // what it costs, read from the pool: the rent of the position comes back, that of a missing tick array does not
+  const costs = createDialog.locator('.create-costs');
+  await until('Kosten im Formular', async () => /kommt beim Auflösen zurück/.test(await costs.innerText().catch(() => '')), 30);
+  assert.match(await costs.innerText(), /Miete der Position \(0,00\d+ SOL\), kommt beim Auflösen zurück/);
+  await until('Einsatz in Dollar', async () => /Einsatz ≈ 75,00\s\$/.test(await createDialog.innerText()), 10);
+  await createDialog.locator('.solana-range-chips').getByRole('button', { name: '±10 %' }).click();
+  assert.equal(await createDialog.getByLabel('Range in Prozent').inputValue(), '10');
+  await until('Range ±10 %', async () => /Range: 30\d,?\d* bis 3[67]\d,?\d* USDC je GLDx/.test(await createDialog.innerText()), 20);
+  await until('neue Tick-Arrays', async () => /kostet diese Range einmalig, kommt nicht zurück[\s\S]*Tick-Array/.test(await costs.innerText()), 20);
+  await shot('43a-solana-anlegen-kosten');
+  // a width of one's own
+  await createDialog.getByLabel('Range in Prozent').fill('2,75');
+  assert.equal(await createDialog.locator('.solana-range-chips .selected').count(), 0, 'keiner der Vorschläge');
+  await until('eigene Range', async () => /Range: 32\d,?\d* bis 34\d,?\d* USDC je GLDx/.test(await createDialog.innerText()), 20);
+  await usdcField.fill('100');
   await createDialog.getByRole('button', { name: 'Anlegen' }).click();
-  await createDialog.getByText('So viel hat die Wallet nicht.').waitFor();
+  await createDialog.getByText('So viel USDC hat die Wallet nicht.').waitFor();
   await shot('43-solana-anlegen');
   await createDialog.getByRole('button', { name: 'Abbrechen' }).click();
   await page.getByLabel('ETFs suchen').fill('');
@@ -4165,45 +4219,66 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
   await solPositions.getByRole('button', { name: 'Positionen der Solana-Wallet suchen' }).click();
   await until('Solana-Position gefunden', async () => (await solPosition.count()) === 1, 30);
   await until('Solana-Position gelesen', async () => /Im Bereich/.test(await solPosition.innerText()), 30);
+  // built like the cards of the EVM chains
+  for (const part of ['.position-head h2', '.position-head .badge.ok', '.position-hero .stat-big', '.rewards-hero', '.range-box .range-track.in .range-marker', '.position-ops .op.increase-position', '.info-row', '.position-actions']) {
+    assert.ok((await solPosition.locator(part).count()) >= 1, `Karte: ${part}`);
+  }
+  assert.equal(await solPosition.locator('.position-ops .op').count(), 3);
   const positionText = await solPosition.innerText();
-  assert.ok(positionText.includes('GLDx/USDC') && positionText.includes('Orca · Solana · Nur beobachten'), positionText);
-  assert.match(positionText, /Preis 336,\d+ USDC je GLDx · Range 32\d,\d+ bis 34\d,\d+/, positionText);
-  assert.match(positionText, /[\d.,]+ GLDx \+ [\d.,]+ USDC/, positionText);
-  assert.match(positionText, /Offene Gebühren und Rewards:\s+[\d.,]+\s\$/, positionText);
+  assert.ok(positionText.includes('GLDx/USDC') && positionText.includes('Orca · Solana'), positionText);
+  assert.match(positionText, /336,\d+ USDC je GLDx[\s\S]*32\d,\d+[\s\S]*34\d,\d+[\s\S]*Beim Rebalance: ±[\d,]+ % um den Preis \(jetzt 3\d\d,\d+ – 3\d\d,\d+\)/, positionText);
+  assert.match(positionText, /OFFENE GEBÜHREN[\s\S]*[\d.,]+\s\$/i, positionText);
+  await solPosition.locator('details.solana-value summary').click();
+  assert.match(await solPosition.locator('details.solana-value').innerText(), /In der Position[\s\S]*[\d.,]+ GLDx \([\d.,]+\s\$\) \+ [\d.,]+ USDC[\s\S]*Miete \(kommt zurück\)/i);
+  await solPosition.locator('details.solana-value summary').click();
+  await until('APR live der Solana-Position', async () => /APR LIVE\s+[\d.,]+\s?%/i.test(await solPosition.locator('.position-hero').innerText()), 30);
   const savedSolana = async () => JSON.parse((await storage()).solanaPositions ?? '[]') as { dex: string; pool: string; mint: string; mode: string; job?: unknown; lastError?: string }[];
   assert.deepEqual((await savedSolana()).map((slot) => [slot.dex, slot.pool, slot.mint, slot.mode]), [['orca', ORCA_POOL, ORCA_NFT, 'beobachten']]);
   await shot('44-solana-position');
 
   // "Range & APR": the APR of each width and what is left of it after the rebalances, the best one marked
-  await solPosition.locator('details.solana-ranges summary').click();
-  const aprRows = solPosition.locator('table.solana-apr-table tbody tr');
-  await until('Range & APR der Solana-Position', async () => (await aprRows.count()) === 9, 30);
-  const aprTable = (await aprRows.allInnerTexts()).map((row) => row.split('\t').map((cell) => cell.trim()));
-  const aprs = aprTable.map((row) => Number(row[1]!.replace(/[^\d,]/g, '').replace(',', '.')));
+  await solPosition.getByRole('button', { name: 'Range & APR' }).click();
+  const rangeForm = page.locator('.dialog', { hasText: 'Range & APR · GLDx/USDC' });
+  const aprRows = rangeForm.locator('button.apr-row');
+  await until('Range & APR der Solana-Position', async () => (await aprRows.count()) >= 9, 30);
+  const aprTable = (await aprRows.allInnerTexts()).map((row) => row.split('\n').map((cell) => cell.trim()).filter(Boolean));
+  const aprs = aprTable.map((row) => Number(row.find((cell) => /^[\d.,]+ %$/.test(cell))!.replace(/[^\d,]/g, '').replace(',', '.')));
   assert.ok(aprs.every((apr, i) => apr > 0 && (i === 0 || apr <= aprs[i - 1]!)), aprTable.map((row) => row.join(' | ')).join('\n'));
-  assert.ok(aprTable.every((row) => /^[+−]?[\d.]+(,\d+)? %$/.test(row[2]!) && /\/Jahr$/.test(row[3]!)), aprTable.map((row) => row.join(' | ')).join('\n'));
-  assert.equal(await solPosition.locator('table.solana-apr-table tr.best').count(), 1, 'die beste Breite ist markiert');
-  assert.match(await solPosition.locator('.solana-range-table').innerText(), /Schwankung des Paars \d+ % im Jahr/);
+  assert.ok(aprTable.every((row) => /^[+−]?[\d.]+(,\d+)? %$/.test(row.at(-1)!)), aprTable.map((row) => row.join(' | ')).join('\n'));
+  assert.equal(await rangeForm.locator('button.apr-row.best').count(), 1, 'die beste Breite ist markiert');
+  assert.match(await rangeForm.innerText(), /Schwankung des Paars \d+ % im Jahr/);
   await shot('44b-solana-range-apr');
+  // below and above of different width, by hand
+  const settingsOf = async () => (await savedSolana())[0] as unknown as { waitSeconds: number; autoRange?: boolean; compoundAuto?: boolean; rangePercent: number; rangeBelow?: number; rangeAbove?: number };
+  await rangeForm.getByLabel('Abstand nach unten in Prozent').fill('3');
+  await rangeForm.getByLabel('Abstand nach oben in Prozent').fill('8');
+  await rangeForm.getByRole('button', { name: 'Speichern' }).click();
+  await until('eigene Range gespeichert', async () => (await settingsOf()).rangeBelow === 3 && (await settingsOf()).rangeAbove === 8, 10);
+  assert.ok((await settingsOf()).rangePercent > 3 && (await settingsOf()).rangePercent < 8);
+  await until('eigene Range auf der Karte', async () => /Beim Rebalance: −3 % \/ \+8 % um den Preis/.test(await solPosition.innerText()), 10);
+  await shot('44a-solana-eigene-range');
 
-  // the bot's settings on the card: width and compound "automatisch", the waiting time
-  const settingsOf = async () => (await savedSolana())[0] as unknown as { waitSeconds: number; autoRange?: boolean; compoundAuto?: boolean; rangePercent: number };
+  // the bot's settings, as on the EVM chains: width "automatisch", the waiting time and the compound in a dialog
   assert.deepEqual([(await settingsOf()).waitSeconds, (await settingsOf()).compoundAuto], [30, true], 'neue Position: 30 s Wartezeit, Compound automatisch');
-  await solPosition.getByLabel('Range beim Rebalance').selectOption('auto');
-  await solPosition.getByLabel('Wartezeit vor dem Rebalance').selectOption({ label: '5 min' });
+  await solPosition.getByRole('button', { name: 'Range & APR' }).click();
+  await rangeForm.getByText('Automatisch: die Breite mit der besten Netto-APR').click();
+  await rangeForm.getByRole('button', { name: 'Speichern' }).click();
+  await solPosition.getByRole('button', { name: 'Einstellungen', exact: true }).click();
+  const solSettings = page.locator('.dialog', { hasText: 'Einstellungen · GLDx/USDC' });
+  await solSettings.getByLabel('Wartezeit in Sekunden').fill('300');
+  await solSettings.getByRole('button', { name: 'Speichern' }).click();
   await until('Einstellungen der Solana-Position', async () => (await settingsOf()).autoRange === true && (await settingsOf()).waitSeconds === 300, 10);
-  assert.ok(await solPosition.locator('details.solana-ranges').evaluate((element) => (element as HTMLDetailsElement).open), 'die Tabelle bleibt nach dem Neuzeichnen offen');
 
   // "Automatisch" asks first; the bot then reads it on its rounds (in range, nothing to do)
-  await solPosition.locator('.solana-modes').getByRole('button', { name: 'Automatisch' }).click();
-  const autoDialog = page.getByRole('dialog', { name: 'Automatisch rebalancen?' });
+  await solPosition.getByRole('group', { name: 'Modus' }).getByRole('button', { name: 'Automatisch' }).click();
+  const autoDialog = page.getByRole('dialog', { name: 'Automatisch handeln?' });
   assert.match(await autoDialog.innerText(), /Liegt der Preis 5 Minuten außerhalb der Range[\s\S]*sobald es sich lohnt/);
-  await autoDialog.getByRole('button', { name: 'Einschalten' }).click();
+  await autoDialog.getByRole('button', { name: 'Ja, automatisch' }).click();
   await until('Solana-Position automatisch', async () => (await savedSolana())[0]?.mode === 'automatisch', 10);
   await sleep(6_000);
   assert.equal((await savedSolana())[0]?.job, undefined, 'im Bereich: nichts zu tun');
   assert.equal((await savedSolana())[0]?.lastError, undefined);
-  await until('Compound automatisch an der Karte', async () => /Auto-Compound: automatisch bei etwa [\d.,]+\s\$ Erträgen \(gerade [\d.,]+\s\$\)/.test(await solPosition.locator('.solana-compound').innerText()), 30);
+  await until('Compound automatisch an der Karte', async () => /Auto-Compound\s+automatisch bei etwa [\d.,]+\s\$ Erträgen \(gerade [\d.,]+\s\$\)/i.test(await solPosition.locator('.info-row').innerText()), 30);
 
   // "Auflösen" asks how to pay out; "Schutz" opens the protection's form with this position (Solana's DEXes swap)
   await solPosition.getByRole('button', { name: 'Auflösen', exact: true }).click();
@@ -4227,7 +4302,7 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
   const solGuardId = (await solGuards())[0]!.id;
   await until('Schutz der Solana-Position geprüft', async () => /GLDx 3\d\d,\d+ \$ · löst bei 100,00 \$ oder darunter aus/.test((JSON.parse((await storage())[`bot/${solGuardId}`] ?? '{}') as { note?: string }).note ?? ''), 60);
   await shot('44d-solana-schutz');
-  await solPosition.locator('.solana-modes').getByRole('button', { name: 'Nur beobachten' }).click();
+  await solPosition.getByRole('group', { name: 'Modus' }).getByRole('button', { name: 'Nur beobachten' }).click();
   await until('wieder Nur beobachten', async () => (await savedSolana())[0]?.mode === 'beobachten', 10);
 
   // the NFT is no token of the Solana card (nothing to send or swap there); the card names it
@@ -4238,7 +4313,7 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
   // removed from the app and added again by the position's address
   await gotoTab('Positionen');
   await solPosition.getByRole('button', { name: 'Entfernen', exact: true }).click();
-  await page.getByRole('dialog', { name: 'Aus der App entfernen?' }).getByRole('button', { name: 'Entfernen' }).click();
+  await page.getByRole('dialog', { name: 'Position entfernen?' }).getByRole('button', { name: 'Entfernen' }).click();
   await until('Solana-Position entfernt', async () => (await solPosition.count()) === 0 && (await savedSolana()).length === 0, 10);
   // its protection notices and is done; it goes again (the bots' own checks come later)
   await gotoTab('Bots');
@@ -4410,7 +4485,7 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
     const poolForm = page.getByRole('dialog', { name: 'SPYx/SOL auf Meteora anlegen' });
     await poolForm.waitFor();
     await until('Preis mit dem Markt verglichen', async () => /Der Preis im Pool liegt etwa \d+ % über dem Marktpreis/.test(plain(await poolForm.innerText())), 30);
-    await poolForm.getByLabel('Betrag', { exact: true }).fill('0,1');
+    await poolForm.getByLabel('Betrag SOL', { exact: true }).fill('0,1');
     await poolForm.getByRole('button', { name: 'Anlegen', exact: true }).click();
     assert.match(plain(await poolForm.locator('p.error').innerText()), /tippe noch einmal auf „Anlegen“/);
     await scrollTo(poolForm.locator('.pool-health'));

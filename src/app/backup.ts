@@ -25,6 +25,7 @@ const FIXED_KEYS = [
   'solanaEnded',
   'walletHistory',
   'gesamtwertVerlauf',
+  'walletChains',
   'myVaults',
   'poolfinder3',
   'poolFavorites',

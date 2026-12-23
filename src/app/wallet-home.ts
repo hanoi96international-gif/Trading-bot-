@@ -63,6 +63,8 @@ export interface WalletBalances {
   totalUsd: number;
   /** Chains that could not be read (names). */
   failed: string[];
+  /** Ids of those that were read. */
+  read: string[];
   updatedAt: number;
 }
 
@@ -132,10 +134,13 @@ export class WalletHome {
   async balances(chainIds: string[], extra: Map<string, string[]> = new Map()): Promise<WalletBalances> {
     const engine = this.requireEngine();
     const failed: string[] = [];
+    const read: string[] = [];
     const lists = await Promise.all(
       chainIds.map(async (chainId) => {
         try {
-          return await this.chainBalances(engine.address, chainId, extra.get(chainId) ?? []);
+          const list = await this.chainBalances(engine.address, chainId, extra.get(chainId) ?? []);
+          read.push(chainId);
+          return list;
         } catch {
           failed.push(chainLabel(chainId));
           return [];
@@ -143,7 +148,7 @@ export class WalletHome {
       }),
     );
     const tokens = lists.flat().sort((a, b) => (b.usd ?? -1) - (a.usd ?? -1));
-    return { tokens, totalUsd: tokens.reduce((sum, token) => sum + (token.usd ?? 0), 0), failed, updatedAt: Date.now() };
+    return { tokens, totalUsd: tokens.reduce((sum, token) => sum + (token.usd ?? 0), 0), failed, read, updatedAt: Date.now() };
   }
 
   private async chainBalances(account: string, chainId: string, extra: string[]): Promise<WalletToken[]> {

@@ -38,7 +38,7 @@ test('Solana: das Ergebnis läuft über Rebalance und Neustart (Update) der App 
   const worth = bot.positions.result(slot)!.value;
   assert.ok(worth > 0);
   assert.equal(amount(bot, slot), 0);
-  bot.positions.update(slot.id, { mode: 'automatisch', rangePercent: 5 });
+  bot.positions.update(slot.id, { mode: 'automatisch', range: { below: 5, above: 5 } });
   await bot.positions.run();
   clock.now += 31_000;
   await bot.positions.run();

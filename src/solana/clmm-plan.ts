@@ -306,6 +306,24 @@ export function rangeAround(pool: ClmmPool, percentDown: number, percentUp: numb
   return { tickLower, tickUpper };
 }
 
+/**
+ * The ±percent whose range holds the money as close to the price as one from −`below` to +`above` percent: a position in
+ * either earns the same (as long as the price stays in), so numbers by width count for both.
+ */
+export function equalWidth(below: number, above: number): number {
+  if (below === above) return below;
+  // money for one unit of liquidity at a price of 1
+  const cost = (down: number, up: number) => 2 - Math.sqrt(1 - Math.min(down, 99) / 100) - 1 / Math.sqrt(1 + up / 100);
+  const want = cost(below, above);
+  let [low, high] = [Math.min(below, above), Math.max(below, above)];
+  for (let i = 0; i < 60; i++) {
+    const middle = (low + high) / 2;
+    if (cost(middle, middle) < want) low = middle;
+    else high = middle;
+  }
+  return Math.round(((low + high) / 2) * 100) / 100;
+}
+
 /** ±percent of the range of a position around its middle (for "Range wie beim Start"). */
 export function widthPercent(tickLower: number, tickUpper: number): number {
   return ((1.0001 ** ((tickUpper - tickLower) / 2) - 1) * 100);

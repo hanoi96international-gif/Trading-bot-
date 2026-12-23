@@ -100,7 +100,7 @@ import {
 import { HYPERCORE_ID, SOLANA_RELAY_ID, chainInfo, chainLabel } from '../chains.ts';
 import { type SolanaBotWallet, SolanaShort, type SolanaSigned } from './solana-bot.ts';
 import { SolanaSendError } from '../solana/rpc.ts';
-import { SolanaPositionError, type SolanaPositions, solanaPoolRef } from './solana-positions.ts';
+import { SolanaPositionError, type SolanaPositions, solanaPoolRef, solanaRangeText } from './solana-positions.ts';
 import { SOURCE_NAMES, SolanaSwapError, type SolanaSwapPlan } from './solana-swap.ts';
 import {
   type CorePair,
@@ -1762,7 +1762,7 @@ export class BotRunner {
       const narrow = betterSolanaPool(pools, { ...ref, rangePercent: undefined }, SWITCH_MIN_TVL_USD, bot.minAdvantage)?.better;
       return skip(
         `Kein klar besserer Pool für ${bot.pair}: ${solanaPoolName(current)} bringt Ø 30 Tage ${percentText(currentApr)}.` +
-          (narrow ? ` ${solanaPoolName(narrow)} brächte ${percentText(comparableApyOf(narrow))}, ist aber zu eng für die Range ±${String(slot.rangePercent).replace('.', ',')} %.` : ''),
+          (narrow ? ` ${solanaPoolName(narrow)} brächte ${percentText(comparableApyOf(narrow))}, ist aber zu eng für die Range ${solanaRangeText(slot)}.` : ''),
       );
     }
     const betterApr = comparableApyOf(better);
@@ -1791,7 +1791,7 @@ export class BotRunner {
     const economics = switchEconomics(valueUsd, currentApr, betterApr, (Number(look.lamports) / 1e9) * sol, look.feePips);
     const money = `Ein Monat brächte dort etwa ${dollarText(economics.gainMonthUsd)} mehr, der Umzug kostet etwa ${dollarText(economics.costUsd)} (Gebühren, Miete und Tausch)`;
     if (!economics.pays) return skip(`${compare}. ${money}: lohnt sich erst ab dem Dreifachen.`);
-    const width = slot.autoRange ? 'Range automatisch' : `±${String(slot.rangePercent).replace('.', ',')} %`;
+    const width = slot.autoRange ? 'Range automatisch' : solanaRangeText(slot);
     await this.act(bot, state, ctx, {
       chainId: bot.chainId,
       title: `${bot.pair} umziehen: ${look.back.name} → ${look.move.name}`,
