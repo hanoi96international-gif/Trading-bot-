@@ -3835,7 +3835,7 @@ export class AppUi {
         { class: 'field' },
         h('span', { class: 'logo-line' }, tokenAvatar(symbol, pool.networkId, token.address), `${symbol} (im Wallet ${formatAmount(balance, decimals)})`),
         input,
-        balance > 0n ? shareButtons(input, (share) => fieldAmount(formatUnitsPlain(shareOf(balance, share), decimals)), symbol) : null,
+        shareButtons(input, (share) => fieldAmount(formatUnitsPlain(shareOf(balance, share), decimals)), symbol, balance > 0n),
       );
     };
     const steady = steadyApy(pool);
@@ -6354,6 +6354,7 @@ export class AppUi {
           return balance !== undefined && decimals !== undefined ? fieldAmount(formatUnitsPlain(shareOf(balance, share), decimals)) : input.value;
         },
         symbol,
+        balance !== undefined && balance > 0n,
       );
       return h(
         'div',
@@ -6365,7 +6366,7 @@ export class AppUi {
           balance !== undefined && decimals !== undefined ? `${symbol} (im Wallet ${formatAmount(balance, decimals)})` : `${symbol} (nichts im Wallet)`,
         ),
         input,
-        balance !== undefined && balance > 0n ? shares : null,
+        shares,
       );
     };
     const drawFields = () => {

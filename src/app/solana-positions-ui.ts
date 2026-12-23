@@ -1062,7 +1062,7 @@ export class SolanaPositionsView {
           { class: 'field' },
           h('span', { class: 'logo-line' }, holding ? `${token.symbol} (im Wallet ${amountText(holding.uiAmount)})` : `${token.symbol} (nichts im Wallet)`),
           input,
-          holding ? shareButtons(input, text, token.symbol) : null,
+          shareButtons(input, text, token.symbol, holding !== undefined),
         ),
       };
     });

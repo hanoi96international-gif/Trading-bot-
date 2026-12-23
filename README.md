@@ -1979,7 +1979,7 @@ Orca. Sie stehen im Reiter „Positionen“ nach denen der EVM-Chains.
 
 **Anlegen (neu in 1.68.0)** geht wie bei den EVM-Pools:
 
-- **Beide Token** mit Betrag und den Knöpfen **25 %, 50 %, 75 %, Max** vom Guthaben (auch bei „Erhöhen“, beim Anlegen und Erhöhen auf den
+- **Beide Token** mit Betrag und je eigenen Knöpfen **25 %, 50 %, 75 %, Max** vom Guthaben, grau, wo nichts im Wallet liegt (auch bei „Erhöhen“, beim Anlegen und Erhöhen auf den
   EVM-Chains und beim Einzahlen in Vaults). „Max“ lässt bei SOL übrig, was Miete und Gebühren brauchen.
 - **Range:** ±0,5, ±1,5, ±3,5, ±10 %, ein freies Feld „± Prozent“ oder „Automatisch“, darunter die Preise, bei denen sie endet.
 - **Erwartete APR für deinen Betrag**, nicht mehr immer für 1.000 $.

@@ -262,9 +262,10 @@ export function shareOf(amount: bigint, share: number): bigint {
 
 /**
  * 25, 50, 75 % and everything of a balance under an amount field. `amount` gives the text for a share of 1 (what can go
- * in at most) or less; the button of the share taken last stays marked until the user types.
+ * in at most) or less; the button of the share taken last stays marked until the user types. Every token of a form has
+ * them; `held` false: there is nothing of it in the wallet, they are grey.
  */
-export function shareButtons(input: HTMLInputElement, amount: (share: number) => string | Promise<string>, label: string): HTMLElement {
+export function shareButtons(input: HTMLInputElement, amount: (share: number) => string | Promise<string>, label: string, held = true): HTMLElement {
   const shares: [number, string][] = [
     [0.25, '25 %'],
     [0.5, '50 %'],
@@ -276,7 +277,7 @@ export function shareButtons(input: HTMLInputElement, amount: (share: number) =>
     for (const button of row.children) button.classList.toggle('active', button === chosen);
   };
   for (const [share, text] of shares) {
-    const button = h('button', { type: 'button', 'aria-label': `${text} ${label}`.trim() }, text);
+    const button = h('button', { type: 'button', 'aria-label': `${text} ${label}`.trim(), disabled: !held }, text);
     button.addEventListener('click', async () => {
       if (input.disabled) return;
       input.value = await amount(share);

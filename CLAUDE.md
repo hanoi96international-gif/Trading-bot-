@@ -89,7 +89,9 @@ Bedienung in der README („Gewinn und Verlust“, „Solana-Positionen“), Auf
 - **App-Test:** Die Test-Chain hat kein WETH an der echten Adresse, die Pools CL100 und CL50 laufen auseinander (`moveTo(await tick(), 50)` vor einem Vergleich).
   Gas zählt dort mit etwa 4 $ je Anlegen.
 - **e2e-Szenarien einzeln:** `ONLY=U4,U7` in `uniswap-test.ts` (U2 und U3 brauchen U1).
-@@TESTS@@
+- **Tests:** `npm test` 785, `tsc`, `npm run test:app`, `npm run test:web` 14 ✔, `npm run e2e` 80 ✔, `e2e:uniswap`/`pancake`/`sushi` je 22 ✔, `e2e:uniswap-v4` 30 ✔,
+  `e2e:algebra`, `e2e:solana` 96 ✔, `fork:anlegen` auf Base. Aus einer sauberen `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all
+  --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat geprüft. Nicht am Gerät, nicht mit echtem Geld.
 
 ### 1.67.0 (released 23.12.2026, Branch `claude/peaceful-darwin-288356`, versionCode 98): Sparplan auf ETFs und Aktien, mehr Wege beim Tausch
 

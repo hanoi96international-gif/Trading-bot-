@@ -4184,6 +4184,11 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
   assert.match(await createDialog.innerText(), /GLDx \(nichts im Wallet\)[\s\S]*USDC \(im Wallet 75\)/);
   assert.equal(await createDialog.getByLabel('Betrag GLDx').isDisabled(), true, 'GLDx liegt nicht in der Wallet');
   assert.deepEqual(await createDialog.locator('.solana-range-chips button').allInnerTexts(), ['±0,5 %', '±1,5 %', '±3,5 %', '±10 %', 'Automatisch']);
+  // the shares stand at both tokens, grey where the wallet has nothing
+  assert.deepEqual(await createDialog.locator('.share-buttons').evaluateAll((rows) => rows.map((row) => [...row.querySelectorAll('button')].map((button) => `${button.textContent}${button.disabled ? ' (grau)' : ''}`).join(' '))), [
+    '25 % (grau) 50 % (grau) 75 % (grau) Max (grau)',
+    '25 % 50 % 75 % Max',
+  ]);
   const usdcField = createDialog.getByLabel('Betrag USDC', { exact: true });
   for (const [button, text] of [['25 % USDC', '18,75'], ['50 % USDC', '37,5'], ['75 % USDC', '56,25'], ['Max USDC', '75']] as const) {
     await createDialog.getByRole('button', { name: button, exact: true }).click();

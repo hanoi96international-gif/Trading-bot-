@@ -5632,6 +5632,11 @@ button.link.web-reset {
   font-weight: 600;
 }
 
+/* nothing of this token in the wallet */
+.share-buttons button:disabled {
+  opacity: 0.4;
+}
+
 /* what opening a position costs, before the button */
 .create-costs .hook-fee.strip {
   margin: 8px 0;

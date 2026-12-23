@@ -590,7 +590,7 @@ export class VaultView {
               `${read.asset.symbol} (im Wallet ${formatAmount(read.balance, read.asset.decimals)}${read.ethAvailable ? ` + ${formatAmount(read.ethAvailable, 18)} ETH` : ''})`,
             ),
             input,
-            room > 0n ? shareButtons(input, (share) => plain(shareOf(room, share), read.asset.decimals), read.asset.symbol) : null,
+            shareButtons(input, (share) => plain(shareOf(room, share), read.asset.decimals), read.asset.symbol, room > 0n),
           ),
           value,
           read.shares > 0n
