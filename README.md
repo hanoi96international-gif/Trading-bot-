@@ -882,7 +882,9 @@ Token ist nur eine Forderung gegen seinen Emittenten.
 
 **Neu in 1.66.3 (Listen noch einmal mit allen Quellen verglichen):**
 
-- **Alle Listen sind vom 23.12.2026**, verglichen mit CoinGecko, Jupiter, DefiLlama und den Verträgen von Coinbase und Robinhood.
+- **Verglichen am 23.12.2026** mit CoinGecko, Jupiter, DefiLlama und den Verträgen von Coinbase und Robinhood. Es fehlte nur noch wenig, das
+  man wirklich handeln kann, zum Beispiel BYD und GigaDevice auf der BNB Chain (Pools seit diesem Tag). Tausende weitere Token gibt es
+  nur beim Emittenten, oder ihre Pools sind Köder gegen Fantasie-Token: Die bleiben draußen.
 - **Der echte MSCI-World-Token von Ondo (URTHon)** steht mit dem Hinweis „Noch kein DEX-Pool“ in der Gruppe „Welt“. Drei andere
   Token mit demselben Namen sind Fälschungen, die App zeigt sie nicht.
 - **Auxite Gold, Silber, Platin und Palladium** auf Base (Pools auf Aero). In diesen Pools liegt kaum USDC: Kaufen geht, verkaufen nur

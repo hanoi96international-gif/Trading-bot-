@@ -3752,6 +3752,18 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
     const text = await page.locator('ol.etf-list').innerText().catch(() => '');
     return text.includes('TBIT') && text.includes('21Shares') && text.includes('Früher ARKB');
   });
+  // the genuine MSCI World token of Ondo, made but issued to nobody; Auxite's warning is open on the card
+  {
+    const card = (symbol: string) => page.locator('ol.etf-list > li.etf', { has: page.locator('.pool-pair strong', { hasText: new RegExp(`^${symbol}$`) }) });
+    await page.getByLabel('ETFs suchen').fill('msci world');
+    await until('URTHon', async () => (await card('URTHon').count()) === 1);
+    assert.match(await card('URTHon').locator('.etf-untraded').innerText(), /Noch kein DEX-Pool/);
+    assert.equal(await card('URTHon').getByRole('button', { name: /kaufen$/ }).count(), 0);
+    await page.getByLabel('ETFs suchen').fill('auxite');
+    await until('AUXG', async () => (await card('AUXG').count()) === 1);
+    assert.match(await card('AUXG').locator('.etf-warning').innerText(), /verkaufen kannst du dort nur sehr kleine Beträge/);
+    await shot('13l-etf-warnung');
+  }
   await page.getByLabel('ETFs suchen').fill('');
   await page.getByLabel('ETFs suchen').press('Enter');
   // search: S&P 500

@@ -5,7 +5,13 @@ Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 
 ## 0. Aufträge des Nutzers, die gerade laufen
 
-Keine. „APR je Range überall nachrechnen“ und „Wert muss in Dollar angezeigt werden“ (beide 23.12.2026) sind mit 1.66.2 erledigt, die
+**Vorgeschlagen am 23.12.2026, Antwort steht aus** (Frage des Nutzers: „Was fehlt noch damit die App perfekt ist?“):
+1. **Stablecoin-Wächter:** warnt, wenn ein Stablecoin deiner Positionen oder Bots vom Dollar abweicht, auf Wunsch mit Ausstieg.
+2. **Sparplan direkt für ETF- und Aktien-Token:** Der Sparplan-Bot bietet nur Token an, die schon im Wallet liegen (`tokenChoices` in
+   `bots-ui.ts`). Bis dahin: einmal klein kaufen, dann steht der Token zur Auswahl.
+3. **Betrieb ohne Handy** (eigener kleiner Rechner oder Server) und eine **Steuer-Übersicht**.
+
+„Sind alle ETFs, Körbe, Aktien enthalten?“ (23.12.2026) ist beantwortet und mit 1.66.3 ergänzt (`notes/aktien-etf/README.md`). „APR je Range überall nachrechnen“ und „Wert muss in Dollar angezeigt werden“ (beide 23.12.2026) sind mit 1.66.2 erledigt, die
 technischen Reste davon mit 1.66.3; was erst mit der Zeit prüfbar ist, steht in Teil 4.
 
 ## 1. Sofort, nur der Nutzer (Geld und Fristen)
@@ -23,7 +29,8 @@ Alle Schritte zum Mitmachen: `notes/anleitung-nutzer.md`.
 
 Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Kopien der Chains.
 
-- **Neu in 1.66.3:** Reiter Pools: ins Suchfeld tippen, während oben noch geladen wird. „lädt …“ muss verschwinden und „Aktualisieren“
+- **Neu in 1.66.3:** „ETF & Aktien“: Suche nach „MSCI World“ (URTHon mit „Noch kein DEX-Pool“) und nach „Auxite“ (Warnung auf der Karte).
+  Reiter Pools: ins Suchfeld tippen, während oben noch geladen wird. „lädt …“ muss verschwinden und „Aktualisieren“
   wieder gehen, ohne das Feld zu verlassen.
 - **Neu in 1.66.2:** Steht bei der Uniswap-V4-Position auf Ink jetzt alles in Dollar und eine APR über 0? Reiter Pools: Auf
   Ethereum, BNB Chain, Arbitrum, Polygon, HyperEVM, Robinhood Chain und Solana denselben Pool an zwei Tagen ansehen, am zweiten
@@ -112,7 +119,8 @@ Erledigt in 1.66.0: Aktien und fehlende Fonds (`notes/aktien-etf/README.md`), Ri
 Prüfung des Relay-Schlüssels, Bridge von Solana aus mit Schlüssel.
 
 Erledigt in 1.66.3: Ausreißer im Zähler von Algebra-Pools, Anteil der Positionen bei QuickSwap und Camelot aus dem Pool, stehendes
-„lädt …“ bei aktivem Suchfeld (daran brach ein App-Test von vieren ab), neue Positionen nach einer Zeit ohne Netz schneller gefunden.
+„lädt …“ bei aktivem Suchfeld (daran brach ein App-Test von vieren ab), neue Positionen nach einer Zeit ohne Netz schneller gefunden,
+Raydiums Umsatz mit dem von GeckoTerminal, Listen mit DefiLlama verglichen.
 
 Erledigt in 1.66.2: „APR je Range“ auf allen Chains gegen die Bücher der Pools, Beträge immer in Dollar, Schalter „Automatisch
 rebalancen“ im Solana-Formular.
