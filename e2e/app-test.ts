@@ -490,6 +490,14 @@ function fakeNative({ contractsJson, finderTokensJson, searchedKey }: { contract
                 apyBase: 30,
                 apyReward: 0,
               },
+              // tokens that keep 1 % and 4 % of every transfer (feeMint in e2e/app-test.ts): DefiLlama does not say so
+              ...([['ONEPCT', '8nTzRn2pbSD6dBZoAKqGcvQ3dJ5BNnuLYU7yRZMmDJJi'], ['FOURPCT', '3Kz9Wq5hoyvJQn6aHC9SxSPyGbFTyMuxAoYPL1cs8YB7']] as const).map(([symbol, mint]) => ({
+                ...pool(`raydium-${symbol}`, 'Solana', 'raydium-amm', `${symbol}-USDC`, 22, 20, 300_000),
+                underlyingTokens: [mint, 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'],
+                poolMeta: 'Concentrated - 0.25%',
+                apyBase: 22,
+                apyReward: 0,
+              })),
             ]
           : []),
         { ...pool('lend', 'Base', 'aave-v3', 'USDC', 5, 5, 1e9), exposure: 'single' },
@@ -676,6 +684,21 @@ const PAXG_SOL = '5GgRAEmv8ZxF2PR5hY72Qs5x1bnQ6UK2RbTPoqJ3wSwW';
 /** Gold xStock on Solana: its pool with USDC on Orca and a position in it are real accounts of mainnet (fixtures). */
 const GLDX_SOL = 'Xsv9hRk1z5ystj9MhnA7Lq4vjSsLwzL2nxrwmwtD3re';
 const solana = new SolanaMock();
+/** A Token-2022 mint that keeps `bps` of every transfer (the finder's pools ONEPCT and FOURPCT). */
+const feeMint = (address: string, bps: number) => {
+  const data = new Uint8Array(166 + 4 + 108);
+  data[44] = 6;
+  data[45] = 1;
+  data[165] = 1;
+  const view = new DataView(data.buffer);
+  view.setUint16(166, 1, true);
+  view.setUint16(168, 108, true);
+  view.setBigUint64(170 + 98, 2n ** 63n, true);
+  view.setUint16(170 + 106, bps, true);
+  solana.setAccount(address, { lamports: 5_000_000n, owner: 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb', data });
+};
+feeMint('8nTzRn2pbSD6dBZoAKqGcvQ3dJ5BNnuLYU7yRZMmDJJi', 100);
+feeMint('3Kz9Wq5hoyvJQn6aHC9SxSPyGbFTyMuxAoYPL1cs8YB7', 400);
 solana.addMint(USDC_MINT, 6);
 solana.addMint(WSOL_MINT, 9);
 solana.addMint(PAXG_SOL, 8);
@@ -1414,6 +1437,9 @@ assert.deepEqual(unpackKeys(saved.__tresor!), { evm: KEYS[2], solana: exportPriv
 assert.ok(!JSON.stringify(saved).includes('junk'), 'Seed-Phrase darf nirgends gespeichert sein');
 assert.equal(await page.evaluate(() => (window as any).__secure), false);
 assert.ok((await text()).includes('noch keine Position'));
+// the Solana wallet of the seed phrase is there at once, not only after the next start
+await page.locator('section.solana-card').getByRole('button', { name: 'Solana-Adresse kopieren' }).waitFor();
+assert.equal(await page.getByRole('button', { name: 'Solana-Wallet einrichten' }).count(), 0);
 ok('Einrichtung über Seed-Phrase: Konto 3 gewählt, nur dessen Schlüssel gespeichert (EVM und Solana wie Phantom), Seed-Phrase nicht');
 
 // the local chain stands in for Base: its RPC URL goes into the network settings
@@ -4297,11 +4323,24 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
     const before = await yieldCalls();
     await refreshFinder(finder);
     await until('mit den Solana-Pools neu gelesen', async () => (await yieldCalls()) === before + 1, 10);
-    // the reading is shown once DefiLlama's list is in (13 entries and the two of Solana)
-    await until('Liste mit den Solana-Pools gezeigt', async () => /15 Einträge von DefiLlama/.test(await finder.innerText()), 120);
+    // the reading is shown once DefiLlama's list is in (13 entries and the four of Solana)
+    await until('Liste mit den Solana-Pools gezeigt', async () => /17 Einträge von DefiLlama/.test(await finder.innerText()), 120);
     const rows = finder.locator('li.pool');
     const cellsOf = async (box: ReturnType<typeof page.locator>) =>
       (await box.locator('tbody tr').first().locator('td').allInnerTexts()).map((text) => Number(text.replace(/[^\d,]/g, '').replace(',', '.')));
+
+    // what a token keeps of every transfer stands on the card before anything is opened: read from the chain. Above 3 %
+    // the app puts no money in, so there is no button for it
+    await finder.getByLabel('Pools suchen').fill('pct');
+    const taking = (symbol: string) => rows.filter({ hasText: `${symbol}/USDC` });
+    await until('Transfergebühr auf den Karten', async () => (await rows.locator('.hook-fee.strip').count()) === 2, 30);
+    assert.match(await taking('ONEPCT').locator('.hook-fee.strip').innerText(), /^1\s% je Bewegung\s+behält der Herausgeber von ONEPCT$/);
+    assert.match(await taking('FOURPCT').locator('.hook-fee.strip').innerText(), /^4\s% je Bewegung\s+behält der Herausgeber von FOURPCT\. Über 3\s% zahlt die App nicht ein$/);
+    assert.equal(await taking('ONEPCT').getByRole('button', { name: 'Im Bot anlegen' }).count(), 1);
+    assert.equal(await taking('FOURPCT').getByRole('button', { name: 'Im Bot anlegen' }).count(), 0);
+    await scrollTo(taking('FOURPCT'));
+    await shot('13k0-pool-transfergebuehr');
+    ok('Pool-Finder: Was ein Solana-Token bei jedem Transfer einbehält, steht auf der Karte (von der Chain gelesen); über 3 % ohne „Im Bot anlegen“');
 
     await finder.getByLabel('Pools suchen').fill('gldx');
     const orca = rows.filter({ hasText: 'GLDx/USDC' });
@@ -5488,6 +5527,9 @@ assert.equal(await page.evaluate(() => (window as any).__bot.enabled), true, 'de
 await page.evaluate(() => localStorage.removeItem('__tresorKaputt'));
 await page.evaluate(() => (window as any).aeroApp.onAlarm());
 await page.getByText('Bot im Hintergrund').waitFor();
+// the Solana key was as unreadable: without it the bot would leave the positions there alone until the next start
+assert.ok(unpackKeys(saved.__tresor!).solana, 'Solana-Schlüssel im Tresor');
+await page.locator('section.solana-card').getByRole('button', { name: 'Solana-Adresse kopieren' }).waitFor();
 await gotoTab('Positionen');
 await until('Position nach Erholung', async () => /APR live/i.test(await page.locator('section.position').first().innerText()), 60);
 ok('Tresor beim Start nicht lesbar: Bot bleibt an, der nächste Weckruf lädt den Schlüssel und macht weiter');

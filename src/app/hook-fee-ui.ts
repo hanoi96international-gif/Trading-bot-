@@ -1,7 +1,7 @@
 // What a swap costs in a Uniswap V4 pool with a hook, said before money goes in and so that it cannot be missed: a
 // coloured box with the number large, on the pool's card, on top of "Im Bot anlegen" and in the last question. The same
 // for a token on Solana that keeps a part of every transfer.
-import type { TransferFeeNote } from '../pools.ts';
+import { type FinderPool, MAX_TRANSFER_FEE_BPS, type TransferFeeNote, transferFeeRefuses } from '../pools.ts';
 import { type HookFee, hookFeeLines, pipsText } from '../uniswap-v4.ts';
 import type { CreatePlan } from './trader.ts';
 import { formatUnits } from 'ethers';
@@ -72,17 +72,22 @@ export function transferFeeBox(fee: TransferFeeNote): HTMLElement {
   );
 }
 
-/** One line of a card: "0,5 % je Bewegung · behält der Herausgeber von QUANTUM". */
-export function transferFeeStrip(fee: TransferFeeNote): HTMLElement {
+/** One line of a card: "0,5 % je Bewegung · behält der Herausgeber von QUANTUM"; `refusal`: why the app stays out. */
+export function transferFeeStrip(fee: TransferFeeNote, refusal = ''): HTMLElement {
   return h(
     'div',
     { class: 'hook-fee strip', role: 'note' },
     h('strong', {}, `${pipsText(fee.bps * 100)} je Bewegung`),
-    h('span', {}, `behält der Herausgeber von ${fee.symbol}`),
+    h('span', {}, `behält der Herausgeber von ${fee.symbol}${refusal}`),
   );
 }
 
 /** What a pool's card says of costs besides its fee: a hook's part, a token's transfer fee. */
-export function feeStrips(pool: { hook?: HookFee; transferFee?: TransferFeeNote }): (HTMLElement | null)[] {
-  return [pool.hook ? hookFeeStrip(pool.hook) : null, pool.transferFee ? transferFeeStrip(pool.transferFee) : null];
+export function feeStrips(pool: Pick<FinderPool, 'hook' | 'transferFee' | 'solana'>): (HTMLElement | null)[] {
+  const refusal = !transferFeeRefuses(pool)
+    ? ''
+    : pool.transferFee!.bps > MAX_TRANSFER_FEE_BPS
+      ? '. Über 3\u00a0% zahlt die App nicht ein'
+      : '. Bei Meteora zahlt die App solche Token nicht ein';
+  return [pool.hook ? hookFeeStrip(pool.hook) : null, pool.transferFee ? transferFeeStrip(pool.transferFee, refusal) : null];
 }

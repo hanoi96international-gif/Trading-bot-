@@ -968,7 +968,8 @@ export function parseDexscreenerSolana(raw: unknown, known: ReadonlyMap<string, 
 /**
  * Leaves out of `pools` (DexScreener's on Solana) those DefiLlama lists too (`llama`), whose entries have a history.
  * DefiLlama names no address: Raydium has one pool of a pair and fee (its entry gets the address), Meteora's is told by
- * bin step and base fee, Orca's by the TVL alone; of several the one with the closest TVL, each entry once.
+ * bin step and base fee, Orca's by the TVL alone; of several the one with the closest TVL, each entry once. A token's
+ * transfer fee, which DefiLlama does not name, goes to the entry too.
  */
 export function newOnSolana(llama: readonly FinderPool[], pools: readonly FinderPool[]): FinderPool[] {
   const key = (pool: FinderPool) => `${pool.solana}|${[...(pool.tokens ?? [])].sort().join('|')}`;
@@ -991,6 +992,7 @@ export function newOnSolana(llama: readonly FinderPool[], pools: readonly Finder
       if (!same) return true;
       taken.add(same);
       if (pool.solana === 'raydium') same.address ??= pool.address;
+      if (pool.transferFee) same.transferFee ??= pool.transferFee;
       return false;
     });
 }

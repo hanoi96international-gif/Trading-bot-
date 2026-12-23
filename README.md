@@ -545,6 +545,12 @@ tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“
 - **Solana-Token, die bei jedem Transfer etwas einbehalten** (zum Beispiel der Quanten-Korb QUANTUM, 0,5 %), kann die App jetzt auch. Der
   gleiche farbige Hinweis steht auf Karte, Formular und Position. Einmal anlegen kostet dort etwa 0,5 % des Einsatzes, jeder Rebalance
   etwa 0,75 %. Über 3 % lehnt die App ab, bei Meteora nimmt sie solche Token nicht.
+  Das gilt für jeden Solana-Pool der Liste, nicht nur für die Körbe: Die App liest die Gebühr der Token auf dem Bildschirm selbst von der
+  Chain, denn keine Quelle nennt sie. Am 23.12.2026 waren es gut 200 Token mit bis zu 10 %, zum Beispiel die Token auf OpenAI und
+  Anthropic mit 1 %. Wo die App nicht einzahlt, fehlt auf der Karte auch der Knopf „Im Bot anlegen“.
+- **Solana-Wallet sofort da:** Wer die App mit einer Seed-Phrase neu einrichtete, sah bis zum nächsten Start „Solana-Wallet einrichten“,
+  obwohl der Schlüssel schon gespeichert war. Und war der Schlüsselspeicher des Handys beim Start kurz nicht bereit, ließ der Bot die
+  Positionen auf Solana bis zum nächsten Start liegen. Beides behoben.
 - **„lädt …“ bleibt nicht mehr stehen.** Wer im Suchfeld stand, während die Liste geladen wurde, sah danach weiter „lädt …“, und
   „Aktualisieren“ blieb gesperrt, bis er das Feld verließ. Jetzt zeigt die Karte auch beim Tippen, wann alles da ist (Pools,
   Vaults und ETF & Aktien).

@@ -315,6 +315,11 @@ export class SolanaView {
     this.hooks.changed();
   }
 
+  /** The vault was empty or not readable when the app started and has a key by now: the Solana wallet comes with it. */
+  loadKeyIfMissing(): void {
+    if (!this.wallet) this.reloadKey();
+  }
+
   /** Reads the key from the vault again (after setting up or removing it). */
   reloadKey(): void {
     this.keyError = '';

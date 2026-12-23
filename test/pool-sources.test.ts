@@ -375,8 +375,8 @@ test('Solana pools of the ETF catalog: DexScreener\'s numbers, the part a token 
   assert.deepEqual([pool!.pair, pool!.solana, pool!.fee, pool!.address, pool!.transferFee], ['SOL/QUANTUM', 'raydium', 2_500, address, { symbol: 'QUANTUM', bps: 50 }]);
   assert.ok(Math.abs(pool!.apy - ((4_000 * 0.0025 * 0.84) / 6_000) * 36_500) < 0.01, `the positions' 84 % of the fee: ${pool!.apy}`);
   // DefiLlama has the same pool (Raydium: one of a pair and fee): one entry, with the address
-  const llama = { ...pool!, id: 'llama', address: undefined, sources: ['defillama' as const], apyMean30d: 40 };
+  const llama = { ...pool!, id: 'llama', address: undefined, transferFee: undefined, sources: ['defillama' as const], apyMean30d: 40 };
   const merged = mergePools([llama], [pools]);
-  assert.deepEqual(merged.map((found) => [found.id, found.address]), [['llama', address]]);
+  assert.deepEqual(merged.map((found) => [found.id, found.address, found.transferFee]), [['llama', address, { symbol: 'QUANTUM', bps: 50 }]]);
   assert.deepEqual(mergePools([], [pools]).map((found) => found.id), [`solana:${address}`]);
 });

@@ -341,8 +341,12 @@ test('the pools of a token that earn (tab ETF): only pools of the bot, enough TV
     pool('weth', { pair: 'WETH/SPY', apy: 40 }),
     pool('aero', { project: 'aero-slipstream', dex: 'Aero Slipstream', bot: 'aero', apy: 83 }),
     pool('none', { apy: 0 }),
+    // a token that keeps a part of every transfer: up to 3 % on Raydium and Orca, not on Meteora
+    pool('taking', { bot: undefined, solana: 'raydium', apy: 30, transferFee: { symbol: 'QUANTUM', bps: 50 } }),
+    pool('taking-much', { bot: undefined, solana: 'orca', apy: 70, transferFee: { symbol: 'SEAS', bps: 1_000 } }),
+    pool('taking-meteora', { bot: undefined, solana: 'meteora', apy: 70, transferFee: { symbol: 'OPENAI', bps: 100 } }),
   ]);
-  assert.deepEqual(found.map((entry) => entry.pool.id), ['gamble', 'aero', 'weth']);
+  assert.deepEqual(found.map((entry) => entry.pool.id), ['gamble', 'aero', 'weth', 'taking']);
   assert.equal(found[1]!.stable, true);
   assert.equal(found[2]!.stable, false);
   assert.equal(found[1]!.apr, 83);

@@ -55,6 +55,7 @@ import {
   shownWindow,
   steadyApy,
   windowApy,
+  transferFeeRefuses,
 } from '../pools.ts';
 import { DEX_NAMES as SOLANA_DEX_NAMES, SOLANA_DOLLARS, type SolanaDex, solanaPoolRef } from './solana-positions.ts';
 import { pipsText } from '../uniswap-v4.ts';
@@ -727,11 +728,12 @@ export class AppUi {
           for (const pool of hooks.poolFinder.poolsWith(chainId, address)) {
             if (seen.has(pool.id)) continue;
             seen.add(pool.id);
-            pools.push(pool);
+            pools.push(this.withTransferFee(pool));
           }
         }
         return pools;
       },
+      poolsShown: (pools) => this.warmTransferFees(pools),
       poolsLoading: () => hooks.poolFinder.state().loading,
       loadPools: () => hooks.poolFinder.refreshIfOlder(30 * 60_000),
       createPosition: (pool) => this.createFromFinder(pool),
@@ -1187,6 +1189,8 @@ export class AppUi {
 
   showDashboard(engine: Engine): void {
     this.engine = engine;
+    // a vault just filled (setup with a seed phrase) or readable again holds the Solana key too
+    this.solanaView.loadKeyIfMissing();
     this.hooks.platform.setSecure(false);
     this.render(true);
     this.startTimers();
@@ -2105,6 +2109,7 @@ export class AppUi {
         this.update();
       });
     this.rangeReader.want(this.engine ? shownPools : shownPools.filter((pool) => pool.solana));
+    this.warmTransferFees(shownPools);
     shownPools.forEach((pool) => list.appendChild(this.poolRow(pool)));
     box.appendChild(h('p', { class: 'small muted pool-count' }, `${num(ranked.length, 0)} ${ranked.length === 1 ? 'Pool' : 'Pools'}`));
     box.appendChild(list);
@@ -2127,6 +2132,23 @@ export class AppUi {
     return box;
   }
 
+  /** Reads what the tokens of the Solana pools on screen keep of a transfer; the page is drawn anew where one does. */
+  private warmTransferFees(pools: readonly FinderPool[]): void {
+    const mints = pools.flatMap((pool) => (pool.chain === 'Solana' ? (pool.tokens ?? []) : []));
+    if (!mints.length) return;
+    this.solanaView.positions.warmMints(mints, () => {
+      this.solanaLogos++;
+      this.update();
+    });
+  }
+
+  /** The pool with the transfer fee of a token as the app has read it on Solana: the lists of pools do not name it. */
+  private withTransferFee(pool: FinderPool): FinderPool {
+    const fee = pool.chain === 'Solana' && pool.tokens ? this.solanaView.positions.transferFeeOf(pool.tokens) : undefined;
+    if (!fee || pool.transferFee?.bps === fee.bps) return pool;
+    return { ...pool, transferFee: { symbol: pairSymbols(pool.pair)[fee.index] ?? 'diesem Token', bps: fee.bps } };
+  }
+
   /** One pool of the finder, laid out like KyberSwap Earn: pair, DEX and chain, the APR big, then the numbers. */
   private poolRow(pool: FinderPool): HTMLElement {
     const window = this.poolFilter.window ?? '24h';
@@ -2134,6 +2156,7 @@ export class AppUi {
     const dex = pool.bot ? dexInfo(pool.bot) : undefined;
     const favorite = this.hooks.poolFinder.isFavorite(pool.id);
     const tags = poolTags(pool);
+    const { transferFee } = this.withTransferFee(pool);
     // the APR by the width of a new position: read from the chain with the pool (gauges), else from the liquidity at
     // the price the app reads for the cards on screen
     const gauge = pool.gauge ?? this.rangeReader.gauge(pool);
@@ -2268,7 +2291,7 @@ export class AppUi {
           ),
         ),
       ),
-      ...feeStrips({ hook, transferFee: pool.transferFee }),
+      ...feeStrips({ hook, transferFee, solana: pool.solana }),
       split,
       check
         ? h(
@@ -2304,7 +2327,7 @@ export class AppUi {
       h(
         'div',
         { class: 'pool-actions' },
-        (pool.bot && pool.chainId) || pool.solana
+        ((pool.bot && pool.chainId) || pool.solana) && !transferFeeRefuses({ solana: pool.solana, transferFee })
           ? pool.tokens?.length === 2
             ? h('button', { type: 'button', class: 'primary small-button create-position', onclick: () => this.createFromFinder(pool) }, icon('plus'), 'Im Bot anlegen')
             : null

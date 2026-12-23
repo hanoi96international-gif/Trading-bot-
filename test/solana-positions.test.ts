@@ -115,6 +115,53 @@ test('Mints: xStock (Token-2022, Transfer-Hook ohne Programm) geht, ein Hook mit
   assert.equal(mintInfoOf({ ...usdc!, owner: 'ComputeBudget111111111111111111111111111111' }), undefined);
 });
 
+test('Transfergebühren der Pools auf dem Bildschirm: einmal gelesen, ohne Wallet, nach einem Fehler später noch einmal', async () => {
+  const [plain, taking, gone] = [newSolanaKeypair().address, newSolanaKeypair().address, newSolanaKeypair().address];
+  const mint = (bps: number): RawAccount => {
+    const data = new Uint8Array(166 + 4 + 108);
+    data[44] = 6;
+    data[165] = 1;
+    const view = new DataView(data.buffer);
+    view.setUint16(166, 1, true);
+    view.setUint16(168, 108, true);
+    view.setUint16(170 + 106, bps, true);
+    return { lamports: 1n, owner: TOKEN_2022_PROGRAM, data, executable: false };
+  };
+  const state = { fails: true, bps: 250, asked: [] as string[][] };
+  const rpc = {
+    accounts: async (addresses: string[]) => {
+      state.asked.push(addresses);
+      if (state.fails) throw new Error('429');
+      return addresses.map((address) => (address === gone ? undefined : mint(address === taking ? state.bps : 0)));
+    },
+  };
+  const clock = { now: 1_800_000_000_000 };
+  const positions = new SolanaPositions({ storage: memoryStorage(), rpc, now: () => clock.now, changed: () => undefined } as never);
+  let drawn = 0;
+  const warm = async () => {
+    positions.warmMints([plain, taking, gone, taking], () => drawn++);
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  await warm();
+  assert.equal(positions.transferFeeOf([plain, taking]), undefined);
+  state.fails = false;
+  await warm();
+  assert.equal(state.asked.length, 1, 'nach einem Fehler nicht sofort wieder');
+  clock.now += 60_000;
+  await warm();
+  assert.deepEqual([state.asked[1], drawn], [[plain, taking, gone], 1]);
+  assert.deepEqual(positions.transferFeeOf([plain, taking]), { index: 1, bps: 250 });
+  assert.equal(positions.transferFeeOf([plain, gone]), undefined);
+  await warm();
+  assert.equal(state.asked.length, 2, 'bekannte und unbekannte Token nicht noch einmal');
+  // the issuer raises the fee: read again after a while, only the token that can take one
+  state.bps = 1_000;
+  clock.now += 24 * 3_600_000;
+  await warm();
+  assert.ok(state.asked[2]!.includes(taking) && !state.asked[2]!.includes(gone));
+  assert.deepEqual(positions.transferFeeOf([taking, plain]), { index: 0, bps: 1_000 });
+});
+
 test('Abziehen: Mindestbeträge unter den Beträgen beim Preis, nicht viel darunter; Pläne passen in eine Transaktion', () => {
   const owner = newSolanaKeypair().address;
   for (const [poolFixture, positionFixture] of [

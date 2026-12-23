@@ -4,7 +4,7 @@
 // before its transaction goes out, and after a restart the bot looks at the chain to see how far it got.
 import { formatUnits } from 'ethers';
 import { isSolanaAddress } from '../solana/base.ts';
-import { SOLANA_LP_SHARE, type SolanaPoolRef } from '../pools.ts';
+import { MAX_TRANSFER_FEE_BPS, SOLANA_LP_SHARE, type SolanaPoolRef } from '../pools.ts';
 import { isOffMarket, marketGap, offMarketText } from '../pool-health.ts';
 import type { ClmmDex, ClmmPool, ClmmPosition, TickGrowth } from '../solana/clmm.ts';
 import {
@@ -295,6 +295,8 @@ export const SOLANA_DOLLARS = new Set([
 const JOB_NAMES: Record<SolanaJob['kind'], string> = { rebalance: 'Rebalance', compound: 'Compound', exit: 'Auflösen', create: 'Anlegen', increase: 'Erhöhen' };
 /** The prices of the finder's Solana pools are asked for together, at most this often. */
 const WARM_PRICES_MS = 30_000;
+/** After a failed reading of the tokens on screen the next try waits. */
+const MINTS_RETRY_MS = 60_000;
 
 export type SolanaPositionMode = 'beobachten' | 'automatisch';
 
@@ -589,8 +591,6 @@ export interface TransferFee {
   max: bigint;
 }
 
-/** A token that keeps more of every transfer than this is not put into a position. */
-export const MAX_TRANSFER_FEE_BPS = 300;
 const TRANSFER_FEE_MAX_AGE_MS = 10 * 60_000;
 
 /** What arrives of a transfer (the program rounds its fee up). */
@@ -837,6 +837,10 @@ export class SolanaPositions {
   /** The pair of each position read once ("SOL/USDC"), for its name. */
   private readonly pairs = new Map<string, string>();
   private readonly mints = new Map<string, MintInfo>();
+  /** Addresses a list called a token and the chain does not (warmMints asks once). */
+  private readonly noMints = new Set<string>();
+  private readonly mintsReading = new Set<string>();
+  private mintsFailedAt = -Infinity;
   private wallet?: SolanaWallet;
   private trader?: SolanaTrader;
   private queue: Promise<unknown> = Promise.resolve();
@@ -997,13 +1001,7 @@ export class SolanaPositions {
 
   private async mintInfos(rpc: SolanaRpc, mints: string[]): Promise<Map<string, MintInfo>> {
     const missing = [...new Set(mints)].filter((mint) => !this.mints.has(mint) || (this.mints.get(mint)!.goodUntil ?? Infinity) < this.now());
-    if (missing.length) {
-      const accounts = await rpc.accounts(missing);
-      missing.forEach((mint, i) => {
-        const info = accounts[i] ? mintInfoOf(accounts[i]!, this.now()) : undefined;
-        if (info) this.mints.set(mint, info);
-      });
-    }
+    if (missing.length) await this.readMints(rpc, missing);
     const out = new Map<string, MintInfo>();
     for (const mint of mints) {
       const info = this.mints.get(mint);
@@ -1011,6 +1009,50 @@ export class SolanaPositions {
       out.set(mint, info);
     }
     return out;
+  }
+
+  private async readMints(rpc: SolanaRpc, mints: string[]): Promise<void> {
+    const accounts = await rpc.accounts(mints);
+    mints.forEach((mint, i) => {
+      const info = accounts[i] ? mintInfoOf(accounts[i]!, this.now()) : undefined;
+      if (info) this.mints.set(mint, info);
+      else this.noMints.add(mint);
+    });
+  }
+
+  /**
+   * Reads the tokens of the pools on screen in the background, for what they keep of a transfer (transferFeeOf): the
+   * lists of pools do not name it. `done` where one of them does.
+   */
+  warmMints(mints: readonly string[], done: () => void): void {
+    const now = this.now();
+    if (now - this.mintsFailedAt < MINTS_RETRY_MS) return;
+    const fresh = [...new Set(mints)].filter((mint) => {
+      const info = this.mints.get(mint);
+      return !this.mintsReading.has(mint) && !this.noMints.has(mint) && (!info || (info.goodUntil ?? Infinity) < now);
+    });
+    const rpc = this.wallet?.rpc ?? this.hooks.rpc;
+    if (!rpc || !fresh.length) return;
+    for (const mint of fresh) this.mintsReading.add(mint);
+    this.readMints(rpc, fresh)
+      .then(
+        () => {
+          if (fresh.some((mint) => this.mints.get(mint)?.transferFee)) done();
+        },
+        () => {
+          this.mintsFailedAt = this.now();
+        },
+      )
+      .finally(() => {
+        for (const mint of fresh) this.mintsReading.delete(mint);
+      });
+  }
+
+  /** The token of a pool that keeps the largest part of a transfer, by its place, as far as the app has read them. */
+  transferFeeOf(mints: readonly string[]): { index: number; bps: number } | undefined {
+    const parts = mints.map((mint) => this.mints.get(mint)?.transferFee?.bps ?? 0);
+    const bps = Math.max(0, ...parts);
+    return bps > 0 ? { index: parts.indexOf(bps), bps } : undefined;
   }
 
   /** Throws where a token of the pool keeps the app from putting money in. */

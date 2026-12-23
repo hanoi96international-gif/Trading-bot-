@@ -241,6 +241,14 @@ export interface TransferFeeNote {
   bps: number;
 }
 
+/** Above this transfer fee (hundredths of a percent) the app puts no money into a pool. */
+export const MAX_TRANSFER_FEE_BPS = 300;
+
+/** The app opens no position in this pool because of a token's transfer fee: too high, or a pool of Meteora. */
+export function transferFeeRefuses(pool: { solana?: SolanaClmmDex; transferFee?: TransferFeeNote }): boolean {
+  return pool.transferFee !== undefined && (pool.transferFee.bps > MAX_TRANSFER_FEE_BPS || pool.solana === 'meteora');
+}
+
 export interface FinderPool {
   id: string;
   chain: string;
@@ -1055,7 +1063,7 @@ export interface EarningPool {
  */
 export function earningPools(pools: readonly FinderPool[]): EarningPool[] {
   return pools
-    .filter((pool) => (pool.bot !== undefined || pool.solana !== undefined) && pool.tvlUsd >= ETF_POOL_MIN_TVL)
+    .filter((pool) => (pool.bot !== undefined || pool.solana !== undefined) && pool.tvlUsd >= ETF_POOL_MIN_TVL && !transferFeeRefuses(pool))
     .map((pool) => ({
       pool,
       apr: comparableApy(pool),

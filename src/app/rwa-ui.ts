@@ -75,6 +75,8 @@ export interface EtfViewHooks {
   pools(token: RwaToken): readonly FinderPool[];
   /** The pool finder reads its lists right now. */
   poolsLoading(): boolean;
+  /** The pools now drawn (with their tokens the app reads what it cannot know from the lists). */
+  poolsShown(pools: readonly FinderPool[]): void;
   /** Reads the pool finder's lists if they are old: the APR of the tokens' pools comes from there. */
   loadPools(): void;
   /** Hyperliquid's stock, index, ETF, commodity, currency and interest-rate markets. */
@@ -426,6 +428,7 @@ export class EtfView {
       return box;
     }
     const shown = this.allPools ? pools : pools.slice(0, POOLS_FIRST);
+    this.hooks.poolsShown(shown.map(({ pool }) => pool));
     const parts = [
       h('div', { class: 'etf-top-head' }, icon('sprout'), h('h3', {}, note !== null ? 'S&P-500-Pools nach APR' : 'Pools nach APR'), h('span', { class: 'small muted' }, num(pools.length, 0))),
       note ? h('p', { class: 'small muted' }, note) : null,
