@@ -140,11 +140,6 @@ export interface GaugeAprs {
    * of `ranges` (at least 3, at most 69), the APR is for exactly those.
    */
   bins?: { step: number; counts: number[] };
-  /**
-   * The pool holds far less now (`heldUsd`, read from the chain) than its source counted: money was taken out since.
-   * `feesUsdYear` counts only the part of the last day's fees that the money still there earned.
-   */
-  drained?: { heldUsd: number; countedUsd: number };
 }
 
 /** A farm whose positions keep their fees (PancakeSwap's MasterChef, Algebra's eternal farms), unlike Aero's gauges. */
@@ -189,17 +184,6 @@ export function rangeApr(gauge: GaugeAprs, percent: number, amountUsd: number, s
   if (!nearest) return undefined;
   const there = (staked ? nearest.stakedUsd : nearest.activeUsd) * (percent / nearest.percent);
   return (income / (there + amountUsd)) * 100;
-}
-
-/**
- * With less than this share left of what its source counted, a pool's numbers say little about now: they are shown
- * struck through, and the pool ranks last.
- */
-export const EMPTIED_SHARE = 0.5;
-
-/** The pool lost so much of its money since its source counted it that its APR no longer holds. */
-export function isEmptied(drained: GaugeAprs['drained']): boolean {
-  return drained !== undefined && drained.heldUsd < drained.countedUsd * EMPTIED_SHARE;
 }
 
 /** Reward campaign of Merkl on a pool: paid for positions in range held in the wallet, claimed at Merkl (overview). */
@@ -303,6 +287,21 @@ export interface FinderPool {
    * app turns it into the rewards of a year once it read the pool's liquidity (src/gauge-pools.ts poolDepthGauge).
    */
   narrowReward?: number;
+  /** The numbers were put right against the chain and the trading of now (src/pool-check.ts checkedPool). */
+  check?: PoolCheck;
+}
+
+/** From this share on two sources count the same money in a pool (prices and the hour differ a little). */
+export const SAME_TVL = 0.8;
+
+/** What a pool's source said where the numbers shown are others. */
+export interface PoolCheck {
+  countedUsd: number;
+  countedApy: number;
+  /** The source's volume of a day, if the volume shown is another one. */
+  countedVolumeUsd?: number;
+  /** Most of the money the source counted is gone, and the trading with it: the source's APR no longer holds. */
+  emptied: boolean;
 }
 
 /** Chains that are surely no EVM chains (their token addresses are no 0x addresses, or no EVM wallet works). */
@@ -671,7 +670,9 @@ export function finderPools(list: readonly YieldPool[]): FinderPool[] {
     if (!onSolana && (!isEvm(pool) || !isDex(pool.project))) continue;
     const tvl = finite(pool.tvlUsd);
     if (tvl === undefined || tvl < MIN_TVL_USD) continue;
-    const apyBase = finite(pool.apyBase);
+    // Orca, Raydium: DefiLlama counts the whole swap fee, the liquidity gets a part of it (SOLANA_LP_SHARE)
+    const lpPart = onSolana ? SOLANA_LP_SHARE[onSolana] : 1;
+    const apyBase = scaled(finite(pool.apyBase), lpPart);
     // Hybra: the rewards at what redeeming the rHYBR gives (HYBRA_REDEEM_SHARE)
     const hybra = pool.project.toLowerCase() === 'hybra-v4';
     const share = hybra ? HYBRA_REDEEM_SHARE : 1;
@@ -679,7 +680,7 @@ export function finderPools(list: readonly YieldPool[]): FinderPool[] {
     // Supernova: DefiLlama's reward APR is over one tick spacing (narrowReward), the app counts it once it read the pool
     const narrow = pool.project.toLowerCase() === 'supernova-cl';
     const apyReward = llamaReward === undefined || narrow ? undefined : llamaReward * share;
-    const apy = hybra || narrow
+    const apy = hybra || narrow || (lpPart < 1 && apyBase !== undefined)
       ? apyBase !== undefined || apyReward !== undefined || narrow ? (apyBase ?? 0) + (apyReward ?? 0) : undefined
       : (finite(pool.apy) ?? (apyBase !== undefined || apyReward !== undefined ? (apyBase ?? 0) + (apyReward ?? 0) : undefined));
     if (apy === undefined || apy < 0 || apy > MAX_APY) continue;
@@ -708,8 +709,9 @@ export function finderPools(list: readonly YieldPool[]): FinderPool[] {
       apy,
       apyBase,
       apyReward,
-      apyMean30d: narrow ? undefined : hybra ? scaled(finite(pool.apyMean30d), share) : finite(pool.apyMean30d),
-      apyBase7d: finite(pool.apyBase7d),
+      // the mean is of fees and rewards together: the part of the fees as it is today
+      apyMean30d: narrow ? undefined : scaled(finite(pool.apyMean30d), hybra ? share : lpPart < 1 && apyBase !== undefined && apy > 0 ? apy / (apyBase / lpPart + (apyReward ?? 0)) : 1),
+      apyBase7d: scaled(finite(pool.apyBase7d), lpPart),
       apyPct7D: finite(pool.apyPct7D),
       volumeUsd1d: finite(pool.volumeUsd1d),
       volumeUsd7d: finite(pool.volumeUsd7d),
@@ -729,6 +731,13 @@ export function finderPools(list: readonly YieldPool[]): FinderPool[] {
   }
   return result;
 }
+
+/**
+ * What the liquidity gets of the swap fee on Solana, read from the DEXes' APIs on 23.12.2026: Orca keeps 13 %, Raydium
+ * 16 % (12 % protocol, 4 % fund). DefiLlama's fee APRs there are the whole fee over the TVL (volume times fee gives them
+ * exactly in the median of 200 and 523 pools); Meteora's are already without its protocol's part.
+ */
+export const SOLANA_LP_SHARE: Record<SolanaClmmDex, number> = { orca: 0.87, raydium: 0.84, meteora: 1 };
 
 /**
  * Hybra pays rHYBR, which the bot redeems for HYBR at rHYBR's conversion rate (fixedConversionRate, 80 % since the
@@ -803,9 +812,8 @@ export function windowApy(pool: FinderPool, window: ApyWindow | undefined): numb
  * What 1,000 $ in the pool earn a day at the APR of the window (average of the whole pool). The 1,000 $ join the
  * pool's money and share its earnings: in a pool of 2,000 $ they get a third, not half of it more.
  */
-export function dailyPer1000(pool: FinderPool, window?: ApyWindow, drained?: GaugeAprs['drained']): number {
-  // a pool that lost most of its money since (drained): the money still there earns its part, now with the 1,000 $
-  const tvl = Math.max(drained?.heldUsd ?? pool.tvlUsd, 0);
+export function dailyPer1000(pool: FinderPool, window?: ApyWindow): number {
+  const tvl = Math.max(pool.tvlUsd, 0);
   return ((windowApy(pool, window) / 100) * 1000 / 365) * (tvl / (tvl + 1000));
 }
 
@@ -888,8 +896,6 @@ export interface PoolFilter {
   sort?: PoolSort;
   /** Smallest first (default: largest first). */
   ascending?: boolean;
-  /** Ids of pools that lost most of their money since they were counted (`isEmptied`, read from the chain): last. */
-  emptied?: ReadonlySet<string>;
 }
 
 function sortKey(pool: FinderPool, sort: PoolSort | undefined, window?: ApyWindow): number {
@@ -943,8 +949,8 @@ export function rankPools(pools: readonly FinderPool[], filter: PoolFilter): Fin
         matches(pool, words),
     )
     .sort((a, b) => {
-      // pools known to be emptied since their numbers were counted: last, whatever the order
-      const emptied = Number(Boolean(filter.emptied?.has(a.id))) - Number(Boolean(filter.emptied?.has(b.id)));
+      // pools known to be emptied since their source counted them: last, whatever the order
+      const emptied = Number(Boolean(a.check?.emptied)) - Number(Boolean(b.check?.emptied));
       if (emptied) return emptied;
       const order = sortKey(b, filter.sort, filter.window) - sortKey(a, filter.sort, filter.window);
       return (filter.ascending ? -order : order) || b.tvlUsd - a.tvlUsd;

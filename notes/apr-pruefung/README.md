@@ -1,7 +1,7 @@
 # APR aller Pools auf dem Prüfstand
 
 Auftrag des Nutzers vom 22.12.2026: „Für alle Pools die apr auf den Prüfstand stellen“, „Für wirklich alle Pools“. Hier stehen die
-Messungen. Angefangen ist nur Meteora.
+Messungen: Meteora (22.12.2026), dann TVL, Volumen und Gebühren aller Pools (23.12.2026, weiter unten).
 
 ## Anlass: SQQQ/SOL auf Meteora (22.12.2026, 23:30 UTC)
 
@@ -27,3 +27,39 @@ und Gebühr auf der Chain gefunden, Bestände zu Jupiters Kursen. Gelesen 256, n
 29 von 256 hielten unter 1.000 $, 3 mehr als das Doppelte. Die ersten 25 der betroffenen Pools waren alle erst 1 bis 5 Tage alt.
 
 Der öffentliche Solana-Knoten bremst: Der erste Lauf brauchte 20 s, ein zweiter kurz danach war nach 80 s noch nicht fertig.
+
+## Alle Pools: TVL, Volumen, Gebühren (23.12.2026, etwa 06:15 UTC)
+
+Die Liste des Pool-Finders kommt aus `app-liste.ts` (mit den Klassen der App gebaut, 5.854 Pools, 58 s). Dagegen stehen die
+Bestände an der Chain zu den Kursen der App und DexScreener (`vergleich-evm.ts`, 110 s), bei Solana die APIs von Raydium und
+Orca (`vergleich-solana.py`) und die Chain (`meteora-bestand.ts`).
+
+- **EVM:** 3.371 von 3.760 Pools gelesen, 2.773 mit Beständen, 2.630 bei DexScreener. Bei fast allen DEXen und Chains stimmen TVL
+  und Volumen im Mittel (Median 1,00 bis 1,07). Die Ausnahmen:
+  - **Uniswap V3 auf Avalanche:** DefiLlamas TVL im Median 2,69-mal zu hoch, 26 von 39 Pools mehr als 1,5-fach daneben
+    (WAVAX/USDC 3,6 Mio. $ statt 1,06 Mio. $, APR 9,5 % statt etwa 31 %). **HyperSwap V3** im Median 3,64-mal zu hoch.
+  - 154 Pools halten weniger als 80 % des gezählten TVL, 67 weniger als die Hälfte; 43 der 154 handeln trotzdem über 1.000 $ am
+    Tag. Ein Unterschied heißt also nicht, dass Geld abgezogen wurde.
+  - **Uniswap V4 auf der Robinhood Chain:** DefiLlamas Volumen ist im Median 0,36 von DexScreeners (26 von 31 mehr als doppelt
+    daneben), KyberSwaps stimmt.
+  - **Ramses V3 (GeckoTerminal):** gerechnet war mit der Gebühr im Namen des Pools. PONS/WETH heißt „1%“ und nimmt an der Chain
+    0,1 %: 1.939 % statt 190 %.
+  - **196 Uniswap-V4-Pools** der Liste gibt es ohne Hook nicht (Ethereum 80, Base 76, Robinhood 17, BSC 15, Arbitrum 4, Polygon 3,
+    Avalanche 1).
+  - **Aero:** manche Einträge zeigten DefiLlamas TVL, obwohl die Chain gelesen war (WETH/VVV 4,7 statt 2,5 Mio. $).
+- **Raydium und Orca:** TVL im Median 1,00, Volumen 1,08 bzw. 1,01. Raydiums API selbst nennt für 69 Pools mit erfundenen Token
+  zweistellige Millionen TVL. DefiLlamas Gebühren-APR ist dort Volumen mal ganze Gebühr (Median 1,000 bei 523 und 200 Pools);
+  das Protokoll behält 16 bzw. 13 %. Bei den EVM-DEXen und Meteora ist dessen Teil schon abgezogen.
+- **Meteora:** 51 von 256 unter der Hälfte, 32 unter 10 %; von den ersten 100 nach APR 42 unter der Hälfte. DefiLlamas Volumen
+  ist dort alt (BROK/SOL 1,9 Mio. $ gegen 525 $, SQQQ/USDC 567.802 $ gegen 1.948 $).
+
+**Die Regel dazu** steht in `src/pool-check.ts`; `regel-probe.ts` rechnet sie über die Messung: 3.406 Pools, 585 berichtigt, davon
+80 „fast leer“ (48 Meteora, 32 EVM), 173 mit höherer APR, 332 mit niedrigerer oder gleicher. Zwei Fälle haben die Schwellen
+gesetzt: ORE/GLDX (DexScreener nennt 30 Mio. $ am Tag, in den letzten 6 Stunden nichts: zählt nicht) und AERO/USDC auf Uniswap V3
+(DefiLlama 103.517 $, Chain 3.534 $, Handel wie gemeldet: falsch gezählt, nicht geleert).
+
+**Grenzen:** Die Knoten von HyperEVM und der Robinhood Chain haben einen Teil der Abfragen abgelehnt. X Layer kennt DexScreener
+nicht, zu Uniswap V4 auf Arbitrum und Polygon kam nichts. Bei Uniswap V4 weicht KyberSwaps TVL von DexScreeners ab (Base 10 von
+12, Robinhood 4 von 8 Pools); wer recht hat, ist offen.
+
+**Noch nicht geprüft:** Rewards (Merkl, Farmen), Ø 30 Tage, „APR je Range“ gegen echte Positionen.

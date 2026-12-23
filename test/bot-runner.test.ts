@@ -5,6 +5,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { AbiCoder, Wallet, formatUnits, parseUnits, verifyTypedData } from 'ethers';
 import { AGENT_TYPES, L1_DOMAIN, actionHash } from '../src/hypercore.ts';
 import { type BotSettings, type BotState, type CarryBot, type DcaBot, type GuardBot, type OrderBot, type PortfolioBot, type SwitchBot, type TraderBot, NATIVE, checkBot, emptyState, traderCapital } from '../src/bots.ts';
+import type { LiveTrading } from '../src/pool-check.ts';
 import { type YieldPool, finderPools } from '../src/pools.ts';
 import { BotRunner, type BotRunnerHooks, botStateKey, candlesKey, learnerKey } from '../src/app/bot-runner.ts';
 import type { BridgeInput, BridgePlan } from '../src/app/bridge.ts';
@@ -125,6 +126,8 @@ interface World {
   createFails?: Error;
   /** What the pool a switcher wants to move to holds and what its first token costs; an error: no answer. */
   targetPool?: { heldUsd?: number; usd0?: number } | Error;
+  /** What DexScreener says was traded in it. */
+  live?: LiveTrading;
 }
 
 function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): World {
@@ -267,10 +270,10 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
       usd1: 1,
       };
     },
-    // the look at the pool before a move: 5 million $ at 3.000 $, at least what the finder says (a test may change it)
+    // the look at the pool before a move: 2 million $ at 3.000 $, what the finder says (a test may change it)
     poolDepth: async () => {
       if (world.targetPool instanceof Error) throw world.targetPool;
-      const { heldUsd, usd0 } = { heldUsd: 5_000_000, usd0: 3000, ...world.targetPool };
+      const { heldUsd, usd0 } = { heldUsd: 2_000_000, usd0: 3000, ...world.targetPool };
       return {
         tick: 0,
         tickSpacing: 10,
@@ -354,6 +357,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     log,
     wallet,
     trader,
+    liveTrading: async () => world.live,
     vaults: {
       inspect: async (chainId: string, address: string) => ({
         chainId,
@@ -1516,6 +1520,18 @@ test('bot runner: the pool switcher stays where it is when the better pool was e
   world.targetPool = { heldUsd: 40_000 };
   await world.runner.run();
   assert.match(state.note ?? '', /Dorthin zieht er nicht um: Im Pool liegen nur noch 40\.000 \$ statt 2\.000\.000 \$\.$/);
+  // its source counted far too little: with the money that is there the same fees are a small APR
+  now += 31 * 60_000;
+  world.targetPool = { heldUsd: 20_000_000 };
+  await world.runner.run();
+  assert.match(state.note ?? '', /Dorthin zieht er nicht um: Nachgeprüft bringt er nur etwa \d+(,\d+)?\s%\.$/);
+  // or nothing is traded there any more: without the fees only the rest of its APR is left
+  now += 31 * 60_000;
+  world.targetPool = undefined;
+  world.live = { volumeUsd1d: 10, recent: 0.5, tvlUsd: 2_000_000 };
+  await world.runner.run();
+  assert.match(state.note ?? '', /Dorthin zieht er nicht um: Nachgeprüft bringt er nur etwa 12\s%\.$/);
+  world.live = undefined;
   now += 31 * 60_000;
   world.targetPool = { usd0: 2_500 };
   await world.runner.run();
@@ -1547,7 +1563,8 @@ test('bot runner: the pool switcher moves a Solana position over its own bot, wi
     underlyingTokens: [SOL, DOLLAR],
     ...overrides,
   });
-  const pools = (better: number) => finderPools([entry({ pool: 'ray', poolMeta: 'Concentrated - 0.04%', apyMean30d: 40 }), entry({ pool: 'met', project: 'meteora-dlmm', poolMeta: '0.1% - binStep 10', apy: better, apyMean30d: better })]);
+  // Raydium's liquidity gets 84 % of what DefiLlama counts: 40 % in the finder
+  const pools = (better: number) => finderPools([entry({ pool: 'ray', poolMeta: 'Concentrated - 0.04%', apy: 40 / 0.84, apyBase: 40 / 0.84, apyMean30d: 40 / 0.84 }), entry({ pool: 'met', project: 'meteora-dlmm', poolMeta: '0.1% - binStep 10', apy: better, apyMean30d: better })]);
   const slot = { id: slotId, dex: 'raydium', pool: 'old', rangePercent: 3.5, job: undefined as unknown };
   const solana = {
     list: [slot],

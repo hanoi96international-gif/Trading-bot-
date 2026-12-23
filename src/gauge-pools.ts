@@ -23,6 +23,7 @@
 import { Interface, ZeroAddress, getAddress } from 'ethers';
 import { lazyInterface } from './lazy-interface.ts';
 import type { DexId } from './dexes.ts';
+import type { LiveTrading } from './pool-check.ts';
 import { FINDER_RANGES, type FinderPool, type GaugeAprs, MAX_APY, classify, dexName, feesPerDay } from './pools.ts';
 import { type BatchCall, aggregate3Data, decodeAggregate3 } from './multicall.ts';
 import { rangeFromPercent, sqrtPriceAtTick, sqrtPriceX96ToNumber } from './math.ts';
@@ -1017,24 +1018,20 @@ export interface PoolDepth {
   /** What the pool holds now, raw (undefined where its tokens do not lie at the pool: Uniswap V4). */
   held0?: bigint;
   held1?: bigint;
+  /** The pool's address (Uniswap V4: its id) and its swap fee now, in millionths. */
+  address?: string;
+  fee?: number;
+  /** What was traded in it in the 24 hours up to now, where that was asked. */
+  live?: LiveTrading;
 }
 
-/**
- * From this share on a pool counts as holding what its source counted (prices and the hour differ a little); with less,
- * money has been taken out since.
- */
-export const LEFT_SHARE = 0.8;
-
-/**
- * The part of the money a source counted in a pool that is still there. A day's fees were earned by all of it: once
- * most is gone, the trading goes elsewhere, too, and the rest earns about its part of them. Without this a pool that
- * was emptied over night showed 14,000 % a year for a new position (SQQQ/SOL on Meteora, 22.12.2026: 60 $ left of
- * 12,857 $). 1 while nothing much is missing, or what the pool holds is not known.
- */
-export function leftShare(heldUsd: number | undefined, countedUsd: number): number {
-  if (heldUsd === undefined || !Number.isFinite(heldUsd) || !(countedUsd > 0)) return 1;
-  const share = Math.max(heldUsd, 0) / countedUsd;
-  return share >= LEFT_SHARE ? 1 : share;
+/** What the pool holds now in dollars; undefined where that or both prices are not known. */
+export function depthDollars(depth: PoolDepth): number | undefined {
+  if (depth.held0 === undefined || depth.held1 === undefined) return undefined;
+  const root = sqrtPriceX96ToNumber(depth.sqrtPriceX96);
+  const price = root * root * 10 ** (depth.decimals0 - depth.decimals1);
+  const usd = heldDollars({ amount: depth.held0, decimals: depth.decimals0, usd: depth.usd0 }, { amount: depth.held1, decimals: depth.decimals1, usd: depth.usd1 }, price);
+  return usd !== undefined && Number.isFinite(usd) ? usd : undefined;
 }
 
 /** Dollars of two balances of a pool; a price that is not known follows from the pool's (whole B per whole A). */
@@ -1069,12 +1066,7 @@ export function poolDepthGauge(depth: PoolDepth, pool: EarningPool, rewards: Pla
   const usd0 = depth.usd0 ?? (usd1 !== undefined ? usd1 * price : undefined);
   if (usd0 === undefined || usd1 === undefined || !(usd0 > 0) || !(usd1 > 0) || !(depth.tickSpacing > 0)) return undefined;
   const active = Number(depth.liquidity);
-  const heldUsd =
-    depth.held0 !== undefined && depth.held1 !== undefined
-      ? heldDollars({ amount: depth.held0, decimals: depth.decimals0, usd: usd0 }, { amount: depth.held1, decimals: depth.decimals1, usd: usd1 }, price)
-      : undefined;
-  const left = leftShare(heldUsd, pool.tvlUsd);
-  const fees = feesPerDay(pool) * 365 * left;
+  const fees = feesPerDay(pool) * 365;
   let rewardsYear = pool.apyReward !== undefined && pool.apyReward > 0 ? (pool.apyReward / 100) * pool.tvlUsd : undefined;
   if (pool.narrowReward !== undefined && pool.narrowReward > 0) {
     // Supernova: DefiLlama's APR is over the value of the liquidity in the one tick spacing around the price
@@ -1095,7 +1087,6 @@ export function poolDepthGauge(depth: PoolDepth, pool: EarningPool, rewards: Pla
     stakedShare: 1,
     reward: rewards.symbol ?? '',
     plain: rewards.gauge ? 'gauge' : rewards.farm ? 'farm' : 'position',
-    ...(left < 1 ? { drained: { heldUsd: heldUsd!, countedUsd: pool.tvlUsd } } : {}),
   };
 }
 
@@ -1108,6 +1099,10 @@ export interface BinDepth {
   binUsd: number;
   /** What the pair holds now, in dollars (undefined without a price of its own for either token). */
   heldUsd?: number;
+  /** The pair's address. */
+  address?: string;
+  /** What was traded in it in the 24 hours up to now, where that was asked. */
+  live?: LiveTrading;
 }
 
 /**
@@ -1118,10 +1113,9 @@ export interface BinDepth {
  */
 export function binDepthGauge(depth: BinDepth, pool: EarningPool, rewards: PlainRewards, widths: readonly number[] = FINDER_RANGES): GaugeAprs | undefined {
   if (!(depth.binStep > 0)) return undefined;
-  const left = leftShare(depth.heldUsd, pool.tvlUsd);
-  // no liquidity at the price: nothing to share with, but also nothing to go by (a pool that was emptied says so)
-  if (!(depth.binUsd > 0) && left === 1) return undefined;
-  const fees = feesPerDay(pool) * 365 * left;
+  // no liquidity at the price: nothing to share with, but also nothing to go by
+  if (!(depth.binUsd > 0)) return undefined;
+  const fees = feesPerDay(pool) * 365;
   const rewardsYear = pool.apyReward !== undefined && pool.apyReward > 0 ? (pool.apyReward / 100) * pool.tvlUsd : undefined;
   if (!Number.isFinite(fees) && rewardsYear === undefined) return undefined;
   const step = 1 + depth.binStep / 10_000;
@@ -1143,6 +1137,5 @@ export function binDepthGauge(depth: BinDepth, pool: EarningPool, rewards: Plain
     reward: rewards.symbol ?? '',
     plain: 'position',
     bins: { step: depth.binStep, counts },
-    ...(left < 1 ? { drained: { heldUsd: depth.heldUsd!, countedUsd: pool.tvlUsd } } : {}),
   };
 }

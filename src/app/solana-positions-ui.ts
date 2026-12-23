@@ -617,6 +617,8 @@ export class SolanaPositionsView {
     /** Meteora: tells its pool from the others of the pair (DefiLlama names no address). */
     binStep?: number;
     tvlUsd?: number;
+    /** What the pool should hold by the finder (undefined: it is known to hold less and is alive). */
+    countedUsd?: number;
     /** The finder's expected APR of a range of its pool (the first offer), as a line for the form. */
     expectedApr?: (percent: number) => string | undefined;
   }): void {
@@ -641,7 +643,7 @@ export class SolanaPositionsView {
                       ? 'Das ist der Pool aus dem Pool-Finder.'
                       : 'Der erste ist der Pool aus dem Pool-Finder; die anderen sind weitere Pools des Paars.',
                 ),
-                ...pools.slice(0, 8).map((pool) => this.poolRow(pool, pool.wanted ? { expectedApr: pair.expectedApr, countedUsd: pair.tvlUsd } : undefined)),
+                ...pools.slice(0, 8).map((pool) => this.poolRow(pool, pool.wanted ? { expectedApr: pair.expectedApr, countedUsd: pair.countedUsd } : undefined)),
               ]
             : [h('p', { class: 'small muted' }, `Kein Pool des Paars mit mindestens 1.000 $ Liquidität bei ${DEX_NAMES[pair.dex]}.`)]),
         );

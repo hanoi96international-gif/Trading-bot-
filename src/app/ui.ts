@@ -44,7 +44,6 @@ import {
   dailyPer1000,
   feesPerDay,
   fromLlama,
-  isEmptied,
   isGamble,
   isSpike,
   meanDistorted,
@@ -102,7 +101,7 @@ import {
 } from './dom.ts';
 import type { Engine, EngineStatus, FoundPosition, LogBuffer, LogEntry, PositionPayout, SlotStatus } from './engine.ts';
 import { ZAP_MAX_LOSS_PERCENT, ZapQueue } from './zap.ts';
-import { emptiedWarning, isOffMarket, marketGap, offMarketWarning, poolLook } from '../pool-health.ts';
+import { countedBefore, emptiedWarning, isOffMarket, marketGap, offMarketWarning, poolLook } from '../pool-health.ts';
 import { MerklRewardsBook } from './merkl-rewards.ts';
 import { MerklView } from './merkl-ui.ts';
 import { MERKL_DISTRIBUTOR } from '../merkl.ts';
@@ -124,6 +123,7 @@ import { PageMemory, SETTLE_MS } from './page-memory.ts';
 import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos, pairSymbols, protocolLogoUrl, tokenAvatar, tokenLogoUrl } from './logos.ts';
 import type { PoolFinder } from './pool-finder.ts';
 import { RangeReader } from './range-reader.ts';
+import { LIVE_SOLANA, LiveTradingReader } from './live-trading.ts';
 import type { RwaMarket, RwaMarketState } from './rwa-market.ts';
 import type { StockMarket } from './stock-market.ts';
 import { RWA_SOLANA } from '../rwa.ts';
@@ -204,6 +204,16 @@ function bigPercent(value: number | undefined): string {
   return percent(value);
 }
 
+/** What the check of a card's pool put right (src/pool-check.ts), with what its source says. */
+function checkText(pool: FinderPool, source: string): string {
+  const check = pool.check!;
+  const parts = [
+    check.countedUsd !== pool.tvlUsd ? `Im Pool liegen jetzt ${money(pool.tvlUsd)} statt ${money(check.countedUsd)}` : '',
+    check.countedVolumeUsd !== undefined ? `in 24 Stunden wurden ${money(pool.volumeUsd1d ?? 0)} gehandelt statt ${money(check.countedVolumeUsd)}` : '',
+  ].filter(Boolean);
+  return `Nachgeprüft: ${parts.join(', ') || 'Der Pool nimmt jetzt eine andere Gebühr'}. ${source} nennt ${percent(check.countedApy)}.`;
+}
+
 /**
  * The APR of a new position in a pool with a gauge by the width of its range (read from the chain): staked the
  * rewards, unstaked the fees, for a position of RANGE_APR_USD; and the number aero.xyz shows (the narrowest range).
@@ -281,9 +291,6 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
         `${fables ? 'Die echte APR kann darunter liegen, auch 0' : 'Gilt nur, solange der Preis in der Range bleibt'}. ` +
           (gauge.tick !== undefined && !keeps ? `aero.xyz zeigt ${bigPercent(gauge.tick)} (engste Range, eine Tick-Spanne). ` : ''),
       ),
-      gauge.drained
-        ? `Aus dem Pool wurde Geld abgezogen (jetzt ${compactUsd(gauge.drained.heldUsd)} statt ${compactUsd(gauge.drained.countedUsd)}): Von den Gebühren des letzten Tages zählt nur der Teil, der dem Rest entspricht. `
-        : '',
       plain
         ? 'Die Gebühren der letzten 24 Stunden, geteilt mit der Liquidität, die gerade am Preis liegt ' +
             '(von der Chain gelesen; je breiter die Range, desto mehr Liquidität teilt mit).' +
@@ -444,6 +451,7 @@ export class AppUi {
   private readonly trader: Trader;
   /** APR by range of the shown pools without a gauge (their liquidity read in the background). */
   private readonly rangeReader: RangeReader;
+  private readonly live: LiveTradingReader;
   /** Counts Jupiter's answers with the logos of the Solana pools in the finder (they redraw the list). */
   private solanaLogos = 0;
   /** The wallet's own transactions (transfers, swaps, bridges, new positions). */
@@ -537,15 +545,20 @@ export class AppUi {
           }
         : undefined,
     });
+    this.live = new LiveTradingReader(requester);
     this.rangeReader = new RangeReader(
-      (pool) =>
-        pool.solana
+      async (pool) => {
+        const depth = await (pool.solana
           ? this.solanaView.positions.poolDepth(pool.solana, pool.tokens![0]!, pool.tokens![1]!, {
               feeRate: pool.fee,
               tvlUsd: pool.tvlUsd,
               binStep: meteoraBinStep(pool),
             })
-          : this.trader.poolDepth({ chainId: pool.chainId!, dex: pool.bot!, tokens: pool.tokens!, fee: pool.fee, tickSpacing: pool.tickSpacing, feePool: pool.feePool, address: pool.address }),
+          : this.trader.poolDepth({ chainId: pool.chainId!, dex: pool.bot!, tokens: pool.tokens!, fee: pool.fee, tickSpacing: pool.tickSpacing, feePool: pool.feePool, address: pool.address }));
+        // and what was traded in it up to now: the list's numbers are up to a day old
+        const live = await this.live.of(pool.solana ? LIVE_SOLANA : pool.chainId!, depth.address);
+        return live ? { ...depth, live: { ...live, ...depth.live } } : depth;
+      },
       () => this.update(),
     );
     const usdOf = (chainId: string, token: string): Promise<number | undefined> => {
@@ -802,6 +815,7 @@ export class AppUi {
       log: hooks.log,
       wallet: this.wallet,
       trader: this.trader,
+      liveTrading: (chainId, address) => this.live.of(chainId, address),
       vaults: vaultTrader,
       vaultBook,
       poolDetails: this.poolDetails,
@@ -2052,7 +2066,8 @@ export class AppUi {
   /** The ranked list of the pool finder (replaced on its own while the user types a search). */
   private poolResults(pools: readonly FinderPool[]): HTMLElement {
     const filter = this.poolFilter;
-    const ranked = rankPools(pools, { ...filter, favorites: this.hooks.poolFinder.favorites(), emptied: this.rangeReader.emptied(pools) });
+    // with what the readings of the cards on screen put right (src/pool-check.ts)
+    const ranked = rankPools(this.rangeReader.checkedAll(pools), { ...filter, favorites: this.hooks.poolFinder.favorites() });
     const box = h('div', { class: 'pool-results' });
     if (!ranked.length) {
       box.appendChild(
@@ -2118,12 +2133,12 @@ export class AppUi {
     // Supernova: the rewards count once the liquidity is read (pool.narrowReward)
     const narrow =
       pool.narrowReward !== undefined && gauge?.rewardsUsdYear !== undefined && pool.tvlUsd > 0 ? (gauge.rewardsUsdYear / pool.tvlUsd) * 100 : 0;
-    const apr = windowApy(pool, window) + narrow;
-    // read from the chain: money was taken out since the source counted it; with less than half left the APR no longer holds
-    const drained = gauge?.drained;
-    const emptied = isEmptied(drained);
     // the card names the window of the number it shows: without a 30-day mean that counts, the 7 days or the day
     const shown = shownWindow(pool, window);
+    // put right against the chain and the trading of now; an emptied pool shows its source's APR struck through
+    const check = pool.check;
+    const emptied = check?.emptied ?? false;
+    const apr = (emptied && shown === '24h' ? check!.countedApy : windowApy(pool, window)) + narrow;
     // Aero, Pharaoh …: the tick spacing tells the pools apart; the others by their fee tier
     const feeLabel = pool.tickSpacing && (pool.fee === undefined || (pool.bot !== undefined && keyedByTickSpacing(pool.bot)))
       ? `CL${pool.tickSpacing}`
@@ -2149,7 +2164,7 @@ export class AppUi {
     const base = pool.apyBase ?? 0;
     const reward = (pool.apyReward ?? 0) + narrow;
     let split: HTMLElement | null = null;
-    if (pool.apyBase !== undefined || reward > 0) {
+    if (!emptied && (pool.apyBase !== undefined || reward > 0)) {
       const bar = h('div', { class: 'apr-bar', 'aria-hidden': 'true' });
       if (base + reward > 0) {
         const fees = h('span', { class: 'fees' });
@@ -2245,14 +2260,14 @@ export class AppUi {
         ),
       ),
       split,
-      drained
+      check
         ? h(
             'p',
-            { class: `small pool-drained${emptied ? ' warning' : ' muted'}` },
+            { class: `small pool-check${emptied ? ' warning' : ' muted'}` },
             glue(
               emptied
-                ? `Fast leer: Im Pool liegen nur noch ${money(drained.heldUsd)} statt ${money(drained.countedUsd)}. Das Geld, das die ${percent(apr)} verdient hat, ist abgezogen.`
-                : `Im Pool liegen jetzt ${money(drained.heldUsd)} statt ${money(drained.countedUsd)}; „APR je Range“ rechnet mit dem Rest.`,
+                ? `Fast leer: Im Pool liegen nur noch ${money(pool.tvlUsd)} statt ${money(check.countedUsd)}. Das Geld, das die ${percent(check.countedApy)} verdient hat, ist abgezogen.`
+                : checkText(pool, SOURCE_NAMES[sources[0]!]),
             ),
           )
         : null,
@@ -2260,11 +2275,9 @@ export class AppUi {
       h(
         'div',
         { class: 'pool-stats' },
-        drained
-          ? h('div', { class: 'pool-stat' }, h('span', { class: 'pool-stat-label' }, 'TVL jetzt'), h('strong', {}, compactUsd(drained.heldUsd)))
-          : stat('TVL', compactUsd(pool.tvlUsd)),
+        stat(check && check.countedUsd !== pool.tvlUsd ? 'TVL jetzt' : 'TVL', compactUsd(pool.tvlUsd)),
         stat('Vol. 24 h', pool.volumeUsd1d ? compactUsd(pool.volumeUsd1d) : '–'),
-        stat('1.000 $ → /Tag', `≈ ${money(dailyPer1000(pool, window, drained))}`, 'earn'),
+        stat('1.000 $ → /Tag', `≈ ${money(dailyPer1000(pool, window))}`, 'earn'),
         meanDistorted(pool)
           ? h(
               'div',
@@ -3755,7 +3768,7 @@ export class AppUi {
         void this.trader
           .poolDepth({ chainId, dex, tokens: pool.tokens!, fee: pool.fee, tickSpacing: pool.tickSpacing, feePool: pool.feePool, address: pool.address })
           .then((depth) => {
-            const gone = emptiedWarning(poolLook(depth).heldUsd, pool.tvlUsd);
+            const gone = emptiedWarning(poolLook(depth).heldUsd, countedBefore(pool));
             if (gone) health.prepend(h('p', { class: 'warning small' }, `⚠ ${gone}`));
           })
           .catch(() => undefined);
@@ -4740,7 +4753,9 @@ export class AppUi {
       label: pool.pair,
       ...(pool.fee !== undefined ? { feeRate: pool.fee } : {}),
       ...(meteoraBinStep(pool) !== undefined ? { binStep: meteoraBinStep(pool) } : {}),
-      tvlUsd: pool.tvlUsd,
+      // its source's number tells the pool from the others of the pair, as in the reading for the card
+      tvlUsd: pool.check?.countedUsd ?? pool.tvlUsd,
+      countedUsd: countedBefore(pool),
       expectedApr: (range) => {
         // the finder's table for exactly this width (Meteora: the bins the bot opens for it)
         const gauge = this.rangeReader.gauge(pool, [range]);

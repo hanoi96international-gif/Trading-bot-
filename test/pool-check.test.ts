@@ -1,0 +1,202 @@
+// The finder's numbers against the chain and the trading of now (src/pool-check.ts), with what was measured on
+// 23.12.2026, and the reader of DexScreener's live numbers (src/app/live-trading.ts).
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { LIVE_FRESH_MS, LIVE_SOLANA, LiveTradingReader, parseLiveTrading } from '../src/app/live-trading.ts';
+import type { ApiRequest } from '../src/app/device.ts';
+import { checkedPool } from '../src/pool-check.ts';
+import { mergePools } from '../src/pool-sources.ts';
+import { type FinderPool, type YieldPool, dailyPer1000, feesPerDay, finderPools } from '../src/pools.ts';
+
+const pool = (extra: Partial<FinderPool> = {}): FinderPool =>
+  ({
+    id: 'p',
+    chain: 'Avalanche',
+    chainId: '43114',
+    project: 'uniswap-v3',
+    dex: 'Uniswap V3',
+    bot: 'uniswap-v3',
+    pair: 'WAVAX/USDC',
+    tokens: ['0x01', '0x02'],
+    fee: 500,
+    categories: ['crypto'],
+    kind: 'Krypto',
+    tvlUsd: 100_000,
+    apy: 36.5,
+    apyBase: 36.5,
+    volumeUsd1d: 200_000,
+    url: '',
+    sources: ['defillama'],
+    ...extra,
+  }) as FinderPool;
+const near = (value: number | undefined, wanted: number, share = 0.01) => assert.ok(Math.abs(value! / wanted - 1) < share, `${value} ≈ ${wanted}`);
+
+test('a source that is about right stays as it is', () => {
+  const one = pool();
+  assert.equal(checkedPool(one, {}), one);
+  assert.equal(checkedPool(one, { heldUsd: 85_000, live: { volumeUsd1d: 150_000, recent: 0.8 } }), one);
+  // another TVL on the chain, but DexScreener counts what the source counts: the app's price of a token is off
+  assert.equal(checkedPool(one, { heldUsd: 40_000, live: { volumeUsd1d: 190_000, recent: 1, tvlUsd: 98_000 } }), one);
+  // nothing to go by
+  const none = pool({ tvlUsd: 0 });
+  assert.equal(checkedPool(none, { heldUsd: 5_000 }), none);
+});
+
+test('a TVL counted too high while the trading goes on: the same fees on less money (WAVAX/USDC, Avalanche)', () => {
+  const now = checkedPool(pool({ tvlUsd: 3_600_000, apy: 9.5, apyBase: 9.5, volumeUsd1d: 1_900_000 }), { heldUsd: 1_060_000, live: { volumeUsd1d: 1_850_000, recent: 0.95, tvlUsd: 1_060_000 } });
+  assert.equal(now.check!.emptied, false);
+  assert.equal(now.check!.countedUsd, 3_600_000);
+  assert.equal(now.check!.countedApy, 9.5);
+  assert.equal(now.check!.countedVolumeUsd, undefined);
+  near(now.apy, (9.5 * 3.6 * 0.95) / 1.06);
+  near(feesPerDay(now), (0.095 * 3_600_000 * 0.95) / 365);
+});
+
+test('emptied: the money and the trading are gone (BROK/SOL on Meteora)', () => {
+  const brok = pool({ solana: 'meteora', bot: undefined, chainId: undefined, tvlUsd: 10_365, apy: 112_266, apyBase: 112_266, volumeUsd1d: 1_896_595, fee: 10_000 });
+  const now = checkedPool(brok, { heldUsd: 821, live: { volumeUsd1d: 525, recent: 0.15, tvlUsd: 821 } });
+  assert.equal(now.check!.emptied, true);
+  assert.equal(now.tvlUsd, 821);
+  assert.ok(now.apy < 100, String(now.apy));
+  assert.equal(now.volumeUsd1d, 525);
+  // on Solana the sources count right: with money taken out the APR never rises, whatever was traded before
+  const oblit = checkedPool(pool({ solana: 'meteora', bot: undefined, tvlUsd: 10_000, apy: 6_720, apyBase: 6_720, volumeUsd1d: 54_000 }), { heldUsd: 1_400, live: { volumeUsd1d: 64_000, recent: 0.9 } });
+  assert.ok(oblit.check!.emptied && oblit.apy <= 6_720.1, String(oblit.apy));
+  // the 1,000 $ join what is left
+  assert.ok(dailyPer1000(now, '24h') < 1.5);
+  // nothing left at all
+  const empty = checkedPool(brok, { heldUsd: 0 });
+  assert.ok(empty.check!.emptied && empty.apy === 0 && dailyPer1000(empty, '24h') === 0);
+});
+
+test('without any word on the trading: emptied only with next to nothing left, and the APR stays', () => {
+  const half = checkedPool(pool(), { heldUsd: 48_000 });
+  assert.equal(half.check!.emptied, false, 'ein einseitiger Pool, doppelt gezählt');
+  near(half.apy, 36.5);
+  assert.equal(checkedPool(pool(), { heldUsd: 14_000 }).check!.emptied, true);
+  // a pool the source counts 30 times too high, but traded as it says
+  const lives = checkedPool(pool({ tvlUsd: 103_517, volumeUsd1d: 1_436, apy: 1, apyBase: 1 }), { heldUsd: 3_534, live: { volumeUsd1d: 1_297, recent: 0.77 } });
+  assert.equal(lives.check!.emptied, false);
+  // below 1,000 $ there is no pool left to speak of
+  assert.equal(checkedPool(pool(), { heldUsd: 900, live: { volumeUsd1d: 200_000, recent: 1 } }).check!.emptied, true);
+});
+
+test('more in the pool than counted: a lower APR', () => {
+  const now = checkedPool(pool({ apyReward: 20, apy: 56.5 }), { heldUsd: 200_000 });
+  assert.equal(now.check!.emptied, false);
+  near(now.apyBase, 18.25);
+  near(now.apyReward, 10);
+  // an APR of more than the fees and rewards the source names keeps its rest
+  near(checkedPool(pool({ apy: 56.5 }), { heldUsd: 200_000 }).apy, 28.25);
+  // Merkl's APR is on the money Merkl counts
+  near(checkedPool(pool({ apyReward: 20, apy: 56.5, merkl: { apr: 20 } }), { heldUsd: 200_000 }).apyReward, 20);
+});
+
+test("a volume of yesterday: today's counts, up only while the pool is traded", () => {
+  const v4 = pool({ bot: 'uniswap-v4', chainId: '4663', tvlUsd: 800_000, apy: 1, apyBase: 1, volumeUsd1d: 20_000, fee: 3_000 });
+  const up = checkedPool(v4, { live: { volumeUsd1d: 500_000, recent: 0.4, tvlUsd: 790_000 } });
+  near(up.apy, 25);
+  assert.equal(up.check!.countedVolumeUsd, 20_000);
+  assert.equal(up.volumeUsd1d, 500_000);
+  assert.equal(up.tvlUsd, 800_000);
+  // 30 million $ in a day, but nobody in the last 6 hours (ORE/GLDX): the source's numbers stay
+  assert.equal(checkedPool(v4, { live: { volumeUsd1d: 30_000_000, recent: 0, tvlUsd: 790_000 } }), v4);
+  // a source without a volume: the fee tier gives the fees, less the protocol's part
+  const none = pool({ chainId: '8453', tvlUsd: 72_466, apy: 0, apyBase: 0, volumeUsd1d: 0, fee: 3_000 });
+  near(checkedPool(none, { live: { volumeUsd1d: 28_529, recent: 1 } }).apy, (28_529 * 0.003 * (5 / 6) * 36_500) / 72_466);
+  // the fees of another source beside the APR's own do not mix in
+  near(checkedPool({ ...v4, feesUsd1d: 900 }, { live: { volumeUsd1d: 500_000, recent: 0.4 } }).apy, 25);
+  // Orca's and Raydium's own fees of the day
+  near(checkedPool(pool({ solana: 'orca', bot: undefined }), { live: { feesUsd1d: 20 } }).apy, 7.3);
+});
+
+test("Ramses changes the fee of its pools: the chain's counts, not the one in the pool's name (PONS/WETH)", () => {
+  const pons = pool({ bot: 'ramses-v3', chainId: '4663', sources: ['geckoterminal'], fee: 10_000, tvlUsd: 406_057, apy: 1_939, apyBase: 1_939, volumeUsd1d: 2_876_353 });
+  near(checkedPool(pons, { heldUsd: 402_471, fee: 1_000, live: { volumeUsd1d: 2_793_701, recent: 1 } }).apy, 193.9);
+  assert.equal(checkedPool(pons, { heldUsd: 402_471, fee: 10_000 }), pons);
+});
+
+test("DefiLlama's fee APRs of Orca and Raydium are the whole swap fee: the finder shows the liquidity's part", () => {
+  const entry = (project: string, extra: Partial<YieldPool> = {}): YieldPool => ({
+    pool: project,
+    chain: 'Solana',
+    project,
+    symbol: 'SOL-USDC',
+    tvlUsd: 3_000_000,
+    apy: 50,
+    apyBase: 40,
+    apyReward: 10,
+    apyMean30d: 60,
+    apyBase7d: 20,
+    exposure: 'multi',
+    count: 100,
+    underlyingTokens: ['So11111111111111111111111111111111111111112', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'],
+    ...extra,
+  });
+  const [orca, raydium, meteora] = finderPools([
+    entry('orca-dex'),
+    entry('raydium-amm', { poolMeta: 'Concentrated - 0.04%' }),
+    entry('meteora-dlmm', { poolMeta: '0.1% - binStep 10' }),
+  ]);
+  near(orca!.apyBase, 34.8);
+  near(orca!.apy, 44.8);
+  near(orca!.apyBase7d, 17.4);
+  // the mean holds fees and rewards: the fees' part of it as today
+  near(orca!.apyMean30d, (60 * 44.8) / 50);
+  near(raydium!.apyBase, 33.6);
+  assert.equal(raydium!.apyReward, 10);
+  assert.deepEqual([meteora!.apyBase, meteora!.apy, meteora!.apyMean30d], [40, 50, 60]);
+});
+
+test("a pool read from the chain: its TVL and APRs count, not DefiLlama's of another day (WETH/VVV, Aero)", () => {
+  const tokens = ['0x4200000000000000000000000000000000000006', '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'];
+  const llama = pool({ id: 'llama', chain: 'Base', chainId: '8453', project: 'aero-slipstream', bot: 'aero', tokens, fee: undefined, tickSpacing: 100, tvlUsd: 4_684_215, apy: 122.9, apyBase: 1.9, apyReward: 121 });
+  const chain = (tvlUsd: number) =>
+    pool({ id: 'chain', chain: 'Base', chainId: '8453', project: 'aero-slipstream', bot: 'aero', tokens, fee: undefined, tickSpacing: 100, address: '0xdeBAEbE5B2729f7D62072b2eA40472d78d2C1626', tvlUsd, apy: 233, apyBase: 3, apyReward: 230, sources: ['chain'], gauge: { ranges: [], stakedShare: 0.9, reward: 'AERO' } });
+  const [taken] = mergePools([llama], [[chain(2_471_293)]]);
+  assert.equal(taken!.id, 'llama');
+  assert.deepEqual([taken!.tvlUsd, taken!.apy, taken!.apyReward], [2_471_293, 233, 230]);
+  // about the same money: DefiLlama's numbers stay
+  const [kept] = mergePools([llama], [[chain(4_500_000)]]);
+  assert.deepEqual([kept!.tvlUsd, kept!.apy], [4_684_215, 122.9]);
+});
+
+test("DexScreener's live numbers: one call for the pools of a chain, kept for a while, no answer is no number", async () => {
+  const raw = JSON.parse(readFileSync(new URL('./fixtures/dexscreener-pairs.json', import.meta.url), 'utf8'));
+  const parsed = parseLiveTrading(raw);
+  const pair = raw.pairs[0];
+  assert.deepEqual(parsed.get(pair.pairAddress.toLowerCase()), { volumeUsd1d: pair.volume.h24, recent: (pair.volume.h6 * 4) / pair.volume.h24, tvlUsd: pair.liquidity.usd });
+  assert.equal(parseLiveTrading({ pairs: null }).size, 0);
+  assert.equal(parseLiveTrading({ pairs: [{ pairAddress: 'x', volume: {} }, null] }).size, 0);
+
+  let now = 1_000_000;
+  let status = 200;
+  const asked: ApiRequest[] = [];
+  const reader = new LiveTradingReader(
+    async (request) => {
+      asked.push(request);
+      return { status, body: JSON.stringify(raw) };
+    },
+    () => now,
+  );
+  const [first, second, unknown] = await Promise.all([reader.of('4663', pair.pairAddress), reader.of('4663', raw.pairs[1]?.pairAddress ?? pair.pairAddress), reader.of('4663', '0xabc')]);
+  assert.ok(first && second && unknown === undefined);
+  assert.equal(asked.length, 1);
+  assert.ok(asked[0]!.url.startsWith('https://api.dexscreener.com/latest/dex/pairs/robinhood/') && asked[0]!.url.includes(','));
+  await reader.of('4663', pair.pairAddress.toUpperCase().replace('0X', '0x'));
+  assert.equal(asked.length, 1, 'behalten');
+  now += LIVE_FRESH_MS;
+  status = 429;
+  assert.equal(await reader.of('4663', pair.pairAddress), undefined);
+  status = 200;
+  assert.ok(await reader.of('4663', pair.pairAddress), 'gleich wieder gefragt');
+  // 31 pools: two calls; a chain DexScreener does not know, or no address: none
+  asked.length = 0;
+  await Promise.all(Array.from({ length: 31 }, (_, i) => reader.of(LIVE_SOLANA, `pool${i}`)));
+  assert.equal(asked.length, 2);
+  assert.equal(await reader.of('196', '0xabc'), undefined);
+  assert.equal(await reader.of('8453', undefined), undefined);
+  assert.equal(await new LiveTradingReader(undefined).of('8453', '0xabc'), undefined);
+  assert.equal(asked.length, 2);
+});

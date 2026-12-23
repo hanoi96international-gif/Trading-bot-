@@ -527,14 +527,22 @@ tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“
 
 ### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0, 1.23.0, 1.24.0, 1.31.0, 1.33.0, 1.35.0, 1.44.0, 1.60.0 und 1.66.1)
 
-**Neu in 1.66.1: Pools, aus denen das Geld abgezogen wurde.** Die Quellen zählen TVL und Gebühren des letzten Tages. Ist
-das Geld, das diese Gebühren verdient hat, seitdem weg, gilt die hohe APR nicht mehr. Unter den Meteora-Pools mit der
-höchsten APR kam das am 22.12.2026 oft vor: Von den ersten 100 fehlte bei 41 mehr als die Hälfte.
-- **Die App sieht jetzt an der Chain nach**, wie viel noch im Pool liegt (bei allen Pools mit „APR je Range“ außer Uniswap
-  V4, wo die Chain das je Pool nicht nennt). Fehlt mehr als ein Fünftel, steht auf der Karte „Im Pool liegen jetzt … statt
-  …“, und „APR je Range“ sowie „1.000 $ → /Tag“ rechnen nur mit dem Teil der Gebühren, der dem Rest entspricht.
-- **„Fast leer“:** Ist weniger als die Hälfte da, ist die APR durchgestrichen und der Pool steht am Ende der Liste. Beim
-  Anlegen steht der Hinweis noch einmal. Der Pool-Wechsler zieht in solche Pools nicht um.
+**Neu in 1.66.1: Die App prüft die APR nach.** Die Listen der Quellen sind bis zu einem Tag alt, und bei manchen Pools
+stimmen TVL oder Volumen darin nicht. Unter den Meteora-Pools mit der höchsten APR war das am 23.12.2026 oft so: Bei 42 der
+ersten 100 fehlte mehr als die Hälfte des Geldes. Es gibt auch das Gegenteil: Bei Uniswap V3 auf Avalanche zählt DefiLlama
+meist mehr als das Doppelte, die echte APR ist dort höher.
+- **Zwei unabhängige Zahlen je Karte:** An der Chain liest die App, wie viel jetzt im Pool liegt (außer bei Uniswap V4, wo
+  die Chain das je Pool nicht nennt), und bei DexScreener, wie viel in den letzten 24 Stunden bis jetzt gehandelt wurde. Weicht
+  die Quelle deutlich ab, rechnen APR, „APR je Range“, TVL, Volumen und „1.000 $ → /Tag“ mit den nachgeprüften Zahlen. Auf
+  der Karte steht dann „Nachgeprüft: …“ und was die Quelle nennt. Geprüft werden die Karten, die du ansiehst; die Liste
+  ordnet sich danach neu. Die Mittel über 7 und 30 Tage bleiben die der Quelle.
+- **„Fast leer“:** Ist das Geld abgezogen und der Handel weg, ist die APR durchgestrichen und der Pool steht am Ende der
+  Liste. Beim Anlegen steht der Hinweis noch einmal. Der Pool-Wechsler zieht in solche Pools nicht um, auch nicht in Pools,
+  die nachgeprüft nicht mehr besser sind.
+- **Orca und Raydium zeigen jetzt nur den Teil der Gebühren, den du bekommst.** DefiLlama zählt dort die ganze
+  Tauschgebühr, Orca behält davon 13 % und Raydium 16 %. Die APR dieser Pools ist deshalb etwas niedriger als bisher.
+- **Uniswap-V4-Pools, die es nur mit Hook gibt,** verschwinden aus der Liste, sobald die App das gesehen hat: Der Bot kann
+  dort nichts anlegen.
 - **Preis im Pool gegen den Marktpreis:** In fast leeren Pools handelt kaum jemand, ihr Preis kann weit neben dem Markt
   liegen; wer dort einzahlt, verliert die Differenz an den nächsten Händler. Die App vergleicht vor dem Anlegen und warnt ab
   2 % (dazu die Gebühr des Pools). Auf Solana braucht es dann ein zweites Tippen auf „Anlegen“.
@@ -3214,18 +3222,25 @@ Treffer `jupiterMeteoraKeys`. `meteoraDepth` nimmt den Median von `binLiquidity`
 Anfragen teilt `SolanaTokens.info`), sonst Dollar-Stablecoins (`SOLANA_DOLLARS`), sonst TVL über die Bestände der
 Tresore (`usdFromTvl`). Test: `test/solana-depth.test.ts` mit echten Konten (`test/fixtures/solana-depth.json`).
 
-Geleerte Pools (ab 1.66.1): `Trader.poolDepth` liest auch die Bestände des Pool-Vertrags (`held0`/`held1`, nicht bei
-Uniswap V4), `SolanaPositions.poolDepth` die der Tresore. `heldDollars` macht daraus Dollar, `leftShare`
-(`src/gauge-pools.ts`) den Anteil am TVL der Quelle: unter `LEFT_SHARE` (80 %) zählt nur dieser Teil der Gebühren und das
-`GaugeAprs` trägt `drained`; unter `EMPTIED_SHARE` (50 %, `isEmptied` in `src/pools.ts`) zeigt die Karte „Fast leer“, und
-`rankPools` stellt den Pool ans Ende (`RangeReader.emptied`, gilt `EMPTIED_FRESH_MS` = 30 min ab dem Lesen, dann wird neu
-gelesen). Der Preis im Pool gegen die Dollarkurse steht in `src/pool-health.ts` (`marketGap`, `isOffMarket` ab
+Nachgeprüfte Zahlen (ab 1.66.1, `src/pool-check.ts`, `checkedPool`): `Trader.poolDepth` liest auch die Bestände des
+Pool-Vertrags (`held0`/`held1`, nicht bei Uniswap V4), seine Adresse und Gebühr, `SolanaPositions.poolDepth` die der Tresore
+(ein fehlendes Konto heißt unbekannt, nicht leer) und bei Orca und Raydium die Gebühren aus deren API; `depthDollars` macht
+daraus Dollar. `LiveTradingReader` (`src/app/live-trading.ts`) fragt DexScreener nach 24 h, 6 h und TVL (bis 30 Pools je
+Abfrage, 5 min behalten). Unter bzw. über `SAME_TVL` (80 %) gilt das TVL der Chain, außer DexScreener stimmt der Quelle zu;
+ab dem Doppelten (`SAME_FEES`) gelten die Gebühren von jetzt, nach oben nur, solange in den letzten 6 Stunden gehandelt wurde.
+Liegt weniger im Pool, zählt der Handel der letzten 6 Stunden mit; auf Solana (dort zählt DefiLlama das TVL richtig) und ohne
+Zahlen zum Handel verdient der Rest höchstens seinen Teil. `check.emptied` („Fast leer“): unter 1.000 $, unter 15 % (Solana
+oder Handel unbekannt) oder unter der Hälfte mit weniger als der halben APR. `RangeReader.checked` hält das Ergebnis 30 min
+(`CHECK_FRESH_MS`), `checkedAll` gibt `rankPools` die Liste damit; gelesen wird immer mit den Zahlen der Quelle, denn sie
+unterscheiden die Pools eines Paars. Schwellen und Messung: `notes/apr-pruefung/README.md`, nachrechnen mit
+`regel-probe.ts` dort. `SOLANA_LP_SHARE` (`src/pools.ts`) ist der Anteil der Liquidität an der Gebühr bei Orca und Raydium,
+`takeChainTvl` (`src/pool-sources.ts`) nimmt für Aero das TVL der Chain statt DefiLlamas. Der Preis im Pool gegen die Dollarkurse steht in `src/pool-health.ts` (`marketGap`, `isOffMarket` ab
 `OFF_MARKET` 2 % + Gebühr, nach oben und unten gleich weit): `Trader.planCreate` hängt die Warnung an den Plan, Solana
 fragt `SolanaPositions.marketGap` im Dialog und nimmt erst das zweite „Anlegen“ an, `findPool` und `poorTarget`
 (`bot-runner.ts`) halten den Pool-Wechsler heraus. Meteoras Paar für „Im Bot anlegen“ findet `meteoraOffers` über
 Bin-Schritt und Gebühr an der Chain, Jupiter ergänzt nur (HTTP 400 = keine Route, kein Ausfall); ohne Preis für beide Token
-ist das Angebot `unpriced`, nicht leer. Tests: `test/pool-health.test.ts`, `test/solana-depth.test.ts`,
-`test/range-reader.test.ts`; live `notes/apr-pruefung/pool-vom-foto.ts` und `meteora-bestand.ts`.
+ist das Angebot `unpriced`, nicht leer. Tests: `test/pool-check.test.ts`, `test/pool-health.test.ts`,
+`test/solana-depth.test.ts`, `test/range-reader.test.ts`; live `notes/apr-pruefung/pool-vom-foto.ts` und `meteora-bestand.ts`.
 
 Fables (ab 1.34.0, `src/fables.ts`, DEX `fables`, `FABLES_ADAPTER` = der Adapter von Uniswap V4) sind V4-Pools, deren
 Hook die Liquidität selbst hält: Eine Position ist eine Range (`rangeId = keccak256(abi.encode(poolId, tickLower,

@@ -199,6 +199,7 @@ import { knownTokens } from '../prices.ts';
 import { type DexId, FEE_POOL_KEY, dexInfo, hasFeePools, isDexId, keyedByTickSpacing } from '../dexes.ts';
 import { positionLabel } from '../fables.ts';
 import { type FinderPool, betterSolanaPool, comparableApy as comparableApyOf, findPool, findSolanaPool, meteoraBinStep, solanaPoolName } from '../pools.ts';
+import { type LiveTrading, checkedPool } from '../pool-check.ts';
 import { emptiedText, isOffMarket, offMarketText, poolLook } from '../pool-health.ts';
 import type { PositionView } from '../rebalancer.ts';
 import { CROSS_BRIDGE_SHARE, SWITCH_GAS, SWITCH_HOLD_MS, SWITCH_MIN_TVL_USD, chooseSwitch, moveAmounts, moveTokenPairs, switchEconomics, switchHeld } from '../pool-switch.ts';
@@ -438,6 +439,8 @@ export interface BotRunnerHooks {
   log: LogBuffer;
   wallet: WalletHome;
   trader: Trader;
+  /** What was traded in a pool in the 24 hours up to now (DexScreener); undefined where nobody says. */
+  liveTrading?(chainId: string, address: string | undefined): Promise<LiveTrading | undefined>;
   vaults: VaultTrader;
   vaultBook: VaultBook;
   poolDetails: PoolDetailsClient;
@@ -1584,7 +1587,7 @@ export class BotRunner {
       name: toName,
       apr: candidate.betterApr,
     };
-    const poor = await this.poorTarget(target, better.tvlUsd);
+    const poor = await this.poorTarget(target, better, candidate.currentApr + bot.minAdvantage);
     if (poor) {
       state.note = `${compare}. Dorthin zieht er nicht um: ${poor}.`;
       if (ctx.confirmed) throw new BotSkip(state.note);
@@ -1772,16 +1775,25 @@ export class BotRunner {
   }
 
   /**
-   * Why a pool is no place to move to although its source counts more there: most of its money is gone, or its price is
-   * off the market. Asked right before the move; no answer is no reason (the source's numbers then stand).
+   * Why a pool is no place to move to although its source counts more there: most of its money is gone, with its money
+   * and trading of now it earns less than `minApr`, or its price is off the market. Asked right before the move; no
+   * answer is no reason (the source's numbers then stand).
    */
-  private async poorTarget(target: MoveTarget, countedUsd: number): Promise<string | undefined> {
+  private async poorTarget(target: MoveTarget, pool: FinderPool, minApr: number): Promise<string | undefined> {
     const depth = await this.hooks.trader
       .poolDepth({ chainId: target.chainId, dex: target.dex as DexId, tokens: target.tokens, fee: target.fee, tickSpacing: target.tickSpacing, feePool: target.feePool, address: target.address })
       .catch(() => undefined);
     if (!depth) return undefined;
     const look = poolLook(depth);
-    return emptiedText(look.heldUsd, countedUsd) ?? (isOffMarket(look.gap, target.fee) ? offMarketText(look.gap!) : undefined);
+    const live = await this.hooks.liveTrading?.(target.chainId, depth.address).catch(() => undefined);
+    const now = checkedPool(pool, { heldUsd: look.heldUsd, fee: depth.fee, live });
+    if (now.check?.emptied) return emptiedText(look.heldUsd, pool.tvlUsd);
+    if (now.check && pool.apy > 0) {
+      // the mean of 30 days counts on the same money and trading as the day
+      const apr = comparableApyOf(pool) * Math.min(1, now.apy / pool.apy);
+      if (apr < minApr) return `Nachgeprüft bringt er nur etwa ${percentText(apr)}`;
+    }
+    return isOffMarket(look.gap, target.fee) ? offMarketText(look.gap!) : undefined;
   }
 
   /** A read of a Solana position: gone or unreadable for good is a failure, no answer of a node is tried again. */

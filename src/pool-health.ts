@@ -1,9 +1,10 @@
 // What a pool looks like right now, before money goes in: how much of what its source counted is still there, and
 // whether its price is the market's. A pool that was emptied trades little, so nobody moves its price back: whoever
 // deposits there hands the difference to the first arbitrage trade.
-import { type PoolDepth, heldDollars } from './gauge-pools.ts';
+import { type PoolDepth, depthDollars } from './gauge-pools.ts';
 import { sqrtPriceX96ToNumber } from './math.ts';
-import { isEmptied } from './pools.ts';
+import { EMPTIED_SHARE } from './pool-check.ts';
+import type { FinderPool } from './pools.ts';
 
 /** A pool's price may be off the market by its fee (no arbitrage pays below that) and this much more. */
 export const OFF_MARKET = 0.02;
@@ -40,12 +41,9 @@ export interface PoolLook {
 export function poolLook(depth: PoolDepth): PoolLook {
   const root = sqrtPriceX96ToNumber(depth.sqrtPriceX96);
   const price = root * root * 10 ** (depth.decimals0 - depth.decimals1);
-  const heldUsd =
-    depth.held0 !== undefined && depth.held1 !== undefined
-      ? heldDollars({ amount: depth.held0, decimals: depth.decimals0, usd: depth.usd0 }, { amount: depth.held1, decimals: depth.decimals1, usd: depth.usd1 }, price)
-      : undefined;
+  const heldUsd = depthDollars(depth);
   const gap = marketGap(price, depth.usd0, depth.usd1);
-  return { ...(heldUsd !== undefined && Number.isFinite(heldUsd) ? { heldUsd } : {}), ...(gap !== undefined ? { gap } : {}) };
+  return { ...(heldUsd !== undefined ? { heldUsd } : {}), ...(gap !== undefined ? { gap } : {}) };
 }
 
 function dollars(value: number): string {
@@ -54,8 +52,17 @@ function dollars(value: number): string {
 
 /** "Im Pool liegen nur noch 60 $ statt 12.857 $", undefined while at least half is there. */
 export function emptiedText(heldUsd: number | undefined, countedUsd: number | undefined): string | undefined {
-  if (heldUsd === undefined || !countedUsd || !isEmptied({ heldUsd, countedUsd })) return undefined;
+  if (heldUsd === undefined || !countedUsd || heldUsd >= countedUsd * EMPTIED_SHARE) return undefined;
   return `Im Pool liegen nur noch ${dollars(heldUsd)} statt ${dollars(countedUsd)}`;
+}
+
+/**
+ * What the source of a finder's pool counted, for the warning before money goes in: undefined where the check found the
+ * pool alive with less (its source counts wrong, src/pool-check.ts).
+ */
+export function countedBefore(pool: FinderPool): number | undefined {
+  if (!pool.check) return pool.tvlUsd;
+  return pool.check.emptied ? pool.check.countedUsd : undefined;
 }
 
 /** The same as a warning before money goes in. */

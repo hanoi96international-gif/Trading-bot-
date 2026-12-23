@@ -1,11 +1,12 @@
 // Pools that were emptied since their source counted them, and pools whose price is off the market: what the app says
-// before money goes in (src/pool-health.ts), and what counts of the last day's fees (src/gauge-pools.ts leftShare).
+// before money goes in (src/pool-health.ts), and how the finder's list treats them (src/app/range-reader.ts).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { EMPTIED_FRESH_MS, RangeReader } from '../src/app/range-reader.ts';
-import { type PoolDepth, binDepthGauge, heldDollars, leftShare, poolDepthGauge } from '../src/gauge-pools.ts';
-import { emptiedText, emptiedWarning, isOffMarket, marketGap, offMarketText, poolLook } from '../src/pool-health.ts';
-import { type FinderPool, dailyPer1000, isEmptied, rangeApr, rankPools } from '../src/pools.ts';
+import { CHECK_FRESH_MS, DEPTH_FRESH_MS, RangeReader } from '../src/app/range-reader.ts';
+import { HookedPoolError } from '../src/app/trader.ts';
+import { type PoolDepth, depthDollars, heldDollars } from '../src/gauge-pools.ts';
+import { countedBefore, emptiedText, emptiedWarning, isOffMarket, marketGap, offMarketText, poolLook } from '../src/pool-health.ts';
+import { type FinderPool, rankPools } from '../src/pools.ts';
 
 const pool = (extra: Partial<FinderPool> = {}): FinderPool =>
   ({
@@ -42,66 +43,62 @@ const depth = (share: number, extra: Partial<PoolDepth> = {}): PoolDepth => ({
   ...extra,
 });
 
-test('what is left of the money a source counted: small differences do not count', () => {
-  assert.equal(leftShare(95_000, 100_000), 1);
-  assert.equal(leftShare(80_000, 100_000), 1);
-  assert.equal(leftShare(300_000, 100_000), 1);
-  assert.equal(leftShare(50_000, 100_000), 0.5);
-  assert.equal(leftShare(0, 100_000), 0);
-  // not known (Uniswap V4, no prices) or nothing counted: nothing is taken off
-  assert.equal(leftShare(undefined, 100_000), 1);
-  assert.equal(leftShare(NaN, 100_000), 1);
-  assert.equal(leftShare(10, 0), 1);
-  // one price is enough, the other follows from the pool's
+test('what a pool holds in dollars: one price is enough, the other follows from the pool', () => {
   const a = { amount: 2n * 10n ** 18n, decimals: 18 };
   const b = { amount: 1_000n * 10n ** 6n, decimals: 6 };
   assert.equal(heldDollars(a, { ...b, usd: 1 }, 3000), 7_000);
   assert.equal(heldDollars({ ...a, usd: 3000 }, b, 3000), 7_000);
   assert.equal(heldDollars(a, b, 3000), undefined);
+  assert.ok(Math.abs(depthDollars(depth(0.5))! - 50_000) < 1);
+  // Uniswap V4 keeps its tokens elsewhere: not known
+  assert.equal(depthDollars(depth(1, { held0: undefined, held1: undefined })), undefined);
 });
 
-test('an emptied pool: only the part of the fees that the money still there earned', () => {
-  const full = poolDepthGauge(depth(1), pool(), { farm: false })!;
-  assert.equal(full.drained, undefined);
-  assert.equal(full.feesUsdYear, 365_000);
-  const left = poolDepthGauge(depth(0.01), pool(), { farm: false })!;
-  assert.ok(Math.abs(left.drained!.heldUsd - 1_000) < 1, String(left.drained!.heldUsd));
-  assert.equal(left.drained!.countedUsd, 100_000);
-  assert.ok(isEmptied(left.drained));
-  assert.ok(Math.abs(left.feesUsdYear! / 3_650 - 1) < 0.01, String(left.feesUsdYear));
-  // with all the fees of the day on the 1 % that is left the table would show many times the APR of the full pool
-  const apr = rangeApr(left, 10, 1_000, false)!;
-  const before = rangeApr(full, 10, 1_000, false)!;
-  assert.ok(apr < before, `${apr} < ${before}`);
-  // Uniswap V4 keeps its tokens elsewhere: not known, nothing taken off
-  assert.equal(poolDepthGauge(depth(0.01, { held0: undefined, held1: undefined }), pool(), { farm: false })!.drained, undefined);
-  // Meteora by its bins: the same, also with nothing left at the price
-  const bins = binDepthGauge({ binStep: 20, binUsd: 10, heldUsd: 1_000 }, pool({ solana: 'meteora' }), { farm: false })!;
-  assert.ok(Math.abs(bins.feesUsdYear! - 3_650) < 1e-6);
-  assert.deepEqual(bins.drained, { heldUsd: 1_000, countedUsd: 100_000 });
-  assert.equal(binDepthGauge({ binStep: 20, binUsd: 0, heldUsd: 0 }, pool(), { farm: false })!.feesUsdYear, 0);
-  assert.equal(binDepthGauge({ binStep: 20, binUsd: 0, heldUsd: 100_000 }, pool(), { farm: false }), undefined);
-  // 365 % a year are 10 $ a day on 1.000 $: joining 1.000 $ that are left they earn half, in the full pool 1 % less
-  assert.ok(Math.abs(dailyPer1000(pool(), '24h', left.drained) - 5) < 0.01);
-  assert.ok(Math.abs(dailyPer1000(pool(), '24h') - 10 / 1.01) < 1e-9);
-});
-
-test('emptied pools rank last, whatever the order, for half an hour after they were read', async () => {
+test('emptied pools rank last, whatever the order, and their table counts the fees of what is left', async () => {
   const pools = [pool({ id: 'gone', apy: 9_000, apyBase: 9_000 }), pool({ id: 'half', apy: 500, apyBase: 500 }), pool({ id: 'full', apy: 100, apyBase: 100 })];
   const shares: Record<string, number> = { gone: 0.05, half: 0.6, full: 1 };
   let at = 1_000_000_000;
   const reader = new RangeReader(async (one) => depth(shares[one.id]!), () => undefined, () => at);
-  assert.equal(reader.emptied(pools).size, 0, 'noch nichts gelesen');
+  assert.equal(reader.checkedAll(pools), pools, 'noch nichts gelesen');
   reader.want(pools);
   await reader.settled();
-  // 60 % left: less counts, but the pool keeps its place
-  assert.deepEqual([...reader.emptied(pools)], ['gone']);
-  assert.ok(reader.gauge(pools[1]!)!.drained);
-  const order = (ascending: boolean) => rankPools(pools, { group: 'all', sort: 'apy', ascending, gamble: true, emptied: reader.emptied(pools) } as never).map((one) => one.id);
+  const checked = reader.checkedAll(pools);
+  assert.deepEqual(checked.map((one) => one.check?.emptied), [true, false, undefined]);
+  assert.equal(checked[2], pools[2], 'stimmt die Quelle, bleibt der Eintrag');
+  // 60 % left and nothing known of the trading: the rest earns its part, the APR stays
+  assert.ok(Math.abs(checked[1]!.tvlUsd - 60_000) < 1 && Math.abs(checked[1]!.apy - 500) < 0.1);
+  const order = (ascending: boolean) => rankPools(checked, { group: 'all', sort: 'apy', ascending, gamble: true } as never).map((one) => one.id);
   assert.deepEqual(order(false), ['half', 'full', 'gone']);
   assert.deepEqual(order(true), ['full', 'half', 'gone']);
-  at += EMPTIED_FRESH_MS + 1;
-  assert.equal(reader.emptied(pools).size, 0, 'danach wieder an seinem Platz, bis er neu gelesen ist');
+  // the table of a card is the same whether it is asked with the source's entry or the checked one
+  const table = reader.gauge(pools[0]!)!;
+  assert.deepEqual(reader.gauge(checked[0]!), table);
+  assert.ok(Math.abs(table.feesUsdYear! / (9_000_000 * 0.05) - 1) < 0.01, String(table.feesUsdYear));
+  at += CHECK_FRESH_MS + 1;
+  assert.equal(reader.checkedAll(pools)[0], pools[0], 'danach wieder die Zahlen der Quelle, bis er neu gelesen ist');
+});
+
+test('a pool is read with the numbers of its source again, and one only a hook opens leaves the list', async () => {
+  const pools = [pool({ id: 'gone' }), pool({ id: 'hook', bot: 'uniswap-v4' })];
+  const asked: number[] = [];
+  let at = 1_000_000_000;
+  const reader = new RangeReader(
+    async (one) => {
+      asked.push(one.tvlUsd);
+      if (one.id === 'hook') throw new HookedPoolError('gibt es ohne Hook nicht');
+      return depth(0.05);
+    },
+    () => undefined,
+    () => at,
+  );
+  reader.want(pools);
+  await reader.settled();
+  const checked = reader.checkedAll(pools);
+  assert.deepEqual(checked.map((one) => one.id), ['gone']);
+  at += DEPTH_FRESH_MS;
+  reader.want(checked);
+  await reader.settled();
+  assert.deepEqual(asked, [100_000, 100_000, 100_000], 'nicht mit dem berichtigten TVL');
 });
 
 test("a pool's price against the market's: more than its fee and 2 % off is said, either way", () => {
@@ -127,4 +124,8 @@ test("a pool's price against the market's: more than its fee and 2 % off is said
   assert.equal(emptiedText(9_000, 12_857), undefined);
   assert.equal(emptiedText(undefined, 12_857), undefined);
   assert.match(emptiedWarning(0.8, 12_857)!, /nur noch 0,8 \$ statt 12\.857 \$\. Das Geld, .* gilt nicht mehr\.$/);
+  // the source counted too much and the pool lives: nothing is said before money goes in
+  assert.equal(countedBefore(pool()), 100_000);
+  assert.equal(countedBefore(pool({ tvlUsd: 30_000, check: { countedUsd: 100_000, countedApy: 365, emptied: false } })), undefined);
+  assert.equal(countedBefore(pool({ tvlUsd: 3_000, check: { countedUsd: 100_000, countedApy: 365, emptied: true } })), 100_000);
 });

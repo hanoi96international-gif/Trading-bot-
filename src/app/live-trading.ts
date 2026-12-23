@@ -1,0 +1,82 @@
+// What was traded in a pool in the 24 hours up to now, from DexScreener (one call for up to 30 pools of a chain; 300 a
+// minute are free). The pool finder checks its lists with it (src/pool-check.ts): theirs are up to a day old.
+import type { LiveTrading } from '../pool-check.ts';
+import { DEXSCREENER_API, DEXSCREENER_CHAINS } from '../pool-sources.ts';
+import type { ApiRequest } from './device.ts';
+import type { HttpResponse } from './platform.ts';
+
+/** DexScreener's name of Solana (its other chains: DEXSCREENER_CHAINS, by chain id). */
+export const LIVE_SOLANA = 'solana';
+/** Answers are kept this long. */
+export const LIVE_FRESH_MS = 5 * 60_000;
+const PER_CALL = 30;
+const TIMEOUT_MS = 8_000;
+/** The pools asked for within this time go in one call. */
+const GATHER_MS = 150;
+
+type Pair = { pairAddress?: unknown; liquidity?: { usd?: unknown }; volume?: { h24?: unknown; h6?: unknown } };
+type Waiting = { address: string; resolve: (live: LiveTrading | undefined) => void };
+
+const amount = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined);
+
+/** DexScreener's answer by the pool's address in lower case. */
+export function parseLiveTrading(raw: unknown): Map<string, LiveTrading> {
+  const out = new Map<string, LiveTrading>();
+  const pairs = (raw as { pairs?: unknown } | undefined)?.pairs;
+  if (!Array.isArray(pairs)) return out;
+  for (const pair of pairs as Pair[]) {
+    const day = amount(pair?.volume?.h24);
+    if (typeof pair?.pairAddress !== 'string' || day === undefined) continue;
+    const hours = amount(pair.volume?.h6) ?? 0;
+    const tvlUsd = amount(pair.liquidity?.usd);
+    out.set(pair.pairAddress.toLowerCase(), { volumeUsd1d: day, recent: day > 0 ? (hours * 4) / day : 0, ...(tvlUsd ? { tvlUsd } : {}) });
+  }
+  return out;
+}
+
+export class LiveTradingReader {
+  private readonly kept = new Map<string, { at: number; live?: LiveTrading }>();
+  private readonly waiting = new Map<string, Waiting[]>();
+
+  constructor(
+    private readonly request: ((request: ApiRequest, timeoutMs: number) => Promise<HttpResponse>) | undefined,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  /** Undefined where DexScreener has no such chain or pool, or does not answer. */
+  of(chain: string, address: string | undefined): Promise<LiveTrading | undefined> {
+    const name = chain === LIVE_SOLANA ? LIVE_SOLANA : DEXSCREENER_CHAINS[chain];
+    if (!this.request || !name || !address) return Promise.resolve(undefined);
+    const known = this.kept.get(`${name}:${address.toLowerCase()}`);
+    if (known && this.now() - known.at < LIVE_FRESH_MS) return Promise.resolve(known.live);
+    return new Promise((resolve) => {
+      const list = this.waiting.get(name);
+      if (list) list.push({ address, resolve });
+      else {
+        this.waiting.set(name, [{ address, resolve }]);
+        setTimeout(() => {
+          const asked = this.waiting.get(name) ?? [];
+          this.waiting.delete(name);
+          for (let start = 0; start < asked.length; start += PER_CALL) void this.ask(name, asked.slice(start, start + PER_CALL));
+        }, GATHER_MS);
+      }
+    });
+  }
+
+  private async ask(name: string, asked: Waiting[]): Promise<void> {
+    let found: Map<string, LiveTrading> | undefined;
+    try {
+      const addresses = [...new Set(asked.map((entry) => entry.address))];
+      const response = await this.request!({ method: 'GET', url: `${DEXSCREENER_API}/latest/dex/pairs/${name}/${addresses.join(',')}` }, TIMEOUT_MS);
+      if (response.status === 200) found = parseLiveTrading(JSON.parse(response.body));
+    } catch {
+      // the numbers of the source stay
+    }
+    for (const { address, resolve } of asked) {
+      const live = found?.get(address.toLowerCase());
+      // no answer at all is not kept: asked again with the next reading
+      if (found) this.kept.set(`${name}:${address.toLowerCase()}`, { at: this.now(), live });
+      resolve(live);
+    }
+  }
+}

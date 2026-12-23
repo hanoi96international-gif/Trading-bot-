@@ -7,6 +7,7 @@ import { RangeReader, depthReadable } from '../src/app/range-reader.ts';
 import { SolanaPositions } from '../src/app/solana-positions.ts';
 import type { SolanaTokenInfo, SolanaTokens } from '../src/app/solana-wallet.ts';
 import { type BinDepth, type PoolDepth, binDepthGauge, poolDepthGauge } from '../src/gauge-pools.ts';
+import { checkedPool } from '../src/pool-check.ts';
 import { type FinderPool, meteoraBinStep, rangeApr } from '../src/pools.ts';
 import { decodeBase64 } from '../src/solana/base.ts';
 import {
@@ -34,12 +35,12 @@ const SPYX_SOL = fixture.meteora.pair;
 const SPYX = 'XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W';
 
 /** A node answering from the captured accounts, counting what it was asked. */
-function fakeRpc() {
+function fakeRpc(missing: readonly string[] = []) {
   const asked: string[] = [];
   const rpc = {
     accounts: async (addresses: string[]) => {
       asked.push(...addresses);
-      return addresses.map(account);
+      return addresses.map((address) => (missing.includes(address) ? undefined : account(address)));
     },
   } as unknown as SolanaRpc;
   return { rpc, asked };
@@ -57,8 +58,8 @@ function memoryStorage() {
   return { map, get: (key: string) => map.get(key), set: (key: string, value: string) => void map.set(key, value), remove: (key: string) => void map.delete(key) };
 }
 
-function positionsWith(options: { tokens?: SolanaTokens; storage?: ReturnType<typeof memoryStorage>; api?: (url: string) => unknown; status?: number }) {
-  const { rpc, asked } = fakeRpc();
+function positionsWith(options: { tokens?: SolanaTokens; storage?: ReturnType<typeof memoryStorage>; api?: (url: string) => unknown; status?: number; missing?: string[] }) {
+  const { rpc, asked } = fakeRpc(options.missing);
   const urls: string[] = [];
   const storage = options.storage ?? memoryStorage();
   const positions = new SolanaPositions({
@@ -278,8 +279,15 @@ test('a Meteora pool that lost its money: shown with what is left, but no place 
   assert.ok(offer!.wanted && offer!.tvlUsd < 200, String(offer!.tvlUsd));
   const depth = (await positions.poolDepth('meteora', SPYX, WSOL_MINT, card)) as BinDepth;
   assert.ok(Math.abs(depth.heldUsd! / offer!.tvlUsd - 1) < 0.01, `${depth.heldUsd} ≈ ${offer!.tvlUsd}`);
-  const gauge = binDepthGauge(depth, finderPool({ feesUsd1d: 400 }), { farm: false })!;
-  assert.ok(gauge.drained && gauge.feesUsdYear! < 400 * 365 * 0.001, String(gauge.feesUsdYear));
+  const checked = checkedPool(finderPool({ tvlUsd: 200_000, solana: 'meteora' }), { heldUsd: depth.heldUsd });
+  assert.ok(checked.check?.emptied, 'als geleert erkannt');
+  const gauge = binDepthGauge(depth, checked, { farm: false })!;
+  const before = binDepthGauge(depth, finderPool({ tvlUsd: 200_000 }), { farm: false })!;
+  assert.ok(gauge.feesUsdYear! < before.feesUsdYear! * 0.001, String(gauge.feesUsdYear));
+  // a node that does not name the vaults is no empty pool
+  const [spyxVault] = [parseDlmmPair(SPYX_SOL, account(SPYX_SOL)!.data).reserveX];
+  const without = positionsWith({ storage: withPresets(), tokens: fakeTokens({ [WSOL_MINT]: 130, [SPYX]: 1_600 }), status: 400, missing: [spyxVault] });
+  assert.equal(((await without.positions.poolDepth('meteora', SPYX, WSOL_MINT, card)) as BinDepth).heldUsd, undefined);
   await assert.rejects(() => positions.findPool('meteora', SPYX, WSOL_MINT, card), /Im Pool liegen nur noch 13\d,?\d* \$ statt 200\.000 \$/);
   // Jupiter without prices: what DefiLlama counted would only be found again, so nothing is said of it
   const blind = positionsWith({ storage: withPresets(), status: 400 });

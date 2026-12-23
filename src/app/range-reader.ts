@@ -3,14 +3,16 @@
 // pool's price, tick spacing and the liquidity at the price (src/app/trader.ts poolDepth) and keeps them a while; the
 // table itself comes from src/gauge-pools.ts poolDepthGauge with the pool's numbers of the moment. Orca's and Raydium's
 // pools on Solana the same way (their ticks are Uniswap's), Meteora's pairs by their bins (binDepthGauge).
-import { type BinDepth, type PlainRewards, type PoolDepth, binDepthGauge, poolDepthGauge } from '../gauge-pools.ts';
+import { type BinDepth, type PlainRewards, type PoolDepth, binDepthGauge, depthDollars, poolDepthGauge } from '../gauge-pools.ts';
 import { dexInfo } from '../dexes.ts';
-import { type FinderPool, type GaugeAprs, isEmptied } from '../pools.ts';
+import { checkedPool } from '../pool-check.ts';
+import type { FinderPool, GaugeAprs } from '../pools.ts';
+import { HookedPoolError } from './trader.ts';
 
 /** How long a pool's liquidity counts as read (a failure too: no new attempt before). */
 export const DEPTH_FRESH_MS = 10 * 60_000;
-/** How long a pool found to be emptied ranks last: after that it takes its place again and is read anew once shown. */
-export const EMPTIED_FRESH_MS = 30 * 60_000;
+/** How long the numbers of a reading stand in for the source's; a pool on screen is read again before (DEPTH_FRESH_MS). */
+export const CHECK_FRESH_MS = 30 * 60_000;
 /** Pools read at the same time (their calls go out together through Multicall3). */
 const PARALLEL = 4;
 /** Results of a few reads go to the screen together. */
@@ -46,10 +48,18 @@ export function plainRewards(pool: FinderPool): PlainRewards {
   return { symbol: pool.merkl ? 'Merkl' : undefined, farm: false };
 }
 
+interface Read {
+  at: number;
+  depth?: PoolDepth | BinDepth;
+  checked?: { from: FinderPool; to: FinderPool };
+  /** The bot cannot open a position in it (a Uniswap V4 pool with a hook). */
+  closed?: boolean;
+}
+
 export class RangeReader {
   /** Goes up with every result (part of the page's signature). */
   version = 0;
-  private readonly depths = new Map<string, { at: number; depth?: PoolDepth | BinDepth }>();
+  private readonly depths = new Map<string, Read>();
   private readonly waiting = new Map<string, FinderPool>();
   private readonly reading = new Set<string>();
   private notifyTimer?: ReturnType<typeof setTimeout>;
@@ -64,19 +74,25 @@ export class RangeReader {
   gauge(pool: FinderPool, widths?: readonly number[]): GaugeAprs | undefined {
     const depth = this.depths.get(pool.id)?.depth;
     if (!depth) return undefined;
-    return 'binStep' in depth ? binDepthGauge(depth, pool, plainRewards(pool), widths) : poolDepthGauge(depth, pool, plainRewards(pool), widths);
+    const now = this.checked(pool);
+    return 'binStep' in depth ? binDepthGauge(depth, now, plainRewards(pool), widths) : poolDepthGauge(depth, now, plainRewards(pool), widths);
   }
 
-  /** The pools among `pools` that a reading of the last half hour found emptied since their source counted them. */
-  emptied(pools: readonly FinderPool[]): ReadonlySet<string> {
-    const ids = new Set<string>();
-    if (!this.depths.size) return ids;
-    const since = this.now() - EMPTIED_FRESH_MS;
-    for (const pool of pools) {
-      const known = this.depths.get(pool.id);
-      if (known?.depth && known.at > since && isEmptied(this.gauge(pool)?.drained)) ids.add(pool.id);
+  /** The pool with its numbers put right by the last reading (src/pool-check.ts), or as it is. */
+  checked(pool: FinderPool): FinderPool {
+    const known = this.depths.get(pool.id);
+    if (!known?.depth || pool.check || this.now() - known.at >= CHECK_FRESH_MS) return pool;
+    if (known.checked?.from !== pool) {
+      const heldUsd = 'binStep' in known.depth ? known.depth.heldUsd : depthDollars(known.depth);
+      known.checked = { from: pool, to: checkedPool(pool, { heldUsd, fee: 'fee' in known.depth ? known.depth.fee : undefined, live: known.depth.live }) };
     }
-    return ids;
+    return known.checked.to;
+  }
+
+  /** The list with what the readings put right, without pools the bot cannot open; the same list before the first one. */
+  checkedAll(pools: readonly FinderPool[]): readonly FinderPool[] {
+    if (!this.depths.size) return pools;
+    return pools.flatMap((pool) => (this.depths.get(pool.id)?.closed ? [] : [this.checked(pool)]));
   }
 
   /** The pool's liquidity is being read or waits for its turn. */
@@ -91,7 +107,8 @@ export class RangeReader {
       if (!depthReadable(pool) || this.reading.has(pool.id) || this.waiting.has(pool.id)) continue;
       const known = this.depths.get(pool.id);
       if (known && now - known.at < DEPTH_FRESH_MS) continue;
-      this.waiting.set(pool.id, pool);
+      // with the numbers of its source, not those of the last check: they tell the pool from the others of its pair
+      this.waiting.set(pool.id, pool.check ? (known?.checked?.from ?? pool) : pool);
     }
     this.pump();
   }
@@ -109,7 +126,7 @@ export class RangeReader {
       void this.read(pool)
         .then(
           (depth) => this.depths.set(id, { at: this.now(), depth }),
-          () => this.depths.set(id, { at: this.now() }),
+          (error: unknown) => this.depths.set(id, { at: this.now(), ...(error instanceof HookedPoolError ? { closed: true } : {}) }),
         )
         .finally(() => {
           this.reading.delete(id);

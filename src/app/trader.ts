@@ -65,6 +65,8 @@ import { approveCalls, sendAndWait } from './tx.ts';
 import { type WalletHome, formatAmount, shortError } from './wallet-home.ts';
 
 export class TradeError extends Error {}
+/** A Uniswap V4 pool that exists only with a hook: the bot does not manage it, the finder leaves it out. */
+export class HookedPoolError extends TradeError {}
 
 const WETH_ABI = ['function deposit() payable', 'function withdraw(uint256 amount)'];
 const NFT_APPROVE_ABI = ['function approve(address to, uint256 tokenId)'];
@@ -926,6 +928,8 @@ export class Trader {
       ...(usd0 !== undefined ? { usd0 } : {}),
       ...(usd1 !== undefined ? { usd1 } : {}),
       ...(held0 !== undefined && held1 !== undefined ? { held0, held1 } : {}),
+      address: found.pool,
+      fee: found.fee,
     };
   }
 
@@ -1104,7 +1108,7 @@ export class Trader {
     let found: { key: PoolKey; liquidity: bigint; sqrtPriceX96: bigint; tick: number } | undefined;
     for (const pool of pools) if (pool && (!found || pool.liquidity > found.liquidity)) found = pool;
     if (!found) {
-      throw new TradeError(
+      throw new HookedPoolError(
         'Diesen Uniswap-V4-Pool gibt es ohne Hook nicht. Der Bot verwaltet nur V4-Pools ohne Hook (ein Hook kann Ein- und Auszahlungen verändern).',
       );
     }
@@ -1137,7 +1141,7 @@ export class Trader {
     }
     if (!key || poolIdOf(key) !== id) throw new TradeError('Diesen Uniswap-V4-Pool findet die App nicht (sein Schlüssel ist unbekannt).');
     if (key.hooks !== ZeroAddress) {
-      throw new TradeError('Dieser Uniswap-V4-Pool hat einen Hook. Der Bot verwaltet nur V4-Pools ohne Hook (ein Hook kann Ein- und Auszahlungen verändern).');
+      throw new HookedPoolError('Dieser Uniswap-V4-Pool hat einen Hook. Der Bot verwaltet nur V4-Pools ohne Hook (ein Hook kann Ein- und Auszahlungen verändern).');
     }
     return key;
   }

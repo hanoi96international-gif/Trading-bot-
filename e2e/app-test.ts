@@ -950,6 +950,8 @@ const PAXG_ETH = '0x45804880de22913dafe09f4980848ece6ecbaf78';
 let rwaLive = false;
 /** GeckoTerminal answers the pages of the DEXes DefiLlama does not list (Ramses V3 on Robinhood Chain, a real answer). */
 let pagesLive = false;
+/** DexScreener's pools on Solana (src/app/live-trading.ts). */
+let solanaPairs: { pairAddress: string; volume: { h24: number; h6: number }; liquidity: { usd: number } }[] = [];
 /** Uniswap V3's GLD/USDG pool on Robinhood Chain (in the catalog's RWA_POOLS). */
 const GLD_POOL = '0x7a6a053eccf1446a2633e05aa6d40d09381997ec';
 /** NVIDIA's token of Coinbase on Base, and one of Coinbase's that no list of the app holds (the app finds it itself). */
@@ -1214,6 +1216,10 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
     return rwaLive && url.includes('/networks/eth/') && url.includes(PAXG_ETH)
       ? { status: 200, body: fixture('gecko-rwa-tokens.json') }
       : { status: 200, body: '{"data":[],"included":[]}' };
+  }
+  if (url.startsWith('https://api.dexscreener.com/latest/dex/pairs/solana/')) {
+    // what was traded up to now in Solana's pools of the finder (the check of a card's numbers)
+    return { status: 200, body: JSON.stringify({ schemaVersion: '1.0.0', pairs: solanaPairs.filter((pair) => url.includes(pair.pairAddress)) }) };
   }
   if (url.startsWith('https://api.dexscreener.com/latest/dex/pairs/')) {
     // DexScreener's numbers of the catalog's pools: GLD/USDG (Uniswap V3) and SPY/USDG (Uniswap V4) on Robinhood
@@ -4138,7 +4144,9 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
   {
     const depthFixture = JSON.parse(readFileSync(join(ROOT, 'test', 'fixtures', 'solana-depth.json'), 'utf8')) as {
       accounts: Record<string, { owner: string; lamports: number; data: string }>;
+      meteora: { pair: string };
     };
+    solanaPairs = [{ pairAddress: depthFixture.meteora.pair, volume: { h24: 65_432, h6: 15_000 }, liquidity: { usd: 121_000 } }];
     for (const [address, entry] of Object.entries(depthFixture.accounts)) {
       // the mock's own SOL and USDC stay (the swaps above use them)
       if (address === WSOL_MINT || address === USDC_MINT) continue;
@@ -4186,9 +4194,10 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
     await shot('13k-pool-meteora-range');
 
     // the pair holds 28.4 SPYx and 670.6 SOL (121,000 $ at the prices of the mock) where DefiLlama counted 200,000 $:
-    // the card says so and reckons with the rest
+    // the card says so and reckons with the rest (its part of the fees: the APR stays)
     const plain = (text: string | null) => (text ?? '').replace(/[\u00a0\u202f]/g, ' ');
-    assert.match(plain(await meteora.locator('p.pool-drained').textContent()), /^Im Pool liegen jetzt 12\d\.\d{3}(,\d+)? \$ statt 200\.000(,\d+)? \$; „APR je Range“ rechnet mit dem Rest\.$/);
+    assert.match(plain(await meteora.locator('p.pool-check').textContent()), /^Nachgeprüft: Im Pool liegen jetzt 12\d\.\d{3}(,\d+)? \$ statt 200\.000(,\d+)? \$\. DefiLlama nennt 30(,0+)? %\.$/);
+    assert.ok(apiCalls.some((call) => call.url.startsWith('https://api.dexscreener.com/latest/dex/pairs/solana/') && call.url.includes(depthFixture.meteora.pair)), 'DexScreener nach dem Handel von jetzt gefragt');
     assert.equal(await meteora.locator('.tag-emptied').count(), 0);
     assert.match(plain(await meteora.locator('.pool-stats').innerText()), /TVL jetzt/i);
 
@@ -4198,9 +4207,10 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
     await refreshFinder(finder);
     await until('Liste mit dem geleerten Pool', async () => (await yieldCalls()) === before + 2, 20);
     await until('geleerter Pool erkannt', async () => (await meteora.locator('.tag-emptied').count()) === 1, 60);
-    assert.match(plain(await meteora.locator('p.pool-drained').textContent()), /^Fast leer: Im Pool liegen nur noch 12\d\.\d{3}(,\d+)? \$ statt 3\.000\.000(,\d+)? \$\. Das Geld, das die \d+(,\d+)? % verdient hat, ist abgezogen\.$/);
+    assert.match(plain(await meteora.locator('p.pool-check').textContent()), /^Fast leer: Im Pool liegen nur noch 12\d\.\d{3}(,\d+)? \$ statt 3\.000\.000(,\d+)? \$\. Das Geld, das die \d+(,\d+)? % verdient hat, ist abgezogen\.$/);
     assert.match(plain(await meteora.locator('.pool-apr').innerText()), /gilt nicht mehr/);
-    assert.equal(await meteora.locator('.pool-apr strong.gone s').count(), 1);
+    assert.match(plain(await meteora.locator('.pool-apr strong.gone s').innerText()), /^30(,0+)? %$/);
+    assert.match(plain(await meteora.locator('.pool-stats').innerText()), /Vol\. 24 h\s+65 Tsd/i);
     await scrollTo(meteora);
     await shot('13k2-pool-geleert');
     // "Im Bot anlegen": Jupiter knows no route for the pair (HTTP 400), the pool is found on the chain all the same.
@@ -4227,7 +4237,7 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
       while ((await finder.getByRole('button', { name: /Mehr anzeigen|weitere/ }).count()) > 0) await finder.getByRole('button', { name: /Mehr anzeigen|weitere/ }).first().click();
       return /SPYx\/SOL/.test(await rows.last().innerText());
     }, 20);
-    ok('Pool-Finder: Meteora-Pool, aus dem Geld abgezogen wurde: „Im Pool liegen jetzt …“, fast leer = APR durchgestrichen und letzter Platz; gefunden, obwohl Jupiter keine Route kennt (HTTP 400); Warnung vor dem Anlegen, Preis neben dem Markt braucht ein zweites Tippen');
+    ok('Pool-Finder: Meteora-Pool, aus dem Geld abgezogen wurde: „Nachgeprüft: Im Pool liegen jetzt …“ mit dem Handel von jetzt (DexScreener), fast leer = APR durchgestrichen und letzter Platz; gefunden, obwohl Jupiter keine Route kennt (HTTP 400); Warnung vor dem Anlegen, Preis neben dem Markt braucht ein zweites Tippen');
 
     await page.evaluate(() => {
       localStorage.removeItem('__solanaPools');
@@ -4236,7 +4246,8 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
     await refreshFinder(finder);
     await until('ohne die Solana-Pools', async () => (await yieldCalls()) === before + 3, 20);
 
-    // a Meteora pool of GLDx/USDC pays 90 % where the position's Orca pool pays 35 %: its card says so
+    // a Meteora pool of GLDx/USDC pays 90 % where the position's Orca pool pays 30 % (35 % less Orca's 13 % of the fees):
+    // its card says so
     await page.evaluate(() => {
       localStorage.setItem('__solanaPools', '1');
       localStorage.setItem('__gldxMeteora', '1');
@@ -4246,7 +4257,7 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
     await gotoTab('Positionen');
     const solHint = page.locator('section.solana-position .pool-hint');
     await until('Hinweis auf den besseren Pool', async () => /Besserer Pool für GLDx\/USDC/.test(await solHint.innerText().catch(() => '')), 30);
-    assert.match((await solHint.innerText()).replace(/[\u00a0\u202f]/g, ' '), /Meteora 0\.1% - Bin-Schritt 10: Ø 30 Tage 90 % statt 35 % in diesem Pool/);
+    assert.match((await solHint.innerText()).replace(/[\u00a0\u202f]/g, ' '), /Meteora 0\.1% - Bin-Schritt 10: Ø 30 Tage 90 % statt 30(,\d+)? % in diesem Pool/);
     await scrollTo(solHint);
     await shot('44g-solana-besserer-pool');
     // the pool switcher takes the position from here: its form names the better pool, without the way over chains
@@ -4255,7 +4266,7 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
     await switchDialog.waitFor();
     assert.match(await switchDialog.getByLabel('Position').locator('option:checked').innerText(), /GLDx\/USDC Orca · Solana/);
     const better = (await switchDialog.locator('.bots-switch-now').innerText()).replace(/[\u00a0\u202f]/g, ' ');
-    assert.match(better, /^Jetzt besser: Meteora 0\.1% - Bin-Schritt 10 mit Ø 30 Tage 90 % statt 35 %\./);
+    assert.match(better, /^Jetzt besser: Meteora 0\.1% - Bin-Schritt 10 mit Ø 30 Tage 90 % statt 30(,\d+)? %\./);
     assert.equal(await switchDialog.getByLabel('Auch auf anderen Chains').isVisible(), false, 'nur Pools auf Solana');
     await scrollTo(switchDialog.locator('.bots-switch-now'));
     await shot('44h-solana-pool-wechsler');

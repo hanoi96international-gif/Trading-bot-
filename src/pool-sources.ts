@@ -8,6 +8,7 @@ import { getAddress, isAddress } from 'ethers';
 import { chainInfo } from './chains.ts';
 import { type DexId, dexContracts, keyedByTickSpacing, onePoolPerPair } from './dexes.ts';
 import {
+  SAME_TVL,
   type FinderPool,
   type MerklRewards,
   type PoolSource,
@@ -909,11 +910,30 @@ function matchLlama(candidates: FinderPool[] | undefined, pool: FinderPool): Fin
   return candidates.find((candidate) => candidate.fee === pool.fee);
 }
 
+/**
+ * DefiLlama's TVL of a pool the app read from the chain is another one: the chain's counts, with its APRs (WETH/VVV on
+ * Aero 4.7 million $ at DefiLlama on 23.12.2026, 2.5 million $ on the chain; its rewards then earn twice as much).
+ */
+function takeChainTvl(target: FinderPool, other: FinderPool): void {
+  if (other.sources?.[0] !== 'chain' || target.sources?.[0] !== 'defillama' || !(other.tvlUsd > 0) || !(target.tvlUsd > 0)) return;
+  const ratio = target.tvlUsd / other.tvlUsd;
+  if (ratio >= SAME_TVL && ratio <= 1 / SAME_TVL) return;
+  const scaled = (apr: number | undefined) => (apr === undefined ? undefined : apr * ratio);
+  const apyBase = other.apyBase ?? scaled(target.apyBase);
+  const apyReward = other.apyReward ?? scaled(target.apyReward);
+  target.apy = apyBase === undefined && apyReward === undefined ? target.apy * ratio : (apyBase ?? 0) + (apyReward ?? 0);
+  if (apyBase !== undefined) target.apyBase = apyBase;
+  if (apyReward !== undefined) target.apyReward = apyReward;
+  if (other.feesUsd1d !== undefined) target.feesUsd1d = other.feesUsd1d;
+  target.tvlUsd = other.tvlUsd;
+}
+
 /** Adds what another source knows of the same pool; the numbers of the first source stay. */
 function enrich(target: FinderPool, other: FinderPool): void {
   const source = other.sources?.[0];
   if (source && !target.sources?.includes(source)) target.sources = [...(target.sources ?? ['defillama']), source];
   target.address ??= other.address;
+  takeChainTvl(target, other);
   target.feesUsd1d ??= other.feesUsd1d;
   target.volumeUsd1d ??= other.volumeUsd1d;
   target.volumeUsd7d ??= other.volumeUsd7d;

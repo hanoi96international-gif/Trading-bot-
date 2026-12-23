@@ -1,6 +1,7 @@
 // How much of the money DefiLlama counted in Meteora's pools is still there: the 260 pools with the highest fee APR,
 // their pairs found on the chain (bin step and base fee), the reserves in dollars at Jupiter's prices. Reads only.
-//   NODE_USE_ENV_PROXY=1 npx tsx notes/apr-pruefung/meteora-bestand.ts     (20 s, or minutes when the public node slows down)
+//   NODE_USE_ENV_PROXY=1 npx tsx notes/apr-pruefung/meteora-bestand.ts [out.json]     (20 s, or minutes when the public node slows down)
+import { writeFileSync } from 'node:fs';
 import { SOLANA_RPCS, SolanaRpc } from '../../src/solana/rpc.ts';
 import { METEORA_DLMM_PROGRAM, baseFeeRate, meteoraPairCandidates, meteoraPresetAddress, parseDlmmPair, parseDlmmPreset, presetBaseFee, type DlmmPreset, type DlmmPair } from '../../src/solana/meteora-dlmm.ts';
 import { parseTokenAccount } from '../../src/solana/programs.ts';
@@ -53,7 +54,7 @@ await Promise.all(Array.from({ length: Math.ceil(mints.length / 100) }, async (_
 }));
 console.log('Kurse', price.size, 'von', mints.length, 'nach', Date.now() - t0, 'ms');
 let missing = 0, unpriced = 0;
-const rows: { s: string; llama: number; now: number; apr: number; count: number }[] = [];
+const rows: { s: string; llama: number; now: number; apr: number; count: number; address: string; vol: number }[] = [];
 for (const w of wants) {
   let hits = w.list.flatMap((a) => (got.has(a) ? [got.get(a)!] : [])).filter((x) => x.binStep === w.step && x.status === 0);
   const same = hits.filter((x) => baseFeeRate(x) === w.fee);
@@ -61,9 +62,11 @@ for (const w of wants) {
   if (!hits.length) { missing++; continue; }
   const worth = hits.map((x) => { const [a, b] = held.get(x.address)!; const px = price.get(x.mintX), py = price.get(x.mintY); return px && py ? (a! / 10 ** px.dec) * px.usd + (b! / 10 ** py.dec) * py.usd : NaN; });
   const best = worth.filter(Number.isFinite).sort((a, b) => Math.abs(Math.log((a + 1) / w.p.tvlUsd)) - Math.abs(Math.log((b + 1) / w.p.tvlUsd)))[0];
+  const address = hits[worth.indexOf(best!)]?.address ?? '';
   if (best === undefined) { unpriced++; continue; }
-  rows.push({ s: `${w.p.symbol} ${w.p.poolMeta}`, llama: w.p.tvlUsd, now: best, apr: w.p.apyBase ?? 0, count: w.p.count });
+  rows.push({ s: `${w.p.symbol} ${w.p.poolMeta}`, llama: w.p.tvlUsd, now: best, apr: w.p.apyBase ?? 0, count: w.p.count, address, vol: w.p.volumeUsd1d ?? 0 });
 }
+if (process.argv[2]) writeFileSync(process.argv[2], JSON.stringify(rows));
 const share = (f: number) => rows.filter((r) => r.now < r.llama * f).length;
 console.log(`gelesen ${rows.length}, nicht gefunden ${missing}, ohne Kurs ${unpriced}; unter 50 %: ${share(0.5)}, unter 25 %: ${share(0.25)}, unter 10 %: ${share(0.1)}; unter 1000 $: ${rows.filter((r) => r.now < 1000).length}`);
 for (const n of [20, 50, 100]) { const top = rows.slice(0, n); console.log(`oberste ${n} nach APR: unter 50 % ${top.filter((r) => r.now < r.llama * 0.5).length}, unter 10 % ${top.filter((r) => r.now < r.llama * 0.1).length}`); }
