@@ -1920,7 +1920,7 @@ export class Trader {
     return async () => {
       try {
         const after = await read();
-        const weth = (await this.wallet.oracle(chainId).catch(() => undefined))?.gasWethAddress ?? knownWeth(chainId);
+        const weth = this.contracts.wrappedGas ?? (await this.wallet.oracle(chainId).catch(() => undefined))?.gasWethAddress ?? knownWeth(chainId);
         let usd = 0;
         const add = async (spent: bigint, token: string | undefined, decimals: number) => {
           if (spent === 0n) return;

@@ -50,6 +50,10 @@ test('Gesamtguthaben: Tausche und Gas sind Kosten, keine Auszahlung', () => {
   change = all(run([look({ eth: [1, 3000] }), look({ eth: [0.9999, 3000] })]));
   near(change.change, -0.3);
   near(change.flow, 0);
+  // a small payment into a large wallet is one all the same
+  change = all(run([look({ eth: [100, 3000] }), look({ eth: [100, 3000], usdc: [50, 1] })]));
+  near(change.change, 0);
+  near(change.flow, 50);
   // rewards claimed in the app are earnings, the same tokens out of nowhere are not
   near(all(run([look({ eth: [1, 3000] }), { ...look({ eth: [1, 3000], op: [20, 1] }), claimed: true }])).change, 20);
   near(all(run([look({ eth: [1, 3000] }), look({ eth: [1, 3000], op: [20, 1] })])).flow, 20);

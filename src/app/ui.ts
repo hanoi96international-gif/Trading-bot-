@@ -122,6 +122,7 @@ import {
   AUTO_RANGE_LABEL,
   MODE_LABELS,
   RANGE_CHIPS,
+  RELOAD_AFTER_TYPING_MS,
   compoundInfo,
   compoundSelect,
   compoundValue,
@@ -7205,7 +7206,7 @@ export class AppUi {
       input.addEventListener('change', () => {
         manualRadio.checked = true;
         syncFields();
-        void loadApr();
+        setTimeout(() => void loadApr(), RELOAD_AFTER_TYPING_MS);
       });
     }
     syncFields();

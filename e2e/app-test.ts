@@ -3107,7 +3107,8 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   const [, value0, gain0] = worthBefore.points.at(-1)!;
   const [, value1, gain1] = worthAfter.points.at(-1)!;
   console.log(`  Anlegen: ${openingResult.toFixed(2)} $; Gesamtguthaben ${value0} → ${value1}, davon Gewinn/Verlust ${(gain1 - gain0).toFixed(2)} $`);
-  assert.ok(Math.abs(gain1 - gain0) < 10 && Math.abs(value1 - value0 - (gain1 - gain0) - 500 - 0.05 * ethPrice) < 10, 'eingezahltes Geld ist kein Gewinn');
+  // (the wallet holds 10,000 ETH: its price moves by some hundred dollars between two looks, that is profit or loss)
+  assert.ok(Math.abs(value1 - value0 - (gain1 - gain0) - 500 - 0.05 * ethPrice) < 10, 'eingezahltes Geld ist kein Gewinn');
   assert.match((await card.innerText()).replace(/[\u00a0\u202f]/g, ' '), /(Eingezahlt|Ausgezahlt) in dieser Zeit: [\d.]+,\d\d \$\. Das zählt nicht als (Gewinn|Verlust)\./);
   await card.scrollIntoViewIfNeeded().catch(() => undefined);
   await shot('22-wallet-verlauf');

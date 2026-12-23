@@ -6,6 +6,11 @@ import { type IconName, icon } from './icons.ts';
 export const MODE_LABELS = { aus: 'Aus', beobachten: 'Nur beobachten', automatisch: 'Automatisch' } as const;
 export type PositionMode = keyof typeof MODE_LABELS;
 
+/**
+ * A range form reads the APRs anew this long after a field was left: leaving it is often the tap on "Speichern", and a
+ * table that grows in that moment moves the button away under the finger.
+ */
+export const RELOAD_AFTER_TYPING_MS = 400;
 /** Widths a range form offers beside the free field. */
 export const RANGE_CHIPS = [0.5, 1.5, 3.5, 10];
 /** The range optimizer's choice in the range dialogs. */

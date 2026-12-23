@@ -29,21 +29,22 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (23.12.2026, released ist 1.67.0)
+## Stand und offene Punkte (24.12.2026, released ist 1.68.0)
 
-### Übergabe (23.12.2026 nachts, dreißigster Stand): hier anfangen
+### Übergabe (24.12.2026, einunddreißigster Stand): hier anfangen
 
-**Stand:** Auf `main` ist 1.67.0 (versionCode 98). Alles vom Branch ist released, kein Code liegt offen.
+**Stand:** Auf `main` ist 1.68.0 (versionCode 99). Alles vom Branch ist released, kein Code liegt offen.
 
 **Die To-do-Liste ist `notes/offene-punkte.md`.** Sie gilt statt aller älteren Listen in `notes/verlauf.md`.
 
-**Letzter Auftrag** (Branch `claude/peaceful-darwin-288356`): „Ja weitermachen“ zum Vorschlag „Sparplan direkt für ETF- und Aktien-Token“: erledigt mit 1.67.0.
-Davor mit 1.66.3: alle Quellen für ETFs mit Pools, V4-Pools mit Hook, „Solche entsprechenden Gebühren müssen aber defintiv vorher angezeigt werden und
-auch so das es direkt ins Auge fällt“. Das gilt weiter für alles Neue, was Geld kostet.
+**Letzter Auftrag** (Branch `claude/affectionate-euler-nk5alm`): „Weiter alles der Reihe nach abarbeiten“ (Gewinn/Verlust, Range, Einsatz, Karten), dazu
+„Range wie be den evm !!!“, „Solana soll genau so aufgebaut sein im Reiter Positionen wie die evm Positionen selbes Design“ und
+**„Immer direkt mit fixen nicht liegen lassen“**: erledigt mit 1.68.0. Der letzte Satz gilt weiter: Was beim Arbeiten auffällt, gleich mit beheben,
+nicht auf die Liste setzen.
+Weiter gilt: Kosten müssen vorher angezeigt werden, „das es direkt ins Auge fällt“, für alles Neue, was Geld kostet.
 **Dem Nutzer nicht wieder „vollständig“ melden,** solange nur einzelne Quellen verglichen sind: Er hatte zweimal recht, dass etwas fehlte.
 
-**Als Nächstes:** die Aufträge vom 23.12.2026 abends (fünf Punkte mit Befunden in `notes/offene-punkte.md`, Teil 0):
-falscher Gewinn/Verlust (geht vor), eigene Range und 25/50/75 %/Max beim Anlegen auf Solana, Solana-Positionen im Design der EVM-Karten. Danach:
+**Als Nächstes:**
 1. Das Wichtigste liegt beim Nutzer (Teil 1 bis 3 der Liste): Prüfung am Handy, Fotos. Meldet er einen Fehler, geht der vor
    allem anderen. Vorgeschlagen und ohne Antwort: Stablecoin-Wächter, Angebote der Jupiter-Händler, Betrieb ohne Handy (Teil 0).
 2. Ab dem 24.12.2026 prüfbar: Auf Chains ohne alten Stand gilt am Tag nach dem ersten Ansehen der gemerkte Zähler (Teil 4, Punkt 5).
@@ -53,7 +54,7 @@ falscher Gewinn/Verlust (geht vor), eigene Range und 25/50/75 %/Max beim Anlegen
 **Nicht fragen:** nach dem Relay-Schlüssel für die Cloud-Umgebung (der Nutzer hat das Formular abgelehnt).
 **Nicht wieder vorschlagen:** eine längere oder automatische Wartezeit vor dem Rebalance („Nein daran Nix ändern“).
 
-**Release-Weg, der sich bewährt hat (1.57.0 bis 1.67.0):** Code committen, `git worktree add --detach <ordner> <commit>`,
+**Release-Weg, der sich bewährt hat (1.57.0 bis 1.68.0):** Code committen, `git worktree add --detach <ordner> <commit>`,
 dort `node_modules` und die Artefakte aus `e2e/` als Symlinks (`.soldeps`, `metadex-slipstream-public`,
 `pancake-artefakte`, `pancake-v3-contracts`, `uniswap-v4-artefakte`, `solana-artefakte`, `algebra-artefakte`), `android/local.properties` und
 `android/keystore.properties` als Kopie. Dann `npm run build:web`, `test:app` (eigener `E2E_PORT`, knapp 12 min),
@@ -70,6 +71,25 @@ rpc-gel.inkonchain.com, rpc.xlayer.tech, rpc.mantle.xyz, rpc.mainnet.arc.io, api
 `NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost`. Der Klon ist gekürzt: Die Zählung fehlender Commits je Branch stimmt darin
 nicht, dann nach dem Datum der Branches sehen (`git for-each-ref --sort=-committerdate`).
 Der **Keystore** liegt nur im Scratchpad dieser Session; eine neue Session braucht ihn für ein Release wieder vom Nutzer.
+
+### 1.68.0 (released 24.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 99): Gewinn und Verlust stimmen, Solana wie EVM
+
+Bedienung in der README („Gewinn und Verlust“, „Solana-Positionen“), Aufbau dort unter „Für Entwickler“ („Karten und Geld (ab 1.68.0)“). Was nicht im Code steht:
+- **Gewinn/Verlust immer gegen das wirkliche Vermögen prüfen,** nicht gegen die eigene Buchung: `ONLY=result npx tsx e2e/solana-positions-test.ts`,
+  `e2e/solana-meteora-positions-test.ts`, `ONLY=U7 npm run e2e:uniswap` (`LOG=1`: jeder Schritt). So fiel auf, dass 1.67.0 nach drei Rebalances auf Meteora
+  +0,48 $ zeigte, wo es −3,48 $ waren: Die Miete des Positionskontos kam beim Schließen zurück und ging als „Geld der Position“ mit hinein.
+  Jede neue Buchung (neuer DEX, neuer Vorgang) braucht dort einen Schritt. Der Kurs im Bot wird 60 s gemerkt: im Test vorher leeren (`freshPrices`).
+- **Nach jeder eigenen Transaktion `touched` (Solana) bzw. `stats.look = undefined` (EVM):** Sonst hält `bookForeignFlows` die eigene Einzahlung für fremdes Geld.
+- **„Vorher“-Guthaben:** `readTag` ist nach einer eigenen Transaktion 60 s lang deren Block. Geld, das danach ankommt, fehlt darin. Für Differenzen
+  über eine eigene Transaktion `balanceBefore` nehmen (bis 1.67.0 hätte ein Tausch solches Geld für sein Ergebnis gehalten).
+- **Alte Aufzeichnungen** lassen sich nicht berichtigen: Bestehende Positionen zählen erst ab dem Update richtig, die Kurve des Gesamtguthabens beginnt neu.
+- **Beide Karten aus `position-card.ts`:** Aussehen nur dort ändern. „Aus“ und die Meldung bei „Nur beobachten“ gibt es seitdem auch auf Solana.
+- **Miete auf Solana (23.12.2026 an den echten Programmen gemessen):** Raydium 0,0034, Orca 0,0046 (davon 0,0015 für die Ticks), Meteora 0,021 SOL, alles kommt
+  zurück; ein fehlendes Tick- oder Bin-Array 0,027 SOL kommt nicht zurück.
+- **App-Test:** Die Test-Chain hat kein WETH an der echten Adresse, die Pools CL100 und CL50 laufen auseinander (`moveTo(await tick(), 50)` vor einem Vergleich).
+  Gas zählt dort mit etwa 4 $ je Anlegen.
+- **e2e-Szenarien einzeln:** `ONLY=U4,U7` in `uniswap-test.ts` (U2 und U3 brauchen U1).
+@@TESTS@@
 
 ### 1.67.0 (released 23.12.2026, Branch `claude/peaceful-darwin-288356`, versionCode 98): Sparplan auf ETFs und Aktien, mehr Wege beim Tausch
 
@@ -93,50 +113,9 @@ Bedienung in der README („Sparplan auf ETFs und Aktien“), Aufbau dort unter 
   sauberen `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat geprüft. Nicht am
   Gerät, nicht mit echtem Geld.
 
-### 1.66.3 (released 23.12.2026, Branch `claude/peaceful-darwin-288356`, versionCode 97): Reste der APR-Prüfung, stehendes „lädt …“, Listen
-
-Bedienung in der README („Neu in 1.66.3“ beim Pool-Finder), Aufbau dort unter „Für Entwickler“ („Bücher der Pools“, „Test gegen
-Algebra“). Messungen: `notes/apr-pruefung/README.md`. Was nicht im Code steht:
-- **Der ungeklärte Abbruch des App-Tests („Chain lädt …“ über 3 min)** war ein Fehler der App: Solange das Suchfeld den Fokus hat, zeichnet
-  `render()` die Seite nicht neu, nur `refreshResults()` die Liste. Knopf und Standzeilen blieben stehen. Was sich beim Lesen ändert,
-  gehört seitdem auch in `showReading` (`finder-controls.ts`).
-- **App-Test:** Jeder Abbruch nennt jetzt Seite, Protokoll und offene Anfragen (`stateOfApp`). Er belegt auch Port + 40 (zweite Chain): Läufe
-  nebeneinander brauchen Ports, die sich darin nicht treffen. Tippen direkt nach einer Taste nur als echte Berührung
-  (`tapAfterTyping`): Mausklicks von Playwright sind zwei Schritte, dazwischen kann die Seite neu zeichnen.
-- **Algebra-Pakete auf npm:** Der veröffentlichte Code-Hash des Pools passt nicht zum veröffentlichten Pool („only pool can call this“);
-  `e2e/algebra-artefakte.mjs` setzt den richtigen ein.
-- **Raydium** zählt im eigenen Umsatz einen Teil der Tausche nicht: 60 min an der Chain gemessen gegen Raydium und GeckoTerminal
-  (`notes/apr-pruefung/README.md`). Die App nimmt den größeren Umsatz, höchstens das Doppelte. Orcas Zahl stimmt.
-- **ETF-Pools** (`notes/aktien-etf/README.md`): Der Reiter beginnt mit „Pools nach APR“. Einen Pool auf einen Welt-ETF, den iShares AI
-  Infrastructure oder einen Quanten-ETF gibt es auf keiner Chain; statt dessen S&P 500, die KI- und Quanten-Körbe und Quanten-Aktien.
-  Neue Quellen, die vorher fehlten: Sitemap von RWA.xyz, Themen-Listen von Jupiter, „Indexes“ von DefiLlama, DiversiFi, Goldstein.
-  Neu suchen: `koerbe-suche.ts`, `pools-nach-apr.ts` (Live-Liste mit dem Code der App), Listen mit `scripts/solana-pools.ts`,
-  `scripts/rwa-pools.ts` und `scripts/hook-pools.ts`.
-- **V4-Pools mit Hook** (`notes/hooks/README.md`): 1.121 Pools gezählt; in die App kommen 53 ab 10.000 $, bei denen der Hook rund um
-  Einzahlungen nichts zu sagen hat und ein Tausch höchstens 3 % kostet. Kosten werden an der Chain gemessen, nie einer Quelle geglaubt.
-- **Transfergebühr auf Solana:** Gut 200 Token in DefiLlamas Solana-Pools behalten etwas von jedem Transfer (bis 10 %), keine Quelle
-  nennt es. `warmMints`/`transferFeeOf` (`solana-positions.ts`) lesen es für die Karten auf dem Bildschirm. Der Nutzer will solche Kosten
-  immer vorher und auffällig sehen: Jede neue Kostenart gehört in `feeStrips` (`hook-fee-ui.ts`).
-- **`showDashboard` lädt den Solana-Schlüssel mit** (`loadKeyIfMissing`): Vorher fehlte die Solana-Wallet nach der Einrichtung und nach einem
-  Start mit unlesbarem Tresor bis zum nächsten Start, im zweiten Fall stand auch der Bot auf Solana still.
-- **Gemerkte Listen nach einem Update:** `RwaMarket` und `DexPages` lesen neu, wenn sich der Katalog (`askedFor`) bzw. die Regel (`RULES`)
-  geändert hat; vorher blieb bis zu 1 h die alte Liste stehen. Wer in `dex-pages.ts` ändert, welche Pools durchkommen, erhöht `RULES`.
-- **Reiter „Pools“ und „ETF & Aktien“ zeigen dasselbe** (Frage des Nutzers, mit Live-Daten geprüft): alle 899 Pools des ETF-Reiters stehen auch
-  unter Pools, und umgekehrt fehlt dort keiner auf ETFs, Aktien, Metalle, Rohstoffe oder Körbe. Reine Krypto-Pools nur unter Pools.
-- **SolanaView zeichnet den Pool-Finder nicht neu** (`update(this.tab !== 'pools')`): Sonst baut jede Abfrage im Hintergrund die Liste neu auf.
-- **App-Test:** Neue Testpools ändern die Zahlen „N Einträge von DefiLlama“ an vier Stellen. Die Suche auf dem neuen Gerät fragt den echten
-  Knoten der Robinhood Chain und dauert rund 2,5 min.
-- **Fork-Test zum Anlegen auf der Robinhood Chain** mit `FORK_DEAL=1` starten: Der erste Tausch (ETH in USDG über alle Pools) lief sonst in 10 min
-  nicht durch.
-- **Tests:** `npm test` 752, `tsc`, `npm run test:app` 114 ✔, `npm run test:web` 14 ✔, `e2e:solana` 91 ✔, `fork:anlegen` für Uniswap V4 auf der
-  Robinhood Chain (`FORK_DEAL=1`, drei Pools, zwei davon mit Hook). Vor den letzten Änderungen an Listen und Oberfläche, seitdem ist der Bot-Kern
-  gleich: `npm run e2e` 80 ✔, `e2e:uniswap`, `pancake`, `sushi`, `uniswap-v4`, `algebra`, `hook-fork`, `uniswap-v4-fork`. Aus einer sauberen
-  `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat geprüft.
-  Nicht am Gerät, nicht mit echtem Geld.
-
 ### Ältere Versionen und Übergaben
 
-Alles bis 1.66.2 (Inhalt, Messungen, Befunde an der Chain, Prüfungen, alte Übergaben und To-do-Listen) steht unverändert in
+Alles bis 1.66.3 (Inhalt, Messungen, Befunde an der Chain, Prüfungen, alte Übergaben und To-do-Listen) steht unverändert in
 **`notes/verlauf.md`**. Die Datei ist groß: nicht ganz lesen, sondern darin suchen (`grep -n "1.36.0" notes/verlauf.md`, ein
 DEX- oder Bot-Name, ein Fehlertext), bevor du etwas an einem Teil änderst, der dort beschrieben ist, oder etwas neu
 misst. Verweise unten wie „siehe 1.9.0“ meinen Abschnitte dort.

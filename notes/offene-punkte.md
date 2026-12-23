@@ -1,23 +1,12 @@
-# Offene Punkte (Stand 23.12.2026 abends, nach 1.67.0)
+# Offene Punkte (Stand 24.12.2026, nach 1.68.0)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 
 ## 0. Aufträge des Nutzers, die gerade laufen
 
-**Auftrag vom 23.12.2026 (Fotos: Formular „… auf Meteora anlegen“, Positionskarten, Übersicht), noch offen, als Nächstes:**
-1. **Eigene Range:** „Hier muss man auch eine manuelle Range auswählen können nicht nur die vorgefertigte“ (heute nur ±1, 2, 5, 10, 20 % und Auto).
-2. **Einsatz:** „Und bei Einsatz 25% 50% 75% und Max auswählbar machen“. „Max“ muss Miete, Gebühren und ein fehlendes Bin-Array übrig lassen.
-3. Dabei aufgefallen: Die Kosten (Miete, Bin-Array) stehen klein im Fließtext, bei kleinen Beträgen sind sie ein großer Teil des Einsatzes (Wunsch des Nutzers:
-   Kosten vorher und auffällig). Die erwartete APR gilt dort immer für 1.000 $, nicht für den eingetragenen Betrag.
-4. **Fehler, geht vor:** „Gewinn und Verlust beim gesamt Guthaben und einzelpositionen nicht korrekt“ (Fotos).
-   - **Gesamtguthaben, Ursache im Code gefunden, noch nicht nachgestellt:** `walletCard` (`ui.ts`) ruft `recordWorth` mit einem Schlüssel aus gelesenen Chains, „Solana
-     gelesen ja/nein“, „HyperCore ja/nein“ und Zahl der Vaults auf; ändert sich der Schlüssel, **verwirft `addWorth` (`worth-history.ts`) die ganze Aufzeichnung**.
-     Eine neue Chain, ein neuer Vault und vermutlich jeder Start (Solana ist erst später gelesen) setzen sie auf null. Deshalb steht unter „24 h“ nur „seit“ einer
-     Uhrzeit wenige Minuten vorher. Außerdem zählen Einzahlungen und Überweisungen heute als Gewinn bzw. Verlust: Es ist nur die Änderung des Werts.
-   - **Neue Solana-Position:** zählt erst ab dem fertigen Anlegen; was das Anlegen kostete (Tausch, Bin-Array), fehlt. Noch zu prüfen, ebenso die EVM-Positionen.
-5. **Design:** Solana-Positionen sollen „genau so vom Design aussehen wie die evm“ (Fotos beider Karten): Range-Block, Knöpfe mit Symbolen, Modus-Leiste, Erträge,
-   Auto-Compound mit Knopf, Zusammensetzung des Werts, Verlauf, Einstellungen.
+Keiner. Die fünf Punkte vom 23.12.2026 abends (Gewinn/Verlust, eigene Range, 25/50/75 %/Max, Kosten und APR im Formular, Karten wie bei EVM) sind mit
+1.68.0 erledigt. Regel des Nutzers seitdem: „Immer direkt mit fixen nicht liegen lassen“.
 
 **Vorgeschlagen am 23.12.2026, Antwort steht aus** (Frage des Nutzers: „Was fehlt noch damit die App perfekt ist?“):
 1. **Stablecoin-Wächter:** warnt, wenn ein Stablecoin deiner Positionen oder Bots vom Dollar abweicht, auf Wunsch mit Ausstieg.
@@ -46,6 +35,10 @@ Alle Schritte zum Mitmachen: `notes/anleitung-nutzer.md`.
 
 Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Kopien der Chains.
 
+- **Neu in 1.68.0:** Reiter Positionen: Sieht eine Solana-Karte so aus wie eine EVM-Karte (Foto)? Dort „Range & APR“ öffnen, unten und oben
+  verschieden eintragen, speichern. Klein auf Solana anlegen: 25 %, 50 %, „Max“ tippen, steht „Was es kostet“ gut sichtbar da? Direkt danach muss
+  Gewinn/Verlust ein kleines Minus zeigen (die Kosten des Anlegens). Übersicht: Etwas einzahlen; unter dem Gesamtguthaben muss „Eingezahlt …“
+  stehen, der Gewinn darf nicht springen.
 - **Neu in 1.67.0:** „ETF & Aktien“ → bei einem S&P-500-Token (IVVc auf Base oder SPYx auf Solana) auf „Sparplan“: Öffnet sich das Formular mit diesem
   Token, und steht groß da, was ein Kauf kostet? Einen kleinen Betrag im Testmodus, dann „Vorher fragen“ laufen lassen. Im Formular nach „NVIDIA“ suchen.
   Im Reiter Swap auf der Robinhood Chain oder X Layer eine Aktie klein kaufen (dort gibt es neue Wege).
@@ -144,6 +137,9 @@ Prüfung des Relay-Schlüssels, Bridge von Solana aus mit Schlüssel.
 6. **Suche nach Fables-Positionen auf einem neuen Gerät** dauert etwa 2,5 min, und dabei bleibt es (gemessen am 23.12.2026): Der Knoten der Robinhood
    Chain erlaubt 10 Mio. Blöcke nur für einen einzelnen Hook, für alle 13 zugleich nur 100.000, ohne Adresse nur 30.000; gebündelte
    Anfragen weist er mit 429 ab. Nicht noch einmal versuchen.
+
+Erledigt in 1.68.0: Gewinn/Verlust gegen das wirkliche Vermögen geprüft und berichtigt, Gesamtguthaben ohne Einzahlungen im Gewinn, Solana-Karten und
+-Formulare wie auf den EVM-Chains, Solana-Positionen in Kurzliste und Verlauf der Übersicht.
 
 Erledigt in 1.66.3: Ausreißer im Zähler von Algebra-Pools, Anteil der Positionen bei QuickSwap und Camelot aus dem Pool, stehendes
 „lädt …“ bei aktivem Suchfeld (daran brach ein App-Test von vieren ab), neue Positionen nach einer Zeit ohne Netz schneller gefunden,

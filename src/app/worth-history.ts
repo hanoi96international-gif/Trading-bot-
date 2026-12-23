@@ -17,9 +17,10 @@ const SWAP_LOSS_SHARE = 0.03;
 const SWAP_GAIN_SHARE = 0.01;
 /** The same when the app itself swapped since the last look (the prices may have moved a lot by now). */
 const KNOWN_SWAP_SHARE = 0.2;
-/** Below this (dollars, or this share of everything) a one-sided change is gas or interest, no payment. */
+/** Below this (dollars, or this share of everything up to a limit) a one-sided change is gas or interest, no payment. */
 const SMALL_USD = 0.5;
 const SMALL_SHARE = 0.0005;
+const SMALL_MOST_USD = 10;
 
 /** One token of a source: amount undefined = not readable now, price undefined = not known now. */
 export interface WorthToken {
@@ -176,7 +177,7 @@ function compare(old: WorthLook | undefined, at: number, now: WorthNow): { value
     if (part.found) found += part.value;
   }
   // an account's change is its own result, unless it answers what the wallet paid in or took out
-  const small = Math.max(SMALL_USD, SMALL_SHARE * before);
+  const small = Math.max(SMALL_USD, Math.min(SMALL_MOST_USD, SMALL_SHARE * before));
   for (const [name, usd] of Object.entries(old?.accounts ?? {})) if (!(name in look.accounts)) look.accounts[name] = usd;
   for (const [name, usd] of Object.entries(look.accounts)) {
     const was = old?.accounts[name] ?? 0;

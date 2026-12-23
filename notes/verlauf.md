@@ -3,6 +3,47 @@
 Aus CLAUDE.md hierher verschoben (22.12.2026), Wortlaut unverändert, neueste zuerst. Offene Punkte hier sind überholt: Es gilt
 `notes/offene-punkte.md`. Zum Nachschlagen mit grep, nicht zum Ganzlesen.
 
+### 1.66.3 (released 23.12.2026, Branch `claude/peaceful-darwin-288356`, versionCode 97): Reste der APR-Prüfung, stehendes „lädt …“, Listen
+
+Bedienung in der README („Neu in 1.66.3“ beim Pool-Finder), Aufbau dort unter „Für Entwickler“ („Bücher der Pools“, „Test gegen
+Algebra“). Messungen: `notes/apr-pruefung/README.md`. Was nicht im Code steht:
+- **Der ungeklärte Abbruch des App-Tests („Chain lädt …“ über 3 min)** war ein Fehler der App: Solange das Suchfeld den Fokus hat, zeichnet
+  `render()` die Seite nicht neu, nur `refreshResults()` die Liste. Knopf und Standzeilen blieben stehen. Was sich beim Lesen ändert,
+  gehört seitdem auch in `showReading` (`finder-controls.ts`).
+- **App-Test:** Jeder Abbruch nennt jetzt Seite, Protokoll und offene Anfragen (`stateOfApp`). Er belegt auch Port + 40 (zweite Chain): Läufe
+  nebeneinander brauchen Ports, die sich darin nicht treffen. Tippen direkt nach einer Taste nur als echte Berührung
+  (`tapAfterTyping`): Mausklicks von Playwright sind zwei Schritte, dazwischen kann die Seite neu zeichnen.
+- **Algebra-Pakete auf npm:** Der veröffentlichte Code-Hash des Pools passt nicht zum veröffentlichten Pool („only pool can call this“);
+  `e2e/algebra-artefakte.mjs` setzt den richtigen ein.
+- **Raydium** zählt im eigenen Umsatz einen Teil der Tausche nicht: 60 min an der Chain gemessen gegen Raydium und GeckoTerminal
+  (`notes/apr-pruefung/README.md`). Die App nimmt den größeren Umsatz, höchstens das Doppelte. Orcas Zahl stimmt.
+- **ETF-Pools** (`notes/aktien-etf/README.md`): Der Reiter beginnt mit „Pools nach APR“. Einen Pool auf einen Welt-ETF, den iShares AI
+  Infrastructure oder einen Quanten-ETF gibt es auf keiner Chain; statt dessen S&P 500, die KI- und Quanten-Körbe und Quanten-Aktien.
+  Neue Quellen, die vorher fehlten: Sitemap von RWA.xyz, Themen-Listen von Jupiter, „Indexes“ von DefiLlama, DiversiFi, Goldstein.
+  Neu suchen: `koerbe-suche.ts`, `pools-nach-apr.ts` (Live-Liste mit dem Code der App), Listen mit `scripts/solana-pools.ts`,
+  `scripts/rwa-pools.ts` und `scripts/hook-pools.ts`.
+- **V4-Pools mit Hook** (`notes/hooks/README.md`): 1.121 Pools gezählt; in die App kommen 53 ab 10.000 $, bei denen der Hook rund um
+  Einzahlungen nichts zu sagen hat und ein Tausch höchstens 3 % kostet. Kosten werden an der Chain gemessen, nie einer Quelle geglaubt.
+- **Transfergebühr auf Solana:** Gut 200 Token in DefiLlamas Solana-Pools behalten etwas von jedem Transfer (bis 10 %), keine Quelle
+  nennt es. `warmMints`/`transferFeeOf` (`solana-positions.ts`) lesen es für die Karten auf dem Bildschirm. Der Nutzer will solche Kosten
+  immer vorher und auffällig sehen: Jede neue Kostenart gehört in `feeStrips` (`hook-fee-ui.ts`).
+- **`showDashboard` lädt den Solana-Schlüssel mit** (`loadKeyIfMissing`): Vorher fehlte die Solana-Wallet nach der Einrichtung und nach einem
+  Start mit unlesbarem Tresor bis zum nächsten Start, im zweiten Fall stand auch der Bot auf Solana still.
+- **Gemerkte Listen nach einem Update:** `RwaMarket` und `DexPages` lesen neu, wenn sich der Katalog (`askedFor`) bzw. die Regel (`RULES`)
+  geändert hat; vorher blieb bis zu 1 h die alte Liste stehen. Wer in `dex-pages.ts` ändert, welche Pools durchkommen, erhöht `RULES`.
+- **Reiter „Pools“ und „ETF & Aktien“ zeigen dasselbe** (Frage des Nutzers, mit Live-Daten geprüft): alle 899 Pools des ETF-Reiters stehen auch
+  unter Pools, und umgekehrt fehlt dort keiner auf ETFs, Aktien, Metalle, Rohstoffe oder Körbe. Reine Krypto-Pools nur unter Pools.
+- **SolanaView zeichnet den Pool-Finder nicht neu** (`update(this.tab !== 'pools')`): Sonst baut jede Abfrage im Hintergrund die Liste neu auf.
+- **App-Test:** Neue Testpools ändern die Zahlen „N Einträge von DefiLlama“ an vier Stellen. Die Suche auf dem neuen Gerät fragt den echten
+  Knoten der Robinhood Chain und dauert rund 2,5 min.
+- **Fork-Test zum Anlegen auf der Robinhood Chain** mit `FORK_DEAL=1` starten: Der erste Tausch (ETH in USDG über alle Pools) lief sonst in 10 min
+  nicht durch.
+- **Tests:** `npm test` 752, `tsc`, `npm run test:app` 114 ✔, `npm run test:web` 14 ✔, `e2e:solana` 91 ✔, `fork:anlegen` für Uniswap V4 auf der
+  Robinhood Chain (`FORK_DEAL=1`, drei Pools, zwei davon mit Hook). Vor den letzten Änderungen an Listen und Oberfläche, seitdem ist der Bot-Kern
+  gleich: `npm run e2e` 80 ✔, `e2e:uniswap`, `pancake`, `sushi`, `uniswap-v4`, `algebra`, `hook-fork`, `uniswap-v4-fork`. Aus einer sauberen
+  `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat geprüft.
+  Nicht am Gerät, nicht mit echtem Geld.
+
 ### 1.66.2 (released 23.12.2026, Branch `claude/peaceful-darwin-288356`, versionCode 96): „APR je Range“ aus den Büchern
 
 Bedienung in der README („Neu in 1.66.2“ beim Pool-Finder und beim Wert der Position), Aufbau dort unter „Für Entwickler“ („Bücher

@@ -12,6 +12,7 @@ import {
   AUTO_RANGE_LABEL,
   MODE_LABELS,
   RANGE_CHIPS,
+  RELOAD_AFTER_TYPING_MS,
   type ValuePart,
   compoundInfo,
   compoundSelect,
@@ -745,7 +746,7 @@ export class SolanaPositionsView {
       input.addEventListener('change', () => {
         manualRadio.checked = true;
         sync();
-        void load();
+        setTimeout(() => void load(), RELOAD_AFTER_TYPING_MS);
       });
     }
     sync();
