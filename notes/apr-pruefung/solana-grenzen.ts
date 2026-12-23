@@ -10,7 +10,20 @@ import { SolanaRpc } from '../../src/solana/rpc.ts';
 import { orcaTickArrayAddress, orcaTickGrowth, parseOrcaPool } from '../../src/solana/whirlpool.ts';
 import { post } from './app-liste.ts';
 
-const rpc = new SolanaRpc(post as never, ['https://solana-rpc.publicnode.com']);
+const node = new SolanaRpc(post as never, ['https://solana-rpc.publicnode.com']);
+/** The free node refuses many calls in a row (429): again after a pause. */
+const rpc = {
+  async accounts(addresses: string[]) {
+    for (let left = 5; ; left--) {
+      try {
+        return await node.accounts(addresses);
+      } catch (error) {
+        if (!left) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 3_000));
+      }
+    }
+  },
+};
 interface Reading {
   at: number;
   dex: 'orca' | 'raydium';

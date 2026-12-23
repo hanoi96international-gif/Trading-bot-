@@ -131,7 +131,8 @@ export function checkedPool(pool: FinderPool, now: PoolNow): FinderPool {
   // a difference of less than one point of APR is not worth a word
   const traded = fresh !== undefined && apart(fresh, countedFees, SAME_FEES) && Math.abs(fresh - countedFees) * 36_500 > tvlUsd;
   const seen = known(live?.volumeUsd1d) || known(live?.feesUsd1d);
-  const exact = booked !== undefined && fresh !== undefined;
+  // (Orca and Raydium name the fees of the day themselves; Orca's are the chain's, notes/apr-pruefung/README.md)
+  const exact = fresh !== undefined && (booked !== undefined || (pool.solana !== undefined && known(live?.feesUsd1d)));
   let fees = fresh !== undefined && (traded || exact) ? fresh : countedFees;
   if (less) {
     // less in it than counted: taken out since, or never there. DefiLlama counts Solana's pools right, so there it was

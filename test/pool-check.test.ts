@@ -123,6 +123,13 @@ test("a volume of yesterday: today's counts, up only while the pool is traded", 
   near(checkedPool({ ...v4, feesUsd1d: 900 }, { live: { volumeUsd1d: 500_000, recent: 0.4 } }).apy, 25);
   // Orca's and Raydium's own fees of the day
   near(checkedPool(pool({ solana: 'orca', bot: undefined }), { live: { feesUsd1d: 20 } }).apy, 7.3);
+  // … count without a word where they are less than twice apart (ZEC/USDC on Orca: 14,496 $ a day, the list had 23,707 $)
+  const zec = pool({ solana: 'orca', bot: undefined, tvlUsd: 2_238_916, apy: 386.5, apyBase: 386.5, volumeUsd1d: 9_806_565 });
+  const today = checkedPool(zec, { heldUsd: 2_200_000, live: { feesUsd1d: 14_496, volumeUsd1d: 8_973_053, recent: 0.45, tvlUsd: 2_238_916 } });
+  near(feesPerDay(today), 14_496);
+  near(today.apy, (14_496 * 36_500) / 2_238_916);
+  assert.equal(today.check, undefined);
+  assert.equal(checkedPool(today, { heldUsd: 2_200_000, live: { feesUsd1d: 14_496, volumeUsd1d: 8_973_053, recent: 0.45 } }), today);
 });
 
 test('fees as the pool books them: volume of now, times its fee, times the share it leaves its positions', () => {

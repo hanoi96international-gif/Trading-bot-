@@ -128,7 +128,7 @@ Median 1,00, 87 von 90 höchstens ein Viertel daneben.
 | Chain | Median | nahe | Gebühren des Tages |
 |---|---|---|---|
 | Ethereum (44 Pools) | 1,00 | 28 | bei Uniswap, PancakeSwap, SushiSwap 1,00 bis 1,02, 30 von 30 nahe |
-| Arbitrum (48) | 1,00 | 36 | Uniswap, PancakeSwap, SushiSwap 1,00 bis 1,02, Camelot 0,86 |
+| Arbitrum (48) | 1,00 | 36 | Uniswap, PancakeSwap, SushiSwap 1,00 bis 1,02, Camelot 1,01 (das Skript zeigt 0,86: Es zieht den Anteil des DEX nicht ab) |
 | Polygon (15) | 0,97 | 8 | Uniswap V3 1,00 (9 von 9) |
 
 Die Gebühren stimmen also; was abweicht, ist die Liquidität von jetzt gegen die des Tages. V3-Pools führen auch die mittlere
@@ -177,9 +177,16 @@ zehnten Pool mehr als)
 `solana-tag.ts`) lag dieselbe Karte bei 1,37. Der Handel schwankt von Stunde zu Stunde, und DexScreener und Raydium zählen weniger Umsatz
 als GeckoTerminal (18,2 gegen 22,7 Mio. $ am Tag bei SOL/USDC).
 
-Grenzen: Der freie Solana-Knoten gibt keine alten Stände und keine Suche nach Programmkonten heraus. Bei Algebra-Pools (QuickSwap, Camelot)
-und auf Solana lassen sich Ausreißer nicht abziehen; dort gilt der Zähler bis zum Dreifachen der Gebühren des Tages. Die Zähler von
-Thena und Supernova rücken nur bei Tauschen vor.
+**Algebra (1.66.3):** Die Ausreißer werden auch dort abgezogen, geprüft an echten Verträgen (`npm run e2e:algebra`, Algebra 1.0 und Integral) und
+live an 25 Pools (QuickSwap, Camelot, Thena, Blackhole, Supernova: Werte jenseits von ±10 % überall zwischen 0 und dem ganzen Zähler; ohne
+Grenzen nur zwei Stablecoin-Pools von Supernova). **Anteil der Positionen an der Gebühr**, aus `globalState` gelesen: Camelot 85 % (fünf
+Pools), QuickSwap USDC/USDT0 85 %, MYST/USDC 100 %. KyberSwap nennt die ganzen Gebühren, DefiLlama und GeckoTerminal rechnen mit 85 %:
+Die App rechnet beides auf den Anteil des Pools um.
+
+SOLANA_PLATZ
+
+Grenzen: Der freie Solana-Knoten gibt keine alten Stände und keine Suche nach Programmkonten heraus. Dort werden Ausreißer nicht
+abgezogen; der Zähler gilt bis zum Dreifachen der Gebühren des Tages. Die Zähler von Thena und Supernova rücken nur bei Tauschen vor.
 
 ### Die erste Prüfung (1.66.1, `range-gegen-kette.ts`)
 
