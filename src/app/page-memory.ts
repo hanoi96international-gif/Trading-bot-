@@ -91,7 +91,8 @@ export class PageMemory {
    */
   busy(): boolean {
     const now = this.now();
-    if (now - this.lastHandledAt < HANDLED_MS) return false;
+    // (a finger put down since then is a new touch: right after the last key it must not lose the button under it)
+    if (now - this.lastHandledAt < HANDLED_MS && this.lastHandledAt >= this.lastTouchAt) return false;
     const sinceTouch = now - this.lastTouchAt;
     if (this.touches > 0 && sinceTouch < HELD_MS) return true;
     if (sinceTouch < SETTLE_MS) return true;

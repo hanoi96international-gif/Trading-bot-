@@ -26,6 +26,19 @@ test('PageMemory: no drawing while a finger is on the screen or the page still s
   assert.equal(memory.busy(), false, 'a scroll without a touch before (one of the app itself) holds nothing');
 });
 
+test('PageMemory: a finger put down right after the last key holds the page', () => {
+  let now = 0;
+  const memory = new PageMemory({} as HTMLElement, () => now, () => false);
+  memory.handled();
+  assert.equal(memory.busy(), false, 'what is typed is drawn at once');
+  now += HANDLED_MS / 2;
+  memory.touched(1);
+  assert.equal(memory.busy(), true, 'the button under the finger stays');
+  memory.touched(0);
+  memory.handled();
+  assert.equal(memory.busy(), false, 'and its tap is answered');
+});
+
 test('PageMemory: a touch whose end never came counts for a while only', () => {
   let now = 0;
   const memory = new PageMemory({} as HTMLElement, () => now, () => false);

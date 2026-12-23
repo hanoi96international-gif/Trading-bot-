@@ -59,4 +59,17 @@ if [ ! -e uniswap-v4-artefakte/Permit2.runtime.hex ]; then
   node uniswap-v4-artefakte.mjs "$V4TMP" uniswap-v4-artefakte
   rm -rf "$V4TMP"
 fi
-echo "Fertig. Tests starten mit: npm run e2e (Aero), npm run e2e:uniswap, e2e:pancake, e2e:sushi und e2e:uniswap-v4"
+
+# Algebra (algebra-test.ts): 1.0 as QuickSwap runs it and Integral (Blackhole, Thena, Supernova, KittenSwap), compiled
+# by Algebra, from the published npm packages
+if [ ! -e algebra-artefakte/TestAlgebraCallee.json ]; then
+  ALGTMP=$(mktemp -d)
+  npm pack -q --pack-destination "$ALGTMP" @cryptoalgebra/core@2.0.0 @cryptoalgebra/periphery@1.0.0 @cryptoalgebra/integral-core@1.2.10 @cryptoalgebra/integral-periphery@1.2.5 >/dev/null
+  for pkg in core-2.0.0 periphery-1.0.0 integral-core-1.2.10 integral-periphery-1.2.5; do
+    mkdir -p "$ALGTMP/${pkg%-*}"
+    tar -xzf "$ALGTMP/cryptoalgebra-$pkg.tgz" -C "$ALGTMP/${pkg%-*}"
+  done
+  node algebra-artefakte.mjs "$ALGTMP" algebra-artefakte
+  rm -rf "$ALGTMP"
+fi
+echo "Fertig. Tests starten mit: npm run e2e (Aero), npm run e2e:uniswap, e2e:pancake, e2e:sushi, e2e:uniswap-v4 und e2e:algebra"

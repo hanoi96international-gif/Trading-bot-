@@ -111,7 +111,7 @@ import { sleep } from '../timers.ts';
 import { sendAndWait } from './tx.ts';
 import { WORTH_KEY, WORTH_SPANS, type WorthHistory, addWorth, parseWorth, worthChange } from './worth-history.ts';
 import { historyView } from './apy-chart.ts';
-import { type ActiveFilter, FilterPanel, finderField, finderPick, sortBar, tagChip } from './finder-controls.ts';
+import { type ActiveFilter, FilterPanel, finderField, finderPick, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
 import { type IconName, icon } from './icons.ts';
 import { logParts, readableAmounts } from './log-text.ts';
 import { navRow, switchRow } from './rows.ts';
@@ -123,7 +123,7 @@ import { Ledger, NATIVE_TOKEN, readEvmTransaction } from './ledger.ts';
 import { ToolsView } from './tools-ui.ts';
 import { PageMemory, SETTLE_MS } from './page-memory.ts';
 import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos, pairSymbols, protocolLogoUrl, tokenAvatar, tokenLogoUrl } from './logos.ts';
-import type { PoolFinder } from './pool-finder.ts';
+import type { PoolFinder, PoolFinderState } from './pool-finder.ts';
 import { RangeReader } from './range-reader.ts';
 import { LIVE_SOLANA, LiveTradingReader } from './live-trading.ts';
 import type { RwaMarket, RwaMarketState } from './rwa-market.ts';
@@ -1358,7 +1358,7 @@ export class AppUi {
     this.walletConnect?.sleep();
   }
 
-  private hidden(): boolean {
+  hidden(): boolean {
     return this.paused || document.visibilityState === 'hidden' || this.hooks.platform.backgroundStatus()?.appVisible === false;
   }
 
@@ -1377,16 +1377,24 @@ export class AppUi {
 
   /**
    * While the user types in the search of the tab "Pools" the page stays as it is (the field would lose its focus), but
-   * what is read meanwhile joins the list below it.
+   * what is read meanwhile joins the list below it, and the card says where the reading stands.
    */
   private refreshResults(): void {
     if (this.tab !== 'pools' || !document.activeElement?.classList.contains('pool-search')) return;
     const seen = JSON.stringify(this.poolSignature());
     if (seen === this.resultsSeen) return;
     this.resultsSeen = seen;
-    if (this.finderMode === 'pools') this.main.querySelector('.pool-results')?.replaceWith(this.poolResults(this.hooks.poolFinder.state().pools));
-    else if (this.finderMode === 'vaults') this.vaultView.refreshResults();
-    else this.etfView.refreshResults();
+    if (this.finderMode === 'pools') {
+      const state = this.hooks.poolFinder.state();
+      this.main.querySelector('.pool-results')?.replaceWith(this.poolResults(state.pools));
+      showReading(this.main, state, finderLines(state));
+    } else if (this.finderMode === 'vaults') {
+      this.vaultView.refreshResults();
+      this.vaultView.refreshReading();
+    } else {
+      this.etfView.refreshResults();
+      this.etfView.refreshReading();
+    }
   }
 
   private render(force = false): void {
@@ -1629,6 +1637,7 @@ export class AppUi {
       state.updatedAt,
       state.loading,
       state.error,
+      state.sources,
       state.pools.length,
       state.vaults.length,
       this.poolFilter,
@@ -1861,18 +1870,7 @@ export class AppUi {
       this.poolsShown = 25;
       this.render(true);
     };
-    const refresh = h(
-      'button',
-      {
-        type: 'button',
-        class: `icon-button finder-refresh${state.loading ? ' spin' : ''}`,
-        title: 'Aktualisieren',
-        'aria-label': 'Aktualisieren',
-        disabled: state.loading || !state.supported,
-        onclick: () => void finder.refresh(),
-      },
-      icon('refresh'),
-    );
+    const refresh = refreshButton('Aktualisieren', state, () => void finder.refresh());
     // quick selections like on KyberSwap Earn: one at a time, a second tap shows all again
     const tagIcons: Record<PoolTag, IconName> = {
       highlight: 'flame',
@@ -1997,15 +1995,7 @@ export class AppUi {
         finderField('Sortieren', current, Object.entries(sortNames) as [string, string][], (sort) => set({ sort: sort as PoolSort })),
       ),
     );
-    const sourceLine = state.sources
-      .map((source) =>
-        source.loading
-          ? `${SOURCE_NAMES[source.source]} lädt …`
-          : source.error
-            ? `${SOURCE_NAMES[source.source]}: ${source.error}`
-            : `${SOURCE_NAMES[source.source]} ${num(source.count ?? 0, 0)}${source.note ? ` (${source.note})` : ''}`,
-      )
-      .join(' · ');
+    const reading = finderLines(state);
     return h(
       'section',
       { class: 'card pool-finder' },
@@ -2035,16 +2025,8 @@ export class AppUi {
       sorts,
       more.chips,
       this.poolResults(state.pools),
-      h(
-        'p',
-        { class: 'small muted finder-state' },
-        state.updatedAt
-          ? `Stand ${dateTime(state.updatedAt)}${state.checked ? ` · ${num(state.checked, 0)} Einträge von DefiLlama geprüft` : ''}`
-          : state.loading
-            ? 'Die Pool-Liste wird geladen …'
-            : 'Noch keine Daten.',
-      ),
-      sourceLine ? h('p', { class: 'small muted finder-sources' }, `Quellen: ${sourceLine}`) : null,
+      h('p', { class: 'small muted finder-state' }, reading['finder-state']),
+      reading['finder-sources'] ? h('p', { class: 'small muted finder-sources' }, reading['finder-sources']) : null,
       h(
         'details',
         { class: 'finder-help' },
@@ -8391,4 +8373,20 @@ function sparkline(points: readonly [number, number][]): SVGSVGElement {
   path.setAttribute('class', 'worth-stroke');
   svg.append(area, path);
   return svg;
+}
+
+/** Where the reading of the pool finder's list stands: its lines by their class. */
+function finderLines(state: PoolFinderState): Record<'finder-state' | 'finder-sources', string> {
+  const sources = state.sources.map(({ source, loading, error, count, note }) => {
+    const name = SOURCE_NAMES[source];
+    return loading ? `${name} lädt …` : error ? `${name}: ${error}` : `${name} ${num(count ?? 0, 0)}${note ? ` (${note})` : ''}`;
+  });
+  return {
+    'finder-state': state.updatedAt
+      ? `Stand ${dateTime(state.updatedAt)}${state.checked ? ` · ${num(state.checked, 0)} Einträge von DefiLlama geprüft` : ''}`
+      : state.loading
+        ? 'Die Pool-Liste wird geladen …'
+        : 'Noch keine Daten.',
+    'finder-sources': sources.length ? `Quellen: ${sources.join(' · ')}` : '',
+  };
 }

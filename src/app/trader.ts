@@ -54,7 +54,7 @@ import {
   sqrtPriceX96AtTick,
   swapData as v4SwapData,
 } from '../uniswap-v4.ts';
-import { type PoolDepth, ramsesFeeShare, slotFeeShare } from '../gauge-pools.ts';
+import { type PoolDepth, algebraFeeShare, ramsesFeeShare, slotFeeShare } from '../gauge-pools.ts';
 import { type BookMemory, PoolBooks, bookStyle } from '../pool-books.ts';
 import { FEE_TIER_DEXES } from '../pool-check.ts';
 import { isOffMarket, marketGap, offMarketWarning } from '../pool-health.ts';
@@ -79,6 +79,7 @@ const gaugeIface = lazyInterface(GAUGE_ABI);
 const DUST_FRACTION = 0.001;
 /** slot0() of a pool. */
 const SLOT0_CALL = '0x3850c7bd';
+const GLOBAL_STATE_CALL = '0xe76c01e4';
 /** Rough gas of each step, only for the "at most" line and the balance check before anything is sent. */
 const GAS = { wrap: 60_000n, approve: 70_000n, swap: 260_000n, unwrap: 60_000n, mint: 600_000n, stake: 450_000n };
 /**
@@ -924,9 +925,10 @@ export class Trader {
       isV3Style(dex) ? (new Contract(token, ERC20_ABI, this.wallet.provider(chainId)).balanceOf(found.pool) as Promise<bigint>).catch(() => undefined) : undefined;
     // what the positions get of the swap fee differs from pool to pool; in Uniswap V4 the fee of the key is all theirs
     // (Uniswap's own comes on top of it)
-    const readShare = dex === 'ramses-v3' ? ramsesFeeShare : dex !== 'uniswap-v4' && FEE_TIER_DEXES.has(dex) ? slotFeeShare : undefined;
+    const algebra = dex === 'quickswap-v3' || dex === 'camelot-v3';
+    const readShare = algebra ? algebraFeeShare : dex === 'ramses-v3' ? ramsesFeeShare : dex !== 'uniswap-v4' && FEE_TIER_DEXES.has(dex) ? slotFeeShare : undefined;
     const feeShare = readShare
-      ? this.wallet.provider(chainId).call({ to: found.pool, data: SLOT0_CALL }).then(readShare).catch(() => undefined)
+      ? this.wallet.provider(chainId).call({ to: found.pool, data: algebra ? GLOBAL_STATE_CALL : SLOT0_CALL }).then(readShare).catch(() => undefined)
       : dex === 'uniswap-v4'
         ? 1
         : undefined;

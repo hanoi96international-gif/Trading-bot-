@@ -86,6 +86,12 @@ anvil.on('error', (error) => {
   console.error(`anvil konnte nicht gestartet werden (${error.message}). Ist Foundry installiert?`);
   process.exit(1);
 });
+// (with the port taken it ends at once, and the test would play on the chain of another run)
+const chainEnded = (port: number) => (code: number | null) => {
+  console.error(`anvil auf Port ${port} hat sich beendet (${code}). Ist der Port belegt?`);
+  process.exit(1);
+};
+anvil.on('exit', chainEnded(PORT));
 process.on('exit', () => anvil.kill());
 for (let i = 0; ; i++) {
   try {
@@ -108,6 +114,7 @@ await new JsonRpcProvider(RPC, 8453, { staticNetwork: true }).send('anvil_setCod
 const HYPER_PORT = Number(process.env.E2E_HYPER_PORT ?? PORT + 40);
 const HYPER_RPC = `http://127.0.0.1:${HYPER_PORT}`;
 const hyperAnvil = spawn(ANVIL, ['--chain-id', '999', '--port', String(HYPER_PORT), '--silent'], { stdio: 'ignore' });
+hyperAnvil.on('exit', chainEnded(HYPER_PORT));
 process.on('exit', () => hyperAnvil.kill());
 const hyperProvider = new JsonRpcProvider(HYPER_RPC, 999, { staticNetwork: true });
 for (let i = 0; ; i++) {
@@ -498,7 +505,9 @@ function fakeNative({ contractsJson, finderTokensJson, searchedKey }: { contract
           apyReward: 0,
         },
       ];
-      setTimeout(() => w.__aeroHttp(id, 200, JSON.stringify(list), null), 50);
+      // (__yieldHold: a slow answer, until it is taken away)
+      const answer = () => (localStorage.getItem('__yieldHold') ? setTimeout(answer, 50) : w.__aeroHttp(id, 200, JSON.stringify(list), null));
+      setTimeout(answer, 50);
     },
     notify: (title: string, text: string) => w.__notifications.push(`${title}: ${text}`),
     backgroundStatus: () =>
@@ -1330,22 +1339,35 @@ async function refreshFinder(finder: import('playwright').Locator): Promise<void
   await button.click();
 }
 
+/** What the app shows, the end of its log and the requests it still waits for: says why a step failed. */
+async function stateOfApp(): Promise<string> {
+  await shot('fehler');
+  // (the log is stored in the fake storage of the page)
+  const log = (JSON.parse((await storage()).protokoll ?? '[]') as Array<{ text?: string } | string>)
+    .slice(-25)
+    .map((entry) => (typeof entry === 'string' ? entry : JSON.stringify(entry)))
+    .join('\n');
+  const open = [...openPosts.values()].map((post) => `${Date.now() - post.at} ms ${post.url} ${post.body}`).join('\n');
+  return `${await text()}\n--- Protokoll (jetzt ${Date.now()}) ---\n${log}\n--- Offene Anfragen ---\n${open || 'keine'}`;
+}
+let stateShown = false;
 async function until(what: string, check: () => Promise<boolean>, seconds = 120): Promise<void> {
   const started = Date.now();
   while (!(await settled(check))) {
     if (Date.now() - started > seconds * 1000) {
-      await shot('fehler');
-      // the end of the app's log says why (it is stored in the fake storage of the page)
-      const log = (JSON.parse((await storage()).protokoll ?? '[]') as Array<{ text?: string } | string>)
-        .slice(-25)
-        .map((entry) => (typeof entry === 'string' ? entry : JSON.stringify(entry)))
-        .join('\n');
-      const open = [...openPosts.values()].map((post) => `${Date.now() - post.at} ms ${post.url} ${post.body}`).join('\n');
-      throw new Error(`Zeitüberschreitung: ${what}\n${await text()}\n--- Protokoll ---\n${log}\n--- Offene Anfragen ---\n${open || 'keine'}`);
+      const state = await stateOfApp();
+      stateShown = true;
+      throw new Error(`Zeitüberschreitung: ${what}\n${state}`);
     }
     await sleep(500);
   }
 }
+// every other failure (an assertion, a wait of Playwright) with the same
+process.once('uncaughtException', (error) => {
+  console.error(error);
+  const state = stateShown ? Promise.resolve('') : Promise.race([stateOfApp(), sleep(20_000).then(() => 'Die Seite antwortet nicht.')]);
+  void state.then(console.error, () => undefined).finally(() => process.exit(1));
+});
 const storage = async (): Promise<Record<string, string>> => page.evaluate(() => JSON.parse(localStorage.getItem('__fake') ?? '{}'));
 
 // ================================================================== setup
@@ -2316,23 +2338,36 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   await shot('13-pool-finder');
   await finder.getByLabel('Pools suchen').fill('cbbtc');
   await until('nur cbBTC/USDC', async () => (await rows.count()) === 1 && (await rows.first().innerText()).includes('cbBTC/USDC'), 10);
-  // a tap right after the last key, before the typing is applied: leaving the field must not replace the button under it
-  const tapAfterTyping = async (what: string, field: import('playwright').Locator, text: string, button: import('playwright').Locator) => {
+  // a tap right after the last key, before the typing is applied: leaving the field must not replace the button under it.
+  // A real touch, not the mouse of Playwright: the browser makes press, change of the field, release and click of it in
+  // one go, as on the phone (with the mouse any drawing of the background between press and release lost the tap)
+  const touch = await context.newCDPSession(page);
+  const tapAfterTyping = async (field: import('playwright').Locator, text: string, button: import('playwright').Locator) => {
     // typed and tapped within one step of the page, as fast as the 250 ms of the search allow
     const box = (await button.boundingBox())!;
+    await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
     await field.fill(text);
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.down();
-    const kept = await button.evaluate((node, at) => node.contains(document.elementFromPoint(at.x, at.y)) && node === (window as any).__tapped, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
-    await page.mouse.up();
-    assert.ok(kept, `${what}: der Knopf unter dem Finger bleibt`);
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] });
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await touch.send('Emulation.setTouchEmulationEnabled', { enabled: false });
   };
   const reload = finder.getByRole('button', { name: 'Aktualisieren' });
   await until('Pool-Finder fertig geladen', async () => reload.isEnabled(), 180);
   await scrollTo(reload);
-  await reload.evaluate((node) => ((window as any).__tapped = node));
-  await tapAfterTyping('Pool-Finder', finder.getByLabel('Pools suchen'), 'cbbtc/usdc', reload);
+  await page.evaluate(() => localStorage.setItem('__yieldHold', '1'));
+  await tapAfterTyping(finder.getByLabel('Pools suchen'), 'cbbtc/usdc', reload);
+  // the tap counts
   await until('neu gelesen', async () => (await yieldCalls()) === callsAtStart + 1, 10);
+  // into the search while the lists are read: the page is not drawn anew then, yet the button is free again and the
+  // sources are there as soon as they are read
+  await until('Aktualisieren gesperrt, solange gelesen wird', async () => !(await reload.isEnabled()), 10);
+  await until('DefiLlama lädt', async () => /DefiLlama lädt …/.test(await finder.locator('.finder-sources').innerText()), 10);
+  await finder.getByLabel('Pools suchen').focus();
+  await page.evaluate(() => localStorage.removeItem('__yieldHold'));
+  await until('fertig gelesen bei aktivem Suchfeld', async () => (await reload.isEnabled()) && /^Quellen: DefiLlama 6 /.test(await finder.locator('.finder-sources').innerText()), 20);
+  assert.ok(!(await finder.locator('.finder-sources').innerText()).includes('lädt'));
+  assert.ok(await finder.getByLabel('Pools suchen').evaluate((node) => node === document.activeElement), 'das Suchfeld ist noch aktiv');
+  await finder.getByLabel('Pools suchen').blur();
   await until('neue Werte', async () => (await rows.first().locator('.pool-apr strong').innerText()) === `${41 + callsAtStart} %`, 10);
   finderText = await finder.innerText();
   assert.ok(finderText.includes('Stand '), finderText);

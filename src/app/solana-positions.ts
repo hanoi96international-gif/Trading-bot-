@@ -128,9 +128,9 @@ export const SOLANA_POSITIONS_KEY = 'solanaPositions';
 /** Position NFTs (mints) removed from the app by hand: the search for the wallet's positions leaves them out. */
 export const SOLANA_REMOVED_KEY = 'solanaRemoved';
 const MAX_REMOVED = 300;
-/** Positions that left the app, with their record (their result stays in the total). */
 /** Readings of the pools' books. */
 export const SOLANA_BOOKS_KEY = 'solanaPoolBooks';
+/** Positions that left the app, with their record (their result stays in the total). */
 export const SOLANA_ENDED_KEY = 'solanaEnded';
 const MAX_ENDED = 100;
 /** Where the search for Meteora positions stands: the wallet, its newest transaction seen, those still to read. */

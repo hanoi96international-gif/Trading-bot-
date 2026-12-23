@@ -303,6 +303,8 @@ export interface FinderPool {
   narrowReward?: number;
   /** The numbers were put right against the chain and the trading of now (src/pool-check.ts checkedPool). */
   check?: PoolCheck;
+  /** QuickSwap, Camelot: the share of the swap fee its liquidity gets, once read from the pool and taken off the fees. */
+  lpShare?: number;
 }
 
 /** From this share on two sources count the same money in a pool (prices and the hour differ a little). */

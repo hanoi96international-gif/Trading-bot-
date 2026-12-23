@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { AbiCoder } from 'ethers';
 import { LIVE_FRESH_MS, LIVE_SOLANA, LiveTradingReader, parseLiveTrading } from '../src/app/live-trading.ts';
 import type { ApiRequest } from '../src/app/device.ts';
-import { ramsesFeeShare, slotFeeShare } from '../src/gauge-pools.ts';
+import { algebraFeeShare, ramsesFeeShare, slotFeeShare } from '../src/gauge-pools.ts';
 import { checkedPool } from '../src/pool-check.ts';
 import { mergePools } from '../src/pool-sources.ts';
 import { type FinderPool, type YieldPool, dailyPer1000, feesPerDay, finderPools } from '../src/pools.ts';
@@ -143,7 +143,7 @@ test('fees as the pool books them: volume of now, times its fee, times the share
   // twice as much or half of it is worth a word
   assert.ok(checkedPool(v4, { fee: 500, lpFeeShare: 1, live: { volumeUsd1d: 2_800_000, recent: 0.4 } }).check);
   // other DEXes: their voters or their protocol take what the fee alone does not tell
-  const algebra = pool({ bot: 'camelot-v3', chainId: '42161' });
+  const algebra = pool({ bot: 'blackhole-clmm' });
   assert.equal(checkedPool(algebra, { heldUsd: 100_000, fee: 500, lpFeeShare: 1, live: { volumeUsd1d: 150_000, recent: 0.4 } }), algebra);
   // the share in slot0: 1/n in 4 bits each (Uniswap), ten-thousandths in 16 (PancakeSwap), nothing
   const slot0 = (feeProtocol: number) => AbiCoder.defaultAbiCoder().encode(['uint160', 'int24', 'uint16', 'uint16', 'uint16', 'uint32', 'bool'], [1n << 96n, 0, 0, 1, 1, feeProtocol, true]);
@@ -163,6 +163,35 @@ test("Ramses changes the fee of its pools: the chain's counts, not the one in th
   const slot0 = (feeProtocol: number) => AbiCoder.defaultAbiCoder().encode(['uint160', 'int24', 'uint16', 'uint16', 'uint16', 'uint24', 'bool'], [1n << 96n, 0, 0, 1, 1, feeProtocol, true]);
   assert.deepEqual([250_000, 500_000, 1_000_000].map((share) => ramsesFeeShare(slot0(share))), [0.75, 0.5, 0]);
   assert.equal(ramsesFeeShare('0x'), undefined);
+});
+
+test('QuickSwap and Camelot: what the liquidity gets of the fees is read from the pool', () => {
+  // USDC/USDT0 on Polygon: KyberSwap names the whole fees, 15 % of them go to the DEX
+  const whole = pool({ bot: 'quickswap-v3', chainId: '137', sources: ['kyberswap'], fee: undefined, tvlUsd: 142_418, apy: 2.374, apyBase: 2.374, volumeUsd1d: 926_354, feesUsd1d: 9.2636 });
+  const now = checkedPool(whole, { heldUsd: 142_000, fee: 10, lpFeeShare: 0.85, live: { volumeUsd1d: 926_354, recent: 0.4 } });
+  near(now.apy, 2.374 * 0.85, 0.001);
+  near(feesPerDay(now), 9.2636 * 0.85, 0.001);
+  assert.equal(now.check, undefined, 'ohne Hinweis');
+  // put right once, it stays; with other trading only the trading counts
+  assert.equal(checkedPool(now, { heldUsd: 142_000, fee: 10, lpFeeShare: 0.85 }), now);
+  near(checkedPool(now, { lpFeeShare: 0.85, live: { volumeUsd1d: 3 * 926_354, recent: 0.4 } }).apyBase, 3 * 2.374 * 0.85);
+  // MYST/USDC: nothing goes to the DEX there, the list reckoned with the usual 85 %
+  const all = pool({ bot: 'quickswap-v3', chainId: '137', sources: ['geckoterminal'], fee: undefined, tvlUsd: 90_088, apy: 8.317, apyBase: 8.317, volumeUsd1d: 11_839 });
+  near(checkedPool(all, { lpFeeShare: 1 }).apy, 8.317 / 0.85, 0.001);
+  // Camelot at DefiLlama: its part is off already
+  const camelot = pool({ bot: 'camelot-v3', chainId: '42161', tvlUsd: 101_864, apy: 9.119, apyBase: 9.119, volumeUsd1d: 299_414 });
+  assert.equal(checkedPool(camelot, { heldUsd: 100_000, fee: 100, lpFeeShare: 0.85 }), camelot);
+  // the share could not be read: the source's numbers stay
+  assert.equal(checkedPool(whole, { heldUsd: 142_000, fee: 10 }), whole);
+
+  // globalState: 7 words in Algebra 1.0 (QuickSwap), 8 with a fee for each direction (Camelot); others name none
+  const state = (types: string[], values: unknown[]) => algebraFeeShare(AbiCoder.defaultAbiCoder().encode(types, values));
+  const quick = (community0: number, community1: number) =>
+    state(['uint160', 'int24', 'uint16', 'uint16', 'uint8', 'uint8', 'bool'], [1n << 96n, -5, 2037, 7, community0, community1, true]);
+  assert.deepEqual([quick(150, 150), quick(0, 0), quick(100, 200)], [0.85, 1, 0.85]);
+  assert.equal(state(['uint160', 'int24', 'uint16', 'uint16', 'uint16', 'uint8', 'uint8', 'bool'], [1n << 96n, 12, 100, 90, 7, 150, 150, true]), 0.85);
+  assert.equal(state(['uint160', 'int24', 'uint16', 'uint8', 'uint16', 'bool'], [1n << 96n, 12, 100, 7, 1000, true]), undefined);
+  assert.deepEqual([algebraFeeShare('0x'), algebraFeeShare(undefined)], [undefined, undefined]);
 });
 
 test("DefiLlama's fee APRs of Orca and Raydium are the whole swap fee: the finder shows the liquidity's part", () => {

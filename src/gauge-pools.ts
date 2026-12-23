@@ -786,6 +786,17 @@ export function ramsesFeeShare(slot0: string | undefined): number | undefined {
   return slot ? 1 - Math.min(Number(slot[5] as bigint) / RAMSES_FEE_DENOMINATOR, 1) : undefined;
 }
 
+/**
+ * The share of a swap's fee the liquidity of a pool of QuickSwap or Camelot keeps (mean of both directions), from its
+ * globalState: the community fees, in thousandths, are the last two words before the lock.
+ */
+export function algebraFeeShare(globalState: string | undefined): number | undefined {
+  const words = globalState?.slice(2).match(/.{64}/g)?.map((word) => Number(BigInt(`0x${word}`))) ?? [];
+  if (words.length !== 7 && words.length !== 8) return undefined;
+  const [community0, community1] = words.slice(-3) as [number, number];
+  return community0 <= 1000 && community1 <= 1000 ? 1 - (community0 + community1) / 2000 : undefined;
+}
+
 /** The share of a swap's fee the liquidity keeps from PancakeSwap's feeProtocol (both directions, mean). */
 export function feeShareOf(feeProtocol: number): number | undefined {
   const share0 = (feeProtocol % 65_536) / PROTOCOL_FEE_DENOMINATOR;

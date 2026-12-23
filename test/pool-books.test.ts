@@ -69,7 +69,7 @@ test('growth of the last day by style of the pool: Uniswap V3, Algebra, Uniswap 
   calls.length = 0;
   near((await books.growth('8453', provider, [{ address: at(1) }]))[0]!.growth0, 3);
   assert.ok(blocks().length > 1);
-  assert.deepEqual(['uniswap-v4', 'quickswap-v3', 'pancake-v3', 'aero', 'blackhole-clmm'].map((dex) => bookStyle(dex as never)), ['v4', 'algebra', 'v3', 'v3', 'algebra']);
+  assert.deepEqual(['uniswap-v4', 'quickswap-v3', 'pancake-v3', 'aero', 'blackhole-clmm'].map((dex) => bookStyle(dex as never)), ['v4', 'algebra-1', 'v3', 'v3', 'algebra']);
 });
 
 test('no books: a node without old states, one that ignores the block, a young chain; asked again only after half an hour', async () => {

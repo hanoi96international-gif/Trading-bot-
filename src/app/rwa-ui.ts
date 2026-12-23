@@ -39,7 +39,7 @@ import { RWA_SNAPSHOT_DATE } from '../rwa-data.ts';
 import { HL_FUND_TYPE_NAMES, type HlMarket, type HlUnit, hlChange, hlFundingYearly, hlTradeUrl, rankHlMarkets } from '../hyperliquid-funds.ts';
 import { ETF_POOL_MIN_TVL, type EarningPool, type FinderPool, WINDOW_NAMES, earningPools, shownWindow, tokensOf } from '../pools.ts';
 import { h, num, percent, scrollPage } from './dom.ts';
-import { FilterPanel, finderField, finderPick, sortBar, tagChip } from './finder-controls.ts';
+import { FilterPanel, finderField, finderPick, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
 import { type IconName, icon } from './icons.ts';
 import { chainLogoUrl, inlineLogo, pairLogos, tokenAvatar } from './logos.ts';
 import type { HlFundsState } from './hl-funds.ts';
@@ -157,18 +157,7 @@ export class EtfView {
       this.version++;
       this.hooks.changed();
     };
-    const refresh = h(
-      'button',
-      {
-        type: 'button',
-        class: `icon-button${state.loading ? ' spin' : ''}`,
-        title: 'Kurse aktualisieren',
-        'aria-label': 'Kurse aktualisieren',
-        disabled: state.loading || !state.supported,
-        onclick: () => this.hooks.refresh(),
-      },
-      icon('refresh'),
-    );
+    const refresh = refreshButton('Kurse aktualisieren', state, () => this.hooks.refresh());
     const search = h('input', {
       type: 'search',
       class: 'pool-search',
@@ -240,9 +229,7 @@ export class EtfView {
         ),
       ),
     );
-    const live = state.live.size > 0;
     const stocks = this.hooks.stocks();
-    const stockCount = stockTokens().length + stocks.found.length;
     return h(
       'section',
       { class: 'card pool-finder etf-finder' },
@@ -280,19 +267,7 @@ export class EtfView {
       }),
       more.chips,
       this.results(),
-      h(
-        'p',
-        { class: 'small muted finder-state' },
-        state.loading
-          ? `Kurse werden geladen (${num(state.done, 0)} von ${num(state.total, 0)}) …`
-          : live && state.updatedAt
-            ? `Kurse und Liquidität von GeckoTerminal, Stand ${new Date(state.updatedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}`
-            : `Liquidität vom ${RWA_SNAPSHOT_DATE.split('-').reverse().join('.')} (Kurse noch nicht geladen)`,
-        stocks.loading ? ' · Aktien und Solana werden geladen …' : stocks.updatedAt ? ' · Aktien von DexScreener, Solana von Jupiter' : '',
-        ` · ${num(RWA_TOKENS.length, 0)} Fonds, Metalle und Körbe und ${num(stockCount, 0)} Aktien aus den Listen von CoinGecko, Jupiter und der Emittenten` +
-          ` (${TOKEN_LIST_DATE.split('-').reverse().join('.')})` +
-          (stocks.found.length ? `, davon ${num(stocks.found.length, 0)} neu auf Base gefunden` : ''),
-      ),
+      h('p', { class: 'small muted finder-state' }, this.stateLine()),
       h(
         'details',
         { class: 'finder-help' },
@@ -346,6 +321,28 @@ export class EtfView {
   refreshResults(): void {
     document.querySelector('.etf-results')?.replaceWith(this.results());
     document.querySelector('.hl-card')?.replaceWith(this.hlCard());
+  }
+
+  /** Where the reading of the prices stands, while the search has the focus. */
+  refreshReading(): void {
+    showReading(document, this.hooks.market(), { 'finder-state': this.stateLine() });
+  }
+
+  private stateLine(): string {
+    const state = this.hooks.market();
+    const stocks = this.hooks.stocks();
+    const count = stockTokens().length + stocks.found.length;
+    return (
+      (state.loading
+        ? `Kurse werden geladen (${num(state.done, 0)} von ${num(state.total, 0)}) …`
+        : state.live.size > 0 && state.updatedAt
+          ? `Kurse und Liquidität von GeckoTerminal, Stand ${new Date(state.updatedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}`
+          : `Liquidität vom ${RWA_SNAPSHOT_DATE.split('-').reverse().join('.')} (Kurse noch nicht geladen)`) +
+      (stocks.loading ? ' · Aktien und Solana werden geladen …' : stocks.updatedAt ? ' · Aktien von DexScreener, Solana von Jupiter' : '') +
+      ` · ${num(RWA_TOKENS.length, 0)} Fonds, Metalle und Körbe und ${num(count, 0)} Aktien aus den Listen von CoinGecko, Jupiter und der Emittenten` +
+      ` (${TOKEN_LIST_DATE.split('-').reverse().join('.')})` +
+      (stocks.found.length ? `, davon ${num(stocks.found.length, 0)} neu auf Base gefunden` : '')
+    );
   }
 
   private results(): HTMLElement {

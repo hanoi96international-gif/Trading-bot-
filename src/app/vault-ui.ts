@@ -17,7 +17,7 @@ import {
 } from '../vaults.ts';
 import { type Child, append, dateTime, h, money, num, percent } from './dom.ts';
 import type { LogBuffer } from './engine.ts';
-import { FilterPanel, finderField, finderPick, sortBar, tagChip } from './finder-controls.ts';
+import { FilterPanel, finderField, finderPick, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
 import { type IconName, icon } from './icons.ts';
 import { chainLogoUrl, inlineLogo, protocolLogoUrl, tokenAvatar } from './logos.ts';
 import type { SavedVault, VaultBook } from './my-vaults.ts';
@@ -188,18 +188,7 @@ export class VaultView {
       this.version++;
       this.hooks.changed();
     };
-    const refresh = h(
-      'button',
-      {
-        type: 'button',
-        class: `icon-button${state.loading ? ' spin' : ''}`,
-        title: 'Aktualisieren',
-        'aria-label': 'Aktualisieren',
-        disabled: state.loading || !state.supported,
-        onclick: () => this.hooks.refresh(),
-      },
-      icon('refresh'),
-    );
+    const refresh = refreshButton('Aktualisieren', state, () => this.hooks.refresh());
     const groups = h('div', { class: 'segmented groups vault-groups', role: 'group', 'aria-label': 'Token' });
     for (const group of Object.keys(VAULT_GROUP_NAMES) as VaultGroup[]) {
       groups.appendChild(
@@ -305,15 +294,7 @@ export class VaultView {
       }),
       more.chips,
       this.results(state.vaults),
-      h(
-        'p',
-        { class: 'small muted finder-state' },
-        state.updatedAt
-          ? `Stand ${dateTime(state.updatedAt)} · ${num(state.vaults.length, 0)} Vaults und Märkte · Quelle DefiLlama`
-          : state.loading
-            ? 'Die Liste wird geladen …'
-            : 'Noch keine Daten.',
-      ),
+      h('p', { class: 'small muted finder-state' }, this.stateLine()),
       h(
         'details',
         { class: 'finder-help' },
@@ -348,6 +329,17 @@ export class VaultView {
   /** The list alone, drawn again (the search above it keeps its focus). */
   refreshResults(): void {
     document.querySelector('.vault-results')?.replaceWith(this.results(this.hooks.finder().vaults));
+  }
+
+  /** Where the reading of the list stands, while the search has the focus. */
+  refreshReading(): void {
+    showReading(document, this.hooks.finder(), { 'finder-state': this.stateLine() });
+  }
+
+  private stateLine(): string {
+    const state = this.hooks.finder();
+    if (state.updatedAt) return `Stand ${dateTime(state.updatedAt)} · ${num(state.vaults.length, 0)} Vaults und Märkte · Quelle DefiLlama`;
+    return state.loading ? 'Die Liste wird geladen …' : 'Noch keine Daten.';
   }
 
   private results(vaults: readonly FinderVault[]): HTMLElement {

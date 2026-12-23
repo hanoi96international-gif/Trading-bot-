@@ -67,8 +67,9 @@ declare global {
 
 /** Coming back to the app after this long reads the pool list again. */
 const POOLS_ON_RESUME_MS = 5 * 60_000;
-/** Longest pause between two looks at transactions of the browser that could not be read (no network). */
+/** Longest pause between two looks at transactions of the browser that could not be read (no network), and with the app on the screen. */
 const RECHECK_MAX_MS = 5 * 60_000;
+const RECHECK_SHOWN_MS = 15_000;
 
 /** Set by scripts/build-web.mjs for the web app: there web-main.ts starts the app once the vault is open. */
 declare const __AERO_WEB__: boolean | undefined;
@@ -187,6 +188,8 @@ function run(root: HTMLElement, platform: AppPlatform): void {
   };
 
   let recheckTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Transactions of the browser could not be read the last time: looked at again soon after the app comes to the front. */
+  let recheckOpen = false;
   const startEngine = (privateKey: string): Engine => {
     engine?.stop();
     engine = new Engine(privateKey, {
@@ -434,7 +437,9 @@ function run(root: HTMLElement, platform: AppPlatform): void {
       }
     }
     // the app often starts before the phone has a network: not only at the next start again
-    if (missed) scheduleRecheck(retryMs, Math.min(retryMs * 2, RECHECK_MAX_MS));
+    // (who looks at the app waits for the position)
+    recheckOpen = missed;
+    if (missed) scheduleRecheck(ui.hidden() ? retryMs : Math.min(retryMs, RECHECK_SHOWN_MS), Math.min(retryMs * 2, RECHECK_MAX_MS));
   };
   function scheduleRecheck(delayMs: number, retryMs?: number): void {
     clearTimeout(recheckTimer);
@@ -488,6 +493,7 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     },
     onResume: () => {
       ui.resumed();
+      if (recheckOpen) scheduleRecheck(1000);
       poolFinder.refreshIfOlder(POOLS_ON_RESUME_MS);
     },
     onPause: () => ui.pausedByHost(),

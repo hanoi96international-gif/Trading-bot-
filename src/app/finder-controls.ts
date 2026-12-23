@@ -14,6 +14,37 @@ export function tagChip(label: string, symbol: IconName, on: boolean, toggle: ()
   );
 }
 
+/** Where the reading of a finder's lists stands. */
+interface FinderReading {
+  loading: boolean;
+  supported: boolean;
+}
+
+/** "Aktualisieren" beside the search: turns and waits while the lists are read. */
+export function refreshButton(label: string, { loading, supported }: FinderReading, onRefresh: () => void): HTMLElement {
+  return h(
+    'button',
+    { type: 'button', class: `icon-button finder-refresh${loading ? ' spin' : ''}`, title: label, 'aria-label': label, disabled: loading || !supported, onclick: onRefresh },
+    icon('refresh'),
+  );
+}
+
+/**
+ * While the search field has the focus the page is not drawn anew: the button and the lines under the list (by their
+ * class) follow the reading here, else they would go on saying "lädt …" long after it.
+ */
+export function showReading(card: ParentNode, { loading, supported }: FinderReading, lines: Record<string, string>): void {
+  const button = card.querySelector<HTMLButtonElement>('.finder-refresh');
+  if (button) {
+    button.disabled = loading || !supported;
+    button.classList.toggle('spin', loading);
+  }
+  for (const [name, text] of Object.entries(lines)) {
+    const line = card.querySelector(`.${name}`);
+    if (line) line.textContent = text;
+  }
+}
+
 /** A choice as a pill: the logo of what is chosen, the select over the whole pill. */
 export function finderPick(label: string, logo: Child, value: string, options: [string, string][], onPick: (value: string) => void): HTMLElement {
   return h(

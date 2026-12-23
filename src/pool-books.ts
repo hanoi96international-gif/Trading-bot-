@@ -25,6 +25,7 @@ const V3 = lazyInterface(['function feeGrowthGlobal0X128() view returns (uint256
 const ALGEBRA = lazyInterface(['function totalFeeGrowth0Token() view returns (uint256)', 'function totalFeeGrowth1Token() view returns (uint256)']);
 const V4 = lazyInterface(['function getFeeGrowthGlobals(bytes32 id) view returns (uint256, uint256)']);
 const V3_TICKS = lazyInterface(['function slot0() view returns (uint160)', 'function tickBitmap(int16 word) view returns (uint256)', 'function ticks(int24 tick) view returns (uint128)']);
+const ALGEBRA_TICKS = lazyInterface(['function globalState() view returns (uint160)', 'function tickTable(int16 word) view returns (uint256)']);
 const V4_TICKS = lazyInterface([
   'function getSlot0(bytes32 id) view returns (uint160)',
   'function getTickBitmap(bytes32 id, int16 word) view returns (uint256)',
@@ -52,16 +53,21 @@ const [AROUND, FAR, CLOSE] = [1_000, 4_000, 100];
 /** Words of the tick bitmap (256 tick spacings each) looked through beyond that on each side: narrow spacings need more of them. */
 const WORDS = 1;
 const WORDS_NARROW = 3;
+/** … and of a bitmap that has a bit for every tick (Algebra). */
+const WORDS_SINGLE = 5;
 /** Ticks asked on each side. */
 const TICKS = 3;
 
-/** A pool and how it keeps its books: like Uniswap V3 (default), Algebra, or Uniswap V4 (`address`: the pool's id). */
+/**
+ * A pool and how it keeps its books: like Uniswap V3 (default), Algebra (its bitmap has a bit for every tick; the first
+ * version, `algebra-1`, one per tick spacing like Uniswap's), or Uniswap V4 (`address`: the pool's id).
+ */
 export interface BookedPool {
   address: string;
-  style?: 'v3' | 'algebra' | 'v4';
+  style?: 'v3' | 'algebra' | 'algebra-1' | 'v4';
   /** Uniswap V4: the StateView of the chain. */
   stateView?: string;
-  /** With it what far-off swaps left in the counter is told apart (not for Algebra). */
+  /** With it what far-off swaps left in the counter is told apart. */
   tickSpacing?: number;
   /** What the fees of the day come to over the liquidity: the ticks are only asked if the counter says clearly more. */
   expected?: BookGrowth;
@@ -82,7 +88,9 @@ const LOOK_AT = 1.5;
 const ALGEBRA_DEXES: ReadonlySet<DexId> = new Set<DexId>(['quickswap-v3', 'camelot-v3', 'supernova-cl', 'blackhole-clmm', 'thena-integral', 'nest-cl', 'kittenswap', 'alandale']);
 
 /** How the pools of a DEX keep their books. */
-export const bookStyle = (dex: DexId): NonNullable<BookedPool['style']> => (dex === 'uniswap-v4' ? 'v4' : ALGEBRA_DEXES.has(dex) ? 'algebra' : 'v3');
+export const bookStyle = (dex: DexId): NonNullable<BookedPool['style']> => (dex === 'uniswap-v4' ? 'v4' : dex === 'quickswap-v3' ? 'algebra-1' : ALGEBRA_DEXES.has(dex) ? 'algebra' : 'v3');
+
+const isAlgebra = (pool: BookedPool): boolean => pool.style === 'algebra' || pool.style === 'algebra-1';
 
 /** Where the readings are kept (the app's storage). */
 interface BookStorage {
@@ -362,8 +370,8 @@ async function countersOf(read: Read, pools: readonly BookedPool[]): Promise<([b
   const answers = await read(
     pools.flatMap((pool): Call[] => {
       if (pool.style === 'v4') return [{ to: pool.stateView!, data: V4.encodeFunctionData('getFeeGrowthGlobals', [pool.address]) }];
-      const names = pool.style === 'algebra' ? (['totalFeeGrowth0Token', 'totalFeeGrowth1Token'] as const) : (['feeGrowthGlobal0X128', 'feeGrowthGlobal1X128'] as const);
-      return names.map((name) => ({ to: pool.address, data: (pool.style === 'algebra' ? ALGEBRA : V3).encodeFunctionData(name) }));
+      const names = isAlgebra(pool) ? (['totalFeeGrowth0Token', 'totalFeeGrowth1Token'] as const) : (['feeGrowthGlobal0X128', 'feeGrowthGlobal1X128'] as const);
+      return names.map((name) => ({ to: pool.address, data: (isAlgebra(pool) ? ALGEBRA : V3).encodeFunctionData(name) }));
     }),
   );
   let at = 0;
@@ -376,8 +384,10 @@ async function countersOf(read: Read, pools: readonly BookedPool[]): Promise<([b
 }
 
 const slotCall = (pool: BookedPool): Call =>
-  pool.style === 'v4' ? { to: pool.stateView!, data: V4_TICKS.encodeFunctionData('getSlot0', [pool.address]) } : { to: pool.address, data: V3_TICKS.encodeFunctionData('slot0') };
-/** The tick of the price: the second word of slot0 everywhere. */
+  pool.style === 'v4'
+    ? { to: pool.stateView!, data: V4_TICKS.encodeFunctionData('getSlot0', [pool.address]) }
+    : { to: pool.address, data: isAlgebra(pool) ? ALGEBRA_TICKS.encodeFunctionData('globalState') : V3_TICKS.encodeFunctionData('slot0') };
+/** The tick of the price: the second word everywhere. */
 const tickOf = (answer: string | undefined): number | undefined => {
   const word = wordsOf(answer)[1];
   return word === undefined ? undefined : Number(BigInt.asIntN(24, word));
@@ -388,14 +398,15 @@ const tickOf = (answer: string | undefined): number | undefined => {
  * last ones before that; undefined where a side has none. With several readers: in use at all of their blocks.
  */
 async function boundsOf(reads: readonly Read[], pools: readonly BookedPool[]): Promise<(Bounds | undefined)[]> {
-  const able = pools.map((pool) => pool.style !== 'algebra' && (pool.tickSpacing ?? 0) > 0);
+  const able = pools.map((pool) => (pool.tickSpacing ?? 0) > 0);
   const slots = await reads[0]!(pools.filter((_, index) => able[index]).map(slotCall));
   let at = 0;
   const looks = pools.map((pool, index) => {
     const tick = able[index] ? tickOf(slots[at++]) : undefined;
     if (tick === undefined) return undefined;
-    const spacing = pool.tickSpacing!;
-    const more = spacing < 10 ? WORDS_NARROW : WORDS;
+    // ticks from one bit of the bitmap to the next
+    const spacing = pool.style === 'algebra' ? 1 : pool.tickSpacing!;
+    const more = pool.style === 'algebra' ? WORDS_SINGLE : spacing < 10 ? WORDS_NARROW : WORDS;
     const word = (value: number) => Math.floor(value / spacing) >> 8;
     const [from, to] = [word(tick - AROUND) - more, word(tick + AROUND) + more];
     return { pool, spacing, tick, words: Array.from({ length: to - from + 1 }, (_, k) => from + k) };
@@ -405,7 +416,7 @@ async function boundsOf(reads: readonly Read[], pools: readonly BookedPool[]): P
       ? look.words.map((word) =>
           look.pool.style === 'v4'
             ? { to: look.pool.stateView!, data: V4_TICKS.encodeFunctionData('getTickBitmap', [look.pool.address, word]) }
-            : { to: look.pool.address, data: V3_TICKS.encodeFunctionData('tickBitmap', [word]) },
+            : { to: look.pool.address, data: isAlgebra(look.pool) ? ALGEBRA_TICKS.encodeFunctionData('tickTable', [word]) : V3_TICKS.encodeFunctionData('tickBitmap', [word]) },
         )
       : [],
   );
@@ -461,8 +472,9 @@ async function beyondOf(read: Read, pools: readonly BookedPool[], bounds: readon
 function outsideOf(answer: string | undefined): Words | undefined {
   const words = wordsOf(answer);
   if (words.length < 4 || words[0] === 0n) return undefined;
-  // Uniswap V4: four words, without a clock; Slipstream (Aero) has the staked liquidity before the counters
-  if (words.length === 4) return [words[2]!, words[3]!];
+  // without a clock: Uniswap V4 (four words) and Algebra Integral (six, the neighbours of the tick before the counters)
+  if (words.length === 4 || words.length === 6) return [words[words.length - 2]!, words[words.length - 1]!];
+  // Slipstream (Aero) has the staked liquidity before the counters
   const from = words.length === 10 ? 3 : 2;
   return [words[from]!, words[from + 1]!, Number(words[words.length - 2]!)];
 }
