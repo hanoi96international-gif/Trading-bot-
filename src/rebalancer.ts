@@ -1655,9 +1655,16 @@ export class Rebalancer {
   opened(opening: Opening): void {
     const { stats } = this.state;
     // the first look may have been faster
-    if (stats?.samples.length) recordOpening(stats, opening, stats.samples[0]!.v);
+    if (stats?.samples.length) this.takeOpening(stats, opening, stats.samples[0]!.v);
     else this.state.opening = opening;
     this.save();
+  }
+
+  /** The opening into the record, and what it was into the log. */
+  private takeOpening(stats: Stats, opening: Opening, value: number): void {
+    const amount = (usd: number) => `${usd.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
+    if (recordOpening(stats, opening, value)) this.out.log(`Gewinn/Verlust zählt ab dem Einsatz: ${amount(opening.usd)} aus dem Wallet, ${amount(value)} in der Position (Tausch und Gas sind die ersten Kosten).`);
+    else this.out.log(`Gewinn/Verlust zählt ab dem ersten Wert (${amount(value)}): Aus dem Wallet gingen im selben Moment ${amount(opening.usd)}, das passt nicht zur Position.`);
   }
 
   /**
@@ -5516,7 +5523,7 @@ export class Rebalancer {
             stats.payout,
           );
           if (this.state.opening) {
-            recordOpening(stats, this.state.opening, totalValue);
+            this.takeOpening(stats, this.state.opening, totalValue);
             this.state.opening = undefined;
             this.save();
           }

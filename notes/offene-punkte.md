@@ -141,9 +141,9 @@ Hyperliquid-Aktionen an der echten Börse, Durchsicht des Codes von 1.64.0 (zwei
 Erledigt in 1.66.0: Aktien und fehlende Fonds (`notes/aktien-etf/README.md`), Risiko des Portfolio-Traders auf der Karte,
 Prüfung des Relay-Schlüssels, Bridge von Solana aus mit Schlüssel.
 
-6. **Suche nach Fables-Positionen auf einem neuen Gerät** dauert etwa 2,5 min (139 Abfragen der Logs, eine je Hook und 10 Mio. Blöcke, und
-   die Robinhood Chain wächst schnell). Eine Abfrage für alle 13 Hooks zugleich (`address` als Liste) käme mit etwa 11 aus
-   (`scanFablesRanges` in `src/fables.ts`; den gemerkten Stand je Hook dabei beachten).
+6. **Suche nach Fables-Positionen auf einem neuen Gerät** dauert etwa 2,5 min, und dabei bleibt es (gemessen am 23.12.2026): Der Knoten der Robinhood
+   Chain erlaubt 10 Mio. Blöcke nur für einen einzelnen Hook, für alle 13 zugleich nur 100.000, ohne Adresse nur 30.000; gebündelte
+   Anfragen weist er mit 429 ab. Nicht noch einmal versuchen.
 
 Erledigt in 1.66.3: Ausreißer im Zähler von Algebra-Pools, Anteil der Positionen bei QuickSwap und Camelot aus dem Pool, stehendes
 „lädt …“ bei aktivem Suchfeld (daran brach ein App-Test von vieren ab), neue Positionen nach einer Zeit ohne Netz schneller gefunden,

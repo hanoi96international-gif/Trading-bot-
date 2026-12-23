@@ -3047,6 +3047,8 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   await until('Gesamtguthaben aufgezeichnet', async () => ((await worthNow())?.points.length ?? 0) >= 1, 60);
   const worthBefore = (await worthNow())!;
   await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('500'))).wait();
+  // WETH too, right after the app's own swap: what comes in now is not what the next swap brings (it stays out of the position)
+  await (await (d.weth.connect(d.deployer) as Contract).mint(bot.address, weth('0.05'))).wait();
   const usdcStart = (await d.usdc.balanceOf(bot.address)) as bigint;
   const wethStart = (await d.weth.balanceOf(bot.address)) as bigint;
   const gasStart = await provider.getBalance(bot.address);
@@ -3105,7 +3107,7 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   const [, value0, gain0] = worthBefore.points.at(-1)!;
   const [, value1, gain1] = worthAfter.points.at(-1)!;
   console.log(`  Anlegen: ${openingResult.toFixed(2)} $; Gesamtguthaben ${value0} → ${value1}, davon Gewinn/Verlust ${(gain1 - gain0).toFixed(2)} $`);
-  assert.ok(Math.abs(gain1 - gain0) < 10 && Math.abs(value1 - value0 - (gain1 - gain0) - 500) < 10, 'eingezahltes Geld ist kein Gewinn');
+  assert.ok(Math.abs(gain1 - gain0) < 10 && Math.abs(value1 - value0 - (gain1 - gain0) - 500 - 0.05 * ethPrice) < 10, 'eingezahltes Geld ist kein Gewinn');
   assert.match((await card.innerText()).replace(/[\u00a0\u202f]/g, ' '), /(Eingezahlt|Ausgezahlt) in dieser Zeit: [\d.]+,\d\d \$\. Das zählt nicht als (Gewinn|Verlust)\./);
   await card.scrollIntoViewIfNeeded().catch(() => undefined);
   await shot('22-wallet-verlauf');

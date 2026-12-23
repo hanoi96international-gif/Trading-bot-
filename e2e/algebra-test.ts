@@ -50,6 +50,8 @@ async function deploy(name: string, args: unknown[]): Promise<Contract> {
 const done = async (sent: Promise<{ wait: () => Promise<unknown> }>) => (await sent).wait() as Promise<{ logs: { topics: readonly string[]; address: string }[] }>;
 const sqrtAtTick = (tick: number) => BigInt(Math.round(1.0001 ** (tick / 2) * 2 ** 48)) << 48n;
 
+/** Fixed: an estimate falls short when the transaction lands later than it was made (the pool writes its books then). */
+const GAS = { gasLimit: 12_000_000n };
 const results: string[] = [];
 for (const [name, style] of [
   ['A1: Algebra 1.0 (QuickSwap V3)', 'algebra-1'],
@@ -85,7 +87,7 @@ for (const [name, style] of [
   const around = async (ticks: number): Promise<bigint> => {
     const wide = Math.round(ticks / spacing) * spacing;
     const params = { token0, token1, deployer: ZeroAddress, tickLower: -wide, tickUpper: wide, amount0Desired: 10n ** 22n, amount1Desired: 10n ** 22n, amount0Min: 0n, amount1Min: 0n, recipient: me, deadline: 2n ** 40n };
-    const receipt = await done(npm.mint!(params));
+    const receipt = await done(npm.mint!(params, GAS));
     const npmAddress = await npm.getAddress();
     return BigInt(receipt.logs.find((log) => log.address === npmAddress && BigInt(log.topics[1] ?? 1) === 0n && log.topics.length === 4)!.topics[3]!);
   };
@@ -100,11 +102,11 @@ for (const [name, style] of [
     centre: 0,
     move: async (target) => {
       const from = await tick();
-      await done(target > from ? callee.swapToHigherSqrtPrice!(address, sqrtAtTick(target), me) : callee.swapToLowerSqrtPrice!(address, sqrtAtTick(target), me));
+      await done(target > from ? callee.swapToHigherSqrtPrice!(address, sqrtAtTick(target), me, GAS) : callee.swapToLowerSqrtPrice!(address, sqrtAtTick(target), me, GAS));
       console.log(`Preis bewegt: Tick ${from} -> ${await tick()}`);
     },
     reopen: async () => {
-      await done(npm.decreaseLiquidity!({ tokenId: nearest, liquidity: await liquidityOf(nearest), amount0Min: 0n, amount1Min: 0n, deadline: 2n ** 40n }));
+      await done(npm.decreaseLiquidity!({ tokenId: nearest, liquidity: await liquidityOf(nearest), amount0Min: 0n, amount1Min: 0n, deadline: 2n ** 40n }, GAS));
       await around(1_200);
     },
     earned: async (block) => {

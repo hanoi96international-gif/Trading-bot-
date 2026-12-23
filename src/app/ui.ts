@@ -4114,6 +4114,7 @@ export class AppUi {
       result.rest1 > 0n ? `${formatAmount(result.rest1, info.token1.decimals)} ${info.token1.symbol}` : '',
     ].filter(Boolean);
     this.toast(`Position #${positionLabel(result.tokenId)} angelegt${result.staked ? ` und ${stakedText}` : ''}.${rest.length ? ` Rest im Wallet: ${rest.join(' + ')}.` : ''}`);
+    if (spent.usd === undefined) this.hooks.log.push('info', undefined, `Position #${positionLabel(result.tokenId)}: Der Einsatz ließ sich nicht messen (kein Kurs), Gewinn/Verlust zählt ab dem ersten Wert.`);
     const slot = await this.engine!.addPosition(info.chainId, result.tokenId, info.dex, spent.usd === undefined ? undefined : { at: spent.at, usd: spent.usd });
     // the dialog "Neue Position" offers the width asked for (the grid may have made this position wider)
     this.wantedRange.set(slot.id, plan.rangePercent);
