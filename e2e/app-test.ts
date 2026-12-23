@@ -3734,28 +3734,28 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
     const rows = await topRows.allInnerTexts();
     const aprs = rows.map((row) => Number(/([\d.]+,\d+|\d+)\s%\s*APR/.exec(row)?.[1]?.replace(/\./g, '').replace(',', '.')));
     assert.ok(aprs.every((apr) => apr > 0) && aprs.every((apr, n) => n === 0 || apr <= aprs[n - 1]!), `nach APR: ${aprs}\n${rows.join('\n--\n')}`);
-    assert.ok(rows[0]!.includes('SPY/USDG') && rows[0]!.includes('Uniswap V3') && rows[0]!.includes('mit Stablecoin'), rows[0]);
-    assert.ok(rows.some((row) => row.includes('GLD/USDG')), rows.join('\n'));
+    assert.ok(rows[0]!.includes('USDG/GLD') && rows[0]!.includes('Uniswap V3') && rows[0]!.includes('mit Stablecoin'), rows[0]);
+    assert.ok(rows.some((row) => row.includes('SPY/USDG')), rows.join('\n'));
     assert.ok(!rows.some((row) => /PAXG|XAUt|NVDA/.test(row)), rows.join('\n'));
     assert.equal(await topRows.first().getByRole('button', { name: /^Im Bot anlegen/ }).count(), 1);
     await shot('13m-etf-pools-nach-apr');
     // a pool whose hook keeps a part of every swap says so on its row and on top of the form, before anything is read
     await page.getByRole('button', { name: 'Fonds und Aktien zu Künstliche Intelligenz' }).click();
     const hooked = topRows.filter({ hasText: 'gAIX' });
-    await until('KI-Körbe', async () => (await hooked.count()) === 1 && !(await top.innerText()).includes('GLD/USDG'));
+    await until('KI-Körbe', async () => (await hooked.count()) === 1 && !(await top.innerText()).includes('USDG/GLD'));
     assert.match(await hooked.locator('.hook-fee.strip').innerText(), /^1\s% je Tausch\s+0,7\s% behält der Hook, 0,3\s% die Einzahler$/);
     // the deposits get 0.3 % of the day's volume, not the 1 % a swap costs
-    assert.match(await hooked.innerText(), /6,9\d?\s%/);
+    assert.match(await hooked.innerText(), /6,89\s%/);
     await shot('13n-etf-ki-hook');
     await hooked.getByRole('button', { name: /^Im Bot anlegen/ }).click();
-    const box = page.locator('dialog .hook-fee');
+    const box = page.locator('.dialog .hook-fee');
     await box.first().waitFor();
     const said = await box.first().innerText();
     for (const part of [/1\s%/, /Gebühr je Tausch, mit Hook/, /0,3\s% bekommen die Einzahler, 0,7\s% behält der Betreiber/]) assert.match(said, part);
     const size = await box.locator('.hook-fee-number').first().evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
     assert.ok(size >= 22, `die Zahl steht groß da: ${size} px`);
     await shot('13o-anlegen-hook-gebuehr');
-    await page.locator('dialog').getByRole('button', { name: /Abbrechen|Schließen/ }).first().click();
+    await page.locator('.dialog').getByRole('button', { name: /Abbrechen|Schließen/ }).first().click();
     await page.getByLabel('ETFs suchen').fill('');
     await page.getByLabel('ETFs suchen').press('Enter');
     await until('wieder alle Pools', async () => (await topRows.count()) >= 3);
@@ -3773,8 +3773,9 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
   assert.match(await page.locator('.etf-world-note').innerText(), /MSCI World/);
   // no pool on a world fund: those on the S&P 500 stand in, and the note says why
   await until('S&P-500-Pools statt Welt', async () => /S&P-500-Pools nach APR/i.test(await top.innerText()));
-  assert.match(await top.innerText(), /Auf einen Welt-ETF gibt es keinen Pool mit Ertrag[\s\S]*SPY\/USDG/);
-  assert.ok(!(await top.innerText()).includes('GLD/USDG'));
+  assert.match(await page.locator('.etf-world-note').innerText(), /Pools auf den S&P 500 unten/);
+  assert.match(await top.innerText(), /SPY\/USDG/);
+  assert.ok(!(await top.innerText()).includes('USDG/GLD'));
   await shot('13p-etf-welt');
   await until('VTx ohne Filter', async () => (await page.locator('ol.etf-list').innerText()).includes('VTx'));
   await page.getByRole('button', { name: 'Nur handelbare' }).click();
@@ -3798,12 +3799,12 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
   assert.match(await page.locator('ol.etf-list > li.etf .etf-basket').first().innerText(), /^Korb: \S+ \d+(,\d)? %/);
   await shot('13g-etf-koerbe');
   await etfGroups.getByRole('button', { name: 'Alle', exact: true }).click();
-  await page.getByLabel('Fonds').selectOption('iShares');
+  await page.getByLabel('Fonds', { exact: true }).selectOption('iShares');
   await until('nur iShares', async () => {
     const texts = await etfs.allInnerTexts();
     return texts.length >= 1 && texts.every((text) => text.includes('iShares'));
   });
-  await page.getByLabel('Fonds').selectOption('');
+  await page.getByLabel('Fonds', { exact: true }).selectOption('');
   await page.getByLabel('ETFs suchen').fill('arkb');
   await until('ARKB heißt TBIT', async () => {
     const text = await page.locator('ol.etf-list').innerText().catch(() => '');
@@ -3814,6 +3815,7 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
     const card = (symbol: string) => page.locator('ol.etf-list > li.etf', { has: page.locator('.pool-pair strong', { hasText: new RegExp(`^${symbol}$`) }) });
     await page.getByLabel('ETFs suchen').fill('msci world');
     await until('URTHon', async () => (await card('URTHon').count()) === 1);
+    assert.match(await top.innerText(), /S&P-500-Pools nach APR[\s\S]*Auf einen Welt-ETF gibt es keinen Pool mit Ertrag[\s\S]*SPY\/USDG/i);
     assert.match(await card('URTHon').locator('.etf-untraded').innerText(), /Noch kein DEX-Pool/);
     assert.equal(await card('URTHon').getByRole('button', { name: /kaufen$/ }).count(), 0);
     await page.getByLabel('ETFs suchen').fill('auxite');

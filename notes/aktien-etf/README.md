@@ -34,7 +34,7 @@ Gesucht wurden auch drei bekannte europäische ETFs (iShares Core MSCI World, iS
 Computing). Verglichen mit CoinGecko (4.117 Token der Emittenten), Jupiter, den Verträgen von
 Coinbase und Robinhood und neu mit **DefiLlamas Liste der „Real World Assets“** (8.987 Einträge, die größte Liste).
 
-- **Die drei ETFs gibt es nicht als Token.** Einzige Spur: Ondo hat für die US-Variante des MSCI World (URTH) den Token **URTHon** angelegt
+- **Die drei ETFs gibt es nicht als handelbaren Token.** (Was am nächsten kommt: nächster Abschnitt.) Spur: Ondo hat für die US-Variante des MSCI World (URTH) den Token **URTHon** angelegt
   (Ethereum `0x3be850ca398e9036a78981d4fbc0338303182f19`, BNB Chain `0xdc8b42d2f2d0a6d4fb0663f8cf53df43f1fd9259`), ausgegeben ist
   keiner (`totalSupply` 0). Er steht im Katalog, damit die Suche nach „MSCI World“ den echten findet.
 - **Drei Fälschungen** heißen genauso: Ethereum `0x78a2…5b89` (angeblich 212 Mio. $ im Pool, kein Umsatz) und `0x9e96…eac3`, Robinhood Chain
@@ -61,6 +61,39 @@ Coinbase und Robinhood und neu mit **DefiLlamas Liste der „Real World Assets�
   liegen nur 84 bis 489 $ USDC. Kaufen geht, verkaufen kaum; das steht in der App am Token.
 - **SGLD** („Syncrate Gold“, Base, Uniswap V4): bei DefiLlama 265 Tsd. $, im Pool sind es 3.169 $, ausgegeben 191 Stück, Herausgeber
   nicht prüfbar. Ausgelassen.
+
+## Pools mit Ertrag auf Welt-, KI- und Quanten-Fonds (23.12.2026)
+
+Der Nutzer will vor allem **Pools**, die Ertrag bringen, und hielt die Suche zu Recht für zu schmal. Danach durchsucht: CoinGeckos ganze Liste, alle 14.650
+Einträge von RWA.xyz (Sitemap), DexScreener mit 104 Fondsnamen und rund 180 Kürzeln samt den Endungen der Emittenten, Jupiters Token nach
+70 Themen, DefiLlamas Protokolle der Art „Indexes“ und alle 18.704 Pools, die Seiten der Anbieter, an der Chain die Bestände der
+Index-Token auf sieben Chains, dazu Websuchen. Skript für die Körbe: `koerbe-suche.ts`.
+
+**Kein echter Pool mit Ertrag** auf VT, URTH, ACWI, IWDA/EUNL, VWCE, EFA, VXUS, auch nicht auf QTUM, QNTM, AINF, AIQ, BOTZ oder DTCR. VTx (Vanguard Total World,
+xStocks) kaufen nur Händler über Jupiter, URTHon ist nicht ausgegeben.
+
+**Was am nächsten kommt** (APR so, wie die App sie ordnet; TVL vom 23.12.2026, 18:28 UTC):
+
+| Thema | Pools |
+|---|---|
+| Welt | S&P 500: IVVc/USDC Aero Base 355 Tsd. $, SPYx/SOL Meteora 57,7 Tsd. $, SPY/WETH und SPY/USDG Aero Robinhood Chain 116 und 558 Tsd. $; dazu Japan (EWJB), Korea (EWY), Taiwan (EWTB) und China (FXIon) |
+| KI | SOXXc/USDC Aero Base 431 Tsd. $, BUILDOUT/USDT Uniswap V4 BNB Chain 217 Tsd. $, POWER 301 Tsd. $, PHOTON 51,6 Tsd. $, ROBOTS 222 Tsd. $, gAIX/USDG 233 Tsd. $, FRONTIER/SOL Raydium 85 bis 91 Tsd. $ |
+| Quanten | QUANTUM/SOL Raydium 6,2 Tsd. $; Aktien: IBM/USDC Orca 94 Tsd. $, IBM/USDG 62 Tsd. $, IONQ/USDC Raydium 54 Tsd. $, QUBT/USDC 79 Tsd. $ |
+
+**Neue Körbe, Inhalt an der Chain nachgesehen:**
+- **FRONTIER** (DiversiFi AI Frontier, Solana): Anthropic 25 %, SpaceX 23 %, Meta 21 %, Alphabet 19 %, OpenAI 12 %; gedeckt mit rund 310.000 $, 15.084 Halter.
+- **QUANTUM** (DiversiFi, Solana): GOOGLx 22 %, NVDAx 20 %, Zcash 17 %, NEAR 17 %, QTC 9 %, IBM 6 %, QUBT 6 %, IonQ 3 %; gedeckt mit 34.667 $, 1.537 Halter. Behält
+  0,5 % je Transfer (Token-2022, der Herausgeber kann es ändern), ebenso PRIVACY, JENSEN, CRAMER, MUSK, MAG7, SBF und GTA6.
+- **gAIX** (Goldstein, Robinhood Chain): NVIDIA 14 %, Anthropic, SpaceX und Tesla je 12 %, Microsoft, Meta, Amazon und Alphabet je 11 %, Micron 6 %.
+- Beide Anbieter sind klein und jung; eine Prüfung ihrer Verträge durch Dritte war nicht zu finden.
+
+**Solana-Pools des Katalogs** (`scripts/solana-pools.ts`, `RWA_SOLANA_POOLS`): alle Pools der Token auf Orca, Raydium und Meteora ab 1.000 $, an der Chain gelesen.
+
+**Angebote der Händler über Jupiter (RFQ), Entwurf, nicht gebaut:** `GET lite-api.jup.ag/ultra/v1/order` mit
+`excludeRouters=metis,iris,dflow,okx`, nur `swapType` „rfq“. Das Angebot gilt etwa 54 s, zwei Unterschriften. Zulassen dürfte die App nur ComputeBudget,
+`createIdempotent` des Token-Kontos und genau eine Anweisung von `61DFfeTKM7trxYcPQCM78bJ794ddZprZpAwAnLiwTpYH` mit den Daten
+`a860b7a35c0a28a0` + Betrag hinein, Betrag heraus, Ablauf, Gebühr; abgeschickt wird mit `POST /ultra/v1/execute`. Ondo handelt nur gegen USDC. Von 100 $
+kamen hin und zurück an: AIQon 99,66, BOTZon 99,66, DTCRon 99,67, QTUMon 99,64, IVVon 99,70, VTx 99,62.
 
 ## Coinbase auf Base: Die Adresse beweist den Herausgeber
 

@@ -160,6 +160,14 @@ const FORK_CHAINS: Record<string, ForkChain> = {
         other: '0x0a4Be7073bc336e451082502D768E8D644CA780c',
         address: '0xca9668280f36d33e1f2d4718d7d90a3cbcb84dec9a5959af16a98a9616a2fdeb',
       },
+      // Uniswap V4 with a hook that only sets the fee of every swap: the pool cbBTC/USDG of Fables, without Fables' own
+      // positions (December 2026)
+      {
+        dex: 'uniswap-v4',
+        keys: [0],
+        other: '0xcec185eb182c47d1ba1efc84e6959e18cd620be4',
+        address: '0xf50a897ae1b4dfdac5a8d573f0d0f59c75832b7832b7e631e1192d1e64019039',
+      },
     ],
     // SPY (Robinhood): its largest pool with USDG is Uniswap V4 0.01 % (December 2026)
     swaps: [{ token: '0x117cc2133c37b721f49de2a7a74833232b3b4c0c', symbol: 'SPY', amount: '100', dex: 'uniswap-v4' }],

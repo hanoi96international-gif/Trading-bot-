@@ -185,8 +185,26 @@ Die App rechnet beides auf den Anteil des Pools um.
 
 **Orca und Raydium, wessen Umsatz stimmt?** (23.12.2026, je 60 Pools) Orcas eigene Zahl ist im Median genau die von GeckoTerminal,
 DexScreener zählt dort 0,84 davon. Raydiums eigene ist die von DexScreener; bei WSOL/USDC sind das 0,77 von GeckoTerminal, bei ANT/USDC
-0,86. Über 25 h (alte Positionen, `solana-tag.ts`) lag die Karte bei WSOL/USDC bei 0,68 der Bücher. Messung an den Pool-Konten läuft
-(`solana-umsatz.ts`).
+0,86. Über 25 h (alte Positionen, `solana-tag.ts`) lag die Karte bei WSOL/USDC bei 0,68 der Bücher.
+
+Entschieden hat es eine Messung an den Pool-Konten selbst (`solana-umsatz.ts`, 23.12.2026, 60,3 min, jeder Tausch gezählt). Die Quelle
+über die letzte Stunde, geteilt durch die Zählung an der Chain:
+
+| Pool | GeckoTerminal | DexScreener |
+|---|---|---|
+| Orca SOL/USDC, SOL/ZEC, CBBTC/USDC, ZEC/USDC, JUP/USDC, KMNO/SOL | 0,95 bis 1,01 | 0,5 bis 0,85 |
+| Orca SOL/WHETH, SOL/WBTC, TRUMP/USDC | 0,87 bis 0,92 | ebenso |
+| Orca NVDAX/USDC | 0,48 | 0,14 bis 1,00, schwankt |
+| Raydium WSOL/USDC | 0,93 | 0,79 |
+| Raydium ANT/USDC, MRVL/USDC | 0,90 und 1,00 | 0,94 beim ersten |
+
+Der Zuwachs des Gebühren-Zählers passt zum gezählten Umsatz (1,00 bis 1,06). GeckoTerminal ist also die richtige Quelle für beide, und
+Raydiums eigene Zahl ist zu klein. Was die Zähler jenseits von ±1.000 Ticks buchen, war in 1,3 h nichts (0,0 %): Ausreißer wie auf
+den EVM-Chains spielen dort keine Rolle.
+
+**Rewards bei Orca und Raydium** (23.12.2026): Staking gibt es dort nicht. Rewards stecken im Pool selbst und kommen ohne Zutun. Von Orcas 200 größten
+Pools zahlt gerade nur SOL/bSOL welche (unter 0,2 % im Jahr), bei Raydium 12 konzentrierte Farmen, alle mit unter 2.500 $ im Pool. In der
+APR des Pool-Finders fehlt damit nichts.
 
 Grenzen: Der freie Solana-Knoten gibt keine alten Stände und keine Suche nach Programmkonten heraus. Dort werden Ausreißer nicht
 abgezogen; der Zähler gilt bis zum Dreifachen der Gebühren des Tages. Die Zähler von Thena und Supernova rücken nur bei Tauschen vor.

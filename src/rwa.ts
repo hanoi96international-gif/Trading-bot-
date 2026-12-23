@@ -569,11 +569,9 @@ export function leverageNote(leverage: number): string {
 
 /** For the group "Welt": no token on a world fund has a pool that earns; what comes closest. */
 export const RWA_WORLD_NOTE =
-  'Einen Pool mit Ertrag auf einen Welt-ETF gibt es auf keiner Chain (Stand 23.12.2026, durchsucht: CoinGecko, RWA.xyz, ' +
-  'DexScreener, Jupiter, DefiLlama). VTx (Vanguard Total World) ist mit rund 600.000 $ ausgegeben, wird aber fast nur von ' +
-  'Händlern auf Jupiter gehandelt; von URTHon (iShares MSCI World von Ondo) ist noch kein Stück ausgegeben. Andere Token mit ' +
-  'diesen Namen sind Fälschungen, die App listet nur die echten. Mit Ertrag kommst du einem Welt-ETF am nächsten mit Pools auf ' +
-  'den S&P 500: Der MSCI World besteht zu gut 70 % aus US-Aktien. Dazu passen Japan, Taiwan und Südkorea (Gruppe „Länder“).';
+  'Ein Pool mit Ertrag auf einen Welt-ETF war auf keiner Chain zu finden (Stand 23.12.2026). VTx (Vanguard Total World) kaufen nur Händler über ' +
+  'Jupiter, von URTHon (iShares MSCI World, Ondo) ist noch kein Stück ausgegeben; andere Token mit diesen Namen sind Fälschungen. Am nächsten ' +
+  'kommen die Pools auf den S&P 500 unten: Der MSCI World besteht zu gut 70\u00a0% aus US-Aktien. Dazu passen Japan, Taiwan und Südkorea (Gruppe „Länder“).';
 
 /** Liquidity at which a token counts as tradable on a DEX: a swap of a few hundred dollars moves the price little. */
 export const RWA_TRADABLE_USD = 10_000;

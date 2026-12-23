@@ -207,12 +207,12 @@ export class EtfView {
       { class: 'tag-chips etf-chips', role: 'group', 'aria-label': 'Auswahl' },
       tagChip('Handelbar', 'wave', Boolean(filter.tradableOnly), () => set({ tradableOnly: !filter.tradableOnly }), 'Nur handelbare'),
       tagChip('Mit Ertrag', 'sprout', Boolean(filter.withYield), () => set({ withYield: !filter.withYield }), 'Nur mit Pool, der Ertrag bringt'),
-      tagChip('Krypto-Körbe', 'dice', filter.group === 'index', () => set({ group: filter.group === 'index' ? 'all' : 'index' })),
-      tagChip('Edelmetalle', 'medal', filter.group === 'metals', () => set({ group: filter.group === 'metals' ? 'all' : 'metals' })),
       ...([['KI', 'Künstliche Intelligenz'], ['Quanten', 'Quanten']] as const).map(([label, query]) => {
         const on = (filter.query ?? '').trim().toLowerCase() === query.toLowerCase();
         return tagChip(label, 'layers', on, () => set({ query: on ? '' : query, group: on ? filter.group : 'all' }), `Fonds und Aktien zu ${query}`);
       }),
+      tagChip('Krypto-Körbe', 'dice', filter.group === 'index', () => set({ group: filter.group === 'index' ? 'all' : 'index' })),
+      tagChip('Edelmetalle', 'medal', filter.group === 'metals', () => set({ group: filter.group === 'metals' ? 'all' : 'metals' })),
       tagChip('S&P 500', 'trend', /s&p 500/i.test(filter.query ?? ''), () => {
         const on = /s&p 500/i.test(filter.query ?? '');
         set({ query: on ? '' : 'S&P 500', group: on ? filter.group : 'all' });
@@ -417,7 +417,8 @@ export class EtfView {
     let note: string | null = null;
     if (!pools.length && worldAsked(tokens, filter.group)) {
       pools = fundPools(sp500Funds(this.tokens()), this.hooks.pools, onChain);
-      if (pools.length) note = 'Auf einen Welt-ETF gibt es keinen Pool mit Ertrag. Am nächsten kommen Pools auf den S&P 500: Der MSCI World besteht zu gut 70 % aus US-Aktien.';
+      // the group "Welt" says why above; a search for such a fund has no other place for it
+      if (pools.length) note = filter.group === 'world' ? '' : 'Auf einen Welt-ETF gibt es keinen Pool mit Ertrag. Am nächsten kommen Pools auf den S&P 500: Der MSCI World besteht zu gut 70\u00a0% aus US-Aktien.';
     }
     const box = h('section', { class: 'etf-top', 'aria-label': 'Pools nach APR' });
     if (!pools.length) {
@@ -426,7 +427,7 @@ export class EtfView {
     }
     const shown = this.allPools ? pools : pools.slice(0, POOLS_FIRST);
     const parts = [
-      h('div', { class: 'etf-top-head' }, icon('sprout'), h('h3', {}, note ? 'S&P-500-Pools nach APR' : 'Pools nach APR'), h('span', { class: 'small muted' }, num(pools.length, 0))),
+      h('div', { class: 'etf-top-head' }, icon('sprout'), h('h3', {}, note !== null ? 'S&P-500-Pools nach APR' : 'Pools nach APR'), h('span', { class: 'small muted' }, num(pools.length, 0))),
       note ? h('p', { class: 'small muted' }, note) : null,
       h('ol', { class: 'etf-top-list' }, ...shown.map((entry) => this.topPool(entry))),
       pools.length > POOLS_FIRST
@@ -450,7 +451,7 @@ export class EtfView {
   }
 
   private topPool({ token, pool, apr, stable }: FundPool): HTMLElement {
-    const key = pool.tickSpacing ? `CL${pool.tickSpacing}` : pool.fee ? `${num(pool.fee / 10_000, 2)} %` : '';
+    const key = pool.tickSpacing ? `CL${pool.tickSpacing}` : pool.fee ? `${num(pool.fee / 10_000, 2)}\u00a0%` : '';
     const tag = (text: string, className = '') => h('span', { class: `etf-pool-tag small${className}` }, text);
     return h(
       'li',
@@ -770,7 +771,7 @@ export class EtfView {
     const loading = this.hooks.poolsLoading();
     const best = pools.slice(0, 3);
     const poolRow = ({ pool, apr, stable }: EarningPool) => {
-      const key = pool.tickSpacing ? `CL${pool.tickSpacing}` : pool.fee ? `${num(pool.fee / 10_000, 2)} %` : '';
+      const key = pool.tickSpacing ? `CL${pool.tickSpacing}` : pool.fee ? `${num(pool.fee / 10_000, 2)}\u00a0%` : '';
       return h(
         'li',
         { class: 'etf-pool', 'data-key': pool.id },

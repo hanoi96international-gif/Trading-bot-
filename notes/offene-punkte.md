@@ -11,6 +11,10 @@ Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
    `bots-ui.ts`). Bis dahin: einmal klein kaufen, dann steht der Token zur Auswahl.
 3. **Betrieb ohne Handy** (eigener kleiner Rechner oder Server) und eine **Steuer-Übersicht**.
 
+4. **Angebote der Jupiter-Händler** (RFQ): Damit wären viele Fonds auf Solana kaufbar, die keinen Pool haben (VTx, AIQon, BOTZon, QTUMon,
+   DTCRon …; am 23.12.2026 kamen von 100 $ hin und zurück 99,45 bis 99,70 $ an). Entwurf mit strenger Prüfung der Transaktion in
+   `notes/aktien-etf/README.md`; ohne echtes Geld nicht prüfbar.
+
 „Sind alle ETFs, Körbe, Aktien enthalten?“ (23.12.2026) ist beantwortet und mit 1.66.3 ergänzt (`notes/aktien-etf/README.md`). „APR je Range überall nachrechnen“ und „Wert muss in Dollar angezeigt werden“ (beide 23.12.2026) sind mit 1.66.2 erledigt, die
 technischen Reste davon mit 1.66.3; was erst mit der Zeit prüfbar ist, steht in Teil 4.
 
@@ -29,7 +33,9 @@ Alle Schritte zum Mitmachen: `notes/anleitung-nutzer.md`.
 
 Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Kopien der Chains.
 
-- **Neu in 1.66.3:** „ETF & Aktien“: Suche nach „MSCI World“ (URTHon mit „Noch kein DEX-Pool“), nach „Auxite“ (Warnung auf der Karte), nach
+- **Neu in 1.66.3:** „ETF & Aktien“ → „Pools nach APR“, Knöpfe „KI“ und „Quanten“. Einen Uniswap-V4-Pool mit Hook öffnen (gAIX/USDG auf der Robinhood
+  Chain): Steht die Gebühr groß da, bevor du etwas einträgst? Klein anlegen und wieder auflösen. QUANTUM/SOL auf Raydium ebenso.
+  Suche nach „MSCI World“ (URTHon mit „Noch kein DEX-Pool“), nach „Auxite“ (Warnung auf der Karte), nach
   „CETES“ (Pool auf Base) und nach „Palantir“ (auch auf Ink).
   Reiter Pools: ins Suchfeld tippen, während oben noch geladen wird. „lädt …“ muss verschwinden und „Aktualisieren“
   wieder gehen, ohne das Feld zu verlassen.
@@ -121,7 +127,8 @@ Prüfung des Relay-Schlüssels, Bridge von Solana aus mit Schlüssel.
 
 Erledigt in 1.66.3: Ausreißer im Zähler von Algebra-Pools, Anteil der Positionen bei QuickSwap und Camelot aus dem Pool, stehendes
 „lädt …“ bei aktivem Suchfeld (daran brach ein App-Test von vieren ab), neue Positionen nach einer Zeit ohne Netz schneller gefunden,
-Raydiums Umsatz mit dem von GeckoTerminal, Listen mit DefiLlama verglichen.
+Raydiums Umsatz mit dem von GeckoTerminal (an der Chain nachgezählt), Listen mit DefiLlama und zehn weiteren Quellen verglichen, ETF-Pools
+nach APR, Körbe auf KI und Quanten, Uniswap-V4-Pools mit Hook (`notes/hooks/README.md`), Token mit Transfergebühr.
 
 Erledigt in 1.66.2: „APR je Range“ auf allen Chains gegen die Bücher der Pools, Beträge immer in Dollar, Schalter „Automatisch
 rebalancen“ im Solana-Formular.
@@ -151,6 +158,6 @@ bei Jupiter, Preis im Pool gegen den Markt vor dem Anlegen.
 
 Wartezeit bleibt 30 s (Nutzer, 21.12.2026); delta-neutrale Position, asymmetrische Range, Volatilitäts-Pause
 (gemessen, kein Plus); Neuaufstellen ohne Tausch, andere Regeln für Portfolio-Trader und Sparplan (22.12.2026, kein Plus); Arbitrage/MEV, Sniping, Copy-Trading, Grid-Trading; Hydrex, Alien Base, Arrowfarm, Metric;
-Uniswap-V4-Pools mit Hook-Rechten an den Beträgen; ETH/WETH-Pools. Seit 1.60.0 auch: V4-Pools mit Hook im Pool-Finder (die
-erlaubten zahlen fast alle 1 bis 6 %), Trader Joe (27 Pools, 3,7 Mio. $ TVL, eigenes Modell), Logos aus `app.js`
+Uniswap-V4-Pools, deren Hook bei Ein- und Auszahlungen mitredet oder mehr als 3 % je Tausch nimmt; ETH/WETH-Pools. (V4-Pools mit den
+übrigen Hooks sind seit 1.66.3 drin, auf Wunsch des Nutzers.) Seit 1.60.0 auch: Trader Joe (27 Pools, 3,7 Mio. $ TVL, eigenes Modell), Logos aus `app.js`
 auslagern (nur 40 ms).

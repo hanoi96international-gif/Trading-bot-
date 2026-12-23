@@ -536,7 +536,8 @@ tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“
 **Neu in 1.66.3:**
 - **Uniswap-V4-Pools mit Hook** stehen jetzt in der Liste, und der Bot kann dort anlegen. Ein Hook ist ein Zusatzvertrag, der bei jedem
   Tausch mitredet. Bisher ließ die App alle solchen Pools weg. Die Regel steht unter „Uniswap V4“: Bei Ein- und Auszahlungen
-  darf der Hook nichts zu sagen haben, und ein Tausch darf höchstens 3 % kosten. HOOK_ZAHLEN
+  darf der Hook nichts zu sagen haben, und ein Tausch darf höchstens 3 % kosten. Das sind am 23.12.2026
+  53 Pools ab 10.000 $, zum Beispiel HYPE/USDC auf Unichain, cbHYPE/USDC auf Base oder BUILDOUT/USDT auf der BNB Chain.
 - **Was der Hook kostet, siehst du sofort:** Auf der Karte steht ein farbiger Streifen („1 % je Tausch · 0,7 % behält der Hook, 0,3 % die
   Einzahler“), beim Anlegen oben ein Kasten mit der Zahl in groß, in der letzten Frage dazu der Betrag in Dollar für deinen
   Tausch, und an der Position bleibt der Streifen stehen. Die App misst das an der Chain, sie glaubt keiner Quelle. Die APR rechnet
