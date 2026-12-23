@@ -4432,7 +4432,7 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
       localStorage.setItem('__gldxMeteora', '1');
     });
     await refreshFinder(finder);
-    await until('Liste mit dem Meteora-Pool', async () => /16 Einträge von DefiLlama/.test(await finder.innerText()), 120);
+    await until('Liste mit dem Meteora-Pool', async () => /18 Einträge von DefiLlama/.test(await finder.innerText()), 120);
     await gotoTab('Positionen');
     const solHint = page.locator('section.solana-position .pool-hint');
     await until('Hinweis auf den besseren Pool', async () => /Besserer Pool für GLDx\/USDC/.test(await solHint.innerText().catch(() => '')), 30);

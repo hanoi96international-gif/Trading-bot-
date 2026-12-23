@@ -125,20 +125,21 @@ Hyperliquid-Aktionen an der echten Börse, Durchsicht des Codes von 1.64.0 (zwei
 Erledigt in 1.66.0: Aktien und fehlende Fonds (`notes/aktien-etf/README.md`), Risiko des Portfolio-Traders auf der Karte,
 Prüfung des Relay-Schlüssels, Bridge von Solana aus mit Schlüssel.
 
+6. **Suche nach Fables-Positionen auf einem neuen Gerät** dauert etwa 2,5 min (139 Abfragen der Logs, eine je Hook und 10 Mio. Blöcke, und
+   die Robinhood Chain wächst schnell). Eine Abfrage für alle 13 Hooks zugleich (`address` als Liste) käme mit etwa 11 aus
+   (`scanFablesRanges` in `src/fables.ts`; den gemerkten Stand je Hook dabei beachten).
+
 Erledigt in 1.66.3: Ausreißer im Zähler von Algebra-Pools, Anteil der Positionen bei QuickSwap und Camelot aus dem Pool, stehendes
 „lädt …“ bei aktivem Suchfeld (daran brach ein App-Test von vieren ab), neue Positionen nach einer Zeit ohne Netz schneller gefunden,
 Raydiums Umsatz mit dem von GeckoTerminal (an der Chain nachgezählt), Listen mit DefiLlama und zehn weiteren Quellen verglichen, ETF-Pools
-nach APR, Körbe auf KI und Quanten, Uniswap-V4-Pools mit Hook (`notes/hooks/README.md`), Token mit Transfergebühr.
+nach APR, Körbe auf KI und Quanten, Uniswap-V4-Pools mit Hook (`notes/hooks/README.md`), Token mit Transfergebühr (Hinweis auf jeder Karte),
+Solana-Wallet sofort nach der Einrichtung, Pool-Finder ohne Neuaufbau bei jeder Solana-Abfrage.
 
 Erledigt in 1.66.2: „APR je Range“ auf allen Chains gegen die Bücher der Pools, Beträge immer in Dollar, Schalter „Automatisch
 rebalancen“ im Solana-Formular.
 
 Erledigt in 1.66.1: APR aller Pools gegen Chain, Handel und Bücher der Pools geprüft und berichtigt, Meteora-Pools ohne Route
 bei Jupiter, Preis im Pool gegen den Markt vor dem Anlegen.
-6. **Suche nach Fables-Positionen auf einem neuen Gerät** dauert etwa 2,5 min (139 Abfragen der Logs, eine je Hook und 10 Mio. Blöcke, und
-   die Robinhood Chain wächst schnell). Eine Abfrage für alle 13 Hooks zugleich (`address` als Liste) käme mit etwa 11 aus
-   (`scanFablesRanges` in `src/fables.ts`; den gemerkten Stand je Hook dabei beachten).
-
 ## 5. Fehlende Prüfungen mit echten Verträgen
 
 - Perps und Funding-Carry: Signaturen und Lesen sind an der echten Börse geprüft (`npm run check:hyperliquid`,
