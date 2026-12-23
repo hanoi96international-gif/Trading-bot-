@@ -78,6 +78,8 @@ export const TEST_POOLS = {
   solBsol: { dex: 'orca', address: '8phK65jxmTPEN158xLgSr4oZvssw9SyTErpNZj3g7px4' },
   /** SOL/USDC, Raydium CLMM with a RAY reward (ended on mainnet; the test lets it run again). */
   solUsdc: { dex: 'raydium', address: '3ucNos4NbumPLZNWztqGHNFFgkHeRMBQAVemeeomsUxv' },
+  /** QUANTUM/SOL, Raydium CLMM: a Token-2022 token that keeps 0.5 % of every transfer. */
+  quantumSol: { dex: 'raydium', address: 'Br1S43TBmmsutYZJrcXHAHovZyeWEB9bvgwBSRhEd9pS' },
 } as const;
 
 /** Meteora DLMM pairs of their snapshot. */

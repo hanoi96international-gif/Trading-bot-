@@ -20,6 +20,7 @@
     "e2e:uniswap-v4": "tsx e2e/uniswap-v4-test.ts",
     "e2e:solana": "tsx e2e/solana-artefakte.ts && tsx e2e/solana-clmm-test.ts && tsx e2e/solana-meteora-test.ts && tsx e2e/solana-positions-test.ts && tsx e2e/solana-meteora-positions-test.ts",
     "e2e:uniswap-v4-fork": "tsx e2e/uniswap-v4-fork.ts",
+    "e2e:hook-fork": "tsx e2e/hook-fork.ts",
     "e2e:algebra": "tsx e2e/algebra-test.ts",
     "e2e:algebra-fork": "tsx e2e/algebra-fork.ts",
     "e2e:pharaoh-fork": "tsx e2e/pharaoh-fork.ts",

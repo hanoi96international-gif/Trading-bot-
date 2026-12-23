@@ -12,9 +12,10 @@
 //
 //   NODE_USE_ENV_PROXY=1 npx tsx scripts/rwa-katalog.mjs [--nur-neue] [cache-folder]
 //
-// --nur-neue: only adds the funds the two issuers' chains have and the catalog has not, with their pools, and corrects
-// the liquidity of those whose pools do not count (against a token nobody knows, or with hardly any of the fund in them:
-// src/screener.ts); everything else stays as it is (quick, and needs no CoinGecko).
+// --nur-neue: only adds the funds the two issuers' chains have and the catalog has not, with their pools, corrects the
+// liquidity of those whose pools do not count (against a token nobody knows, or with hardly any of the fund in them:
+// src/screener.ts), and enters every pool the listed ones got since; everything else stays as it is (quick, and needs no
+// CoinGecko).
 // (tsx: the pool check uses the app's DEX code from src/.) Needs api.coingecko.com, api.dexscreener.com and the RPCs
 // below. CoinGecko allows only a few requests a minute: the
 // script waits between them and keeps every answer in the cache folder (default: a temporary folder), so a second run
@@ -25,12 +26,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Interface } from 'ethers';
 import { RWA_POOLS as LAST_POOLS, RWA_TOKENS as LAST_TOKENS } from '../src/rwa-data.ts';
+import { SOLANA_STOCKS } from '../src/solana-list-data.ts';
 import { coinbaseTokens } from './coinbase-tokens.mjs';
 import { dexscreenerTokens } from './dexscreener.mjs';
 import { jupiterAssets } from './jupiter.mjs';
 import { robinhoodTokens } from './robinhood-tokens.mjs';
 import { FUND, PHYSICAL, isCompany, leverageOf } from './rwa-namen.mjs';
 import { checkPools } from './rwa-pools.ts';
+import { solanaPools } from './solana-pools.ts';
 import { HAND_TOKENS } from './weitere-token.mjs';
 import { llamaLiquidity, wrappedXstocks } from './wrapped-xstocks.mjs';
 
@@ -530,15 +533,22 @@ for (const { issuer, chain, name: place, read } of [
 
 // ------------------------------------------------------------------ what none of these sources has
 
+/** What the baskets entered by hand hold (their contracts tell it in no way read here). */
+const handBaskets = new Map();
 {
-  const known = new Set([...(ONLY_NEW ? LAST_TOKENS : []), ...entries].flatMap((entry) => entry.chains.map((row) => `${row.chainId}:${row.address}`)));
-  for (const { id, symbol, name, issuer, chains: contracts } of HAND_TOKENS.filter((token) => token.kind !== 'stock')) {
+  const before = [...(ONLY_NEW ? LAST_TOKENS : []), ...entries];
+  const known = new Set(before.flatMap((entry) => entry.chains.map((row) => `${row.chainId}:${row.address}`)));
+  const ids = new Set(before.map((entry) => entry.id ?? entry.coin.id));
+  for (const { id, symbol, name, issuer, chains: contracts, solana, solanaIcon, group, basket } of HAND_TOKENS.filter((token) => token.kind !== 'stock')) {
     const chains = Object.entries(contracts).map(([chainId, address]) => ({ ...Object.values(CHAINS).find((chain) => chain.chainId === chainId), address }));
-    if (chains.some((row) => known.has(`${row.chainId}:${row.address}`))) continue;
+    if (ids.has(id) || chains.some((row) => known.has(`${row.chainId}:${row.address}`))) continue;
     // the symbol as the contract says it ("deHYB")
-    const coin = { id, symbol, name, exact: true };
-    const ticker = tickerOf(coin, issuer);
-    entries.push({ coin, issuer, kind: kindOf(coin, ticker), ticker, name, provider: providerOf(coin, ticker, issuer), ucits: false, leverage: leverageOf(name, ticker), fromChain: true, chains });
+    const coin = { id, symbol, name, exact: true, ...(solana ? { solana } : {}), ...(solanaIcon ? { solanaIcon } : {}) };
+    // a basket follows no fund ("MAG7", "GTA6" are no tickers)
+    const ticker = basket ? undefined : tickerOf(coin, issuer);
+    const provider = basket ? undefined : providerOf(coin, ticker, issuer);
+    entries.push({ coin, issuer, kind: group ?? kindOf(coin, ticker), ticker, name, provider, ucits: false, leverage: basket ? undefined : leverageOf(name, ticker), fromChain: true, chains });
+    if (basket) handBaskets.set(id, basket);
   }
 }
 
@@ -592,17 +602,27 @@ for (const [chainId, addresses] of byChain) {
 /** The app reads the live numbers of tokens from this liquidity on (RWA_LIVE_MIN_USD in src/rwa.ts). */
 const LIVE_MIN_USD = 1_000;
 if (ONLY_NEW) {
-  const rows = LAST_TOKENS.flatMap((token) => token.chains.map((chain) => ({ token, chain }))).filter(({ chain }) => chain.liquidityUsd >= LIVE_MIN_USD);
+  const rows = LAST_TOKENS.flatMap((token) => token.chains.map((chain) => ({ token, chain })));
   for (const chainId of new Set(rows.map(({ chain }) => chain.chainId))) {
     const here = rows.filter(({ chain }) => chain.chainId === chainId);
-    // only the tokens with a doubtful first pool cost a call of their own
-    const tokens = await dexscreenerTokens(cached, chainId, here.map(({ chain }) => chain.address), undefined, 0, 0);
+    // every pool of the tokens with one: new ones join the catalog's
+    const tokens = await dexscreenerTokens(cached, chainId, here.map(({ chain }) => chain.address));
     for (const { token, chain } of here) {
       const live = tokens.get(chain.address);
-      if (!live || live.known >= LIVE_MIN_USD || live.liquidity < LIVE_MIN_USD) continue;
-      console.log(`kein echter Pool auf ${chainId}: ${token.symbol} (${Math.round(live.liquidity)} $, ${live.pairs.length} Pools)`);
-      chain.liquidityUsd = Math.round(live.known);
-      delete chain.volumeUsd;
+      if (!live) continue;
+      // those the catalog has were checked before
+      for (const pair of live.pairs) if (pair.liquidityUsd >= POOL_MIN_USD && !LAST_POOLS.some((pool) => pool.chainId === chainId && pool.address === pair.address.toLowerCase())) screenedPairs.push({ chainId, ...pair });
+      if (chain.liquidityUsd < LIVE_MIN_USD) {
+        // the app reads the live numbers every hour only of tokens the catalog knows with a pool: one has opened since
+        if (live.known < LIVE_MIN_USD) continue;
+        console.log(`erster Pool auf ${chainId}: ${token.symbol} (${Math.round(live.known)} $)`);
+        chain.liquidityUsd = Math.round(live.known);
+        if (live.volume) chain.volumeUsd = Math.round(live.volume);
+      } else if (live.known < LIVE_MIN_USD && live.liquidity >= LIVE_MIN_USD) {
+        console.log(`kein echter Pool auf ${chainId}: ${token.symbol} (${Math.round(live.liquidity)} $, ${live.pairs.length} Pools)`);
+        chain.liquidityUsd = Math.round(live.known);
+        delete chain.volumeUsd;
+      } else continue;
       token.chains.sort((a, b) => b.liquidityUsd - a.liquidityUsd);
     }
   }
@@ -619,8 +639,10 @@ const cachedPool = async (name, read) => {
 };
 // fees above 3 % (some V4 pools ask up to 50 %) are traps: the pool finder leaves them out too (MAX_FEE)
 const checked = (await checkPools(screenedPairs, RPCS, cachedPool)).filter((pool) => pool.fee <= 30_000);
-const poolKey = (pool) => `${pool.chainId}:${pool.address}`;
-const kept = ONLY_NEW ? LAST_POOLS.filter((pool) => !checked.some((other) => poolKey(other) === poolKey(pool))) : [];
+const kept = ONLY_NEW ? LAST_POOLS : [];
+if (ONLY_NEW) {
+  for (const pool of checked) console.log(`neuer Pool: ${pool.chainId} ${pool.dex} ${pool.address} ${pool.tokens.join('/')} ${pool.fee / 10_000} %`);
+}
 const pools = [...kept, ...checked].sort(
   (a, b) => a.chainId.localeCompare(b.chainId) || a.address.localeCompare(b.address),
 );
@@ -721,7 +743,7 @@ async function basketOf(entry) {
   return undefined;
 }
 
-const baskets = new Map();
+const baskets = new Map(handBaskets);
 for (const entry of entries) {
   const basket = await basketOf(entry);
   if (basket?.length) baskets.set(entry.coin.id, basket);
@@ -802,17 +824,37 @@ const logos = new Map();
 for (const token of out) if (token.ticker && token.image && !logos.has(token.ticker)) logos.set(token.ticker, token.image);
 for (const token of written) if (token.ticker && !token.image && !token.solanaIcon && logos.has(token.ticker)) token.image = logos.get(token.ticker);
 
+// ------------------------------------------------------------------ pools on Solana the app can open a position in
+
+/** The other token of a pool that counts: SOL, dollars, euros, bitcoin, staked SOL, the catalog's own and stocks. */
+const PARTNERS = [
+  'So11111111111111111111111111111111111111112',
+  'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+  'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
+  '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH',
+  '2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo',
+  'USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB',
+  'HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr',
+  'cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij',
+  'J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn',
+];
+const solanaMints = out.map((token) => token.solana?.address).filter(Boolean);
+const solanaCatalogPools = await solanaPools(solanaMints, new Set([...PARTNERS, ...solanaMints, ...SOLANA_STOCKS.map((row) => row[0])]), POOL_MIN_USD, cached);
+console.log(`Solana: ${solanaCatalogPools.length} Pools von ${solanaMints.length} Token`);
+
 const today = new Date().toISOString().slice(0, 10);
 writeFileSync(
   OUT,
   `// Generated by scripts/rwa-katalog.mjs on ${today} from CoinGecko (categories, addresses), DexScreener (liquidity\n` +
     `// on DEXes and on Solana at that time, the tokens' pools), the pools' contracts (those the bot can manage) and the\n` +
     `// index tokens' contracts (baskets). Do not edit by hand: run the script again.\n` +
-    `import type { RwaPool, RwaToken } from './rwa.ts';\n\n` +
+    `import type { RwaPool, RwaSolanaPool, RwaToken } from './rwa.ts';\n\n` +
     `export const RWA_SNAPSHOT_DATE = '${today}';\n\n` +
     `export const RWA_TOKENS: readonly RwaToken[] = ${JSON.stringify(out, null, 1).replace(/\n\s*/g, ' ').replace(/\{ "id"/g, '\n  { "id"')};\n\n` +
     `/** Pools of these tokens the bot can manage (checked on the chains), from ${POOL_MIN_USD} $ liquidity on. */\n` +
-    `export const RWA_POOLS: readonly RwaPool[] = ${JSON.stringify(pools, null, 1).replace(/\n\s*/g, ' ').replace(/\{ "chainId"/g, '\n  { "chainId"')};\n`,
+    `export const RWA_POOLS: readonly RwaPool[] = ${JSON.stringify(pools, null, 1).replace(/\n\s*/g, ' ').replace(/\{ "chainId"/g, '\n  { "chainId"')};\n\n` +
+    `/** Pools of these tokens on Solana the app can open a position in, from ${POOL_MIN_USD} $ liquidity on. */\n` +
+    `export const RWA_SOLANA_POOLS: readonly RwaSolanaPool[] = ${JSON.stringify(solanaCatalogPools, null, 1).replace(/\n\s*/g, ' ').replace(/\{ "address"/g, '\n  { "address"')};\n`,
 );
 const kinds = {};
 for (const entry of out) kinds[entry.kind] = (kinds[entry.kind] ?? 0) + 1;

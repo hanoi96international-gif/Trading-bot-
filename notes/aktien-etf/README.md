@@ -26,9 +26,9 @@ Robinhood und Coinbase.
 App nicht hat (Sui, Celo, TON, Plasma, Monad: zusammen unter etwa 1 Mio. $), Pools von Metric, Fälschungen gleichen
 Namens (auf der Robinhood Chain MCD „Meridian Capital“ und NET „NetNet“, auf Ethereum GME, MSTR, FXI) und Ondos MCDon auf BNB
 Chain (`0x995add4ba29a628a57930a8a185c62ca044ec090`): echt, aber die 59 Tsd. $ lagen in einem Pool gegen einen unbekannten
-Token, gegen bekannte sind es etwa 2.600 $.
+Token, gegen bekannte sind es etwa 2.600 $. (Seit dem 23.12.2026 liegen in einem V4-Pool 46.523 echte USDT: aufgenommen.)
 
-## Nachgeprüft am 23.12.2026: noch immer nicht alles, aber fast alles Handelbare
+## Nachgeprüft am 23.12.2026: noch immer nicht alles
 
 Gesucht wurden auch drei bekannte europäische ETFs (iShares Core MSCI World, iShares AI Infrastructure, VanEck Quantum
 Computing). Verglichen mit CoinGecko (4.117 Token der Emittenten), Jupiter, den Verträgen von
@@ -41,8 +41,20 @@ Coinbase und Robinhood und neu mit **DefiLlamas Liste der „Real World Assets�
   `0xa79d…b497`. Echte Ondo-Token sind Proxys mit Ondos Beacon (Slot `0xa3f0ad74…3d50`): Ethereum
   `0x985462c9aa4d6c3ad59ae6e1e9c0c11347ed1598`, BNB Chain `0xc046b05a920e4b412815934dd8e58904dda73315`, Robinhood Chain
   `0xc6fbc077d53d01f73e3195b2b916fd95555ba222`.
-- **DefiLlamas Beträge in Pools täuschen:** 278 Einträge mit mindestens 1.000 $ in DEXen fehlten der App. Nachgesehen sind das vor allem Köder
-  gegen Fantasie-Token (DELLB und INTWB: 30 Tsd. $ gegen „DDD“, davon gut 500 $ echt), Kreditmärkte, Zins-Token und Metric-Pools.
+- **Stichproben reichten nicht.** Nach rund 40 Stichproben sah es so aus, als fehle fast nichts. Die ganze Prüfung (jede Adresse, jedes Kürzel)
+  fand mehr:
+  1. **Alle 1.450 Verträge der Listen** bei DexScreener: 399 haben einen Pool. Fünf standen mit unter 1.000 $ im Katalog und haben jetzt echte
+     Pools (CETES auf Base 92.173 $, XAUt0 auf Ink 20.598 $, STT 15.904 $, TGLD 2.481 $, AMKT 1.547 $). Die App las sie nicht, weil sie
+     nur Token ab 1.000 $ im Katalog abfragt. Seitdem fragt sie die übrigen einmal am Tag (`askQuiet` in `stock-market.ts`, 42 Abfragen),
+     und `--nur-neue` trägt erste Pools ein.
+  2. **544 Kürzel aus DefiLlamas Liste** mit Geld in DEXen an Adressen, die der App fehlten: 465 Treffer mit Pool ab 1.000 $, davon 82 echt
+     (bewiesen an der Chain: Ondos Beacon, `asset()` der Hülle, Coinbases Nummer, Robinhoods Fabrik, oder in CoinGecko). Nach den Regeln
+     unten hatten davon 14 mindestens 5.000 $. Der Rest ist zu klein oder Köder: Rund 29.974 $ gegen „DDD“ stehen bei 24 Token in gleicher Höhe.
+- **Umhüllte xStocks auf Ink fehlten ganz** (Uniswap V4 gegen wSPYx, V3 gegen USDG, 53 bis 245 Tsd. $): DefiLlamas Pools kennen sie
+  nicht, und nur von dort kamen die Kandidaten. Eine Hülle hat meist auf jeder Chain dieselbe Adresse. `wrapped-xstocks.mjs` probiert
+  deshalb jede bekannte auf allen sechs Chains (auch Ethereum und BNB Chain); so kamen auch wTTWOx, wPOPMTx und wXIAOx dazu.
+- **Draußen geblieben, obwohl echt:** ST0x auf der Robinhood Chain (wtHOOD, wtDIS, wtSPYM, 5 bis 24 Tsd. $ auf „Up“) und ANTx auf Mantle (Merchant Moe):
+  In diesen DEXen tauscht die App nicht.
 - **DefiLlamas Seite weist Skripte ab** (403, auch die Datendateien `_next/data`). Sie ist deshalb keine Quelle der Skripte, sondern war
   ein einmaliger Vergleich. Nicht umgehen. Was sie als einzige kannte, steht von Hand in `scripts/weitere-token.mjs`.
 - **Auxite** (Gold, Silber, Platin, Palladium auf Base, Pools auf Aero): Kurse passen zum Metall (115,4 $ je Gramm Gold), aber in den Pools
@@ -116,7 +128,7 @@ NODE_USE_ENV_PROXY=1 node scripts/solana-liste.mjs <ordner>
 ```
 
 Nur neue Token von Coinbase und Robinhood nachtragen, ohne CoinGecko (Minuten; die Token-Liste liest dabei auch die
-Liquidität neu, der Katalog der Fonds behält seine):
+Liquidität neu, der Katalog der Fonds behält seine und trägt alle neuen Pools seiner Token ein):
 
 ```bash
 NODE_USE_ENV_PROXY=1 npx tsx scripts/token-liste.mjs --nur-neue <neuer ordner>

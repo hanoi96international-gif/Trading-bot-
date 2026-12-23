@@ -30,6 +30,7 @@ import type { BookGrowth } from './pool-books.ts';
 import { rangeFromPercent, sqrtPriceAtTick, sqrtPriceX96ToNumber } from './math.ts';
 import { isStableSymbol } from './prices.ts';
 import { binsForPercent } from './solana/meteora-dlmm.ts';
+import type { HookFee } from './uniswap-v4.ts';
 
 const YEAR_SECONDS = 365 * 24 * 3600;
 const DAY_SECONDS = 86_400;
@@ -1173,6 +1174,8 @@ export interface PoolDepth {
   /** The pool's address (Uniswap V4: its id) and its swap fee now, in millionths. */
   address?: string;
   fee?: number;
+  /** Uniswap V4 pool with a hook: what a swap there costs now, and what of it the hook keeps. */
+  hook?: HookFee;
   /** The share of the swap fee its positions get, read at the pool. */
   lpFeeShare?: number;
   /** What a unit of liquidity in range earned in fees over the last day, by the pool's books (src/pool-books.ts). */

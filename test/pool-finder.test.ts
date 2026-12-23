@@ -6,6 +6,7 @@ import type { AppPlatform, ApiRequest } from '../src/app/device.ts';
 import { DexPages } from '../src/app/dex-pages.ts';
 
 const opportunities = readFileSync(new URL('./fixtures/merkl-opportunities.json', import.meta.url), 'utf8');
+const ZERO = '0x0000000000000000000000000000000000000000';
 const BOLD = '0x5d0ed52610c76d7bf729130ce7ddc0488b2f4bd0a0db1f12adbe6a32deaff893';
 
 function platform(asked: string[]): AppPlatform {
@@ -25,13 +26,20 @@ test("pool finder: Merkl's Uniswap V4 pools are checked on the chain, KyberSwap 
   const looked: string[] = [];
   const finder = new PoolFinder(platform(asked), () => undefined, undefined, undefined, async (chainId, poolId) => {
     looked.push(`${chainId}:${poolId}`);
-    // BOLD/USDC without a hook, ETH/AUTO with one
-    return poolId === BOLD ? '0x0000000000000000000000000000000000000000' : '0x0000000000000000000000000000000000000ac4';
+    // BOLD/USDC without a hook, ETH/AUTO with one that has a say in deposits
+    return { currency0: '', currency1: '', fee: 3000, hooks: poolId === BOLD ? ZERO : '0x0000000000000000000000000000000000000ac4' };
   });
   await finder.refresh();
   assert.deepEqual(finder.state().pools.map((pool) => pool.pair).sort(), ['BOLD/USDC', 'PAXG/USDC', 'SPC/USDC']);
   assert.ok(looked.includes(`1:${BOLD}`));
   assert.equal(asked.filter((url) => url.includes('kyberswap') && url.toLowerCase().includes(BOLD)).length, 0, 'KyberSwap not asked for a pool the chain knows');
+
+  // a hook the bot can live with: listed, with the positions' part of the fee and what a swap costs
+  const hook = { hook: '0x00000000000000000000000000000000000010cc', lpPips: 3000, hookPips: 7000, totalPips: 10_000 };
+  const hooked = new PoolFinder(platform([]), () => undefined, undefined, undefined, async () => ({ currency0: '', currency1: '', fee: 0x800000, hooks: hook.hook, hook }));
+  await hooked.refresh();
+  const bold = hooked.state().pools.find((pool) => pool.pair === 'BOLD/USDC')!;
+  assert.deepEqual([bold.fee, bold.hook], [3000, hook]);
 
   // the chain does not know it and KyberSwap does not answer: left out, the others stay
   const without = new PoolFinder(platform([]), () => undefined, undefined, undefined, async () => {
@@ -89,7 +97,7 @@ test('pool finder: started without a network it reads the lists again by itself'
   const online = platform(asked);
   let down = true;
   const offline = { ...online, request: async (request: ApiRequest, timeoutMs: number) => (down ? { status: 0, body: '' } : online.request!(request, timeoutMs)) } as AppPlatform;
-  const finder = new PoolFinder(offline, () => undefined, undefined, undefined, async () => '0x0000000000000000000000000000000000000000', undefined, undefined, 20);
+  const finder = new PoolFinder(offline, () => undefined, undefined, undefined, async () => ({ currency0: '', currency1: '', fee: 3000, hooks: ZERO }), undefined, undefined, 20);
   await finder.refresh();
   assert.match(finder.state().error ?? '', /Pool-Listen nicht geladen/);
   down = false;

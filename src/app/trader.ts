@@ -41,8 +41,13 @@ import {
   type SignedPermit,
   signPermit,
   withPositionManagerPermits,
+  type HookFee,
   type PoolKey,
+  DYNAMIC_FEE_FLAG,
+  MAX_HOOK_SWAP_COST_PIPS,
   UniswapV4,
+  hookLeavesLiquidityAlone,
+  pipsText,
   candidateKeys,
   depositData,
   isNativeCurrency,
@@ -67,7 +72,7 @@ import { approveCalls, sendAndWait } from './tx.ts';
 import { type WalletHome, formatAmount, shortError } from './wallet-home.ts';
 
 export class TradeError extends Error {}
-/** A Uniswap V4 pool that exists only with a hook: the bot does not manage it, the finder leaves it out. */
+/** A Uniswap V4 pool whose hook keeps the bot out (or is not known): the finder leaves it out. */
 export class HookedPoolError extends TradeError {}
 
 const WETH_ABI = ['function deposit() payable', 'function withdraw(uint256 amount)'];
@@ -223,6 +228,8 @@ export interface PoolInfo {
   tickSpacing: number;
   /** Fee of the pool in millionths (Aero: the current dynamic fee). */
   fee: number;
+  /** Uniswap V4 pool with a hook: what a swap there costs, and what of it the hook keeps. */
+  hook?: HookFee;
   token0: TokenRef;
   token1: TokenRef;
   /** In the wallet; with ETH where one of the tokens is wrapped ETH (minus the gas reserve). */
@@ -252,6 +259,8 @@ interface LocatedPool {
   v4Key?: PoolKey;
   tickSpacing: number;
   fee: number;
+  /** Uniswap V4 pool with a hook: what a swap there costs. */
+  hook?: HookFee;
   sqrtPriceX96: bigint;
   tick: number;
   address0: string;
@@ -887,6 +896,7 @@ export class Trader {
       v4Key: found.v4Key,
       tickSpacing: found.tickSpacing,
       fee: found.fee,
+      ...(found.hook ? { hook: found.hook } : {}),
       token0,
       token1,
       balance0: raw0 + (ethFor === 0 ? ethAvailable : 0n),
@@ -954,6 +964,7 @@ export class Trader {
       ...(held0 !== undefined && held1 !== undefined ? { held0, held1 } : {}),
       address: found.pool,
       fee: found.fee,
+      ...(found.hook ? { hook: found.hook } : {}),
       ...(lpFeeShare !== undefined ? { lpFeeShare } : {}),
       ...(growth ? { growth } : {}),
     };
@@ -1135,16 +1146,19 @@ export class Trader {
     for (const pool of pools) if (pool && (!found || pool.liquidity > found.liquidity)) found = pool;
     if (!found) {
       throw new HookedPoolError(
-        'Diesen Uniswap-V4-Pool gibt es ohne Hook nicht. Der Bot verwaltet nur V4-Pools ohne Hook (ein Hook kann Ein- und Auszahlungen verändern).',
+        'Diesen Uniswap-V4-Pool gibt es nur mit einem Hook, und die Quelle nennt nicht, welcher es ist. Dort legt die App keine Position an.',
       );
     }
     const { key } = found;
+    const hook = await this.hookFeeOf(v4, key);
     return {
       pool: poolIdOf(key),
       key: key.fee,
       v4Key: key,
       tickSpacing: key.tickSpacing,
-      fee: key.fee,
+      // what the positions get of a swap (a hook may set it anew for every one)
+      fee: hook?.lpPips ?? key.fee,
+      ...(hook ? { hook } : {}),
       sqrtPriceX96: found.sqrtPriceX96,
       tick: found.tick,
       address0: v4.bookToken(key.currency0),
@@ -1152,9 +1166,27 @@ export class Trader {
     };
   }
 
+  /** What a swap costs in a pool with a hook: no position without knowing it, and none where it is too much. */
+  private async hookFeeOf(v4: UniswapV4, key: PoolKey): Promise<HookFee | undefined> {
+    let fee: HookFee | undefined;
+    try {
+      fee = await v4.hookFee(key);
+    } catch (error) {
+      if (isNoAnswer(error)) throw error;
+      throw new HookedPoolError(`Was der Hook dieses Pools bei einem Tausch nimmt, lässt sich nicht messen (${shortError(error)}). Dort legt die App keine Position an.`);
+    }
+    if (fee && fee.totalPips > MAX_HOOK_SWAP_COST_PIPS) {
+      throw new HookedPoolError(
+        `Ein Tausch in diesem Pool kostet gerade ${pipsText(fee.totalPips)}, davon behält der Hook ${pipsText(fee.hookPips)}. Über ${pipsText(MAX_HOOK_SWAP_COST_PIPS)} legt die App dort keine Position an.`,
+      );
+    }
+    return fee;
+  }
+
   /**
    * Key of the Uniswap V4 pool a source named by its id: stored in the PositionManager for pools with positions,
-   * else from the pool details of KyberSwap; checked against the id, and only without a hook.
+   * else from the pool details of KyberSwap; checked against the id, and only without a hook or with one that has no say
+   * in deposits and withdrawals (hookLeavesLiquidityAlone).
    */
   private async v4KeyOf(target: PoolTarget, v4: UniswapV4): Promise<PoolKey> {
     const id = target.address!.toLowerCase();
@@ -1166,8 +1198,10 @@ export class Trader {
       if (parts) key = pairKey(target.tokens[0]!, target.tokens[1]!, parts.fee, parts.tickSpacing, parts.hooks);
     }
     if (!key || poolIdOf(key) !== id) throw new TradeError('Diesen Uniswap-V4-Pool findet die App nicht (sein Schlüssel ist unbekannt).');
-    if (key.hooks !== ZeroAddress) {
-      throw new HookedPoolError('Dieser Uniswap-V4-Pool hat einen Hook. Der Bot verwaltet nur V4-Pools ohne Hook (ein Hook kann Ein- und Auszahlungen verändern).');
+    if (!hookLeavesLiquidityAlone(key.hooks)) {
+      throw new HookedPoolError(
+        'Dieser Uniswap-V4-Pool hat einen Hook, der bei Ein- oder Auszahlungen mitredet: Er könnte eine Auszahlung sperren. Dort legt die App keine Position an.',
+      );
     }
     return key;
   }
@@ -1282,7 +1316,7 @@ export class Trader {
     lines.push(stakeLine(fresh, stake, positionReward));
     lines.push(`Gas: höchstens etwa ${formatAmount(gas * maxFee, 18)} ${gasSymbol}`);
     const gap = marketGap(fresh.price, fresh.usd0, fresh.usd1);
-    if (isOffMarket(gap, fresh.fee)) warnings.push(offMarketWarning(gap!));
+    if (isOffMarket(gap, fresh.hook?.totalPips ?? fresh.fee)) warnings.push(offMarketWarning(gap!));
     if (request.rangePercent < 1) warnings.push('Sehr enge Range: der Preis verlässt sie oft, jeder Rebalance kostet Gas und Tauschgebühren.');
     if (impact >= 1) {
       warnings.push(`Wenig Liquidität: Der Tausch ins Verhältnis bewegt den Preis im Pool ${impactText(impact)}; das kostet entsprechend.`);
@@ -1317,7 +1351,7 @@ export class Trader {
     const x0 = Number(budget0);
     const x1 = Number(budget1);
     const total = valueInToken1(x0, x1, sqrtP);
-    const plan = estimateSwap(x0, x1, sqrtP, sqrtA, sqrtB, info.fee / 1_000_000);
+    const plan = estimateSwap(x0, x1, sqrtP, sqrtA, sqrtB, (info.hook?.totalPips ?? info.fee) / 1_000_000);
     const available = plan.zeroForOne ? budget0 : budget1;
     const isDust = (amount: bigint) =>
       amount === 0n || (plan.zeroForOne ? Number(amount) * sqrtP * sqrtP : Number(amount)) < total * DUST_FRACTION;
@@ -1931,6 +1965,8 @@ export function keyLabel(dex: DexId, key: number): string {
   // Thena, KittenSwap: the pair's fee pool next to its farm pool
   if (hasFeePools(dex) && key === FEE_POOL_KEY) return 'ohne Farm, dyn. Gebühr';
   if (onePoolPerPair(dex) || dex === 'fables') return 'dyn. Gebühr';
+  // Uniswap V4: the hook sets the fee
+  if (dex === 'uniswap-v4' && (key & DYNAMIC_FEE_FLAG) !== 0) return 'Gebühr vom Hook';
   return keyedByTickSpacing(dex) ? `CL${key}` : `${(key / 10_000).toLocaleString('de-DE', { maximumFractionDigits: 2 })} %`;
 }
 

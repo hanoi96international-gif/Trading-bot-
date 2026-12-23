@@ -483,6 +483,8 @@ export interface TokenSide {
   program: string;
   /** Shown amount = amount × this (Token-2022 `ScaledUiAmount`); prices are per shown token. */
   uiMultiplier?: number;
+  /** The token keeps a part of every transfer. */
+  transferFee?: TransferFee;
   usdPrice?: number;
   logoUrl?: string;
 }
@@ -574,8 +576,28 @@ interface MintInfo {
   decimals: number;
   /** Factor of the amounts wallets show (Token-2022 `ScaledUiAmount`, e.g. xStocks after dividends). */
   uiMultiplier?: number;
-  /** Why the app does not put this token into a position (transfer hook, transfer fee). */
+  /** Why the app does not put this token into a position (transfer hook, a high transfer fee). */
   blocked?: string;
+  /** Part of every transfer the token keeps (Token-2022 transfer fee), in hundredths of a percent, and its cap in units. */
+  transferFee?: TransferFee;
+  /** Until when this reading counts, where the token's owner can change the fee. */
+  goodUntil?: number;
+}
+
+export interface TransferFee {
+  bps: number;
+  max: bigint;
+}
+
+/** A token that keeps more of every transfer than this is not put into a position. */
+export const MAX_TRANSFER_FEE_BPS = 300;
+const TRANSFER_FEE_MAX_AGE_MS = 10 * 60_000;
+
+/** What arrives of a transfer (the program rounds its fee up). */
+export function afterTransferFee(amount: bigint, fee: TransferFee | undefined): bigint {
+  if (!fee || amount <= 0n) return amount;
+  const taken = (amount * BigInt(fee.bps) + 9_999n) / 10_000n;
+  return amount - (taken < fee.max ? taken : fee.max);
 }
 
 /** Reads what a Token-2022 mint needs from its extensions: an active transfer hook, a transfer fee, a scaled amount. */
@@ -598,9 +620,13 @@ export function mintInfoOf(account: RawAccount, nowMs = Date.now()): MintInfo | 
       info.blocked = 'Token mit Transfer-Hook';
     }
     if (type === 1 && length >= 108) {
-      const older = view.getUint16(body + 88, true);
-      const newer = view.getUint16(body + 106, true);
-      if (older > 0 || newer > 0) info.blocked = 'Token mit Transfergebühr';
+      // the fee of now and the one that follows it (two epochs after a change): the higher one counts
+      const bps = Math.max(view.getUint16(body + 88, true), view.getUint16(body + 106, true));
+      const older = view.getBigUint64(body + 80, true);
+      const newer = view.getBigUint64(body + 98, true);
+      if (bps > 0) info.transferFee = { bps, max: older > newer ? older : newer };
+      if (bps > MAX_TRANSFER_FEE_BPS) info.blocked = `Der Token nimmt ${percentText(bps / 100)} % bei jedem Transfer`;
+      info.goodUntil = nowMs + TRANSFER_FEE_MAX_AGE_MS;
     }
     if (type === 0 && length === 0) break;
     at = body + length;
@@ -608,8 +634,16 @@ export function mintInfoOf(account: RawAccount, nowMs = Date.now()): MintInfo | 
   return info;
 }
 
-/** Minimum amounts of a withdrawal: the amounts at the price ± a band, the smaller one of each token. */
-export function withdrawMinimums(pool: ClmmPool, position: ClmmPosition): { a: bigint; b: bigint } {
+/**
+ * What a rebalance loses to the tokens' transfer fees, as if the swap of half the position cost it: that half's token
+ * is moved out of the pool, swapped and paid in again.
+ */
+function transferPips(pool: SolanaPool, mints: Map<string, MintInfo>): number {
+  return [pool.mintA, pool.mintB].reduce((sum, mint) => sum + 3 * 100 * (mints.get(mint)?.transferFee?.bps ?? 0), 0);
+}
+
+/** Minimum amounts of a withdrawal: the amounts at the price ± a band, the smaller one of each token, as they arrive. */
+export function withdrawMinimums(pool: ClmmPool, position: ClmmPosition, fees: { a?: TransferFee; b?: TransferFee } = {}): { a: bigint; b: bigint } {
   const lower = sqrtPriceAtTick(position.tickLower, pool.dex);
   const upper = sqrtPriceAtTick(position.tickUpper, pool.dex);
   const low = (pool.sqrtPrice * (10_000n - WITHDRAW_PRICE_BAND)) / 10_000n;
@@ -619,7 +653,7 @@ export function withdrawMinimums(pool: ClmmPool, position: ClmmPosition): { a: b
   const a = atLow.a < atHigh.a ? atLow.a : atHigh.a;
   const b = atLow.b < atHigh.b ? atLow.b : atHigh.b;
   // one in a thousand less for the rounding of the programs
-  return { a: a - a / 1000n, b: b - b / 1000n };
+  return { a: afterTransferFee(a - a / 1000n, fees.a), b: afterTransferFee(b - b / 1000n, fees.b) };
 }
 
 function loadMints(text: string | undefined): string[] {
@@ -790,6 +824,8 @@ export interface SolanaPoolHint {
   feeRate?: number;
   tvlUsd?: number;
   binStep?: number;
+  /** The pool's address where a source names it (DexScreener): then nothing is guessed. */
+  address?: string;
 }
 
 export class SolanaPositions {
@@ -960,11 +996,11 @@ export class SolanaPositions {
   // ---------------------------------------------------------------- reading
 
   private async mintInfos(rpc: SolanaRpc, mints: string[]): Promise<Map<string, MintInfo>> {
-    const missing = [...new Set(mints)].filter((mint) => !this.mints.has(mint));
+    const missing = [...new Set(mints)].filter((mint) => !this.mints.has(mint) || (this.mints.get(mint)!.goodUntil ?? Infinity) < this.now());
     if (missing.length) {
       const accounts = await rpc.accounts(missing);
       missing.forEach((mint, i) => {
-        const info = accounts[i] ? mintInfoOf(accounts[i]!) : undefined;
+        const info = accounts[i] ? mintInfoOf(accounts[i]!, this.now()) : undefined;
         if (info) this.mints.set(mint, info);
       });
     }
@@ -975,6 +1011,20 @@ export class SolanaPositions {
       out.set(mint, info);
     }
     return out;
+  }
+
+  /** Throws where a token of the pool keeps the app from putting money in. */
+  private refuseTokens(pool: SolanaPool, mints: Map<string, MintInfo>): void {
+    for (const info of mints.values()) {
+      if (info.blocked) throw new SolanaPositionError(`Diesen Pool kann die App nicht: ${info.blocked}.`);
+      if (info.transferFee && pool.dex === 'meteora') throw new SolanaPositionError('Diesen Pool kann die App nicht: Token mit Transfergebühr gehen nur bei Orca und Raydium.');
+    }
+  }
+
+  /** The part of every transfer a pool's tokens keep, for those that keep one (shown before money goes in). */
+  async transferFees(mintA: string, mintB: string): Promise<{ mint: string; bps: number }[]> {
+    const mints = await this.mintInfos(this.reader().rpc, [mintA, mintB]);
+    return [mintA, mintB].flatMap((mint) => (mints.get(mint)!.transferFee ? [{ mint, bps: mints.get(mint)!.transferFee!.bps }] : []));
   }
 
   private async readPool(rpc: SolanaRpc, dex: SolanaDex, address: string): Promise<SolanaPool> {
@@ -1197,6 +1247,7 @@ export class SolanaPositions {
         decimals: known.decimals,
         program: known.program,
         ...(known.uiMultiplier !== undefined ? { uiMultiplier: known.uiMultiplier } : {}),
+        ...(known.transferFee ? { transferFee: known.transferFee } : {}),
         usdPrice: info?.usdPrice,
         logoUrl: info?.logoUrl,
       };
@@ -1337,6 +1388,7 @@ export class SolanaPositions {
         decimals: known.decimals,
         program: known.program,
         ...(known.uiMultiplier !== undefined ? { uiMultiplier: known.uiMultiplier } : {}),
+        ...(known.transferFee ? { transferFee: known.transferFee } : {}),
         usdPrice: info?.usdPrice,
         logoUrl: info?.logoUrl,
       };
@@ -1781,6 +1833,11 @@ export class SolanaPositions {
     }
     const pools = offers.filter((pool) => pair.has(pool.mintA) && pair.has(pool.mintB) && pool.mintA !== pool.mintB);
     if (!like) return pools.sort((a, b) => b.tvlUsd - a.tvlUsd);
+    const named = like.address ? pools.find((pool) => pool.address === like.address) : undefined;
+    if (named) {
+      named.wanted = true;
+      return [named, ...pools.filter((pool) => pool !== named).sort((a, b) => b.tvlUsd - a.tvlUsd)];
+    }
     const fits = (pool: SolanaPoolOffer) =>
       (like.feeRate === undefined || pool.feeRate === like.feeRate) && (like.binStep === undefined || pool.binStep === undefined || pool.binStep === like.binStep);
     const distance = (pool: SolanaPoolOffer) => (fits(pool) ? 0 : 1e6) + (like.tvlUsd ? Math.abs(Math.log((pool.tvlUsd + 1) / (like.tvlUsd + 1))) : 0);
@@ -2061,6 +2118,10 @@ export class SolanaPositions {
   private async meteoraPairsLike(rpc: SolanaRpc, mintA: string, mintB: string, hint: SolanaPoolHint): Promise<DlmmPair[]> {
     const binStep = hint.binStep;
     if (!binStep) throw new SolanaPositionError('Der Bin-Schritt des Pools ist unbekannt.');
+    if (hint.address) {
+      const named = await this.meteoraPairsAt(rpc, [hint.address], mintA, mintB, binStep, undefined);
+      if (named.length) return named;
+    }
     const baseFee = hint.feeRate !== undefined ? BigInt(hint.feeRate) * 1000n : undefined;
     let presets = await this.meteoraPresets(rpc);
     let pairs = await this.meteoraPairsOf(rpc, mintA, mintB, binStep, baseFee, presets.list);
@@ -2290,7 +2351,7 @@ export class SolanaPositions {
         const keys = this.keysOf(view);
         const liquidity = all ? keys.position.liquidity : (keys.position.liquidity * BigInt(shareBps)) / 10_000n;
         if (!all && liquidity === 0n) throw new SolanaPositionError('Der Anteil ist zu klein für die Position.');
-        const minimum = withdrawMinimums(keys.pool, { ...keys.position, liquidity });
+        const minimum = withdrawMinimums(keys.pool, { ...keys.position, liquidity }, { a: view.tokenA.transferFee, b: view.tokenB.transferFee });
         return this.send(withdrawPlan(keys, minimum.a, minimum.b, all, liquidity), new Map(), progress, { pool: keys.pool, watch: this.watch(keys) });
       });
       if (all) {
@@ -2395,7 +2456,7 @@ export class SolanaPositions {
     const open = poolBlocked(pool, ['open']);
     if (open) throw new SolanaPositionError(open);
     const mints = await this.mintInfos(rpc, [pool.mintA, pool.mintB]);
-    for (const info of mints.values()) if (info.blocked) throw new SolanaPositionError(`Diesen Pool kann die App nicht: ${info.blocked}.`);
+    this.refuseTokens(pool, mints);
     let rent: bigint;
     if (pool.dex === 'meteora') {
       const step = pool.pair.binStep;
@@ -2417,7 +2478,7 @@ export class SolanaPositions {
       mintA: of.mintA,
       name: `${DEX_NAMES[of.dex]} ${(fee / 10_000).toLocaleString('de-DE', { maximumFractionDigits: 3 })} %`,
     });
-    return { move: named(pool, feePips), back: named(from, feeFrom), lamports: rent + MOVE_LAMPORTS, feePips };
+    return { move: named(pool, feePips), back: named(from, feeFrom), lamports: rent + MOVE_LAMPORTS, feePips: feePips + transferPips(pool, mints) };
   }
 
   /**
@@ -2494,7 +2555,7 @@ export class SolanaPositions {
       const { rpc } = this.need();
       const pool = await this.readPool(rpc, input.dex, input.pool);
       const mints = await this.mintInfos(rpc, [pool.mintA, pool.mintB]);
-      for (const info of mints.values()) if (info.blocked) throw new SolanaPositionError(`Diesen Pool kann die App nicht: ${info.blocked}.`);
+      this.refuseTokens(pool, mints);
       const blocked = poolBlocked(pool, ['open']);
       if (blocked) throw new SolanaPositionError(blocked);
       if (input.amountA <= 0n && input.amountB <= 0n) throw new SolanaPositionError('Der Betrag muss größer als 0 sein.');
@@ -3081,7 +3142,9 @@ export class SolanaPositions {
     if (await this.buySol(slot, job, pool, held, feesNeeded + rent, progress)) return false;
     if (this.restWithoutSol(slot, job, pool, held, feesNeeded + rent)) return false;
     const use = this.available(pool, held, big(job.budgetA), big(job.budgetB), rent);
-    const amounts = depositAmounts(pool.dex, pool.sqrtPrice, job.tickLower, job.tickUpper, use.a, use.b);
+    // a token with a transfer fee: less arrives in the pool than leaves the wallet; the maxima are what leaves it
+    const arrives = { a: afterTransferFee(use.a, mints.get(pool.mintA)!.transferFee), b: afterTransferFee(use.b, mints.get(pool.mintB)!.transferFee) };
+    const amounts = { ...depositAmounts(pool.dex, pool.sqrtPrice, job.tickLower, job.tickUpper, arrives.a, arrives.b), maxA: use.a, maxB: use.b };
     if (amounts.liquidity <= 0n) {
       this.finish(slot, job, job.deposits ? undefined : 'Nichts einzuzahlen; die Beträge bleiben im Wallet.', job.lastSignature);
       return false;
@@ -3266,7 +3329,7 @@ export class SolanaPositions {
       const blocked = poolBlocked(view.pool, ['decrease', 'collectFee', 'collectReward', ...(job.kind === 'rebalance' ? (['open'] as const) : [])]);
       if (blocked) throw new SolanaPositionError(blocked);
       progress('Ziehe die Liquidität ab …');
-      const minimum = withdrawMinimums(keys.pool, keys.position);
+      const minimum = withdrawMinimums(keys.pool, keys.position, { a: view.tokenA.transferFee, b: view.tokenB.transferFee });
       // Raydium: closed and opened again (new NFT); Orca keeps the empty position and moves its range
       const close = slot.dex === 'raydium' || job.kind === 'exit';
       await this.send(withdrawPlan(keys, minimum.a, minimum.b, close), new Map(), progress, { pool: keys.pool, watch, job, mark });
@@ -3552,7 +3615,7 @@ export class SolanaPositions {
           }),
     ]);
     const widths = of.widths ? [...new Set([...AUTO_RANGE_WIDTHS, ...of.widths])] : undefined;
-    return solanaRangeTable({ depth, feePips, swapShare: of.swapShare, feesUsdDay, rewardsUsdYear, sigma, valueUsd, widths, now: this.now() });
+    return solanaRangeTable({ depth, feePips, transferPips: transferPips(pool, mints), swapShare: of.swapShare, feesUsdDay, rewardsUsdYear, sigma, valueUsd, widths, now: this.now() });
   }
 
   /** The pool's swap fee in millionths (Raydium keeps it in the pool's config). */

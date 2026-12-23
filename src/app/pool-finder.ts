@@ -18,6 +18,8 @@ import {
   parseKyberV4Key,
   parseMerklPools,
   parseDexscreenerPools,
+  type V4PoolInfo,
+  v4LpPips,
 } from '../pool-sources.ts';
 import { type FinderVault, finderVaults, keepBestVaults } from '../vaults.ts';
 import type { AppPlatform, ApiRequest } from './device.ts';
@@ -53,7 +55,7 @@ const ZERO = '0x0000000000000000000000000000000000000000';
  * list saved by an app with other rules is shown, but read again at once (an update that adds a chain shows its pools
  * at the next start, not only when the kept list is old).
  */
-export const FINDER_RULES = `6|${TOKEN_LIST_DATE}|${CHAINS.map((chain) => chain.id).join(',')}|${BOT_DEX_IDS.join(',')}`;
+export const FINDER_RULES = `7|${TOKEN_LIST_DATE}|${CHAINS.map((chain) => chain.id).join(',')}|${BOT_DEX_IDS.join(',')}`;
 
 export const POOL_SOURCES: readonly PoolSource[] = ['defillama', 'kyberswap', 'merkl', 'geckoterminal', 'chain'];
 
@@ -154,8 +156,8 @@ export class PoolFinder {
     private readonly rwa?: RwaMarket,
     /** The pools with a gauge read from the chains: all of Aero and up., with the APR by range. */
     private readonly chain?: ChainPoolReader,
-    /** Hook of a Uniswap V4 pool as its position manager knows it (undefined: unknown there). */
-    private readonly v4Hook?: (chainId: string, poolId: string) => Promise<string | undefined>,
+    /** Key of a Uniswap V4 pool as its position manager has it, with its hook's fee; throws where it is unknown. */
+    private readonly v4Pool?: (chainId: string, poolId: string) => Promise<V4PoolInfo>,
     /** The pools of the DEXes DefiLlama does not list, read page by page (they join the list as they come). */
     private readonly pages?: DexPages,
     /** The fees of Fables' pools (DefiLlama names only their FABLES). */
@@ -359,9 +361,9 @@ export class PoolFinder {
       ? (async () => {
           try {
             const pools = await this.loadMerkl(request);
-            // Uniswap V4: only pools without a hook; KyberSwap's list has none with one, the others are looked up
+            // Uniswap V4: only pools the bot can manage; KyberSwap's list has none with a hook, the others are looked up
             await kyber;
-            got.merkl = await this.withoutHooks(request, pools, got.kyber ?? []);
+            got.merkl = await this.manageableV4(request, pools, got.kyber ?? []);
             statuses.set('merkl', { source: 'merkl' });
           } catch (error) {
             missing('merkl', reason(error));
@@ -499,19 +501,23 @@ export class PoolFinder {
   }
 
   /**
-   * Merkl's Uniswap V4 pools without a hook: those in KyberSwap's list (it lists V4 pools without hook only), the
-   * others by the key the chain has of them, or else looked up at KyberSwap. A pool nobody knows is left out (its hook
-   * could keep the bot out).
+   * Merkl's Uniswap V4 pools without a hook or with one the bot can live with: those in KyberSwap's list (it lists V4
+   * pools without hook only), the others by the key the chain has of them, or else looked up at KyberSwap. A pool
+   * nobody knows is left out (its hook could keep the bot out).
    */
-  private async withoutHooks(request: Requester, pools: FinderPool[], kyber: readonly FinderPool[]): Promise<FinderPool[]> {
+  private async manageableV4(request: Requester, pools: FinderPool[], kyber: readonly FinderPool[]): Promise<FinderPool[]> {
     const known = new Set(kyber.map((pool) => pool.id));
     let lookups = 0;
     const checked = await Promise.all(
       pools.map(async (pool) => {
         if (pool.bot !== 'uniswap-v4' || known.has(pool.id)) return pool;
         if (!pool.chainId || !pool.address) return undefined;
-        const hook = await this.v4Hook?.(pool.chainId, pool.address).catch(() => undefined);
-        if (hook !== undefined) return hook === ZERO ? pool : undefined;
+        const info = await this.v4Pool?.(pool.chainId, pool.address).catch(() => undefined);
+        if (info !== undefined) {
+          const fee = v4LpPips(info);
+          if (fee === undefined) return undefined;
+          return info.hook ? { ...pool, fee, hook: info.hook } : pool;
+        }
         if (++lookups > MAX_HOOK_LOOKUPS) return undefined;
         try {
           const key = parseKyberV4Key(await getJson(request, kyberPoolUrl(pool.chainId, pool.address)));
@@ -533,6 +539,8 @@ function compose(got: Got, previous: readonly FinderPool[]): FinderPool[] {
   if (got.merkl) have.add('merkl');
   if (got.gecko) have.add('geckoterminal');
   if (got.chain) have.add('chain');
+  // the catalog's pools, once read: one DefiLlama lists by now would stay a second time
+  if (got.rwa?.length) have.add('dexscreener');
   const merged = mergePools(
     got.llama ?? [],
     [got.chain ?? [], got.screener ?? [], got.kyber ?? [], got.gecko ?? [], [...(got.pages ?? [])], [...(got.rwa ?? [])], got.merkl ?? []],

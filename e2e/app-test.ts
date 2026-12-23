@@ -57,6 +57,7 @@ import { unlistedCoinbase } from '../src/app/stock-market.ts';
 import { stockTokenAt } from '../src/stock-tokens.ts';
 import { DEXSCREENER_CHAINS } from '../scripts/dexscreener.mjs';
 import { COINBASE_LAST_NUMBER } from '../src/coinbase-tokens.ts';
+import { RWA_POOLS } from '../src/rwa-data.ts';
 import { asQuoteV3 } from '../test/helpers/relay-v3.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -976,6 +977,19 @@ let pagesLive = false;
 let solanaPairs: { pairAddress: string; volume: { h24: number; h6: number }; liquidity: { usd: number } }[] = [];
 /** Uniswap V3's GLD/USDG pool on Robinhood Chain (in the catalog's RWA_POOLS). */
 const GLD_POOL = '0x7a6a053eccf1446a2633e05aa6d40d09381997ec';
+/** A Uniswap V4 pool there whose hook keeps a part of every swap: the AI basket gAIX against USDG (its numbers of 23.12.2026). */
+const HOOK_POOL = RWA_POOLS.find((pool) => pool.address === '0xca9668280f36d33e1f2d4718d7d90a3cbcb84dec9a5959af16a98a9616a2fdeb')!;
+const hookPair = {
+  chainId: 'robinhood',
+  dexId: 'uniswap',
+  labels: ['v4'],
+  pairAddress: HOOK_POOL.address,
+  baseToken: { address: HOOK_POOL.tokens[0], symbol: 'gAIX', name: 'Goldstein AI Index' },
+  quoteToken: { address: HOOK_POOL.tokens[1], symbol: 'USDG', name: 'Global Dollar' },
+  priceUsd: '1.02',
+  volume: { h24: 14_648 },
+  liquidity: { usd: 232_832 },
+};
 /** NVIDIA's token of Coinbase on Base, and one of Coinbase's that no list of the app holds (the app finds it itself). */
 const NVDAC_BASE = '0xb20000000000000000000078ee7ce2fe4908108c';
 const FOUND_BASE = unlistedCoinbase(COINBASE_LAST_NUMBER)[0]!;
@@ -1246,9 +1260,12 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
   if (url.startsWith('https://api.dexscreener.com/latest/dex/pairs/')) {
     // DexScreener's numbers of the catalog's pools: GLD/USDG (Uniswap V3) and SPY/USDG (Uniswap V4) on Robinhood
     // Chain (a real answer), the others without data
-    return rwaLive && url.includes('/pairs/robinhood/') && url.toLowerCase().includes(GLD_POOL)
-      ? { status: 200, body: fixture('dexscreener-pairs.json') }
-      : { status: 200, body: '{"schemaVersion":"1.0.0","pairs":null}' };
+    const robinhood = rwaLive && url.includes('/pairs/robinhood/') ? url.toLowerCase() : '';
+    const pairs = [
+      ...(robinhood.includes(GLD_POOL) ? (JSON.parse(fixture('dexscreener-pairs.json')) as { pairs: unknown[] }).pairs : []),
+      ...(robinhood.includes(HOOK_POOL.address) ? [hookPair] : []),
+    ];
+    return { status: 200, body: JSON.stringify({ schemaVersion: '1.0.0', pairs: pairs.length ? pairs : null }) };
   }
   if (rwaLive && url.startsWith('https://api.dexscreener.com/token')) {
     // DexScreener's pools of the tokenized stocks ("tokens/v1": one pool for each asked token, "token-pairs/v1": all of
@@ -3095,6 +3112,7 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   await until('SushiSwap', async () => (await text()).includes('www.sushi.com'), 10);
   await page.locator('.dex-picker').getByRole('button', { name: 'Uniswap V4' }).click();
   await until('Uniswap V4', async () => (await text()).includes('Pools ohne Hook'), 10);
+  assert.ok((await text()).includes('nimmt er mehr als 3 %, tauscht sie dort nicht'), await text());
   assert.ok((await text()).includes('Permit2') && (await text()).includes('Vorhandene Uniswap V4-Position hinzufügen'), await text());
   await shot('23b-dexe-uniswap-v4');
   // Fables (1.34.0): Uniswap V4 pools with its hook on the Robinhood Chain, FABLES when staked
@@ -3708,6 +3726,40 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
   const multi = apiCalls.slice(callsBefore).filter((call) => call.url.includes('/tokens/multi/'));
   assert.ok(multi.length >= 1 && multi.length <= 15, `${multi.length} Abfragen bei GeckoTerminal`);
   assert.ok(multi.every((call) => call.url.split('/tokens/multi/')[1]!.split('?')[0]!.split(',').length <= 30));
+  // the pools on funds by APR, above the tokens: one pool once, the best first, no pool of a metal or a stock among them
+  const top = page.locator('.etf-top');
+  const topRows = top.locator('.etf-top-pool');
+  await until('Pools nach APR', async () => (await topRows.count()) >= 3, 60);
+  {
+    const rows = await topRows.allInnerTexts();
+    const aprs = rows.map((row) => Number(/([\d.]+,\d+|\d+)\s%\s*APR/.exec(row)?.[1]?.replace(/\./g, '').replace(',', '.')));
+    assert.ok(aprs.every((apr) => apr > 0) && aprs.every((apr, n) => n === 0 || apr <= aprs[n - 1]!), `nach APR: ${aprs}\n${rows.join('\n--\n')}`);
+    assert.ok(rows[0]!.includes('SPY/USDG') && rows[0]!.includes('Uniswap V3') && rows[0]!.includes('mit Stablecoin'), rows[0]);
+    assert.ok(rows.some((row) => row.includes('GLD/USDG')), rows.join('\n'));
+    assert.ok(!rows.some((row) => /PAXG|XAUt|NVDA/.test(row)), rows.join('\n'));
+    assert.equal(await topRows.first().getByRole('button', { name: /^Im Bot anlegen/ }).count(), 1);
+    await shot('13m-etf-pools-nach-apr');
+    // a pool whose hook keeps a part of every swap says so on its row and on top of the form, before anything is read
+    await page.getByRole('button', { name: 'Fonds und Aktien zu Künstliche Intelligenz' }).click();
+    const hooked = topRows.filter({ hasText: 'gAIX' });
+    await until('KI-Körbe', async () => (await hooked.count()) === 1 && !(await top.innerText()).includes('GLD/USDG'));
+    assert.match(await hooked.locator('.hook-fee.strip').innerText(), /^1\s% je Tausch\s+0,7\s% behält der Hook, 0,3\s% die Einzahler$/);
+    // the deposits get 0.3 % of the day's volume, not the 1 % a swap costs
+    assert.match(await hooked.innerText(), /6,9\d?\s%/);
+    await shot('13n-etf-ki-hook');
+    await hooked.getByRole('button', { name: /^Im Bot anlegen/ }).click();
+    const box = page.locator('dialog .hook-fee');
+    await box.first().waitFor();
+    const said = await box.first().innerText();
+    for (const part of [/1\s%/, /Gebühr je Tausch, mit Hook/, /0,3\s% bekommen die Einzahler, 0,7\s% behält der Betreiber/]) assert.match(said, part);
+    const size = await box.locator('.hook-fee-number').first().evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
+    assert.ok(size >= 22, `die Zahl steht groß da: ${size} px`);
+    await shot('13o-anlegen-hook-gebuehr');
+    await page.locator('dialog').getByRole('button', { name: /Abbrechen|Schließen/ }).first().click();
+    await page.getByLabel('ETFs suchen').fill('');
+    await page.getByLabel('ETFs suchen').press('Enter');
+    await until('wieder alle Pools', async () => (await topRows.count()) >= 3);
+  }
   // precious metals only
   const etfGroups = page.locator('.segmented.etf-groups');
   await etfGroups.getByRole('button', { name: 'Edelmetalle', exact: true }).click();
@@ -3719,6 +3771,11 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
   await etfGroups.getByRole('button', { name: 'Welt', exact: true }).click();
   await page.locator('.etf-world-note').waitFor();
   assert.match(await page.locator('.etf-world-note').innerText(), /MSCI World/);
+  // no pool on a world fund: those on the S&P 500 stand in, and the note says why
+  await until('S&P-500-Pools statt Welt', async () => /S&P-500-Pools nach APR/i.test(await top.innerText()));
+  assert.match(await top.innerText(), /Auf einen Welt-ETF gibt es keinen Pool mit Ertrag[\s\S]*SPY\/USDG/);
+  assert.ok(!(await top.innerText()).includes('GLD/USDG'));
+  await shot('13p-etf-welt');
   await until('VTx ohne Filter', async () => (await page.locator('ol.etf-list').innerText()).includes('VTx'));
   await page.getByRole('button', { name: 'Nur handelbare' }).click();
   await until('VTx nicht handelbar', async () => {

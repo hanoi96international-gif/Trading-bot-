@@ -24,6 +24,7 @@ import {
   METEORA_SEARCH_KEY,
   checkOwnSimulation,
   loadSlots,
+  afterTransferFee,
   mintInfoOf,
   parseOrcaPools,
   parseRaydiumPools,
@@ -69,7 +70,7 @@ test('Pool-Listen von Raydium und Orca (echte Antworten): Adresse, Paar, Gebühr
   assert.deepEqual(parseOrcaPools({}), []);
 });
 
-test('Mints: xStock (Token-2022, Transfer-Hook ohne Programm) geht, ein Hook mit Programm oder eine Transfergebühr nicht', () => {
+test('Mints: xStock (Token-2022, Transfer-Hook ohne Programm) geht, ein Hook mit Programm nicht; eine Transfergebühr bis 3 %', () => {
   const [qqqx, usdc] = (JSON.parse(readFileSync(new URL('./fixtures/solana-mints.json', import.meta.url), 'utf8')) as Fixture[]).map(raw);
   const xstock = mintInfoOf(qqqx!)!;
   assert.equal(xstock.program, TOKEN_2022_PROGRAM);
@@ -99,7 +100,18 @@ test('Mints: xStock (Token-2022, Transfer-Hook ohne Programm) geht, ein Hook mit
   new DataView(fee.buffer).setUint16(166, 1, true);
   new DataView(fee.buffer).setUint16(168, 108, true);
   new DataView(fee.buffer).setUint16(170 + 106, 50, true);
-  assert.equal(mintInfoOf({ ...usdc!, owner: TOKEN_2022_PROGRAM, data: fee })!.blocked, 'Token mit Transfergebühr');
+  new DataView(fee.buffer).setBigUint64(170 + 98, 1_000n, true);
+  const taking = mintInfoOf({ ...usdc!, owner: TOKEN_2022_PROGRAM, data: fee }, 5_000)!;
+  assert.deepEqual([taking.blocked, taking.transferFee], [undefined, { bps: 50, max: 1_000n }]);
+  assert.ok(taking.goodUntil! > 5_000 && taking.goodUntil! < 5_000 + 3_600_000, 'read again soon: its owner can change the fee');
+  // the program rounds its fee up, at most the cap
+  assert.equal(afterTransferFee(10_000n, taking.transferFee), 9_950n);
+  assert.equal(afterTransferFee(10_001n, taking.transferFee), 9_950n);
+  assert.equal(afterTransferFee(10_000_000n, taking.transferFee), 9_999_000n);
+  assert.equal(afterTransferFee(10_000n, undefined), 10_000n);
+  // the fee announced for the epoch after next counts already; above 3 % the app stays away
+  new DataView(fee.buffer).setUint16(170 + 88, 301, true);
+  assert.equal(mintInfoOf({ ...usdc!, owner: TOKEN_2022_PROGRAM, data: fee })!.blocked, 'Der Token nimmt 3,01 % bei jedem Transfer');
   assert.equal(mintInfoOf({ ...usdc!, owner: 'ComputeBudget111111111111111111111111111111' }), undefined);
 });
 
@@ -114,6 +126,9 @@ test('Abziehen: Mindestbeträge unter den Beträgen beim Preis, nicht viel darun
     const position = orca ? parseOrcaPosition(positionFixture.address, raw(positionFixture).data) : parseRaydiumPosition(positionFixture.address, raw(positionFixture).data);
     const now = amountsForLiquidity(pool.sqrtPrice, sqrtPriceAtTick(position.tickLower, pool.dex), sqrtPriceAtTick(position.tickUpper, pool.dex), position.liquidity, false);
     const minimum = withdrawMinimums(pool, position);
+    const fee = { bps: 50, max: 1n << 60n };
+    const taken = withdrawMinimums(pool, position, { a: fee });
+    assert.deepEqual([taken.a, taken.b], [afterTransferFee(minimum.a, fee), minimum.b], `${pool.dex}: nach der Transfergebühr`);
     assert.ok(minimum.a <= now.a && minimum.b <= now.b, `${pool.dex}: nie über den Beträgen jetzt`);
     // exactly the amounts at a price 0.5 % higher (token A) and 0.5 % lower (token B), less the rounding room
     const sqrtLower = sqrtPriceAtTick(position.tickLower, pool.dex);

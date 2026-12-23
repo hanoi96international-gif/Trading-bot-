@@ -101,6 +101,8 @@ export interface SolanaRangeInput {
   depth: PoolDepth | BinDepth;
   /** Fee of a swap in millionths; what the position's own swaps cost lately (share), if there was one. */
   feePips: number;
+  /** What the tokens' transfer fees add to it (as if the swap cost it). */
+  transferPips?: number;
   swapShare?: number;
   feesUsdDay?: number;
   rewardsUsdYear?: number;
@@ -127,7 +129,7 @@ export function solanaRangeTable(input: SolanaRangeInput): SolanaRangeTable | un
   const plain = { symbol: 'Rewards', farm: false };
   const gauge = 'binStep' in depth ? binDepthGauge(depth, pool, plain, widths) : poolDepthGauge(depth, pool, plain, widths);
   if (!gauge) return undefined;
-  const costs = { swapCost: swapCostOf(input.feePips, input.swapShare), gasShare: SOLANA_REBALANCE_USD / value };
+  const costs = { swapCost: swapCostOf(input.feePips, input.swapShare) + (input.transferPips ?? 0) / 1_000_000, gasShare: SOLANA_REBALANCE_USD / value };
   const rows = widths.map((percent): SolanaRange => {
     const apr = (rangeApr(gauge, percent, value, false) ?? 0) + (rangeApr(gauge, percent, value, true) ?? 0);
     return { percent, apr, ...(sigma !== undefined ? { net: netRange(percent, apr, sigma, costs) } : {}) };

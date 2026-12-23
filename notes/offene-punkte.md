@@ -29,7 +29,8 @@ Alle Schritte zum Mitmachen: `notes/anleitung-nutzer.md`.
 
 Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Kopien der Chains.
 
-- **Neu in 1.66.3:** „ETF & Aktien“: Suche nach „MSCI World“ (URTHon mit „Noch kein DEX-Pool“) und nach „Auxite“ (Warnung auf der Karte).
+- **Neu in 1.66.3:** „ETF & Aktien“: Suche nach „MSCI World“ (URTHon mit „Noch kein DEX-Pool“), nach „Auxite“ (Warnung auf der Karte), nach
+  „CETES“ (Pool auf Base) und nach „Palantir“ (auch auf Ink).
   Reiter Pools: ins Suchfeld tippen, während oben noch geladen wird. „lädt …“ muss verschwinden und „Aktualisieren“
   wieder gehen, ohne das Feld zu verlassen.
 - **Neu in 1.66.2:** Steht bei der Uniswap-V4-Position auf Ink jetzt alles in Dollar und eine APR über 0? Reiter Pools: Auf

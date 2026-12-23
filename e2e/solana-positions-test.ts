@@ -627,11 +627,61 @@ async function lowSolScenario(): Promise<void> {
   ok('Raydium QQQx/USDC: der Positions-Schutz löst auf und tauscht alles in USDC');
 }
 
+// ---------------------------------------------------------------- Raydium: a token that keeps 0.5 % of every transfer
+
+async function transferFeeScenario(): Promise<void> {
+  const { address } = TEST_POOLS.quantumSol;
+  const owner = newSolanaKeypair();
+  chain.airdrop(owner.address, 5_200_000_000n);
+  let pool = readPool(address, 'raydium');
+  const solSide = pool.mintA === WSOL_MINT ? 'A' : 'B';
+  const quantum = solSide === 'A' ? pool.mintB : pool.mintA;
+  chain.fund(owner, quantum, chain.get(quantum)!.owner, 7_654n); // the user's own
+  const bot = startBot(owner, address, 'raydium');
+  const [fee] = await bot.positions.transferFees(pool.mintA, pool.mintB);
+  assert.deepEqual(fee, { mint: quantum, bps: 50 });
+  const slot = await bot.positions.create(
+    { dex: 'raydium', pool: address, amountA: solSide === 'A' ? 5_000_000_000n : 0n, amountB: solSide === 'B' ? 5_000_000_000n : 0n, rangePercent: 2, mode: 'automatisch' },
+    () => undefined,
+  );
+  const user = { a: walletAmount(owner.address, pool.mintA), b: walletAmount(owner.address, pool.mintB) };
+  let position = positionOf(slot)!;
+  assert.ok(position.liquidity > 0n);
+  const view = await bot.positions.read(slot);
+  assert.equal((solSide === 'A' ? view.tokenB : view.tokenA).transferFee?.bps, 50);
+  const start = view.valueUsd!;
+  const paid = 5 * SOL_USD;
+  assert.ok(start > paid * 0.94 && start < paid, `Wert nach dem Anlegen ${start.toFixed(2)} $ von ${paid.toFixed(2)} $`);
+  ok(`Raydium QUANTUM/SOL (Token nimmt 0,5 % je Transfer): mit 5 SOL angelegt, ${((1 - start / paid) * 100).toFixed(2)} % Kosten (kleiner Pool)`);
+
+  await earn(bot, slot, 1.2);
+  const oldMint = slot.mint;
+  bot.positions.update(slot.id, { compoundAuto: false });
+  advance(slot.compoundHours * 3_600_000 + 1_000);
+  await bot.positions.run();
+  assert.equal(slot.job, undefined, `Compound fertig (${slot.lastError ?? ''})`);
+  assert.ok(positionOf(slot)!.liquidity > position.liquidity, 'Erträge eingezahlt');
+  assertBotRest(slot, owner.address, user, 'Compound mit Transfergebühr');
+  ok('Raydium QUANTUM/SOL: Compound, Rest des Bots genau');
+
+  priceBelow(address, 'raydium', position.tickLower);
+  await bot.positions.run();
+  advance(DEFAULT_WAIT_SECONDS * 1000 + 1_000);
+  await bot.positions.run();
+  assert.equal(slot.job, undefined, `Rebalance fertig (${slot.lastError ?? ''})`);
+  assert.notEqual(slot.mint, oldMint);
+  position = positionOf(slot)!;
+  pool = readPool(address, 'raydium');
+  assert.ok(position.liquidity > 0n && position.tickLower <= pool.tickCurrent && pool.tickCurrent < position.tickUpper, 'neue Range um den Preis');
+  assertBotRest(slot, owner.address, user, 'Rebalance mit Transfergebühr');
+  ok('Raydium QUANTUM/SOL: Rebalance, Rest des Bots genau');
+  await bot.positions.exit(slot.id, () => undefined);
+  assert.equal(bot.positions.list.length, 0);
+  ok('Raydium QUANTUM/SOL: aufgelöst');
+}
+
 // first: the prices of the two pools are still those of the same moment
-await moveScenario();
-await orcaScenario();
-await lowSolScenario();
-await raydiumScenario();
-await raydiumSolScenario();
-await lagScenario();
+const scenarios = { moveScenario, orcaScenario, lowSolScenario, raydiumScenario, raydiumSolScenario, lagScenario, transferFeeScenario };
+// ONLY=transferFee: one of them alone
+for (const [name, run] of Object.entries(scenarios)) if (!process.env.ONLY || name.startsWith(process.env.ONLY)) await run();
 console.log(`${passed} Prüfungen grün`);

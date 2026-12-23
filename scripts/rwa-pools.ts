@@ -2,12 +2,13 @@
 // pool of a token with its DEX ("uniswap", labels "v3"/"v4"), but not its fee tier and not whether a Uniswap V4 pool
 // has a hook. Each pool is therefore checked on its chain: a V3-style pool belongs to a DEX of the app when its
 // factory() is that DEX's factory (whatever DexScreener calls it), a V4 pool when the app's PositionManager knows its
-// key (poolKeys) and its hook may not change amounts (hookProblem). The fee read there makes the pool finder's APR
-// (volume × fee / liquidity) from DexScreener's live numbers in the app (src/rwa.ts, RWA_POOLS).
+// key (poolKeys) and its hook has no say in deposits and withdrawals; what such a hook takes of a swap is measured. The
+// fee read there makes the pool finder's APR (volume × fee / liquidity) from DexScreener's live numbers in the app
+// (src/rwa.ts, RWA_POOLS).
 import { Contract, JsonRpcProvider, Network, getAddress, type Provider } from 'ethers';
 import { DEX_IDS, type DexId, dexContracts, keyedByTickSpacing } from '../src/dexes.ts';
 import { dexAdapter, factoryOf, isV3Style } from '../src/dex-adapter.ts';
-import { UniswapV4, hookProblem } from '../src/uniswap-v4.ts';
+import { type HookFee, MAX_HOOK_SWAP_COST_PIPS, UniswapV4, hookLeavesLiquidityAlone } from '../src/uniswap-v4.ts';
 
 /** A pool of DexScreener's answer (token-pairs). */
 export interface ScreenedPair {
@@ -30,6 +31,8 @@ export interface CheckedPool {
   tickSpacing?: number;
   /** Token addresses in the pool's order (small letters; Uniswap V4: 0x0 for the native coin). */
   tokens: [string, string];
+  /** Uniswap V4 with a hook: what a swap costs (`fee` is the part of the positions). */
+  hook?: HookFee;
 }
 
 const POOL_ABI = [
@@ -37,9 +40,6 @@ const POOL_ABI = [
   'function token0() view returns (address)',
   'function token1() view returns (address)',
 ];
-const STATE_VIEW_ABI = ['function getSlot0(bytes32 poolId) view returns (uint160 sqrtPriceX96, int24 tick, uint24 protocolFee, uint24 lpFee)'];
-/** A V4 pool with a dynamic fee: its key's fee is this flag, the fee of now is in slot0. */
-const DYNAMIC_FEE_FLAG = 0x800000;
 
 const providers = new Map<string, Provider>();
 function providerOf(chainId: string, rpcs: Record<string, string>): Provider | undefined {
@@ -135,17 +135,22 @@ async function checkV4(pair: ScreenedPair, provider: Provider): Promise<CheckedP
     // no position of the app's PositionManager in this pool yet: its key (and hook) is not known
     return undefined;
   }
-  if (hookProblem(key.hooks)) return undefined;
-  let fee = key.fee;
-  if (fee === DYNAMIC_FEE_FLAG) {
-    const slot0 = await retry(() => new Contract(contracts.stateView!, STATE_VIEW_ABI, provider).getSlot0(id));
-    fee = Number(slot0.lpFee);
+  if (!hookLeavesLiquidityAlone(key.hooks)) return undefined;
+  let hook: HookFee | undefined;
+  try {
+    hook = await retry(async () => v4!.hookFee(key));
+  } catch {
+    // a hook whose cost cannot be measured (it refuses the quote, or nothing is in range)
+    return undefined;
   }
+  // too dear, or the hook keeps everything and the positions earn nothing
+  if (hook && (hook.totalPips > MAX_HOOK_SWAP_COST_PIPS || hook.lpPips === 0)) return undefined;
   return {
     chainId: pair.chainId,
     address: id,
     dex: 'uniswap-v4',
-    fee,
+    fee: hook?.lpPips ?? key.fee,
+    ...(hook ? { hook } : {}),
     tokens: [key.currency0.toLowerCase(), key.currency1.toLowerCase()],
   };
 }

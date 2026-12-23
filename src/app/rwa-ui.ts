@@ -37,7 +37,9 @@ import {
 } from '../rwa.ts';
 import { RWA_SNAPSHOT_DATE } from '../rwa-data.ts';
 import { HL_FUND_TYPE_NAMES, type HlMarket, type HlUnit, hlChange, hlFundingYearly, hlTradeUrl, rankHlMarkets } from '../hyperliquid-funds.ts';
-import { ETF_POOL_MIN_TVL, type EarningPool, type FinderPool, WINDOW_NAMES, earningPools, shownWindow, tokensOf } from '../pools.ts';
+import { type FundPool, fundPools, fundsListed, sp500Funds, worldAsked } from '../etf-pools.ts';
+import { ETF_POOL_MIN_TVL, ETF_POOL_SMALL_TVL, type EarningPool, type FinderPool, WINDOW_NAMES, earningPools, isGamble, shownWindow, tokensOf } from '../pools.ts';
+import { feeStrips } from './hook-fee-ui.ts';
 import { h, num, percent, scrollPage } from './dom.ts';
 import { FilterPanel, finderField, finderPick, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
 import { type IconName, icon } from './icons.ts';
@@ -91,6 +93,8 @@ const SHOWN_STEP = 25;
 const MIN_POOL_USD = 1_000;
 /** "Solana" too, which is no chain of the EVM kind. */
 const placeLabel = (chainId: string): string => (chainId === RWA_SOLANA ? 'Solana' : chainLabel(chainId));
+/** Pools that earn shown at first, above the tokens. */
+const POOLS_FIRST = 5;
 /** Markets of Hyperliquid shown at first … */
 const HL_FIRST = 10;
 /** … and more with each tap (there are over 200). */
@@ -107,6 +111,7 @@ export class EtfView {
   private shown = SHOWN_STEP;
   private readonly panel = new FilterPanel();
   private hlShown = HL_FIRST;
+  private allPools = false;
 
   constructor(private readonly hooks: EtfViewHooks) {}
 
@@ -154,6 +159,7 @@ export class EtfView {
       Object.assign(filter, patch);
       this.shown = SHOWN_STEP;
       this.hlShown = HL_FIRST;
+      this.allPools = false;
       this.version++;
       this.hooks.changed();
     };
@@ -172,6 +178,7 @@ export class EtfView {
       filter.query = search.value;
       this.shown = SHOWN_STEP;
       this.hlShown = HL_FIRST;
+      this.allPools = false;
       this.refreshResults();
     };
     let typing: ReturnType<typeof setTimeout> | undefined;
@@ -202,6 +209,10 @@ export class EtfView {
       tagChip('Mit Ertrag', 'sprout', Boolean(filter.withYield), () => set({ withYield: !filter.withYield }), 'Nur mit Pool, der Ertrag bringt'),
       tagChip('Krypto-Körbe', 'dice', filter.group === 'index', () => set({ group: filter.group === 'index' ? 'all' : 'index' })),
       tagChip('Edelmetalle', 'medal', filter.group === 'metals', () => set({ group: filter.group === 'metals' ? 'all' : 'metals' })),
+      ...([['KI', 'Künstliche Intelligenz'], ['Quanten', 'Quanten']] as const).map(([label, query]) => {
+        const on = (filter.query ?? '').trim().toLowerCase() === query.toLowerCase();
+        return tagChip(label, 'layers', on, () => set({ query: on ? '' : query, group: on ? filter.group : 'all' }), `Fonds und Aktien zu ${query}`);
+      }),
       tagChip('S&P 500', 'trend', /s&p 500/i.test(filter.query ?? ''), () => {
         const on = /s&p 500/i.test(filter.query ?? '');
         set({ query: on ? '' : 'S&P 500', group: on ? filter.group : 'all' });
@@ -299,7 +310,7 @@ export class EtfView {
           'p',
           { class: 'small muted' },
           '„Mit Ertrag“: Token mit einem Pool, den der Bot verwalten kann, ab ' +
-            `${compact(ETF_POOL_MIN_TVL)} TVL, ohne Gamble-APR. Die APR kommt aus dem Pool-Finder (Ø 30 Tage, wo es ihn gibt, ` +
+            `${compact(ETF_POOL_MIN_TVL)} TVL. Die APR kommt aus dem Pool-Finder (Ø 30 Tage, wo es ihn gibt, ` +
             'sonst die letzten Tage). Einzahlen geht auch nur mit dem ETF-Token: Die App tauscht den passenden Teil in den ' +
             'anderen Token. Einseitiges Staking mit Zins gibt es für ETF-Token nicht: Lending-Märkte wie Aave oder Morpho ' +
             'nehmen Gold- und Aktien-Token nur als Sicherheit, ohne Zins.',
@@ -365,6 +376,7 @@ export class EtfView {
       );
       return box;
     }
+    box.appendChild(this.topPools(listed.map((entry) => entry.token)));
     const traded = listed.filter((entry) => entry.liquidityUsd >= RWA_TRADABLE_USD).length;
     box.appendChild(
       h(
@@ -395,6 +407,88 @@ export class EtfView {
       );
     }
     return box;
+  }
+
+  /** "ETF-Pools nach APR": the pools that earn on the funds of the choice, above the tokens. */
+  private topPools(tokens: readonly RwaToken[]): HTMLElement {
+    const filter = this.filter;
+    const onChain = (pool: FinderPool) => !filter.chain || (pool.solana ? RWA_SOLANA : pool.chainId) === filter.chain;
+    let pools = fundPools(fundsListed(tokens, filter.group, filter.query), this.hooks.pools, onChain);
+    let note: string | null = null;
+    if (!pools.length && worldAsked(tokens, filter.group)) {
+      pools = fundPools(sp500Funds(this.tokens()), this.hooks.pools, onChain);
+      if (pools.length) note = 'Auf einen Welt-ETF gibt es keinen Pool mit Ertrag. Am nächsten kommen Pools auf den S&P 500: Der MSCI World besteht zu gut 70 % aus US-Aktien.';
+    }
+    const box = h('section', { class: 'etf-top', 'aria-label': 'Pools nach APR' });
+    if (!pools.length) {
+      if (this.hooks.poolsLoading()) box.appendChild(h('p', { class: 'small muted' }, 'Die Pools mit Ertrag werden geladen …'));
+      return box;
+    }
+    const shown = this.allPools ? pools : pools.slice(0, POOLS_FIRST);
+    const parts = [
+      h('div', { class: 'etf-top-head' }, icon('sprout'), h('h3', {}, note ? 'S&P-500-Pools nach APR' : 'Pools nach APR'), h('span', { class: 'small muted' }, num(pools.length, 0))),
+      note ? h('p', { class: 'small muted' }, note) : null,
+      h('ol', { class: 'etf-top-list' }, ...shown.map((entry) => this.topPool(entry))),
+      pools.length > POOLS_FIRST
+        ? h(
+            'button',
+            {
+              type: 'button',
+              class: 'secondary small-button etf-top-more',
+              onclick: () => {
+                this.allPools = !this.allPools;
+                this.version++;
+                this.hooks.changed();
+              },
+            },
+            this.allPools ? 'Weniger zeigen' : `Alle ${num(pools.length, 0)} Pools`,
+          )
+        : null,
+    ];
+    for (const part of parts) if (part) box.appendChild(part);
+    return box;
+  }
+
+  private topPool({ token, pool, apr, stable }: FundPool): HTMLElement {
+    const key = pool.tickSpacing ? `CL${pool.tickSpacing}` : pool.fee ? `${num(pool.fee / 10_000, 2)} %` : '';
+    const tag = (text: string, className = '') => h('span', { class: `etf-pool-tag small${className}` }, text);
+    return h(
+      'li',
+      { class: 'etf-top-pool', 'data-key': `top-${pool.id}` },
+      h(
+        'div',
+        { class: 'etf-top-main' },
+        pairLogos(tokensOf(pool.pair), 'small', pool.chainId, pool.tokens),
+        h(
+          'div',
+          { class: 'etf-top-name' },
+          h('strong', {}, token.name),
+          h('span', { class: 'small muted' }, [pool.pair, pool.dex, key, pool.chainId && !pool.solana ? chainLabel(pool.chainId) : pool.chain].filter(Boolean).join(' · ')),
+        ),
+        h('div', { class: 'etf-top-apr' }, h('strong', { class: 'good' }, percent(apr)), h('span', { class: 'small muted' }, `APR ${WINDOW_NAMES[shownWindow(pool, '30d')]}`)),
+      ),
+      ...feeStrips(pool),
+      h(
+        'div',
+        { class: 'etf-top-foot' },
+        h('span', { class: 'small muted' }, `TVL ${compact(pool.tvlUsd)}`),
+        stable ? tag('mit Stablecoin') : null,
+        pool.tvlUsd < ETF_POOL_SMALL_TVL ? tag('kleiner Pool', ' warn') : null,
+        isGamble(pool) ? tag('schwankt stark', ' warn') : null,
+        token.leverage !== undefined ? tag('gehebelt', ' warn') : null,
+      ),
+      h(
+        'div',
+        { class: 'etf-pool-actions' },
+        h(
+          'button',
+          { type: 'button', class: 'small-button etf-top-create', 'aria-label': `Im Bot anlegen: ${pool.pair} ${pool.dex}`, onclick: () => this.hooks.createPosition(pool) },
+          icon('plus'),
+          'Im Bot anlegen',
+        ),
+        h('button', { type: 'button', class: 'secondary small-button etf-top-open', 'aria-label': `Pool ${pool.pair} öffnen`, onclick: () => this.hooks.openPool(pool) }, 'Zum Pool'),
+      ),
+    );
   }
 
   /**
@@ -687,7 +781,10 @@ export class EtfView {
           h('strong', {}, pool.pair),
           h('span', { class: 'small muted' }, [pool.dex, key, pool.chainId && !pool.solana ? chainLabel(pool.chainId) : pool.chain].filter(Boolean).join(' · ')),
           stable ? h('span', { class: 'etf-pool-tag small' }, 'mit Stablecoin') : null,
+          pool.tvlUsd < ETF_POOL_SMALL_TVL ? h('span', { class: 'etf-pool-tag small warn' }, 'kleiner Pool') : null,
+          isGamble(pool) ? h('span', { class: 'etf-pool-tag small warn' }, 'schwankt stark') : null,
         ),
+        ...feeStrips(pool),
         h(
           'div',
           { class: 'etf-pool-apr' },

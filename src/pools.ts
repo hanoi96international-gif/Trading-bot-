@@ -10,6 +10,7 @@ import { type RwaKind, rwaPoolCategory, rwaTokenAt, rwaTokenOnSolana } from './r
 import { reachOfRange } from './solana/meteora-dlmm.ts';
 import { solanaStock } from './stock-tokens.ts';
 import { listedToken } from './token-list.ts';
+import type { HookFee } from './uniswap-v4.ts';
 
 /** The list everything comes from (Yields.java reads it on Android). */
 export const YIELDS_URL = 'https://yields.llama.fi/pools';
@@ -234,6 +235,12 @@ export const CATEGORY_NAMES: Record<PoolCategory, string> = {
 
 export const GROUP_NAMES: Record<PoolGroup, string> = { all: 'Alle', ...CATEGORY_NAMES };
 
+/** A token that keeps a part of every transfer (Token-2022 transfer fee). */
+export interface TransferFeeNote {
+  symbol: string;
+  bps: number;
+}
+
 export interface FinderPool {
   id: string;
   chain: string;
@@ -283,6 +290,10 @@ export interface FinderPool {
   url: string;
   /** Pool contract, or the pool id of a Uniswap V4 pool, where a source names it (DefiLlama does not). */
   address?: string;
+  /** Uniswap V4 pool with a hook: what a swap there costs, as last measured (the cards read it anew). */
+  hook?: HookFee;
+  /** Solana: a token of the pool that keeps a part of every transfer (hundredths of a percent). */
+  transferFee?: TransferFeeNote;
   /** The sources that list the pool; the first is the one whose numbers are shown. Undefined: DefiLlama only. */
   sources?: PoolSource[];
   /** Fees of the last 24 hours in dollars (KyberSwap). */
@@ -538,9 +549,12 @@ const CHAIN_SEARCH_WORDS: Record<string, string> = {
  * The DEX adapter of the bot that can manage a position in this pool: the concentrated pools of the new Aero
  * (Metadex Slipstream, "aero-slipstream"; the older Aerodrome and Velodrome deployments have other contracts),
  * Uniswap V3 and V4, PancakeSwap V3, SushiSwap V3, Camelot V3 (Algebra), Pharaoh V3, Blackhole CLMM and Thena Integral
- * (Algebra Integral), each on the chains the app has its contracts for. Uniswap V4 pools with a hook (DefiLlama:
- * "Dynamic fee (hook)", "… (hook)") are not for the bot, nor the pools of Thena and KittenSwap without farm rewards:
- * those come from other deployers (pools with their own fees, often managed by vaults) that the bot does not know.
+ * (Algebra Integral), each on the chains the app has its contracts for. Uniswap V4 pools whose hook sets the fee
+ * (DefiLlama: "Dynamic fee (hook)", "… (hook)") are not for the bot from this source: it names neither the pool's
+ * address nor the hook, so nobody can tell what the hook may do. Those the bot can manage come with their address
+ * from the app's own list (src/hook-pool-data.ts). Not for the bot either are the pools of Thena and KittenSwap
+ * without farm rewards: those come from other deployers (pools with their own fees, often managed by vaults) that the
+ * bot does not know.
  */
 export function botDex(
   pool: Pick<YieldPool, 'project' | 'chain'> & { poolMeta?: string | null; apyReward?: number | null; symbol?: string },
@@ -656,7 +670,7 @@ function isStockToken(chainId: string | undefined, address: string): boolean {
 }
 
 /** classify for a Solana pool: tokenized funds, metals and stocks by their mint. */
-function classifySolana(symbol: string, mints: readonly string[]): { categories: PoolCategory[]; kind: string } | undefined {
+export function classifySolana(symbol: string, mints: readonly string[]): { categories: PoolCategory[]; kind: string } | undefined {
   return classify(symbol, undefined, mints, rwaTokenOnSolana, (mint) => solanaStock(mint) !== undefined);
 }
 
@@ -1018,8 +1032,13 @@ export function comparableApy(pool: FinderPool): number {
   return windowApy(pool, '30d');
 }
 
-/** A pool counts as earning for a token (tab "ETF") from this much TVL on: smaller ones are gone with one trade. */
-export const ETF_POOL_MIN_TVL = 10_000;
+/**
+ * A pool counts as earning for a token (tab "ETF") from this much TVL on. The baskets of DiversiFi have pools of 3,000
+ * to 7,000 $ (the only ones on a basket of quantum stocks): shown, marked as small below ETF_POOL_SMALL_TVL.
+ */
+export const ETF_POOL_MIN_TVL = 3_000;
+/** Below this a deposit of a few hundred dollars lowers the pool's APR itself, and its APR is the luck of a few trades. */
+export const ETF_POOL_SMALL_TVL = 25_000;
 
 /** A pool of a token that earns, with the APR it is shown and compared with. */
 export interface EarningPool {
@@ -1030,12 +1049,13 @@ export interface EarningPool {
 }
 
 /**
- * The pools of a token that earn: the bot can manage them, they have at least ETF_POOL_MIN_TVL and no gamble APR;
- * the highest APR first (the 30-day mean where it counts, else the last days), the bigger pool first among equals.
+ * The pools of a token that earn: the bot can manage them, they have at least ETF_POOL_MIN_TVL; the highest APR first
+ * (the 30-day mean where it counts, else the last days), the bigger pool first among equals. A gamble APR (isGamble) of
+ * a fund's pool is much trading over little money, not a worthless coin: listed too, the views mark it.
  */
 export function earningPools(pools: readonly FinderPool[]): EarningPool[] {
   return pools
-    .filter((pool) => (pool.bot !== undefined || pool.solana !== undefined) && pool.tvlUsd >= ETF_POOL_MIN_TVL && !isGamble(pool))
+    .filter((pool) => (pool.bot !== undefined || pool.solana !== undefined) && pool.tvlUsd >= ETF_POOL_MIN_TVL)
     .map((pool) => ({
       pool,
       apr: comparableApy(pool),
@@ -1231,7 +1251,9 @@ export function findSolanaPool(pools: readonly FinderPool[], ref: SolanaPoolRef)
   const own = same.filter((pool) =>
     ref.dex === 'meteora' ? ref.binStep !== undefined && meteoraBinStep(pool) === ref.binStep : pool.fee !== undefined && ref.feeRate !== undefined && pool.fee === ref.feeRate,
   );
-  const unnamed = same.length === 1 && same[0]!.fee === undefined && ref.dex !== 'meteora' ? same[0] : undefined;
+  // DefiLlama names no fee for Orca's pools (the small ones of DexScreener have theirs)
+  const nameless = ref.dex === 'meteora' ? [] : same.filter((pool) => pool.fee === undefined);
+  const unnamed = nameless.length === 1 ? nameless[0] : undefined;
   // two entries of one kind (two pools with the same bin step) do not tell which one is the position's
   return own.length === 1 ? own[0] : unnamed;
 }

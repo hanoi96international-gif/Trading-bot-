@@ -1,0 +1,103 @@
+// For scripts/rwa-katalog.mjs: the pools of the catalog's tokens on Solana the app can open a position in (Orca
+// whirlpools, Raydium's concentrated pools, Meteora's DLMM pairs). DefiLlama, the pool finder's source there, lists
+// pools from 10,000 $ on only, and a fund's pool is often smaller. DexScreener names every pool of a token; the DEX,
+// the tokens and the fee come from the pool's own account. In the app DexScreener brings the live numbers
+// (src/app/rwa-market.ts), and the fee read here makes the APR.
+import { mintInfoOf } from '../src/app/solana-positions.ts';
+import { decodeBase64 } from '../src/solana/base.ts';
+import { METEORA_DLMM_PROGRAM, baseFeeRate, parseDlmmPair } from '../src/solana/meteora-dlmm.ts';
+import { RAYDIUM_CLMM_PROGRAM, parseRaydiumFeeRate, parseRaydiumPool } from '../src/solana/raydium-clmm.ts';
+import { WHIRLPOOL_PROGRAM, parseOrcaPool } from '../src/solana/whirlpool.ts';
+
+export interface SolanaCatalogPool {
+  address: string;
+  dex: 'orca' | 'raydium' | 'meteora';
+  /** The whole fee of a swap in millionths (Meteora: the base fee). */
+  fee: number;
+  binStep?: number;
+  /** Mints in the pool's order. */
+  tokens: [string, string];
+  /** What each token keeps of every transfer, in hundredths of a percent (only where one keeps something). */
+  transferBps?: [number, number];
+}
+
+const RPC = 'https://solana-rpc.publicnode.com';
+const DEXES: Record<string, RegExp> = { raydium: /^CLMM$/, orca: /^wp$/i, meteora: /^DLMM/ };
+
+type Json = { owner: string; data: [string, string] } | null;
+
+async function accounts(addresses: string[]): Promise<Json[]> {
+  const out: Json[] = [];
+  // publicnode refuses more keys in one call
+  for (let i = 0; i < addresses.length; i += 5) {
+    const response = await fetch(RPC, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getMultipleAccounts', params: [addresses.slice(i, i + 5), { encoding: 'base64' }] }),
+    });
+    const json = (await response.json()) as { result?: { value: Json[] }; error?: { message: string } };
+    if (!json.result) throw new Error(`Solana: ${json.error?.message ?? response.status}`);
+    out.push(...json.result.value);
+  }
+  return out;
+}
+
+/** `mints`: the catalog's tokens; `partners`: the other tokens a pool may hold (no coins with a made-up price). */
+export async function solanaPools(
+  mints: readonly string[],
+  partners: ReadonlySet<string>,
+  minUsd: number,
+  cached: (name: string, url: string, pauseMs: number) => Promise<unknown>,
+): Promise<SolanaCatalogPool[]> {
+  type Pair = { dexId?: string; labels?: string[]; pairAddress?: string; baseToken?: { address?: string }; quoteToken?: { address?: string }; liquidity?: { usd?: number } };
+  const found = new Set<string>();
+  for (const mint of [...new Set(mints)].sort()) {
+    const pairs = await cached(`ds-pairs-solana-${mint}.json`, `https://api.dexscreener.com/token-pairs/v1/solana/${mint}`, 250);
+    for (const pair of Array.isArray(pairs) ? (pairs as Pair[]) : []) {
+      const label = DEXES[pair.dexId ?? ''];
+      if (!label || !pair.pairAddress || !pair.labels?.some((name) => label.test(name))) continue;
+      if (!((pair.liquidity?.usd ?? 0) >= minUsd)) continue;
+      if (![pair.baseToken?.address, pair.quoteToken?.address].every((token) => token !== undefined && (token === mint || partners.has(token)))) continue;
+      found.add(pair.pairAddress);
+    }
+  }
+  const addresses = [...found].sort();
+  const read = await accounts(addresses);
+  const out: SolanaCatalogPool[] = [];
+  const configs = new Map<string, string>();
+  for (const [i, address] of addresses.entries()) {
+    const account = read[i];
+    if (!account) continue;
+    const data = decodeBase64(account.data[0]);
+    if (account.owner === METEORA_DLMM_PROGRAM) {
+      const pair = parseDlmmPair(address, data);
+      if (pair.status === 0) out.push({ address, dex: 'meteora', fee: Number(baseFeeRate(pair)) / 1000, binStep: pair.binStep, tokens: [pair.mintX, pair.mintY] });
+    } else if (account.owner === WHIRLPOOL_PROGRAM) {
+      const pool = parseOrcaPool(address, data);
+      out.push({ address, dex: 'orca', fee: pool.feeRate!, tokens: [pool.mintA, pool.mintB] });
+    } else if (account.owner === RAYDIUM_CLMM_PROGRAM) {
+      const pool = parseRaydiumPool(address, data);
+      configs.set(address, pool.config);
+      out.push({ address, dex: 'raydium', fee: 0, tokens: [pool.mintA, pool.mintB] });
+    }
+  }
+  // Raydium keeps the fee in the pool's config
+  const names = [...new Set(configs.values())];
+  const fees = new Map((await accounts(names)).map((account, i) => [names[i]!, account ? parseRaydiumFeeRate(decodeBase64(account.data[0])) : 0]));
+  for (const pool of out) if (pool.dex === 'raydium') pool.fee = fees.get(configs.get(pool.address)!) ?? 0;
+  // tokens that keep a part of every transfer (DiversiFi's baskets: 0.5 %): the app says so, and Meteora's pools of them
+  // are left out (its deposits by bins do not know such a fee)
+  const kept = [...new Set(out.flatMap((pool) => pool.tokens))];
+  const taken = new Map(
+    (await accounts(kept)).map((account, i) => {
+      const info = account ? mintInfoOf({ ...account, data: decodeBase64(account.data[0]) } as never) : undefined;
+      return [kept[i]!, info?.blocked ? Infinity : (info?.transferFee?.bps ?? 0)];
+    }),
+  );
+  return out.flatMap((pool) => {
+    const bps = pool.tokens.map((mint) => taken.get(mint) ?? 0) as [number, number];
+    if (!(pool.fee > 0 && pool.fee <= 30_000) || bps.includes(Infinity)) return [];
+    if (bps[0] + bps[1] === 0) return [pool];
+    return pool.dex === 'meteora' ? [] : [{ ...pool, transferBps: bps }];
+  });
+}

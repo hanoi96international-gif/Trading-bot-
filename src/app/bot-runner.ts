@@ -278,6 +278,7 @@ import {
 } from '../trading/portfolio.ts';
 import type { BridgeInput, BridgePlan } from './bridge.ts';
 import { type BridgeQuote, type BridgeRequest, type BridgeStatus, isNativeToken } from './relay.ts';
+import { pipsText } from '../uniswap-v4.ts';
 import type { VaultInfo, VaultTrader } from './vault-trader.ts';
 import { type WalletHome, formatAmount, shortError } from './wallet-home.ts';
 import type { WalletHistory } from './wallet-history.ts';
@@ -1729,7 +1730,7 @@ export class BotRunner {
     const valueUsd = view.valueUsd === undefined ? undefined : view.valueUsd + (view.earnedUsd ?? 0);
     if (valueUsd === undefined) throw new BotSkip(`Kein Kurs für ${bot.pair}: der Wert der Position ist nicht bekannt.`);
     const [mintA, mintB] = ref.mints;
-    const hint = { feeRate: better.fee, tvlUsd: better.tvlUsd, binStep: meteoraBinStep(better) };
+    const hint = { feeRate: better.fee, tvlUsd: better.tvlUsd, binStep: meteoraBinStep(better), ...(better.address ? { address: better.address } : {}) };
     let look: Awaited<ReturnType<BotSolana['lookAtMove']>>;
     try {
       const pool = await solana.findPool(better.solana, mintA, mintB, hint);
@@ -1784,6 +1785,8 @@ export class BotRunner {
       .poolDepth({ chainId: target.chainId, dex: target.dex as DexId, tokens: target.tokens, fee: target.fee, tickSpacing: target.tickSpacing, feePool: target.feePool, address: target.address })
       .catch(() => undefined);
     if (!depth) return undefined;
+    // what a hook takes of swaps has to be seen before money goes in: never moved to by itself
+    if (depth.hook && depth.hook.hookPips > 0) return `Der Hook des Pools nimmt ${pipsText(depth.hook.hookPips)} von jedem Tausch, dorthin zieht der Bot nicht von selbst`;
     const look = poolLook(depth);
     const live = await this.hooks.liveTrading?.(target.chainId, depth.address).catch(() => undefined);
     const now = checkedPool(pool, { heldUsd: look.heldUsd, fee: depth.fee, lpFeeShare: depth.lpFeeShare, live });

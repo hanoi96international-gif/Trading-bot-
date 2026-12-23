@@ -3,6 +3,9 @@
 // of real-world assets (23.12.2026, notes/aktien-etf/README.md); its site refuses programs, so it is no source for the
 // scripts. Each contract was read on its chain. A name alone proves nothing: three other contracts call themselves
 // "iShares MSCI World ETF (Ondo Tokenized)", but only Ondo's own are proxies of its beacon.
+/** "GOOGLx 22.2 NVDAx 20.1" -> what one token of a basket holds, by value. */
+const partsOf = (text) => [...text.matchAll(/(\S+) ([\d.]+)/g)].map(([, symbol, percent]) => ({ symbol, share: Math.round(Number(percent) * 10) / 1000 }));
+
 export const HAND_TOKENS = [
   {
     // issued by nobody yet (total supply 0): in the catalog so that a search for "MSCI World" finds the genuine one
@@ -20,10 +23,49 @@ export const HAND_TOKENS = [
   { id: 'auxite-palladium', symbol: 'AUXPD', name: 'Auxite Palladium', issuer: 'auxite', kind: 'metal', chains: { 8453: '0x6e4837fcf158d15abfdf90b3954d041d452be832' } },
   // Centrifuge's freely traded share of New York Life's fund of US high-yield bonds
   { id: 'hyb-derwa', symbol: 'deHYB', name: 'HYB deRWA (NYLIM US High Yield Bond Fund)', issuer: 'centrifuge', kind: 'fund', chains: { 1: '0xc5a9f6edb48160ed9d9fb156a23c39d7140457ee', 10: '0xc5a9f6edb48160ed9d9fb156a23c39d7140457ee', 196: '0xc5a9f6edb48160ed9d9fb156a23c39d7140457ee' } },
+  // Baskets of tokenized stocks whose providers no list knows, found by what they hold (notes/aktien-etf/koerbe-suche.ts)
+  // and at Jupiter; that the vault holds the parts was read on the chain on 23.12.2026 (`basket`: by value that day).
+  // DiversiFi (Solana): its other baskets MUSK4, SAMA4 and TRUMP3 are left out (no vault with stocks found, or coins only).
+  ...[
+    ['frontier', 'FRONTIER', 'AI Frontier (DiversiFi)', 'sectors', '58QyXQ1UDgHh64EiTsCeevVM9cLPqBDNf3qZE6EdfUhZ', '0a9cc3c880ab6a6e0ceed872b5c9489e2e2afaffa77958edcc53fef17bb16d67', 'Anthropic 25.3 SpaceX 22.8 METAx 21.3 GOOGLx 18.8 OpenAI 11.8'],
+    ['quantum', 'QUANTUM', 'Quantum Index (DiversiFi)', 'sectors', 'QNTMzcEgmsTDz4wT7WPqRunJur6qWXUg4xDE2HWgC9M', 'b3a2aa6e1dc60afb531cb291ad300b6fef3386556b2d1a51d40b7f98e8ea39c1', 'GOOGLx 22.2 NVDAx 20.1 ZEC 16.7 NEAR 16.7 QTC 9 IBM 6.1 QUBT 5.8 IONQ 3.4'],
+    ['mag7', 'MAG7', 'Magnificent 7 (DiversiFi)', 'usa', 'MAG7thcoWx4Q77jkmWDzjcTstsMkExUiMhc7sMSwxtg', '33440c2ccfe64c2a86c5ead0f218e2ef025c7489ae8754c39ced2b7e9bbdddeb', 'META 15 AMZN 14.9 AAPL 14.9 GOOGL 14.5 TSLA 14.1 MSFT 13.5 NVDA 12.8'],
+    ['jensen', 'JENSEN', 'Jensen Index: NVIDIA & Partner (DiversiFi)', 'sectors', '5kop9u6Dg5iSmJ3qBnL3SsazBZkcAY3nw3wJrAq4h2gK', '6bb6fabe72ca8649aba9f33b53ab46912ebe11e8fb694551153b4e5b8433a272', 'NVDA 54.2 INTC 29.9 PLTRx 10.4 NOK 5.4'],
+    ['gta6', 'GTA6', 'GTA6: Gaming-Aktien (DiversiFi)', 'sectors', 'GTA6ot7gjnojk8WwAoxKrqDkrLtCPtSfzAikk6zu2koH', '00f57afc85a0828aee9a2ccd6089a9f48c2aadb07e2ea3dc8e2c7aa7d89cb191', 'TTWO 46.4 MSFT 20.8 GMEx 15.6 NVDA 11.2 AMD 5.9'],
+    ['musk', 'MUSK', 'MUSK Index: Tesla, SpaceX, Neuralink (DiversiFi)', 'sectors', 'MUSKtxveEkz1AmVhtrzbjXvHyHhKd8S3pNenCmwsd9a', 'e37d8132fd7fc083ed6e102816526da810a3a965b9e33c50769d067f4836ef91', 'TSLAx 40.4 SpaceX 39.7 Neuralink 19.8'],
+    ['cramer', 'CRAMER', 'Inverse Cramer Index (DiversiFi)', 'sectors', 'peV9vtCTYauAHPmxmcyGM36U5JAhwPupNfsvPaLDe8U', 'fd685feed53222d381b2c29edd81cf903698588fc85fec9a1c42c83a20402cfb', 'SNAP 22.7 SPYx 20.7 NKE 20.1 MSTRx 18.7 RKLB 10.3 IREN 6.9 USDC 0.7'],
+    ['saylor', 'SAYLOR3', 'Saylor Index: Strategy & Bitcoin (DiversiFi)', 'index', '5MQhtwFmgwZugLUaA7JRzGptrdCURormQLERHo7Av3JT', '52fdcd12df883568990db0ce7b15ce28f1e1c915b2ba4b474a68298757382638', 'MSTR 34.6 BTC 34.3 STRCx 31.1'],
+    ['sbf', 'SBF', 'SBF Index: Anthropic, Solana, Robinhood (DiversiFi)', 'index', 'SBFfiiCTiBDdkw6zbFsG7iEe2GJLxkN5h1u55b1mxjY', '45e4378ec400d46410531177cdc9cd60306c8febf7cfe3e92ac1f0f7ecd47cec', 'Anthropic 42.1 SOL 19.9 HOOD 18.1 CRCLx 10 JTO 9.7'],
+    ['privacy', 'PRIVACY', 'Privacy Index (DiversiFi)', 'index', 'DGuudmnJZ6yeFJTQEM1FgFeWB7dz2mo8sqjRqDWDfhLn', 'f827a10320b49de588ea363549e66e2bf5a328935a01bdcdeba512ea243d6609', 'CYPH 56.5 ZEC 15.6 XMR 13.4 NEAR 9.7 ZAMA 4.9'],
+  ].map(([id, symbol, name, group, solana, icon, basket]) => ({
+    id: `diversifi-${id}`, symbol, name, issuer: 'diversifi', kind: 'fund', group, chains: {}, solana, solanaIcon: `${icon}.webp`, basket: partsOf(basket),
+  })),
+  // Goldstein (Robinhood Chain): shares of a vault, redeemed against USDG; gHOOD holds coins of that chain, no stocks.
+  // Their Uniswap V4 pools have a hook that may change the amounts of a swap (0x71b9…50cc): none for the bot
+  { id: 'goldstein-ai', symbol: 'gAIX', name: 'Goldstein Global AI Leaders', issuer: 'goldstein', kind: 'fund', group: 'sectors', chains: { 4663: '0x0a4be7073bc336e451082502d768e8d644ca780c' }, basket: partsOf('NVDA 14 Anthropic 12 SpaceX 12 TSLA 12 MSFT 11 META 11 AMZN 11 GOOGL 11 MU 6') },
+  { id: 'goldstein-hood', symbol: 'gHOOD', name: 'Goldstein Robinhood Chain Index', issuer: 'goldstein', kind: 'fund', group: 'index', chains: { 4663: '0x5be5b092ad0d1f0c81f394f0e00086196115779c' } },
   // stocks whose first real pools opened on 23.12.2026 on BNB Chain (addresses from CoinGecko's list)
   { symbol: 'BYDB', name: 'BYD Company (bStocks Tokenized Stock)', issuer: 'bstocks', kind: 'stock', chains: { 56: '0xed207f059a40c220db06bce64f8a6f2bd288d28f' } },
   { symbol: 'GIGADEVB', name: 'GigaDevice Semiconductor (bStocks Tokenized Stock)', issuer: 'bstocks', kind: 'stock', chains: { 56: '0xcf79221b50fe0d319811eadb8e4987a3223e5cfe' } },
   { symbol: 'TTWOB', name: 'Take-Two Interactive Software (bStocks Tokenized Stock)', issuer: 'bstocks', kind: 'stock', chains: { 56: '0x253905a715d855c99661edc73261134eded405be' } },
   { symbol: 'USDEB', name: 'StablecoinX (bStocks Tokenized Stock)', issuer: 'bstocks', kind: 'stock', chains: { 56: '0xdfd3ba51d4591f243481a6f26059d1a5ee95252f' } },
   { symbol: 'JDon', name: 'JD.com (Ondo Tokenized Stock)', issuer: 'ondo', kind: 'stock', chains: { 56: '0xe92be960ae64f6a914ca77014cac9e56de7f36c1' } },
+  { symbol: 'MCDon', name: "McDonald's (Ondo Tokenized Stock)", issuer: 'ondo', kind: 'stock', chains: { 56: '0x995add4ba29a628a57930a8a185c62ca044ec090' } },
+  // Wrapped xStocks where neither CoinGecko nor DefiLlama's list of pools has them; each names a genuine xStock as its asset()
+  { symbol: 'wMSTRx', name: 'MicroStrategy', issuer: 'xstocks', kind: 'stock', chains: { 57073: '0x30987adf0b11dc698438a99ba04ec3a1ab2c7eab' } },
+  { symbol: 'wSPCXx', name: 'SpaceX', issuer: 'xstocks', kind: 'stock', chains: { 57073: '0x8e2eed8b8b5e13ea7bf38e50d7821d2c57309072' } },
+  { symbol: 'wNFLXx', name: 'Netflix', issuer: 'xstocks', kind: 'stock', chains: { 57073: '0x7d87fd6a379714194a797c0bbb8b40c30d250856' } },
+  { symbol: 'wNVDAx', name: 'NVIDIA', issuer: 'xstocks', kind: 'stock', chains: { 57073: '0xa8ddb5cd96b5222afe198316e9a57caa642850d5' } },
+  { symbol: 'wPLTRx', name: 'Palantir', issuer: 'xstocks', kind: 'stock', chains: { 57073: '0x4a2df09536f62341c9f946427d16414c04e21342' } },
+  { symbol: 'wTSLAx', name: 'Tesla', issuer: 'xstocks', kind: 'stock', chains: { 57073: '0xc3fdbe3a68ee5de461d30415a8165cf9aefe1171' } },
+  { symbol: 'wANTx', name: 'Anthropic', issuer: 'xstocks', kind: 'stock', chains: { 57073: '0xabec6aeab037b77c09a2a99264f9c81a35b02649' } },
+  { symbol: 'wAAPLx', name: 'Apple', issuer: 'xstocks', kind: 'stock', chains: { 57073: '0x943bf64d566c32a2bcd41ac92fb63c111cc9de8f', 1: '0x943bf64d566c32a2bcd41ac92fb63c111cc9de8f' } },
+  { symbol: 'wMUx', name: 'Micron Technology', issuer: 'xstocks', kind: 'stock', chains: { 1: '0xe2047ee3bddb5c99ae428ab83df63f8730698e30', 999: '0xe2047ee3bddb5c99ae428ab83df63f8730698e30' } },
+  { symbol: 'wAMDx', name: 'AMD', issuer: 'xstocks', kind: 'stock', chains: { 1: '0xee7ccb0d37a12862e7f92f6c92a93d9c2d304266' } },
+  { symbol: 'wTTWOx', name: 'Take-Two Interactive Software', issuer: 'xstocks', kind: 'stock', chains: { 56: '0xc30a91a854cfff001656cea8f76005009bf62546' } },
+  { symbol: 'wPOPMTx', name: 'Pop Mart International', issuer: 'xstocks', kind: 'stock', chains: { 56: '0x4ebf5fd25b02022afad96e2fa25da54a246fded0' } },
+  { symbol: 'wXIAOx', name: 'Xiaomi', issuer: 'xstocks', kind: 'stock', chains: { 56: '0x076cf393e701839fc7a5832d2c68aafa235682ae' } },
+  // ST0x's wrappers of two European shares on Base, proxies of the same beacon as those CoinGecko lists
+  { symbol: 'wtSOI', name: 'Soitec', issuer: 'st0x', kind: 'stock', chains: { 8453: '0xd50020eca7caac05ba7e7571c7b498781ca98d47' } },
+  { symbol: 'wtTPRO', name: 'Technoprobe', issuer: 'st0x', kind: 'stock', chains: { 8453: '0x5ed9f297f10e2b72950f5abc2c2b770ee831805b' } },
 ];

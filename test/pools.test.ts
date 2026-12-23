@@ -315,7 +315,7 @@ test('search by token address, SushiSwap V3 for the bot, chain ids for logos eve
   assert.equal(botDex({ project: 'sushiswap-v3', chain: 'Avalanche' }), undefined, 'SushiSwap V3 dort nicht geprüft');
 });
 
-test('the pools of a token that earn (tab ETF): only pools of the bot, enough TVL, no gambles, the best APR first', async () => {
+test('the pools of a token that earn (tab ETF): only pools of the bot, enough TVL, the best APR first', async () => {
   const { earningPools, ETF_POOL_MIN_TVL } = await import('../src/pools.ts');
   const pool = (id: string, overrides: Record<string, unknown>) =>
     ({
@@ -336,15 +336,16 @@ test('the pools of a token that earn (tab ETF): only pools of the bot, enough TV
   const found = earningPools([
     pool('small', { tvlUsd: ETF_POOL_MIN_TVL - 1, apy: 90 }),
     pool('notbot', { bot: undefined, apy: 80 }),
+    // much trading over little money: listed, the views mark it
     pool('gamble', { apy: 500 }),
     pool('weth', { pair: 'WETH/SPY', apy: 40 }),
     pool('aero', { project: 'aero-slipstream', dex: 'Aero Slipstream', bot: 'aero', apy: 83 }),
     pool('none', { apy: 0 }),
   ]);
-  assert.deepEqual(found.map((entry) => entry.pool.id), ['aero', 'weth']);
-  assert.equal(found[0]!.stable, true);
-  assert.equal(found[1]!.stable, false);
-  assert.equal(found[0]!.apr, 83);
+  assert.deepEqual(found.map((entry) => entry.pool.id), ['gamble', 'aero', 'weth']);
+  assert.equal(found[1]!.stable, true);
+  assert.equal(found[2]!.stable, false);
+  assert.equal(found[1]!.apr, 83);
 });
 
 test('Solana in the finder: Orca whirlpools and Raydium concentrated pools, funds by their mint', () => {

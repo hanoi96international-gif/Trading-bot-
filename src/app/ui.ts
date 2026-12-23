@@ -57,7 +57,9 @@ import {
   windowApy,
 } from '../pools.ts';
 import { DEX_NAMES as SOLANA_DEX_NAMES, SOLANA_DOLLARS, type SolanaDex, solanaPoolRef } from './solana-positions.ts';
-import { SOLANA_DEXES } from './solana-positions-ui.ts';
+import { pipsText } from '../uniswap-v4.ts';
+import { feeStrips, hookFeeBox, hookFeeOfPlan } from './hook-fee-ui.ts';
+import { SOLANA_DEXES, poolUrl as solanaPoolUrl } from './solana-positions-ui.ts';
 import { BOT_DEX_IDS, DEXES, type DexId, type DexInfo, OTHER_DEX_IDS, dexInfo, keyedByTickSpacing, onePoolPerPair } from '../dexes.ts';
 import { AUTO_RANGE_WIDTHS, type AprRange, type AprView, type BotStatus, type OperationKind, type PositionView } from '../rebalancer.ts';
 import { bestNetRange, earningApr as rangeEarningApr, netRange, rebalanceCosts } from '../range-economics.ts';
@@ -576,6 +578,7 @@ export class AppUi {
               feeRate: pool.fee,
               tvlUsd: pool.tvlUsd,
               binStep: meteoraBinStep(pool),
+              address: pool.address,
             })
           : this.trader.poolDepth({ chainId: pool.chainId!, dex: pool.bot!, tokens: pool.tokens!, fee: pool.fee, tickSpacing: pool.tickSpacing, feePool: pool.feePool, address: pool.address }));
         // and what was traded in it up to now: the list's numbers are up to a day old
@@ -2057,7 +2060,7 @@ export class AppUi {
         h(
           'p',
           { class: 'small muted' },
-          'Der Bot verwaltet Aero (neue Pools), Uniswap V3 und V4 (ohne Hook), PancakeSwap V3, SushiSwap V3, QuickSwap V3, ' +
+          'Der Bot verwaltet Aero (neue Pools), Uniswap V3 und V4 (mit Hook nur, wenn er bei Ein- und Auszahlungen nichts zu sagen hat), PancakeSwap V3, SushiSwap V3, QuickSwap V3, ' +
             'Camelot V3, Pharaoh V3, Ramses V3, Blackhole CLMM, Thena Integral, KittenSwap und Supernova (Pools mit Farm), Hybra, Nest, Fables und ' +
             'Alandale auf den Chains der App. Gebühren ' +
             'über 3 % und APR über 100.000 % werden nicht gezeigt. Merkl-Rewards bekommt eine Position in der Wallet, ' +
@@ -2200,6 +2203,8 @@ export class AppUi {
             h('div', { class: 'range-aprs-head small' }, h('strong', {}, 'APR je Range'), h('span', { class: 'muted' }, ' · liest die Liquidität am Preis …')),
           )
         : null;
+    // a hook in the pool: what a swap costs there, right under the APR (the reading of now, else the catalog's)
+    const hook = this.rangeReader.hook(pool) ?? pool.hook;
     const chainLogo = chainLogoUrl(pool.chain);
     const sources = pool.sources ?? ['defillama'];
     const youngDays = pool.createdAt ? (Date.now() - pool.createdAt) / 86_400_000 : undefined;
@@ -2263,6 +2268,7 @@ export class AppUi {
           ),
         ),
       ),
+      ...feeStrips({ hook, transferFee: pool.transferFee }),
       split,
       check
         ? h(
@@ -3716,6 +3722,7 @@ export class AppUi {
     let unsafe: string | undefined;
     // what the pool holds now against what its source counted, and its price against the market's
     const health = h('div', { class: 'pool-health' });
+    const hookBox = h('div', { class: 'hook-fee-place' }, pool.hook ? hookFeeBox(pool.hook) : null);
     this.openDialog(
       `Position anlegen · ${pool.pair}`,
       [
@@ -3725,6 +3732,7 @@ export class AppUi {
           { class: 'small muted' },
           `${pool.dex}${pool.poolMeta ? ` ${pool.poolMeta}` : ''} auf ${pool.chain}. APR ${percent(pool.apy)}${steady !== undefined ? `, Ø 30 Tage ${percent(steady)}` : ''} (Durchschnitt aller Positionen im Pool).`,
         ),
+        hookBox,
         status,
         health,
         safety,
@@ -3767,8 +3775,14 @@ export class AppUi {
       .then((read) => {
         info = read;
         status.textContent = `Preis jetzt: ${price(read.price)} ${read.token1.symbol} je ${read.token0.symbol} · Pool ${keyLabel(read.dex, read.key)}`;
+        // first of all what a swap costs there, where a hook has a say in it
+        if (read.hook) {
+          hookBox.replaceChildren(
+            hookFeeBox(read.hook, 'Beim Anlegen tauscht die App meist etwa die Hälfte deines Einsatzes in diesem Pool. Bringst du beide Token im passenden Verhältnis mit, fällt der Tausch weg.'),
+          );
+        }
         const gap = marketGap(read.price, read.usd0, read.usd1);
-        if (isOffMarket(gap, read.fee)) health.appendChild(h('p', { class: 'warning small' }, `⚠ ${offMarketWarning(gap!)}`));
+        if (isOffMarket(gap, read.hook?.totalPips ?? read.fee)) health.appendChild(h('p', { class: 'warning small' }, `⚠ ${offMarketWarning(gap!)}`));
         void this.trader
           .poolDepth({ chainId, dex, tokens: pool.tokens!, fee: pool.fee, tickSpacing: pool.tickSpacing, feePool: pool.feePool, address: pool.address })
           .then((depth) => {
@@ -3875,7 +3889,9 @@ export class AppUi {
     this.openDialog(
       'Position anlegen?',
       [
-        ...plan.lines.map((line, index) => h('p', { class: index === 0 ? 'big' : 'small break' }, line)),
+        h('p', { class: 'big' }, plan.lines[0]!),
+        plan.info.hook ? hookFeeBox(plan.info.hook, hookFeeOfPlan(plan)) : null,
+        ...plan.lines.slice(1).map((line) => h('p', { class: 'small break' }, line)),
         ...plan.warnings.map((warning) => h('p', { class: 'warning small' }, `⚠ ${warning}`)),
         h(
           'p',
@@ -3904,6 +3920,7 @@ export class AppUi {
         ...swap.lines.map((line, index) => h('p', { class: index === 0 ? 'big' : 'small break' }, line)),
         ...swap.warnings.map((warning) => h('p', { class: 'warning small' }, `⚠ ${warning}`)),
         h('h3', {}, '2. Position anlegen'),
+        info.hook ? hookFeeBox(info.hook) : null,
         h(
           'p',
           { class: 'small' },
@@ -4372,7 +4389,7 @@ export class AppUi {
       case 'fluxion':
         return 'Fluxion ist der DEX auf Mantle für tokenisierte Aktien und ETFs (gewrappte xStocks wie wSPYx und wQQQx), eine Kopie von Uniswap V3. Kein Gauge: Positionen verdienen Handelsgebühren (Stufen 0,05 %, 0,3 % und 1 %). Gas bezahlst du in MNT.';
       case 'uniswap-v4':
-        return 'Kein Gauge: V4-Positionen verdienen Handelsgebühren. Der Bot verwaltet Pools ohne Hook und mit Hooks, die keine Beträge verändern dürfen (ab 1.11.0; Hooks mit solchen Rechten lehnt er ab). Natives ETH eines Pools zahlt er aus WETH ein und bekommt es als WETH zurück, dein ETH für Gas bleibt unberührt. Freigaben laufen über Permit2, nur für den Betrag eines Schritts; ab 1.42.0 die an Router und Position-Manager als Signatur in derselben Transaktion (eine Transaktion weniger je Token).';
+        return 'Kein Gauge: V4-Positionen verdienen Handelsgebühren. Der Bot verwaltet Pools ohne Hook und Pools, deren Hook beim Ein- und Auszahlen keine Beträge verändern darf. Behält ein Hook einen Teil der Tausche, misst die App das und zeigt es groß vor dem Anlegen; nimmt er mehr als 3 %, tauscht sie dort nicht. Natives ETH eines Pools zahlt er aus WETH ein und bekommt es als WETH zurück, dein ETH für Gas bleibt unberührt. Freigaben laufen über Permit2, nur für den Betrag eines Schritts; ab 1.42.0 die an Router und Position-Manager als Signatur in derselben Transaktion (eine Transaktion weniger je Token).';
       case 'quickswap-v3':
       case 'camelot-v3':
         return `Kein Gauge: ${info.name}-Positionen verdienen Handelsgebühren. ${info.name} läuft auf Algebra: ein Pool je Paar mit wechselnder Gebühr, die sich nach der Schwankung richtet. Farming-Belohnungen (Incentives) holt der Bot nicht ab.`;
@@ -4757,6 +4774,7 @@ export class AppUi {
       label: pool.pair,
       ...(pool.fee !== undefined ? { feeRate: pool.fee } : {}),
       ...(meteoraBinStep(pool) !== undefined ? { binStep: meteoraBinStep(pool) } : {}),
+      ...(pool.address ? { address: pool.address } : {}),
       // its source's number tells the pool from the others of the pair, as in the reading for the card
       tvlUsd: pool.check?.countedUsd ?? pool.tvlUsd,
       countedUsd: countedBefore(pool),
@@ -4789,7 +4807,7 @@ export class AppUi {
     }
     try {
       // the DEX's own page of the pool where its address is known, else DefiLlama's link
-      let url: string | undefined = pool.address ? dexPoolUrl({ bot: pool.bot, chainId: pool.chainId, address: pool.address }) : undefined;
+      let url: string | undefined = pool.address && pool.solana ? solanaPoolUrl({ dex: pool.solana, pool: pool.address }) : pool.address ? dexPoolUrl({ bot: pool.bot, chainId: pool.chainId, address: pool.address }) : undefined;
       if (!url && fromLlama(pool)) {
         try {
           url = (await this.poolDetails.details(pool.id)).url;
@@ -5264,6 +5282,14 @@ export class AppUi {
               kv('Status', view.empty ? 'leer' : view.inRange ? 'im Bereich' : 'außerhalb der Range'),
               view.farming
                 ? kv('In der Farm', view.staked ? `ja (verdient ${view.rewardSymbol ?? 'Rewards'})` : view.hasGauge ? 'nein' : view.feePool ? 'Gebühren-Pool (keine Farm)' : 'der Pool hat gerade keine Farm')
+                : null,
+              view.hookFee
+                ? kv(
+                    'Tausch im Pool',
+                    view.hookFee.hookPips > 0
+                      ? `kostet ${pipsText(view.hookFee.totalPips)}, davon ${pipsText(view.hookFee.hookPips)} für den Hook`
+                      : `kostet ${pipsText(view.hookFee.totalPips)} (setzt der Hook)`,
+                  )
                 : null,
               view.farming
                 ? null
@@ -6751,7 +6777,7 @@ export class AppUi {
       farms: view.farming === true,
       positionRewards: view.positionRewards === true,
     };
-    const costs = rebalanceCosts(view.feeTier ?? 500, slot.settings.chainId, apr.referenceUsd ?? 1000, view.swapShare);
+    const costs = rebalanceCosts(view.hookFee?.totalPips ?? view.feeTier ?? 500, slot.settings.chainId, apr.referenceUsd ?? 1000, view.swapShare);
     const seen = new Set<string>();
     const rows = apr.ranges
       .filter((range) => near(range.below, range.above))

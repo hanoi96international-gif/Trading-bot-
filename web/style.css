@@ -7268,3 +7268,166 @@ button.finder-active-chip .icon-svg {
 .portfolio-risk-hint {
   color: var(--warn);
 }
+
+/* what a swap costs in a pool with a hook: before money goes in, impossible to miss */
+.hook-fee {
+  margin: 10px 0;
+  padding: 12px;
+  border-radius: 14px;
+  border: 2px solid var(--warn);
+  background: var(--warn-soft);
+}
+
+.hook-fee-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.hook-fee-number {
+  color: var(--warn);
+  font-size: 30px;
+  font-weight: 800;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.hook-fee > p {
+  margin: 8px 0 0;
+}
+
+.hook-fee-extra {
+  font-weight: 600;
+}
+
+.hook-fee-bar {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  margin-top: 10px;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.hook-fee-bar .lp {
+  background: var(--good);
+}
+
+.hook-fee-bar .taken {
+  flex: 1;
+  background: var(--warn);
+}
+
+.hook-fee.strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-radius: 12px;
+}
+
+.hook-fee.strip strong {
+  color: var(--warn);
+  font-size: 16px;
+}
+
+.hook-fee.strip span {
+  font-size: 13px;
+}
+
+.hook-fee.plain {
+  border-color: var(--line, rgba(255, 255, 255, 0.14));
+  background: transparent;
+}
+
+.hook-fee.plain .hook-fee-number,
+.hook-fee.plain.strip strong {
+  color: var(--text);
+}
+
+/* tab "ETF": the pools that earn, above the tokens */
+.etf-top-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0 8px;
+}
+
+.etf-top-head h3 {
+  margin: 0;
+}
+
+.etf-top-head .icon-svg {
+  width: 18px;
+  height: 18px;
+  color: var(--good);
+}
+
+.etf-top-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.etf-top-pool {
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(60, 207, 142, 0.25);
+  background: var(--good-soft);
+}
+
+.etf-top-main {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+}
+
+.etf-top-name,
+.etf-top-apr {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.etf-top-apr {
+  align-items: flex-end;
+  white-space: nowrap;
+}
+
+.etf-top-apr strong {
+  font-size: 18px;
+}
+
+.etf-top-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.etf-top-foot .etf-pool-tag {
+  align-self: center;
+  margin-top: 0;
+}
+
+.etf-pool-tag.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.etf-pool .hook-fee {
+  grid-column: 1 / 3;
+  margin: 0;
+}
+
+.etf-top-more {
+  width: 100%;
+  margin-top: 8px;
+}

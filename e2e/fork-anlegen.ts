@@ -152,6 +152,14 @@ const FORK_CHAINS: Record<string, ForkChain> = {
         other: '0x0ef754390ff70ee1f2326b3be86f3e51bd0e425c',
         address: '0x3cff9094ae0ac58c18a3600aa13ba2668c5b6ab49f48037d49a5c5b55e9dd803',
       },
+      // Uniswap V4 with a hook that takes a part of every swap (0.3 % to the positions, 0.7 % to the hook) and has no say
+      // in deposits and withdrawals: Goldstein's gAIX/USDG (December 2026)
+      {
+        dex: 'uniswap-v4',
+        keys: [0],
+        other: '0x0a4Be7073bc336e451082502D768E8D644CA780c',
+        address: '0xca9668280f36d33e1f2d4718d7d90a3cbcb84dec9a5959af16a98a9616a2fdeb',
+      },
     ],
     // SPY (Robinhood): its largest pool with USDG is Uniswap V4 0.01 % (December 2026)
     swaps: [{ token: '0x117cc2133c37b721f49de2a7a74833232b3b4c0c', symbol: 'SPY', amount: '100', dex: 'uniswap-v4' }],

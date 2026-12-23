@@ -316,8 +316,67 @@ test("GeckoTerminal's pages of the DEXes DefiLlama does not list: V3-style pools
   assert.deepEqual(entry.tokens, khype.tokens);
   assert.ok(Math.abs(entry.feesUsd1d! - khype.volumeUsd1d * 0.0025) < 1e-6);
   assert.equal(geckoV4Entry(khype, { ...key, hooks: '0xe449E013004DB4a5681E9622ca10c5Ba0eA610cc' }), undefined, 'with a hook');
+  // a hook the bot can live with: the APR counts the positions' part of the fee alone, the entry names what a swap costs
+  const hook = { hook: '0xe449E013004DB4a5681E9622ca10c5Ba0eA610cc', lpPips: 1250, hookPips: 7000, totalPips: 8250 };
+  const hooked = geckoV4Entry(khype, { ...key, fee: 0x800000, hooks: hook.hook, hook })!;
+  assert.deepEqual(hooked.hook, hook);
+  assert.equal(hooked.fee, 1250);
+  assert.ok(Math.abs(hooked.apy - entry.apy / 2) < 1e-9);
   assert.equal(geckoV4Entry(khype, { ...key, currency0: getAddress(`0x${'12'.repeat(20)}`) }), undefined, 'other tokens');
   // the native coin, named as WETH by GeckoTerminal: the pool's own currency
   const weth = { ...khype, tokens: [khype.tokens[0], '0x4200000000000000000000000000000000000006'] as [string, string] };
   assert.deepEqual(geckoV4Entry(weth, { ...key, currency0: ZeroAddress })?.tokens, [khype.tokens[0], ZeroAddress]);
+});
+
+test('Uniswap V4 pools with a hook: the fee of now makes the APR; DefiLlama\'s entry is told by fee and money', async () => {
+  const { mergePools, parseDexscreenerPools, withHookNow } = await import('../src/pool-sources.ts');
+  const address = `0x${'ab'.repeat(32)}`;
+  const tokens = ['0x5fc5360d0400a0fd4f2af552add042d716f1d168', '0x0a4be7073bc336e451082502d768e8d644ca780c'] as [string, string];
+  const hook = { hook: '0x71b971dAbD4c91b3ED84E5e35d6237d5ef8550CC', lpPips: 3_000, hookPips: 7_000, totalPips: 10_000 };
+  const known = new Map([[`4663:${address}`, { chainId: '4663', address, dex: 'uniswap-v4' as const, fee: 3_000, tokens, hook }]]);
+  const answer = {
+    pairs: [
+      { pairAddress: address, baseToken: { address: tokens[1], symbol: 'gAIX' }, quoteToken: { address: tokens[0], symbol: 'USDG' }, liquidity: { usd: 230_000 }, volume: { h24: 100_000 } },
+    ],
+  };
+  const [pool] = parseDexscreenerPools(answer, '4663', known);
+  assert.deepEqual([pool!.fee, pool!.hook], [3_000, hook]);
+  assert.ok(Math.abs(pool!.apy - (300 / 230_000) * 36_500) < 1e-9, "the positions' part alone");
+  const key = { currency0: tokens[0], currency1: tokens[1], fee: 0x800000, hooks: hook.hook };
+  const now = withHookNow(pool!, { ...key, hook: { ...hook, lpPips: 6_000, totalPips: 13_000 } })!;
+  assert.ok(Math.abs(now.apy - 2 * pool!.apy) < 1e-9);
+  assert.equal(now.fee, 6_000);
+  assert.equal(withHookNow(pool!, key), undefined, 'the hook takes too much by now');
+
+  // a DefiLlama entry of the pair and fee with other money is another pool; with the same money it is this one
+  const llama = (tvlUsd: number) => ({ ...pool!, id: 'llama', address: undefined, hook: undefined, sources: ['defillama' as const], tvlUsd });
+  assert.equal(mergePools([llama(2_000_000)], [[pool!]]).length, 2);
+  const merged = mergePools([llama(250_000)], [[pool!]]);
+  assert.equal(merged.length, 1);
+  assert.deepEqual([merged[0]!.id, merged[0]!.address, merged[0]!.hook], ['llama', address, hook]);
+});
+
+test('Solana pools of the ETF catalog: DexScreener\'s numbers, the part a token keeps of transfers, nothing twice', async () => {
+  const { dexscreenerSolanaUrls, mergePools, parseDexscreenerSolana } = await import('../src/pool-sources.ts');
+  const SOL = 'So11111111111111111111111111111111111111112';
+  const QUANTUM = 'QNTMzcEgmsTDz4wT7WPqRunJur6qWXUg4xDE2HWgC9M';
+  const address = 'Br1S43TBmmsutYZJrcXHAHovZyeWEB9bvgwBSRhEd9pS';
+  const entry = { address, dex: 'raydium' as const, fee: 2_500, tokens: [SOL, QUANTUM] as [string, string], transferBps: [0, 50] as [number, number] };
+  assert.deepEqual(dexscreenerSolanaUrls([entry, entry]), [`https://api.dexscreener.com/latest/dex/pairs/solana/${address}`]);
+  const answer = {
+    pairs: [
+      { pairAddress: address, baseToken: { address: QUANTUM, symbol: 'QUANTUM' }, quoteToken: { address: SOL, symbol: 'SOL' }, liquidity: { usd: 6_000 }, volume: { h24: 4_000 } },
+      { pairAddress: 'another', baseToken: { address: QUANTUM, symbol: 'QUANTUM' }, quoteToken: { address: SOL, symbol: 'SOL' }, liquidity: { usd: 6_000 }, volume: { h24: 4_000 } },
+    ],
+  };
+  const pools = parseDexscreenerSolana(answer, new Map([[address, entry]]));
+  assert.equal(pools.length, 1, 'only the catalog\'s');
+  const [pool] = pools;
+  assert.deepEqual([pool!.pair, pool!.solana, pool!.fee, pool!.address, pool!.transferFee], ['SOL/QUANTUM', 'raydium', 2_500, address, { symbol: 'QUANTUM', bps: 50 }]);
+  assert.ok(Math.abs(pool!.apy - ((4_000 * 0.0025 * 0.84) / 6_000) * 36_500) < 0.01, `the positions' 84 % of the fee: ${pool!.apy}`);
+  // DefiLlama has the same pool (Raydium: one of a pair and fee): one entry, with the address
+  const llama = { ...pool!, id: 'llama', address: undefined, sources: ['defillama' as const], apyMean30d: 40 };
+  const merged = mergePools([llama], [pools]);
+  assert.deepEqual(merged.map((found) => [found.id, found.address]), [['llama', address]]);
+  assert.deepEqual(mergePools([], [pools]).map((found) => found.id), [`solana:${address}`]);
 });

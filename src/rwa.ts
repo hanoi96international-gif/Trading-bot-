@@ -5,6 +5,9 @@
 // are fakes with the names of real funds (a "URTHon" with a made-up price of hundreds of millions of dollars).
 import type { DexId } from './dexes.ts';
 import { RWA_POOLS as GENERATED_POOLS, RWA_TOKENS as GENERATED_TOKENS } from './rwa-data.ts';
+import type { HookFee } from './uniswap-v4.ts';
+
+export { RWA_SOLANA_POOLS } from './rwa-data.ts';
 
 /**
  * The catalog's tokens on chains the catalog script does not read yet (liquidity of their pools on 17.12.2026 from
@@ -109,6 +112,8 @@ export type RwaIssuer =
   | 'prestocks'
   | 'tessera'
   | 'auxite'
+  | 'diversifi'
+  | 'goldstein'
   | 'other';
 
 /** One part of an index token's basket ("BTC" with 0.42 of its value). */
@@ -179,6 +184,25 @@ export interface RwaPool {
   tickSpacing?: number;
   /** Token addresses in the pool's order (small letters; Uniswap V4: 0x0 for the native coin). */
   tokens: [string, string];
+  /** Uniswap V4 with a hook: what a swap cost when the catalog was made (`fee` is the part of the positions). */
+  hook?: HookFee;
+}
+
+/**
+ * A pool of a catalog token on Solana the app can open a position in, read from its account when the catalog was made.
+ * DefiLlama lists pools there from 10,000 $ on only; the smaller ones get their live numbers from DexScreener.
+ */
+export interface RwaSolanaPool {
+  address: string;
+  dex: 'orca' | 'raydium' | 'meteora';
+  /** The whole fee of a swap in millionths (Meteora: the base fee). */
+  fee: number;
+  /** Meteora: the step between two bins. */
+  binStep?: number;
+  /** Mints in the pool's order. */
+  tokens: [string, string];
+  /** What each token keeps of every transfer, in hundredths of a percent (only where one keeps something). */
+  transferBps?: [number, number];
 }
 
 export const RWA_KIND_NAMES: Record<RwaKind, string> = {
@@ -219,6 +243,33 @@ export const RWA_KIND_WORDS: Record<RwaKind, string> = {
   preipo: 'vorbörslich pre-ipo preipo börsengang aktie aktien stock stocks wertpapier wertpapiere firma unternehmen',
   other: 'sonstiges',
 };
+
+/**
+ * Themes the names hardly tell ("Quanten" finds IonQ, "Künstliche Intelligenz" the chip funds): the words that find
+ * them, the tickers of funds and stocks and the baskets that belong to them. The stocks are the largest holdings of
+ * the funds sold in Europe (VanEck Quantum Computing, iShares AI Infrastructure), as far as they are tokenized.
+ */
+const RWA_THEMES: readonly { words: string; tickers: ReadonlySet<string>; ids: ReadonlySet<string> }[] = [
+  {
+    words: 'quanten quantum computing quantencomputer quantencomputing',
+    tickers: new Set(['QTUM', 'IONQ', 'RGTI', 'QBTS', 'QUBT', 'QTC', 'IBM']),
+    ids: new Set(['diversifi-quantum']),
+  },
+  {
+    words: 'ki künstliche intelligenz ai artificial intelligence infrastruktur infrastructure rechenzentrum rechenzentren halbleiter chips',
+    tickers: new Set(['AIQ', 'BOTZ', 'DTCR', 'BAI', 'ARTY', 'AIPO', 'BRAIN', 'SMH', 'SOXX', 'SOXQ', 'EUV', 'DRAM', 'DISK']),
+    ids: new Set([
+      'diversifi-frontier',
+      'diversifi-jensen',
+      'goldstein-ai',
+      'reserve-ai-infrastructure-dtf',
+      'reserve-ai-power-dtf',
+      'reserve-ai-photonics-dtf',
+      'reserve-ai-capacity-and-neocloud-dtf',
+      'reserve-robotics-dtf',
+    ]),
+  },
+];
 
 /** The groups of the tab "ETF". */
 export type RwaGroup =
@@ -263,6 +314,13 @@ const GROUP_KINDS: Record<Exclude<RwaGroup, 'all'>, readonly RwaKind[]> = {
   metals: ['gold', 'silver', 'pgm'],
   commodities: ['energy', 'commodities'],
 };
+
+/** A fund (or a basket of stocks), not a single stock, a metal in a vault or a basket of coins. */
+export function isRwaFund(token: Pick<RwaToken, 'kind' | 'ticker'>): boolean {
+  if (token.kind === 'stock' || token.kind === 'preipo' || token.kind === 'index' || token.kind === 'other') return false;
+  // "GLD" is a fund, PAXG is gold
+  return GROUP_KINDS.metals.includes(token.kind) || GROUP_KINDS.commodities.includes(token.kind) ? token.ticker !== undefined : true;
+}
 
 /** Whether a token is in a group; "Europa" also holds the UCITS funds (the ETFs of European brokers). */
 export function inRwaGroup(token: Pick<RwaToken, 'kind' | 'ucits'>, group: RwaGroup): boolean {
@@ -464,6 +522,28 @@ export const RWA_ISSUERS: Record<RwaIssuer, RwaIssuerInfo> = {
       'In den Pools liegt fast nur das Metall und kaum USDC (am 23.12.2026 je nach Metall 84 bis 489 $): Kaufen geht, ' +
       'verkaufen kannst du dort nur sehr kleine Beträge.',
   },
+  diversifi: {
+    name: 'DiversiFi',
+    note:
+      'Korb von DiversiFi auf Solana: Ein Tresor hält Aktien-Token anderer Emittenten (xStocks, PreStocks und weitere) und ' +
+      'teils Coins; Einlösen geht bei DiversiFi gegen die Bestandteile oder USDC. Kleiner, junger Anbieter: Der Inhalt der ' +
+      'Tresore wurde am 23.12.2026 auf der Chain nachgesehen, eine Prüfung der Verträge durch Dritte ist hier nicht bekannt. ' +
+      'Du trägst das Risiko von DiversiFi und von jedem Emittenten im Korb.',
+    url: 'https://diversifi.trade',
+    fund: true,
+    warning: 'Kleiner, junger Anbieter ohne bekannte Prüfung seiner Verträge: nur Beträge, deren Verlust du verkraftest.',
+  },
+  goldstein: {
+    name: 'Goldstein',
+    note:
+      'Anteil an einem Tresor von Goldstein auf der Robinhood Chain, ausgegeben und eingelöst gegen USDG zum Wert der ' +
+      'Bestandteile. Der Korb gAIX hält Aktien-Token von Robinhood, gHOOD dagegen Coins dieser Chain (viel riskanter). ' +
+      'Kleiner, junger Anbieter: Der Inhalt wurde am 23.12.2026 auf der Chain nachgesehen, eine Prüfung der Verträge durch ' +
+      'Dritte ist hier nicht bekannt.',
+    url: 'https://www.goldsteingroup.xyz',
+    fund: true,
+    warning: 'Kleiner, junger Anbieter ohne bekannte Prüfung seiner Verträge: nur Beträge, deren Verlust du verkraftest.',
+  },
   other: { name: 'Andere', note: 'Kleiner oder wenig bekannter Emittent: Deckung und Einlösung selbst prüfen.', fund: false },
 };
 
@@ -487,12 +567,13 @@ export function leverageNote(leverage: number): string {
     : `Gehebelt (${factor}×): vervielfacht die Bewegung eines Tages, auch nach unten, und verliert bei schwankenden Kursen über die Zeit an Wert. Nichts zum Liegenlassen.`;
 }
 
-/** For the group "Welt": there is no MSCI World token with trading on the chains of the app. */
+/** For the group "Welt": no token on a world fund has a pool that earns; what comes closest. */
 export const RWA_WORLD_NOTE =
-  'Einen Token auf den MSCI World, den man kaufen kann, gibt es gerade nicht: Ondo hat URTHon angelegt, aber noch kein Stück ' +
-  'ausgegeben (Stand 23.12.2026). Vorsicht: Andere Token mit demselben Namen sind Fälschungen, die App listet nur den echten. ' +
-  'Am nächsten kommen VTx (Vanguard Total World, gehandelt vor allem auf Solana) und die Industrieländer ohne USA (MSCI EAFE: ' +
-  'IEFAon, EFAon) zusammen mit einem S&P-500-Token: Der MSCI World besteht zu gut 70 % aus US-Aktien.';
+  'Einen Pool mit Ertrag auf einen Welt-ETF gibt es auf keiner Chain (Stand 23.12.2026, durchsucht: CoinGecko, RWA.xyz, ' +
+  'DexScreener, Jupiter, DefiLlama). VTx (Vanguard Total World) ist mit rund 600.000 $ ausgegeben, wird aber fast nur von ' +
+  'Händlern auf Jupiter gehandelt; von URTHon (iShares MSCI World von Ondo) ist noch kein Stück ausgegeben. Andere Token mit ' +
+  'diesen Namen sind Fälschungen, die App listet nur die echten. Mit Ertrag kommst du einem Welt-ETF am nächsten mit Pools auf ' +
+  'den S&P 500: Der MSCI World besteht zu gut 70 % aus US-Aktien. Dazu passen Japan, Taiwan und Südkorea (Gruppe „Länder“).';
 
 /** Liquidity at which a token counts as tradable on a DEX: a swap of a few hundred dollars moves the price little. */
 export const RWA_TRADABLE_USD = 10_000;
@@ -593,6 +674,7 @@ function searchText(token: RwaToken, chainName: (chainId: string) => string): st
     token.solana ? `solana ${token.solana.address}` : '',
     // an index token is found by its parts too ("xrp", "hype")
     ...(token.basket ?? []).map((part) => part.symbol),
+    ...RWA_THEMES.filter((theme) => theme.ids.has(token.id) || (token.ticker !== undefined && theme.tickers.has(token.ticker))).map((theme) => theme.words),
     RWA_ISSUERS[token.issuer].name,
     RWA_KIND_NAMES[token.kind],
     RWA_KIND_WORDS[token.kind],

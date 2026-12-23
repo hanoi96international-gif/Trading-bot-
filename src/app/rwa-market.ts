@@ -1,14 +1,14 @@
 // Live data of the tokenized ETFs, metals and commodities (the tab "ETF" and the pool finder): price, liquidity and
 // the pool with the most liquidity of each token of the catalog that had liquidity when it was made, from
 // GeckoTerminal ("tokens/multi", 30 tokens a call), and the numbers of every pool of these tokens the bot can manage
-// (the catalog's RWA_POOLS) from DexScreener ("pairs", 30 pools a call). GeckoTerminal allows few calls a minute
+// (the catalog's RWA_POOLS, the Uniswap V4 pools with a hook HOOK_POOLS, on Solana RWA_SOLANA_POOLS) from DexScreener ("pairs", 30 pools a call). GeckoTerminal allows few calls a minute
 // without a key: the calls go one after the other with a pause, a refused one is tried once more after a longer
 // pause, and the answers are kept for an hour (also between starts of the app). DexScreener allows far more; its
 // calls come first.
 import { type FinderPool } from '../pools.ts';
-import { dexscreenerPoolUrls, dexscreenerPools, parseDexscreenerPools, parseGeckoTopPools } from '../pool-sources.ts';
-import { type RwaLive, type RwaPool, parseRwaLive, rwaLiveUrls } from '../rwa.ts';
-import { RWA_POOLS } from '../rwa.ts';
+import { dexscreenerPoolUrls, dexscreenerPools, dexscreenerSolanaUrls, type V4PoolInfo, parseDexscreenerPools, parseDexscreenerSolana, parseGeckoTopPools, withHookNow } from '../pool-sources.ts';
+import { HOOK_POOLS } from '../hook-pool-data.ts';
+import { RWA_POOLS, RWA_SOLANA_POOLS, type RwaLive, type RwaPool, type RwaSolanaPool, parseRwaLive, rwaLiveUrls } from '../rwa.ts';
 import { sleep } from '../timers.ts';
 import type { AppPlatform, ApiRequest } from './device.ts';
 
@@ -19,6 +19,8 @@ const TIMEOUT_MS = 30_000;
 /** Pause between two calls, and before the second try of a refused one. */
 const PAUSE_MS = 2_500;
 const RETRY_PAUSE_MS = 20_000;
+/** Pools whose hooks are asked at the same time. */
+const HOOKS_AT_ONCE = 5;
 /** Pause between two of DexScreener's calls (it allows about 300 a minute). */
 const SCREENER_PAUSE_MS = 400;
 
@@ -56,7 +58,10 @@ export class RwaMarket {
     private readonly platform: AppPlatform,
     private readonly onChange: () => void,
     private readonly pauseMs = PAUSE_MS,
-    private readonly catalogPools: readonly RwaPool[] = RWA_POOLS,
+    private readonly catalogPools: readonly RwaPool[] = [...RWA_POOLS, ...HOOK_POOLS],
+    private readonly solanaPools: readonly RwaSolanaPool[] = RWA_SOLANA_POOLS,
+    /** Key of a Uniswap V4 pool with what its hook takes now; throws where the chain does not tell. */
+    private readonly v4Pool?: (chainId: string, poolId: string) => Promise<V4PoolInfo>,
   ) {
     try {
       const text = platform.storage.get(STORAGE_KEY);
@@ -110,8 +115,12 @@ export class RwaMarket {
     }
     const calls = rwaLiveUrls();
     const screened = dexscreenerPools(this.catalogPools);
-    const screenerCalls = dexscreenerPoolUrls(screened);
     const known = new Map(screened.map((pool) => [`${pool.chainId}:${pool.address}`, pool]));
+    const onSolana = new Map(this.solanaPools.map((pool) => [pool.address, pool]));
+    const screenerCalls = [
+      ...dexscreenerPoolUrls(screened).map(({ chainId, url }) => ({ url, parse: (raw: unknown) => parseDexscreenerPools(raw, chainId, known) })),
+      ...dexscreenerSolanaUrls(this.solanaPools).map((url) => ({ url, parse: (raw: unknown) => parseDexscreenerSolana(raw, onSolana) })),
+    ];
     this.done = 0;
     this.total = screenerCalls.length + calls.length;
     const live = new Map<string, RwaLive>();
@@ -128,7 +137,7 @@ export class RwaMarket {
           if (index > 0) await sleep(SCREENER_PAUSE_MS);
           try {
             const raw = await this.get(request.bind(this.platform), call.url);
-            for (const pool of parseDexscreenerPools(raw, call.chainId, known)) screenedPools.set(pool.id, pool);
+            for (const pool of call.parse(raw)) screenedPools.set(pool.id, pool);
             answered++;
             screenerAnswered++;
           } catch (error) {
@@ -140,6 +149,10 @@ export class RwaMarket {
         if (screenedPools.size) {
           this.pools = [...this.pools.filter((pool) => !screenedPools.has(pool.id) && pool.sources?.[0] !== 'dexscreener'), ...screenedPools.values()];
           for (const listener of this.loaded) listener();
+          if (await this.hooksNow(screenedPools)) {
+            this.pools = this.pools.flatMap((pool) => (pool.hook && pool.sources?.[0] === 'dexscreener' ? (screenedPools.get(pool.id) ?? []) : pool));
+            for (const listener of this.loaded) listener();
+          }
         }
         for (const [index, call] of calls.entries()) {
           if (index > 0) await sleep(this.pauseMs);
@@ -184,6 +197,27 @@ export class RwaMarket {
     })();
     this.onChange();
     return this.running;
+  }
+
+  /** What the hooks of these pools take now, a few at a time; a pool whose hook takes too much goes. True: something changed. */
+  private async hooksNow(pools: Map<string, FinderPool>): Promise<boolean> {
+    const hooked = [...pools.values()].filter((pool) => pool.hook && pool.chainId && pool.address);
+    if (!this.v4Pool || !hooked.length) return false;
+    let changed = false;
+    await Promise.all(
+      Array.from({ length: HOOKS_AT_ONCE }, async () => {
+        for (let pool = hooked.pop(); pool; pool = hooked.pop()) {
+          const info = await this.v4Pool!(pool.chainId!, pool.address!).catch(() => undefined);
+          // no answer: the catalog's numbers stay
+          if (!info) continue;
+          const now = withHookNow(pool, info);
+          if (now) pools.set(pool.id, now);
+          else pools.delete(pool.id);
+          changed = true;
+        }
+      }),
+    );
+    return changed;
   }
 
   /** One call; refused for too many calls ("429"): once more after a longer pause. */

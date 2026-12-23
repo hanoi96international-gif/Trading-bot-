@@ -110,7 +110,14 @@ import {
   UniswapV4,
   amountsForLiquidityExact,
   depositData,
+  type HookFee,
+  hookFeeLines,
   hookProblem,
+  hookTakesFromSwaps,
+  pipsText,
+  DYNAMIC_FEE_FLAG,
+  MAX_HOOK_SWAP_COST_PIPS,
+  HookCostError,
   PERMIT2_EXPIRY_SECONDS,
   PERMIT2_SIGNATURE_SECONDS,
   type SignedPermit,
@@ -476,6 +483,8 @@ export interface PositionView {
   feeTier?: number;
   /** The fee changes (Algebra): feeTier is the current one. */
   dynamicFee?: boolean;
+  /** Uniswap V4 pool with a hook: what a swap there costs now and what of it the hook keeps. */
+  hookFee?: HookFee;
   /** What the swaps of the last rebalances cost (share), once there was one. */
   swapShare?: number;
   /** The gauge pays the position itself, without staking (Pharaoh): open fees and rewards both count. */
@@ -1065,7 +1074,7 @@ export class Rebalancer {
                       ? ', Gebühren-Pool ohne Farm (verdient Handelsgebühren)'
                       : ', der Pool hat gerade keine Farm'
                 : '')
-            : `Gebührenstufe ${formatNumber(meta.key / 10_000)} %, Tick-Spacing ${meta.tickSpacing}` +
+            : `${meta.v4 && (meta.key & DYNAMIC_FEE_FLAG) !== 0 ? 'Gebühr vom Hook' : `Gebührenstufe ${formatNumber(meta.key / 10_000)} %`}, Tick-Spacing ${meta.tickSpacing}` +
               (this.chef
                 ? position.staked
                   ? `, in der ${this.rewardSymbol()}-Farm (gestaked)`
@@ -1077,9 +1086,14 @@ export class Rebalancer {
     this.out.log(this.describeRange(meta, pool, position.tickLower, position.tickUpper));
     if (meta.v4 && BigInt(meta.v4.hooks) !== 0n && !this.fables) {
       this.out.log(
-        `Der Pool hat einen Hook (${meta.v4.hooks}) ohne Rechte an den Beträgen: er kann Ein- und Auszahlungen oder Tausche ` +
-          'nur ablehnen, nicht verändern. Gebühr, Preis und Mindestbeträge prüft der Bot wie immer.',
+        hookTakesFromSwaps(meta.v4.hooks)
+          ? `Der Pool hat einen Hook (${meta.v4.hooks}), der bei Tauschen etwas nehmen darf, beim Ein- und Auszahlen hat er keine ` +
+              `Rechte. Der Bot misst vor jedem Tausch, was er kostet, und tauscht über ${pipsText(MAX_HOOK_SWAP_COST_PIPS)} nicht.`
+          : `Der Pool hat einen Hook (${meta.v4.hooks}) ohne Rechte an den Beträgen: er kann Ein- und Auszahlungen oder Tausche ` +
+              'nur ablehnen, nicht verändern. Gebühr, Preis und Mindestbeträge prüft der Bot wie immer.',
       );
+      const fee = await this.hookFee(meta);
+      if (fee) this.out.log(hookFeeLines(fee)[0]!);
     }
     if (meta.v4 && isNativeCurrency(meta.v4.currency0)) {
       this.out.log(
@@ -2422,8 +2436,17 @@ export class Rebalancer {
     const pool = await this.readPool(rb.pool);
     const spot = this.spotEstimate(pool, zeroForOne, amountIn);
     const enough = (out: bigint) => out * 100n >= spot * BigInt(100 - EXIT_MAX_IMPACT_PERCENT);
-    const [quote, way] = await Promise.all([this.quote(meta, zeroForOne, amountIn), this.pairRoute(rb, meta, pool, zeroForOne, amountIn)]);
+    let tooDear: HookCostError | undefined;
+    const [quote, way] = await Promise.all([
+      this.quote(meta, zeroForOne, amountIn).catch((error: unknown) => {
+        if (!(error instanceof HookCostError)) throw error;
+        tooDear = error;
+        return undefined;
+      }),
+      this.pairRoute(rb, meta, pool, zeroForOne, amountIn),
+    ]);
     if (way && enough(way.route.amountOut) && (await this.swapPairWith(rb, meta, pool, way))) return;
+    if (tooDear) throw tooDear;
     const params = {
       tokenIn: tokenIn.address,
       tokenOut: tokenOut.address,
@@ -3135,7 +3158,16 @@ export class Rebalancer {
       pool.fee / 1_000_000,
     );
     const offered = this.pairRoute(rb, meta, pool, plain.zeroForOne, toBigIntFloor(plain.amountIn, BigInt(plain.zeroForOne ? rb.budget0 : rb.budget1)));
-    let swap = await this.planSwap(meta, pool, range.tickLower, range.tickUpper, BigInt(rb.budget0), BigInt(rb.budget1), held);
+    let swap: SwapDecision | null;
+    try {
+      swap = await this.planSwap(meta, pool, range.tickLower, range.tickUpper, BigInt(rb.budget0), BigInt(rb.budget1), held);
+    } catch (error) {
+      if (!(error instanceof HookCostError)) throw error;
+      // the hook of the own pool takes too much: only over an aggregator, else the step waits (tokens in the wallet)
+      const around = await offered;
+      if (around && (await this.swapPairWith(rb, meta, pool, around))) return;
+      throw error;
+    }
     const way = swap ? await offered : undefined;
     // the own pool's price stays where it is: the range around the price now
     if (way && (await this.swapPairWith(rb, meta, pool, way))) return;
@@ -4694,7 +4726,14 @@ export class Rebalancer {
     const ask = async (): Promise<PairRoute | undefined> => {
       const chainId = this.chain.chainId.toString();
       const [own, ...routes] = await Promise.all([
-        this.quote(meta, zeroForOne, amountIn).then((quote) => quote?.amountOut ?? this.spotEstimate(pool, zeroForOne, amountIn)),
+        this.quote(meta, zeroForOne, amountIn).then(
+          (quote) => quote?.amountOut ?? this.spotEstimate(pool, zeroForOne, amountIn),
+          (error: unknown) => {
+            // no swap in the own pool: an offer has to cost less than the most a hook may take
+            if (error instanceof HookCostError) return this.spotEstimate({ ...pool, fee: MAX_HOOK_SWAP_COST_PIPS }, zeroForOne, amountIn);
+            throw error;
+          },
+        ),
         ...this.aggregators.map(async (aggregator) => {
           try {
             const route = await aggregator.route(chainId, tokenIn.address, tokenOut.address, amountIn, { in: tokenIn.decimals, out: tokenOut.decimals });
@@ -4954,6 +4993,8 @@ export class Rebalancer {
       // without an answer the step is tried again: "no quote" would skip the pool (AERO left unswapped)
       if (isNoAnswer(error)) throw error;
       if (candidate) return undefined;
+      // the hook of the pool takes too much right now: no swap there, the tokens stay in the wallet until it goes
+      if (error instanceof HookCostError) throw error;
       if (!this.quoterWarned) {
         this.quoterWarned = true;
         this.out.warn(`Quoter nicht verfügbar (${describeError(error)}). Ich rechne ohne Preiswirkung des Swaps.`);
@@ -5157,6 +5198,7 @@ export class Rebalancer {
 
   private async buildView(position: PositionData, meta: PoolMeta, pool: PoolView): Promise<void> {
     this.learnPool(position.pool, meta); // also after a move to another pool
+    const hookFee = await this.hookFee(meta);
     const sqrtP = sqrtPriceX96ToNumber(pool.sqrtPriceX96);
     const amounts = amountsForLiquidity(
       Number(position.liquidity),
@@ -5453,7 +5495,8 @@ export class Rebalancer {
       hasGauge: position.gauge !== ZeroAddress,
       // Algebra and Pharaoh: the fee the pool takes right now (it follows the volatility)
       // Fables: its hook sets the fee at every swap (the pool stores none; its key holds V4's marker of a dynamic fee)
-      feeTier: this.dex.gauges || this.fables ? undefined : this.dex.dynamicFee ? pool.fee : meta.key,
+      feeTier: this.dex.gauges || this.fables ? undefined : hookFee ? hookFee.lpPips : this.dex.dynamicFee ? pool.fee : meta.key,
+      ...(hookFee ? { hookFee } : {}),
       swapShare: this.state.swapShare,
       dynamicFee: this.dex.dynamicFee || this.fables ? true : undefined,
       positionRewards: this.unstakedRewards || undefined,
@@ -6966,8 +7009,20 @@ export class Rebalancer {
     }
   }
 
+  /** What a swap costs in a Uniswap V4 pool with a hook (undefined: no hook, Fables, or not readable right now). */
+  private async hookFee(meta: PoolMeta): Promise<HookFee | undefined> {
+    if (!this.v4 || !meta.v4 || this.fables) return undefined;
+    return this.v4.hookFee(meta.v4)?.catch(() => undefined);
+  }
+
   private async readPool(address: string): Promise<PoolView> {
-    if (this.v4) return this.v4.slot0(address);
+    if (this.v4) {
+      const pool = await this.v4.slot0(address);
+      // with a hook a swap costs what the hook makes of it, not the fee stored in the pool
+      const key = this.pools.get(address)?.v4;
+      const fee = key && !this.fables ? await this.v4.hookFee(key)?.catch(() => undefined) : undefined;
+      return fee ? { ...pool, fee: fee.totalPips } : pool;
+    }
     const pool = this.dex.pool(address, this.chain.provider);
     const [slot0, fee] = await Promise.all([pool.slot0(), pool.fee()]);
     return { sqrtPriceX96: slot0.sqrtPriceX96, tick: Number(slot0.tick), fee: Number(fee) };

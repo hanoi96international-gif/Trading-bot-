@@ -19,7 +19,12 @@ import {
   depositData,
   feesEarned,
   findOwnedPositions,
+  hookFeeLines,
+  hookLeavesLiquidityAlone,
   hookProblem,
+  hookTakesFromSwaps,
+  pipsText,
+  spotLossPips,
   keysForPair,
   namedLogLimit,
   liquidityForAmounts,
@@ -365,6 +370,34 @@ test('hooks: managed without "returns delta" rights (lowest 4 bits of the addres
   assert.ok(delta && /Beträge verändern/.test(delta) && /Tausche \(nachher\)/.test(delta), delta);
   const all = hookProblem('0x000000000000000000000000000000000000000f')!;
   assert.ok(/Einzahlungen/.test(all) && /Auszahlungen/.test(all) && /Tausche \(vorher\)/.test(all), all);
+});
+
+test('hooks: one that only has a say in swaps may take a part of them, one with rights around liquidity is not for the app', () => {
+  // the hook of a real pool: after initialize, before and after swap, both with their "returns delta"
+  const swaps = '0x71b971dAbD4c91b3ED84E5e35d6237d5ef8550CC';
+  assert.equal(hookProblem(swaps), undefined);
+  assert.ok(hookLeavesLiquidityAlone(swaps) && hookTakesFromSwaps(swaps));
+  assert.ok(hookLeavesLiquidityAlone(ZeroAddress) && !hookTakesFromSwaps(ZeroAddress));
+  // before and after swap without taking anything
+  assert.ok(hookLeavesLiquidityAlone('0x10000000000000000000000000000000000000c0') && !hookTakesFromSwaps('0x10000000000000000000000000000000000000c0'));
+  // before/after adding, before/after removing, and their deltas
+  for (const right of [1 << 11, 1 << 10, 1 << 9, 1 << 8, 1 << 1, 1]) {
+    const hook = `0x${(BigInt(1) << 156n | BigInt(right)).toString(16).padStart(40, '0')}`;
+    assert.equal(hookLeavesLiquidityAlone(hook), false, `right ${right}`);
+  }
+});
+
+test('hooks: what a swap costs, said in one sentence each; the loss against the price of the pool', () => {
+  assert.deepEqual([pipsText(10_000), pipsText(7_000), pipsText(500), pipsText(2_147)], ['1 %', '0,7 %', '0,05 %', '0,2 %']);
+  const lines = hookFeeLines({ hook: '0x1', lpPips: 3_000, hookPips: 7_000, totalPips: 10_000 });
+  assert.match(lines[0]!, /kostet 1 %: 0,3 % bekommen die Einzahler, 0,7 % behält der Betreiber/);
+  assert.match(hookFeeLines({ hook: '0x1', lpPips: 500, hookPips: 0, totalPips: 500 })[0]!, /setzt ein Hook, sie kann sich ändern: gerade 0,05 %/);
+  const one = 1n << 96n; // price 1
+  assert.equal(spotLossPips(one, true, 1_000_000n, 990_000n), 10_000);
+  assert.equal(spotLossPips(one, false, 1_000_000n, 990_000n), 10_000);
+  // price 4 (token1 per token0): 1,000,000 token0 bring 4,000,000 token1
+  assert.equal(spotLossPips(one * 2n, true, 1_000_000n, 3_960_000n), 10_000);
+  assert.equal(spotLossPips(one * 2n, false, 4_000_000n, 990_000n), 10_000);
 });
 
 test('impliedFeePips: the fee a quote paid, from price and liquidity in range (dynamic fees set by a hook)', () => {

@@ -15,13 +15,18 @@ import {
   MAX_APY,
   MAX_FEE,
   MIN_TVL_USD,
+  SOLANA_LP_SHARE,
+  type SolanaClmmDex,
   classify,
+  classifySolana,
   depositable,
   dexName,
   farmKeepsFees,
+  meteoraBinStep,
 } from './pools.ts';
 import { knownWeth } from './prices.ts';
-import type { RwaPool } from './rwa.ts';
+import type { RwaPool, RwaSolanaPool } from './rwa.ts';
+import type { HookFee } from './uniswap-v4.ts';
 
 const ZERO = '0x0000000000000000000000000000000000000000';
 /** How KyberSwap and others write the native coin. */
@@ -96,6 +101,7 @@ export function sourceEntry(fields: {
   merkl?: MerklRewards;
   createdAt?: number;
   trending?: boolean;
+  hook?: HookFee;
   url: string;
 }): FinderPool | undefined {
   const chain = llamaChainName(fields.chainId);
@@ -111,6 +117,7 @@ export function sourceEntry(fields: {
     pair: fields.symbols.join('/'),
     tokens: fields.tokens,
     fee: onePoolPerPair(fields.dex) ? undefined : fields.fee,
+    ...(fields.hook ? { hook: fields.hook } : {}),
     categories: kind.categories,
     kind: kind.kind,
     tvlUsd: fields.tvlUsd,
@@ -589,20 +596,48 @@ export function parseGeckoPage(raw: unknown, network: string, minTvlUsd = MIN_TV
   return { pools, v4 };
 }
 
+/** Key of a Uniswap V4 pool as its chain has it; with a hook the bot can live with, what a swap costs there. */
+export interface V4PoolInfo {
+  currency0: string;
+  currency1: string;
+  fee: number;
+  hooks: string;
+  hook?: HookFee;
+}
+
+/** The part of the fee the positions of a V4 pool get, in millionths; undefined for a pool the bot does not manage. */
+export function v4LpPips(info: Pick<V4PoolInfo, 'fee' | 'hooks' | 'hook'>): number | undefined {
+  const pips = info.hooks === ZERO ? info.fee : info.hook?.lpPips;
+  return pips !== undefined && pips <= MAX_FEE ? pips : undefined;
+}
+
 /**
- * The finder's entry of a V4 pool with the key the chain has of it: only without a hook and with a fixed fee (the
- * largest pools with a hook the bot may manage paid 1 to 6 % a year on 22.12.2026, and their hooks can refuse
- * deposits; a dynamic fee is set by a hook). The liquidity gets all of the pool's fee, Uniswap's own comes on top.
+ * A pool of the catalog with what its hook takes now (such a fee can change by the hour): the APR counts the volume of
+ * the last day at the part the positions get now. Undefined where the hook takes too much by now.
  */
-export function geckoV4Entry(pool: GeckoV4Pool, key: { currency0: string; currency1: string; fee: number; hooks: string }): FinderPool | undefined {
-  if (key.hooks !== ZERO || key.fee > MAX_FEE) return undefined;
+export function withHookNow(pool: FinderPool, info: V4PoolInfo): FinderPool | undefined {
+  const fee = v4LpPips(info);
+  if (fee === undefined) return undefined;
+  if (!info.hook || !pool.fee) return pool;
+  const times = (value: number | undefined) => (value === undefined ? undefined : (value * fee) / pool.fee!);
+  return { ...pool, fee, hook: info.hook, apy: times(pool.apy)!, apyBase: times(pool.apyBase), feesUsd1d: times(pool.feesUsd1d) };
+}
+
+/**
+ * The finder's entry of a V4 pool with the key the chain has of it: without a hook and with a fixed fee, or with a
+ * hook the bot can live with (`key.hook`: it has no say in deposits and withdrawals, and what it takes of a swap is
+ * measured). The liquidity gets all of the pool's fee; Uniswap's own and the hook's part come on top.
+ */
+export function geckoV4Entry(pool: GeckoV4Pool, key: V4PoolInfo): FinderPool | undefined {
+  const fee = v4LpPips(key);
+  if (fee === undefined) return undefined;
   const weth = knownWeth(pool.chainId)?.toLowerCase();
   const norm = (token: string) => (token === ZERO && weth ? weth : token.toLowerCase());
   const currencies = [key.currency0.toLowerCase(), key.currency1.toLowerCase()];
   // GeckoTerminal may name the pool's native coin as the wrapped one: the pool's own currencies, in its order
   const tokens = pool.tokens.map((token) => currencies.find((currency) => norm(currency) === norm(token)));
   if (!tokens[0] || !tokens[1] || tokens[0] === tokens[1]) return undefined;
-  const fees = (pool.volumeUsd1d * key.fee) / 1_000_000;
+  const fees = (pool.volumeUsd1d * fee) / 1_000_000;
   const apy = (fees / pool.tvlUsd) * 365 * 100;
   return sourceEntry({
     source: 'geckoterminal',
@@ -612,7 +647,8 @@ export function geckoV4Entry(pool: GeckoV4Pool, key: { currency0: string; curren
     address: pool.address,
     symbols: [...pool.symbols],
     tokens: tokens as string[],
-    fee: key.fee,
+    fee,
+    hook: key.hook,
     tvlUsd: pool.tvlUsd,
     apy,
     apyBase: apy,
@@ -849,6 +885,7 @@ export function parseDexscreenerPools(raw: unknown, chainId: string, known: Read
       symbols: symbols as string[],
       tokens: [...pool.tokens],
       fee: pool.fee,
+      hook: pool.hook,
       tvlUsd: tvl,
       apy,
       apyBase: apy,
@@ -863,6 +900,99 @@ export function parseDexscreenerPools(raw: unknown, chainId: string, known: Read
     }
   }
   return out;
+}
+
+/** DefiLlama's project of each DEX on Solana, and how it names the kind of pool ("Concentrated - 0.25%"). */
+const SOLANA_PROJECTS: Record<SolanaClmmDex, string> = { orca: 'orca-dex', raydium: 'raydium-amm', meteora: 'meteora-dlmm' };
+
+/** DexScreener's calls for the catalog's pools on Solana, up to 30 each. */
+export function dexscreenerSolanaUrls(pools: readonly Pick<RwaSolanaPool, 'address'>[]): string[] {
+  const addresses = [...new Set(pools.map((pool) => pool.address))].sort();
+  const urls: string[] = [];
+  for (let start = 0; start < addresses.length; start += 30) urls.push(`${DEXSCREENER_API}/latest/dex/pairs/solana/${addresses.slice(start, start + 30).join(',')}`);
+  return urls;
+}
+
+/**
+ * DexScreener's answer for the catalog's pools on Solana (addresses are case-sensitive there): the finder's entries,
+ * the APR from the last day's volume and the fee read from the pool, as far as the liquidity gets it. Written like
+ * DefiLlama's entries of these DEXes, so that everything that reads them reads these too.
+ */
+export function parseDexscreenerSolana(raw: unknown, known: ReadonlyMap<string, RwaSolanaPool>): FinderPool[] {
+  const pairs = (raw as { pairs?: unknown } | undefined)?.pairs;
+  if (pairs === null) return [];
+  if (!Array.isArray(pairs)) throw new Error('unerwartete Antwort');
+  const out: FinderPool[] = [];
+  for (const pair of pairs as ScreenerPair[]) {
+    const pool = typeof pair?.pairAddress === 'string' ? known.get(pair.pairAddress) : undefined;
+    if (!pool) continue;
+    const symbols = pool.tokens.map((mint) => [pair.baseToken, pair.quoteToken].find((side) => side?.address === mint)?.symbol);
+    if (!symbols.every((symbol): symbol is string => typeof symbol === 'string' && symbol !== '')) continue;
+    const tvl = finite(pair.liquidity?.usd);
+    const volume = finite(pair.volume?.h24) ?? 0;
+    if (tvl === undefined || tvl < MIN_SOURCE_TVL_USD) continue;
+    const kind = classifySolana(symbols.join('-'), pool.tokens);
+    const fees = ((volume * pool.fee) / 1_000_000) * SOLANA_LP_SHARE[pool.dex];
+    const apy = (fees / tvl) * 365 * 100;
+    if (!kind || !(apy <= MAX_APY)) continue;
+    const percent = `${pool.fee / 10_000}%`;
+    const project = SOLANA_PROJECTS[pool.dex];
+    const taker = pool.transferBps ? pool.transferBps.indexOf(Math.max(...pool.transferBps)) : -1;
+    out.push({
+      id: `solana:${pool.address}`,
+      chain: 'Solana',
+      project,
+      dex: dexName(project),
+      pair: symbols.join('/'),
+      tokens: [...pool.tokens],
+      ...(pool.dex === 'raydium' ? { poolMeta: `Concentrated - ${percent}` } : pool.dex === 'meteora' ? { poolMeta: `${percent} - binStep ${pool.binStep}` } : {}),
+      fee: pool.fee,
+      categories: kind.categories,
+      kind: kind.kind,
+      tvlUsd: tvl,
+      apy,
+      apyBase: apy,
+      volumeUsd1d: volume,
+      feesUsd1d: fees,
+      createdAt: finite(pair.pairCreatedAt),
+      ...(taker >= 0 ? { transferFee: { symbol: symbols[taker]!, bps: pool.transferBps![taker]! } } : {}),
+      solana: pool.dex,
+      url: `https://dexscreener.com/solana/${pool.address}`,
+      address: pool.address,
+      sources: ['dexscreener'],
+    });
+  }
+  return out;
+}
+
+/**
+ * Leaves out of `pools` (DexScreener's on Solana) those DefiLlama lists too (`llama`), whose entries have a history.
+ * DefiLlama names no address: Raydium has one pool of a pair and fee (its entry gets the address), Meteora's is told by
+ * bin step and base fee, Orca's by the TVL alone; of several the one with the closest TVL, each entry once.
+ */
+export function newOnSolana(llama: readonly FinderPool[], pools: readonly FinderPool[]): FinderPool[] {
+  const key = (pool: FinderPool) => `${pool.solana}|${[...(pool.tokens ?? [])].sort().join('|')}`;
+  const listed = new Map<string, FinderPool[]>();
+  for (const pool of llama) if (pool.solana) listed.set(key(pool), [...(listed.get(key(pool)) ?? []), pool]);
+  const apart = (a: FinderPool, b: FinderPool) => Math.abs(Math.log((a.tvlUsd + 1) / (b.tvlUsd + 1)));
+  const taken = new Set<FinderPool>();
+  return [...pools]
+    .sort((a, b) => b.tvlUsd - a.tvlUsd)
+    .filter((pool) => {
+      const same = (listed.get(key(pool)) ?? [])
+        .filter((entry) => !taken.has(entry))
+        .filter((entry) =>
+          entry.fee !== undefined
+            ? entry.fee === pool.fee && meteoraBinStep(entry) === meteoraBinStep(pool)
+            : // a trade since DefiLlama's reading moves the TVL a little, not by half
+              apart(entry, pool) < Math.log(2),
+        )
+        .sort((a, b) => apart(a, pool) - apart(b, pool))[0];
+      if (!same) return true;
+      taken.add(same);
+      if (pool.solana === 'raydium') same.address ??= pool.address;
+      return false;
+    });
 }
 
 // ------------------------------------------------------------------ merge
@@ -903,11 +1033,18 @@ function matchLlama(candidates: FinderPool[] | undefined, pool: FinderPool): Fin
     let best: FinderPool | undefined;
     for (const candidate of candidates) {
       if (candidate.fee === undefined || candidate.fee > pool.fee || pool.fee > candidate.fee + 1000) continue;
+      // DefiLlama does not say which of its pools have a hook: beside one without, it is told by its money
+      if (pool.hook && (candidate.fee !== pool.fee || !sameMoney(candidate, pool))) continue;
       if (!best || candidate.fee > best.fee!) best = candidate;
     }
     return best;
   }
   return candidates.find((candidate) => candidate.fee === pool.fee);
+}
+
+/** Two sources count about the same TVL (at most half as much again). */
+function sameMoney(a: FinderPool, b: FinderPool): boolean {
+  return a.tvlUsd > 0 && b.tvlUsd > 0 && Math.abs(Math.log(a.tvlUsd / b.tvlUsd)) <= Math.log(1.5);
 }
 
 /**
@@ -981,6 +1118,7 @@ function enrich(target: FinderPool, other: FinderPool): void {
   const source = other.sources?.[0];
   if (source && !target.sources?.includes(source)) target.sources = [...(target.sources ?? ['defillama']), source];
   target.address ??= other.address;
+  target.hook ??= other.hook;
   takeChain(target, other);
   target.feesUsd1d ??= other.feesUsd1d;
   target.volumeUsd1d ??= other.volumeUsd1d;
@@ -1029,8 +1167,10 @@ export function mergePools(llama: readonly FinderPool[], others: readonly Finder
     if (key) byPair.set(key, [...(byPair.get(key) ?? []), copy]);
   }
   for (const list of others) {
+    const onSolana = list.filter((pool) => pool.solana && depositable(pool));
+    if (onSolana.length) result.push(...newOnSolana(result, onSolana).map((pool) => ({ ...pool, sources: [...(pool.sources ?? [])] })));
     for (const pool of list) {
-      if (!depositable(pool)) continue;
+      if (pool.solana || !depositable(pool)) continue;
       const key = addressKey(pool.chainId, pool.address);
       let target = key ? byAddress.get(key) : undefined;
       if (!target) {

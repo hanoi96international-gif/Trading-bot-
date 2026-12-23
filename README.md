@@ -20,7 +20,7 @@ Es gibt den Bot in zwei Varianten. Beide haben denselben Kern und handeln gleich
 | Positionen anlegen | aus dem Pool-Finder direkt im Bot (ab 1.7.0), oder im Browser der App auf aero.xyz; die neue Position erscheint von selbst in der App | auf aero.xyz mit MetaMask, Nummer in die `.env` |
 | APR live, Gewinn/Verlust | ja | nein |
 | Schalter Staken (AERO) / Entstaken (Gebühren) | ja | über `STAKEN` beim nächsten Rebalance |
-| DEXe | Aero, Uniswap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain), Uniswap V4 (dieselben, Pools ohne Hook oder mit Hooks ohne Rechte an den Beträgen), PancakeSwap V3 (Base, Ethereum, Arbitrum, BNB Chain, ab 1.54.0 Robinhood Chain; auf BNB Chain ab 1.31.0 auch in der CAKE-Farm), SushiSwap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon), QuickSwap V3 (Polygon), Camelot V3 (Arbitrum), Pharaoh V3 (Avalanche), Blackhole CLMM (Avalanche), Thena Integral (BNB Chain), Supernova (Ethereum), up., Ramses V3, Fables und Alandale (Robinhood Chain), Project X, HyperSwap V3, Ramses V3, Nest, KittenSwap und Hybra (HyperEVM) | Aero, Uniswap V3, Uniswap V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3, Camelot V3, Pharaoh V3, Blackhole CLMM, Thena Integral, up., Ramses V3, Fables, Nest, KittenSwap, Hybra, Supernova oder Alandale über `DEX` |
+| DEXe | Aero, Uniswap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain), Uniswap V4 (dieselben, ohne Hook oder mit einem Hook, der beim Ein- und Auszahlen keine Beträge verändern darf), PancakeSwap V3 (Base, Ethereum, Arbitrum, BNB Chain, ab 1.54.0 Robinhood Chain; auf BNB Chain ab 1.31.0 auch in der CAKE-Farm), SushiSwap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon), QuickSwap V3 (Polygon), Camelot V3 (Arbitrum), Pharaoh V3 (Avalanche), Blackhole CLMM (Avalanche), Thena Integral (BNB Chain), Supernova (Ethereum), up., Ramses V3, Fables und Alandale (Robinhood Chain), Project X, HyperSwap V3, Ramses V3, Nest, KittenSwap und Hybra (HyperEVM) | Aero, Uniswap V3, Uniswap V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3, Camelot V3, Pharaoh V3, Blackhole CLMM, Thena Integral, up., Ramses V3, Fables, Nest, KittenSwap, Hybra, Supernova oder Alandale über `DEX` |
 | Wallet: Guthaben (mit Positionen und gestaktem Anteil), Empfangen (QR-Code), Senden, Tauschen, Verlauf | ja, mit App-Sperre (Fingerabdruck, Gesicht oder PIN) | nein |
 | Bridge zwischen Chains (Relay) | ja (ab 1.8.0), ab 1.21.0 auch von und nach Solana | nein |
 | Solana-Wallet: Guthaben, Empfangen, Senden, Tauschen (Jupiter, Raydium, Relay) | ja (ab 1.21.0) | nein |
@@ -534,6 +534,16 @@ tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“
 ### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0, 1.23.0, 1.24.0, 1.31.0, 1.33.0, 1.35.0, 1.44.0, 1.60.0 und 1.66.1 bis 1.66.3)
 
 **Neu in 1.66.3:**
+- **Uniswap-V4-Pools mit Hook** stehen jetzt in der Liste, und der Bot kann dort anlegen. Ein Hook ist ein Zusatzvertrag, der bei jedem
+  Tausch mitredet. Bisher ließ die App alle solchen Pools weg. Die Regel steht unter „Uniswap V4“: Bei Ein- und Auszahlungen
+  darf der Hook nichts zu sagen haben, und ein Tausch darf höchstens 3 % kosten. HOOK_ZAHLEN
+- **Was der Hook kostet, siehst du sofort:** Auf der Karte steht ein farbiger Streifen („1 % je Tausch · 0,7 % behält der Hook, 0,3 % die
+  Einzahler“), beim Anlegen oben ein Kasten mit der Zahl in groß, in der letzten Frage dazu der Betrag in Dollar für deinen
+  Tausch, und an der Position bleibt der Streifen stehen. Die App misst das an der Chain, sie glaubt keiner Quelle. Die APR rechnet
+  nur mit dem Teil, den du als Einzahler bekommst.
+- **Solana-Token, die bei jedem Transfer etwas einbehalten** (zum Beispiel der Quanten-Korb QUANTUM, 0,5 %), kann die App jetzt auch. Der
+  gleiche farbige Hinweis steht auf Karte, Formular und Position. Einmal anlegen kostet dort etwa 0,5 % des Einsatzes, jeder Rebalance
+  etwa 0,75 %. Über 3 % lehnt die App ab, bei Meteora nimmt sie solche Token nicht.
 - **„lädt …“ bleibt nicht mehr stehen.** Wer im Suchfeld stand, während die Liste geladen wurde, sah danach weiter „lädt …“, und
   „Aktualisieren“ blieb gesperrt, bis er das Feld verließ. Jetzt zeigt die Karte auch beim Tippen, wann alles da ist (Pools,
   Vaults und ETF & Aktien).
@@ -588,8 +598,8 @@ meist mehr als das Doppelte, die echte APR ist dort höher.
   die nachgeprüft nicht mehr besser sind.
 - **Orca und Raydium zeigen jetzt nur den Teil der Gebühren, den du bekommst.** DefiLlama zählt dort die ganze
   Tauschgebühr, Orca behält davon 13 % und Raydium 16 %. Die APR dieser Pools ist deshalb etwas niedriger als bisher.
-- **Uniswap-V4-Pools, die es nur mit Hook gibt,** verschwinden aus der Liste, sobald die App das gesehen hat: Der Bot kann
-  dort nichts anlegen.
+- **Uniswap-V4-Pools, die es nur mit Hook gibt,** verschwinden aus der Liste, sobald die App das gesehen hat, wenn die Quelle nicht
+  nennt, welcher Hook es ist (ab 1.66.3 stehen die mit bekanntem Hook als eigener Eintrag da).
 - **Preis im Pool gegen den Marktpreis:** In fast leeren Pools handelt kaum jemand, ihr Preis kann weit neben dem Markt
   liegen; wer dort einzahlt, verliert die Differenz an den nächsten Händler. Die App vergleicht vor dem Anlegen und warnt ab
   2 % (dazu die Gebühr des Pools). Auf Solana braucht es dann ein zweites Tippen auf „Anlegen“.
@@ -603,7 +613,7 @@ meist mehr als das Doppelte, die echte APR ist dort höher.
   PancakeSwap V3 auf BNB Chain auch ohne CAKE-Farm, Ramses und PancakeSwap auf der Robinhood Chain, Uniswap auf
   Unichain, Uniswap V4 auf Ink und X Layer, QuickSwap und SushiSwap auf Polygon. Das sind 15 Abfragen mit Pausen, also
   knapp eine Minute; die Liste steht vorher schon da und wächst dann. Beim Test am 22.12.2026 kamen gut 100 Pools dazu.
-  Uniswap-V4-Pools nur ohne Hook (an der Chain gelesen).
+  Uniswap-V4-Pools nur ohne Hook (an der Chain gelesen; seit 1.66.3 auch mit Hook, siehe oben).
 - **Gebühren-Pools von Thena und KittenSwap:** Pools ohne Farm, in denen die Handelsgebühren an die Liquidität gehen
   (z. B. BTCB/WBNB, WHYPE/USDC). Der Bot verwaltet sie jetzt auch; die Karte zeigt „Gebühren-Pool“.
 - **Fables: was ungestakte Positionen verdienen.** Bisher zeigte die Karte nur die FABLES fürs Staken. Jetzt steht in „APR
@@ -619,8 +629,7 @@ meist mehr als das Doppelte, die echte APR ist dort höher.
   (Zeitraum der APR, Mindest-TVL, weitere Sortierungen, bei ETF der Emittent), steht hinter dem **Filter-Knopf** neben der
   Suche. Was dort gesetzt ist, zeigt ein Chip; Antippen entfernt ihn. Der Pfeil-Knopf neben der Sortierung dreht die
   Reihenfolge um. Unter „APR je Range“ steht nur noch der wichtigste Satz, der Rest klappt auf.
-- **Nicht aufgenommen:** Uniswap-V4-Pools mit Hook (die, die der Bot verwalten darf, zahlen fast alle 1 bis 6 %; die
-  übrigen dürfen Beträge verändern) und Trader Joe (am 22.12.2026 27 Pools mit 3,7 Mio. $ TVL, ein ganz anderes Modell).
+- **Nicht aufgenommen:** Uniswap-V4-Pools mit Hook (seit 1.66.3 doch, siehe oben) und Trader Joe (am 22.12.2026 27 Pools mit 3,7 Mio. $ TVL, ein ganz anderes Modell).
 
 **Neu in 1.59.0: alle Kampagnen-Pools von Merkl.** Ob ein Uniswap-V4-Pool einen Hook hat, fragte die App bisher bei
 KyberSwap nach; ohne dessen Antwort fielen solche Pools aus der Liste. Jetzt liest sie es direkt an der Chain. Am
@@ -728,7 +737,7 @@ Position verwalten. Ab 1.48.0 stehen auch die Pools von **Meteora** (DLMM) im Fi
 - **Edelmetalle vollständiger:** Mit der neuen Quelle stehen auch die Gold-Pools von up. und kleine Aero-Pools in der
   Gruppe (beim Test 60 Pools mit Gold- und Silber-Token, die der Bot verwalten kann: Ethereum, Base, BNB Chain,
   Robinhood Chain, Arbitrum, Avalanche). Nicht dabei sind Pools, die der Bot nicht verwalten kann (Curve, Uniswap V2,
-  Uniswap V4 mit Hook, Metric …; Ramses V3 kann der Bot seit 1.21.0).
+  Metric …; Uniswap V4 mit Hook seit 1.66.3; Ramses V3 kann der Bot seit 1.21.0).
 
 **Neu in 1.20.0:** Alle Pools der Token des ETF-Katalogs, die der Bot verwalten kann (211 am 17.12.2026, auch
 Uniswap V4 ohne Hook-Rechte), mit den Zahlen von **DexScreener** (Quelle „DexScreener“ an der Karte). Damit stehen
@@ -789,7 +798,7 @@ auf Uniswap, GLD/USDG und USO/USDG auf der Robinhood Chain), soweit der Bot sie 
   Übersicht oder mit dem Ernte-Bot) und **GeckoTerminal** (Trend-Pools, ab 1.60.0 auch die Seiten der DEXe, die
   DefiLlama nicht führt). Nennt eine Quelle die
   Adresse des Pools, legt „Im Bot anlegen“ die Position genau in diesem Pool an (gegen die Factory des DEX geprüft,
-  Uniswap V4 nur ohne Hook).
+  Uniswap V4 mit Hook erst ab 1.66.3).
 - **Nur Pools, in die der Bot einzahlen kann** (der Schalter „Bot-fähig“ entfällt). Gebühren über 3 % und APR über
   100.000 % werden nicht gezeigt.
 - **Gambles:** Pools ab 300 % APR, meist mit neuen Token. Sehr hohes Risiko. Vor dem Anlegen prüft die App unbekannte
@@ -826,13 +835,13 @@ Balancer, Camelot …):
 - **Jeder Pool:** Logos der Token mit Chain, Paar, DEX und Chain mit Logo, Gebührenstufe, APR, Ø 30 Tage (oder „erst
   N T Daten“ bei neuen Pools), TVL, Volumen 24 h, Ertrag je 1.000 $ am Tag, Aufteilung in Gebühren und Rewards, die
   passenden Auswahl-Abzeichen und die Quelle. **„gerade hoch“** heißt: die APR liegt gerade weit über dem 30-Tage-Schnitt.
-  **„Bot-fähig“** heißt: ein Pool von Aero (Slipstream, aero.xyz), Uniswap V3, Uniswap V4 ohne Hook (ab 1.9.0),
+  **„Bot-fähig“** heißt: ein Pool von Aero (Slipstream, aero.xyz), Uniswap V3, Uniswap V4 (ab 1.9.0, mit Hook ab 1.66.3),
   PancakeSwap V3 (ab 1.7.0), SushiSwap V3 (ab 1.8.0), Camelot V3 (ab 1.11.0), Pharaoh V3 (ab 1.12.0), Blackhole CLMM oder
   Thena Integral (ab 1.13.0; bei Thena ab 1.60.0 auch die Gebühren-Pools ohne Farm) auf einer Chain der App (dazu
   die DEXe, die später kamen, siehe ihre Abschnitte; QuickSwap V3 kommt ab 1.60.0 über GeckoTerminal). Alte Aerodrome- und
-  Velodrome-Pools laufen über andere Verträge und sind nicht Bot-fähig. V4-Pools mit Hook („Dynamic fee (hook)“)
-  zeigt der Pool-Finder nicht als Bot-fähig, weil DefiLlama die Adresse des Hooks nicht nennt; eine Position in einem
-  solchen Pool kann der Bot trotzdem verwalten, wenn der Hook keine Beträge ändern darf (siehe Uniswap V4).
+  Velodrome-Pools laufen über andere Verträge und sind nicht Bot-fähig. V4-Pools mit Hook
+  kommen aus der eigenen Liste der App mit den Zahlen von DexScreener, denn DefiLlama nennt weder die Adresse des Pools noch den
+  Hook (siehe Uniswap V4).
 - **„Im Bot anlegen“** (ab 1.7.0, an jedem Bot-fähigen Pool): Die App liest den Pool und dein Guthaben der beiden
   Token. Du trägst ein, wie viel du einsetzen willst (ein Token reicht, „Max“ nimmt alles; ist einer der Token WETH,
   zählt auch ETH mit und wird vorher umgewandelt), wählst die Range (±0,5 bis ±10 % oder eigene) und bei Aero, ob
@@ -880,11 +889,33 @@ Solana) oder Industrieländer ohne USA (MSCI EAFE: IEFAon, EFAon) zusammen mit e
 gut 70 % aus US-Aktien. Wer einen Fonds wie diesen über einen Sparplan beim Broker kauft, besitzt echte Fondsanteile; ein
 Token ist nur eine Forderung gegen seinen Emittenten.
 
-**Neu in 1.66.3 (Listen noch einmal mit allen Quellen verglichen):**
+**Neu in 1.66.3: Pools zuerst, dazu Körbe auf KI und Quanten, alle Quellen verglichen**
 
-- **Verglichen am 23.12.2026** mit CoinGecko, Jupiter, DefiLlama und den Verträgen von Coinbase und Robinhood. Es fehlte nur noch wenig, das
-  man wirklich handeln kann, zum Beispiel BYD und GigaDevice auf der BNB Chain (Pools seit diesem Tag). Tausende weitere Token gibt es
-  nur beim Emittenten, oder ihre Pools sind Köder gegen Fantasie-Token: Die bleiben draußen.
+- **„Pools nach APR“ steht jetzt ganz oben:** alle Pools, die Ertrag auf einen ETF, Index oder Korb bringen, der beste zuerst, mit „Im Bot
+  anlegen“. Gruppe, Suche und Chain wirken auch auf diese Liste. „mit Stablecoin“ heißt, dass nur eine Seite schwankt; „kleiner Pool“
+  und „schwankt stark“ sind Warnungen: Eine hohe APR aus einem Tag hält dort oft nicht.
+- **„KI“ und „Quanten“** sind neue Knöpfe über der Liste.
+  - **KI:** FRONTIER (Anthropic, SpaceX, Meta, Alphabet, OpenAI; Pool auf Raydium), gAIX (NVIDIA, Microsoft, Tesla und andere; Pool auf der
+    Robinhood Chain, 1 % je Tausch), Reserves Körbe BUILDOUT (KI-Infrastruktur), POWER, PHOTON und ROBOTS auf der BNB Chain, dazu die
+    Halbleiter-ETFs SOXX und SMH.
+  - **Quanten:** QUANTUM auf Solana (Google, NVIDIA, IBM, IonQ, QUBT und andere, aber auch 34 % Zcash und NEAR). Den ETF von VanEck gibt es nicht als
+    Token; Aktien wie IonQ, IBM und Quantum Computing haben eigene Pools.
+  - DiversiFi (FRONTIER, QUANTUM) und Goldstein (gAIX) sind kleine, junge Anbieter. Der Inhalt der Körbe ist an der Chain nachgesehen, eine
+    Prüfung ihrer Verträge durch Dritte nicht gefunden.
+- **Welt:** Auf einen Welt-ETF gibt es weiter nirgends einen Pool mit Ertrag, auf keiner Chain der App. Die Gruppe „Welt“ zeigt deshalb die
+  Pools auf den S&P 500: Der MSCI World besteht zu gut 70 % aus US-Aktien.
+- **ETF-Pools auf Solana** (Orca, Raydium, Meteora) stehen mit ihren Zahlen in derselben Liste.
+
+- **Jeder Eintrag einzeln geprüft (23.12.2026):** alle Verträge der Listen (1.450 Adressen) und alle 544 Kürzel, die DefiLlama mit Geld in DEXen
+  nennt und die der App fehlten, dazu CoinGecko, Jupiter und die Verträge von Coinbase und Robinhood. Tausende weitere Token gibt es nur
+  beim Emittenten, oder ihre Pools sind Köder gegen Fantasie-Token: Die bleiben draußen.
+- **Neu in der Gruppe „Aktien“:** acht umhüllte xStocks auf Ink (Netflix, Palantir, Tesla, NVIDIA, SpaceX, MicroStrategy, Anthropic, Apple),
+  Apple, AMD und Micron auf Ethereum, Pop Mart, Xiaomi, Take-Two, McDonald's, BYD und GigaDevice auf der BNB Chain, Soitec und Technoprobe
+  auf Base.
+- **Neue Pools bei ETFs, die schon in der Liste standen:** CETES (mexikanische Staatsanleihen) auf Base mit 92 Tsd. $, Tether Gold
+  auf Ink, dazu kleinere bei STT, TGLD und AMKT.
+- **Neue Pools findet die App jetzt selbst:** Einmal am Tag fragt sie alle ETFs, Metalle und Körbe ab, die noch keinen Pool haben. Bekommt einer
+  einen, verschwindet „Noch kein DEX-Pool“, und Kurs und Liquidität stehen da, ohne Update der App.
 - **Der echte MSCI-World-Token von Ondo (URTHon)** steht mit dem Hinweis „Noch kein DEX-Pool“ in der Gruppe „Welt“. Drei andere
   Token mit demselben Namen sind Fälschungen, die App zeigt sie nicht.
 - **Auxite Gold, Silber, Platin und Palladium** auf Base (Pools auf Aero). In diesen Pools liegt kaum USDC: Kaufen geht, verkaufen nur
@@ -974,7 +1005,7 @@ HyperSwap V3 und Ramses V3 (siehe „Weitere Chains“).
   S&P Global, Digital Realty Trust, Vida Global).
 - **Alle Pools der ETF-Token:** Für jeden Token holt der Katalog **alle** Pools bei DexScreener (nicht nur den
   größten) und prüft an der Chain, welche der Bot verwalten kann: Factory des DEX, Gebühr, bei Uniswap V4 der Hook
-  (nur Hooks ohne Rechte an den Beträgen). Am 17.12.2026: 394 Pools ab 1.000 $, davon **211 für den Bot** (Uniswap V3
+  (bis 1.66.2 nur Hooks ohne Rechte an den Beträgen). Am 17.12.2026: 394 Pools ab 1.000 $, davon **211 für den Bot** (Uniswap V3
   83, **Uniswap V4 79**, PancakeSwap V3 32, Aero 16, up. 1; Robinhood Chain 73, Ethereum 65, BNB Chain 53, Base 17,
   Arbitrum 3), darunter 93 mit Gold- oder Silber-Token. Die App holt für diese Pools beim Laden der Kurse die Zahlen
   von **DexScreener** (Liquidität, Volumen, daraus die Gebühren-APR; 30 Pools je Abfrage, etwa zehn Abfragen), noch
@@ -987,7 +1018,7 @@ HyperSwap V3 und Ramses V3 (siehe „Weitere Chains“).
   mit dem Token als Ziel (siehe „Solana“ unten).
 - **Was es nicht gibt (geprüft):** einen MSCI-World-Token mit Handel (siehe oben); europäische ETFs mit Liquidität
   auf den Chains der App; Pools, die der Bot nicht verwalten kann (Uniswap V2, z. B. PAXG/WETH 8,9 Mio. $;
-  PancakeSwap V2; Curve; Metric; Uniswap V4 mit Hook-Rechten; Pools mit mehr als 3 % Gebühr). **Ab 1.21.0** kann der
+  PancakeSwap V2; Curve; Metric; Uniswap V4 mit Hook-Rechten beim Ein- und Auszahlen; Pools mit mehr als 3 % Gebühr). **Ab 1.21.0** kann der
   Bot **Ramses V3** auf der Robinhood Chain (7 Pools mit ETF-Token, z. B. SPY/USDG 223 Tsd. $, GLD/USDG, QQQ/USDG,
   SGOV/USDG). **Metric** (große Pools: QQQB/USDT 589 Tsd. $ auf BNB Chain, QQQ/USDG 415 Tsd. $ und SPY/USDG
   342 Tsd. $ auf der Robinhood Chain, PAXG/USDC 313 Tsd. $ auf Ethereum) ist kein Pool-Typ, den die App kennt: Die
@@ -1116,12 +1147,16 @@ Der Bot verwaltet auch **Uniswap-V4-Positionen** auf Base, Ethereum, Arbitrum, O
 Avalanche und Unichain, ab 1.10.0 auch auf Robinhood Chain: Rebalance, Compound, Rest nachlegen, wie bei Uniswap V3. Oben im Reiter „DEXe“ Uniswap V4
 wählen.
 
-- **Pools mit Hook (ab 1.11.0):** Ein Hook ist ein Zusatzvertrag, den der Pool bei Tauschen, Ein- und Auszahlungen
-  aufruft. Welche Rechte er hat, steht in den letzten Stellen seiner Adresse. Darf er die Beträge nicht verändern
-  (keines der vier „returns delta“-Rechte), kann er einen Schritt höchstens ablehnen, aber keine Token einbehalten:
-  solche Pools verwaltet der Bot wie Pools ohne Hook, das Protokoll nennt den Hook. Darf der Hook Beträge verändern,
-  lehnt der Bot die Position mit einer Meldung ab, die die Rechte nennt. Neue Positionen aus dem Pool-Finder legt die
-  App nur in Pools ohne Hook an.
+- **Pools mit Hook (ab 1.11.0, neue Regel ab 1.66.3):** Ein Hook ist ein Zusatzvertrag, den der Pool bei Tauschen, Ein- und
+  Auszahlungen aufruft. Welche Rechte er hat, steht in den letzten Stellen seiner Adresse und lässt sich nie mehr ändern.
+  - **Neue Positionen** legt die App an, wenn der Hook bei Ein- und Auszahlungen gar nicht gefragt wird. Dann kommst du immer an dein
+    Geld, egal was der Hook tut.
+  - **Einen Teil der Tausche** darf er behalten. Wie viel, misst die App an der Chain mit simulierten Tauschen in beide Richtungen
+    und zeigt es vor dem Anlegen groß an. Kostet ein Tausch mehr als 3 %, legt sie dort nicht an, und ein laufender Bot
+    tauscht nicht in diesem Pool: Er nimmt einen anderen Weg (KyberSwap), oder er wartet und meldet dir, warum.
+  - **Der Betreiber kann seinen Teil ändern.** Deshalb misst der Bot vor jedem Tausch neu, und der Mindestbetrag jedes Tauschs gilt weiter.
+  - **Vorhandene Positionen** in Pools, deren Hook Ein- und Auszahlungen ablehnen, aber keine Beträge verändern darf, verwaltet der
+    Bot wie bisher. Darf der Hook dabei Beträge verändern, lehnt der Bot die Position ab und nennt die Rechte.
 - **Natives ETH:** Viele V4-Pools enthalten ETH direkt statt WETH. Der Bot bucht es als **WETH**: Beim Auszahlen
   wird das ETH in derselben Transaktion in WETH umgewandelt, beim Einzahlen aus WETH. Dein ETH für Gas bleibt
   unberührt, der Rest liegt als WETH im Wallet und zählt beim nächsten Rebalance mit. Pools ETH/WETH nimmt er nicht
@@ -1143,7 +1178,7 @@ wählen.
   Abfrage; beim Test Ethereum 13 s, BNB Chain 14 s, Base 19 s). Reicht die Zeit nicht (auf der Robinhood Chain gibt es
   über 4 Millionen Nummern), sagt die App das, und die nächste Suche macht dort weiter. Bis 1.59.0 sah sie nur die
   letzten Tage. Hinzufügen geht weiter auch mit Nummer und Chain (die Nummer steht auf app.uniswap.org).
-- **Pool mit Hook im Browser angelegt:** Hat der Hook keine Rechte an den Beträgen, übernimmt die App die Position
+- **Pool mit Hook im Browser angelegt:** Darf der Hook beim Ein- und Auszahlen keine Beträge verändern, übernimmt die App die Position
   wie jede andere; sonst nicht, und sie sagt gleich, warum.
 - **Verträge:** PositionManager, StateView, V4Quoter, UniversalRouter und Permit2 von Uniswap (Adressen in
   `src/dexes.ts`, auf allen acht Chains geprüft: derselbe PoolManager, WETH der Chain). Getauscht wird im Pool der
@@ -1934,7 +1969,8 @@ Gebühren und Rewards.
   System, Compute-Budget und Memo auf, und die App simuliert sie vorher: Die Konten der Wallet bleiben ihre, und es
   geht höchstens ab, was der Schritt braucht (dazu Gebühren und Miete, zusammen höchstens 0,1 SOL). Beim Abziehen
   gelten Mindestbeträge (was bei ±0,5 % Preis herauskäme), beim Einzahlen Höchstbeträge. Token mit einem Programm
-  im Transfer-Hook oder mit einer Transfergebühr nimmt die App nicht (die xStocks haben den Hook ohne Programm).
+  im Transfer-Hook nimmt die App nicht (die xStocks haben den Hook ohne Programm); eine Transfergebühr ab 1.66.3 bis 3 %,
+  vorher gar nicht.
 - **Token mit Faktor (ab 1.47.0):** Die xStocks sind Token-2022 mit „Scaled UI Amount“: Die angezeigte Menge ist die
   Menge an der Chain mal einem Faktor, den der Emittent setzt (etwa für Dividenden; SPYx am 19.12.2026 ≈ 1,0098).
   Positionen (Mengen, Preis und Range), Rewards und der Tausch zeigen seit 1.47.0 die angezeigte Menge wie Phantom
@@ -3376,7 +3412,7 @@ Rest. Ohne State-Overrides am RPC gilt die alte Suche über die Logs (`findOwned
 
 Seiten der DEXe (ab 1.60.0): `GECKO_PAGES` in `src/pool-sources.ts`, gelesen von `src/app/dex-pages.ts` (`DexPages`: eine
 Abfrage alle 2,5 s, nach HTTP 429 einmal nach 20 s neu, eine Stunde gültig, Speicher `dexPages`). Uniswap V4 nennt dort
-keine Gebühr: `v4Key` liest den Pool-Schlüssel am PositionManager, Pools mit Hook oder dynamischer Gebühr fallen weg.
+keine Gebühr: `v4Pool` (`src/app/main.ts`) liest den Pool-Schlüssel am PositionManager und bei Hooks, was sie nehmen.
 Gebühren-Pools von Thena und KittenSwap: `hasFeePools(dex)`, Schlüssel `FEE_POOL_KEY` (1) neben dem Farm-Pool (0), eigener
 Deployer in `src/dex-adapter.ts` (`THENA_FEE_DEPLOYER`, `KITTEN_FEE_DEPLOYER`, `feePools` am Adapter), `FinderPool.feePool`.
 Der Kopf der drei Listen im Reiter „Pools“ kommt aus `src/app/finder-controls.ts` (`FilterPanel`, `sortBar`, `finderPick`).
@@ -3453,6 +3489,17 @@ ob Meldungen erwartet werden, ob der Server CORS erlaubt). Alandale: `GET app.al
 `{totalAmount, deadline, signature}` oder `null` (`parseAlandaleClaim`), Rewarder `0x8A76…799D`, keine Meldungen, kein
 CORS. Ohne CORS legt der Rebalancer in der Web-App (`RebalancerOptions.inBrowser`, von der Engine zusammen mit
 `fablesDirect` false gesetzt) keine `NestRewards` an: Rebalance und Compound laufen ohne LUTE, die Karte nennt den Grund.
+
+Uniswap-V4-Pools mit Hook (ab 1.66.3): Die Rechte stehen in den niedrigsten 14 Bits der Hook-Adresse. `hookProblem` (vorhandene
+Positionen): keine „returns delta“-Rechte beim Ein- und Auszahlen; `hookLeavesLiquidityAlone` (neue): gar keine Rechte dort.
+`UniswapV4.hookFee(key)` misst mit dem Quoter in beiden Richtungen, was ein Tausch gegen den Preis des Pools verliert, und
+liest den Teil der Positionen (`HookFee`: `lpPips`, `hookPips`, `totalPips`); `quote` wirft über `MAX_HOOK_SWAP_COST_PIPS` (3 %) einen
+`HookCostError`. Liste: `NODE_USE_ENV_PROXY=1 npx tsx scripts/hook-pools.ts <cache-ordner> [seiten]` schreibt
+`src/hook-pool-data.ts` aus den Seiten von GeckoTerminal und den Verträgen (ab 10.000 $, nur Pools, deren Einzahler etwas bekommen).
+Die Zahlen bringt DexScreener über `RwaMarket`, das die Hooks danach neu fragt (`withHookNow`: eine Gebühr kann sich stündlich ändern).
+Anzeige: `src/app/hook-fee-ui.ts` (Kasten und Streifen, auch für Transfergebühren). Tests: `test/uniswap-v4.test.ts`,
+`test/pool-sources.test.ts`, App-Test (gAIX) und `npm run e2e:hook-fork` (Kopie der Robinhood Chain, Port 8558: Rebalance in gAIX/USDG mit
+dem echten Hook; nähme der Hook 5 % mehr, tauscht der Bot dort nicht); das Anlegen prüft `npm run fork:anlegen` mit `FORK_CHAIN=4663`. Zählung vom 23.12.2026: `notes/hooks/README.md`.
 
 Uniswap V4 (`src/uniswap-v4.ts`) ist anders gebaut: ein PoolManager für alle Pools (Pool = Schlüssel aus Token,
 Gebühr, Tick-Spacing und Hook, die Id ist dessen Hash), Positionen im PositionManager, der `modifyLiquidities` mit
@@ -3681,19 +3728,22 @@ ETF-Reiter (ab 1.16.0): `src/rwa.ts` (Typen, Gruppen, Emittenten, Suche und Sort
 seit 1.20.0 `RWA_POOLS`, erzeugt mit `NODE_USE_ENV_PROXY=1 npx tsx scripts/rwa-katalog.mjs <cache-ordner>` aus
 CoinGecko (Kategorien und die ganze Liste), der Fabrik von Robinhood, DexScreener (Liquidität, alle Paare je Token,
 Solana), den von Hand eingetragenen Token in `scripts/weitere-token.mjs` und den Verträgen: `scripts/rwa-pools.ts` prüft jeden Pool gegen die Factory der DEXe der App bzw. über
-`poolKeys` des V4-PositionManagers und `hookProblem`; die Index-Token über `totalAssets()` der Reserve-Folios und
+`poolKeys` des V4-PositionManagers und `hookLeavesLiquidityAlone`, dazu misst es mit `hookFee`, was ein Hook nimmt (`RwaPool.hook`); die Index-Token über `totalAssets()` der Reserve-Folios und
 `getComponents()` der Sets von Index Coop. CoinGecko braucht Pausen und drosselt stark, ein Lauf ohne Cache dauerte
 am 17.12.2026 gut eine Stunde), `src/app/rwa-market.ts` (Live-Daten: erst DexScreener für `RWA_POOLS`
 (`dexscreenerPools`, `dexscreenerPoolUrls`, `parseDexscreenerPools` in `src/pool-sources.ts`, Quelle `dexscreener`,
 APR aus Volumen × Gebühr / TVL; Aero und up. kommen mit ihren Rewards aus der Quelle „Chain“), dann GeckoTerminal,
 gedrosselt, 1 h gespeichert; seine Pools gehen über `topPools()` in den Pool-Finder) und `src/app/rwa-ui.ts`
-(`EtfView`; die Pools mit Ertrag kommen über `PoolFinder.poolsWith` und `earningPools` in `src/pools.ts`). Tests:
+(`EtfView`; die Pools mit Ertrag kommen über `PoolFinder.poolsWith` und `earningPools` in `src/pools.ts`; „Pools nach APR“ aus
+`src/etf-pools.ts`). Ab 1.66.3 dazu `RWA_SOLANA_POOLS` (`scripts/solana-pools.ts`: Pools der Token auf Orca, Raydium und Meteora,
+`transferBps` = Transfergebühr je Seite) und `HOOK_POOLS` (`src/hook-pool-data.ts`, unten). Tests: `test/etf-pools.test.ts`,
 `test/rwa.test.ts` mit echten Antworten von GeckoTerminal (`test/fixtures/gecko-rwa-tokens.json`) und DexScreener
 (`test/fixtures/dexscreener-pairs.json`).
 
 Aktien im selben Reiter (ab 1.66.0): `src/stock-tokens.ts` (`stockTokens`: ein Eintrag je Emittent und Firma, aus der
 Token-Liste und `src/solana-list-data.ts`; `stockTokenAt`, `solanaStock`, `stockName`), `src/app/stock-market.ts`
-(`StockMarket`: Live-Daten von DexScreener, Jupiter und für X Layer GeckoTerminal, einmal am Tag die Suche nach neuen Token
+(`StockMarket`: Live-Daten von DexScreener, Jupiter und für X Layer GeckoTerminal, einmal am Tag die Frage nach ersten Pools der
+Fonds ohne Pool (`askQuiet`) und die Suche nach neuen Token
 von Coinbase), `src/screener.ts` (welcher Pool zählt: `poolSide`, `bestPools`; `tokens/v1` nennt je Token nur einen Pool,
 oft nicht den besten: zweifelhafte und solche mit weniger als der Hälfte der bekannten Liquidität fragt die App mit
 `token-pairs/v1` einzeln nach; `withReserves` liest auf Base, was die Pools wirklich halten; `appDex` und

@@ -2,7 +2,7 @@
 // Token-2022 (the current ones: xStocks use extensions an older Token-2022 does not know) and a snapshot of the pools
 // the tests use (pool, config, observation or oracle, vaults, mints, bitmap extension, tick arrays around the price).
 // Written to e2e/solana-artefakte/ (gitignored). Run: NODE_USE_ENV_PROXY=1 npx tsx e2e/solana-artefakte.ts
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { decodeBase64, encodeBase58, findProgramAddress, publicKeyBytes } from '../src/solana/base.ts';
 import { tickArrayStart } from '../src/solana/clmm-math.ts';
 import { RAYDIUM_TICKS_PER_ARRAY, parseRaydiumPool, raydiumBitmapExtension, raydiumTickArrayAddress } from '../src/solana/raydium-clmm.ts';
@@ -65,15 +65,22 @@ async function main(): Promise<void> {
   }
   await meteoraSnapshot();
   // the snapshot stays (the tests are repeatable); SOLANA_REFRESH=1 takes a new one of mainnet
-  if (existsSync(`${ARTEFACTS}accounts.json`) && !process.env.SOLANA_REFRESH) {
+  // and only pools the tests got since are added to it
+  const file = `${ARTEFACTS}accounts.json`;
+  const old =
+    existsSync(file) && !process.env.SOLANA_REFRESH
+      ? (JSON.parse(readFileSync(file, 'utf8')) as { slot: number; time: number; accounts: Record<string, { lamports: number; owner: string; executable: boolean; data: string }> })
+      : undefined;
+  const missing = Object.entries(TEST_POOLS).filter(([, { address }]) => !old?.accounts[address]);
+  if (!missing.length) {
     console.log('Schnappschuss vorhanden (neu mit SOLANA_REFRESH=1).');
     return;
   }
-  const snapshot: Record<string, { lamports: number; owner: string; executable: boolean; data: string }> = {};
+  const snapshot: Record<string, { lamports: number; owner: string; executable: boolean; data: string }> = { ...old?.accounts };
   const keep = (address: string, account: Json | null) => {
     if (account) snapshot[address] = { lamports: account.lamports, owner: account.owner, executable: account.executable, data: account.data[0] };
   };
-  for (const [name, { dex, address }] of Object.entries(TEST_POOLS)) {
+  for (const [name, { dex, address }] of missing) {
     const [raw] = await accounts([address]);
     if (!raw) throw new Error(`${name}: Pool ${address} fehlt`);
     keep(address, raw);
@@ -93,9 +100,9 @@ async function main(): Promise<void> {
     list.forEach((entry, i) => keep(entry, found[i]));
     console.log(`${name} (${dex}): Tick ${pool.tickCurrent}, ${found.slice(list.length - arrays.length).filter(Boolean).length} Tick-Arrays`);
   }
-  const slot = await call<number>('getSlot', [{ commitment: 'confirmed' }]);
-  const time = await call<number>('getBlockTime', [slot]);
-  writeFileSync(`${ARTEFACTS}accounts.json`, JSON.stringify({ slot, time, accounts: snapshot }));
+  const slot = old?.slot ?? (await call<number>('getSlot', [{ commitment: 'confirmed' }]));
+  const time = old?.time ?? (await call<number>('getBlockTime', [slot]));
+  writeFileSync(file, JSON.stringify({ slot, time, accounts: snapshot }));
   console.log(`${Object.keys(snapshot).length} Konten, Slot ${slot}`);
 }
 

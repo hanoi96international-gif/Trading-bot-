@@ -9,7 +9,7 @@
 // receives from a V4 pool is wrapped inside the same transaction and every amount it pays in is unwrapped there.
 // So each token flow is an ERC-20 transfer in the receipt (exact, like at the V3 DEXes), the gas coin of the wallet
 // is never touched, and leftovers stay in WETH.
-import { AbiCoder, Contract, type Provider, ZeroAddress, getAddress, keccak256, toBeHex, zeroPadValue } from 'ethers';
+import { AbiCoder, Contract, Interface, type Provider, ZeroAddress, getAddress, keccak256, toBeHex, zeroPadValue } from 'ethers';
 import { lazyInterface } from './lazy-interface.ts';
 import {
   PERMIT2_ABI,
@@ -63,11 +63,13 @@ export function keyFromResult(value: { currency0: string; currency1: string; fee
 /**
  * The rights of a hook are the lowest 14 bits of its address (v4-core Hooks.sol). The lowest four are the "returns
  * delta" rights: with them a hook takes or adds tokens on every swap or liquidity change of the pool (beforeSwap,
- * afterSwap, afterAddLiquidity, afterRemoveLiquidity). Without them it can only run alongside or refuse (revert):
- * the amounts of the bot's deposits, withdrawals and swaps stay those of the pool, which the bot checks itself
- * (quotes, minimum amounts).
+ * afterSwap, afterAddLiquidity, afterRemoveLiquidity). Bits 8 to 11 call it before and after deposits and withdrawals,
+ * where it can refuse (revert); bit 7 before a swap, where it can also set the fee of a pool with a dynamic one.
  */
 const HOOK_RETURNS_DELTA_FLAGS = 0xfn;
+const HOOK_SWAP_DELTA_FLAGS = 0xcn;
+const HOOK_LIQUIDITY_FLAGS = 0xf03n;
+const HOOK_BEFORE_SWAP_FLAG = 1n << 7n;
 const HOOK_FLAG_NAMES: [bigint, string][] = [
   [1n << 3n, 'Tausche (vorher)'],
   [1n << 2n, 'Tausche (nachher)'],
@@ -75,18 +77,71 @@ const HOOK_FLAG_NAMES: [bigint, string][] = [
   [1n << 0n, 'Auszahlungen'],
 ];
 
+/** The hook is never called for deposits and withdrawals: it can neither block them nor take anything of them. */
+export function hookLeavesLiquidityAlone(hooks: string): boolean {
+  return (BigInt(hooks) & HOOK_LIQUIDITY_FLAGS) === 0n;
+}
+
+/** The hook may take a part of every swap in the pool, on top of the pool's fee. */
+export function hookTakesFromSwaps(hooks: string): boolean {
+  return (BigInt(hooks) & HOOK_SWAP_DELTA_FLAGS) !== 0n;
+}
+
 /**
- * Why the bot does not manage a pool with this hook, undefined if it may: no hook, or one without the rights to
- * change amounts.
+ * Why the bot does not manage a pool with this hook, undefined if it may: no hook, one without the rights to change
+ * amounts, or one that may take from swaps but has no say at all in deposits and withdrawals (the money always comes
+ * out as the pool has it; what a swap costs with the hook is measured before each one, see MAX_HOOK_SWAP_COST_PIPS).
  */
 export function hookProblem(hooks: string): string | undefined {
   const bits = BigInt(hooks);
-  if ((bits & HOOK_RETURNS_DELTA_FLAGS) === 0n) return undefined;
+  if ((bits & HOOK_RETURNS_DELTA_FLAGS) === 0n || hookLeavesLiquidityAlone(hooks)) return undefined;
   const rights = HOOK_FLAG_NAMES.filter(([flag]) => (bits & flag) !== 0n).map(([, name]) => name);
   return (
-    `Der Pool hat einen Hook (${getAddress(hooks)}), der die Beträge verändern darf (${rights.join(', ')}). ` +
-    'Solche Pools verwaltet der Bot nicht: der Hook könnte bei jedem Schritt Token einbehalten.'
+    `Der Pool hat einen Hook (${getAddress(hooks)}), der die Beträge verändern darf (${rights.join(', ')}) und bei Ein- oder ` +
+    'Auszahlungen mitredet. Solche Pools verwaltet der Bot nicht: der Hook könnte Token einbehalten oder eine Auszahlung sperren.'
   );
+}
+
+/** A swap in a pool whose hook takes a part may cost this much in all (fee and hook, in millionths), else the bot does not swap there. */
+export const MAX_HOOK_SWAP_COST_PIPS = 30_000;
+
+/** What a swap costs in a pool with a hook right now, in millionths of the amount. */
+export interface HookFee {
+  hook: string;
+  /** The part the positions of the pool get. */
+  lpPips: number;
+  /** The part the hook keeps on top (0: it takes nothing). */
+  hookPips: number;
+  /** All of it, with Uniswap's own fee where that is on. */
+  totalPips: number;
+}
+
+/** "0,7 %" of millionths, to a tenth of a percent (small ones to a hundredth). */
+export function pipsText(pips: number): string {
+  const percent = pips / 10_000;
+  return `${percent.toLocaleString('de-DE', { maximumFractionDigits: percent >= 0.1 ? 1 : 2 })} %`;
+}
+
+/** What the fee of a pool with a hook means for whoever puts money in, in one sentence each. */
+export function hookFeeLines(fee: HookFee): string[] {
+  return fee.hookPips > 0
+    ? [
+        `Jeder Tausch in diesem Pool kostet ${pipsText(fee.totalPips)}: ${pipsText(fee.lpPips)} bekommen die Einzahler, ${pipsText(fee.hookPips)} behält der Betreiber des Hooks.`,
+        'Das zahlst auch du, wenn die App beim Anlegen oder der Bot beim Rebalance in diesem Pool tauscht. Ein- und Auszahlen kostet nichts extra, und sperren kann der Hook es nicht.',
+      ]
+    : [`Die Gebühr dieses Pools setzt ein Hook, sie kann sich ändern: gerade ${pipsText(fee.totalPips)} je Tausch. Beim Ein- und Auszahlen hat er keine Rechte.`];
+}
+
+/** The hook takes too much of a swap: nothing was swapped. */
+export class HookCostError extends Error {}
+
+/** How much less than the pool's price a quote brings, in millionths; undefined where the output is too small to tell. */
+export function spotLossPips(sqrtPriceX96: bigint, zeroForOne: boolean, amountIn: bigint, amountOut: bigint): number | undefined {
+  if (amountIn <= 0n || sqrtPriceX96 <= 0n) return undefined;
+  const priceX192 = sqrtPriceX96 * sqrtPriceX96;
+  const atPrice = zeroForOne ? (amountIn * priceX192) >> 192n : (amountIn << 192n) / priceX192;
+  if (atPrice < 10_000n) return undefined;
+  return amountOut >= atPrice ? 0 : Number(((atPrice - amountOut) * 1_000_000n) / atPrice);
 }
 
 /** PositionInfo of the PositionManager: 200 bits pool id prefix | 24 bits tickUpper | 24 bits tickLower | 8 bits subscriber. */
@@ -493,6 +548,8 @@ export class UniswapV4 {
   /** The UniversalRouter decodes swaps with a per-hop minimum price (`V4SwapInput.hopPrice`). */
   hopPrice = false;
   private readonly keys = new Map<string, PoolKey>();
+  private readonly hookFees = new Map<string, { at: number; fee: Promise<HookFee> }>();
+  private manager?: Promise<string>;
 
   constructor(
     readonly addresses: V4Addresses,
@@ -623,7 +680,7 @@ export class UniswapV4 {
     amountIn: bigint,
     from: string,
     withPriceAfter = true,
-  ): Promise<{ amountOut: bigint; sqrtPriceX96After: bigint }> {
+  ): Promise<{ amountOut: bigint; sqrtPriceX96After: bigint; hookCostPips?: number }> {
     const poolId = poolIdOf(key);
     const quoteOf = (amount: bigint) =>
       this.quoter.quoteExactInputSingle
@@ -631,7 +688,8 @@ export class UniswapV4 {
         .then((result: { amountOut: bigint }) => result.amountOut as bigint);
     const extra = amountIn / MARGINAL_PART > 0n ? amountIn / MARGINAL_PART : 1n;
     // a dynamic fee (Fables …) is the hook's at every swap, not the pool's stored one: read it off a small quote
-    const dynamic = withPriceAfter && (key.fee & DYNAMIC_FEE_FLAG) !== 0;
+    const takes = hookTakesFromSwaps(key.hooks);
+    const dynamic = takes || (withPriceAfter && (key.fee & DYNAMIC_FEE_FLAG) !== 0);
     const small = amountIn / FEE_PROBE_PART > 0n ? amountIn / FEE_PROBE_PART : 1n;
     const [amountOut, slot0, liquidity, more, probe] = await Promise.all([
       quoteOf(amountIn),
@@ -646,7 +704,81 @@ export class UniswapV4 {
     const fee = implied ?? swapFeePips(Number(slot0.protocolFee), Number(slot0.lpFee), zeroForOne);
     const marginal =
       more === undefined ? undefined : marginalPriceAfter(sqrtPriceX96, zeroForOne, extra, more - amountOut, fee);
-    return { amountOut, sqrtPriceX96After: marginal ?? priceAfter(sqrtPriceX96, liquidity, zeroForOne, amountOut) };
+    const sqrtPriceX96After = marginal ?? priceAfter(sqrtPriceX96, liquidity, zeroForOne, amountOut);
+    if (!takes) return { amountOut, sqrtPriceX96After };
+    // what a swap costs here with the hook's part: off the small quote, which hardly moves the price; and the whole
+    // amount may bring no less than the price after it says (a hook could charge big swaps more)
+    const hookCostPips = (probe === undefined ? undefined : spotLossPips(sqrtPriceX96, zeroForOne, small, probe)) ?? spotLossPips(sqrtPriceX96, zeroForOne, amountIn, amountOut);
+    const worst = zeroForOne ? (sqrtPriceX96After < sqrtPriceX96 ? sqrtPriceX96After : sqrtPriceX96) : sqrtPriceX96After > sqrtPriceX96 ? sqrtPriceX96After : sqrtPriceX96;
+    const cost = Math.max(hookCostPips ?? 0, spotLossPips(worst, zeroForOne, amountIn, amountOut) ?? 0);
+    if (cost > MAX_HOOK_SWAP_COST_PIPS) {
+      throw new HookCostError(
+        `Der Hook des Pools nimmt gerade zu viel: Ein Tausch dort kostet ${(cost / 10_000).toLocaleString('de-DE', { maximumFractionDigits: 1 })} %. ` +
+          `Über ${MAX_HOOK_SWAP_COST_PIPS / 10_000} % tauscht der Bot in diesem Pool nicht.`,
+      );
+    }
+    return { amountOut, sqrtPriceX96After, ...(hookCostPips !== undefined ? { hookCostPips } : {}) };
+  }
+
+  /**
+   * The fee of a pool's positions in millionths. A dynamic one is the hook's: it names it when asked before a swap (as
+   * the PoolManager asks it), else the one stored in the pool counts.
+   */
+  async lpFee(key: PoolKey): Promise<number> {
+    if ((key.fee & DYNAMIC_FEE_FLAG) === 0) return key.fee;
+    const slot0 = await this.stateView.getSlot0(poolIdOf(key));
+    const stored = Number(slot0.lpFee);
+    if ((BigInt(key.hooks) & HOOK_BEFORE_SWAP_FLAG) === 0n) return stored;
+    try {
+      this.manager ??= this.npm.poolManager() as Promise<string>;
+      const manager = await this.manager;
+      const data = BEFORE_SWAP_ABI.encodeFunctionData('beforeSwap', [manager, keyTuple(key), [true, -1_000_000n, MIN_SQRT_PRICE + 1n], '0x']);
+      const answer = await this.provider.call({ to: key.hooks, from: manager, data });
+      const fee = Number(BEFORE_SWAP_ABI.decodeFunctionResult('beforeSwap', answer)[2]);
+      return (fee & OVERRIDE_FEE_FLAG) !== 0 ? fee & 0x3fffff & ~OVERRIDE_FEE_FLAG : stored;
+    } catch {
+      return stored;
+    }
+  }
+
+  /**
+   * What a swap costs in a pool with a hook now (undefined: no hook): the fee the positions get and, measured by a
+   * small quote each way, what the hook takes on top. Kept for HOOK_FEE_MS. Throws if the pool cannot be quoted.
+   */
+  hookFee(key: PoolKey): Promise<HookFee> | undefined {
+    if (key.hooks === ZeroAddress) return undefined;
+    const poolId = poolIdOf(key);
+    const known = this.hookFees.get(poolId);
+    if (known && Date.now() - known.at < HOOK_FEE_MS) return known.fee;
+    const fee = this.readHookFee(key, poolId);
+    this.hookFees.set(poolId, { at: Date.now(), fee });
+    fee.catch(() => this.hookFees.delete(poolId));
+    return fee;
+  }
+
+  private async readHookFee(key: PoolKey, poolId: string): Promise<HookFee> {
+    const [slot0, liquidity, lpPips] = await Promise.all([this.stateView.getSlot0(poolId), this.stateView.getLiquidity(poolId) as Promise<bigint>, this.lpFee(key)]);
+    const protocolFee = Number(slot0.protocolFee);
+    const poolPips = Math.max(swapFeePips(protocolFee, lpPips, true), swapFeePips(protocolFee, lpPips, false));
+    if (!hookTakesFromSwaps(key.hooks)) return { hook: key.hooks, lpPips, hookPips: 0, totalPips: poolPips };
+    const sqrtPriceX96 = slot0.sqrtPriceX96 as bigint;
+    // amounts that move the price by a hundredth of a percent
+    const amounts: [boolean, bigint][] = [
+      [true, (liquidity << 96n) / sqrtPriceX96 / 20_000n],
+      [false, (liquidity * sqrtPriceX96) / 20_000n >> 96n],
+    ];
+    const read = await Promise.allSettled(
+      amounts.map(async ([zeroForOne, amountIn]) => {
+        const amountOut = (await this.quoter.quoteExactInputSingle.staticCall({ poolKey: keyTuple(key), zeroForOne, exactAmount: amountIn, hookData: '0x' })).amountOut as bigint;
+        return impliedFeePips(sqrtPriceX96, liquidity, zeroForOne, amountIn, amountOut) ?? spotLossPips(sqrtPriceX96, zeroForOne, amountIn, amountOut);
+      }),
+    );
+    const costs = read.flatMap((entry) => (entry.status === 'fulfilled' && entry.value !== undefined ? [entry.value] : []));
+    if (!costs.length) throw (read.find((entry) => entry.status === 'rejected') as PromiseRejectedResult | undefined)?.reason ?? new Error('keine Liquidität am Preis');
+    // a hook may charge one way only: the dearer one counts; a hundredth of a percent is rounding
+    const totalPips = Math.max(poolPips, Math.round(Math.max(...costs) / 100) * 100);
+    const hookPips = totalPips - poolPips;
+    return { hook: key.hooks, lpPips, hookPips: hookPips > 100 ? hookPips : 0, totalPips };
   }
 
   /** Permit2 allowance of `owner` for `token` to `spender`, 0 once expired. */
@@ -663,6 +795,13 @@ export class UniswapV4 {
 
 /** The second quote asks for this part more (1/1000 = 0.1 %). */
 export const MARGINAL_PART = 1000n;
+/** What a hook takes is asked again after this long. */
+const HOOK_FEE_MS = 5 * 60_000;
+/** beforeSwap answers with the fee of this swap where this bit is set (LPFeeLibrary.OVERRIDE_FEE_FLAG). */
+const OVERRIDE_FEE_FLAG = 0x400000;
+const BEFORE_SWAP_ABI = new Interface([
+  'function beforeSwap(address sender, tuple(address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks) key, tuple(bool zeroForOne, int256 amountSpecified, uint160 sqrtPriceLimitX96) params, bytes hookData) returns (bytes4, int256, uint24)',
+]);
 /** A key's fee with this bit is dynamic: the hook sets it (LPFeeLibrary.DYNAMIC_FEE_FLAG). */
 export const DYNAMIC_FEE_FLAG = 0x800000;
 /** The quote that tells a dynamic fee is for this part of the amount (small enough to cross no tick). */

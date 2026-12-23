@@ -238,7 +238,7 @@ test('the live data in the app: one call after the other, a refused one again, k
     };
     let changes = 0;
     // without pools of the catalog: only GeckoTerminal (DexScreener's part is the next test)
-    const market = new RwaMarket(platform as never, () => changes++, 2_500, []);
+    const market = new RwaMarket(platform as never, () => changes++, 2_500, [], []);
     await market.refresh();
     const urls = rwaLiveUrls();
     assert.equal(calls.length, urls.length + 1, 'ein Aufruf zweimal');
@@ -255,11 +255,11 @@ test('the live data in the app: one call after the other, a refused one again, k
     // younger than an hour: not read again; a new start reads it from storage
     await market.refresh();
     assert.equal(calls.length, urls.length + 1);
-    const again = new RwaMarket(platform as never, () => undefined, 2_500, []);
+    const again = new RwaMarket(platform as never, () => undefined, 2_500, [], []);
     assert.equal(again.state().live.size, state.live.size);
     assert.equal(again.topPools()[0]?.id, '1:0xc756bba710d45647715079ce50aa16aab36ded42');
     // nothing answers: an error, the old data stays
-    const broken = new RwaMarket({ ...platform, request: async () => ({ status: 503, body: '' }) } as never, () => undefined, 2_500, []);
+    const broken = new RwaMarket({ ...platform, request: async () => ({ status: 503, body: '' }) } as never, () => undefined, 2_500, [], []);
     await broken.refresh(0);
     assert.match(broken.state().error ?? '', /Kurse nicht geladen: HTTP 503/);
     assert.equal(broken.state().live.size, state.live.size);
@@ -368,7 +368,7 @@ test('DexScreener in the app: its calls come first, the pool finder gets the poo
         return { status: 200, body: '{"data":[]}' };
       },
     };
-    const market = new RwaMarket(platform as never, () => undefined, 0, catalog);
+    const market = new RwaMarket(platform as never, () => undefined, 0, catalog, []);
     const seen: number[] = [];
     market.onLoaded(() => seen.push(market.topPools().length));
     await market.refresh();

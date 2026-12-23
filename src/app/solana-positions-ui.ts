@@ -20,6 +20,7 @@ import {
   solanaPoolRef,
 } from './solana-positions.ts';
 import { switchRow } from './rows.ts';
+import { transferFeeBox, transferFeeStrip } from './hook-fee-ui.ts';
 import { resultBox } from './result-ui.ts';
 import type { SolanaRangeTable } from './solana-market.ts';
 import { type SolanaHolding, rawAmount } from './solana-wallet.ts';
@@ -113,7 +114,8 @@ export const SOLANA_DEXES: Record<SolanaDex, { url: string; features: string[]; 
   },
 };
 
-function poolUrl(slot: Pick<SolanaSlot, 'dex' | 'pool'>): string {
+/** The page of a pool at its DEX. */
+export function poolUrl(slot: Pick<SolanaSlot, 'dex' | 'pool'>): string {
   if (slot.dex === 'meteora') return `https://app.meteora.ag/dlmm/${slot.pool}`;
   return slot.dex === 'orca' ? `https://www.orca.so/pools/${slot.pool}` : `https://raydium.io/clmm/create-position/?pool_id=${slot.pool}`;
 }
@@ -169,6 +171,7 @@ export class SolanaPositionsView {
         h('p', { class: 'small' }, `${units(view.amountA, view.tokenA.decimals, view.tokenA.uiMultiplier)} ${view.tokenA.symbol} + ${units(view.amountB, view.tokenB.decimals, view.tokenB.uiMultiplier)} ${view.tokenB.symbol}`),
         this.earnings(view),
       );
+      for (const token of [view.tokenA, view.tokenB]) if (token.transferFee) lines.push(transferFeeStrip({ symbol: token.symbol, bps: token.transferFee.bps }));
       if (view.notOwned) lines.push(h('p', { class: 'small warning' }, 'Das NFT der Position liegt nicht mehr in dieser Wallet; die App kann sie nur noch anzeigen.'));
     } else if (view && slot.mint && !job) {
       lines.push(h('p', { class: 'small warning' }, 'Die Position gibt es nicht mehr (geschlossen).'));
@@ -617,6 +620,8 @@ export class SolanaPositionsView {
     feeRate?: number;
     /** Meteora: tells its pool from the others of the pair (DefiLlama names no address). */
     binStep?: number;
+    /** The pool itself, where a source names it. */
+    address?: string;
     tvlUsd?: number;
     /** What the pool should hold by the finder (undefined: it is known to hold less and is alive). */
     countedUsd?: number;
@@ -630,7 +635,7 @@ export class SolanaPositionsView {
     const list = h('div', { class: 'solana-pools' }, h('p', { class: 'small muted' }, `Lese die Pools von ${DEX_NAMES[pair.dex]} …`));
     this.hooks.openDialog(`${pair.label} auf ${DEX_NAMES[pair.dex]}`, [list], 'Schließen', () => true);
     this.hooks.positions
-      .poolsForPair(pair.mintA, pair.mintB, pair.dex, { feeRate: pair.feeRate, tvlUsd: pair.tvlUsd, binStep: pair.binStep })
+      .poolsForPair(pair.mintA, pair.mintB, pair.dex, { feeRate: pair.feeRate, tvlUsd: pair.tvlUsd, binStep: pair.binStep, address: pair.address })
       .then((pools) => {
         list.replaceChildren(
           ...(pools.length
@@ -841,6 +846,7 @@ export class SolanaPositionsView {
     // the market's first, and one that is off needs a second tap
     const emptied = emptiedWarning(heldUsd(pool), card?.countedUsd);
     const health = h('div', { class: 'pool-health' }, emptied ? h('p', { class: 'small warning' }, `⚠ ${emptied}`) : null);
+    const taken = h('div', { class: 'hook-fee-place' });
     let checking = true;
     let offMarket: string | undefined;
     let warned = false;
@@ -854,9 +860,14 @@ export class SolanaPositionsView {
         offMarket = offMarketWarning(gap!);
         health.appendChild(h('p', { class: 'small warning' }, `⚠ ${offMarket}`));
       });
+    this.hooks.positions
+      .transferFees(pool.mintA, pool.mintB)
+      .catch(() => [])
+      .then((fees) => taken.replaceChildren(...fees.map(({ mint, bps }) => transferFeeBox({ symbol: mint === pool.mintA ? pool.symbolA : pool.symbolB, bps }))));
     this.hooks.openDialog(
       `${pool.symbolA}/${pool.symbolB} auf ${DEX_NAMES[pool.dex]} anlegen`,
       [
+        taken,
         health,
         h('label', { class: 'field' }, h('span', {}, 'Einzahlen mit'), token),
         h('label', { class: 'field' }, h('span', {}, 'Betrag'), value),

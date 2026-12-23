@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { FOUND_MIN_USD, StockMarket, parseJupiterTokens, stockCalls, unlistedCoinbase } from '../src/app/stock-market.ts';
+import { FOUND_MIN_USD, StockMarket, parseJupiterTokens, quietFunds, stockCalls, unlistedCoinbase } from '../src/app/stock-market.ts';
 import { COINBASE_LAST_NUMBER, coinbaseTokenAddress } from '../src/coinbase-tokens.ts';
 import { RWA_SOLANA, RWA_TOKENS, rwaKey, rwaTokenAt } from '../src/rwa.ts';
 import { stockTokenAt, stockTokens } from '../src/stock-tokens.ts';
@@ -131,9 +131,11 @@ test('a reading: only pools that count, doubtful tokens asked alone, no liquidit
     const onBase = stockCalls().find((call) => call.chainId === '8453')!.addresses![0]!;
     assert.equal(live.has(rwaKey('8453', onBase)), false);
     await market.search();
+    await market.askQuiet();
     const after = calls.length;
     await market.refresh();
     await market.search();
+    await market.askQuiet();
     assert.equal(calls.length, after, 'jünger als eine Stunde, gesucht vor weniger als einem Tag');
     const again = new StockMarket(platform, () => undefined, 0);
     assert.deepEqual([...again.state().live], [...market.state().live]);
@@ -291,6 +293,54 @@ test('what the pools on Base hold comes from the chain: a token DexScreener name
     await without.search();
     assert.deepEqual(without.state().found, []);
     assert.equal(asked, 1, 'nur nach der höchsten Nummer: der neue Token ist unbekannt');
+  } finally {
+    useDelay(undefined);
+  }
+});
+
+test('a fund without a pool in the catalog: asked for once a day, with its first pool read like a stock', async () => {
+  useDelay(async () => undefined);
+  try {
+    const quiet = quietFunds();
+    const all = [...quiet.values()].flat();
+    assert.ok(all.length > 300 && [...quiet.keys()].every((chainId) => chainId !== '196'), 'X Layer kennt DexScreener nicht');
+    for (const [chainId, addresses] of quiet) for (const address of addresses) assert.ok(rwaTokenAt(chainId, address)!.chains.find((chain) => chain.chainId === chainId && chain.address === address)!.liquidityUsd < 1_000);
+    const fund = quiet.get('8453')![0]!;
+    const other = quiet.get('8453')![1]!;
+    let liquidity = 92_173;
+    let down = false;
+    const { platform, calls, store } = phone((url) => {
+      if (!url.includes('/base/')) return undefined;
+      if (down) return { status: 503, body: '' };
+      const pairs = [pairOf(fund, 'FND', 'Fonds', liquidity), pairOf(other, 'ANDER', 'Anderer Fonds', FOUND_MIN_USD - 1)];
+      return { status: 200, body: JSON.stringify(pairs.filter((pair) => url.includes(pair.baseToken.address))) };
+    });
+    const market = new StockMarket(platform, () => undefined, 0, tokenChain(EMPTY).call);
+    down = true;
+    // a reading asks for them once it is done
+    await market.refresh();
+    await market.search();
+    await market.askQuiet();
+    assert.equal(market.state().live.has(rwaKey('8453', fund)), false);
+    assert.equal('quietAt' in JSON.parse(store.get('stockMarket')!), false, 'nicht vollständig: nicht erst morgen wieder');
+    calls.length = 0;
+    down = false;
+    await market.askQuiet();
+    assert.deepEqual(market.state().live.get(rwaKey('8453', fund)), { liquidityUsd: 92_173, priceUsd: 206.15, volumeUsd: 441.3 });
+    assert.equal(market.state().live.has(rwaKey('8453', other)), false, 'zu wenig: der Fonds bleibt ohne Pool');
+    // each once, no more than 30 a call
+    const asked = calls.filter((url) => url.includes('/tokens/v1/robinhood/')).flatMap((url) => url.split('/').at(-1)!.split(','));
+    assert.equal(new Set(asked).size, quiet.get('4663')!.length);
+    calls.length = 0;
+    await market.askQuiet();
+    assert.equal(calls.length, 0, 'einmal am Tag');
+    // from now on every hour, also after a new start of the app
+    liquidity = 120_000;
+    const again = new StockMarket(platform, () => undefined, 0, tokenChain(EMPTY).call);
+    await again.refresh(0);
+    assert.equal(calls.filter((url) => url.includes(fund)).length, 1);
+    assert.equal(calls.filter((url) => url.includes(other)).length, 0);
+    assert.equal(again.state().live.get(rwaKey('8453', fund))?.liquidityUsd, 120_000);
   } finally {
     useDelay(undefined);
   }

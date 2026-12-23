@@ -7,6 +7,7 @@ import { type BinDepth, type PlainRewards, type PoolDepth, binDepthGauge, depthD
 import { dexInfo } from '../dexes.ts';
 import { checkedPool } from '../pool-check.ts';
 import type { FinderPool, GaugeAprs } from '../pools.ts';
+import type { HookFee } from '../uniswap-v4.ts';
 import { HookedPoolError } from './trader.ts';
 
 /** How long a pool's liquidity counts as read (a failure too: no new attempt before). */
@@ -52,7 +53,7 @@ interface Read {
   at: number;
   depth?: PoolDepth | BinDepth;
   checked?: { from: FinderPool; to: FinderPool };
-  /** The bot cannot open a position in it (a Uniswap V4 pool with a hook). */
+  /** The bot cannot open a position in it (a Uniswap V4 pool whose hook has a say in withdrawals or takes too much). */
   closed?: boolean;
 }
 
@@ -76,6 +77,12 @@ export class RangeReader {
     if (!depth) return undefined;
     const now = this.checked(pool);
     return 'binStep' in depth ? binDepthGauge(depth, now, plainRewards(pool), widths) : poolDepthGauge(depth, now, plainRewards(pool), widths);
+  }
+
+  /** What a swap costs in a pool with a hook, as last read (undefined: not read, or no hook). */
+  hook(pool: FinderPool): HookFee | undefined {
+    const depth = this.depths.get(pool.id)?.depth;
+    return depth && 'liquidity' in depth ? depth.hook : undefined;
   }
 
   /** The pool with its numbers put right by the last reading (src/pool-check.ts), or as it is. */

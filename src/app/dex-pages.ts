@@ -3,8 +3,7 @@
 // minute without a key: one page after the other with a pause, a refused one once more after a longer pause, and the
 // answers are kept for an hour (also between starts of the app). Of the Uniswap V4 pools the chain names fee and hook.
 import type { FinderPool } from '../pools.ts';
-import { type GeckoV4Pool, geckoPageUrls, geckoV4Entry, parseGeckoPage } from '../pool-sources.ts';
-import type { PoolKey } from '../uniswap-v4.ts';
+import { type GeckoV4Pool, type V4PoolInfo, geckoPageUrls, geckoV4Entry, parseGeckoPage } from '../pool-sources.ts';
 import { sleep } from '../timers.ts';
 import type { AppPlatform } from './device.ts';
 
@@ -31,8 +30,8 @@ export class DexPages {
 
   constructor(
     private readonly platform: AppPlatform,
-    /** Key of a Uniswap V4 pool as its position manager has it; throws where it is unknown. */
-    private readonly v4Key: (chainId: string, poolId: string) => Promise<PoolKey>,
+    /** Key of a Uniswap V4 pool as its position manager has it, with its hook's fee; throws where it is unknown. */
+    private readonly v4Pool: (chainId: string, poolId: string) => Promise<V4PoolInfo>,
     private readonly pauses: { between: number; retry: number } = { between: PAUSE_MS, retry: RETRY_PAUSE_MS },
   ) {
     try {
@@ -100,12 +99,12 @@ export class DexPages {
     for (const listener of this.listeners) listener();
   }
 
-  /** The V4 pools without a hook, with the fee the chain names; one the chain does not know is left out. */
+  /** The V4 pools the bot can manage, with the fee the chain names; one the chain does not know is left out. */
   private async v4Entries(pools: readonly GeckoV4Pool[]): Promise<FinderPool[]> {
     const entries = await Promise.all(
       pools.map(async (pool) => {
         try {
-          return geckoV4Entry(pool, await this.v4Key(pool.chainId, pool.address));
+          return geckoV4Entry(pool, await this.v4Pool(pool.chainId, pool.address));
         } catch {
           return undefined;
         }

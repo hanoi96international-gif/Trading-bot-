@@ -27,6 +27,7 @@ import {
 import { type Instruction, addSignature, compileLegacyMessage, parseTransaction, signTransaction, unsignedTransaction } from '../src/solana/tx.ts';
 import { ORCA_TICKS_PER_ARRAY, orcaTickArrayAddress, orcaTickGrowth, parseOrcaPool, parseOrcaPosition } from '../src/solana/whirlpool.ts';
 import { poolSwap } from './solana-swaps.ts';
+import { afterTransferFee, mintInfoOf } from '../src/app/solana-positions.ts';
 import { SOLANA_PROGRAMS, SvmChain, TEST_POOLS } from './solana-svm.ts';
 
 let passed = 0;
@@ -74,6 +75,15 @@ function reviveRaydiumRewards(address: string): void {
   chain.reviveRaydiumRewards(address);
 }
 
+/** What a token keeps of a transfer (QUANTUM: 0.5 %). */
+const feeOf = (mint: string) => mintInfoOf({ owner: chain.get(mint)!.owner, data: chain.get(mint)!.data } as never)!.transferFee;
+
+/** The deposit a budget pays for as the bot computes it: what arrives in the pool, at most the budget leaves the wallet. */
+function depositFor(pool: ClmmPool, lower: number, upper: number, a: bigint, b: bigint): ReturnType<typeof depositAmounts> {
+  const arrives = [afterTransferFee(a, feeOf(pool.mintA)), afterTransferFee(b, feeOf(pool.mintB))] as const;
+  return { ...depositAmounts(pool.dex, pool.sqrtPrice, lower, upper, ...arrives), maxA: a, maxB: b };
+}
+
 async function scenario(name: string, dex: 'orca' | 'raydium', address: string): Promise<void> {
   if (dex === 'raydium') reviveRaydiumRewards(address);
   const owner = newSolanaKeypair();
@@ -99,7 +109,7 @@ async function scenario(name: string, dex: 'orca' | 'raydium', address: string):
 
   // open ±2 % around the price
   const range = rangeAround(pool, 2, 2);
-  const deposit = depositAmounts(dex, pool.sqrtPrice, range.tickLower, range.tickUpper, budgetA, budgetB);
+  const deposit = depositFor(pool, range.tickLower, range.tickUpper, budgetA, budgetB);
   const mint = newSolanaKeypair();
   const opened = openPlan({ owner: owner.address, pool, programA, programB, ...deposit, mint: mint.address, ...range });
   let before = vault();
@@ -178,7 +188,7 @@ async function scenario(name: string, dex: 'orca' | 'raydium', address: string):
   const spareA = pool.mintA === WSOL_MINT ? budgetA / 4n : held(owner.address, pool.mintA, programA);
   const spareB = pool.mintB === WSOL_MINT ? budgetB / 4n : held(owner.address, pool.mintB, programB);
   assert.ok(chain.get(owner.address)!.lamports > reserve);
-  const more = depositAmounts(dex, pool.sqrtPrice, position.tickLower, position.tickUpper, spareA, spareB);
+  const more = depositFor(pool, position.tickLower, position.tickUpper, spareA, spareB);
   before = vault();
   send(owner, increasePlan(keys(), { owner: owner.address, pool, programA, programB, ...more }));
   after = vault();
@@ -199,7 +209,7 @@ async function scenario(name: string, dex: 'orca' | 'raydium', address: string):
   assert.equal(out.b, 0n, 'unter dem Bereich nur Token A');
   before = vault();
   const close = dex === 'raydium';
-  send(owner, withdrawPlan(keys(), out.a, 0n, close));
+  send(owner, withdrawPlan(keys(), afterTransferFee(out.a, feeOf(pool.mintA)), 0n, close));
   after = vault();
   assert.equal(before.a - after.a, out.a + fees.feeA, 'abgezogen A wie berechnet (mit Gebühren)');
   assert.equal(before.b - after.b, fees.feeB, 'abgezogen B: nur Gebühren');
@@ -220,7 +230,7 @@ async function scenario(name: string, dex: 'orca' | 'raydium', address: string):
   const lower = alignTick(pool.tickCurrent + Math.max(30, 2 * pool.tickSpacing), pool.tickSpacing, 'up');
   const upper = lower + Math.max(4 * pool.tickSpacing, alignTick(300, pool.tickSpacing, 'up'));
   const amountA = out.a / 2n;
-  const again = depositAmounts(dex, pool.sqrtPrice, lower, upper, amountA, 0n);
+  const again = depositFor(pool, lower, upper, amountA, 0n);
   assert.ok(again.liquidity > 0n && again.needB === 0n);
   before = vault();
   let positionAddress: string;
@@ -251,7 +261,7 @@ async function scenario(name: string, dex: 'orca' | 'raydium', address: string):
   const farStart = tickArrayStart(farLower, pool.tickSpacing, dex === 'orca' ? ORCA_TICKS_PER_ARRAY : RAYDIUM_TICKS_PER_ARRAY);
   const farArray = dex === 'orca' ? orcaTickArrayAddress(pool.address, farStart) : raydiumTickArrayAddress(pool.address, farStart);
   assert.equal(chain.get(farArray), undefined, 'Tick-Array fehlt noch');
-  const far = depositAmounts(dex, pool.sqrtPrice, farLower, farUpper, out.a / 10n, 0n);
+  const far = depositFor(pool, farLower, farUpper, out.a / 10n, 0n);
   const mint3 = newSolanaKeypair();
   const farPlan = openPlan({ owner: owner.address, pool, programA, programB, ...far, mint: mint3.address, tickLower: farLower, tickUpper: farUpper });
   send(owner, farPlan.instructions, [mint3]);
@@ -268,7 +278,7 @@ async function scenario(name: string, dex: 'orca' | 'raydium', address: string):
     position = readPosition(address2, dex);
     const lamports = chain.get(owner.address)!.lamports;
     const take = amountsForLiquidity(pool.sqrtPrice, sqrtPriceAtTick(position.tickLower, dex), sqrtPriceAtTick(position.tickUpper, dex), position.liquidity, false);
-    send(owner, withdrawPlan({ ...keys(), position, nftAccount: nftAddress }, take.a, take.b, true));
+    send(owner, withdrawPlan({ ...keys(), position, nftAccount: nftAddress }, afterTransferFee(take.a, feeOf(pool.mintA)), afterTransferFee(take.b, feeOf(pool.mintB)), true));
     assert.equal(chain.get(address2), undefined);
     assert.equal(chain.get(nftAddress), undefined);
     assert.equal(chain.get(mintAddress), undefined);
