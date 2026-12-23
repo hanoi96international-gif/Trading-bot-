@@ -401,10 +401,13 @@ export class PoolFinder {
           show();
         })()
       : Promise.resolve(missing('chain', 'braucht eine neuere App-Version')).then(() => undefined);
-    // after the trending pools (GeckoTerminal allows few calls a minute); not waited for, they read one call after the
-    // other and their pools come in when they are there (takeLatePools)
-    if (request) void this.fables?.refresh();
-    if (request) void gecko.then(() => this.pages?.refresh()).then(() => this.rwa?.refresh());
+    // not waited for, their pools come in when they are there (takeLatePools): GeckoTerminal's pages after its trending
+    // pools (it allows few calls a minute), the catalog's pools at once from DexScreener, its prices after the pages
+    if (request) {
+      void this.fables?.refresh();
+      const pages = gecko.then(() => this.pages?.refresh());
+      void this.rwa?.refresh(undefined, pages);
+    }
     this.running = (async () => {
       try {
         await Promise.all([llama, kyber, merkl, gecko, chain]);

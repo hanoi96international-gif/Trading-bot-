@@ -17,8 +17,12 @@ const TIMEOUT_MS = 30_000;
 const PAUSE_MS = 2_500;
 const RETRY_PAUSE_MS = 20_000;
 
+/** Which pools the pages' reader takes; another number in the kept pools: read again (2: Uniswap V4 pools with a hook too). */
+const RULES = 2;
+
 interface Saved {
   updatedAt: number;
+  rules?: number;
   pools: FinderPool[];
 }
 
@@ -38,7 +42,7 @@ export class DexPages {
       const saved = JSON.parse(platform.storage.get(STORAGE_KEY) ?? 'null') as Saved | null;
       if (saved && Array.isArray(saved.pools) && typeof saved.updatedAt === 'number') {
         this.kept = saved.pools;
-        this.updatedAt = saved.updatedAt;
+        if (saved.rules === RULES) this.updatedAt = saved.updatedAt;
       }
     } catch {
       // read again at the next refresh
@@ -91,7 +95,7 @@ export class DexPages {
     if (answered === calls.length) this.kept = [...found.values()];
     this.updatedAt = Date.now() - (answered === calls.length ? 0 : DEX_PAGES_MAX_AGE_MS - PARTIAL_AGE_MS);
     try {
-      const saved: Saved = { updatedAt: this.updatedAt, pools: this.kept };
+      const saved: Saved = { updatedAt: this.updatedAt, rules: RULES, pools: this.kept };
       this.platform.storage.set(STORAGE_KEY, JSON.stringify(saved));
     } catch {
       // shown now, read again at the next start

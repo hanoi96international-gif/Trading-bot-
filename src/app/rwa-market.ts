@@ -42,6 +42,8 @@ interface Saved {
   updatedAt: number;
   live: [string, RwaLive][];
   pools: FinderPool[];
+  /** What was asked for (askedFor): an update of the app may bring more pools. */
+  asked?: string;
 }
 
 export class RwaMarket {
@@ -53,6 +55,12 @@ export class RwaMarket {
   private done = 0;
   private total = 0;
   private readonly loaded: (() => void)[] = [];
+  /** The kept data is of another catalog (an older version of the app): read again, however young it is. */
+  private outdated = false;
+  /** Ends the wait before GeckoTerminal's calls: the tab "ETF" was opened. */
+  private hurry?: () => void;
+  /** Waiting for that: nothing is loading, a tap on "Aktualisieren" goes on at once. */
+  private waiting = false;
 
   constructor(
     private readonly platform: AppPlatform,
@@ -71,6 +79,7 @@ export class RwaMarket {
           this.live = new Map(saved.live);
           this.pools = Array.isArray(saved.pools) ? saved.pools : [];
           this.updatedAt = saved.updatedAt;
+          this.outdated = saved.asked !== this.askedFor();
         }
       }
     } catch {
@@ -82,7 +91,7 @@ export class RwaMarket {
     return {
       live: this.live,
       updatedAt: this.updatedAt,
-      loading: this.running !== undefined,
+      loading: this.running !== undefined && !this.waiting,
       done: this.done,
       total: this.total,
       error: this.error,
@@ -103,10 +112,29 @@ export class RwaMarket {
     return this.pools;
   }
 
-  /** Reads the data unless it is younger than `maxAgeMs`; waits for a reading that runs. */
-  refresh(maxAgeMs = RWA_MAX_AGE_MS): Promise<void> {
-    if (this.running) return this.running;
-    if (this.updatedAt !== undefined && Date.now() - this.updatedAt < maxAgeMs) return Promise.resolve();
+  /** The pools and tokens of the catalog in one short text (FNV-1a over the calls). */
+  private askedFor(): string {
+    const urls = [
+      ...dexscreenerPoolUrls(dexscreenerPools(this.catalogPools)).map(({ url }) => url),
+      ...dexscreenerSolanaUrls(this.solanaPools),
+      ...rwaLiveUrls().map(({ url }) => url),
+    ].join(' ');
+    let hash = 0x811c9dc5;
+    for (let index = 0; index < urls.length; index++) hash = Math.imul(hash ^ urls.charCodeAt(index), 0x01000193) >>> 0;
+    return hash.toString(16);
+  }
+
+  /**
+   * Reads the data unless it is younger than `maxAgeMs`; waits for a reading that runs. `before`: calls to GeckoTerminal
+   * that come first (it allows few a minute). DexScreener's pools do not wait for them, nor does a reading that a call
+   * without `before` asks for (the tab "ETF").
+   */
+  refresh(maxAgeMs = RWA_MAX_AGE_MS, before?: Promise<unknown>): Promise<void> {
+    if (this.running) {
+      if (!before) this.hurry?.();
+      return this.running;
+    }
+    if (!this.outdated && this.updatedAt !== undefined && Date.now() - this.updatedAt < maxAgeMs) return Promise.resolve();
     const request = this.platform.request;
     if (!request) {
       this.error = 'Diese App-Version kann die Kurse noch nicht laden. Bitte die App aktualisieren.';
@@ -130,7 +158,8 @@ export class RwaMarket {
     let answered = 0;
     let geckoAnswered = 0;
     let screenerAnswered = 0;
-    const before = this.pools;
+    const poolsBefore = this.pools;
+    const geckoFree = before && Promise.race([before.catch(() => undefined), new Promise<void>((resolve) => (this.hurry = resolve))]);
     this.running = (async () => {
       try {
         for (const [index, call] of screenerCalls.entries()) {
@@ -153,6 +182,12 @@ export class RwaMarket {
             this.pools = this.pools.flatMap((pool) => (pool.hook && pool.sources?.[0] === 'dexscreener' ? (screenedPools.get(pool.id) ?? []) : pool));
             for (const listener of this.loaded) listener();
           }
+        }
+        if (calls.length && geckoFree) {
+          this.waiting = true;
+          this.onChange();
+          await geckoFree;
+          this.waiting = false;
         }
         for (const [index, call] of calls.entries()) {
           if (index > 0) await sleep(this.pauseMs);
@@ -180,11 +215,13 @@ export class RwaMarket {
         // GeckoTerminal's numbers first where both name a pool (its fee is the pool's own of now)
         for (const [id, pool] of screenedPools) if (!pools.has(id)) pools.set(id, pool);
         // without any of DexScreener's answers its pools of the last reading stay
-        if (!screenerAnswered) for (const pool of before) if (pool.sources?.[0] === 'dexscreener' && !pools.has(pool.id)) pools.set(pool.id, pool);
+        if (!screenerAnswered) for (const pool of poolsBefore) if (pool.sources?.[0] === 'dexscreener' && !pools.has(pool.id)) pools.set(pool.id, pool);
         this.pools = [...pools.values()];
         this.updatedAt = Date.now();
+        // (asked again at the next chance if DexScreener, which has the new pools, did not answer)
+        this.outdated &&= !screenerAnswered && screenerCalls.length > 0;
         try {
-          const saved: Saved = { updatedAt: this.updatedAt, live: [...this.live], pools: this.pools };
+          const saved: Saved = { updatedAt: this.updatedAt, live: [...this.live], pools: this.pools, ...(this.outdated ? {} : { asked: this.askedFor() }) };
           this.platform.storage.set(STORAGE_KEY, JSON.stringify(saved));
         } catch {
           // shown now, read again at the next start
@@ -192,6 +229,8 @@ export class RwaMarket {
         for (const listener of this.loaded) listener();
       } finally {
         this.running = undefined;
+        this.hurry = undefined;
+        this.waiting = false;
         this.onChange();
       }
     })();

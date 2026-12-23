@@ -90,6 +90,15 @@ test('pool finder: the DEX pages join the list page by page and are kept between
   assert.equal(next.pools().length, 5);
   await next.refresh();
   assert.equal(asked.length, before);
+
+  // kept by a version of the app that left the V4 pools with a hook out: shown, but read again at once
+  const kept = JSON.parse(phone.storage.get('dexPages')!) as { rules?: number };
+  delete kept.rules;
+  phone.storage.set('dexPages', JSON.stringify(kept));
+  const updated = new DexPages(phone, v4Key, { between: 0, retry: 0 });
+  assert.equal(updated.pools().length, 5);
+  await updated.refresh();
+  assert.ok(asked.length > before);
 });
 
 test('pool finder: started without a network it reads the lists again by itself', async () => {

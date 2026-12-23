@@ -382,6 +382,41 @@ test('DexScreener in the app: its calls come first, the pool finder gets the poo
     await market.refresh(0);
     assert.equal(market.state().error, undefined, 'GeckoTerminal hat geantwortet');
     assert.equal(market.topPools()[0]?.pair, 'USDG/GLD');
+
+    // an update of the app with more pools: read again at once, though the kept data is a few seconds old
+    screenerUp = true;
+    const more: RwaPool[] = [...catalog, { ...catalog[0]!, address: '0x00000000000000000000000000000000000000aa' }];
+    calls.length = 0;
+    const same = new RwaMarket(platform as never, () => undefined, 0, catalog, []);
+    await same.refresh();
+    assert.equal(calls.length, 0, 'derselbe Katalog: noch frisch');
+    const updated = new RwaMarket(platform as never, () => undefined, 0, more, []);
+    assert.equal(updated.topPools()[0]?.pair, 'USDG/GLD', 'bis dahin die gemerkten Pools');
+    // the pool finder's reading: DexScreener at once, GeckoTerminal after the finder's own calls there
+    let free = () => undefined as void;
+    let reading = updated.refresh(undefined, new Promise<void>((resolve) => (free = resolve)));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(calls.map((url) => new URL(url).host), ['api.dexscreener.com'], 'GeckoTerminal wartet');
+    assert.equal(updated.state().loading, false, 'beim Warten lädt nichts');
+    free();
+    await reading;
+    assert.equal(calls.length, rwaLiveUrls().length + 1);
+    calls.length = 0;
+    await updated.refresh();
+    await new RwaMarket(platform as never, () => undefined, 0, more, []).refresh();
+    assert.equal(calls.length, 0, 'einmal gelesen reicht');
+    // the tab "ETF" opened meanwhile: its prices do not wait
+    reading = updated.refresh(0, new Promise(() => undefined));
+    void updated.refresh();
+    await reading;
+    assert.equal(calls.length, rwaLiveUrls().length + 1);
+    // no answer from DexScreener after an update: asked again at the next chance, not only after an hour
+    screenerUp = false;
+    const refused = new RwaMarket(platform as never, () => undefined, 0, catalog, []);
+    await refused.refresh();
+    calls.length = 0;
+    await refused.refresh();
+    assert.ok(calls.length > 0);
   } finally {
     useDelay(undefined);
   }
