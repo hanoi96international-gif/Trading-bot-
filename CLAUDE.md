@@ -29,20 +29,22 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (23.12.2026, released ist 1.67.0)
+## Stand und offene Punkte (23.12.2026, released ist 1.66.3)
 
 ### Übergabe (23.12.2026 nachts, dreißigster Stand): hier anfangen
 
-**Stand:** Auf `main` ist 1.67.0 (versionCode 98). Alles vom Branch ist released, kein Code liegt offen.
+**Stand:** Auf `main` ist 1.66.3 (versionCode 97). **1.67.0 (versionCode 98) ist fertig und liegt auf dem Branch, noch nicht released:** gebaut, signiert,
+alle Tests grün bis auf den App-Test, der lief beim Sichern noch (107 ✔, kein Fehler). Ist er grün, fehlt nur `scripts/release.mjs`, Commit und Push auf `main`.
 
 **Die To-do-Liste ist `notes/offene-punkte.md`.** Sie gilt statt aller älteren Listen in `notes/verlauf.md`.
 
-**Letzter Auftrag** (Branch `claude/peaceful-darwin-288356`): „Ja weitermachen“ zum Vorschlag „Sparplan direkt für ETF- und Aktien-Token“: erledigt mit 1.67.0.
+**Letzter Auftrag** (Branch `claude/peaceful-darwin-288356`): „Ja weitermachen“ zum Vorschlag „Sparplan direkt für ETF- und Aktien-Token“: fertig mit 1.67.0.
 Davor mit 1.66.3: alle Quellen für ETFs mit Pools, V4-Pools mit Hook, „Solche entsprechenden Gebühren müssen aber defintiv vorher angezeigt werden und
 auch so das es direkt ins Auge fällt“. Das gilt weiter für alles Neue, was Geld kostet.
 **Dem Nutzer nicht wieder „vollständig“ melden,** solange nur einzelne Quellen verglichen sind: Er hatte zweimal recht, dass etwas fehlte.
 
-**Als Nächstes:**
+**Als Nächstes:** zuerst 1.67.0 veröffentlichen, dann die Aufträge vom 23.12.2026 abends (fünf Punkte mit Befunden in `notes/offene-punkte.md`, Teil 0):
+falscher Gewinn/Verlust (geht vor), eigene Range und 25/50/75 %/Max beim Anlegen auf Solana, Solana-Positionen im Design der EVM-Karten. Danach:
 1. Das Wichtigste liegt beim Nutzer (Teil 1 bis 3 der Liste): Prüfung am Handy, Fotos. Meldet er einen Fehler, geht der vor
    allem anderen. Vorgeschlagen und ohne Antwort: Stablecoin-Wächter, Angebote der Jupiter-Händler, Betrieb ohne Handy (Teil 0).
 2. Ab dem 24.12.2026 prüfbar: Auf Chains ohne alten Stand gilt am Tag nach dem ersten Ansehen der gemerkte Zähler (Teil 4, Punkt 5).
@@ -70,7 +72,7 @@ rpc-gel.inkonchain.com, rpc.xlayer.tech, rpc.mantle.xyz, rpc.mainnet.arc.io, api
 nicht, dann nach dem Datum der Branches sehen (`git for-each-ref --sort=-committerdate`).
 Der **Keystore** liegt nur im Scratchpad dieser Session; eine neue Session braucht ihn für ein Release wieder vom Nutzer.
 
-### 1.67.0 (released 23.12.2026, Branch `claude/peaceful-darwin-288356`, versionCode 98): Sparplan auf ETFs und Aktien, mehr Wege beim Tausch
+### 1.67.0 (fertig, noch nicht released, 23.12.2026, Branch `claude/peaceful-darwin-288356`, versionCode 98): Sparplan auf ETFs und Aktien, mehr Wege beim Tausch
 
 Bedienung in der README („Sparplan auf ETFs und Aktien“), Aufbau dort unter „Für Entwickler“ („Sparplan auf alles, was handelt“). Messungen je Chain:
 `notes/aktien-etf/README.md` („Was der Sparplan kaufen kann“). Was nicht im Code steht:
@@ -78,7 +80,8 @@ Bedienung in der README („Sparplan auf ETFs und Aktien“), Aufbau dort unter 
   (kein Aggregator) lagen die besten Pools vieler Aktien genau dort.
 - **X Layer:** DexScreener antwortet leer, Aktien handeln gegen xBTC, xETH, wSPYx. Deshalb `HUBS` in `prices.ts` und die größten Token der Liste als
   Zwischenschritt. Der Kurs mancher Aktien war dort bis 1.66.3 um gut 40 % zu hoch.
-- **Ein Kauf, der mehr zu bringen scheint, als er kostet, heißt: Der Kurs ist falsch** (`PRICE_DOUBT_PERCENT`). Nie als „kostet nichts“ anzeigen.
+- **Ein Kauf, der mehr zu bringen scheint, als er kostet, heißt: Der Kurs ist falsch** (`PRICE_DOUBT_PERCENT`). Nie als „kostet nichts“ anzeigen. Ausgenommen sind
+  die Haupt-Token der Chain (`PriceOracle.isMain`): Dort ist ein Pool einfach besser. Im App-Test treiben die lokalen Pools auseinander, deshalb steht vor den Bots `moveTo(await tick(), 50)`.
 - **Hooks ändern ihren Anteil:** Goldstein (gAIX) hob ihn am 23.12.2026 von 0,7 auf 1 %. In Tests nie feste Hook-Gebühren prüfen; die App liest sie
   live. Nachsehen: `notes/hooks/gebuehr-jetzt.ts`.
 - **Suche im Formular statt `openPicker`:** `openDialog` schließt den offenen Dialog.
@@ -86,7 +89,10 @@ Bedienung in der README („Sparplan auf ETFs und Aktien“), Aufbau dort unter 
   an zählte ihn der Pool-Finder mit („neu gelesen, mit der Chain“ scheiterte).
 - **Forks auf der Robinhood Chain:** Der Fork lädt jeden Speicherplatz einzeln (nur die Wege eines Tauschs: 11 min). `FORK_SWAPS=NBIS,gAIX` rechnet den Weg an der
   echten Chain aus (nur lesen) und sendet nur den Tausch auf dem Fork, 1 bis 3 min je Token.
-- **Tests:** @@TESTS@@
+- **Tests:** `npm test` 768, `tsc`, `npm run test:app` (lief beim Sichern noch), `npm run test:web` 14 ✔, `npm run e2e` 80 ✔, `e2e:uniswap`/`pancake`/`sushi` je 20 ✔, `e2e:uniswap-v4` 30 ✔,
+  `e2e:algebra`, `e2e:solana` 91 ✔, `uniswap-v4-fork`, `hook-fork` (gAIX mit 1,3 %), `fork:anlegen` mit `FORK_SWAPS` (NBIS, gAIX, HAS auf der Robinhood Chain gekauft). Aus einer
+  sauberen `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat geprüft. Nicht am
+  Gerät, nicht mit echtem Geld.
 
 ### 1.66.3 (released 23.12.2026, Branch `claude/peaceful-darwin-288356`, versionCode 97): Reste der APR-Prüfung, stehendes „lädt …“, Listen
 

@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { AbiCoder, Contract, JsonRpcProvider, formatUnits, getAddress, keccak256, parseEther, parseUnits, toBeHex, zeroPadValue } from 'ethers';
 import { dexContracts } from '../src/dexes.ts';
 import type { BotState } from '../src/state.ts';
-import { ACTIONS, HookCostError, PERMIT2_EXPIRY_SECONDS, UniswapV4, amountsForLiquidityExact, hookProblem, hookTakesFromSwaps, liquidityForAmounts, permit2ApproveData, poolIdOf, sqrtPriceX96AtTick } from '../src/uniswap-v4.ts';
+import { ACTIONS, HookCostError, PERMIT2_EXPIRY_SECONDS, UniswapV4, amountsForLiquidityExact, hookProblem, hookTakesFromSwaps, liquidityForAmounts, permit2ApproveData, pipsText, poolIdOf, sqrtPriceX96AtTick } from '../src/uniswap-v4.ts';
 import { KEYS, TestWallet } from './deploy.ts';
 
 const BOT = fileURLToPath(new URL('..', import.meta.url));
@@ -135,14 +135,15 @@ const after = await v4.slot0(POOL);
 assert.equal(position.poolId, POOL, 'derselbe Pool');
 assert.ok(position.tickLower <= after.tick && after.tick < position.tickUpper, 'neuer Bereich enthält den Preis');
 assert.equal((await v4.position(id))?.liquidity ?? 0n, 0n, 'alte Position leer');
-assert.ok(/Jeder Tausch in diesem Pool kostet 1 %/.test(output), 'das Protokoll nennt, was ein Tausch kostet');
+assert.ok(output.includes(`Jeder Tausch in diesem Pool kostet ${pipsText(fee.totalPips)}`), 'das Protokoll nennt, was ein Tausch kostet');
 assert.ok(!output.includes('Quoter nicht verfügbar'));
-// all of it is in the new position or in the wallet, less what the swap of about half cost (1 % of it)
+// all of it is in the new position or in the wallet, less what the swap of about half cost (the pool's fee on about 100 USDG)
+const usual = 100 * fee.totalPips;
 const held = amountsForLiquidityExact(position.liquidity, after.sqrtPriceX96, sqrtPriceX96AtTick(position.tickLower), sqrtPriceX96AtTick(position.tickUpper), false);
 const price = (Number(after.sqrtPriceX96) / 2 ** 96) ** 2;
 const worth = Number(held.amount0 + ((await other.balanceOf(bot.address)) as bigint)) * price + Number(held.amount1 + ((await usdg.balanceOf(bot.address)) as bigint));
 const lost = Number(deal) - worth;
-assert.ok(lost > 0.6e6 && lost < 1.6e6, `der Tausch kostete ${(lost / 1e6).toFixed(2)} USDG`);
+assert.ok(lost > 0.6 * usual && lost < 1.6 * usual, `der Tausch kostete ${(lost / 1e6).toFixed(2)} USDG`);
 console.log(`\n✔ Rebalance #${id} → #${next}: von ${formatUnits(deal, 6)} USDG sind ${(worth / 1e6).toFixed(2)} da, der Tausch kostete ${(lost / 1e6).toFixed(2)}`);
 
 // a hook that takes 5 % more: the quoter's answers made that much worse (what the bot sees of any hook)
@@ -154,6 +155,6 @@ const staticCall = async (...args: unknown[]) => {
 Object.defineProperty(greedy, 'quoter', { value: { quoteExactInputSingle: { staticCall } } });
 await assert.rejects(greedy.quote(key, false, parseUnits('50', 6), bot.address), (error: Error) => error instanceof HookCostError && /Über 3 %/.test(error.message));
 const quoted = await v4.quote(key, false, parseUnits('50', 6), bot.address);
-assert.ok(quoted.hookCostPips! > 9000 && quoted.hookCostPips! < 11_500, `Kosten im Quote ${quoted.hookCostPips}`);
+assert.ok(Math.abs(quoted.hookCostPips! - fee.totalPips) < 1_500, `Kosten im Quote ${quoted.hookCostPips}`);
 console.log('✔ nimmt der Hook 5 %, tauscht der Bot dort nicht');
 process.exit(0);

@@ -1,13 +1,27 @@
-# Offene Punkte (Stand 23.12.2026, nach 1.67.0)
+# Offene Punkte (Stand 23.12.2026 abends; released ist 1.66.3, 1.67.0 liegt fertig auf dem Branch)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 
 ## 0. Aufträge des Nutzers, die gerade laufen
 
+**Auftrag vom 23.12.2026 (Fotos: Formular „… auf Meteora anlegen“, Positionskarten, Übersicht), noch offen, als Nächstes:**
+1. **Eigene Range:** „Hier muss man auch eine manuelle Range auswählen können nicht nur die vorgefertigte“ (heute nur ±1, 2, 5, 10, 20 % und Auto).
+2. **Einsatz:** „Und bei Einsatz 25% 50% 75% und Max auswählbar machen“. „Max“ muss Miete, Gebühren und ein fehlendes Bin-Array übrig lassen.
+3. Dabei aufgefallen: Die Kosten (Miete, Bin-Array) stehen klein im Fließtext, bei kleinen Beträgen sind sie ein großer Teil des Einsatzes (Wunsch des Nutzers:
+   Kosten vorher und auffällig). Die erwartete APR gilt dort immer für 1.000 $, nicht für den eingetragenen Betrag.
+4. **Fehler, geht vor:** „Gewinn und Verlust beim gesamt Guthaben und einzelpositionen nicht korrekt“ (Fotos).
+   - **Gesamtguthaben, Ursache im Code gefunden, noch nicht nachgestellt:** `walletCard` (`ui.ts`) ruft `recordWorth` mit einem Schlüssel aus gelesenen Chains, „Solana
+     gelesen ja/nein“, „HyperCore ja/nein“ und Zahl der Vaults auf; ändert sich der Schlüssel, **verwirft `addWorth` (`worth-history.ts`) die ganze Aufzeichnung**.
+     Eine neue Chain, ein neuer Vault und vermutlich jeder Start (Solana ist erst später gelesen) setzen sie auf null. Deshalb steht unter „24 h“ nur „seit“ einer
+     Uhrzeit wenige Minuten vorher. Außerdem zählen Einzahlungen und Überweisungen heute als Gewinn bzw. Verlust: Es ist nur die Änderung des Werts.
+   - **Neue Solana-Position:** zählt erst ab dem fertigen Anlegen; was das Anlegen kostete (Tausch, Bin-Array), fehlt. Noch zu prüfen, ebenso die EVM-Positionen.
+5. **Design:** Solana-Positionen sollen „genau so vom Design aussehen wie die evm“ (Fotos beider Karten): Range-Block, Knöpfe mit Symbolen, Modus-Leiste, Erträge,
+   Auto-Compound mit Knopf, Zusammensetzung des Werts, Verlauf, Einstellungen.
+
 **Vorgeschlagen am 23.12.2026, Antwort steht aus** (Frage des Nutzers: „Was fehlt noch damit die App perfekt ist?“):
 1. **Stablecoin-Wächter:** warnt, wenn ein Stablecoin deiner Positionen oder Bots vom Dollar abweicht, auf Wunsch mit Ausstieg.
-2. **Sparplan direkt für ETF- und Aktien-Token:** erledigt mit 1.67.0 (Nutzer: „Ja weitermachen“).
+2. **Sparplan direkt für ETF- und Aktien-Token:** fertig mit 1.67.0 (Nutzer: „Ja weitermachen“).
 3. **Betrieb ohne Handy** (eigener kleiner Rechner oder Server) und eine **Steuer-Übersicht**.
 
 4. **Angebote der Jupiter-Händler** (RFQ): Damit wären viele Fonds auf Solana kaufbar, die keinen Pool haben (VTx, AIQon, BOTZon, QTUMon,
