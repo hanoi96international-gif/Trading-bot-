@@ -1,7 +1,28 @@
-# Verlauf: Versionen, Befunde und alte Übergaben bis 1.65.0
+# Verlauf: Versionen, Befunde und alte Übergaben bis 1.66.0
 
 Aus CLAUDE.md hierher verschoben (22.12.2026), Wortlaut unverändert, neueste zuerst. Offene Punkte hier sind überholt: Es gilt
 `notes/offene-punkte.md`. Zum Nachschlagen mit grep, nicht zum Ganzlesen.
+
+### 1.66.0 (released 22.12.2026 nachts, Branch `claude/great-rubin-x7gzs6`, versionCode 94): Aktien, Risiko, Relay-Schlüssel
+
+Bedienung in der README („ETF & Aktien“, „Risiko jederzeit wechseln“, „Schlüssel geprüft“), Aufbau dort unter „Für
+Entwickler“. Was nicht im Code steht:
+- **Aktien und Fonds:** Befunde, Adressen, Echtheit und Regeln für echte Pools in `notes/aktien-etf/README.md`. Die Listen
+  sind vom 22.12.2026: Neue Token von Coinbase und Robinhood gehen ohne CoinGecko (`--nur-neue`), ganz neu nur mit.
+- **Relay mit Schlüssel:** Probe am 22.12.2026 ohne gültigen Schlüssel: `/quote/v3` antwortet ohne oder mit falschem
+  Schlüssel mit 401, prüft ihn also vor dem Inhalt (deshalb fragt `checkKey` mit `{}`); `/quote/v2`, Chains und Status gehen
+  auch mit falschem Schlüssel. Antworten mit gültigem Schlüssel sind aus Relays Doku nachgebaut
+  (`test/helpers/relay-v3.ts`), nicht aufgezeichnet. Bis 1.65.0 las die App sie auf Solana falsch.
+- **Risiko:** Neu gemessen mit 9 Coins seit Juli 2021: „Ruhig“ +107 % bei höchstens 29 % Rückgang, „Normal“ +142 % bei 42 %,
+  nur halten +58 % bei 79 %. „Normal“ liegt über dem Not-Stopp von 35 %, darum warnt die Frage vor dem Wechsel.
+- **Nebenbei gefunden:** Ein Bot, der während der Kursabfrage gestoppt, geändert oder gelöscht wurde, hätte noch gesendet
+  (jetzt Prüfung in `act`, `bot-runner.ts`).
+- **App-Test, Bilder:** `13l-aktien-nvidia` zeigt unten eine leere Fläche: Das Bild entsteht, während der Filter greift. Die
+  Seite selbst schrumpft (nachgemessen).
+- **Tests (alle grün):** `npm test` 707, `tsc`, `npm run test:app` 112 ✔, `npm run test:web` 15 ✔, `npm run e2e` 80 ✔,
+  `e2e:solana` 80 ✔, `e2e:uniswap`/`pancake`/`sushi` je 18 ✔, `e2e:uniswap-v4` 24 ✔; aus einer sauberen `git worktree`:
+  `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat
+  geprüft. Nicht am Gerät, nicht mit echtem Geld.
 
 ### 1.65.0 (released 22.12.2026 nachts, Branch `claude/funny-darwin-aopvyd`, versionCode 93): echte Tauschkosten, Prüfungen
 

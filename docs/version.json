@@ -1,14 +1,14 @@
 {
-  "versionCode": 95,
-  "versionName": "1.66.1-web",
-  "sw": "95-b26b68e36872",
+  "versionCode": 96,
+  "versionName": "1.66.2-web",
+  "sw": "96-10cddd478e93",
   "notes": [
-    "Die App prüft die APR nach: was gerade im Pool liegt (Chain) und was gerade gehandelt wird (DexScreener). Weicht die Quelle ab, steht auf der Karte „Nachgeprüft: …“",
-    "„Fast leer“: Ist das Geld aus einem Pool abgezogen, ist seine APR durchgestrichen, und er steht am Ende der Liste",
-    "Rewards kommen von der Chain statt aus DefiLlamas alten Zahlen; Pharaoh und Ramses rechnet die App ganz selbst (WAVAX/USDC 64 % statt 316 %)",
-    "Orca und Raydium zeigen nur noch den Teil der Gebühren, den du bekommst",
-    "Behoben: „Meteora antwortet gerade nicht.“ beim Anlegen in manchen Pools",
-    "Warnung vor dem Anlegen, wenn der Preis im Pool neben dem Markt liegt; der Pool-Wechsler zieht dort nicht hin",
-    "Suche: Ein Tipp direkt nach dem Tippen geht nicht mehr verloren"
+    "Alle Beträge wieder in Dollar: Auch bei Token, die nur in einem ungewöhnlichen Pool handeln (zum Beispiel kHYPE auf Ink), stehen Wert, Gewinn, Gebühren und APR richtig da",
+    "„APR je Range“ kommt jetzt aus den Büchern der Pools: was eine Position seit gestern wirklich bekommen hat. Nachgerechnet auf allen Chains und DEXen",
+    "Ausreißer zählen nicht mit: Tausche, die den Preis nur kurz weit wegreißen, machen die APR nicht mehr zu hoch",
+    "Ethereum, BNB Chain, Arbitrum, Polygon, HyperEVM, Robinhood Chain und Solana: Die App merkt sich den Stand der angesehenen Pools und rechnet ab dem nächsten Tag genauso",
+    "Aero „Gestaked“ rechnet mit der Liquidität der letzten 24 Stunden statt mit einem einzelnen Augenblick",
+    "HyperSwap: Gebühren des Tages richtig (vorher viel zu niedrig)",
+    "Solana: Der Schalter „Automatisch rebalancen“ steht neben seinem Text"
   ]
 }

@@ -54,7 +54,7 @@ Orca (`vergleich-solana.py`) und die Chain (`meteora-bestand.ts`).
   ist dort alt (BROK/SOL 1,9 Mio. $ gegen 525 $, SQQQ/USDC 567.802 $ gegen 1.948 $).
 
 **Die Regel dazu** steht in `src/pool-check.ts`; `regel-probe.ts` rechnet sie über die Messung: 3.406 Pools, 585 berichtigt, davon
-80 „fast leer“ (48 Meteora, 32 EVM), 173 mit höherer APR, 332 mit niedrigerer oder gleicher. Zwei Fälle haben die Schwellen
+80 „fast leer“ (48 Meteora, 32 EVM), 173 mit höherer APR, 332 mit niedrigerer oder gleicher (Stand 1.66.1; seit 1.66.2 637 berichtigt, 91 „fast leer“). Zwei Fälle haben die Schwellen
 gesetzt: ORE/GLDX (DexScreener nennt 30 Mio. $ am Tag, in den letzten 6 Stunden nichts: zählt nicht) und AERO/USDC auf Uniswap V3
 (DefiLlama 103.517 $, Chain 3.534 $, Handel wie gemeldet: falsch gezählt, nicht geleert).
 
@@ -97,7 +97,91 @@ Rewards in Dollar je Jahr, DefiLlama gegen die Rate an der Chain:
 - **Ø 30 Tage:** 80 von 2.762 Pools gegen das einfache Mittel aus DefiLlamas Tagesverlauf: Median 0,99, vier mehr als 1,5-fach
   daneben; bei allen vieren liegt das Mittel des Verlaufs weit über seinem Median (einzelne sehr hohe Tage).
 
-## „APR je Range“ gegen die Bücher der Pools (23.12.2026, `range-gegen-kette.ts`)
+## „APR je Range“ auf allen Chains und DEXen (23.12.2026, Auftrag „Überall nachrechnen, die Werte müssen stimmen!“)
+
+Ein Pool führt selbst mit, wie viel Gebühren je Liquidität anfielen (`feeGrowthGlobal`, Algebra `totalFeeGrowth`, Uniswap V4
+`getFeeGrowthGlobals`, Orca und Raydium genauso). Der Unterschied über 24 Stunden ist, was eine Position verdient hat, die den
+ganzen Tag in der Range war. Dagegen steht die Zahl der Karte (Karte/Buch, 1 = genau).
+
+**Vorher** (1.66.1: Gebühren des Tages durch die Liquidität von diesem Augenblick), 101 Pools auf den Chains mit altem Stand:
+76 höchstens ein Viertel daneben. Die Abweichungen hatten vier Gründe:
+
+1. **Die Liquidität am Preis ändert sich über den Tag.** Ein Augenblick sagt wenig, vor allem bei Stablecoins und bei Aero.
+2. **Die Gebühren der Quelle:** HyperSwap 0,42 bis 0,45 (WHYPE/UBTC 601 $ statt 1.680 $ am Tag), weil die Quelle dort falsch zählt; jetzt
+   Umsatz × Gebührensatz × Anteil der Positionen, beides vom Pool gelesen.
+3. **Ruhige Stunden** (Abschlag bei Pools, in denen gerade wenig gehandelt wird) galten auch, wo die Bücher nichts davon zeigen.
+4. **Dollarpreise:** 62 von 526 Pools ohne Preis, 11 Token mehr als 5 % daneben (`kurse.ts`); jetzt 7 von 466 und 6 von 846.
+
+**Jetzt** (Bücher der Pools, `src/pool-books.ts`), die neuesten Karten gegen die Bücher der letzten 24 Stunden (`rueckblick.ts`):
+Median 1,00, 87 von 90 höchstens ein Viertel daneben.
+
+| DEX, Chain | Median | nahe |
+|---|---|---|
+| Aero Base / OP / Ink („Ohne Staken“) | 1,00 / 1,02 / 1,01 | 9 von 10 / 9 von 10 / 6 von 6 |
+| Uniswap V3 Base / OP / X Layer / Avalanche | 1,00 / 1,01 / 1,00 / 0,97 | Avalanche 6 von 7, sonst alle |
+| Uniswap V4 Base / OP / Unichain | 1,00 / 0,99 / 1,00 | Unichain 8 von 8 |
+| PancakeSwap, SushiSwap Base; Fluxion Mantle | 1,00; 1,10 | alle |
+
+**Chains ohne alten Stand:** Beim ersten Ansehen bleibt nur der Augenblick, vom nächsten Tag an gilt der gemerkte Zähler
+(`BookMemory`). Der erste Blick, nachgerechnet über jeden einzelnen Tausch der letzten 24 Stunden (`rueckblick.ts`, Weg `logs`):
+
+| Chain | Median | nahe | Gebühren des Tages |
+|---|---|---|---|
+| Ethereum (44 Pools) | 1,00 | 28 | bei Uniswap, PancakeSwap, SushiSwap 1,00 bis 1,02, 30 von 30 nahe |
+| Arbitrum (48) | 1,00 | 36 | Uniswap, PancakeSwap, SushiSwap 1,00 bis 1,02, Camelot 0,86 |
+| Polygon (15) | 0,97 | 8 | Uniswap V3 1,00 (9 von 9) |
+
+Die Gebühren stimmen also; was abweicht, ist die Liquidität von jetzt gegen die des Tages. V3-Pools führen auch die mittlere
+Liquidität selbst (`observe`), aber nur etwa jeder dritte einen ganzen Tag weit, und der Gewinn war klein (Abstand in der Mitte
+×1,30 statt ×1,41, `observe-probe.ts`): nicht gebaut.
+
+**Eine volle Stunde danach** (`buecher.ts`: Karte und Zähler merken, nach 1,02 h wieder lesen; die Karte mit dem Umsatz dieser Stunde statt
+des Tages): **239 Pools auf allen Chains, Median 0,99, 182 höchstens ein Viertel daneben.**
+
+| DEX | Median (nahe) |
+|---|---|
+| Uniswap V3 | Ethereum 1,01 (9 von 9), BNB Chain 1,01 (10/10), Arbitrum 1,00 (10/10), Base 1,00 (10/10), Polygon 0,98 (8/10), OP 0,94 (7/8), Robinhood 0,96 (7/9), Avalanche 0,99 (4/6) |
+| Uniswap V4 | Ethereum 0,99 (7/7), Base 0,97 (4/6), Unichain 0,98 (6/8), Robinhood 1,03 (1/2), BNB Chain siehe unten |
+| PancakeSwap | Ethereum 1,02 (6/6), BNB Chain 0,99 (17/20), Arbitrum 1,00 (8/9), Base 1,00 (10/10) |
+| SushiSwap, Camelot, QuickSwap | 1,01 bis 1,20 (10/10), 0,99 (7/7), 1,05 (2/2) |
+| Orca, Meteora, Raydium | 0,93 (9/10), 1,13 (4/9), 0,68 (0/4, siehe unten) |
+| Aero | OP 1,02 (5/9), Ethereum 1,05 (4/8), Arbitrum 1,11 (4/5), Base 0,86 (6/10), Robinhood 0,77 (3/10), Ink 1,43 (2/6): Gebührensatz und Liquidität wechseln dort von Stunde zu Stunde |
+
+- Das Fenster muss passen: Nach 0,86 h stand fast überall 0,87, weil DexScreener nur ganze Stunden zählt. Erst nach mindestens 1 h vergleichen.
+- **Uniswap V4 auf der BNB Chain, USDT/USDC:** Karte 0,2 %, Zähler 46 bis 504 %. Das sind Ausreißer im Zähler (nächster Absatz), kein Verdienst; die
+  App übernimmt solche Werte nicht (`believable`).
+
+**Ausreißer im Zähler:** Bei 3 von 107 Pools (WETH/USDT und USDC/WETH 0,01 % auf PancakeSwap Ethereum, USDC/WETH 0,05 % auf Polygon)
+stammen 87 bis 97 % des Zählers aus Tauschen, die den Preis kurz weit wegrissen; eine Position bekommt davon nichts.
+`rueckblick.ts` zählt das je Tausch (Anteil innerhalb ±0,5/1,5/3,5/10 %). Die App zieht es über die Ticks ab; live auf den Chains mit
+altem Stand haben so fast alle V3- und V4-Pools ihre Grenzen, und die normalen behalten den ganzen Zähler (`grenzen-probe.ts`).
+Drei Fassungen waren falsch: nur der nächste Tick (neu belegte zählen von vorn), „was alle sagen“ (der Tick bei ±30.000 sieht
+keinen Ausreißer) und Grenzen bei ±5 % (ziehen auch langsame Bewegungen ab, die der Bot mitgeht). Der Beweis an echten Verträgen
+steht in `e2e/buecher-pruefung.ts`.
+
+**Rewards** (`gestaked-probe.ts`, `rewards-probe.ts`, `farm-probe.ts`): Pharaoh genau die Rate der Karte (1,00), Ramses 1,00 bis 1,02, CAKE auf der
+BNB Chain 0,92 (9 von 10 nahe), Hybra 0,73 bis 0,85 bei kleinen Pools mit wenigen gestakten Positionen. Blackhole über 26 h 0,62 bis
+2,71, weil die gefarmte Liquidität wandert. Aero „Gestaked“ rechnet mit der mittleren Liquidität der letzten 24 h.
+
+**Was sagt den nächsten Tag am besten voraus?** (`vorhersage.ts`, `ungestaked-probe.ts`, `farm-vorhersage.ts`; Abstand in der Mitte, bei jedem
+zehnten Pool mehr als)
+
+| | Bücher des Vortags | Augenblick |
+|---|---|---|
+| Aero „Ohne Staken“ | ×1,44, ×2,78 | ×2,02, ×14,8 |
+| Uniswap V3 | ×1,42, ×2,3 | ×1,47, ×3,5 |
+| Uniswap V4 | ×1,51, ×2,8 | ×1,51, ×4,5 |
+| Farmen von Blackhole (110 Fälle) | ×1,48, ×8,20 | **×1,27, ×2,37** → dort bleibt der Augenblick |
+
+**Raydium und Orca:** Der Zähler einer Stunde wich ab (Raydium 0,60), aber es ist kein Rechenfehler: Über 9,2 h (aus alten Positionen gelesen,
+`solana-tag.ts`) lag dieselbe Karte bei 1,37. Der Handel schwankt von Stunde zu Stunde, und DexScreener und Raydium zählen weniger Umsatz
+als GeckoTerminal (18,2 gegen 22,7 Mio. $ am Tag bei SOL/USDC).
+
+Grenzen: Der freie Solana-Knoten gibt keine alten Stände und keine Suche nach Programmkonten heraus. Bei Algebra-Pools (QuickSwap, Camelot)
+und auf Solana lassen sich Ausreißer nicht abziehen; dort gilt der Zähler bis zum Dreifachen der Gebühren des Tages. Die Zähler von
+Thena und Supernova rücken nur bei Tauschen vor.
+
+### Die erste Prüfung (1.66.1, `range-gegen-kette.ts`)
 
 Ein V3-Pool führt selbst mit, wie viel Gebühren je Liquidität anfielen (`feeGrowthGlobal`). Der Unterschied über 24 Stunden ist
 genau das, was eine Position von ±3,5 % verdient hat, die den ganzen Tag in der Range war. Dagegen die Zahl der Karte (Gebühren des

@@ -8,7 +8,7 @@ import { FablesPools } from '../../src/app/fables-pools.ts';
 import { PoolFinder } from '../../src/app/pool-finder.ts';
 import { RwaMarket } from '../../src/app/rwa-market.ts';
 import { DEFAULT_CONTRACTS, defaultSettings, knownChainIds, rpcFallbacksOf, rpcUrlOf } from '../../src/app/settings.ts';
-import { WalletHome } from '../../src/app/wallet-home.ts';
+import { WalletHome, pastNodes } from '../../src/app/wallet-home.ts';
 import { knownWeth } from '../../src/prices.ts';
 import { dexContracts } from '../../src/dexes.ts';
 import { FABLES_CHAIN_ID, FablesLedger } from '../../src/fables.ts';
@@ -58,7 +58,7 @@ if (process.argv[1]?.endsWith('app-liste.ts')) {
     (provider) => new FablesLedger(provider).pools(),
     knownWeth(FABLES_CHAIN_ID),
   );
-  const chain = new ChainPools(() => gaugeTargets(settings, contracts), providerOf, usdOf);
+  const chain = new ChainPools(() => gaugeTargets(settings, contracts), providerOf, usdOf, pastNodes(settings, post));
   const finder = new PoolFinder(platform, quiet, rwa, chain, async (chainId, poolId) => (await v4Key(chainId, poolId)).hooks, pages, fables);
   await finder.refresh();
   console.log('Quellen nach', Math.round((Date.now() - started) / 1000), 's', JSON.stringify(finder.state().sources));

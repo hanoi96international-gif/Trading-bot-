@@ -848,7 +848,19 @@ const drawsWithin = (ms: number): Promise<{ draws: number; posts: number }> =>
     observer.disconnect();
     return { draws, posts: ((window as any).__posts as number) - posts };
   }, ms);
+/** Requests of the page to an RPC without an answer yet: `until` names them when it gives up. */
+const openPosts = new Map<number, { at: number; url: string; body: string }>();
+let postId = 0;
 await context.exposeFunction('__nodePost', async (url: string, body: string) => {
+  const id = ++postId;
+  openPosts.set(id, { at: Date.now(), url, body: `${body.slice(0, 160)} … ${body.slice(-60)}` });
+  try {
+    return await nodePost(url, body);
+  } finally {
+    openPosts.delete(id);
+  }
+});
+const nodePost = async (url: string, body: string) => {
   if (rpcDown) return { status: 0, body: '', error: 'Netzwerkfehler' };
   if (url.startsWith('https://hc-ping.com/')) {
     pings.push(`${url}|${body}`);
@@ -883,7 +895,7 @@ await context.exposeFunction('__nodePost', async (url: string, body: string) => 
     }
   }
   return { status: response.status, body: text };
-});
+};
 // the APIs the app reaches through Java (Http.request): KyberSwap does not answer (the app then swaps in a pool
 // directly), Relay answers with a recorded quote (USDC on Base to ETH on Arbitrum) made for the local chain: the
 // approval and the deposit really go out on anvil (the deposit contract has no code there), the status says arrived
@@ -1328,7 +1340,8 @@ async function until(what: string, check: () => Promise<boolean>, seconds = 120)
         .slice(-25)
         .map((entry) => (typeof entry === 'string' ? entry : JSON.stringify(entry)))
         .join('\n');
-      throw new Error(`Zeitüberschreitung: ${what}\n${await text()}\n--- Protokoll ---\n${log}`);
+      const open = [...openPosts.values()].map((post) => `${Date.now() - post.at} ms ${post.url} ${post.body}`).join('\n');
+      throw new Error(`Zeitüberschreitung: ${what}\n${await text()}\n--- Protokoll ---\n${log}\n--- Offene Anfragen ---\n${open || 'keine'}`);
     }
     await sleep(500);
   }

@@ -29,30 +29,30 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (23.12.2026, released ist 1.66.1)
+## Stand und offene Punkte (23.12.2026, released ist 1.66.2)
 
-### Übergabe (23.12.2026 vormittags, sechsundzwanzigster Stand): hier anfangen
+### Übergabe (23.12.2026 nachmittags, siebenundzwanzigster Stand): hier anfangen
 
-**Stand:** 1.66.1 (versionCode 95) ist auf `main`. Angefangen ist nichts.
+**Stand:** 1.66.2 (versionCode 96) ist auf `main`. Angefangen ist nichts.
 
 **Die To-do-Liste ist `notes/offene-punkte.md`.** Sie gilt statt aller älteren Listen in `notes/verlauf.md`.
 
-**Letzte Aufträge** (Branch `claude/peaceful-darwin-288356`), erledigt:
-- Foto „Meteora antwortet gerade nicht.“ (SQQQ/SOL) und falsche APR in geleerten Pools.
-- „Für wirklich alle Pools die apr auf den Prüfstand stellen“: gemessen und berichtigt, Ergebnisse und was offen blieb in
-  `notes/apr-pruefung/README.md`.
+**Letzte Aufträge** (Branch `claude/peaceful-darwin-288356`), erledigt mit 1.66.2:
+- „APR je Range … Überall nachrechnen. Die Werte müssen stimmen!“: auf allen Chains und DEXen gegen die Bücher der Pools gerechnet
+  und berichtigt, Ergebnisse und was offen blieb in `notes/apr-pruefung/README.md`.
+- Foto „Wert muss in Dollar angezeigt werden wie sonst“ (Uniswap V4 auf Ink).
 
 **Als Nächstes:**
 1. Das Wichtigste liegt beim Nutzer (Teil 1 bis 3 der Liste): Prüfung am Handy, Fotos. Meldet er einen Fehler, geht der vor
    allem anderen.
-2. Reste der APR-Prüfung (Teil 4 der Liste, ohne Auftrag darüber hinaus).
+2. Ab dem 24.12.2026 prüfbar: Auf Chains ohne alten Stand gilt am Tag nach dem ersten Ansehen der gemerkte Zähler (Teil 4, Punkt 5).
 3. **Kamino auf Solana:** Frage vom 22.12.2026, Empfehlung nicht bauen, der Nutzer hat nicht geantwortet: nicht bauen, bis er
    es verlangt (`notes/kamino/README.md`).
 
 **Nicht fragen:** nach dem Relay-Schlüssel für die Cloud-Umgebung (der Nutzer hat das Formular abgelehnt).
 **Nicht wieder vorschlagen:** eine längere oder automatische Wartezeit vor dem Rebalance („Nein daran Nix ändern“).
 
-**Release-Weg, der sich bewährt hat (1.57.0 bis 1.66.1):** Code committen, `git worktree add --detach <ordner> <commit>`,
+**Release-Weg, der sich bewährt hat (1.57.0 bis 1.66.2):** Code committen, `git worktree add --detach <ordner> <commit>`,
 dort `node_modules` und die Artefakte aus `e2e/` als Symlinks (`.soldeps`, `metadex-slipstream-public`,
 `pancake-artefakte`, `pancake-v3-contracts`, `uniswap-v4-artefakte`, `solana-artefakte`), `android/local.properties` und
 `android/keystore.properties` als Kopie. Dann `npm run build:web`, `test:app` (eigener `E2E_PORT`, knapp 12 min),
@@ -68,6 +68,30 @@ rpc-gel.inkonchain.com, rpc.xlayer.tech, rpc.mantle.xyz und rpc.mainnet.arc.io. 
 `NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost`. Der Klon ist gekürzt: Die Zählung fehlender Commits je Branch stimmt darin
 nicht, dann nach dem Datum der Branches sehen (`git for-each-ref --sort=-committerdate`).
 Der **Keystore** liegt nur im Scratchpad dieser Session; eine neue Session braucht ihn für ein Release wieder vom Nutzer.
+
+### 1.66.2 (released 23.12.2026, Branch `claude/peaceful-darwin-288356`, versionCode 96): „APR je Range“ aus den Büchern
+
+Bedienung in der README („Neu in 1.66.2“ beim Pool-Finder und beim Wert der Position), Aufbau dort unter „Für Entwickler“ („Bücher
+der Pools“). Messungen: `notes/apr-pruefung/README.md`. Was nicht im Code steht:
+- **Eine Tick-Grenze ist keine feste Marke:** Wird ein Tick aufgegeben und neu belegt, zählt der Pool dort von vorn. Drei Fassungen
+  der Rechnung waren deshalb falsch, zwei fielen erst an echten Verträgen auf (`e2e/buecher-pruefung.ts`, U6 und V9). Änderungen
+  an `src/pool-books.ts` immer mit `e2e:uniswap` und `e2e:uniswap-v4` prüfen, danach live mit `grenzen-probe.ts`.
+- **anvil** behält nur einige hundert alte Stände: Im Test sind die Blöcke 6 min lang, `PoolBooks` sieht jeden als 20.
+- **Dollarpreise** (`src/prices.ts`, `src/market-price.ts`): Der tiefste Pool zählt, nicht der erste; unter 250.000 $ Tiefe und bei
+  Nebentoken fragt die App zusätzlich DexScreener. Liquidität bei einem unsinnigen Preis kostet nichts und sieht tief aus.
+- **Farmen von Algebra (Blackhole):** Die Liquidität des Vortags sagt den nächsten Tag schlechter voraus als der Augenblick
+  (`farm-vorhersage.ts`): nicht umbauen.
+- **Kein `.at(-1)` in App-Code:** `build:web` bricht dann ab und lässt `dist/web` ohne `index.html` zurück; der App-Test scheitert
+  danach am ersten Bild.
+- **`e2e/solana-meteora-test.ts`** rechnet mit den heutigen Konten der echten Pools: Ein Anteil am aktiven Bin kann etwas mehr wert sein, als
+  eingezahlt wurde (deshalb die Grenze aus dem Bin selbst).
+- **Ungeklärt:** Ein App-Test von vier brach ab, weil der Pool-Finder über 3 min „Chain lädt …“ zeigte (sonst 0,2 s; gegen den lokalen Knoten,
+  ohne Last). In drei Läufen mit Mitschrift kam es nicht wieder. `until` nennt jetzt beim Abbruch die offenen Anfragen: dort zuerst
+  hinsehen.
+- **Tests:** `npm test` 740, `tsc`, `npm run test:app` 113 ✔ (3 von 4 Läufen, siehe oben), `npm run test:web` 14 ✔, `npm run e2e` 80 ✔,
+  `e2e:solana` alle vier Teile, `e2e:uniswap`/`pancake`/`sushi` mit U6, `e2e:uniswap-v4` mit V8 und V9; aus einer sauberen
+  `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert,
+  Zertifikat geprüft. Nicht am Gerät, nicht mit echtem Geld.
 
 ### 1.66.1 (released 23.12.2026, Branch `claude/peaceful-darwin-288356`, versionCode 95): die APR nachgeprüft
 
@@ -97,30 +121,9 @@ Alle Messungen, Tabellen und Skripte: `notes/apr-pruefung/`. Was nicht im Code s
   `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat
   geprüft. Nicht am Gerät, nicht mit echtem Geld.
 
-### 1.66.0 (released 22.12.2026 nachts, Branch `claude/great-rubin-x7gzs6`, versionCode 94): Aktien, Risiko, Relay-Schlüssel
-
-Bedienung in der README („ETF & Aktien“, „Risiko jederzeit wechseln“, „Schlüssel geprüft“), Aufbau dort unter „Für
-Entwickler“. Was nicht im Code steht:
-- **Aktien und Fonds:** Befunde, Adressen, Echtheit und Regeln für echte Pools in `notes/aktien-etf/README.md`. Die Listen
-  sind vom 22.12.2026: Neue Token von Coinbase und Robinhood gehen ohne CoinGecko (`--nur-neue`), ganz neu nur mit.
-- **Relay mit Schlüssel:** Probe am 22.12.2026 ohne gültigen Schlüssel: `/quote/v3` antwortet ohne oder mit falschem
-  Schlüssel mit 401, prüft ihn also vor dem Inhalt (deshalb fragt `checkKey` mit `{}`); `/quote/v2`, Chains und Status gehen
-  auch mit falschem Schlüssel. Antworten mit gültigem Schlüssel sind aus Relays Doku nachgebaut
-  (`test/helpers/relay-v3.ts`), nicht aufgezeichnet. Bis 1.65.0 las die App sie auf Solana falsch.
-- **Risiko:** Neu gemessen mit 9 Coins seit Juli 2021: „Ruhig“ +107 % bei höchstens 29 % Rückgang, „Normal“ +142 % bei 42 %,
-  nur halten +58 % bei 79 %. „Normal“ liegt über dem Not-Stopp von 35 %, darum warnt die Frage vor dem Wechsel.
-- **Nebenbei gefunden:** Ein Bot, der während der Kursabfrage gestoppt, geändert oder gelöscht wurde, hätte noch gesendet
-  (jetzt Prüfung in `act`, `bot-runner.ts`).
-- **App-Test, Bilder:** `13l-aktien-nvidia` zeigt unten eine leere Fläche: Das Bild entsteht, während der Filter greift. Die
-  Seite selbst schrumpft (nachgemessen).
-- **Tests (alle grün):** `npm test` 707, `tsc`, `npm run test:app` 112 ✔, `npm run test:web` 15 ✔, `npm run e2e` 80 ✔,
-  `e2e:solana` 80 ✔, `e2e:uniswap`/`pancake`/`sushi` je 18 ✔, `e2e:uniswap-v4` 24 ✔; aus einer sauberen `git worktree`:
-  `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat
-  geprüft. Nicht am Gerät, nicht mit echtem Geld.
-
 ### Ältere Versionen und Übergaben
 
-Alles bis 1.65.0 (Inhalt, Messungen, Befunde an der Chain, Prüfungen, alte Übergaben und To-do-Listen) steht unverändert in
+Alles bis 1.66.0 (Inhalt, Messungen, Befunde an der Chain, Prüfungen, alte Übergaben und To-do-Listen) steht unverändert in
 **`notes/verlauf.md`**. Die Datei ist groß: nicht ganz lesen, sondern darin suchen (`grep -n "1.36.0" notes/verlauf.md`, ein
 DEX- oder Bot-Name, ein Fehlertext), bevor du etwas an einem Teil änderst, der dort beschrieben ist, oder etwas neu
 misst. Verweise unten wie „siehe 1.9.0“ meinen Abschnitte dort.
@@ -287,6 +290,8 @@ Release:
 - `src/algebra-farming.ts`: Eternal Farming von Algebra Integral (aktive Farm eines Pools, Key, offene Rewards,
   Raten, Calldata für Farming-Center und Position-Manager). „Gestaked“ heißt dort „in der Farm“, das NFT bleibt im
   Wallet.
+- `src/pool-books.ts`: was ein Pool über den letzten Tag weiß (`PoolBooks`, `BookMemory`), für „APR je Range“; `src/market-price.ts`:
+  Marktkurs von DexScreener als Kontrolle für `src/prices.ts` (`PriceOracle`).
 - `src/gauge-rewards.ts`: AERO einer gestakten Position ohne die Strafe der Mindest-Stakezeit (`grossRewards`) und
   die Regel, ob Warten bis zum Ende der Frist lohnt (`penaltyWaitPaysOff`).
 - `src/uniswap-v4.ts`: alles Uniswap-V4-Eigene (PoolKey, Mathe, Calldata für PositionManager und UniversalRouter,
