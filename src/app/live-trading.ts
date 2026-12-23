@@ -1,7 +1,8 @@
 // What was traded in a pool in the 24 hours up to now, from DexScreener (one call for up to 30 pools of a chain; 300 a
-// minute are free). The pool finder checks its lists with it (src/pool-check.ts): theirs are up to a day old.
+// minute are free). The pool finder checks its lists with it (src/pool-check.ts): theirs are up to a day old. The same
+// from GeckoTerminal for Raydium, whose own statistics and DexScreener miss a part of the trades.
 import type { LiveTrading } from '../pool-check.ts';
-import { DEXSCREENER_API, DEXSCREENER_CHAINS } from '../pool-sources.ts';
+import { DEXSCREENER_API, DEXSCREENER_CHAINS, GECKO_API } from '../pool-sources.ts';
 import type { ApiRequest } from './device.ts';
 import type { HttpResponse } from './platform.ts';
 
@@ -34,6 +35,29 @@ export function parseLiveTrading(raw: unknown): Map<string, LiveTrading> {
   return out;
 }
 
+/** GeckoTerminal's answer of the same kind (its numbers are texts). */
+export function parseGeckoTrading(raw: unknown): Map<string, LiveTrading> {
+  const out = new Map<string, LiveTrading>();
+  const pools = (raw as { data?: unknown } | undefined)?.data;
+  if (!Array.isArray(pools)) return out;
+  for (const { attributes } of pools as { attributes?: { address?: unknown; volume_usd?: { h24?: unknown; h6?: unknown } } }[]) {
+    const number = (value: unknown) => (typeof value === 'string' && value !== '' ? amount(Number(value)) : undefined);
+    const day = number(attributes?.volume_usd?.h24);
+    if (typeof attributes?.address !== 'string' || day === undefined) continue;
+    out.set(attributes.address.toLowerCase(), { volumeUsd1d: day, recent: day > 0 ? ((number(attributes.volume_usd?.h6) ?? 0) * 4) / day : 0 });
+  }
+  return out;
+}
+
+/** Who is asked: the address for up to 30 pools of a chain and how its answer reads. */
+interface TradingSource {
+  url(chain: string, addresses: string): string;
+  parse(raw: unknown): Map<string, LiveTrading>;
+}
+const DEXSCREENER: TradingSource = { url: (chain, addresses) => `${DEXSCREENER_API}/latest/dex/pairs/${chain}/${addresses}`, parse: parseLiveTrading };
+/** GeckoTerminal (Solana has the same name there; it allows about 30 calls a minute). */
+export const GECKO_TRADING: TradingSource = { url: (chain, addresses) => `${GECKO_API}/networks/${chain}/pools/multi/${addresses}`, parse: parseGeckoTrading };
+
 export class LiveTradingReader {
   private readonly kept = new Map<string, { at: number; live?: LiveTrading }>();
   private readonly waiting = new Map<string, Waiting[]>();
@@ -41,9 +65,10 @@ export class LiveTradingReader {
   constructor(
     private readonly request: ((request: ApiRequest, timeoutMs: number) => Promise<HttpResponse>) | undefined,
     private readonly now: () => number = Date.now,
+    private readonly source: TradingSource = DEXSCREENER,
   ) {}
 
-  /** Undefined where DexScreener has no such chain or pool, or does not answer. */
+  /** Undefined where the source (DexScreener) has no such chain or pool, or does not answer. */
   of(chain: string, address: string | undefined): Promise<LiveTrading | undefined> {
     const name = chain === LIVE_SOLANA ? LIVE_SOLANA : DEXSCREENER_CHAINS[chain];
     if (!this.request || !name || !address) return Promise.resolve(undefined);
@@ -67,8 +92,8 @@ export class LiveTradingReader {
     let found: Map<string, LiveTrading> | undefined;
     try {
       const addresses = [...new Set(asked.map((entry) => entry.address))];
-      const response = await this.request!({ method: 'GET', url: `${DEXSCREENER_API}/latest/dex/pairs/${name}/${addresses.join(',')}` }, TIMEOUT_MS);
-      if (response.status === 200) found = parseLiveTrading(JSON.parse(response.body));
+      const response = await this.request!({ method: 'GET', url: this.source.url(name, addresses.join(',')) }, TIMEOUT_MS);
+      if (response.status === 200) found = this.source.parse(JSON.parse(response.body));
     } catch {
       // the numbers of the source stay
     }

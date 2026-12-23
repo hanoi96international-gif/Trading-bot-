@@ -3,7 +3,7 @@
 // traded, and with the growth of the fees per liquidity how much liquidity shared them. Against it stand the hour of
 // DexScreener and GeckoTerminal and the liquidity of now. Raydium's own volume counters (swap_in_amount) stand still.
 // Reads only.
-//   NODE_USE_ENV_PROXY=1 npx tsx notes/apr-pruefung/solana-umsatz.ts <buch.json> [minutes, 60]
+//   NODE_USE_ENV_PROXY=1 npx tsx notes/apr-pruefung/solana-umsatz.ts <buch.json> [minutes, 60; 15 and 30 have GeckoTerminal's own window too]
 import { readFileSync } from 'node:fs';
 import { parseRaydiumPool } from '../../src/solana/raydium-clmm.ts';
 import { SolanaRpc } from '../../src/solana/rpc.ts';
@@ -68,6 +68,7 @@ const rates = new Map(
     return [config, { protocol: Number(uint(data, 43, 4)) / 1e6, fee: Number(uint(data, 47, 4)) / 1e6, fund: Number(uint(data, 53, 4)) / 1e6 }];
   }),
 );
+const near = ({ 15: 'm15', 30: 'm30' } as Record<string, string>)[minutes];
 /** The fees by the protocol's part, the same by growth times liquidity, the growth alone; dollars. */
 const sums = pools.map(() => ({ byProtocol: 0, byGrowth: 0, perUnit: 0, gaps: 0 }));
 const rateOf = (one: Reading) => {
@@ -123,7 +124,7 @@ last.forEach((b, i) => {
   const part = (value: unknown) => (Number.isFinite(Number(value)) ? (Number(value) / volume).toFixed(2) : '–');
   console.log(
     `${b.dex.padEnd(8)}${b.name.padEnd(14)} ${(rate.fee * 100).toFixed(3)} %, Positionen ${(share * 100).toFixed(0)} %: Umsatz ${volume.toFixed(0)} $/h (über das Wachstum ${(byGrowth / byProtocol).toFixed(2)}, ${gaps}× abgeholt); ` +
-      `DexScreener h1 ${part(day.h1)}, h6 ${part(day.h6 / 6)}, h24 ${part(day.h24 / 24)}; GeckoTerminal h1 ${part(other.h1)}, h6 ${part(Number(other.h6) / 6)}, h24 ${part(Number(other.h24) / 24)}; ` +
+      `DexScreener h1 ${part(day.h1)}, h6 ${part(day.h6 / 6)}, h24 ${part(day.h24 / 24)}; GeckoTerminal ${near ? `${near} ${part((Number(other[near]) * 60) / Number(near.slice(1)))}, ` : ''}h1 ${part(other.h1)}, h6 ${part(Number(other.h6) / 6)}, h24 ${part(Number(other.h24) / 24)}; ` +
       `Liquidität, die sich die Gebühren teilte / jetzt ${((byProtocol * share) / perUnit / Number(b.liquidity)).toFixed(2)}`,
   );
 });

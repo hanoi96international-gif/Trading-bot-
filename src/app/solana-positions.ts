@@ -116,6 +116,8 @@ import {
 } from '../solana/raydium-clmm.ts';
 import { sleep } from '../timers.ts';
 import type { Requester } from './relay.ts';
+import { GECKO_TRADING, LIVE_SOLANA, LiveTradingReader } from './live-trading.ts';
+import { wholeDay } from '../pool-check.ts';
 import { observe, takenOut } from '../earnings.ts';
 import { type PositionResult, type ResultSources, addSample, emptyStats, joinStats, positionResult, sampleOf, successorScore } from '../pnl.ts';
 import { AUTO_RANGE_WIDTHS, learnSwapShare } from '../range-economics.ts';
@@ -547,6 +549,8 @@ export interface SolanaPoolOffer {
   apr?: number;
   /** Fees of the last day for the LPs, in dollars (without what the protocol keeps). */
   feesUsd1d?: number;
+  /** What was traded in it on the last day, by the DEX's own count. */
+  volumeUsd1d?: number;
   logoA?: string;
   logoB?: string;
 }
@@ -720,6 +724,7 @@ export function parseRaydiumPools(json: unknown): SolanaPoolOffer[] {
       tvlUsd: Number(entry.tvl ?? 0),
       apr: Number.isFinite(feeApr) ? feeApr * share + rewardApr : undefined,
       feesUsd1d: Number.isFinite(volumeFee) ? volumeFee * share : undefined,
+      volumeUsd1d: Number.isFinite(Number(entry.day?.volume)) ? Number(entry.day.volume) : undefined,
       logoA: typeof a.logoURI === 'string' ? a.logoURI : undefined,
       logoB: typeof b.logoURI === 'string' ? b.logoURI : undefined,
     });
@@ -806,6 +811,8 @@ export class SolanaPositions {
   private warmedAt = 0;
   private warmed = new Set<string>();
   private readonly candles: SolanaCandles;
+  /** GeckoTerminal's turnover of Raydium's pools. */
+  private readonly gecko: LiveTradingReader;
   private readonly tables = new Map<string, SolanaRangeTable>();
   private readonly fees = new Map<string, { at: number; usd?: number }>();
   private readonly looks = new Map<string, SolanaCompoundLook>();
@@ -822,6 +829,7 @@ export class SolanaPositions {
 
   constructor(private readonly hooks: SolanaPositionsHooks) {
     this.candles = new SolanaCandles(hooks.requester, () => this.now());
+    this.gecko = new LiveTradingReader(hooks.requester, () => this.now(), GECKO_TRADING);
     this.slots = loadSlots(hooks.storage.get(SOLANA_POSITIONS_KEY));
     this.removedMints = loadMints(hooks.storage.get(SOLANA_REMOVED_KEY));
     this.ended = loadEnded(hooks.storage.get(SOLANA_ENDED_KEY));
@@ -1861,7 +1869,7 @@ export class SolanaPositions {
     const offer = await this.offerLike(dex, mintA, mintB, hint);
     const pool = await this.readClmmPool(rpc, dex, offer.address);
     const mints = await this.mintInfos(rpc, [pool.mintA, pool.mintB]);
-    const [usd, vaults] = await Promise.all([this.rawUsd(tokens, mints, [pool.mintA, pool.mintB]), rpc.accounts([pool.vaultA, pool.vaultB])]);
+    const [usd, vaults, day] = await Promise.all([this.rawUsd(tokens, mints, [pool.mintA, pool.mintB]), rpc.accounts([pool.vaultA, pool.vaultB]), this.dayOf(offer)]);
     const held = vaultAmounts(vaults[0], vaults[1]);
     if (!usd.size) {
       // no price from Jupiter, no stablecoin: the TVL of the pool's API over what its vaults hold at the pool's price
@@ -1884,7 +1892,7 @@ export class SolanaPositions {
       address: offer.address,
       ...(growth ? { growth } : {}),
       // the DEX's own fees of the last 24 hours, the liquidity's part
-      ...(offer.feesUsd1d !== undefined ? { live: { feesUsd1d: offer.feesUsd1d } } : {}),
+      ...(day.feesUsd1d !== undefined ? { live: { feesUsd1d: day.feesUsd1d } } : {}),
     };
   }
 
@@ -3554,6 +3562,11 @@ export class SolanaPositions {
     return config ? parseRaydiumFeeRate(config.data) : 2_500;
   }
 
+  /** What was traded in a pool on the last day and what its liquidity got of it: Raydium's own count misses a part. */
+  private async dayOf(offer: SolanaPoolOffer): Promise<Pick<SolanaPoolOffer, 'feesUsd1d' | 'volumeUsd1d'>> {
+    return offer.dex === 'raydium' ? wholeDay(offer, await this.gecko.of(LIVE_SOLANA, offer.address)) : offer;
+  }
+
   /** Dollars a day the pool's fees bring its liquidity: from the DEX's API, else from GeckoTerminal's volume. */
   private async feesOf(pool: SolanaPool, feePips: number): Promise<number | undefined> {
     const kept = this.fees.get(pool.address);
@@ -3561,7 +3574,8 @@ export class SolanaPositions {
     let usd: number | undefined;
     if (pool.dex !== 'meteora') {
       const offers = await this.poolsForPair(pool.mintA, pool.mintB, pool.dex).catch(() => [] as SolanaPoolOffer[]);
-      usd = offers.find((offer) => offer.address === pool.address)?.feesUsd1d;
+      const offer = offers.find(({ address }) => address === pool.address);
+      usd = offer && (await this.dayOf(offer)).feesUsd1d;
     }
     if (usd === undefined) {
       const share = pool.dex === 'meteora' ? 1 - pool.pair.protocolShare / 10_000 : LP_FEE_SHARE[pool.dex];

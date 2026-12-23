@@ -93,6 +93,17 @@ function liveFees(pool: FinderPool, live: LiveTrading | undefined, counted: numb
 }
 
 /**
+ * A DEX's own numbers of the day where another source saw more of the trades: Raydium's statistics had 77 % of the
+ * turnover of its largest pool (WSOL/USDC, 23.12.2026; notes/apr-pruefung/solana-umsatz.ts), Orca's all of it. More
+ * than SAME_FEES apart one of the two is wrong, and the DEX's own stay.
+ */
+export function wholeDay<T extends Pick<LiveTrading, 'volumeUsd1d' | 'feesUsd1d'>>(own: T, other: LiveTrading | undefined): T {
+  const [had, all] = [own.volumeUsd1d, other?.volumeUsd1d];
+  if (!known(had) || !known(all) || !known(own.feesUsd1d) || !(had > 0) || all <= had || all > had * SAME_FEES) return own;
+  return { ...own, volumeUsd1d: all, feesUsd1d: (own.feesUsd1d * all) / had };
+}
+
+/**
  * The fees of the last 24 hours as the pool books them: what was traded, times its fee, times the share it leaves its
  * positions, both read from the pool. Against the books of 111 pools on 23.12.2026 this was off by 1 % in the middle
  * and by 6 % for every tenth, where the sources were off by 39 to 51 % for every tenth (Uniswap V4's protocol share

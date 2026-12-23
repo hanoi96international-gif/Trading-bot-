@@ -195,17 +195,35 @@ test("a Raydium pool read for the finder: its API names the pool, ticks and liqu
                 mintB: { address: r.mintB, symbol: r.symbolB },
                 feeRate: r.feeRate / 1_000_000,
                 tvl: r.tvlUsd,
+                config: { protocolFeeRate: 120_000, fundFeeRate: 40_000 },
+                day: { volume: 1_000_000, volumeFee: 400 },
               },
             ],
           },
         }
-      : undefined;
+      : url.startsWith('https://api.geckoterminal.com/api/v2/networks/solana/pools/multi/') && gecko !== undefined
+        ? { data: [{ attributes: { address: r.pool, volume_usd: { h6: '100000', h24: gecko } } }] }
+        : undefined;
+  let gecko: string | undefined;
   // without Jupiter's prices: USDC counts as a dollar
   const { positions } = positionsWith({ api });
   const depth = (await positions.poolDepth('raydium', WSOL_MINT, USDC_MINT, { feeRate: r.feeRate, tvlUsd: r.tvlUsd })) as PoolDepth;
   assert.equal(depth.decimals0, 9);
   assert.equal(depth.decimals1, 6);
   assert.equal(depth.usd1, 1);
+  // the liquidity's 84 % of the day's fees; GeckoTerminal counts trades Raydium's own statistics miss
+  const fees = async () => {
+    const read = (await positionsWith({ api }).positions.poolDepth('raydium', WSOL_MINT, USDC_MINT, { feeRate: r.feeRate, tvlUsd: r.tvlUsd })) as PoolDepth;
+    return Math.round(read.live!.feesUsd1d!);
+  };
+  assert.equal(await fees(), 336, 'GeckoTerminal antwortet nicht');
+  gecko = '1300000';
+  assert.equal(await fees(), 437);
+  gecko = '900000';
+  assert.equal(await fees(), 336, 'weniger als Raydium selbst');
+  gecko = '2500000';
+  assert.equal(await fees(), 336, 'mehr als das Doppelte: eine der beiden ist falsch');
+  gecko = undefined;
   const root = Number(depth.sqrtPriceX96) / 2 ** 96;
   const solUsd = root * root * 10 ** (9 - 6);
   assert.ok(solUsd > 50 && solUsd < 1_000, `SOL ${solUsd} $`);
