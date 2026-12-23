@@ -4867,11 +4867,18 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     await crossSwitch.click();
     await dialog.getByRole('button', { name: 'Modus Automatisch' }).click();
     await shot('38m-pool-wechsler');
+    await moveTo((await tick()) - 500, 50);
     const switchCount = (await savedBots()).length;
     await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
     const switcher = await added(switchCount + 1);
     assert.equal(switcher.kind, 'switch');
-    // first look: better since now; after 5 seconds the move (exit, then the new position in the CL50 pool)
+    // nobody arbitrages the pools here: the CL50 pool stands 5 % beside the market (moved so above). A deposit there would
+    // lose that much, so the switcher stays and says why, and the old position is not touched
+    await until('kein Umzug in einen Pool neben dem Markt', async () => /Dorthin zieht er nicht um: Der Preis im Pool liegt etwa [\d,]+ % (unter|über) dem Marktpreis/.test(((await botState(switcher.id)).note ?? '').replace(/[\u00a0\u202f]/g, ' ')), 120);
+    assert.equal((await d.npm.positions(oldId)).liquidity, oldLiquidity, 'die alte Position bleibt, wie sie ist');
+    assert.ok(JSON.parse((await storage()).einstellungen!).slots.some((slot: { id: string }) => slot.id === moving!.id), 'und in der App');
+    await moveTo(await tick(), 50);
+    // at the market's price the move goes on (exit, then the new position in the CL50 pool)
     await until('Umzug fertig', async () => (await history(switcher.id)).some((line) => /^ok\|WETH\/USDC ist umgezogen: neue Position #\d+ in Aero CL50/.test(line)), 240).catch(async (error: Error) => {
       console.log((await history(switcher.id)).join('\n'), (await botState(switcher.id)).note);
       throw error;
