@@ -30,8 +30,8 @@ Token, gegen bekannte sind es etwa 2.600 $.
 
 ## Nachgeprüft am 23.12.2026: noch immer nicht alles, aber fast alles Handelbare
 
-Anlass: die Frage des Nutzers, ob jetzt wirklich alles enthalten ist, und drei ETFs aus Sparplänen (iShares Core MSCI World, iShares AI
-Infrastructure, VanEck Quantum Computing). Verglichen mit CoinGecko (4.117 Token der Emittenten), Jupiter, den Verträgen von
+Gesucht wurden auch drei bekannte europäische ETFs (iShares Core MSCI World, iShares AI Infrastructure, VanEck Quantum
+Computing). Verglichen mit CoinGecko (4.117 Token der Emittenten), Jupiter, den Verträgen von
 Coinbase und Robinhood und neu mit **DefiLlamas Liste der „Real World Assets“** (8.987 Einträge, die größte Liste).
 
 - **Die drei ETFs gibt es nicht als Token.** Einzige Spur: Ondo hat für die US-Variante des MSCI World (URTH) den Token **URTHon** angelegt
