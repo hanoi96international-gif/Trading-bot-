@@ -13,6 +13,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PersistableBundle;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.webkit.JavascriptInterface;
@@ -30,6 +31,7 @@ import java.util.concurrent.Executors;
 final class NativeBridge {
     private static final ExecutorService HTTP = Executors.newFixedThreadPool(4);
     private static final int NOTIFICATION_REQUEST = 1;
+    private static final long SECRET_CLIP_MS = 60_000L;
 
     private final EngineHost host;
     private final Context app;
@@ -282,6 +284,44 @@ final class NativeBridge {
             ClipboardManager clipboard = app.getSystemService(ClipboardManager.class);
             clipboard.setPrimaryClip(ClipData.newPlainText("Conan Money", text));
         });
+    }
+
+    /** A key or a seed phrase: hidden in the preview of the clipboard, and gone from it after a minute. */
+    @JavascriptInterface
+    public void copySecret(String text) {
+        if (text == null) return;
+        main.post(() -> {
+            ClipboardManager clipboard = app.getSystemService(ClipboardManager.class);
+            ClipData clip = ClipData.newPlainText("Conan Money", text);
+            PersistableBundle extras = new PersistableBundle();
+            extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
+            clip.getDescription().setExtras(extras);
+            clipboard.setPrimaryClip(clip);
+            main.postDelayed(() -> {
+                if (Build.VERSION.SDK_INT >= 28) clipboard.clearPrimaryClip();
+                else clipboard.setPrimaryClip(ClipData.newPlainText("", ""));
+            }, SECRET_CLIP_MS);
+        });
+    }
+
+    @JavascriptInterface
+    public void share(String text) {
+        if (text == null) return;
+        main.post(() -> open(Intent.createChooser(
+                new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text),
+                app.getString(R.string.share_title)), null));
+    }
+
+    /** The link or shared text the app was opened with, once (null: none). */
+    @JavascriptInterface
+    public String takeLink() {
+        return host.takeLink();
+    }
+
+    /** A short feel of the phone: "tick" (a choice), "ok" (done), "error" (refused). */
+    @JavascriptInterface
+    public void haptic(String kind) {
+        main.post(() -> host.haptic(kind));
     }
 
     // ---------------------------------------------------------------- browser (aero.xyz)

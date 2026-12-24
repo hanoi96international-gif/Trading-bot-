@@ -48,6 +48,8 @@ test('links: WalletConnect, also wrapped in the link of another wallet, and web 
   assert.deepEqual(readLink(`https://metamask.app.link/wc?uri=${encodeURIComponent(uri)}`), { kind: 'walletconnect', uri });
   assert.deepEqual(readLink(`conanmoney://wc?uri=${encodeURIComponent(uri)}`), { kind: 'walletconnect', uri });
   assert.deepEqual(readLink('https://aero.xyz/swap?x=1'), { kind: 'page', url: 'https://aero.xyz/swap?x=1' });
+  assert.deepEqual(readLink('conanmoney://aktion/senden'), { kind: 'action', action: 'senden' });
+  assert.equal(readLink('conanmoney://aktion/loeschen').kind, 'unknown');
   assert.equal(readLink('http://aero.xyz').kind, 'unknown');
   assert.equal(readLink('javascript:alert(1)').kind, 'unknown');
 });

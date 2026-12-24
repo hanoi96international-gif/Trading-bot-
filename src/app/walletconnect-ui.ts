@@ -179,6 +179,25 @@ export class WalletConnectView {
 
   // ---------------------------------------------------------------- connecting
 
+  /** A scanned code or an opened link: connects like the dialog does with a pasted one. */
+  async connectLink(uri: string): Promise<void> {
+    if (!this.hooks.projectId()) {
+      this.projectDialog(true);
+      return;
+    }
+    if (!this.hooks.evmAddress()) {
+      this.hooks.toast('Richte zuerst die Wallet der App ein.', true);
+      return;
+    }
+    try {
+      parsePairingUri(uri);
+      this.hooks.toast('Mit der Seite gekoppelt. Gleich fragt sie nach der Verbindung …');
+      await this.client.pair(uri);
+    } catch (error) {
+      this.hooks.toast(`WalletConnect: ${(error as Error).message}`, true);
+    }
+  }
+
   /** "Mit einer Seite verbinden": the link from the page (pasted or typed). */
   connectDialog(): void {
     if (!this.hooks.projectId()) {

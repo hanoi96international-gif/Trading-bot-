@@ -43,6 +43,8 @@ export interface AccountsHooks {
   confirmOwner(title: string): Promise<boolean>;
   setSecure(secure: boolean): void;
   copyText(text: string): void;
+  /** The clipboard for secrets (Android hides and empties it after a minute). */
+  copySecret(text: string): void;
   secretField(rows: number, placeholder: string, label: string): HTMLTextAreaElement;
   receive(address: string, account: Account): void;
   send(purse: Purse): void;
@@ -335,8 +337,8 @@ export class AccountsView {
       [h('p', { class: 'alert bad small' }, warning), content],
       'Kopieren',
       () => {
-        this.hooks.copyText(text);
-        this.hooks.toast('Kopiert. Lösch es gleich wieder aus der Zwischenablage.');
+        this.hooks.copySecret(text);
+        this.hooks.toast('Kopiert. Nach einer Minute leert Android die Zwischenablage, sonst lösch es selbst.');
         return false;
       },
       () => {

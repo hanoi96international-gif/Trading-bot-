@@ -51,6 +51,8 @@ interface AppApi {
   onFrozen?(from: number, to: number): void;
   /** Back button: true if the page closed a dialog. */
   onBack(): boolean;
+  /** The app was opened with a link, a shortcut or a shared text (platform.takeLink). */
+  onLink?(): void;
   /** Wallet request of aero.xyz in the app's browser; answered with AeroNative.walletRespond(id, …). */
   walletRequest?(id: number, origin: string, request: string): void;
   /** The browser was closed (back to the app). */
@@ -509,6 +511,7 @@ function run(root: HTMLElement, platform: AppPlatform): void {
       if (open.length) ui.update();
     },
     onBack: () => ui.back(),
+    onLink: () => ui.openedLink(),
     walletRequest,
     onBrowserClosed: () => ui.browserClosed(),
     onUpdate: () => ui.updateChanged(),

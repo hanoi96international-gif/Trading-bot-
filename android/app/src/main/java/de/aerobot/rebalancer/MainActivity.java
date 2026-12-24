@@ -68,12 +68,29 @@ public final class MainActivity extends Activity {
         host.attach(this, frame);
         coverIfLocked();
         // only when the app really starts, not when Android recreates the screen (e.g. after a change of the language)
-        if (state == null) showIntro();
+        if (state == null) {
+            showIntro();
+            openedWith(getIntent());
+        }
         if (Build.VERSION.SDK_INT >= 33) {
             backCallback = this::back;
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
         }
+    }
+
+    /** A link, a shortcut or shared text: handed to the page, which opens the form for it. */
+    private void openedWith(Intent intent) {
+        if (intent == null) return;
+        if (Intent.ACTION_VIEW.equals(intent.getAction())) host.openLink(intent.getDataString());
+        else if (Intent.ACTION_SEND.equals(intent.getAction())) host.openLink(intent.getStringExtra(Intent.EXTRA_TEXT));
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        openedWith(intent);
     }
 
     private int dp(int value) {
@@ -243,6 +260,7 @@ public final class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == EngineHost.CAMERA_REQUEST) host.onCameraAnswer();
         host.onResume();
     }
 

@@ -26,10 +26,13 @@ export type Scanned =
     }
   | { kind: 'walletconnect'; uri: string }
   | { kind: 'page'; url: string }
+  /** The app's own shortcuts (long press on its icon). */
+  | { kind: 'action'; action: AppAction }
   /** Looks like a seed phrase or a private key: the app says so and forgets it. */
   | { kind: 'secret' }
   | { kind: 'unknown'; reason: string };
 
+export type AppAction = 'senden' | 'empfangen' | 'scannen' | 'tauschen';
 const NAME = /^(?=.{4,255}$)(?:[\p{L}\p{N}_-]+\.)+[a-z]{2,}$/iu;
 const MAX_LABEL = 80;
 
@@ -39,6 +42,8 @@ export function readLink(input: string): Scanned {
   if (looksSecret(text)) return { kind: 'secret' };
   const uri = walletConnectOf(text);
   if (uri) return { kind: 'walletconnect', uri };
+  const action = /^conanmoney:\/\/aktion\/(senden|empfangen|scannen|tauschen)\/?$/i.exec(text)?.[1];
+  if (action) return { kind: 'action', action: action.toLowerCase() as AppAction };
   if (/^ethereum:/i.test(text)) return ethereumLink(text.slice('ethereum:'.length));
   if (/^solana:/i.test(text)) return solanaLink(text.slice('solana:'.length));
   if (/^0x[0-9a-f]{40}$/i.test(text)) {

@@ -13,4 +13,10 @@
     <!-- start screen (MainActivity) and the description of the logo for screen readers -->
     <string name="intro_title" translatable="false">Conan Money</string>
     <string name="logo_description">Logo von Conan Money</string>
+    <!-- long press on the app's icon (xml/shortcuts.xml) -->
+    <string name="shortcut_send">Senden</string>
+    <string name="shortcut_receive">Empfangen</string>
+    <string name="shortcut_scan">QR-Code scannen</string>
+    <string name="shortcut_swap">Tauschen</string>
+    <string name="share_title">Teilen</string>
 </resources>

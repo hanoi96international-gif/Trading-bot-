@@ -30,6 +30,8 @@ import {
   verifyTypedData,
 } from 'ethers';
 import { KEYS, TestWallet, createPool, deploy, deployAero } from './deploy.ts';
+import qrcode from 'qrcode-generator';
+import { tmpdir } from 'node:os';
 import { unpackKeys } from '../src/app/vault-secret.ts';
 import { decodeBase58, decodeBase64, encodeBase58, encodeBase64, u64Bytes } from '../src/solana/base.ts';
 import { exportPrivateKey, newSolanaKeypair, solanaFromMnemonic } from '../src/solana/keys.ts';
@@ -570,6 +572,17 @@ function fakeNative({ contractsJson, finderTokensJson, searchedKey }: { contract
       // the test does not wait the real interval
       if (w.__bot.enabled) w.__alarm = setTimeout(() => w.aeroApp?.onAlarm(), Math.min(seconds, 2) * 1000);
     },
+    takeLink: () => {
+      const link = (window as any).__link ?? null;
+      (window as any).__link = undefined;
+      return link;
+    },
+    haptic: (kind: string) => {
+      ((window as any).__haptics ??= []).push(kind);
+    },
+    copySecret: (text: string) => {
+      (window as any).__secretCopied = text;
+    },
     setSecure: (secure: boolean) => {
       w.__secure = secure;
     },
@@ -642,7 +655,13 @@ function fakeNative({ contractsJson, finderTokensJson, searchedKey }: { contract
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
-const browser = await chromium.launch();
+// the camera of the scanner: a film of one still picture with a QR code (Chromium plays it as the device's camera)
+const QR_RECEIVER = new Wallet(KEYS[6]!).address;
+const CAMERA_FILM = join(tmpdir(), `conan-kamera-${process.pid}.y4m`);
+writeFileSync(CAMERA_FILM, qrFilm(`ethereum:${QR_RECEIVER}@8453?value=0.25e18`));
+const browser = await chromium.launch({
+  args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${CAMERA_FILM}`],
+});
 const context = await browser.newContext({
   viewport: { width: 412, height: 915 },
   deviceScaleFactor: 2,
@@ -652,6 +671,21 @@ const context = await browser.newContext({
 // like the Android app: only the page's own files, nothing from the internet
 await context.route('**/*', (route: any) => route.abort());
 // a grey round picture: stands in for the logo Logos.java fetches for /logo?src=… (protocols, tokens from the net)
+/** A y4m film (640 × 480, grey) that shows `text` as a QR code. */
+function qrFilm(text: string): Buffer {
+  const [width, height, size] = [640, 480, 8];
+  const code = qrcode(0, 'M');
+  code.addData(text);
+  code.make();
+  const count = code.getModuleCount();
+  const luma = Buffer.alloc(width * height, 225);
+  const [left, top] = [Math.floor((width - count * size) / 2), Math.floor((height - count * size) / 2)];
+  for (let y = 0; y < count * size; y++) {
+    for (let x = 0; x < count * size; x++) if (code.isDark(Math.floor(y / size), Math.floor(x / size))) luma[(top + y) * width + left + x] = 25;
+  }
+  const frame = Buffer.concat([Buffer.from('FRAME\n'), luma, Buffer.alloc((width * height) / 2, 128)]);
+  return Buffer.concat([Buffer.from(`YUV4MPEG2 W${width} H${height} F10:1 Ip A1:1 C420\n`), frame, frame, frame]);
+}
 const LOGO_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAA5klEQVR42u2aQQ6EIAxF6T+uC08wS0/gYq47riaZTBQLFvnFdqvS9+ATE1SSYc2v90dz37pMYtVT7oJuJSM9oC1lwAJfO7YwgF9ZDTDCl/QEI3xJb7DCaxnADK9hATv8GRM8wOfYkJwXvMz+ESM8we+xjhUhtwKe4vMfo4hQ7xKP8Rn3RRYCIRACIRACzxOwPGi9u9ZlkogQhYDHGH2ZI0I0Ap5i9MuKowse4MfcA8yrsMcG7Y2M8NkIMUnkWFD7IAO8ahP3lND0htVAPeBTqvhS3/ogrHSy0LpB67Gf+bPHVRnLVdwA5cVx2qDMFasAAAAASUVORK5CYII=', 'base64');
 const logoRequests: string[] = [];
 await context.route(`${ORIGIN}/**`, (route: any) => {
@@ -2855,6 +2889,31 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   await dialog.getByText('Das sieht nach einem privaten Schlüssel').waitFor();
   await dialog.getByRole('button', { name: 'Abbrechen' }).click();
 
+  // the camera: the scanned payment request fills the form; nothing is sent by it
+  await page.getByRole('button', { name: 'Scannen' }).click();
+  await page.locator('.scanner').waitFor();
+  await until('Code gelesen', async () => (await dialog.getByLabel('Empfänger').count()) === 1, 30);
+  assert.equal(await page.locator('.scanner').count(), 0, 'Kamera wieder zu');
+  assert.equal(await dialog.getByLabel('Empfänger').inputValue(), friend);
+  assert.equal(await dialog.getByLabel('Betrag', { exact: true }).inputValue(), '0,25');
+  assert.match(await dialog.locator('.send-known').innerText(), /Oma Erna/);
+  assert.ok(((await page.evaluate(() => (window as any).__haptics)) as string[]).includes('ok'));
+  await dialog.getByRole('button', { name: 'Abbrechen' }).click();
+  // opened from outside: a shortcut of the icon, a payment link, a link that wants more than a transfer
+  const openLink = (link: string) =>
+    page.evaluate((text) => {
+      (window as any).__link = text;
+      (window as any).aeroApp.onLink();
+    }, link);
+  await openLink('conanmoney://aktion/empfangen');
+  await dialog.getByText('Empfangen auf Konto 2').waitFor();
+  await openLink(`ethereum:${friend}@8453?value=1e16`);
+  await until('Link übernommen', async () => (await dialog.getByLabel('Betrag', { exact: true }).inputValue().catch(() => '')) === '0,01', 10);
+  await dialog.getByRole('button', { name: 'Abbrechen' }).click();
+  await openLink(`ethereum:${usdcAddress}@8453/approve?address=${friend}&uint256=1e30`);
+  await page.getByText('Der Link verlangt den Aufruf „approve“').waitFor();
+  assert.equal(await dialog.count(), 0, 'ein fremder Aufruf öffnet nichts');
+
   // its key only after fingerprint or PIN; renamed and taken out of the app again
   await page.locator('.account-pill').click();
   await dialog.getByRole('button', { name: 'Konto 2 bearbeiten' }).click();
@@ -2865,6 +2924,8 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   await dialog.getByRole('button', { name: 'Sparkonto bearbeiten' }).click();
   await dialog.getByRole('button', { name: 'Schlüssel anzeigen' }).click();
   await dialog.getByText(second.privateKey).waitFor();
+  await dialog.getByRole('button', { name: 'Kopieren' }).click();
+  assert.equal(await page.evaluate(() => (window as any).__secretCopied), second.privateKey, 'als Geheimnis kopiert');
   assert.equal(((await page.evaluate(() => (window as any).__auths)) as string[]).at(-1), 'Schlüssel anzeigen');
   await dialog.getByRole('button', { name: 'Fertig' }).click();
   await page.locator('.account-pill').click();

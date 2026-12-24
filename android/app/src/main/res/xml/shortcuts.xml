@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="senden"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_send"
+        android:shortcutShortLabel="@string/shortcut_send">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="conanmoney://aktion/senden"
+            android:targetClass="de.aerobot.rebalancer.MainActivity"
+            android:targetPackage="de.aerobot.rebalancer" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="empfangen"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_receive"
+        android:shortcutShortLabel="@string/shortcut_receive">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="conanmoney://aktion/empfangen"
+            android:targetClass="de.aerobot.rebalancer.MainActivity"
+            android:targetPackage="de.aerobot.rebalancer" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="scannen"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_scan"
+        android:shortcutShortLabel="@string/shortcut_scan">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="conanmoney://aktion/scannen"
+            android:targetClass="de.aerobot.rebalancer.MainActivity"
+            android:targetPackage="de.aerobot.rebalancer" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="tauschen"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_swap"
+        android:shortcutShortLabel="@string/shortcut_swap">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="conanmoney://aktion/tauschen"
+            android:targetClass="de.aerobot.rebalancer.MainActivity"
+            android:targetPackage="de.aerobot.rebalancer" />
+    </shortcut>
+</shortcuts>

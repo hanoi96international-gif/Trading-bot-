@@ -65,6 +65,8 @@ export interface KeyVault {
   clear(): void;
 }
 
+export type Haptic = 'tick' | 'ok' | 'error';
+
 export interface AppPlatform extends Platform {
   vault: KeyVault;
   backgroundStatus(): BackgroundStatus | undefined;
@@ -94,6 +96,14 @@ export interface AppPlatform extends Platform {
   /** Blocks screenshots and the preview in the app switcher (while a key is typed in). */
   setSecure(secure: boolean): void;
   openUrl(url: string): void;
+  /** The clipboard for a key or a seed phrase: hidden in its preview, gone after a minute. Unset in older versions. */
+  copySecret?(text: string): void;
+  /** "Teilen" of the system. */
+  share?(text: string): void;
+  /** The link, shortcut or shared text the app was opened with, once. */
+  takeLink?(): string | undefined;
+  /** A short feel of the phone: a choice, something done, something refused. */
+  haptic?(kind: Haptic): void;
   /** Pool finder: DefiLlama's yields list, filtered by the Java side (JSON array); unset in old app versions. */
   yieldPools?(timeoutMs: number): Promise<HttpResponse>;
   /** GET or POST (JSON) to an API: bridge quotes (Relay), swap routes (KyberSwap); unset before version 1.8. */
@@ -173,6 +183,10 @@ export interface AeroNativeBridge {
   /** Answers later through window.__aeroConfirm(id, approved). */
   walletConfirm(id: number, request: string): void;
   toast(text: string): void;
+  copySecret?(text: string): void;
+  share?(text: string): void;
+  takeLink?(): string | null;
+  haptic?(kind: string): void;
   updateStatus?(): string;
   updateCheck?(): void;
   updateInstall?(): void;
@@ -328,6 +342,10 @@ export function nativePlatform(bridge: AeroNativeBridge | undefined = window.Aer
       if (/^https:\/\//.test(url)) bridge.openUrl(url);
     },
     copyText: (text) => bridge.copyText(text),
+    copySecret: typeof bridge.copySecret === 'function' ? (text) => bridge.copySecret!(text) : undefined,
+    share: typeof bridge.share === 'function' ? (text) => bridge.share!(text) : undefined,
+    takeLink: typeof bridge.takeLink === 'function' ? () => bridge.takeLink!() ?? undefined : undefined,
+    haptic: typeof bridge.haptic === 'function' ? (kind) => bridge.haptic!(kind) : undefined,
     saveFile: bridge.saveFile
       ? async (name, mime, text) => (await call((id) => bridge.saveFile!(id, name, mime, text), FILE_DIALOG_MS)).status === 200
       : undefined,

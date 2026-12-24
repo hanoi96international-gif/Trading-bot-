@@ -1,16 +1,22 @@
 package de.aerobot.rebalancer;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Context;
 import android.content.MutableContextWrapper;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
+import android.view.HapticFeedbackConstants;
 import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.WindowManager;
 import android.webkit.ConsoleMessage;
+import android.webkit.PermissionRequest;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -49,6 +55,12 @@ final class EngineHost {
     private final BrowserPane browser = new BrowserPane(this);
     /** Why the page was started again (a check that hung): the new page writes it into its log. */
     private volatile String restartNote;
+    static final int CAMERA_REQUEST = 7;
+    private static final int LINK_MAX = 4096;
+    /** The page wants the camera (scanner) and Android asks the user. */
+    private PermissionRequest camera;
+    /** What the app was opened with (a payment link, WalletConnect, a shortcut, shared text) until the page takes it. */
+    private volatile String link;
 
     /** The host of the app process (any thread), see {@link AeroApp}. */
     static EngineHost get(Context context) {
@@ -116,6 +128,16 @@ final class EngineHost {
                     Log.w(TAG, message.message() + " (" + message.sourceId() + ":" + message.lineNumber() + ")");
                 }
                 return true;
+            }
+
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                main.post(() -> askCamera(request));
+            }
+
+            @Override
+            public void onPermissionRequestCanceled(PermissionRequest request) {
+                if (camera == request) camera = null;
             }
         });
         view.addJavascriptInterface(new NativeBridge(this), "AeroNative");
@@ -206,6 +228,63 @@ final class EngineHost {
         Activity visible = activity;
         if (visible != null && frame != null) attach(visible, frame);
         else if (Prefs.enabled(app)) ensure();
+    }
+
+    /** The page's scanner opens the camera: nothing else of the phone, and only for the app's own page. */
+    private void askCamera(PermissionRequest request) {
+        String[] wanted = request.getResources();
+        Uri origin = request.getOrigin();
+        boolean own = origin != null && "https".equals(origin.getScheme()) && Assets.HOST.equals(origin.getHost());
+        boolean video = wanted.length == 1 && PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(wanted[0]);
+        Activity visible = activity;
+        if (!own || !video || visible == null) {
+            request.deny();
+            return;
+        }
+        if (cameraAllowed()) {
+            request.grant(wanted);
+            return;
+        }
+        if (camera != null) camera.deny();
+        camera = request;
+        visible.requestPermissions(new String[] {Manifest.permission.CAMERA}, CAMERA_REQUEST);
+    }
+
+    private boolean cameraAllowed() {
+        return app.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** The user answered Android's question for the camera. */
+    void onCameraAnswer() {
+        PermissionRequest request = camera;
+        camera = null;
+        if (request == null) return;
+        if (cameraAllowed()) request.grant(request.getResources());
+        else request.deny();
+    }
+
+    /** The app was opened with a link or a shared text: the page takes it when it is ready (main thread). */
+    void openLink(String text) {
+        if (text == null || text.isEmpty() || text.length() > LINK_MAX) return;
+        link = text;
+        evaluate("window.aeroApp&&window.aeroApp.onLink&&window.aeroApp.onLink()");
+    }
+
+    /** Any thread. */
+    String takeLink() {
+        String text = link;
+        link = null;
+        return text;
+    }
+
+    /** Main thread. */
+    void haptic(String kind) {
+        WebView view = webView;
+        if (view == null || !visible()) return;
+        int effect = HapticFeedbackConstants.CLOCK_TICK;
+        if ("ok".equals(kind)) effect = Build.VERSION.SDK_INT >= 30 ? HapticFeedbackConstants.CONFIRM : HapticFeedbackConstants.VIRTUAL_KEY;
+        else if ("error".equals(kind)) effect = Build.VERSION.SDK_INT >= 30 ? HapticFeedbackConstants.REJECT : HapticFeedbackConstants.LONG_PRESS;
+        view.performHapticFeedback(effect);
     }
 
     /** Any thread. */

@@ -171,7 +171,8 @@ import { type Account, Accounts, type WalletSigner } from './accounts.ts';
 import { AccountsView, type Purse } from './accounts-ui.ts';
 import { AddressBook } from './address-book.ts';
 import { SendView } from './send-ui.ts';
-import type { Scanned } from './payment-link.ts';
+import { type AppAction, type Scanned, readLink } from './payment-link.ts';
+import { Scanner, canScan } from './scanner.ts';
 import { APP_PROJECT_ID, WalletConnectView, type WalletConnectViewHooks } from './walletconnect-ui.ts';
 import { JupiterAccess } from './jupiter.ts';
 import { Proven } from './unproven.ts';
@@ -495,6 +496,7 @@ export class AppUi {
   private readonly accountsView: AccountsView;
   private readonly addressBook: AddressBook;
   private readonly sendView: SendView;
+  private readonly scanner: Scanner;
   /** Swaps and new positions from the wallet. */
   private readonly trader: Trader;
   /** APR by range of the shown pools without a gauge (their liquidity read in the background). */
@@ -695,6 +697,7 @@ export class AppUi {
     });
     this.accounts = new Accounts({ vault: platform.vault, storage: platform.storage });
     this.addressBook = new AddressBook(platform.storage);
+    this.scanner = new Scanner(this.root);
     this.sendView = new SendView({
       book: this.addressBook,
       accounts: () => this.accounts.list(),
@@ -702,6 +705,7 @@ export class AppUi {
       toast: (text, error) => this.toast(text, error),
       authenticate: (title) => this.authenticate(title),
       route: (scanned) => this.openScanned(scanned),
+      scan: canScan() ? (onText) => this.scan(onText) : undefined,
       log: (level, text) => {
         hooks.log.push(level, undefined, text);
         hooks.log.flush();
@@ -726,6 +730,7 @@ export class AppUi {
       confirmOwner: (title) => (platform.lockStatus()?.available ? platform.authenticate(title) : Promise.resolve(true)),
       setSecure: (secure) => platform.setSecure(secure || !this.engine),
       copyText: (text) => platform.copyText(text),
+      copySecret: (text) => (platform.copySecret ?? platform.copyText)(text),
       secretField: (rows, placeholder, label) => secretField(rows, placeholder, label),
       receive: (address, account) => this.receiveDialog(address, account),
       send: (purse) => this.sendView.open(purse),
@@ -1404,6 +1409,7 @@ export class AppUi {
     this.refreshLive(0);
     this.autoFindPositions();
     this.walletConnect?.wake();
+    setTimeout(() => this.openedLink(), 0);
   }
 
   /**
@@ -3484,8 +3490,42 @@ export class AppUi {
     if (scanned.kind === 'pay' && scanned.family === 'evm') this.sendView.open(this.purse(), scanned);
     else if (scanned.kind === 'pay') this.toast('Das ist eine Solana-Adresse. Senden auf Solana geht über die Karte „Solana“ auf der Übersicht.', true);
     else if (scanned.kind === 'secret') this.toast('Das sieht nach einem privaten Schlüssel oder einer Seed-Phrase aus. Zeig so etwas niemandem.', true);
-    else if (scanned.kind === 'page') this.openPage(scanned.url);
+    else if (scanned.kind === 'walletconnect') {
+      this.closeDialog(false);
+      void this.walletConnect?.connectLink(scanned.uri);
+    } else if (scanned.kind === 'page') this.confirm('Seite öffnen?', scanned.url, 'Öffnen', () => this.openPage(scanned.url));
+    else if (scanned.kind === 'action') this.startAction(scanned.action);
     else if (scanned.kind === 'unknown') this.toast(scanned.reason, true);
+  }
+
+  /** A shortcut of the app's icon. */
+  private startAction(action: AppAction): void {
+    if (action === 'tauschen') {
+      this.openSwapTab('swap');
+      return;
+    }
+    this.showTab('start');
+    if (action === 'senden') this.sendView.open(this.purse());
+    else if (action === 'empfangen') this.receiveDialog(this.purse().account.address, this.purse().account);
+    else this.scan((text) => this.openScanned(readLink(text)));
+  }
+
+  /** The app was opened with a link, a shortcut or a shared text (now, or before the page was ready). */
+  openedLink(): void {
+    // without a wallet there is nothing it could be used with yet
+    if (!this.engine) return;
+    const text = this.hooks.platform.takeLink?.();
+    if (text) this.openScanned(readLink(text));
+  }
+
+  private scan(onText: (text: string) => void): void {
+    this.scanner.open(
+      (text) => {
+        this.hooks.platform.haptic?.('ok');
+        onText(text);
+      },
+      (problem) => this.toast(problem, true),
+    );
   }
 
   // ---------------------------------------------------------------- swap and new position
@@ -4438,7 +4478,14 @@ export class AppUi {
             icon('copy'),
           ),
       ),
-      status.chains.length ? chains : h('p', { class: 'small muted' }, 'noch keine Position'),
+      h(
+        'div',
+        { class: 'top-row second' },
+        status.chains.length ? chains : h('p', { class: 'small muted' }, 'noch keine Position'),
+        canScan()
+          ? h('button', { type: 'button', class: 'secondary small-button scan-button', onclick: () => this.scan((text) => this.openScanned(readLink(text))) }, icon('scan'), 'Scannen')
+          : null,
+      ),
       status.networkError ? h('p', { class: 'error small' }, `Netzwerk: ${status.networkError}`) : null,
     );
   }
@@ -8073,6 +8120,10 @@ export class AppUi {
 
   /** Back button of the phone: closes an open dialog. True if there was one. */
   back(): boolean {
+    if (this.scanner.isOpen) {
+      this.scanner.close();
+      return true;
+    }
     if (this.dialog) {
       this.closeDialog(!this.dialogKeepsPage);
       return true;
