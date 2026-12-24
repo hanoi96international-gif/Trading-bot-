@@ -304,6 +304,15 @@ export class PriceOracle {
     for (const token of [token0, token1]) this.prices.delete(token);
   }
 
+  /** A test chain wears the number of a real one, with a wrapped coin of its own: that one is the anchor there. */
+  useWrappedGas(address: string): void {
+    const weth = getAddress(address);
+    if (!this.gasInEth || this.weth === weth) return;
+    this.weth = weth;
+    this.anchors += 1;
+    this.prices.clear();
+  }
+
   /** Address of wrapped ETH, to value gas; undefined on chains not known to pay gas in ETH. */
   get gasWethAddress(): string | undefined {
     return this.gasInEth ? this.weth : undefined;

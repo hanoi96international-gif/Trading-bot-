@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type PnlSource, addSample, emptyStats, finalResult, joinStats, positionResult, profitAndLoss, resultTotal, successorScore, totalProfitAndLoss } from '../src/pnl.ts';
+import { type PnlSource, addSample, closeRecord, emptyStats, finalResult, joinStats, keepValue, positionResult, profitAndLoss, resultTotal, successorScore, sampleOf, totalProfitAndLoss } from '../src/pnl.ts';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -215,4 +215,51 @@ test('gas paid while no price was known is named, and kept when two records are 
   addSample(second, 101, start + HOUR);
   second.gasOpen = 0.001;
   assert.ok(Math.abs(joinStats(first, second)!.gasOpen! - 0.003) < 1e-12);
+});
+
+test('gas without a price stays in the total of all positions, by coin: never a zero', () => {
+  const at = Date.UTC(2026, 11, 1);
+  const source = (coin: string, gasOpen?: number): PnlSource => {
+    const stats = emptyStats('USD', at);
+    addSample(stats, 100, at);
+    if (gasOpen) stats.gasOpen = gasOpen;
+    return { stats, current: 100, coin };
+  };
+  const total = (list: PnlSource[]) => resultTotal({ list, value: 100, positions: list.length, ended: 0, skipped: 0, older: 0 }, at + HOUR)!;
+  assert.equal(total([source('ETH')]).gasOpen, undefined);
+  assert.deepEqual(total([source('ETH', 0.25), source('BNB', 0.5), source('ETH', 0.5)]).gasOpen, { ETH: 0.75, BNB: 0.5 });
+});
+
+test('the last value read is kept for a restart, but not saved at every look', () => {
+  const at = Date.UTC(2026, 11, 1);
+  const minute = 60_000;
+  const stats = emptyStats('USD', at);
+  addSample(stats, 1000, at);
+  assert.equal(keepValue(stats, sampleOf(stats, 1000, at)), true);
+  assert.equal(keepValue(stats, sampleOf(stats, 1001, at + minute)), false, 'kaum bewegt');
+  assert.equal(keepValue(stats, sampleOf(stats, 1040, at + 2 * minute)), true, 'deutlich bewegt');
+  assert.equal(keepValue(stats, sampleOf(stats, 1040, at + 6 * minute)), false);
+  assert.equal(keepValue(stats, sampleOf(stats, 1040, at + 7 * minute)), true, 'nach fünf Minuten');
+  // money taken out changes what the value means: kept at once
+  stats.payout += 1;
+  assert.equal(keepValue(stats, sampleOf(stats, 1039, at + 8 * minute)), true);
+  assert.equal(stats.samples.length, 1);
+  // after a restart: that value, not the first one
+  const saved = JSON.parse(JSON.stringify(stats)) as typeof stats;
+  const result = positionResult(saved, at + 30 * minute)!;
+  assert.equal(result.asOf, at + 8 * minute);
+  assert.equal(result.pnl.find((entry) => entry.key === 'gesamt')!.amount, 40);
+  // an ended position's last sample is its last value, also when only the saved record is left
+  const closed = closeRecord(saved);
+  assert.deepEqual(closed.samples.map((sample) => sample.v), [1000, 1039]);
+  assert.equal(closed.last, undefined);
+  assert.equal(finalResult(closed)!.amount, 40);
+  assert.equal(saved.samples.length, 1, 'eine Kopie');
+  // taken up by the position that follows, on the joined record's terms
+  const next = emptyStats('USD', at + HOUR);
+  addSample(next, 1039, at + HOUR);
+  keepValue(next, sampleOf(next, 1050, at + HOUR + minute));
+  const joined = joinStats(closed, next, true)!;
+  assert.equal(joined.last!.v, 1050);
+  assert.equal(joined.last!.p, 1);
 });

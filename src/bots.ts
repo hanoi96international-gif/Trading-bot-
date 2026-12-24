@@ -2032,6 +2032,8 @@ export function priceUsdText(value: number): string {
 }
 
 export function dollarText(value: number): string {
+  // (a cost of less than can be written is not nothing)
+  if (value !== 0 && Math.abs(value) < 0.005) return 'unter 0,01 $';
   return `${value.toLocaleString('de-DE', { minimumFractionDigits: value < 100 ? 2 : 0, maximumFractionDigits: value < 100 ? 2 : 0 })} $`;
 }
 

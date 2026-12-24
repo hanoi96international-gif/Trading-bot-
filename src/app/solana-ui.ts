@@ -225,7 +225,9 @@ function costBox(usdIn: number | undefined, usdOut: number | undefined): HTMLEle
   const cost = usdIn - usdOut;
   const share = (cost / usdIn) * 100;
   if (share < 0) return null;
-  const text = `Kostet etwa ${money(cost)} (${share.toLocaleString('de-DE', { maximumFractionDigits: 2 })}\u00a0%)`;
+  const percent = share.toLocaleString('de-DE', { maximumFractionDigits: 2 });
+  // (less than can be written is not nothing)
+  const text = cost < 0.005 ? 'Kostet weniger als 0,01 $' : `Kostet etwa ${money(cost)} (${/[1-9]/.test(percent) ? percent : 'unter 0,01'}\u00a0%)`;
   return h('p', { class: `solana-cost${share >= 1 ? ' high' : ''}` }, text);
 }
 

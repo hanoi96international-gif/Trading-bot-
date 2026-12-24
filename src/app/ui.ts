@@ -86,6 +86,7 @@ import { EtfView } from './rwa-ui.ts';
 import { BotRunner, exactWhenText } from './bot-runner.ts';
 import { type BotPosition, BotsView } from './bots-ui.ts';
 import { type GuardBot, type SwitchBot, botSummary } from '../bots.ts';
+import { signed } from '../signed.ts';
 import { sendTelegram } from '../notify.ts';
 import {
   type Child,
@@ -151,7 +152,7 @@ import { Heartbeat } from './heartbeat.ts';
 import { LEDGER_KINDS, Ledger, NATIVE_TOKEN, readEvmTransaction } from './ledger.ts';
 import { EURC, EURC_SOLANA, EURO_CHAIN, EuroRate, TAX_KEY, TaxView } from './tax-ui.ts';
 import { RESTART_NOTE_KEY, ToolsView } from './tools-ui.ts';
-import { PageMemory, SETTLE_MS } from './page-memory.ts';
+import { PageMemory, SETTLE_MS, TOGETHER_MS, asShown } from './page-memory.ts';
 import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos, pairSymbols, protocolLogoUrl, tokenAvatar, tokenLogoUrl } from './logos.ts';
 import type { PoolFinder, PoolFinderState } from './pool-finder.ts';
 import { RangeReader } from './range-reader.ts';
@@ -588,6 +589,8 @@ export class AppUi {
   private pnlPeriod = 'Gesamt';
   /** When the balances could not be read last (0: they could). */
   private balancesFailedAt = 0;
+  /** When the page was last drawn. */
+  private drawnAt = 0;
   /** The wallet's total over time (overview), the span shown, and when it was last written to the storage. */
   private worth?: WorthHistory;
   private worthSpan = '24 h';
@@ -1607,7 +1610,8 @@ export class AppUi {
   update(force = false): void {
     if (!this.engine || this.hidden() || this.dialog) return;
     // not under a finger and not while the page still scrolls: a new drawing would end the swipe and lose the tap
-    if (this.memory.busy()) {
+    // and what comes in together (balances, prices, bots at the end of a pass) in one drawing
+    if (this.memory.busy() || (!force && Math.abs(Date.now() - this.drawnAt) < TOGETHER_MS)) {
       this.updateLater(force);
       return;
     }
@@ -1721,9 +1725,10 @@ export class AppUi {
     const status = engine.status();
     const background = this.hooks.platform.backgroundStatus();
     const update = this.hooks.platform.updateStatus();
-    const signature = JSON.stringify(this.pageSignature(status, background, update));
+    const signature = JSON.stringify(this.pageSignature(status, background, update), asShown);
     if (!force && signature === this.signature) return;
     this.signature = signature;
+    this.drawnAt = Date.now();
     const scroll = pageScroller().scrollTop;
     this.memory.save();
     clear(this.main);
@@ -1890,7 +1895,7 @@ export class AppUi {
   }
 
   private reportBroken(what: string, error: unknown): void {
-    const text = `${what} lässt sich nicht anzeigen: ${errorText(error)}`;
+    const text = `${what} lässt sich nicht anzeigen. Es ist nichts verloren, nur die Anzeige scheitert. Technischer Grund: ${errorText(error)}`;
     if (this.brokenTold === text) return;
     this.brokenTold = text;
     this.hooks.log.push('warnung', undefined, text);
@@ -5669,7 +5674,7 @@ export class AppUi {
       chosen?.partial ? h('p', { class: 'small muted' }, `${chosen.label}: die Aufzeichnung ist jünger, also seit ihrem Beginn.`) : null,
       list.length > 1 ? periods : null,
       h('p', { class: 'small muted' }, `${parts.join(' · ')}. Mit Kursänderung, Gebühren und Rewards, abzüglich Gas.`),
-      earningsBox(total.earnings, 'USD'),
+      earningsBox(total.earnings, 'USD', { gasOpen: total.gasOpen }),
       total.older
         ? h(
             'p',
@@ -5850,7 +5855,7 @@ export class AppUi {
             note: now.finder,
           }),
         }),
-        resultBox(slot.result, { running: Boolean(bot.rebalance) }),
+        resultBox(slot.result, { running: Boolean(bot.rebalance), coin: chainInfo(slot.chainId)?.gasSymbol }),
         rewardsHero(view, slot.chainId),
         this.merklLine(slot, view),
         this.rangeBox(slot, view),
@@ -5858,7 +5863,7 @@ export class AppUi {
       ]);
     } else {
       // not read yet (right after a start of the app, a chain that does not answer): the result as last recorded
-      const box = resultBox(slot.result, { running: Boolean(bot?.rebalance) });
+      const box = resultBox(slot.result, { running: Boolean(bot?.rebalance), coin: chainInfo(slot.chainId)?.gasSymbol });
       if (box) card.appendChild(box);
       if (!slot.error && !slot.ending) card.appendChild(h('p', { class: 'muted' }, slot.lastError ? `Keine Verbindung zu ${slot.chainName}. Die App versucht es weiter.` : 'Daten werden gelesen …'));
     }
@@ -7453,7 +7458,7 @@ export class AppUi {
       .map((range) => netRange(range.below, rangeEarningApr(range.aero, range.fees, way), sigma, costs));
     const best = bestNetRange(rows);
     if (!best) return undefined;
-    const sign = (value: number) => `${value >= 0 ? '+' : '−'}${num(Math.abs(value), 0)} %`;
+    const sign = (value: number) => signed(value, `${num(Math.abs(value), 0)} %`);
     const text =
       `Netto nach den Verlusten durch Rebalances (Schwankung des Paars ${num(sigma * 100, 0)} % im Jahr, Kurse der letzten 7 Tage): ` +
       rows.map((row) => `±${num(row.percent)} % ${sign(row.net)} (${num(row.rebalances, 0)} Rebalances im Jahr)`).join(', ') +

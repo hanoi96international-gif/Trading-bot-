@@ -5,6 +5,7 @@ import { type Knowledge, type Lesson, type MistakeKind, PRIOR_WEEKS, REMEDIES } 
 import { signedPercent } from './bot-runner.ts';
 import { type Child, h, num } from './dom.ts';
 import { icon } from './icons.ts';
+import { signed } from '../signed.ts';
 
 const SWING_NAMES = ['ruhig', 'lebhaft', 'wild'] as const;
 
@@ -75,7 +76,7 @@ export function phaseMap(knowledge: Knowledge, cycle: CycleState): HTMLElement {
   );
 }
 
-const points = (share: number) => `${share >= 0 ? '+' : '−'}${num(Math.abs(share * 100), 1)}`;
+const points = (share: number) => signed(share, num(Math.abs(share * 100), 1));
 
 function lessonText(lesson: Lesson): Child[] {
   const tried = `an ${lesson.of} großen Coins geprüft: ${points(lesson.halves[0])} und ${points(lesson.halves[1])} Punkte im Jahr (frühere und spätere Hälfte), besser bei ${lesson.better}`;

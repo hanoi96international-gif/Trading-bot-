@@ -8,6 +8,16 @@
 export const HELD_MS = 10_000;
 /** After a touch or a scroll, a drawing that nobody asked for waits this long. */
 export const SETTLE_MS = 600;
+/** Changes of the background within this time after a drawing wait for the next one. */
+export const TOGETHER_MS = 700;
+/** Shares of a year or of the money put in: they move a little with every second that passes. */
+const RATES = new Set(['percent', 'apr', 'early']);
+
+/** For the page's signature: a number counts as it is shown. A digit nobody sees must not draw the page anew every two seconds. */
+export function asShown(key: string, value: unknown): unknown {
+  if (typeof value !== 'number' || Number.isInteger(value) || !Number.isFinite(value)) return value;
+  return RATES.has(key) ? Number(value.toFixed(Math.abs(value) < 0.01 ? 4 : 2)) : Number(value.toPrecision(8));
+}
 /**
  * A fling goes on with scroll events after the finger has left: they hold a drawing this long after the last touch.
  * Scrolls without a touch before (the app's own, a test's) hold nothing.

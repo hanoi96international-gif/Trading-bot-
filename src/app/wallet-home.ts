@@ -697,7 +697,10 @@ export class WalletHome {
           this.oracles.delete(chainId);
           return undefined;
         }
-        return new PriceOracle(provider, undefined, BigInt(chainId), undefined, sources, this.hooks.market?.(chainId));
+        const made = new PriceOracle(provider, undefined, BigInt(chainId), undefined, sources, this.hooks.market?.(chainId));
+        const { wrappedGas } = this.hooks.contracts;
+        if (wrappedGas && chainInfo(chainId)?.gasSymbol === 'ETH') made.useWrappedGas(wrappedGas);
+        return made;
       })();
       this.oracles.set(chainId, oracle);
     }

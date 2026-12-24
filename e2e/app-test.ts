@@ -1504,7 +1504,7 @@ const pageFaults = async (): Promise<string[]> =>
     for (const node of document.querySelectorAll('body *')) {
       if (node.children.length || !seen(node) || node.closest('script, style, svg')) continue;
       const text = (node.textContent ?? '').trim();
-      if (/\b(NaN|undefined|Infinity)\b|\[object |\bnull\b(?!;)/.test(text) && !/über null|lässt sich nicht anzeigen: /.test(text)) faults.push(`kein Wert: ${text.slice(0, 80)}`);
+      if (/\b(NaN|undefined|Infinity)\b|\[object |\bnull\b(?!;)/.test(text) && !/über null|Technischer Grund: /.test(text)) faults.push(`kein Wert: ${text.slice(0, 80)}`);
       if (/\b(\p{L}{4,}) \1\b/u.test(text)) faults.push(`doppeltes Wort: ${text.slice(0, 80)}`);
       if (/\bbis Block \d/.test(text) && !node.closest('.log')) faults.push(`Block statt Uhrzeit: ${text.slice(0, 80)}`);
       if (/(?<![\d.,#/v])0\.\d+ ?(ETH|WETH|USDC|SOL|\$|%)/.test(text)) faults.push(`Punkt statt Komma: ${text.slice(0, 80)}`);
@@ -1823,6 +1823,7 @@ await card.locator('.earnings-details summary').click();
   const value = (label: string) => Number(new RegExp(`${label}\\s+([+−-]?)([\\d.]+,\\d+)`).exec(parts)!.slice(1).join('').replace(/\./g, '').replace(',', '.').replace('−', '-'));
   // the lines add up to the result (each is rounded to a cent)
   assert.ok(Math.abs(value('Gegen nur halten') + value('Kursänderung der Token') - value('Gewinn/Verlust in dieser Zeit')) < 0.03, parts);
+  assert.match(parts, /Gas\s+−\d+,\d+ \$/, `der Rebalance hat Gas gekostet: ${parts}`);
 }
 await shot('4-nach-rebalance');
 const notes: string[] = await page.evaluate(() => (window as any).__notifications);
@@ -1855,6 +1856,8 @@ assert.equal(await gauge['earned(address,uint256[])']!(bot.address, [newId]), 0n
 // the card may be drawn anew while the screenshot waits for it to stand still: try again then
 for (let attempt = 1; ; attempt++) {
   try {
+    // (in the middle of the screen: the tabs at the bottom would lie over it)
+    await card.locator('.rewards-hero').evaluate((node) => node.scrollIntoView({ block: 'center' }));
     await card.locator('.rewards-hero').screenshot({ path: join(SHOTS, '4b-gesperrte-rewards.png'), timeout: 10_000 });
     break;
   } catch (error) {
@@ -2388,6 +2391,12 @@ assert.ok(overview.includes('Zuletzt') && /Compound|Rebalance|Erhöht|Verringert
 assert.equal(await page.locator('section.position').count(), 0, 'Positionskarten nur im Reiter „Positionen“');
 // the total over time under the total of the wallet card (a line once two readings are there)
 await until('Verlauf des Gesamtguthabens', async () => (await page.locator('.wallet-card .worth, .wallet-card .worth-start').count()) === 1, 30);
+assert.match((await page.locator('section.pnl-card .earnings-details').textContent())!.replace(/[\u00a0\u202f]/g, ' '), /Gas−\d+,\d+ \$/, 'das Gas aller Positionen, keine 0,00 $');
+{
+  // the bot looks every two seconds here (each look is one drawing); digits nobody sees draw nothing
+  const { draws } = await drawsWithin(10_000);
+  assert.ok(draws <= 10, `im Leerlauf ${draws}-mal in 10 s gezeichnet`);
+}
 await shot('8-uebersicht');
 await summary.nth(1).click();
 await page.locator('nav.tabbar [aria-selected="true"][aria-label="Positionen"]').waitFor();
@@ -3267,7 +3276,7 @@ await page.waitForLoadState();
   assert.equal(since(kept), since(resultBefore), 'seit demselben Tag');
   // the value is an older one, from before money was taken out: that must not count as a profit
   const amountOf = (text: string) => Number(/([+−]?[\d.]+,\d+) \$/.exec(text)![1]!.replace('−', '-').replace(/\./g, '').replace(',', '.'));
-  assert.ok(Math.abs(amountOf(kept) - amountOf(resultBefore)) < 60, `vorher ${amountOf(resultBefore)} $, ohne Netz ${amountOf(kept)} $`);
+  assert.ok(Math.abs(amountOf(kept) - amountOf(resultBefore)) < 20, `vorher ${amountOf(resultBefore)} $, ohne Netz ${amountOf(kept)} $`);
   assert.match(kept, /über \d+ Rebalances? hinweg/);
   await shot('5a-ergebnis-nach-neustart');
   // without any network at all nothing waits for ever either
@@ -6616,7 +6625,7 @@ console.log('\n=== Tresor beim Start nicht lesbar (Keystore noch nicht bereit) =
   await page.locator('.card.broken').getByText('Dieser Bot lässt sich nicht anzeigen').waitFor();
   assert.equal(await page.locator('.bots-card').count(), all - 1, 'die anderen Bots sind da');
   await shot('37b-bot-kaputt');
-  assert.match((await storage()).protokoll ?? '', /lässt sich nicht anzeigen: /, 'der Grund steht im Protokoll');
+  assert.match((await storage()).protokoll ?? '', /lässt sich nicht anzeigen\. Es ist nichts verloren[^"]*Technischer Grund: /, 'der Grund steht im Protokoll');
   await write(good);
   await page.reload();
   await gotoTab('Bots');

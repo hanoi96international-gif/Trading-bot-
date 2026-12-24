@@ -215,6 +215,8 @@ export interface Stats {
    * fees and rewards earned and the result of just holding up to then, as in `earn`.
    */
   samples: StatsSample[];
+  /** The last value read, every few minutes (`keepValue`): a restart goes on from it, not from a sample up to an hour old. */
+  last?: StatsSample;
   /** What it earned, cost and would be worth held (since 1.64.0; it begins with the first look of that version). */
   earn?: Earnings;
   /**

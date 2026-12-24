@@ -133,9 +133,12 @@ import {
   recordOpening,
   sampleOf,
   successorScore,
+  closeRecord,
+  keepValue,
 } from '../pnl.ts';
 import { AUTO_RANGE_WIDTHS, learnSwapShare } from '../range-economics.ts';
 import type { Stats } from '../state.ts';
+import { signed } from '../signed.ts';
 import { SolanaCandles, type SolanaRangeTable, solanaRangeTable } from './solana-market.ts';
 import type { SolanaTrader } from './solana-swap.ts';
 import { type SolanaTokenInfo, type SolanaTokens, type SolanaWallet, formatSol, simulationText } from './solana-wallet.ts';
@@ -1287,7 +1290,9 @@ export class SolanaPositions {
       slot.putIn = undefined;
       booked = true;
     }
-    this.values.set(slot.id, sampleOf(stats, value, now));
+    const sample = sampleOf(stats, value, now);
+    this.values.set(slot.id, sample);
+    if (keepValue(stats, sample)) booked = true;
     const newest = stats.samples[stats.samples.length - 1];
     addSample(stats, value, now);
     if (booked || stats.samples[stats.samples.length - 1] !== newest) this.save();
@@ -1374,8 +1379,8 @@ export class SolanaPositions {
     const last = stats?.samples[stats.samples.length - 1];
     if (!stats || !last) return;
     const known = this.values.get(slot.id);
-    if (known && known.t > last.t) stats.samples.push(sampleOf(stats, known.v, known.t));
-    this.ended = [{ id: slot.id, dex: slot.dex, pool: slot.pool, mint: slot.mint, label: this.label(slot), endedAt: this.now(), reason, stats }, ...this.ended].slice(0, MAX_ENDED);
+    const closed = closeRecord(stats, known && sampleOf(stats, known.v, known.t));
+    this.ended = [{ id: slot.id, dex: slot.dex, pool: slot.pool, mint: slot.mint, label: this.label(slot), endedAt: this.now(), reason, stats: closed }, ...this.ended].slice(0, MAX_ENDED);
     this.saveEnded();
   }
 
@@ -4277,7 +4282,7 @@ function percentText(value: number): string {
 }
 
 function signedText(value: number): string {
-  return `${value >= 0 ? '+' : '−'}${Math.round(Math.abs(value)).toLocaleString('de-DE')} %`;
+  return signed(value, `${Math.round(Math.abs(value)).toLocaleString('de-DE')} %`);
 }
 
 /** The position's pool for the comparison with the pool finder's (the hint, the pool switcher). */
@@ -4375,11 +4380,11 @@ function ownAccounts(keys: PositionKeys): string[] {
 
 /** For the position's history: what the user changed outside the app. */
 function foreignText(moved: { paid: number; taken: number; claimed: number }): string {
-  const amount = (value: number) => `${value.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
+  const amount = (value: number) => (value < 0.005 ? 'weniger als 0,01 $' : `${value.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`);
   const parts = [
     moved.paid ? `${amount(moved.paid)} eingezahlt` : '',
     moved.taken ? `${amount(moved.taken)} herausgenommen` : '',
-    moved.claimed ? `Erträge über ${amount(moved.claimed)} abgeholt` : '',
+    moved.claimed ? `Erträge von ${amount(moved.claimed)} abgeholt` : '',
   ].filter(Boolean);
   return `Außerhalb der App geändert: ${parts.join(', ')}. Das zählt nicht als Gewinn oder Verlust.`;
 }

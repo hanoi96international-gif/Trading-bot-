@@ -4,6 +4,7 @@
 // with what the chart tools would have changed, and some honest words. The rule is in src/trading/portfolio.ts, the
 // analysis in src/trading/analysis.ts, the trading in bot-runner.ts.
 import { type BotState, type PortfolioBot, MAX_ACTIONS_PER_DAY, dollarText, perpsLeverage, portfolioCapital, priceUsdText, withRisk } from '../bots.ts';
+import { signed } from '../signed.ts';
 import { PERPS_COST_PER_SIDE, perpsStopDistance } from '../trading/portfolio-perps.ts';
 import { chainLabel } from '../chains.ts';
 import { type CoinAnalysis, analysisLines } from '../trading/analysis.ts';
@@ -1005,7 +1006,7 @@ function compactDollars(usd: number): string {
 }
 
 function signedDollars(value: number): string {
-  return `${value >= 0 ? '+' : '−'}${dollarText(Math.abs(value))}`;
+  return signed(value, Math.abs(value) < 0.005 ? '0,00 $' : dollarText(Math.abs(value)));
 }
 
 /** "18.12.26". */

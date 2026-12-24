@@ -15,7 +15,7 @@ import { farmedPositions } from '../masterchef.ts';
 import { type PoolListMemory, stakedPositions } from '../staked-positions.ts';
 import { hybraStakedPositions } from '../hybra.ts';
 import { type Notifier, sendTelegram, timestamp } from '../notify.ts';
-import { type Opening, type PositionResult, type ResultSources, type ResultTotal, finalResult, positionResult, resultTotal, successorScore, withRebalances } from '../pnl.ts';
+import { type Opening, type PositionResult, type ResultSources, type ResultTotal, closeRecord, finalResult, positionResult, resultTotal, successorScore, withRebalances } from '../pnl.ts';
 import { type AprView, type BotStatus, NotInWalletError, PositionGoneError, Rebalancer, watchDelay } from '../rebalancer.ts';
 import { type HistoryEntry, type PaidToken, type Payout, StateStore, type Stats } from '../state.ts';
 import { type OwnedPositions, UniswapV4, findOwnedPositions, hookProblem, isNativeCurrency } from '../uniswap-v4.ts';
@@ -567,14 +567,14 @@ export class Engine {
         if (status.bot?.position) sources.skipped++;
         continue;
       }
-      sources.list.push({ stats, current: result.value });
+      sources.list.push({ stats, current: result.value, coin: chainInfo(status.chainId)?.gasSymbol ?? 'ETH' });
       sources.value += result.value;
       sources.positions++;
       if (result.asOf !== undefined) sources.older++;
     }
     for (const entry of this.ended) {
       if (entry.stats?.unit !== 'USD' || !entry.stats.samples.length) continue;
-      sources.list.push({ stats: entry.stats });
+      sources.list.push({ stats: entry.stats, coin: chainInfo(entry.chainId)?.gasSymbol ?? 'ETH' });
       sources.ended++;
     }
     return sources;
@@ -1618,7 +1618,7 @@ export class Engine {
       try {
         const text = this.opts.platform.storage.get(stateKey(slot.settings.id));
         const saved = text ? (JSON.parse(text) as { stats?: Stats; history?: HistoryEntry[] }) : {};
-        stats = saved.stats?.samples?.length ? saved.stats : undefined;
+        stats = saved.stats?.samples?.length ? closeRecord(saved.stats) : undefined;
         history = (saved.history ?? [])
           .slice(-30)
           .reverse()
@@ -1744,6 +1744,7 @@ export class Engine {
       aggregators: this.aggregators(),
       volatility: (symbol0, symbol1) => this.pairVolatility()?.of(symbol0, symbol1) ?? Promise.resolve(undefined),
       guarded: () => this.opts.guarded?.(slot.settings.id) ?? false,
+      ...(this.opts.contracts.wrappedGas && chainInfo(slot.settings.chainId)?.gasSymbol === 'ETH' ? { wrappedGas: this.opts.contracts.wrappedGas } : {}),
       ...(this.opts.fablesDirect === false ? { fablesSources: ['mirror'] as const, inBrowser: true } : {}),
     });
   }

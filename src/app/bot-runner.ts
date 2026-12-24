@@ -105,6 +105,7 @@ import {
   type CarryBot,
   withRisk,
 } from '../bots.ts';
+import { signed } from '../signed.ts';
 import { buyShares, splitAmount } from '../basket.ts';
 import { nextUsMarketOpen } from '../buyable.ts';
 import { isDollarToken } from '../pegs.ts';
@@ -6936,11 +6937,11 @@ function note(state: BotState, action: BotAction): void {
 
 /** "+2,8 %", "−1,25 %" (a share: 0,028). */
 export function signedPercent(share: number): string {
-  return `${share >= 0 ? '+' : '−'}${percentText(Math.abs(share) * 100)}`;
+  return signed(share, percentText(Math.abs(share) * 100));
 }
 
 function signedDollars(value: number): string {
-  return `${value >= 0 ? '+' : '−'}${dollarText(Math.abs(value))}`;
+  return signed(value, Math.abs(value) < 0.005 ? '0,00 $' : dollarText(Math.abs(value)));
 }
 
 function dateText(at: number): string {

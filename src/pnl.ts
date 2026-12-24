@@ -46,6 +46,33 @@ export function sampleOf(stats: Stats, value: number, now: number): StatsSample 
   return { t: now, v: value, g: stats.gas, p: stats.payout, ...(earn ? { e: earn.fees + earn.rewards, h: earn.hold } : {}) };
 }
 
+const KEEP_MS = 5 * 60_000;
+const KEEP_SHARE = 0.002;
+
+/** Keeps the value just read in the record, every five minutes or when it moved by 0.2 %. True: the record is to be saved. */
+export function keepValue(stats: Stats, sample: StatsSample): boolean {
+  const before = stats.last;
+  if (before && sample.t - before.t < KEEP_MS && sample.p === before.p && Math.abs(sample.v - before.v) <= KEEP_SHARE * Math.abs(before.v)) return false;
+  stats.last = sample;
+  return true;
+}
+
+/** The newest value known: the last sample, the one kept since, or `live` (this run of the app knows it, nothing else). */
+export function newestValue<T extends { t: number }>(stats: Stats, live?: T): StatsSample | T | undefined {
+  let newest: StatsSample | T | undefined = stats.samples[stats.samples.length - 1];
+  for (const other of [stats.last, live]) if (other && (!newest || other.t > newest.t)) newest = other;
+  return newest;
+}
+
+/** The record of a position that is over: the newest value is its last sample. */
+export function closeRecord(stats: Stats, live?: StatsSample): Stats {
+  const copy = JSON.parse(JSON.stringify(stats)) as Stats;
+  const newest = newestValue(stats, live);
+  if (newest && newest.t > (copy.samples[copy.samples.length - 1]?.t ?? 0)) copy.samples.push({ ...newest });
+  delete copy.last;
+  return copy;
+}
+
 /** What opening a position in the app took out of the wallet, in dollars: the tokens, swaps, fees and rents that stay away. */
 export interface Opening {
   at: number;
@@ -186,6 +213,8 @@ export interface PnlSource {
   stats: Stats;
   /** Value now; unset for a position that ended (its last sample is its final value). */
   current?: number;
+  /** The coin its chain takes gas in ("ETH"): for gas nobody could price yet. */
+  coin?: string;
 }
 
 /**
@@ -285,8 +314,7 @@ export interface PositionResult {
 export function positionResult(stats: Stats | undefined, now: number, current?: number, last?: { t: number; v: number; p?: number }): PositionResult | undefined {
   const first = stats?.samples[0];
   if (!stats || !first) return undefined;
-  const sample = stats.samples[stats.samples.length - 1]!;
-  const known = last && last.t > sample.t ? last : sample;
+  const known = newestValue(stats, last)!;
   // the value was read before the last payouts (or deposits): without them it would count that money twice
   const value = current ?? Math.max(0, known.v - (stats.payout - (known.p ?? stats.payout)));
   return {
@@ -355,6 +383,13 @@ export function joinStats(before: Stats, after: Stats, moved = false): Stats | u
   const payout = before.payout - flow - first.p;
   const earn = joinEarnings(before.earn, after.earn, gas, payout);
   const earned = before.earn && after.earn ? { e: before.earn.fees + before.earn.rewards, h: before.earn.hold } : { e: 0, h: 0 };
+  const onward = (sample: StatsSample): StatsSample => ({
+    t: sample.t,
+    v: sample.v,
+    g: sample.g + gas,
+    p: sample.p + payout,
+    ...(sample.e === undefined ? {} : { e: sample.e + earned.e, h: (sample.h ?? 0) + earned.h }),
+  });
   return {
     unit: before.unit,
     since: before.since,
@@ -364,14 +399,9 @@ export function joinStats(before: Stats, after: Stats, moved = false): Stats | u
     payout: after.payout + payout,
     samples: [
       ...before.samples,
-      ...after.samples.map((sample) => ({
-        t: sample.t,
-        v: sample.v,
-        g: sample.g + gas,
-        p: sample.p + payout,
-        ...(sample.e === undefined ? {} : { e: sample.e + earned.e, h: (sample.h ?? 0) + earned.h }),
-      })),
+      ...after.samples.map(onward),
     ],
+    ...(after.last ? { last: onward(after.last) } : {}),
     ...(earn ? { earn } : {}),
     ...(before.opened ? { opened: true } : {}),
     ...(after.look ? { look: after.look } : {}),
@@ -395,6 +425,8 @@ export interface ResultTotal extends Omit<ResultSources, 'list'> {
   pnl: PnlValue[];
   /** All positions' earnings and costs together, as far as they are recorded. */
   earnings?: EarningsView;
+  /** Gas paid while no price for it was known, by coin: not in the result yet. */
+  gasOpen?: Record<string, number>;
 }
 
 /** Profit and loss of all positions of `sources` together (only those valued in dollars). */
@@ -408,5 +440,7 @@ export function resultTotal(sources: ResultSources, now: number): ResultTotal | 
     return stats.earn && view ? [{ record: stats.earn, view }] : [];
   });
   const earnings = sumEarnings(parts);
-  return { unit: 'USD', pnl, value, positions, ended, skipped, older, ...(earnings ? { earnings } : {}) };
+  const gasOpen: Record<string, number> = {};
+  for (const { stats, coin = 'ETH' } of list) if (stats.gasOpen) gasOpen[coin] = (gasOpen[coin] ?? 0) + stats.gasOpen;
+  return { unit: 'USD', pnl, value, positions, ended, skipped, older, ...(earnings ? { earnings } : {}), ...(Object.keys(gasOpen).length ? { gasOpen } : {}) };
 }

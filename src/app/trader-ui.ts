@@ -2,6 +2,7 @@
 // needs), the budget the user assigns to it (and changes whenever he likes), its book against holding the token,
 // the entries that lead and some honest words. The learning is in src/trading/, the trading in bot-runner.ts.
 import { type BotState, CYCLE_DRAWDOWN_PERCENT, type TraderBot, candleText, dollarText, priceUsdText, tokenLabel, traderCapital } from '../bots.ts';
+import { signed } from '../signed.ts';
 import { LEVELS, LIVE_LEVEL, type LearnerState, OWN_TRADES_FOR_LIVE, currentDrawdown, mayTradeLive, progress } from '../trading/learner.ts';
 import { summary } from '../trading/stats.ts';
 import { variantById, variantName } from '../trading/strategies.ts';
@@ -488,7 +489,7 @@ function amountText(value: number): string {
 }
 
 function signedDollars(value: number): string {
-  return `${value >= 0 ? '+' : '−'}${dollarText(Math.abs(value))}`;
+  return signed(value, Math.abs(value) < 0.005 ? '0,00 $' : dollarText(Math.abs(value)));
 }
 
 function dateText(at: number): string {

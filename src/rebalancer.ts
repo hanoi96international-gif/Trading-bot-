@@ -99,9 +99,12 @@ import {
   recordOpening,
   sampleOf,
   withRebalances,
+  closeRecord,
+  keepValue,
 } from './pnl.ts';
 import { type MarketPrice, marketPrices } from './market-price.ts';
 import { PriceOracle, type PriceSource, movedAway } from './prices.ts';
+import { signed } from './signed.ts';
 import {
   type BotState,
   type GasTopUp,
@@ -367,6 +370,8 @@ export interface RebalancerOptions {
    * claimable on app.alandale.xyz there.
    */
   inBrowser?: boolean;
+  /** The wrapped gas coin of a test chain (PriceOracle.useWrappedGas). */
+  wrappedGas?: string;
   /**
    * Aggregators (KyberSwap, Velora) that may swap the reward token when they bring clearly more than the DEX's own
    * pool, or when the DEX has no pool from the reward token to the pair (e.g. NOVA, whose liquidity is in Supernova's
@@ -760,6 +765,7 @@ export class Rebalancer {
   private readonly nestWallet: boolean;
   /** The web app (servers without CORS are out of reach). */
   private readonly inBrowser: boolean;
+  private readonly wrappedGas?: string;
   private readonly nest?: NestRewards;
   private readonly tokens = new Map<string, TokenInfo>();
   private readonly pendingTokens = new Map<string, Promise<TokenInfo>>();
@@ -858,6 +864,7 @@ export class Rebalancer {
       this.nest = new NestRewards(chain.provider, options.apiGet, Date.now, server);
     }
     this.inBrowser = options.inBrowser === true;
+    this.wrappedGas = options.wrappedGas;
     this.market = options.apiGet && marketPrices(options.apiGet).on(chain.chainId.toString());
     this.npm = new Contract(cfg.positionManager, this.dex.positionManagerAbi, chain.provider);
     this.router = new Contract(cfg.swapRouter, this.dex.routerAbi, chain.provider);
@@ -874,6 +881,7 @@ export class Rebalancer {
     } else {
       await this.initV3();
     }
+    if (this.wrappedGas) this.oracle?.useWrappedGas(this.wrappedGas);
     await this.initState();
   }
 
@@ -1580,10 +1588,7 @@ export class Rebalancer {
   finalStats(): Stats | undefined {
     const stats = this.state.stats;
     if (!stats?.samples.length) return undefined;
-    const copy = JSON.parse(JSON.stringify(stats)) as Stats;
-    const last = copy.samples[copy.samples.length - 1]!;
-    if (this.lastValue && this.lastValue.t > last.t) copy.samples.push({ ...this.lastValue });
-    return copy;
+    return closeRecord(stats, this.lastValue);
   }
 
   status(): BotStatus {
@@ -5164,7 +5169,7 @@ export class Rebalancer {
         this.out.log('Range automatisch: die APR je Breite ist gerade nicht bekannt, ich nehme die Breite vom Start.');
         return undefined;
       }
-      const sign = (value: number) => `${value >= 0 ? '+' : '−'}${Math.round(Math.abs(value)).toLocaleString('de-DE')} %`;
+      const sign = (value: number) => signed(value, `${Math.round(Math.abs(value)).toLocaleString('de-DE')} %`);
       this.out.log(
         `Range automatisch: ±${formatNumber(best.percent)} % (netto ${sign(best.net)} im Jahr nach den Kosten der Rebalances; ` +
           `Schwankung des Paars ${Math.round(sigma * 100).toLocaleString('de-DE')} % im Jahr; ${rows.map((row) => `±${formatNumber(row.percent)} % ${sign(row.net)}`).join(', ')}).`,
@@ -5540,9 +5545,10 @@ export class Rebalancer {
             this.save();
           }
           this.lastValue = sampleOf(stats, totalValue, now);
+          const kept = keepValue(stats, this.lastValue);
           const count = stats.samples.length;
           addSample(stats, totalValue, now);
-          if (stats.samples.length !== count || stats.samples[stats.samples.length - 1]?.t === now) this.save();
+          if (kept || stats.samples.length !== count || stats.samples[stats.samples.length - 1]?.t === now) this.save();
         }
         pnl = profitAndLoss(stats, totalValue, now);
       }
@@ -6026,6 +6032,7 @@ export class Rebalancer {
       ...(sample.e === undefined ? {} : { e: sample.e * usd, h: (sample.h ?? 0) * usd }),
     });
     stats.samples = stats.samples.map(inDollars);
+    if (stats.last) stats.last = inDollars(stats.last);
     if (stats.earn) convertEarnings(stats.earn, usd);
     if (this.lastValue) this.lastValue = inDollars(this.lastValue);
     this.save();
@@ -6034,11 +6041,12 @@ export class Rebalancer {
 
   /** Says what went in or out elsewhere and that it counts as such. */
   private reportForeign(position: PositionData, moved: { paid: number; taken: number; claimed: number }, unit: string): void {
-    const amount = (value: number) => `${value.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${unit === 'USD' ? '$' : unit}`;
+    const amount = (value: number) =>
+      `${value < 0.005 ? 'weniger als 0,01' : value.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${unit === 'USD' ? '$' : unit}`;
     const parts = [
       moved.paid ? `${amount(moved.paid)} eingezahlt` : undefined,
       moved.taken ? `${amount(moved.taken)} herausgenommen` : undefined,
-      moved.claimed ? `Erträge über ${amount(moved.claimed)} abgeholt` : undefined,
+      moved.claimed ? `Erträge von ${amount(moved.claimed)} abgeholt` : undefined,
     ].filter(Boolean);
     this.out.log(`Position #${this.idText(position.tokenId)} wurde außerhalb des Bots geändert: ${parts.join(', ')}. Das zählt nicht als Gewinn oder Verlust.`);
     this.save();

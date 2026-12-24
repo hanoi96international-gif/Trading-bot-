@@ -26,17 +26,20 @@ function asOfText(at: number): string {
 }
 
 /** Every part of the result, so that they add up to it. */
-function earningsParts(view: EarningsView, unit: string, gasOpen?: number): HTMLElement {
+function earningsParts(view: EarningsView, unit: string, gasOpen?: Record<string, number>): HTMLElement {
   const row = (label: string, amount: number, cls = '') =>
     h('div', { class: `earnings-row ${cls}` }, h('span', {}, label), h('span', { class: signClass(amount) }, money(amount, unit, true)));
   const noSwaps = Math.abs(view.swaps) < 0.005;
+  // paid, but nobody named a price for the coin yet: never a zero
+  const open = Object.entries(gasOpen ?? {}).filter(([, amount]) => amount > 0).map(([coin, amount]) => `${num(amount, 6)} ${coin}`).join(', ');
+  const priced = Math.abs(view.gas) >= 0.005 ? `${money(-view.gas, unit, true)} und ` : '';
   return h(
     'div',
     { class: 'earnings-parts' },
     row('Gebühren', view.fees),
     view.rewards ? row('Rewards', view.rewards) : null,
-    gasOpen && Math.abs(view.gas) < 0.005
-      ? h('div', { class: 'earnings-row' }, h('span', {}, 'Gas'), h('span', { class: 'muted' }, `${num(gasOpen, 6)} (noch ohne Kurs)`))
+    open
+      ? h('div', { class: 'earnings-row' }, h('span', {}, 'Gas'), h('span', { class: 'muted' }, `${priced}${open} (noch ohne Kurs)`))
       : row('Gas', -view.gas),
     noSwaps ? null : row('Tauschkosten beim Rebalance', -view.swaps),
     Math.abs(view.entry) < 0.005 ? null : row('Kosten beim Einzahlen (Tausch, Gebühren)', -view.entry),
@@ -54,7 +57,7 @@ function earningsParts(view: EarningsView, unit: string, gasOpen?: number): HTML
 }
 
 /** What was earned, and whether it beat holding: two lines in sight, the parts folded away. */
-export function earningsBox(view: EarningsView | undefined, unit: string, options: { sinceText?: boolean; gasOpen?: number } = {}): HTMLElement | null {
+export function earningsBox(view: EarningsView | undefined, unit: string, options: { sinceText?: boolean; gasOpen?: Record<string, number> } = {}): HTMLElement | null {
   if (!view) return null;
   return h(
     'div',
@@ -77,7 +80,7 @@ export function earningsBox(view: EarningsView | undefined, unit: string, option
 }
 
 /** Block on the position's card: the result since the beginning, large, and the periods the record covers. */
-export function resultBox(result: PositionResult | undefined, options: { running?: boolean } = {}): HTMLElement | null {
+export function resultBox(result: PositionResult | undefined, options: { running?: boolean; coin?: string } = {}): HTMLElement | null {
   const total = result?.pnl.find((entry) => entry.key === 'gesamt');
   if (!result || !total) return null;
   const cls = signClass(total.amount);
@@ -108,7 +111,7 @@ export function resultBox(result: PositionResult | undefined, options: { running
           ),
         )
       : null,
-    earningsBox(result.earnings, result.unit, { gasOpen: result.gasOpen }),
+    earningsBox(result.earnings, result.unit, result.gasOpen ? { gasOpen: { [options.coin ?? 'ETH']: result.gasOpen } } : {}),
     result.asOf !== undefined
       ? h(
           'p',

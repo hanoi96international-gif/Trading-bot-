@@ -54,6 +54,7 @@ import { AUTO_RANGE_WIDTHS } from '../range-economics.ts';
 import { pnlLine, resultBox } from './result-ui.ts';
 import type { SolanaRangeTable } from './solana-market.ts';
 import { type SolanaHolding, rawAmount } from './solana-wallet.ts';
+import { signed } from '../signed.ts';
 
 const SOLSCAN = 'https://solscan.io';
 /** The width a new position starts with in the form, as on the EVM chains. */
@@ -148,7 +149,7 @@ function waitText(seconds: number): string {
 
 function netText(value: number): string {
   const size = Math.abs(value);
-  return `${value >= 0 ? '+' : '−'}${num(size, size < 9.95 ? 1 : 0)} %`;
+  return signed(value, `${num(size, size < 9.95 ? 1 : 0)} %`);
 }
 
 /** The Solana DEXes of the app in the tab "DEXe": their site and what positions there do. */
