@@ -1,6 +1,8 @@
 package de.aerobot.rebalancer;
 
 import android.content.Context;
+import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
 import android.util.AtomicFile;
 import android.util.JsonReader;
 import android.util.JsonToken;
@@ -33,6 +35,8 @@ final class FraudList {
     };
     private static final int FORMAT = 1;
     private static final long REFRESH_MS = 24 * 3_600_000L;
+    /** Over mobile data less often: one round is 3.6 MB (24.12.2026, compressed). */
+    private static final long REFRESH_MOBILE_MS = 4 * REFRESH_MS;
     private static final long RETRY_MS = 15 * 60_000L;
     /** A list that is much shorter came broken, one that is much longer is no such list. */
     private static final int LEAST = 20_000;
@@ -65,8 +69,10 @@ final class FraudList {
             long now = System.currentTimeMillis();
             if (now - triedAt < RETRY_MS) return;
             boolean news = false;
+            ConnectivityManager network = app.getSystemService(ConnectivityManager.class);
+            long age = network != null && network.isActiveNetworkMetered() ? REFRESH_MOBILE_MS : REFRESH_MS;
             for (int i = 0; i < SOURCES.length; i++) {
-                if (now - readAt(i) < REFRESH_MS) continue;
+                if (now - readAt(i) < age) continue;
                 triedAt = now;
                 news |= fetch(app, i);
             }
@@ -90,6 +96,14 @@ final class FraudList {
         long oldest = Long.MAX_VALUE;
         for (long at : READ_AT) oldest = Math.min(oldest, at);
         return oldest;
+    }
+
+    private static synchronized long[] list(int source) {
+        return LISTS[source];
+    }
+
+    private static SharedPreferences prefs(Context context) {
+        return context.getSharedPreferences("betrugsliste", Context.MODE_PRIVATE);
     }
 
     private static synchronized long readAt(int source) {
@@ -130,6 +144,15 @@ final class FraudList {
             connection.setReadTimeout(60_000);
             connection.setUseCaches(false);
             connection.setRequestProperty("User-Agent", "ConanMoney");
+            long[] known = list(source);
+            String tag = prefs(context).getString("etag-" + source, null);
+            if (tag != null && known.length > 0) connection.setRequestProperty("If-None-Match", tag);
+            if (connection.getResponseCode() == HttpURLConnection.HTTP_NOT_MODIFIED) {
+                long now = System.currentTimeMillis();
+                keep(source, known, now);
+                save(context, source, known, now);
+                return false;
+            }
             if (connection.getResponseCode() != 200) throw new IOException("HTTP " + connection.getResponseCode());
             long[] list;
             try (InputStream in = new BufferedInputStream(connection.getInputStream(), 1 << 16)) {
@@ -139,6 +162,7 @@ final class FraudList {
             long now = System.currentTimeMillis();
             keep(source, list, now);
             save(context, source, list, now);
+            prefs(context).edit().putString("etag-" + source, connection.getHeaderField("ETag")).apply();
             return true;
         } catch (IOException | RuntimeException e) {
             Log.w(EngineHost.TAG, "Betrugsliste " + source + " nicht geladen: " + e.getMessage());

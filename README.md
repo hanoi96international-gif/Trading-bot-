@@ -1962,7 +1962,7 @@ einem Tausch bleiben jetzt auch nach einem Neustart in der Wallet; vorher verga�
 
 **Eigener Wallet-Browser (Android).** Alle Seiten der DEXe, Pools, Vaults und Explorer öffnen jetzt im Browser der App, und du kannst dort jede andere `https`-Seite aufrufen. Der Seitenkern ist der
 von Android (WebView, Chromium), alles darum herum ist für die Wallet gebaut:
-- **Betrugsliste:** Vor jedem Laden vergleicht die App die Adresse auf dem Handy mit rund 480.000 bekannten Betrugsseiten (Listen von MetaMask und ScamSniffer, einmal am Tag von GitHub geholt).
+- **Betrugsliste:** Vor jedem Laden vergleicht die App die Adresse auf dem Handy mit rund 480.000 bekannten Betrugsseiten (Listen von MetaMask und ScamSniffer, von GitHub geholt: im WLAN täglich, mobil alle vier Tage, je 3,6 MB).
   Niemand erfährt, was du öffnest. Eine gelistete Seite bleibt zu. Neue Fälschungen können noch fehlen: Es ist keine Garantie.
 - **Schutz für Seed-Phrase und Schlüssel:** Fügst du sie auf einer Seite ein, kommt dort nichts an. Tippst du sie, leert der Browser das Feld nach dem sechsten Wort, auch bei zwölf einzelnen
   Feldern. Deinen eigenen Schlüssel erkennt er genau, eine Transaktionsnummer hält er nicht dafür.

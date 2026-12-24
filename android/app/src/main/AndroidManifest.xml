@@ -4,6 +4,8 @@
 
     <!-- RPC and Telegram over WLAN or mobile data -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- large lists over WLAN daily, over mobile data every few days -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- background service with a permanent notification while the bot runs -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
