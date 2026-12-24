@@ -14,29 +14,43 @@ const sent = (count: number) => new Map([['8453', count]]);
 
 test('incoming: what came while the wallet sent nothing, over a restart', () => {
   const storage = memoryStorage();
-  const watch = new IncomingWatch(storage);
+  const watch = new IncomingWatch(storage, () => true);
   assert.deepEqual(watch.compare(ME, read([usdc(100), eth(1)]), sent(5), 1000), [], 'der erste Blick meldet nichts');
-  const [first, ...rest] = new IncomingWatch(storage).compare(ME, read([usdc(150), eth(1)]), sent(5), 2000);
+  const [first, ...rest] = new IncomingWatch(storage, () => true).compare(ME, read([usdc(150), eth(1)]), sent(5), 2000);
   assert.equal(rest.length, 0);
   assert.deepEqual([first!.token.symbol, first!.amount, Math.round(first!.usd)], ['USDC', 50_000_000n, 50]);
 });
 
 test('incoming: own transactions, dust, interest, tokens without a price and unknown counts say nothing', () => {
-  const watch = new IncomingWatch(memoryStorage());
+  const watch = new IncomingWatch(memoryStorage(), () => true);
   watch.compare(ME, read([usdc(100)]), sent(5), 1000);
   assert.deepEqual(watch.compare(ME, read([usdc(400)]), sent(6), 2000), [], 'eigene Transaktion (Tausch, Abholen)');
   assert.deepEqual(watch.compare(ME, read([usdc(400.05)]), sent(6), 3000), [], 'Staub');
   watch.compare(ME, read([usdc(1_000_000)]), sent(7), 4000);
-  assert.deepEqual(watch.compare(ME, read([usdc(1_000_100)]), sent(7), 5000), [], 'Zinsen');
-  assert.deepEqual(watch.compare(ME, read([{ ...usdc(2_000_000), usd: undefined }]), sent(7), 6000), [], 'ohne Kurs');
-  assert.deepEqual(watch.compare(ME, read([usdc(9_000_000)]), new Map(), 7000), [], 'Anzahl unbekannt');
+  // 40 % a year for ten minutes on a million: interest
+  assert.deepEqual(watch.compare(ME, read([usdc(1_000_007.6)]), sent(7), 604_000), [], 'Zinsen');
+  assert.deepEqual(watch.compare(ME, read([{ ...usdc(2_000_000), usd: undefined }]), sent(7), 606_000), [], 'ohne Kurs');
+  assert.deepEqual(watch.compare(ME, read([usdc(9_000_000)]), new Map(), 607_000), [], 'Anzahl unbekannt');
   // a chain that did not answer keeps its last look
-  assert.deepEqual(watch.compare(ME, read([], []), sent(7), 8000), []);
-  assert.equal(watch.compare(ME, read([usdc(9_000_000)]), sent(7), 9000).length, 1);
+  assert.deepEqual(watch.compare(ME, read([], []), sent(7), 608_000), []);
+  assert.equal(watch.compare(ME, read([usdc(9_000_000)]), sent(7), 609_000).length, 1);
+});
+
+test('incoming: a little money next to a lot is told, a token watched for the first time is not', () => {
+  const rich = new IncomingWatch(memoryStorage(), () => true);
+  rich.compare(ME, read([usdc(100_000)]), sent(5), 1000);
+  const [found] = rich.compare(ME, read([usdc(100_033)]), sent(5), 121_000);
+  assert.equal(Math.round(found!.usd), 33);
+  // a token of a new position, or one the user added by its address: it was there all the time
+  const watch = new IncomingWatch(memoryStorage(), (token) => token.address === undefined);
+  watch.compare(ME, read([eth(1)]), sent(5), 1000);
+  assert.deepEqual(watch.compare(ME, read([eth(1), usdc(952)]), sent(5), 121_000), []);
+  assert.equal(watch.compare(ME, read([eth(1), usdc(960)]), sent(5), 241_000).length, 1, 'ab dann zählt jeder Zuwachs');
+  assert.equal(new IncomingWatch(memoryStorage(), () => true).compare(ME, read([eth(1)]), sent(5), 1).length, 0);
 });
 
 test('incoming: which chains to look at', () => {
-  const watch = new IncomingWatch(memoryStorage());
+  const watch = new IncomingWatch(memoryStorage(), () => true);
   watch.compare(ME, { ...read([{ ...usdc(5), chainId: '10' }], ['10']) }, new Map([['10', 0]]), 1);
   assert.deepEqual(watch.chainsOf(ME.toLowerCase(), ['8453', '1']), ['8453', '1', '10']);
   assert.deepEqual(watch.chainsOf('0x000000000000000000000000000000000000dEaD', ['8453']), ['8453']);

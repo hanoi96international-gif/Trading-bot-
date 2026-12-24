@@ -6,8 +6,9 @@ import type { WalletBalances, WalletToken } from './wallet-home.ts';
 const KEY = 'geldeingang';
 /** Less is not worth a message (and not told apart from interest). */
 const MIN_USD = 0.1;
-/** Growth below this share of what was there is interest of a token that grows by itself. */
-const MIN_SHARE = 0.0005;
+/** A few tokens grow by themselves (interest): growth no faster than this in a year is theirs, not money that came. */
+const INTEREST_A_YEAR = 0.5;
+const YEAR_MS = 365 * 86_400_000;
 /** A look that is older says nothing about when and how money came. */
 const MAX_AGE_MS = 7 * 86_400_000;
 
@@ -31,7 +32,14 @@ export class IncomingWatch {
   /** "account:chain" → the last look. */
   private readonly looks: Record<string, Look>;
 
-  constructor(private readonly storage: KeyValueStorage) {
+  /**
+   * `always`: is this token looked at in every reading, so that "not there last time" means there was none? Of the others
+   * (a token of a position, one the user added) the first sight only says that they are watched from now on.
+   */
+  constructor(
+    private readonly storage: KeyValueStorage,
+    private readonly always: (token: { chainId: string; address?: string }) => boolean,
+  ) {
     let looks: unknown;
     try {
       looks = JSON.parse(storage.get(KEY) ?? '{}');
@@ -61,11 +69,13 @@ export class IncomingWatch {
       const tokens = balances.tokens.filter((token) => token.chainId === chainId);
       if (last && last.sent === count && now - last.at < MAX_AGE_MS) {
         for (const token of tokens) {
-          const before = BigInt(last.held[token.address?.toLowerCase() ?? ''] ?? '0');
+          const seen = last.held[token.address?.toLowerCase() ?? ''];
+          if (seen === undefined && !this.always(token)) continue;
+          const before = BigInt(seen ?? '0');
           const amount = token.amount - before;
           if (amount <= 0n || token.usd === undefined || token.amount === 0n) continue;
           const usd = token.usd * (Number(amount) / Number(token.amount));
-          if (usd < MIN_USD || (before > 0n && Number(amount) / Number(before) < MIN_SHARE)) continue;
+          if (usd < MIN_USD || (before > 0n && Number(amount) / Number(before) <= (INTEREST_A_YEAR * Math.max(60_000, now - last.at)) / YEAR_MS)) continue;
           arrivals.push({ chainId, token, amount, usd });
         }
       }

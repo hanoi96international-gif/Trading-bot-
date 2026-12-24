@@ -746,7 +746,7 @@ export class AppUi {
         this.browserOpen = true;
       },
     });
-    this.incoming = new IncomingWatch(platform.storage);
+    this.incoming = new IncomingWatch(platform.storage, ({ chainId, address }) => address === undefined || listedToken(chainId, address) !== undefined || knownTokens(chainId).some((known) => known.toLowerCase() === address.toLowerCase()));
     this.tokenView = new TokenView({
       charts: new TokenCharts(requester, (chainId) => knownWeth(chainId)),
       hidden: this.hiddenTokens,
