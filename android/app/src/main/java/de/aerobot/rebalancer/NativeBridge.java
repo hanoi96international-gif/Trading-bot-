@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.app.NotificationManager;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
+import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
@@ -32,6 +33,7 @@ final class NativeBridge {
     private static final ExecutorService HTTP = Executors.newFixedThreadPool(4);
     private static final int NOTIFICATION_REQUEST = 1;
     private static final long SECRET_CLIP_MS = 60_000L;
+    private static final String SECRET_CLIP = "Conan Money (geheim)";
 
     private final EngineHost host;
     private final Context app;
@@ -292,12 +294,15 @@ final class NativeBridge {
         if (text == null) return;
         main.post(() -> {
             ClipboardManager clipboard = app.getSystemService(ClipboardManager.class);
-            ClipData clip = ClipData.newPlainText("Conan Money", text);
+            ClipData clip = ClipData.newPlainText(SECRET_CLIP, text);
             PersistableBundle extras = new PersistableBundle();
             extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
             clip.getDescription().setExtras(extras);
             clipboard.setPrimaryClip(clip);
             main.postDelayed(() -> {
+                // something else was copied meanwhile: that stays (not readable from the background: then it goes)
+                ClipDescription now = clipboard.getPrimaryClipDescription();
+                if (now != null && !SECRET_CLIP.contentEquals(now.getLabel() == null ? "" : now.getLabel())) return;
                 if (Build.VERSION.SDK_INT >= 28) clipboard.clearPrimaryClip();
                 else clipboard.setPrimaryClip(ClipData.newPlainText("", ""));
             }, SECRET_CLIP_MS);
