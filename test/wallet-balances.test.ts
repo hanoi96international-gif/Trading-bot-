@@ -66,7 +66,7 @@ test('balances: a node that only knows the gas coin did not read the wallet', as
 test('arrivals: a token that was silent, or whose position the app did not know yet, does not "arrive"', async () => {
   const { read, held, mute } = setup();
   const known = new Set(knownTokens('8453').map((token) => token.toLowerCase()));
-  const watch = new IncomingWatch(memoryStorage(), ({ address }) => address === undefined || known.has(address.toLowerCase()));
+  const watch = new IncomingWatch(memoryStorage(), ({ address }) => (address === undefined || known.has(address.toLowerCase()) ? 'always' : undefined));
   const sent = new Map([['8453', 7]]);
   let now = 1000;
   const look = async (extra?: string[]) => watch.compare(ME, await read(extra), sent, (now += 120_000)).map(({ token, amount }) => `${token.address === USDC ? 'USDC' : token.address === OTHER ? 'ANDERER' : 'ETH'} ${amount}`);

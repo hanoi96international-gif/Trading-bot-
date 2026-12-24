@@ -14,15 +14,15 @@ const sent = (count: number) => new Map([['8453', count]]);
 
 test('incoming: what came while the wallet sent nothing, over a restart', () => {
   const storage = memoryStorage();
-  const watch = new IncomingWatch(storage, () => true);
+  const watch = new IncomingWatch(storage, () => 'always');
   assert.deepEqual(watch.compare(ME, read([usdc(100), eth(1)]), sent(5), 1000), [], 'der erste Blick meldet nichts');
-  const [first, ...rest] = new IncomingWatch(storage, () => true).compare(ME, read([usdc(150), eth(1)]), sent(5), 2000);
+  const [first, ...rest] = new IncomingWatch(storage, () => 'always').compare(ME, read([usdc(150), eth(1)]), sent(5), 2000);
   assert.equal(rest.length, 0);
   assert.deepEqual([first!.token.symbol, first!.amount, Math.round(first!.usd)], ['USDC', 50_000_000n, 50]);
 });
 
 test('incoming: own transactions, dust, interest, tokens without a price and unknown counts say nothing', () => {
-  const watch = new IncomingWatch(memoryStorage(), () => true);
+  const watch = new IncomingWatch(memoryStorage(), () => 'always');
   watch.compare(ME, read([usdc(100)]), sent(5), 1000);
   assert.deepEqual(watch.compare(ME, read([usdc(400)]), sent(6), 2000), [], 'eigene Transaktion (Tausch, Abholen)');
   assert.deepEqual(watch.compare(ME, read([usdc(400.05)]), sent(6), 3000), [], 'Staub');
@@ -37,16 +37,16 @@ test('incoming: own transactions, dust, interest, tokens without a price and unk
 });
 
 test('incoming: a little money next to a lot is told, a token watched for the first time is not', () => {
-  const rich = new IncomingWatch(memoryStorage(), () => true);
+  const rich = new IncomingWatch(memoryStorage(), () => 'always');
   rich.compare(ME, read([usdc(100_000)]), sent(5), 1000);
   const [found] = rich.compare(ME, read([usdc(100_033)]), sent(5), 121_000);
   assert.equal(Math.round(found!.usd), 33);
   // a token of a new position, or one the user added by its address: it was there all the time
-  const watch = new IncomingWatch(memoryStorage(), (token) => token.address === undefined);
+  const watch = new IncomingWatch(memoryStorage(), (token) => (token.address === undefined ? 'always' : undefined));
   watch.compare(ME, read([eth(1)]), sent(5), 1000);
   assert.deepEqual(watch.compare(ME, read([eth(1), usdc(952)]), sent(5), 121_000), []);
   assert.equal(watch.compare(ME, read([eth(1), usdc(960)]), sent(5), 241_000).length, 1, 'ab dann zählt jeder Zuwachs');
-  assert.equal(new IncomingWatch(memoryStorage(), () => true).compare(ME, read([eth(1)]), sent(5), 1).length, 0);
+  assert.equal(new IncomingWatch(memoryStorage(), () => 'always').compare(ME, read([eth(1)]), sent(5), 1).length, 0);
 });
 
 test('incoming: a look without a network is made again soon, one after an own transaction too', () => {
@@ -74,7 +74,7 @@ test('incoming: a look without a network is made again soon, one after an own tr
 });
 
 test('incoming: which chains to look at', () => {
-  const watch = new IncomingWatch(memoryStorage(), () => true);
+  const watch = new IncomingWatch(memoryStorage(), () => 'always');
   watch.compare(ME, { ...read([{ ...usdc(5), chainId: '10' }], ['10']) }, new Map([['10', 0]]), 1);
   assert.deepEqual(watch.chainsOf(ME.toLowerCase(), ['8453', '1']), ['8453', '1', '10']);
   assert.deepEqual(watch.chainsOf('0x000000000000000000000000000000000000dEaD', ['8453']), ['8453']);
@@ -113,4 +113,24 @@ test('incoming: own money out of a bridge is expected once, for the right token 
   assert.equal(history.landed('8453', undefined, 4000), true, 'ETH');
   history.add({ ...bridge, hash: hash(5), to: { chainId: '8453' } });
   assert.equal(history.landed('8453', USDC, 1000 + 4 * 60 * 60_000), false, 'nach Stunden erwartet es niemand mehr');
+});
+
+test('incoming: a token of the list the wallet bought between two looks at the whole list does not "arrive"', () => {
+  const ETF: WalletToken = { chainId: '8453', address: '0x00000000000000000000000000000000000000e7', symbol: 'ETF', decimals: 18, amount: 10n ** 18n, usd: 600 };
+  const start = () => new IncomingWatch(memoryStorage(), ({ address }) => (address === ETF.address ? 'listed' : 'always'));
+  const look = (tokens: WalletToken[], allAt: number): WalletBalances => ({
+    ...read(tokens),
+    looked: { answered: new Set(tokens.map((token) => `8453:${token.address?.toLowerCase() ?? ''}`)), silent: new Set(), allAt: new Map([['8453', allAt]]) },
+  });
+  const own = start();
+  own.compare(ME, look([eth(1)], 1000), sent(5), 1000);
+  own.compare(ME, look([eth(1)], 1000), sent(6), 121_000); // bought meanwhile, not among the tokens asked for
+  assert.deepEqual(own.compare(ME, look([eth(1), ETF], 900_000), sent(6), 900_000), []);
+  assert.equal(own.compare(ME, look([eth(1), { ...ETF, amount: 2n * ETF.amount, usd: 1200 }], 900_000), sent(6), 1_020_000).length, 1, 'was danach dazukommt, zählt');
+  // the same token as a gift: the whole list was looked at since the wallet's last transaction
+  const gift = start();
+  // (the list is read a moment before the comparison, and after the transactions were counted)
+  gift.compare(ME, look([eth(1)], 1000), sent(5), 1300, 900);
+  gift.compare(ME, look([eth(1)], 1000), sent(5), 121_000);
+  assert.deepEqual(gift.compare(ME, look([eth(1), ETF], 900_000), sent(5), 900_000).map(({ token }) => token.symbol), ['ETF']);
 });

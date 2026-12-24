@@ -747,7 +747,9 @@ export class AppUi {
         this.browserOpen = true;
       },
     });
-    this.incoming = new IncomingWatch(platform.storage, ({ chainId, address }) => address === undefined || listedToken(chainId, address) !== undefined || knownTokens(chainId).some((known) => known.toLowerCase() === address.toLowerCase()));
+    this.incoming = new IncomingWatch(platform.storage, ({ chainId, address }) =>
+      address === undefined || knownTokens(chainId).some((known) => known.toLowerCase() === address.toLowerCase()) ? 'always' : listedToken(chainId, address) ? 'listed' : undefined,
+    );
     this.tokenView = new TokenView({
       charts: new TokenCharts(requester, (chainId) => knownWeth(chainId)),
       hidden: this.hiddenTokens,
@@ -3600,6 +3602,7 @@ export class AppUi {
           );
           return found;
         };
+        const countedAt = Date.now();
         const counts = await counted();
         const balances = await purse.wallet.balances(chains, purse.account.bot ? this.positionTokens() : this.knownTokens());
         // an own transaction that got into a block while the balances were read
@@ -3609,7 +3612,7 @@ export class AppUi {
         if (purse.account.bot && this.engine?.rebalanceOpen()) for (const chainId of [...counts.keys()]) if (this.engine.chainBusy(chainId)) counts.delete(chainId);
         missed += chains.filter((id) => !counts.has(id) || !balances.read.includes(id)).length;
         // what the wallet brought over itself is no news (the bridge says when it is there)
-        const arrivals = this.incoming.compare(address, balances, counts).filter(({ chainId, token }) => !purse.history.landed(chainId, token.address));
+        const arrivals = this.incoming.compare(address, balances, counts, Date.now(), countedAt).filter(({ chainId, token }) => !purse.history.landed(chainId, token.address));
         for (const { chainId, token, amount, usd } of arrivals) {
           const text = `${formatAmount(amount, token.decimals)} ${token.symbol}`;
           purse.history.arrived({ at: Date.now(), chainId, title: `${text} erhalten`, detail: `≈ ${money(usd)}` });

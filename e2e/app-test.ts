@@ -5278,6 +5278,8 @@ await until('Geldeingang gemeldet', async () => ((await page.evaluate(() => JSON
   const arrived = (JSON.parse((await storage()).walletHistory ?? '[]') as { kind: string; title: string }[]).filter((entry) => entry.kind === 'receive').map((entry) => entry.title);
   assert.equal(arrived.filter((title) => title === '33 USDC erhalten').length, 1, `einmal: ${arrived.join(' | ')}`);
   console.log(`  alle Eingänge bis hier: ${arrived.join(' | ')}`);
+  // 25 of 50 USDT0 went to HyperCore and 10 came back, all of it by the wallet itself
+  assert.ok(!arrived.some((title) => /^(35|25|10) USDT0/.test(title)), arrived.join(' | '));
 }
 ok('Geldeingang: 33 USDC von außen erkannt, gemeldet und im Verlauf, eigene Transaktionen nicht');
 

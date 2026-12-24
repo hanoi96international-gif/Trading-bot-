@@ -71,9 +71,10 @@ export interface WalletBalances {
   read: string[];
   /**
    * Which tokens were asked for ("chain:address", lower case): `answered` also those with nothing in the wallet, `silent`
-   * those whose balance did not come (they are in `tokens` with what they held before, if that is known).
+   * those whose balance did not come (they are in `tokens` with what they held before, if that is known). `allAt`: when
+   * the whole token list was last asked for, by chain; between those looks only the tokens held then are.
    */
-  looked?: { answered: Set<string>; silent: Set<string> };
+  looked?: { answered: Set<string>; silent: Set<string>; allAt: Map<string, number> };
   updatedAt: number;
 }
 
@@ -195,12 +196,13 @@ export class WalletHome {
     const engine = this.requireEngine();
     const failed: string[] = [];
     const read: string[] = [];
-    const looked = { answered: new Set<string>(), silent: new Set<string>() };
+    const looked = { answered: new Set<string>(), silent: new Set<string>(), allAt: new Map<string, number>() };
     const lists = await Promise.all(
       chainIds.map(async (chainId) => {
         try {
           const { tokens: list, answered, silent } = await this.chainBalances(engine.address, chainId, extra.get(chainId) ?? []);
           read.push(chainId);
+          looked.allAt.set(chainId, this.listedHeld.get(chainId)?.at ?? 0);
           for (const address of answered) looked.answered.add(`${chainId}:${address.toLowerCase()}`);
           for (const address of silent) looked.silent.add(`${chainId}:${address.toLowerCase()}`);
           return list;

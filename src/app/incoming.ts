@@ -55,6 +55,10 @@ const UNSURE = '?';
 
 interface Look {
   at: number;
+  /** Since when the count below was seen. */
+  since?: number;
+  /** When the whole token list was last looked at. */
+  allAt?: number;
   /** Transactions the account had sent on the chain. */
   sent: number;
   /** Token (lower case; '' for the gas coin) → amount; UNSURE: its balance did not come. */
@@ -66,12 +70,13 @@ export class IncomingWatch {
   private readonly looks: Record<string, Look>;
 
   /**
-   * `always`: is this token looked at in every reading, so that "not there last time" means there was none? Of the others
-   * (a token of a position, one the user added) the first sight only says that they are watched from now on.
+   * `kind`: 'always' for tokens looked at in every reading: "not there last time" means that there was none. 'listed'
+   * for those of the token list, which is read as a whole now and then only. Of all others (a token of a position, one
+   * the user added) the first sight only says that they are watched from now on.
    */
   constructor(
     private readonly storage: KeyValueStorage,
-    private readonly always: (token: { chainId: string; address?: string }) => boolean,
+    private readonly kind: (token: { chainId: string; address?: string }) => 'always' | 'listed' | undefined,
   ) {
     let looks: unknown;
     try {
@@ -90,9 +95,9 @@ export class IncomingWatch {
 
   /**
    * Compares a fresh reading with the last one. `sent`: how many transactions the account has sent on a chain, read
-   * before the balances (undefined: unknown, then nothing is said about the chain).
+   * before the balances (undefined: unknown, then nothing is said about the chain); `countedAt`: when.
    */
-  compare(account: string, balances: WalletBalances, sent: ReadonlyMap<string, number>, now = Date.now()): Arrival[] {
+  compare(account: string, balances: WalletBalances, sent: ReadonlyMap<string, number>, now = Date.now(), countedAt = now): Arrival[] {
     const arrivals: Arrival[] = [];
     for (const chainId of balances.read) {
       const count = sent.get(chainId);
@@ -108,20 +113,25 @@ export class IncomingWatch {
         // what was not read now keeps its last amount: a token of a position the app does not know yet after a start, or
         // one that was silent. Taken for nothing, all of it would "arrive" at the next look.
         for (const [address, amount] of Object.entries(last?.held ?? {})) {
-          if (address && !balances.looked.answered.has(at(address)) && (silent(address) || !this.always({ chainId, address }))) held[address] = amount;
+          if (address && !balances.looked.answered.has(at(address)) && (silent(address) || !this.kind({ chainId, address }))) held[address] = amount;
         }
         for (const key of balances.looked.silent) if (key.startsWith(at(''))) held[key.slice(at('').length)] ??= UNSURE;
         // nothing of a token that is not always looked at: what comes of it later is seen
         for (const key of balances.looked.answered) {
           const address = key.slice(at('').length);
-          if (key.startsWith(at('')) && !this.always({ chainId, address })) held[address] = '0';
+          if (key.startsWith(at('')) && !this.kind({ chainId, address })) held[address] = '0';
         }
       }
       for (const token of tokens) held[token.address?.toLowerCase() ?? ''] = token.amount.toString();
       if (last && last.sent === count && now - last.at < MAX_AGE_MS) {
         for (const token of tokens) {
           const seen = last.held[token.address?.toLowerCase() ?? ''];
-          if (seen === UNSURE || (seen === undefined && !this.always(token))) continue;
+          if (seen === UNSURE) continue;
+          if (seen === undefined) {
+            const kind = this.kind(token);
+            // bought or fetched by the wallet itself after the last look at the whole list: no arrival, only not seen yet
+            if (!kind || (kind === 'listed' && balances.looked && !((last.allAt ?? 0) >= (last.since ?? Infinity)))) continue;
+          }
           const before = BigInt(seen ?? '0');
           const amount = token.amount - before;
           if (amount <= 0n || token.usd === undefined || token.amount === 0n) continue;
@@ -130,7 +140,8 @@ export class IncomingWatch {
           arrivals.push({ chainId, token, amount, usd });
         }
       }
-      this.looks[key] = { at: now, sent: count, held };
+      const allAt = balances.looked?.allAt.get(chainId);
+      this.looks[key] = { at: now, sent: count, since: last?.sent === count ? (last.since ?? countedAt) : countedAt, ...(allAt ? { allAt } : {}), held };
     }
     this.storage.set(KEY, JSON.stringify(this.looks));
     return arrivals;
