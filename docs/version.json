@@ -1,12 +1,10 @@
 {
-  "versionCode": 100,
-  "versionName": "1.69.0-web",
-  "sw": "100-e339c94ced6a",
+  "versionCode": 101,
+  "versionName": "1.70.0-web",
+  "sw": "101-f5162072ba0b",
   "notes": [
-    "Verlust-Stop: „Schutz“ an der Position löst sie auf, wenn sie z. B. 5 oder 10 % verloren hat (mit allen Rebalances, Gebühren, Rewards und Kosten), und tauscht in den Stablecoin. Danach wird nicht mehr neu aufgestellt",
-    "Stablecoin-Wächter: warnt, wenn ein Dollar-Token unter 1 $ fällt, und löst Positionen auf Wunsch auf",
-    "152 Fonds und Metalle ohne Pool auf Solana kaufen, z. B. den Welt-ETF VTx: zum festen Preis eines Händlers, auch als Sparplan",
-    "Steuer-Übersicht im Reiter Verlauf: Gewinne, Erträge und Gebühren des Jahres in Euro, mit Tabelle",
-    "APR an Solana-Karten bleibt nicht mehr auf „…“ stehen: zweite Quelle, sonst der Grund. Namen, Kurse und Guthaben bleiben, wenn ein Dienst ausfällt"
+    "Korb-Sparplan: ETFs, Aktien, Edelmetalle und Krypto frei mischen und in einem Kauf ansparen, gleichmäßig oder mit eigener Aufteilung. Kosten stehen vorher groß da",
+    "Lern-Trader neu: lernt nach Marktzyklen statt nach Mustern, mit Erfahrung aus 63 Coins, lernt jede Woche dazu und zeigt, warum ein Trade verlor. Auf der Karte „Umstellen“ tippen",
+    "In Formularen stehen keine Felder mehr da, die gerade nicht gelten (zum Beispiel „Termin“ bei „Sofort“)"
   ]
 }
