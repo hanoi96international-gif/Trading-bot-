@@ -1,11 +1,11 @@
 // The wallet part of the app: balances on all chains, and sending coins or tokens to another address. Every
 // transfer is shown in full and confirmed by the user (and, with the app lock, by fingerprint or PIN) before it
 // is signed.
-import { Contract, Signature, Transaction, ZeroAddress, formatUnits, getAddress, isAddress, parseUnits, toBeHex } from 'ethers';
+import { Contract, Signature, Transaction, ZeroAddress, formatUnits, getAddress, isAddress, parseUnits, toBeHex, zeroPadValue } from 'ethers';
 import { lazyInterface } from '../lazy-interface.ts';
 import { ERC20_ABI } from '../abis.ts';
 import { isDefinite } from '../apr.ts';
-import { fasterFees, nextNonce, revertMeaning } from '../chain.ts';
+import { TRANSFER_TOPIC, fasterFees, nextNonce, revertMeaning } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { dexAdapter, factoryOf } from '../dex-adapter.ts';
 import { type DexId, dexContracts } from '../dexes.ts';
@@ -126,6 +126,8 @@ export const OWN_TOKENS_KEY = 'eigeneToken';
 const OWN_TOKENS_MAX = 60;
 /** "No token at this address" is believed for this long. */
 const NO_TOKEN_MS = 30 * 60_000;
+/** Transactions looked up for one search of transfers. */
+const RECEIVED_MAX = 25;
 /** A balance that did not come is asked for again after this. */
 const ASK_AGAIN_MS = 700;
 /** An old price is still shown for this long (with its time). */
@@ -571,6 +573,33 @@ export class WalletHome {
     } catch {
       return undefined;
     }
+  }
+
+  /** The chain's block now (undefined: not readable). */
+  async blockNow(chainId: string): Promise<number | undefined> {
+    return this.provider(chainId).getBlockNumber().catch(() => undefined);
+  }
+
+  /**
+   * Tokens that others sent to the account in these blocks, summed up: transfers in transactions of the account itself
+   * (a swap, a claim) are left out, and those whose transaction the node does not name. An error if the node refuses.
+   */
+  async received(chainId: string, from: number, to: number): Promise<{ token: string; amount: bigint }[]> {
+    if (to < from) return [];
+    const provider = this.provider(chainId);
+    const me = getAddress(this.requireEngine().address);
+    const logs = await provider.getLogs({ topics: [TRANSFER_TOPIC, null, zeroPadValue(me, 32)], fromBlock: from, toBlock: to });
+    // (an NFT names its number as a fourth topic)
+    const transfers = logs.filter((log) => log.topics.length === 3 && /^0x[0-9a-f]{64}$/i.test(log.data) && BigInt(log.data) > 0n);
+    const hashes = [...new Set(transfers.map((log) => log.transactionHash))].slice(0, RECEIVED_MAX);
+    const senders = new Map(await Promise.all(hashes.map(async (hash) => [hash, (await provider.getTransaction(hash).catch(() => null))?.from] as const)));
+    const sums = new Map<string, bigint>();
+    for (const log of transfers) {
+      const sender = senders.get(log.transactionHash);
+      if (!sender || getAddress(sender) === me) continue;
+      sums.set(log.address, (sums.get(log.address) ?? 0n) + BigInt(log.data));
+    }
+    return [...sums].map(([token, amount]) => ({ token: getAddress(token), amount }));
   }
 
   /** Waits for the transfer to be mined: true if it went through. */

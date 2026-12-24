@@ -175,7 +175,7 @@ import { TokenCharts } from './token-chart.ts';
 import { HiddenTokens, TokenView } from './token-ui.ts';
 import { type AppAction, type Scanned, readLink } from './payment-link.ts';
 import { Scanner, canScan } from './scanner.ts';
-import { IncomingWatch, LookClock } from './incoming.ts';
+import { IncomingWatch, LookClock, arrivalsOf } from './incoming.ts';
 import { pullToRefresh, sheetGesture } from './gestures.ts';
 import { type BrowserSite, BrowserView } from './browser-ui.ts';
 import { APP_PROJECT_ID, WalletConnectView, type WalletConnectViewHooks } from './walletconnect-ui.ts';
@@ -3608,13 +3608,18 @@ export class AppUi {
         const counts = await counted();
         const balances = await purse.wallet.balances(chains, purse.account.bot ? this.positionTokens() : this.knownTokens());
         // an own transaction that got into a block while the balances were read
-        const after = await counted();
+        const [after, ...blockList] = await Promise.all([counted(), ...chains.map(async (chainId) => [chainId, await purse.wallet.blockNow(chainId)] as const)]);
+        const blocks = new Map(blockList.flatMap(([chainId, block]) => (block === undefined ? [] : [[chainId, block] as const])));
         for (const [chainId, count] of [...counts]) if (after.get(chainId) !== count) counts.delete(chainId);
         // something of the bot is under way: what comes in now is its own
         if (purse.account.bot && this.engine?.rebalanceOpen()) for (const chainId of [...counts.keys()]) if (this.engine.chainBusy(chainId)) counts.delete(chainId);
         missed += chains.filter((id) => !counts.has(id) || !balances.read.includes(id)).length;
         // what the wallet brought over itself is no news (the bridge says when it is there)
-        const arrivals = this.incoming.compare(address, balances, counts, Date.now(), countedAt).filter(({ chainId, token }) => !purse.history.landed(chainId, token.address));
+        const gaps = this.incoming.gaps(address, counts).filter(({ chainId }) => balances.read.includes(chainId) && blocks.has(chainId));
+        const between = await Promise.all(
+          gaps.map(async ({ chainId, after: block }) => arrivalsOf(chainId, await purse.wallet.received(chainId, block + 1, blocks.get(chainId)!).catch(() => []), balances)),
+        );
+        const arrivals = [...this.incoming.compare(address, balances, counts, Date.now(), countedAt, blocks), ...between.flat()].filter(({ chainId, token }) => !purse.history.landed(chainId, token.address));
         for (const { chainId, token, amount, usd } of arrivals) {
           const text = `${formatAmount(amount, token.decimals)} ${token.symbol}`;
           purse.history.arrived({ at: Date.now(), chainId, title: `${text} erhalten`, detail: `≈ ${money(usd)}` });

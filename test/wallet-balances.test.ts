@@ -1,8 +1,9 @@
 // A token whose balance does not come is not an empty one: neither in the wallet's total nor for the arrivals.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Interface, getAddress } from 'ethers';
+import { Interface, getAddress, toBeHex, zeroPadValue } from 'ethers';
 import { ERC20_ABI } from '../src/abis.ts';
+import { TRANSFER_TOPIC } from '../src/chain.ts';
 import { IncomingWatch } from '../src/app/incoming.ts';
 import { memoryStorage } from '../src/app/platform.ts';
 import { WalletHome } from '../src/app/wallet-home.ts';
@@ -112,4 +113,23 @@ test('balances: a node that once says "no such token" hides it for a while at mo
   const second = await read();
   assert.equal(usdc(second), 500_000_000n);
   assert.deepEqual(watch.compare(ME, second, sent), []);
+});
+
+test('received: only what others sent; own swaps, NFTs, empty transfers and nameless transactions are left out', async () => {
+  const { wallet } = setup();
+  const [mine, theirs, lost] = ['a', 'b', 'c'].map((letter) => `0x${letter.repeat(64)}`);
+  const log = (transactionHash: string, amount: bigint, address = USDC, extra: string[] = []) => ({ address, transactionHash, data: zeroPadValue(toBeHex(amount), 32), topics: [TRANSFER_TOPIC, zeroPadValue(OTHER, 32), zeroPadValue(ME, 32), ...extra] });
+  let asked: unknown;
+  Object.assign(wallet, {
+    provider: () => ({
+      getLogs: async (filter: unknown) => {
+        asked = filter;
+        return [log(mine!, 50n), log(theirs!, 30n), log(theirs!, 3n), log(theirs!, 0n), log(lost!, 9n), log(theirs!, 1n, OTHER, [zeroPadValue('0x07', 32)])];
+      },
+      getTransaction: async (hash: string) => (hash === mine ? { from: ME.toLowerCase() } : hash === theirs ? { from: OTHER } : null),
+    }),
+  });
+  assert.deepEqual(await wallet.received('8453', 701, 1300), [{ token: USDC, amount: 33n }]);
+  assert.deepEqual(asked, { topics: [TRANSFER_TOPIC, null, zeroPadValue(ME, 32)], fromBlock: 701, toBlock: 1300 });
+  assert.deepEqual(await wallet.received('8453', 5, 4), []);
 });

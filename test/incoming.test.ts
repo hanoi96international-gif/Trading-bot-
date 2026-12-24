@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { IncomingWatch, LookClock } from '../src/app/incoming.ts';
+import { IncomingWatch, LookClock, arrivalsOf } from '../src/app/incoming.ts';
 import { memoryStorage } from '../src/app/platform.ts';
 import { WalletHistory } from '../src/app/wallet-history.ts';
 import type { WalletBalances, WalletToken } from '../src/app/wallet-home.ts';
@@ -133,4 +133,20 @@ test('incoming: a token of the list the wallet bought between two looks at the w
   gift.compare(ME, look([eth(1)], 1000), sent(5), 1300, 900);
   gift.compare(ME, look([eth(1)], 1000), sent(5), 121_000);
   assert.deepEqual(gift.compare(ME, look([eth(1), ETF], 900_000), sent(5), 900_000).map(({ token }) => token.symbol), ['ETF']);
+});
+
+test('incoming: beside an own transaction the transfers of the blocks between tell what others sent', () => {
+  const watch = new IncomingWatch(memoryStorage(), () => 'always');
+  assert.deepEqual(watch.gaps(ME, sent(5), 1000), [], 'noch kein Blick');
+  watch.compare(ME, read([usdc(100)]), sent(5), 1000, 1000, new Map([['8453', 700]]));
+  assert.deepEqual(watch.gaps(ME, sent(5), 121_000), [], 'nichts selbst gesendet: das Guthaben sagt alles');
+  assert.deepEqual(watch.gaps(ME, sent(6), 121_000), [{ chainId: '8453', after: 700 }]);
+  assert.deepEqual(watch.gaps(ME, sent(6), 60 * 60_000), [], 'zu lange her');
+  assert.deepEqual(watch.compare(ME, read([usdc(83)]), sent(6), 121_000, 121_000, new Map([['8453', 1300]])), []);
+  assert.deepEqual(watch.gaps(ME, sent(7), 241_000), [{ chainId: '8453', after: 1300 }], 'jeder Block nur einmal');
+  // 50 swapped away and 33 received in the same two minutes: the balance alone shows 17 less
+  const [found] = arrivalsOf('8453', [{ token: USDC.toLowerCase(), amount: 33_000_000n }, { token: ME, amount: 10n ** 30n }], read([usdc(83)]));
+  assert.deepEqual([found!.token.symbol, found!.amount, Math.round(found!.usd)], ['USDC', 33_000_000n, 33]);
+  assert.deepEqual(arrivalsOf('8453', [{ token: USDC, amount: 20_000n }], read([usdc(83)])), [], 'Staub');
+  assert.deepEqual(arrivalsOf('8453', [{ token: USDC, amount: 5_000_000n }], read([{ ...usdc(83), usd: undefined }])), [], 'ohne Kurs');
 });

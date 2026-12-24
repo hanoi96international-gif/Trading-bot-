@@ -17,6 +17,9 @@ const RETRY_MS = 20_000;
 /** An own transaction hides what comes with it: the next look, after it is through, keeps that time short. */
 const AFTER_OWN_MS = 20_000;
 
+/** Of a longer time the transfers are not searched (Base: 0.2 s a block, the nodes give some thousand blocks at once). */
+const GAP_MS = 15 * 60_000;
+
 /** When to look again. */
 export class LookClock {
   private at = -Infinity;
@@ -59,6 +62,8 @@ interface Look {
   since?: number;
   /** When the whole token list was last looked at. */
   allAt?: number;
+  /** The chain's block at that time. */
+  block?: number;
   /** Transactions the account had sent on the chain. */
   sent: number;
   /** Token (lower case; '' for the gas coin) → amount; UNSURE: its balance did not come. */
@@ -97,7 +102,7 @@ export class IncomingWatch {
    * Compares a fresh reading with the last one. `sent`: how many transactions the account has sent on a chain, read
    * before the balances (undefined: unknown, then nothing is said about the chain); `countedAt`: when.
    */
-  compare(account: string, balances: WalletBalances, sent: ReadonlyMap<string, number>, now = Date.now(), countedAt = now): Arrival[] {
+  compare(account: string, balances: WalletBalances, sent: ReadonlyMap<string, number>, now = Date.now(), countedAt = now, blocks: ReadonlyMap<string, number> = new Map()): Arrival[] {
     const arrivals: Arrival[] = [];
     for (const chainId of balances.read) {
       const count = sent.get(chainId);
@@ -141,14 +146,35 @@ export class IncomingWatch {
         }
       }
       const allAt = balances.looked?.allAt.get(chainId);
-      this.looks[key] = { at: now, sent: count, since: last?.sent === count ? (last.since ?? countedAt) : countedAt, ...(allAt ? { allAt } : {}), held };
+      this.looks[key] = { at: now, sent: count, since: last?.sent === count ? (last.since ?? countedAt) : countedAt, ...(allAt ? { allAt } : {}), ...(blocks.has(chainId) ? { block: blocks.get(chainId)! } : {}), held };
     }
     this.storage.set(KEY, JSON.stringify(this.looks));
     return arrivals;
+  }
+
+  /**
+   * Chains where the wallet itself sent something since the last look: the balances cannot tell what came in between
+   * from others, the transfers of the blocks after `after` can.
+   */
+  gaps(account: string, sent: ReadonlyMap<string, number>, now = Date.now()): { chainId: string; after: number }[] {
+    return [...sent].flatMap(([chainId, count]) => {
+      const last = this.looks[`${account.toLowerCase()}:${chainId}`];
+      return last?.block !== undefined && last.sent !== count && now - last.at < GAP_MS ? [{ chainId, after: last.block }] : [];
+    });
   }
 
   clear(): void {
     for (const key of Object.keys(this.looks)) delete this.looks[key];
     this.storage.remove(KEY);
   }
+}
+
+/** Transfers from others, as money that arrived: only of tokens the wallet knows a price of. */
+export function arrivalsOf(chainId: string, received: readonly { token: string; amount: bigint }[], balances: WalletBalances): Arrival[] {
+  return received.flatMap(({ token: address, amount }) => {
+    const token = balances.tokens.find((entry) => entry.chainId === chainId && entry.address?.toLowerCase() === address.toLowerCase());
+    if (!token?.usd || token.amount === 0n) return [];
+    const usd = token.usd * (Number(amount) / Number(token.amount));
+    return usd < MIN_USD ? [] : [{ chainId, token, amount, usd }];
+  });
 }
