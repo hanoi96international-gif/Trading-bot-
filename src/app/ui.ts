@@ -171,10 +171,14 @@ import { type Account, Accounts, type WalletSigner } from './accounts.ts';
 import { AccountsView, type Purse } from './accounts-ui.ts';
 import { AddressBook } from './address-book.ts';
 import { SendView } from './send-ui.ts';
+import { TokenCharts } from './token-chart.ts';
+import { HiddenTokens, TokenView } from './token-ui.ts';
 import { type AppAction, type Scanned, readLink } from './payment-link.ts';
 import { Scanner, canScan } from './scanner.ts';
+import { AllowedSites, knownFraud, siteDoubts, siteHost } from './sites.ts';
 import { APP_PROJECT_ID, WalletConnectView, type WalletConnectViewHooks } from './walletconnect-ui.ts';
 import { JupiterAccess } from './jupiter.ts';
+import type { Requester } from './aggregator.ts';
 import { Proven } from './unproven.ts';
 import { NATIVE, RELAY_KEY_HELP, RelayClient, SOLANA_CHAIN_ID } from './relay.ts';
 import {
@@ -497,6 +501,13 @@ export class AppUi {
   private readonly addressBook: AddressBook;
   private readonly sendView: SendView;
   private readonly scanner: Scanner;
+  private readonly hiddenTokens: HiddenTokens;
+  private readonly tokenView: TokenView;
+  private readonly requester: Requester | undefined;
+  /** Pages the user let use the wallet in the app's browser. */
+  readonly sites: AllowedSites;
+  /** "Verkaufen" on a token's page: the token the swap form starts with. */
+  private swapSell?: { chainId: string; address?: string };
   /** Swaps and new positions from the wallet. */
   private readonly trader: Trader;
   /** APR by range of the shown pools without a gauge (their liquidity read in the background). */
@@ -588,6 +599,7 @@ export class AppUi {
     const jupiter = platform.request ? new JupiterAccess((request, timeoutMs) => platform.request!(request, timeoutMs), () => hooks.settings.jupiterApiKey) : undefined;
     this.jupiter = jupiter;
     const requester = jupiter?.request;
+    this.requester = requester;
     const market = requester ? new MarketPrices((url) => requester({ method: 'GET', url }, 15_000)) : undefined;
     // each account has its own: the bot's here, the further ones when they are chosen (accounts-ui.ts)
     const makeWallet = (signer: () => WalletSigner | undefined): { wallet: WalletHome; trader: Trader } => {
@@ -698,6 +710,34 @@ export class AppUi {
     this.accounts = new Accounts({ vault: platform.vault, storage: platform.storage });
     this.addressBook = new AddressBook(platform.storage);
     this.scanner = new Scanner(this.root);
+    this.hiddenTokens = new HiddenTokens(platform.storage);
+    this.sites = new AllowedSites(platform.storage);
+    this.tokenView = new TokenView({
+      charts: new TokenCharts(requester, (chainId) => knownWeth(chainId)),
+      hidden: this.hiddenTokens,
+      openDialog: (title, content, action, onAction, onClose, close) => this.openDialog(title, content, action, onAction, onClose, close),
+      closeDialog: () => this.closeDialog(false),
+      toast: (text, error) => this.toast(text, error),
+      send: (purse, token) => this.sendView.open(purse, undefined, token),
+      sell: (token) => {
+        this.closeDialog(false);
+        this.openSwapTab('swap');
+        this.swapSell = { chainId: token.chainId, address: token.address };
+        this.swapCard = undefined;
+        this.render(true);
+      },
+      buy: (token) => {
+        this.closeDialog(false);
+        this.openSwapTab('swap', { chainId: token.chainId, address: token.address?.toLowerCase() ?? 'native', symbol: token.symbol });
+      },
+      copyText: (text) => platform.copyText(text),
+      openUrl: (url) => platform.openUrl(url),
+      safety: (token) => (requester && token.address ? tokenSafety(requester, token.chainId, token.address, token.symbol) : Promise.resolve(undefined)),
+      chains: () => knownChainIds(hooks.settings),
+      sparkline: (points) => sparkline(points),
+      changed: () => this.update(true),
+      errorText,
+    });
     this.sendView = new SendView({
       book: this.addressBook,
       accounts: () => this.accounts.list(),
@@ -733,8 +773,12 @@ export class AppUi {
       copySecret: (text) => (platform.copySecret ?? platform.copyText)(text),
       secretField: (rows, placeholder, label) => secretField(rows, placeholder, label),
       receive: (address, account) => this.receiveDialog(address, account),
+      openToken: (purse, token) => this.tokenView.open(purse, token),
+      isHidden: (token) => this.hiddenTokens.has(token),
+      tokenLinks: (purse) => this.tokenLinks(purse),
       send: (purse) => this.sendView.open(purse),
       swap: () => this.openSwapTab('swap'),
+      browser: () => this.browserDialog(),
       switched: () => {
         this.swapCard = undefined;
         this.swapPreset = undefined;
@@ -1927,6 +1971,7 @@ export class AppUi {
     // a preset target stays until the swap is opened another way (the bridge on the way keeps it)
     if (preset || mode === 'swap') {
       this.swapPreset = preset;
+      this.swapSell = undefined;
       this.swapCard = undefined;
     }
     this.showTab('swap');
@@ -2907,6 +2952,7 @@ export class AppUi {
           try {
             await this.hooks.removeWallet();
             this.accountsView.forgetAll();
+            this.sites.clear();
             this.history.clear();
             this.ledger.clear();
             this.approvalNotes.clear();
@@ -2977,6 +3023,9 @@ export class AppUi {
               'Jupiter einstellen',
               () => this.jupiterDialog(),
             )
+          : null,
+        this.hooks.platform.openAllowed
+          ? navRow('globe', 'Seiten mit Wallet', this.sites.all().length ? `${this.sites.all().length} selbst hereingelassen` : 'Welche Seiten im Browser der App die Wallet benutzen dürfen', 'Seiten mit Wallet öffnen', () => this.sitesDialog())
           : null,
         navRow('book', 'Adressbuch', this.contactsText(), 'Adressbuch öffnen', () => this.sendView.contactsDialog()),
         ...this.tools.rows(),
@@ -3110,6 +3159,7 @@ export class AppUi {
     // the tokens on the chains and on HyperCore in one list, the most valuable first
     const items: { usd?: number; element: HTMLElement }[] = [];
     for (const token of balances?.tokens ?? []) {
+      if (this.hiddenTokens.has(token)) continue;
       const avatar = tokenAvatar(token.symbol, token.chainId, token.address);
       // what of it the bots keep for themselves (locked for the other bots, not for the user)
       const kept = token.address ? this.bots.walletReserved(token.chainId, token.address, token.decimals) : undefined;
@@ -3118,7 +3168,7 @@ export class AppUi {
         usd: token.usd,
         element: h(
           'li',
-          { class: 'wallet-token' },
+          { class: 'wallet-token opens', role: 'button', 'aria-label': `${token.symbol} auf ${chainLabel(token.chainId)}`, onclick: () => this.tokenView.open(this.purse(), token) },
           avatar,
           h(
             'span',
@@ -3237,6 +3287,7 @@ export class AppUi {
         },
         'Alle Chains lesen',
       ),
+      this.tokenLinks(this.purse()),
       this.walletHistoryList(),
     );
   }
@@ -3456,6 +3507,17 @@ export class AppUi {
     return `${all.length > 1 ? `${all.length} Konten` : 'Ein Konto'} · Schlüssel${this.accounts.hasPhrase() ? ' und Seed-Phrase' : ''} anzeigen, Konto hinzufügen`;
   }
 
+  /** Under the tokens of an account: adding one, and the hidden ones. */
+  private tokenLinks(purse: Purse): HTMLElement {
+    const hidden = (purse.balances?.tokens ?? []).filter((token) => this.hiddenTokens.has(token)).length;
+    return h(
+      'div',
+      { class: 'token-links' },
+      h('button', { type: 'button', class: 'link small', onclick: () => this.tokenView.addDialog(purse) }, 'Token hinzufügen'),
+      hidden ? h('button', { type: 'button', class: 'link small', onclick: () => this.tokenView.hiddenDialog(purse) }, `${hidden} ausgeblendet`) : null,
+    );
+  }
+
   private contactsText(): string {
     const count = this.addressBook.contacts().length;
     return count ? `${count} ${count === 1 ? 'Kontakt' : 'Kontakte'}, bekannte Adressen beim Senden erkennen` : 'Namen für Adressen, an die du sendest';
@@ -3493,9 +3555,121 @@ export class AppUi {
     else if (scanned.kind === 'walletconnect') {
       this.closeDialog(false);
       void this.walletConnect?.connectLink(scanned.uri);
-    } else if (scanned.kind === 'page') this.confirm('Seite öffnen?', scanned.url, 'Öffnen', () => this.openPage(scanned.url));
+    } else if (scanned.kind === 'page') this.visit(scanned.url);
     else if (scanned.kind === 'action') this.startAction(scanned.action);
     else if (scanned.kind === 'unknown') this.toast(scanned.reason, true);
+  }
+
+  /** The account pages in the app's browser work with: the further one that is chosen; undefined: the bot's. */
+  pageSigner(): WalletSigner | undefined {
+    const active = this.accounts.active();
+    return active && !active.bot ? this.accounts.signer(active.address) : undefined;
+  }
+
+  /** Dollars per token (undefined: the gas coin), for the preview of a page's transaction. */
+  async dollarsOf(chainId: string, token: string | undefined): Promise<number | undefined> {
+    const address = token ?? knownWeth(chainId);
+    return address ? (await this.wallet.shownPrice(chainId, address))?.usd : undefined;
+  }
+
+  /** A page the user typed or scanned: a known one opens at once, another one only after a look at it. */
+  private visit(url: string): void {
+    const host = siteHost(url);
+    const open = this.hooks.platform.openAllowed;
+    if (!host || !open || isWalletOrigin(new URL(url).origin) || this.sites.has(url)) {
+      this.closeDialog(true);
+      this.openPage(url);
+      return;
+    }
+    const verdict = h('p', { class: 'small muted', role: 'status' }, 'Prüfe die Seite bei GoPlus …');
+    const known = [...new Set((Object.values(DEXES) as DexInfo[]).map((dex) => browserHost(dex.url)))];
+    let fraud = false;
+    this.openDialog(
+      'Diese Seite kennt die App nicht',
+      [
+        h('p', { class: 'big break' }, host),
+        ...siteDoubts(host, known).map((doubt) => h('p', { class: 'alert bad small' }, icon('shield'), h('span', {}, doubt))),
+        verdict,
+        h(
+          'p',
+          { class: 'small' },
+          `Lässt du sie herein, sieht sie die Adresse von ${this.accounts.active()?.name ?? 'deinem Konto'} und darf dich nach Transaktionen fragen. Jede bestätigst du einzeln, vorher siehst du, was sie bewegt. Trau nur Seiten, deren Adresse du selbst kennst.`,
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'secondary wide',
+            onclick: () => {
+              this.closeDialog(true);
+              this.hooks.platform.openUrl(url);
+            },
+          },
+          'Ohne Wallet öffnen (Browser des Handys)',
+        ),
+      ],
+      'Mit Wallet öffnen',
+      () => {
+        if (fraud) {
+          this.toast('Diese Seite steht auf der Betrugsliste von GoPlus. Die App gibt ihr die Wallet nicht.', true);
+          return false;
+        }
+        this.sites.allow(url);
+        this.hooks.log.push('info', undefined, `Seite ${host} darf die Wallet der App benutzen.`);
+        this.openAllowedPage(url);
+        return true;
+      },
+    );
+    void knownFraud(this.requester, url).then((answer) => {
+      fraud = answer === true;
+      verdict.className = fraud ? 'alert bad small' : 'small muted';
+      verdict.textContent = fraud
+        ? 'GoPlus führt diese Seite als Betrug. Die App gibt ihr die Wallet nicht.'
+        : answer === false
+          ? 'GoPlus kennt keine Betrugsmeldung zu dieser Seite. Das ist keine Garantie.'
+          : 'GoPlus antwortet gerade nicht: Die Seite ist nicht geprüft.';
+    });
+  }
+
+  /** The pages that were let in, to take the wallet from them again. */
+  private sitesDialog(): void {
+    const sites = this.sites.all();
+    this.openDialog(
+      'Seiten mit Wallet',
+      [
+        h('p', { class: 'small muted' }, 'Die Seiten der DEXe aus der App dürfen immer fragen. Diese hier hast du selbst hereingelassen:'),
+        sites.length
+          ? h(
+              'ul',
+              { class: 'accounts-list contacts' },
+              ...sites.map((site) =>
+                h(
+                  'li',
+                  { class: 'account-row' },
+                  h('span', { class: 'account-main' }, h('strong', { class: 'break' }, site.host), h('span', { class: 'small muted' }, `seit ${dateTime(site.at)}`)),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      class: 'icon-button',
+                      'aria-label': `${site.host} entfernen`,
+                      onclick: () => {
+                        this.sites.remove(site.host);
+                        this.toast(`${site.host} bekommt die Wallet nicht mehr.`);
+                        this.sitesDialog();
+                      },
+                    },
+                    icon('trash'),
+                  ),
+                ),
+              ),
+            )
+          : h('p', { class: 'muted' }, 'Noch keine.'),
+        h('p', { class: 'small muted' }, 'Was eine Seite an Token nehmen darf, steht unter „Freigaben“. Verbindungen über WalletConnect stehen unter „Mit Seiten verbinden“.'),
+      ],
+      'Fertig',
+      () => true,
+    );
   }
 
   /** A shortcut of the app's icon. */
@@ -3545,7 +3719,9 @@ export class AppUi {
     tokens.forEach((token, index) => {
       from.appendChild(h('option', { value: String(index) }, `${token.symbol} · ${chainLabel(token.chainId)} (${formatAmount(token.amount, token.decimals)})`));
     });
-    if (preset) {
+    const sell = this.swapSell && tokens.findIndex((token) => token.chainId === this.swapSell!.chainId && token.address?.toLowerCase() === this.swapSell!.address?.toLowerCase());
+    if (sell !== undefined && sell >= 0) from.value = String(sell);
+    else if (preset) {
       let payWith = -1;
       tokens.forEach((token, index) => {
         if (token.chainId !== preset.chainId || token.address?.toLowerCase() === preset.address) return;
@@ -5046,7 +5222,7 @@ export class AppUi {
       if (event.key !== 'Enter') return;
       event.preventDefault();
       const url = typed();
-      if (url) go(url);
+      if (url) this.visit(url);
       else message.textContent = 'Bitte eine Adresse eingeben, z. B. app.uniswap.org.';
     });
     this.openDialog(
@@ -5070,7 +5246,7 @@ export class AppUi {
         h(
           'p',
           { class: 'small muted' },
-          'Diese Seiten öffnen im Browser der App, deine Wallet ist dort verbunden; jede Transaktion zeigt die App vorher zur Bestätigung. Andere Adressen öffnen im Browser des Handys, ohne Wallet.',
+          'Diese Seiten öffnen im Browser der App, deine Wallet ist dort verbunden; jede Transaktion zeigt die App vorher zur Bestätigung. Eine andere Seite bekommt die Wallet erst, wenn du zustimmst; vorher prüft die App sie auf bekannten Betrug.',
         ),
       ],
       'Öffnen',
@@ -5080,7 +5256,7 @@ export class AppUi {
           message.textContent = 'Bitte eine Adresse eingeben oder eine Seite antippen.';
           return false;
         }
-        this.openPage(url);
+        this.visit(url);
         return true;
       },
     );
@@ -5091,6 +5267,14 @@ export class AppUi {
     this.hooks.platform.openBrowser(url);
   }
 
+  private openAllowedPage(url: string): void {
+    this.browserOpen = true;
+    this.hooks.platform.openAllowed?.(
+      url,
+      this.sites.all().map((site) => site.host),
+    );
+  }
+
   /** A page: wallet sites (aero.xyz, Uniswap, PancakeSwap, SushiSwap, DefiLlama) in the app's browser, others in the phone's. */
   private openPage(url: string): void {
     let origin = '';
@@ -5099,7 +5283,8 @@ export class AppUi {
     } catch {
       return;
     }
-    if (isWalletOrigin(origin)) this.openBrowser(url);
+    if (this.sites.has(url) && this.hooks.platform.openAllowed) this.openAllowedPage(url);
+    else if (isWalletOrigin(origin)) this.openBrowser(url);
     else this.hooks.platform.openUrl(url);
   }
 

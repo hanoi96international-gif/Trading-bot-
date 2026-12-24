@@ -27,7 +27,10 @@ import { L1_DOMAIN, blockSwitchOf } from '../hypercore.ts';
 import { sqrtPriceAtTick } from '../math.ts';
 import { sleep } from '../timers.ts';
 import { type ApprovalNote, approvalIn } from './approvals.ts';
+import type { WalletSigner } from './accounts.ts';
+import { money } from './dom.ts';
 import type { Engine } from './engine.ts';
+import { type TxPreview, onlyGives, previewTx, previewWords } from './tx-preview.ts';
 import { PostRpcProvider, type PostFn, hostOf } from './platform.ts';
 import { type AppSettings, type ContractSettings, dexContractsOn, knownChainIds, privateRouteFor, publicRpcsOnly, rpcFallbacksOf, rpcUrlOf } from './settings.ts';
 
@@ -41,8 +44,15 @@ export interface ConfirmRequest {
   action: string;
 }
 
+/** Who signs for the page: the bot's engine, or a further account (without HyperEVM's big blocks). */
+export type PageSigner = WalletSigner & Partial<Pick<Engine, 'bigBlockSwitch'>>;
+
 export interface WalletHooks {
-  engine(): Engine | undefined;
+  engine(): PageSigner | undefined;
+  /** Pages the user let in besides the known ones (src/app/sites.ts). */
+  allowed?(origin: string): boolean;
+  /** Price of a token (undefined: the gas coin) in dollars, for the preview. */
+  usd?(chainId: string, token: string | undefined): Promise<number | undefined>;
   settings: AppSettings;
   contracts: ContractSettings;
   post: PostFn;
@@ -69,6 +79,15 @@ export interface WalletAnswer {
   error?: { code: number; message: string; data?: unknown };
   /** Events for the page's provider (chainChanged after a switch). */
   events?: { event: string; data: unknown }[];
+}
+
+/** The dialog does not wait longer than this for the preview and the prices in it. */
+const PREVIEW_MS = 8_000;
+const PRICE_MS = 4_000;
+
+/** `fallback` when the promise takes too long or fails. */
+async function within<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return Promise.race([promise.catch(() => fallback), sleep(ms).then(() => fallback)]);
 }
 
 /** Error codes of EIP-1193 and JSON-RPC. */
@@ -254,7 +273,7 @@ export class BrowserWallet {
   /** Answers one request of the page; never throws. */
   async handle(origin: string, method: string, params: unknown): Promise<WalletAnswer> {
     try {
-      if (!this.hooks.anyPage && !isWalletOrigin(origin)) {
+      if (!this.hooks.anyPage && !isWalletOrigin(origin) && !this.hooks.allowed?.(origin)) {
         throw new WalletError(UNAUTHORIZED, 'Die Wallet der App gibt es nur für aero.xyz, app.uniswap.org, PancakeSwap, sushi.com, quickswap.exchange, app.camelot.exchange, phar.gg, ramses.xyz, blackhole.xyz, thena.fi, up33.io, fables.fi, app.fluxion.network, prjx.com, app.hyperswap.exchange, app.usenest.xyz, app.kittenswap.finance, hybra.finance, supernova.xyz, app.alandale.xyz, orca.so, raydium.io, jup.ag und DefiLlama.');
       }
       if (method.startsWith('solana_')) {
@@ -363,13 +382,13 @@ export class BrowserWallet {
     return provider;
   }
 
-  private requireEngine(): Engine {
+  private requireEngine(): PageSigner {
     const engine = this.hooks.engine();
     if (!engine) throw new WalletError(UNAUTHORIZED, 'Richte zuerst die Wallet in der App ein.');
     return engine;
   }
 
-  private requireOwnAddress(engine: Engine, address: unknown): void {
+  private requireOwnAddress(engine: PageSigner, address: unknown): void {
     if (address === undefined || address === null) return;
     if (typeof address !== 'string' || !isAddress(address) || getAddress(address) !== engine.address) {
       throw new WalletError(UNAUTHORIZED, 'Die Anfrage gilt einer anderen Adresse als der Wallet der App.');
@@ -419,14 +438,16 @@ export class BrowserWallet {
     // never above what a block holds (HyperEVM: 3 million, 30 million with big blocks), the node would refuse it
     const bigBlocks = await usesBigBlocks(provider, chainId, engine.address);
     // larger than a small block of HyperEVM: the wallet moves to the big blocks for it (and back once it is mined)
-    let blockSwitch: ReturnType<Engine['bigBlockSwitch']>;
+    let blockSwitch: ReturnType<Engine['bigBlockSwitch']> | undefined;
     try {
       gasLimit = fitGasLimit(chainId, estimate, gasLimit, bigBlocks);
     } catch (error) {
-      blockSwitch = error instanceof BlockGasError && error.fitsBigBlock ? engine.bigBlockSwitch(chainId) : undefined;
+      blockSwitch = error instanceof BlockGasError && error.fitsBigBlock ? engine.bigBlockSwitch?.(chainId) : undefined;
       if (!blockSwitch) throw new WalletError(INTERNAL, error instanceof Error ? error.message : String(error));
       gasLimit = fitGasLimit(chainId, estimate, gasLimit, true);
     }
+    // what it would really move: played by the node while the rest is read
+    const preview = within(previewTx(provider, { from: engine.address, to, value, data }), PREVIEW_MS, { state: 'unknown' } as TxPreview);
     const block = await provider.getBlock('latest');
     const baseFee = block?.baseFeePerGas ?? 0n;
     let tip: bigint;
@@ -440,7 +461,18 @@ export class BrowserWallet {
     const info = chainInfo(chainId);
     const gasSymbol = info?.gasSymbol ?? 'ETH';
     const described = await this.describe(provider, engine.address, to, value, data);
-    const lines = [...described.lines];
+    const played = await preview;
+    const moved = await previewWords(
+      played,
+      async (token) => {
+        const meta = token ? await this.token(provider, token) : { symbol: gasSymbol, decimals: 18 };
+        return meta ? { ...meta, usd: await within(this.hooks.usd?.(chainId, token) ?? Promise.resolve(undefined), PRICE_MS, undefined) } : undefined;
+      },
+      formatAmount,
+      money,
+    );
+    const lines = [...described.lines, ...moved];
+    const warnings = [...described.warnings, ...(await this.previewWarnings(provider, played, to, data, described.lines.length > 0))];
     if (value > 0n) lines.push(`Betrag: ${formatAmount(value, 18)} ${gasSymbol}`);
     lines.push(`Netzwerk: ${chainLabel(chainId)}`, `An: ${to}`, `Gas: höchstens ${formatAmount(gasLimit * maxFee, 18)} ${gasSymbol}`);
     if (blockSwitch) {
@@ -453,7 +485,7 @@ export class BrowserWallet {
     await this.ask({
       title: described.lines.length ? 'Transaktion senden?' : 'Unbekannte Transaktion senden?',
       lines,
-      warning: described.warnings.join(' ') || undefined,
+      warning: warnings.join(' ') || undefined,
       action: 'Senden',
     });
 
@@ -491,6 +523,20 @@ export class BrowserWallet {
     this.hooks.log(`Browser: Transaktion auf ${chainLabel(chainId)} gesendet (${described.lines[0] ?? 'Vertragsaufruf'}): ${hash}`);
     void this.watch(chainId, hash, engine.address).then(() => blockSwitch?.release(provider));
     return hash;
+  }
+
+  /** What the preview shows that the call itself does not say: rights given away on the side, everything gone for nothing. */
+  private async previewWarnings(provider: JsonRpcApiProvider, preview: TxPreview, to: string, data: string, known: boolean): Promise<string[]> {
+    if (preview.state !== 'ok') return [];
+    const out: string[] = [];
+    const asked = approvalIn(to, data);
+    for (const right of preview.rights) {
+      if (asked && getAddress(asked.token) === right.token) continue;
+      const meta = await this.token(provider, right.token).catch(() => undefined);
+      out.push(`Nebenbei darf ${right.spender} danach ${right.amount === undefined ? 'alle deine NFTs' : (right.amount > UNLIMITED ? 'unbegrenzt viel' : formatAmount(right.amount, meta?.decimals ?? 18))} ${meta?.symbol ?? `von ${right.token}`} aus deiner Wallet nehmen.`);
+    }
+    if (!known && onlyGives(preview)) out.push('Du gibst etwas her und bekommst nichts zurück. Lehn ab, wenn du das nicht willst.');
+    return out;
   }
 
   /** Waits for the receipt; positions minted to the wallet go to the app. */

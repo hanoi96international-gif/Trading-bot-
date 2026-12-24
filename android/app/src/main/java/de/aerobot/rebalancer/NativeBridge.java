@@ -332,6 +332,13 @@ final class NativeBridge {
         host.openBrowser(url);
     }
 
+    /** The browser for a page the user let in; `hosts`: JSON list of all such pages. */
+    @JavascriptInterface
+    public void openAllowed(String url, String hosts) {
+        if (url == null || !url.startsWith("https://")) return;
+        host.openAllowed(url, hosts);
+    }
+
     @JavascriptInterface
     public void walletRespond(int id, String answer) {
         if (answer != null) host.walletRespond(id, answer);

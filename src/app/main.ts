@@ -380,7 +380,10 @@ function run(root: HTMLElement, platform: AppPlatform): void {
   };
 
   const wallet = new BrowserWallet({
-    engine: () => engine,
+    // the account the user chose: pages in the app's browser work with it, too
+    engine: () => ui.pageSigner() ?? engine,
+    allowed: (origin) => ui.sites.has(origin),
+    usd: (chainId, token) => ui.dollarsOf(chainId, token),
     settings,
     contracts,
     post: platform.post,
@@ -411,6 +414,7 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     evm: (confirm) =>
       new BrowserWallet({
         engine: () => engine,
+        usd: (chainId, token) => ui.dollarsOf(chainId, token),
         settings,
         contracts,
         post: platform.post,

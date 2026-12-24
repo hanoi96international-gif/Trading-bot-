@@ -151,6 +151,32 @@ export function movements(logs: readonly Log[], wallet: string): { changes: Toke
   return { changes, nfts, rights: [...rights.values()] };
 }
 
+/** The preview in words for the dialog: what goes, what comes, what would be allowed. `token` names a token. */
+export async function previewWords(
+  preview: TxPreview,
+  token: (address: string | undefined) => Promise<{ symbol: string; decimals: number; usd?: number } | undefined>,
+  amountText: (raw: bigint, decimals: number) => string,
+  moneyText: (usd: number) => string,
+): Promise<string[]> {
+  if (preview.state === 'unknown') return ['Vorschau: auf dieser Chain nicht möglich.'];
+  if (preview.state === 'fails') return [`Vorschau: Die Transaktion würde fehlschlagen${preview.reason ? ` (${preview.reason})` : ''} und nur Gas kosten.`];
+  const words = async (change: TokenChange): Promise<string> => {
+    const meta = await token(change.token).catch(() => undefined);
+    const raw = change.delta < 0n ? -change.delta : change.delta;
+    if (!meta) return `unbekannter Token ${change.token ?? ''}`.trim();
+    const usd = meta.usd !== undefined ? ` (≈ ${moneyText((Number(raw) / 10 ** meta.decimals) * meta.usd)})` : '';
+    return `${amountText(raw, meta.decimals)} ${meta.symbol}${usd}`;
+  };
+  const nft = (entry: NftChange) => `${entry.amount > 1n ? `${entry.amount}× ` : ''}NFT #${entry.id.toString().slice(0, 12)} von ${entry.contract.slice(0, 6)}…${entry.contract.slice(-4)}`;
+  const gone = [...(await Promise.all(preview.changes.filter((change) => change.delta < 0n).map(words))), ...preview.nfts.filter((entry) => !entry.incoming).map(nft)];
+  const got = [...(await Promise.all(preview.changes.filter((change) => change.delta > 0n).map(words))), ...preview.nfts.filter((entry) => entry.incoming).map(nft)];
+  const lines = [];
+  if (gone.length) lines.push(`Du gibst: ${gone.join(' + ')}`);
+  if (got.length) lines.push(`Du bekommst: ${got.join(' + ')}`);
+  if (!gone.length && !got.length) lines.push('Vorschau: bewegt nichts in deiner Wallet.');
+  return lines;
+}
+
 /** Something goes out and nothing at all comes back, although it is no plain transfer: worth a second look. */
 export function onlyGives(preview: TxPreview): boolean {
   if (preview.state !== 'ok') return false;

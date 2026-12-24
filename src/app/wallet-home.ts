@@ -112,6 +112,9 @@ interface Hooks {
 
 const LAST_PRICES_KEY = 'letzteKurse';
 const LAST_PRICES_MAX = 200;
+export const OWN_TOKENS_KEY = 'eigeneToken';
+/** Per chain: each costs a read at every look. */
+const OWN_TOKENS_MAX = 60;
 /** An old price is still shown for this long (with its time). */
 const LAST_PRICE_MS = 24 * 60 * 60_000;
 
@@ -126,7 +129,7 @@ export class WalletHome {
   private readonly tokenInfo = new Map<string, { symbol: string; decimals: number } | null>();
   /** Tokens of the token list (src/token-list.ts) the wallet held at the last look at all of them, per chain. */
   private readonly listedHeld = new Map<string, { at: number; addresses: Set<string> }>();
-  /** Tokens the wallet got in a swap (also tokens that are not on the list), per chain: always looked at. */
+  /** The same list while there is no storage (tests). */
   private readonly remembered = new Map<string, Set<string>>();
   /** What tokens of the wallet cost when somebody last said so ("chain:address"). */
   private readonly lastPrices = new Map<string, { usd: number; at: number }>();
@@ -141,11 +144,34 @@ export class WalletHome {
     }
   }
 
-  /** A token the wallet got (a swap): its balance shows from the next look on, even if it is on no list. */
+  /** A token the wallet got (a swap) or the user added: its balance shows from the next look on, even if it is on no list. */
   remember(chainId: string, address: string): void {
-    const set = this.remembered.get(chainId) ?? new Set<string>();
-    set.add(getAddress(address));
-    this.remembered.set(chainId, set);
+    this.keepOwn(chainId, [...new Set([...this.ownTokens(chainId), getAddress(address)])].slice(-OWN_TOKENS_MAX));
+  }
+
+  forget(chainId: string, address: string): void {
+    this.keepOwn(chainId, this.ownTokens(chainId).filter((token) => token !== getAddress(address)));
+  }
+
+  /** Tokens looked at because the wallet got them or the user added them. Kept over a restart, the same for every account. */
+  ownTokens(chainId: string): string[] {
+    const all = this.ownList();
+    return (Array.isArray(all[chainId]) ? all[chainId]! : []).filter((token) => typeof token === 'string' && isAddress(token)).map((token) => getAddress(token));
+  }
+
+  private ownList(): Record<string, string[]> {
+    if (!this.hooks.storage) return Object.fromEntries([...this.remembered].map(([chainId, tokens]) => [chainId, [...tokens]]));
+    try {
+      const all = JSON.parse(this.hooks.storage.get(OWN_TOKENS_KEY) ?? '{}') as unknown;
+      return all && typeof all === 'object' ? (all as Record<string, string[]>) : {};
+    } catch {
+      return {};
+    }
+  }
+
+  private keepOwn(chainId: string, tokens: string[]): void {
+    this.remembered.set(chainId, new Set(tokens));
+    this.hooks.storage?.set(OWN_TOKENS_KEY, JSON.stringify({ ...this.ownList(), [chainId]: tokens }));
   }
 
   /**
@@ -200,7 +226,7 @@ export class WalletHome {
     const info = chainInfo(chainId);
     const out: WalletToken[] = [];
     const addresses = [
-      ...new Set([...knownTokens(chainId), ...extra.map((address) => getAddress(address)), ...(this.remembered.get(chainId) ?? [])]),
+      ...new Set([...knownTokens(chainId), ...extra.map((address) => getAddress(address)), ...this.ownTokens(chainId)]),
     ];
     // the token list: all of its tokens now and then, else only those the wallet held at that look
     const held = this.listedHeld.get(chainId);

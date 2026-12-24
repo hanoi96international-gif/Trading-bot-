@@ -9,7 +9,7 @@ import { tokenAvatar } from './logos.ts';
 import type { KeyValueStorage } from './platform.ts';
 import type { Trader } from './trader.ts';
 import { WalletHistory } from './wallet-history.ts';
-import { type WalletBalances, type WalletHome, formatAmount } from './wallet-home.ts';
+import { type WalletBalances, type WalletHome, type WalletToken, formatAmount } from './wallet-home.ts';
 
 /** What "Senden" and "Tauschen" act with: the bot's account or the further one that is chosen. */
 export interface Purse {
@@ -47,9 +47,14 @@ export interface AccountsHooks {
   copySecret(text: string): void;
   secretField(rows: number, placeholder: string, label: string): HTMLTextAreaElement;
   receive(address: string, account: Account): void;
+  openToken(purse: Purse, token: WalletToken): void;
+  isHidden(token: WalletToken): boolean;
+  /** "Token hinzufügen" and the hidden ones. */
+  tokenLinks(purse: Purse): HTMLElement;
   send(purse: Purse): void;
   /** Opens the swap form for the chosen account. */
   swap(): void;
+  browser(): void;
   /** Another account was chosen: the page is drawn from the top. */
   switched(): void;
   changed(): void;
@@ -98,7 +103,7 @@ export class AccountsView {
     const { balances } = side;
     const failed = !balances && side.failedAt > 0;
     const unread = failed ? '–' : '…';
-    const quick = (name: 'down' | 'up' | 'swap' | 'copy', label: string, onclick: () => void) =>
+    const quick = (name: 'down' | 'up' | 'swap' | 'globe', label: string, onclick: () => void) =>
       h('button', { type: 'button', class: `quick quick-${name}`, onclick }, h('span', { class: 'quick-icon' }, icon(name)), h('span', { class: 'quick-label' }, label));
     return h(
       'section',
@@ -116,20 +121,17 @@ export class AccountsView {
         quick('down', 'Empfangen', () => this.hooks.receive(side.account.address, side.account)),
         quick('up', 'Senden', () => this.hooks.send(side)),
         quick('swap', 'Tauschen', () => this.hooks.swap()),
-        quick('copy', 'Adresse', () => {
-          this.hooks.copyText(side.account.address);
-          this.hooks.toast('Adresse kopiert.');
-        }),
+        quick('globe', 'Browser', () => this.hooks.browser()),
       ),
       balances && !balances.tokens.some((token) => token.amount > 0n) && !side.loading
         ? h('p', { class: 'small muted' }, 'Noch kein Guthaben auf den gelesenen Chains.')
         : h(
             'ul',
             { class: 'wallet-tokens' },
-            ...(balances?.tokens ?? []).map((token) =>
+            ...(balances?.tokens ?? []).filter((token) => !this.hooks.isHidden(token)).map((token) =>
               h(
                 'li',
-                { class: 'wallet-token' },
+                { class: 'wallet-token opens', role: 'button', 'aria-label': `${token.symbol} auf ${chainLabel(token.chainId)}`, onclick: () => this.hooks.openToken(side, token) },
                 tokenAvatar(token.symbol, token.chainId, token.address),
                 h('span', { class: 'wallet-symbol' }, h('strong', {}, token.symbol), h('span', { class: 'small muted' }, chainLabel(token.chainId))),
                 h(
@@ -141,6 +143,7 @@ export class AccountsView {
               ),
             ),
           ),
+      this.hooks.tokenLinks(side),
       balances?.failed.length ? h('p', { class: 'small warning' }, `Nicht erreichbar: ${balances.failed.join(', ')}`) : null,
       h('p', { class: 'small muted' }, 'Ein reines Wallet-Konto auf den EVM-Chains: Kein Bot fasst es an. Positionen, Bots, Solana und HyperCore gehören zum Bot-Konto.'),
     );

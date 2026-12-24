@@ -606,6 +606,9 @@ function fakeNative({ contractsJson, finderTokensJson, searchedKey }: { contract
     openBrowser: (url: string) => {
       w.__browser = url;
     },
+    openAllowed: (url: string, hosts: string) => {
+      w.__allowedPage = { url, hosts: JSON.parse(hosts) };
+    },
     walletRespond: (id: number, answer: string) => {
       if (w.__walletIntercept) w.__walletIntercept(id, answer);
       else w.__walletRespond(id, answer);
@@ -2796,6 +2799,7 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   const usdcToken = d.usdc;
   const usdcAddress = await d.usdc.getAddress();
   const second = new Wallet(KEYS[5]!, provider);
+  const friendless = '0x00000000000000000000000000000000000000A1';
   // an account by its key: no phrase is known to the app for this wallet
   await page.locator('.account-pill').click();
   await dialog.getByText('Bot-Konto', { exact: true }).waitFor();
@@ -2857,6 +2861,80 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   await page.locator('.bot-account-note').waitFor();
   await gotoTab('Übersicht');
   await shot('62-konto-2-nach-tausch');
+
+  // the page of a token: its price line, hiding it and showing it again, selling it
+  await sideCard.getByRole('button', { name: 'ETH auf Base', exact: true }).click();
+  await dialog.locator('.token-chart svg').waitFor({ timeout: 30_000 });
+  await until('Veränderung über einen Tag', async () => /% in 24 Stunden/.test(await dialog.locator('.token-change').innerText()), 10);
+  await shot('62b-token-seite');
+  await dialog.getByRole('button', { name: 'Kurs 1 J' }).click();
+  await until('Veränderung über ein Jahr', async () => /% in einem Jahr/.test(await dialog.locator('.token-change').innerText()), 10);
+  await dialog.getByRole('button', { name: 'Fertig' }).click();
+  await sideCard.getByRole('button', { name: 'USDC auf Base' }).click();
+  await dialog.getByText('Steht auf keiner Liste der App').waitFor();
+  await dialog.getByRole('button', { name: 'Ausblenden' }).click();
+  await until('USDC ausgeblendet', async () => (await sideCard.getByRole('button', { name: 'USDC auf Base' }).count()) === 0, 10);
+  await sideCard.getByRole('button', { name: '1 ausgeblendet' }).click();
+  await dialog.getByRole('button', { name: 'Einblenden' }).click();
+  await dialog.getByText('Kein Token ist ausgeblendet.').waitFor();
+  await dialog.getByRole('button', { name: 'Fertig' }).click();
+  await sideCard.getByRole('button', { name: 'USDC auf Base' }).click();
+  await dialog.getByRole('button', { name: 'Verkaufen' }).click();
+  await until('Tauschen mit USDC', async () => /^USDC/.test(await swapCard.getByLabel('Von', { exact: true }).locator('option:checked').innerText()), 10);
+  await gotoTab('Übersicht');
+  await sideCard.getByRole('button', { name: 'Token hinzufügen' }).click();
+  await dialog.getByLabel('Chain des Tokens').selectOption('8453');
+  await dialog.getByLabel('Adresse des neuen Tokens').fill(friendless);
+  await dialog.getByRole('button', { name: 'Hinzufügen' }).click();
+  await dialog.getByText('Auf Base gibt es unter dieser Adresse keinen Token.').waitFor();
+  await dialog.getByLabel('Adresse des neuen Tokens').fill(usdcAddress);
+  await dialog.getByRole('button', { name: 'Hinzufügen' }).click();
+  await until('Token gemerkt', async () => (JSON.parse((await storage()).eigeneToken ?? '{}')['8453'] ?? []).includes(usdcAddress), 10);
+
+  // the browser for a page the app does not know: only after the user let it in, with the chosen account
+  const DAPP = 'https://dapp.example.org';
+  let asked = 5000;
+  const fromPage = (method: string, params: unknown[] = [], origin = DAPP): Promise<{ result?: any; error?: { code: number; message: string } }> =>
+    page
+      .evaluate(
+        ([id, o, m, p]: readonly [number, string, string, unknown[]]) =>
+          new Promise<string>((resolve) => {
+            const w = window as any;
+            w.__walletIntercept = (_id: number, answer: string) => {
+              w.__walletIntercept = undefined;
+              resolve(answer);
+            };
+            w.aeroApp.walletRequest(id, o, JSON.stringify({ id, method: m, params: p }));
+          }),
+        [asked++, origin, method, params] as const,
+      )
+      .then((answer: string) => JSON.parse(answer));
+  assert.equal((await fromPage('eth_requestAccounts')).error?.code, 4100, 'vorher keine Wallet');
+  await sideCard.getByRole('button', { name: 'Browser' }).click();
+  await dialog.getByLabel('Adresse', { exact: true }).fill('dapp.example.org/swap');
+  await dialog.getByRole('button', { name: 'Öffnen', exact: true }).click();
+  await dialog.getByText('Diese Seite kennt die App nicht').waitFor();
+  await until('Urteil von GoPlus oder keins', async () => !/Prüfe die Seite/.test(await dialog.innerText()), 20);
+  await shot('62c-fremde-seite');
+  await dialog.getByRole('button', { name: 'Mit Wallet öffnen' }).click();
+  assert.deepEqual(await page.evaluate(() => (window as any).__allowedPage), { url: `${DAPP}/swap`, hosts: ['dapp.example.org'] });
+  assert.deepEqual((await fromPage('eth_requestAccounts')).result, [second.address], 'die Seite sieht das gewählte Konto');
+  assert.equal((await fromPage('eth_accounts', [], 'https://dapp.example.org.evil.com')).error?.code, 4100, 'eine ähnliche Seite nicht');
+  const confirmsBefore = ((await page.evaluate(() => (window as any).__confirms ?? [])) as unknown[]).length;
+  const nobody = new Wallet(KEYS[7]!).address;
+  const sent = await fromPage('eth_sendTransaction', [{ from: second.address, to: usdcAddress, data: usdcToken.interface.encodeFunctionData('transfer', [nobody, usdc('5')]) }]);
+  assert.match(sent.result ?? JSON.stringify(sent.error), /^0x[0-9a-f]{64}$/);
+  const shownLines = ((await page.evaluate(() => (window as any).__confirms)) as { lines: string[] }[])[confirmsBefore]!.lines;
+  assert.ok(shownLines.some((line) => /^Du gibst: 5 USDC \(≈ 5,00 \$\)$/.test(line)), shownLines.join(' | '));
+  await until('5 USDC von Konto 2', async () => (await usdcToken.balanceOf(nobody)) === usdc('5'), 20);
+  assert.match((await fromPage('eth_sendTransaction', [{ from: second.address, to: usdcAddress, data: usdcToken.interface.encodeFunctionData('transfer', [nobody, usdc('999999')]) }])).error?.message ?? '', /würde fehlschlagen/);
+  await gotoTab('Einstellungen');
+  await page.getByRole('button', { name: 'Seiten mit Wallet öffnen' }).click();
+  await dialog.getByRole('button', { name: 'dapp.example.org entfernen' }).click();
+  await dialog.getByText('Noch keine.').waitFor();
+  await dialog.getByRole('button', { name: 'Fertig' }).click();
+  assert.equal((await fromPage('eth_accounts')).error?.code, 4100, 'wieder ohne Wallet');
+  await gotoTab('Übersicht');
 
   // a contact, and an address that only looks like it
   await sideCard.getByRole('button', { name: 'Senden', exact: true }).click();

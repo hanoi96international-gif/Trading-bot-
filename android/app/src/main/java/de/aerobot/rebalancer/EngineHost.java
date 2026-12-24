@@ -338,6 +338,16 @@ final class EngineHost {
         });
     }
 
+    /** Any thread. */
+    void openAllowed(String url, String hosts) {
+        main.post(() -> {
+            browser.allow(hosts);
+            Activity visible = activity;
+            if (visible == null || frame == null) return;
+            browser.open(visible, frame, url);
+        });
+    }
+
     /** A wallet request of the browser goes to the app page; `fallback` answers it if the page cannot. */
     void walletRequest(int id, String origin, String request, String fallback) {
         WebView view = ensure();

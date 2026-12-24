@@ -35,14 +35,15 @@ const plainAmount = (raw: bigint, decimals: number) => formatUnits(raw, decimals
 export class SendView {
   constructor(private readonly hooks: SendHooks) {}
 
-  open(purse: Purse, request?: PayRequest): void {
+  /** `token`: the balance to start with (from its page). */
+  open(purse: Purse, request?: PayRequest, token?: WalletToken): void {
     const all = (purse.balances?.tokens ?? []).filter((token) => token.amount > 0n);
     if (!all.length) {
       this.hooks.toast(purse.balances ? `Kein Guthaben zum Senden${purse.account.bot ? '' : ` auf ${purse.account.name}`}.` : 'Guthaben wird noch gelesen …', true);
       purse.reload();
       return;
     }
-    const wanted = request ? wantedToken(all, request) : 0;
+    const wanted = request ? wantedToken(all, request) : token ? Math.max(0, all.findIndex((entry) => entry.chainId === token.chainId && entry.address === token.address)) : 0;
     const select = h('select', { 'aria-label': 'Token' }, ...all.map((token, i) => h('option', { value: String(i), selected: i === wanted }, `${token.symbol} · ${chainLabel(token.chainId)} (${formatAmount(token.amount, token.decimals)})`)));
     const to = h('input', { type: 'text', placeholder: '0x…, name.eth oder Kontakt', 'aria-label': 'Empfänger', autocomplete: 'off', spellcheck: false, autocapitalize: 'off', value: request?.to ?? '' });
     const amountInput = h('input', { type: 'text', inputmode: 'decimal', placeholder: 'Betrag', 'aria-label': 'Betrag', autocomplete: 'off' });

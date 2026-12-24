@@ -90,6 +90,9 @@ final class BrowserPane {
     private AlertDialog dialog;
     private int dialogId;
     private String inpage;
+    /** Pages the user let in besides the known ones (host names in lower case), and those the open browser knows. */
+    private final Set<String> allowed = new HashSet<>();
+    private final Set<String> open = new HashSet<>();
 
     BrowserPane(EngineHost host) {
         this.host = host;
@@ -97,6 +100,28 @@ final class BrowserPane {
 
     boolean isOpen() {
         return root != null;
+    }
+
+    /** The pages the user let in (JSON list of host names); one that is not there any more loses the wallet. */
+    void allow(String hosts) {
+        allowed.clear();
+        try {
+            JSONArray list = new JSONArray(hosts == null ? "[]" : hosts);
+            for (int i = 0; i < list.length(); i++) {
+                String name = list.optString(i, "").toLowerCase(java.util.Locale.ROOT);
+                if (name.matches("[a-z0-9-]+(\\.[a-z0-9-]+)+")) allowed.add(name);
+            }
+        } catch (JSONException e) {
+            Log.w(EngineHost.TAG, "Erlaubte Seiten nicht lesbar", e);
+        }
+    }
+
+    /** May this page be shown here and use the wallet: a known one, or one the user let in. */
+    private boolean hasWallet(Uri url) {
+        if (isWalletSite(url)) return true;
+        String name = url.getHost();
+        boolean usual = url.getPort() == -1 || url.getPort() == 443;
+        return "https".equals(url.getScheme()) && usual && name != null && allowed.contains(name.toLowerCase(java.util.Locale.ROOT));
     }
 
     static boolean supported() {
@@ -161,10 +186,12 @@ final class BrowserPane {
     @SuppressLint({"SetJavaScriptEnabled", "RequiresFeature"})
     void open(Activity activity, ViewGroup parent, String url) {
         Uri target = Uri.parse(url);
-        if (!isWalletSite(target)) {
+        if (!hasWallet(target)) {
             openOutside(activity, target);
             return;
         }
+        // the wallet is put into pages when the browser is made: a page let in just now needs a new one
+        if (root != null && !open.equals(allowed)) close();
         if (root != null) {
             web.loadUrl(url);
             return;
@@ -234,8 +261,12 @@ final class BrowserPane {
         settings.setMediaPlaybackRequiresUserGesture(true);
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
-        WebViewCompat.addWebMessageListener(web, "aeroWallet", ORIGINS, this::onMessage);
-        WebViewCompat.addDocumentStartJavaScript(web, script, ORIGINS);
+        Set<String> origins = new HashSet<>(ORIGINS);
+        for (String name : allowed) origins.add("https://" + name);
+        open.clear();
+        open.addAll(allowed);
+        WebViewCompat.addWebMessageListener(web, "aeroWallet", origins, this::onMessage);
+        WebViewCompat.addDocumentStartJavaScript(web, script, origins);
         web.setWebViewClient(new Client());
         web.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -302,7 +333,7 @@ final class BrowserPane {
     private void onMessage(WebView view, WebMessageCompat message, Uri origin, boolean mainFrame, JavaScriptReplyProxy reply) {
         String data = message.getData();
         if (data == null || view != web) return;
-        if (!mainFrame || !isWalletSite(origin)) {
+        if (!mainFrame || !hasWallet(origin)) {
             post(reply, error(data, 4100, "Die Wallet gibt es nur auf den Seiten von aero.xyz, app.uniswap.org, PancakeSwap, sushi.com, QuickSwap, Camelot, Pharaoh, Ramses, Blackhole, Thena, up., Fables, Fluxion, Project X, HyperSwap, Nest, KittenSwap, Hybra, Supernova, Alandale, Orca, Raydium, Jupiter und DefiLlama selbst."));
             return;
         }
@@ -463,7 +494,7 @@ final class BrowserPane {
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             Uri url = request.getUrl();
             if (!request.isForMainFrame()) return false;
-            if (isWalletSite(url)) return false;
+            if (hasWallet(url)) return false;
             // other sites (docs, explorers, socials) in the phone's browser, without the wallet
             Activity activity = host.activity();
             if (activity != null) openOutside(activity, url);
@@ -481,7 +512,7 @@ final class BrowserPane {
                 Uri uri = Uri.parse(url);
                 String site = uri.getHost() == null ? url : uri.getHost();
                 address.setText(view.getContext().getString(
-                        isWalletSite(uri) ? R.string.browser_address_secure : R.string.browser_address, site));
+                        hasWallet(uri) ? R.string.browser_address_secure : R.string.browser_address, site));
             }
         }
 

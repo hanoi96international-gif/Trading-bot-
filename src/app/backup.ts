@@ -34,6 +34,8 @@ const FIXED_KEYS = [
   'adressbuch',
   'empfaenger',
   'kontonamen',
+  'eigeneToken',
+  'versteckteToken',
   APPROVALS_KEY,
 ];
 

@@ -112,6 +112,8 @@ export interface AppPlatform extends Platform {
   appVersion(): string;
   /** Opens the app's browser (aero.xyz) over the app. */
   openBrowser(url: string): void;
+  /** The app's browser for a page the user let in: `hosts` get the wallet besides the DEX pages. Unset in older versions. */
+  openAllowed?(url: string, hosts: readonly string[]): void;
   /** Answer to a wallet request of the browser (JSON of a WalletAnswer). */
   walletRespond(id: number, answer: string): void;
   /** Dialog of the app over the browser; resolves true if the user agreed. */
@@ -179,6 +181,7 @@ export interface AeroNativeBridge {
   restart?(): void;
   appVersion(): string;
   openBrowser(url: string): void;
+  openAllowed?(url: string, hostsJson: string): void;
   walletRespond(id: number, answer: string): void;
   /** Answers later through window.__aeroConfirm(id, approved). */
   walletConfirm(id: number, request: string): void;
@@ -357,6 +360,7 @@ export function nativePlatform(bridge: AeroNativeBridge | undefined = window.Aer
       : undefined,
     restart: () => (bridge.restart ? bridge.restart() : location.reload()),
     appVersion: () => bridge.appVersion(),
+    openAllowed: typeof bridge.openAllowed === 'function' ? (url, hosts) => bridge.openAllowed!(url, JSON.stringify(hosts)) : undefined,
     openBrowser: (url) => {
       if (/^https:\/\//.test(url)) bridge.openBrowser(url);
     },

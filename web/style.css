@@ -8270,3 +8270,89 @@ button.finder-active-chip .icon-svg {
   gap: 10px;
   padding: 0 16px calc(28px + env(safe-area-inset-bottom));
 }
+
+/* ------------------------------------------------------------------ the page of a token (2.0.0) */
+
+.wallet-token.opens {
+  cursor: pointer;
+}
+
+.token-links {
+  display: flex;
+  gap: 18px;
+  margin-top: 2px;
+}
+
+.token-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 2px 0 10px;
+}
+
+.token-holding {
+  display: flex;
+  flex-direction: column;
+  font-size: 17px;
+}
+
+.token-holding .muted {
+  font-size: 14px;
+}
+
+.token-priceline {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.token-price {
+  font-size: 24px;
+}
+
+.token-chart {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 150px;
+  margin: 8px 0;
+}
+
+.token-chart .worth-line {
+  width: 100%;
+  height: 100%;
+}
+
+.token-chart .worth-line {
+  color: var(--good);
+}
+
+.token-chart.down .worth-line {
+  color: var(--bad);
+}
+
+.token-source {
+  margin: 6px 0 0;
+}
+
+.quick-actions.token-actions {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.token-safety p {
+  display: flex;
+  gap: 8px;
+}
+
+.token-contract {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 4px;
+}
+
+.token-contract .hide-token {
+  margin-left: auto;
+}
