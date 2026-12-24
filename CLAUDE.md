@@ -77,6 +77,9 @@ Auftrag „Weiter“ nach 1.70.0: den neuen Code noch einmal kritisch gelesen un
 - **Jupiter ohne Schlüssel:** etwa 60 Anfragen je Minute, ein Token kostet 2 bis 3. Mehrere hintereinander brachten 429, und das Formular nannte den Token „nicht kaufbar“. Seitdem Pausen
   (`patient`, 1,2 s zwischen zwei Teilen). Bei Live-Proben in der Sandbox zählt mit, was dort nebenher läuft.
 - Jupiters Suche findet Coins nur über das Kürzel („hyperliquid“ ergibt nichts Geprüftes): Bekannte stehen deshalb mit Namen in `SOLANA_COINS`.
+- **Lern-Trader nach Zyklen:** Ein Hindernis des Moments (Geld, Limit, Gas) macht den Trade nicht mehr zum Papier-Trade, er versucht es nach dem nächsten Tagesschluss wieder (`later` in
+  `traderTrade`); bei den Mustern bleibt es beim Papier. Zwischen zwei Tagesschlüssen stand auf der Karte der Satz der Muster („Kein Einstieg …“); jetzt `cycle.why`.
+- **Level im Rückblick (24.12.2026):** ETH und SOL Trader (echtes Geld erlaubt), BTC, BNB und LINK Lehrling, HYPE und AAVE Rookie. BTC bleibt also vorerst auf dem Papier.
 - **Base-Blöcke (0,2 s):** in der App geprüft, nichts zählt Blöcke als Zeit: V4-Positionen über die Nummern (`owner-scan.ts`), Mindest-Stakezeit und Bücher messen die Blockzeit selbst.
 - **Tests:** `npm test` @UNIT@, `npm run test:app` @APP@ ✔, `npm run test:web` 15 ✔, Ketten-Tests wie bei 1.70.0. Lint 0, Warnungen 0, Zertifikat geprüft. Nicht am Gerät, nicht mit echtem Geld.
 

@@ -3631,25 +3631,37 @@ export class BotRunner {
         state.watchPrice = Boolean(learner.position);
         this.saveLearner(bot.id, learner);
       };
+      // something for now only (money, a limit, gas): a trade by the market cycle lasts for months, so it is not taken
+      // on paper instead; the signal holds as long as the trend, and the bot tries again after the next close
+      const later = (why: string) => {
+        if (bot.method !== 'cycle') return paper(`${why}: der Trade läuft auf dem Papier.`);
+        state.trade = undefined;
+        const text = `${why}. Der Kauf wartet: Nach dem nächsten Tagesschluss versucht er es wieder, solange der Trend nach oben zeigt.`;
+        if (learner.cycle) learner.cycle.why = text;
+        this.saveLearner(bot.id, learner);
+        state.note = traderNote(learner, undefined, price, meta.symbol, now);
+        this.tellOnce(bot, state, text, now);
+        if (ctx.confirmed) throw new BotSkip(text);
+      };
       // the level (or the kill switch) may have changed since the decision: then it stays on paper
       if (!mayTradeLive(learner)) return paper('Echtes Geld ist gerade nicht erlaubt: der Trade läuft auf dem Papier.');
       const capital = traderCapital(bot, state);
       let amount = toUnits(traderTradeUsd(capital, decision.fraction) / stable, quoteMeta.decimals);
       const cut = this.cutToRoom(bot, state, amount, quoteMeta.decimals, stable, now);
-      if (cut === undefined) return paper('Das Tageslimit des Bots ist erreicht: der Trade läuft auf dem Papier.');
+      if (cut === undefined) return later('Das Tageslimit des Bots ist erreicht');
       amount = cut;
       const available = await this.spendable(chainId, quoteMeta, bot.id);
       if (available < amount) amount = available;
       const usd = toNumber(amount, quoteMeta.decimals) * stable;
       if (usd < TRADER_MIN_TRADE_USD) {
-        return paper(`Zu wenig ${quoteMeta.symbol} im Wallet für den Kauf (${formatAmount(available, quoteMeta.decimals)} frei): der Trade läuft auf dem Papier.`);
+        return later(`Zu wenig ${quoteMeta.symbol} im Wallet für den Kauf (${formatAmount(available, quoteMeta.decimals)} frei)`);
       }
       let plan: SwapPlan;
       try {
         plan = await this.planSwap(chainId, quoteMeta, meta, amount, bot.slippagePercent, stable, price);
         await this.weighGas(chainId, usd, MAX_GAS_SHARE);
       } catch (error) {
-        if (error instanceof BotSkip) return paper(`${error.message} Der Trade läuft auf dem Papier.`);
+        if (error instanceof BotSkip) return bot.method === 'cycle' ? later(error.message.replace(/[.:]\s*$/, '')) : paper(`${error.message} Der Trade läuft auf dem Papier.`);
         throw error;
       }
       const variant = variantById(decision.variant);
@@ -6883,6 +6895,7 @@ export function traderNote(learner: LearnerState, decision: Decision | undefined
       `${position.target > 0 ? `, Ziel ${priceUsdText(position.target)}` : ''}.`
     );
   }
+  if (learner.cycle) return `${level}${halted} · ${learner.cycle.why ?? 'Wartet auf den nächsten Tagesschluss.'}`;
   if (decision?.action === 'none' && decision.why !== 'Keine neue Kerze.') return `${level}${halted} · ${decision.why}`;
   const champion = learner.summary?.champion;
   return `${level}${halted} · ${champion ? `Wartet auf ein Signal von ${champion.name}.` : 'Kein Einstieg hat nach Kosten einen belastbaren Vorteil. Der Bot wartet und lernt weiter.'}`;

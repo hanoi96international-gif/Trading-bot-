@@ -2666,6 +2666,8 @@ Der Lern-Trader ist neu gebaut. Er rät nicht mehr, welches Muster gleich klappt
   nichts, wartet er. „Was er über Marktphasen weiß“ zeigt die Karte.
 - **Fehler:** Jeder Verlust bekommt eine Ursache (Fehlstart, Kurssturz, Gewinn abgegeben, Bitcoin gekippt, Trend versandet). Für häufige Ursachen prüft er ein
   Gegenmittel an zwölf Coins und übernimmt es nur, wenn es in beiden Hälften der Zeit mindestens 3 Punkte im Jahr und bei 60 % der Coins besser war. Bisher hielt keins stand.
+- **Fehlt nur kurz etwas** (Guthaben, Tageslimit, günstiges Gas), wartet der Kauf bis nach dem nächsten Tagesschluss, solange der Trend gilt (ab 1.70.1; vorher lief der ganze
+  Trade dann auf dem Papier). „Stand“ auf der Karte sagt, worauf er gerade wartet.
 - **Rechnet** einmal am Tag nach dem Tagesschluss, den Notstopp prüft er bei jedem Durchlauf. Level, Budget, Limits und Modi wie bisher; echtes Geld ab Level Trader, ohne
   Wartezeit auf eigene Trades (die Regel ist nicht aus Hunderten ausgesucht).
 - **Bots von früher** laufen unverändert weiter. „Umstellen“ auf der Karte beginnt ein neues Buch nach Marktzyklen; hält der Bot noch Token aus einem echten Trade,

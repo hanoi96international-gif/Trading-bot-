@@ -2445,6 +2445,51 @@ test('Lern-Trader nach Marktzyklen: fehlt Bitcoins Kerze, entscheidet er nicht, 
   assert.match(world.runner.state('bot-trader-1').note!, /Tageskerze von Bitcoin fehlt noch/);
 });
 
+test('Lern-Trader nach Marktzyklen: fehlt nur kurz Geld, wartet der Kauf einen Tag und läuft nicht monatelang auf dem Papier', async () => {
+  const world = cycleWorld([cycleBot({ mode: 'auto' })]);
+  await world.runner.run();
+  const day = 86_400_000;
+  const next = (factor = 1.004) => {
+    for (const rows of world.daily.values()) {
+      const last = rows.at(-1)!;
+      rows.push({ t: last.t + day, o: last.c, h: last.c * 1.005, l: last.c * 0.995, c: last.c * factor, v: 1 });
+    }
+    world.prices.set(WETH.toLowerCase(), world.daily.get('ETH')!.at(-1)!.c);
+    now = world.runner.state('bot-trader-1').nextAt!;
+  };
+  // the bot stands at "Trader", without the paper trade its walk over the past ended in
+  const learner = world.runner.learner('bot-trader-1')!;
+  learner.position = undefined;
+  learner.level = LIVE_LEVEL;
+  world.balances.set(USDC.toLowerCase(), 0n);
+  next();
+  await world.runner.run();
+  assert.equal(world.sent.length, 0);
+  assert.equal(world.runner.learner('bot-trader-1')!.position, undefined, 'kein Papier-Trade');
+  assert.match(world.runner.state('bot-trader-1').note!, /^Trader · Zu wenig USDC im Wallet .*Nach dem nächsten Tagesschluss versucht er es wieder/);
+  // between the closes the card keeps the reason
+  now += 10 * 60_000;
+  await world.runner.run();
+  assert.match(world.runner.state('bot-trader-1').note!, /Nach dem nächsten Tagesschluss/);
+  // the money is there: bought with real money at the next close
+  world.balances.set(USDC.toLowerCase(), parseUnits('1000', 6));
+  next();
+  await world.runner.run();
+  assert.equal(world.sent.length, 1, world.runner.state('bot-trader-1').lastError ?? world.runner.state('bot-trader-1').note);
+  assert.equal(world.runner.learner('bot-trader-1')!.position!.live, true);
+});
+
+test('Lern-Trader nach Marktzyklen: im Abwärtstrend sagt die Karte, worauf er wartet, auch zwischen zwei Tagesschlüssen', async () => {
+  const world = cycleWorld([cycleBot({ mode: 'test' })]);
+  for (const [coin, rows] of world.daily) world.daily.set(coin, dailyTurn(900, 0, 11, coin === 'ETH' ? 3000 : rows.at(-1)!.c));
+  await world.runner.run();
+  const waits = /^\w+ · Wartet: Der Coin liegt über 0 von 3 Schnitten, gekauft wird ab 2\.$/;
+  assert.match(world.runner.state('bot-trader-1').note!, waits);
+  now += 5 * 60_000;
+  await world.runner.checkNow('bot-trader-1');
+  assert.match(world.runner.state('bot-trader-1').note!, waits);
+});
+
 test('Lern-Trader: ein Bot von früher bleibt, wie er ist, und beginnt nach dem Umstellen ein neues Buch', async () => {
   const world = cycleWorld([traderBot({ mode: 'test' })]);
   world.candles = walk(700, 3000);

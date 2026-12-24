@@ -116,6 +116,8 @@ export interface CycleState {
   phase?: Phase;
   experience?: Experience;
   vol?: number;
+  /** What it decided after the newest candle, in words (the card shows it until the next one). */
+  why?: string;
   /** Losing trades of the book by their cause: how many, and the sum of their results. */
   mistakes: Partial<Record<MistakeKind, [count: number, sum: number]>>;
   wins: [count: number, sum: number];
@@ -1045,7 +1047,9 @@ function learnCycle(state: LearnerState, candles: readonly Candle[], opts: StepO
   cycle.phase = phase;
   cycle.vol = Number.isFinite(series.vol[n - 1]!) ? round(series.vol[n - 1]!) : undefined;
   cycle.experience = phase && experienceOf(input.knowledge, phase);
-  return exit ?? decideCycle(state, cycle, series, n - 1);
+  const decision = exit ?? decideCycle(state, cycle, series, n - 1);
+  cycle.why = decision.why;
+  return decision;
 }
 
 function decideCycle(state: LearnerState, cycle: CycleState, series: CycleSeries, i: number): Decision {
@@ -1137,6 +1141,7 @@ function replayCycle(candles: readonly Candle[], opts: StepOptions, input: Cycle
   cycle.phase = phase;
   cycle.vol = Number.isFinite(series.vol[n - 1]!) ? round(series.vol[n - 1]!) : undefined;
   cycle.experience = phase && experienceOf(input.knowledge, phase);
+  cycle.why = decideCycle(state, cycle, series, n - 1).why;
   const from = Math.max(0, series.t.indexOf(first));
   state.replay = {
     from: first,
