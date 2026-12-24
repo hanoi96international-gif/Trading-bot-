@@ -1668,6 +1668,8 @@ export class AppUi {
   private refreshLive(maxAgeMs = LIVE_MS - 2000): void {
     const engine = this.engine;
     if (!engine || this.hidden() || this.browserOpen) return;
+    // (on every page of the app; it holds itself back to every few minutes)
+    void this.lookForMoney();
     // the bot's rounds do it in the background; without them while the app is open
     if (!this.hooks.settings.running) void this.pegWatch.run().catch(() => undefined);
     const last = engine.lastRead;
