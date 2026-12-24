@@ -5,7 +5,7 @@ import { Contract, Transaction, ZeroAddress, formatUnits, getAddress, isAddress,
 import { lazyInterface } from '../lazy-interface.ts';
 import { ERC20_ABI } from '../abis.ts';
 import { isDefinite } from '../apr.ts';
-import { nextNonce, revertMeaning } from '../chain.ts';
+import { fasterFees, nextNonce, revertMeaning } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { dexAdapter, factoryOf } from '../dex-adapter.ts';
 import { type DexId, dexContracts } from '../dexes.ts';
@@ -112,6 +112,9 @@ interface Hooks {
 
 const LAST_PRICES_KEY = 'letzteKurse';
 const LAST_PRICES_MAX = 200;
+const PLAIN_GAS = 21_000n;
+/** Stands for a receiver that is not typed yet. */
+const NOBODY = '0x000000000000000000000000000000000000dEaD';
 export const OWN_TOKENS_KEY = 'eigeneToken';
 /** Per chain: each costs a read at every look. */
 const OWN_TOKENS_MAX = 60;
@@ -402,7 +405,7 @@ export class WalletHome {
       this.fees(provider),
       target ? provider.getCode(target) : Promise.resolve('0x'),
     ]);
-    const gas = target ? await this.nativeGas(provider, engine.address, target, code, 1n).catch(() => 21_000n) : 21_000n;
+    const gas = await this.nativeGas(provider, engine.address, target ?? NOBODY, code, 1n).catch(() => PLAIN_GAS);
     const reserve = (gas * maxFee * 5n) / 4n;
     return formatUnits(native > reserve ? native - reserve : 0n, 18);
   }
@@ -419,13 +422,22 @@ export class WalletHome {
     return { tip, maxFee: (block?.baseFeePerGas ?? 0n) * 2n + tip };
   }
 
-  /** Gas of sending the coin: 21,000 to a wallet, the estimate with room to a contract (smart wallet, exchange). */
+  /**
+   * Gas of sending the coin: 21,000 to a wallet where the chain counts like Ethereum. Arbitrum and chains built like it
+   * (Robinhood Chain: 22,703 on 24.12.2026) and Mantle count more: there, and to a contract (smart wallet, exchange),
+   * the estimate with room.
+   */
   private async nativeGas(provider: PostRpcProvider, from: string, to: string, code: string, amount: bigint): Promise<bigint> {
-    if (code === '0x') return 21_000n;
     try {
+      if (code === '0x') {
+        const plain = BigInt(await provider.send('eth_estimateGas', [{ from, to, value: '0x0' }]));
+        return plain <= PLAIN_GAS ? PLAIN_GAS : (plain * 13n) / 10n;
+      }
       const estimate = BigInt(await provider.send('eth_estimateGas', [{ from, to, value: `0x${amount.toString(16)}` }]));
       return (estimate * 13n) / 10n;
     } catch (error) {
+      // (a wallet takes every transfer: the node did not answer, the usual gas will do)
+      if (code === '0x') return PLAIN_GAS;
       throw new SendError(`Der Vertrag nimmt die Überweisung nicht an: ${shortError(error)}`);
     }
   }
@@ -458,6 +470,55 @@ export class WalletHome {
       lock.report?.(hash);
       return hash;
     });
+  }
+
+  /**
+   * A transfer that waits for its block goes out again with higher fees ("faster"), or its place in the order is taken
+   * by an empty transaction to the wallet itself ("cancel": then nothing leaves, only gas is paid). Returns the new
+   * hash. Whichever of the two gets into a block first counts; the other one is void.
+   */
+  async replace(chainId: string, hash: string, how: 'faster' | 'cancel'): Promise<string> {
+    const engine = this.requireEngine();
+    const provider = this.provider(chainId);
+    const old = (await provider.send('eth_getTransactionByHash', [hash])) as { from?: string; to?: string; nonce?: string; value?: string; input?: string; gas?: string; blockNumber?: string | null; maxFeePerGas?: string; maxPriorityFeePerGas?: string; gasPrice?: string } | null;
+    if (!old?.nonce || !old.to) throw new SendError('Die Chain kennt diese Transaktion nicht mehr. Sie wurde vermutlich schon ersetzt oder verworfen.');
+    if (old.blockNumber) throw new SendError('Zu spät: Die Überweisung ist schon in einem Block.');
+    if (!old.from || getAddress(old.from) !== engine.address) throw new SendError('Diese Transaktion gehört zu einem anderen Konto.');
+    const block = await provider.getBlock('latest');
+    const now = await this.fees(provider);
+    const fees = fasterFees(
+      { tip: BigInt(old.maxPriorityFeePerGas ?? old.gasPrice ?? '0'), maxFee: BigInt(old.maxFeePerGas ?? old.gasPrice ?? '0') },
+      { baseFee: block?.baseFeePerGas ?? 0n, tip: now.tip },
+    );
+    const same = how === 'faster';
+    const raw = await engine.signerOn(provider).signTransaction({
+      type: 2,
+      chainId: BigInt(chainId),
+      nonce: Number(old.nonce),
+      to: same ? getAddress(old.to) : engine.address,
+      value: same ? BigInt(old.value ?? '0') : 0n,
+      data: same ? (old.input ?? '0x') : '0x',
+      gasLimit: same ? BigInt(old.gas ?? '0') : await this.nativeGas(provider, engine.address, engine.address, '0x', 0n),
+      maxFeePerGas: fees.maxFee,
+      maxPriorityFeePerGas: fees.tip,
+    });
+    const next = Transaction.from(raw).hash!;
+    try {
+      await provider.send('eth_sendRawTransaction', [raw]);
+    } catch (error) {
+      if (/nonce too low|already known/i.test(shortError(error))) throw new SendError('Zu spät: Die Überweisung ist schon in einem Block.');
+      throw new SendError(`Das nimmt die Chain nicht an: ${shortError(error)}`);
+    }
+    return next;
+  }
+
+  /** Transactions the account has sent on a chain (undefined: not readable). */
+  async sentCount(chainId: string): Promise<number | undefined> {
+    try {
+      return await this.provider(chainId).getTransactionCount(this.requireEngine().address);
+    } catch {
+      return undefined;
+    }
   }
 
   /** Waits for the transfer to be mined: true if it went through. */

@@ -175,6 +175,7 @@ import { TokenCharts } from './token-chart.ts';
 import { HiddenTokens, TokenView } from './token-ui.ts';
 import { type AppAction, type Scanned, readLink } from './payment-link.ts';
 import { Scanner, canScan } from './scanner.ts';
+import { IncomingWatch } from './incoming.ts';
 import { AllowedSites, knownFraud, siteDoubts, siteHost } from './sites.ts';
 import { APP_PROJECT_ID, WalletConnectView, type WalletConnectViewHooks } from './walletconnect-ui.ts';
 import { JupiterAccess } from './jupiter.ts';
@@ -404,6 +405,9 @@ const PEG_MIN_USD = 5;
 const WORTH_WAIT_MS = 10 * 60_000;
 /** Chains the wallet holds something on, for the next start of the app. */
 const WALLET_CHAINS_KEY = 'walletChains';
+/** How often the app looks for money that came by itself: on the screen, and in the background. */
+const MONEY_MS = 2 * 60_000;
+const MONEY_HIDDEN_MS = 10 * 60_000;
 /** What drawing the page loads is tried again this long after a failure at the earliest. */
 const LOAD_RETRY_MS = 15_000;
 const PNL_SHORT: Record<string, string> = { '1 Tag': '1T', '1 Woche': '1W', '1 Monat': '1M', '1 Jahr': '1J', Gesamt: 'Gesamt' };
@@ -502,6 +506,9 @@ export class AppUi {
   private readonly sendView: SendView;
   private readonly scanner: Scanner;
   private readonly hiddenTokens: HiddenTokens;
+  private readonly incoming: IncomingWatch;
+  private lookingForMoney = false;
+  private moneyLookedAt = 0;
   private readonly tokenView: TokenView;
   private readonly requester: Requester | undefined;
   /** Pages the user let use the wallet in the app's browser. */
@@ -712,6 +719,7 @@ export class AppUi {
     this.scanner = new Scanner(this.root);
     this.hiddenTokens = new HiddenTokens(platform.storage);
     this.sites = new AllowedSites(platform.storage);
+    this.incoming = new IncomingWatch(platform.storage);
     this.tokenView = new TokenView({
       charts: new TokenCharts(requester, (chainId) => knownWeth(chainId)),
       hidden: this.hiddenTokens,
@@ -758,11 +766,7 @@ export class AppUi {
       storage: platform.storage,
       make: makeWallet,
       chains: () => knownChainIds(hooks.settings),
-      knownTokens: () => {
-        const tokens = new Map([...this.positionTokens()].map(([chainId, list]) => [chainId, [...list]]));
-        for (const token of this.balances?.tokens ?? []) if (token.address) tokens.set(token.chainId, [...(tokens.get(token.chainId) ?? []), token.address]);
-        return tokens;
-      },
+      knownTokens: () => this.knownTokens(),
       openDialog: (title, content, action, onAction, onClose, close) => this.openDialog(title, content, action, onAction, onClose, close),
       closeDialog: () => this.closeDialog(false),
       toast: (text, error) => this.toast(text, error),
@@ -1166,6 +1170,7 @@ export class AppUi {
    */
   async runBots(): Promise<number | undefined> {
     await this.runZaps();
+    void this.lookForMoney();
     // the Solana positions: jobs go on, automatic ones are kept in range (errors stay at their cards)
     await this.solanaView.runPositions().catch(() => undefined);
     const wanted = await this.bots.run();
@@ -1454,6 +1459,8 @@ export class AppUi {
     this.autoFindPositions();
     this.walletConnect?.wake();
     setTimeout(() => this.openedLink(), 0);
+    void this.settlePending(this.botPurse());
+    for (const purse of this.accountsView.all()) void this.settlePending(purse);
   }
 
   /**
@@ -2953,6 +2960,7 @@ export class AppUi {
             await this.hooks.removeWallet();
             this.accountsView.forgetAll();
             this.sites.clear();
+            this.incoming.clear();
             this.history.clear();
             this.ledger.clear();
             this.approvalNotes.clear();
@@ -3149,6 +3157,7 @@ export class AppUi {
       .finally(() => {
         this.balancesLoading = false;
         this.update(true);
+        void this.lookForMoney();
       });
   }
 
@@ -3420,6 +3429,13 @@ export class AppUi {
     );
   }
 
+  /** Tokens of the bot's account by chain, also such that are on no list: looked for on the further accounts too. */
+  private knownTokens(): Map<string, string[]> {
+    const tokens = new Map([...this.positionTokens()].map(([chainId, list]) => [chainId, [...list]]));
+    for (const token of this.balances?.tokens ?? []) if (token.address) tokens.set(token.chainId, [...(tokens.get(token.chainId) ?? []), token.address]);
+    return tokens;
+  }
+
   /** Token addresses of the positions per chain (the wallet lists them, the swap offers them). */
   private positionTokens(): Map<string, string[]> {
     const extra = new Map<string, string[]>();
@@ -3431,11 +3447,119 @@ export class AppUi {
     return extra;
   }
 
+  private replaceDialog(tx: WalletTx, how: 'faster' | 'cancel', history: WalletHistory): void {
+    const purse = this.purse();
+    const faster = how === 'faster';
+    this.confirm(
+      faster ? 'Überweisung beschleunigen?' : 'Überweisung abbrechen?',
+      faster
+        ? `„${tx.title}“ geht noch einmal mit höheren Gebühren hinaus. Bezahlt wird nur eine der beiden.`
+        : `Ein leerer Auftrag nimmt den Platz von „${tx.title}“ ein. Kommt er zuerst in einen Block, bleibt dein Geld in der Wallet und du zahlst nur das Gas. Ist die Überweisung schneller, lässt sie sich nicht mehr aufhalten.`,
+      faster ? 'Beschleunigen' : 'Abbrechen versuchen',
+      async () => {
+        if (!(await this.authenticate(faster ? 'Überweisung beschleunigen' : 'Überweisung abbrechen'))) return this.toast('Nicht bestätigt: nichts gesendet.', true);
+        try {
+          const next = await purse.wallet.replace(tx.chainId, tx.hash, how);
+          history.replace(tx.chainId, tx.hash, next, faster ? tx.detail : `Abbruch läuft · ${tx.detail ?? ''}`);
+          this.hooks.log.push('info', undefined, `${faster ? 'Beschleunigt' : 'Abbruch gesendet'}: ${tx.title} auf ${chainLabel(tx.chainId)}: ${next}`);
+          this.toast(faster ? 'Noch einmal mit höheren Gebühren gesendet.' : 'Abbruch gesendet. Warte, wer zuerst in einen Block kommt …');
+          this.update(true);
+          await this.settle(purse, history, { ...tx, hash: next }, tx.hash, how);
+        } catch (error) {
+          this.toast(errorText(error), true);
+          void this.settlePending(purse);
+        }
+      },
+    );
+  }
+
+  /** Waits for the outcome of a transfer; `before`: the transaction it replaced, which may still win. */
+  private async settle(purse: Purse, history: WalletHistory, tx: WalletTx, before?: string, how?: 'faster' | 'cancel'): Promise<void> {
+    const end = Date.now() + 20 * 60_000;
+    const provider = purse.wallet.provider(tx.chainId);
+    while (Date.now() < end && history.list().some((entry) => entry.hash === tx.hash && entry.status === 'pending')) {
+      const now = await provider.getTransactionReceipt(tx.hash).catch(() => null);
+      const old = !now && before ? await provider.getTransactionReceipt(before).catch(() => null) : null;
+      const receipt = now ?? old;
+      if (receipt) {
+        const cancelled = how === 'cancel' && now !== null;
+        if (old) history.replace(tx.chainId, tx.hash, before!, tx.detail);
+        else if (cancelled) history.replace(tx.chainId, tx.hash, tx.hash, 'abgebrochen, nichts gesendet');
+        history.setStatus(tx.chainId, old ? before! : tx.hash, receipt.status !== 1 ? 'failed' : 'ok');
+        this.toast(cancelled ? 'Abgebrochen: Das Geld ist in der Wallet geblieben.' : receipt.status === 1 ? `Angekommen: ${tx.title}.` : `Fehlgeschlagen: ${tx.title}.`, receipt.status !== 1);
+        purse.reload();
+        this.update(true);
+        return;
+      }
+      await sleep(4000);
+    }
+  }
+
+  /** Transfers that were on their way when the app was closed: their outcome is looked up. */
+  private async settlePending(purse: Purse): Promise<void> {
+    for (const tx of purse.history.list()) {
+      if (tx.status !== 'pending' || tx.kind !== 'send' || tx.chainId === SOLANA_CHAIN_ID || !/^0x/.test(tx.hash)) continue;
+      const receipt = await purse.wallet.provider(tx.chainId).getTransactionReceipt(tx.hash).catch(() => null);
+      if (!receipt) continue;
+      purse.history.setStatus(tx.chainId, tx.hash, receipt.status === 1 ? 'ok' : 'failed');
+      this.update();
+    }
+  }
+
+  /**
+   * Looks for money that came by itself, on the bot's account and the further ones: at most every few minutes, in the
+   * background too. One message for each account.
+   */
+  private async lookForMoney(): Promise<void> {
+    if (this.hooks.settings.arrivals === false || this.lookingForMoney || !this.engine || Date.now() - this.moneyLookedAt < (this.hidden() ? MONEY_HIDDEN_MS : MONEY_MS)) return;
+    this.lookingForMoney = true;
+    this.moneyLookedAt = Date.now();
+    try {
+      for (const purse of [this.botPurse(), ...this.accountsView.all()]) {
+        const { address } = purse.account;
+        const chains = this.incoming.chainsOf(address, purse.account.bot ? this.savedWalletChains() : ['8453', '1']).filter((id) => knownChainIds(this.hooks.settings).includes(id));
+        const counted = async (): Promise<Map<string, number>> => {
+          const found = new Map<string, number>();
+          await Promise.all(
+            chains.map(async (chainId) => {
+              const count = await purse.wallet.sentCount(chainId);
+              if (count !== undefined) found.set(chainId, count);
+            }),
+          );
+          return found;
+        };
+        const counts = await counted();
+        const balances = await purse.wallet.balances(chains, purse.account.bot ? this.positionTokens() : this.knownTokens());
+        // an own transaction that got into a block while the balances were read
+        const after = await counted();
+        for (const [chainId, count] of [...counts]) if (after.get(chainId) !== count) counts.delete(chainId);
+        // something of the bot is under way: what comes in now is its own
+        if (purse.account.bot && this.engine?.rebalanceOpen()) for (const chainId of [...counts.keys()]) if (this.engine.chainBusy(chainId)) counts.delete(chainId);
+        const arrivals = this.incoming.compare(address, balances, counts);
+        for (const { chainId, token, amount, usd } of arrivals) {
+          const text = `${formatAmount(amount, token.decimals)} ${token.symbol}`;
+          purse.history.arrived({ at: Date.now(), chainId, title: `${text} erhalten`, detail: `≈ ${money(usd)}` });
+          this.hooks.log.push('meldung', undefined, `Geldeingang auf ${purse.account.name}: ${text} auf ${chainLabel(chainId)} (≈ ${money(usd)}).`);
+        }
+        if (arrivals.length) {
+          const text = arrivals.map(({ chainId, token, amount, usd }) => `${formatAmount(amount, token.decimals)} ${token.symbol} auf ${chainLabel(chainId)} (≈ ${money(usd)})`).join(', ');
+          this.botMessage(`Geldeingang${purse.account.bot && this.accounts.list().length < 2 ? '' : ` auf ${purse.account.name}`}`, text);
+          purse.reload();
+          this.hooks.log.flush();
+        }
+      }
+    } catch {
+      // no network: the next look
+    } finally {
+      this.lookingForMoney = false;
+    }
+  }
+
   /** Transfers, swaps and new positions of this wallet from the app, the newest first; a tap opens the explorer. */
   private walletHistoryList(history = this.history): HTMLElement | null {
     const list = history.list();
     if (!list.length) return null;
-    const icons: Record<WalletTx['kind'], IconName> = { send: 'up', swap: 'swap', position: 'plus', bridge: 'bridge', vault: 'vault', claim: 'gift' };
+    const icons: Record<WalletTx['kind'], IconName> = { send: 'up', receive: 'down', swap: 'swap', position: 'plus', bridge: 'bridge', vault: 'vault', claim: 'gift' };
     const row = (tx: WalletTx) => {
       const explorer = explorerOf(tx.chainId);
       const state =
@@ -3455,7 +3579,16 @@ export class AppUi {
           h('span', { class: 'small muted' }, [tx.detail, chainLabel(tx.chainId), relative(tx.at)].filter(Boolean).join(' · ')),
         ),
         state,
-        explorer
+        // one that waits: again with higher fees, or taken back
+        tx.status === 'pending' && tx.kind === 'send' && tx.chainId !== SOLANA_CHAIN_ID
+          ? h(
+              'span',
+              { class: 'tx-replace' },
+              h('button', { type: 'button', class: 'link small', onclick: () => this.replaceDialog(tx, 'faster', history) }, 'Beschleunigen'),
+              h('button', { type: 'button', class: 'link small', onclick: () => this.replaceDialog(tx, 'cancel', history) }, 'Abbrechen'),
+            )
+          : null,
+        explorer && tx.kind !== 'receive'
           ? h(
               'button',
               {
@@ -3525,8 +3658,10 @@ export class AppUi {
 
   /** What "Senden" and "Tauschen" act with: the further account that is chosen, else the bot's. */
   private purse(): Purse {
-    const side = this.accountsView.acting();
-    if (side) return side;
+    return this.accountsView.acting() ?? this.botPurse();
+  }
+
+  private botPurse(): Purse {
     const address = this.engine?.address ?? '';
     return {
       account: this.accounts.list()[0] ?? { address, name: 'Bot-Konto', bot: true },

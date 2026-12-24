@@ -4,7 +4,7 @@
 import { SOLANA_RELAY_ID } from '../chains.ts';
 import type { KeyValueStorage } from './platform.ts';
 
-export type WalletTxKind = 'send' | 'swap' | 'position' | 'bridge' | 'vault' | 'claim';
+export type WalletTxKind = 'send' | 'receive' | 'swap' | 'position' | 'bridge' | 'vault' | 'claim';
 export type WalletTxStatus = 'pending' | 'ok' | 'failed';
 
 export interface WalletTx {
@@ -21,6 +21,8 @@ export interface WalletTx {
 
 const KEY = 'walletHistory';
 const MAX_ENTRIES = 50;
+/** Stands in place of a hash the app does not know. */
+const ARRIVED = 'eingang-';
 
 export class WalletHistory {
   constructor(
@@ -44,6 +46,21 @@ export class WalletHistory {
     list.unshift(tx);
     this.save(list);
     this.onAdd?.(tx);
+  }
+
+  /** Money that came by itself (incoming.ts): the app knows no transaction for it. */
+  arrived(entry: { at: number; chainId: string; title: string; detail?: string }): void {
+    this.save([{ ...entry, kind: 'receive', hash: `${ARRIVED}${entry.at}-${this.list().length}`, status: 'ok' }, ...this.list()]);
+  }
+
+  /** A transfer went out again with higher fees, or was taken back: the same entry with the new transaction. */
+  replace(chainId: string, hash: string, next: string, detail?: string): void {
+    const list = this.list();
+    const entry = list.find((item) => item.hash === hash && item.chainId === chainId);
+    if (!entry) return;
+    entry.hash = next;
+    if (detail !== undefined) entry.detail = detail;
+    this.save(list);
   }
 
   setStatus(chainId: string, hash: string, status: WalletTxStatus): void {
@@ -72,8 +89,8 @@ function isWalletTx(value: unknown): value is WalletTx {
     typeof tx.title === 'string' &&
     typeof tx.hash === 'string' &&
     // a transaction hash, or a signature on Solana (bridges and swaps from the Solana wallet)
-    (/^0x[0-9a-fA-F]{64}$/.test(tx.hash) || (tx.chainId === SOLANA_RELAY_ID && /^[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(tx.hash))) &&
-    (tx.kind === 'send' || tx.kind === 'swap' || tx.kind === 'position' || tx.kind === 'bridge' || tx.kind === 'vault' || tx.kind === 'claim') &&
+    (/^0x[0-9a-fA-F]{64}$/.test(tx.hash) || (tx.kind === 'receive' && tx.hash.startsWith(ARRIVED)) || (tx.chainId === SOLANA_RELAY_ID && /^[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(tx.hash))) &&
+    (tx.kind === 'send' || tx.kind === 'receive' || tx.kind === 'swap' || tx.kind === 'position' || tx.kind === 'bridge' || tx.kind === 'vault' || tx.kind === 'claim') &&
     (tx.status === 'pending' || tx.status === 'ok' || tx.status === 'failed')
   );
 }

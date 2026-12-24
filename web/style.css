@@ -8356,3 +8356,15 @@ button.finder-active-chip .icon-svg {
 .token-contract .hide-token {
   margin-left: auto;
 }
+
+/* a transfer that waits: again with higher fees, or taken back */
+.tx-replace {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.top-row.second {
+  margin-top: 10px;
+}

@@ -79,7 +79,7 @@ export class ToolsView {
     const hour = settings.reportHour ?? REPORT_HOUR;
     const watch = settings.heartbeatUrl ? (heartbeat.problem ? `Wächter: letzter Anruf fehlgeschlagen (${heartbeat.problem})` : 'Wächter an') : 'Wächter aus';
     return [
-      navRow('bell', 'Tagesbericht und Wächter', `${hour < 0 ? 'Kein Tagesbericht' : `Tagesbericht um ${hour} Uhr`} · ${this.hooks.web() ? 'Wächter nur in der Android-App' : watch}`, 'Tagesbericht und Wächter einstellen', () => this.reportDialog()),
+      navRow('bell', 'Tagesbericht, Geldeingang, Wächter', `${hour < 0 ? 'Kein Tagesbericht' : `Tagesbericht um ${hour} Uhr`} · ${this.hooks.web() ? 'Wächter nur in der Android-App' : watch}`, 'Tagesbericht und Wächter einstellen', () => this.reportDialog()),
       navRow('shield', 'Freigaben', 'Welche Verträge Token aus der Wallet nehmen dürfen. Ansehen und entziehen.', 'Freigaben ansehen', () => this.approvalsDialog()),
       navRow(
         'lock',
@@ -106,7 +106,8 @@ export class ToolsView {
     hour.value = String(settings.reportHour ?? REPORT_HOUR);
     const url = h('input', { type: 'url', value: settings.heartbeatUrl ?? '', placeholder: 'https://hc-ping.com/…', autocomplete: 'off', spellcheck: false, 'aria-label': 'Adresse des Wächters' });
     const message = h('p', { class: 'error', role: 'alert' });
-    const apply = () => this.hooks.updateSettings({ reportHour: Number(hour.value), ...(this.hooks.web() ? {} : { heartbeatUrl: url.value }) });
+    const arrivals = h('input', { type: 'checkbox', checked: settings.arrivals !== false, 'aria-label': 'Geldeingang melden' });
+    const apply = () => this.hooks.updateSettings({ arrivals: arrivals.checked, reportHour: Number(hour.value), ...(this.hooks.web() ? {} : { heartbeatUrl: url.value }) });
     const test = h('button', { type: 'button', class: 'secondary' }, 'Speichern und Wächter testen');
     test.addEventListener('click', async () => {
       message.textContent = '';
@@ -125,7 +126,7 @@ export class ToolsView {
       else message.textContent = `Der Wächter antwortet nicht: ${this.hooks.heartbeat.problem ?? 'unbekannt'}`;
     });
     this.hooks.openDialog(
-      'Tagesbericht und Wächter',
+      'Tagesbericht, Geldeingang, Wächter',
       [
         h('label', { class: 'field' }, h('span', {}, 'Tagesbericht'), hour),
         h('p', { class: 'small muted' }, 'Einmal am Tag eine Meldung (auch über Telegram, wenn eingerichtet): Ergebnis der letzten 24 Stunden, verdiente Gebühren und Rewards, was der Bot getan hat und was hängt. Nur bei eingeschaltetem Bot.'),
@@ -140,6 +141,7 @@ export class ToolsView {
               ),
               h('div', { class: 'actions' }, test),
             ]),
+        switchRow('Geldeingang melden', arrivals, 'Kommt Geld auf einem deiner Konten an, sagt die App es dir (bei laufendem Bot auch im Hintergrund, alle 10 Minuten). Token ohne Kurs meldet sie nicht: Das sind meist Betrugsversuche.'),
         message,
       ],
       'Speichern',

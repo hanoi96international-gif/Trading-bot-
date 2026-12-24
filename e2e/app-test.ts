@@ -2967,6 +2967,29 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   await dialog.getByText('Das sieht nach einem privaten Schlüssel').waitFor();
   await dialog.getByRole('button', { name: 'Abbrechen' }).click();
 
+  // a transfer that waits for its block is taken back: the money stays, only the empty transaction is mined
+  await provider.send('evm_setAutomine', [false]);
+  const friendBefore = (await usdcToken.balanceOf(friend)) as bigint;
+  await sideCard.getByRole('button', { name: 'Senden', exact: true }).click();
+  await dialog.getByLabel('Empfänger').fill(friend);
+  await dialog.getByLabel('Token', { exact: true }).selectOption({ index: await dialog.getByLabel('Token', { exact: true }).locator('option').allInnerTexts().then((all) => all.findIndex((entry) => entry.startsWith('USDC'))) });
+  await dialog.getByLabel('Betrag', { exact: true }).fill('3');
+  await dialog.getByRole('button', { name: 'Weiter' }).click();
+  await page.locator('.dialog', { hasText: 'Überweisung bestätigen' }).getByRole('button', { name: 'Jetzt senden' }).click();
+  const waiting = page.locator('.wallet-tx', { hasText: '3 USDC gesendet' });
+  await waiting.getByRole('button', { name: 'Beschleunigen' }).click();
+  await dialog.getByRole('button', { name: 'Beschleunigen' }).click();
+  await page.getByText('Noch einmal mit höheren Gebühren gesendet.').waitFor();
+  await waiting.getByRole('button', { name: 'Abbrechen' }).click();
+  await dialog.getByText('Ein leerer Auftrag nimmt den Platz').waitFor();
+  await shot('63b-abbrechen');
+  await dialog.getByRole('button', { name: 'Abbrechen versuchen' }).click();
+  await page.getByText('Abbruch gesendet.').waitFor();
+  await provider.send('evm_mine', []);
+  await provider.send('evm_setAutomine', [true]);
+  await until('abgebrochen', async () => /abgebrochen, nichts gesendet/.test(await waiting.innerText()), 30);
+  assert.equal(await usdcToken.balanceOf(friend), friendBefore, 'nichts angekommen');
+
   // the camera: the scanned payment request fills the form; nothing is sent by it
   await page.getByRole('button', { name: 'Scannen' }).click();
   await page.locator('.scanner').waitFor();

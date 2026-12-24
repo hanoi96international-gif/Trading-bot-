@@ -1,0 +1,82 @@
+// Notices money that arrives in the wallet: a balance that grew while the wallet itself sent nothing on that chain (its
+// transaction count is the same). Worthless and unknown tokens are left out, gifts of that kind are mostly fraud.
+import type { KeyValueStorage } from './platform.ts';
+import type { WalletBalances, WalletToken } from './wallet-home.ts';
+
+const KEY = 'geldeingang';
+/** Less is not worth a message (and not told apart from interest). */
+const MIN_USD = 0.1;
+/** Growth below this share of what was there is interest of a token that grows by itself. */
+const MIN_SHARE = 0.0005;
+/** A look that is older says nothing about when and how money came. */
+const MAX_AGE_MS = 7 * 86_400_000;
+
+export interface Arrival {
+  chainId: string;
+  token: WalletToken;
+  /** What came, in the smallest unit. */
+  amount: bigint;
+  usd: number;
+}
+
+interface Look {
+  at: number;
+  /** Transactions the account had sent on the chain. */
+  sent: number;
+  /** Token (lower case; '' for the gas coin) → amount. */
+  held: Record<string, string>;
+}
+
+export class IncomingWatch {
+  /** "account:chain" → the last look. */
+  private readonly looks: Record<string, Look>;
+
+  constructor(private readonly storage: KeyValueStorage) {
+    let looks: unknown;
+    try {
+      looks = JSON.parse(storage.get(KEY) ?? '{}');
+    } catch {
+      looks = {};
+    }
+    this.looks = looks && typeof looks === 'object' ? (looks as Record<string, Look>) : {};
+  }
+
+  /** Chains to look at for an account: those it held something on before, and the usual ones. */
+  chainsOf(account: string, usual: readonly string[]): string[] {
+    const mine = Object.entries(this.looks).flatMap(([key, look]) => (key.startsWith(`${account.toLowerCase()}:`) && Object.keys(look.held ?? {}).length ? [key.slice(account.length + 1)] : []));
+    return [...new Set([...usual, ...mine])];
+  }
+
+  /**
+   * Compares a fresh reading with the last one. `sent`: how many transactions the account has sent on a chain, read
+   * before the balances (undefined: unknown, then nothing is said about the chain).
+   */
+  compare(account: string, balances: WalletBalances, sent: ReadonlyMap<string, number>, now = Date.now()): Arrival[] {
+    const arrivals: Arrival[] = [];
+    for (const chainId of balances.read) {
+      const count = sent.get(chainId);
+      if (count === undefined) continue;
+      const key = `${account.toLowerCase()}:${chainId}`;
+      const last = this.looks[key];
+      const tokens = balances.tokens.filter((token) => token.chainId === chainId);
+      if (last && last.sent === count && now - last.at < MAX_AGE_MS) {
+        for (const token of tokens) {
+          const before = BigInt(last.held[token.address?.toLowerCase() ?? ''] ?? '0');
+          const amount = token.amount - before;
+          if (amount <= 0n || token.usd === undefined || token.amount === 0n) continue;
+          const usd = token.usd * (Number(amount) / Number(token.amount));
+          if (usd < MIN_USD || (before > 0n && Number(amount) / Number(before) < MIN_SHARE)) continue;
+          arrivals.push({ chainId, token, amount, usd });
+        }
+      }
+      this.looks[key] = { at: now, sent: count, held: Object.fromEntries(tokens.map((token) => [token.address?.toLowerCase() ?? '', token.amount.toString()])) };
+    }
+    this.storage.set(KEY, JSON.stringify(this.looks));
+    return arrivals;
+  }
+
+  clear(): void {
+    for (const key of Object.keys(this.looks)) delete this.looks[key];
+    this.storage.remove(KEY);
+  }
+}

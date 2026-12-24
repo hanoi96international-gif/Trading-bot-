@@ -614,6 +614,8 @@ export class Chain {
       const oldMax = BigInt(tx.maxFeePerGas);
       const tip = max(max((oldTip * 15n) / 10n + 1n, suggested * 2n), parseUnits('0.001', 'gwei'));
       const maxFee = max(max((oldMax * 15n) / 10n + 1n, baseFee * 3n + tip), tip);
+      // (Arbitrum, Robinhood Chain and Mantle count more than 21,000 for an empty transaction)
+      const plain = await this.provider.estimateGas({ from: wallet.address, to: wallet.address, value: 0n }).catch(() => 21_000n);
       const raw = await wallet.signTransaction({
         to: wallet.address,
         value: 0n,
@@ -621,7 +623,7 @@ export class Chain {
         chainId: this.chainId,
         type: 2,
         nonce: tx.nonce,
-        gasLimit: 21_000n,
+        gasLimit: plain <= 21_000n ? 21_000n : (plain * 13n) / 10n,
         maxPriorityFeePerGas: tip,
         maxFeePerGas: maxFee,
       });

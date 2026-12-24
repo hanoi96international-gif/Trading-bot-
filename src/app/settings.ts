@@ -80,6 +80,8 @@ export interface AppSettings {
   heartbeatUrl?: string;
   /** False: swaps on Ethereum and the BNB Chain go to the public RPCs like everywhere else (src/private-rpc.ts). */
   privateSend?: boolean;
+  /** False: no message when money arrives in the wallet (src/app/incoming.ts). */
+  arrivals?: boolean;
   /** Emergency stop: no bot of the tab "Bots" acts while it is set (their settings and state stay). */
   botsHalted?: boolean;
   /** Positions with the old default waiting time (60 s) got the new one (30 s) once. */
@@ -606,6 +608,9 @@ export function applyGlobalPatch(settings: AppSettings, patch: Record<string, un
         next.heartbeatUrl = url || undefined;
         break;
       }
+      case 'arrivals':
+        next.arrivals = value ? undefined : false;
+        break;
       case 'privateSend':
         if (typeof value !== 'boolean') throw new ValidationError('Privat senden: an oder aus?');
         next.privateSend = value ? undefined : false;

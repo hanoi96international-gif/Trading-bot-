@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { IncomingWatch } from '../src/app/incoming.ts';
+import { memoryStorage } from '../src/app/platform.ts';
+import { WalletHistory } from '../src/app/wallet-history.ts';
+import type { WalletBalances, WalletToken } from '../src/app/wallet-home.ts';
+
+const ME = '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045';
+const USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+const usdc = (amount: number, usd: number | undefined = amount): WalletToken => ({ chainId: '8453', address: USDC, symbol: 'USDC', decimals: 6, amount: BigInt(Math.round(amount * 1e6)), usd });
+const eth = (amount: number): WalletToken => ({ chainId: '8453', symbol: 'ETH', decimals: 18, amount: BigInt(Math.round(amount * 1e9)) * 10n ** 9n, usd: amount * 3000 });
+const read = (tokens: WalletToken[], chains = ['8453']): WalletBalances => ({ tokens, totalUsd: 0, failed: [], read: chains, updatedAt: 0 });
+const sent = (count: number) => new Map([['8453', count]]);
+
+test('incoming: what came while the wallet sent nothing, over a restart', () => {
+  const storage = memoryStorage();
+  const watch = new IncomingWatch(storage);
+  assert.deepEqual(watch.compare(ME, read([usdc(100), eth(1)]), sent(5), 1000), [], 'der erste Blick meldet nichts');
+  const [first, ...rest] = new IncomingWatch(storage).compare(ME, read([usdc(150), eth(1)]), sent(5), 2000);
+  assert.equal(rest.length, 0);
+  assert.deepEqual([first!.token.symbol, first!.amount, Math.round(first!.usd)], ['USDC', 50_000_000n, 50]);
+});
+
+test('incoming: own transactions, dust, interest, tokens without a price and unknown counts say nothing', () => {
+  const watch = new IncomingWatch(memoryStorage());
+  watch.compare(ME, read([usdc(100)]), sent(5), 1000);
+  assert.deepEqual(watch.compare(ME, read([usdc(400)]), sent(6), 2000), [], 'eigene Transaktion (Tausch, Abholen)');
+  assert.deepEqual(watch.compare(ME, read([usdc(400.05)]), sent(6), 3000), [], 'Staub');
+  watch.compare(ME, read([usdc(1_000_000)]), sent(7), 4000);
+  assert.deepEqual(watch.compare(ME, read([usdc(1_000_100)]), sent(7), 5000), [], 'Zinsen');
+  assert.deepEqual(watch.compare(ME, read([{ ...usdc(2_000_000), usd: undefined }]), sent(7), 6000), [], 'ohne Kurs');
+  assert.deepEqual(watch.compare(ME, read([usdc(9_000_000)]), new Map(), 7000), [], 'Anzahl unbekannt');
+  // a chain that did not answer keeps its last look
+  assert.deepEqual(watch.compare(ME, read([], []), sent(7), 8000), []);
+  assert.equal(watch.compare(ME, read([usdc(9_000_000)]), sent(7), 9000).length, 1);
+});
+
+test('incoming: which chains to look at', () => {
+  const watch = new IncomingWatch(memoryStorage());
+  watch.compare(ME, { ...read([{ ...usdc(5), chainId: '10' }], ['10']) }, new Map([['10', 0]]), 1);
+  assert.deepEqual(watch.chainsOf(ME.toLowerCase(), ['8453', '1']), ['8453', '1', '10']);
+  assert.deepEqual(watch.chainsOf('0x000000000000000000000000000000000000dEaD', ['8453']), ['8453']);
+});
+
+test('history: an arrival stands in the list without a transaction, a replaced transfer keeps its place', () => {
+  const seen: string[] = [];
+  const history = new WalletHistory(memoryStorage(), (tx) => seen.push(tx.hash));
+  history.arrived({ at: 5, chainId: '8453', title: '50 USDC erhalten' });
+  history.arrived({ at: 6, chainId: '8453', title: '1 USDC erhalten' });
+  assert.equal(history.list().length, 2);
+  assert.deepEqual(seen, [], 'nicht ins Kassenbuch: ohne Transaktion');
+  const [a, b] = [`0x${'a'.repeat(64)}`, `0x${'b'.repeat(64)}`];
+  history.add({ at: 7, chainId: '1', kind: 'send', title: '1 ETH gesendet', hash: a, status: 'pending' });
+  history.replace('1', a, b, 'abgebrochen');
+  const entry = history.list().find((tx) => tx.hash === b)!;
+  assert.equal(entry.title, '1 ETH gesendet');
+  assert.equal(entry.detail, 'abgebrochen');
+  assert.equal(history.list().some((tx) => tx.hash === a), false);
+});

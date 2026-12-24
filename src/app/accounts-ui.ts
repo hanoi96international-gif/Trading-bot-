@@ -70,6 +70,14 @@ export class AccountsView {
 
   constructor(private readonly hooks: AccountsHooks) {}
 
+  /** The purses of all further accounts. */
+  all(): Purse[] {
+    return this.hooks.accounts
+      .list()
+      .filter((account) => !account.bot)
+      .map((account) => this.purseOf(account));
+  }
+
   /** The purse of the further account that is chosen; undefined while the bot's account is. */
   acting(): Purse | undefined {
     const active = this.hooks.accounts.active();
