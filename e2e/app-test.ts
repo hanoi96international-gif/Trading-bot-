@@ -5055,9 +5055,9 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     await form.getByLabel('Betrag je Kauf').fill('100');
     // the search in the form: kinds, words, the most liquid first; a token without a pool here says so
     await form.getByRole('button', { name: 'ETF, Aktie, Metall oder Korb suchen' }).click();
-    const picks = form.locator('.buy-pick');
+    const picks = form.locator('.buy-search-panel:not([hidden]) .buy-pick');
     await until('Liste im Formular', async () => (await picks.count()) === 8);
-    const kinds = await form.locator('.buy-search-kinds button').allInnerTexts();
+    const kinds = await form.locator('.buy-search-panel:not([hidden]) .buy-search-kinds button').allInnerTexts();
     assert.deepEqual(kinds.slice(0, 2), ['Alle', 'ETFs und Fonds']);
     assert.ok(kinds.includes('Aktien') && kinds.includes('Krypto'), kinds.join());
     await form.getByLabel('ETF, Aktie oder anderen Token suchen').fill('nvidia');
@@ -5067,7 +5067,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     await shot('30d-sparplan-suche');
     await form.getByRole('button', { name: 'NVDAc wählen', exact: true }).click();
     assert.equal(await chosen('Kaufen'), 'NVDAc');
-    assert.ok(await form.locator('.buy-search-panel').isHidden(), 'Suche zu nach der Wahl');
+    assert.ok(await form.locator('.buy-search-panel').first().isHidden(), 'Suche zu nach der Wahl');
     await until('kein Weg für NVDAc', async () => /NVDAc lässt sich hier gerade nicht kaufen/.test(await cost.innerText().catch(() => '')), 60);
     await form.getByRole('button', { name: 'ETF, Aktie, Metall oder Korb suchen' }).click();
     await form.getByLabel('ETF, Aktie oder anderen Token suchen').fill('ivv');
