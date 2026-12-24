@@ -81,6 +81,8 @@ Auftrag: eigene Mängelliste nach 1.70.1, „1-8 direkt umsetzen“. Was nicht i
   Absturz dort), aber die WebView stürzt in jeder App ab, auch in Googles WebView-Shell mit leerer Seite: immer dieselbe Stelle (Chromium entpackt eine eigene PNG-Datei). Android 14
   (WebView 113) und 16 (133) gleich, auch ohne `pclmulqdq`/`aes` und mit WebView-Optionen. Nicht noch einmal versuchen, außer mit KVM. Die Seite prüft weiter der App-Test in Chromium.
 - **Nie mit echtem Geld:** `check:hyperliquid` und `fork:relay` am 24.12.2026 wieder bestanden; `check:privat` geht aus der Sandbox nicht (Knoten nicht freigegeben).
+- **Tests:** `npm test` 883, `npm run test:app` 123 ✔ (`sort -u`), `npm run test:web` 15 ✔, `e2e` 40, `uniswap`/`pancake`/`sushi` je 11, `uniswap-v4` 15, `algebra` 2 (je einmal gezählt), `e2e:solana` 98 ✔,
+  Lint 0, Warnungen 0, Zertifikat geprüft. Nicht am Gerät, nicht mit echtem Geld.
 - **Nutzer (24.12.2026):** „Mach es zu einer richtigen App nicht nur eine kleine Web App / Richtige wallet / Gegen das was das hier kann kann MetaMask einpacken“: nächstes Ziel, Version 2.0.
 
 ### 1.70.1 (released 24.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 102): Korb nachgebessert

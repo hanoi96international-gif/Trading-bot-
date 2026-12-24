@@ -1,13 +1,12 @@
 {
-  "versionCode": 102,
-  "versionName": "1.70.1-web",
-  "sw": "102-5f06f74e8e50",
+  "versionCode": 103,
+  "versionName": "1.70.2-web",
+  "sw": "103-87800c08739a",
   "notes": [
-    "Korb-Sparplan auf Solana: viel mehr Krypto zur Auswahl (z. B. HYPE, ZEC, DOGE, LINK), gesucht bei Jupiter, nur geprüfte Token",
-    "Korb-Sparplan: Ein Token, der gerade nicht geht, hält die anderen nicht mehr auf",
-    "Lern-Trader: Fehlt kurz Guthaben, wartet der Kauf bis zum nächsten Tagesschluss, statt monatelang auf dem Papier zu laufen",
-    "Stablecoin-Wächter: „Alle bei 1 $“ steht nur noch da, wenn jeder Token einen aktuellen Kurs hat",
-    "Gesamtguthaben: Prozentwert nach einer Einzahlung stimmt jetzt",
-    "Börsenzeiten: Die App kennt die Feiertage der New Yorker Börse"
+    "Falsche Zahlen behoben: Eine Entnahme zählt nach einem Neustart ohne Netz nicht mehr als Gewinn, Gas ohne Kurs steht nicht mehr als 0,00 $ da",
+    "Übersicht und Bots aufgeräumt: Positionen übersichtlicher, erledigte Bots eingeklappt und nicht mehr als „an“ gezählt",
+    "Pools: neue Zeile „Letzte Stunde“ unter der APR je Range",
+    "Solana: Zugang zu Jupiter abgesichert, eigener kostenloser Schlüssel möglich (Optionen → Jupiter)",
+    "Gelber Hinweis bei Funktionen, die noch nie mit echtem Geld gelaufen sind"
   ]
 }
