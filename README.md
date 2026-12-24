@@ -2306,6 +2306,8 @@ und Wallets (ab 5 $).
 - **Auf Wunsch löst er auf** (ab 2, 3, 5 oder 10 %), nur bei zwei Quellen und zweimal hintereinander, und tauscht in den anderen Token der Position.
   Sind beide unter 1 $, fragt er. Was frei im Wallet oder in Vaults liegt, verkauft er nie.
 - Solange ein Dollar-Token daneben liegt, rechnet die ganze App mit seinem wirklichen Kurs statt mit 1 $.
+- **Grün nur, wenn es stimmt (ab 1.70.1):** „Alle bei 1 $“ steht da nur, wenn jeder Dollar-Token einen aktuellen Kurs hat. Fehlt einer oder ist der letzte älter als 20 Minuten, steht
+  „1 von 3 ohne Kurs“ in Gelb, der alte Kurs trägt sein Alter. Ist einer zu tief, aber noch nicht bestätigt, heißt es „auffällig, prüft nach“.
 
 #### Korb-Sparplan: mehrere Token in einem Kauf (ab 1.70.0)
 

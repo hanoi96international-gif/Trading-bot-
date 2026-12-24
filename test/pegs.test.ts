@@ -1,7 +1,7 @@
 // The stablecoin watch: when a dollar token is really below its dollar, what the user hears, and when positions close.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DEFAULT_PEG_SETTINGS, type PegState, isDollarToken, judgePeg, parsePegSettings, pegShown } from '../src/pegs.ts';
+import { DEFAULT_PEG_SETTINGS, isDollarToken, judgePeg, parsePegSettings, pegBadge, pegShown, type PegState } from '../src/pegs.ts';
 import { type PegHolding, PegWatch } from '../src/app/peg-watch.ts';
 
 const T0 = 1_800_000_000_000;
@@ -193,4 +193,35 @@ test('Wächter: aus heißt aus, und eine Quelle ohne Antwort ändert nichts', as
   for (let i = 0; i < 5; i++) await look(watch, 5);
   assert.equal(seen.notes.length, 0);
   assert.equal(watch.views().find((view) => view.symbol === 'USDC')!.usd, undefined, 'steht ohne Kurs auf der Karte');
+});
+
+test('Das Schild sagt nur „Alle bei 1 $“, wenn jeder Token einen Kurs von jetzt hat', () => {
+  const token = (symbol: string, more: object = {}) => ({ symbol, usd: 1, stale: false, unsure: false, ...more });
+  const text = (...tokens: ReturnType<typeof token>[]) => pegBadge(true, tokens);
+  assert.deepEqual(text(token('USDC'), token('USDT')), { text: 'Alle bei 1 $', tone: 'ok' });
+  assert.deepEqual(text(token('USDC'), token('USDT0', { usd: undefined })), { text: '1 von 2 ohne Kurs', tone: 'warn' });
+  assert.deepEqual(text(token('USDC', { stale: true })), { text: 'Kein Kurs', tone: 'warn' });
+  assert.deepEqual(text(token('USDC', { usd: 0.98, unsure: true }), token('USDT0', { usd: undefined })), { text: 'USDC auffällig, prüft nach', tone: 'warn' });
+  assert.deepEqual(text(token('USDC', { usd: 0.98, low: 2 }), token('USDC', { low: 2 }), token('DAI', { unsure: true })), { text: 'USDC unter 1 $', tone: 'bad' });
+  assert.deepEqual(pegBadge(true, []), { text: 'Wartet auf Dollar-Token', tone: '' });
+  assert.deepEqual(pegBadge(false, [token('USDC', { low: 5 })]), { text: 'Aus', tone: '' });
+});
+
+test('Wächter: antwortet die Kursquelle länger nicht, gilt der letzte Kurs als alt; ein erster tiefer Kurs steht als auffällig da', async () => {
+  const { make, prices, look } = setup();
+  const watch = make();
+  const badge = () => pegBadge(true, watch.views()).text;
+  await watch.run();
+  assert.equal(badge(), 'Alle bei 1 $');
+  prices['0xusdc'] = undefined;
+  for (let i = 0; i < 4; i++) await look(watch, 5);
+  assert.equal(badge(), 'Alle bei 1 $', 'zwanzig Minuten sind noch kein alter Kurs');
+  await look(watch, 5);
+  assert.equal(badge(), '1 von 2 ohne Kurs');
+  assert.equal(watch.views().find((view) => view.symbol === 'USDC')!.usd, 1, 'der letzte bleibt zu sehen, mit seinem Alter');
+  prices['0xusdc'] = 0.97;
+  await look(watch, 5);
+  assert.equal(badge(), 'USDC auffällig, prüft nach');
+  await look(watch);
+  assert.equal(badge(), 'USDC unter 1 $');
 });

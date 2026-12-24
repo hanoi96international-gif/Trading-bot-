@@ -1,7 +1,7 @@
 // The stablecoin watch: reads the price of every dollar token the wallet has in positions, vaults or lying free, from two
 // sources of their own, tells the user when one loses its dollar and closes the positions with it if the user wants that
 // (rules in src/pegs.ts).
-import { type PegJudgement, type PegReading, type PegSettings, type PegState, PEG_CHECK_MS, PEG_SOON_MS, judgePeg, parsePegSettings, pegShown } from '../pegs.ts';
+import { type PegJudgement, type PegReading, type PegSettings, type PegState, PEG_CHECK_MS, PEG_SOON_MS, PEG_STALE_MS, judgePeg, parsePegSettings, pegShown } from '../pegs.ts';
 import type { KeyValueStorage } from './platform.ts';
 
 const SETTINGS_KEY = 'stablecoinWaechter';
@@ -53,6 +53,10 @@ export interface PegView extends PegHolding {
   key: string;
   usd?: number;
   at?: number;
+  /** The price is an old one: the source has not answered for a while. */
+  stale: boolean;
+  /** Low at the last look, not surely enough yet to warn. */
+  unsure: boolean;
   /** Two sources agree on the price. */
   confirmed: boolean;
   /** Only one source knows its price: warned about later, never closed by itself. */
@@ -242,6 +246,8 @@ export class PegWatch {
           key: keyOf(holding),
           usd: last?.usd,
           at: last?.at,
+          stale: last !== undefined && this.now() - last.at > PEG_STALE_MS,
+          unsure: state !== undefined && state.told === undefined && state.lows > 0,
           confirmed: last?.second !== undefined,
           single: state?.paired === false,
           low: state?.told,

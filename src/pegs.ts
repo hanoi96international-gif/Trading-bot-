@@ -83,6 +83,8 @@ const ALONE_LOOKS = 3;
 const STEPS = [3, 5, 10, 20, 40, 60, 80];
 export const PEG_CHECK_MS = 5 * 60_000;
 export const PEG_SOON_MS = 60_000;
+/** After this long without a new price the last one says nothing about now: four looks in a row had no answer. */
+export const PEG_STALE_MS = 4 * PEG_CHECK_MS;
 
 const percentBelow = (usd: number) => Math.max(0, (1 - usd) * 100);
 
@@ -122,6 +124,20 @@ export function judgePeg(state: PegState, reading: PegReading, settings: PegSett
   else if (STEPS.some((step) => state.told! < step && below >= step)) tell = 'lower';
   if (tell) state.told = below;
   return { below, confirmed, suspicious: true, ...(tell ? { tell } : {}), exit: deep && state.deep >= SURE_LOOKS };
+}
+
+/** The watch in a few words: "all at a dollar" only when every token has a price of now that says so. */
+export function pegBadge(on: boolean, tokens: readonly { symbol: string; usd?: number; stale: boolean; unsure: boolean; low?: number }[]): { text: string; tone: '' | 'ok' | 'warn' | 'bad' } {
+  if (!on) return { text: 'Aus', tone: '' };
+  if (!tokens.length) return { text: 'Wartet auf Dollar-Token', tone: '' };
+  const names = (list: readonly { symbol: string }[]) => [...new Set(list.map((token) => token.symbol))].join(', ');
+  const low = tokens.filter((token) => token.low !== undefined);
+  if (low.length) return { text: `${names(low)} unter 1 $`, tone: 'bad' };
+  const unsure = tokens.filter((token) => token.unsure);
+  if (unsure.length) return { text: `${names(unsure)} auffällig, prüft nach`, tone: 'warn' };
+  const blind = tokens.filter((token) => token.usd === undefined || token.stale);
+  if (blind.length) return { text: blind.length === tokens.length ? 'Kein Kurs' : `${blind.length} von ${tokens.length} ohne Kurs`, tone: 'warn' };
+  return { text: 'Alle bei 1 $', tone: 'ok' };
 }
 
 /** Is the token low enough to stand on the page (told, and not dismissed at about this price)? */

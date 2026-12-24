@@ -1,6 +1,6 @@
 // The stablecoin watch on the page: a red card on the overview when a dollar token loses its dollar, and its own card with
 // the prices and the settings in the tab Bots.
-import { type PegSettings, PEG_EXIT_CHOICES, PEG_WARN_CHOICES } from '../pegs.ts';
+import { type PegSettings, PEG_EXIT_CHOICES, PEG_WARN_CHOICES, pegBadge } from '../pegs.ts';
 import { type Child, h, num, relative } from './dom.ts';
 import { icon } from './icons.ts';
 import { type PegPosition, type PegView, type PegWatch, pegUsd } from './peg-watch.ts';
@@ -78,15 +78,9 @@ export class PegUi {
     const { settings } = watch;
     const views = watch.views();
     const low = views.filter((view) => view.low !== undefined);
-    const unknown = views.filter((view) => view.usd === undefined);
+    const unknown = settings.on ? views.filter((view) => view.usd === undefined || view.stale) : [];
     const single = views.filter((view) => view.single && view.usd !== undefined);
-    const state = !settings.on
-      ? 'Aus'
-      : low.length
-        ? `${low.map((view) => view.symbol).join(', ')} unter 1 $`
-        : views.length
-          ? 'Alle bei 1 $'
-          : 'Wartet auf Dollar-Token';
+    const badge = pegBadge(settings.on, views);
     return h(
       'section',
       { class: `card peg-card${settings.on && low.length ? ' low' : ''}` },
@@ -95,7 +89,7 @@ export class PegUi {
         { class: 'peg-head' },
         h('span', { class: 'bots-icon', 'aria-hidden': 'true' }, icon('shield')),
         h('div', { class: 'peg-title' }, h('h2', {}, 'Stablecoin-Wächter'), h('span', { class: 'small muted' }, 'warnt, wenn ein Dollar-Token vom Dollar abweicht')),
-        h('span', { class: `badge ${!settings.on ? '' : low.length ? 'bad' : views.length ? 'ok' : ''}`.trim() }, state),
+        h('span', { class: `badge ${badge.tone}`.trim() }, badge.text),
       ),
       settings.on && views.length
         ? h(
@@ -108,12 +102,13 @@ export class PegUi {
                 h('strong', {}, view.symbol),
                 h('span', { class: 'small muted' }, view.chainName),
                 h('span', { class: 'peg-price' }, view.usd !== undefined ? pegUsd(view.usd) : 'kein Kurs'),
+                view.stale && view.at !== undefined ? h('span', { class: 'small warning peg-old' }, relative(view.at)) : null,
               ),
             ),
           )
         : null,
       settings.on && !views.length ? h('p', { class: 'small muted' }, 'Sobald eine Position, ein Vault oder die Wallet einen Dollar-Token hat, steht er hier mit seinem Kurs.') : null,
-      unknown.length ? h('p', { class: 'small muted' }, `Ohne Kurs, also ungeschützt: ${unknown.map((view) => `${view.symbol} (${view.chainName})`).join(', ')}.`) : null,
+      unknown.length ? h('p', { class: 'small muted' }, `Ohne aktuellen Kurs, also gerade ungeschützt: ${unknown.map((view) => `${view.symbol} (${view.chainName})`).join(', ')}. Der Wächter fragt alle fünf Minuten wieder.`) : null,
       settings.on && single.length
         ? h('p', { class: 'small muted' }, `Nur eine Kursquelle: ${single.map((view) => `${view.symbol} (${view.chainName})`).join(', ')}. Dort warnt er erst nach zehn Minuten und löst nie von selbst auf.`)
         : null,
