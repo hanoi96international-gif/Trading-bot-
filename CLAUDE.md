@@ -47,6 +47,12 @@ Dauerhaft gilt vom Nutzer: **„Immer direkt mit fixen nicht liegen lassen“** 
 **In Arbeit (Branch `claude/affectionate-euler-nk5alm`, NICHT auf `main`): Version 2.0.0** (versionCode 104). Plan, Vergleich mit MetaMask und Stand: `notes/version-2.0.md`. Der Nutzer:
 „Bevor 2.0 als vollständige android app veröffentlich wird muss wirklich alles ohne irgendwelche Probleme sicher funktionieren“. Zugesagt: zuerst die Test-App „Conan Test“ (`assembleTrial`, eigene
 applicationId, steht neben der echten), auf `main` erst, wenn sie bei ihm am Handy sauber läuft. Die APK der Test-App geht über den Chat, nicht ins Repo.
+Er bekräftigte: „2.0 erst veröffentlichen wenn alles perfekt ohne Fehler funktioniert“. Prüfliste für ihn in `notes/version-2.0.md`. Ablauf danach: seine Funde beheben, neue Test-App, erst nach
+seinem Okay der Release-Weg unten.
+**Geprüft (24.12.2026):** `npm test` 915, `npm run test:app` 126 ✔ ohne Bildfund, `test:web` 15, `test:guard` 18, `e2e` 40, `uniswap`/`pancake`/`sushi` je 11, `uniswap-v4` 15, `algebra` 2, `e2e:solana` 98,
+Java-Tests, Lint 0, Warnungen 0. Nicht am Gerät: alles in `BrowserPane.java`, Kamera, Links, Kurzbefehle.
+**Lehre aus dem App-Test:** Eine gekürzte Fassung (Abschnitte weglassen) hilft, schnell nach hinten zu kommen, bricht aber an Stellen ab, die frühere Abschnitte voraussetzen (SOL-Kurs aus dem ETF-Abschnitt,
+Zeilen der Steuertabelle, Zahl der Bots). Vor jeder Vermutung messen: Drei Fehlschläge beim Geldeingang hatten drei verschiedene Ursachen, der vierte lag am Test (Neuladen löschte seine Liste).
 
 **Als Nächstes:**
 1. Das Wichtigste liegt beim Nutzer (Teil 1 bis 3 der Liste): Prüfung am Handy, Fotos. Meldet er einen Fehler, geht der vor allem anderen. Der Kauf bei einem Händler auf Solana (VTx) ist ihm
