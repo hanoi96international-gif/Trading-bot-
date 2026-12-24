@@ -12,7 +12,10 @@ import java.util.Set;
 final class Hosts {
     private Hosts() {}
 
-    /** Companies that follow people over many sites. A page works without them. (Not blocked as the page itself.) */
+    /**
+     * Companies that follow people over many sites. A page works without them. (Not blocked as the page itself.) Services
+     * a page asks what it may show before it starts (statsig, posthog, consent windows) are left out on purpose.
+     */
     private static final Set<String> TRACKERS = new HashSet<>(Arrays.asList(
             "google-analytics.com", "analytics.google.com", "googletagmanager.com", "googletagservices.com",
             "googleadservices.com", "googlesyndication.com", "doubleclick.net", "adservice.google.com",
@@ -25,8 +28,8 @@ final class Hosts {
             "pubmatic.com", "openx.net", "casalemedia.com", "adsrvr.org", "demdex.net", "omtrdc.net", "branch.io",
             "app-measurement.com", "appsflyer.com", "adjust.com", "kochava.com", "yandex.ru", "mc.yandex.ru",
             "hs-analytics.net", "hs-scripts.com", "hubspot.com", "intercomcdn.com", "klaviyo.com", "onesignal.com",
-            "addthis.com", "sharethis.com", "cookiebot.com", "zoominfo.com", "6sc.co", "spindl.xyz", "cookie3.co", "plausible.io",
-            "posthog.com", "statsig.com", "rudderstack.com", "newrelic.com", "nr-data.net"));
+            "addthis.com", "sharethis.com", "zoominfo.com", "6sc.co", "spindl.xyz", "cookie3.co", "plausible.io",
+            "rudderstack.com", "newrelic.com", "nr-data.net"));
 
     /** 64 bits of a name (FNV-1a): a list of names as numbers takes a tenth of the space. */
     static long hash(String name) {

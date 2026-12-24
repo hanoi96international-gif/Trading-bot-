@@ -74,6 +74,8 @@ public final class MainActivity extends Activity {
         if (state == null) {
             showIntro();
             openedWith(getIntent());
+            // the list of fraud pages is there before the browser is opened for the first time
+            main.postDelayed(() -> FraudList.prepare(getApplicationContext(), () -> {}), 10_000L);
         }
         if (Build.VERSION.SDK_INT >= 33) {
             backCallback = this::back;

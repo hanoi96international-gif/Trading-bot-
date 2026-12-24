@@ -14,6 +14,8 @@ import android.net.Uri;
 import android.net.http.SslCertificate;
 import android.net.http.SslError;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
 import android.text.format.DateFormat;
 import android.util.Log;
@@ -32,6 +34,7 @@ import android.webkit.ServiceWorkerController;
 import android.webkit.SslErrorHandler;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -74,6 +77,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -115,8 +119,10 @@ final class BrowserPane {
     private static final int BAD = 0xFFFF6B6B;
     private static final int ACCENT = 0xFF4F8BFF;
     private static final int DIALOG = android.R.style.Theme_DeviceDefault_Dialog_Alert;
+    private static final long WIPE_MS = 2_500L;
 
     private final EngineHost host;
+    private final Handler main = new Handler(Looper.getMainLooper());
     private LinearLayout root;
     private FrameLayout stage;
     private WebView web;
@@ -134,6 +140,7 @@ final class BrowserPane {
 
     private final Map<Integer, JavaScriptReplyProxy> replies = new HashMap<>();
     private int nextRequest = 1;
+    private int opening;
     private AlertDialog dialog;
     private int dialogId;
     private boolean warning;
@@ -151,6 +158,8 @@ final class BrowserPane {
 
     /** The page on the screen (read by the threads that load its parts). */
     private volatile String pageHost = "";
+    /** The page that was asked for last (also one that is not on the screen yet). */
+    private volatile String wanted = "";
     private String pageUrl = "";
     private String pageTitle = "";
     private final AtomicInteger stopped = new AtomicInteger();
@@ -227,16 +236,20 @@ final class BrowserPane {
             closed();
             return;
         }
-        FraudList.prepare(activity, () -> new android.os.Handler(android.os.Looper.getMainLooper()).post(this::listArrived));
+        FraudList.prepare(activity, () -> main.post(this::listArrived));
         if (root == null) {
             build(activity);
             parent.addView(root, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
             // what a browser that was killed left behind goes before the first page
             if (keep) start(activity, url);
-            else wipe(null, () -> {
-                if (root != null && web == null) start(activity, url);
-            });
+            else {
+                // (closed and opened again meanwhile: only the last one starts)
+                int mine = ++opening;
+                wipe(null, () -> {
+                    if (root != null && web == null && mine == opening) start(activity, url);
+                });
+            }
             return;
         }
         if (web == null || changed) start(activity, url);
@@ -338,10 +351,16 @@ final class BrowserPane {
         storage.deleteAllData();
         final CookieManager jar = cookies;
         final WebStorage box = storage;
+        // (a WebView that never answers must not leave the browser empty)
+        final AtomicBoolean ended = new AtomicBoolean();
+        Runnable once = () -> {
+            if (ended.compareAndSet(false, true)) done.run();
+        };
+        main.postDelayed(once, WIPE_MS);
         jar.removeAllCookies(all -> {
             jar.flush();
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)) WebStorageCompat.deleteBrowsingData(box, done);
-            else done.run();
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)) WebStorageCompat.deleteBrowsingData(box, () -> main.post(once));
+            else main.post(once);
         });
     }
 
@@ -466,6 +485,7 @@ final class BrowserPane {
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             Uri url = request.getUrl();
             if (!request.isForMainFrame()) return filter(url);
+            wanted = url.toString();
             // (redirects and forms do not ask shouldOverrideUrlLoading first)
             if (isFraud(url)) {
                 view.post(() -> {
@@ -525,9 +545,22 @@ final class BrowserPane {
         public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
             handler.cancel();
             // of a picture or script: it stays away, the page is not to blame
-            if (view != web || !error.getUrl().equals(pageUrl)) return;
+            if (view != web || !(error.getUrl().equals(pageUrl) || error.getUrl().equals(wanted))) return;
+            Uri page = Uri.parse(error.getUrl());
+            pageHost = page.getHost() == null ? "" : page.getHost();
+            pageUrl = error.getUrl();
             block("Keine sichere Verbindung", "Das Zertifikat von " + pageHost + " stimmt nicht. Jemand könnte mitlesen oder dir "
                     + "eine falsche Seite zeigen, deshalb öffnet der Wallet-Browser sie nicht. In einem offenen WLAN hilft oft mobiles Netz.");
+        }
+
+        /** A page that does not answer: said in the browser's own words, with a way on. */
+        @Override
+        public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+            if (view != web || !request.isForMainFrame() || blocked != null) return;
+            Uri page = request.getUrl();
+            pageHost = page.getHost() == null ? "" : page.getHost();
+            pageUrl = page.toString();
+            block("Seite nicht erreichbar", pageHost + " antwortet nicht (" + error.getDescription() + "). Prüfe die Adresse und deine Verbindung.");
         }
 
         @Override
@@ -578,7 +611,11 @@ final class BrowserPane {
     // ---------------------------------------------------------------- blocked pages
 
     private void block(Uri url) {
+        if (blocked != null && url.toString().equals(pageUrl)) return;
         host.browserEvent("blocked", url.toString(), "");
+        pageHost = url.getHost() == null ? "" : url.getHost();
+        pageUrl = url.toString();
+        pageTitle = "";
         block("Betrugsseite gesperrt", url.getHost() + " steht auf der Liste bekannter Betrugsseiten. Solche Seiten sehen echt aus und "
                 + "leeren deine Wallet, sobald du etwas bestätigst. Der Wallet-Browser öffnet sie nicht.");
     }
@@ -608,7 +645,7 @@ final class BrowserPane {
         box.addView(sign, new LinearLayout.LayoutParams(dp(activity, 64), dp(activity, 64)));
         box.addView(words(activity, title, 22, TEXT, true));
         box.addView(words(activity, text, 15, 0xFFE3C3C8, false));
-        Button leave = textButton(activity, "Zurück in Sicherheit", ACCENT);
+        Button leave = textButton(activity, "Zurück", ACCENT);
         leave.setOnClickListener(v -> leaveBlocked());
         LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         at.topMargin = dp(activity, 20);
@@ -679,7 +716,7 @@ final class BrowserPane {
         LinearLayout.LayoutParams fill = new LinearLayout.LayoutParams(0, dp(activity, 40), 1f);
         bar.addView(pill, fill);
         bar.addView(iconButton(activity, R.drawable.ic_browser_reload, "Neu laden", v -> {
-            if (web != null && blocked == null) web.reload();
+            if (web != null && !pageUrl.isEmpty()) go(pageUrl);
         }));
         root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 56)));
 

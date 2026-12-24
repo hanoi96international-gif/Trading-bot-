@@ -29,6 +29,9 @@ export interface SendHooks {
   errorText(error: unknown): string;
 }
 
+/** So long the app offers to save a new receiver. */
+const OFFER_MS = 10 * 60_000;
+
 /** An amount for the field, with a comma. */
 const plainAmount = (raw: bigint, decimals: number) => formatUnits(raw, decimals).replace(/\.0$/, '').replace('.', ',');
 
@@ -327,20 +330,20 @@ export class SendView {
     );
   }
 
-  /** Remembers the receiver as "unnamed" until the user looks at the list; a dialog now would get in the way. */
-  private readonly unnamed = new Set<string>();
+  /** The last new receiver, to be saved with a name if the user likes; a dialog right after sending would get in the way. */
+  private unnamed?: { address: string; at: number };
 
   private offerContact(address: string): void {
-    this.unnamed.add(address);
+    this.unnamed = { address, at: Date.now() };
     this.hooks.changed();
   }
 
   /** A line under the wallet: the last new receiver can be saved with a name. */
   offer(): HTMLElement | null {
-    const address = [...this.unnamed].pop();
+    const address = this.unnamed && Date.now() - this.unnamed.at < OFFER_MS ? this.unnamed.address : undefined;
     if (!address) return null;
     const done = () => {
-      this.unnamed.delete(address);
+      this.unnamed = undefined;
       this.hooks.changed();
     };
     return h(
@@ -353,7 +356,7 @@ export class SendView {
           type: 'button',
           class: 'secondary small-button',
           onclick: () => {
-            this.unnamed.delete(address);
+            this.unnamed = undefined;
             this.contactDialog(address);
           },
         },
