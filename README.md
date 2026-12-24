@@ -569,6 +569,9 @@ tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“
 - **Neue Positionen aus dem Browser** erscheinen nach einer Zeit ohne Netz schneller: Solange die App offen ist, schaut sie alle 15
   Sekunden nach statt nach bis zu 5 Minuten.
 
+**Neu in 1.70.2: „Letzte Stunde“.** Unter den Gebühren steht, was die letzte Stunde allein aufs Jahr gerechnet ergibt: ihr Handel (DexScreener) mit der Gebühr und der Liquidität von
+jetzt. In Pools mit wechselnder Gebühr und nachts weicht sie oft um ein Mehrfaches vom Tag ab; für die Entscheidung zählt eher der ganze Tag. Fehlt eine Angabe, fehlt die Zeile.
+
 **Neu in 1.66.2: „APR je Range“ steht auf den Büchern der Pools.** Jeder Pool führt auf der Chain selbst mit, wie viel
 Gebühren je Liquidität anfallen. Daran sind die Karten aller Chains und DEXe nachgerechnet und berichtigt.
 - **Was eine Position wirklich bekommen hat:** Wo der Knoten der Chain den Stand von gestern kennt (Base, OP Mainnet,
@@ -1744,6 +1747,10 @@ die Änderung von Wallet und Position zusammen, auf wenige Cent.
 - **Positionen von vorher** behalten ihre Aufzeichnung: Was falsch gebucht ist, lässt sich nicht nachrechnen. Richtig zählt alles ab dem
   Update, neue Positionen von Anfang an.
 
+**Ohne Netz (ab 1.70.2):** Wird eine Position gerade nicht gelesen, rechnet die Karte mit dem letzten Wert, zieht aber ab, was seitdem herausgenommen wurde (und zählt dazu, was
+hineinkam). Vorher erschien eine Entnahme bis zum nächsten Lesen als Gewinn. **Gas ohne Kurs** steht als Menge da („0,0059 (noch ohne Kurs)“) und bekommt seinen Dollarwert, sobald es einen
+Kurs gibt; vorher blieb es dauerhaft bei 0,00 $. Die Steuer-Übersicht sagt, bei wie vielen Transaktionen der Kurs fehlt.
+
 **Gesamtguthaben (neu in 1.68.0):** Unter dem Gesamtguthaben steht jetzt **Gewinn oder Verlust**, nicht mehr die Änderung des Betrags.
 Was du einzahlst oder wegschickst, steht getrennt darunter („Eingezahlt in dieser Zeit: … Das zählt nicht als Gewinn“). Tausche, Bridges
 und das Anlegen von Positionen zählen nur mit dem, was sie kosteten. Was gerade nicht lesbar ist (eine Chain, eine Position), behält seinen
@@ -2184,6 +2191,9 @@ Auswahl.
 HyperCore ist Hyperliquids eigene Chain unter HyperEVM: Dort liegen die Konten der Börse Hyperliquid (Spot und
 Perps). Deine Adresse (0x…) gilt auf beiden; das Guthaben auf HyperCore sieht man auf HyperEVM aber nicht.
 
+- **Jupiter (Solana), ab 1.70.2:** Kurse, Guthaben und Tausche auf Solana kommen vor allem von Jupiter. Der freie Zugang ohne Schlüssel soll abgeschaltet werden (Datum offen). Unter
+  **Optionen → Jupiter (Solana)** trägst du einen kostenlosen Schlüssel von portal.jup.ag ein; die App prüft ihn vor dem Speichern. Ohne Schlüssel läuft alles weiter: Ist der alte Zugang
+  zu, nimmt die App von selbst den neuen, der ohne Schlüssel nur etwa eine Anfrage alle zwei Sekunden erlaubt. Der Schlüssel darf nur Jupiter fragen, nie über Geld verfügen.
 - **In der Wallet:** Die Token deines Spot-Kontos auf HyperCore (z. B. HYPE, USDC) stehen in der Token-Liste mit dem
   Zusatz „HyperCore“ und ihrem Dollarwert (Kurs aus HyperCores Orderbuch) und zählen im Gesamtguthaben mit. Ein
   Tipp auf die Zeile öffnet den Tausch auf HyperCore. Ab 1.43.0 steht dort auch dein Perps-Konto („USDC · HyperCore
@@ -2294,6 +2304,16 @@ Knopf „Schutz“ an der Position (EVM und Solana) oder Reiter Bots → „Posi
   stellt der Bot die Position nicht mehr neu auf. Kosten: Gas und die Tauschgebühr, im Formular vorher geschätzt.
 - **Kein Fehlalarm:** Die Grenze muss bei zwei Prüfungen mit mindestens 30 Sekunden Abstand gelten; solange stellt der Bot die Position nicht neu auf (er fragt den Schutz direkt vor jedem Rebalance). Während eines
   Rebalances und ohne aktuellen Wert zählt er nicht. Einen sicheren Schutz gibt es nicht: Fällt der Kurs in Minuten, ist der Verlust größer als die Grenze.
+
+#### Was noch nie mit echtem Geld lief (ab 1.70.2)
+
+Perps, Funding-Carry, der Umzug auf eine andere Chain, der Kauf bei Händlern auf Solana und der HLP-Vault sind an den echten Diensten geprüft, soweit das ohne Geld geht (Unterschriften,
+Angebote, Simulationen, Forks). Bis eine davon in deiner App einmal geklappt hat, steht dort, wo das Geld hineingeht, ein gelber Hinweis mit einem Vorschlag für den ersten kleinen Versuch.
+
+#### Erledigte Bots (ab 1.70.2)
+
+Ausgelöste Orders und ein Schutz, der ausgelöst hat, zählen nicht mehr als „an“ („8 von 8 Bots an · 5 erledigt“). Ihre Karten sind kurz, „Was er tat“ klappt die Einzelheiten auf,
+„Bearbeiten“ startet sie neu.
 
 #### Stablecoin-Wächter (ab 1.69.0)
 
@@ -3406,6 +3426,10 @@ gibt es seit 2026 Transaktionen der Version 1, mit 0 lehnt der Knoten sie ab) un
 eines Raydium-Pools, echte Antworten der Pool-Schnittstellen, der Bot auf einer nachgespielten Chain: Rebalance,
 Absturz mitten im Rebalance, Anlegen); im App-Test liegen die Konten von Orca im `SolanaMock`. Die Instruktionen sind
 an Mainnet als echte Besitzer simuliert (nichts gesendet).
+
+Neu in 1.70.2: `src/app/jupiter.ts` (`JupiterAccess`: alle Anfragen an Jupiter gehen durch `request`; mit Schlüssel an api.jup.ag, sonst an lite-api.jup.ag, nach dessen Abschaltung von
+selbst an den neuen), `hourApr` (`pools.ts`) mit `momentShare`/`feeKept` am Gauge, `src/app/unproven.ts` (`Proven`: Hinweis an Funktionen, die noch nie mit echtem Geld liefen), `Stats.gasOpen`,
+`h()` setzt `.icon-words` (Symbol vor dem Text in Knöpfen und Überschriften). Der App-Test prüft jedes Bild (`pageFaults`).
 
 Neu in 1.70.1: `foundCoins` (`buyable.ts`) und `solanaSearch` für die Suche bei Jupiter, `patient`/`isBusyAnswer` im `BotRunner` (HTTP 429: Pause statt Fehlversuch).
 

@@ -1,11 +1,13 @@
-# Offene Punkte (Stand 24.12.2026, nach 1.70.1)
+# Offene Punkte (Stand 24.12.2026, nach 1.70.2)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 
 ## 0. Aufträge des Nutzers, die gerade laufen
 
-Keiner. Die fünf Punkte vom 23.12.2026 abends (Gewinn/Verlust, eigene Range, 25/50/75 %/Max, Kosten und APR im Formular, Karten wie bei EVM) sind mit
+**Version 2.0** (24.12.2026): „Mach es zu einer richtigen App nicht nur eine kleine Web App / Richtige wallet / Gegen das was das hier kann kann MetaMask einpacken“.
+
+Erledigt: Die fünf Punkte vom 23.12.2026 abends (Gewinn/Verlust, eigene Range, 25/50/75 %/Max, Kosten und APR im Formular, Karten wie bei EVM) sind mit
 1.68.0 erledigt. Regel des Nutzers seitdem: „Immer direkt mit fixen nicht liegen lassen“.
 
 **Entschieden am 24.12.2026** (Nutzer: „1, 2 und 4 umsetzt und 3 als vielleicht zurückstellen ;-7 verwerfen“, danach: „Vllt noch den rebalancer stop bot?“):

@@ -29,11 +29,11 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (24.12.2026, released ist 1.70.1)
+## Stand und offene Punkte (24.12.2026, released ist 1.70.2)
 
-### Übergabe (24.12.2026, vierunddreißigster Stand): hier anfangen
+### Übergabe (24.12.2026, fünfunddreißigster Stand): hier anfangen
 
-**Stand:** Auf `main` ist 1.70.1 (versionCode 102). Alles vom Branch ist released, kein Code liegt offen.
+**Stand:** Auf `main` ist 1.70.2 (versionCode 103). Alles vom Branch ist released, kein Code liegt offen.
 
 **Die To-do-Liste ist `notes/offene-punkte.md`.** Sie gilt statt aller älteren Listen in `notes/verlauf.md`.
 
@@ -69,6 +69,18 @@ rpc-gel.inkonchain.com, rpc.xlayer.tech, rpc.mantle.xyz, rpc.mainnet.arc.io, api
 `NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost`. Der Klon ist gekürzt: Die Zählung fehlender Commits je Branch stimmt darin
 nicht, dann nach dem Datum der Branches sehen (`git for-each-ref --sort=-committerdate`).
 Der **Keystore** liegt nur im Scratchpad dieser Session; eine neue Session braucht ihn für ein Release wieder vom Nutzer.
+
+### 1.70.2 (released 24.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 103): alle Bilder gesichtet, Jupiter-Zugang
+
+Auftrag: eigene Mängelliste nach 1.70.1, „1-8 direkt umsetzen“. Was nicht im Code steht:
+- **Alle 168 Bilder des App-Tests angesehen** (in Karten zerlegt, Doppelte aussortiert: 463 Karten auf 49 Blättern). Funde, die kein Test bemerkt hatte: Entnahme zählte nach einem Neustart ohne
+  Netz als Gewinn (alter Wert plus neue Auszahlung), Gas ohne Kurs blieb für immer 0,00 $, Perps-Karte zeigte den Stand vor der Order, „–“ für 0 AERO, „bis Block 142“ statt Uhrzeit, Symbole
+  über dem Text. Seitdem prüft `pageFaults` im App-Test jedes Bild; was es findet, sammelt der Lauf bis zum Ende.
+- **Jupiter:** live geprüft (24.12.2026): api.jup.ag hat dieselben Pfade, ohne Schlüssel 5 Anfragen je 10 s, falscher Schlüssel 401, CORS mit `x-api-key` erlaubt. lite-api ging da noch.
+- **Echtes Android:** Emulator ohne KVM läuft mit `ANDROID_I_WANT_MY_TCG=yes` (ein Kern, Start etwa 6 min). Auf Android 14 stürzt dessen WebView 113 ab (fehlendes AVX), Android 16
+  (`system-images;android-36;google_atd;x86_64`, WebView 133) nehmen. AVD-Dateien von Hand schreiben: `avdmanager` nimmt sonst das SDK aus `/opt`.
+- **Nie mit echtem Geld:** `check:hyperliquid` und `fork:relay` am 24.12.2026 wieder bestanden; `check:privat` geht aus der Sandbox nicht (Knoten nicht freigegeben).
+- **Nutzer (24.12.2026):** „Mach es zu einer richtigen App nicht nur eine kleine Web App / Richtige wallet / Gegen das was das hier kann kann MetaMask einpacken“: nächstes Ziel, Version 2.0.
 
 ### 1.70.1 (released 24.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 102): Korb nachgebessert
 
