@@ -50,6 +50,7 @@ const tokens = {
   available: false,
   holdings: async () => [],
   known: () => undefined,
+  remember: () => undefined,
   info: async (mints: string[]) =>
     new Map(
       mints.flatMap((mint): [string, SolanaTokenInfo][] => {
