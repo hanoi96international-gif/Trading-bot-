@@ -1,0 +1,49 @@
+# Version 2.0: richtige App, richtige Wallet (Plan, begonnen 24.12.2026)
+
+Auftrag des Nutzers (24.12.2026): „Mach es zu einer richtigen App nicht nur eine kleine Web App / Richtige wallet / Gegen das was das hier kann kann MetaMask einpacken“.
+
+## Vergleich mit MetaMask Mobile (Stand Dezember 2026)
+
+Quellen: Wissen über MetaMask Mobile und eine Suche am 24.12.2026 (Coin Bureau, CryptoSlate, Bankless, Crypto Briefing, Chainwire). Nicht jede Einzelheit ist an MetaMask selbst nachgesehen.
+
+| Funktion | MetaMask | Conan Money 1.70.2 | für 2.0 |
+|---|---|---|---|
+| Neue Wallet anlegen, Seed-Phrase sichern und prüfen | ja | nein, nur einrichten mit vorhandenem Schlüssel | **bauen** |
+| Schlüssel und Phrase wieder anzeigen (Fingerabdruck) | ja | nein | **bauen** (Phrase nur bei hier angelegten Wallets) |
+| Mehrere Konten, umbenennen, einzeln importieren | ja | ein Konto | **bauen**: Bot-Konto bleibt, weitere Konten für Wallet-Funktionen |
+| Adressbuch, zuletzt benutzte Empfänger, ENS-Namen | ja | nein | **bauen** |
+| QR-Scanner (Adresse, Zahlungslink, WalletConnect) | ja | nein, nur eigenen QR zeigen | **bauen** |
+| Eigene Token hinzufügen, Token ausblenden | ja | Token aus Liste und Tausch | **bauen** |
+| Seite je Token mit Kurs und Verlauf | ja | nein | **bauen** |
+| NFTs | ja | nur Positions-NFTs | **bauen** (einfach: anzeigen, senden) |
+| Eigene Netzwerke | ja | feste Liste mit eigener RPC-URL | später prüfen |
+| Browser für jede Seite, verbundene Seiten verwalten | ja | nur DEX-Seiten; andere über WalletConnect | **bauen**: jede Seite nach ausdrücklicher Freigabe |
+| Vorschau, was eine Transaktion bewegt, Warnung vor Betrug | ja | Text der bekannten Aufrufe, Warnung bei Freigaben | **bauen** (Simulation) |
+| Beschleunigen und Abbrechen | ja | nur automatisch bei eigenen Vorgängen | **bauen** |
+| Meldung bei Geldeingang | ja | nein | **bauen** |
+| Links öffnen (`ethereum:`, `wc:`, `solana:`), App-Kurzbefehle | ja | nein | **bauen** |
+| Tauschen, Bridge, Staken | ja | ja (KyberSwap, Velora, Relay, Jupiter, Raydium) | bleibt |
+| Perps über Hyperliquid | ja (bis 50×) | als Bot | bleibt |
+| Wiederkehrender Kauf | ja (seit Dezember 2026) | Sparplan, Korb-Sparplan | bleibt |
+| Bitcoin, Tron | ja | nein | nicht geplant |
+| Karte, Wettmärkte, Social Trading, Snaps, Hardware-Wallet | ja | nein | nicht geplant |
+| Liquiditätspositionen verwalten, Rebalance, Compound, Pool-Finder mit APR je Range, Vaults, Steuer-Übersicht, Wächter | nein | ja | Vorsprung, bleibt |
+
+## Aufbau
+
+- **Bot-Konto bleibt, wie es ist.** Alle Bots, Positionen und Vorgänge hängen an ihm (`Engine`). Weitere Konten sind reine Wallet-Konten: `WalletHome` und `tx.ts` brauchen nur Adresse,
+  `signerOn` und `sendLock`. Kein Bot fasst sie je an.
+- **Tresor** (`vault-secret.ts`): zusätzlich zu EVM- und Solana-Schlüssel eine Zeile `konten:` (JSON). Ältere Tresore lesen sich gleich.
+- **Links und QR** gehen durch eine Stelle (`payment-link.ts`): Sie füllt nur Formulare aus, gesendet wird nie von selbst. Andere Aufrufe als `transfer` in `ethereum:`-Links werden abgelehnt.
+- **Sicherheit:** Ein Link oder QR darf nie eine Seed-Phrase verlangen oder annehmen; sieht der Inhalt danach aus, warnt die App.
+
+## Stand
+
+- [ ] Links und QR auswerten (`src/app/payment-link.ts`)
+- [ ] Konten im Tresor, Wallet anlegen und sichern
+- [ ] Adressbuch, zuletzt benutzt, ENS
+- [ ] Scanner (Kamera)
+- [ ] Token-Seite, eigene Token, ausblenden, NFTs
+- [ ] Browser für jede Seite, verbundene Seiten, Vorschau, Warnungen
+- [ ] Beschleunigen, Abbrechen, Eingang melden
+- [ ] App-Gefühl: Startbild, Übergänge, Haptik, Zurück-Geste, Kurzbefehle, Teilen, Links
