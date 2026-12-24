@@ -2278,7 +2278,7 @@ Verlauf der Wallet siehst du, ob sie durchging.
 | **Gas-Wächter** | kauft auf den gewählten Chains Gas-Coin (ETH, BNB, POL, AVAX …, ab 1.61.0 auch SOL) nach, sobald er unter eine Untergrenze fällt (Standard 3 $, aufgefüllt bis 10 $), bezahlt mit dem Stablecoin, von dem am meisten im Wallet liegt |
 | **Portfolio-Trader** (ab 1.26.0) | Budget freigeben, den Rest macht er: kauft und verkauft große Coins (Standard BTC, ETH, BNB, AVAX, HYPE, LINK, AAVE, UNI, Gold) auf allen gewählten Chains nach einer gemessenen Trendregel; siehe unten |
 | **Funding-Carry** (ab 1.54.0) | hält einen Coin (BTC, ETH, HYPE, SOL) im Spot-Konto von HyperCore und shortet ihn gleich groß auf Hyperliquid: Der Kurs hebt sich auf, übrig bleibt das Funding, das die Longs den Shorts zahlen. Er nimmt den Coin, der in den letzten drei Wochen am meisten zahlte; siehe unten |
-| **Lern-Trader** (ab 1.25.0) | lernt aus über 300 bekannten Einstiegen, welcher bei einem Token nach Kosten wirklich etwas bringt, handelt nur den und steigt Level für Level auf („Road to Glory“). Echtes Geld erst ab Level „Trader“ und nur mit dem Budget, das du ihm zuweist; siehe unten |
+| **Lern-Trader** (ab 1.25.0, neu gebaut in 1.70.0) | handelt einen Coin nach dem Marktzyklus: dabei, solange der Trend des Coins und der von Bitcoin nach oben zeigen. Lernt jede Woche dazu, benennt die Ursache jedes Verlusts und steigt Level für Level auf („Road to Glory“). Echtes Geld erst ab Level „Trader“ und nur mit dem Budget, das du ihm zuweist; siehe unten |
 
 #### Verlust-Stop: raus, wenn die Position zu viel verliert (ab 1.69.0)
 
@@ -2306,6 +2306,23 @@ und Wallets (ab 5 $).
 - **Auf Wunsch löst er auf** (ab 2, 3, 5 oder 10 %), nur bei zwei Quellen und zweimal hintereinander, und tauscht in den anderen Token der Position.
   Sind beide unter 1 $, fragt er. Was frei im Wallet oder in Vaults liegt, verkauft er nie.
 - Solange ein Dollar-Token daneben liegt, rechnet die ganze App mit seinem wirklichen Kurs statt mit 1 $.
+
+#### Korb-Sparplan: mehrere Token in einem Kauf (ab 1.70.0)
+
+Im Formular des Sparplans oben **„Korb aus mehreren“** wählen:
+
+- **Aussuchen:** „ETF, Aktie, Metall oder Krypto hinzufügen“ öffnet die Suche über alles, was auf der Chain handelt (ETFs und Fonds, Aktien, Edelmetalle,
+  Rohstoffe, Krypto-Körbe, Krypto, dazu der Gas-Coin und was in deinem Wallet liegt). Ein Tipp legt einen Token in den Korb, ein zweiter nimmt ihn heraus. 2 bis 12 Token.
+- **Aufteilung:** „Gleichmäßig“ oder „Eigene Aufteilung“ mit einem Anteil je Token. Zusammen müssen es 100 % sein; „Auf 100 % bringen“ rechnet es passend.
+- **Aufteilung halten** (Schalter, aus): Was zurückliegt, bekommt vom nächsten Kauf mehr. So bleiben die Anteile, ohne dass er etwas verkauft. Gemessen (S&P 500, Gold und BTC
+  seit 2018) bringt das gleich viel wie feste Anteile, die Schwankung bleibt kleiner.
+- **Kosten vorher:** Groß steht da, was ein Kauf des ganzen Korbs kostet, bei jedem Token klein seine eigenen Kosten.
+- **Kaufen:** Jeder Token ist ein eigener Tausch. „Vorher fragen“ macht einen Vorschlag für den ganzen Korb. Geht ein Token gerade nicht (kein Weg, kein Kurs, Börse zu), kauft er die
+  anderen, versucht diesen noch zweimal und lässt ihn dann aus; das Geld dafür bleibt im Wallet. Haben Händler nur zu, wartet er bis zur Öffnung, längstens bis zum
+  nächsten Termin. Endet die App mitten im Kauf, geht es mit den offenen Teilen weiter, nichts wird doppelt gekauft.
+- **Karte:** Balken und Liste mit Wert und Anteil jedes Tokens (jetzt und gewünscht), eingezahlt und jetzt wert. Es zählt nur, was dieser Sparplan gekauft hat.
+- Alle Token eines Korbs liegen auf **einer Chain**. Die größte Auswahl hat Solana. Wechselst du die Chain, bleiben die Token, die es dort auch gibt.
+- Kaufgrenze und „Mehr bei Rücksetzern“ gibt es nur für einen einzelnen Token.
 
 #### Sparplan auf ETFs und Aktien (ab 1.67.0)
 
@@ -2635,7 +2652,36 @@ Du weist ihm ein Budget zu, er verteilt es selbst auf die gewählten Coins und C
     ging, sagt wenig über die Zukunft. Nicht am Gerät und nicht mit echtem Geld geprüft (Orders, Hebel und Stops nur
     gegen Hyperliquids eigene Signatur-Beispiele und eine nachgespielte Börse).
 
-#### Lern-Trader: Road to Glory (ab 1.25.0)
+#### Lern-Trader nach Marktzyklen (ab 1.70.0)
+
+Der Lern-Trader ist neu gebaut. Er rät nicht mehr, welches Muster gleich klappt, sondern lernt, **in welcher Marktphase es sich lohnt, dabei zu sein**.
+
+- **Regel:** Er kauft, wenn der Kurs des Coins und der von Bitcoin über mindestens zwei ihrer drei Durchschnitte (40, 80, 160 Tage) liegen. Er verkauft, sobald der Coin nur
+  noch über einem liegt oder Bitcoin über keinem. Ein Notstopp liegt 30 % unter dem Kaufkurs. Stark schwankende Coins bekommen weniger Einsatz.
+- **Wissen:** Er bringt mit, was auf jede der 48 Marktphasen folgte (63 Coins seit 2014), und lernt jede Woche aus zwölf großen Coins dazu. Brachte eine Phase bisher
+  nichts, wartet er. „Was er über Marktphasen weiß“ zeigt die Karte.
+- **Fehler:** Jeder Verlust bekommt eine Ursache (Fehlstart, Kurssturz, Gewinn abgegeben, Bitcoin gekippt, Trend versandet). Für häufige Ursachen prüft er ein
+  Gegenmittel an zwölf Coins und übernimmt es nur, wenn es in beiden Hälften der Zeit mindestens 3 Punkte im Jahr und bei 60 % der Coins besser war. Bisher hielt keins stand.
+- **Rechnet** einmal am Tag nach dem Tagesschluss, den Notstopp prüft er bei jedem Durchlauf. Level, Budget, Limits und Modi wie bisher; echtes Geld ab Level Trader, ohne
+  Wartezeit auf eigene Trades (die Regel ist nicht aus Hunderten ausgesucht).
+- **Bots von früher** laufen unverändert weiter. „Umstellen“ auf der Karte beginnt ein neues Buch nach Marktzyklen; hält der Bot noch Token aus einem echten Trade,
+  verkauft er sie zuerst.
+
+**Gemessen** (Tageskerzen von Hyperliquid, 0,3 % Kosten je Tausch, Dezember 2026):
+
+| | im Schnitt | Coins im Plus |
+|---|---|---|
+| bekannte Einstiege (bis 1.69.0), 60 Coins, zweite Hälfte ihrer Kerzen | −18 % | 5 |
+| nach Marktzyklen, dieselben Coins und Zeiten | +12 % | 25 |
+| nur halten | −54 % | 8 |
+
+13 große Coins seit 2020: im Schnitt +24 % im Jahr (Halten +6 %), bei 11 von 13 besser als Halten; ab Juli 2024, einem Zeitraum, der bei der Auswahl nicht zählte, +18 % (Halten −12 %).
+**Ehrlich gesagt:** Der tiefste Punkt lag je Coin im Schnitt 61 % unter dem Höchststand davor, rund zwei von drei Trades verlieren, und über alle 60 Coins verlor der mittlere
+Coin trotzdem leicht. Der Portfolio-Trader folgt demselben Trend über mehrere Coins zugleich und schwankt weniger. Nicht am Gerät und nicht mit echtem Geld geprüft.
+
+#### Lern-Trader mit bekannten Einstiegen (ab 1.25.0, bis 1.69.0 der einzige Weg)
+
+Im Formular unter „Wie er lernt“ → „Nach bekannten Einstiegen (Muster)“.
 
 Der Lern-Trader handelt einen Token (z. B. ETH, cbBTC, AERO, HYPE) gegen einen Stablecoin, nur Kaufen und
 Verkaufen: kein Hebel, kein Leerverkauf. Er rät nicht, er misst.
@@ -3350,6 +3396,12 @@ gibt es seit 2026 Transaktionen der Version 1, mit 0 lehnt der Knoten sie ab) un
 eines Raydium-Pools, echte Antworten der Pool-Schnittstellen, der Bot auf einer nachgespielten Chain: Rebalance,
 Absturz mitten im Rebalance, Anlegen); im App-Test liegen die Konten von Orca im `SolanaMock`. Die Instruktionen sind
 an Mainnet als echte Besitzer simuliert (nichts gesendet).
+
+Neu in 1.70.0: **Korb** `src/basket.ts` (Anteile, `buyShares`, `splitAmount`), `DcaBot.basket`/`basketEven`/`basketHold`; `stepBasket`/`buyBasket`/`endBasket` im
+`BotRunner` mit `state.run` (offene Teile, über Neustarts) und `state.parts` (Gekauftes je Token), `src/app/basket-ui.ts` (Formular und Karte). **Marktzyklus**
+`src/trading/cycle.ts` (Phasen, Regel `runCycle`, Wissen `learnWeeks`, Fehler `mistakeOf`, Gegenmittel `tryRemedy`), Anbindung in `learner.ts` (`learnCycle`,
+`replayCycle`, `StepOptions.cycle`), `cycleInput` im `BotRunner` (Speicher `zyklus-wissen`, `zyklus-btc`), `src/app/cycle-ui.ts`. Startwissen
+`src/trading/knowledge-data.ts`, neu mit `notes/lern-bot/wissen.ts`. `TraderBot.method`: ohne Angabe die alten Einstiege.
 
 Neu in 1.69.0: **Stablecoin-Wächter** `src/pegs.ts` (Regeln, `judgePeg`), `src/app/peg-watch.ts` (Ablauf, Speicher `stablecoinWaechter`/`stablecoinStand`),
 `peg-ui.ts`; `setStablePrice`/`stableRate` in `prices.ts`. **Verlust-Stop** im Positions-Schutz: `trigger: 'loss'`, `guardLoss`/`checkGuardLoss` in `bots.ts`,

@@ -62,6 +62,8 @@ function makeWorld(bots: BotSettings[], storage = memoryStorage()) {
     landed: new Map<string, { err: unknown }>(),
     /** Only traders sell what is asked for: open, closed (hours of the exchange), or not at all. */
     traders: undefined as 'open' | 'closed' | undefined,
+    /** Tokens only traders sell that are closed now. */
+    closed: new Set<string>(),
     /** What the chain knows of trades with a trader, by the wallet's own signature. */
     traded: new Map<string, { signature: string; err: unknown }>(),
     /** The next swap: "crash" ends the app after the transaction was signed, "expired" never gets into a block. */
@@ -91,7 +93,7 @@ function makeWorld(bots: BotSettings[], storage = memoryStorage()) {
   const trader = {
     prepare: async (holding: { mint: string }, outMint: string, amount: bigint, slippageBps: number): Promise<SolanaSwapPlan> => {
       const [a, b] = [COINS[holding.mint]!, COINS[outMint]!];
-      if (world.traders === 'closed') throw Object.assign(new SolanaSwapError('Nur Händler, und die handeln gerade nicht.'), { closed: true });
+      if (world.traders === 'closed' || world.closed.has(outMint)) throw Object.assign(new SolanaSwapError('Nur Händler, und die handeln gerade nicht.'), { closed: true });
       const out = BigInt(Math.floor(((Number(amount) / 10 ** a.decimals) * priceOf(holding.mint) * 10 ** b.decimals * 0.999) / priceOf(outMint)));
       const plan = { input: { mint: holding.mint, ...a, amount }, output: { mint: outMint, ...b, program: 'p' }, slippageBps, quotes: [{ source: 'jupiter', outAmount: out, minOut: (out * 995n) / 1000n, route: 'Orca', data: 0 }], failed: [], at: now } as unknown as SolanaSwapPlan;
       // (the price of a token without a pool is an old one: the offer brings the market's value)
@@ -283,6 +285,57 @@ test('a buy the app ended in the middle of is booked once, not bought twice', as
   assert.equal(state.dayUsd, 50);
   assert.equal(state.nextAt, START + 24 * 3_600_000);
   assert.equal(state.history[0]!.hash, 'sig1');
+});
+
+const basket = (patch: Partial<DcaBot> = {}) => dca({ amount: '80', tokenOut: NATIVE, basket: [{ token: NATIVE, weight: 25 }, { token: SPYX, weight: 75 }], labels: { native: 'SOL', [SPYX.toLowerCase()]: 'SPYx' }, ...patch });
+
+test('basket on Solana: a coin and a fund, each its own swap; the fund whose traders are closed follows when they open', async () => {
+  const world = makeWorld([basket()]);
+  world.closed.add(SPYX);
+  // Saturday noon in New York
+  now = Date.UTC(2027, 0, 9, 17);
+  await world.runner.run();
+  let state = world.runner.state('dca');
+  assert.equal(world.swaps, 1);
+  assert.deepEqual(world.plans.map((plan) => [plan.output.symbol, Number(plan.input.amount) / 1e6]), [['SOL', 20]]);
+  assert.match(state.note!, /Noch offen: SPYx/);
+  assert.equal(state.failures, 0);
+  assert.equal(state.nextAt, now + 24 * 3_600_000);
+  // the next turn comes before Monday: what is open is left out, the new turn starts with its own amounts
+  now += 24 * 3_600_000 + 1000;
+  await world.runner.run();
+  assert.ok(world.messages.some((text) => /Ausgelassen: SPYx/.test(text)), world.messages.join('\n'));
+  assert.equal(world.swaps, 2);
+  // Monday, open: only the fund of the running turn is bought
+  world.closed.clear();
+  now = Date.UTC(2027, 0, 11, 15, 0);
+  await world.runner.run();
+  state = world.runner.state('dca');
+  assert.deepEqual(world.plans.map((plan) => plan.output.symbol), ['SOL', 'SOL', 'SPYx']);
+  assert.equal(state.run, undefined);
+  assert.ok(Math.abs(state.parts![SPYX.toLowerCase()]!.spentUsd - 60) < 1e-6);
+  assert.equal(state.spent, 100);
+});
+
+test('basket on Solana: the app ends in the middle of a part, it is booked once and the rest is bought', async () => {
+  const world = makeWorld([basket()]);
+  world.next = 'crash';
+  void world.runner.run();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(world.swaps, 1);
+  const again = makeWorld([basket()], world.storage);
+  again.status.set('sig1', { confirmed: true, err: null });
+  for (let k = 0; k < 3; k++) {
+    now += 61_000;
+    await again.runner.run();
+  }
+  const state = again.runner.state('dca');
+  assert.deepEqual(again.plans.map((plan) => plan.output.symbol), ['SPYx'], 'SOL nicht noch einmal');
+  assert.equal(state.run, undefined);
+  assert.equal(state.spent, 80);
+  assert.ok(state.parts!.native!.bought > 0.19 && state.parts![SPYX.toLowerCase()]!.bought > 0);
+  assert.equal(state.nextAt, START + 24 * 3_600_000);
+  assert.match(again.messages.at(-1)!, /Korb gekauft: [\d,]+ SOL, [\d,]+ SPYx\./);
 });
 
 test('an old signature: found in the transaction, or expired and then bought anew', async () => {

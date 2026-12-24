@@ -751,7 +751,17 @@ export function allVariants(): readonly Variant[] {
   return list;
 }
 
+/** Not one of the library: the entry by the market cycle (cycle.ts), so its trades have a name in the book. */
+export const CYCLE_VARIANT: Variant = {
+  id: 'cycle',
+  family: { id: 'cycle', name: 'Marktzyklus', style: 'trend', text: 'Dabei, solange der Trend des Coins und der von Bitcoin nach oben zeigen.', grid: [], label: () => '', signals: () => ({ entry: new Uint8Array(0), exit: new Uint8Array(0) }) as unknown as Signals },
+  params: [],
+  exitCode: '',
+  exits: { stopAtr: 0, targetAtr: 0, trailAtr: 0, maxBars: 0, structure: true },
+};
+
 export function variantById(id: string): Variant | undefined {
+  if (id === CYCLE_VARIANT.id) return CYCLE_VARIANT;
   return allVariants().find((v) => v.id === id);
 }
 
@@ -768,6 +778,7 @@ function exitText(exits: ExitRules): string {
 
 /** "EMA-Kreuz 9/21 · Stopp 2 ATR". */
 export function variantName(variant: Variant): string {
+  if (variant.id === CYCLE_VARIANT.id) return variant.family.name;
   return `${variant.family.name} ${variant.family.label(variant.params)} · ${exitText(variant.exits)}`;
 }
 

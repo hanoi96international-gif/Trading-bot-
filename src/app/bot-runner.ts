@@ -23,6 +23,7 @@ import {
   type BotInFlight,
   type BotState,
   type BotToken,
+  type BasketRunPart,
   type DcaBot,
   type DcaFunds,
   DCA_FUNDS_LOOK_MS,
@@ -68,6 +69,7 @@ import {
   amountLabel,
   dayKey,
   dcaCovers,
+  dcaTarget,
   dcaFundsText,
   dcaNextLook,
   dcaNotice,
@@ -102,6 +104,7 @@ import {
   type CarryBot,
   withRisk,
 } from '../bots.ts';
+import { buyShares, splitAmount } from '../basket.ts';
 import { nextUsMarketOpen } from '../buyable.ts';
 import { isDollarToken } from '../pegs.ts';
 import type { PositionResult } from '../pnl.ts';
@@ -240,6 +243,20 @@ import {
   parseHyperliquidCandles,
 } from '../trading/candles.ts';
 import {
+  CYCLE_MIN_DAYS,
+  CYCLE_RULE,
+  type CycleSeries,
+  type Knowledge,
+  REMEDIES,
+  adoptLesson,
+  cycleSeries,
+  learnWeeks,
+  marketTrend,
+  tryRemedy,
+} from '../trading/cycle.ts';
+import { START_KNOWLEDGE } from '../trading/knowledge-data.ts';
+import {
+  type CycleInput,
   type Decision,
   type EnterDecision,
   LEVELS,
@@ -342,6 +359,11 @@ const LOSS_ROOM_PERCENT = 1;
 const PRICE_DOUBT_PERCENT = 5;
 /** A savings plan without a price of its token looks again after this time. */
 const DCA_PRICE_RETRY_MS = 10 * 60_000;
+/** A part of a basket that could not be bought is tried again after this time, this often in all, then left out. */
+const BASKET_RETRY_MS = 10 * 60_000;
+const BASKET_TRIES = 3;
+/** One look buys parts of a basket for at most this long, the rest goes on at the next one. */
+const BASKET_PASS_MS = 3 * 60_000;
 /** Swaps of the savings plan and the rewards wait while their gas would cost more than this share of their value. */
 const MAX_GAS_SHARE = 0.05;
 /** The gas guard may pay more for its swap: it buys what every later transaction needs. */
@@ -414,6 +436,22 @@ const CANDLE_LARGE_PAUSE_MS = 2_500;
 const CANDLE_LIMIT_WAIT_MS = 15_000;
 /** The portfolio trader's stored daily closes. */
 const PORTFOLIO_CANDLES_KEY = 'portfolio-1d';
+/** The learning traders by the market cycle: what they share, and Bitcoin's daily closes. */
+const CYCLE_KEY = 'zyklus-wissen';
+const CYCLE_BTC_KEY = 'zyklus-btc';
+/** Large coins with a long history: the bots learn on from them, and try the remedies for their mistakes on them. */
+export const CYCLE_COINS: readonly string[] = ['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'LINK', 'AVAX', 'AAVE', 'LTC', 'DOGE', 'UNI', 'ADA'];
+const CYCLE_MIN_COINS = 8;
+const CYCLE_ROUND_MS = 7 * 86_400_000;
+const CYCLE_RETRY_MS = 6 * 3_600_000;
+
+interface SharedCycle {
+  knowledge: Knowledge;
+  remedies: CycleInput['remedies'];
+  /** When the last round over the coins worked out, and when one was tried last. */
+  at: number;
+  triedAt: number;
+}
 export { PORTFOLIO_MIN_TRADE_USD };
 /** A bridge for the portfolio trader is given this long to arrive before it brings more. */
 const BRIDGE_WAIT_MS = 20 * 60_000;
@@ -445,6 +483,7 @@ const EXIT_TEXTS: Record<string, string> = {
   trail: 'Trailing-Stopp',
   target: 'Ziel erreicht',
   signal: 'Ausstiegssignal',
+  market: 'Bitcoin-Zyklus gekippt',
   time: 'Zeitlimit',
   reset: 'Lernstand fehlte',
 };
@@ -530,6 +569,8 @@ interface BotPlan {
   run(progress: Progress, signed: (swap: SolanaSigned & { amountIn: bigint }) => void): Promise<{ text: string; usd?: number; hash?: string }>;
   /** After it ran (or was only worked out in the mode "test"): the bot's schedule and counters move on. */
   after?(outcome: 'done' | 'tested'): void;
+  /** A part of a basket: its token (kept with the action under way); one message at the end tells of all parts. */
+  part?: string;
 }
 
 /** A part of a portfolio trader's free money in the wallet: a stablecoin on a chain. */
@@ -634,6 +675,8 @@ export class BotRunner {
   private reserveShown?: { at: number; data: Map<string, BotReserve> };
   private reserveLoading = false;
   private readonly learners = new Map<string, LearnerState | null>();
+  /** What the learning traders by the market cycle share (kept in the storage). */
+  private cycle?: SharedCycle;
   /** Plans that started to run (sent something): a failure after it is no longer a coin that could not be tried. */
   private planRuns = 0;
   /** Raised at every change of a bot or its state (the page's redraw). */
@@ -708,7 +751,7 @@ export class BotRunner {
     // the learning trader starts over with another market; what it bought with real money is sold first
     const newMarket =
       bot.kind === 'trader' &&
-      (before.kind !== 'trader' || bot.chainId !== before.chainId || bot.token !== before.token || bot.quote !== before.quote || bot.timeframe !== before.timeframe);
+      (before.kind !== 'trader' || bot.chainId !== before.chainId || bot.token !== before.token || bot.quote !== before.quote || bot.timeframe !== before.timeframe || (bot.method === 'cycle') !== (before.method === 'cycle'));
     if (newMarket && state.holding) {
       throw new BotSettingsError('Der Bot hält noch Token aus einem Trade mit echtem Geld. Chain, Token und Kerzen lassen sich ändern, sobald er verkauft hat.');
     }
@@ -773,6 +816,8 @@ export class BotRunner {
       }
       // what a buy takes may have changed: the money is read again at the next look
       state.funds = undefined;
+      // a buy under way ends with the basket it belongs to (what was bought stays booked)
+      if (bot.chainId !== before.chainId || bot.tokenIn !== before.tokenIn || JSON.stringify(bot.basket) !== JSON.stringify(before.basket)) state.run = undefined;
     }
     this.saveState(bot.id, state);
     this.hooks.saveSettings();
@@ -1016,7 +1061,7 @@ export class BotRunner {
       // the portfolio trader makes one change of real money a pass while the rule wants more
       else if (bot.kind === 'portfolio') at = state.portfolio?.todo && !state.portfolio.paper ? now + ORDER_CHECK_MS : (state.nextAt ?? now);
       // the savings plan also looks before a buy: its reminder and the money for it
-      else if (bot.kind === 'dca') at = dcaNextLook(bot, state, now);
+      else if (bot.kind === 'dca') at = state.run ? now : dcaNextLook(bot, state, now);
       else at = state.nextAt ?? now;
       if (bot.kind === 'harvest' && state.toSwap?.length) at = Math.min(at, now + 60_000);
       next = Math.min(next, at);
@@ -1095,6 +1140,7 @@ export class BotRunner {
   // ---------------------------------------------------------------- savings plan
 
   private async stepDca(bot: DcaBot, state: BotState, now: number, ctx: StepContext): Promise<void> {
+    if (bot.basket) return this.stepBasket(bot, state, now, ctx);
     if (!ctx.force && state.nextAt !== undefined && state.nextAt > now) {
       state.note = 'Wartet auf den nächsten Kauf (Termin darunter).';
       await this.watchDcaFunds(bot, state, now);
@@ -1208,6 +1254,8 @@ export class BotRunner {
     const every = short ? DCA_FUNDS_LOOK_MS : DCA_FUNDS_LOOK_MS * 6;
     const stale = !state.funds || now - state.funds.at >= every || (now >= warnFrom && state.funds.at < warnFrom) || (remindAt !== undefined && now >= remindAt && state.funds.at < remindAt);
     if (stale) {
+      // (the card of a basket shows its shares with the prices of now)
+      if (bot.basket && state.parts) await this.basketValues(bot, state, now);
       try {
         state.funds = await this.dcaFunds(bot, state, now);
       } catch {
@@ -1224,7 +1272,7 @@ export class BotRunner {
       this.tell(bot, `${dcaFundsText(bot, funds, nextAt, exactWhenText)} Fülle ${funds.symbol} auf ${chainLabel(bot.chainId)} nach.`);
     } else if (notice === 'remind') {
       state.remindedFor = nextAt;
-      const tokenOut = bot.labels?.[bot.tokenOut.toLowerCase()] ?? 'den Token';
+      const tokenOut = bot.basket ? `den ${dcaTarget(bot)}` : (bot.labels?.[bot.tokenOut.toLowerCase()] ?? 'den Token');
       const amount = funds ? `${amountLabelOf(funds.need)} ${funds.symbol}` : `${amountLabel(bot.amount)} ${bot.labels?.[bot.tokenIn.toLowerCase()] ?? ''}`.trim();
       const dollars = funds?.usd !== undefined ? ` (≈ ${dollarText(funds.need * funds.usd)})` : '';
       const confirm = bot.mode === 'ask' ? ' Du bekommst dann einen Vorschlag zum Bestätigen.' : '';
@@ -1234,6 +1282,231 @@ export class BotRunner {
       // the window opened without a message (test mode, missing money told just before): no reminder later on
       state.remindedFor = nextAt;
     }
+  }
+
+  /**
+   * A savings plan with several tokens: at its turn the amount is cut by the shares into one swap each. Tested and
+   * proposed as a whole; bought one after the other, kept across restarts (`state.run`). A part that cannot be bought
+   * now does not hold up the others: a trader that is closed is waited for, a failure is tried again, then left out
+   * (its money stays in the wallet). The turn itself moves on at the start, so the plan keeps its time of day.
+   */
+  private async stepBasket(bot: DcaBot, state: BotState, now: number, ctx: StepContext): Promise<void> {
+    const { chainId } = bot;
+    const basket = bot.basket!;
+    const due = state.nextAt === undefined || state.nextAt <= now;
+    // the next turn is here: what is still open of the last one is left out
+    if (state.run && due && now - state.run.at > 60_000 && state.nextAt !== undefined && !ctx.confirmed) this.endBasket(bot, state, now, true);
+    if (!state.run) {
+      if (!ctx.force && !due) {
+        state.note = 'Wartet auf den nächsten Kauf (Termin darunter).';
+        await this.watchDcaFunds(bot, state, now);
+        return;
+      }
+      const turn = state.nextAt ?? now;
+      state.nextAt ??= now;
+      const advance = () => {
+        if (due) state.nextAt = nextSchedule(turn, bot.everyHours, now);
+      };
+      const [inMeta, priceIn, metas] = await Promise.all([this.meta(chainId, bot.tokenIn), this.usd(chainId, bot.tokenIn), Promise.all(basket.map((part) => this.meta(chainId, part.token)))]);
+      let amount = rawAmount(bot.amount, inMeta);
+      if (priceIn !== undefined && ctx.mode !== 'test') {
+        const cut = this.cutToRoom(bot, state, amount, inMeta.decimals, priceIn * (inMeta.multiplier ?? 1), now);
+        if (cut === undefined) {
+          advance();
+          this.limitReached(bot, state, `Heute ist das Limit des Sparplans erreicht: Kauf ausgelassen, nächster am ${exactWhenText(state.nextAt)}.`, now);
+          return;
+        }
+        amount = cut;
+      }
+      const available = await this.spendable(chainId, inMeta);
+      if (available < amount) {
+        advance();
+        const have = shownAmount(available, inMeta);
+        const need = shownAmount(amount, inMeta);
+        state.funds = { at: now, symbol: inMeta.symbol, have, need, covers: dcaCovers(have, need), usd: priceIn };
+        state.note = `Zu wenig ${inMeta.symbol} für den Kauf (${amountOf(available, inMeta)} von ${amountOf(amount, inMeta)}): ausgelassen, nächster am ${exactWhenText(state.nextAt)}.`;
+        this.log(bot, 'warnung', state.note);
+        const told = state.shortToldAt !== undefined && now - state.shortToldAt < DCA_SHORT_REPEAT_MS;
+        if (!told && ctx.mode !== 'test') {
+          state.shortToldFor = turn;
+          state.shortToldAt = now;
+          this.tell(bot, `${state.note} Fülle ${inMeta.symbol} auf ${chainLabel(chainId)} nach, damit der nächste Kauf klappt.`);
+        }
+        return;
+      }
+      if (ctx.mode === 'auto' && !ctx.confirmed && priceIn === undefined) {
+        state.retryAt = now + DCA_PRICE_RETRY_MS;
+        throw new BotSkip(`Kein Kurs für ${inMeta.symbol}: Automatisch kauft der Sparplan nur, wenn er prüfen kann, was der Kauf kostet. Er versucht es weiter.`);
+      }
+      const usdValue = priceIn !== undefined ? shownAmount(amount, inMeta) * priceIn : undefined;
+      const amounts = splitAmount(amount, buyShares(basket, bot.basketHold ? await this.basketValues(bot, state, now) : undefined, usdValue));
+      const usdOf = (part: bigint) => (priceIn !== undefined ? shownAmount(part, inMeta) * priceIn : undefined);
+      const title = `${amountOf(amount, inMeta)} ${inMeta.symbol} → ${dcaTarget(bot)}`;
+      if (ctx.mode === 'test' || (ctx.mode === 'ask' && !ctx.confirmed)) {
+        const lines: string[] = [];
+        for (const [index, part] of basket.entries()) {
+          if (!(amounts[index]! > 0n)) continue;
+          const meta = metas[index]!;
+          const pay = `${amountOf(amounts[index]!, inMeta)} ${inMeta.symbol}`;
+          try {
+            const plan = await this.botSwap(chainId, inMeta, meta, amounts[index]!, bot.slippagePercent, priceIn, await this.usd(chainId, part.token), BOT_KIND_NAMES.dca);
+            lines.push(`${pay} → etwa ${amountOf(plan.quoteOut, meta)} ${meta.symbol}`);
+          } catch (error) {
+            if (!(error instanceof BotSkip) && (await this.noConnection(bot, error))) throw error;
+            lines.push(`${pay} → ${meta.symbol}: ${error instanceof BotClosed ? 'die Händler haben gerade zu, er holt es nach' : `geht gerade nicht (${errorText(error)})`}`);
+          }
+        }
+        await this.act(bot, state, ctx, {
+          chainId,
+          title,
+          lines,
+          usd: usdValue,
+          limited: true,
+          run: () => Promise.reject(new BotError('Der Korb wird Token für Token gekauft.')),
+          after: () => advance(),
+        });
+        await this.watchDcaFunds(bot, state, Date.now()).catch(() => undefined);
+        return;
+      }
+      state.run = {
+        at: now,
+        ...(ctx.confirmed ? { confirmed: true } : {}),
+        parts: basket.flatMap((part, index) => (amounts[index]! > 0n ? [{ token: part.token, amount: amounts[index]!.toString(), usd: usdOf(amounts[index]!), state: 'open' as const }] : [])),
+      };
+      advance();
+      this.saveState(bot.id, state);
+    }
+    await this.buyBasket(bot, state, ctx);
+  }
+
+  /** Goes on with the parts of a basket that are still open; ends the buy once none is. */
+  private async buyBasket(bot: DcaBot, state: BotState, ctx: StepContext): Promise<void> {
+    const { chainId } = bot;
+    const run = state.run!;
+    const confirmed = run.confirmed || ctx.confirmed;
+    // another mode meanwhile: nothing more goes out that the user did not allow
+    if (bot.mode === 'test' || (bot.mode === 'ask' && !confirmed)) {
+      state.run = undefined;
+      return;
+    }
+    const started = Date.now();
+    const [inMeta, priceIn] = await Promise.all([this.meta(chainId, bot.tokenIn), this.usd(chainId, bot.tokenIn)]);
+    for (const part of run.parts) {
+      const now = Date.now();
+      if (part.state !== 'open' || (part.retryAt !== undefined && part.retryAt > now && !ctx.force)) continue;
+      if (now - started > BASKET_PASS_MS) {
+        state.retryAt = now + ORDER_CHECK_MS;
+        return;
+      }
+      const amount = BigInt(part.amount);
+      const meta = await this.meta(chainId, part.token);
+      let bought = false;
+      let sending = false;
+      try {
+        const priceOut = await this.usd(chainId, part.token);
+        if (!confirmed && priceOut === undefined) throw new BotError(`Kein Kurs für ${meta.symbol}: Automatisch kauft der Sparplan nur, wenn er prüfen kann, was der Kauf kostet.`);
+        const usd = priceIn !== undefined ? shownAmount(amount, inMeta) * priceIn : part.usd;
+        const plan = await this.botSwap(chainId, inMeta, meta, amount, bot.slippagePercent, priceIn, priceOut, BOT_KIND_NAMES.dca);
+        const gotUsd = priceOut !== undefined ? shownAmount(plan.quoteOut, meta) * priceOut : undefined;
+        if (!confirmed && (await this.priceDoubt(chainId, part.token, usd, gotUsd))) throw new BotError(`Der Kurs von ${meta.symbol} passt nicht zum Pool.`);
+        await this.weighGas(chainId, usd, MAX_GAS_SHARE);
+        sending = true;
+        await this.act(bot, state, { ...ctx, mode: 'auto', ...(confirmed ? { confirmed: true } : {}) }, {
+          chainId,
+          title: `${amountOf(amount, inMeta)} ${inMeta.symbol} → ${meta.symbol} (Korb)`,
+          lines: plan.lines,
+          usd,
+          limited: true,
+          part: part.token,
+          run: async (progress, signed) => {
+            const result = await plan.run((text) => progress(`${meta.symbol}: ${text}`), signed);
+            this.bookPart(state, inMeta, meta, plan.amountIn, result.received, usd, priceOut);
+            part.got = shownAmount(result.received, meta);
+            return { text: result.text, usd, hash: result.hash };
+          },
+          after: () => {
+            bought = true;
+            part.state = 'done';
+            part.why = undefined;
+          },
+        });
+        // not sent: a limit, the gas price or a rebalance holds the bot; it said so and set its next look
+        if (!bought) return;
+        this.saveState(bot.id, state);
+      } catch (error) {
+        // sent without a confirmation: the next look finds out what became of it
+        if (state.inFlight) throw error;
+        if (!(error instanceof BotSkip) && (await this.noConnection(bot, error))) throw error;
+        if (error instanceof BotSkip && sending) return; // the chain is busy: later (act set the time)
+        part.why = errorText(error);
+        if (error instanceof BotClosed) part.retryAt = Math.max(nextUsMarketOpen(now), now + 30 * 60_000);
+        else {
+          part.tries = (part.tries ?? 0) + 1;
+          part.retryAt = now + BASKET_RETRY_MS;
+          if (part.tries >= BASKET_TRIES) part.state = 'out';
+        }
+        this.log(bot, 'warnung', `${meta.symbol} im Korb noch nicht gekauft: ${part.why}`);
+      }
+    }
+    this.endBasket(bot, state, Date.now(), false);
+    if (!state.run) {
+      state.funds = undefined;
+      await this.watchDcaFunds(bot, state, Date.now()).catch(() => undefined);
+    }
+  }
+
+  /** Tells what a buy of the basket brought, once nothing of it is open (`over`: what is still open is left out). */
+  private endBasket(bot: DcaBot, state: BotState, now: number, over: boolean): void {
+    const run = state.run!;
+    const label = (part: BasketRunPart) => tokenLabel(bot, part.token);
+    const open = run.parts.filter((part) => part.state === 'open');
+    const done = run.parts.filter((part) => part.state === 'done');
+    const bought = done.length ? `Korb gekauft: ${done.map((part) => `${part.got !== undefined ? `${amountLabelOf(part.got)} ` : ''}${label(part)}`).join(', ')}.` : 'Vom Korb ging nichts durch.';
+    if (open.length && !over) {
+      state.retryAt = Math.min(...open.map((part) => part.retryAt ?? now), state.nextAt ?? Infinity);
+      const waits = `Noch offen: ${open.map((part) => `${label(part)} (${part.why ?? 'wartet'})`).join('; ')}. Er versucht es weiter.`;
+      state.note = `${done.length ? `${bought} ` : ''}${waits}`;
+      if (!run.told) this.tell(bot, state.note);
+      run.told = true;
+      return;
+    }
+    const left = run.parts.filter((part) => part.state === 'out' || (part.state === 'open' && over));
+    const unknown = run.parts.filter((part) => part.state === 'unknown');
+    const text = [
+      bought,
+      left.length ? `Ausgelassen: ${left.map((part) => `${label(part)} (${part.why ?? 'bis zum nächsten Kauf ging es nicht'})`).join('; ')}. Das Geld dafür bleibt im Wallet.` : '',
+      unknown.length ? `Unklar: ${unknown.map(label).join(', ')}.` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    state.run = undefined;
+    state.note = text;
+    this.tell(bot, text);
+  }
+
+  /** What each token of the basket that the plan bought is worth now; undefined where nobody names a price. */
+  private async basketValues(bot: DcaBot, state: BotState, now: number): Promise<(number | undefined)[]> {
+    return Promise.all(
+      bot.basket!.map(async ({ token }) => {
+        const held = state.parts?.[token.toLowerCase()];
+        if (!held || !(held.bought > 0)) return 0;
+        const price = await this.usd(bot.chainId, token).catch(() => undefined);
+        if (price !== undefined) Object.assign(held, { price, pricedAt: now });
+        return held.price === undefined ? undefined : held.bought * held.price;
+      }),
+    );
+  }
+
+  /** Adds a bought part to what the basket plan holds, and to its sums. */
+  private bookPart(state: BotState, inMeta: TokenMeta, outMeta: TokenMeta, spent: bigint, bought: bigint, usd: number | undefined, price?: number): void {
+    const parts = (state.parts ??= {});
+    const held = (parts[String(outMeta.token).toLowerCase()] ??= { spent: 0, spentUsd: 0, bought: 0 });
+    held.spent += shownAmount(spent, inMeta);
+    held.bought += shownAmount(bought, outMeta);
+    held.spentUsd += usd ?? 0;
+    if (price !== undefined) Object.assign(held, { price, pricedAt: Date.now() });
+    state.spent = (state.spent ?? 0) + shownAmount(spent, inMeta);
+    if (usd !== undefined) state.spentUsd = (state.spentUsd ?? 0) + usd;
   }
 
   /** Adds a buy to what the savings plan spent and bought so far. */
@@ -3206,10 +3479,12 @@ export class BotRunner {
       try {
         const candles = await this.traderCandles(bot, meta, state, now);
         lastClose = candles[candles.length - 1]?.c;
-        if (candles.length < MIN_CANDLES) {
+        const needed = bot.method === 'cycle' ? CYCLE_MIN_DAYS : MIN_CANDLES;
+        if (candles.length < needed) {
           state.nextAt = closeAt + tfMs + CANDLE_SETTLE_MS;
-          throw new BotSkip(`Erst ${candles.length} Kerzen von ${meta.symbol} (${state.market?.label ?? 'Kursdaten'}): der Bot braucht ${MIN_CANDLES}. Er versucht es nach der nächsten Kerze wieder.`);
+          throw new BotSkip(`Erst ${candles.length} Kerzen von ${meta.symbol} (${state.market?.label ?? 'Kursdaten'}): der Bot braucht ${needed}. Er versucht es nach der nächsten Kerze wieder.`);
         }
+        if (bot.method === 'cycle') opts.cycle = await this.cycleInput(bot, candles[candles.length - 1]!.t, now);
         const levelBefore = learner?.level;
         if (!learner) learner = this.startLearner(bot, state, candles, opts, meta.symbol);
         else decision = learn(learner, candles, opts).decision;
@@ -3478,6 +3753,79 @@ export class BotRunner {
     if (!oracle) return;
     if (quoteMeta.address && !oracle.isStable(quoteMeta.address)) throw new BotError(`${quoteMeta.symbol} ist kein Stablecoin, den die App kennt: der Lern-Trader rechnet sein Budget in Dollar.`);
     if (meta.address && oracle.isStable(meta.address)) throw new BotError(`${meta.symbol} ist ein Stablecoin: sein Kurs schwankt kaum, da gibt es nichts zu handeln.`);
+  }
+
+  /**
+   * What the learning traders by the market cycle share: Bitcoin's trend by day (needed up to `newest`, the newest
+   * candle of the coin), the knowledge about the phases, and once a week a round over twelve large coins: what the weeks
+   * since brought is added, and the remedies for the known mistakes are tried anew.
+   */
+  private async cycleInput(bot: TraderBot, newest: number, now: number): Promise<CycleInput> {
+    const market = marketTrend(cycleSeries(await this.bitcoinDays(newest, now)));
+    const shared = (this.cycle ??= this.storedCycle());
+    if (now - shared.at >= CYCLE_ROUND_MS && now - shared.triedAt >= CYCLE_RETRY_MS) {
+      shared.triedAt = now;
+      const coins = new Map<string, CycleSeries>();
+      for (const coin of CYCLE_COINS) {
+        try {
+          const candles = parseHyperliquidCandles(await this.apiJson(hyperliquidCandleRequest(coin, '1d', REVIEW_DAYS, now), 'Hyperliquid'), '1d', now);
+          if (candles.length >= CYCLE_MIN_DAYS) coins.set(coin, cycleSeries(candles));
+        } catch (error) {
+          this.log(bot, 'info', `Lernrunde: Tageskerzen von ${coin} gerade nicht abrufbar (${errorText(error)}).`);
+        }
+        if (this.hooks.requester) await sleep(this.hooks.candlePauseMs ?? CANDLE_LARGE_PAUSE_MS);
+      }
+      // too few coins say too little: tried again in some hours
+      if (coins.size >= CYCLE_MIN_COINS) {
+        const weeks = learnWeeks(shared.knowledge, coins, market);
+        for (const kind of Object.keys(REMEDIES) as (keyof typeof REMEDIES)[]) {
+          const tried = tryRemedy(kind, CYCLE_RULE, coins, market, TRADER_COST_PER_SIDE);
+          shared.remedies[kind] = { ...tried, halves: [round4(tried.halves[0]), round4(tried.halves[1])], adopted: adoptLesson(tried, shared.remedies[kind]?.adopted ?? false), at: now };
+        }
+        shared.at = now;
+        this.log(bot, 'info', `Lernrunde über ${coins.size} Coins: ${weeks === 1 ? '1 neue Woche' : `${weeks} neue Wochen`} gelernt, vier Gegenmaßnahmen geprüft (${Object.values(shared.remedies).filter((lesson) => lesson?.adopted).length} übernommen).`);
+      }
+      this.hooks.storage.set(CYCLE_KEY, JSON.stringify(shared));
+    }
+    return { market, knowledge: shared.knowledge, remedies: shared.remedies };
+  }
+
+  /** The knowledge about the market's phases, for the cards. */
+  cycleKnowledge(): Knowledge {
+    return (this.cycle ??= this.storedCycle()).knowledge;
+  }
+
+  private storedCycle(): SharedCycle {
+    const fresh = (): SharedCycle => ({ knowledge: JSON.parse(JSON.stringify(START_KNOWLEDGE)) as Knowledge, remedies: {}, at: 0, triedAt: 0 });
+    try {
+      const kept = JSON.parse(this.hooks.storage.get(CYCLE_KEY) ?? 'null') as SharedCycle | null;
+      // an update of the app brings newer knowledge than the phone gathered: it starts from there
+      if (!kept?.knowledge?.cells || !kept.remedies || !(kept.knowledge.until >= START_KNOWLEDGE.until)) return fresh();
+      return kept;
+    } catch {
+      return fresh();
+    }
+  }
+
+  /** Bitcoin's daily closes, as far back as Hyperliquid goes; the days since the last look are added. */
+  private async bitcoinDays(newest: number, now: number): Promise<Candle[]> {
+    let rows: [number, number][] = [];
+    try {
+      const kept = JSON.parse(this.hooks.storage.get(CYCLE_BTC_KEY) ?? '[]') as unknown;
+      if (Array.isArray(kept)) rows = kept.filter((row): row is [number, number] => Array.isArray(row) && row.length === 2 && Number(row[1]) > 0);
+    } catch {
+      rows = [];
+    }
+    const last = rows[rows.length - 1]?.[0];
+    if (last === undefined || last < newest) {
+      const count = last === undefined ? TRADER_CANDLES : Math.min(TRADER_CANDLES, Math.ceil((now - last) / DAY_MS) + 3);
+      const merged = new Map(rows);
+      for (const candle of parseHyperliquidCandles(await this.apiJson(hyperliquidCandleRequest('BTC', '1d', count, now), 'Hyperliquid'), '1d', now)) merged.set(candle.t, round8(candle.c));
+      rows = [...merged].sort((a, b) => a[0] - b[0]).slice(-TRADER_CANDLES);
+      this.hooks.storage.set(CYCLE_BTC_KEY, JSON.stringify(rows));
+      if (!((rows[rows.length - 1]?.[0] ?? 0) >= newest)) throw new BotNoAnswer('Hyperliquid: Die Tageskerze von Bitcoin fehlt noch.');
+    }
+    return rows.map(([t, c]) => ({ t, o: c, h: c, l: c, c, v: 0 }));
   }
 
   /** Candles of the traded token: the stored ones and the new ones of its market (closed candles only). */
@@ -5549,7 +5897,7 @@ export class BotRunner {
     if (plan.chainId !== HYPERCORE_ID && plan.chainId !== SOLANA_RELAY_ID) {
       const nonce = await (async () => this.hooks.wallet.provider(plan.chainId).getTransactionCount(engine.address, 'latest'))().catch(() => undefined);
       if (nonce !== undefined) {
-        state.inFlight = { at: now, chainId: plan.chainId, title: plan.title, usd: plan.usd, limited: Boolean(plan.limited), nonce };
+        state.inFlight = { at: now, chainId: plan.chainId, title: plan.title, usd: plan.usd, limited: Boolean(plan.limited), nonce, ...(plan.part ? { part: plan.part } : {}) };
         this.saveState(bot.id, state);
       }
     }
@@ -5565,6 +5913,7 @@ export class BotRunner {
           usd: plan.usd,
           limited: Boolean(plan.limited),
           nonce: 0,
+          ...(plan.part ? { part: plan.part } : {}),
           solana: { signature: sent.signature, lastValidBlockHeight: sent.lastValidBlockHeight, amountIn: sent.amountIn.toString(), received: sent.received.toString() },
         };
         this.saveState(bot.id, state);
@@ -5584,7 +5933,8 @@ export class BotRunner {
     recordAction(state, { at: Date.now(), test: false, ok: true, text: done.text, usd: done.usd ?? plan.usd, chainId: plan.chainId, hash: done.hash });
     state.note = done.text;
     plan.after?.('done');
-    this.tell(bot, done.text);
+    if (plan.part) this.log(bot, 'info', done.text);
+    else this.tell(bot, done.text);
   }
 
   /**
@@ -5660,6 +6010,13 @@ export class BotRunner {
       return false;
     }
     this.tell(bot, text);
+    const part = flight.part && state.run?.parts.find((entry) => entry.token.toLowerCase() === flight.part!.toLowerCase());
+    if (part) {
+      // the other parts of the basket go on; this one is not bought a second time
+      part.state = 'unknown';
+      part.why = 'unklar, ob der Tausch durchging';
+      return true;
+    }
     if (bot.kind === 'dca') {
       state.nextAt = nextSchedule(state.nextAt ?? flight.at, bot.everyHours, now);
       state.note = `${text} Nächster Kauf ${whenText(state.nextAt, now)}.`;
@@ -5692,7 +6049,12 @@ export class BotRunner {
       this.log(bot, 'info', `„${flight.title}“ wurde nicht ausgeführt (abgelaufen oder gescheitert); der Bot macht normal weiter.`);
       return true;
     }
-    if (bot.kind === 'dca') {
+    if (bot.kind === 'dca' && flight.part) {
+      const [inMeta, outMeta] = await Promise.all([this.meta(bot.chainId, bot.tokenIn), this.meta(bot.chainId, flight.part)]);
+      this.bookPart(state, inMeta, outMeta, BigInt(sent.amountIn), BigInt(sent.received), flight.usd);
+      const part = state.run?.parts.find((entry) => entry.token.toLowerCase() === flight.part!.toLowerCase());
+      if (part) Object.assign(part, { state: 'done', got: shownAmount(BigInt(sent.received), outMeta) });
+    } else if (bot.kind === 'dca') {
       const [inMeta, outMeta] = await Promise.all([this.meta(bot.chainId, bot.tokenIn), this.meta(bot.chainId, bot.tokenOut)]);
       this.bookBuy(state, inMeta, outMeta, BigInt(sent.amountIn), BigInt(sent.received), flight.usd);
       // an extra run ("Jetzt prüfen") left the planned turn where it is
@@ -6448,7 +6810,7 @@ export class BotRunner {
 export function botTokens(bot: BotSettings): BotToken[] {
   switch (bot.kind) {
     case 'dca':
-      return [bot.tokenIn, bot.tokenOut];
+      return bot.basket ? [bot.tokenIn, ...bot.basket.map((part) => part.token)] : [bot.tokenIn, bot.tokenOut];
     case 'order':
       return [bot.token, bot.quote];
     case 'yield':
@@ -6520,6 +6882,10 @@ function signedDollars(value: number): string {
 
 function dateText(at: number): string {
   return new Date(at).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+}
+
+function round4(value: number): number {
+  return Math.round(value * 1e4) / 1e4;
 }
 
 function round8(value: number): number {

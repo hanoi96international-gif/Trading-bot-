@@ -17,6 +17,7 @@ import {
   type BotState,
   type BotToken,
   type YieldBot,
+  CYCLE_DRAWDOWN_PERCENT,
   DEFAULT_LIMITS,
   NATIVE,
   ORDER_TYPE_NAMES,
@@ -27,6 +28,7 @@ import {
   type DcaBot,
   dcaCovers,
   dcaFundsText,
+  dcaTarget,
   dcaTurns,
   defaultRemindHours,
   remindHoursOf,
@@ -76,6 +78,7 @@ import { carryBlock } from './carry-ui.ts';
 import type { SolanaBotChoice } from './solana-ui.ts';
 import { type BuyableToken, assetAt, assetsOf, buyableTokens, placeOn, symbolOn } from '../buyable.ts';
 import type { RwaLive, RwaToken } from '../rwa.ts';
+import { basketBlock, basketEditor } from './basket-ui.ts';
 import { type BuySearch, assetNotes, buyCostBox, buySearch } from './buy-choice-ui.ts';
 import { parkedBox, portfolioBlock } from './portfolio-ui.ts';
 import { traderBlock } from './trader-ui.ts';
@@ -459,6 +462,7 @@ export class BotsView {
       bot.kind === 'carry' ? carryBlock(bot, state) : null,
       bot.kind === 'yield' && state.vault ? this.yieldParked(bot, state) : null,
       bot.kind === 'dca' ? this.dcaPlanBlock(bot, state, now) : null,
+      bot.kind === 'dca' && bot.basket ? basketBlock(bot, state.parts, state.run) : null,
       h(
         'div',
         { class: 'bots-explain' },
@@ -601,7 +605,7 @@ export class BotsView {
   private dcaPlanBlock(bot: DcaBot, state: BotState, now: number): HTMLElement | null {
     if (state.done) return null;
     const tokenIn = tokenLabel(bot, bot.tokenIn);
-    const tokenOut = tokenLabel(bot, bot.tokenOut);
+    const tokenOut = dcaTarget(bot);
     if (!bot.enabled) return h('div', { class: 'bots-dca-next off' }, h('span', { class: 'bots-label' }, 'Nächste Abbuchung'), h('span', { class: 'small muted' }, 'Keine: der Sparplan ist aus.'));
     const nextAt = state.nextAt;
     const label = bot.mode === 'test' ? 'Nächster Testkauf (nichts wird abgebucht)' : bot.mode === 'ask' ? 'Nächste Abbuchung (nach deiner Bestätigung)' : 'Nächste Abbuchung';
@@ -914,6 +918,7 @@ export class BotsView {
       }
     };
     const assets = () => this.hooks.assets?.() ?? { tokens: assetsOf(), live: new Map<string, RwaLive>() };
+    const onChain: ((from: string, to: string) => void)[] = [];
     let shownChain = chainSelect.value;
     chainSelect.addEventListener('change', () => {
       const { tokens, live } = assets();
@@ -925,6 +930,7 @@ export class BotsView {
         if (place) labels[place.address.toLowerCase()] = symbolOn(asset, chainSelect.value);
         entry.search?.close();
       }
+      for (const move of onChain) move(shownChain, chainSelect.value);
       shownChain = chainSelect.value;
       void fillTokens();
     });
@@ -1042,6 +1048,34 @@ export class BotsView {
         const tokenIn = tokenSelect('Zahlen mit', dca?.tokenIn, true, undefined, 'stable');
         const tokenOut = tokenSelect('Kaufen', dca?.tokenOut, true, undefined, 'native');
         const amount = h('input', { type: 'text', inputmode: 'decimal', value: amountInput(dca?.amount ?? ''), placeholder: '50', 'aria-label': 'Betrag je Kauf', autocomplete: 'off' });
+        // one token, or a basket of several with their shares
+        let many = dca?.basket !== undefined;
+        const paid = () => {
+          const symbol = tokenIn.selectedOptions[0]?.textContent ?? '';
+          const value = Number(normalizeAmount(amount.value)) || 0;
+          // the bot buys for at most its limit per action at once
+          const limit = parseNumber(maxTrade.value);
+          return { token: tokenIn.value, symbol, amount: isStableSymbol(symbol) && limit > 0 ? Math.min(value, limit) : value };
+        };
+        const editor = basketEditor(dca, {
+          tokens: () => this.basketTokens(chainSelect.value),
+          chain: () => ({ id: chainSelect.value, name: chainLabel(chainSelect.value) }),
+          labels,
+          pay: paid,
+          probe: (token, part) => this.hooks.runner.probeBuy(chainSelect.value, tokenIn.value, token, normalizeAmount(part.toFixed(6).replace('.', ',')), parseNumber(slippage.value) > 0 ? parseNumber(slippage.value) : DEFAULT_SLIPPAGE),
+        });
+        onChain.push((from, to) => {
+          const { tokens, live } = assets();
+          const coins = this.basketTokens(to);
+          editor.moveTo((token) => {
+            const asset = assetAt(tokens, from, token);
+            const place = asset && placeOn(asset, to, live);
+            if (place) return { token: place.address, symbol: symbolOn(asset, to) };
+            const symbol = labels[token.toLowerCase()];
+            const coin = asset ? undefined : coins.find((entry) => entry.kind === 'crypto' && entry.symbol === symbol);
+            return coin && { token: coin.address, symbol: coin.symbol };
+          });
+        });
         const every = h('select', { 'aria-label': 'Wie oft' }, ...INTERVALS.map(([hours, text]) => h('option', { value: String(hours), selected: hours === (dca?.everyHours ?? 24) }, text)));
         const maxPrice = h('input', { type: 'text', inputmode: 'decimal', value: dca?.maxPriceUsd ? numInput(dca.maxPriceUsd) : '', placeholder: 'keine', 'aria-label': 'Kaufgrenze in Dollar', autocomplete: 'off' });
         const dip = h('input', { type: 'checkbox', checked: dca?.dipBoost ?? false, 'aria-label': 'Mehr bei Rücksetzern' });
@@ -1107,9 +1141,45 @@ export class BotsView {
         const cost = costOf(tokenIn, tokenOut, amount, () => (startMode.value === 'keep' && planned !== undefined ? planned : startMode.value === 'at' ? new Date(startInput.value).getTime() || Date.now() : Date.now()));
         startMode.addEventListener('change', cost.refresh);
         startInput.addEventListener('change', cost.refresh);
+        const buyField = field('Kaufen', tokenOut);
+        const search = searchFor(tokenOut);
+        const capField = field('Kaufgrenze (Preis in $, leer = immer)', maxPrice);
+        const dipLine = switchLine('Mehr bei Rücksetzern', dip, '1,5-fach, wenn der Kurs 10 % unter dem Schnitt von 30 Tagen liegt, halb so viel 20 % darüber. Im Rückblick meist 1 bis 2,5 % günstiger; der Betrag je Kauf schwankt dann zwischen der Hälfte und dem 1,5-Fachen.');
+        const what = h('div', { class: 'segmented basket-or-token' });
+        const showWhat = () => {
+          what.replaceChildren(
+            ...([[false, 'Ein Token'], [true, 'Korb aus mehreren']] as const).map(([value, text]) =>
+              h(
+                'button',
+                {
+                  type: 'button',
+                  class: many === value ? 'active' : '',
+                  'aria-pressed': String(many === value),
+                  onclick: () => {
+                    if (many === value) return;
+                    many = value;
+                    // a fund chosen before is the first one of the basket
+                    if (many && !editor.parts().length && dca?.tokenOut && sameToken(dca.tokenOut, tokenOut.value)) editor.add(tokenOut.value, tokenOut.selectedOptions[0]?.textContent ?? '');
+                    showWhat();
+                  },
+                },
+                text,
+              ),
+            ),
+          );
+          for (const element of [buyField, search, cost.element, capField, dipLine]) element.hidden = many;
+          editor.element.hidden = !many;
+          if (many) editor.refresh();
+          else cost.refresh();
+        };
+        for (const element of [amount, slippage, maxTrade]) element.addEventListener('input', () => many && editor.refresh());
+        tokenIn.addEventListener('change', () => many && editor.refresh());
         append(body, [
-          h('div', { class: 'bots-two' }, field('Zahlen mit', tokenIn), field('Kaufen', tokenOut)),
-          searchFor(tokenOut),
+          // (no label around buttons: a tap on its text would press the first one)
+          h('div', { class: 'field' }, h('span', {}, 'Was gekauft wird'), what),
+          h('div', { class: 'bots-two' }, field('Zahlen mit', tokenIn), buyField),
+          search,
+          editor.element,
           h(
             'div',
             { class: 'bots-two' },
@@ -1123,18 +1193,20 @@ export class BotsView {
           h('p', { class: 'small muted' }, 'Ab dem Termin kauft er im gewählten Abstand, immer zur selben Uhrzeit.'),
           field('Erinnerung vor dem Kauf', remind),
           h('p', { class: 'small muted' }, 'Eine Benachrichtigung vor jedem Kauf, mit dem freien Guthaben dafür. Fehlt Geld, meldet er sich auch ohne Erinnerung, bis zu einen Tag vorher.'),
-          field('Kaufgrenze (Preis in $, leer = immer)', maxPrice),
-          switchLine('Mehr bei Rücksetzern', dip, '1,5-fach, wenn der Kurs 10 % unter dem Schnitt von 30 Tagen liegt, halb so viel 20 % darüber. Im Rückblick meist 1 bis 2,5 % günstiger; der Betrag je Kauf schwankt dann zwischen der Hälfte und dem 1,5-Fachen.'),
+          capField,
+          dipLine,
         ]);
+        showWhat();
         build = () => ({
           ...common(),
           kind: 'dca',
           tokenIn: tokenIn.value,
-          tokenOut: tokenOut.value,
+          tokenOut: many ? (editor.parts()[0]?.token ?? '') : tokenOut.value,
+          ...(many ? { basket: editor.parts(), basketEven: editor.even(), basketHold: editor.hold() } : {}),
           amount: normalizeAmount(amount.value),
           everyHours: Number(every.value),
-          maxPriceUsd: maxPrice.value.trim() ? parseNumber(maxPrice.value) : 0,
-          dipBoost: dip.checked,
+          maxPriceUsd: !many && maxPrice.value.trim() ? parseNumber(maxPrice.value) : 0,
+          dipBoost: !many && dip.checked,
           remindHours: Number(remind.value) || 0,
           startAt: startAtOf(startMode.value, startInput.value, dca?.startAt),
         });
@@ -1923,7 +1995,24 @@ export class BotsView {
         { 'aria-label': 'Kerzen' },
         ...TRADER_TIMEFRAMES.map((value) => h('option', { value, selected: value === (trader?.timeframe ?? '4h') }, TIMEFRAME_CHOICES[value])),
       );
-      const drawdown = h('input', { type: 'text', inputmode: 'decimal', value: numInput(trader?.maxDrawdownPercent ?? 25), 'aria-label': 'Echtes Geld stoppen ab Rückgang in Prozent', autocomplete: 'off' });
+      const method = h(
+        'select',
+        { 'aria-label': 'Wie er lernt' },
+        h('option', { value: 'cycle', selected: trader?.method === 'cycle' }, 'Nach Marktzyklen (empfohlen)'),
+        h('option', { value: 'patterns', selected: trader !== undefined && trader.method !== 'cycle' }, 'Nach bekannten Einstiegen (Muster)'),
+      );
+      const candlesField = field('Kerzen', timeframe);
+      const methodHint = h('p', { class: 'small muted' });
+      const showMethod = () => {
+        const cycle = method.value === 'cycle';
+        candlesField.hidden = cycle;
+        methodHint.textContent = cycle
+          ? 'Dabei, solange der Trend des Coins und der von Bitcoin nach oben zeigen. Am besten mit einem großen Coin: gemessen +24 % im Jahr im Schnitt über 13 große Coins seit 2020 (Halten +6 %), mit Rückgängen von im Schnitt 61 %.'
+          : '344 bekannte Einstiege. An 60 Coins gemessen lag der Bot damit im Schnitt 18 % im Minus und blieb auf dem Papier: nur zum Zuschauen.';
+      };
+      method.addEventListener('change', showMethod);
+      showMethod();
+      const drawdown = h('input', { type: 'text', inputmode: 'decimal', value: numInput(trader?.maxDrawdownPercent ?? CYCLE_DRAWDOWN_PERCENT), 'aria-label': 'Echtes Geld stoppen ab Rückgang in Prozent', autocomplete: 'off' });
       const showBudget = () => {
         const symbol = quote.value ? (quote.selectedOptions[0]?.textContent ?? '') : '';
         const held = this.hooks.walletTokens().find((entry) => entry.chainId === chainSelect.value && entry.address !== undefined && sameToken(entry.address, quote.value));
@@ -1948,7 +2037,9 @@ export class BotsView {
             ? `Kapital jetzt ${dollarText(capital.capital)}. Ein neues Budget setzt das Kapital auf diesen Betrag. Ändern geht jederzeit, auch an der Karte („Budget ändern“).`
             : 'Der Bot handelt nur mit diesem Budget und dem, was er damit verdient. Du kannst es jederzeit ändern („Budget ändern“ an seiner Karte).',
         ),
-        h('div', { class: 'bots-two' }, field('Kerzen', timeframe), field('Echtes Geld stoppen ab Rückgang (%)', drawdown)),
+        field('Wie er lernt', method),
+        methodHint,
+        h('div', { class: 'bots-two' }, candlesField, field('Echtes Geld stoppen ab Rückgang (%)', drawdown)),
         h(
           'p',
           { class: 'small muted' },
@@ -1961,7 +2052,8 @@ export class BotsView {
         token: token.value,
         quote: quote.value,
         budgetUsd: parseNumber(budget.value),
-        timeframe: timeframe.value as Timeframe,
+        method: method.value === 'cycle' ? 'cycle' : 'patterns',
+        timeframe: method.value === 'cycle' ? '1d' : (timeframe.value as Timeframe),
         maxDrawdownPercent: parseNumber(drawdown.value),
       });
     }
@@ -2109,7 +2201,7 @@ export class BotsView {
         // the chains where rewards lie already, else those of the positions
         return { ...common, kind, chains: preset?.chains?.length ? preset.chains.filter((id) => chains.includes(id)) : positionChains.length ? positionChains : [chainId], minUsd: 5, target: 'stable', everyHours: 24 };
       case 'trader':
-        return { ...common, kind, token: '', quote: '', budgetUsd: 500, timeframe: '4h', maxDrawdownPercent: 25 };
+        return { ...common, kind, token: '', quote: '', budgetUsd: 500, method: 'cycle', timeframe: '1d', maxDrawdownPercent: CYCLE_DRAWDOWN_PERCENT };
       case 'portfolio': {
         // the chains of the default coins the app knows (the user picks fewer if the wallet is elsewhere)
         const usable = chains.filter((id) => PORTFOLIO_COINS.some((coin) => DEFAULT_PORTFOLIO_COINS.includes(coin.id) && coin.venues.some((venue) => venue.chainId === id)));
@@ -2213,6 +2305,21 @@ export class BotsView {
     return buyableTokens(chainId, tokens, live, coins);
   }
 
+  /** What a basket can hold: all of that, the gas coin and the coins that lie in the wallet (dollar tokens left out). */
+  private basketTokens(chainId: string): BuyableToken[] {
+    const list = this.buyable(chainId);
+    if (chainId === SOLANA_RELAY_ID) return list;
+    const seen = new Set(list.map((token) => token.address.toLowerCase()));
+    const gas = chainInfo(chainId)?.gasSymbol ?? 'ETH';
+    const more: BuyableToken[] = [{ chainId, address: NATIVE, symbol: gas, name: `${gas} (Gas-Coin der Chain)`, kind: 'crypto', liquidityUsd: 0, text: `${gas} gas-coin krypto`.toLowerCase() }];
+    for (const token of this.hooks.walletTokens()) {
+      if (token.chainId !== chainId || !token.address || seen.has(token.address.toLowerCase()) || isStableSymbol(token.symbol)) continue;
+      seen.add(token.address.toLowerCase());
+      more.push({ chainId, address: getAddress(token.address), symbol: token.symbol, name: 'Im Wallet', kind: 'crypto', liquidityUsd: 0, text: `${token.symbol} wallet krypto ${token.address}`.toLowerCase() });
+    }
+    return [...list, ...more];
+  }
+
   /** The stablecoin a new bot pays with: the one with the most in the wallet on the chain, else the first one known. */
   private async preferredStable(chainId: string, choices: TokenChoice[]): Promise<BotToken | undefined> {
     if (chainId === SOLANA_RELAY_ID) {
@@ -2310,7 +2417,7 @@ function usesToken(bot: BotSettings, token: string): boolean {
   const key = token.toLowerCase();
   switch (bot.kind) {
     case 'dca':
-      return key === bot.tokenIn.toLowerCase() || key === bot.tokenOut.toLowerCase();
+      return key === bot.tokenIn.toLowerCase() || key === bot.tokenOut.toLowerCase() || Boolean(bot.basket?.some((part) => part.token.toLowerCase() === key));
     case 'order':
       return key === bot.token.toLowerCase() || key === bot.quote.toLowerCase();
     case 'yield':

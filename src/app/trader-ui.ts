@@ -1,12 +1,13 @@
 // The learning trader's part of its card in the tab "Bots": the road to glory (its level and what the next one
 // needs), the budget the user assigns to it (and changes whenever he likes), its book against holding the token,
 // the entries that lead and some honest words. The learning is in src/trading/, the trading in bot-runner.ts.
-import { type BotState, type TraderBot, candleText, dollarText, priceUsdText, tokenLabel, traderCapital } from '../bots.ts';
+import { type BotState, CYCLE_DRAWDOWN_PERCENT, type TraderBot, candleText, dollarText, priceUsdText, tokenLabel, traderCapital } from '../bots.ts';
 import { LEVELS, LIVE_LEVEL, type LearnerState, OWN_TRADES_FOR_LIVE, currentDrawdown, progress } from '../trading/learner.ts';
 import { summary } from '../trading/stats.ts';
 import { variantById, variantName } from '../trading/strategies.ts';
 import { type BotRunner, signedPercent } from './bot-runner.ts';
 import { type Child, h, numInput, parseNumber, relative } from './dom.ts';
+import { MISTAKE_NAMES, cycleMeasuredNote, mistakesBox, phaseBox, phaseMap, switchBox, usesCycle } from './cycle-ui.ts';
 import { icon } from './icons.ts';
 import type { WalletToken } from './wallet-home.ts';
 
@@ -29,12 +30,19 @@ const EXIT_NAMES: Record<string, string> = {
   signal: 'Signal',
   time: 'Zeitlimit',
   reset: 'Neustart',
+  market: 'Bitcoin gekippt',
 };
 
 /** Everything of the learning trader below the common part of its card. */
 export function traderBlock(bot: TraderBot, state: BotState, learner: LearnerState | undefined, hooks: TraderViewHooks): HTMLElement {
   const symbol = tokenLabel(bot, bot.token);
-  const parts: Child[] = [roadToGlory(bot, learner), measuredNote(), budgetBox(bot, state, hooks)];
+  const cycle = bot.method === 'cycle';
+  const parts: Child[] = [
+    cycle ? null : switchBox(() => switchToCycle(bot, hooks)),
+    roadToGlory(bot, learner),
+    cycle ? cycleMeasuredNote() : measuredNote(),
+    budgetBox(bot, state, hooks),
+  ];
   if (learner?.halted) {
     parts.push(
       h('p', { class: 'alert warn small trader-halted' }, icon('shield'), learner.halted),
@@ -50,18 +58,41 @@ export function traderBlock(bot: TraderBot, state: BotState, learner: LearnerSta
       h(
         'p',
         { class: 'small muted trader-start' },
-        `Beim ersten Durchlauf lädt der Bot die ${candleText(bot.timeframe)} von ${symbol} und spielt die Vergangenheit Kerze für Kerze durch (Rückblick). Danach steht hier, wo er auf dem Weg nach Glory steht.`,
+        cycle
+          ? `Beim ersten Durchlauf lädt der Bot die Tageskerzen von ${symbol}, Bitcoin und zwölf großen Coins und spielt die Vergangenheit durch. Das dauert etwa eine Minute; danach stehen hier Marktphase, Buch und Fehler.`
+          : `Beim ersten Durchlauf lädt der Bot die ${candleText(bot.timeframe)} von ${symbol} und spielt die Vergangenheit Kerze für Kerze durch (Rückblick). Danach steht hier, wo er auf dem Weg nach Glory steht.`,
       ),
     );
   } else {
+    if (usesCycle(learner)) parts.push(phaseBox(learner.cycle, symbol));
     parts.push(bookBox(bot, state, learner, symbol));
-    parts.push(championBox(learner));
+    if (usesCycle(learner)) {
+      parts.push(mistakesBox(learner.cycle));
+      parts.push(hooks.folded(`trader-map-${bot.id}`, 'Was er über Marktphasen weiß', phaseMap(hooks.runner.cycleKnowledge(), learner.cycle)));
+    } else parts.push(championBox(learner));
     const top = learner.summary?.top ?? [];
     if (top.length) parts.push(hooks.folded(`trader-top-${bot.id}`, `Beste Einstiege (${top.length})`, topList(learner)));
     if (learner.trades.length) parts.push(hooks.folded(`trader-trades-${bot.id}`, `Trades im Buch (${learner.bookTrades})`, tradeList(learner)));
   }
-  parts.push(hooks.folded(`trader-honest-${bot.id}`, 'Ehrlich gesagt', honestList()));
+  parts.push(hooks.folded(`trader-honest-${bot.id}`, 'Ehrlich gesagt', honestList(cycle)));
   return h('div', { class: 'trader-block' }, ...parts);
+}
+
+/** A bot from before learns by the market cycle from now on (its open trade with real money must be sold first). */
+function switchToCycle(bot: TraderBot, hooks: TraderViewHooks): void {
+  const apply = () => {
+    try {
+      hooks.runner.update({ ...bot, method: 'cycle', timeframe: '1d', maxDrawdownPercent: Math.max(bot.maxDrawdownPercent, CYCLE_DRAWDOWN_PERCENT) });
+      hooks.toast('Umgestellt: Der Bot lernt jetzt nach Marktzyklen und spielt gleich die Vergangenheit durch.');
+    } catch (error) {
+      hooks.toast((error as Error).message, true);
+    }
+  };
+  if (bot.mode === 'test') return apply();
+  void hooks.authenticate('Lern-Trader umstellen').then((ok) => {
+    if (ok) apply();
+    else hooks.toast('Nicht bestätigt: Der Bot bleibt, wie er ist.', true);
+  });
 }
 
 /** What the measurement over many coins gave, in plain sight (not only behind "Ehrlich gesagt"). */
@@ -96,7 +127,7 @@ function roadToGlory(bot: TraderBot, learner: LearnerState | undefined): HTMLEle
     { class: 'trader-glory' },
     h('span', { class: 'bots-label' }, 'Road to Glory'),
     h('ol', { class: 'trader-road', 'aria-label': `Road to Glory: Level ${current.name}` }, ...steps),
-    h('p', { class: 'small trader-level-text' }, h('strong', {}, current.name), ` · ${current.text}`),
+    h('p', { class: 'small trader-level-text' }, h('strong', {}, current.name), ` · ${bot.method === 'cycle' && level === 0 ? 'Handelt den Marktzyklus nur auf dem Papier.' : current.text}`),
     learner ? nextLevel(bot, learner) : null,
   );
 }
@@ -123,7 +154,7 @@ function nextLevel(bot: TraderBot, learner: LearnerState): HTMLElement | null {
       row('Abstand zum Höchststand', `${percent(p.drawdown[0])} (erlaubt ${percent(p.drawdown[1])})`, p.drawdown[0] <= p.drawdown[1] ? 1 : 0);
     }
   }
-  if (learner.level >= LIVE_LEVEL && learner.ownTrades < OWN_TRADES_FOR_LIVE) {
+  if (learner.level >= LIVE_LEVEL && !learner.cycle && learner.ownTrades < OWN_TRADES_FOR_LIVE) {
     row('Eigene Trades seit dem Anlegen (dann echtes Geld)', `${learner.ownTrades} von ${OWN_TRADES_FOR_LIVE}`, learner.ownTrades / OWN_TRADES_FOR_LIVE);
   }
   if (!rows.length) return h('p', { class: 'small muted' }, 'Glory erreicht. Der Bot hält das Level, solange sein Buch es hergibt.');
@@ -378,13 +409,24 @@ function tradeList(learner: LearnerState): HTMLElement {
         { class: trade.ret >= 0 ? 'win' : 'loss' },
         h('span', { class: 'trader-trade-ret' }, signedPercent(trade.ret)),
         h('span', {}, `${variant ? variantName(variant) : trade.variant}`),
-        h('span', { class: 'muted' }, `${relative(trade.exitAt)} · ${EXIT_NAMES[trade.reason] ?? trade.reason} · ${trade.live ? 'echtes Geld' : 'Papier'}`),
+        h('span', { class: 'muted' }, `${relative(trade.exitAt)} · ${EXIT_NAMES[trade.reason] ?? trade.reason}${trade.mistake ? ` · ${MISTAKE_NAMES[trade.mistake].name}` : ''} · ${trade.live ? 'echtes Geld' : 'Papier'}`),
       );
     }),
   );
 }
 
-function honestList(): HTMLElement {
+function honestList(cycle: boolean): HTMLElement {
+  if (cycle) {
+    return h(
+      'ul',
+      { class: 'bots-lines small' },
+      h('li', {}, 'Rund zwei von drei Trades verlieren, bei kleinen Coins drei von vier. Der Gewinn kommt aus wenigen großen Aufwärtstrends; ohne sie verliert auch dieser Bot, nur langsamer als Halten.'),
+      h('li', {}, 'Er steigt spät ein und spät aus: Nie am Tief, nie am Hoch. In einem Markt, der hin und her springt, macht er viele kleine Verluste.'),
+      h('li', {}, 'Aus Fehlern zu lernen heißt hier: Ursache benennen, Gegenmittel an vielen Coins prüfen, nur Bewährtes übernehmen. Nach jedem Verlust die Regel zu ändern machte die Ergebnisse schlechter; bisher hielt keins der vier Gegenmittel der Prüfung stand.'),
+      h('li', {}, 'Die Zahlen stammen aus der Vergangenheit und von Coins, die es noch gibt. Nachrichten und große Verkäufer sieht er nicht. Echtes Geld riskiert er nur mit dem Budget, das du ihm zuweist, ohne Hebel.'),
+      h('li', {}, 'Der Portfolio-Trader folgt demselben Trend über mehrere Coins zugleich und schwankt dadurch weniger. Der Lern-Trader ist für einen Coin, den du ausgesucht hast.'),
+    );
+  }
   return h(
     'ul',
     { class: 'bots-lines small' },

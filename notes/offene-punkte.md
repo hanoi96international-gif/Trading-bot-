@@ -1,4 +1,4 @@
-# Offene Punkte (Stand 24.12.2026, nach 1.69.0)
+# Offene Punkte (Stand 24.12.2026, nach 1.70.0)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
@@ -30,6 +30,8 @@ Alle Schritte zum Mitmachen: `notes/anleitung-nutzer.md`.
 
 Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Kopien der Chains.
 
+- **Neu in 1.70.0:** (1) Reiter Bots → Sparplan → „Korb aus mehreren“: Token suchen, Anteile eintragen, Kosten ansehen; erst im Testmodus, dann klein. Stimmen auf der Karte Anteile und Wert?
+  (2) Lern-Trader: auf der Karte „Umstellen“ (oder neu anlegen, großer Coin). Nach etwa einer Minute müssen Marktphase, Buch und „Aus Fehlern lernen“ dastehen.
 - **Neu in 1.69.0:** (1) An einer Position auf „Schutz“: Steht unter „Verlust-Stop“ das richtige Ergebnis, passt es zur Karte? Mit „Ab jetzt“ und 10 % im Testmodus
   anlegen. (2) Reiter Bots: Zeigt die Karte „Stablecoin-Wächter“ alle deine Dollar-Token mit Kurs? (3) Reiter Pools → „ETF & Aktien“ → „VTx“ → „Auf Solana kaufen“ mit
   etwa 10 USDC: **Der einzige Teil, der nur mit echtem Geld prüfbar ist.** Klappt es nicht, den Text der Meldung schicken; es darf dann nichts fehlen. Danach zurück in USDC.
@@ -96,8 +98,9 @@ Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Ko
 
 **Vorgeschlagen am 24.12.2026** (Messungen: `notes/bot-ideen/README.md`, Abschnitte 11 bis 19). Antwort des Nutzers auf die erste Liste (Verlust-Stop für alle, Pool-Wächter,
 Lohnt-sich-Wächter, Schwankung für alle EVM-Pools, „Nur prüfen“): „Gefällt mir irgendwie Nix“, „1 eventuell“ (Verlust-Stop für alle Positionen). Die anderen vier nicht noch einmal vorschlagen.
-Zweite Liste, noch ohne Antwort: „Range automatisch“ bis ±50 %; eigener Korb (Depot-Bot); Widget für den Startbildschirm. Abgeraten: Wiedereinstieg nach dem Stop,
-LP-Autopilot, Funding-Carry mit Aktien, Orders bei Jupiter, Ausbau des Lern-Traders.
+Antwort auf die zweite Liste: eigener Korb „perfekt für einen sparplan“ (gebaut mit 1.70.0); bei „Range automatisch“ bis ±50 %, Widget und Verlust-Stop für alle „noch skeptisch“: nicht von selbst bauen.
+Dazu: „Der Lern bot muss aus seinen Fehlern lernen … Zyklen besser analysieren und mehr Wissen aneignen“ (gebaut mit 1.70.0, Messung `notes/lern-bot/README.md`). Abgeraten: Wiedereinstieg nach dem Stop,
+LP-Autopilot, Funding-Carry mit Aktien, Orders bei Jupiter.
 
 Erledigt in 1.60.0: Uniswap-V4-Suche ohne Zeitgrenze, Lücken im Pool-Finder (Seiten der DEXe, Gebühren-Pools von
 Thena/KittenSwap, Fables ohne FABLES, Pool über die Adresse), Kopf des Reiters Pools, Startzeit, Fables-APR in der Web-App, SOL staken, gemessenes Ergebnis am Lern-Trader.

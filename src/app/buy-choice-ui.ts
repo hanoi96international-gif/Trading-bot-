@@ -35,8 +35,11 @@ export interface BuySearch {
   close(): void;
 }
 
-/** The button under the choice of a token and what it opens: a search with the kinds as chips. Stays in the form. */
-export function buySearch(tokens: () => readonly BuyableToken[], place: () => string, onPick: (token: BuyableToken) => void): BuySearch {
+/**
+ * The button under the choice of a token and what it opens: a search with the kinds as chips. Stays in the form. With
+ * `many` (a basket) it stays open: a tap puts a token in or takes it out again.
+ */
+export function buySearch(tokens: () => readonly BuyableToken[], place: () => string, onPick: (token: BuyableToken) => void, many?: { has(address: string): boolean; title: string }): BuySearch {
   let kind: BuyKind | undefined;
   let shown = SHOWN;
   let list: readonly BuyableToken[] = [];
@@ -44,7 +47,7 @@ export function buySearch(tokens: () => readonly BuyableToken[], place: () => st
   const input = h('input', {
     type: 'search',
     placeholder: 'S&P 500, Nvidia, Gold, Halbleiter …',
-    'aria-label': 'ETF, Aktie oder anderen Token suchen',
+    'aria-label': many ? 'Token für den Korb suchen' : 'ETF, Aktie oder anderen Token suchen',
     autocomplete: 'off',
     autocapitalize: 'off',
     spellcheck: false,
@@ -53,7 +56,7 @@ export function buySearch(tokens: () => readonly BuyableToken[], place: () => st
   const chips = h('div', { class: 'segmented groups wide buy-search-kinds' });
   const rows = h('div', { class: 'buy-search-list' });
   const panel = h('div', { class: 'buy-search-panel' }, h('div', { class: 'search-box' }, icon('search'), input), chips, rows);
-  const button = h('button', { type: 'button', class: 'secondary small-button buy-search-open', 'aria-expanded': 'false' }, icon('search'), 'ETF, Aktie, Metall oder Korb suchen');
+  const button = h('button', { type: 'button', class: 'secondary small-button buy-search-open', 'aria-expanded': 'false' }, icon('search'), many?.title ?? 'ETF, Aktie, Metall oder Korb suchen');
   panel.hidden = true;
 
   const drawChips = () => {
@@ -75,14 +78,16 @@ export function buySearch(tokens: () => readonly BuyableToken[], place: () => st
       'button',
       {
         type: 'button',
-        class: 'nav-row token-pick buy-pick',
-        'aria-label': `${token.symbol} wählen`,
+        class: `nav-row token-pick buy-pick${many?.has(token.address) ? ' picked' : ''}`,
+        'aria-label': many?.has(token.address) ? `${token.symbol} aus dem Korb nehmen` : many ? `${token.symbol} in den Korb` : `${token.symbol} wählen`,
+        ...(many ? { 'aria-pressed': String(many.has(token.address)) } : {}),
         onclick: () => {
-          close();
+          if (!many) close();
           onPick(token);
+          if (many) draw();
         },
       },
-      h('span', { class: 'nav-icon' }, buyAvatar(token)),
+      h('span', { class: 'nav-icon' }, many?.has(token.address) ? h('span', { class: 'basket-check' }, icon('check')) : buyAvatar(token)),
       h('span', { class: 'nav-main' }, h('strong', {}, token.symbol), h('span', { class: 'small muted' }, notes.join(' · '))),
       token.traders ? h('span', { class: 'token-pick-side small' }, token.traders.hours ? 'Händler, Börsenzeit' : 'Händler') : token.liquidityUsd > 0 ? h('span', { class: `token-pick-side small${token.liquidityUsd < BUY_THIN_USD ? ' warning' : ''}` }, `Liq. ${compact(token.liquidityUsd)}`) : null,
     );

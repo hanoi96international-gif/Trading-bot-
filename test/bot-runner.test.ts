@@ -654,6 +654,140 @@ function order(patch: Partial<OrderBot> = {}): OrderBot {
 
 const usdc = (units: bigint) => Number(formatUnits(units, 6));
 
+/** WETH, AERO and a third token for baskets, with their prices in the world. */
+function basketWorld(patch: Partial<DcaBot> = {}): World {
+  const world = makeWorld([
+    dca({
+      amount: '90',
+      tokenOut: WETH,
+      basket: [
+        { token: WETH, weight: 50 },
+        { token: AERO, weight: 30 },
+        { token: ARB, weight: 20 },
+      ],
+      labels: { [WETH.toLowerCase()]: 'WETH', [AERO.toLowerCase()]: 'AERO', [ARB.toLowerCase()]: 'ARB', [USDC.toLowerCase()]: 'USDC' },
+      ...patch,
+    }),
+  ]);
+  world.prices.set(AERO.toLowerCase(), 1.5);
+  world.prices.set(ARB.toLowerCase(), 0.5);
+  return world;
+}
+const boughtWith = (world: World) => world.sent.map((plan) => [plan.tokenOut.symbol, formatUnits(plan.amountIn, 6)]);
+
+test('Korb: ein Kauf wird nach den Anteilen auf Tausche verteilt, eine Meldung am Ende, danach der nächste Termin', async () => {
+  const world = basketWorld();
+  await world.runner.run();
+  assert.deepEqual(boughtWith(world), [['WETH', '45.0'], ['AERO', '27.0'], ['ARB', '18.0']]);
+  const state = world.runner.state('bot-dca-1');
+  assert.equal(state.run, undefined);
+  assert.equal(state.nextAt, START + 24 * 3_600_000);
+  assert.equal(world.messages.length, 1, world.messages.join('|'));
+  assert.match(world.messages[0]!, /Korb gekauft: .*WETH, .*AERO, .*ARB\./);
+  assert.deepEqual(Object.keys(state.parts!).sort(), [WETH, AERO, ARB].map((token) => token.toLowerCase()).sort());
+  assert.ok(Math.abs(state.parts![AERO.toLowerCase()]!.bought - 18) < 0.01 && Math.abs(state.spentUsd! - 90) < 0.01);
+  assert.equal(state.dayActions, 3);
+  await world.runner.run();
+  assert.equal(world.sent.length, 3, 'vor dem Termin kein weiterer Kauf');
+});
+
+test('Korb: ein Token ohne Kurs hält die anderen nicht auf, wird dreimal versucht und dann ausgelassen', async () => {
+  const world = basketWorld();
+  world.prices.delete(AERO.toLowerCase());
+  await world.runner.run();
+  assert.deepEqual(boughtWith(world).map(([symbol]) => symbol), ['WETH', 'ARB']);
+  let state = world.runner.state('bot-dca-1');
+  assert.match(state.note!, /Noch offen: AERO \(Kein Kurs für AERO/);
+  assert.equal(state.nextAt, START + 24 * 3_600_000, 'der Termin läuft weiter');
+  for (let k = 0; k < 2; k++) {
+    now += 11 * 60_000;
+    await world.runner.run();
+  }
+  state = world.runner.state('bot-dca-1');
+  assert.equal(state.run, undefined);
+  assert.match(world.messages.at(-1)!, /Ausgelassen: AERO .*Das Geld dafür bleibt im Wallet/);
+  assert.equal(world.sent.length, 2, 'nichts doppelt gekauft');
+});
+
+test('Korb: kommt der Token später, wird nur er nachgekauft', async () => {
+  const world = basketWorld();
+  world.prices.delete(AERO.toLowerCase());
+  await world.runner.run();
+  world.prices.set(AERO.toLowerCase(), 1.5);
+  now += 11 * 60_000;
+  await world.runner.run();
+  assert.deepEqual(boughtWith(world).map(([symbol]) => symbol), ['WETH', 'ARB', 'AERO']);
+  assert.equal(world.runner.state('bot-dca-1').run, undefined);
+});
+
+test('Korb: „Vorher fragen“ macht einen Vorschlag für alles, eine Bestätigung kauft alle', async () => {
+  const world = basketWorld({ mode: 'ask' });
+  await world.runner.run();
+  const state = world.runner.state('bot-dca-1');
+  assert.equal(world.sent.length, 0);
+  assert.equal(state.pending?.title, '90 USDC → Korb (WETH, AERO, ARB)');
+  assert.equal(state.pending?.lines.length, 3);
+  assert.match(state.pending!.lines[1]!, /^27 USDC → etwa 18 AERO$/);
+  const text = await world.runner.confirm('bot-dca-1', () => undefined);
+  assert.match(text, /ARB/);
+  assert.deepEqual(boughtWith(world).map(([symbol]) => symbol), ['WETH', 'AERO', 'ARB']);
+  assert.equal(world.runner.state('bot-dca-1').nextAt, START + 24 * 3_600_000);
+});
+
+test('Korb: im Testmodus wird nur gerechnet; zu wenig Geld lässt den ganzen Kauf aus', async () => {
+  const world = basketWorld({ mode: 'test' });
+  await world.runner.run();
+  assert.equal(world.sent.length, 0);
+  assert.equal(world.runner.state('bot-dca-1').history[0]!.text, 'Test: 90 USDC → Korb (WETH, AERO, ARB)');
+  const poor = basketWorld();
+  poor.balances.set(USDC.toLowerCase(), parseUnits('50', 6));
+  await poor.runner.run();
+  assert.equal(poor.sent.length, 0);
+  assert.match(poor.runner.state('bot-dca-1').note!, /Zu wenig USDC für den Kauf \(50 von 90\)/);
+});
+
+test('Korb: „Aufteilung halten“ kauft mehr von dem, was zurückliegt', async () => {
+  const world = basketWorld({ basketHold: true });
+  await world.runner.run();
+  // WETH doubles: the next buy goes to the two others first
+  world.prices.set(WETH.toLowerCase(), 6000);
+  now += 24 * 3_600_000 + 1000;
+  await world.runner.run();
+  const second = boughtWith(world).slice(3);
+  // worth 90 + 27 + 18 = 135 and 90 more: wanted 112.5 / 67.5 / 45, missing 22.5 / 40.5 / 27
+  assert.deepEqual(second.map(([symbol, amount]) => [symbol, Math.round(Number(amount) * 10) / 10]), [['WETH', 22.5], ['AERO', 40.5], ['ARB', 27]]);
+});
+
+test('Korb: endet die App mitten im Kauf, geht es mit den offenen Teilen weiter, nichts doppelt', async () => {
+  const world = basketWorld();
+  world.noConfirm = 'mined';
+  await world.runner.run();
+  // the first swap went out without a confirmation
+  assert.ok(world.runner.state('bot-dca-1').inFlight, 'offen');
+  now += 40 * 60_000;
+  await world.runner.run();
+  const state = world.runner.state('bot-dca-1');
+  assert.equal(state.run, undefined);
+  assert.equal(state.nextAt, START + 24 * 3_600_000);
+  const symbols = boughtWith(world).map(([symbol]) => symbol);
+  assert.ok(symbols.filter((symbol) => symbol === 'WETH').length <= 1, 'WETH nicht noch einmal');
+  assert.deepEqual(symbols.slice(-2), ['AERO', 'ARB']);
+  assert.match(world.messages.at(-1)!, /Unklar: WETH/);
+});
+
+test('Korb: umgestellt auf „Vorher fragen“ wird nichts ohne Bestätigung nachgekauft', async () => {
+  const world = basketWorld();
+  world.prices.delete(AERO.toLowerCase());
+  await world.runner.run();
+  const bot = world.runner.list()[0] as DcaBot;
+  world.runner.update({ ...bot, mode: 'ask' });
+  world.prices.set(AERO.toLowerCase(), 1.5);
+  now += 11 * 60_000;
+  await world.runner.run();
+  assert.equal(world.sent.length, 2);
+  assert.throws(() => checkBot({ ...bot, basket: [{ token: WETH, weight: 100 }] }), /mindestens 2/);
+});
+
 test('bot runner: the test mode works everything out and sends nothing', async () => {
   const world = makeWorld([dca({ mode: 'test' })]);
   await world.runner.run();
@@ -2207,6 +2341,90 @@ function preset(world: World, learner: LearnerState, state: Partial<BotState>): 
 }
 
 const traderOf = (world: World) => world.runner.find('bot-trader-1') as TraderBot;
+
+/** Daily candles of a coin up to the newest closed day at START: down for a long time, then up for `up` days. */
+function dailyTurn(count: number, up: number, seed: number, last: number): Candle[] {
+  const day = 86_400_000;
+  const end = Math.floor(START / day) * day - day;
+  let s = seed;
+  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647 - 0.5) * 0.02;
+  const closes = [100];
+  for (let i = 1; i < count; i++) closes.push(closes[i - 1]! * (1 + (i >= count - up ? 0.012 : i > 200 && i < 420 ? 0.008 : -0.004) + rnd()));
+  const scale = last / closes[count - 1]!;
+  return closes.map((close, i) => ({ t: end - (count - 1 - i) * day, o: (closes[i - 1] ?? close) * scale, h: Math.max(close, closes[i - 1] ?? close) * scale * 1.004, l: Math.min(close, closes[i - 1] ?? close) * scale * 0.996, c: close * scale, v: 1 }));
+}
+const cycleBot = (patch: Partial<TraderBot> = {}) => traderBot({ method: 'cycle', timeframe: '1d', maxDrawdownPercent: 40, ...patch });
+function cycleWorld(bots: BotSettings[]): World {
+  const world = makeWorld(bots);
+  for (const [index, coin] of ['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'LINK', 'AVAX', 'AAVE', 'LTC', 'DOGE', 'UNI', 'ADA'].entries()) world.daily.set(coin, dailyTurn(900, 160, 11 + index, coin === 'ETH' ? 3000 : 40 + index));
+  return world;
+}
+const candleAsks = (world: World) => world.api.filter((request) => /candleSnapshot/.test(request.body ?? '')).map((request) => (JSON.parse(request.body!) as { req: { coin: string; interval: string } }).req);
+
+test('Lern-Trader nach Marktzyklen: Rückblick, Lernrunde über zwölf Coins, danach nur noch die neuen Tage', async () => {
+  const world = cycleWorld([cycleBot({ mode: 'test' })]);
+  await world.runner.run();
+  const state = world.runner.state('bot-trader-1');
+  assert.equal(state.lastError, undefined, state.lastError);
+  const asked = candleAsks(world);
+  assert.ok(asked.every((request) => request.interval === '1d'));
+  assert.deepEqual(asked.map((request) => request.coin), ['ETH', 'BTC', 'BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'LINK', 'AVAX', 'AAVE', 'LTC', 'DOGE', 'UNI', 'ADA']);
+  const learner = world.runner.learner('bot-trader-1')!;
+  assert.ok(learner.cycle && learner.replay!.trades >= 1);
+  assert.equal(learner.cycle!.phase!.up, 3);
+  assert.ok(learner.position && !learner.position.live, 'der Rückblick endet im Aufwärtstrend mit einer Position auf dem Papier');
+  assert.equal(world.runner.cycleKnowledge().coins, 63);
+  assert.match(state.history.at(-1)!.text, /^Rückblick über \d+ Tages-Kerzen/);
+  // the next day: one candle of ETH and one of Bitcoin, no new round
+  const before = world.api.length;
+  now = state.nextAt!;
+  for (const [coin, rows] of world.daily) {
+    const last = rows.at(-1)!;
+    rows.push({ t: last.t + 86_400_000, o: last.c, h: last.c * 1.01, l: last.c * 0.99, c: last.c * 1.005, v: 1 });
+    void coin;
+  }
+  await world.runner.run();
+  assert.deepEqual(candleAsks({ ...world, api: world.api.slice(before) } as World).map((request) => request.coin), ['ETH', 'BTC']);
+  assert.equal(world.runner.learner('bot-trader-1')!.evaluated, world.daily.get('ETH')!.at(-1)!.t);
+  // a week later it learns on, and the weeks since count
+  const known = world.runner.cycleKnowledge().learnt;
+  for (const rows of world.daily.values()) for (let k = 0; k < 30; k++) { const last = rows.at(-1)!; rows.push({ t: last.t + 86_400_000, o: last.c, h: last.c * 1.02, l: last.c * 0.99, c: last.c * 1.006, v: 1 }); }
+  world.prices.set(WETH.toLowerCase(), world.daily.get('ETH')!.at(-1)!.c);
+  now += 30 * 86_400_000;
+  await world.runner.run();
+  assert.ok(world.runner.cycleKnowledge().learnt > known, `${world.runner.cycleKnowledge().learnt}`);
+  // kept over a restart
+  assert.ok(world.storage.get('zyklus-wissen')!.includes('"learnt"'));
+});
+
+test('Lern-Trader nach Marktzyklen: fehlt Bitcoins Kerze, entscheidet er nicht, sondern fragt wieder', async () => {
+  const world = cycleWorld([cycleBot({ mode: 'test' })]);
+  await world.runner.run();
+  const seen = world.runner.learner('bot-trader-1')!.evaluated;
+  now = world.runner.state('bot-trader-1').nextAt!;
+  const last = world.daily.get('ETH')!.at(-1)!;
+  world.daily.get('ETH')!.push({ t: last.t + 86_400_000, o: last.c, h: last.c, l: last.c * 0.5, c: last.c * 0.5, v: 1 });
+  world.prices.set(WETH.toLowerCase(), last.c * 0.5);
+  await world.runner.run();
+  assert.equal(world.runner.learner('bot-trader-1')!.evaluated, seen);
+  assert.match(world.runner.state('bot-trader-1').note!, /Tageskerze von Bitcoin fehlt noch/);
+});
+
+test('Lern-Trader: ein Bot von früher bleibt, wie er ist, und beginnt nach dem Umstellen ein neues Buch', async () => {
+  const world = cycleWorld([traderBot({ mode: 'test' })]);
+  world.candles = walk(700, 3000);
+  await world.runner.run();
+  assert.equal(world.runner.learner('bot-trader-1')!.cycle, undefined);
+  const bot = world.runner.list()[0] as TraderBot;
+  assert.throws(() => world.runner.update({ ...bot, method: 'cycle' }), /Tageskerzen/);
+  world.runner.update({ ...bot, method: 'cycle', timeframe: '1d', maxDrawdownPercent: 40 });
+  assert.equal(world.runner.learner('bot-trader-1'), undefined);
+  await world.runner.run();
+  assert.ok(world.runner.learner('bot-trader-1')!.cycle);
+  // tokens of a trade with real money are sold first
+  world.runner.state('bot-trader-1').holding = { amount: '1', decimals: 18, usd: 10, at: now };
+  assert.throws(() => world.runner.update({ ...bot, method: 'patterns' }), /Der Bot hält noch Token/);
+});
 
 test('bot runner: a learning trader first lives through the past, then learns at each candle, on paper below Trader', async () => {
   const world = makeWorld([traderBot()]);

@@ -2,6 +2,7 @@
 // their settings, their saved state and every decision that needs no network (when a bot is due, whether a price
 // order fires, which vault is better, what fits the limits). src/app/bot-runner.ts reads the chain and carries the
 // decisions out. The learning trader keeps its learning in src/trading/ (this module only names its settings).
+import { type BasketPart, basketProblem } from './basket.ts';
 import type { Timeframe } from './trading/candles.ts';
 import { CARRY_COINS, CARRY_LEVERAGES, CARRY_MIN_BUDGET_USD } from './trading/carry.ts';
 import type { EnterDecision } from './trading/learner.ts';
@@ -73,6 +74,48 @@ export interface DcaBot extends BotCommon {
   remindHours?: number;
   /** Time of the first buy chosen by the user (since 1.52.0); without it the first buy comes at the first look. */
   startAt?: number;
+  /**
+   * Several tokens bought together, each with its share of `amount` (since 1.70.0; `tokenOut` is then the first one).
+   * A price limit and the bigger buys in dips are for a single token only.
+   */
+  basket?: BasketPart[];
+  /** The shares are equal (the form sets them when a token comes or goes). */
+  basketEven?: boolean;
+  /** Each buy goes where the basket lags behind its shares, so they hold without selling; else always the same shares. */
+  basketHold?: boolean;
+}
+
+/** A buy of a basket under way: one swap after the other, across restarts and while a trader of a token is closed. */
+export interface BasketRun {
+  at: number;
+  /** The user confirmed the whole basket (mode "ask"). */
+  confirmed?: boolean;
+  /** It told that some parts wait. */
+  told?: boolean;
+  parts: BasketRunPart[];
+}
+
+export interface BasketRunPart {
+  token: BotToken;
+  /** Base units of `tokenIn`. */
+  amount: string;
+  usd?: number;
+  /** "open": still to buy; "done"; "out": left out (`why`); "unknown": sent, but nobody knows whether it went through. */
+  state: 'open' | 'done' | 'out' | 'unknown';
+  /** Whole tokens bought. */
+  got?: number;
+  tries?: number;
+  retryAt?: number;
+  why?: string;
+}
+
+/** What a basket plan spent on and bought of one token, and its last price. */
+export interface BasketHolding {
+  spent: number;
+  spentUsd: number;
+  bought: number;
+  price?: number;
+  pricedAt?: number;
 }
 
 /**
@@ -314,8 +357,13 @@ export interface TraderBot extends BotCommon {
    * Other bots leave it alone while the bot is not in the test mode. A new budget sets its capital anew.
    */
   budgetUsd: number;
-  /** Length of a candle. */
+  /** Length of a candle (by the market cycle always a day). */
   timeframe: Timeframe;
+  /**
+   * How it learns: by the market cycle (`src/trading/cycle.ts`, since 1.70.0, the default of new bots) or by the
+   * library of entries (bots from before stay with it until the user switches them on their card).
+   */
+  method?: 'cycle' | 'patterns';
   /** Real money stops once the book lies this many percent below its peak after a trade with real money. */
   maxDrawdownPercent: number;
 }
@@ -507,6 +555,8 @@ export interface BotInFlight {
    * from what came in since (else the bot would buy the coin a second time).
    */
   buy?: { coin: string; token: string; symbol: string; decimals: number; before: string; usd: number; price?: number; stable: string };
+  /** Savings plan with a basket: the token this swap buys. */
+  part?: string;
   /** A swap on Solana, once it was signed: its signature tells whether it went through, the amounts are booked then. */
   solana?: { signature: string; lastValidBlockHeight: number; amountIn: string; received: string };
 }
@@ -563,6 +613,9 @@ export interface BotState {
   spent?: number;
   /** Savings plan: what the wallet holds for the next buys, read while it waits (since 1.52.0). */
   funds?: DcaFunds;
+  /** Savings plan with a basket: the buy under way, and what it bought of each token so far (contract in small letters). */
+  run?: BasketRun;
+  parts?: Record<string, BasketHolding>;
   /** Savings plan: the buy (its planned time) it reminded of. */
   remindedFor?: number;
   /** Savings plan: the buy whose missing money it told of, and when (at most one message in 12 hours). */
@@ -886,6 +939,8 @@ export const DEFAULT_LIMITS: Record<BotKind, { maxTradeUsd: number; maxDayUsd: n
 
 /** Costs the learning trader counts per buy and per sell (pool fee, price impact and gas of a swap): 0,3 %. */
 export const TRADER_COST_PER_SIDE = 0.003;
+/** By the market cycle a book falls further between its highs: real money stops this far below the peak. */
+export const CYCLE_DRAWDOWN_PERCENT = 40;
 /** Candle lengths of the learning trader. */
 export const TRADER_TIMEFRAMES: readonly Timeframe[] = ['1h', '4h', '1d'];
 
@@ -939,6 +994,12 @@ export function checkBot(bot: BotSettings): void {
   if (!(bot.slippagePercent >= 0.05 && bot.slippagePercent <= 5)) fail('Die Slippage muss zwischen 0,05 und 5 % liegen.');
   switch (bot.kind) {
     case 'dca':
+      if (bot.basket) {
+        if (!tokenOn(bot.chainId, bot.tokenIn)) fail('Bitte wählen, womit der Sparplan zahlt.');
+        if (!bot.basket.every((part) => tokenOn(bot.chainId, part.token))) fail('Ein Token des Korbs gibt es auf dieser Chain nicht.');
+        const problem = basketProblem(bot.basket, bot.tokenIn);
+        if (problem) fail(problem);
+      }
       if (![bot.tokenIn, bot.tokenOut].every((token) => tokenOn(bot.chainId, token))) fail('Bitte beide Token wählen.');
       if (bot.tokenIn.toLowerCase() === bot.tokenOut.toLowerCase()) fail('Zahlen und Kaufen ist derselbe Token.');
       if (!amountText(bot.amount)) fail('Bitte einen Betrag je Kauf eingeben.');
@@ -996,6 +1057,7 @@ export function checkBot(bot: BotSettings): void {
       if (bot.token.toLowerCase() === bot.quote.toLowerCase()) fail('Der Token und der Stablecoin sind derselbe.');
       if (!positive(bot.budgetUsd)) fail('Bitte dem Bot ein Budget über 0 $ zuweisen.');
       if (!TRADER_TIMEFRAMES.includes(bot.timeframe)) fail('Bitte die Länge der Kerzen wählen.');
+      if (bot.method === 'cycle' && bot.timeframe !== '1d') fail('Marktzyklen liest der Bot an Tageskerzen.');
       if (!(bot.maxDrawdownPercent >= 5 && bot.maxDrawdownPercent <= 50)) fail('Der erlaubte Rückgang des Buchs muss zwischen 5 und 50 % liegen.');
       return;
     case 'portfolio':
@@ -1472,6 +1534,13 @@ export function valueUsd(reward: Pick<MerklClaimable, 'claimable' | 'decimals' |
 
 // ------------------------------------------------------------------ texts
 
+/** What a savings plan buys: its token, or the basket with its tokens. */
+export function dcaTarget(bot: DcaBot): string {
+  if (!bot.basket) return tokenLabel(bot, bot.tokenOut);
+  const names = bot.basket.map((part) => tokenLabel(bot, part.token));
+  return `Korb (${names.length > 4 ? `${names.slice(0, 3).join(', ')} und ${names.length - 3} weitere` : names.join(', ')})`;
+}
+
 /** Symbol of a token of the bot (saved with it), else a short address. */
 export function tokenLabel(bot: Pick<BotCommon, 'labels'>, token: BotToken): string {
   const label = bot.labels?.[token.toLowerCase()];
@@ -1514,7 +1583,7 @@ export function botSummary(bot: BotSettings): string {
   switch (bot.kind) {
     case 'dca':
       return (
-        `${amountLabel(bot.amount)} ${tokenLabel(bot, bot.tokenIn)} → ${tokenLabel(bot, bot.tokenOut)} ${everyText(bot.everyHours)}` +
+        `${amountLabel(bot.amount)} ${tokenLabel(bot, bot.tokenIn)} → ${dcaTarget(bot)} ${everyText(bot.everyHours)}` +
         (bot.maxPriceUsd > 0 ? `, nur bis ${priceUsdText(bot.maxPriceUsd)}` : '') +
         (bot.dipBoost ? ', mehr bei Rücksetzern' : '')
       );
@@ -1559,7 +1628,7 @@ export function botSummary(bot: BotSettings): string {
     case 'switch':
       return `Zieht ${bot.pair} in einen besseren Pool um${bot.crossChain ? ', auch auf andere Chains' : ''} (ab ${String(bot.minAdvantage).replace('.', ',')} Punkten mehr APR)`;
     case 'trader':
-      return `${tokenLabel(bot, bot.token)}/${tokenLabel(bot, bot.quote)} mit ${candleText(bot.timeframe)}, Budget ${dollarText(bot.budgetUsd)}`;
+      return `${tokenLabel(bot, bot.token)}/${tokenLabel(bot, bot.quote)} ${bot.method === 'cycle' ? 'nach Marktzyklen' : `mit ${candleText(bot.timeframe)}`}, Budget ${dollarText(bot.budgetUsd)}`;
     case 'portfolio':
       if (bot.venue === 'perps') return `${bot.coins.join(', ')} auf Hyperliquid, Hebel ${String(perpsLeverage(bot)).replace('.', ',')}×${bot.shorts ? ' mit Shorts' : ''}, Budget ${dollarText(bot.budgetUsd)}`;
       return `${bot.coins.join(', ')} über ${bot.chains.length} ${bot.chains.length === 1 ? 'Chain' : 'Chains'}, Budget ${dollarText(bot.budgetUsd)}`;
@@ -1612,17 +1681,17 @@ export const BOT_GUIDES: Record<BotKind, BotGuide> = {
   },
   trader: {
     short:
-      'Lernt aus über 300 bekannten Einstiegen (Trendfolge, Ausbrüche, Rückkehr zum Mittel, Kerzenmuster, Fibonacci), handelt nur den mit echtem Vorteil nach Kosten und steigt Level für Level auf: Road to Glory. Im Rückblick über 33 Coins lag er meist im Minus und blieb auf dem Papier: zum Zuschauen gut, für echte Gewinne ist der Portfolio-Trader die bessere Wahl.',
+      'Handelt einen Coin nach dem Marktzyklus: dabei, solange der Trend des Coins und der von Bitcoin nach oben zeigen, sonst im Stablecoin. Bringt Erfahrung aus 63 Coins seit 2014 mit, lernt jede Woche dazu, benennt die Ursache jedes Verlusts und steigt Level für Level auf: Road to Glory.',
     when:
-      'Lernt bei jeder geschlossenen Kerze (1 Stunde, 4 Stunden oder 1 Tag), etwa eine Minute nach ihrem Schluss. Stopp, Ziel und Trailing-Stopp einer offenen Position prüft er bei jedem Durchlauf (im Hintergrund etwa jede Minute).',
+      'Rechnet einmal am Tag nach dem Tagesschluss (gegen 1 oder 2 Uhr nachts). Den Notstopp einer offenen Position prüft er bei jedem Durchlauf (im Hintergrund etwa jede Minute).',
     what:
-      'Testet jeden Einstieg mit Kosten an den Kerzen des Tokens (Hyperliquid oder der größte DEX-Pool bei GeckoTerminal). Nur Trades nach dem Start zählen als echter Test, alte zählen mit der Zeit weniger. Er handelt den Einstieg mit dem besten vorsichtig geschätzten Gewinn je Trade: kauft den Token mit dem Stablecoin und verkauft bei Stopp, Ziel, Ausstiegssignal oder Zeitlimit. Ein kleines Modell lernt dazu, wann Signale eher scheitern, und darf erst mitreden, wenn es nachweislich besser rät.',
+      'Kauft den Coin mit dem Stablecoin, wenn beide Kurse über mindestens zwei ihrer Durchschnitte von 40, 80 und 160 Tagen liegen und diese Marktphase bisher etwas brachte. Verkauft, wenn der Trend bricht oder Bitcoins Zyklus kippt. Jede Woche lernt er aus zwölf großen Coins dazu und prüft Gegenmittel für seine häufigsten Fehler. Wer mag, wählt statt der Zyklen die 344 bekannten Einstiege von früher (zum Zuschauen: gemessen verloren sie).',
     safety:
-      'Er handelt nur mit dem Budget, das du ihm zuweist, und beginnt auf dem Papier. Echtes Geld erst ab Level Trader (20 Trades im eigenen Buch, zu 95 % sicher besser als Zufall, Profitfaktor 1,3) und nach 5 eigenen Trades seit dem Anlegen, dann mit einem Teil des Budgets (höchstens ein Viertel-Kelly). Nur Kaufen und Verkaufen, kein Hebel, kein Leerverkauf. Liegt das Buch nach einem Verlust zu weit unter dem Höchststand, stoppt das echte Geld, bis du ihn neu startest.',
+      'Er handelt nur mit dem Budget, das du ihm zuweist, und beginnt auf dem Papier. Echtes Geld erst ab Level Trader (20 Trades im eigenen Buch samt Rückblick, zu 95 % sicher besser als Zufall, Profitfaktor 1,3), dann mit einem Teil des Budgets. Nur Kaufen und Verkaufen, kein Hebel, kein Leerverkauf. Liegt das Buch nach einem Verlust zu weit unter dem Höchststand, stoppt das echte Geld, bis du ihn neu startest.',
     example:
-      'ETH gegen USDC mit 4-Stunden-Kerzen und einem Budget von 500 $: der Bot spielt zuerst die letzten Monate durch, handelt dann auf dem Papier und kauft erst mit echtem Geld (zuerst höchstens 125 $ je Trade), wenn sein eigenes Buch es hergibt. Gewinne erhöhen sein Kapital, Verluste senken es.',
+      'ETH gegen USDC mit einem Budget von 500 $: der Bot spielt zuerst die letzten Jahre durch und zeigt sein Buch gegen Halten. Gibt das Buch es her, kauft er im Aufwärtstrend mit echtem Geld (zuerst höchstens 125 $ je Trade), sonst auf dem Papier. Gewinne erhöhen sein Kapital, Verluste senken es.',
     fits:
-      'Für alle, die automatisch handeln lassen wollen, ohne zu raten. Kein Bot wird ein perfekter Trader: bekannte Einstiege haben nach Kosten meist keinen dauerhaften Vorteil. Dann bleibt er auf dem Papier, und das ist gewollt.',
+      'Für alle, die einen großen Coin (BTC, ETH, SOL, BNB …) nicht durch jeden Absturz tragen wollen. Etwa vier Trades im Jahr, rund zwei von drei davon mit kleinem Verlust. Für kleine Coins half es im Schnitt kaum.',
   },
   guard: {
     short: 'Stop-Loss für eine Position: löst sie auf, wenn sie zu viel verloren hat (mit allen Rebalances, Gebühren und Rewards) oder ein Token zu stark fällt, und tauscht in den Stablecoin.',
@@ -1669,10 +1738,10 @@ export const BOT_GUIDES: Record<BotKind, BotGuide> = {
     fits: 'Nur wenn du Merkl-Rewards bekommst. AERO, PHAR, BLACK und THE deiner Positionen holt der Rebalancer selbst ab (Compound).',
   },
   dca: {
-    short: 'Kauft in festen Abständen für einen festen Betrag: Coins, ETFs, Aktien, Gold oder Körbe. Auf Wunsch mehr bei Rücksetzern.',
+    short: 'Kauft in festen Abständen für einen festen Betrag: einen Token oder deinen eigenen Korb aus ETFs, Aktien, Edelmetallen und Krypto, gleichmäßig oder nach deiner Aufteilung.',
     when: 'Der erste Kauf kommt bei der ersten Prüfung nach dem Anlegen, danach im gewählten Abstand. Verpasste Termine (Handy aus) holt er nicht nach. Auf Wunsch erinnert er vorher (z. B. 12 Stunden vor dem Kauf) und sagt, ob das Guthaben reicht.',
     what:
-      'Kaufen kann er alles, was auf der Chain handelt, auch wenn du es noch nicht hast: Im Formular suchst du nach ETF, Aktie, Metall oder Korb, oder du tippst im Reiter „ETF & Aktien“ auf „Sparplan“. Was ein Kauf kostet (Gebühr, Kurs des Tauschs, Gas, Hook- und Transfergebühren), steht groß im Formular, bevor du ihn anlegst. Tauscht den Betrag über den besten Weg (direkte Pools aller DEXe, KyberSwap, Velora). Mit „Mehr bei Rücksetzern“ kauft er das 1,5-Fache, wenn der Kurs mindestens 10 % unter dem Schnitt der letzten 30 Tage liegt, und die Hälfte, wenn er 20 % darüber liegt (sobald er 7 Tageskurse kennt). Nachgerechnet (Dezember 2026, BTC, ETH, SOL, BNB, LINK, AVAX ab 2021 bis 2025, täglich und wöchentlich): im Mittel 1 bis 2,5 % günstigerer Durchschnittskurs, nur in sehr steilen Anstiegen teurer (SOL 2021).',
+      'Mit „Korb aus mehreren“ stellst du bis zu zwölf Token frei zusammen: gleichmäßig verteilt oder jeder mit eigenem Anteil, auf Wunsch gleicht jeder Kauf aus, was zurückliegt. Verkauft wird nie. Kaufen kann er alles, was auf der Chain handelt, auch wenn du es noch nicht hast: Im Formular suchst du nach ETF, Aktie, Metall oder Korb, oder du tippst im Reiter „ETF & Aktien“ auf „Sparplan“. Was ein Kauf kostet (Gebühr, Kurs des Tauschs, Gas, Hook- und Transfergebühren), steht groß im Formular, bevor du ihn anlegst. Tauscht den Betrag über den besten Weg (direkte Pools aller DEXe, KyberSwap, Velora). Mit „Mehr bei Rücksetzern“ kauft er das 1,5-Fache, wenn der Kurs mindestens 10 % unter dem Schnitt der letzten 30 Tage liegt, und die Hälfte, wenn er 20 % darüber liegt (sobald er 7 Tageskurse kennt). Nachgerechnet (Dezember 2026, BTC, ETH, SOL, BNB, LINK, AVAX ab 2021 bis 2025, täglich und wöchentlich): im Mittel 1 bis 2,5 % günstigerer Durchschnittskurs, nur in sehr steilen Anstiegen teurer (SOL 2021).',
     safety: 'Über der Kaufgrenze und bei zu wenig Guthaben lässt er den Kauf aus. Verlöre der Tausch mehr als 2 % (oder deine Slippage plus 1 %), kauft er nicht, ebenso automatisch ohne verlässlichen Kurs. Fehlt Geld, meldet er das schon bis zu einen Tag vor dem Kauf, damit du nachfüllen kannst. Das Gas darf höchstens 5 % des Betrags kosten. Der Betrag wird auf die Limits je Aktion und je Tag gekürzt.',
     example: '50 USDC wöchentlich in ETH: nach einem Jahr 2.600 USDC, verteilt auf 52 Kurse statt alles an einem Tag.',
     fits: 'Für langfristiges Ansparen in einen Token, an den du glaubst. Er macht keinen Gewinn aus Schwankungen, er glättet nur den Einstiegskurs.',
@@ -1714,7 +1783,15 @@ export function botExplanation(bot: BotSettings, ctx: ExplainContext): string[] 
     case 'dca': {
       const tokenIn = tokenLabel(bot, bot.tokenIn);
       const tokenOut = tokenLabel(bot, bot.tokenOut);
-      const out = [`Kauft ${everyText(bot.everyHours)} ${tokenOut} für ${amountLabel(bot.amount)} ${tokenIn} auf ${chain}.`];
+      const out = bot.basket
+        ? [
+            `Kauft ${everyText(bot.everyHours)} für ${amountLabel(bot.amount)} ${tokenIn} auf ${chain} einen Korb: ${bot.basket.map((part) => `${percentText(Math.round(part.weight * 10) / 10)} ${tokenLabel(bot, part.token)}`).join(', ')}.`,
+            bot.basketHold
+              ? 'Er hält die Aufteilung: Was zurückliegt, bekommt vom nächsten Kauf mehr, was vorne liegt weniger. Verkauft wird nie.'
+              : 'Jeder Kauf wird gleich aufgeteilt, egal wie die Kurse laufen. Verkauft wird nie.',
+            'Jeder Token ist ein eigener Tausch. Geht einer gerade nicht (kein Weg, Börse zu), kauft er die anderen und versucht diesen später noch einmal.',
+          ]
+        : [`Kauft ${everyText(bot.everyHours)} ${tokenOut} für ${amountLabel(bot.amount)} ${tokenIn} auf ${chain}.`];
       if (bot.maxPriceUsd > 0) out.push(`Kostet ${tokenOut} mehr als ${priceUsdText(bot.maxPriceUsd)}, lässt er den Kauf aus.`);
       if (bot.dipBoost) out.push('Liegt der Kurs mindestens 10 % unter dem Schnitt von 30 Tagen, kauft er das 1,5-Fache, 20 % darüber die Hälfte.');
       const remind = remindHoursOf(bot);
@@ -1809,6 +1886,16 @@ export function botExplanation(bot: BotSettings, ctx: ExplainContext): string[] 
     case 'trader': {
       const token = tokenLabel(bot, bot.token);
       const quote = tokenLabel(bot, bot.quote);
+      if (bot.method === 'cycle') {
+        return [
+          `Handelt ${token} gegen ${quote} auf ${chain} nach dem Marktzyklus: Er kauft, wenn der Kurs von ${token} und der von Bitcoin über mindestens zwei ihrer drei Durchschnitte (40, 80, 160 Tage) liegen.`,
+          `Er verkauft, sobald ${token} nur noch über einem liegt oder Bitcoin über keinem, dazu ein Notstopp 30 % unter dem Kaufkurs. Entschieden wird einmal am Tag nach dem Tagesschluss, der Stopp bei jedem Durchlauf geprüft.`,
+          'Vor jedem Kauf sieht er nach, was diese Marktphase bisher brachte (63 Coins seit 2014, jede Woche lernt er dazu). Brachte sie nichts, wartet er.',
+          'Jeder Verlust bekommt eine Ursache. Für häufige Ursachen prüft er ein Gegenmittel an zwölf großen Coins und übernimmt es nur, wenn es in beiden Hälften der Zeit und bei den meisten Coins half.',
+          `Handelt nur mit seinem Budget von ${dollarText(bot.budgetUsd)} und dem, was er damit verdient. Echtes Geld erst ab Level Trader: höchstens 25 % seines Kapitals (Profi 50 %, Glory 100 %), bei stark schwankenden Coins weniger.`,
+          `Liegt das Buch nach einem Trade mit echtem Geld ${percentText(bot.maxDrawdownPercent)} unter seinem Höchststand, stoppt das echte Geld.`,
+        ];
+      }
       return [
         `Lernt aus ${candleText(bot.timeframe)} von ${token} und handelt ${token} gegen ${quote} auf ${chain}.`,
         `Testet ${allVariants().length} Varianten bekannter Einstiege und kauft nur, wenn eine nach Kosten (${percentText(TRADER_COST_PER_SIDE * 100)} je Kauf und Verkauf) einen belastbaren Vorteil hat.`,

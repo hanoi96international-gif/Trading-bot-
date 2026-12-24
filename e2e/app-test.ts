@@ -969,12 +969,29 @@ let relayKey = '0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0';
 /** Price of ETH the test's Hyperliquid candles end at (the learning trader compares them with the wallet's price). */
 let ethCandlePrice = 3000;
 
+/** The learning trader by the market cycle asks for twelve coins: long waves up and down, all rising in the end. */
+let cycleCandles = false;
+function cycleDays(req: { coin: string; startTime: number; endTime: number }): unknown[] {
+  const ms = 86_400_000;
+  const last = Math.floor(req.endTime / ms) - 1;
+  const seed = [...req.coin].reduce((sum, letter) => sum + letter.charCodeAt(0), 0);
+  const price = (day: number) => Math.exp(0.7 * Math.sin((day - last) / 105 - 0.35 + (seed % 5) / 20) + 0.035 * Math.sin(day * 12.9898 + seed));
+  const scale = (req.coin === 'ETH' ? ethCandlePrice : 50) / price(last);
+  const rows: unknown[] = [];
+  for (let day = Math.max(last - 1500, Math.ceil(req.startTime / ms)); day <= last; day++) {
+    const [o, c] = [price(day - 1) * scale, price(day) * scale];
+    rows.push({ t: day * ms, T: day * ms + ms - 1, s: req.coin, i: '1d', o: String(o), c: String(c), h: String(Math.max(o, c) * 1.004), l: String(Math.min(o, c) * 0.996), v: '100', n: 5 });
+  }
+  return rows;
+}
+
 /** Hyperliquid's candleSnapshot, played by the test: a walk of ETH that ends at `ethCandlePrice` (each candle by its time). */
 function hyperliquidCandles(body: string): unknown[] {
   const { req } = JSON.parse(body) as { req: { coin: string; interval: string; startTime: number; endTime: number } };
   const ms = ({ '1h': 3_600_000, '4h': 14_400_000, '1d': 86_400_000 } as Record<string, number>)[req.interval];
   // Bitcoin: daily candles that fall (the portfolio trader's market: below the 200-day average)
   const btc = req.coin === 'BTC' && req.interval === '1d';
+  if (cycleCandles && req.interval === '1d') return cycleDays(req);
   if ((req.coin !== 'ETH' && !btc) || !ms) return [];
   const rows: unknown[] = [];
   let close = btc ? 45000 : ethCandlePrice;
@@ -5098,6 +5115,62 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     ok(`Sparplan auf einen ETF: Knopf im ETF-Reiter, Suche im Formular, Kosten vorher groß (grün, zu teuer rot mit Grund), 100 USDC → ${got.toFixed(5)} IVVc gekauft, ohne ihn vorher zu halten`);
   }
 
+  // a savings plan on a basket: a fund and a coin, equal shares first, then the user's own; one buy, two swaps
+  {
+    const autoFirst = await authCount('Bot automatisch handeln lassen');
+    const form = await newBot('Sparplan', 'Zahlen mit');
+    await until('USDC vorgewählt', async () => (await form.getByLabel('Zahlen mit', { exact: true }).evaluate((select: HTMLSelectElement) => select.selectedOptions[0]?.textContent ?? '')) === 'USDC', 30);
+    await form.getByRole('button', { name: 'Korb aus mehreren' }).click();
+    assert.ok(await form.getByLabel('Kaufen', { exact: true }).isHidden(), 'ein einzelner Token ist weg');
+    await form.getByLabel('Betrag je Kauf').fill('100');
+    await form.getByRole('button', { name: 'ETF, Aktie, Metall oder Krypto hinzufügen' }).click();
+    const search = form.getByLabel('Token für den Korb suchen');
+    for (const [term, name] of [['ivv', 'IVVc'], ['weth', 'WETH']] as const) {
+      await search.fill(term);
+      const pick = form.locator('.basket-editor .buy-pick').filter({ hasText: { IVVc: 'iShares', WETH: 'Im Wallet' }[name] }).first();
+      await until(`${name} gefunden`, async () => (await pick.count()) === 1, 10);
+      await pick.click();
+      await until(`${name} im Korb`, async () => (await form.getByLabel(`Anteil ${name} in Prozent`, { exact: true }).count()) === 1, 10);
+    }
+    assert.match(await form.locator('.basket-sum').innerText(), /2 Token zu je 50\s%/);
+    await until('Kosten des Korbs', async () => /^\d[\d,]*\s%\s+kostet jeder Kauf des Korbs/.test(await form.locator('.basket-cost-holder').innerText().catch(() => '')), 90);
+    await scrollTo(form.locator('.basket-editor'));
+    await shot('30f-korb-gleichmaessig');
+    // own shares: 60/50 is too much, one tap brings it to 100
+    await form.getByRole('button', { name: 'Eigene Aufteilung' }).click();
+    for (const [name, share] of [['IVVc', '60'], ['WETH', '50']] as const) await form.getByLabel(`Anteil ${name} in Prozent`, { exact: true }).fill(share);
+    assert.equal(await form.locator('.basket-split button.active').innerText(), 'Eigene Aufteilung');
+    await until('Summe zu hoch', async () => /110\s% statt 100\s%/.test(await form.locator('.basket-sum').innerText()), 10);
+    await form.getByRole('button', { name: 'Anlegen', exact: true }).click();
+    await until('nicht angelegt', async () => /statt 100\s%/.test(await form.locator('p.error').innerText()), 10);
+    for (const [name, share] of [['IVVc', '60'], ['WETH', '40']] as const) await form.getByLabel(`Anteil ${name} in Prozent`, { exact: true }).fill(share);
+    await until('Summe stimmt', async () => /Zusammen 100\s%/.test(await form.locator('.basket-sum').innerText()), 10);
+    await until('Kosten der eigenen Aufteilung', async () => /kostet jeder Kauf des Korbs/.test(await form.locator('.basket-cost-holder').innerText().catch(() => '')), 90);
+    await scrollTo(form.locator('.basket-editor'));
+    await shot('30g-korb-eigene-aufteilung');
+    const fund = new Contract(getAddress('0xb200000000000000000000edd89a22daa6fc7810'), d.weth.interface, d.deployer);
+    const start = await Promise.all([balance(d.usdc), balance(fund), balance(d.weth)]);
+    await form.getByRole('button', { name: 'Modus Automatisch' }).click();
+    await form.getByRole('button', { name: 'Anlegen', exact: true }).click();
+    const plan = await added(1);
+    assert.equal(await authCount('Bot automatisch handeln lassen'), autoFirst + 1, 'einmal bestätigt');
+    const planCard = card(plan.id);
+    await until('Karte des Korbs', async () => (await planCard.innerText()).includes('100 USDC → Korb (IVVc, WETH)'), 10);
+    await until('Korb gekauft', async () => (await history(plan.id)).filter((line) => /\|ok\|/.test(line) || /^ok\|/.test(line)).length >= 2, 150);
+    const end = await Promise.all([balance(d.usdc), balance(fund), balance(d.weth)]);
+    assert.equal(start[0]! - end[0]!, usdc('100'), 'genau 100 USDC');
+    for (const index of [1, 2]) assert.ok(end[index]! > start[index]!, `Token ${index} gekauft`);
+    await until('Stand des Korbs', async () => /Eingezahlt 100(,00)?\s\$, jetzt wert/.test(await planCard.locator('.basket-card').innerText()), 30);
+    const stand = (await planCard.locator('.basket-stand').innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    assert.match(stand, /IVVc[\s\S]*(59|60)[,\d]* von 60 %[\s\S]*WETH[\s\S]*(39|40)[,\d]* von 40 %/, stand);
+    await scrollTo(planCard);
+    await shot('30h-korb-karte');
+    await planCard.getByRole('button', { name: 'Löschen' }).click();
+    await page.locator('.dialog').getByRole('button', { name: 'Löschen', exact: true }).click();
+    await until('Korb gelöscht', async () => (await savedBots()).length === 0, 10);
+    ok(`Korb-Sparplan: IVVc und WETH gesucht, gleichmäßig oder 60/40, falsche Summe abgelehnt, Kosten vorher groß; ein Kauf über 100 USDC wurde zu zwei Tauschen, die Karte zeigt Anteile und Wert`);
+  }
+
   // (the price order on Solana was confirmed before)
   const autoBefore = await authCount('Bot automatisch handeln lassen');
   // savings plan 100 USDC -> WETH: new bots start in test mode, they work everything out and send nothing
@@ -5544,7 +5617,11 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await dialog.getByLabel('Token, den der Bot handelt', { exact: true }).selectOption({ label: 'WETH' });
   await dialog.getByLabel('Kauft mit (Stablecoin)', { exact: true }).selectOption({ label: 'USDC' });
   assert.equal(await dialog.getByLabel('Budget in Dollar', { exact: true }).inputValue(), '500');
-  assert.equal(await dialog.getByLabel('Kerzen', { exact: true }).inputValue(), '4h');
+  // new bots go by the market cycle; this one by the entries as before
+  assert.equal(await dialog.getByLabel('Wie er lernt', { exact: true }).inputValue(), 'cycle');
+  assert.ok(await dialog.getByLabel('Kerzen', { exact: true }).isHidden());
+  await dialog.getByLabel('Wie er lernt', { exact: true }).selectOption('patterns');
+  await dialog.getByLabel('Kerzen', { exact: true }).selectOption('4h');
   assert.ok(/Frei im Wallet: [\d.,]+ USDC/.test(await dialog.innerText()), 'freies USDC unter dem Budget');
   await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
   const learnBot = await added(botsBefore + 1);
@@ -5661,6 +5738,33 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     await moveTo(tickBeforeStop);
     await moveTo(tick50BeforeStop, 50);
     ok(`Lern-Trader mit echtem Geld (Level Trader, automatisch): Kauf von WETH für ${formatUnits(spent, 6)} USDC (25 % von 750 $), Stopp nach 1 % Rückgang, alles verkauft, Verlust ${(afterSell.profitUsd ?? 0).toFixed(2)} $ im Kapital und als echter Trade im Buch`);
+  }
+
+  // by the market cycle: the old bot switches with one tap, starts a new book and shows the phase, its mistakes and what
+  // it tried against them on twelve coins
+  {
+    cycleCandles = true;
+    const traderCard = card(learnBot.id);
+    await until('Umstellen angeboten', async () => (await traderCard.locator('.cycle-switch').count()) === 1, 20);
+    await traderCard.getByRole('button', { name: 'Umstellen' }).click();
+    await until('umgestellt', async () => (await savedBots()).some((entry) => entry.id === learnBot.id && (entry as { method?: string }).method === 'cycle'), 20);
+    await until('Marktphase auf der Karte', async () => (await traderCard.locator('.cycle-phase .cycle-row').count()) === 2, 150);
+    const text = (await traderCard.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    assert.match(text, /Erfahrung mit genau dieser Phase: [+−][\d,]+ % in den 10 Tagen danach/i, text);
+    assert.match(text, /Aus Fehlern lernen/i);
+    assert.match(text, /\d+ Verluste?, im Schnitt/, text);
+    assert.equal(await traderCard.locator('.cycle-switch').count(), 0);
+    const learner = parseLearner((await storage())[`botlearn/${learnBot.id}`], Date.now());
+    assert.ok(learner.cycle && learner.replay!.trades >= 2, JSON.stringify(learner.replay));
+    assert.ok(new Set(apiCalls.filter((call) => /"interval":"1d"/.test(call.body)).map((call) => /"coin":"(\w+)"/.exec(call.body)![1])).size >= 12, 'Lernrunde über zwölf Coins');
+    await traderCard.locator('details', { hasText: 'Was er über Marktphasen weiß' }).first().locator('summary').click();
+    assert.equal(await traderCard.locator('.cycle-cell').count(), 16);
+    await scrollTo(traderCard.locator('.cycle-phase'));
+    await shot('38o-lern-trader-zyklus');
+    await scrollTo(traderCard.locator('.cycle-mistakes'));
+    await shot('38p-lern-trader-fehler');
+    cycleCandles = false;
+    ok(`Lern-Trader nach Marktzyklen: mit einem Tipp umgestellt, neues Buch aus dem Rückblick (${learner.replay!.trades} Trades), Marktphase mit Erfahrung, Karte der Phasen, Ursachen der Verluste und geprüfte Gegenmittel`);
   }
 
   // portfolio trader: only ETH on Base (the other coins have no candles in the test); first on paper with the review of

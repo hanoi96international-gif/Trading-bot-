@@ -15,7 +15,27 @@
 import type { Candle, Timeframe } from './candles.ts';
 import { columns } from './candles.ts';
 import { backtest, entryLevels, netReturn, type Costs, type Trade } from './backtest.ts';
-import { allVariants, FAMILIES, Indicators, signalsFor, variantById, variantName, type Signals, type Style, type Variant } from './strategies.ts';
+import { CYCLE_VARIANT, allVariants, FAMILIES, Indicators, signalsFor, variantById, variantName, type Signals, type Style, type Variant } from './strategies.ts';
+import {
+  CYCLE_MIN_DAYS,
+  CYCLE_RULE,
+  type CycleRule,
+  type CycleSeries,
+  type Experience,
+  type Knowledge,
+  type Lesson,
+  LESSON_COUNT,
+  type MistakeKind,
+  type Phase,
+  REMEDIES,
+  cycleSeries,
+  cycleSignal,
+  experienceOf,
+  mistakeOf,
+  phaseAt,
+  runCycle,
+  stakeOf,
+} from './cycle.ts';
 import { accAdd, accMerge, emptyAcc, deflatedSharpe, kelly, psr, summary, type Acc, type Summary } from './stats.ts';
 
 /** Forgetting per trade (a trade 140 trades ago counts half). */
@@ -85,6 +105,33 @@ export interface LearnerPosition {
   live: boolean;
   /** The filter's guess that this entry wins. */
   p?: number;
+  /** Market cycle: share of the stake used (a wild coin gets less), it counts in the book. */
+  weight?: number;
+}
+
+/** What the learning trader knows when it goes by the market cycle. */
+export interface CycleState {
+  rule: CycleRule;
+  /** Phase after the newest candle, what followed it before, and the coin's volatility a year. */
+  phase?: Phase;
+  experience?: Experience;
+  vol?: number;
+  /** Losing trades of the book by their cause: how many, and the sum of their results. */
+  mistakes: Partial<Record<MistakeKind, [count: number, sum: number]>>;
+  wins: [count: number, sum: number];
+  /** What the bot tried against its frequent mistakes, newest first. */
+  lessons: Lesson[];
+  /** Knowledge behind it: coins, weeks seen since the start, up to when. */
+  coins: number;
+  learnt: number;
+  until: number;
+}
+
+/** What the bot runner brings for the market cycle: Bitcoin's trend by day, the shared knowledge and the tried remedies. */
+export interface CycleInput {
+  market: ReadonlyMap<number, number>;
+  knowledge: Knowledge;
+  remedies: Partial<Record<Lesson['kind'], Omit<Lesson, 'count'>>>;
 }
 
 export interface BookTrade {
@@ -96,6 +143,10 @@ export interface BookTrade {
   ret: number;
   reason: string;
   live: boolean;
+  /** Market cycle: the cause of a loss. */
+  mistake?: MistakeKind;
+  /** Market cycle: its course was looked at. */
+  seen?: boolean;
 }
 
 export interface FilterModel {
@@ -189,6 +240,8 @@ export interface LearnerState {
   replay?: ReplayInfo;
   /** Real-money trading stopped (drawdown of real money too large) until the user starts it again. */
   halted?: string;
+  /** Goes by the market cycle (since 1.70.0); without it by the entries of the library. */
+  cycle?: CycleState;
 }
 
 export function newLearner(now: number, forwardStart = now): LearnerState {
@@ -246,6 +299,7 @@ export function parseLearner(raw: string | undefined, now: number): LearnerState
   state.ownTrades = finite(state.ownTrades);
   state.bookTrades = finite(state.bookTrades);
   state.guessedUntil = finite(state.guessedUntil);
+  if (state.cycle && (!isObject(state.cycle) || !isObject(state.cycle.rule) || !isObject(state.cycle.mistakes) || !Array.isArray(state.cycle.lessons) || !Array.isArray(state.cycle.wins))) return newLearner(now);
   const guesses: Record<string, [number, number]> = {};
   if (isObject(state.guesses))
     for (const [key, g] of Object.entries(state.guesses)) if (Array.isArray(g) && g.length === 2) guesses[key] = [finite(g[0], 0.5), finite(g[1], 0.5)];
@@ -557,9 +611,11 @@ export interface StepOptions {
   /** Largest fall of the book (0,2 = 20 %) a level from Trader up allows. */
   maxDrawdown: number;
   now: number;
+  /** Goes by the market cycle with this (daily candles). */
+  cycle?: CycleInput;
 }
 
-export type ExitWhy = 'signal' | 'time' | 'stop' | 'trail' | 'target';
+export type ExitWhy = 'signal' | 'market' | 'time' | 'stop' | 'trail' | 'target';
 
 export type Decision =
   | { action: 'none'; why: string }
@@ -575,6 +631,8 @@ export type Decision =
       /** With real money, and the share of the budget. */
       live: boolean;
       fraction: number;
+      /** Market cycle: share of the stake (the coin's volatility). */
+      weight?: number;
       why: string;
     }
   | { action: 'exit'; reason: ExitWhy; why: string };
@@ -621,7 +679,9 @@ function decide(state: LearnerState, ind: Indicators, champion: Scored | undefin
 
 /** The level allows real money, the bot has its own trades since it was created and was not stopped. */
 export function mayTradeLive(state: LearnerState): boolean {
-  return state.level >= LIVE_LEVEL && state.ownTrades >= OWN_TRADES_FOR_LIVE && !state.halted;
+  // the cycle's rule was fixed before the bot saw the coin, so its walk over the past needs no proof by own trades (an
+  // entry picked among hundreds does)
+  return state.level >= LIVE_LEVEL && (state.cycle !== undefined || state.ownTrades >= OWN_TRADES_FOR_LIVE) && !state.halted;
 }
 
 function trailStop(pos: LearnerPosition): void {
@@ -653,6 +713,7 @@ export interface StepResult {
  * reached (the app slept) gives an exit too.
  */
 export function learn(state: LearnerState, candles: readonly Candle[], opts: StepOptions): StepResult {
+  if (opts.cycle) return { decision: learnCycle(state, candles, opts, opts.cycle), newForward: 0 };
   const cols = columns(candles);
   const n = cols.length;
   if (n < MIN_CANDLES) return { decision: { action: 'none', why: `Erst ${n} Kerzen da, der Test braucht ${MIN_CANDLES}.` }, newForward: 0 };
@@ -686,7 +747,12 @@ export function learn(state: LearnerState, candles: readonly Candle[], opts: Ste
 export function openPosition(state: LearnerState, decision: EnterDecision, price: number, now: number, live: boolean): LearnerPosition | undefined {
   const variant = variantById(decision.variant);
   if (!variant) return undefined;
-  const levels = entryLevels(price, decision.atr, variant.exits, decision.chartStop, decision.chartTarget);
+  const levels =
+    variant.id === CYCLE_VARIANT.id
+      ? price > 0
+        ? { stop: price * (1 - (state.cycle?.rule.stop ?? CYCLE_RULE.stop)), target: Infinity }
+        : undefined
+      : entryLevels(price, decision.atr, variant.exits, decision.chartStop, decision.chartTarget);
   if (!levels) return undefined;
   state.position = {
     variant: variant.id,
@@ -702,6 +768,7 @@ export function openPosition(state: LearnerState, decision: EnterDecision, price
     maxBars: variant.exits.maxBars,
     live,
     p: decision.p,
+    ...(decision.weight !== undefined ? { weight: decision.weight } : {}),
   };
   return state.position;
 }
@@ -730,7 +797,7 @@ export function closePosition(state: LearnerState, price: number, reason: string
   const trade: BookTrade = { variant: pos.variant, entryAt: pos.entryAt, exitAt: now, entry: pos.entry, exit: price, ret: round(result), reason, live: pos.live };
   state.position = undefined;
   state.book = accAdd(state.book, result, DECAY);
-  state.equity *= 1 + result;
+  state.equity *= 1 + (pos.weight ?? 1) * result;
   state.peak = Math.max(state.peak, state.equity);
   state.maxDrawdown = Math.max(state.maxDrawdown, 1 - state.equity / state.peak);
   state.trades = [trade, ...state.trades].slice(0, KEPT_TRADES);
@@ -821,6 +888,7 @@ export interface ReplayResult {
  * state is where the bot would stand now; a new bot starts from it (its own trades still start at `now`).
  */
 export function replay(candles: readonly Candle[], opts: StepOptions, startAt?: number): ReplayResult {
+  if (opts.cycle) return replayCycle(candles, opts, opts.cycle);
   const cols = columns(candles);
   const n = cols.length;
   const start = Math.max(Math.min(MIN_CANDLES, n - 1), Math.min(n - 1, startAt ?? Math.floor(n / 2)));
@@ -890,5 +958,194 @@ export function replay(candles: readonly Candle[], opts: StepOptions, startAt?: 
   };
   // the open replay position stays: the bot manages it from now on (on paper)
   state.ownTrades = 0;
+  return { state, curve };
+}
+
+// --- the market cycle ---------------------------------------------------------------------------------------------
+
+/** The bot's rule: the measured one, and the remedies for its frequent mistakes that held on many coins. */
+function ruleOf(lessons: readonly Lesson[]): CycleRule {
+  return lessons.reduce<CycleRule>((rule, lesson) => (lesson.adopted ? { ...rule, ...REMEDIES[lesson.kind].change } : rule), { ...CYCLE_RULE });
+}
+
+/** Counts the causes of the losses, and looks up what the remedy for the frequent ones would have done. */
+function review(cycle: CycleState, input: CycleInput): void {
+  const kinds = (Object.keys(REMEDIES) as Lesson['kind'][]).filter((kind) => (cycle.mistakes[kind]?.[0] ?? 0) >= LESSON_COUNT);
+  cycle.lessons = kinds
+    .flatMap((kind) => {
+      const tried = input.remedies[kind];
+      return tried ? [{ ...tried, count: cycle.mistakes[kind]![0] }] : [];
+    })
+    .sort((a, b) => b.count - a.count);
+  cycle.rule = ruleOf(cycle.lessons);
+  cycle.coins = input.knowledge.coins;
+  cycle.learnt = input.knowledge.learnt;
+  cycle.until = input.knowledge.until;
+}
+
+function newCycle(): CycleState {
+  return { rule: { ...CYCLE_RULE }, mistakes: {}, wins: [0, 0], lessons: [], coins: 0, learnt: 0, until: 0 };
+}
+
+function count(cycle: CycleState, ret: number, mistake: MistakeKind | undefined): void {
+  if (mistake) {
+    const [n, sum] = cycle.mistakes[mistake] ?? [0, 0];
+    cycle.mistakes[mistake] = [n + 1, round(sum + ret)];
+  } else cycle.wins = [cycle.wins[0] + 1, round(cycle.wins[1] + ret)];
+}
+
+/** Looks at the course of the trades that closed since the last candle: which of them were mistakes, and why. */
+function studyTrades(state: LearnerState, cycle: CycleState, series: CycleSeries): void {
+  for (const trade of state.trades) {
+    if (trade.variant !== CYCLE_VARIANT.id || trade.seen) continue;
+    let best = 0;
+    let worst = 0;
+    let days = 0;
+    for (let i = 1; i < series.t.length; i++) {
+      // the days that ended while it was open
+      const close = series.t[i]! + TIMEFRAME_DAY;
+      if (close <= trade.entryAt || series.t[i]! > trade.exitAt) continue;
+      days++;
+      best = Math.max(best, series.c[i]! / trade.entry - 1);
+      worst = Math.min(worst, series.c[i]! / (days === 1 ? trade.entry : series.c[i - 1]!) - 1);
+    }
+    trade.seen = true;
+    trade.mistake = mistakeOf({ ret: trade.ret, reason: trade.reason === 'market' ? 'market' : trade.reason === 'stop' ? 'stop' : trade.reason === 'trail' ? 'trail' : 'signal', days, best, worst });
+    count(cycle, trade.ret, trade.mistake);
+  }
+}
+
+const TIMEFRAME_DAY = 86_400_000;
+const averages = (n: number) => (n === 1 ? '1 von 3 Schnitten' : `${n} von 3 Schnitten`);
+
+/** One look at a new daily candle: mistakes, knowledge, then the rule. */
+function learnCycle(state: LearnerState, candles: readonly Candle[], opts: StepOptions, input: CycleInput): Decision {
+  const n = candles.length;
+  if (n < CYCLE_MIN_DAYS) return { action: 'none', why: `Erst ${n} Tageskerzen da, der Zyklus braucht ${CYCLE_MIN_DAYS}.` };
+  const last = candles[n - 1]!;
+  if (last.t <= state.evaluated) return { action: 'none', why: 'Keine neue Kerze.' };
+  const cycle = (state.cycle ??= newCycle());
+  const series = cycleSeries(candles);
+  studyTrades(state, cycle, series);
+  review(cycle, input);
+  const pos = state.position;
+  let exit: Decision | undefined;
+  if (pos) {
+    for (let i = 0; i < n; i++) {
+      if (series.t[i]! <= Math.max(state.evaluated, pos.signalTime)) continue;
+      pos.bars++;
+      if (series.l[i]! <= pos.stop) exit ??= { action: 'exit', reason: pos.trailed ? 'trail' : 'stop', why: 'Der Kurs hat den Stopp erreicht.' };
+      if (series.c[i]! > pos.high) pos.high = series.c[i]!;
+      const trail = cycle.rule.trail > 0 ? pos.high * (1 - cycle.rule.trail) : 0;
+      if (trail > pos.stop) Object.assign(pos, { stop: trail, trailed: true });
+    }
+  }
+  state.evaluated = last.t;
+  const phase = phaseAt(series, input.market, n - 1);
+  cycle.phase = phase;
+  cycle.vol = Number.isFinite(series.vol[n - 1]!) ? round(series.vol[n - 1]!) : undefined;
+  cycle.experience = phase && experienceOf(input.knowledge, phase);
+  return exit ?? decideCycle(state, cycle, series, n - 1);
+}
+
+function decideCycle(state: LearnerState, cycle: CycleState, series: CycleSeries, i: number): Decision {
+  const phase = cycle.phase;
+  if (!phase) return { action: 'none', why: 'Für den Marktzyklus fehlen noch Kerzen (Coin oder Bitcoin).' };
+  const signal = cycleSignal(cycle.rule, phase.up, phase.market);
+  if (state.position) {
+    if (signal === 'exit') return { action: 'exit', reason: 'signal', why: `Der Trend ist gebrochen: Der Kurs liegt nur noch über ${averages(phase.up)}.` };
+    if (signal === 'exit-market') return { action: 'exit', reason: 'market', why: `Bitcoins Zyklus ist gekippt: Er liegt nur noch über ${averages(phase.market)}.` };
+    return { action: 'none', why: 'Hält die Position: Der Zyklus zeigt weiter nach oben.' };
+  }
+  if (signal !== 'enter') {
+    return {
+      action: 'none',
+      why:
+        phase.up < cycle.rule.enter
+          ? `Wartet: Der Coin liegt über ${averages(phase.up)}, gekauft wird ab ${cycle.rule.enter}.`
+          : `Wartet auf Bitcoin: Er liegt über ${averages(phase.market)}, gekauft wird ab 2.`,
+    };
+  }
+  const experience = cycle.experience!;
+  if (experience.weeks >= PHASE_WEEKS && experience.expected <= 0) {
+    return { action: 'none', why: `Der Trend zeigt nach oben, aber diese Marktphase brachte bisher nichts (${experience.weeks} Wochen, im Schnitt ${percent(experience.mean).replace('-', '−')} in 10 Tagen). Der Bot wartet.` };
+  }
+  const weight = round(stakeOf(series.vol[i]!));
+  const live = mayTradeLive(state);
+  return {
+    action: 'enter',
+    variant: CYCLE_VARIANT.id,
+    atr: series.c[i]!,
+    signalTime: series.t[i]!,
+    live,
+    fraction: live ? (LEVELS[state.level]?.stake ?? 0) * weight : 0,
+    weight,
+    why: `Einstieg: Der Coin liegt über ${averages(phase.up)}, Bitcoin über ${averages(phase.market)}${weight < 1 ? `; er schwankt stark, deshalb nur ${percent(weight)} des Einsatzes` : ''}.`,
+  };
+}
+
+/** A phase seen for fewer weeks than this says nothing yet: the rule alone decides. */
+const PHASE_WEEKS = 20;
+
+/** The cycle's rule walked over the coin's past: the book a new bot starts with. The knowledge has no say here: it knows the end. */
+function replayCycle(candles: readonly Candle[], opts: StepOptions, input: CycleInput): ReplayResult {
+  const series = cycleSeries(candles);
+  const n = candles.length;
+  const run = runCycle(series, input.market, CYCLE_RULE, opts.costs.perSide);
+  const first = run.equity[0]?.t ?? series.t[n - 1]!;
+  const state = newLearner(opts.now, first);
+  const cycle = (state.cycle = newCycle());
+  const curve: ReplayResult['curve'] = [];
+  let k = 0;
+  let bestLevel = 0;
+  for (const point of run.equity) {
+    for (; k < run.trades.length && run.trades[k]!.exitT <= point.t; k++) {
+      const trade = run.trades[k]!;
+      const mistake = mistakeOf(trade);
+      state.book = accAdd(state.book, trade.ret, DECAY);
+      state.equity *= 1 + trade.stake * trade.ret;
+      state.peak = Math.max(state.peak, state.equity);
+      state.maxDrawdown = Math.max(state.maxDrawdown, 1 - state.equity / state.peak);
+      state.trades = [{ variant: CYCLE_VARIANT.id, entryAt: trade.entryT, exitAt: trade.exitT, entry: trade.entry, exit: trade.exit, ret: round(trade.ret), reason: trade.reason, live: false, seen: true, ...(mistake ? { mistake } : {}) }, ...state.trades].slice(0, KEPT_TRADES);
+      state.bookTrades++;
+      count(cycle, trade.ret, mistake);
+      updateLevel(state, trade.exitT, opts.maxDrawdown);
+      bestLevel = Math.max(bestLevel, state.level);
+    }
+    curve.push({ t: point.t, equity: round(point.v), level: state.level });
+  }
+  if (run.open) {
+    state.position = {
+      variant: CYCLE_VARIANT.id,
+      entryAt: run.open.entryT,
+      signalTime: series.t[n - 1]!,
+      entry: run.open.entry,
+      stop: run.open.entry * (1 - CYCLE_RULE.stop),
+      target: 0,
+      trail: 0,
+      atr: 0,
+      high: run.open.high,
+      bars: run.open.days,
+      maxBars: 0,
+      live: false,
+      weight: round(run.open.stake),
+    };
+  }
+  state.evaluated = series.t[n - 1]!;
+  review(cycle, input);
+  const phase = phaseAt(series, input.market, n - 1);
+  cycle.phase = phase;
+  cycle.vol = Number.isFinite(series.vol[n - 1]!) ? round(series.vol[n - 1]!) : undefined;
+  cycle.experience = phase && experienceOf(input.knowledge, phase);
+  const from = Math.max(0, series.t.indexOf(first));
+  state.replay = {
+    from: first,
+    to: series.t[n - 1]!,
+    candles: run.equity.length,
+    book: round((curve[curve.length - 1]?.equity ?? 1) - 1),
+    hold: round(series.c[n - 1]! / series.o[from]! - 1),
+    trades: run.trades.length,
+    bestLevel,
+  };
   return { state, curve };
 }

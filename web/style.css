@@ -24,6 +24,11 @@
   color-scheme: dark;
 }
 
+/* what is hidden stays hidden, whatever display its class sets */
+[hidden] {
+  display: none !important;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -7654,4 +7659,251 @@ button.finder-active-chip .icon-svg {
 
 .tax-disclaimer svg {
   flex: none;
+}
+
+/* ---------------------------------------------------------------- basket of a savings plan (1.70.0) */
+.basket-or-token,
+.basket-split {
+  margin: 6px 0;
+}
+
+.basket-editor,
+.basket-card {
+  margin: 10px 0;
+}
+
+.basket-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.basket-colour {
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.c0 { background: #5b8cff; }
+.c1 { background: #f5c542; }
+.c2 { background: #3ccf8e; }
+.c3 { background: #ff6fb7; }
+.c4 { background: #3fd4f7; }
+.c5 { background: #ff9d4d; }
+.c6 { background: #a084ff; }
+.c7 { background: #2ee0c3; }
+.c8 { background: #ff6b6b; }
+.c9 { background: #b9c4dd; }
+.c10 { background: #8fd14f; }
+.c11 { background: #c98bff; }
+
+.basket-name {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.basket-share {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+}
+
+.basket-share input {
+  width: 62px;
+  padding: 8px;
+  text-align: right;
+}
+
+.basket-share input:disabled {
+  border-color: transparent;
+  background: none;
+  color: var(--text);
+  opacity: 1;
+}
+
+.basket-sum {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 34px;
+  color: var(--good);
+}
+
+.basket-sum.warning {
+  color: var(--warn);
+}
+
+.basket-check {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--good-soft);
+  color: var(--good);
+}
+
+.buy-pick.picked {
+  background: var(--good-soft);
+}
+
+.basket-bar {
+  display: flex;
+  gap: 2px;
+  height: 12px;
+  margin: 8px 0;
+  overflow: hidden;
+  border-radius: 6px;
+}
+
+.basket-bar span {
+  flex: 1 1 0;
+  min-width: 2px;
+}
+
+.basket-stand {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.basket-stand li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 0;
+}
+
+.basket-now,
+.basket-of {
+  flex: 0 0 auto;
+  text-align: right;
+}
+
+.basket-of {
+  min-width: 92px;
+}
+
+/* ---------------------------------------------------------------- market cycle of the learning trader (1.70.0) */
+.cycle-phase,
+.cycle-mistakes,
+.cycle-switch {
+  margin: 12px 0;
+}
+
+.cycle-switch {
+  padding: 12px;
+  border: 1px solid var(--accent);
+  border-radius: 14px;
+  background: var(--accent-soft);
+}
+
+.cycle-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+}
+
+.cycle-name {
+  flex: 0 0 74px;
+  font-weight: 600;
+}
+
+.cycle-dots {
+  display: flex;
+  gap: 6px;
+}
+
+.cycle-dot {
+  width: 15px;
+  height: 15px;
+  border: 2px solid var(--line-strong);
+  border-radius: 50%;
+}
+
+.cycle-dot.on {
+  border-color: var(--good);
+  background: var(--good);
+}
+
+.cycle-way.up,
+.cycle-experience .up,
+.cycle-lesson .up,
+.basket-card .up {
+  color: var(--good);
+}
+
+.cycle-way.down,
+.cycle-experience .down,
+.basket-card .down {
+  color: var(--bad);
+}
+
+.cycle-map {
+  display: grid;
+  grid-template-columns: 18px repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  margin: 10px 0;
+}
+
+.cycle-head {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.cycle-cell {
+  display: grid;
+  place-items: center;
+  height: 40px;
+  border: 2px solid transparent;
+  border-radius: 9px;
+  background: rgba(60, 207, 142, calc(0.08 + 0.42 * var(--strength, 0)));
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.cycle-cell.down {
+  background: rgba(255, 107, 107, calc(0.08 + 0.42 * var(--strength, 0)));
+}
+
+.cycle-cell.now {
+  border-color: var(--text);
+}
+
+.cycle-causes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cycle-causes li {
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+}
+
+.cycle-causes p {
+  margin: 3px 0;
+}
+
+.cycle-cause {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cycle-refused {
+  color: var(--muted);
 }
