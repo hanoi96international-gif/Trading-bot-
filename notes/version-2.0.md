@@ -64,6 +64,11 @@ ein Token ohne Antwort galt als leer (Gesamtwert, falscher Geldeingang), erster 
 Beim App-Test aufgefallen und behoben: Käufe aus der Token-Liste, eigenes Geld aus einer Bridge und ein einmaliges „kein Token“ eines Knotens wurden als Geldeingang gemeldet; nach „Wallet entfernen“
 lief die Suche der alten Wallet weiter und verhinderte die der neuen (seitdem startet die Seite dort neu).
 
+## Am virtuellen Handy geprüft (24.12.2026)
+
+Siehe `notes/virtuelles-handy/README.md`: Browser, Unterschrift, Tresor und Update von 1.70.2 laufen auf Android 16. Fünf Fehler nur dort gefunden und behoben. Dazu die Gewinnanzeige nach einem Neustart
+(steckte schon in 1.70.2) und Geldeingänge, die neben eigenen Transaktionen untergingen (`WalletHome.received`, `IncomingWatch.gaps`).
+
 ## Prüfliste für die Test-App am Handy
 
 „Conan Test“ steht neben der echten App und hat eigene Daten. **Nicht die echte Wallet eingeben:** Sonst arbeiten zwei Apps an denselben Positionen.

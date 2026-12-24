@@ -51,6 +51,9 @@ Er bekräftigte: „2.0 erst veröffentlichen wenn alles perfekt ohne Fehler fun
 seinem Okay der Release-Weg unten.
 **Geprüft (24.12.2026):** `npm test` 915, `npm run test:app` 126 ✔ ohne Bildfund, `test:web` 15, `test:guard` 18, `e2e` 40, `uniswap`/`pancake`/`sushi` je 11, `uniswap-v4` 15, `algebra` 2, `e2e:solana` 98,
 Java-Tests, Lint 0, Warnungen 0. Nicht am Gerät: alles in `BrowserPane.java`, Kamera, Links, Kurzbefehle.
+**Virtuelles Handy (Android 16) läuft in der Sandbox,** mit WebView: `notes/virtuelles-handy/README.md`. Vor jeder Änderung am Java-Teil dort prüfen, der App-Test sieht davon nichts. Bestanden: Browser,
+Unterschrift, Tresor, Update von 1.70.2 auf 2.0. Offen bleiben Kamera, Fingerabdruck, Vibration, Kurzbefehle (nur beim Nutzer).
+**Gewinnanzeige:** Bis 1.70.2 konnte ein Neustart Gewinn und Einzahlung verschieben (Token, die im ersten Blick fehlten, galten als ausgezahlt). Seit 2.0 `withUnread` in `worth-history.ts`.
 **Lehre aus dem App-Test:** Eine gekürzte Fassung (Abschnitte weglassen) hilft, schnell nach hinten zu kommen, bricht aber an Stellen ab, die frühere Abschnitte voraussetzen (SOL-Kurs aus dem ETF-Abschnitt,
 Zeilen der Steuertabelle, Zahl der Bots). Vor jeder Vermutung messen: Drei Fehlschläge beim Geldeingang hatten drei verschiedene Ursachen, der vierte lag am Test (Neuladen löschte seine Liste).
 
@@ -87,9 +90,7 @@ Auftrag: eigene Mängelliste nach 1.70.1, „1-8 direkt umsetzen“. Was nicht i
   Netz als Gewinn (alter Wert plus neue Auszahlung), Gas ohne Kurs blieb für immer 0,00 $, Perps-Karte zeigte den Stand vor der Order, „–“ für 0 AERO, „bis Block 142“ statt Uhrzeit, Symbole
   über dem Text. Seitdem prüft `pageFaults` im App-Test jedes Bild; was es findet, sammelt der Lauf bis zum Ende.
 - **Jupiter:** live geprüft (24.12.2026): api.jup.ag hat dieselben Pfade, ohne Schlüssel 5 Anfragen je 10 s, falscher Schlüssel 401, CORS mit `x-api-key` erlaubt. lite-api ging da noch.
-- **Android-Emulator in der Sandbox: bringt nichts für die Seite.** Er läuft ohne KVM (`ANDROID_I_WANT_MY_TCG=yes`, `-accel off`, Start 4 bis 6 min), Installation und Java-Teil gehen (kein
-  Absturz dort), aber die WebView stürzt in jeder App ab, auch in Googles WebView-Shell mit leerer Seite: immer dieselbe Stelle (Chromium entpackt eine eigene PNG-Datei). Android 14
-  (WebView 113) und 16 (133) gleich, auch ohne `pclmulqdq`/`aes` und mit WebView-Optionen. Nicht noch einmal versuchen, außer mit KVM. Die Seite prüft weiter der App-Test in Chromium.
+- **Android-Emulator:** galt hier als aussichtslos (WebView stürzt ab). Gelöst, siehe `notes/virtuelles-handy/README.md`.
 - **Nie mit echtem Geld:** `check:hyperliquid` und `fork:relay` am 24.12.2026 wieder bestanden; `check:privat` geht aus der Sandbox nicht (Knoten nicht freigegeben).
 - **Tests:** `npm test` 883, `npm run test:app` 123 ✔ (`sort -u`), `npm run test:web` 15 ✔, `e2e` 40, `uniswap`/`pancake`/`sushi` je 11, `uniswap-v4` 15, `algebra` 2 (je einmal gezählt), `e2e:solana` 98 ✔,
   Lint 0, Warnungen 0, Zertifikat geprüft. Nicht am Gerät, nicht mit echtem Geld.

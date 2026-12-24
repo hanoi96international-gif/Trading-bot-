@@ -1,0 +1,40 @@
+# Das virtuelle Handy (24.12.2026)
+
+Android 16 läuft in der Cloud-Sandbox **ohne KVM**, mitsamt WebView und unserer App. Damit lässt sich prüfen, was der App-Test in Chromium nicht kann: der Java-Teil (`BrowserPane`, Tresor, Betrugsliste)
+und das Update über eine installierte Version.
+
+## Warum es vorher abstürzte
+
+QEMU im Emulator rechnet **`phaddd xmm, xmm` falsch, wenn Quelle und Ziel gleich sind**. Chromiums schnelle Adler-32-Prüfsumme benutzt genau das. Folge: Eigene PNG-Bilder und der V8-Startstand gelten als
+kaputt, die WebView beendet sich (SIGTRAP), in jeder App. 87 andere Befehle rechnen richtig (verglichen).
+
+Abhilfe: ein Byte in der WebView **des Testgeräts**. In `adler32` steht vor dem schnellen Weg `cmp [x86_cpu_enable_ssse3], 0; je normal`; aus `je` (74) wird `jmp` (eb), dann rechnet sie auf dem normalen Weg.
+Für `system-images;android-36;google_atd;x86_64` (WebView 133.0.6943.137, BuildId `3fed0890…`): `libwebviewchromium.so` liegt unkomprimiert in `webview.apk` ab `0x7b3c000`, das Byte bei `+0x2762937`.
+Andere Fassung: „incorrect data check“ im Code suchen, von dort zur Adler-Funktion gehen. **Unsere APK bleibt unverändert.**
+
+## Ablauf
+
+1. Emulator und Abbild in ein eigenes SDK im Scratchpad laden (13 GB), AVD mit 4 GB RAM. Start: `ANDROID_I_WANT_MY_TCG=yes emulator … -accel off -gpu swiftshader_indirect -qemu -cpu android64,-pclmulqdq,-aes`.
+   Erster Start knapp 15 min, später 4 bis 5 min. `-accel tcg,thread=multi` hängt.
+2. Sobald adb antwortet, **bevor** Android die WebView vorlädt: `adb root`, geänderte `webview.apk` und die Zertifikate mit `mount --bind` einhängen. Zu spät eingehängt laufen die Anzeigeprozesse mit der alten.
+3. Netz: `settings put global http_proxy 10.0.2.2:<port>`, am Rechner ein kleiner Proxy, der Testnamen (`*.conan.example`) selbst beantwortet und den Rest über den Proxy der Session schickt. Nach dem Start fehlt
+   manchmal das WLAN: `svc wifi enable; cmd wifi connect-network AndroidWifi open`.
+4. Hineinsehen: Auf dem Test-System ist die Entwicklersicht der WebView offen (`adb forward tcp:9333 localabstract:webview_devtools_remote_<pid>`, dann CDP). Androids eigene Fenster liest `uiautomator dump`.
+   Bilder gibt es nicht, die ATD-Ausgabe zeichnet nichts.
+5. Alles dauert 50- bis 100-mal so lange wie auf einem Handy: Skripte im Hintergrund laufen lassen und auf Texte warten, nie feste Zeiten.
+
+`browser.mjs`, `wallet.mjs`, `dex.mjs` und `server.mjs` hier sind die Skripte vom 24.12.2026 (Pfade ins Scratchpad anpassen).
+
+## Geprüft (24.12.2026, alles bestanden)
+
+Seite ohne und mit Wallet, Tracker, Betrugsseite direkt und über eine Weiterleitung, Seite nur ohne https, falsches Zertifikat direkt und umgeleitet, langsame Seite (Adresse bleibt bei der sichtbaren), Links für
+andere Apps, Spuren nach dem Schließen, Seed-Phrase getippt, „Wallet erlauben“, Unterschrift abgelehnt und gegeben, Reiter DEXe öffnet fables.fi im eigenen Browser, neue Wallet im Android-Keystore, Neustart, **Update von
+1.70.2 auf 2.0** (Tresor, Einstellungen, Bot, Verlauf). Nicht geprüft: Kamera, Fingerabdruck, Vibration, Kurzbefehle.
+
+## Nur dort gefunden
+
+- Ohne Netz gestartet, fehlte die Betrugsliste und wurde erst nach 15 min wieder geholt; so lange lief alles ungeprüft.
+- Das Einlesen der 480.000 Namen prüfte jeden mit einem Muster (Regex): viele Sekunden Volllast.
+- Ein Eintrag, der sich nicht zeichnen lässt, leerte die ganze App.
+- Das Fenster zum Signieren nannte bei EVM weder Seite noch Konto.
+- Die Positionssuche zeichnete beim Start die ganze Seite über zwanzigmal neu.
