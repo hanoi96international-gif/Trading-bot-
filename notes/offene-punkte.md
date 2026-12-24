@@ -94,9 +94,10 @@ Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Ko
 
 ## 4. Technisch offen (ohne Auftrag), nach Nutzen
 
-**Vorgeschlagen am 24.12.2026, noch ohne Antwort des Nutzers** (Messungen: `notes/bot-ideen/README.md`, Abschnitte 11 bis 15): Verlust-Stop für alle Positionen
-mit einem Schalter, auch für neue; Lohnt-sich-Wächter samt Schwankung für alle EVM-Pools; Wächter für Pools laufender Positionen, die leerlaufen; „Nur prüfen“
-vor einem Kauf. Abgeraten: nach dem Stop von selbst wieder einsteigen, Orders bei Jupiter (fremde Verwahrung), Ausbau des Lern-Traders.
+**Vorgeschlagen am 24.12.2026** (Messungen: `notes/bot-ideen/README.md`, Abschnitte 11 bis 19). Antwort des Nutzers auf die erste Liste (Verlust-Stop für alle, Pool-Wächter,
+Lohnt-sich-Wächter, Schwankung für alle EVM-Pools, „Nur prüfen“): „Gefällt mir irgendwie Nix“, „1 eventuell“ (Verlust-Stop für alle Positionen). Die anderen vier nicht noch einmal vorschlagen.
+Zweite Liste, noch ohne Antwort: „Range automatisch“ bis ±50 %; eigener Korb (Depot-Bot); Widget für den Startbildschirm. Abgeraten: Wiedereinstieg nach dem Stop,
+LP-Autopilot, Funding-Carry mit Aktien, Orders bei Jupiter, Ausbau des Lern-Traders.
 
 Erledigt in 1.60.0: Uniswap-V4-Suche ohne Zeitgrenze, Lücken im Pool-Finder (Seiten der DEXe, Gebühren-Pools von
 Thena/KittenSwap, Fables ohne FABLES, Pool über die Adresse), Kopf des Reiters Pools, Startzeit, Fables-APR in der Web-App, SOL staken, gemessenes Ergebnis am Lern-Trader.

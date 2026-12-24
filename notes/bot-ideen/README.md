@@ -205,6 +205,40 @@ Netto-APR, und „Range automatisch“ nimmt still die Breite vom Start. Auf Sol
 CoW Swap: Limit-Orders ohne Gas beim Aufgeben, TWAP nur mit Safe; Stop-Loss für eine normale Wallet nicht belegt. Jupiter Trigger v2: Das Geld liegt in einem von
 Privy verwahrten Konto, nicht in der eigenen Wallet. Nichts davon gebaut.
 
+## 16. Welche Breite lohnt sich wirklich? Die Bücher von 81 Pools auf Base (24.12.2026)
+
+`pool-buecher.ts` liest aus alten Blöcken einmal am Tag Gebühren je Liquidität (`feeGrowthGlobal`), Rewards des Gauges, Liquidität (200 Tage, etwa 40 s über
+`mainnet.base.org`). `range-breite.mjs <Kapital> <Wochen> <Positionen> <kleinste aktive Liquidität>` spielt jede Breite auf Stundenkerzen durch (Rebalance nach 1 min
+außerhalb, höchstens 6 am Tag, Tausch 0,04 % bei großen, 0,15 % bei kleinen Coins, Gas 0,35 $, eigene Liquidität verdünnt), der bessere Weg aus Gebühren und Staken.
+Kontrolle: Gebühren von WETH/USDC 0,3 % in 200 Tagen 41,3 Mio. $ aus den Büchern, 43,7 Mio. $ bei DefiLlama. **Base macht seit dem 05.11.2026 alle 0,2 s einen Block
+(vorher 2 s): nie Blöcke zählen, immer Zeitstempel lesen** (der erste Versuch war deshalb zehnfach falsch; die App misst die Blockzeit selbst).
+
+27 Wochen, 1.000 $ je Position, gegen Halten derselben Token, aufs Jahr:
+
+| fest ±1,5 % | ±3,5 % | ±5 % | ±10 % | ±20 % | ±35 % | ±50 % | automatisch bis 20 % (heute) | automatisch bis 50 % |
+|---|---|---|---|---|---|---|---|---|
+| −163 % | −89 % | −76 % | −43 % | −19 % | −9 % | −4 % | −16 % | −1 % |
+
+Nur Pools ab 20 Mio. $ aktiver Liquidität: −86, −46, −49, −32, −16, −9, −5, −14, −4 %. In 79 % der Fälle nahm „automatisch“ die breiteste erlaubte Range. In denselben
+Pools war automatisch gegen fest ±5 % je Woche 1,1 bis 1,7 % besser (t 4,8 bis 6,8). **Vorschlag: `AUTO_RANGE_WIDTHS` um 35 und 50 erweitern.** Im Schnitt schlägt keine
+Breite das Halten; einzelne Pools und Wochen schon. Nicht gemessen: Solana, andere Chains, Token ohne Markt auf Hyperliquid.
+
+## 17. LP-Autopilot (sucht sich jede Woche selbst die besten Pools): nicht verlässlich
+
+`lp-autopilot.mjs`: die drei Pools mit der besten geschätzten Netto-APR der Vorwoche, Range automatisch. Je nach Einstellung +56, +36 oder −18 % im Jahr gegen Halten, t höchstens
+1,2: Zufall nicht ausgeschlossen. Nach der höchsten APR gewählt und fest ±5 %: −69 bis −81 %.
+
+## 18. Funding-Carry mit Aktien und Gold: lohnt nicht
+
+`aktien-funding.py`, 120 Tage auf Hyperliquid (xyz), aufs Jahr: NVDA 7,3, GOOGL 7,8, Gold 7,0, Silber 7,5, MU 8,0, TSLA 5,8, S&P 500 2,9, AAPL 0,9 %; BTC 8,2, HYPE 9,7 %. Auf das ganze
+Kapital bleibt davon etwa die Hälfte bis zwei Drittel, vor Kosten: nicht mehr als ein Vault, mit mehr Risiko.
+
+## 19. Eigener Korb aus S&P 500, Gold und BTC: sinnvoll als Bequemlichkeit
+
+`korb.py` (Monatsmittel, S&P 500 mit Dividenden, 0,3 % Kosten), ab 2018, Ausgleich ab 5 Punkten Abweichung: 60/20/20 18,9 % im Jahr bei 29 % Rückgang, 50/20/10 und 20 % Zinsen 14,2 % bei
+19 %, nur S&P 500 13,3 % bei 19 %. Das Plus kommt von BTC und muss sich nicht wiederholen; Monatsmittel zeigen Rückgänge zu klein. Ein Sparplan, der immer das zu Kleine kauft, bringt
+gleich viel wie feste Anteile (2,41- gegen 2,40-fach), hält aber die Anteile ohne Verkauf.
+
 ## Bekannt aus früheren Messungen (CLAUDE.md, Liste G)
 
 Delta-neutral (Short auf Hyperliquid): nicht gebaut. Asymmetrische Range nach Trend: nicht gebaut. Range-Optimierer,
