@@ -59,6 +59,7 @@ import { type EnterDecision, LIVE_LEVEL, OWN_TRADES_FOR_LIVE, parseLearner, seri
 import { unlistedCoinbase } from '../src/app/stock-market.ts';
 import { stockTokenAt } from '../src/stock-tokens.ts';
 import { DEXSCREENER_CHAINS } from '../scripts/dexscreener.mjs';
+import { usMarketOpen } from '../src/buyable.ts';
 import { COINBASE_LAST_NUMBER } from '../src/coinbase-tokens.ts';
 import { parseWorth } from '../src/app/worth-history.ts';
 import { positionResult } from '../src/pnl.ts';
@@ -5002,17 +5003,22 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await shot('30-bots-leer');
   ok('Reiter Bots: Statuskarte „Automatik“ mit Schalter „Bots aktiv“ (Not-Aus), zehn Vorlagen mit „So arbeitet er“');
 
-  // the next such weekday (0 = Sunday) at least two days ahead, for a form's date
-  const dayAt = (weekday: number, hour: number) =>
-    page.evaluate(
-      ([day, at]) => {
-        const date = new Date(Date.now() + 2 * 86_400_000);
-        while (date.getDay() !== day) date.setDate(date.getDate() + 1);
-        const two = (value: number) => String(value).padStart(2, '0');
-        return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(at!)}:07`;
-      },
-      [weekday, hour],
-    );
+  // the next such weekday (0 = Sunday) at least two days ahead, for a form's date; one of the exchange's holidays is left out
+  const dayAt = async (weekday: number, hour: number) => {
+    for (let days = 2; ; days += 7) {
+      const [text, at] = await page.evaluate(
+        ([day, clock, ahead]) => {
+          const date = new Date(Date.now() + ahead! * 86_400_000);
+          while (date.getDay() !== day) date.setDate(date.getDate() + 1);
+          const two = (value: number) => String(value).padStart(2, '0');
+          const local = `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(clock!)}:07`;
+          return [local, new Date(local).getTime()] as const;
+        },
+        [weekday, hour, days],
+      );
+      if (weekday === 0 || weekday === 6 || usMarketOpen(at)) return text;
+    }
+  };
   // a savings plan from the card of a fund: IVVc on Base, which the wallet does not hold
   {
     const autoFirst = await authCount('Bot automatisch handeln lassen');

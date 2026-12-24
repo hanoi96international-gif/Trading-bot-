@@ -189,22 +189,63 @@ export function searchBuyable(tokens: readonly BuyableToken[], query: string, ki
   return words.length ? found.sort((a, b) => rank(a) - rank(b) || b.liquidityUsd - a.liquidityUsd) : found;
 }
 
-/**
- * Whether the exchange in New York trades at a time (Monday to Friday, 9:30 to 16:00 there; holidays are not known).
- * The tokens on shares and funds trade around the clock: outside these hours nothing keeps them at the fund's price.
- */
-export function usMarketOpen(at: number): boolean {
-  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(at));
-  const part = (type: string) => parts.find((entry) => entry.type === type)?.value ?? '';
-  if (part('weekday') === 'Sat' || part('weekday') === 'Sun') return false;
-  const minutes = Number(part('hour')) * 60 + Number(part('minute'));
-  return minutes >= 9 * 60 + 30 && minutes < 16 * 60;
+/** Easter Sunday of a year (Gregorian): month 1 to 12 and day. */
+function easter(year: number): [number, number] {
+  const a = year % 19;
+  const b = Math.floor(year / 100);
+  const c = year % 100;
+  const d = (19 * a + b - Math.floor(b / 4) - Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3) + 15) % 30;
+  const e = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - d - (c % 4)) % 7;
+  const f = d + e - 7 * Math.floor((a + 11 * d + 22 * e) / 451) + 114;
+  return [Math.floor(f / 31), (f % 31) + 1];
 }
 
-/** When the US exchange opens next, to a quarter of an hour (holidays are not known); `at` itself while it is open. */
+/**
+ * The exchange's own calendar in New York: "closed" on its holidays, "short" on the days it closes at 13:00. By its
+ * rules: a holiday on a Saturday is kept on the Friday before (not New Year), one on a Sunday on the Monday after.
+ */
+export function usMarketDay(year: number, month: number, day: number): 'closed' | 'short' | 'open' {
+  const weekday = (m: number, d: number) => new Date(Date.UTC(year, m - 1, d)).getUTCDay();
+  const today = weekday(month, day);
+  if (today === 0 || today === 6) return 'closed';
+  const nth = (m: number, wanted: number, n: number) => 1 + ((wanted - weekday(m, 1) + 7) % 7) + 7 * (n - 1);
+  const kept = (m: number, d: number) => (m === month && ((d === day && today > 0 && today < 6) || (d === day + 1 && today === 5 && !(m === 1 && d === 1)) || (d === day - 1 && today === 1))) as boolean;
+  const good = new Date(Date.UTC(year, easter(year)[0] - 1, easter(year)[1] - 2));
+  const thanks = nth(11, 4, 4);
+  const lastMay = 31 - ((weekday(5, 31) + 6) % 7);
+  const closed =
+    kept(1, 1) ||
+    (month === 1 && day === nth(1, 1, 3)) ||
+    (month === 2 && day === nth(2, 1, 3)) ||
+    (month === good.getUTCMonth() + 1 && day === good.getUTCDate()) ||
+    (month === 5 && day === lastMay) ||
+    kept(6, 19) ||
+    kept(7, 4) ||
+    (month === 9 && day === nth(9, 1, 1)) ||
+    (month === 11 && day === thanks) ||
+    kept(12, 25);
+  if (closed) return 'closed';
+  const short = (month === 7 && day === 3) || (month === 11 && day === thanks + 1) || (month === 12 && day === 24);
+  return short ? 'short' : 'open';
+}
+
+/**
+ * Whether the exchange in New York trades at a time (Monday to Friday, 9:30 to 16:00 there, without its holidays). The
+ * tokens on shares and funds trade around the clock: outside these hours nothing keeps them at the fund's price.
+ */
+export function usMarketOpen(at: number): boolean {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(at));
+  const part = (type: string) => Number(parts.find((entry) => entry.type === type)?.value ?? '0');
+  const kind = usMarketDay(part('year'), part('month'), part('day'));
+  if (kind === 'closed') return false;
+  const minutes = part('hour') * 60 + part('minute');
+  return minutes >= 9 * 60 + 30 && minutes < (kind === 'short' ? 13 : 16) * 60;
+}
+
+/** When the US exchange opens next, to a quarter of an hour; `at` itself while it is open. */
 export function nextUsMarketOpen(at: number): number {
   const step = 15 * 60_000;
   let time = at;
-  for (let i = 0; i < 4 * 24 * 4 && !usMarketOpen(time); i++) time = Math.floor(time / step) * step + step;
+  for (let i = 0; i < 4 * 24 * 5 && !usMarketOpen(time); i++) time = Math.floor(time / step) * step + step;
   return time;
 }

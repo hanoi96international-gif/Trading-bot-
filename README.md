@@ -2326,7 +2326,8 @@ Im Formular des Sparplans oben **„Korb aus mehreren“** wählen:
   anderen, versucht diesen noch zweimal und lässt ihn dann aus; das Geld dafür bleibt im Wallet. Haben Händler nur zu, wartet er bis zur Öffnung, längstens bis zum
   nächsten Termin. Endet die App mitten im Kauf, geht es mit den offenen Teilen weiter, nichts wird doppelt gekauft.
   Bremst ein Dienst (Jupiter erlaubt etwa 60 Anfragen je Minute), macht der Bot Pausen; das zählt nicht als Fehlversuch (ab 1.70.1).
-- **Börsenzeit (ab 1.70.1):** Fällt der erste Kauf in eine Zeit, in der die Börse in New York zu ist, sagt das Formular, welche Token des Korbs das betrifft.
+- **Börsenzeit (ab 1.70.1):** Fällt der erste Kauf in eine Zeit, in der die Börse in New York zu ist, sagt das Formular, welche Token des Korbs das betrifft. Die Feiertage und kurzen Tage der
+  Börse kennt die App (auch beim Sparplan auf einen Token und beim Warten auf Händler).
 - **Karte:** Balken und Liste mit Wert und Anteil jedes Tokens (jetzt und gewünscht), eingezahlt und jetzt wert. Es zählt nur, was dieser Sparplan gekauft hat.
 - Alle Token eines Korbs liegen auf **einer Chain**. Die größte Auswahl hat Solana. Wechselst du die Chain, bleiben die Token, die es dort auch gibt.
 - Kaufgrenze und „Mehr bei Rücksetzern“ gibt es nur für einen einzelnen Token.

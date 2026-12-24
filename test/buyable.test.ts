@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { SOLANA_CHAIN } from '../src/bots.ts';
-import { BUY_KINDS, BUY_MIN_USD, assetAt, assetsOf, buyableTokens, foundCoins, placeOn, placesOf, planPlace, searchBuyable, symbolOn, usMarketOpen } from '../src/buyable.ts';
+import { BUY_KINDS, BUY_MIN_USD, assetAt, assetsOf, buyableTokens, foundCoins, nextUsMarketOpen, placeOn, placesOf, planPlace, searchBuyable, symbolOn, usMarketDay, usMarketOpen } from '../src/buyable.ts';
 import { type RwaLive, type RwaToken, rwaKey } from '../src/rwa.ts';
 
 const at = (n: number) => `0x${n.toString(16).padStart(40, 'a')}`;
@@ -94,4 +94,33 @@ test('Suche bei Jupiter: nur geprüfte Token mit genug Liquidität, keine Dollar
     (_mint, symbol) => symbol === 'USDX',
   );
   assert.deepEqual(found.map((token) => [token.address, token.kind, token.name]), [['gross', 'crypto', 'PENGU'], ['echt', 'crypto', 'Hyperliquid']]);
+});
+
+test('Börse in New York: Feiertage und kurze Tage nach ihren eigenen Regeln', () => {
+  const days = (year: number, kind: string) => {
+    const out: string[] = [];
+    for (let at = Date.UTC(year, 0, 1); new Date(at).getUTCFullYear() === year; at += 86_400_000) {
+      const date = new Date(at);
+      if (date.getUTCDay() % 6 !== 0 && usMarketDay(year, date.getUTCMonth() + 1, date.getUTCDate()) === kind) out.push(`${date.getUTCMonth() + 1}/${date.getUTCDate()}`);
+    }
+    return out.join(' ');
+  };
+  // as the exchange published them
+  assert.equal(days(2024, 'closed'), '1/1 1/15 2/19 3/29 5/27 6/19 7/4 9/2 11/28 12/25');
+  assert.equal(days(2024, 'short'), '7/3 11/29 12/24');
+  assert.equal(days(2025, 'closed'), '1/1 1/20 2/17 4/18 5/26 6/19 7/4 9/1 11/27 12/25');
+  assert.equal(days(2025, 'short'), '7/3 11/28 12/24');
+  assert.equal(days(2026, 'closed'), '1/1 1/19 2/16 4/3 5/25 6/19 7/3 9/7 11/26 12/25');
+  assert.equal(days(2026, 'short'), '11/27 12/24');
+  assert.equal(days(2027, 'closed'), '1/1 1/18 2/15 3/26 5/31 6/18 7/5 9/6 11/25 12/24');
+  // New Year on a Saturday is not kept on the Friday before
+  assert.equal(days(2021, 'closed').includes('12/31'), false);
+  assert.equal(days(2022, 'closed').startsWith('1/17'), true);
+  // Christmas Eve: open at noon in New York, closed from 13:00 on; the next session is Monday's
+  assert.equal(usMarketOpen(Date.UTC(2026, 11, 24, 17)), true);
+  assert.equal(usMarketOpen(Date.UTC(2026, 11, 24, 18, 5)), false);
+  assert.equal(usMarketOpen(Date.UTC(2026, 11, 25, 16)), false);
+  assert.equal(new Date(nextUsMarketOpen(Date.UTC(2026, 11, 24, 18, 5))).toISOString(), '2026-12-28T14:30:00.000Z');
+  // Thursday to Tuesday, the longest break
+  assert.equal(new Date(nextUsMarketOpen(Date.UTC(2027, 6, 2, 21))).toISOString(), '2027-07-06T13:30:00.000Z');
 });
