@@ -1535,7 +1535,9 @@ export class AppUi {
       const partialSet = new Set<string>();
       for (const dex of BOT_DEX_IDS) {
         this.searchingDex = dex;
-        this.update(true);
+        // only the button says which DEX it is: drawing the whole page again some twenty times at every start is a lot of work
+        for (const button of this.main.querySelectorAll('.search-all-positions')) button.textContent = this.searchText();
+        this.update();
         const result = await engine.findPositions(dex);
         for (const label of result.failed) failedSet.add(label);
         for (const label of result.partial) partialSet.add(label);
@@ -1592,10 +1594,13 @@ export class AppUi {
     return h(
       'button',
       { type: 'button', class: 'link search-all-positions', disabled: this.searchingAll, onclick: () => void this.findAndAddAll(false) },
-      this.searchingAll
-        ? `Suche Positionen der Wallet …${this.searchingDex ? ` (${dexInfo(this.searchingDex).name})` : ''}`
-        : 'Positionen der Wallet suchen (alle DEXe, auch gestakte)',
+      this.searchText(),
     );
+  }
+
+  private searchText(): string {
+    if (!this.searchingAll) return 'Positionen der Wallet suchen (alle DEXe, auch gestakte)';
+    return `Suche Positionen der Wallet …${this.searchingDex ? ` (${dexInfo(this.searchingDex).name})` : ''}`;
   }
 
   /** Shows the current state (after each check, every few seconds and when the app comes to the front). */
@@ -2012,7 +2017,6 @@ export class AppUi {
       settings.intervalSeconds,
       this.found,
       this.searchingAll,
-      this.searchingDex,
       this.logShown,
       this.logImportant,
       this.pnlPeriod,

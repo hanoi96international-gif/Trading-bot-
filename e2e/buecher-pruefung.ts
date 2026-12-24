@@ -26,7 +26,14 @@ const STEPS = 20;
 
 export async function checkPoolBooks({ provider, pool, centre, move, reopen, earned, liquidity }: BooksCase): Promise<string> {
   await provider.send('anvil_setCode', [MULTICALL3, MULTICALL3_CODE]);
-  const pass = (hours: number) => provider.send('anvil_mine', [`0x${((hours * HOUR) / BLOCK_SECONDS).toString(16)}`, `0x${BLOCK_SECONDS.toString(16)}`]);
+  // one second a block whatever the machine is busy with: Algebra's fee follows the time between the swaps
+  const steady = () => provider.send('anvil_setBlockTimestampInterval', [1]);
+  const pass = async (hours: number) => {
+    await provider.send('anvil_removeBlockTimestampInterval', []);
+    await provider.send('anvil_mine', [`0x${((hours * HOUR) / BLOCK_SECONDS).toString(16)}`, `0x${BLOCK_SECONDS.toString(16)}`]);
+    await steady();
+  };
+  await steady();
   await move(centre - 40);
   await move(centre + 20);
   await pass(4);
@@ -69,8 +76,8 @@ export async function checkPoolBooks({ provider, pool, centre, move, reopen, ear
   const [whole] = await new PoolBooks({ now: clock }).growth('31337', node, [{ ...pool, tickSpacing: undefined }]);
   assert.equal(whole?.near, undefined);
   const times = got(whole!).map((amount, side) => amount / real[side]!);
-  // (how much more depends on how long the blocks were, and so on how busy the machine is)
-  assert.ok(Math.min(...times) > 3, `der ganze Zähler zählt die Ausreißer mit (${times.join(', ')})`);
+  if (process.env.BUECHER) console.log('Verhältnis', times);
+  assert.ok(Math.min(...times) > 5, `der ganze Zähler zählt die Ausreißer mit (${times.join(', ')})`);
 
   // a node without: the app's own readings of then and now
   const kept = new Map<string, string>();
