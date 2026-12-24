@@ -3,7 +3,7 @@
 // needs no other signer, calls only the known programs of its source) and simulated on the chain: the wallet's
 // accounts afterwards must show at most the amount spent, at least the minimum received, no new delegate or owner.
 import { formatUnits } from 'ethers';
-import { decodeBase64 } from '../solana/base.ts';
+import { decodeBase64, encodeBase58, encodeBase64 } from '../solana/base.ts';
 import { SolanaGuardError, checkMessage, checkSimulation, messageFee } from '../solana/guard.ts';
 import {
   ASSOCIATED_TOKEN_PROGRAM,
@@ -17,8 +17,10 @@ import {
   TOKEN_PROGRAM,
   WSOL_MINT,
   associatedTokenAddress,
+  parseTokenAccount,
 } from '../solana/programs.ts';
 import { sendAndConfirm } from '../solana/rpc.ts';
+import { type RfqDeal, type RfqOrder, SolanaRfqError, checkRfqMessage, parseRfqOrder, withAmountOut } from '../solana/rfq.ts';
 import {
   type Instruction,
   type ParsedTransaction,
@@ -30,6 +32,7 @@ import {
   unsignedTransaction,
   MAX_TRANSACTION_BYTES,
 } from '../solana/tx.ts';
+import { sleep } from '../timers.ts';
 import type { Requester } from './relay.ts';
 import { type RelayClient, type RelaySolanaStep, relaySolanaStep } from './relay.ts';
 import { JUPITER_API, type SolanaHolding, type SolanaWallet, simulationText } from './solana-wallet.ts';
@@ -43,7 +46,7 @@ export const RAYDIUM_ROUTER = 'routeUGWgWzqBWFcrCfv8tritsqukccJPu3q5GPP3xS';
 export const RELAY_DEPOSIT_PROGRAM = '99vQwtBwYtrqqD9YSXbdum3KBdxPAVxYTaQ3cfnJSrN2';
 const BASE_PROGRAMS = [SYSTEM_PROGRAM, COMPUTE_BUDGET_PROGRAM, ASSOCIATED_TOKEN_PROGRAM, TOKEN_PROGRAM, TOKEN_2022_PROGRAM, MEMO_PROGRAM, MEMO_PROGRAM_V1];
 /** Programs each source may call directly (what they call inside is up to these audited routers). */
-export const SOURCE_PROGRAMS: Record<SolanaSwapSource, ReadonlySet<string>> = {
+export const SOURCE_PROGRAMS: Record<Exclude<SolanaSwapSource, 'traders'>, ReadonlySet<string>> = {
   jupiter: new Set([...BASE_PROGRAMS, JUPITER_PROGRAM]),
   raydium: new Set([...BASE_PROGRAMS, RAYDIUM_ROUTER]),
   relay: new Set([...BASE_PROGRAMS, JUPITER_PROGRAM, RELAY_DEPOSIT_PROGRAM]),
@@ -53,10 +56,22 @@ const JUPITER_MAX_PRIORITY_LAMPORTS = 1_000_000;
 /** Cap of what a swap may cost in SOL beyond the amount: fee and up to three new token accounts (Token-2022 ones are bigger). */
 const MAX_ACCOUNT_RENT = 9_000_000n;
 
-export type SolanaSwapSource = 'jupiter' | 'raydium' | 'relay';
-export const SOURCE_NAMES: Record<SolanaSwapSource, string> = { jupiter: 'Jupiter', raydium: 'Raydium', relay: 'Relay' };
+/** `traders`: a market maker's fixed price over Jupiter (src/solana/rfq.ts). */
+export type SolanaSwapSource = 'jupiter' | 'raydium' | 'relay' | 'traders';
+export const SOURCE_NAMES: Record<SolanaSwapSource, string> = { jupiter: 'Jupiter', raydium: 'Raydium', relay: 'Relay', traders: 'Händler' };
+/** Jupiter's other ways, left out when only the traders are asked. */
+const POOL_ROUTERS = 'metis,iris,dflow,okx';
+/** A trader's trade is known by the wallet's own signature until it is found on the chain (see `SolanaTrader.find`). */
+export const OWN_SIGNATURE = 'rfq:';
+/** The answer to a signed offer comes once it is settled. */
+const EXECUTE_TIMEOUT_MS = 60_000;
+/** An offer is dead this long after its end (the chain's clock runs a little behind). */
+const AFTER_EXPIRY_MS = 20_000;
 
-export class SolanaSwapError extends Error {}
+export class SolanaSwapError extends Error {
+  /** Nobody else trades the token and the traders are closed right now (the US exchange is). */
+  closed?: boolean;
+}
 
 export interface SolanaSwapQuote {
   source: SolanaSwapSource;
@@ -65,6 +80,8 @@ export interface SolanaSwapQuote {
   priceImpactPct?: number;
   /** DEXes of the route ("Orca, Raydium CLMM"). */
   route?: string;
+  /** Traders: what both sides are worth at the market (dollars). A token without a pool has no other good price. */
+  usd?: { in: number; out: number };
   /** What the source needs to build the transaction. */
   data: unknown;
 }
@@ -137,6 +154,8 @@ export class SolanaTrader {
     private readonly wallet: SolanaWallet,
     private readonly requester: Requester | undefined,
     private readonly relay: RelayClient,
+    /** Pause between two looks for a trader's trade on the chain. */
+    private readonly settleEveryMs = 2_500,
   ) {}
 
   get available(): boolean {
@@ -160,7 +179,7 @@ export class SolanaTrader {
   }
 
   /** Asks all sources at once; throws only if none has an offer. */
-  async prepare(input: SolanaHolding, outputMint: string, amount: bigint, slippageBps: number): Promise<SolanaSwapPlan> {
+  async prepare(input: SolanaHolding, outputMint: string, amount: bigint, slippageBps: number, options: { traders?: boolean } = {}): Promise<SolanaSwapPlan> {
     if (outputMint === input.mint || apiMint(outputMint) === apiMint(input.mint)) throw new SolanaSwapError('Von und Zu sind derselbe Token.');
     if (amount <= 0n) throw new SolanaSwapError('Der Betrag muss größer als 0 sein.');
     if (amount > input.amount) throw new SolanaSwapError('So viel hat die Wallet nicht.');
@@ -186,6 +205,8 @@ export class SolanaTrader {
       ['jupiter', () => this.jupiterQuote(input.mint, outputMint, amount, slippageBps)],
       ['raydium', () => this.raydiumQuote(input.mint, outputMint, amount, slippageBps)],
       ['relay', () => this.relayQuote(input.mint, outputMint, amount, slippageBps)],
+      // not for the positions' bot: it follows its swaps by their id, which a trader's trade only has afterwards
+      ...(options.traders ? ([['traders', () => this.tradersQuote(input.mint, outputMint, amount, slippageBps)]] as [SolanaSwapSource, () => Promise<SolanaSwapQuote>][]) : []),
     ];
     const results = await Promise.allSettled(sources.map(([, ask]) => ask()));
     const quotes: SolanaSwapQuote[] = [];
@@ -194,7 +215,16 @@ export class SolanaTrader {
       if (result.status === 'fulfilled') quotes.push(result.value);
       else failed.push({ source: sources[i][0], reason: shortReason(result.reason) });
     });
-    if (!quotes.length) throw new SolanaSwapError(`Kein Angebot: ${failed.map((f) => `${SOURCE_NAMES[f.source]} ${f.reason}`).join('; ')}`);
+    if (!quotes.length) {
+      const closed = results.some((result) => result.status === 'rejected' && result.reason instanceof SolanaRfqError && result.reason.closed);
+      const error = new SolanaSwapError(
+        closed
+          ? 'Diesen Token kaufen und verkaufen auf Solana nur Händler, und die handeln gerade nicht (nur zu den Zeiten der US-Börse, Mo–Fr etwa 15:30 bis 22 Uhr).'
+          : `Kein Angebot: ${failed.map((f) => `${SOURCE_NAMES[f.source]} ${f.reason}`).join('; ')}`,
+      );
+      if (closed) error.closed = true;
+      throw error;
+    }
     quotes.sort((a, b) => (a.outAmount === b.outAmount ? 0 : a.outAmount > b.outAmount ? -1 : 1));
     const uiIn = input.amount > 0n ? (input.uiAmount * Number(amount)) / Number(input.amount) : 0;
     // a scaled token (xStocks) shows more than the account holds: the factor from the holding itself
@@ -241,6 +271,30 @@ export class SolanaTrader {
     return parseJupiterQuote(await this.api('GET', `${JUPITER_API}/swap/v1/quote?${query}`));
   }
 
+  /** An order at the traders; with `taker` (a wallet that has the amount) it comes with the transaction to sign. */
+  private async tradersOrder(inputMint: string, outputMint: string, amount: bigint, taker?: string): Promise<RfqOrder> {
+    const query = new URLSearchParams({
+      inputMint: apiMint(inputMint),
+      outputMint: apiMint(outputMint),
+      amount: amount.toString(),
+      ...(taker ? { taker } : {}),
+      excludeRouters: POOL_ROUTERS,
+    });
+    try {
+      return parseRfqOrder(await this.api('GET', `${JUPITER_API}/ultra/v1/order?${query}`));
+    } catch (error) {
+      // an error status names the same reasons as an answer without an offer
+      if (error instanceof SolanaSwapError && !(error instanceof SolanaRfqError)) return parseRfqOrder({ error: error.message });
+      throw error;
+    }
+  }
+
+  private async tradersQuote(inputMint: string, outputMint: string, amount: bigint, slippageBps: number): Promise<SolanaSwapQuote> {
+    const order = await this.tradersOrder(inputMint, outputMint, amount);
+    // a fixed price; the minimum only counts when a new offer is asked for right before signing
+    return { source: 'traders', outAmount: order.outAmount, minOut: (order.outAmount * BigInt(10_000 - slippageBps)) / 10_000n, route: 'fester Preis über Jupiter', ...(order.usd ? { usd: order.usd } : {}), data: undefined };
+  }
+
   private async raydiumQuote(inputMint: string, outputMint: string, amount: bigint, slippageBps: number): Promise<SolanaSwapQuote> {
     const query = new URLSearchParams({
       inputMint: apiMint(inputMint),
@@ -270,8 +324,14 @@ export class SolanaTrader {
   }
 
   /** Builds the transaction of a quote (fresh blockhash where the app builds it). */
-  private async build(quote: SolanaSwapQuote, plan: SolanaSwapPlan): Promise<{ transaction: ParsedTransaction; lastValidBlockHeight: number }> {
+  private async build(quote: SolanaSwapQuote, plan: SolanaSwapPlan): Promise<{ transaction: ParsedTransaction; lastValidBlockHeight: number; order?: RfqOrder }> {
     const address = this.wallet.address;
+    if (quote.source === 'traders') {
+      const order = await this.tradersOrder(plan.input.mint, plan.output.mint, plan.input.amount, address);
+      if (!order.transaction || !order.requestId) throw new SolanaSwapError('Der Händler liefert keine Transaktion.');
+      const height = await this.wallet.rpc.blockHeight();
+      return { transaction: parseTransaction(decodeBase64(order.transaction)), lastValidBlockHeight: height + 150, order };
+    }
     if (quote.source === 'jupiter') {
       const answer = (await this.api('POST', `${JUPITER_API}/swap/v1/swap`, {
         quoteResponse: quote.data,
@@ -385,32 +445,55 @@ export class SolanaTrader {
   }
 
   /** Builds, checks and simulates one quote; returns what it would do. */
-  async check(quote: SolanaSwapQuote, plan: SolanaSwapPlan): Promise<{ transaction: ParsedTransaction; lastValidBlockHeight: number; received: bigint; costLamports: bigint }> {
+  async check(
+    quote: SolanaSwapQuote,
+    plan: SolanaSwapPlan,
+  ): Promise<{ transaction: ParsedTransaction; lastValidBlockHeight: number; received: bigint; costLamports: bigint; order?: RfqOrder; expireAt?: number }> {
     const built = await this.build(quote, plan);
     const address = this.wallet.address;
+    const traders = quote.source === 'traders';
+    let deal: RfqDeal | undefined;
     try {
-      checkMessage(built.transaction.message, address, SOURCE_PROGRAMS[quote.source]);
+      if (quote.source === 'traders') deal = await this.checkTraders(built.transaction, quote, plan);
+      else checkMessage(built.transaction.message, address, SOURCE_PROGRAMS[quote.source]);
     } catch (error) {
       if (error instanceof SolanaGuardError) throw new SolanaSwapError(error.message);
       throw error;
     }
     const watched = await this.wallet.watchList(built.transaction.message, this.candidates(plan));
     const before = await this.wallet.rpc.accounts(watched);
-    const unsigned = serializeTransaction(
-      built.transaction.signatures.map(() => new Uint8Array(64)),
-      built.transaction.messageBytes,
-    );
-    const simulation = await this.wallet.rpc.simulate(unsigned, watched);
+    const simulated = (messageBytes: Uint8Array) =>
+      this.wallet.rpc.simulate(
+        serializeTransaction(
+          built.transaction.signatures.map(() => new Uint8Array(64)),
+          messageBytes,
+        ),
+        watched,
+      );
+    let simulation = await simulated(built.transaction.messageBytes);
+    let minimum = quote.minOut;
+    if (simulation.err && deal) {
+      // the trader does not have it in stock and gets it after the signature: looked at with what is there (or none).
+      // The real one stays all or nothing: without its token the trader's part fails, and with it the payment
+      const [account] = await this.wallet.rpc.accounts([deal.stock]);
+      const there = account ? (parseTokenAccount(account.data)?.amount ?? 0n) : 0n;
+      const smaller = there < deal.out ? withAmountOut(built.transaction.messageBytes, plan.input.amount, deal.out, there) : undefined;
+      if (smaller) {
+        simulation = await simulated(smaller);
+        minimum = there;
+      }
+    }
     if (simulation.err) throw new SolanaSwapError(`Simulation scheitert: ${simulationText(simulation.err, simulation.logs)}`);
     const inputIsSol = plan.input.mint === NATIVE_SOL;
-    const networkFee = messageFee(built.transaction.message);
+    // a trader pays the fee itself
+    const networkFee = traders ? 0n : messageFee(built.transaction.message);
     let result: ReturnType<typeof checkSimulation>;
     try {
       result = checkSimulation(watched, before, simulation.accounts, {
         owner: address,
-        programs: SOURCE_PROGRAMS[quote.source],
+        programs: quote.source === 'traders' ? new Set() : SOURCE_PROGRAMS[quote.source],
         spend: { mint: inputIsSol ? undefined : plan.input.mint, amount: plan.input.amount },
-        receive: { mint: plan.output.mint === NATIVE_SOL ? undefined : plan.output.mint, minimum: quote.minOut },
+        receive: { mint: plan.output.mint === NATIVE_SOL ? undefined : plan.output.mint, minimum },
         maxSolCost: networkFee + MAX_ACCOUNT_RENT,
         networkFee,
       });
@@ -422,7 +505,65 @@ export class SolanaTrader {
     const received =
       plan.output.mint === NATIVE_SOL ? result.solChange + spentSol + networkFee : (result.tokenChanges.get(plan.output.mint) ?? 0n);
     const costLamports = -(result.solChange + spentSol) + (plan.output.mint === NATIVE_SOL ? received : 0n);
-    return { transaction: built.transaction, lastValidBlockHeight: built.lastValidBlockHeight, received, costLamports: costLamports > 0n ? costLamports : 0n };
+    return {
+      transaction: built.transaction,
+      lastValidBlockHeight: built.lastValidBlockHeight,
+      // a trader's price is fixed: exactly this arrives, or nothing happens
+      received: deal?.out ?? received,
+      costLamports: costLamports > 0n ? costLamports : 0n,
+      ...(built.order ? { order: built.order, expireAt: deal?.expireAt } : {}),
+    };
+  }
+
+  /** The offer is exactly what it says (src/solana/rfq.ts). */
+  private async checkTraders(transaction: ParsedTransaction, quote: SolanaSwapQuote, plan: SolanaSwapPlan): Promise<RfqDeal> {
+    const inputNative = plan.input.mint === NATIVE_SOL;
+    const program = inputNative ? TOKEN_PROGRAM : (await this.wallet.rpc.mintInfo(plan.input.mint))?.program;
+    if (!program) throw new SolanaSwapError('Der Token zum Zahlen ließ sich nicht lesen.');
+    return checkRfqMessage(transaction.message, {
+      owner: this.wallet.address,
+      input: { mint: apiMint(plan.input.mint), program, native: inputNative, amount: plan.input.amount },
+      output: { mint: apiMint(plan.output.mint), program: plan.output.program, native: plan.output.mint === NATIVE_SOL, minimum: quote.minOut },
+      accounts: this.candidates(plan),
+      tables: await this.wallet.lookupTables(transaction.message),
+      now: Math.floor(Date.now() / 1000),
+    });
+  }
+
+  /**
+   * Hands the offer, signed by this wallet, back to Jupiter: the trader signs last and it goes out. Its id is known only
+   * then. Without a clear answer the chain decides: after the offer's end it cannot be settled any more. Returns the
+   * id, or undefined when nothing was traded.
+   */
+  private async settleTraders(signed: Uint8Array, own: string, order: RfqOrder, expireAt: number, onStatus?: (text: string) => void): Promise<string | undefined> {
+    let answer: { status?: string; signature?: string } | undefined;
+    try {
+      const response = await this.requester!({ method: 'POST', url: `${JUPITER_API}/ultra/v1/execute`, body: JSON.stringify({ signedTransaction: encodeBase64(signed), requestId: order.requestId }) }, EXECUTE_TIMEOUT_MS);
+      answer = JSON.parse(response.body) as typeof answer;
+    } catch {
+      // no answer: it may have gone out all the same
+    }
+    onStatus?.('Warte auf die Bestätigung der Chain …');
+    const { rpc } = this.wallet;
+    const until = expireAt * 1000 + AFTER_EXPIRY_MS;
+    for (let failures = 0; ; ) {
+      try {
+        const known = answer?.signature ? await rpc.landed(answer.signature) : undefined;
+        const found = known ? { signature: answer!.signature!, err: known.err } : await rpc.signedBy(this.wallet.address, own);
+        if (found) return found.err ? undefined : found.signature;
+        failures = 0;
+        if (Date.now() > until) return undefined;
+      } catch {
+        // the node does not answer: nobody knows yet (a bot looks again later)
+        if (Date.now() > until && ++failures > 5) throw new SolanaSwapError('Keine Bestätigung vom Knoten. Bitte im Wallet nachsehen, bevor du es noch einmal versuchst.');
+      }
+      await sleep(this.settleEveryMs);
+    }
+  }
+
+  /** What became of a trade with a trader, found by the wallet's own signature (`OWN_SIGNATURE` …). */
+  async find(sent: string): Promise<{ signature: string; err: unknown } | undefined> {
+    return this.wallet.rpc.signedBy(this.wallet.address, sent.slice(OWN_SIGNATURE.length), 40);
   }
 
   /**
@@ -448,6 +589,15 @@ export class SolanaTrader {
         continue;
       }
       onStatus?.(`Sende über ${SOURCE_NAMES[quote.source]} …`);
+      if (checked.order) {
+        const signed = this.wallet.signOwn(checked.transaction);
+        const own = encodeBase58(parseTransaction(signed).signatures[1]!);
+        onSigned?.({ signature: OWN_SIGNATURE + own, lastValidBlockHeight: checked.lastValidBlockHeight, received: checked.received });
+        const signature = await this.settleTraders(signed, own, checked.order, checked.expireAt!, onStatus);
+        if (signature) return { signature, source: quote.source, received: checked.received, costLamports: checked.costLamports };
+        reasons.push(`${SOURCE_NAMES[quote.source]}: das Angebot kam nicht zustande, es ist nichts abgegangen`);
+        continue;
+      }
       const signed = this.wallet.sign(checked.transaction);
       onSigned?.({ signature: transactionId(signed), lastValidBlockHeight: checked.lastValidBlockHeight, received: checked.received });
       const signature = await sendAndConfirm(this.wallet.rpc, signed, checked.lastValidBlockHeight, onStatus);

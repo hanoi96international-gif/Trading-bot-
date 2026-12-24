@@ -176,6 +176,27 @@ export interface SolanaBotChoice {
   stable: boolean;
 }
 
+/** Dollars both sides of a swap are worth: the market's by the trader's offer, else by Jupiter's prices. */
+function planWorth(plan: SolanaSwapPlan): { usdIn?: number; usdOut?: number } {
+  const best = plan.quotes[0]!;
+  if (best.usd) return { usdIn: best.usd.in, usdOut: best.usd.out };
+  const { output: out } = plan;
+  return {
+    ...(plan.input.usd !== undefined ? { usdIn: plan.input.usd } : {}),
+    ...(out.usdPrice !== undefined ? { usdOut: Number(formatUnits(best.outAmount, out.decimals)) * (out.uiMultiplier ?? 1) * out.usdPrice } : {}),
+  };
+}
+
+/** What a swap costs against the market, to see before it runs (nothing where a price is missing or seems wrong). */
+function costBox(usdIn: number | undefined, usdOut: number | undefined): HTMLElement | null {
+  if (usdIn === undefined || usdOut === undefined || !(usdIn > 0)) return null;
+  const cost = usdIn - usdOut;
+  const share = (cost / usdIn) * 100;
+  if (share < 0) return null;
+  const text = `Kostet etwa ${money(cost)} (${share.toLocaleString('de-DE', { maximumFractionDigits: 2 })}\u00a0%)`;
+  return h('p', { class: `solana-cost${share >= 1 ? ' high' : ''}` }, text);
+}
+
 export class SolanaView {
   /** Goes up with every change, part of the page's signature. */
   version = 0;
@@ -1233,7 +1254,7 @@ export class SolanaView {
     this.plan = undefined;
     this.bump();
     trader
-      .prepare(holding, this.form.to, raw, this.form.slippageBps)
+      .prepare(holding, this.form.to, raw, this.form.slippageBps, { traders: true })
       .then((plan) => {
         this.plan = plan;
       })
@@ -1251,7 +1272,7 @@ export class SolanaView {
     if (!plan) return null;
     const best = plan.quotes[0];
     const out = plan.output;
-    const usdOut = out.usdPrice !== undefined ? Number(formatUnits(best.outAmount, out.decimals)) * (out.uiMultiplier ?? 1) * out.usdPrice : undefined;
+    const { usdIn, usdOut } = planWorth(plan);
     const choice = this.choices().find((entry) => entry.mint === out.mint);
     return h(
       'div',
@@ -1264,6 +1285,10 @@ export class SolanaView {
         usdOut !== undefined ? h('span', { class: 'small muted' }, ` ≈ ${money(usdOut)}`) : null,
       ),
       h('p', { class: 'small muted' }, `Mindestens ${units(best.minOut, out.decimals, out.uiMultiplier)} ${out.symbol} · bester Weg: ${SOURCE_NAMES[best.source]}${best.route ? ` (${best.route})` : ''}`),
+      costBox(usdIn, usdOut),
+      best.source === 'traders'
+        ? h('p', { class: 'small muted' }, 'Fester Preis eines Händlers, gilt etwa eine Minute; beim Tauschen holt die App ihn frisch und prüft ihn. Der Händler zahlt die Gebühr des Netzes.')
+        : null,
       best.priceImpactPct !== undefined && best.priceImpactPct > 1
         ? h('p', { class: 'small warning' }, `Preiswirkung ${best.priceImpactPct.toLocaleString('de-DE', { maximumFractionDigits: 2 })} %: der Pool ist für diesen Betrag dünn.`)
         : null,
@@ -1301,7 +1326,13 @@ export class SolanaView {
       [
         h('p', {}, `${units(plan.input.amount, plan.input.decimals, plan.input.uiMultiplier)} ${plan.input.symbol}${plan.input.usd !== undefined ? ` (≈ ${money(plan.input.usd)})` : ''}`),
         h('p', {}, '→ ', h('strong', {}, `${units(best.outAmount, out.decimals, out.uiMultiplier)} ${out.symbol}`), ` (mindestens ${units(best.minOut, out.decimals, out.uiMultiplier)})`),
-        h('p', { class: 'small muted' }, `Über ${SOURCE_NAMES[best.source]}. Vor dem Senden simuliert die App die Transaktion auf der Chain und prüft, dass nicht mehr abgeht und mindestens das Minimum ankommt. Gebühr meist unter 0,001 SOL; ein neues Token-Konto kostet einmalig ≈ 0,002 SOL.`),
+        costBox(planWorth(plan).usdIn, planWorth(plan).usdOut),
+        h(
+          'p',
+          { class: 'small muted' },
+          `Über ${SOURCE_NAMES[best.source]}. Vor dem Senden simuliert die App die Transaktion auf der Chain und prüft, dass nicht mehr abgeht und mindestens das Minimum ankommt. ` +
+            (best.source === 'traders' ? 'Die Gebühr zahlt der Händler; ein neues Token-Konto kostet einmalig ≈ 0,002 SOL.' : 'Gebühr meist unter 0,001 SOL; ein neues Token-Konto kostet einmalig ≈ 0,002 SOL.'),
+        ),
       ],
       'Tauschen',
       () => {

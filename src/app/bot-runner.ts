@@ -102,6 +102,7 @@ import {
   type CarryBot,
   withRisk,
 } from '../bots.ts';
+import { nextUsMarketOpen } from '../buyable.ts';
 import type { PositionResult } from '../pnl.ts';
 import { HYPERCORE_ID, SOLANA_RELAY_ID, chainInfo, chainLabel } from '../chains.ts';
 import { type SolanaBotWallet, SolanaShort, type SolanaSigned } from './solana-bot.ts';
@@ -299,6 +300,8 @@ class CoreRefusal extends BotError {}
 
 /** Nothing to do now, for a reason the bot tells once a day (too little in the wallet, a limit): no failure. */
 class BotSkip extends Error {}
+/** The traders of a token are closed: looked at again when they open. */
+class BotClosed extends BotSkip {}
 /** The tokens of a move are no longer in the wallet: most likely an earlier try opened the position already. */
 class MoveGone extends Error {}
 
@@ -1044,6 +1047,8 @@ export class BotRunner {
       this.online(bot, state);
     } catch (error) {
       if (error instanceof BotSkip) {
+        // (on a holiday they stay closed in the exchange's usual hours: every half hour)
+        if (error instanceof BotClosed) state.retryAt = Math.max(nextUsMarketOpen(now), now + 30 * 60_000);
         state.note = error.message;
         this.tellOnce(bot, state, error.message, now);
         this.online(bot, state);
@@ -5682,6 +5687,7 @@ export class BotRunner {
         onShortage?.();
         throw new BotSkip(error.message);
       }
+      if (error instanceof SolanaSwapError && error.closed) throw new BotClosed(`${error.message} Der Bot holt es nach, sobald sie wieder handeln.`);
       throw error instanceof SolanaSwapError ? new BotError(error.message) : error;
     }
     const { transferFeeBps } = await solana.token(tokenOut.token);
@@ -5689,7 +5695,9 @@ export class BotRunner {
       throw new BotError(`${tokenOut.symbol} behält ${percentText(transferFeeBps / 100)} von jeder Bewegung: Über ${percentText(MAX_TRANSFER_FEE_BPS / 100)} kauft der Bot nicht.`);
     }
     const best = plan.quotes[0]!;
-    this.checkLoss(shownAmount(amount, tokenIn), shownAmount(best.outAmount, tokenOut), slippagePercent, usdIn, usdOut);
+    // (a trader's offer brings the market's value of both sides: a token without a pool has only an old price)
+    const got = shownAmount(best.outAmount, tokenOut);
+    this.checkLoss(shownAmount(amount, tokenIn), got, slippagePercent, best.usd ? best.usd.in / shownAmount(amount, tokenIn) : usdIn, best.usd ? best.usd.out / got : usdOut);
     return {
       amountIn: amount,
       quoteOut: best.outAmount,
@@ -5718,20 +5726,20 @@ export class BotRunner {
     const capped = limitUsd > 0 && wholeUsd !== undefined && wholeUsd > limitUsd;
     const raw = capped ? (whole * BigInt(Math.floor((limitUsd / wholeUsd) * 1e9))) / 1_000_000_000n : whole;
     const paidUsd = capped ? limitUsd : wholeUsd;
-    const known = async (out: number) => ({
-      doubtful: await this.priceDoubt(chainId, tokenOut, paidUsd, usdOut !== undefined ? out * usdOut : undefined),
+    const known = async (out: number, market?: { in: number; out: number }) => ({
+      doubtful: !market && (await this.priceDoubt(chainId, tokenOut, paidUsd, usdOut !== undefined ? out * usdOut : undefined)),
       paid: shownAmount(raw, inMeta),
       symbolIn: inMeta.symbol,
       capped,
       out,
       symbolOut: outMeta.symbol,
-      ...(paidUsd !== undefined && usdOut !== undefined ? { paidUsd, gotUsd: out * usdOut } : {}),
+      ...(market ? { paidUsd: market.in, gotUsd: market.out } : paidUsd !== undefined && usdOut !== undefined ? { paidUsd, gotUsd: out * usdOut } : {}),
       maxLossPercent: maxLossPercent(slippagePercent),
     });
     if (chainId === SOLANA_RELAY_ID) {
       const [plan, { transferFeeBps }] = await Promise.all([this.solana().probe(tokenIn, tokenOut, raw, slippagePercent), this.solana().token(tokenOut)]);
       const best = plan.quotes[0]!;
-      return { ...(await known(shownAmount(best.outAmount, outMeta))), gasTooHigh: false, way: `${SOURCE_NAMES[best.source]}${best.route ? ` (${best.route})` : ''}`, ...(transferFeeBps ? { transferFeeBps } : {}), note: 'Dazu kommt auf Solana weniger als 1 Cent Gebühr, beim ersten Kauf eines Tokens einmal etwa 0,002 SOL Pfand für sein Konto.' };
+      return { ...(await known(shownAmount(best.outAmount, outMeta), best.usd)), gasTooHigh: false, way: `${SOURCE_NAMES[best.source]}${best.route ? ` (${best.route})` : ''}`, ...(transferFeeBps ? { transferFeeBps } : {}), note: 'Dazu kommt auf Solana weniger als 1 Cent Gebühr, beim ersten Kauf eines Tokens einmal etwa 0,002 SOL Pfand für sein Konto.' };
     }
     const plan = await this.hooks.trader.prepareSwap({
       chainId,

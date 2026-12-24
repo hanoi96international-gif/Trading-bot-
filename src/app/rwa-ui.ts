@@ -25,6 +25,7 @@ import {
   type RwaMarketRow,
   type RwaLive,
   type RwaSolanaRow,
+  type RwaTraders,
   type RwaSort,
   type RwaToken,
   geckoPoolUrl,
@@ -105,6 +106,13 @@ const HL_FIRST = 10;
 const HL_MORE = 25;
 /** Below this volume of a day the last price of a token on HyperCore can be days old (a perp follows its oracle). */
 const HL_QUIET_USD = 1_000;
+
+/** What traders take for a token without a pool, for its card. */
+function tradersText(traders: RwaTraders): string {
+  const hours = traders.hours ? 'nur zu US-Börsenzeiten, Mo–Fr etwa 15:30 bis 22 Uhr' : '';
+  const cost = traders.lossPercent !== undefined ? `kaufen und wieder verkaufen kostet etwa ${num(traders.lossPercent, 2)}\u00a0%` : '';
+  return ` zum festen Preis (${[cost, hours].filter(Boolean).join(', ')})`;
+}
 
 export class EtfView {
   /** Changes when the list should be drawn again (part of the tab's signature). */
@@ -743,9 +751,10 @@ export class EtfView {
       h(
         'span',
         {},
-        h('strong', {}, `Solana: ${compact(solana.liquidityUsd)}`),
-        dexes.length ? ` Liquidität (${dexes.join(', ')})` : ' Liquidität',
-        solana.live ? null : h('span', { class: 'muted' }, ` · Stand ${RWA_SNAPSHOT_DATE.split('-').reverse().join('.')}`),
+        // no pool: traders name a fixed price
+        h('strong', {}, solana.traders ? 'Solana: Händler' : `Solana: ${compact(solana.liquidityUsd)}`),
+        solana.traders ? tradersText(solana.traders) : dexes.length ? ` Liquidität (${dexes.join(', ')})` : ' Liquidität',
+        solana.live && !solana.traders ? null : h('span', { class: 'muted' }, ` · Stand ${RWA_SNAPSHOT_DATE.split('-').reverse().join('.')}`),
       ),
       h(
         'button',
@@ -757,16 +766,18 @@ export class EtfView {
         },
         'Auf Solana kaufen',
       ),
-      h(
-        'button',
-        {
-          type: 'button',
-          class: 'small-button etf-solana-pools',
-          'aria-label': `Pools mit ${token.symbol} auf Solana`,
-          onclick: () => this.hooks.solanaPools(token, solana.address),
-        },
-        'Pools auf Solana',
-      ),
+      solana.traders
+        ? null
+        : h(
+            'button',
+            {
+              type: 'button',
+              class: 'small-button etf-solana-pools',
+              'aria-label': `Pools mit ${token.symbol} auf Solana`,
+              onclick: () => this.hooks.solanaPools(token, solana.address),
+            },
+            'Pools auf Solana',
+          ),
     );
   }
 
@@ -849,7 +860,7 @@ export class EtfView {
     const best: RwaMarketRow | undefined = markets[0];
     const issuer = RWA_ISSUERS[token.issuer];
     // the chain's sign, the price and the explorer are those of the place where it is traded most
-    const place = !best || (solana && solana.liquidityUsd > best.liquidityUsd) ? RWA_SOLANA : best.chainId;
+    const place = !best || (solana && (solana.liquidityUsd > best.liquidityUsd || (solana.traders && best.liquidityUsd < MIN_POOL_USD))) ? RWA_SOLANA : best.chainId;
     const evmPrice = markets.find((market) => market.priceUsd !== undefined)?.priceUsd;
     const price = place === RWA_SOLANA ? (solana?.priceUsd ?? evmPrice) : (evmPrice ?? solana?.priceUsd);
     const stat = (label: string, value: string, className = '') =>
@@ -914,14 +925,16 @@ export class EtfView {
       token.basket ? this.basketLine(token) : null,
       token.formerly ? h('p', { class: 'small muted etf-renamed' }, `Früher ${token.formerly}: Name und Ticker hat der Anbieter geändert.`) : null,
       chainRows.length ? h('ul', { class: 'etf-markets', 'aria-label': 'Chains' }, ...chainRows) : null,
-      solana && solana.liquidityUsd > 0 ? this.solanaLine(token, solana) : null,
+      solana && (solana.liquidityUsd > 0 || solana.traders) ? this.solanaLine(token, solana) : null,
       hasPool
         ? this.yieldBox(token)
         : h(
             'p',
             { class: 'small etf-untraded' },
             icon('info'),
-            `Noch kein DEX-Pool ${entry.liquidityUsd > 0 ? `mit nennenswerter Liquidität (der größte hat ${compact(entry.liquidityUsd)})` : 'auf den Chains der App'}: hier nicht zu kaufen. Ausgabe und Handel über ${issuer.name}` +
+            solana?.traders
+              ? 'Kein Pool, also auch kein Ertrag aus Gebühren. Kaufen und verkaufen geht auf Solana zum festen Preis eines Händlers, einmalig oder als Sparplan.'
+              : `Noch kein DEX-Pool ${entry.liquidityUsd > 0 ? `mit nennenswerter Liquidität (der größte hat ${compact(entry.liquidityUsd)})` : 'auf den Chains der App'}: hier nicht zu kaufen. Ausgabe und Handel über ${issuer.name}` +
               (issuer.url ? ` (${issuer.url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')})` : '') +
               '; sobald es einen Pool gibt, zeigt die App ihn hier.',
           ),
@@ -936,7 +949,7 @@ export class EtfView {
               'Kaufen',
             )
           : null,
-        tradable || (solana && solana.liquidityUsd >= MIN_POOL_USD)
+        tradable || (solana && (solana.liquidityUsd >= MIN_POOL_USD || solana.traders))
           ? h(
               'button',
               { type: 'button', class: `${tradable ? 'secondary ' : ''}small-button etf-plan`, 'aria-label': `Sparplan für ${token.symbol}`, onclick: () => this.hooks.savingsPlan(token) },

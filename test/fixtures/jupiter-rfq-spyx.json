@@ -1,0 +1,55 @@
+{
+ "inputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+ "outputMint": "XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W",
+ "inAmount": "100000000",
+ "outAmount": "13446836",
+ "otherAmountThreshold": "13446836",
+ "swapMode": "ExactIn",
+ "slippageBps": 0,
+ "priceImpactPct": "-0.00098153401072726",
+ "routePlan": [
+  {
+   "percent": 100,
+   "bps": 10000,
+   "usdValue": 99.9643296933921,
+   "swapInfo": {
+    "ammKey": "FkaLnX17cXZGyeu3kZGdHCNdFMJJzBrPPYVvd18B3MZp",
+    "label": "JupiterZ",
+    "inputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    "outputMint": "XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W",
+    "inAmount": "100000000",
+    "outAmount": "13446836"
+   }
+  }
+ ],
+ "feeMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+ "feeBps": 10,
+ "transaction": "AgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAIACA7bLUpqBQ4P0q/ky8l7KeLCNH/7JhMB/LebjLbvVk4vj36MCIdgv94d3c8ywX8gm4JC7lKq8TH6zYjQ6ixtCwbyVaCsa0iQZJXz5BW3CYCVtZThenyXlTiYHWUC8kRd38iCV3+8fQCLN2aKynP6hn+ECpftEnYFjro7uZlv5QLTuY4n00PHtapQSgVEwCvMdyfhnxWinFPBmtih7vnnnVD90+qM9aysqM0FIHUSF1xDzvVKXdme3iCha1UlNzjzl9wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMGRm/lIRcy/+ytunLDm+e8jOW7xfcSayxDmzpAAAAABt324ddloZPZy+FGzut5rBy0he1fWzeROoz1hX7/AKkG3fbh7nWP3hhCXbzkbM3athr8TYO5DSf+vfko2KGL/Afo3CzeeyOg10P48SdrZX2KnuoGlQumeo0wM8U8TN5PSlhJ+3Kju+kf3FsOalf2PFoctFsgZ6btDKzTY5XIoQKMlyWPTiSJ8bs9ECkUjg2DC1oTmdr/EIQEjnvY2+n4Wcb6evO+2606PWXzaqvJdDGxu+TC0vbg5HymAgNFL11hGP6YWXJ/952GZNIPDq2M1SHqeY2ayAow3kpZq1u8COcEBwAJAyUAAAAAAAAABwAFAkANAwAMBgECAQoGCQEBCwsBAAUEAgMNCAoJBiWoYLejXAoooADh9QUAAAAAtC7NAAAAAAAwYCxrAAAAAAoAAAAAAA==",
+ "gasless": true,
+ "jitOptimized": false,
+ "signatureFeeLamports": 10000,
+ "signatureFeePayer": "FkaLnX17cXZGyeu3kZGdHCNdFMJJzBrPPYVvd18B3MZp",
+ "prioritizationFeeLamports": 8,
+ "prioritizationFeePayer": "FkaLnX17cXZGyeu3kZGdHCNdFMJJzBrPPYVvd18B3MZp",
+ "rentFeeLamports": 754475,
+ "rentFeePayer": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+ "requestId": "01a2a556-eb76-76e4-ae2e-44442aaf5e8a",
+ "swapType": "rfq",
+ "router": "jupiterz",
+ "guaranteedPrice": true,
+ "quoteId": "341309c6-f840-5a14-bb42-4705e4c4c634",
+ "maker": "FkaLnX17cXZGyeu3kZGdHCNdFMJJzBrPPYVvd18B3MZp",
+ "taker": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+ "expireAt": "1798070320",
+ "platformFee": {
+  "feeBps": 10,
+  "feeMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+ },
+ "inUsdValue": 99.9643296933921,
+ "outUsdValue": 99.86621130393848,
+ "swapUsdValue": 99.9643296933921,
+ "priceImpact": -0.09815340107272601,
+ "mode": "manual",
+ "transactionVersion": 0,
+ "totalTime": 482
+}

@@ -450,16 +450,18 @@ export class SolanaWallet {
 
   /** Every account the transaction can write: its writable static keys and those of its lookup tables. */
   async writableAccounts(message: ParsedMessage): Promise<string[]> {
-    let tables: LookupTable[] = [];
-    if (message.lookups.length) {
-      const addresses = message.lookups.map((lookup) => lookup.table);
-      const accounts = await this.rpc.accounts(addresses);
-      tables = addresses.flatMap((address, i) => {
-        const table = accounts[i] ? parseLookupTable(address, accounts[i]!.data) : undefined;
-        return table ? [table] : [];
-      });
-    }
-    return [...writableAccounts(message, tables)];
+    return [...writableAccounts(message, await this.lookupTables(message))];
+  }
+
+  /** The address lookup tables a transaction uses, read from the chain (one that cannot be read is missing). */
+  async lookupTables(message: ParsedMessage): Promise<LookupTable[]> {
+    if (!message.lookups.length) return [];
+    const addresses = message.lookups.map((lookup) => lookup.table);
+    const accounts = await this.rpc.accounts(addresses);
+    return addresses.flatMap((address, i) => {
+      const table = accounts[i] ? parseLookupTable(address, accounts[i]!.data) : undefined;
+      return table ? [table] : [];
+    });
   }
 
   /** Signs a transaction that was checked before (only the wallet's own code calls this). */

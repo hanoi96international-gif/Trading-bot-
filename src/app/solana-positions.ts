@@ -419,6 +419,8 @@ export interface SolanaJob {
   /** Exit into a dollar token the pair does not have: dollars the swaps brought so far, and sides that stay as they are. */
   dollars?: number;
   kept?: ('A' | 'B')[];
+  /** Exit: dollars of one raw unit of A and B as last read, for the result when the app was restarted in between. */
+  unitUsd?: { a: number; b: number };
   /** Exit: why (a protection fired), for the log. */
   reason?: string;
   /**
@@ -1293,18 +1295,18 @@ export class SolanaPositions {
    * The last value of a position the app closes: what came out of it (raw A and B, after the swaps, with the bot's rest),
    * at the prices of its last reading. Rewards in other tokens count too; the fees in SOL are costs.
    */
-  private recordExit(slot: SolanaSlot, a: bigint, b: bigint, dollars = 0): void {
+  private recordExit(slot: SolanaSlot, a: bigint, b: bigint, job?: Pick<SolanaJob, 'dollars' | 'unitUsd'>): void {
     const view = this.views.get(slot.id) ?? this.lastViews.get(slot.id);
     const stats = slot.stats;
-    if (!stats?.samples.length || !view || view.tokenA.usdPrice === undefined || view.tokenB.usdPrice === undefined) return;
-    const worth = (token: TokenSide, raw: bigint) => Number(formatUnits(raw, token.decimals)) * (token.uiMultiplier ?? 1) * token.usdPrice!;
-    const other = view.rewards.filter((reward) => reward.mint !== view.tokenA.mint && reward.mint !== view.tokenB.mint).reduce((sum, reward) => sum + (reward.usd ?? 0), 0);
+    const unit = unitUsdOf(view) ?? job?.unitUsd;
+    if (!stats?.samples.length || !unit) return;
+    const other = (view?.rewards ?? []).filter((reward) => view && reward.mint !== view.tokenA.mint && reward.mint !== view.tokenB.mint).reduce((sum, reward) => sum + (reward.usd ?? 0), 0);
     if (slot.costs !== undefined && this.solUsd !== undefined) {
       stats.gas += (Number(slot.costs) / 1e9) * this.solUsd;
       stats.gasEth += Number(slot.costs) / 1e9;
       slot.costs = undefined;
     }
-    const last = sampleOf(stats, worth(view.tokenA, a) + worth(view.tokenB, b) + dollars + other, this.now());
+    const last = sampleOf(stats, Number(a) * unit.a + Number(b) * unit.b + (job?.dollars ?? 0) + other, this.now());
     stats.samples.push(last);
     this.values.set(slot.id, last);
   }
@@ -3017,6 +3019,7 @@ export class SolanaPositions {
   }
 
   private startExit(slot: SolanaSlot, asked: SolanaExitAsk): void {
+    const unitUsd = unitUsdOf(this.views.get(slot.id) ?? this.lastViews.get(slot.id));
     slot.job = {
       kind: 'exit',
       step: 'withdraw',
@@ -3026,6 +3029,7 @@ export class SolanaPositions {
       ...(asked.to ? { to: asked.to } : {}),
       ...(asked.reason ? { reason: asked.reason } : {}),
       ...(asked.move && asked.back ? { move: asked.move, back: asked.back } : {}),
+      ...(unitUsd ? { unitUsd } : {}),
     };
     slot.leftoverA = undefined;
     slot.leftoverB = undefined;
@@ -3778,6 +3782,8 @@ export class SolanaPositions {
       const info = mints.get(mint)!;
       return price === undefined ? undefined : Number(formatUnits(raw, info.decimals)) * (info.uiMultiplier ?? 1) * price;
     };
+    const [unitA, unitB] = [worth(pool.mintA, 1n), worth(pool.mintB, 1n)];
+    if (unitA !== undefined && unitB !== undefined) job.unitUsd = { a: unitA, b: unitB };
     const symbol = from === WSOL_MINT ? 'SOL' : (infos.get(from)?.symbol ?? from.slice(0, 4));
     const refuse = (plan: Awaited<ReturnType<SolanaTrader['prepare']>>) => {
       const pays = worth(from, amount);
@@ -4212,7 +4218,7 @@ export class SolanaPositions {
     this.hooks.log((job.kind === 'create' && !job.move) || job.kind === 'increase' ? 'info' : 'meldung', `${label}: ${done}`, label);
     if (!slot.mint || job.closed) {
       // nothing was opened (create without a deposit, or the old position is closed and no new one): the slot goes
-      if (job.kind === 'exit') this.recordExit(slot, big(job.budgetA), big(job.budgetB), job.dollars);
+      if (job.kind === 'exit') this.recordExit(slot, big(job.budgetA), big(job.budgetB), job);
       this.archive(slot, done);
       this.slots = this.slots.filter((entry) => entry !== slot);
       this.forget(slot.id);
@@ -4220,6 +4226,13 @@ export class SolanaPositions {
       if (job.kind === 'exit' || job.move) this.hooks.notify?.(`${label}: ${done}`);
     } else if (job.move) this.hooks.notify?.(`${label}: ${done}`);
   }
+}
+
+/** Dollars of one raw unit of both tokens of a position, if both have a price. */
+function unitUsdOf(view: SolanaPositionView | undefined): { a: number; b: number } | undefined {
+  if (!view || view.tokenA.usdPrice === undefined || view.tokenB.usdPrice === undefined) return undefined;
+  const unit = (token: TokenSide) => (Number(formatUnits(1n, token.decimals)) * (token.uiMultiplier ?? 1) * token.usdPrice!);
+  return { a: unit(view.tokenA), b: unit(view.tokenB) };
 }
 
 function percentText(value: number): string {

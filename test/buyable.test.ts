@@ -13,7 +13,7 @@ test('buyable: everything of the tab "ETF" and the coins of the token list, no s
     assert.ok(tokens.length > 20, `${chainId}: ${tokens.length}`);
     const addresses = tokens.map((entry) => (chainId === SOLANA_CHAIN ? entry.address : entry.address.toLowerCase()));
     assert.equal(new Set(addresses).size, addresses.length, `${chainId}: jede Adresse einmal`);
-    assert.ok(tokens.every((entry) => entry.chainId === chainId && BUY_KINDS.includes(entry.kind) && entry.liquidityUsd >= BUY_MIN_USD));
+    assert.ok(tokens.every((entry) => entry.chainId === chainId && BUY_KINDS.includes(entry.kind) && (entry.liquidityUsd >= BUY_MIN_USD || (chainId === SOLANA_CHAIN && entry.traders))));
     assert.ok(tokens.every((entry, index) => index === 0 || tokens[index - 1]!.liquidityUsd >= entry.liquidityUsd), 'die größte Liquidität zuerst');
     assert.ok(!tokens.some((entry) => ['USDC', 'USDT', 'USDG'].includes(entry.symbol)), 'kein Stablecoin');
   }

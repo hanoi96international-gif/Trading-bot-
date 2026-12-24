@@ -5,7 +5,7 @@ import { NATIVE as NATIVE_TOKEN } from '../bots.ts';
 import type { SolLend } from '../solana/lending.ts';
 import { NATIVE_SOL, SOL_DECIMALS, WSOL_MINT } from '../solana/programs.ts';
 import { SOLANA_DOLLARS, type SolanaPositions } from './solana-positions.ts';
-import { SOURCE_NAMES, type SolanaSwapPlan, type SolanaTrader } from './solana-swap.ts';
+import { OWN_SIGNATURE, SOURCE_NAMES, type SolanaSwapPlan, type SolanaTrader } from './solana-swap.ts';
 import type { SolanaHolding, SolanaWallet } from './solana-wallet.ts';
 
 /** SOL that always stays in the wallet: fees, and the rent of token accounts and of the positions' bot. */
@@ -120,7 +120,7 @@ export class SolanaBotWallet {
           : 'Zu wenig SOL für die Gebühren auf Solana (etwa 0,004 SOL müssen da sein).',
       );
     }
-    return this.need().trader.prepare(holding, tokenOut === NATIVE_TOKEN ? NATIVE_SOL : tokenOut, amount, Math.round(slippagePercent * 100));
+    return this.need().trader.prepare(holding, tokenOut === NATIVE_TOKEN ? NATIVE_SOL : tokenOut, amount, Math.round(slippagePercent * 100), { traders: true });
   }
 
   /** What a swap would bring now, whatever the wallet holds: nothing is sent. */
@@ -128,7 +128,7 @@ export class SolanaBotWallet {
     const paid = await this.token(tokenIn);
     const uiAmount = (Number(amount) / 10 ** paid.decimals) * paid.multiplier;
     const holding: SolanaHolding = { mint: paid.mint, symbol: paid.symbol, decimals: paid.decimals, amount, uiAmount, accounts: [], verified: true };
-    return this.need().trader.prepare(holding, tokenOut === NATIVE_TOKEN ? NATIVE_SOL : tokenOut, amount, Math.round(slippagePercent * 100));
+    return this.need().trader.prepare(holding, tokenOut === NATIVE_TOKEN ? NATIVE_SOL : tokenOut, amount, Math.round(slippagePercent * 100), { traders: true });
   }
 
   /** Sends the swap; `signed` is called just before it goes out. */
@@ -149,9 +149,19 @@ export class SolanaBotWallet {
 
   /** What became of a signed swap: through, failed or expired (nothing moved), or still open. */
   async outcome(sent: { signature: string; lastValidBlockHeight: number }): Promise<'done' | 'nothing' | 'open'> {
-    const { rpc } = this.need().wallet;
+    const { wallet, trader } = this.need();
+    const { rpc } = wallet;
     // the height first: a transaction not found after its last block will not come any more
     const height = await rpc.blockHeight();
+    if (sent.signature.startsWith(OWN_SIGNATURE)) {
+      // a trader's trade: its id is the trader's signature, so it is found by the wallet's own
+      const found = await trader.find(sent.signature);
+      if (found) {
+        sent.signature = found.signature;
+        return found.err ? 'nothing' : 'done';
+      }
+      return height > sent.lastValidBlockHeight + 30 ? 'nothing' : 'open';
+    }
     const status = await rpc.status(sent.signature);
     if (status?.err) return 'nothing';
     if (status?.confirmed) return 'done';

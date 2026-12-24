@@ -2833,6 +2833,7 @@ console.log('\n=== Stablecoin-Wächter ===');
   await gotoTab('Übersicht');
   assert.equal(await alarm.count(), 0, 'die Warnung ist weg');
   usdcMarket = undefined;
+  await gotoTab('Positionen');
   ok('Stablecoin-Wächter: USDC bei 0,94 $ steht rot auf der Übersicht mit den betroffenen Positionen und dem Weg hinaus, eine Quelle allein löst nichts auf, Grenzen einstellbar, Entwarnung bei 1 $');
 }
 

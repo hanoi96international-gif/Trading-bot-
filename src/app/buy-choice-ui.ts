@@ -84,7 +84,7 @@ export function buySearch(tokens: () => readonly BuyableToken[], place: () => st
       },
       h('span', { class: 'nav-icon' }, buyAvatar(token)),
       h('span', { class: 'nav-main' }, h('strong', {}, token.symbol), h('span', { class: 'small muted' }, notes.join(' · '))),
-      token.liquidityUsd > 0 ? h('span', { class: `token-pick-side small${token.liquidityUsd < BUY_THIN_USD ? ' warning' : ''}` }, `Liq. ${compact(token.liquidityUsd)}`) : null,
+      token.traders ? h('span', { class: 'token-pick-side small' }, token.traders.hours ? 'Händler, Börsenzeit' : 'Händler') : token.liquidityUsd > 0 ? h('span', { class: `token-pick-side small${token.liquidityUsd < BUY_THIN_USD ? ' warning' : ''}` }, `Liq. ${compact(token.liquidityUsd)}`) : null,
     );
   };
   const draw = () => {

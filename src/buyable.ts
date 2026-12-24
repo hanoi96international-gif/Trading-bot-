@@ -3,7 +3,7 @@
 // list (src/token-list.ts). Matched by address only, like everywhere: anyone can make a token with a fund's name.
 import { getAddress } from 'ethers';
 import { SOLANA_CHAIN } from './bots.ts';
-import { RWA_ISSUERS, RWA_SOLANA, RWA_TOKENS, type RwaLive, type RwaToken, rwaKey, rwaPoolCategory, rwaSearchText } from './rwa.ts';
+import { RWA_ISSUERS, RWA_SOLANA, RWA_TOKENS, type RwaLive, type RwaToken, type RwaTraders, rwaKey, rwaPoolCategory, rwaSearchText } from './rwa.ts';
 import { stockTokens } from './stock-tokens.ts';
 import { issuerName, listedTokens } from './token-list.ts';
 
@@ -32,6 +32,8 @@ export interface BuyableToken {
   /** Name of who issues it; none for coins. */
   issuer?: string;
   liquidityUsd: number;
+  /** Solana, no pool: traders sell it over Jupiter. */
+  traders?: RwaTraders;
   /** The entry of the tab "ETF" it belongs to. */
   asset?: RwaToken;
   /** CoinGecko's logo of a coin of the token list. */
@@ -53,21 +55,22 @@ export function assetsOf(found: readonly RwaToken[] = []): readonly RwaToken[] {
 }
 
 /** The place of an entry on a chain of the bots: its address and liquidity there (live where the app has read it). */
-export function placeOn(token: RwaToken, chainId: string, live?: ReadonlyMap<string, RwaLive>): { address: string; liquidityUsd: number } | undefined {
+export function placeOn(token: RwaToken, chainId: string, live?: ReadonlyMap<string, RwaLive>): { address: string; liquidityUsd: number; traders?: RwaTraders } | undefined {
   const place = chainId === SOLANA_CHAIN ? token.solana : token.chains.find((chain) => chain.chainId === chainId);
   if (!place) return undefined;
   const now = live?.get(rwaKey(chainId === SOLANA_CHAIN ? RWA_SOLANA : chainId, place.address));
   return {
     address: chainId === SOLANA_CHAIN ? place.address : getAddress(place.address),
     liquidityUsd: now?.liquidityUsd ?? place.liquidityUsd,
+    ...('traders' in place && place.traders ? { traders: place.traders } : {}),
   };
 }
 
 /** The chains of the bots an entry trades on, the most liquid first. */
-export function placesOf(token: RwaToken, live?: ReadonlyMap<string, RwaLive>): { chainId: string; address: string; liquidityUsd: number }[] {
+export function placesOf(token: RwaToken, live?: ReadonlyMap<string, RwaLive>): { chainId: string; address: string; liquidityUsd: number; traders?: RwaTraders }[] {
   return [...token.chains.map((chain) => chain.chainId), ...(token.solana ? [SOLANA_CHAIN] : [])]
     .map((chainId) => ({ chainId, ...placeOn(token, chainId, live)! }))
-    .filter((place) => place.liquidityUsd >= BUY_MIN_USD)
+    .filter((place) => place.liquidityUsd >= BUY_MIN_USD || place.traders)
     .sort((a, b) => b.liquidityUsd - a.liquidityUsd);
 }
 
@@ -75,8 +78,8 @@ export function placesOf(token: RwaToken, live?: ReadonlyMap<string, RwaLive>): 
  * Where a savings plan for an entry starts: on the chain with the most of the wallet's stablecoins among those deep
  * enough, else where it trades most. `dollars` tells the stablecoins the wallet holds on a chain.
  */
-export function planPlace(places: readonly { chainId: string; address: string; liquidityUsd: number }[], dollars: (chainId: string) => number): { chainId: string; address: string } | undefined {
-  const deep = places.filter((place) => place.liquidityUsd >= BUY_THIN_USD);
+export function planPlace(places: readonly { chainId: string; address: string; liquidityUsd: number; traders?: RwaTraders }[], dollars: (chainId: string) => number): { chainId: string; address: string } | undefined {
+  const deep = places.filter((place) => place.liquidityUsd >= BUY_THIN_USD || place.traders);
   const usable = deep.length ? deep : places;
   const paying = usable.filter((place) => dollars(place.chainId) >= 1);
   if (!paying.length) return usable[0];
@@ -107,9 +110,10 @@ export function buyableTokens(chainId: string, assets: readonly RwaToken[] = ass
   const key = (address: string) => (chainId === SOLANA_CHAIN ? address : address.toLowerCase());
   for (const token of assets) {
     const place = placeOn(token, chainId, live);
-    if (!place || place.liquidityUsd < BUY_MIN_USD || seen.has(key(place.address))) continue;
+    if (!place || (place.liquidityUsd < BUY_MIN_USD && !place.traders) || seen.has(key(place.address))) continue;
     seen.add(key(place.address));
     out.push({
+      ...(place.traders ? { traders: place.traders } : {}),
       chainId,
       address: place.address,
       symbol: symbolOn(token, chainId),
@@ -167,4 +171,12 @@ export function usMarketOpen(at: number): boolean {
   if (part('weekday') === 'Sat' || part('weekday') === 'Sun') return false;
   const minutes = Number(part('hour')) * 60 + Number(part('minute'));
   return minutes >= 9 * 60 + 30 && minutes < 16 * 60;
+}
+
+/** When the US exchange opens next, to a quarter of an hour (holidays are not known); `at` itself while it is open. */
+export function nextUsMarketOpen(at: number): number {
+  const step = 15 * 60_000;
+  let time = at;
+  for (let i = 0; i < 4 * 24 * 4 && !usMarketOpen(time); i++) time = Math.floor(time / step) * step + step;
+  return time;
 }

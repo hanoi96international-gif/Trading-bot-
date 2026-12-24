@@ -304,6 +304,21 @@ export class SolanaRpc {
     return result ? { err: result.meta?.err ?? null } : undefined;
   }
 
+  /**
+   * The transaction of `address` that carries this signature of a second signer (a trader's offer: its id is the
+   * trader's signature, which the wallet does not know before). Looks through the newest `limit` ones.
+   */
+  async signedBy(address: string, signature: string, limit = 12): Promise<{ signature: string; err: unknown } | undefined> {
+    for (const entry of await this.signatures(address, { limit })) {
+      const found = await this.call<{ transaction?: { signatures?: string[] }; meta?: { err?: unknown } | null } | null>('getTransaction', [
+        entry.signature,
+        { encoding: 'json', maxSupportedTransactionVersion: 1, commitment: 'confirmed' },
+      ]);
+      if (found?.transaction?.signatures?.includes(signature)) return { signature: entry.signature, err: found.meta?.err ?? null };
+    }
+    return undefined;
+  }
+
   async status(signature: string): Promise<{ confirmed: boolean; err: unknown } | undefined> {
     const result = await this.call<{ value: ({ err: unknown; confirmationStatus?: string } | null)[] }>('getSignatureStatuses', [
       [signature],

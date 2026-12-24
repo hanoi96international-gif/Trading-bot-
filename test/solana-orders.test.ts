@@ -11,7 +11,7 @@ import { LogBuffer } from '../src/app/engine.ts';
 import { memoryStorage } from '../src/app/platform.ts';
 import type { AppSettings } from '../src/app/settings.ts';
 import { SolanaBotWallet } from '../src/app/solana-bot.ts';
-import type { SolanaSwapPlan, SolanaTrader } from '../src/app/solana-swap.ts';
+import { OWN_SIGNATURE, SolanaSwapError, type SolanaSwapPlan, type SolanaTrader } from '../src/app/solana-swap.ts';
 import type { SolanaWallet } from '../src/app/solana-wallet.ts';
 
 const SPYX = 'XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W';
@@ -60,6 +60,10 @@ function makeWorld(bots: BotSettings[], storage = memoryStorage()) {
     /** What the node says about signatures (status), and about old transactions. */
     status: new Map<string, { confirmed: boolean; err: unknown }>(),
     landed: new Map<string, { err: unknown }>(),
+    /** Only traders sell what is asked for: open, closed (hours of the exchange), or not at all. */
+    traders: undefined as 'open' | 'closed' | undefined,
+    /** What the chain knows of trades with a trader, by the wallet's own signature. */
+    traded: new Map<string, { signature: string; err: unknown }>(),
     /** The next swap: "crash" ends the app after the transaction was signed, "expired" never gets into a block. */
     next: undefined as 'crash' | 'expired' | undefined,
     messages: [] as string[],
@@ -87,13 +91,16 @@ function makeWorld(bots: BotSettings[], storage = memoryStorage()) {
   const trader = {
     prepare: async (holding: { mint: string }, outMint: string, amount: bigint, slippageBps: number): Promise<SolanaSwapPlan> => {
       const [a, b] = [COINS[holding.mint]!, COINS[outMint]!];
+      if (world.traders === 'closed') throw Object.assign(new SolanaSwapError('Nur Händler, und die handeln gerade nicht.'), { closed: true });
       const out = BigInt(Math.floor(((Number(amount) / 10 ** a.decimals) * priceOf(holding.mint) * 10 ** b.decimals * 0.999) / priceOf(outMint)));
       const plan = { input: { mint: holding.mint, ...a, amount }, output: { mint: outMint, ...b, program: 'p' }, slippageBps, quotes: [{ source: 'jupiter', outAmount: out, minOut: (out * 995n) / 1000n, route: 'Orca', data: 0 }], failed: [], at: now } as unknown as SolanaSwapPlan;
+      // (the price of a token without a pool is an old one: the offer brings the market's value)
+      if (world.traders === 'open') Object.assign(plan.quotes[0]!, { source: 'traders', outAmount: (out * 9n) / 10n, usd: { in: 70, out: 69.8 } });
       world.plans.push(plan);
       return plan;
     },
     swap: async (plan: SolanaSwapPlan, _status: unknown, onSigned?: (sent: { signature: string; lastValidBlockHeight: number; received: bigint }) => void) => {
-      const signature = `sig${++world.swaps}`;
+      const signature = `${plan.quotes[0]!.source === 'traders' ? OWN_SIGNATURE : ''}sig${++world.swaps}`;
       const received = plan.quotes[0]!.outAmount;
       onSigned?.({ signature, lastValidBlockHeight: world.height + 150, received });
       const what = world.next;
@@ -102,8 +109,9 @@ function makeWorld(bots: BotSettings[], storage = memoryStorage()) {
       world.balances.set(plan.input.mint, world.balances.get(plan.input.mint)! - plan.input.amount);
       world.balances.set(plan.output.mint, (world.balances.get(plan.output.mint) ?? 0n) + received);
       if (what === 'crash') await new Promise(() => undefined); // the app ends here
-      return { signature, source: 'jupiter', received, costLamports: 5000n };
+      return { signature, source: plan.quotes[0]!.source, received, costLamports: 5000n };
     },
+    find: (sent: string) => answer(world.traded.get(sent)),
   } as unknown as SolanaTrader;
   const solanaWallet = new SolanaBotWallet(() => ({ wallet, trader }), {
     reserved: (mint: string) => world.reserved.get(mint) ?? 0n,
@@ -199,6 +207,55 @@ test('savings plan on Solana: what the positions keep and the reserve of SOL sta
   // 1 SOL less 0.1 of a position less 0.03 kept: 0.87 free
   assert.equal(world.swaps, 0);
   assert.match(world.runner.state('dca').note!, /^Zu wenig SOL für den Kauf \(0,87 von 0,9\)/);
+});
+
+test('savings plan over the traders: their price counts, closed it waits for the exchange, a restart finds the trade', async () => {
+  const plan = dca({ tokenOut: SPYX, amount: '70' });
+  const world = makeWorld([plan]);
+  // 10 % more than the app's (old) price of the token, but fair by the market's value: bought
+  world.traders = 'open';
+  await world.runner.run();
+  assert.equal(world.swaps, 1, world.runner.state('dca').lastError);
+  assert.match(world.runner.state('dca').history[0]!.text, /SPYx \(Händler\)$/);
+  const probe = await world.runner.probeBuy(SOLANA_RELAY_ID, USDC_MINT, SPYX, '70', 0.5);
+  assert.deepEqual([probe.paidUsd, probe.gotUsd, probe.doubtful], [70, 69.8, false]);
+
+  // Saturday noon in New York: said once, no failure, looked at again on Monday when they open
+  const closed = makeWorld([plan]);
+  closed.traders = 'closed';
+  now = Date.UTC(2027, 0, 9, 17);
+  await closed.runner.run();
+  const state = closed.runner.state('dca');
+  assert.deepEqual([state.failures ?? 0, state.retryAt], [0, Date.UTC(2027, 0, 11, 14, 30)]);
+  assert.match(state.note!, /Der Bot holt es nach/);
+  now += 3_600_000;
+  await closed.runner.run();
+  assert.equal(closed.messages.length, 1, closed.messages.join('\n'));
+  // a holiday: closed at the usual hours too
+  now = Date.UTC(2027, 0, 11, 15);
+  await closed.runner.run();
+  assert.equal(closed.runner.state('dca').retryAt, now + 30 * 60_000);
+  closed.traders = 'open';
+  now += 31 * 60_000;
+  await closed.runner.run();
+  assert.equal(closed.swaps, 1);
+
+  // the app ends right after signing: the id is the trader's, found by the wallet's own signature
+  const crashed = makeWorld([plan]);
+  crashed.traders = 'open';
+  crashed.next = 'crash';
+  void crashed.runner.run();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const again = makeWorld([plan], crashed.storage);
+  again.traders = 'open';
+  now += 60_000;
+  await again.runner.run();
+  assert.match(again.runner.state('dca').note!, /Wartet auf die Bestätigung/);
+  again.traded.set(`${OWN_SIGNATURE}sig1`, { signature: 'händler-sig', err: null });
+  now += 61_000;
+  await again.runner.run();
+  assert.equal(again.swaps, 0, 'kein zweiter Kauf');
+  assert.equal(again.runner.state('dca').history[0]!.hash, 'händler-sig');
 });
 
 test('a buy the app ended in the middle of is booked once, not bought twice', async () => {

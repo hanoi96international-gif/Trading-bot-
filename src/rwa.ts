@@ -4,6 +4,7 @@
 // liquidity) and the categories the pool finder gives pools of these tokens. Matched by contract address only: there
 // are fakes with the names of real funds (a "URTHon" with a made-up price of hundreds of millions of dollars).
 import type { DexId } from './dexes.ts';
+import { RWA_TRADERS } from './rwa-traders-data.ts';
 import { RWA_POOLS as GENERATED_POOLS, RWA_TOKENS as GENERATED_TOKENS } from './rwa-data.ts';
 import type { HookFee } from './uniswap-v4.ts';
 
@@ -53,8 +54,20 @@ const EXTRA_POOLS: readonly RwaPool[] = [
 /** The pools of the catalog's tokens the bot can manage: the generated ones and those above. */
 export const RWA_POOLS: readonly RwaPool[] = [...GENERATED_POOLS, ...EXTRA_POOLS];
 
-/** The catalog of tokenized funds, metals and commodities: the generated one with the chains above. */
-export const RWA_TOKENS: readonly RwaToken[] = GENERATED_TOKENS.map((token) => {
+/** Traders who buy and sell a token without a pool on Solana (src/rwa-traders-data.ts). */
+export interface RwaTraders {
+  /** What 100 $ lose in and back (percent); unknown when they only trade at the hours of the exchange. */
+  lossPercent?: number;
+  /** They answer only while the US exchange is open. */
+  hours?: boolean;
+}
+
+const TRADED = new Map(RWA_TRADERS.map(([id, address, loss]) => [id, { address, liquidityUsd: 0, traders: loss === null ? { hours: true } : { lossPercent: loss } }] as const));
+
+/** The catalog of tokenized funds, metals and commodities: the generated one with the chains above and Solana's traders. */
+export const RWA_TOKENS: readonly RwaToken[] = GENERATED_TOKENS.map((entry) => {
+  const traded = entry.solana ? undefined : TRADED.get(entry.id);
+  const token = traded ? { ...entry, solana: traded } : entry;
   const extra = EXTRA_CHAINS[token.id];
   if (!extra) return token;
   const added = extra
@@ -161,7 +174,8 @@ export interface RwaToken {
   /** Read from the issuer's factory on the chain or added by hand, not (yet) listed at CoinGecko (no page there). */
   fromChain?: boolean;
   /** The same token on Solana (mint address), with its DEX liquidity there when the catalog was made. */
-  solana?: { address: string; liquidityUsd: number; dexes?: string[] };
+  /** `traders`: no pool there, but traders buy and sell it over Jupiter. */
+  solana?: { address: string; liquidityUsd: number; dexes?: string[]; traders?: RwaTraders };
   /** File of the logo at Jupiter's image server, for tokens CoinGecko has none of. */
   solanaIcon?: string;
   /** Most liquidity first; empty for a token only on Solana. */
@@ -569,8 +583,8 @@ export function leverageNote(leverage: number): string {
 
 /** For the group "Welt": no token on a world fund has a pool that earns; what comes closest. */
 export const RWA_WORLD_NOTE =
-  'Ein Pool mit Ertrag auf einen Welt-ETF war auf keiner Chain zu finden (Stand 23.12.2026). VTx (Vanguard Total World) kaufen nur Händler über ' +
-  'Jupiter, von URTHon (iShares MSCI World, Ondo) ist noch kein Stück ausgegeben; andere Token mit diesen Namen sind Fälschungen. Am nächsten ' +
+  'Ein Pool mit Ertrag auf einen Welt-ETF war auf keiner Chain zu finden (Stand 23.12.2026). VTx (Vanguard Total World) kannst du auf Solana über ' +
+  'Händler kaufen (Knopf „Auf Solana kaufen“, auch als Sparplan), von URTHon (iShares MSCI World, Ondo) ist noch kein Stück ausgegeben; andere Token mit diesen Namen sind Fälschungen. Am nächsten ' +
   'kommen die Pools auf den S&P 500 unten: Der MSCI World besteht zu gut 70\u00a0% aus US-Aktien. Dazu passen Japan, Taiwan und Südkorea (Gruppe „Länder“).';
 
 /** Liquidity at which a token counts as tradable on a DEX: a swap of a few hundred dollars moves the price little. */
@@ -602,6 +616,7 @@ export interface RwaSolanaRow {
   priceUsd?: number;
   volumeUsd?: number;
   dexes?: string[];
+  traders?: RwaTraders;
   live: boolean;
 }
 
@@ -671,6 +686,7 @@ export function rwaSearchText(token: RwaToken, chainName: (chainId: string) => s
     token.ucits ? 'ucits' : '',
     token.leverage !== undefined ? 'gehebelt hebel leverage' : '',
     token.solana ? `solana ${token.solana.address}` : '',
+    token.solana?.traders ? 'händler haendler' : '',
     // an index token is found by its parts too ("xrp", "hype")
     ...(token.basket ?? []).map((part) => part.symbol),
     ...RWA_THEMES.filter((theme) => theme.ids.has(token.id) || (token.ticker !== undefined && theme.tickers.has(token.ticker))).map((theme) => theme.words),
@@ -709,7 +725,7 @@ export function rankRwa(
     const solana = !filter.chain || filter.chain === RWA_SOLANA ? rwaSolana(token, live) : undefined;
     if (!markets.length && !solana) continue;
     const liquidityUsd = Math.max(solana?.liquidityUsd ?? 0, ...markets.map((market) => market.liquidityUsd));
-    if (filter.tradableOnly && liquidityUsd < RWA_TRADABLE_USD) continue;
+    if (filter.tradableOnly && liquidityUsd < RWA_TRADABLE_USD && !solana?.traders) continue;
     const apr = aprOf?.(token);
     if (filter.withYield && !(apr !== undefined && apr > 0)) continue;
     const volumeUsd = markets.reduce((sum, market) => sum + (market.volumeUsd ?? 0), solana?.volumeUsd ?? 0);
