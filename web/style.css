@@ -2554,6 +2554,17 @@ body.modal .tabbar {
   flex-wrap: wrap;
 }
 
+/* a heading keeps its logo in front: long words wrap beside it, not under it */
+h3.logo-line {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+
+h3.logo-line > .token-avatar {
+  flex: none;
+}
+
 .logo-line .inline-logo + .inline-logo {
   margin-left: -9px;
   border: 1.5px solid var(--card);

@@ -1459,8 +1459,8 @@ const pageFaults = async (): Promise<string[]> =>
       const last = /(\p{L}{4,})\W*$/u.exec(node.textContent ?? '')?.[1];
       if (last && seen(node) && new RegExp(`^\\s*${last}(?!\\p{L})`, 'u').test(next)) faults.push(`doppeltes Wort: ${node.textContent}${next.slice(0, 40)}`);
     }
-    for (const node of document.querySelectorAll('.icon-words')) {
-      const icon = node.querySelector(':scope > svg');
+    for (const node of document.querySelectorAll('.icon-words, h3.logo-line')) {
+      const icon = node.querySelector(':scope > svg, :scope > .token-avatar');
       if (!icon || !seen(node)) continue;
       const range = document.createRange();
       const words = [...node.childNodes].find((child) => child.nodeType === Node.TEXT_NODE && child.textContent!.trim());
@@ -4638,11 +4638,10 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
       accounts: Record<string, { owner: string; lamports: number; data: string }>;
       meteora: { pair: string };
     };
-    // (Orca's pool: the account of its size; 100 $ in its last hour)
-    const orcaPool = Object.entries(depthFixture.accounts).find(([, entry]) => entry.owner.startsWith('whirL') && decodeBase64(entry.data).length === 653)![0];
+    // (Orca's pool: 100 $ in its last hour)
     solanaPairs = [
       { pairAddress: depthFixture.meteora.pair, volume: { h24: 65_432, h6: 15_000 }, liquidity: { usd: 121_000 } },
-      { pairAddress: orcaPool, volume: { h24: 90_000, h6: 20_000, h1: 100 }, liquidity: { usd: 160_000 } },
+      { pairAddress: accountFixture('solana-orca-pool').address, volume: { h24: 90_000, h6: 20_000, h1: 100 }, liquidity: { usd: 160_000 } },
     ];
     for (const [address, entry] of Object.entries(depthFixture.accounts)) {
       // the mock's own SOL and USDC stay (the swaps above use them)
