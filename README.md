@@ -21,7 +21,7 @@ Es gibt den Bot in zwei Varianten. Beide haben denselben Kern und handeln gleich
 | APR live, Gewinn/Verlust | ja | nein |
 | Schalter Staken (AERO) / Entstaken (Gebühren) | ja | über `STAKEN` beim nächsten Rebalance |
 | DEXe | Aero, Uniswap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain), Uniswap V4 (dieselben, ohne Hook oder mit einem Hook, der beim Ein- und Auszahlen keine Beträge verändern darf), PancakeSwap V3 (Base, Ethereum, Arbitrum, BNB Chain, ab 1.54.0 Robinhood Chain; auf BNB Chain ab 1.31.0 auch in der CAKE-Farm), SushiSwap V3 (Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon), QuickSwap V3 (Polygon), Camelot V3 (Arbitrum), Pharaoh V3 (Avalanche), Blackhole CLMM (Avalanche), Thena Integral (BNB Chain), Supernova (Ethereum), up., Ramses V3, Fables und Alandale (Robinhood Chain), Project X, HyperSwap V3, Ramses V3, Nest, KittenSwap und Hybra (HyperEVM) | Aero, Uniswap V3, Uniswap V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3, Camelot V3, Pharaoh V3, Blackhole CLMM, Thena Integral, up., Ramses V3, Fables, Nest, KittenSwap, Hybra, Supernova oder Alandale über `DEX` |
-| Wallet: Guthaben (mit Positionen und gestaktem Anteil), Empfangen (QR-Code), Senden, Tauschen, Verlauf | ja, mit App-Sperre (Fingerabdruck, Gesicht oder PIN) | nein |
+| Wallet: Guthaben (mit Positionen und gestaktem Anteil), Empfangen (QR-Code), Senden, Tauschen, Verlauf; ab 2.0.0 mehrere Konten, neue Wallet, Adressbuch, Namen, QR-Scanner, Browser für jede Seite mit Vorschau | ja, mit App-Sperre (Fingerabdruck, Gesicht oder PIN) | nein |
 | Bridge zwischen Chains (Relay) | ja (ab 1.8.0), ab 1.21.0 auch von und nach Solana | nein |
 | Solana-Wallet: Guthaben, Empfangen, Senden, Tauschen (Jupiter, Raydium, Relay) | ja (ab 1.21.0) | nein |
 | Solana-Positionen auf Orca, Raydium und Meteora (DLMM): anzeigen, anlegen, rebalancen, Compound, Schutz | ja (ab 1.22.0, Meteora ab 1.48.0, Schutz ab 1.58.0) | nein |
@@ -291,6 +291,8 @@ Positionszeile und als Summe über allen Positionen („Offene Rewards und Gebü
 
 ### Einrichten
 
+0. Noch keine Wallet? **„Neue Wallet anlegen“** (ab 2.0.0) erzeugt eine mit zwölf Wörtern zum Aufschreiben, siehe
+   [unten](#mehrere-konten-neue-wallet-adressbuch-scanner-ab-200).
 1. **Privaten Schlüssel** des Bot-Kontos einfügen. Oder unter „Seed-Phrase“ die Wörter eingeben,
    „Konten anzeigen“ tippen und das Konto wählen. Die Adressen stehen dabei, vergleiche sie mit MetaMask.
 2. „Speichern und weiter“.
@@ -1930,6 +1932,45 @@ Oben auf der Übersicht steht die **Wallet** wie in einer Wallet-App:
 - **Letzte Transaktionen** (ab 1.7.0): Überweisungen, Tausche, Bridges und neue Positionen aus der App mit Status;
   antippen öffnet den Block-Explorer. Sie liegen nur auf dem Handy (höchstens 50).
 
+### Mehrere Konten, neue Wallet, Adressbuch, Scanner (ab 2.0.0)
+
+**Neue Wallet anlegen.** Beim Einrichten geht jetzt auch „Neue Wallet anlegen“: Die App würfelt zwölf Wörter aus, du schreibst sie auf, und sie fragt drei davon ab. Erst dann
+speichert sie etwas. Daraus entstehen dieselben Konten wie in MetaMask und Phantom. Nur bei einer hier angelegten Wallet merkt sich die App die Wörter (verschlüsselt wie den Schlüssel),
+damit du sie noch einmal ansehen und weitere Konten daraus anlegen kannst. Von einer eingegebenen Seed-Phrase speichert sie weiter nur den Schlüssel des gewählten Kontos.
+
+**Mehrere Konten.** Oben rechts steht das gewählte Konto, ein Tippen zeigt alle. „Konto hinzufügen“ legt ein neues aus deinen zwölf Wörtern an oder nimmt eins mit seinem privaten Schlüssel.
+- Das **Bot-Konto** bleibt, wie es ist: Alle Bots, Positionen, Solana und HyperCore gehören zu ihm.
+- **Weitere Konten** sind reine Wallet-Konten auf den EVM-Chains: Guthaben, Empfangen, Senden, Tauschen, Browser, eigener Verlauf. Kein Bot fasst sie an. Bridge und Solana gehen nur vom
+  Bot-Konto aus, der Reiter „Swap“ sagt das dort. Tabelle und Steuer-Übersicht zählen nur das Bot-Konto.
+- Der Stift neben einem Konto öffnet Name, Schlüssel und „Aus der App entfernen“. Schlüssel und Wörter zeigt die App nur nach Fingerabdruck oder PIN, ohne Screenshots, und ein kopierter
+  Schlüssel verschwindet nach einer Minute aus der Zwischenablage (Android).
+
+**Senden** nimmt jetzt auch Namen: `alice.eth` (ENS) und `alice.base.eth` (Basenames). Du siehst vor dem Senden immer die volle Adresse. Unter dem Feld stehen deine eigenen Konten, deine Kontakte
+und die letzten Empfänger zum Antippen. Die App sagt, ob sie eine Adresse kennt. **Rot** warnt sie vor Doppelgängern: Betrüger schicken Kleinstbeträge von einer Adresse, die vorne und
+hinten gleich aussieht wie eine, die du benutzt, und hoffen, dass du sie aus dem Verlauf kopierst. Kontakte stehen unter Optionen → „Adressbuch“.
+- **ETH senden auf Arbitrum und der Robinhood Chain** ging bisher nicht immer: Die App rechnete fest mit 21.000 Gas, diese Chains brauchen mehr (Robinhood Chain 22.703, gemessen am 24.12.2026).
+- Wartet eine Überweisung auf ihren Block, stehen im Verlauf **„Beschleunigen“** (noch einmal mit höheren Gebühren) und **„Abbrechen“** (ein leerer Auftrag nimmt ihren Platz ein, wenn er schneller ist).
+  War die App dazwischen zu, sieht sie beim nächsten Öffnen nach, was daraus geworden ist.
+
+**Scannen.** Der Knopf „Scannen“ auf der Übersicht liest QR-Codes: Adressen, Zahlungslinks (`ethereum:`, `solana:`) und WalletConnect. Dieselben Links öffnet die App auch aus anderen Apps und über
+„Teilen“. Ein Code füllt nur das Formular aus, gesendet wird nie von selbst. Verlangt ein Link etwas anderes als eine Überweisung (zum Beispiel eine Freigabe), lehnt die App ihn ab. Langes Drücken
+auf das App-Symbol zeigt Senden, Empfangen, Scannen und Tauschen.
+
+**Token-Seite.** Ein Tippen auf einen Token zeigt Menge, Wert und Kurs mit Verlauf über Tag, Woche, Monat und Jahr (Hyperliquid, sonst der größte Pool bei GeckoTerminal), dazu Senden, Verkaufen und
+Kaufen. Steht der Token auf keiner Liste, prüft GoPlus seinen Vertrag. „Ausblenden“ nimmt ihn aus der Liste, „Token hinzufügen“ holt einen fehlenden über seine Adresse dazu. Token aus
+einem Tausch bleiben jetzt auch nach einem Neustart in der Wallet; vorher vergaß die App sie, wenn sie auf keiner Liste standen.
+
+**Browser für jede Seite.** Bisher bekamen nur die Seiten der DEXe die Wallet. Jetzt kannst du im Browser der App jede `https`-Seite öffnen. Vorher zeigt die App die Adresse, warnt vor
+nachgemachten Namen und fragt die Betrugsliste von GoPlus; steht die Seite darauf, bekommt sie die Wallet nicht. Hereingelassene Seiten stehen unter Optionen → „Seiten mit Wallet“. Es gilt das
+Konto, das oben gewählt ist. **Vor jeder Bestätigung** spielt die Chain die Transaktion durch, ohne sie zu senden, und der Dialog zeigt „Du gibst …“ und „Du bekommst …“ in Dollar, dazu
+Rechte, die nebenbei vergeben würden. Das geht auf Base, Ethereum, BNB Chain, Robinhood Chain und Ink; auf X Layer, HyperEVM und Avalanche kann es der Knoten nicht, dann steht das da.
+
+**Geldeingang.** Kommt Geld an, ohne dass du etwas getan hast, meldet die App es und trägt es in den Verlauf ein: bei offener App alle 2 Minuten, mit laufendem Bot auch im Hintergrund alle
+10 Minuten. Token ohne Kurs meldet sie nicht, das sind meist Betrugsversuche. Abschaltbar unter Optionen → „Tagesbericht, Geldeingang, Wächter“.
+
+**Bedienung.** Fenster lassen sich nach unten wegziehen, die Übersicht und die Positionen lädt man durch Ziehen neu, Meldungen stehen bei offenem Fenster oben, und Auswahl und Bestätigung sind
+am Handy zu spüren (richtet sich nach der Einstellung des Handys).
+
 ### Solana: Wallet, Senden, Tauschen (ab 1.21.0)
 
 Neben der Wallet für die EVM-Chains hat die App eine **Solana-Wallet**. Auf Solana werden viele tokenisierte ETFs
@@ -2823,8 +2864,9 @@ Kurssturz verkauft er unter dem Auslösepreis.
   Signaturen im Browser der App und „Wallet entfernen“ brauchen zusätzlich Fingerabdruck, Gesicht oder PIN. App-Sperre und diese Bestätigung lassen sich nur
   mit Fingerabdruck/PIN abschalten oder abschwächen.
 - Der private Schlüssel liegt **verschlüsselt** auf dem Handy: AES-256 mit einem Schlüssel im
-  Android-Keystore, der das Gerät nicht verlassen kann. Er ist von Backups ausgenommen und lässt sich in der
-  App weder anzeigen noch exportieren. Die Seed-Phrase wird nie gespeichert.
+  Android-Keystore, der das Gerät nicht verlassen kann. Er ist von Backups ausgenommen. **Ab 2.0.0** lässt er sich nach
+  Fingerabdruck oder PIN anzeigen (vorher gar nicht). Ohne Displaysperre am Handy entfällt diese Frage: Richte eine ein. Eine Seed-Phrase
+  speichert die App nur, wenn sie die Wallet selbst angelegt hat.
 - Während der Eingabe sperrt die App Screenshots und Bildschirmaufnahmen.
 - **Sicherung (ab 1.64.0):** Optionen → „Sicherung“ speichert Positionen mit Gewinn und Verlust, Einstellungen, Bots,
   Verlauf und die Tabelle in einer Datei, verschlüsselt mit deinem Passwort (AES-256, Schlüssel aus dem Passwort mit
@@ -2850,8 +2892,8 @@ Kurssturz verkauft er unter dem Auslösepreis.
   die Bridge Relay (`api.relay.link`); sie bekommen dafür die Adresse der Wallet, Token und Betrag. Ab 1.59.0 fragt die
   App Merkl (`api.merkl.xyz`) mit der Adresse der Wallet nach ihren Rewards (vorher nur der Ernte-Bot). Fehlende Logos kommen von den
   oben genannten Logo-Seiten. Die Oberfläche selbst hat keinen Internetzugang. Der Browser der App lädt nur die Seiten
-  der DEXe (aero.xyz, app.uniswap.org, pancake.xyz, www.sushi.com und die übrigen im Reiter DEXe) und DefiLlama, der
-  Schlüssel bleibt dabei im Bot-Teil der App: Die Webseite bekommt nur die Adresse und die fertigen
+  der DEXe (aero.xyz, app.uniswap.org, pancake.xyz, www.sushi.com und die übrigen im Reiter DEXe), DefiLlama und ab 2.0.0
+  Seiten, die du selbst hereinlässt; der Schlüssel bleibt dabei im Bot-Teil der App: Die Webseite bekommt nur die Adresse und die fertigen
   Signaturen, die du bestätigt hast.
 - Nach Updates fragt die App bei GitHub (`api.github.com` nach dem neuesten Commit von `main`, ab 1.9.0, dann
   `raw.githubusercontent.com`, Datei `release/version.json` dieses Repositorys aus genau diesem Commit; so ist ein
@@ -2866,8 +2908,8 @@ Kurssturz verkauft er unter dem Auslösepreis.
 - Ein offener Rebalance gehört zu genau einer Wallet und einem Netzwerk. Trägst du mittendrin eine andere
   Wallet oder ein anderes Netzwerk ein, hält der Bot die Position mit einem Hinweis an, statt fremde Schritte
   weiterzuführen.
-- Wer dein entsperrtes Handy hat, kommt mit eingeschalteter App-Sperre trotzdem nicht in die App, und den
-  Schlüssel kann niemand auslesen. Nimm trotzdem ein eigenes Konto nur für den Bot und lass dort nicht mehr
+- Wer dein entsperrtes Handy hat, kommt mit eingeschalteter App-Sperre trotzdem nicht in die App, und der
+  Schlüssel erscheint nur nach Fingerabdruck oder PIN. Nimm trotzdem ein eigenes Konto nur für den Bot und lass dort nicht mehr
   liegen als nötig.
 
 ### Play-Protect-Warnung beim Installieren
@@ -3426,6 +3468,12 @@ gibt es seit 2026 Transaktionen der Version 1, mit 0 lehnt der Knoten sie ab) un
 eines Raydium-Pools, echte Antworten der Pool-Schnittstellen, der Bot auf einer nachgespielten Chain: Rebalance,
 Absturz mitten im Rebalance, Anlegen); im App-Test liegen die Konten von Orca im `SolanaMock`. Die Instruktionen sind
 an Mainnet als echte Besitzer simuliert (nichts gesendet).
+
+Neu in 2.0.0: `accounts.ts` (`Accounts`, `WalletSigner`: was eine Wallet zum Handeln braucht, hat die `Engine` und jedes weitere Konto), `accounts-ui.ts` (`AccountsView`, `Purse` = Konto mit
+eigener `WalletHome`, eigenem `Trader` und Verlauf; `ui.purse()` ist das gewählte, `ui.botPurse()` das der Bots), `vault-secret.ts` (Zeile `weitere:` mit Konten und Phrase), `send-ui.ts`, `address-book.ts`,
+`names.ts` (ENS über den Universal Resolver, Basenames direkt auf Base), `payment-link.ts` (`readLink`: einzige Stelle, die Codes und Links deutet), `scanner.ts` (BarcodeDetector, sonst jsQR), `token-chart.ts`,
+`token-ui.ts`, `sites.ts` (hereingelassene Seiten), `tx-preview.ts` (`eth_simulateV1`), `incoming.ts` (Geldeingang über die Anzahl gesendeter Transaktionen), `gestures.ts`. Android: `openAllowed`, `takeLink`,
+`haptic`, `share`, `copySecret` in `NativeBridge`, Kamera nur für die eigene Seite (`EngineHost.askCamera`), `res/xml/shortcuts.xml`. Der App-Test spielt die Kamera mit einem Film (`qrFilm`).
 
 Neu in 1.70.2: `src/app/jupiter.ts` (`JupiterAccess`: alle Anfragen an Jupiter gehen durch `request`; mit Schlüssel an api.jup.ag, sonst an lite-api.jup.ag, nach dessen Abschaltung von
 selbst an den neuen), `hourApr` (`pools.ts`) mit `momentShare`/`feeKept` am Gauge, `src/app/unproven.ts` (`Proven`: Hinweis an Funktionen, die noch nie mit echtem Geld liefen), `Stats.gasOpen`,
