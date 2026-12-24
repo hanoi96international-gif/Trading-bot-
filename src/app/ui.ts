@@ -175,7 +175,7 @@ import { TokenCharts } from './token-chart.ts';
 import { HiddenTokens, TokenView } from './token-ui.ts';
 import { type AppAction, type Scanned, readLink } from './payment-link.ts';
 import { Scanner, canScan } from './scanner.ts';
-import { IncomingWatch } from './incoming.ts';
+import { IncomingWatch, LookClock } from './incoming.ts';
 import { pullToRefresh, sheetGesture } from './gestures.ts';
 import { type BrowserSite, BrowserView } from './browser-ui.ts';
 import { APP_PROJECT_ID, WalletConnectView, type WalletConnectViewHooks } from './walletconnect-ui.ts';
@@ -510,7 +510,7 @@ export class AppUi {
   private readonly incoming: IncomingWatch;
   private lookingForMoney = false;
   private entering?: ReturnType<typeof setTimeout>;
-  private moneyLookedAt = 0;
+  private readonly moneyClock = new LookClock();
   private readonly tokenView: TokenView;
   private readonly requester: Requester | undefined;
   /** The wallet browser, and the pages the user let in there. */
@@ -699,9 +699,10 @@ export class AppUi {
     });
     this.approvalNotes = new ApprovalNotes(platform.storage);
     this.heartbeat = new Heartbeat(platform.post);
-    this.history = new WalletHistory(platform.storage, (tx) =>
-      this.ledger.track({ at: tx.at, chainId: tx.chainId, hash: tx.hash, kind: tx.kind, title: tx.detail ? `${tx.title} (${tx.detail})` : tx.title }),
-    );
+    this.history = new WalletHistory(platform.storage, (tx) => {
+      this.moneyClock.own();
+      this.ledger.track({ at: tx.at, chainId: tx.chainId, hash: tx.hash, kind: tx.kind, title: tx.detail ? `${tx.title} (${tx.detail})` : tx.title });
+    });
     this.zaps = new ZapQueue({
       storage: platform.storage,
       prepareSwap: (request) => this.trader.prepareSwap(request),
@@ -792,6 +793,7 @@ export class AppUi {
       accounts: this.accounts,
       storage: platform.storage,
       make: makeWallet,
+      sent: () => this.moneyClock.own(),
       chains: () => knownChainIds(hooks.settings),
       knownTokens: () => this.knownTokens(),
       openDialog: (title, content, action, onAction, onClose, close) => this.openDialog(title, content, action, onAction, onClose, close),
@@ -1217,6 +1219,7 @@ export class AppUi {
 
   /** A transaction of the wallet is in its chain (or a name for one): into the ledger. */
   tracked(chainId: string, hash: string, name?: { kind?: string; title?: string }): void {
+    this.moneyClock.own();
     this.ledger.track({ chainId, hash, ...name });
   }
 
@@ -3573,13 +3576,15 @@ export class AppUi {
    * background too. One message for each account.
    */
   private async lookForMoney(): Promise<void> {
-    if (this.hooks.settings.arrivals === false || this.lookingForMoney || !this.engine || Date.now() - this.moneyLookedAt < (this.hidden() ? MONEY_HIDDEN_MS : MONEY_MS)) return;
+    if (this.hooks.settings.arrivals === false || this.lookingForMoney || !this.engine || !this.moneyClock.isDue(this.hidden() ? MONEY_HIDDEN_MS : MONEY_MS)) return;
     this.lookingForMoney = true;
-    this.moneyLookedAt = Date.now();
+    this.moneyClock.started();
+    let complete = false;
     try {
+      let missed = 0;
       for (const purse of [this.botPurse(), ...this.accountsView.all()]) {
         const { address } = purse.account;
-        const chains = this.incoming.chainsOf(address, purse.account.bot ? this.savedWalletChains() : ['8453', '1']).filter((id) => knownChainIds(this.hooks.settings).includes(id));
+        const chains = this.incoming.chainsOf(address, purse.account.bot ? ['8453', '1', ...this.savedWalletChains()] : ['8453', '1']).filter((id) => knownChainIds(this.hooks.settings).includes(id));
         const counted = async (): Promise<Map<string, number>> => {
           const found = new Map<string, number>();
           await Promise.all(
@@ -3597,6 +3602,7 @@ export class AppUi {
         for (const [chainId, count] of [...counts]) if (after.get(chainId) !== count) counts.delete(chainId);
         // something of the bot is under way: what comes in now is its own
         if (purse.account.bot && this.engine?.rebalanceOpen()) for (const chainId of [...counts.keys()]) if (this.engine.chainBusy(chainId)) counts.delete(chainId);
+        missed += chains.filter((id) => !counts.has(id) || !balances.read.includes(id)).length;
         const arrivals = this.incoming.compare(address, balances, counts);
         for (const { chainId, token, amount, usd } of arrivals) {
           const text = `${formatAmount(amount, token.decimals)} ${token.symbol}`;
@@ -3610,9 +3616,11 @@ export class AppUi {
           this.hooks.log.flush();
         }
       }
+      complete = missed === 0;
     } catch {
       // no network: the next look
     } finally {
+      this.moneyClock.ended(complete);
       this.lookingForMoney = false;
     }
   }

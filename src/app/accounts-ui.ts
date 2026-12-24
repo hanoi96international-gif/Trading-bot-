@@ -32,6 +32,8 @@ export interface AccountsHooks {
   storage: KeyValueStorage;
   /** A wallet of its own for a further account. */
   make(signer: () => WalletSigner | undefined): { wallet: WalletHome; trader: Trader };
+  /** One of them sent something. */
+  sent(): void;
   /** Chains that are read for further accounts. */
   chains(): string[];
   /** Tokens of the bot's account by chain, also such that are on no list: looked for on the further ones too. */
@@ -462,7 +464,7 @@ export class AccountsView {
       account,
       wallet,
       trader,
-      history: new WalletHistory({ get: (key) => storage.get(own(key)), set: (key, value) => storage.set(own(key), value), remove: (key) => storage.remove(own(key)) }),
+      history: new WalletHistory({ get: (key) => storage.get(own(key)), set: (key, value) => storage.set(own(key), value), remove: (key) => storage.remove(own(key)) }, () => this.hooks.sent()),
       loading: false,
       failedAt: 0,
       reload: () => this.load(purse, true),

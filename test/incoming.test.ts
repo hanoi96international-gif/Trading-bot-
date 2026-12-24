@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { IncomingWatch } from '../src/app/incoming.ts';
+import { IncomingWatch, LookClock } from '../src/app/incoming.ts';
 import { memoryStorage } from '../src/app/platform.ts';
 import { WalletHistory } from '../src/app/wallet-history.ts';
 import type { WalletBalances, WalletToken } from '../src/app/wallet-home.ts';
@@ -47,6 +47,30 @@ test('incoming: a little money next to a lot is told, a token watched for the fi
   assert.deepEqual(watch.compare(ME, read([eth(1), usdc(952)]), sent(5), 121_000), []);
   assert.equal(watch.compare(ME, read([eth(1), usdc(960)]), sent(5), 241_000).length, 1, 'ab dann zählt jeder Zuwachs');
   assert.equal(new IncomingWatch(memoryStorage(), () => true).compare(ME, read([eth(1)]), sent(5), 1).length, 0);
+});
+
+test('incoming: a look without a network is made again soon, one after an own transaction too', () => {
+  const usual = 120_000;
+  const clock = new LookClock();
+  assert.ok(clock.isDue(usual, 1000), 'gleich beim Start');
+  clock.started(1000);
+  clock.ended(false);
+  assert.ok(!clock.isDue(usual, 20_000));
+  assert.ok(clock.isDue(usual, 21_000));
+  // a chain that stays silent is not asked every few seconds for good
+  for (const [at, next] of [[21_000, 40_000], [61_000, 80_000], [141_000, usual], [261_000, usual]] as const) {
+    clock.started(at);
+    clock.ended(false);
+    assert.ok(!clock.isDue(usual, at + next - 1) && clock.isDue(usual, at + next), String(at));
+  }
+  clock.started(400_000);
+  clock.ended(true);
+  assert.ok(!clock.isDue(usual, 519_999));
+  clock.own(410_000);
+  assert.ok(!clock.isDue(usual, 429_999) && clock.isDue(usual, 430_000));
+  clock.started(430_000);
+  clock.ended(true);
+  assert.ok(!clock.isDue(usual, 549_999) && clock.isDue(usual, 550_000), 'danach wie sonst');
 });
 
 test('incoming: which chains to look at', () => {

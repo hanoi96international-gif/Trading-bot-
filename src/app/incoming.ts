@@ -12,6 +12,37 @@ const YEAR_MS = 365 * 86_400_000;
 /** A look that is older says nothing about when and how money came. */
 const MAX_AGE_MS = 7 * 86_400_000;
 
+/** After a look that missed a chain (no network yet at the start of the app) the next one comes this soon, then later. */
+const RETRY_MS = 20_000;
+/** An own transaction hides what comes with it: the next look, after it is through, keeps that time short. */
+const AFTER_OWN_MS = 20_000;
+
+/** When to look again. */
+export class LookClock {
+  private at = -Infinity;
+  private again?: number;
+  private soon?: number;
+
+  isDue(usualMs: number, now = Date.now()): boolean {
+    return now - this.at >= Math.min(usualMs, this.again ?? usualMs) || (this.soon !== undefined && now >= this.soon);
+  }
+
+  started(now = Date.now()): void {
+    this.at = now;
+    if (this.soon !== undefined && now >= this.soon) this.soon = undefined;
+  }
+
+  /** `complete`: every chain was looked at. What was missed must not wait for the usual time: what comes meanwhile would count as there before. */
+  ended(complete: boolean): void {
+    this.again = complete ? undefined : Math.min((this.again ?? RETRY_MS / 2) * 2, 60 * 60_000);
+  }
+
+  /** The wallet itself sends something. */
+  own(now = Date.now()): void {
+    this.soon = now + AFTER_OWN_MS;
+  }
+}
+
 export interface Arrival {
   chainId: string;
   token: WalletToken;
