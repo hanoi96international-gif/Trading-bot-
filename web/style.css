@@ -7981,3 +7981,231 @@ button.finder-active-chip .icon-svg {
   height: 17px;
   margin-top: 1px;
 }
+
+/* ------------------------------------------------------------------ accounts, contacts, seed phrase (2.0.0) */
+
+.account-dot {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #4f8bff, #8f6bff);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.account-dot::before {
+  content: attr(data-initial);
+}
+
+.account-pill {
+  max-width: 62vw;
+  padding: 4px 10px 4px 5px;
+  gap: 7px;
+  font-family: inherit;
+}
+
+.account-pill .account-dot {
+  width: 24px;
+  height: 24px;
+  font-size: 12px;
+}
+
+.account-pill-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.2;
+  text-align: left;
+}
+
+.account-pill-name {
+  max-width: 30vw;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.account-pill-address {
+  color: var(--muted);
+  font-family: ui-monospace, 'Roboto Mono', monospace;
+  font-size: 11px;
+}
+
+.accounts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.account-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 4px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card2);
+}
+
+.contacts .account-row {
+  padding-left: 14px;
+}
+
+.account-row.active {
+  border-color: rgba(79, 139, 255, 0.7);
+}
+
+.account-choose {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 52px;
+  padding: 6px 8px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  text-align: left;
+}
+
+.account-choose .icon-svg {
+  width: 20px;
+  height: 20px;
+  margin-left: auto;
+  color: var(--good);
+}
+
+.account-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  padding: 8px 0;
+}
+
+.account-address {
+  margin: 4px 0 8px;
+}
+
+.account-or {
+  margin: 14px 0 6px;
+}
+
+.wallet-card.side-account .quick-actions {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.phrase-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.phrase-grid li {
+  display: flex;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--card2);
+  font-size: 16px;
+}
+
+.phrase-grid li .muted {
+  min-width: 18px;
+  text-align: right;
+}
+
+.phrase-question .chips {
+  margin-top: 6px;
+}
+
+.chip[aria-pressed='true'] {
+  border-color: rgba(143, 107, 255, 0.8);
+  background: linear-gradient(135deg, rgba(79, 139, 255, 0.38), rgba(143, 107, 255, 0.38));
+  font-weight: 600;
+}
+
+.secret-text {
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--card2);
+  user-select: text;
+}
+
+.send-choices {
+  margin: 2px 0 12px;
+}
+
+.send-choice.own {
+  border-color: rgba(79, 139, 255, 0.55);
+}
+
+.send-choice.recent {
+  font-family: ui-monospace, 'Roboto Mono', monospace;
+  font-size: 12px;
+}
+
+.send-known p,
+.dialog p.good,
+.dialog p.warning {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.send-known .icon-svg,
+.dialog p.good .icon-svg,
+.dialog p.warning .icon-svg,
+.dialog p.alert .icon-svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  margin-top: 1px;
+}
+
+.dialog p.alert:has(> .icon-svg) {
+  display: flex;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.send-offer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 10px 8px 10px 14px;
+  border: 1px solid rgba(79, 139, 255, 0.4);
+  border-radius: 14px;
+  background: var(--accent-soft);
+}
+
+.send-offer span:first-child {
+  flex: 1;
+}
+
+.swap-from-account {
+  margin: 0 0 8px;
+  color: var(--muted);
+}
+
+/* the list of transactions in a card of its own (a further account) */
+.card > .wallet-history:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}

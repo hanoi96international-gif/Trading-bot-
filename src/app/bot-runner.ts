@@ -6689,13 +6689,14 @@ export class BotRunner {
     return stables.find((stable) => /^USDC$/i.test(stable.symbol)) ?? stables[0];
   }
 
+  /** The bots only ever act for the bot's account: their wallet is the one of its engine. */
   private engine(): Engine {
-    return this.hooks.wallet.requireEngine();
+    return this.hooks.wallet.requireEngine() as Engine;
   }
 
   private engineOrUndefined(): Engine | undefined {
     try {
-      return this.hooks.wallet.requireEngine();
+      return this.engine();
     } catch {
       return undefined;
     }

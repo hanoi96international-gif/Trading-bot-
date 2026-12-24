@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  HDNodeWallet,
   AbiCoder,
   Contract,
   ContractFactory,
@@ -2752,6 +2753,135 @@ console.log('\n=== Wallet: Guthaben, Empfangen, Senden, Sicherheit ===');
   });
   await shot('17-sicherheit');
   ok('Sicherheit: App-Sperre und Bestätigen nur mit Fingerabdruck/PIN abschaltbar, „Sperren nach“ einstellbar');
+}
+
+console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgänger, Tauschen, Schlüssel ===');
+{
+  await gotoTab('Übersicht');
+  const dialog = page.locator('.dialog');
+  const usdcToken = d.usdc;
+  const usdcAddress = await d.usdc.getAddress();
+  const second = new Wallet(KEYS[5]!, provider);
+  // an account by its key: no phrase is known to the app for this wallet
+  await page.locator('.account-pill').click();
+  await dialog.getByText('Bot-Konto', { exact: true }).waitFor();
+  await dialog.getByRole('button', { name: 'Konto hinzufügen' }).click();
+  await dialog.getByText('Zu dieser Wallet kennt die App keine Seed-Phrase').waitFor();
+  await dialog.getByLabel('Privater Schlüssel des Kontos').fill(KEYS[2]!);
+  await dialog.getByRole('button', { name: 'Mit Schlüssel hinzufügen' }).click();
+  await dialog.getByText('Dieses Konto ist schon in der App.').waitFor();
+  await dialog.getByLabel('Privater Schlüssel des Kontos').fill(second.privateKey);
+  await dialog.getByRole('button', { name: 'Mit Schlüssel hinzufügen' }).click();
+  const sideCard = page.locator('.side-account');
+  await sideCard.waitFor();
+  assert.ok((await page.locator('.account-pill').innerText()).includes('Konto 2'));
+  await until('Guthaben des zweiten Kontos', async () => /ETH/.test(await sideCard.innerText()) && !/liest …/.test(await sideCard.innerText()), 60);
+  assert.equal(await page.locator('section.wallet-card').count(), 1, 'nur die Karte des gewählten Kontos');
+  assert.ok(unpackKeys((await storage()).__tresor!).accounts?.[0]?.evm === second.privateKey, 'Schlüssel nur im Tresor');
+  await shot('60-konto-2');
+  // the bot's account sends to it: offered as an own account, no warning
+  await page.locator('.account-pill').click();
+  await dialog.getByRole('button', { name: 'Bot-Konto wählen' }).click();
+  await until('wieder das Bot-Konto', async () => (await page.locator('.side-account').count()) === 0, 10);
+  await page.locator('.wallet-card').getByRole('button', { name: 'Senden', exact: true }).click();
+  await dialog.getByLabel('Empfänger').waitFor();
+  await dialog.getByLabel('Token', { exact: true }).selectOption({ index: await dialog.getByLabel('Token', { exact: true }).locator('option').allInnerTexts().then((all) => all.findIndex((entry) => entry.startsWith('USDC'))) });
+  await dialog.locator('.send-choice', { hasText: 'Konto 2' }).click();
+  assert.equal(await dialog.getByLabel('Empfänger').inputValue(), second.address);
+  assert.match(await dialog.locator('.send-known').innerText(), /Konto 2/);
+  await dialog.getByLabel('Betrag', { exact: true }).fill('250');
+  await until('Dollarwert des Betrags', async () => /≈ 250/.test(await dialog.locator('.send-usd').innerText()), 5);
+  await shot('61-senden-eigenes-konto');
+  await dialog.getByRole('button', { name: 'Weiter' }).click();
+  await page.locator('.dialog', { hasText: 'Überweisung bestätigen' }).getByRole('button', { name: 'Jetzt senden' }).click();
+  await until('auf Konto 2 angekommen', async () => (await usdcToken.balanceOf(second.address)) >= usdc('250'), 30);
+
+  // the further account acts itself: swaps with its own key, its history is its own
+  await page.locator('.account-pill').click();
+  await dialog.getByRole('button', { name: 'Konto 2 wählen' }).click();
+  await until('USDC auf Konto 2', async () => /USDC/.test(await sideCard.innerText()), 60);
+  await sideCard.getByRole('button', { name: 'Tauschen' }).click();
+  const swapCard = page.locator('.swap-card');
+  await swapCard.getByText('Von Konto 2').waitFor();
+  const wethBefore = (await d.weth.balanceOf(second.address)) as bigint;
+  const nativeBefore = await provider.getBalance(second.address);
+  await swapCard.getByLabel('Von', { exact: true }).selectOption({ index: await swapCard.getByLabel('Von', { exact: true }).locator('option').allInnerTexts().then((all) => all.findIndex((entry) => entry.startsWith('USDC'))) });
+  await swapCard.getByLabel('Betrag', { exact: true }).fill('100');
+  await until('Angebot für Konto 2', async () => (await swapCard.locator('.swap-out.quoted').count()) === 1, 60);
+  await swapCard.getByRole('button', { name: 'Tauschen', exact: true }).click();
+  await page.locator('.dialog', { hasText: 'Tausch bestätigen' }).getByRole('button', { name: 'Jetzt tauschen' }).click();
+  await until(
+    'getauscht',
+    async () => ((await d.weth.balanceOf(second.address)) as bigint) > wethBefore || (await provider.getBalance(second.address)) > nativeBefore,
+    60,
+  );
+  await until('100 USDC weniger auf Konto 2', async () => (await usdcToken.balanceOf(second.address)) === usdc('150'), 10);
+  assert.ok(!((await storage()).walletHistory ?? '').includes('100 USDC →'), 'nicht im Verlauf des Bot-Kontos');
+  assert.ok((await storage())[`konto/${second.address}/walletHistory`]?.includes('100 USDC →'), 'im eigenen Verlauf');
+  // the other parts of the tab work with the bot's account and say so
+  await page.locator('.swap-modes, .segmented').getByRole('button', { name: 'Bridge' }).first().click();
+  await page.locator('.bot-account-note').waitFor();
+  await gotoTab('Übersicht');
+  await shot('62-konto-2-nach-tausch');
+
+  // a contact, and an address that only looks like it
+  await sideCard.getByRole('button', { name: 'Senden', exact: true }).click();
+  const friend = new Wallet(KEYS[6]!).address;
+  await dialog.getByLabel('Empfänger').fill(friend);
+  await dialog.getByText('Neue Adresse: Von hier ging noch nie etwas dorthin').waitFor();
+  await dialog.getByLabel('Token', { exact: true }).selectOption({ index: await dialog.getByLabel('Token', { exact: true }).locator('option').allInnerTexts().then((all) => all.findIndex((entry) => entry.startsWith('USDC'))) });
+  await dialog.getByLabel('Betrag', { exact: true }).fill('10');
+  await dialog.getByRole('button', { name: 'Weiter' }).click();
+  await page.locator('.dialog', { hasText: 'Überweisung bestätigen' }).getByRole('button', { name: 'Jetzt senden' }).click();
+  const offer = page.locator('.send-offer');
+  await offer.waitFor({ timeout: 30_000 });
+  await offer.getByRole('button', { name: 'Speichern', exact: true }).click();
+  await dialog.getByLabel('Name des Kontakts').fill('Oma Erna');
+  await dialog.getByRole('button', { name: 'Speichern', exact: true }).click();
+  await until('Kontakt gespeichert', async () => /Oma Erna/.test((await storage()).adressbuch ?? ''), 10);
+  await sideCard.getByRole('button', { name: 'Senden', exact: true }).click();
+  await dialog.getByLabel('Empfänger').fill('oma erna');
+  assert.match(await dialog.locator('.send-known').innerText(), /Oma Erna · schon 1-mal gesendet/);
+  const twin = `${friend.slice(0, 6).toLowerCase()}${'0'.repeat(32)}${friend.slice(-4).toLowerCase()}`;
+  await dialog.getByLabel('Empfänger').fill(twin);
+  assert.match(await dialog.locator('.send-known').innerText(), /Vorsicht: Diese Adresse sieht fast aus wie „Oma Erna“/);
+  await shot('63-senden-doppelgaenger');
+  // a payment link pasted into the field fills the form; other calls than a transfer are refused
+  await dialog.getByLabel('Empfänger').fill(`ethereum:${usdcAddress}@8453/transfer?address=${friend}&uint256=7.5e6`);
+  await until('Zahlungslink übernommen', async () => (await dialog.getByLabel('Betrag', { exact: true }).inputValue()) === '7,5', 10);
+  assert.equal(await dialog.getByLabel('Empfänger').inputValue(), friend);
+  await dialog.getByLabel('Empfänger').fill(KEYS[6]!);
+  await dialog.getByRole('button', { name: 'Weiter' }).click();
+  await dialog.getByText('Das sieht nach einem privaten Schlüssel').waitFor();
+  await dialog.getByRole('button', { name: 'Abbrechen' }).click();
+
+  // its key only after fingerprint or PIN; renamed and taken out of the app again
+  await page.locator('.account-pill').click();
+  await dialog.getByRole('button', { name: 'Konto 2 bearbeiten' }).click();
+  await dialog.getByLabel('Name des Kontos').fill('Sparkonto');
+  await dialog.getByRole('button', { name: 'Speichern', exact: true }).click();
+  await until('umbenannt', async () => (await page.locator('.account-pill').innerText()).includes('Sparkonto'), 10);
+  await page.locator('.account-pill').click();
+  await dialog.getByRole('button', { name: 'Sparkonto bearbeiten' }).click();
+  await dialog.getByRole('button', { name: 'Schlüssel anzeigen' }).click();
+  await dialog.getByText(second.privateKey).waitFor();
+  assert.equal(((await page.evaluate(() => (window as any).__auths)) as string[]).at(-1), 'Schlüssel anzeigen');
+  await dialog.getByRole('button', { name: 'Fertig' }).click();
+  await page.locator('.account-pill').click();
+  await dialog.getByRole('button', { name: 'Sparkonto bearbeiten' }).click();
+  await dialog.getByRole('button', { name: 'Aus der App entfernen' }).click();
+  await dialog.getByText('Ohne seinen privaten Schlüssel kommt niemand mehr daran').waitFor();
+  await dialog.getByRole('button', { name: 'Entfernen', exact: true }).click();
+  await until('Konto entfernt', async () => (await page.locator('.side-account').count()) === 0, 10);
+  assert.equal(unpackKeys((await storage()).__tresor!).accounts, undefined);
+  assert.equal(unpackKeys((await storage()).__tresor!).evm, KEYS[2], 'der Schlüssel des Bots ist unberührt');
+  assert.equal((await storage())[`konto/${second.address}/walletHistory`], undefined, 'sein Verlauf ist gelöscht');
+  await gotoTab('Einstellungen');
+  await page.getByRole('button', { name: 'Adressbuch öffnen' }).click();
+  await dialog.getByText('Oma Erna').waitFor();
+  await shot('64-adressbuch');
+  await dialog.getByRole('button', { name: 'Schließen' }).click();
+  ok('Konten: weiteres Konto mit eigenem Schlüssel (Guthaben, Senden, Tauschen, eigener Verlauf), eigene Konten und Kontakte zur Auswahl, Warnung vor Doppelgänger-Adressen, Zahlungslink, Schlüssel nur mit Fingerabdruck/PIN, umbenannt und entfernt');
 }
 
 console.log('\n=== Update der App ===');
@@ -6432,6 +6562,62 @@ await page
   .catch(() => undefined);
 await page.waitForLoadState();
 await page.getByText('Conan Money einrichten').waitFor();
+{
+  // a wallet made in the app: the words are asked before anything is kept, and "Zurück" shows the same ones
+  const dialog = page.locator('.dialog');
+  await shot('65-einrichten');
+  await page.getByRole('button', { name: 'Neue Wallet anlegen' }).click();
+  const words = async () => dialog.locator('.phrase-grid li strong').allInnerTexts();
+  const phrase = await words();
+  assert.equal(phrase.length, 12);
+  await shot('66-neue-wallet');
+  await dialog.getByRole('button', { name: 'Ich habe sie aufgeschrieben' }).click();
+  const questions = dialog.locator('.phrase-question');
+  await questions.first().waitFor();
+  assert.equal(await questions.count(), 3);
+  await dialog.getByRole('button', { name: 'Prüfen' }).click();
+  await dialog.getByText('Wähle für jede Frage ein Wort.').waitFor();
+  const answer = async (right: boolean) => {
+    for (const question of await questions.all()) {
+      const word = phrase[Number(await question.getAttribute('data-id')) - 1]!;
+      const chips = question.locator('.chip');
+      const all = await chips.allInnerTexts();
+      await chips.nth(right ? all.indexOf(word) : all.findIndex((entry) => entry !== word)).click();
+    }
+    await dialog.getByRole('button', { name: 'Prüfen' }).click();
+  };
+  await answer(false);
+  await dialog.getByText('Das stimmt nicht mit deiner Phrase überein').waitFor();
+  assert.equal((await storage()).__tresor, undefined, 'vor der Prüfung ist nichts gespeichert');
+  await dialog.getByRole('button', { name: 'Zurück' }).click();
+  await until('dieselben Wörter', async () => (await words()).join(' ') === phrase.join(' '), 10);
+  await dialog.getByRole('button', { name: 'Ich habe sie aufgeschrieben' }).click();
+  await questions.first().waitFor();
+  await answer(true);
+  await page.locator('.account-pill').waitFor({ timeout: 30_000 });
+  const keys = unpackKeys((await storage()).__tresor!);
+  assert.equal(keys.evm, HDNodeWallet.fromPhrase(phrase.join(' '), undefined, "m/44'/60'/0'/0/0").privateKey, 'Konto 1 wie in MetaMask');
+  assert.equal(keys.phrase, phrase.join(' '));
+  assert.ok(keys.solana);
+  // the next account comes from the same words, without typing anything
+  await page.locator('.account-pill').click();
+  await dialog.getByRole('button', { name: 'Konto hinzufügen' }).click();
+  await dialog.getByRole('button', { name: 'Neues Konto anlegen' }).click();
+  await page.locator('.side-account').waitFor();
+  assert.equal(unpackKeys((await storage()).__tresor!).accounts?.[0]?.evm, HDNodeWallet.fromPhrase(phrase.join(' '), undefined, "m/44'/60'/0'/0/1").privateKey);
+  await page.locator('.account-pill').click();
+  await dialog.getByRole('button', { name: 'Bot-Konto bearbeiten' }).click();
+  await dialog.getByRole('button', { name: 'Seed-Phrase anzeigen' }).click();
+  await until('Seed-Phrase nach der Bestätigung', async () => (await words()).join(' ') === phrase.join(' '), 10);
+  await dialog.getByRole('button', { name: 'Fertig' }).click();
+  await gotoTab('Einstellungen');
+  await page.getByRole('button', { name: 'Wallet entfernen' }).click();
+  await page.getByText('Ohne deine zwölf Wörter auf Papier kommt danach niemand mehr an das Geld').waitFor();
+  await dialog.getByRole('button', { name: 'Entfernen' }).click();
+  await page.getByText('Conan Money einrichten').waitFor();
+  assert.equal((await storage()).aktivesKonto, undefined);
+  ok('Neue Wallet: zwölf Wörter, drei davon abgefragt (falsch: nichts gespeichert), Konten wie in MetaMask, nächstes Konto aus denselben Wörtern, Phrase nur mit Fingerabdruck/PIN, vor dem Entfernen gewarnt');
+}
 await page.locator('textarea').first().fill(KEYS[2]!);
 await page.getByRole('button', { name: 'Speichern und weiter' }).click();
 await page.getByText('Bot im Hintergrund').waitFor();

@@ -167,6 +167,11 @@ import { HyperCoreView } from './hypercore-ui.ts';
 import { SolanaView } from './solana-ui.ts';
 import type { SolanaWallet } from './solana-wallet.ts';
 import { packKeys, unpackKeys } from './vault-secret.ts';
+import { type Account, Accounts, type WalletSigner } from './accounts.ts';
+import { AccountsView, type Purse } from './accounts-ui.ts';
+import { AddressBook } from './address-book.ts';
+import { SendView } from './send-ui.ts';
+import type { Scanned } from './payment-link.ts';
 import { APP_PROJECT_ID, WalletConnectView, type WalletConnectViewHooks } from './walletconnect-ui.ts';
 import { JupiterAccess } from './jupiter.ts';
 import { Proven } from './unproven.ts';
@@ -486,6 +491,10 @@ export class AppUi {
   private notificationsAsked = false;
   /** Wallet part: balances, receiving and sending. */
   private readonly wallet: WalletHome;
+  private readonly accounts: Accounts;
+  private readonly accountsView: AccountsView;
+  private readonly addressBook: AddressBook;
+  private readonly sendView: SendView;
   /** Swaps and new positions from the wallet. */
   private readonly trader: Trader;
   /** APR by range of the shown pools without a gauge (their liquidity read in the background). */
@@ -578,33 +587,38 @@ export class AppUi {
     this.jupiter = jupiter;
     const requester = jupiter?.request;
     const market = requester ? new MarketPrices((url) => requester({ method: 'GET', url }, 15_000)) : undefined;
-    this.wallet = new WalletHome({
-      engine: () => this.engine,
-      settings: hooks.settings,
-      contracts: hooks.contracts,
-      post: hooks.platform.post,
-      market: (chainId) => market?.on(chainId),
-      storage: hooks.platform.storage,
-    });
-    // every swap compares the app's direct pools with these aggregators and takes the best way after gas
-    this.trader = new Trader(this.wallet, hooks.contracts, [new KyberClient(requester), new VeloraClient(requester)], {
-      pastNode: pastNodes(hooks.settings, hooks.platform.post),
-      bookMemory: new BookMemory(hooks.platform.storage, 'poolBooks'),
-      // a Uniswap V4 pool the PositionManager does not know yet: its key from KyberSwap's pool details
-      v4KeyLookup: requester
-        ? async (chainId, poolId) => {
-            const response = await requester({ method: 'GET', url: kyberPoolUrl(chainId, poolId), headers: { accept: 'application/json' } }, 20_000);
-            return response.status === 200 ? parseKyberV4Key(JSON.parse(response.body)) : undefined;
-          }
-        : undefined,
-      marketPools: market && ((chainId, token) => market.poolsOf(chainId, token)),
-      apiGet: requester
-        ? async (url) => {
-            const response = await requester({ method: 'GET', url }, 30_000);
-            return { status: response.status, body: response.body };
-          }
-        : undefined,
-    });
+    // each account has its own: the bot's here, the further ones when they are chosen (accounts-ui.ts)
+    const makeWallet = (signer: () => WalletSigner | undefined): { wallet: WalletHome; trader: Trader } => {
+      const wallet = new WalletHome({
+        engine: signer,
+        settings: hooks.settings,
+        contracts: hooks.contracts,
+        post: hooks.platform.post,
+        market: (chainId) => market?.on(chainId),
+        storage: hooks.platform.storage,
+      });
+      // every swap compares the app's direct pools with these aggregators and takes the best way after gas
+      const trader = new Trader(wallet, hooks.contracts, [new KyberClient(requester), new VeloraClient(requester)], {
+        pastNode: pastNodes(hooks.settings, hooks.platform.post),
+        bookMemory: new BookMemory(hooks.platform.storage, 'poolBooks'),
+        // a Uniswap V4 pool the PositionManager does not know yet: its key from KyberSwap's pool details
+        v4KeyLookup: requester
+          ? async (chainId, poolId) => {
+              const response = await requester({ method: 'GET', url: kyberPoolUrl(chainId, poolId), headers: { accept: 'application/json' } }, 20_000);
+              return response.status === 200 ? parseKyberV4Key(JSON.parse(response.body)) : undefined;
+            }
+          : undefined,
+        marketPools: market && ((chainId, token) => market.poolsOf(chainId, token)),
+        apiGet: requester
+          ? async (url) => {
+              const response = await requester({ method: 'GET', url }, 30_000);
+              return { status: response.status, body: response.body };
+            }
+          : undefined,
+      });
+      return { wallet, trader };
+    };
+    ({ wallet: this.wallet, trader: this.trader } = makeWallet(() => this.engine));
     this.live = new LiveTradingReader(requester);
     this.rangeReader = new RangeReader(
       async (pool) => {
@@ -678,6 +692,55 @@ export class AppUi {
       notify: (title, text) => this.botMessage(title, text),
       swapped: (job, title, way, hash) =>
         this.history.add({ at: Date.now(), chainId: job.chainId, kind: 'swap', title, detail: `${way} · aus ${job.position}`, hash, status: 'ok' }),
+    });
+    this.accounts = new Accounts({ vault: platform.vault, storage: platform.storage });
+    this.addressBook = new AddressBook(platform.storage);
+    this.sendView = new SendView({
+      book: this.addressBook,
+      accounts: () => this.accounts.list(),
+      openDialog: (title, content, action, onAction, onClose, close) => this.openDialog(title, content, action, onAction, onClose, close),
+      toast: (text, error) => this.toast(text, error),
+      authenticate: (title) => this.authenticate(title),
+      route: (scanned) => this.openScanned(scanned),
+      log: (level, text) => {
+        hooks.log.push(level, undefined, text);
+        hooks.log.flush();
+      },
+      changed: () => this.update(true),
+      errorText,
+    });
+    this.accountsView = new AccountsView({
+      accounts: this.accounts,
+      storage: platform.storage,
+      make: makeWallet,
+      chains: () => knownChainIds(hooks.settings),
+      knownTokens: () => {
+        const tokens = new Map([...this.positionTokens()].map(([chainId, list]) => [chainId, [...list]]));
+        for (const token of this.balances?.tokens ?? []) if (token.address) tokens.set(token.chainId, [...(tokens.get(token.chainId) ?? []), token.address]);
+        return tokens;
+      },
+      openDialog: (title, content, action, onAction, onClose, close) => this.openDialog(title, content, action, onAction, onClose, close),
+      closeDialog: () => this.closeDialog(false),
+      toast: (text, error) => this.toast(text, error),
+      // showing or removing a key always asks for the fingerprint or PIN if the phone has one
+      confirmOwner: (title) => (platform.lockStatus()?.available ? platform.authenticate(title) : Promise.resolve(true)),
+      setSecure: (secure) => platform.setSecure(secure || !this.engine),
+      copyText: (text) => platform.copyText(text),
+      secretField: (rows, placeholder, label) => secretField(rows, placeholder, label),
+      receive: (address, account) => this.receiveDialog(address, account),
+      send: (purse) => this.sendView.open(purse),
+      swap: () => this.openSwapTab('swap'),
+      switched: () => {
+        this.swapCard = undefined;
+        this.swapPreset = undefined;
+        // (money may have moved between the accounts since it was read)
+        this.purse().reload();
+        this.render(true);
+        scrollPage();
+      },
+      changed: () => this.update(true),
+      hidden: () => this.hidden(),
+      errorText,
     });
     const relay = new RelayClient(requester, () => hooks.settings.relayApiKey);
     this.relay = relay;
@@ -855,7 +918,8 @@ export class AppUi {
       saveSecret: (solana) => {
         const secret = platform.vault.load();
         if (!secret) throw new WalletInputError('Erst die Wallet der App einrichten, dann Solana.');
-        platform.vault.save(packKeys({ evm: unpackKeys(secret).evm, solana }));
+        platform.vault.save(packKeys({ ...unpackKeys(secret), solana }));
+        this.readAccounts();
       },
       toast: (text, error) => this.toast(text, error),
       openDialog: (title, content, action, onAction, onClose) => this.openDialog(title, content, action, onAction, onClose),
@@ -1297,17 +1361,40 @@ export class AppUi {
         h(
           'p',
           {},
-          `Der Schlüssel bleibt verschlüsselt auf diesem ${this.isWeb() ? 'Gerät (mit dem Passwort des Tresors)' : 'Handy (Android-Keystore)'} und lässt sich nicht wieder anzeigen. Von einer Seed-Phrase wird nur der Schlüssel des gewählten Kontos gespeichert (dazu das Solana-Konto mit derselben Nummer, abgeleitet wie in Phantom), nicht die Phrase. Der Bot sendet von sich aus nur Transaktionen für deine Positionen; alles, was du im Browser der App auf aero.xyz machst, bestätigst du selbst.`,
+          `Der Schlüssel bleibt verschlüsselt auf diesem ${this.isWeb() ? 'Gerät (mit dem Passwort des Tresors)' : 'Handy (Android-Keystore)'}; anzeigen lässt er sich nur mit Fingerabdruck, PIN oder Passwort. Von einer eingegebenen Seed-Phrase wird nur der Schlüssel des gewählten Kontos gespeichert (dazu das Solana-Konto mit derselben Nummer, abgeleitet wie in Phantom), nicht die Phrase. Der Bot sendet von sich aus nur Transaktionen für deine Positionen; alles, was du im Browser der App auf aero.xyz machst, bestätigst du selbst.`,
         ),
       ),
-      h('section', { class: 'card' }, h('div', { class: 'tabs' }, tabKey, tabSeed), keyPane, seedPane, message, save),
+      h(
+        'section',
+        { class: 'card setup-new' },
+        h('h2', {}, 'Neue Wallet'),
+        h('p', { class: 'small muted' }, 'Die App würfelt zwölf Wörter aus, du schreibst sie auf. Daraus entstehen deine Konten auf allen EVM-Chains und auf Solana.'),
+        h('button', { type: 'button', class: 'primary wide create-wallet', onclick: () => this.createWallet() }, 'Neue Wallet anlegen'),
+      ),
+      h('section', { class: 'card' }, h('h2', {}, 'Vorhandene Wallet'), h('div', { class: 'tabs' }, tabKey, tabSeed), keyPane, seedPane, message, save),
     ]);
+  }
+
+  /** A wallet of new words: kept only after the user showed that they are written down. */
+  private createWallet(): void {
+    this.accountsView.newWallet((words) => {
+      try {
+        const phrase = parseSeedPhrase(words);
+        const account = accountFromSeed(phrase, 0);
+        this.hooks.platform.vault.save(packKeys({ evm: account.privateKey, solana: exportPrivateKey(solanaFromMnemonic(phrase, 0)), phrase: words, phraseIndex: 0 }));
+        this.showDashboard(this.hooks.startEngine(account.privateKey));
+        this.toast(`Deine neue Wallet ${shortAddress(account.address)} ist bereit.`);
+      } catch (error) {
+        this.toast(errorText(error), true);
+      }
+    });
   }
 
   // ---------------------------------------------------------------- overview
 
   showDashboard(engine: Engine): void {
     this.engine = engine;
+    this.readAccounts();
     // a vault just filled (setup with a seed phrase) or readable again holds the Solana key too
     this.solanaView.loadKeyIfMissing();
     this.hooks.platform.setSecure(false);
@@ -1593,6 +1680,7 @@ export class AppUi {
                   : 'Tauschen',
           ),
           this.swapModes(),
+          this.swapMode !== 'swap' && this.accountsView.acting() ? this.botAccountNote() : null,
           ...(this.swapMode === 'bridge'
             ? [this.hyperCore.bridgeCard(), this.hyperCore.perpsCard(), this.hyperCore.hlpCard(), ...this.bridgeView.page()]
             : this.swapMode === 'solana'
@@ -1617,11 +1705,29 @@ export class AppUi {
           ...this.settingsCards(status, update),
         ];
         break;
-      default:
+      default: {
+        const side = this.accountsView.acting();
+        if (side) {
+          content = [
+            this.header(status),
+            ...this.pegUi.alarms(),
+            this.accountsView.card(side),
+            this.sendView.offer(),
+            side.history.list().length ? h('section', { class: 'card' }, this.walletHistoryList(side.history)) : null,
+            update ? this.updateCard(update, status) : null,
+            this.notificationCard(),
+            this.operationNotice(status),
+            this.botProposalsNotice(),
+            this.botShortNotice(),
+            this.backgroundCard(status, true),
+          ];
+          break;
+        }
         content = [
           this.header(status),
           ...this.pegUi.alarms(),
           this.walletCard(status),
+          this.sendView.offer(),
           this.solanaView.card(),
           update ? this.updateCard(update, status) : null,
           this.notificationCard(),
@@ -1635,6 +1741,7 @@ export class AppUi {
           this.totalCard(status),
           this.recentCard(status),
         ];
+      }
     }
     append(this.main, [...content, this.tabBar(status, update)]);
     // rows swiped sideways and opened sections stay as the user left them (each view of the page keeps its own)
@@ -1740,6 +1847,7 @@ export class AppUi {
       this.worthSpan,
       this.otherDex,
       this.bridgeView.version,
+      this.tab === 'start' || this.tab === 'swap' ? this.accountsView.signature() : null,
       this.hyperCore.version,
       this.solanaView.signature(),
       this.walletConnect?.version,
@@ -1854,33 +1962,39 @@ export class AppUi {
     );
   }
 
+  /** Bridge, Solana and HyperCore work with the bot's account only: said when another one is chosen. */
+  private botAccountNote(): HTMLElement {
+    return h('p', { class: 'alert warn small bot-account-note' }, `Hier handelt immer das Bot-Konto, nicht ${this.accountsView.acting()?.account.name ?? 'das gewählte Konto'}. Mit weiteren Konten geht „Tauschen“ und „Senden“.`);
+  }
+
   /** Swapping in the tab "Swap": the best way is found for every swap. */
   private swapTabCard(): HTMLElement {
-    const balances = JSON.stringify([this.balancesSignature(), this.swapPreset, this.balancesLoading]);
+    const purse = this.purse();
+    const balances = JSON.stringify([purse.account.bot ? this.balancesSignature() : this.accountsView.signature(), this.swapPreset, this.balancesLoading]);
     if (this.swapCard && this.swapCard.balances === balances) return this.swapCard.element;
     const preset = this.swapPreset;
-    if (preset && !(this.balances?.tokens ?? []).some((token) => token.chainId === preset.chainId && token.amount > 0n)) {
+    if (preset && !(purse.balances?.tokens ?? []).some((token) => token.chainId === preset.chainId && token.amount > 0n)) {
       const element = this.presetMissingCard(preset);
       this.swapCard = { element, balances };
       return element;
     }
     const form = this.swapForm();
     if (!form) {
-      if (!this.balances) this.loadBalances(0);
+      if (!purse.balances) purse.reload();
       return h(
         'section',
         { class: 'card swap-card' },
-        h('p', { class: 'muted' }, this.balances ? 'Kein Guthaben zum Tauschen auf den Chains der App.' : this.balancesFailedAt > 0 && !this.balancesLoading ? 'Das Guthaben ist gerade nicht lesbar. Die App versucht es gleich wieder.' : 'Guthaben wird gelesen …'),
+        h('p', { class: 'muted' }, purse.balances ? (purse.account.bot ? 'Kein Guthaben zum Tauschen auf den Chains der App.' : `Kein Guthaben zum Tauschen auf ${purse.account.name}.`) : this.balancesFailedAt > 0 && !this.balancesLoading ? 'Das Guthaben ist gerade nicht lesbar. Die App versucht es gleich wieder.' : 'Guthaben wird gelesen …'),
       );
     }
-    const element = h('section', { class: 'card swap-card' }, ...form.content);
+    const element = h('section', { class: 'card swap-card' }, purse.account.bot ? null : h('p', { class: 'small swap-from-account' }, `Von ${purse.account.name}`), ...form.content);
     this.swapCard = { element, balances };
     return element;
   }
 
   /** The last swaps of the wallet under the swap form, with their way and a link to the explorer. */
   private recentSwapsCard(): HTMLElement | null {
-    const swaps = this.history.list().filter((tx) => tx.kind === 'swap').slice(0, 5);
+    const swaps = this.purse().history.list().filter((tx) => tx.kind === 'swap').slice(0, 5);
     if (!swaps.length) return null;
     return h(
       'section',
@@ -2774,15 +2888,19 @@ export class AppUi {
     const removeWallet = h('button', { type: 'button', class: 'danger' }, 'Wallet entfernen');
     removeWallet.addEventListener('click', () => {
       const open = this.engine?.rebalanceOpen() || this.solanaView.positions.busy();
+      const others = this.accounts.list().length - 1;
       this.confirm(
         'Wallet aus der App entfernen?',
         `Der Schlüssel wird von diesem ${this.isWeb() ? 'Gerät' : 'Handy'} gelöscht${this.solanaView.address ? ' (auch der Solana-Schlüssel)' : ''} und alle Positionen werden aus der App entfernt. Positionen und Guthaben auf der Chain bleiben, wie sie sind.` +
+          (others > 0 ? ` Auch ${others === 1 ? 'das weitere Konto verschwindet' : `die ${others} weiteren Konten verschwinden`} aus der App.` : '') +
+          (this.accounts.hasPhrase() ? ' Ohne deine zwölf Wörter auf Papier kommt danach niemand mehr an das Geld.' : '') +
           (open ? ' Achtung: Gerade läuft ein Rebalance oder Compound. Was schon abgezogen ist, bleibt dann in der Wallet, bis du es selbst wieder einzahlst.' : ''),
         'Entfernen',
         async () => {
           if (!(await this.authenticate('Wallet entfernen'))) return;
           try {
             await this.hooks.removeWallet();
+            this.accountsView.forgetAll();
             this.history.clear();
             this.ledger.clear();
             this.approvalNotes.clear();
@@ -2854,6 +2972,7 @@ export class AppUi {
               () => this.jupiterDialog(),
             )
           : null,
+        navRow('book', 'Adressbuch', this.contactsText(), 'Adressbuch öffnen', () => this.sendView.contactsDialog()),
         ...this.tools.rows(),
       ),
       h(
@@ -2915,8 +3034,9 @@ export class AppUi {
         h(
           'p',
           { class: 'small muted' },
-          `Tippen kopiert die Adresse. Der Schlüssel liegt verschlüsselt ${this.isWeb() ? 'im Tresor (Passwort oder Face ID / Touch ID)' : 'im Android-Keystore'} und lässt sich nicht anzeigen.`,
+          `Tippen kopiert die Adresse. Der Schlüssel liegt verschlüsselt ${this.isWeb() ? 'im Tresor (Passwort oder Face ID / Touch ID)' : 'im Android-Keystore'}; anzeigen lässt er sich nur mit Fingerabdruck, PIN oder Passwort.`,
         ),
+        navRow('users', 'Konten', this.accountsText(), 'Konten öffnen', () => this.accountsView.listDialog()),
         h('div', { class: 'actions' }, removeWallet),
       ),
     ];
@@ -3089,7 +3209,7 @@ export class AppUi {
         'div',
         { class: 'quick-actions' },
         quick('down', 'Empfangen', () => this.receiveDialog(status.address)),
-        quick('up', 'Senden', () => this.sendDialog()),
+        quick('up', 'Senden', () => this.sendView.open(this.purse())),
         quick('swap', 'Tauschen', () => this.openSwapTab('swap')),
         quick('bridge', 'Bridge', () => this.openSwapTab('bridge')),
         quick('globe', 'Browser', () => this.browserDialog()),
@@ -3255,8 +3375,8 @@ export class AppUi {
   }
 
   /** Transfers, swaps and new positions of this wallet from the app, the newest first; a tap opens the explorer. */
-  private walletHistoryList(): HTMLElement | null {
-    const list = this.history.list();
+  private walletHistoryList(history = this.history): HTMLElement | null {
+    const list = history.list();
     if (!list.length) return null;
     const icons: Record<WalletTx['kind'], IconName> = { send: 'up', swap: 'swap', position: 'plus', bridge: 'bridge', vault: 'vault', claim: 'gift' };
     const row = (tx: WalletTx) => {
@@ -3303,10 +3423,10 @@ export class AppUi {
     );
   }
 
-  private receiveDialog(address: string): void {
+  private receiveDialog(address: string, account?: Account): void {
     const groups = address.slice(2).match(/.{1,4}/g)!.join(' ');
     this.openDialog(
-      'Empfangen',
+      account && !account.bot ? `Empfangen auf ${account.name}` : 'Empfangen',
       [
         h('div', { class: 'qr' }, qrSvg(address)),
         h('p', { class: 'mono center address-groups' }, `0x ${groups}`),
@@ -3325,123 +3445,47 @@ export class AppUi {
     );
   }
 
-  private sendDialog(): void {
-    const tokens = (this.balances?.tokens ?? []).filter((token) => token.amount > 0n);
-    if (!tokens.length) {
-      this.toast(this.balances ? 'Kein Guthaben zum Senden.' : 'Guthaben wird noch gelesen …', true);
-      this.loadBalances(0);
-      return;
-    }
-    const select = h('select', { 'aria-label': 'Token' });
-    tokens.forEach((token, index) => {
-      const option = h('option', { value: String(index) }, `${token.symbol} · ${chainLabel(token.chainId)} (${formatAmount(token.amount, token.decimals)})`);
-      select.appendChild(option);
-    });
-    const to = h('input', {
-      type: 'text',
-      placeholder: '0x… Adresse des Empfängers',
-      'aria-label': 'Empfänger',
-      autocomplete: 'off',
-      spellcheck: false,
-      autocapitalize: 'off',
-    });
-    const amountInput = h('input', {
-      type: 'text',
-      inputmode: 'decimal',
-      placeholder: 'Betrag',
-      'aria-label': 'Betrag',
-      autocomplete: 'off',
-    });
-    const message = h('p', { class: 'error small' });
-    const chosen = () => tokens[Number(select.value)]!;
-    const max = h('button', { type: 'button', class: 'secondary small-button' }, 'Max');
-    max.addEventListener('click', async () => {
-      const token = chosen();
-      try {
-        amountInput.value = fieldAmount(token.address ? formatUnitsPlain(token.amount, token.decimals) : await this.wallet.maxNative(token.chainId, to.value));
-      } catch (error) {
-        message.textContent = errorText(error);
-      }
-    });
-    let busy = false;
-    this.openDialog(
-      'Senden',
-      [
-        h('label', { class: 'field' }, h('span', {}, 'Token und Chain'), select),
-        h('label', { class: 'field' }, h('span', {}, 'An'), to),
-        h('div', { class: 'field' }, h('span', {}, 'Betrag'), h('div', { class: 'row-input' }, amountInput, max)),
-        message,
-        h(
-          'p',
-          { class: 'small muted' },
-          'Prüfe die Adresse Zeichen für Zeichen: eine Überweisung lässt sich nicht zurückholen. Im nächsten Schritt siehst du alles noch einmal.',
-        ),
-      ],
-      'Weiter',
-      () => {
-        if (busy) return false;
-        busy = true;
-        message.textContent = '';
-        const token = chosen();
-        const request = { chainId: token.chainId, token: token.address, to: to.value, amount: amountInput.value };
-        void this.wallet
-          .prepareSend(request)
-          .then((plan) => this.confirmSend(plan))
-          .catch((error) => {
-            message.textContent = error instanceof SendError ? error.message : errorText(error);
-          })
-          .finally(() => {
-            busy = false;
-          });
-        return false;
-      },
-    );
+  private accountsText(): string {
+    const all = this.accounts.list();
+    return `${all.length > 1 ? `${all.length} Konten` : 'Ein Konto'} · Schlüssel${this.accounts.hasPhrase() ? ' und Seed-Phrase' : ''} anzeigen, Konto hinzufügen`;
   }
 
-  private confirmSend(plan: Awaited<ReturnType<WalletHome['prepareSend']>>): void {
-    this.openDialog(
-      'Überweisung bestätigen',
-      [
-        ...plan.lines.map((line, index) => h('p', { class: index === 0 ? 'big' : 'small break' }, line)),
-        ...plan.warnings.map((warning) => h('p', { class: 'warning small' }, `⚠ ${warning}`)),
-      ],
-      'Jetzt senden',
-      () => {
-        void (async () => {
-          if (!(await this.authenticate('Überweisung bestätigen'))) {
-            this.toast('Nicht bestätigt: nichts gesendet.', true);
-            return;
-          }
-          try {
-            const hash = await this.wallet.send(plan);
-            this.history.add({
-              at: Date.now(),
-              chainId: plan.chainId,
-              kind: 'send',
-              title: `${formatAmount(plan.amount, plan.decimals)} ${plan.symbol} gesendet`,
-              detail: `an ${shortAddress(plan.to)}`,
-              hash,
-              status: 'pending',
-            });
-            this.render(true);
-            const text = `Gesendet: ${formatAmount(plan.amount, plan.decimals)} ${plan.symbol} auf ${chainLabel(plan.chainId)} an ${plan.to}: ${hash}`;
-            this.hooks.log.push('meldung', undefined, text);
-            this.hooks.log.flush();
-            this.toast(`${formatAmount(plan.amount, plan.decimals)} ${plan.symbol} gesendet. Warte auf die Bestätigung …`);
-            const ok = await this.wallet.confirmed(plan.chainId, hash);
-            if (ok !== undefined) this.history.setStatus(plan.chainId, hash, ok ? 'ok' : 'failed');
-            if (ok === false) this.toast('Die Überweisung ist fehlgeschlagen (siehe Verlauf).', true);
-            else if (ok) this.toast(`${formatAmount(plan.amount, plan.decimals)} ${plan.symbol} sind angekommen.`);
-            this.hooks.log.push(ok === false ? 'warnung' : 'info', undefined, ok === false ? `Überweisung fehlgeschlagen: ${hash}` : `Überweisung bestätigt: ${hash}`);
-            this.hooks.log.flush();
-            this.loadBalances(0);
-          } catch (error) {
-            this.toast(error instanceof SendError ? error.message : errorText(error), true);
-          }
-        })();
-        return true;
-      },
-    );
+  private contactsText(): string {
+    const count = this.addressBook.contacts().length;
+    return count ? `${count} ${count === 1 ? 'Kontakt' : 'Kontakte'}, bekannte Adressen beim Senden erkennen` : 'Namen für Adressen, an die du sendest';
+  }
+
+  /** What "Senden" and "Tauschen" act with: the further account that is chosen, else the bot's. */
+  private purse(): Purse {
+    const side = this.accountsView.acting();
+    if (side) return side;
+    const address = this.engine?.address ?? '';
+    return {
+      account: this.accounts.list()[0] ?? { address, name: 'Bot-Konto', bot: true },
+      wallet: this.wallet,
+      trader: this.trader,
+      history: this.history,
+      balances: this.balances,
+      reload: () => this.loadBalances(0),
+    };
+  }
+
+  /** Reads the accounts of the vault; one that cannot be read leaves the page with the bot's account alone. */
+  private readAccounts(): void {
+    try {
+      this.accounts.read();
+    } catch {
+      // the page says elsewhere that the vault cannot be read
+    }
+  }
+
+  /** What a scanned code or an opened link means for the app. Nothing is sent by it: it only opens a form. */
+  private openScanned(scanned: Scanned): void {
+    if (scanned.kind === 'pay' && scanned.family === 'evm') this.sendView.open(this.purse(), scanned);
+    else if (scanned.kind === 'pay') this.toast('Das ist eine Solana-Adresse. Senden auf Solana geht über die Karte „Solana“ auf der Übersicht.', true);
+    else if (scanned.kind === 'secret') this.toast('Das sieht nach einem privaten Schlüssel oder einer Seed-Phrase aus. Zeig so etwas niemandem.', true);
+    else if (scanned.kind === 'page') this.openPage(scanned.url);
+    else if (scanned.kind === 'unknown') this.toast(scanned.reason, true);
   }
 
   // ---------------------------------------------------------------- swap and new position
@@ -3452,7 +3496,8 @@ export class AppUi {
    * the swap for confirmation. Undefined without a balance to swap.
    */
   private swapForm(): { content: Child[]; submit: () => boolean } | undefined {
-    const tokens = (this.balances?.tokens ?? []).filter((token) => token.amount > 0n);
+    const purse = this.purse();
+    const tokens = (purse.balances?.tokens ?? []).filter((token) => token.amount > 0n);
     if (!tokens.length) return undefined;
     // "Kaufen" in the ETF finder: pay with the largest balance on the token's chain (not the token itself)
     const preset = this.swapPreset;
@@ -3609,7 +3654,7 @@ export class AppUi {
       timer = setTimeout(() => {
         const mine = ++asked;
         const token = chosen();
-        void this.trader
+        void purse.trader
           .prepareSwap({
             chainId: token.chainId,
             tokenIn: token.address,
@@ -3641,7 +3686,7 @@ export class AppUi {
             to.insertBefore(option, [...to.options].find((entry) => entry.value === 'custom') ?? null);
             // a token by its address alone: its symbol as the contract tells it
             if (!listedToken(token.chainId, value)) {
-              void this.wallet
+              void purse.wallet
                 .token(token.chainId, value)
                 .then((meta) => {
                   if (meta) option.textContent = meta.symbol;
@@ -3668,11 +3713,11 @@ export class AppUi {
         to.appendChild(h('option', { value }, label));
       };
       add('native', gasSymbol);
-      for (const other of this.balances?.tokens ?? []) if (other.chainId === chainId && other.address) add(other.address, other.symbol);
+      for (const other of purse.balances?.tokens ?? []) if (other.chainId === chainId && other.address) add(other.address, other.symbol);
       for (const address of [...(this.positionTokens().get(chainId) ?? []), ...knownTokens(chainId)]) {
         if (seen.has(address) || address === token.address) continue;
         add(address, shortAddress(address));
-        void this.wallet
+        void purse.wallet
           .token(chainId, address)
           .then((meta) => {
             const option = [...to.options].find((entry) => entry.value === address);
@@ -3727,7 +3772,7 @@ export class AppUi {
       const token = chosen();
       try {
         amountInput.value = fieldAmount(
-          token.address ? formatUnitsPlain(token.amount, token.decimals) : formatUnitsPlain(await this.trader.maxNative(token.chainId), 18),
+          token.address ? formatUnitsPlain(token.amount, token.decimals) : formatUnitsPlain(await purse.trader.maxNative(token.chainId), 18),
         );
         showUsd();
         quote();
@@ -3766,13 +3811,13 @@ export class AppUi {
       message.textContent = '';
       // the quote on the screen if it is fresh and for these inputs, else a new one
       if (plan && plan.key === requestKey() && Date.now() - plan.at < 30_000) {
-        this.confirmSwap(plan.plan);
+        this.confirmSwap(purse, plan.plan);
         return false;
       }
       busy = true;
       button.disabled = true;
       const token = chosen();
-      void this.trader
+      void purse.trader
         .prepareSwap({
           chainId: token.chainId,
           tokenIn: token.address,
@@ -3783,7 +3828,7 @@ export class AppUi {
         .then((found) => {
           plan = { plan: found, at: Date.now(), key: requestKey() };
           showPlan(found);
-          this.confirmSwap(found);
+          this.confirmSwap(purse, found);
         })
         .catch((error) => {
           message.textContent = tradeErrorText(error);
@@ -3827,7 +3872,7 @@ export class AppUi {
     };
   }
 
-  private confirmSwap(plan: SwapPlan): void {
+  private confirmSwap(purse: Purse, plan: SwapPlan): void {
     this.openDialog(
       'Tausch bestätigen',
       [
@@ -3838,11 +3883,11 @@ export class AppUi {
       'Jetzt tauschen',
       () => {
         void this.runTrade('Tausch bestätigen', async (progress) => {
-          const result = await this.trader.swap(plan, progress);
+          const result = await purse.trader.swap(plan, progress);
           // the wallet shows the token bought from now on, also one that is on no list
-          if (!plan.nativeOut) this.wallet.remember(plan.chainId, plan.tokenOut.address);
+          if (!plan.nativeOut) purse.wallet.remember(plan.chainId, plan.tokenOut.address);
           const title = `${formatAmount(plan.amountIn, plan.tokenIn.decimals)} ${plan.symbolIn} → ${formatAmount(result.received, plan.tokenOut.decimals)} ${plan.symbolOut}`;
-          this.history.add({
+          purse.history.add({
             at: Date.now(),
             chainId: plan.chainId,
             kind: 'swap',
@@ -3853,6 +3898,7 @@ export class AppUi {
           });
           this.hooks.log.push('meldung', undefined, `Getauscht auf ${chainLabel(plan.chainId)}: ${title} (${plan.wayLabel}): ${result.swapHash}`);
           this.toast(`Getauscht: ${title}.`);
+          if (!purse.account.bot) purse.reload();
         });
         return true;
       },
@@ -4376,20 +4422,21 @@ export class AppUi {
         'div',
         { class: 'top-row' },
         brand('Conan Money'),
-        h(
-          'button',
-          {
-            class: 'address-pill',
-            type: 'button',
-            title: 'Adresse kopieren',
-            onclick: () => {
-              this.hooks.platform.copyText(status.address);
-              this.toast('Adresse kopiert.');
+        this.accountsView.pill() ??
+          h(
+            'button',
+            {
+              class: 'address-pill',
+              type: 'button',
+              title: 'Adresse kopieren',
+              onclick: () => {
+                this.hooks.platform.copyText(status.address);
+                this.toast('Adresse kopiert.');
+              },
             },
-          },
-          shortAddress(status.address),
-          icon('copy'),
-        ),
+            shortAddress(status.address),
+            icon('copy'),
+          ),
       ),
       status.chains.length ? chains : h('p', { class: 'small muted' }, 'noch keine Position'),
       status.networkError ? h('p', { class: 'error small' }, `Netzwerk: ${status.networkError}`) : null,

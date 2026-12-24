@@ -31,6 +31,9 @@ const FIXED_KEYS = [
   'myVaults',
   'poolfinder3',
   'poolFavorites',
+  'adressbuch',
+  'empfaenger',
+  'kontonamen',
   APPROVALS_KEY,
 ];
 

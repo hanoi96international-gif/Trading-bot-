@@ -3,6 +3,7 @@
 // spot and perps, swapping on HyperCore's spot market (tab Swap → HyperCore) and the switch between HyperEVM's small
 // and big blocks. What is sent is shown in full and confirmed (fingerprint or
 // PIN with the app lock) before it is signed; the signatures are made in the app (src/hypercore.ts).
+import type { Engine } from './engine.ts';
 import type { Proven } from './unproven.ts';
 import { Contract, formatUnits, parseUnits } from 'ethers';
 import { ERC20_ABI } from '../abis.ts';
@@ -464,7 +465,8 @@ export class HyperCoreView {
     const signature = await signL1Action(this.signer(), action, nonce);
     await this.exchange(exchangeBody(action, nonce, signature));
     forgetBigBlocks(HYPEREVM_ID, engine.address);
-    engine.bigBlocksSetByHand(HYPEREVM_ID);
+    // (HyperCore belongs to the bot's account)
+    (engine as Partial<Engine>).bigBlocksSetByHand?.(HYPEREVM_ID);
     this.bigBlocks = on;
     this.hooks.log.push('info', undefined, on ? 'HyperEVM: große Blöcke eingeschaltet.' : 'HyperEVM: große Blöcke ausgeschaltet.');
     this.hooks.toast(on ? 'Große Blöcke eingeschaltet.' : 'Große Blöcke ausgeschaltet.');

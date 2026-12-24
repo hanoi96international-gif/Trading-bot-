@@ -13,7 +13,7 @@ import type { MarketPrice } from '../market-price.ts';
 import { PriceOracle, type PriceSource, factoryContract, knownStables, knownTokens } from '../prices.ts';
 import { sleep } from '../timers.ts';
 import { listedTokens } from '../token-list.ts';
-import type { Engine } from './engine.ts';
+import type { WalletSigner } from './accounts.ts';
 import { type PostFn, PostRpcProvider } from './platform.ts';
 import { type AppSettings, type ContractSettings, pastRpcOf, privateRouteFor, publicRpcsOnly, rpcFallbacksOf, rpcUrlOf } from './settings.ts';
 
@@ -99,7 +99,8 @@ export interface SendPlan {
 export class SendError extends Error {}
 
 interface Hooks {
-  engine(): Engine | undefined;
+  /** Who signs: the bot's engine, or a further account of the wallet (src/app/accounts.ts). */
+  engine(): WalletSigner | undefined;
   settings: AppSettings;
   contracts: ContractSettings;
   post: PostFn;
@@ -535,7 +536,7 @@ export class WalletHome {
     return this.hooks.engine()?.address;
   }
 
-  requireEngine(): Engine {
+  requireEngine(): WalletSigner {
     const engine = this.hooks.engine();
     if (!engine) throw new SendError('Richte zuerst die Wallet in der App ein.');
     return engine;

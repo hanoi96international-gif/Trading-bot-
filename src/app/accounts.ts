@@ -172,6 +172,16 @@ export class Accounts {
     this.save(keys);
   }
 
+  /** Names and the choice, once the wallet is gone from the app (the vault is cleared elsewhere). */
+  forgetAll(): void {
+    this.keys = undefined;
+    this.signers.clear();
+    this.names = {};
+    this.chosen = undefined;
+    this.hooks.storage.remove(NAMES_KEY);
+    this.hooks.storage.remove(ACTIVE_KEY);
+  }
+
   private add(account: StoredAccount): Account {
     const keys = this.require();
     const { address } = accountFromPrivateKey(account.evm);
