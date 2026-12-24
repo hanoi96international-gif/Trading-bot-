@@ -1467,7 +1467,8 @@ const pageFaults = async (): Promise<string[]> =>
       if (!words) continue;
       range.selectNodeContents(words);
       const [a, b] = [icon.getBoundingClientRect(), range.getBoundingClientRect()];
-      if (a.bottom <= b.top + 1) faults.push(`Symbol über dem Text: ${(node.textContent ?? '').trim()}`);
+      // (parts that are folded away or off the screen have no size)
+      if (a.height && b.height && a.bottom <= b.top + 1) faults.push(`Symbol über dem Text: ${(node.textContent ?? '').trim()}`);
     }
     const width = document.documentElement.clientWidth;
     for (const node of document.querySelectorAll('main p, main strong, .dialog p, .dialog strong, .dialog span')) {
@@ -1484,7 +1485,11 @@ const shot = async (name: string) => {
   await page.screenshot({ path: join(SHOTS, `${name}.png`), fullPage: true });
   // the page as HTML too: the look can be checked again with a changed style.css (scripts/preview-css.mjs)
   writeFileSync(join(SHOTS, `${name}.html`), await page.content());
-  for (const fault of await pageFaults()) if (!faultsSeen.some((entry) => entry.endsWith(fault))) faultsSeen.push(`${name}: ${fault}`);
+  for (const fault of await pageFaults()) {
+    if (faultsSeen.some((entry) => entry.endsWith(fault))) continue;
+    faultsSeen.push(`${name}: ${fault}`);
+    console.log(`  ⚠ Bild ${name}: ${fault}`);
+  }
 };
 /** The tabs at the bottom of the app. */
 const gotoTab = async (label: string) => {
@@ -6305,7 +6310,7 @@ console.log('\n=== Tagesbericht, Wächter, Freigaben, Tabelle, Sicherung ===');
     await scrollTo(taxCard);
     await shot('52a-steuer');
     const text = await taxText();
-    assert.match(text, /Gewinn, bis 1 Jahr gehalten\s+−?[\d.]+,\d\d €\s+davon Positionen −?[\d.]+,\d\d €[\s\S]*Erträge\s+[\d.]+,\d\d €[\s\S]*Netzwerkgebühren\s+[\d.]+,\d\d €/, text);
+    assert.match(text, /Gewinn, bis 1 Jahr gehalten\s+−?[\d.]+,\d\d €\s+davon Positionen −?[\d.]+,\d\d €[\s\S]*Erträge\s+[\d.]+,\d\d €[\s\S]*Netzwerkgebühren\s+(–|[\d.]+,\d\d €)\s+\d+ Transaktionen, \d+ ohne Kurs des Gas-Coins/, text);
     assert.match(text, /keine Steuerberatung/);
     // the wallet's coins from before the app: sold without a known buying
     assert.match(text, /ETH für [\d.]+,\d\d € verkauft, der Kauf ist nicht bekannt/, text);

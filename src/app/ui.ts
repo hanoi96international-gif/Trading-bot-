@@ -5542,7 +5542,7 @@ export class AppUi {
                 ? kv('Gebühr (dynamisch)', view.feeTier !== undefined ? `gerade ${num(view.feeTier / 10_000, 3)} %` : '–')
                 : null,
               view.penaltyEndBlock
-                ? kv('Mindest-Stakezeit bis', view.penaltyEndAt ? `ca. ${time(view.penaltyEndAt)}` : `Block ${view.penaltyEndBlock}`)
+                ? kv('Mindest-Stakezeit', stakeEnd(view))
                 : null,
               bot.gasEth ? kv('Gas bisher', `${amount(bot.gasEth)} ${chainInfo(slot.chainId)?.gasSymbol ?? 'ETH'}`) : null,
             ),
@@ -5912,7 +5912,7 @@ export class AppUi {
                       ? `Der Bot sammelt die offenen Gebühren ein, zahlt sie mit dem Rest im Wallet wieder ein und staket die Position im Gauge. Danach verdient sie ${reward}-Rewards statt Handelsgebühren.`
                       : `Der Bot holt die Position aus dem Gauge. Die ${reward}-Rewards gehen an dein Wallet, werden getauscht und mit dem Rest im Wallet wieder eingezahlt. Danach verdient die Position Handelsgebühren statt ${reward}-Rewards.`,
                   !stake && view.penaltyEndBlock
-                    ? ` Achtung: die Mindest-Stakezeit läuft bis ${view.penaltyEndAt ? `ca. ${time(view.penaltyEndAt)}` : `Block ${view.penaltyEndBlock}`}. Vorher verfallen die ${reward}-Rewards seit dem Staken.`
+                    ? ` Achtung: die Mindest-Stakezeit läuft ${stakeEnd(view)}. Vorher verfallen die ${reward}-Rewards seit dem Staken.`
                     : '',
                   stake && !farming ? ' Nach dem Staken gilt die Mindest-Stakezeit des Gauges: wer vorher entstaked, verliert die Rewards seitdem.' : '',
                   ' Dafür sind ein paar Transaktionen nötig (Gas).',
@@ -6477,7 +6477,6 @@ export class AppUi {
     if (!(view.staked && !view.farming && view.penaltyEndBlock !== undefined)) return { element: null, now: () => false };
     const box = h('input', { type: 'checkbox', 'aria-label': 'Nicht warten' }) as HTMLInputElement;
     const lost = view.rewardsLocked && view.rewardsLocked > 0 ? `ca. ${amount(view.rewardsLocked)} ${view.rewardSymbol ?? 'AERO'}` : 'die Rewards seit dem Staken';
-    const until = view.penaltyEndAt ? `ca. ${time(view.penaltyEndAt)}` : `Block ${view.penaltyEndBlock}`;
     return {
       element: h(
         'div',
@@ -6485,7 +6484,7 @@ export class AppUi {
         h(
           'p',
           { class: 'small warning' },
-          `Mindest-Stakezeit des Gauges bis ${until}: Dafür muss die Position aus dem Gauge, vorher verfielen ${lost}. Das ${what} wartet deshalb bis dahin.`,
+          `Die Mindest-Stakezeit des Gauges läuft ${stakeEnd(view)}: Dafür muss die Position aus dem Gauge, vorher verfielen ${lost}. Das ${what} wartet deshalb bis zum Ende dieser Zeit.`,
         ),
         switchRow('Nicht warten', box, `Sofort; ${lost} verfallen.`),
       ),
@@ -6889,7 +6888,7 @@ export class AppUi {
           : 'Die Gebühren kommen ins Wallet; die Position bleibt, wie sie ist.';
     const waits =
       view.staked && !view.farming && view.penaltyEndBlock !== undefined
-        ? `Die Mindest-Stakezeit des Gauges läuft bis ${view.penaltyEndAt ? `ca. ${time(view.penaltyEndAt)}` : `Block ${view.penaltyEndBlock}`}: Das Abholen wartet bis dahin, vorher verfielen die ${reward}.`
+        ? `Die Mindest-Stakezeit des Gauges läuft ${stakeEnd(view)}: Das Abholen wartet bis zu ihrem Ende, vorher verfielen die ${reward}.`
         : undefined;
     const target = this.payoutField(slot, view, pair, { kind: 'claim', preset, reopen: (picked) => this.claimDialog(slot, view, picked) });
     this.openDialog(
@@ -8394,11 +8393,16 @@ function earnsRewards(view: PositionView): boolean {
   return view.staked || view.positionRewards === true;
 }
 
+/** When the minimum stake time ends. Just after staking it is not measured yet; a block's number would say nothing. */
+function stakeEnd(view: { penaltyEndAt?: number }): string {
+  return view.penaltyEndAt ? `bis ca. ${time(view.penaltyEndAt)}` : 'noch (das Ende ist gleich bekannt)';
+}
+
 /** "frei ab ca. 14:35": when the gauge pays out the rewards held back in its minimum stake time. */
 function lockedNote(view: PositionView): string | undefined {
   if (!(view.rewardsLocked && view.rewardsLocked > 0)) return undefined;
   if (view.penaltyEndAt) return `frei ab ca. ${time(view.penaltyEndAt)}`;
-  return view.penaltyEndBlock ? `frei ab Block ${view.penaltyEndBlock}` : 'noch in der Mindest-Stakezeit';
+  return 'noch in der Mindest-Stakezeit';
 }
 
 /** Value of the position with the rest in the wallet and the open fees or rewards, in dollars when prices are known. */
