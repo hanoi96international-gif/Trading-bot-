@@ -3,6 +3,27 @@
 Aus CLAUDE.md hierher verschoben (22.12.2026), Wortlaut unverändert, neueste zuerst. Offene Punkte hier sind überholt: Es gilt
 `notes/offene-punkte.md`. Zum Nachschlagen mit grep, nicht zum Ganzlesen.
 
+### 1.68.0 (released 24.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 99): Gewinn und Verlust stimmen, Solana wie EVM
+
+Bedienung in der README („Gewinn und Verlust“, „Solana-Positionen“), Aufbau dort unter „Für Entwickler“ („Karten und Geld (ab 1.68.0)“). Was nicht im Code steht:
+- **Gewinn/Verlust immer gegen das wirkliche Vermögen prüfen,** nicht gegen die eigene Buchung: `ONLY=result npx tsx e2e/solana-positions-test.ts`,
+  `e2e/solana-meteora-positions-test.ts`, `ONLY=U7 npm run e2e:uniswap` (`LOG=1`: jeder Schritt). So fiel auf, dass 1.67.0 nach drei Rebalances auf Meteora
+  +0,48 $ zeigte, wo es −3,48 $ waren: Die Miete des Positionskontos kam beim Schließen zurück und ging als „Geld der Position“ mit hinein.
+  Jede neue Buchung (neuer DEX, neuer Vorgang) braucht dort einen Schritt. Der Kurs im Bot wird 60 s gemerkt: im Test vorher leeren (`freshPrices`).
+- **Nach jeder eigenen Transaktion `touched` (Solana) bzw. `stats.look = undefined` (EVM):** Sonst hält `bookForeignFlows` die eigene Einzahlung für fremdes Geld.
+- **„Vorher“-Guthaben:** `readTag` ist nach einer eigenen Transaktion 60 s lang deren Block. Geld, das danach ankommt, fehlt darin. Für Differenzen
+  über eine eigene Transaktion `balanceBefore` nehmen (bis 1.67.0 hätte ein Tausch solches Geld für sein Ergebnis gehalten).
+- **Alte Aufzeichnungen** lassen sich nicht berichtigen: Bestehende Positionen zählen erst ab dem Update richtig, die Kurve des Gesamtguthabens beginnt neu.
+- **Beide Karten aus `position-card.ts`:** Aussehen nur dort ändern. „Aus“ und die Meldung bei „Nur beobachten“ gibt es seitdem auch auf Solana.
+- **Miete auf Solana (23.12.2026 an den echten Programmen gemessen):** Raydium 0,0034, Orca 0,0046 (davon 0,0015 für die Ticks), Meteora 0,021 SOL, alles kommt
+  zurück; ein fehlendes Tick- oder Bin-Array 0,027 SOL kommt nicht zurück.
+- **App-Test:** Die Test-Chain hat kein WETH an der echten Adresse, die Pools CL100 und CL50 laufen auseinander (`moveTo(await tick(), 50)` vor einem Vergleich).
+  Gas zählt dort mit etwa 4 $ je Anlegen.
+- **e2e-Szenarien einzeln:** `ONLY=U4,U7` in `uniswap-test.ts` (U2 und U3 brauchen U1).
+- **Tests:** `npm test` 785, `tsc`, `npm run test:app`, `npm run test:web` 14 ✔, `npm run e2e` 80 ✔, `e2e:uniswap`/`pancake`/`sushi` je 22 ✔, `e2e:uniswap-v4` 30 ✔,
+  `e2e:algebra`, `e2e:solana` 96 ✔, `fork:anlegen` auf Base. Aus einer sauberen `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all
+  --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat geprüft. Nicht am Gerät, nicht mit echtem Geld.
+
 ### 1.67.0 (released 23.12.2026, Branch `claude/peaceful-darwin-288356`, versionCode 98): Sparplan auf ETFs und Aktien, mehr Wege beim Tausch
 
 Bedienung in der README („Sparplan auf ETFs und Aktien“), Aufbau dort unter „Für Entwickler“ („Sparplan auf alles, was handelt“). Messungen je Chain:

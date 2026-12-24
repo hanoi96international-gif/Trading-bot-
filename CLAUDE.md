@@ -29,29 +29,30 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (24.12.2026, released ist 1.69.0)
+## Stand und offene Punkte (24.12.2026, released ist 1.70.0)
 
-### Übergabe (24.12.2026, zweiunddreißigster Stand): hier anfangen
+### Übergabe (24.12.2026, dreiunddreißigster Stand): hier anfangen
 
-**Stand:** Auf `main` ist 1.69.0 (versionCode 100). Alles vom Branch ist released, kein Code liegt offen.
+**Stand:** Auf `main` ist 1.70.0 (versionCode 101). Alles vom Branch ist released, kein Code liegt offen.
 
 **Die To-do-Liste ist `notes/offene-punkte.md`.** Sie gilt statt aller älteren Listen in `notes/verlauf.md`.
 
-**Letzter Auftrag** (Branch `claude/affectionate-euler-nk5alm`): „1, 2 und 4 umsetzt und 3 als vielleicht zurückstellen ;-7 verwerfen“ (Stablecoin-Wächter, Fonds bei
-den Händlern von Jupiter, Steuer-Übersicht), dazu „Vllt noch den rebalancer stop bot?“ (Verlust-Stop) und ein Foto „Keine apr“ (Meteora-Position FRONTIER/SOL zeigte dauernd „…“): erledigt mit 1.69.0.
+**Letzter Auftrag** (Branch `claude/affectionate-euler-nk5alm`): „Analysiere weitere bots, Verbesserungen …“ (zwei Vorschlagslisten, Messungen in `notes/bot-ideen/README.md`, Abschnitte 11 bis 19), daraus
+gewählt: Sparplan-Korb, „das man einfach von allem auswählen kann als etf, Edelmetall, Kyoto, Aktien etc“, gleichmäßig oder individuell, und „Der Lern bot muss aus seinen Fehlern lernen … Zyklen besser
+analysieren und mehr Wissen aneignen“. Beides mit 1.70.0 erledigt. Bei den übrigen Vorschlägen ist er „noch skeptisch“: nicht von selbst bauen.
 Dauerhaft gilt vom Nutzer: **„Immer direkt mit fixen nicht liegen lassen“** (was beim Arbeiten auffällt, gleich mit beheben). Kosten müssen vorher angezeigt werden,
 „das es direkt ins Auge fällt“, für alles Neue, was Geld kostet.
 **Dem Nutzer nicht wieder „vollständig“ melden,** solange nur einzelne Quellen verglichen sind: Er hatte zweimal recht, dass etwas fehlte.
 
 **Als Nächstes:**
-1. Das Wichtigste liegt beim Nutzer (Teil 1 bis 3 der Liste): Prüfung am Handy, Fotos. Meldet er einen Fehler, geht der vor allem anderen. Neu und nur mit echtem
-   Geld prüfbar: ein kleiner Kauf bei einem Händler auf Solana (VTx).
+1. Das Wichtigste liegt beim Nutzer (Teil 1 bis 3 der Liste): Prüfung am Handy, Fotos. Meldet er einen Fehler, geht der vor allem anderen. Der Kauf bei einem Händler auf Solana (VTx) ist ihm
+   zu unsicher: nicht dazu drängen.
 2. „Vielleicht später“ (Nutzer): Betrieb ohne Handy. Nicht von selbst anfangen. **Verworfen:** Kamino, weitere Chains, Merkl mit Anmeldung.
 
 **Nicht fragen:** nach dem Relay-Schlüssel für die Cloud-Umgebung (der Nutzer hat das Formular abgelehnt).
 **Nicht wieder vorschlagen:** eine längere oder automatische Wartezeit vor dem Rebalance („Nein daran Nix ändern“).
 
-**Release-Weg, der sich bewährt hat (1.57.0 bis 1.69.0):** Code committen, `git worktree add --detach <ordner> <commit>`,
+**Release-Weg, der sich bewährt hat (1.57.0 bis 1.70.0):** Code committen, `git worktree add --detach <ordner> <commit>`,
 dort `node_modules` und die Artefakte aus `e2e/` als Symlinks (`.soldeps`, `metadex-slipstream-public`,
 `pancake-artefakte`, `pancake-v3-contracts`, `uniswap-v4-artefakte`, `solana-artefakte`, `algebra-artefakte`), `android/local.properties` und
 `android/keystore.properties` als Kopie. Dann `npm run build:web`, `test:app` (eigener `E2E_PORT`, knapp 12 min),
@@ -68,6 +69,23 @@ rpc-gel.inkonchain.com, rpc.xlayer.tech, rpc.mantle.xyz, rpc.mainnet.arc.io, api
 `NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost`. Der Klon ist gekürzt: Die Zählung fehlender Commits je Branch stimmt darin
 nicht, dann nach dem Datum der Branches sehen (`git for-each-ref --sort=-committerdate`).
 Der **Keystore** liegt nur im Scratchpad dieser Session; eine neue Session braucht ihn für ein Release wieder vom Nutzer.
+
+### 1.70.0 (released 24.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 101): Korb-Sparplan, Lern-Trader nach Marktzyklen
+
+Bedienung in der README („Korb-Sparplan“, „Lern-Trader nach Marktzyklen“), Aufbau dort unter „Für Entwickler“ („Neu in 1.70.0“). Was nicht im Code steht:
+- **Korb:** Der Termin rückt beim Beginn des Kaufs weiter, `state.run` läuft unabhängig davon (über Neustarts, Wochenenden, bis zum nächsten Termin). Jeder Teil ist ein eigener `act` mit `part`; ohne
+  `part` meldet `act` jeden Tausch einzeln. Unklare Tausche (`inFlight.part`) werden nie wiederholt. Wechselt der Modus, zählt die alte Bestätigung nicht.
+- **Lern-Trader: erst messen, dann bauen** (`notes/lern-bot/README.md`). Aus Mustern auszuwählen verliert auf jede Art, die probiert wurde; nach Verlusten vorsichtiger zu werden und engere Stopps
+  schaden. Nicht noch einmal versuchen. Neue Regeln immer an Coins **und** am zurückgehaltenen Zeitraum ab 07/2024 prüfen, der ist jetzt aber einmal angesehen.
+- Im Rückblick zählt das Startwissen nicht mit (es kennt die Zukunft). Die Position, mit der der Rückblick endet, bleibt Papier, echtes Geld erst beim nächsten Einstieg.
+- **Bots von früher** haben kein `method` und laufen mit den Mustern weiter; „Umstellen“ auf der Karte beginnt neu.
+- **`[hidden]` wirkte nicht** bei Klassen mit eigenem `display` (`.field`, `.switch`, `.segmented`): Im Formular stand „Termin“ immer da. Seitdem gilt `[hidden] { display: none !important }`.
+- **Kein `label` um Knöpfe:** Ein Tipp auf den Text drückt den ersten Knopf.
+- **Base macht seit dem 05.11.2026 alle 0,2 s einen Block:** Skripte lesen Zeitstempel, zählen nie Blöcke (die App misst die Blockzeit selbst).
+- **Kurzfassungen des App-Tests:** Abschnitte mit echten Tauschen des Lern-Traders brauchen Pools aus früheren Abschnitten. Zwei gleiche Felder im Formular (eines ausgeblendet) brechen Selektoren.
+- **Tests:** `npm test` 848, `tsc`, `npm run test:app` @APP@ ✔, `npm run test:web` 15 ✔, `npm run e2e` 80 ✔, `e2e:uniswap`/`pancake`/`sushi` je 22 ✔, `e2e:uniswap-v4` 30 ✔, `e2e:algebra` 4 ✔,
+  `e2e:solana` 98 ✔. Aus einer sauberen `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat geprüft. Nicht am
+  Gerät, nicht mit echtem Geld.
 
 ### 1.69.0 (released 24.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 100): Wächter, Verlust-Stop, Händler, Steuer
 
@@ -94,30 +112,9 @@ nicht im Code steht:
   `e2e:solana` 98 ✔. Aus einer sauberen `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat geprüft. Nicht am
   Gerät, nicht mit echtem Geld.
 
-### 1.68.0 (released 24.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 99): Gewinn und Verlust stimmen, Solana wie EVM
-
-Bedienung in der README („Gewinn und Verlust“, „Solana-Positionen“), Aufbau dort unter „Für Entwickler“ („Karten und Geld (ab 1.68.0)“). Was nicht im Code steht:
-- **Gewinn/Verlust immer gegen das wirkliche Vermögen prüfen,** nicht gegen die eigene Buchung: `ONLY=result npx tsx e2e/solana-positions-test.ts`,
-  `e2e/solana-meteora-positions-test.ts`, `ONLY=U7 npm run e2e:uniswap` (`LOG=1`: jeder Schritt). So fiel auf, dass 1.67.0 nach drei Rebalances auf Meteora
-  +0,48 $ zeigte, wo es −3,48 $ waren: Die Miete des Positionskontos kam beim Schließen zurück und ging als „Geld der Position“ mit hinein.
-  Jede neue Buchung (neuer DEX, neuer Vorgang) braucht dort einen Schritt. Der Kurs im Bot wird 60 s gemerkt: im Test vorher leeren (`freshPrices`).
-- **Nach jeder eigenen Transaktion `touched` (Solana) bzw. `stats.look = undefined` (EVM):** Sonst hält `bookForeignFlows` die eigene Einzahlung für fremdes Geld.
-- **„Vorher“-Guthaben:** `readTag` ist nach einer eigenen Transaktion 60 s lang deren Block. Geld, das danach ankommt, fehlt darin. Für Differenzen
-  über eine eigene Transaktion `balanceBefore` nehmen (bis 1.67.0 hätte ein Tausch solches Geld für sein Ergebnis gehalten).
-- **Alte Aufzeichnungen** lassen sich nicht berichtigen: Bestehende Positionen zählen erst ab dem Update richtig, die Kurve des Gesamtguthabens beginnt neu.
-- **Beide Karten aus `position-card.ts`:** Aussehen nur dort ändern. „Aus“ und die Meldung bei „Nur beobachten“ gibt es seitdem auch auf Solana.
-- **Miete auf Solana (23.12.2026 an den echten Programmen gemessen):** Raydium 0,0034, Orca 0,0046 (davon 0,0015 für die Ticks), Meteora 0,021 SOL, alles kommt
-  zurück; ein fehlendes Tick- oder Bin-Array 0,027 SOL kommt nicht zurück.
-- **App-Test:** Die Test-Chain hat kein WETH an der echten Adresse, die Pools CL100 und CL50 laufen auseinander (`moveTo(await tick(), 50)` vor einem Vergleich).
-  Gas zählt dort mit etwa 4 $ je Anlegen.
-- **e2e-Szenarien einzeln:** `ONLY=U4,U7` in `uniswap-test.ts` (U2 und U3 brauchen U1).
-- **Tests:** `npm test` 785, `tsc`, `npm run test:app`, `npm run test:web` 14 ✔, `npm run e2e` 80 ✔, `e2e:uniswap`/`pancake`/`sushi` je 22 ✔, `e2e:uniswap-v4` 30 ✔,
-  `e2e:algebra`, `e2e:solana` 96 ✔, `fork:anlegen` auf Base. Aus einer sauberen `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all
-  --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat geprüft. Nicht am Gerät, nicht mit echtem Geld.
-
 ### Ältere Versionen und Übergaben
 
-Alles bis 1.67.0 (Inhalt, Messungen, Befunde an der Chain, Prüfungen, alte Übergaben und To-do-Listen) steht unverändert in
+Alles bis 1.68.0 (Inhalt, Messungen, Befunde an der Chain, Prüfungen, alte Übergaben und To-do-Listen) steht unverändert in
 **`notes/verlauf.md`**. Die Datei ist groß: nicht ganz lesen, sondern darin suchen (`grep -n "1.36.0" notes/verlauf.md`, ein
 DEX- oder Bot-Name, ein Fehlertext), bevor du etwas an einem Teil änderst, der dort beschrieben ist, oder etwas neu
 misst. Verweise unten wie „siehe 1.9.0“ meinen Abschnitte dort.
