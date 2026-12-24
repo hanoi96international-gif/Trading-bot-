@@ -1,4 +1,4 @@
-# Offene Punkte (Stand 24.12.2026, nach 1.70.0)
+# Offene Punkte (Stand 24.12.2026, nach 1.70.1)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.

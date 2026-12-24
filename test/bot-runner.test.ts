@@ -775,6 +775,41 @@ test('Korb: endet die App mitten im Kauf, geht es mit den offenen Teilen weiter,
   assert.match(world.messages.at(-1)!, /Unklar: WETH/);
 });
 
+test('Korb: ein Token, dessen Vertrag nicht mehr antwortet, hält nur sich selbst auf', async () => {
+  const DEAD = '0x00000000000000000000000000000000000dEaD1';
+  const broken = { tokenOut: DEAD, basket: [{ token: DEAD, weight: 50 }, { token: WETH, weight: 50 }], labels: { [DEAD.toLowerCase()]: 'TOT', [WETH.toLowerCase()]: 'WETH' } };
+  const world = basketWorld(broken);
+  for (let k = 0; k < 3; k++) {
+    await world.runner.run();
+    now += 11 * 60_000;
+  }
+  assert.deepEqual(boughtWith(world).map(([symbol]) => symbol), ['WETH']);
+  const state = world.runner.state('bot-dca-1');
+  assert.match(world.messages.at(-1)!, /Korb gekauft: .*WETH\. Ausgelassen: TOT \(/);
+  assert.equal(state.failures, 0);
+  assert.equal((world.runner.list()[0] as DcaBot).enabled, true);
+  // the proposal names it too, instead of failing as a whole
+  const asked = basketWorld({ ...broken, mode: 'ask' });
+  await asked.runner.run();
+  assert.match(asked.runner.state('bot-dca-1').pending!.lines[0]!, /TOT: geht gerade nicht/);
+});
+
+test('Korb: fehlt beim Nachkauf der Kurs des Zahltokens, wird automatisch nichts ohne Prüfung gekauft', async () => {
+  const world = basketWorld();
+  world.prices.delete(AERO.toLowerCase());
+  await world.runner.run();
+  assert.equal(world.sent.length, 2);
+  world.prices.set(AERO.toLowerCase(), 1.5);
+  world.prices.delete(USDC.toLowerCase());
+  now += 11 * 60_000;
+  await world.runner.run();
+  assert.equal(world.sent.length, 2);
+  world.prices.set(USDC.toLowerCase(), 1);
+  now += 11 * 60_000;
+  await world.runner.run();
+  assert.equal(world.sent.length, 3);
+});
+
 test('Korb: umgestellt auf „Vorher fragen“ wird nichts ohne Bestätigung nachgekauft', async () => {
   const world = basketWorld();
   world.prices.delete(AERO.toLowerCase());

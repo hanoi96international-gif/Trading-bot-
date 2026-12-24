@@ -2,8 +2,8 @@
 // equal shares or the user's own, what a buy of all of them costs, and how the basket stands against its shares.
 import { BASKET_MAX_PARTS, type BasketPart, basketProblem, basketStand, evenWeight, weightSum } from '../basket.ts';
 import type { BasketHolding, BasketRun, DcaBot } from '../bots.ts';
-import { dollarText, tokenLabel } from '../bots.ts';
-import { BUY_KIND_NAMES, type BuyableToken } from '../buyable.ts';
+import { SOLANA_CHAIN, dollarText, tokenLabel } from '../bots.ts';
+import { BUY_KIND_NAMES, type BuyableToken, usMarketOpen } from '../buyable.ts';
 import type { BuyProbe } from './bot-runner.ts';
 import { assetNotes, buyAvatar, buySearch } from './buy-choice-ui.ts';
 import { type Child, clear, glue, h, money, num, parseNumber } from './dom.ts';
@@ -13,6 +13,7 @@ import { icon } from './icons.ts';
 /** Colours of the parts in the bar and the dots of the list, in their order. */
 const COLOURS = 12;
 const PROBE_WAIT_MS = 900;
+const SOLANA_BREATH_MS = 1_200;
 /** Up to this part of the money a buy counts as cheap (percent). */
 const CHEAP_PERCENT = 1;
 
@@ -36,11 +37,15 @@ export interface BasketEditor {
 
 export interface BasketEditorHooks {
   tokens(): readonly BuyableToken[];
+  /** Coins found by a service beyond that list (Solana). */
+  more?(term: string): Promise<BuyableToken[]> | undefined;
   chain(): { id: string; name: string };
   labels: Record<string, string>;
   /** What the plan pays with, its symbol, and the money of one buy (whole tokens, cut to the limit per action). */
   pay(): { token: string; symbol: string; amount: number };
   probe(token: string, amount: number): Promise<BuyProbe>;
+  /** When the first buy comes. */
+  startsAt(): number;
 }
 
 export function basketEditor(start: Pick<DcaBot, 'basket' | 'basketEven' | 'basketHold'> | undefined, hooks: BasketEditorHooks): BasketEditor {
@@ -50,7 +55,10 @@ export function basketEditor(start: Pick<DcaBot, 'basket' | 'basketEven' | 'bask
   const list = h('div', { class: 'basket-list' });
   const sum = h('div', { class: 'basket-sum', role: 'status' });
   const cost = h('div', { class: 'basket-cost-holder' });
+  const hours = h('p', { class: 'small muted buy-hours' });
   const costs = new Map<string, HTMLElement>();
+  /** Tokens put in from a search beyond the list: their names and logos. */
+  const picked = new Map<string, BuyableToken>();
   const ways = h('div', { class: 'segmented basket-split' });
   const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
   const spread = () => {
@@ -110,7 +118,7 @@ export function basketEditor(start: Pick<DcaBot, 'basket' | 'basketEven' | 'bask
     const known = hooks.tokens();
     if (!entries.length) list.append(h('p', { class: 'small muted' }, 'Noch leer. Such unten aus, was hinein soll: ETFs, Aktien, Edelmetalle, Rohstoffe, Körbe oder Krypto, auch gemischt.'));
     entries.forEach((entry, index) => {
-      const found = known.find((token) => same(token.address, entry.token));
+      const found = known.find((token) => same(token.address, entry.token)) ?? picked.get(entry.token);
       const share = h('input', { type: 'text', inputmode: 'decimal', value: num(entry.weight, 1), 'aria-label': `Anteil ${entry.symbol} in Prozent`, autocomplete: 'off', disabled: even });
       const amount = h('span', { class: 'small muted basket-amount' }, amountOf(entry));
       share.addEventListener('input', () => {
@@ -158,6 +166,7 @@ export function basketEditor(start: Pick<DcaBot, 'basket' | 'basketEven' | 'bask
     () => hooks.tokens().filter((token) => !same(token.address, hooks.pay().token)),
     () => hooks.chain().name,
     (token) => {
+      picked.set(token.address, token);
       const at = entries.findIndex((entry) => same(entry.token, token.address));
       if (at < 0) return add(token.address, token.symbol);
       entries.splice(at, 1);
@@ -166,6 +175,7 @@ export function basketEditor(start: Pick<DcaBot, 'basket' | 'basketEven' | 'bask
       refresh();
     },
     { has: (address) => entries.some((entry) => same(entry.token, address)), title: 'ETF, Aktie, Metall oder Krypto hinzufügen' },
+    hooks.more && ((term) => hooks.more!(term)),
   );
 
   // what a buy of the whole basket costs: each part asked for on its own, one after the other
@@ -175,6 +185,10 @@ export function basketEditor(start: Pick<DcaBot, 'basket' | 'basketEven' | 'bask
   const refresh = () => {
     const { token, amount, symbol } = hooks.pay();
     drawSum();
+    // shares and funds trade closest to their real price while New York is open
+    const listed = hooks.tokens().filter((known) => (known.asset?.ticker !== undefined || known.traders?.hours) && entries.some((entry) => same(entry.token, known.address)));
+    hours.hidden = !listed.length || usMarketOpen(hooks.startsAt());
+    hours.textContent = `Dieser Kauf fällt in eine Zeit, in der die Börse in New York zu ist: ${listed.map((known) => known.symbol).join(', ')} ${listed.length === 1 ? 'kann' : 'können'} dann vom echten Kurs abweichen${listed.some((known) => known.traders?.hours) ? ', oder die Händler verkaufen gerade nicht (er holt es nach)' : ''}. Am nächsten dran ist Montag bis Freitag von etwa 15:30 bis 22:00 Uhr deutscher Zeit: „Zu einem Termin“ legt die Uhrzeit fest.`;
     [...list.querySelectorAll('.basket-amount')].forEach((node, at) => (node.textContent = entries[at] ? amountOf(entries[at]!) : ''));
     const total = weightSum(entries);
     const question = [hooks.chain().id, token, amount, ...entries.map((entry) => `${entry.token}:${entry.weight}`)].join('|');
@@ -193,9 +207,12 @@ export function basketEditor(start: Pick<DcaBot, 'basket' | 'basketEven' | 'bask
       // what a hook or the token itself keeps, and the deposit for new accounts: said as large as in a single buy
       const strips: Child[] = [];
       const notes = new Set<string>();
-      for (const entry of [...entries]) {
+      for (const [index, entry] of [...entries].entries()) {
         const node = costs.get(entry.token.toLowerCase());
+        // Jupiter answers about 60 requests a minute: one token after the other, with a breath between them
+        if (index && hooks.chain().id === SOLANA_CHAIN) await new Promise((resolve) => setTimeout(resolve, SOLANA_BREATH_MS));
         if (mine !== asked) return;
+        if (node) node.textContent = 'wird geprüft …';
         try {
           const probe = await hooks.probe(entry.token, (amount * entry.weight) / total);
           if (mine !== asked) return;
@@ -265,6 +282,7 @@ export function basketEditor(start: Pick<DcaBot, 'basket' | 'basketEven' | 'bask
       holdSwitch,
       h('span', { class: 'slider' }),
     ),
+    hours,
     cost,
   );
   return {

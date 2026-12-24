@@ -1177,6 +1177,9 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
         // (the euro's second source: DexScreener refuses most of this test's tokens, then the app leaves it alone for a while)
         { id: 'HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr', symbol: 'EURC', name: 'EURC', decimals: 6, tokenProgram: TOKEN_PROGRAM, usdPrice: 1.08, isVerified: true },
         { id: VTX_SOL, symbol: 'VTx', name: 'Vanguard Total World xStock', decimals: 8, tokenProgram: TOKEN_2022_PROGRAM, usdPrice: 140, isVerified: true },
+        // a coin the app does not list: the savings plan's search finds it, the fake with its name not
+        { id: 'ED5nyyWEzpPPiWimP8vYm7sD7TD3LAt3Q3gRTWHzPJBY', symbol: 'MOODENG', name: 'Moo Deng', decimals: 6, tokenProgram: TOKEN_PROGRAM, usdPrice: 0.05, liquidity: 5_000_000, isVerified: true },
+        { id: 'Fa1seMoodeng11111111111111111111111111111111', symbol: 'MOODENG', name: 'Moo Deng 2', decimals: 6, tokenProgram: TOKEN_PROGRAM, usdPrice: 0.05, liquidity: 9_000_000, isVerified: false },
         // NVDAx and SPYx (a real answer) for the tab "ETFs & Aktien"
         ...(rwaLive ? (JSON.parse(fixture('jupiter-tokens.json')) as { id: string; symbol: string }[]) : []),
       ].filter((token) => terms.some((term) => term === token.id.toLowerCase() || term === token.symbol.toLowerCase()));
@@ -5170,6 +5173,29 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     await page.locator('.dialog').getByRole('button', { name: 'Löschen', exact: true }).click();
     await until('Korb gelöscht', async () => (await savedBots()).length === 0, 10);
     ok(`Korb-Sparplan: IVVc und WETH gesucht, gleichmäßig oder 60/40, falsche Summe abgelehnt, Kosten vorher groß; ein Kauf über 100 USDC wurde zu zwei Tauschen, die Karte zeigt Anteile und Wert`);
+  }
+
+  // on Solana: large coins by their name, and what the app does not list from Jupiter's search (only what Jupiter checked)
+  {
+    const form = await newBot('Sparplan', 'Zahlen mit');
+    await form.getByRole('button', { name: 'Korb aus mehreren' }).click();
+    await form.getByLabel('Chain', { exact: true }).selectOption({ label: 'Solana' });
+    await form.getByRole('button', { name: 'ETF, Aktie, Metall oder Krypto hinzufügen' }).click();
+    const search = form.getByLabel('Token für den Korb suchen');
+    await search.fill('hyperliquid');
+    await form.getByRole('button', { name: 'HYPE in den Korb', exact: true }).click();
+    await search.fill('moodeng');
+    const found = form.locator('.basket-editor .buy-pick', { hasText: 'MOODENG' });
+    await until('MOODENG bei Jupiter gefunden', async () => (await found.count()) === 1, 15);
+    assert.match(await form.locator('.basket-editor .buy-found').innerText(), /von Jupiter geprüft/);
+    await found.click();
+    await until('beide im Korb', async () => (await form.locator('.basket-row').count()) === 2, 10);
+    const rows = (await form.locator('.basket-list').innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    assert.match(rows, /HYPE\s+Krypto · Hyperliquid[\s\S]*MOODENG\s+Krypto · Moo Deng/, rows);
+    await scrollTo(form.locator('.basket-editor'));
+    await shot('30i-korb-solana');
+    await form.getByRole('button', { name: 'Abbrechen' }).click();
+    ok('Korb auf Solana: große Coins über ihren Namen, weitere über Jupiter (nur geprüfte, die Fälschung mit demselben Namen nicht)');
   }
 
   // (the price order on Solana was confirmed before)

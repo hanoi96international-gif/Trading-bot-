@@ -362,6 +362,9 @@ const DCA_PRICE_RETRY_MS = 10 * 60_000;
 /** A part of a basket that could not be bought is tried again after this time, this often in all, then left out. */
 const BASKET_RETRY_MS = 10 * 60_000;
 const BASKET_TRIES = 3;
+/** A service that asks for a pause gets this long, the second time twice as long. */
+const BUSY_PAUSE_MS = 3_000;
+const BASKET_BREATH_MS = 1_200;
 /** One look buys parts of a basket for at most this long, the rest goes on at the next one. */
 const BASKET_PASS_MS = 3 * 60_000;
 /** Swaps of the savings plan and the rewards wait while their gas would cost more than this share of their value. */
@@ -504,6 +507,8 @@ export interface BotRunnerHooks {
   requester?: Requester;
   /** Pause between the portfolio trader's large candle requests (ms; tests set 0): Hyperliquid's limits. */
   candlePauseMs?: number;
+  /** Pause (ms) after "too many requests" (tests: shorter). */
+  busyPauseMs?: number;
   /** Relay, for the portfolio trader's stablecoins to another chain. */
   bridge?: BotBridge;
   /** The Solana positions, for their protection. */
@@ -1307,7 +1312,7 @@ export class BotRunner {
       const advance = () => {
         if (due) state.nextAt = nextSchedule(turn, bot.everyHours, now);
       };
-      const [inMeta, priceIn, metas] = await Promise.all([this.meta(chainId, bot.tokenIn), this.usd(chainId, bot.tokenIn), Promise.all(basket.map((part) => this.meta(chainId, part.token)))]);
+      const [inMeta, priceIn] = await Promise.all([this.meta(chainId, bot.tokenIn), this.usd(chainId, bot.tokenIn)]);
       let amount = rawAmount(bot.amount, inMeta);
       if (priceIn !== undefined && ctx.mode !== 'test') {
         const cut = this.cutToRoom(bot, state, amount, inMeta.decimals, priceIn * (inMeta.multiplier ?? 1), now);
@@ -1346,14 +1351,15 @@ export class BotRunner {
         const lines: string[] = [];
         for (const [index, part] of basket.entries()) {
           if (!(amounts[index]! > 0n)) continue;
-          const meta = metas[index]!;
           const pay = `${amountOf(amounts[index]!, inMeta)} ${inMeta.symbol}`;
           try {
-            const plan = await this.botSwap(chainId, inMeta, meta, amounts[index]!, bot.slippagePercent, priceIn, await this.usd(chainId, part.token), BOT_KIND_NAMES.dca);
+            const meta = await this.meta(chainId, part.token);
+            const priceOut = await this.usd(chainId, part.token);
+            const plan = await this.patient(() => this.botSwap(chainId, inMeta, meta, amounts[index]!, bot.slippagePercent, priceIn, priceOut, BOT_KIND_NAMES.dca));
             lines.push(`${pay} → etwa ${amountOf(plan.quoteOut, meta)} ${meta.symbol}`);
           } catch (error) {
             if (!(error instanceof BotSkip) && (await this.noConnection(bot, error))) throw error;
-            lines.push(`${pay} → ${meta.symbol}: ${error instanceof BotClosed ? 'die Händler haben gerade zu, er holt es nach' : `geht gerade nicht (${errorText(error)})`}`);
+            lines.push(`${pay} → ${tokenLabel(bot, part.token)}: ${error instanceof BotClosed ? 'die Händler haben gerade zu, er holt es nach' : `geht gerade nicht (${errorText(error)})`}`);
           }
         }
         await this.act(bot, state, ctx, {
@@ -1399,14 +1405,18 @@ export class BotRunner {
         return;
       }
       const amount = BigInt(part.amount);
-      const meta = await this.meta(chainId, part.token);
       let bought = false;
       let sending = false;
+      // Jupiter answers about 60 requests a minute: a breath between two parts
+      if (chainId === SOLANA_RELAY_ID && part !== run.parts[0]) await sleep(this.hooks.busyPauseMs ?? BASKET_BREATH_MS);
       try {
+        // (inside: a token whose contract no longer answers holds up nothing but itself)
+        const meta = await this.meta(chainId, part.token);
         const priceOut = await this.usd(chainId, part.token);
-        if (!confirmed && priceOut === undefined) throw new BotError(`Kein Kurs für ${meta.symbol}: Automatisch kauft der Sparplan nur, wenn er prüfen kann, was der Kauf kostet.`);
+        // without both prices nobody can tell what the buy loses
+        if (!confirmed && (priceOut === undefined || priceIn === undefined)) throw new BotError(`Kein Kurs für ${priceOut === undefined ? meta.symbol : inMeta.symbol}: Automatisch kauft der Sparplan nur, wenn er prüfen kann, was der Kauf kostet.`);
         const usd = priceIn !== undefined ? shownAmount(amount, inMeta) * priceIn : part.usd;
-        const plan = await this.botSwap(chainId, inMeta, meta, amount, bot.slippagePercent, priceIn, priceOut, BOT_KIND_NAMES.dca);
+        const plan = await this.patient(() => this.botSwap(chainId, inMeta, meta, amount, bot.slippagePercent, priceIn, priceOut, BOT_KIND_NAMES.dca));
         const gotUsd = priceOut !== undefined ? shownAmount(plan.quoteOut, meta) * priceOut : undefined;
         if (!confirmed && (await this.priceDoubt(chainId, part.token, usd, gotUsd))) throw new BotError(`Der Kurs von ${meta.symbol} passt nicht zum Pool.`);
         await this.weighGas(chainId, usd, MAX_GAS_SHARE);
@@ -1440,12 +1450,14 @@ export class BotRunner {
         if (error instanceof BotSkip && sending) return; // the chain is busy: later (act set the time)
         part.why = errorText(error);
         if (error instanceof BotClosed) part.retryAt = Math.max(nextUsMarketOpen(now), now + 30 * 60_000);
+        // a service that wants a pause says nothing about the token: no try is counted
+        else if (isBusyAnswer(error)) part.retryAt = now + 60_000;
         else {
           part.tries = (part.tries ?? 0) + 1;
           part.retryAt = now + BASKET_RETRY_MS;
           if (part.tries >= BASKET_TRIES) part.state = 'out';
         }
-        this.log(bot, 'warnung', `${meta.symbol} im Korb noch nicht gekauft: ${part.why}`);
+        this.log(bot, 'warnung', `${tokenLabel(bot, part.token)} im Korb noch nicht gekauft: ${part.why}`);
       }
     }
     this.endBasket(bot, state, Date.now(), false);
@@ -6084,6 +6096,18 @@ export class BotRunner {
     return wallet;
   }
 
+  /** Does the work again after a pause, twice at most, when a service said there were too many requests. */
+  private async patient<T>(work: () => Promise<T>): Promise<T> {
+    for (let tries = 1; ; tries++) {
+      try {
+        return await work();
+      } catch (error) {
+        if (tries > 2 || !isBusyAnswer(error)) throw error;
+        await sleep(tries * (this.hooks.busyPauseMs ?? BUSY_PAUSE_MS));
+      }
+    }
+  }
+
   /** Works out a swap of a savings plan or a price order, on an EVM chain or on Solana. */
   private async botSwap(
     chainId: string,
@@ -6141,7 +6165,11 @@ export class BotRunner {
    * What a buy would cost now, whatever the wallet holds (for the form); throws with a sentence where there is no way.
    * `limitUsd`: the bot buys for at most this much at once.
    */
-  async probeBuy(chainId: string, tokenIn: BotToken, tokenOut: BotToken, amount: string, slippagePercent: number, limitUsd = 0): Promise<BuyProbe> {
+  probeBuy(chainId: string, tokenIn: BotToken, tokenOut: BotToken, amount: string, slippagePercent: number, limitUsd = 0): Promise<BuyProbe> {
+    return this.patient(() => this.probeOnce(chainId, tokenIn, tokenOut, amount, slippagePercent, limitUsd));
+  }
+
+  private async probeOnce(chainId: string, tokenIn: BotToken, tokenOut: BotToken, amount: string, slippagePercent: number, limitUsd: number): Promise<BuyProbe> {
     const [inMeta, outMeta, usdIn, usdOut] = await Promise.all([this.meta(chainId, tokenIn), this.meta(chainId, tokenOut), this.usd(chainId, tokenIn), this.usd(chainId, tokenOut)]);
     const whole = rawAmount(amount, inMeta);
     const wholeUsd = usdIn !== undefined ? shownAmount(whole, inMeta) * usdIn : undefined;
@@ -6805,6 +6833,11 @@ export class BotRunner {
 }
 
 // ------------------------------------------------------------------ helpers
+
+/** "HTTP 429": the service answers, but wants a pause (Jupiter without a key: about 60 requests a minute). */
+export function isBusyAnswer(error: unknown): boolean {
+  return /HTTP 429|zu viele Anfragen|too many requests|rate limit/i.test(errorText(error));
+}
 
 /** The tokens a bot works with (for the stablecoins the gas guard may pay with, and the wallet's list). */
 export function botTokens(bot: BotSettings): BotToken[] {

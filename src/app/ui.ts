@@ -973,6 +973,7 @@ export class AppUi {
       positions: () => this.guardPositions(),
       solanaPrice: (token) => this.solanaView.priceOf(token),
       solanaTokens: () => this.solanaView.botTokens(),
+      solanaSearch: (term) => this.solanaView.findTokens(term),
       assets: () => this.assets(),
       toast: (text, error) => this.toast(text, error),
       openDialog: (title, content, action, onAction) => this.openDialog(title, content, action, onAction),

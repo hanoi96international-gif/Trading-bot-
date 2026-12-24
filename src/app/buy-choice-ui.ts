@@ -14,6 +14,9 @@ import { tokenAvatar } from './logos.ts';
 /** Rows shown at first, and more with each tap. */
 const SHOWN = 8;
 const MORE = 25;
+/** From this many letters on a service is asked for more, once the typing pauses. */
+const MORE_LETTERS = 2;
+const MORE_WAIT_MS = 600;
 /** Up to this part of the money a buy counts as cheap (percent). */
 const CHEAP_PERCENT = 1;
 
@@ -39,11 +42,33 @@ export interface BuySearch {
  * The button under the choice of a token and what it opens: a search with the kinds as chips. Stays in the form. With
  * `many` (a basket) it stays open: a tap puts a token in or takes it out again.
  */
-export function buySearch(tokens: () => readonly BuyableToken[], place: () => string, onPick: (token: BuyableToken) => void, many?: { has(address: string): boolean; title: string }): BuySearch {
+export function buySearch(tokens: () => readonly BuyableToken[], place: () => string, onPick: (token: BuyableToken) => void, many?: { has(address: string): boolean; title: string }, more?: (term: string) => Promise<BuyableToken[]> | undefined): BuySearch {
   let kind: BuyKind | undefined;
   let shown = SHOWN;
   let list: readonly BuyableToken[] = [];
   let typing: ReturnType<typeof setTimeout> | undefined;
+  // what a service found beyond the list, for the words typed now
+  let extra: { term: string; found?: BuyableToken[]; failed?: boolean } | undefined;
+  let asking: ReturnType<typeof setTimeout> | undefined;
+  const askMore = () => {
+    const term = input.value.trim();
+    clearTimeout(asking);
+    if (extra?.term === term) return;
+    extra = undefined;
+    if (!more || term.length < MORE_LETTERS) return;
+    asking = setTimeout(() => {
+      const answer = more(term);
+      if (!answer) return;
+      const mine = (extra = { term } as NonNullable<typeof extra>);
+      draw();
+      answer.then(
+        (found) => (mine.found = found),
+        () => (mine.failed = true),
+      ).then(() => {
+        if (extra === mine) draw();
+      });
+    }, MORE_WAIT_MS);
+  };
   const input = h('input', {
     type: 'search',
     placeholder: 'S&P 500, Nvidia, Gold, Halbleiter …',
@@ -95,7 +120,9 @@ export function buySearch(tokens: () => readonly BuyableToken[], place: () => st
   const draw = () => {
     const found = searchBuyable(list, input.value, kind);
     const content: Child[] = found.slice(0, shown).map(row);
-    if (!found.length) content.push(h('p', { class: 'small muted' }, `Auf ${place()} nicht gefunden. Auf einer anderen Chain kann es ihn geben: Der Reiter „Pools“ → „ETF & Aktien“ zeigt alle.`));
+    const beyond = !kind || kind === 'crypto' ? extra : undefined;
+    const added = (beyond?.found ?? []).filter((token) => !list.some((known) => known.address === token.address));
+    if (!found.length && !added.length && !(beyond && !beyond.found && !beyond.failed)) content.push(h('p', { class: 'small muted' }, `Auf ${place()} nicht gefunden. Auf einer anderen Chain kann es ihn geben: Der Reiter „Pools“ → „ETF & Aktien“ zeigt alle.`));
     if (found.length > shown) {
       const more = h('button', { type: 'button', class: 'link token-pick-more' }, `Weitere zeigen (${num(found.length - shown, 0)})`);
       more.addEventListener('click', () => {
@@ -104,6 +131,9 @@ export function buySearch(tokens: () => readonly BuyableToken[], place: () => st
       });
       content.push(more);
     }
+    if (beyond && !beyond.found && !beyond.failed) content.push(h('p', { class: 'small muted' }, 'Sucht bei Jupiter weiter …'));
+    if (beyond?.failed) content.push(h('p', { class: 'small muted' }, 'Jupiter antwortet gerade nicht: Hier steht nur, was die App selbst kennt.'));
+    if (added.length) content.push(h('p', { class: 'small muted buy-found' }, 'Weitere Krypto auf Solana (von Jupiter geprüft, ab 100 Tsd. $ Liquidität)'), ...added.map(row));
     clear(rows);
     append(rows, content);
   };
@@ -126,6 +156,7 @@ export function buySearch(tokens: () => readonly BuyableToken[], place: () => st
     input.focus();
   });
   input.addEventListener('input', () => {
+    askMore();
     clearTimeout(typing);
     typing = setTimeout(() => {
       shown = SHOWN;

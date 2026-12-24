@@ -103,6 +103,34 @@ export interface SolanaCoin {
   name?: string;
 }
 
+/** A coin found at Jupiter by its name is offered from this liquidity on (and only if Jupiter checked it). */
+export const FOUND_MIN_USD = 100_000;
+/** Coins a search at Jupiter offers at most. */
+const FOUND_MOST = 10;
+
+/** What a search at Jupiter adds to the choice on Solana: checked coins with enough money in their pools, no dollar tokens. */
+export function foundCoins(
+  found: readonly { mint: string; symbol: string; name?: string; logoUrl?: string; verified: boolean; liquidityUsd?: number }[],
+  known: readonly BuyableToken[],
+  isDollar: (mint: string, symbol: string) => boolean,
+): BuyableToken[] {
+  const seen = new Set(known.map((token) => token.address));
+  return found
+    .filter((token) => token.verified && (token.liquidityUsd ?? 0) >= FOUND_MIN_USD && !seen.has(token.mint) && !isDollar(token.mint, token.symbol))
+    .sort((a, b) => (b.liquidityUsd ?? 0) - (a.liquidityUsd ?? 0))
+    .slice(0, FOUND_MOST)
+    .map((token) => ({
+      chainId: SOLANA_CHAIN,
+      address: token.mint,
+      symbol: token.symbol,
+      name: token.name ?? token.symbol,
+      kind: 'crypto' as const,
+      liquidityUsd: token.liquidityUsd!,
+      ...(token.logoUrl ? { logoUrl: token.logoUrl } : {}),
+      text: `${token.symbol} ${token.name ?? ''} krypto ${token.mint}`.toLowerCase(),
+    }));
+}
+
 /** Everything the choice offers on a chain, the most liquid first. */
 export function buyableTokens(chainId: string, assets: readonly RwaToken[] = assetsOf(), live?: ReadonlyMap<string, RwaLive>, solanaCoins: readonly SolanaCoin[] = []): BuyableToken[] {
   const out: BuyableToken[] = [];

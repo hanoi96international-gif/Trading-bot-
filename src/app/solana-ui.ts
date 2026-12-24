@@ -125,6 +125,31 @@ const SOLANA_COINS: readonly [string, string, string][] = [
   ['jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL', 'JTO', 'Jito'],
   ['HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3', 'PYTH', 'Pyth Network'],
   ['rndrizKT3MK1iimdxRdWabcF7Zg7AR5T4nud4EkHBof', 'RENDER', 'Render'],
+  // (looked up on 2026-12-24; every other checked coin comes from Jupiter's search)
+  ['98sMhvDwXj1RQi5c5Mndm3vPe9cBqPrbLaufMXFNMh5g', 'HYPE', 'Hyperliquid'],
+  ['A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS', 'ZEC', 'Zcash'],
+  ['6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN', 'TRUMP', 'Official Trump'],
+  ['2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv', 'PENGU', 'Pudgy Penguins'],
+  ['DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', 'Bonk', 'Bonk'],
+  ['EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm', '$WIF', 'dogwifhat'],
+  ['pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn', 'PUMP', 'Pump.fun'],
+  ['9BB6NFEcjBCtnNLFko2FqVQBq8HHM13kCyYcdQbgpump', 'Fartcoin', 'Fartcoin'],
+  ['LinkhB3afbBKb2EQQu7s7umdZceV3wcvAUJhQAfQ23L', 'LINK', 'Chainlink'],
+  ['DoGEV7LASBkQbibMc5k5vKnTZoMg423GpJ5QtJEGfm7R', 'DOGE', 'Dogecoin'],
+  ['9gP2kCy3wA1ctvYWQk75guqXuHfrEomqydHLtcTCqiLa', 'BNB', 'BNB'],
+  ['avaxGHCq3T7hoxd73oY2KY9hJSTaeMibXvHy5KNzh5D', 'AVAX', 'Avalanche'],
+  ['CrAr4RRJMBVwRsZtT62pEhfA9H5utymC2mVx8e7FreP2', 'MON', 'Monad'],
+  ['GbbesPbaYh5uiAZSYNXTc7w9jty1rpg3P9L4JeN4LkKc', 'TRX', 'TRON'],
+  ['85VBFQZC9TZkfaptBWjvUw7YbZjy52A6mjtPGjstQAmQ', 'W', 'Wormhole'],
+  ['KMNo3nJsBXfcpJTVhZcXLW7RmTwTt4GVFE7suUBo9sS', 'KMNO', 'Kamino'],
+  ['MEW1gQWJ3nEXg2qgERiKu7FAFj79PHvQVREQUzScPP5', 'MEW', 'cat in a dogs world'],
+  ['7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr', 'POPCAT', 'Popcat'],
+  ['FUAfBo2jgks6gB4Z4LfZkqSZgzNucisEHqnNebaRxM1P', 'MELANIA', 'Melania Meme'],
+  ['Grass7B4RdKfBCjTKgSqnXkqjwiGvQyFbuSCUJr3XXjs', 'GRASS', 'Grass'],
+  ['hntyVP6YFm1Hg25TN9WGLqM12b8TQmcknKrdu1oxWux', 'HNT', 'Helium'],
+  ['METvsvVRapdj9cFLzq4Tr43xK4tAjQfwX76z3n6mWQL', 'MET', 'Meteora'],
+  ['3iQL8BFS2vE7mww4ehAqQHAsbmRNCrPxizWAT2Zfyr9y', 'VIRTUAL', 'Virtuals'],
+  ['uniHfuPhEQSrtpzXpJZDCSq53yaejKKpNhFUiKoHKHV', 'UNI', 'Uniswap'],
 ];
 
 /** Tokens to buy without a search: SOL, the dollar stablecoins, large coins, staked SOL and the ETF tokens with a pool. */
@@ -169,6 +194,8 @@ const LOAD_RETRY_MS = 15_000;
 
 /** A token a bot can pay with or buy on Solana. */
 export interface SolanaBotChoice {
+  /** Its name in words ("Hyperliquid"), for a search. */
+  name?: string;
   /** `native` or the mint. */
   token: string;
   symbol: string;
@@ -361,10 +388,16 @@ export class SolanaView {
     return own.map((choice) => ({
       token: choice.mint === NATIVE_SOL ? NATIVE : choice.mint,
       symbol: choice.symbol,
+      ...(choice.name ? { name: choice.name } : {}),
       amount: held.get(choice.mint)?.uiAmount ?? 0,
       usd: held.get(choice.mint)?.usd,
       stable: SOLANA_DOLLARS.has(choice.mint),
     }));
+  }
+
+  /** Coins by name, symbol or mint, as Jupiter knows them (a savings plan's search). */
+  async findTokens(term: string): Promise<SolanaTokenInfo[]> {
+    return isSolanaAddress(term) ? [...(await this.tokens.info([term])).values()] : this.tokens.search(term);
   }
 
   private bump(): void {

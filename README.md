@@ -2313,6 +2313,8 @@ Im Formular des Sparplans oben **„Korb aus mehreren“** wählen:
 
 - **Aussuchen:** „ETF, Aktie, Metall oder Krypto hinzufügen“ öffnet die Suche über alles, was auf der Chain handelt (ETFs und Fonds, Aktien, Edelmetalle,
   Rohstoffe, Krypto-Körbe, Krypto, dazu der Gas-Coin und was in deinem Wallet liegt). Ein Tipp legt einen Token in den Korb, ein zweiter nimmt ihn heraus. 2 bis 12 Token.
+  **Solana, ab 1.70.1:** 33 große Coins stehen in der Liste (auch HYPE, ZEC, DOGE, LINK, PENGU, TRUMP), und beim Tippen sucht die App bei Jupiter weiter. Gezeigt wird nur, was
+  Jupiter geprüft hat und mindestens 100.000 $ Liquidität hat; Fälschungen mit demselben Namen fallen so heraus. Das gilt auch für den Sparplan auf einen Token und die Kurs-Order.
 - **Aufteilung:** „Gleichmäßig“ oder „Eigene Aufteilung“ mit einem Anteil je Token. Zusammen müssen es 100 % sein; „Auf 100 % bringen“ rechnet es passend.
 - **Aufteilung halten** (Schalter, aus): Was zurückliegt, bekommt vom nächsten Kauf mehr. So bleiben die Anteile, ohne dass er etwas verkauft. Gemessen (S&P 500, Gold und BTC
   seit 2018) bringt das gleich viel wie feste Anteile, die Schwankung bleibt kleiner.
@@ -2320,6 +2322,8 @@ Im Formular des Sparplans oben **„Korb aus mehreren“** wählen:
 - **Kaufen:** Jeder Token ist ein eigener Tausch. „Vorher fragen“ macht einen Vorschlag für den ganzen Korb. Geht ein Token gerade nicht (kein Weg, kein Kurs, Börse zu), kauft er die
   anderen, versucht diesen noch zweimal und lässt ihn dann aus; das Geld dafür bleibt im Wallet. Haben Händler nur zu, wartet er bis zur Öffnung, längstens bis zum
   nächsten Termin. Endet die App mitten im Kauf, geht es mit den offenen Teilen weiter, nichts wird doppelt gekauft.
+  Bremst ein Dienst (Jupiter erlaubt etwa 60 Anfragen je Minute), macht der Bot Pausen; das zählt nicht als Fehlversuch (ab 1.70.1).
+- **Börsenzeit (ab 1.70.1):** Fällt der erste Kauf in eine Zeit, in der die Börse in New York zu ist, sagt das Formular, welche Token des Korbs das betrifft.
 - **Karte:** Balken und Liste mit Wert und Anteil jedes Tokens (jetzt und gewünscht), eingezahlt und jetzt wert. Es zählt nur, was dieser Sparplan gekauft hat.
 - Alle Token eines Korbs liegen auf **einer Chain**. Die größte Auswahl hat Solana. Wechselst du die Chain, bleiben die Token, die es dort auch gibt.
 - Kaufgrenze und „Mehr bei Rücksetzern“ gibt es nur für einen einzelnen Token.
@@ -3396,6 +3400,8 @@ gibt es seit 2026 Transaktionen der Version 1, mit 0 lehnt der Knoten sie ab) un
 eines Raydium-Pools, echte Antworten der Pool-Schnittstellen, der Bot auf einer nachgespielten Chain: Rebalance,
 Absturz mitten im Rebalance, Anlegen); im App-Test liegen die Konten von Orca im `SolanaMock`. Die Instruktionen sind
 an Mainnet als echte Besitzer simuliert (nichts gesendet).
+
+Neu in 1.70.1: `foundCoins` (`buyable.ts`) und `solanaSearch` für die Suche bei Jupiter, `patient`/`isBusyAnswer` im `BotRunner` (HTTP 429: Pause statt Fehlversuch).
 
 Neu in 1.70.0: **Korb** `src/basket.ts` (Anteile, `buyShares`, `splitAmount`), `DcaBot.basket`/`basketEven`/`basketHold`; `stepBasket`/`buyBasket`/`endBasket` im
 `BotRunner` mit `state.run` (offene Teile, über Neustarts) und `state.parts` (Gekauftes je Token), `src/app/basket-ui.ts` (Formular und Karte). **Marktzyklus**

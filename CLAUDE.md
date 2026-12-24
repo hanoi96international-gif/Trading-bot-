@@ -29,11 +29,11 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (24.12.2026, released ist 1.70.0)
+## Stand und offene Punkte (24.12.2026, released ist 1.70.1)
 
-### Übergabe (24.12.2026, dreiunddreißigster Stand): hier anfangen
+### Übergabe (24.12.2026, vierunddreißigster Stand): hier anfangen
 
-**Stand:** Auf `main` ist 1.70.0 (versionCode 101). Alles vom Branch ist released, kein Code liegt offen.
+**Stand:** Auf `main` ist 1.70.1 (versionCode 102). Alles vom Branch ist released, kein Code liegt offen.
 
 **Die To-do-Liste ist `notes/offene-punkte.md`.** Sie gilt statt aller älteren Listen in `notes/verlauf.md`.
 
@@ -69,6 +69,16 @@ rpc-gel.inkonchain.com, rpc.xlayer.tech, rpc.mantle.xyz, rpc.mainnet.arc.io, api
 `NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost`. Der Klon ist gekürzt: Die Zählung fehlender Commits je Branch stimmt darin
 nicht, dann nach dem Datum der Branches sehen (`git for-each-ref --sort=-committerdate`).
 Der **Keystore** liegt nur im Scratchpad dieser Session; eine neue Session braucht ihn für ein Release wieder vom Nutzer.
+
+### 1.70.1 (released 24.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 102): Korb nachgebessert
+
+Auftrag „Weiter“ nach 1.70.0: den neuen Code noch einmal kritisch gelesen und live geprüft (nur Angebote, nichts gesendet). Was dabei auffiel und behoben ist:
+- Ein Token, dessen Vertrag nicht mehr antwortet, brach den ganzen Korb ab; jetzt hält er nur sich selbst auf. Ohne Kurs des Zahltokens wird automatisch nichts mehr nachgekauft.
+- **Jupiter ohne Schlüssel:** etwa 60 Anfragen je Minute, ein Token kostet 2 bis 3. Mehrere hintereinander brachten 429, und das Formular nannte den Token „nicht kaufbar“. Seitdem Pausen
+  (`patient`, 1,2 s zwischen zwei Teilen). Bei Live-Proben in der Sandbox zählt mit, was dort nebenher läuft.
+- Jupiters Suche findet Coins nur über das Kürzel („hyperliquid“ ergibt nichts Geprüftes): Bekannte stehen deshalb mit Namen in `SOLANA_COINS`.
+- **Base-Blöcke (0,2 s):** in der App geprüft, nichts zählt Blöcke als Zeit: V4-Positionen über die Nummern (`owner-scan.ts`), Mindest-Stakezeit und Bücher messen die Blockzeit selbst.
+- **Tests:** `npm test` @UNIT@, `npm run test:app` @APP@ ✔, `npm run test:web` 15 ✔, Ketten-Tests wie bei 1.70.0. Lint 0, Warnungen 0, Zertifikat geprüft. Nicht am Gerät, nicht mit echtem Geld.
 
 ### 1.70.0 (released 24.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 101): Korb-Sparplan, Lern-Trader nach Marktzyklen
 

@@ -62,6 +62,8 @@ function makeWorld(bots: BotSettings[], storage = memoryStorage()) {
     landed: new Map<string, { err: unknown }>(),
     /** Only traders sell what is asked for: open, closed (hours of the exchange), or not at all. */
     traders: undefined as 'open' | 'closed' | undefined,
+    /** Jupiter refuses ("too many requests") while this says so. */
+    busyFor: undefined as ((mint: string) => boolean) | undefined,
     /** Tokens only traders sell that are closed now. */
     closed: new Set<string>(),
     /** What the chain knows of trades with a trader, by the wallet's own signature. */
@@ -93,6 +95,7 @@ function makeWorld(bots: BotSettings[], storage = memoryStorage()) {
   const trader = {
     prepare: async (holding: { mint: string }, outMint: string, amount: bigint, slippageBps: number): Promise<SolanaSwapPlan> => {
       const [a, b] = [COINS[holding.mint]!, COINS[outMint]!];
+      if (world.busyFor?.(outMint)) throw new SolanaSwapError('Kein Angebot: Jupiter HTTP 429; Raydium HTTP 429');
       if (world.traders === 'closed' || world.closed.has(outMint)) throw Object.assign(new SolanaSwapError('Nur Händler, und die handeln gerade nicht.'), { closed: true });
       const out = BigInt(Math.floor(((Number(amount) / 10 ** a.decimals) * priceOf(holding.mint) * 10 ** b.decimals * 0.999) / priceOf(outMint)));
       const plan = { input: { mint: holding.mint, ...a, amount }, output: { mint: outMint, ...b, program: 'p' }, slippageBps, quotes: [{ source: 'jupiter', outAmount: out, minOut: (out * 995n) / 1000n, route: 'Orca', data: 0 }], failed: [], at: now } as unknown as SolanaSwapPlan;
@@ -133,6 +136,7 @@ function makeWorld(bots: BotSettings[], storage = memoryStorage()) {
     notify: (title: string, text: string) => world.messages.push(`${title}: ${text}`),
     saveSettings: () => undefined,
     changed: () => undefined,
+    busyPauseMs: 2,
   } as unknown as BotRunnerHooks;
   return Object.assign(world, { runner: new BotRunner(hooks), hooks });
 }
@@ -336,6 +340,26 @@ test('basket on Solana: the app ends in the middle of a part, it is booked once 
   assert.ok(state.parts!.native!.bought > 0.19 && state.parts![SPYX.toLowerCase()]!.bought > 0);
   assert.equal(state.nextAt, START + 24 * 3_600_000);
   assert.match(again.messages.at(-1)!, /Korb gekauft: [\d,]+ SOL, [\d,]+ SPYx\./);
+});
+
+test('basket on Solana: a service that wants a pause gets one, no token is left out for it', async () => {
+  const world = makeWorld([basket()]);
+  let refused = 0;
+  world.busyFor = () => refused++ < 2;
+  await world.runner.run();
+  assert.deepEqual(world.plans.map((plan) => plan.output.symbol), ['SOL', 'SPYx']);
+  assert.equal(refused, 4, 'zweimal abgewiesen, danach beide gekauft');
+  // busy for longer: the part waits a minute, and that is no failed try
+  const busy = makeWorld([basket()]);
+  busy.busyFor = (mint) => mint === SPYX;
+  await busy.runner.run();
+  const part = busy.runner.state('dca').run!.parts.find((entry) => entry.token === SPYX)!;
+  assert.deepEqual([part.state, part.tries, part.retryAt], ['open', undefined, now + 60_000]);
+  busy.busyFor = undefined;
+  now += 61_000;
+  await busy.runner.run();
+  assert.equal(busy.runner.state('dca').run, undefined);
+  assert.equal(busy.swaps, 2);
 });
 
 test('an old signature: found in the transaction, or expired and then bought anew', async () => {

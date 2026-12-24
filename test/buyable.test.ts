@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { SOLANA_CHAIN } from '../src/bots.ts';
-import { BUY_KINDS, BUY_MIN_USD, assetAt, assetsOf, buyableTokens, placeOn, placesOf, planPlace, searchBuyable, symbolOn, usMarketOpen } from '../src/buyable.ts';
+import { BUY_KINDS, BUY_MIN_USD, assetAt, assetsOf, buyableTokens, foundCoins, placeOn, placesOf, planPlace, searchBuyable, symbolOn, usMarketOpen } from '../src/buyable.ts';
 import { type RwaLive, type RwaToken, rwaKey } from '../src/rwa.ts';
 
 const at = (n: number) => `0x${n.toString(16).padStart(40, 'a')}`;
@@ -75,4 +75,23 @@ test('New York: Monday to Friday 9:30 to 16:00 there, in summer and winter', () 
   assert.deepEqual(['2026-07-01T13:29:00Z', '2026-07-01T13:30:00Z', '2026-07-01T20:00:00Z'].map(open), [false, true, false]);
   assert.equal(open('2026-12-26T16:00:00Z'), false, 'Samstag');
   assert.equal(open('2026-12-23T05:00:00Z'), false, 'Mitternacht in New York');
+});
+
+test('Suche bei Jupiter: nur geprüfte Token mit genug Liquidität, keine Dollar-Token, nichts doppelt', () => {
+  const known = buyableTokens(SOLANA_CHAIN);
+  const listed = known[0]!;
+  const found = foundCoins(
+    [
+      { mint: 'klein', symbol: 'HYPE', verified: true, liquidityUsd: 20_000 },
+      { mint: 'falsch', symbol: 'HYPE', verified: false, liquidityUsd: 9e6 },
+      { mint: 'echt', symbol: 'HYPE', name: 'Hyperliquid', verified: true, liquidityUsd: 3e6 },
+      { mint: 'gross', symbol: 'PENGU', verified: true, liquidityUsd: 7e6 },
+      { mint: 'dollar', symbol: 'USDX', verified: true, liquidityUsd: 8e6 },
+      { mint: listed.address, symbol: listed.symbol, verified: true, liquidityUsd: 8e6 },
+      { mint: 'ohne', symbol: 'LEER', verified: true },
+    ],
+    known,
+    (_mint, symbol) => symbol === 'USDX',
+  );
+  assert.deepEqual(found.map((token) => [token.address, token.kind, token.name]), [['gross', 'crypto', 'PENGU'], ['echt', 'crypto', 'Hyperliquid']]);
 });

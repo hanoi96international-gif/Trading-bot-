@@ -75,8 +75,10 @@ import { chainLogoUrl, inlineLogo } from './logos.ts';
 import type { PoolFinderState } from './pool-finder.ts';
 import { type AppSettings, knownChainIds } from './settings.ts';
 import { carryBlock } from './carry-ui.ts';
+import { SOLANA_DOLLARS } from './solana-positions.ts';
 import type { SolanaBotChoice } from './solana-ui.ts';
-import { type BuyableToken, assetAt, assetsOf, buyableTokens, placeOn, symbolOn } from '../buyable.ts';
+import type { SolanaTokenInfo } from './solana-wallet.ts';
+import { type BuyableToken, assetAt, assetsOf, buyableTokens, foundCoins, placeOn, symbolOn } from '../buyable.ts';
 import type { RwaLive, RwaToken } from '../rwa.ts';
 import { basketBlock, basketEditor } from './basket-ui.ts';
 import { type BuySearch, assetNotes, buyCostBox, buySearch } from './buy-choice-ui.ts';
@@ -104,6 +106,8 @@ export interface BotsViewHooks {
   solanaPrice?(token: string): Promise<number | undefined>;
   /** Tokens on Solana for savings plans and price orders; undefined without a Solana wallet. */
   solanaTokens?(): SolanaBotChoice[] | undefined;
+  /** Coins on Solana by their name, symbol or mint, as Jupiter knows them. */
+  solanaSearch?(term: string): Promise<SolanaTokenInfo[]>;
   /** Everything the tab "ETF" lists, and its live data: what a savings plan can buy without holding it. */
   assets?(): { tokens: readonly RwaToken[]; live: ReadonlyMap<string, RwaLive> };
   toast(text: string, error?: boolean): void;
@@ -948,6 +952,8 @@ export class BotsView {
           select.value = option.value;
           select.dispatchEvent(new Event('change'));
         },
+        undefined,
+        (term) => this.moreCoins(chainSelect.value, term),
       );
       return entry.search.element;
     };
@@ -1062,6 +1068,8 @@ export class BotsView {
           chain: () => ({ id: chainSelect.value, name: chainLabel(chainSelect.value) }),
           labels,
           pay: paid,
+          startsAt: () => firstBuyAt(),
+          more: (term) => this.moreCoins(chainSelect.value, term),
           probe: (token, part) => this.hooks.runner.probeBuy(chainSelect.value, tokenIn.value, token, normalizeAmount(part.toFixed(6).replace('.', ',')), parseNumber(slippage.value) > 0 ? parseNumber(slippage.value) : DEFAULT_SLIPPAGE),
         });
         onChain.push((from, to) => {
@@ -1107,6 +1115,7 @@ export class BotsView {
         const startInput = h('input', { type: 'datetime-local', value: localDateTime(keepPlan ? planned! : tomorrowNine.getTime()), 'aria-label': 'Termin des Kaufs', step: '60' });
         const startField = field('Termin (Datum und Uhrzeit)', startInput);
         const showStart = () => (startField.hidden = startMode.value !== 'at');
+        const firstBuyAt = () => (startMode.value === 'keep' && planned !== undefined ? planned : startMode.value === 'at' ? new Date(startInput.value).getTime() || Date.now() : Date.now());
         startMode.addEventListener('change', showStart);
         showStart();
         // how far the free money of the wallet reaches (the bot itself also leaves what positions and other bots keep)
@@ -1138,9 +1147,8 @@ export class BotsView {
         };
         amount.addEventListener('input', showCover);
         tokenIn.addEventListener('change', showCover);
-        const cost = costOf(tokenIn, tokenOut, amount, () => (startMode.value === 'keep' && planned !== undefined ? planned : startMode.value === 'at' ? new Date(startInput.value).getTime() || Date.now() : Date.now()));
-        startMode.addEventListener('change', cost.refresh);
-        startInput.addEventListener('change', cost.refresh);
+        const cost = costOf(tokenIn, tokenOut, amount, firstBuyAt);
+        for (const element of [startMode, startInput]) element.addEventListener('change', () => (many ? editor.refresh() : cost.refresh()));
         const buyField = field('Kaufen', tokenOut);
         const search = searchFor(tokenOut);
         const capField = field('Kaufgrenze (Preis in $, leer = immer)', maxPrice);
@@ -2303,6 +2311,16 @@ export class BotsView {
     const { tokens, live } = this.hooks.assets?.() ?? { tokens: assetsOf(), live: undefined };
     const coins = chainId === SOLANA_RELAY_ID ? (this.hooks.solanaTokens?.() ?? []).filter((choice) => !choice.stable) : [];
     return buyableTokens(chainId, tokens, live, coins);
+  }
+
+  /** Coins beyond the app's own list: Jupiter's checked ones on Solana (the lists of the other chains hold theirs). */
+  private moreCoins(chainId: string, term: string): Promise<BuyableToken[]> | undefined {
+    if (chainId !== SOLANA_RELAY_ID || !this.hooks.solanaSearch) return undefined;
+    const ask = () => this.hooks.solanaSearch!(term);
+    // (a short pause helps when Jupiter wants one)
+    return ask()
+      .catch(() => new Promise((resolve) => setTimeout(resolve, 2_500)).then(ask))
+      .then((found) => foundCoins(found, this.buyable(chainId), (mint, symbol) => SOLANA_DOLLARS.has(mint) || isStableSymbol(symbol)));
   }
 
   /** What a basket can hold: all of that, the gas coin and the coins that lie in the wallet (dollar tokens left out). */
