@@ -116,7 +116,7 @@ import { MerklView } from './merkl-ui.ts';
 import { MERKL_DISTRIBUTOR } from '../merkl.ts';
 import { sleep } from '../timers.ts';
 import { sendAndWait } from './tx.ts';
-import { WORTH_KEY, WORTH_SPANS, type WorthHistory, type WorthNow, addWorth, parseWorth, worthChange } from './worth-history.ts';
+import { WORTH_KEY, WORTH_SPANS, type WorthHistory, type WorthNow, addWorth, parseWorth, withUnread, worthChange } from './worth-history.ts';
 import { historyView } from './apy-chart.ts';
 import { type ActiveFilter, FilterPanel, finderField, finderPick, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
 import { type IconName, icon } from './icons.ts';
@@ -3459,6 +3459,13 @@ export class AppUi {
       const amount = Number(token.amount) / 10 ** token.decimals;
       const list = tokens[`evm:${token.chainId}`];
       if (list) list[token.address?.toLowerCase() ?? 'gas'] = { amount, ...(token.usd !== undefined && amount > 0 ? { usd: token.usd / amount } : {}) };
+    }
+    const looked = this.balances?.looked;
+    if (looked) {
+      for (const [source, list] of Object.entries(tokens)) {
+        const chainId = source.slice('evm:'.length);
+        tokens[source] = withUnread(list, this.worth?.look.tokens[source], (token) => token === 'gas' || looked.answered.has(`${chainId}:${token}`));
+      }
     }
     const solana = this.solanaView.worthTokens();
     if (solana) tokens.solana = solana.tokens;

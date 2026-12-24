@@ -89,6 +89,16 @@ export const WORTH_SPANS: readonly { label: string; ms?: number }[] = [
   { label: 'Alles' },
 ];
 
+/**
+ * A source was read, but not every token of it was asked for (right after a start the app does not know the positions'
+ * tokens yet) or answered. Those the last look had stay in the look as "not readable": taken for gone, they would leave
+ * as a payment and come back as another one, and the wrong halves could be matched.
+ */
+export function withUnread(tokens: Record<string, WorthToken>, last: Record<string, unknown> | undefined, answered: (token: string) => boolean): Record<string, WorthToken> {
+  const missing = Object.keys(last ?? {}).filter((token) => !(token in tokens) && !answered(token));
+  return missing.length ? { ...tokens, ...Object.fromEntries(missing.map((token) => [token, {}])) } : tokens;
+}
+
 /** The history with the look of now. */
 export function addWorth(history: WorthHistory | undefined, at: number, now: WorthNow): WorthHistory {
   const step = compare(history?.look, at, now);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { WORTH_KEEP_MS, WORTH_STEP_MS, type WorthHistory, type WorthNow, addWorth, parseWorth, worthChange } from '../src/app/worth-history.ts';
+import { WORTH_KEEP_MS, WORTH_STEP_MS, type WorthHistory, type WorthNow, addWorth, parseWorth, withUnread, worthChange } from '../src/app/worth-history.ts';
 
 const T0 = Date.UTC(2026, 11, 1);
 const MIN = 60_000;
@@ -196,4 +196,21 @@ test('Gesamtguthaben: Gewinn über einen Zeitraum, mit dem wirklichen Beginn', (
   near(all(out).share, all(out).change / 10_000);
   // the chart leaves the payment out
   assert.deepEqual(all(paid).points.map(([, value]) => value), [2000, 2000, 2150]);
+});
+
+test('Gesamtguthaben: was nach einem Neustart noch nicht gelesen ist, ist nicht ausgezahlt', () => {
+  // 77,533 $ were really paid out before; 74,111 $ of dollars are held all along
+  const before = run([look({ gas: [1, 3000], usdc: [74_111, 1], aero: [77_533, 1] }), look({ gas: [1, 3000], usdc: [74_111, 1] })]);
+  const whole = look({ gas: [1, 3000], usdc: [74_111, 1] });
+  // the first reading after the start holds the gas coin only: the app does not know the other tokens yet
+  const partly = look({ gas: [1, 3000] });
+  const over = (first: WorthNow) => all(addWorth(addWorth(before, T0 + 3 * HOUR, first), T0 + 3 * HOUR + 2000, whole));
+  // taken for gone, the dollars came back as the other half of the wrong payment: 3,422 $ of loss that never was
+  near(over(partly).change, -3422);
+  const kept = { ...partly, tokens: { 'evm:8453': withUnread(partly.tokens['evm:8453']!, before.look.tokens['evm:8453'], (token) => token === 'gas') } };
+  near(over(kept).change, 0);
+  near(over(kept).flow, -77_533);
+  near(addWorth(before, T0 + 3 * HOUR, kept).points.at(-1)![1], 77_111, 'der Wert bleibt');
+  // answered with nothing: that is gone
+  assert.deepEqual(withUnread({ gas: { amount: 1 } }, { usdc: [5, 1] }, () => true), { gas: { amount: 1 } });
 });
