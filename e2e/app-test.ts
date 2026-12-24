@@ -3596,14 +3596,20 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   assert.equal(await page.locator('nav.tabbar [aria-selected="true"]').getAttribute('aria-label'), 'Swap');
   const from = dialog.getByLabel('Von');
   const fromOptions = await from.locator('option').allInnerTexts();
-  // the gas coin of the test chain has no wrapped ETH the app knows: it says so
+  // the gas coin by itself: the way through WETH, its price and the least that comes out (swapped for real in lokaler-test.ts)
   await from.selectOption({ index: fromOptions.findIndex((option) => option.startsWith('ETH · ')) });
   await dialog.getByLabel('Betrag', { exact: true }).fill('0,1');
   const toOptions = async () => dialog.getByLabel('Zu').locator('option').allInnerTexts();
   await until('Ziel-Token für ETH', async () => (await toOptions()).includes('USDC'), 10);
   await dialog.getByLabel('Zu').selectOption({ label: 'USDC' });
   await dialog.getByRole('button', { name: 'Tauschen', exact: true }).click();
-  await dialog.getByText('lässt sich auf Base hier nicht tauschen').waitFor();
+  {
+    const ask = page.locator('.dialog', { hasText: 'Tausch bestätigen' });
+    await ask.waitFor();
+    assert.match((await ask.innerText()).replace(/[\u00a0\u202f]/g, ' '), /0,1 ETH tauschen \(≈ [\d.,]+ \$\)[\s\S]*Du bekommst etwa [\d.,]+ USDC \(≈ [\d.,]+ \$\), mindestens [\d.,]+/);
+    await ask.getByRole('button', { name: 'Abbrechen' }).click();
+    await ask.waitFor({ state: 'detached' });
+  }
   await from.selectOption({ index: fromOptions.findIndex((option) => option.startsWith('USDC · ')) });
   await until('Ziel-Token für USDC', async () => (await toOptions()).includes('WETH'), 10);
   await dialog.getByLabel('Zu').selectOption({ label: 'WETH' });
