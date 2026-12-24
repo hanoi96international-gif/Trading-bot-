@@ -1425,6 +1425,21 @@ const gotoTab = async (label: string) => {
   await page.locator(`nav.tabbar [aria-selected="true"][aria-label="${label}"]`).waitFor();
 };
 const text = () => page.locator('main').innerText();
+/** Numbers and texts still "being read" on the page: with a source out none may stay (see "Alle Datendienste aus"). */
+const openEnds = async (): Promise<string[]> =>
+  page.evaluate(() =>
+    [...document.querySelectorAll('main *')]
+      .filter((node) => !node.children.length && (node as HTMLElement).offsetParent !== null)
+      .map((node) => (node.textContent ?? '').trim())
+      .filter((text) => text === '…' || /(gelesen|geladen|lädt|liest|Lade .*) …$/.test(text)),
+  );
+/** Waits until nothing on the page is open any more; names what stayed. */
+async function nothingOpen(where: string, seconds = 100): Promise<void> {
+  let left: string[] = [];
+  await until(`${where}: nichts bleibt offen stehen`, async () => (left = await openEnds()).length === 0, seconds).catch((error: Error) => {
+    throw new Error(`${error.message}: ${left.join(' | ')}`);
+  });
+}
 /** A check that ran into a reload of the page (its context went away): it counts as "not yet". */
 async function settled(check: () => Promise<boolean>): Promise<boolean> {
   try {
@@ -2792,6 +2807,13 @@ await page.waitForLoadState();
   assert.equal(since(kept), since(resultBefore), 'seit demselben Tag');
   assert.match(kept, /über \d+ Rebalances? hinweg/);
   await shot('5a-ergebnis-nach-neustart');
+  // without any network at all nothing waits for ever either
+  for (const tab of ['Positionen', 'Übersicht', 'Pools', 'Swap', 'Bots', 'Verlauf']) {
+    await gotoTab(tab);
+    await nothingOpen(`${tab} ohne Netz`);
+  }
+  await shot('5a-ohne-netz-verlauf');
+  await gotoTab('Positionen');
   rpcDown = false;
   await page.evaluate(() => localStorage.removeItem('__offline'));
   await gotoTab('Übersicht');
@@ -4727,26 +4749,14 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
     servicesDown = true;
     await page.evaluate(() => location.reload()).catch(() => undefined);
     await page.waitForLoadState();
-    const openEnds = async () =>
-      page.evaluate(() =>
-        [...document.querySelectorAll('main *')]
-          .filter((node) => !node.children.length && (node as HTMLElement).offsetParent !== null)
-          .map((node) => (node.textContent ?? '').trim())
-          .filter((text) => text === '…' || /(gelesen|geladen|lädt|liest|Lade .*) …$/.test(text)),
-      );
     for (const tab of ['Positionen', 'Übersicht', 'DEXe', 'Pools', 'Swap', 'Bots', 'Verlauf', 'Einstellungen']) {
       await gotoTab(tab);
-      let left: string[] = ['?'];
-      await until(`${tab}: nichts bleibt offen stehen`, async () => (left = await openEnds()).length === 0, 100).catch((error: Error) => {
-        throw new Error(`${error.message}: ${left.join(' | ')}`);
-      });
+      await nothingOpen(tab);
       if (tab === 'Positionen' || tab === 'Übersicht') await shot(`44x-ohne-dienste-${tab === 'Positionen' ? 'positionen' : 'uebersicht'}`);
       if (tab === 'Pools') {
         for (const mode of [/Vaults/, /ETF/, /Pools/]) {
           await page.locator('.segmented.finder-modes').getByRole('button', { name: mode }).click();
-          await until(`Pools ${mode}: nichts bleibt offen stehen`, async () => (left = await openEnds()).length === 0, 100).catch((error: Error) => {
-            throw new Error(`${error.message}: ${left.join(' | ')}`);
-          });
+          await nothingOpen(`Pools ${mode}`);
         }
       }
     }

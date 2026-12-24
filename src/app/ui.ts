@@ -5421,7 +5421,7 @@ export class AppUi {
       // not read yet (right after a start of the app, a chain that does not answer): the result as last recorded
       const box = resultBox(slot.result, { running: Boolean(bot?.rebalance) });
       if (box) card.appendChild(box);
-      if (!slot.error && !slot.ending) card.appendChild(h('p', { class: 'muted' }, 'Daten werden gelesen …'));
+      if (!slot.error && !slot.ending) card.appendChild(h('p', { class: 'muted' }, slot.lastError ? `Keine Verbindung zu ${slot.chainName}. Die App versucht es weiter.` : 'Daten werden gelesen …'));
     }
 
     card.appendChild(
@@ -8227,7 +8227,7 @@ function badge(slot: SlotStatus): HTMLElement {
     return h('span', { class: 'badge busy' }, `${runningLabel(rb)} läuft`);
   }
   if (bot?.exitRequested) return h('span', { class: 'badge busy' }, 'Wird aufgelöst');
-  if (!view) return h('span', { class: 'badge' }, '…');
+  if (!view) return slot.lastError ? h('span', { class: 'badge warn' }, 'Keine Verbindung') : h('span', { class: 'badge' }, '…');
   if (view.empty) return h('span', { class: 'badge bad' }, bot?.exited ? 'Aufgelöst' : 'Leer');
   return view.inRange ? h('span', { class: 'badge ok' }, 'Im Bereich') : h('span', { class: 'badge warn' }, 'Außerhalb');
 }

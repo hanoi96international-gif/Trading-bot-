@@ -1,12 +1,13 @@
 // What the wallet holds keeps its dollar value while nobody names a price: the last one, with its time.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { getAddress } from 'ethers';
 import { USDC_MINT, WSOL_MINT } from '../src/solana/programs.ts';
 import { SolanaTokens } from '../src/app/solana-wallet.ts';
 import { WalletHome } from '../src/app/wallet-home.ts';
 import { knownStables } from '../src/prices.ts';
 
-const TOKEN = '0x00000000000000000000000000000000000000Aa';
+const TOKEN = getAddress('0x00000000000000000000000000000000000000aa');
 
 test('EVM: Pools, dann der Markt, dann 1 $ für Dollar-Token, dann der letzte Kurs mit Uhrzeit', async () => {
   const kept = new Map<string, string>();
@@ -33,7 +34,7 @@ test('EVM: Pools, dann der Markt, dann 1 $ für Dollar-Token, dann der letzte Ku
   assert.ok(last!.usd === 6 && last!.at! > 0, 'der letzte, mit Uhrzeit');
   // a dollar token of the chain, and the asset of a vault named as one
   assert.deepEqual(await wallet.shownPrice('8453', knownStables('8453')[0]!), { usd: 1 });
-  const other = TOKEN.replace(/A/i, 'b');
+  const other = getAddress('0x00000000000000000000000000000000000000ab');
   assert.equal(await wallet.shownPrice('8453', other), undefined, 'ein fremder Token bekommt keinen erfundenen Kurs');
   assert.deepEqual(await wallet.shownPrice('8453', other, true), { usd: 1 });
   // over a restart, but not for ever
