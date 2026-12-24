@@ -30,6 +30,8 @@ Alle Schritte zum Mitmachen: `notes/anleitung-nutzer.md`.
 
 Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Kopien der Chains.
 
+- **Neu in 1.70.1:** Sparplan-Korb auf Solana: „hype“ oder „zcash“ tippen, stehen Kosten an jedem Token? Karte „Stablecoin-Wächter“: Steht dort „ohne Kurs“, welcher Token ist es (Foto)?
+  Passt die Prozentzahl unter dem Gesamtguthaben?
 - **Neu in 1.70.0:** (1) Reiter Bots → Sparplan → „Korb aus mehreren“: Token suchen, Anteile eintragen, Kosten ansehen; erst im Testmodus, dann klein. Stimmen auf der Karte Anteile und Wert?
   (2) Lern-Trader: auf der Karte „Umstellen“ (oder neu anlegen, großer Coin). Nach etwa einer Minute müssen Marktphase, Buch und „Aus Fehlern lernen“ dastehen.
 - **Neu in 1.69.0:** (1) An einer Position auf „Schutz“: Steht unter „Verlust-Stop“ das richtige Ergebnis, passt es zur Karte? Mit „Ab jetzt“ und 10 % im Testmodus
@@ -102,6 +104,9 @@ Antwort auf die zweite Liste: eigener Korb „perfekt für einen sparplan“ (ge
 Dazu: „Der Lern bot muss aus seinen Fehlern lernen … Zyklen besser analysieren und mehr Wissen aneignen“ (gebaut mit 1.70.0, Messung `notes/lern-bot/README.md`). Abgeraten: Wiedereinstieg nach dem Stop,
 LP-Autopilot, Funding-Carry mit Aktien, Orders bei Jupiter.
 
+**Dem Nutzer gesagt, keine Antwort nötig (24.12.2026):** Der Lern-Trader nach Marktzyklen darf nach dem Rückblick nur bei ETH und SOL echtes Geld nutzen; BTC, BNB, LINK, HYPE und AAVE bleiben auf dem
+Papier, bei etwa 4 bis 5 Trades im Jahr lange. Nur ändern, wenn er es möchte.
+
 Erledigt in 1.60.0: Uniswap-V4-Suche ohne Zeitgrenze, Lücken im Pool-Finder (Seiten der DEXe, Gebühren-Pools von
 Thena/KittenSwap, Fables ohne FABLES, Pool über die Adresse), Kopf des Reiters Pools, Startzeit, Fables-APR in der Web-App, SOL staken, gemessenes Ergebnis am Lern-Trader.
 
@@ -117,8 +122,8 @@ Netz nicht mehr ständig neu. CLAUDE.md gekürzt (31 statt 480 KB, Rest in `note
 Geprüft, nicht nötig: Ernte-Bot auf Solana (Merkl hat kein Solana; Rewards der DEXe hängen an der Position).
 
 1. **Web-App:** LUTE von Alandale nicht abholbar (Server ohne CORS, ohne eigenen Server nicht lösbar).
-2. **Reste der APR-Prüfung** (`notes/apr-pruefung/README.md`): der gemerkte Zähler nach einem Tag live (`buecher.ts`, prüfbar ab dem
-   24.12.2026). Das Mittel über 30 Tage bleibt überall die Zahl der Quelle.
+2. **Reste der APR-Prüfung** (`notes/apr-pruefung/README.md`): am 24.12.2026 noch einmal geprüft (84 Pools, Median 1,03; über 24 h auf Base und Ink fast genau).
+   Offen ist nur ein ganzer Tag auf Chains ohne alte Stände (Robinhood, BNB Chain, Ethereum, Solana): `buecher.ts` braucht dafür eine Session, die einen Tag lebt. Das Mittel über 30 Tage bleibt überall die Zahl der Quelle.
 
 Erledigt in 1.64.0: alle acht Vorschläge aus der Analyse vom 22.12.2026 („Alles umsetzen“): Verdienst je Position,
 Sicherung, Freigaben, Tagesbericht, „Alle Positionen auflösen“, Wächter, privat senden, Tabelle. Dazu Tausch beim

@@ -209,6 +209,21 @@ APR des Pool-Finders fehlt damit nichts.
 Grenzen: Der freie Solana-Knoten gibt keine alten Stände und keine Suche nach Programmkonten heraus. Dort werden Ausreißer nicht
 abgezogen; der Zähler gilt bis zum Dreifachen der Gebühren des Tages. Die Zähler von Thena und Supernova rücken nur bei Tauschen vor.
 
+### Noch einmal eine Stunde danach (24.12.2026 vormittags, `buecher.ts`, nach 1,03 h, bis zu 4 Pools je DEX und Chain)
+
+**84 Pools mit Handel, Median Karte/Buch 1,03, 66 höchstens ein Viertel daneben, keine Fehler.** Uniswap V3, PancakeSwap, SushiSwap, HyperSwap, Project X und Ramses
+auf Robinhood je DEX und Chain meist 0,9 bis 1,15. Ohne Handel in der Stunde (nicht vergleichbar) waren 19 Pools. KyberSwap, GeckoTerminal, Orca und Raydium waren beim Lesen der Liste nicht
+erreichbar: Orca und Raydium fehlen in dieser Runde.
+
+Weit daneben lagen fast nur **Aero-Pools mit wechselnder Gebühr** (bis 6,7-fach). Nachgeprüft:
+- **Über 24 Stunden stimmt die Karte** (alte Stände auf Base und Ink, Karte gegen Zähler): WETH/USDC CL50 189 zu 192 %, WETH/DRV 490 zu 490 %, USD₮0/WETH auf Ink 623 zu 632 %, WETH/KBTC 46 zu 48 %,
+  zwei Dollar-Paare 0,4 und 0,6 zu 0,4 und 0,7 %. Nur die eine Stunde war ruhiger (WETH/DRV 22 %). Bei zwei weiteren Pools auf Base gab der Knoten keine Antwort.
+- **Robinhood Chain:** Der Knoten behält alte Stände nur 10 bis 40 Minuten, ein ganzer Tag ist dort nicht prüfbar. In der Stunde lag bei SPCX/USDG 2,2- bis 2,4-mal so viel Liquidität am Preis wie im
+  Tagesmittel, bei 0,028 statt 0,044 % Gebühr: Das erklärt einen Faktor 3,5 von 6,7, bei USDG/GLD 2,5 von 3,9, bei WETH/NVDA alles. Der Rest ist nicht einzeln belegt.
+- USDC/WETH 0,05 % auf Uniswap Ethereum (0,25): Die Liquidität am Preis fiel in der Stunde auf ein Fünftel, wer drin war, verdiente mehr.
+
+Die Karte ist also ein Tageswert. Eine einzelne Stunde kann bei diesen Pools um ein Mehrfaches davon abweichen. An der App war nichts zu ändern.
+
 ### Die erste Prüfung (1.66.1, `range-gegen-kette.ts`)
 
 Ein V3-Pool führt selbst mit, wie viel Gebühren je Liquidität anfielen (`feeGrowthGlobal`). Der Unterschied über 24 Stunden ist
