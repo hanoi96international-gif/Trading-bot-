@@ -1,13 +1,16 @@
 {
-  "versionCode": 101,
-  "versionName": "1.70.0",
-  "apk": "aero-bot-1.70.0.apk",
-  "size": 3075143,
-  "sha256": "4f77674b7ce89e42446856d9245f7c2b74026ffed107873e3d0a8991243a01cc",
+  "versionCode": 102,
+  "versionName": "1.70.1",
+  "apk": "aero-bot-1.70.1.apk",
+  "size": 3078503,
+  "sha256": "9220482b85fa39e095564e6888be59c61283dc30a48e5a7946463a826600235d",
   "minSdk": 26,
   "notes": [
-    "Korb-Sparplan: ETFs, Aktien, Edelmetalle und Krypto frei mischen und in einem Kauf ansparen, gleichmäßig oder mit eigener Aufteilung. Kosten stehen vorher groß da",
-    "Lern-Trader neu: lernt nach Marktzyklen statt nach Mustern, mit Erfahrung aus 63 Coins, lernt jede Woche dazu und zeigt, warum ein Trade verlor. Auf der Karte „Umstellen“ tippen",
-    "In Formularen stehen keine Felder mehr da, die gerade nicht gelten (zum Beispiel „Termin“ bei „Sofort“)"
+    "Korb-Sparplan auf Solana: viel mehr Krypto zur Auswahl (z. B. HYPE, ZEC, DOGE, LINK), gesucht bei Jupiter, nur geprüfte Token",
+    "Korb-Sparplan: Ein Token, der gerade nicht geht, hält die anderen nicht mehr auf",
+    "Lern-Trader: Fehlt kurz Guthaben, wartet der Kauf bis zum nächsten Tagesschluss, statt monatelang auf dem Papier zu laufen",
+    "Stablecoin-Wächter: „Alle bei 1 $“ steht nur noch da, wenn jeder Token einen aktuellen Kurs hat",
+    "Gesamtguthaben: Prozentwert nach einer Einzahlung stimmt jetzt",
+    "Börsenzeiten: Die App kennt die Feiertage der New Yorker Börse"
   ]
 }

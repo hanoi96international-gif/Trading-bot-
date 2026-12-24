@@ -86,7 +86,8 @@ Auftrag „Weiter“ nach 1.70.0: den neuen Code noch einmal kritisch gelesen un
   das jetzt drin ist. Ebenfalls auf einem Bild aufgefallen.
 - **Level im Rückblick (24.12.2026):** ETH und SOL Trader (echtes Geld erlaubt), BTC, BNB und LINK Lehrling, HYPE und AAVE Rookie. BTC bleibt also vorerst auf dem Papier.
 - **Base-Blöcke (0,2 s):** in der App geprüft, nichts zählt Blöcke als Zeit: V4-Positionen über die Nummern (`owner-scan.ts`), Mindest-Stakezeit und Bücher messen die Blockzeit selbst.
-- **Tests:** `npm test` @UNIT@, `npm run test:app` @APP@ ✔, `npm run test:web` 15 ✔, Ketten-Tests wie bei 1.70.0. Lint 0, Warnungen 0, Zertifikat geprüft. Nicht am Gerät, nicht mit echtem Geld.
+- **Tests:** `npm test` 857, `npm run test:app` 122 ✔ (das Protokoll listet jede am Ende noch einmal: `sort -u` zählen), `npm run test:web` 15 ✔, Ketten-Tests alle grün (Zahlen wie bei 1.70.0;
+  danach kamen nur noch Oberfläche, Wächter, Börsenkalender und Lern-Trader dazu). Lint 0, Warnungen 0, Zertifikat geprüft. Nicht am Gerät, nicht mit echtem Geld.
 
 ### 1.70.0 (released 24.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 101): Korb-Sparplan, Lern-Trader nach Marktzyklen
 
@@ -145,7 +146,7 @@ misst. Verweise unten wie „siehe 1.9.0“ meinen Abschnitte dort.
   "$b $n"; done`.
 - Bekannt und **bewusst nicht** übernommen (alte Zwischenstände, Inhalt später anders released):
   `claude/festive-ramanujan-5i6cty` (3 Commits), `claude/hopeful-euler-lexxz8` (1), `claude/lucid-hawking-861ivi` (1),
-  `wip-mehrere-chains` (1). `fables-daten` ist der Daten-Spiegel für die Web-App (`fables-spiegel.yml`), kein Code.
+  `wip-mehrere-chains` (1), `claude/peaceful-darwin-288356` (1, Zwischenstand zu 1.68.0). `fables-daten` ist der Daten-Spiegel für die Web-App (`fables-spiegel.yml`), kein Code.
 
 ## Umgebung einrichten (Cloud-Sandbox)
 

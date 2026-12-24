@@ -7547,6 +7547,10 @@ button.finder-active-chip .icon-svg {
   white-space: nowrap;
 }
 
+.peg-token .peg-old {
+  grid-column: 1 / -1;
+}
+
 .peg-token.low {
   background: rgba(255, 92, 108, 0.16);
 }
