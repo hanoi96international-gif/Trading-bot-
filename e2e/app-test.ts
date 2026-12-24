@@ -1471,11 +1471,13 @@ const pageFaults = async (): Promise<string[]> =>
     }
     return [...new Set(faults)];
   });
+/** Collected over the whole run, so that one does not hide the others; none may be left at its end. */
+const faultsSeen: string[] = [];
 const shot = async (name: string) => {
   await page.screenshot({ path: join(SHOTS, `${name}.png`), fullPage: true });
   // the page as HTML too: the look can be checked again with a changed style.css (scripts/preview-css.mjs)
   writeFileSync(join(SHOTS, `${name}.html`), await page.content());
-  assert.deepEqual(await pageFaults(), [], `Bild ${name}`);
+  for (const fault of await pageFaults()) if (!faultsSeen.some((entry) => entry.endsWith(fault))) faultsSeen.push(`${name}: ${fault}`);
 };
 /** The tabs at the bottom of the app. */
 const gotoTab = async (label: string) => {
@@ -6481,6 +6483,8 @@ ok(
 );
 
 assert.deepEqual(pageErrors, [], `Fehler in der Seite: ${pageErrors.join('; ')}`);
+assert.deepEqual(faultsSeen, [], `Auf den Bildern:\n${faultsSeen.join('\n')}`);
+ok('Jedes Bild geprüft: kein „NaN“ oder „undefined“, keine doppelten Wörter, Beträge mit Komma, Symbole vor dem Text, nichts läuft aus dem Bild');
 await browser.close();
 console.log(`\nAlle App-Szenarien bestanden (Screenshots: ${SHOTS}):\n${results.join('\n')}`);
 process.exit(0);
