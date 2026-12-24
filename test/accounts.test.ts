@@ -76,6 +76,18 @@ test('accounts: by private key, no account twice, signing with an own sending or
   assert.equal(box.saves, 1);
 });
 
+test('accounts: an account keeps its sending order when others come and go, and a changed vault is not written over', () => {
+  const { accounts, box } = setup(at(0).privateKey);
+  accounts.addFromKey(at(5).privateKey);
+  const lock = accounts.signer(at(5).address)!.sendLock('1');
+  // the Solana key was added elsewhere meanwhile: it must still be there after the next change
+  box.secret = packKeys({ ...unpackKeys(box.secret), solana: solanaAt(0) });
+  accounts.addFromKey(at(6).privateKey);
+  assert.equal(unpackKeys(box.secret).solana, solanaAt(0));
+  assert.equal(accounts.signer(at(5).address)!.sendLock('1'), lock);
+  assert.deepEqual(accounts.list().map((account) => account.name), ['Bot-Konto', 'Konto 2', 'Konto 3']);
+});
+
 test('accounts: the phrase can be shown and forgotten, the accounts stay', () => {
   const { accounts, box } = setup(packKeys({ evm: at(0).privateKey, phrase: PHRASE, phraseIndex: 0 }));
   accounts.addFromPhrase();

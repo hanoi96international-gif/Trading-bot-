@@ -61,6 +61,7 @@ interface Hooks {
 export class Accounts {
   private keys: VaultKeys | undefined;
   private readonly signers = new Map<string, SideAccount>();
+  private found: Omit<Account, 'name'>[] = [];
   private names: Record<string, string> = {};
   private chosen: string | undefined;
 
@@ -78,23 +79,26 @@ export class Accounts {
   read(): void {
     const secret = this.hooks.vault.load();
     this.keys = secret ? unpackKeys(secret) : undefined;
+    // (addresses are worked out here and once: the page asks for the accounts at every drawing, and a phone takes
+    // a while to get an address from a key)
+    const known = new Map(this.signers);
     this.signers.clear();
     for (const account of this.keys?.accounts ?? []) {
-      const signer = new SideAccount(account.evm);
+      const fresh = new SideAccount(account.evm);
+      // one that stays keeps its order of sending
+      const signer = known.get(fresh.address) ?? fresh;
       this.signers.set(signer.address, signer);
     }
+    this.found = !this.keys?.evm
+      ? []
+      : [
+          { address: accountFromPrivateKey(this.keys.evm).address, bot: true, solana: solanaOf(this.keys.solana), ...(this.keys.phrase ? { index: this.keys.phraseIndex ?? 0 } : {}) },
+          ...(this.keys.accounts ?? []).map((account) => ({ address: accountFromPrivateKey(account.evm).address, bot: false, solana: solanaOf(account.solana), ...(account.index !== undefined ? { index: account.index } : {}) })),
+        ];
   }
 
   list(): Account[] {
-    if (!this.keys?.evm) return [];
-    const bot = accountFromPrivateKey(this.keys.evm).address;
-    return [
-      { address: bot, name: this.names[bot] ?? 'Bot-Konto', bot: true, solana: solanaOf(this.keys.solana), ...(this.keys.phrase ? { index: this.keys.phraseIndex ?? 0 } : {}) },
-      ...(this.keys.accounts ?? []).map((account, i): Account => {
-        const { address } = accountFromPrivateKey(account.evm);
-        return { address, name: this.names[address] ?? `Konto ${i + 2}`, bot: false, solana: solanaOf(account.solana), ...(account.index !== undefined ? { index: account.index } : {}) };
-      }),
-    ];
+    return this.found.map((account, i) => ({ ...account, name: this.names[account.address] ?? (account.bot ? 'Bot-Konto' : `Konto ${i + 1}`) }));
   }
 
   /** The account the wallet shows and acts for. */
@@ -175,6 +179,7 @@ export class Accounts {
   /** Names and the choice, once the wallet is gone from the app (the vault is cleared elsewhere). */
   forgetAll(): void {
     this.keys = undefined;
+    this.found = [];
     this.signers.clear();
     this.names = {};
     this.chosen = undefined;

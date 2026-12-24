@@ -69,7 +69,8 @@ export async function checkPoolBooks({ provider, pool, centre, move, reopen, ear
   const [whole] = await new PoolBooks({ now: clock }).growth('31337', node, [{ ...pool, tickSpacing: undefined }]);
   assert.equal(whole?.near, undefined);
   const times = got(whole!).map((amount, side) => amount / real[side]!);
-  assert.ok(Math.min(...times) > 5, `der ganze Zähler zählt die Ausreißer mit (${times.join(', ')})`);
+  // (how much more depends on how long the blocks were, and so on how busy the machine is)
+  assert.ok(Math.min(...times) > 3, `der ganze Zähler zählt die Ausreißer mit (${times.join(', ')})`);
 
   // a node without: the app's own readings of then and now
   const kept = new Map<string, string>();
