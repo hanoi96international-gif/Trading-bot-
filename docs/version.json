@@ -1,12 +1,12 @@
 {
-  "versionCode": 99,
-  "versionName": "1.68.0-web",
-  "sw": "99-7e23ce945435",
+  "versionCode": 100,
+  "versionName": "1.69.0-web",
+  "sw": "100-e339c94ced6a",
   "notes": [
-    "Gewinn und Verlust stimmen jetzt mit dem überein, was du wirklich hast: bei jeder Position (Kosten beim Anlegen, Miete auf Solana, Änderungen auf der Seite des DEX) und beim Gesamtguthaben, wo Ein- und Auszahlungen nicht mehr als Gewinn oder Verlust zählen",
-    "Solana-Positionen sind aufgebaut wie die auf den EVM-Chains: APR live, Range als Balken, „Range & APR“ mit unten und oben, Modus, Jetzt compounden, Wertaufstellung, Verlauf, Einstellungen",
-    "Anlegen auf Solana wie bei den EVM-Pools: eigene Range in Prozent, 25 %, 50 %, 75 % und Max für beide Coins, die erwartete APR für deinen Betrag, und groß vorher, was es kostet und was davon zurückkommt",
-    "25/50/75 %/Max auch beim Anlegen und Erhöhen auf den EVM-Chains, bei Vaults und auf HyperCore; Solana-Positionen stehen auch in der Kurzliste und im Verlauf",
-    "Behoben: Geld, das kurz vor einem Tausch ankam, konnte beim Anlegen mit in die Position gehen"
+    "Verlust-Stop: „Schutz“ an der Position löst sie auf, wenn sie z. B. 5 oder 10 % verloren hat (mit allen Rebalances, Gebühren, Rewards und Kosten), und tauscht in den Stablecoin. Danach wird nicht mehr neu aufgestellt",
+    "Stablecoin-Wächter: warnt, wenn ein Dollar-Token unter 1 $ fällt, und löst Positionen auf Wunsch auf",
+    "152 Fonds und Metalle ohne Pool auf Solana kaufen, z. B. den Welt-ETF VTx: zum festen Preis eines Händlers, auch als Sparplan",
+    "Steuer-Übersicht im Reiter Verlauf: Gewinne, Erträge und Gebühren des Jahres in Euro, mit Tabelle",
+    "APR an Solana-Karten bleibt nicht mehr auf „…“ stehen: zweite Quelle, sonst der Grund. Namen, Kurse und Guthaben bleiben, wenn ein Dienst ausfällt"
   ]
 }

@@ -90,7 +90,7 @@ nicht im Code steht:
 - **Steuer:** Titel und Art im Kassenbuch sind Teil der Rechnung („Rebalance WETH/USDC“, „Gebühren eingesammelt“): Wer sie ändert, prüft `test/tax.test.ts`. Ein Einsammeln beim
   Rebalance enthält das Kapital, beim Compound nur Gebühren.
 - **App-Test:** Der nachgespielte DexScreener antwortet sonst mit 503, dann fragt die App eine Weile gar nicht. „Reiter“ am Ende eines neuen Abschnitts wieder auf den alten stellen.
-- **Tests:** `npm test` @UNIT@, `tsc`, `npm run test:app` @APP@ ✔, `npm run test:web` 14 ✔, `npm run e2e` 80 ✔, `e2e:uniswap`/`pancake`/`sushi` je 22 ✔, `e2e:uniswap-v4` 30 ✔, `e2e:algebra`,
+- **Tests:** `npm test` 822, `tsc`, `npm run test:app` 119 ✔, `npm run test:web` 15 ✔, `npm run e2e` 80 ✔, `e2e:uniswap`/`pancake`/`sushi` je 22 ✔, `e2e:uniswap-v4` 30 ✔, `e2e:algebra`,
   `e2e:solana` 98 ✔. Aus einer sauberen `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat geprüft. Nicht am
   Gerät, nicht mit echtem Geld.
 
