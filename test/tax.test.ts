@@ -154,7 +154,8 @@ test('Euro-Kurs: alle sechs Stunden gelesen, ohne Antwort gilt der letzte, Unsin
   let now = 1_800_000_000_000;
   let answer: number | undefined = 1.08;
   let asked = 0;
-  const euro = new EuroRate(storage, async () => (asked++, answer === undefined ? undefined : { usd: answer }), () => now);
+  let second: number | undefined;
+  const euro = new EuroRate(storage, [async () => (asked++, answer), async () => second], () => now);
   assert.equal(euro.last, undefined);
   assert.equal(await euro.now(), 1.08);
   answer = 1.1;
@@ -167,5 +168,9 @@ test('Euro-Kurs: alle sechs Stunden gelesen, ohne Antwort gilt der letzte, Unsin
   assert.equal(await euro.now(), 1.1, 'ein kaputter Pool');
   answer = undefined;
   assert.equal(await euro.now(), 1.1);
-  assert.equal(await new EuroRate(storage, undefined).now(), 1.1);
+  second = 1.12;
+  assert.equal(await euro.now(), 1.12, 'die zweite Quelle springt ein');
+  now += 7 * 3_600_000;
+  second = undefined;
+  assert.equal(await new EuroRate(storage, [], () => now).now(), 1.12);
 });

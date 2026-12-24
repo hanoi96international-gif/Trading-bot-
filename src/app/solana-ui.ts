@@ -236,7 +236,7 @@ export class SolanaView {
   constructor(private readonly hooks: SolanaViewHooks) {
     this.rpc = new SolanaRpc(hooks.post);
     this.rpc.report = (signature, name) => hooks.landed?.(signature, name);
-    this.tokens = new SolanaTokens(hooks.requester);
+    this.tokens = new SolanaTokens(hooks.requester, { storage: hooks.storage, multiplier: async (mint) => (await this.rpc.mintInfo(mint))?.uiMultiplier ?? 1 });
     this.positions = new SolanaPositions({
       storage: hooks.storage,
       requester: hooks.requester,
@@ -474,6 +474,11 @@ export class SolanaView {
     return this.balances.totalUsd + this.positions.totalUsd();
   }
 
+  /** Tokens lie in the wallet, but no source names a price: they are missing in every total. */
+  get unpriced(): boolean {
+    return this.balances?.unpriced === true;
+  }
+
   holdings(): SolanaHolding[] {
     return this.balances?.holdings ?? [];
   }
@@ -568,7 +573,7 @@ export class SolanaView {
         ),
       );
     }
-    const state = this.loading ? 'liest …' : balances ? `Stand ${time(balances.updatedAt)}` : '';
+    const state = this.loading ? 'liest …' : balances ? `Stand ${time(balances.updatedAt)}${balances.pricedAt !== undefined ? `, Kurse von ${time(balances.pricedAt)}` : ''}` : '';
     return h(
       'section',
       { class: 'card solana-card' },
@@ -587,7 +592,8 @@ export class SolanaView {
         icon('copy'),
         shortAddress(address),
       ),
-      h('div', { class: 'wallet-total solana-total' }, balances ? money(balances.totalUsd) : '…'),
+      h('div', { class: 'wallet-total solana-total' }, balances ? (balances.unpriced ? '–' : money(balances.totalUsd)) : this.loadError ? '–' : '…'),
+      balances?.unpriced ? h('p', { class: 'small warning' }, 'Kurse gerade nicht lesbar: Deine Token sind da, nur ihr Wert in Dollar fehlt.') : null,
       h(
         'div',
         { class: 'quick-actions' },

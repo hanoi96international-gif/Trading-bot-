@@ -1,0 +1,64 @@
+// Names and prices on Solana when Jupiter does not answer: DexScreener's price, else the last one with its time.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { TOKEN_2022_PROGRAM, TOKEN_PROGRAM, USDC_MINT, WSOL_MINT } from '../src/solana/programs.ts';
+import { SolanaBotWallet } from '../src/app/solana-bot.ts';
+import { SolanaTokens, SolanaWallet, parseScreenerPrices } from '../src/app/solana-wallet.ts';
+import { newSolanaKeypair } from '../src/solana/keys.ts';
+
+const SPYX = 'XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W';
+const jupiterRow = (id: string, symbol: string, usdPrice: number, tokenProgram = TOKEN_PROGRAM, decimals = 6) => ({ id, symbol, name: symbol, decimals, tokenProgram, usdPrice, isVerified: true });
+const pair = (address: string, priceUsd: string, usd: number) => ({ baseToken: { address }, priceUsd, liquidity: { usd } });
+
+function world() {
+  const kept = new Map<string, string>();
+  const state = { jupiter: true, screener: true, asked: [] as string[] };
+  const requester = async ({ url }: { url: string }) => {
+    state.asked.push(new URL(url).hostname);
+    if (url.startsWith('https://lite-api.jup.ag')) {
+      return state.jupiter ? { status: 200, body: JSON.stringify([jupiterRow(WSOL_MINT, 'SOL', 60, TOKEN_PROGRAM, 9), jupiterRow(USDC_MINT, 'USDC', 1), jupiterRow(SPYX, 'SPYx', 735, TOKEN_2022_PROGRAM, 8)]) } : { status: 429, body: '' };
+    }
+    return state.screener ? { status: 200, body: JSON.stringify([pair(WSOL_MINT, '61', 1e6), pair(SPYX, '808.5', 2e5), pair(SPYX, '1', 10)]) } : { status: 503, body: '' };
+  };
+  const storage = { get: (key: string) => kept.get(key), set: (key: string, value: string) => void kept.set(key, value) };
+  const make = () => new SolanaTokens(requester as never, { storage, multiplier: async (mint) => (mint === SPYX ? 1.1 : 1) });
+  return { state, make };
+}
+
+test('Jupiter fällt aus: Namen bleiben (auch nach einem Neustart), der Kurs kommt von DexScreener, je angezeigtem Token', async () => {
+  const { state, make } = world();
+  await make().info([WSOL_MINT, SPYX, USDC_MINT]);
+  state.jupiter = false;
+  const infos = await make().info([WSOL_MINT, SPYX, USDC_MINT]);
+  assert.deepEqual([infos.get(WSOL_MINT)!.symbol, infos.get(WSOL_MINT)!.usdPrice, infos.get(WSOL_MINT)!.rescued], ['SOL', 61, true]);
+  // DexScreener names the price of a stored token, an xStock shows 1.1 of them; the little pool does not count
+  assert.ok(Math.abs(infos.get(SPYX)!.usdPrice! - 735) < 1e-9);
+  assert.deepEqual([infos.get(USDC_MINT)!.symbol, infos.get(USDC_MINT)!.usdPrice, infos.get(USDC_MINT)!.lastUsd], ['USDC', undefined, 1]);
+  // who trades by the price gets the error, never an old or a foreign price
+  await assert.rejects(make().info([WSOL_MINT], 5_000), /HTTP 429/);
+  // both out: the last price with its time
+  state.screener = false;
+  const last = (await make().info([SPYX])).get(SPYX)!;
+  assert.deepEqual([last.usdPrice, last.lastUsd], [undefined, 735]);
+  assert.ok(Date.now() - last.lastAt! < 60_000);
+  // a token nobody ever named: the error stays an error
+  await assert.rejects(make().info(['58QyXQ1UDgHh64EiTsCeevVM9cLPqBDNf3qZE6EdfUhZ']), /HTTP 429/);
+  assert.deepEqual([...parseScreenerPrices('Unsinn')], []);
+});
+
+test('Solana-Guthaben ohne Kurse: alte Kurse mit Uhrzeit, und nie „0 $“ für ein volles Wallet; ein Bot wartet', async () => {
+  const { state, make } = world();
+  const rpc = { balance: async () => 2_000_000_000n, tokenHoldings: async () => [{ account: 'a', mint: SPYX, program: TOKEN_2022_PROGRAM, amount: 100_000_000n, decimals: 8, uiAmount: '1.1' }] };
+  const wallet = (tokens: SolanaTokens) => new SolanaWallet(rpc as never, tokens, newSolanaKeypair());
+  const live = await wallet(make()).balances();
+  assert.ok(Math.abs(live.totalUsd - (120 + 1.1 * 735)) < 1e-6 && live.pricedAt === undefined && !live.unpriced);
+  state.jupiter = false;
+  state.screener = false;
+  const old = await wallet(make()).balances();
+  assert.ok(Math.abs(old.totalUsd - live.totalUsd) < 1e-6 && old.pricedAt! > 0, 'mit den letzten Kursen');
+  const nothing = await wallet(new SolanaTokens((async () => ({ status: 503, body: '' })) as never)).balances();
+  assert.deepEqual([nothing.unpriced, nothing.holdings[0]!.usd], [true, undefined]);
+  const tokens = make();
+  const bot = new SolanaBotWallet(() => ({ wallet: { tokens } as never, trader: {} as never }), { reserved: () => 0n, working: () => false });
+  await assert.rejects(bot.usd(SPYX), /Jupiter antwortet gerade nicht/);
+});

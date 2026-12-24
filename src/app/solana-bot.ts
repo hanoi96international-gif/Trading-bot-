@@ -76,7 +76,10 @@ export class SolanaBotWallet {
   /** Dollars per shown token, at most `maxAgeMs` old. */
   async usd(token: string, maxAgeMs?: number): Promise<number | undefined> {
     const mint = token === NATIVE_TOKEN ? WSOL_MINT : token;
-    return (await this.need().wallet.tokens.info([mint], maxAgeMs)).get(mint)?.usdPrice;
+    const info = (await this.need().wallet.tokens.info([mint], maxAgeMs)).get(mint);
+    // Jupiter is out: no price is no failure of the bot, it asks again soon
+    if (info && (info.rescued || (info.usdPrice === undefined && info.lastUsd !== undefined))) throw new Error('Jupiter antwortet gerade nicht.');
+    return info?.usdPrice;
   }
 
   private async holding(token: string): Promise<{ holding: SolanaHolding | undefined; sol: bigint }> {

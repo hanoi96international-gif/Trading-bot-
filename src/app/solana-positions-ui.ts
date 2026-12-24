@@ -14,6 +14,7 @@ import {
   RANGE_CHIPS,
   RELOAD_AFTER_TYPING_MS,
   type ValuePart,
+  cardApr,
   compoundInfo,
   compoundSelect,
   compoundValue,
@@ -228,11 +229,15 @@ export class SolanaPositionsView {
       add(
         positionHero({
           value: this.worthText(slot, view),
-          aprLabel: apr?.measured ? 'APR gemessen' : apr ? 'APR live' : 'APR',
-          apr: apr ? percent(apr.apr) : positions.rangeTable(slot.id) || view.feeRate === undefined || positions.aprFailed(slot.id) ? '–' : undefined,
-          note: !apr && positions.aprFailed(slot.id) ? 'Umsatz des Pools gerade nicht lesbar' : undefined,
-          earning: Boolean(apr?.apr),
-          perDayUsd: apr?.apr ? apr.perDayUsd : undefined,
+          ...cardApr({
+            // out of range it earns nothing, whatever the pool does
+            live: apr?.apr ?? (view.inRange && view.position.liquidity > 0n ? undefined : 0),
+            perDayUsd: apr?.perDayUsd,
+            reading: !positions.aprFailed(slot.id),
+            earns: view.inRange && view.position.liquidity > 0n,
+            result: positions.result(slot),
+            why: 'Umsatz des Pools gerade nicht lesbar',
+          }),
         }),
         resultBox(positions.result(slot), { running: Boolean(job) }),
         this.earnings(view),
@@ -346,7 +351,7 @@ export class SolanaPositionsView {
   private badge(slot: SolanaSlot, view: SolanaPositionView | undefined): HTMLElement {
     const badge = (text: string, cls = '') => h('span', { class: `badge${cls ? ` ${cls}` : ''}` }, text);
     if (slot.job) return badge(slot.job.kind === 'exit' && !slot.job.move ? 'Wird aufgelöst' : `${slot.job.move ? 'Umzug' : JOB_TEXT[slot.job.kind]} läuft`, 'busy');
-    if (!view) return badge('…');
+    if (!view) return this.hooks.positions.error(slot.id) ? badge('Nicht lesbar', 'warn') : badge('…');
     if (view.notOwned || !view.position) return badge('Nicht mehr da', 'warn');
     if (view.position.liquidity === 0n) return badge('Leer', 'bad');
     return view.inRange ? badge('Im Bereich', 'ok') : badge('Außerhalb', 'warn');
@@ -393,7 +398,9 @@ export class SolanaPositionsView {
 
   private worthText(slot: SolanaSlot, view: SolanaPositionView): string {
     const { total, unit } = this.worth(slot, view);
-    return money(total, unit);
+    // without any price now: the last value in dollars (the result below names its time) says more than an amount of a token
+    const last = unit === 'USD' ? undefined : this.hooks.positions.result(slot);
+    return last?.unit === 'USD' ? money(last.value) : money(total, unit);
   }
 
   private earnings(view: SolanaPositionView): HTMLElement {
@@ -456,11 +463,9 @@ export class SolanaPositionsView {
       ? 'Verdient gerade nichts (außerhalb der Range).'
       : table
         ? `Gebühren${table.rewardsUsdYear ? ' und Rewards' : ''} des letzten Tages · Stand ${clock(table.at)}`
-        : positions.liveApr(slot.id)?.measured
-          ? 'Aus dem, was die Position selbst verdient hat: Den Umsatz des Pools nennt gerade niemand.'
-          : positions.aprFailed(slot.id)
-            ? 'Den Umsatz des Pools nennt gerade niemand. Neuer Versuch alle zwei Minuten; nach einer Stunde zählt, was die Position selbst verdient hat.'
-            : 'APR wird gelesen …';
+        : positions.aprFailed(slot.id)
+          ? 'Den Umsatz des Pools nennt gerade niemand. Neuer Versuch alle zwei Minuten; nach einer Stunde zählt, was die Position selbst verdient hat.'
+          : 'APR wird gelesen …';
     return h(
       'div',
       { class: 'position-section' },
@@ -740,6 +745,8 @@ export class SolanaPositionsView {
       } catch (error) {
         if (closed || ask !== asked) return;
         message.textContent = this.hooks.errorText(error);
+        // (what is there stays; the first reading must not go on for ever)
+        if (!table) draw();
         stamp.textContent = '';
       }
     };

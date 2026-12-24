@@ -80,6 +80,9 @@ nicht im Code steht:
   `solana-rpc.publicnode.com` antwortet nach vielen Anfragen mit 429: mit Pausen wiederholen.
 - **Gemerkte Dollarkurse (60 s, auf Solana 5 min) verdecken einen Kurssturz:** Der Wert der Position war danach zu hoch und der Bot stellte sie neu auf, bevor der Schutz den Verlust
   sah. Seitdem liest er die Kurse neu, sobald der Pool mehr als 0,3 % davon abweicht (`movedAway`), und fragt den Schutz direkt vor jedem Rebalance.
+- **Keine Zahl darf an einer einzigen Quelle hängen und kein „…“ stehen bleiben** (Nutzer, 24.12.2026: „Sei bitte was solche Sachen angeht sehr gründlich das das nicht wieder
+  passiert“). Neue Anzeige: erst Zahl, sonst zweite Quelle, sonst „–“ mit Grund. Der App-Test „Alle Datendienste aus“ schaltet jeden Dienst ab und sucht in allen acht Reitern
+  nach offenen Platzhaltern; danach die Bilder `44x-ohne-dienste-*` ansehen: So fiel auf, dass ohne Jupiter „Xsv9/EPjF“ und „0,00 $“ für ein volles Wallet dastand.
 - **APR auf Solana ohne Zahl** hieß: GeckoTerminal antwortete nicht (nur etwa 30 Anfragen je Minute). In der Cloud-Umgebung ist `api.geckoterminal.com` manchmal gesperrt; das
   spielt genau diesen Fall durch.
 - **Verlust-Stop:** hängt an `result` der Position; nie auslösen, solange `asOf` gesetzt ist oder ein Vorgang läuft (die Token sind unterwegs). Nach einem Pool-Umzug beginnt die

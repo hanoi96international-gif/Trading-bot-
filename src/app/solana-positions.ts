@@ -256,8 +256,6 @@ const GUARD_PRICE_MAX_AGE_MS = 8_000;
 const RANGE_TABLE_MS = 10 * 60_000;
 /** One that could not be reckoned is tried again after this. */
 const RANGE_RETRY_MS = 2 * 60_000;
-/** What a position earned itself tells an APR from this long on. */
-const MEASURED_FROM_MS = 60 * 60_000;
 const DAY_MS = 86_400_000;
 const YEAR_SECONDS = 31_536_000;
 /** Most SOL a transaction of the bot may cost beyond SOL it puts into a position (fees and rents). */
@@ -1331,7 +1329,9 @@ export class SolanaPositions {
   /** Profit or loss of a position since its record began, across rebalances and moves. */
   result(slot: SolanaSlot): PositionResult | undefined {
     const known = this.values.get(slot.id);
-    const live = known && !slot.job && this.views.get(slot.id)?.position ? known.v : undefined;
+    const view = this.views.get(slot.id);
+    // (a look without prices records nothing: the last value is then an older one, and says so)
+    const live = known && !slot.job && view?.position && known.t >= view.readAt - 1_000 ? known.v : undefined;
     return positionResult(slot.stats, this.now(), live, known);
   }
 
@@ -1467,7 +1467,7 @@ export class SolanaPositions {
         program: known.program,
         ...(known.uiMultiplier !== undefined ? { uiMultiplier: known.uiMultiplier } : {}),
         ...(known.transferFee ? { transferFee: known.transferFee } : {}),
-        usdPrice: info?.usdPrice,
+        usdPrice: info?.usdPrice ?? (SOLANA_DOLLARS.has(mint) ? 1 : undefined),
         logoUrl: info?.logoUrl,
       };
     };
@@ -1616,7 +1616,7 @@ export class SolanaPositions {
         program: known.program,
         ...(known.uiMultiplier !== undefined ? { uiMultiplier: known.uiMultiplier } : {}),
         ...(known.transferFee ? { transferFee: known.transferFee } : {}),
-        usdPrice: info?.usdPrice,
+        usdPrice: info?.usdPrice ?? (SOLANA_DOLLARS.has(mint) ? 1 : undefined),
         logoUrl: info?.logoUrl,
       };
     };
@@ -3948,21 +3948,12 @@ export class SolanaPositions {
    * What the position earns a year right now: its share of the pool's fees and rewards of the last day, 0 outside its
    * range. Undefined while it is not read (the card asks for it, see `wantRanges`) or the pool's fees are not known.
    */
-  liveApr(id: string): { apr: number; perDayUsd?: number; at: number; measured?: boolean } | undefined {
+  liveApr(id: string): { apr: number; perDayUsd?: number; at: number } | undefined {
     const view = this.views.get(id);
     const table = this.tables.get(id);
-    if (!view?.position) return undefined;
-    const earns = view.inRange && view.position.liquidity > 0n;
-    const perDay = (apr: number) => (view.valueUsd !== undefined ? { perDayUsd: (apr / 100 / 365) * view.valueUsd } : {});
-    if (table?.own) {
-      const apr = earns ? table.own.apr : 0;
-      return { apr, ...perDay(apr), at: table.at };
-    }
-    // nobody names the pool's trading: what the position itself earned since the record began
-    const earn = this.slots.find((entry) => entry.id === id)?.stats?.earn;
-    if (!earn || earn.at - earn.since < MEASURED_FROM_MS || !(earn.valueTime > 0)) return undefined;
-    const apr = earns ? ((earn.fees + earn.rewards) / earn.valueTime) * YEAR_SECONDS * 1000 * 100 : 0;
-    return { apr, ...perDay(apr), at: earn.at, measured: true };
+    if (!view?.position || !table?.own) return undefined;
+    const apr = view.inRange && view.position.liquidity > 0n ? table.own.apr : 0;
+    return { apr, ...(view.valueUsd !== undefined ? { perDayUsd: (apr / 100 / 365) * view.valueUsd } : {}), at: table.at };
   }
 
   /** The numbers of `liveApr` were asked for and could not be had (it is tried again every two minutes). */
@@ -3979,7 +3970,7 @@ export class SolanaPositions {
     void this.ranges(id)
       .catch(() => undefined)
       .then((table) => {
-        const failed = !table?.own && this.views.get(id)?.inRange === true;
+        const failed = !table?.own;
         if (failed === this.aprFailures.has(id)) return;
         if (failed) this.aprFailures.add(id);
         else this.aprFailures.delete(id);

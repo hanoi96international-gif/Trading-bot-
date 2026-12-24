@@ -195,10 +195,13 @@ export interface EarningsView {
   versusHold: number;
   /** Fees and rewards per year over the average value (%); undefined in the first hours. */
   apr?: number;
+  /** The same from the first hour on, for a card nobody else has a number for. */
+  early?: number;
 }
 
 /** Below this age a yearly rate is chance. */
 const APR_MIN_MS = 6 * 60 * 60_000;
+const EARLY_MIN_MS = 60 * 60_000;
 const YEAR_MS = 365 * 24 * 60 * 60_000;
 
 export function earningsView(record: Earnings | undefined, value: number, gas: number, payout: number, now: number): EarningsView | undefined {
@@ -210,6 +213,7 @@ export function earningsView(record: Earnings | undefined, value: number, gas: n
   const result = value - base.v + (payout - base.p) - paidGas;
   const age = now - record.since;
   const average = age > 0 ? record.valueTime / Math.max(1, record.at - record.since) : 0;
+  const yearly = average > 0 ? (earned / average) * (YEAR_MS / Math.max(1, record.at - record.since)) * 100 : 0;
   return {
     since: record.since,
     fees: record.fees,
@@ -222,7 +226,8 @@ export function earningsView(record: Earnings | undefined, value: number, gas: n
     range: result - record.hold - earned + paidGas + record.swaps + entry,
     result,
     versusHold: result - record.hold,
-    ...(age >= APR_MIN_MS && average > 0 ? { apr: (earned / average) * (YEAR_MS / Math.max(1, record.at - record.since)) * 100 } : {}),
+    ...(age >= APR_MIN_MS && average > 0 ? { apr: yearly } : {}),
+    ...(age >= EARLY_MIN_MS && average > 0 ? { early: yearly } : {}),
   };
 }
 

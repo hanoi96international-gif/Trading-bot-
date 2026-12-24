@@ -481,6 +481,8 @@ export interface AprView {
 
 /** What the app shows about a position. Amounts and prices in human units. */
 export interface PositionView {
+  /** The APR could not be read, and there is no older one. */
+  aprError?: string;
   tokenId: string;
   pool: string;
   token0: string;
@@ -5552,7 +5554,9 @@ export class Rebalancer {
     const start = this.state.start;
     const percents = this.rangePercents(position.tickLower, position.tickUpper);
     const next = rangeFromPercent(pool.tick, meta.tickSpacing, percents.below, percents.above);
+    const aprError = apr ? undefined : describeError(aprResult.error);
     this.view = {
+      ...(aprError !== undefined ? { aprError } : {}),
       tokenId: position.tokenId.toString(),
       pool: position.pool,
       token0: meta.token0.symbol,

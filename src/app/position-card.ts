@@ -1,6 +1,7 @@
 // The parts of a position's card in the tab Positionen, for the EVM chains (ui.ts) and Solana (solana-positions-ui.ts)
 // alike: both cards are built from these, so they look and work the same.
-import { type Child, h, money, num, price } from './dom.ts';
+import type { PositionResult } from '../pnl.ts';
+import { type Child, h, money, num, percent, price } from './dom.ts';
 import { type IconName, icon } from './icons.ts';
 
 export const MODE_LABELS = { aus: 'Aus', beobachten: 'Nur beobachten', automatisch: 'Automatisch' } as const;
@@ -45,6 +46,32 @@ export function positionHead(options: { logos: Node | null; title: string; sub: 
     h('div', { class: 'position-title' }, h('h2', {}, options.title), h('span', { class: 'small muted logo-line' }, ...options.sub)),
     options.badge,
   );
+}
+
+/**
+ * The APR of a card: live where it is known, else what the position itself earned (from the first hour on), else "–" with
+ * the reason. "…" only while it is read for the first time: a source that does not answer never leaves it standing.
+ */
+export function cardApr(options: {
+  /** Percent a year now (undefined: not known). */
+  live?: number;
+  perDayUsd?: number;
+  /** Read for the first time: no answer yet, good or bad. */
+  reading: boolean;
+  /** In range with liquidity: it can earn at all. */
+  earns: boolean;
+  result?: PositionResult;
+  why?: string;
+  note?: string;
+}): Pick<Parameters<typeof positionHero>[0], 'aprLabel' | 'apr' | 'earning' | 'perDayUsd' | 'note'> {
+  const { live, result } = options;
+  if (live !== undefined) return { aprLabel: 'APR live', apr: percent(live), earning: live > 0, perDayUsd: live > 0 ? options.perDayUsd : undefined, note: options.note };
+  if (options.reading) return { aprLabel: 'APR', apr: undefined, earning: false };
+  const measured = options.earns ? result?.earnings?.early : undefined;
+  if (measured !== undefined) {
+    return { aprLabel: 'APR gemessen', apr: percent(measured), earning: measured > 0, perDayUsd: result!.unit === 'USD' && measured > 0 ? (measured / 100 / 365) * result!.value : undefined, note: 'aus dem, was sie selbst verdient hat' };
+  }
+  return { aprLabel: 'APR', apr: '–', earning: false, note: options.why ?? 'gerade nicht lesbar' };
 }
 
 /** Value and APR, large. `apr` undefined: still read. */

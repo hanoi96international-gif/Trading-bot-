@@ -21,6 +21,8 @@ import {
   setComputeUnitPrice,
   transferChecked,
   transferSol,
+  USDC_MINT,
+  USDT_MINT,
 } from '../solana/programs.ts';
 import { type SolLend, parseLend } from '../solana/lending.ts';
 import { type SolanaRpc, type TokenHolding, sendAndConfirm } from '../solana/rpc.ts';
@@ -60,6 +62,11 @@ export interface SolanaTokenInfo {
   /** Jupiter checked the token (fakes with real names are common). */
   verified: boolean;
   liquidityUsd?: number;
+  /** Jupiter does not answer: `usdPrice` is DexScreener's (good to show, never to trade by) … */
+  rescued?: boolean;
+  /** … or, without that either, the last price known and when it was read (then `usdPrice` is missing). */
+  lastUsd?: number;
+  lastAt?: number;
 }
 
 export interface SolanaHolding {
@@ -73,6 +80,8 @@ export interface SolanaHolding {
   /** Amount for people (Token-2022 with a scaled amount already applied). */
   uiAmount: number;
   usd?: number;
+  /** `usd` is by an old price, of this time (no source answers). */
+  pricedAt?: number;
   logoUrl?: string;
   program?: string;
   /** Token accounts, the fullest first. */
@@ -86,6 +95,10 @@ export interface SolanaBalances {
   holdings: SolanaHolding[];
   totalUsd: number;
   updatedAt: number;
+  /** Oldest price in the total, when some are from before (no source answers). */
+  pricedAt?: number;
+  /** Tokens lie there, but none has a price: the total says nothing. */
+  unpriced?: boolean;
 }
 
 export interface SolanaSendPlan {
@@ -151,12 +164,101 @@ export function parseJupiterHoldings(json: unknown): TokenHolding[] {
   return out;
 }
 
-/** Names, logos and prices of Solana tokens from Jupiter (keyless), cached a few minutes. */
+/** The dollar tokens and SOL, known without anybody's answer. */
+const WELL_KNOWN: readonly SolanaTokenInfo[] = [
+  { mint: WSOL_MINT, symbol: 'SOL', name: 'Wrapped SOL', decimals: 9, program: TOKEN_PROGRAM, verified: true },
+  { mint: USDC_MINT, symbol: 'USDC', name: 'USD Coin', decimals: 6, program: TOKEN_PROGRAM, verified: true },
+  { mint: USDT_MINT, symbol: 'USDT', name: 'USDT', decimals: 6, program: TOKEN_PROGRAM, verified: true },
+];
+/** What was known of the tokens at the last answers, over a restart: names and logos, and a price with its age. */
+const KEPT_KEY = 'solanaTokenInfos';
+const KEPT_MAX = 200;
+/** An old price is still shown for this long (with its time). */
+const LAST_PRICE_MS = 24 * 60 * 60_000;
+/** Without an answer it is asked again after this. */
+const FAILED_AGAIN_MS = 20_000;
+const DEXSCREENER_SOLANA = 'https://api.dexscreener.com/tokens/v1/solana/';
+/** A pool with less than this names no price. */
+const RESCUE_MIN_USD = 5_000;
+
+/** DexScreener's dollar prices by mint: from the pool with the most in it, per stored token (see `uiMultiplier`). */
+export function parseScreenerPrices(raw: unknown): Map<string, number> {
+  const best = new Map<string, { usd: number; liquidity: number }>();
+  for (const pair of Array.isArray(raw) ? (raw as { baseToken?: { address?: unknown }; priceUsd?: unknown; liquidity?: { usd?: unknown } }[]) : []) {
+    const mint = pair.baseToken?.address;
+    const [usd, liquidity] = [Number(pair.priceUsd), Number(pair.liquidity?.usd)];
+    if (typeof mint !== 'string' || !(usd > 0) || !(liquidity >= RESCUE_MIN_USD)) continue;
+    if (liquidity > (best.get(mint)?.liquidity ?? 0)) best.set(mint, { usd, liquidity });
+  }
+  return new Map([...best].map(([mint, { usd }]) => [mint, usd]));
+}
+
+export interface SolanaTokensOptions {
+  /** Keeps names and last prices over a restart. */
+  storage?: { get(key: string): string | undefined; set(key: string, value: string): void };
+  /** Factor of a scaled token (xStocks), from its mint. */
+  multiplier?(mint: string): Promise<number | undefined>;
+}
+
+/** Names, logos and prices of Solana tokens from Jupiter (keyless), cached a few minutes; DexScreener's while it is out. */
 export class SolanaTokens {
   private readonly cache = new Map<string, { at: number; info: SolanaTokenInfo | null }>();
   private readonly pending = new Map<string, Promise<void>>();
+  /** The last answer of Jupiter for each token (its price with the time). */
+  private readonly kept = new Map<string, SolanaTokenInfo>(WELL_KNOWN.map((info) => [info.mint, info]));
 
-  constructor(private readonly requester: Requester | undefined) {}
+  constructor(
+    private readonly requester: Requester | undefined,
+    private readonly options: SolanaTokensOptions = {},
+  ) {
+    try {
+      const list = JSON.parse(options.storage?.get(KEPT_KEY) ?? '[]') as unknown;
+      for (const info of Array.isArray(list) ? (list as SolanaTokenInfo[]) : []) {
+        if (typeof info?.mint === 'string' && typeof info.symbol === 'string' && Number.isInteger(info.decimals)) this.kept.set(info.mint, info);
+      }
+    } catch {
+      // names come with the next answer
+    }
+  }
+
+  private keep(infos: Iterable<SolanaTokenInfo>): void {
+    const now = Date.now();
+    for (const { usdPrice, ...info } of infos) {
+      const before = this.kept.get(info.mint);
+      this.kept.delete(info.mint);
+      this.kept.set(info.mint, { ...info, ...(usdPrice !== undefined ? { lastUsd: usdPrice, lastAt: now } : { lastUsd: before?.lastUsd, lastAt: before?.lastAt }) });
+    }
+    this.options.storage?.set(KEPT_KEY, JSON.stringify([...this.kept.values()].slice(-KEPT_MAX)));
+  }
+
+  /**
+   * Jupiter does not answer: what is known of the tokens, with DexScreener's price, else the last one. Those nobody knows
+   * are missing. Asked again soon.
+   */
+  private async rescue(mints: string[]): Promise<Map<string, SolanaTokenInfo>> {
+    const prices = new Map<string, number>();
+    for (let i = 0; i < mints.length; i += 30) {
+      try {
+        const response = await this.requester!({ method: 'GET', url: `${DEXSCREENER_SOLANA}${mints.slice(i, i + 30).join(',')}` }, TIMEOUT_MS);
+        if (response.status === 200) for (const [mint, usd] of parseScreenerPrices(JSON.parse(response.body))) prices.set(mint, usd);
+      } catch {
+        // the last prices then
+      }
+    }
+    const out = new Map<string, SolanaTokenInfo>();
+    for (const mint of mints) {
+      const info = this.kept.get(mint);
+      if (!info) continue;
+      let usd = prices.get(mint);
+      if (usd !== undefined && info.program === TOKEN_2022_PROGRAM) {
+        // a scaled token: its price here is per shown token
+        const factor = await this.options.multiplier?.(mint).catch(() => undefined);
+        usd = factor === undefined ? undefined : usd / factor;
+      }
+      out.set(mint, usd === undefined ? { ...info, usdPrice: undefined } : { ...info, usdPrice: usd, rescued: true });
+    }
+    return out;
+  }
 
   /** What is already known of a mint (no request): for logos while a list is drawn. */
   known(mint: string): SolanaTokenInfo | undefined {
@@ -190,7 +292,8 @@ export class SolanaTokens {
 
   /**
    * Info of the mints (those Jupiter does not know are missing in the map). A mint already asked for waits for that
-   * answer (Jupiter allows only a few calls in a row without a key).
+   * answer (Jupiter allows only a few calls in a row without a key). While Jupiter is out, names stay and prices are
+   * DexScreener's (`rescued`) or missing (`lastUsd`); who asks for a fresh price (`maxAgeMs`) gets the error instead.
    */
   async info(mints: string[], maxAgeMs = INFO_TTL_MS): Promise<Map<string, SolanaTokenInfo>> {
     const now = Date.now();
@@ -207,8 +310,19 @@ export class SolanaTokens {
     for (let i = 0; i < ask.length; i += 100) {
       const part = ask.slice(i, i + 100);
       const job = (async () => {
-        const found = new Map(parseJupiterTokens(await this.get(`/tokens/v2/search?query=${part.join(',')}`)).map((info) => [info.mint, info]));
-        for (const mint of part) this.cache.set(mint, { at: Date.now(), info: found.get(mint) ?? null });
+        let found: Map<string, SolanaTokenInfo>;
+        let at: number;
+        try {
+          found = new Map(parseJupiterTokens(await this.get(`/tokens/v2/search?query=${part.join(',')}`)).map((info) => [info.mint, info]));
+          at = Date.now();
+          this.keep(found.values());
+        } catch (error) {
+          if (maxAgeMs < INFO_TTL_MS) throw error;
+          found = await this.rescue(part);
+          if (!found.size) throw error;
+          at = Date.now() - INFO_TTL_MS + FAILED_AGAIN_MS;
+        }
+        for (const mint of part) if (found.has(mint) || at > Date.now() - FAILED_AGAIN_MS) this.cache.set(mint, { at, info: found.get(mint) ?? null });
       })();
       const done = job.finally(() => {
         for (const mint of part) if (this.pending.get(mint) === done) this.pending.delete(mint);
@@ -322,8 +436,14 @@ export class SolanaWallet {
       accounts: [{ address: this.address, amount: lamports }],
       verified: true,
     };
-    const solPrice = infos.get(WSOL_MINT)?.usdPrice;
-    if (solPrice !== undefined) sol.usd = sol.uiAmount * solPrice;
+    const price = (holding: SolanaHolding, info: SolanaTokenInfo | undefined) => {
+      if (info?.usdPrice !== undefined) holding.usd = holding.uiAmount * info.usdPrice;
+      else if (info?.lastUsd !== undefined && info.lastAt !== undefined && Date.now() - info.lastAt < LAST_PRICE_MS) {
+        holding.usd = holding.uiAmount * info.lastUsd;
+        holding.pricedAt = info.lastAt;
+      }
+    };
+    price(sol, infos.get(WSOL_MINT));
     const tokens = [...byMint.values()].filter((holding) => holding.amount > 0n);
     for (const holding of tokens) {
       holding.accounts.sort((a, b) => (a.amount === b.amount ? 0 : a.amount > b.amount ? -1 : 1));
@@ -333,15 +453,18 @@ export class SolanaWallet {
       holding.name = info.name;
       holding.logoUrl = info.logoUrl;
       holding.verified = info.verified;
-      if (info.usdPrice !== undefined) holding.usd = holding.uiAmount * info.usdPrice;
+      price(holding, info);
     }
     tokens.sort((a, b) => (b.usd ?? 0) - (a.usd ?? 0) || a.symbol.localeCompare(b.symbol));
     const holdings = [sol, ...tokens];
+    const oldest = holdings.flatMap((holding) => (holding.pricedAt !== undefined ? [holding.pricedAt] : []));
     this.last = {
       address: this.address,
       holdings,
       totalUsd: holdings.reduce((sum, holding) => sum + (holding.usd ?? 0), 0),
       updatedAt: Date.now(),
+      ...(oldest.length ? { pricedAt: Math.min(...oldest) } : {}),
+      ...(holdings.some((holding) => holding.amount > 0n) && holdings.every((holding) => holding.amount === 0n || holding.usd === undefined) ? { unpriced: true } : {}),
     };
     return this.last;
   }

@@ -1036,6 +1036,8 @@ const screenerPair = (address: string, symbol: string, name: string, price: numb
   volume: { h24: 441.3 },
   liquidity: { usd, base: usd / 2 / price, quote: usd / 2 },
 });
+/** Every service with data (prices, trading, lists) answers with an error; the chains still do. */
+let servicesDown = false;
 /** Dollar price of the test chain's USDC at DexScreener (undefined: it does not answer). */
 let usdcMarket: number | undefined;
 /** The pools DexScreener names for the other stocks of the app's list: with the liquidity the list has, at 100 $ a share. */
@@ -1052,6 +1054,7 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
   if (rpcDown) return { status: 0, body: '', error: 'Netzwerkfehler' };
   const headers = JSON.parse(headersJson || '{}') as Record<string, string>;
   apiCalls.push({ method, url, body, headers });
+  if (servicesDown) return { status: 503, body: '' };
   const fixture = (name: string) => readFileSync(join(ROOT, 'test', 'fixtures', name), 'utf8');
   const local = (text: string) =>
     text
@@ -4717,6 +4720,52 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
   }
   ok('Pool-Finder: Seiten der DEXe, die DefiLlama nicht führt (Ramses V3 auf der Robinhood Chain), Gebühren nach Abzug des Protokolls');
   ok('Pool-Finder auf Solana: „APR je Range“ für Orca (GLDx/USDC, Ticks wie Uniswap) und Meteora (SPYx/SOL, Bins, das Paar an der Adresse seines Presets), echte Konten von Mainnet');
+
+  // every service with data is out and the app starts anew: a number that cannot be read says so, "…" never stays
+  // (a photo of 24.12.2026 showed "APR …" at a Meteora position for good: GeckoTerminal did not answer)
+  {
+    servicesDown = true;
+    await page.evaluate(() => location.reload()).catch(() => undefined);
+    await page.waitForLoadState();
+    const openEnds = async () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll('main *')]
+          .filter((node) => !node.children.length && (node as HTMLElement).offsetParent !== null)
+          .map((node) => (node.textContent ?? '').trim())
+          .filter((text) => text === '…' || /(gelesen|geladen|lädt|liest|Lade .*) …$/.test(text)),
+      );
+    for (const tab of ['Positionen', 'Übersicht', 'DEXe', 'Pools', 'Swap', 'Bots', 'Verlauf', 'Einstellungen']) {
+      await gotoTab(tab);
+      let left: string[] = ['?'];
+      await until(`${tab}: nichts bleibt offen stehen`, async () => (left = await openEnds()).length === 0, 100).catch((error: Error) => {
+        throw new Error(`${error.message}: ${left.join(' | ')}`);
+      });
+      if (tab === 'Positionen' || tab === 'Übersicht') await shot(`44x-ohne-dienste-${tab === 'Positionen' ? 'positionen' : 'uebersicht'}`);
+      if (tab === 'Pools') {
+        for (const mode of [/Vaults/, /ETF/, /Pools/]) {
+          await page.locator('.segmented.finder-modes').getByRole('button', { name: mode }).click();
+          await until(`Pools ${mode}: nichts bleibt offen stehen`, async () => (left = await openEnds()).length === 0, 100).catch((error: Error) => {
+            throw new Error(`${error.message}: ${left.join(' | ')}`);
+          });
+        }
+      }
+    }
+    await gotoTab('Übersicht');
+    const solanaTotal = (await page.locator('section.solana-card').innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    assert.match(solanaTotal, /, Kurse von \d\d:\d\d/, solanaTotal.slice(0, 200));
+    assert.ok(!/\n0,00 \$/.test(solanaTotal.slice(0, 120)), solanaTotal.slice(0, 200));
+    await gotoTab('Positionen');
+    const hero = async (card: Locator) => (await card.locator('.position-hero .stat.end').innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    const solanaHero = await hero(page.locator('section.solana-position').first());
+    // names and dollars stay too, from the last answers: no "Xsv9/EPjF", no value in a token, no "0,00 $" for a full wallet
+    const cardText = (await page.locator('section.solana-position').first().innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    assert.match(cardText, /GLDx\/USDC[\s\S]*Wert\s+13\.\d{3},\d\d \$/, cardText.slice(0, 300));
+    assert.match(solanaHero, /APR( gemessen)?\s+(–\s+\S.*|[\d.,]+ %)/, `ohne Zahl steht der Grund da: ${solanaHero}`);
+    // back again: the numbers come by themselves
+    servicesDown = false;
+    await until('APR der Solana-Position wieder da', async () => /APR live\s+[\d.,]+ %/.test(await hero(page.locator('section.solana-position').first())), 200);
+    ok(`Alle Datendienste aus, App neu gestartet: Auf Karten, Kurzliste und Guthaben bleibt kein „…“ stehen (Solana: „${solanaHero.replace(/\s+/g, ' ')}“), danach kommt die APR von selbst zurück`);
+  }
 
   // a world fund without any pool: a trader sells it at a fixed price (it has none in stock before the signature)
   solana.addMint(VTX_SOL, 8, TOKEN_2022_PROGRAM);

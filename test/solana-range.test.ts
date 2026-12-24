@@ -121,7 +121,7 @@ test('APR: ohne GeckoTerminal der Umsatz von DexScreener; nennt ihn niemand, ste
   assert.deepEqual([positions.liveApr(slot.id), positions.aprFailed(slot.id)], [undefined, false], 'wird noch gelesen');
   await settled();
   const live = positions.liveApr(slot.id)!;
-  assert.ok(live.apr > 0 && !live.measured, JSON.stringify(live));
+  assert.ok(live.apr > 0, JSON.stringify(live));
   assert.ok(asked.includes('api.geckoterminal.com') && asked.includes('api.dexscreener.com'));
 
   // nobody names the trading: said so, not "…" for ever
@@ -134,8 +134,7 @@ test('APR: ohne GeckoTerminal der Umsatz von DexScreener; nennt ihn niemand, ste
   assert.deepEqual([other.positions.liveApr(second.id), other.positions.aprFailed(second.id)], [undefined, true]);
   // the record of the position: 10 $ earned with 1,000 $ in a day is 365 % a year
   second.stats!.earn = { ...second.stats!.earn!, since: START - 86_400_000, at: START, fees: 10, rewards: 0, valueTime: 1_000 * 86_400_000 };
-  const measured = other.positions.liveApr(second.id)!;
-  assert.ok(measured.measured && Math.abs(measured.apr - 365) < 1.5, JSON.stringify(measured));
+  assert.ok(Math.abs(other.positions.result(second)!.earnings!.early! - 365) < 1.5);
 });
 
 test('Der Kurs springt im Pool: der Wert rechnet sofort mit neuen Kursen, nicht erst nach Minuten', async () => {

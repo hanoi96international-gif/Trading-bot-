@@ -8,7 +8,9 @@ import type { KeyValueStorage } from './platform.ts';
 
 /** Circle's euro (EURC) on Base: its pools tell what a euro costs. */
 export const EURO_CHAIN = '8453';
-const EURC = '0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42';
+export const EURC = '0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42';
+/** The same on Solana, priced by Jupiter: the second source. */
+export const EURC_SOLANA = 'HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr';
 const RATE_KEY = 'euroKurs';
 const RATE_MAX_AGE_MS = 6 * 60 * 60_000;
 export const TAX_KEY = 'steuer';
@@ -19,7 +21,8 @@ const ASK_AGAIN_MS = 30_000;
 export class EuroRate {
   constructor(
     private readonly storage: KeyValueStorage,
-    private readonly market: ((token: string) => Promise<{ usd: number } | undefined>) | undefined,
+    /** Asked one after the other until one names a price that can be true. */
+    private readonly sources: readonly (() => Promise<number | undefined>)[],
     private readonly clock: () => number = Date.now,
   ) {}
 
@@ -36,10 +39,13 @@ export class EuroRate {
   async now(): Promise<number | undefined> {
     const { last } = this;
     if (last && this.clock() - last.at < RATE_MAX_AGE_MS) return last.usd;
-    const quote = await this.market?.(EURC).catch(() => undefined);
-    if (!quote || !plausible(quote.usd)) return last?.usd;
-    this.storage.set(RATE_KEY, JSON.stringify({ at: this.clock(), usd: quote.usd }));
-    return quote.usd;
+    for (const source of this.sources) {
+      const usd = await source().catch(() => undefined);
+      if (!plausible(usd)) continue;
+      this.storage.set(RATE_KEY, JSON.stringify({ at: this.clock(), usd }));
+      return usd;
+    }
+    return last?.usd;
   }
 }
 
@@ -68,6 +74,7 @@ export const euros = (value: number): string => `${value < 0 && Math.round(value
 export class TaxView {
   private year?: number;
   private askedAt = -Infinity;
+  private failed = false;
 
   constructor(private readonly hooks: TaxHooks) {}
 
@@ -100,7 +107,8 @@ export class TaxView {
     if (rate === undefined && Date.now() - this.askedAt > ASK_AGAIN_MS) {
       this.askedAt = Date.now();
       void this.hooks.euro.now().then((usd) => {
-        if (usd !== undefined) this.hooks.changed();
+        this.failed = usd === undefined;
+        this.hooks.changed();
       });
     }
     const select = h('select', { 'aria-label': 'Jahr der Steuer-Übersicht' }, ...years.map((entry) => h('option', { value: String(entry), selected: entry === year }, String(entry))));
@@ -109,7 +117,15 @@ export class TaxView {
       this.hooks.changed();
     });
     const head = [h('h2', {}, 'Steuer-Übersicht'), h('label', { class: 'field inline' }, h('span', {}, 'Jahr'), select)];
-    if (rate === undefined) return h('section', { class: 'card tax-card' }, ...head, h('p', { class: 'small muted' }, 'Der Euro-Kurs wird noch gelesen …'));
+    if (rate === undefined) {
+      return h(
+        'section',
+        { class: 'card tax-card' },
+        ...head,
+        h('p', { class: 'small muted' }, this.failed ? 'Den Euro-Kurs nennt gerade niemand. Die App versucht es weiter, oder du trägst ihn selbst ein.' : 'Der Euro-Kurs wird gelesen …'),
+        h('button', { type: 'button', class: 'secondary small-button', onclick: () => this.rateDialog(year) }, 'Kurs selbst eintragen'),
+      );
+    }
     const report = taxReport(entries, year, { usdPerEur: rate, known: this.settings.known });
     const stat = (label: string, value: string, note: string, tone = '') =>
       h('div', { class: `tax-stat ${tone}`.trim() }, h('span', { class: 'small muted' }, label), h('strong', {}, value), h('span', { class: 'small muted' }, note));
@@ -246,9 +262,9 @@ export class TaxView {
     );
   }
 
-  private rateDialog(year: number, rate: number): void {
+  private rateDialog(year: number, rate?: number): void {
     const settings = this.settings;
-    const input = h('input', { type: 'text', inputmode: 'decimal', value: numInput(rate, 4), 'aria-label': 'Dollar je Euro', autocomplete: 'off' });
+    const input = h('input', { type: 'text', inputmode: 'decimal', value: rate === undefined ? '' : numInput(rate, 4), 'aria-label': 'Dollar je Euro', autocomplete: 'off' });
     this.hooks.openDialog(
       `Euro-Kurs für ${year}`,
       [

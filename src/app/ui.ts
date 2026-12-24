@@ -141,13 +141,14 @@ import {
   shareOf,
   summaryRow,
   valueParts,
+  cardApr,
 } from './position-card.ts';
 import { ApprovalNotes } from './approvals.ts';
 import { BACKUP_AT_KEY } from './backup.ts';
 import { REPORT_HOUR, REPORT_KEY, type ReportInput, dayOf, firstDay, reportDue, reportText } from './daily-report.ts';
 import { Heartbeat } from './heartbeat.ts';
 import { LEDGER_KINDS, Ledger, NATIVE_TOKEN, readEvmTransaction } from './ledger.ts';
-import { EURO_CHAIN, EuroRate, TAX_KEY, TaxView } from './tax-ui.ts';
+import { EURC, EURC_SOLANA, EURO_CHAIN, EuroRate, TAX_KEY, TaxView } from './tax-ui.ts';
 import { ToolsView } from './tools-ui.ts';
 import { PageMemory, SETTLE_MS } from './page-memory.ts';
 import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos, pairSymbols, protocolLogoUrl, tokenAvatar, tokenLogoUrl } from './logos.ts';
@@ -608,7 +609,10 @@ export class AppUi {
       // Arc pays gas in USDC
       return wrapped ? this.tokenUsd(chainId, wrapped) : Promise.resolve(chainInfo(chainId)?.gasSymbol === 'USDC' ? 1 : undefined);
     };
-    const euro = new EuroRate(platform.storage, market?.on(EURO_CHAIN));
+    const euro = new EuroRate(platform.storage, [
+      async () => (await market?.on(EURO_CHAIN)?.(EURC))?.usd,
+      async () => (await this.solanaView.marketOf(EURC_SOLANA))?.usd,
+    ]);
     this.ledger = new Ledger({
       storage: platform.storage,
       read: async (chainId, hash, tries) => {
@@ -1797,7 +1801,9 @@ export class AppUi {
       h(
         'p',
         { class: 'small muted' },
-        this.balancesLoading || !this.balances
+        !this.balancesLoading && !this.balances && this.balancesFailedAt > 0
+          ? 'Das Guthaben ist gerade nicht lesbar. Die App versucht es gleich wieder.'
+          : this.balancesLoading || !this.balances
           ? 'Guthaben wird gelesen …'
           : `Kein Guthaben auf ${chainLabel(preset.chainId)}. Bring zuerst Geld dorthin (Bridge), z. B. einen Stablecoin, und tausche ihn dann hier.`,
       ),
@@ -1838,7 +1844,7 @@ export class AppUi {
       return h(
         'section',
         { class: 'card swap-card' },
-        h('p', { class: 'muted' }, this.balances ? 'Kein Guthaben zum Tauschen auf den Chains der App.' : 'Guthaben wird gelesen …'),
+        h('p', { class: 'muted' }, this.balances ? 'Kein Guthaben zum Tauschen auf den Chains der App.' : this.balancesFailedAt > 0 && !this.balancesLoading ? 'Das Guthaben ist gerade nicht lesbar. Die App versucht es gleich wieder.' : 'Guthaben wird gelesen …'),
       );
     }
     const element = h('section', { class: 'card swap-card' }, ...form.content);
@@ -2950,7 +2956,10 @@ export class AppUi {
     items.sort((a, b) => (b.usd ?? -1) - (a.usd ?? -1));
     for (const item of items) rows.appendChild(item.element);
     const coreUsd = this.hyperCore.totalUsd();
-    const state = this.balancesLoading ? 'liest …' : balances ? `Stand ${time(balances.updatedAt)}` : '';
+    const failed = !balances && this.balancesFailedAt > 0;
+    // "…" only for the first reading; one that failed says so
+    const unread = failed ? '–' : '…';
+    const state = this.balancesLoading ? 'liest …' : balances ? `Stand ${time(balances.updatedAt)}` : failed ? 'nicht lesbar, neuer Versuch läuft' : '';
     const quick = (name: IconName, label: string, onclick: () => void) =>
       h('button', { type: 'button', class: `quick quick-${name}`, onclick }, h('span', { class: 'quick-icon' }, icon(name)), h('span', { class: 'quick-label' }, label));
     // the positions belong to the wallet too: their tokens, open fees and rewards, staked or not
@@ -2963,7 +2972,7 @@ export class AppUi {
     const split = h(
       'div',
       { class: 'wallet-split' },
-      h('span', { class: 'split-part' }, h('span', { class: 'muted' }, 'Wallet '), h('strong', {}, balances ? money(balances.totalUsd) : '…')),
+      h('span', { class: 'split-part' }, h('span', { class: 'muted' }, 'Wallet '), h('strong', {}, balances ? money(balances.totalUsd) : unread)),
       holdings.rows.length
         ? h('span', { class: 'split-part' }, h('span', { class: 'muted' }, 'Positionen '), h('strong', {}, money(holdings.usd)))
         : null,
@@ -3013,7 +3022,8 @@ export class AppUi {
       'section',
       { class: 'card wallet-card' },
       h('div', { class: 'wallet-head' }, h('span', { class: 'label' }, 'Gesamtguthaben'), h('span', { class: 'small muted' }, state)),
-      h('div', { class: 'wallet-total' }, total !== undefined ? money(total) : '…'),
+      h('div', { class: 'wallet-total' }, total !== undefined ? money(total) : unread),
+      balances && this.solanaView.unpriced ? h('p', { class: 'small warning' }, 'Ohne das Solana-Wallet: Dessen Kurse sind gerade nicht lesbar.') : null,
       this.worthBox(),
       split,
       h(
@@ -5390,11 +5400,15 @@ export class AppUi {
       append(card, [
         positionHero({
           value: money(worth.total, worth.unit),
-          aprLabel: apr ? 'APR live' : 'APR',
-          apr: apr ? percent(earning) : undefined,
-          earning: Boolean(earning),
-          perDayUsd: current?.earning !== 'nichts' ? now.perDayUsd : undefined,
-          note: now.finder,
+          ...cardApr({
+            live: current?.earning === 'nichts' ? 0 : earning,
+            perDayUsd: now.perDayUsd,
+            reading: !apr && view.aprError === undefined,
+            earns: view.inRange && !view.empty,
+            result: slot.result,
+            why: view.apr?.noPrice ? 'ein Token hat keinen Dollarpreis' : view.aprError !== undefined ? 'gerade nicht lesbar, neuer Versuch läuft' : 'wird gemessen, meist nach 10 Minuten da',
+            note: now.finder,
+          }),
         }),
         resultBox(slot.result, { running: Boolean(bot.rebalance) }),
         rewardsHero(view, slot.chainId),
@@ -5762,7 +5776,9 @@ export class AppUi {
         'span',
         { class: 'small muted' },
         !apr
-          ? 'APR wird gelesen …'
+          ? view.aprError !== undefined
+            ? 'APR gerade nicht lesbar. Der Bot versucht es bei jeder Prüfung wieder.'
+            : 'APR wird gelesen …'
           : current?.earning === 'nichts'
             ? 'Verdient gerade nichts (außerhalb der Range oder leer).'
             : `${apr.windowHours ? `Gemessen über ${num(apr.windowHours, 1)} h · ` : ''}Stand ${clock(apr.updatedAt)}`,
@@ -5862,7 +5878,7 @@ export class AppUi {
                 ? `${reward}-Rewards (staken)`
                 : 'Gebühren (entstaken)',
           ),
-          h('strong', {}, apr ? percent(value) : '…'),
+          h('strong', {}, apr ? percent(value) : view.aprError !== undefined ? '–' : '…'),
         ),
       );
     }

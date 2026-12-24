@@ -2094,7 +2094,10 @@ Meteora):
   aus dem abgezogenen Geld nach (höchstens 10 % davon, etwa 0,035 SOL mehr als gerade nötig). Geht das nicht, **wartet**
   er, statt Fehler zu zählen: eine Meldung, „Zur Bridge“ an der Karte, neuer Blick alle 5 Minuten.
 - **APR an der Karte (ab 1.69.0 auch ohne GeckoTerminal):** Nennt GeckoTerminal den Umsatz des Pools nicht, nimmt die App den von DexScreener. Antwortet
-  keiner, steht dort „–“ mit dem Grund statt „…“; nach einer Stunde zählt, was die Position selbst verdient hat („APR gemessen“).
+  keiner, steht dort „–“ mit dem Grund statt „…“; nach einer Stunde zählt, was die Position selbst verdient hat („APR gemessen“). Dieselbe Regel gilt für
+  die Karten der EVM-Chains.
+- **Wenn Jupiter nicht antwortet (ab 1.69.0):** Namen und Logos bleiben, der Kurs kommt von DexScreener, sonst gilt der letzte mit Uhrzeit („Kurse von
+  14:02“). Ein volles Wallet zeigt nie „0,00 $“. Bots handeln nie nach einem solchen Ersatzkurs, sie warten.
 - **Positions-Schutz:** „Schutz“ an der Karte (oder im Reiter Bots) löst auch eine Solana-Position auf, wenn der Kurs
   eines ihrer Token eine Grenze erreicht, und tauscht auf Wunsch alles in den anderen. Läuft gerade ein Rebalance, legt
   der Bot keine neue Position mehr an. Der Tausch unterbleibt, wenn er mehr als 5 % unter dem Marktkurs läge. **Ab 1.69.0** auch als
@@ -3356,7 +3359,9 @@ nie für den Bot der Positionen: Die Kennung der Transaktion ist die Unterschrif
 Unterschrift>` und finden sie mit `rpc.signedBy`). Katalog `src/rwa-traders-data.ts`, neu mit `npx tsx scripts/solana-haendler.ts`. **Steuer:** `src/tax.ts`
 (rein, aus dem Kassenbuch), `src/app/tax-ui.ts`, Euro-Kurs `eur` an jeder Zeile. **Kurse nach einem Sprung:** `movedAway` (`prices.ts`) vergleicht den Preis im Pool
 mit den gemerkten Dollarkursen und liest sie dann neu (`PriceOracle.again`, auf Solana `priceAgain`); vor einem automatischen Rebalance fragt der Bot
-`guarded` → `BotRunner.blocksRebalance`. **APR auf Solana:** `feesOf` (GeckoTerminal, dann DexScreener), `liveApr` (`measured`), `aprFailed`.
+`guarded` → `BotRunner.blocksRebalance`. **Zahlen ohne Antwort:** `cardApr` (`position-card.ts`) ist die eine Regel für die APR beider Karten: Zahl, gemessen
+oder „–“ mit Grund, „…“ nur beim ersten Lesen (`aprError`, `aprFailed`). `feesOf` fragt GeckoTerminal, dann DexScreener; `SolanaTokens.rescue` ersetzt Jupiter
+(`rescued`, `lastUsd`). Der App-Test „Alle Datendienste aus“ prüft alle Reiter.
 
 Karten und Geld (ab 1.68.0): `src/app/position-card.ts` enthält die Bausteine der Positionskarte (`positionHead`, `positionHero`, `rangeBlock`,
 `opsRow`, `modeSection`, `compoundInfo`, `valueParts`, `eventLine`) und `shareButtons`; `slotCard` in `ui.ts` und `card` in
