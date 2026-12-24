@@ -6592,6 +6592,30 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
 
 // ================================================================== key vault not readable at the start
 console.log('\n=== Tresor beim Start nicht lesbar (Keystore noch nicht bereit) ===');
+{
+  // an entry that cannot be shown: its card says so, the others and the tabs stay
+  const key = Object.keys(await storage()).find((entry) => entry.startsWith('bot/'))!;
+  const good = (await storage())[key]!;
+  const write = (text: string) =>
+    page.evaluate(([at, value]) => {
+      const fake = JSON.parse(localStorage.getItem('__fake')!);
+      fake[at!] = value;
+      localStorage.setItem('__fake', JSON.stringify(fake));
+    }, [key, text]);
+  await gotoTab('Bots');
+  const all = await page.locator('.bots-card').count();
+  await write(JSON.stringify({ ...JSON.parse(good), history: [null] }));
+  await page.reload();
+  await gotoTab('Bots');
+  await page.locator('.card.broken').getByText('Dieser Bot lässt sich nicht anzeigen').waitFor();
+  assert.equal(await page.locator('.bots-card').count(), all - 1, 'die anderen Bots sind da');
+  await shot('37b-bot-kaputt');
+  await write(good);
+  await page.reload();
+  await gotoTab('Bots');
+  await until('wieder alle Bots', async () => (await page.locator('.bots-card').count()) === all, 20);
+  ok('Ein kaputter Eintrag: seine Karte sagt es und lässt sich löschen, alle anderen Bots und die Reiter bleiben');
+}
 await page.evaluate(() => localStorage.setItem('__tresorKaputt', '1'));
 await page.reload();
 await page.getByText(/Schlüssel ist gerade nicht lesbar/).waitFor();

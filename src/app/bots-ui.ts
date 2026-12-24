@@ -241,12 +241,28 @@ export class BotsView {
       this.statusCard(),
       this.proposalsCard(),
       first,
-      ...bots.map((bot) => this.botCard(bot, runner.state(bot.id))),
+      ...bots.map((bot) => this.safeCard(bot)),
       this.templatesCard(bots.length === 0),
       this.aboutCard(),
     ];
     for (const part of parts) if (part) glueUnits(part);
     return parts;
+  }
+
+  /** A bot whose entry cannot be shown does not take the others with it, and it can be thrown out. */
+  private safeCard(bot: BotSettings): HTMLElement {
+    try {
+      return this.botCard(bot, this.hooks.runner.state(bot.id));
+    } catch (error) {
+      const name = BOT_KIND_NAMES[bot.kind];
+      return h(
+        'section',
+        { class: 'card broken' },
+        h('h2', {}, name),
+        h('p', { class: 'error small' }, `Dieser Bot lässt sich nicht anzeigen (${(error as Error).message}). Die anderen laufen weiter.`),
+        h('button', { type: 'button', class: 'danger', onclick: () => this.hooks.confirm(`${name} löschen?`, 'Der Bot und sein Verlauf werden aus der App entfernt. Was er gekauft hat, bleibt im Wallet.', 'Löschen', () => this.hooks.runner.remove(bot.id)) }, 'Löschen'),
+      );
+    }
   }
 
   /** Something on the tab needs a look (a proposal waits, a bot stopped with an error). */

@@ -1112,7 +1112,9 @@ export function loadBots(value: unknown): BotSettings[] {
   return value.filter((bot): bot is BotSettings => {
     if (!bot || typeof bot !== 'object') return false;
     const kind = (bot as { kind?: unknown }).kind;
-    return typeof (bot as { id?: unknown }).id === 'string' && typeof kind === 'string' && kind in BOT_KIND_NAMES;
+    if (typeof (bot as { id?: unknown }).id !== 'string' || typeof kind !== 'string' || !(kind in BOT_KIND_NAMES)) return false;
+    // tokens and the chain are texts: an entry with something else would stop every page that names them
+    return ['chainId', 'token', 'tokenIn', 'tokenOut', 'quote'].every((key) => ['string', 'undefined'].includes(typeof (bot as Record<string, unknown>)[key]));
   });
 }
 

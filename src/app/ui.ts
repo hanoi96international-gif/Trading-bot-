@@ -511,6 +511,8 @@ export class AppUi {
   private lookingForMoney = false;
   private entering?: ReturnType<typeof setTimeout>;
   private readonly moneyClock = new LookClock();
+  /** What could not be drawn was told once. */
+  private brokenTold = '';
   private readonly tokenView: TokenView;
   private readonly requester: Requester | undefined;
   /** The wallet browser, and the pages the user let in there. */
@@ -1721,13 +1723,30 @@ export class AppUi {
     clear(this.main);
     this.main.classList.add('with-tabs');
     let content: Child[];
+    try {
+      content = this.pageContent(status, update);
+    } catch (error) {
+      content = this.brokenPage(error);
+    }
+    append(this.main, [...content, this.tabBar(status, update)]);
+    // rows swiped sideways and opened sections stay as the user left them (each view of the page keeps its own)
+    this.memory.restore(`${this.tab}:${this.tab === 'pools' ? this.finderMode : this.tab === 'swap' ? this.swapMode : ''}`);
+    const target = this.scrollTarget ? document.getElementById(this.scrollTarget) : null;
+    this.scrollTarget = undefined;
+    if (target) target.scrollIntoView();
+    else scrollPage(scroll);
+  }
+
+  /** The chosen tab. */
+  private pageContent(status: EngineStatus, update: UpdateStatus | undefined): Child[] {
+    let content: Child[];
     switch (this.tab) {
       case 'positionen': {
         // all positions of all DEXes
         content = [
           pageHeader('Positionen'),
           status.slots.length ? readAt(status) : null,
-          ...status.slots.map((slot) => this.slotCard(slot)),
+          ...status.slots.map((slot) => this.safely(`Position ${slot.label}`, () => this.slotCard(slot))),
           status.slots.length ? null : this.noPositionsCard(),
           this.solanaView.positionsSection(),
           this.closeAllRow(status),
@@ -1834,13 +1853,41 @@ export class AppUi {
         ];
       }
     }
-    append(this.main, [...content, this.tabBar(status, update)]);
-    // rows swiped sideways and opened sections stay as the user left them (each view of the page keeps its own)
-    this.memory.restore(`${this.tab}:${this.tab === 'pools' ? this.finderMode : this.tab === 'swap' ? this.swapMode : ''}`);
-    const target = this.scrollTarget ? document.getElementById(this.scrollTarget) : null;
-    this.scrollTarget = undefined;
-    if (target) target.scrollIntoView();
-    else scrollPage(scroll);
+    return content;
+  }
+
+  /** One entry that cannot be shown must not take the page with it. */
+  private safely(what: string, build: () => HTMLElement): HTMLElement {
+    try {
+      return build();
+    } catch (error) {
+      this.reportBroken(what, error);
+      return h('section', { class: 'card broken' }, h('h2', {}, what), h('p', { class: 'error small' }, `Lässt sich gerade nicht anzeigen (${errorText(error)}). Der Rest der App läuft weiter.`));
+    }
+  }
+
+  /** A tab that cannot be shown: the other tabs stay within reach. */
+  private brokenPage(error: unknown): Child[] {
+    const label = TABS.find((tab) => tab.id === this.tab)?.label ?? 'Seite';
+    this.reportBroken(label, error);
+    return [
+      pageHeader(label),
+      h(
+        'section',
+        { class: 'card broken' },
+        h('h2', {}, 'Diese Seite lässt sich gerade nicht anzeigen'),
+        h('p', {}, 'Dein Geld und deine Schlüssel sind davon nicht betroffen. Die anderen Reiter gehen weiter.'),
+        h('p', { class: 'small muted' }, errorText(error)),
+        h('button', { type: 'button', class: 'primary', onclick: () => this.hooks.platform.restart() }, 'App neu laden'),
+      ),
+    ];
+  }
+
+  private reportBroken(what: string, error: unknown): void {
+    const text = `${what} lässt sich nicht anzeigen: ${errorText(error)}`;
+    if (this.brokenTold === text) return;
+    this.brokenTold = text;
+    this.hooks.log.push('warnung', undefined, text);
   }
 
   /** Pulling the page down reads again, and the phone lets choices be felt. */

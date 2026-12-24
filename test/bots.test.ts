@@ -353,6 +353,8 @@ test('bots: harvest claims once the rewards of a chain reach its minimum, withou
 
 test('bots: saved bots and states are read leniently', () => {
   assert.deepEqual(loadBots(undefined), []);
+  // a token that is no text would stop every page that names it
+  assert.deepEqual(loadBots([{ ...dca(), tokenIn: { address: USDC } }, { ...dca(), chainId: 8453 }]), []);
   assert.deepEqual(loadBots([null, { id: 'x', kind: 'unknown' }, { kind: 'dca' }, dca()]).map((bot) => bot.id), ['bot-dca-1']);
   assert.deepEqual(parseState('kaputt'), emptyState());
   const state = parseState(JSON.stringify({ failures: 2, note: 'x', prices: 'nein' }));
