@@ -1464,6 +1464,16 @@ test('bot runner: the loss stop closes a position by its own result; not while a
   assert.equal(state().done, true);
   assert.match(state().history[0]!.text, /WETH\/USDC wird aufgelöst \(Verlust-Stop, 5,4 % Verlust\), WETH wird in USDC getauscht/);
 
+  // the stablecoin itself falls: the position loses by that alone, and nothing may be swapped into it
+  const weak = makeWorld([guardBot({ trigger: 'loss', priceUsd: 0, lossPercent: 5, lossFrom: 'start' })]);
+  weak.prices.set(USDC.toLowerCase(), 0.9);
+  weak.slots = [slotWith(total(-6))];
+  await weak.runner.run();
+  now += 80_000;
+  await weak.runner.run();
+  assert.equal(weak.exits[0]!.to, undefined);
+  assert.match(weak.runner.state('bot-guard-1').history[0]!.text, /USDC kostet selbst nur 0,90 \$: Beide Token bleiben im Wallet/);
+
   // a pair without a dollar token: everything into the chain's stablecoin; the limit changed on the way keeps its start
   const other = makeWorld([guardBot({ trigger: 'loss', priceUsd: 0, lossPercent: 20, lossFrom: 'now', sell: false, zap: USDC })]);
   other.slots = [slotWith(total(-10))];

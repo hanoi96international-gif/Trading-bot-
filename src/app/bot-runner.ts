@@ -103,6 +103,7 @@ import {
   withRisk,
 } from '../bots.ts';
 import { nextUsMarketOpen } from '../buyable.ts';
+import { isDollarToken } from '../pegs.ts';
 import type { PositionResult } from '../pnl.ts';
 import { HYPERCORE_ID, SOLANA_RELAY_ID, chainInfo, chainLabel } from '../chains.ts';
 import { type SolanaBotWallet, SolanaShort, type SolanaSigned } from './solana-bot.ts';
@@ -378,6 +379,8 @@ const FINDER_MAX_AGE_MS = 12 * 3_600_000;
 const ORDER_PRICE_MAX_AGE_MS = 5_000;
 /** An automatic rebalance of a protected position waits this long once its protection's limit is reached. */
 const GUARD_HOLD_MS = 3 * 60_000;
+/** The protection swaps into no dollar token that is worth less than this. */
+const WEAK_DOLLAR_USD = 0.97;
 /** The learning trader keeps at most this many candles (4 hours: more than a year). */
 export const TRADER_CANDLES = 2500;
 /** It looks at a closed candle this long after its close (the sources need a moment for it). */
@@ -1438,11 +1441,14 @@ export class BotRunner {
       usd0 !== undefined && usd1 !== undefined
         ? (view.amount0 + view.fees0) * usd0 + (view.amount1 + view.fees1) * usd1 + (view.rewards ?? 0) * (view.rewardUsd ?? 0)
         : undefined;
+    const weak = await this.weakDollar(bot, otherSymbol);
+    const [zap, sell] = weak ? [undefined, false] : [bot.zap, bot.sell];
     const lines = [
       `Auslöser: ${(state.note ?? why).replace(/ · erfüllt.*$/, '')}`,
-      bot.zap
-        ? `Zieht die Liquidität ab, holt Gebühren und Rewards und tauscht alles in ${tokenLabel(bot, bot.zap)}.`
-        : bot.sell
+      ...(weak ? [weak] : []),
+      zap
+        ? `Zieht die Liquidität ab, holt Gebühren und Rewards und tauscht alles in ${tokenLabel(bot, zap)}.`
+        : sell
           ? `Zieht die Liquidität ab, holt Gebühren und Rewards und tauscht ${symbol} in ${otherSymbol}.`
           : `Zieht die Liquidität ab und holt Gebühren und Rewards; ${symbol} und ${otherSymbol} bleiben im Wallet.`,
       'Danach verwaltet der Bot die Position nicht mehr und stellt sie nicht neu auf.',
@@ -1457,8 +1463,8 @@ export class BotRunner {
       limited: false,
       urgent: true,
       run: async () => {
-        engine.requestExit(bot.slotId, bot.sell && !bot.zap ? bot.other : undefined, `Positions-Schutz: ${why}`, bot.zap);
-        return { text: `${bot.pair} wird aufgelöst (${why})${bot.zap ? `, alles wird in ${tokenLabel(bot, bot.zap)} getauscht` : bot.sell ? `, ${symbol} wird in ${otherSymbol} getauscht` : ''}.`, usd };
+        engine.requestExit(bot.slotId, sell && !zap ? bot.other : undefined, `Positions-Schutz: ${why}`, zap);
+        return { text: `${bot.pair} wird aufgelöst (${why})${zap ? `, alles wird in ${tokenLabel(bot, zap)} getauscht` : sell ? `, ${symbol} wird in ${otherSymbol} getauscht` : ''}.${weak ? ` ${weak}` : ''}`, usd };
       },
       after: (outcome) => {
         state.done = true;
@@ -1499,6 +1505,18 @@ export class BotRunner {
     const check = checkGuardLoss(bot, state, loss, now);
     state.note = guardLossNote(bot, loss, check, bot.lossFrom === 'now' ? state.lossBase : undefined);
     return { check, why: `${GUARD_TRIGGER_NAMES.loss}, ${percentText(Math.round(loss.percent * 10) / 10)} Verlust` };
+  }
+
+  /**
+   * The dollar token the protection would swap into has fallen itself (a position in it loses value by that alone):
+   * nothing is swapped into it then. The sentence that says so, or undefined.
+   */
+  private async weakDollar(bot: GuardBot, otherSymbol: string): Promise<string | undefined> {
+    const into = bot.zap ?? (bot.sell ? bot.other : undefined);
+    const symbol = bot.zap ? tokenLabel(bot, bot.zap) : otherSymbol;
+    if (!into || !isDollarToken(symbol)) return undefined;
+    const usd = await this.usd(bot.chainId, into).catch(() => undefined);
+    return usd !== undefined && usd < WEAK_DOLLAR_USD ? `${symbol} kostet selbst nur ${dollarText(usd)}: Beide Token bleiben im Wallet, getauscht wird nichts.` : undefined;
   }
 
   /** The protection of a position on Solana: the same rules, with its own bot closing the position. */
@@ -1545,14 +1563,17 @@ export class BotRunner {
       return;
     }
     const usd = view.valueUsd === undefined ? undefined : view.valueUsd + (view.earnedUsd ?? 0);
+    const weak = await this.weakDollar(bot, other.symbol);
+    const [zap, sell] = weak ? [undefined, false] : [bot.zap, bot.sell];
     await this.act(bot, state, ctx, {
       chainId: bot.chainId,
       title: `${bot.pair} auflösen (${why})`,
       lines: [
         `Auslöser: ${(state.note ?? why).replace(/ · erfüllt.*$/, '')}`,
-        bot.zap
-          ? `Zieht die Liquidität ab, holt Gebühren und Rewards und tauscht alles in ${tokenLabel(bot, bot.zap)}.`
-          : bot.sell
+        ...(weak ? [weak] : []),
+        zap
+          ? `Zieht die Liquidität ab, holt Gebühren und Rewards und tauscht alles in ${tokenLabel(bot, zap)}.`
+          : sell
             ? `Zieht die Liquidität ab, holt Gebühren und Rewards und tauscht ${token.symbol} in ${other.symbol}.`
             : `Zieht die Liquidität ab und holt Gebühren und Rewards; ${token.symbol} und ${other.symbol} bleiben im Wallet.`,
         'Danach verwaltet der Bot die Position nicht mehr und stellt sie nicht neu auf.',
@@ -1563,8 +1584,8 @@ export class BotRunner {
       urgent: true,
       run: async () => {
         // the pass waits for it: the phone stays awake until the money is out
-        await solana.requestExit(bot.slotId, bot.zap ?? (bot.sell ? bot.other : undefined), `Positions-Schutz: ${why}`);
-        return { text: `${bot.pair} wird aufgelöst (${why})${bot.zap ? `, alles wird in ${tokenLabel(bot, bot.zap)} getauscht` : bot.sell ? `, ${token.symbol} wird in ${other.symbol} getauscht` : ''}.`, usd };
+        await solana.requestExit(bot.slotId, zap ?? (sell ? bot.other : undefined), `Positions-Schutz: ${why}`);
+        return { text: `${bot.pair} wird aufgelöst (${why})${zap ? `, alles wird in ${tokenLabel(bot, zap)} getauscht` : sell ? `, ${token.symbol} wird in ${other.symbol} getauscht` : ''}.${weak ? ` ${weak}` : ''}`, usd };
       },
       after: (outcome) => {
         state.done = true;

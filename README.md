@@ -2284,7 +2284,8 @@ Knopf „Schutz“ an der Position (EVM und Solana) oder Reiter Bots → „Posi
 - **Ab wann:** ab Beginn der Position oder „Ab jetzt“. Positionen von vor 1.68.0 können beim Beginn ungenau sein, dann „Ab jetzt“. Das Formular
   zeigt den Stand jetzt und nimmt keine Grenze an, die schon überschritten ist.
 - **Beim Auslösen:** Er löst die Position auf und tauscht alles in den Stablecoin des Paars, ohne einen im Paar in USDC (bzw. den Dollar-Token
-  der Chain). Danach stellt der Bot sie nicht mehr neu auf. Kosten: Gas und die Tauschgebühr, im Formular vorher geschätzt.
+  der Chain). Ist dieser Dollar-Token selbst unter 0,97 $ gefallen (Stablecoin-Wächter), tauscht er nicht hinein: Beide Token bleiben im Wallet. Danach
+  stellt der Bot die Position nicht mehr neu auf. Kosten: Gas und die Tauschgebühr, im Formular vorher geschätzt.
 - **Kein Fehlalarm:** Die Grenze muss bei zwei Prüfungen mit mindestens 75 Sekunden Abstand gelten; solange wartet ein Rebalance. Während eines
   Rebalances und ohne aktuellen Wert zählt er nicht. Einen sicheren Schutz gibt es nicht: Fällt der Kurs in Minuten, ist der Verlust größer als die Grenze.
 

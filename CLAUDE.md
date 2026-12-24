@@ -29,32 +29,29 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (24.12.2026, released ist 1.68.0)
+## Stand und offene Punkte (24.12.2026, released ist 1.69.0)
 
-### Übergabe (24.12.2026, einunddreißigster Stand): hier anfangen
+### Übergabe (24.12.2026, zweiunddreißigster Stand): hier anfangen
 
-**Stand:** Auf `main` ist 1.68.0 (versionCode 99). Alles vom Branch ist released, kein Code liegt offen.
+**Stand:** Auf `main` ist 1.69.0 (versionCode 100). Alles vom Branch ist released, kein Code liegt offen.
 
 **Die To-do-Liste ist `notes/offene-punkte.md`.** Sie gilt statt aller älteren Listen in `notes/verlauf.md`.
 
-**Letzter Auftrag** (Branch `claude/affectionate-euler-nk5alm`): „Weiter alles der Reihe nach abarbeiten“ (Gewinn/Verlust, Range, Einsatz, Karten), dazu
-„Range wie be den evm !!!“, „Solana soll genau so aufgebaut sein im Reiter Positionen wie die evm Positionen selbes Design“ und
-**„Immer direkt mit fixen nicht liegen lassen“**: erledigt mit 1.68.0. Der letzte Satz gilt weiter: Was beim Arbeiten auffällt, gleich mit beheben,
-nicht auf die Liste setzen.
-Weiter gilt: Kosten müssen vorher angezeigt werden, „das es direkt ins Auge fällt“, für alles Neue, was Geld kostet.
+**Letzter Auftrag** (Branch `claude/affectionate-euler-nk5alm`): „1, 2 und 4 umsetzt und 3 als vielleicht zurückstellen ;-7 verwerfen“ (Stablecoin-Wächter, Fonds bei
+den Händlern von Jupiter, Steuer-Übersicht), dazu „Vllt noch den rebalancer stop bot?“ (Verlust-Stop): erledigt mit 1.69.0.
+Dauerhaft gilt vom Nutzer: **„Immer direkt mit fixen nicht liegen lassen“** (was beim Arbeiten auffällt, gleich mit beheben). Kosten müssen vorher angezeigt werden,
+„das es direkt ins Auge fällt“, für alles Neue, was Geld kostet.
 **Dem Nutzer nicht wieder „vollständig“ melden,** solange nur einzelne Quellen verglichen sind: Er hatte zweimal recht, dass etwas fehlte.
 
 **Als Nächstes:**
-1. Das Wichtigste liegt beim Nutzer (Teil 1 bis 3 der Liste): Prüfung am Handy, Fotos. Meldet er einen Fehler, geht der vor
-   allem anderen. Vorgeschlagen und ohne Antwort: Stablecoin-Wächter, Angebote der Jupiter-Händler, Betrieb ohne Handy (Teil 0).
-2. Ab dem 24.12.2026 prüfbar: Auf Chains ohne alten Stand gilt am Tag nach dem ersten Ansehen der gemerkte Zähler (Teil 4, Punkt 5).
-3. **Kamino auf Solana:** Frage vom 22.12.2026, Empfehlung nicht bauen, der Nutzer hat nicht geantwortet: nicht bauen, bis er
-   es verlangt (`notes/kamino/README.md`).
+1. Das Wichtigste liegt beim Nutzer (Teil 1 bis 3 der Liste): Prüfung am Handy, Fotos. Meldet er einen Fehler, geht der vor allem anderen. Neu und nur mit echtem
+   Geld prüfbar: ein kleiner Kauf bei einem Händler auf Solana (VTx).
+2. „Vielleicht später“ (Nutzer): Betrieb ohne Handy. Nicht von selbst anfangen. **Verworfen:** Kamino, weitere Chains, Merkl mit Anmeldung.
 
 **Nicht fragen:** nach dem Relay-Schlüssel für die Cloud-Umgebung (der Nutzer hat das Formular abgelehnt).
 **Nicht wieder vorschlagen:** eine längere oder automatische Wartezeit vor dem Rebalance („Nein daran Nix ändern“).
 
-**Release-Weg, der sich bewährt hat (1.57.0 bis 1.68.0):** Code committen, `git worktree add --detach <ordner> <commit>`,
+**Release-Weg, der sich bewährt hat (1.57.0 bis 1.69.0):** Code committen, `git worktree add --detach <ordner> <commit>`,
 dort `node_modules` und die Artefakte aus `e2e/` als Symlinks (`.soldeps`, `metadex-slipstream-public`,
 `pancake-artefakte`, `pancake-v3-contracts`, `uniswap-v4-artefakte`, `solana-artefakte`, `algebra-artefakte`), `android/local.properties` und
 `android/keystore.properties` als Kopie. Dann `npm run build:web`, `test:app` (eigener `E2E_PORT`, knapp 12 min),
@@ -71,6 +68,24 @@ rpc-gel.inkonchain.com, rpc.xlayer.tech, rpc.mantle.xyz, rpc.mainnet.arc.io, api
 `NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost`. Der Klon ist gekürzt: Die Zählung fehlender Commits je Branch stimmt darin
 nicht, dann nach dem Datum der Branches sehen (`git for-each-ref --sort=-committerdate`).
 Der **Keystore** liegt nur im Scratchpad dieser Session; eine neue Session braucht ihn für ein Release wieder vom Nutzer.
+
+### 1.69.0 (released 24.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 100): Wächter, Verlust-Stop, Händler, Steuer
+
+Bedienung in der README („Verlust-Stop“, „Stablecoin-Wächter“, „Fonds ohne Pool: Händler“, „Steuer-Übersicht“), Aufbau dort unter „Für Entwickler“ („Neu in 1.69.0“). Was
+nicht im Code steht:
+- **Händler (RFQ):** Bauart je Händler verschieden (`notes/aktien-etf/README.md`). Die Regel ist nicht die Liste der Programme, sondern: Die Wallet darf nur in `createIdempotent` und
+  `fill` vorkommen. Nicht lockern. Händler ohne Bestand lassen sich nur mit `withAmountOut` simulieren. Kurs von Fonds ohne Pool nie aus Jupiters `usdPrice`, sondern aus dem
+  Angebot (`quote.usd`). Die Kennung der Transaktion gibt es erst nach dem Absenden, deshalb nie für den Bot der Positionen.
+- **Live prüfen ohne Geld:** `SolanaTrader.check` mit einer fremden, öffentlichen Adresse als `taker` (die Wallet-Klasse mit überschriebener `address`) simuliert an der echten Chain.
+  `solana-rpc.publicnode.com` antwortet nach vielen Anfragen mit 429: mit Pausen wiederholen.
+- **Verlust-Stop:** hängt an `result` der Position; nie auslösen, solange `asOf` gesetzt ist oder ein Vorgang läuft (die Token sind unterwegs). Nach einem Pool-Umzug beginnt die
+  Aufzeichnung kurz neu, `RECORD_JOIN_MS` wartet das ab.
+- **Steuer:** Titel und Art im Kassenbuch sind Teil der Rechnung („Rebalance WETH/USDC“, „Gebühren eingesammelt“): Wer sie ändert, prüft `test/tax.test.ts`. Ein Einsammeln beim
+  Rebalance enthält das Kapital, beim Compound nur Gebühren.
+- **App-Test:** Der nachgespielte DexScreener antwortet sonst mit 503, dann fragt die App eine Weile gar nicht. „Reiter“ am Ende eines neuen Abschnitts wieder auf den alten stellen.
+- **Tests:** `npm test` @UNIT@, `tsc`, `npm run test:app` @APP@ ✔, `npm run test:web` 14 ✔, `npm run e2e` 80 ✔, `e2e:uniswap`/`pancake`/`sushi` je 22 ✔, `e2e:uniswap-v4` 30 ✔, `e2e:algebra`,
+  `e2e:solana` 98 ✔. Aus einer sauberen `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat geprüft. Nicht am
+  Gerät, nicht mit echtem Geld.
 
 ### 1.68.0 (released 24.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 99): Gewinn und Verlust stimmen, Solana wie EVM
 
@@ -93,31 +108,9 @@ Bedienung in der README („Gewinn und Verlust“, „Solana-Positionen“), Auf
   `e2e:algebra`, `e2e:solana` 96 ✔, `fork:anlegen` auf Base. Aus einer sauberen `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all
   --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat geprüft. Nicht am Gerät, nicht mit echtem Geld.
 
-### 1.67.0 (released 23.12.2026, Branch `claude/peaceful-darwin-288356`, versionCode 98): Sparplan auf ETFs und Aktien, mehr Wege beim Tausch
-
-Bedienung in der README („Sparplan auf ETFs und Aktien“), Aufbau dort unter „Für Entwickler“ („Sparplan auf alles, was handelt“). Messungen je Chain:
-`notes/aktien-etf/README.md` („Was der Sparplan kaufen kann“). Was nicht im Code steht:
-- **Uniswap-V4-Pools sind beim Tausch nicht mehr auf vier Gebühren beschränkt.** Schlüssel über DexScreener und PositionManager. Auf der Robinhood Chain
-  (kein Aggregator) lagen die besten Pools vieler Aktien genau dort.
-- **X Layer:** DexScreener antwortet leer, Aktien handeln gegen xBTC, xETH, wSPYx. Deshalb `HUBS` in `prices.ts` und die größten Token der Liste als
-  Zwischenschritt. Der Kurs mancher Aktien war dort bis 1.66.3 um gut 40 % zu hoch.
-- **Ein Kauf, der mehr zu bringen scheint, als er kostet, heißt: Der Kurs ist falsch** (`PRICE_DOUBT_PERCENT`). Nie als „kostet nichts“ anzeigen. Ausgenommen sind
-  die Haupt-Token der Chain (`PriceOracle.isMain`): Dort ist ein Pool einfach besser. Im App-Test treiben die lokalen Pools auseinander, deshalb steht vor den Bots `moveTo(await tick(), 50)`.
-- **Hooks ändern ihren Anteil:** Goldstein (gAIX) hob ihn am 23.12.2026 von 0,7 auf 1 %. In Tests nie feste Hook-Gebühren prüfen; die App liest sie
-  live. Nachsehen: `notes/hooks/gebuehr-jetzt.ts`.
-- **Suche im Formular statt `openPicker`:** `openDialog` schließt den offenen Dialog.
-- **App-Test:** IVVc liegt auf der lokalen Chain an seiner echten Adresse, mit Pool ohne Gauge, und erst ab dem Abschnitt Bots: Mit Gauge und von Anfang
-  an zählte ihn der Pool-Finder mit („neu gelesen, mit der Chain“ scheiterte).
-- **Forks auf der Robinhood Chain:** Der Fork lädt jeden Speicherplatz einzeln (nur die Wege eines Tauschs: 11 min). `FORK_SWAPS=NBIS,gAIX` rechnet den Weg an der
-  echten Chain aus (nur lesen) und sendet nur den Tausch auf dem Fork, 1 bis 3 min je Token.
-- **Tests:** `npm test` 768, `tsc`, `npm run test:app` 115 ✔, `npm run test:web` 14 ✔, `npm run e2e` 80 ✔, `e2e:uniswap`/`pancake`/`sushi` je 20 ✔, `e2e:uniswap-v4` 30 ✔,
-  `e2e:algebra`, `e2e:solana` 91 ✔, `uniswap-v4-fork`, `hook-fork` (gAIX mit 1,3 %), `fork:anlegen` mit `FORK_SWAPS` (NBIS, gAIX, HAS auf der Robinhood Chain gekauft). Aus einer
-  sauberen `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat geprüft. Nicht am
-  Gerät, nicht mit echtem Geld.
-
 ### Ältere Versionen und Übergaben
 
-Alles bis 1.66.3 (Inhalt, Messungen, Befunde an der Chain, Prüfungen, alte Übergaben und To-do-Listen) steht unverändert in
+Alles bis 1.67.0 (Inhalt, Messungen, Befunde an der Chain, Prüfungen, alte Übergaben und To-do-Listen) steht unverändert in
 **`notes/verlauf.md`**. Die Datei ist groß: nicht ganz lesen, sondern darin suchen (`grep -n "1.36.0" notes/verlauf.md`, ein
 DEX- oder Bot-Name, ein Fehlertext), bevor du etwas an einem Teil änderst, der dort beschrieben ist, oder etwas neu
 misst. Verweise unten wie „siehe 1.9.0“ meinen Abschnitte dort.

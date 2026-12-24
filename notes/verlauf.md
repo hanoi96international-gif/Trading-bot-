@@ -1,7 +1,29 @@
-# Verlauf: Versionen, Befunde und alte Übergaben bis 1.66.2
+# Verlauf: Versionen, Befunde und alte Übergaben bis 1.67.0
 
 Aus CLAUDE.md hierher verschoben (22.12.2026), Wortlaut unverändert, neueste zuerst. Offene Punkte hier sind überholt: Es gilt
 `notes/offene-punkte.md`. Zum Nachschlagen mit grep, nicht zum Ganzlesen.
+
+### 1.67.0 (released 23.12.2026, Branch `claude/peaceful-darwin-288356`, versionCode 98): Sparplan auf ETFs und Aktien, mehr Wege beim Tausch
+
+Bedienung in der README („Sparplan auf ETFs und Aktien“), Aufbau dort unter „Für Entwickler“ („Sparplan auf alles, was handelt“). Messungen je Chain:
+`notes/aktien-etf/README.md` („Was der Sparplan kaufen kann“). Was nicht im Code steht:
+- **Uniswap-V4-Pools sind beim Tausch nicht mehr auf vier Gebühren beschränkt.** Schlüssel über DexScreener und PositionManager. Auf der Robinhood Chain
+  (kein Aggregator) lagen die besten Pools vieler Aktien genau dort.
+- **X Layer:** DexScreener antwortet leer, Aktien handeln gegen xBTC, xETH, wSPYx. Deshalb `HUBS` in `prices.ts` und die größten Token der Liste als
+  Zwischenschritt. Der Kurs mancher Aktien war dort bis 1.66.3 um gut 40 % zu hoch.
+- **Ein Kauf, der mehr zu bringen scheint, als er kostet, heißt: Der Kurs ist falsch** (`PRICE_DOUBT_PERCENT`). Nie als „kostet nichts“ anzeigen. Ausgenommen sind
+  die Haupt-Token der Chain (`PriceOracle.isMain`): Dort ist ein Pool einfach besser. Im App-Test treiben die lokalen Pools auseinander, deshalb steht vor den Bots `moveTo(await tick(), 50)`.
+- **Hooks ändern ihren Anteil:** Goldstein (gAIX) hob ihn am 23.12.2026 von 0,7 auf 1 %. In Tests nie feste Hook-Gebühren prüfen; die App liest sie
+  live. Nachsehen: `notes/hooks/gebuehr-jetzt.ts`.
+- **Suche im Formular statt `openPicker`:** `openDialog` schließt den offenen Dialog.
+- **App-Test:** IVVc liegt auf der lokalen Chain an seiner echten Adresse, mit Pool ohne Gauge, und erst ab dem Abschnitt Bots: Mit Gauge und von Anfang
+  an zählte ihn der Pool-Finder mit („neu gelesen, mit der Chain“ scheiterte).
+- **Forks auf der Robinhood Chain:** Der Fork lädt jeden Speicherplatz einzeln (nur die Wege eines Tauschs: 11 min). `FORK_SWAPS=NBIS,gAIX` rechnet den Weg an der
+  echten Chain aus (nur lesen) und sendet nur den Tausch auf dem Fork, 1 bis 3 min je Token.
+- **Tests:** `npm test` 768, `tsc`, `npm run test:app` 115 ✔, `npm run test:web` 14 ✔, `npm run e2e` 80 ✔, `e2e:uniswap`/`pancake`/`sushi` je 20 ✔, `e2e:uniswap-v4` 30 ✔,
+  `e2e:algebra`, `e2e:solana` 91 ✔, `uniswap-v4-fork`, `hook-fork` (gAIX mit 1,3 %), `fork:anlegen` mit `FORK_SWAPS` (NBIS, gAIX, HAS auf der Robinhood Chain gekauft). Aus einer
+  sauberen `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat geprüft. Nicht am
+  Gerät, nicht mit echtem Geld.
 
 ### 1.66.3 (released 23.12.2026, Branch `claude/peaceful-darwin-288356`, versionCode 97): Reste der APR-Prüfung, stehendes „lädt …“, Listen
 
