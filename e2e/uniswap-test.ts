@@ -704,7 +704,7 @@ if (wanted('U7')) {
     await (await manager.collect({ tokenId: id, recipient: owner.address, amount0Max: max, amount1Max: max })).wait();
   });
   await check('woanders ein Viertel abgezogen');
-  assert.ok(lines.some((line) => /außerhalb des Bots geändert: .* herausgenommen, Erträge über .* abgeholt/.test(line)), 'gemeldet');
+  assert.ok(lines.some((line) => /außerhalb des Bots geändert: .* herausgenommen, Erträge von .* abgeholt/.test(line)), 'gemeldet');
   await elsewhere(async (manager) => {
     const [amount0Desired, amount1Desired] = amounts('0.3', '900');
     await (await manager.increaseLiquidity({ tokenId: id, amount0Desired, amount1Desired, amount0Min: 0n, amount1Min: 0n, deadline: 2n ** 40n })).wait();
