@@ -528,7 +528,10 @@ function fakeNative({ contractsJson, finderTokensJson, searchedKey }: { contract
       const answer = () => (localStorage.getItem('__yieldHold') ? setTimeout(answer, 50) : w.__aeroHttp(id, 200, JSON.stringify(list), null));
       setTimeout(answer, 50);
     },
-    notify: (title: string, text: string) => w.__notifications.push(`${title}: ${text}`),
+    notify: (title: string, text: string) => {
+      w.__notifications.push(`${title}: ${text}`);
+      localStorage.setItem('__notes', JSON.stringify([...JSON.parse(localStorage.getItem('__notes') ?? '[]'), `${title}: ${text}`].slice(-200)));
+    },
     backgroundStatus: () =>
       JSON.stringify({ notifications: w.__notificationsOn !== false, batteryOptimizationOff: false, exactAlarms: true, serviceRunning: w.__bot.enabled, sdk: 35 }),
     requestNotifications: () => {
@@ -5268,8 +5271,13 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
 }
 
 // ================================================================== WalletConnect
-await until('Geldeingang gemeldet', async () => ((await page.evaluate(() => (window as any).__notifications)) as string[]).some((note) => /^Geldeingang.*33 USDC auf Base/.test(note)), 200);
-assert.match((await storage()).walletHistory ?? '', /33 USDC erhalten/);
+// (the page was loaded again meanwhile: what it said before stands in the kept list)
+await until('Geldeingang gemeldet', async () => ((await page.evaluate(() => JSON.parse(localStorage.getItem('__notes') ?? '[]'))) as string[]).some((note) => /^Geldeingang.*33 USDC auf Base/.test(note)), 200);
+{
+  const arrived = (JSON.parse((await storage()).walletHistory ?? '[]') as { kind: string; title: string }[]).filter((entry) => entry.kind === 'receive').map((entry) => entry.title);
+  assert.equal(arrived.filter((title) => title === '33 USDC erhalten').length, 1, `einmal: ${arrived.join(' | ')}`);
+  console.log(`  alle Eingänge bis hier: ${arrived.join(' | ')}`);
+}
 ok('Geldeingang: 33 USDC von außen erkannt, gemeldet und im Verlauf, eigene Transaktionen nicht');
 
 console.log('\n=== WalletConnect: eine Seite außerhalb des Browsers der App (wie Safari auf dem iPhone) ===');
