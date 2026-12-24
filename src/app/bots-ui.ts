@@ -1997,7 +1997,7 @@ export class BotsView {
     this.hooks.openDialog(
       existing ? `${BOT_KIND_NAMES[kind]} bearbeiten` : `${BOT_KIND_NAMES[kind]} anlegen`,
       [
-        guideBox(kind, !existing),
+        guideBox(kind, !existing && !preset),
         multiChain || kind === 'guard' || kind === 'switch' ? null : field('Chain', chainSelect),
         body,
         modeBox,
@@ -2275,7 +2275,7 @@ function guideList(kind: BotKind): HTMLElement {
   return h('dl', { class: 'bots-guide-list small' }, ...rows.flatMap(([term, text]) => [h('dt', {}, term), h('dd', {}, text)]));
 }
 
-/** The guide in the form, open for a new bot. */
+/** The guide in the form: open for a new bot of the tab, closed where a button at a position or token asked for one. */
 function guideBox(kind: BotKind, open: boolean): HTMLDetailsElement {
   const box = h('details', { class: 'bots-guide' }, h('summary', {}, 'So arbeitet er'), guideList(kind));
   box.open = open;
