@@ -5002,6 +5002,17 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await shot('30-bots-leer');
   ok('Reiter Bots: Statuskarte „Automatik“ mit Schalter „Bots aktiv“ (Not-Aus), zehn Vorlagen mit „So arbeitet er“');
 
+  // the next such weekday (0 = Sunday) at least two days ahead, for a form's date
+  const dayAt = (weekday: number, hour: number) =>
+    page.evaluate(
+      ([day, at]) => {
+        const date = new Date(Date.now() + 2 * 86_400_000);
+        while (date.getDay() !== day) date.setDate(date.getDate() + 1);
+        const two = (value: number) => String(value).padStart(2, '0');
+        return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(at!)}:07`;
+      },
+      [weekday, hour],
+    );
   // a savings plan from the card of a fund: IVVc on Base, which the wallet does not hold
   {
     const autoFirst = await authCount('Bot automatisch handeln lassen');
@@ -5078,16 +5089,6 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     await form.getByRole('button', { name: 'IVVc wählen', exact: true }).click();
     await until('Kosten wieder da', async () => (await form.locator('.buy-cost.good').count()) === 1, 60);
     // the exchange in New York: a date on a Saturday gets a hint, a Wednesday afternoon none
-    const dayAt = (weekday: number, hour: number) =>
-      page.evaluate(
-        ([day, at]) => {
-          const date = new Date(Date.now() + 2 * 86_400_000);
-          while (date.getDay() !== day) date.setDate(date.getDate() + 1);
-          const two = (value: number) => String(value).padStart(2, '0');
-          return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(at!)}:07`;
-        },
-        [weekday, hour],
-      );
     await form.getByLabel('Erster Kauf', { exact: true }).selectOption('at');
     await form.getByLabel('Termin des Kaufs').fill(await dayAt(6, 17));
     await form.getByLabel('Termin des Kaufs').dispatchEvent('change');
@@ -5140,6 +5141,15 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     await until('Kosten des Korbs', async () => /^\d[\d,]*\s%\s+kostet jeder Kauf des Korbs/.test(await form.locator('.basket-cost-holder').innerText().catch(() => '')), 90);
     await scrollTo(form.locator('.basket-editor'));
     await shot('30f-korb-gleichmaessig');
+    // the exchange in New York: closed on a Saturday, then the form names the fund; open on a Wednesday afternoon
+    await form.getByLabel('Erster Kauf', { exact: true }).selectOption('at');
+    for (const [weekday, hints] of [[6, 1], [3, 0]] as const) {
+      await form.getByLabel('Termin des Kaufs').fill(await dayAt(weekday, 17));
+      await form.getByLabel('Termin des Kaufs').dispatchEvent('change');
+      await until(`Börsenzeit im Korb (Wochentag ${weekday})`, async () => (await form.locator('.buy-hours').count()) === hints, 10);
+      if (hints) assert.match(await form.locator('.buy-hours').innerText(), /New York zu ist: IVVc kann dann/);
+    }
+    await form.getByLabel('Erster Kauf', { exact: true }).selectOption('now');
     // own shares: 60/50 is too much, one tap brings it to 100
     await form.getByRole('button', { name: 'Eigene Aufteilung' }).click();
     for (const [name, share] of [['IVVc', '60'], ['WETH', '50']] as const) await form.getByLabel(`Anteil ${name} in Prozent`, { exact: true }).fill(share);

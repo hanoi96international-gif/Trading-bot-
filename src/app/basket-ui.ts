@@ -55,7 +55,7 @@ export function basketEditor(start: Pick<DcaBot, 'basket' | 'basketEven' | 'bask
   const list = h('div', { class: 'basket-list' });
   const sum = h('div', { class: 'basket-sum', role: 'status' });
   const cost = h('div', { class: 'basket-cost-holder' });
-  const hours = h('p', { class: 'small muted buy-hours' });
+  const hours = h('div', {});
   const costs = new Map<string, HTMLElement>();
   /** Tokens put in from a search beyond the list: their names and logos. */
   const picked = new Map<string, BuyableToken>();
@@ -187,8 +187,8 @@ export function basketEditor(start: Pick<DcaBot, 'basket' | 'basketEven' | 'bask
     drawSum();
     // shares and funds trade closest to their real price while New York is open
     const listed = hooks.tokens().filter((known) => (known.asset?.ticker !== undefined || known.traders?.hours) && entries.some((entry) => same(entry.token, known.address)));
-    hours.hidden = !listed.length || usMarketOpen(hooks.startsAt());
-    hours.textContent = `Dieser Kauf fällt in eine Zeit, in der die Börse in New York zu ist: ${listed.map((known) => known.symbol).join(', ')} ${listed.length === 1 ? 'kann' : 'können'} dann vom echten Kurs abweichen${listed.some((known) => known.traders?.hours) ? ', oder die Händler verkaufen gerade nicht (er holt es nach)' : ''}. Am nächsten dran ist Montag bis Freitag von etwa 15:30 bis 22:00 Uhr deutscher Zeit: „Zu einem Termin“ legt die Uhrzeit fest.`;
+    clear(hours);
+    if (listed.length && !usMarketOpen(hooks.startsAt())) hours.append(h('p', { class: 'small muted buy-hours' }, `Dieser Kauf fällt in eine Zeit, in der die Börse in New York zu ist: ${listed.map((known) => known.symbol).join(', ')} ${listed.length === 1 ? 'kann' : 'können'} dann vom echten Kurs abweichen${listed.some((known) => known.traders?.hours) ? ', oder die Händler verkaufen gerade nicht (er holt es nach)' : ''}. Am nächsten dran ist Montag bis Freitag von etwa 15:30 bis 22:00 Uhr deutscher Zeit: „Zu einem Termin“ legt die Uhrzeit fest.`));
     [...list.querySelectorAll('.basket-amount')].forEach((node, at) => (node.textContent = entries[at] ? amountOf(entries[at]!) : ''));
     const total = weightSum(entries);
     const question = [hooks.chain().id, token, amount, ...entries.map((entry) => `${entry.token}:${entry.weight}`)].join('|');
