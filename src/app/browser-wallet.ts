@@ -316,12 +316,12 @@ export class BrowserWallet {
       case 'wallet_watchAsset':
         return { result: true };
       case 'eth_sendTransaction':
-        return { result: await this.sendTransaction(params[0]) };
+        return { result: await this.sendTransaction(params[0], origin) };
       case 'personal_sign':
         return { result: await this.personalSign(params, origin) };
       case 'eth_signTypedData_v4':
       case 'eth_signTypedData_v3':
-        return { result: await this.signTypedData(params) };
+        return { result: await this.signTypedData(params, origin) };
       case 'eth_sign':
       case 'eth_signTypedData':
       case 'eth_signTransaction':
@@ -399,10 +399,14 @@ export class BrowserWallet {
     }
   }
 
-  /** Dialogs one after the other; the request is refused (4001) if the user says no. */
-  private ask(request: ConfirmRequest): Promise<void> {
+  /**
+   * Dialogs one after the other; the request is refused (4001) if the user says no. Each names the page that asks and
+   * the account: the page on the screen may be another one by now.
+   */
+  private ask(request: ConfirmRequest, origin: string, account: string): Promise<void> {
+    const lines = [...request.lines, `Seite: ${httpsHost(origin) ?? origin}`, `Konto: ${account}`];
     const run = this.dialogs.then(async () => {
-      if (!(await this.hooks.confirm(request))) throw new WalletError(USER_REJECTED, 'Abgelehnt.');
+      if (!(await this.hooks.confirm({ ...request, lines }))) throw new WalletError(USER_REJECTED, 'Abgelehnt.');
     });
     this.dialogs = run.catch(() => undefined);
     return run;
@@ -410,7 +414,7 @@ export class BrowserWallet {
 
   // ---------------------------------------------------------------- transactions
 
-  private async sendTransaction(param: unknown): Promise<string> {
+  private async sendTransaction(param: unknown, origin: string): Promise<string> {
     const engine = this.requireEngine();
     const tx = (param ?? {}) as Record<string, unknown>;
     this.requireOwnAddress(engine, tx.from);
@@ -491,7 +495,7 @@ export class BrowserWallet {
       lines,
       warning: warnings.join(' ') || undefined,
       action: 'Senden',
-    });
+    }, origin, engine.address);
 
     if (blockSwitch && !(await blockSwitch.enable(estimate, provider))) {
       throw new WalletError(INTERNAL, 'Große Blöcke ließen sich nicht einschalten, die Transaktion ist nicht gesendet (Grund im Protokoll).');
@@ -848,11 +852,11 @@ export class BrowserWallet {
     }
     // 32 bytes nobody can read may be the hash of an order or a transaction: a signature under it is a blank cheque
     if (text === undefined) warning = bytes.length === 32 ? 'Unlesbare Prüfsumme: Dahinter kann sich ein Verkauf deiner Token verstecken. Keine seriöse Seite braucht das zum Anmelden, lehn im Zweifel ab.' : 'Unlesbare Daten. Nur bestätigen, wenn du das gerade auf der Seite ausgelöst hast.';
-    await this.ask({ title: 'Nachricht signieren?', lines, warning, action: 'Signieren' });
+    await this.ask({ title: 'Nachricht signieren?', lines, warning, action: 'Signieren' }, origin, engine.address);
     return engine.signerOn(this.provider(this.chainId)).signMessage(bytes);
   }
 
-  private async signTypedData(params: unknown[]): Promise<string> {
+  private async signTypedData(params: unknown[], origin: string): Promise<string> {
     const engine = this.requireEngine();
     const [address, raw] = params;
     this.requireOwnAddress(engine, address);
@@ -899,7 +903,7 @@ export class BrowserWallet {
     }
     lines.push(`Netzwerk: ${core ? 'Hyperliquid' : chainLabel(this.chainId)}`);
     if (domain.verifyingContract && !core) lines.push(`Vertrag: ${String(domain.verifyingContract)}`);
-    await this.ask({ title: 'Daten signieren?', lines, warning: warnings.join(' ') || undefined, action: 'Signieren' });
+    await this.ask({ title: 'Daten signieren?', lines, warning: warnings.join(' ') || undefined, action: 'Signieren' }, origin, engine.address);
     this.notePermit(domain, message);
     return engine.signerOn(provider).signTypedData(domain as never, types, message);
   }

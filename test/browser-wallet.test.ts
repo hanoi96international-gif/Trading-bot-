@@ -295,10 +295,13 @@ test('signatures: a swap order whose proceeds go to somebody else, or without a 
 
 test('signatures: a hash nobody can read and an unknown structure are warned about', async () => {
   const { wallet, asked } = setup();
+  const named = () => asked[asked.length - 1]!.lines.slice(-2);
   await wallet.handle(AERO, 'personal_sign', [`0x${'9c'.repeat(32)}`, VICTIM]);
   assert.match(asked[0]!.warning!, /Unlesbare Prüfsumme/);
+  assert.deepEqual(named(), [`Seite: ${new URL(AERO).hostname}`, `Konto: ${VICTIM}`], 'wer fragt, und für welches Konto');
   await signTyped(wallet, 'Anything', { Anything: [{ name: 'x', type: 'uint256' }] }, { x: '1' });
   assert.match(asked[1]!.warning!, /Diese Unterschrift kann ein Auftrag sein/);
+  assert.deepEqual(named(), [`Seite: ${new URL(AERO).hostname}`, `Konto: ${VICTIM}`]);
   // a sign-in in plain words stays without a warning
   await wallet.handle(AERO, 'personal_sign', ['Willkommen bei Aero', VICTIM]);
   assert.equal(asked[2]!.warning, undefined);
