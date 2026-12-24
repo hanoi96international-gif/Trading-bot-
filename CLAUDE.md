@@ -49,8 +49,8 @@ Dauerhaft gilt vom Nutzer: **„Immer direkt mit fixen nicht liegen lassen“** 
 applicationId, steht neben der echten), auf `main` erst, wenn sie bei ihm am Handy sauber läuft. Die APK der Test-App geht über den Chat, nicht ins Repo.
 Er bekräftigte: „2.0 erst veröffentlichen wenn alles perfekt ohne Fehler funktioniert“. Prüfliste für ihn in `notes/version-2.0.md`. Ablauf danach: seine Funde beheben, neue Test-App, erst nach
 seinem Okay der Release-Weg unten.
-**Geprüft (24.12.2026):** `npm test` 915, `npm run test:app` 126 ✔ ohne Bildfund, `test:web` 15, `test:guard` 18, `e2e` 40, `uniswap`/`pancake`/`sushi` je 11, `uniswap-v4` 15, `algebra` 2, `e2e:solana` 98,
-Java-Tests, Lint 0, Warnungen 0. Nicht am Gerät: alles in `BrowserPane.java`, Kamera, Links, Kurzbefehle.
+**Geprüft (24.12.2026, Stand `e18a510`):** `npm test` 919, `npm run test:app` 127 ✔ ohne Bildfund, `test:web` 15, `test:guard` 18, `e2e` 40, `uniswap`/`pancake`/`sushi` je 11, `uniswap-v4` 15, `algebra` 2, `e2e:solana` 98,
+Java-Tests, Lint 0, Warnungen 0, Zertifikat geprüft. Die Ketten-Tests liefen auf `c4bfc1b`; danach änderten sich nur Anzeige und Warntexte der Wallet. Nie auf einem echten Handy, nie mit echtem Geld.
 **Virtuelles Handy (Android 16) läuft in der Sandbox,** mit WebView: `notes/virtuelles-handy/README.md`. Vor jeder Änderung am Java-Teil dort prüfen, der App-Test sieht davon nichts. Bestanden: Browser,
 Unterschrift, Tresor, Update von 1.70.2 auf 2.0. Offen bleiben Kamera, Fingerabdruck, Vibration, Kurzbefehle (nur beim Nutzer).
 **Gewinnanzeige:** Bis 1.70.2 konnte ein Neustart Gewinn und Einzahlung verschieben (Token, die im ersten Blick fehlten, galten als ausgezahlt). Seit 2.0 `withUnread` in `worth-history.ts`.
@@ -366,6 +366,8 @@ Release:
 
 - **Alle Seiten öffnen im Wallet-Browser (ab 2.0):** neue Links über `ui.openPage(url)`, nie `platform.openUrl` (nur für Seiten, an denen sich der Nutzer mit E-Mail anmeldet: Schlüssel für Relay,
   Jupiter, WalletConnect). Neuer DEX: Host in `BrowserPane.java` (`ORIGINS` **und** `isWalletSite`) und `isWalletOrigin`; ein Test vergleicht die drei.
+- **Summen in Dollar (ab 2.0):** für EVM-Guthaben `shownTotal` und `withoutText` (`wallet-home.ts`), nie `totalUsd` direkt anzeigen: Ein Token ohne Kurs zählt darin als 0. Was vor einem Verlust warnt
+  („Konto entfernen“), darf nicht am Dollarwert hängen.
 - **Konten (ab 2.0):** Formulare handeln mit `ui.purse()`, alles für Bots und Positionen mit `this.wallet`/`this.trader` (Bot-Konto). Den Tresor nur über `packKeys({ ...unpackKeys(alt), … })` neu schreiben,
   sonst gehen weitere Konten und die Phrase verloren.
 - **Was ein Knoten antwortet, nie blind unterschreiben** (`isSameTx` beim Beschleunigen).

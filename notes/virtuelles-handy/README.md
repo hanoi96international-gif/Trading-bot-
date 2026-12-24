@@ -21,9 +21,11 @@ Andere Fassung: „incorrect data check“ im Code suchen, von dort zur Adler-Fu
    manchmal das WLAN: `svc wifi enable; cmd wifi connect-network AndroidWifi open`.
 4. Hineinsehen: Auf dem Test-System ist die Entwicklersicht der WebView offen (`adb forward tcp:9333 localabstract:webview_devtools_remote_<pid>`, dann CDP). Androids eigene Fenster liest `uiautomator dump`.
    Bilder gibt es nicht, die ATD-Ausgabe zeichnet nichts.
-5. Alles dauert 50- bis 100-mal so lange wie auf einem Handy: Skripte im Hintergrund laufen lassen und auf Texte warten, nie feste Zeiten.
+5. **Getippter Text kommt unter Last nicht ganz an** (`input text` verliert Zeichen, 23 von 30 am 24.12.2026), und `uiautomator dump` scheitert dann still: Die alte Datei vorher löschen, den Cursor mit
+   einem echten Tipp ins Feld setzen, vorher und nachher zählen. Bester Zeuge ist das Protokoll der App (`AeroNative.storageGet('protokoll')`). `tippen.mjs` macht es richtig. Nie neben App-Test oder Gradle.
+6. Alles dauert 50- bis 100-mal so lange wie auf einem Handy: Skripte im Hintergrund laufen lassen und auf Texte warten, nie feste Zeiten.
 
-`browser.mjs`, `wallet.mjs`, `dex.mjs` und `server.mjs` hier sind die Skripte vom 24.12.2026 (Pfade ins Scratchpad anpassen).
+`browser.mjs`, `tippen.mjs`, `wallet.mjs`, `dex.mjs` und `server.mjs` hier sind die Skripte vom 24.12.2026 (Pfade ins Scratchpad anpassen).
 
 ## Geprüft (24.12.2026, alles bestanden)
 
