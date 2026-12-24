@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { Contract, Interface, ZeroAddress, getAddress } from 'ethers';
 import { COMMON_POOL_ABI, ERC20_ABI, FACTORY_ABI, V4_STATE_VIEW_ABI } from '../src/abis.ts';
 import { type MarketPrice, MarketPrices, marketPools } from '../src/market-price.ts';
-import { PriceOracle } from '../src/prices.ts';
+import { PriceOracle, setStablePrice } from '../src/prices.ts';
 import { pairKey, poolIdOf } from '../src/uniswap-v4.ts';
 
 const address = (n: number) => getAddress(`0x${n.toString(16).padStart(40, '0')}`);
@@ -308,4 +308,27 @@ test('prices: a share of X Layer over the coin it trades against (xBTC), not ove
   // deep enough against the stablecoin: that pool counts
   pools[address(0xb01)]![3] = 10n ** 17n;
   close(await on(196n).usd(SHARE), 67);
+});
+
+test('prices: a stablecoin that lost its dollar counts with what it is worth, and its rate in another one is known', async () => {
+  // USDC at 0.92 DAI, a deep pool; WETH 3,000 USDC
+  const { oracle, know } = small([
+    [USDC, DAI, 0.92, 10n ** 24n],
+    [WETH, USDC, 3000, 10n ** 20n],
+  ]);
+  know(1);
+  const rate = await oracle.stableRate(USDC);
+  assert.equal(rate?.other, DAI);
+  close(rate!.rate, 0.92);
+  try {
+    setStablePrice('31337', USDC.toLowerCase(), 0.9);
+    assert.equal(await oracle.usd(USDC), 0.9);
+    close(await oracle.usd(WETH), 2700);
+    assert.equal(await oracle.usd(DAI), 1);
+  } finally {
+    setStablePrice('31337', USDC, undefined);
+  }
+  assert.equal(await oracle.usd(USDC), 1);
+  // next to nothing in the pool says nothing
+  assert.equal(await small([[USDC, DAI, 0.92, 10n ** 12n]]).oracle.stableRate(USDC), undefined);
 });

@@ -4284,44 +4284,6 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
   assert.equal(await swap.getByLabel('Zu').inputValue(), PAXG_SOL, 'PAXG auf Solana als Ziel');
   ok('ETF auf Solana kaufen: der Swap öffnet sich im Modus Solana mit dem Token als Ziel');
 
-  // a world fund without any pool: a trader sells it at a fixed price (it has none in stock before the signature)
-  solana.addMint(VTX_SOL, 8, TOKEN_2022_PROGRAM);
-  solana.setLamports(TRADER_PAIR.address, 10n ** 9n);
-  solana.setTokens(TRADER_PAIR.address, USDC_MINT, 0n);
-  solana.setTokens(TRADER_PAIR.address, VTX_SOL, 0n, TOKEN_2022_PROGRAM);
-  await gotoTab('Pools');
-  await page.getByLabel('ETFs suchen').fill('vtx');
-  const vtxCard = page.locator('ol.etf-list > li.etf', { hasText: 'Vanguard Total World xStock' });
-  await until('VTx in der Liste', async () => (await vtxCard.count()) === 1, 30);
-  const vtxText = (await vtxCard.innerText()).replace(/[\u00a0\u202f]/g, ' ');
-  assert.match(vtxText, /Solana: Händler zum festen Preis \(kaufen und wieder verkaufen kostet etwa [\d,]+ %\)[\s\S]*Kein Pool, also auch kein Ertrag aus Gebühren/);
-  assert.equal(await vtxCard.getByRole('button', { name: 'Pools mit VTx auf Solana' }).count(), 0);
-  await shot('41-etf-haendler');
-  await vtxCard.getByRole('button', { name: 'VTx auf Solana kaufen' }).click();
-  await swap.getByLabel('Zu').waitFor();
-  assert.equal(await swap.getByLabel('Zu').inputValue(), VTX_SOL);
-  await swap.getByLabel('Von').selectOption(USDC_MINT);
-  await swap.getByLabel('Betrag', { exact: true }).fill('30,04');
-  await swap.getByRole('button', { name: 'Angebote holen' }).click();
-  await plan.waitFor({ timeout: 30_000 });
-  const vtxPlan = (await plan.innerText()).replace(/[\u00a0\u202f]/g, ' ');
-  assert.match(vtxPlan, /0,2 VTx ≈ 29,98 \$[\s\S]*Kostet etwa 0,06 \$ \(0,2 %\)[\s\S]*Fester Preis eines Händlers/, 'mit dem Marktwert, nicht mit dem alten Kurs');
-  await shot('41a-haendler-angebot');
-  const lamportsBefore = solana.lamports(SOL_PAIR.address);
-  await plan.getByRole('button', { name: 'Tauschen über Händler' }).click();
-  await page.getByRole('dialog', { name: 'Tauschen auf Solana' }).getByRole('button', { name: 'Tauschen', exact: true }).click();
-  await until('VTx im Wallet', async () => solana.tokenBalance(SOL_PAIR.address, VTX_SOL, TOKEN_2022_PROGRAM) === 20_000_000n, 60);
-  assert.equal(solana.tokenBalance(SOL_PAIR.address, USDC_MINT), 44_960_000n);
-  assert.equal(lamportsBefore - solana.lamports(SOL_PAIR.address), 2_039_280n, 'nur das Pfand des Kontos: die Gebühr zahlt der Händler');
-  await until('Kauf im Verlauf', async () => /30,04 USDC → 0,2 VTx über Händler/.test((await storage()).protokoll ?? ''), 30);
-  ok('Welt-ETF ohne Pool: beim Händler gekauft (fester Preis, Kosten mit dem Marktwert groß davor, zwei Unterschriften, geprüft und simuliert, obwohl er ihn erst danach auf Lager hat)');
-  // as it was before, for what follows
-  solana.setTokens(SOL_PAIR.address, USDC_MINT, 75_000_000n);
-  solana.setTokens(SOL_PAIR.address, VTX_SOL, 0n, TOKEN_2022_PROGRAM);
-  solana.setLamports(SOL_PAIR.address, lamportsBefore);
-  await gotoTab('Pools');
-  await page.getByLabel('ETFs suchen').fill('');
-  await gotoTab('Swap');
   await page.locator('.swap-modes').getByRole('button', { name: 'Tauschen', exact: true }).click();
 
   // positions on Solana: the pools of GLDx from the ETF tab (Orca answers with its real list, Raydium has none), the
@@ -4755,6 +4717,40 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
   }
   ok('Pool-Finder: Seiten der DEXe, die DefiLlama nicht führt (Ramses V3 auf der Robinhood Chain), Gebühren nach Abzug des Protokolls');
   ok('Pool-Finder auf Solana: „APR je Range“ für Orca (GLDx/USDC, Ticks wie Uniswap) und Meteora (SPYx/SOL, Bins, das Paar an der Adresse seines Presets), echte Konten von Mainnet');
+
+  // a world fund without any pool: a trader sells it at a fixed price (it has none in stock before the signature)
+  solana.addMint(VTX_SOL, 8, TOKEN_2022_PROGRAM);
+  solana.setLamports(TRADER_PAIR.address, 10n ** 9n);
+  solana.setTokens(TRADER_PAIR.address, USDC_MINT, 0n);
+  solana.setTokens(TRADER_PAIR.address, VTX_SOL, 0n, TOKEN_2022_PROGRAM);
+  await gotoTab('Pools');
+  await page.locator('.segmented.finder-modes').getByRole('button', { name: /ETF/ }).click();
+  await page.getByLabel('ETFs suchen').fill('vtx');
+  const vtxCard = page.locator('ol.etf-list > li.etf', { hasText: 'Vanguard Total World xStock' });
+  await until('VTx in der Liste', async () => (await vtxCard.count()) === 1, 30);
+  const vtxText = (await vtxCard.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+  assert.match(vtxText, /Solana: Händler zum festen Preis \(kaufen und wieder verkaufen kostet etwa [\d,]+ %\)[\s\S]*Kein Pool, also auch kein Ertrag aus Gebühren/);
+  assert.equal(await vtxCard.getByRole('button', { name: 'Pools mit VTx auf Solana' }).count(), 0);
+  await shot('41-etf-haendler');
+  await vtxCard.getByRole('button', { name: 'VTx auf Solana kaufen' }).click();
+  await swap.getByLabel('Zu').waitFor();
+  assert.equal(await swap.getByLabel('Zu').inputValue(), VTX_SOL);
+  await swap.getByLabel('Von').selectOption(USDC_MINT);
+  await swap.getByLabel('Betrag', { exact: true }).fill('30,04');
+  await swap.getByRole('button', { name: 'Angebote holen' }).click();
+  await plan.waitFor({ timeout: 30_000 });
+  const vtxPlan = (await plan.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+  assert.match(vtxPlan, /0,2 VTx ≈ 29,98 \$[\s\S]*Kostet etwa 0,06 \$ \(0,2 %\)[\s\S]*Fester Preis eines Händlers/, 'mit dem Marktwert, nicht mit dem alten Kurs');
+  await shot('41a-haendler-angebot');
+  const lamportsBefore = solana.lamports(SOL_PAIR.address);
+  const dollarsBefore = solana.tokenBalance(SOL_PAIR.address, USDC_MINT);
+  await plan.getByRole('button', { name: 'Tauschen über Händler' }).click();
+  await page.getByRole('dialog', { name: 'Tauschen auf Solana' }).getByRole('button', { name: 'Tauschen', exact: true }).click();
+  await until('VTx im Wallet', async () => solana.tokenBalance(SOL_PAIR.address, VTX_SOL, TOKEN_2022_PROGRAM) === 20_000_000n, 60);
+  assert.equal(solana.tokenBalance(SOL_PAIR.address, USDC_MINT), dollarsBefore - 30_040_000n);
+  assert.equal(lamportsBefore - solana.lamports(SOL_PAIR.address), 2_039_280n, 'nur das Pfand des Kontos: die Gebühr zahlt der Händler');
+  await until('Kauf im Verlauf', async () => /30,04 USDC → 0,2 VTx über Händler/.test((await storage()).protokoll ?? ''), 30);
+  ok('Welt-ETF ohne Pool: beim Händler gekauft (fester Preis, Kosten mit dem Marktwert groß davor, zwei Unterschriften, geprüft und simuliert, obwohl er ihn erst danach auf Lager hat)');
 }
 
 // ================================================================== WalletConnect
