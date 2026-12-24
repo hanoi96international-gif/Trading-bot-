@@ -196,7 +196,9 @@ export class Accounts {
     this.read();
   }
 
+  /** The keys as the vault has them now: what is written back must hold everything (a vault that cannot be read throws). */
   private require(): VaultKeys {
+    this.read();
     if (!this.keys?.evm) throw new WalletInputError('Richte zuerst die Wallet in der App ein.');
     return this.keys;
   }

@@ -2903,9 +2903,8 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   await swipe('.dialog h2', 260);
   await until('Blatt weggezogen', async () => (await dialog.count()) === 0, 5);
   await until('Guthaben gelesen', async () => !/liest …/.test(await sideCard.innerText()), 60);
-  const readBefore = (await sideCard.locator('.wallet-head').innerText()).trim();
   await swipe('.side-account .wallet-total', 200);
-  await until('neu gelesen', async () => /liest …/.test(await sideCard.innerText()) || (await sideCard.locator('.wallet-head').innerText()).trim() !== readBefore, 10);
+  assert.equal(await page.locator('.pull-mark.spinning').count(), 1, 'nach unten gezogen: es wird neu gelesen');
   assert.ok(((await page.evaluate(() => (window as any).__haptics)) as string[]).includes('tick'), 'Reiter und Ziehen spürbar');
 
   // the page of a token: its price line, hiding it and showing it again, selling it

@@ -158,7 +158,7 @@ export async function previewWords(
   amountText: (raw: bigint, decimals: number) => string,
   moneyText: (usd: number) => string,
 ): Promise<string[]> {
-  if (preview.state === 'unknown') return ['Vorschau: auf dieser Chain nicht möglich.'];
+  if (preview.state === 'unknown') return ['Vorschau: gerade nicht möglich. Was die Transaktion bewegt, ist nicht geprüft.'];
   if (preview.state === 'fails') return [`Vorschau: Die Transaktion würde fehlschlagen${preview.reason ? ` (${preview.reason})` : ''} und nur Gas kosten.`];
   const words = async (change: TokenChange): Promise<string> => {
     const meta = await token(change.token).catch(() => undefined);

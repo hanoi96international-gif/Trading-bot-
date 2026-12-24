@@ -63,6 +63,9 @@ public final class MainActivity extends Activity {
         }
         setContentView(frame);
         this.frame = frame;
+        // older Android: a tap that went through another app's window does not count
+        if (Build.VERSION.SDK_INT >= 31) getWindow().setHideOverlayWindows(true);
+        else frame.setFilterTouchesWhenObscured(true);
         AppLock.reset();
         host = EngineHost.get(this);
         host.attach(this, frame);

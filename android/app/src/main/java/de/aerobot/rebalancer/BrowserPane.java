@@ -13,6 +13,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.net.http.SslCertificate;
 import android.net.http.SslError;
+import android.os.Build;
 import android.text.InputType;
 import android.text.format.DateFormat;
 import android.util.Log;
@@ -586,6 +587,9 @@ final class BrowserPane {
         Activity activity = host.activity();
         if (activity == null || stage == null) return;
         unblock();
+        // a page that is blocked while it runs asks for nothing any more
+        answerDialog(false);
+        replies.clear();
         if (web != null) {
             web.stopLoading();
             web.setVisibility(View.INVISIBLE);
@@ -869,7 +873,7 @@ final class BrowserPane {
     private void onMessage(WebView view, WebMessageCompat message, Uri origin, boolean mainFrame, JavaScriptReplyProxy reply) {
         String data = message.getData();
         if (data == null || view != web) return;
-        if (!mainFrame || !hasWallet(origin)) {
+        if (!mainFrame || blocked != null || !hasWallet(origin)) {
             post(reply, error(data, 4100, "Diese Seite darf die Wallet nicht benutzen."));
             return;
         }
@@ -953,6 +957,8 @@ final class BrowserPane {
                 .setOnCancelListener(d -> finishDialog(id, false))
                 .create();
         dialog.show();
+        if (Build.VERSION.SDK_INT >= 31 && dialog.getWindow() != null) dialog.getWindow().setHideOverlayWindows(true);
+        else dialog.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
     }
 
     private void finishDialog(int id, boolean approved) {

@@ -1,7 +1,7 @@
 // The wallet part of the app: balances on all chains, and sending coins or tokens to another address. Every
 // transfer is shown in full and confirmed by the user (and, with the app lock, by fingerprint or PIN) before it
 // is signed.
-import { Contract, Transaction, ZeroAddress, formatUnits, getAddress, isAddress, parseUnits } from 'ethers';
+import { Contract, Signature, Transaction, ZeroAddress, formatUnits, getAddress, isAddress, parseUnits, toBeHex } from 'ethers';
 import { lazyInterface } from '../lazy-interface.ts';
 import { ERC20_ABI } from '../abis.ts';
 import { isDefinite } from '../apr.ts';
@@ -483,7 +483,9 @@ export class WalletHome {
     const old = (await provider.send('eth_getTransactionByHash', [hash])) as { from?: string; to?: string; nonce?: string; value?: string; input?: string; gas?: string; blockNumber?: string | null; maxFeePerGas?: string; maxPriorityFeePerGas?: string; gasPrice?: string } | null;
     if (!old?.nonce || !old.to) throw new SendError('Die Chain kennt diese Transaktion nicht mehr. Sie wurde vermutlich schon ersetzt oder verworfen.');
     if (old.blockNumber) throw new SendError('Zu spät: Die Überweisung ist schon in einem Block.');
-    if (!old.from || getAddress(old.from) !== engine.address) throw new SendError('Diese Transaktion gehört zu einem anderen Konto.');
+    // the node tells what the old one was: believed only if it really is the one with this hash, signed by this wallet
+    // (another receiver or amount would give another hash)
+    if (!isSameTx(old, hash, chainId, engine.address)) throw new SendError('Der Knoten der Chain hat eine andere Transaktion genannt. Zur Sicherheit wird nichts gesendet.');
     const block = await provider.getBlock('latest');
     const now = await this.fees(provider);
     const fees = fasterFees(
@@ -627,6 +629,28 @@ export class WalletHome {
     const engine = this.hooks.engine();
     if (!engine) throw new SendError('Richte zuerst die Wallet in der App ein.');
     return engine;
+  }
+}
+
+/** Do the fields a node names for a transaction belong to `hash`, and did `account` sign it? */
+export function isSameTx(tx: Record<string, unknown>, hash: string, chainId: string, account: string): boolean {
+  try {
+    const text = (key: string) => String(tx[key]);
+    const type = Number(tx.type ?? 2);
+    const built = Transaction.from({
+      type,
+      chainId: BigInt(chainId),
+      nonce: Number(tx.nonce),
+      to: getAddress(text('to')),
+      value: BigInt(text('value')),
+      data: String(tx.input ?? tx.data ?? '0x'),
+      gasLimit: BigInt(text('gas')),
+      ...(type === 2 ? { maxFeePerGas: BigInt(text('maxFeePerGas')), maxPriorityFeePerGas: BigInt(text('maxPriorityFeePerGas')), accessList: (tx.accessList ?? []) as [] } : { gasPrice: BigInt(text('gasPrice')) }),
+      signature: Signature.from({ r: toBeHex(BigInt(text('r')), 32), s: toBeHex(BigInt(text('s')), 32), v: type === 2 ? 27 + Number(tx.yParity ?? tx.v) : Number(tx.v) }),
+    });
+    return built.hash?.toLowerCase() === hash.toLowerCase() && built.from === getAddress(account);
+  } catch {
+    return false;
   }
 }
 

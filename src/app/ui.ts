@@ -6589,7 +6589,8 @@ export class AppUi {
   /** Back from the browser to the app. */
   /** Something the user did in the wallet browser. */
   browserEvent(kind: string, url: string, detail: string): void {
-    void this.browserView.event(kind, url, detail);
+    // (what cannot be kept is told where the user looks: over the browser)
+    this.browserView.event(kind, url, detail).catch((error) => this.hooks.platform.toast(errorText(error)));
   }
 
   browserClosed(): void {

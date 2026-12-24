@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { Wallet, toBeHex, verifyMessage, verifyTypedData, zeroPadValue } from 'ethers';
+import { Transaction, Wallet, toBeHex, verifyMessage, verifyTypedData, zeroPadValue } from 'ethers';
+import { isSameTx } from '../src/app/wallet-home.ts';
 import { AGENT_TYPES, L1_DOMAIN, actionHash, bigBlocksAction } from '../src/hypercore.ts';
 import { TRANSFER_TOPIC } from '../src/chain.ts';
 import { DEXES } from '../src/dexes.ts';
@@ -65,13 +66,15 @@ test('only aero.xyz and its subdomains over https get the wallet', async () => {
   assert.equal(answer.result, undefined);
 });
 
-test('the site list of the browser bar (BrowserPane.java) has only sites with the wallet, and every DEX', async () => {
+test('the pages with the wallet are the same in the app and in the browser (BrowserPane.java), and every DEX is one', () => {
   const java = readFileSync(new URL('../android/app/src/main/java/de/aerobot/rebalancer/BrowserPane.java', import.meta.url), 'utf8');
-  const list = java.slice(java.indexOf('SITES = {'), java.indexOf('};', java.indexOf('SITES = {')));
-  const urls = [...list.matchAll(/"(https:[^"]+)"/g)].map((match) => match[1]!);
-  assert.ok(urls.length >= 11, list);
-  for (const url of urls) assert.equal(isWalletOrigin(new URL(url).origin), true, url);
-  for (const dex of Object.values(DEXES)) assert.ok(urls.some((url) => new URL(url).origin === new URL(dex.url).origin), dex.name);
+  const origins = [...java.slice(java.indexOf('ORIGINS ='), java.indexOf('EVERYWHERE')).matchAll(/"(https:[^"]+)"/g)].map((match) => match[1]!.replace('*.', 'app.'));
+  assert.ok(origins.length >= 40, String(origins.length));
+  for (const origin of origins) assert.equal(isWalletOrigin(origin), true, origin);
+  const hosts = [...java.slice(java.indexOf('static boolean isWalletSite'), java.indexOf('private boolean hasWallet')).matchAll(/host\.equals\("([^"]+)"\)/g)].map((match) => `https://${match[1]}`);
+  for (const host of hosts) assert.ok(isWalletOrigin(host) && origins.includes(host), host);
+  assert.equal(new Set(hosts).size + 1, new Set(origins).size, 'und die Seiten unter aero.xyz');
+  for (const dex of Object.values(DEXES)) assert.ok(origins.includes(new URL(dex.url).origin), dex.name);
 });
 
 test('accounts: the wallet of the app, none before it is set up', async () => {
@@ -259,4 +262,55 @@ test("Hyperliquid's actions from a page: the block switch is named, any other on
   const other = await sign({ type: 'order', orders: [] });
   assert.match(other.lines.join(' '), /Aktion auf Hyperliquid/);
   assert.match(other.warning ?? '', /jede Aktion auf deinem Hyperliquid-Konto/);
+});
+
+const VICTIM = signer.address;
+const THIEF = '0x000000000000000000000000000000000000dEaD';
+const TOKEN = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+const signTyped = (wallet: BrowserWallet, primaryType: string, types: Record<string, { name: string; type: string }[]>, message: object, domain: object = { name: 'Seaport', version: '1.6', chainId: 8453, verifyingContract: THIEF }) =>
+  wallet.handle(AERO, 'eth_signTypedData_v4', [VICTIM, JSON.stringify({ domain, primaryType, types, message })]);
+
+test('signatures: an order that gives everything away for nothing says so first', async () => {
+  const { wallet, asked } = setup();
+  const item = [{ name: 'itemType', type: 'uint8' }, { name: 'token', type: 'address' }, { name: 'identifierOrCriteria', type: 'uint256' }, { name: 'startAmount', type: 'uint256' }, { name: 'endAmount', type: 'uint256' }];
+  const types = { OrderComponents: [{ name: 'offerer', type: 'address' }, { name: 'offer', type: 'OfferItem[]' }, { name: 'consideration', type: 'ConsiderationItem[]' }], OfferItem: item, ConsiderationItem: [...item, { name: 'recipient', type: 'address' }] };
+  const offer = [{ itemType: 2, token: TOKEN, identifierOrCriteria: '7', startAmount: '1', endAmount: '1' }];
+  const paid = (recipient: string, amount: string) => [{ itemType: 0, token: '0x0000000000000000000000000000000000000000', identifierOrCriteria: '0', startAmount: amount, endAmount: amount, recipient }];
+  await signTyped(wallet, 'OrderComponents', types, { offerer: VICTIM, offer, consideration: paid(THIEF, '1') });
+  assert.match(asked[0]!.warning!, /^ACHTUNG: Du würdest alles Genannte verschenken/);
+  assert.ok(asked[0]!.lines.some((line) => /^Du gibst: NFT #7 von 0x8335/.test(line)), asked[0]!.lines.join(' | '));
+  assert.ok(asked[0]!.lines.includes('Du bekommst: nichts'));
+  // a real sale: what comes is named, and that somebody else can carry it out
+  await signTyped(wallet, 'OrderComponents', types, { offerer: VICTIM, offer, consideration: paid(VICTIM, '2000000000000000000') });
+  assert.ok(asked[1]!.lines.includes('Du bekommst: 2 ETH'), asked[1]!.lines.join(' | '));
+  assert.match(asked[1]!.warning!, /^Das ist ein Verkaufsauftrag/);
+});
+
+test('signatures: a swap order whose proceeds go to somebody else, or without a least amount', async () => {
+  const { wallet, asked } = setup();
+  const types = { Order: ['sellToken', 'buyToken', 'receiver'].map((name) => ({ name, type: 'address' })).concat(['sellAmount', 'buyAmount'].map((name) => ({ name, type: 'uint256' }))) };
+  await signTyped(wallet, 'Order', types, { sellToken: TOKEN, buyToken: TOKEN, receiver: THIEF, sellAmount: '5', buyAmount: '0' }, { name: 'Gnosis Protocol', chainId: 8453, verifyingContract: THIEF });
+  assert.match(asked[0]!.warning!, /geht an eine andere Adresse \(0x0{36}dEaD\)\. ACHTUNG: Der Auftrag verlangt keinen Mindestbetrag/);
+});
+
+test('signatures: a hash nobody can read and an unknown structure are warned about', async () => {
+  const { wallet, asked } = setup();
+  await wallet.handle(AERO, 'personal_sign', [`0x${'9c'.repeat(32)}`, VICTIM]);
+  assert.match(asked[0]!.warning!, /Unlesbare Prüfsumme/);
+  await signTyped(wallet, 'Anything', { Anything: [{ name: 'x', type: 'uint256' }] }, { x: '1' });
+  assert.match(asked[1]!.warning!, /Diese Unterschrift kann ein Auftrag sein/);
+  // a sign-in in plain words stays without a warning
+  await wallet.handle(AERO, 'personal_sign', ['Willkommen bei Aero', VICTIM]);
+  assert.equal(asked[2]!.warning, undefined);
+});
+
+test('a transfer is replaced only when the node tells the truth about the old one', async () => {
+  const raw = await signer.signTransaction({ type: 2, chainId: 8453n, nonce: 7, to: TOKEN, value: 5n, data: '0x1234', gasLimit: 50_000n, maxFeePerGas: 9n, maxPriorityFeePerGas: 2n });
+  const tx = Transaction.from(raw);
+  const told = { type: '0x2', nonce: '0x7', to: TOKEN, value: '0x5', input: '0x1234', gas: '0xc350', maxFeePerGas: '0x9', maxPriorityFeePerGas: '0x2', accessList: [], r: tx.signature!.r, s: tx.signature!.s, yParity: `0x${tx.signature!.yParity}` };
+  assert.equal(isSameTx(told, tx.hash!, '8453', VICTIM), true);
+  assert.equal(isSameTx({ ...told, r: `0x${BigInt(tx.signature!.r).toString(16)}` }, tx.hash!, '8453', VICTIM), true, 'ohne führende Nullen');
+  for (const lie of [{ to: THIEF }, { value: '0x6' }, { input: '0x' }, { nonce: '0x8' }, { to: undefined }]) assert.equal(isSameTx({ ...told, ...lie }, tx.hash!, '8453', VICTIM), false, JSON.stringify(lie));
+  assert.equal(isSameTx(told, tx.hash!, '1', VICTIM), false);
+  assert.equal(isSameTx(told, tx.hash!, '8453', THIEF), false);
 });

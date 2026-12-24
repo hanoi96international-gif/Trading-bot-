@@ -256,6 +256,8 @@ interface TokenInfo {
 interface Described {
   lines: string[];
   warnings: string[];
+  /** A call to a contract the app does not know: only the preview says what it does. */
+  unknown?: boolean;
 }
 
 export class BrowserWallet {
@@ -474,7 +476,7 @@ export class BrowserWallet {
       money,
     );
     const lines = [...described.lines, ...moved];
-    const warnings = [...described.warnings, ...(await this.previewWarnings(provider, engine.address, played, to, data, described.lines.length > 0))];
+    const warnings = [...described.warnings, ...(await this.previewWarnings(provider, engine.address, played, to, data, !described.unknown))];
     if (value > 0n) lines.push(`Betrag: ${formatAmount(value, 18)} ${gasSymbol}`);
     lines.push(`Netzwerk: ${chainLabel(chainId)}`, `An: ${to}`, `Gas: höchstens ${formatAmount(gasLimit * maxFee, 18)} ${gasSymbol}`);
     if (blockSwitch) {
@@ -724,6 +726,7 @@ export class BrowserWallet {
     }
     const known = names[to];
     out.lines.push(`Aufruf an ${known ?? 'einen Vertrag'} (Funktion ${data.slice(0, 10)})`);
+    out.unknown = !known;
     if (!known) out.warnings.push('Die App kennt diesen Vertrag nicht. Nur bestätigen, wenn du diese Aktion gerade auf der Seite ausgelöst hast.');
     return out;
   }
@@ -843,7 +846,8 @@ export class BrowserWallet {
     if (signIn && !sameSite) {
       warning = `Die Anmeldung gilt einer anderen Seite (${signIn[1]}).`;
     }
-    if (text === undefined) warning = 'Unlesbare Daten. Nur bestätigen, wenn du das gerade auf der Seite ausgelöst hast.';
+    // 32 bytes nobody can read may be the hash of an order or a transaction: a signature under it is a blank cheque
+    if (text === undefined) warning = bytes.length === 32 ? 'Unlesbare Prüfsumme: Dahinter kann sich ein Verkauf deiner Token verstecken. Keine seriöse Seite braucht das zum Anmelden, lehn im Zweifel ab.' : 'Unlesbare Daten. Nur bestätigen, wenn du das gerade auf der Seite ausgelöst hast.';
     await this.ask({ title: 'Nachricht signieren?', lines, warning, action: 'Signieren' });
     return engine.signerOn(this.provider(this.chainId)).signMessage(bytes);
   }
@@ -885,13 +889,64 @@ export class BrowserWallet {
       }
     } else {
       lines.push(`${typed.primaryType} für ${String(domain.name ?? 'unbekannt')}`);
-      lines.push(...clip(JSON.stringify(message, null, 1), 900).split('\n'));
+      const order = await this.describeOrder(provider, engine.address, message);
+      lines.push(...order.lines, ...clip(JSON.stringify(message, null, 1), order.lines.length ? 300 : 900).split('\n'));
+      warnings.push(...order.warnings);
+      // what is signed here needs no transaction any more: whoever has it can use it
+      if (!order.warnings.length && domain.verifyingContract !== undefined) {
+        warnings.push('Diese Unterschrift kann ein Auftrag sein (zum Beispiel ein Verkauf). Wer sie hat, kann sie ohne dich einlösen. Nur unterschreiben, wenn du genau das gerade auf der Seite ausgelöst hast.');
+      }
     }
     lines.push(`Netzwerk: ${core ? 'Hyperliquid' : chainLabel(this.chainId)}`);
     if (domain.verifyingContract && !core) lines.push(`Vertrag: ${String(domain.verifyingContract)}`);
     await this.ask({ title: 'Daten signieren?', lines, warning: warnings.join(' ') || undefined, action: 'Signieren' });
     this.notePermit(domain, message);
     return engine.signerOn(provider).signTypedData(domain as never, types, message);
+  }
+
+  /**
+   * What an order to sign gives away and brings, for the usual kinds (Seaport's offer and consideration, and orders that
+   * name a selling and a buying token): a wallet is emptied with an order that sells everything for nothing.
+   */
+  private async describeOrder(provider: JsonRpcApiProvider, account: string, message: Record<string, unknown>): Promise<Described> {
+    const out: Described = { lines: [], warnings: [] };
+    const text = (value: unknown) => (typeof value === 'string' && isAddress(value) ? getAddress(value) : undefined);
+    const big = (value: unknown): bigint | undefined => {
+      try {
+        return value === undefined || value === null ? undefined : BigInt(String(value));
+      } catch {
+        return undefined;
+      }
+    };
+    const words = async (token: string | undefined, amount: bigint | undefined, nft?: bigint): Promise<string> => {
+      if (nft !== undefined) return `NFT #${nft} von ${token ?? '?'}`;
+      if (!token || BigInt(token) === 0n) return `${formatAmount(amount ?? 0n, 18)} ${chainInfo(this.chainId)?.gasSymbol ?? 'ETH'}`;
+      const meta = await this.token(provider, token);
+      return `${amount !== undefined && amount >= UNLIMITED ? 'alle' : formatAmount(amount ?? 0n, meta.decimals)} ${meta.symbol}`;
+    };
+    if (Array.isArray(message.offer) && Array.isArray(message.consideration)) {
+      // Seaport: itemType 0 coin, 1 token, 2 and more NFTs
+      const item = (entry: Record<string, unknown>) => words(text(entry.token), big(entry.startAmount), Number(entry.itemType) >= 2 ? big(entry.identifierOrCriteria) : undefined);
+      const offered = (message.offer as Record<string, unknown>[]).slice(0, 8);
+      const mine = (message.consideration as Record<string, unknown>[]).filter((entry) => text(entry.recipient) === account).slice(0, 8);
+      if (offered.length) out.lines.push(`Du gibst: ${(await Promise.all(offered.map(item))).join(' + ')}`);
+      out.lines.push(mine.length ? `Du bekommst: ${(await Promise.all(mine.map(item))).join(' + ')}` : 'Du bekommst: nichts');
+      out.warnings.push('Das ist ein Verkaufsauftrag. Mit deiner Unterschrift kann ihn jeder ohne dich ausführen.');
+      if (offered.length && !mine.some((entry) => (big(entry.startAmount) ?? 0n) > 0n)) out.warnings.unshift('ACHTUNG: Du würdest alles Genannte verschenken. So leeren Betrüger Wallets.');
+      return out;
+    }
+    const sell = text(message.sellToken) ?? text(message.makerAsset) ?? text(message.makerToken) ?? text(message.inputToken);
+    if (sell) {
+      const buy = text(message.buyToken) ?? text(message.takerAsset) ?? text(message.takerToken) ?? text(message.outputToken);
+      out.lines.push(`Du gibst: ${await words(sell, big(message.sellAmount) ?? big(message.makingAmount) ?? big(message.makerAmount) ?? big(message.inputAmount))}`);
+      const least = big(message.buyAmount) ?? big(message.takingAmount) ?? big(message.takerAmount) ?? big(message.outputAmount);
+      out.lines.push(buy ? `Du bekommst mindestens: ${await words(buy, least)}` : 'Du bekommst: steht nicht im Auftrag');
+      const receiver = text(message.receiver) ?? text(message.recipient);
+      if (receiver && BigInt(receiver) !== 0n && receiver !== account) out.warnings.push(`ACHTUNG: Der Erlös geht an eine andere Adresse (${receiver}).`);
+      if (!least) out.warnings.push('ACHTUNG: Der Auftrag verlangt keinen Mindestbetrag.');
+      out.warnings.push('Das ist ein Tauschauftrag. Mit deiner Unterschrift kann ihn jemand ohne dich ausführen.');
+    }
+    return out;
   }
 
   /** A signed permit lets its spender take tokens like an approval: noted for the list of approvals. */
