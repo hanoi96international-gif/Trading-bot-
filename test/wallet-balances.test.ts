@@ -6,7 +6,7 @@ import { ERC20_ABI } from '../src/abis.ts';
 import { TRANSFER_TOPIC } from '../src/chain.ts';
 import { IncomingWatch } from '../src/app/incoming.ts';
 import { memoryStorage } from '../src/app/platform.ts';
-import { WalletHome } from '../src/app/wallet-home.ts';
+import { type WalletBalances, WalletHome, shownTotal, withoutText } from '../src/app/wallet-home.ts';
 import { knownStables, knownTokens } from '../src/prices.ts';
 
 const ME = '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045';
@@ -132,4 +132,22 @@ test('received: only what others sent; own swaps, NFTs, empty transfers and name
   assert.deepEqual(await wallet.received('8453', 701, 1300), [{ token: USDC, amount: 33n }]);
   assert.deepEqual(asked, { topics: [TRANSFER_TOPIC, null, zeroPadValue(ME, 32)], fromBlock: 701, toBlock: 1300 });
   assert.deepEqual(await wallet.received('8453', 5, 4), []);
+});
+
+test('shownTotal: no "0,00 $" over a wallet whose prices are missing, and the sum names what it leaves out', () => {
+  const wallet = (...tokens: [string, bigint, number?][]): WalletBalances => ({
+    tokens: tokens.map(([symbol, amount, usd]) => ({ chainId: '8453', symbol, decimals: 18, amount, ...(usd !== undefined ? { usd } : {}) })),
+    totalUsd: tokens.reduce((sum, [, , usd]) => sum + (usd ?? 0), 0),
+    failed: [],
+    read: ['8453'],
+    updatedAt: 1,
+  });
+  assert.deepEqual(shownTotal(wallet(['ETH', 5n])), { without: ['ETH (Base)'] });
+  assert.deepEqual(shownTotal(wallet(['ETH', 5n, 12], ['ABC', 3n])), { usd: 12, without: ['ABC (Base)'] });
+  assert.deepEqual(shownTotal(wallet(['ETH', 5n, 12], ['ABC', 3n]), (token) => token.symbol === 'ABC'), { usd: 12, without: [] });
+  // nothing held: that is a real zero
+  assert.deepEqual(shownTotal(wallet()), { usd: 0, without: [] });
+  assert.deepEqual(shownTotal(wallet(['ETH', 0n])), { usd: 0, without: [] });
+  assert.equal(withoutText([]), '');
+  assert.equal(withoutText(['A', 'B', 'C', 'D', 'E']), 'Nicht in der Summe, weil gerade kein Kurs da ist: A, B, C und 2 weitere.');
 });

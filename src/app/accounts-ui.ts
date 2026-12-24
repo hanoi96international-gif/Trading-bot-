@@ -9,7 +9,7 @@ import { tokenAvatar } from './logos.ts';
 import type { KeyValueStorage } from './platform.ts';
 import type { Trader } from './trader.ts';
 import { WalletHistory } from './wallet-history.ts';
-import { type WalletBalances, type WalletHome, type WalletToken, formatAmount } from './wallet-home.ts';
+import { type WalletBalances, type WalletHome, type WalletToken, formatAmount, shownTotal, withoutText } from './wallet-home.ts';
 
 /** What "Senden" and "Tauschen" act with: the bot's account or the further one that is chosen. */
 export interface Purse {
@@ -113,6 +113,7 @@ export class AccountsView {
     const { balances } = side;
     const failed = !balances && side.failedAt > 0;
     const unread = failed ? '–' : '…';
+    const total = balances && shownTotal(balances, (token) => this.hooks.isHidden(token));
     const quick = (name: 'down' | 'up' | 'swap' | 'globe', label: string, onclick: () => void) =>
       h('button', { type: 'button', class: `quick quick-${name}`, onclick }, h('span', { class: 'quick-icon' }, icon(name)), h('span', { class: 'quick-label' }, label));
     return h(
@@ -124,7 +125,8 @@ export class AccountsView {
         h('span', { class: 'label' }, `Guthaben von ${side.account.name}`),
         h('span', { class: 'small muted' }, side.loading ? 'liest …' : balances ? `Stand ${time(balances.updatedAt)}` : failed ? 'nicht lesbar, neuer Versuch läuft' : ''),
       ),
-      h('div', { class: 'wallet-total' }, balances ? money(balances.totalUsd) : unread),
+      h('div', { class: 'wallet-total' }, total ? (total.usd !== undefined ? money(total.usd) : '–') : unread),
+      total?.without.length ? h('p', { class: 'small muted wallet-without' }, withoutText(total.without)) : null,
       h(
         'div',
         { class: 'quick-actions' },
@@ -170,7 +172,8 @@ export class AccountsView {
           'ul',
           { class: 'accounts-list' },
           ...accounts.list().map((account) => {
-            const worth = account.bot ? undefined : this.purses.get(account.address)?.balances?.totalUsd;
+            const known = account.bot ? undefined : this.purses.get(account.address)?.balances;
+            const worth = known && shownTotal(known).usd;
             return h(
               'li',
               { class: `account-row${account.address === active ? ' active' : ''}` },
@@ -297,12 +300,24 @@ export class AccountsView {
     );
   }
 
+  /** What to say of the money on an account before it is removed: also without a price, and when nobody could look. */
+  private moneyOn(account: Account): string {
+    const balances = this.purses.get(account.address)?.balances;
+    if (!balances) return 'Ob Geld darauf liegt, hat die App noch nicht gelesen. Wähle das Konto erst einmal aus und sieh nach.';
+    const held = balances.tokens.filter((token) => token.amount > 0n);
+    const { usd, without } = shownTotal(balances);
+    const unread = balances.failed.length ? ` Nicht gelesen: ${balances.failed.join(', ')}.` : '';
+    if (!held.length) return unread && `Auf den gelesenen Chains liegt nichts.${unread}`;
+    const coins = without.length ? `${usd !== undefined ? 'dazu ' : ''}${without.slice(0, 3).join(', ')} ohne Kurs` : '';
+    return `Darauf liegen ${[usd !== undefined ? money(usd) : '', coins].filter(Boolean).join(', ')}.${unread}`;
+  }
+
   private removeDialog(account: Account): void {
-    const worth = this.purses.get(account.address)?.balances?.totalUsd;
+    const warning = this.moneyOn(account);
     this.hooks.openDialog(
       `${account.name} entfernen?`,
       [
-        worth !== undefined && worth > 0 ? h('p', { class: 'alert bad' }, `Darauf liegen ${money(worth)}.`) : null,
+        warning ? h('p', { class: 'alert bad' }, warning) : null,
         h(
           'p',
           {},

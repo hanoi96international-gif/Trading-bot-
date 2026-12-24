@@ -196,7 +196,7 @@ import {
   keyLabel,
   parseAmount,
 } from './trader.ts';
-import { SendError, type WalletBalances, type WalletToken, WalletHome, formatAmount, pastNodes } from './wallet-home.ts';
+import { SendError, type WalletBalances, type WalletToken, WalletHome, formatAmount, pastNodes, shownTotal, withoutText } from './wallet-home.ts';
 import { type WalletTx, WalletHistory } from './wallet-history.ts';
 import { type AppSettings, type ContractSettings, type RangeSetting, ValidationError, cleanJupiterKey, cleanRelayKey, dexChainIds, knownChainIds, maxGasOf, slotDex } from './settings.ts';
 
@@ -3336,12 +3336,16 @@ export class AppUi {
     const vaults = this.vaultView.holdings();
     const vaultUsd = this.vaultView.holdingsUsd();
     const solanaUsd = this.solanaView.totalUsd();
-    const total = balances ? balances.totalUsd + holdings.usd + vaultUsd + (solanaUsd ?? 0) + (coreUsd ?? 0) : undefined;
+    const inWallet = balances && shownTotal(balances, (token) => this.hiddenTokens.has(token));
+    const besides = holdings.usd + vaultUsd + (solanaUsd ?? 0) + (coreUsd ?? 0);
+    const total = balances ? balances.totalUsd + besides : undefined;
+    // (tokens without any price and nothing else: "0,00 $" would be wrong)
+    const nothingPriced = inWallet !== undefined && inWallet.usd === undefined && !(besides > 0);
     this.recordWorth(status, holdings.rows);
     const split = h(
       'div',
       { class: 'wallet-split' },
-      h('span', { class: 'split-part' }, h('span', { class: 'muted' }, 'Wallet '), h('strong', {}, balances ? money(balances.totalUsd) : unread)),
+      h('span', { class: 'split-part' }, h('span', { class: 'muted' }, 'Wallet '), h('strong', {}, inWallet ? (inWallet.usd !== undefined ? money(inWallet.usd) : '–') : unread)),
       holdings.rows.length
         ? h('span', { class: 'split-part' }, h('span', { class: 'muted' }, 'Positionen '), h('strong', {}, money(holdings.usd)))
         : null,
@@ -3391,7 +3395,8 @@ export class AppUi {
       'section',
       { class: 'card wallet-card' },
       h('div', { class: 'wallet-head' }, h('span', { class: 'label' }, 'Gesamtguthaben'), h('span', { class: 'small muted' }, state)),
-      h('div', { class: 'wallet-total' }, total !== undefined ? money(total) : unread),
+      h('div', { class: 'wallet-total' }, nothingPriced ? '–' : total !== undefined ? money(total) : unread),
+      inWallet?.without.length ? h('p', { class: 'small muted wallet-without' }, withoutText(inWallet.without)) : null,
       balances && this.solanaView.unpriced ? h('p', { class: 'small warning' }, 'Ohne das Solana-Wallet: Dessen Kurse sind gerade nicht lesbar.') : null,
       this.worthBox(),
       split,

@@ -2847,6 +2847,11 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   await until('Guthaben des zweiten Kontos', async () => /ETH/.test(await sideCard.innerText()) && !/liest …/.test(await sideCard.innerText()), 60);
   assert.equal(await page.locator('section.wallet-card').count(), 1, 'nur die Karte des gewählten Kontos');
   assert.ok(unpackKeys((await storage()).__tresor!).accounts?.[0]?.evm === second.privateKey, 'Schlüssel nur im Tresor');
+  // its coins have no price here yet: that is no total of 0,00 $
+  if (/\n–\n/.test(await sideCard.locator('.wallet-tokens').innerText())) {
+    assert.ok(!/^0,00/.test(await sideCard.locator('.wallet-total').innerText()), 'keine 0,00 $ über einem vollen Konto');
+    assert.match(await sideCard.locator('.wallet-without').innerText(), /kein Kurs da ist: .*ETH \(Base\)/);
+  }
   await shot('60-konto-2');
   // the bot's account sends to it: offered as an own account, no warning
   await page.locator('.account-pill').click();
@@ -3122,6 +3127,7 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   await dialog.getByRole('button', { name: 'Sparkonto bearbeiten' }).click();
   await dialog.getByRole('button', { name: 'Aus der App entfernen' }).click();
   await dialog.getByText('Ohne seinen privaten Schlüssel kommt niemand mehr daran').waitFor();
+  assert.match(await dialog.locator('.alert.bad').innerText(), /^Darauf liegen .*(\$|ohne Kurs)/, 'gewarnt, dass Geld darauf liegt');
   await dialog.getByRole('button', { name: 'Entfernen', exact: true }).click();
   await until('Konto entfernt', async () => (await page.locator('.side-account').count()) === 0, 10);
   assert.equal(unpackKeys((await storage()).__tresor!).accounts, undefined);

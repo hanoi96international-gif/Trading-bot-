@@ -78,6 +78,26 @@ export interface WalletBalances {
   updatedAt: number;
 }
 
+/**
+ * The sum as it may be shown. Without a price for anything that is held there is none: "0,00 $" over a full wallet is a
+ * wrong number. `without` names what the sum leaves out, for lack of a price ("ETH (Base)").
+ */
+export function shownTotal(balances: WalletBalances, isHidden: (token: WalletToken) => boolean = () => false): { usd?: number; without: string[] } {
+  const held = balances.tokens.filter((token) => token.amount > 0n);
+  const priced = held.some((token) => token.usd !== undefined);
+  return {
+    ...(priced || !held.length ? { usd: balances.totalUsd } : {}),
+    without: held.filter((token) => token.usd === undefined && !isHidden(token)).map((token) => `${token.symbol} (${chainLabel(token.chainId)})`),
+  };
+}
+
+/** The line under a sum about what it leaves out; empty when it is whole. */
+export function withoutText(without: readonly string[]): string {
+  if (!without.length) return '';
+  const more = without.length - 3;
+  return `Nicht in der Summe, weil gerade kein Kurs da ist: ${without.slice(0, 3).join(', ')}${more > 0 ? ` und ${more} weitere` : ''}.`;
+}
+
 export interface SendRequest {
   chainId: string;
   /** Token contract, or undefined for the gas coin. */
