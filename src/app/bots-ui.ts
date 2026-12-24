@@ -89,6 +89,8 @@ import { DEFAULT_SLIPPAGE } from './trader.ts';
 import type { WalletHome, WalletToken } from './wallet-home.ts';
 
 export interface BotsViewHooks {
+  /** A card that could not be drawn: the reason goes into the log. */
+  broken(what: string, error: unknown): void;
   runner: BotRunner;
   settings: AppSettings;
   wallet: WalletHome;
@@ -255,11 +257,12 @@ export class BotsView {
       return this.botCard(bot, this.hooks.runner.state(bot.id));
     } catch (error) {
       const name = BOT_KIND_NAMES[bot.kind];
+      this.hooks.broken(name, error);
       return h(
         'section',
         { class: 'card broken' },
         h('h2', {}, name),
-        h('p', { class: 'error small' }, `Dieser Bot lässt sich nicht anzeigen (${(error as Error).message}). Die anderen laufen weiter.`),
+        h('p', { class: 'error small' }, 'Dieser Bot lässt sich nicht anzeigen. Die anderen laufen weiter, der Grund steht im Protokoll (Reiter Verlauf).'),
         h('button', { type: 'button', class: 'danger', onclick: () => this.hooks.confirm(`${name} löschen?`, 'Der Bot und sein Verlauf werden aus der App entfernt. Was er gekauft hat, bleibt im Wallet.', 'Löschen', () => this.hooks.runner.remove(bot.id)) }, 'Löschen'),
       );
     }

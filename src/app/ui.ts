@@ -1136,6 +1136,7 @@ export class AppUi {
       changed: () => this.update(true),
     });
     this.botsView = new BotsView({
+      broken: (what, error) => this.reportBroken(what, error),
       proven,
       runner: this.bots,
       settings: hooks.settings,
@@ -1862,7 +1863,7 @@ export class AppUi {
       return build();
     } catch (error) {
       this.reportBroken(what, error);
-      return h('section', { class: 'card broken' }, h('h2', {}, what), h('p', { class: 'error small' }, `Lässt sich gerade nicht anzeigen (${errorText(error)}). Der Rest der App läuft weiter.`));
+      return h('section', { class: 'card broken' }, h('h2', {}, what), h('p', { class: 'error small' }, 'Lässt sich gerade nicht anzeigen. Der Rest der App läuft weiter, der Grund steht im Protokoll (Reiter Verlauf).'));
     }
   }
 
@@ -1877,7 +1878,7 @@ export class AppUi {
         { class: 'card broken' },
         h('h2', {}, 'Diese Seite lässt sich gerade nicht anzeigen'),
         h('p', {}, 'Dein Geld und deine Schlüssel sind davon nicht betroffen. Die anderen Reiter gehen weiter.'),
-        h('p', { class: 'small muted' }, errorText(error)),
+        h('p', { class: 'small muted' }, 'Der Grund steht im Protokoll (Reiter Verlauf).'),
         h('button', { type: 'button', class: 'primary', onclick: () => this.hooks.platform.restart() }, 'App neu laden'),
       ),
     ];
@@ -1888,6 +1889,7 @@ export class AppUi {
     if (this.brokenTold === text) return;
     this.brokenTold = text;
     this.hooks.log.push('warnung', undefined, text);
+    this.hooks.log.flush();
   }
 
   /** Pulling the page down reads again, and the phone lets choices be felt. */

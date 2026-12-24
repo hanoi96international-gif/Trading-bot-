@@ -1504,7 +1504,7 @@ const pageFaults = async (): Promise<string[]> =>
     for (const node of document.querySelectorAll('body *')) {
       if (node.children.length || !seen(node) || node.closest('script, style, svg')) continue;
       const text = (node.textContent ?? '').trim();
-      if (/\b(NaN|undefined|Infinity)\b|\[object |\bnull\b(?!;)/.test(text) && !/über null/.test(text)) faults.push(`kein Wert: ${text.slice(0, 80)}`);
+      if (/\b(NaN|undefined|Infinity)\b|\[object |\bnull\b(?!;)/.test(text) && !/über null|lässt sich nicht anzeigen: /.test(text)) faults.push(`kein Wert: ${text.slice(0, 80)}`);
       if (/\b(\p{L}{4,}) \1\b/u.test(text)) faults.push(`doppeltes Wort: ${text.slice(0, 80)}`);
       if (/\bbis Block \d/.test(text) && !node.closest('.log')) faults.push(`Block statt Uhrzeit: ${text.slice(0, 80)}`);
       if (/(?<![\d.,#/v])0\.\d+ ?(ETH|WETH|USDC|SOL|\$|%)/.test(text)) faults.push(`Punkt statt Komma: ${text.slice(0, 80)}`);
@@ -6610,6 +6610,7 @@ console.log('\n=== Tresor beim Start nicht lesbar (Keystore noch nicht bereit) =
   await page.locator('.card.broken').getByText('Dieser Bot lässt sich nicht anzeigen').waitFor();
   assert.equal(await page.locator('.bots-card').count(), all - 1, 'die anderen Bots sind da');
   await shot('37b-bot-kaputt');
+  assert.match((await storage()).protokoll ?? '', /lässt sich nicht anzeigen: /, 'der Grund steht im Protokoll');
   await write(good);
   await page.reload();
   await gotoTab('Bots');
