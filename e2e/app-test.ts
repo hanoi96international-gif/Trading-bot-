@@ -1157,6 +1157,8 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
         { id: USDC_MINT, symbol: 'USDC', name: 'USD Coin', decimals: 6, tokenProgram: TOKEN_PROGRAM, usdPrice: 1, isVerified: true },
         { id: PAXG_SOL, symbol: 'PAXG', name: 'Paxos Gold', decimals: 8, tokenProgram: TOKEN_PROGRAM, usdPrice: 3600, liquidity: 120_000, isVerified: true },
         { id: GLDX_SOL, symbol: 'GLDx', name: 'Gold xStock', decimals: 8, tokenProgram: TOKEN_2022_PROGRAM, usdPrice: 336, liquidity: 450_000, isVerified: true },
+        // (the euro's second source: DexScreener refuses most of this test's tokens, then the app leaves it alone for a while)
+        { id: 'HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr', symbol: 'EURC', name: 'EURC', decimals: 6, tokenProgram: TOKEN_PROGRAM, usdPrice: 1.08, isVerified: true },
         { id: VTX_SOL, symbol: 'VTx', name: 'Vanguard Total World xStock', decimals: 8, tokenProgram: TOKEN_2022_PROGRAM, usdPrice: 140, isVerified: true },
         // NVDAx and SPYx (a real answer) for the tab "ETFs & Aktien"
         ...(rwaLive ? (JSON.parse(fixture('jupiter-tokens.json')) as { id: string; symbol: string }[]) : []),
