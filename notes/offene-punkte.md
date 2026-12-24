@@ -1,4 +1,4 @@
-# Offene Punkte (Stand 24.12.2026, nach 1.68.0)
+# Offene Punkte (Stand 24.12.2026, nach 1.69.0)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
@@ -8,14 +8,9 @@ Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 Keiner. Die fünf Punkte vom 23.12.2026 abends (Gewinn/Verlust, eigene Range, 25/50/75 %/Max, Kosten und APR im Formular, Karten wie bei EVM) sind mit
 1.68.0 erledigt. Regel des Nutzers seitdem: „Immer direkt mit fixen nicht liegen lassen“.
 
-**Vorgeschlagen am 23.12.2026, Antwort steht aus** (Frage des Nutzers: „Was fehlt noch damit die App perfekt ist?“):
-1. **Stablecoin-Wächter:** warnt, wenn ein Stablecoin deiner Positionen oder Bots vom Dollar abweicht, auf Wunsch mit Ausstieg.
-2. **Sparplan direkt für ETF- und Aktien-Token:** erledigt mit 1.67.0 (Nutzer: „Ja weitermachen“).
-3. **Betrieb ohne Handy** (eigener kleiner Rechner oder Server) und eine **Steuer-Übersicht**.
-
-4. **Angebote der Jupiter-Händler** (RFQ): Damit wären viele Fonds auf Solana kaufbar, die keinen Pool haben (VTx, AIQon, BOTZon, QTUMon,
-   DTCRon …; am 23.12.2026 kamen von 100 $ hin und zurück 99,45 bis 99,70 $ an). Entwurf mit strenger Prüfung der Transaktion in
-   `notes/aktien-etf/README.md`; ohne echtes Geld nicht prüfbar.
+**Entschieden am 24.12.2026** (Nutzer: „1, 2 und 4 umsetzt und 3 als vielleicht zurückstellen ;-7 verwerfen“, danach: „Vllt noch den rebalancer stop bot?“):
+Stablecoin-Wächter, Fonds bei den Händlern von Jupiter, Steuer-Übersicht und Verlust-Stop sind mit 1.69.0 gebaut. **Vielleicht später:** Betrieb ohne Handy
+(eigener kleiner Rechner oder Server); nicht von selbst anfangen. Verworfen: Kamino, weitere Chains, Merkl mit Anmeldung (Teil 6).
 
 „Sind alle ETFs, Körbe, Aktien enthalten?“ (23.12.2026) ist beantwortet und mit 1.66.3 ergänzt (`notes/aktien-etf/README.md`). „APR je Range überall nachrechnen“ und „Wert muss in Dollar angezeigt werden“ (beide 23.12.2026) sind mit 1.66.2 erledigt, die
 technischen Reste davon mit 1.66.3; was erst mit der Zeit prüfbar ist, steht in Teil 4.
@@ -35,6 +30,10 @@ Alle Schritte zum Mitmachen: `notes/anleitung-nutzer.md`.
 
 Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Kopien der Chains.
 
+- **Neu in 1.69.0:** (1) An einer Position auf „Schutz“: Steht unter „Verlust-Stop“ das richtige Ergebnis, passt es zur Karte? Mit „Ab jetzt“ und 10 % im Testmodus
+  anlegen. (2) Reiter Bots: Zeigt die Karte „Stablecoin-Wächter“ alle deine Dollar-Token mit Kurs? (3) Reiter Pools → „ETF & Aktien“ → „VTx“ → „Auf Solana kaufen“ mit
+  etwa 10 USDC: **Der einzige Teil, der nur mit echtem Geld prüfbar ist.** Klappt es nicht, den Text der Meldung schicken; es darf dann nichts fehlen. Danach zurück in USDC.
+  (4) Reiter Verlauf → „Steuer-Übersicht“: Kaufkurs eintragen, passen die Zahlen ungefähr?
 - **Neu in 1.68.0:** Reiter Positionen: Sieht eine Solana-Karte so aus wie eine EVM-Karte (Foto)? Dort „Range & APR“ öffnen, unten und oben
   verschieden eintragen, speichern. Klein auf Solana anlegen: 25 %, 50 %, „Max“ tippen, steht „Was es kostet“ gut sichtbar da? Direkt danach muss
   Gewinn/Verlust ein kleines Minus zeigen (die Kosten des Anlegens). Übersicht: Etwas einzahlen; unter dem Gesamtguthaben muss „Eingezahlt …“
@@ -108,15 +107,8 @@ Netz nicht mehr ständig neu. CLAUDE.md gekürzt (31 statt 480 KB, Rest in `note
 
 Geprüft, nicht nötig: Ernte-Bot auf Solana (Merkl hat kein Solana; Rewards der DEXe hängen an der Position).
 
-1. **Kamino auf Solana:** geprüft am 22.12.2026, es ginge über eine eigene Anbindung (Jupiter handelt die Anteile nicht). Der
-   Vault mit 8 % lässt gerade nichts abheben; Allez USDC zahlt 5,9 % gegen 4,3 % bei Jupiter Lend (16 $ im Jahr je 1.000 $),
-   USDG bringt keinen Vorteil. Empfehlung: nicht bauen, **Antwort steht aus** (`notes/kamino/README.md`).
-2. **Weitere Chains:** Ertrag der Pools am Tag laut DefiLlama (22.12.2026, nur DEXe, die der Code ohne neues Modell
-   könnte): Monad Uniswap V3 3,9 Tsd. $ (4,4 Mio. $ TVL), Sonic Shadow 1,7 Tsd. $, Linea Etherex 1,4 Tsd. $, Celo Uniswap
-   V3 1,3 Tsd. $; Scroll nichts. Wenig gegen Base oder die Robinhood Chain; braucht je Chain RPC, Adressen, Fork-Test.
-3. **Merkl „Subscribed“:** Kampagnen, bei denen man die V4-Position anmelden muss (sieben Pools mit TEL zu 100 $ am Tag).
-4. **Web-App:** LUTE von Alandale nicht abholbar (Server ohne CORS, ohne eigenen Server nicht lösbar).
-5. **Reste der APR-Prüfung** (`notes/apr-pruefung/README.md`): der gemerkte Zähler nach einem Tag live (`buecher.ts`, prüfbar ab dem
+1. **Web-App:** LUTE von Alandale nicht abholbar (Server ohne CORS, ohne eigenen Server nicht lösbar).
+2. **Reste der APR-Prüfung** (`notes/apr-pruefung/README.md`): der gemerkte Zähler nach einem Tag live (`buecher.ts`, prüfbar ab dem
    24.12.2026). Das Mittel über 30 Tage bleibt überall die Zahl der Quelle.
 
 Erledigt in 1.64.0: alle acht Vorschläge aus der Analyse vom 22.12.2026 („Alles umsetzen“): Verdienst je Position,
@@ -134,9 +126,12 @@ Hyperliquid-Aktionen an der echten Börse, Durchsicht des Codes von 1.64.0 (zwei
 Erledigt in 1.66.0: Aktien und fehlende Fonds (`notes/aktien-etf/README.md`), Risiko des Portfolio-Traders auf der Karte,
 Prüfung des Relay-Schlüssels, Bridge von Solana aus mit Schlüssel.
 
-6. **Suche nach Fables-Positionen auf einem neuen Gerät** dauert etwa 2,5 min, und dabei bleibt es (gemessen am 23.12.2026): Der Knoten der Robinhood
+3. **Suche nach Fables-Positionen auf einem neuen Gerät** dauert etwa 2,5 min, und dabei bleibt es (gemessen am 23.12.2026): Der Knoten der Robinhood
    Chain erlaubt 10 Mio. Blöcke nur für einen einzelnen Hook, für alle 13 zugleich nur 100.000, ohne Adresse nur 30.000; gebündelte
    Anfragen weist er mit 429 ab. Nicht noch einmal versuchen.
+
+Erledigt in 1.69.0: Stablecoin-Wächter, Verlust-Stop, 152 Fonds bei Händlern auf Solana (auch als Sparplan), Steuer-Übersicht, „Auflösen in Dollar“ auf Solana auch für Paare ohne
+Dollar-Token, Erlös im Ergebnis, wenn die App mitten im Auflösen endet.
 
 Erledigt in 1.68.0: Gewinn/Verlust gegen das wirkliche Vermögen geprüft und berichtigt, Gesamtguthaben ohne Einzahlungen im Gewinn, Solana-Karten und
 -Formulare wie auf den EVM-Chains, Solana-Positionen in Kurzliste und Verlauf der Übersicht.
@@ -161,6 +156,7 @@ bei Jupiter, Preis im Pool gegen den Markt vor dem Anlegen.
   nachgespielt (den Status echter Vorgänge gibt Relay nur mit Schlüssel heraus: mit dem Schlüssel des Nutzers prüfbar).
 - Privat senden (Ethereum, BNB Chain): Die echten Knoten antworten wie erwartet (`npm run check:privat`), ein echter Tausch darüber steht aus.
 - HLP: Der Server nahm die Signatur an (Wegwerf-Schlüssel ohne Konto), nie mit echtem Geld eingezahlt.
+- Händler auf Solana: Angebote und Prüfung sind an der echten Chain simuliert, abgeschickt (`/ultra/v1/execute`) nur nachgespielt.
 - Thena-Bonus in der APR (Bonus gerade 0).
 - Status echter Bridge-Vorgänge: `GET /intents/status/v3` antwortet zwar ohne Schlüssel, braucht aber die `requestId` aus dem
   Angebot. Versucht am 22.12.2026: Die Nummer in den Einzahlungen auf der Chain ist eine andere (Antwort „unknown“), und eine
@@ -172,6 +168,7 @@ bei Jupiter, Preis im Pool gegen den Markt vor dem Anlegen.
 
 ## 6. Entschieden, nicht bauen
 
+Nutzer, 24.12.2026: Kamino auf Solana (`notes/kamino/README.md`), weitere Chains (Monad, Sonic, Linea, Celo, Scroll), Merkl-Kampagnen mit Anmeldung („Subscribed“, TEL).
 Wartezeit bleibt 30 s (Nutzer, 21.12.2026); delta-neutrale Position, asymmetrische Range, Volatilitäts-Pause
 (gemessen, kein Plus); Neuaufstellen ohne Tausch, andere Regeln für Portfolio-Trader und Sparplan (22.12.2026, kein Plus); Arbitrage/MEV, Sniping, Copy-Trading, Grid-Trading; Hydrex, Alien Base, Arrowfarm, Metric;
 Uniswap-V4-Pools, deren Hook bei Ein- und Auszahlungen mitredet oder mehr als 3 % je Tausch nimmt; ETH/WETH-Pools. (V4-Pools mit den

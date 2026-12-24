@@ -1783,7 +1783,24 @@ Reiter „Verlauf“ → „Alle Transaktionen als Tabelle“: Die App schreibt 
 Chain, Vorgang, Token, Menge, Dollar-Kurs, Wert und Netzwerkgebühr auf, gelesen von der Chain, auch auf Solana und für
 Webseiten im Browser der App. „Als Tabelle speichern“ macht daraus eine CSV-Datei für Excel, LibreOffice oder ein
 Steuerprogramm, je Jahr oder alles. Trades auf Hyperliquid stehen nicht darin, und Transaktionen von vor 1.64.0 auch
-nicht. Die Tabelle ist keine Steuerberatung.
+nicht. Die Tabelle ist keine Steuerberatung. Ab 1.69.0 steht in der letzten Spalte der Euro-Kurs des Tages.
+
+### Steuer-Übersicht (ab 1.69.0)
+
+Reiter „Verlauf“ → „Steuer-Übersicht“: rechnet aus denselben Transaktionen das Jahr in Euro zusammen.
+
+- **Gewinne**, getrennt nach „bis 1 Jahr gehalten“ und „über 1 Jahr gehalten“ (in Deutschland steuerfrei), dazu der Teil aus Positionen;
+  **Erträge** (Gebühren, Rewards, Zinsen) mit dem Wert am Tag, an dem sie kamen; **Netzwerkgebühren**. Darunter, ob die Freigrenzen
+  (1.000 € für Verkäufe, 256 € für Erträge) erreicht sind.
+- **So wird gerechnet:** Zuerst gekauft gilt als zuerst verkauft (FIFO), über alle Chains; ETH und WETH sind derselbe Token. Jeder Tausch ist ein
+  Verkauf, auch der beim Rebalance. Positionen vorsichtig: Einzahlen verkauft beide Token, Entnehmen kauft sie neu; Gewinn ist, was über das
+  Eingezahlte hinaus zurückkommt, ein Verlust zählt erst beim Auflösen.
+- **Was die App nicht wissen kann, rät sie nicht:** Token, deren Kauf sie nicht kennt (vorher gekauft oder von außen eingezahlt), stehen getrennt
+  mit „Kaufkurs eintragen“, unklare Vorgänge unter „bitte selbst prüfen“. Für Vorgänge von vor 1.69.0 gilt ein Euro-Kurs, den du je Jahr
+  einstellen kannst; neuere haben den des Tages (aus den Pools des EURC auf Base).
+- „Steuer-Tabelle speichern“ schreibt jeden Verkauf mit Kaufdatum, Kosten und Gewinn in eine CSV-Datei.
+
+Das ist eine Rechenhilfe, keine Steuerberatung. Wie Positionen in Pools besteuert werden, ist nicht abschließend geklärt.
 
 ### Tagesbericht und Wächter (ab 1.64.0)
 
@@ -1943,6 +1960,13 @@ gehandelt, die es auf den anderen Chains kaum gibt (Nasdaq xStock QQQx mit 2,3 M
   Token-Konto darf einen neuen Bevollmächtigten oder Besitzer bekommen. Sonst lehnt sie ab.
 - **ETF oder Aktie auf Solana kaufen:** Im Reiter „Pools“ → „ETF & Aktien“ hat jeder Token mit Liquidität auf Solana den Knopf **„Auf
   Solana kaufen“**; er öffnet den Tausch mit dem Token als Ziel.
+- **Fonds ohne Pool: Händler (ab 1.69.0).** 152 Fonds und Metalle, die auf Solana keinen brauchbaren Pool haben, verkaufen Händler zu einem festen Preis,
+  darunter der **Welt-ETF VTx**, SPYon, TLTon und SGOVon (hin und zurück meist 0,3 %, VTx 0,85 %, gemessen am 24.12.2026). Auf der Karte steht „Solana:
+  Händler“. 55 davon (z. B. AIQon, BOTZon) handeln nur zu den Zeiten der US-Börse, Mo–Fr etwa 15:30 bis 22 Uhr. Die Händler zählen beim
+  Tausch auf Solana überall als vierte Quelle mit, also auch dort, wo sie besser sind als die Pools. „Kostet etwa …“ steht groß vor dem Tausch.
+  Ein Händlergeschäft hat zwei Unterschriften, der Händler zahlt die Gebühr des Netzes. Die App unterschreibt nur, wenn die Wallet in der
+  Transaktion genau in zwei Anweisungen vorkommt (Konto für den neuen Token anlegen, und der Handel mit genau diesen Beträgen), und simuliert
+  sie vorher. Kommt das Geschäft nicht zustande, geht nichts ab.
 
 - **Dollar verzinsen (ab 1.61.0):** Liegen mindestens 20 $ in USDC, USDT oder USDG in der Solana-Wallet, zeigt die Karte,
   was **Jupiter Lend** dafür zahlt (am 22.12.2026: USDG 6,3 %, USDC 4,2 %, USDT 3,3 % im Jahr). „Verzinsen“ öffnet den
@@ -2071,7 +2095,8 @@ Meteora):
   er, statt Fehler zu zählen: eine Meldung, „Zur Bridge“ an der Karte, neuer Blick alle 5 Minuten.
 - **Positions-Schutz:** „Schutz“ an der Karte (oder im Reiter Bots) löst auch eine Solana-Position auf, wenn der Kurs
   eines ihrer Token eine Grenze erreicht, und tauscht auf Wunsch alles in den anderen. Läuft gerade ein Rebalance, legt
-  der Bot keine neue Position mehr an. Der Tausch unterbleibt, wenn er mehr als 5 % unter dem Marktkurs läge.
+  der Bot keine neue Position mehr an. Der Tausch unterbleibt, wenn er mehr als 5 % unter dem Marktkurs läge. **Ab 1.69.0** auch als
+  **Verlust-Stop** (siehe Bots), und „Auflösen“ sowie „Alle Positionen auflösen“ tauschen auf Wunsch auch Paare ohne Dollar-Token in USDC.
 - **Sparplan, Kurs-Order und Gas-Wächter (ab 1.61.0)** und **Zins-Optimierer (ab 1.62.0)** laufen auch auf Solana,
   siehe den Abschnitt „… auf Solana“ unter Bots.
 - **Pool-Wechsler (ab 1.62.0):** zieht auch Solana-Positionen um, zwischen Orca, Raydium und Meteora, siehe
@@ -2243,12 +2268,38 @@ Verlauf der Wallet siehst du, ob sie durchging.
 | **Ernte-Bot** | holt Rewards von [Merkl](https://merkl.xyz) ab (Merkl zahlt sie für viele Pools und Vaults, z. B. Morpho) und tauscht sie in einen Stablecoin oder den Gas-Coin, oder behält sie. Vorher prüft er Merkls Stand am Vertrag (Root und bereits Abgeholtes) und simuliert das Abholen. Er holt ab, wenn zusammen mindestens der eingestellte Betrag offen ist (Standard 5 $); getauscht wird nur, was das Abholen gebracht hat. Scheitert ein Tausch mehrmals, bleibt der Reward im Wallet (ab 1.53.0; vorher scheiterte der Bot daran, bis er sich abschaltete) |
 | **Sparplan** | kauft regelmäßig für einen festen Betrag (stündlich bis alle 30 Tage), z. B. täglich 50 USDC in ETH. Der Betrag gilt in dem Token, mit dem gezahlt wird (mit USDC also in Dollar); das Formular nennt den Token, zeigt den Dollarwert und warnt, wenn er über „Höchstens je Aktion“ liegt (dann kauft der Bot je Kauf nur bis zum Limit). Vorgewählt sind der Stablecoin mit dem größten Guthaben zum Zahlen und der Gas-Coin zum Kaufen. Wahlweise nur bis zu einer Kaufgrenze und „Mehr bei Rücksetzern“: 1,5-fach, wenn der Kurs 10 % unter dem Schnitt von 30 Tagen liegt, halb so viel 20 % darüber (nachgerechnet: im Mittel 1 bis 2,5 % günstigerer Durchschnittskurs); reicht das Guthaben bei einem Rücksetzer nur für den normalen Betrag, kauft er ab 1.53.0 den normalen (vorher ließ er den Kauf ganz aus). **Ab 1.52.0:** die Karte nennt die nächste Abbuchung auf die Minute (Wochentag, Datum, Uhrzeit, Betrag in Dollar, Zeit bis dahin) und die drei Termine danach; im Formular „Erster Kauf“ bzw. „Nächster Kauf“ sofort, wie geplant oder zu einem Termin (Datum und Uhrzeit), danach im gewählten Abstand zur selben Uhrzeit. „Erinnerung vor dem Kauf“ (keine, 1, 3, 12 Stunden, 1 oder 3 Tage; neu und für ältere Sparpläne 12 Stunden bei täglichen Käufen) meldet den Kauf vorher mit dem freien Guthaben. Reicht das Guthaben nicht, meldet er das bis zu einen Tag vorher (auch ohne Erinnerung, höchstens alle 12 Stunden), die Karte zeigt „Guthaben reicht nicht“ und wie viel fehlt, die Übersicht einen Hinweis; sonst „Frei im Wallet: …, reicht für n Käufe (der letzte: …)“. Eine Änderung von Betrag, Modus oder Abstand lässt den geplanten Termin stehen (vorher begann der Plan neu und kaufte sofort) |
 | **Kurs-Order** | Kauf-Limit (kauft, sobald ein Token höchstens einen Preis kostet), Gewinnmitnahme, Stop-Loss, Trailing-Stop (verkauft, wenn der Kurs um x % unter seinen Höchstkurs seit dem Anlegen fällt) und Preisalarm über/unter (meldet sich nur). Ausgelöst wird erst, wenn die Bedingung zweimal hintereinander gilt (mindestens 10 Sekunden auseinander), mit Kursen, die höchstens 5 Sekunden alt sind. Was die Order bewegt, steht beim Auslösen fest; über dem Limit je Aktion geht sie in mehreren Teilen (Stop-Loss und Trailing-Stop ab 1.53.0 ohne auf das Limit des Tages zu warten) |
-| **Positions-Schutz** (ab 1.16.0) | schützt eine Position: Fällt der Kurs eines ihrer Token auf eine Grenze (oder, nachlaufend, um x % unter seinen Höchstkurs seit dem Anlegen), löst er die Position auf wie „Auflösen“ und tauscht auf Wunsch in den anderen Token des Paars. Solange die Bedingung gilt, wartet ein automatischer Rebalance (er würde den fallenden Token nachkaufen). Ohne eigene Limits, er handelt auch über der Gasgrenze |
+| **Positions-Schutz** (ab 1.16.0) | schützt eine Position: Fällt der Kurs eines ihrer Token auf eine Grenze (oder, nachlaufend, um x % unter seinen Höchstkurs seit dem Anlegen), löst er die Position auf wie „Auflösen“ und tauscht auf Wunsch in den anderen Token des Paars. Solange die Bedingung gilt, wartet ein automatischer Rebalance (er würde den fallenden Token nachkaufen). Ohne eigene Limits, er handelt auch über der Gasgrenze. **Ab 1.69.0** auch als **Verlust-Stop**, siehe unten |
 | **Pool-Wechsler** (ab 1.56.0) | zieht eine Position von selbst in einen klar besseren Pool desselben Paars auf derselben Chain um (andere Gebührenstufe oder anderer DEX), wenn der andere 24 Stunden lang klar mehr bringt und sich der Umzug nach Kosten deutlich lohnt; ab 1.57.0 auf Wunsch auch auf eine andere Chain (mit Relay); siehe unten |
 | **Gas-Wächter** | kauft auf den gewählten Chains Gas-Coin (ETH, BNB, POL, AVAX …, ab 1.61.0 auch SOL) nach, sobald er unter eine Untergrenze fällt (Standard 3 $, aufgefüllt bis 10 $), bezahlt mit dem Stablecoin, von dem am meisten im Wallet liegt |
 | **Portfolio-Trader** (ab 1.26.0) | Budget freigeben, den Rest macht er: kauft und verkauft große Coins (Standard BTC, ETH, BNB, AVAX, HYPE, LINK, AAVE, UNI, Gold) auf allen gewählten Chains nach einer gemessenen Trendregel; siehe unten |
 | **Funding-Carry** (ab 1.54.0) | hält einen Coin (BTC, ETH, HYPE, SOL) im Spot-Konto von HyperCore und shortet ihn gleich groß auf Hyperliquid: Der Kurs hebt sich auf, übrig bleibt das Funding, das die Longs den Shorts zahlen. Er nimmt den Coin, der in den letzten drei Wochen am meisten zahlte; siehe unten |
 | **Lern-Trader** (ab 1.25.0) | lernt aus über 300 bekannten Einstiegen, welcher bei einem Token nach Kosten wirklich etwas bringt, handelt nur den und steigt Level für Level auf („Road to Glory“). Echtes Geld erst ab Level „Trader“ und nur mit dem Budget, das du ihm zuweist; siehe unten |
+
+#### Verlust-Stop: raus, wenn die Position zu viel verliert (ab 1.69.0)
+
+Knopf „Schutz“ an der Position (EVM und Solana) oder Reiter Bots → „Positions-Schutz“ → Auslöser **„Verlust-Stop“**:
+
+- **Grenze:** 5, 10, 15, 20 % oder eine eigene Zahl. Es zählt das ganze Ergebnis der Position, wie es auf ihrer Karte steht: Kurse, Gebühren,
+  Rewards, alle Rebalances, Gas und Tauschkosten. Der bisherige Schutz schaut nur auf den Kurs eines Tokens.
+- **Ab wann:** ab Beginn der Position oder „Ab jetzt“. Positionen von vor 1.68.0 können beim Beginn ungenau sein, dann „Ab jetzt“. Das Formular
+  zeigt den Stand jetzt und nimmt keine Grenze an, die schon überschritten ist.
+- **Beim Auslösen:** Er löst die Position auf und tauscht alles in den Stablecoin des Paars, ohne einen im Paar in USDC (bzw. den Dollar-Token
+  der Chain). Danach stellt der Bot sie nicht mehr neu auf. Kosten: Gas und die Tauschgebühr, im Formular vorher geschätzt.
+- **Kein Fehlalarm:** Die Grenze muss bei zwei Prüfungen mit mindestens 75 Sekunden Abstand gelten; solange wartet ein Rebalance. Während eines
+  Rebalances und ohne aktuellen Wert zählt er nicht. Einen sicheren Schutz gibt es nicht: Fällt der Kurs in Minuten, ist der Verlust größer als die Grenze.
+
+#### Stablecoin-Wächter (ab 1.69.0)
+
+Karte im Reiter Bots, von Anfang an eingeschaltet, warnt nur: Er liest alle 5 Minuten den Kurs jedes Dollar-Tokens in deinen Positionen, Vaults
+und Wallets (ab 5 $).
+
+- Fällt einer mindestens 1 % unter 1 $ (einstellbar 0,5 bis 3 %), kommt eine Meldung, und auf der Übersicht steht eine rote Karte mit den betroffenen
+  Positionen und je einem Knopf „Auflösen in …“. Fällt er weiter, meldet er sich wieder, ebenso wenn er zurück ist.
+- **Zwei Quellen:** DexScreener und der tiefste Pool gegen einen anderen Dollar auf der Chain (auf Solana Jupiter). Sagt es nur eine, wartet er zehn
+  Minuten und löst nie von selbst auf. Token mit nur einer Quelle nennt die Karte.
+- **Auf Wunsch löst er auf** (ab 2, 3, 5 oder 10 %), nur bei zwei Quellen und zweimal hintereinander, und tauscht in den anderen Token der Position.
+  Sind beide unter 1 $, fragt er. Was frei im Wallet oder in Vaults liegt, verkauft er nie.
+- Solange ein Dollar-Token daneben liegt, rechnet die ganze App mit seinem wirklichen Kurs statt mit 1 $.
 
 #### Sparplan auf ETFs und Aktien (ab 1.67.0)
 
@@ -2267,7 +2318,7 @@ Chain handelt:
 - **Kein Kauf ins Blaue:** Automatisch kauft der Sparplan nur, wenn er den Kurs beider Token kennt und dieser zum Pool passt. Sonst wartet er und versucht
   es alle zehn Minuten wieder; mit „Vorher fragen“ entscheidest du. Auf Solana kauft er keinen Token, der mehr als 3 % jeder Bewegung behält.
 - Ein Token ist eine Forderung gegen seinen Emittenten, kein Fondsanteil wie beim Broker. **Für einen Welt-ETF geht der Sparplan nicht:** Vanguard
-  Total World (VTx) hat keinen Pool, ihn verkaufen nur Händler über Jupiter, und der MSCI World von Ondo (URTHon) ist nicht ausgegeben. Am nächsten kommt ein
+  Total World (VTx) hat keinen Pool; ab 1.69.0 kauft ihn der Sparplan auf Solana bei Händlern. Der MSCI World von Ondo (URTHon) ist nicht ausgegeben. Günstiger ist ein
   Token auf den S&P 500 (SPYx auf Solana: 0,01 % Verlust bei 100 $, IVVc auf Base).
 
 **Tauschen findet mehr Wege (ab 1.67.0), auch im Reiter „Swap“:** Uniswap-V4-Pools mit ungewöhnlicher Gebühr oder mit Hook zählen jetzt mit (Nebius auf der
@@ -3293,6 +3344,14 @@ gibt es seit 2026 Transaktionen der Version 1, mit 0 lehnt der Knoten sie ab) un
 eines Raydium-Pools, echte Antworten der Pool-Schnittstellen, der Bot auf einer nachgespielten Chain: Rebalance,
 Absturz mitten im Rebalance, Anlegen); im App-Test liegen die Konten von Orca im `SolanaMock`. Die Instruktionen sind
 an Mainnet als echte Besitzer simuliert (nichts gesendet).
+
+Neu in 1.69.0: **Stablecoin-Wächter** `src/pegs.ts` (Regeln, `judgePeg`), `src/app/peg-watch.ts` (Ablauf, Speicher `stablecoinWaechter`/`stablecoinStand`),
+`peg-ui.ts`; `setStablePrice`/`stableRate` in `prices.ts`. **Verlust-Stop** im Positions-Schutz: `trigger: 'loss'`, `guardLoss`/`checkGuardLoss` in `bots.ts`,
+`lossOf` im `BotRunner`; Auflösen in einen Dollar-Token außerhalb des Paars: `zap` (EVM, `ZapQueue`) bzw. `to` in `exitStep` (Solana, `job.dollars`,
+`job.kept`). **Händler auf Solana:** `src/solana/rfq.ts` (`checkRfqMessage`, `withAmountOut`), Quelle `traders` in `solana-swap.ts` (nur mit `{ traders: true }`,
+nie für den Bot der Positionen: Die Kennung der Transaktion ist die Unterschrift des Händlers und erst danach bekannt; Bots merken sich `rfq:<eigene
+Unterschrift>` und finden sie mit `rpc.signedBy`). Katalog `src/rwa-traders-data.ts`, neu mit `npx tsx scripts/solana-haendler.ts`. **Steuer:** `src/tax.ts`
+(rein, aus dem Kassenbuch), `src/app/tax-ui.ts`, Euro-Kurs `eur` an jeder Zeile.
 
 Karten und Geld (ab 1.68.0): `src/app/position-card.ts` enthält die Bausteine der Positionskarte (`positionHead`, `positionHero`, `rangeBlock`,
 `opsRow`, `modeSection`, `compoundInfo`, `valueParts`, `eventLine`) und `shareButtons`; `slotCard` in `ui.ts` und `card` in

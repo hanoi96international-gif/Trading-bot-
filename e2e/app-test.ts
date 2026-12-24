@@ -3974,7 +3974,7 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
     (await page.locator('ol.etf-list > li.etf .fee-pill').allInnerTexts()).every((kind) => ['Gold', 'Silber', 'Platin & Palladium'].includes(kind)),
   );
   await shot('13c-etf-edelmetalle');
-  // MSCI World: none with trading, the note says so; VTx is listed (all tokens by default), not with the chip "Handelbar"
+  // MSCI World: none with trading, the note says so; VTx has no pool, but traders on Solana
   await etfGroups.getByRole('button', { name: 'Welt', exact: true }).click();
   await page.locator('.etf-world-note').waitFor();
   assert.match(await page.locator('.etf-world-note').innerText(), /MSCI World/);
@@ -3986,9 +3986,10 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
   await shot('13p-etf-welt');
   await until('VTx ohne Filter', async () => (await page.locator('ol.etf-list').innerText()).includes('VTx'));
   await page.getByRole('button', { name: 'Nur handelbare' }).click();
-  await until('VTx nicht handelbar', async () => {
+  // (traders sell VTx on Solana since 1.69.0; the token nobody trades is hidden)
+  await until('VTx handelbar, URTHon nicht', async () => {
     const text = await page.locator('.etf-results').innerText();
-    return !text.includes('VTx') && text.includes('ausgeblendet');
+    return text.includes('VTx') && !text.includes('URTHon') && text.includes('ausgeblendet');
   });
   await page.getByRole('button', { name: 'Nur handelbare' }).click();
   // Europe (also the UCITS funds): listed without any chip, each with where to get it (no DEX pool on the app's

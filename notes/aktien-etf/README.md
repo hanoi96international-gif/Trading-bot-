@@ -89,11 +89,24 @@ xStocks) kaufen nur Händler über Jupiter, URTHon ist nicht ausgegeben.
 
 **Solana-Pools des Katalogs** (`scripts/solana-pools.ts`, `RWA_SOLANA_POOLS`): alle Pools der Token auf Orca, Raydium und Meteora ab 1.000 $, an der Chain gelesen.
 
-**Angebote der Händler über Jupiter (RFQ), Entwurf, nicht gebaut:** `GET lite-api.jup.ag/ultra/v1/order` mit
+**Angebote der Händler über Jupiter (RFQ), gebaut mit 1.69.0** (`src/solana/rfq.ts`). Entwurf vom 23.12.2026: `GET lite-api.jup.ag/ultra/v1/order` mit
 `excludeRouters=metis,iris,dflow,okx`, nur `swapType` „rfq“. Das Angebot gilt etwa 54 s, zwei Unterschriften. Zulassen dürfte die App nur ComputeBudget,
 `createIdempotent` des Token-Kontos und genau eine Anweisung von `61DFfeTKM7trxYcPQCM78bJ794ddZprZpAwAnLiwTpYH` mit den Daten
 `a860b7a35c0a28a0` + Betrag hinein, Betrag heraus, Ablauf, Gebühr; abgeschickt wird mit `POST /ultra/v1/execute`. Ondo handelt nur gegen USDC. Von 100 $
 kamen hin und zurück an: AIQon 99,66, BOTZon 99,66, DTCRon 99,67, QTUMon 99,64, IVVon 99,70, VTx 99,62.
+
+Gemessen beim Bauen (24.12.2026, echte Angebote, nur simuliert, nichts gesendet):
+- **xStocks:** genau vier Anweisungen (Rechenbudget zweimal, `createIdempotent`, `fill`), keine Adresstabellen. Konten von `fill`: Wallet, Händler, Konto der Wallet
+  hinein, Konto des Händlers hinein, Konto der Wallet heraus, Konto des Händlers heraus, Token hinein + Programm, Token heraus + Programm, System. SOL statt
+  Konto: die Adresse des Programms selbst.
+- **Ondo:** Der Händler lässt die Anteile im selben Schritt ausgeben (GM-Programm `XzTT4XB8…`, `jupgfSgf…`, Keccak, eine Adresstabelle). Die Wallet steht trotzdem nur
+  in `createIdempotent` und `fill`. Deshalb prüft die App nicht die Liste der Programme, sondern in welchen Anweisungen die Wallet vorkommt.
+- **Händler ohne Bestand:** Bei VTx und VTIx hatte der Händler 0 bis 0,05 Stück und holt sie erst nach der Unterschrift; die echte Transaktion lässt sich vorher
+  nicht simulieren („insufficient funds“). `withAmountOut` simuliert sie mit dem vorhandenen Bestand.
+- **Kurse:** Jupiters `usdPrice` ist bei Fonds ohne Pool alt (VTIx 5,8 % daneben). Das Angebot nennt mit `inUsdValue`/`outUsdValue` den Marktwert.
+- **Katalog:** 159 Token ohne Pool gefragt, 152 handelbar, 55 davon nur zu Börsenzeiten (`Trading is not available outside of market hours`), ohne Angebot
+  FGDLx, USPXx, TBLLx; IWMon ließ sich nur kaufen. 100 $ hin und zurück meist 0,30 bis 0,36 %, VTx 0,85 %.
+- Nie mit echtem Geld: `POST /ultra/v1/execute` ist nur nachgespielt.
 
 ## Was der Sparplan kaufen kann (23.12.2026, für 1.67.0)
 
