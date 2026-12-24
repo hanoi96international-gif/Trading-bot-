@@ -262,7 +262,7 @@ export function parseWorth(raw: string | null | undefined): WorthHistory | undef
 }
 
 export interface WorthChange {
-  /** Profit or loss in the span, and its share of the money that was in (payments by their time). */
+  /** Profit or loss in the span, and its share of the money that was in (on average, but at least what is in now). */
   change: number;
   share: number;
   /** Money that came in (+) or went out (−) on balance. */
@@ -300,6 +300,8 @@ export function worthChange(history: WorthHistory | undefined, now: number, span
     const [, value0, gain0] = shown[i - 1]!;
     base += (value - value0 - (gain - gain0)) * (length > 0 ? (to[0] - t) / length : 0);
   }
+  // … but at least the money in now: 10,000 $ paid in an hour ago made 100 $, that is 1 %, not 19 % of a day's average
+  base = Math.max(base, to[1] - change);
   return {
     change,
     share: base > 0 ? change / base : 0,

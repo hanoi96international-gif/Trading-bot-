@@ -177,9 +177,23 @@ test('Gesamtguthaben: Gewinn über einen Zeitraum, mit dem wirklichen Beginn', (
   let gap = run([look({ eth: [1, 1000] }), look({ eth: [1, 1010] })]);
   for (const hour of [84, 90, 96]) gap = addWorth(gap, T0 + hour * HOUR, look({ eth: [1, 1010 + hour] }));
   assert.equal(worthChange(gap, T0 + 96 * HOUR, 24 * HOUR)!.since, T0 + 84 * HOUR);
-  // money paid in the middle counts for its half of the time
+  // money paid in counts in full as long as it is in
   const paid = run([look({ eth: [1, 1000] }), look({ eth: [1, 1000], usdc: [1000, 1] }), look({ eth: [1, 1150], usdc: [1000, 1] })]);
-  near(all(paid).share, 150 / 1500);
+  near(all(paid).share, 150 / 2000);
+  // a large payment just now, and a small gain since: a share of that money, not of the little there was before
+  let fresh = run([look({ eth: [0.1, 1000] })]);
+  for (let hour = 1; hour <= 23; hour++) fresh = addWorth(fresh, T0 + hour * HOUR, look({ eth: [0.1, 1000] }));
+  fresh = addWorth(fresh, T0 + 24 * HOUR, look({ eth: [0.1, 1000], btc: [0.1, 100_000] }));
+  fresh = addWorth(fresh, T0 + 25 * HOUR, look({ eth: [0.1, 1000], btc: [0.1, 101_000] }));
+  const since = worthChange(fresh, T0 + 25 * HOUR, 24 * HOUR)!;
+  near(since.change, 100);
+  assert.ok(Math.abs(since.share - 100 / 10_100) < 1e-6, String(since.share));
+  // paid and gained within one step of the line: the same
+  const once = worthChange(run([look({ eth: [0.1, 1000] }), look({ eth: [0.1, 2000], btc: [0.1, 100_000] })]), T0 + HOUR)!;
+  assert.ok(Math.abs(once.share - 100 / 10_100) < 1e-6, String(once.share));
+  // taken out: what was in on average counts, else a small rest would make huge percentages
+  const out = run([look({ eth: [10, 1000] }), look({ eth: [10, 1000] }), look({ eth: [1, 1100] })]);
+  near(all(out).share, all(out).change / 10_000);
   // the chart leaves the payment out
   assert.deepEqual(all(paid).points.map(([, value]) => value), [2000, 2000, 2150]);
 });

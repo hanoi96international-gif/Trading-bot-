@@ -81,6 +81,8 @@ Auftrag „Weiter“ nach 1.70.0: den neuen Code noch einmal kritisch gelesen un
   `traderTrade`); bei den Mustern bleibt es beim Papier. Zwischen zwei Tagesschlüssen stand auf der Karte der Satz der Muster („Kein Einstieg …“); jetzt `cycle.why`.
 - **Stablecoin-Wächter:** Das Schild sagte „Alle bei 1 $“, auch wenn ein Kurs fehlte oder die Quelle seit Stunden schwieg. Jetzt `pegBadge` und `PEG_STALE_MS` (`pegs.ts`). Gefunden beim
   Ansehen eines Bildes aus dem App-Test, kein Test hatte es bemerkt: Bilder neuer Abschnitte immer ansehen, auch das, was daneben steht.
+- **Prozent am Gesamtguthaben:** `worthChange` teilte nur durch das im Schnitt eingesetzte Geld, eine frische Einzahlung zählte fast nicht: absurd hohe Werte. Jetzt mindestens das Geld,
+  das jetzt drin ist. Ebenfalls auf einem Bild aufgefallen.
 - **Level im Rückblick (24.12.2026):** ETH und SOL Trader (echtes Geld erlaubt), BTC, BNB und LINK Lehrling, HYPE und AAVE Rookie. BTC bleibt also vorerst auf dem Papier.
 - **Base-Blöcke (0,2 s):** in der App geprüft, nichts zählt Blöcke als Zeit: V4-Positionen über die Nummern (`owner-scan.ts`), Mindest-Stakezeit und Bücher messen die Blockzeit selbst.
 - **Tests:** `npm test` @UNIT@, `npm run test:app` @APP@ ✔, `npm run test:web` 15 ✔, Ketten-Tests wie bei 1.70.0. Lint 0, Warnungen 0, Zertifikat geprüft. Nicht am Gerät, nicht mit echtem Geld.

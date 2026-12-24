@@ -1749,7 +1749,8 @@ Was du einzahlst oder wegschickst, steht getrennt darunter („Eingezahlt in die
 und das Anlegen von Positionen zählen nur mit dem, was sie kosteten. Was gerade nicht lesbar ist (eine Chain, eine Position), behält seinen
 letzten Wert, statt wie ein Verlust auszusehen, und eine neue Chain setzt die Aufzeichnung nicht mehr zurück. Ist die Kurve jünger als der
 gewählte Zeitraum, steht dabei, seit wann sie zählt. Die alte Kurve mischte Einzahlungen und Gewinn, sie beginnt deshalb einmal neu. Chains
-mit Guthaben liest die App nach einem Neustart von selbst wieder.
+mit Guthaben liest die App nach einem Neustart von selbst wieder. **Prozent (ab 1.70.1):** bezogen auf das Geld, das im Zeitraum im Schnitt drin war, mindestens aber auf das,
+was jetzt drin ist. Vorher stand nach einer großen Einzahlung ein viel zu hoher Wert da (100 $ Gewinn auf eben eingezahlte 10.000 $ als „+19 %“ statt 1 %).
 
 **Beendete Positionen (ab 1.2.4):** Verlässt eine Position die App (auf aero.xyz geschlossen, geleert, an eine
 andere Wallet geschickt oder mit „Entfernen“ herausgenommen), bleibt ihr Ergebnis erhalten: Im Reiter „Verlauf“
