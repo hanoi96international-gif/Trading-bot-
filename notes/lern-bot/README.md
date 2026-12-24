@@ -15,8 +15,8 @@ Ordner `data/` anlegen, Skripte von dort bzw. hier starten. Der Zeitraum ab Juli
 
 `phase.py`, `phase2.py` (Anteil), `phase3.py` (klarer Ein- und Ausstieg), `phase4.py` (Stopps, Filter). Große Coins, je Jahr im Mittel, 2015–20 | 2021–06/24 | ab 07/24:
 
-| | |
-|---|---|
+| Regel | 2015–20 | 2021–06/24 | ab 07/24 |
+|---|---|---|---|
 | Halten | +108 | +37 | −12 % |
 | Trend 40/80/160 anteilig | +113 | +47 | +10 % |
 | × Bitcoins Trend, Schwankung bei 60 % gedeckelt | +64 | +39 | +11 % (Sharpe 1,55 / 1,12 / 0,67) |
