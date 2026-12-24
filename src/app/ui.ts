@@ -1438,15 +1438,14 @@ export class AppUi {
       h(
         'section',
         { class: 'card note' },
+        h('p', {}, `Deine Schlüssel bleiben verschlüsselt auf diesem ${this.isWeb() ? 'Gerät (mit dem Passwort des Tresors)' : 'Handy (Android-Keystore)'}. Kein Konto, keine Anmeldung, niemand sonst kommt daran.`),
         h(
-          'p',
-          {},
-          'Nimm am besten ein eigenes Konto nur für den Bot: mit den Positionen, die er verwalten soll, und etwas ETH (auf Arc USDC) für Gas auf jeder Chain, auf der du Positionen hast.',
-        ),
-        h(
-          'p',
-          {},
-          `Der Schlüssel bleibt verschlüsselt auf diesem ${this.isWeb() ? 'Gerät (mit dem Passwort des Tresors)' : 'Handy (Android-Keystore)'}; anzeigen lässt er sich nur mit Fingerabdruck, PIN oder Passwort. Von einer eingegebenen Seed-Phrase wird nur der Schlüssel des gewählten Kontos gespeichert (dazu das Solana-Konto mit derselben Nummer, abgeleitet wie in Phantom), nicht die Phrase. Der Bot sendet von sich aus nur Transaktionen für deine Positionen; alles, was du im Browser der App auf aero.xyz machst, bestätigst du selbst.`,
+          'details',
+          { class: 'setup-more' },
+          h('summary', {}, 'Was du vorher wissen solltest'),
+          h('p', { class: 'small muted' }, 'Nimm für den Bot am besten ein eigenes Konto: mit den Positionen, die er verwalten soll, und etwas ETH (auf Arc USDC) für Gas auf jeder Chain, auf der du Positionen hast. Weitere Konten kannst du später anlegen, die fasst er nie an.'),
+          h('p', { class: 'small muted' }, 'Gibst du eine vorhandene Seed-Phrase ein, speichert die App nur die Schlüssel des gewählten Kontos (dazu das Solana-Konto mit derselben Nummer wie in Phantom), nicht die Wörter. Nur bei einer neuen Wallet behält sie die Wörter, damit du sie noch einmal ansehen kannst. Anzeigen lässt sich beides nur mit Fingerabdruck, PIN oder Passwort.'),
+          h('p', { class: 'small muted' }, 'Von sich aus sendet die App nur, was du einem Bot oder einer Position erlaubt hast. Alles andere, auch jede Anfrage einer Seite im Browser, bestätigst du selbst.'),
         ),
       ),
       h(
