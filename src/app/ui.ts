@@ -153,7 +153,7 @@ import { Heartbeat } from './heartbeat.ts';
 import { LEDGER_KINDS, Ledger, NATIVE_TOKEN, readEvmTransaction } from './ledger.ts';
 import { EURC, EURC_SOLANA, EURO_CHAIN, EuroRate, TAX_KEY, TaxView } from './tax-ui.ts';
 import { RESTART_NOTE_KEY, ToolsView } from './tools-ui.ts';
-import { PageMemory, SETTLE_MS, TOGETHER_MS, asShown } from './page-memory.ts';
+import { PageMemory, SETTLE_MS, asShown } from './page-memory.ts';
 import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos, pairSymbols, protocolLogoUrl, tokenAvatar, tokenLogoUrl } from './logos.ts';
 import type { PoolFinder, PoolFinderState } from './pool-finder.ts';
 import { RangeReader } from './range-reader.ts';
@@ -590,8 +590,6 @@ export class AppUi {
   private pnlPeriod = 'Gesamt';
   /** When the balances could not be read last (0: they could). */
   private balancesFailedAt = 0;
-  /** When the page was last drawn. */
-  private drawnAt = 0;
   /** The wallet's total over time (overview), the span shown, and when it was last written to the storage. */
   private worth?: WorthHistory;
   private worthSpan = '24 h';
@@ -1611,8 +1609,7 @@ export class AppUi {
   update(force = false): void {
     if (!this.engine || this.hidden() || this.dialog) return;
     // not under a finger and not while the page still scrolls: a new drawing would end the swipe and lose the tap
-    // and what comes in together (balances, prices, bots at the end of a pass) in one drawing
-    if (this.memory.busy() || (!force && Math.abs(Date.now() - this.drawnAt) < TOGETHER_MS)) {
+    if (this.memory.busy()) {
       this.updateLater(force);
       return;
     }
@@ -1729,7 +1726,6 @@ export class AppUi {
     const signature = JSON.stringify(this.pageSignature(status, background, update), asShown);
     if (!force && signature === this.signature) return;
     this.signature = signature;
-    this.drawnAt = Date.now();
     const scroll = pageScroller().scrollTop;
     this.memory.save();
     clear(this.main);

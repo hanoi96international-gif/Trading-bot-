@@ -8,8 +8,6 @@
 export const HELD_MS = 10_000;
 /** After a touch or a scroll, a drawing that nobody asked for waits this long. */
 export const SETTLE_MS = 600;
-/** Changes of the background within this time after a drawing wait for the next one. */
-export const TOGETHER_MS = 700;
 /** Shares of a year or of the money put in: they move a little with every second that passes. */
 const RATES = new Set(['percent', 'apr', 'early']);
 
