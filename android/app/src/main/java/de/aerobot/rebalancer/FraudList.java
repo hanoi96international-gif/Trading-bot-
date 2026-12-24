@@ -20,8 +20,9 @@ import java.net.URL;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Known fraud pages for the wallet browser: the public lists of MetaMask and ScamSniffer (together about 480,000 on
@@ -38,46 +39,63 @@ final class FraudList {
     /** Over mobile data less often: one round is 3.6 MB (24.12.2026, compressed). */
     private static final long REFRESH_MOBILE_MS = 4 * REFRESH_MS;
     private static final long RETRY_MS = 15 * 60_000L;
+    /** Without any list (the app was started without a network) it is tried again this soon, then after twice the time. */
+    private static final long MISSING_MS = 10_000L;
     /** A list that is much shorter came broken, one that is much longer is no such list. */
     private static final int LEAST = 20_000;
     private static final int MOST = 2_000_000;
-    private static final ExecutorService WORK = Executors.newSingleThreadExecutor();
+    private static final ScheduledExecutorService WORK = Executors.newSingleThreadScheduledExecutor();
 
     /** One sorted array for each source; empty until it is read. */
     private static final long[][] LISTS = new long[SOURCES.length][0];
     private static final long[] READ_AT = new long[SOURCES.length];
     private static boolean loaded;
     private static long triedAt;
+    private static long wait = MISSING_MS;
+    /** Another try is planned. Only used on the thread of WORK. */
+    private static boolean planned;
+    /** Who wants to know of a new list. */
+    private static volatile Runnable listener = () -> {};
 
     private FraudList() {}
 
-    /** Reads the kept lists and fetches them again when they are a day old. `changed` runs when there is something new. */
+    /** Reads the kept lists and fetches them again when they are a day old. `changed` (null: as before) runs when there is something new. */
     static void prepare(Context context, Runnable changed) {
         Context app = context.getApplicationContext();
-        WORK.execute(() -> {
-            boolean first = false;
-            synchronized (FraudList.class) {
-                if (!loaded) {
-                    loaded = true;
-                    first = true;
-                }
+        if (changed != null) listener = changed;
+        WORK.execute(() -> refresh(app));
+    }
+
+    private static void refresh(Context app) {
+        boolean first = false;
+        synchronized (FraudList.class) {
+            if (!loaded) {
+                loaded = true;
+                first = true;
             }
-            if (first) {
-                for (int i = 0; i < SOURCES.length; i++) load(app, i);
-                if (count() > 0) changed.run();
-            }
-            long now = System.currentTimeMillis();
-            if (now - triedAt < RETRY_MS) return;
-            boolean news = false;
-            ConnectivityManager network = app.getSystemService(ConnectivityManager.class);
-            long age = network != null && network.isActiveNetworkMetered() ? REFRESH_MOBILE_MS : REFRESH_MS;
-            for (int i = 0; i < SOURCES.length; i++) {
-                if (now - readAt(i) < age) continue;
-                triedAt = now;
-                news |= fetch(app, i);
-            }
-            if (news) changed.run();
-        });
+        }
+        if (first) {
+            for (int i = 0; i < SOURCES.length; i++) load(app, i);
+            if (count() > 0) listener.run();
+        }
+        long now = System.currentTimeMillis();
+        if (count() > 0 && now - triedAt < RETRY_MS) return;
+        boolean news = false;
+        ConnectivityManager network = app.getSystemService(ConnectivityManager.class);
+        long age = network != null && network.isActiveNetworkMetered() ? REFRESH_MOBILE_MS : REFRESH_MS;
+        for (int i = 0; i < SOURCES.length; i++) {
+            if (now - readAt(i) < age) continue;
+            triedAt = now;
+            news |= fetch(app, i);
+        }
+        if (news) listener.run();
+        if (count() > 0 || planned) return;
+        planned = true;
+        WORK.schedule(() -> {
+            planned = false;
+            refresh(app);
+        }, wait, TimeUnit.MILLISECONDS);
+        wait = Math.min(wait * 2, RETRY_MS);
     }
 
     static synchronized boolean has(String host, String path) {

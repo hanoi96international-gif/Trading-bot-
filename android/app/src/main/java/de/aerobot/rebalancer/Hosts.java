@@ -46,8 +46,21 @@ final class Hosts {
         if (host == null) return null;
         String name = host.toLowerCase(Locale.ROOT);
         while (name.endsWith(".")) name = name.substring(0, name.length() - 1);
-        if (name.length() < 4 || name.length() > 253 || !name.matches("[a-z0-9_-]+(\\.[a-z0-9_-]+)+") || name.matches("[0-9.]+")) return null;
-        return name;
+        if (name.length() < 4 || name.length() > 253) return null;
+        // (by hand: the lists have half a million names, a pattern for each took a phone many seconds)
+        boolean dot = false;
+        boolean letter = false;
+        char before = '.';
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (c == '.') {
+                if (before == '.') return null;
+                dot = true;
+            } else if (c >= 'a' && c <= 'z' || c == '-' || c == '_') letter = true;
+            else if (c < '0' || c > '9') return null;
+            before = c;
+        }
+        return dot && letter ? name : null;
     }
 
     /** Is the name or one of the names above it (a.b.example.org: b.example.org, example.org) in the sorted list? */

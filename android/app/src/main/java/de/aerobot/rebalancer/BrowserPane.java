@@ -168,6 +168,9 @@ final class BrowserPane {
     private String pageUrl = "";
     /** The address in the bar was typed or chosen, but its page is not on the screen yet. */
     private boolean pending;
+    /** The page waits for the list of fraud pages; the user opened pages without it. */
+    private boolean held;
+    private boolean unchecked;
     /** The last http address that was opened with https instead, and when. */
     private String upgraded = "";
     private long upgradedAt;
@@ -223,6 +226,26 @@ final class BrowserPane {
     /** On a list of fraud pages. The DEX pages the app knows never are: a mistake in a list must not lock them. Any thread. */
     private static boolean isFraud(Uri url) {
         return !isWalletSite(url) && FraudList.has(url.getHost(), url.getPath());
+    }
+
+    /** A page of nobody the app knows, and no list yet to compare it with (the app was started without a network). */
+    private boolean isUnchecked(Uri url) {
+        return !unchecked && !isWalletSite(url) && FraudList.count() == 0;
+    }
+
+    /** Stops at a page that is on a list, or that cannot be compared with one yet. False: it may be opened. */
+    private boolean stopped(Uri url) {
+        if (isFraud(url)) {
+            block(url);
+            return true;
+        }
+        if (!isUnchecked(url)) return false;
+        named(url.toString());
+        block("Noch nicht geprüft", "Die Liste der bekannten Betrugsseiten ist noch nicht auf dem Handy. Sobald sie da ist, geht es von selbst weiter. "
+                + "Dafür braucht die App kurz Internet.");
+        held = true;
+        show();
+        return true;
     }
 
     // ---------------------------------------------------------------- opening and closing
@@ -327,6 +350,8 @@ final class BrowserPane {
         pageTitle = "";
         pending = false;
         upgraded = "";
+        held = false;
+        unchecked = false;
         if (view != null) {
             view.stopLoading();
             view.loadUrl("about:blank");
@@ -458,11 +483,7 @@ final class BrowserPane {
     /** Opens an address (https, checked by {@link Hosts#address}). */
     private void go(String url) {
         if (web == null) return;
-        Uri target = Uri.parse(url);
-        if (isFraud(target)) {
-            block(target);
-            return;
-        }
+        if (stopped(Uri.parse(url))) return;
         unblock();
         wanted = url;
         named(url);
@@ -520,9 +541,9 @@ final class BrowserPane {
             if (!request.isForMainFrame()) return filter(url);
             wanted = url.toString();
             // (redirects and forms do not ask shouldOverrideUrlLoading first)
-            if (isFraud(url)) {
+            if (isFraud(url) || isUnchecked(url)) {
                 view.post(() -> {
-                    if (web == view) block(url);
+                    if (web == view) stopped(url);
                 });
                 return nothing();
             }
@@ -536,9 +557,7 @@ final class BrowserPane {
             if (!request.isForMainFrame()) return !("https".equals(scheme) || "about".equals(scheme) || "data".equals(scheme) || "blob".equals(scheme));
             if ("https".equals(scheme)) {
                 wanted = url.toString();
-                if (!isFraud(url)) return false;
-                block(url);
-                return true;
+                return stopped(url);
             }
             if ("http".equals(scheme)) {
                 String safe = Hosts.address(url.toString());
@@ -570,15 +589,14 @@ final class BrowserPane {
         public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
             if (view != web || url == null || url.startsWith("about:")) return;
             wanted = url;
-            if (isFraud(Uri.parse(url))) block(Uri.parse(url));
+            stopped(Uri.parse(url));
         }
 
         /** The page is there, or it changed its address without loading (all the DEXes do). */
         @Override
         public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
             if (view != web || blocked != null || url == null || url.startsWith("about:")) return;
-            if (isFraud(Uri.parse(url))) block(Uri.parse(url));
-            else entered(url);
+            if (!stopped(Uri.parse(url))) entered(url);
         }
 
         @Override
@@ -694,9 +712,24 @@ final class BrowserPane {
         box.addView(words(activity, text, 15, 0xFFE3C3C8, false));
         Button leave = textButton(activity, "Zurück", ACCENT);
         leave.setOnClickListener(v -> leaveBlocked());
+        boolean waits = title.startsWith("Noch nicht");
+        if (waits) {
+            sign.setImageTintList(ColorStateList.valueOf(WARNING));
+            box.setBackgroundColor(BACKGROUND);
+        }
         LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         at.topMargin = dp(activity, 20);
         box.addView(leave, at);
+        if (waits) {
+            Button anyway = textButton(activity, "Ohne Prüfung öffnen", FIELD);
+            anyway.setOnClickListener(v -> {
+                unchecked = true;
+                go(pageUrl);
+            });
+            LinearLayout.LayoutParams below = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            below.topMargin = dp(activity, 10);
+            box.addView(anyway, below);
+        }
         blocked = box;
         stage.addView(box, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         show();
@@ -705,6 +738,7 @@ final class BrowserPane {
     private void unblock() {
         if (blocked != null && stage != null) stage.removeView(blocked);
         blocked = null;
+        held = false;
         if (web != null) web.setVisibility(View.VISIBLE);
     }
 
@@ -719,6 +753,10 @@ final class BrowserPane {
 
     /** The lists are here now, or new: the page on the screen may be on them. */
     private void listArrived() {
+        if (root != null && held && FraudList.count() > 0) {
+            go(pageUrl);
+            return;
+        }
         if (root != null && !pageUrl.isEmpty() && blocked == null && isFraud(Uri.parse(pageUrl))) block(Uri.parse(pageUrl));
     }
 
@@ -806,9 +844,10 @@ final class BrowserPane {
         if (root == null) return;
         boolean good = !pending && !pageUrl.isEmpty() && hasWallet(Uri.parse(pageUrl));
         address.setText(pageHost.startsWith("www.") ? pageHost.substring(4) : pageHost);
-        state.setText(blocked != null ? "gesperrt" : pending ? "lädt …" : good ? "Wallet: " + (account.isEmpty() ? "verbunden" : account) : "ohne Wallet");
-        state.setTextColor(blocked != null ? BAD : good ? GOOD : MUTED);
-        shield.setImageTintList(ColorStateList.valueOf(blocked != null ? BAD : good ? GOOD : MUTED));
+        boolean open = !good && FraudList.count() == 0;
+        state.setText(held ? "wartet auf die Betrugsliste" : blocked != null ? "gesperrt" : pending ? "lädt …" : good ? "Wallet: " + (account.isEmpty() ? "verbunden" : account) : open ? "ohne Wallet, nicht geprüft" : "ohne Wallet");
+        state.setTextColor(held || (open && !pending && blocked == null) ? WARNING : blocked != null ? BAD : good ? GOOD : MUTED);
+        shield.setImageTintList(ColorStateList.valueOf(held ? WARNING : blocked != null ? BAD : good ? GOOD : MUTED));
         offer.setVisibility(good || pending || blocked != null || pageUrl.isEmpty() ? View.GONE : View.VISIBLE);
         boolean starred = stars.contains(pageUrl);
         star.setImageResource(starred ? R.drawable.ic_browser_star_on : R.drawable.ic_browser_star);
