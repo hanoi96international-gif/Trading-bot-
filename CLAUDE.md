@@ -362,6 +362,11 @@ Release:
 - **Konten (ab 2.0):** Formulare handeln mit `ui.purse()`, alles für Bots und Positionen mit `this.wallet`/`this.trader` (Bot-Konto). Den Tresor nur über `packKeys({ ...unpackKeys(alt), … })` neu schreiben,
   sonst gehen weitere Konten und die Phrase verloren.
 - **Was ein Knoten antwortet, nie blind unterschreiben** (`isSameTx` beim Beschleunigen).
+- **„Keine Antwort“ ist nicht „nichts da“:** `WalletBalances.looked` sagt, welche Token wirklich beantwortet wurden. Ein stummer Token steht mit seinem letzten Bestand in der Liste. Wer Stände
+  vergleicht (Geldeingang), muss das beachten, sonst „kommt“ beim nächsten Blick das ganze Guthaben an.
+- **Erster Blick nach dem App-Start:** Netz, Positionen und ihre Token sind da oft noch nicht bereit. Nichts, was dabei scheitert, darf eine lange Wartezeit auslösen (`LookClock`).
+- **Pools eines Paars gelten eine Stunde** (`POOLS_TTL_MS` in `prices.ts`): Die App läuft wochenlang, neue Pools müssen ohne Neustart dazukommen.
+- **Adresszeile des Wallet-Browsers:** Der Name einer Seite erscheint erst, wenn sie da ist (`entered` aus `doUpdateVisitedHistory`), nie schon in `onPageStarted`: Sonst steht eine Betrugsseite unter fremdem Namen.
 
 - **Staken sammelt Gebühren ein (Aero):** `CLGauge._deposit` schickt die offenen Gebühren der Position an den
   Besitzer. Nach „Verringern, alles in USDC“ kommt deshalb beim Wieder-Staken etwas vom anderen Token ins Wallet (die

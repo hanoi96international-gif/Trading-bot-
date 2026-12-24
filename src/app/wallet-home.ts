@@ -248,46 +248,53 @@ export class WalletHome {
     const lookAtAll = !held || Date.now() - held.at > LIST_LOOK_MS;
     const own = new Set(addresses);
     const listed = listedTokens(chainId).filter((token) => !own.has(token.address) && (lookAtAll || held!.addresses.has(token.address)));
-    // a balance that did not come is asked for once more; then the token is silent, which is not the same as empty
+    // a token whose balance does not come is silent, which is not the same as empty
     const answered = new Set<string>();
     const silent = new Set<string>();
-    const balanceOf = async (address: string): Promise<bigint | undefined> => {
-      const ask = () => new Contract(address, ERC20_ABI, provider).balanceOf(account) as Promise<bigint>;
+    const amounts = new Map<string, bigint>();
+    const readAmount = async (address: string): Promise<void> => {
       try {
-        const amount = await ask().catch(async (error: unknown) => {
-          if (isDefinite(error)) throw error;
-          await sleep(ASK_AGAIN_MS);
-          return ask();
-        });
-        answered.add(address);
-        return amount;
+        amounts.set(address, (await new Contract(address, ERC20_ABI, provider).balanceOf(account)) as bigint);
       } catch (error) {
+        if (!isDefinite(error)) {
+          silent.add(address);
+          return;
+        }
         // no contract there (a test chain), or one that answers strangely, counts as nothing
-        (isDefinite(error) ? answered : silent).add(address);
-        return isDefinite(error) ? 0n : undefined;
+        amounts.set(address, 0n);
       }
+      silent.delete(address);
+      answered.add(address);
     };
     const seenKey = (address: string) => `${account}:${chainId}:${address}`;
     // all at once: the provider batches the reads of a chain into few requests
-    const [native, oracle, metas, listedAmounts] = await Promise.all([
+    const [native, oracle, metas] = await Promise.all([
       provider.getBalance(account),
       this.oracle(chainId),
       // a token that does not exist on this chain (or answers strangely) is skipped (null); undefined: no answer
       Promise.all(addresses.map((address) => this.token(chainId, address).catch(() => undefined))),
-      Promise.all(listed.map((token) => balanceOf(token.address))),
+      Promise.all(listed.map((token) => readAmount(token.address))),
     ]);
-    // an unknown balance stays held: the token does not vanish for a bad answer
-    const holding = listed.filter((token, index) => listedAmounts[index] !== 0n);
-    this.listedHeld.set(chainId, { at: lookAtAll ? Date.now() : held!.at, addresses: new Set(holding.map((token) => token.address)) });
     const known = addresses.flatMap((address, index) => (metas[index] ? [{ address, ...metas[index]! }] : []));
+    await Promise.all(known.map(({ address }) => readAmount(address)));
+    // the node answers, only some balances did not come: asked for once more (without a network that would only be noise)
+    if (silent.size && answered.size) {
+      await sleep(ASK_AGAIN_MS);
+      await Promise.all([...silent].map(readAmount));
+    }
     addresses.forEach((address, index) => metas[index] !== undefined || silent.add(address));
+    // a node that gave only the gas coin's balance did not read the wallet
+    if (addresses.length && addresses.every((address) => silent.has(address))) throw new Error('Guthaben nicht lesbar');
+    // an unknown balance stays held: the token does not vanish for a bad answer
+    const holding = listed.filter((token) => amounts.get(token.address) !== 0n);
+    this.listedHeld.set(chainId, { at: lookAtAll ? Date.now() : held!.at, addresses: new Set(holding.map((token) => token.address)) });
     // stablecoins and WETH among them are price anchors (test chains have their own tokens)
     oracle?.learn(known);
     const weth = oracle?.gasWethAddress;
     const nativePrice = native > 0n && weth ? this.shownPrice(chainId, weth) : undefined;
     const found = await Promise.all(
       known.map(async ({ address, symbol, decimals }) => {
-        const amount = await balanceOf(address);
+        const amount = amounts.get(address);
         if (!amount) return undefined;
         const price = await this.shownPrice(chainId, address).catch(() => undefined);
         const token: WalletToken = { chainId, address, symbol, decimals, amount };
@@ -295,12 +302,10 @@ export class WalletHome {
         return token;
       }),
     );
-    // a node that gave only the gas coin's balance did not read the wallet
-    if (addresses.length && addresses.every((address) => silent.has(address))) throw new Error('Guthaben nicht lesbar');
     // tokens of the list the wallet holds: their name and decimals as the contract tells them (the list's if it does not answer)
     const listedFound = await Promise.all(
-      listed.map(async (entry, index) => {
-        const amount = listedAmounts[index];
+      listed.map(async (entry) => {
+        const amount = amounts.get(entry.address);
         if (!amount) return undefined;
         const meta = await this.token(chainId, entry.address).catch(() => undefined);
         if (meta === undefined && entry.decimals === undefined) {

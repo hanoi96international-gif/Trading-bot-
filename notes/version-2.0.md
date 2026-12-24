@@ -55,3 +55,9 @@ sicher funktionieren“.
 - [ ] NFTs, eigene Netzwerke, Beträge in Euro: nicht in 2.0
 
 **Nur am Gerät prüfbar:** alles in `BrowserPane.java` (Betrugssperre, Löschen beim Schließen, Leisten, Tastatur), Kamera-Erlaubnis, Kurzbefehle, Links aus anderen Apps, Vibration, Zwischenablage.
+
+## Kritisch gelesen (24.12.2026)
+
+Gefunden und behoben, alles vor der ersten Test-App: Verkaufs- und Tauschaufträge ohne Warnung, „Beschleunigen“ vertraute dem Knoten, gesperrte Seiten konnten noch fragen, Adresszeile sprang zu früh um,
+Endlosschleife bei Seiten ohne https, Zertifikatsfehler nach einer Weiterleitung blieb stumm, Seiten konnten den Kanal des Seed-Schutzes mitlesen, „Ja“ ließ sich sofort antippen (jetzt 0,7 s gesperrt),
+ein Token ohne Antwort galt als leer (Gesamtwert, falscher Geldeingang), erster Geldeingang einer neuen Wallet blieb unbemerkt, neue Pools fehlten im Kurs bis zum Neustart.
