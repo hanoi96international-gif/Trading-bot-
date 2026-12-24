@@ -150,7 +150,7 @@ import { REPORT_HOUR, REPORT_KEY, type ReportInput, dayOf, firstDay, reportDue, 
 import { Heartbeat } from './heartbeat.ts';
 import { LEDGER_KINDS, Ledger, NATIVE_TOKEN, readEvmTransaction } from './ledger.ts';
 import { EURC, EURC_SOLANA, EURO_CHAIN, EuroRate, TAX_KEY, TaxView } from './tax-ui.ts';
-import { ToolsView } from './tools-ui.ts';
+import { RESTART_NOTE_KEY, ToolsView } from './tools-ui.ts';
 import { PageMemory, SETTLE_MS } from './page-memory.ts';
 import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos, pairSymbols, protocolLogoUrl, tokenAvatar, tokenLogoUrl } from './logos.ts';
 import type { PoolFinder, PoolFinderState } from './pool-finder.ts';
@@ -3022,6 +3022,8 @@ export class AppUi {
         async () => {
           if (!(await this.authenticate('Wallet entfernen'))) return;
           try {
+            // (the other sides are told if they can be reached; the wallet does not wait for them)
+            await Promise.race([this.walletConnect?.clear().catch(() => undefined), sleep(3000)]);
             await this.hooks.removeWallet();
             this.accountsView.forgetAll();
             this.browserView.clear();
@@ -3036,14 +3038,18 @@ export class AppUi {
             this.hooks.platform.storage.remove(WALLET_CHAINS_KEY);
             this.vaultView.clear();
             this.bots.clearAll();
-            await this.walletConnect?.clear().catch(() => undefined);
             this.zaps.clear();
             this.merkl.clear();
             this.solanaView.positions.clear();
             this.pegWatch.clear();
             this.hooks.platform.storage.remove(TAX_KEY);
-            this.solanaView.reloadKey();
-            this.toast('Wallet entfernt.');
+            // Whatever still runs for this wallet (a search, a reading) must reach neither the storage nor the next wallet:
+            // the page starts anew, as after the installation.
+            const { storage } = this.hooks.platform;
+            storage.set(RESTART_NOTE_KEY, 'Wallet entfernt.');
+            storage.set = () => undefined;
+            storage.remove = () => undefined;
+            this.hooks.platform.restart();
           } catch (error) {
             this.toast(errorText(error), true);
           }

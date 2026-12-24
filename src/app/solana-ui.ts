@@ -249,7 +249,8 @@ export class SolanaView {
   private search = '';
   private searching = false;
   /** The search for the wallet's Solana positions is under way. */
-  private findingPositions = false;
+  /** The wallet whose positions are searched now. */
+  private findingPositions?: string;
   private found: Choice[] = [];
   /** Interest on dollars (Jupiter Lend), read again after half an hour. */
   private lend: SolLend[] = [];
@@ -454,17 +455,19 @@ export class SolanaView {
    */
   autoFindPositions(minAgeMs = SEARCH_AGAIN_MS): void {
     const wallet = this.wallet;
-    if (!wallet || this.findingPositions) return;
+    if (!wallet || this.findingPositions === wallet.address) return;
     const key = `${POSITION_SEARCH_KEY}:${wallet.address}`;
     const last = Number(this.hooks.storage.get(key)?.match(/^(?:done|at):(\d+)$/)?.[1]);
     if (Number.isFinite(last) && Date.now() - last < minAgeMs) return;
     this.hooks.storage.set(key, `at:${Date.now()}`);
-    this.findingPositions = true;
+    this.findingPositions = wallet.address;
     void this.positions
       .discover()
       .then(async (found) => {
         const added: string[] = [];
         for (const entry of found) {
+          // another key was entered meanwhile
+          if (this.wallet?.address !== wallet.address) return;
           try {
             added.push(this.positions.label(await this.positions.add(entry)));
           } catch {
@@ -480,7 +483,7 @@ export class SolanaView {
         this.hooks.storage.remove(key);
       })
       .finally(() => {
-        this.findingPositions = false;
+        if (this.findingPositions === wallet.address) this.findingPositions = undefined;
       });
   }
 

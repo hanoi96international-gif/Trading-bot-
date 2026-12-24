@@ -544,6 +544,7 @@ function fakeNative({ contractsJson, finderTokensJson, searchedKey }: { contract
     openAppSettings: () => undefined,
     setBotEnabled: (enabled: boolean, keepAwake: boolean) => {
       w.__bot = { enabled, keepAwake };
+      localStorage.setItem('__botNow', String(enabled));
       if (!enabled) clearTimeout(w.__alarm);
     },
     cycleBegin: () => {
@@ -6765,6 +6766,13 @@ console.log('\n=== Tagesbericht, Wächter, Freigaben, Tabelle, Sicherung ===');
 
 // ================================================================== remove the wallet
 console.log('\n=== Wallet entfernen ===');
+/** The confirmed removal: the page starts anew, nothing that still ran for the old wallet reaches the next one. */
+const removed = async (confirm: () => Promise<void>) => {
+  await page.evaluate(() => ((window as any).__oldPage = true));
+  await confirm();
+  await until('Seite neu gestartet', async () => (await page.evaluate(() => (window as any).__oldPage).catch(() => true)) === undefined, 30);
+  await page.getByText('Conan Money einrichten').waitFor();
+};
 await gotoTab('Einstellungen');
 // without fingerprint or PIN the wallet stays
 await page.evaluate(() => {
@@ -6775,14 +6783,13 @@ await page.getByText('Wallet aus der App entfernen?').waitFor();
 await page.locator('.dialog').getByRole('button', { name: 'Entfernen' }).click();
 await sleep(500);
 assert.ok((await storage()).__tresor, 'ohne Fingerabdruck/PIN bleibt der Schlüssel');
+assert.ok(((await page.evaluate(() => (window as any).__auths)) as string[]).includes('Wallet entfernen'));
 await page.evaluate(() => {
   (window as any).__authAnswer = true;
 });
 await page.getByRole('button', { name: 'Wallet entfernen' }).click();
 await page.getByText('Wallet aus der App entfernen?').waitFor();
-await page.locator('.dialog').getByRole('button', { name: 'Entfernen' }).click();
-await page.getByText('Conan Money einrichten').waitFor();
-assert.ok(((await page.evaluate(() => (window as any).__auths)) as string[]).includes('Wallet entfernen'));
+await removed(() => page.locator('.dialog').getByRole('button', { name: 'Entfernen' }).click());
 saved = await storage();
 assert.equal(saved.__tresor, undefined, 'Schlüssel gelöscht');
 assert.equal(saved[stateKey], undefined, 'Positionsdaten gelöscht');
@@ -6792,7 +6799,8 @@ assert.equal(saved.solanaPositions, undefined, 'Solana-Positionen gelöscht');
 assert.ok(!Object.keys(saved).some((key) => key.startsWith('bot/')), 'Zustände der Bots gelöscht');
 assert.ok(!Object.keys(saved).some((key) => key.startsWith('kassenbuch') || key === 'freigaben'), 'Kassenbuch und Freigaben gelöscht');
 assert.deepEqual(JSON.parse(saved.einstellungen ?? '{}').bots ?? [], [], 'Bots gelöscht');
-assert.equal(await page.evaluate(() => (window as any).__bot.enabled), false, 'Hintergrunddienst aus');
+// (as the old page left it, the new one has not said anything yet)
+assert.equal(await page.evaluate(() => localStorage.getItem('__botNow')), 'false', 'Hintergrunddienst aus');
 ok('Wallet entfernt: Schlüssel, Positionsdaten (auch die Solana-Positionen) und Bots gelöscht, Hintergrunddienst aus');
 
 // ================================================================== a new device: the app finds the positions itself
@@ -6861,8 +6869,7 @@ await page.getByText('Conan Money einrichten').waitFor();
   await gotoTab('Einstellungen');
   await page.getByRole('button', { name: 'Wallet entfernen' }).click();
   await page.getByText('Ohne deine zwölf Wörter auf Papier kommt danach niemand mehr an das Geld').waitFor();
-  await dialog.getByRole('button', { name: 'Entfernen' }).click();
-  await page.getByText('Conan Money einrichten').waitFor();
+  await removed(() => dialog.getByRole('button', { name: 'Entfernen' }).click());
   assert.equal((await storage()).aktivesKonto, undefined);
   ok('Neue Wallet: zwölf Wörter, drei davon abgefragt (falsch: nichts gespeichert), Konten wie in MetaMask, nächstes Konto aus denselben Wörtern, Phrase nur mit Fingerabdruck/PIN, vor dem Entfernen gewarnt');
 }
