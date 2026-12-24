@@ -34,6 +34,7 @@ Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Ko
   anlegen. (2) Reiter Bots: Zeigt die Karte „Stablecoin-Wächter“ alle deine Dollar-Token mit Kurs? (3) Reiter Pools → „ETF & Aktien“ → „VTx“ → „Auf Solana kaufen“ mit
   etwa 10 USDC: **Der einzige Teil, der nur mit echtem Geld prüfbar ist.** Klappt es nicht, den Text der Meldung schicken; es darf dann nichts fehlen. Danach zurück in USDC.
   (4) Reiter Verlauf → „Steuer-Übersicht“: Kaufkurs eintragen, passen die Zahlen ungefähr? (5) Steht an der Meteora-Position jetzt eine APR?
+  **Antwort des Nutzers (24.12.2026):** (5) ja, erledigt. (1) testet er noch. (3) ist ihm zu unsicher: nicht wieder dazu drängen.
 - **Neu in 1.68.0:** Reiter Positionen: Sieht eine Solana-Karte so aus wie eine EVM-Karte (Foto)? Dort „Range & APR“ öffnen, unten und oben
   verschieden eintragen, speichern. Klein auf Solana anlegen: 25 %, 50 %, „Max“ tippen, steht „Was es kostet“ gut sichtbar da? Direkt danach muss
   Gewinn/Verlust ein kleines Minus zeigen (die Kosten des Anlegens). Übersicht: Etwas einzahlen; unter dem Gesamtguthaben muss „Eingezahlt …“
@@ -92,6 +93,10 @@ Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Ko
    der Karte jederzeit wählbar, wie vom Nutzer gewünscht. Zinsen auf freies Geld: je Bot mit „Zinsen erlauben …“.)
 
 ## 4. Technisch offen (ohne Auftrag), nach Nutzen
+
+**Vorgeschlagen am 24.12.2026, noch ohne Antwort des Nutzers** (Messungen: `notes/bot-ideen/README.md`, Abschnitte 11 bis 15): Verlust-Stop für alle Positionen
+mit einem Schalter, auch für neue; Lohnt-sich-Wächter samt Schwankung für alle EVM-Pools; Wächter für Pools laufender Positionen, die leerlaufen; „Nur prüfen“
+vor einem Kauf. Abgeraten: nach dem Stop von selbst wieder einsteigen, Orders bei Jupiter (fremde Verwahrung), Ausbau des Lern-Traders.
 
 Erledigt in 1.60.0: Uniswap-V4-Suche ohne Zeitgrenze, Lücken im Pool-Finder (Seiten der DEXe, Gebühren-Pools von
 Thena/KittenSwap, Fables ohne FABLES, Pool über die Adresse), Kopf des Reiters Pools, Startzeit, Fables-APR in der Web-App, SOL staken, gemessenes Ergebnis am Lern-Trader.

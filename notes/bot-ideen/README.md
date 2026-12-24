@@ -167,6 +167,44 @@ unter 0,03 %, JUP 0,06 bis 0,19 %. Angenommen hatte die Rechnung die Gebühr des
 0,3-%-Pool also 0,32 %), damit kamen die Ranges dort zu breit heraus. Seither rechnet der Bot mit dem, was die Tausche
 der Position bei ihren letzten Rebalances wirklich gekostet haben; vor dem ersten gilt die alte Annahme.
 
+## 11. Verlust-Stop: welche Grenze, und wieder einsteigen? (24.12.2026)
+
+`kerzen-laden.py data/hl.json` (Hyperliquid, 1 h, 208 Tage, 20 Coins), `node verlust-stop.mjs data/hl.json BTC,ETH,… r1.json` (vier Gruppen, r1 bis r4),
+`verlust-stop-auswertung.py`. Position mit Rebalance (höchstens 6 am Tag, Tausch 0,1 %, Gas 0,03 %), 30 Tage ab 72 Startpunkten je Coin (sie
+überlappen sich), in Dollar. In dem Zeitraum fielen mehr Starts (542) als stiegen (481). Auslösen genau an der Grenze: in Wirklichkeit später.
+±3,5 %, Mittel / schlechteste 5 % / wie oft ausgelöst:
+
+| | ohne | 5 % | 10 % | 15 % | 10 %, nach 3 Tagen wieder rein |
+|---|---|---|---|---|---|
+| APR gerade kostendeckend | +2,2 / −25,9 | +4,7 / −5,4 / 56 % | +4,2 / −10,4 / 38 % | +3,2 / −15,3 / 26 % | +2,7 / −24,5 |
+| APR doppelt so hoch | +44,1 / +3,6 | +40,3 / −5,3 / 17 % | +43,0 / −10,2 / 7 % | +43,6 / −1,0 / 3 % | +44,4 / +3,5 |
+
+±1,5 % und ±10 % zeigen dasselbe Bild. Der Stop kostet eine gute Position wenig (10 %: rund 1 bis 2 Punkte) und begrenzt eine schlechte. **Wieder einsteigen
+nimmt den Schutz fast ganz weg: nicht bauen.** 5 % löst bei einer mittelmäßigen Position in mehr als der Hälfte der Monate aus; 10 % ist der bessere Standard.
+
+## 12. Bleibt ein Pool, der sich nicht lohnt, so? Ja (24.12.2026)
+
+`pools-laden.py` (braucht `data/llama.json` = yields.llama.fi/pools), `lohnt-sich.py`: 53 große Pools (Coin gegen Dollar), je Woche Gebühren-APR durch Verlust aus der Schwankung (σ²/8).
+Von Woche zu Woche hängt die Zahl mit 0,82 zusammen (innerhalb eines Pools 0,57). Lag eine Woche in der schlechteren Hälfte, dann auch die vier
+danach in 85 %; lag sie in der besseren, nur in 20 %. „Schlechter“ ist ein Vergleich der Pools: die aktive Liquidität von früher kennt die Quelle nicht.
+Ein Wächter, der das eigene „Gegen nur halten“ der letzten Woche(n) liest, hätte also Vorhersagekraft.
+
+## 13. Kleine Pools brechen ein (24.12.2026)
+
+Zufällige 120 von 387 Pools auf Solana und Base mit 30.000 bis 1 Mio. $ und mindestens einem kleinen Token: 25 (21 %) verloren in 90 Tagen mindestens einmal
+über die Hälfte ihres Geldes an einem Tag (33 Fälle, 7 davon nach einer Woche wieder da). Nur Pools, die es noch gibt: In Wirklichkeit sind es mehr. Die App
+prüft „Fast leer“ im Pool-Finder und vor dem Anlegen, aber nicht bei Positionen, die schon laufen.
+
+## 14. Schwankung fehlt bei den meisten EVM-Pools (24.12.2026)
+
+`PairVolatility` kennt nur Coins mit Markt auf Hyperliquid. Von 1.990 EVM-Pools über 50.000 $ fehlt sie bei 1.521 (Aktien, Euro-Token, wstETH, kleine Token): keine
+Netto-APR, und „Range automatisch“ nimmt still die Breite vom Start. Auf Solana kommen die Kerzen von GeckoTerminal.
+
+## 15. Orders ohne laufendes Handy (24.12.2026, nur Doku gelesen)
+
+CoW Swap: Limit-Orders ohne Gas beim Aufgeben, TWAP nur mit Safe; Stop-Loss für eine normale Wallet nicht belegt. Jupiter Trigger v2: Das Geld liegt in einem von
+Privy verwahrten Konto, nicht in der eigenen Wallet. Nichts davon gebaut.
+
 ## Bekannt aus früheren Messungen (CLAUDE.md, Liste G)
 
 Delta-neutral (Short auf Hyperliquid): nicht gebaut. Asymmetrische Range nach Trend: nicht gebaut. Range-Optimierer,
