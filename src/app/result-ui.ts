@@ -6,7 +6,8 @@ import { h, money, percent, time } from './dom.ts';
 
 /** Colour of an amount: green, red or neither. */
 export function signClass(amount: number | undefined): string {
-  return amount === undefined || amount === 0 ? '' : amount > 0 ? 'good' : 'bad';
+  // what is shown as 0 (four digits at most) has no colour: a rest of rounding is no loss
+  return amount === undefined || Math.abs(amount) < 0.00005 ? '' : amount > 0 ? 'good' : 'bad';
 }
 
 const SHORT: Record<string, string> = { tag: '1 Tag', woche: '1 Woche', monat: '1 Monat', jahr: '1 Jahr' };

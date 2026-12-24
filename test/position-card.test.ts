@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { PositionResult } from '../src/pnl.ts';
 import { cardApr } from '../src/app/position-card.ts';
+import { signClass } from '../src/app/result-ui.ts';
 import { earningsView, observe } from '../src/earnings.ts';
 
 const result = (early?: number, unit = 'USD') => ({ unit, value: 1000, since: 0, pnl: [], earnings: { early } }) as unknown as PositionResult;
@@ -32,4 +33,8 @@ test('Selbst verdient: ab einer Stunde für die Karte, ab sechs Stunden in „Ve
   // 0.10 $ an hour with 1,000 $: 87.6 % a year
   assert.ok(Math.abs(at(2).early! - 87.6) < 0.01 && at(2).apr === undefined);
   assert.ok(Math.abs(at(7).apr! - 87.6) < 0.01 && at(7).early === at(7).apr);
+});
+
+test('Was als 0 dasteht, ist weder rot noch grün', () => {
+  assert.deepEqual([signClass(-1e-9), signClass(0), signClass(undefined), signClass(-0.0032), signClass(0.0001)], ['', '', '', 'bad', 'good']);
 });
