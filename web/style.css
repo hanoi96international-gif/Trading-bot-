@@ -8446,13 +8446,9 @@ button.finder-active-chip .icon-svg {
 }
 
 /* a transfer that waits: again with higher fees, or taken back */
-.wallet-tx:has(> .tx-replace) {
-  flex-wrap: wrap;
-}
-
 .tx-replace {
   display: flex;
-  flex-basis: 100%;
+  grid-column: 1 / -1;
   order: 9;
   justify-content: flex-end;
   gap: 18px;

@@ -3523,13 +3523,13 @@ export class AppUi {
     const purse = this.purse();
     const faster = how === 'faster';
     this.confirm(
-      faster ? 'Überweisung beschleunigen?' : 'Überweisung abbrechen?',
+      faster ? 'Überweisung beschleunigen?' : 'Überweisung stoppen?',
       faster
         ? `„${tx.title}“ geht noch einmal mit höheren Gebühren hinaus. Bezahlt wird nur eine der beiden.`
         : `Ein leerer Auftrag nimmt den Platz von „${tx.title}“ ein. Kommt er zuerst in einen Block, bleibt dein Geld in der Wallet und du zahlst nur das Gas. Ist die Überweisung schneller, lässt sie sich nicht mehr aufhalten.`,
-      faster ? 'Beschleunigen' : 'Abbrechen versuchen',
+      faster ? 'Beschleunigen' : 'Überweisung stoppen',
       async () => {
-        if (!(await this.authenticate(faster ? 'Überweisung beschleunigen' : 'Überweisung abbrechen'))) return this.toast('Nicht bestätigt: nichts gesendet.', true);
+        if (!(await this.authenticate(faster ? 'Überweisung beschleunigen' : 'Überweisung stoppen'))) return this.toast('Nicht bestätigt: nichts gesendet.', true);
         try {
           const next = await purse.wallet.replace(tx.chainId, tx.hash, how);
           history.replace(tx.chainId, tx.hash, next, faster ? tx.detail : `Abbruch läuft · ${tx.detail ?? ''}`);
@@ -3542,6 +3542,8 @@ export class AppUi {
           void this.settlePending(purse);
         }
       },
+      // ("Abbrechen" could mean the transfer as well as the question)
+      'Zurück',
     );
   }
 
@@ -3664,7 +3666,7 @@ export class AppUi {
               'span',
               { class: 'tx-replace' },
               h('button', { type: 'button', class: 'link small', onclick: () => this.replaceDialog(tx, 'faster', history) }, 'Beschleunigen'),
-              h('button', { type: 'button', class: 'link small', onclick: () => this.replaceDialog(tx, 'cancel', history) }, 'Abbrechen'),
+              h('button', { type: 'button', class: 'link small', onclick: () => this.replaceDialog(tx, 'cancel', history) }, 'Stoppen'),
             )
           : null,
         explorer && tx.kind !== 'receive'
@@ -8108,11 +8110,12 @@ export class AppUi {
     });
   }
 
-  private confirm(title: string, text: string, action: string, onConfirm: () => void | Promise<void>): void {
-    this.openDialog(title, [h('p', {}, text)], action, () => {
+  private confirm(title: string, text: string, action: string, onConfirm: () => void | Promise<void>, close?: string): void {
+    const act = () => {
       void onConfirm();
       return true;
-    });
+    };
+    this.openDialog(title, [h('p', {}, text)], action, act, undefined, close);
   }
 
   /**

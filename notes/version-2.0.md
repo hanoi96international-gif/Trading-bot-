@@ -61,3 +61,19 @@ sicher funktionieren“.
 Gefunden und behoben, alles vor der ersten Test-App: Verkaufs- und Tauschaufträge ohne Warnung, „Beschleunigen“ vertraute dem Knoten, gesperrte Seiten konnten noch fragen, Adresszeile sprang zu früh um,
 Endlosschleife bei Seiten ohne https, Zertifikatsfehler nach einer Weiterleitung blieb stumm, Seiten konnten den Kanal des Seed-Schutzes mitlesen, „Ja“ ließ sich sofort antippen (jetzt 0,7 s gesperrt),
 ein Token ohne Antwort galt als leer (Gesamtwert, falscher Geldeingang), erster Geldeingang einer neuen Wallet blieb unbemerkt, neue Pools fehlten im Kurs bis zum Neustart.
+Beim App-Test aufgefallen und behoben: Käufe aus der Token-Liste, eigenes Geld aus einer Bridge und ein einmaliges „kein Token“ eines Knotens wurden als Geldeingang gemeldet; nach „Wallet entfernen“
+lief die Suche der alten Wallet weiter und verhinderte die der neuen (seitdem startet die Seite dort neu).
+
+## Prüfliste für die Test-App am Handy
+
+„Conan Test“ steht neben der echten App und hat eigene Daten. **Nicht die echte Wallet eingeben:** Sonst arbeiten zwei Apps an denselben Positionen.
+
+1. Installieren, öffnen, „Neue Wallet anlegen“, Wörter abfragen lassen. App schließen und wieder öffnen: Fingerabdruck, Wallet noch da.
+2. Kleinen Betrag (z. B. 5 $ USDC und etwas ETH auf Base) hinschicken: Kommt die Meldung „Geldeingang“?
+3. „Scannen“: Kamera-Frage, QR-Code einer Adresse lesen.
+4. Reiter DEXe, einen DEX öffnen: Er muss im eigenen Browser aufgehen, mit „Wallet: …“ in Grün. Verbinden, aber nichts Großes bestätigen.
+5. Im Browser eine beliebige andere Seite öffnen: „ohne Wallet“. Schließen, wieder öffnen: Die Seite kennt einen nicht mehr.
+6. Auf einer Seite mit Textfeld sechs englische Wörter der Testphrase eintippen (z. B. „test test test test test junk“): Das Feld wird leer, die Warnung kommt.
+7. Einen kleinen Betrag an die eigene echte Adresse senden: Vorschau, Bestätigung, Fingerabdruck.
+8. App-Icon lange drücken: Kurzbefehle. Blätter nach unten wegziehen, Übersicht nach unten ziehen.
+9. Einen Tag liegen lassen: Kommt der Tagesbericht, bleibt der Bot an?

@@ -6,6 +6,7 @@ Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 ## 0. Aufträge des Nutzers, die gerade laufen
 
 **Version 2.0** (24.12.2026): „Mach es zu einer richtigen App nicht nur eine kleine Web App / Richtige wallet / Gegen das was das hier kann kann MetaMask einpacken“.
+Gebaut und geprüft, **wartet auf die Test-App am Handy des Nutzers** (Prüfliste in `notes/version-2.0.md`). „2.0 erst veröffentlichen wenn alles perfekt ohne Fehler funktioniert“: vorher nichts davon auf `main`.
 
 Erledigt: Die fünf Punkte vom 23.12.2026 abends (Gewinn/Verlust, eigene Range, 25/50/75 %/Max, Kosten und APR im Formular, Karten wie bei EVM) sind mit
 1.68.0 erledigt. Regel des Nutzers seitdem: „Immer direkt mit fixen nicht liegen lassen“.

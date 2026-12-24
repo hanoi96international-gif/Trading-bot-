@@ -1533,6 +1533,18 @@ const pageFaults = async (): Promise<string[]> =>
       // (bars that scroll sideways hold more than the screen on purpose)
       if (box.width && box.right > width + 1 && !node.closest('.segmented, .chips, .tag-chips, [class*="scroll"], [class*="chips"]')) faults.push(`läuft aus dem Bild: ${(node.textContent ?? '').trim().slice(0, 80)}`);
     }
+    // a word torn in two: its box is squeezed ("gesend|et"); hashes and addresses may break
+    const words = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = words.nextNode(); node; node = words.nextNode()) {
+      const parent = node.parentElement;
+      if (!parent || !seen(parent) || parent.closest('script, style, svg, textarea, code, .log, .mono')) continue;
+      for (const match of (node.textContent ?? '').matchAll(/(?<![\p{L}\d./:_-])\p{L}{4,24}(?![\p{L}\d./:_-])/gu)) {
+        const range = document.createRange();
+        range.setStart(node, match.index!);
+        range.setEnd(node, match.index! + match[0].length);
+        if (new Set([...range.getClientRects()].filter((box) => box.width).map((box) => Math.round(box.top))).size > 1) faults.push(`Wort zerrissen: ${match[0]} in „${(node.textContent ?? '').trim().slice(0, 50)}“`);
+      }
+    }
     return [...new Set(faults)];
   });
 /** Collected over the whole run, so that one does not hide the others; none may be left at its end. */
@@ -3056,10 +3068,11 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   await waiting.getByRole('button', { name: 'Beschleunigen' }).click();
   await dialog.getByRole('button', { name: 'Beschleunigen' }).click();
   await page.getByText('Noch einmal mit höheren Gebühren gesendet.').waitFor();
-  await waiting.getByRole('button', { name: 'Abbrechen' }).click();
+  await waiting.getByRole('button', { name: 'Stoppen' }).click();
   await dialog.getByText('Ein leerer Auftrag nimmt den Platz').waitFor();
   await shot('63b-abbrechen');
-  await dialog.getByRole('button', { name: 'Abbrechen versuchen' }).click();
+  assert.equal(await dialog.getByRole('button', { name: 'Abbrechen' }).count(), 0, 'nichts Zweideutiges');
+  await dialog.getByRole('button', { name: 'Überweisung stoppen' }).click();
   await page.getByText('Abbruch gesendet.').waitFor();
   await provider.send('evm_mine', []);
   await provider.send('evm_setAutomine', [true]);

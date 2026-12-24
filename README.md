@@ -1949,7 +1949,7 @@ damit du sie noch einmal ansehen und weitere Konten daraus anlegen kannst. Von e
 und die letzten Empfänger zum Antippen. Die App sagt, ob sie eine Adresse kennt. **Rot** warnt sie vor Doppelgängern: Betrüger schicken Kleinstbeträge von einer Adresse, die vorne und
 hinten gleich aussieht wie eine, die du benutzt, und hoffen, dass du sie aus dem Verlauf kopierst. Kontakte stehen unter Optionen → „Adressbuch“.
 - **ETH senden auf Arbitrum und der Robinhood Chain** ging bisher nicht immer: Die App rechnete fest mit 21.000 Gas, diese Chains brauchen mehr (Robinhood Chain 22.703, gemessen am 24.12.2026).
-- Wartet eine Überweisung auf ihren Block, stehen im Verlauf **„Beschleunigen“** (noch einmal mit höheren Gebühren) und **„Abbrechen“** (ein leerer Auftrag nimmt ihren Platz ein, wenn er schneller ist).
+- Wartet eine Überweisung auf ihren Block, stehen im Verlauf **„Beschleunigen“** (noch einmal mit höheren Gebühren) und **„Stoppen“** (ein leerer Auftrag nimmt ihren Platz ein, wenn er schneller ist).
   War die App dazwischen zu, sieht sie beim nächsten Öffnen nach, was daraus geworden ist.
 
 **Scannen.** Der Knopf „Scannen“ auf der Übersicht liest QR-Codes: Adressen, Zahlungslinks (`ethereum:`, `solana:`) und WalletConnect. Dieselben Links öffnet die App auch aus anderen Apps und über
