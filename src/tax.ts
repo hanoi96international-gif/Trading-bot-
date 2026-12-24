@@ -122,7 +122,9 @@ export function overAYear(boughtAt: number, soldAt: number): boolean {
   return soldAt > date.getTime();
 }
 
-const pairOf = (text: string): string | undefined => /([^\s/()]+)\/([^\s/()]+)/.exec(text)?.slice(1, 3).sort().join('/');
+/** "WETH/USDC" as the title names it, and the same for both orders (pools list their tokens differently). */
+const pairName = (text: string): string | undefined => /[^\s/()]+\/[^\s/()]+/.exec(text)?.[0];
+const pairOf = (text: string): string | undefined => pairName(text)?.split('/').sort().join('/');
 const operationOf = (title: string): string => /^(Rebalance|Compound|Auflösen|Erhöhen|Verringern|Abholen|Anlegen)\b/.exec(title)?.[1] ?? '';
 
 /** The years the ledger has transactions of, the newest first. */
@@ -196,7 +198,7 @@ export function taxReport(entries: readonly LedgerEntry[], year: number, options
     pool.closing = undefined;
     pool.open = Math.max(0, pool.open - 1);
     if (pool.open > 0 || !(pool.cost > 0)) return;
-    book(entry, { asset: `Position ${pairOf(entry.title) ?? ''}`.trim(), amount: 1, proceeds: 0, cost: pool.cost, long: false }, true);
+    book(entry, { asset: `Position ${pairName(entry.title) ?? ''}`.trim(), amount: 1, proceeds: 0, cost: pool.cost, long: false }, true);
     pool.cost = 0;
   };
 
@@ -268,7 +270,7 @@ export function taxReport(entries: readonly LedgerEntry[], year: number, options
       // a position from before the ledger, or opened on a page: what it cost is not known, so it is no gain
       const foreign = Math.max(0, pool.out + got - pool.in * PLAUSIBLE - 1) > 0 ? Math.max(0, got - pool.cost) : 0;
       if (foreign > 0 && counted) {
-        const asset = `Position ${pair} (Einzahlung unbekannt)`;
+        const asset = `Position ${pairName(entry.title)} (Einzahlung unbekannt)`;
         const line = unknown.get(asset) ?? { asset, amount: 0, proceeds: 0 };
         line.amount++;
         line.proceeds += foreign;
@@ -278,7 +280,7 @@ export function taxReport(entries: readonly LedgerEntry[], year: number, options
       // first what went in comes back, then it is a gain
       const back = Math.min(pool.cost, got);
       pool.cost -= back;
-      if (!foreign && got - back > 0.005) book(entry, { asset: `Position ${pair}`, amount: 1, proceeds: got, cost: back, long: false }, true);
+      if (!foreign && got - back > 0.005) book(entry, { asset: `Position ${pairName(entry.title)}`, amount: 1, proceeds: got, cost: back, long: false }, true);
       if (takes && operation === 'Auflösen') pool.closing = { at: entry.at, entry };
       continue;
     }
@@ -319,7 +321,8 @@ export function taxReport(entries: readonly LedgerEntry[], year: number, options
   return report;
 }
 
-const german = (value: number, digits: number) => value.toLocaleString('de-DE', { useGrouping: false, maximumFractionDigits: digits });
+/** German numbers; a rest of rounding below zero is 0, not "-0". */
+const german = (value: number, digits: number) => (Number(value.toFixed(digits)) === 0 ? 0 : value).toLocaleString('de-DE', { useGrouping: false, maximumFractionDigits: digits });
 const day = (at: number) => {
   const date = new Date(at);
   return `${String(date.getDate()).padStart(2, '0')}.${String(date.getMonth() + 1).padStart(2, '0')}.${date.getFullYear()}`;

@@ -105,7 +105,7 @@ test('Eine Position von vor der Aufzeichnung ist kein Gewinn, sondern „unbekan
     entry('2026-02-05T10:03', 'Gebühren eingesammelt', 'Auflösen WETH/USDC', ['+2600 USDC@1']),
   ];
   const report = taxReport(entries, 2026, ONE);
-  assert.deepEqual(report.unknown, [{ asset: 'Position USDC/WETH (Einzahlung unbekannt)', amount: 1, proceeds: 2500 }]);
+  assert.deepEqual(report.unknown, [{ asset: 'Position WETH/USDC (Einzahlung unbekannt)', amount: 1, proceeds: 2500 }]);
   near(report.positionGain, 100);
 });
 
@@ -146,6 +146,7 @@ test('Gesendet, Bridge, Freigaben, ohne Kurs und nur eine Richtung', () => {
   assert.match(csv, /Verkauf;06\.05\.2026;NEU;5;150;05\.05\.2026;100;50;nein;c/);
   assert.match(csv, /Ertrag;09\.06\.2026;XYZ;3;ohne Kurs/);
   assert.match(csv, /Summe Gewinn bis 1 Jahr;2026;;;;;;51;/);
+  assert.ok(!taxCsv({ ...report, shortGain: -0.0001 }).includes(';-0;'), 'kein „-0“');
 });
 
 test('Euro-Kurs: alle sechs Stunden gelesen, ohne Antwort gilt der letzte, Unsinn nie', async () => {

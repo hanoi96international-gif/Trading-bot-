@@ -206,7 +206,7 @@ export class TaxView {
         ),
       );
     }
-    if (report.inPositionsEur > 0.5) lines.push(h('p', { class: 'small' }, `${euros(report.inPositionsEur)} steckten Ende ${year} noch in Positionen (eingezahlt und nicht zurückgekommen). Ein Verlust zählt erst beim Auflösen.`));
+    if (report.inPositionsEur > 0.5) lines.push(h('p', { class: 'small' }, `${euros(report.inPositionsEur)} ${year === new Date().getFullYear() ? 'stecken' : `steckten Ende ${year}`} noch in Positionen (eingezahlt und nicht zurückgekommen). Ein Verlust zählt erst beim Auflösen.`));
     if (report.sentEur > 0.5) lines.push(h('p', { class: 'small muted' }, `${euros(report.sentEur)} weggeschickt: kein Verkauf, wenn es dein eigenes Wallet war.`));
     if (report.bridges) lines.push(h('p', { class: 'small muted' }, `${report.bridges}-mal über eine Bridge: zählt nicht als Verkauf. War es auf der anderen Seite ein anderer Token, prüfe das selbst.`));
     if (report.withoutRate) {
