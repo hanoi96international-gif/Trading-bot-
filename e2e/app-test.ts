@@ -30,9 +30,11 @@ import {
 } from 'ethers';
 import { KEYS, TestWallet, createPool, deploy, deployAero } from './deploy.ts';
 import { unpackKeys } from '../src/app/vault-secret.ts';
-import { decodeBase58, decodeBase64, encodeBase58, encodeBase64 } from '../src/solana/base.ts';
+import { decodeBase58, decodeBase64, encodeBase58, encodeBase64, u64Bytes } from '../src/solana/base.ts';
 import { exportPrivateKey, newSolanaKeypair, solanaFromMnemonic } from '../src/solana/keys.ts';
 import {
+  ASSOCIATED_TOKEN_PROGRAM,
+  SYSTEM_PROGRAM,
   TOKEN_2022_PROGRAM,
   TOKEN_PROGRAM,
   USDC_MINT,
@@ -45,7 +47,8 @@ import {
 import { SOLANA_RPCS } from '../src/solana/rpc.ts';
 import { MULTICALL3_CODE } from '../src/multicall3-code.ts';
 import { AGENT_TYPES, HLP_VAULT, HYPE_SYSTEM_ADDRESS, L1_DOMAIN, SPOT_SEND_FIELDS, USD_CLASS_TRANSFER_FIELDS, actionHash, systemAddress } from '../src/hypercore.ts';
-import { compileLegacyMessage, unsignedTransaction } from '../src/solana/tx.ts';
+import { RFQ_PROGRAM } from '../src/solana/rfq.ts';
+import { addSignature, compileLegacyMessage, parseTransaction, serializeTransaction, unsignedTransaction } from '../src/solana/tx.ts';
 import { parseOrcaPosition } from '../src/solana/whirlpool.ts';
 import { MOCK_JUPITER_PROGRAM, SolanaMock, mockSwapData } from './solana-mock.ts';
 import { startMockRelay } from './walletconnect-relay.ts';
@@ -686,6 +689,9 @@ const SOL_PRICE = 150;
 const PAXG_SOL = '5GgRAEmv8ZxF2PR5hY72Qs5x1bnQ6UK2RbTPoqJ3wSwW';
 /** Gold xStock on Solana: its pool with USDC on Orca and a position in it are real accounts of mainnet (fixtures). */
 const GLDX_SOL = 'Xsv9hRk1z5ystj9MhnA7Lq4vjSsLwzL2nxrwmwtD3re';
+/** A world fund without a pool on Solana, and the trader that sells it over Jupiter. */
+const VTX_SOL = 'XsEdDDTcVGJU6nvdRdVnj53eKTrsCkvtrVfXGmUK68V';
+const TRADER_PAIR = newSolanaKeypair();
 const solana = new SolanaMock();
 /** A Token-2022 mint that keeps `bps` of every transfer (the finder's pools ONEPCT and FOURPCT). */
 const feeMint = (address: string, bps: number) => {
@@ -1148,10 +1154,54 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
         { id: USDC_MINT, symbol: 'USDC', name: 'USD Coin', decimals: 6, tokenProgram: TOKEN_PROGRAM, usdPrice: 1, isVerified: true },
         { id: PAXG_SOL, symbol: 'PAXG', name: 'Paxos Gold', decimals: 8, tokenProgram: TOKEN_PROGRAM, usdPrice: 3600, liquidity: 120_000, isVerified: true },
         { id: GLDX_SOL, symbol: 'GLDx', name: 'Gold xStock', decimals: 8, tokenProgram: TOKEN_2022_PROGRAM, usdPrice: 336, liquidity: 450_000, isVerified: true },
+        { id: VTX_SOL, symbol: 'VTx', name: 'Vanguard Total World xStock', decimals: 8, tokenProgram: TOKEN_2022_PROGRAM, usdPrice: 140, isVerified: true },
         // NVDAx and SPYx (a real answer) for the tab "ETFs & Aktien"
         ...(rwaLive ? (JSON.parse(fixture('jupiter-tokens.json')) as { id: string; symbol: string }[]) : []),
       ].filter((token) => terms.some((term) => term === token.id.toLowerCase() || term === token.symbol.toLowerCase()));
       return { status: 200, body: JSON.stringify(list) };
+    }
+    // the traders: only VTx against USDC, 150,20 $ a share (its price in the token list is an old one)
+    if (pathname === '/ultra/v1/order') {
+      const amount = BigInt(params.get('amount')!);
+      if (params.get('inputMint') !== USDC_MINT || params.get('outputMint') !== VTX_SOL) return { status: 400, body: '{"error":"Failed to get quotes"}' };
+      const out = (amount * 10_000n) / 15_020n;
+      const expireAt = Math.floor(Date.now() / 1000) + 50;
+      const user = params.get('taker');
+      const answer = { swapType: 'rfq', outAmount: out.toString(), inUsdValue: Number(amount) / 1e6, outUsdValue: (Number(out) / 1e8) * 149.9, feeBps: 10, expireAt: String(expireAt) };
+      if (!user) return { status: 200, body: JSON.stringify(answer) };
+      const blockhash = JSON.parse(solana.handle(JSON.stringify({ id: 0, method: 'getLatestBlockhash', params: [] }))).result.value;
+      const [paid, bought] = [associatedTokenAddress(user, USDC_MINT, TOKEN_PROGRAM), associatedTokenAddress(user, VTX_SOL, TOKEN_2022_PROGRAM)];
+      const readOnly = (pubkey: string) => ({ pubkey, isSigner: false, isWritable: false });
+      const written = (pubkey: string, isSigner = false) => ({ pubkey, isSigner, isWritable: true });
+      const message = compileLegacyMessage(
+        TRADER_PAIR.address,
+        [
+          { programId: ASSOCIATED_TOKEN_PROGRAM, keys: [written(user, true), written(bought), written(user, true), readOnly(VTX_SOL), readOnly(SYSTEM_PROGRAM), readOnly(TOKEN_2022_PROGRAM)], data: Uint8Array.from([1]) },
+          {
+            programId: RFQ_PROGRAM,
+            keys: [
+              written(user, true),
+              written(TRADER_PAIR.address, true),
+              written(paid),
+              written(associatedTokenAddress(TRADER_PAIR.address, USDC_MINT, TOKEN_PROGRAM)),
+              written(bought),
+              written(associatedTokenAddress(TRADER_PAIR.address, VTX_SOL, TOKEN_2022_PROGRAM)),
+              ...[USDC_MINT, TOKEN_PROGRAM, VTX_SOL, TOKEN_2022_PROGRAM, SYSTEM_PROGRAM].map(readOnly),
+            ],
+            data: Uint8Array.from([0xa8, 0x60, 0xb7, 0xa3, 0x5c, 0x0a, 0x28, 0xa0, ...u64Bytes(amount), ...u64Bytes(out), ...u64Bytes(BigInt(expireAt)), 10, 0, 0, 0, 0]),
+          },
+        ],
+        blockhash.blockhash,
+      );
+      return { status: 200, body: JSON.stringify({ ...answer, requestId: 'order-1', transaction: encodeBase64(unsignedTransaction(message)) }) };
+    }
+    if (pathname === '/ultra/v1/execute') {
+      // the trader signs last and gets its stock only now
+      const { signedTransaction } = JSON.parse(body) as { signedTransaction: string };
+      const signed = addSignature(parseTransaction(decodeBase64(signedTransaction)), TRADER_PAIR);
+      solana.setTokens(TRADER_PAIR.address, VTX_SOL, 10n ** 10n, TOKEN_2022_PROGRAM);
+      const sent = JSON.parse(solana.handle(JSON.stringify({ id: 0, method: 'sendTransaction', params: [encodeBase64(serializeTransaction(signed.signatures, signed.messageBytes))] })));
+      return { status: 200, body: JSON.stringify(sent.error ? { status: 'Failed', error: sent.error.message } : { status: 'Success', signature: sent.result }) };
     }
     // Jupiter Lend: a real answer (December 2026)
     if (pathname === '/lend/v1/earn/tokens') return { status: 200, body: readFileSync(join(ROOT, 'test', 'fixtures', 'jupiter-lend.json'), 'utf8') };
@@ -1296,6 +1346,10 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
     return { status: 200, body: JSON.stringify({ schemaVersion: '1.0.0', pairs: pairs.length ? pairs : null }) };
   }
   // the market of the test chain's USDC, once the stablecoin watch is tried (1 $ or less)
+  // the euro's price (EURC on Base), for the tax overview
+  if (url === 'https://api.dexscreener.com/token-pairs/v1/base/0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42') {
+    return { status: 200, body: JSON.stringify([screenerPair('0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42', 'EURC', 'EURC', 1.08, 650_000)]) };
+  }
   if (usdcMarket !== undefined && url.startsWith('https://api.dexscreener.com/token-pairs/v1/')) {
     // (the other tokens it does not know: an error would make the app ask nothing for a while)
     const asked = url.toLowerCase().endsWith(`/base/${usdcAddress.toLowerCase()}`);
@@ -4190,7 +4244,8 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
   await plan.waitFor({ timeout: 30_000 });
   const planText = await plan.innerText();
   assert.ok(planText.includes('75 USDC') && planText.includes('Jupiter') && planText.includes('Orca Whirlpool'), planText);
-  assert.equal(await plan.locator('tr.swap-quote.failed').count(), 2, 'Raydium und Relay ohne Weg');
+  assert.equal(await plan.locator('tr.swap-quote.failed').count(), 3, 'Raydium, Relay und die Händler ohne Weg');
+  assert.match(planText, /Händler\s+kein Angebot/);
   assert.ok(planText.includes('ROUTE_NOT_FOUND') && planText.includes('Für dieses Paar hat Relay gerade keinen Weg.'), planText);
   await shot('40-solana-tauschen');
   await plan.getByRole('button', { name: 'Tauschen über Jupiter' }).click();
@@ -4227,6 +4282,45 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
   assert.equal(await page.locator('nav.tabbar [aria-selected="true"]').getAttribute('aria-label'), 'Swap');
   assert.equal(await swap.getByLabel('Zu').inputValue(), PAXG_SOL, 'PAXG auf Solana als Ziel');
   ok('ETF auf Solana kaufen: der Swap öffnet sich im Modus Solana mit dem Token als Ziel');
+
+  // a world fund without any pool: a trader sells it at a fixed price (it has none in stock before the signature)
+  solana.addMint(VTX_SOL, 8, TOKEN_2022_PROGRAM);
+  solana.setLamports(TRADER_PAIR.address, 10n ** 9n);
+  solana.setTokens(TRADER_PAIR.address, USDC_MINT, 0n);
+  solana.setTokens(TRADER_PAIR.address, VTX_SOL, 0n, TOKEN_2022_PROGRAM);
+  await gotoTab('Pools');
+  await page.getByLabel('ETFs suchen').fill('vtx');
+  const vtxCard = page.locator('ol.etf-list > li.etf', { hasText: 'Vanguard Total World xStock' });
+  await until('VTx in der Liste', async () => (await vtxCard.count()) === 1, 30);
+  const vtxText = (await vtxCard.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+  assert.match(vtxText, /Solana: Händler zum festen Preis \(kaufen und wieder verkaufen kostet etwa [\d,]+ %\)[\s\S]*Kein Pool, also auch kein Ertrag aus Gebühren/);
+  assert.equal(await vtxCard.getByRole('button', { name: 'Pools mit VTx auf Solana' }).count(), 0);
+  await shot('41-etf-haendler');
+  await vtxCard.getByRole('button', { name: 'VTx auf Solana kaufen' }).click();
+  await swap.getByLabel('Zu').waitFor();
+  assert.equal(await swap.getByLabel('Zu').inputValue(), VTX_SOL);
+  await swap.getByLabel('Von').selectOption(USDC_MINT);
+  await swap.getByLabel('Betrag', { exact: true }).fill('30,04');
+  await swap.getByRole('button', { name: 'Angebote holen' }).click();
+  await plan.waitFor({ timeout: 30_000 });
+  const vtxPlan = (await plan.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+  assert.match(vtxPlan, /0,2 VTx ≈ 29,98 \$[\s\S]*Kostet etwa 0,06 \$ \(0,2 %\)[\s\S]*Fester Preis eines Händlers/, 'mit dem Marktwert, nicht mit dem alten Kurs');
+  await shot('41a-haendler-angebot');
+  const lamportsBefore = solana.lamports(SOL_PAIR.address);
+  await plan.getByRole('button', { name: 'Tauschen über Händler' }).click();
+  await page.getByRole('dialog', { name: 'Tauschen auf Solana' }).getByRole('button', { name: 'Tauschen', exact: true }).click();
+  await until('VTx im Wallet', async () => solana.tokenBalance(SOL_PAIR.address, VTX_SOL, TOKEN_2022_PROGRAM) === 20_000_000n, 60);
+  assert.equal(solana.tokenBalance(SOL_PAIR.address, USDC_MINT), 44_960_000n);
+  assert.equal(lamportsBefore - solana.lamports(SOL_PAIR.address), 2_039_280n, 'nur das Pfand des Kontos: die Gebühr zahlt der Händler');
+  await until('Kauf im Verlauf', async () => /30,04 USDC → 0,2 VTx über Händler/.test((await storage()).protokoll ?? ''), 30);
+  ok('Welt-ETF ohne Pool: beim Händler gekauft (fester Preis, Kosten mit dem Marktwert groß davor, zwei Unterschriften, geprüft und simuliert, obwohl er ihn erst danach auf Lager hat)');
+  // as it was before, for what follows
+  solana.setTokens(SOL_PAIR.address, USDC_MINT, 75_000_000n);
+  solana.setTokens(SOL_PAIR.address, VTX_SOL, 0n, TOKEN_2022_PROGRAM);
+  solana.setLamports(SOL_PAIR.address, lamportsBefore);
+  await gotoTab('Pools');
+  await page.getByLabel('ETFs suchen').fill('');
+  await gotoTab('Swap');
   await page.locator('.swap-modes').getByRole('button', { name: 'Tauschen', exact: true }).click();
 
   // positions on Solana: the pools of GLDx from the ETF tab (Orca answers with its real list, Raydium has none), the
@@ -5926,6 +6020,36 @@ console.log('\n=== Tagesbericht, Wächter, Freigaben, Tabelle, Sicherung ===');
   await scrollTo(page.locator('.ledger-card'));
   await shot('52-tabelle');
   ok(`Verlauf als Tabelle: ${lines.length - 1} Zeilen mit Token, Menge, Kurs, Wert und Netzwerkgebühr, von EVM und Solana, benannt nach Vorgang`);
+
+  // the tax overview of the same transactions: euros, what is not known is asked for
+  {
+    const taxCard = page.locator('.tax-card');
+    const taxText = async () => (await taxCard.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    await until('Steuer-Übersicht', async () => (await taxCard.locator('.tax-stat').count()) === 4, 60);
+    await scrollTo(taxCard);
+    await shot('52a-steuer');
+    const text = await taxText();
+    assert.match(text, /Gewinn, bis 1 Jahr gehalten\s+−?[\d.]+,\d\d €\s+davon Positionen −?[\d.]+,\d\d €[\s\S]*Erträge\s+[\d.]+,\d\d €[\s\S]*Netzwerkgebühren\s+[\d.]+,\d\d €/, text);
+    assert.match(text, /keine Steuerberatung/);
+    // the wallet's coins from before the app: sold without a known buying
+    assert.match(text, /ETH für [\d.]+,\d\d € verkauft, der Kauf ist nicht bekannt/, text);
+    const gainOf = (from: string) => Number(/bis 1 Jahr gehalten\s+(−?[\d.]+,\d\d) €/.exec(from)![1]!.replace('−', '-').replaceAll('.', '').replace(',', '.'));
+    await taxCard.getByRole('button', { name: 'Kaufkurs von ETH eintragen' }).click();
+    await dialog.getByLabel('Kaufkurs in Euro je ETH').fill('1.000');
+    await dialog.getByRole('button', { name: 'Speichern' }).click();
+    await until('Kaufkurs zählt', async () => /ETH: von dir eingetragen, 1\.000,00 € je Stück/.test(await taxText()) && !/ETH für .* verkauft, der Kauf ist nicht bekannt/.test(await taxText()), 20);
+    assert.ok(gainOf(await taxText()) > gainOf(text), 'ETH für 1.000 € gekauft und teurer verkauft');
+    await page.locator('.tax-how summary').click();
+    await shot('52b-steuer-kaufkurs');
+    await taxCard.getByRole('button', { name: 'Steuer-Tabelle speichern' }).click();
+    await until('Steuer-Tabelle gespeichert', async () => /^Conan-Money-Steuer-\d{4}\.csv$/.test((await savedFile()).name ?? ''), 20);
+    const taxLines = (await savedFile()).text!.split('\r\n');
+    assert.ok(taxLines.filter((line) => line.startsWith('Verkauf;')).length > 20, taxLines.slice(0, 10).join('\n'));
+    assert.ok(taxLines.some((line) => line.startsWith('Ertrag;') && line.includes(';AERO;')), 'die AERO-Rewards sind Erträge');
+    assert.ok(taxLines.some((line) => line.startsWith('Summe Gewinn bis 1 Jahr;')));
+    assert.deepEqual(JSON.parse((await storage()).steuer!).known, { ETH: { price: 1000 } });
+    ok('Steuer-Übersicht: Gewinne, Erträge und Gebühren des Jahres in Euro, unbekannter Kauf getrennt und mit eigenem Kaufkurs gerechnet, Tabelle gespeichert');
+  }
 
   // the backup: encrypted, without the key; brought back after a change
   await gotoTab('Einstellungen');

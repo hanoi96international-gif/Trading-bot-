@@ -389,7 +389,7 @@ export class EtfView {
       return box;
     }
     box.appendChild(this.topPools(listed.map((entry) => entry.token)));
-    const traded = listed.filter((entry) => entry.liquidityUsd >= RWA_TRADABLE_USD).length;
+    const traded = listed.filter((entry) => entry.liquidityUsd >= RWA_TRADABLE_USD || entry.solana?.traders).length;
     box.appendChild(
       h(
         'p',

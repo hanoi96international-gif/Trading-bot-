@@ -27,6 +27,7 @@ const FIXED_KEYS = [
   'gesamtwertVerlauf',
   'walletChains',
   'stablecoinWaechter',
+  'steuer',
   'myVaults',
   'poolfinder3',
   'poolFavorites',

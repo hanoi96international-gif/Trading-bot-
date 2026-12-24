@@ -147,6 +147,7 @@ import { BACKUP_AT_KEY } from './backup.ts';
 import { REPORT_HOUR, REPORT_KEY, type ReportInput, dayOf, firstDay, reportDue, reportText } from './daily-report.ts';
 import { Heartbeat } from './heartbeat.ts';
 import { LEDGER_KINDS, Ledger, NATIVE_TOKEN, readEvmTransaction } from './ledger.ts';
+import { EURO_CHAIN, EuroRate, TAX_KEY, TaxView } from './tax-ui.ts';
 import { ToolsView } from './tools-ui.ts';
 import { PageMemory, SETTLE_MS } from './page-memory.ts';
 import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos, pairSymbols, protocolLogoUrl, tokenAvatar, tokenLogoUrl } from './logos.ts';
@@ -487,6 +488,7 @@ export class AppUi {
   private readonly heartbeat: Heartbeat;
   /** Backup, approvals, daily summary, watchdog, private sending, table. */
   private readonly tools: ToolsView;
+  private readonly taxView: TaxView;
   /** The tab "Bridge" (Relay). */
   private readonly bridgeView: BridgeView;
   private readonly hyperCore: HyperCoreView;
@@ -606,6 +608,7 @@ export class AppUi {
       // Arc pays gas in USDC
       return wrapped ? this.tokenUsd(chainId, wrapped) : Promise.resolve(chainInfo(chainId)?.gasSymbol === 'USDC' ? 1 : undefined);
     };
+    const euro = new EuroRate(platform.storage, market?.on(EURO_CHAIN));
     this.ledger = new Ledger({
       storage: platform.storage,
       read: async (chainId, hash, tries) => {
@@ -615,10 +618,22 @@ export class AppUi {
       },
       token: (chainId, token) => (chainId === SOLANA_CHAIN_ID ? this.solanaView.tokenMeta(token) : this.wallet.token(chainId, token)),
       usd: usdOf,
+      eur: () => euro.now(),
       resting: () => this.hidden() && !this.hooks.settings.running,
       changed: () => {
         if (this.tab === 'verlauf') this.update();
       },
+    });
+    this.taxView = new TaxView({
+      storage: platform.storage,
+      ledger: this.ledger,
+      euro,
+      saveFile: platform.saveFile ? (name, type, text) => platform.saveFile!(name, type, text) : undefined,
+      openDialog: (title, content, action, onAction) => this.openDialog(title, content, action, onAction),
+      toast: (text, error) => this.toast(text, error),
+      errorText,
+      // (after the dialog it was typed in is closed: under one nothing is drawn)
+      changed: () => setTimeout(() => this.update(true), 0),
     });
     this.approvalNotes = new ApprovalNotes(platform.storage);
     this.heartbeat = new Heartbeat(platform.post);
@@ -1555,7 +1570,7 @@ export class AppUi {
         content = [pageHeader('Bots'), ...this.pegUi.alarms(), ...this.botsView.page(this.pegUi.card())];
         break;
       case 'verlauf':
-        content = [pageHeader('Verlauf'), this.historyCard(status), this.endedCard(status), this.tools.tableCard(), this.logCard(status)];
+        content = [pageHeader('Verlauf'), this.historyCard(status), this.endedCard(status), this.taxView.card(), this.tools.tableCard(), this.logCard(status)];
         break;
       case 'einstellungen':
         content = [
@@ -2727,6 +2742,7 @@ export class AppUi {
             this.merkl.clear();
             this.solanaView.positions.clear();
             this.pegWatch.clear();
+            this.hooks.platform.storage.remove(TAX_KEY);
             this.solanaView.reloadKey();
             this.toast('Wallet entfernt.');
           } catch (error) {

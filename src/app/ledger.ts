@@ -29,6 +29,8 @@ export interface LedgerEntry {
   title: string;
   moves: LedgerMove[];
   gas?: { symbol: string; amount: number; usd?: number };
+  /** Dollars per euro on that day (since 1.69.0). */
+  eur?: number;
 }
 
 /** A transaction whose content is still to be read from its chain. */
@@ -61,6 +63,8 @@ export interface LedgerHooks {
   read(chainId: string, hash: string, tries: number): Promise<TransactionContent | undefined>;
   token(chainId: string, token: string): Promise<{ symbol: string; decimals: number } | null | undefined>;
   usd(chainId: string, token: string): Promise<number | undefined>;
+  /** Dollars per euro now. */
+  eur?(): Promise<number | undefined>;
   /** True while the app must ask nothing (closed, with the bot off): the ledger waits as well. */
   resting?(): boolean;
   /** A row was added or named. */
@@ -183,7 +187,8 @@ export class Ledger {
           continue;
         }
         // the name may have come while it was read; one its chain never knew was never mined
-        if (!unknown) this.store({ at: entry.at, chainId: entry.chainId, hash: entry.hash, kind: entry.kind, title: entry.title, moves: done?.moves ?? [], ...(done?.gas ? { gas: done.gas } : {}) });
+        const eur = unknown || !done ? undefined : await this.hooks.eur?.().catch(() => undefined);
+        if (!unknown) this.store({ at: entry.at, chainId: entry.chainId, hash: entry.hash, kind: entry.kind, title: entry.title, moves: done?.moves ?? [], ...(done?.gas ? { gas: done.gas } : {}), ...(eur ? { eur } : {}) });
         this.queue = this.queue.filter((other) => other !== entry);
       }
     } finally {
@@ -361,7 +366,7 @@ const german = (value: number, digits = 18) => value.toLocaleString('de-DE', { u
 const cell = (text: string) => (/[";\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : /^[=+@]/.test(text) ? `'${text}` : text);
 const two = (value: number) => String(value).padStart(2, '0');
 
-export const CSV_HEAD = ['Datum', 'Uhrzeit', 'Chain', 'Art', 'Vorgang', 'Token', 'Menge', 'Kurs USD', 'Wert USD', 'Token-Adresse', 'Transaktion', 'Link'];
+export const CSV_HEAD = ['Datum', 'Uhrzeit', 'Chain', 'Art', 'Vorgang', 'Token', 'Menge', 'Kurs USD', 'Wert USD', 'Token-Adresse', 'Transaktion', 'Link', 'Dollar je Euro'];
 
 /**
  * The table: one row per token that moved and one per fee, German numbers and semicolons (Excel and LibreOffice open it
@@ -387,6 +392,7 @@ export function ledgerCsv(entries: readonly LedgerEntry[]): string {
         token === NATIVE_TOKEN ? '' : token,
         entry.hash,
         link,
+        entry.eur === undefined ? '' : german(entry.eur, 4),
       ]);
     for (const move of entry.moves) row(entry.kind, entry.title, move.symbol, move.amount, move.usd, move.token);
     if (!entry.moves.length) row(entry.kind, entry.title, '', undefined, undefined, '');

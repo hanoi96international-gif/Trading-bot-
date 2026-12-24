@@ -17,6 +17,7 @@ import {
   associatedTokenAddress,
   parseTokenAccount,
 } from '../src/solana/programs.ts';
+import { RFQ_PROGRAM } from '../src/solana/rfq.ts';
 import { type ParsedTransaction, isStaticWritable, parseTransaction } from '../src/solana/tx.ts';
 
 export const MOCK_JUPITER_PROGRAM = 'JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4';
@@ -170,6 +171,10 @@ export class SolanaMock {
         if (!ed25519.verify(transaction.signatures[0], transaction.messageBytes, publicKeyBytes(payer))) {
           throw new SolanaMockError('Transaction signature verification failure');
         }
+        // every signer must have signed (a trader's offer has two)
+        transaction.signatures.forEach((entry, i) => {
+          if (!ed25519.verify(entry, transaction.messageBytes, publicKeyBytes(transaction.message.staticKeys[i]!))) throw new SolanaMockError('Transaction signature verification failure');
+        });
         const signature = encodeBase58(transaction.signatures[0]);
         if (this.statuses.has(signature)) return signature;
         const copy = new Map([...this.accounts.entries()].map(([key, account]) => [key, { ...account, data: account.data.slice() }]));
@@ -189,6 +194,10 @@ export class SolanaMock {
             return status ? { slot: this.height, confirmations: null, err: status.err, confirmationStatus: 'confirmed' } : null;
           }),
         };
+      }
+      case 'getTransaction': {
+        const status = this.statuses.get(params[0] as string);
+        return status ? { transaction: { signatures: [params[0]] }, meta: { err: status.err } } : null;
       }
       case 'getSignaturesForAddress':
         // the search for Meteora positions: the wallet of the test has none
@@ -268,6 +277,20 @@ export class SolanaMock {
         const to = tokens(destination);
         if (to.parsed.owner !== user) throw new SolanaMockError('swap: foreign destination');
         to.account.data.set(u64Bytes(to.parsed.amount + tokensOut), 64);
+      } else if (program === RFQ_PROGRAM) {
+        // a trader's offer: both sign, the token out of its stock against the wallet's
+        const [taker, maker, takerIn, makerIn, takerOut, makerOut] = accounts as [string, string, string, string, string, string];
+        if (!signer(0) || !signer(1)) throw new SolanaMockError('fill: missing signer');
+        const move = (source: string, destination: string, owner: string, amount: bigint) => {
+          const from = tokens(source);
+          const to = tokens(destination);
+          if (from.parsed.owner !== owner || from.parsed.mint !== to.parsed.mint) throw new SolanaMockError('fill: wrong account');
+          if (from.parsed.amount < amount) throw new SolanaMockError('insufficient funds');
+          from.account.data.set(u64Bytes(from.parsed.amount - amount), 64);
+          to.account.data.set(u64Bytes(to.parsed.amount + amount), 64);
+        };
+        move(takerIn, makerIn, taker, readU64(data, 8));
+        move(makerOut, takerOut, maker, readU64(data, 16));
       } else {
         throw new SolanaMockError(`unknown instruction of ${program}`);
       }

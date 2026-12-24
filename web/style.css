@@ -7598,3 +7598,60 @@ button.finder-active-chip .icon-svg {
   border-color: rgba(255, 107, 107, 0.7);
   background: rgba(255, 107, 107, 0.14);
 }
+
+/* ---------------------------------------------------------------- tax overview */
+.tax-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.tax-stat {
+  display: grid;
+  gap: 2px;
+  align-content: start;
+  padding: 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.tax-stat strong {
+  font-size: 1.25rem;
+}
+
+.tax-stat.good strong {
+  color: var(--good);
+}
+
+.tax-stat.bad strong {
+  color: var(--bad);
+}
+
+.tax-open {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 184, 77, 0.45);
+}
+
+.tax-unknown {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.tax-unknown button {
+  flex: none;
+}
+
+.tax-disclaimer {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.tax-disclaimer svg {
+  flex: none;
+}
