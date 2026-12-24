@@ -6333,7 +6333,7 @@ export class AppUi {
           'span',
           { class: 'small' },
           h('strong', {}, `${what} wartet`),
-          ` ${bot.request.note ?? 'auf die nächste Prüfung (gleich).'}`,
+          ` ${bot.request.note?.replace(/^wartet /, '') ?? 'auf die nächste Prüfung (gleich)'}.`,
         ),
         h(
           'button',

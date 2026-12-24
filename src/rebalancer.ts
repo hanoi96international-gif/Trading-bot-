@@ -2086,8 +2086,9 @@ export class Rebalancer {
       return false;
     }
     const timing = await this.stakeTiming(window, Date.now()).catch(() => undefined);
-    const until = timing?.leftSeconds === undefined ? `Block ${window.endBlock}` : `ca. ${clockTime(Date.now() + timing.leftSeconds * 1000)}`;
-    this.requestNote = `wartet auf das Ende der Mindest-Stakezeit (bis ${until}), sonst verfallen die ${reward}-Rewards`;
+    // (just staked: the time of a block is not measured yet, and a block's number says nothing to the user)
+    const until = timing?.leftSeconds === undefined ? '' : ` (bis ca. ${clockTime(Date.now() + timing.leftSeconds * 1000)})`;
+    this.requestNote = `wartet auf das Ende der Mindest-Stakezeit${until}, sonst verfallen die ${reward}-Rewards`;
     this.throttledLog(`${what} von Position #${this.idText(position.tokenId)} ${this.requestNote}.`, `request-wait-${what}`);
     return true;
   }

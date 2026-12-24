@@ -1450,7 +1450,14 @@ const pageFaults = async (): Promise<string[]> =>
       const text = (node.textContent ?? '').trim();
       if (/\b(NaN|undefined|Infinity)\b|\[object |\bnull\b(?!;)/.test(text) && !/über null/.test(text)) faults.push(`kein Wert: ${text.slice(0, 80)}`);
       if (/\b(\p{L}{4,}) \1\b/u.test(text)) faults.push(`doppeltes Wort: ${text.slice(0, 80)}`);
+      if (/\bbis Block \d/.test(text) && !node.closest('.log')) faults.push(`Block statt Uhrzeit: ${text.slice(0, 80)}`);
       if (/(?<![\d.,#/v])0\.\d+ ?(ETH|WETH|USDC|SOL|\$|%)/.test(text)) faults.push(`Punkt statt Komma: ${text.slice(0, 80)}`);
+    }
+    // (a word that ends one element and starts the next: "Abholen wartet" + "wartet auf …")
+    for (const node of document.querySelectorAll('main strong')) {
+      const next = node.nextSibling?.textContent ?? '';
+      const last = /(\p{L}{4,})\W*$/u.exec(node.textContent ?? '')?.[1];
+      if (last && seen(node) && new RegExp(`^\\s*${last}(?!\\p{L})`, 'u').test(next)) faults.push(`doppeltes Wort: ${node.textContent}${next.slice(0, 40)}`);
     }
     for (const node of document.querySelectorAll('.icon-words')) {
       const icon = node.querySelector(':scope > svg');
@@ -4336,7 +4343,8 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
   assert.ok(planText.includes('75 USDC') && planText.includes('Jupiter') && planText.includes('Orca Whirlpool'), planText);
   assert.equal(await plan.locator('tr.swap-quote.failed').count(), 3, 'Raydium, Relay und die Händler ohne Weg');
   assert.match(planText, /Händler\s+kein Angebot/);
-  assert.ok(planText.includes('ROUTE_NOT_FOUND') && planText.includes('Für dieses Paar hat Relay gerade keinen Weg.'), planText);
+  assert.match(planText, /Raydium\s+kein Weg/);
+  assert.ok(!planText.includes('ROUTE_NOT_FOUND') && planText.includes('Für dieses Paar hat Relay gerade keinen Weg.'), planText);
   await shot('40-solana-tauschen');
   await plan.getByRole('button', { name: 'Tauschen über Jupiter' }).click();
   await page.getByRole('dialog', { name: 'Tauschen auf Solana' }).getByRole('button', { name: 'Tauschen', exact: true }).click();
