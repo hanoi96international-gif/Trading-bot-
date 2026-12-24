@@ -487,7 +487,7 @@ export interface BotRunnerHooks {
 /** What the protection of a position needs of the Solana positions (src/app/solana-positions.ts). */
 export type BotSolana = Pick<
   SolanaPositions,
-  'list' | 'result' | 'guardLook' | 'requestExit' | 'exitPending' | 'holdRebalance' | 'look' | 'moving' | 'findPool' | 'lookAtMove' | 'requestMove'
+  'list' | 'view' | 'result' | 'guardLook' | 'requestExit' | 'exitPending' | 'holdRebalance' | 'look' | 'moving' | 'findPool' | 'lookAtMove' | 'requestMove'
 >;
 
 /** What the portfolio trader needs of the bridge (src/app/bridge.ts). */
@@ -1505,6 +1505,45 @@ export class BotRunner {
     const check = checkGuardLoss(bot, state, loss, now);
     state.note = guardLossNote(bot, loss, check, bot.lossFrom === 'now' ? state.lossBase : undefined);
     return { check, why: `${GUARD_TRIGGER_NAMES.loss}, ${percentText(Math.round(loss.percent * 10) / 10)} Verlust` };
+  }
+
+  /**
+   * Whether a protection of the position has reached its limit by what the position's bot just read. Asked right before a
+   * rebalance: both run in the same pass, the positions first, and with no waiting time the bot would set the position up
+   * anew in the falling market before the protection looks. The protection itself still confirms at two looks.
+   */
+  blocksRebalance(slotId: string): boolean {
+    if (this.halted) return false;
+    const now = Date.now();
+    return this.list().some((bot) => {
+      if (bot.kind !== 'guard' || !bot.enabled || bot.mode === 'test' || bot.slotId !== slotId) return false;
+      const state = this.state(bot.id);
+      // done, or dismissed for a while: the position is managed as before
+      if (state.done || (state.retryAt ?? 0) > now) return false;
+      let result: PositionResult | undefined;
+      let payout: number | undefined;
+      let price: number | undefined;
+      if (bot.chainId === SOLANA_RELAY_ID) {
+        const solana = this.hooks.solana;
+        const slot = solana?.list.find((entry) => entry.id === slotId);
+        const view = slot && solana!.view(slotId);
+        result = slot && solana!.result(slot);
+        payout = slot?.stats?.payout;
+        price = [view?.tokenA, view?.tokenB].find((token) => token?.mint === bot.token)?.usdPrice;
+      } else {
+        const slot = this.engineOrUndefined()?.status().slots.find((entry) => entry.id === slotId);
+        const view = slot?.bot?.position;
+        result = slot?.result;
+        payout = slot?.bot?.stats?.payout;
+        price = view?.tokenAddresses?.[0]?.toLowerCase() === bot.token.toLowerCase() ? view?.usd0 : view?.usd1;
+      }
+      if (bot.trigger !== 'loss') return price !== undefined && price <= (bot.trigger === 'trailing' ? (state.peakUsd ?? price) * (1 - bot.trailPercent / 100) : bot.priceUsd);
+      const total = result?.pnl.find((entry) => entry.key === 'gesamt');
+      if (!result || !total || result.unit !== 'USD' || result.asOf !== undefined) return false;
+      // (a copy: where the loss counts from is set by the protection's own look)
+      const loss = guardLoss(bot, { ...state }, { amount: total.amount, percent: total.percent, value: result.value, payout: payout ?? 0, since: result.since }, now);
+      return loss !== undefined && loss.percent >= (bot.lossPercent ?? Infinity);
+    });
   }
 
   /**

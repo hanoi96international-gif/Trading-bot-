@@ -839,7 +839,7 @@ export const PROPOSAL_MS = 60 * 60_000;
 /** Price orders look at most this often (the app's cycle may come more often while it is open). */
 export const ORDER_CHECK_MS = 20_000;
 /** Two looks at a position's loss are at least this far apart before it is closed. */
-const LOSS_CONFIRM_MS = 75_000;
+const LOSS_CONFIRM_MS = 30_000;
 /** A record that began after the protection was set and was not joined with the old one by then counts anew. */
 const RECORD_JOIN_MS = 30 * 60_000;
 export const GAS_CHECK_MS = 10 * 60_000;
@@ -1352,8 +1352,8 @@ export function guardLoss(bot: GuardBot, state: BotState, result: GuardResult, n
 }
 
 /**
- * Whether the loss trigger fires: like the prices, only when it held at two checks in a row, here so far apart that they
- * do not read the same price (the position's dollar prices are kept for a minute).
+ * Whether the loss trigger fires: like the prices, only when it held at two checks in a row, here so far apart that a
+ * price that jumped for one block does not close a position.
  */
 export function checkGuardLoss(bot: GuardBot, state: BotState, loss: { percent: number }, now: number): OrderCheck {
   const holds = loss.percent >= (bot.lossPercent ?? Infinity) - 1e-9;
@@ -1627,7 +1627,7 @@ export const BOT_GUIDES: Record<BotKind, BotGuide> = {
   guard: {
     short: 'Stop-Loss für eine Position: löst sie auf, wenn sie zu viel verloren hat (mit allen Rebalances, Gebühren und Rewards) oder ein Token zu stark fällt, und tauscht in den Stablecoin.',
     when:
-      'Prüft bei jedem Durchlauf (im Hintergrund etwa jede Minute) den Kurs, höchstens 5 Sekunden alt. Er löst aus, wenn die Grenze bei zwei Prüfungen mindestens 10 Sekunden auseinander erreicht ist; bis dahin wartet ein automatischer Rebalance der Position. Beim Verlust-Stop zählt das Ergebnis der Position statt des Kurses, und die zwei Prüfungen liegen mindestens 75 Sekunden auseinander.',
+      'Prüft bei jedem Durchlauf (im Hintergrund etwa jede Minute) den Kurs, höchstens 5 Sekunden alt. Er löst aus, wenn die Grenze bei zwei Prüfungen mindestens 10 Sekunden auseinander erreicht ist; bis dahin wartet ein automatischer Rebalance der Position. Beim Verlust-Stop zählt das Ergebnis der Position statt des Kurses, und die zwei Prüfungen liegen mindestens 30 Sekunden auseinander.',
     what:
       'Nimmt die Position aus Gauge oder Farm, zieht die ganze Liquidität ab, holt Gebühren und Rewards und tauscht den fallenden Token in den anderen (meist den Stablecoin). Der Verlust-Stop tauscht immer in einen Dollar-Token, auch wenn das Paar keinen hat. Danach verwaltet die App die Position nicht mehr und stellt sie nicht neu auf; sie steht unter „Beendete Positionen“.',
     safety:

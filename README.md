@@ -2286,7 +2286,7 @@ Knopf „Schutz“ an der Position (EVM und Solana) oder Reiter Bots → „Posi
 - **Beim Auslösen:** Er löst die Position auf und tauscht alles in den Stablecoin des Paars, ohne einen im Paar in USDC (bzw. den Dollar-Token
   der Chain). Ist dieser Dollar-Token selbst unter 0,97 $ gefallen (Stablecoin-Wächter), tauscht er nicht hinein: Beide Token bleiben im Wallet. Danach
   stellt der Bot die Position nicht mehr neu auf. Kosten: Gas und die Tauschgebühr, im Formular vorher geschätzt.
-- **Kein Fehlalarm:** Die Grenze muss bei zwei Prüfungen mit mindestens 75 Sekunden Abstand gelten; solange wartet ein Rebalance. Während eines
+- **Kein Fehlalarm:** Die Grenze muss bei zwei Prüfungen mit mindestens 30 Sekunden Abstand gelten; solange stellt der Bot die Position nicht neu auf (er fragt den Schutz direkt vor jedem Rebalance). Während eines
   Rebalances und ohne aktuellen Wert zählt er nicht. Einen sicheren Schutz gibt es nicht: Fällt der Kurs in Minuten, ist der Verlust größer als die Grenze.
 
 #### Stablecoin-Wächter (ab 1.69.0)

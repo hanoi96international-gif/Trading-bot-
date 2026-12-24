@@ -1450,17 +1450,30 @@ test('bot runner: the loss stop closes a position by its own result; not while a
   now += 120_000;
   await world.runner.run();
   assert.match(state().note!, /fehlt ein Dollarkurs/);
+  assert.equal(world.runner.blocksRebalance('pos-8453-7'), false);
   // the limit: armed, the rebalance waits, closed at a look with another price
   world.slots = [slotWith(total(-5.4))];
+  assert.equal(world.runner.blocksRebalance('pos-8453-7'), true, 'schon vor dem ersten Blick des Schutzes');
+  assert.equal(world.runner.blocksRebalance('pos-8453-8'), false);
   now += 120_000;
   await world.runner.run();
   assert.equal(world.holds.get('pos-8453-7'), now + 3 * 60_000, 'kein Rebalance mehr');
-  now += 40_000;
+  now += 20_000;
   await world.runner.run();
   assert.equal(world.exits.length, 0);
   now += 40_000;
   await world.runner.run();
   assert.deepEqual(world.exits, [{ id: 'pos-8453-7', to: USDC, reason: 'Positions-Schutz: Verlust-Stop, 5,4 % Verlust' }]);
+  assert.equal(world.runner.blocksRebalance('pos-8453-7'), false, 'erledigt');
+  // the kinds that go by the price; only looked at (test mode) or dismissed, the position is managed as before
+  const byPrice = makeWorld([guardBot({ mode: 'ask' })]);
+  byPrice.slots = [positionSlot({ usd0: 2890 })];
+  assert.equal(byPrice.runner.blocksRebalance('pos-8453-7'), true);
+  byPrice.slots = [positionSlot({ usd0: 2910 })];
+  assert.equal(byPrice.runner.blocksRebalance('pos-8453-7'), false);
+  const watching = makeWorld([guardBot({ mode: 'test' })]);
+  watching.slots = [positionSlot({ usd0: 2000 })];
+  assert.equal(watching.runner.blocksRebalance('pos-8453-7'), false);
   assert.equal(state().done, true);
   assert.match(state().history[0]!.text, /WETH\/USDC wird aufgelöst \(Verlust-Stop, 5,4 % Verlust\), WETH wird in USDC getauscht/);
 

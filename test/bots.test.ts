@@ -401,8 +401,8 @@ test('bots: the loss stop counts the position\'s own result, from its start or f
   // confirmed only when two looks do not share one cached price
   assert.deepEqual(checkGuardLoss(stop(), state, { percent: 9.99 }, NOON), { holds: false, fire: false });
   assert.deepEqual(checkGuardLoss(stop(), state, { percent: 10 }, NOON), { holds: true, fire: false });
-  assert.equal(checkGuardLoss(stop(), state, { percent: 11 }, NOON + 40_000).fire, false);
-  assert.equal(checkGuardLoss(stop(), state, { percent: 11 }, NOON + 80_000).fire, true);
+  assert.equal(checkGuardLoss(stop(), state, { percent: 11 }, NOON + 20_000).fire, false);
+  assert.equal(checkGuardLoss(stop(), state, { percent: 11 }, NOON + 35_000).fire, true);
   // from now: what it lost before does not count
   state = emptyState();
   const now = stop({ lossFrom: 'now' });

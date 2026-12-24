@@ -115,6 +115,7 @@ import {
   raydiumTickArrayAddress,
   raydiumTickGrowth,
 } from '../solana/raydium-clmm.ts';
+import { movedAway } from '../prices.ts';
 import { sleep } from '../timers.ts';
 import type { Requester } from './relay.ts';
 import { GECKO_TRADING, LIVE_SOLANA, LiveTradingReader } from './live-trading.ts';
@@ -255,6 +256,8 @@ const GUARD_PRICE_MAX_AGE_MS = 8_000;
 const RANGE_TABLE_MS = 10 * 60_000;
 /** One that could not be reckoned is tried again after this. */
 const RANGE_RETRY_MS = 2 * 60_000;
+/** What a position earned itself tells an APR from this long on. */
+const MEASURED_FROM_MS = 60 * 60_000;
 const DAY_MS = 86_400_000;
 const YEAR_SECONDS = 31_536_000;
 /** Most SOL a transaction of the bot may cost beyond SOL it puts into a position (fees and rents). */
@@ -899,6 +902,8 @@ export interface SolanaPositionsHooks {
   /** Read the chain and Jupiter without a wallet (the finder's APR by range). */
   rpc?: SolanaRpc;
   tokens?: SolanaTokens;
+  /** Asked right before an automatic rebalance: a protection of the position is about to close it. */
+  guarded?(id: string): boolean;
   /** Rebalances a position may have in 24 hours (the app's setting; 0: no limit). */
   dailyLimit?(): number;
   /** A message on the phone (a job waits for SOL, the daily limit is reached). */
@@ -942,6 +947,10 @@ export class SolanaPositions {
   private readonly candles: SolanaCandles;
   /** GeckoTerminal's turnover of Raydium's pools. */
   private readonly gecko: LiveTradingReader;
+  /** DexScreener's trading of a pool, where GeckoTerminal has none. */
+  private readonly screener: LiveTradingReader;
+  /** Positions whose APR could not be reckoned at the last try. */
+  private readonly aprFailures = new Set<string>();
   private readonly tables = new Map<string, SolanaRangeTable>();
   private readonly fees = new Map<string, { at: number; usd?: number }>();
   private readonly looks = new Map<string, SolanaCompoundLook>();
@@ -963,6 +972,7 @@ export class SolanaPositions {
   constructor(private readonly hooks: SolanaPositionsHooks) {
     this.candles = new SolanaCandles(hooks.requester, () => this.now());
     this.gecko = new LiveTradingReader(hooks.requester, () => this.now(), GECKO_TRADING);
+    this.screener = new LiveTradingReader(hooks.requester, () => this.now());
     this.slots = loadSlots(hooks.storage.get(SOLANA_POSITIONS_KEY));
     this.removedMints = loadMints(hooks.storage.get(SOLANA_REMOVED_KEY));
     this.ended = loadEnded(hooks.storage.get(SOLANA_ENDED_KEY));
@@ -1311,6 +1321,13 @@ export class SolanaPositions {
     this.values.set(slot.id, last);
   }
 
+  /** The pool moved away from the kept prices (they live for minutes): asked again, so a fall shows in the value at once. */
+  private async priceAgain(tokenA: TokenSide, tokenB: TokenSide, price: number): Promise<void> {
+    if (!movedAway(tokenA.usdPrice, tokenB.usdPrice, price)) return;
+    const infos = await this.need().wallet.tokens.info([tokenA.mint, tokenB.mint], GUARD_PRICE_MAX_AGE_MS).catch(() => undefined);
+    for (const token of [tokenA, tokenB]) token.usdPrice = infos?.get(token.mint)?.usdPrice ?? token.usdPrice;
+  }
+
   /** Profit or loss of a position since its record began, across rebalances and moves. */
   result(slot: SolanaSlot): PositionResult | undefined {
     const known = this.values.get(slot.id);
@@ -1473,6 +1490,7 @@ export class SolanaPositions {
     const scale = (tokenB.uiMultiplier ?? 1) / (tokenA.uiMultiplier ?? 1);
     const price = priceOfSqrt(pool.sqrtPrice, tokenA.decimals, tokenB.decimals) * scale;
     // a price of one side from the other (Jupiter may not know a token)
+    await this.priceAgain(tokenA, tokenB, price);
     if (tokenA.usdPrice === undefined && tokenB.usdPrice !== undefined) tokenA.usdPrice = tokenB.usdPrice * price;
     if (tokenB.usdPrice === undefined && tokenA.usdPrice !== undefined && price > 0) tokenB.usdPrice = tokenA.usdPrice / price;
     const usd = (token: TokenSide, amount: bigint) =>
@@ -1609,6 +1627,7 @@ export class SolanaPositions {
     const scale = ((tokenB.uiMultiplier ?? 1) / (tokenA.uiMultiplier ?? 1)) * 10 ** (tokenA.decimals - tokenB.decimals);
     const priceOfBin = (bin: number) => binPrice(bin, pair.binStep) * scale;
     const price = priceOfBin(pair.activeId);
+    await this.priceAgain(tokenA, tokenB, price);
     if (tokenA.usdPrice === undefined && tokenB.usdPrice !== undefined) tokenA.usdPrice = tokenB.usdPrice * price;
     if (tokenB.usdPrice === undefined && tokenA.usdPrice !== undefined && price > 0) tokenB.usdPrice = tokenA.usdPrice / price;
     const usd = (token: TokenSide, amount: bigint) =>
@@ -3084,7 +3103,7 @@ export class SolanaPositions {
         this.errors.set(slot.id, `${blocked} Der Bot wartet.`);
         return;
       }
-      if ((this.guardHolds.get(slot.id) ?? 0) > this.now()) {
+      if ((this.guardHolds.get(slot.id) ?? 0) > this.now() || this.hooks.guarded?.(slot.id)) {
         this.holds.set(slot.id, 'guard');
         return;
       }
@@ -3929,12 +3948,26 @@ export class SolanaPositions {
    * What the position earns a year right now: its share of the pool's fees and rewards of the last day, 0 outside its
    * range. Undefined while it is not read (the card asks for it, see `wantRanges`) or the pool's fees are not known.
    */
-  liveApr(id: string): { apr: number; perDayUsd?: number; at: number } | undefined {
+  liveApr(id: string): { apr: number; perDayUsd?: number; at: number; measured?: boolean } | undefined {
     const view = this.views.get(id);
     const table = this.tables.get(id);
-    if (!view?.position || !table?.own) return undefined;
-    const apr = view.inRange && view.position.liquidity > 0n ? table.own.apr : 0;
-    return { apr, ...(view.valueUsd !== undefined ? { perDayUsd: (apr / 100 / 365) * view.valueUsd } : {}), at: table.at };
+    if (!view?.position) return undefined;
+    const earns = view.inRange && view.position.liquidity > 0n;
+    const perDay = (apr: number) => (view.valueUsd !== undefined ? { perDayUsd: (apr / 100 / 365) * view.valueUsd } : {});
+    if (table?.own) {
+      const apr = earns ? table.own.apr : 0;
+      return { apr, ...perDay(apr), at: table.at };
+    }
+    // nobody names the pool's trading: what the position itself earned since the record began
+    const earn = this.slots.find((entry) => entry.id === id)?.stats?.earn;
+    if (!earn || earn.at - earn.since < MEASURED_FROM_MS || !(earn.valueTime > 0)) return undefined;
+    const apr = earns ? ((earn.fees + earn.rewards) / earn.valueTime) * YEAR_SECONDS * 1000 * 100 : 0;
+    return { apr, ...perDay(apr), at: earn.at, measured: true };
+  }
+
+  /** The numbers of `liveApr` were asked for and could not be had (it is tried again every two minutes). */
+  aprFailed(id: string): boolean {
+    return this.aprFailures.has(id);
   }
 
   /** Reads the numbers of `liveApr` in the background when they are missing or old (a failure is tried again later). */
@@ -3943,7 +3976,15 @@ export class SolanaPositions {
     if (!this.views.get(id)?.position || (kept && this.now() - kept.at < RANGE_TABLE_MS)) return;
     if (this.now() - (this.tableAskedAt.get(id) ?? -Infinity) < RANGE_RETRY_MS) return;
     this.tableAskedAt.set(id, this.now());
-    void this.ranges(id).catch(() => undefined);
+    void this.ranges(id)
+      .catch(() => undefined)
+      .then((table) => {
+        const failed = !table?.own && this.views.get(id)?.inRange === true;
+        if (failed === this.aprFailures.has(id)) return;
+        if (failed) this.aprFailures.add(id);
+        else this.aprFailures.delete(id);
+        this.bump();
+      });
   }
 
   /** What each width would earn for a position, before and after its rebalances (kept ten minutes). */
@@ -4042,7 +4083,8 @@ export class SolanaPositions {
   /** Dollars a day the pool's fees bring its liquidity: from the DEX's API, else from GeckoTerminal's volume. */
   private async feesOf(pool: SolanaPool, feePips: number): Promise<number | undefined> {
     const kept = this.fees.get(pool.address);
-    if (kept && this.now() - kept.at < RANGE_TABLE_MS) return kept.usd;
+    // (one that could not be read is asked for again soon)
+    if (kept && this.now() - kept.at < (kept.usd === undefined ? RANGE_RETRY_MS / 2 : RANGE_TABLE_MS)) return kept.usd;
     let usd: number | undefined;
     if (pool.dex !== 'meteora') {
       const offers = await this.poolsForPair(pool.mintA, pool.mintB, pool.dex).catch(() => [] as SolanaPoolOffer[]);
@@ -4051,7 +4093,9 @@ export class SolanaPositions {
     }
     if (usd === undefined) {
       const share = pool.dex === 'meteora' ? 1 - pool.pair.protocolShare / 10_000 : LP_FEE_SHARE[pool.dex];
-      const volume = await this.candles.volume(pool.address, SOLANA_DOLLARS.has(pool.mintA) ? pool.mintB : pool.mintA);
+      // GeckoTerminal answers only some 30 questions a minute and does not know every pool: DexScreener then
+      const volume =
+        (await this.candles.volume(pool.address, SOLANA_DOLLARS.has(pool.mintA) ? pool.mintB : pool.mintA)) ?? (await this.screener.of(LIVE_SOLANA, pool.address))?.volumeUsd1d;
       if (volume !== undefined) usd = (volume * feePips * share) / 1_000_000;
     }
     this.fees.set(pool.address, { at: this.now(), usd });

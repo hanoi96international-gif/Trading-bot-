@@ -89,6 +89,8 @@ export interface SolanaViewHooks {
   staking(): readonly SolStaking[];
   /** The app's limit of rebalances in 24 hours (0: none). */
   dailyLimit(): number;
+  /** A protection of the position is about to close it. */
+  guarded(id: string): boolean;
   /** A message on the phone (a Solana position needs SOL, was closed …). */
   notify(text: string): void;
   /** Annual volatility of a pair by its symbols, where GeckoTerminal has no candles of the pool. */
@@ -246,6 +248,7 @@ export class SolanaView {
       },
       changed: () => hooks.changed(),
       dailyLimit: () => hooks.dailyLimit(),
+      guarded: (id) => hooks.guarded(id),
       notify: (text) => hooks.notify(text),
       volatility: (a, b) => hooks.volatility(a, b),
     });

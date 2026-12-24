@@ -303,6 +303,8 @@ export interface EngineOptions {
   onChange?: () => void;
   /** An exit, decrease or claim paid out tokens the user wants in another token (zap out): the app swaps them. */
   onPayout?: (payout: PositionPayout) => void;
+  /** Asked right before an automatic rebalance of a position: its protection is about to close it. */
+  guarded?: (slotId: string) => boolean;
   /** A transaction of the wallet was mined (the ledger reads what it moved); `name`: what it was, once that is known. */
   onTransaction?: (chainId: string, hash: string, name?: { kind: string; title?: string }) => void;
   /** HTTP to HyperCore (platform.request): lets the app move the wallet to HyperEVM's big blocks when needed. */
@@ -1741,6 +1743,7 @@ export class Engine {
       apiGet: this.apiGet(),
       aggregators: this.aggregators(),
       volatility: (symbol0, symbol1) => this.pairVolatility()?.of(symbol0, symbol1) ?? Promise.resolve(undefined),
+      guarded: () => this.opts.guarded?.(slot.settings.id) ?? false,
       ...(this.opts.fablesDirect === false ? { fablesSources: ['mirror'] as const, inBrowser: true } : {}),
     });
   }

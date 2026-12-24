@@ -851,6 +851,7 @@ export class AppUi {
       },
       openBridge: () => this.openSwapTab('bridge'),
       dailyLimit: () => hooks.settings.maxRebalancesPerDay,
+      guarded: (id) => this.guarded(id),
       notify: (text) => this.botMessage('Solana-Position', text),
       volatility: async (a, b) => this.volatilities()?.of(a, b),
       guard: (slotId) => {
@@ -1031,6 +1032,11 @@ export class AppUi {
     await this.pegWatch.run().catch(() => undefined);
     const next = Math.min(wanted ?? Infinity, solana ?? Infinity, this.pegWatch.nextLook() ?? Infinity);
     return Number.isFinite(next) ? next : undefined;
+  }
+
+  /** A protection of the position has reached its limit: no rebalance any more, it closes the position. */
+  guarded(slotId: string): boolean {
+    return this.bots.blocksRebalance(slotId);
   }
 
   /** A transaction of the wallet is in its chain (or a name for one): into the ledger. */
@@ -5656,7 +5662,7 @@ export class AppUi {
       const view = this.solanaView.positions.view(slot.id);
       if (!view?.position || view.position.liquidity === 0n || view.notOwned) return [];
       const tokens = [view.tokenA, view.tokenB].map((token) => ({ address: token.mint, symbol: token.symbol }));
-      const stable = tokens.findIndex((token) => isStableSymbol(token.symbol));
+      const stable = tokens.findIndex((token) => isStableSymbol(token.symbol) || isDollarToken(token.symbol));
       return [
         {
           slotId: slot.id,
@@ -5680,7 +5686,9 @@ export class AppUi {
         { address: addresses[0]!, symbol: view.token0 },
         { address: addresses[1]!, symbol: view.token1 },
       ];
-      const stable = poolStableIndex(slot.chainId, tokens);
+      // the pair's dollar token: one of the chain's main ones, else a known smaller one (USDe, GHO, crvUSD …)
+      const smaller = tokens.findIndex((token) => isDollarToken(token.symbol));
+      const stable = poolStableIndex(slot.chainId, tokens) ?? (smaller >= 0 ? smaller : undefined);
       const dollar = knownStables(slot.chainId)[0];
       out.push({
         slotId: slot.id,

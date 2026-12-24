@@ -228,8 +228,9 @@ export class SolanaPositionsView {
       add(
         positionHero({
           value: this.worthText(slot, view),
-          aprLabel: apr ? 'APR live' : 'APR',
-          apr: apr ? percent(apr.apr) : positions.rangeTable(slot.id) || view.feeRate === undefined ? '–' : undefined,
+          aprLabel: apr?.measured ? 'APR gemessen' : apr ? 'APR live' : 'APR',
+          apr: apr ? percent(apr.apr) : positions.rangeTable(slot.id) || view.feeRate === undefined || positions.aprFailed(slot.id) ? '–' : undefined,
+          note: !apr && positions.aprFailed(slot.id) ? 'Umsatz des Pools gerade nicht lesbar' : undefined,
           earning: Boolean(apr?.apr),
           perDayUsd: apr?.apr ? apr.perDayUsd : undefined,
         }),
@@ -455,7 +456,11 @@ export class SolanaPositionsView {
       ? 'Verdient gerade nichts (außerhalb der Range).'
       : table
         ? `Gebühren${table.rewardsUsdYear ? ' und Rewards' : ''} des letzten Tages · Stand ${clock(table.at)}`
-        : 'APR wird gelesen …';
+        : positions.liveApr(slot.id)?.measured
+          ? 'Aus dem, was die Position selbst verdient hat: Den Umsatz des Pools nennt gerade niemand.'
+          : positions.aprFailed(slot.id)
+            ? 'Den Umsatz des Pools nennt gerade niemand. Neuer Versuch alle zwei Minuten; nach einer Stunde zählt, was die Position selbst verdient hat.'
+            : 'APR wird gelesen …';
     return h(
       'div',
       { class: 'position-section' },

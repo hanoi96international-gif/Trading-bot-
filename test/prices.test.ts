@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { Contract, Interface, ZeroAddress, getAddress } from 'ethers';
 import { COMMON_POOL_ABI, ERC20_ABI, FACTORY_ABI, V4_STATE_VIEW_ABI } from '../src/abis.ts';
 import { type MarketPrice, MarketPrices, marketPools } from '../src/market-price.ts';
-import { PriceOracle, setStablePrice } from '../src/prices.ts';
+import { PriceOracle, movedAway, setStablePrice } from '../src/prices.ts';
 import { pairKey, poolIdOf } from '../src/uniswap-v4.ts';
 
 const address = (n: number) => getAddress(`0x${n.toString(16).padStart(40, '0')}`);
@@ -331,4 +331,24 @@ test('prices: a stablecoin that lost its dollar counts with what it is worth, an
   assert.equal(await oracle.usd(USDC), 1);
   // next to nothing in the pool says nothing
   assert.equal(await small([[USDC, DAI, 0.92, 10n ** 12n]]).oracle.stableRate(USDC), undefined);
+});
+
+test('prices: a pool that moved away from the kept prices; read again, but a price of the market stays', async () => {
+  assert.ok(!movedAway(3000, 1, 3005) && movedAway(3000, 1, 2800) && movedAway(1, 3000, 1 / 2800));
+  assert.ok(!movedAway(undefined, 1, 2800) && !movedAway(3000, 1, 0));
+  const pools: [string, string, number, bigint][] = [[WETH, USDC, 3000, 10n ** 20n]];
+  const { oracle } = small(pools);
+  close(await oracle.usd(WETH), 3000);
+  pools[0]![2] = 2800;
+  close(await oracle.usd(WETH), 3000);
+  const now = Date.now;
+  try {
+    Date.now = () => now() + 5_000;
+    close(await oracle.again(WETH), 2800);
+  } finally {
+    Date.now = now;
+  }
+  const market = small([[TKN, USDC, 5, 10n ** 9n]], async () => ({ usd: 7, liquidityUsd: 900_000 }) as never);
+  close(await market.oracle.usd(TKN), 7);
+  close(await market.oracle.again(TKN), 7);
 });

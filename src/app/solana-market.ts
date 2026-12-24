@@ -119,7 +119,7 @@ export interface SolanaRangeInput {
 export function solanaRangeTable(input: SolanaRangeInput): SolanaRangeTable | undefined {
   const { depth, feesUsdDay, rewardsUsdYear, sigma } = input;
   if (feesUsdDay === undefined && !rewardsUsdYear) return undefined;
-  const value = input.valueUsd > 1 ? input.valueUsd : 1000;
+  const value = input.valueUsd > 0 ? input.valueUsd : 1000;
   let widths = [...new Set(input.widths ?? AUTO_RANGE_WIDTHS)].sort((a, b) => a - b);
   if ('binStep' in depth) {
     // what the bot really opens for a width: whole bins, at most 34 each side

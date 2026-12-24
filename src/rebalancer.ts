@@ -101,7 +101,7 @@ import {
   withRebalances,
 } from './pnl.ts';
 import { type MarketPrice, marketPrices } from './market-price.ts';
-import { PriceOracle, type PriceSource } from './prices.ts';
+import { PriceOracle, type PriceSource, movedAway } from './prices.ts';
 import {
   type BotState,
   type GasTopUp,
@@ -383,6 +383,8 @@ export interface RebalancerOptions {
    * week, src/app/pair-volatility.ts): the range optimizer (Config.autoRange) needs it; undefined: unknown.
    */
   volatility?: (symbol0: string, symbol1: string) => Promise<number | undefined>;
+  /** Asked right before an automatic rebalance: a protection of the position has reached its limit (it closes it instead). */
+  guarded?: () => boolean;
 }
 
 export { AUTO_RANGE_WIDTHS };
@@ -805,6 +807,7 @@ export class Rebalancer {
   private requestNote?: string;
   /** An automatic rebalance waits until then: a protection of the position is about to decide whether it closes it. */
   private holdUntil?: number;
+  private readonly guarded?: () => boolean;
   private view?: PositionView;
   /** Value read last while the position held liquidity (samples are kept only once an hour). */
   private lastValue?: Stats['samples'][number];
@@ -830,6 +833,7 @@ export class Rebalancer {
     this.aggregators = (options.aggregators ?? []).filter((aggregator) => aggregator.supports(chain.chainId.toString()));
     this.rewardHubs = options.rewardHubs?.map((address) => getAddress(address));
     this.volatility = options.volatility;
+    this.guarded = options.guarded;
     const adapter = dexAdapter(cfg.dex);
     // a DEX that pays rewards to the positions on some chains only (Ramses V3: on HyperEVM, not on Robinhood Chain)
     this.dex =
@@ -1266,7 +1270,7 @@ export class Rebalancer {
         );
         return;
       }
-      if (this.holdUntil !== undefined && now < this.holdUntil) {
+      if ((this.holdUntil !== undefined && now < this.holdUntil) || this.guarded?.()) {
         this.throttledLog('Der Positions-Schutz prüft gerade, ob er die Position auflöst: der Rebalance wartet darauf.', 'guard-hold');
         return;
       }
@@ -5269,6 +5273,7 @@ export class Rebalancer {
     const stats = this.state.stats;
     const rewardAddress = this.rewardTokenAddress();
     const usd = (address: string) => this.oracle!.usd(address).catch(() => undefined);
+    const usdAgain = (address: string) => this.oracle!.again(address).catch(() => undefined);
     const feesRead = (async () => {
       if (this.fables) {
         // Fables: fees booked for the wallet and what its unstaked shares earned since (the staked ones' go to the voters)
@@ -5435,7 +5440,10 @@ export class Rebalancer {
       (view): { view?: AprView; error?: unknown } => ({ view }),
       (error: unknown): { view?: AprView; error?: unknown } => ({ error }),
     );
-    const [fees, staking, prices, aprResult] = await Promise.all([feesRead, rewardRead, pricesRead, aprRead]);
+    const [fees, staking, kept, aprResult] = await Promise.all([feesRead, rewardRead, pricesRead, aprRead]);
+    // the pool moved away from the kept prices (they live for a minute): read again, so a fall shows in the value at once
+    const moved = movedAway(kept[0], kept[1], price);
+    const prices = moved ? ([(await usdAgain(meta.token0.address)) ?? kept[0], (await usdAgain(meta.token1.address)) ?? kept[1], kept[2]] as const) : kept;
     const { fees0, fees1 } = fees;
     const { reward, rewards, rewardsLocked, rewardSymbol, rewardsAtLeast, rewardsAsOf, rewardsNote, penaltyEndBlock, penaltyEndAt } = staking as typeof staking & {
       rewards?: number;

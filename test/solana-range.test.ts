@@ -98,3 +98,57 @@ test('„Jetzt compounden“ auch in „Nur beobachten“; ohne Erträge mit Gru
     assert.ok(fake.state.sent.every((kind) => kind === 'swap' || kind === 'increase'), 'die Position bleibt offen');
   } else await assert.rejects(bot.positions.compoundNow(slot.id, () => undefined), /nichts zum Einzahlen/);
 });
+
+test('APR: ohne GeckoTerminal der Umsatz von DexScreener; nennt ihn niemand, steht das da, nach einer Stunde zählt das Verdiente', async () => {
+  const fake = fakeOrca({ inRange: true });
+  const clock = { now: START };
+  let screener = true;
+  const asked: string[] = [];
+  const bot = botOn(fake, memoryStorage(), clock, {
+    requester: async ({ url }) => {
+      asked.push(new URL(url).hostname);
+      if (!url.includes('api.dexscreener.com') || !screener) return { status: 429, body: '' };
+      return { status: 200, body: JSON.stringify({ pairs: [{ pairAddress: fake.pool.address, volume: { h24: 400_000, h6: 100_000 }, liquidity: { usd: 500_000 } }] }) };
+    },
+  });
+  const { positions } = bot;
+  const slot = await positions.add({ dex: 'orca', mint: fake.position.mint, pool: fake.pool.address });
+  await positions.readAll(0);
+  const settled = async () => {
+    positions.wantRanges(slot.id);
+    await new Promise((resolve) => setTimeout(resolve, 260));
+  };
+  assert.deepEqual([positions.liveApr(slot.id), positions.aprFailed(slot.id)], [undefined, false], 'wird noch gelesen');
+  await settled();
+  const live = positions.liveApr(slot.id)!;
+  assert.ok(live.apr > 0 && !live.measured, JSON.stringify(live));
+  assert.ok(asked.includes('api.geckoterminal.com') && asked.includes('api.dexscreener.com'));
+
+  // nobody names the trading: said so, not "…" for ever
+  const other = botOn(fake, memoryStorage(), clock, { requester: async () => ({ status: 503, body: '' }) });
+  screener = false;
+  const second = await other.positions.add({ dex: 'orca', mint: fake.position.mint, pool: fake.pool.address });
+  await other.positions.readAll(0);
+  other.positions.wantRanges(second.id);
+  await new Promise((resolve) => setTimeout(resolve, 260));
+  assert.deepEqual([other.positions.liveApr(second.id), other.positions.aprFailed(second.id)], [undefined, true]);
+  // the record of the position: 10 $ earned with 1,000 $ in a day is 365 % a year
+  second.stats!.earn = { ...second.stats!.earn!, since: START - 86_400_000, at: START, fees: 10, rewards: 0, valueTime: 1_000 * 86_400_000 };
+  const measured = other.positions.liveApr(second.id)!;
+  assert.ok(measured.measured && Math.abs(measured.apr - 365) < 1.5, JSON.stringify(measured));
+});
+
+test('Der Kurs springt im Pool: der Wert rechnet sofort mit neuen Kursen, nicht erst nach Minuten', async () => {
+  const { fake, bot, slot } = await start({ inRange: true });
+  const ages: (number | undefined)[] = [];
+  const { info } = fake.wallet.tokens;
+  // Jupiter's price of A as kept: 20 % too high; asked for a fresh one, the pool's
+  fake.wallet.tokens.info = (async (_mints?: string[], maxAgeMs?: number) => {
+    ages.push(maxAgeMs);
+    fake.prices.set(fake.pool.mintA, fake.priceUsd() * (maxAgeMs === undefined ? 1.2 : 1));
+    return info();
+  }) as never;
+  const view = await bot.positions.look(slot.id);
+  assert.ok(ages.some((age) => age !== undefined && age <= 10_000), JSON.stringify(ages));
+  assert.ok(Math.abs(view.tokenA.usdPrice! / fake.priceUsd() - 1) < 1e-9, `${view.tokenA.usdPrice} statt ${fake.priceUsd()}`);
+});

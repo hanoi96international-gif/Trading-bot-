@@ -205,6 +205,8 @@ function run(root: HTMLElement, platform: AppPlatform): void {
       },
       // what an exit, decrease or claim paid out: swapped into the token the user chose (zap out)
       onPayout: (payout) => ui.takePayout(payout),
+      // a protection that has reached its limit: no rebalance any more, it closes the position
+      guarded: (slotId) => ui.guarded(slotId),
       // every transaction the chain took, for the history as a table
       onTransaction: (chainId, hash, name) => ui.tracked(chainId, hash, name),
       // HyperEVM: the wallet moves to the big blocks for a transaction larger than a small block holds

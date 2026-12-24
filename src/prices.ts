@@ -15,6 +15,15 @@ export function isStableSymbol(symbol: string): boolean {
 }
 const WETH_SYMBOLS = new Set(['WETH']);
 const PRICE_TTL_MS = 60_000;
+/** After a pool moved away from the kept price: at most this old. */
+const MOVED_MAX_AGE_MS = 3_000;
+/** A pool's own price this far from the kept dollar prices of its tokens: they are old. */
+const MOVED_SHARE = 0.003;
+
+/** Whether the dollar prices of two tokens no longer fit what the pool trades them at (`price`: token 1 per token 0). */
+export function movedAway(usd0: number | undefined, usd1: number | undefined, price: number): boolean {
+  return usd0 !== undefined && usd1 !== undefined && usd0 > 0 && usd1 > 0 && price > 0 && Math.abs(Math.log(usd0 / usd1 / price)) > MOVED_SHARE;
+}
 /**
  * Below this many dollars on one side of the pool (as if its liquidity at the price went over all prices; moving the
  * price by 1 % costs about a 200th of it) a pool may name any price: the market is asked as well.
@@ -326,6 +335,15 @@ export class PriceOracle {
     } finally {
       this.pendingPrices.delete(key);
     }
+  }
+
+  /**
+   * The price read again because a pool of the token just moved away from the kept one (that lives for a minute). One the
+   * market gave stays: the pools have none worth taking.
+   */
+  async again(address: string): Promise<number | undefined> {
+    const cached = this.prices.get(getAddress(address));
+    return cached?.market ? cached.usd : this.usd(address, MOVED_MAX_AGE_MS);
   }
 
   private async price(token: string, maxAgeMs: number, market: MarketPrice | undefined): Promise<{ usd: number | undefined; market?: boolean }> {
