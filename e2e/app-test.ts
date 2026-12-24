@@ -5062,7 +5062,8 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     assert.ok(kinds.includes('Aktien') && kinds.includes('Krypto'), kinds.join());
     await form.getByLabel('ETF, Aktie oder anderen Token suchen').fill('nvidia');
     await until('Suche im Formular', async () => (await picks.count()) >= 1 && (await picks.allInnerTexts()).every((text) => /nvidia|nvda/i.test(text)), 10);
-    await scrollTo(form.locator('.buy-search'));
+    // (the basket's search is in the form too, hidden)
+    await scrollTo(form.locator('.buy-search').first());
     await shot('30d-sparplan-suche');
     await form.getByRole('button', { name: 'NVDAc wählen', exact: true }).click();
     assert.equal(await chosen('Kaufen'), 'NVDAc');
