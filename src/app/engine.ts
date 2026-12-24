@@ -7,6 +7,7 @@ import { dexAdapter, factoryOf } from '../dex-adapter.ts';
 import { BOT_DEX_IDS, type DexId, dexInfo, isDexId } from '../dexes.ts';
 import { type BigBlockSwitch, Chain, SendLock, describeError } from '../chain.ts';
 import { CHAINS, chainInfo, chainLabel } from '../chains.ts';
+import { readable } from '../readable.ts';
 import { type Config, ConfigError } from '../config.ts';
 import { isInRange } from '../math.ts';
 import { type CoreRequest, HyperBigBlocks } from '../hypercore-blocks.ts';
@@ -108,7 +109,7 @@ export class LogBuffer {
   }
 
   push(level: LogLevel, slot: string | undefined, text: string, label?: string): void {
-    this.entries.push({ id: this.nextId++, at: Date.now(), level, slot, label, text });
+    this.entries.push({ id: this.nextId++, at: Date.now(), level, slot, label, text: readable(text) });
     if (this.entries.length > this.max) this.entries.splice(0, this.entries.length - this.max);
     this.dirty = true;
   }

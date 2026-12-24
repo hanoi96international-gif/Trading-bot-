@@ -4,6 +4,7 @@
 // with what the chart tools would have changed, and some honest words. The rule is in src/trading/portfolio.ts, the
 // analysis in src/trading/analysis.ts, the trading in bot-runner.ts.
 import { type BotState, type PortfolioBot, MAX_ACTIONS_PER_DAY, dollarText, perpsLeverage, portfolioCapital, priceUsdText, withRisk } from '../bots.ts';
+import { readable } from '../readable.ts';
 import { signed } from '../signed.ts';
 import { PERPS_COST_PER_SIDE, perpsStopDistance } from '../trading/portfolio-perps.ts';
 import { chainLabel } from '../chains.ts';
@@ -191,7 +192,7 @@ function riskDialog(bot: PortfolioBot, state: BotState, risk: PortfolioRisk, hoo
         try {
           hooks.runner.setRisk(bot.id, risk);
         } catch (error) {
-          message.textContent = (error as Error).message;
+          message.textContent = readable((error as Error).message);
           return false;
         }
         hooks.toast(`Risiko „${word}“.${bot.enabled && !hooks.runner.halted ? ' Der Bot rechnet neu …' : ''}`);
@@ -721,7 +722,7 @@ function budgetDialog(bot: PortfolioBot, state: BotState, hooks: TraderViewHooks
         try {
           hooks.runner.setBudget(bot.id, value);
         } catch (error) {
-          message.textContent = (error as Error).message;
+          message.textContent = readable((error as Error).message);
           return false;
         }
         hooks.toast(`Budget ${dollarText(value)} zugewiesen.`);

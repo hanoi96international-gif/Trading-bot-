@@ -1,0 +1,24 @@
+// No "HTTP 503" on the page: codes in words, everything else untouched.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { readable } from '../src/readable.ts';
+
+test('readable: codes of servers and the phone in words', () => {
+  const cases: [string, string][] = [
+    ['Base: RPC 127.0.0.1:8900 antwortet mit HTTP 0. Ich nutze vorübergehend eine Ersatz-RPC.', 'Base: RPC 127.0.0.1:8900 antwortet nicht. Ich nutze vorübergehend eine Ersatz-RPC.'],
+    ['RPC a.example antwortet mit HTTP 429.', 'RPC a.example begrenzt gerade die Anfragen.'],
+    ['RPC a.example antwortet mit HTTP 400: block range greater than 1000 max', 'RPC a.example lehnt die Anfrage ab (Fehler 400): block range greater than 1000 max'],
+    ['fables.fi antwortet mit HTTP 502', 'fables.fi ist gerade gestört (Fehler 502)'],
+    ['limited.example begrenzt die Anfragen (HTTP 429): Ich frage vorübergehend', 'limited.example begrenzt die Anfragen: Ich frage vorübergehend'],
+    ['Merkl antwortet nicht (HTTP 503).', 'Merkl antwortet nicht (Fehler 503).'],
+    ['HyperCore antwortet nicht (HTTP –)', 'HyperCore antwortet nicht'],
+    ['KyberSwap: HTTP 503 · Merkl: HTTP 429', 'KyberSwap: gerade gestört, Fehler 503 · Merkl: zu viele Anfragen, später noch einmal'],
+    ['Kurse nicht geladen: HTTP ohne Antwort', 'Kurse nicht geladen: keine Antwort'],
+    ['nicht lesbar (Java exception was raised during method invocation).', 'nicht lesbar (der Speicher des Handys antwortet nicht).'],
+  ];
+  for (const [from, to] of cases) {
+    assert.equal(readable(from), to);
+    assert.equal(readable(to), to, 'zweimal ändert nichts');
+  }
+  for (const text of ['https://hc-ping.com/…', 'Seite nur mit http', 'WETH/USDC 0,05 %']) assert.equal(readable(text), text);
+});

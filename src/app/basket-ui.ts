@@ -1,6 +1,7 @@
 // The basket of a savings plan in the bot's form and on its card: any funds, shares, metals and coins of the chain,
 // equal shares or the user's own, what a buy of all of them costs, and how the basket stands against its shares.
 import { BASKET_MAX_PARTS, type BasketPart, basketProblem, basketStand, evenWeight, weightSum } from '../basket.ts';
+import { readable } from '../readable.ts';
 import type { BasketHolding, BasketRun, DcaBot } from '../bots.ts';
 import { SOLANA_CHAIN, dollarText, tokenLabel } from '../bots.ts';
 import { BUY_KIND_NAMES, type BuyableToken, usMarketOpen } from '../buyable.ts';
@@ -237,7 +238,7 @@ export function basketEditor(start: Pick<DcaBot, 'basket' | 'basketEven' | 'bask
           last = '';
           failed.push(entry.symbol);
           if (node) {
-            node.textContent = (error as Error).message;
+            node.textContent = readable((error as Error).message);
             node.classList.add('warning');
           }
         }

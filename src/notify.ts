@@ -1,3 +1,4 @@
+import { readable } from './readable.ts';
 import { type PostFn, fetchPost, redact } from './http.ts';
 
 export interface Notifier {
@@ -20,7 +21,7 @@ export async function sendTelegram(
 ): Promise<boolean> {
   const url = `https://api.telegram.org/bot${token}/sendMessage`;
   try {
-    const response = await post(url, JSON.stringify({ chat_id: chatId, text, disable_web_page_preview: true }), 10_000);
+    const response = await post(url, JSON.stringify({ chat_id: chatId, text: readable(text), disable_web_page_preview: true }), 10_000);
     if (response.status >= 200 && response.status < 300) return true;
     warn(`Telegram-Nachricht fehlgeschlagen (HTTP ${response.status}).`);
   } catch (error) {
@@ -36,7 +37,7 @@ export function createNotifier(telegramToken?: string, telegramChatId?: string):
     log,
     warn,
     async notify(message: string) {
-      log(message);
+      log(readable(message));
       if (!telegramToken || !telegramChatId) return;
       await sendTelegram(telegramToken, telegramChatId, `Conan Money: ${message}`, warn);
     },

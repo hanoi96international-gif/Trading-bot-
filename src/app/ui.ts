@@ -87,6 +87,7 @@ import { BotRunner, exactWhenText } from './bot-runner.ts';
 import { type BotPosition, BotsView } from './bots-ui.ts';
 import { type GuardBot, type SwitchBot, botSummary } from '../bots.ts';
 import { signed } from '../signed.ts';
+import { readable } from '../readable.ts';
 import { sendTelegram } from '../notify.ts';
 import {
   type Child,
@@ -9058,7 +9059,7 @@ function tradeErrorText(error: unknown): string {
 
 export function errorText(error: unknown): string {
   if (error instanceof ValidationError || error instanceof WalletInputError) return error.message;
-  return error instanceof Error ? error.message : String(error);
+  return readable(error instanceof Error ? error.message : String(error));
 }
 
 /** The name of the app with its logo (the photo of Conan) as the heading of a screen. */

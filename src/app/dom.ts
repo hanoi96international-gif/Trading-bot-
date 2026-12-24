@@ -1,6 +1,7 @@
 // Small DOM helpers for the app. Text always goes in as text (never as HTML), so data from the chain cannot
 // inject markup.
 import { parseDecimal } from '../numbers.ts';
+import { readable } from '../readable.ts';
 
 export type Child = Node | string | number | null | undefined | false;
 type Handler<E extends Event = Event> = (event: E) => void;
@@ -78,7 +79,7 @@ export function h<K extends keyof HTMLElementTagNameMap>(
 export function append(parent: Node, children: Child[]): void {
   for (const child of children) {
     if (child === null || child === undefined || child === false) continue;
-    parent.appendChild(typeof child === 'string' || typeof child === 'number' ? document.createTextNode(String(child)) : child);
+    parent.appendChild(typeof child === 'string' || typeof child === 'number' ? document.createTextNode(typeof child === 'string' ? readable(child) : String(child)) : child);
   }
 }
 

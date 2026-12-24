@@ -2,6 +2,7 @@
 // and the harvest of Merkl rewards — with a test mode, limits per bot and an emergency stop. The rules are in
 // src/bots.ts, the work on chain in src/app/bot-runner.ts.
 import { formatUnits, getAddress } from 'ethers';
+import { readable } from '../readable.ts';
 import {
   BOT_GUIDES,
   BOT_KIND_NAMES,
@@ -2160,7 +2161,7 @@ export class BotsView {
           bot.labels = Object.fromEntries(Object.entries(bot.labels ?? {}).filter(([token]) => usesToken(bot, token)));
           this.check(bot);
         } catch (error) {
-          message.textContent = (error as Error).message;
+          message.textContent = readable((error as Error).message);
           return false;
         }
         const save = () => {
@@ -2168,7 +2169,7 @@ export class BotsView {
             if (existing) this.hooks.runner.update(bot);
             else this.hooks.runner.add(bot);
           } catch (error) {
-            message.textContent = (error as Error).message;
+            message.textContent = readable((error as Error).message);
             return false;
           }
           this.hooks.toast(

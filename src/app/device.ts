@@ -1,5 +1,6 @@
 // The phone side of the app. On Android the Java part offers the object `AeroNative` to the page: storage in
 // app files, the key vault (Android Keystore), HTTP requests, notifications and the background service.
+import { readable } from '../readable.ts';
 import type { ConfirmRequest } from './browser-wallet.ts';
 import type { HttpResponse, KeyValueStorage, Platform, PostFn } from './platform.ts';
 
@@ -316,7 +317,7 @@ export function nativePlatform(bridge: AeroNativeBridge | undefined = window.Aer
             timeoutMs,
           )
       : undefined,
-    notify: (title, text) => bridge.notify(title, text),
+    notify: (title, text) => bridge.notify(title, readable(text)),
     vault: {
       load: () => bridge.vaultLoad() ?? undefined,
       save: (privateKey) => {
