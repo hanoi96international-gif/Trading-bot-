@@ -16,6 +16,7 @@ import android.net.http.SslError;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.InputType;
 import android.text.format.DateFormat;
 import android.util.Log;
@@ -120,6 +121,10 @@ final class BrowserPane {
     private static final int ACCENT = 0xFF4F8BFF;
     private static final int DIALOG = android.R.style.Theme_DeviceDefault_Dialog_Alert;
     private static final long WIPE_MS = 2_500L;
+    /** A page that sends back to http so soon after it was opened with https has no https. */
+    private static final long UPGRADE_MS = 8_000L;
+    /** So long "yes" cannot be tapped: a dialog that comes up under the finger is not answered by accident. */
+    private static final long CALM_MS = 700L;
 
     private final EngineHost host;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -161,6 +166,11 @@ final class BrowserPane {
     /** The page that was asked for last (also one that is not on the screen yet). */
     private volatile String wanted = "";
     private String pageUrl = "";
+    /** The address in the bar was typed or chosen, but its page is not on the screen yet. */
+    private boolean pending;
+    /** The last http address that was opened with https instead, and when. */
+    private String upgraded = "";
+    private long upgradedAt;
     private String pageTitle = "";
     private final AtomicInteger stopped = new AtomicInteger();
 
@@ -315,6 +325,8 @@ final class BrowserPane {
         pageHost = "";
         pageUrl = "";
         pageTitle = "";
+        pending = false;
+        upgraded = "";
         if (view != null) {
             view.stopLoading();
             view.loadUrl("about:blank");
@@ -452,19 +464,40 @@ final class BrowserPane {
             return;
         }
         unblock();
-        entered(url);
+        wanted = url;
+        named(url);
+        pending = true;
+        show();
         web.loadUrl(url);
     }
 
-    /** Another page is on the screen now. */
-    private void entered(String url) {
-        Uri uri = Uri.parse(url);
-        String name = uri.getHost();
-        if (!pageHost.equals(name == null ? "" : name)) stopped.set(0);
-        pageHost = name == null ? "" : name;
+    private void named(String url) {
+        String name = Uri.parse(url).getHost();
+        if (name == null) name = "";
+        if (!pageHost.equals(name)) {
+            stopped.set(0);
+            pageTitle = "";
+        }
+        pageHost = name;
         pageUrl = url;
-        pageTitle = "";
+    }
+
+    /**
+     * This page is on the screen now. Only then its name is in the bar: a page that opens another one could else stand
+     * under the other one's name until that one answers.
+     */
+    private void entered(String url) {
+        named(url);
+        pending = false;
+        upgraded = "";
         show();
+    }
+
+    /** What the WebView really shows, when loading ended: a page that was asked for may never have come. */
+    private void settle(WebView view) {
+        if (view != web || blocked != null) return;
+        String now = view.getUrl();
+        if (now != null && now.startsWith("https://") && (pending || !now.equals(pageUrl))) entered(now);
     }
 
     /** What pages may load: nothing unencrypted, nothing from fraud pages, no trackers. Null: goes its way. Any thread. */
@@ -502,13 +535,24 @@ final class BrowserPane {
             String scheme = url.getScheme() == null ? "" : url.getScheme().toLowerCase(Locale.ROOT);
             if (!request.isForMainFrame()) return !("https".equals(scheme) || "about".equals(scheme) || "data".equals(scheme) || "blob".equals(scheme));
             if ("https".equals(scheme)) {
+                wanted = url.toString();
                 if (!isFraud(url)) return false;
                 block(url);
                 return true;
             }
             if ("http".equals(scheme)) {
                 String safe = Hosts.address(url.toString());
-                if (safe != null) go(safe);
+                if (safe == null) return true;
+                long now = SystemClock.elapsedRealtime();
+                if (safe.equals(upgraded) && now - upgradedAt < UPGRADE_MS) {
+                    named(safe);
+                    block("Keine sichere Verbindung", pageHost + " gibt es nur unverschlüsselt. Jeder im selben Netz könnte mitlesen und die "
+                            + "Seite verändern, deshalb öffnet der Wallet-Browser sie nicht.");
+                    return true;
+                }
+                upgraded = safe;
+                upgradedAt = now;
+                go(safe);
                 return true;
             }
             // links for wallets come to this one; pages do not start other apps
@@ -525,20 +569,21 @@ final class BrowserPane {
         @Override
         public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
             if (view != web || url == null || url.startsWith("about:")) return;
-            Uri uri = Uri.parse(url);
-            if (isFraud(uri)) {
-                block(uri);
-                return;
-            }
-            entered(url);
+            wanted = url;
+            if (isFraud(Uri.parse(url))) block(Uri.parse(url));
         }
 
-        /** Pages that change their address without loading (all the DEXes do). */
+        /** The page is there, or it changed its address without loading (all the DEXes do). */
         @Override
         public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
-            if (view != web || url == null || url.startsWith("about:")) return;
-            pageUrl = url;
-            show();
+            if (view != web || blocked != null || url == null || url.startsWith("about:")) return;
+            if (isFraud(Uri.parse(url))) block(Uri.parse(url));
+            else entered(url);
+        }
+
+        @Override
+        public void onPageFinished(WebView view, String url) {
+            settle(view);
         }
 
         @Override
@@ -586,6 +631,7 @@ final class BrowserPane {
             if (progress == null) return;
             progress.setProgress(value);
             progress.setVisibility(value >= 100 ? View.INVISIBLE : View.VISIBLE);
+            if (value >= 100) settle(view);
         }
 
         @Override
@@ -624,6 +670,7 @@ final class BrowserPane {
         Activity activity = host.activity();
         if (activity == null || stage == null) return;
         unblock();
+        pending = false;
         // a page that is blocked while it runs asks for nothing any more
         answerDialog(false);
         replies.clear();
@@ -757,12 +804,12 @@ final class BrowserPane {
     /** The bars say what is on the screen. */
     private void show() {
         if (root == null) return;
-        boolean good = !pageUrl.isEmpty() && hasWallet(Uri.parse(pageUrl));
+        boolean good = !pending && !pageUrl.isEmpty() && hasWallet(Uri.parse(pageUrl));
         address.setText(pageHost.startsWith("www.") ? pageHost.substring(4) : pageHost);
-        state.setText(blocked != null ? "gesperrt" : good ? "Wallet: " + (account.isEmpty() ? "verbunden" : account) : "ohne Wallet");
+        state.setText(blocked != null ? "gesperrt" : pending ? "lädt …" : good ? "Wallet: " + (account.isEmpty() ? "verbunden" : account) : "ohne Wallet");
         state.setTextColor(blocked != null ? BAD : good ? GOOD : MUTED);
         shield.setImageTintList(ColorStateList.valueOf(blocked != null ? BAD : good ? GOOD : MUTED));
-        offer.setVisibility(good || blocked != null || pageUrl.isEmpty() ? View.GONE : View.VISIBLE);
+        offer.setVisibility(good || pending || blocked != null || pageUrl.isEmpty() ? View.GONE : View.VISIBLE);
         boolean starred = stars.contains(pageUrl);
         star.setImageResource(starred ? R.drawable.ic_browser_star_on : R.drawable.ic_browser_star);
         star.setImageTintList(ColorStateList.valueOf(starred ? WARNING : MUTED));
@@ -995,7 +1042,10 @@ final class BrowserPane {
                 .create();
         dialog.show();
         if (Build.VERSION.SDK_INT >= 31 && dialog.getWindow() != null) dialog.getWindow().setHideOverlayWindows(true);
-        else dialog.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
+        final Button yes = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        yes.setFilterTouchesWhenObscured(true);
+        yes.setEnabled(false);
+        main.postDelayed(() -> yes.setEnabled(true), CALM_MS);
     }
 
     private void finishDialog(int id, boolean approved) {

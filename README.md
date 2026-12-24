@@ -1966,6 +1966,7 @@ von Android (WebView, Chromium), alles darum herum ist für die Wallet gebaut:
   Niemand erfährt, was du öffnest. Eine gelistete Seite bleibt zu. Neue Fälschungen können noch fehlen: Es ist keine Garantie.
 - **Schutz für Seed-Phrase und Schlüssel:** Fügst du sie auf einer Seite ein, kommt dort nichts an. Tippst du sie, leert der Browser das Feld nach dem sechsten Wort, auch bei zwölf einzelnen
   Feldern. Deinen eigenen Schlüssel erkennt er genau, eine Transaktionsnummer hält er nicht dafür.
+  Das hält die üblichen Fälschungen auf, ersetzt aber keine Vorsicht: Gib deine Wörter nie auf einer Seite ein.
 - **Wallet nur, wo du willst:** Die DEX-Seiten haben sie immer. Jede andere Seite öffnet ohne Wallet; „Wallet erlauben“ gibt sie ihr, und bei nachgemachten Namen warnt die App. Es gilt das Konto,
   das oben gewählt ist. Unter Optionen → „Wallet-Browser“ nimmst du sie wieder weg.
 - **Keine Spuren:** Beim Schließen verschwinden Cookies, Speicher und Verlauf aller Seiten (abschaltbar). Gemerkte Seiten liegen verschlüsselt auf dem Handy.

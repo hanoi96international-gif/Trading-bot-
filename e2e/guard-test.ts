@@ -33,7 +33,7 @@ let passed = 0;
 const browser = await chromium.launch();
 const open = async () => {
   const page = await browser.newPage();
-  await page.addInitScript(`window.aeroGuard = { postMessage: (m) => (window.__told = window.__told || []).push(JSON.parse(m)), onmessage: null };\n${guard}`);
+  await page.addInitScript(`window.__app = window.aeroGuard = { postMessage: (m) => (window.__told = window.__told || []).push(JSON.parse(m)), onmessage: null };\n${guard}`);
   await page.route('https://falle.example/', (route: any) => route.fulfill({ status: 200, contentType: 'text/html', body: PAGE }));
   await page.goto('https://falle.example/');
   return page;
@@ -118,17 +118,19 @@ await check('was kein Geheimnis ist, geht durch: Adresse, Transaktion, Betrag, e
 await check('„Das war keine Seed-Phrase“: danach lässt der Schutz diese Seite in Ruhe', async (page) => {
   await paste(page, '#area', PHRASE);
   assert.deepEqual(await told(page), ['phrase']);
-  await page.evaluate((word: string) => (window as any).aeroGuard.onmessage({ data: `quiet:${word}` }), config.word);
+  await page.evaluate((word: string) => (window as any).__app.onmessage({ data: `quiet:${word}` }), config.word);
   await paste(page, '#area', PHRASE);
   assert.equal(await page.locator('#area').inputValue(), PHRASE);
 });
 await check('die Seite findet die Schlüssel des Schutzes nicht und kann ihn nicht abschalten', async (page) => {
   const seen = (await page.evaluate(() => JSON.stringify(Object.getOwnPropertyNames(window).filter((name) => /guard/i.test(name))))) as string;
   assert.ok(!seen.includes(config.salt));
+  // nor the way to the app: a page could listen there for the word, or show warnings that are none
+  assert.equal(await page.evaluate(() => 'aeroGuard' in window), false);
   await page.evaluate(() => {
     try {
       // „the user said so“: without the word it does not count
-      for (const data of ['quiet', 'quiet:', 'quiet:undefined', { toString: () => 'quiet' }]) (window as any).aeroGuard.onmessage?.({ data });
+      for (const data of ['quiet', 'quiet:', 'quiet:undefined', { toString: () => 'quiet' }]) (window as any).__app.onmessage?.({ data });
       delete (window as any).__conanGuard;
       Object.defineProperty(HTMLInputElement.prototype, 'value', { get: () => 'x', set: () => undefined });
     } catch {
