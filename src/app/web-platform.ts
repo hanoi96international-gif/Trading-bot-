@@ -62,6 +62,7 @@ export const API_HOSTS = new Set([
   'api.paraswap.io',
   'api.gopluslabs.io',
   'lite-api.jup.ag',
+  'api.jup.ag',
   'transaction-v1.raydium.io',
   'api-v3.raydium.io',
   'api.orca.so',

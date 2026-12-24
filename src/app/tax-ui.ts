@@ -142,7 +142,12 @@ export class TaxView {
         stat('Gewinn, bis 1 Jahr gehalten', euros(report.shortGain), `davon Positionen ${euros(report.positionGain)}`, tone(report.shortGain)),
         stat('Gewinn, über 1 Jahr gehalten', euros(report.longGain), 'in Deutschland steuerfrei', tone(report.longGain)),
         stat('Erträge', euros(report.incomeEur), 'Gebühren, Rewards, Zinsen', tone(report.incomeEur)),
-        stat('Netzwerkgebühren', euros(report.feesEur), `${num(report.count, 0)} Transaktionen`),
+        stat(
+          'Netzwerkgebühren',
+          // none of them with a price: not known, instead of nothing
+          report.feesUnpriced && !report.feesEur ? '–' : euros(report.feesEur),
+          `${num(report.count, 0)} Transaktionen${report.feesUnpriced ? `, ${num(report.feesUnpriced, 0)} ohne Kurs des Gas-Coins` : ''}`,
+        ),
       ),
       h(
         'p',

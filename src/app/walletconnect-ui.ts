@@ -220,7 +220,7 @@ export class WalletConnectView {
       }
       return true;
     };
-    const paste = h('button', { type: 'button', class: 'secondary' }, icon('copy'), ' Link einfügen');
+    const paste = h('button', { type: 'button', class: 'secondary' }, icon('copy'), 'Link einfügen');
     paste.addEventListener('click', () => {
       const clipboard = navigator.clipboard;
       if (!clipboard?.readText) {
@@ -549,7 +549,7 @@ export class WalletConnectView {
     return h(
       'section',
       { class: 'card wc-card' },
-      h('div', { class: 'card-head' }, h('h2', {}, icon('link'), ' Mit Seiten verbinden'), h('span', { class: 'small muted' }, 'WalletConnect')),
+      h('div', { class: 'card-head' }, h('h2', {}, icon('link'), 'Mit Seiten verbinden'), h('span', { class: 'small muted' }, 'WalletConnect')),
       h(
         'p',
         { class: 'small muted' },

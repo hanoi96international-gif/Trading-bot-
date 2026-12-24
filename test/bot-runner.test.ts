@@ -1956,7 +1956,7 @@ test('bot runner: the pool switcher moves a Solana position over its own bot, wi
   world.finderPools = pools(43);
   await world.runner.run();
   const state = world.runner.state('bot-switch-1');
-  assert.match(state.note!, /^Kein klar besserer Pool für SOL\/USDC: .*0\.04% bringt Ø 30 Tage 40/);
+  assert.match(state.note!, /^Kein klar besserer Pool für SOL\/USDC: .*0,04 % bringt Ø 30 Tage 40/);
   // one that pays more, but whose bins end long before the range: named, not taken
   const range = slot.rangePercent;
   slot.rangePercent = 20;

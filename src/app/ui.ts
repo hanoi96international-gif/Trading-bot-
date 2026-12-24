@@ -53,6 +53,7 @@ import {
   meanDistorted,
   meteoraBinStep,
   poolTags,
+  hourApr,
   rangeApr,
   rankPools,
   shownWindow,
@@ -154,7 +155,7 @@ import { PageMemory, SETTLE_MS } from './page-memory.ts';
 import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos, pairSymbols, protocolLogoUrl, tokenAvatar, tokenLogoUrl } from './logos.ts';
 import type { PoolFinder, PoolFinderState } from './pool-finder.ts';
 import { RangeReader } from './range-reader.ts';
-import { LIVE_SOLANA, LiveTradingReader } from './live-trading.ts';
+import { LIVE_FRESH_MS, LIVE_SOLANA, LiveTradingReader } from './live-trading.ts';
 import type { RwaMarket, RwaMarketState } from './rwa-market.ts';
 import type { StockMarket } from './stock-market.ts';
 import { RWA_SOLANA, type RwaLive, type RwaToken } from '../rwa.ts';
@@ -167,7 +168,9 @@ import { SolanaView } from './solana-ui.ts';
 import type { SolanaWallet } from './solana-wallet.ts';
 import { packKeys, unpackKeys } from './vault-secret.ts';
 import { APP_PROJECT_ID, WalletConnectView, type WalletConnectViewHooks } from './walletconnect-ui.ts';
-import { NATIVE, RELAY_KEY_HELP, RelayClient, type RelayKeyProblem, SOLANA_CHAIN_ID } from './relay.ts';
+import { JupiterAccess } from './jupiter.ts';
+import { Proven } from './unproven.ts';
+import { NATIVE, RELAY_KEY_HELP, RelayClient, SOLANA_CHAIN_ID } from './relay.ts';
 import {
   DEFAULT_SLIPPAGE,
   type CreatePlan,
@@ -183,7 +186,7 @@ import {
 } from './trader.ts';
 import { SendError, type WalletBalances, type WalletToken, WalletHome, formatAmount, pastNodes } from './wallet-home.ts';
 import { type WalletTx, WalletHistory } from './wallet-history.ts';
-import { type AppSettings, type ContractSettings, type RangeSetting, ValidationError, cleanRelayKey, dexChainIds, knownChainIds, maxGasOf, slotDex } from './settings.ts';
+import { type AppSettings, type ContractSettings, type RangeSetting, ValidationError, cleanJupiterKey, cleanRelayKey, dexChainIds, knownChainIds, maxGasOf, slotDex } from './settings.ts';
 
 const STATUS_MS = 2000;
 /** Storage key (with the wallet address): when the search for the wallet's positions last ran on this device. */
@@ -221,7 +224,7 @@ function checkText(pool: FinderPool, source: string): string {
  * The APR of a new position in a pool with a gauge by the width of its range (read from the chain): staked the
  * rewards, unstaked the fees, for a position of RANGE_APR_USD; and the number aero.xyz shows (the narrowest range).
  */
-function rangeAprBox(gauge: GaugeAprs): HTMLElement {
+function rangeAprBox(gauge: GaugeAprs, hour?: { hourUsd?: number; kept?: number }): HTMLElement {
   const widths = gauge.ranges.map((range) => range.percent);
   // PancakeSwap's MasterChef and Algebra's farms: "in the farm", and a farmed position keeps its fees
   const chef = gauge.farm === 'masterchef';
@@ -251,6 +254,9 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
           }),
         )
       : null;
+  // the fees of the last hour alone, below those of the day: some pools change their fee, and their trading comes in waves
+  const byHour = gauge.feesUsdYear !== undefined ? widths.map((width) => hourApr(gauge, width, RANGE_APR_USD, hour?.hourUsd, gauge.feeKept ?? hour?.kept)) : [];
+  const hourly = byHour.length && byHour.every((apr) => apr !== undefined) ? byHour : undefined;
   const protocol = chef && gauge.lpFeeShare !== undefined && gauge.lpFeeShare < 1 ? Math.round((1 - gauge.lpFeeShare) * 100) : undefined;
   return h(
     'div',
@@ -282,6 +288,9 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
             )
           : null,
         gauge.feesUsdYear !== undefined ? row(keeps || plain ? 'Gebühren' : 'Ohne Staken', false) : null,
+        hourly
+          ? h('tr', { class: 'range-apr-hour' }, h('th', {}, 'Letzte Stunde'), ...hourly.map((apr) => h('td', {}, bigPercent(apr))))
+          : null,
         both,
       ),
     ),
@@ -294,6 +303,10 @@ function rangeAprBox(gauge: GaugeAprs): HTMLElement {
         `${fables ? 'Die echte APR kann darunter liegen, auch 0' : 'Gilt nur, solange der Preis in der Range bleibt'}. ` +
           (gauge.tick !== undefined && gauge.reward === 'AERO' ? `aero.xyz zeigt ${bigPercent(gauge.tick)} (engste Range, eine Tick-Spanne). ` : ''),
       ),
+      hourly
+        ? 'Letzte Stunde: der Handel der letzten Stunde (DexScreener) mit der Gebühr und der Liquidität von jetzt, aufs Jahr gerechnet. Sie schwankt stark, ' +
+            'vor allem in Pools mit wechselnder Gebühr und nachts; für die Entscheidung zählt eher der ganze Tag. '
+        : '',
       plain
         ? (hasBooks(gauge)
             ? 'Gebühren: was eine Position in der Range seit gestern wirklich bekommen hat (aus den Büchern des Pools auf der Chain, auf einen Tag gerechnet; ' +
@@ -478,6 +491,8 @@ export class AppUi {
   /** APR by range of the shown pools without a gauge (their liquidity read in the background). */
   private readonly rangeReader: RangeReader;
   private readonly live: LiveTradingReader;
+  /** Trading of the last hour in the pools on screen whose APR comes from a gauge (the others: `rangeReader.hour`). */
+  private readonly hours = new Map<string, { at: number; hourUsd?: number }>();
   /** Counts Jupiter's answers with the logos of the Solana pools in the finder (they redraw the list). */
   private solanaLogos = 0;
   /** The wallet's own transactions (transfers, swaps, bridges, new positions). */
@@ -504,6 +519,7 @@ export class AppUi {
   private readonly poolDetails: PoolDetailsClient;
   /** Relay with the user's API key: bridge, pool switcher and Solana's swaps. */
   private readonly relay: RelayClient;
+  private readonly jupiter?: JupiterAccess;
   /** The vault finder and "Meine Vaults" (tab "Pools", switch "Vaults"). */
   private readonly vaultView: VaultView;
   /** What the tab "Pools" shows: liquidity pools, vaults or tokenized ETFs and metals. */
@@ -557,7 +573,10 @@ export class AppUi {
     document.addEventListener('visibilitychange', () => this.onVisible());
     this.memory.listen(document);
     const platform = hooks.platform;
-    const requester = platform.request ? (request: ApiRequest, timeoutMs: number) => platform.request!(request, timeoutMs) : undefined;
+    // (Jupiter by the right one of its two addresses, whoever asks)
+    const jupiter = platform.request ? new JupiterAccess((request, timeoutMs) => platform.request!(request, timeoutMs), () => hooks.settings.jupiterApiKey) : undefined;
+    this.jupiter = jupiter;
+    const requester = jupiter?.request;
     const market = requester ? new MarketPrices((url) => requester({ method: 'GET', url }, 15_000)) : undefined;
     this.wallet = new WalletHome({
       engine: () => this.engine,
@@ -799,7 +818,9 @@ export class AppUi {
         this.trading = busy;
       },
     });
+    const proven = new Proven(hooks.platform.storage);
     this.hyperCore = new HyperCoreView({
+      proven,
       request: requester,
       wallet: this.wallet,
       history: this.history,
@@ -821,6 +842,7 @@ export class AppUi {
       changed: () => this.update(),
     });
     this.solanaView = new SolanaView({
+      proven,
       requester,
       relay,
       post: platform.post,
@@ -895,6 +917,7 @@ export class AppUi {
       exit: (position, reason) => (hooks.settings.running ? this.exitInto(position, reason) : `Schalte zuerst auf der Übersicht ${this.botSwitchName()} ein.`),
     });
     this.bots = new BotRunner({
+      proven,
       settings: hooks.settings,
       contracts: hooks.contracts,
       storage: platform.storage,
@@ -962,6 +985,7 @@ export class AppUi {
       changed: () => this.update(true),
     });
     this.botsView = new BotsView({
+      proven,
       runner: this.bots,
       settings: hooks.settings,
       wallet: this.wallet,
@@ -2097,7 +2121,7 @@ export class AppUi {
         finderField(
           'TVL ab',
           String(filter.minTvlUsd ?? 0),
-          [0, 1_000, 10_000, 50_000, 250_000, 1_000_000, 10_000_000].map((value): [string, string] => [String(value), value ? compactUsd(value) : 'alle (kein Minimum)']),
+          [0, 1_000, 10_000, 50_000, 250_000, 1_000_000, 10_000_000].map((value): [string, string] => [String(value), value ? compactUsd(value) : 'egal']),
           (value) => set({ minTvlUsd: Number(value) }),
         ),
         finderField('Sortieren', current, Object.entries(sortNames) as [string, string][], (sort) => set({ sort: sort as PoolSort })),
@@ -2210,6 +2234,7 @@ export class AppUi {
         this.update();
       });
     this.rangeReader.want(this.engine ? shownPools : shownPools.filter((pool) => pool.solana));
+    this.wantHours(shownPools);
     this.warmTransferFees(shownPools);
     shownPools.forEach((pool) => list.appendChild(this.poolRow(pool)));
     box.appendChild(h('p', { class: 'small muted pool-count' }, `${num(ranked.length, 0)} ${ranked.length === 1 ? 'Pool' : 'Pools'}`));
@@ -2234,6 +2259,22 @@ export class AppUi {
   }
 
   /** Reads what the tokens of the Solana pools on screen keep of a transfer; the page is drawn anew where one does. */
+  /** Asks for the last hour of the gauge pools shown; the cards are drawn again when it is there. */
+  private wantHours(pools: readonly FinderPool[]): void {
+    const now = Date.now();
+    for (const pool of pools) {
+      if (!pool.gauge?.feeKept || !pool.chainId || !pool.address || now - (this.hours.get(pool.id)?.at ?? -Infinity) < LIVE_FRESH_MS) continue;
+      this.hours.set(pool.id, { ...this.hours.get(pool.id), at: now });
+      void this.live
+        .of(pool.chainId, pool.address)
+        .then((live) => {
+          this.hours.set(pool.id, { at: now, hourUsd: live?.hourUsd });
+          if (live?.hourUsd !== undefined) this.update();
+        })
+        .catch(() => undefined);
+    }
+  }
+
   private warmTransferFees(pools: readonly FinderPool[]): void {
     const mints = pools.flatMap((pool) => (pool.chain === 'Solana' ? (pool.tokens ?? []) : []));
     if (!mints.length) return;
@@ -2319,7 +2360,7 @@ export class AppUi {
     const stat = (label: string, value: string, className = '') =>
       h('div', { class: `pool-stat ${className}`.trim() }, h('span', { class: 'pool-stat-label' }, label), h('strong', {}, value));
     const rangeBox = gauge
-      ? rangeAprBox(gauge)
+      ? rangeAprBox(gauge, pool.gauge ? this.hours.get(pool.id) : this.rangeReader.hour(pool))
       : this.rangeReader.pending(pool)
         ? h(
             'div',
@@ -2529,7 +2570,8 @@ export class AppUi {
           open: open
             ? {
                 logo: view?.staked && tokenLogoUrl(view.rewardSymbol ?? 'AERO') ? inlineLogo(tokenLogoUrl(view.rewardSymbol ?? 'AERO')) : icon('gift'),
-                text: `${open.label} ${open.value !== undefined ? money(open.value, open.unit) : 'nicht lesbar'}`,
+                // without a price the amount says more than nothing
+                text: open.value !== undefined ? `${open.label} ${money(open.value, open.unit)}` : /^(mindestens )?\d/.test(open.detail) ? open.detail : `${open.label} ${open.detail}`,
               }
             : undefined,
           value,
@@ -2797,6 +2839,21 @@ export class AppUi {
           'Bridge einstellen',
           () => this.relayDialog(),
         ),
+        this.jupiter
+          ? navRow(
+              'swap',
+              'Jupiter (Solana)',
+              settings.jupiterApiKey
+                ? this.jupiter.keyProblem
+                  ? 'Jupiter nimmt den gespeicherten API-Schlüssel nicht an'
+                  : 'API-Schlüssel gespeichert'
+                : this.jupiter.liteClosed
+                  ? 'Ohne API-Schlüssel (gedrosselt, bitte einen eintragen)'
+                  : 'Ohne API-Schlüssel (geht noch, der freie Zugang wird abgeschaltet)',
+              'Jupiter einstellen',
+              () => this.jupiterDialog(),
+            )
+          : null,
         ...this.tools.rows(),
       ),
       h(
@@ -5485,7 +5542,7 @@ export class AppUi {
                 ? kv('Gebühr (dynamisch)', view.feeTier !== undefined ? `gerade ${num(view.feeTier / 10_000, 3)} %` : '–')
                 : null,
               view.penaltyEndBlock
-                ? kv('Mindest-Stakezeit bis', `Block ${view.penaltyEndBlock}${view.penaltyEndAt ? ` (ca. ${time(view.penaltyEndAt)})` : ''}`)
+                ? kv('Mindest-Stakezeit bis', view.penaltyEndAt ? `ca. ${time(view.penaltyEndAt)}` : `Block ${view.penaltyEndBlock}`)
                 : null,
               bot.gasEth ? kv('Gas bisher', `${amount(bot.gasEth)} ${chainInfo(slot.chainId)?.gasSymbol ?? 'ETH'}`) : null,
             ),
@@ -5855,7 +5912,7 @@ export class AppUi {
                       ? `Der Bot sammelt die offenen Gebühren ein, zahlt sie mit dem Rest im Wallet wieder ein und staket die Position im Gauge. Danach verdient sie ${reward}-Rewards statt Handelsgebühren.`
                       : `Der Bot holt die Position aus dem Gauge. Die ${reward}-Rewards gehen an dein Wallet, werden getauscht und mit dem Rest im Wallet wieder eingezahlt. Danach verdient die Position Handelsgebühren statt ${reward}-Rewards.`,
                   !stake && view.penaltyEndBlock
-                    ? ` Achtung: die Mindest-Stakezeit läuft bis Block ${view.penaltyEndBlock}. Vorher verfallen die ${reward}-Rewards seit dem Staken.`
+                    ? ` Achtung: die Mindest-Stakezeit läuft bis ${view.penaltyEndAt ? `ca. ${time(view.penaltyEndAt)}` : `Block ${view.penaltyEndBlock}`}. Vorher verfallen die ${reward}-Rewards seit dem Staken.`
                     : '',
                   stake && !farming ? ' Nach dem Staken gilt die Mindest-Stakezeit des Gauges: wer vorher entstaked, verliert die Rewards seitdem.' : '',
                   ' Dafür sind ein paar Transaktionen nötig (Gas).',
@@ -6107,7 +6164,7 @@ export class AppUi {
 
   private compoundRow(slot: SlotStatus, bot: BotStatus): HTMLElement {
     const compound = bot.compound;
-    const last = `letzter ${compound.last ? relative(compound.last) : '–'}`;
+    const last = compound.last ? ` · letzter ${relative(compound.last)}` : '';
     let text: string;
     if (compound.auto) {
       // by the gas: the earnings it waits for, those open now and roughly when they get there
@@ -6116,10 +6173,10 @@ export class AppUi {
           ? `bei etwa ${money(compound.targetUsd)} Erträgen (gerade ${money(compound.earnedUsd ?? 0)})`
           : 'sobald sich das Gas lohnt';
       const next = compound.next && compound.next > Date.now() ? ` · nächster ca. ${relative(compound.next)}` : '';
-      text = `automatisch ${point} · ${last}${next}`;
+      text = `automatisch ${point}${last}${next}`;
     } else {
       const next = compound.next && compound.next > Date.now() ? relative(compound.next) : 'fällig';
-      text = compound.hours > 0 ? `spätestens alle ${compound.hours} h · ${last} · nächster ${next}` : 'aus';
+      text = compound.hours > 0 ? `spätestens alle ${compound.hours} h${last} · nächster ${next}` : 'aus';
     }
     return compoundInfo(
       text,
@@ -6165,7 +6222,7 @@ export class AppUi {
           : dex === 'fables'
             ? 'Fables-Positionen haben keine Nummer auf fables.fi: Die Suche liest die Ranges dieser Wallet aus den Logs der Chain (beim ersten Mal gut eine Minute, danach Sekunden; in der Android-App fragt sie auch fables.fi) und prüft jede an der Chain. Die Nummer einer Range (Zahl oder 0x…) kannst du auch eintragen.'
             : dex === 'uniswap-v4'
-            ? `Für V4-Positionen dieser Wallet, die du nicht in der App angelegt hast. Die Nummer steht auf ${new URL(dexInfo(dex).url).hostname} bei der Position (und in deren Adresse). Die Suche reicht nur einige Tage zurück, V4-Positionen lassen sich nicht auflisten.`
+            ? `Für V4-Positionen dieser Wallet, die du nicht in der App angelegt hast. Die Nummer steht auf ${new URL(dexInfo(dex).url).hostname} bei der Position (und in deren Adresse). Die Suche findet alle Positionen dieser Wallet, auch ältere (beim ersten Mal dauert sie etwas).`
             : `Für V3-Positionen dieser Wallet, die du nicht im Browser der App angelegt hast. Die Nummer steht auf ${new URL(dexInfo(dex).url).hostname} bei der Position (und in deren Adresse).`,
       ),
       h('label', { class: 'field' }, 'Netzwerk', chain),
@@ -7539,8 +7596,54 @@ export class AppUi {
 
   /** The Relay API key: asked of Relay before it is saved, so that a wrong text shows here and not in the bridge. */
   private relayDialog(): void {
-    const settings = this.hooks.settings;
-    const saved = settings.relayApiKey;
+    this.keyDialog({
+      title: 'Bridge (Relay)',
+      name: 'Relay',
+      setting: 'relayApiKey',
+      saved: this.hooks.settings.relayApiKey,
+      help: RELAY_KEY_HELP,
+      check: (key) => this.relay.checkKey(key),
+      later: 'Ob er stimmt, zeigt das nächste Angebot der Bridge.',
+      intro:
+        'Die Bridge fragt Relay (relay.link) nach dem besten Weg. Ohne Schlüssel nimmt die App die ältere Schnittstelle: Relay drosselt sie seit dem 11. Dezember 2026 und schaltet sie am 23. Februar 2027 ab. Einen kostenlosen Schlüssel gibt es bei dashboard.relay.link (Apps → deine App → „API keys“).',
+    });
+  }
+
+  /** The Jupiter API key (Solana): the free access without one is to be closed. */
+  private jupiterDialog(): void {
+    const jupiter = this.jupiter;
+    if (!jupiter) return;
+    this.keyDialog({
+      title: 'Jupiter (Solana)',
+      name: 'Jupiter',
+      setting: 'jupiterApiKey',
+      saved: this.hooks.settings.jupiterApiKey,
+      help: {
+        unknown: 'Kopier ihn auf portal.jup.ag noch einmal: „API Keys“ → Kopier-Symbol neben dem Schlüssel.',
+        forbidden: 'Prüf auf portal.jup.ag, ob der Schlüssel noch aktiv ist, oder leg einen neuen an.',
+      },
+      check: (key) => jupiter.checkKey(key),
+      later: 'Ob er stimmt, zeigt diese Zeile beim nächsten Blick auf Solana.',
+      intro:
+        'Kurse, Guthaben und Tausche auf Solana kommen vor allem von Jupiter. Ohne Schlüssel nutzt die App den freien Zugang: Er erlaubt nur wenige Anfragen je Minute, und Jupiter will ihn abschalten (ein Datum steht nicht fest). ' +
+        'Einen kostenlosen Schlüssel gibt es auf portal.jup.ag (anmelden → „API Keys“ → neuen Schlüssel anlegen). Mit deiner Wallet hat er nichts zu tun: Er darf nur Jupiter fragen, nie über dein Geld verfügen.',
+    });
+  }
+
+  /** The key of a service: asked of the service before it is saved, so that a wrong text shows at once. */
+  private keyDialog(options: {
+    title: string;
+    name: string;
+    setting: 'relayApiKey' | 'jupiterApiKey';
+    saved: string | undefined;
+    help: Record<'unknown' | 'forbidden', string>;
+    check(key: string): Promise<'ok' | 'unknown' | 'forbidden'>;
+    /** Where it shows whether the key is right when the service could not be asked. */
+    later: string;
+    intro: string;
+  }): void {
+    const { saved, name } = options;
+    const store = (value: string) => this.hooks.updateAppSettings(options.setting === 'relayApiKey' ? { relayApiKey: value } : { jupiterApiKey: value });
     // readable while it is pasted: a name or an id copied instead of the key is seen at once
     const key = h('input', {
       type: 'text',
@@ -7551,8 +7654,8 @@ export class AppUi {
     });
     const remove = h('button', { type: 'button', class: 'secondary' }, 'Schlüssel löschen');
     remove.addEventListener('click', () => {
-      this.hooks.updateAppSettings({ relayApiKey: '' });
-      this.toast('Relay-Schlüssel gelöscht.');
+      store('');
+      this.toast(`${name}-Schlüssel gelöscht.`);
       this.closeDialog(true);
     });
     const state = h('p', { class: 'small relay-key-state', role: 'status' });
@@ -7560,17 +7663,17 @@ export class AppUi {
       state.className = `small relay-key-state ${kind}`;
       state.textContent = text;
     };
-    const refusal = (problem: RelayKeyProblem, which: string) =>
-      problem === 'unknown' ? `Relay kennt ${which} nicht. ${RELAY_KEY_HELP.unknown}` : `Relay lässt ${which} hier nicht zu. ${RELAY_KEY_HELP.forbidden}`;
+    const refusal = (problem: 'unknown' | 'forbidden', which: string) =>
+      problem === 'unknown' ? `${name} kennt ${which} nicht. ${options.help.unknown}` : `${name} lässt ${which} hier nicht zu. ${options.help.forbidden}`;
     let checking = false;
     const save = async (value: string) => {
       checking = true;
-      show('Frage Relay, ob der Schlüssel stimmt …', 'muted');
-      let answer: 'ok' | RelayKeyProblem | undefined;
+      show(`Frage ${name}, ob der Schlüssel stimmt …`, 'muted');
+      let answer: 'ok' | 'unknown' | 'forbidden' | undefined;
       try {
-        answer = await this.relay.checkKey(value);
+        answer = await options.check(value);
       } catch {
-        answer = undefined; // Relay cannot be asked right now: the key is kept, the next offer tells
+        answer = undefined; // it cannot be asked right now: the key is kept
       }
       checking = false;
       // closed meanwhile: nothing is saved behind the user's back
@@ -7580,23 +7683,23 @@ export class AppUi {
         return;
       }
       try {
-        this.hooks.updateAppSettings({ relayApiKey: value });
+        store(value);
       } catch (error) {
         show(errorText(error), 'error');
         return;
       }
-      this.toast(answer ? 'Gespeichert: Relay nimmt den Schlüssel an.' : 'Gespeichert. Relay konnte den Schlüssel gerade nicht prüfen: Ob er stimmt, zeigt das nächste Angebot der Bridge.');
+      this.toast(answer ? `Gespeichert: ${name} nimmt den Schlüssel an.` : `Gespeichert. ${name} konnte den Schlüssel gerade nicht prüfen: ${options.later}`);
       this.closeDialog(true);
     };
     this.openDialog(
-      'Bridge (Relay)',
+      options.title,
       [
         h(
           'p',
           { class: 'small muted' },
-          'Die Bridge fragt Relay (relay.link) nach dem besten Weg. Ohne Schlüssel nimmt die App die ältere Schnittstelle: Relay drosselt sie seit dem 11. Dezember 2026 und schaltet sie am 23. Februar 2027 ab. Einen kostenlosen Schlüssel gibt es bei dashboard.relay.link (Apps → deine App → „API keys“).',
+          options.intro,
         ),
-        h('label', { class: 'field' }, 'Relay-API-Schlüssel', key),
+        h('label', { class: 'field' }, `${name}-API-Schlüssel`, key),
         state,
         saved ? h('div', { class: 'actions' }, remove) : null,
       ],
@@ -7605,7 +7708,7 @@ export class AppUi {
         if (checking) return false;
         let value: string;
         try {
-          value = cleanRelayKey(key.value);
+          value = options.setting === 'relayApiKey' ? cleanRelayKey(key.value) : cleanJupiterKey(key.value);
         } catch (error) {
           show(errorText(error), 'error');
           return false;
@@ -7621,17 +7724,17 @@ export class AppUi {
     );
     // the saved key, named by its end: is it still the right one?
     if (saved) {
-      const name = `Gespeichert: ein Schlüssel mit ${saved.length} Zeichen, Ende „${saved.slice(-4)}“.`;
-      show(`${name} Frage Relay …`, 'muted');
-      void this.relay
-        .checkKey(saved)
+      const which = `Gespeichert: ein Schlüssel mit ${saved.length} Zeichen, Ende „${saved.slice(-4)}“.`;
+      show(`${which} Frage ${name} …`, 'muted');
+      void options
+        .check(saved)
         .then((answer) => {
           if (checking || !key.isConnected || key.value) return;
-          if (answer === 'ok') show(`${name} Relay nimmt ihn an.`, 'good');
-          else show(`${name} ${refusal(answer, 'ihn')}`, 'error');
+          if (answer === 'ok') show(`${which} ${name} nimmt ihn an.`, 'good');
+          else show(`${which} ${refusal(answer, 'ihn')}`, 'error');
         })
         .catch(() => {
-          if (!checking && !key.value) show(`${name} Relay konnte ihn gerade nicht prüfen.`, 'muted');
+          if (!checking && !key.value) show(`${which} ${name} konnte ihn gerade nicht prüfen.`, 'muted');
         });
     }
   }
@@ -8394,7 +8497,8 @@ function openEarnings(view: PositionView, withRewards = true): { label: string; 
     const all = stakedRewards(view);
     if (all === undefined || view.earningsUnknown) return { label: `${symbol}-Rewards`, unit, detail: view.rewardsNote ?? 'gerade nicht lesbar' };
     const fees = view.farming && (view.fees0 > 0 || view.fees1 > 0) && usd ? view.fees0 * view.usd0! + view.fees1 * view.usd1! : 0;
-    const value = usd && view.rewardUsd !== undefined ? (withRewards ? all * view.rewardUsd : 0) + fees : undefined;
+    // (nothing open is worth nothing, whatever the reward costs)
+    const value = usd && (view.rewardUsd !== undefined || all === 0) ? (withRewards ? all * (view.rewardUsd ?? 0) : 0) + fees : undefined;
     const locked = lockedNote(view);
     const feeText = fees > 0 ? ` + ${amount(view.fees0)} ${view.token0} + ${amount(view.fees1)} ${view.token1}` : '';
     // Fables: the FABLES of the whole wallet, settled hourly (an earlier settlement: the least it earned)

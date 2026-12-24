@@ -217,15 +217,24 @@ export function summaryRow(options: {
       { class: 'summary-main' },
       h('strong', {}, options.title),
       h('span', { class: 'small muted' }, options.sub),
-      options.amounts ? h('span', { class: 'small muted summary-amounts' }, options.amounts) : null,
-      options.open ? h('span', { class: 'summary-rewards' }, options.open.logo, options.open.text) : null,
     ),
     h(
       'span',
       { class: 'summary-side' },
       h('strong', {}, options.value),
       options.result,
-      h('span', { class: 'summary-meta' }, options.apr ? h('span', { class: 'small good' }, `APR ${options.apr}`) : null, options.badge),
+    ),
+    h(
+      'span',
+      { class: 'summary-foot' },
+      options.amounts ? h('span', { class: 'small muted summary-amounts' }, options.amounts) : null,
+      h(
+        'span',
+        { class: 'summary-meta' },
+        options.open ? h('span', { class: 'summary-rewards' }, options.open.logo, options.open.text) : null,
+        options.apr ? h('span', { class: 'small good summary-apr' }, `APR ${options.apr}`) : null,
+        options.badge,
+      ),
     ),
   );
 }

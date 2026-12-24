@@ -23,6 +23,7 @@ import type { RelayClient, Requester } from './relay.ts';
 import type { KeyValueStorage } from './platform.ts';
 import { SolanaBotWallet } from './solana-bot.ts';
 import { SOLANA_DOLLARS, SolanaPositions } from './solana-positions.ts';
+import type { Proven } from './unproven.ts';
 import { SolanaPositionsView } from './solana-positions-ui.ts';
 import { SOURCE_NAMES, type SolanaSwapPlan, SolanaTrader } from './solana-swap.ts';
 import {
@@ -55,6 +56,8 @@ const SOL_RESERVE = 10_000_000n;
 const SLIPPAGES = [10, 50, 100, 300];
 
 export interface SolanaViewHooks {
+  /** What worked with real money already (src/app/unproven.ts). */
+  proven?: Proven;
   requester: Requester | undefined;
   /** Relay's client of the app (one of the sources of a swap), with the user's API key. */
   relay: RelayClient;
@@ -1329,7 +1332,7 @@ export class SolanaView {
       h('p', { class: 'small muted' }, `Mindestens ${units(best.minOut, out.decimals, out.uiMultiplier)} ${out.symbol} · bester Weg: ${SOURCE_NAMES[best.source]}${best.route ? ` (${best.route})` : ''}`),
       costBox(usdIn, usdOut),
       best.source === 'traders'
-        ? h('p', { class: 'small muted' }, 'Fester Preis eines Händlers, gilt etwa eine Minute; beim Tauschen holt die App ihn frisch und prüft ihn. Der Händler zahlt die Gebühr des Netzes.')
+        ? h('div', {}, this.hooks.proven?.note('traders') ?? null, h('p', { class: 'small muted' }, 'Fester Preis eines Händlers, gilt etwa eine Minute; beim Tauschen holt die App ihn frisch und prüft ihn. Der Händler zahlt die Gebühr des Netzes.'))
         : null,
       best.priceImpactPct !== undefined && best.priceImpactPct > 1
         ? h('p', { class: 'small warning' }, `Preiswirkung ${best.priceImpactPct.toLocaleString('de-DE', { maximumFractionDigits: 2 })} %: der Pool ist für diesen Betrag dünn.`)
@@ -1392,6 +1395,7 @@ export class SolanaView {
             undefined,
             `Solana: ${units(plan.input.amount, plan.input.decimals, plan.input.uiMultiplier)} ${plan.input.symbol} → ${got} über ${SOURCE_NAMES[result.source]}: ${SOLSCAN}/tx/${result.signature}`,
           );
+          if (result.source === 'traders') this.hooks.proven?.mark('traders');
           this.hooks.toast(`Getauscht über ${SOURCE_NAMES[result.source]}: ${got}.`);
           this.plan = undefined;
           this.form.amount = '';

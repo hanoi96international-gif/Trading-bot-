@@ -6,6 +6,7 @@
 // Rules every bot keeps: no action while a rebalance or compound is open on the chain (its tokens lie in the wallet
 // then), never the rest a position bot keeps in the wallet, the limits of a day, the gas limit of the chain, no swap
 // that loses clearly more value than the slippage allows, and after five failures in a row the bot stops.
+import type { Proven } from './unproven.ts';
 import type { SolLend } from '../solana/lending.ts';
 import { Contract, formatUnits, getAddress, parseUnits } from 'ethers';
 import { ERC20_ABI } from '../abis.ts';
@@ -493,6 +494,8 @@ const EXIT_TEXTS: Record<string, string> = {
 
 export interface BotRunnerHooks {
   settings: AppSettings;
+  /** What worked with real money already (src/app/unproven.ts). */
+  proven?: Proven;
   contracts: ContractSettings;
   storage: KeyValueStorage;
   log: LogBuffer;
@@ -1024,6 +1027,17 @@ export class BotRunner {
       this.hooks.log.flush();
       this.touch();
     }
+  }
+
+  /** An order with real money went through: what the page calls untried until then is not any more. */
+  private noteProven(id: string, state: BotState): void {
+    const { proven } = this.hooks;
+    const last = state.history[0];
+    if (!proven || !last?.ok || last.test || last.paper || !last.usd) return;
+    const bot = this.find(id);
+    if (bot?.kind === 'carry') proven.mark('carry');
+    else if (bot?.kind === 'portfolio' && bot.venue === 'perps') proven.mark('perps');
+    else if (bot?.chainId === SOLANA_RELAY_ID && /\(Händler/.test(last.text)) proven.mark('traders');
   }
 
   /** Waits (up to a minute) for a pass of the bots that runs now to end. */
@@ -2448,6 +2462,7 @@ export class BotRunner {
     move.paid = arrived.map((item) => ({ address: item.to.address, symbol: item.to.symbol, decimals: item.to.decimals, amount: item.arrived! }));
     move.phase = 'create';
     this.saveState(bot.id, state);
+    this.hooks.proven?.mark('crossChain');
     this.log(bot, 'info', `Umzug ${move.title}: ${arrived.map((item) => label(item.arrived!, item.to)).join(' + ')} auf ${where} angekommen. Jetzt die neue Position.`);
     await this.createMoved(bot, state, move, now, ctx);
   }
@@ -4172,8 +4187,8 @@ export class BotRunner {
       break;
     }
     book.blocked = Object.keys(blocked).length ? blocked : undefined;
-    // the card shows the book as it is after paper fills at once (a real fill is read again at the next look)
-    if (book.paper && moves.length) {
+    // the card shows the book as it is after the orders at once (real ones are read again at the next look)
+    if (acted || (book.paper && moves.length)) {
       let value = 0;
       let open = 0;
       for (const [coin, position] of Object.entries(held)) {
@@ -6827,6 +6842,7 @@ export class BotRunner {
   }
 
   private saveState(id: string, state: BotState): void {
+    this.noteProven(id, state);
     if (!this.find(id)) return; // deleted meanwhile
     this.hooks.storage.set(botStateKey(id), JSON.stringify(state));
     this.version++;

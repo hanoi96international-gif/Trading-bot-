@@ -5517,6 +5517,7 @@ export class Rebalancer {
             });
             if (moved) this.reportForeign(position, moved, stats.unit);
           }
+          await this.valueGas(stats);
           stats.earn = observe(
             stats.earn,
             {
@@ -5995,8 +5996,17 @@ export class Rebalancer {
     if (!stats) return;
     const eth = Number(formatEther(wei));
     stats.gasEth += eth;
-    const ethInUnit = await this.ethInUnit();
-    if (ethInUnit !== undefined) stats.gas += eth * ethInUnit;
+    stats.gasOpen = (stats.gasOpen ?? 0) + eth;
+    await this.valueGas(stats);
+  }
+
+  /** Puts a price on gas that was paid while none was known (it stays open without one). */
+  private async valueGas(stats: Stats): Promise<void> {
+    if (!stats.gasOpen) return;
+    const ethInUnit = await this.ethInUnit().catch(() => undefined);
+    if (ethInUnit === undefined || !stats.gasOpen) return;
+    stats.gas += stats.gasOpen * ethInUnit;
+    stats.gasOpen = undefined;
   }
 
   /**

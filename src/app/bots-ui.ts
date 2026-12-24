@@ -76,6 +76,7 @@ import type { PoolFinderState } from './pool-finder.ts';
 import { type AppSettings, knownChainIds } from './settings.ts';
 import { carryBlock } from './carry-ui.ts';
 import { SOLANA_DOLLARS } from './solana-positions.ts';
+import type { Proven } from './unproven.ts';
 import type { SolanaBotChoice } from './solana-ui.ts';
 import type { SolanaTokenInfo } from './solana-wallet.ts';
 import { type BuyableToken, assetAt, assetsOf, buyableTokens, foundCoins, placeOn, symbolOn } from '../buyable.ts';
@@ -108,6 +109,8 @@ export interface BotsViewHooks {
   solanaTokens?(): SolanaBotChoice[] | undefined;
   /** Coins on Solana by their name, symbol or mint, as Jupiter knows them. */
   solanaSearch?(term: string): Promise<SolanaTokenInfo[]>;
+  /** What worked with real money already (src/app/unproven.ts). */
+  proven?: Proven;
   /** Everything the tab "ETF" lists, and its live data: what a savings plan can buy without holding it. */
   assets?(): { tokens: readonly RwaToken[]; live: ReadonlyMap<string, RwaLive> };
   toast(text: string, error?: boolean): void;
@@ -263,7 +266,9 @@ export class BotsView {
   private statusCard(): HTMLElement {
     const runner = this.hooks.runner;
     const bots = runner.list();
-    const on = bots.filter((bot) => bot.enabled);
+    // an order that is done, or a protection that has acted, does nothing any more
+    const finished = bots.filter((bot) => runner.state(bot.id).done);
+    const on = bots.filter((bot) => bot.enabled && !runner.state(bot.id).done);
     const halted = runner.halted;
     const background = this.hooks.backgroundOn();
     const today = bots.reduce(
@@ -300,7 +305,13 @@ export class BotsView {
       });
     });
     const summary = bots.length
-      ? `${on.length} von ${bots.length} Bot${bots.length === 1 ? '' : 's'} an${testing ? ` · ${testing} im Testmodus` : ''}`
+      ? [
+          finished.length === bots.length ? '' : `${on.length} von ${bots.length - finished.length} Bot${bots.length - finished.length === 1 ? '' : 's'} an`,
+          testing ? `${testing} im Testmodus` : '',
+          finished.length ? `${finished.length} erledigt` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ')
       : 'Noch kein Bot angelegt';
     return h(
       'section',
@@ -443,15 +454,24 @@ export class BotsView {
         ? h('span', { class: 'small muted' }, `nächste Prüfung ${nextText}`)
         : null;
     const explanation = botExplanation(bot, { chainName: chainLabel, gasSymbol: (chainId) => (chainId === SOLANA_RELAY_ID ? 'SOL' : (chainInfo(chainId)?.gasSymbol ?? 'ETH')) });
+    const about = h(
+      'div',
+      { class: 'bots-explain' },
+      state.done ? null : h('span', { class: 'bots-label' }, 'Was er tut'),
+      h('ul', { class: 'bots-lines small' }, ...explanation.map((line) => h('li', {}, line))),
+      h('p', { class: 'small muted bots-mode-text' }, modeExplanation(bot)),
+    );
+    const limits = this.limitsBlock(bot, state, now);
+    const facts = this.botFacts(bot, state);
     return h(
       'section',
-      { class: `card bots-card kind-${bot.kind}${bot.enabled ? '' : ' off'}`, 'data-id': bot.id },
+      { class: `card bots-card kind-${bot.kind}${bot.enabled ? '' : ' off'}${state.done ? ' finished' : ''}`, 'data-id': bot.id },
       h(
         'div',
         { class: 'bots-head' },
         kindIcon(bot.kind),
         h('span', { class: 'bots-title' }, h('strong', {}, title), h('span', { class: 'small muted' }, botSummary(bot))),
-        h('label', { class: 'switch bots-switch' }, enabled, h('span', { class: 'slider' })),
+        state.done ? null : h('label', { class: 'switch bots-switch' }, enabled, h('span', { class: 'slider' })),
       ),
       h(
         'div',
@@ -467,24 +487,17 @@ export class BotsView {
       bot.kind === 'yield' && state.vault ? this.yieldParked(bot, state) : null,
       bot.kind === 'dca' ? this.dcaPlanBlock(bot, state, now) : null,
       bot.kind === 'dca' && bot.basket ? basketBlock(bot, state.parts, state.run) : null,
-      h(
-        'div',
-        { class: 'bots-explain' },
-        h('span', { class: 'bots-label' }, 'Was er tut'),
-        h('ul', { class: 'bots-lines small' }, ...explanation.map((line) => h('li', {}, line))),
-        h('p', { class: 'small muted bots-mode-text' }, modeExplanation(bot)),
-      ),
-      this.limitsBlock(bot, state, now),
-      this.botFacts(bot, state),
+      ...(state.done ? [this.hooks.folded(`bots-about-${bot.id}`, 'Was er tat', about, limits, facts)] : [about, limits, facts]),
       h(
         'div',
         { class: 'actions bots-actions' },
-        h(
+        // (one that is done has nothing to look at: "Bearbeiten" starts it again)
+        state.done ? null : h(
           'button',
           {
             type: 'button',
             class: 'small-button',
-            disabled: !bot.enabled || runner.halted || state.done,
+            disabled: !bot.enabled || runner.halted,
             onclick: () => {
               this.hooks.toast('Prüfe …');
               runner
@@ -737,8 +750,6 @@ export class BotsView {
                 'span',
                 { class: 'bots-title' },
                 h('strong', {}, BOT_KIND_NAMES[kind]),
-                h('span', { class: 'small muted' }, BOT_GUIDES[kind].short),
-                fit ? h('span', { class: 'bots-fit small' }, icon('star'), fit) : null,
               ),
               h(
                 'button',
@@ -747,6 +758,8 @@ export class BotsView {
                 'Anlegen',
               ),
             ),
+            h('p', { class: 'small muted bots-template-short' }, BOT_GUIDES[kind].short),
+            fit ? h('span', { class: 'bots-fit small' }, icon('star'), fit) : null,
             this.hooks.folded(`bots-how-${kind}`, 'So arbeitet er', guideList(kind)),
           );
         }),
@@ -765,8 +778,9 @@ export class BotsView {
       .positions()
       .filter((position) => position.tokens.length === 2 && !bots.some((bot) => bot.kind === 'guard' && bot.slotId === position.slotId));
     if (unguarded.length) {
-      const names = unguarded.slice(0, 2).map((position) => position.pair);
-      out.set('guard', `Passt zu dir: ${unguarded.length === 1 ? `deine Position ${names[0]} hat` : `${unguarded.length} Positionen (${names.join(', ')}${unguarded.length > 2 ? ' …' : ''}) haben`} noch keinen Schutz.`);
+      const pairs = [...new Set(unguarded.map((position) => position.pair))];
+      const names = pairs.slice(0, 2);
+      out.set('guard', `Passt zu dir: ${unguarded.length === 1 ? `deine Position ${names[0]} hat` : `${unguarded.length} Positionen (${names.join(', ')}${pairs.length > 2 ? ' …' : ''}) haben`} noch keinen Schutz.`);
     }
     // a position whose pair has a clearly better pool (the finder's 30-day mean) and no switcher yet
     for (const position of this.hooks.positions()) {
@@ -2086,11 +2100,24 @@ export class BotsView {
       labels: { ...labels },
     });
 
+    // never done with real money yet: said as soon as the form leaves the test mode
+    const firstTry = h('div', {});
+    const showFirstTry = () => {
+      const perps = kind === 'portfolio' && body.querySelector<HTMLSelectElement>('[aria-label="Handelt auf"]')?.value === 'perps';
+      const cross = kind === 'switch' && body.querySelector<HTMLInputElement>('[aria-label="Auch auf anderen Chains"]')?.checked;
+      const what = kind === 'carry' ? 'carry' : perps ? 'perps' : cross ? 'crossChain' : undefined;
+      const note = what && mode !== 'test' ? this.hooks.proven?.note(what) : undefined;
+      firstTry.replaceChildren(...(note ? [note] : []));
+    };
+    body.addEventListener('change', showFirstTry);
+    for (const button of modeButtons) button.addEventListener('click', showFirstTry);
+    showFirstTry();
     const modeBox = h(
       'div',
       { class: 'bots-mode-box' },
       h('div', { class: 'field' }, h('span', {}, 'Modus'), h('div', { class: 'segmented compact bots-modes' }, ...modeButtons)),
       modeHint,
+      firstTry,
     );
     const multiChain = kind === 'gas' || kind === 'harvest' || kind === 'portfolio' || kind === 'carry';
     if (kind === 'guard' || kind === 'switch') limitsBox.classList.add('hidden');

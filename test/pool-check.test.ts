@@ -285,7 +285,7 @@ test("DexScreener's live numbers: one call for the pools of a chain, kept for a 
   const raw = JSON.parse(readFileSync(new URL('./fixtures/dexscreener-pairs.json', import.meta.url), 'utf8'));
   const parsed = parseLiveTrading(raw);
   const pair = raw.pairs[0];
-  assert.deepEqual(parsed.get(pair.pairAddress.toLowerCase()), { volumeUsd1d: pair.volume.h24, recent: (pair.volume.h6 * 4) / pair.volume.h24, tvlUsd: pair.liquidity.usd });
+  assert.deepEqual(parsed.get(pair.pairAddress.toLowerCase()), { volumeUsd1d: pair.volume.h24, recent: (pair.volume.h6 * 4) / pair.volume.h24, hourUsd: pair.volume.h1 ?? 0, tvlUsd: pair.liquidity.usd });
   assert.equal(parseLiveTrading({ pairs: null }).size, 0);
   assert.equal(parseLiveTrading({ pairs: [{ pairAddress: 'x', volume: {} }, null] }).size, 0);
 

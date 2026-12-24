@@ -6,7 +6,7 @@ import { LEVELS, LIVE_LEVEL, type LearnerState, OWN_TRADES_FOR_LIVE, currentDraw
 import { summary } from '../trading/stats.ts';
 import { variantById, variantName } from '../trading/strategies.ts';
 import { type BotRunner, signedPercent } from './bot-runner.ts';
-import { type Child, h, numInput, parseNumber, relative } from './dom.ts';
+import { type Child, h, num, numInput, parseNumber, relative } from './dom.ts';
 import { MISTAKE_NAMES, cycleMeasuredNote, mistakesBox, phaseBox, phaseMap, switchBox, usesCycle } from './cycle-ui.ts';
 import { icon } from './icons.ts';
 import type { WalletToken } from './wallet-home.ts';
@@ -365,10 +365,10 @@ function championBox(learner: LearnerState): HTMLElement {
       h(
         'li',
         {},
-        `${s.variants} Einstiege aus ${s.families} Familien getestet an ${s.candles} Kerzen, ${s.forwardTrades} Trades davon nach dem Start (echter Test). Nach der Auswahl unter allen bereinigt: ${percent(s.dsr)} Sicherheit für den besten Backtest.`,
+        `${s.variants} Einstiege aus ${s.families} Familien getestet an ${num(s.candles, 0)} Kerzen, ${num(s.forwardTrades, 0)} Trades davon nach dem Start (echter Test). Nach der Auswahl unter allen bereinigt: ${percent(s.dsr)} Sicherheit für den besten Backtest.`,
       ),
     );
-    lines.push(h('li', {}, s.filter.useful ? `Der Filter darf mitreden: er rät seit ${s.filter.n} Trades besser als der Zufall.` : `Der Filter lernt noch (${s.filter.n} Vorhersagen): er darf erst mitreden, wenn er nachweislich besser rät.`));
+    lines.push(h('li', {}, s.filter.useful ? `Der Filter darf mitreden: er rät seit ${num(s.filter.n, 0)} Trades besser als der Zufall.` : `Der Filter lernt noch (${num(s.filter.n, 0)} Vorhersagen): er darf erst mitreden, wenn er nachweislich besser rät.`));
   }
   return h(
     'div',

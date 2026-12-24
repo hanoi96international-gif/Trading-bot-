@@ -15,6 +15,8 @@ export interface LiveTrading {
   feesUsd1d?: number;
   /** Trading of the last 6 hours over the day's average (1: the same, 0: none any more). */
   recent?: number;
+  /** What was traded in the last hour. */
+  hourUsd?: number;
   /** What DexScreener says the pool holds. */
   tvlUsd?: number;
 }

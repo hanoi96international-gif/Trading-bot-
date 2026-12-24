@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { type GaugeAprs, hourApr, rangeApr } from '../src/pools.ts';
 import {
   type YieldPool,
   assetPair,
@@ -438,4 +439,19 @@ test('tokenized stocks by their address: group "Aktien"', () => {
   assert.deepEqual(classify('NVDA-WETH', '4663', [NVDA, '0x0000000000000000000000000000000000000001']), { categories: ['crypto', 'stock'], kind: 'ETH/Aktie' });
   // the name alone is no stock (fakes)
   assert.deepEqual(classify('NVDA-USDG', '4663', ['0x0000000000000000000000000000000000000002', USDG]), { categories: ['crypto'], kind: 'Stable/Andere' });
+});
+
+test('APR der letzten Stunde: ihr Handel mit der Gebühr und Liquidität von jetzt, sonst nichts', () => {
+  // SPCX/USDG on the Robinhood Chain (24.12.2026): the day's mean 0.0435 %, now 0.0281 %, and 2.2 times the liquidity
+  const gauge: GaugeAprs = { feesUsdYear: 515_628, ranges: [{ percent: 3.5, stakedUsd: 1, activeUsd: 400_000 }], stakedShare: 0.998, reward: 'AERO', usual: true, momentShare: 2.2, feeKept: 0.000281 };
+  const day = rangeApr(gauge, 3.5, 1, false)!;
+  const hour = hourApr(gauge, 3.5, 1, 104_780)!;
+  assert.ok(Math.abs(day - 128.9) < 0.1, String(day));
+  assert.ok(Math.abs(hour - 29.3) < 0.1, String(hour));
+  assert.ok(Math.abs(hourApr(gauge, 7, 1, 104_780)! - hour / 2) < 0.01, 'doppelt so breit: halb so viel');
+  assert.equal(hourApr(gauge, 3.5, 1, 0), 0, 'niemand hat gehandelt');
+  assert.equal(hourApr(gauge, 3.5, 1, undefined), undefined, 'nicht bekannt ist nicht null');
+  assert.equal(hourApr({ ...gauge, feeKept: undefined }, 3.5, 1, 100), undefined);
+  assert.equal(hourApr({ ...gauge, feeKept: undefined }, 3.5, 1, 100, 0.0005)! > 0, true, 'die Gebühr aus einer anderen Quelle');
+  assert.equal(hourApr(gauge, 3.5, 1, 100, 0.5), undefined, 'so viel behält kein Pool');
 });

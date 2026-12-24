@@ -1141,6 +1141,8 @@ export function gaugeFinderPools(scan: GaugeScan, names: GaugeFinderNames, minTv
           return { percent, stakedUsd: round(there.staked) ?? 0, activeUsd: round(there.active) ?? 0, ...(bookedApr !== undefined ? { bookedApr } : {}) };
         }),
         ...(read.usualLiquidity !== undefined || read.usualStaked !== undefined ? { usual: true } : {}),
+        ...(read.usualLiquidity ? { momentShare: round(Number(read.liquidity) / read.usualLiquidity) } : {}),
+        ...(read.fee > 0 && read.unstakedFee < 1 ? { feeKept: (read.fee / 1_000_000) * (read.lpFeeShare ?? 1 - read.unstakedFee) } : {}),
         stakedShare: Math.round(stakedShare * 1000) / 1000,
         reward: names.reward,
         ...(scan.target.masterChef ? { farm: 'masterchef' as const } : scan.target.algebraFarms ? { farm: 'algebra' as const } : {}),

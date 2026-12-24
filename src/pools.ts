@@ -110,6 +110,10 @@ export interface GaugeAprs {
   ranges: { percent: number; stakedUsd: number; activeUsd: number; bookedApr?: number }[];
   /** `ranges` reckon with the liquidity that lay at the price over the last day (Aero's pool tape), not the moment's. */
   usual?: boolean;
+  /** Liquidity at the price this moment against what `ranges` reckon with (1.5: half as much again; unset: the same). */
+  momentShare?: number;
+  /** The part of a swap that the unstaked liquidity keeps at the fee of this moment (0.0003: 0.03 %); some fees change. */
+  feeKept?: number;
   /** Share of the liquidity at the price that is staked (0 … 1). */
   stakedShare: number;
   /** Symbol of the reward token (AERO, UP, CAKE, FABLES). */
@@ -199,6 +203,26 @@ export function rangeApr(gauge: GaugeAprs, percent: number, amountUsd: number, s
   if (income === undefined) return undefined;
   const there = (staked ? nearest.stakedUsd : nearest.activeUsd) * (percent / nearest.percent);
   return (income / (there + amountUsd)) * 100;
+}
+
+/** No pool leaves its positions more of a swap than this: a larger number is an error of a source. */
+const MAX_FEE_KEPT = 0.1;
+
+/**
+ * What the fees of the last hour alone come to in a year (percent), for the same new position as `rangeApr` for the day:
+ * the trading of that hour at the fee and with the liquidity of this moment. In pools whose fee changes an hour can be
+ * a fraction of the day or many times it (notes/apr-pruefung/README.md, 24.12.2026). `kept`: the part of a swap the
+ * positions get, where the gauge does not say; undefined while something is not known.
+ */
+export function hourApr(gauge: GaugeAprs, percent: number, amountUsd: number, hourUsd: number | undefined, kept = gauge.feeKept): number | undefined {
+  if (hourUsd === undefined || !(hourUsd >= 0) || kept === undefined || !(kept > 0) || kept > MAX_FEE_KEPT || !(percent > 0) || !(amountUsd > 0)) return undefined;
+  let nearest: GaugeAprs['ranges'][number] | undefined;
+  for (const range of gauge.ranges) {
+    if (!nearest || Math.abs(Math.log(range.percent / percent)) < Math.abs(Math.log(nearest.percent / percent))) nearest = range;
+  }
+  if (!nearest) return undefined;
+  const there = nearest.activeUsd * (percent / nearest.percent) * (gauge.momentShare ?? 1);
+  return ((hourUsd * 24 * 365 * kept) / (there + amountUsd)) * 100;
 }
 
 /** Reward campaign of Merkl on a pool: paid for positions in range held in the wallet, claimed at Merkl (overview). */
@@ -1266,8 +1290,8 @@ export function findSolanaPool(pools: readonly FinderPool[], ref: SolanaPoolRef)
   return own.length === 1 ? own[0] : unnamed;
 }
 
-/** "Meteora 1% - Bin-Schritt 400", "Raydium 0.04%", "Orca". */
+/** "Meteora 0,1 % · Bin-Schritt 10", "Raydium 0,04 %", "Orca". */
 export function solanaPoolName(pool: Pick<FinderPool, 'dex' | 'poolMeta'>): string {
-  const meta = pool.poolMeta?.replace(/^Concentrated - /i, '').replace(/binStep/i, 'Bin-Schritt');
+  const meta = pool.poolMeta?.replace(/^Concentrated - /i, '').replace(/binStep/i, 'Bin-Schritt').replace(/(\d)\.(\d+)\s?%/g, '$1,$2 %').replace(/ - /g, ' · ');
   return `${pool.dex}${meta ? ` ${meta}` : ''}`;
 }

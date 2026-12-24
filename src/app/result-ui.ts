@@ -2,7 +2,7 @@
 // all rebalances, and by period.
 import type { EarningsView } from '../earnings.ts';
 import type { PositionResult } from '../pnl.ts';
-import { h, money, percent, time } from './dom.ts';
+import { h, money, num, percent, time } from './dom.ts';
 
 /** Colour of an amount: green, red or neither. */
 export function signClass(amount: number | undefined): string {
@@ -26,7 +26,7 @@ function asOfText(at: number): string {
 }
 
 /** Every part of the result, so that they add up to it. */
-function earningsParts(view: EarningsView, unit: string): HTMLElement {
+function earningsParts(view: EarningsView, unit: string, gasOpen?: number): HTMLElement {
   const row = (label: string, amount: number, cls = '') =>
     h('div', { class: `earnings-row ${cls}` }, h('span', {}, label), h('span', { class: signClass(amount) }, money(amount, unit, true)));
   const noSwaps = Math.abs(view.swaps) < 0.005;
@@ -35,7 +35,9 @@ function earningsParts(view: EarningsView, unit: string): HTMLElement {
     { class: 'earnings-parts' },
     row('Gebühren', view.fees),
     view.rewards ? row('Rewards', view.rewards) : null,
-    row('Gas', -view.gas),
+    gasOpen && Math.abs(view.gas) < 0.005
+      ? h('div', { class: 'earnings-row' }, h('span', {}, 'Gas'), h('span', { class: 'muted' }, `${num(gasOpen, 6)} (noch ohne Kurs)`))
+      : row('Gas', -view.gas),
     noSwaps ? null : row('Tauschkosten beim Rebalance', -view.swaps),
     Math.abs(view.entry) < 0.005 ? null : row('Kosten beim Einzahlen (Tausch, Gebühren)', -view.entry),
     row(noSwaps ? 'Range (und Tausche)' : 'Range', view.range),
@@ -52,7 +54,7 @@ function earningsParts(view: EarningsView, unit: string): HTMLElement {
 }
 
 /** What was earned, and whether it beat holding: two lines in sight, the parts folded away. */
-export function earningsBox(view: EarningsView | undefined, unit: string, options: { sinceText?: boolean } = {}): HTMLElement | null {
+export function earningsBox(view: EarningsView | undefined, unit: string, options: { sinceText?: boolean; gasOpen?: number } = {}): HTMLElement | null {
   if (!view) return null;
   return h(
     'div',
@@ -70,7 +72,7 @@ export function earningsBox(view: EarningsView | undefined, unit: string, option
       h('strong', { class: signClass(view.versusHold) }, money(view.versusHold, unit, true)),
     ),
     options.sinceText === false ? null : h('p', { class: 'small muted earnings-since' }, `Aufgezeichnet seit ${sinceText(view.since)}.`),
-    h('details', { class: 'earnings-details' }, h('summary', {}, 'Woraus es sich ergibt'), earningsParts(view, unit)),
+    h('details', { class: 'earnings-details' }, h('summary', {}, 'Woraus es sich ergibt'), earningsParts(view, unit, options.gasOpen)),
   );
 }
 
@@ -106,7 +108,7 @@ export function resultBox(result: PositionResult | undefined, options: { running
           ),
         )
       : null,
-    earningsBox(result.earnings, result.unit),
+    earningsBox(result.earnings, result.unit, { gasOpen: result.gasOpen }),
     result.asOf !== undefined
       ? h(
           'p',

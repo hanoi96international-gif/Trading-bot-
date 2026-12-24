@@ -3,6 +3,7 @@
 // spot and perps, swapping on HyperCore's spot market (tab Swap → HyperCore) and the switch between HyperEVM's small
 // and big blocks. What is sent is shown in full and confirmed (fingerprint or
 // PIN with the app lock) before it is signed; the signatures are made in the app (src/hypercore.ts).
+import type { Proven } from './unproven.ts';
 import { Contract, formatUnits, parseUnits } from 'ethers';
 import { ERC20_ABI } from '../abis.ts';
 import { forgetBigBlocks } from '../chain.ts';
@@ -95,6 +96,8 @@ const COMMON_BRIDGE_TOKENS = [268, 197, 221, 254, 297];
 type Request = (call: ApiRequest, timeoutMs: number) => Promise<HttpResponse>;
 
 export interface HyperCoreViewHooks {
+  /** What worked with real money already (src/app/unproven.ts). */
+  proven?: Proven;
   /** platform.request: undefined in an old app without it. */
   request: Request | undefined;
   wallet: WalletHome;
@@ -944,6 +947,7 @@ export class HyperCoreView {
         : h('p', { class: 'small muted' }, this.hlpAt === undefined || this.hlpLoading ? 'Lade die Rendite …' : 'Die Rendite ist gerade nicht lesbar.'),
       h('div', { class: 'segmented hlp-direction', role: 'group', 'aria-label': 'Richtung (HLP)' }, direction(true, 'Anlegen'), direction(false, 'Zurückholen')),
       h('div', { class: 'field' }, h('span', {}, 'Betrag in USDC'), input, shares),
+      form.deposit ? (this.hooks.proven?.note('hlp') ?? null) : null,
       h('button', { type: 'button', class: 'primary wide hlp-transfer', disabled: !form.deposit && (!mine || locked !== undefined), onclick: () => this.confirmHlp() }, form.deposit ? 'In HLP anlegen' : 'Aus HLP zurückholen'),
       this.hlpMessage ? h('p', { class: 'small warning', role: 'alert' }, this.hlpMessage) : null,
       locked === undefined ? null : h('p', { class: 'small warning' }, `Gesperrt bis ${dateTime(locked)}: Nach jeder Einzahlung lässt Hyperliquid ${HLP_LOCK_DAYS} Tage nichts zurück.`),
@@ -1003,6 +1007,7 @@ export class HyperCoreView {
     this.hlpForm.amount = '';
     this.hlpAt = undefined;
     await this.read(engine.address).catch(() => undefined);
+    if (deposit) this.hooks.proven?.mark('hlp');
     this.hooks.toast(deposit ? `${shown} liegen im HLP-Vault.` : `${shown} sind im Perps-Konto.`);
     this.bump();
   }

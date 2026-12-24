@@ -186,7 +186,7 @@ export class MerklView {
           if (zapTo && got.length) {
             this.hooks.payout({
               chainId,
-              position: `Merkl-Rewards auf ${chainLabel(chainId)}`,
+              position: 'Merkl-Rewards',
               kind: 'claim',
               at: Date.now(),
               zapTo,

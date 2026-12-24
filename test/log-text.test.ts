@@ -50,4 +50,9 @@ test('readableAmounts: long amounts with a point become German, German numbers s
   assert.equal(readableAmounts('0.173951140619455296 WETH'), '0,173951 WETH');
   assert.equal(readableAmounts('1.500 USDC · 0,699877 WETH · 1.192,48 $'), '1.500 USDC · 0,699877 WETH · 1.192,48 $');
   assert.equal(readableAmounts('12.345.678 Gas'), '12.345.678 Gas');
+  // short ones too, as older versions stored them
+  assert.equal(readableAmounts('0.02 WETH → 63.4 USDC'), '0,02 WETH → 63,4 USDC');
+  assert.equal(readableAmounts('1500.0 USDC'), '1.500 USDC');
+  assert.equal(readableAmounts('1.250 USDC am 24.12. um 9 Uhr · Version 1.70.1'), '1.250 USDC am 24.12. um 9 Uhr · Version 1.70.1');
+  assert.equal(readableAmounts('0.3% Gebühr'), '0,3% Gebühr');
 });

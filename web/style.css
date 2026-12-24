@@ -81,6 +81,19 @@ h2 {
   margin: 0 0 8px;
 }
 
+/* an icon next to the words of a button or heading (set by h() in dom.ts) */
+.icon-words {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+h2.icon-words {
+  display: flex;
+  justify-content: flex-start;
+}
+
 h3 {
   font-size: 12px;
   margin: 0;
@@ -123,6 +136,8 @@ p {
 
 .warning {
   color: var(--warn);
+  /* addresses in it wrap instead of running out of the dialog */
+  overflow-wrap: anywhere;
 }
 
 /* long addresses and hashes wrap anywhere; ordinary words stay whole */
@@ -1062,9 +1077,10 @@ details[open] > summary::after {
 
 .summary-row {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
+  gap: 6px 12px;
   width: 100%;
   padding: 12px 0;
   min-height: 0;
@@ -1091,11 +1107,23 @@ details[open] > summary::after {
   flex: none;
 }
 
+.summary-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+
 .summary-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px 10px;
   white-space: nowrap;
+}
+
+.summary-meta .badge {
+  margin-left: auto;
 }
 
 .read-at {
@@ -4308,10 +4336,20 @@ table.swap-quotes td:first-child {
   padding-top: 4px;
 }
 
+.bots-template-short {
+  margin: 8px 0 0;
+}
+
+.portfolio-perp-list {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+}
+
 .bots-template-head {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: start;
+  align-items: center;
   gap: 12px;
 }
 
@@ -4351,7 +4389,7 @@ button.bots-template .icon-svg {
 }
 
 .bots-template-row details {
-  margin: 8px 0 0 52px;
+  margin: 8px 0 0;
 }
 
 .bots-guide-list {
@@ -6925,14 +6963,15 @@ button.link {
   font-size: 13px;
 }
 .carry-legs {
+  display: flex;
+  align-items: flex-start;
   margin: 10px 0 4px;
   overflow-wrap: anywhere;
 }
 .carry-legs .icon-svg {
   width: 14px;
   height: 14px;
-  margin-right: 6px;
-  vertical-align: -2px;
+  margin: 3px 6px 0 0;
   color: #4fd8c4;
 }
 table.carry-yields {
@@ -7910,4 +7949,24 @@ button.finder-active-chip .icon-svg {
 
 .cycle-refused {
   color: var(--muted);
+}
+
+/* APR je Range: the last hour, below the day it belongs to */
+.range-apr-hour th,
+.range-apr-hour td {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+/* never done with real money yet (src/app/unproven.ts) */
+.first-try {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.first-try .icon-svg {
+  width: 17px;
+  height: 17px;
+  margin-top: 1px;
 }

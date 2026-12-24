@@ -58,6 +58,8 @@ export interface AppSettings {
   telegramChatId?: string;
   /** Key of the Relay API (bridge): with it the app asks /quote/v3, without it the older /quote/v2. */
   relayApiKey?: string;
+  /** Key of the Jupiter API (Solana: prices, holdings, swaps): with it the app asks api.jup.ag (src/app/jupiter.ts). */
+  jupiterApiKey?: string;
   /** Project id of WalletConnect (Reown): the relay over which pages outside the app's browser reach the wallet. */
   walletConnectProjectId?: string;
   intervalSeconds: number;
@@ -414,6 +416,16 @@ export function parsePositionId(value: unknown): string {
 }
 
 /** A pasted Relay API key without line breaks, quotation marks or the header's name around it ('' for none). */
+export function cleanJupiterKey(value: unknown): string {
+  const key = String(value ?? '')
+    .replace(/\s+/g, '')
+    .replace(/^x-api-key[:=]/i, '')
+    .replace(/^["'„“”]+|["'„“”]+$/g, '');
+  if (/\.{2,}|[…•●*]/.test(key)) throw new ValidationError('Das ist nur die gekürzte Anzeige des Schlüssels. Auf portal.jup.ag auf das Kopier-Symbol daneben tippen und den ganzen Schlüssel einfügen.');
+  if (key && !/^[\w.-]{8,200}$/.test(key)) throw new ValidationError('Der Jupiter-API-Schlüssel enthält Zeichen, die nicht passen.');
+  return key;
+}
+
 export function cleanRelayKey(value: unknown): string {
   const key = String(value ?? '')
     .replace(/\s+/g, '')
@@ -570,6 +582,10 @@ export function applyGlobalPatch(settings: AppSettings, patch: Record<string, un
         const id = String(value ?? '').trim().toLowerCase();
         if (id && !/^[0-9a-f]{32}$/.test(id)) throw new ValidationError('Die Projekt-ID von WalletConnect hat 32 Zeichen (0–9, a–f).');
         next.walletConnectProjectId = id || undefined;
+        break;
+      }
+      case 'jupiterApiKey': {
+        next.jupiterApiKey = cleanJupiterKey(value) || undefined;
         break;
       }
       case 'relayApiKey': {

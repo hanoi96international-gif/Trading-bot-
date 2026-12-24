@@ -180,3 +180,39 @@ test('percentages of an interval that is only partly recorded relate to the mone
   assert.ok(Math.abs(day.percent! - 1) < 1e-9, String(day.percent));
   assert.equal(day.partial, true);
 });
+
+test('a position that cannot be read: money taken out (or put in) since its last value is no profit (or loss)', () => {
+  const start = Date.UTC(2026, 11, 1);
+  const stats = emptyStats('USD', start);
+  addSample(stats, 5000, start);
+  addSample(stats, 5050, start + 5 * HOUR);
+  const amount = (result: ReturnType<typeof positionResult>) => result!.pnl.find((entry) => entry.key === 'gesamt')!.amount;
+  // 1,800 $ went to the wallet, then the app starts without a network
+  stats.payout += 1800;
+  const kept = positionResult(stats, start + 6 * HOUR)!;
+  assert.equal(amount(kept), 50);
+  assert.equal(kept.value, 3250, 'der Wert ohne das Entnommene');
+  assert.equal(kept.asOf, start + 5 * HOUR);
+  // the value just before a rebalance is newer than the last sample and knows its payouts
+  assert.equal(amount(positionResult(stats, start + 6 * HOUR, undefined, { t: start + 5.5 * HOUR, v: 3260, p: 1800 })), 60);
+  // put in: the same the other way round
+  stats.payout -= 1000;
+  assert.equal(positionResult(stats, start + 7 * HOUR)!.value, 4250);
+  assert.equal(amount(positionResult(stats, start + 7 * HOUR)), 50);
+  // all of it taken out: nothing below zero
+  stats.payout += 9000;
+  assert.equal(positionResult(stats, start + 7 * HOUR)!.value, 0);
+});
+
+test('gas paid while no price was known is named, and kept when two records are joined', () => {
+  const start = Date.UTC(2026, 11, 1);
+  const first = emptyStats('USD', start);
+  addSample(first, 100, start);
+  assert.equal(positionResult(first, start + HOUR)!.gasOpen, undefined);
+  first.gasOpen = 0.002;
+  assert.equal(positionResult(first, start + HOUR)!.gasOpen, 0.002);
+  const second = emptyStats('USD', start + HOUR);
+  addSample(second, 101, start + HOUR);
+  second.gasOpen = 0.001;
+  assert.ok(Math.abs(joinStats(first, second)!.gasOpen! - 0.003) < 1e-12);
+});

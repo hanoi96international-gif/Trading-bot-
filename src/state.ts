@@ -206,6 +206,8 @@ export interface Stats {
   /** Gas paid so far (in unit), only while a price for ETH was known. */
   gas: number;
   gasEth: number;
+  /** Part of `gasEth` paid while no price was known: valued as soon as there is one (`gas` lacks it until then). */
+  gasOpen?: number;
   /** Value paid out to the wallet and not reinvested (rewards without a swap route). */
   payout: number;
   /**

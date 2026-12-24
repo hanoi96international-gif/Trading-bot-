@@ -1024,7 +1024,7 @@ let rwaLive = false;
 /** GeckoTerminal answers the pages of the DEXes DefiLlama does not list (Ramses V3 on Robinhood Chain, a real answer). */
 let pagesLive = false;
 /** DexScreener's pools on Solana (src/app/live-trading.ts). */
-let solanaPairs: { pairAddress: string; volume: { h24: number; h6: number }; liquidity: { usd: number } }[] = [];
+let solanaPairs: { pairAddress: string; volume: { h24: number; h6: number; h1?: number }; liquidity: { usd: number } }[] = [];
 /** Uniswap V3's GLD/USDG pool on Robinhood Chain (in the catalog's RWA_POOLS). */
 const GLD_POOL = '0x7a6a053eccf1446a2633e05aa6d40d09381997ec';
 /** A Uniswap V4 pool there whose hook keeps a part of every swap: the AI basket gAIX against USDG (its numbers of 23.12.2026). */
@@ -1437,10 +1437,45 @@ page.on('pageerror', (error: Error) => pageErrors.push(error.message));
 page.on('console', (message: any) => {
   if (message.type() === 'error') pageErrors.push(message.text());
 });
+/**
+ * What no page may show, whatever it is about: values that are no values, an icon above its words instead of before them,
+ * text that runs out of the screen. Every picture is looked at for it (found by eye on 24.12.2026, no test had seen them).
+ */
+const pageFaults = async (): Promise<string[]> =>
+  page.evaluate(() => {
+    const faults: string[] = [];
+    const seen = (node: Element) => (node as HTMLElement).offsetParent !== null || getComputedStyle(node).position === 'fixed';
+    for (const node of document.querySelectorAll('body *')) {
+      if (node.children.length || !seen(node) || node.closest('script, style, svg')) continue;
+      const text = (node.textContent ?? '').trim();
+      if (/\b(NaN|undefined|Infinity)\b|\[object |\bnull\b(?!;)/.test(text) && !/über null/.test(text)) faults.push(`kein Wert: ${text.slice(0, 80)}`);
+      if (/\b(\p{L}{4,}) \1\b/u.test(text)) faults.push(`doppeltes Wort: ${text.slice(0, 80)}`);
+      if (/(?<![\d.,#/v])0\.\d+ ?(ETH|WETH|USDC|SOL|\$|%)/.test(text)) faults.push(`Punkt statt Komma: ${text.slice(0, 80)}`);
+    }
+    for (const node of document.querySelectorAll('.icon-words')) {
+      const icon = node.querySelector(':scope > svg');
+      if (!icon || !seen(node)) continue;
+      const range = document.createRange();
+      const words = [...node.childNodes].find((child) => child.nodeType === Node.TEXT_NODE && child.textContent!.trim());
+      if (!words) continue;
+      range.selectNodeContents(words);
+      const [a, b] = [icon.getBoundingClientRect(), range.getBoundingClientRect()];
+      if (a.bottom <= b.top + 1) faults.push(`Symbol über dem Text: ${(node.textContent ?? '').trim()}`);
+    }
+    const width = document.documentElement.clientWidth;
+    for (const node of document.querySelectorAll('main p, main strong, .dialog p, .dialog strong, .dialog span')) {
+      if (node.children.length || !seen(node) || !(node.textContent ?? '').trim()) continue;
+      const box = node.getBoundingClientRect();
+      // (bars that scroll sideways hold more than the screen on purpose)
+      if (box.width && box.right > width + 1 && !node.closest('.segmented, .chips, .tag-chips, [class*="scroll"], [class*="chips"]')) faults.push(`läuft aus dem Bild: ${(node.textContent ?? '').trim().slice(0, 80)}`);
+    }
+    return [...new Set(faults)];
+  });
 const shot = async (name: string) => {
   await page.screenshot({ path: join(SHOTS, `${name}.png`), fullPage: true });
   // the page as HTML too: the look can be checked again with a changed style.css (scripts/preview-css.mjs)
   writeFileSync(join(SHOTS, `${name}.html`), await page.content());
+  assert.deepEqual(await pageFaults(), [], `Bild ${name}`);
 };
 /** The tabs at the bottom of the app. */
 const gotoTab = async (label: string) => {
@@ -1986,6 +2021,7 @@ console.log('\n=== Rewards bei Merkl ===');
   await until('Rewards in USDC getauscht', async () => JSON.parse((await storage()).zapQueue ?? '[]').length === 0 && ((await d.usdc.balanceOf(bot.address)) as bigint) > usdcBefore, 120);
   assert.equal((await d.weth.balanceOf(bot.address)) as bigint, wethBefore, 'nur die abgeholten WETH getauscht');
   assert.match((await storage()).walletHistory ?? '', /Merkl-Rewards abgeholt \(0,02 WETH\)/);
+  assert.match((await storage()).walletHistory ?? '', /"0,02 WETH → 6\d,\d+ USDC"/, 'Beträge mit Komma');
   // Merkl's API still names the 0.02 WETH: the Distributor's count empties the list, the pending ones stay
   await until('nichts mehr abholbar', async () => (await merklCard.locator('.merkl-claim').count()) === 0, 30);
   assert.match((await merklCard.innerText()).replace(/[\u00a0\u202f]/g, ' '), /^[\s\S]*3,00 \$ sind verdient/);
@@ -2043,7 +2079,7 @@ await page.locator('.dex-tile.solana-dex-tile', { hasText: 'Orca' }).click();
   await page.locator('.dex-tile.solana-dex-tile', { hasText: 'Meteora' }).click();
   await page.locator('section.solana-dex', { hasText: 'app.meteora.ag' }).waitFor();
   const meteora = await page.locator('section.solana-dex').innerText();
-  assert.ok(meteora.includes('DLMM') && meteora.includes('69 Bins') && meteora.includes('Adresse der Position'), meteora);
+  assert.ok(meteora.includes('DLMM') && meteora.includes('69 Bins') && /Adresse der Position/i.test(meteora), meteora);
   await shot('22c-dexe-meteora');
   // (not clicked here: it would leave the finder's filter on Solana for the checks of the finder below)
   await page.locator('.dex-tile', { hasText: 'Aero' }).first().click();
@@ -2828,6 +2864,9 @@ await page.waitForLoadState();
   assert.match(kept, /Mit dem Wert von \d\d:\d\d Uhr/);
   const since = (text: string) => /seit [^\n,]+/.exec(text)?.[0];
   assert.equal(since(kept), since(resultBefore), 'seit demselben Tag');
+  // the value is an older one, from before money was taken out: that must not count as a profit
+  const amountOf = (text: string) => Number(/([+−]?[\d.]+,\d+) \$/.exec(text)![1]!.replace('−', '-').replace(/\./g, '').replace(',', '.'));
+  assert.ok(Math.abs(amountOf(kept) - amountOf(resultBefore)) < 60, `vorher ${amountOf(resultBefore)} $, ohne Netz ${amountOf(kept)} $`);
   assert.match(kept, /über \d+ Rebalances? hinweg/);
   await shot('5a-ergebnis-nach-neustart');
   // without any network at all nothing waits for ever either
@@ -4589,7 +4628,12 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
       accounts: Record<string, { owner: string; lamports: number; data: string }>;
       meteora: { pair: string };
     };
-    solanaPairs = [{ pairAddress: depthFixture.meteora.pair, volume: { h24: 65_432, h6: 15_000 }, liquidity: { usd: 121_000 } }];
+    // (Orca's pool: the account of its size; 100 $ in its last hour)
+    const orcaPool = Object.entries(depthFixture.accounts).find(([, entry]) => entry.owner.startsWith('whirL') && decodeBase64(entry.data).length === 653)![0];
+    solanaPairs = [
+      { pairAddress: depthFixture.meteora.pair, volume: { h24: 65_432, h6: 15_000 }, liquidity: { usd: 121_000 } },
+      { pairAddress: orcaPool, volume: { h24: 90_000, h6: 20_000, h1: 100 }, liquidity: { usd: 160_000 } },
+    ];
     for (const [address, entry] of Object.entries(depthFixture.accounts)) {
       // the mock's own SOL and USDC stay (the swaps above use them)
       if (address === WSOL_MINT || address === USDC_MINT) continue;
@@ -4634,6 +4678,12 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
     assert.equal(orcaCells.length, 4, orcaText);
     assert.ok(orcaCells.every((value, index) => value > 0 && (index === 0 || value <= orcaCells[index - 1]!)), `enger = mehr: ${orcaCells.join(', ')}`);
     assert.ok(apiCalls.some((call) => call.url.includes(`tokensBothOf=${GLDX_SOL}`)), 'Orca nach dem Paar gefragt');
+    // the last hour below the day: hardly anybody traded, so it comes to a fraction of it
+    const hourCells = (await orcaBox.locator('tr.range-apr-hour td').allInnerTexts()).map((text) => Number(text.replace(/[^\d,]/g, '').replace(',', '.')));
+    assert.equal(hourCells.length, 4, orcaText);
+    assert.ok(hourCells.every((value, index) => value > 0 && value < orcaCells[index]! / 2), `Stunde ${hourCells.join(', ')} gegen Tag ${orcaCells.join(', ')}`);
+    await scrollTo(orca);
+    await shot('13k5-pool-letzte-stunde');
 
     await finder.getByLabel('Pools suchen').fill('spyx');
     const meteora = rows.filter({ hasText: 'SPYx/SOL' });
@@ -4716,7 +4766,7 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
     await gotoTab('Positionen');
     const solHint = page.locator('section.solana-position .pool-hint');
     await until('Hinweis auf den besseren Pool', async () => /Besserer Pool für GLDx\/USDC/.test(await solHint.innerText().catch(() => '')), 30);
-    assert.match((await solHint.innerText()).replace(/[\u00a0\u202f]/g, ' '), /Meteora 0\.1% - Bin-Schritt 10: Ø 30 Tage 90 % statt 30(,\d+)? % in diesem Pool/);
+    assert.match((await solHint.innerText()).replace(/[\u00a0\u202f]/g, ' '), /Meteora 0,1 % · Bin-Schritt 10: Ø 30 Tage 90 % statt 30(,\d+)? % in diesem Pool/);
     await scrollTo(solHint);
     await shot('44g-solana-besserer-pool');
     // the pool switcher takes the position from here: its form names the better pool, without the way over chains
@@ -4725,7 +4775,7 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
     await switchDialog.waitFor();
     assert.match(await switchDialog.getByLabel('Position').locator('option:checked').innerText(), /GLDx\/USDC Orca · Solana/);
     const better = (await switchDialog.locator('.bots-switch-now').innerText()).replace(/[\u00a0\u202f]/g, ' ');
-    assert.match(better, /^Jetzt besser: Meteora 0\.1% - Bin-Schritt 10 mit Ø 30 Tage 90 % statt 30(,\d+)? %\./);
+    assert.match(better, /^Jetzt besser: Meteora 0,1 % · Bin-Schritt 10 mit Ø 30 Tage 90 % statt 30(,\d+)? %\./);
     assert.equal(await switchDialog.getByLabel('Auch auf anderen Chains').isVisible(), false, 'nur Pools auf Solana');
     await scrollTo(switchDialog.locator('.bots-switch-now'));
     await shot('44h-solana-pool-wechsler');
@@ -6062,6 +6112,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     assert.equal(perpsStop.isBuy, false);
     assert.ok(Math.abs(perpsStop.size - perpsPosition.size) < 1e-4, 'Stop so groß wie die Position');
     assert.ok(Math.abs(perpsStop.triggerPx - 1800) < 1, `Stop 40 % unter 3.000 $: ${perpsStop.triggerPx}`);
+    await until('Karte zeigt die Position gleich nach der Order', async () => /In Positionen\s+4\d\d \$ \(1,0\d×\)/i.test((await perpsCard.innerText()).replace(/[\u00a0\u202f]/g, ' ')), 20);
     await until('Karte: Perps-Konto und Stop', async () => /Perps-Konto: [\d.,]+\s\$/.test((await perpsCard.innerText()).replace(/[\u00a0\u202f]/g, ' ')) && /Stop 1\.800/.test((await perpsCard.innerText()).replace(/[\u00a0\u202f]/g, ' ')), 60);
     await scrollTo(perpsCard.locator('.portfolio-perps'));
     await shot('38j-portfolio-perps');
@@ -6116,7 +6167,16 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await until('wieder an', async () => (await status.innerText()).includes('Läuft'), 10);
   assert.equal(await authCount('Bots wieder einschalten'), 1, 'Einschalten mit Fingerabdruck/PIN');
   assert.equal(JSON.parse((await storage()).einstellungen!).botsHalted, false);
-  assert.ok((await status.innerText()).includes('15 von 15 Bots an'), await status.innerText());
+  // orders that are done and a protection that has acted do not count as on, and their cards are short
+  const done = (await Promise.all((await savedBots()).map(async (bot) => (await botState(bot.id)).done))).filter(Boolean).length;
+  assert.ok(done >= 4, `${done} erledigt`);
+  assert.ok((await status.innerText()).includes(`${15 - done} von ${15 - done} Bots an`) && (await status.innerText()).includes(`${done} erledigt`), await status.innerText());
+  const finished = page.locator('.bots-card.finished');
+  assert.equal(await finished.count(), done);
+  assert.equal(await finished.first().getByRole('button', { name: 'Jetzt prüfen' }).count(), 0);
+  assert.ok(!/Was er tut/i.test(await finished.first().innerText()));
+  await finished.first().locator('summary', { hasText: 'Was er tat' }).click();
+  await until('aufgeklappt', async () => (await finished.first().locator('.bots-explain').isVisible()), 5);
   await page.evaluate(() => window.scrollTo(0, 0));
   await shot('37-bots');
   ok('Not-Aus: ein Schalter hält alle Bots an („Jetzt prüfen“ gesperrt), wieder an nur mit Fingerabdruck/PIN');

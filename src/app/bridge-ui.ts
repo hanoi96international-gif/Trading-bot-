@@ -478,7 +478,7 @@ export class BridgeView {
   private searchBox(chainId: string): HTMLElement {
     const input = h('input', {
       type: 'search',
-      placeholder: 'Anderen Token suchen (Name oder 0x…)',
+      placeholder: 'Name oder 0x…',
       'aria-label': 'Token suchen',
       autocomplete: 'off',
       spellcheck: false,

@@ -1,6 +1,7 @@
 // Zap out: what an exit, decrease or claim of a position paid out to the wallet, swapped into the token the user
 // chose, over the best way of all DEXes and aggregators (the trader). The jobs are kept in the storage until they are
 // done, so an app closed in between finishes them at its next start.
+import { formatAmount } from './wallet-home.ts';
 import { formatUnits, getAddress } from 'ethers';
 import type { PositionPayout } from './engine.ts';
 import type { KeyValueStorage } from './platform.ts';
@@ -152,7 +153,7 @@ export class ZapQueue {
     const amount = wanted < balance ? wanted : balance;
     if (amount <= 0n) return undefined;
     const progress: Progress = (text) => this.host.log('info', text);
-    const human = `${formatUnits(amount, token.decimals)} ${token.symbol}`;
+    const human = `${formatAmount(amount, token.decimals)} ${token.symbol}`;
     if (job.to !== 'native' && job.to === token.address) return undefined; // already the token wanted
     if (job.to === 'native') {
       const weth = await this.host.wrappedGas(chainId);
@@ -179,7 +180,7 @@ export class ZapQueue {
     }
     const result = await this.host.swap(plan, progress);
     const decimalsOut = plan.nativeOut ? 18 : plan.tokenOut.decimals;
-    const title = `${human} → ${formatUnits(result.received, decimalsOut)} ${plan.symbolOut}`;
+    const title = `${human} → ${formatAmount(result.received, decimalsOut)} ${plan.symbolOut}`;
     this.host.swapped(job, title, plan.wayLabel, result.swapHash);
     this.host.log('meldung', `${job.position}: ${title} (${plan.wayLabel}): ${result.swapHash}`);
     return title;

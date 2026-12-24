@@ -85,6 +85,17 @@ export class RangeReader {
     return depth && 'liquidity' in depth ? depth.hook : undefined;
   }
 
+  /** The last hour of a pool read here: what was traded, and the part of a swap its positions keep (0.0003: 0.03 %). */
+  hour(pool: FinderPool): { hourUsd?: number; kept?: number } | undefined {
+    const depth = this.depths.get(pool.id)?.depth;
+    if (!depth) return undefined;
+    const { fee, lpFeeShare } = 'liquidity' in depth ? depth : {};
+    // (without the fee of the pool itself: the fees of the day over its trading, both of one source)
+    const day = depth.live?.volumeUsd1d;
+    const kept = fee ? (fee / 1_000_000) * (lpFeeShare ?? 1) : day && depth.live?.feesUsd1d !== undefined ? depth.live.feesUsd1d / day : undefined;
+    return { hourUsd: depth.live?.hourUsd, kept };
+  }
+
   /** The pool with its numbers put right by the last reading (src/pool-check.ts), or as it is. */
   checked(pool: FinderPool): FinderPool {
     const known = this.depths.get(pool.id);

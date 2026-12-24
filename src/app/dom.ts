@@ -70,6 +70,8 @@ export function h<K extends keyof HTMLElementTagNameMap>(
     }
   }
   append(element, children);
+  // icons are blocks (the tiles want that): next to plain words in a button or heading they stand on their line
+  if ((tag === 'button' || tag === 'h2') && children.some((child) => child instanceof SVGElement) && children.some((child) => typeof child === 'string' && child.trim())) element.classList.add('icon-words');
   return element;
 }
 

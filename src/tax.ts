@@ -67,6 +67,8 @@ export interface TaxReport {
   incomeEur: number;
   /** Network fees. */
   feesEur: number;
+  /** Transactions whose gas had no price: not in `feesEur`. */
+  feesUnpriced: number;
   /** Tokens sold whose buying the app does not know: by token, amount and what they brought. Not in the gains. */
   unknown: { asset: string; amount: number; proceeds: number }[];
   /** Still in positions at the end of the year: what went in and did not come back yet. */
@@ -134,7 +136,7 @@ export function taxYears(entries: readonly LedgerEntry[]): number[] {
 
 /** Works out a year. `entries`: everything the ledger has, from its beginning (what was bought earlier counts). */
 export function taxReport(entries: readonly LedgerEntry[], year: number, options: TaxOptions): TaxReport {
-  const report: TaxReport = { year, sales: [], income: [], shortGain: 0, longGain: 0, positionGain: 0, incomeEur: 0, feesEur: 0, unknown: [], inPositionsEur: 0, unclear: [], sentEur: 0, bridges: 0, count: 0, withoutRate: 0 };
+  const report: TaxReport = { year, sales: [], income: [], shortGain: 0, longGain: 0, positionGain: 0, incomeEur: 0, feesEur: 0, feesUnpriced: 0, unknown: [], inPositionsEur: 0, unclear: [], sentEur: 0, bridges: 0, count: 0, withoutRate: 0 };
   const lots = new Map<string, Lot[]>();
   const pools = new Map<string, Pool>();
   const unknown = new Map<string, { asset: string; amount: number; proceeds: number }>();
@@ -212,7 +214,10 @@ export function taxReport(entries: readonly LedgerEntry[], year: number, options
     }
     for (const pool of pools.values()) if (pool.closing && entry.at - pool.closing.at > EXIT_MS) settle(pool);
     if (entry.gas?.amount) {
-      if (counted) report.feesEur += (entry.gas.amount * (entry.gas.usd ?? 0)) / rate;
+      if (counted) {
+        report.feesEur += (entry.gas.amount * (entry.gas.usd ?? 0)) / rate;
+        if (entry.gas.usd === undefined) report.feesUnpriced += 1;
+      }
       // the coin is gone with its cost, without a sale of its own
       take(entry.chainId === '792703809' ? 'SOL' : entry.gas.symbol, entry.gas.amount);
     }

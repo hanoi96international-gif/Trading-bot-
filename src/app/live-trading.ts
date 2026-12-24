@@ -15,7 +15,7 @@ const TIMEOUT_MS = 8_000;
 /** The pools asked for within this time go in one call. */
 const GATHER_MS = 150;
 
-type Pair = { pairAddress?: unknown; liquidity?: { usd?: unknown }; volume?: { h24?: unknown; h6?: unknown } };
+type Pair = { pairAddress?: unknown; liquidity?: { usd?: unknown }; volume?: { h24?: unknown; h6?: unknown; h1?: unknown } };
 type Waiting = { address: string; resolve: (live: LiveTrading | undefined) => void };
 
 const amount = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined);
@@ -30,7 +30,9 @@ export function parseLiveTrading(raw: unknown): Map<string, LiveTrading> {
     if (typeof pair?.pairAddress !== 'string' || day === undefined) continue;
     const hours = amount(pair.volume?.h6) ?? 0;
     const tvlUsd = amount(pair.liquidity?.usd);
-    out.set(pair.pairAddress.toLowerCase(), { volumeUsd1d: day, recent: day > 0 ? (hours * 4) / day : 0, ...(tvlUsd ? { tvlUsd } : {}) });
+    // (left out by DexScreener when nobody traded)
+    const hourUsd = amount(pair.volume?.h1) ?? (day > 0 ? 0 : undefined);
+    out.set(pair.pairAddress.toLowerCase(), { volumeUsd1d: day, recent: day > 0 ? (hours * 4) / day : 0, ...(hourUsd !== undefined ? { hourUsd } : {}), ...(tvlUsd ? { tvlUsd } : {}) });
   }
   return out;
 }

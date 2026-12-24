@@ -271,27 +271,31 @@ export interface PositionResult {
   rebalances?: number;
   /**
    * The value is an older one, of this time: after a start of the app (also after an update) until the position is read,
-   * while its chain does not answer, and during a rebalance (its tokens are on their way then). Gas and payouts since
-   * are in the result.
+   * while its chain does not answer, and during a rebalance (its tokens are on their way then). Gas since is in the
+   * result; what was paid out or put in since is taken off or added to the value, it is no profit or loss.
    */
   asOf?: number;
+  /** Gas (in the chain's coin) paid while no price for it was known: not in the result yet. */
+  gasOpen?: number;
   /** Taken apart: earned, paid, against just holding (its record may be younger than the result's). */
   earnings?: EarningsView;
 }
 
 /** The result with the value now, or (without one) with the last one known: `last` or the newest sample. */
-export function positionResult(stats: Stats | undefined, now: number, current?: number, last?: { t: number; v: number }): PositionResult | undefined {
+export function positionResult(stats: Stats | undefined, now: number, current?: number, last?: { t: number; v: number; p?: number }): PositionResult | undefined {
   const first = stats?.samples[0];
   if (!stats || !first) return undefined;
   const sample = stats.samples[stats.samples.length - 1]!;
   const known = last && last.t > sample.t ? last : sample;
-  const value = current ?? known.v;
+  // the value was read before the last payouts (or deposits): without them it would count that money twice
+  const value = current ?? Math.max(0, known.v - (stats.payout - (known.p ?? stats.payout)));
   return {
     unit: stats.unit,
     pnl: profitAndLoss(stats, value, now),
     value,
     since: first.t,
     ...(current === undefined ? { asOf: known.t } : {}),
+    ...(stats.gasOpen ? { gasOpen: stats.gasOpen } : {}),
     ...(stats.earn ? { earnings: earningsView(stats.earn, value, stats.gas, stats.payout, now) } : {}),
   };
 }
@@ -356,6 +360,7 @@ export function joinStats(before: Stats, after: Stats, moved = false): Stats | u
     since: before.since,
     gas: after.gas + gas,
     gasEth: after.gasEth + before.gasEth,
+    ...(before.gasOpen || after.gasOpen ? { gasOpen: (before.gasOpen ?? 0) + (after.gasOpen ?? 0) } : {}),
     payout: after.payout + payout,
     samples: [
       ...before.samples,

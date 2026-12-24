@@ -609,5 +609,7 @@ export class SolanaTrader {
 
 export function shortReason(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
+  // what the services call it, in words
+  if (/ROUTE_NOT_FOUND|NO_ROUTES?_FOUND|COULD_NOT_FIND_ANY_ROUTE|not find any route/i.test(text)) return 'kein Weg';
   return text.length > 160 ? `${text.slice(0, 160)}…` : text;
 }

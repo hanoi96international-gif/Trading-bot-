@@ -314,7 +314,7 @@ export class SolanaPositionsView {
         amounts: view?.position
           ? `${units(view.amountA, view.tokenA.decimals, view.tokenA.uiMultiplier)} ${view.tokenA.symbol} + ${units(view.amountB, view.tokenB.decimals, view.tokenB.uiMultiplier)} ${view.tokenB.symbol}`
           : undefined,
-        open: view?.position ? { logo: icon('gift'), text: `Gebühren ${view.earnedUsd !== undefined ? money(view.earnedUsd) : 'nicht lesbar'}` } : undefined,
+        open: view?.position ? { logo: icon('gift'), text: `Gebühren ${view.earnedUsd !== undefined ? money(view.earnedUsd) : '–'}` } : undefined,
         value: view?.position ? this.worthText(slot, view) : result ? money(result.value, result.unit) : '–',
         result: pnlLine(result, 'summary-pnl'),
         apr: live?.apr ? percent(live.apr) : undefined,
@@ -478,14 +478,14 @@ export class SolanaPositionsView {
   private compoundRow(slot: SolanaSlot): HTMLElement {
     const { positions } = this.hooks;
     const look = positions.compoundLook(slot.id);
-    const last = `letzter ${slot.lastCompoundAt ? relative(slot.lastCompoundAt) : '–'}`;
+    const last = slot.lastCompoundAt ? ` · letzter ${relative(slot.lastCompoundAt)}` : '';
     const text =
       slot.mode !== 'automatisch'
-        ? `aus (nur im Modus „Automatisch“) · ${last}`
+        ? `aus (nur im Modus „Automatisch“)${last}`
         : slot.compoundAuto
-          ? `automatisch ${look ? `bei etwa ${money(look.targetUsd)} Erträgen (gerade ${money(look.earnedUsd)})` : 'sobald sich das Gas lohnt'} · ${last}`
+          ? `automatisch ${look ? `bei etwa ${money(look.targetUsd)} Erträgen (gerade ${money(look.earnedUsd)})` : 'sobald sich das Gas lohnt'}${last}`
           : slot.compoundHours > 0
-            ? `spätestens alle ${slot.compoundHours} h (ab 1 $) · ${last}`
+            ? `spätestens alle ${slot.compoundHours} h (ab 1 $)${last}`
             : 'aus';
     return compoundInfo(text, slot.job ? undefined : () => this.trade('Compound', (progress) => positions.compoundNow(slot.id, progress)));
   }
@@ -901,7 +901,7 @@ export class SolanaPositionsView {
     const { positions } = this.hooks;
     const input = h('input', {
       type: 'text',
-      placeholder: 'Adresse der Position oder ihres NFTs',
+      placeholder: 'Adresse (Position, NFT)',
       'aria-label': 'Adresse der Solana-Position',
       autocomplete: 'off',
       spellcheck: false,

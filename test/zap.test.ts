@@ -152,7 +152,7 @@ test('every token paid out is swapped into the target; the target itself stays a
   assert.equal(f.swaps.length, 2);
   assert.deepEqual(queue.list(), [], 'the job is done');
   assert.equal(f.notes.length, 1);
-  assert.match(f.notes[0]!.text, /WETH\/USDC #7: 0\.5 WETH → 1500\.0 USDC, 40\.0 AERO → 20\.0 USDC/);
+  assert.match(f.notes[0]!.text, /WETH\/USDC #7: 0,5 WETH → 1\.500 USDC, 40 AERO → 20 USDC/);
   assert.equal(f.swapped.length, 2);
 });
 
