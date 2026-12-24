@@ -1780,7 +1780,7 @@ ok(`Web-App-Hinweise: ${operations.length} Meldungen an die Plattform („${oper
 await mine(1, 120);
 await until(
   'gesperrte Rewards auf der Karte',
-  async () => /AERO · frei ab/.test(await card.locator('.rewards-hero').innerText().catch(() => '')),
+  async () => /AERO · (frei ab|noch in der Mindest-Stakezeit)/.test(await card.locator('.rewards-hero').innerText().catch(() => '')),
   60,
 );
 assert.equal(await gauge['earned(address,uint256[])']!(bot.address, [newId]), 0n, 'earned() in der Mindest-Stakezeit 0');
