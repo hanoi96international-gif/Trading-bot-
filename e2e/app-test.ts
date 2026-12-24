@@ -606,8 +606,19 @@ function fakeNative({ contractsJson, finderTokensJson, searchedKey }: { contract
     openBrowser: (url: string) => {
       w.__browser = url;
     },
-    openAllowed: (url: string, hosts: string) => {
-      w.__allowedPage = { url, hosts: JSON.parse(hosts) };
+    // the wallet browser (BrowserPane.java): what it is told, and what it keeps sealed
+    openWalletBrowser: (config: string) => {
+      w.__browserConfig = JSON.parse(config);
+      w.__browser = w.__browserConfig.url;
+    },
+    updateWalletBrowser: (config: string) => {
+      w.__browserConfig = { ...w.__browserConfig, ...JSON.parse(config) };
+    },
+    browserMemory: () => store.__gemerkt ?? null,
+    saveBrowserMemory: (text: string) => {
+      store.__gemerkt = text;
+      save();
+      return true;
     },
     walletRespond: (id: number, answer: string) => {
       if (w.__walletIntercept) w.__walletIntercept(id, answer);
@@ -2099,13 +2110,14 @@ await page.locator('.wallet-card .quick-actions').getByRole('button', { name: 'B
   await sites.getByLabel('Adresse').fill('app.uniswap.org/positions');
   await sites.getByRole('button', { name: 'Öffnen', exact: true }).click();
   await until('Uniswap im Browser der App', async () => (await page.evaluate(() => (window as any).__browser)) === 'https://app.uniswap.org/positions', 10);
-  // any other address opens in the phone's browser (without the wallet)
+  // any other address opens there too (without the wallet, until the user allows it)
   await page.locator('.wallet-card .quick-actions').getByRole('button', { name: 'Browser' }).click();
   await sites.getByLabel('Adresse').fill('example.org');
   await sites.getByLabel('Adresse').press('Enter');
-  await until('fremde Seite im Handy-Browser', async () => (await page.evaluate(() => (window as any).__opened)) === 'https://example.org/', 10);
+  await until('fremde Seite im eigenen Browser', async () => (await page.evaluate(() => (window as any).__browser)) === 'https://example.org/', 10);
+  assert.deepEqual(await page.evaluate(() => (window as any).__browserConfig.hosts), [], 'ohne Wallet');
 }
-ok('Übersicht: Knopf „Browser“ statt „aero.xyz“ mit allen Seiten mit Wallet (DEXe, DefiLlama, LlamaSwap) und Adressfeld; fremde Seiten im Browser des Handys');
+ok('Übersicht: Knopf „Browser“ statt „aero.xyz“ mit allen Seiten mit Wallet (DEXe, DefiLlama, LlamaSwap) und Adressfeld; andere Seiten im selben Browser, ohne Wallet');
 // the Aero card is in the tab DEXe (Aero picked)
 await gotoTab('DEXe');
 // the DEXes as tiles with their logos, Aero picked; positions of a DEX counted on its tile
@@ -2945,13 +2957,39 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
       .then((answer: string) => JSON.parse(answer));
   assert.equal((await fromPage('eth_requestAccounts')).error?.code, 4100, 'vorher keine Wallet');
   await sideCard.getByRole('button', { name: 'Browser' }).click();
+  await dialog.getByLabel('Adresse', { exact: true }).fill('gefälschte seite suchen');
+  await dialog.getByRole('button', { name: 'Öffnen', exact: true }).click();
+  await dialog.getByText('Eine Suche gibt es mit Absicht nicht').waitFor();
   await dialog.getByLabel('Adresse', { exact: true }).fill('dapp.example.org/swap');
   await dialog.getByRole('button', { name: 'Öffnen', exact: true }).click();
-  await dialog.getByText('Diese Seite kennt die App nicht').waitFor();
-  await until('Urteil von GoPlus oder keins', async () => !/Prüfe die Seite/.test(await dialog.innerText()), 20);
-  await shot('62c-fremde-seite');
-  await dialog.getByRole('button', { name: 'Mit Wallet öffnen' }).click();
-  assert.deepEqual(await page.evaluate(() => (window as any).__allowedPage), { url: `${DAPP}/swap`, hosts: ['dapp.example.org'] });
+  const told = () => page.evaluate(() => (window as any).__browserConfig) as Promise<{ url: string; hosts: string[]; stars: string[]; account: string; keep: boolean; guard: { salt: string; keys: string[] } }>;
+  await until('Seite im Wallet-Browser', async () => (await told()).url === `${DAPP}/swap`, 10);
+  {
+    const config = await told();
+    assert.deepEqual([config.hosts, config.account, config.keep], [[], 'Konto 2', false], 'ohne Wallet, beim Schließen alles löschen');
+    // the guard gets hashes of the keys of all accounts, never a key
+    assert.equal(config.guard.keys.length, 3, 'Bot-Konto (EVM und Solana) und Konto 2');
+    assert.ok(!JSON.stringify(config).includes(second.privateKey.slice(2)) && !JSON.stringify(config).includes(KEYS[2]!.slice(2)));
+  }
+  const inBrowser = (kind: string, url: string, detail = '') => page.evaluate(([k, u, d]: readonly [string, string, string]) => (window as any).aeroApp.onBrowserEvent(k, u, d), [kind, url, detail] as const);
+  await inBrowser('allow', `${DAPP}/swap`);
+  await until('erlaubt', async () => (await told()).hosts.join() === 'dapp.example.org', 10);
+  assert.equal(((await page.evaluate(() => (window as any).__confirms)) as { title: string; lines: string[] }[]).slice(-1)[0]!.title, 'Wallet für diese Seite?');
+  // a name that only looks like a known one is said so; „nein“ lets nothing in
+  await page.evaluate(() => ((window as any).__confirmAnswer = false));
+  await inBrowser('allow', 'https://app.unlswap.org/');
+  await until('Warnung vor ähnlichem Namen', async () => /fast aus wie uniswap\.org/.test(((await page.evaluate(() => (window as any).__confirms)) as { warning?: string }[]).slice(-1)[0]!.warning ?? ''), 10);
+  await page.evaluate(() => ((window as any).__confirmAnswer = true));
+  assert.deepEqual((await told()).hosts, ['dapp.example.org']);
+  await inBrowser('star', `${DAPP}/swap`, 'Meine DApp');
+  assert.deepEqual((await told()).stars, [`${DAPP}/swap`]);
+  await inBrowser('home', '');
+  await dialog.locator('.browser-stars').getByText('Meine DApp').waitFor();
+  await shot('62c-wallet-browser');
+  await dialog.getByRole('button', { name: 'Abbrechen' }).click();
+  const kept = await storage();
+  assert.match(kept.__gemerkt ?? '', /dapp\.example\.org/);
+  assert.ok(!Object.entries(kept).some(([key, value]) => key !== '__gemerkt' && key !== 'protokoll' && value.includes('dapp.example.org')), 'Gemerktes nur im versiegelten Speicher');
   assert.deepEqual((await fromPage('eth_requestAccounts')).result, [second.address], 'die Seite sieht das gewählte Konto');
   assert.equal((await fromPage('eth_accounts', [], 'https://dapp.example.org.evil.com')).error?.code, 4100, 'eine ähnliche Seite nicht');
   const confirmsBefore = ((await page.evaluate(() => (window as any).__confirms ?? [])) as unknown[]).length;
@@ -2963,10 +3001,11 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   await until('5 USDC von Konto 2', async () => (await usdcToken.balanceOf(nobody)) === usdc('5'), 20);
   assert.match((await fromPage('eth_sendTransaction', [{ from: second.address, to: usdcAddress, data: usdcToken.interface.encodeFunctionData('transfer', [nobody, usdc('999999')]) }])).error?.message ?? '', /würde fehlschlagen/);
   await gotoTab('Einstellungen');
-  await page.getByRole('button', { name: 'Seiten mit Wallet öffnen' }).click();
+  await page.getByRole('button', { name: 'Wallet-Browser einstellen' }).click();
+  await shot('62d-browser-einstellungen');
   await dialog.getByRole('button', { name: 'dapp.example.org entfernen' }).click();
   await dialog.getByText('Noch keine.').waitFor();
-  await dialog.getByRole('button', { name: 'Fertig' }).click();
+  await dialog.getByRole('button', { name: 'Speichern', exact: true }).click();
   assert.equal((await fromPage('eth_accounts')).error?.code, 4100, 'wieder ohne Wallet');
   await gotoTab('Übersicht');
 
@@ -4178,7 +4217,7 @@ console.log('\n=== Vaults: finden, einzahlen, „Meine Vaults“, abheben ===');
   }
   // the vault's own page from DefiLlama's details, outside the app's browser (no wallet site)
   await row.getByRole('button', { name: 'Vault bei Morpho öffnen' }).click();
-  await until('Seite des Vaults geöffnet', async () => (await page.evaluate(() => (window as any).__opened)) === VAULT_PAGE, 10);
+  await until('Seite des Vaults geöffnet', async () => (await page.evaluate(() => (window as any).__browser)) === VAULT_PAGE, 10);
   // history of the vault from DefiLlama
   await row.getByRole('button', { name: 'Verlauf' }).click();
   const vaultHistory = page.locator('.dialog', { hasText: 'Verlauf Steakhouse USDC' });
@@ -4577,7 +4616,7 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
     await page.getByLabel('ETFs suchen').press('Enter');
     await page.locator('.segmented.etf-groups').getByRole('button', { name: 'USA', exact: true }).click();
     await hl.getByRole('button', { name: 'S&P 500 (xyz:SP500) auf Hyperliquid öffnen' }).click();
-    await until('Seite von Hyperliquid', async () => (await page.evaluate(() => (window as any).__opened)) === 'https://app.hyperliquid.xyz/trade/xyz:SP500', 10);
+    await until('Seite von Hyperliquid', async () => (await page.evaluate(() => (window as any).__browser)) === 'https://app.hyperliquid.xyz/trade/xyz:SP500', 10);
     await page.locator('.segmented.etf-groups').getByRole('button', { name: 'Alle', exact: true }).click();
     await until('wieder alle', async () => (await paxGold.count()) === 1);
   }

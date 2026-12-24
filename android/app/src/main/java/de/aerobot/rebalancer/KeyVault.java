@@ -26,12 +26,19 @@ import javax.crypto.spec.GCMParameterSpec;
  * usable without unlocking the phone, so the bot can sign in the background.
  */
 final class KeyVault {
-    private static final String ALIAS = "aerobot-wallet";
+    private final String alias;
     private static final byte VERSION = 1;
     private final AtomicFile file;
 
+    /** The vault with the keys of the wallet. */
     KeyVault(Context context) {
-        file = new AtomicFile(new File(context.getNoBackupFilesDir(), "tresor.bin"));
+        this(context, "aerobot-wallet", "tresor.bin");
+    }
+
+    /** Another secret, in a file of its own under a key of its own (the wallet's is not touched). */
+    KeyVault(Context context, String alias, String name) {
+        this.alias = alias;
+        file = new AtomicFile(new File(context.getNoBackupFilesDir(), name));
     }
 
     synchronized String load() {
@@ -88,7 +95,7 @@ final class KeyVault {
         }
     }
 
-    private static byte[] seal(String secret) throws GeneralSecurityException, IOException {
+    private byte[] seal(String secret) throws GeneralSecurityException, IOException {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, key(true));
         byte[] iv = cipher.getIV();
@@ -103,24 +110,24 @@ final class KeyVault {
         deleteKey();
     }
 
-    private static void deleteKey() {
+    private void deleteKey() {
         try {
             KeyStore store = KeyStore.getInstance("AndroidKeyStore");
             store.load(null);
-            store.deleteEntry(ALIAS);
+            store.deleteEntry(alias);
         } catch (GeneralSecurityException | IOException e) {
             Log.w(EngineHost.TAG, "Tresor: Keystore-Eintrag nicht gelöscht", e);
         }
     }
 
-    private static SecretKey key(boolean create) throws GeneralSecurityException, IOException {
+    private SecretKey key(boolean create) throws GeneralSecurityException, IOException {
         KeyStore store = KeyStore.getInstance("AndroidKeyStore");
         store.load(null);
-        Key key = store.getKey(ALIAS, null);
+        Key key = store.getKey(alias, null);
         if (key instanceof SecretKey) return (SecretKey) key;
         if (!create) throw new GeneralSecurityException("kein Schlüssel im Keystore");
         KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
-        generator.init(new KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+        generator.init(new KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setKeySize(256)

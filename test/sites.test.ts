@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { browserStorage, typedAddress } from '../src/app/browser-ui.ts';
 import { memoryStorage } from '../src/app/platform.ts';
-import { AllowedSites, knownFraud, siteDoubts, siteHost } from '../src/app/sites.ts';
+import { AllowedSites, siteDoubts, siteHost } from '../src/app/sites.ts';
 
 test('sites: only the exact https host the user allowed, kept over a restart', () => {
   const storage = memoryStorage();
@@ -33,10 +34,21 @@ test('sites: names that only look like a known page', () => {
   assert.deepEqual(siteDoubts('app.aave.com', known), []);
 });
 
-test('sites: the list of fraud pages', async () => {
-  const answer = (body: object, status = 200) => async () => ({ status, body: JSON.stringify(body) });
-  assert.equal(await knownFraud(answer({ code: 1, result: { phishing_site: 1 } }), 'https://a.org'), true);
-  assert.equal(await knownFraud(answer({ code: 1, result: { phishing_site: 0 } }), 'https://a.org'), false);
-  assert.equal(await knownFraud(answer({}, 503), 'https://a.org'), undefined);
-  assert.equal(await knownFraud(undefined, 'https://a.org'), undefined);
+test('browser: typed addresses by the same rules as on Android (HostsTest.java)', () => {
+  assert.equal(typedAddress(' aero.xyz '), 'https://aero.xyz/');
+  assert.equal(typedAddress('http://Aero.xyz/swap?x=1#y'), 'https://aero.xyz/swap?x=1#y');
+  assert.equal(typedAddress('https://a.org:443'), 'https://a.org/');
+  assert.equal(typedAddress('рancake.xyz'), 'https://xn--ancake-9qf.xyz/');
+  for (const no of ['', 'aero', 'aero swap', 'javascript:alert(1)', 'file:///etc/passwd', 'https://aero.xyz@evil.org/', 'https://a.org:8443/', '192.168.0.1', 'https://localhost/', 'data:text/html,x']) assert.equal(typedAddress(no), undefined, no);
+});
+
+test('browser: what is kept goes sealed to the phone, not into the usual storage', () => {
+  const usual = memoryStorage();
+  let sealed: string | undefined;
+  const platform = { storage: usual, browserMemory: () => sealed, saveBrowserMemory: (text: string) => ((sealed = text), true) };
+  new AllowedSites(browserStorage(platform as never)).allow('https://app.example.org/x', 5);
+  assert.equal(usual.data.size, 0);
+  assert.match(sealed!, /app\.example\.org/);
+  assert.equal(new AllowedSites(browserStorage(platform as never)).has('https://app.example.org'), true);
+  assert.throws(() => new AllowedSites(browserStorage({ ...platform, saveBrowserMemory: () => false } as never)).allow('https://b.org'), /nicht merken/);
 });

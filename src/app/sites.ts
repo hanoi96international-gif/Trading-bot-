@@ -1,11 +1,9 @@
 // Pages the user let use the wallet in the app's browser, besides the DEX pages the app knows. A page gets it only after
-// the user said so for exactly this address; GoPlus' list of fraud pages is asked before.
-import type { Requester } from './aggregator.ts';
+// the user said so for exactly this address. Known fraud pages never open at all (FraudList.java, compared on the phone).
 import type { KeyValueStorage } from './platform.ts';
 
 const SITES_KEY = 'erlaubteSeiten';
 const MAX_SITES = 100;
-const PHISHING_API = 'https://api.gopluslabs.io/api/v1/phishing_site?url=';
 
 export interface AllowedSite {
   host: string;
@@ -104,18 +102,4 @@ function resembles(host: string, known: string): boolean {
     }
   }
   return edits + (a.length - i) + (b.length - j) <= 1;
-}
-
-/** True: GoPlus lists the page as fraud; undefined: no answer. */
-export async function knownFraud(request: Requester | undefined, url: string): Promise<boolean | undefined> {
-  if (!request) return undefined;
-  try {
-    const answer = await request({ method: 'GET', url: PHISHING_API + encodeURIComponent(url), headers: { accept: 'application/json' } }, 10_000);
-    if (answer.status !== 200) return undefined;
-    const json = JSON.parse(answer.body) as { code?: number; result?: { phishing_site?: unknown } };
-    const verdict = json?.result?.phishing_site;
-    return json?.code === 1 && verdict !== undefined ? Number(verdict) === 1 : undefined;
-  } catch {
-    return undefined;
-  }
 }

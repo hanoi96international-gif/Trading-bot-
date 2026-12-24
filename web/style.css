@@ -8456,3 +8456,37 @@ button.finder-active-chip .icon-svg {
 .top-row.second {
   margin-top: 10px;
 }
+
+/* ------------------------------------------------------------------ start page of the wallet browser (2.0.0) */
+
+.browser-row {
+  display: flex;
+  align-items: center;
+}
+
+.browser-row .nav-row {
+  flex: 1;
+  min-width: 0;
+}
+
+.browser-shield {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(53, 210, 154, 0.1);
+  color: var(--good);
+}
+
+.browser-shield .icon-svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+}
+
+.browser-stars h3,
+.browser-sites h3 {
+  margin: 14px 0 4px;
+}

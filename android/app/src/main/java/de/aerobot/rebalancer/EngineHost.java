@@ -44,6 +44,8 @@ final class EngineHost {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Storage storage;
     private final KeyVault vault;
+    /** What the user keeps in the wallet browser, under a key of its own. */
+    private final KeyVault browserVault;
     private MutableContextWrapper context;
     private WebView webView;
     private volatile Activity activity;
@@ -71,6 +73,7 @@ final class EngineHost {
         this.app = app;
         storage = new Storage(app);
         vault = new KeyVault(app);
+        browserVault = new KeyVault(app, "conan-browser", "browser.bin");
     }
 
     Context app() {
@@ -330,22 +333,41 @@ final class EngineHost {
     // ---------------------------------------------------------------- browser (aero.xyz)
 
     /** Any thread. */
-    void openBrowser(String url) {
+    void openBrowser(String config) {
         main.post(() -> {
             Activity visible = activity;
             if (visible == null || frame == null) return;
-            browser.open(visible, frame, url);
+            browser.open(visible, frame, config);
         });
     }
 
     /** Any thread. */
-    void openAllowed(String url, String hosts) {
-        main.post(() -> {
-            browser.allow(hosts);
-            Activity visible = activity;
-            if (visible == null || frame == null) return;
-            browser.open(visible, frame, url);
-        });
+    void updateBrowser(String config) {
+        main.post(() -> browser.update(config));
+    }
+
+    /** Something the user did in the browser that the page decides about ("allow", "star", "home", …). */
+    void browserEvent(String kind, String url, String detail) {
+        evaluate("window.aeroApp&&window.aeroApp.onBrowserEvent&&window.aeroApp.onBrowserEvent("
+                + JSONObject.quote(kind) + "," + JSONObject.quote(url) + "," + JSONObject.quote(detail) + ")");
+    }
+
+    /** Any thread. Null: nothing kept, or not readable (then it starts empty). */
+    String browserMemory() {
+        try {
+            return browserVault.load();
+        } catch (IllegalStateException e) {
+            Log.w(TAG, "Gemerkte Seiten nicht lesbar", e);
+            return null;
+        }
+    }
+
+    boolean saveBrowserMemory(String text) {
+        if (text == null || text.isEmpty()) {
+            browserVault.clear();
+            return true;
+        }
+        return browserVault.save(text);
     }
 
     /** A wallet request of the browser goes to the app page; `fallback` answers it if the page cannot. */

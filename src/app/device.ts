@@ -112,8 +112,13 @@ export interface AppPlatform extends Platform {
   appVersion(): string;
   /** Opens the app's browser (aero.xyz) over the app. */
   openBrowser(url: string): void;
-  /** The app's browser for a page the user let in: `hosts` get the wallet besides the DEX pages. Unset in older versions. */
-  openAllowed?(url: string, hosts: readonly string[]): void;
+  /** The wallet browser (BrowserPane.java): its page and what may use the wallet, as JSON. Android only. */
+  openWalletBrowser?(config: string): void;
+  /** What is let in or starred changed while it is open. */
+  updateWalletBrowser?(config: string): void;
+  /** What the user keeps in it, sealed with a key of its own. */
+  browserMemory?(): string | undefined;
+  saveBrowserMemory?(text: string): boolean;
   /** Answer to a wallet request of the browser (JSON of a WalletAnswer). */
   walletRespond(id: number, answer: string): void;
   /** Dialog of the app over the browser; resolves true if the user agreed. */
@@ -181,7 +186,10 @@ export interface AeroNativeBridge {
   restart?(): void;
   appVersion(): string;
   openBrowser(url: string): void;
-  openAllowed?(url: string, hostsJson: string): void;
+  openWalletBrowser?(config: string): void;
+  updateWalletBrowser?(config: string): void;
+  browserMemory?(): string | null;
+  saveBrowserMemory?(text: string): boolean;
   walletRespond(id: number, answer: string): void;
   /** Answers later through window.__aeroConfirm(id, approved). */
   walletConfirm(id: number, request: string): void;
@@ -360,7 +368,10 @@ export function nativePlatform(bridge: AeroNativeBridge | undefined = window.Aer
       : undefined,
     restart: () => (bridge.restart ? bridge.restart() : location.reload()),
     appVersion: () => bridge.appVersion(),
-    openAllowed: typeof bridge.openAllowed === 'function' ? (url, hosts) => bridge.openAllowed!(url, JSON.stringify(hosts)) : undefined,
+    openWalletBrowser: typeof bridge.openWalletBrowser === 'function' ? (config) => bridge.openWalletBrowser!(config) : undefined,
+    updateWalletBrowser: typeof bridge.updateWalletBrowser === 'function' ? (config) => bridge.updateWalletBrowser!(config) : undefined,
+    browserMemory: typeof bridge.browserMemory === 'function' ? () => bridge.browserMemory!() ?? undefined : undefined,
+    saveBrowserMemory: typeof bridge.saveBrowserMemory === 'function' ? (text) => bridge.saveBrowserMemory!(text) : undefined,
     openBrowser: (url) => {
       if (/^https:\/\//.test(url)) bridge.openBrowser(url);
     },

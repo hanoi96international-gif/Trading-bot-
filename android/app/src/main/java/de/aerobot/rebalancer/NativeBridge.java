@@ -326,17 +326,27 @@ final class NativeBridge {
 
     // ---------------------------------------------------------------- browser (aero.xyz)
 
+    /** Opens the wallet browser ({@link BrowserPane#open}). */
     @JavascriptInterface
-    public void openBrowser(String url) {
-        if (url == null || !url.startsWith("https://")) return;
-        host.openBrowser(url);
+    public void openWalletBrowser(String config) {
+        if (config != null) host.openBrowser(config);
     }
 
-    /** The browser for a page the user let in; `hosts`: JSON list of all such pages. */
+    /** What is let in or starred changed while it is open ({@link BrowserPane#update}). */
     @JavascriptInterface
-    public void openAllowed(String url, String hosts) {
-        if (url == null || !url.startsWith("https://")) return;
-        host.openAllowed(url, hosts);
+    public void updateWalletBrowser(String config) {
+        if (config != null) host.updateBrowser(config);
+    }
+
+    /** What the user keeps in the browser (stars, pages let in), encrypted with a key of the Android Keystore. */
+    @JavascriptInterface
+    public String browserMemory() {
+        return host.browserMemory();
+    }
+
+    @JavascriptInterface
+    public boolean saveBrowserMemory(String text) {
+        return host.saveBrowserMemory(text);
     }
 
     @JavascriptInterface

@@ -6,6 +6,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFil
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { LangEn } from 'ethers';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, 'dist', 'web');
@@ -39,8 +40,23 @@ await build({
   loader: { '.webp': 'dataurl' },
   logLevel: 'warning',
 });
+// the browser's guard for the seed phrase and the keys, in every page it shows (read by BrowserPane.java, which puts its
+// settings where __GUARD_CONFIG__ stands)
+const english = LangEn.wordlist();
+await build({
+  entryPoints: [join(root, 'src', 'inpage', 'guard-start.ts')],
+  bundle: true,
+  format: 'iife',
+  platform: 'browser',
+  target: ['chrome80'],
+  minify: true,
+  legalComments: 'none',
+  outfile: join(out, 'guard.js'),
+  define: { __BIP39__: JSON.stringify(Array.from({ length: 2048 }, (_, i) => english.getWord(i)).join(' ')) },
+  logLevel: 'warning',
+});
 // esbuild lowers new syntax to the target, but not new built-in functions: older WebViews do not have these
-for (const file of ['app.js', 'inpage.js']) {
+for (const file of ['app.js', 'inpage.js', 'guard.js']) {
   const code = readFileSync(join(out, file), 'utf8');
   const tooNew = ['structuredClone(', '.at(', '.findLast(', '.findLastIndex(', 'Object.hasOwn(', 'Array.fromAsync('].filter((api) =>
     code.includes(api),

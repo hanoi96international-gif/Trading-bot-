@@ -39,6 +39,7 @@ export interface ToolsHooks {
   ledger: Ledger;
   notes: ApprovalNotes;
   heartbeat: Heartbeat;
+  openPage(url: string): void;
   wallet: WalletHome;
   engine(): Engine | undefined;
   solanaAddress(): string | undefined;
@@ -427,7 +428,7 @@ export class ToolsView {
             h(
               'span',
               { class: 'small muted' },
-              h('button', { type: 'button', class: 'link', onclick: () => explorer && this.hooks.platform.openUrl(`${explorer}/address/${entry.spender}`) }, shortAddress(entry.spender)),
+              h('button', { type: 'button', class: 'link', onclick: () => explorer && this.hooks.openPage(`${explorer}/address/${entry.spender}`) }, shortAddress(entry.spender)),
               reach >= 0.01 ? ` · könnte jetzt ${money(reach)} nehmen` : '',
               entry.expires && entry.expires < 4e9 ? ` · bis ${dateTime(entry.expires * 1000)}` : '',
             ),

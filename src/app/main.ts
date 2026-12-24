@@ -53,6 +53,8 @@ interface AppApi {
   onBack(): boolean;
   /** The app was opened with a link, a shortcut or a shared text (platform.takeLink). */
   onLink?(): void;
+  /** Something the user did in the wallet browser (BrowserPane.java). */
+  onBrowserEvent?(kind: string, url: string, detail: string): void;
   /** Wallet request of aero.xyz in the app's browser; answered with AeroNative.walletRespond(id, …). */
   walletRequest?(id: number, origin: string, request: string): void;
   /** The browser was closed (back to the app). */
@@ -382,7 +384,7 @@ function run(root: HTMLElement, platform: AppPlatform): void {
   const wallet = new BrowserWallet({
     // the account the user chose: pages in the app's browser work with it, too
     engine: () => ui.pageSigner() ?? engine,
-    allowed: (origin) => ui.sites.has(origin),
+    allowed: (origin) => ui.browserView.sites.has(origin),
     usd: (chainId, token) => ui.dollarsOf(chainId, token),
     settings,
     contracts,
@@ -518,6 +520,7 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     onLink: () => ui.openedLink(),
     walletRequest,
     onBrowserClosed: () => ui.browserClosed(),
+    onBrowserEvent: (kind, url, detail) => ui.browserEvent(kind, url, detail),
     onUpdate: () => ui.updateChanged(),
   };
   window.addEventListener('error', (event) => {

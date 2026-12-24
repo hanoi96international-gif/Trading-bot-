@@ -4,25 +4,44 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.net.http.SslCertificate;
+import android.net.http.SslError;
+import android.text.InputType;
+import android.text.format.DateFormat;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
+import android.webkit.JsPromptResult;
 import android.webkit.RenderProcessGoneDetail;
+import android.webkit.ServiceWorkerClient;
+import android.webkit.ServiceWorkerController;
+import android.webkit.SslErrorHandler;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
+import android.webkit.WebStorage;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -30,7 +49,10 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.webkit.JavaScriptReplyProxy;
+import androidx.webkit.Profile;
+import androidx.webkit.ProfileStore;
 import androidx.webkit.WebMessageCompat;
+import androidx.webkit.WebStorageCompat;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
@@ -38,28 +60,33 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * The app's browser for aero.xyz, app.uniswap.org, PancakeSwap (pancake.xyz, before pancakeswap.finance),
- * www.sushi.com, quickswap.exchange, app.camelot.exchange, www.phar.gg, www.ramses.xyz, blackhole.xyz, thena.fi, up33.io,
- * app.fluxion.network, www.prjx.com, app.hyperswap.exchange, app.usenest.xyz, app.kittenswap.finance, www.hybra.finance, supernova.xyz, app.alandale.xyz, the Solana DEXes www.orca.so, raydium.io and jup.ag
- * and DefiLlama
- * (defillama.com, swap.defillama.com), drawn over the app. Pages of these sites get a wallet provider (inpage.js) that
- * passes their requests to the app page, which answers them with the app's key after the user agreed in a dialog drawn
- * here, outside of the web page. Other sites open in the phone's browser and get no wallet. Main thread only.
+ * The wallet browser: over the app's page, in a WebView of its own. The app puts an EIP-1193 wallet into the DEX pages
+ * and the pages the user let in ({@link #ORIGINS}, {@link #allowed}); every other page can be looked at, but has no
+ * wallet. Requests go to the app page (src/app/browser-wallet.ts), which asks the user here before it signs.
+ *
+ * <p>What makes it safe: https only and no certificate errors; known fraud pages do not open (compared on the phone,
+ * {@link FraudList}); trackers, downloads, camera, microphone, location, other apps and pop-ups are closed to pages; a
+ * seed phrase or key does not get into a page (src/inpage/guard.ts); and nothing stays: cookies, storage, cache and
+ * history go when it closes. Main thread only, except where noted.
  */
 final class BrowserPane {
-    static final String HOME = "https://aero.xyz";
-    /** The wallet exists only in frames of these origins. */
+    /** The wallet exists in frames of these origins, the pages of the DEXes. */
     private static final Set<String> ORIGINS = Collections.unmodifiableSet(
             new HashSet<>(java.util.Arrays.asList(
                     "https://aero.xyz", "https://*.aero.xyz", "https://app.uniswap.org", "https://pancakeswap.finance",
@@ -74,25 +101,58 @@ final class BrowserPane {
                     "https://www.orca.so", "https://orca.so",
                     "https://raydium.io", "https://jup.ag", "https://www.jup.ag", "https://defillama.com",
                     "https://swap.defillama.com")));
+    private static final Set<String> EVERYWHERE = Collections.singleton("*");
+    /** The browser's own box for what pages keep (cookies, storage), apart from the app's page. */
+    private static final String PROFILE = "wallet-browser";
     private static final int BACKGROUND = 0xFF080A13;
-    private static final int BAR = 0xFF161A22;
+    private static final int BAR = 0xFF10131D;
+    private static final int FIELD = 0xFF1D2230;
     private static final int TEXT = 0xFFE8EAF0;
     private static final int MUTED = 0xFF9AA3B2;
     private static final int WARNING = 0xFFFFB648;
+    private static final int GOOD = 0xFF35D29A;
+    private static final int BAD = 0xFFFF6B6B;
+    private static final int ACCENT = 0xFF4F8BFF;
+    private static final int DIALOG = android.R.style.Theme_DeviceDefault_Dialog_Alert;
 
     private final EngineHost host;
     private LinearLayout root;
+    private FrameLayout stage;
     private WebView web;
+    private View blocked;
+    private LinearLayout pill;
+    private ImageView shield;
     private TextView address;
+    private TextView state;
+    private EditText editor;
+    private LinearLayout offer;
+    private ImageButton star;
+    private ImageButton back;
+    private ImageButton forward;
     private ProgressBar progress;
+
     private final Map<Integer, JavaScriptReplyProxy> replies = new HashMap<>();
     private int nextRequest = 1;
     private AlertDialog dialog;
     private int dialogId;
+    private boolean warning;
     private String inpage;
-    /** Pages the user let in besides the known ones (host names in lower case), and those the open browser knows. */
-    private final Set<String> allowed = new HashSet<>();
-    private final Set<String> open = new HashSet<>();
+    private String guard;
+
+    /** Pages the user let in besides the known ones (host names), pages with a star, what the guard has to know. */
+    private Set<String> allowed = new HashSet<>();
+    private final Set<String> stars = new HashSet<>();
+    private String guardConfig = "{\"salt\":\"\",\"keys\":[],\"word\":\"\"}";
+    private String guardWord = "";
+    private String account = "";
+    /** False (as it comes): everything a page kept goes when the browser closes. */
+    private boolean keep;
+
+    /** The page on the screen (read by the threads that load its parts). */
+    private volatile String pageHost = "";
+    private String pageUrl = "";
+    private String pageTitle = "";
+    private final AtomicInteger stopped = new AtomicInteger();
 
     BrowserPane(EngineHost host) {
         this.host = host;
@@ -102,61 +162,10 @@ final class BrowserPane {
         return root != null;
     }
 
-    /** The pages the user let in (JSON list of host names); one that is not there any more loses the wallet. */
-    void allow(String hosts) {
-        allowed.clear();
-        try {
-            JSONArray list = new JSONArray(hosts == null ? "[]" : hosts);
-            for (int i = 0; i < list.length(); i++) {
-                String name = list.optString(i, "").toLowerCase(java.util.Locale.ROOT);
-                if (name.matches("[a-z0-9-]+(\\.[a-z0-9-]+)+")) allowed.add(name);
-            }
-        } catch (JSONException e) {
-            Log.w(EngineHost.TAG, "Erlaubte Seiten nicht lesbar", e);
-        }
-    }
-
-    /** May this page be shown here and use the wallet: a known one, or one the user let in. */
-    private boolean hasWallet(Uri url) {
-        if (isWalletSite(url)) return true;
-        String name = url.getHost();
-        boolean usual = url.getPort() == -1 || url.getPort() == 443;
-        return "https".equals(url.getScheme()) && usual && name != null && allowed.contains(name.toLowerCase(java.util.Locale.ROOT));
-    }
-
     static boolean supported() {
         return WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
                 && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
     }
-
-    /** Sites of the bar's list (the same as the app's dialog "Browser"): name and address. */
-    private static final String[][] SITES = {
-            {"Aero", "https://aero.xyz"},
-            {"Uniswap", "https://app.uniswap.org"},
-            {"PancakeSwap", "https://pancake.xyz"},
-            {"SushiSwap", "https://www.sushi.com"},
-            {"QuickSwap", "https://quickswap.exchange"},
-            {"Camelot", "https://app.camelot.exchange"},
-            {"Pharaoh", "https://www.phar.gg"},
-            {"Ramses", "https://www.ramses.xyz"},
-            {"Blackhole", "https://blackhole.xyz"},
-            {"Thena", "https://thena.fi"},
-            {"up.", "https://www.up33.io"},
-            {"Fables", "https://www.fables.fi"},
-            {"Fluxion", "https://app.fluxion.network"},
-            {"Project X (HyperEVM)", "https://www.prjx.com"},
-            {"HyperSwap (HyperEVM)", "https://app.hyperswap.exchange"},
-            {"Nest (HyperEVM)", "https://app.usenest.xyz"},
-            {"KittenSwap (HyperEVM)", "https://app.kittenswap.finance"},
-            {"Hybra (HyperEVM)", "https://www.hybra.finance"},
-            {"Supernova (Ethereum)", "https://supernova.xyz"},
-            {"Alandale (Robinhood Chain)", "https://app.alandale.xyz"},
-            {"Orca (Solana)", "https://www.orca.so"},
-            {"Raydium (Solana)", "https://raydium.io"},
-            {"Jupiter (Solana)", "https://jup.ag"},
-            {"DefiLlama Yields", "https://defillama.com/yields"},
-            {"LlamaSwap", "https://swap.defillama.com/"},
-    };
 
     /** Sites that get the wallet (same list as isWalletOrigin in src/app/browser-wallet.ts). */
     static boolean isWalletSite(Uri url) {
@@ -183,74 +192,212 @@ final class BrowserPane {
                 || host.equals("defillama.com") || host.equals("swap.defillama.com");
     }
 
-    @SuppressLint({"SetJavaScriptEnabled", "RequiresFeature"})
-    void open(Activity activity, ViewGroup parent, String url) {
-        Uri target = Uri.parse(url);
-        if (!hasWallet(target)) {
-            openOutside(activity, target);
+    /** May this page use the wallet: a known one, or one the user let in. */
+    private boolean hasWallet(Uri url) {
+        if (isWalletSite(url)) return true;
+        String name = url.getHost();
+        boolean usual = url.getPort() == -1 || url.getPort() == 443;
+        return "https".equals(url.getScheme()) && usual && name != null && allowed.contains(name.toLowerCase(Locale.ROOT));
+    }
+
+    /** On a list of fraud pages. The DEX pages the app knows never are: a mistake in a list must not lock them. Any thread. */
+    private static boolean isFraud(Uri url) {
+        return !isWalletSite(url) && FraudList.has(url.getHost(), url.getPath());
+    }
+
+    // ---------------------------------------------------------------- opening and closing
+
+    /** `config`: { url, hosts, stars, guard: { salt, keys, word }, account, keep } (src/app/browser-ui.ts). */
+    void open(Activity activity, ViewGroup parent, String config) {
+        String url;
+        boolean changed;
+        try {
+            JSONObject json = new JSONObject(config);
+            changed = settings(json);
+            url = Hosts.address(json.optString("url"));
+        } catch (JSONException e) {
+            Log.w(EngineHost.TAG, "Browser: Auftrag nicht lesbar", e);
             return;
         }
-        // the wallet is put into pages when the browser is made: a page let in just now needs a new one
-        if (root != null && !open.equals(allowed)) close();
-        if (root != null) {
-            web.loadUrl(url);
-            return;
-        }
+        if (url == null) return;
         if (!supported()) {
             Toast.makeText(activity, "Der Browser braucht eine neuere „Android System WebView“. Bitte im Play Store aktualisieren.",
                     Toast.LENGTH_LONG).show();
-            host.evaluate("window.aeroApp&&window.aeroApp.onBrowserClosed&&window.aeroApp.onBrowserClosed()");
+            closed();
             return;
         }
-        String script = inpageScript(activity);
-        if (script == null) return;
+        FraudList.prepare(activity, () -> new android.os.Handler(android.os.Looper.getMainLooper()).post(this::listArrived));
+        if (root == null) {
+            build(activity);
+            parent.addView(root, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            // what a browser that was killed left behind goes before the first page
+            if (keep) start(activity, url);
+            else wipe(null, () -> {
+                if (root != null && web == null) start(activity, url);
+            });
+            return;
+        }
+        if (web == null || changed) start(activity, url);
+        else go(url);
+    }
 
-        root = new LinearLayout(activity);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(BACKGROUND);
-        root.setClickable(true); // nothing reaches the app page below
+    /** The app changed what is let in or starred while the browser is open. */
+    void update(String config) {
+        boolean changed;
+        try {
+            changed = settings(new JSONObject(config));
+        } catch (JSONException e) {
+            return;
+        }
+        Activity activity = host.activity();
+        if (root == null || activity == null) return;
+        // the wallet is put into pages when the WebView is made: a page that was let in or put out needs a new one
+        if (changed && !pageUrl.isEmpty()) start(activity, pageUrl);
+        else show();
+    }
 
-        LinearLayout bar = new LinearLayout(activity);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(BAR);
-        bar.setPadding(dp(activity, 4), 0, dp(activity, 4), 0);
-        Button close = barButton(activity, "✕", "Browser schließen");
-        close.setOnClickListener(v -> close());
-        Button back = barButton(activity, "←", "Zurück");
-        back.setOnClickListener(v -> {
-            if (web != null && web.canGoBack()) web.goBack();
+    /** True if the pages with the wallet, or what the guard knows, changed. */
+    private boolean settings(JSONObject json) {
+        Set<String> names = new HashSet<>();
+        for (String name : strings(json.optJSONArray("hosts"))) {
+            String clean = Hosts.clean(name);
+            if (clean != null) names.add(clean);
+        }
+        boolean changed = !names.equals(allowed);
+        allowed = names;
+        stars.clear();
+        stars.addAll(strings(json.optJSONArray("stars")));
+        account = json.optString("account", account);
+        keep = json.optBoolean("keep", false);
+        JSONObject guard = json.optJSONObject("guard");
+        if (guard != null) {
+            guardConfig = guard.toString();
+            guardWord = guard.optString("word");
+        }
+        return changed;
+    }
+
+    private static Set<String> strings(JSONArray list) {
+        Set<String> out = new HashSet<>();
+        for (int i = 0; list != null && i < list.length(); i++) out.add(list.optString(i, ""));
+        return out;
+    }
+
+    /** Closes the browser; open requests of the page are not answered any more, and nothing of the pages stays. */
+    void close() {
+        if (root == null) return;
+        answerDialog(false);
+        replies.clear();
+        hideKeyboard();
+        ViewParent parent = root.getParent();
+        if (parent instanceof ViewGroup) ((ViewGroup) parent).removeView(root);
+        WebView view = web;
+        root = null;
+        stage = null;
+        web = null;
+        blocked = null;
+        editor = null;
+        pageHost = "";
+        pageUrl = "";
+        pageTitle = "";
+        if (view != null) {
+            view.stopLoading();
+            view.loadUrl("about:blank");
+        }
+        Runnable gone = () -> {
+            if (view != null) view.destroy();
+        };
+        if (keep) gone.run();
+        else wipe(view, gone);
+        closed();
+    }
+
+    private void closed() {
+        host.evaluate("window.aeroApp&&window.aeroApp.onBrowserClosed&&window.aeroApp.onBrowserClosed()");
+    }
+
+    /** Cookies, storage, cache and history of every page the browser showed. `done` runs afterwards in any case. */
+    private void wipe(WebView view, Runnable done) {
+        if (view != null) {
+            view.clearCache(true);
+            view.clearHistory();
+            view.clearSslPreferences();
+        }
+        WebStorage storage = WebStorage.getInstance();
+        CookieManager cookies = CookieManager.getInstance();
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            Profile profile = ProfileStore.getInstance().getOrCreateProfile(PROFILE);
+            // (older versions of the app kept them in the common box)
+            storage.deleteAllData();
+            cookies.removeAllCookies(null);
+            storage = profile.getWebStorage();
+            cookies = profile.getCookieManager();
+        }
+        storage.deleteAllData();
+        final CookieManager jar = cookies;
+        final WebStorage box = storage;
+        jar.removeAllCookies(all -> {
+            jar.flush();
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)) WebStorageCompat.deleteBrowsingData(box, done);
+            else done.run();
         });
-        Button reload = barButton(activity, "↻", "Neu laden");
-        reload.setOnClickListener(v -> {
-            if (web != null) web.reload();
-        });
-        Button sites = barButton(activity, "☰", "Andere Seite öffnen");
-        sites.setOnClickListener(v -> chooseSite(activity));
-        address = new TextView(activity);
-        address.setTextColor(TEXT);
-        address.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        address.setSingleLine(true);
-        address.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        address.setText(activity.getString(R.string.browser_address_secure, target.getHost()));
-        LinearLayout.LayoutParams fill = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        fill.leftMargin = dp(activity, 6);
-        bar.addView(close);
-        bar.addView(address, fill);
-        bar.addView(back);
-        bar.addView(reload);
-        bar.addView(sites);
-        root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 52)));
+    }
 
-        progress = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
-        progress.setMax(100);
-        root.addView(progress, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 3)));
+    /** Back button: closes a dialog or the address field, goes back a page or closes the browser. False if it is not open. */
+    boolean back() {
+        if (root == null) return false;
+        if (dialog != null) answerDialog(false);
+        else if (editor != null) stopEditing();
+        else if (blocked != null) leaveBlocked();
+        else if (web != null && web.canGoBack()) web.goBack();
+        else close();
+        return true;
+    }
 
+    // ---------------------------------------------------------------- the WebView
+
+    /** A new WebView with the wallet in the pages that may have it, and the guard in all of them. */
+    @SuppressLint({"SetJavaScriptEnabled", "RequiresFeature"})
+    private void start(Activity activity, String url) {
+        String wallet = asset(activity, "web/inpage.js", inpage);
+        String watch = asset(activity, "web/guard.js", guard);
+        if (wallet == null || watch == null) {
+            close();
+            return;
+        }
+        inpage = wallet;
+        guard = watch;
+        replies.clear();
+        unblock();
+        if (web != null) {
+            stage.removeView(web);
+            web.stopLoading();
+            web.destroy();
+        }
         web = new WebView(activity);
+        ServiceWorkerController workers = ServiceWorkerController.getInstance();
+        CookieManager cookies = CookieManager.getInstance();
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            Profile profile = ProfileStore.getInstance().getOrCreateProfile(PROFILE);
+            WebViewCompat.setProfile(web, PROFILE);
+            workers = profile.getServiceWorkerController();
+            cookies = profile.getCookieManager();
+        }
+        workers.setServiceWorkerClient(new ServiceWorkerClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebResourceRequest request) {
+                return filter(request.getUrl());
+            }
+        });
+        workers.getServiceWorkerWebSettings().setAllowFileAccess(false);
+        workers.getServiceWorkerWebSettings().setAllowContentAccess(false);
         web.setBackgroundColor(BACKGROUND);
+        // the phone neither remembers nor fills in what is typed into a page
+        web.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(true); // aero.xyz keeps the connection to the wallet in localStorage
+        settings.setDomStorageEnabled(true); // the pages of the DEXes do not start without it
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setGeolocationEnabled(false);
@@ -259,73 +406,462 @@ final class BrowserPane {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setSafeBrowsingEnabled(true);
         settings.setMediaPlaybackRequiresUserGesture(true);
-        CookieManager.getInstance().setAcceptCookie(true);
-        CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
+        cookies.setAcceptCookie(true);
+        cookies.setAcceptThirdPartyCookies(web, false);
         Set<String> origins = new HashSet<>(ORIGINS);
         for (String name : allowed) origins.add("https://" + name);
-        open.clear();
-        open.addAll(allowed);
+        WebViewCompat.addWebMessageListener(web, "aeroGuard", EVERYWHERE, this::onGuard);
+        WebViewCompat.addDocumentStartJavaScript(web, guard.replace("__GUARD_CONFIG__", guardConfig), EVERYWHERE);
         WebViewCompat.addWebMessageListener(web, "aeroWallet", origins, this::onMessage);
-        WebViewCompat.addDocumentStartJavaScript(web, script, origins);
+        WebViewCompat.addDocumentStartJavaScript(web, inpage, origins);
         web.setWebViewClient(new Client());
-        web.setWebChromeClient(new WebChromeClient() {
-            @Override
-            public void onProgressChanged(WebView view, int value) {
-                if (progress == null) return;
-                progress.setProgress(value);
-                progress.setVisibility(value >= 100 ? View.INVISIBLE : View.VISIBLE);
-            }
-        });
-        root.addView(web, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        parent.addView(root, new FrameLayout.LayoutParams(
+        web.setWebChromeClient(new Chrome());
+        web.setDownloadListener((link, agent, disposition, type, size) -> tell("Downloads lässt der Wallet-Browser nicht zu."));
+        stage.addView(web, 0, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         web.requestFocus();
+        go(url);
+    }
+
+    /** Opens an address (https, checked by {@link Hosts#address}). */
+    private void go(String url) {
+        if (web == null) return;
+        Uri target = Uri.parse(url);
+        if (isFraud(target)) {
+            block(target);
+            return;
+        }
+        unblock();
+        entered(url);
         web.loadUrl(url);
     }
 
-    /** The list of the bar's button: another site with the wallet, in the same browser. */
-    private void chooseSite(Activity activity) {
-        String[] names = new String[SITES.length];
-        for (int i = 0; i < SITES.length; i++) names[i] = SITES[i][0];
-        new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Seite öffnen")
+    /** Another page is on the screen now. */
+    private void entered(String url) {
+        Uri uri = Uri.parse(url);
+        String name = uri.getHost();
+        if (!pageHost.equals(name == null ? "" : name)) stopped.set(0);
+        pageHost = name == null ? "" : name;
+        pageUrl = url;
+        pageTitle = "";
+        show();
+    }
+
+    /** What pages may load: nothing unencrypted, nothing from fraud pages, no trackers. Null: goes its way. Any thread. */
+    private WebResourceResponse filter(Uri url) {
+        String scheme = url.getScheme() == null ? "" : url.getScheme().toLowerCase(Locale.ROOT);
+        if ("data".equals(scheme) || "blob".equals(scheme) || "about".equals(scheme)) return null;
+        if ("https".equals(scheme) && !isFraud(url) && !Hosts.tracker(url.getHost(), pageHost)) return null;
+        stopped.incrementAndGet();
+        return nothing();
+    }
+
+    private static WebResourceResponse nothing() {
+        return new WebResourceResponse("text/plain", "utf-8", 403, "Blocked", new HashMap<>(), new ByteArrayInputStream(new byte[0]));
+    }
+
+    private final class Client extends WebViewClient {
+        @Override
+        public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            Uri url = request.getUrl();
+            if (!request.isForMainFrame()) return filter(url);
+            // (redirects and forms do not ask shouldOverrideUrlLoading first)
+            if (isFraud(url)) {
+                view.post(() -> {
+                    if (web == view) block(url);
+                });
+                return nothing();
+            }
+            return "https".equals(url.getScheme()) ? null : nothing();
+        }
+
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            Uri url = request.getUrl();
+            String scheme = url.getScheme() == null ? "" : url.getScheme().toLowerCase(Locale.ROOT);
+            if (!request.isForMainFrame()) return !("https".equals(scheme) || "about".equals(scheme) || "data".equals(scheme) || "blob".equals(scheme));
+            if ("https".equals(scheme)) {
+                if (!isFraud(url)) return false;
+                block(url);
+                return true;
+            }
+            if ("http".equals(scheme)) {
+                String safe = Hosts.address(url.toString());
+                if (safe != null) go(safe);
+                return true;
+            }
+            // links for wallets come to this one; pages do not start other apps
+            if ("wc".equals(scheme)) {
+                tell(hasWallet(Uri.parse(pageUrl)) ? "Hier geht es direkt: Wähle auf der Seite „Conan Money“ statt WalletConnect."
+                        : "Hier geht es direkt: Tippe unten auf „Wallet erlauben“ und wähle auf der Seite dann „Conan Money“.");
+            } else if ("ethereum".equals(scheme) || "solana".equals(scheme)) {
+                close();
+                host.openLink(url.toString());
+            } else tell("Die Seite wollte eine andere App öffnen. Das lässt der Wallet-Browser nicht zu.");
+            return true;
+        }
+
+        @Override
+        public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+            if (view != web || url == null || url.startsWith("about:")) return;
+            Uri uri = Uri.parse(url);
+            if (isFraud(uri)) {
+                block(uri);
+                return;
+            }
+            entered(url);
+        }
+
+        /** Pages that change their address without loading (all the DEXes do). */
+        @Override
+        public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
+            if (view != web || url == null || url.startsWith("about:")) return;
+            pageUrl = url;
+            show();
+        }
+
+        @Override
+        public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+            handler.cancel();
+            // of a picture or script: it stays away, the page is not to blame
+            if (view != web || !error.getUrl().equals(pageUrl)) return;
+            block("Keine sichere Verbindung", "Das Zertifikat von " + pageHost + " stimmt nicht. Jemand könnte mitlesen oder dir "
+                    + "eine falsche Seite zeigen, deshalb öffnet der Wallet-Browser sie nicht. In einem offenen WLAN hilft oft mobiles Netz.");
+        }
+
+        @Override
+        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            Log.w(EngineHost.TAG, "Browser: WebView-Prozess beendet");
+            if (view == web) {
+                web = null;
+                ViewParent parent = view.getParent();
+                if (parent instanceof ViewGroup) ((ViewGroup) parent).removeView(view);
+                view.destroy();
+                close();
+            } else {
+                view.destroy();
+            }
+            return true;
+        }
+    }
+
+    /** Camera, microphone and the like are refused by the WebView itself when nobody answers for them. */
+    private final class Chrome extends WebChromeClient {
+        @Override
+        public void onProgressChanged(WebView view, int value) {
+            if (progress == null) return;
+            progress.setProgress(value);
+            progress.setVisibility(value >= 100 ? View.INVISIBLE : View.VISIBLE);
+        }
+
+        @Override
+        public void onReceivedTitle(WebView view, String title) {
+            if (view == web && title != null) pageTitle = title;
+        }
+
+        /** A question of the page with a field for the answer: the guard cannot see what is typed there. */
+        @Override
+        public boolean onJsPrompt(WebView view, String url, String message, String value, JsPromptResult result) {
+            result.cancel();
+            return true;
+        }
+
+        @Override
+        public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> answer, FileChooserParams params) {
+            answer.onReceiveValue(null);
+            tell("Dateien gibt der Wallet-Browser nicht heraus.");
+            return true;
+        }
+    }
+
+    // ---------------------------------------------------------------- blocked pages
+
+    private void block(Uri url) {
+        host.browserEvent("blocked", url.toString(), "");
+        block("Betrugsseite gesperrt", url.getHost() + " steht auf der Liste bekannter Betrugsseiten. Solche Seiten sehen echt aus und "
+                + "leeren deine Wallet, sobald du etwas bestätigst. Der Wallet-Browser öffnet sie nicht.");
+    }
+
+    private void block(String title, String text) {
+        Activity activity = host.activity();
+        if (activity == null || stage == null) return;
+        unblock();
+        if (web != null) {
+            web.stopLoading();
+            web.setVisibility(View.INVISIBLE);
+        }
+        LinearLayout box = new LinearLayout(activity);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setBackgroundColor(0xFF1C0D12);
+        box.setClickable(true);
+        int pad = dp(activity, 28);
+        box.setPadding(pad, pad, pad, pad);
+        ImageView sign = new ImageView(activity);
+        sign.setImageResource(R.drawable.ic_browser_shield);
+        sign.setImageTintList(ColorStateList.valueOf(BAD));
+        sign.setContentDescription(null);
+        box.addView(sign, new LinearLayout.LayoutParams(dp(activity, 64), dp(activity, 64)));
+        box.addView(words(activity, title, 22, TEXT, true));
+        box.addView(words(activity, text, 15, 0xFFE3C3C8, false));
+        Button leave = textButton(activity, "Zurück in Sicherheit", ACCENT);
+        leave.setOnClickListener(v -> leaveBlocked());
+        LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        at.topMargin = dp(activity, 20);
+        box.addView(leave, at);
+        blocked = box;
+        stage.addView(box, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        show();
+    }
+
+    private void unblock() {
+        if (blocked != null && stage != null) stage.removeView(blocked);
+        blocked = null;
+        if (web != null) web.setVisibility(View.VISIBLE);
+    }
+
+    private void leaveBlocked() {
+        unblock();
+        // the page before, if there is one that is not the blocked one
+        String before = web == null ? null : web.getUrl();
+        if (before != null && before.startsWith("https://") && !isFraud(Uri.parse(before)) && !before.equals(pageUrl)) entered(before);
+        else if (web != null && web.canGoBack()) web.goBack();
+        else home();
+    }
+
+    /** The lists are here now, or new: the page on the screen may be on them. */
+    private void listArrived() {
+        if (root != null && !pageUrl.isEmpty() && blocked == null && isFraud(Uri.parse(pageUrl))) block(Uri.parse(pageUrl));
+    }
+
+    // ---------------------------------------------------------------- bars
+
+    private void build(Activity activity) {
+        root = new LinearLayout(activity);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(BACKGROUND);
+        root.setClickable(true); // nothing reaches the app page below
+
+        LinearLayout bar = bar(activity);
+        bar.addView(iconButton(activity, R.drawable.ic_browser_close, "Browser schließen", v -> close()));
+        pill = new LinearLayout(activity);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setBackground(round(activity, FIELD, 20));
+        pill.setPadding(dp(activity, 6), 0, dp(activity, 12), 0);
+        shield = new ImageView(activity);
+        shield.setImageResource(R.drawable.ic_browser_shield);
+        shield.setPadding(dp(activity, 6), dp(activity, 6), dp(activity, 6), dp(activity, 6));
+        shield.setContentDescription("Schutz dieser Seite");
+        shield.setOnClickListener(v -> protection());
+        pill.addView(shield, new LinearLayout.LayoutParams(dp(activity, 34), dp(activity, 34)));
+        LinearLayout names = new LinearLayout(activity);
+        names.setOrientation(LinearLayout.VERTICAL);
+        address = words(activity, "", 14, TEXT, true);
+        address.setSingleLine(true);
+        // the end of a name says whose page it is: "aero.xyz.evil.org" is evil.org
+        address.setEllipsize(android.text.TextUtils.TruncateAt.START);
+        address.setPadding(0, 0, 0, 0);
+        address.setGravity(Gravity.START);
+        state = words(activity, "", 11, MUTED, false);
+        state.setSingleLine(true);
+        state.setPadding(0, 0, 0, 0);
+        state.setGravity(Gravity.START);
+        names.addView(address);
+        names.addView(state);
+        names.setOnClickListener(v -> edit());
+        names.setContentDescription("Adresse eingeben");
+        pill.addView(names, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams fill = new LinearLayout.LayoutParams(0, dp(activity, 40), 1f);
+        bar.addView(pill, fill);
+        bar.addView(iconButton(activity, R.drawable.ic_browser_reload, "Neu laden", v -> {
+            if (web != null && blocked == null) web.reload();
+        }));
+        root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 56)));
+
+        progress = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setMax(100);
+        progress.setProgressTintList(ColorStateList.valueOf(ACCENT));
+        root.addView(progress, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 3)));
+
+        stage = new FrameLayout(activity);
+        root.addView(stage, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // a page without the wallet says so, and how it gets it
+        offer = bar(activity);
+        offer.setPadding(dp(activity, 16), 0, dp(activity, 8), 0);
+        TextView words = words(activity, "Ohne Wallet: Die Seite sieht dein Konto nicht.", 13, MUTED, false);
+        words.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        offer.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button allow = textButton(activity, "Wallet erlauben", FIELD);
+        allow.setOnClickListener(v -> host.browserEvent("allow", pageUrl, pageTitle));
+        offer.addView(allow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 40)));
+        offer.setVisibility(View.GONE);
+        root.addView(offer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 50)));
+
+        LinearLayout foot = bar(activity);
+        back = iconButton(activity, R.drawable.ic_browser_back, "Zurück", v -> {
+            if (web != null && web.canGoBack()) web.goBack();
+        });
+        forward = iconButton(activity, R.drawable.ic_browser_forward, "Vor", v -> {
+            if (web != null && web.canGoForward()) web.goForward();
+        });
+        star = iconButton(activity, R.drawable.ic_browser_star, "Merken", v -> host.browserEvent("star", pageUrl, pageTitle));
+        ImageButton[] buttons = {back, forward, iconButton(activity, R.drawable.ic_browser_home, "Startseite", v -> home()), star,
+                iconButton(activity, R.drawable.ic_browser_more, "Mehr", v -> menu())};
+        for (ImageButton button : buttons) foot.addView(button, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        root.addView(foot, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 50)));
+    }
+
+    /** The bars say what is on the screen. */
+    private void show() {
+        if (root == null) return;
+        boolean good = !pageUrl.isEmpty() && hasWallet(Uri.parse(pageUrl));
+        address.setText(pageHost.startsWith("www.") ? pageHost.substring(4) : pageHost);
+        state.setText(blocked != null ? "gesperrt" : good ? "Wallet: " + (account.isEmpty() ? "verbunden" : account) : "ohne Wallet");
+        state.setTextColor(blocked != null ? BAD : good ? GOOD : MUTED);
+        shield.setImageTintList(ColorStateList.valueOf(blocked != null ? BAD : good ? GOOD : MUTED));
+        offer.setVisibility(good || blocked != null || pageUrl.isEmpty() ? View.GONE : View.VISIBLE);
+        boolean starred = stars.contains(pageUrl);
+        star.setImageResource(starred ? R.drawable.ic_browser_star_on : R.drawable.ic_browser_star);
+        star.setImageTintList(ColorStateList.valueOf(starred ? WARNING : MUTED));
+        back.setImageTintList(ColorStateList.valueOf(web != null && web.canGoBack() ? TEXT : 0xFF4A5162));
+        forward.setImageTintList(ColorStateList.valueOf(web != null && web.canGoForward() ? TEXT : 0xFF4A5162));
+    }
+
+    /** The address becomes a field to type in. */
+    private void edit() {
+        Activity activity = host.activity();
+        if (activity == null || editor != null) return;
+        EditText field = new EditText(activity);
+        field.setText(pageUrl);
+        field.setSingleLine(true);
+        field.setTextColor(TEXT);
+        field.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        field.setBackground(round(activity, FIELD, 20));
+        field.setPadding(dp(activity, 14), 0, dp(activity, 14), 0);
+        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        field.setImeOptions(EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        field.setHint("Adresse, z. B. aero.xyz");
+        field.setHintTextColor(MUTED);
+        field.setSelectAllOnFocus(true);
+        field.setOnEditorActionListener((view, action, event) -> {
+            typed(field.getText().toString());
+            return true;
+        });
+        editor = field;
+        ViewGroup bar = (ViewGroup) pill.getParent();
+        int at = bar.indexOfChild(pill);
+        pill.setVisibility(View.GONE);
+        bar.addView(field, at, pill.getLayoutParams());
+        field.requestFocus();
+        InputMethodManager keyboard = activity.getSystemService(InputMethodManager.class);
+        field.post(() -> keyboard.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT));
+    }
+
+    private void stopEditing() {
+        hideKeyboard();
+        if (editor != null && editor.getParent() instanceof ViewGroup) ((ViewGroup) editor.getParent()).removeView(editor);
+        editor = null;
+        if (pill != null) pill.setVisibility(View.VISIBLE);
+    }
+
+    private void hideKeyboard() {
+        if (editor == null) return;
+        InputMethodManager keyboard = editor.getContext().getSystemService(InputMethodManager.class);
+        keyboard.hideSoftInputFromWindow(editor.getWindowToken(), 0);
+    }
+
+    private void typed(String text) {
+        String url = Hosts.address(text);
+        if (url != null) {
+            stopEditing();
+            go(url);
+        } else if (text.trim().matches("(?is)(wc|ethereum|solana):.*")) {
+            close();
+            host.openLink(text.trim());
+        } else {
+            tell("Bitte die genaue Adresse eingeben, z. B. aero.xyz. Eine Suche gibt es hier mit Absicht nicht: Gefälschte Seiten kaufen sich dort die ersten Plätze.");
+        }
+    }
+
+    /** Back to the app's page with the sites and the stars; the browser closes. */
+    private void home() {
+        close();
+        host.browserEvent("home", "", "");
+    }
+
+    private void menu() {
+        Activity activity = host.activity();
+        if (activity == null) return;
+        String[] names = {"Schutz dieser Seite", "Adresse kopieren", "Im Browser des Handys öffnen (ohne Schutz)", "Alles löschen und neu laden"};
+        new AlertDialog.Builder(activity, DIALOG)
                 .setItems(names, (chosen, which) -> {
-                    if (web != null) web.loadUrl(SITES[which][1]);
+                    if (which == 0) protection();
+                    else if (which == 1) copy(activity, pageUrl);
+                    else if (which == 2) openOutside(activity, Uri.parse(pageUrl));
+                    else wipe(web, () -> {
+                        if (web != null) web.reload();
+                        tell("Cookies, Speicher und Verlauf sind gelöscht.");
+                    });
                 })
-                .setNegativeButton("Abbrechen", null)
                 .show();
     }
 
-    /** Closes the browser; open requests of the page are not answered any more. */
-    void close() {
-        if (root == null) return;
-        answerDialog(false);
-        replies.clear();
-        ViewParent parent = root.getParent();
-        if (parent instanceof ViewGroup) ((ViewGroup) parent).removeView(root);
-        WebView view = web;
-        root = null;
-        web = null;
-        address = null;
-        progress = null;
-        if (view != null) {
-            view.stopLoading();
-            view.destroy();
-        }
-        host.evaluate("window.aeroApp&&window.aeroApp.onBrowserClosed&&window.aeroApp.onBrowserClosed()");
+    /** What protects the page on the screen, in words; the wallet can be taken from a page here. */
+    private void protection() {
+        Activity activity = host.activity();
+        if (activity == null || pageUrl.isEmpty()) return;
+        Uri page = Uri.parse(pageUrl);
+        boolean known = isWalletSite(page);
+        boolean good = hasWallet(page);
+        StringBuilder text = new StringBuilder();
+        SslCertificate paper = web == null || blocked != null ? null : web.getCertificate();
+        if (blocked != null) text.append("Gesperrt: Diese Seite öffnet der Browser nicht.\n\n");
+        else if (paper != null) text.append("Verbindung: verschlüsselt. Zertifikat für ").append(paper.getIssuedTo().getCName())
+                .append(", geprüft von ").append(paper.getIssuedBy().getOName()).append(".\n\n");
+        int count = FraudList.count();
+        long at = FraudList.updatedAt();
+        if (count == 0) text.append("Betrugsliste: wird geladen, diese Seite ist noch nicht geprüft.\n\n");
+        else text.append(isFraud(page) ? "Betrugsliste: Die Seite steht darauf!" : "Betrugsliste: Die Seite steht nicht darauf.").append(" Verglichen auf dem Handy mit ")
+                .append(String.format(Locale.GERMANY, "%,d", count)).append(" bekannten Betrugsseiten")
+                .append(at > 0 ? " (Stand " + DateFormat.getDateFormat(activity).format(new Date(at)) + ")" : "").append(". Das ist keine Garantie: Neue Fälschungen fehlen noch.\n\n");
+        text.append("Gesperrt auf dieser Seite: ").append(stopped.get()).append(" Tracker und unsichere Inhalte. Kamera, Mikrofon, Standort, Downloads und andere Apps sind für Seiten zu.\n\n");
+        text.append(good ? "Wallet: Die Seite sieht " + (account.isEmpty() ? "dein Konto" : account) + " und darf dich fragen. Bestätigen musst du alles selbst." : "Wallet: Die Seite sieht dein Konto nicht.").append("\n\n");
+        text.append(keep ? "Beim Schließen bleiben Cookies und Speicher der Seiten auf dem Handy (so hast du es eingestellt)." : "Beim Schließen löscht der Browser alles: Cookies, Speicher und Verlauf.");
+        AlertDialog.Builder box = new AlertDialog.Builder(activity, DIALOG)
+                .setTitle(pageHost)
+                .setMessage(text.toString())
+                .setPositiveButton("Schließen", null);
+        if (blocked == null && !known) box.setNeutralButton(good ? "Wallet entziehen" : "Wallet erlauben", (d, which) -> host.browserEvent(good ? "forbid" : "allow", pageUrl, pageTitle));
+        box.show();
     }
 
-    /** Back button: closes a dialog, goes back a page or closes the browser. False if the browser is not open. */
-    boolean back() {
-        if (root == null) return false;
-        if (dialog != null) {
-            answerDialog(false);
-        } else if (web != null && web.canGoBack()) {
-            web.goBack();
-        } else {
-            close();
+    // ---------------------------------------------------------------- the guard for phrase and keys
+
+    /** The guard in a page stopped a seed phrase or a key. */
+    private void onGuard(WebView view, WebMessageCompat message, Uri origin, boolean mainFrame, JavaScriptReplyProxy reply) {
+        Activity activity = host.activity();
+        String data = message.getData();
+        if (activity == null || data == null || view != web || warning) return;
+        boolean key;
+        try {
+            key = "key".equals(new JSONObject(data).optString("kind"));
+        } catch (JSONException e) {
+            return;
         }
-        return true;
+        warning = true;
+        host.browserEvent("secret", pageUrl, key ? "key" : "phrase");
+        AlertDialog.Builder box = new AlertDialog.Builder(activity, DIALOG)
+                .setTitle(key ? "Stopp: Das war dein privater Schlüssel" : "Stopp: Das sieht nach deiner Seed-Phrase aus")
+                .setMessage((key ? "Er" : "Sie") + " ist nicht auf der Seite angekommen, die Eingabe ist gelöscht.\n\nKeine echte Seite braucht "
+                        + (key ? "deinen Schlüssel" : "deine Wörter") + ", auch nicht zum „Verbinden“, „Bestätigen“ oder „Wiederherstellen“. Wer danach fragt, will dein Geld.")
+                .setPositiveButton("Seite verlassen", (d, which) -> home())
+                .setNegativeButton("Hier bleiben", null)
+                .setOnDismissListener(d -> warning = false);
+        if (!key) box.setNeutralButton("Das war keine Seed-Phrase", (d, which) -> post(reply, "quiet:" + guardWord));
+        box.show();
     }
 
     // ---------------------------------------------------------------- wallet requests
@@ -334,7 +870,7 @@ final class BrowserPane {
         String data = message.getData();
         if (data == null || view != web) return;
         if (!mainFrame || !hasWallet(origin)) {
-            post(reply, error(data, 4100, "Die Wallet gibt es nur auf den Seiten von aero.xyz, app.uniswap.org, PancakeSwap, sushi.com, QuickSwap, Camelot, Pharaoh, Ramses, Blackhole, Thena, up., Fables, Fluxion, Project X, HyperSwap, Nest, KittenSwap, Hybra, Supernova, Alandale, Orca, Raydium, Jupiter und DefiLlama selbst."));
+            post(reply, error(data, 4100, "Diese Seite darf die Wallet nicht benutzen."));
             return;
         }
         int id = nextRequest++;
@@ -436,17 +972,16 @@ final class BrowserPane {
 
     // ---------------------------------------------------------------- helpers
 
-    private String inpageScript(Activity activity) {
-        if (inpage != null) return inpage;
-        try (InputStream in = activity.getAssets().open("web/inpage.js")) {
+    private static String asset(Activity activity, String name, String known) {
+        if (known != null) return known;
+        try (InputStream in = activity.getAssets().open(name)) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buffer = new byte[8192];
             int read;
             while ((read = in.read(buffer)) > 0) out.write(buffer, 0, read);
-            inpage = new String(out.toByteArray(), StandardCharsets.UTF_8);
-            return inpage;
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
         } catch (IOException e) {
-            Log.e(EngineHost.TAG, "inpage.js fehlt", e);
+            Log.e(EngineHost.TAG, name + " fehlt", e);
             return null;
         }
     }
@@ -463,72 +998,78 @@ final class BrowserPane {
     }
 
     private void openOutside(Activity activity, Uri url) {
-        if (!"https".equals(url.getScheme()) && !"http".equals(url.getScheme())) return;
+        if (!"https".equals(url.getScheme())) return;
         try {
             activity.startActivity(new Intent(Intent.ACTION_VIEW, url));
         } catch (ActivityNotFoundException e) {
-            Toast.makeText(activity, "Kein Browser zum Öffnen des Links gefunden.", Toast.LENGTH_SHORT).show();
+            tell("Kein Browser zum Öffnen des Links gefunden.");
         }
     }
 
-    private static Button barButton(Activity activity, String text, String description) {
-        Button button = new Button(activity, null, android.R.attr.borderlessButtonStyle);
-        button.setText(text);
-        button.setTextColor(TEXT);
-        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+    private void copy(Activity activity, String text) {
+        activity.getSystemService(android.content.ClipboardManager.class).setPrimaryClip(android.content.ClipData.newPlainText("Adresse", text));
+        tell("Adresse kopiert.");
+    }
+
+    private void tell(String text) {
+        Activity activity = host.activity();
+        if (activity != null) Toast.makeText(activity, text, Toast.LENGTH_LONG).show();
+    }
+
+    private static LinearLayout bar(Activity activity) {
+        LinearLayout bar = new LinearLayout(activity);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(BAR);
+        bar.setPadding(dp(activity, 4), 0, dp(activity, 4), 0);
+        return bar;
+    }
+
+    private static ImageButton iconButton(Activity activity, int icon, String description, View.OnClickListener action) {
+        ImageButton button = new ImageButton(activity);
+        button.setImageResource(icon);
+        button.setImageTintList(ColorStateList.valueOf(TEXT));
         button.setContentDescription(description);
-        button.setMinWidth(dp(activity, 44));
-        button.setMinimumWidth(dp(activity, 44));
-        button.setPadding(0, 0, 0, 0);
-        button.setAllCaps(false);
-        button.setBackgroundColor(Color.TRANSPARENT);
+        button.setMinimumWidth(dp(activity, 48));
+        button.setMinimumHeight(dp(activity, 48));
+        TypedValue ripple = new TypedValue();
+        activity.getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, ripple, true);
+        button.setBackgroundResource(ripple.resourceId);
+        button.setOnClickListener(action);
         return button;
     }
 
-    private static int dp(Activity activity, int value) {
-        return Math.round(value * activity.getResources().getDisplayMetrics().density);
+    private static Button textButton(Activity activity, String text, int color) {
+        Button button = new Button(activity, null, android.R.attr.borderlessButtonStyle);
+        button.setText(text);
+        button.setAllCaps(false);
+        button.setTextColor(TEXT);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        button.setTypeface(Typeface.DEFAULT_BOLD);
+        button.setBackground(round(activity, color, 20));
+        button.setPadding(dp(activity, 18), 0, dp(activity, 18), 0);
+        return button;
     }
 
-    private final class Client extends WebViewClient {
-        @Override
-        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-            Uri url = request.getUrl();
-            if (!request.isForMainFrame()) return false;
-            if (hasWallet(url)) return false;
-            // other sites (docs, explorers, socials) in the phone's browser, without the wallet
-            Activity activity = host.activity();
-            if (activity != null) openOutside(activity, url);
-            // the first page went elsewhere at once (a redirect to another site): the browser has nothing to show, so
-            // the app is back on the screen afterwards, not an empty browser that has to be closed by hand
-            if (view.copyBackForwardList().getSize() == 0) view.post(() -> {
-                if (web == view) close();
-            });
-            return true;
-        }
+    private static TextView words(Activity activity, String text, int size, int color, boolean bold) {
+        TextView view = new TextView(activity);
+        view.setText(text);
+        view.setTextColor(color);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, size);
+        view.setGravity(Gravity.CENTER);
+        if (bold) view.setTypeface(Typeface.DEFAULT_BOLD);
+        view.setPadding(0, dp(activity, 6), 0, dp(activity, 6));
+        return view;
+    }
 
-        @Override
-        public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
-            if (address != null && url != null) {
-                Uri uri = Uri.parse(url);
-                String site = uri.getHost() == null ? url : uri.getHost();
-                address.setText(view.getContext().getString(
-                        hasWallet(uri) ? R.string.browser_address_secure : R.string.browser_address, site));
-            }
-        }
+    private static GradientDrawable round(Context context, int color, int radius) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(context, radius));
+        return shape;
+    }
 
-        @Override
-        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
-            Log.w(EngineHost.TAG, "Browser: WebView-Prozess beendet");
-            if (view == web) {
-                web = null;
-                ViewParent parent = view.getParent();
-                if (parent instanceof ViewGroup) ((ViewGroup) parent).removeView(view);
-                view.destroy();
-                close();
-            } else {
-                view.destroy();
-            }
-            return true;
-        }
+    private static int dp(Context context, int value) {
+        return Math.round(value * context.getResources().getDisplayMetrics().density);
     }
 }

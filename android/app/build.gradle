@@ -53,6 +53,8 @@ android {
 dependencies {
     // message channel and start script for the wallet in the browser (aero.xyz)
     implementation 'androidx.webkit:webkit:1.18.0'
+    // plain Java parts on the build machine: gradlew testReleaseUnitTest
+    testImplementation 'junit:junit:4.13.2'
 }
 
 // The page (engine and screens) is built from the TypeScript sources: npm run build:web
