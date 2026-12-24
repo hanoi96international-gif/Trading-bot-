@@ -17,10 +17,14 @@ export interface WalletTx {
   detail?: string;
   hash: string;
   status: WalletTxStatus;
+  /** Bridges: where the wallet's own money comes out (`token`: its contract; none: the gas coin or not known). */
+  to?: { chainId: string; token?: string; landed?: boolean };
 }
 
 const KEY = 'walletHistory';
 const MAX_ENTRIES = 50;
+/** Own money from another chain is expected for this long. */
+const LANDING_MS = 3 * 60 * 60_000;
 /** Stands in place of a hash the app does not know. */
 const ARRIVED = 'eingang-';
 
@@ -51,6 +55,17 @@ export class WalletHistory {
   /** Money that came by itself (incoming.ts): the app knows no transaction for it. */
   arrived(entry: { at: number; chainId: string; title: string; detail?: string }): void {
     this.save([{ ...entry, kind: 'receive', hash: `${ARRIVED}${entry.at}-${this.list().length}`, status: 'ok' }, ...this.list()]);
+  }
+
+  /** Is what came on this chain the wallet's own money out of a bridge? Each bridge brings it once. */
+  landed(chainId: string, token: string | undefined, now = Date.now()): boolean {
+    const list = this.list();
+    const same = (known: string | undefined) => known === undefined || (/^0x0{40}$/.test(known) ? token === undefined : known.toLowerCase() === token?.toLowerCase());
+    const entry = list.find((tx) => tx.kind === 'bridge' && tx.status !== 'failed' && tx.to?.chainId === chainId && !tx.to.landed && now - tx.at < LANDING_MS && same(tx.to.token));
+    if (!entry) return false;
+    entry.to!.landed = true;
+    this.save(list);
+    return true;
   }
 
   /** A transfer went out again with higher fees, or was taken back: the same entry with the new transaction. */

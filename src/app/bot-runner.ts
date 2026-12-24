@@ -2606,7 +2606,7 @@ export class BotRunner {
         item.state = 'sent';
         item.depositHash = result.depositHash;
         this.saveState(bot.id, state);
-        this.hooks.history.add({ at: Date.now(), chainId: fromChain, kind: 'bridge', title: `${label} → ${where}`, detail: `${BOT_KIND_NAMES.switch} · Relay`, hash: result.depositHash, status: 'ok' });
+        this.hooks.history.add({ at: Date.now(), chainId: fromChain, kind: 'bridge', title: `${label} → ${where}`, detail: `${BOT_KIND_NAMES.switch} · Relay`, hash: result.depositHash, status: 'ok', to: { chainId: toChain } });
         state.nextAt = Date.now() + MOVE_LOOK_MS;
         return { text: `Umzug ${move.title}: ${label} mit Relay nach ${where} geschickt.`, usd: value, hash: result.depositHash };
       },
@@ -5583,7 +5583,7 @@ export class BotRunner {
         const arrives = typeof plan.quote?.amountOut === 'bigint' ? toNumber(plan.quote.amountOut, to.decimals) : value;
         this.creditSpot(bot, book, toChain, to.address, Math.min(value, arrives));
         const title = `${formatAmount(amount, from.decimals)} ${from.symbol} → ${where}`;
-        this.hooks.history.add({ at: Date.now(), chainId: fromChain, kind: 'bridge', title, detail: `${BOT_KIND_NAMES.portfolio} · Relay`, hash: result.depositHash, status: 'ok' });
+        this.hooks.history.add({ at: Date.now(), chainId: fromChain, kind: 'bridge', title, detail: `${BOT_KIND_NAMES.portfolio} · Relay`, hash: result.depositHash, status: 'ok', to: { chainId: toChain, token: to.address } });
         return { text: `Bridge: ${title} über Relay (für ${coin})`, usd: value, hash: result.depositHash };
       },
     });

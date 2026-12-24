@@ -583,7 +583,7 @@ export class HyperCoreView {
     progress(`Sende ${token.name} nach HyperEVM …`);
     await this.exchange(exchangeBody(action, time, signature));
     const shown = `${num(Number(amount), 8)} ${token.name}`;
-    this.hooks.history.add({ at: Date.now(), chainId: HYPERCORE_ID, kind: 'bridge', title: `${shown} nach HyperEVM`, detail: 'HyperCore → HyperEVM', hash: `core-${time}`, status: 'ok' });
+    this.hooks.history.add({ at: Date.now(), chainId: HYPERCORE_ID, kind: 'bridge', title: `${shown} nach HyperEVM`, detail: 'HyperCore → HyperEVM', hash: `core-${time}`, status: 'ok', to: { chainId: HYPEREVM_ID, token: token.evm } });
     this.hooks.log.push('info', undefined, `${shown} von HyperCore nach HyperEVM gesendet.`);
     progress(`Warte, bis die ${token.name} auf HyperEVM sind …`);
     const arrived = await this.waitFor(async () => {

@@ -612,6 +612,7 @@ export class BridgeView {
         detail: `Relay nach ${chainName(quote.request.toChainId, this.chain(quote.request.toChainId)?.name)}`,
         hash: result.depositHash,
         status: 'pending',
+        to: { chainId: quote.request.toChainId, token: quote.tokenOut.address },
       });
       this.hooks.log.push('meldung', undefined, `Bridge über Relay: ${title} von ${chainName(quote.request.fromChainId)} nach ${chainName(quote.request.toChainId, this.chain(quote.request.toChainId)?.name)}: ${result.depositHash}`);
       this.hooks.log.flush();

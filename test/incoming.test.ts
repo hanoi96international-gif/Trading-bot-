@@ -95,3 +95,22 @@ test('history: an arrival stands in the list without a transaction, a replaced t
   assert.equal(entry.detail, 'abgebrochen');
   assert.equal(history.list().some((tx) => tx.hash === a), false);
 });
+
+test('incoming: own money out of a bridge is expected once, for the right token and chain', () => {
+  const history = new WalletHistory(memoryStorage());
+  const hash = (n: number) => `0x${String(n).padStart(64, '0')}`;
+  const bridge = { at: 1000, chainId: '1', kind: 'bridge' as const, title: '50 USDC → 49,9 USDC', status: 'ok' as const };
+  history.add({ ...bridge, hash: hash(1), to: { chainId: '8453', token: USDC.toLowerCase() } });
+  assert.equal(history.landed('999', USDC, 2000), false, 'andere Chain');
+  assert.equal(history.landed('8453', undefined, 2000), false, 'ETH statt USDC');
+  assert.equal(history.landed('8453', USDC, 2000), true);
+  assert.equal(history.landed('8453', USDC, 3000), false, 'das nächste Geld ist wirklich neu');
+  history.add({ ...bridge, hash: hash(2), status: 'failed', to: { chainId: '8453', token: USDC } });
+  history.add({ ...bridge, hash: hash(3) });
+  assert.equal(history.landed('8453', USDC, 4000), false);
+  history.add({ ...bridge, hash: hash(4), to: { chainId: '8453', token: `0x${'0'.repeat(40)}` } });
+  assert.equal(history.landed('8453', USDC, 4000), false, 'USDC statt ETH');
+  assert.equal(history.landed('8453', undefined, 4000), true, 'ETH');
+  history.add({ ...bridge, hash: hash(5), to: { chainId: '8453' } });
+  assert.equal(history.landed('8453', USDC, 1000 + 4 * 60 * 60_000), false, 'nach Stunden erwartet es niemand mehr');
+});

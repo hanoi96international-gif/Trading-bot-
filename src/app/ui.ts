@@ -3603,7 +3603,8 @@ export class AppUi {
         // something of the bot is under way: what comes in now is its own
         if (purse.account.bot && this.engine?.rebalanceOpen()) for (const chainId of [...counts.keys()]) if (this.engine.chainBusy(chainId)) counts.delete(chainId);
         missed += chains.filter((id) => !counts.has(id) || !balances.read.includes(id)).length;
-        const arrivals = this.incoming.compare(address, balances, counts);
+        // what the wallet brought over itself is no news (the bridge says when it is there)
+        const arrivals = this.incoming.compare(address, balances, counts).filter(({ chainId, token }) => !purse.history.landed(chainId, token.address));
         for (const { chainId, token, amount, usd } of arrivals) {
           const text = `${formatAmount(amount, token.decimals)} ${token.symbol}`;
           purse.history.arrived({ at: Date.now(), chainId, title: `${text} erhalten`, detail: `≈ ${money(usd)}` });
