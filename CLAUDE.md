@@ -77,8 +77,9 @@ Auftrag: eigene Mängelliste nach 1.70.1, „1-8 direkt umsetzen“. Was nicht i
   Netz als Gewinn (alter Wert plus neue Auszahlung), Gas ohne Kurs blieb für immer 0,00 $, Perps-Karte zeigte den Stand vor der Order, „–“ für 0 AERO, „bis Block 142“ statt Uhrzeit, Symbole
   über dem Text. Seitdem prüft `pageFaults` im App-Test jedes Bild; was es findet, sammelt der Lauf bis zum Ende.
 - **Jupiter:** live geprüft (24.12.2026): api.jup.ag hat dieselben Pfade, ohne Schlüssel 5 Anfragen je 10 s, falscher Schlüssel 401, CORS mit `x-api-key` erlaubt. lite-api ging da noch.
-- **Echtes Android:** Emulator ohne KVM läuft mit `ANDROID_I_WANT_MY_TCG=yes` (ein Kern, Start etwa 6 min). Auf Android 14 stürzt dessen WebView 113 ab (fehlendes AVX), Android 16
-  (`system-images;android-36;google_atd;x86_64`, WebView 133) nehmen. AVD-Dateien von Hand schreiben: `avdmanager` nimmt sonst das SDK aus `/opt`.
+- **Android-Emulator in der Sandbox: bringt nichts für die Seite.** Er läuft ohne KVM (`ANDROID_I_WANT_MY_TCG=yes`, `-accel off`, Start 4 bis 6 min), Installation und Java-Teil gehen (kein
+  Absturz dort), aber die WebView stürzt in jeder App ab, auch in Googles WebView-Shell mit leerer Seite: immer dieselbe Stelle (Chromium entpackt eine eigene PNG-Datei). Android 14
+  (WebView 113) und 16 (133) gleich, auch ohne `pclmulqdq`/`aes` und mit WebView-Optionen. Nicht noch einmal versuchen, außer mit KVM. Die Seite prüft weiter der App-Test in Chromium.
 - **Nie mit echtem Geld:** `check:hyperliquid` und `fork:relay` am 24.12.2026 wieder bestanden; `check:privat` geht aus der Sandbox nicht (Knoten nicht freigegeben).
 - **Nutzer (24.12.2026):** „Mach es zu einer richtigen App nicht nur eine kleine Web App / Richtige wallet / Gegen das was das hier kann kann MetaMask einpacken“: nächstes Ziel, Version 2.0.
 
