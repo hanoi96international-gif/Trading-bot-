@@ -51,11 +51,13 @@ export interface Arrival {
   usd: number;
 }
 
+const UNSURE = '?';
+
 interface Look {
   at: number;
   /** Transactions the account had sent on the chain. */
   sent: number;
-  /** Token (lower case; '' for the gas coin) → amount. */
+  /** Token (lower case; '' for the gas coin) → amount; UNSURE: its balance did not come. */
   held: Record<string, string>;
 }
 
@@ -82,7 +84,7 @@ export class IncomingWatch {
 
   /** Chains to look at for an account: those it held something on before, and the usual ones. */
   chainsOf(account: string, usual: readonly string[]): string[] {
-    const mine = Object.entries(this.looks).flatMap(([key, look]) => (key.startsWith(`${account.toLowerCase()}:`) && Object.keys(look.held ?? {}).length ? [key.slice(account.length + 1)] : []));
+    const mine = Object.entries(this.looks).flatMap(([key, look]) => (key.startsWith(`${account.toLowerCase()}:`) && Object.values(look.held ?? {}).some((amount) => amount !== '0' && amount !== UNSURE) ? [key.slice(account.length + 1)] : []));
     return [...new Set([...usual, ...mine])];
   }
 
@@ -97,11 +99,29 @@ export class IncomingWatch {
       if (count === undefined) continue;
       const key = `${account.toLowerCase()}:${chainId}`;
       const last = this.looks[key];
-      const tokens = balances.tokens.filter((token) => token.chainId === chainId);
+      const at = (address: string) => `${chainId}:${address}`;
+      // (a token that was silent stands there with what it held before: that is no reading)
+      const silent = (address: string) => balances.looked?.silent.has(at(address)) ?? false;
+      const tokens = balances.tokens.filter((token) => token.chainId === chainId && !silent(token.address?.toLowerCase() ?? ''));
+      const held: Record<string, string> = {};
+      if (balances.looked) {
+        // what was not read now keeps its last amount: a token of a position the app does not know yet after a start, or
+        // one that was silent. Taken for nothing, all of it would "arrive" at the next look.
+        for (const [address, amount] of Object.entries(last?.held ?? {})) {
+          if (address && !balances.looked.answered.has(at(address)) && (silent(address) || !this.always({ chainId, address }))) held[address] = amount;
+        }
+        for (const key of balances.looked.silent) if (key.startsWith(at(''))) held[key.slice(at('').length)] ??= UNSURE;
+        // nothing of a token that is not always looked at: what comes of it later is seen
+        for (const key of balances.looked.answered) {
+          const address = key.slice(at('').length);
+          if (key.startsWith(at('')) && !this.always({ chainId, address })) held[address] = '0';
+        }
+      }
+      for (const token of tokens) held[token.address?.toLowerCase() ?? ''] = token.amount.toString();
       if (last && last.sent === count && now - last.at < MAX_AGE_MS) {
         for (const token of tokens) {
           const seen = last.held[token.address?.toLowerCase() ?? ''];
-          if (seen === undefined && !this.always(token)) continue;
+          if (seen === UNSURE || (seen === undefined && !this.always(token))) continue;
           const before = BigInt(seen ?? '0');
           const amount = token.amount - before;
           if (amount <= 0n || token.usd === undefined || token.amount === 0n) continue;
@@ -110,7 +130,7 @@ export class IncomingWatch {
           arrivals.push({ chainId, token, amount, usd });
         }
       }
-      this.looks[key] = { at: now, sent: count, held: Object.fromEntries(tokens.map((token) => [token.address?.toLowerCase() ?? '', token.amount.toString()])) };
+      this.looks[key] = { at: now, sent: count, held };
     }
     this.storage.set(KEY, JSON.stringify(this.looks));
     return arrivals;
