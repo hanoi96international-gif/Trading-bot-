@@ -1457,6 +1457,7 @@ export class SolanaPositions {
         .catch(() => new Map<string, SolanaTokenInfo>()),
     ]);
     this.solUsd = infos.get(WSOL_MINT)?.usdPrice ?? this.solUsd;
+    wallet.tokens.remember?.([pool.mintA, pool.mintB]);
     const side = (mint: string): TokenSide => {
       const info = infos.get(mint);
       const known = mints.get(mint)!;
@@ -1606,6 +1607,7 @@ export class SolanaPositions {
       wallet.tokens.info([pool.mintA, pool.mintB, ...rewardMints, WSOL_MINT]).catch(() => new Map<string, SolanaTokenInfo>()),
     ]);
     this.solUsd = infos.get(WSOL_MINT)?.usdPrice ?? this.solUsd;
+    wallet.tokens.remember?.([pool.mintA, pool.mintB]);
     const side = (mint: string): TokenSide => {
       const info = infos.get(mint);
       const known = mints.get(mint)!;

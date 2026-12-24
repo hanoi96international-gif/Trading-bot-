@@ -4752,6 +4752,8 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
     }
     await gotoTab('Übersicht');
     const solanaTotal = (await page.locator('section.solana-card').innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    const evmTotal = (await page.locator('section.wallet-card').innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    assert.ok(!/Vaults 0,00 \$/.test(evmTotal) && !/Solana 0,00 \$/.test(evmTotal), evmTotal.slice(0, 500));
     assert.match(solanaTotal, /, Kurse von \d\d:\d\d/, solanaTotal.slice(0, 200));
     assert.ok(!/\n0,00 \$/.test(solanaTotal.slice(0, 120)), solanaTotal.slice(0, 200));
     await gotoTab('Positionen');

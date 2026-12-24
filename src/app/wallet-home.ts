@@ -10,7 +10,7 @@ import { chainInfo, chainLabel } from '../chains.ts';
 import { dexAdapter, factoryOf } from '../dex-adapter.ts';
 import { type DexId, dexContracts } from '../dexes.ts';
 import type { MarketPrice } from '../market-price.ts';
-import { PriceOracle, type PriceSource, factoryContract, knownTokens } from '../prices.ts';
+import { PriceOracle, type PriceSource, factoryContract, knownStables, knownTokens } from '../prices.ts';
 import { sleep } from '../timers.ts';
 import { listedTokens } from '../token-list.ts';
 import type { Engine } from './engine.ts';
@@ -55,12 +55,16 @@ export interface WalletToken {
   amount: bigint;
   /** Dollar value, if a price is known. */
   usd?: number;
+  /** `usd` is by an old price, of this time (nobody names one now). */
+  pricedAt?: number;
 }
 
 export interface WalletBalances {
   /** Tokens with a balance, the most valuable first. */
   tokens: WalletToken[];
   totalUsd: number;
+  /** Oldest price in the total, when some are from before. */
+  pricedAt?: number;
   /** Chains that could not be read (names). */
   failed: string[];
   /** Ids of those that were read. */
@@ -101,7 +105,14 @@ interface Hooks {
   post: PostFn;
   /** The market's prices for tokens the pools of the chain do not price (DexScreener); without it only pools do. */
   market?(chainId: string): MarketPrice | undefined;
+  /** Keeps the last prices over a restart. */
+  storage?: { get(key: string): string | undefined; set(key: string, value: string): void };
 }
+
+const LAST_PRICES_KEY = 'letzteKurse';
+const LAST_PRICES_MAX = 200;
+/** An old price is still shown for this long (with its time). */
+const LAST_PRICE_MS = 24 * 60 * 60_000;
 
 const erc20 = lazyInterface(ERC20_ABI);
 const TRANSFER_ABI = ['function transfer(address to, uint256 amount) returns (bool)'];
@@ -116,8 +127,18 @@ export class WalletHome {
   private readonly listedHeld = new Map<string, { at: number; addresses: Set<string> }>();
   /** Tokens the wallet got in a swap (also tokens that are not on the list), per chain: always looked at. */
   private readonly remembered = new Map<string, Set<string>>();
+  /** What tokens of the wallet cost when somebody last said so ("chain:address"). */
+  private readonly lastPrices = new Map<string, { usd: number; at: number }>();
 
-  constructor(private readonly hooks: Hooks) {}
+  constructor(private readonly hooks: Hooks) {
+    try {
+      for (const [key, price] of JSON.parse(hooks.storage?.get(LAST_PRICES_KEY) ?? '[]') as [string, { usd: number; at: number }][]) {
+        if (typeof key === 'string' && price?.usd > 0 && price.at > 0) this.lastPrices.set(key, price);
+      }
+    } catch {
+      // they come with the next answers
+    }
+  }
 
   /** A token the wallet got (a swap): its balance shows from the next look on, even if it is on no list. */
   remember(chainId: string, address: string): void {
@@ -148,7 +169,29 @@ export class WalletHome {
       }),
     );
     const tokens = lists.flat().sort((a, b) => (b.usd ?? -1) - (a.usd ?? -1));
-    return { tokens, totalUsd: tokens.reduce((sum, token) => sum + (token.usd ?? 0), 0), failed, read, updatedAt: Date.now() };
+    const old = tokens.flatMap((token) => (token.pricedAt !== undefined ? [token.pricedAt] : []));
+    this.hooks.storage?.set(LAST_PRICES_KEY, JSON.stringify([...this.lastPrices].slice(-LAST_PRICES_MAX)));
+    return { tokens, totalUsd: tokens.reduce((sum, token) => sum + (token.usd ?? 0), 0), ...(old.length ? { pricedAt: Math.min(...old) } : {}), failed, read, updatedAt: Date.now() };
+  }
+
+  /**
+   * Dollars per token, to show what the wallet holds: from the pools and the market, a dollar for the chain's dollar
+   * tokens, else the last price known, with its time. A total never shrinks because a source does not answer.
+   */
+  async shownPrice(chainId: string, address: string, dollar = false): Promise<{ usd: number; at?: number } | undefined> {
+    const token = getAddress(address);
+    const key = `${chainId}:${token}`;
+    const oracle = await this.oracle(chainId).catch(() => undefined);
+    let usd = await oracle?.usd(token).catch(() => undefined);
+    usd ??= (await this.hooks.market?.(chainId)?.(token).catch(() => undefined))?.usd;
+    if (usd === undefined && (dollar || knownStables(chainId).some((stable) => getAddress(stable) === token))) usd = 1;
+    if (usd !== undefined) {
+      this.lastPrices.delete(key);
+      this.lastPrices.set(key, { usd, at: Date.now() });
+      return { usd };
+    }
+    const last = this.lastPrices.get(key);
+    return last && Date.now() - last.at < LAST_PRICE_MS ? last : undefined;
   }
 
   private async chainBalances(account: string, chainId: string, extra: string[]): Promise<WalletToken[]> {
@@ -180,15 +223,15 @@ export class WalletHome {
     // stablecoins and WETH among them are price anchors (test chains have their own tokens)
     oracle?.learn(known);
     const weth = oracle?.gasWethAddress;
-    const nativePrice = native > 0n && weth ? oracle!.usd(weth).catch(() => undefined) : undefined;
+    const nativePrice = native > 0n && weth ? this.shownPrice(chainId, weth) : undefined;
     const found = await Promise.all(
       known.map(async ({ address, symbol, decimals }) => {
         try {
           const amount = (await new Contract(address, ERC20_ABI, provider).balanceOf(account)) as bigint;
           if (amount === 0n) return undefined;
-          const price = oracle ? await oracle.usd(address).catch(() => undefined) : undefined;
+          const price = await this.shownPrice(chainId, address);
           const token: WalletToken = { chainId, address, symbol, decimals, amount };
-          if (price !== undefined) token.usd = Number(formatUnits(amount, decimals)) * price;
+          if (price) Object.assign(token, { usd: Number(formatUnits(amount, decimals)) * price.usd, ...(price.at !== undefined ? { pricedAt: price.at } : {}) });
           return token;
         } catch {
           return undefined;
@@ -203,9 +246,9 @@ export class WalletHome {
         const meta = await this.token(chainId, entry.address).catch(() => undefined);
         if (meta === null || (meta === undefined && entry.decimals === undefined)) return undefined;
         const { symbol, decimals } = meta ?? { symbol: entry.symbol, decimals: entry.decimals! };
-        const price = oracle ? await oracle.usd(entry.address).catch(() => undefined) : undefined;
+        const price = await this.shownPrice(chainId, entry.address);
         const token: WalletToken = { chainId, address: entry.address, symbol, decimals, amount };
-        if (price !== undefined) token.usd = Number(formatUnits(amount, decimals)) * price;
+        if (price) Object.assign(token, { usd: Number(formatUnits(amount, decimals)) * price.usd, ...(price.at !== undefined ? { pricedAt: price.at } : {}) });
         return token;
       }),
     );
@@ -216,7 +259,8 @@ export class WalletHome {
         symbol: info?.gasSymbol ?? 'ETH',
         decimals: 18,
         amount: native,
-        usd: price === undefined ? undefined : Number(formatUnits(native, 18)) * price,
+        usd: price === undefined ? undefined : Number(formatUnits(native, 18)) * price.usd,
+        ...(price?.at !== undefined ? { pricedAt: price.at } : {}),
       });
     }
     for (const token of [...found, ...listedFound]) if (token) out.push(token);

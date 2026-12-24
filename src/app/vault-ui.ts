@@ -116,6 +116,12 @@ export class VaultView {
   }
 
   /** Dollar value of all vaults (those with a price). */
+  /** The sum to show: "–" when no price is known, never 0 $ for vaults that hold something. */
+  holdingsText(): string {
+    const list = this.holdings();
+    return list.length && list.every((holding) => holding.error || holding.usd === undefined) ? '–' : money(this.holdingsUsd());
+  }
+
   holdingsUsd(): number {
     return this.holdings().reduce((sum, holding) => sum + (holding.usd ?? 0), 0);
   }
@@ -146,7 +152,7 @@ export class VaultView {
     return h(
       'section',
       { class: 'card my-vaults' },
-      h('div', { class: 'row space' }, h('h2', {}, 'Meine Vaults'), h('strong', {}, money(this.holdingsUsd()))),
+      h('div', { class: 'row space' }, h('h2', {}, 'Meine Vaults'), h('strong', {}, this.holdingsText())),
       h(
         'ul',
         { class: 'wallet-tokens' },
@@ -167,7 +173,7 @@ export class VaultView {
             h(
               'span',
               { class: 'wallet-values' },
-              h('span', { class: 'wallet-usd' }, holding.error ? '–' : holding.usd === undefined ? '…' : money(holding.usd)),
+              h('span', { class: 'wallet-usd' }, holding.error || holding.usd === undefined ? '–' : money(holding.usd)),
               h(
                 'span',
                 { class: 'wallet-amount small muted' },

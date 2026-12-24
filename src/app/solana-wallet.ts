@@ -67,6 +67,8 @@ export interface SolanaTokenInfo {
   /** … or, without that either, the last price known and when it was read (then `usdPrice` is missing). */
   lastUsd?: number;
   lastAt?: number;
+  /** One of the wallet's own (or of its positions): kept over a restart before all others. */
+  own?: boolean;
 }
 
 export interface SolanaHolding {
@@ -206,6 +208,7 @@ export class SolanaTokens {
   private readonly pending = new Map<string, Promise<void>>();
   /** The last answer of Jupiter for each token (its price with the time). */
   private readonly kept = new Map<string, SolanaTokenInfo>(WELL_KNOWN.map((info) => [info.mint, info]));
+  private readonly own = new Set<string>();
 
   constructor(
     private readonly requester: Requester | undefined,
@@ -221,14 +224,23 @@ export class SolanaTokens {
     }
   }
 
+  /** The tokens of the wallet and its positions: long lists of others must not push them out of the memory. */
+  remember(mints: Iterable<string>): void {
+    for (const mint of mints) this.own.add(mint);
+  }
+
   private keep(infos: Iterable<SolanaTokenInfo>): void {
     const now = Date.now();
     for (const { usdPrice, ...info } of infos) {
       const before = this.kept.get(info.mint);
       this.kept.delete(info.mint);
+      if (before?.own) this.own.add(info.mint);
       this.kept.set(info.mint, { ...info, ...(usdPrice !== undefined ? { lastUsd: usdPrice, lastAt: now } : { lastUsd: before?.lastUsd, lastAt: before?.lastAt }) });
     }
-    this.options.storage?.set(KEPT_KEY, JSON.stringify([...this.kept.values()].slice(-KEPT_MAX)));
+    const known = new Set(WELL_KNOWN.map((info) => info.mint));
+    const mine = (info: SolanaTokenInfo) => info.own === true || this.own.has(info.mint) || known.has(info.mint);
+    const list = [...this.kept.values()];
+    this.options.storage?.set(KEPT_KEY, JSON.stringify([...list.filter((info) => !mine(info)).slice(-KEPT_MAX), ...list.filter(mine).map((info) => ({ ...info, own: true }))]));
   }
 
   /**
@@ -420,6 +432,7 @@ export class SolanaWallet {
       }
     }
     let infos = new Map<string, SolanaTokenInfo>();
+    this.tokens.remember([...byMint.values()].filter((holding) => holding.amount > 0n).map((holding) => holding.mint));
     try {
       infos = await this.tokens.info([WSOL_MINT, ...byMint.keys()]);
     } catch {

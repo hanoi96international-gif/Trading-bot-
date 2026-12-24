@@ -565,6 +565,7 @@ export class AppUi {
       contracts: hooks.contracts,
       post: hooks.platform.post,
       market: (chainId) => market?.on(chainId),
+      storage: hooks.platform.storage,
     });
     // every swap compares the app's direct pools with these aggregators and takes the best way after gas
     this.trader = new Trader(this.wallet, hooks.contracts, [new KyberClient(requester), new VeloraClient(requester)], {
@@ -2959,7 +2960,7 @@ export class AppUi {
     const failed = !balances && this.balancesFailedAt > 0;
     // "…" only for the first reading; one that failed says so
     const unread = failed ? '–' : '…';
-    const state = this.balancesLoading ? 'liest …' : balances ? `Stand ${time(balances.updatedAt)}` : failed ? 'nicht lesbar, neuer Versuch läuft' : '';
+    const state = this.balancesLoading ? 'liest …' : balances ? `Stand ${time(balances.updatedAt)}${balances.pricedAt !== undefined ? `, Kurse von ${time(balances.pricedAt)}` : ''}` : failed ? 'nicht lesbar, neuer Versuch läuft' : '';
     const quick = (name: IconName, label: string, onclick: () => void) =>
       h('button', { type: 'button', class: `quick quick-${name}`, onclick }, h('span', { class: 'quick-icon' }, icon(name)), h('span', { class: 'quick-label' }, label));
     // the positions belong to the wallet too: their tokens, open fees and rewards, staked or not
@@ -2979,7 +2980,7 @@ export class AppUi {
       holdings.stakedUsd > 0
         ? h('span', { class: 'split-part staked' }, h('span', { class: 'muted' }, 'davon gestaked '), h('strong', {}, money(holdings.stakedUsd)))
         : null,
-      vaults.length ? h('span', { class: 'split-part' }, h('span', { class: 'muted' }, 'Vaults '), h('strong', {}, money(vaultUsd))) : null,
+      vaults.length ? h('span', { class: 'split-part' }, h('span', { class: 'muted' }, 'Vaults '), h('strong', {}, this.vaultView.holdingsText())) : null,
       solanaUsd !== undefined && solanaUsd > 0
         ? h('span', { class: 'split-part' }, h('span', { class: 'muted' }, 'Solana '), h('strong', {}, money(solanaUsd)))
         : null,
@@ -3008,7 +3009,7 @@ export class AppUi {
                 h(
                   'span',
                   { class: 'wallet-values' },
-                  h('span', { class: 'wallet-usd' }, error ? '–' : usd === undefined ? '…' : money(usd)),
+                  h('span', { class: 'wallet-usd' }, error || usd === undefined ? '–' : money(usd)),
                   h('span', { class: 'wallet-amount small muted' }, error ? 'nicht lesbar' : `${formatAmount(assets, vault.assetDecimals)} ${vault.assetSymbol}`),
                 ),
               ),
