@@ -18,6 +18,8 @@ const PRICE_TTL_MS = 60_000;
 /** So long the pools found for a pair are used before new ones are looked for; sooner if none was found or a DEX was silent. */
 const POOLS_TTL_MS = 60 * 60_000;
 const POOLS_RETRY_MS = 5 * 60_000;
+/** "No token at this address" is believed for this long. */
+const NO_TOKEN_MS = 30 * 60_000;
 /** After a pool moved away from the kept price: at most this old. */
 const MOVED_MAX_AGE_MS = 3_000;
 /** A pool's own price this far from the kept dollar prices of its tokens: they are old. */
@@ -229,6 +231,8 @@ export function setStablePrice(chainId: string, address: string, usd: number | u
 
 export class PriceOracle {
   private readonly tokens = new Map<string, Token | null>();
+  /** When "no token" was the answer (a node that stumbled must not take its price away until the next start). */
+  private readonly noToken = new Map<string, number>();
   private readonly pendingTokens = new Map<string, Promise<Token | undefined>>();
   private readonly pools = new Map<string, { found: Promise<FoundPool[]>; until: number }>();
   /** Counts the price anchors learned: a price worked out without the newest one may be none at all. */
@@ -544,7 +548,9 @@ export class PriceOracle {
   }
 
   private async token(address: string): Promise<Token | undefined> {
-    if (this.tokens.has(address)) return this.tokens.get(address) ?? undefined;
+    const kept = this.tokens.get(address);
+    if (kept) return kept;
+    if (kept === null && Date.now() - (this.noToken.get(address) ?? 0) < NO_TOKEN_MS) return undefined;
     let pending = this.pendingTokens.get(address);
     if (!pending) {
       pending = this.readToken(address).finally(() => this.pendingTokens.delete(address));
@@ -564,6 +570,7 @@ export class PriceOracle {
       // remembered only if it is no token at all; after a network hiccup it is asked again (an error here)
       if (!isDefinite(error)) throw error;
       this.tokens.set(address, null);
+      this.noToken.set(address, Date.now());
       return undefined;
     }
   }

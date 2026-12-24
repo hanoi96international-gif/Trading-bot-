@@ -18,12 +18,15 @@ const iface = new Interface(ERC20_ABI);
 function setup() {
   const held = new Map<string, bigint>([[USDC, 500_000_000n]]);
   const mute = new Set<string>();
+  /** Tokens the node takes for empty addresses. */
+  const none = new Set<string>();
   let asked = 0;
   const provider = {
     getBalance: async () => 10n ** 18n,
     call: async (tx: { to: string; data: string }) => {
       const to = getAddress(tx.to);
       const parsed = iface.parseTransaction({ data: tx.data })!;
+      if (none.has(to)) return '0x';
       if (mute.has(to) || mute.has('all')) {
         if (parsed.name === 'balanceOf') asked += 1;
         throw new Error('HTTP 503');
@@ -34,7 +37,7 @@ function setup() {
   };
   const wallet = new WalletHome({ engine: () => ({ address: ME }) as never, settings: {} as never, contracts: {} as never, post: (async () => ({ status: 503, body: '' })) as never });
   Object.assign(wallet, { provider: () => provider, oracle: async () => ({ usd: async () => 1, learn: () => undefined }) });
-  return { wallet, held, mute, asked: () => asked, read: (extra: string[] = []) => wallet.balances(['8453'], new Map([['8453', extra]])) };
+  return { wallet, held, mute, none, asked: () => asked, read: (extra: string[] = []) => wallet.balances(['8453'], new Map([['8453', extra]])) };
 }
 
 const usdc = (balances: Awaited<ReturnType<WalletHome['balances']>>) => balances.tokens.find((token) => token.address === USDC)?.amount;
@@ -93,4 +96,20 @@ test('arrivals: a token that was silent, or whose position the app did not know 
   assert.deepEqual(await look([OTHER]), []);
   held.set(OTHER, 2_000_000n);
   assert.deepEqual(await look([OTHER]), ['ANDERER 2000000']);
+});
+
+test('balances: a node that once says "no such token" hides it for a while at most, and its return is no arrival', async (context) => {
+  context.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const { read, none } = setup();
+  const watch = new IncomingWatch(memoryStorage(), () => 'always');
+  const sent = new Map([['8453', 7]]);
+  none.add(USDC);
+  const first = await read();
+  assert.equal(usdc(first), undefined);
+  assert.deepEqual(watch.compare(ME, first, sent), []);
+  none.clear();
+  context.mock.timers.tick(31 * 60_000);
+  const second = await read();
+  assert.equal(usdc(second), 500_000_000n);
+  assert.deepEqual(watch.compare(ME, second, sent), []);
 });

@@ -124,6 +124,8 @@ const NOBODY = '0x000000000000000000000000000000000000dEaD';
 export const OWN_TOKENS_KEY = 'eigeneToken';
 /** Per chain: each costs a read at every look. */
 const OWN_TOKENS_MAX = 60;
+/** "No token at this address" is believed for this long. */
+const NO_TOKEN_MS = 30 * 60_000;
 /** A balance that did not come is asked for again after this. */
 const ASK_AGAIN_MS = 700;
 /** An old price is still shown for this long (with its time). */
@@ -138,6 +140,8 @@ export class WalletHome {
   private readonly providers = new Map<string, { url: string; provider: PostRpcProvider }>();
   private readonly oracles = new Map<string, Promise<PriceOracle | undefined>>();
   private readonly tokenInfo = new Map<string, { symbol: string; decimals: number } | null>();
+  /** When "no token" was the answer: asked again after a while, a node that stumbled must not hide a token until the next start. */
+  private readonly noToken = new Map<string, number>();
   /** Tokens of the token list (src/token-list.ts) the wallet held at the last look at all of them, per chain. */
   private readonly listedHeld = new Map<string, { at: number; addresses: Set<string> }>();
   /** Tokens as they were read last ("account:chain:address"): one that does not answer once is not gone. */
@@ -287,6 +291,8 @@ export class WalletHome {
     addresses.forEach((address, index) => metas[index] !== undefined || silent.add(address));
     // a node that gave only the gas coin's balance did not read the wallet
     if (addresses.length && addresses.every((address) => silent.has(address))) throw new Error('Guthaben nicht lesbar');
+    // "no such token" says nothing about what the wallet holds either
+    addresses.forEach((address, index) => metas[index] !== null || silent.add(address));
     // an unknown balance stays held: the token does not vanish for a bad answer
     const holding = listed.filter((token) => amounts.get(token.address) !== 0n);
     this.listedHeld.set(chainId, { at: lookAtAll ? Date.now() : held!.at, addresses: new Set(holding.map((token) => token.address)) });
@@ -581,7 +587,8 @@ export class WalletHome {
 
   async token(chainId: string, address: string): Promise<{ symbol: string; decimals: number } | null> {
     const key = `${chainId}:${address}`;
-    if (this.tokenInfo.has(key)) return this.tokenInfo.get(key)!;
+    const kept = this.tokenInfo.get(key);
+    if (kept || (kept === null && Date.now() - (this.noToken.get(key) ?? 0) < NO_TOKEN_MS)) return kept;
     const contract = new Contract(address, erc20.fragments, this.provider(chainId));
     try {
       const [symbol, decimals] = await Promise.all([contract.symbol(), contract.decimals()]);
@@ -592,6 +599,7 @@ export class WalletHome {
       // no contract at the address (an empty answer) or no token: remembered; no answer from the network: asked again
       if (!isDefinite(error)) throw error;
       this.tokenInfo.set(key, null);
+      this.noToken.set(key, Date.now());
       return null;
     }
   }
