@@ -1960,10 +1960,23 @@ auf das App-Symbol zeigt Senden, Empfangen, Scannen und Tauschen.
 Kaufen. Steht der Token auf keiner Liste, prüft GoPlus seinen Vertrag. „Ausblenden“ nimmt ihn aus der Liste, „Token hinzufügen“ holt einen fehlenden über seine Adresse dazu. Token aus
 einem Tausch bleiben jetzt auch nach einem Neustart in der Wallet; vorher vergaß die App sie, wenn sie auf keiner Liste standen.
 
-**Browser für jede Seite.** Bisher bekamen nur die Seiten der DEXe die Wallet. Jetzt kannst du im Browser der App jede `https`-Seite öffnen. Vorher zeigt die App die Adresse, warnt vor
-nachgemachten Namen und fragt die Betrugsliste von GoPlus; steht die Seite darauf, bekommt sie die Wallet nicht. Hereingelassene Seiten stehen unter Optionen → „Seiten mit Wallet“. Es gilt das
-Konto, das oben gewählt ist. **Vor jeder Bestätigung** spielt die Chain die Transaktion durch, ohne sie zu senden, und der Dialog zeigt „Du gibst …“ und „Du bekommst …“ in Dollar, dazu
-Rechte, die nebenbei vergeben würden. Das geht auf Base, Ethereum, BNB Chain, Robinhood Chain und Ink; auf X Layer, HyperEVM und Avalanche kann es der Knoten nicht, dann steht das da.
+**Eigener Wallet-Browser (Android).** Alle Seiten der DEXe, Pools, Vaults und Explorer öffnen jetzt im Browser der App, und du kannst dort jede andere `https`-Seite aufrufen. Der Seitenkern ist der
+von Android (WebView, Chromium), alles darum herum ist für die Wallet gebaut:
+- **Betrugsliste:** Vor jedem Laden vergleicht die App die Adresse auf dem Handy mit rund 480.000 bekannten Betrugsseiten (Listen von MetaMask und ScamSniffer, einmal am Tag von GitHub geholt).
+  Niemand erfährt, was du öffnest. Eine gelistete Seite bleibt zu. Neue Fälschungen können noch fehlen: Es ist keine Garantie.
+- **Schutz für Seed-Phrase und Schlüssel:** Fügst du sie auf einer Seite ein, kommt dort nichts an. Tippst du sie, leert der Browser das Feld nach dem sechsten Wort, auch bei zwölf einzelnen
+  Feldern. Deinen eigenen Schlüssel erkennt er genau, eine Transaktionsnummer hält er nicht dafür.
+- **Wallet nur, wo du willst:** Die DEX-Seiten haben sie immer. Jede andere Seite öffnet ohne Wallet; „Wallet erlauben“ gibt sie ihr, und bei nachgemachten Namen warnt die App. Es gilt das Konto,
+  das oben gewählt ist. Unter Optionen → „Wallet-Browser“ nimmst du sie wieder weg.
+- **Keine Spuren:** Beim Schließen verschwinden Cookies, Speicher und Verlauf aller Seiten (abschaltbar). Gemerkte Seiten liegen verschlüsselt auf dem Handy.
+- **Zu für Seiten:** unverschlüsselte Verbindungen, falsche Zertifikate, Tracker, Kamera, Mikrofon, Standort, Dateien, Downloads und andere Apps. Ein Tippen auf das Schild zeigt, was gesperrt wurde.
+- **Keine Suche:** Gefälschte Seiten kaufen sich in Suchmaschinen die ersten Plätze. Du gibst die genaue Adresse ein.
+
+**Vor jeder Bestätigung** spielt die Chain die Transaktion durch, ohne sie zu senden. Der Dialog zeigt „Du gibst …“ und „Du bekommst …“ in Dollar und Rechte, die neu dazukämen. Das geht auf Base,
+Ethereum, BNB Chain, Robinhood Chain und Ink; auf X Layer, HyperEVM und Avalanche kann es der Knoten nicht, dann steht das da. Soll eine Seite einen **Verkaufs- oder Tauschauftrag** unterschrieben
+bekommen, zeigt die App, was du gibst und bekommst, und warnt, wenn du nichts bekämst oder der Erlös an jemand anderen ginge. Über Fragen der Wallet kann ab Android 12 keine andere App ihr Fenster legen.
+
+Auf **iPhone und iPad** gibt es keinen eigenen Browser: Apple lässt das einer Web-App nicht zu. Dort öffnen die Seiten in Safari und du verbindest sie mit WalletConnect.
 
 **Geldeingang.** Kommt Geld an, ohne dass du etwas getan hast, meldet die App es und trägt es in den Verlauf ein: bei offener App alle 2 Minuten, mit laufendem Bot auch im Hintergrund alle
 10 Minuten. Token ohne Kurs meldet sie nicht, das sind meist Betrugsversuche. Abschaltbar unter Optionen → „Tagesbericht, Geldeingang, Wächter“.
@@ -3472,8 +3485,11 @@ an Mainnet als echte Besitzer simuliert (nichts gesendet).
 Neu in 2.0.0: `accounts.ts` (`Accounts`, `WalletSigner`: was eine Wallet zum Handeln braucht, hat die `Engine` und jedes weitere Konto), `accounts-ui.ts` (`AccountsView`, `Purse` = Konto mit
 eigener `WalletHome`, eigenem `Trader` und Verlauf; `ui.purse()` ist das gewählte, `ui.botPurse()` das der Bots), `vault-secret.ts` (Zeile `weitere:` mit Konten und Phrase), `send-ui.ts`, `address-book.ts`,
 `names.ts` (ENS über den Universal Resolver, Basenames direkt auf Base), `payment-link.ts` (`readLink`: einzige Stelle, die Codes und Links deutet), `scanner.ts` (BarcodeDetector, sonst jsQR), `token-chart.ts`,
-`token-ui.ts`, `sites.ts` (hereingelassene Seiten), `tx-preview.ts` (`eth_simulateV1`), `incoming.ts` (Geldeingang über die Anzahl gesendeter Transaktionen), `gestures.ts`. Android: `openAllowed`, `takeLink`,
+`token-ui.ts`, `sites.ts` (hereingelassene Seiten), `tx-preview.ts` (`eth_simulateV1`), `browser-ui.ts` (Startseite, erlaubte Seiten, `browserStorage` = versiegelter Speicher), `browser-guard.ts` mit
+`src/inpage/guard.ts` (Schutz für Phrase und Schlüssel, `npm run test:guard`), `incoming.ts` (Geldeingang über die Anzahl gesendeter Transaktionen), `gestures.ts`. Android: `BrowserPane` (Browser), `FraudList` und
+`Hosts` (Betrugsliste, Adressen, Tracker; reine Java-Tests mit `gradlew testReleaseUnitTest`), `openWalletBrowser`, `takeLink`,
 `haptic`, `share`, `copySecret` in `NativeBridge`, Kamera nur für die eigene Seite (`EngineHost.askCamera`), `res/xml/shortcuts.xml`. Der App-Test spielt die Kamera mit einem Film (`qrFilm`).
+**Test-App:** `gradlew assembleTrial` baut „Conan Test“ (`de.aerobot.rebalancer.test`): neben der echten App, eigene Daten, keine Updates.
 
 Neu in 1.70.2: `src/app/jupiter.ts` (`JupiterAccess`: alle Anfragen an Jupiter gehen durch `request`; mit Schlüssel an api.jup.ag, sonst an lite-api.jup.ag, nach dessen Abschaltung von
 selbst an den neuen), `hourApr` (`pools.ts`) mit `momentShare`/`feeKept` am Gauge, `src/app/unproven.ts` (`Proven`: Hinweis an Funktionen, die noch nie mit echtem Geld liefen), `Stats.gasOpen`,

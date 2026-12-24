@@ -44,6 +44,10 @@ Dauerhaft gilt vom Nutzer: **„Immer direkt mit fixen nicht liegen lassen“** 
 „das es direkt ins Auge fällt“, für alles Neue, was Geld kostet.
 **Dem Nutzer nicht wieder „vollständig“ melden,** solange nur einzelne Quellen verglichen sind: Er hatte zweimal recht, dass etwas fehlte.
 
+**In Arbeit (Branch `claude/affectionate-euler-nk5alm`, NICHT auf `main`): Version 2.0.0** (versionCode 104). Plan, Vergleich mit MetaMask und Stand: `notes/version-2.0.md`. Der Nutzer:
+„Bevor 2.0 als vollständige android app veröffentlich wird muss wirklich alles ohne irgendwelche Probleme sicher funktionieren“. Zugesagt: zuerst die Test-App „Conan Test“ (`assembleTrial`, eigene
+applicationId, steht neben der echten), auf `main` erst, wenn sie bei ihm am Handy sauber läuft. Die APK der Test-App geht über den Chat, nicht ins Repo.
+
 **Als Nächstes:**
 1. Das Wichtigste liegt beim Nutzer (Teil 1 bis 3 der Liste): Prüfung am Handy, Fotos. Meldet er einen Fehler, geht der vor allem anderen. Der Kauf bei einem Händler auf Solana (VTx) ist ihm
    zu unsicher: nicht dazu drängen.
@@ -352,6 +356,12 @@ Release:
   `httpRequest` → `__apiRequest` mit nachgespieltem Relay und KyberSwap).
 
 ## Stolpersteine
+
+- **Alle Seiten öffnen im Wallet-Browser (ab 2.0):** neue Links über `ui.openPage(url)`, nie `platform.openUrl` (nur für Seiten, an denen sich der Nutzer mit E-Mail anmeldet: Schlüssel für Relay,
+  Jupiter, WalletConnect). Neuer DEX: Host in `BrowserPane.java` (`ORIGINS` **und** `isWalletSite`) und `isWalletOrigin`; ein Test vergleicht die drei.
+- **Konten (ab 2.0):** Formulare handeln mit `ui.purse()`, alles für Bots und Positionen mit `this.wallet`/`this.trader` (Bot-Konto). Den Tresor nur über `packKeys({ ...unpackKeys(alt), … })` neu schreiben,
+  sonst gehen weitere Konten und die Phrase verloren.
+- **Was ein Knoten antwortet, nie blind unterschreiben** (`isSameTx` beim Beschleunigen).
 
 - **Staken sammelt Gebühren ein (Aero):** `CLGauge._deposit` schickt die offenen Gebühren der Position an den
   Besitzer. Nach „Verringern, alles in USDC“ kommt deshalb beim Wieder-Staken etwas vom anderen Token ins Wallet (die

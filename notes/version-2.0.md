@@ -37,13 +37,21 @@ Quellen: Wissen über MetaMask Mobile und eine Suche am 24.12.2026 (Coin Bureau,
 - **Links und QR** gehen durch eine Stelle (`payment-link.ts`): Sie füllt nur Formulare aus, gesendet wird nie von selbst. Andere Aufrufe als `transfer` in `ethereum:`-Links werden abgelehnt.
 - **Sicherheit:** Ein Link oder QR darf nie eine Seed-Phrase verlangen oder annehmen; sieht der Inhalt danach aus, warnt die App.
 
-## Stand
+## Stand (24.12.2026)
 
-- [ ] Links und QR auswerten (`src/app/payment-link.ts`)
-- [ ] Konten im Tresor, Wallet anlegen und sichern
-- [ ] Adressbuch, zuletzt benutzt, ENS
-- [ ] Scanner (Kamera)
-- [ ] Token-Seite, eigene Token, ausblenden, NFTs
-- [ ] Browser für jede Seite, verbundene Seiten, Vorschau, Warnungen
-- [ ] Beschleunigen, Abbrechen, Eingang melden
-- [ ] App-Gefühl: Startbild, Übergänge, Haptik, Zurück-Geste, Kurzbefehle, Teilen, Links
+**Nicht veröffentlichen, bevor der Nutzer die Test-App am Handy ausprobiert hat.** Er schrieb: „Bevor 2.0 als vollständige android app veröffentlich wird muss wirklich alles ohne irgendwelche Probleme
+sicher funktionieren“.
+
+- [x] Links und QR (`payment-link.ts`), Scanner
+- [x] Konten im Tresor, Wallet anlegen und sichern
+- [x] Adressbuch, zuletzt benutzt, ENS und Basenames, Warnung vor Doppelgängern
+- [x] Token-Seite, eigene Token, ausblenden
+- [x] Eigener Wallet-Browser („Kannst du einen eigenen Browser nur für die wallet bauen? Diese ist sicher und verschlüsselt und wäre ein Alleinstellungsmerkmal“, „Wenn man bei dexes die entsprechenden
+  DEX öffnet muss der eigene Browser zum Einsatz kommen“)
+- [x] Vorschau vor dem Senden, Verkaufsaufträge erklärt
+- [x] Beschleunigen, Abbrechen, Eingang melden
+- [x] App-Gefühl: Übergänge, Vibration, Blätter wegziehen, Ziehen zum Aktualisieren, Kurzbefehle, Teilen, Links
+- [ ] Prüfung am Handy mit „Conan Test“
+- [ ] NFTs, eigene Netzwerke, Beträge in Euro: nicht in 2.0
+
+**Nur am Gerät prüfbar:** alles in `BrowserPane.java` (Betrugssperre, Löschen beim Schließen, Leisten, Tastatur), Kamera-Erlaubnis, Kurzbefehle, Links aus anderen Apps, Vibration, Zwischenablage.
