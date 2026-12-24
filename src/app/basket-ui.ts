@@ -5,8 +5,9 @@ import type { BasketHolding, BasketRun, DcaBot } from '../bots.ts';
 import { dollarText, tokenLabel } from '../bots.ts';
 import { BUY_KIND_NAMES, type BuyableToken } from '../buyable.ts';
 import type { BuyProbe } from './bot-runner.ts';
-import { buyAvatar, buySearch } from './buy-choice-ui.ts';
+import { assetNotes, buyAvatar, buySearch } from './buy-choice-ui.ts';
 import { type Child, clear, glue, h, money, num, parseNumber } from './dom.ts';
+import { hookFeeStrip, transferFeeStrip } from './hook-fee-ui.ts';
 import { icon } from './icons.ts';
 
 /** Colours of the parts in the bar and the dots of the list, in their order. */
@@ -138,6 +139,8 @@ export function basketEditor(start: Pick<DcaBot, 'basket' | 'basketEven' | 'bask
           h('label', { class: 'basket-share' }, share, h('span', {}, '%')),
           remove,
         ),
+        // leverage and what to know of its issuer, right under the token
+        ...assetNotes(found?.asset),
       );
     });
     drawSum();
@@ -187,12 +190,18 @@ export function basketEditor(start: Pick<DcaBot, 'basket' | 'basketEven' | 'bask
       let paid = 0;
       let lost = 0;
       const failed: string[] = [];
+      // what a hook or the token itself keeps, and the deposit for new accounts: said as large as in a single buy
+      const strips: Child[] = [];
+      const notes = new Set<string>();
       for (const entry of [...entries]) {
         const node = costs.get(entry.token.toLowerCase());
         if (mine !== asked) return;
         try {
           const probe = await hooks.probe(entry.token, (amount * entry.weight) / total);
           if (mine !== asked) return;
+          if (probe.hook) strips.push(h('p', { class: 'small' }, h('strong', {}, entry.symbol)), hookFeeStrip(probe.hook));
+          if (probe.transferFeeBps) strips.push(transferFeeStrip({ bps: probe.transferFeeBps, symbol: probe.symbolOut }));
+          if (probe.note) notes.add(probe.note);
           const priced = probe.paidUsd !== undefined && probe.gotUsd !== undefined && probe.paidUsd > 0 && !probe.doubtful;
           const loss = priced ? Math.max(0, probe.paidUsd! - probe.gotUsd!) + (probe.gasUsd ?? 0) : 0;
           const percent = priced ? (loss / probe.paidUsd!) * 100 : undefined;
@@ -230,6 +239,8 @@ export function basketEditor(start: Pick<DcaBot, 'basket' | 'basketEven' | 'bask
             h('strong', {}, percent === undefined ? 'Der Korb lässt sich so gerade nicht kaufen' : `kostet jeder Kauf des Korbs, etwa ${money(lost)}`),
           ),
           h('p', { class: 'small' }, glue(`${entries.length} Tausche für zusammen ${num(amount, 2)} ${symbol}: Gebühren, Kurs und Netzwerkgebühr.`)),
+          ...[...notes].map((note) => h('p', { class: 'small muted' }, glue(note))),
+          ...strips,
           failed.length ? h('p', { class: 'small buy-cost-refused' }, `Gerade nicht so kaufbar: ${failed.join(', ')}. Diesen Teil versucht er dreimal, dann bleibt das Geld dafür im Wallet.`) : null,
         ),
       );

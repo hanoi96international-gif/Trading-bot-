@@ -2,7 +2,7 @@
 // needs), the budget the user assigns to it (and changes whenever he likes), its book against holding the token,
 // the entries that lead and some honest words. The learning is in src/trading/, the trading in bot-runner.ts.
 import { type BotState, CYCLE_DRAWDOWN_PERCENT, type TraderBot, candleText, dollarText, priceUsdText, tokenLabel, traderCapital } from '../bots.ts';
-import { LEVELS, LIVE_LEVEL, type LearnerState, OWN_TRADES_FOR_LIVE, currentDrawdown, progress } from '../trading/learner.ts';
+import { LEVELS, LIVE_LEVEL, type LearnerState, OWN_TRADES_FOR_LIVE, currentDrawdown, mayTradeLive, progress } from '../trading/learner.ts';
 import { summary } from '../trading/stats.ts';
 import { variantById, variantName } from '../trading/strategies.ts';
 import { type BotRunner, signedPercent } from './bot-runner.ts';
@@ -341,6 +341,10 @@ function bookBox(bot: TraderBot, state: BotState, learner: LearnerState, symbol:
         `Offen (${position.live ? 'echtes Geld' : 'Papier'}): ${symbol} gekauft zu ${priceUsdText(position.entry)}, Stopp ${priceUsdText(position.stop)}${position.target > 0 ? `, Ziel ${priceUsdText(position.target)}` : ''}${state.lastPrice ? `, jetzt ${priceUsdText(state.lastPrice)} (${signedPercent(state.lastPrice / position.entry - 1)})` : ''}.`,
       ),
     );
+  }
+  // a new bot takes over the trade its walk over the past ended in: that one stays on paper
+  if (position && !position.live && bot.method === 'cycle' && bot.mode !== 'test' && mayTradeLive(learner)) {
+    lines.push(h('li', {}, 'Dieser Trade begann schon im Rückblick und bleibt auf dem Papier. Mit echtem Geld kauft er beim nächsten Einstieg.'));
   }
   return h(
     'div',
