@@ -15,6 +15,9 @@ export function isStableSymbol(symbol: string): boolean {
 }
 const WETH_SYMBOLS = new Set(['WETH']);
 const PRICE_TTL_MS = 60_000;
+/** So long the pools found for a pair are used before new ones are looked for; sooner if none was found or a DEX was silent. */
+const POOLS_TTL_MS = 60 * 60_000;
+const POOLS_RETRY_MS = 5 * 60_000;
 /** After a pool moved away from the kept price: at most this old. */
 const MOVED_MAX_AGE_MS = 3_000;
 /** A pool's own price this far from the kept dollar prices of its tokens: they are old. */
@@ -227,7 +230,9 @@ export function setStablePrice(chainId: string, address: string, usd: number | u
 export class PriceOracle {
   private readonly tokens = new Map<string, Token | null>();
   private readonly pendingTokens = new Map<string, Promise<Token | undefined>>();
-  private readonly pools = new Map<string, Promise<FoundPool[]>>();
+  private readonly pools = new Map<string, { found: Promise<FoundPool[]>; until: number }>();
+  /** Counts the price anchors learned: a price worked out without the newest one may be none at all. */
+  private anchors = 0;
   private readonly prices = new Map<string, { usd: number | undefined; at: number; market?: boolean }>();
   private readonly pendingPrices = new Map<string, Promise<number | undefined>>();
   private readonly stables = new Set<string>();
@@ -271,12 +276,17 @@ export class PriceOracle {
 
   /** Tokens of the managed pools: stablecoins and WETH among them become price anchors (test chains). */
   learn(tokens: Token[]): void {
+    const before = this.stables.size + (this.weth ? 1 : 0);
     for (const token of tokens) {
       this.tokens.set(token.address, token);
       const symbol = token.symbol.toUpperCase();
       if (STABLE_SYMBOLS.has(symbol)) this.stables.add(token.address);
       if (WETH_SYMBOLS.has(symbol) && !this.weth) this.weth = token.address;
     }
+    if (this.stables.size + (this.weth ? 1 : 0) === before) return;
+    // "no price" was said without the new anchor: looked at again now
+    this.anchors += 1;
+    for (const [token, price] of this.prices) if (price.usd === undefined) this.prices.delete(token);
   }
 
   /** A pool that prices its two tokens besides those found by the usual keys (tokens: WETH for a V4 pool's native coin). */
@@ -325,8 +335,9 @@ export class PriceOracle {
     const key = market ? token : `${token} pools`;
     const pending = this.pendingPrices.get(key);
     if (pending) return pending;
+    const { anchors } = this;
     const work = this.price(token, maxAgeMs, market).then((price) => {
-      this.prices.set(token, { ...price, at: Date.now() });
+      if (price.usd !== undefined || anchors === this.anchors) this.prices.set(token, { ...price, at: Date.now() });
       return price.usd;
     });
     this.pendingPrices.set(key, work);
@@ -467,19 +478,34 @@ export class PriceOracle {
     return best && { price: best.price, depth: (Number(best.liquidity) * Math.sqrt(best.price * 10 ** (other.decimals - base.decimals))) / 10 ** other.decimals };
   }
 
-  /** The pools of a pair in all sources, asked together; remembered (a failed search is asked again). */
+  /**
+   * The pools of a pair in all sources, asked together; remembered for a while. The app runs for weeks: pools are added,
+   * and a DEX that did not answer must not be missing until the next start. While a new search fails, the old list stays.
+   */
   private poolsOf(a: string, b: string): Promise<FoundPool[]> {
     const key = [a, b].sort().join('/');
-    let found = this.pools.get(key);
-    if (!found) {
-      found = this.findPools(a, b);
-      this.pools.set(key, found);
-      found.catch(() => this.pools.delete(key));
-    }
-    return found;
+    const known = this.pools.get(key);
+    if (known && Date.now() < known.until) return known.found;
+    const entry = { found: Promise.resolve([] as FoundPool[]), until: Infinity };
+    entry.found = this.findPools(a, b).then(
+      ({ pools, complete }) => {
+        entry.until = Date.now() + (complete && pools.length ? POOLS_TTL_MS : POOLS_RETRY_MS);
+        return pools;
+      },
+      (error: unknown) => {
+        if (!known) {
+          this.pools.delete(key);
+          throw error;
+        }
+        entry.until = Date.now() + POOLS_RETRY_MS;
+        return known.found;
+      },
+    );
+    this.pools.set(key, entry);
+    return entry.found;
   }
 
-  private async findPools(a: string, b: string): Promise<FoundPool[]> {
+  private async findPools(a: string, b: string): Promise<{ pools: FoundPool[]; complete: boolean }> {
     // the factories of V3-style DEXes sort the two tokens of a pool
     const token0 = BigInt(a) < BigInt(b) ? getAddress(a) : getAddress(b);
     const perSource = await Promise.allSettled(
@@ -511,7 +537,10 @@ export class PriceOracle {
     );
     // a further source that does not answer is left out; the first one must
     if (perSource[0]?.status === 'rejected') throw perSource[0].reason;
-    return perSource.flatMap((result) => (result.status === 'fulfilled' ? result.value : []));
+    return {
+      pools: perSource.flatMap((result) => (result.status === 'fulfilled' ? result.value : [])),
+      complete: perSource.every((result) => result.status === 'fulfilled'),
+    };
   }
 
   private async token(address: string): Promise<Token | undefined> {

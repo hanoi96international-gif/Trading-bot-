@@ -80,15 +80,15 @@ function chain() {
 }
 
 /** A pool-less or thin token and what the oracle makes of it: pools by [token0, token1, price of token0 in token1, liquidity]. */
-function small(pools: [string, string, number, bigint][], market?: MarketPrice) {
+function small(pools: [string, string, number, bigint][], market?: MarketPrice, learned = Object.keys(TOKENS)) {
   const at = new Map(pools.map((pool, index) => [address(0x900 + index), pool]));
-  let failing = false;
+  let failing: boolean | string = false;
   const provider = {
     call: async (tx: { to: string; data: string }) => {
       const to = getAddress(tx.to);
       const parsed = iface.parseTransaction({ data: tx.data })!;
       const reply = (...values: unknown[]) => iface.encodeFunctionResult(parsed.fragment, values);
-      if (failing) throw new Error('connection reset');
+      if (failing === true || failing === parsed.name) throw new Error('connection reset');
       // only the first pool has a usual key
       if (parsed.name === 'getPool') {
         const [a, b] = parsed.args as unknown as [string, string];
@@ -102,13 +102,13 @@ function small(pools: [string, string, number, bigint][], market?: MarketPrice) 
     },
   };
   const oracle = new PriceOracle(provider as never, undefined, 31337n, undefined, [{ factory: new Contract(UNI_FACTORY, FACTORY_ABI, provider as never), keys: async () => [500] }], market);
-  oracle.learn(Object.entries(TOKENS).map(([where, meta]) => ({ address: where, ...meta })));
+  oracle.learn(learned.map((where) => ({ address: where, ...TOKENS[where]! })));
   const know = (index: number) => {
     const [where, pool] = [...at][index]!;
     const [token0, token1] = BigInt(pool[0]) < BigInt(pool[1]) ? [pool[0], pool[1]] : [pool[1], pool[0]];
     oracle.learnPool({ address: where, token0, token1 });
   };
-  return { oracle, know, fail: (value: boolean) => (failing = value) };
+  return { oracle, know, at, fail: (value: boolean | string) => (failing = value) };
 }
 
 const close = (actual: number | undefined, expected: number) =>
@@ -149,6 +149,37 @@ test('prices: a further source that fails is left out, the first one must answer
   second.failFirst(false);
   close(await second.oracle.usd(TKN), 30); // the failed search is not remembered
   failFirst(false);
+});
+
+test('prices: pools added later are found without a restart, a silent DEX is asked again, a failed search keeps what is known', async (context) => {
+  context.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const pools: [string, string, number, bigint][] = [];
+  const { oracle, fail, at } = small(pools);
+  assert.equal(await oracle.usd(WETH), undefined, 'noch kein Pool');
+  at.set(address(0x900), [WETH, USDC, 3000, 10n ** 18n]);
+  context.mock.timers.tick(61_000);
+  assert.equal(await oracle.usd(WETH), undefined, 'nicht bei jedem Kurs neu gesucht');
+  context.mock.timers.tick(5 * 60_000);
+  close(await oracle.usd(WETH), 3000);
+  // an hour later the pool is another one; the search for it fails once: the known one goes on
+  fail('getPool');
+  context.mock.timers.tick(61 * 60_000);
+  close(await oracle.usd(WETH), 3000);
+  fail(false);
+  at.clear();
+  at.set(address(0x901), [WETH, USDC, 3100, 10n ** 18n]);
+  context.mock.timers.tick(6 * 60_000);
+  close(await oracle.usd(WETH), 3100);
+});
+
+test('prices: "no price" does not outlive the stablecoin that was learned after it', async () => {
+  const { oracle } = small([[WETH, USDC, 3000, 10n ** 18n]], undefined, [WETH]);
+  assert.equal(await oracle.usd(WETH), undefined);
+  // asked before, answered after
+  const asked = oracle.usd(WETH);
+  oracle.learn([{ address: USDC, ...TOKENS[USDC]! }]);
+  await asked;
+  close(await oracle.usd(WETH), 3000);
 });
 
 test("prices: the position's own pool counts, whatever its fee (USDC/kHYPE on Uniswap V4 of Ink, 0.25 %)", async () => {
