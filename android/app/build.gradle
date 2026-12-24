@@ -37,6 +37,14 @@ android {
             minifyEnabled false
             signingConfig signingFile.exists() ? signingConfigs.release : null
         }
+        // "Conan Test": the same app beside the real one, with its own data and without updates from GitHub. To try a new
+        // version on the phone before everybody gets it (gradlew assembleTrial).
+        trial {
+            initWith release
+            applicationIdSuffix '.test'
+            versionNameSuffix '-test'
+            matchingFallbacks = ['release']
+        }
     }
 
     compileOptions {

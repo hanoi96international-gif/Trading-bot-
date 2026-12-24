@@ -30,7 +30,7 @@ import { type ApprovalNote, approvalIn } from './approvals.ts';
 import type { WalletSigner } from './accounts.ts';
 import { money } from './dom.ts';
 import type { Engine } from './engine.ts';
-import { type TxPreview, onlyGives, previewTx, previewWords } from './tx-preview.ts';
+import { type TxPreview, newRights, onlyGives, previewTx, previewWords } from './tx-preview.ts';
 import { PostRpcProvider, type PostFn, hostOf } from './platform.ts';
 import { type AppSettings, type ContractSettings, dexContractsOn, knownChainIds, privateRouteFor, publicRpcsOnly, rpcFallbacksOf, rpcUrlOf } from './settings.ts';
 
@@ -80,6 +80,8 @@ export interface WalletAnswer {
   /** Events for the page's provider (chainChanged after a switch). */
   events?: { event: string; data: unknown }[];
 }
+
+const RIGHTS_ABI = ['function allowance(address,address) view returns (uint256)', 'function isApprovedForAll(address,address) view returns (bool)'];
 
 /** The dialog does not wait longer than this for the preview and the prices in it. */
 const PREVIEW_MS = 8_000;
@@ -472,7 +474,7 @@ export class BrowserWallet {
       money,
     );
     const lines = [...described.lines, ...moved];
-    const warnings = [...described.warnings, ...(await this.previewWarnings(provider, played, to, data, described.lines.length > 0))];
+    const warnings = [...described.warnings, ...(await this.previewWarnings(provider, engine.address, played, to, data, described.lines.length > 0))];
     if (value > 0n) lines.push(`Betrag: ${formatAmount(value, 18)} ${gasSymbol}`);
     lines.push(`Netzwerk: ${chainLabel(chainId)}`, `An: ${to}`, `Gas: höchstens ${formatAmount(gasLimit * maxFee, 18)} ${gasSymbol}`);
     if (blockSwitch) {
@@ -526,11 +528,15 @@ export class BrowserWallet {
   }
 
   /** What the preview shows that the call itself does not say: rights given away on the side, everything gone for nothing. */
-  private async previewWarnings(provider: JsonRpcApiProvider, preview: TxPreview, to: string, data: string, known: boolean): Promise<string[]> {
+  private async previewWarnings(provider: JsonRpcApiProvider, account: string, preview: TxPreview, to: string, data: string, known: boolean): Promise<string[]> {
     if (preview.state !== 'ok') return [];
     const out: string[] = [];
     const asked = approvalIn(to, data);
-    for (const right of preview.rights) {
+    const added = await newRights(preview.rights, (right) => {
+      const token = new Contract(right.token, RIGHTS_ABI, provider);
+      return right.amount === undefined ? token.isApprovedForAll(account, right.spender) : token.allowance(account, right.spender);
+    });
+    for (const right of added) {
       if (asked && getAddress(asked.token) === right.token) continue;
       const meta = await this.token(provider, right.token).catch(() => undefined);
       out.push(`Nebenbei darf ${right.spender} danach ${right.amount === undefined ? 'alle deine NFTs' : (right.amount > UNLIMITED ? 'unbegrenzt viel' : formatAmount(right.amount, meta?.decimals ?? 18))} ${meta?.symbol ?? `von ${right.token}`} aus deiner Wallet nehmen.`);

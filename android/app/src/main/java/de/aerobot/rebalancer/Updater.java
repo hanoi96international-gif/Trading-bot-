@@ -181,7 +181,18 @@ final class Updater {
 
     // ---------------------------------------------------------------- check
 
+    /** The app to try beside the real one: an update from GitHub is the other app. */
+    private static boolean trial(Context context) {
+        return context.getPackageName().endsWith(".test");
+    }
+
     private static void check(Context context, boolean manual) {
+        if (trial(context)) {
+            state = "idle";
+            message = "Test-App: neue Versionen kommen hier nicht von selbst.";
+            changed(context);
+            return;
+        }
         state = "checking";
         error = null;
         message = null;

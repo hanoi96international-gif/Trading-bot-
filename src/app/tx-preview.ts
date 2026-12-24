@@ -177,6 +177,21 @@ export async function previewWords(
   return lines;
 }
 
+/**
+ * The rights a transaction really adds. A token also reports what is left of an old allowance each time some of it is
+ * used: that is no new right. `before`: what the spender may take now (undefined: not readable, then it counts as new).
+ */
+export async function newRights(rights: readonly GivenRight[], before: (right: GivenRight) => Promise<bigint | boolean | undefined>): Promise<GivenRight[]> {
+  const kept = await Promise.all(
+    rights.map(async (right) => {
+      const had = await before(right).catch(() => undefined);
+      if (right.amount === undefined) return had !== true;
+      return typeof had !== 'bigint' || right.amount > had;
+    }),
+  );
+  return rights.filter((_, i) => kept[i]);
+}
+
 /** Something goes out and nothing at all comes back, although it is no plain transfer: worth a second look. */
 export function onlyGives(preview: TxPreview): boolean {
   if (preview.state !== 'ok') return false;

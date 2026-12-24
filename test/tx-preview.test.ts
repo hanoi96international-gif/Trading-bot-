@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AbiCoder, Interface, id, zeroPadValue } from 'ethers';
-import { onlyGives, previewTx } from '../src/app/tx-preview.ts';
+import { newRights, onlyGives, previewTx } from '../src/app/tx-preview.ts';
 
 const ME = '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045';
 const OTHER = '0x000000000000000000000000000000000000dEaD';
@@ -71,6 +71,16 @@ test('preview: wrapping, NFTs, rights given away and taken back', async () => {
     { contract: NFT, id: 7n, amount: 3n, incoming: true },
   ]);
   assert.deepEqual(preview.rights, [{ token: USDC, spender: OTHER, amount: 2n ** 256n - 1n }, { token: NFT, spender: OTHER }]);
+});
+
+test('preview: what is left of an old allowance is no new right', async () => {
+  const right = (token: string, amount?: bigint) => ({ token, spender: OTHER, ...(amount !== undefined ? { amount } : {}) });
+  const before: Record<string, bigint | boolean | undefined> = { [USDC]: 100n, [WETH]: 5n, [NFT]: true };
+  const read = async (entry: { token: string }) => before[entry.token];
+  assert.deepEqual(await newRights([right(USDC, 40n), right(WETH, 9n), right(NFT)], read), [right(WETH, 9n)]);
+  assert.deepEqual(await newRights([right(NFT)], async () => false), [right(NFT)]);
+  // not readable: better one warning too many
+  assert.deepEqual(await newRights([right(USDC, 1n)], async () => Promise.reject(new Error('Netz'))), [right(USDC, 1n)]);
 });
 
 test('preview: everything goes out and nothing comes back', async () => {
