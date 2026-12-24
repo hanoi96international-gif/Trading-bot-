@@ -751,6 +751,7 @@ function makeBridge(state: WebState, version: { name: string; code: number }): A
     openUrl: (url) => {
       window.open(url, '_blank', 'noopener,noreferrer');
     },
+    share: typeof navigator.share === 'function' ? (text) => void navigator.share({ text }).catch(() => undefined) : undefined,
     copyText: (text) => {
       void navigator.clipboard?.writeText(text).catch(() => toast('Kopieren ging nicht.'));
     },

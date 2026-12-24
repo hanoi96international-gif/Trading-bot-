@@ -670,6 +670,9 @@ const context = await browser.newContext({
   deviceScaleFactor: 2,
   locale: 'de-DE',
   timezoneId: 'Europe/Berlin',
+  // the sheets and pages stand at once: nothing to wait for before a tap
+  reducedMotion: 'reduce',
+  hasTouch: true,
 });
 // like the Android app: only the page's own files, nothing from the internet
 await context.route('**/*', (route: any) => route.abort());
@@ -2862,6 +2865,37 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   await gotoTab('Übersicht');
   await shot('62-konto-2-nach-tausch');
 
+  // like an app: a sheet pulled down goes away, a short pull lets it spring back; the page pulled down reads again
+  const swipe = (selector: string, by: number) =>
+    page.evaluate(
+      async ([target, distance]: readonly [string, number]) => {
+        const element = document.querySelector(target)!;
+        const fire = (type: string, y: number) => {
+          const touch = new Touch({ identifier: 1, target: element, clientX: 200, clientY: y });
+          element.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [touch], changedTouches: [touch] }));
+        };
+        fire('touchstart', 200);
+        for (let step = 1; step <= 10; step++) {
+          await new Promise((done) => setTimeout(done, 40));
+          fire('touchmove', 200 + (distance * step) / 10);
+        }
+        fire('touchend', 200 + distance);
+      },
+      [selector, by] as const,
+    );
+  await sideCard.getByRole('button', { name: 'Empfangen' }).click();
+  await dialog.waitFor();
+  await swipe('.dialog h2', 60);
+  await sleep(400);
+  assert.equal(await dialog.count(), 1, 'kurz gezogen: das Blatt bleibt');
+  await swipe('.dialog h2', 260);
+  await until('Blatt weggezogen', async () => (await dialog.count()) === 0, 5);
+  await until('Guthaben gelesen', async () => !/liest …/.test(await sideCard.innerText()), 60);
+  const readBefore = (await sideCard.locator('.wallet-head').innerText()).trim();
+  await swipe('.side-account .wallet-total', 200);
+  await until('neu gelesen', async () => /liest …/.test(await sideCard.innerText()) || (await sideCard.locator('.wallet-head').innerText()).trim() !== readBefore, 10);
+  assert.ok(((await page.evaluate(() => (window as any).__haptics)) as string[]).includes('tick'), 'Reiter und Ziehen spürbar');
+
   // the page of a token: its price line, hiding it and showing it again, selling it
   await sideCard.getByRole('button', { name: 'ETH auf Base', exact: true }).click();
   await dialog.locator('.token-chart svg').waitFor({ timeout: 30_000 });
@@ -4581,6 +4615,8 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
 
 // ================================================================== solana
 console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF auf Solana kaufen ===');
+// money that comes by itself while the wallet sends nothing on its chain: looked for at the end of this part
+await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33'))).wait();
 {
   await gotoTab('Übersicht');
   const solCard = page.locator('section.solana-card');
@@ -5194,6 +5230,10 @@ console.log('\n=== Solana: Wallet, Senden, Tauschen über mehrere Quellen, ETF a
 }
 
 // ================================================================== WalletConnect
+await until('Geldeingang gemeldet', async () => ((await page.evaluate(() => (window as any).__notifications)) as string[]).some((note) => /^Geldeingang.*33 USDC auf Base/.test(note)), 200);
+assert.match((await storage()).walletHistory ?? '', /33 USDC erhalten/);
+ok('Geldeingang: 33 USDC von außen erkannt, gemeldet und im Verlauf, eigene Transaktionen nicht');
+
 console.log('\n=== WalletConnect: eine Seite außerhalb des Browsers der App (wie Safari auf dem iPhone) ===');
 {
   // the DEX page: the official client of WalletConnect, as DEX pages use it

@@ -176,6 +176,7 @@ import { HiddenTokens, TokenView } from './token-ui.ts';
 import { type AppAction, type Scanned, readLink } from './payment-link.ts';
 import { Scanner, canScan } from './scanner.ts';
 import { IncomingWatch } from './incoming.ts';
+import { pullToRefresh, sheetGesture } from './gestures.ts';
 import { AllowedSites, knownFraud, siteDoubts, siteHost } from './sites.ts';
 import { APP_PROJECT_ID, WalletConnectView, type WalletConnectViewHooks } from './walletconnect-ui.ts';
 import { JupiterAccess } from './jupiter.ts';
@@ -508,6 +509,7 @@ export class AppUi {
   private readonly hiddenTokens: HiddenTokens;
   private readonly incoming: IncomingWatch;
   private lookingForMoney = false;
+  private entering?: ReturnType<typeof setTimeout>;
   private moneyLookedAt = 0;
   private readonly tokenView: TokenView;
   private readonly requester: Requester | undefined;
@@ -601,6 +603,7 @@ export class AppUi {
     append(this.root, [this.main, this.toastBox]);
     document.addEventListener('visibilitychange', () => this.onVisible());
     this.memory.listen(document);
+    this.listenForTouches();
     const platform = hooks.platform;
     // (Jupiter by the right one of its two addresses, whoever asks)
     const jupiter = platform.request ? new JupiterAccess((request, timeoutMs) => platform.request!(request, timeoutMs), () => hooks.settings.jupiterApiKey) : undefined;
@@ -1809,6 +1812,30 @@ export class AppUi {
     else scrollPage(scroll);
   }
 
+  /** Pulling the page down reads again, and the phone lets choices be felt. */
+  private listenForTouches(): void {
+    const mark = h('div', { class: 'pull-mark', 'aria-hidden': 'true' }, icon('refresh'));
+    this.root.appendChild(mark);
+    pullToRefresh(this.main, {
+      mark,
+      atTop: () => pageScroller().scrollTop <= 0,
+      allowed: () => !this.dialog && !this.scanner.isOpen && (this.tab === 'start' || this.tab === 'positionen'),
+      ready: () => this.hooks.platform.haptic?.('tick'),
+      refresh: () => {
+        this.refreshLive(0);
+        this.purse().reload();
+        this.solanaView.reload();
+      },
+    });
+    document.addEventListener(
+      'click',
+      (event) => {
+        if ((event.target as Element).closest?.('nav.tabbar button, .segmented button, .chip, label.switch, .account-choose')) this.hooks.platform.haptic?.('tick');
+      },
+      { capture: true, passive: true },
+    );
+  }
+
   /** Switches to a tab (from its button, the overview or after a new position). */
   private showTab(tab: Tab, scrollTo?: string): void {
     const changed = tab !== this.tab;
@@ -1817,6 +1844,14 @@ export class AppUi {
     if (changed && !scrollTo) scrollPage();
     this.render(true);
     if (changed && !scrollTo) scrollPage();
+    if (changed) {
+      // the new page comes in (style.css; not with "reduced motion")
+      clearTimeout(this.entering);
+      this.main.classList.remove('entering');
+      void this.main.offsetWidth;
+      this.main.classList.add('entering');
+      this.entering = setTimeout(() => this.main.classList.remove('entering'), 260);
+    }
   }
 
   /** The web app (iPhone, iPad, src/app/web-platform.ts) rather than the Android app. */
@@ -3625,6 +3660,7 @@ export class AppUi {
           { class: 'small muted' },
           'Dieselbe Adresse gilt auf Base, Ethereum, Arbitrum, OP Mainnet und allen anderen EVM-Chains. Achte beim Senden darauf, die richtige Chain zu wählen: Token auf einer Chain, die die App nicht liest, siehst du hier nicht.',
         ),
+        this.hooks.platform.share ? h('button', { type: 'button', class: 'secondary wide', onclick: () => this.hooks.platform.share!(address) }, 'Adresse teilen') : null,
       ],
       'Adresse kopieren',
       () => {
@@ -8386,6 +8422,9 @@ export class AppUi {
         h('div', { class: 'actions end' }, h('button', { type: 'button', class: 'secondary', onclick: () => this.closeDialog(false) }, 'Schließen')),
       ),
     );
+    sheetGesture(box.querySelector<HTMLElement>('.dialog')!, () => {
+      if (this.dialog === box) this.closeDialog(false);
+    });
     this.dialog = box;
     this.dialogKeepsPage = true;
     this.root.appendChild(box);
@@ -8405,7 +8444,7 @@ export class AppUi {
         h(
           'div',
           { class: 'actions end' },
-          h('button', { type: 'button', class: 'secondary', onclick: () => this.closeDialog(true) }, close),
+          close ? h('button', { type: 'button', class: 'secondary', onclick: () => this.closeDialog(true) }, close) : null,
           h(
             'button',
             {
@@ -8421,6 +8460,12 @@ export class AppUi {
         ),
       ),
     );
+    // the next sheet of the same step stands still, the first one comes up from below
+    if (document.body.classList.contains('sheet-open')) box.classList.add('still');
+    document.body.classList.add('sheet-open');
+    sheetGesture(box.querySelector<HTMLElement>('.dialog')!, () => {
+      if (this.dialog === box) this.closeDialog(!this.dialogKeepsPage);
+    });
     this.dialog = box;
     this.dialogClosed = onClose;
     this.root.appendChild(box);
@@ -8435,6 +8480,10 @@ export class AppUi {
     this.dialog = undefined;
     this.dialogKeepsPage = false;
     document.body.classList.remove('modal');
+    // (another sheet may follow at once)
+    setTimeout(() => {
+      if (!this.dialog) document.body.classList.remove('sheet-open');
+    }, 0);
     if (render) this.render(true);
   }
 
@@ -8508,6 +8557,7 @@ export class AppUi {
     for (const shown of [...this.toastBox.children]) if (shown.textContent === text) shown.remove();
     const item: HTMLElement = h('div', { class: `toast${error ? ' bad' : ''}`, title: 'Antippen zum Schließen', onclick: () => item.remove() }, icon(error ? 'info' : 'check'), h('span', {}, text));
     this.toastBox.appendChild(item);
+    this.hooks.platform.haptic?.(error ? 'error' : 'ok');
     // at most two at a time, so they never pile up over a dialog
     while (this.toastBox.children.length > 2) this.toastBox.firstElementChild!.remove();
     setTimeout(() => {

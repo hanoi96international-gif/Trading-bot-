@@ -186,7 +186,7 @@ export class TokenView {
       () => {
         shown = undefined;
       },
-      'Zurück',
+      '',
     );
     show('1 T');
   }
