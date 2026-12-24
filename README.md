@@ -2093,6 +2093,8 @@ Meteora):
 - **Wenig SOL:** Fehlt SOL für Gebühren oder die Miete eines Tick-Arrays, kauft der Bot es bei Rebalance und Compound
   aus dem abgezogenen Geld nach (höchstens 10 % davon, etwa 0,035 SOL mehr als gerade nötig). Geht das nicht, **wartet**
   er, statt Fehler zu zählen: eine Meldung, „Zur Bridge“ an der Karte, neuer Blick alle 5 Minuten.
+- **APR an der Karte (ab 1.69.0 auch ohne GeckoTerminal):** Nennt GeckoTerminal den Umsatz des Pools nicht, nimmt die App den von DexScreener. Antwortet
+  keiner, steht dort „–“ mit dem Grund statt „…“; nach einer Stunde zählt, was die Position selbst verdient hat („APR gemessen“).
 - **Positions-Schutz:** „Schutz“ an der Karte (oder im Reiter Bots) löst auch eine Solana-Position auf, wenn der Kurs
   eines ihrer Token eine Grenze erreicht, und tauscht auf Wunsch alles in den anderen. Läuft gerade ein Rebalance, legt
   der Bot keine neue Position mehr an. Der Tausch unterbleibt, wenn er mehr als 5 % unter dem Marktkurs läge. **Ab 1.69.0** auch als
@@ -3352,7 +3354,9 @@ Neu in 1.69.0: **Stablecoin-Wächter** `src/pegs.ts` (Regeln, `judgePeg`), `src/
 `job.kept`). **Händler auf Solana:** `src/solana/rfq.ts` (`checkRfqMessage`, `withAmountOut`), Quelle `traders` in `solana-swap.ts` (nur mit `{ traders: true }`,
 nie für den Bot der Positionen: Die Kennung der Transaktion ist die Unterschrift des Händlers und erst danach bekannt; Bots merken sich `rfq:<eigene
 Unterschrift>` und finden sie mit `rpc.signedBy`). Katalog `src/rwa-traders-data.ts`, neu mit `npx tsx scripts/solana-haendler.ts`. **Steuer:** `src/tax.ts`
-(rein, aus dem Kassenbuch), `src/app/tax-ui.ts`, Euro-Kurs `eur` an jeder Zeile.
+(rein, aus dem Kassenbuch), `src/app/tax-ui.ts`, Euro-Kurs `eur` an jeder Zeile. **Kurse nach einem Sprung:** `movedAway` (`prices.ts`) vergleicht den Preis im Pool
+mit den gemerkten Dollarkursen und liest sie dann neu (`PriceOracle.again`, auf Solana `priceAgain`); vor einem automatischen Rebalance fragt der Bot
+`guarded` → `BotRunner.blocksRebalance`. **APR auf Solana:** `feesOf` (GeckoTerminal, dann DexScreener), `liveApr` (`measured`), `aprFailed`.
 
 Karten und Geld (ab 1.68.0): `src/app/position-card.ts` enthält die Bausteine der Positionskarte (`positionHead`, `positionHero`, `rangeBlock`,
 `opsRow`, `modeSection`, `compoundInfo`, `valueParts`, `eventLine`) und `shareButtons`; `slotCard` in `ui.ts` und `card` in

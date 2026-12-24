@@ -38,7 +38,7 @@ aktualisieren.
 **Die To-do-Liste ist `notes/offene-punkte.md`.** Sie gilt statt aller älteren Listen in `notes/verlauf.md`.
 
 **Letzter Auftrag** (Branch `claude/affectionate-euler-nk5alm`): „1, 2 und 4 umsetzt und 3 als vielleicht zurückstellen ;-7 verwerfen“ (Stablecoin-Wächter, Fonds bei
-den Händlern von Jupiter, Steuer-Übersicht), dazu „Vllt noch den rebalancer stop bot?“ (Verlust-Stop): erledigt mit 1.69.0.
+den Händlern von Jupiter, Steuer-Übersicht), dazu „Vllt noch den rebalancer stop bot?“ (Verlust-Stop) und ein Foto „Keine apr“ (Meteora-Position FRONTIER/SOL zeigte dauernd „…“): erledigt mit 1.69.0.
 Dauerhaft gilt vom Nutzer: **„Immer direkt mit fixen nicht liegen lassen“** (was beim Arbeiten auffällt, gleich mit beheben). Kosten müssen vorher angezeigt werden,
 „das es direkt ins Auge fällt“, für alles Neue, was Geld kostet.
 **Dem Nutzer nicht wieder „vollständig“ melden,** solange nur einzelne Quellen verglichen sind: Er hatte zweimal recht, dass etwas fehlte.
@@ -78,6 +78,10 @@ nicht im Code steht:
   Angebot (`quote.usd`). Die Kennung der Transaktion gibt es erst nach dem Absenden, deshalb nie für den Bot der Positionen.
 - **Live prüfen ohne Geld:** `SolanaTrader.check` mit einer fremden, öffentlichen Adresse als `taker` (die Wallet-Klasse mit überschriebener `address`) simuliert an der echten Chain.
   `solana-rpc.publicnode.com` antwortet nach vielen Anfragen mit 429: mit Pausen wiederholen.
+- **Gemerkte Dollarkurse (60 s, auf Solana 5 min) verdecken einen Kurssturz:** Der Wert der Position war danach zu hoch und der Bot stellte sie neu auf, bevor der Schutz den Verlust
+  sah. Seitdem liest er die Kurse neu, sobald der Pool mehr als 0,3 % davon abweicht (`movedAway`), und fragt den Schutz direkt vor jedem Rebalance.
+- **APR auf Solana ohne Zahl** hieß: GeckoTerminal antwortete nicht (nur etwa 30 Anfragen je Minute). In der Cloud-Umgebung ist `api.geckoterminal.com` manchmal gesperrt; das
+  spielt genau diesen Fall durch.
 - **Verlust-Stop:** hängt an `result` der Position; nie auslösen, solange `asOf` gesetzt ist oder ein Vorgang läuft (die Token sind unterwegs). Nach einem Pool-Umzug beginnt die
   Aufzeichnung kurz neu, `RECORD_JOIN_MS` wartet das ab.
 - **Steuer:** Titel und Art im Kassenbuch sind Teil der Rechnung („Rebalance WETH/USDC“, „Gebühren eingesammelt“): Wer sie ändert, prüft `test/tax.test.ts`. Ein Einsammeln beim

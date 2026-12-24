@@ -33,7 +33,7 @@ Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Ko
 - **Neu in 1.69.0:** (1) An einer Position auf „Schutz“: Steht unter „Verlust-Stop“ das richtige Ergebnis, passt es zur Karte? Mit „Ab jetzt“ und 10 % im Testmodus
   anlegen. (2) Reiter Bots: Zeigt die Karte „Stablecoin-Wächter“ alle deine Dollar-Token mit Kurs? (3) Reiter Pools → „ETF & Aktien“ → „VTx“ → „Auf Solana kaufen“ mit
   etwa 10 USDC: **Der einzige Teil, der nur mit echtem Geld prüfbar ist.** Klappt es nicht, den Text der Meldung schicken; es darf dann nichts fehlen. Danach zurück in USDC.
-  (4) Reiter Verlauf → „Steuer-Übersicht“: Kaufkurs eintragen, passen die Zahlen ungefähr?
+  (4) Reiter Verlauf → „Steuer-Übersicht“: Kaufkurs eintragen, passen die Zahlen ungefähr? (5) Steht an der Meteora-Position jetzt eine APR?
 - **Neu in 1.68.0:** Reiter Positionen: Sieht eine Solana-Karte so aus wie eine EVM-Karte (Foto)? Dort „Range & APR“ öffnen, unten und oben
   verschieden eintragen, speichern. Klein auf Solana anlegen: 25 %, 50 %, „Max“ tippen, steht „Was es kostet“ gut sichtbar da? Direkt danach muss
   Gewinn/Verlust ein kleines Minus zeigen (die Kosten des Anlegens). Übersicht: Etwas einzahlen; unter dem Gesamtguthaben muss „Eingezahlt …“
@@ -130,7 +130,7 @@ Prüfung des Relay-Schlüssels, Bridge von Solana aus mit Schlüssel.
    Chain erlaubt 10 Mio. Blöcke nur für einen einzelnen Hook, für alle 13 zugleich nur 100.000, ohne Adresse nur 30.000; gebündelte
    Anfragen weist er mit 429 ab. Nicht noch einmal versuchen.
 
-Erledigt in 1.69.0: Stablecoin-Wächter, Verlust-Stop, 152 Fonds bei Händlern auf Solana (auch als Sparplan), Steuer-Übersicht, „Auflösen in Dollar“ auf Solana auch für Paare ohne
+Erledigt in 1.69.0: APR an Meteora-Karten ohne GeckoTerminal (Foto des Nutzers vom 24.12.2026), Wert folgt einem Kurssprung sofort, Stablecoin-Wächter, Verlust-Stop, 152 Fonds bei Händlern auf Solana (auch als Sparplan), Steuer-Übersicht, „Auflösen in Dollar“ auf Solana auch für Paare ohne
 Dollar-Token, Erlös im Ergebnis, wenn die App mitten im Auflösen endet.
 
 Erledigt in 1.68.0: Gewinn/Verlust gegen das wirkliche Vermögen geprüft und berichtigt, Gesamtguthaben ohne Einzahlungen im Gewinn, Solana-Karten und
