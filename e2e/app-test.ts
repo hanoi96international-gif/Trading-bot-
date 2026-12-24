@@ -3018,7 +3018,7 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   await dialog.getByRole('button', { name: 'Weiter' }).click();
   await page.locator('.dialog', { hasText: 'Überweisung bestätigen' }).getByRole('button', { name: 'Jetzt senden' }).click();
   const offer = page.locator('.send-offer');
-  await offer.waitFor({ timeout: 30_000 });
+  await until('Angebot für den neuen Empfänger', async () => (await offer.innerText().catch(() => '')).includes(friend.slice(0, 6)), 30);
   await offer.getByRole('button', { name: 'Speichern', exact: true }).click();
   await dialog.getByLabel('Name des Kontakts').fill('Oma Erna');
   await dialog.getByRole('button', { name: 'Speichern', exact: true }).click();
