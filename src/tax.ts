@@ -117,11 +117,16 @@ export function assetOf(chainId: string, move: Pick<LedgerMove, 'token' | 'symbo
   return move.token === 'native' || (gas && move.symbol.toUpperCase() === `W${gas.toUpperCase()}`) ? (gas ?? move.symbol) : move.symbol;
 }
 
-/** More than a year between two times, by the calendar. */
+/**
+ * More than a year between buying and selling, as German law counts it (§§ 187, 188 BGB): by whole days. The day of the
+ * buy does not count, the year ends with its anniversary, a sale is free from the day after. What was bought on 29
+ * February has its year over at the end of February.
+ */
 export function overAYear(boughtAt: number, soldAt: number): boolean {
-  const date = new Date(boughtAt);
-  date.setFullYear(date.getFullYear() + 1);
-  return soldAt > date.getTime();
+  const bought = new Date(boughtAt);
+  const [year, month] = [bought.getFullYear() + 1, bought.getMonth()];
+  const last = new Date(year, month + 1, 0).getDate();
+  return soldAt >= new Date(year, month, Math.min(bought.getDate(), last) + 1).getTime();
 }
 
 /** "WETH/USDC" as the title names it, and the same for both orders (pools list their tokens differently). */
@@ -332,7 +337,7 @@ const day = (at: number) => {
   const date = new Date(at);
   return `${String(date.getDate()).padStart(2, '0')}.${String(date.getMonth() + 1).padStart(2, '0')}.${date.getFullYear()}`;
 };
-const cell = (text: string) => (/[";\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : /^[=+@]/.test(text) ? `'${text}` : text);
+const cell = (text: string) => (/[";\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : /^[=+@\t]|^-(?![\d.,]+$)/.test(text) ? `'${text}` : text);
 
 export const TAX_CSV_HEAD = ['Art', 'Datum', 'Token', 'Menge', 'Erlös EUR', 'Gekauft am', 'Kosten EUR', 'Gewinn EUR', 'Über 1 Jahr gehalten', 'Vorgang', 'Transaktion'];
 

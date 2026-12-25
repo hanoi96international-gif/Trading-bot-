@@ -42,7 +42,17 @@ test('Zuerst gekauft, zuerst verkauft; über ein Jahr gehalten steht getrennt; W
   assert.deepEqual(report.unknown, [], 'Dollar ohne bekannten Kauf haben einen Dollar gekostet');
   assert.deepEqual(taxYears(entries), [2026, 2025]);
   assert.equal(taxReport(entries, 2025, ONE).sales.length, 0);
-  assert.ok(overAYear(at('2025-03-01T10:00'), at('2026-03-01T10:01')) && !overAYear(at('2025-03-01T10:00'), at('2026-03-01T09:00')));
+  // by whole days, as the law counts: on the anniversary itself a sale is still within the year
+  for (const [bought, sold, free] of [
+    ['2025-03-01T10:00', '2026-03-01T09:00', false],
+    ['2025-03-01T10:00', '2026-03-01T23:59', false],
+    ['2025-03-01T10:00', '2026-03-02T00:00', true],
+    ['2025-12-31T23:59', '2026-12-31T12:00', false],
+    ['2025-12-31T23:59', '2027-01-01T00:00', true],
+    ['2028-02-29T12:00', '2029-02-28T18:00', false],
+    ['2028-02-29T12:00', '2029-03-01T00:00', true],
+    ['2025-10-26T02:30', '2026-10-27T00:00', true],
+  ] as const) assert.equal(overAYear(at(bought), at(sold)), free, `${bought} → ${sold}`);
   assert.equal(assetOf('792703809', { token: 'x', symbol: 'WSOL' }), 'SOL');
   assert.equal(assetOf('56', { token: 'x', symbol: 'WETH' }), 'WETH', 'auf der BNB Chain ist WETH kein Gas-Coin');
 });
