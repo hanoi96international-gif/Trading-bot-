@@ -173,8 +173,8 @@ const FORK_CHAINS: Record<string, ForkChain> = {
       },
     ],
     swaps: [
-      // SPY (Robinhood): its largest pool with USDG is Uniswap V4 0.01 % (December 2026)
-      { token: '0x117cc2133c37b721f49de2a7a74833232b3b4c0c', symbol: 'SPY', amount: '100', dex: 'uniswap-v4' },
+      // SPY (Robinhood): Uniswap V4 0.01 % or Alandale, whichever is better at the moment (25.12.2026: Alandale)
+      { token: '0x117cc2133c37b721f49de2a7a74833232b3b4c0c', symbol: 'SPY', amount: '100' },
       // V4 pools only the market knows: with a fee that is not usual, and with a hook that takes a part of every swap
       { token: '0x9D9c6684F596F66a64C030B93A886D51Fd4D7931', symbol: 'NBIS', amount: '100', dex: 'uniswap-v4', hook: false },
       { token: '0x4CB1967BF60DEeb4BE4D3274dC319958EFF2f0AA', symbol: 'HAS', amount: '100' },

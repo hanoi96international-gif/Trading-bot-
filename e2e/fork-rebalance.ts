@@ -37,9 +37,12 @@ for (let i = 0; ; i++) {
 
 // see fork-aggregator.ts: market makers whose prices are only good for one block refuse on a fork
 const POOLS_ONLY = 'includeDEXS=UniswapV3,UniswapV2,PancakeswapV3,SushiSwapV3,CurveV1';
+/** Aggregators whose server answered at all. */
+const answered = new Set<string>();
 const requester = async (request: ApiRequest) => {
   if (request.url.startsWith('https://api.paraswap.io/prices')) request = { ...request, url: `${request.url}&${POOLS_ONLY}` };
   const response = await fetch(request.url, { method: request.method, headers: { 'content-type': 'application/json', ...(request.headers ?? {}) }, body: request.body, signal: AbortSignal.timeout(20_000) });
+  answered.add(request.url.includes('paraswap') ? 'velora' : 'kyberswap');
   return { status: response.status, body: await response.text() };
 };
 const wanted = (process.env.FORK_AGGREGATORS ?? 'kyberswap,velora').split(',');
@@ -80,9 +83,16 @@ for (const id of wanted) {
     await bot.tick();
     await provider.send('evm_mine', []);
   }
+  assert.ok(said.some((text) => /Rebalance fertig/.test(text)), 'Rebalance fertig');
+  if (!answered.has(id)) {
+    // its server cannot be reached from here: the bot must have gone on in the pool of the position
+    assert.ok(said.some((text) => /^Tausche /.test(text) && !text.includes(`über ${client.name}`)), 'im eigenen Pool getauscht');
+    console.log(`✔ ${client.name} antwortet nicht: Das Rebalance geht im eigenen Pool zu Ende`);
+    console.log(`⚠ NICHT GEPRÜFT: der Tausch über ${client.name} (von hier nicht erreichbar)`);
+    continue;
+  }
   const way = said.find((text) => text.startsWith('Tausche') && text.includes(`über ${client.name}`));
   assert.ok(way, `${client.name}: Tausch über den Aggregator`);
-  assert.ok(said.some((text) => /Rebalance fertig/.test(text)), 'Rebalance fertig');
   const usdc = new Contract(USDC, ['function balanceOf(address) view returns (uint256)'], provider);
   console.log(`✔ ${client.name}: Rebalance im 0,3-%-Pool auf einem Fork von Base, ${/\(([^)]*mehr als im eigenen Pool)\)/.exec(way)?.[1]}; Rest ${formatUnits(await usdc.balanceOf(key.address), 6)} USDC`);
 }
