@@ -1035,6 +1035,8 @@ export class AppUi {
         choices: (pick) => this.sendView.choices(this.ownOnSolana(), pick, this.solanaView.address ?? '', 'solana'),
         used: (address) => this.addressBook.used(address, 'solana'),
       },
+      scan: canScan() ? (onText) => this.scan(onText) : undefined,
+      route: (scanned) => this.openScanned(scanned),
       openUrl: (url) => this.openPage(url),
       openPage: (url) => this.openPage(url),
       qr: (text) => qrSvg(text),
@@ -3316,6 +3318,10 @@ export class AppUi {
         this.balancesLoading = false;
         this.update(true);
         void this.lookForMoney();
+        if (this.balancesAgain) {
+          this.balancesAgain = false;
+          this.loadBalances(0);
+        }
       });
   }
 
@@ -3869,8 +3875,7 @@ export class AppUi {
 
   /** What a scanned code or an opened link means for the app. Nothing is sent by it: it only opens a form. */
   private openScanned(scanned: Scanned): void {
-    if (scanned.kind === 'pay' && scanned.family === 'evm') this.sendView.open(this.purse(), scanned);
-    else if (scanned.kind === 'pay') this.toast('Das ist eine Solana-Adresse. Senden auf Solana geht über die Karte „Solana“ auf der Übersicht.', true);
+    if (scanned.kind === 'pay') void this.sendWhenRead(scanned);
     else if (scanned.kind === 'secret') this.toast('Das sieht nach einem privaten Schlüssel oder einer Seed-Phrase aus. Zeig so etwas niemandem.', true);
     else if (scanned.kind === 'walletconnect') {
       this.closeDialog(false);
@@ -3881,6 +3886,27 @@ export class AppUi {
     }
     else if (scanned.kind === 'action') this.startAction(scanned.action);
     else if (scanned.kind === 'unknown') this.toast(scanned.reason, true);
+  }
+
+  /**
+   * The form for a payment. An app that was only just opened by a link or a shortcut has not read the balances yet: it
+   * waits for them, else the link would be lost.
+   */
+  private async sendWhenRead(request?: Extract<Scanned, { kind: 'pay' }>): Promise<void> {
+    const solana = request?.family === 'solana';
+    const read = () => (solana ? this.solanaView.read : this.purse().balances !== undefined);
+    if (!read()) {
+      this.closeDialog(false);
+      this.toast('Dein Guthaben wird noch gelesen, dann geht das Formular auf …');
+      if (solana) this.solanaView.reload();
+      else this.purse().reload();
+      const end = Date.now() + 60_000;
+      while (!read() && Date.now() < end) await sleep(300);
+      // (the user went on with something else)
+      if (this.dialog) return;
+    }
+    if (solana) this.solanaView.sendDialog(request);
+    else this.sendView.open(this.purse(), request);
   }
 
   /** The account pages in the app's browser work with: the further one that is chosen; undefined: the bot's. */
@@ -3902,7 +3928,7 @@ export class AppUi {
       return;
     }
     this.showTab('start');
-    if (action === 'senden') this.sendView.open(this.purse());
+    if (action === 'senden') void this.sendWhenRead();
     else if (action === 'empfangen') this.receiveDialog(this.purse().account.address, this.purse().account);
     else this.scan((text) => this.openScanned(readLink(text)));
   }

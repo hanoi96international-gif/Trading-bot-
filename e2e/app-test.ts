@@ -577,8 +577,10 @@ function fakeNative({ contractsJson, finderTokensJson, searchedKey }: { contract
       if (w.__bot.enabled) w.__alarm = setTimeout(() => w.aeroApp?.onAlarm(), Math.min(seconds, 2) * 1000);
     },
     takeLink: () => {
-      const link = (window as any).__link ?? null;
+      // (__startLink: the app is started by it)
+      const link = (window as any).__link ?? sessionStorage.getItem('__startLink');
       (window as any).__link = undefined;
+      sessionStorage.removeItem('__startLink');
       return link;
     },
     haptic: (kind: string) => {
@@ -6686,8 +6688,25 @@ console.log('\n=== Tresor beim Start nicht lesbar (Keystore noch nicht bereit) =
   assert.equal(await page.locator('.bots-card').count(), all - 1, 'die anderen Bots sind da');
   await shot('37b-bot-kaputt');
   assert.match((await storage()).protokoll ?? '', /lässt sich nicht anzeigen\. Es ist nichts verloren[^"]*Technischer Grund: /, 'der Grund steht im Protokoll');
+  // the app is started by a payment link: it waits for the balances instead of losing the link
+  const sheet = page.locator('.dialog');
+  const startWith = (link: string) => page.evaluate((text) => sessionStorage.setItem('__startLink', text), link);
+  const payee = new Wallet(KEYS[6]!).address;
+  await startWith(`ethereum:${payee}@8453?value=2e15`);
   await write(good);
   await page.reload();
+  await until('Formular nach dem Start durch einen Link', async () => (await sheet.getByLabel('Betrag', { exact: true }).inputValue().catch(() => '')) === '0,002', 60);
+  assert.equal(await sheet.getByLabel('Empfänger').inputValue(), payee);
+  await sheet.getByRole('button', { name: 'Abbrechen' }).click();
+  const solPayee = newSolanaKeypair().address;
+  await startWith(`solana:${solPayee}?amount=0.050&label=Laden`);
+  await page.reload();
+  await until('Solana-Formular nach dem Start durch einen Link', async () => (await page.getByRole('dialog', { name: 'Senden auf Solana' }).count()) === 1, 60);
+  assert.equal(await sheet.getByLabel('Empfänger').inputValue(), solPayee);
+  assert.equal(await sheet.getByLabel('Betrag', { exact: true }).inputValue(), '0,05');
+  await sheet.getByText('Angabe im Link: Laden').waitFor();
+  await shot('70-start-durch-solana-link');
+  await sheet.getByRole('button', { name: 'Abbrechen' }).click();
   await gotoTab('Bots');
   await until('wieder alle Bots', async () => (await page.locator('.bots-card').count()) === all, 20);
   ok('Ein kaputter Eintrag: seine Karte sagt es und lässt sich löschen, alle anderen Bots und die Reiter bleiben');

@@ -18,6 +18,8 @@ import { type Child, amount as amountText, h, money, percent, shortAddress, time
 import type { LogBuffer } from './engine.ts';
 import { compactDollars } from './apy-chart.ts';
 import { icon } from './icons.ts';
+import { type Scanned, readLink } from './payment-link.ts';
+import { plainLine } from '../readable.ts';
 import { chainLogoUrl, inlineLogo, tokenAvatar } from './logos.ts';
 import type { SolanaSide } from './bridge.ts';
 import type { RelayClient, Requester } from './relay.ts';
@@ -89,6 +91,10 @@ export interface SolanaViewHooks {
     choices(pick: (address: string) => void): HTMLElement | null;
     used(address: string): void;
   };
+  /** Opens the scanner; unset where there is no camera. */
+  scan?(onText: (text: string) => void): void;
+  /** A code or link that is not meant for Solana. */
+  route(scanned: Scanned): void;
   /** The clipboard for secrets, with what happens to it said to the user. */
   copySecret(text: string): void;
   openUrl(url: string): void;
@@ -240,6 +246,9 @@ export function allOf(holding: Pick<SolanaHolding, 'amount' | 'decimals' | 'uiAm
   const text = scaled ? (Math.floor(holding.uiAmount * 10 ** digits) / 10 ** digits).toFixed(digits) : exact;
   return (text.includes('.') ? text.replace(/\.?0+$/, '') : text).replace('.', ',');
 }
+
+/** What a scanned address or a Solana Pay link asks for (payment-link.ts). */
+export type SolanaPayRequest = Extract<Scanned, { kind: 'pay' }>;
 
 /** What a swap costs against the market, to see before it runs (nothing where a price is missing or seems wrong). */
 function costBox(usdIn: number | undefined, usdOut: number | undefined): HTMLElement | null {
@@ -540,6 +549,11 @@ export class SolanaView {
   /** Tokens lie in the wallet, but no source names a price: they are missing in every total. */
   get unpriced(): boolean {
     return this.balances?.unpriced === true;
+  }
+
+  /** Something is known about what the wallet holds, or there is none to ask. */
+  get read(): boolean {
+    return !this.wallet || this.balances !== undefined;
   }
 
   holdings(): SolanaHolding[] {
@@ -977,26 +991,40 @@ export class SolanaView {
     );
   }
 
-  private sendDialog(): void {
+  /** `request`: a scanned address or payment link (Solana Pay). It only fills in the form. */
+  sendDialog(request?: SolanaPayRequest): void {
     const wallet = this.wallet;
-    if (!wallet) return;
+    if (!wallet) {
+      if (request) this.hooks.toast('Das ist eine Solana-Adresse. Richte zuerst die Solana-Wallet ein (Übersicht, Karte „Solana“).', true);
+      return;
+    }
     const holdings = (this.balances?.holdings ?? []).filter((holding) => holding.amount > 0n && !isNft(holding));
     if (!holdings.length) {
       this.hooks.toast(this.balances ? 'Kein Guthaben auf Solana.' : 'Guthaben wird noch gelesen …', true);
       this.refresh(0);
       return;
     }
-    const select = h('select', { 'aria-label': 'Token' }, ...holdings.map((holding, i) => h('option', { value: String(i) }, `${holding.symbol} (${amountText(holding.uiAmount)})`)));
-    const to = h('input', { type: 'text', placeholder: 'Solana-Adresse des Empfängers', 'aria-label': 'Empfänger', autocomplete: 'off', spellcheck: false, autocapitalize: 'off' });
+    // (a payment request without a token wants SOL, a plain address leaves the choice)
+    const wanted = request && !request.plain ? holdings.findIndex((holding) => holding.mint === (request.token ?? NATIVE_SOL)) : 0;
+    const select = h('select', { 'aria-label': 'Token' }, ...holdings.map((holding, i) => h('option', { value: String(i), selected: i === wanted }, `${holding.symbol} (${amountText(holding.uiAmount)})`)));
+    const to = h('input', { type: 'text', value: request?.to ?? '', placeholder: 'Solana-Adresse des Empfängers', 'aria-label': 'Empfänger', autocomplete: 'off', spellcheck: false, autocapitalize: 'off' });
     const value = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0,0', 'aria-label': 'Betrag', autocomplete: 'off' });
     const message = h('p', { class: 'error', role: 'alert' });
     const { receivers } = this.hooks;
     const known = h('div', { class: 'send-known', role: 'status' });
     const showKnown = () => known.replaceChildren(...receivers.lines(receivers.addressOf(to.value)));
+    const fill = (scanned: Scanned) => {
+      if (scanned.kind === 'pay' && scanned.family === 'solana') this.sendDialog(scanned);
+      else this.hooks.route(scanned);
+    };
+    // a pasted payment link fills the form like a scanned one
     to.addEventListener('input', () => {
       message.textContent = '';
-      showKnown();
+      if (/^(ethereum|solana|wc):/i.test(to.value.trim())) fill(readLink(to.value));
+      else showKnown();
     });
+    if (request?.to) showKnown();
+    if (request?.amount !== undefined && wanted >= 0) value.value = (request.amount.includes('.') ? request.amount.replace(/\.?0+$/, '') : request.amount).replace('.', ',');
     value.addEventListener('input', () => {
       message.textContent = amountHint(value.value);
     });
@@ -1017,8 +1045,18 @@ export class SolanaView {
     this.hooks.openDialog(
       'Senden auf Solana',
       [
+        request && wanted < 0
+          ? h('p', { class: 'alert warn small' }, `Der Link verlangt ${request.token ? `einen Token, den diese Wallet nicht hat (${shortAddress(request.token)})` : 'SOL, davon hat diese Wallet nichts'}.`)
+          : null,
+        // (whoever made the code wrote it: a hint, no more)
+        request?.label ? h('p', { class: 'small muted break' }, `Angabe im Link: ${plainLine(request.label)}`) : null,
         h('label', { class: 'field' }, h('span', {}, 'Token'), select),
-        h('label', { class: 'field' }, h('span', {}, 'An'), to),
+        h(
+          'div',
+          { class: 'field' },
+          h('span', {}, 'An'),
+          h('div', { class: 'row-input' }, to, this.hooks.scan ? h('button', { type: 'button', class: 'secondary small-button', 'aria-label': 'QR-Code scannen', onclick: () => this.hooks.scan!((text) => fill(readLink(text))) }, icon('scan')) : null),
+        ),
         known,
         receivers.choices((address) => {
           to.value = address;
