@@ -1839,7 +1839,7 @@ export class AppUi {
         break;
       case 'einstellungen':
         content = [
-          pageHeader('Einstellungen'),
+          pageHeader('Optionen'),
           this.securityCard(),
           this.walletConnect?.card(),
           this.backgroundCard(status, false),
@@ -2487,7 +2487,7 @@ export class AppUi {
             'ohne Mindest-TVL (im Filter neben der Suche einstellbar). Die APR ist ein ' +
             'Durchschnitt über alle Positionen im Pool: Gebühren für die ganze Liquidität, Rewards (z. B. AERO) für die ' +
             'gestakte. Eine enge Range verdient ein Vielfaches davon, solange der Preis drin bleibt; die Live-APR deiner ' +
-            'eigenen Range siehst du in der Positionskarte. „1.000 $ → /Tag“: was 1.000 $ im Pool bei dieser APR am Tag verdienen. ' +
+            'eigenen Range siehst du in der Positionskarte. „Tag je 1.000 $“: was 1.000 $ im Pool bei dieser APR am Tag verdienen. ' +
             'Durchgestrichener Ø 30 Tage: mehr als doppelt so hoch wie die APR der letzten Tage (DefiLlama zählt auch Tage ' +
             'mit fast leerem Pool und beendete Rewards voll mit); dann zählt die APR der letzten 7 Tage oder von heute, und ' +
             'die Karte nennt den Zeitraum. Bei KyberSwap zählt, was die Gebühren eines Tages bezahlen (Gebühren × 365 / TVL): ' +
@@ -2768,7 +2768,7 @@ export class AppUi {
         { class: 'pool-stats' },
         stat(check && check.countedUsd !== pool.tvlUsd ? 'TVL jetzt' : 'TVL', compactUsd(pool.tvlUsd)),
         stat('Vol. 24 h', pool.volumeUsd1d ? compactUsd(pool.volumeUsd1d) : '–'),
-        stat('1.000 $ → /Tag', `≈ ${money(dailyPer1000(pool, window))}`, 'earn'),
+        stat('Tag je 1.000 $', `≈ ${money(dailyPer1000(pool, window))}`, 'earn'),
         meanDistorted(pool)
           ? h(
               'div',
@@ -4046,7 +4046,7 @@ export class AppUi {
     const resetQuote = (text = '0') => {
       plan = undefined;
       out.textContent = text;
-      out.classList.remove('quoted');
+      out.classList.remove('quoted', 'long', 'longer');
       outUsd.textContent = '';
       clear(route);
     };
@@ -4056,6 +4056,8 @@ export class AppUi {
       const decimalsOut = found.tokenOut.decimals;
       out.textContent = formatAmount(found.quoteOut, decimalsOut);
       out.classList.add('quoted');
+      out.classList.toggle('long', out.textContent.length > 8 && out.textContent.length <= 12);
+      out.classList.toggle('longer', out.textContent.length > 12);
       // both sides in dollars from the same prices, and what the swap costs in value (fees, price impact)
       const valueIn = swapDollars(found.amountIn, found.tokenIn.decimals, found.usdIn);
       const valueOut = swapDollars(found.quoteOut, decimalsOut, found.usdOut);

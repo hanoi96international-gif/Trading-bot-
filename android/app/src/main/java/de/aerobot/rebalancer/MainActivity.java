@@ -23,12 +23,17 @@ import android.widget.TextView;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
+import java.util.HashMap;
+import java.util.Map;
+
 /** The visible app: shows the page of the {@link EngineHost}, which keeps running in the service when closed. */
 public final class MainActivity extends Activity {
     private EngineHost host;
     private FrameLayout frame;
     /** Lock screen over the page and the browser while the app is locked (see {@link AppLock}). */
     private View cover;
+    /** What lies under the lock screen, and how a screen reader treated it before. */
+    private final Map<View, Integer> covered = new HashMap<>();
     /** The fingerprint dialog opened by itself for this lock (after "Abbrechen" only the button opens it again). */
     private boolean autoAsked;
     /** Start screen with the photo and the name of the app, over everything while the app starts. */
@@ -200,7 +205,9 @@ public final class MainActivity extends Activity {
         // nothing under it is reached by keys, a keyboard that is still open or a screen reader, nothing lies over it
         for (int i = 0; i < frame.getChildCount(); i++) {
             View below = frame.getChildAt(i);
-            if (below != box && below != intro) below.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            if (below == box || below == intro) continue;
+            covered.put(below, below.getImportantForAccessibility());
+            below.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         }
         box.requestFocus();
         // (at the very start there is no window yet, and no keyboard either)
@@ -214,7 +221,8 @@ public final class MainActivity extends Activity {
             if (!ok || cover == null) return;
             frame.removeView(cover);
             cover = null;
-            for (int i = 0; i < frame.getChildCount(); i++) frame.getChildAt(i).setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+            covered.forEach(View::setImportantForAccessibility);
+            covered.clear();
             host.onResume();
         });
     }

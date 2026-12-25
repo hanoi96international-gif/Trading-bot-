@@ -602,7 +602,7 @@ ersten 100 fehlte mehr als die Hälfte des Geldes. Es gibt auch das Gegenteil: B
 meist mehr als das Doppelte, die echte APR ist dort höher.
 - **Zwei unabhängige Zahlen je Karte:** An der Chain liest die App, wie viel jetzt im Pool liegt (bei Uniswap V4 nennt das
   DexScreener, denn dort liegt das Geld aller Pools zusammen), und bei DexScreener, wie viel in den letzten 24 Stunden bis jetzt gehandelt wurde. Weicht
-  die Quelle deutlich ab, rechnen APR, „APR je Range“, TVL, Volumen und „1.000 $ → /Tag“ mit den nachgeprüften Zahlen. Auf
+  die Quelle deutlich ab, rechnen APR, „APR je Range“, TVL, Volumen und „Tag je 1.000 $“ mit den nachgeprüften Zahlen. Auf
   der Karte steht dann „Nachgeprüft: …“ und was die Quelle nennt. Geprüft werden die Karten, die du ansiehst; die Liste
   ordnet sich danach neu. Die Mittel über 7 und 30 Tage bleiben die der Quelle.
 - **Rewards kommen von der Chain,** sobald die App den Gauge oder die Farm dort gelesen hat. DefiLlama hält die Zahlen
@@ -1130,7 +1130,7 @@ Preisbewegung zwischen zwei Token, aber das Risiko des Protokolls (Verträge, Kr
   30-Tage-Schnitt, mal TVL und Dauer der Daten), APY, Ø 30 Tage, Basis-APY oder TVL, jeweils **hoch → niedrig oder
   niedrig → hoch** (Pfeil-Knopf oder zweites Tippen auf die Sortierung). Mindest-TVL im Filter neben der Suche (ab 1.14.1 Standard „jede TVL“, wählbar ab 1, 10 oder 100 Mio. $).
 - **Jeder Vault** als Karte: Token-Logo mit Chain, Name und Art, Protokoll mit Logo, APY groß, Balken Basis/Rewards,
-  darunter TVL, Ø 30 Tage, „1.000 $ → /Tag“, Token, Art und Dauer der Daten.
+  darunter TVL, Ø 30 Tage, „Tag je 1.000 $“, Token, Art und Dauer der Daten.
 - **In der App einzahlen** (Knopf „Einzahlen“): bei Vaults nach dem Standard ERC-4626 von Fluid, Morpho, Euler,
   Yearn, Spark, Sky, IPOR und Harvest auf den Chains der App. Die App liest die Adresse aus DefiLlamas Details,
   prüft, dass der Vault genau den Token der Liste verwaltet und Geld hält, rechnet die Anteile vor (über 2 % weniger

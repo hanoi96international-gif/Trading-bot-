@@ -31,7 +31,7 @@
     "e2e:hybra-fork": "tsx e2e/hybra-fork.ts",
     "e2e:alandale-fork": "tsx e2e/alandale-fork.ts",
     "build:web": "node scripts/build-web.mjs",
-    "test:app": "tsx e2e/app-test.ts",
+    "test:app": "tsx e2e/app-test.ts && node scripts/narrow.mjs",
     "test:guard": "tsx e2e/guard-test.ts",
     "release": "node scripts/release.mjs",
     "fork:vaults": "tsx e2e/fork-vaults.ts",

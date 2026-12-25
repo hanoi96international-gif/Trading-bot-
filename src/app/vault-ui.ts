@@ -466,7 +466,7 @@ export class VaultView {
         { class: 'pool-stats' },
         stat('TVL', compact(vault.tvlUsd)),
         stat('Ø 30 Tage', vault.apyMean30d !== undefined ? percent(steady) : '–'),
-        stat('1.000 $ → /Tag', `≈ ${money(vaultDailyPer1000(vault))}`, 'earn'),
+        stat('Tag je 1.000 $', `≈ ${money(vaultDailyPer1000(vault))}`, 'earn'),
         stat('Token', vault.assetSymbol ?? '–'),
         stat('Art', VAULT_KIND_NAMES[vault.kind]),
         stat('Daten', vault.days !== undefined ? `${num(vault.days, 0)} Tage` : '–'),

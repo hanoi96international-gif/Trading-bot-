@@ -215,7 +215,7 @@ export function summaryRow(options: {
     h(
       'span',
       { class: 'summary-main' },
-      h('strong', {}, options.title),
+      h('span', { class: 'summary-title' }, h('strong', {}, options.title), options.badge),
       h('span', { class: 'small muted' }, options.sub),
     ),
     h(
@@ -233,7 +233,6 @@ export function summaryRow(options: {
         { class: 'summary-meta' },
         options.open ? h('span', { class: 'summary-rewards' }, options.open.logo, options.open.text) : null,
         options.apr ? h('span', { class: 'small good summary-apr' }, `APR ${options.apr}`) : null,
-        options.badge,
       ),
     ),
   );

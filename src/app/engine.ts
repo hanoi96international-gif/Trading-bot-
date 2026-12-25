@@ -1472,7 +1472,7 @@ export class Engine {
       this.appLog('info', `${chainLabel(conn.chainId)}: ${describeError(error)} Ich nutze vorübergehend eine Ersatz-RPC.`);
     }
     if (actual !== undefined && actual !== conn.chainId) {
-      throw new Error(`Die RPC-URL ${hostOf(url)} gehört zu ${chainLabel(actual)}, nicht zu ${chainLabel(conn.chainId)}. Prüfe sie in den Einstellungen.`);
+      throw new Error(`Die RPC-URL ${hostOf(url)} gehört zu ${chainLabel(actual)}, nicht zu ${chainLabel(conn.chainId)}. Prüfe sie unter Optionen → Netzwerke.`);
     }
     const chain = chainLabel(conn.chainId);
     conn.provider = new PostRpcProvider(url, this.opts.platform.post, conn.chainId, {
