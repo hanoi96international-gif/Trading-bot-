@@ -24,7 +24,7 @@ import {
   sameAddress,
 } from './relay.ts';
 import { readableAmounts } from './log-text.ts';
-import type { WalletHistory } from './wallet-history.ts';
+import type { WalletHistory, WalletTx } from './wallet-history.ts';
 import { type WalletToken, formatAmount } from './wallet-home.ts';
 
 export interface BridgeViewHooks {
@@ -609,20 +609,27 @@ export class BridgeView {
         }
         plan = fresh;
       }
-      const result = await this.hooks.bridge.execute(plan, (text) => this.hooks.toast(text));
       const { quote } = plan;
-      if (plan.otherRecipient) this.hooks.receiverUsed(quote.request.recipient, quote.request.toChainId === SOLANA_CHAIN_ID);
       const title = `${formatAmount(quote.amountIn, quote.tokenIn.decimals)} ${quote.tokenIn.symbol} → ${formatAmount(quote.amountOut, quote.tokenOut.decimals)} ${quote.tokenOut.symbol}`;
-      this.hooks.history.add({
+      const entry = (hash: string): WalletTx => ({
         at: Date.now(),
         chainId: quote.request.fromChainId,
         kind: 'bridge',
         title,
         detail: `Relay nach ${chainName(quote.request.toChainId, this.chain(quote.request.toChainId)?.name)}`,
-        hash: result.depositHash,
+        hash,
         status: 'pending',
         to: { chainId: quote.request.toChainId, token: quote.tokenOut.address },
+        relay: { ...(quote.statusPath ? { statusPath: quote.statusPath } : {}), ...(quote.requestId ? { requestId: quote.requestId } : {}) },
       });
+      // in the history from the moment the money leaves: the app may be closed before the block
+      let first: string | undefined;
+      const result = await this.hooks.bridge.execute(plan, (text) => this.hooks.toast(text), ({ hash, ...known }) => {
+        this.hooks.history.sent({ ...entry(hash), ...known }, first);
+        first ??= hash;
+      });
+      this.hooks.history.add(entry(result.depositHash));
+      if (plan.otherRecipient) this.hooks.receiverUsed(quote.request.recipient, quote.request.toChainId === SOLANA_CHAIN_ID);
       this.hooks.log.push('meldung', undefined, `Bridge über Relay: ${title} von ${chainName(quote.request.fromChainId)} nach ${chainName(quote.request.toChainId, this.chain(quote.request.toChainId)?.name)}: ${result.depositHash}`);
       this.hooks.log.flush();
       this.hooks.toast('Gesendet. Relay zahlt am Ziel aus …');
@@ -643,6 +650,11 @@ export class BridgeView {
       this.hooks.reloadBalances([plan.quote.request.fromChainId]);
       this.bump();
     }
+  }
+
+  /** The page follows this transfer itself just now (after a restart of the app nobody does: ui.ts, settlePending). */
+  following(hash: string): boolean {
+    return this.transfers.some((transfer) => transfer.depositHash === hash && !isFinal(transfer.status.state));
   }
 
   private async follow(transfer: Transfer): Promise<void> {

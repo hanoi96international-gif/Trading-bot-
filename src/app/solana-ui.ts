@@ -58,6 +58,22 @@ const PLAN_MAX_AGE_MS = 30_000;
 const SOL_RESERVE = 10_000_000n;
 const SLIPPAGES = [10, 50, 100, 300];
 
+export interface SolanaEntry {
+  kind: 'send' | 'swap';
+  title: string;
+  detail?: string;
+}
+
+/** The wallet's history, for what goes out on Solana. */
+export interface SolanaRecord {
+  /** It goes out now. */
+  sent(entry: SolanaEntry & { signature: string; validUntil: number }): void;
+  /** It is through; `first`: the id it had when it went out. */
+  done(first: string | undefined, entry: SolanaEntry & { signature: string }): void;
+  failed(signature: string): void;
+  drop(signature: string): void;
+}
+
 export interface SolanaViewHooks {
   /** What worked with real money already (src/app/unproven.ts). */
   proven?: Proven;
@@ -125,7 +141,7 @@ export interface SolanaViewHooks {
   /** Draw the page again. */
   changed(): void;
   /** Keeps a sent transaction in the wallet's history (with a link to Solscan). */
-  record(entry: { kind: 'send' | 'swap'; title: string; detail?: string; signature: string }): void;
+  record: SolanaRecord;
   log: LogBuffer;
   errorText(error: unknown): string;
 }
@@ -1089,9 +1105,9 @@ export class SolanaView {
             ];
             this.hooks.openDialog('Senden bestätigen', lines, 'Senden', () => {
               void this.hooks.runTrade('Senden auf Solana', async (progress) => {
-                const signature = await wallet.send(plan, progress);
+                const entry = { kind: 'send' as const, title: `${amountText(plan.uiAmount)} ${plan.symbol} gesendet`, detail: `an ${shortAddress(plan.to)}` };
+                const signature = await this.onRecord(entry, (signed) => wallet.send(plan, progress, signed).then((id) => ({ ...entry, signature: id })));
                 receivers.used(plan.to);
-                this.hooks.record({ kind: 'send', title: `${amountText(plan.uiAmount)} ${plan.symbol} gesendet`, detail: `an ${shortAddress(plan.to)}`, signature });
                 this.hooks.log.push('meldung', undefined, `Solana: ${amountText(plan.uiAmount)} ${plan.symbol} an ${plan.to} gesendet: ${SOLSCAN}/tx/${signature}`);
                 this.hooks.toast(`Gesendet: ${amountText(plan.uiAmount)} ${plan.symbol}.`);
                 this.balances = undefined;
@@ -1106,6 +1122,29 @@ export class SolanaView {
         return false;
       },
     );
+  }
+
+  /**
+   * Does something that sends one transaction, in the history from the moment it goes out: first with what it should
+   * be, then with what it was. Closed in between, the app looks up its end at the next start. Returns the signature.
+   */
+  private async onRecord(entry: SolanaEntry, work: (signed: (sent: { signature: string; lastValidBlockHeight: number }) => void) => Promise<SolanaEntry & { signature: string }>): Promise<string> {
+    const { record } = this.hooks;
+    let first: string | undefined;
+    try {
+      const done = await work(({ signature, lastValidBlockHeight }) => {
+        // (a source whose transaction came to nothing before)
+        if (first !== undefined) record.drop(first);
+        first = signature;
+        record.sent({ ...entry, signature, validUntil: lastValidBlockHeight });
+      });
+      record.done(first, done);
+      return done.signature;
+    } catch (error) {
+      // clear that nothing happened; without a confirmation it stays open
+      if (first !== undefined && !/Keine Bestätigung/.test((error as Error).message)) record.failed(first);
+      throw error;
+    }
   }
 
   private async exportDialog(): Promise<void> {
@@ -1472,14 +1511,14 @@ export class SolanaView {
       'Tauschen',
       () => {
         void this.hooks.runTrade('Tauschen auf Solana', async (progress) => {
-          const result = await trader.swap(plan, progress);
-          const got = `${units(result.received, out.decimals, out.uiMultiplier)} ${out.symbol}`;
-          this.hooks.record({
-            kind: 'swap',
-            title: `${units(plan.input.amount, plan.input.decimals, plan.input.uiMultiplier)} ${plan.input.symbol} → ${got}`,
-            detail: `über ${SOURCE_NAMES[result.source]}`,
-            signature: result.signature,
+          const given = `${units(plan.input.amount, plan.input.decimals, plan.input.uiMultiplier)} ${plan.input.symbol}`;
+          const expected = { kind: 'swap' as const, title: `${given} → ≈ ${units(best.outAmount, out.decimals, out.uiMultiplier)} ${out.symbol}`, detail: `über ${SOURCE_NAMES[best.source]}` };
+          let result!: Awaited<ReturnType<typeof trader.swap>>;
+          await this.onRecord(expected, async (signed) => {
+            result = await trader.swap(plan, progress, signed);
+            return { kind: 'swap', title: `${given} → ${units(result.received, out.decimals, out.uiMultiplier)} ${out.symbol}`, detail: `über ${SOURCE_NAMES[result.source]}`, signature: result.signature };
           });
+          const got = `${units(result.received, out.decimals, out.uiMultiplier)} ${out.symbol}`;
           this.hooks.log.push(
             'meldung',
             undefined,

@@ -21,6 +21,10 @@ export interface WalletTx {
   also?: string[];
   /** Its number (nonce): tells for certain if it never went out. */
   nonce?: number;
+  /** Solana: the last block it can get into. */
+  validUntil?: number;
+  /** Bridges: where Relay tells how far it is (after a restart of the app too). */
+  relay?: { statusPath?: string; requestId?: string };
   /** Those of its versions that take it back (an empty transaction in its place). */
   stops?: string[];
   /** Bridges: where the wallet's own money comes out (`token`: its contract; none: the gas coin or not known). */
@@ -71,6 +75,17 @@ export class WalletHistory {
     this.save(list);
   }
 
+  /** Its end is known: takes the place of `first`, the entry from when it went out (on Solana a trader gives it another id). */
+  done(first: string | undefined, tx: WalletTx): void {
+    if (first !== undefined && first !== tx.hash) this.save(this.list().filter((entry) => entry.hash !== first || entry.chainId !== tx.chainId));
+    this.add(tx);
+  }
+
+  /** Came to nothing before it was one (a trader's offer that was not taken): not worth a line. */
+  drop(chainId: string, hash: string): void {
+    this.save(this.list().filter((entry) => entry.hash !== hash || entry.chainId !== chainId));
+  }
+
   private put(tx: WalletTx): void {
     const list = this.list().filter((entry) => entry.chainId !== tx.chainId || (entry.hash !== tx.hash && !entry.also?.includes(tx.hash)));
     list.unshift(tx);
@@ -89,6 +104,8 @@ export class WalletHistory {
     const entry = list.find((tx) => tx.kind === 'bridge' && tx.status !== 'failed' && tx.to?.chainId === chainId && !tx.to.landed && now - tx.at < LANDING_MS && same(tx.to.token));
     if (!entry) return false;
     entry.to!.landed = true;
+    // it is there, whatever Relay says or not
+    entry.status = 'ok';
     this.save(list);
     return true;
   }
@@ -137,13 +154,13 @@ export class WalletHistory {
     return cancelled ? 'cancelled' : status === 'ok' ? 'arrived' : 'failed';
   }
 
-  /** It is certain that it never went out (no transaction with its number is in a block or waits for one). */
-  never(tx: WalletTx): 'failed' | undefined {
+  /** It is certain that nothing happened: no transaction with its number is in a block or waits for one, or it expired. */
+  never(tx: WalletTx, detail = 'ging nie hinaus, dein Geld ist in der Wallet geblieben'): 'failed' | undefined {
     const list = this.list();
     const entry = list.find((item) => item.hash === tx.hash && item.chainId === tx.chainId && item.status === 'pending');
     if (!entry) return undefined;
     entry.status = 'failed';
-    entry.detail = 'ging nie hinaus, dein Geld ist in der Wallet geblieben';
+    entry.detail = detail;
     delete entry.also;
     delete entry.stops;
     this.save(list);
@@ -168,8 +185,9 @@ function isWalletTx(value: unknown): value is WalletTx {
     typeof tx.title === 'string' &&
     typeof tx.hash === 'string' &&
     [tx.also, tx.stops].every((hashes) => hashes === undefined || (Array.isArray(hashes) && hashes.every((hash) => typeof hash === 'string'))) &&
-    // a transaction hash, or a signature on Solana (bridges and swaps from the Solana wallet)
-    (/^0x[0-9a-fA-F]{64}$/.test(tx.hash) || (tx.kind === 'receive' && tx.hash.startsWith(ARRIVED)) || (tx.chainId === SOLANA_RELAY_ID && /^[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(tx.hash))) &&
+    // a transaction hash, or a signature on Solana (bridges and swaps from the Solana wallet; "rfq:": the wallet's own
+    // signature of a trade with a trader, until it is through)
+    (/^0x[0-9a-fA-F]{64}$/.test(tx.hash) || (tx.kind === 'receive' && tx.hash.startsWith(ARRIVED)) || (tx.chainId === SOLANA_RELAY_ID && /^(?:rfq:)?[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(tx.hash))) &&
     (tx.kind === 'send' || tx.kind === 'receive' || tx.kind === 'swap' || tx.kind === 'position' || tx.kind === 'bridge' || tx.kind === 'vault' || tx.kind === 'claim') &&
     (tx.status === 'pending' || tx.status === 'ok' || tx.status === 'failed')
   );

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { memoryStorage } from '../src/app/platform.ts';
+import { SOLANA_RELAY_ID } from '../src/chains.ts';
 import { keyLabel } from '../src/app/trader.ts';
 import { type WalletTx, WalletHistory } from '../src/app/wallet-history.ts';
 
@@ -119,4 +120,26 @@ test('a transfer that certainly never went out says so and waits no longer', () 
   assert.equal(entry!.status, 'failed');
   assert.match(entry!.detail!, /ging nie hinaus/);
   assert.equal(history.never(entry!), undefined, 'settled');
+});
+
+test('on Solana: in the list from when it goes out, a trade with a trader changes its id, one that came to nothing goes', () => {
+  const history = new WalletHistory(memoryStorage());
+  const own = `rfq:${'2'.repeat(87)}`;
+  const real = '3'.repeat(87);
+  const swap = (patch: Partial<WalletTx>): WalletTx => tx(1, { chainId: SOLANA_RELAY_ID, kind: 'swap', title: '1 SOL → ≈ 90 USDC', hash: own, validUntil: 100, ...patch });
+  history.sent(swap({}));
+  assert.deepEqual(history.list().map((entry) => [entry.hash, entry.status, entry.validUntil]), [[own, 'pending', 100]]);
+  history.done(own, swap({ hash: real, title: '1 SOL → 91 USDC', status: 'ok', validUntil: undefined }));
+  assert.deepEqual(history.list().map((entry) => [entry.hash, entry.status, entry.title]), [[real, 'ok', '1 SOL → 91 USDC']]);
+  history.sent(swap({}));
+  history.drop(SOLANA_RELAY_ID, own);
+  assert.equal(history.list().length, 1);
+});
+
+test('a bridge whose money arrived is done, whether Relay said so or not', () => {
+  const history = new WalletHistory(memoryStorage());
+  history.add(tx(1, { kind: 'bridge', to: { chainId: '10' }, relay: { requestId: '0x1' } }));
+  assert.deepEqual(history.list()[0]!.relay, { requestId: '0x1' });
+  assert.equal(history.landed('10', undefined, tx(1).at + 1000), true);
+  assert.equal(history.list()[0]!.status, 'ok');
 });

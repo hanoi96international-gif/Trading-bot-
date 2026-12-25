@@ -20,6 +20,8 @@ export class SolanaRpcError extends Error {
     message: string,
     readonly code: number,
     readonly data?: unknown,
+    /** Another node was asked before and gave no answer: a transaction may have gone out through that one. */
+    readonly afterSilence = false,
   ) {
     super(message);
   }
@@ -86,10 +88,13 @@ export class SolanaRpc {
    */
   async call<T>(method: string, params: unknown[], fits?: (result: T) => boolean): Promise<T> {
     let lastError: Error | undefined;
+    let silent = false;
     for (let attempt = 0; attempt < this.urls.length; attempt++) {
       const url = this.urls[(this.next + attempt) % this.urls.length];
+      let refused = false;
       try {
         const response = await this.post(url, JSON.stringify({ jsonrpc: '2.0', id: this.id++, method, params }), TIMEOUT_MS);
+        refused = response.status === 429;
         if (response.status === 429 || response.status >= 500 || response.status === 0) {
           throw new Error(`${hostOf(url)} antwortet mit HTTP ${response.status}`);
         }
@@ -103,9 +108,10 @@ export class SolanaRpc {
           // 429 inside the body, "node is behind", or a method this node does not serve without a key (publicnode
           // refuses getTokenAccountsByOwner): another node may answer
           if (json.error.code === 429 || json.error.code === -32005 || NODE_REFUSES.test(json.error.message)) {
+            refused = true;
             throw new Error(`${hostOf(url)}: ${json.error.message}`);
           }
-          throw new SolanaRpcError(json.error.message, json.error.code, json.error.data);
+          throw new SolanaRpcError(json.error.message, json.error.code, json.error.data, silent);
         }
         if (!json || !('result' in json)) throw new Error(`${hostOf(url)} antwortet ohne Ergebnis`);
         if (fits && !fits(json.result as T)) throw new Error(`${hostOf(url)} antwortet unvollständig`);
@@ -114,6 +120,7 @@ export class SolanaRpc {
       } catch (error) {
         if (error instanceof SolanaRpcError) throw error;
         lastError = error as Error;
+        silent ||= !refused;
       }
     }
     this.next = (this.next + 1) % this.urls.length;
@@ -344,6 +351,36 @@ export class SolanaSendError extends Error {
 }
 
 /**
+ * Hands a signed transaction to the chain. A refusal is thrown: nothing went out. False: no clear answer, it may be on
+ * its way (the node was silent, or a second one refused what the first may have taken).
+ */
+async function offer(rpc: SolanaRpc, signed: Uint8Array): Promise<boolean> {
+  try {
+    await rpc.send(signed);
+    return true;
+  } catch (error) {
+    if (!(error instanceof SolanaRpcError)) return false;
+    if (/already (?:been )?processed/i.test(error.message)) return true;
+    if (error.afterSilence) return false;
+    throw error;
+  }
+}
+
+/**
+ * For a page that watches its transaction itself: sent, and where no node answers looked for and sent again for a
+ * while. A refusal is thrown; false: nobody answered, it may be on its way.
+ */
+export async function sendSigned(rpc: SolanaRpc, signed: Uint8Array, tries = 8): Promise<boolean> {
+  const signature = transactionId(signed);
+  for (let round = 0; round < tries; round++) {
+    if (round) await sleep(3_000);
+    if (await offer(rpc, signed)) return true;
+    if (await rpc.status(signature).catch(() => undefined)) return true;
+  }
+  return false;
+}
+
+/**
  * Sends a signed transaction and sends it again every few seconds until it is confirmed or its blockhash expired
  * (then it can never land: safe to build a new one).
  */
@@ -355,10 +392,10 @@ export async function sendAndConfirm(
 ): Promise<string> {
   const signature = transactionId(signed);
   try {
-    await rpc.send(signed);
+    // (no answer: it may have arrived; keep checking and sending below)
+    await offer(rpc, signed);
   } catch (error) {
-    if (error instanceof SolanaRpcError) throw new SolanaSendError(`Der Knoten lehnt die Transaktion ab: ${error.message}`);
-    // no answer: it may have arrived; keep checking and sending below
+    throw new SolanaSendError(`Der Knoten lehnt die Transaktion ab: ${(error as Error).message}`);
   }
   onStatus?.('Wartet auf Bestätigung …');
   let answeredAt = Date.now();

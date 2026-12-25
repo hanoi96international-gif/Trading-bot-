@@ -388,11 +388,13 @@ export class SolanaTrader {
    * and in the simulation no more than the amount of the token leaves the wallet (plus fees), nothing else changes.
    * Returns the signature.
    */
-  async sendRelayStep(step: RelaySolanaStep, spend: { mint: string; amount: bigint }, onStatus?: (text: string) => void): Promise<string> {
+  async sendRelayStep(step: RelaySolanaStep, spend: { mint: string; amount: bigint }, onStatus?: (text: string) => void, signed?: (sent: { signature: string; lastValidBlockHeight: number }) => void): Promise<string> {
     onStatus?.('Prüfe die Transaktion von Relay …');
     const built = await this.checkRelayStep(step, spend);
     onStatus?.('Sende an Relay …');
-    return sendAndConfirm(this.wallet.rpc, this.wallet.sign(built.transaction), built.lastValidBlockHeight, onStatus);
+    const bytes = this.wallet.sign(built.transaction);
+    signed?.({ signature: transactionId(bytes), lastValidBlockHeight: built.lastValidBlockHeight });
+    return sendAndConfirm(this.wallet.rpc, bytes, built.lastValidBlockHeight, onStatus);
   }
 
   /** Builds Relay's transaction and checks it by simulation (see `sendRelayStep`); sends nothing. */

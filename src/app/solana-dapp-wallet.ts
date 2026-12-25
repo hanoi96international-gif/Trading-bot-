@@ -20,7 +20,7 @@ import {
   isTokenProgram,
   parseTokenAccount,
 } from '../solana/programs.ts';
-import type { RawAccount } from '../solana/rpc.ts';
+import { type RawAccount, sendSigned } from '../solana/rpc.ts';
 import { type ParsedMessage, type ParsedTransaction, instructionPrograms, parseMessage, parseTransaction, transactionId } from '../solana/tx.ts';
 import { plainLine, tokenName } from '../readable.ts';
 import type { SolanaTokenInfo, SolanaWallet } from './solana-wallet.ts';
@@ -312,7 +312,7 @@ export class SolanaDappWallet {
     if (empty) throw new SolanaDappError(SOLANA_INVALID, 'Der Transaktion fehlt eine Unterschrift der Seite.');
     const signature = transactionId(signed);
     try {
-      await wallet.rpc.send(signed);
+      if (!(await sendSigned(wallet.rpc, signed))) this.hooks.log(`Browser (Solana): keine Antwort beim Senden, die Transaktion ist vielleicht trotzdem unterwegs: ${signature}`);
     } catch (error) {
       throw new SolanaDappError(-32603, `Senden fehlgeschlagen: ${(error as Error).message}`);
     }

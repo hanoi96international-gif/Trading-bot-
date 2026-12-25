@@ -38,6 +38,7 @@ import {
   parseTransaction,
   serializeTransaction,
   signTransaction,
+  transactionId,
   unsignedTransaction,
   writableAccounts,
 } from '../solana/tx.ts';
@@ -568,10 +569,13 @@ export class SolanaWallet {
   }
 
   /** Signs with a fresh blockhash and sends; resolves with the signature once confirmed. */
-  async send(plan: SolanaSendPlan, onStatus?: (text: string) => void): Promise<string> {
+  /** `signed` hears of the transaction before it goes out. */
+  async send(plan: SolanaSendPlan, onStatus?: (text: string) => void, signed?: (sent: { signature: string; lastValidBlockHeight: number }) => void): Promise<string> {
     const { blockhash, lastValidBlockHeight } = await this.rpc.latestBlockhash();
     const transaction = parseTransaction(unsignedTransaction(compileLegacyMessage(this.address, plan.instructions, blockhash)));
-    return sendAndConfirm(this.rpc, this.sign(transaction), lastValidBlockHeight, onStatus);
+    const bytes = this.sign(transaction);
+    signed?.({ signature: transactionId(bytes), lastValidBlockHeight });
+    return sendAndConfirm(this.rpc, bytes, lastValidBlockHeight, onStatus);
   }
 
   /**

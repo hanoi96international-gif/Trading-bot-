@@ -188,7 +188,7 @@ import { type BrowserSite, BrowserView } from './browser-ui.ts';
 import { APP_PROJECT_ID, WalletConnectView, type WalletConnectViewHooks } from './walletconnect-ui.ts';
 import { JupiterAccess } from './jupiter.ts';
 import { Proven } from './unproven.ts';
-import { NATIVE, RELAY_KEY_HELP, RelayClient, SOLANA_CHAIN_ID } from './relay.ts';
+import { NATIVE, RELAY_KEY_HELP, RelayClient, SOLANA_CHAIN_ID, isFinal } from './relay.ts';
 import {
   DEFAULT_SLIPPAGE,
   type CreatePlan,
@@ -1075,7 +1075,15 @@ export class AppUi {
       // the pool finder shows nothing of the Solana wallet: a reading of it must not build its many cards anew (what the
       // finder does take from there, logos and transfer fees, counts in `solanaLogos`)
       changed: () => this.update(this.tab !== 'pools'),
-      record: ({ kind, title, detail, signature }) => this.history.add({ at: Date.now(), chainId: SOLANA_CHAIN_ID, kind, title, detail, hash: signature, status: 'ok' }),
+      record: {
+        sent: ({ kind, title, detail, signature, validUntil }) => {
+          this.history.sent({ at: Date.now(), chainId: SOLANA_CHAIN_ID, kind, title, detail, hash: signature, status: 'pending', validUntil });
+          this.update();
+        },
+        done: (first, { kind, title, detail, signature }) => this.history.done(first, { at: Date.now(), chainId: SOLANA_CHAIN_ID, kind, title, detail, hash: signature, status: 'ok' }),
+        failed: (signature) => this.history.setStatus(SOLANA_CHAIN_ID, signature, 'failed'),
+        drop: (signature) => this.history.drop(SOLANA_CHAIN_ID, signature),
+      },
       log: hooks.log,
       errorText: (error) => tradeErrorText(error),
     });
@@ -3725,12 +3733,45 @@ export class AppUi {
     for (const purse of [this.botPurse(), ...this.accountsView.all()]) void this.settlePending(purse);
   }
 
-  /** Transfers and swaps that were on their way when the app was closed or stopped waiting: their outcome is looked up. */
+  /** What was on its way when the app was closed or stopped waiting: its outcome is looked up. */
   private async settlePending(purse: Purse): Promise<void> {
     for (const tx of purse.history.list()) {
-      if (tx.status !== 'pending' || (tx.kind !== 'send' && tx.kind !== 'swap') || tx.chainId === SOLANA_CHAIN_ID || !/^0x/.test(tx.hash) || this.watched.has(tx.hash)) continue;
-      if (await this.settleOne(purse, purse.history, tx)) this.update();
+      if (tx.status !== 'pending' || this.watched.has(tx.hash)) continue;
+      try {
+        if (tx.kind === 'bridge' ? await this.settleBridge(purse, tx) : (tx.kind === 'send' || tx.kind === 'swap') && (tx.chainId === SOLANA_CHAIN_ID ? await this.settleSolana(tx) : /^0x/.test(tx.hash) && (await this.settleOne(purse, purse.history, tx)))) this.update();
+      } catch {
+        // no answer: asked again in a minute
+      }
     }
+  }
+
+  /** A transfer or swap of the Solana wallet: its signature tells, and after its last block it cannot come any more. */
+  private async settleSolana(tx: WalletTx): Promise<boolean> {
+    if (tx.validUntil === undefined || !this.solanaView.botWallet.ready) return false;
+    // (a trader's trade gets the id of its transaction here)
+    const sent = { signature: tx.hash, lastValidBlockHeight: tx.validUntil };
+    const outcome = await this.solanaView.botWallet.outcome(sent);
+    if (outcome === 'open') return false;
+    if (outcome === 'done') this.history.settled(tx, sent.signature, 'ok');
+    else this.history.never(tx, 'nicht ausgeführt, es ist nichts abgegangen');
+    return true;
+  }
+
+  /** A bridge nobody follows any more: Relay tells how far it is. */
+  private async settleBridge(purse: Purse, tx: WalletTx): Promise<boolean> {
+    if (!tx.relay || this.bridgeView.following(tx.hash)) return false;
+    const { state } = await this.relay.status(tx.relay).catch(() => ({ state: 'unknown' as const }));
+    if (isFinal(state)) {
+      purse.history.setStatus(tx.chainId, tx.hash, state === 'success' ? 'ok' : 'failed');
+      const text = `Bridge ${state === 'success' ? 'angekommen' : state === 'refund' ? 'zurückerstattet' : 'fehlgeschlagen'}: ${tx.title}.`;
+      this.hooks.log.push(state === 'success' ? 'meldung' : 'warnung', undefined, `${text} ${tx.hash}`);
+      this.toast(text, state !== 'success');
+      return true;
+    }
+    // did the deposit ever go out?
+    if (Date.now() - tx.at < NEVER_OUT_MS) return false;
+    if (tx.chainId === SOLANA_CHAIN_ID) return tx.validUntil !== undefined && this.solanaView.botWallet.ready && (await this.solanaView.botWallet.outcome({ signature: tx.hash, lastValidBlockHeight: tx.validUntil })) === 'nothing' && purse.history.never(tx) !== undefined;
+    return tx.nonce !== undefined && (await neverOut(purse.wallet.provider(tx.chainId), purse.account.address, tx.nonce)) && purse.history.never(tx) !== undefined;
   }
 
   /**
