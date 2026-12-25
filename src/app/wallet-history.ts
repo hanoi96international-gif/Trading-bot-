@@ -1,7 +1,7 @@
 // The wallet's own transactions from the app (transfers, swaps, bridges, new positions, vaults): kept on the
 // phone, shown in the wallet card with a link to the block explorer. The bot's rebalances and compounds stay in the
 // protocol.
-import { SOLANA_RELAY_ID } from '../chains.ts';
+import { HYPERCORE_ID, SOLANA_RELAY_ID } from '../chains.ts';
 import type { KeyValueStorage } from './platform.ts';
 import type { TxWatch } from './tx.ts';
 
@@ -222,8 +222,8 @@ function isWalletTx(value: unknown): value is WalletTx {
     typeof tx.hash === 'string' &&
     [tx.also, tx.stops].every((hashes) => hashes === undefined || (Array.isArray(hashes) && hashes.every((hash) => typeof hash === 'string'))) &&
     // a transaction hash, or a signature on Solana (bridges and swaps from the Solana wallet; "rfq:": the wallet's own
-    // signature of a trade with a trader, until it is through)
-    (/^0x[0-9a-fA-F]{64}$/.test(tx.hash) || (tx.kind === 'receive' && tx.hash.startsWith(ARRIVED)) || (tx.chainId === SOLANA_RELAY_ID && /^(?:rfq:)?[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(tx.hash))) &&
+    // signature of a trade with a trader, until it is through), or the number of an action on HyperCore
+    (/^0x[0-9a-fA-F]{64}$/.test(tx.hash) || (tx.kind === 'receive' && tx.hash.startsWith(ARRIVED)) || (tx.chainId === HYPERCORE_ID && /^core-\d+$/.test(tx.hash)) || (tx.chainId === SOLANA_RELAY_ID && /^(?:rfq:)?[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(tx.hash))) &&
     (tx.kind === 'send' || tx.kind === 'receive' || tx.kind === 'swap' || tx.kind === 'position' || tx.kind === 'bridge' || tx.kind === 'vault' || tx.kind === 'claim') &&
     (tx.status === 'pending' || tx.status === 'ok' || tx.status === 'failed')
   );

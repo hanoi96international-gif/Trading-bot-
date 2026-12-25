@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { memoryStorage } from '../src/app/platform.ts';
-import { SOLANA_RELAY_ID } from '../src/chains.ts';
+import { HYPERCORE_ID, SOLANA_RELAY_ID } from '../src/chains.ts';
 import { keyLabel } from '../src/app/trader.ts';
 import { type WalletTx, WalletHistory, onRecord } from '../src/app/wallet-history.ts';
 
@@ -172,4 +172,14 @@ test('onRecord: in the list before it goes out, nobody else looks it up meanwhil
   assert.deepEqual((await run('Transaktion fehlgeschlagen: 0x1')).list, [[entry.title, 'failed', hash(1)]]);
   // nobody knows: it stays open and is looked up later
   assert.deepEqual((await run('Keine Bestätigung nach 10 Minuten: 0x1')).list, [[entry.title, 'pending', hash(1)]]);
+});
+
+test('what happened on HyperCore stays in the history (up to 2.0.0 it was thrown away when read)', () => {
+  const history = new WalletHistory(memoryStorage());
+  history.add(tx(1, { chainId: HYPERCORE_ID, kind: 'swap', title: '10 USDC → 0,2 HYPE', hash: 'core-1766600000000', status: 'ok' }));
+  history.add(tx(2, { chainId: HYPERCORE_ID, kind: 'vault', title: '10 USDC in HLP angelegt', hash: 'core-1766600000001', status: 'ok' }));
+  assert.deepEqual(history.list().map((entry) => entry.title), ['10 USDC in HLP angelegt', '10 USDC → 0,2 HYPE']);
+  // elsewhere such a hash is none
+  history.add(tx(3, { hash: 'core-5' }));
+  assert.equal(history.list().length, 2);
 });

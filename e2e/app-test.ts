@@ -4175,6 +4175,8 @@ console.log('\n=== HyperCore: HYPE in der Wallet, Bridge HyperEVM ↔ HyperCore,
   const send = core.actions.find((entry) => entry.type === 'spotSend')!;
   assert.equal(send.signer, bot.address, 'von der Wallet signiert');
   assert.equal(send.action.amount, '0.5');
+  // (up to 2.0.0 the history threw away what happened on HyperCore)
+  await until('Rückweg im Verlauf', async () => /0,5 HYPE nach HyperEVM/.test(await page.locator('main').innerText()), 15);
   ok('HyperCore-Bridge: 0,5 HYPE zurück nach HyperEVM (spotSend, von der Wallet signiert)');
 
   // the wallet card lists HYPE on HyperCore and counts it in the total

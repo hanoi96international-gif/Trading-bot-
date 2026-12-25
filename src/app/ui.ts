@@ -3874,7 +3874,7 @@ export class AppUi {
               h('button', { type: 'button', class: 'link small', onclick: () => this.replaceDialog(tx, 'cancel', history) }, 'Stoppen'),
             )
           : null,
-        explorer && tx.kind !== 'receive'
+        explorer && tx.kind !== 'receive' && !tx.hash.startsWith('rfq:')
           ? h(
               'button',
               {
