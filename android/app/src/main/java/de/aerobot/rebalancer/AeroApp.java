@@ -11,6 +11,13 @@ public final class AeroApp extends Application {
         return (AeroApp) context.getApplicationContext();
     }
 
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        // (before the first WebView of this process opens them)
+        Traces.sweep(getDir("webview", MODE_PRIVATE));
+    }
+
     /** Any thread; created on first use. */
     synchronized EngineHost host() {
         if (host == null) host = new EngineHost(this);

@@ -30,8 +30,11 @@ final class Prefs {
         return prefs(context).getBoolean("browser_benutzt", true);
     }
 
+    /** Written at once when pages open: a process killed right after must still delete what they left. */
     static void setBrowserUsed(Context context, boolean used) {
-        prefs(context).edit().putBoolean("browser_benutzt", used).apply();
+        SharedPreferences.Editor editor = prefs(context).edit().putBoolean("browser_benutzt", used);
+        // (storage full: apply keeps it in memory at least)
+        if (!used || !editor.commit()) editor.apply();
     }
 
     static boolean notificationsAsked(Context context) {
