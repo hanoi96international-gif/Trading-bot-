@@ -14,6 +14,9 @@ interface Detector {
 
 /** Pictures looked at per second: enough to be quick, few enough to keep the phone cool. */
 const LOOK_MS = 160;
+const HINT = 'Halte den QR-Code in den Rahmen: eine Adresse, ein Zahlungslink oder WalletConnect.';
+/** Without a picture for this long the user is told. */
+const LATE_MS = 10_000;
 /** Longest side of the picture jsQR gets. */
 const MAX_SIDE = 720;
 
@@ -34,6 +37,7 @@ export function cameraProblem(error: unknown): string {
 export class Scanner {
   private stream?: MediaStream;
   private timer?: ReturnType<typeof setTimeout>;
+  private late?: ReturnType<typeof setTimeout>;
   private box?: HTMLElement;
   private readonly hidden = () => {
     if (document.visibilityState === 'hidden') this.close();
@@ -50,13 +54,26 @@ export class Scanner {
     const video = h('video', { class: 'scanner-video', 'aria-label': 'Bild der Kamera' });
     video.muted = true;
     video.setAttribute('playsinline', '');
+    const hint = h('p', { class: 'scanner-hint', role: 'status' }, HINT);
+    clearTimeout(this.late);
+    this.late = setTimeout(() => (hint.textContent = 'Die Kamera liefert noch kein Bild. Schließe andere Apps, die sie benutzen, oder füge die Adresse von Hand ein.'), LATE_MS);
+    // (until the camera delivers, Android would show a large "play" sign in its place)
+    video.addEventListener(
+      'playing',
+      () => {
+        clearTimeout(this.late);
+        hint.textContent = HINT;
+        video.classList.add('on');
+      },
+      { once: true },
+    );
     const lamp = h('button', { type: 'button', class: 'secondary scanner-lamp hidden', 'aria-pressed': 'false' }, 'Licht');
     const box = h(
       'div',
       { class: 'scanner', role: 'dialog', 'aria-label': 'QR-Code scannen' },
       video,
       h('div', { class: 'scanner-frame', 'aria-hidden': 'true' }),
-      h('p', { class: 'scanner-hint' }, 'Halte den QR-Code in den Rahmen: eine Adresse, ein Zahlungslink oder WalletConnect.'),
+      hint,
       h('div', { class: 'scanner-actions' }, lamp, h('button', { type: 'button', class: 'secondary scanner-close', onclick: () => this.close() }, icon('close'), 'Schließen')),
     );
     this.box = box;
@@ -97,6 +114,7 @@ export class Scanner {
 
   close(): void {
     clearTimeout(this.timer);
+    clearTimeout(this.late);
     document.removeEventListener('visibilitychange', this.hidden);
     for (const track of this.stream?.getTracks() ?? []) track.stop();
     this.stream = undefined;

@@ -8341,6 +8341,11 @@ p.alert:has(> .icon-svg),
   width: 100%;
   height: 100%;
   object-fit: cover;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.scanner-video.on {
+  opacity: 1;
 }
 
 .scanner-frame {
