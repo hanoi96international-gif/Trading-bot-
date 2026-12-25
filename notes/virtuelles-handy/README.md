@@ -23,8 +23,8 @@ Andere Fassung: „incorrect data check“ im Code suchen, von dort zur Adler-Fu
    Bilder gibt es nicht, die ATD-Ausgabe zeichnet nichts.
 5. **Getippter Text kommt unter Last nicht ganz an** (`input text` verliert Zeichen, 23 von 30 am 24.12.2026), und `uiautomator dump` scheitert dann still: Die alte Datei vorher löschen, den Cursor mit
    einem echten Tipp ins Feld setzen, vorher und nachher zählen. Bester Zeuge ist das Protokoll der App (`AeroNative.storageGet('protokoll')`). `tippen.mjs` macht es richtig. Nie neben App-Test oder Gradle.
-6. **Startet das System immer wieder neu** („Can't find service: package“, im Protokoll `WATCHDOG KILLING SYSTEM PROCESS`), war es dem Wachhund zu langsam: `settings put global
-   system_server_watchdog_timeout_ms 900000`. Erst installieren und starten, wenn als oberste Seite nicht mehr `FallbackHome` dasteht.
+6. **Startet das System immer wieder neu** („Can't find service: package“, im Protokoll `WATCHDOG KILLING SYSTEM PROCESS`), war es dem Wachhund zu langsam: als root
+   `setprop ro.hw_timeout_multiplier 30; stop; start` (Androids Schalter für langsame Geräte, gilt schon beim Hochfahren; `settings put global system_server_watchdog_timeout_ms` greift erst danach). Erst installieren und starten, wenn als oberste Seite nicht mehr `FallbackHome` dasteht.
 7. Alles dauert 50- bis 100-mal so lange wie auf einem Handy: Skripte im Hintergrund laufen lassen und auf Texte warten, nie feste Zeiten.
 
 `browser.mjs`, `tippen.mjs`, `wallet.mjs`, `dex.mjs` und `server.mjs` hier sind die Skripte vom 24.12.2026 (Pfade ins Scratchpad anpassen).
