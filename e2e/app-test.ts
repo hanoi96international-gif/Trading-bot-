@@ -2542,7 +2542,15 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
     await until('nach dem Loslassen neu gezeichnet', drawnAnew, 10);
     assert.equal(await groupRow.evaluate((row) => row.scrollLeft), swiped, 'die Gruppen stehen auch danach noch dort');
     // a reading of the positions changes nothing on this page: it is not built anew (its many cards with logos made
-    // scrolling stutter when they were built again after every reading)
+    // scrolling stutter when they were built again after every reading). First the numbers still on their way (the APR
+    // for each range of the cards shown): they may draw it, so the page has to be quiet before it is measured.
+    let quiet = false;
+    for (let round = 0; round < 12 && !quiet; round++) {
+      await mark();
+      await page.waitForTimeout(3000);
+      quiet = !(await drawnAnew());
+    }
+    assert.ok(quiet, 'der Pool-Finder kommt zur Ruhe');
     await mark();
     const cyclesBefore: number = await page.evaluate(() => (window as any).__cycles.end);
     await page.evaluate(() => (window as any).aeroApp.onAlarm());
