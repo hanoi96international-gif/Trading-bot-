@@ -7,7 +7,7 @@ import { type AppSettings, stateKey } from './settings.ts';
 import { APPROVALS_KEY } from './approvals.ts';
 import { botStateKey, learnerKey } from './bot-runner.ts';
 import type { KeyValueStorage } from './platform.ts';
-import type { BotAction, PoolMove } from '../bots.ts';
+import type { BasketRun, BotAction, PoolMove } from '../bots.ts';
 
 export const BACKUP_AT_KEY = 'letzteSicherung';
 export const MIN_BACKUP_PASSWORD = 8;
@@ -181,18 +181,22 @@ export function settledSolana(text: string): string {
 
 /**
  * A bot's state without what it was in the middle of: a move of the pool switcher would open a position with money of
- * the wallet, a buy that waited would be sent at the price of long ago. What it only looks up (a transaction that was
+ * the wallet, a buy that waited would be sent at the price of long ago, and the rest of a basket has most likely been
+ * bought by the other phone since. What it only looks up (a transaction that was
  * out, a bridge on its way) and what it holds stays. A move left out is named in the bot's history.
  */
 export function settledBot(text: string, savedAt: number): string {
   const state = parse(text) as Record<string, unknown> | null;
   if (!state || typeof state !== 'object') return text;
-  const { move, pending: _pending, toSwap: _swaps, armedAt: _armed, trade, note: _note, ...rest } = state;
+  const { move, run, pending: _pending, toSwap: _swaps, armedAt: _armed, trade, note: _note, ...rest } = state;
   const history = Array.isArray(rest.history) ? (rest.history as BotAction[]) : [];
   const left = move as PoolMove | undefined;
   const told: BotAction[] = left
     ? [{ at: savedAt, test: false, ok: false, text: `Umzug ${left.title} war beim Sichern noch nicht fertig und wird nicht fortgesetzt. Sieh nach, ob die neue Position da ist oder die Token im Wallet liegen.` }]
     : [];
+  if ((run as BasketRun | undefined)?.parts?.some((part) => part.state === 'open')) {
+    told.push({ at: savedAt, test: false, ok: false, text: 'Ein Kauf des Korbs war beim Sichern noch nicht fertig und wird nicht fortgesetzt, damit nichts doppelt gekauft wird. Der nächste Kauf kommt zum gewohnten Termin.' });
+  }
   return JSON.stringify({
     ...rest,
     // a sale that waited goes on: it only sells what the bot still holds

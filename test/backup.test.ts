@@ -81,6 +81,17 @@ test('restoring: a bot does not go on with what it was in the middle of', () => 
   assert.deepEqual(JSON.parse(settledBot('{"trade":{"action":"exit"},"history":[]}', 1)), { history: [], trade: { action: 'exit' } });
 });
 
+test('a basket that was half bought does not go on after a restore: the other phone may have bought the rest', () => {
+  const run = (states: string[]) => ({ at: 5, parts: states.map((state) => ({ token: 'x', amount: '1', state })) });
+  const open = JSON.parse(settledBot(JSON.stringify({ run: run(['done', 'open']), nextAt: 9, parts: { x: { bought: 1 } }, history: [{ at: 1 }] }), 7));
+  assert.equal(open.run, undefined);
+  assert.deepEqual([open.nextAt, open.parts], [9, { x: { bought: 1 } }], 'its time and what it holds stay');
+  assert.match(open.history[0].text, /Korbs war beim Sichern noch nicht fertig/);
+  assert.equal(open.history.length, 2);
+  // all of it bought: nothing to tell
+  assert.equal(JSON.parse(settledBot(JSON.stringify({ run: run(['done']), history: [] }), 7)).history.length, 0);
+});
+
 test('states that cannot be read stay as they are', () => {
   assert.equal(settledBot('kaputt', 1), 'kaputt');
   assert.equal(settledState('kaputt'), 'kaputt');
