@@ -3181,6 +3181,7 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   await closedMeanwhile();
   await until('Abbruch auch nach dem Neustart erkannt', async () => /abgebrochen, nichts gesendet/.test(await taken.innerText().catch(() => '')), 30);
   assert.equal(await usdcToken.balanceOf(friend), friendBefore, 'wieder nichts angekommen');
+  await until('Guthaben nach dem Neustart gelesen', async () => /Stand \d/.test(await sideCard.innerText()), 60);
   ok('App zu, während ein Tausch oder ein Abbruch auf seinen Block wartet: Der Verlauf zeigt ihn als „läuft“ und nach dem Neustart, was wirklich geschah');
 
   // its key only after fingerprint or PIN; renamed and taken out of the app again
