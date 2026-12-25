@@ -4184,7 +4184,20 @@ test('bot runner: the app ends while money goes into a vault: found by its recei
     assert.equal(state.inFlight, undefined);
     assert.equal(bot.kind === 'yield' ? state.vault!.shares : state.portfolio!.cash!.shares, inside.toString(), 'its own shares');
     assert.ok(world.messages.some((text) => /ging durch/.test(text)));
+    assert.equal(world.history.at(-1)!.kind, 'vault');
   }
+});
+
+test('bot runner: the app ends after the approval, before the money goes into a vault: certain that nothing went in', async () => {
+  const world = makeWorld([dca({ amount: '50', everyHours: 24, maxTradeUsd: 100, maxDayUsd: 200 })]);
+  const state = world.runner.state('bot-dca-1');
+  // one transaction (the approval) is in a block, no hash of the deposit was ever kept
+  world.nonce = 1;
+  state.inFlight = { at: now, chainId: '8453', title: '500 USDC in Steak USDC parken', usd: 500, limited: true, nonce: 0, tx: { last: [] } };
+  await world.runner.run();
+  assert.equal(state.inFlight, undefined);
+  assert.ok(!world.messages.some((text) => /Unklar/.test(text)));
+  assert.equal(world.sent.length, 1, 'the bot goes on at once');
 });
 
 test('bot runner: the swap of a reward whose app ended is found by its receipt and never done twice', async () => {

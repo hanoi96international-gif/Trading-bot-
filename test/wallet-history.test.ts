@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { memoryStorage } from '../src/app/platform.ts';
 import { SOLANA_RELAY_ID } from '../src/chains.ts';
 import { keyLabel } from '../src/app/trader.ts';
-import { type WalletTx, WalletHistory } from '../src/app/wallet-history.ts';
+import { type WalletTx, WalletHistory, onRecord } from '../src/app/wallet-history.ts';
 
 const hash = (n: number) => `0x${n.toString(16).padStart(64, '0')}`;
 const tx = (n: number, patch: Partial<WalletTx> = {}): WalletTx => ({
@@ -142,4 +142,34 @@ test('a bridge whose money arrived is done, whether Relay said so or not', () =>
   assert.deepEqual(history.list()[0]!.relay, { requestId: '0x1' });
   assert.equal(history.landed('10', undefined, tx(1).at + 1000), true);
   assert.equal(history.list()[0]!.status, 'ok');
+});
+
+test('onRecord: in the list before it goes out, nobody else looks it up meanwhile, then with its end', async () => {
+  const entry = { chainId: '8453', kind: 'position' as const, title: 'Position WETH/USDC anlegen', detail: 'Uniswap V3 0,05 %', dex: 'uniswap-v3' };
+  const run = async (end: 'ok' | string) => {
+    const history = new WalletHistory(memoryStorage());
+    const seen: unknown[] = [];
+    const result = await onRecord(
+      history,
+      entry,
+      async (watch) => {
+        seen.push(history.list().length);
+        watch.signed?.(hash(1), 7);
+        seen.push(history.list().map((item) => [item.status, item.nonce, item.dex]), history.waiting.has(hash(1)));
+        // sent again with higher fees: the same entry
+        watch.signed?.(hash(2), 7);
+        seen.push(history.list().length, history.list()[0]!.also);
+        if (end !== 'ok') throw new Error(end);
+        return hash(2);
+      },
+      (mined) => ({ title: 'Position #5 WETH/USDC angelegt', detail: entry.detail, hash: mined }),
+    ).catch((error: Error) => error.message);
+    assert.deepEqual(seen, [0, [['pending', 7, 'uniswap-v3']], true, 1, [hash(2)]]);
+    assert.equal(history.waiting.size, 0);
+    return { result, list: history.list().map((item) => [item.title, item.status, item.hash]) };
+  };
+  assert.deepEqual(await run('ok'), { result: hash(2), list: [['Position #5 WETH/USDC angelegt', 'ok', hash(2)]] });
+  assert.deepEqual((await run('Transaktion fehlgeschlagen: 0x1')).list, [[entry.title, 'failed', hash(1)]]);
+  // nobody knows: it stays open and is looked up later
+  assert.deepEqual((await run('Keine Bestätigung nach 10 Minuten: 0x1')).list, [[entry.title, 'pending', hash(1)]]);
 });

@@ -44,6 +44,9 @@ const LANDING_MS = 3 * 60 * 60_000;
 const ARRIVED = 'eingang-';
 
 export class WalletHistory {
+  /** Transactions somebody waits for right now: nobody else looks up their end (`settlePending` in ui.ts). */
+  readonly waiting = new Set<string>();
+
   constructor(
     private readonly storage: KeyValueStorage,
     /** Each new entry (the ledger names its transaction after it). */
@@ -194,6 +197,7 @@ export async function onRecord<T>(
   try {
     const result = await work({
       signed: (hash, nonce) => {
+        if (first === undefined) history.waiting.add(hash);
         history.sent({ ...entry, at: Date.now(), hash, status: 'pending', nonce }, first);
         first ??= hash;
       },
@@ -204,6 +208,8 @@ export async function onRecord<T>(
     // clear that it did not go through; without a confirmation it stays open and is looked up
     if (first !== undefined && !/Keine Bestätigung/.test((error as Error).message)) history.setStatus(entry.chainId, first, 'failed');
     throw error;
+  } finally {
+    if (first !== undefined) history.waiting.delete(first);
   }
 }
 

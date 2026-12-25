@@ -563,14 +563,17 @@ interface StepContext {
 }
 
 /** What a bot would do: worked out with the prices of now, sent by `run`. */
-/** Watches one transaction for the bot's record in flight. */
-const keepTx = (keep: KeepSigned, more: Pick<BotInFlight, 'parked' | 'claimed'> = {}, first?: () => void): TxWatch => ({
-  signed: (hash, nonce) => {
-    first?.();
-    keep({ tx: (kept) => Object.assign(kept, { last: [...kept.last, hash], nonce }), ...more });
-  },
-  refused: (hash) => keep({ tx: (kept) => void (kept.last = kept.last.filter((each) => each !== hash)) }),
-});
+/** Watches one transaction for the bot's record in flight. Called before anything goes out: no hash then means that at most an approval did. */
+const keepTx = (keep: KeepSigned, more: Pick<BotInFlight, 'parked' | 'claimed'> = {}, first?: () => void): TxWatch => {
+  keep({ tx: () => undefined, ...more });
+  return {
+    signed: (hash, nonce) => {
+      first?.();
+      keep({ tx: (kept) => Object.assign(kept, { last: [...kept.last, hash], nonce }) });
+    },
+    refused: (hash) => keep({ tx: (kept) => void (kept.last = kept.last.filter((each) => each !== hash)) }),
+  };
+};
 
 /** The transactions of a swap, kept before each goes out. */
 type KeptSwap = Pick<NonNullable<BotInFlight['swap']>, 'first' | 'last' | 'nonce'>;
@@ -6198,7 +6201,7 @@ export class BotRunner {
       state.inFlight = undefined;
       if (became.how === 'half') return this.bookUnclear(bot, state, flight, `„${flight.title}“: ${HALF_TEXT} Es zählt fürs Tageslimit.`, now);
       if (became.how !== 'unclear') {
-        const why = became.how === 'failed' ? 'ist auf der Chain gescheitert (bezahlt wurde nur das Gas)' : 'ging nicht raus (die App endete, bevor er gesendet war)';
+        const why = became.how === 'failed' ? 'ist auf der Chain gescheitert (bezahlt wurde nur das Gas)' : 'ging nicht raus (die App endete vorher)';
         this.log(bot, 'info', `„${flight.title}“ ${why}; der Bot macht normal weiter.`);
         return true;
       }
@@ -6346,7 +6349,8 @@ export class BotRunner {
     state.lastError = undefined;
     const text = `„${flight.title}“ ging durch (die App wurde vor der Bestätigung beendet).`;
     recordAction(state, { at: now, test: false, ok: true, text, usd: flight.usd, chainId: flight.chainId, hash });
-    this.hooks.history.add({ at: flight.at, chainId: flight.chainId, kind: 'swap', title: flight.title, detail: BOT_KIND_NAMES[bot.kind], hash, status: 'ok' });
+    const kind = flight.claimed ? 'claim' : flight.parked || bot.kind === 'yield' ? 'vault' : 'swap';
+    this.hooks.history.add({ at: flight.at, chainId: flight.chainId, kind, title: flight.title, detail: BOT_KIND_NAMES[bot.kind], hash, status: 'ok' });
     state.note = text;
     this.tell(bot, text);
     // booked: the next look is a new one

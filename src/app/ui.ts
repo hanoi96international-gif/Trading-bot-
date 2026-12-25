@@ -3740,7 +3740,7 @@ export class AppUi {
   /** What was on its way when the app was closed or stopped waiting: its outcome is looked up. */
   private async settlePending(purse: Purse): Promise<void> {
     for (const tx of purse.history.list()) {
-      if (tx.status !== 'pending' || this.watched.has(tx.hash)) continue;
+      if (tx.status !== 'pending' || this.watched.has(tx.hash) || purse.history.waiting.has(tx.hash)) continue;
       try {
         if (tx.kind === 'bridge' ? await this.settleBridge(purse, tx) : tx.chainId === SOLANA_CHAIN_ID ? await this.settleSolana(tx) : /^0x/.test(tx.hash) && (await this.settleOne(purse, purse.history, tx))) this.update();
       } catch {
@@ -4480,6 +4480,7 @@ export class AppUi {
         signed: (hash, step, nonce) => {
           if (step === 'first') return;
           number = nonce;
+          if (first === undefined) purse.history.waiting.add(hash);
           purse.history.sent(entry(hash, titled(`≈ ${amountOut(plan.quoteOut)}`)), first);
           first ??= hash;
           this.update();
@@ -4492,8 +4493,10 @@ export class AppUi {
     } catch (error) {
       // clear that nothing was swapped; without a confirmation its end is looked up
       if (first && !/Keine Bestätigung/.test((error as Error).message)) purse.history.setStatus(plan.chainId, first, 'failed');
-      else if (first) void this.settlePending(purse);
       throw error;
+    } finally {
+      // (its end is looked up from now on if it is still open)
+      if (first) purse.history.waiting.delete(first);
     }
   }
 
