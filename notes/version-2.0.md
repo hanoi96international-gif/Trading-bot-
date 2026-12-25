@@ -105,7 +105,7 @@ Alles gelesen, was Schlüssel und Geld anfasst: Konten, Tresor (Android und Web)
 ## Letzter Durchgang vor dem Release (25.12.2026, „Es muss alles schnell und komplett flüssig und fehlerfrei laufen“)
 
 - **Tempo:** Gemessen mit allen Bots und Positionen, Prozessor auf ein Sechstel. Ein Reiterwechsel baute alle Karten auf einmal, auch zwanzig unter dem Bildschirm: Bots 490 ms, Positionen 397, Pools 357. Seit
-  `stages.ts` kommt zuerst, was man sieht: 231, 217, 138. Scrollen durchgehend 60 Bilder je Sekunde. Der App-Test misst das ab jetzt mit. Ein Geldeingang baute den Pool-Finder neu auf, obwohl er kein Guthaben zeigt.
+  `stages.ts` kommt zuerst, was man sieht: 89, 128, 207 (Endstand; 1.70.2 brauchte 301, 260, 397). Scrollen durchgehend 60 Bilder je Sekunde. Der App-Test misst das ab jetzt mit. Ein Geldeingang baute den Pool-Finder neu auf, obwohl er kein Guthaben zeigt.
 - **Wallet-Browser:** Der Schutz kostet 1 ms beim Laden und 0,1 ms je Taste, der Vergleich mit 480.000 Betrugsseiten 0,0007 ms je Anfrage. Beim Öffnen wartete er bis zu 2,5 s auf das Löschen, auch wenn beim
   Schließen schon alles weg war. Zurück blieb der Name besuchter Seiten in einem Protokoll der WebView („Session Storage“), nach hartem Beenden auch der Zwischenspeicher: `Traces.java` räumt das beim nächsten
   Start weg (am vollständigen Android 14 nachgesehen: keine Datei mit dem Namen der Seite mehr).
