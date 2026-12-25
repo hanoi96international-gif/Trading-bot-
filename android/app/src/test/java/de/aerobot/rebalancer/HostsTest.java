@@ -18,6 +18,16 @@ public class HostsTest {
     }
 
     @Test
+    public void anUnreachablePageIsSaidInWords() {
+        for (int code : new int[] {-1, -2, -5, -6, -7, -8, -9, -11, -15}) {
+            String text = Hosts.whyNot(code, "a.example");
+            assertTrue(text, text.contains("a.example") && text.endsWith("."));
+            assertFalse(text, text.contains("ERR") || text.contains("net::"));
+        }
+        assertTrue(Hosts.whyNot(-2, "a.example").contains("gibt es nicht"));
+    }
+
+    @Test
     public void listedWithAllNamesAbove() {
         long[] bad = list("evil.org", "aero.pages.dev");
         for (String host : new String[] {"evil.org", "EVIL.org.", "app.evil.org", "a.b.evil.org", "aero.pages.dev"}) assertTrue(host, Hosts.listed(bad, host));

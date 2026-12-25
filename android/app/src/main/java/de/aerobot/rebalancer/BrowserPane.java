@@ -149,6 +149,8 @@ final class BrowserPane {
     private AlertDialog dialog;
     private int dialogId;
     private boolean warning;
+    /** The page did not answer: that is no block, nothing is wrong with it. */
+    private boolean silent;
     private String inpage;
     private String guard;
 
@@ -623,7 +625,7 @@ final class BrowserPane {
             Uri page = request.getUrl();
             pageHost = page.getHost() == null ? "" : page.getHost();
             pageUrl = page.toString();
-            block("Seite nicht erreichbar", pageHost + " antwortet nicht (" + error.getDescription() + "). Prüfe die Adresse und deine Verbindung.");
+            block("Seite nicht erreichbar", Hosts.whyNot(error.getErrorCode(), pageHost));
         }
 
         @Override
@@ -713,7 +715,8 @@ final class BrowserPane {
         Button leave = textButton(activity, "Zurück", ACCENT);
         leave.setOnClickListener(v -> leaveBlocked());
         boolean waits = title.startsWith("Noch nicht");
-        if (waits) {
+        silent = title.startsWith("Seite nicht");
+        if (waits || silent) {
             sign.setImageTintList(ColorStateList.valueOf(WARNING));
             box.setBackgroundColor(BACKGROUND);
         }
@@ -739,6 +742,7 @@ final class BrowserPane {
         if (blocked != null && stage != null) stage.removeView(blocked);
         blocked = null;
         held = false;
+        silent = false;
         if (web != null) web.setVisibility(View.VISIBLE);
     }
 
@@ -845,9 +849,9 @@ final class BrowserPane {
         boolean good = !pending && !pageUrl.isEmpty() && hasWallet(Uri.parse(pageUrl));
         address.setText(pageHost.startsWith("www.") ? pageHost.substring(4) : pageHost);
         boolean open = !good && FraudList.count() == 0;
-        state.setText(held ? "wartet auf die Betrugsliste" : blocked != null ? "gesperrt" : pending ? "lädt …" : good ? "Wallet: " + (account.isEmpty() ? "verbunden" : account) : open ? "ohne Wallet, nicht geprüft" : "ohne Wallet");
-        state.setTextColor(held || (open && !pending && blocked == null) ? WARNING : blocked != null ? BAD : good ? GOOD : MUTED);
-        shield.setImageTintList(ColorStateList.valueOf(held ? WARNING : blocked != null ? BAD : good ? GOOD : MUTED));
+        state.setText(held ? "wartet auf die Betrugsliste" : silent ? "nicht erreichbar" : blocked != null ? "gesperrt" : pending ? "lädt …" : good ? "Wallet: " + (account.isEmpty() ? "verbunden" : account) : open ? "ohne Wallet, nicht geprüft" : "ohne Wallet");
+        state.setTextColor(held || silent || (open && !pending && blocked == null) ? WARNING : blocked != null ? BAD : good ? GOOD : MUTED);
+        shield.setImageTintList(ColorStateList.valueOf(held || silent ? WARNING : blocked != null ? BAD : good ? GOOD : MUTED));
         offer.setVisibility(good || pending || blocked != null || pageUrl.isEmpty() ? View.GONE : View.VISIBLE);
         boolean starred = stars.contains(pageUrl);
         star.setImageResource(starred ? R.drawable.ic_browser_star_on : R.drawable.ic_browser_star);
@@ -945,7 +949,8 @@ final class BrowserPane {
         boolean good = hasWallet(page);
         StringBuilder text = new StringBuilder();
         SslCertificate paper = web == null || blocked != null ? null : web.getCertificate();
-        if (blocked != null) text.append("Gesperrt: Diese Seite öffnet der Browser nicht.\n\n");
+        if (silent) text.append("Nicht erreichbar: Die Seite hat nicht geantwortet.\n\n");
+        else if (blocked != null) text.append("Gesperrt: Diese Seite öffnet der Browser nicht.\n\n");
         else if (paper != null) text.append("Verbindung: verschlüsselt. Zertifikat für ").append(paper.getIssuedTo().getCName())
                 .append(", geprüft von ").append(paper.getIssuedBy().getOName()).append(".\n\n");
         int count = FraudList.count();

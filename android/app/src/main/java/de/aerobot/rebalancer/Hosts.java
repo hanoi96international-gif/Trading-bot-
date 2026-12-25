@@ -12,6 +12,24 @@ import java.util.Set;
 final class Hosts {
     private Hosts() {}
 
+    /** Why a page did not open, in words, with what helps. `code`: WebViewClient.ERROR_… (no Android here: tested on the build machine). */
+    static String whyNot(int code, String host) {
+        switch (code) {
+            case -2:
+                return host + " gibt es nicht, oder das Handy hat gerade kein Internet. Prüfe die Adresse und deine Verbindung.";
+            case -8:
+                return host + " hat zu lange nicht geantwortet. Lade die Seite später noch einmal.";
+            case -9:
+                return host + " leitet endlos im Kreis weiter. Das liegt an der Seite.";
+            case -11:
+                return "Mit " + host + " kam keine sichere Verbindung zustande. In einem offenen WLAN hilft oft mobiles Netz.";
+            case -15:
+                return host + " nimmt gerade keine weiteren Anfragen an. Lade die Seite später noch einmal.";
+            default:
+                return host + " antwortet nicht. Prüfe die Adresse und deine Verbindung.";
+        }
+    }
+
     /**
      * Companies that follow people over many sites. A page works without them. (Not blocked as the page itself.) Services
      * a page asks what it may show before it starts (statsig, posthog, consent windows) are left out on purpose.
