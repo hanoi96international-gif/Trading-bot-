@@ -716,8 +716,14 @@ export class AppUi {
     this.zaps = new ZapQueue({
       storage: platform.storage,
       prepareSwap: (request) => this.trader.prepareSwap(request),
-      swap: (plan, progress) => this.trader.swap(plan, progress),
-      unwrapNative: (chainId, amount, progress) => this.trader.unwrapNative(chainId, amount, progress),
+      swap: (plan, progress, sent) => this.trader.swap(plan, progress, sent),
+      unwrapNative: (chainId, amount, progress, sent) => this.trader.unwrapNative(chainId, amount, progress, sent),
+      outcome: async (chainId, hashes) => {
+        const provider = this.wallet.provider(chainId);
+        const receipts = await Promise.all(hashes.map((hash) => provider.getTransactionReceipt(hash)));
+        const receipt = receipts.find((each) => each !== null);
+        return receipt && { hash: receipt.hash, ok: receipt.status === 1 };
+      },
       wrappedGas: (chainId) => this.trader.wrappedGasToken(chainId),
       balanceOf: (chainId, token) => this.trader.walletBalance(chainId, token),
       // without the engine nothing is sent (no wallet yet, or it was just removed)
@@ -4415,7 +4421,8 @@ export class AppUi {
     const entry = (hash: string, title: string): WalletTx => ({ at: Date.now(), chainId: plan.chainId, kind: 'swap', title, detail, hash, status: 'ok' });
     let first: string | undefined;
     try {
-      const { received, swapHash } = await purse.trader.swap(plan, progress, (hash) => {
+      const { received, swapHash } = await purse.trader.swap(plan, progress, (hash, step) => {
+        if (step === 'first') return;
         purse.history.sent(entry(hash, titled(`≈ ${amountOut(plan.quoteOut)}`)), first);
         first ??= hash;
         this.update();

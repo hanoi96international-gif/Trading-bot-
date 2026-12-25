@@ -6,7 +6,7 @@ import { parseUnits } from 'ethers';
 import type { PositionPayout } from '../src/app/engine.ts';
 import { memoryStorage } from '../src/app/platform.ts';
 import type { SwapPlan, SwapRequest, TokenRef } from '../src/app/trader.ts';
-import { ZAP_MAX_TRIES, type ZapHost, ZapQueue, zapProblem } from '../src/app/zap.ts';
+import { ZAP_MAX_TRIES, type ZapHost, type ZapJob, ZapQueue, zapProblem } from '../src/app/zap.ts';
 
 const USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
 const WETH = '0x4200000000000000000000000000000000000006';
@@ -29,6 +29,10 @@ interface Fake {
   balances: Map<string, bigint>;
   busy: { value: boolean };
   fail: { left: number };
+  /** The app is closed after the swap went out: `steps` are told, nothing comes back. */
+  closed?: ('first' | 'last')[];
+  /** What the chain says about a transaction. */
+  receipts: Map<string, boolean>;
 }
 
 function plan(request: SwapRequest, gasUsd = 0.05, loss = 0): SwapPlan {
@@ -79,6 +83,7 @@ function fake(options: { gasUsd?: number; loss?: number } = {}): Fake {
     ]),
     busy: { value: false },
     fail: { left: 0 },
+    receipts: new Map(),
     host: undefined as unknown as ZapHost,
   };
   f.host = {
@@ -87,7 +92,12 @@ function fake(options: { gasUsd?: number; loss?: number } = {}): Fake {
       f.requests.push(request);
       return plan(request, options.gasUsd, options.loss);
     },
-    swap: async (swapPlan) => {
+    swap: async (swapPlan, _progress, sent) => {
+      if (f.closed) {
+        f.swaps.push(swapPlan);
+        for (const step of f.closed) sent(`0x${step}${f.swaps.length}`, step);
+        return new Promise(() => undefined);
+      }
       if (f.fail.left > 0) {
         f.fail.left--;
         throw new Error('execution reverted: Too little received');
@@ -98,6 +108,10 @@ function fake(options: { gasUsd?: number; loss?: number } = {}): Fake {
     unwrapNative: async (_chainId, amount) => {
       f.unwraps.push(amount);
       return '0xunwrap';
+    },
+    outcome: async (_chainId, hashes) => {
+      const hash = hashes.find((each) => f.receipts.has(each));
+      return hash === undefined ? undefined : { hash, ok: f.receipts.get(hash)! };
     },
     wrappedGas: async () => TOKENS[WETH],
     balanceOf: async (_chainId, token) => f.balances.get(token) ?? 0n,
@@ -188,7 +202,7 @@ test('a token worth less than twice its gas, or a way that loses too much, stays
   queue.add(payout(USDC, [{ address: AERO, amount: parseUnits('40', 18).toString() }]));
   await queue.run();
   assert.equal(cheap.swaps.length, 0);
-  assert.match(cheap.logs.join('\n'), /bleibt im Wallet: weniger wert \(20\.00 \$\) als das Doppelte des Gases \(15\.00 \$\)/);
+  assert.match(cheap.logs.join('\n'), /bleibt im Wallet: weniger wert \(20,00 \$\) als das Doppelte des Gases \(15,00 \$\)/);
   assert.deepEqual(queue.list(), [], 'nothing more to do');
 
   const thin = fake({ loss: 0.05 });
@@ -242,4 +256,72 @@ test('zapProblem passes a swap without prices (the minimum of the trader protect
   const without = { ...plan(request), usdIn: undefined, usdOut: undefined };
   assert.equal(zapProblem(without, parseUnits('1', 18), 18), undefined);
   assert.equal(zapProblem(plan(request), parseUnits('1', 18), 18), undefined);
+});
+
+/** Runs the queue until its swap is out, then "closes" the app: a new queue over the same storage goes on. */
+async function closedDuring(f: Fake, steps: ('first' | 'last')[]): Promise<ZapQueue> {
+  const queue = new ZapQueue(f.host);
+  queue.add(payout(USDC, [{ address: AERO, amount: parseUnits('40', 18).toString() }]));
+  f.closed = steps;
+  void queue.run();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  f.closed = undefined;
+  assert.equal(f.swaps.length, 1);
+  return new ZapQueue(f.host);
+}
+
+test('an app closed while a swap was on its way looks up what became of it and never swaps twice', async () => {
+  const f = fake();
+  const queue = await closedDuring(f, ['last']);
+  // not in a block yet: it waits, however often it is asked
+  await queue.run();
+  await queue.run();
+  assert.equal(f.swaps.length, 1);
+  assert.equal(queue.list().length, 1);
+  // the wallet still holds 500 AERO of its own: they are not touched
+  f.receipts.set('0xlast1', true);
+  await queue.run();
+  assert.equal(f.swaps.length, 1);
+  assert.deepEqual(queue.list(), []);
+  assert.equal(f.swapped.length, 1);
+  assert.match(f.swapped[0]!, /^40 AERO → ≈ /);
+});
+
+test('a swap the chain refused after the app was closed is tried again', async () => {
+  const f = fake();
+  const queue = await closedDuring(f, ['last']);
+  f.receipts.set('0xlast1', false);
+  await queue.run();
+  assert.equal(f.swaps.length, 2);
+  assert.deepEqual(queue.list(), []);
+});
+
+test('the first of two swaps went through, then the app was closed: said, and the wallet\'s own tokens stay', async () => {
+  const f = fake();
+  const queue = await closedDuring(f, ['first']);
+  f.receipts.set('0xfirst1', true);
+  await queue.run();
+  assert.equal(f.swaps.length, 1);
+  assert.deepEqual(queue.list(), []);
+  assert.match(f.notes.at(-1)!.title, /zur Hälfte/);
+  // both went out and the second was refused: the same
+  const g = fake();
+  const other = await closedDuring(g, ['first', 'last']);
+  g.receipts.set('0xfirst1', true);
+  g.receipts.set('0xlast1', false);
+  await other.run();
+  assert.equal(g.swaps.length, 1);
+  assert.match(g.notes.at(-1)!.title, /zur Hälfte/);
+});
+
+test('a swap that never gets into a block is left alone after half an hour, and said', async () => {
+  const f = fake();
+  const queue = await closedDuring(f, ['last']);
+  const stored = JSON.parse(f.host.storage.get('zapQueue')!) as ZapJob[];
+  stored[0]!.tokens[0]!.sent!.at -= 31 * 60_000;
+  f.host.storage.set('zapQueue', JSON.stringify(stored));
+  await queue.run();
+  assert.equal(f.swaps.length, 1);
+  assert.deepEqual(queue.list(), []);
+  assert.match(f.notes.at(-1)!.title, /unklar/);
 });

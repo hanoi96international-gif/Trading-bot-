@@ -3,6 +3,7 @@
 // done, so an app closed in between finishes them at its next start.
 import { formatAmount } from './wallet-home.ts';
 import { formatUnits, getAddress } from 'ethers';
+import { dollarText, percentText } from '../bots.ts';
 import type { PositionPayout } from './engine.ts';
 import type { KeyValueStorage } from './platform.ts';
 import type { Progress, SwapPlan, SwapRequest, TokenRef } from './trader.ts';
@@ -16,6 +17,8 @@ const GAS_FACTOR = 2;
 export const ZAP_MAX_LOSS_PERCENT = 3;
 /** Slippage of the swaps (percent). */
 const ZAP_SLIPPAGE = 1;
+/** A swap without a block for this long is left alone: whether it still comes is not known. */
+const UNCLEAR_MS = 30 * 60_000;
 /** A job older than this is dropped (the wallet changed a lot since). */
 const MAX_AGE_MS = 7 * 24 * 60 * 60_000;
 
@@ -28,6 +31,11 @@ export interface ZapToken {
   /** Swapped, skipped or given up: nothing more to do. */
   done?: boolean;
   tries?: number;
+  /**
+   * Its swap went out (every version of it, and the first of two swaps) and nobody has seen its outcome yet: an app
+   * closed at that moment looks it up instead of swapping again, which would take other money of the wallet.
+   */
+  sent?: { at: number; title: string; way: string; first: string[]; last: string[] };
 }
 
 export interface ZapJob {
@@ -46,8 +54,10 @@ export interface ZapJob {
 export interface ZapHost {
   storage: KeyValueStorage;
   prepareSwap(request: SwapRequest): Promise<SwapPlan>;
-  swap(plan: SwapPlan, progress: Progress): Promise<{ swapHash: string; received: bigint }>;
-  unwrapNative(chainId: string, amount: bigint, progress: Progress): Promise<string>;
+  swap(plan: SwapPlan, progress: Progress, sent: (hash: string, step: 'first' | 'last') => void): Promise<{ swapHash: string; received: bigint }>;
+  unwrapNative(chainId: string, amount: bigint, progress: Progress, sent: (hash: string) => void): Promise<string>;
+  /** The one of these transactions that got into a block (undefined: none yet). */
+  outcome(chainId: string, hashes: readonly string[]): Promise<{ hash: string; ok: boolean } | undefined>;
   wrappedGas(chainId: string): Promise<TokenRef | undefined>;
   balanceOf(chainId: string, token: string): Promise<bigint>;
   /** A rebalance (or another operation) of a position on the chain is open: its tokens lie in the wallet. */
@@ -118,9 +128,13 @@ export class ZapQueue {
       const done: string[] = [];
       for (const token of job.tokens) {
         if (token.done) continue;
+        const keep = () => this.update(job.id, (stored) => ({ ...stored, tokens: job.tokens }));
         try {
-          const result = await this.swapOne(job, token);
+          const before = token.sent && (await this.sentBefore(job, token, token.sent));
+          if (before === 'wait') continue;
+          const result = before?.done ? before.title : await this.swapOne(job, token, keep);
           token.done = true;
+          delete token.sent;
           if (result) done.push(result);
         } catch (error) {
           token.tries = (token.tries ?? 0) + 1;
@@ -136,7 +150,7 @@ export class ZapQueue {
           }
         }
         // each token is saved at once: a swap that went through is never sent twice
-        this.update(job.id, (stored) => ({ ...stored, tokens: job.tokens }));
+        keep();
       }
       if (job.tokens.every((token) => token.done)) {
         this.update(job.id, () => undefined);
@@ -145,8 +159,32 @@ export class ZapQueue {
     }
   }
 
+  /** What became of a swap that went out before the app was closed (or stopped waiting): done, to be tried again, or still open. */
+  private async sentBefore(job: ZapJob, token: ZapToken, sent: NonNullable<ZapToken['sent']>): Promise<'wait' | { done: boolean; title?: string }> {
+    const last = sent.last.length ? await this.host.outcome(job.chainId, sent.last) : undefined;
+    if (last?.ok) {
+      this.host.swapped(job, sent.title, sent.way, last.hash);
+      this.host.log('meldung', `${job.position}: ${sent.title} (${sent.way}): ${last.hash}`);
+      return { done: true, title: sent.title };
+    }
+    const first = sent.first.length ? await this.host.outcome(job.chainId, sent.first) : undefined;
+    if (first?.ok && (last || !sent.last.length)) {
+      // the token itself is gone already: a new swap would take what the wallet held of it before
+      this.host.notify('Conan Money: Tausch nur zur Hälfte', `${token.symbol} aus ${job.position}: Der erste von zwei Schritten ist durch, der zweite nicht. Der Token dazwischen liegt im Wallet; tausche ihn im Reiter Swap weiter.`);
+      return { done: true };
+    }
+    // refused by the chain: nothing moved
+    if (last || (first && !sent.last.length)) {
+      delete token.sent;
+      return { done: false };
+    }
+    if (Date.now() - sent.at < UNCLEAR_MS) return 'wait';
+    this.host.notify('Conan Money: Tausch unklar', `${token.symbol} aus ${job.position}: Der Tausch ging hinaus, steht aber in keinem Block. Damit nichts zweimal getauscht wird, versucht die App ihn nicht noch einmal. Sieh im Wallet nach.`);
+    return { done: true };
+  }
+
   /** Swaps one token of a job; returns what it brought for the message (undefined: nothing to swap). */
-  private async swapOne(job: ZapJob, token: ZapToken): Promise<string | undefined> {
+  private async swapOne(job: ZapJob, token: ZapToken, keep: () => void): Promise<string | undefined> {
     const { chainId } = job;
     const balance = await this.host.balanceOf(chainId, token.address);
     const wanted = BigInt(token.amount);
@@ -154,13 +192,18 @@ export class ZapQueue {
     if (amount <= 0n) return undefined;
     const progress: Progress = (text) => this.host.log('info', text);
     const human = `${formatAmount(amount, token.decimals)} ${token.symbol}`;
+    const onItsWay = (title: string, way: string) => (hash: string, step: 'first' | 'last' = 'last') => {
+      token.sent ??= { at: Date.now(), title, way, first: [], last: [] };
+      token.sent[step].push(hash);
+      keep();
+    };
     if (job.to !== 'native' && job.to === token.address) return undefined; // already the token wanted
     if (job.to === 'native') {
       const weth = await this.host.wrappedGas(chainId);
       if (weth && weth.address === token.address) {
         // the wrapped gas coin is the gas coin: unwrapped 1:1, no swap
-        const hash = await this.host.unwrapNative(chainId, amount, progress);
         const title = `${human} → ${this.host.gasSymbol(chainId)}`;
+        const hash = await this.host.unwrapNative(chainId, amount, progress, onItsWay(title, 'umgewandelt'));
         this.host.swapped(job, title, 'umgewandelt', hash);
         this.host.log('meldung', `${job.position}: ${title} umgewandelt: ${hash}`);
         return title;
@@ -178,8 +221,8 @@ export class ZapQueue {
       this.host.log('warnung', `${human} aus ${job.position} bleibt im Wallet: ${problem}.`);
       return undefined;
     }
-    const result = await this.host.swap(plan, progress);
     const decimalsOut = plan.nativeOut ? 18 : plan.tokenOut.decimals;
+    const result = await this.host.swap(plan, progress, onItsWay(`${human} → ≈ ${formatAmount(plan.quoteOut, decimalsOut)} ${plan.symbolOut}`, plan.wayLabel));
     const title = `${human} → ${formatAmount(result.received, decimalsOut)} ${plan.symbolOut}`;
     this.host.swapped(job, title, plan.wayLabel, result.swapHash);
     this.host.log('meldung', `${job.position}: ${title} (${plan.wayLabel}): ${result.swapHash}`);
@@ -221,11 +264,11 @@ export function zapProblem(plan: SwapPlan, amount: bigint, decimals: number): st
   const decimalsOut = plan.nativeOut ? 18 : plan.tokenOut.decimals;
   const valueOut = plan.usdOut === undefined ? undefined : Number(formatUnits(plan.quoteOut, decimalsOut)) * plan.usdOut;
   if (valueIn !== undefined && best?.gasUsd !== undefined && valueIn < GAS_FACTOR * best.gasUsd) {
-    return `weniger wert (${valueIn.toFixed(2)} $) als das Doppelte des Gases (${best.gasUsd.toFixed(2)} $)`;
+    return `weniger wert (${dollarText(valueIn)}) als das Doppelte des Gases (${dollarText(best.gasUsd)})`;
   }
   if (valueIn !== undefined && valueOut !== undefined && valueIn > 0 && valueOut < valueIn * (1 - ZAP_MAX_LOSS_PERCENT / 100)) {
     const loss = ((valueIn - valueOut) / valueIn) * 100;
-    return `der beste Weg (${plan.wayLabel}) brächte ${loss.toFixed(1)} % weniger als den Wert`;
+    return `der beste Weg (${plan.wayLabel}) brächte ${percentText(Math.round(loss * 10) / 10)} weniger als den Wert`;
   }
   return undefined;
 }
