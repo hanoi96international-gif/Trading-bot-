@@ -29,11 +29,11 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (25.12.2026, released ist 1.70.2, 2.0.0 in Prüfung)
+## Stand und offene Punkte (25.12.2026, released ist 2.0.0)
 
-### Übergabe (25.12.2026, sechsunddreißigster Stand): hier anfangen
+### Übergabe (25.12.2026, siebenunddreißigster Stand): hier anfangen
 
-**Stand:** Auf `main` ist 1.70.2 (versionCode 103). Auf dem Branch liegt 2.0.0 (versionCode 104), fertig gebaut und geprüft, **nicht veröffentlicht**: Es wartet auf die Prüfung des Nutzers am Handy.
+**Stand:** Auf `main` ist 2.0.0 (versionCode 104), veröffentlicht am 25.12.2026 auf den Wunsch „Direkt Release aber erst wenn alles funktioniert und die Tests alle sauber sind und keine Fehler mehr gefunden werden“.
 
 **Die To-do-Liste ist `notes/offene-punkte.md`.** Sie gilt statt aller älteren Listen in `notes/verlauf.md`.
 
@@ -44,18 +44,20 @@ Dauerhaft gilt vom Nutzer: **„Immer direkt mit fixen nicht liegen lassen“** 
 „das es direkt ins Auge fällt“, für alles Neue, was Geld kostet.
 **Dem Nutzer nicht wieder „vollständig“ melden,** solange nur einzelne Quellen verglichen sind: Er hatte zweimal recht, dass etwas fehlte.
 
-**In Arbeit (Branch `claude/affectionate-euler-nk5alm`, NICHT auf `main`): Version 2.0.0** (versionCode 104). Plan, Vergleich mit MetaMask und Stand: `notes/version-2.0.md`. Der Nutzer:
-„Bevor 2.0 als vollständige android app veröffentlich wird muss wirklich alles ohne irgendwelche Probleme sicher funktionieren“. Zugesagt: zuerst die Test-App „Conan Test“ (`assembleTrial`, eigene
-applicationId, steht neben der echten), auf `main` erst, wenn sie bei ihm am Handy sauber läuft. Die APK der Test-App geht über den Chat, nicht ins Repo.
-Er bekräftigte: „2.0 erst veröffentlichen wenn alles perfekt ohne Fehler funktioniert“. Prüfliste für ihn in `notes/version-2.0.md`. Ablauf danach: seine Funde beheben, neue Test-App, erst nach
-seinem Okay der Release-Weg unten.
-**Geprüft (25.12.2026, Stand der verschickten Test-App `a468fa3`, SHA-256 der APK beginnt mit `5db3af36`; Ketten-Tests auf `776456c`, danach nur Oberfläche und Gas beendeter Positionen; Update-Probe von 1.70.2 und virtuelles Handy mit genau diesem Stand):** `npm test` 928, `npm run test:app` 127 ✔ ohne Bildfund, `test:web` 15, `test:guard` 18, `e2e` 40, `uniswap`/`pancake`/`sushi` je 11, `uniswap-v4` 15, `algebra` 2,
-`e2e:solana` 98, Java-Tests, Lint 0, Warnungen 0, Zertifikat geprüft. Nie auf einem echten Handy, nie mit echtem Geld.
-**Freigabe zum Release (Nutzer, 25.12.2026):** „Direkt Release aber erst wenn alles funktioniert und die Tests alle sauber sind und keine Fehler mehr gefunden werden“. Sie ersetzt das Warten auf sein Okay nach der Test-App.
+**Version 2.0.0:** Plan, Vergleich mit MetaMask, beide Fehleranalysen und die Design-Analyse in `notes/version-2.0.md`. „Conan Test“ (`assembleTrial`, eigene applicationId) steht neben der echten App; ihre APK geht nur
+über den Chat, nicht ins Repo.
+**Geprüft vor dem Release (25.12.2026):** `npm test` 943, `test:app` 127 ✔ ohne Bildfund und danach `scripts/narrow.mjs` (183 Ansichten auf 344, 360, 412), `test:web` 15, `test:guard` 19, `e2e` 40,
+`uniswap`/`pancake`/`sushi` je 11, `uniswap-v4` 15, `algebra` 2, `e2e:solana` 98, 10 Java-Tests, Lint 0, Warnungen 0, Zertifikat, Update-Probe von 1.70.2. Kopien echter Chains: Base, BNB Chain, Avalanche, Robinhood
+Chain (je DEX eine eigene Kopie, der Knoten hält alte Stände nur kurz). Web-App in WebKit (Safari-Technik). Sperre, PIN, Browser und Betrugsliste auf vollständigem Android 14 im Emulator.
+**Von hier nicht prüfbar:** KyberSwap und Velora (Hosts gesperrt; ihr Code ist seit 1.70.2 unverändert, der Ausweichweg des Bots ist geprüft), Fingerabdruck, echtes Handy, echtes Geld.
+**Offene Frage an den Nutzer (Design, für 2.1, nicht von selbst bauen):** fünf statt acht Reiter, Positionen in der Übersicht direkt unter dem Gesamtguthaben, Stablecoin-Wächter als eine Zeile.
+**„Schnell und komplett flüssig“ (Nutzer, 25.12.2026):** Start 0,7 s auf ein Sechstel gebremst, Scrollen durchgehend 60 Bilder je Sekunde; den Reiterwechsel mit allen Bots misst der App-Test. Neues daran messen.
+**Nächster Auftrag: echte iOS-App** („Webapp reicht nicht mehr … Für iOS ist es ohne Hintergrund aktualisieren komplett nutzlos“, 25.12.2026). Erst `notes/ios-app/README.md` lesen: iOS lässt nichts regelmäßig im Hintergrund
+laufen, der Bot braucht dafür einen Server oder Rechner. Zwei Entscheidungen liegen beim Nutzer.
 **Nutzer (25.12.2026): „Auch jeden harmlosen oder erklären Befund lösen“.** Ein Befund ist erst erledigt, wenn er weg ist, nicht wenn er erklärt ist. Danach fanden sich hinter „harmlosen“ Anzeigen echte Fehler: Gas ohne
 Kurs stand in der Übersicht als 0,00 $, und die Seite baute sich alle 2 Sekunden neu, weil sich eine unsichtbare Nachkommastelle änderte.
-**Virtuelles Handy (Android 16) läuft in der Sandbox,** mit WebView: `notes/virtuelles-handy/README.md`. Vor jeder Änderung am Java-Teil dort prüfen, der App-Test sieht davon nichts. Bestanden: Browser,
-Unterschrift, Tresor, Update von 1.70.2 auf 2.0. Offen bleiben Kamera, Fingerabdruck, Vibration, Kurzbefehle (nur beim Nutzer).
+**Virtuelles Handy läuft in der Sandbox** (Android 16 als Sparfassung, vollständiges Android 14 mit PIN und Bildern): `notes/virtuelles-handy/README.md`. Vor jeder Änderung am Java-Teil dort prüfen, der App-Test
+sieht davon nichts. Fingerabdruck geht nur beim Nutzer.
 **Gewinnanzeige:** Bis 1.70.2 konnte ein Neustart Gewinn und Einzahlung verschieben (Token, die im ersten Blick fehlten, galten als ausgezahlt). Seit 2.0 `withUnread` in `worth-history.ts`.
 **Lehre aus dem App-Test:** Eine gekürzte Fassung (Abschnitte weglassen) hilft, schnell nach hinten zu kommen, bricht aber an Stellen ab, die frühere Abschnitte voraussetzen (SOL-Kurs aus dem ETF-Abschnitt,
 Zeilen der Steuertabelle, Zahl der Bots). Vor jeder Vermutung messen: Drei Fehlschläge beim Geldeingang hatten drei verschiedene Ursachen, der vierte lag am Test (Neuladen löschte seine Liste).
@@ -378,6 +380,15 @@ Release:
 - **Gas ohne Kurs** wird nachgetragen: solange der Bot läuft in `valueGas`, bei beendeten Positionen über `priceEndedGas`. Beim Update von 1.70.2 kann der Gewinn deshalb um genau dieses Gas sinken: Es fehlte dort.
 - **Letzter Wert einer Position (ab 2.0):** `stats.last` (`keepValue`) wird alle 5 Minuten gespeichert. Nach einem Neustart ohne Netz gilt er, nicht die stündliche Aufzeichnung. Kopien für beendete Positionen über
   `closeRecord`.
+- **Zeichnen in Stufen (ab 2.0):** `later(() => karte)` (`src/app/stages.ts`) für alles, was unter dem Bildschirm liegt: Beim Öffnen eines Reiters kommt es erst nach dem ersten Bild, sonst sofort. Solange noch etwas fehlt,
+  trägt `main` das Attribut `aria-busy`; der App-Test wartet in `gotoTab` darauf. Nach dem Zeichnen nichts abfragen, was den Browser zwingt, die ganze Seite auszumessen (`scrollTop = 0`, `offsetWidth` auf vollen Seiten).
+  Der App-Test misst alle Reiter mit allen Bots, auf ein Sechstel gebremst (`PROFILE=<datei>` schreibt dazu ein Profil).
+- **Verlauf der Wallet (ab 2.0):** Ein Tausch steht ab dem Absenden darin (`sent`), sein Ausgang kommt über `add` oder nach einem Neustart über `settled`. Alle Fassungen einer Transaktion (beschleunigt, gestoppt) stehen in
+  `also`, die Abbrüche in `stops`: Welche davon in den Block kam, entscheidet, was der Verlauf zeigt. Die Chain zeigt einen Tausch einen Moment früher als der Verlauf: im Test auf den Eintrag warten.
+- **„Keine Antwort“ in Fehlertexten (ab 2.0):** Vor jedem „gibt es nicht“ oder „fehlt“ mit `isNoAnswer` (`chain.ts`) prüfen, ob der Knoten nur schwieg. In `trader.ts` sammelt `missed` stumme Pools, `twice` fragt nach.
+- **Schmale Handys (ab 2.0):** Klapphandys haben außen 344 bis 384 Punkte. `scripts/narrow.mjs` läuft nach jedem App-Test; eine neue Zeile mit mehreren Knöpfen dort ansehen.
+- **App-Sperre:** Regeln nur in `LockClock.java` ändern (Java-Tests). Was über der Sperre stehen könnte (eigene Fenster), schließt `BrowserPane.onLocked`.
+- **`KeyVault`:** Der Keystore-Schlüssel darf nur weichen, wenn er den Tresor auch nicht mehr lesen kann (`sealAgain`).
 - **Test-Chain mit der Nummer von Base:** Ihr WETH hat eine eigene Adresse. `contracts.wrappedGas` geht deshalb an `PriceOracle.useWrappedGas`; ohne das hatte Gas im App-Test nie einen Kurs, und Fehler darin fielen nicht auf.
 - **Summen in Dollar (ab 2.0):** für EVM-Guthaben `shownTotal` und `withoutText` (`wallet-home.ts`), nie `totalUsd` direkt anzeigen: Ein Token ohne Kurs zählt darin als 0. Was vor einem Verlust warnt
   („Konto entfernen“), darf nicht am Dollarwert hängen.

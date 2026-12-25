@@ -1,12 +1,17 @@
-# Offene Punkte (Stand 24.12.2026, nach 1.70.2)
+# Offene Punkte (Stand 25.12.2026, nach 2.0.0)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 
 ## 0. Aufträge des Nutzers, die gerade laufen
 
-**Version 2.0** (24.12.2026): „Mach es zu einer richtigen App nicht nur eine kleine Web App / Richtige wallet / Gegen das was das hier kann kann MetaMask einpacken“.
-Gebaut und geprüft, **wartet auf die Test-App am Handy des Nutzers** (Prüfliste in `notes/version-2.0.md`). „2.0 erst veröffentlichen wenn alles perfekt ohne Fehler funktioniert“: vorher nichts davon auf `main`.
+**Version 2.0** ist seit dem 25.12.2026 veröffentlicht („Direkt Release aber erst wenn alles funktioniert und die Tests alle sauber sind und keine Fehler mehr gefunden werden“). Was gebaut, geprüft und gefunden
+wurde: `notes/version-2.0.md`.
+
+**Nächster großer Auftrag: echte iOS-App** (Nutzer, 25.12.2026): „Webapp reicht nicht mehr / Es ist eine vollständige App / So muss es auch für iOS sein / Für iOS ist es ohne Hintergrund aktualisieren komplett
+nutzlos“. Fakten, Folgen und die zwei Entscheidungen, die er treffen muss: `notes/ios-app/README.md`. Damit rückt auch „Betrieb ohne Handy“ nach vorn: Ohne ihn arbeitet auf dem iPhone nichts im Hintergrund.
+
+**Wartet auf seine Entscheidung (Design, für 2.1, nicht von selbst bauen):** fünf statt acht Reiter; Positionen in der Übersicht direkt unter dem Gesamtguthaben; Stablecoin-Wächter als eine Zeile, solange alles gut ist.
 
 Erledigt: Die fünf Punkte vom 23.12.2026 abends (Gewinn/Verlust, eigene Range, 25/50/75 %/Max, Kosten und APR im Formular, Karten wie bei EVM) sind mit
 1.68.0 erledigt. Regel des Nutzers seitdem: „Immer direkt mit fixen nicht liegen lassen“.
@@ -33,6 +38,9 @@ Alle Schritte zum Mitmachen: `notes/anleitung-nutzer.md`.
 
 Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Kopien der Chains.
 
+- **Neu in 2.0.0:** (1) **Vor dem Update** Seed-Phrase oder Schlüssel aufschreiben, auch den von Solana: Zurück auf 1.70.2 geht nur mit Löschen der App. (2) Danach: Sind Positionen, Bots und Guthaben da wie vorher?
+  (3) Öffnen mit Fingerabdruck; die App während der Frage verlassen und wiederkommen: Sie muss gesperrt sein. (4) „Scannen“: einen QR-Code mit der eigenen Adresse lesen. (5) Reiter DEXe → DEX öffnen, „Wallet erlauben“,
+  verbinden. (6) Kleinen Betrag an sich selbst senden. (7) App-Symbol lange drücken: Kurzbefehle. (8) Am Klapphandy außen und innen: Ragt etwas über den Rand?
 - **Neu in 1.70.1:** Sparplan-Korb auf Solana: „hype“ oder „zcash“ tippen, stehen Kosten an jedem Token? Karte „Stablecoin-Wächter“: Steht dort „ohne Kurs“, welcher Token ist es (Foto)?
   Passt die Prozentzahl unter dem Gesamtguthaben?
 - **Neu in 1.70.0:** (1) Reiter Bots → Sparplan → „Korb aus mehreren“: Token suchen, Anteile eintragen, Kosten ansehen; erst im Testmodus, dann klein. Stimmen auf der Karte Anteile und Wert?

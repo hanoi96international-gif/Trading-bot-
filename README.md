@@ -3493,6 +3493,10 @@ eines Raydium-Pools, echte Antworten der Pool-Schnittstellen, der Bot auf einer 
 Absturz mitten im Rebalance, Anlegen); im App-Test liegen die Konten von Orca im `SolanaMock`. Die Instruktionen sind
 an Mainnet als echte Besitzer simuliert (nichts gesendet).
 
+Neu in 2.0.0, zweite Prüfung: `numbers.ts` (`typedAmount`: getippte Beträge, überall gleich gelesen), `readable.ts` (`plainLine`, `tokenName`: Texte von Fremden in Fragen), `LockClock.java` (wann die App gesperrt ist,
+mit Java-Tests), `scripts/narrow.mjs` (alle Ansichten des App-Tests noch einmal auf schmalen Handys: Rand und Kontrast), `test/page-tricks.test.ts` (womit Seiten zu täuschen versuchen),
+`stages.ts` (Reiter kommen in Stufen: zuerst, was auf dem Bildschirm steht).
+
 Neu in 2.0.0: `accounts.ts` (`Accounts`, `WalletSigner`: was eine Wallet zum Handeln braucht, hat die `Engine` und jedes weitere Konto), `accounts-ui.ts` (`AccountsView`, `Purse` = Konto mit
 eigener `WalletHome`, eigenem `Trader` und Verlauf; `ui.purse()` ist das gewählte, `ui.botPurse()` das der Bots), `vault-secret.ts` (Zeile `weitere:` mit Konten und Phrase), `send-ui.ts`, `address-book.ts`,
 `names.ts` (ENS über den Universal Resolver, Basenames direkt auf Base), `payment-link.ts` (`readLink`: einzige Stelle, die Codes und Links deutet), `scanner.ts` (BarcodeDetector, sonst jsQR), `token-chart.ts`,

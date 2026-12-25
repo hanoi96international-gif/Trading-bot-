@@ -46,8 +46,14 @@ Seite ohne und mit Wallet, Tracker, Betrugsseite direkt und über eine Weiterlei
 andere Apps, Spuren nach dem Schließen, Seed-Phrase getippt, „Wallet erlauben“, Unterschrift abgelehnt und gegeben, Reiter DEXe öffnet fables.fi im eigenen Browser, neue Wallet im Android-Keystore, Neustart, **Update von
 1.70.2 auf 2.0** (Tresor, Einstellungen, Bot, Verlauf). Nicht geprüft: Kamera, Fingerabdruck, Vibration, Kurzbefehle.
 
+**25.12.2026, vollständiges Android 14:** Sperre beim Start, beim Verlassen während der PIN-Frage und nach fünf Minuten mit offener Seiten-Frage, Kamera-Erlaubnis und Verhalten bei einer Kamera ohne Bild (die nachgespielte
+liefert keins), Spuren des Browsers nach Schließen und nach hartem Beenden. Nach einem Neustart des Handys: erst `stop`, `setprop ro.hw_timeout_multiplier 30`, `start`, sonst beendet Android die App nach 5 s ohne Antwort.
+Die PIN des Sperrbildschirms nimmt nur Tipps auf die Ziffern an, `input text` verliert dort die erste; `settings put system screen_off_timeout 1800000` hält den Bildschirm an.
+
 ## Nur dort gefunden
 
+- Die Namen besuchter Seiten blieben nach dem Schließen des Browsers in „Session Storage“ stehen.
+- „Die App konnte nicht starten“ erschien, obwohl sie nur langsam lud.
 - Ohne Netz gestartet, fehlte die Betrugsliste und wurde erst nach 15 min wieder geholt; so lange lief alles ungeprüft.
 - Das Einlesen der 480.000 Namen prüfte jeden mit einem Muster (Regex): viele Sekunden Volllast.
 - Ein Eintrag, der sich nicht zeichnen lässt, leerte die ganze App.

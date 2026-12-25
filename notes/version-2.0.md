@@ -102,6 +102,18 @@ Alles gelesen, was Schlüssel und Geld anfasst: Konten, Tresor (Android und Web)
 - **Sperre auf vollständigem Android 14 geprüft** (mit PIN-Frage des Systems): Start, Verlassen während der Frage, Bestätigen, Frage einer Seite hinter der Sperre. Die Regeln stehen in `LockClock.java` mit Java-Tests.
 - **Statische Prüfung** mit eslint (typbewusst, außerhalb des Repos) über alle 205 Dateien: keine vergessene Fehlerbehandlung.
 
+## Letzter Durchgang vor dem Release (25.12.2026, „Es muss alles schnell und komplett flüssig und fehlerfrei laufen“)
+
+- **Tempo:** Gemessen mit allen Bots und Positionen, Prozessor auf ein Sechstel. Ein Reiterwechsel baute alle Karten auf einmal, auch zwanzig unter dem Bildschirm: Bots 490 ms, Positionen 397, Pools 357. Seit
+  `stages.ts` kommt zuerst, was man sieht: 231, 217, 138. Scrollen durchgehend 60 Bilder je Sekunde. Der App-Test misst das ab jetzt mit. Ein Geldeingang baute den Pool-Finder neu auf, obwohl er kein Guthaben zeigt.
+- **Wallet-Browser:** Der Schutz kostet 1 ms beim Laden und 0,1 ms je Taste, der Vergleich mit 480.000 Betrugsseiten 0,0007 ms je Anfrage. Beim Öffnen wartete er bis zu 2,5 s auf das Löschen, auch wenn beim
+  Schließen schon alles weg war. Zurück blieb der Name besuchter Seiten in einem Protokoll der WebView („Session Storage“), nach hartem Beenden auch der Zwischenspeicher: `Traces.java` räumt das beim nächsten
+  Start weg (am vollständigen Android 14 nachgesehen: keine Datei mit dem Namen der Seite mehr).
+- **Verlauf:** Ein Tausch stand erst nach der Bestätigung darin; wer die App vorher schloss, fand ihn nicht. Eine gestoppte Überweisung stand nach einem Neustart als „gesendet“ da, obwohl der Abbruch gewonnen hatte.
+- **Senden:** Der Knopf auf der Karte sagte direkt nach dem Start nur „wird noch gelesen“; jetzt wartet er und öffnet das Formular.
+- **Startmeldung:** „Die App konnte nicht starten, WebView aktualisieren“ kam stur nach 8 s, auch wenn sie nur langsam lud (erster Start nach einem Update, langsames Netz am iPhone).
+- **Scanner:** kein großes Abspiel-Zeichen mehr vor dem Kamerabild; ein Hinweis, wenn die Kamera nichts liefert.
+
 ## Design-Analyse (25.12.2026, „Bist du mit dem Design Aufteilung etc einverstanden?“)
 
 Alle 182 Ansichten auf 344, 360 und 390 Punkten gemessen. Behoben: 197 Stellen über dem Rand (Stern im Pool-Finder, lange Adresse, Tabellen), 721 zu blasse Texte, gekürzter Betrag im Swap, kleine Tippflächen,
