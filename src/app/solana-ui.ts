@@ -67,6 +67,8 @@ export interface SolanaViewHooks {
   post: PostFn;
   /** The app's storage (the Solana positions live here). */
   storage: KeyValueStorage;
+  /** Opens the form for a payment as soon as the balance is read (`sendDialog`). */
+  send(): void;
   /** A transaction of the Solana wallet landed (for the ledger). */
   landed?(signature: string, name?: { kind?: string; title?: string }): void;
   /** The Solana key from the vault (Phantom's format) or undefined. */
@@ -675,7 +677,7 @@ export class SolanaView {
         'div',
         { class: 'quick-actions' },
         quick('down', 'Empfangen', () => this.receiveDialog()),
-        quick('up', 'Senden', () => this.sendDialog()),
+        quick('up', 'Senden', () => this.hooks.send()),
         quick('swap', 'Tauschen', () => this.hooks.openSwap()),
         quick('bridge', 'Bridge', () => this.hooks.openBridge()),
       ),

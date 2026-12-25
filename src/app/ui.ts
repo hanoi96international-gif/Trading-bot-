@@ -819,7 +819,7 @@ export class AppUi {
       openToken: (purse, token) => this.tokenView.open(purse, token),
       isHidden: (token) => this.hiddenTokens.has(token),
       tokenLinks: (purse) => this.tokenLinks(purse),
-      send: (purse) => this.sendView.open(purse),
+      send: () => void this.sendWhenRead(),
       swap: () => this.openSwapTab('swap'),
       browser: () => this.browserView.home(),
       switched: () => {
@@ -1010,6 +1010,7 @@ export class AppUi {
       post: platform.post,
       storage: platform.storage,
       landed: (signature, name) => this.tracked(SOLANA_CHAIN_ID, signature, name),
+      send: () => void this.sendWhenRead(undefined, true),
       loadSecret: () => {
         const secret = platform.vault.load();
         return secret ? unpackKeys(secret).solana : undefined;
@@ -3443,7 +3444,7 @@ export class AppUi {
         'div',
         { class: 'quick-actions' },
         quick('down', 'Empfangen', () => this.receiveDialog(status.address)),
-        quick('up', 'Senden', () => this.sendView.open(this.purse())),
+        quick('up', 'Senden', () => void this.sendWhenRead()),
         quick('swap', 'Tauschen', () => this.openSwapTab('swap')),
         quick('bridge', 'Bridge', () => this.openSwapTab('bridge')),
         quick('globe', 'Browser', () => this.browserView.home()),
@@ -3901,12 +3902,16 @@ export class AppUi {
     else if (scanned.kind === 'unknown') this.toast(scanned.reason, true);
   }
 
+  private sendAsked = 0;
+
   /**
-   * The form for a payment. An app that was only just opened by a link or a shortcut has not read the balances yet: it
-   * waits for them, else the link would be lost.
+   * The form for a payment, by a button, a link or a shortcut. An app that was only just opened has not read the
+   * balances yet: it waits for them, else the tap or the link would be lost.
    */
-  private async sendWhenRead(request?: Extract<Scanned, { kind: 'pay' }>): Promise<void> {
-    const solana = request?.family === 'solana';
+  private async sendWhenRead(request?: Extract<Scanned, { kind: 'pay' }>, solana = request?.family === 'solana'): Promise<void> {
+    const { address } = this.purse().account;
+    const asked = ++this.sendAsked;
+    // (the bot's purse is made anew each time, with what is known then)
     const read = () => (solana ? this.solanaView.read : this.purse().balances !== undefined);
     if (!read()) {
       this.closeDialog(false);
@@ -3915,10 +3920,10 @@ export class AppUi {
       else this.purse().reload();
       const end = Date.now() + 60_000;
       while (!read() && Date.now() < end) await sleep(300);
-      // (the user went on with something else)
-      if (this.dialog) return;
+      // (the user went on with something else, chose another account or tapped again)
+      if (this.dialog || asked !== this.sendAsked || (!solana && this.purse().account.address !== address)) return;
     }
-    if (solana) this.solanaView.sendDialog(request);
+    if (solana) this.solanaView.sendDialog(request?.family === 'solana' ? request : undefined);
     else this.sendView.open(this.purse(), request);
   }
 
