@@ -2140,7 +2140,7 @@ export class AppUi {
       h(
         'p',
         { class: 'small muted' },
-        !this.balancesLoading && !this.balances && this.balancesFailedAt > 0
+        (!this.balancesLoading && !this.balances && this.balancesFailedAt > 0) || this.purse().balances?.failed.includes(chainLabel(preset.chainId))
           ? 'Das Guthaben ist gerade nicht lesbar. Die App versucht es gleich wieder.'
           : this.balancesLoading || !this.balances
           ? 'Guthaben wird gelesen …'

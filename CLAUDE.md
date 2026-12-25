@@ -51,6 +51,7 @@ Er bekräftigte: „2.0 erst veröffentlichen wenn alles perfekt ohne Fehler fun
 seinem Okay der Release-Weg unten.
 **Geprüft (25.12.2026, Stand der verschickten Test-App `a468fa3`, SHA-256 der APK beginnt mit `5db3af36`; Ketten-Tests auf `776456c`, danach nur Oberfläche und Gas beendeter Positionen; Update-Probe von 1.70.2 und virtuelles Handy mit genau diesem Stand):** `npm test` 928, `npm run test:app` 127 ✔ ohne Bildfund, `test:web` 15, `test:guard` 18, `e2e` 40, `uniswap`/`pancake`/`sushi` je 11, `uniswap-v4` 15, `algebra` 2,
 `e2e:solana` 98, Java-Tests, Lint 0, Warnungen 0, Zertifikat geprüft. Nie auf einem echten Handy, nie mit echtem Geld.
+**Freigabe zum Release (Nutzer, 25.12.2026):** „Direkt Release aber erst wenn alles funktioniert und die Tests alle sauber sind und keine Fehler mehr gefunden werden“. Sie ersetzt das Warten auf sein Okay nach der Test-App.
 **Nutzer (25.12.2026): „Auch jeden harmlosen oder erklären Befund lösen“.** Ein Befund ist erst erledigt, wenn er weg ist, nicht wenn er erklärt ist. Danach fanden sich hinter „harmlosen“ Anzeigen echte Fehler: Gas ohne
 Kurs stand in der Übersicht als 0,00 $, und die Seite baute sich alle 2 Sekunden neu, weil sich eine unsichtbare Nachkommastelle änderte.
 **Virtuelles Handy (Android 16) läuft in der Sandbox,** mit WebView: `notes/virtuelles-handy/README.md`. Vor jeder Änderung am Java-Teil dort prüfen, der App-Test sieht davon nichts. Bestanden: Browser,

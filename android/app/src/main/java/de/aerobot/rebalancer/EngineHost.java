@@ -271,6 +271,13 @@ final class EngineHost {
         else request.deny();
     }
 
+    /** From outside (another app, a shortcut): the form opens in the page, which an open browser would lie over. */
+    void openedWith(String text) {
+        if (text == null || text.isEmpty() || text.length() > LINK_MAX) return;
+        browser.close();
+        openLink(text);
+    }
+
     /** The app was opened with a link or a shared text: the page takes it when it is ready (main thread). */
     void openLink(String text) {
         if (text == null || text.isEmpty() || text.length() > LINK_MAX) return;

@@ -88,8 +88,8 @@ public final class MainActivity extends Activity {
     /** A link, a shortcut or shared text: handed to the page, which opens the form for it. */
     private void openedWith(Intent intent) {
         if (intent == null) return;
-        if (Intent.ACTION_VIEW.equals(intent.getAction())) host.openLink(intent.getDataString());
-        else if (Intent.ACTION_SEND.equals(intent.getAction())) host.openLink(intent.getStringExtra(Intent.EXTRA_TEXT));
+        if (Intent.ACTION_VIEW.equals(intent.getAction())) host.openedWith(intent.getDataString());
+        else if (Intent.ACTION_SEND.equals(intent.getAction())) host.openedWith(intent.getStringExtra(Intent.EXTRA_TEXT));
     }
 
     @Override
