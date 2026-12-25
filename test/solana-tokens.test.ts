@@ -64,6 +64,19 @@ test('Jupiter fällt aus: Wer einen frischen Kurs will, bekommt den Fehler, und 
   assert.equal((await shown).get(WSOL_MINT)!.lastUsd, 60);
 });
 
+test('Jupiter fällt aus: Ein Token, den niemand kennt (ein NFT), nimmt den anderen weder Namen noch Kurs', async () => {
+  const { state, make } = world();
+  await make().info([WSOL_MINT, USDC_MINT]);
+  [state.jupiter, state.screener] = [false, false];
+  const nft = '58QyXQ1UDgHh64EiTsCeevVM9cLPqBDNf3qZE6EdfUhZ';
+  const tokens = make();
+  // the positions ask first: only the NFT is left for the balances to ask for
+  const [, infos] = await Promise.all([tokens.info([WSOL_MINT, USDC_MINT]), tokens.info([WSOL_MINT, USDC_MINT, nft])]);
+  assert.deepEqual([infos.get(WSOL_MINT)?.lastUsd, infos.get(USDC_MINT)?.symbol, infos.has(nft)], [60, 'USDC', false]);
+  // who wants fresh prices gets the error as soon as one of them is missing
+  await assert.rejects(tokens.info([WSOL_MINT, nft], 5_000), /HTTP 429/);
+});
+
 test('Solana-Guthaben ohne Kurse: alte Kurse mit Uhrzeit, und nie „0 $“ für ein volles Wallet; ein Bot wartet', async () => {
   const { state, make } = world();
   const rpc = { balance: async () => 2_000_000_000n, tokenHoldings: async () => [{ account: 'a', mint: SPYX, program: TOKEN_2022_PROGRAM, amount: 100_000_000n, decimals: 8, uiAmount: '1.1' }] };

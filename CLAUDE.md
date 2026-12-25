@@ -93,8 +93,8 @@ Der **Keystore** liegt nur im Scratchpad dieser Session; eine neue Session brauc
 
 Aufbau in der README („Aufbau der App“ und „Neu in 2.1.0“ unter „Für Entwickler“), Entwurf in `notes/design-2.1/`. Was nicht im Code steht:
 - **Der Umbau fand vier alte Fehler,** die kein Test gezeigt hatte: Das Tausch-Formular setzte sich bei jedem Lesen der Guthaben (etwa jede Minute) auf den ersten Token zurück, ein danach getippter Betrag galt dann
-  einem anderen Coin (jetzt `swapDraft`; ein Betrag bleibt nie bei einem anderen Token stehen, auch auf Solana, HyperCore und Bridge). Der Fehler einer fremden Anfrage nach einem frischen Kurs riss das
-  Solana-Guthaben mit („Kurse gerade nicht lesbar“, jetzt `ask` in `solana-wallet.ts`). „Pro Tag“ zählte Positionen außerhalb ihres Bereichs mit. Ein ausgeschalteter Bot sagte nicht, dass er noch Geld hält
+  einem anderen Coin (jetzt `swapDraft`; ein Betrag bleibt nie bei einem anderen Token stehen, auch auf Solana, HyperCore und Bridge). Schwieg Jupiter, nahm ein Token, den niemand
+  kennt (das NFT einer Position), oder der Fehler einer fremden Anfrage allen anderen Namen und Kurse („Kurse gerade nicht lesbar“; jetzt `info`/`ask` in `solana-wallet.ts`). „Pro Tag“ zählte Positionen außerhalb ihres Bereichs mit. Ein ausgeschalteter Bot sagte nicht, dass er noch Geld hält
   (`stillHolds`).
 - **Gefunden wurde der erste über einen Wackler im App-Test** („30 USDC getauscht“): Statt neu zu starten, die Meldung ernst genommen („execution reverted“ ohne Grund = `deposit` am Test-WETH, also 30 ETH). Seitdem
   druckt der App-Test bei einem Abbruch, was die Chain abgelehnt hat.

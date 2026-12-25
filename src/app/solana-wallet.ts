@@ -322,19 +322,23 @@ export class SolanaTokens {
       else ask.push(mint);
     }
     const failed = new Set<Promise<void>>();
-    await Promise.all([this.ask(ask, maxAgeMs), ...[...new Set(others.values())].map((job) => job.catch(() => void failed.add(job)))]);
+    const problems: unknown[] = [];
+    const noted = (error: unknown) => void problems.push(error);
+    await Promise.all([this.ask(ask, maxAgeMs).catch(noted), ...[...new Set(others.values())].map((job) => job.catch(() => void failed.add(job)))]);
     // the question of somebody else failed (who wants a fresh price gets the error, not the last price) or its answer is
     // too old for this one (the last price, while Jupiter is out): asked for ourselves
     const open = [...others].filter(([mint, job]) => {
       const known = this.cache.get(mint);
       return failed.has(job) || (known !== undefined && Date.now() - known.at > maxAgeMs);
     });
-    if (open.length) await this.ask(open.map(([mint]) => mint), maxAgeMs);
+    if (open.length) await this.ask(open.map(([mint]) => mint), maxAgeMs).catch(noted);
     const out = new Map<string, SolanaTokenInfo>();
     for (const mint of unique) {
       const info = this.cache.get(mint)?.info;
       if (info) out.set(mint, info);
     }
+    // one nobody can name now (an NFT) does not take the names and prices of the others with it
+    if (problems.length && (maxAgeMs < INFO_TTL_MS || !out.size)) throw problems[0];
     return out;
   }
 
