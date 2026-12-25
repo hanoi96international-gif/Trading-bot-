@@ -1,12 +1,18 @@
 {
-  "versionCode": 103,
-  "versionName": "1.70.2-web",
-  "sw": "103-87800c08739a",
+  "versionCode": 104,
+  "versionName": "2.0.0-web",
+  "sw": "104-3e83dc74a6ec",
   "notes": [
-    "Falsche Zahlen behoben: Eine Entnahme zählt nach einem Neustart ohne Netz nicht mehr als Gewinn, Gas ohne Kurs steht nicht mehr als 0,00 $ da",
-    "Übersicht und Bots aufgeräumt: Positionen übersichtlicher, erledigte Bots eingeklappt und nicht mehr als „an“ gezählt",
-    "Pools: neue Zeile „Letzte Stunde“ unter der APR je Range",
-    "Solana: Zugang zu Jupiter abgesichert, eigener kostenloser Schlüssel möglich (Optionen → Jupiter)",
-    "Gelber Hinweis bei Funktionen, die noch nie mit echtem Geld gelaufen sind"
+    "Vor dem Update: Halte deine Seed-Phrase oder den privaten Schlüssel bereit, auch den von Solana. Zurück auf 1.70.2 geht es nur, indem du die App löschst und die Wallet neu einträgst.",
+    "Vollständige Wallet: neue Wallet mit zwölf Wörtern anlegen, mehrere Konten, Schlüssel nach Fingerabdruck ansehen, Token-Seite mit Kursverlauf, eigene Token",
+    "Eigener Wallet-Browser (Android): jede Seite wird mit rund 480.000 bekannten Betrugsseiten verglichen, Tracker sind gesperrt, deine Seed-Phrase kommt auf keiner Seite an, beim Schließen ist alles gelöscht",
+    "Senden mit Adressbuch und Namen wie alice.eth. Rote Warnung bei Adressen, die nur so aussehen wie eine bekannte, auch auf Solana und bei der Bridge",
+    "Vor jeder Bestätigung siehst du, was du gibst und was du bekommst. Getarnte Freigaben und wertlose Token erkennt die App",
+    "QR-Codes scannen, Zahlungslinks öffnen, Kurzbefehle am App-Symbol (lange drücken), Meldung bei Geldeingang, Überweisung beschleunigen oder stoppen",
+    "Sicherer (Android): Die App-Sperre greift auch, wenn du während der Abfrage weggehst, und nichts steht mehr über dem Sperrbildschirm",
+    "Schneller: Jeder Reiter steht sofort, auch mit vielen Bots und Positionen, und der Wallet-Browser öffnet ohne Wartezeit",
+    "Verlauf: Ein Tausch steht ab dem Absenden darin, und auch nach einem Neustart zeigt er, was wirklich geschah",
+    "Genauere Zahlen: kein falscher Gewinn nach einem Neustart, Kurse nie mehr aus fast leeren Pools, „keine Antwort“ heißt nicht mehr „gibt es nicht“",
+    "Auf schmalen Handys und Klapphandys ragt nichts mehr über den Rand, Texte sind besser lesbar, Knöpfe leichter zu treffen"
   ]
 }

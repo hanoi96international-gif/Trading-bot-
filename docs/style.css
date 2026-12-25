@@ -8,8 +8,9 @@
   --line: rgba(255, 255, 255, 0.07);
   --line-strong: rgba(255, 255, 255, 0.13);
   --text: #eef0f4;
-  --muted: #8d95a5;
-  --faint: #626a7a;
+  /* (both readable on every card, also on the green boxes: at least 4.5 to 1) */
+  --muted: #9ba3b3;
+  --faint: #828a9a;
   --accent: #5b8cff;
   --accent-soft: rgba(91, 140, 255, 0.15);
   --accent-text: #ffffff;
@@ -39,6 +40,8 @@ html {
 
 body {
   margin: 0;
+  /* (a short page on a tall phone: else its background starts anew below it) */
+  min-height: 100vh;
   background: var(--bg);
   color: var(--text);
   font: 15px/1.45 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
@@ -342,6 +345,8 @@ h1.brand {
   padding: 10px 12px;
   margin: 10px 0;
   font-size: 14px;
+  /* (a whole address may stand in it) */
+  overflow-wrap: anywhere;
 }
 
 .alert.warn {
@@ -585,7 +590,7 @@ button.icon-button.spin .icon-svg {
 }
 
 .tab.active {
-  background: var(--accent);
+  background: var(--grad-accent);
   color: var(--accent-text);
 }
 
@@ -1122,8 +1127,11 @@ details[open] > summary::after {
   white-space: nowrap;
 }
 
-.summary-meta .badge {
-  margin-left: auto;
+.summary-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
 }
 
 .read-at {
@@ -2027,7 +2035,7 @@ details[open] > summary::after {
 .apr-row em {
   font-style: normal;
   font-size: 11px;
-  color: var(--accent);
+  color: #9dbaff;
 }
 
 .apr-row.selected {
@@ -2144,8 +2152,96 @@ details[open] > summary::after {
   }
 }
 
+/* while a sheet is open the messages come from above: its buttons stay free */
+body.modal .toasts {
+  top: calc(12px + env(safe-area-inset-top));
+  bottom: auto;
+}
+
+/* a sheet comes up from below, a page comes in when the tab changes */
+.overlay {
+  animation: overlay-in 0.16s ease-out;
+}
+
+.overlay > .dialog {
+  animation: sheet-in 0.24s cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+
+.overlay.still,
+.overlay.still > .dialog {
+  animation: none;
+}
+
+@keyframes overlay-in {
+  from {
+    background: rgba(0, 0, 0, 0);
+  }
+}
+
+@keyframes sheet-in {
+  from {
+    transform: translateY(60%);
+    opacity: 0.4;
+  }
+}
+
+main.entering > :not(nav) {
+  animation: page-in 0.2s ease-out;
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+.quick:active,
+.nav-row:active,
+.wallet-token.opens:active,
+.account-choose:active {
+  opacity: 0.75;
+  transform: scale(0.985);
+}
+
+/* the mark of "pull down to read again" */
+.pull-mark {
+  position: fixed;
+  top: calc(-34px + env(safe-area-inset-top));
+  left: 50%;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--card3);
+  color: var(--muted);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 0);
+}
+
+.pull-mark .icon-svg {
+  width: 19px;
+  height: 19px;
+}
+
+.pull-mark.ready {
+  color: var(--good);
+}
+
+.pull-mark.spinning .icon-svg {
+  animation: spin 0.8s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .toast {
+  .toast,
+  .overlay,
+  .overlay > .dialog,
+  main.entering > :not(nav) {
     animation: none;
     transition: none;
   }
@@ -5121,7 +5217,7 @@ button.bots-template .icon-svg {
   padding: 1px 7px;
   border-radius: 999px;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: #9dbaff;
   font-size: 11px;
 }
 
@@ -5877,7 +5973,7 @@ button.link.web-reset {
   padding: 1px 7px;
   border-radius: 999px;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: #9dbaff;
 }
 
 .hl-venue.spot {
@@ -6498,7 +6594,8 @@ html.web-app body.modal #app {
   --orange-soft: rgba(255, 157, 77, 0.15);
   --teal: #2ee0c3;
   --teal-soft: rgba(46, 224, 195, 0.15);
-  --grad-accent: linear-gradient(135deg, #4f8bff 0%, #8f6bff 100%);
+  /* (white writing on it: 4.5 to 1) */
+  --grad-accent: linear-gradient(135deg, #3d70e6 0%, #7d58f0 100%);
   --grad-good: linear-gradient(135deg, #2fd389 0%, #19b9b0 100%);
   --grad-warm: linear-gradient(135deg, #ffa24a 0%, #ff6fb7 100%);
   --grad-cool: linear-gradient(135deg, #3fd4f7 0%, #4f8bff 100%);
@@ -6663,7 +6760,7 @@ button.link {
 }
 .badge.tag-highlight {
   background: var(--violet-soft);
-  color: var(--violet);
+  color: #b9a5ff;
 }
 .badge.tag-high {
   background: var(--orange-soft);
@@ -7980,4 +8077,543 @@ button.finder-active-chip .icon-svg {
   width: 17px;
   height: 17px;
   margin-top: 1px;
+}
+
+/* ------------------------------------------------------------------ accounts, contacts, seed phrase (2.0.0) */
+
+.account-dot {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #4f8bff, #8f6bff);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.account-dot::before {
+  content: attr(data-initial);
+}
+
+.account-pill {
+  max-width: 62vw;
+  padding: 4px 10px 4px 5px;
+  gap: 7px;
+  font-family: inherit;
+}
+
+.account-pill .account-dot {
+  width: 24px;
+  height: 24px;
+  font-size: 12px;
+}
+
+.account-pill-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.2;
+  text-align: left;
+}
+
+.account-pill-name {
+  max-width: 30vw;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.account-pill-address {
+  color: var(--muted);
+  font-family: ui-monospace, 'Roboto Mono', monospace;
+  font-size: 11px;
+}
+
+.accounts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.account-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 4px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card2);
+}
+
+.contacts .account-row {
+  padding-left: 14px;
+}
+
+.account-row.active {
+  border-color: rgba(79, 139, 255, 0.7);
+}
+
+.account-choose {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 52px;
+  padding: 6px 8px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  text-align: left;
+}
+
+.account-choose .icon-svg {
+  width: 20px;
+  height: 20px;
+  margin-left: auto;
+  color: var(--good);
+}
+
+.account-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  padding: 8px 0;
+}
+
+.account-address {
+  margin: 4px 0 8px;
+}
+
+.account-or {
+  margin: 14px 0 6px;
+}
+
+.wallet-card.side-account .quick-actions {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.phrase-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.phrase-grid li {
+  display: flex;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--card2);
+  font-size: 16px;
+}
+
+.phrase-grid li .muted {
+  min-width: 18px;
+  text-align: right;
+}
+
+.phrase-question .chips {
+  margin-top: 6px;
+}
+
+.chip[aria-pressed='true'] {
+  border-color: rgba(143, 107, 255, 0.8);
+  background: linear-gradient(135deg, rgba(79, 139, 255, 0.38), rgba(143, 107, 255, 0.38));
+  font-weight: 600;
+}
+
+.secret-text {
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--card2);
+  user-select: text;
+}
+
+.send-choices {
+  margin: 2px 0 12px;
+}
+
+.send-choice.own {
+  border-color: rgba(79, 139, 255, 0.55);
+}
+
+.send-choice.recent {
+  font-family: ui-monospace, 'Roboto Mono', monospace;
+  font-size: 12px;
+}
+
+.send-known p,
+.dialog p.good,
+.dialog p.warning {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.send-known .icon-svg,
+.dialog p.good .icon-svg,
+.dialog p.warning .icon-svg,
+.bridge-side p.good .icon-svg,
+.bridge-side p.warning .icon-svg,
+p.alert .icon-svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  margin-top: 1px;
+}
+
+p.alert:has(> .icon-svg),
+.bridge-side p:has(> .icon-svg) {
+  display: flex;
+  gap: 8px;
+}
+
+.send-offer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 10px 8px 10px 14px;
+  border: 1px solid rgba(79, 139, 255, 0.4);
+  border-radius: 14px;
+  background: var(--accent-soft);
+}
+
+.send-offer span:first-child {
+  flex: 1;
+}
+
+.swap-from-account {
+  margin: 0 0 8px;
+  color: var(--muted);
+}
+
+/* the list of transactions in a card of its own (a further account) */
+.card > .wallet-history:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+/* ------------------------------------------------------------------ scanner (2.0.0) */
+
+.top-row.second {
+  align-items: flex-start;
+}
+
+.top-row.second .chains {
+  flex: 1;
+  min-width: 0;
+}
+
+.scan-button {
+  flex: none;
+}
+
+.scanner {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  background: #000;
+}
+
+.scanner-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.scanner-video.on {
+  opacity: 1;
+}
+
+.scanner-frame {
+  position: absolute;
+  top: 42%;
+  left: 50%;
+  width: min(68vw, 300px);
+  height: min(68vw, 300px);
+  border: 3px solid rgba(255, 255, 255, 0.92);
+  border-radius: 26px;
+  box-shadow: 0 0 0 200vmax rgba(4, 6, 14, 0.55);
+  transform: translate(-50%, -50%);
+}
+
+.scanner-hint {
+  position: relative;
+  max-width: 320px;
+  margin: 0 20px 18px;
+  color: #fff;
+  text-align: center;
+}
+
+.scanner-actions {
+  position: relative;
+  display: flex;
+  gap: 10px;
+  padding: 0 16px calc(28px + env(safe-area-inset-bottom));
+}
+
+/* ------------------------------------------------------------------ the page of a token (2.0.0) */
+
+.wallet-token.opens {
+  cursor: pointer;
+}
+
+.token-links {
+  display: flex;
+  gap: 18px;
+  margin-top: 2px;
+}
+
+.token-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 2px 0 10px;
+}
+
+.token-holding {
+  display: flex;
+  flex-direction: column;
+  font-size: 17px;
+}
+
+.token-holding .muted {
+  font-size: 14px;
+}
+
+.token-priceline {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.token-price {
+  font-size: 24px;
+}
+
+.token-chart {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 150px;
+  margin: 8px 0;
+}
+
+.token-chart .worth-line {
+  width: 100%;
+  height: 100%;
+}
+
+.token-chart .worth-line {
+  color: var(--good);
+}
+
+.token-chart.down .worth-line {
+  color: var(--bad);
+}
+
+.token-source {
+  margin: 6px 0 0;
+}
+
+.quick-actions.token-actions {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.token-safety p {
+  display: flex;
+  gap: 8px;
+}
+
+.token-contract {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 4px;
+}
+
+.token-contract .hide-token {
+  margin-left: auto;
+}
+
+/* a transfer that waits: again with higher fees, or taken back */
+.tx-replace {
+  display: flex;
+  grid-column: 1 / -1;
+  order: 9;
+  justify-content: flex-end;
+  gap: 18px;
+}
+
+.top-row.second {
+  margin-top: 10px;
+}
+
+/* ------------------------------------------------------------------ start page of the wallet browser (2.0.0) */
+
+.browser-row {
+  display: flex;
+  align-items: center;
+}
+
+.browser-row .nav-row {
+  flex: 1;
+  min-width: 0;
+}
+
+.browser-shield {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(53, 210, 154, 0.1);
+  color: var(--good);
+}
+
+.browser-shield .icon-svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+}
+
+.browser-stars h3,
+.browser-sites h3 {
+  margin: 14px 0 4px;
+}
+
+/* narrow phones (the outer screen of a foldable, many phones with 360 points): the main button of a pool gets a row of
+   its own, else the last one lies outside the card */
+@media (max-width: 400px) {
+  .pool-list .pool-actions,
+  .vault-list .pool-actions,
+  .etf-list .pool-actions {
+    flex-wrap: wrap;
+  }
+
+  .pool-list .pool-actions .create-position,
+  .pool-list .pool-actions .vault-deposit,
+  .vault-list .pool-actions .create-position,
+  .etf-list .pool-actions .create-position,
+  .vault-list .pool-actions .vault-deposit,
+  .etf-list .pool-actions .etf-buy {
+    flex: 1 1 100%;
+  }
+
+  .range-aprs {
+    padding: 10px;
+    overflow-x: auto;
+  }
+
+  table.range-apr-table {
+    font-size: 11.5px;
+  }
+
+  table.range-apr-table th:not(:first-child),
+  table.range-apr-table td {
+    padding-left: 4px;
+  }
+
+  .pool-stat-label {
+    white-space: normal;
+  }
+}
+
+/* the arrow in the chosen button lies on blue */
+.segmented button.active .sort-arrow {
+  color: #8ff0c4;
+}
+
+/* what a swap brings is never cut short: a long amount is written smaller */
+.swap-out.long {
+  font-size: 21px;
+}
+.swap-out.longer {
+  font-size: 16px;
+}
+
+/* phones with some 412 points: the four buttons of a pool end where the card's content ends */
+@media (min-width: 401px) and (max-width: 440px) {
+  .pool-list .pool-actions,
+  .vault-list .pool-actions,
+  .etf-list .pool-actions {
+    gap: 6px;
+  }
+
+  .pool-list .pool-actions .small-button:not(.icon-only),
+  .vault-list .pool-actions .small-button:not(.icon-only),
+  .etf-list .pool-actions .small-button:not(.icon-only) {
+    padding-left: 9px;
+    padding-right: 9px;
+  }
+
+  .range-aprs {
+    padding: 10px;
+    overflow-x: auto;
+  }
+
+  table.range-apr-table th:not(:first-child),
+  table.range-apr-table td {
+    padding-left: 4px;
+  }
+}
+
+/* taking a position apart is the serious one of the two: "Entfernen" only takes it out of the app */
+.position-actions .danger-link {
+  color: var(--muted);
+}
+.position-actions .exit-position {
+  color: #ffb4b4;
+  border-color: rgba(255, 107, 107, 0.32);
+}
+
+/* a finger needs more room than the button shows (the small ones are 27 to 34 points high) */
+@media (pointer: coarse) {
+  button.link,
+  button.small-button,
+  button.icon,
+  button.chip,
+  button.tag-chip {
+    position: relative;
+  }
+  button.link::after,
+  button.small-button::after,
+  button.icon::after,
+  button.chip::after,
+  button.tag-chip::after {
+    content: '';
+    position: absolute;
+    inset: -6px -2px;
+  }
+}
+
+/* why a source has no way is a sentence, not a number */
+table.swap-quotes .swap-quote.failed td {
+  white-space: normal;
 }
