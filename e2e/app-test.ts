@@ -1587,14 +1587,14 @@ const shot = async (name: string) => {
   }
 };
 /** The tabs at the bottom of the app. */
-const TAB_OF: Record<string, string> = { DEXe: 'Finden', Pools: 'Finden', Verlauf: 'Übersicht', Einstellungen: 'Übersicht' };
+const TAB_OF: Record<string, string> = { DEXe: 'Finden', Pools: 'Finden', Vaults: 'Finden', Verlauf: 'Übersicht', Einstellungen: 'Übersicht' };
 /** Opens a tab or one of the pages behind them, the way the user gets there. */
 const gotoTab = async (label: string) => {
   const tab = TAB_OF[label] ?? label;
   const button = page.locator('nav.tabbar').getByRole('tab', { name: tab, exact: true });
   await button.click();
   await page.locator(`nav.tabbar [aria-selected="true"][aria-label="${tab}"]`).waitFor();
-  if (label === 'DEXe' || label === 'Pools') {
+  if (tab === 'Finden' && label !== tab) {
     const part = page.locator('.finder-modes').getByRole('button', { name: label, exact: true });
     if ((await part.getAttribute('aria-pressed')) !== 'true') await part.click();
   }
@@ -1612,6 +1612,28 @@ const gotoTab = async (label: string) => {
  * Most steps need what a card keeps behind "Mehr": the test opens every section as soon as it is there, like a user who
  * looks at everything. `showClosed(true)`: from now on the page as it is without a tap.
  */
+/** The page of a bot, once it is open. */
+const botPage = (id: string) => page.locator(`section.bots-card[data-id="${id}"]`);
+/** Its line in the list of the tab. */
+const botLine = (id: string) => page.locator(`li.bots-row[data-id="${id}"]`);
+/** Opens the page of a bot from the list, as the user does. */
+const openBot = async (id: string) => {
+  if (await botPage(id).count()) return botPage(id);
+  await gotoTab('Bots');
+  const finished = page.locator('.bots-finished:not([open]) > summary');
+  if (!(await botLine(id).isVisible()) && (await finished.count())) await finished.click();
+  await botLine(id).locator('.bots-open').click();
+  await botPage(id).waitFor();
+  await page.locator('main:not([aria-busy])').waitFor();
+  return botPage(id);
+};
+/** The templates: at once while there is no bot, else behind "Neuer Bot". */
+const openTemplates = async () => {
+  if (await page.locator('.bots-templates').count()) return;
+  await gotoTab('Bots');
+  if (!(await page.locator('.bots-templates').count())) await page.locator('.new-bot').click();
+  await page.locator('.bots-templates').waitFor();
+};
 /** What the total is made of: behind the total itself. */
 const totalParts = async (): Promise<string> => {
   await page.locator('button.wallet-total').click();
@@ -2467,15 +2489,15 @@ await gotoTab('Übersicht');
 const summary = page.locator('.summary-row');
 await until('Kurzliste', async () => (await summary.count()) === 3, 10);
 const overview = await page.locator('main').innerText();
-// the last three operations: here the increase and decrease of the zap section came last
-assert.ok(overview.includes('Zuletzt') && /Compound|Rebalance|Erhöht|Verringert/.test(overview), 'die letzten Abläufe auf der Übersicht');
+// what happened last, transactions of the wallet and what the bot did by their time; all of it behind the clock
+assert.ok(overview.includes('Zuletzt') && (await page.locator('.recent-card li').count()) === 4, 'die letzten Vorgänge auf der Übersicht');
 assert.equal(await page.locator('section.position').count(), 0, 'Positionskarten nur im Reiter „Positionen“');
 // the total over time under the total of the wallet card (a line once two readings are there)
 await until('Verlauf des Gesamtguthabens', async () => (await page.locator('.wallet-card .worth, .wallet-card .worth-start').count()) === 1, 30);
 // each position with its bar, all of them on the first screen of a usual phone
 assert.equal(await page.locator('.summary-row .range-track').count(), 3, 'ein Balken je Position');
 assert.ok((await page.evaluate(() => document.querySelector('.positions-card')!.getBoundingClientRect().top)) < 640, 'die Positionen beginnen auf dem ersten Bildschirm');
-assert.match((await page.locator('.open-total').innerText()).replace(/[\u00a0\u202f]/g, ' '), /Offene Erträge, noch nicht ausgezahlt\s+[\d.]+,\d\d \$/);
+assert.match((await page.locator('.open-total').innerText()).replace(/[\u00a0\u202f]/g, ' '), /Offene Erträge, noch nicht ausgezahlt\s+[\d.]+,\d{2,4} \$/);
 {
   // the bot looks every two seconds here (each look is one drawing); digits nobody sees draw nothing
   const { draws } = await drawsWithin(10_000);
@@ -2693,9 +2715,9 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   await finder.getByLabel('Pools suchen').fill('');
   await until('Suche leer', async () => (await rows.count()) === ALL_POOLS, 10);
   // the order over the list, and in the filter the same with its direction
-  await finder.getByLabel('Reihenfolge').selectOption('tvl');
+  await finder.getByLabel('Reihenfolge', { exact: true }).selectOption('tvl');
   await until('nach TVL über die Auswahl', async () => (await rows.first().innerText()).includes('WBTC/WETH'), 10);
-  await finder.getByLabel('Reihenfolge').selectOption('');
+  await finder.getByLabel('Reihenfolge', { exact: true }).selectOption('');
   await until('wieder empfohlen', async () => (await rows.first().innerText()).includes('WETH/USDC'), 10);
   await finder.locator('.finder-filter').click();
   // sorting by TVL, a second tap turns the order round
@@ -2859,7 +2881,7 @@ console.log('\n=== Wallet: Guthaben, Empfangen, Senden, Sicherheit ===');
   }, 120);
   const usdcRow = await page.locator('.tokens-card .wallet-token', { hasText: /^USDC/ }).first().innerText();
   assert.match(usdcRow, /\$/, `USDC mit Dollarwert: ${usdcRow}`);
-  assert.match(await card.locator('.wallet-total').innerText(), /\d.*\$/);
+  assert.match(await card.locator('.wallet-total').innerText(), /\d\s*\$/);
   await shot('14-wallet');
 
   // receive: QR code and the address in groups of four
@@ -2878,6 +2900,7 @@ console.log('\n=== Wallet: Guthaben, Empfangen, Senden, Sicherheit ===');
   const usdcToken = d.usdc;
   const openSend = async (token: string, to: string, value: string) => {
     await card.getByRole('button', { name: /Senden/ }).click();
+    await page.locator('.dialog').getByRole('button', { name: 'Senden auf den EVM-Chains' }).click();
     const dialog = page.locator('.dialog', { hasText: 'Token und Chain' });
     const options = await dialog.locator('option').allInnerTexts();
     const index = options.findIndex((option) => option.startsWith(`${token} · `));
@@ -4564,7 +4587,7 @@ console.log('\n=== Vaults: finden, einzahlen, „Meine Vaults“, abheben ===');
   ok('Wallet-Karte: „In Vaults (1)“ zählt im Gesamtguthaben mit');
 
   // withdraw 400 USDC (not everything): the vault stays in the list
-  await gotoTab('Pools');
+  await gotoTab('Vaults');
   await mine.waitFor();
   await mine.getByRole('button', { name: 'Abheben' }).click();
   dialog = page.locator('.dialog', { hasText: 'Abheben · Steakhouse USDC' });
@@ -4634,7 +4657,7 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
   const poolGroups = page.locator('.pool-finder .segmented.groups');
   for (const name of ['Edelmetalle', 'Rohstoffe', 'ETFs']) assert.equal(await poolGroups.getByRole('button', { name, exact: true }).count(), 1, `Gruppe ${name}`);
   await page.locator('.segmented.finder-modes').getByRole('button', { name: /ETF/ }).click();
-  await page.getByRole('heading', { name: 'ETFs & Aktien' }).waitFor();
+  await page.locator('section.etf-finder').waitFor();
   const etfs = page.locator('ol.etf-list > li.etf');
   // Tether's gold and PAXG take turns at the top (by liquidity): the card is found by its name
   const paxGold = etfs.filter({ hasText: 'PAX Gold' }).first();
@@ -4922,7 +4945,7 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
 
   // "Pools": the pool finder with the token's address; GeckoTerminal's pool of PAXG is in it, as precious metal
   await paxGold.getByRole('button', { name: 'Pools mit PAXG', exact: true }).click();
-  await page.getByRole('heading', { name: 'Pool-Finder' }).waitFor();
+  await page.locator('section.pool-finder').waitFor();
   assert.equal(await page.getByLabel('Pools suchen').inputValue(), PAXG_ETH);
   const goldPool = page.locator('ol.pool-list > li.pool', { hasText: 'PAXG/XAUt' });
   await goldPool.waitFor();
@@ -5255,7 +5278,7 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   // its protection notices and is done; it goes again (the bots' own checks come later)
   await gotoTab('Bots');
   await until('Schutz ohne Position beendet', async () => /nicht mehr in der App/.test((JSON.parse((await storage())[`bot/${solGuardId}`] ?? '{}') as { note?: string }).note ?? ''), 60);
-  await page.locator(`section.bots-card[data-id="${solGuardId}"]`).getByRole('button', { name: 'Löschen' }).click();
+  await (await openBot(solGuardId)).getByRole('button', { name: 'Löschen' }).click();
   await page.locator('.dialog').getByRole('button', { name: 'Löschen', exact: true }).click();
   await until('Schutz gelöscht', async () => (await solGuards()).length === 0, 10);
 
@@ -5263,6 +5286,7 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   // over the best of Jupiter, Raydium and Relay with the app's Solana wallet
   type SolOrder = { id: string; kind: string; chainId: string };
   const solOrders = async () => (JSON.parse((await storage()).einstellungen!).bots as SolOrder[]).filter((bot) => bot.kind === 'order' && bot.chainId === '792703809');
+  await openTemplates();
   await page.getByRole('button', { name: 'Kurs-Order anlegen', exact: true }).click();
   const solOrder = page.locator('.dialog', { hasText: 'Kurs-Order anlegen' });
   await solOrder.getByLabel('Chain', { exact: true }).selectOption({ label: 'Solana' });
@@ -5287,12 +5311,13 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   const solSold = (solBefore - 30_000_000n) / 10n;
   assert.equal(solana.tokenBalance(SOL_PAIR.address, USDC_MINT) - usdcBefore, (solSold * BigInt(SOL_PRICE)) / 1000n, 'genau 10 % des freien SOL verkauft');
   const solOrderId = (await solOrders())[0]!.id;
-  const orderCard = page.locator(`section.bots-card[data-id="${solOrderId}"]`);
+  const orderCard = botPage(solOrderId);
   const orderState = async () => JSON.parse((await storage())[`bot/${solOrderId}`] ?? '{}') as { done?: boolean; inFlight?: unknown; history?: { text: string; hash?: string }[] };
   await until('Order erledigt', async () => (await orderState()).done === true, 30);
   assert.equal((await orderState()).inFlight, undefined);
   assert.match((await orderState()).history![0]!.text, /^0,1\d* SOL → 1\d,\d+ USDC \(Jupiter\)$/);
   assert.equal((await orderState()).history![0]!.hash, solana.landed.at(-1), 'die Signatur steht im Verlauf');
+  await openBot(solOrderId);
   await until('Order auf der Karte', async () => /Solana[\s\S]*Ausgeführt bei 150,00\s\$/.test(await orderCard.innerText()), 30);
   await orderCard.locator('summary', { hasText: 'Verlauf' }).click();
   await until('Verkauf im Verlauf der Karte', async () => /SOL → 1\d,\d+ USDC/.test(await orderCard.innerText()), 10);
@@ -5303,6 +5328,7 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   ok('Kurs-Order auf Solana: Chain „Solana“ im Formular mit den Token der Solana-Wallet, Gewinnmitnahme verkauft 10 % des freien SOL über Jupiter, Signatur im Verlauf');
 
   // the yield optimizer on Solana: only dollars, Jupiter Lend as the one place (nothing to choose between)
+  await openTemplates();
   await page.getByRole('button', { name: 'Zins-Optimierer anlegen', exact: true }).click();
   const solYield = page.locator('.dialog', { hasText: 'Zins-Optimierer anlegen' });
   await solYield.getByLabel('Chain', { exact: true }).selectOption({ label: 'Solana' });
@@ -5735,28 +5761,13 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   const savedBots = async () => (JSON.parse((await storage()).einstellungen!).bots ?? []) as SavedBot[];
   const botState = async (id: string) => JSON.parse((await storage())[`bot/${id}`] ?? '{}') as SavedState;
   const history = async (id: string) => ((await botState(id)).history ?? []).map((entry) => `${entry.test ? 'Test|' : ''}${entry.ok ? 'ok' : 'nein'}|${entry.text}`);
-  const card = (id: string) => page.locator(`section.bots-card[data-id="${id}"]`);
+  const card = botPage;
+  const row = botLine;
   const balance = async (token: Contract) => (await token.balanceOf(bot.address)) as bigint;
   const status = page.locator('section.bots-status');
-  /** Its line in the list of the tab. */
-  const row = (id: string) => page.locator(`li.bots-row[data-id="${id}"]`);
-  /** Opens the page of a bot from the list, as the user does. */
-  const openBot = async (id: string) => {
-    if (await card(id).count()) return card(id);
-    await gotoTab('Bots');
-    const finished = page.locator('.bots-finished:not([open]) > summary');
-    if (!(await row(id).isVisible()) && (await finished.count())) await finished.click();
-    await row(id).locator('.bots-open').click();
-    await card(id).waitFor();
-    await page.locator('main:not([aria-busy])').waitFor();
-    return card(id);
-  };
   /** The form of a new bot, once its token lists are loaded. */
   const newBot = async (name: string, select?: string) => {
-    if (!(await page.locator('.bots-templates').count())) {
-      await gotoTab('Bots');
-      await page.locator('.new-bot').click();
-    }
+    await openTemplates();
     await page.getByRole('button', { name: `${name} anlegen`, exact: true }).click();
     const form = page.locator('.dialog', { hasText: `${name} anlegen` });
     await form.waitFor();

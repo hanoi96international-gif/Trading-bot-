@@ -3499,6 +3499,12 @@ eines Raydium-Pools, echte Antworten der Pool-Schnittstellen, der Bot auf einer 
 Absturz mitten im Rebalance, Anlegen); im App-Test liegen die Konten von Orca im `SolanaMock`. Die Instruktionen sind
 an Mainnet als echte Besitzer simuliert (nichts gesendet).
 
+Neu in 2.1.0 (Design): Die Oberfläche hat fünf Reiter (`TABS` in `ui.ts`); DEXe, Verlauf und Optionen sind Seiten darin (`PAGES`, `finderPage`, `returnTo`). `position-card.ts`: gemeinsame Teile der Positionskarte für EVM
+und Solana (`positionHead`, `rangeBar`, `positionStats`, `summaryRow`), `moreSection` („Mehr“: gebaut erst beim Öffnen, offen über das Neuzeichnen hinweg) und `headButton` (Zeilen zum Aufklappen bei Pools, Vaults und Fonds).
+`home-tokens.ts`: eine Token-Liste für alle Chains (`homeRows`; zusammengefasst wird nur, was die Adresse als denselben Coin ausweist). `bots-ui.ts`: Liste nach echtem Geld (`withRealMoney`), je Bot eine Seite. Farben in
+`web/style.css` unter „colors (2.1.0)“: Blau zum Antippen, Grün und Rot nur für Gewinn und Verlust, Gelb nur für Warnungen. Tests dazu: `home-tokens`, `position-card`; `e2e/suche/` ist der Zufallsklicker durch die App.
+Entwurf und Regeln: `notes/design-2.1/README.md`.
+
 Neu in 2.0.1: `TxWatch` und `afterwards` (`tx.ts`), `broadcast` (`chain.ts`): Jede Transaktion wird gemerkt, bevor sie hinausgeht; keine Antwort ist keine Ablehnung, und was durch ist, endet nie als Fehler.
 `onRecord` (`wallet-history.ts`): im Verlauf ab dem Absenden; `settlePending` (`ui.ts`) sieht nach einem Neustart nach. Bots: `BotInFlight.swap`/`tx`/`parked` und `becameOf` (`bot-runner.ts`) buchen nach dem Beleg im
 Block; `HalfwayError`, wenn von zwei Tauschen nur der erste durch ist. Solana: `sendSigned` und `SolanaRpcError.afterSilence` (`rpc.ts`). HyperCore: `sendAction` (`hypercore.ts`). `saved.ts` (`savedEntries`, `isPlain`:

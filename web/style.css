@@ -8129,8 +8129,8 @@ button.head-button .icon-svg {
 
 /* ------------------------------------------------------------------ overview: the total */
 
-.wallet-card.side-account {
-  padding: 0 4px;
+.side-account > .tokens-card {
+  margin: 14px -4px 0;
 }
 
 button.wallet-total {
@@ -8725,6 +8725,24 @@ button.pool-head.head-toggle .pool-apr strong.gone {
 
 .more-body > .apr-split {
   margin-top: 12px;
+}
+
+/* an opened row of a list: its parts keep their distance, as they did when the row was one card */
+.pool > .more-body,
+.vault > .more-body,
+.etf > .more-body,
+.etf-top-pool > .more-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding-top: 10px;
+}
+
+.pool > .more-body > .apr-split,
+.vault > .more-body > .apr-split,
+.etf > .more-body > .apr-split,
+.etf-top-pool > .more-body > .apr-split {
+  margin-top: 0;
 }
 
 /* what a pool or a token may bring is no gain yet: its numbers stay white */

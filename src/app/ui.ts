@@ -6074,14 +6074,17 @@ export class AppUi {
       const view = slot.bot?.position;
       if (!view || view.empty) continue;
       count++;
-      if (view.inRange) inRange++;
+      // (outside its range it earns nothing, whatever the pool does)
+      if (!view.inRange) continue;
+      inRange++;
       perDay += this.earningNow(slot, view).perDayUsd ?? 0;
     }
     for (const slot of positions.list) {
       const view = positions.view(slot.id);
       if (!view?.position || view.notOwned || view.position.liquidity === 0n) continue;
       count++;
-      if (view.inRange) inRange++;
+      if (!view.inRange) continue;
+      inRange++;
       perDay += positions.liveApr(slot.id)?.perDayUsd ?? 0;
     }
     return { inRange, count, perDay };
@@ -6185,7 +6188,7 @@ export class AppUi {
         result: gainLine(slot.result, 'position-gain'),
       }),
       // (in its range the bar below says it; everything else is said in words)
-      state.tone === '' && view ? null : view && !view.inRange && state.tone === 'warn' && !slot.ending ? null : stateBadge(state),
+      (state.tone === '' && view) || (view && !view.inRange && state.tone === 'warn' && !slot.ending) || (!view && slot.lastError) ? null : stateBadge(state),
     );
 
     if (slot.ending) {

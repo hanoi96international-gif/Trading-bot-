@@ -481,7 +481,7 @@ export class EtfView {
       h(
         'p',
         { class: 'small muted' },
-        [pool.pair, pool.dex, key, pool.chainId && !pool.solana ? chainLabel(pool.chainId) : pool.chain, `TVL ${compact(pool.tvlUsd)}`].filter(Boolean).join(' · '),
+        [`${pool.pair}${stable ? ', mit Stablecoin' : ''}`, pool.dex, key, pool.chainId && !pool.solana ? chainLabel(pool.chainId) : pool.chain, `TVL ${compact(pool.tvlUsd)}`].filter(Boolean).join(' · '),
       ),
       h(
         'div',
@@ -507,7 +507,7 @@ export class EtfView {
           'div',
           { class: 'pool-name etf-top-name' },
           h('strong', {}, token.name),
-          h('span', { class: 'small muted pool-venue-text' }, `${compact(pool.tvlUsd)} · ${pool.pair}${stable ? ', mit Stablecoin' : ''} · ${pool.dex}`),
+          h('span', { class: 'small muted pool-venue-text' }, `${pool.pair} · ${compact(pool.tvlUsd)}`),
         ),
         h('div', { class: 'pool-apr etf-top-apr' }, h('strong', {}, percent(apr)), h('span', { class: 'small muted' }, `APR ${WINDOW_NAMES[shownWindow(pool, '30d')]}`)),
       ),
