@@ -1152,7 +1152,8 @@ export class Trader {
         poolContract.token1(),
       ])) as typeof read;
     } catch (error) {
-      if (target.address) throw new TradeError(`Unter ${found.pool} antwortet kein Pool von ${dexInfo(dex).name}.`);
+      // (a node that is silent says nothing about the pool)
+      if (target.address && !isNoAnswer(error)) throw new TradeError(`Unter ${found.pool} antwortet kein Pool von ${dexInfo(dex).name}.`);
       throw error;
     }
     const [slot0, fee, spacing, address0, address1] = read;

@@ -208,7 +208,7 @@ import {
   parseMerklRewards,
   simulateMerklClaim,
 } from '../merkl.ts';
-import { knownTokens } from '../prices.ts';
+import { knownTokens, knownWeth } from '../prices.ts';
 import { type DexId, FEE_POOL_KEY, dexInfo, hasFeePools, isDexId, keyedByTickSpacing } from '../dexes.ts';
 import { positionLabel } from '../fables.ts';
 import { type FinderPool, MAX_TRANSFER_FEE_BPS, betterSolanaPool, comparableApy as comparableApyOf, findPool, findSolanaPool, meteoraBinStep, solanaPoolName } from '../pools.ts';
@@ -2318,7 +2318,9 @@ export class BotRunner {
       [info.token0, info.token1],
     );
     if (!pairs) return `${metas.map((meta) => meta.symbol).join('/')} passt nicht eins zu eins zu ${info.token0.symbol}/${info.token1.symbol} auf ${where}.`;
-    if (!(await this.hasGas(toChain).catch(() => false))) {
+    const gasThere = await this.hasGas(toChain).catch(() => undefined);
+    if (gasThere === undefined) return `${where} antwortet gerade nicht: Ob dort Gas für die neue Position liegt, ist unbekannt.`;
+    if (!gasThere) {
       return `Auf ${where} fehlt ${chainInfo(toChain)?.gasSymbol ?? 'ETH'} für das Gas der neuen Position: der Gas-Wächter oder die Bridge bringt welches hin.`;
     }
     const engine = this.engine();
@@ -3896,7 +3898,7 @@ export class BotRunner {
     const known = state.market;
     const coin = hyperliquidCoin(meta.symbol);
     if (coin && known?.notCoin !== coin) return known?.source === 'hyperliquid' && known.id === coin ? known : { source: 'hyperliquid', id: coin, label: `${coin} bei Hyperliquid`, at: now };
-    const address = (meta.address ?? (await this.hooks.wallet.oracle(bot.chainId).catch(() => undefined))?.gasWethAddress)?.toLowerCase();
+    const address = (meta.address ?? (await this.hooks.wallet.oracle(bot.chainId).catch(() => undefined))?.gasWethAddress ?? knownWeth(bot.chainId))?.toLowerCase();
     const network = geckoNetwork(bot.chainId);
     if (!network || !address) throw new BotError(`Für ${meta.symbol} auf ${chainLabel(bot.chainId)} gibt es keine Kursdaten (weder bei Hyperliquid noch bei GeckoTerminal).`);
     if (known?.source === 'gecko' && known.token === address && now - known.at < MARKET_MAX_AGE_MS) return known;
@@ -6673,20 +6675,31 @@ export class BotRunner {
 
   /** The stablecoins of the chain with what a bot (`self`) may use of them. */
   private async stables(chainId: string, self?: string): Promise<(TokenMeta & { balance: bigint })[]> {
+    return (await this.stableBalances(chainId, self)).list;
+  }
+
+  /** `silent`: why a balance did not come (it stands in the list as 0); none at all is an error, not an empty wallet. */
+  private async stableBalances(chainId: string, self?: string): Promise<{ list: (TokenMeta & { balance: bigint })[]; silent?: unknown }> {
     const stables = await this.stableMetas(chainId);
-    const balances = await Promise.all(stables.map((meta) => this.spendable(chainId, meta, self).catch(() => 0n)));
-    return stables.map((meta, index) => ({ ...meta, balance: balances[index]! }));
+    const reads = await Promise.allSettled(stables.map((meta) => this.spendable(chainId, meta, self)));
+    const silent = (reads.find((read) => read.status === 'rejected') as PromiseRejectedResult | undefined)?.reason as unknown;
+    if (reads.length && reads.every((read) => read.status === 'rejected')) throw silent;
+    return { list: stables.map((meta, index) => ({ ...meta, balance: reads[index]!.status === 'fulfilled' ? (reads[index] as PromiseFulfilledResult<bigint>).value : 0n })), ...(silent === undefined ? {} : { silent }) };
   }
 
   /** The stablecoin with the most in the wallet, if it has at least `usd` dollars. */
   private async richestStable(chainId: string, usd: number): Promise<(TokenMeta & { balance: bigint }) | undefined> {
-    const best = (await this.stables(chainId)).sort((a, b) => toNumber(b.balance, b.decimals) - toNumber(a.balance, a.decimals))[0];
-    return best && toNumber(best.balance, best.decimals) >= usd ? best : undefined;
+    const { list, silent } = await this.stableBalances(chainId);
+    const best = list.sort((a, b) => toNumber(b.balance, b.decimals) - toNumber(a.balance, a.decimals))[0];
+    if (best && toNumber(best.balance, best.decimals) >= usd) return best;
+    // (the one that did not answer may have it)
+    if (silent !== undefined) throw silent;
+    return undefined;
   }
 
   /** The stablecoin rewards are swapped into: USDC where the app knows it, else the first known one. */
   private async mainStable(chainId: string): Promise<TokenMeta | undefined> {
-    const stables = await this.stables(chainId);
+    const stables = await this.stableMetas(chainId);
     return stables.find((stable) => /^USDC$/i.test(stable.symbol)) ?? stables[0];
   }
 
