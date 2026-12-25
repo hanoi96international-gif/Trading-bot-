@@ -138,8 +138,9 @@ export async function sendAndWait(
         const now = await wallet.fees(provider);
         const next = fasterFees({ tip: fees.tip, maxFee: fees.maxFee }, { baseFee: now.maxFee - now.tip, tip: now.tip });
         const faster = await sign(next.tip, next.maxFee);
-        hashes.push(Transaction.from(faster).hash!);
-        onSent?.(hashes.at(-1)!);
+        const again = Transaction.from(faster).hash!;
+        hashes.push(again);
+        onSent?.(again);
         await provider.send('eth_sendRawTransaction', [faster]);
         fees = next;
       } catch {
