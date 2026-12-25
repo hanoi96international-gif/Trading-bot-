@@ -8553,6 +8553,32 @@ p.alert:has(> .icon-svg),
   font-size: 16px;
 }
 
+/* phones with some 412 points: the four buttons of a pool end where the card's content ends */
+@media (min-width: 401px) and (max-width: 440px) {
+  .pool-list .pool-actions,
+  .vault-list .pool-actions,
+  .etf-list .pool-actions {
+    gap: 6px;
+  }
+
+  .pool-list .pool-actions .small-button:not(.icon-only),
+  .vault-list .pool-actions .small-button:not(.icon-only),
+  .etf-list .pool-actions .small-button:not(.icon-only) {
+    padding-left: 9px;
+    padding-right: 9px;
+  }
+
+  .range-aprs {
+    padding: 10px;
+    overflow-x: auto;
+  }
+
+  table.range-apr-table th:not(:first-child),
+  table.range-apr-table td {
+    padding-left: 4px;
+  }
+}
+
 /* taking a position apart is the serious one of the two: "Entfernen" only takes it out of the app */
 .position-actions .danger-link {
   color: var(--muted);
