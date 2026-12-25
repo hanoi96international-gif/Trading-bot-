@@ -220,6 +220,8 @@ export class TokenView {
         void purse.wallet
           .token(chain.value, getAddress(text))
           .then((meta) => {
+            // (gone back meanwhile: nothing is added, and no other sheet closes)
+            if (!message.isConnected) return;
             if (!meta) throw new Error(`Auf ${chainLabel(chain.value)} gibt es unter dieser Adresse keinen Token.`);
             purse.wallet.remember(chain.value, text);
             this.hooks.hidden.show({ chainId: chain.value, address: text });

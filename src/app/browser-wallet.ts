@@ -18,6 +18,7 @@ import {
   isHexString,
   toUtf8String,
 } from 'ethers';
+import { plainLine, tokenName } from '../readable.ts';
 import { lazyInterface } from '../lazy-interface.ts';
 import { ERC20_ABI, GAUGE_ABI, PERMIT2_ABI, POSITION_MANAGER_ABI, ROUTER_ABI, UNISWAP_POSITION_MANAGER_ABI } from '../abis.ts';
 import { BlockGasError, TRANSFER_TOPIC, fitGasLimit, nextNonce, usesBigBlocks } from '../chain.ts';
@@ -441,7 +442,7 @@ export class BrowserWallet {
   private ask(request: ConfirmRequest, origin: string, account: string): Promise<void> {
     const lines = [...request.lines, `Seite: ${httpsHost(origin) ?? origin}`, `Konto: ${account}`];
     const run = this.dialogs.then(async () => {
-      if (!(await this.hooks.confirm({ ...request, lines }))) throw new WalletError(USER_REJECTED, 'Abgelehnt.');
+      if (!(await this.hooks.confirm({ ...request, lines: lines.map(plainLine), ...(request.warning ? { warning: plainLine(request.warning) } : {}) }))) throw new WalletError(USER_REJECTED, 'Abgelehnt.');
     });
     this.dialogs = run.catch(() => undefined);
     return run;
@@ -905,7 +906,7 @@ export class BrowserWallet {
     if (known) return known;
     const contract = new Contract(address, ERC20_ABI, provider);
     try {
-      const info = { symbol: String(await contract.symbol()), decimals: Number(await contract.decimals()) };
+      const info = { symbol: tokenName(String(await contract.symbol())), decimals: Number(await contract.decimals()) };
       this.tokens.set(key, info);
       return info;
     } catch {
@@ -1125,7 +1126,8 @@ function toHex(value: bigint): string {
 function formatAmount(value: bigint, decimals: number): string {
   const number = Number(formatUnits(value, decimals));
   if (number !== 0 && Math.abs(number) < 0.000001) return '< 0,000001';
-  return number.toLocaleString('de-DE', { maximumSignificantDigits: 6 });
+  // (six digits would round 1.234.567 to 1.234.570)
+  return number.toLocaleString('de-DE', Math.abs(number) >= 1000 ? { maximumFractionDigits: 2 } : { maximumSignificantDigits: 6 });
 }
 
 function formatPrice(value: number): string {

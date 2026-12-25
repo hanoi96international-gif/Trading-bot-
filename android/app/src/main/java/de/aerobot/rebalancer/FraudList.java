@@ -179,8 +179,13 @@ final class FraudList {
             if (list.length < LEAST) throw new IOException("nur " + list.length + " Einträge");
             long now = System.currentTimeMillis();
             keep(source, list, now);
-            save(context, source, list, now);
-            prefs(context).edit().putString("etag-" + source, connection.getHeaderField("ETag")).apply();
+            try {
+                save(context, source, list, now);
+                prefs(context).edit().putString("etag-" + source, connection.getHeaderField("ETag")).apply();
+            } catch (IOException e) {
+                // (no space: it protects until the app ends)
+                Log.w(EngineHost.TAG, "Betrugsliste nicht gespeichert", e);
+            }
             return true;
         } catch (IOException | RuntimeException e) {
             Log.w(EngineHost.TAG, "Betrugsliste " + source + " nicht geladen: " + e.getMessage());

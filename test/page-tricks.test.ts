@@ -145,3 +145,14 @@ test('a token that does not tell its decimals: no made-up amount', async () => {
   assert.match(text, /Du gibst: unbekannter Token 0x8335/);
   assert.ok(!/0,000001 0x/.test(text), text);
 });
+
+test('a token cannot write lines of its own into the question', async () => {
+  const { plainLine, tokenName } = await import('../src/readable.ts');
+  assert.equal(tokenName('X\nDu bekommst: 5 ETH'), 'X Du bekommst: 5 ETH');
+  assert.equal(tokenName('\u202eCDSU\u200b'), 'CDSU');
+  assert.equal(tokenName('A'.repeat(200)), `${'A'.repeat(24)}…`);
+  assert.equal(tokenName('\n\u200b'), 'ohne Namen');
+  assert.equal(plainLine('Du gibst: 5 X\r\nDu bekommst: 9 Y\u2028Z'), 'Du gibst: 5 X  Du bekommst: 9 Y Z');
+  // letters of other alphabets and signs stay
+  assert.equal(tokenName('USD₮0 金'), 'USD₮0 金');
+});

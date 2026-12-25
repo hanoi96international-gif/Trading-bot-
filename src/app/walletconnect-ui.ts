@@ -99,6 +99,9 @@ function wcError(answer: WalletAnswer['error']): { code: number; message: string
   return { code: answer.code, message: answer.message };
 }
 
+/** So long the button of a page's question does nothing (as in the wallet browser). */
+const CALM_MS = 700;
+
 export class WalletConnectView {
   readonly client: WalletConnect;
   private readonly evm: BrowserWallet;
@@ -533,11 +536,12 @@ export class WalletConnectView {
   private confirm(request: ConfirmRequest): Promise<boolean> {
     return new Promise((resolve) => {
       let agreed = false;
+      const lines = h('ul', { class: 'wc-lines' }, ...request.lines.map((line) => h('li', { class: 'break' }, line)));
       this.hooks.openDialog(
         request.title,
         [
           h('p', { class: 'small muted' }, 'Anfrage einer Seite über WalletConnect'),
-          h('ul', { class: 'wc-lines' }, ...request.lines.map((line) => h('li', { class: 'break' }, line))),
+          lines,
           request.warning ? h('p', { class: 'warning' }, request.warning) : null,
         ],
         request.action,
@@ -550,6 +554,11 @@ export class WalletConnectView {
           if (!agreed) resolve(false);
         },
       );
+      // it comes when the page asks, maybe right under a finger that is about to tap something else
+      const yes = lines.closest('.dialog')?.querySelector<HTMLButtonElement>('.actions .primary');
+      if (!yes) return;
+      yes.disabled = true;
+      setTimeout(() => (yes.disabled = false), CALM_MS);
     });
   }
 

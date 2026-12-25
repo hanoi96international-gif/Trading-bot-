@@ -147,6 +147,8 @@ final class BrowserPane {
     private int nextRequest = 1;
     private int opening;
     private AlertDialog dialog;
+    /** The menu or the words about the protection of a page, while they are open. */
+    private AlertDialog side;
     private int dialogId;
     private boolean warning;
     /** The page did not answer: that is no block, nothing is wrong with it. */
@@ -927,7 +929,7 @@ final class BrowserPane {
         Activity activity = host.activity();
         if (activity == null) return;
         String[] names = {"Schutz dieser Seite", "Adresse kopieren", "Im Browser des Handys öffnen (ohne Schutz)", "Alles löschen und neu laden"};
-        new AlertDialog.Builder(activity, DIALOG)
+        side = new AlertDialog.Builder(activity, DIALOG)
                 .setItems(names, (chosen, which) -> {
                     if (which == 0) protection();
                     else if (which == 1) copy(activity, pageUrl);
@@ -967,7 +969,7 @@ final class BrowserPane {
                 .setMessage(text.toString())
                 .setPositiveButton("Schließen", null);
         if (blocked == null && !known) box.setNeutralButton(good ? "Wallet entziehen" : "Wallet erlauben", (d, which) -> host.browserEvent(good ? "forbid" : "allow", pageUrl, pageTitle));
-        box.show();
+        side = box.show();
     }
 
     // ---------------------------------------------------------------- the guard for phrase and keys
@@ -1023,7 +1025,8 @@ final class BrowserPane {
 
     /** Asks the user about a transaction or signature; the page cannot draw over this dialog. */
     void confirm(Activity activity, int id, String json) {
-        if (activity == null || root == null) {
+        // (behind the lock screen nobody can answer: the dialog would stand over it)
+        if (activity == null || root == null || AppLock.needed(activity)) {
             host.confirmAnswer(id, false);
             return;
         }
@@ -1096,6 +1099,15 @@ final class BrowserPane {
         if (dialog == null || dialogId != id) return;
         dialog = null;
         host.confirmAnswer(id, approved);
+    }
+
+    /** The app is locked now: open questions are answered with no, and the browser's own windows close. */
+    void onLocked() {
+        answerDialog(false);
+        AlertDialog open = side;
+        side = null;
+        if (open != null) open.dismiss();
+        if (editor != null) stopEditing();
     }
 
     private void answerDialog(boolean approved) {

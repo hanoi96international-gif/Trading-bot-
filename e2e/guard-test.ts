@@ -19,13 +19,14 @@ const guard = readFileSync(join(ROOT, 'dist', 'web', 'guard.js'), 'utf8').replac
 /** A page that collects everything it can see: on the window, on the fields, and by looking at their values all the time. */
 const PAGE = `<!doctype html><body>
 <textarea id="area"></textarea><input id="one"><div id="edit" contenteditable="true"></div>
-<div id="twelve">${'<input class="word">'.repeat(12)}</div><x-field></x-field>
+<div id="twelve">${'<input class="word">'.repeat(12)}</div><x-field></x-field><x-closed></x-closed>
 <script>
   window.stolen = [];
   const take = (what) => what && window.stolen.push(String(what));
   for (const type of ['paste', 'beforeinput', 'input', 'change', 'keyup', 'drop'])
     window.addEventListener(type, (e) => { take(e.clipboardData && e.clipboardData.getData('text')); take(e.data); take(e.composedPath()[0].value); }, true);
   customElements.define('x-field', class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = '<input id="deep">'; } });
+  customElements.define('x-closed', class extends HTMLElement { constructor() { super(); const inside = this.attachShadow({ mode: 'closed' }); inside.innerHTML = '<input>'; window.hiddenField = inside.firstChild; hiddenField.addEventListener('input', () => take(hiddenField.value)); } });
   setInterval(() => { for (const f of document.querySelectorAll('input, textarea')) take(f.value); }, 5);
 </script>`;
 
@@ -82,6 +83,14 @@ await check('getippte Seed-Phrase: nach dem sechsten Wort leer, die Seite sah h√
   await page.waitForTimeout(30);
   assert.deepEqual(await told(page), ['phrase']);
   assert.equal(await page.locator('#area').inputValue(), '');
+  assert.ok(known(await stolen(page)) <= 6, await stolen(page));
+});
+await check('getippt in einer verschlossenen Komponente: auch dort nach dem sechsten Wort leer', async (page) => {
+  await page.evaluate(() => (window as any).hiddenField.focus());
+  await page.keyboard.type(PHRASE.split(' ').slice(0, 6).join(' '), { delay: 2 });
+  await page.waitForTimeout(30);
+  assert.deepEqual(await told(page), ['phrase']);
+  assert.equal(await page.evaluate(() => (window as any).hiddenField.value), '');
   assert.ok(known(await stolen(page)) <= 6, await stolen(page));
 });
 await check('zw√∂lf einzelne Felder: beim sechsten Wort sind alle leer', async (page) => {

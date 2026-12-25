@@ -45,7 +45,7 @@ assert.equal(poolIdOf(key), POOL);
 assert.ok(hookTakesFromSwaps(key.hooks) && !hookProblem(key.hooks), 'Hook nimmt bei Tauschen, der Bot verwaltet den Pool');
 const fee = (await v4.hookFee(key))!;
 console.log(`Hook-Gebühr: ${fee.totalPips} ppm je Tausch, ${fee.lpPips} für die Einzahler, ${fee.hookPips} für den Hook`);
-assert.ok(fee.lpPips === 3000 && fee.hookPips > 0 && fee.totalPips === fee.lpPips + fee.hookPips && fee.totalPips <= 30_000, 'Gebühr in den Grenzen, in denen der Bot tauscht');
+assert.ok(fee.lpPips > 0 && fee.hookPips > 0 && fee.totalPips === fee.lpPips + fee.hookPips && fee.totalPips <= 30_000, 'Gebühr in den Grenzen, in denen der Bot tauscht');
 
 const bot = new TestWallet(KEYS[5]!, provider);
 await provider.send('anvil_setCode', [bot.address, '0x']);

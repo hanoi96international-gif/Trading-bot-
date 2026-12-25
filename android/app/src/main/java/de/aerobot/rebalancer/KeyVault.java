@@ -71,16 +71,8 @@ final class KeyVault {
         try {
             data = seal(secret);
         } catch (GeneralSecurityException | IOException | RuntimeException first) {
-            // the Keystore key can become unusable (system update, broken Keystore entry); the file is replaced
-            // anyway, so a new key may take its place
-            Log.w(EngineHost.TAG, "Tresor: Schlüssel unbrauchbar, erzeuge einen neuen", first);
-            deleteKey();
-            try {
-                data = seal(secret);
-            } catch (GeneralSecurityException | IOException | RuntimeException e) {
-                Log.e(EngineHost.TAG, "Tresor: verschlüsseln fehlgeschlagen", e);
-                return false;
-            }
+            data = sealAgain(secret, first);
+            if (data == null) return false;
         }
         FileOutputStream out = null;
         try {
@@ -92,6 +84,31 @@ final class KeyVault {
             Log.e(EngineHost.TAG, "Tresor: speichern fehlgeschlagen", e);
             if (out != null) file.failWrite(out);
             return false;
+        }
+    }
+
+    /**
+     * The Keystore did not encrypt. Its key only makes way for a new one when it cannot read the vault either: what is
+     * in the file is lost without it, and the Keystore may just have been busy. Null: not possible, everything stays.
+     */
+    private byte[] sealAgain(String secret, Exception first) {
+        try {
+            return seal(secret);
+        } catch (GeneralSecurityException | IOException | RuntimeException second) {
+            Log.w(EngineHost.TAG, "Tresor: verschlüsseln fehlgeschlagen", first);
+        }
+        try {
+            if (load() != null) return null;
+        } catch (IllegalStateException e) {
+            // (not readable any more: a system update or a broken Keystore entry took the key)
+            Log.w(EngineHost.TAG, "Tresor: Schlüssel unbrauchbar, erzeuge einen neuen");
+        }
+        deleteKey();
+        try {
+            return seal(secret);
+        } catch (GeneralSecurityException | IOException | RuntimeException e) {
+            Log.e(EngineHost.TAG, "Tresor: verschlüsseln fehlgeschlagen", e);
+            return null;
         }
     }
 

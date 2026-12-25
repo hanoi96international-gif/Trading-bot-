@@ -34,6 +34,10 @@ final class AppLock {
     /** When the app left the screen (elapsed realtime), 0 while it is on the screen. */
     private static long leftAt;
     private static boolean authenticating;
+    /** It left while a check was open: the PIN screen of Android covers the app, or the owner went away from it. */
+    private static boolean leftInCheck;
+    /** As long as this the PIN screen may take without the app being locked behind it. */
+    private static final long CHECK_MS = 60_000L;
     /** Answer for the PIN screen of Android 8 and 9 (onActivityResult). */
     private static Result pending;
 
@@ -94,13 +98,16 @@ final class AppLock {
 
     /** The app comes back to the screen: locked again after the time in the background. */
     static void onStart(Context context) {
-        if (leftAt != 0 && SystemClock.elapsedRealtime() - leftAt >= timeoutSeconds(context) * 1000L) locked = true;
+        long allowed = timeoutSeconds(context) * 1000L;
+        if (leftInCheck) allowed = Math.max(allowed, CHECK_MS);
+        if (leftAt != 0 && SystemClock.elapsedRealtime() - leftAt >= allowed) locked = true;
         leftAt = 0;
     }
 
-    /** The app left the screen (not when the PIN screen of Android covers it). */
+    /** The app left the screen. */
     static void onStop() {
-        if (!authenticating && !locked) leftAt = SystemClock.elapsedRealtime();
+        leftInCheck = authenticating;
+        if (!locked) leftAt = SystemClock.elapsedRealtime();
     }
 
     /** Opens the lock: the owner confirmed. */

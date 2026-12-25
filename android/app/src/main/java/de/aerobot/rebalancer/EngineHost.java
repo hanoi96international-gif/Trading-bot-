@@ -202,6 +202,11 @@ final class EngineHost {
         evaluate("window.aeroApp&&window.aeroApp.onAlarm()");
     }
 
+    /** The lock screen lies over the app: a question that is still open stands in a window above it. */
+    void onLocked() {
+        browser.onLocked();
+    }
+
     void onResume() {
         // a check that hung in the background: the opened app starts the page again (it carries on from the saved state)
         String stuck = CycleWatch.stuck();

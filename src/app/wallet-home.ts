@@ -2,6 +2,7 @@
 // transfer is shown in full and confirmed by the user (and, with the app lock, by fingerprint or PIN) before it
 // is signed.
 import { AmountError, typedAmount } from '../numbers.ts';
+import { tokenName } from '../readable.ts';
 import { Contract, Signature, Transaction, ZeroAddress, formatUnits, getAddress, isAddress, parseUnits, toBeHex, zeroPadValue } from 'ethers';
 import { lazyInterface } from '../lazy-interface.ts';
 import { ERC20_ABI } from '../abis.ts';
@@ -642,8 +643,9 @@ export class WalletHome {
     if (kept || (kept === null && Date.now() - (this.noToken.get(key) ?? 0) < NO_TOKEN_MS)) return kept;
     const contract = new Contract(address, erc20.fragments, this.provider(chainId));
     try {
-      const [symbol, decimals] = await Promise.all([contract.symbol(), contract.decimals()]);
-      const meta = { symbol: String(symbol), decimals: Number(decimals) };
+      const [named, decimals] = await Promise.all([contract.symbol(), contract.decimals()]);
+      const symbol = tokenName(String(named));
+      const meta = { symbol, decimals: Number(decimals) };
       this.tokenInfo.set(key, meta);
       return meta;
     } catch (error) {

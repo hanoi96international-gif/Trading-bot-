@@ -293,11 +293,13 @@ console.log(
 );
 
 // an hour in range: the farm owes the position rewards
-await provider.send('evm_increaseTime', [3600]);
+// (long enough that the rewards are worth the gas of their swap, whatever the token costs now)
+const EARN_HOURS = 36;
+await provider.send('evm_increaseTime', [3600 * EARN_HOURS]);
 await provider.send('evm_mine', []);
 const earned = await farming.earned(farm.key, id, bot.address);
-assert.ok(earned.reward > 0n, `${symbol} nach einer Stunde im Bereich`);
-console.log(`Offene ${symbol} nach einer Stunde: ${Number(earned.reward) / 1e18}`);
+assert.ok(earned.reward > 0n, `${symbol} nach ${EARN_HOURS} Stunden im Bereich`);
+console.log(`Offene ${symbol} nach ${EARN_HOURS} Stunden: ${Number(earned.reward) / 1e18}`);
 
 // someone sells a lot of the gas coin: the price leaves the range (the swap stops at the limit price)
 const down = getAddress(setup.wrapped) === token0;

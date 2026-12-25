@@ -14,6 +14,8 @@ test('readable: codes of servers and the phone in words', () => {
     ['HyperCore antwortet nicht (HTTP –)', 'HyperCore antwortet nicht'],
     ['KyberSwap: HTTP 503 · Merkl: HTTP 429', 'KyberSwap: gerade gestört, Fehler 503 · Merkl: zu viele Anfragen, später noch einmal'],
     ['Kurse nicht geladen: HTTP ohne Antwort', 'Kurse nicht geladen: keine Antwort'],
+    ['Unichain: RPC a.example nicht erreichbar (Keine Verbindung zu a.example (Load failed)). Ich nutze', 'Unichain: RPC a.example nicht erreichbar (Keine Verbindung zu a.example). Ich nutze'],
+    ['Kurse nicht geladen: Failed to fetch', 'Kurse nicht geladen: keine Verbindung'],
     ['nicht lesbar (Java exception was raised during method invocation).', 'nicht lesbar (der Speicher des Handys antwortet nicht).'],
   ];
   for (const [from, to] of cases) {

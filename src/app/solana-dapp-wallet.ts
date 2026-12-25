@@ -21,8 +21,9 @@ import {
   parseTokenAccount,
 } from '../solana/programs.ts';
 import type { RawAccount } from '../solana/rpc.ts';
-import { type ParsedTransaction, instructionPrograms, parseMessage, parseTransaction, transactionId } from '../solana/tx.ts';
-import type { SolanaWallet } from './solana-wallet.ts';
+import { type ParsedMessage, type ParsedTransaction, instructionPrograms, parseMessage, parseTransaction, transactionId } from '../solana/tx.ts';
+import { plainLine, tokenName } from '../readable.ts';
+import type { SolanaTokenInfo, SolanaWallet } from './solana-wallet.ts';
 
 /** What the dialog of the app shows (the same shape as the EVM side's). */
 export interface SolanaConfirmRequest {
@@ -76,6 +77,11 @@ const PROGRAM_NAMES: Record<string, string> = {
   metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s: 'Metaplex',
 };
 
+/** Where paying in without getting a token back is usual (more liquidity for a position, an order). */
+const DEX_PROGRAMS: ReadonlySet<string> = new Set(
+  Object.entries(PROGRAM_NAMES).flatMap(([program, name]) => (/Orca|Raydium|Jupiter|Meteora/.test(name) ? [program] : [])),
+);
+
 export function programName(program: string): string {
   return PROGRAM_NAMES[program] ?? `${program.slice(0, 4)}…${program.slice(-4)}`;
 }
@@ -123,6 +129,23 @@ export function dappEffects(owner: string, addresses: string[], before: (RawAcco
   return effects;
 }
 
+/** Fees and the deposit of a new account cost this much at most (lamports): no more than that is "giving". */
+const SMALL_SOL = 10_000_000n;
+
+/** The wallet pays with something and gets nothing for it. */
+export function onlyGives(effects: Pick<DappEffects, 'solChange' | 'tokenChanges'>): boolean {
+  const changes = [...effects.tokenChanges.values()];
+  if (effects.solChange > 0n || changes.some((change) => change > 0n)) return false;
+  return effects.solChange < -SMALL_SOL || changes.some((change) => change < 0n);
+}
+
+/** Starts with "advance nonce": such a transaction does not run out after a minute like others. */
+export function usesNonce(message: Pick<ParsedMessage, 'staticKeys' | 'instructions'>): boolean {
+  const first = message.instructions[0];
+  if (!first || message.staticKeys[first.programIdIndex] !== SYSTEM_PROGRAM || first.data.length < 4) return false;
+  return new DataView(first.data.buffer, first.data.byteOffset, 4).getUint32(0, true) === 4;
+}
+
 /** Text of a message for the dialog: as it is if it reads as text, else hex (shortened). */
 export function messageText(bytes: Uint8Array): string {
   let text: string;
@@ -132,7 +155,7 @@ export function messageText(bytes: Uint8Array): string {
     text = '';
   }
   // eslint-disable-next-line no-control-regex
-  if (text && !/[\u0000-\u0008\u000e-\u001f]/.test(text)) return text.length > 600 ? `${text.slice(0, 600)}…` : text;
+  if (text && !/[\u0000-\u0008\u000e-\u001f]/.test(text)) return text.length > 900 ? `${text.slice(0, 900)} … (gekürzt, ${text.length} Zeichen)` : text;
   const hex = [...bytes.slice(0, 64)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
   return `0x${hex}${bytes.length > 64 ? '…' : ''} (${bytes.length} Byte, kein Text)`;
 }
@@ -161,7 +184,8 @@ function bytesOf(param: unknown, name: string): Uint8Array {
 }
 
 function amount(value: bigint, decimals: number): string {
-  const text = Number(formatUnits(value < 0n ? -value : value, decimals)).toLocaleString('de-DE', { maximumSignificantDigits: 6 });
+  const number = Number(formatUnits(value < 0n ? -value : value, decimals));
+  const text = number.toLocaleString('de-DE', number >= 1000 ? { maximumFractionDigits: 2 } : { maximumSignificantDigits: 6 });
   return `${value < 0n ? '−' : '+'}${text}`;
 }
 
@@ -205,7 +229,7 @@ export class SolanaDappWallet {
 
   private ask(request: SolanaConfirmRequest): Promise<void> {
     const run = this.dialogs.then(async () => {
-      if (!(await this.hooks.confirm(request))) throw new SolanaDappError(SOLANA_USER_REJECTED, 'Abgelehnt.');
+      if (!(await this.hooks.confirm({ ...request, lines: request.lines.map(plainLine), ...(request.warning ? { warning: plainLine(request.warning) } : {}) }))) throw new SolanaDappError(SOLANA_USER_REJECTED, 'Abgelehnt.');
     });
     this.dialogs = run.catch(() => undefined);
     return run;
@@ -238,7 +262,9 @@ export class SolanaDappWallet {
     try {
       const [before, simulation] = await Promise.all([wallet.rpc.accounts(watched), wallet.rpc.simulate(bytes, watched)]);
       if (simulation.err) {
-        warnings.push(`In der Simulation scheitert die Transaktion (${simulationReason(simulation.err, simulation.logs)}).`);
+        warnings.push(
+          `In der Simulation scheitert die Transaktion (${simulationReason(simulation.err, simulation.logs)}). Was sie tut, ist deshalb unbekannt${sending ? '' : ', und die Seite kann sie später senden'}: Lehn sie ab, wenn die Seite dir nicht vertraut ist.`,
+        );
       } else {
         effects = dappEffects(wallet.address, watched, before, simulation.accounts);
       }
@@ -252,14 +278,22 @@ export class SolanaDappWallet {
     if (effects) {
       lines.push(`SOL: ${amount(effects.solChange, SOL_DECIMALS)}`);
       const mints = [...effects.tokenChanges.keys()];
-      const infos = mints.length ? await wallet.tokens.info(mints).catch(() => new Map()) : new Map();
+      const infos = mints.length ? await wallet.tokens.info(mints).catch(() => new Map<string, SolanaTokenInfo>()) : new Map<string, SolanaTokenInfo>();
       for (const mint of mints) {
         const info = infos.get(mint);
-        const decimals = info?.decimals ?? (await wallet.rpc.mintInfo(mint).catch(() => undefined))?.decimals ?? 0;
-        lines.push(`${info?.symbol ?? `${mint.slice(0, 4)}…${mint.slice(-4)}`}: ${amount(effects.tokenChanges.get(mint)!, decimals)}`);
+        const decimals = info?.decimals ?? (await wallet.rpc.mintInfo(mint).catch(() => undefined))?.decimals;
+        const change = effects.tokenChanges.get(mint)!;
+        const short = `${mint.slice(0, 4)}…${mint.slice(-4)}`;
+        // anybody can make a token and call it USDC
+        const name = info ? `${tokenName(info.symbol)}${info.verified ? '' : ` (${short}, ungeprüfter Token)`}` : short;
+        lines.push(`${name}: ${decimals === undefined ? `${change < 0n ? 'weniger' : 'mehr'}, Menge unbekannt` : amount(change, decimals)}`);
       }
       warnings.push(...effects.warnings);
+      if (onlyGives(effects) && !programs.some((program) => DEX_PROGRAMS.has(program))) {
+        warnings.push('ACHTUNG: Du gibst etwas her und bekommst nichts zurück. Lehn ab, wenn du nicht genau das wolltest.');
+      }
     }
+    if (usesNonce(message)) warnings.push('Diese Unterschrift verfällt nicht: Wer sie hat, kann sie auch viel später noch benutzen.');
     const unknown = programs.filter((program) => !PROGRAM_NAMES[program]);
     if (unknown.length) warnings.push(`Programme, die die App nicht kennt: ${unknown.map(programName).join(', ')}.`);
     await this.ask({
@@ -293,7 +327,7 @@ export class SolanaDappWallet {
     }
     await this.ask({
       title: 'Nachricht unterschreiben?',
-      lines: [`Seite: ${hostOf(origin)}`, `Wallet: ${wallet.address}`, messageText(message)],
+      lines: [`Seite: ${hostOf(origin)}`, `Wallet: ${wallet.address}`, ...messageText(message).split('\n')],
       warning: 'Unterschreibe nur, was du verstehst. Eine Nachricht bewegt kein Geld, kann aber als Anmeldung gelten.',
       action: 'Unterschreiben',
     });

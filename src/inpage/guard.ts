@@ -126,7 +126,19 @@ export function startGuard(target: Window & typeof globalThis, channel: Channel,
     tell(kind);
   };
 
+  const watch = (place: EventTarget) => {
+    for (const type of ['paste', 'drop', 'beforeinput']) place.addEventListener(type, given, true);
+    for (const type of ['input', 'change', 'keyup']) place.addEventListener(type, typed, true);
+  };
   // on the window and first of all: the page's own listeners come after these
-  for (const type of ['paste', 'drop', 'beforeinput']) target.addEventListener(type, given, true);
-  for (const type of ['input', 'change', 'keyup']) target.addEventListener(type, typed, true);
+  watch(target);
+  // a component that shows nothing of its inside (a closed shadow root) hides its fields from the window too
+  const attach = target.Element?.prototype.attachShadow;
+  if (attach) {
+    target.Element.prototype.attachShadow = function attachShadow(this: Element, init: ShadowRootInit): ShadowRoot {
+      const root = attach.call(this, init);
+      if (init?.mode === 'closed') watch(root);
+      return root;
+    };
+  }
 }

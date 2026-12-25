@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dappEffects, looksLikeTransaction, messageText, programName } from '../src/app/solana-dapp-wallet.ts';
+import { dappEffects, looksLikeTransaction, messageText, onlyGives, programName, usesNonce } from '../src/app/solana-dapp-wallet.ts';
 import { publicKeyBytes, u64Bytes } from '../src/solana/base.ts';
 import { SYSTEM_PROGRAM, TOKEN_PROGRAM, USDC_MINT, WSOL_MINT } from '../src/solana/programs.ts';
 import type { RawAccount } from '../src/solana/rpc.ts';
-import { compileLegacyMessage, unsignedTransaction } from '../src/solana/tx.ts';
+import { compileLegacyMessage, parseMessage, unsignedTransaction } from '../src/solana/tx.ts';
 import { newSolanaKeypair } from '../src/solana/keys.ts';
 
 const owner = newSolanaKeypair().address;
@@ -69,4 +69,21 @@ test('messages: a transaction is never signed as a message; text shown as text, 
   assert.match(messageText(new Uint8Array([0, 1, 2, 255])), /^0x000102ff \(4 Byte, kein Text\)$/);
   assert.equal(programName('whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc'), 'Orca Whirlpools');
   assert.equal(programName(stranger), `${stranger.slice(0, 4)}…${stranger.slice(-4)}`);
+});
+
+test('giving without getting is told apart from fees, swaps and payments', () => {
+  const effects = (solChange: bigint, ...changes: bigint[]) => ({ solChange, tokenChanges: new Map(changes.map((change, i) => [`mint${i}`, change])) });
+  assert.equal(onlyGives(effects(-5_000n)), false, 'nur die Gebühr');
+  assert.equal(onlyGives(effects(-2_044_280n)), false, 'ein neues Token-Konto');
+  assert.equal(onlyGives(effects(-500_000_000n)), true, 'SOL weg');
+  assert.equal(onlyGives(effects(-5_000n, -1n)), true, 'Token weg');
+  assert.equal(onlyGives(effects(-500_000_000n, 75_000_000n)), false, 'ein Tausch');
+  assert.equal(onlyGives(effects(9n, -1n)), false, 'Token gegen SOL');
+});
+
+test('a transaction that never runs out is recognised', () => {
+  const nonce = { programId: SYSTEM_PROGRAM, keys: [{ pubkey: owner, isSigner: true, isWritable: true }], data: new Uint8Array([4, 0, 0, 0]) };
+  const transfer = { ...nonce, data: new Uint8Array([2, 0, 0, 0]) };
+  assert.equal(usesNonce(parseMessage(compileLegacyMessage(owner, [nonce, transfer], owner))), true);
+  assert.equal(usesNonce(parseMessage(compileLegacyMessage(owner, [transfer], owner))), false);
 });

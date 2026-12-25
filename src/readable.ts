@@ -9,10 +9,27 @@ const inWords = (status: number): string => {
   return status >= 500 ? `gerade gestört, Fehler ${status}` : `abgelehnt, Fehler ${status}`;
 };
 
+/**
+ * One line of a question to the user, with a text of somebody else in it (the name of a token, a message). Without line
+ * breaks and characters nobody sees: a token could call itself "X⏎Du bekommst: 5 ETH", or turn the reading direction.
+ */
+export function plainLine(text: string): string {
+  return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cs}]/gu, ' ');
+}
+
+/** The name a token gives itself: short, on one line. */
+export function tokenName(text: string): string {
+  const name = plainLine(text).replace(/\s+/g, ' ').trim();
+  return name.length > 24 ? `${name.slice(0, 24)}…` : name || 'ohne Namen';
+}
+
 /** A text for the user without "HTTP 503" and the like. */
 export function readable(text: string): string {
-  if (!text.includes('HTTP ') && !text.includes('Java exception')) return text;
+  if (!/HTTP |Java exception|Load failed|ailed to fetch|fetch failed|NetworkError/.test(text)) return text;
   return text
+    // (what the browser engines say for "no connection")
+    .replace(/ \((?:TypeError: )?(?:Load failed|Failed to fetch|fetch failed|NetworkError[^()]*)\)/g, '')
+    .replace(/\b(?:TypeError: )?(?:Load failed|Failed to fetch|fetch failed)\b/g, 'keine Verbindung')
     .replace(/ antwortet mit HTTP (\d{1,3})\b/g, (_, code: string) => {
       const status = Number(code);
       if (!status) return ' antwortet nicht';

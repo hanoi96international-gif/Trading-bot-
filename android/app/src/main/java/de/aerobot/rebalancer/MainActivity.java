@@ -14,6 +14,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -161,6 +162,7 @@ public final class MainActivity extends Activity {
         box.setBackgroundColor(0xFF080A13);
         box.setClickable(true);
         box.setFocusable(true);
+        box.setFocusableInTouchMode(true);
         box.setElevation(1000f);
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.logo_conan);
@@ -195,6 +197,14 @@ public final class MainActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         cover = box;
         autoAsked = false;
+        // nothing under it is reached by keys, a keyboard that is still open or a screen reader, nothing lies over it
+        for (int i = 0; i < frame.getChildCount(); i++) {
+            View below = frame.getChildAt(i);
+            if (below != box && below != intro) below.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        }
+        box.requestFocus();
+        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(frame.getWindowToken(), 0);
+        host.onLocked();
     }
 
     private void askToUnlock() {
@@ -203,6 +213,7 @@ public final class MainActivity extends Activity {
             if (!ok || cover == null) return;
             frame.removeView(cover);
             cover = null;
+            for (int i = 0; i < frame.getChildCount(); i++) frame.getChildAt(i).setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
             host.onResume();
         });
     }

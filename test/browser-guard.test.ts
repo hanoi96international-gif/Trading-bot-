@@ -14,7 +14,8 @@ test('guard: the page gets hashes of the keys, never the keys, and other ones ea
   const first = guardConfig(keys);
   const text = JSON.stringify(first);
   assert.equal(first.keys.length, 3);
-  assert.ok(!/abab|cdcd|SSSS|geheim/i.test(text));
+  // (long enough that random hashes never hold it by chance)
+  assert.ok(!/(ab){8}|(cd){8}|S{8}|geheim/i.test(text));
   assert.notEqual(text, JSON.stringify(guardConfig(keys)));
   assert.equal(first.keys[0], sha256Hex(first.salt + 'ab'.repeat(32)));
   assert.deepEqual(guardConfig(undefined).keys, []);
