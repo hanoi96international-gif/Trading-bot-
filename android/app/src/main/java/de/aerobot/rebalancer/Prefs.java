@@ -25,6 +25,15 @@ final class Prefs {
         prefs(context).edit().putBoolean("an", enabled).putBoolean("wach", keepAwake).apply();
     }
 
+    /** Pages were open in the wallet browser and nothing has been deleted since (unknown counts as that). */
+    static boolean browserUsed(Context context) {
+        return prefs(context).getBoolean("browser_benutzt", true);
+    }
+
+    static void setBrowserUsed(Context context, boolean used) {
+        prefs(context).edit().putBoolean("browser_benutzt", used).apply();
+    }
+
     static boolean notificationsAsked(Context context) {
         return prefs(context).getBoolean("benachrichtigung_gefragt", false);
     }

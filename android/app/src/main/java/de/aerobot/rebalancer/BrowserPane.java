@@ -281,8 +281,8 @@ final class BrowserPane {
             build(activity);
             parent.addView(root, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-            // what a browser that was killed left behind goes before the first page
-            if (keep) start(activity, url);
+            // what a browser that was killed left behind goes before the first page; after a proper closing nothing is there
+            if (keep || !Prefs.browserUsed(activity)) start(activity, url);
             else {
                 // (closed and opened again meanwhile: only the last one starts)
                 int mine = ++opening;
@@ -401,10 +401,15 @@ final class BrowserPane {
             if (ended.compareAndSet(false, true)) done.run();
         };
         main.postDelayed(once, WIPE_MS);
+        Runnable empty = () -> {
+            // (a page that was opened meanwhile leaves its own traces)
+            if (web == null) Prefs.setBrowserUsed(host.app(), false);
+            once.run();
+        };
         jar.removeAllCookies(all -> {
             jar.flush();
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)) WebStorageCompat.deleteBrowsingData(box, () -> main.post(once));
-            else main.post(once);
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)) WebStorageCompat.deleteBrowsingData(box, () -> main.post(empty));
+            else main.post(empty);
         });
     }
 
@@ -439,6 +444,7 @@ final class BrowserPane {
             web.stopLoading();
             web.destroy();
         }
+        Prefs.setBrowserUsed(activity, true);
         web = new WebView(activity);
         ServiceWorkerController workers = ServiceWorkerController.getInstance();
         CookieManager cookies = CookieManager.getInstance();
