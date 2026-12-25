@@ -46,6 +46,24 @@ test('Jupiter fällt aus: Namen bleiben (auch nach einem Neustart), der Kurs kom
   assert.deepEqual([...parseScreenerPrices('Unsinn')], []);
 });
 
+test('Jupiter fällt aus: Wer einen frischen Kurs will, bekommt den Fehler, und reißt niemanden mit, der auf dieselbe Antwort wartet', async () => {
+  const { state, make } = world();
+  await make().info([WSOL_MINT, USDC_MINT]);
+  [state.jupiter, state.screener] = [false, false];
+  // a bot asks for a fresh price of SOL, the balances for the names and prices of the wallet, in this order at once
+  const tokens = make();
+  const bot = tokens.info([WSOL_MINT], 10_000);
+  const wallet = tokens.info([WSOL_MINT, USDC_MINT]);
+  await assert.rejects(bot, /HTTP 429/);
+  const infos = await wallet;
+  assert.deepEqual([infos.get(WSOL_MINT)!.lastUsd, infos.get(USDC_MINT)!.lastUsd], [60, 1], 'die letzten Kurse sind da');
+  // the other way round: what is good enough for the wallet is none for a trade
+  const again = make();
+  const shown = again.info([WSOL_MINT, USDC_MINT]);
+  await assert.rejects(again.info([WSOL_MINT], 10_000), /HTTP 429/);
+  assert.equal((await shown).get(WSOL_MINT)!.lastUsd, 60);
+});
+
 test('Solana-Guthaben ohne Kurse: alte Kurse mit Uhrzeit, und nie „0 $“ für ein volles Wallet; ein Bot wartet', async () => {
   const { state, make } = world();
   const rpc = { balance: async () => 2_000_000_000n, tokenHoldings: async () => [{ account: 'a', mint: SPYX, program: TOKEN_2022_PROGRAM, amount: 100_000_000n, decimals: 8, uiAmount: '1.1' }] };
