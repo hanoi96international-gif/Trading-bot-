@@ -838,7 +838,7 @@ const TAPE_PARTS = 24;
  * What a unit of unstaked liquidity earned in the last day, reckoned from the pool tape hour by hour (the fees of the
  * hour over the liquidity that lay at the price in it): where no node knows the pools' own books of yesterday
  * (src/pool-books.ts). 0.94 of those in the middle of 151 pools of Base, OP Mainnet and Ink; the day in one piece gives
- * 0.85: when little lies at the price, a swap crosses more of it (notes/apr-pruefung/ungestaked-probe.ts).
+ * 0.85: when little lies at the price, a swap crosses more of it (notes/apr-pruefung/ungestakt-probe.ts).
  */
 export async function tapeGrowth(call: MulticallFn, scan: Pick<GaugeScan, 'pools' | 'poolTape'>): Promise<(BookGrowth | undefined)[]> {
   const { poolTape, pools } = scan;
@@ -892,7 +892,7 @@ type TapeLiquidity = { blockTimestamp: bigint; secondsPerStakedLiquidityCumulati
  * The liquidity at the price as a new position will meet it, from the pool tape: the mean over the last hour, 6 hours
  * and 24 hours (each the harmonic one the pool pays by), as the harmonic mean of the three. The managers of large
  * positions on Aero move them all day long, so what lies at the price in one moment tells little of the next day:
- * tried on 1,415 readings (notes/apr-pruefung/gestaked-probe.ts) the moment's was off by more than 4.7 times for every
+ * tried on 1,415 readings (notes/apr-pruefung/gestakt-probe.ts) the moment's was off by more than 4.7 times for every
  * tenth pool, this mean by 2.4 times. Never less than MOMENT_PART of the moment's, for a pool that just got its money.
  */
 function tapeLiquidity(hours: string | undefined, day: string | undefined, moment: Pick<GaugePoolRead, 'liquidity' | 'stakedLiquidity'>): Pick<GaugePoolRead, 'usualLiquidity' | 'usualStaked'> {

@@ -1463,7 +1463,7 @@ export class Trader {
     // a farm takes only positions of a minimal width (in ticks)
     const narrow = fresh.farm !== undefined && range.tickUpper - range.tickLower < fresh.farm.minimalPositionWidth;
     if (request.stake && narrow) {
-      warnings.push(`Die Farm nimmt nur Positionen ab ${fresh.farm!.minimalPositionWidth} Ticks Breite: diese Range ist zu eng, die Position bliebe ungestaked.`);
+      warnings.push(`Die Farm nimmt nur Positionen ab ${fresh.farm!.minimalPositionWidth} Ticks Breite: diese Range ist zu eng, die Position bliebe ungestakt.`);
     }
     const stake = request.stake && (fresh.gauge !== undefined || (fresh.farm !== undefined && !narrow));
     const { maxFee } = await this.wallet.fees(provider);

@@ -1,7 +1,7 @@
 // What a pool's own books say of the last day: how much each unit of liquidity in range earned in swap fees, from the
 // pool's fee growth now and at a block of 24 hours ago. It holds for every position whose range the price did not
 // leave, whoever moved how much liquidity in between, and it is after everything the protocol or the voters take. On
-// the past it also told best what the next 24 hours pay (notes/apr-pruefung/vorhersage.ts and ungestaked-probe.ts).
+// the past it also told best what the next 24 hours pay (notes/apr-pruefung/vorhersage.ts and ungestakt-probe.ts).
 //
 // Needs a node that still knows the state of 24 hours ago: the free nodes of Base, OP Mainnet, Unichain, Avalanche, Ink,
 // X Layer, Mantle and Arc do (23.12.2026), those of Ethereum, Arbitrum, Polygon, BNB Chain, HyperEVM and Robinhood Chain

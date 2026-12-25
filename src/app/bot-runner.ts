@@ -2160,8 +2160,8 @@ export class BotRunner {
         `${compare} (TVL ${dollarText(better.tvlUsd)}, seit ${whenText(held.betterSince!, now)} klar besser).`,
         `${money}.`,
         cross
-          ? `Löst die Position auf (beide Token bleiben im Wallet), bringt sie mit Relay nach ${chainLabel(toChain)} und legt sie in ${finderPoolName(better)} neu an: ±${String(rangePercent).replace('.', ',')} %${stake ? ', gestaked' : ''}, mit denselben Einstellungen.`
-          : `Löst die Position auf (beide Token bleiben im Wallet) und legt genau diese Token in ${toName} neu an: ±${String(rangePercent).replace('.', ',')} %${stake ? ', gestaked' : ''}, mit denselben Einstellungen.`,
+          ? `Löst die Position auf (beide Token bleiben im Wallet), bringt sie mit Relay nach ${chainLabel(toChain)} und legt sie in ${finderPoolName(better)} neu an: ±${String(rangePercent).replace('.', ',')} %${stake ? ', gestakt' : ''}, mit denselben Einstellungen.`
+          : `Löst die Position auf (beide Token bleiben im Wallet) und legt genau diese Token in ${toName} neu an: ±${String(rangePercent).replace('.', ',')} %${stake ? ', gestakt' : ''}, mit denselben Einstellungen.`,
         ...bridgeLines,
         'Die APR des Pool-Finders ist der Schnitt aller Positionen eines Pools, nicht deine Range.',
       ],
@@ -2740,7 +2740,7 @@ export class BotRunner {
         const into = await this.takeMoved(bot, move, dex, result.tokenId, result.hash);
         return {
           text:
-            `${bot.pair} ist umgezogen: neue Position #${id} in ${target.name}${result.staked ? ', gestaked' : ''}` +
+            `${bot.pair} ist umgezogen: neue Position #${id} in ${target.name}${result.staked ? ', gestakt' : ''}` +
             `${rest.length ? `; Rest im Wallet ${rest.join(' + ')}` : ''}.${into}`,
           usd: move.usd,
           hash: result.hash,

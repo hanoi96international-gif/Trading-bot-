@@ -6,7 +6,7 @@
 **[aero.xyz](https://aero.xyz)**, auf **Uniswap V3** (ab 1.4.0), **Uniswap V4** (ab 1.9.0), **PancakeSwap V3** (ab 1.7.0, ab 1.31.0 mit CAKE-Farm auf BNB Chain), **SushiSwap V3** (ab 1.8.0), **QuickSwap V3** und **Camelot V3** (ab 1.11.0), **Pharaoh V3** (ab 1.12.0), **Blackhole CLMM** und **Thena Integral** mit Farming (ab 1.13.0), **up.** (ab 1.18.0), **Ramses V3** (ab 1.21.0), **Fables** (ab 1.34.0), **Nest** auf HyperEVM (ab 1.36.0), **KittenSwap** mit Farming auf HyperEVM (ab 1.37.0), **Hybra** auf HyperEVM (ab 1.38.0), **Supernova** mit Farming auf Ethereum (ab 1.39.0) und **Alandale** auf der Robinhood Chain (ab 1.40.0), auf Solana **Orca** und **Raydium** (ab 1.22.0). Die Android-App ist zugleich eine eigene Wallet mit App-Sperre, ab 1.21.0 auch für **Solana**: Tauschen über alle DEXe einer Chain (jeder Tausch nimmt automatisch den besten Weg: direkter Pool, KyberSwap oder Velora), Bridge zwischen Chains und nach Solana (Relay), Tauschen auf Solana über Jupiter, Raydium und Relay und ein Pool-Finder für alle EVM-Chains (DefiLlama, KyberSwap Earn, Merkl, GeckoTerminal). Ab 1.15.0 kommen **Bots** dazu, die selbstständig handeln: Sparplan, Kurs-Orders (Kauf-Limit, Gewinnmitnahme, Stop-Loss, Trailing-Stop, Preisalarm), Gas-Wächter, Zins-Optimierer (Stablecoins im besten Vault) und Ernte-Bot (Merkl-Rewards abholen und tauschen), mit Testmodus, Limits und Not-Aus. Läuft der Preis aus deiner
 Range („out of range“), verdient die Position nichts mehr. Der Bot merkt das und stellt die Position
 automatisch neu um den aktuellen Preis auf, **mit derselben ±-Spanne wie beim Start** (z. B. ±10 % oder
-±0,5 %), außer du stellst von Hand eine andere ein. War sie gestaked, staked er sie wieder. Außerdem zahlt
+±0,5 %), außer du stellst von Hand eine andere ein. War sie gestakt, staked er sie wieder. Außerdem zahlt
 er die Erträge wieder ein (**Auto-Compound**): ab 1.57.0 standardmäßig dann, wenn es sich nach dem Gas am meisten
 lohnt, vorher spätestens alle 24 Stunden.
 
@@ -37,7 +37,7 @@ Preis nah am Rand der Range (im äußeren Viertel, bei Ranges unter 0,5 % immer)
 der Range alle 15 Sekunden. Ist die Position die Wartezeit lang **ohne Unterbrechung** außerhalb der Range
 (Standard: 30 Sekunden, bis 1.53.0: 60 Sekunden, bis 1.2.3: 5 Minuten; kommt der Preis vorher zurück, beginnt die Zeit neu), legt er los:
 
-1. **Aus dem Gauge holen**, falls gestaked. Die bis dahin verdienten AERO-Rewards gehen an dein Wallet.
+1. **Aus dem Gauge holen**, falls gestakt. Die bis dahin verdienten AERO-Rewards gehen an dein Wallet.
 2. **Liquidität abziehen** und die angefallenen Handelsgebühren einsammeln.
 3. **AERO tauschen:** Die eben ausgezahlten AERO-Rewards tauscht er in die Pool-Tokens, damit sie in die
    neue Position fließen. Findet er keinen Pool zum Tauschen, bleiben sie im Wallet, und er sagt Bescheid.
@@ -67,7 +67,7 @@ der Range alle 15 Sekunden. Ist die Position die Wartezeit lang **ohne Unterbrec
    bringt als das Gas kostet). Das ist vor allem bei sehr engen Ranges wichtig, z. B. ±0,035 % bei EURC/USDT:
    Bewegt sich der Preis zwischen Tausch und Anlegen nur ein wenig, passt sonst nur ein Teil hinein. Bis 1.2.5
    blieb der Rest bis zum nächsten Rebalance im Wallet liegen, im schlimmsten Fall der größte Teil.
-7. **Neue Position staken**, wenn die alte gestaked war (einstellbar).
+7. **Neue Position staken**, wenn die alte gestakt war (einstellbar).
 
 Gleich danach liest er die neue Position, und die offene App zeigt sie sofort mit Range, Wert und APR, zusammen
 mit der Benachrichtigung „✅ Rebalanced“ (ab 1.2.5; bis 1.2.4 standen unter der neuen Nummer bis zur nächsten
@@ -75,7 +75,7 @@ Prüfung noch die Zahlen der alten Position). Kennt die Node die neue Position n
 gelesen …“, und der Bot schaut nach 15 Sekunden wieder.
 
 **Auto-Compound** (ab 1.57.0 „automatisch (nach Gas)“, sonst spätestens alle 1 bis 24 Stunden): Bei einer ungestakten Position sammelt der Bot
-die Handelsgebühren ein und zahlt sie in dieselbe Position ein. Bei einer gestakten entstaked er sie,
+die Handelsgebühren ein und zahlt sie in dieselbe Position ein. Bei einer gestakten entstakt er sie,
 tauscht die AERO-Rewards in die Pool-Tokens, zahlt sie ein und staked sie wieder. Von selbst compoundet er
 nur, wenn die Erträge mindestens doppelt so viel wert sind wie das Gas dafür.
 Ab 1.53.0 tauscht er Rewards, die nur in einem der beiden Token ankommen, immer passend und zahlt sie ein. Bisher
@@ -100,7 +100,7 @@ Dabei gilt:
   bricht er sie mit einer Ersatz-Transaktion ab.
 - Wurde die Position zwischendurch von Hand aufgelöst, bricht er ab und rührt nichts an. Dasselbe gilt,
   wenn sie mitten in einem Rebalance oder Compound das Wallet verlässt (an eine andere Adresse geschickt,
-  auf aero.xyz gestaked oder geschlossen): Er zahlt nie in eine Position ein, die nicht mehr deinem Wallet
+  auf aero.xyz gestakt oder geschlossen): Er zahlt nie in eine Position ein, die nicht mehr deinem Wallet
   gehört. Nur wenn die alte Position schon geleert war und erst danach geschlossen wurde, legt er die neue
   trotzdem fertig an. Die App nimmt eine geschlossene, geleerte oder weggeschickte Position nach ein paar
   Minuten von selbst heraus (siehe „Positionen und Modus“).
@@ -285,7 +285,7 @@ anlegen“ grün. Im Pool-Finder steht die APR in Verlaufsschrift, der Balken ze
 violett/pink. Jeder Bot hat die Farbe seines Symbols (Sparplan grün, Kurs-Order orange, Gas-Wächter cyan,
 Zins-Optimierer violett, Ernte-Bot gold, Positions-Schutz pink).
 
-Seit 1.7.0 stehen die **offenen Rewards** (gestaked, z. B. AERO) bzw. die **offenen Gebühren** (nicht gestaked) jeder
+Seit 1.7.0 stehen die **offenen Rewards** (gestakt, z. B. AERO) bzw. die **offenen Gebühren** (nicht gestakt) jeder
 Position groß und grün direkt unter Wert und APR, nie eingeklappt. Die Übersicht zeigt sie in jeder
 Positionszeile und als Summe über allen Positionen („Offene Rewards und Gebühren“).
 
@@ -426,7 +426,7 @@ jedem Modus (auch „Nur beobachten“), sofort bei der nächsten Prüfung, und 
 - **Verringern:** Ein Anteil der Liquidität (10, 25, 50, 75 % oder frei; 100 % öffnet „Auflösen“) kommt mit allen
   offenen Gebühren ins Wallet, die Position bleibt mit dem Rest in derselben Range. „Auszahlen als“ wie beim Auflösen.
 - **Abholen (Claim):** Gebühren und Rewards kommen ins Wallet, ohne sie wieder einzuzahlen (das macht „Compound“). Die
-  Position bleibt, wie sie ist, gestaked bleibt gestaked: Bei Aero zahlt der Gauge die AERO über `claimEmissions`
+  Position bleibt, wie sie ist, gestakt bleibt gestakt: Bei Aero zahlt der Gauge die AERO über `claimEmissions`
   aus, bei up. über `getReward`, bei Blackhole und Thena die Farm (die Position bleibt in der Farm), bei Pharaoh
   kommen Gebühren und PHAR zusammen.
 
@@ -502,11 +502,11 @@ angefangener Rebalance geht danach an derselben Stelle weiter.
 
 Unter **„Wert“** steht, woraus er besteht, jeweils in Dollar und als Anteil:
 
-- **In der Position:** die beiden Tokens, die gerade in der Position (und gestaked im Gauge) stecken, z. B.
+- **In der Position:** die beiden Tokens, die gerade in der Position (und gestakt im Gauge) stecken, z. B.
   „0,31 EURC (0,33 $) + 0,80 USDT (0,80 $)“. Das ist dieselbe Zahl, die aero.xyz als „Total deposit“ zeigt.
 - **Rest im Wallet:** was der Bot beim letzten Rebalance oder Compound nicht unterbringen konnte. Er gehört zur
   Position und zählt im Gewinn/Verlust mit. Ab 3 % zahlt der Bot ihn von selbst nach (siehe oben).
-- **Offene Rewards** (gestaked) bzw. **offene Gebühren** (ungestaked).
+- **Offene Rewards** (gestakt) bzw. **offene Gebühren** (ungestakt).
 
 **Neu in 1.66.2: Alle Beträge stehen in Dollar,** auch bei Token, die nur in einem Pool mit ungewöhnlicher Gebühr oder nur gegen
 einen Stablecoin handeln. Vorher fand die App für solche Token keinen Kurs und zeigte Wert, Gewinn und Gebühren dann in einem
@@ -531,7 +531,7 @@ nach und stellt dann sofort um:
 
 Die Einstellung „Erträge“ der Position folgt dem Schalter (staken bzw. nicht staken), so bleibt die Wahl auch beim
 nächsten Rebalance. Steht sie auf „wie bisher“, bleibt sie so. Im Modus „Nur beobachten“ zeigt der Bot nur, was er
-tun würde. Im Verlauf steht der Wechsel als „Gestaked“ bzw. „Entstaked“.
+tun würde. Im Verlauf steht der Wechsel als „Gestakt“ bzw. „Entstakt“.
 
 ### Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0, 1.23.0, 1.24.0, 1.31.0, 1.33.0, 1.35.0, 1.44.0, 1.60.0 und 1.66.1 bis 1.66.3)
 
@@ -589,7 +589,7 @@ Gebühren je Liquidität anfallen. Daran sind die Karten aller Chains und DEXe n
   haben den Stand von gestern nicht. Dort rechnet die App beim ersten Ansehen mit dem Umsatz der letzten 24 Stunden, dem
   Gebührensatz und dem Anteil, den der Pool seinen Positionen lässt (beides vom Pool gelesen). Sie merkt sich dabei den
   Zähler des Pools: Siehst du dir denselben Pool am nächsten Tag wieder an, steht auch dort die genaue Zahl.
-- **Aero:** „Gestaked“ rechnet mit der Liquidität, die im Lauf der letzten 24 Stunden am Preis lag. Große Anleger verschieben ihre
+- **Aero:** „Gestakt“ rechnet mit der Liquidität, die im Lauf der letzten 24 Stunden am Preis lag. Große Anleger verschieben ihre
   Ranges dort ständig, und ein einzelner Augenblick lag oft weit daneben. Bei Blackhole trifft der Augenblick besser
   (nachgemessen), dort bleibt es dabei.
 - **HyperSwap** zeigte weniger als die Hälfte der Gebühren, weil die Quelle dort falsch zählt.
@@ -742,7 +742,7 @@ Position verwalten. Ab 1.48.0 stehen auch die Pools von **Meteora** (DLMM) im Fi
   und up. gar nicht; deshalb fehlten viele Pools, die auf aero.xyz stehen. Die Preise kommen aus den Pools selbst,
   ausgehend von den Stablecoins der Chain.
 - **APR je Range** an jedem Pool mit Gauge: eine Tabelle für eine neue Position von 1.000 $ mit ±0,5 %, ±1,5 %,
-  ±3,5 % und ±10 %, gestaked (AERO bzw. UP) und ohne Staken (Gebühren). Darunter steht, was **aero.xyz** zeigt.
+  ±3,5 % und ±10 %, gestakt (AERO bzw. UP) und ohne Staken (Gebühren). Darunter steht, was **aero.xyz** zeigt.
   **Warum aero.xyz so viel höhere APR zeigt:** aero.xyz teilt die Rewards eines Jahres durch den Wert der gestakten
   Liquidität in **einer** Tick-Spanne um den Preis (die engste mögliche Range). So viel bekommt nur eine Position, die
   genau so eng ist, und nur solange der Preis in dieser Spanne bleibt (oft Minuten). Eine Position mit ±1,5 % teilt
@@ -862,7 +862,7 @@ Balancer, Camelot …):
 - **„Im Bot anlegen“** (ab 1.7.0, an jedem Bot-fähigen Pool): Die App liest den Pool und dein Guthaben der beiden
   Token. Du trägst ein, wie viel du einsetzen willst (ein Token reicht, „Max“ nimmt alles; ist einer der Token WETH,
   zählt auch ETH mit und wird vorher umgewandelt), wählst die Range (±0,5 bis ±10 % oder eigene) und bei Aero, ob
-  gestaked wird (bei Blackhole und Thena: ob die Position in die Farm kommt). „Weiter“ zeigt alles: Range in Preisen, den Tausch ins Verhältnis mit Mindestbetrag, das höchste
+  gestakt wird (bei Blackhole und Thena: ob die Position in die Farm kommt). „Weiter“ zeigt alles: Range in Preisen, den Tausch ins Verhältnis mit Mindestbetrag, das höchste
   Gas. Nach **„Jetzt anlegen“** und Fingerabdruck/PIN gibt die App genau die nötigen Beträge frei, tauscht im selben
   Pool, legt die Position an (mit Mindestmengen gegen Preissprünge) und stakt sie. Danach steht sie im Bot und der
   Dialog „Neue Position“ fragt nach dem Modus. Bricht ein Schritt ab, bleiben die Token im Wallet.
@@ -1065,7 +1065,7 @@ HyperSwap V3 und Ramses V3 (siehe „Weitere Chains“).
   einzahlen kann (ab 10 Tsd. $ TVL, ohne Gambles; die APR kommt aus dem Pool-Finder, Ø 30 Tage, wo es ihn gibt), mit
   **„Im Bot anlegen“** und „Zum Pool“. Ein Paar mit Stablecoin ist markiert. Einzahlen geht auch **nur mit dem
   ETF-Token**: Die App tauscht den passenden Teil in den anderen Token des Pools. Beispiele vom 16.12.2026: SPY/USDG
-  auf Aero (Robinhood Chain) gut 80 % (fast nur AERO, gestaked), GLD/USDG und USO/USDG auf Uniswap V3. **Einseitiges
+  auf Aero (Robinhood Chain) gut 80 % (fast nur AERO, gestakt), GLD/USDG und USO/USDG auf Uniswap V3. **Einseitiges
   Staking mit Zins gibt es für ETF- und Gold-Token nicht:** Aave, Morpho (auch für QQQ und SPY auf der Robinhood
   Chain), Fluid und Compound nehmen sie nur als Sicherheit, ohne Zins (DefiLlama).
 - Chip **„Mit Ertrag“** (nur Token mit einem solchen Pool) und Sortierung nach **APR**.
@@ -1383,7 +1383,7 @@ Pool-Finder) und Tauschen. Die Unterschiede:
   sie gekürzt als „72dc50…84f2“. Hinzufügen per Nummer geht mit der Zahl oder mit `0x…`.
 - **Staken:** Gestakte Anteile verdienen **FABLES** statt der Gebühren (die gehen an die Voter). Staken geht nur in
   Märkten, die durch Stimmen gerade FABLES verdienen. Es gibt keine Mindest-Stakezeit; Abziehen geht jederzeit und
-  entstaked die Anteile dabei selbst.
+  entstakt die Anteile dabei selbst.
 - **FABLES:** Fables rechnet stündlich ab, verteilt nach dem Wert der gestakten Liquidität in der Range (jede Breite
   bekommt dieselbe APR, solange der Preis drin ist) und höchstens so viel, wie die Gebühren der eigenen gestakten
   Liquidität an **Fee Credits** bringen (der Faktor ist nicht veröffentlicht). Abgeholt wird über einen Beweis
@@ -1399,7 +1399,7 @@ Pool-Finder) und Tauschen. Die Unterschiede:
   Erstattung), wandelt er gleich wieder in WETH um. Den Betrag liest er aus dem Guthaben der Wallet vor und nach der
   Transaktion plus deren Gebühr; dein ETH für Gas fasst er nicht an. Das kostet zwei bis drei kleine Transaktionen mehr
   je Rebalance (auf der Robinhood Chain Bruchteile eines Cents). „Position anlegen“ geht dort auch mit ETH.
-- **Pool-Finder:** Die Fables-Pools kommen von DefiLlama (Projekt „fables“) mit „APR je Range“: gestaked überall
+- **Pool-Finder:** Die Fables-Pools kommen von DefiLlama (Projekt „fables“) mit „APR je Range“: gestakt überall
   dieselbe Zahl (DefiLlamas Durchschnitt der Epoch für gestakte Liquidität in der Range). Die echte APR kann darunter
   liegen, auch 0 (Fee Credits). Die Gebühren ungestakter Positionen misst die App dort nicht.
 - **Positionen finden (ab 1.46.0 auch in der Web-App):** Jede Einzahlung prägt Anteile der Range an die Wallet; die
@@ -1505,7 +1505,7 @@ Compound, Nachlegen, Erhöhen, Verringern, Abholen, „Position anlegen“ (auch
 - **Rebalance:** Position aus dem Gauge holen (die HYBR kommen in derselben Transaktion), abziehen, HYBR über den Pool
   HYBR/WHYPE tauschen, neu anlegen und wieder staken. **Compound:** wie bei Aero entstaken, einzahlen, wieder staken.
   **Abholen** ohne Entstaken geht über den GaugeManager von Hybra.
-- **Suche:** Hybras Gauges verraten ihre Staker nicht (kein `stakedValues`); `earned()` antwortet nur dem, der gestaked
+- **Suche:** Hybras Gauges verraten ihre Staker nicht (kein `stakedValues`); `earned()` antwortet nur dem, der gestakt
   hat. Die App fragt deshalb in einem simulierten Aufruf als deine Wallet (nur Lesen) alle NFTs in Hybras Gauges ab
   (am 19.12.2026 gut 1.000, ein bis vier Anfragen).
 - **Kein Quoter an der Chain:** Die App rechnet jeden Tausch in einem simulierten Aufruf direkt am Pool vor (ihr eigener
@@ -1621,8 +1621,8 @@ Solana (ab 1.21.0) ist keine Chain für den Bot: Die App hat dort eine Wallet zu
 
 ### Range und APR
 
-In jeder Position zeigt **„APR live“** die APR wie auf aero.xyz: **AERO-Rewards** (gibt es nur gestaked) und
-**Gebühren** (gibt es nur ungestaked). Was die Position gerade verdient, ist hervorgehoben, dazu etwa der
+In jeder Position zeigt **„APR live“** die APR wie auf aero.xyz: **AERO-Rewards** (gibt es nur gestakt) und
+**Gebühren** (gibt es nur ungestakt). Was die Position gerade verdient, ist hervorgehoben, dazu etwa der
 Betrag pro Tag. Die Werte werden mit jeder Prüfung neu gelesen und sofort mit ↻.
 
 **Aktualisierung (ab 1.2.4):** Solange die App offen ist, liest sie alle Positionen alle 15 Sekunden neu, auch wenn
@@ -1883,9 +1883,9 @@ Oben auf der Übersicht steht die **Wallet** wie in einer Wallet-App:
   Positionen, auf Base und allen Chains mit Positionen. „Alle Chains lesen“ schaut einmal auf allen Chains der App
   nach. Die Dollarwerte kommen aus den Pools der Chain (Aero, auf anderen Chains Uniswap und PancakeSwap); ohne
   Preis steht „–“. Ab 1.8.0 zählt das **Gesamtguthaben** auch die Positionen mit: darunter steht die Aufteilung
-  Wallet / Positionen / davon gestaked; die Positionen selbst stehen ab 1.52.0 nur noch in der Karte „Positionen“
+  Wallet / Positionen / davon gestakt; die Positionen selbst stehen ab 1.52.0 nur noch in der Karte „Positionen“
   darunter (mit Wert, Token-Mengen, APR und offenen Erträgen; vorher zusätzlich als Liste „In Positionen“ in der
-  Wallet-Karte, also doppelt). So sieht man auch, was gestaked im Gauge liegt.
+  Wallet-Karte, also doppelt). So sieht man auch, was gestakt im Gauge liegt.
 - **Empfangen:** Adresse als **QR-Code** und in Vierergruppen zum Vergleichen, „Adresse kopieren“. Dieselbe Adresse
   gilt auf allen EVM-Chains.
 - **Senden:** Token und Chain wählen, Empfänger und Betrag eintragen („Max“ lässt beim Gas-Token das Gas übrig),
@@ -2486,7 +2486,7 @@ sobald sich das klar lohnt:
   Verhältnis des neuen Pools, höchstens die Hälfte des Werts)? Erst wenn der Mehrertrag eines Monats die Kosten
   dreimal deckt, zieht er um. Für kleine Positionen oder auf Ethereum (teures Gas) lohnt sich das selten; dann wartet er.
 - **Umzug:** Er löst die Position auf (aus Gauge oder Farm, Liquidität ab, Gebühren und Rewards abgeholt; beide Token
-  bleiben im Wallet) und legt genau diese Token im besseren Pool neu an: gleiche Breite der Range, gestaked wie
+  bleiben im Wallet) und legt genau diese Token im besseren Pool neu an: gleiche Breite der Range, gestakt wie
   vorher, dieselben Einstellungen (Modus, Range, Compound, Wartezeit, Slippage). War die Range „wie beim Start“, bekommt
   die neue Position die Breite der alten als feste Range. Ein Positions-Schutz und der Wechsler selbst folgen der neuen
   Position.
@@ -3200,10 +3200,10 @@ startet und fertig ist, und wenn etwas schiefgeht.
 - **Rebalancen kostet Geld.** Bei jedem Rebalance fallen Gas, die Swap-Gebühr des Pools und etwas
   Preiswirkung an. Und wer nach einer Kursbewegung umschichtet, macht den „impermanent loss“ endgültig.
   Je enger der Bereich, desto öfter wird rebalanciert. Ein etwas breiterer Bereich ist oft günstiger.
-- **Gestaked oder nicht:** Gestakte Positionen bekommen AERO-Rewards statt Handelsgebühren. Der Bot tauscht
+- **Gestakt oder nicht:** Gestakte Positionen bekommen AERO-Rewards statt Handelsgebühren. Der Bot tauscht
   die AERO beim Rebalance und beim Compound in die Pool-Tokens und legt sie wieder an. AERO, das vorher
   schon im Wallet lag, fasst er nicht an.
-- **Mindest-Stakezeit:** Wer kurz nach dem Staken wieder entstaked, verliert die bis dahin verdienten AERO.
+- **Mindest-Stakezeit:** Wer kurz nach dem Staken wieder entstakt, verliert die bis dahin verdienten AERO.
   Der Bot wartet das Ende dieser Frist ab, wenn sich das Warten lohnt (siehe „AERO-Rewards in der
   Mindest-Stakezeit“).
 - **AERO-Rewards in der Mindest-Stakezeit (ab 1.11.2):** In dieser Frist meldet der Gauge 0 AERO, auch wenn die
@@ -3707,7 +3707,7 @@ Hook die Liquidität selbst hält: Eine Position ist eine Range (`rangeId = kecc
 tickUpper))`) mit ERC-6909-Anteilen der Wallet, kein NFT. `FablesLedger` liest Range, Anteile, gestakte Anteile,
 gebuchte Gebühren, die Claim-Fee und über das Ballot-Gate, ob der Markt gerade FABLES verdient (Registry der Pools
 10 min gemerkt); die Hooks des ersten Baus (`FABLES_LEGACY_HOOKS`) haben `stake` mit vier statt fünf Argumenten und kein
-`withdrawAndClaim`. Der Rebalancer hat eigene Zweige: Abziehen über den Hook (entstaket selbst), `claimFees` für die
+`withdrawAndClaim`. Der Rebalancer hat eigene Zweige: Abziehen über den Hook (entstakt selbst), `claimFees` für die
 gebuchten Gebühren, Einzahlen mit Freigabe an den Hook (nicht Permit2), Staken, FABLES abholen. `FablesStream` holt die
 Beweis-Datei (`FABLES_PROOFS_URL`, eine für alle Wallets, je Durchlauf einmal) und nimmt sie nur, wenn ihre Wurzel unter
 den letzten drei des Stream-Vertrags ist; abgeholt wird `kumuliert − claimedOf(keyOf(0, wallet))`. Quellen
@@ -3775,7 +3775,7 @@ Hybra (ab 1.38.0, DEX `hybra`, `HYBRA_ADAPTER` in `src/dex-adapter.ts`, `src/hyb
 Router wie Aeros erstes Slipstream (`classicGauges`), Quote mit dem eigenen Quoter, Gauges von Blackhole
 (`hybraGauges`; Quelltext in code-423n4/2025-10-hybra-finance, `ve33/contracts/CLGauge/GaugeCL.sol`): `withdraw(id, 0)`
 zahlt die rHYBR beim Entstaken als HYBR aus (`RewardHYBR.redeemFor`, Typ 0), `claimRewards(gauge, ids, 0)` am
-GaugeManager (`DISTRIBUTION()`) ohne Entstaken, `earned(id)` nur mit dem Absender, der gestaked hat (`HybraGauges` liest
+GaugeManager (`DISTRIBUTION()`) ohne Entstaken, `earned(id)` nur mit dem Absender, der gestakt hat (`HybraGauges` liest
 es mit `from`, „Not Staked“ heißt: nicht diese Wallet). Für viele Positionen auf einmal legt `asOwnerCall` den Code von
 Multicall3 (`src/multicall3-code.ts`) für einen `eth_call` an die Adresse der Wallet (State-Override), so kommen die
 Aufrufe von ihr (`hybraStakedPositions` für die Suche der App, `stakedInGauge` für den Rechner-Bot). Reward-Rate und
@@ -4069,7 +4069,7 @@ swapReward → swap wie beim Auflösen → stake), Abholen `kind: 'claim'` mit d
 Inhalt der Mindest-Stakezeit: `waitsForStakeTime`. Gewinn/Verlust bucht Einzahlungen als negative und Auszahlungen als
 positive `payout` (`recordPoolPayout`). Mit `zapTo` speichert der Bot die Auszahlung (`BotState.payout`), die Engine
 reicht sie über `onPayout` an die App, und `src/app/zap.ts` (`ZapQueue`, Speicher `zapQueue`) tauscht sie über den
-Trader. Tests: `test/zap.test.ts`, e2e-Szenario P in `e2e/lokaler-test.ts` (Aero gestaked und ungestaked), U5 in
+Trader. Tests: `test/zap.test.ts`, e2e-Szenario P in `e2e/lokaler-test.ts` (Aero gestakt und ungestakt), U5 in
 `e2e/uniswap-test.ts` (auch PancakeSwap und SushiSwap) und V7 in `e2e/uniswap-v4-test.ts`.
 
 ETF-Reiter (ab 1.16.0): `src/rwa.ts` (Typen, Gruppen, Emittenten, Suche und Sortierung, Zuordnung über die Adresse
@@ -4168,7 +4168,7 @@ Test-Wallets mit `anvil_setCode` auf leer. Das gilt für jeden Fork-Test, der ei
 
 **Test von Fables** (`npm run e2e:fables-fork`, ab 1.34.0): Fork der Robinhood Chain (Port 8559, `FORK_URL` ändert
 das RPC) mit den echten Hooks, Pools, der Registry und dem Stream; Token holt der Test per Impersonation vom
-PoolManager. (1) USDG/cbBTC mit einem Hook des neuen Baus: „Position anlegen“ des Traders (300 USDG ±3 %, gestaked),
+PoolManager. (1) USDG/cbBTC mit einem Hook des neuen Baus: „Position anlegen“ des Traders (300 USDG ±3 %, gestakt),
 großer Tausch aus der Range, Rebalance über das Startkommando mit Tausch, Nachlegen und Staken, Beobachten-Lauf;
 (2) USDG/GLD mit einem Hook des ersten Baus: ungestakt, Compound der Gebühren (`claimFees`, dann Einzahlen in dieselbe
 Range), Rebalance mit Staken, dann im Prozess Abholen, Verringern um 50 % und Erhöhen um 100 USDG; (3) FABLES-Claim
@@ -4223,7 +4223,7 @@ wieder in die Farm. Danach ein Compound in der Farm (bei KittenSwap nach 12 Stun
 Staubgrenze des Bots). Auf HyperEVM schicken die Test-Wallets höchstens 2,5 Mio. Gas (kleine Blöcke).
 
 **Test von Hybra auf einer Kopie von HyperEVM** (`npm run e2e:hybra-fork`, Port 8562): Eine Position im echten Pool
-WHYPE/USDC CL50 wird gestaked wie in der App, die Suche findet sie als die der Wallet, nach einer Stunde zahlt der
+WHYPE/USDC CL50 wird gestakt wie in der App, die Suche findet sie als die der Wallet, nach einer Stunde zahlt der
 GaugeManager die HYBR aus (80 % der rHYBR); ein Verkauf schiebt den Preis aus der Range, der Bot holt die Position aus
 dem Gauge (mit den HYBR), tauscht sie, legt neu an und staked wieder. Danach die APR-Zeile und ein Compound nach 12
 Stunden.
@@ -4237,8 +4237,8 @@ entfernen“. Dazu der Browser: Er spielt aero.xyz nach (Wallet per EIP-6963 fin
 wechseln, unbekannte Chain und `eth_sign` abgelehnt, Anfragen fremder Seiten abgewiesen), gibt Token frei
 und legt über den echten Position-Manager eine Position an. Die erste wird im Dialog abgelehnt und
 nicht gesendet, die zweite bestätigt. Danach muss die Position von selbst in der App stehen und nach dem
-Schließen des Browsers der Dialog „Neue Position“ kommen. Anschließend wird sie im Browser gestaked
-(Freigabe für den Gauge, Einzahlen), und die App muss sie als gestaked zeigen und weiter verwalten. Eine
+Schließen des Browsers der Dialog „Neue Position“ kommen. Anschließend wird sie im Browser gestakt
+(Freigabe für den Gauge, Einzahlen), und die App muss sie als gestakt zeigen und weiter verwalten. Eine
 weitere Position legt ein Hilfsvertrag an und stakt sie im selben Schritt für die Wallet (wie „Deposit“ auf
 aero.xyz); auch sie muss von selbst in die App kommen. Beim Neustart muss die App eine solche Position, die
 sie verpasst hat, aus dem Protokoll nachholen. Danach wird je eine Position auf der Chain geschlossen, geleert und an

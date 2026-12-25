@@ -1088,17 +1088,17 @@ export class Rebalancer {
         (this.fables
           ? `Fables, dynamische Gebühr, Tick-Spacing ${meta.tickSpacing}, ` +
             (position.staked
-              ? 'gestaked (verdient FABLES statt Handelsgebühren)'
+              ? 'gestakt (verdient FABLES statt Handelsgebühren)'
               : position.gauge !== ZeroAddress
-                ? 'nicht gestaked (verdient Handelsgebühren)'
+                ? 'nicht gestakt (verdient Handelsgebühren)'
                 : 'das Gauge des Pools verdient gerade nichts')
           : this.dex.gauges
-          ? `Tick-Spacing ${meta.tickSpacing}, ${position.staked ? 'im Gauge gestaked' : 'nicht gestaked'}`
+          ? `Tick-Spacing ${meta.tickSpacing}, ${position.staked ? 'im Gauge gestakt' : 'nicht gestakt'}`
           : this.dex.dynamicFee
             ? `dynamische Gebühr (gerade ${formatNumber(pool.fee / 10_000)} %), Tick-Spacing ${meta.tickSpacing}` +
               (this.farming
                 ? position.staked
-                  ? ', in der Farm (gestaked)'
+                  ? ', in der Farm (gestakt)'
                   : position.gauge !== ZeroAddress
                     ? ', nicht in der Farm (verdient dann nichts: die Gebühren gehen an die Voter)'
                     : this.dex.feePools && meta.key === FEE_POOL_KEY
@@ -1108,7 +1108,7 @@ export class Rebalancer {
             : `${meta.v4 && (meta.key & DYNAMIC_FEE_FLAG) !== 0 ? 'Gebühr vom Hook' : `Gebührenstufe ${formatNumber(meta.key / 10_000)} %`}, Tick-Spacing ${meta.tickSpacing}` +
               (this.chef
                 ? position.staked
-                  ? `, in der ${this.rewardSymbol()}-Farm (gestaked)`
+                  ? `, in der ${this.rewardSymbol()}-Farm (gestakt)`
                   : position.gauge !== ZeroAddress
                     ? `, nicht in der ${this.rewardSymbol()}-Farm`
                     : `, der Pool hat gerade keine ${this.rewardSymbol()}-Farm`
@@ -1149,8 +1149,8 @@ export class Rebalancer {
     const apr = this.view?.apr;
     if (apr && (apr.current.aero !== undefined || apr.current.fees !== undefined)) {
       this.out.log(
-        `APR jetzt: ${apr.rewardSymbol}-Rewards (${this.farms ? 'in der Farm' : this.dex.positionRewards ? 'an der Position' : 'gestaked'}) ${formatApr(apr.current.aero)}, ` +
-          `Handelsgebühren${this.farms || this.dex.positionRewards ? '' : ' (ungestaked)'} ${formatApr(apr.current.fees)}`,
+        `APR jetzt: ${apr.rewardSymbol}-Rewards (${this.farms ? 'in der Farm' : this.dex.positionRewards ? 'an der Position' : 'gestakt'}) ${formatApr(apr.current.aero)}, ` +
+          `Handelsgebühren${this.farms || this.dex.positionRewards ? '' : ' (ungestakt)'} ${formatApr(apr.current.fees)}`,
       );
     }
     if (this.state.rebalance) {
@@ -1968,15 +1968,15 @@ export class Rebalancer {
       this.out.warn(
         this.farms
           ? `Der Pool ${meta.token0.symbol}/${meta.token1.symbol} hat gerade keine Farm: Position #${this.idText(position.tokenId)} ` +
-              'kann nicht gestaked werden.'
+              'kann nicht gestakt werden.'
           : `Für den Pool ${meta.token0.symbol}/${meta.token1.symbol} gibt es kein Gauge: Position #${this.idText(position.tokenId)} ` +
-              'kann nicht gestaked werden und verdient Handelsgebühren.',
+              'kann nicht gestakt werden und verdient Handelsgebühren.',
       );
       return;
     }
     if (position.staked === stake) {
       this.stakeRequested = undefined;
-      this.out.log(`Position #${this.idText(position.tokenId)} ist schon ${stake ? 'gestaked' : 'entstaked'}.`);
+      this.out.log(`Position #${this.idText(position.tokenId)} ist schon ${stake ? 'gestakt' : 'entstakt'}.`);
       return;
     }
     const what = this.chef
@@ -2244,7 +2244,7 @@ export class Rebalancer {
     await this.out.notify(
       `💰 Hole die Erträge von Position #${this.idText(position.tokenId)} (${meta.token0.symbol}/${meta.token1.symbol}) ab: ${what.join(', ')}` +
         (request.zapTo ? ', danach in den gewählten Token tauschen.' : '; sie gehen so in dein Wallet.') +
-        (position.staked ? ` Die Position bleibt ${this.farms ? 'in der Farm' : 'gestaked'}.` : ''),
+        (position.staked ? ` Die Position bleibt ${this.farms ? 'in der Farm' : 'gestakt'}.` : ''),
     );
     await this.runRebalance();
   }
@@ -2284,7 +2284,7 @@ export class Rebalancer {
             : gaugeIface.encodeFunctionData('claimEmissions', [this.account, this.account, [tokenId]]);
       const label = this.chef
         ? `${this.rewardSymbol()}-Rewards und Gebühren abholen (die Position bleibt in der Farm)`
-        : `${this.rewardSymbol()}-Rewards abholen (die Position bleibt gestaked)`;
+        : `${this.rewardSymbol()}-Rewards abholen (die Position bleibt gestakt)`;
       const receipt = await this.send(rb, 'claim', label, { to, data });
       await this.complete(rb, 'claim', receipt);
       return;
@@ -2388,7 +2388,7 @@ export class Rebalancer {
     await this.out.notify(
       kind === 'claim'
         ? `✅ Erträge von Position #${this.idText(rb.oldTokenId)} abgeholt. ${paid}` + (this.state.payout ? ' Die App tauscht sie gleich in den gewählten Token.' : '')
-        : `✅ Position #${this.idText(rb.oldTokenId)} ist um ${rb.share} % verringert${staked ? ' und wieder gestaked' : ''}. ${paid}` +
+        : `✅ Position #${this.idText(rb.oldTokenId)} ist um ${rb.share} % verringert${staked ? ' und wieder gestakt' : ''}. ${paid}` +
             (this.state.payout ? ' Die App tauscht das gleich in den gewählten Token.' : ''),
     );
   }
@@ -3647,13 +3647,13 @@ export class Rebalancer {
     }
     const farm = await farming.activeFarm(rb.pool);
     if (!farm) {
-      this.out.warn(`Der Pool hat gerade keine Farm: Position #${this.idText(tokenId)} bleibt ungestaked und verdient so nichts.`);
+      this.out.warn(`Der Pool hat gerade keine Farm: Position #${this.idText(tokenId)} bleibt ungestakt und verdient so nichts.`);
       await this.finish(rb, false);
       return;
     }
     if (rb.tickLower !== undefined && rb.tickUpper !== undefined && rb.tickUpper - rb.tickLower < farm.minimalPositionWidth) {
       this.out.warn(
-        `Die Farm nimmt nur Positionen ab ${farm.minimalPositionWidth} Ticks Breite: Position #${this.idText(tokenId)} bleibt ungestaked. ` +
+        `Die Farm nimmt nur Positionen ab ${farm.minimalPositionWidth} Ticks Breite: Position #${this.idText(tokenId)} bleibt ungestakt. ` +
           'Stell eine breitere Range ein.',
       );
       await this.finish(rb, false);
@@ -4082,12 +4082,12 @@ export class Rebalancer {
       const reward = this.view?.rewardSymbol ?? this.rewardSymbol();
       await this.out.notify(
         staked
-          ? `✅ Position #${this.idText(newTokenId)} ist ${this.farms ? 'in der Farm' : 'gestaked'} und verdient jetzt ${reward}-Rewards. Rest im Wallet: ${rest}.`
+          ? `✅ Position #${this.idText(newTokenId)} ist ${this.farms ? 'in der Farm' : 'gestakt'} und verdient jetzt ${reward}-Rewards. Rest im Wallet: ${rest}.`
           : this.farming
             ? `✅ Position #${this.idText(newTokenId)} ist aus der Farm und verdient jetzt keine ${reward}-Rewards mehr. Rest im Wallet: ${rest}.`
             : this.chef
             ? `✅ Position #${this.idText(newTokenId)} ist aus der Farm und verdient jetzt nur noch Handelsgebühren. Rest im Wallet: ${rest}.`
-            : `✅ Position #${this.idText(newTokenId)} ist entstaked und verdient jetzt Handelsgebühren. Rest im Wallet: ${rest}.`,
+            : `✅ Position #${this.idText(newTokenId)} ist entstakt und verdient jetzt Handelsgebühren. Rest im Wallet: ${rest}.`,
       );
       return;
     }
@@ -4099,7 +4099,7 @@ export class Rebalancer {
       return;
     }
     if (increase) {
-      await this.out.notify(`✅ Position #${this.idText(newTokenId)}${staked ? (this.farms ? ' (in der Farm)' : ' (gestaked)') : ''} ist erhöht. Rest im Wallet: ${rest}.`);
+      await this.out.notify(`✅ Position #${this.idText(newTokenId)}${staked ? (this.farms ? ' (in der Farm)' : ' (gestakt)') : ''} ist erhöht. Rest im Wallet: ${rest}.`);
       return;
     }
     if (rb.kind === 'compound' && !rb.deposited) {
@@ -4108,13 +4108,13 @@ export class Rebalancer {
     }
     if (rb.kind === 'compound') {
       await this.out.notify(
-        `✅ Compound fertig: Position #${this.idText(newTokenId)}${staked ? ' (gestaked)' : ''} ist aufgestockt. ` +
+        `✅ Compound fertig: Position #${this.idText(newTokenId)}${staked ? ' (gestakt)' : ''} ist aufgestockt. ` +
           `Rest im Wallet: ${rest}.`,
       );
       return;
     }
     await this.out.notify(
-      `✅ Rebalance fertig. Neue Position #${this.idText(newTokenId)}${staked ? ' (gestaked)' : ''}: ` +
+      `✅ Rebalance fertig. Neue Position #${this.idText(newTokenId)}${staked ? ' (gestakt)' : ''}: ` +
         `${this.describeTicks(meta, rb.tickLower!, rb.tickUpper!)}. Rest im Wallet für den nächsten Rebalance: ${rest}.`,
     );
   }
@@ -4207,9 +4207,9 @@ export class Rebalancer {
       holder === undefined
         ? `Position #${this.idText(tokenId)} gibt es nicht mehr (auf aero.xyz aufgelöst).`
         : stakedElsewhere
-          ? `Position #${this.idText(tokenId)} ist für eine andere Wallet gestaked.`
+          ? `Position #${this.idText(tokenId)} ist für eine andere Wallet gestakt.`
           : ownGauge
-            ? `Position #${this.idText(tokenId)} wurde inzwischen von Hand gestaked.`
+            ? `Position #${this.idText(tokenId)} wurde inzwischen von Hand gestakt.`
             : `Position #${this.idText(tokenId)} ist nicht mehr im Wallet, sie gehört jetzt ${holder}.`;
     await this.out.notify(
       `${where} Ich breche den ${this.operationName(rb)} ab, die Tokens bleiben im Wallet.` +
@@ -4239,7 +4239,7 @@ export class Rebalancer {
     if (rb.step === 'stake' && this.failures >= 3) {
       const site = dexInfo(this.dex.id).url.replace(/^https:\/\/(www\.)?/, '');
       await this.out.notify(
-        `Staking der Position klappt nicht (${message}). Sie bleibt ungestaked` +
+        `Staking der Position klappt nicht (${message}). Sie bleibt ungestakt` +
           (this.farming ? '' : ' und verdient Handelsgebühren') +
           `; du kannst sie auf ${site} selbst staken.`,
       );
@@ -5404,7 +5404,7 @@ export class Rebalancer {
       // Hybra: what the wallet gets, the rHYBR at the conversion rate (earned() answers only the depositor)
       const earning = this.hybra
         ? this.hybra.earned(position.gauge, position.tokenId, this.account).then((value) => {
-            if (value === undefined) throw new Error('nicht für diese Wallet gestaked');
+            if (value === undefined) throw new Error('nicht für diese Wallet gestakt');
             return value;
           })
         : this.dex.classicGauges
@@ -7048,7 +7048,7 @@ export class Rebalancer {
       return;
     }
     if (!earning) {
-      this.out.warn(`Das Gauge des Pools verdient gerade nichts: Position #${this.idText(tokenId)} bleibt ungestaked und verdient Handelsgebühren.`);
+      this.out.warn(`Das Gauge des Pools verdient gerade nichts: Position #${this.idText(tokenId)} bleibt ungestakt und verdient Handelsgebühren.`);
       await this.finish(rb, holding.staked > 0n);
       return;
     }

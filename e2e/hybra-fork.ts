@@ -194,7 +194,7 @@ assert.equal(adapter.positionKey(await npm.positions(id)), TICK_SPACING, 'Schlü
 await mined(npm.approve(gauge, id));
 await mined(bot.sendTransaction({ to: gauge, data: depositData(id) }));
 assert.equal(getAddress(await npm.ownerOf(id)), gauge, 'NFT liegt im Gauge');
-assert.ok(await gauges.stakedFor(gauge, id, bot.address), 'für die Wallet gestaked (earned() als die Wallet)');
+assert.ok(await gauges.stakedFor(gauge, id, bot.address), 'für die Wallet gestakt (earned() als die Wallet)');
 assert.ok(!(await gauges.stakedFor(gauge, id, whale.address)), 'für eine andere Wallet nicht');
 // the search over all 215 pools and their 1053 staked NFTs takes 5 s on the chain (checked live) but far too long on the
 // fork, which fetches every storage slot on its own: the factory's list of pools (address[] allPools in slot 11) is cut
@@ -223,7 +223,7 @@ const hybrBeforeClaim = (await erc20(hybr).balanceOf(bot.address)) as bigint;
 await mined(bot.sendTransaction({ to: await gauges.manager(gauge), data: claimData(gauge, [id]) }));
 const claimed = ((await erc20(hybr).balanceOf(bot.address)) as bigint) - hybrBeforeClaim;
 assert.ok(claimed >= owed && claimed < (owed * 101n) / 100n, `Abholen über den GaugeManager: ${claimed} HYBR (angezeigt ${owed})`);
-assert.equal(getAddress(await npm.ownerOf(id)), gauge, 'nach dem Abholen weiter gestaked');
+assert.equal(getAddress(await npm.ownerOf(id)), gauge, 'nach dem Abholen weiter gestakt');
 console.log(`Offene HYBR nach einer Stunde: ${Number(owed) / 1e18}, abgeholt ${Number(claimed) / 1e18}`);
 // the claimed HYBR leave the wallet, so the bot's own reward swap is measured alone
 await mined(new Contract(hybr, ['function transfer(address,uint256) returns (bool)'], bot).transfer(whale.address, claimed));
@@ -309,7 +309,7 @@ const now = Number((await pool.slot0()).tick);
 assert.ok(Number(position.tickLower) <= now && now < Number(position.tickUpper), 'neuer Bereich enthält den Preis');
 assert.equal(adapter.positionKey(position), TICK_SPACING, 'derselbe Pool');
 assert.equal(getAddress(await npm.ownerOf(next)), gauge, 'neue Position im Gauge');
-assert.ok(await gauges.stakedFor(gauge, next, bot.address), 'neue Position für die Wallet gestaked');
+assert.ok(await gauges.stakedFor(gauge, next, bot.address), 'neue Position für die Wallet gestakt');
 assert.equal((await npm.positions(id)).liquidity, 0n, 'alte Position leer');
 assert.equal(getAddress(await npm.ownerOf(id)), bot.address, 'alte Position zurück im Wallet');
 assert.match(run.output, /HYBR-Rewards erhalten/, 'HYBR beim Entstaken erhalten');
@@ -324,11 +324,11 @@ assert.equal(after[1]! - before[1]!, BigInt(state.leftover1), 'Rest token1 = Wal
 const observe = startBot(id, 'ja');
 await until(observe, () => /APR jetzt/.test(observe.output), 120_000);
 const aprLine = observe.output.split('\n').find((line) => line.includes('APR jetzt'));
-const aprMatch = /HYBR-Rewards \(gestaked\) ([\d.,]+) %/.exec(aprLine ?? '');
+const aprMatch = /HYBR-Rewards \(gestakt\) ([\d.,]+) %/.exec(aprLine ?? '');
 assert.ok(aprMatch, `APR-Zeile lesbar: ${aprLine}`);
 assert.ok(Number(aprMatch[1]!.replace(/\./g, '').replace(',', '.')) > 0, `HYBR-APR über 0 (${aprMatch[1]} %)`);
 // Hybra's pools give unstaked liquidity no fees (unstakedFee 100 %): 0 % at once, not "unbekannt" until measured
-assert.match(aprLine ?? '', /Handelsgebühren \(ungestaked\) 0 %/, `Gebühren ungestaked 0 % (${aprLine})`);
+assert.match(aprLine ?? '', /Handelsgebühren \(ungestakt\) 0 %/, `Gebühren ungestakt 0 % (${aprLine})`);
 
 // twelve hours later the auto-compound: unstake (HYBR), swap, pay into the same position, stake it again
 await provider.send('evm_increaseTime', [12 * 3600]);
@@ -342,13 +342,13 @@ const afterCompound = readState()!;
 assert.equal(afterCompound.history.at(-1)?.kind, 'compound', 'Compound im Verlauf');
 assert.equal(afterCompound.tokenId, next.toString(), 'Compound behält die Position');
 assert.equal(getAddress(await npm.ownerOf(next)), gauge, 'nach dem Compound wieder im Gauge');
-assert.ok(await gauges.stakedFor(gauge, next, bot.address), 'wieder für die Wallet gestaked');
+assert.ok(await gauges.stakedFor(gauge, next, bot.address), 'wieder für die Wallet gestakt');
 const liquidityAfter = (await npm.positions(next)).liquidity as bigint;
 assert.ok(liquidityAfter > liquidityBefore, 'Liquidität eingezahlt');
 assert.equal((await erc20(hybr).balanceOf(bot.address)) as bigint, hybrBefore, 'HYBR getauscht');
 console.log(
   `\n✔ Hybra-Fork: Position #${id} -> #${next} im echten Pool, Adressen aus dexes.ts, Suche als Wallet, Abholen über den ` +
-    `GaugeManager (${Number(claimed) / 1e18} HYBR), Rebalance aus dem Gauge mit HYBR-Tausch, neue Position wieder gestaked ` +
+    `GaugeManager (${Number(claimed) / 1e18} HYBR), Rebalance aus dem Gauge mit HYBR-Tausch, neue Position wieder gestakt ` +
     `(HYBR-APR ${aprMatch[1]} %), Rest ${state.leftover0} und ${state.leftover1} Einheiten; Compound: ${Number(owedNext) / 1e18} HYBR, ` +
     `Liquidität +${((Number(liquidityAfter) / Number(liquidityBefore) - 1) * 100).toFixed(2)} %`,
 );

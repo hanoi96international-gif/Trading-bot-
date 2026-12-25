@@ -200,14 +200,14 @@ async function create(other: string, stake: boolean, poolId?: string): Promise<{
   const restUsd = usdgIs0 ? rest0 + rest1 / plan.info.price : rest1 + rest0 * plan.info.price;
   assert.ok(restUsd < 9, `Rest ${restUsd.toFixed(2)} USDG`);
   console.log(`  Rest im Wallet ≈ ${restUsd.toFixed(2)} USDG`);
-  assert.equal(result.staked, stake, stake ? 'gestaked' : 'nicht gestaked');
+  assert.equal(result.staked, stake, stake ? 'gestakt' : 'nicht gestakt');
   const range = await ledger.range(BigInt(result.tokenId));
   assert.ok(range, 'Hook kennt die Range');
   assert.equal(getAddress(range.hook), getAddress(info.v4Key.hooks), 'Range im Hook des Pools');
   assert.deepEqual([range.tickLower, range.tickUpper], [plan.tickLower, plan.tickUpper], 'Range wie geplant');
   const holding = await ledger.holding(range, bot.address);
   assert.ok(holding.shares > 0n, 'Anteile im Wallet');
-  assert.equal(holding.staked, stake ? holding.shares : 0n, stake ? 'alle Anteile gestaked' : 'nichts gestaked');
+  assert.equal(holding.staked, stake ? holding.shares : 0n, stake ? 'alle Anteile gestakt' : 'nichts gestakt');
   return { info, range };
 }
 
@@ -310,7 +310,7 @@ async function checkRebalanced(
   assert.ok(range.tickLower <= tick && tick < range.tickUpper, 'neue Range enthält den Preis');
   const holding = await ledger.holding(range, bot.address);
   assert.ok(holding.shares > 0n, 'Anteile der neuen Range');
-  assert.equal(holding.staked, staked ? holding.shares : 0n, staked ? 'neue Anteile gestaked' : 'neue Anteile nicht gestaked');
+  assert.equal(holding.staked, staked ? holding.shares : 0n, staked ? 'neue Anteile gestakt' : 'neue Anteile nicht gestakt');
   const gone = await ledger.holding(old, bot.address);
   assert.deepEqual([gone.shares, gone.staked, gone.owed0, gone.owed1], [0n, 0n, 0n, 0n], 'alte Range leer, Gebühren abgeholt');
   const after = [(await erc20(tokens[0]!).balanceOf(bot.address)) as bigint, (await erc20(tokens[1]!).balanceOf(bot.address)) as bigint];
@@ -338,15 +338,15 @@ if (runs('cbbtc')) {
   await until(run, () => run.state()?.history.length === 1 && !run.state()?.rebalance, 600_000);
   const state = run.state()!;
   const next = await checkRebalanced(range, state, before, tokens, true);
-  assert.match(run.output, /Position staken \(verdient FABLES statt Handelsgebühren\)/, 'neue Anteile gestaked');
+  assert.match(run.output, /Position staken \(verdient FABLES statt Handelsgebühren\)/, 'neue Anteile gestakt');
   assert.ok(!/gescheitert|Fehler/i.test(run.output), 'ohne Fehler');
   // observed: the start line names Fables and the staked shares (the fee APR comes after ten minutes of measuring)
   const observe = startBot('cbbtc', range.id.toString(), 'ja');
   await until(observe, () => /Im Bereich/.test(observe.output), 120_000);
-  assert.match(observe.output, /USDG\/cbBTC, Fables, dynamische Gebühr, Tick-Spacing \d+, gestaked \(verdient FABLES statt Handelsgebühren\)/);
+  assert.match(observe.output, /USDG\/cbBTC, Fables, dynamische Gebühr, Tick-Spacing \d+, gestakt \(verdient FABLES statt Handelsgebühren\)/);
   results.push(
-    `USDG/cbBTC (Hook ${range.hook.slice(0, 8)}…): angelegt und gestaked, Preis auf Tick ${moved} geschoben, Rebalance ` +
-      `in Range ${next.tickLower}..${next.tickUpper} (gestaked), Rest ${formatUnits(BigInt(state.leftover0), info.token0.decimals)} ` +
+    `USDG/cbBTC (Hook ${range.hook.slice(0, 8)}…): angelegt und gestakt, Preis auf Tick ${moved} geschoben, Rebalance ` +
+      `in Range ${next.tickLower}..${next.tickUpper} (gestakt), Rest ${formatUnits(BigInt(state.leftover0), info.token0.decimals)} ` +
       `${info.token0.symbol} und ${formatUnits(BigInt(state.leftover1), info.token1.decimals)} ${info.token1.symbol}`,
   );
 }
@@ -383,9 +383,9 @@ if (runs('gld')) {
   const booked: [bigint, bigint] = [BigInt(afterCompound.leftover0), BigInt(afterCompound.leftover1)];
   const next = await checkRebalanced(range, state, before, tokens, true, booked);
   results.push(
-    `USDG/GLD (alter Hook ${range.hook.slice(0, 8)}…): ungestaked angelegt, Compound der Gebühren (Anteile +` +
+    `USDG/GLD (alter Hook ${range.hook.slice(0, 8)}…): ungestakt angelegt, Compound der Gebühren (Anteile +` +
       `${((Number(held.shares) / Number(sharesBefore) - 1) * 100).toFixed(2)} %), Preis auf Tick ${moved}, Rebalance in Range ` +
-      `${next.tickLower}..${next.tickUpper} und gestaked`,
+      `${next.tickLower}..${next.tickUpper} und gestakt`,
   );
 }
 // ------------------------------------------------------------------ 2b. the same position: claim, decrease, increase
@@ -433,7 +433,7 @@ if (runs('gld')) {
   app.requestClaim();
   await app.tick();
   const start = await ledger.holding(range, bot.address);
-  assert.equal(start.staked, start.shares, 'gestaked vor den Aufträgen');
+  assert.equal(start.staked, start.shares, 'gestakt vor den Aufträgen');
   assert.deepEqual([start.owed0, start.owed1], [0n, 0n], 'nichts mehr offen');
   // staked shares earn no fees (they go to the voters) and the fork's wallet has no FABLES in the stream: nothing to claim
   const historyBefore = (JSON.parse(readFileSync(stateFile, 'utf8')) as BotState).history.length;
@@ -449,7 +449,7 @@ if (runs('gld')) {
   await run('decrease');
   const half = await ledger.holding(range, bot.address);
   assert.ok(Math.abs(Number(half.shares) / Number(start.shares) - 0.5) < 0.001, `die Hälfte bleibt (${half.shares} von ${start.shares})`);
-  assert.equal(half.staked, half.shares, 'der Rest bleibt gestaked');
+  assert.equal(half.staked, half.shares, 'der Rest bleibt gestakt');
   const decreased = await balances([USDG, GLD]);
   assert.ok(decreased[0]! > before[0]! && decreased[1]! > before[1]!, 'beide Token ins Wallet');
   const add = parseUnits('100', 6);
@@ -457,10 +457,10 @@ if (runs('gld')) {
   await run('increase');
   const more = await ledger.holding(range, bot.address);
   assert.ok(more.shares > half.shares, 'mehr Anteile');
-  assert.equal(more.staked, more.shares, 'wieder ganz gestaked');
+  assert.equal(more.staked, more.shares, 'wieder ganz gestakt');
   const spent = decreased[0]! - (await balances([USDG, GLD]))[0]!;
   assert.ok(spent >= (add * 98n) / 100n, `die USDG sind eingezahlt (${spent})`);
-  results.push(`USDG/GLD: Abholen ohne Erträge (Meldung), Verringern um 50 % (Rest gestaked) und Erhöhen mit 100 USDG (wieder gestaked) über die Aufträge der App`);
+  results.push(`USDG/GLD: Abholen ohne Erträge (Meldung), Verringern um 50 % (Rest gestakt) und Erhöhen mit 100 USDG (wieder gestakt) über die Aufträge der App`);
 }
 
 // ------------------------------------------------------------------ 4. pools with native ETH
@@ -539,7 +539,7 @@ if (runs('eth')) {
   results.push(
     `ETH/USDG (natives ETH, alter Hook ${range.hook.slice(0, 8)}…): aus USDG angelegt, Compound der Gebühren in ETH (Anteile +` +
       `${((Number(held.shares) / Number(sharesBefore) - 1) * 100).toFixed(2)} %), Preis auf Tick ${moved}, Rebalance in Range ` +
-      `${next.tickLower}..${next.tickUpper} und gestaked; ETH der Wallet jeweils nur ums Gas geändert`,
+      `${next.tickLower}..${next.tickUpper} und gestakt; ETH der Wallet jeweils nur ums Gas geändert`,
   );
 }
 // the same position through the app's requests: decrease 50 %, increase with 100 USDG
@@ -589,7 +589,7 @@ if (runs('eth')) {
   await run('decrease');
   const half = await ledger.holding(range, bot.address);
   assert.ok(Math.abs(Number(half.shares) / Number(startHolding.shares) - 0.5) < 0.001, `die Hälfte bleibt (${half.shares} von ${startHolding.shares})`);
-  assert.equal(half.staked, half.shares, 'der Rest bleibt gestaked');
+  assert.equal(half.staked, half.shares, 'der Rest bleibt gestakt');
   const decreased = await balances(tokens);
   assert.ok(decreased[0]! > before[0]! && decreased[1]! > before[1]!, 'WETH und USDG ins Wallet');
   await onlyGas(decreaseStart, 'Verringern ETH/USDG');
@@ -599,9 +599,9 @@ if (runs('eth')) {
   await run('increase');
   const more = await ledger.holding(range, bot.address);
   assert.ok(more.shares > half.shares, 'mehr Anteile');
-  assert.equal(more.staked, more.shares, 'wieder ganz gestaked');
+  assert.equal(more.staked, more.shares, 'wieder ganz gestakt');
   await onlyGas(increaseStart, 'Erhöhen ETH/USDG');
-  results.push('ETH/USDG: Verringern um 50 % (WETH und USDG ins Wallet) und Erhöhen mit 100 USDG (wieder gestaked) über die Aufträge der App; ETH nur ums Gas geändert');
+  results.push('ETH/USDG: Verringern um 50 % (WETH und USDG ins Wallet) und Erhöhen mit 100 USDG (wieder gestakt) über die Aufträge der App; ETH nur ums Gas geändert');
 }
 // ETH/PONS (a hook of the current build): created from ETH, rebalanced
 if (runs('eth')) {
@@ -630,7 +630,7 @@ if (runs('eth')) {
   const next = await checkRebalanced(range, state, before, tokens, !!info.gauge);
   await onlyGas(rebalanceStart, 'Rebalance ETH/PONS');
   results.push(
-    `ETH/PONS (natives ETH, aktueller Hook ${range.hook.slice(0, 8)}…): aus 0,05 ETH angelegt${info.gauge ? ' und gestaked' : ''}, Preis auf Tick ` +
+    `ETH/PONS (natives ETH, aktueller Hook ${range.hook.slice(0, 8)}…): aus 0,05 ETH angelegt${info.gauge ? ' und gestakt' : ''}, Preis auf Tick ` +
       `${moved}, Rebalance in Range ${next.tickLower}..${next.tickUpper}; ETH nur ums Gas geändert`,
   );
 }

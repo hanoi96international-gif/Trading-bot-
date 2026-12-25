@@ -1804,7 +1804,7 @@ saved = await storage();
 const state = JSON.parse(saved[stateKey]!);
 const newId = BigInt(state.tokenId);
 assert.equal((await positionOf(firstId)).liquidity, 0n, 'alte Position leer');
-assert.equal(getAddress(await d.npm.ownerOf(newId)), gaugeAddress, 'neue Position gestaked (Erträge: AERO)');
+assert.equal(getAddress(await d.npm.ownerOf(newId)), gaugeAddress, 'neue Position gestakt (Erträge: AERO)');
 const fresh = await positionOf(newId);
 const now = await tick();
 assert.ok(fresh.tickLower <= now && now < fresh.tickUpper, 'neue Range enthält den Preis');
@@ -1847,7 +1847,7 @@ const done = notes.find((note) => note.startsWith('✅ Rebalanced · '));
 assert.ok(done, `Benachrichtigung „Rebalanced“ (${notes.join(' | ')})`);
 assert.ok(done!.includes(`#${newId}`) && done!.includes('· Base: ✅ Rebalance fertig.'), done);
 assert.ok(notes.some((note) => note.startsWith('🔄 Rebalance startet · ')), 'Benachrichtigung beim Start');
-ok(`Automatischer Rebalance aus der App: #${firstId} -> #${newId}, ±1,5 %, gestaked, Benachrichtigung „${done!.split(':')[0]}“`);
+ok(`Automatischer Rebalance aus der App: #${firstId} -> #${newId}, ±1,5 %, gestakt, Benachrichtigung „${done!.split(':')[0]}“`);
 // the page told the platform about the operation (web app: screen on, reminder), and a stop of the page in its middle
 // is in the log with its times
 const operations = (await page.evaluate(() => (window as any).__operations)) as { open: boolean; text: string }[];
@@ -1883,7 +1883,7 @@ for (let attempt = 1; ; attempt++) {
 ok(`Mindest-Stakezeit: Karte zeigt die gesperrten AERO-Rewards („${(await card.locator('.rewards-hero').innerText()).replace(/\s+/g, ' ')}“)`);
 
 // ================================================================== compound
-console.log('\n=== Compound (gestaked: AERO -> Pool-Token) ===');
+console.log('\n=== Compound (gestakt: AERO -> Pool-Token) ===');
 await mine(20, 180); // AERO rewards accrue, minimum stake time passes
 const liquidityBefore = fresh.liquidity;
 // the chain holds the transactions back for a moment: the compound stays open while the app is tried
@@ -1916,10 +1916,10 @@ await until(
 const afterCompound = JSON.parse((await storage())[stateKey]!);
 const compoundId = BigInt(afterCompound.tokenId);
 assert.equal(afterCompound.history[1].kind, 'compound');
-assert.equal(getAddress(await d.npm.ownerOf(compoundId)), gaugeAddress, 'nach dem Compound wieder gestaked');
+assert.equal(getAddress(await d.npm.ownerOf(compoundId)), gaugeAddress, 'nach dem Compound wieder gestakt');
 assert.ok((await positionOf(compoundId)).liquidity > liquidityBefore, 'Liquidität gestiegen');
 await until('Compound in der Karte', async () => (await card.innerText()).includes('letzter vor'), 30);
-ok(`Compound: Rewards entstaked, in Pool-Token getauscht, eingezahlt, wieder gestaked (#${compoundId})`);
+ok(`Compound: Rewards entstakt, in Pool-Token getauscht, eingezahlt, wieder gestakt (#${compoundId})`);
 
 // ================================================================== stake switch, value breakdown
 console.log('\n=== Wert-Aufteilung und Schalter Staken / Entstaken ===');
@@ -1935,7 +1935,7 @@ console.log('\n=== Wert-Aufteilung und Schalter Staken / Entstaken ===');
   await page.getByText('Jetzt entstaken (Gebühren)?').waitFor();
   await page.locator('.dialog').getByRole('button', { name: 'Entstaken' }).click();
   await until(
-    'entstaked',
+    'entstakt',
     async () => {
       const s = JSON.parse((await storage())[stateKey] ?? '{}');
       return s.history?.length === 3 && !s.rebalance;
@@ -1947,13 +1947,13 @@ console.log('\n=== Wert-Aufteilung und Schalter Staken / Entstaken ===');
   assert.equal(getAddress(await d.npm.ownerOf(BigInt(s.tokenId))), bot.address, 'Position wieder im Wallet');
   // saved, also after the switch "Bot im Hintergrund" was used (until 1.2.5 such changes were lost at a restart)
   assert.equal(JSON.parse((await storage()).einstellungen!).slots[0].stake, 'nein', 'Einstellung folgt dem Schalter');
-  await until('Karte zeigt entstaked', async () => (await card.innerText()).includes('Nicht gestaked · verdient Gebühren'), 30);
-  await shot('12-entstaked');
+  await until('Karte zeigt entstakt', async () => (await card.innerText()).includes('Nicht gestakt · verdient Gebühren'), 30);
+  await shot('12-entstakt');
   await card.getByRole('button', { name: 'AERO-Rewards (staken)' }).click();
   await page.getByText('Jetzt staken (AERO-Rewards)?').waitFor();
   await page.locator('.dialog').getByRole('button', { name: 'Staken' }).click();
   await until(
-    'gestaked',
+    'gestakt',
     async () => {
       const state = JSON.parse((await storage())[stateKey] ?? '{}');
       return state.history?.length === 4 && !state.rebalance;
@@ -1964,8 +1964,8 @@ console.log('\n=== Wert-Aufteilung und Schalter Staken / Entstaken ===');
   assert.equal(s.history[3].staking, 'gestaked');
   assert.equal(getAddress(await d.npm.ownerOf(BigInt(s.tokenId))), gaugeAddress, 'wieder im Gauge');
   assert.equal(JSON.parse((await storage()).einstellungen!).slots[0].stake, 'ja');
-  await until('Karte zeigt gestaked', async () => (await card.innerText()).includes('Gestaked · verdient AERO'), 30);
-  ok('Schalter Erträge: per Tippen entstaked (Gebühren) und wieder gestaked (AERO), Einstellung folgt; Wert mit Aufteilung');
+  await until('Karte zeigt gestakt', async () => (await card.innerText()).includes('Gestakt · verdient AERO'), 30);
+  ok('Schalter Erträge: per Tippen entstakt (Gebühren) und wieder gestakt (AERO), Einstellung folgt; Wert mit Aufteilung');
 }
 
 // ================================================================== increase, decrease, claim (zap in and out)
@@ -2006,11 +2006,11 @@ console.log('\n=== Erhöhen, Verringern, Abholen (Zap) ===');
   assert.equal(s.history.at(-1).kind, 'claim');
   assert.equal(BigInt(s.tokenId), id, 'dieselbe Position');
   assert.equal((await positionOf(id)).liquidity, liquidityBefore, 'Liquidität unverändert');
-  assert.equal(getAddress(await d.npm.ownerOf(id)), gaugeAddress, 'bleibt gestaked');
+  assert.equal(getAddress(await d.npm.ownerOf(id)), gaugeAddress, 'bleibt gestakt');
   const claimed = ((await d.aero.balanceOf(bot.address)) as bigint) - aeroBefore;
   assert.ok(claimed > 0n, 'AERO im Wallet');
   assert.equal(await auths('Erträge abholen'), 2, 'Abholen mit Fingerabdruck/PIN');
-  ok(`Abholen: wartet in der Mindest-Stakezeit (abbrechbar), dann ${formatUnits(claimed, 18)} AERO ins Wallet, Position bleibt gestaked`);
+  ok(`Abholen: wartet in der Mindest-Stakezeit (abbrechbar), dann ${formatUnits(claimed, 18)} AERO ins Wallet, Position bleibt gestakt`);
 
   // decrease by 25 %, all in USDC: the bot swaps the WETH part in the pool of the position
   const usdcBefore = (await d.usdc.balanceOf(bot.address)) as bigint;
@@ -2031,11 +2031,11 @@ console.log('\n=== Erhöhen, Verringern, Abholen (Zap) ===');
   const left = (await positionOf(id)).liquidity;
   const share = Number((left * 10_000n) / liquidityBefore) / 100;
   assert.ok(share > 74.5 && share < 75.5, `75 % bleiben: ${share} %`);
-  assert.equal(getAddress(await d.npm.ownerOf(id)), gaugeAddress, 'wieder gestaked');
+  assert.equal(getAddress(await d.npm.ownerOf(id)), gaugeAddress, 'wieder gestakt');
   assert.ok(((await d.usdc.balanceOf(bot.address)) as bigint) > usdcBefore, 'USDC ins Wallet');
   // staking again collects the fees the position earned on the bot's own swap: a little WETH comes back (dust)
   assert.ok(((await d.weth.balanceOf(bot.address)) as bigint) <= wethBefore + weth('0.0005'), 'WETH getauscht');
-  ok(`Verringern: 25 % abgezogen, WETH im Pool in USDC getauscht, ${share} % bleiben gestaked in #${id}`);
+  ok(`Verringern: 25 % abgezogen, WETH im Pool in USDC getauscht, ${share} % bleiben gestakt in #${id}`);
 
   // zap in: increase with AERO, a token outside the pool; the app swaps it first (here directly in the AERO/USDC pool)
   await (await d.aero.mint(bot.address, weth('400'))).wait();
@@ -2072,9 +2072,9 @@ console.log('\n=== Erhöhen, Verringern, Abholen (Zap) ===');
   assert.equal(BigInt(s.tokenId), id, 'dieselbe Position');
   assert.ok((await positionOf(id)).liquidity > liquidityMiddle, 'Liquidität gestiegen');
   assert.equal(aeroHeld - ((await d.aero.balanceOf(bot.address)) as bigint), weth('300'), '300 AERO getauscht');
-  assert.equal(getAddress(await d.npm.ownerOf(id)), gaugeAddress, 'wieder gestaked');
+  assert.equal(getAddress(await d.npm.ownerOf(id)), gaugeAddress, 'wieder gestakt');
   assert.equal(await auths('Position erhöhen'), 1, 'Erhöhen mit Fingerabdruck/PIN');
-  ok(`Zap in: 300 AERO über den besten Weg getauscht, dann #${id} erhöht und wieder gestaked`);
+  ok(`Zap in: 300 AERO über den besten Weg getauscht, dann #${id} erhöht und wieder gestakt`);
 
   // zap out: decrease by 20 % into AERO; the app swaps WETH and USDC after the bot paid them out
   await mine(10, 60);
@@ -2333,14 +2333,14 @@ const depositData = gauge.interface.encodeFunctionData('deposit', [mintedId]);
 const depositReceipt = await provider.waitForTransaction(
   await eth<string>('eth_sendTransaction', [{ from: bot.address, to: gaugeAddress, data: depositData }]),
 );
-assert.equal(depositReceipt?.status, 1, 'im Browser gestaked');
+assert.equal(depositReceipt?.status, 1, 'im Browser gestakt');
 confirms = await page.evaluate(() => (window as any).__confirms);
 assert.equal(confirms[confirms.length - 1].lines[0], `Position #${mintedId} staken`);
 assert.equal(getAddress(await d.npm.ownerOf(mintedId)), gaugeAddress);
 const mintedCard = page.locator('section.position', { hasText: `#${mintedId}` });
-await until('gestaked in der App', async () => (await mintedCard.innerText()).includes('Gestaked · verdient AERO'), 90);
-assert.ok(!(await mintedCard.innerText()).includes('Angehalten'), 'der Bot verwaltet sie gestaked weiter');
-ok(`Browser: Position #${mintedId} auf aero.xyz gestaked (Freigabe und Staken im Dialog), die App zeigt sie gestaked und verwaltet sie weiter`);
+await until('gestakt in der App', async () => (await mintedCard.innerText()).includes('Gestakt · verdient AERO'), 90);
+assert.ok(!(await mintedCard.innerText()).includes('Angehalten'), 'der Bot verwaltet sie gestakt weiter');
+ok(`Browser: Position #${mintedId} auf aero.xyz gestakt (Freigabe und Staken im Dialog), die App zeigt sie gestakt und verwaltet sie weiter`);
 
 // aero.xyz "deposit and stake" in one step through a helper contract: the position never reaches the wallet,
 // only the gauge's Deposit event names it as owner
@@ -2373,13 +2373,13 @@ const slotsBeforeZap = JSON.parse((await storage()).einstellungen!).slots.length
 const zapReceipt = await provider.waitForTransaction(
   await eth<string>('eth_sendTransaction', [{ from: bot.address, to: zapAddress, data: zapData }]),
 );
-assert.equal(zapReceipt?.status, 1, 'angelegt und gestaked in einer Transaktion');
+assert.equal(zapReceipt?.status, 1, 'angelegt und gestakt in einer Transaktion');
 let zapId = 0n;
 for (const log of zapReceipt!.logs) {
   if (log.address === npmAddress && log.topics[0] === TRANSFER && BigInt(log.topics[1]!) === 0n) zapId = BigInt(log.topics[3]!);
 }
 assert.equal(getAddress(await d.npm.ownerOf(zapId)), gaugeAddress, 'die Position liegt im Gauge');
-assert.equal(await gauge.stakedContains(bot.address, zapId), true, 'gestaked für die Wallet');
+assert.equal(await gauge.stakedContains(bot.address, zapId), true, 'gestakt für die Wallet');
 await until(
   'gestakte neue Position in der App',
   async () => JSON.parse((await storage()).einstellungen!).slots.length === slotsBeforeZap + 1,
@@ -2391,10 +2391,10 @@ await page.evaluate(() => (window as any).aeroApp.onBrowserClosed());
 await page.getByText(`Neue Position #${zapId}`).waitFor();
 await page.locator('.dialog').getByRole('button', { name: 'Übernehmen' }).click();
 const zapCard = page.locator('section.position', { hasText: `#${zapId}` });
-await until('gestaked in der App', async () => (await zapCard.count()) === 1 && (await zapCard.innerText()).includes('Gestaked · verdient AERO'), 90);
+await until('gestakt in der App', async () => (await zapCard.count()) === 1 && (await zapCard.innerText()).includes('Gestakt · verdient AERO'), 90);
 const zapSlot = JSON.parse((await storage()).einstellungen!).slots.find((slot: any) => slot.positionId === zapId.toString());
 assert.equal(zapSlot.mode, 'automatisch');
-ok(`Browser: Position #${zapId} auf aero.xyz in einem Schritt angelegt und gestaked (über einen Hilfsvertrag): die App erkennt sie und verwaltet sie`);
+ok(`Browser: Position #${zapId} auf aero.xyz in einem Schritt angelegt und gestakt (über einen Hilfsvertrag): die App erkennt sie und verwaltet sie`);
 
 // ================================================================== tabs
 console.log('\n=== Reiter ===');
@@ -2483,7 +2483,7 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
     const box = weth.locator('.range-aprs');
     await until('APR je Range am WETH/USDC-Pool', async () => (await box.count()) === 1, 30);
     const boxText = await box.innerText();
-    assert.ok(boxText.includes('Gestaked (AERO)') && boxText.includes('±1,5 %') && boxText.includes('aero.xyz zeigt'), boxText);
+    assert.ok(boxText.includes('Gestakt (AERO)') && boxText.includes('±1,5 %') && boxText.includes('aero.xyz zeigt'), boxText);
     const cells = (await box.locator('tbody tr').first().locator('td').allInnerTexts()).map((text) => Number(text.replace(/[^\d,]/g, '').replace(',', '.')));
     assert.equal(cells.length, 4, boxText);
     assert.ok(cells.every((value, index) => value > 0 && (index === 0 || value <= cells[index - 1]!)), `enger = mehr: ${cells.join(', ')}`);
@@ -2722,7 +2722,7 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
     await until('APR je Range am Uniswap-Pool', async () => (await box.count()) === 1, 30);
     const boxText = ((await box.textContent()) ?? '').replace(/[\u00a0\u202f]/g, ' ');
     assert.ok(boxText.includes('Gebühren') && boxText.includes('±10 %') && boxText.includes('Liquidität, die gerade am Preis liegt'), boxText);
-    assert.ok(!boxText.includes('Gestaked') && !boxText.includes('aero.xyz zeigt'), boxText);
+    assert.ok(!boxText.includes('Gestakt') && !boxText.includes('aero.xyz zeigt'), boxText);
     const cells = (await box.locator('tbody tr').first().locator('td').allInnerTexts()).map((text) => Number(text.replace(/[^\d,]/g, '').replace(',', '.')));
     assert.equal(cells.length, 4, boxText);
     assert.ok(cells.every((value, index) => value > 0 && (index === 0 || value <= cells[index - 1]!)), `enger = mehr: ${cells.join(', ')}`);
@@ -3843,7 +3843,7 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   const created = (await settingsNow()).slots.at(-1)!;
   assert.equal(created.mode, 'beobachten');
   const createdId = BigInt(created.positionId);
-  assert.equal(getAddress(await d.npm.ownerOf(createdId)), getAddress(await pool50.gauge.getAddress()), 'gestaked im Gauge des CL50-Pools');
+  assert.equal(getAddress(await d.npm.ownerOf(createdId)), getAddress(await pool50.gauge.getAddress()), 'gestakt im Gauge des CL50-Pools');
   const createdPos = await d.npm.positions(createdId);
   assert.equal(Number(createdPos.tickSpacing), 50);
   assert.ok((createdPos.liquidity as bigint) > 0n);
@@ -3881,7 +3881,7 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   assert.match((await card.innerText()).replace(/[\u00a0\u202f]/g, ' '), /(Eingezahlt|Ausgezahlt) in dieser Zeit: [\d.]+,\d\d \$\. Das zählt nicht als (Gewinn|Verlust)\./);
   await card.scrollIntoViewIfNeeded().catch(() => undefined);
   await shot('22-wallet-verlauf');
-  ok(`Position aus dem Hinweis angelegt: #${createdId} im CL50-Pool mit 200 USDC (davon ein Teil getauscht), ±10 %, gestaked, im Bot (nur beobachten)`);
+  ok(`Position aus dem Hinweis angelegt: #${createdId} im CL50-Pool mit 200 USDC (davon ein Teil getauscht), ±10 %, gestakt, im Bot (nur beobachten)`);
 
   // from the pool finder: every pool the bot can manage has „Im Bot anlegen“
   await gotoTab('Pools');
@@ -6284,7 +6284,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     const newPosition = await d.npm.positions(newId);
     assert.equal(Number(newPosition.tickSpacing), 50, 'neue Position im CL50-Pool');
     assert.ok((newPosition.liquidity as bigint) > 0n);
-    if (wasStaked) assert.equal(getAddress(await d.npm.ownerOf(newId)), getAddress(await pool50.gauge.getAddress()), 'gestaked wie die alte');
+    if (wasStaked) assert.equal(getAddress(await d.npm.ownerOf(newId)), getAddress(await pool50.gauge.getAddress()), 'gestakt wie die alte');
     assert.equal(newSlot.mode, 'automatisch');
     assert.equal(newSlot.stake, moving!.stake);
     assert.equal(newSlot.compoundHours, moving!.compoundHours);
@@ -6300,7 +6300,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     await until('Karte des Pool-Wechslers', async () => /ist umgezogen/.test(await card(switcher.id).innerText()), 20);
     await scrollTo(card(switcher.id));
     await shot('38n-pool-wechsler-umgezogen');
-    ok(`Pool-Wechsler: Position #${oldId} (Aero CL100, Liquidität ${oldLiquidity}) von selbst in Aero CL50 umgezogen: aufgelöst, mit denselben Token als #${newId}${wasStaked ? ' gestaked' : ''} neu angelegt, mit den alten Einstellungen; der Bot folgt der neuen Position`);
+    ok(`Pool-Wechsler: Position #${oldId} (Aero CL100, Liquidität ${oldLiquidity}) von selbst in Aero CL50 umgezogen: aufgelöst, mit denselben Token als #${newId}${wasStaked ? ' gestakt' : ''} neu angelegt, mit den alten Einstellungen; der Bot folgt der neuen Position`);
   }
 
   // learning trader: replays the past on Hyperliquid's candles (played by the test), learns on paper; a new budget
@@ -7191,7 +7191,7 @@ const searchLog = JSON.parse((await storage()).protokoll ?? '[]') as Array<{ tex
 assert.ok(searchLog.some((entry) => /der Wallet gefunden und hinzugefügt/.test(entry.text ?? '')), 'Hinweis im Protokoll');
 await gotoTab('Positionen');
 const foundCard = page.locator('section.position', { hasText: `#${stakedId}` });
-await until('gefundene Karte gestaked', async () => (await foundCard.count()) === 1 && (await foundCard.innerText()).includes('Gestaked · verdient AERO'), 90);
+await until('gefundene Karte gestakt', async () => (await foundCard.count()) === 1 && (await foundCard.innerText()).includes('Gestakt · verdient AERO'), 90);
 await shot('41-positionen-gefunden');
 ok(`Neues Gerät (wie die Web-App auf dem iPhone): ${foundSlots.length} Position(en) der Wallet von selbst gefunden, auch die gestakte #${stakedId}, alle „Nur beobachten“`);
 

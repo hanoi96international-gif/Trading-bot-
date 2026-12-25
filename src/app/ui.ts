@@ -305,7 +305,7 @@ function rangeAprBox(gauge: GaugeAprs, hour?: { hourUsd?: number; kept?: number 
                 ? gauge.reward
                   ? `Rewards (${gauge.reward})`
                   : 'Rewards'
-                : `${keeps || plain === 'farm' ? 'In der Farm' : 'Gestaked'} (${gauge.reward})`,
+                : `${keeps || plain === 'farm' ? 'In der Farm' : 'Gestakt'} (${gauge.reward})`,
               true,
             )
           : null,
@@ -344,7 +344,7 @@ function rangeAprBox(gauge: GaugeAprs, hour?: { hourUsd?: number; kept?: number 
               : plain === 'farm'
                 ? ` Die ${gauge.reward} laut DefiLlama bekommen Positionen in der Farm; gerechnet, als wäre die ganze Liquidität am Preis in der Farm (ist es weniger, gibt es mehr).`
                 : plain === 'gauge'
-                ? ` Die ${gauge.reward} laut DefiLlama bekommen gestakte Positionen; gerechnet, als wäre die ganze Liquidität am Preis gestaked (ist es weniger, gibt es mehr)` +
+                ? ` Die ${gauge.reward} laut DefiLlama bekommen gestakte Positionen; gerechnet, als wäre die ganze Liquidität am Preis gestakt (ist es weniger, gibt es mehr)` +
                   (gauge.reward === 'HYBR' ? ', und mit 80 % je rHYBR, wie der Bot sie in HYBR einlöst.' : '.')
                 : gauge.rewardsFromChain
                 ? ` Die ${gauge.reward} des Gauges (Rate dieser Woche, von der Chain gelesen) bekommt jede Position in der Range, auch ohne Staken.${ramsesFeeNote(gauge.lpFeeShare)}`
@@ -352,7 +352,7 @@ function rangeAprBox(gauge: GaugeAprs, hour?: { hourUsd?: number; kept?: number 
         : fables
         ? 'Fables verteilt die FABLES einer Stunde nach dem Wert der gestakten Liquidität in der Range: jede Breite bekommt dieselbe APR, ' +
             'solange der Preis in der Range bleibt (DefiLlama: Durchschnitt der Epoch). Höchstens so viel, wie die Gebühren der eigenen gestakten ' +
-            'Liquidität an Fee Credits bringen (Faktor nicht veröffentlicht): Die echte APR kann darunter liegen, auch 0. Gestaked gehen die ' +
+            'Liquidität an Fee Credits bringen (Faktor nicht veröffentlicht): Die echte APR kann darunter liegen, auch 0. Gestakt gehen die ' +
             'Gebühren an die Voter; ungestakt behält die Position ihre Gebühren.' +
             (gauge.feesUsdYear !== undefined
               ? ' „Ohne Staken“: Volumen der letzten 24 Stunden (DexScreener) mal der Gebühr der letzten Stunden, geteilt mit der ganzen Liquidität am Preis, ' +
@@ -367,9 +367,9 @@ function rangeAprBox(gauge: GaugeAprs, hour?: { hourUsd?: number; kept?: number 
         : algebra
         ? `${num(gauge.stakedShare * 100, 0)} % der Liquidität am Preis sind in der Farm ` +
             `(von der Chain gelesen). ${algebraFeeNote(gauge.lpFeeShare)}`
-        : `${num(gauge.stakedShare * 100, 0)} % der Liquidität am Preis sind gerade gestaked.` +
+        : `${num(gauge.stakedShare * 100, 0)} % der Liquidität am Preis sind gerade gestakt.` +
             (gauge.usual
-              ? ' „Gestaked“ rechnet mit der Liquidität, die im Lauf der letzten 24 Stunden am Preis lag: Große Anleger verschieben ihre Ranges ständig, ein einzelner Augenblick sagt wenig.'
+              ? ' „Gestakt“ rechnet mit der Liquidität, die im Lauf der letzten 24 Stunden am Preis lag: Große Anleger verschieben ihre Ranges ständig, ein einzelner Augenblick sagt wenig.'
               : '') +
             (hasBooks(gauge) ? ' „Ohne Staken“: was eine ungestakte Position in der Range seit gestern wirklich bekommen hat (von der Chain gelesen).' : ''),
       gauge.feesUsdYear === undefined && !fables && !plain && gauge.lpFeeShare !== 0
@@ -3430,7 +3430,7 @@ export class AppUi {
         ? h('span', { class: 'split-part' }, h('span', { class: 'muted' }, 'Positionen '), h('strong', {}, money(holdings.usd)))
         : null,
       holdings.stakedUsd > 0
-        ? h('span', { class: 'split-part staked' }, h('span', { class: 'muted' }, 'davon gestaked '), h('strong', {}, money(holdings.stakedUsd)))
+        ? h('span', { class: 'split-part staked' }, h('span', { class: 'muted' }, 'davon gestakt '), h('strong', {}, money(holdings.stakedUsd)))
         : null,
       vaults.length ? h('span', { class: 'split-part' }, h('span', { class: 'muted' }, 'Vaults '), h('strong', {}, this.vaultView.holdingsText())) : null,
       solanaUsd !== undefined && solanaUsd > 0
@@ -4555,7 +4555,7 @@ export class AppUi {
       const apr = rangeApr(gauge, range, size, stake.checked);
       if (apr === undefined) return;
       expected.textContent =
-        `Erwartete APR bei ±${num(range)} % ${stake.checked ? `${farmKeepsFees(gauge) ? 'in der Farm' : 'gestaked'} (${gauge.reward})` : 'ohne Staken (Gebühren)'}: ${bigPercent(apr)} ` +
+        `Erwartete APR bei ±${num(range)} % ${stake.checked ? `${farmKeepsFees(gauge) ? 'in der Farm' : 'gestakt'} (${gauge.reward})` : 'ohne Staken (Gebühren)'}: ${bigPercent(apr)} ` +
         `für ${money(size)}, solange der Preis in der Range bleibt (${gauge.usual || (!stake.checked && hasBooks(gauge)) ? 'nach den letzten 24 Stunden gerechnet' : 'Ertrag und Liquidität von jetzt'})` +
         (stake.checked && farmKeepsFees(gauge) && gauge.lpFeeShare !== 0
           ? '; dazu kommen die Gebühren.'
@@ -4825,7 +4825,7 @@ export class AppUi {
         h(
           'p',
           { class: 'small' },
-          `${info.token0.symbol}/${info.token1.symbol} ${dexInfo(info.dex).name} ${keyLabel(info.dex, info.key)}, Range ±${num(request.rangePercent)} %${request.stake && info.farm ? ', in der Farm' : request.stake && info.gauge ? ', gestaked' : ''}. Eingesetzt wird das Getauschte${request.amount0.trim() || request.amount1.trim() ? ' und die eingegebenen Beträge' : ''}; die App tauscht im Pool ins Verhältnis.`,
+          `${info.token0.symbol}/${info.token1.symbol} ${dexInfo(info.dex).name} ${keyLabel(info.dex, info.key)}, Range ±${num(request.rangePercent)} %${request.stake && info.farm ? ', in der Farm' : request.stake && info.gauge ? ', gestakt' : ''}. Eingesetzt wird das Getauschte${request.amount0.trim() || request.amount1.trim() ? ' und die eingegebenen Beträge' : ''}; die App tauscht im Pool ins Verhältnis.`,
         ),
         h('p', { class: 'small muted' }, 'Bekommt ein Schritt weniger als sein Minimum, bricht die Chain ihn ab. Bricht etwas ab, bleiben die Token im Wallet.'),
       ],
@@ -4868,7 +4868,7 @@ export class AppUi {
       this.history,
       { chainId: info.chainId, kind: 'position', title: `Position ${pair} anlegen`, detail: where, dex: info.dex },
       (watch) => this.trader.create(plan, progress, watch),
-      ({ tokenId, hash, staked }) => ({ title: `Position #${positionLabel(tokenId)} ${pair} angelegt`, detail: `${where}${staked ? (info.farm ? ', in der Farm' : ', gestaked') : ''}`, hash }),
+      ({ tokenId, hash, staked }) => ({ title: `Position #${positionLabel(tokenId)} ${pair} angelegt`, detail: `${where}${staked ? (info.farm ? ', in der Farm' : ', gestakt') : ''}`, hash }),
     );
   }
 
@@ -4889,7 +4889,7 @@ export class AppUi {
   private async afterCreate(plan: CreatePlan, result: CreateResult, spent: { at: number; usd?: number }): Promise<void> {
     const { info } = plan;
     const pair = `${info.token0.symbol}/${info.token1.symbol}`;
-    const stakedText = info.farm ? 'in die Farm gebracht' : 'gestaked';
+    const stakedText = info.farm ? 'in die Farm gebracht' : 'gestakt';
     this.hooks.log.push(
       'meldung',
       undefined,
@@ -5352,7 +5352,7 @@ export class AppUi {
         return (
           'Hybra (hybra.finance) ist ein ve(3,3)-DEX auf HyperEVM (der EVM von Hyperliquid), ein Ableger von Blackhole mit Pools wie das erste ' +
           'Aerodrome Slipstream: Pools nach Tick-Spacing, Gebühr wechselt. Die Handelsgebühren gehen ganz an die Voter (auch ungestakt bekommt eine ' +
-          'Position keine), gestaked verdient sie HYBR. Das Gauge zahlt sie als rHYBR aus; der Bot löst sie beim Abholen gleich in HYBR ein (gerade zu ' +
+          'Position keine), gestakt verdient sie HYBR. Das Gauge zahlt sie als rHYBR aus; der Bot löst sie beim Abholen gleich in HYBR ein (gerade zu ' +
           '80 %, der Rest geht an die gHYBR-Halter; 1:1 gäbe es nur als gesperrtes veHYBR oder gHYBR) und zahlt sie getauscht wieder ein. Eine ' +
           'Mindest-Stakezeit gibt es nicht. Einen Quoter hat Hybra nicht auf der Chain; die App rechnet jeden Tausch in einem simulierten Aufruf direkt ' +
           'am Pool vor. Gas bezahlst du in HYPE.'
@@ -5360,7 +5360,7 @@ export class AppUi {
       case 'fables':
         return (
           'Fables (fables.fi) ist ein DEX auf der Robinhood Chain aus Uniswap-V4-Pools mit eigenem Hook: Gebühr wechselt (bei Aktien nach Handelszeiten), ' +
-          'eine Position ist kein NFT, sondern Anteile an einer Range im Hook (die App zeigt die Nummer der Range gekürzt). Gestaked verdient sie FABLES ' +
+          'eine Position ist kein NFT, sondern Anteile an einer Range im Hook (die App zeigt die Nummer der Range gekürzt). Gestakt verdient sie FABLES ' +
           'statt der Gebühren (die gehen an die Voter); verteilt wird stündlich nach dem Wert der gestakten Liquidität in der Range, höchstens so viel, ' +
           'wie die eigenen Gebühren an Fee Credits bringen. Die FABLES holt der Bot mit dem Beweis von fables.fi bei jedem Rebalance und Compound ab ' +
           '(eine Abholung gilt für alle Fables-Positionen der Wallet) und zahlt sie getauscht wieder ein. Pools mit ETH (z. B. ETH/USDG) gehen ab 1.41.0: Der Bot rechnet mit WETH, wandelt es für die Einzahlung um und das ausgezahlte ETH gleich zurück. ' +
@@ -5525,7 +5525,7 @@ export class AppUi {
             h(
               'p',
               { class: 'small muted' },
-              `Beste APR einer neuen Position (${money(RANGE_APR_USD)}, ±${num(WIDTH)} %, ab ${compactUsd(MIN_TVL)} TVL)${chef ? `: ${reward} in der Farm und die Gebühren` : `: ${reward} gestaked`}`,
+              `Beste APR einer neuen Position (${money(RANGE_APR_USD)}, ±${num(WIDTH)} %, ab ${compactUsd(MIN_TVL)} TVL)${chef ? `: ${reward} in der Farm und die Gebühren` : `: ${reward} gestakt`}`,
             ),
             h(
               'ol',
@@ -6117,7 +6117,7 @@ export class AppUi {
               view.farming
                 ? null
                 : dexInfo(slotDex(slot.settings)).gauges
-                ? kv('Gestaked', view.staked ? `ja (verdient ${view.rewardSymbol ?? 'AERO'})` : view.hasGauge ? 'nein (verdient Gebühren)' : 'kein Gauge')
+                ? kv('Gestakt', view.staked ? `ja (verdient ${view.rewardSymbol ?? 'AERO'})` : view.hasGauge ? 'nein (verdient Gebühren)' : 'kein Gauge')
                 : view.dynamicFee
                   ? kv('Gebühr (dynamisch)', view.feeTier !== undefined ? `gerade ${num(view.feeTier / 10_000, 3)} %` : '–')
                   : kv('Gebührenstufe', view.feeTier !== undefined ? `${num(view.feeTier / 10_000, 2)} %` : '–'),
@@ -6495,12 +6495,12 @@ export class AppUi {
                       ? `Der Bot zahlt offene Gebühren und den Rest im Wallet wieder ein und bringt die Position in die Farm (sie bleibt in deinem Wallet). Danach verdient sie ${reward}-Rewards.`
                       : `Der Bot nimmt die Position aus der Farm. Die ${reward}-Rewards gehen an dein Wallet, werden getauscht und mit dem Rest im Wallet wieder eingezahlt. Danach verdient die Position keine ${reward}-Rewards mehr; die Handelsgebühren der Farm-Pools gehen meist ganz an die Voter.`
                     : stake
-                      ? `Der Bot sammelt die offenen Gebühren ein, zahlt sie mit dem Rest im Wallet wieder ein und staket die Position im Gauge. Danach verdient sie ${reward}-Rewards statt Handelsgebühren.`
+                      ? `Der Bot sammelt die offenen Gebühren ein, zahlt sie mit dem Rest im Wallet wieder ein und stakt die Position im Gauge. Danach verdient sie ${reward}-Rewards statt Handelsgebühren.`
                       : `Der Bot holt die Position aus dem Gauge. Die ${reward}-Rewards gehen an dein Wallet, werden getauscht und mit dem Rest im Wallet wieder eingezahlt. Danach verdient die Position Handelsgebühren statt ${reward}-Rewards.`,
                   !stake && view.penaltyEndBlock
                     ? ` Achtung: die Mindest-Stakezeit läuft ${stakeEnd(view)}. Vorher verfallen die ${reward}-Rewards seit dem Staken.`
                     : '',
-                  stake && !farming ? ' Nach dem Staken gilt die Mindest-Stakezeit des Gauges: wer vorher entstaked, verliert die Rewards seitdem.' : '',
+                  stake && !farming ? ' Nach dem Staken gilt die Mindest-Stakezeit des Gauges: wer vorher entstakt, verliert die Rewards seitdem.' : '',
                   ' Dafür sind ein paar Transaktionen nötig (Gas).',
                   slot.settings.stake !== 'auto' ? ' Die Einstellung „Erträge“ für den nächsten Rebalance wird angepasst.' : '',
                   live ? '' : ' Im Modus „Nur beobachten“ zeigt der Bot im Protokoll nur, was er tun würde.',
@@ -6534,8 +6534,8 @@ export class AppUi {
           ? `Nicht in der Farm · verdient nur Gebühren`
           : `Nicht in der Farm · verdient keine ${reward}-Rewards`
       : view.staked
-        ? `Gestaked · verdient ${reward}`
-        : 'Nicht gestaked · verdient Gebühren';
+        ? `Gestakt · verdient ${reward}`
+        : 'Nicht gestakt · verdient Gebühren';
     if (switching || wanted !== undefined) {
       const action = farming ? (target ? 'In die Farm bringen' : 'Aus der Farm nehmen') : target ? 'Staken' : 'Entstaken';
       state = `${action} ${switching ? 'läuft' : 'ist angefordert'} (Fortschritt im Protokoll).`;
@@ -6827,7 +6827,7 @@ export class AppUi {
           h(
             'button',
             { type: 'button', class: 'secondary', onclick: () => void this.add(entry.chainId, entry.id, dex) },
-            `${entry.chainName} #${positionLabel(entry.id)} ${entry.pair} ${entry.inRange ? '(im Bereich' : '(außerhalb'}${entry.staked ? ', gestaked)' : ')'}`,
+            `${entry.chainName} #${positionLabel(entry.id)} ${entry.pair} ${entry.inRange ? '(im Bereich' : '(außerhalb'}${entry.staked ? ', gestakt)' : ')'}`,
           ),
         );
       }
@@ -7477,7 +7477,7 @@ export class AppUi {
         ? `Die Farm zahlt die ${reward} aus; die Position bleibt in der Farm.`
         : 'Die Gebühren kommen ins Wallet; die Position bleibt, wie sie ist.'
       : view.staked
-        ? `Der Gauge zahlt die ${reward} direkt ins Wallet; die Position bleibt gestaked.`
+        ? `Der Gauge zahlt die ${reward} direkt ins Wallet; die Position bleibt gestakt.`
         : view.positionRewards
           ? `Gebühren und ${reward} kommen ins Wallet; die Position bleibt, wie sie ist.`
           : 'Die Gebühren kommen ins Wallet; die Position bleibt, wie sie ist.';
@@ -7944,7 +7944,7 @@ export class AppUi {
         h(
           'p',
           { class: 'small muted' },
-          `Schätzung für ${money(apr.referenceUsd)} Einsatz mit der Liquidität und den Kursen von jetzt, solange der Preis in der Range bleibt. ${dexInfo(slotDex(slot.settings)).farming ? `${apr.rewardSymbol}-Rewards gibt es nur in der Farm; Gebühren bekommt die Position (in oder außerhalb der Farm) nur, wo der Pool sie nicht den Votern gibt.` : dexInfo(slotDex(slot.settings)).positionRewards ? `${apr.rewardSymbol}-Rewards und Gebühren bekommt jede Position in der Range, ohne Staken.` : `${apr.rewardSymbol}-Rewards gibt es nur gestaked, Gebühren nur ungestaked.`} Je enger die Range, desto höher die APR, aber desto öfter wird rebalanced.`,
+          `Schätzung für ${money(apr.referenceUsd)} Einsatz mit der Liquidität und den Kursen von jetzt, solange der Preis in der Range bleibt. ${dexInfo(slotDex(slot.settings)).farming ? `${apr.rewardSymbol}-Rewards gibt es nur in der Farm; Gebühren bekommt die Position (in oder außerhalb der Farm) nur, wo der Pool sie nicht den Votern gibt.` : dexInfo(slotDex(slot.settings)).positionRewards ? `${apr.rewardSymbol}-Rewards und Gebühren bekommt jede Position in der Range, ohne Staken.` : `${apr.rewardSymbol}-Rewards gibt es nur gestakt, Gebühren nur ungestakt.`} Je enger die Range, desto höher die APR, aber desto öfter wird rebalanced.`,
         ),
       );
       for (const note of apr.notes) table.appendChild(h('p', { class: 'small muted' }, note));
@@ -8916,7 +8916,7 @@ function pageHeader(title: string): HTMLElement {
   return h('header', { class: 'top' }, h('h1', {}, title));
 }
 
-/** "Rebalance", "Compound" or, for a compound of the stake switch, "Gestaked"/"Entstaked". */
+/** "Rebalance", "Compound" or, for a compound of the stake switch, "Gestakt"/"Entstakt". */
 const HISTORY_ICONS: Record<OperationKind, IconName> = {
   rebalance: 'rebalance',
   compound: 'plus',
@@ -8945,7 +8945,7 @@ const RUNNING_LABELS: Record<OperationKind, string> = {
 };
 
 function operationLabel(entry: { kind: OperationKind; staking?: 'gestaked' | 'entstaked' }): string {
-  if (entry.staking) return entry.staking === 'gestaked' ? 'Gestaked' : 'Entstaked';
+  if (entry.staking) return entry.staking === 'gestaked' ? 'Gestakt' : 'Entstakt';
   return DONE_LABELS[entry.kind];
 }
 
@@ -9005,7 +9005,7 @@ function stakeSelect(dex: DexId, selected: string, rewardSymbol: string | undefi
   return h(
     'select',
     { 'aria-label': 'Erträge' },
-    h('option', { value: 'auto', selected: selected === 'auto' }, farm ? `wie ${now} (in der Farm bleibt in der Farm)` : `wie ${now} (gestaked bleibt gestaked)`),
+    h('option', { value: 'auto', selected: selected === 'auto' }, farm ? `wie ${now} (in der Farm bleibt in der Farm)` : `wie ${now} (gestakt bleibt gestakt)`),
     h('option', { value: 'ja', selected: selected === 'ja' }, farm ? `${reward}-Rewards (in die Farm)` : `${reward}-Rewards (staken)`),
     h(
       'option',

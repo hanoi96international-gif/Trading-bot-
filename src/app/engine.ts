@@ -880,8 +880,8 @@ export class Engine {
     if (view && !view.hasGauge) {
       throw new ValidationError(
         view.farming
-          ? 'Der Pool hat gerade keine Farm, die Position kann nicht gestaked werden.'
-          : 'Für diesen Pool gibt es kein Gauge, die Position kann nicht gestaked werden.',
+          ? 'Der Pool hat gerade keine Farm, die Position kann nicht gestakt werden.'
+          : 'Für diesen Pool gibt es kein Gauge, die Position kann nicht gestakt werden.',
       );
     }
     try {
@@ -1996,7 +1996,7 @@ export function loadEnded(storage: KeyValueStorage): EndedPosition[] {
 const MODE_NAMES = { aus: 'Aus', beobachten: 'Nur beobachten', automatisch: 'Automatisch' } as const;
 
 function notInWallet(tokenId: string): string {
-  return `Position #${positionLabel(tokenId)} liegt nicht mehr in deiner Wallet (an eine andere Adresse geschickt oder für eine andere gestaked).`;
+  return `Position #${positionLabel(tokenId)} liegt nicht mehr in deiner Wallet (an eine andere Adresse geschickt oder für eine andere gestakt).`;
 }
 
 /**

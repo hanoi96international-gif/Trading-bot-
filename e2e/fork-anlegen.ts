@@ -484,12 +484,12 @@ for (const { dex, keys, other, nextIdSlot, amount: put = AMOUNT, address, feePoo
     provider,
   );
   const owner = getAddress(await npm.ownerOf(BigInt(result.tokenId)));
-  if (dex === 'aero') assert.equal(owner, getAddress(info.gauge!), 'Aero: im Gauge gestaked');
+  if (dex === 'aero') assert.equal(owner, getAddress(info.gauge!), 'Aero: im Gauge gestakt');
   else if (dex === 'hybra') {
     // Hybra: the NFT lies in the gauge, staked for the wallet (earned() answers only the depositor)
-    assert.ok(result.staked, 'Hybra: gestaked');
+    assert.ok(result.staked, 'Hybra: gestakt');
     assert.equal(owner, getAddress(info.gauge!), 'Hybra: im Gauge');
-    assert.ok(await new HybraGauges(provider).stakedFor(info.gauge!, BigInt(result.tokenId), me), 'Hybra: für die Wallet gestaked');
+    assert.ok(await new HybraGauges(provider).stakedFor(info.gauge!, BigInt(result.tokenId), me), 'Hybra: für die Wallet gestakt');
   }
   else if (masterChefDex(dex) && info.gauge) {
     // PancakeSwap with a CAKE farm (BNB Chain): the NFT lies in the MasterChef, booked for the wallet
@@ -521,7 +521,7 @@ for (const { dex, keys, other, nextIdSlot, amount: put = AMOUNT, address, feePoo
   assert.ok(restValue < 9, `${dex}: Rest ${restValue.toFixed(2)} ${chain.stableSymbol} (über 3 %)`);
   created.push(info);
   results.push(
-    `${NAME} ${dex}: Position #${result.tokenId} (Pool ${info.key}) mit ${put} ${chain.stableSymbol}, ±5 %${result.staked ? (info.farm || masterChefDex(dex) ? ', in der Farm' : ', gestaked') : ''}, Rest ≈ ${restValue.toFixed(2)} ${chain.stableSymbol}`,
+    `${NAME} ${dex}: Position #${result.tokenId} (Pool ${info.key}) mit ${put} ${chain.stableSymbol}, ±5 %${result.staked ? (info.farm || masterChefDex(dex) ? ', in der Farm' : ', gestakt') : ''}, Rest ≈ ${restValue.toFixed(2)} ${chain.stableSymbol}`,
   );
 }
 
