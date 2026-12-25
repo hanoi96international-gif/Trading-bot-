@@ -118,8 +118,8 @@ export interface HookFee {
 
 /** "0,7 %" of millionths, to a tenth of a percent (small ones to a hundredth). */
 export function pipsText(pips: number): string {
-  const percent = pips / 10_000;
-  return `${percent.toLocaleString('de-DE', { maximumFractionDigits: percent >= 0.1 ? 1 : 2 })} %`;
+  // (two digits, as the fee of a pool is written everywhere else: 0,36 % and not 0,4 %)
+  return `${(pips / 10_000).toLocaleString('de-DE', { maximumFractionDigits: 2 })} %`;
 }
 
 /** What the fee of a pool with a hook means for whoever puts money in, in one sentence each. */

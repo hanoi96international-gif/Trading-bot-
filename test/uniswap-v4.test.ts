@@ -388,7 +388,7 @@ test('hooks: one that only has a say in swaps may take a part of them, one with 
 });
 
 test('hooks: what a swap costs, said in one sentence each; the loss against the price of the pool', () => {
-  assert.deepEqual([pipsText(10_000), pipsText(7_000), pipsText(500), pipsText(2_147)], ['1 %', '0,7 %', '0,05 %', '0,2 %']);
+  assert.deepEqual([pipsText(10_000), pipsText(7_000), pipsText(500), pipsText(2_147)], ['1 %', '0,7 %', '0,05 %', '0,21 %']);
   const lines = hookFeeLines({ hook: '0x1', lpPips: 3_000, hookPips: 7_000, totalPips: 10_000 });
   assert.match(lines[0]!, /kostet 1 %: 0,3 % bekommen die Einzahler, 0,7 % behält der Betreiber/);
   assert.match(hookFeeLines({ hook: '0x1', lpPips: 500, hookPips: 0, totalPips: 500 })[0]!, /setzt ein Hook, sie kann sich ändern: gerade 0,05 %/);
