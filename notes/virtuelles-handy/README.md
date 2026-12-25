@@ -50,6 +50,10 @@ andere Apps, Spuren nach dem Schließen, Seed-Phrase getippt, „Wallet erlauben
 liefert keins), Spuren des Browsers nach Schließen und nach hartem Beenden. Nach einem Neustart des Handys: erst `stop`, `setprop ro.hw_timeout_multiplier 30`, `start`, sonst beendet Android die App nach 5 s ohne Antwort.
 Die PIN des Sperrbildschirms nimmt nur Tipps auf die Ziffern an, `input text` verliert dort die erste; `settings put system screen_off_timeout 1800000` hält den Bildschirm an.
 
+**25.12.2026, Update 2.0.0 → 2.0.1** (dasselbe Android 14): Wallet, Verlauf und Protokoll waren da, kein Fehler im Protokoll. Dabei gelernt: Mit gesetzter PIN zeigt Android nach einem Neustart keine App („Activity class
+does not exist“), bis sie eingegeben ist: `locksettings clear --old <pin>`. adb meldet die ersten vier Minuten „offline“, das ist normal. Installieren dauert über eine Minute (Zeitlimit 300 s). Mit `nice` oder
+neben einem App-Test kommt das Handy nicht hoch.
+
 ## Nur dort gefunden
 
 - Die Namen besuchter Seiten blieben nach dem Schließen des Browsers in „Session Storage“ stehen.
