@@ -42,6 +42,7 @@ Alle Schritte zum Mitmachen: `notes/anleitung-nutzer.md`.
 Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Kopien der Chains.
 
 - **Neu in 2.0.0:** (1) **Vor dem Update** Seed-Phrase oder Schlüssel aufschreiben, auch den von Solana: Zurück auf 1.70.2 geht nur mit Löschen der App. (2) Danach: Sind Positionen, Bots und Guthaben da wie vorher?
+  **Bestätigt (Nutzer, 25.12.2026):** Update am echten Handy, die Wallet war ohne erneute Eingabe der Seed-Phrase da. Offen: Positionen, Bots, Guthaben.
   (3) Öffnen mit Fingerabdruck; die App während der Frage verlassen und wiederkommen: Sie muss gesperrt sein. (4) „Scannen“: einen QR-Code mit der eigenen Adresse lesen. (5) Reiter DEXe → DEX öffnen, „Wallet erlauben“,
   verbinden. (6) Kleinen Betrag an sich selbst senden. (7) App-Symbol lange drücken: Kurzbefehle. (8) Am Klapphandy außen und innen: Ragt etwas über den Rand?
 - **Neu in 1.70.1:** Sparplan-Korb auf Solana: „hype“ oder „zcash“ tippen, stehen Kosten an jedem Token? Karte „Stablecoin-Wächter“: Steht dort „ohne Kurs“, welcher Token ist es (Foto)?
