@@ -3768,7 +3768,8 @@ export class AppUi {
     if (this.bridgeView.following(tx.hash)) return false;
     const { state } = await this.relay.status(tx.relay).catch(() => ({ state: 'unknown' as const }));
     if (isFinal(state)) {
-      purse.history.setStatus(tx.chainId, tx.hash, state === 'success' ? 'ok' : 'failed');
+      // (names it for the ledger too: a bridge is no transfer to somebody)
+      purse.history.settled(tx, tx.hash, state === 'success' ? 'ok' : 'failed');
       const text = `Bridge ${state === 'success' ? 'angekommen' : state === 'refund' ? 'zurückerstattet' : 'fehlgeschlagen'}: ${tx.title}.`;
       this.hooks.log.push(state === 'success' ? 'meldung' : 'warnung', undefined, `${text} ${tx.hash}`);
       this.toast(text, state !== 'success');
