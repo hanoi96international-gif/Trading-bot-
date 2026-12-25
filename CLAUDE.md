@@ -49,8 +49,10 @@ Dauerhaft gilt vom Nutzer: **„Immer direkt mit fixen nicht liegen lassen“** 
 applicationId, steht neben der echten), auf `main` erst, wenn sie bei ihm am Handy sauber läuft. Die APK der Test-App geht über den Chat, nicht ins Repo.
 Er bekräftigte: „2.0 erst veröffentlichen wenn alles perfekt ohne Fehler funktioniert“. Prüfliste für ihn in `notes/version-2.0.md`. Ablauf danach: seine Funde beheben, neue Test-App, erst nach
 seinem Okay der Release-Weg unten.
-**Geprüft (24.12.2026, Stand `e18a510`):** `npm test` 919, `npm run test:app` 127 ✔ ohne Bildfund, `test:web` 15, `test:guard` 18, `e2e` 40, `uniswap`/`pancake`/`sushi` je 11, `uniswap-v4` 15, `algebra` 2, `e2e:solana` 98,
-Java-Tests, Lint 0, Warnungen 0, Zertifikat geprüft. Die Ketten-Tests liefen auf `c4bfc1b`; danach änderten sich nur Anzeige und Warntexte der Wallet. Nie auf einem echten Handy, nie mit echtem Geld.
+**Geprüft (25.12.2026, Stand `497f9ed`):** `npm test` 925, `npm run test:app` 127 ✔ ohne Bildfund, `test:web` 15, `test:guard` 18, `e2e` 40, `uniswap`/`pancake`/`sushi` je 11, `uniswap-v4` 15, `algebra` 2,
+`e2e:solana` 98, Java-Tests, Lint 0, Warnungen 0, Zertifikat geprüft. Nie auf einem echten Handy, nie mit echtem Geld.
+**Nutzer (25.12.2026): „Auch jeden harmlosen oder erklären Befund lösen“.** Ein Befund ist erst erledigt, wenn er weg ist, nicht wenn er erklärt ist. Danach fanden sich hinter „harmlosen“ Anzeigen echte Fehler: Gas ohne
+Kurs stand in der Übersicht als 0,00 $, und die Seite baute sich alle 2 Sekunden neu, weil sich eine unsichtbare Nachkommastelle änderte.
 **Virtuelles Handy (Android 16) läuft in der Sandbox,** mit WebView: `notes/virtuelles-handy/README.md`. Vor jeder Änderung am Java-Teil dort prüfen, der App-Test sieht davon nichts. Bestanden: Browser,
 Unterschrift, Tresor, Update von 1.70.2 auf 2.0. Offen bleiben Kamera, Fingerabdruck, Vibration, Kurzbefehle (nur beim Nutzer).
 **Gewinnanzeige:** Bis 1.70.2 konnte ein Neustart Gewinn und Einzahlung verschieben (Token, die im ersten Blick fehlten, galten als ausgezahlt). Seit 2.0 `withUnread` in `worth-history.ts`.
@@ -366,6 +368,13 @@ Release:
 
 - **Alle Seiten öffnen im Wallet-Browser (ab 2.0):** neue Links über `ui.openPage(url)`, nie `platform.openUrl` (nur für Seiten, an denen sich der Nutzer mit E-Mail anmeldet: Schlüssel für Relay,
   Jupiter, WalletConnect). Neuer DEX: Host in `BrowserPane.java` (`ORIGINS` **und** `isWalletSite`) und `isWalletOrigin`; ein Test vergleicht die drei.
+- **Neuzeichnen (ab 2.0):** `asShown` (`page-memory.ts`) rundet Zahlen für die Signatur der Seite auf das, was man sieht. Werte, die von der Uhrzeit abhängen (Prozent, APR), gehören in `RATES`. Hintergrund-
+  Änderungen **nicht** zeitlich zusammenfassen: Dieselben Aufrufe melden auch das Tippen auf Umschalter (ausprobiert, der App-Test brach ab).
+- **Fehlercodes in Worten (ab 2.0):** `readable` (`src/readable.ts`) übersetzt „HTTP 503“ und Ähnliches in `h()`, im Protokoll und in Benachrichtigungen. Im Code bleiben die Codes, Wiederholungen richten sich danach.
+  Wer `textContent` direkt setzt, ruft es selbst auf. Vorzeichen über `signed` (`src/signed.ts`): kein „+0,00 $“.
+- **Letzter Wert einer Position (ab 2.0):** `stats.last` (`keepValue`) wird alle 5 Minuten gespeichert. Nach einem Neustart ohne Netz gilt er, nicht die stündliche Aufzeichnung. Kopien für beendete Positionen über
+  `closeRecord`.
+- **Test-Chain mit der Nummer von Base:** Ihr WETH hat eine eigene Adresse. `contracts.wrappedGas` geht deshalb an `PriceOracle.useWrappedGas`; ohne das hatte Gas im App-Test nie einen Kurs, und Fehler darin fielen nicht auf.
 - **Summen in Dollar (ab 2.0):** für EVM-Guthaben `shownTotal` und `withoutText` (`wallet-home.ts`), nie `totalUsd` direkt anzeigen: Ein Token ohne Kurs zählt darin als 0. Was vor einem Verlust warnt
   („Konto entfernen“), darf nicht am Dollarwert hängen.
 - **Konten (ab 2.0):** Formulare handeln mit `ui.purse()`, alles für Bots und Positionen mit `this.wallet`/`this.trader` (Bot-Konto). Den Tresor nur über `packKeys({ ...unpackKeys(alt), … })` neu schreiben,
