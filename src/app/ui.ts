@@ -511,6 +511,9 @@ export class AppUi {
   private readonly scanner: Scanner;
   private readonly hiddenTokens: HiddenTokens;
   private readonly incoming: IncomingWatch;
+  private settledAt = 0;
+  /** Transfers whose outcome somebody waits for (hashes). */
+  private readonly watched = new Set<string>();
   private lookingForMoney = false;
   private entering?: ReturnType<typeof setTimeout>;
   private readonly moneyClock = new LookClock();
@@ -1513,8 +1516,7 @@ export class AppUi {
     this.autoFindPositions();
     this.walletConnect?.wake();
     setTimeout(() => this.openedLink(), 0);
-    void this.settlePending(this.botPurse());
-    for (const purse of this.accountsView.all()) void this.settlePending(purse);
+    this.settleAll();
   }
 
   /**
@@ -1707,6 +1709,7 @@ export class AppUi {
     if (!engine || this.hidden() || this.browserOpen) return;
     // (on every page of the app; it holds itself back to every few minutes)
     void this.lookForMoney();
+    this.settleAll();
     // the bot's rounds do it in the background; without them while the app is open
     if (!this.hooks.settings.running) void this.pegWatch.run().catch(() => undefined);
     const last = engine.lastRead;
@@ -3633,11 +3636,11 @@ export class AppUi {
         if (!(await this.authenticate(faster ? 'Überweisung beschleunigen' : 'Überweisung stoppen'))) return this.toast('Nicht bestätigt: nichts gesendet.', true);
         try {
           const next = await purse.wallet.replace(tx.chainId, tx.hash, how);
-          history.replace(tx.chainId, tx.hash, next, faster ? tx.detail : `Abbruch läuft · ${tx.detail ?? ''}`);
+          history.replace(tx.chainId, tx.hash, next, how);
           this.hooks.log.push('info', undefined, `${faster ? 'Beschleunigt' : 'Abbruch gesendet'}: ${tx.title} auf ${chainLabel(tx.chainId)}: ${next}`);
           this.toast(faster ? 'Noch einmal mit höheren Gebühren gesendet.' : 'Abbruch gesendet. Warte, wer zuerst in einen Block kommt …');
           this.update(true);
-          await this.settle(purse, history, { ...tx, hash: next }, tx.hash, how);
+          await this.settle(purse, history, tx.chainId, next);
         } catch (error) {
           this.toast(errorText(error), true);
           void this.settlePending(purse);
@@ -3648,36 +3651,49 @@ export class AppUi {
     );
   }
 
-  /** Waits for the outcome of a transfer; `before`: the transaction it replaced, which may still win. */
-  private async settle(purse: Purse, history: WalletHistory, tx: WalletTx, before?: string, how?: 'faster' | 'cancel'): Promise<void> {
+  /** Waits for the outcome of a transfer sent again or taken back, and says it. */
+  private async settle(purse: Purse, history: WalletHistory, chainId: string, hash: string): Promise<void> {
     const end = Date.now() + 20 * 60_000;
-    const provider = purse.wallet.provider(tx.chainId);
-    while (Date.now() < end && history.list().some((entry) => entry.hash === tx.hash && entry.status === 'pending')) {
-      const now = await provider.getTransactionReceipt(tx.hash).catch(() => null);
-      const old = !now && before ? await provider.getTransactionReceipt(before).catch(() => null) : null;
-      const receipt = now ?? old;
-      if (receipt) {
-        const cancelled = how === 'cancel' && now !== null;
-        if (old) history.replace(tx.chainId, tx.hash, before!, tx.detail);
-        else if (cancelled) history.replace(tx.chainId, tx.hash, tx.hash, 'abgebrochen, nichts gesendet');
-        history.setStatus(tx.chainId, old ? before! : tx.hash, receipt.status !== 1 ? 'failed' : 'ok');
-        this.toast(cancelled ? 'Abgebrochen: Das Geld ist in der Wallet geblieben.' : receipt.status === 1 ? `Angekommen: ${tx.title}.` : `Fehlgeschlagen: ${tx.title}.`, receipt.status !== 1);
-        purse.reload();
-        this.update(true);
-        return;
+    this.watched.add(hash);
+    try {
+      while (Date.now() < end) {
+        const tx = history.list().find((entry) => entry.hash === hash && entry.chainId === chainId && entry.status === 'pending');
+        // (sent again once more: that one is waited for by itself)
+        if (!tx) return;
+        const outcome = await this.settleOne(purse, history, tx);
+        if (outcome) {
+          this.toast(outcome === 'cancelled' ? 'Abgebrochen: Das Geld ist in der Wallet geblieben.' : outcome === 'arrived' ? `Angekommen: ${tx.title}.` : `Fehlgeschlagen: ${tx.title}.`, outcome === 'failed');
+          purse.reload();
+          this.update(true);
+          return;
+        }
+        await sleep(4000);
       }
-      await sleep(4000);
+    } finally {
+      this.watched.delete(hash);
     }
   }
 
-  /** Transfers that were on their way when the app was closed: their outcome is looked up. */
+  /** Looks once whether any version of it got into a block. */
+  private async settleOne(purse: Purse, history: WalletHistory, tx: WalletTx): Promise<ReturnType<WalletHistory['settled']>> {
+    const provider = purse.wallet.provider(tx.chainId);
+    const receipts = await Promise.all([tx.hash, ...(tx.also ?? [])].map((hash) => provider.getTransactionReceipt(hash).catch(() => null)));
+    const receipt = receipts.find((each) => each !== null);
+    return receipt ? history.settled(tx, receipt.hash, receipt.status === 1 ? 'ok' : 'failed') : undefined;
+  }
+
+  /** Once a minute: is anything still marked as on its way? Asks the chain only if so. */
+  private settleAll(): void {
+    if (!this.engine || Date.now() - this.settledAt < 60_000) return;
+    this.settledAt = Date.now();
+    for (const purse of [this.botPurse(), ...this.accountsView.all()]) void this.settlePending(purse);
+  }
+
+  /** Transfers and swaps that were on their way when the app was closed or stopped waiting: their outcome is looked up. */
   private async settlePending(purse: Purse): Promise<void> {
     for (const tx of purse.history.list()) {
-      if (tx.status !== 'pending' || tx.kind !== 'send' || tx.chainId === SOLANA_CHAIN_ID || !/^0x/.test(tx.hash)) continue;
-      const receipt = await purse.wallet.provider(tx.chainId).getTransactionReceipt(tx.hash).catch(() => null);
-      if (!receipt) continue;
-      purse.history.setStatus(tx.chainId, tx.hash, receipt.status === 1 ? 'ok' : 'failed');
-      this.update();
+      if (tx.status !== 'pending' || (tx.kind !== 'send' && tx.kind !== 'swap') || tx.chainId === SOLANA_CHAIN_ID || !/^0x/.test(tx.hash) || this.watched.has(tx.hash)) continue;
+      if (await this.settleOne(purse, purse.history, tx)) this.update();
     }
   }
 
@@ -4350,26 +4366,40 @@ export class AppUi {
       'Jetzt tauschen',
       () => {
         void this.runTrade('Tausch bestätigen', async (progress) => {
-          const result = await purse.trader.swap(plan, progress);
+          const { swapHash, title } = await this.swapOnRecord(purse, plan, plan.wayLabel, progress);
           // the wallet shows the token bought from now on, also one that is on no list
           if (!plan.nativeOut) purse.wallet.remember(plan.chainId, plan.tokenOut.address);
-          const title = `${formatAmount(plan.amountIn, plan.tokenIn.decimals)} ${plan.symbolIn} → ${formatAmount(result.received, plan.tokenOut.decimals)} ${plan.symbolOut}`;
-          purse.history.add({
-            at: Date.now(),
-            chainId: plan.chainId,
-            kind: 'swap',
-            title,
-            detail: plan.wayLabel,
-            hash: result.swapHash,
-            status: 'ok',
-          });
-          this.hooks.log.push('meldung', undefined, `Getauscht auf ${chainLabel(plan.chainId)}: ${title} (${plan.wayLabel}): ${result.swapHash}`);
+          this.hooks.log.push('meldung', undefined, `Getauscht auf ${chainLabel(plan.chainId)}: ${title} (${plan.wayLabel}): ${swapHash}`);
           this.toast(`Getauscht: ${title}.`);
           if (!purse.account.bot) purse.reload();
         });
         return true;
       },
     );
+  }
+
+  /**
+   * A swap that stands in the history from the moment it goes out: first with what it should bring, then with what it
+   * brought. If it fails or the app is closed before the block, `settlePending` finds out what became of it.
+   */
+  private async swapOnRecord(purse: Purse, plan: SwapPlan, detail: string, progress: (text: string) => void): Promise<{ received: bigint; swapHash: string; title: string }> {
+    const titled = (out: string) => `${formatAmount(plan.amountIn, plan.nativeIn ? 18 : plan.tokenIn.decimals)} ${plan.symbolIn} → ${out} ${plan.symbolOut}`;
+    const amountOut = (amount: bigint) => formatAmount(amount, plan.nativeOut ? 18 : plan.tokenOut.decimals);
+    const entry = (hash: string, title: string): WalletTx => ({ at: Date.now(), chainId: plan.chainId, kind: 'swap', title, detail, hash, status: 'ok' });
+    let first: string | undefined;
+    try {
+      const { received, swapHash } = await purse.trader.swap(plan, progress, (hash) => {
+        purse.history.sent(entry(hash, titled(`≈ ${amountOut(plan.quoteOut)}`)), first);
+        first ??= hash;
+        this.update();
+      });
+      const title = titled(amountOut(received));
+      purse.history.add(entry(swapHash, title));
+      return { received, swapHash, title };
+    } catch (error) {
+      if (first) void this.settlePending(purse);
+      throw error;
+    }
   }
 
   /** Opens a position in a pool of the pool finder: amounts, range and staking, then the bot manages it. */
@@ -4707,10 +4737,8 @@ export class AppUi {
           const spent = await this.trader
             .watchSpending(info.chainId, [info.token0.address, info.token1.address, ...(swap.nativeIn ? [] : [swap.tokenIn.address])])
             .catch(() => undefined);
-          const swapped = await this.trader.swap(swap, progress);
-          const title = `${formatAmount(swap.amountIn, swap.nativeIn ? 18 : swap.tokenIn.decimals)} ${swap.symbolIn} → ${formatAmount(swapped.received, target.decimals)} ${swap.symbolOut}`;
-          this.history.add({ at: Date.now(), chainId: info.chainId, kind: 'swap', title, detail: swap.wayLabel, hash: swapped.swapHash, status: 'ok' });
-          this.hooks.log.push('meldung', undefined, `Getauscht für eine neue Position auf ${chainLabel(info.chainId)}: ${title} (${swap.wayLabel}): ${swapped.swapHash}`);
+          const swapped = await this.swapOnRecord(this.botPurse(), swap, swap.wayLabel, progress);
+          this.hooks.log.push('meldung', undefined, `Getauscht für eine neue Position auf ${chainLabel(info.chainId)}: ${swapped.title} (${swap.wayLabel}): ${swapped.swapHash}`);
           // the amounts typed plus what the swap brought, with the pool and the wallet read again
           const add = (typed: string, token: TokenRef) =>
             token.address === target.address ? addAmounts(typed, swapped.received, token.decimals) : typed;
@@ -7205,10 +7233,8 @@ export class AppUi {
       'Jetzt erhöhen',
       () => {
         void this.runTrade('Position erhöhen', async (progress) => {
-          const swapped = await this.trader.swap(plan, progress);
-          const title = `${formatAmount(plan.amountIn, plan.nativeIn ? 18 : plan.tokenIn.decimals)} ${plan.symbolIn} → ${formatAmount(swapped.received, plan.tokenOut.decimals)} ${plan.symbolOut}`;
-          this.history.add({ at: Date.now(), chainId, kind: 'swap', title, detail: `${plan.wayLabel} · zum Erhöhen`, hash: swapped.swapHash, status: 'ok' });
-          this.hooks.log.push('meldung', undefined, `Getauscht, um ${view.token0}/${view.token1} #${positionLabel(view.tokenId)} zu erhöhen: ${title} (${plan.wayLabel}): ${swapped.swapHash}`);
+          const swapped = await this.swapOnRecord(this.botPurse(), plan, `${plan.wayLabel} · zum Erhöhen`, progress);
+          this.hooks.log.push('meldung', undefined, `Getauscht, um ${view.token0}/${view.token1} #${positionLabel(view.tokenId)} zu erhöhen: ${swapped.title} (${plan.wayLabel}): ${swapped.swapHash}`);
           this.requestAfterSwap(slot.id, best === 0 ? swapped.received : 0n, best === 1 ? swapped.received : 0n, now, plan.symbolOut);
         });
         return true;

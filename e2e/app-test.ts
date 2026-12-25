@@ -2907,7 +2907,10 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   );
   await until('100 USDC weniger auf Konto 2', async () => (await usdcToken.balanceOf(second.address)) === usdc('150'), 10);
   assert.ok(!((await storage()).walletHistory ?? '').includes('100 USDC →'), 'nicht im Verlauf des Bot-Kontos');
-  assert.ok((await storage())[`konto/${second.address}/walletHistory`]?.includes('100 USDC →'), 'im eigenen Verlauf');
+  const ownHistory = async () => JSON.parse((await storage())[`konto/${second.address}/walletHistory`] ?? '[]') as { title: string; hash: string; status: string; also?: string[] }[];
+  // (the chain shows it a moment before the app has read the receipt)
+  await until('im eigenen Verlauf', async () => (await ownHistory()).some(({ title, status }) => title.startsWith('100 USDC →') && !title.includes('≈') && status === 'ok'), 10);
+  assert.equal((await ownHistory()).filter(({ title }) => title.startsWith('100 USDC →')).length, 1, 'ein Eintrag, nicht zwei');
   // the other parts of the tab work with the bot's account and say so
   await page.locator('.swap-modes, .segmented').getByRole('button', { name: 'Bridge' }).first().click();
   await page.locator('.bot-account-note').waitFor();
@@ -3132,6 +3135,53 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   await openLink(`ethereum:${usdcAddress}@8453/approve?address=${friend}&uint256=1e30`);
   await page.getByText('Der Link verlangt den Aufruf „approve“').waitFor();
   assert.equal(await dialog.count(), 0, 'ein fremder Aufruf öffnet nichts');
+
+  // the app is closed while a swap waits for its block, then while a transfer is being taken back: both end in the
+  // history as what really happened
+  const closedMeanwhile = async () => {
+    await page.goto('about:blank');
+    await provider.send('evm_mine', []);
+    await provider.send('evm_setAutomine', [true]);
+    await page.goto(`${ORIGIN}/index.html`);
+    await page.locator('nav.tabbar').waitFor();
+    await gotoTab('Übersicht');
+  };
+  const waitingTxs = async () => Number(((await provider.send('txpool_status', [])) as { pending: string }).pending);
+  await sideCard.getByRole('button', { name: 'Tauschen' }).click();
+  await swapCard.getByLabel('Von', { exact: true }).selectOption({ index: await swapCard.getByLabel('Von', { exact: true }).locator('option').allInnerTexts().then((all) => all.findIndex((entry) => entry.startsWith('USDC'))) });
+  await swapCard.getByLabel('Betrag', { exact: true }).fill('20');
+  await until('Angebot über 20 USDC', async () => (await swapCard.locator('.swap-out.quoted').count()) === 1, 60);
+  await provider.send('evm_setAutomine', [false]);
+  await swapCard.getByRole('button', { name: 'Tauschen', exact: true }).click();
+  await page.locator('.dialog', { hasText: 'Tausch bestätigen' }).getByRole('button', { name: 'Jetzt tauschen' }).click();
+  await until('Freigabe unterwegs', async () => (await waitingTxs()) === 1, 60);
+  await provider.send('evm_mine', []);
+  const swap20 = async () => (await ownHistory()).filter(({ title }) => title.startsWith('20 USDC →'));
+  await until('Tausch steht als „läuft“ im Verlauf', async () => (await swap20())[0]?.status === 'pending', 60);
+  assert.match((await swap20())[0]!.title, /→ ≈ 0,00\d+ /, 'mit dem, was er bringen soll');
+  await gotoTab('Übersicht');
+  await until('auf der Karte', async () => /läuft/.test(await page.locator('.wallet-tx', { hasText: '20 USDC →' }).innerText()), 10);
+  await shot('63c-tausch-unterwegs');
+  await closedMeanwhile();
+  await until('nach dem Neustart fertig gemeldet', async () => (await swap20())[0]?.status === 'ok', 30);
+  assert.equal((await swap20()).length, 1, 'ein Eintrag');
+  assert.equal((await provider.getTransactionReceipt((await swap20())[0]!.hash))?.status, 1, 'die Transaktion, die im Block steht');
+
+  await provider.send('evm_setAutomine', [false]);
+  await sideCard.getByRole('button', { name: 'Senden', exact: true }).click();
+  await dialog.getByLabel('Empfänger').fill(friend);
+  await dialog.getByLabel('Token', { exact: true }).selectOption({ index: await dialog.getByLabel('Token', { exact: true }).locator('option').allInnerTexts().then((all) => all.findIndex((entry) => entry.startsWith('USDC'))) });
+  await dialog.getByLabel('Betrag', { exact: true }).fill('4');
+  await dialog.getByRole('button', { name: 'Weiter' }).click();
+  await page.locator('.dialog', { hasText: 'Überweisung bestätigen' }).getByRole('button', { name: 'Jetzt senden' }).click();
+  const taken = page.locator('.wallet-tx', { hasText: '4 USDC gesendet' });
+  await taken.getByRole('button', { name: 'Stoppen' }).click();
+  await dialog.getByRole('button', { name: 'Überweisung stoppen' }).click();
+  await page.getByText('Abbruch gesendet.').waitFor();
+  await closedMeanwhile();
+  await until('Abbruch auch nach dem Neustart erkannt', async () => /abgebrochen, nichts gesendet/.test(await taken.innerText().catch(() => '')), 30);
+  assert.equal(await usdcToken.balanceOf(friend), friendBefore, 'wieder nichts angekommen');
+  ok('App zu, während ein Tausch oder ein Abbruch auf seinen Block wartet: Der Verlauf zeigt ihn als „läuft“ und nach dem Neustart, was wirklich geschah');
 
   // its key only after fingerprint or PIN; renamed and taken out of the app again
   await page.locator('.account-pill').click();

@@ -68,6 +68,8 @@ export async function sendAndWait(
   timeoutMs = 10 * 60_000,
   /** Tests: wait this long (ms) for a block before the transaction goes out again with higher fees. */
   speedUpAfterMs?: number,
+  /** Told the hash of every version that went out, before anything waits for a block. */
+  onSent?: (hash: string) => void,
 ): Promise<TransactionReceipt> {
   const engine = wallet.requireEngine();
   const provider: PostRpcProvider = wallet.provider(chainId);
@@ -116,6 +118,7 @@ export async function sendAndWait(
     if (short) throw fail(short.message);
     if (!/already known|known transaction/i.test(shortError(error))) throw fail(`Senden fehlgeschlagen: ${shortError(error)}`);
   }
+  onSent?.(hash);
   // every version of it (same nonce and content): whichever is mined
   const hashes = [hash];
   const speedUpMs = speedUpAfterMs ?? ((await usesBigBlocks(provider, chainId, engine.address)) ? SPEED_UP_BIG_BLOCKS_MS : SPEED_UP_MS);
@@ -136,6 +139,7 @@ export async function sendAndWait(
         const next = fasterFees({ tip: fees.tip, maxFee: fees.maxFee }, { baseFee: now.maxFee - now.tip, tip: now.tip });
         const faster = await sign(next.tip, next.maxFee);
         hashes.push(Transaction.from(faster).hash!);
+        onSent?.(hashes.at(-1)!);
         await provider.send('eth_sendRawTransaction', [faster]);
         fees = next;
       } catch {

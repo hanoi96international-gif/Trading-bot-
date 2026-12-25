@@ -616,10 +616,11 @@ export class Trader {
 
   /**
    * Sends the swap (after the user confirmed it): wrap, approve, swap, unwrap, one after the other. In two pools the
-   * second swap goes out only if it still brings the minimum for what the first one brought.
+   * second swap goes out only if it still brings the minimum for what the first one brought. `sent` hears of the swap
+   * itself (the last one of two) as soon as it is on its way, once for every version of it.
    */
-  async swap(plan: SwapPlan, progress: Progress): Promise<{ hashes: string[]; swapHash: string; received: bigint }> {
-    if (plan.via !== 'pool') return this.swapViaAggregator(plan, progress);
+  async swap(plan: SwapPlan, progress: Progress, sent?: (hash: string) => void): Promise<{ hashes: string[]; swapHash: string; received: bigint }> {
+    if (plan.via !== 'pool') return this.swapViaAggregator(plan, progress, sent);
     const engine = this.wallet.requireEngine();
     const { chainId } = plan;
     const first: PoolLeg = { dex: plan.dex!, pool: plan.pool!, key: plan.key!, v4Key: plan.v4Key };
@@ -641,9 +642,9 @@ export class Trader {
               `${formatAmount(step.received, mid.decimals)} ${mid.symbol} liegen im Wallet; tausche sie neu, wenn du willst.`,
           );
         }
-        done = await this.swapInPool(chainId, next, mid, plan.tokenOut, step.received, plan.minOut, progress, hashes);
+        done = await this.swapInPool(chainId, next, mid, plan.tokenOut, step.received, plan.minOut, progress, hashes, sent);
       } else {
-        done = await this.swapInPool(chainId, first, plan.tokenIn, plan.tokenOut, plan.amountIn, plan.minOut, progress, hashes);
+        done = await this.swapInPool(chainId, first, plan.tokenIn, plan.tokenOut, plan.amountIn, plan.minOut, progress, hashes, sent);
       }
       const received = done.received;
       if (plan.unwrapOut && received > 0n) {
@@ -664,6 +665,7 @@ export class Trader {
     minOut: bigint,
     progress: Progress,
     hashes: string[],
+    sent?: (hash: string) => void,
   ): Promise<{ hash: string; received: bigint }> {
     const engine = this.wallet.requireEngine();
     const contracts = dexContractsOn(leg.dex, chainId, this.contracts);
@@ -690,7 +692,7 @@ export class Trader {
           amountIn,
           amountOutMinimum: minOut,
         });
-    const hash = await this.send(chainId, contracts.swapRouter, data);
+    const { hash } = await this.sendForReceipt(chainId, contracts.swapRouter, data, 0n, sent);
     hashes.push(hash);
     const received = (await this.balanceOf(chainId, tokenOut.address, engine.address)) - before;
     return { hash, received };
@@ -752,7 +754,7 @@ export class Trader {
   }
 
   /** An aggregator: the transaction is built now and checked (receiver, amount, minimum), then approve and swap. */
-  private async swapViaAggregator(plan: SwapPlan, progress: Progress): Promise<{ hashes: string[]; swapHash: string; received: bigint }> {
+  private async swapViaAggregator(plan: SwapPlan, progress: Progress, sent?: (hash: string) => void): Promise<{ hashes: string[]; swapHash: string; received: bigint }> {
     const engine = this.wallet.requireEngine();
     const { chainId } = plan;
     const aggregator = this.aggregators.find((candidate) => candidate.id === plan.route?.aggregator);
@@ -788,7 +790,7 @@ export class Trader {
           : this.balanceOf(chainId, plan.tokenOut.address, engine.address);
       const before = await this.balanceBefore(chainId, plan.nativeOut ? undefined : plan.tokenOut.address, engine.address);
       progress(`Tausche ${formatAmount(plan.amountIn, plan.tokenIn.decimals)} ${plan.symbolIn} über ${aggregator.name} …`);
-      const receipt = await this.sendForReceipt(chainId, tx.to, tx.data, tx.value);
+      const receipt = await this.sendForReceipt(chainId, tx.to, tx.data, tx.value, sent);
       hashes.push(receipt.hash);
       // the gas coin bought: the fee of the swap itself came out of the same balance
       const fee = plan.nativeOut ? receipt.gasUsed * receipt.gasPrice : 0n;
@@ -2062,8 +2064,8 @@ export class Trader {
   }
 
   /** Signs and sends one transaction and waits until it is mined; throws if it failed. Inside the send lock. */
-  private sendForReceipt(chainId: string, to: string, data: string, value = 0n) {
-    return sendAndWait(this.wallet, chainId, { to, data, value }, (message) => new TradeError(message));
+  private sendForReceipt(chainId: string, to: string, data: string, value = 0n, sent?: (hash: string) => void) {
+    return sendAndWait(this.wallet, chainId, { to, data, value }, (message) => new TradeError(message), undefined, undefined, sent);
   }
 }
 

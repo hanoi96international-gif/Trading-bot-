@@ -17,10 +17,16 @@ export interface WalletTx {
   detail?: string;
   hash: string;
   status: WalletTxStatus;
+  /** The same transaction sent again with higher fees: any of them may be the one that got into a block. */
+  also?: string[];
+  /** Those of its versions that take it back (an empty transaction in its place). */
+  stops?: string[];
   /** Bridges: where the wallet's own money comes out (`token`: its contract; none: the gas coin or not known). */
   to?: { chainId: string; token?: string; landed?: boolean };
 }
 
+/** A transfer being taken back carries this before its detail until it is clear which of the two won. */
+const STOPPING = 'Abbruch läuft · ';
 const KEY = 'walletHistory';
 const MAX_ENTRIES = 50;
 /** Own money from another chain is expected for this long. */
@@ -45,11 +51,28 @@ export class WalletHistory {
     }
   }
 
+  /** A transaction with its outcome; takes the place of its entry from when it went out. */
   add(tx: WalletTx): void {
-    const list = this.list().filter((entry) => entry.hash !== tx.hash || entry.chainId !== tx.chainId);
+    this.put(tx);
+    this.onAdd?.(tx);
+  }
+
+  /**
+   * It is on its way: in the list from now on, so that it is not forgotten when the app is closed before the block.
+   * Another version of it (`first`: the hash of the entry) is only noted there.
+   */
+  sent(tx: WalletTx, first?: string): void {
+    const list = this.list();
+    const entry = first === undefined ? undefined : list.find((item) => item.hash === first && item.chainId === tx.chainId);
+    if (!entry) return this.put({ ...tx, status: 'pending' });
+    entry.also = [...(entry.also ?? []), tx.hash];
+    this.save(list);
+  }
+
+  private put(tx: WalletTx): void {
+    const list = this.list().filter((entry) => entry.chainId !== tx.chainId || (entry.hash !== tx.hash && !entry.also?.includes(tx.hash)));
     list.unshift(tx);
     this.save(list);
-    this.onAdd?.(tx);
   }
 
   /** Money that came by itself (incoming.ts): the app knows no transaction for it. */
@@ -68,13 +91,17 @@ export class WalletHistory {
     return true;
   }
 
-  /** A transfer went out again with higher fees, or was taken back: the same entry with the new transaction. */
-  replace(chainId: string, hash: string, next: string, detail?: string): void {
+  /** A transfer went out again with higher fees, or is being taken back: the same entry with the new transaction. */
+  replace(chainId: string, hash: string, next: string, how: 'faster' | 'cancel'): void {
     const list = this.list();
     const entry = list.find((item) => item.hash === hash && item.chainId === chainId);
     if (!entry) return;
     entry.hash = next;
-    if (detail !== undefined) entry.detail = detail;
+    // (each of them may still win)
+    entry.also = [...(entry.also ?? []), hash];
+    // (one sent again faster has the content of the last: still the empty one)
+    if (how === 'cancel' && !entry.stops) entry.detail = `${STOPPING}${entry.detail ?? ''}`;
+    if (how === 'cancel' || entry.stops) entry.stops = [...(entry.stops ?? []), next];
     this.save(list);
   }
 
@@ -84,6 +111,28 @@ export class WalletHistory {
     if (!entry || entry.status === status) return;
     entry.status = status;
     this.save(list);
+  }
+
+  /**
+   * What became of a transfer or swap on its way: `hash` is the version of it that got into a block. Undefined if it
+   * was settled already.
+   */
+  settled(tx: WalletTx, hash: string, status: 'ok' | 'failed'): 'arrived' | 'failed' | 'cancelled' | undefined {
+    const list = this.list();
+    const entry = list.find((item) => item.hash === tx.hash && item.chainId === tx.chainId && item.status === 'pending');
+    if (!entry) return undefined;
+    const cancelled = entry.stops?.includes(hash) === true;
+    if (cancelled) entry.detail = 'abgebrochen, nichts gesendet';
+    else if (entry.stops) entry.detail = entry.detail?.replace(STOPPING, '') || undefined;
+    const told = entry.kind === 'send' && entry.hash === hash && !entry.also;
+    entry.hash = hash;
+    entry.status = cancelled ? 'ok' : status;
+    delete entry.also;
+    delete entry.stops;
+    this.save(list);
+    // the ledger knows a plain transfer from when it went out; an empty transaction moved nothing
+    if (!told && !cancelled) this.onAdd?.(entry);
+    return cancelled ? 'cancelled' : status === 'ok' ? 'arrived' : 'failed';
   }
 
   /** Forgets everything (the wallet was removed from the app). */
@@ -103,6 +152,7 @@ function isWalletTx(value: unknown): value is WalletTx {
     typeof tx.chainId === 'string' &&
     typeof tx.title === 'string' &&
     typeof tx.hash === 'string' &&
+    [tx.also, tx.stops].every((hashes) => hashes === undefined || (Array.isArray(hashes) && hashes.every((hash) => typeof hash === 'string'))) &&
     // a transaction hash, or a signature on Solana (bridges and swaps from the Solana wallet)
     (/^0x[0-9a-fA-F]{64}$/.test(tx.hash) || (tx.kind === 'receive' && tx.hash.startsWith(ARRIVED)) || (tx.chainId === SOLANA_RELAY_ID && /^[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(tx.hash))) &&
     (tx.kind === 'send' || tx.kind === 'receive' || tx.kind === 'swap' || tx.kind === 'position' || tx.kind === 'bridge' || tx.kind === 'vault' || tx.kind === 'claim') &&

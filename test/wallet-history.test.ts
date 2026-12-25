@@ -34,6 +34,69 @@ test('wallet history: newest first, status updated in place, at most 50 entries'
   assert.equal(history.list()[0]!.title, 'Überweisung 59');
 });
 
+test('wallet history: a swap is there from the moment it goes out, and one entry whatever version is mined', () => {
+  const storage = memoryStorage();
+  const named: WalletTx[] = [];
+  const history = new WalletHistory(storage, (entry) => named.push(entry));
+  const swap = (n: number, title: string) => tx(n, { kind: 'swap', title, status: 'ok' });
+  history.sent(swap(1, '100 USDC → ≈ 0,05 WETH'));
+  assert.equal(history.list()[0]!.status, 'pending');
+  assert.equal(named.length, 0, 'the ledger books it once it is in a block');
+  // again with higher fees: noted at the entry, no second one
+  history.sent(swap(2, '100 USDC → ≈ 0,05 WETH'), hash(1));
+  history.add(tx(3));
+  assert.deepEqual(history.list().map((entry) => [entry.hash, entry.also]), [[hash(3), undefined], [hash(1), [hash(2)]]]);
+  // the trade waited for it: one entry with what it brought, whichever version it was
+  history.add(swap(2, '100 USDC → 0,0499 WETH'));
+  assert.deepEqual(history.list().map((entry) => [entry.hash, entry.title, entry.status, entry.also]), [
+    [hash(2), '100 USDC → 0,0499 WETH', 'ok', undefined],
+    [hash(3), 'Überweisung 3', 'pending', undefined],
+  ]);
+  assert.equal(named.length, 2);
+});
+
+test('wallet history: a swap whose block nobody waited for is settled where it stands', () => {
+  const storage = memoryStorage();
+  const named: string[] = [];
+  const history = new WalletHistory(storage, (entry) => named.push(entry.hash));
+  history.sent(tx(1, { kind: 'swap' }));
+  history.sent(tx(2, { kind: 'swap' }), hash(1));
+  history.add(tx(3));
+  // the app was started again
+  const later = new WalletHistory(storage, (entry) => named.push(entry.hash));
+  const open = later.list().find((entry) => entry.kind === 'swap')!;
+  later.settled(open, hash(2), 'failed');
+  assert.deepEqual(later.list().map((entry) => [entry.hash, entry.status, entry.also]), [[hash(3), 'pending', undefined], [hash(2), 'failed', undefined]]);
+  // too late: the trade itself has written it already
+  later.settled(open, hash(1), 'ok');
+  assert.deepEqual(named, [hash(3), hash(2)]);
+  assert.equal(later.list()[1]!.status, 'failed');
+});
+
+test('wallet history: a transfer sent again or taken back ends as what really happened, also after a restart', () => {
+  const run = (steps: ('faster' | 'cancel')[], mined: number, status: 'ok' | 'failed' = 'ok') => {
+    const storage = memoryStorage();
+    new WalletHistory(storage).add(tx(1, { detail: 'an Anna' }));
+    steps.forEach((how, index) => new WalletHistory(storage).replace('8453', hash(index + 1), hash(index + 2), how));
+    const booked: string[] = [];
+    const history = new WalletHistory(storage, (entry) => booked.push(entry.hash));
+    const outcome = history.settled(history.list()[0]!, hash(mined), status);
+    const [entry] = history.list();
+    assert.deepEqual([entry!.hash, entry!.also, entry!.stops], [hash(mined), undefined, undefined]);
+    return { outcome, detail: entry!.detail, status: entry!.status, booked: booked.length };
+  };
+  assert.deepEqual(run([], 1), { outcome: 'arrived', detail: 'an Anna', status: 'ok', booked: 0 });
+  assert.deepEqual(run(['faster'], 2), { outcome: 'arrived', detail: 'an Anna', status: 'ok', booked: 1 });
+  assert.deepEqual(run(['faster'], 1, 'failed'), { outcome: 'failed', detail: 'an Anna', status: 'failed', booked: 1 });
+  // taken back: the empty one won, the transfer won after all
+  assert.deepEqual(run(['cancel'], 2), { outcome: 'cancelled', detail: 'abgebrochen, nichts gesendet', status: 'ok', booked: 0 });
+  assert.deepEqual(run(['cancel'], 1), { outcome: 'arrived', detail: 'an Anna', status: 'ok', booked: 1 });
+  // the empty one sent again faster is still empty, whichever of the two was mined
+  assert.equal(run(['cancel', 'faster'], 2).outcome, 'cancelled');
+  assert.equal(run(['cancel', 'faster'], 3).outcome, 'cancelled');
+  assert.equal(run(['faster', 'cancel'], 2).outcome, 'arrived');
+});
+
 test('wallet history: broken or foreign data is ignored', () => {
   const storage = memoryStorage({ walletHistory: '{kaputt' });
   assert.deepEqual(new WalletHistory(storage).list(), []);

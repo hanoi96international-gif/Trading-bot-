@@ -89,10 +89,10 @@ test('history: an arrival stands in the list without a transaction, a replaced t
   assert.deepEqual(seen, [], 'nicht ins Kassenbuch: ohne Transaktion');
   const [a, b] = [`0x${'a'.repeat(64)}`, `0x${'b'.repeat(64)}`];
   history.add({ at: 7, chainId: '1', kind: 'send', title: '1 ETH gesendet', hash: a, status: 'pending' });
-  history.replace('1', a, b, 'abgebrochen');
+  history.replace('1', a, b, 'cancel');
   const entry = history.list().find((tx) => tx.hash === b)!;
   assert.equal(entry.title, '1 ETH gesendet');
-  assert.equal(entry.detail, 'abgebrochen');
+  assert.match(entry.detail!, /Abbruch läuft/);
   assert.equal(history.list().some((tx) => tx.hash === a), false);
 });
 
