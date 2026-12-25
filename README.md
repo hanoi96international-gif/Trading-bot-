@@ -1953,6 +1953,9 @@ hinten gleich aussieht wie eine, die du benutzt, und hoffen, dass du sie aus dem
 - **Beträge** liest die App überall gleich: „0,5“ und „0.5“ sind ein halber, „1.234,5“ und „1,234.5“ dasselbe. Bei **„1.000“** fragt sie nach, weil es hier tausend und auf Englisch eins heißt. Das gilt für
   Senden, Tauschen, Anlegen, Bridge, Vaults, HyperCore und Solana.
 - Dieselbe Prüfung des Empfängers gibt es beim **Senden auf Solana** und bei der **Bridge** an eine andere Adresse.
+- **Bricht das Netz beim Senden ab** (ab 2.0.1), meldet die App keinen Fehlschlag, solange sie es nicht weiß: Sie fragt die Chain nach genau dieser Transaktion und schickt höchstens dieselbe noch einmal (sie
+  kann nur einmal in einen Block kommen). Steht da „vielleicht trotzdem unterwegs“, bitte nicht noch einmal senden: Der Verlauf zeigt, was daraus wird, auch wenn die App inzwischen geschlossen war. Das gilt für
+  Überweisungen, Tausche, Bridges, Vaults, neue Positionen und die Bots. Ging sie nie hinaus, steht das nach einer halben Stunde da.
 - Wartet eine Überweisung auf ihren Block, stehen im Verlauf **„Beschleunigen“** (noch einmal mit höheren Gebühren) und **„Stoppen“** (ein leerer Auftrag nimmt ihren Platz ein, wenn er schneller ist).
   War die App dazwischen zu, sieht sie beim nächsten Öffnen nach, was daraus geworden ist.
 
@@ -3492,6 +3495,12 @@ gibt es seit 2026 Transaktionen der Version 1, mit 0 lehnt der Knoten sie ab) un
 eines Raydium-Pools, echte Antworten der Pool-Schnittstellen, der Bot auf einer nachgespielten Chain: Rebalance,
 Absturz mitten im Rebalance, Anlegen); im App-Test liegen die Konten von Orca im `SolanaMock`. Die Instruktionen sind
 an Mainnet als echte Besitzer simuliert (nichts gesendet).
+
+Neu in 2.0.1: `TxWatch` und `afterwards` (`tx.ts`), `broadcast` (`chain.ts`): Jede Transaktion wird gemerkt, bevor sie hinausgeht; keine Antwort ist keine Ablehnung, und was durch ist, endet nie als Fehler.
+`onRecord` (`wallet-history.ts`): im Verlauf ab dem Absenden; `settlePending` (`ui.ts`) sieht nach einem Neustart nach. Bots: `BotInFlight.swap`/`tx`/`parked` und `becameOf` (`bot-runner.ts`) buchen nach dem Beleg im
+Block; `HalfwayError`, wenn von zwei Tauschen nur der erste durch ist. Solana: `sendSigned` und `SolanaRpcError.afterSilence` (`rpc.ts`). HyperCore: `sendAction` (`hypercore.ts`). `saved.ts` (`savedEntries`, `isPlain`:
+Gespeichertes wird geprüft gelesen), `multicall.ts` (Antworten von Hand gelesen, hundertmal schneller als mit ethers), `breathe.ts` (lange Arbeit in Stücken von 8 ms), `checksum.ts`, `csv.ts`, `dollar-view.ts`
+(Positionen in Dollar auch ohne Kursdienst). Tests dazu: `broadcast`, `solana-send`, `saved`, `multicall-decode`, `breathe`, `csv`, `dollar-view`, `damaged-answers`.
 
 Neu in 2.0.0, zweite Prüfung: `numbers.ts` (`typedAmount`: getippte Beträge, überall gleich gelesen), `readable.ts` (`plainLine`, `tokenName`: Texte von Fremden in Fragen), `LockClock.java` (wann die App gesperrt ist,
 mit Java-Tests), `scripts/narrow.mjs` (alle Ansichten des App-Tests noch einmal auf schmalen Handys: Rand und Kontrast), `test/page-tricks.test.ts` (womit Seiten zu täuschen versuchen),

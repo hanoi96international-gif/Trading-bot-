@@ -370,6 +370,14 @@ Release:
 
 ## Stolpersteine
 
+- **Senden (ab 2.0.1):** Jede neue Transaktion geht über `sendAndWait` mit `TxWatch` (EVM), `sendAndConfirm`/`sendSigned` (Solana) oder `sendAction` (HyperCore) hinaus und wird in `signed` gemerkt, **bevor** sie hinausgeht
+  (Hand: `onRecord`, Bots: `signed`/`keepTx`). „Keine Antwort“ ist keine Ablehnung: nie „Senden fehlgeschlagen“ melden und nie neu signieren, solange es nicht sicher ist (`neverOut`, `minedOf`). Nach dem Beleg darf nichts
+  mehr werfen, was der Aufrufer für einen Fehlschlag hält (`afterwards`); sonst macht ein Bot es noch einmal. Der Text „Keine Bestätigung“ in einem Fehler heißt überall „offen“.
+- **Beträge der Bots (ab 2.0.1):** Gespeichertes über `storedAmount`, Getipptes über `typedNumber`/`normalizeAmount`, Felder mit `exactInput` füllen. Einen gespeicherten Text nie noch einmal als getippt lesen: „0.125“
+  wurde sonst 125.
+- **Gespeichertes lesen (ab 2.0.1):** Listen über `savedEntries` (`saved.ts`). Ein kaputter Eintrag darf weder den Start noch eine Seite aufhalten. Ist der Stand eines Bots unlesbar, geht der Bot aus (`lostState`), er
+  beginnt nie von vorn.
+- **Rechnen ohne Ruckeln (ab 2.0.1):** Schleifen über Hunderte Pools rufen `await breathe()`; ethers' Decoder nie auf große gebündelte Antworten loslassen (`decodeAggregate3` nehmen).
 - **Alle Seiten öffnen im Wallet-Browser (ab 2.0):** neue Links über `ui.openPage(url)`, nie `platform.openUrl` (nur für Seiten, an denen sich der Nutzer mit E-Mail anmeldet: Schlüssel für Relay,
   Jupiter, WalletConnect). Neuer DEX: Host in `BrowserPane.java` (`ORIGINS` **und** `isWalletSite`) und `isWalletOrigin`; ein Test vergleicht die drei.
 - **Neuzeichnen (ab 2.0):** `asShown` (`page-memory.ts`) rundet Zahlen für die Signatur der Seite auf das, was man sieht. Werte, die von der Uhrzeit abhängen (Prozent, APR), gehören in `RATES`. Hintergrund-

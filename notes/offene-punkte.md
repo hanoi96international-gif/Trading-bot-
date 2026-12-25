@@ -1,4 +1,4 @@
-# Offene Punkte (Stand 25.12.2026, nach 2.0.0)
+# Offene Punkte (Stand 25.12.2026, nach 2.0.1)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
@@ -13,7 +13,7 @@ nutzlos“. Fakten, Folgen und die zwei Entscheidungen, die er treffen muss: `no
 
 **Wartet auf seine Entscheidung (Design, für 2.1, nicht von selbst bauen):** fünf statt acht Reiter; Positionen in der Übersicht direkt unter dem Gesamtguthaben; Stablecoin-Wächter als eine Zeile, solange alles gut ist.
 
-**Für 2.1 vorgemerkt:** In den Fenstern „Pools auf Solana“ stehen „Abbrechen“ und „Schließen“ nebeneinander, beide tun dasselbe (`solana-positions-ui.ts`). Der Nutzer fragte am 25.12.2026 noch einmal: „Was ist mit
+**Design:** Der Nutzer fragte am 25.12.2026 noch einmal: „Was ist mit
 dem Design der App ? Findest du das gut?“ Ehrliche Antwort an ihn: solide, aber zu bunt, zu viel Text und zu viele Reiter; Vorschlag: eine Akzentfarbe, Bots als kurze Liste, Erklärungen erst auf Tippen.
 
 Erledigt: Die fünf Punkte vom 23.12.2026 abends (Gewinn/Verlust, eigene Range, 25/50/75 %/Max, Kosten und APR im Formular, Karten wie bei EVM) sind mit
@@ -41,6 +41,8 @@ Alle Schritte zum Mitmachen: `notes/anleitung-nutzer.md`.
 
 Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Kopien der Chains.
 
+- **Neu in 2.0.1:** (1) **Bots ansehen:** Stand in einem Sparplan, einer Kurs-Order oder bei „Bleibt im Wallet“ ein Betrag mit genau drei Nachkommastellen (zum Beispiel 0,125)? Bis 2.0.0 las der Bot ihn
+  tausendfach; nur das Limit je Aktion bremste ihn. Hat ein Bot einmal mehr gekauft als gedacht? (2) Verlauf: Steht eine alte Bridge noch auf „läuft“? Neue enden jetzt von selbst.
 - **Neu in 2.0.0:** (1) **Vor dem Update** Seed-Phrase oder Schlüssel aufschreiben, auch den von Solana: Zurück auf 1.70.2 geht nur mit Löschen der App. (2) Danach: Sind Positionen, Bots und Guthaben da wie vorher?
   **Bestätigt (Nutzer, 25.12.2026):** Update am echten Handy, die Wallet war ohne erneute Eingabe der Seed-Phrase da. Offen: Positionen, Bots, Guthaben.
   (3) Öffnen mit Fingerabdruck; die App während der Frage verlassen und wiederkommen: Sie muss gesperrt sein. (4) „Scannen“: einen QR-Code mit der eigenen Adresse lesen. (5) Reiter DEXe → DEX öffnen, „Wallet erlauben“,
