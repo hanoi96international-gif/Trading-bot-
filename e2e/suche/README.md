@@ -1,0 +1,21 @@
+# Fehlersuche neben den geschriebenen Tests
+
+Die App des App-Tests bleibt am Ende offen, mit allen Positionen, Bots und Einträgen, und arbeitet Aufträge ab, die in einem Ordner auftauchen. So wurde 2.0.1 geprüft.
+
+```bash
+npm run build:web && mkdir -p e2e/suche/laeuft
+JOBS=$PWD/e2e/suche/laeuft SCREENSHOTS=/tmp/bilder E2E_PORT=8900 npm run test:app     # nach etwa 12 min: „BEREIT“
+cp e2e/suche/auftraege/normal.job.ts e2e/suche/laeuft/                                # Ergebnis: e2e/suche/laeuft/normal.txt
+```
+
+| Auftrag | Was er sucht |
+| --- | --- |
+| `normal` | Zufallsklicker: tippt, füllt Felder, scrollt; meldet Seitenfehler, „undefined“, „NaN“, Bildfehler |
+| `schmal` | dasselbe auf 344 Punkten |
+| `stoerung` | dasselbe, ein Drittel aller Antworten spät, leer, abgeschnitten, durchlöchert oder abgelehnt; danach darf nichts offen bleiben |
+| `speicher` | jeder gespeicherte Eintrag auf neun Arten beschädigt: Die App muss starten, der Tresor unverändert bleiben (`TEIL=1/2` und `2/2` auf zwei Kopien) |
+| `leck` | Speicher, Elemente und Lauscher über Hunderte Reiterwechsel, Fenster und Durchläufe |
+| `profil` | womit die ersten Sekunden vergehen, normal und wenn alle Verträge fehlen |
+
+`SEED=…` gibt andere Zufallsläufe. Ein neuer Stand in `dist/web` gilt ab dem nächsten Auftrag, die Kopie muss dafür nicht neu starten. Mit einem alten `dist/web` und danach dem neuen auf denselben Daten wird daraus
+eine Update-Probe. Nicht neben Messungen der Geschwindigkeit laufen lassen.

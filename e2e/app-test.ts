@@ -1,6 +1,7 @@
 // Test of the app in Chromium: the real page (dist/web) with a stand-in for the Android side (storage, key vault,
 // HTTP, alarms), against a local anvil chain with the real Aero contracts. No real money.
 // Preparation: e2e/vorbereiten.sh, then: npm run build:web && npm run test:app
+import { serveJobs, spoilAnswers } from './suche/haken.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -953,6 +954,8 @@ const drawsWithin = (ms: number): Promise<{ draws: number; posts: number }> =>
     observer.disconnect();
     return { draws, posts: ((window as any).__posts as number) - posts };
   }, ms);
+// JOBS=<folder>: a search for faults instead of the end of the test (e2e/suche/README.md)
+if (process.env.JOBS) spoilAnswers(context);
 /** Requests of the page to an RPC without an answer yet: `until` names them when it gives up. */
 const openPosts = new Map<number, { at: number; url: string; body: string }>();
 let postId = 0;
@@ -6781,6 +6784,8 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   ok('Not-Aus: ein Schalter hält alle Bots an („Jetzt prüfen“ gesperrt), wieder an nur mit Fingerabdruck/PIN');
 }
 
+if (process.env.JOBS) await serveJobs(process.env.JOBS, { page, provider, origin: ORIGIN, gotoTab, pageFaults, pageErrors, openEnds });
+
 // ================================================================== how quick the app is with everything in it
 console.log('\n=== Tempo: alle Reiter mit allen Positionen und Bots, Prozessor auf ein Sechstel gebremst ===');
 {
@@ -6992,7 +6997,11 @@ console.log('\n=== Tagesbericht, Wächter, Freigaben, Tabelle, Sicherung ===');
     assert.match(text, /ETH für [\d.]+,\d\d € verkauft, der Kauf ist nicht bekannt/, text);
     const gainOf = (from: string) => Number(/bis 1 Jahr gehalten\s+(−?[\d.]+,\d\d) €/.exec(from)![1]!.replace('−', '-').replaceAll('.', '').replace(',', '.'));
     await taxCard.getByRole('button', { name: 'Kaufkurs von ETH eintragen' }).click();
+    // a thousand euros, or one? asked, never guessed
     await dialog.getByLabel('Kaufkurs in Euro je ETH').fill('1.000');
+    await dialog.getByRole('button', { name: 'Speichern' }).click();
+    await until('Rückfrage zum Kaufkurs', async () => /„1\.000“ kann zweierlei heißen/.test((await page.locator('.toasts').allInnerTexts()).join(' ')) && (await dialog.count()) === 1, 10);
+    await dialog.getByLabel('Kaufkurs in Euro je ETH').fill('1000');
     await dialog.getByRole('button', { name: 'Speichern' }).click();
     await until('Kaufkurs zählt', async () => /ETH: von dir eingetragen, 1\.000,00 € je Stück/.test(await taxText()) && !/ETH für .* verkauft, der Kauf ist nicht bekannt/.test(await taxText()), 20);
     assert.ok(gainOf(await taxText()) > gainOf(text), 'ETH für 1.000 € gekauft und teurer verkauft');

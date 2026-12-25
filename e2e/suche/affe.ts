@@ -1,0 +1,133 @@
+// a random walk through the app: clicks, types, scrolls; names what must never be seen
+import type { Suche } from './haken.ts';
+export const rng = (seed: number) => () => {
+  seed = (seed + 0x6d2b79f5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+const WORDS = [
+  '',
+  '0',
+  '-1',
+  '1e99',
+  '1.000',
+  '1,5',
+  '0,0000000001',
+  '99999999999999999999',
+  'abc',
+  '😀',
+  '<b>x</b>',
+  '100',
+  '5',
+  '25',
+  '0x',
+  '0x000000000000000000000000000000000000dEaD',
+  ' 12 ',
+  '1.234,56',
+  '١٢٣',
+  'usdc',
+  'a'.repeat(400),
+  'https://x.y',
+  '-',
+  ',',
+  '.',
+  '00',
+  '+5',
+  '5%',
+];
+const BAD = /\bNaN\b|\bundefined\b|\[object |\bInfinity\b|TypeError|ReferenceError|RangeError|is not a function|Cannot read|JSON\.parse|Unexpected token|SyntaxError|\bnull\b(?!;)/;
+export async function walk(ctx: Suche, seed: number, ms: number, label: string, options: { avoid?: RegExp } = {}) {
+  const { page, pageErrors, pageFaults, say } = ctx;
+  const next = rng(seed);
+  const pick = <T>(l: T[]) => l[Math.floor(next() * l.length)]!;
+  const steps: string[] = [];
+  const found = new Map<string, string>();
+  const end = Date.now() + ms;
+  let count = 0;
+  pageErrors.length = 0;
+  const note = async (what: string) => {
+    const key = what.replace(/\d+/g, '#').slice(0, 160);
+    if (found.has(key)) return;
+    found.set(key, what);
+    say(`[${label}/${seed}] ${what}\n      Weg: ${steps.slice(-7).join(' → ')}`);
+    await page.screenshot({ path: `${process.env.SCREENSHOTS}/affe-${label}-${seed}-${found.size}.png` }).catch(() => undefined);
+  };
+  while (Date.now() < end) {
+    count++;
+    const things: { i: number; tag: string; text: string; type: string }[] = await page
+      .evaluate(() => {
+        const top = document.querySelector('.scanner') ?? [...document.querySelectorAll('.overlay')].at(-1);
+        const root = top ?? document.body;
+        const out: any[] = [];
+        [...root.querySelectorAll('button, summary, input, select, textarea, a, [role=tab], label.switch')].forEach((node: any) => {
+          if (!node.offsetParent && getComputedStyle(node).position !== 'fixed') return;
+          const box = node.getBoundingClientRect();
+          if (!box.width || !box.height || node.disabled) return;
+          node.dataset.affe = String(out.length);
+          out.push({ i: out.length, tag: node.tagName, type: node.type ?? '', text: (node.getAttribute('aria-label') ?? node.textContent ?? '').trim().slice(0, 40) });
+        });
+        return out;
+      })
+      .catch(() => []);
+    const free = things.filter((t) => !(options.avoid ?? /^$/).test(t.text));
+    if (!free.length) {
+      await note('nichts mehr zum Tippen da');
+      await page.keyboard.press('Escape').catch(() => undefined);
+      await page.goto(`${ctx.origin}/index.html`).catch(() => undefined);
+      await page.waitForTimeout(1500);
+      continue;
+    }
+    const t = pick(free);
+    const at = page.locator(`[data-affe="${t.i}"]`).first();
+    const act = `${t.tag === 'INPUT' || t.tag === 'TEXTAREA' ? '✎' : ''}${t.text || t.type}`;
+    try {
+      if ((t.tag === 'INPUT' && !['checkbox', 'radio', 'range', 'file'].includes(t.type)) || t.tag === 'TEXTAREA') {
+        const w = pick(WORDS);
+        steps.push(`${act}=${w.slice(0, 14)}`);
+        await at.fill(w, { timeout: 1200 });
+        if (next() < 0.3) await at.press('Enter', { timeout: 800 });
+      } else if (t.tag === 'SELECT') {
+        const n = await at.locator('option').count();
+        steps.push(`${act}#`);
+        if (n) await at.selectOption({ index: Math.floor(next() * n) }, { timeout: 1200 });
+      } else {
+        steps.push(act);
+        await at.click({ timeout: 1200, noWaitAfter: true });
+      }
+    } catch {
+      /* redrawn or covered: the next one */
+    }
+    await page.waitForTimeout(60 + next() * 240);
+    for (const error of pageErrors.splice(0))
+      if (!/Failed to load resource|net::ERR|WebSocket|the server responded/.test(error)) await note(`Seitenfehler: ${error.slice(0, 300)}`);
+    if (count % 3 === 0) {
+      const seen: string[] = await page
+        .evaluate((bad: string) => {
+          const re = new RegExp(bad);
+          const out: string[] = [];
+          const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+          for (let n = w.nextNode(); n; n = w.nextNode()) {
+            const p = n.parentElement as HTMLElement;
+            if (!p || p.closest('script,style,textarea') || (!p.offsetParent && getComputedStyle(p).position !== 'fixed')) continue;
+            const x = (n.textContent ?? '').trim();
+            if (re.test(x) && !/über null|Technischer Grund: /.test(x)) out.push(x.slice(0, 200));
+          }
+          return out;
+        }, BAD.source)
+        .catch(() => []);
+      for (const s of seen) await note(`zu sehen: ${s}`);
+    }
+    if (count % 12 === 0) {
+      for (const f of await pageFaults().catch(() => [])) await note(`Bild: ${f}`);
+      if (
+        !(await page
+          .locator('nav.tabbar, .setup, .overlay, .scanner')
+          .count()
+          .catch(() => 1))
+      )
+        await note('weder Reiter noch Fenster zu sehen');
+    }
+  }
+  say(`[${label}/${seed}] ${count} Schritte, ${found.size} Funde`);
+}
