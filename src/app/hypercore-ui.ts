@@ -69,7 +69,7 @@ import {
 } from '../hypercore.ts';
 import { sleep } from '../timers.ts';
 import type { ApiRequest } from './device.ts';
-import { type Child, dateTime, h, money } from './dom.ts';
+import { exactInput, type Child, dateTime, h, money } from './dom.ts';
 import type { LogBuffer } from './engine.ts';
 import { tokenAvatar } from './logos.ts';
 import { approveCalls, sendAndWait } from './tx.ts';
@@ -1086,7 +1086,9 @@ export class HyperCoreView {
         type: 'button',
         class: 'link small',
         onclick: () => {
-          form.amount = String(pay.available).replace('.', ',');
+          // (digit for digit, never rounded up; 1e-7 only in words a field understands)
+          const all = String(pay.available);
+          form.amount = all.includes('e') ? exactInput(pay.available) : all.replace('.', ',');
           this.plan = undefined;
           this.bump();
         },

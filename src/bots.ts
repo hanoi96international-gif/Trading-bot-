@@ -2,6 +2,7 @@
 // their settings, their saved state and every decision that needs no network (when a bot is due, whether a price
 // order fires, which vault is better, what fits the limits). src/app/bot-runner.ts reads the chain and carries the
 // decisions out. The learning trader keeps its learning in src/trading/ (this module only names its settings).
+import { signed } from './signed.ts';
 import { type BasketPart, basketProblem } from './basket.ts';
 import type { Timeframe } from './trading/candles.ts';
 import { CARRY_COINS, CARRY_LEVERAGES, CARRY_MIN_BUDGET_USD } from './trading/carry.ts';
@@ -1427,7 +1428,7 @@ export function checkGuardLoss(bot: GuardBot, state: BotState, loss: { percent: 
 /** "Verlust 3,2 % (−32,10 $) seit Beginn · löst bei 5 % aus" */
 export function guardLossNote(bot: GuardBot, loss: { percent: number; amount: number }, check: OrderCheck, base?: { at: number }): string {
   const part = percentText(Math.abs(Math.round(loss.percent * 100) / 100));
-  const amount = `${loss.amount < 0 ? '−' : '+'}${dollarText(Math.abs(loss.amount))}`;
+  const amount = signed(loss.amount, dollarText(Math.abs(loss.amount)));
   const since = base ? `seit ${new Date(base.at).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })}` : 'seit Beginn';
   return `${loss.percent > 0 ? 'Verlust' : 'Gewinn'} ${part} (${amount}) ${since} · löst bei ${percentText(bot.lossPercent ?? 0)} Verlust aus${check.holds && !check.fire ? ' · erfüllt, wird bei der nächsten Prüfung bestätigt' : ''}`;
 }
@@ -2044,8 +2045,12 @@ export function priceUsdText(value: number): string {
 export function dollarText(value: number): string {
   // less than a cent with its own digits, as on the page ("0,002 $"): a cost is never written as nothing
   const abs = Math.abs(value);
-  if (abs > 0 && abs < 0.01) return `${value.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: Math.min(6, 1 - Math.floor(Math.log10(abs))) })}\u00a0$`;
-  return `${value.toLocaleString('de-DE', { minimumFractionDigits: value < 100 ? 2 : 0, maximumFractionDigits: value < 100 ? 2 : 0 })} $`;
+  const text =
+    abs > 0 && abs < 0.01
+      ? `${abs.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: Math.min(6, 1 - Math.floor(Math.log10(abs))) })}\u00a0$`
+      : `${abs.toLocaleString('de-DE', { minimumFractionDigits: abs < 100 ? 2 : 0, maximumFractionDigits: abs < 100 ? 2 : 0 })} $`;
+  // (what reads as zero has no sign)
+  return value < 0 && /[1-9]/.test(text) ? `−${text}` : text;
 }
 
 export function percentText(value: number): string {

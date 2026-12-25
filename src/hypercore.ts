@@ -325,32 +325,38 @@ export interface CoreMarket {
 /** HyperCore's tokens and spot pairs with their prices (answer of spotMetaAndAssetCtxs). */
 export function parseSpotMarket(body: unknown): CoreMarket {
   if (!Array.isArray(body) || body.length < 2) throw new Error('HyperCore: unerwartete Antwort (spotMetaAndAssetCtxs)');
-  const meta = body[0] as { tokens?: unknown[]; universe?: unknown[] };
+  const meta = body[0] as { tokens?: unknown; universe?: unknown } | null;
+  // (one entry that is broken costs that token or pair, not the whole market)
+  const list = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value.filter((entry) => entry !== null && typeof entry === 'object') : []);
+  const whole = (value: unknown): number | undefined => (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 36 ? value : undefined);
   const contexts = new Map<string, Record<string, unknown>>();
-  for (const context of (body[1] as Record<string, unknown>[]) ?? []) if (typeof context?.coin === 'string') contexts.set(context.coin, context);
+  for (const context of list(body[1])) if (typeof context.coin === 'string') contexts.set(context.coin, context);
   const tokens = new Map<number, CoreToken>();
-  for (const raw of meta.tokens ?? []) {
-    const token = raw as Record<string, unknown>;
+  for (const token of list(meta?.tokens)) {
     if (typeof token.name !== 'string' || typeof token.index !== 'number' || typeof token.tokenId !== 'string') continue;
+    // amounts are cut to these: without them nothing of the token can be sent or traded
+    const [szDecimals, weiDecimals] = [whole(token.szDecimals ?? 0), whole(token.weiDecimals ?? 8)];
+    if (szDecimals === undefined || weiDecimals === undefined) continue;
     const evm = token.evmContract as { address?: string; evm_extra_wei_decimals?: unknown } | null | undefined;
     tokens.set(token.index, {
       name: token.name,
       index: token.index,
       tokenId: token.tokenId,
-      szDecimals: Number(token.szDecimals ?? 0),
-      weiDecimals: Number(token.weiDecimals ?? 8),
+      szDecimals,
+      weiDecimals,
       fullName: typeof token.fullName === 'string' ? token.fullName : undefined,
       evmAddress: typeof evm?.address === 'string' ? evm.address : undefined,
       evmExtraDecimals: typeof evm?.evm_extra_wei_decimals === 'number' ? evm.evm_extra_wei_decimals : undefined,
     });
   }
   const pairs: CorePair[] = [];
-  for (const raw of meta.universe ?? []) {
-    const pair = raw as { name?: unknown; index?: unknown; tokens?: unknown };
+  for (const pair of list(meta?.universe)) {
     if (typeof pair.name !== 'string' || typeof pair.index !== 'number' || !Array.isArray(pair.tokens) || pair.tokens.length !== 2) continue;
+    const [base, quote] = pair.tokens as unknown[];
+    if (typeof base !== 'number' || typeof quote !== 'number') continue;
     const context = contexts.get(pair.name);
     const price = positive(context?.midPx) ?? positive(context?.markPx);
-    pairs.push({ coin: pair.name, index: pair.index, base: Number(pair.tokens[0]), quote: Number(pair.tokens[1]), price, dayVolume: positive(context?.dayNtlVlm) ?? 0 });
+    pairs.push({ coin: pair.name, index: pair.index, base, quote, price, dayVolume: positive(context?.dayNtlVlm) ?? 0 });
   }
   return { tokens, pairs };
 }
@@ -391,7 +397,7 @@ export function parseSpotBalances(body: unknown): CoreBalance[] {
     throw new Error('HyperCore: unerwartete Antwort (spotClearinghouseState)');
   }
   return balances.flatMap((raw) => {
-    const entry = raw as Record<string, unknown>;
+    const entry = (raw ?? {}) as Record<string, unknown>;
     if (typeof entry.coin !== 'string' || typeof entry.token !== 'number' || typeof entry.total !== 'string') return [];
     return [{ token: entry.token, coin: entry.coin, total: entry.total, hold: typeof entry.hold === 'string' ? entry.hold : '0' }];
   });
@@ -408,7 +414,7 @@ export function parseBook(body: unknown): { bids: BookLevel[]; asks: BookLevel[]
   if (!Array.isArray(levels) || levels.length !== 2) throw new Error('HyperCore: unerwartete Antwort (l2Book)');
   const side = (list: unknown) =>
     (Array.isArray(list) ? list : []).flatMap((raw) => {
-      const level = raw as { px?: unknown; sz?: unknown };
+      const level = (raw ?? {}) as { px?: unknown; sz?: unknown };
       const px = positive(level.px);
       const sz = positive(level.sz);
       return px !== undefined && sz !== undefined ? [{ px, sz }] : [];
@@ -724,7 +730,10 @@ export function parseVaultRecord(body: unknown, now = Date.now()): VaultRecord {
   const series = (name: string, key: 'accountValueHistory' | 'pnlHistory'): Series => {
     const entry = (vault.portfolio as [string, Record<string, unknown>][]).find((row) => row?.[0] === name)?.[1]?.[key];
     if (!Array.isArray(entry)) return [];
-    return (entry as [unknown, unknown][]).map(([t, v]): [number, number] => [Number(t), Number(v)]).filter(([t, v]) => Number.isFinite(t) && Number.isFinite(v));
+    return (entry as unknown[])
+      .filter((point): point is [unknown, unknown] => Array.isArray(point))
+      .map(([t, v]): [number, number] => [Number(t), Number(v)])
+      .filter(([t, v]) => Number.isFinite(t) && Number.isFinite(v));
   };
   const rate = (steps: { days: number; factor: number }[]): number | undefined => {
     const days = steps.reduce((sum, step) => sum + step.days, 0);

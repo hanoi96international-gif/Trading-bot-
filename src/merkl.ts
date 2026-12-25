@@ -64,7 +64,7 @@ export function parseMerklRewards(data: unknown, chainId: string, user: string):
         distributionChainId?: unknown;
         token?: { address?: unknown; symbol?: unknown; decimals?: unknown; price?: unknown; chainId?: unknown };
       };
-      if (typeof reward.recipient !== 'string' || reward.recipient.toLowerCase() !== me) continue;
+      if (typeof reward?.recipient !== 'string' || reward.recipient.toLowerCase() !== me) continue;
       if (reward.distributionChainId !== undefined && String(reward.distributionChainId) !== chainId) continue;
       const token = reward.token;
       if (!token || typeof token.address !== 'string' || !isAddress(token.address)) continue;

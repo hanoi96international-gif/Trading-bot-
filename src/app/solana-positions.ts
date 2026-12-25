@@ -873,6 +873,9 @@ export function parseOrcaPools(json: unknown): SolanaPoolOffer[] {
     const kept = Number(entry.protocolFeeRate) / 10_000;
     const share = kept >= 0 && kept < 1 ? 1 - kept : LP_FEE_SHARE.orca;
     const yieldOverTvl = Number(entry.stats?.['24h']?.yieldOverTvl ?? entry.yieldOverTvl);
+    const [feeRate, tvlUsd] = [Number(entry.feeRate ?? 0), Number(entry.tvlUsdc ?? 0)];
+    if (!Number.isFinite(feeRate) || !Number.isFinite(tvlUsd)) continue;
+    const finite = (value: number) => (Number.isFinite(value) ? value : undefined);
     out.push({
       dex: 'orca',
       address: entry.address,
@@ -880,10 +883,10 @@ export function parseOrcaPools(json: unknown): SolanaPoolOffer[] {
       mintB: b.address,
       symbolA: String(a.symbol ?? a.address.slice(0, 4)),
       symbolB: String(b.symbol ?? b.address.slice(0, 4)),
-      feeRate: Number(entry.feeRate ?? 0),
-      tvlUsd: Number(entry.tvlUsdc ?? 0),
-      apr: Number.isFinite(yieldOverTvl) ? yieldOverTvl * 365 * 100 * share : undefined,
-      feesUsd1d: Number.isFinite(yieldOverTvl) ? yieldOverTvl * Number(entry.tvlUsdc ?? 0) * share : undefined,
+      feeRate,
+      tvlUsd,
+      apr: finite(yieldOverTvl * 365 * 100 * share),
+      feesUsd1d: finite(yieldOverTvl * tvlUsd * share),
       logoA: typeof a.imageUrl === 'string' ? a.imageUrl : undefined,
       logoB: typeof b.imageUrl === 'string' ? b.imageUrl : undefined,
     });

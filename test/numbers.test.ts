@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { parseUnits } from 'ethers';
+import { plainAmount } from '../src/app/bridge.ts';
 import { exactInput, numInput } from '../src/app/dom.ts';
+import { dollarText } from '../src/bots.ts';
 import { AmountError, amountHint, parseDecimal, typedAmount, typedValue, typedNumber } from '../src/numbers.ts';
 
 test('parseDecimal reads German and English input', () => {
@@ -79,4 +82,19 @@ test('exactInput: a stored number survives its field, however small', () => {
     assert.ok(!text.includes('.'), text);
     assert.ok(Math.abs(typedNumber(text) / value - 1) < 1e-14, `${value} → ${text}`);
   }
+});
+
+test('what "Max" writes into a field is read back as the same amount', () => {
+  for (const [raw, decimals] of [[4_461_000n, 6], [446_100_000_000_000n, 14], [1_000_000n, 6], [1_500_000_000_000_000_000n, 18], [1n, 18], [123_456_789n, 6], [100_125_000n, 6]] as const) {
+    const text = plainAmount(raw, decimals);
+    assert.equal(parseUnits(typedAmount(text), decimals), raw, text);
+  }
+});
+
+test('dollars of a bot: a loss with a real minus, none where it reads as zero', () => {
+  assert.equal(dollarText(-2.07), '−2,07 $');
+  assert.equal(dollarText(-1500), '−1.500 $');
+  assert.equal(dollarText(-0.0000001), '0,00\u00a0$');
+  assert.equal(dollarText(0), '0,00 $');
+  assert.equal(dollarText(-0.002), '−0,002\u00a0$');
 });

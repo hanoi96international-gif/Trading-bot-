@@ -331,7 +331,7 @@ function describe(quote: BridgeQuote, otherRecipient: boolean, gasText: string):
   return { lines, warnings };
 }
 
-/** Whole tokens for an input field. */
+/** Whole tokens for an input field: with a comma, or "4.461" would be read as a thousand or asked about. */
 export function plainAmount(value: bigint, decimals: number): string {
-  return formatUnits(value, decimals);
+  return formatUnits(value, decimals).replace(/\.0$/, '').replace('.', ',');
 }

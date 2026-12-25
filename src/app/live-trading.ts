@@ -42,7 +42,8 @@ export function parseGeckoTrading(raw: unknown): Map<string, LiveTrading> {
   const out = new Map<string, LiveTrading>();
   const pools = (raw as { data?: unknown } | undefined)?.data;
   if (!Array.isArray(pools)) return out;
-  for (const { attributes } of pools as { attributes?: { address?: unknown; volume_usd?: { h24?: unknown; h6?: unknown } } }[]) {
+  for (const pool of pools as ({ attributes?: { address?: unknown; volume_usd?: { h24?: unknown; h6?: unknown } } } | null)[]) {
+    const attributes = pool?.attributes;
     const number = (value: unknown) => (typeof value === 'string' && value !== '' ? amount(Number(value)) : undefined);
     const day = number(attributes?.volume_usd?.h24);
     if (typeof attributes?.address !== 'string' || day === undefined) continue;
