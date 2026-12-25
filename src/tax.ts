@@ -2,6 +2,7 @@
 // first out), how long it was held, what came in as rewards and interest, and the fees. Pure rules, no advice: how
 // positions in a pool are taxed is not settled in Germany. The careful view counts here: putting money into a position
 // sells both tokens at their price then, taking it out buys them anew. What cannot be told is listed, never guessed.
+import { csvCell } from './csv.ts';
 import { chainInfo } from './chains.ts';
 import { isDollarToken } from './pegs.ts';
 import type { LedgerEntry, LedgerMove } from './app/ledger.ts';
@@ -337,8 +338,6 @@ const day = (at: number) => {
   const date = new Date(at);
   return `${String(date.getDate()).padStart(2, '0')}.${String(date.getMonth() + 1).padStart(2, '0')}.${date.getFullYear()}`;
 };
-const cell = (text: string) => (/[";\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : /^[=+@\t]|^-(?![\d.,]+$)/.test(text) ? `'${text}` : text);
-
 export const TAX_CSV_HEAD = ['Art', 'Datum', 'Token', 'Menge', 'Erlös EUR', 'Gekauft am', 'Kosten EUR', 'Gewinn EUR', 'Über 1 Jahr gehalten', 'Vorgang', 'Transaktion'];
 
 /** The year as a table: every sale with its buying, every income, then the totals (semicolons, German numbers). */
@@ -357,5 +356,5 @@ export function taxCsv(report: TaxReport): string {
   total('Summe Erträge', report.incomeEur);
   total('Summe Netzwerkgebühren', report.feesEur);
   total('Noch in Positionen', report.inPositionsEur);
-  return `\ufeff${rows.map((row) => row.map(cell).join(';')).join('\r\n')}\r\n`;
+  return `\ufeff${rows.map((row) => row.map(csvCell).join(';')).join('\r\n')}\r\n`;
 }

@@ -4,5 +4,5 @@ const FORMULA = /^[=+@\t\r]|^-(?![\d.,]+$)/;
 
 export function csvCell(text: string): string {
   const safe = FORMULA.test(text) ? `'${text}` : text;
-  return /["';\n\r]/.test(safe) && /[";\n\r]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
+  return /[";\n\r]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
 }
