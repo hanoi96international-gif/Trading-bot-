@@ -2931,7 +2931,8 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   await swipe('.dialog h2', 60);
   await sleep(400);
   assert.equal(await dialog.count(), 1, 'kurz gezogen: das Blatt bleibt');
-  await swipe('.dialog h2', 260);
+  // (also when what lies under the finger is drawn anew on the way)
+  await swipe('.dialog h2', 260, true);
   await until('Blatt weggezogen', async () => (await dialog.count()) === 0, 5);
   await until('Guthaben gelesen', async () => !/liest …/.test(await sideCard.innerText()), 60);
   await swipe('.side-account .wallet-total', 200);
