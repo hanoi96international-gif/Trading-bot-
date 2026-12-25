@@ -102,6 +102,7 @@ import {
   h,
   money,
   num,
+  exactInput,
   numInput,
   pageScroller,
   parseNumber,
@@ -4976,7 +4977,8 @@ export class AppUi {
   /** A new version of the app: what is new and one button; download, checks and installer come from Updater.java. */
   private updateCard(update: UpdateStatus, status: EngineStatus): HTMLElement | null {
     if (!update.available) return null;
-    const busy = update.state === 'checking' || update.state === 'downloading' || update.state === 'installing';
+    // (a look for something newer, as at every opening of the app, holds nothing up: the install waits for its end)
+    const busy = update.state === 'downloading' || update.state === 'installing';
     const notes = update.notes.length ? h('ul', { class: 'notes small' }, ...update.notes.map((note) => h('li', {}, note))) : null;
     let progress: HTMLElement | null = null;
     if (update.state === 'downloading') {
@@ -7043,7 +7045,7 @@ export class AppUi {
     const chosen = () => (select.value === 'pair' ? undefined : payable[Number(select.value)]);
     const showValue = () => {
       const token = chosen();
-      const typed = (input: HTMLInputElement) => parseNumber(input.value || '0');
+      const typed = (input: HTMLInputElement) => typedValue(input.value) ?? 0;
       let usd: number | undefined;
       if (token) {
         const side = pair.findIndex((p) => p.value.toLowerCase() === token.address?.toLowerCase());
@@ -7769,13 +7771,13 @@ export class AppUi {
     const below = h('input', {
       type: 'text',
       inputmode: 'decimal',
-      value: current.art === 'manuell' ? numInput(current.unten, 4) : '',
+      value: current.art === 'manuell' ? exactInput(current.unten) : '',
       'aria-label': 'Abstand nach unten in Prozent',
     });
     const above = h('input', {
       type: 'text',
       inputmode: 'decimal',
-      value: current.art === 'manuell' ? numInput(current.oben, 4) : '',
+      value: current.art === 'manuell' ? exactInput(current.oben) : '',
       'aria-label': 'Abstand nach oben in Prozent',
     });
     const startRadio = h('input', { type: 'radio', name: 'range', checked: current.art === 'start' });
@@ -7996,7 +7998,7 @@ export class AppUi {
     const s = slot.settings;
     const compound = compoundSelect(s.compoundAuto === true, s.compoundHours);
     const wait = h('input', { type: 'number', min: '0', max: '86400', value: String(s.waitSeconds), inputmode: 'numeric' });
-    const slippage = h('input', { type: 'text', inputmode: 'decimal', value: numInput(s.slippagePercent, 2) });
+    const slippage = h('input', { type: 'text', inputmode: 'decimal', value: exactInput(s.slippagePercent) });
     const message = h('p', { class: 'error' });
     this.openDialog(
       `Einstellungen · ${slot.label}`,
@@ -8258,8 +8260,8 @@ export class AppUi {
       const gas = h('input', {
         type: 'text',
         inputmode: 'decimal',
-        value: own?.maxGasGwei === undefined ? '' : numInput(own.maxGasGwei, 4),
-        placeholder: numInput(maxGasOf({ ...settings, chains: {} }, id), 4),
+        value: own?.maxGasGwei === undefined ? '' : exactInput(own.maxGasGwei),
+        placeholder: exactInput(maxGasOf({ ...settings, chains: {} }, id)),
         'aria-label': `Höchste Base-Fee ${chainLabel(id)} in gwei`,
       });
       rows.push({ id, rpc, gas });
@@ -8280,7 +8282,7 @@ export class AppUi {
         for (const row of rows) {
           const own = settings.chains[row.id];
           const rpcChanged = row.rpc.value.trim() !== (own?.rpcUrl ?? '');
-          const gasChanged = row.gas.value.trim() !== (own?.maxGasGwei === undefined ? '' : numInput(own.maxGasGwei, 4));
+          const gasChanged = row.gas.value.trim() !== (own?.maxGasGwei === undefined ? '' : exactInput(own.maxGasGwei));
           if (!rpcChanged && !gasChanged) continue;
           const patch: Record<string, unknown> = {};
           if (rpcChanged) patch.rpcUrl = row.rpc.value;

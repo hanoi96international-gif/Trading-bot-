@@ -1091,6 +1091,13 @@ test('bot runner: a savings plan keeps its turn when changed, and buys at a time
   assert.equal(later.runner.state('bot-dca-2').nextAt, now + 2 * 3_600_000);
 });
 
+test('bot runner: a savings plan of 12,345 USDC buys for 12.345, not for as much as its limits allow', async () => {
+  const world = makeWorld([dca({ amount: '12.345', maxTradeUsd: 100, maxDayUsd: 150 })]);
+  await world.runner.run();
+  assert.equal(world.sent.length, 1);
+  assert.equal(usdc(world.sent[0]!.amountIn), 12.345);
+});
+
 test('bot runner: "Automatisch" sends within the limits of an action and of the day', async () => {
   const world = makeWorld([dca({ amount: '150', maxTradeUsd: 100, maxDayUsd: 150, everyHours: 1 })]);
   await world.runner.run();

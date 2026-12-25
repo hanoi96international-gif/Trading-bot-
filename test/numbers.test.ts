@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { numInput } from '../src/app/dom.ts';
-import { AmountError, amountHint, parseDecimal, typedAmount, typedValue } from '../src/numbers.ts';
+import { exactInput, numInput } from '../src/app/dom.ts';
+import { AmountError, amountHint, parseDecimal, typedAmount, typedValue, typedNumber } from '../src/numbers.ts';
 
 test('parseDecimal reads German and English input', () => {
   const cases: [string, number][] = [
@@ -64,4 +64,19 @@ test('typedAmount: one reading for money in every form, and no guess', () => {
   }
   assert.equal(amountHint('1.000,5'), '');
   assert.equal(typedValue('1.234,5'), 1234.5);
+});
+
+test('typedNumber: a price that can be read in two ways is asked about, everything else is read', () => {
+  for (const [text, value] of [['1234', 1234], ['1.234,5', 1234.5], ['1,234.5', 1234.5], ['0.123', 0.123], ['0,5', 0.5], ['1.2345', 1.2345], ['3000', 3000], ['1.000.000', 1_000_000]] as const) assert.equal(typedNumber(text), value, text);
+  // a buy limit for a coin at 1.234 $ typed with a dot must not lie at 1,234 $ and buy at once
+  for (const text of ['1.234', '3.250', '12.500']) assert.throws(() => typedNumber(text), /zweierlei/, text);
+  for (const text of ['', 'abc', '-1', '1e3']) assert.ok(Number.isNaN(typedNumber(text)), text);
+});
+
+test('exactInput: a stored number survives its field, however small', () => {
+  for (const value of [0.0000123, 0.00000000482, 0.0123, 0.004, 1.234, 3512.4, 98_765.4321, 100, 0.5, 1 / 3, 123_456_789.12]) {
+    const text = exactInput(value);
+    assert.ok(!text.includes('.'), text);
+    assert.ok(Math.abs(typedNumber(text) / value - 1) < 1e-14, `${value} → ${text}`);
+  }
 });

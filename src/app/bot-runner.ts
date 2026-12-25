@@ -83,7 +83,7 @@ import {
   limitProblem,
   meanPrice,
   nextSchedule,
-  normalizeAmount,
+  storedAmount,
   orderNote,
   parseState,
   percentText,
@@ -1546,7 +1546,7 @@ export class BotRunner {
   private async dcaFunds(bot: DcaBot, state: BotState, now: number): Promise<DcaFunds> {
     const [inMeta, priceIn, priceOut] = await Promise.all([this.meta(bot.chainId, bot.tokenIn), this.usd(bot.chainId, bot.tokenIn), this.usd(bot.chainId, bot.tokenOut)]);
     const available = await this.spendable(bot.chainId, inMeta);
-    let need = Number(normalizeAmount(bot.amount)) || 0;
+    let need = Number(storedAmount(bot.amount)) || 0;
     // a buy in a dip takes more when there is more, else the usual amount: only less above the mean counts here
     if (bot.dipBoost && priceOut !== undefined) need *= Math.min(1, dipFactor(priceOut, meanPrice(state, now)));
     if (priceIn !== undefined && priceIn > 0 && bot.mode !== 'test') need = Math.min(need, bot.maxTradeUsd / priceIn);
@@ -2846,7 +2846,7 @@ export class BotRunner {
     for (const [id, until] of Object.entries(skip)) if (until <= now) delete skip[id];
     // what lies idle in the wallet, and in the vault the bot parks in
     // "0" keeps nothing like an empty field (parseAmount takes only amounts above 0)
-    const keepText = normalizeAmount(bot.keep.trim());
+    const keepText = storedAmount(bot.keep);
     const keep = keepText && Number(keepText) > 0 ? parseAmount(keepText, meta.decimals) : 0n;
     const spendable = await this.spendable(chainId, meta);
     const idle = spendable > keep ? spendable - keep : 0n;
@@ -3002,7 +3002,7 @@ export class BotRunner {
       }
     }
     const spendable = await this.spendable(bot.chainId, meta);
-    const keepText = normalizeAmount(bot.keep.trim());
+    const keepText = storedAmount(bot.keep);
     const keep = keepText && Number(keepText) > 0 ? parseAmount(keepText, meta.decimals) : 0n;
     const idle = spendable > keep ? spendable - keep : 0n;
     const parked = state.vault ? `Geparkt bei Jupiter Lend (${percentText(lend.apy)}).` : 'Nichts zu parken.';
@@ -6992,9 +6992,9 @@ function amountOf(amount: bigint, meta: TokenMeta): string {
   return meta.multiplier === undefined ? formatAmount(amount, meta.decimals) : amountLabelOf(shownAmount(amount, meta));
 }
 
-/** A typed amount in the token's units (Solana's scaled tokens: people type what wallets show). */
+/** A bot's stored amount in the token's units (Solana's scaled tokens: people type what wallets show). */
 function rawAmount(text: string, meta: TokenMeta): bigint {
-  const amount = parseAmount(normalizeAmount(text), meta.decimals);
+  const amount = parseAmount(storedAmount(text), meta.decimals);
   return meta.multiplier === undefined ? amount : BigInt(Math.floor(Number(amount) / meta.multiplier));
 }
 

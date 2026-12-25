@@ -38,6 +38,16 @@ export function typedAmount(text: string): string {
   return /^\d*,\d*$/.test(t) ? t.replace(',', '.') : t;
 }
 
+/**
+ * A price or a share typed into a form that is about to be saved: like `parseDecimal`, but what can be read in two ways
+ * is asked about ("1.234" for a coin at 1.234 $ is no 1,234 $). Budgets and limits in dollars stay with
+ * `parseDecimal`: nobody means one dollar by "1.000" there.
+ */
+export function typedNumber(text: string): number {
+  typedAmount(text);
+  return parseDecimal(text);
+}
+
 /** The same as a number, to show what it is worth; undefined: none, or not clear. */
 export function typedValue(text: string): number | undefined {
   try {

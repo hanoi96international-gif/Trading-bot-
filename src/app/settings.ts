@@ -3,7 +3,7 @@ import { type BotSettings, loadBots } from '../bots.ts';
 import { CHAINS, chainInfo, chainLabel } from '../chains.ts';
 import { AERO_METAQUOTER, AERO_POSITION_MANAGER, AERO_SWAP_ROUTER, type Config, type StakeMode } from '../config.ts';
 import { type DexContracts, type DexId, dexContracts, dexInfo, isDexId } from '../dexes.ts';
-import { parseDecimal } from '../numbers.ts';
+import { typedNumber } from '../numbers.ts';
 import { type PrivateRoute, privateRouteOf } from '../private-rpc.ts';
 import type { KeyValueStorage } from './platform.ts';
 
@@ -645,7 +645,7 @@ function copy<T>(value: T): T {
 
 function numberIn(value: unknown, min: number, max: number, message: string): number {
   // empty is not 0: for several settings 0 means "no limit"
-  const parsed = typeof value === 'number' ? value : parseDecimal(String(value ?? ''));
+  const parsed = typeof value === 'number' ? value : typedNumber(String(value ?? ''));
   if (!Number.isFinite(parsed) || parsed < min || parsed > max) throw new ValidationError(message);
   return parsed;
 }

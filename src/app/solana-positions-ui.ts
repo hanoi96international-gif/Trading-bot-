@@ -6,6 +6,7 @@ import { emptiedWarning, isOffMarket, offMarketWarning } from '../pool-health.ts
 import { formatUnits } from 'ethers';
 import { NATIVE_SOL, WSOL_MINT } from '../solana/programs.ts';
 import { type Child, amount as amountText, clear, clock, dateTime, h, money, num, numInput, parseNumber, percent, price as priceText, relative, shortAddress, time } from './dom.ts';
+import { typedValue } from '../numbers.ts';
 import { type IconName, icon } from './icons.ts';
 import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos } from './logos.ts';
 import {
@@ -1099,8 +1100,7 @@ export class SolanaPositionsView {
     };
     /** Whole tokens typed, for the value of the deposit (0 for nothing or no number). */
     const typed = (side: 'A' | 'B'): number => {
-      const value = parseNumber(fields.find((field) => field.side === side)!.input.value || '0');
-      return Number.isFinite(value) && value > 0 ? value : 0;
+      return typedValue(fields.find((field) => field.side === side)!.input.value) ?? 0;
     };
     return { fields, read, typed };
   }

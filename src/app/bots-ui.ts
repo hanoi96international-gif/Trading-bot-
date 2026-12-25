@@ -41,6 +41,7 @@ import {
   modeExplanation,
   newBotId,
   normalizeAmount,
+  storedAmount,
   portfolioCapital,
   percentText,
   priceUsdText,
@@ -68,7 +69,8 @@ import { type SolanaPoolRef, betterSolanaPool, comparableApy, solanaPoolName } f
 import { SWITCH_DEFAULT_ADVANTAGE, SWITCH_MIN_TVL_USD, chooseSwitch } from '../pool-switch.ts';
 import type { BotRunner } from './bot-runner.ts';
 import { countdownText, exactWhenText, whenText } from './bot-runner.ts';
-import { type Child, append, glue, h, money, num, numInput, parseNumber, relative, shortAddress } from './dom.ts';
+import { type Child, append, exactInput, glue, h, money, num, parseNumber, relative, shortAddress } from './dom.ts';
+import { typedAmount, typedNumber } from '../numbers.ts';
 import { later } from './stages.ts';
 import { PERPS_LEVERAGES } from '../trading/portfolio-perps.ts';
 import { CARRY_COINS, CARRY_LEVERAGES, CARRY_MIN_BUDGET_USD } from '../trading/carry.ts';
@@ -650,7 +652,7 @@ export class BotsView {
     const nextAt = state.nextAt;
     const label = bot.mode === 'test' ? 'Nächster Testkauf (nichts wird abgebucht)' : bot.mode === 'ask' ? 'Nächste Abbuchung (nach deiner Bestätigung)' : 'Nächste Abbuchung';
     const funds = state.funds;
-    const need = funds?.need ?? (Number(normalizeAmount(bot.amount)) || 0);
+    const need = funds?.need ?? (Number(storedAmount(bot.amount)) || 0);
     const dollars = funds?.usd !== undefined ? ` (≈ ${dollarText(need * funds.usd)})` : '';
     const what = `${amountText(need)} ${tokenIn} → ${tokenOut}${dollars}`;
     const later = nextAt !== undefined && nextAt > now ? dcaTurns(bot, nextAt, 4).slice(1) : [];
@@ -906,7 +908,7 @@ export class BotsView {
     showMode();
     const maxTrade = moneyInput(base.maxTradeUsd, 'Höchstens je Aktion in Dollar');
     const maxDay = moneyInput(base.maxDayUsd, 'Höchstens am Tag in Dollar');
-    const slippage = h('input', { type: 'text', inputmode: 'decimal', value: numInput(base.slippagePercent), 'aria-label': 'Slippage in Prozent', autocomplete: 'off' });
+    const slippage = h('input', { type: 'text', inputmode: 'decimal', value: exactInput(base.slippagePercent), 'aria-label': 'Slippage in Prozent', autocomplete: 'off' });
     const alarmOnly = () => kind === 'order' && isAlarm(orderType.value as OrderType);
 
     // ------------------------------------------------ kind fields
@@ -1122,7 +1124,7 @@ export class BotsView {
           });
         });
         const every = h('select', { 'aria-label': 'Wie oft' }, ...INTERVALS.map(([hours, text]) => h('option', { value: String(hours), selected: hours === (dca?.everyHours ?? 24) }, text)));
-        const maxPrice = h('input', { type: 'text', inputmode: 'decimal', value: dca?.maxPriceUsd ? numInput(dca.maxPriceUsd) : '', placeholder: 'keine', 'aria-label': 'Kaufgrenze in Dollar', autocomplete: 'off' });
+        const maxPrice = h('input', { type: 'text', inputmode: 'decimal', value: dca?.maxPriceUsd ? exactInput(dca.maxPriceUsd) : '', placeholder: 'keine', 'aria-label': 'Kaufgrenze in Dollar', autocomplete: 'off' });
         const dip = h('input', { type: 'checkbox', checked: dca?.dipBoost ?? false, 'aria-label': 'Mehr bei Rücksetzern' });
         // the reminder: shorter than the time between two buys (a plan from before 1.52.0 shows the one it has)
         const remind = h('select', { 'aria-label': 'Erinnerung vor dem Kauf' });
@@ -1248,9 +1250,9 @@ export class BotsView {
           tokenIn: tokenIn.value,
           tokenOut: many ? (editor.parts()[0]?.token ?? '') : tokenOut.value,
           ...(many ? { basket: editor.parts(), basketEven: editor.even(), basketHold: editor.hold() } : {}),
-          amount: normalizeAmount(amount.value),
+          amount: typedText(amount.value),
           everyHours: Number(every.value),
-          maxPriceUsd: !many && maxPrice.value.trim() ? parseNumber(maxPrice.value) : 0,
+          maxPriceUsd: !many && maxPrice.value.trim() ? typedNumber(maxPrice.value) : 0,
           dipBoost: !many && dip.checked,
           remindHours: Number(remind.value) || 0,
           startAt: startAtOf(startMode.value, startInput.value, dca?.startAt),
@@ -1261,10 +1263,10 @@ export class BotsView {
         const order = base.kind === 'order' ? base : undefined;
         const token = tokenSelect('Token', order?.token, true, undefined, 'native');
         const quote = tokenSelect('Gegen-Token', order?.quote, true, undefined, 'stable');
-        const priceInput = h('input', { type: 'text', inputmode: 'decimal', value: order?.priceUsd ? numInput(order.priceUsd, 6) : '', placeholder: '0', 'aria-label': 'Auslösepreis in Dollar', autocomplete: 'off' });
+        const priceInput = h('input', { type: 'text', inputmode: 'decimal', value: order?.priceUsd ? exactInput(order.priceUsd) : '', placeholder: '0', 'aria-label': 'Auslösepreis in Dollar', autocomplete: 'off' });
         const now = h('p', { class: 'small muted bots-price-now' });
-        const trail = h('input', { type: 'text', inputmode: 'decimal', value: numInput(order?.trailPercent ?? 5), 'aria-label': 'Abstand in Prozent', autocomplete: 'off' });
-        const sellPercent = h('input', { type: 'text', inputmode: 'decimal', value: numInput(order?.sellPercent ?? 100), 'aria-label': 'Anteil in Prozent', autocomplete: 'off' });
+        const trail = h('input', { type: 'text', inputmode: 'decimal', value: exactInput(order?.trailPercent ?? 5), 'aria-label': 'Abstand in Prozent', autocomplete: 'off' });
+        const sellPercent = h('input', { type: 'text', inputmode: 'decimal', value: exactInput(order?.sellPercent ?? 100), 'aria-label': 'Anteil in Prozent', autocomplete: 'off' });
         const buyAmount = h('input', { type: 'text', inputmode: 'decimal', value: amountInput(order?.buyAmount ?? ''), placeholder: '100', 'aria-label': 'Betrag des Kaufs', autocomplete: 'off' });
         const priceField = field('Auslösepreis in $ je Token', priceInput);
         const trailField = field('Abstand unter dem Höchstkurs (%)', trail);
@@ -1341,10 +1343,10 @@ export class BotsView {
             type,
             token: token.value,
             quote: quote.value,
-            priceUsd: type === 'trailing' ? 0 : parseNumber(priceInput.value),
-            trailPercent: parseNumber(trail.value),
-            sellPercent: parseNumber(sellPercent.value),
-            buyAmount: normalizeAmount(buyAmount.value),
+            priceUsd: type === 'trailing' ? 0 : typedNumber(priceInput.value),
+            trailPercent: typedNumber(trail.value),
+            sellPercent: typedNumber(sellPercent.value),
+            buyAmount: typedText(buyAmount.value),
           };
         };
         break;
@@ -1373,7 +1375,7 @@ export class BotsView {
         const dollar = (choice: TokenChoice) => (this.hooks.solanaTokens?.() ?? []).some((entry) => entry.stable && entry.token === choice.token);
         const token = tokenSelect('Token', yieldBot?.token, false, (choice) => (lends() ? dollar(choice) : vaultCount(choice) > 0), 'stable');
         const keep = h('input', { type: 'text', inputmode: 'decimal', value: amountInput(yieldBot?.keep ?? ''), placeholder: '0', 'aria-label': 'Bleibt im Wallet', autocomplete: 'off' });
-        const advantage = h('input', { type: 'text', inputmode: 'decimal', value: numInput(yieldBot?.minAdvantage ?? 1), 'aria-label': 'Wechsel ab Prozentpunkten', autocomplete: 'off' });
+        const advantage = h('input', { type: 'text', inputmode: 'decimal', value: exactInput(yieldBot?.minAdvantage ?? 1), 'aria-label': 'Wechsel ab Prozentpunkten', autocomplete: 'off' });
         const tvl = h(
           'select',
           { 'aria-label': 'Mindest-TVL' },
@@ -1409,8 +1411,8 @@ export class BotsView {
           ...common(),
           kind: 'yield',
           token: token.value,
-          keep: normalizeAmount(keep.value),
-          minAdvantage: parseNumber(advantage.value),
+          keep: typedText(keep.value),
+          minAdvantage: typedNumber(advantage.value),
           minTvlUsd: Number(tvl.value),
           withRewards: rewards.checked,
         });
@@ -1481,8 +1483,8 @@ export class BotsView {
           return button;
         });
         const tokenPick = h('select', { 'aria-label': 'Token, dessen Kurs zählt' });
-        const priceInput = h('input', { type: 'text', inputmode: 'decimal', value: guard?.priceUsd ? numInput(guard.priceUsd, 6) : '', placeholder: '0', 'aria-label': 'Kurs-Grenze in Dollar', autocomplete: 'off' });
-        const trail = h('input', { type: 'text', inputmode: 'decimal', value: numInput(guard?.trailPercent ?? 15), 'aria-label': 'Abstand zum Höchstkurs in Prozent', autocomplete: 'off' });
+        const priceInput = h('input', { type: 'text', inputmode: 'decimal', value: guard?.priceUsd ? exactInput(guard.priceUsd) : '', placeholder: '0', 'aria-label': 'Kurs-Grenze in Dollar', autocomplete: 'off' });
+        const trail = h('input', { type: 'text', inputmode: 'decimal', value: exactInput(guard?.trailPercent ?? 15), 'aria-label': 'Abstand zum Höchstkurs in Prozent', autocomplete: 'off' });
         const now = h('p', { class: 'small muted bots-price-now' });
         const sell = h('input', { type: 'checkbox', checked: guard?.sell ?? true, 'aria-label': 'In den anderen Token tauschen' });
         const sellTitle = h('span', { class: 'big' });
@@ -1491,7 +1493,7 @@ export class BotsView {
         const priceField = field('Auflösen bei Kurs (in $) oder darunter', priceInput);
         const trailField = field('Abstand unter dem Höchstkurs (%)', trail);
         // the loss stop: the position's own result, whatever its tokens do
-        const loss = h('input', { type: 'text', inputmode: 'decimal', value: numInput(guard?.lossPercent ?? 10), 'aria-label': 'Verlust in Prozent', autocomplete: 'off' });
+        const loss = h('input', { type: 'text', inputmode: 'decimal', value: exactInput(guard?.lossPercent ?? 10), 'aria-label': 'Verlust in Prozent', autocomplete: 'off' });
         const lossChips = h(
           'div',
           { class: 'bots-loss-chips' },
@@ -1625,7 +1627,7 @@ export class BotsView {
             // (a protection whose position is not read right now keeps what it was set to)
             const zap = dollar?.address ?? (position.stable === undefined ? guard?.zap : undefined);
             if (dollar) labels[dollar.address.toLowerCase()] = dollar.symbol;
-            const lossPercent = parseNumber(loss.value);
+            const lossPercent = typedNumber(loss.value);
             const from = lossFrom.value === 'now' ? 'now' : 'start';
             if (from === 'start' && position.result && lossPercent > 0 && -position.result.percent >= lossPercent) {
               throw new Error('So viel hat die Position schon verloren: Er würde sofort auflösen. Bitte eine höhere Grenze oder „Ab jetzt“ wählen.');
@@ -1640,7 +1642,7 @@ export class BotsView {
               token: falling.address,
               other: otherOf(position, falling.address)!.address,
               priceUsd: 0,
-              trailPercent: parseNumber(trail.value) || 15,
+              trailPercent: typedNumber(trail.value) || 15,
               sell: position.stable !== undefined,
               lossPercent,
               lossFrom: from,
@@ -1655,8 +1657,8 @@ export class BotsView {
             trigger,
             token,
             other: other.address,
-            priceUsd: trigger === 'price' ? parseNumber(priceInput.value) : 0,
-            trailPercent: parseNumber(trail.value),
+            priceUsd: trigger === 'price' ? typedNumber(priceInput.value) : 0,
+            trailPercent: typedNumber(trail.value),
             sell: sell.checked,
           };
         };
@@ -1676,7 +1678,7 @@ export class BotsView {
           ),
         );
         const current = () => positions.find((position) => position.slotId === positionSelect.value);
-        const advantage = h('input', { type: 'text', inputmode: 'decimal', value: numInput(switcher?.minAdvantage ?? SWITCH_DEFAULT_ADVANTAGE), 'aria-label': 'Vorsprung in Prozentpunkten', autocomplete: 'off' });
+        const advantage = h('input', { type: 'text', inputmode: 'decimal', value: exactInput(switcher?.minAdvantage ?? SWITCH_DEFAULT_ADVANTAGE), 'aria-label': 'Vorsprung in Prozentpunkten', autocomplete: 'off' });
         const cross = h('input', { type: 'checkbox', checked: switcher?.crossChain ?? false, 'aria-label': 'Auch auf anderen Chains' });
         const now = h('p', { class: 'small muted bots-switch-now' });
         const crossLine = switchLine(
@@ -1725,7 +1727,7 @@ export class BotsView {
             kind: 'switch',
             slotId: position.slotId,
             pair: position.pair,
-            minAdvantage: parseNumber(advantage.value),
+            minAdvantage: typedNumber(advantage.value),
             ...(cross.checked && !position.solana ? { crossChain: true } : {}),
           };
         };
@@ -1858,7 +1860,7 @@ export class BotsView {
         { 'aria-label': 'Risiko' },
         ...(Object.keys(PORTFOLIO_RISK_NAMES) as PortfolioRisk[]).map((value) => h('option', { value, selected: value === (portfolio?.risk ?? 'calm') }, PORTFOLIO_RISK_TEXTS[value])),
       );
-      const drawdown = h('input', { type: 'text', inputmode: 'decimal', value: numInput(portfolio?.maxDrawdownPercent ?? 35), 'aria-label': 'Not-Stopp ab Rückgang in Prozent', autocomplete: 'off' });
+      const drawdown = h('input', { type: 'text', inputmode: 'decimal', value: exactInput(portfolio?.maxDrawdownPercent ?? 35), 'aria-label': 'Not-Stopp ab Rückgang in Prozent', autocomplete: 'off' });
       const capital = portfolio ? portfolioCapital(portfolio, this.hooks.runner.state(portfolio.id)) : undefined;
       // interest on free money only with the user's consent: off until the box is ticked
       const park = h('input', { type: 'checkbox', checked: portfolio ? Boolean(portfolio.parkCash) : false, 'aria-label': 'Freies Geld verzinsen' });
@@ -1980,7 +1982,7 @@ export class BotsView {
         })(),
         budgetUsd: parseNumber(budget.value),
         risk: risk.value as PortfolioRisk,
-        maxDrawdownPercent: parseNumber(drawdown.value),
+        maxDrawdownPercent: typedNumber(drawdown.value),
       });
     }
 
@@ -2057,7 +2059,7 @@ export class BotsView {
       };
       method.addEventListener('change', showMethod);
       showMethod();
-      const drawdown = h('input', { type: 'text', inputmode: 'decimal', value: numInput(trader?.maxDrawdownPercent ?? CYCLE_DRAWDOWN_PERCENT), 'aria-label': 'Echtes Geld stoppen ab Rückgang in Prozent', autocomplete: 'off' });
+      const drawdown = h('input', { type: 'text', inputmode: 'decimal', value: exactInput(trader?.maxDrawdownPercent ?? CYCLE_DRAWDOWN_PERCENT), 'aria-label': 'Echtes Geld stoppen ab Rückgang in Prozent', autocomplete: 'off' });
       const showBudget = () => {
         const symbol = quote.value ? (quote.selectedOptions[0]?.textContent ?? '') : '';
         const held = this.hooks.walletTokens().find((entry) => entry.chainId === chainSelect.value && entry.address !== undefined && sameToken(entry.address, quote.value));
@@ -2099,7 +2101,7 @@ export class BotsView {
         budgetUsd: parseNumber(budget.value),
         method: method.value === 'cycle' ? 'cycle' : 'patterns',
         timeframe: method.value === 'cycle' ? '1d' : (timeframe.value as Timeframe),
-        maxDrawdownPercent: parseNumber(drawdown.value),
+        maxDrawdownPercent: typedNumber(drawdown.value),
       });
     }
 
@@ -2118,7 +2120,7 @@ export class BotsView {
       chainId,
       maxTradeUsd: noLimits() ? Math.max(1, base.maxTradeUsd) : parseNumber(maxTrade.value),
       maxDayUsd: noLimits() ? Math.max(1, base.maxDayUsd) : parseNumber(maxDay.value),
-      slippagePercent: noLimits() ? base.slippagePercent : parseNumber(slippage.value),
+      slippagePercent: noLimits() ? base.slippagePercent : typedNumber(slippage.value),
       createdAt: base.createdAt,
       labels: { ...labels },
     });
@@ -2474,7 +2476,7 @@ function switchLine(label: string, input: HTMLInputElement, sub: string): HTMLEl
 }
 
 function moneyInput(value: number, label: string): HTMLInputElement {
-  return h('input', { type: 'text', inputmode: 'decimal', value: numInput(value), 'aria-label': label, autocomplete: 'off' });
+  return h('input', { type: 'text', inputmode: 'decimal', value: exactInput(value), 'aria-label': label, autocomplete: 'off' });
 }
 
 function sameToken(a: string, b: string | undefined): boolean {
@@ -2501,6 +2503,12 @@ function usesToken(bot: BotSettings, token: string): boolean {
 
 function isAlarmBot(bot: BotSettings): boolean {
   return bot.kind === 'order' && isAlarm(bot.type);
+}
+
+/** An amount typed for a bot, as it is stored; what can be read in two ways is asked about first. */
+function typedText(text: string): string {
+  typedAmount(text);
+  return normalizeAmount(text);
 }
 
 /** glue() for every text of a card (notes, history, proposals, summaries), wherever it comes from. */

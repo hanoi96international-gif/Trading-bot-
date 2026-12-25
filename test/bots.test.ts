@@ -45,6 +45,7 @@ import {
   modeExplanation,
   nextSchedule,
   normalizeAmount,
+  storedAmount,
   orderNote,
   parseState,
   recordAction,
@@ -372,6 +373,34 @@ test('bots: amounts typed in German are read as in the rest of the app', () => {
   assert.deepEqual(['45403', '1234.5', '0.001', '1000000'].map(amountLabel), ['45.403', '1.234,5', '0,001', '1.000.000']);
   assert.equal(amountLabel('viel'), 'viel');
   assert.deepEqual(['45403', '1234.5', ''].map(amountInput), ['45403', '1234,5', '']);
+});
+
+test('an amount of a bot means the same at every reading, however often it is read, shown and saved again', () => {
+  // (up to 2.0.0 "1,234" was kept as "1.234" and then bought as 1234)
+  for (const [typed, kept, shown] of [
+    ['1,234', '1.234', '1,234'],
+    ['12,345', '12.345', '12,345'],
+    ['100,125', '100.125', '100,125'],
+    ['1234,567', '1234.567', '1.234,567'],
+    ['1.234,567', '1234.567', '1.234,567'],
+    ['0,123', '0.123', '0,123'],
+    ['1.000', '1000', '1.000'],
+    ['50', '50', '50'],
+  ] as const) {
+    assert.equal(normalizeAmount(typed), kept, typed);
+    assert.equal(storedAmount(kept), kept, `${typed} read again`);
+    assert.equal(amountLabel(kept), shown, `${typed} shown`);
+    // the form opened and saved without a change
+    assert.equal(normalizeAmount(amountInput(kept)), kept, `${typed} saved again`);
+  }
+  // what bots from before 1.64.0 kept as it was typed
+  assert.equal(storedAmount('0,5'), '0.5');
+  assert.equal(storedAmount('1.234,5'), '1234.5');
+  assert.equal(storedAmount(' 1 000 '), '1000');
+  // the texts of a savings plan: 12.345 SOL are twelve
+  const funds = { have: 12.345, need: 1.234, symbol: 'SOL', covers: 10 };
+  assert.match(dcaFundsText({ kind: 'dca', everyHours: 24 } as DcaBot, funds as never, undefined, String), /Frei im Wallet: 12,345 SOL/);
+  assert.match(dcaFundsText({ kind: 'dca', everyHours: 24 } as DcaBot, { ...funds, have: 0.5, need: 1.234, covers: 0 } as never, undefined, String), /ein Kauf braucht 1,234 SOL/);
 });
 
 test('bots: texts of the cards', () => {

@@ -980,7 +980,7 @@ const isToken = (value: unknown): value is string => value === NATIVE || (typeof
 /** A token of the chain: the gas coin, an EVM contract, on Solana a mint. */
 const tokenOn = (chainId: string, value: unknown): value is string =>
   value === NATIVE || (chainId === SOLANA_CHAIN ? isMint(value) : isToken(value));
-const amountText = (value: unknown): boolean => typeof value === 'string' && /^\d+(\.\d+)?$/.test(normalizeAmount(value)) && Number(normalizeAmount(value)) > 0;
+const amountText = (value: unknown): boolean => typeof value === 'string' && /^\d+(\.\d+)?$/.test(storedAmount(value)) && Number(storedAmount(value)) > 0;
 
 /** Checks a bot's settings before they are saved; throws with a sentence for the user. */
 export function checkBot(bot: BotSettings): void {
@@ -1025,7 +1025,7 @@ export function checkBot(bot: BotSettings): void {
       return;
     case 'yield':
       if (!tokenOn(bot.chainId, bot.token) || bot.token === NATIVE) fail('Bitte den Token wählen, der geparkt wird.');
-      if (!(typeof bot.keep === 'string' && (bot.keep.trim() === '' || /^\d+(\.\d+)?$/.test(normalizeAmount(bot.keep))))) fail('Bitte eingeben, wie viel im Wallet bleibt (oder leer lassen).');
+      if (!(typeof bot.keep === 'string' && (bot.keep.trim() === '' || /^\d+(\.\d+)?$/.test(storedAmount(bot.keep))))) fail('Bitte eingeben, wie viel im Wallet bleibt (oder leer lassen).');
       if (!nonNegative(bot.minAdvantage)) fail('Der Vorsprung für einen Wechsel muss 0 oder mehr Prozentpunkte sein.');
       if (!nonNegative(bot.minTvlUsd)) fail('Die Mindest-TVL muss 0 oder mehr sein.');
       return;
@@ -1566,9 +1566,19 @@ export function normalizeAmount(text: string): string {
   return t;
 }
 
+/**
+ * An amount as a bot keeps it, plain text with a dot: "1.234" is one and a bit there, never a thousand. (Reading it with
+ * `normalizeAmount` again, as up to 2.0.0, bought a thousand times as much for amounts with exactly three decimals.)
+ * Bots from before 1.64.0 kept what was typed: a comma, or thousands in groups, still tell those apart.
+ */
+export function storedAmount(text: string): string {
+  const t = text.replace(/\s/g, '');
+  return t.includes(',') || t.indexOf('.') !== t.lastIndexOf('.') ? normalizeAmount(t) : t;
+}
+
 /** A stored amount to read ("45403.5" → "45.403,5"), digit for digit. */
 export function amountLabel(text: string): string {
-  const amount = normalizeAmount(text);
+  const amount = storedAmount(text);
   if (!/^\d+(\.\d+)?$/.test(amount)) return text;
   const [whole, fraction] = amount.split('.') as [string, string | undefined];
   const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
@@ -1577,7 +1587,7 @@ export function amountLabel(text: string): string {
 
 /** A stored amount for a form field: decimal comma, no thousands dots ("45403.5" → "45403,5"). */
 export function amountInput(text: string): string {
-  return normalizeAmount(text).replace('.', ',');
+  return storedAmount(text).replace('.', ',');
 }
 
 /** One line on what the bot does ("50 USDC → WETH täglich"). */

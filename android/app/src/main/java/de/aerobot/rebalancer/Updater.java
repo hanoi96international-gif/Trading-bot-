@@ -147,7 +147,8 @@ final class Updater {
     /** "Jetzt aktualisieren" (any thread). */
     static void install(Context context) {
         Context app = context.getApplicationContext();
-        if (!mayInstall()) return;
+        // (a look for something newer is over in a moment: the tap waits for it in the queue)
+        if (!mayInstall() && !"checking".equals(state)) return;
         WORKER.execute(() -> installNow(app));
     }
 

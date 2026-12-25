@@ -383,7 +383,7 @@ test('ranges of a wallet from the share transfers: windows of 10 million blocks 
   assert.equal(first.ranges.find((range) => range.id === '7')!.hook, hook);
   assert.equal(first.block, 130_000_000);
   // after the refusal every window is 5 million blocks wide and ends at the latest block
-  const answered = asks.filter((ask, index) => index > 0);
+  const answered = asks.filter((_, index) => index > 0);
   assert.ok(answered.every((ask) => ask.to - ask.from + 1 <= 5_000_000));
   for (const address of FABLES_HOOKS) {
     const mine = asks.filter((ask) => ask.address === address && ask.to - ask.from + 1 <= 5_000_000);

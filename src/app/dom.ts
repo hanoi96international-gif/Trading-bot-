@@ -193,7 +193,15 @@ export function parseNumber(text: string): number {
   return parseDecimal(text);
 }
 
-/** A number for an input field: German decimal comma, no thousands dots (they would be read back wrongly). */
+/**
+ * A stored number for its field, digit for digit: saving the form without a change must not change it (a price limit of
+ * 0.0000123 $ rounded to cents would be 0, and 0 means "no limit").
+ */
+export function exactInput(value: number): string {
+  return value.toLocaleString('de-DE', { maximumSignificantDigits: 15, useGrouping: false });
+}
+
+/** A number worked out for an input field: German decimal comma, no thousands dots (they would be read back wrongly). */
 export function numInput(value: number, digits = 2): string {
   return value.toLocaleString('de-DE', { maximumFractionDigits: digits, useGrouping: false });
 }

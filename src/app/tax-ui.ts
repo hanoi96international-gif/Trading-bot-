@@ -1,7 +1,8 @@
 // "Steuer-Übersicht" in the tab Verlauf: the year of the ledger in euros (src/tax.ts), with what the app cannot know
 // asked for instead of guessed, and a table for the tax adviser. And the euro's price, kept with every transaction.
 import { FREE_INCOME_EUR, FREE_SALES_EUR, type KnownCost, type TaxReport, taxCsv, taxReport, taxYears } from '../tax.ts';
-import { type Child, dateTime, h, num, numInput, parseNumber } from './dom.ts';
+import { type Child, dateTime, exactInput, h, num, parseNumber } from './dom.ts';
+import { amountHint } from '../numbers.ts';
 import { icon } from './icons.ts';
 import type { Ledger } from './ledger.ts';
 import type { KeyValueStorage } from './platform.ts';
@@ -242,7 +243,7 @@ export class TaxView {
   private costDialog(asset: string): void {
     const settings = this.settings;
     const known = settings.known[asset];
-    const price = h('input', { type: 'text', inputmode: 'decimal', value: known ? numInput(known.price, 6) : '', 'aria-label': `Kaufkurs in Euro je ${asset}`, autocomplete: 'off' });
+    const price = h('input', { type: 'text', inputmode: 'decimal', value: known ? exactInput(known.price) : '', 'aria-label': `Kaufkurs in Euro je ${asset}`, autocomplete: 'off' });
     const long = h('input', { type: 'checkbox', checked: known?.long ?? false, 'aria-label': 'Vor über einem Jahr gekauft' });
     this.hooks.openDialog(
       `Kaufkurs von ${asset}`,
@@ -253,7 +254,12 @@ export class TaxView {
       ],
       'Speichern',
       () => {
+        const unclear = amountHint(price.value);
         const value = parseNumber(price.value);
+        if (unclear) {
+          this.hooks.toast(unclear, true);
+          return false;
+        }
         if (price.value.trim() && !(value > 0)) {
           this.hooks.toast('Bitte einen Kurs über 0 eingeben oder das Feld leeren.', true);
           return false;
@@ -269,7 +275,7 @@ export class TaxView {
 
   private rateDialog(year: number, rate?: number): void {
     const settings = this.settings;
-    const input = h('input', { type: 'text', inputmode: 'decimal', value: rate === undefined ? '' : numInput(rate, 4), 'aria-label': 'Dollar je Euro', autocomplete: 'off' });
+    const input = h('input', { type: 'text', inputmode: 'decimal', value: rate === undefined ? '' : exactInput(rate), 'aria-label': 'Dollar je Euro', autocomplete: 'off' });
     this.hooks.openDialog(
       `Euro-Kurs für ${year}`,
       [
@@ -278,7 +284,8 @@ export class TaxView {
       ],
       'Speichern',
       () => {
-        const value = parseNumber(input.value);
+        // (a rate is near one: the dot in "1.085" is no thousand)
+        const value = Number(input.value.trim().replace(',', '.'));
         if (!plausible(value)) {
           this.hooks.toast('Bitte einen Kurs zwischen 0,8 und 1,6 eingeben.', true);
           return false;
