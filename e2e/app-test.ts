@@ -3141,7 +3141,8 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   // the app is closed while a swap waits for its block, then while a transfer is being taken back: both end in the
   // history as what really happened
   const closedMeanwhile = async () => {
-    await page.goto('about:blank');
+    // (a page without the app, of the same origin: its scripts of this test read the storage)
+    await page.goto(`${ORIGIN}/check.js`);
     await provider.send('evm_mine', []);
     await provider.send('evm_setAutomine', [true]);
     await page.goto(`${ORIGIN}/index.html`);
