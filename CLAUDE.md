@@ -47,9 +47,9 @@ spätere Version vormerken, auch keine Schönheitsfehler. Kosten müssen vorher 
 
 **Version 2.0.0:** Plan, Vergleich mit MetaMask, beide Fehleranalysen und die Design-Analyse in `notes/version-2.0.md`. „Conan Test“ (`assembleTrial`, eigene applicationId) steht neben der echten App; ihre APK geht nur
 über den Chat, nicht ins Repo.
-**Geprüft vor dem Release (25.12.2026):** `npm test` 950, `test:app` 129 ✔ ohne Bildfund und danach `scripts/narrow.mjs` (184 Ansichten auf 344, 360, 412), `test:web` 15, `test:guard` 19, `e2e` 40,
-`uniswap`/`pancake`/`sushi` je 11, `uniswap-v4` 15, `algebra` 2, `e2e:solana` 98, 13 Java-Tests, Lint 0, Warnungen 0, Zertifikat, Update-Probe von 1.70.2. Kopien echter Chains: Base, BNB Chain, Avalanche, Robinhood
-Chain (je DEX eine eigene Kopie, der Knoten hält alte Stände nur kurz). Web-App in WebKit (Safari-Technik). Sperre, PIN, Browser und Betrugsliste auf vollständigem Android 14 im Emulator.
+**Geprüft vor 2.0.1 (25.12.2026):** `npm test` 1008, `test:app` 130 ✔ ohne Bildfund und danach `scripts/narrow.mjs` (185 Ansichten auf 344, 360, 412), `test:web` 15, `test:guard` 19, `e2e` 40,
+`uniswap`/`pancake`/`sushi` je 11, `uniswap-v4` 15, `algebra` 2, `e2e:solana` 98, 13 Java-Tests, Lint 0, Warnungen 0, Zertifikat, Web-App in WebKit. Kopie von Base: Anlegen bei vier DEXen, vier Vaults.
+Zufallsklicker mit neuen Startwerten: zehn normale Läufe, acht mit gestörten Antworten, acht auf 344 Punkten, je 0 Funde (`e2e/suche/README.md`). Update-Probe: 2.0.0 und 2.0.1 zeigen dieselben Daten Zeile für Zeile gleich.
 **Von hier nicht prüfbar:** KyberSwap und Velora (Hosts gesperrt; ihr Code ist seit 1.70.2 unverändert, der Ausweichweg des Bots ist geprüft), Fingerabdruck, echtes Handy, echtes Geld.
 **Offene Frage an den Nutzer (Design, für 2.1, nicht von selbst bauen):** fünf statt acht Reiter, Positionen in der Übersicht direkt unter dem Gesamtguthaben, Stablecoin-Wächter als eine Zeile.
 **„Schnell und komplett flüssig“ (Nutzer, 25.12.2026):** Start 0,7 s auf ein Sechstel gebremst, Scrollen durchgehend 60 Bilder je Sekunde; den Reiterwechsel mit allen Bots misst der App-Test. Neues daran messen.
