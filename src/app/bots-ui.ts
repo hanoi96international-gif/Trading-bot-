@@ -69,9 +69,11 @@ import { type SolanaPoolRef, betterSolanaPool, comparableApy, solanaPoolName } f
 import { SWITCH_DEFAULT_ADVANTAGE, SWITCH_MIN_TVL_USD, chooseSwitch } from '../pool-switch.ts';
 import type { BotRunner } from './bot-runner.ts';
 import { countdownText, exactWhenText, whenText } from './bot-runner.ts';
-import { type Child, append, exactInput, glue, h, money, num, parseNumber, relative, shortAddress } from './dom.ts';
+import { type Child, append, exactInput, glue, h, money, num, pageScroller, parseNumber, relative, shortAddress } from './dom.ts';
 import { typedAmount, typedNumber } from '../numbers.ts';
 import { later } from './stages.ts';
+import { backHeader } from './rows.ts';
+import { LEVELS, mayTradeLive } from '../trading/learner.ts';
 import { PERPS_LEVERAGES } from '../trading/portfolio-perps.ts';
 import { CARRY_COINS, CARRY_LEVERAGES, CARRY_MIN_BUDGET_USD } from '../trading/carry.ts';
 import { type IconName, icon } from './icons.ts';
@@ -132,6 +134,10 @@ export interface BotsViewHooks {
   folded(key: string, summary: string, ...content: Child[]): HTMLDetailsElement;
   openUrl(url: string): void;
   changed(): void;
+  /** Another page of the tab is shown: from its top, or where the list stood before. */
+  opened(at?: number): void;
+  /** The stablecoin watch: its line in the list and its page. */
+  peg: { line(): { text: string; tone: '' | 'warn' | 'bad' }; card(): HTMLElement };
 }
 
 /** What the form of a new bot starts with. */
@@ -240,21 +246,249 @@ export class BotsView {
 
   /** The tab's content. */
   /** `first`: a card of the app itself on top of the bots (the stablecoin watch). */
-  page(first?: HTMLElement): Child[] {
-    const runner = this.hooks.runner;
+  page(): Child[] {
+    const { runner } = this.hooks;
     const bots = runner.list();
     const glued = (part: HTMLElement | null | undefined): HTMLElement | null => {
       if (part) glueUnits(part);
       return part ?? null;
     };
+    const back = () => {
+      this.leave();
+      this.hooks.opened(this.listAt);
+    };
+    if (this.open === 'new') return [backHeader('Neuer Bot', back), glued(this.templatesCard()), later(() => glued(this.aboutCard()))];
+    if (this.open === 'peg') return [backHeader('Stablecoin-Wächter', back), glued(this.hooks.peg.card())];
+    const chosen = bots.find((bot) => bot.id === this.open);
+    if (chosen) {
+      return [
+        backHeader(botTitle(chosen), back, runner.state(chosen.id).done ? undefined : this.botSwitch(chosen)),
+        glued(this.waitsFor(chosen)),
+        glued(this.safeCard(chosen)),
+      ];
+    }
+    this.open = undefined;
+    const create = h('button', { type: 'button', class: 'primary head-button new-bot', onclick: () => this.show('new') }, icon('plus'), 'Neuer Bot');
+    const groups = this.groups(bots);
     return [
-      glued(this.statusCard()),
+      h('header', { class: 'top' }, h('h1', {}, 'Bots'), bots.length ? create : null),
+      bots.length ? glued(this.statusCard()) : null,
       glued(this.proposalsCard()),
-      glued(first),
-      ...bots.map((bot, index) => (index ? later(() => glued(this.safeCard(bot))) : glued(this.safeCard(bot)))),
-      later(() => glued(this.templatesCard(bots.length === 0))),
-      later(() => glued(this.aboutCard())),
+      glued(this.pegRow()),
+      ...groups.map(({ title, note, list, folded }) =>
+        folded
+          ? h('section', { class: 'card bots-group' }, h('details', { class: 'bots-finished' }, h('summary', {}, h('h2', {}, title), h('span', { class: 'card-sum' }, String(list.length))), h('ul', { class: 'bots-rows' }, ...list.map((bot) => glued(this.safeRow(bot))))))
+          : h('section', { class: 'card bots-group' }, h('div', { class: 'card-head' }, h('h2', {}, title), h('span', { class: 'card-sum' }, note)), h('ul', { class: 'bots-rows' }, ...list.map((bot) => glued(this.safeRow(bot))))),
+      ),
+      ...(bots.length ? [] : [glued(this.templatesCard()), later(() => glued(this.aboutCard()))]),
     ];
+  }
+
+  /** The page of the tab that is open: the list (undefined), a bot by its id, the templates or the stablecoin watch. */
+  private open?: string;
+  /** Where the list stood when a page was opened from it. */
+  private listAt = 0;
+
+  /** For the page's memory: every page of the tab keeps its own place. */
+  get view(): string {
+    return this.open ?? '';
+  }
+
+  /** Back to the list; false if it is there already. */
+  leave(): boolean {
+    if (this.open === undefined) return false;
+    this.open = undefined;
+    this.version++;
+    return true;
+  }
+
+  /** Opens a page of the tab: a bot by its id, 'new' or 'peg'. */
+  show(page: string): void {
+    if (this.open === undefined) this.listAt = pageScroller().scrollTop;
+    this.open = page;
+    this.version++;
+    this.hooks.opened();
+  }
+
+  /** What acts with real money, what only calculates or reports, what is off and what is done. */
+  private groups(bots: readonly BotSettings[]): { title: string; note: string; list: BotSettings[]; folded?: boolean }[] {
+    const { runner } = this.hooks;
+    const of = (bot: BotSettings): 'real' | 'paper' | 'off' | 'done' => {
+      if (runner.state(bot.id).done) return 'done';
+      if (!bot.enabled) return 'off';
+      return this.withRealMoney(bot) ? 'real' : 'paper';
+    };
+    const list = (group: ReturnType<typeof of>) => bots.filter((bot) => of(bot) === group);
+    return [
+      { title: 'Mit echtem Geld', note: String(list('real').length), list: list('real') },
+      { title: 'Ohne echtes Geld', note: 'sendet nichts', list: list('paper') },
+      { title: 'Aus', note: String(list('off').length), list: list('off') },
+      { title: 'Erledigt', note: '', list: list('done'), folded: true },
+    ].filter((group) => group.list.length > 0);
+  }
+
+  /** It can send transactions now: neither the test mode nor a mere alarm nor a trader that still learns on paper. */
+  private withRealMoney(bot: BotSettings): boolean {
+    if (bot.mode === 'test' || isAlarmBot(bot)) return false;
+    if (bot.kind !== 'trader') return true;
+    const learner = this.hooks.runner.learner(bot.id);
+    return learner !== undefined && (mayTradeLive(learner) || learner.position?.live === true);
+  }
+
+  /** The stablecoin watch as a line: yellow or red as soon as a price is missing or falls. */
+  private pegRow(): HTMLElement {
+    const { text, tone } = this.hooks.peg.line();
+    return h(
+      'button',
+      { type: 'button', class: `peg-row${tone ? ` ${tone}` : ''}`, onclick: () => this.show('peg') },
+      icon('shield'),
+      h('span', { class: 'peg-row-text' }, h('strong', {}, 'Stablecoin-Wächter'), h('span', { class: 'small' }, text)),
+      icon('chevron'),
+    );
+  }
+
+  /** A line that cannot be drawn does not take the others with it: its page offers to throw the bot out. */
+  private safeRow(bot: BotSettings): HTMLElement {
+    try {
+      return this.botRow(bot, this.hooks.runner.state(bot.id));
+    } catch (error) {
+      this.hooks.broken(BOT_KIND_NAMES[bot.kind], error);
+      return h(
+        'li',
+        { class: 'bots-row broken', 'data-id': bot.id },
+        h(
+          'button',
+          { type: 'button', class: 'bots-open', onclick: () => this.show(bot.id) },
+          kindIcon(bot.kind),
+          h('span', { class: 'bots-title' }, h('strong', {}, BOT_KIND_NAMES[bot.kind]), h('span', { class: 'small error' }, 'Lässt sich nicht anzeigen')),
+        ),
+      );
+    }
+  }
+
+  /** One bot in the list: what it is, what it does or waits for, and its switch. A tap opens its page. */
+  private botRow(bot: BotSettings, state: BotState): HTMLElement {
+    const { text, tone } = this.rowText(bot, state);
+    return h(
+      'li',
+      { class: `bots-row kind-${bot.kind}${bot.enabled ? '' : ' off'}${state.done ? ' finished' : ''}`, 'data-id': bot.id, 'data-key': bot.id },
+      h(
+        'button',
+        { type: 'button', class: 'bots-open', 'aria-label': `${botTitle(bot)} öffnen`, onclick: () => this.show(bot.id) },
+        kindIcon(bot.kind),
+        h('span', { class: 'bots-title' }, h('strong', {}, botTitle(bot)), h('span', { class: `small bots-row-text${tone ? ` ${tone}` : ' muted'}` }, text)),
+      ),
+      state.done ? icon('chevron') : this.botSwitch(bot),
+    );
+  }
+
+  private rowText(bot: BotSettings, state: BotState): { text: string; tone: '' | 'warn' | 'busy' } {
+    const now = Date.now();
+    if (state.done) return { text: state.note ?? 'Erledigt.', tone: '' };
+    if (state.pending) return { text: 'Wartet auf deine Bestätigung', tone: 'busy' };
+    if (state.failures > 0 && state.lastError) return { text: `Fehler ${state.failures} von 5: ${state.lastError}`, tone: 'warn' };
+    if (!bot.enabled) return { text: botSummary(bot), tone: '' };
+    if (state.portfolio?.halted) return { text: `Not-Stopp: ${state.portfolio.halted}`, tone: 'warn' };
+    const mode = bot.mode === 'test' && !isAlarmBot(bot) ? 'Testmodus · ' : bot.mode === 'ask' ? 'Fragt vorher · ' : '';
+    switch (bot.kind) {
+      case 'dca': {
+        if (state.funds !== undefined && state.funds.covers < 1 && bot.mode !== 'test') return { text: `Zu wenig ${state.funds.symbol} für den nächsten Kauf`, tone: 'warn' };
+        const what = `${amountText(Number(storedAmount(bot.amount)) || 0)} ${tokenLabel(bot, bot.tokenIn)} → ${dcaTarget(bot)}`;
+        return { text: `${mode}${what}${state.nextAt !== undefined && state.nextAt > now ? ` · ${soonText(state.nextAt, now)}` : ''}`, tone: '' };
+      }
+      case 'yield':
+        return { text: `${mode}${state.vault ? `${dollarText(state.vault.valueUsd ?? state.vault.inUsd ?? 0)} in ${state.vault.name}${state.vault.apy !== undefined ? ` · ${percentText(state.vault.apy)}` : ''}` : botSummary(bot)}`, tone: '' };
+      case 'trader': {
+        const learner = this.hooks.runner.learner(bot.id);
+        if (learner?.halted) return { text: learner.halted, tone: 'warn' };
+        const live = this.withRealMoney(bot);
+        return { text: `${mode}${tokenLabel(bot, bot.token)}${learner ? ` · Level ${LEVELS[learner.level]?.name ?? learner.level}` : ''}${live || bot.mode === 'test' ? '' : ', übt auf dem Papier'}`, tone: '' };
+      }
+      case 'harvest':
+      case 'gas':
+        return { text: `${mode}${state.note ?? botSummary(bot)}`, tone: '' };
+      default:
+        return { text: `${mode}${botSummary(bot)}`, tone: '' };
+    }
+  }
+
+  /** On or off; a bot that acts on its own goes on only with fingerprint or PIN. */
+  private botSwitch(bot: BotSettings): HTMLElement {
+    const { runner } = this.hooks;
+    const enabled = h('input', { type: 'checkbox', checked: bot.enabled, 'aria-label': `${BOT_KIND_NAMES[bot.kind]} an` });
+    enabled.addEventListener('change', () => {
+      const turnOn = enabled.checked;
+      if (turnOn && bot.mode === 'auto') {
+        void this.hooks.authenticate('Bot einschalten').then((ok) => {
+          if (ok) runner.setEnabled(bot.id, true);
+          else {
+            enabled.checked = false;
+            this.hooks.toast('Nicht bestätigt: der Bot bleibt aus.', true);
+          }
+        });
+        return;
+      }
+      runner.setEnabled(bot.id, turnOn);
+    });
+    return h('label', { class: 'switch bots-switch' }, enabled, h('span', { class: 'slider' }));
+  }
+
+  /** Mode of the bot, changed on its page: acting on its own is explained and confirmed first, like in its form. */
+  private modeBox(bot: BotSettings): HTMLElement | null {
+    if (isAlarmBot(bot)) return h('p', { class: 'small muted bots-mode-text' }, modeExplanation(bot));
+    const pick = (mode: BotSettings['mode']) => {
+      const next = { ...bot, mode } as BotSettings;
+      const save = () => {
+        try {
+          this.check(next);
+          this.hooks.runner.update(next);
+          this.hooks.toast(`Gespeichert: ${BOT_MODE_NAMES[mode]}.`);
+        } catch (error) {
+          this.hooks.toast(readable((error as Error).message), true);
+        }
+      };
+      if (mode === 'test') {
+        save();
+        return;
+      }
+      const what = bot.kind === 'carry' ? 'carry' : bot.kind === 'portfolio' && bot.venue === 'perps' ? 'perps' : bot.kind === 'switch' && bot.crossChain ? 'crossChain' : undefined;
+      this.hooks.openDialog(
+        mode === 'auto' ? 'Automatisch handeln?' : 'Vorher fragen?',
+        [
+          h('p', {}, modeExplanation(next)),
+          bot.kind === 'guard' || bot.kind === 'switch' ? null : h('p', { class: 'small' }, `Seine Limits: bis ${dollarText(bot.maxTradeUsd)} je Aktion, ${dollarText(bot.maxDayUsd)} am Tag. Ändern: „Bearbeiten“.`),
+          what ? (this.hooks.proven?.note(what) ?? null) : null,
+        ],
+        mode === 'auto' ? 'Ja, automatisch' : 'Ja, vorher fragen',
+        () => {
+          if (mode !== 'auto') {
+            save();
+            return true;
+          }
+          void this.hooks.authenticate('Bot automatisch handeln lassen').then((ok) => {
+            if (!ok) {
+              this.hooks.toast('Nicht bestätigt: nichts geändert.', true);
+              return;
+            }
+            save();
+            this.hooks.closeDialog();
+          });
+          return false;
+        },
+      );
+    };
+    return h(
+      'div',
+      { class: 'bots-mode-line' },
+      h(
+        'div',
+        { class: 'segmented', role: 'group', 'aria-label': 'Modus des Bots' },
+        ...(Object.keys(BOT_MODE_NAMES) as BotSettings['mode'][]).map((mode) =>
+          h('button', { type: 'button', class: mode === bot.mode ? 'active' : '', 'aria-pressed': String(mode === bot.mode), onclick: () => (mode === bot.mode ? undefined : pick(mode)) }, BOT_MODE_NAMES[mode]),
+        ),
+      ),
+      h('p', { class: 'small muted bots-mode-text' }, modeExplanation(bot)),
+    );
   }
 
   /** A bot whose entry cannot be shown does not take the others with it, and it can be thrown out. */
@@ -268,8 +502,12 @@ export class BotsView {
         'section',
         { class: 'card broken' },
         h('h2', {}, name),
-        h('p', { class: 'error small' }, 'Dieser Bot lässt sich nicht anzeigen. Die anderen laufen weiter, der Grund steht im Protokoll (Reiter Verlauf).'),
-        h('button', { type: 'button', class: 'danger', onclick: () => this.hooks.confirm(`${name} löschen?`, 'Der Bot und sein Verlauf werden aus der App entfernt. Was er gekauft hat, bleibt im Wallet.', 'Löschen', () => this.hooks.runner.remove(bot.id)) }, 'Löschen'),
+        h('p', { class: 'error small' }, 'Dieser Bot lässt sich nicht anzeigen. Die anderen laufen weiter, der Grund steht im Protokoll (Verlauf, die Uhr oben auf der Übersicht).'),
+        h('button', { type: 'button', class: 'danger', onclick: () => this.hooks.confirm(`${name} löschen?`, 'Der Bot und sein Verlauf werden aus der App entfernt. Was er gekauft hat, bleibt im Wallet.', 'Löschen', () => {
+          this.hooks.runner.remove(bot.id);
+          this.leave();
+          this.hooks.opened();
+        }) }, 'Löschen'),
       );
     }
   }
@@ -291,8 +529,6 @@ export class BotsView {
   private statusCard(): HTMLElement {
     const runner = this.hooks.runner;
     const bots = runner.list();
-    // an order that is done, or a protection that has acted, does nothing any more
-    const finished = bots.filter((bot) => runner.state(bot.id).done);
     const on = bots.filter((bot) => bot.enabled && !runner.state(bot.id).done);
     const halted = runner.halted;
     const background = this.hooks.backgroundOn();
@@ -304,14 +540,6 @@ export class BotsView {
       },
       { actions: 0, usd: 0 },
     );
-    const testing = on.filter((bot) => bot.mode === 'test' && !isAlarmBot(bot)).length;
-    const badge = halted
-      ? h('span', { class: 'badge bad' }, 'Not-Aus')
-      : !on.length
-        ? h('span', { class: 'badge' }, 'Keine aktiv')
-        : !background
-          ? h('span', { class: 'badge warn' }, 'Hintergrund aus')
-          : h('span', { class: 'badge ok' }, 'Läuft');
     const active = h('input', { type: 'checkbox', checked: !halted, 'aria-label': 'Bots aktiv' });
     active.addEventListener('change', () => {
       if (!active.checked) {
@@ -329,44 +557,23 @@ export class BotsView {
         }
       });
     });
-    const summary = bots.length
-      ? [
-          finished.length === bots.length ? '' : `${on.length} von ${bots.length - finished.length} Bot${bots.length - finished.length === 1 ? '' : 's'} an`,
-          testing ? `${testing} im Testmodus` : '',
-          finished.length ? `${finished.length} erledigt` : '',
-        ]
-          .filter(Boolean)
-          .join(' · ')
-      : 'Noch kein Bot angelegt';
+    const doing = `Heute ${today.actions} ${today.actions === 1 ? 'Aktion' : 'Aktionen'}${today.usd > 0 ? ` · ${dollarText(today.usd)} bewegt` : ''}`;
     return h(
       'section',
       { class: `card bots-status${halted ? ' halted' : ''}` },
-      h(
-        'div',
-        { class: 'bots-hero' },
-        h('span', { class: 'bots-hero-icon', 'aria-hidden': 'true' }, icon('bot')),
-        h('span', { class: 'bots-hero-text' }, h('strong', {}, 'Automatik'), h('span', { class: 'small muted' }, summary)),
-        badge,
-      ),
-      h(
-        'div',
-        { class: 'bots-stats' },
-        stat('Heute', `${today.actions} Aktion${today.actions === 1 ? '' : 'en'}`),
-        stat('Heute bewegt', dollarText(today.usd)),
-        stat('Vorschläge', String(runner.proposals().length)),
-      ),
       h(
         'label',
         { class: 'switch' },
         h(
           'span',
           { class: 'big' },
-          'Bots aktiv',
-          h('span', { class: 'switch-sub' }, halted ? 'Not-Aus ist an: kein Bot handelt.' : 'Aus = Not-Aus: sofort handelt kein Bot mehr.'),
+          halted ? 'Not-Aus: alle Bots stehen' : on.length ? `${on.length} ${on.length === 1 ? 'Bot' : 'Bots'} an` : 'Kein Bot an',
+          h('span', { class: 'switch-sub' }, doing),
         ),
         active,
         h('span', { class: 'slider' }),
       ),
+      h('p', { class: 'small muted' }, halted ? 'Einschalten geht nur mit Fingerabdruck oder PIN.' : 'Ausschalten = Not-Aus: Sofort handelt kein Bot mehr.'),
       !background && on.length && !halted
         ? h(
             'div',
@@ -380,9 +587,14 @@ export class BotsView {
 
   // ---------------------------------------------------------------- proposals (mode "ask")
 
-  private proposalsCard(): HTMLElement | null {
+  /** The proposal of one bot, on its page. */
+  private waitsFor(bot: BotSettings): HTMLElement | null {
+    return this.proposalsCard(bot.id);
+  }
+
+  private proposalsCard(only?: string): HTMLElement | null {
     const runner = this.hooks.runner;
-    const list = runner.proposals();
+    const list = runner.proposals().filter(({ bot }) => only === undefined || bot.id === only);
     if (!list.length) return null;
     return h(
       'section',
@@ -439,24 +651,8 @@ export class BotsView {
 
   private botCard(bot: BotSettings, state: BotState): HTMLElement {
     const runner = this.hooks.runner;
-    const enabled = h('input', { type: 'checkbox', checked: bot.enabled, 'aria-label': `${BOT_KIND_NAMES[bot.kind]} an` });
-    enabled.addEventListener('change', () => {
-      const turnOn = enabled.checked;
-      if (turnOn && bot.mode === 'auto') {
-        void this.hooks.authenticate('Bot einschalten').then((ok) => {
-          if (ok) runner.setEnabled(bot.id, true);
-          else {
-            enabled.checked = false;
-            this.hooks.toast('Nicht bestätigt: der Bot bleibt aus.', true);
-          }
-        });
-        return;
-      }
-      runner.setEnabled(bot.id, turnOn);
-    });
     const title = bot.kind === 'order' ? ORDER_TYPE_NAMES[bot.type] : BOT_KIND_NAMES[bot.kind];
     const chains = bot.kind === 'gas' || bot.kind === 'harvest' || bot.kind === 'portfolio' ? bot.chains : [bot.chainId];
-    const modeClass = bot.mode === 'auto' ? 'ok' : bot.mode === 'ask' ? 'busy' : 'warn';
     const now = Date.now();
     const standText = state.note ?? (state.done ? 'Erledigt.' : bot.enabled ? 'Startet beim nächsten Durchlauf.' : 'Aus.');
     const stand = h(
@@ -479,29 +675,17 @@ export class BotsView {
         ? h('span', { class: 'small muted' }, `nächste Prüfung ${nextText}`)
         : null;
     const explanation = botExplanation(bot, { chainName: chainLabel, gasSymbol: (chainId) => (chainId === SOLANA_RELAY_ID ? 'SOL' : (chainInfo(chainId)?.gasSymbol ?? 'ETH')) });
-    const about = h(
-      'div',
-      { class: 'bots-explain' },
-      state.done ? null : h('span', { class: 'bots-label' }, 'Was er tut'),
-      h('ul', { class: 'bots-lines small' }, ...explanation.map((line) => h('li', {}, line))),
-      h('p', { class: 'small muted bots-mode-text' }, modeExplanation(bot)),
-    );
+    const about = this.hooks.folded(`bots-about-${bot.id}`, state.done ? 'Was er tat' : 'Was er tut', h('ul', { class: 'bots-lines small' }, ...explanation.map((line) => h('li', {}, line))));
     const limits = this.limitsBlock(bot, state, now);
     const facts = this.botFacts(bot, state);
     return h(
       'section',
       { class: `card bots-card kind-${bot.kind}${bot.enabled ? '' : ' off'}${state.done ? ' finished' : ''}`, 'data-id': bot.id },
-      h(
-        'div',
-        { class: 'bots-head' },
-        kindIcon(bot.kind),
-        h('span', { class: 'bots-title' }, h('strong', {}, title), h('span', { class: 'small muted' }, botSummary(bot))),
-        state.done ? null : h('label', { class: 'switch bots-switch' }, enabled, h('span', { class: 'slider' })),
-      ),
+      h('p', { class: 'bots-summary' }, botSummary(bot)),
       h(
         'div',
         { class: 'bots-meta' },
-        isAlarmBot(bot) ? h('span', { class: 'badge' }, 'Nur Meldung') : h('span', { class: `badge ${modeClass}` }, BOT_MODE_NAMES[bot.mode]),
+        isAlarmBot(bot) ? h('span', { class: 'badge' }, 'Nur Meldung') : null,
         ...chains.map((chainId) => h('span', { class: 'bots-chain' }, inlineLogo(chainLogoUrl(chainId)), chainLabel(chainId))),
       ),
       stand,
@@ -512,7 +696,10 @@ export class BotsView {
       bot.kind === 'yield' && state.vault ? this.yieldParked(bot, state) : null,
       bot.kind === 'dca' ? this.dcaPlanBlock(bot, state, now) : null,
       bot.kind === 'dca' && bot.basket ? basketBlock(bot, state.parts, state.run) : null,
-      ...(state.done ? [this.hooks.folded(`bots-about-${bot.id}`, 'Was er tat', about, limits, facts)] : [about, limits, facts]),
+      facts,
+      state.done ? null : this.modeBox(bot),
+      state.done ? null : limits,
+      about,
       h(
         'div',
         { class: 'actions bots-actions' },
@@ -557,7 +744,7 @@ export class BotsView {
                     ? 'Der Bot, sein Lernstand und sein Verlauf werden aus der App entfernt. Was er mit echtem Geld gekauft hat, bleibt im Wallet.'
                     : bot.kind === 'portfolio' && bot.venue === 'perps'
                       ? Object.keys(state.portfolio?.perps ?? {}).length && !state.portfolio?.paper
-                        ? `Der Bot und sein Verlauf werden aus der App entfernt. Seine Positionen (${Object.keys(state.portfolio!.perps!).join(', ')}) bleiben auf Hyperliquid offen, mit ihren Stops an der Börse, und niemand verwaltet sie mehr; Funding läuft weiter. Vorher schließen: „Alle Positionen schließen“ auf seiner Karte.`
+                        ? `Der Bot und sein Verlauf werden aus der App entfernt. Seine Positionen (${Object.keys(state.portfolio!.perps!).join(', ')}) bleiben auf Hyperliquid offen, mit ihren Stops an der Börse, und niemand verwaltet sie mehr; Funding läuft weiter. Vorher schließen: „Alle Positionen schließen“ auf seiner Seite.`
                         : 'Der Bot und sein Verlauf werden aus der App entfernt. Das USDC bleibt im Perps-Konto auf Hyperliquid.'
                     : bot.kind === 'portfolio'
                       ? 'Der Bot und sein Verlauf werden aus der App entfernt. Die Coins, die er mit echtem Geld gekauft hat, bleiben im Wallet (verkauft wird nichts).'
@@ -565,6 +752,8 @@ export class BotsView {
                 'Löschen',
                 () => {
                   runner.remove(bot.id);
+                  this.leave();
+                  this.hooks.opened();
                   this.hooks.toast('Bot gelöscht.');
                 },
               ),
@@ -751,13 +940,12 @@ export class BotsView {
 
   // ---------------------------------------------------------------- new bots
 
-  private templatesCard(first: boolean): HTMLElement {
+  private templatesCard(): HTMLElement {
     const fits = this.recommendations();
     const order = [...TEMPLATE_ORDER].sort((a, b) => Number(fits.has(b)) - Number(fits.has(a)));
     return h(
       'section',
       { class: 'card bots-templates' },
-      h('h2', {}, first ? 'Ersten Bot anlegen' : 'Neuen Bot anlegen'),
       h('p', { class: 'small muted' }, 'Jeder neue Bot startet im Testmodus: er zeigt nur, was er tun würde. Handeln lässt du ihn erst, wenn du den Modus änderst.'),
       h(
         'ul',
@@ -1399,7 +1587,7 @@ export class BotsView {
             ? `${n} Vault${n === 1 ? '' : 's'} im Vault-Finder, in die die App einzahlen kann.`
             : this.hooks.finder().vaults.length
               ? 'Auf dieser Chain kennt der Vault-Finder keinen Vault, in den die App einzahlen kann.'
-              : 'Der Vault-Finder hat noch keine Daten (Reiter Pools → Vaults).';
+              : 'Der Vault-Finder hat noch keine Daten (Finden → Vaults).';
         });
         append(body, [
           field('Token, der geparkt wird', token),
@@ -1599,7 +1787,7 @@ export class BotsView {
         append(body, [
           positions.length
             ? field('Position', positionSelect)
-            : h('p', { class: 'alert warn small' }, 'Noch keine Position in der App. Lege erst eine an (Reiter Pools oder Positionen).'),
+            : h('p', { class: 'alert warn small' }, 'Noch keine Position in der App. Lege erst eine an (unter „Finden“).'),
           h('div', { class: 'field' }, h('span', {}, 'Auslösen bei'), h('div', { class: 'segmented compact bots-triggers' }, ...triggerButtons)),
           lossFields,
           tokenField,
@@ -1708,7 +1896,7 @@ export class BotsView {
         append(body, [
           positions.length
             ? field('Position', positionSelect)
-            : h('p', { class: 'alert warn small' }, 'Noch keine Position in der App. Lege erst eine an (Reiter Pools oder Positionen).'),
+            : h('p', { class: 'alert warn small' }, 'Noch keine Position in der App. Lege erst eine an (unter „Finden“).'),
           field('Vorsprung (Prozentpunkte APR, Ø 30 Tage)', advantage),
           crossLine,
           now,
@@ -1944,14 +2132,14 @@ export class BotsView {
           { class: 'small muted' },
           capital
             ? `Kapital jetzt ${dollarText(capital.capital)}. Ein neues Budget setzt das Kapital auf diesen Betrag.`
-            : 'Der Bot handelt nur mit diesem Budget und dem, was er damit verdient. Ändern geht jederzeit („Budget ändern“ an seiner Karte).',
+            : 'Der Bot handelt nur mit diesem Budget und dem, was er damit verdient. Ändern geht jederzeit („Budget ändern“ auf seiner Seite).',
         ),
         h('div', { class: 'bots-two' }, field('Risiko', risk), field('Not-Stopp ab Rückgang (%)', drawdown)),
         riskHint,
         h(
           'p',
           { class: 'small muted' },
-          `Auf DEXen seit Juli 2021 (9 Coins, nach Kosten): „Ruhig“ ${riskResult('calm')}, „Normal“ ${riskResult('normal')}. Wechseln kannst du jederzeit, direkt auf seiner Karte.`,
+          `Auf DEXen seit Juli 2021 (9 Coins, nach Kosten): „Ruhig“ ${riskResult('calm')}, „Normal“ ${riskResult('normal')}. Wechseln kannst du jederzeit, direkt auf seiner Seite.`,
         ),
       ]);
       append(spotFields, [
@@ -2081,8 +2269,8 @@ export class BotsView {
           'p',
           { class: 'small muted' },
           capital
-            ? `Kapital jetzt ${dollarText(capital.capital)}. Ein neues Budget setzt das Kapital auf diesen Betrag. Ändern geht jederzeit, auch an der Karte („Budget ändern“).`
-            : 'Der Bot handelt nur mit diesem Budget und dem, was er damit verdient. Du kannst es jederzeit ändern („Budget ändern“ an seiner Karte).',
+            ? `Kapital jetzt ${dollarText(capital.capital)}. Ein neues Budget setzt das Kapital auf diesen Betrag. Ändern geht jederzeit, auch auf seiner Seite („Budget ändern“).`
+            : 'Der Bot handelt nur mit diesem Budget und dem, was er damit verdient. Du kannst es jederzeit ändern („Budget ändern“ auf seiner Seite).',
         ),
         field('Wie er lernt', method),
         methodHint,
@@ -2172,7 +2360,11 @@ export class BotsView {
         const save = () => {
           try {
             if (existing) this.hooks.runner.update(bot);
-            else this.hooks.runner.add(bot);
+            else {
+              this.hooks.runner.add(bot);
+              // (its line in the list tells more now than the templates)
+              if (this.open === 'new') this.leave();
+            }
           } catch (error) {
             message.textContent = readable((error as Error).message);
             return false;
@@ -2459,12 +2651,21 @@ function guideBox(kind: BotKind, open: boolean): HTMLDetailsElement {
   return box;
 }
 
-function kindIcon(kind: BotKind): HTMLElement {
-  return h('span', { class: `bots-icon kind-${kind}`, 'aria-hidden': 'true' }, icon(KIND_ICONS[kind]));
+/** "Mo., 08:17 Uhr" in the next days, else with the date. */
+function soonText(at: number, now: number): string {
+  const text = exactWhenText(at);
+  return at - now < 6 * 86_400_000 ? text.replace(/ \d\d\.\d\d\.\d{4},/, '') : text.replace(/\.\d{4},/, '.,');
 }
 
-function stat(label: string, value: string): HTMLElement {
-  return h('span', { class: 'bots-stat' }, h('span', { class: 'small muted' }, label), h('strong', {}, value));
+/** What a bot is called: an order by its type, the trader on perps by its leverage. */
+function botTitle(bot: BotSettings): string {
+  if (bot.kind === 'order') return ORDER_TYPE_NAMES[bot.type];
+  if (bot.kind === 'portfolio' && bot.venue === 'perps') return `${BOT_KIND_NAMES.portfolio} (Perps)`;
+  return BOT_KIND_NAMES[bot.kind];
+}
+
+function kindIcon(kind: BotKind): HTMLElement {
+  return h('span', { class: `bots-icon kind-${kind}`, 'aria-hidden': 'true' }, icon(KIND_ICONS[kind]));
 }
 
 function field(label: string, control: HTMLElement): HTMLElement {

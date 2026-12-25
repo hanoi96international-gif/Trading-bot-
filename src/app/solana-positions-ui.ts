@@ -14,6 +14,8 @@ import {
   MODE_LABELS,
   RANGE_CHIPS,
   RELOAD_AFTER_TYPING_MS,
+  type PositionState,
+  type RangeOptions,
   type ValuePart,
   cardApr,
   compoundInfo,
@@ -24,9 +26,14 @@ import {
   modeSection,
   openHero,
   opsRow,
+  moreSection,
+  nextRange,
+  opButton,
+  outText,
   positionHead,
-  positionHero,
+  positionStats,
   rangeBlock,
+  stateBadge,
   shareButtons,
   shareOf,
   summaryRow,
@@ -52,7 +59,7 @@ import {
 import { switchRow } from './rows.ts';
 import { transferFeeBox, transferFeeStrip } from './hook-fee-ui.ts';
 import { AUTO_RANGE_WIDTHS } from '../range-economics.ts';
-import { pnlLine, resultBox } from './result-ui.ts';
+import { gainLine, resultBox } from './result-ui.ts';
 import type { SolanaRangeTable } from './solana-market.ts';
 import { type SolanaHolding, rawAmount } from './solana-wallet.ts';
 import { signed } from '../signed.ts';
@@ -205,59 +212,89 @@ export class SolanaPositionsView {
     const { positions } = this.hooks;
     const view = positions.view(slot.id);
     const error = positions.error(slot.id);
-    const { job } = slot;
     const live = view?.position && !view.notOwned ? view : undefined;
     const pair = view ? `${view.tokenA.symbol}/${view.tokenB.symbol}` : slot.mint ? 'Position' : 'Neue Position';
-    const card = h(
-      'section',
-      { class: 'card position solana-position', id: `slot-${slot.id}`, 'data-key': slot.id },
+    const state = this.stateOf(slot, view);
+    const result = positions.result(slot);
+    const out = Boolean(view?.position && !view.inRange && view.position.liquidity > 0n && !slot.job && !view.notOwned);
+    const parts: Child[] = [
       positionHead({
-        logos: view ? this.logos(view) : null,
+        logos: view ? this.logos(view, 'normal', true) : null,
         title: pair,
-        sub: [inlineLogo(dexLogoUrl(slot.dex), 'dex'), inlineLogo(chainLogoUrl('solana')), `${DEX_NAMES[slot.dex]} · Solana`],
-        badge: this.badge(slot, view),
+        sub: `${DEX_NAMES[slot.dex]} · Solana · ${MODE_LABELS[slot.mode]}`,
+        value: view?.position ? this.worthText(slot, view) : result ? money(result.value, result.unit) : undefined,
+        result: gainLine(result, 'position-gain'),
       }),
-    );
-    const add = (...children: Child[]) => {
-      for (const child of children) if (child instanceof Node) card.appendChild(child);
-    };
-    if (error) add(h('p', { class: 'alert warn small' }, `Nicht lesbar: ${error}`));
-    if (view?.notOwned) add(h('p', { class: 'alert bad' }, 'Die Position liegt nicht mehr in dieser Wallet; die App kann sie nur noch anzeigen.'));
-    else if (view && !view.position && slot.mint && !job) add(h('p', { class: 'alert warn' }, 'Die Position gibt es nicht mehr (geschlossen).'));
-    if (job) add(this.progress(slot));
-
+      // (in its range the bar below says it; everything else is said in words)
+      (state.tone === '' && view) || out ? null : stateBadge(state),
+      error ? h('p', { class: 'alert warn small' }, `Nicht lesbar: ${error}`) : null,
+      view?.notOwned
+        ? h('p', { class: 'alert bad' }, 'Die Position liegt nicht mehr in dieser Wallet; die App kann sie nur noch anzeigen.')
+        : view && !view.position && slot.mint && !slot.job
+          ? h('p', { class: 'alert warn' }, 'Die Position gibt es nicht mehr (geschlossen).')
+          : null,
+      slot.job ? this.progress(slot) : null,
+    ];
     if (view?.position) {
       setTimeout(() => positions.wantRanges(slot.id), 0);
       const apr = positions.liveApr(slot.id);
-      add(
-        positionHero({
-          value: this.worthText(slot, view),
+      const wait = this.waitLine(slot);
+      parts.push(
+        rangeBlock({ ...this.rangeOf(view), symbols: [view.tokenA.symbol, view.tokenB.symbol] }),
+        out && !wait ? h('p', { class: 'alert warn small out-of-range' }, icon('info'), h('span', {}, `${this.outOf(view).replace(': verdient nichts', '')}: verdient gerade nichts.`)) : null,
+        wait,
+        positionStats({
+          open: view.earnedUsd !== undefined ? money(view.earnedUsd) : '–',
           ...cardApr({
             // out of range it earns nothing, whatever the pool does
             live: apr?.apr ?? (view.inRange && view.position.liquidity > 0n ? undefined : 0),
             perDayUsd: apr?.perDayUsd,
             reading: !positions.aprFailed(slot.id),
             earns: view.inRange && view.position.liquidity > 0n,
-            result: positions.result(slot),
+            result,
             why: 'Umsatz des Pools gerade nicht lesbar',
           }),
         }),
-        resultBox(positions.result(slot), { running: Boolean(job) }),
-        this.earnings(view),
-        this.rangeBox(slot, view),
         ...[view.tokenA, view.tokenB].map((token) => (token.transferFee ? transferFeeStrip({ symbol: token.symbol, bps: token.transferFee.bps }) : null)),
-        this.waitLine(slot),
-        live && !job && view.position.liquidity > 0n
-          ? opsRow({ increase: () => this.increaseDialog(view), decrease: () => this.decreaseDialog(view), claim: () => this.claimDialog(view) })
-          : null,
       );
-    } else {
-      add(resultBox(positions.result(slot), { running: Boolean(job) }));
-      if (!view && !error && slot.mint) add(h('p', { class: 'muted' }, 'Daten werden gelesen …'));
-    }
-    if (!slot.mint) return card;
+    } else if (!view && !error && slot.mint) parts.push(h('p', { class: 'muted' }, 'Daten werden gelesen …'));
+    const guard = this.hooks.guard?.(slot.id);
+    if (guard && live) parts.push(h('p', { class: `small position-guard${guard.watching ? '' : ' off'}` }, icon('shield'), h('span', {}, guard.text)));
+    if (slot.mint) {
+      const more = moreSection(`position-${slot.id}`, () => this.details(slot));
+      parts.push(opsRow(...this.buttons(slot, live), more.button), more.body);
+    } else if (result) parts.push(resultBox(result, { running: Boolean(slot.job) }));
+    return h('section', { class: 'card position solana-position', id: `slot-${slot.id}`, 'data-key': slot.id }, ...parts);
+  }
 
-    add(
+  /** What one mostly does with it now (the rest is behind "Mehr"). */
+  private buttons(slot: SolanaSlot, live: SolanaPositionView | undefined): HTMLElement[] {
+    if (slot.job && slot.retryAt) return [opButton('resume-position', 'Jetzt weiter', () => this.hooks.positions.resume(slot.id), true)];
+    if (!live || slot.job || live.position!.liquidity === 0n) return [];
+    if (!live.inRange && slot.mode !== 'automatisch') return [opButton('rebalance-now', 'Neu aufstellen', () => this.rebalanceDialog(slot), true)];
+    return [opButton('claim-position', 'Abholen', () => this.claimDialog(live)), opButton('increase-position', 'Erhöhen', () => this.increaseDialog(live))];
+  }
+
+  /** Behind "Mehr": the result in its parts, the mode, what it earns, all settings and actions. */
+  private details(slot: SolanaSlot): Child[] {
+    const { positions } = this.hooks;
+    const view = positions.view(slot.id);
+    const live = view?.position && !view.notOwned ? view : undefined;
+    const idle = live && !slot.job;
+    const held = idle && live.position!.liquidity > 0n;
+    const outside = held && !live.inRange && slot.mode !== 'automatisch';
+    return [
+      idle
+        ? opsRow(
+            outside ? opButton('claim-position', 'Abholen', () => this.claimDialog(live)) : null,
+            outside ? opButton('increase-position', 'Erhöhen', () => this.increaseDialog(live)) : null,
+            held ? opButton('decrease-position', 'Verringern', () => this.decreaseDialog(live)) : null,
+            opButton('exit-position', 'Auflösen', () => this.exitDialog(live)),
+          )
+        : null,
+      resultBox(positions.result(slot), { running: Boolean(slot.job) }),
+      view?.position ? this.earnings(view) : null,
+      view?.position ? this.rangeBox(slot, view) : null,
       modeSection(slot.mode, (mode) => {
         if (mode !== 'automatisch') {
           positions.update(slot.id, { mode });
@@ -282,24 +319,30 @@ export class SolanaPositionsView {
           },
         );
       }),
-    );
-    if (view?.position) {
-      add(
-        this.earningsSection(slot, view),
-        this.compoundRow(slot),
-        live && !job ? (this.hooks.poolHint?.(solanaPoolRef(slot, view), slot.id) ?? null) : null,
-        h('div', { class: 'sections' }, this.valueDetails(slot, view), slot.history.length ? this.history(slot) : null),
-      );
-    } else if (slot.history.length) add(h('div', { class: 'sections' }, this.history(slot)));
-    const guard = this.hooks.guard?.(slot.id);
-    if (guard && live) add(h('p', { class: `small position-guard${guard.watching ? '' : ' off'}` }, icon('shield'), h('span', {}, guard.text)));
-    add(this.actions(slot, live));
-    return card;
+      ...(view?.position
+        ? [
+            this.earningsSection(slot, view),
+            this.compoundRow(slot),
+            idle ? (this.hooks.poolHint?.(solanaPoolRef(slot, view), slot.id) ?? null) : null,
+            h('div', { class: 'sections' }, this.valueDetails(slot, view), slot.history.length ? this.history(slot) : null),
+          ]
+        : [slot.history.length ? h('div', { class: 'sections' }, this.history(slot)) : null]),
+      this.actions(slot, live),
+    ];
   }
 
-  private logos(view: SolanaPositionView, size: 'small' | 'normal' = 'normal'): HTMLElement {
+  private rangeOf(view: SolanaPositionView): RangeOptions {
+    return { price: view.price, lower: view.lower ?? view.price, upper: view.upper ?? view.price, state: view.position!.liquidity === 0n ? 'empty' : view.inRange ? 'in' : 'out' };
+  }
+
+  private outOf(view: SolanaPositionView): string {
+    const { price, lower, upper } = this.rangeOf(view);
+    return outText(price, lower, upper);
+  }
+
+  private logos(view: SolanaPositionView, size: 'small' | 'normal' = 'normal', chain = false): HTMLElement {
     const { tokenA, tokenB } = view;
-    return pairLogos([tokenA.symbol, tokenB.symbol], size, undefined, undefined, [tokenA.logoUrl, tokenB.logoUrl]);
+    return pairLogos([tokenA.symbol, tokenB.symbol], size, undefined, undefined, [tokenA.logoUrl, tokenB.logoUrl], chain ? 'solana' : undefined);
   }
 
   /** The positions in the short list of the overview. */
@@ -309,19 +352,14 @@ export class SolanaPositionsView {
     return positions.list.map((slot) => {
       const view = positions.view(slot.id);
       const result = positions.result(slot);
-      const live = view?.position ? positions.liveApr(slot.id) : undefined;
       return summaryRow({
-        logos: view ? this.logos(view, 'small') : null,
+        logos: view ? this.logos(view, 'small', true) : null,
         title: view ? `${view.tokenA.symbol}/${view.tokenB.symbol}` : DEX_NAMES[slot.dex],
-        sub: `${DEX_NAMES[slot.dex]} · Solana · ${MODE_LABELS[slot.mode]}`,
-        amounts: view?.position
-          ? `${units(view.amountA, view.tokenA.decimals, view.tokenA.uiMultiplier)} ${view.tokenA.symbol} + ${units(view.amountB, view.tokenB.decimals, view.tokenB.uiMultiplier)} ${view.tokenB.symbol}`
-          : undefined,
-        open: view?.position ? { logo: icon('gift'), text: `Gebühren ${view.earnedUsd !== undefined ? money(view.earnedUsd) : '–'}` } : undefined,
+        state: this.stateOf(slot, view),
+        mode: MODE_LABELS[slot.mode],
+        range: view?.position ? this.rangeOf(view) : undefined,
         value: view?.position ? this.worthText(slot, view) : result ? money(result.value, result.unit) : '–',
-        result: pnlLine(result, 'summary-pnl'),
-        apr: live?.apr ? percent(live.apr) : undefined,
-        badge: this.badge(slot, view),
+        result: gainLine(result, 'summary-pnl'),
         onOpen: () => onOpen(slot.id),
       });
     });
@@ -351,13 +389,12 @@ export class SolanaPositionsView {
     });
   }
 
-  private badge(slot: SolanaSlot, view: SolanaPositionView | undefined): HTMLElement {
-    const badge = (text: string, cls = '') => h('span', { class: `badge${cls ? ` ${cls}` : ''}` }, text);
-    if (slot.job) return badge(slot.job.kind === 'exit' && !slot.job.move ? 'Wird aufgelöst' : `${slot.job.move ? 'Umzug' : JOB_TEXT[slot.job.kind]} läuft`, 'busy');
-    if (!view) return this.hooks.positions.error(slot.id) ? badge('Nicht lesbar', 'warn') : badge('…');
-    if (view.notOwned || !view.position) return badge('Nicht mehr da', 'warn');
-    if (view.position.liquidity === 0n) return badge('Leer', 'bad');
-    return view.inRange ? badge('Im Bereich', 'ok') : badge('Außerhalb', 'warn');
+  private stateOf(slot: SolanaSlot, view: SolanaPositionView | undefined): PositionState {
+    if (slot.job) return { text: slot.job.kind === 'exit' && !slot.job.move ? 'Wird aufgelöst' : `${slot.job.move ? 'Umzug' : JOB_TEXT[slot.job.kind]} läuft`, tone: 'busy' };
+    if (!view) return this.hooks.positions.error(slot.id) ? { text: 'Nicht lesbar', tone: 'warn' } : { text: '…', tone: '' };
+    if (view.notOwned || !view.position) return { text: 'Nicht mehr da', tone: 'warn' };
+    if (view.position.liquidity === 0n) return { text: 'Leer', tone: 'bad' };
+    return view.inRange ? { text: 'Im Bereich', tone: '' } : { text: this.outOf(view), tone: 'warn' };
   }
 
   /** What runs, since when, and why it waits. */
@@ -418,12 +455,7 @@ export class SolanaPositionsView {
 
   private rangeBox(slot: SolanaSlot, view: SolanaPositionView): HTMLElement {
     const { below, above } = rangeOf(slot);
-    return rangeBlock({
-      price: view.price,
-      lower: view.lower ?? view.price,
-      upper: view.upper ?? view.price,
-      state: view.position!.liquidity === 0n ? 'empty' : view.inRange ? 'in' : 'out',
-      symbols: [view.tokenA.symbol, view.tokenB.symbol],
+    return nextRange({
       next: slot.autoRange ? 'automatisch: die Breite mit der besten Netto-APR' : widthText(below, above),
       ...(slot.autoRange ? {} : { nextLower: view.price * (1 - below / 100), nextUpper: view.price * (1 + above / 100) }),
       onDialog: () => this.rangeDialog(slot, view),
@@ -540,38 +572,26 @@ export class SolanaPositionsView {
     );
   }
 
+  private rebalanceDialog(slot: SolanaSlot): void {
+    this.hooks.openDialog(
+      'Jetzt neu aufstellen?',
+      [
+        h('p', {}, `Der Bot zieht alles ab, tauscht ins Verhältnis einer neuen Range (${this.rangeText(slot)}) und zahlt wieder ein, auch wenn die Position gerade im Bereich ist.`),
+        h('p', { class: 'small muted' }, slot.dex !== 'orca' ? `Bei ${DEX_NAMES[slot.dex]} entsteht dabei eine neue Position${slot.dex === 'raydium' ? ' (neues NFT)' : ''}.` : 'Bei Orca bleibt die Position (dasselbe NFT), nur ihre Range ändert sich.'),
+      ],
+      'Neu aufstellen',
+      () => {
+        this.trade('Jetzt neu aufstellen', (progress) => this.hooks.positions.rebalanceNow(slot.id, progress));
+        return true;
+      },
+    );
+  }
+
   private actions(slot: SolanaSlot, view: SolanaPositionView | undefined): HTMLElement {
     const { positions } = this.hooks;
     const can = view !== undefined && !slot.job;
     const row = h('div', { class: 'actions position-actions' });
-    if (slot.job && slot.retryAt) {
-      row.appendChild(h('button', { type: 'button', class: 'primary', onclick: () => positions.resume(slot.id) }, 'Jetzt weiter'));
-    }
-    if (can) {
-      row.appendChild(
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'secondary',
-            onclick: () =>
-              this.hooks.openDialog(
-                'Jetzt neu aufstellen?',
-                [
-                  h('p', {}, `Der Bot zieht alles ab, tauscht ins Verhältnis einer neuen Range (${this.rangeText(slot)}) und zahlt wieder ein, auch wenn die Position gerade im Bereich ist.`),
-                  h('p', { class: 'small muted' }, slot.dex !== 'orca' ? `Bei ${DEX_NAMES[slot.dex]} entsteht dabei eine neue Position${slot.dex === 'raydium' ? ' (neues NFT)' : ''}.` : 'Bei Orca bleibt die Position (dasselbe NFT), nur ihre Range ändert sich.'),
-                ],
-                'Neu aufstellen',
-                () => {
-                  this.trade('Jetzt neu aufstellen', (progress) => positions.rebalanceNow(slot.id, progress));
-                  return true;
-                },
-              ),
-          },
-          'Jetzt neu aufstellen',
-        ),
-      );
-    }
+    if (can) row.appendChild(h('button', { type: 'button', class: 'secondary', onclick: () => this.rebalanceDialog(slot) }, 'Jetzt neu aufstellen'));
     row.appendChild(h('button', { type: 'button', class: 'secondary', onclick: () => this.settingsDialog(slot) }, 'Einstellungen'));
     if (can && view.position!.liquidity > 0n) {
       if (this.hooks.editGuard) {
@@ -590,7 +610,6 @@ export class SolanaPositionsView {
         );
       }
     }
-    if (can) row.appendChild(h('button', { type: 'button', class: 'secondary exit-position', onclick: () => this.exitDialog(view) }, icon('power'), 'Auflösen'));
     row.appendChild(
       h(
         'button',
@@ -952,7 +971,7 @@ export class SolanaPositionsView {
     return h(
       'section',
       { class: 'card solana-add' },
-      h('p', { class: 'small muted' }, 'Positionen auf Orca (Whirlpools), Raydium (CLMM) und Meteora (DLMM). Neue legst du im Reiter Pools → ETF an („Pools auf Solana“) oder hier über die Adresse einer bestehenden.'),
+      h('p', { class: 'small muted' }, 'Positionen auf Orca (Whirlpools), Raydium (CLMM) und Meteora (DLMM). Neue legst du unter Finden → ETFs, Aktien an („Pools auf Solana“) oder hier über die Adresse einer bestehenden.'),
       h('div', { class: 'row' }, input, h('button', { type: 'button', class: 'secondary', onclick: () => void add() }, 'Hinzufügen')),
       h('button', { type: 'button', class: 'link search-solana-positions', onclick: () => void search() }, 'Positionen der Solana-Wallet suchen'),
     );

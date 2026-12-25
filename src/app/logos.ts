@@ -274,6 +274,8 @@ export function pairLogos(
   chainId?: string,
   addresses?: readonly string[],
   logoUrls?: readonly (string | undefined)[],
+  /** The chain's small logo on the pair (where no line below names the chain). */
+  badge?: string,
 ): HTMLElement {
   const box = h('span', { class: `pair-logos ${size}`, 'aria-hidden': 'true' });
   const sameCount = addresses?.length === symbols.length;
@@ -281,6 +283,8 @@ export function pairLogos(
   symbols.slice(0, 3).forEach((symbol, index) =>
     box.appendChild(tokenAvatar(symbol, chainId, sameCount ? addresses![index] : undefined, logoUrls?.[index], false)),
   );
+  const chain = badge ? chainLogoUrl(badge) : undefined;
+  if (chain) box.appendChild(img(chain, 'chain-badge'));
   return box;
 }
 

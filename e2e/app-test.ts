@@ -959,6 +959,15 @@ if (process.env.JOBS) spoilAnswers(context);
 /** Requests of the page to an RPC without an answer yet: `until` names them when it gives up. */
 const openPosts = new Map<number, { at: number; url: string; body: string }>();
 let postId = 0;
+await context.addInitScript(() => {
+  const open = () => {
+    if ((window as any).__closed) return;
+    document.querySelectorAll<HTMLElement>('.position .more-button[aria-expanded="false"], .pool .head-toggle[aria-expanded="false"]').forEach((button) => button.click());
+  };
+  const start = () => new MutationObserver(open).observe(document.documentElement, { childList: true, subtree: true });
+  if (document.documentElement) start();
+  else document.addEventListener('DOMContentLoaded', start);
+});
 await context.exposeFunction('__nodePost', async (url: string, body: string) => {
   const id = ++postId;
   openPosts.set(id, { at: Date.now(), url, body: `${body.slice(0, 160)} … ${body.slice(-60)}` });
@@ -1577,12 +1586,44 @@ const shot = async (name: string) => {
   }
 };
 /** The tabs at the bottom of the app. */
+const TAB_OF: Record<string, string> = { DEXe: 'Finden', Pools: 'Finden', Verlauf: 'Übersicht', Einstellungen: 'Übersicht' };
+/** Opens a tab or one of the pages behind them, the way the user gets there. */
 const gotoTab = async (label: string) => {
-  await page.locator('nav.tabbar').getByRole('tab', { name: label, exact: true }).click();
-  await page.locator(`nav.tabbar [aria-selected="true"][aria-label="${label}"]`).waitFor();
+  const tab = TAB_OF[label] ?? label;
+  const button = page.locator('nav.tabbar').getByRole('tab', { name: tab, exact: true });
+  await button.click();
+  await page.locator(`nav.tabbar [aria-selected="true"][aria-label="${tab}"]`).waitFor();
+  if (label === 'DEXe' || label === 'Pools') {
+    const part = page.locator('.finder-modes').getByRole('button', { name: label, exact: true });
+    if ((await part.getAttribute('aria-pressed')) !== 'true') await part.click();
+  }
+  // (the tab keeps the page of a bot that was open)
+  if (label === 'Bots' && (await page.locator('.back-button').count())) await page.locator('.back-button').click();
+  if (label === 'Verlauf' || label === 'Einstellungen') {
+    // (tapped on one of its pages, the tab goes back to the overview itself)
+    await page.locator(label === 'Verlauf' ? '.open-verlauf' : '.open-einstellungen').click();
+    await page.locator('header.top.back').waitFor();
+  }
   // (what is below the screen comes a moment later, src/app/stages.ts)
   await page.locator('main:not([aria-busy])').waitFor();
 };
+/**
+ * Most steps need what a card keeps behind "Mehr": the test opens every section as soon as it is there, like a user who
+ * looks at everything. `showClosed(true)`: from now on the page as it is without a tap.
+ */
+/** What the total is made of: behind the total itself. */
+const totalParts = async (): Promise<string> => {
+  await page.locator('button.wallet-total').click();
+  const parts = (await page.locator('.dialog .wallet-split').innerText()).replace(/[\u00a0\u202f]/g, ' ');
+  await page.locator('.dialog').getByRole('button', { name: 'Schließen' }).click();
+  return parts;
+};
+/** "Senden" and "Empfangen" of the overview, on Solana. */
+const onSolana = async (what: 'Senden' | 'Empfangen') => {
+  await page.locator('.wallet-card .quick-actions').getByRole('button', { name: what }).click();
+  await page.locator('.dialog').getByRole('button', { name: `${what} auf Solana` }).click();
+};
+const showClosed = (closed: boolean) => page.evaluate((value) => void ((window as any).__closed = value), closed);
 const text = () => page.locator('main').innerText();
 /** Numbers and texts still "being read" on the page: with a source out none may stay (see "Alle Datendienste aus"). */
 const openEnds = async (): Promise<string[]> =>
@@ -1678,7 +1719,8 @@ let saved = await storage();
 assert.deepEqual(unpackKeys(saved.__tresor!), { evm: KEYS[2], solana: exportPrivateKey(SOL_PAIR) }, 'nur die Schlüssel des gewählten Kontos im Tresor (EVM und Solana)');
 assert.ok(!JSON.stringify(saved).includes('junk'), 'Seed-Phrase darf nirgends gespeichert sein');
 assert.equal(await page.evaluate(() => (window as any).__secure), false);
-assert.ok((await text()).includes('noch keine Position'));
+assert.match(await page.locator('.positions-card').innerText(), /Noch keine Position/);
+assert.match(await page.locator('.home-account').innerText(), /Bot-Konto[\s\S]*Bot ist aus/);
 // the Solana wallet of the seed phrase is there at once, not only after the next start
 await page.locator('section.solana-card').getByRole('button', { name: 'Solana-Adresse kopieren' }).waitFor();
 assert.equal(await page.getByRole('button', { name: 'Solana-Wallet einrichten' }).count(), 0);
@@ -1713,7 +1755,19 @@ assert.equal(await page.locator('.dialog select[aria-label="Auto-Compound"]').in
 await page.locator('.dialog label.option', { hasText: 'Nur beobachten' }).click();
 await page.locator('.dialog').getByRole('button', { name: 'Übernehmen' }).click();
 const card = page.locator('section.position').first();
-await until('Positionskarte', async () => (await card.innerText()).includes('Im Bereich'));
+await until('Positionskarte', async () => (await card.locator('.range-track.in').count()) === 1);
+// what one sees without a tap: the pair with its worth, the bar with its three numbers, what is open, two buttons and "Mehr"
+{
+  await showClosed(true);
+  if ((await card.locator('.more-button').getAttribute('aria-expanded')) === 'true') await card.locator('.more-button').click();
+  assert.equal(await card.locator('.more-body').isVisible(), false, '„Mehr“ ist zu');
+  assert.deepEqual(await card.locator('.position-ops:visible .op').allInnerTexts(), ['Abholen', 'Erhöhen', 'Mehr']);
+  assert.equal((await card.locator('.range-ends > span').allInnerTexts()).length, 3, 'unteres Ende, Preis, oberes Ende');
+  assert.match((await card.locator('.position-worth').innerText()).replace(/[\u00a0\u202f]/g, ' '), /^[\d.]+,\d\d \$/);
+  await shot('2a-position-kompakt');
+  await showClosed(false);
+  await card.locator('.more-button').click();
+}
 await until('Auto-Compound nach Gas', async () => /Auto-Compound\s+automatisch/.test(await card.innerText()));
 assert.equal(JSON.parse((await storage()).einstellungen!).slots[0].compoundAuto, true, 'gespeichert: automatisch');
 await until('APR', async () => /APR live/i.test(await card.innerText()));
@@ -1782,7 +1836,13 @@ await page.locator('label.switch', { hasText: 'Bot im Hintergrund' }).click();
 await until('erster Durchlauf', async () => (await page.evaluate(() => (window as any).__cycles.end)) > 0, 60);
 assert.equal(await page.evaluate(() => (window as any).__bot.enabled), true);
 assert.match(await page.evaluate(() => (window as any).__cycles.summary), /^1 Position · alle im Bereich · APR \d/, 'APR in der Benachrichtigung');
-assert.ok((await page.locator('header').innerText()).includes('Base'), 'Chain mit Guthaben im Kopf');
+// on: the overview needs no switch any more, the header says it; the switch is behind the account
+await until('Kopfzeile: Bot läuft', async () => /Bot läuft · geprüft \d\d:\d\d/.test(await page.locator('.home-account').innerText()), 20);
+assert.equal(await page.locator('.bot-card').count(), 0, 'kein Schalter auf der Übersicht, solange der Bot läuft');
+await page.locator('.home-account').click();
+assert.ok((await page.locator('.dialog .menu-chains').innerText()).includes('Base'), 'Chain mit Guthaben im Menü');
+await shot('3b-bot-und-konten');
+await page.locator('.dialog').getByRole('button', { name: 'Schließen' }).click();
 await gotoTab('Positionen');
 const old = await positionOf(firstId);
 await moveTo(old.tickUpper + 300);
@@ -1817,8 +1877,7 @@ await until('Karte nach Rebalance', async () => (await card.innerText()).include
 await until(
   'neue Position sofort angezeigt',
   async () => {
-    const text = await card.innerText();
-    return text.includes('Im Bereich') && !text.includes('Außerhalb');
+    return (await card.locator('.range-track.in').count()) === 1 && !/dem Bereich/.test(await card.innerText());
   },
   10,
 );
@@ -1826,7 +1885,7 @@ assert.ok(
   (await page.evaluate(() => (window as any).__cycles.end)) <= cyclesAtDone + 1,
   'ohne eine weitere Prüfung abzuwarten',
 );
-await page.locator('summary', { hasText: 'Verlauf' }).click();
+await card.locator('summary', { hasText: 'Verlauf' }).click();
 // profit or loss: open on the card, and it goes on across the rebalance
 const resultText = async (of = card) => (await of.locator('.position-pnl').first().innerText()).replace(/[\u00a0\u202f]/g, ' ');
 await until('Gewinn/Verlust über den Rebalance hinweg', async () => /über 1 Rebalance hinweg/.test(await resultText()), 30);
@@ -1895,10 +1954,11 @@ await card.getByRole('button', { name: 'Jetzt compounden' }).click();
 await until('Compound offen', async () => Boolean(JSON.parse((await storage())[stateKey] ?? '{}').rebalance?.pendingTx), 60);
 await until('Compound in der Karte', async () => (await card.innerText()).includes('Compound läuft'), 30);
 await gotoTab('Übersicht');
-await page.locator('label.switch', { hasText: 'Bot im Hintergrund' }).click();
+await page.locator('.home-account').click();
+await page.locator('.dialog label.switch', { hasText: 'Bot im Hintergrund' }).click();
 await page.getByText('Bot ausschalten?').waitFor();
 await page.locator('.dialog').getByRole('button', { name: 'Abbrechen' }).click();
-assert.equal(await page.locator('label.switch input').first().isChecked(), true, 'ohne Bestätigung bleibt der Bot an');
+assert.match(await page.locator('.home-account').innerText(), /Bot läuft/, 'ohne Bestätigung bleibt der Bot an');
 assert.equal(await page.evaluate(() => (window as any).__bot.enabled), true, 'Hintergrunddienst bleibt an');
 await gotoTab('Positionen');
 await card.getByRole('button', { name: 'Nur beobachten' }).click();
@@ -1982,7 +2042,7 @@ console.log('\n=== Erhöhen, Verringern, Abholen (Zap) ===');
   const auths = async (title: string) => ((await page.evaluate(() => (window as any).__auths)) as string[]).filter((t) => t === title).length;
   let length = (await now()).history.length as number;
   const id = BigInt((await now()).tokenId);
-  await until('Knöpfe an der Positionskarte', async () => (await card.locator('.position-ops .op').count()) === 3, 30);
+  await until('Knöpfe an der Positionskarte', async () => (await card.locator('.claim-position, .increase-position, .decrease-position').count()) === 3, 30);
   await shot('12b-position-aendern');
 
   // claim: the position was staked a moment ago, so the claim waits for the end of the minimum stake time
@@ -1994,7 +2054,7 @@ console.log('\n=== Erhöhen, Verringern, Abholen (Zap) ===');
   await until('Abholen wartet', async () => /Abholen wartet/.test(await card.locator('.position-request').innerText().catch(() => '')), 30);
   await shot('12c-abholen-wartet');
   await card.locator('.cancel-request').click();
-  await until('Abholen abgebrochen', async () => (await card.locator('.position-ops .op').count()) === 3, 30);
+  await until('Abholen abgebrochen', async () => (await card.locator('.claim-position, .increase-position, .decrease-position').count()) === 3, 30);
   assert.equal((await now()).history.length, length, 'abgebrochen: nichts passiert');
   await mine(10, 60); // past the minimum stake time
   const aeroBefore = (await d.aero.balanceOf(bot.address)) as bigint;
@@ -2044,7 +2104,7 @@ console.log('\n=== Erhöhen, Verringern, Abholen (Zap) ===');
   await (await d.aero.mint(bot.address, weth('400'))).wait();
   await gotoTab('Übersicht');
   await page.locator('.wallet-more').click();
-  await until('AERO im Wallet', async () => (await page.locator('section.wallet-card .wallet-token').allInnerTexts()).some((t) => t.startsWith('AERO')), 60);
+  await until('AERO im Wallet', async () => (await page.locator('section.tokens-card .wallet-token').allInnerTexts()).some((t) => t.startsWith('AERO')), 60);
   await gotoTab('Positionen');
   await mine(10, 60);
   const liquidityMiddle = (await positionOf(id)).liquidity;
@@ -2410,7 +2470,10 @@ assert.ok(overview.includes('Zuletzt') && /Compound|Rebalance|Erhöht|Verringert
 assert.equal(await page.locator('section.position').count(), 0, 'Positionskarten nur im Reiter „Positionen“');
 // the total over time under the total of the wallet card (a line once two readings are there)
 await until('Verlauf des Gesamtguthabens', async () => (await page.locator('.wallet-card .worth, .wallet-card .worth-start').count()) === 1, 30);
-assert.match((await page.locator('section.pnl-card .earnings-details').textContent())!.replace(/[\u00a0\u202f]/g, ' '), /Gas−\d+,\d+ \$/, 'das Gas aller Positionen, keine 0,00 $');
+// each position with its bar, all of them on the first screen of a usual phone
+assert.equal(await page.locator('.summary-row .range-track').count(), 3, 'ein Balken je Position');
+assert.ok((await page.evaluate(() => document.querySelector('.positions-card')!.getBoundingClientRect().top)) < 640, 'die Positionen beginnen auf dem ersten Bildschirm');
+assert.match((await page.locator('.open-total').innerText()).replace(/[\u00a0\u202f]/g, ' '), /Offene Erträge, noch nicht ausgezahlt\s+[\d.]+,\d\d \$/);
 {
   // the bot looks every two seconds here (each look is one drawing); digits nobody sees draw nothing
   const { draws } = await drawsWithin(10_000);
@@ -2422,6 +2485,15 @@ await page.locator('nav.tabbar [aria-selected="true"][aria-label="Positionen"]')
 assert.equal(await page.evaluate(() => (window as any).aeroApp.onBack()), true, 'Zurück-Taste führt zur Übersicht');
 await summary.first().waitFor();
 assert.equal(await page.evaluate(() => (window as any).aeroApp.onBack()), false, 'auf der Übersicht schließt Zurück die App');
+{
+  // all positions together stand on their own tab
+  await gotoTab('Positionen');
+  assert.match((await page.locator('section.pnl-card .earnings-details').textContent())!.replace(/[\u00a0\u202f]/g, ' '), /Gas−\d+,\d+ \$/, 'das Gas aller Positionen, keine 0,00 $');
+  assert.match(await page.locator('.pnl-stats .position-stats').innerText(), /3 von 3|2 von 3/);
+}
+await gotoTab('Verlauf');
+assert.equal(await page.evaluate(() => (window as any).aeroApp.onBack()), true, 'Zurück-Taste führt vom Verlauf zur Übersicht');
+await summary.first().waitFor();
 await gotoTab('Verlauf');
 const history = page.locator('section', { hasText: 'Rebalances und Compounds' });
 const historyText = await history.innerText();
@@ -2762,18 +2834,22 @@ console.log('\n=== Wallet: Guthaben, Empfangen, Senden, Sicherheit ===');
   await gotoTab('Übersicht');
   const card = page.locator('section.wallet-card');
   await card.waitFor();
+  /** The tokens of all chains, in one list. */
+  const tokens$ = page.locator('.tokens-card .wallet-token');
   // the local chain stands in for Base: its ETH and the tokens of the positions, valued with the pool price
   await until('Guthaben', async () => {
-    const tokens = await card.locator('.wallet-token').allInnerTexts();
+    const tokens = await tokens$.allInnerTexts();
     return tokens.some((t) => t.startsWith('USDC')) && tokens.some((t) => t.startsWith('WETH')) && tokens.some((t) => t.startsWith('ETH'));
   }, 120);
-  const usdcRow = await card.locator('.wallet-token', { hasText: /^USDC/ }).innerText();
+  const usdcRow = await page.locator('.tokens-card .wallet-token', { hasText: /^USDC/ }).first().innerText();
   assert.match(usdcRow, /\$/, `USDC mit Dollarwert: ${usdcRow}`);
   assert.match(await card.locator('.wallet-total').innerText(), /\d.*\$/);
   await shot('14-wallet');
 
   // receive: QR code and the address in groups of four
   await card.getByRole('button', { name: /Empfangen/ }).click();
+  // (a Solana wallet is there too: first where to)
+  await page.locator('.dialog').getByRole('button', { name: 'Empfangen auf den EVM-Chains' }).click();
   const receive = page.locator('.dialog');
   assert.equal(await receive.locator('.qr svg path').count(), 1, 'QR-Code');
   assert.ok((await receive.innerText()).includes(bot.address.slice(2, 6)), 'Adresse in Vierergruppen');
@@ -2874,7 +2950,7 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   const second = new Wallet(KEYS[5]!, provider);
   const friendless = '0x00000000000000000000000000000000000000A1';
   // an account by its key: no phrase is known to the app for this wallet
-  await page.locator('.account-pill').click();
+  await page.locator('.home-account').click();
   await dialog.getByText('Bot-Konto', { exact: true }).waitFor();
   await dialog.getByRole('button', { name: 'Konto hinzufügen' }).click();
   await dialog.getByText('Zu dieser Wallet kennt die App keine Seed-Phrase').waitFor();
@@ -2885,7 +2961,7 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   await dialog.getByRole('button', { name: 'Mit Schlüssel hinzufügen' }).click();
   const sideCard = page.locator('.side-account');
   await sideCard.waitFor();
-  assert.ok((await page.locator('.account-pill').innerText()).includes('Konto 2'));
+  assert.ok((await page.locator('.home-account').innerText()).includes('Konto 2'));
   await until('Guthaben des zweiten Kontos', async () => /ETH/.test(await sideCard.innerText()) && !/liest …/.test(await sideCard.innerText()), 60);
   assert.equal(await page.locator('section.wallet-card').count(), 1, 'nur die Karte des gewählten Kontos');
   assert.ok(unpackKeys((await storage()).__tresor!).accounts?.[0]?.evm === second.privateKey, 'Schlüssel nur im Tresor');
@@ -2895,10 +2971,11 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   assert.match(await sideCard.locator('.wallet-without').innerText(), /kein Kurs da ist: HYPE \(HyperEVM\)/);
   await shot('60-konto-2');
   // the bot's account sends to it: offered as an own account, no warning
-  await page.locator('.account-pill').click();
+  await page.locator('.home-account').click();
   await dialog.getByRole('button', { name: 'Bot-Konto wählen' }).click();
   await until('wieder das Bot-Konto', async () => (await page.locator('.side-account').count()) === 0, 10);
   await page.locator('.wallet-card').getByRole('button', { name: 'Senden', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Senden auf den EVM-Chains' }).click();
   await dialog.getByLabel('Empfänger').waitFor();
   await dialog.getByLabel('Token', { exact: true }).selectOption({ index: await dialog.getByLabel('Token', { exact: true }).locator('option').allInnerTexts().then((all) => all.findIndex((entry) => entry.startsWith('USDC'))) });
   await dialog.locator('.send-choice', { hasText: 'Konto 2' }).click();
@@ -2912,10 +2989,10 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   await until('auf Konto 2 angekommen', async () => (await usdcToken.balanceOf(second.address)) >= usdc('250'), 30);
 
   // the further account acts itself: swaps with its own key, its history is its own
-  await page.locator('.account-pill').click();
+  await page.locator('.home-account').click();
   await dialog.getByRole('button', { name: 'Konto 2 wählen' }).click();
   await until('USDC auf Konto 2', async () => /USDC/.test(await sideCard.innerText()), 60);
-  await sideCard.getByRole('button', { name: 'Tauschen' }).click();
+  await gotoTab('Swap');
   const swapCard = page.locator('.swap-card');
   await swapCard.getByText('Von Konto 2').waitFor();
   const wethBefore = (await d.weth.balanceOf(second.address)) as bigint;
@@ -3209,7 +3286,7 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
     await gotoTab('Übersicht');
   };
   const waitingTxs = async () => Number(((await provider.send('txpool_status', [])) as { pending: string }).pending);
-  await sideCard.getByRole('button', { name: 'Tauschen' }).click();
+  await gotoTab('Swap');
   await swapCard.getByLabel('Von', { exact: true }).selectOption({ index: await swapCard.getByLabel('Von', { exact: true }).locator('option').allInnerTexts().then((all) => all.findIndex((entry) => entry.startsWith('USDC'))) });
   await swapCard.getByLabel('Betrag', { exact: true }).fill('20');
   await until('Angebot über 20 USDC', async () => (await swapCard.locator('.swap-out.quoted').count()) === 1, 60);
@@ -3247,12 +3324,12 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   ok('App zu, während ein Tausch oder ein Abbruch auf seinen Block wartet: Der Verlauf zeigt ihn als „läuft“ und nach dem Neustart, was wirklich geschah');
 
   // its key only after fingerprint or PIN; renamed and taken out of the app again
-  await page.locator('.account-pill').click();
+  await page.locator('.home-account').click();
   await dialog.getByRole('button', { name: 'Konto 2 bearbeiten' }).click();
   await dialog.getByLabel('Name des Kontos').fill('Sparkonto');
   await dialog.getByRole('button', { name: 'Speichern', exact: true }).click();
-  await until('umbenannt', async () => (await page.locator('.account-pill').innerText()).includes('Sparkonto'), 10);
-  await page.locator('.account-pill').click();
+  await until('umbenannt', async () => (await page.locator('.home-account').innerText()).includes('Sparkonto'), 10);
+  await page.locator('.home-account').click();
   await dialog.getByRole('button', { name: 'Sparkonto bearbeiten' }).click();
   await dialog.getByRole('button', { name: 'Schlüssel anzeigen' }).click();
   await dialog.getByText(second.privateKey).waitFor();
@@ -3260,7 +3337,7 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   assert.equal(await page.evaluate(() => (window as any).__secretCopied), second.privateKey, 'als Geheimnis kopiert');
   assert.equal(((await page.evaluate(() => (window as any).__auths)) as string[]).at(-1), 'Schlüssel anzeigen');
   await dialog.getByRole('button', { name: 'Fertig' }).click();
-  await page.locator('.account-pill').click();
+  await page.locator('.home-account').click();
   await dialog.getByRole('button', { name: 'Sparkonto bearbeiten' }).click();
   await dialog.getByRole('button', { name: 'Aus der App entfernen' }).click();
   await dialog.getByText('Ohne seinen privaten Schlüssel kommt niemand mehr daran').waitFor();
@@ -3383,7 +3460,7 @@ await page
 await page.waitForLoadState();
 {
   // an update starts the app the same way: the results are there at once, with the last values known
-  await gotoTab('Übersicht');
+  await gotoTab('Positionen');
   const older = page.locator('section.pnl-card .pnl-older');
   await older.waitFor({ timeout: 20_000 });
   // without a network the page must not draw itself over and over (each failed load once started the next one)
@@ -3393,11 +3470,11 @@ await page.waitForLoadState();
     assert.ok(draws <= 15 && posts <= 150, `${tab} ohne Netz: ${draws}-mal gezeichnet, ${posts} Anfragen in 5 s`);
   }
   await gotoTab('Übersicht');
+  assert.ok((await page.locator('.summary-pnl').count()) >= 1, 'auch in der Kurzliste');
+  await gotoTab('Positionen');
   const sum = (await page.locator('section.pnl-card').innerText()).replace(/[\u00a0\u202f]/g, ' ');
   assert.match(sum, /[+−]?\d+,\d+ \$/, sum);
   assert.match(sum, /mit dem letzten bekannten Wert/);
-  assert.ok((await page.locator('.summary-pnl').count()) >= 1, 'auch in der Kurzliste');
-  await gotoTab('Positionen');
   const kept = await resultText(page.locator('section.position').first());
   assert.match(kept, /Mit dem Wert von \d\d:\d\d Uhr/);
   const since = (text: string) => /seit [^\n,]+/.exec(text)?.[0];
@@ -3425,8 +3502,7 @@ await page.locator('.dialog').getByRole('button', { name: 'Übernehmen' }).click
 assert.ok(JSON.parse((await storage())['browser-geprueft']!).includes(missedReceipt!.hash.toLowerCase()), 'nur einmal ausgewertet');
 ok(`Nach dem Neustart: die verpasste, in einem Schritt angelegte und gestakte Position #${missedId} aus dem Protokoll erkannt und übernommen`);
 await gotoTab('Übersicht');
-await page.getByText('Bot im Hintergrund').waitFor();
-assert.equal(await page.locator('label.switch input').first().isChecked(), true, 'Bot läuft nach dem Neustart weiter');
+await until('Bot läuft nach dem Neustart weiter', async () => /Bot läuft/.test(await page.locator('.home-account').innerText()), 30);
 await gotoTab('Positionen');
 await until('Position nach Neustart', async () => /APR live/i.test(await page.locator('section.position').first().innerText()), 60);
 await shot('5-nach-neustart');
@@ -3471,10 +3547,12 @@ console.log('\n=== Stablecoin-Wächter ===');
   const exitBox = page.locator('.dialog', { hasText: 'Position auflösen?' });
   assert.match(await plain(exitBox), /tauscht USDC in WETH[\s\S]*USDC kostet gerade 0,94 \$/);
   await exitBox.getByRole('button', { name: 'Abbrechen' }).click();
-  // the card in the tab Bots: price, one source only, and the settings
+  // the line in the tab Bots says it, its page has the price, that there is one source only, and the settings
   await gotoTab('Bots');
+  assert.match(await plain(page.locator('.peg-row.bad')), /Stablecoin-Wächter\s+USDC 0,94 \$: unter 1 \$/);
+  await page.locator('.peg-row').click();
   const pegCard = page.locator('section.peg-card');
-  assert.match(await plain(pegCard), /Stablecoin-Wächter[\s\S]*USDC unter 1 \$[\s\S]*Nur eine Kursquelle: USDC \(Base\)[\s\S]*Warnt ab 1 % unter 1 \$\. Verkauft nichts von selbst\./);
+  assert.match(await plain(pegCard), /USDC unter 1 \$[\s\S]*Nur eine Kursquelle: USDC \(Base\)[\s\S]*Warnt ab 1 % unter 1 \$\. Verkauft nichts von selbst\./);
   await pegCard.getByRole('button', { name: 'Einstellen' }).click();
   const pegForm = page.locator('.dialog', { hasText: 'Positionen von selbst auflösen ab' });
   await pegForm.getByLabel('Warnen ab').selectOption('3');
@@ -3610,7 +3688,8 @@ console.log('\n=== Positionen auf aero.xyz geschlossen, geleert, weggeschickt ==
   }
   await shot('11-beendete-positionen');
   await gotoTab('Übersicht');
-  const totalText = await page.locator('section.pnl-card').innerText();
+  await gotoTab('Positionen');
+  const totalText = (await page.locator('section.pnl-card').textContent()) ?? '';
   assert.match(totalText, /dazu \d+ beendete/, totalText);
   assert.ok(!/(^|\s)[+−]0,00 \$/.test(totalText), `keine „+0,00 $“ bei kleinen Beträgen: ${totalText}`);
   await gotoTab('Positionen');
@@ -3681,11 +3760,18 @@ console.log('\n=== Position außerhalb der App neu aufgestellt ===');
 console.log('\n=== Live-Aktualisierung ===');
 {
   await gotoTab('Übersicht');
-  await page.locator('label.switch', { hasText: 'Bot im Hintergrund' }).click();
+  await page.locator('.home-account').click();
+  await page.locator('.dialog label.switch', { hasText: 'Bot im Hintergrund' }).click();
   await until('Bot aus', async () => !(await page.evaluate(() => (window as any).__bot.enabled)), 10);
-  const stand = async () => /Stand (\d\d:\d\d:\d\d)/.exec(await page.locator('section', { hasText: 'Alle ansehen' }).innerText())?.[1];
+  // the menu says it at once, and the overview shows the switch while the bot is off
+  await until('Menü sagt: aus', async () => /Aus: es wird nichts geprüft/.test(await page.locator('.dialog .bot-card').innerText()), 5);
+  await page.locator('.dialog').getByRole('button', { name: 'Schließen' }).click();
+  assert.match(await page.locator('.home-account').innerText(), /Bot ist aus/);
+  assert.equal(await page.locator('main .bot-card').count(), 1, 'der Schalter steht auf der Übersicht');
+  await gotoTab('Positionen');
+  const stand = async () => /Stand (\d\d:\d\d:\d\d)/.exec((await page.locator('section.pnl-card').textContent()) ?? '')?.[1];
   const first = await stand();
-  assert.ok(first, 'Stand der Daten auf der Übersicht');
+  assert.ok(first, 'Stand der Daten im Reiter Positionen');
   // without the bot the app reads every 15 s while it is open
   await until('neu gelesen ohne Bot', async () => (await stand()) !== first, 25);
   // in the background it does not read (the bot is off); back on the screen it reads at once
@@ -3697,7 +3783,8 @@ console.log('\n=== Live-Aktualisierung ===');
   const before = await stand();
   await page.evaluate(() => (window as any).aeroApp.onResume());
   await until('gleich nach dem Öffnen gelesen', async () => (await stand()) !== before, 8);
-  await page.locator('label.switch', { hasText: 'Bot im Hintergrund' }).click();
+  await gotoTab('Übersicht');
+  await page.locator('main label.switch', { hasText: 'Bot im Hintergrund' }).click();
   await until('Bot wieder an', async () => Boolean(await page.evaluate(() => (window as any).__bot.enabled)), 10);
   ok('Offene App liest die Positionen alle 15 s neu, auch ohne Bot; im Hintergrund nicht, beim Öffnen sofort');
 }
@@ -3713,15 +3800,14 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   await firstCard.waitFor();
   await until('Rewards sichtbar', async () => /Offene (AERO-Rewards|Gebühren)/.test(await firstCard.locator('.rewards-hero').innerText().catch(() => '')), 60);
   await gotoTab('Übersicht');
-  await until('Rewards in der Kurzliste', async () => (await page.locator('.summary-row .summary-rewards').count()) >= 1, 30);
-  assert.match(await page.locator('main').innerText(), /Offene Rewards und Gebühren/);
+  assert.match(await page.locator('.open-total').innerText(), /Offene Erträge, noch nicht ausgezahlt/);
   ok('Rewards und Gebühren immer sichtbar: auf jeder Positionskarte, in der Kurzliste und als Summe auf der Übersicht');
 
   // swap in the wallet: USDC -> WETH in the pool with the best quote
   const card = page.locator('section.wallet-card');
   const wethBefore = (await d.weth.balanceOf(bot.address)) as bigint;
   const usdcBefore = (await d.usdc.balanceOf(bot.address)) as bigint;
-  await card.getByRole('button', { name: /Tauschen/ }).click();
+  await gotoTab('Swap');
   // the wallet's button opens the tab "Swap" with the form in a card
   let dialog = page.locator('section.swap-card');
   await dialog.waitFor();
@@ -3795,7 +3881,7 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   // the swap tab lists it under the form, the wallet card on the overview too
   await until('unter „Letzte Tausche“', async () => (await page.locator('section.recent-swaps').innerText().catch(() => '')).includes('30 USDC →'), 30);
   await gotoTab('Übersicht');
-  await until('im Wallet-Verlauf', async () => (await card.locator('.wallet-tx').first().innerText().catch(() => '')).includes('30 USDC →'), 30);
+  await until('im Wallet-Verlauf', async () => (await page.locator('.recent-card .wallet-tx').first().innerText().catch(() => '')).includes('30 USDC →'), 30);
   assert.ok(apiCalls.some((call) => call.url.startsWith('https://aggregator-api.kyberswap.com/base/api/v1/routes')), 'KyberSwap gefragt');
   assert.ok(apiCalls.some((call) => call.url.startsWith('https://api.paraswap.io/prices/')), 'Velora gefragt');
   ok(`Tauschen: 30 USDC gegen ${gotWeth.toFixed(5)} WETH im Pool mit dem besten Kurs, mit Dollarwert (${outUsd}), Mindestbetrag und Fingerabdruck/PIN; ETH ohne bekanntes WETH und zu viel werden abgelehnt; ohne Antwort von KyberSwap und Velora direkt im Pool`);
@@ -3856,7 +3942,7 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   assert.ok(Math.abs(wethDiff) * 3000 < 2, `WETH der Wallet kaum verändert (Rest < 1 %): ${wethDiff}`);
   assert.equal(await authCount('Position anlegen'), 1, 'neue Position mit Fingerabdruck/PIN');
   await gotoTab('Übersicht');
-  await until('Position im Wallet-Verlauf', async () => (await card.locator('.wallet-tx').first().innerText().catch(() => '')).includes(`Position #${createdId} WETH/USDC angelegt`), 30);
+  await until('Position im Wallet-Verlauf', async () => (await page.locator('.recent-card .wallet-tx').first().innerText().catch(() => '')).includes(`Position #${createdId} WETH/USDC angelegt`), 30);
   // its record begins with what it took out of the wallet, so opening it shows as the small loss it is
   const record = JSON.parse((await storage())[`position/${(created as { id: string }).id}`]!).stats as Stats;
   const ethPrice = 1.0001 ** ((await tick()) * (BigInt(await token0.getAddress()) === BigInt(wethAddress) ? 1 : -1)) * 1e12;
@@ -4195,7 +4281,7 @@ console.log('\n=== HyperCore: HYPE in der Wallet, Bridge HyperEVM ↔ HyperCore,
   const coreRow = page.locator('li.wallet-core');
   await until('HYPE auf HyperCore in der Wallet', async () => (await coreRow.count()) === 1, 60);
   assert.match(await coreRow.innerText(), /HYPE\s+HyperCore[\s\S]*63,7\d \$[\s\S]*\b1\b/);
-  assert.match(await page.locator('.wallet-split').innerText(), /HyperCore\s+63,7\d \$/);
+  assert.match(await totalParts(), /HyperCore[\s\S]*?63,7\d \$/);
   await shot('26b-wallet-hypercore');
   ok('Wallet: HYPE auf HyperCore in der Token-Liste, mit Dollarwert im Gesamtguthaben');
 
@@ -4456,9 +4542,9 @@ console.log('\n=== Vaults: finden, einzahlen, „Meine Vaults“, abheben ===');
 
   // the vault counts in the wallet's total
   await gotoTab('Übersicht');
-  const walletCard = page.locator('section.wallet-card');
-  await until('In Vaults (1)', async () => /In Vaults \(1\)/i.test(await walletCard.innerText()), 30);
-  assert.match(await walletCard.innerText(), /Vaults\s+1\.000,00 \$/, 'Vault im Gesamtguthaben aufgeteilt');
+  const vaultsCard = page.locator('section.vaults-card');
+  await until('Vault auf der Übersicht', async () => /^Vaults\s+1\.000,00 \$[\s\S]*Steakhouse USDC/.test((await vaultsCard.innerText().catch(() => '')).replace(/[\u00a0\u202f]/g, ' ')), 30);
+  assert.match(await totalParts(), /Vaults\s+1 Vault\s+1\.000,00 \$/, 'Vault im Gesamtguthaben aufgeteilt');
   ok('Wallet-Karte: „In Vaults (1)“ zählt im Gesamtguthaben mit');
 
   // withdraw 400 USDC (not everything): the vault stays in the list
@@ -4860,7 +4946,11 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   await until('Solana-Guthaben', async () => /^300,00\s\$$/.test(await solTotal()), 60);
   await solCard.getByRole('button', { name: 'Solana-Adresse kopieren' }).click();
   assert.equal(await page.evaluate(() => (window as any).__copied), SOL_PAIR.address, 'Adresse wie in Phantom (Konto 3)');
-  assert.match(await page.locator('section.wallet-card .wallet-split').innerText(), /Solana\s+300,00\s\$/, 'Solana im Gesamtguthaben');
+  assert.match(await totalParts(), /Solana[\s\S]*?300,00 \$/, 'Solana im Gesamtguthaben');
+  // the address with its code: the same button as for the EVM chains, then the choice
+  await onSolana('Empfangen');
+  await page.locator('.dialog', { hasText: SOL_PAIR.address.slice(0, 4) }).waitFor();
+  await page.locator('.dialog').getByRole('button', { name: 'Schließen' }).or(page.locator('.dialog').getByRole('button', { name: 'Abbrechen' })).first().click();
   await shot('39-solana-wallet');
 
   // staked SOL: the best yield on the card, the tokens in the dialog, a tap leads to the swap with the token to buy
@@ -4877,7 +4967,7 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
 
   // send: refused to the own address, then 0,25 SOL to another wallet, signed by the app and checked by the node
   const RECIPIENT = newSolanaKeypair().address;
-  await solCard.locator('.quick-actions').getByRole('button', { name: 'Senden' }).click();
+  await onSolana('Senden');
   const dialog = page.locator('.dialog');
   await dialog.getByLabel('Empfänger').fill(SOL_PAIR.address);
   await dialog.getByLabel('Betrag', { exact: true }).fill('0,25');
@@ -4896,7 +4986,7 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   await until('Guthaben nach dem Senden', async () => /^262,[45]\d\s\$$/.test(await solTotal()), 60);
   // an address that only looks like the one just sent to: the same alarm as on the EVM chains
   const solTwin = `${RECIPIENT.slice(0, 20)}${RECIPIENT[20] === 'A' ? 'B' : 'A'}${RECIPIENT.slice(21)}`;
-  await solCard.locator('.quick-actions').getByRole('button', { name: 'Senden' }).click();
+  await onSolana('Senden');
   await dialog.getByLabel('Empfänger').fill(solTwin);
   await dialog.getByText('Vorsicht: Diese Adresse sieht fast aus wie').waitFor();
   await dialog.locator('.send-choice.recent', { hasText: RECIPIENT.slice(0, 4) }).click();
@@ -4906,7 +4996,9 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   ok(`Solana: Wallet aus der Seed-Phrase wie Phantom, Guthaben im Gesamtguthaben, 0,25 SOL gesendet (simuliert, signiert, bestätigt; Gebühr ${sendFee} Lamports)`);
 
   // swap SOL -> USDC: all sources asked, Raydium and Relay without a way, Jupiter's transaction checked by simulation
-  await solCard.locator('.quick-actions').getByRole('button', { name: 'Tauschen' }).click();
+  // from the token itself: its page offers to send and to swap it
+  await page.locator('.tokens-card .solana-token', { hasText: 'SOL' }).first().click();
+  await page.getByRole('dialog', { name: 'SOL auf Solana' }).getByRole('button', { name: 'Tauschen' }).click();
   await page.locator('.swap-modes').getByRole('button', { name: 'Solana' }).waitFor();
   const swap = page.locator('section.solana-swap');
   await swap.getByLabel('Zu').waitFor();
@@ -4931,8 +5023,13 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   assert.ok(swapCost > 2_039_280n && swapCost < 2_100_000n, `Kosten ${swapCost} Lamports`);
   assert.equal(solana.landed.length, 2, 'zwei Transaktionen auf Solana');
   await gotoTab('Übersicht');
-  await until('USDC auf der Solana-Karte', async () => (await solCard.locator('.solana-token', { hasText: 'USDC' }).count()) === 1, 60);
-  assert.match(await solCard.locator('.solana-token', { hasText: 'USDC' }).innerText(), /75,00\s\$/);
+  await until('USDC auf Solana in der Token-Liste', async () => (await page.locator('.tokens-card .wallet-token', { hasText: /^USDC[\s\S]*Solana/ }).count()) === 1, 60);
+  assert.match(await page.locator('.tokens-card .wallet-token', { hasText: /^USDC[\s\S]*Solana/ }).innerText(), /[\d.]+,\d\d\s\$/);
+  // the same coin on several chains is one line; behind it, how much is where
+  await page.locator('.tokens-card .wallet-coin', { hasText: /^USDC/ }).click();
+  assert.match((await page.locator('.dialog .coin-places').innerText()).replace(/[\u00a0\u202f]/g, ' '), /USDC\s+Solana\s+75,00 \$/);
+  await shot('40b-usdc-auf-mehreren-chains');
+  await page.locator('.dialog').getByRole('button', { name: 'Schließen' }).click();
   ok('Solana-Tausch: Jupiter, Raydium und Relay gefragt, Jupiters Transaktion vor dem Signieren geprüft und simuliert, 0,5 SOL → 75 USDC');
 
   // idle dollars can earn interest: the row names Jupiter Lend's rate, the dialog leads into the swap USDC -> jlUSDC
@@ -5039,20 +5136,20 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   assert.equal(await solPosition.count(), 0, 'noch keine Solana-Position');
   await solPositions.getByRole('button', { name: 'Positionen der Solana-Wallet suchen' }).click();
   await until('Solana-Position gefunden', async () => (await solPosition.count()) === 1, 30);
-  await until('Solana-Position gelesen', async () => /Im Bereich/.test(await solPosition.innerText()), 30);
+  await until('Solana-Position gelesen', async () => (await solPosition.locator('.range-track.in').count()) === 1, 30);
   // built like the cards of the EVM chains
-  for (const part of ['.position-head h2', '.position-head .badge.ok', '.position-hero .stat-big', '.rewards-hero', '.range-box .range-track.in .range-marker', '.position-ops .op.increase-position', '.info-row', '.position-actions']) {
+  for (const part of ['.position-head h2', '.position-head .position-worth strong', '.position-stats .stat-apr strong', '.rewards-hero', '.range-box .range-track.in .range-marker', '.position-ops .op.increase-position', '.info-row', '.position-actions']) {
     assert.ok((await solPosition.locator(part).count()) >= 1, `Karte: ${part}`);
   }
-  assert.equal(await solPosition.locator('.position-ops .op').count(), 3);
+  assert.deepEqual(await solPosition.locator('.position-ops .op').allInnerTexts(), ['Abholen', 'Erhöhen', 'Mehr', 'Verringern', 'Auflösen']);
   const positionText = await solPosition.innerText();
   assert.ok(positionText.includes('GLDx/USDC') && positionText.includes('Orca · Solana'), positionText);
-  assert.match(positionText, /336,\d+ USDC je GLDx[\s\S]*32\d,\d+[\s\S]*34\d,\d+[\s\S]*Beim Rebalance: ±[\d,]+ % um den Preis \(jetzt 3\d\d,\d+ – 3\d\d,\d+\)/, positionText);
+  assert.match(positionText, /32\d,\d+\s+336,\d+\s+34\d,\d+\s+USDC je GLDx[\s\S]*Beim Rebalance\s+±[\d,]+ % um den Preis \(jetzt 3\d\d,\d+ – 3\d\d,\d+\)/, positionText);
   assert.match(positionText, /OFFENE GEBÜHREN[\s\S]*[\d.,]+\s\$/i, positionText);
   await solPosition.locator('details.solana-value summary').click();
   assert.match(await solPosition.locator('details.solana-value').innerText(), /In der Position[\s\S]*[\d.,]+ GLDx \([\d.,]+\s\$\) \+ [\d.,]+ USDC[\s\S]*Miete \(kommt zurück\)/i);
   await solPosition.locator('details.solana-value summary').click();
-  await until('APR live der Solana-Position', async () => /APR LIVE\s+[\d.,]+\s?%/i.test(await solPosition.locator('.position-hero').innerText()), 30);
+  await until('APR live der Solana-Position', async () => /APR LIVE\s+[\d.,]+\s?%/i.test(await solPosition.locator('.position-stats').innerText()), 30);
   const savedSolana = async () => JSON.parse((await storage()).solanaPositions ?? '[]') as { dex: string; pool: string; mint: string; mode: string; job?: unknown; lastError?: string }[];
   assert.deepEqual((await savedSolana()).map((slot) => [slot.dex, slot.pool, slot.mint, slot.mode]), [['orca', ORCA_POOL, ORCA_NFT, 'beobachten']]);
   await shot('44-solana-position');
@@ -5131,7 +5228,7 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
 
   // the NFT is no token of the Solana card (nothing to send or swap there); the card names it
   await gotoTab('Übersicht');
-  await until('NFT der Position in der Solana-Karte', async () => /In Positionen: [\d.,]+\s\$ · 1 NFT/.test(await solCard.locator('.solana-nfts').innerText().catch(() => '')), 90);
+  await until('NFT der Position in der Solana-Karte', async () => /^1 NFT \(/.test(await solCard.locator('.solana-nfts').innerText().catch(() => '')), 90);
   assert.equal(await solCard.locator(`li.solana-token[data-key="${ORCA_NFT}"]`).count(), 0, 'das NFT steht nicht in der Token-Liste');
 
   // removed from the app and added again by the position's address
@@ -5431,12 +5528,12 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
     assert.match(solanaTotal, /, Kurse von \d\d:\d\d/, solanaTotal.slice(0, 200));
     assert.ok(!/\n0,00 \$/.test(solanaTotal.slice(0, 120)), solanaTotal.slice(0, 200));
     await gotoTab('Positionen');
-    const hero = async (card: Locator) => (await card.locator('.position-hero .stat.end').innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    const hero = async (card: Locator) => (await card.locator('.position-stats').innerText()).replace(/[\u00a0\u202f]/g, ' ');
     const solanaHero = await hero(page.locator('section.solana-position').first());
     // names and dollars stay too, from the last answers: no "Xsv9/EPjF", no value in a token, no "0,00 $" for a full wallet
     const cardText = (await page.locator('section.solana-position').first().innerText()).replace(/[\u00a0\u202f]/g, ' ');
-    assert.match(cardText, /GLDx\/USDC[\s\S]*Wert\s+13\.\d{3},\d\d \$/, cardText.slice(0, 300));
-    assert.match(solanaHero, /APR( gemessen)?\s+(–\s+\S.*|[\d.,]+ %)/, `ohne Zahl steht der Grund da: ${solanaHero}`);
+    assert.match(cardText, /GLDx\/USDC[\s\S]*\s13\.\d{3},\d\d \$/, cardText.slice(0, 300));
+    assert.match(solanaHero, /APR( gemessen)?\s+(–|[\d.,]+ %)[\s\S]*\S/, `ohne Zahl steht der Grund da: ${solanaHero}`);
     // back again: the numbers come by themselves
     servicesDown = false;
     await until('APR der Solana-Position wieder da', async () => /APR live\s+[\d.,]+ %/.test(await hero(page.locator('section.solana-position').first())), 200);
@@ -5625,8 +5722,25 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   const card = (id: string) => page.locator(`section.bots-card[data-id="${id}"]`);
   const balance = async (token: Contract) => (await token.balanceOf(bot.address)) as bigint;
   const status = page.locator('section.bots-status');
+  /** Its line in the list of the tab. */
+  const row = (id: string) => page.locator(`li.bots-row[data-id="${id}"]`);
+  /** Opens the page of a bot from the list, as the user does. */
+  const openBot = async (id: string) => {
+    if (await card(id).count()) return card(id);
+    await gotoTab('Bots');
+    const finished = page.locator('.bots-finished:not([open]) > summary');
+    if (!(await row(id).isVisible()) && (await finished.count())) await finished.click();
+    await row(id).locator('.bots-open').click();
+    await card(id).waitFor();
+    await page.locator('main:not([aria-busy])').waitFor();
+    return card(id);
+  };
   /** The form of a new bot, once its token lists are loaded. */
   const newBot = async (name: string, select?: string) => {
+    if (!(await page.locator('.bots-templates').count())) {
+      await gotoTab('Bots');
+      await page.locator('.new-bot').click();
+    }
     await page.getByRole('button', { name: `${name} anlegen`, exact: true }).click();
     const form = page.locator('.dialog', { hasText: `${name} anlegen` });
     await form.waitFor();
@@ -5642,8 +5756,9 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   // the tests before moved the pools apart (nobody trades between them here), by more than a bot accepts of a price
   await moveTo(await tick(), 50);
   await gotoTab('Bots');
-  await status.waitFor();
-  assert.ok((await status.innerText()).includes('Noch kein Bot angelegt'), await status.innerText());
+  // without a bot the tab shows what there is to choose from
+  await page.locator('.bots-templates').waitFor();
+  assert.equal(await status.count(), 0, 'ohne Bot kein Not-Aus');
   assert.equal(await page.locator('button.bots-template').count(), 10, 'zehn Vorlagen');
   // each template says how it works (folded)
   const guide = page.locator('.bots-templates details', { hasText: 'So arbeitet er' }).first();
@@ -5653,7 +5768,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   // the screenshot without the messages of the vault test
   await until('keine Meldungen mehr', async () => (await page.locator('.toasts > *').count()) === 0, 30);
   await shot('30-bots-leer');
-  ok('Reiter Bots: Statuskarte „Automatik“ mit Schalter „Bots aktiv“ (Not-Aus), zehn Vorlagen mit „So arbeitet er“');
+  ok('Reiter Bots ohne Bot: zehn Vorlagen mit „So arbeitet er“');
 
   // the next such weekday (0 = Sunday) at least two days ahead, for a form's date; one of the exchange's holidays is left out
   const dayAt = async (weekday: number, hour: number) => {
@@ -5763,7 +5878,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     assert.equal(await authCount('Bot automatisch handeln lassen'), autoFirst + 1);
     // the app goes on in the tab "Bots"
     await until('Reiter Bots', async () => (await page.locator('nav.tabbar [aria-selected="true"]').getAttribute('aria-label')) === 'Bots', 10);
-    const planCard = card(plan.id);
+    const planCard = await openBot(plan.id);
     await until('Karte des ETF-Sparplans', async () => (await planCard.innerText()).includes('100 USDC → IVVc wöchentlich'), 10);
     await until('ETF gekauft', async () => (await balance(ivvc)) > 0n, 90);
     const got = Number(formatUnits(await balance(ivvc), 18));
@@ -5826,7 +5941,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     await form.getByRole('button', { name: 'Anlegen', exact: true }).click();
     const plan = await added(1);
     assert.equal(await authCount('Bot automatisch handeln lassen'), autoFirst + 1, 'einmal bestätigt');
-    const planCard = card(plan.id);
+    const planCard = await openBot(plan.id);
     await until('Karte des Korbs', async () => (await planCard.innerText()).includes('100 USDC → Korb (IVVc, WETH)'), 10);
     await until('Korb gekauft', async () => (await history(plan.id)).filter((line) => /\|ok\|/.test(line) || /^ok\|/.test(line)).length >= 2, 150);
     const end = await Promise.all([balance(d.usdc), balance(fund), balance(d.weth)]);
@@ -5888,10 +6003,11 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
   const dca = await added(1);
   assert.equal(dca.mode, 'test', 'neuer Bot im Testmodus');
-  const dcaCard = card(dca.id);
+  const dcaCard = await openBot(dca.id);
   await dcaCard.waitFor();
   assert.ok((await dcaCard.innerText()).includes('100 USDC → WETH täglich'), await dcaCard.innerText());
-  // the card says what the bot does with its settings
+  // its page says what the bot does with its settings (folded)
+  await dcaCard.locator('summary', { hasText: 'Was er tut' }).click();
   assert.ok(/Was er tut[\s\S]*Kauft täglich WETH für 100 USDC auf Base\./i.test(await dcaCard.innerText()), await dcaCard.innerText());
   // the bots run after each pass of the position bots; "Jetzt prüfen" runs one at once
   await dcaCard.getByRole('button', { name: 'Jetzt prüfen' }).click();
@@ -5965,8 +6081,8 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   const alarm = await added(2);
   await until('Preisalarm', async () => (await notes()).some((note) => /^Kurs-Order · Base: Preisalarm über: WETH kostet [\d.,]+ \$ \(über 100,00 \$\)\.$/.test(note)), 60);
   await until('Alarm erledigt', async () => (await botState(alarm.id)).done === true, 10);
-  await until('Alarm auf der Karte', async () => /Ausgelöst .* bei [\d.,]+\s\$/.test(await card(alarm.id).innerText()), 10);
-  assert.ok(/Nur Meldung/.test(await card(alarm.id).innerText()) && !/Testmodus/.test(await card(alarm.id).innerText()), await card(alarm.id).innerText());
+  await until('Alarm auf der Karte', async () => /Ausgelöst .* bei [\d.,]+\s\$/.test(await (await openBot(alarm.id)).innerText()), 10);
+  assert.ok(/Nur Meldung/.test(await (await openBot(alarm.id)).innerText()) && !/Testmodus/.test(await (await openBot(alarm.id)).innerText()), await (await openBot(alarm.id)).innerText());
   ok('Preisalarm: meldet sich einmal, wenn WETH über 100 $ liegt (zweimal hintereinander geprüft), dann erledigt');
 
   // take-profit in the mode "ask": the bot proposes, the overview says so, the user confirms with fingerprint/PIN
@@ -6026,7 +6142,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   assert.ok(parked > 0n && parked <= usdcIdle - keep * 1_000_000n, `höchstens 300 USDC geparkt: ${formatUnits(parked, 6)}`);
   assert.equal((await d.usdc.allowance(bot.address, vaultAddress)) as bigint, 0n, 'Freigabe nur für den Betrag');
   // the card shows where the money lies, what went in, its worth and the rate
-  const yieldBox = card(yieldBot.id).locator('.yield-parked');
+  const yieldBox = (await openBot(yieldBot.id)).locator('.yield-parked');
   await until('Vault auf der Karte', async () => (await yieldBox.innerText().catch(() => '')).includes('Steakhouse USDC'), 30);
   const yieldBoxText = (await yieldBox.innerText()).replace(/[\u00a0\u202f]/g, ' ');
   for (const part of ['Morpho', 'Base', 'Eingezahlt', 'Wert jetzt', 'APR', 'Zinsen bisher']) assert.ok(yieldBoxText.toLowerCase().includes(part.toLowerCase()), `${part}: ${yieldBoxText}`);
@@ -6035,7 +6151,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   assert.equal(getAddress(parkedVault.address), getAddress(vaultAddress));
   assert.ok((parkedVault.inUsd ?? 0) > 0 && (parkedVault.apy ?? 0) > 0, `Buch des Vaults: ${JSON.stringify(parkedVault)}`);
   assert.equal(BigInt(parkedVault.shares ?? '0'), ((await vault.balanceOf(bot.address)) as bigint) - sharesBefore, 'nur seine eigenen Anteile');
-  await scrollTo(card(yieldBot.id));
+  await scrollTo(await openBot(yieldBot.id));
   await shot('35b-zins-optimierer-vault');
   assert.ok((await notes()).some((note) => /^Zins-Optimierer · Base: [\d.,]+ USDC in Steakhouse USDC geparkt \(Morpho, [\d,]+ %\)$/.test(note)), 'Meldung nach dem Parken');
   assert.ok(/geparkt/.test((await storage()).walletHistory ?? ''), 'im Verlauf der Wallet');
@@ -6054,7 +6170,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   assert.ok(apiCalls.some((call) => call.url === `https://api.merkl.xyz/v4/users/${bot.address}/rewards?chainId=8453`), 'Merkl gefragt');
   const wethBeforeHarvest = await balance(d.weth);
   const usdcBeforeHarvest = await balance(d.usdc);
-  await card(harvest.id).getByRole('button', { name: 'Bearbeiten' }).click();
+  await (await openBot(harvest.id)).getByRole('button', { name: 'Bearbeiten' }).click();
   dialog = page.locator('.dialog', { hasText: 'Ernte-Bot bearbeiten' });
   await dialog.getByRole('button', { name: 'Modus Automatisch' }).click();
   await dialog.getByRole('button', { name: 'Speichern', exact: true }).click();
@@ -6065,7 +6181,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   assert.ok(/Merkl-Rewards abgeholt \(0,05 WETH\)/.test((await storage()).walletHistory ?? ''), 'Abholen im Verlauf der Wallet');
   assert.ok((await notes()).some((note) => note.startsWith('Ernte-Bot · Base: Merkl-Rewards abgeholt: 0,05 WETH')), 'Meldung nach dem Abholen');
   // Merkl's API still says nothing was claimed: the Distributor's count prevents a second claim
-  await card(harvest.id).getByRole('button', { name: 'Jetzt prüfen' }).click();
+  await (await openBot(harvest.id)).getByRole('button', { name: 'Jetzt prüfen' }).click();
   await until('nichts mehr offen', async () => /Base: 0,00 \$ offen, holt ab 5,00 \$/.test((await botState(harvest.id)).note ?? ''), 30);
   assert.equal(await balance(d.weth), wethBeforeHarvest, 'kein zweites Abholen');
   ok('Ernte-Bot: Merkl-Rewards (0,05 WETH) erst im Testmodus geprüft, dann mit Beweis beim Distributor abgeholt und in USDC getauscht; kein zweites Abholen, obwohl Merkls API nachhinkt');
@@ -6133,7 +6249,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
   const trailing = await added(8);
   await until('Höchstkurs gemerkt', async () => ((await botState(trailing.id)) as { peakUsd?: number }).peakUsd !== undefined, 60);
-  assert.ok(/Höchstkurs [\d.,]+\s\$/.test(await card(trailing.id).innerText()), await card(trailing.id).innerText());
+  assert.ok(/Höchstkurs [\d.,]+\s\$/.test(await (await openBot(trailing.id)).innerText()), await (await openBot(trailing.id)).innerText());
   const wethFirst = getAddress(await token0.getAddress()) === getAddress(wethAddress);
   const tickBefore = await tick();
   // WETH 0.7 % cheaper in the pool the wallet takes its price from
@@ -6151,9 +6267,9 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await dialog.getByLabel('Auffüllen bis in Dollar').fill('20');
   await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
   const gasBot = await added(9);
-  await card(gasBot.id).getByRole('button', { name: 'Jetzt prüfen' }).click();
+  await (await openBot(gasBot.id)).getByRole('button', { name: 'Jetzt prüfen' }).click();
   await until('Gas-Wächter geprüft', async () => /Base: (kein Kurs für ETH|wartet auf einen Rebalance|[\d.,]+ \$ ETH)/.test((await botState(gasBot.id)).note ?? ''), 60);
-  assert.ok(/Kauft ETH nach|ETH/.test(await card(gasBot.id).innerText()));
+  assert.ok(/Kauft ETH nach|ETH/.test(await (await openBot(gasBot.id)).innerText()));
   ok(`Gas-Wächter: prüft Base („${(await botState(gasBot.id)).note}“)`);
 
   // position protection on the CL50 position (only watched): first in the test mode, then automatic: it is closed
@@ -6179,7 +6295,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   const lossStop = await added(10);
   assert.deepEqual([lossStop.trigger, lossStop.lossPercent, lossStop.lossFrom, lossStop.sell, lossStop.mode], ['loss', 5, 'now', true, 'test']);
   await until('Verlust-Stop geprüft', async () => /^(Ohne Gewinn oder Verlust( \([+−]\d,\d\d \$\))?|(Verlust|Gewinn) 0,\d+ % \([+−][\d.,]+ \$\)) seit \d\d\.\d\d\. · löst bei 5 % Verlust aus$/.test((await botState(lossStop.id)).note ?? ''), 90);
-  await card(lossStop.id).getByRole('button', { name: 'Bearbeiten' }).click();
+  await (await openBot(lossStop.id)).getByRole('button', { name: 'Bearbeiten' }).click();
   dialog = page.locator('.dialog', { hasText: 'Positions-Schutz bearbeiten' });
   await dialog.getByRole('button', { name: 'Auslöser Kurs-Grenze' }).click();
   await dialog.getByLabel('Token, dessen Kurs zählt').selectOption({ label: 'WETH' });
@@ -6190,7 +6306,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   assert.deepEqual([guard.id, guard.mode, guard.trigger], [lossStop.id, 'test', 'price']);
   await until('Schutz im Test', async () => (await history(guard.id)).some((line) => /^Test\|ok\|Test: WETH\/USDC auflösen \(Kurs-Grenze, WETH/.test(line)), 90);
   assert.ok((await d.npm.positions(guardedId)).liquidity > 0n, 'im Testmodus bleibt die Position');
-  await until('Hinweis auf der Karte', async () => /Im Testmodus ausgelöst \(Kurs-Grenze/.test(await card(guard.id).innerText()), 10);
+  await until('Hinweis auf der Karte', async () => /Im Testmodus ausgelöst \(Kurs-Grenze/.test(await (await openBot(guard.id)).innerText()), 10);
   await gotoTab('Positionen');
   const guardedCard = page.locator('section.position', { hasText: `#${guardedId}` });
   // the test run is done until "Bearbeiten": the card says it went off and that the position stays
@@ -6199,7 +6315,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await gotoTab('Bots');
   await shot('38-schutz-test');
   // automatic: closes the position (unstake, withdraw, collect, WETH -> USDC), the slot leaves the app
-  await card(guard.id).getByRole('button', { name: 'Bearbeiten' }).click();
+  await (await openBot(guard.id)).getByRole('button', { name: 'Bearbeiten' }).click();
   dialog = page.locator('.dialog', { hasText: 'Positions-Schutz bearbeiten' });
   await dialog.getByRole('button', { name: 'Modus Automatisch' }).click();
   await dialog.getByRole('button', { name: 'Speichern', exact: true }).click();
@@ -6269,7 +6385,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     // at the market's price the move goes on (exit, then the new position in the CL50 pool); on its own the switcher looks
     // again after half an hour
     await gotoTab('Bots');
-    await card(switcher.id).getByRole('button', { name: 'Jetzt prüfen' }).click();
+    await (await openBot(switcher.id)).getByRole('button', { name: 'Jetzt prüfen' }).click();
     await until('Umzug fertig', async () => (await history(switcher.id)).some((line) => /^ok\|WETH\/USDC ist umgezogen: neue Position #\d+ in Aero CL50/.test(line)), 240).catch(async (error: Error) => {
       console.log((await history(switcher.id)).join('\n'), (await botState(switcher.id)).note);
       throw error;
@@ -6300,8 +6416,8 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     await page.locator('section.position', { hasText: `#${newId}` }).getByRole('button', { name: 'Nur beobachten', exact: true }).click();
     await until('neue Position nur beobachtet', async () => (JSON.parse((await storage()).einstellungen!).slots as Slot[]).some((slot) => slot.id === newSlot.id && slot.mode === 'beobachten'), 20);
     await gotoTab('Bots');
-    await until('Karte des Pool-Wechslers', async () => /ist umgezogen/.test(await card(switcher.id).innerText()), 20);
-    await scrollTo(card(switcher.id));
+    await until('Karte des Pool-Wechslers', async () => /ist umgezogen/.test(await (await openBot(switcher.id)).innerText()), 20);
+    await scrollTo(await openBot(switcher.id));
     await shot('38n-pool-wechsler-umgezogen');
     ok(`Pool-Wechsler: Position #${oldId} (Aero CL100, Liquidität ${oldLiquidity}) von selbst in Aero CL50 umgezogen: aufgelöst, mit denselben Token als #${newId}${wasStaked ? ' gestakt' : ''} neu angelegt, mit den alten Einstellungen; der Bot folgt der neuen Position`);
   }
@@ -6325,7 +6441,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await until('Rückblick des Lern-Traders', async () => (await history(learnBot.id)).some((line) => /\|Rückblick über \d+ 4-Stunden-Kerzen/.test(line)), 120);
   assert.ok(apiCalls.some((call) => call.url === 'https://api.hyperliquid.xyz/info' && /"coin":"ETH","interval":"4h"/.test(call.body)), 'Kerzen von Hyperliquid');
   {
-    const traderCard = card(learnBot.id);
+    const traderCard = await openBot(learnBot.id);
     await until('Karte des Lern-Traders', async () => (await traderCard.locator('ol.trader-road li').count()) === 5, 30);
     const text = await traderCard.innerText();
     // headings are set in capitals by the CSS (innerText gives them so)
@@ -6351,7 +6467,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   // earned them) and a buy signal of EMA-Kreuz 9/21 (stop 2 ATR); automatic: it buys WETH with 25 % of its capital of
   // 750 $, then WETH falls in the pool and it sells at the stop, the loss lowers its capital
   {
-    const traderCard = card(learnBot.id);
+    const traderCard = await openBot(learnBot.id);
     await traderCard.getByRole('button', { name: 'Bearbeiten' }).click();
     dialog = page.locator('.dialog', { hasText: 'Lern-Trader bearbeiten' });
     await dialog.getByRole('button', { name: 'Modus Automatisch' }).click();
@@ -6407,8 +6523,8 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     assert.equal(bought.position?.live, true, 'Position mit echtem Geld');
     assert.ok(bought.position!.stop < bought.position!.entry, 'Stopp unter dem Kaufkurs');
     await gotoTab('Bots');
-    await until('Karte mit offener Position', async () => /WETH/.test(await card(learnBot.id).innerText()), 30);
-    await scrollTo(card(learnBot.id));
+    await until('Karte mit offener Position', async () => /WETH/.test(await (await openBot(learnBot.id)).innerText()), 30);
+    await scrollTo(await openBot(learnBot.id));
     await shot('38c-lern-trader-kauf');
 
     // WETH 1 % cheaper in the pool: below the stop (0,5 % under the buy), the bot sells all it bought
@@ -6439,7 +6555,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   // it tried against them on twelve coins
   {
     cycleCandles = true;
-    const traderCard = card(learnBot.id);
+    const traderCard = await openBot(learnBot.id);
     await until('Umstellen angeboten', async () => (await traderCard.locator('.cycle-switch').count()) === 1, 20);
     await traderCard.getByRole('button', { name: 'Umstellen' }).click();
     await until('umgestellt', async () => (await savedBots()).some((entry) => entry.id === learnBot.id && (entry as { method?: string }).method === 'cycle'), 20);
@@ -6515,7 +6631,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     await until('Rückblick des Portfolio-Traders', async () => (await history(pfBot.id)).some((line) => /\|Rückblick über \d+ Tage/.test(line)), 120);
     assert.ok(apiCalls.some((call) => call.url === 'https://api.hyperliquid.xyz/info' && /"coin":"ETH","interval":"1d"/.test(call.body)), 'Tageskerzen von Hyperliquid');
     await until('Papier-Kauf', async () => (await history(pfBot.id)).some((line) => /^Test\|ok\|Papier-Kauf: ETH/.test(line)), 60);
-    const pfCard = card(pfBot.id);
+    const pfCard = await openBot(pfBot.id);
     await until('Karte des Portfolio-Traders', async () => (await pfCard.locator('li.portfolio-coin').count()) === 1, 30);
     const text = await pfCard.innerText();
     for (const part of ['Wert jetzt', 'Ergebnis Papier', 'Rückblick', 'Nur halten', 'Größter Rückgang']) assert.ok(text.toLowerCase().includes(part.toLowerCase()), `${part}: ${text}`);
@@ -6618,7 +6734,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     assert.equal(pfState.portfolio?.paper, false);
     assert.equal(pfState.portfolio?.holdings.ETH?.amount, bought.toString(), 'der Bot weiß, was er hält');
     assert.equal(pfState.portfolio?.holdings.ETH?.chainId, '8453');
-    await until('Karte mit WETH auf Base', async () => /Hält\s[\s\S]*Base/.test(await card(pfBot.id).innerText()), 30);
+    await until('Karte mit WETH auf Base', async () => /Hält\s[\s\S]*Base/.test(await (await openBot(pfBot.id)).innerText()), 30);
     // the rest of the budget waits in the vault until the next buy (Steakhouse USDC: 50 Mio. $, 7,5 %)
     let parkedShares: bigint;
     {
@@ -6627,7 +6743,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
       parkedShares = ((await vault.balanceOf(bot.address)) as bigint) - vaultBefore;
       assert.ok(parkedShares > 0n, 'Anteile am Vault dazu');
       // the card: how much went into which vault, what it is worth, at which rate
-      const liveBox = card(pfBot.id).locator('.portfolio-parked');
+      const liveBox = (await openBot(pfBot.id)).locator('.portfolio-parked');
       await until('Karte mit dem Vault', async () => /Eingezahlt\s*[\d.,]+\s\$/.test((await liveBox.innerText().catch(() => '')).replace(/[\u00a0\u202f]/g, ' ')), 30);
       const liveText = (await liveBox.innerText()).replace(/[\u00a0\u202f]/g, ' ');
       for (const part of ['Steakhouse USDC', 'Morpho', 'Base', 'Wert jetzt', 'Zinsen bisher']) assert.ok(liveText.includes(part), `${part}: ${liveText}`);
@@ -6635,10 +6751,10 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
       const liveCash = ((await botState(pfBot.id)) as { portfolio?: { cash?: { shares?: string; inUsd?: number } } }).portfolio?.cash;
       assert.equal(BigInt(liveCash?.shares ?? '0'), parkedShares, 'der Bot kennt seine eigenen Anteile');
       // the card is drawn anew now and then: scroll again if it was replaced under the scroll
-      await scrollTo(card(pfBot.id).locator('.portfolio-cash-box'));
+      await scrollTo((await openBot(pfBot.id)).locator('.portfolio-cash-box'));
       await shot('38f-portfolio-zinsen');
       // which money of the wallet is the bot's: its vault and its coins (the rest of its budget), locked for other bots
-      const walletBox = card(pfBot.id).locator('.portfolio-wallet');
+      const walletBox = (await openBot(pfBot.id)).locator('.portfolio-wallet');
       await until('Im Wallet für den Bot', async () => /Steakhouse USDC[\s\S]*in Coins/.test((await walletBox.innerText().catch(() => '')).replace(/[\u00a0\u202f]/g, ' ')), 60);
       const walletText = (await walletBox.innerText()).replace(/[\u00a0\u202f]/g, ' ');
       for (const part of ['Geld aus USDC auf Base', 'für die anderen Bots gesperrt']) assert.ok(walletText.includes(part), `${part}: ${walletText}`);
@@ -6688,7 +6804,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     assert.deepEqual(perpsBot.chains, []);
     await until('Rückblick auf Hyperliquid', async () => (await history(perpsBot.id)).some((line) => /\|Rückblick über \d+ Tage .* auf Hyperliquid mit Hebel 2× und Shorts/.test(line)), 120);
     await until('Papier-Position ETH', async () => (await history(perpsBot.id)).some((line) => /^Test\|ok\|Papier: ETH-Perp kaufen/.test(line)), 60);
-    const perpsCard = card(perpsBot.id);
+    const perpsCard = await openBot(perpsBot.id);
     await until('Karte: ETH long', async () => (await perpsCard.locator('li.portfolio-perp.long').count()) === 1, 30);
     const perpsText = (await perpsCard.innerText()).replace(/[\u00a0\u202f]/g, ' ');
     // labels are written in capitals by the style sheet: compared without case
@@ -6748,7 +6864,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     assert.equal(carryBot.leverage, 2);
     assert.equal(carryBot.mode, 'test');
     await until('Papier-Carry in ETH', async () => (await history(carryBot.id)).some((line) => /^Test\|ok\|Papier: Carry in ETH/.test(line)), 120);
-    const carryCard = card(carryBot.id);
+    const carryCard = await openBot(carryBot.id);
     await until('Karte: Funding der Coins', async () => (await carryCard.locator('table.carry-yields tr.chosen').count()) === 1, 30);
     const carryText = (await carryCard.innerText()).replace(/[\u00a0\u202f]/g, ' ');
     assert.match((await carryCard.locator('table.carry-yields tr.chosen').innerText()).replace(/[\u00a0\u202f]/g, ' '), /ETH ✓\s+36,09 % im Jahr\s+24,06 %/);
@@ -6760,47 +6876,98 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   }
 
   // emergency stop: one switch stops all bots; on again only with fingerprint/PIN
-  await status.locator('label.switch', { hasText: 'Bots aktiv' }).click();
-  await until('Not-Aus', async () => (await status.innerText()).includes('Not-Aus ist an'), 10);
+  await gotoTab('Bots');
+  await status.locator('label.switch').click();
+  await until('Not-Aus', async () => (await status.innerText()).includes('Not-Aus: alle Bots stehen'), 10);
   assert.equal(JSON.parse((await storage()).einstellungen!).botsHalted, true, 'Not-Aus gespeichert');
-  assert.ok(await dcaCard.getByRole('button', { name: 'Jetzt prüfen' }).isDisabled(), '„Jetzt prüfen“ gesperrt');
   await shot('36-bots-not-aus');
-  await status.locator('label.switch', { hasText: 'Bots aktiv' }).click();
-  await until('wieder an', async () => (await status.innerText()).includes('Läuft'), 10);
+  assert.ok(await (await openBot(dca.id)).getByRole('button', { name: 'Jetzt prüfen' }).isDisabled(), '„Jetzt prüfen“ gesperrt');
+  await gotoTab('Bots');
+  await status.locator('label.switch').click();
+  await until('wieder an', async () => /\d+ Bots an/.test(await status.innerText()), 10);
   assert.equal(await authCount('Bots wieder einschalten'), 1, 'Einschalten mit Fingerabdruck/PIN');
   assert.equal(JSON.parse((await storage()).einstellungen!).botsHalted, false);
   // orders that are done and a protection that has acted do not count as on, and their cards are short
   const done = (await Promise.all((await savedBots()).map(async (bot) => (await botState(bot.id)).done))).filter(Boolean).length;
   assert.ok(done >= 4, `${done} erledigt`);
-  assert.ok((await status.innerText()).includes(`${15 - done} von ${15 - done} Bots an`) && (await status.innerText()).includes(`${done} erledigt`), await status.innerText());
-  const finished = page.locator('.bots-card.finished');
+  assert.ok((await status.innerText()).includes(`${15 - done} Bots an`), await status.innerText());
+  // the list: who acts with real money, who does not, and the finished ones folded away
+  const groups = page.locator('.bots-group');
+  const titles = await groups.locator('h2').allInnerTexts();
+  assert.deepEqual(titles, ['Mit echtem Geld', 'Ohne echtes Geld', 'Erledigt'], titles.join(' | '));
+  const paper = await groups.nth(1).innerText();
+  assert.match(paper, /sendet nichts[\s\S]*Testmodus/);
+  assert.ok(!/Testmodus|Papier/.test(await groups.first().innerText()), await groups.first().innerText());
+  const finished = page.locator('.bots-row.finished');
   assert.equal(await finished.count(), done);
-  assert.equal(await finished.first().getByRole('button', { name: 'Jetzt prüfen' }).count(), 0);
-  assert.ok(!/Was er tut/i.test(await finished.first().innerText()));
-  await finished.first().locator('summary', { hasText: 'Was er tat' }).click();
-  await until('aufgeklappt', async () => (await finished.first().locator('.bots-explain').isVisible()), 5);
+  assert.equal(await finished.first().isVisible(), false, 'Erledigte sind zugeklappt');
+  assert.ok((await page.evaluate(() => document.querySelector('main')!.scrollHeight)) < 1_600, 'alle Bots auf höchstens zwei Bildschirmen');
+  await page.locator('.bots-finished > summary').click();
+  const doneCard = await openBot((await finished.first().getAttribute('data-id'))!);
+  assert.equal(await doneCard.getByRole('button', { name: 'Jetzt prüfen' }).count(), 0);
+  assert.ok(!/Was er tut/i.test(await doneCard.innerText()));
+  await doneCard.locator('summary', { hasText: 'Was er tat' }).click();
+  await until('aufgeklappt', async () => doneCard.locator('.bots-lines').first().isVisible(), 5);
+  // the phone's back button leads from the page of a bot to the list, then to the overview
+  assert.equal(await page.evaluate(() => (window as any).aeroApp.onBack()), true);
+  await status.waitFor();
+  // the mode is changed on the page of the bot: acting on its own only after a question and fingerprint or PIN
+  {
+    const asked = await authCount('Bot automatisch handeln lassen');
+    const gas = (await savedBots()).find((entry) => entry.kind === 'gas')!;
+    const gasCard = await openBot(gas.id);
+    await gasCard.getByRole('button', { name: 'Automatisch', exact: true }).click();
+    const ask = page.locator('.dialog', { hasText: 'Automatisch handeln?' });
+    assert.match(await ask.innerText(), /Seine Limits: bis [\d.,]+\s\$ je Aktion/);
+    await ask.getByRole('button', { name: 'Abbrechen' }).click();
+    assert.equal((await savedBots()).find((entry) => entry.id === gas.id)!.mode, 'test', 'abgebrochen: bleibt im Testmodus');
+    await gasCard.getByRole('button', { name: 'Automatisch', exact: true }).click();
+    await ask.getByRole('button', { name: 'Ja, automatisch' }).click();
+    await until('Modus gespeichert', async () => (await savedBots()).find((entry) => entry.id === gas.id)!.mode === 'auto', 10);
+    assert.equal(await authCount('Bot automatisch handeln lassen'), asked + 1, 'mit Fingerabdruck/PIN');
+    await gasCard.getByRole('button', { name: 'Testmodus', exact: true }).click();
+    await until('wieder im Testmodus', async () => (await savedBots()).find((entry) => entry.id === gas.id)!.mode === 'test', 10);
+  }
+  await gotoTab('Bots');
   await page.evaluate(() => window.scrollTo(0, 0));
   await shot('37-bots');
-  ok('Not-Aus: ein Schalter hält alle Bots an („Jetzt prüfen“ gesperrt), wieder an nur mit Fingerabdruck/PIN');
+  ok('Not-Aus: ein Schalter hält alle Bots an („Jetzt prüfen“ gesperrt), wieder an nur mit Fingerabdruck/PIN; Liste nach echtem Geld getrennt, Modus auf der Seite des Bots');
 }
 
+// from here on the page as it is without a tap: what the search and the measuring below look at
+await showClosed(true);
 if (process.env.JOBS) await serveJobs(process.env.JOBS, { page, provider, origin: ORIGIN, gotoTab, pageFaults, pageErrors, openEnds });
 
 // ================================================================== how quick the app is with everything in it
 console.log('\n=== Tempo: alle Reiter mit allen Positionen und Bots, Prozessor auf ein Sechstel gebremst ===');
 {
   const cdp = await page.context().newCDPSession(page);
-  const switchTo = (name: string) =>
-    page.evaluate(async (tab) => {
-      const button = [...document.querySelectorAll<HTMLElement>('nav.tabbar [role=tab]')].find((entry) => entry.getAttribute('aria-label') === tab)!;
+  const tab = (name: string) => `nav.tabbar [aria-label="${name}"]`;
+  const switchTo = (selector: string) =>
+    page.evaluate(async (what) => {
+      const button = document.querySelector<HTMLElement>(what)!;
       const start = performance.now();
       // (asked for first: what the page builds after the picture is not part of it)
       const picture = new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
       button.click();
       await picture;
       return performance.now() - start;
-    }, name);
-  const tabs = ['Positionen', 'DEXe', 'Pools', 'Swap', 'Bots', 'Verlauf', 'Einstellungen', 'Übersicht'];
+    }, selector);
+  // each page the way one gets there: by its tab, by the buttons of "Finden" and by those of the overview's head
+  const ways: Record<string, string> = {
+    Positionen: tab('Positionen'),
+    Pools: tab('Finden'),
+    DEXe: '.finder-modes button:last-child',
+    'Pools (wieder)': '.finder-modes button:first-child',
+    Swap: tab('Swap'),
+    Bots: tab('Bots'),
+    'Ein Bot': '.bots-row .bots-open',
+    Übersicht: tab('Übersicht'),
+    Verlauf: '.open-verlauf',
+    zurück: '.back-button',
+    Optionen: '.open-einstellungen',
+  };
+  const tabs = Object.keys(ways);
   const times = new Map<string, number[]>(tabs.map((name) => [name, []]));
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
   if (process.env.PROFILE) {
@@ -6809,7 +6976,8 @@ console.log('\n=== Tempo: alle Reiter mit allen Positionen und Bots, Prozessor a
   }
   for (let round = 0; round < 5; round++) {
     for (const name of tabs) {
-      times.get(name)!.push(await switchTo(name));
+      if (name === 'Bots' && (await page.locator('.back-button').count())) await page.locator('.back-button').click();
+      times.get(name)!.push(await switchTo(ways[name]!));
       await page.locator('main:not([aria-busy])').waitFor();
       await sleep(400);
     }
@@ -6839,18 +7007,22 @@ console.log('\n=== Tresor beim Start nicht lesbar (Keystore noch nicht bereit) =
       });
     }, [key, text]);
   await gotoTab('Bots');
-  const all = await page.locator('.bots-card').count();
+  const all = await page.locator('.bots-row').count();
   // holes in it are mended when it is read: every card is there
   await write(JSON.stringify({ ...JSON.parse(good), history: [null, 5, { at: 1 }], prices: null, failures: null }));
   await page.reload();
   await gotoTab('Bots');
-  assert.deepEqual([await page.locator('.card.broken').count(), await page.locator('.bots-card').count()], [0, all], 'Löcher im Eintrag stören nicht');
+  assert.deepEqual([await page.locator('.broken').count(), await page.locator('.bots-row').count()], [0, all], 'Löcher im Eintrag stören nicht');
   // what no reader can guess: something else where a sentence should be (and the bot rests, so that it stays there)
   await write(JSON.stringify({ ...JSON.parse(good), note: { a: 1 }, retryAt: 4e12, nextAt: 4e12, done: undefined, pending: undefined }));
   await page.reload();
   await gotoTab('Bots');
+  assert.equal(await page.locator('.bots-row').count(), all, 'die Liste ist da');
+  const ill = page.locator(`.bots-row[data-id="${key.slice('bot/'.length)}"]`);
+  if (!(await ill.isVisible())) await page.locator('.bots-finished > summary').click();
+  await ill.locator('.bots-open').click();
   await page.locator('.card.broken').getByText('Dieser Bot lässt sich nicht anzeigen').waitFor();
-  assert.equal(await page.locator('.bots-card').count(), all - 1, 'die anderen Bots sind da');
+  assert.equal(await page.locator('.card.broken').getByRole('button', { name: 'Löschen' }).count(), 1);
   await shot('37b-bot-kaputt');
   assert.match((await storage()).protokoll ?? '', /lässt sich nicht anzeigen\. Es ist nichts verloren[^"]*Technischer Grund: /, 'der Grund steht im Protokoll');
   // the app is started by a payment link: it waits for the balances instead of losing the link
@@ -6873,7 +7045,7 @@ console.log('\n=== Tresor beim Start nicht lesbar (Keystore noch nicht bereit) =
   await shot('70-start-durch-solana-link');
   await sheet.getByRole('button', { name: 'Abbrechen' }).click();
   await gotoTab('Bots');
-  await until('wieder alle Bots', async () => (await page.locator('.bots-card').count()) === all, 20);
+  await until('wieder alle Bots', async () => (await page.locator('.bots-row').count()) === all, 20);
   ok('Ein kaputter Eintrag: seine Karte sagt es und lässt sich löschen, alle anderen Bots und die Reiter bleiben');
 }
 await page.evaluate(() => localStorage.setItem('__tresorKaputt', '1'));
@@ -6886,7 +7058,7 @@ assert.ok(saved[stateKey], 'die Positionsdaten bleiben');
 assert.equal(await page.evaluate(() => (window as any).__bot.enabled), true, 'der Hintergrunddienst bleibt an');
 await page.evaluate(() => localStorage.removeItem('__tresorKaputt'));
 await page.evaluate(() => (window as any).aeroApp.onAlarm());
-await page.getByText('Bot im Hintergrund').waitFor();
+await until('Kopfzeile nach der Erholung', async () => /Bot läuft/.test(await page.locator('.home-account').innerText()), 30);
 // the Solana key was as unreadable: without it the bot would leave the positions there alone until the next start
 assert.ok(unpackKeys(saved.__tresor!).solana, 'Solana-Schlüssel im Tresor');
 await page.locator('section.solana-card').getByRole('button', { name: 'Solana-Adresse kopieren' }).waitFor();
@@ -7156,18 +7328,18 @@ await page.getByText('Conan Money einrichten').waitFor();
   await dialog.getByRole('button', { name: 'Ich habe sie aufgeschrieben' }).click();
   await questions.first().waitFor();
   await answer(true);
-  await page.locator('.account-pill').waitFor({ timeout: 30_000 });
+  await page.locator('.home-account').waitFor({ timeout: 30_000 });
   const keys = unpackKeys((await storage()).__tresor!);
   assert.equal(keys.evm, HDNodeWallet.fromPhrase(phrase.join(' '), undefined, "m/44'/60'/0'/0/0").privateKey, 'Konto 1 wie in MetaMask');
   assert.equal(keys.phrase, phrase.join(' '));
   assert.ok(keys.solana);
   // the next account comes from the same words, without typing anything
-  await page.locator('.account-pill').click();
+  await page.locator('.home-account').click();
   await dialog.getByRole('button', { name: 'Konto hinzufügen' }).click();
   await dialog.getByRole('button', { name: 'Neues Konto anlegen' }).click();
   await page.locator('.side-account').waitFor();
   assert.equal(unpackKeys((await storage()).__tresor!).accounts?.[0]?.evm, HDNodeWallet.fromPhrase(phrase.join(' '), undefined, "m/44'/60'/0'/0/1").privateKey);
-  await page.locator('.account-pill').click();
+  await page.locator('.home-account').click();
   await dialog.getByRole('button', { name: 'Bot-Konto bearbeiten' }).click();
   await dialog.getByRole('button', { name: 'Seed-Phrase anzeigen' }).click();
   await until('Seed-Phrase nach der Bestätigung', async () => (await words()).join(' ') === phrase.join(' '), 10);

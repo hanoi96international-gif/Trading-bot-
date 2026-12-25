@@ -1048,7 +1048,7 @@ export class BotRunner {
     this.busy = true;
     try {
       if (!book.halted) {
-        book.halted = 'Von dir ausgelöst: Der Bot schließt alle Positionen und nimmt kein echtes Geld mehr, bis du es auf seiner Karte wieder erlaubst.';
+        book.halted = 'Von dir ausgelöst: Der Bot schließt alle Positionen und nimmt kein echtes Geld mehr, bis du es auf seiner Seite wieder erlaubst.';
         note(state, { at: Date.now(), test: false, ok: true, text: 'Alle Positionen schließen (von dir ausgelöst).', chainId: HYPERCORE_ID });
       }
       state.pending = undefined;
@@ -1067,7 +1067,7 @@ export class BotRunner {
       state.failures = 0;
       state.lastError = undefined;
       state.note = portfolioNote(bot, book, Date.now(), state.nextAt);
-      return 'Alle Positionen geschlossen. Der Bot nimmt kein echtes Geld mehr, bis du es auf seiner Karte wieder erlaubst.';
+      return 'Alle Positionen geschlossen. Der Bot nimmt kein echtes Geld mehr, bis du es auf seiner Seite wieder erlaubst.';
     } finally {
       this.saveState(id, state);
       this.busy = false;
@@ -4161,7 +4161,7 @@ export class BotRunner {
     if (!book.halted && fall * 100 >= bot.maxDrawdownPercent) {
       book.halted =
         `Das Kapital liegt ${percentText(fall * 100)} unter seinem Höchststand (erlaubt sind ${percentText(bot.maxDrawdownPercent)}). ` +
-        (book.paper ? 'Auf dem Papier verkauft der Bot alles.' : 'Der Bot verkauft alles und nimmt kein echtes Geld mehr, bis du es auf seiner Karte wieder erlaubst.');
+        (book.paper ? 'Auf dem Papier verkauft der Bot alles.' : 'Der Bot verkauft alles und nimmt kein echtes Geld mehr, bis du es auf seiner Seite wieder erlaubst.');
       note(state, { at: now, test: book.paper, paper: book.paper, ok: false, text: `Not-Stopp: ${book.halted}`, chainId: bot.chainId });
       this.tell(bot, `Not-Stopp: ${book.halted}`);
     }
@@ -4302,7 +4302,7 @@ export class BotRunner {
     if (!book.halted && fall * 100 >= bot.maxDrawdownPercent) {
       book.halted =
         `Das Kapital liegt ${percentText(fall * 100)} unter seinem Höchststand (erlaubt sind ${percentText(bot.maxDrawdownPercent)}). ` +
-        (book.paper ? 'Auf dem Papier schließt der Bot alle Positionen.' : 'Der Bot schließt alle Positionen und nimmt kein echtes Geld mehr, bis du es auf seiner Karte wieder erlaubst.');
+        (book.paper ? 'Auf dem Papier schließt der Bot alle Positionen.' : 'Der Bot schließt alle Positionen und nimmt kein echtes Geld mehr, bis du es auf seiner Seite wieder erlaubst.');
       note(state, { at: now, test: book.paper, paper: book.paper, ok: false, text: `Not-Stopp: ${book.halted}`, chainId: HYPERCORE_ID });
       this.tell(bot, `Not-Stopp: ${book.halted}`);
     }

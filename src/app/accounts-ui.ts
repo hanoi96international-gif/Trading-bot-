@@ -6,6 +6,7 @@ import { type Child, append, clear, h, money, shortAddress, time } from './dom.t
 import { chainLabel } from '../chains.ts';
 import { icon } from './icons.ts';
 import { tokenAvatar } from './logos.ts';
+import { quickButton } from './rows.ts';
 import type { KeyValueStorage } from './platform.ts';
 import type { Trader } from './trader.ts';
 import { WalletHistory } from './wallet-history.ts';
@@ -58,6 +59,8 @@ export interface AccountsHooks {
   send(purse: Purse): void;
   /** Opens the swap form for the chosen account. */
   swap(): void;
+  /** Opens the camera for a payment code; undefined: the device has none. */
+  scan?(): void;
   browser(): void;
   /** Another account was chosen: the page is drawn from the top. */
   switched(): void;
@@ -95,19 +98,6 @@ export class AccountsView {
     return [all.map((account) => [account.address, account.name]), purse && [purse.account.address, purse.loading, purse.balances?.updatedAt, purse.history.list().length, purse.history.list()[0]?.status]];
   }
 
-  /** The account in the header: its name and address, a tap shows all. */
-  pill(): HTMLElement | null {
-    const active = this.hooks.accounts.active();
-    if (!active) return null;
-    return h(
-      'button',
-      { class: 'address-pill account-pill', type: 'button', title: 'Konten', 'aria-label': `Konto ${active.name}, wechseln`, onclick: () => this.listDialog() },
-      h('span', { class: 'account-dot', 'data-initial': active.name.slice(0, 1).toUpperCase() }),
-      h('span', { class: 'account-pill-text' }, h('span', { class: 'account-pill-name' }, active.name), h('span', { class: 'account-pill-address' }, shortAddress(active.address))),
-      icon('down'),
-    );
-  }
-
   /** The wallet card of a further account. */
   card(purse: Purse): HTMLElement {
     const side = purse as SidePurse;
@@ -116,11 +106,9 @@ export class AccountsView {
     const failed = !balances && side.failedAt > 0;
     const unread = failed ? '–' : '…';
     const total = balances && shownTotal(balances, (token) => this.hooks.isHidden(token));
-    const quick = (name: 'down' | 'up' | 'swap' | 'globe', label: string, onclick: () => void) =>
-      h('button', { type: 'button', class: `quick quick-${name}`, onclick }, h('span', { class: 'quick-icon' }, icon(name)), h('span', { class: 'quick-label' }, label));
     return h(
       'section',
-      { class: 'card wallet-card side-account' },
+      { class: 'wallet-card side-account' },
       h(
         'div',
         { class: 'wallet-head' },
@@ -132,44 +120,51 @@ export class AccountsView {
       h(
         'div',
         { class: 'quick-actions' },
-        quick('down', 'Empfangen', () => this.hooks.receive(side.account.address, side.account)),
-        quick('up', 'Senden', () => this.hooks.send(side)),
-        quick('swap', 'Tauschen', () => this.hooks.swap()),
-        quick('globe', 'Browser', () => this.hooks.browser()),
+        quickButton('down', 'Empfangen', () => this.hooks.receive(side.account.address, side.account)),
+        quickButton('up', 'Senden', () => this.hooks.send(side)),
+        this.hooks.scan ? quickButton('scan', 'Scannen', () => this.hooks.scan!()) : quickButton('swap', 'Tauschen', () => this.hooks.swap()),
+        quickButton('globe', 'Browser', () => this.hooks.browser()),
       ),
-      balances && !balances.tokens.some((token) => token.amount > 0n) && !side.loading
-        ? h('p', { class: 'small muted' }, 'Noch kein Guthaben auf den gelesenen Chains.')
-        : h(
-            'ul',
-            { class: 'wallet-tokens' },
-            ...(balances?.tokens ?? []).filter((token) => !this.hooks.isHidden(token)).map((token) =>
-              h(
-                'li',
-                { class: 'wallet-token opens', role: 'button', 'aria-label': `${token.symbol} auf ${chainLabel(token.chainId)}`, onclick: () => this.hooks.openToken(side, token) },
-                tokenAvatar(token.symbol, token.chainId, token.address),
-                h('span', { class: 'wallet-symbol' }, h('strong', {}, token.symbol), h('span', { class: 'small muted' }, chainLabel(token.chainId))),
+      h(
+        'section',
+        { class: 'card tokens-card' },
+        h('div', { class: 'card-head' }, h('h2', {}, 'Token')),
+        balances && !balances.tokens.some((token) => token.amount > 0n) && !side.loading
+          ? h('p', { class: 'small muted' }, 'Noch kein Guthaben auf den gelesenen Chains.')
+          : h(
+              'ul',
+              { class: 'wallet-tokens' },
+              ...(balances?.tokens ?? []).filter((token) => !this.hooks.isHidden(token)).map((token) =>
                 h(
-                  'span',
-                  { class: 'wallet-values' },
-                  h('span', { class: 'wallet-usd' }, token.usd === undefined ? '–' : money(token.usd)),
-                  h('span', { class: 'wallet-amount small muted' }, formatAmount(token.amount, token.decimals)),
+                  'li',
+                  { class: 'wallet-token opens', role: 'button', 'aria-label': `${token.symbol} auf ${chainLabel(token.chainId)}`, onclick: () => this.hooks.openToken(side, token) },
+                  tokenAvatar(token.symbol, token.chainId, token.address),
+                  h('span', { class: 'wallet-symbol' }, h('strong', {}, token.symbol), h('span', { class: 'small muted' }, chainLabel(token.chainId))),
+                  h(
+                    'span',
+                    { class: 'wallet-values' },
+                    h('span', { class: 'wallet-usd' }, token.usd === undefined ? '–' : money(token.usd)),
+                    h('span', { class: 'wallet-amount small muted' }, formatAmount(token.amount, token.decimals)),
+                  ),
                 ),
               ),
             ),
-          ),
-      this.hooks.tokenLinks(side),
-      balances?.failed.length ? h('p', { class: 'small warning' }, `Nicht erreichbar: ${balances.failed.join(', ')}`) : null,
-      h('p', { class: 'small muted' }, 'Ein reines Wallet-Konto auf den EVM-Chains: Kein Bot fasst es an. Positionen, Bots, Solana und HyperCore gehören zum Bot-Konto.'),
+        this.hooks.tokenLinks(side),
+        balances?.failed.length ? h('p', { class: 'small warning' }, `Nicht erreichbar: ${balances.failed.join(', ')}`) : null,
+        h('p', { class: 'small muted' }, 'Ein reines Wallet-Konto auf den EVM-Chains: Kein Bot fasst es an. Positionen, Bots, Solana und HyperCore gehören zum Bot-Konto.'),
+      ),
     );
   }
 
-  /** All accounts, to choose from, and the ways to more. */
-  listDialog(): void {
+  /** All accounts, to choose from, and the ways to more. `above`: what stands over them (the bot's switch). */
+  listDialog(above: Child[] = []): void {
     const { accounts } = this.hooks;
     const active = accounts.active()?.address;
     this.hooks.openDialog(
-      'Konten',
+      above.length ? 'Bot und Konten' : 'Konten',
       [
+        ...above,
+        above.length ? h('h3', {}, 'Konten') : null,
         h(
           'ul',
           { class: 'accounts-list' },

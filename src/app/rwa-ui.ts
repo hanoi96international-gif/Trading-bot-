@@ -42,6 +42,7 @@ import { type FundPool, fundPools, fundsListed, sp500Funds, worldAsked } from '.
 import { ETF_POOL_MIN_TVL, ETF_POOL_SMALL_TVL, type EarningPool, type FinderPool, WINDOW_NAMES, earningPools, isGamble, shownWindow, tokensOf } from '../pools.ts';
 import { feeStrips } from './hook-fee-ui.ts';
 import { append, h, num, percent, scrollPage } from './dom.ts';
+import { headButton, moreSection } from './position-card.ts';
 import { later } from './stages.ts';
 import { FilterPanel, finderField, finderPick, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
 import { icon } from './icons.ts';
@@ -241,7 +242,31 @@ export class EtfView {
     const sortLabels: Record<RwaSort, string> = { liquidity: 'Liquidität', apr: 'APR', volume: 'Volumen', marketcap: 'Marktwert', name: 'Name' };
     const current = filter.sort ?? 'liquidity';
     const more = this.panel.parts(
-      filter.issuer ? [{ label: `Emittent ${RWA_ISSUERS[filter.issuer].name}`, clear: () => set({ issuer: undefined }) }] : [],
+      [
+        ...(filter.issuer ? [{ label: `Emittent ${RWA_ISSUERS[filter.issuer].name}`, clear: () => set({ issuer: undefined }) }] : []),
+        ...(filter.provider ? [{ label: filter.provider, clear: () => set({ provider: undefined }) }] : []),
+        ...(filter.tradableOnly ? [{ label: 'Handelbar', clear: () => set({ tradableOnly: false }) }] : []),
+        ...(filter.withYield ? [{ label: 'Mit Ertrag', clear: () => set({ withYield: false }) }] : []),
+      ],
+      chips,
+      h(
+        'div',
+        { class: 'finder-picks' },
+        finderPick(
+          'Fonds',
+          icon('layers'),
+          filter.provider ?? '',
+          [['', 'Alle Fonds'], ...providers.map((provider): [string, string] => [provider, provider])],
+          (provider) => set({ provider: provider || undefined }),
+        ),
+      ),
+      sortBar<RwaSort>({
+        sorts: (Object.keys(sortLabels) as RwaSort[]).map((sort): [RwaSort, string, string] => [sort, sortLabels[sort], sortNames[sort]]),
+        current,
+        ascending: Boolean(filter.ascending),
+        onSort: (sort) => set({ sort, ascending: sort === 'name' }),
+        onTurn: () => set({ ascending: !filter.ascending }),
+      }),
       h(
         'div',
         { class: 'pool-filters' },
@@ -261,12 +286,12 @@ export class EtfView {
       state.error ? h('p', { class: 'alert warn small' }, state.error) : null,
       stocks.error ? h('p', { class: 'alert warn small' }, stocks.error) : null,
       more.panel,
-      chips,
       groups,
       filter.group === 'world' ? h('p', { class: 'alert info small etf-world-note' }, RWA_WORLD_NOTE) : null,
       h(
         'div',
         { class: 'finder-picks' },
+        finderPick('Reihenfolge', icon('sort'), current === 'liquidity' ? '' : current, (Object.keys(sortLabels) as RwaSort[]).map((sort): [string, string] => [sort === 'liquidity' ? '' : sort, sortNames[sort]]), (sort) => set({ sort: (sort || 'liquidity') as RwaSort, ascending: sort === 'name' })),
         finderPick(
           'Chain',
           filter.chain && chainLogoUrl(filter.chain) ? inlineLogo(chainLogoUrl(filter.chain)) : icon('globe'),
@@ -274,21 +299,7 @@ export class EtfView {
           [['', 'Alle Chains'], ...chains.map((chain): [string, string] => [chain, placeLabel(chain)])],
           (chain) => set({ chain: chain || undefined }),
         ),
-        finderPick(
-          'Fonds',
-          icon('layers'),
-          filter.provider ?? '',
-          [['', 'Alle Fonds'], ...providers.map((provider): [string, string] => [provider, provider])],
-          (provider) => set({ provider: provider || undefined }),
-        ),
       ),
-      sortBar<RwaSort>({
-        sorts: (Object.keys(sortLabels) as RwaSort[]).map((sort): [RwaSort, string, string] => [sort, sortLabels[sort], sortNames[sort]]),
-        current,
-        ascending: Boolean(filter.ascending),
-        onSort: (sort) => set({ sort, ascending: sort === 'name' }),
-        onTurn: () => set({ ascending: !filter.ascending }),
-      }),
       more.chips,
       this.results(),
       h('p', { class: 'small muted finder-state' }, this.stateLine()),
@@ -466,31 +477,11 @@ export class EtfView {
 
   private topPool({ token, pool, apr, stable }: FundPool): HTMLElement {
     const key = pool.tickSpacing ? `CL${pool.tickSpacing}` : pool.fee ? `${num(pool.fee / 10_000, 2)}\u00a0%` : '';
-    const tag = (text: string, className = '') => h('span', { class: `etf-pool-tag small${className}` }, text);
-    return h(
-      'li',
-      { class: 'etf-top-pool', 'data-key': `top-${pool.id}` },
+    const more = moreSection(`etf-top-${pool.id}`, () => [
       h(
-        'div',
-        { class: 'etf-top-main' },
-        pairLogos(tokensOf(pool.pair), 'small', pool.chainId, pool.tokens),
-        h(
-          'div',
-          { class: 'etf-top-name' },
-          h('strong', {}, token.name),
-          h('span', { class: 'small muted' }, [pool.pair, pool.dex, key, pool.chainId && !pool.solana ? chainLabel(pool.chainId) : pool.chain].filter(Boolean).join(' · ')),
-        ),
-        h('div', { class: 'etf-top-apr' }, h('strong', { class: 'good' }, percent(apr)), h('span', { class: 'small muted' }, `APR ${WINDOW_NAMES[shownWindow(pool, '30d')]}`)),
-      ),
-      ...feeStrips(pool),
-      h(
-        'div',
-        { class: 'etf-top-foot' },
-        h('span', { class: 'small muted' }, `TVL ${compact(pool.tvlUsd)}`),
-        stable ? tag('mit Stablecoin') : null,
-        pool.tvlUsd < ETF_POOL_SMALL_TVL ? tag('kleiner Pool', ' warn') : null,
-        isGamble(pool) ? tag('schwankt stark', ' warn') : null,
-        token.leverage !== undefined ? tag('gehebelt', ' warn') : null,
+        'p',
+        { class: 'small muted' },
+        [pool.pair, pool.dex, key, pool.chainId && !pool.solana ? chainLabel(pool.chainId) : pool.chain, `TVL ${compact(pool.tvlUsd)}`].filter(Boolean).join(' · '),
       ),
       h(
         'div',
@@ -503,6 +494,26 @@ export class EtfView {
         ),
         h('button', { type: 'button', class: 'secondary small-button etf-top-open', 'aria-label': `Pool ${pool.pair} öffnen`, onclick: () => this.hooks.openPool(pool) }, 'Zum Pool'),
       ),
+    ]);
+    const warnings = [pool.tvlUsd < ETF_POOL_SMALL_TVL ? 'kleiner Pool' : '', isGamble(pool) ? 'schwankt stark' : '', token.leverage !== undefined ? 'gehebelt' : ''].filter(Boolean);
+    return h(
+      'li',
+      { class: 'etf-top-pool', 'data-key': `top-${pool.id}` },
+      headButton(
+        more.button,
+        { class: 'pool-head' },
+        h('span', { class: 'pool-logos' }, pairLogos(tokensOf(pool.pair), 'small', pool.chainId, pool.tokens, undefined, pool.solana ? 'solana' : pool.chainId)),
+        h(
+          'div',
+          { class: 'pool-name etf-top-name' },
+          h('strong', {}, token.name),
+          h('span', { class: 'small muted pool-venue-text' }, `${compact(pool.tvlUsd)} · ${pool.pair}${stable ? ', mit Stablecoin' : ''} · ${pool.dex}`),
+        ),
+        h('div', { class: 'pool-apr etf-top-apr' }, h('strong', {}, percent(apr)), h('span', { class: 'small muted' }, `APR ${WINDOW_NAMES[shownWindow(pool, '30d')]}`)),
+      ),
+      ...feeStrips(pool),
+      warnings.length ? h('p', { class: 'small warning pool-note' }, `Vorsicht: ${warnings.join(', ')}`) : null,
+      more.body,
     );
   }
 
@@ -890,27 +901,7 @@ export class EtfView {
           : null,
       ),
     );
-    return h(
-      'li',
-      // the key keeps an opened note with its token when the list is sorted anew (page-memory.ts)
-      { class: 'etf', 'data-key': token.id },
-      h(
-        'div',
-        { class: 'pool-head' },
-        h('span', { class: 'pool-logos' }, tokenAvatar(token.symbol, place, place === RWA_SOLANA ? undefined : best?.address, rwaLogoUrl(token) ?? assetLogoUrl(token.ticker), true, isShare(token))),
-        h(
-          'div',
-          { class: 'pool-name' },
-          h('div', { class: 'pool-pair' }, h('strong', {}, token.symbol), h('span', { class: 'fee-pill' }, RWA_KIND_NAMES[token.kind]), token.leverage !== undefined ? h('span', { class: 'fee-pill etf-lever-pill' }, 'Gehebelt') : null),
-          h('div', { class: 'pool-venue small muted' }, h('span', { class: 'pool-venue-text' }, token.name)),
-        ),
-        h(
-          'div',
-          { class: 'pool-apr' },
-          h('strong', {}, price !== undefined ? usd(price) : '–'),
-          h('span', { class: 'small muted' }, price !== undefined ? 'Kurs' : 'kein Kurs'),
-        ),
-      ),
+    const more = moreSection(`etf-${token.id}`, () => [
       h(
         'div',
         { class: 'pool-stats' },
@@ -921,8 +912,6 @@ export class EtfView {
         stat(issuer.fund ? 'Folgt' : 'Art', token.basket ? 'Korb' : (token.ticker ?? RWA_KIND_NAMES[token.kind])),
         token.provider ? stat('Fonds', token.provider) : stat('Chains', num(token.chains.length + (token.solana ? 1 : 0), 0)),
       ),
-      token.leverage !== undefined ? h('p', { class: 'small etf-lever' }, icon('info'), leverageNote(token.leverage)) : null,
-      issuer.warning ? h('p', { class: 'small etf-lever etf-warning' }, icon('info'), issuer.warning) : null,
       token.basket ? this.basketLine(token) : null,
       token.formerly ? h('p', { class: 'small muted etf-renamed' }, `Früher ${token.formerly}: Name und Ticker hat der Anbieter geändert.`) : null,
       chainRows.length ? h('ul', { class: 'etf-markets', 'aria-label': 'Chains' }, ...chainRows) : null,
@@ -997,6 +986,32 @@ export class EtfView {
           issuer.url ? h('button', { type: 'button', class: 'link', onclick: () => this.hooks.openUrl(issuer.url!) }, issuer.name) : null,
         ),
       ),
+    ]);
+    return h(
+      'li',
+      // the key keeps an opened note with its token when the list is sorted anew (page-memory.ts)
+      { class: 'etf', 'data-key': token.id },
+      headButton(
+        more.button,
+        { class: 'pool-head' },
+        h('span', { class: 'pool-logos' }, tokenAvatar(token.symbol, place, place === RWA_SOLANA ? undefined : best?.address, rwaLogoUrl(token) ?? assetLogoUrl(token.ticker), true, isShare(token))),
+        h(
+          'div',
+          { class: 'pool-name' },
+          h('div', { class: 'pool-pair' }, h('strong', {}, token.symbol), h('span', { class: 'fee-pill' }, RWA_KIND_NAMES[token.kind]), token.leverage !== undefined ? h('span', { class: 'fee-pill etf-lever-pill' }, 'Gehebelt') : null),
+          h('div', { class: 'pool-venue small muted' }, h('span', { class: 'pool-venue-text' }, token.name)),
+        ),
+        h(
+          'div',
+          { class: 'pool-apr' },
+          h('strong', {}, price !== undefined ? usd(price) : '–'),
+          h('span', { class: 'small muted' }, price === undefined ? 'kein Kurs' : entry.liquidityUsd > 0 ? `${compact(entry.liquidityUsd)} im Pool` : solana?.traders ? 'über Händler' : 'nicht handelbar'),
+        ),
+      ),
+      // what makes it dangerous stays in sight
+      token.leverage !== undefined ? h('p', { class: 'small etf-lever' }, icon('info'), leverageNote(token.leverage)) : null,
+      issuer.warning ? h('p', { class: 'small etf-lever etf-warning' }, icon('info'), issuer.warning) : null,
+      more.body,
     );
   }
 }

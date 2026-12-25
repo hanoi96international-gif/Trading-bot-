@@ -124,9 +124,9 @@ export function resultBox(result: PositionResult | undefined, options: { running
   );
 }
 
-/** One line for a short list: "+12,34 $ (+1,2 %)". */
-export function pnlLine(result: PositionResult | undefined, className: string): HTMLElement | null {
+/** Only the amount, where the room is small: "+12,34 $". */
+export function gainLine(result: PositionResult | undefined, className: string): HTMLElement | null {
   const total = result?.pnl.find((entry) => entry.key === 'gesamt');
   if (!result || !total) return null;
-  return h('span', { class: `small ${className} ${signClass(total.amount)}` }, `${money(total.amount, result.unit, true)} (${percent(total.percent, true)})`);
+  return h('span', { class: `small ${className} ${signClass(total.amount)}` }, money(total.amount, result.unit, true));
 }

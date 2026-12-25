@@ -73,6 +73,7 @@ import { sleep } from '../timers.ts';
 import type { ApiRequest } from './device.ts';
 import { exactInput, type Child, dateTime, h, money } from './dom.ts';
 import type { LogBuffer } from './engine.ts';
+import type { HomeToken } from './home-tokens.ts';
 import { tokenAvatar } from './logos.ts';
 import { type TxWatch, approveCalls, sendAndWait } from './tx.ts';
 import { shareButtons, shareOf } from './position-card.ts';
@@ -361,52 +362,36 @@ export class HyperCoreView {
   // ------------------------------------------------------------------ wallet card
 
   /** Rows of the wallet card's token list: the tokens on HyperCore (a tap opens the swap on HyperCore). */
-  walletItems(): { usd?: number; element: HTMLElement }[] {
+  walletItems(): HomeToken[] {
     this.refresh();
-    const perp = this.perp && this.perp.accountValue > 0 ? this.perp : undefined;
-    const perpRow = perp
-      ? [
-          {
-            usd: perp.accountValue,
-            element: h(
-              'li',
-              { class: 'wallet-token wallet-core wallet-perps', onclick: () => this.hooks.openBridge() },
-              tokenAvatar('USDC', HYPERCORE_ID),
-              h('span', { class: 'wallet-symbol' }, h('strong', {}, 'USDC'), h('span', { class: 'small muted' }, 'HyperCore Perps')),
-              h('span', { class: 'wallet-values' }, h('span', { class: 'wallet-usd' }, money(perp.accountValue)), h('span', { class: 'wallet-amount small muted' }, num(perp.accountValue, 6))),
-            ),
-          },
-        ]
-      : [];
-    const vaultRows = this.vaults.map((vault) => ({
-      usd: vault.equity,
-      element: h(
-        'li',
-        { class: 'wallet-token wallet-core wallet-hl-vault', onclick: () => this.hooks.openBridge() },
-        tokenAvatar('USDC', HYPERCORE_ID),
-        h('span', { class: 'wallet-symbol' }, h('strong', {}, 'USDC'), h('span', { class: 'small muted' }, vault.vault === HLP_VAULT ? 'Hyperliquid HLP' : 'Hyperliquid Vault')),
-        h('span', { class: 'wallet-values' }, h('span', { class: 'wallet-usd' }, money(vault.equity)), h('span', { class: 'wallet-amount small muted' }, num(vault.equity, 6))),
+    // what lies in the Perps account or a vault is not free: lines of their own, never added to the USDC of the chains
+    const bound = (place: string, className: string, amount: number): HomeToken => ({
+      symbol: 'USDC',
+      place,
+      amount,
+      usd: amount,
+      avatar: (badge) => tokenAvatar('USDC', HYPERCORE_ID, undefined, undefined, badge),
+      open: () => this.hooks.openBridge(),
+      className: `wallet-core ${className}`,
+      key: `hypercore:${place}`,
+    });
+    return [
+      ...this.holdings().map(
+        (holding): HomeToken => ({
+          symbol: holding.coin,
+          place: 'HyperCore',
+          amount: holding.amount,
+          usd: holding.usd,
+          coin: holding.coin === 'USDC' ? 'USDC' : undefined,
+          avatar: (badge) => tokenAvatar(holding.coin, HYPERCORE_ID, undefined, undefined, badge),
+          open: () => this.hooks.openSwap(),
+          className: 'wallet-core',
+          key: `hypercore:${holding.coin}`,
+        }),
       ),
-    }));
-    return [...this.coreItems(), ...perpRow, ...vaultRows];
-  }
-
-  private coreItems(): { usd?: number; element: HTMLElement }[] {
-    return this.holdings().map((holding) => ({
-      usd: holding.usd,
-      element: h(
-        'li',
-        { class: 'wallet-token wallet-core', onclick: () => this.hooks.openSwap() },
-        tokenAvatar(holding.coin, HYPERCORE_ID),
-        h('span', { class: 'wallet-symbol' }, h('strong', {}, holding.coin), h('span', { class: 'small muted' }, 'HyperCore')),
-        h(
-          'span',
-          { class: 'wallet-values' },
-          h('span', { class: 'wallet-usd' }, holding.usd === undefined ? '–' : money(holding.usd)),
-          h('span', { class: 'wallet-amount small muted' }, num(holding.amount, 8)),
-        ),
-      ),
-    }));
+      ...(this.perp && this.perp.accountValue > 0 ? [bound('HyperCore Perps', 'wallet-perps', this.perp.accountValue)] : []),
+      ...this.vaults.map((vault) => bound(vault.vault === HLP_VAULT ? 'Hyperliquid HLP' : 'Hyperliquid Vault', 'wallet-hl-vault', vault.equity)),
+    ];
   }
 
   /**

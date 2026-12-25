@@ -17,6 +17,7 @@ import { parseSeedPhrase } from '../wallet.ts';
 import { type Child, amount as amountText, h, money, percent, shortAddress, time } from './dom.ts';
 import type { LogBuffer } from './engine.ts';
 import { compactDollars } from './apy-chart.ts';
+import type { HomeToken } from './home-tokens.ts';
 import { icon } from './icons.ts';
 import { type Scanned, readLink } from './payment-link.ts';
 import { plainLine } from '../readable.ts';
@@ -41,6 +42,11 @@ import {
 import type { WorthToken } from './worth-history.ts';
 
 export const SOLSCAN = 'https://solscan.io';
+/** Issued by the same company on every chain: one line in the list of tokens, by their mint (never by their name). */
+const SAME_COINS = new Map([
+  [USDC_MINT, 'USDC'],
+  [USDT_MINT, 'USDT'],
+]);
 
 /** An NFT (a position of Orca or Raydium and the like: one unit, no decimals, no price): not a token to send or swap. */
 export function isNft(holding: SolanaHolding): boolean {
@@ -208,9 +214,9 @@ function baseChoices(): Choice[] {
   return out;
 }
 
-function solanaAvatar(symbol: string, logoUrl?: string): HTMLElement {
+function solanaAvatar(symbol: string, logoUrl?: string, withChain = true): HTMLElement {
   const avatar = tokenAvatar(symbol, undefined, undefined, logoUrl, false);
-  const badge = chainLogoUrl('solana');
+  const badge = withChain ? chainLogoUrl('solana') : undefined;
   if (badge) {
     const img = document.createElement('img');
     img.className = 'chain-badge';
@@ -641,75 +647,42 @@ export class SolanaView {
     setTimeout(() => this.refresh(), 0);
     const address = this.wallet.address;
     const balances = this.balances;
-    const quick = (name: Parameters<typeof icon>[0], label: string, onclick: () => void) =>
-      h('button', { type: 'button', class: `quick quick-${name}`, onclick }, h('span', { class: 'quick-icon' }, icon(name)), h('span', { class: 'quick-label' }, label));
-    const rows = h('ul', { class: 'wallet-tokens solana-tokens' });
     const nfts = (balances?.holdings ?? []).filter(isNft).length;
-    const inPositions = this.positions.totalUsd();
-    for (const holding of balances?.holdings ?? []) {
-      if ((holding.mint !== NATIVE_SOL && holding.amount === 0n) || isNft(holding)) continue;
-      rows.appendChild(
-        h(
-          'li',
-          { class: 'wallet-token solana-token', 'data-key': holding.mint },
-          solanaAvatar(holding.symbol, holding.logoUrl),
-          h(
-            'span',
-            { class: 'wallet-symbol' },
-            h('strong', {}, holding.symbol),
-            h('span', { class: 'small muted' }, holding.verified ? 'Solana' : 'Solana · nicht geprüft'),
-          ),
-          h(
-            'span',
-            { class: 'wallet-values' },
-            h('span', { class: 'wallet-usd' }, holding.usd === undefined ? '–' : money(holding.usd)),
-            h('span', { class: 'wallet-amount small muted' }, amountText(holding.uiAmount)),
-          ),
-        ),
-      );
-    }
     const state = this.loading ? 'liest …' : balances ? `Stand ${time(balances.updatedAt)}${balances.pricedAt !== undefined ? `, Kurse von ${time(balances.pricedAt)}` : ''}` : '';
+    // its tokens stand in the list of all tokens (homeTokens), its positions with the others: here is what only Solana has
     return h(
       'section',
       { class: 'card solana-card' },
-      h('div', { class: 'wallet-head' }, h('span', { class: 'label logo-line' }, inlineLogo(chainLogoUrl('solana')) ?? '', 'Solana'), h('span', { class: 'small muted' }, state)),
-      h(
-        'button',
-        {
-          type: 'button',
-          class: 'address-pill solana-address',
-          'aria-label': 'Solana-Adresse kopieren',
-          onclick: () => {
-            this.hooks.copyText(address);
-            this.hooks.toast('Solana-Adresse kopiert.');
-          },
-        },
-        icon('copy'),
-        shortAddress(address),
-      ),
-      h('div', { class: 'wallet-total solana-total' }, balances ? (balances.unpriced ? '–' : money(balances.totalUsd)) : this.loadError ? '–' : '…'),
-      balances?.unpriced ? h('p', { class: 'small warning' }, 'Kurse gerade nicht lesbar: Deine Token sind da, nur ihr Wert in Dollar fehlt.') : null,
       h(
         'div',
-        { class: 'quick-actions' },
-        quick('down', 'Empfangen', () => this.receiveDialog()),
-        quick('up', 'Senden', () => this.hooks.send()),
-        quick('swap', 'Tauschen', () => this.hooks.openSwap()),
-        quick('bridge', 'Bridge', () => this.hooks.openBridge()),
+        { class: 'card-head' },
+        h('h2', { class: 'logo-line' }, inlineLogo(chainLogoUrl('solana')) ?? '', 'Solana'),
+        h('span', { class: 'solana-total' }, balances ? (balances.unpriced ? '–' : money(balances.totalUsd)) : this.loadError ? '–' : '…'),
       ),
+      h(
+        'div',
+        { class: 'row space solana-line' },
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'address-pill solana-address',
+            'aria-label': 'Solana-Adresse kopieren',
+            onclick: () => {
+              this.hooks.copyText(address);
+              this.hooks.toast('Solana-Adresse kopiert.');
+            },
+          },
+          shortAddress(address),
+          icon('copy'),
+        ),
+        h('span', { class: 'small muted' }, state),
+      ),
+      balances?.unpriced ? h('p', { class: 'small warning' }, 'Kurse gerade nicht lesbar: Deine Token sind da, nur ihr Wert in Dollar fehlt.') : null,
       this.loadError ? h('p', { class: 'small warning' }, `Solana nicht erreichbar: ${this.loadError}`) : null,
-      rows,
       this.stakingRow(),
       this.lendingRow(),
-      inPositions > 0 || nfts
-        ? h(
-            'p',
-            { class: 'small muted solana-nfts' },
-            inPositions > 0 ? `In Positionen: ${money(inPositions)}` : '',
-            inPositions > 0 && nfts ? ' · ' : '',
-            nfts ? `${nfts} ${nfts === 1 ? 'NFT' : 'NFTs'} (Positionen stehen im Reiter Positionen)` : '',
-          )
-        : null,
+      nfts ? h('p', { class: 'small muted solana-nfts' }, `${nfts} ${nfts === 1 ? 'NFT' : 'NFTs'} (Positionen stehen im Reiter Positionen)`) : null,
       h(
         'details',
         { class: 'solana-more' },
@@ -722,6 +695,59 @@ export class SolanaView {
           h('button', { type: 'button', class: 'secondary danger', onclick: () => void this.removeDialog() }, 'Solana-Wallet entfernen'),
         ),
       ),
+    );
+  }
+
+  /** Its tokens for the list of all tokens on the overview. */
+  homeTokens(): HomeToken[] {
+    if (!this.wallet) return [];
+    return (this.balances?.holdings ?? [])
+      .filter((holding) => (holding.mint === NATIVE_SOL || holding.amount > 0n) && !isNft(holding))
+      .map((holding) => ({
+        symbol: holding.symbol,
+        place: 'Solana',
+        amount: holding.uiAmount,
+        usd: holding.usd,
+        coin: SAME_COINS.get(holding.mint),
+        note: holding.verified ? undefined : 'nicht geprüft',
+        avatar: (badge) => solanaAvatar(holding.symbol, holding.logoUrl, badge),
+        open: () => this.tokenDialog(holding),
+        className: 'solana-token',
+        key: holding.mint,
+      }));
+  }
+
+  /** One token of the Solana wallet: what is held and what one can do with it. */
+  private tokenDialog(holding: SolanaHolding): void {
+    // what one gets for it unless another is chosen in the form
+    const into = SOLANA_DOLLARS.has(holding.mint) ? { mint: NATIVE_SOL, symbol: 'SOL' } : { mint: USDC_MINT, symbol: 'USDC' };
+    const page = holding.mint === NATIVE_SOL ? `account/${this.wallet!.address}` : `token/${holding.mint}`;
+    const quick = (name: Parameters<typeof icon>[0], label: string, onclick: () => void) =>
+      h('button', { type: 'button', class: `quick quick-${name}`, onclick }, h('span', { class: 'quick-icon' }, icon(name)), h('span', { class: 'quick-label' }, label));
+    this.hooks.openDialog(
+      `${holding.symbol} auf Solana`,
+      [
+        h(
+          'div',
+          { class: 'token-head' },
+          solanaAvatar(holding.symbol, holding.logoUrl),
+          h('div', { class: 'token-holding' }, h('strong', {}, `${amountText(holding.uiAmount)} ${holding.symbol}`), h('span', { class: 'muted' }, holding.usd === undefined ? 'Wert unbekannt' : `≈ ${money(holding.usd)}`)),
+        ),
+        holding.verified ? null : h('p', { class: 'small warning' }, 'Jupiter hat diesen Token nicht geprüft. Geschenkte Token sind oft Betrug: Öffne keine Webseite, die im Namen steht.'),
+        h(
+          'div',
+          { class: 'quick-actions token-actions' },
+          quick('up', 'Senden', () => this.sendDialog(undefined, holding.mint)),
+          quick('swap', 'Tauschen', () => this.hooks.openSwap({ ...into, pay: holding.mint })),
+        ),
+      ],
+      'Auf Solscan',
+      () => {
+        this.hooks.openUrl(`${SOLSCAN}/${page}`);
+        return false;
+      },
+      undefined,
+      'Schließen',
     );
   }
 
@@ -990,7 +1016,7 @@ export class SolanaView {
     );
   }
 
-  private receiveDialog(): void {
+  receiveDialog(): void {
     const address = this.wallet?.address;
     if (!address) return;
     this.hooks.openDialog(
@@ -1014,7 +1040,7 @@ export class SolanaView {
   }
 
   /** `request`: a scanned address or payment link (Solana Pay). It only fills in the form. */
-  sendDialog(request?: SolanaPayRequest): void {
+  sendDialog(request?: SolanaPayRequest, mint?: string): void {
     const wallet = this.wallet;
     if (!wallet) {
       if (request) this.hooks.toast('Das ist eine Solana-Adresse. Richte zuerst die Solana-Wallet ein (Übersicht, Karte „Solana“).', true);
@@ -1027,7 +1053,7 @@ export class SolanaView {
       return;
     }
     // (a payment request without a token wants SOL, a plain address leaves the choice)
-    const wanted = request && !request.plain ? holdings.findIndex((holding) => holding.mint === (request.token ?? NATIVE_SOL)) : 0;
+    const wanted = mint !== undefined ? holdings.findIndex((holding) => holding.mint === mint) : request && !request.plain ? holdings.findIndex((holding) => holding.mint === (request.token ?? NATIVE_SOL)) : 0;
     const select = h('select', { 'aria-label': 'Token' }, ...holdings.map((holding, i) => h('option', { value: String(i), selected: i === wanted }, `${holding.symbol} (${amountText(holding.uiAmount)})`)));
     const to = h('input', { type: 'text', value: request?.to ?? '', placeholder: 'Solana-Adresse des Empfängers', 'aria-label': 'Empfänger', autocomplete: 'off', spellcheck: false, autocapitalize: 'off' });
     const value = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0,0', 'aria-label': 'Betrag', autocomplete: 'off' });

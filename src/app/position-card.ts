@@ -1,7 +1,7 @@
 // The parts of a position's card in the tab Positionen, for the EVM chains (ui.ts) and Solana (solana-positions-ui.ts)
 // alike: both cards are built from these, so they look and work the same.
 import type { PositionResult } from '../pnl.ts';
-import { type Child, h, money, num, percent, price } from './dom.ts';
+import { type Child, append, h, money, num, percent, price } from './dom.ts';
 import { type IconName, icon } from './icons.ts';
 
 export const MODE_LABELS = { aus: 'Aus', beobachten: 'Nur beobachten', automatisch: 'Automatisch' } as const;
@@ -37,15 +37,40 @@ export function compoundValue(select: HTMLSelectElement): 'auto' | number {
   return select.value === 'auto' ? 'auto' : Number(select.value);
 }
 
-/** Pair, where it is, and the state as a badge. */
-export function positionHead(options: { logos: Node | null; title: string; sub: Child[]; badge: HTMLElement }): HTMLElement {
+/** What a position does right now, in a word: on its card and in the short list of the overview. */
+export interface PositionState {
+  text: string;
+  /** '' while all is well; yellow and red only where something needs a look. */
+  tone: '' | 'busy' | 'warn' | 'bad';
+}
+
+export function stateBadge(state: PositionState): HTMLElement {
+  return h('span', { class: `badge position-state${state.tone ? ` ${state.tone}` : ''}` }, state.text);
+}
+
+/** Out of the range: on which side, and that it earns nothing there. */
+export function outText(price: number, lower: number, upper: number): string {
+  return `${price > upper ? 'Über' : price < lower ? 'Unter' : 'Außerhalb'}${price >= lower && price <= upper ? '' : ' dem Bereich'}: verdient nichts`;
+}
+
+/** Pair, where it is and in which mode; on the right what it is worth and what it brought. */
+export function positionHead(options: { logos: Node | null; title: string; id?: string; sub: string; value?: string; result?: Node | null }): HTMLElement {
   return h(
     'div',
     { class: 'position-head' },
     options.logos,
-    h('div', { class: 'position-title' }, h('h2', {}, options.title), h('span', { class: 'small muted logo-line' }, ...options.sub)),
-    options.badge,
+    h('div', { class: 'position-title' }, h('h2', {}, options.title, options.id ? h('span', { class: 'position-id' }, ` ${options.id}`) : null), h('span', { class: 'small muted position-sub' }, options.sub)),
+    options.value !== undefined ? h('div', { class: 'position-worth' }, h('strong', {}, options.value), options.result ?? null) : null,
   );
+}
+
+export interface PositionApr {
+  aprLabel: string;
+  /** undefined: still read. */
+  apr?: string;
+  earning: boolean;
+  perDayUsd?: number;
+  note?: string;
 }
 
 /**
@@ -63,7 +88,7 @@ export function cardApr(options: {
   result?: PositionResult;
   why?: string;
   note?: string;
-}): Pick<Parameters<typeof positionHero>[0], 'aprLabel' | 'apr' | 'earning' | 'perDayUsd' | 'note'> {
+}): PositionApr {
   const { live, result } = options;
   if (live !== undefined) return { aprLabel: 'APR live', apr: percent(live), earning: live > 0, perDayUsd: live > 0 ? options.perDayUsd : undefined, note: options.note };
   if (options.reading) return { aprLabel: 'APR', apr: undefined, earning: false };
@@ -74,20 +99,16 @@ export function cardApr(options: {
   return { aprLabel: 'APR', apr: '–', earning: false, note: options.why ?? 'gerade nicht lesbar' };
 }
 
-/** Value and APR, large. `apr` undefined: still read. */
-export function positionHero(options: { value: string; aprLabel: string; apr?: string; earning: boolean; perDayUsd?: number; note?: string }): HTMLElement {
+/** The three numbers under the range: what is open, the APR and what that makes a day. */
+export function positionStats(options: PositionApr & { open?: string }): HTMLElement {
+  const stat = (cls: string, label: string, value: string) => h('div', { class: `stat ${cls}` }, h('span', { class: 'label' }, label), h('strong', {}, value));
   return h(
     'div',
-    { class: 'position-hero' },
-    h('div', { class: 'stat' }, h('span', { class: 'label' }, 'Wert'), h('strong', { class: 'stat-big' }, options.value)),
-    h(
-      'div',
-      { class: 'stat end' },
-      h('span', { class: 'label' }, options.aprLabel),
-      h('strong', { class: `stat-big${options.earning ? ' good' : ''}` }, options.apr ?? '…'),
-      options.perDayUsd !== undefined ? h('span', { class: 'small muted' }, `≈ ${money(options.perDayUsd)} pro Tag`) : null,
-      options.note ? h('span', { class: 'small muted fables-apr' }, options.note) : null,
-    ),
+    { class: 'position-stats' },
+    options.open !== undefined ? stat('stat-open', 'Offen', options.open) : null,
+    stat('stat-apr', options.aprLabel, options.apr ?? '…'),
+    options.perDayUsd !== undefined ? stat('stat-day', 'Pro Tag', `≈ ${money(options.perDayUsd)}`) : null,
+    options.note ? h('span', { class: 'small muted apr-note' }, options.note) : null,
   );
 }
 
@@ -102,61 +123,133 @@ export function openHero(options: { logo: Node | null; label: string; detail: st
   );
 }
 
-/** The range as a bar: where the price is between the bounds, and the range the bot uses at the next rebalance. */
-export function rangeBlock(options: {
+export interface RangeOptions {
   price: number;
   lower: number;
   upper: number;
   state: 'in' | 'out' | 'empty';
-  symbols: readonly [string, string];
+}
+
+/** Places on the bar in percent: the range between its ends, and room on both sides for a price that left it. */
+const RANGE_FROM = 12;
+const RANGE_TO = 88;
+const SPOT_BELOW = 5;
+const SPOT_ABOVE = 95;
+
+/** Where the price stands on the bar (percent from the left). */
+export function spotAt({ price: now, lower, upper }: Pick<RangeOptions, 'price' | 'lower' | 'upper'>): number {
+  if (!(upper > lower)) return 50;
+  if (now > upper) return SPOT_ABOVE;
+  if (now < lower) return SPOT_BELOW;
+  return RANGE_FROM + ((now - lower) / (upper - lower)) * (RANGE_TO - RANGE_FROM);
+}
+
+/** The range as a bar: where the price stands in it, or beside it. */
+export function rangeBar(options: RangeOptions): HTMLElement {
+  const marker = h('span', { class: 'range-marker' });
+  // CSSOM, not a style attribute: the page's CSP allows no inline styles
+  marker.style.left = `${spotAt(options)}%`;
+  const where = options.state === 'empty' ? 'leer' : options.price > options.upper ? 'über dem Bereich' : options.price < options.lower ? 'unter dem Bereich' : 'im Bereich';
+  return h(
+    'span',
+    { class: `range-track ${options.state}`, role: 'img', 'aria-label': `Preis ${price(options.price)}, Range ${price(options.lower)} bis ${price(options.upper)}: ${where}` },
+    h('span', { class: 'range-band' }),
+    marker,
+  );
+}
+
+/** The bar with its numbers: the ends of the range and the price of now, each where it belongs. */
+export function rangeBlock(options: RangeOptions & { symbols: readonly [string, string] }): HTMLElement {
+  const end = (cls: string, value: number) => h('span', { class: cls }, price(value));
+  const now = end('range-now', options.price);
+  const numbers = [end('range-end', options.lower), end('range-end', options.upper)];
+  // the price stands left of the range, in it or right of it: so do the numbers
+  numbers.splice(options.price < options.lower ? 0 : options.price > options.upper ? 2 : 1, 0, now);
+  return h(
+    'div',
+    { class: `range-box ${options.state}` },
+    rangeBar(options),
+    h('div', { class: 'range-ends small' }, ...numbers),
+    h('span', { class: 'small muted range-unit' }, `${options.symbols[1]} je ${options.symbols[0]}`),
+  );
+}
+
+/** The range the bot uses at the next rebalance, with the way to change it. */
+export function nextRange(options: {
   /** "wie beim Start: ±10 % um den Preis" */
   next: string;
   nextLower?: number;
   nextUpper?: number;
   onDialog: () => void;
 }): HTMLElement {
-  const { lower, upper } = options;
-  const where = upper > lower ? (options.price - lower) / (upper - lower) : 0.5;
-  const marker = h('span', { class: 'range-marker' });
-  // CSSOM, not a style attribute: the page's CSP allows no inline styles
-  marker.style.left = `${Math.min(100, Math.max(0, where * 100))}%`;
   return h(
     'div',
-    { class: 'range-box' },
+    { class: 'info-row range-next' },
     h(
-      'div',
-      { class: 'range-head' },
-      h('span', { class: 'label' }, 'Range'),
-      h('span', { class: 'small' }, `${price(options.price)} ${options.symbols[1]} je ${options.symbols[0]}`),
+      'span',
+      { class: 'info-main' },
+      h('span', { class: 'label' }, 'Beim Rebalance'),
+      h('span', { class: 'small' }, options.next, options.nextLower !== undefined && options.nextUpper !== undefined ? h('span', { class: 'muted' }, ` (jetzt ${price(options.nextLower)} – ${price(options.nextUpper)})`) : null),
     ),
-    h('div', { class: `range-track ${options.state}`, role: 'img', 'aria-label': `Preis ${price(options.price)} in der Range ${price(lower)} bis ${price(upper)}` }, marker),
-    h('div', { class: 'range-ends small muted' }, h('span', {}, price(lower)), h('span', {}, price(upper))),
-    h(
-      'div',
-      { class: 'range-next' },
-      h(
-        'span',
-        { class: 'small' },
-        h('span', { class: 'muted' }, 'Beim Rebalance: '),
-        options.next,
-        options.nextLower !== undefined && options.nextUpper !== undefined ? h('span', { class: 'muted' }, ` (jetzt ${price(options.nextLower)} – ${price(options.nextUpper)})`) : null,
-      ),
-      h('button', { type: 'button', class: 'small-button', onclick: options.onDialog }, 'Range & APR'),
-    ),
+    h('button', { type: 'button', class: 'small-button', onclick: options.onDialog }, 'Range & APR'),
   );
 }
 
-/** Three equal buttons under the range: more in, some out, collect. */
-export function opsRow(options: { increase: () => void; decrease: () => void; claim: () => void }): HTMLElement {
-  const button = (cls: string, name: IconName, text: string, onclick: () => void) =>
-    h('button', { type: 'button', class: `op ${cls}`, onclick }, h('span', { class: 'op-icon', 'aria-hidden': 'true' }, icon(name)), h('span', {}, text));
-  return h(
-    'div',
-    { class: 'position-ops', role: 'group', 'aria-label': 'Position ändern' },
-    button('increase-position', 'up', 'Erhöhen', options.increase),
-    button('decrease-position', 'down', 'Verringern', options.decrease),
-    button('claim-position', 'gift', 'Abholen', options.claim),
+/** Sections of cards the user opened ("Mehr"): they stay open while the page is drawn anew. */
+const opened = new Set<string>();
+
+/**
+ * The rest of a card behind a button: built when it is opened for the first time, so a page with many cards is drawn
+ * fast. `key` names the card.
+ */
+export function moreSection(key: string, build: () => Child[], label = 'Mehr'): { button: HTMLElement; body: HTMLElement } {
+  const body = h('div', { class: 'more-body' });
+  let built = false;
+  const show = (open: boolean) => {
+    if (open && !built) {
+      built = true;
+      append(body, build());
+    }
+    body.hidden = !open;
+    button.setAttribute('aria-expanded', String(open));
+    button.classList.toggle('open', open);
+  };
+  const button = h(
+    'button',
+    {
+      type: 'button',
+      class: 'op more-button',
+      onclick: () => {
+        const open = !opened.has(key);
+        if (open) opened.add(key);
+        else opened.delete(key);
+        show(open);
+      },
+    },
+    label,
+    icon('chevron'),
   );
+  show(opened.has(key));
+  return { button, body };
+}
+
+/** The whole head of a list entry as the button of its section (`toggle` from moreSection): a tap opens and closes it. */
+export function headButton(toggle: HTMLElement, attrs: { class: string }, ...children: Child[]): HTMLElement {
+  const head = h('button', { type: 'button', class: `${attrs.class} head-toggle`, 'aria-expanded': toggle.getAttribute('aria-expanded') ?? 'false' }, ...children, h('span', { class: 'head-mark', 'aria-hidden': 'true' }, icon('chevron')));
+  head.addEventListener('click', () => {
+    toggle.click();
+    head.setAttribute('aria-expanded', toggle.getAttribute('aria-expanded') ?? 'false');
+  });
+  return head;
+}
+
+/** The buttons under a card, side by side: what one mostly does, the rest behind "Mehr". */
+export function opsRow(...buttons: (HTMLElement | null)[]): HTMLElement {
+  return h('div', { class: 'position-ops', role: 'group', 'aria-label': 'Position ändern' }, ...buttons);
+}
+
+export function opButton(cls: string, text: string, onclick: () => void, primary = false): HTMLElement {
+  return h('button', { type: 'button', class: `op ${cls}${primary ? ' primary' : ''}`, onclick }, text);
 }
 
 /** "Modus" with its three choices; `onPick` only for another one than now. */
@@ -199,15 +292,16 @@ export function compoundInfo(text: string, onNow: (() => void) | undefined): HTM
 export function summaryRow(options: {
   logos: Node | null;
   title: string;
-  sub: string;
-  amounts?: string;
-  open?: { logo: Node | null; text: string };
+  id?: string;
+  state: PositionState;
+  /** Beside the state while all is well: the mode. */
+  mode: string;
+  range?: RangeOptions;
   value: string;
   result: Node | null;
-  apr?: string;
-  badge: Node;
   onOpen: () => void;
 }): HTMLElement {
+  const { state } = options;
   return h(
     'button',
     { type: 'button', class: 'summary-row', onclick: options.onOpen },
@@ -215,26 +309,11 @@ export function summaryRow(options: {
     h(
       'span',
       { class: 'summary-main' },
-      h('span', { class: 'summary-title' }, h('strong', {}, options.title), options.badge),
-      h('span', { class: 'small muted' }, options.sub),
+      h('strong', {}, options.title, options.id ? h('span', { class: 'position-id' }, ` ${options.id}`) : null),
+      h('span', { class: `small summary-state${state.tone ? ` ${state.tone}` : ' muted'}` }, state.tone ? state.text : `${state.text} · ${options.mode}`),
     ),
-    h(
-      'span',
-      { class: 'summary-side' },
-      h('strong', {}, options.value),
-      options.result,
-    ),
-    h(
-      'span',
-      { class: 'summary-foot' },
-      options.amounts ? h('span', { class: 'small muted summary-amounts' }, options.amounts) : null,
-      h(
-        'span',
-        { class: 'summary-meta' },
-        options.open ? h('span', { class: 'summary-rewards' }, options.open.logo, options.open.text) : null,
-        options.apr ? h('span', { class: 'small good summary-apr' }, `APR ${options.apr}`) : null,
-      ),
-    ),
+    h('span', { class: 'summary-side' }, h('strong', {}, options.value), options.result),
+    options.range ? rangeBar(options.range) : null,
   );
 }
 

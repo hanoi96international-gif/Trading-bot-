@@ -22,7 +22,7 @@ import {
   searchListed,
 } from '../token-list.ts';
 import { type PositionResult, type ResultSources, earnedWithin, finalResult, resultTotal } from '../pnl.ts';
-import { earningsBox, pnlLine, resultBox, signClass } from './result-ui.ts';
+import { earningsBox, gainLine, resultBox, signClass } from './result-ui.ts';
 import {
   type ApyWindow,
   type FinderPool,
@@ -128,28 +128,37 @@ import { historyView } from './apy-chart.ts';
 import { type ActiveFilter, FilterPanel, finderField, finderPick, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
 import { type IconName, icon } from './icons.ts';
 import { logParts, readableAmounts } from './log-text.ts';
-import { navRow, switchRow } from './rows.ts';
+import { type HomeRow, type HomeToken, homeRow, homeRows, rowsUsd } from './home-tokens.ts';
+import { backHeader, navRow, quickButton, switchRow } from './rows.ts';
 import {
   AUTO_RANGE_LABEL,
-  MODE_LABELS,
-  RANGE_CHIPS,
-  RELOAD_AFTER_TYPING_MS,
+  cardApr,
   compoundInfo,
   compoundSelect,
   compoundValue,
   eventLine,
   kv,
+  MODE_LABELS,
   modeSection,
+  headButton,
+  moreSection,
+  nextRange,
+  opButton,
   openHero,
   opsRow,
+  outText,
   positionHead,
-  positionHero,
+  type PositionState,
+  positionStats,
+  RANGE_CHIPS,
   rangeBlock,
+  type RangeOptions,
+  RELOAD_AFTER_TYPING_MS,
   shareButtons,
   shareOf,
+  stateBadge,
   summaryRow,
   valueParts,
-  cardApr,
 } from './position-card.ts';
 import { ApprovalNotes } from './approvals.ts';
 import { BACKUP_AT_KEY } from './backup.ts';
@@ -399,16 +408,20 @@ const AERO_URL = 'https://aero.xyz';
 type Tab = 'start' | 'positionen' | 'dexe' | 'pools' | 'swap' | 'bots' | 'verlauf' | 'einstellungen';
 /** Tab "Swap": swapping on an EVM chain, on Solana or bridging between chains. */
 type SwapMode = 'swap' | 'solana' | 'hypercore' | 'bridge';
-const TABS: { id: Tab; label: string; short?: string; icon: IconName }[] = [
+const TABS: { id: Tab; label: string; icon: IconName }[] = [
   { id: 'start', label: 'Übersicht', icon: 'home' },
   { id: 'positionen', label: 'Positionen', icon: 'drop' },
-  { id: 'dexe', label: 'DEXe', icon: 'layers' },
-  { id: 'pools', label: 'Pools', icon: 'search' },
+  { id: 'pools', label: 'Finden', icon: 'search' },
   { id: 'swap', label: 'Swap', icon: 'swap' },
   { id: 'bots', label: 'Bots', icon: 'bot' },
-  { id: 'verlauf', label: 'Verlauf', icon: 'clock' },
-  { id: 'einstellungen', label: 'Einstellungen', short: 'Optionen', icon: 'sliders' },
 ];
+/** Pages without a button at the bottom: their name and the tab they belong to (the way back). */
+const PAGES: Partial<Record<Tab, { label: string; of: Tab }>> = {
+  dexe: { label: 'DEXe', of: 'pools' },
+  verlauf: { label: 'Verlauf', of: 'start' },
+  einstellungen: { label: 'Optionen', of: 'start' },
+};
+const labelOf = (tab: Tab): string => PAGES[tab]?.label ?? TABS.find((entry) => entry.id === tab)?.label ?? 'Seite';
 /** Periods of the profit/loss, short for the switch (the engine names them "1 Tag" … "Gesamt"). */
 /** The stablecoin watch leaves out what lies free in the wallet below this. */
 const PEG_MIN_USD = 5;
@@ -421,6 +434,8 @@ const MONEY_MS = 2 * 60_000;
 const MONEY_HIDDEN_MS = 10 * 60_000;
 /** What drawing the page loads is tried again this long after a failure at the earliest. */
 const LOAD_RETRY_MS = 15_000;
+/** Entries of "Zuletzt" on the overview. */
+const RECENT_SHOWN = 4;
 const PNL_SHORT: Record<string, string> = { '1 Tag': '1T', '1 Woche': '1W', '1 Monat': '1M', '1 Jahr': '1J', Gesamt: 'Gesamt' };
 /** Start of the warning before something stops an open rebalance or compound; the caller says until when. */
 const OPEN_OPERATION_WARNING =
@@ -495,6 +510,8 @@ export class AppUi {
   /** Positions opened in the browser whose settings the user has not chosen yet. */
   private readonly newPositions: string[] = [];
   private tab: Tab = 'start';
+  /** What "Finden" opens with: the finders or the DEXes, as last seen. */
+  private finderPage: 'pools' | 'dexe' = 'pools';
   /** DEX shown in the tab "DEXe" (its browser card and the form to add a position). */
   /** The DEX shown in the tab "DEXe": one of the bot's EVM DEXes or a Solana DEX. */
   private otherDex: DexId | SolanaDex = 'aero';
@@ -833,6 +850,7 @@ export class AppUi {
       tokenLinks: (purse) => this.tokenLinks(purse),
       send: () => void this.sendWhenRead(),
       swap: () => this.openSwapTab('swap'),
+      scan: canScan() ? () => this.scan((text) => this.openScanned(readLink(text))) : undefined,
       browser: () => this.browserView.home(),
       switched: () => {
         this.swapCard = undefined;
@@ -1179,6 +1197,12 @@ export class AppUi {
       changed: () => this.update(true),
     });
     this.botsView = new BotsView({
+      peg: { line: () => this.pegUi.line(), card: () => this.pegUi.card() },
+      opened: (at) => {
+        scrollPage();
+        this.render(true);
+        if (at) scrollPage(at);
+      },
       broken: (what, error) => this.reportBroken(what, error),
       proven,
       runner: this.bots,
@@ -1777,7 +1801,7 @@ export class AppUi {
     if (!force && signature === this.signature) return;
     this.signature = signature;
     const scroll = pageScroller().scrollTop;
-    const view = `${this.tab}:${this.tab === 'pools' ? this.finderMode : this.tab === 'swap' ? this.swapMode : ''}`;
+    const view = `${this.tab}:${this.tab === 'pools' ? this.finderMode : this.tab === 'swap' ? this.swapMode : this.tab === 'bots' ? this.botsView.view : ''}`;
     // (half a page would forget what is open further down)
     if (!stages.pending) this.memory.save();
     clear(this.main);
@@ -1801,7 +1825,7 @@ export class AppUi {
         this.main.removeAttribute('aria-busy');
         this.memory.restore(view);
       },
-      (error) => this.reportBroken(TABS.find((tab) => tab.id === this.tab)?.label ?? 'Seite', error),
+      (error) => this.reportBroken(labelOf(this.tab), error),
     );
     const target = this.scrollTarget ? document.getElementById(this.scrollTarget) : null;
     this.scrollTarget = undefined;
@@ -1816,14 +1840,15 @@ export class AppUi {
     switch (this.tab) {
       case 'positionen': {
         // all positions of all DEXes
+        const any = status.slots.length > 0 || this.solanaView.positions.list.length > 0;
         content = [
-          pageHeader('Positionen'),
-          status.slots.length ? readAt(status) : null,
+          pageHeader('Positionen', h('button', { type: 'button', class: 'primary head-button new-position', onclick: () => this.newPositionMenu() }, icon('plus'), 'Anlegen')),
+          any ? this.totalCard(status) : null,
           ...status.slots.map((slot, index) => {
             const card = () => this.safely(`Position ${slot.label}`, () => this.slotCard(slot));
             return index ? later(card) : card();
           }),
-          status.slots.length ? null : this.noPositionsCard(),
+          any ? null : this.noPositionsCard(),
           status.slots.length ? later(() => this.solanaView.positionsSection()) : this.solanaView.positionsSection(),
           this.closeAllRow(status),
         ];
@@ -1831,13 +1856,14 @@ export class AppUi {
       }
       case 'dexe': {
         const shown = this.otherDex;
+        const head = [pageHeader('Finden'), this.finderModes()];
         if (shown === 'orca' || shown === 'raydium' || shown === 'meteora') {
-          content = [pageHeader('DEXe'), this.dexPicker(status.slots), this.solanaDexCard(shown), this.isWeb() ? this.walletConnect?.card() : null, this.solanaView.addSection()];
+          content = [...head, this.dexPicker(status.slots), this.solanaDexCard(shown), this.isWeb() ? this.walletConnect?.card() : null, this.solanaView.addSection()];
           break;
         }
         const mine = status.slots.filter((slot) => slotDex(slot.settings) === shown).length;
         content = [
-          pageHeader('DEXe'),
+          ...head,
           this.dexPicker(status.slots),
           this.dexCard(shown, mine),
           later(() => this.farmsCard(shown)),
@@ -1847,12 +1873,15 @@ export class AppUi {
         break;
       }
       case 'pools':
-        content =
-          this.finderMode === 'vaults'
-            ? [pageHeader('Vault-Finder'), this.finderModes(), this.vaultView.myVaultsCard(), this.vaultView.finderCard(), this.llamaCard()]
+        content = [
+          pageHeader('Finden', this.finderMode === 'pools' ? this.favoritesButton() : undefined),
+          this.finderModes(),
+          ...(this.finderMode === 'vaults'
+            ? [this.vaultView.myVaultsCard(), this.vaultView.finderCard(), this.llamaCard()]
             : this.finderMode === 'etfs'
-              ? [pageHeader('ETFs & Aktien'), this.finderModes(), this.etfView.finderCard(), this.etfView.hlCard()]
-              : [pageHeader('Pool-Finder'), this.finderModes(), this.poolFinderCard(), this.llamaCard()];
+              ? [this.etfView.finderCard(), this.etfView.hlCard()]
+              : [this.poolFinderCard(), this.llamaCard()]),
+        ];
         break;
       case 'swap':
         content = [
@@ -1877,14 +1906,14 @@ export class AppUi {
         ];
         break;
       case 'bots':
-        content = [pageHeader('Bots'), ...this.pegUi.alarms(), ...this.botsView.page(this.pegUi.card())];
+        content = [...this.pegUi.alarms(), ...this.botsView.page()];
         break;
       case 'verlauf':
-        content = [pageHeader('Verlauf'), this.historyCard(status), later(() => this.endedCard(status)), later(() => this.taxView.card()), later(() => this.tools.tableCard()), later(() => this.logCard(status))];
+        content = [this.subHeader('Verlauf'), this.transactionsCard(), later(() => this.historyCard(status)), later(() => this.endedCard(status)), later(() => this.taxView.card()), later(() => this.tools.tableCard()), later(() => this.logCard(status))];
         break;
       case 'einstellungen':
         content = [
-          pageHeader('Optionen'),
+          this.subHeader('Optionen'),
           this.securityCard(),
           this.walletConnect?.card(),
           this.backgroundCard(status, false),
@@ -1893,39 +1922,28 @@ export class AppUi {
         break;
       default: {
         const side = this.accountsView.acting();
-        if (side) {
-          content = [
-            this.header(status),
-            ...this.pegUi.alarms(),
-            this.accountsView.card(side),
-            this.sendView.offer(),
-            side.history.list().length ? h('section', { class: 'card' }, this.walletHistoryList(side.history)) : null,
-            update ? this.updateCard(update, status) : null,
-            this.notificationCard(),
-            this.operationNotice(status),
-            this.botProposalsNotice(),
-            this.botShortNotice(),
-            this.backgroundCard(status, true),
-          ];
-          break;
-        }
         content = [
           this.header(status),
           ...this.pegUi.alarms(),
-          this.walletCard(status),
+          side ? this.accountsView.card(side) : this.walletCard(status),
           this.sendView.offer(),
-          this.solanaView.card(),
           update ? this.updateCard(update, status) : null,
           this.notificationCard(),
           this.operationNotice(status),
           this.botProposalsNotice(),
           this.botShortNotice(),
-          this.zapNotice(),
-          this.backgroundCard(status, true),
-          later(() => this.merklView.card()),
-          later(() => this.positionsSummary(status)),
-          later(() => this.totalCard(status)),
-          later(() => this.recentCard(status)),
+          side ? null : this.zapNotice(),
+          this.backgroundNotice(status),
+          ...(side
+            ? [side.history.list().length ? h('section', { class: 'card recent-card' }, h('h2', {}, 'Zuletzt'), this.walletHistoryList(side.history)) : null]
+            : [
+                this.positionsSummary(status),
+                later(() => this.tokensCard()),
+                later(() => this.vaultsCard()),
+                later(() => this.merklView.card()),
+                later(() => this.solanaView.card()),
+                later(() => this.recentCard(status)),
+              ]),
         ];
       }
     }
@@ -1938,13 +1956,13 @@ export class AppUi {
       return build();
     } catch (error) {
       this.reportBroken(what, error);
-      return h('section', { class: 'card broken' }, h('h2', {}, what), h('p', { class: 'error small' }, 'Lässt sich gerade nicht anzeigen. Der Rest der App läuft weiter, der Grund steht im Protokoll (Reiter Verlauf).'));
+      return h('section', { class: 'card broken' }, h('h2', {}, what), h('p', { class: 'error small' }, 'Lässt sich gerade nicht anzeigen. Der Rest der App läuft weiter, der Grund steht im Protokoll (Verlauf, die Uhr oben auf der Übersicht).'));
     }
   }
 
   /** A tab that cannot be shown: the other tabs stay within reach. */
   private brokenPage(error: unknown): Child[] {
-    const label = TABS.find((tab) => tab.id === this.tab)?.label ?? 'Seite';
+    const label = labelOf(this.tab);
     this.reportBroken(label, error);
     return [
       pageHeader(label),
@@ -1953,7 +1971,7 @@ export class AppUi {
         { class: 'card broken' },
         h('h2', {}, 'Diese Seite lässt sich gerade nicht anzeigen'),
         h('p', {}, 'Dein Geld und deine Schlüssel sind davon nicht betroffen. Die anderen Reiter gehen weiter.'),
-        h('p', { class: 'small muted' }, 'Der Grund steht im Protokoll (Reiter Verlauf).'),
+        h('p', { class: 'small muted' }, 'Der Grund steht im Protokoll (Verlauf, die Uhr oben auf der Übersicht).'),
         h('button', { type: 'button', class: 'primary', onclick: () => this.hooks.platform.restart() }, 'App neu laden'),
       ),
     ];
@@ -1991,10 +2009,23 @@ export class AppUi {
     );
   }
 
+  /** A button at the bottom: its tab, and tapped again there the way back to its first page and to the top. */
+  private openTab(tab: Tab): void {
+    const here = (PAGES[this.tab]?.of ?? this.tab) === tab;
+    if (!here) {
+      this.showTab(tab === 'pools' ? this.finderPage : tab);
+      return;
+    }
+    const inside = tab === 'bots' ? this.botsView.leave() : PAGES[this.tab] !== undefined && tab !== 'pools';
+    if (inside) this.showTab(tab);
+    scrollPage();
+  }
+
   /** Switches to a tab (from its button, the overview or after a new position). */
   private showTab(tab: Tab, scrollTo?: string): void {
     const changed = tab !== this.tab;
     this.tab = tab;
+    if (tab === 'pools' || tab === 'dexe') this.finderPage = tab;
     this.scrollTarget = scrollTo;
     if (changed && !scrollTo) scrollPage();
     this.render(true);
@@ -2035,6 +2066,7 @@ export class AppUi {
 
   private tabBar(status: EngineStatus, update: UpdateStatus | undefined): HTMLElement {
     const attention = this.attention(status, update);
+    const current = PAGES[this.tab]?.of ?? this.tab;
     return h(
       'nav',
       { class: 'tabbar', role: 'tablist', 'aria-label': 'Bereiche' },
@@ -2044,14 +2076,13 @@ export class AppUi {
           {
             type: 'button',
             role: 'tab',
-            // tab-<id>: each tab has its own color (web/style.css)
-            class: `tab-${tab.id}${tab.id === this.tab ? ' active' : ''}`,
-            'aria-selected': String(tab.id === this.tab),
+            class: `tab-${tab.id}${tab.id === current ? ' active' : ''}`,
+            'aria-selected': String(tab.id === current),
             'aria-label': tab.label,
-            onclick: () => this.showTab(tab.id),
+            onclick: () => this.openTab(tab.id),
           },
           h('span', { class: 'tab-icon', 'aria-hidden': 'true' }, icon(tab.icon)),
-          h('span', { class: 'tab-label', 'aria-hidden': 'true' }, tab.short ?? tab.label),
+          h('span', { class: 'tab-label', 'aria-hidden': 'true' }, tab.label),
           attention[tab.id] ? h('span', { class: 'tab-dot' }) : null,
         ),
       ),
@@ -2275,7 +2306,7 @@ export class AppUi {
       h(
         'p',
         { class: 'small muted' },
-        'Leg eine im Pool-Finder an („Im Bot anlegen“) oder auf der Seite eines DEX im Reiter DEXe; dort lässt sich auch eine bestehende Position mit ihrer Nummer hinzufügen. Positionen der Wallet von einem anderen Gerät findet die Suche.',
+        'Leg eine im Pool-Finder an („Im Bot anlegen“) oder auf der Seite eines DEX unter „Finden“ → „DEXe“; dort lässt sich auch eine bestehende Position mit ihrer Nummer hinzufügen. Positionen der Wallet von einem anderen Gerät findet die Suche.',
       ),
       this.searchAllButton(),
       h(
@@ -2287,31 +2318,57 @@ export class AppUi {
     );
   }
 
-  /** Switch of the tab "Pools": liquidity pools (bot, fees) or vaults (one token, interest). */
+  /** The star beside the heading: only the pools the user marked, and back to all. */
+  private favoritesButton(): HTMLElement {
+    const on = this.poolFilter.tag === 'favorites';
+    return h(
+      'button',
+      {
+        type: 'button',
+        class: `top-icon favorites${on ? ' on' : ''}`,
+        'aria-label': on ? 'Alle Pools zeigen' : `Nur Favoriten zeigen (${this.hooks.poolFinder.favorites().size})`,
+        'aria-pressed': String(on),
+        onclick: () => {
+          this.poolFilter.tag = on ? undefined : 'favorites';
+          this.poolsShown = 25;
+          this.render(true);
+        },
+      },
+      icon('star'),
+    );
+  }
+
+  /** The parts of "Finden": liquidity pools (bot, fees), vaults (one token, interest), tokenized funds and shares, the DEXes. */
   private finderModes(): HTMLElement {
-    const mode = (id: 'pools' | 'vaults' | 'etfs', label: string) =>
+    const shown = this.tab === 'dexe' ? 'dexe' : this.finderMode;
+    const mode = (id: 'pools' | 'vaults' | 'etfs' | 'dexe', label: string) =>
       h(
         'button',
         {
           type: 'button',
-          class: this.finderMode === id ? 'active' : '',
-          'aria-pressed': String(this.finderMode === id),
+          class: shown === id ? 'active' : '',
+          'aria-pressed': String(shown === id),
           onclick: () => {
+            if (id === 'dexe') {
+              this.showTab('dexe');
+              return;
+            }
             this.finderMode = id;
             // the live prices of the tokenized ETFs and metals: read when the list is shown (kept for an hour)
             if (id === 'etfs') void this.hooks.rwaMarket.refresh();
-            this.render(true);
+            this.showTab('pools');
             scrollPage();
           },
         },
-        h('strong', {}, label),
+        label,
       );
     return h(
       'div',
-      { class: 'segmented finder-modes', role: 'group', 'aria-label': 'Pools, Vaults oder ETFs und Aktien' },
+      { class: 'segmented finder-modes', role: 'group', 'aria-label': 'Was du suchst' },
       mode('pools', 'Pools'),
       mode('vaults', 'Vaults'),
-      mode('etfs', 'ETF & Aktien'),
+      mode('etfs', 'ETFs, Aktien'),
+      mode('dexe', 'DEXe'),
     );
   }
 
@@ -2472,8 +2529,26 @@ export class AppUi {
     const active: ActiveFilter[] = [];
     if (filter.window && filter.window !== '24h') active.push({ label: `APR über ${WINDOW_NAMES[filter.window]}`, clear: () => set({ window: '24h' }) });
     if (filter.minTvlUsd) active.push({ label: `TVL ab ${compactUsd(filter.minTvlUsd)}`, clear: () => set({ minTvlUsd: 0 }) });
+    if (filter.tag) active.push({ label: filter.tag === 'favorites' ? 'Favoriten' : TAG_NAMES[filter.tag], clear: () => set({ tag: undefined }) });
+    if (filter.dex) active.push({ label: filter.dex, clear: () => set({ dex: undefined }) });
+    if (filter.ascending) active.push({ label: 'Niedrig zuerst', clear: () => set({ ascending: false }) });
+    // the choice "score" is the default of the list: the pick shows it as not chosen
+    const sortChoices = (Object.entries(sortNames) as [string, string][]).map(([sort, name]): [string, string] => [sort === 'score' ? '' : sort, name.replace(' (APR × TVL)', '')]);
     const more = this.poolPanel.parts(
       active,
+      tags,
+      h(
+        'div',
+        { class: 'finder-picks' },
+        finderPick(
+          'Protokoll',
+          pickLogo(filter.dex ? dexLogoUrl(filter.dex) : undefined, 'dex', 'layers'),
+          filter.dex ?? '',
+          [['', 'Alle DEXe'], ...dexes.map((dex): [string, string] => [dex, dex])],
+          (dex) => set({ dex: dex || undefined }),
+        ),
+      ),
+      sorts,
       h('div', { class: 'window-pick' }, h('span', { class: 'small muted' }, 'APR über'), windows),
       h(
         'div',
@@ -2484,7 +2559,6 @@ export class AppUi {
           [0, 1_000, 10_000, 50_000, 250_000, 1_000_000, 10_000_000].map((value): [string, string] => [String(value), value ? compactUsd(value) : 'egal']),
           (value) => set({ minTvlUsd: Number(value) }),
         ),
-        finderField('Sortieren', current, Object.entries(sortNames) as [string, string][], (sort) => set({ sort: sort as PoolSort })),
       ),
     );
     const reading = finderLines(state);
@@ -2494,11 +2568,11 @@ export class AppUi {
       h('div', { class: 'finder-top' }, h('div', { class: 'search-box' }, icon('search'), search), more.button, refresh),
       state.error ? h('p', { class: 'alert warn small' }, state.error) : null,
       more.panel,
-      tags,
       groups,
       h(
         'div',
         { class: 'finder-picks' },
+        finderPick('Reihenfolge', icon('sort'), current === 'score' ? '' : current, sortChoices, (sort) => set({ sort: (sort || 'score') as PoolSort, ascending: false })),
         finderPick(
           'Chain',
           pickLogo(filter.chain ? chainLogoUrl(filter.chain) : undefined, undefined, 'globe'),
@@ -2506,15 +2580,7 @@ export class AppUi {
           [['', 'Alle Chains'], ...chains.map((chain): [string, string] => [chain, chain])],
           (chain) => set({ chain: chain || undefined }),
         ),
-        finderPick(
-          'Protokoll',
-          pickLogo(filter.dex ? dexLogoUrl(filter.dex) : undefined, 'dex', 'layers'),
-          filter.dex ?? '',
-          [['', 'Alle DEXe'], ...dexes.map((dex): [string, string] => [dex, dex])],
-          (dex) => set({ dex: dex || undefined }),
-        ),
       ),
-      sorts,
       more.chips,
       this.poolResults(state.pools),
       h('p', { class: 'small muted finder-state' }, reading['finder-state']),
@@ -2597,7 +2663,7 @@ export class AppUi {
     this.wantHours(shownPools);
     this.warmTransferFees(shownPools);
     append(list, shownPools.map((pool, index) => (index < 2 ? this.poolRow(pool) : later(() => this.poolRow(pool)))));
-    box.appendChild(h('p', { class: 'small muted pool-count' }, `${num(ranked.length, 0)} ${ranked.length === 1 ? 'Pool' : 'Pools'}`));
+    box.appendChild(h('p', { class: 'small muted pool-count' }, h('span', {}, `${num(ranked.length, 0)} ${ranked.length === 1 ? 'Pool' : 'Pools'}`), h('span', {}, `APR ${WINDOW_NAMES[filter.window ?? '24h']}`)));
     box.appendChild(list);
     if (ranked.length > this.poolsShown) {
       box.appendChild(
@@ -2719,7 +2785,7 @@ export class AppUi {
     }
     const stat = (label: string, value: string, className = '') =>
       h('div', { class: `pool-stat ${className}`.trim() }, h('span', { class: 'pool-stat-label' }, label), h('strong', {}, value));
-    const rangeBox = gauge
+    const rangeBox = () => gauge
       ? rangeAprBox(gauge, pool.gauge ? this.hours.get(pool.id) : this.rangeReader.hour(pool))
       : this.rangeReader.pending(pool)
         ? h(
@@ -2752,11 +2818,78 @@ export class AppUi {
       pool.fee !== undefined && pool.fee > 10_000 ? h('span', { class: 'badge warn' }, `Gebühr ${num(pool.fee / 10_000, 2)} %`) : null,
       isSpike(pool) ? h('span', { class: 'badge warn' }, 'gerade hoch') : null,
     ];
-    return h(
-      'li',
-      { class: `pool${isGamble(pool) ? ' gamble' : ''}` },
+    const actions = h(
+      'div',
+      { class: 'pool-actions' },
+      ((pool.bot && pool.chainId) || pool.solana) && !transferFeeRefuses({ solana: pool.solana, transferFee })
+        ? pool.tokens?.length === 2
+          ? h('button', { type: 'button', class: 'primary small-button create-position', onclick: () => this.createFromFinder(pool) }, icon('plus'), 'Im Bot anlegen')
+          : null
+        : null,
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'secondary small-button open-pool',
+          'aria-label': `Pool bei ${(dex?.name ?? pool.dex).replace(/ V\d+$/, '')} öffnen`,
+          onclick: (event: Event) => void this.openPoolPage(pool, event.currentTarget as HTMLButtonElement),
+        },
+        'Zum Pool',
+      ),
+      // the history is DefiLlama's: only for its pools
+      fromLlama(pool)
+        ? h(
+            'button',
+            {
+              type: 'button',
+              class: 'secondary small-button icon-only pool-history',
+              'aria-label': 'Verlauf',
+              title: 'Verlauf',
+              onclick: () => this.historyDialog(pool.id, `Verlauf ${pool.pair}`, pool.url),
+            },
+            icon('clock'),
+          )
+        : null,
+      star,
+    );
+    const distorted = meanDistorted(pool);
+    const more = moreSection(`pool-${pool.id}`, () => [
+      split,
+      check && !emptied ? h('p', { class: 'small pool-check muted' }, glue(checkText(pool, SOURCE_NAMES[sources[0]!]))) : null,
+      rangeBox(),
       h(
         'div',
+        { class: 'pool-stats' },
+        stat(check && check.countedUsd !== pool.tvlUsd ? 'TVL jetzt' : 'TVL', compactUsd(pool.tvlUsd)),
+        stat('Vol. 24 h', pool.volumeUsd1d ? compactUsd(pool.volumeUsd1d) : '–'),
+        stat('Tag je 1.000 $', `≈ ${money(dailyPer1000(pool, window))}`, 'earn'),
+        distorted
+          ? h(
+              'div',
+              { class: 'pool-stat mean-off' },
+              h('span', { class: 'pool-stat-label' }, 'Ø 30 Tage'),
+              // DefiLlama's mean far above the last days: shown, but it does not count (see meanDistorted)
+              h('strong', { 'aria-label': `${percent(pool.apyMean30d!)}, verzerrt, zählt nicht` }, h('s', {}, percent(pool.apyMean30d!))),
+            )
+          : stat('Ø 30 Tage', steady !== undefined ? percent(steady) : pool.days !== undefined ? `erst ${num(pool.days, 0)} T` : '–'),
+        stat('Gebühren/Tag', compactUsd(feesPerDay(pool))),
+        stat('Volumen/TVL', pool.volumeUsd1d && pool.tvlUsd ? `${num(pool.volumeUsd1d / pool.tvlUsd, 2)}×` : '–'),
+      ),
+      h('div', { class: 'pool-tags' }, ...badges),
+      actions,
+      h(
+        'div',
+        { class: 'pool-foot small muted' },
+        'Quelle: ',
+        h('button', { type: 'button', class: 'link', onclick: () => this.openPage(pool.url) }, SOURCE_NAMES[sources[0]!]),
+        sources.length > 1 ? `, ${sources.slice(1).map((source) => SOURCE_NAMES[source]).join(', ')}` : '',
+      ),
+    ]);
+    return h(
+      'li',
+      { class: `pool${isGamble(pool) ? ' gamble' : ''}`, 'data-key': pool.id },
+      headButton(
+        more.button,
         { class: 'pool-head' },
         h(
           'span',
@@ -2779,94 +2912,33 @@ export class AppUi {
             'div',
             { class: 'pool-venue small muted' },
             inlineLogo(dexLogoUrl(pool.dex, pool.project), 'dex', pool.dex),
-            h('span', { class: 'pool-venue-text' }, `${pool.dex} · ${pool.chain}`),
+            h('span', { class: 'pool-venue-text' }, `${compactUsd(pool.tvlUsd)} · ${pool.bot ? dexInfo(pool.bot).name : pool.dex} · ${pool.chain}`),
           ),
         ),
         h(
           'div',
           { class: 'pool-apr' },
           h('strong', { class: emptied ? 'gone' : 'good' }, emptied ? h('s', { 'aria-label': `${percent(apr)}, gilt nicht mehr` }, percent(apr)) : percent(apr)),
-          h(
-            'span',
-            { class: 'small muted' },
-            emptied ? `APR ${WINDOW_NAMES[shown]}, gilt nicht mehr` : pool.narrowReward !== undefined && !gauge ? `APR ${WINDOW_NAMES[shown]} ohne ${dex?.farming ?? 'Rewards'}` : `APR ${WINDOW_NAMES[shown]}`,
-          ),
+          // (the head of the list names the window; said here where this pool's number is another)
+          emptied
+            ? h('span', { class: 'small muted' }, `APR ${WINDOW_NAMES[shown]}, gilt nicht mehr`)
+            : pool.narrowReward !== undefined && !gauge
+              ? h('span', { class: 'small muted' }, `ohne ${dex?.farming ?? 'Rewards'}`)
+              : shown !== window
+                ? h('span', { class: 'small muted' }, `APR ${WINDOW_NAMES[shown]}`)
+                : null,
+          shown === '30d' ? null : h('span', { class: 'small muted pool-mean' }, distorted ? h('s', {}, `Ø 30 T ${percent(pool.apyMean30d!)}`) : `Ø 30 T ${steady !== undefined ? percent(steady) : '–'}`),
         ),
       ),
+      // what costs money or is no longer true stays in sight, whether the pool is opened or not
       ...feeStrips({ hook, transferFee, solana: pool.solana }),
-      split,
-      check
-        ? h(
-            'p',
-            { class: `small pool-check${emptied ? ' warning' : ' muted'}` },
-            glue(
-              emptied
-                ? `Fast leer: Im Pool liegen nur noch ${money(pool.tvlUsd)} statt ${money(check.countedUsd)}. Das Geld, das die ${percent(check.countedApy)} verdient hat, ist abgezogen.`
-                : checkText(pool, SOURCE_NAMES[sources[0]!]),
-            ),
-          )
+      check && emptied
+        ? h('p', { class: 'small pool-check warning' }, glue(`Fast leer: Im Pool liegen nur noch ${money(pool.tvlUsd)} statt ${money(check.countedUsd)}. Das Geld, das die ${percent(check.countedApy)} verdient hat, ist abgezogen.`))
         : null,
-      rangeBox,
-      h(
-        'div',
-        { class: 'pool-stats' },
-        stat(check && check.countedUsd !== pool.tvlUsd ? 'TVL jetzt' : 'TVL', compactUsd(pool.tvlUsd)),
-        stat('Vol. 24 h', pool.volumeUsd1d ? compactUsd(pool.volumeUsd1d) : '–'),
-        stat('Tag je 1.000 $', `≈ ${money(dailyPer1000(pool, window))}`, 'earn'),
-        meanDistorted(pool)
-          ? h(
-              'div',
-              { class: 'pool-stat mean-off' },
-              h('span', { class: 'pool-stat-label' }, 'Ø 30 Tage'),
-              // DefiLlama's mean far above the last days: shown, but it does not count (see meanDistorted)
-              h('strong', { 'aria-label': `${percent(pool.apyMean30d!)}, verzerrt, zählt nicht` }, h('s', {}, percent(pool.apyMean30d!))),
-            )
-          : stat('Ø 30 Tage', steady !== undefined ? percent(steady) : pool.days !== undefined ? `erst ${num(pool.days, 0)} T` : '–'),
-        stat('Gebühren/Tag', compactUsd(feesPerDay(pool))),
-        stat('Volumen/TVL', pool.volumeUsd1d && pool.tvlUsd ? `${num(pool.volumeUsd1d / pool.tvlUsd, 2)}×` : '–'),
-      ),
-      h('div', { class: 'pool-tags' }, ...badges),
-      h(
-        'div',
-        { class: 'pool-actions' },
-        ((pool.bot && pool.chainId) || pool.solana) && !transferFeeRefuses({ solana: pool.solana, transferFee })
-          ? pool.tokens?.length === 2
-            ? h('button', { type: 'button', class: 'primary small-button create-position', onclick: () => this.createFromFinder(pool) }, icon('plus'), 'Im Bot anlegen')
-            : null
-          : null,
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'secondary small-button open-pool',
-            'aria-label': `Pool bei ${(dex?.name ?? pool.dex).replace(/ V\d+$/, '')} öffnen`,
-            onclick: (event: Event) => void this.openPoolPage(pool, event.currentTarget as HTMLButtonElement),
-          },
-          'Zum Pool',
-        ),
-        // the history is DefiLlama's: only for its pools
-        fromLlama(pool)
-          ? h(
-              'button',
-              {
-                type: 'button',
-                class: 'secondary small-button icon-only pool-history',
-                'aria-label': 'Verlauf',
-                title: 'Verlauf',
-                onclick: () => this.historyDialog(pool.id, `Verlauf ${pool.pair}`, pool.url),
-              },
-              icon('clock'),
-            )
-          : null,
-        star,
-      ),
-      h(
-        'div',
-        { class: 'pool-foot small muted' },
-        'Quelle: ',
-        h('button', { type: 'button', class: 'link', onclick: () => this.openPage(pool.url) }, SOURCE_NAMES[sources[0]!]),
-        sources.length > 1 ? `, ${sources.slice(1).map((source) => SOURCE_NAMES[source]).join(', ')}` : '',
-      ),
+      isGamble(pool) || distorted
+        ? h('p', { class: 'small warning pool-note' }, isGamble(pool) ? 'Gamble: sehr hohes Risiko, die APR kann morgen weg sein' : 'Ø 30 Tage verzerrt, zählt nicht')
+        : null,
+      more.body,
     );
   }
 
@@ -2886,28 +2958,21 @@ export class AppUi {
   /** All positions in short: tap one to see it in the tab "Positionen". */
   private positionsSummary(status: EngineStatus): HTMLElement {
     const onSolana = this.solanaView.summaryRows((id) => this.showTab('positionen', `slot-${id}`));
+    const any = status.slots.length > 0 || onSolana.length > 0;
+    const total = walletHoldings(status).usd + this.solanaView.positions.totalUsd();
     const card = h(
       'section',
-      { class: 'card' },
-      h(
-        'div',
-        { class: 'card-head' },
-        h('h2', {}, 'Positionen'),
-        status.slots.length || onSolana.length
-          ? h('button', { type: 'button', class: 'link', onclick: () => this.showTab('positionen') }, 'Alle ansehen')
-          : null,
-      ),
-      status.slots.length ? readAt(status) : null,
-      openTotal(status, this.solanaView.openEarnings()),
+      { class: 'card positions-card' },
+      cardHead('Positionen', any ? (total > 0 ? money(total) : '') : '', any ? () => this.showTab('positionen') : undefined, 'Alle Positionen ansehen'),
     );
-    if (!status.slots.length && !onSolana.length) {
+    if (!any) {
       card.appendChild(
         h(
           'p',
           { class: 'small muted' },
           this.isWeb()
-            ? 'Noch keine Position auf diesem Gerät. Positionen, die du auf einem anderen Gerät (z. B. in der Android-App) angelegt hast, findet die Suche; sonst lege eine im Reiter „Pools“ an („Im Bot anlegen“).'
-            : 'Noch keine Position. Lege eine im Reiter „Pools“ an („Im Bot anlegen“), auf der Seite eines DEX (oben „Browser“) oder lass die App die Positionen der Wallet suchen.',
+            ? 'Noch keine Position auf diesem Gerät. Positionen, die du auf einem anderen Gerät (z. B. in der Android-App) angelegt hast, findet die Suche; sonst lege eine unter „Finden“ an („Im Bot anlegen“).'
+            : 'Noch keine Position. Lege eine unter „Finden“ an („Im Bot anlegen“), auf der Seite eines DEX (oben „Browser“) oder lass die App die Positionen der Wallet suchen.',
         ),
       );
       card.appendChild(this.searchAllButton());
@@ -2915,35 +2980,45 @@ export class AppUi {
     }
     for (const slot of status.slots) {
       const view = slot.bot?.position;
-      const current = view?.apr?.current;
-      const apr = view && current && current.earning !== 'nichts' ? this.earningNow(slot, view).apr : undefined;
       // before the position is read again (after a start of the app): its last value known
       const value =
         view?.totalValue !== undefined && view.unit ? money(view.totalValue, view.unit) : slot.result && !view ? money(slot.result.value, slot.result.unit) : '–';
-      const open = view ? openEarnings(view) : undefined;
       card.appendChild(
         summaryRow({
-          logos: view ? pairLogos([view.token0, view.token1], 'small', slot.chainId, view.tokenAddresses?.slice(0, 2)) : null,
+          logos: view ? pairLogos([view.token0, view.token1], 'small', slot.chainId, view.tokenAddresses?.slice(0, 2), undefined, slot.chainId) : null,
           title: view ? `${view.token0}/${view.token1}` : slot.label,
-          sub: [view ? slot.label : '', `${dexLabel(slot)}${slot.chainName}`, MODE_LABELS[slot.settings.mode]].filter(Boolean).join(' · '),
-          amounts: view ? `${amount(view.amount0)} ${view.token0} + ${amount(view.amount1)} ${view.token1}` : undefined,
-          open: open
-            ? {
-                logo: view?.staked && tokenLogoUrl(view.rewardSymbol ?? 'AERO') ? inlineLogo(tokenLogoUrl(view.rewardSymbol ?? 'AERO')) : icon('gift'),
-                // without a price the amount says more than nothing
-                text: open.value !== undefined ? `${open.label} ${money(open.value, open.unit)}` : /^(mindestens )?\d/.test(open.detail) ? open.detail : `${open.label} ${open.detail}`,
-              }
-            : undefined,
+          id: view ? shortLabel(slot) : undefined,
+          state: stateOf(slot),
+          mode: MODE_LABELS[slot.settings.mode],
+          range: view ? rangeOfView(view) : undefined,
           value,
-          result: pnlLine(slot.result, 'summary-pnl'),
-          apr: apr !== undefined ? percent(apr) : undefined,
-          badge: badge(slot),
-          onOpen: () => this.showTab(tabOf(slot), `slot-${slot.id}`),
+          result: gainLine(slot.result, 'summary-pnl'),
+          onOpen: () => this.showTab('positionen', `slot-${slot.id}`),
         }),
       );
     }
     for (const row of onSolana) card.appendChild(row);
+    const open = openTotal(status, this.solanaView.openEarnings());
+    if (open !== undefined) {
+      card.appendChild(h('div', { class: 'open-total' }, icon('gift'), h('span', {}, 'Offene Erträge, noch nicht ausgezahlt'), h('strong', {}, money(open))));
+    }
     return card;
+  }
+
+  /** "Anlegen" on the tab Positionen: the ways to a position. */
+  private newPositionMenu(): void {
+    const go = (run: () => void) => () => {
+      this.closeDialog(false);
+      run();
+    };
+    this.openPicker('Position anlegen', [
+      navRow('search', 'Neue Position', 'Pool suchen und dort einzahlen', 'Pool für eine neue Position suchen', go(() => {
+        this.finderMode = 'pools';
+        this.showTab('pools');
+      })),
+      navRow('plus', 'Vorhandene hinzufügen', 'mit ihrer Nummer, auf der Seite ihres DEX', 'Vorhandene Position hinzufügen', go(() => this.showTab('dexe', 'position-hinzufuegen'))),
+      navRow('refresh', 'In der Wallet suchen', 'alle Chains, auch gestakte Positionen', 'Positionen der Wallet suchen', go(() => void this.findAndAddAll(false))),
+    ]);
   }
 
   /** Rebalances and compounds of all positions, also of ended ones, newest first. */
@@ -2974,21 +3049,26 @@ export class AppUi {
     });
   }
 
-  /** The last three on the overview. */
+  /** The last things that happened, on the overview: transactions of the wallet and what the bot did, by time. */
   private recentCard(status: EngineStatus): HTMLElement | null {
-    const entries = this.historyEntries(status).slice(0, 3);
+    const list = this.history.list();
+    // (what still waits stays in sight, with its buttons)
+    const waiting = list.filter((tx) => tx.status === 'pending');
+    const entries = [...list.map((tx) => ({ at: tx.at, line: () => this.txRow(tx, this.history) })), ...this.historyEntries(status)].sort((a, b) => b.at - a.at).slice(0, RECENT_SHOWN);
+    const older = waiting.filter((tx) => !entries.some((entry) => entry.at === tx.at)).slice(0, RECENT_SHOWN);
     if (!entries.length) return null;
     return h(
       'section',
-      { class: 'card' },
-      h(
-        'div',
-        { class: 'card-head' },
-        h('h2', {}, 'Zuletzt'),
-        h('button', { type: 'button', class: 'link', onclick: () => this.showTab('verlauf') }, 'Ganzer Verlauf'),
-      ),
-      h('ul', { class: 'events' }, ...entries.map((item) => item.line())),
+      { class: 'card recent-card' },
+      cardHead('Zuletzt', 'Ganzer Verlauf', () => this.showTab('verlauf'), 'Ganzer Verlauf'),
+      h('ul', { class: 'events' }, ...entries.map((entry) => entry.line()), ...older.map((tx) => this.txRow(tx, this.history))),
     );
+  }
+
+  /** The transactions of the wallet, on the page "Verlauf". */
+  private transactionsCard(): HTMLElement | null {
+    if (!this.history.list().length) return null;
+    return h('section', { class: 'card transactions-card' }, h('h2', {}, 'Transaktionen'), this.walletHistoryList());
   }
 
   private historyCard(status: EngineStatus): HTMLElement {
@@ -3073,7 +3153,18 @@ export class AppUi {
           ? `Sparplan: zu wenig ${symbol} für den nächsten Kauf${first.state.nextAt ? ` am ${exactWhenText(first.state.nextAt)}` : ''}. Fülle nach, sonst lässt er ihn aus.`
           : `${short.length} Sparpläne haben zu wenig Guthaben für ihren nächsten Kauf.`,
       ),
-      h('button', { type: 'button', class: 'small-button', onclick: () => this.showTab('bots') }, 'Ansehen'),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'small-button',
+          onclick: () => {
+            this.showTab('bots');
+            if (short.length === 1) this.botsView.show(first.bot.id);
+          },
+        },
+        'Ansehen',
+      ),
     );
   }
 
@@ -3369,145 +3460,171 @@ export class AppUi {
   private walletCard(status: EngineStatus): HTMLElement {
     setTimeout(() => this.loadBalances(), 0);
     const balances = this.balances;
-    const rows = h('ul', { class: 'wallet-tokens' });
-    // the tokens on the chains and on HyperCore in one list, the most valuable first
-    const items: { usd?: number; element: HTMLElement }[] = [];
-    for (const token of balances?.tokens ?? []) {
-      if (this.hiddenTokens.has(token)) continue;
-      const avatar = tokenAvatar(token.symbol, token.chainId, token.address);
-      // what of it the bots keep for themselves (locked for the other bots, not for the user)
-      const kept = token.address ? this.bots.walletReserved(token.chainId, token.address, token.decimals) : undefined;
-      const keptAmount = kept && kept.amount > 0n ? (kept.amount < token.amount ? kept.amount : token.amount) : 0n;
-      items.push({
-        usd: token.usd,
-        element: h(
-          'li',
-          { class: 'wallet-token opens', role: 'button', 'aria-label': `${token.symbol} auf ${chainLabel(token.chainId)}`, onclick: () => this.tokenView.open(this.purse(), token) },
-          avatar,
-          h(
-            'span',
-            { class: 'wallet-symbol' },
-            h('strong', {}, token.symbol),
-            h('span', { class: 'small muted' }, chainLabel(token.chainId)),
-            keptAmount > 0n ? h('span', { class: 'small wallet-reserved' }, `${formatAmount(keptAmount, token.decimals)} für ${kept!.bots.join(', ')}`) : null,
-          ),
-          h(
-            'span',
-            { class: 'wallet-values' },
-            h('span', { class: 'wallet-usd' }, token.usd === undefined ? '–' : money(token.usd)),
-            h('span', { class: 'wallet-amount small muted' }, formatAmount(token.amount, token.decimals)),
-          ),
-        ),
-      });
-    }
-    const coreItems = this.hyperCore.walletItems();
-    items.push(...coreItems);
-    items.sort((a, b) => (b.usd ?? -1) - (a.usd ?? -1));
-    for (const item of items) rows.appendChild(item.element);
-    const coreUsd = this.hyperCore.totalUsd();
     const failed = !balances && this.balancesFailedAt > 0;
     // "…" only for the first reading; one that failed says so
     const unread = failed ? '–' : '…';
     const state = this.balancesLoading ? 'liest …' : balances ? `Stand ${time(balances.updatedAt)}${balances.pricedAt !== undefined ? `, Kurse von ${time(balances.pricedAt)}` : ''}` : failed ? 'nicht lesbar, neuer Versuch läuft' : '';
-    const quick = (name: IconName, label: string, onclick: () => void) =>
-      h('button', { type: 'button', class: `quick quick-${name}`, onclick }, h('span', { class: 'quick-icon' }, icon(name)), h('span', { class: 'quick-label' }, label));
     // the positions belong to the wallet too: their tokens, open fees and rewards, staked or not
     const holdings = walletHoldings(status);
-    const vaults = this.vaultView.holdings();
-    const vaultUsd = this.vaultView.holdingsUsd();
     const solanaUsd = this.solanaView.totalUsd();
     const inWallet = balances && shownTotal(balances, (token) => this.hiddenTokens.has(token));
-    const besides = holdings.usd + vaultUsd + (solanaUsd ?? 0) + (coreUsd ?? 0);
+    const besides = holdings.usd + this.vaultView.holdingsUsd() + (solanaUsd ?? 0) + (this.hyperCore.totalUsd() ?? 0);
     const total = balances ? balances.totalUsd + besides : undefined;
     // (tokens without any price and nothing else: "0,00 $" would be wrong)
     const nothingPriced = inWallet !== undefined && inWallet.usd === undefined && !(besides > 0);
     this.recordWorth(status, holdings.rows);
-    const split = h(
-      'div',
-      { class: 'wallet-split' },
-      h('span', { class: 'split-part' }, h('span', { class: 'muted' }, 'Wallet '), h('strong', {}, inWallet ? (inWallet.usd !== undefined ? money(inWallet.usd) : '–') : unread)),
-      holdings.rows.length
-        ? h('span', { class: 'split-part' }, h('span', { class: 'muted' }, 'Positionen '), h('strong', {}, money(holdings.usd)))
-        : null,
-      holdings.stakedUsd > 0
-        ? h('span', { class: 'split-part staked' }, h('span', { class: 'muted' }, 'davon gestakt '), h('strong', {}, money(holdings.stakedUsd)))
-        : null,
-      vaults.length ? h('span', { class: 'split-part' }, h('span', { class: 'muted' }, 'Vaults '), h('strong', {}, this.vaultView.holdingsText())) : null,
-      solanaUsd !== undefined && solanaUsd > 0
-        ? h('span', { class: 'split-part' }, h('span', { class: 'muted' }, 'Solana '), h('strong', {}, money(solanaUsd)))
-        : null,
-      coreItems.length ? h('span', { class: 'split-part' }, h('span', { class: 'muted' }, 'HyperCore '), h('strong', {}, money(coreUsd))) : null,
-    );
-    const vaultRows = vaults.length
-      ? h(
-          'div',
-          { class: 'wallet-positions wallet-vaults' },
-          h('h3', {}, `In Vaults (${vaults.length})`),
-          h(
-            'ul',
-            { class: 'wallet-tokens' },
-            ...vaults.map(({ vault, assets, usd, error }) =>
-              h(
-                'li',
-                {
-                  class: 'wallet-token wallet-vault',
-                  onclick: () => {
-                    this.finderMode = 'vaults';
-                    this.showTab('pools');
-                  },
-                },
-                tokenAvatar(vault.assetSymbol, vault.chainId, vault.asset),
-                h('span', { class: 'wallet-symbol' }, h('strong', {}, vault.name), h('span', { class: 'small muted' }, `${vault.protocol} · ${chainLabel(vault.chainId)}`)),
-                h(
-                  'span',
-                  { class: 'wallet-values' },
-                  h('span', { class: 'wallet-usd' }, error || usd === undefined ? '–' : money(usd)),
-                  h('span', { class: 'wallet-amount small muted' }, error ? 'nicht lesbar' : `${formatAmount(assets, vault.assetDecimals)} ${vault.assetSymbol}`),
-                ),
-              ),
-            ),
-          ),
-        )
-      : null;
-    // the positions themselves stand in their own card below (with value, APR and open rewards): here only their sum
-    // in the split above, not a second list
+    const [value, unit] = splitMoney(nothingPriced ? '–' : total !== undefined ? money(total) : unread);
     return h(
       'section',
-      { class: 'card wallet-card' },
+      { class: 'wallet-card' },
       h('div', { class: 'wallet-head' }, h('span', { class: 'label' }, 'Gesamtguthaben'), h('span', { class: 'small muted' }, state)),
-      h('div', { class: 'wallet-total' }, nothingPriced ? '–' : total !== undefined ? money(total) : unread),
+      h('button', { type: 'button', class: 'wallet-total', 'aria-label': 'Gesamtguthaben aufteilen', onclick: () => this.splitDialog(status) }, value, unit ? h('span', { class: 'wallet-unit' }, unit) : null, icon('chevron')),
       inWallet?.without.length ? h('p', { class: 'small muted wallet-without' }, withoutText(inWallet.without)) : null,
       balances && this.solanaView.unpriced ? h('p', { class: 'small warning' }, 'Ohne das Solana-Wallet: Dessen Kurse sind gerade nicht lesbar.') : null,
       this.worthBox(),
-      split,
       h(
         'div',
         { class: 'quick-actions' },
-        quick('down', 'Empfangen', () => this.receiveDialog(status.address)),
-        quick('up', 'Senden', () => void this.sendWhenRead()),
-        quick('swap', 'Tauschen', () => this.openSwapTab('swap')),
-        quick('bridge', 'Bridge', () => this.openSwapTab('bridge')),
-        quick('globe', 'Browser', () => this.browserView.home()),
+        quickButton('down', 'Empfangen', () => this.chooseWallet('Empfangen', () => this.receiveDialog(status.address), () => this.solanaView.receiveDialog())),
+        quickButton('up', 'Senden', () => this.chooseWallet('Senden', () => void this.sendWhenRead(), () => void this.sendWhenRead(undefined, true))),
+        canScan() ? quickButton('scan', 'Scannen', () => this.scan((text) => this.openScanned(readLink(text)))) : quickButton('swap', 'Tauschen', () => this.openSwapTab('swap')),
+        quickButton('globe', 'Browser', () => this.browserView.home()),
       ),
-      vaultRows,
-      (holdings.rows.length || vaults.length) && items.length ? h('h3', { class: 'wallet-section' }, 'Im Wallet') : null,
-      balances && !items.length && !this.balancesLoading
+    );
+  }
+
+  /** Receiving and sending are not the same on Solana: with a wallet there, which one is meant comes first. */
+  private chooseWallet(title: string, evm: () => void, solana: () => void): void {
+    if (!this.solanaView.address) {
+      evm();
+      return;
+    }
+    const go = (run: () => void) => () => {
+      this.closeDialog(false);
+      run();
+    };
+    const [verb, where] = title === 'Senden' ? ['Von', 'Guthaben'] : ['Auf', 'Adresse'];
+    this.openPicker(title, [
+      navRow('wallet', 'EVM-Chains', `${verb} Base, Ethereum, Arbitrum und den anderen: eine ${where === 'Adresse' ? 'Adresse' : 'Wallet'} für alle`, `${title} auf den EVM-Chains`, go(evm)),
+      navRow('network', 'Solana', `${verb} Solana: eigene ${where === 'Adresse' ? 'Adresse' : 'Wallet'}, SOL und Solana-Token`, `${title} auf Solana`, go(solana)),
+    ]);
+  }
+
+  /** What the total is made of. */
+  private splitDialog(status: EngineStatus): void {
+    const balances = this.balances;
+    const holdings = walletHoldings(status);
+    const inWallet = balances && shownTotal(balances, (token) => this.hiddenTokens.has(token));
+    const solana = this.solanaView.totalUsd();
+    const inPositions = this.solanaView.positions.totalUsd();
+    const core = this.hyperCore.totalUsd();
+    const vaults = this.vaultView.holdings().length;
+    const part = (label: string, value: number | undefined, sub?: string) =>
+      h('div', { class: 'split-part' }, h('span', {}, label, sub ? h('span', { class: 'small muted' }, sub) : null), h('strong', {}, value === undefined ? '–' : money(value)));
+    this.openPicker('Gesamtguthaben', [
+      h(
+        'div',
+        { class: 'wallet-split' },
+        part('Wallet', inWallet?.usd, 'Token auf den EVM-Chains'),
+        solana !== undefined ? part('Solana', solana - inPositions, 'Token im Solana-Wallet') : null,
+        core !== undefined && core > 0 ? part('HyperCore', core, 'Spot, Perps und Vaults auf Hyperliquid') : null,
+        holdings.rows.length || inPositions > 0 ? part('Positionen', holdings.usd + inPositions, holdings.stakedUsd > 0 ? `davon gestakt ${money(holdings.stakedUsd)}` : undefined) : null,
+        vaults ? part('Vaults', this.vaultView.holdingsUsd(), vaults === 1 ? '1 Vault' : `${vaults} Vaults`) : null,
+      ),
+      inWallet?.without.length ? h('p', { class: 'small muted' }, withoutText(inWallet.without)) : null,
+      h('p', { class: 'small muted' }, 'Offene Gebühren und Rewards der Positionen zählen mit. Der Rest, den der Bot für eine Position im Wallet hält, steht bei den Token.'),
+    ]);
+  }
+
+  /** The tokens of all chains in one list, the most valuable first. */
+  private tokensCard(): HTMLElement {
+    const balances = this.balances;
+    const tokens: HomeToken[] = [];
+    for (const token of balances?.tokens ?? []) {
+      if (this.hiddenTokens.has(token)) continue;
+      // what of it the bots keep for themselves (locked for the other bots, not for the user)
+      const kept = token.address ? this.bots.walletReserved(token.chainId, token.address, token.decimals) : undefined;
+      const keptAmount = kept && kept.amount > 0n ? (kept.amount < token.amount ? kept.amount : token.amount) : 0n;
+      tokens.push({
+        symbol: token.symbol,
+        place: chainLabel(token.chainId),
+        amount: Number(token.amount) / 10 ** token.decimals,
+        usd: token.usd,
+        coin: sameCoin(token),
+        kept: keptAmount > 0n ? `${formatAmount(keptAmount, token.decimals)} für ${kept!.bots.join(', ')}` : undefined,
+        avatar: (badge) => tokenAvatar(token.symbol, token.chainId, token.address, undefined, badge),
+        open: () => this.tokenView.open(this.purse(), token),
+        key: `${token.chainId}:${token.address?.toLowerCase() ?? 'gas'}`,
+      });
+    }
+    tokens.push(...this.hyperCore.walletItems(), ...this.solanaView.homeTokens());
+    const rows = homeRows(tokens);
+    const usd = rowsUsd(rows);
+    return h(
+      'section',
+      { class: 'card tokens-card' },
+      cardHead('Token', usd !== undefined ? money(usd) : ''),
+      balances && !rows.length && !this.balancesLoading
         ? h('p', { class: 'small muted' }, 'Kein Guthaben auf den gelesenen Chains.')
-        : rows,
+        : h('ul', { class: 'wallet-tokens' }, ...rows.map((row) => homeRow(row, (chosen) => this.coinDialog(chosen)))),
       this.hyperCore.blocksLine(),
       balances?.failed.length ? h('p', { class: 'small warning' }, `Nicht erreichbar: ${balances.failed.join(', ')}`) : null,
       h(
-        'button',
-        {
-          type: 'button',
-          class: 'link small wallet-more',
-          disabled: this.balancesLoading,
-          onclick: () => this.loadBalances(0, knownChainIds(this.hooks.settings)),
-        },
-        'Alle Chains lesen',
+        'div',
+        { class: 'token-foot' },
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'link small wallet-more',
+            disabled: this.balancesLoading,
+            onclick: () => this.loadBalances(0, knownChainIds(this.hooks.settings)),
+          },
+          'Alle Chains lesen',
+        ),
+        this.tokenLinks(this.purse()),
       ),
-      this.tokenLinks(this.purse()),
-      this.walletHistoryList(),
+    );
+  }
+
+  /** A coin on several chains: how much of it is where. */
+  private coinDialog(row: HomeRow): void {
+    this.openPicker(row.tokens[0]!.symbol, [
+      h('ul', { class: 'wallet-tokens coin-places' }, ...row.tokens.map((token) => homeRow({ tokens: [token], amount: token.amount, usd: token.usd }, () => undefined))),
+      h('p', { class: 'small muted' }, 'Jede Chain hat ihr eigenes Guthaben. Von einer zur anderen geht es mit der Bridge im Reiter Swap.'),
+    ]);
+  }
+
+  /** What lies in vaults, with its worth. */
+  private vaultsCard(): HTMLElement | null {
+    const vaults = this.vaultView.holdings();
+    if (!vaults.length) return null;
+    const open = () => {
+      this.finderMode = 'vaults';
+      this.showTab('pools');
+    };
+    return h(
+      'section',
+      { class: 'card vaults-card' },
+      cardHead('Vaults', this.vaultView.holdingsText(), open, 'Meine Vaults ansehen'),
+      h(
+        'ul',
+        { class: 'wallet-tokens' },
+        ...vaults.map(({ vault, assets, usd, error }) =>
+          h(
+            'li',
+            { class: 'wallet-token wallet-vault opens', role: 'button', 'aria-label': `Vault ${vault.name}`, onclick: open },
+            tokenAvatar(vault.assetSymbol, vault.chainId, vault.asset),
+            h('span', { class: 'wallet-symbol' }, h('strong', {}, vault.name), h('span', { class: 'small muted' }, `${vault.protocol} · ${chainLabel(vault.chainId)}`)),
+            h(
+              'span',
+              { class: 'wallet-values' },
+              h('span', { class: 'wallet-usd' }, error || usd === undefined ? '–' : money(usd)),
+              h('span', { class: 'wallet-amount small muted' }, error ? 'nicht lesbar' : `${formatAmount(assets, vault.assetDecimals)} ${vault.assetSymbol}`),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -3629,11 +3746,12 @@ export class AppUi {
       { class: `worth ${cls}` },
       h(
         'div',
-        { class: 'worth-change' },
-        h('strong', {}, money(change.change, 'USD', true)),
-        h('span', {}, `(${percent(change.share * 100, true)})`),
-        h('span', { class: 'muted' }, `Gewinn/Verlust ${since}`),
+        { class: 'worth-line-top' },
+        h('div', { class: 'worth-change' }, h('strong', {}, money(change.change, 'USD', true)), h('span', {}, `(${percent(change.share * 100, true)})`)),
+        spans,
       ),
+      // (the span chosen stands beside it; said again only where the record is younger)
+      since === span.label ? null : h('p', { class: 'small muted worth-since' }, `Gewinn/Verlust ${since}`),
       paid
         ? h(
             'p',
@@ -3642,7 +3760,6 @@ export class AppUi {
           )
         : null,
       sparkline(change.points),
-      spans,
     );
   }
 
@@ -3843,58 +3960,59 @@ export class AppUi {
   }
 
   /** Transfers, swaps and new positions of this wallet from the app, the newest first; a tap opens the explorer. */
+  /** One transaction of the wallet: what, where, when, and what can still be done about it. */
+  private txRow(tx: WalletTx, history: WalletHistory): HTMLElement {
+    const explorer = explorerOf(tx.chainId);
+    const state =
+      tx.status === 'pending'
+        ? h('span', { class: 'badge warn' }, Date.now() - tx.at < STILL_RUNNING_MS ? 'läuft' : 'unklar')
+        : tx.status === 'failed'
+          ? h('span', { class: 'badge bad' }, 'fehlgeschlagen')
+          : null;
+    return h(
+      'li',
+      { class: `wallet-tx${tx.status === 'failed' ? ' failed' : ''}` },
+      h('span', { class: `tx-icon tx-${tx.kind}`, 'aria-hidden': 'true' }, icon(TX_ICONS[tx.kind])),
+      h(
+        'span',
+        { class: 'tx-main' },
+        h('strong', {}, readableAmounts(tx.title)),
+        h('span', { class: 'small muted' }, [tx.detail, chainLabel(tx.chainId), relative(tx.at)].filter(Boolean).join(' · ')),
+      ),
+      state,
+      // one that waits: again with higher fees, or taken back
+      tx.status === 'pending' && tx.kind === 'send' && tx.chainId !== SOLANA_CHAIN_ID
+        ? h(
+            'span',
+            { class: 'tx-replace' },
+            h('button', { type: 'button', class: 'link small', onclick: () => this.replaceDialog(tx, 'faster', history) }, 'Beschleunigen'),
+            h('button', { type: 'button', class: 'link small', onclick: () => this.replaceDialog(tx, 'cancel', history) }, 'Stoppen'),
+          )
+        : null,
+      explorer && tx.kind !== 'receive' && !tx.hash.startsWith('rfq:')
+        ? h(
+            'button',
+            {
+              type: 'button',
+              class: 'icon-button',
+              'aria-label': 'Im Explorer öffnen',
+              onclick: () => this.openPage(`${explorer}/tx/${tx.hash}`),
+            },
+            icon('external'),
+          )
+        : null,
+    );
+  }
+
   private walletHistoryList(history = this.history): HTMLElement | null {
     const list = history.list();
     if (!list.length) return null;
-    const icons: Record<WalletTx['kind'], IconName> = { send: 'up', receive: 'down', swap: 'swap', position: 'plus', bridge: 'bridge', vault: 'vault', claim: 'gift' };
-    const row = (tx: WalletTx) => {
-      const explorer = explorerOf(tx.chainId);
-      const state =
-        tx.status === 'pending'
-          ? h('span', { class: 'badge warn' }, Date.now() - tx.at < STILL_RUNNING_MS ? 'läuft' : 'unklar')
-          : tx.status === 'failed'
-            ? h('span', { class: 'badge bad' }, 'fehlgeschlagen')
-            : null;
-      return h(
-        'li',
-        { class: `wallet-tx${tx.status === 'failed' ? ' failed' : ''}` },
-        h('span', { class: `tx-icon tx-${tx.kind}`, 'aria-hidden': 'true' }, icon(icons[tx.kind])),
-        h(
-          'span',
-          { class: 'tx-main' },
-          h('strong', {}, readableAmounts(tx.title)),
-          h('span', { class: 'small muted' }, [tx.detail, chainLabel(tx.chainId), relative(tx.at)].filter(Boolean).join(' · ')),
-        ),
-        state,
-        // one that waits: again with higher fees, or taken back
-        tx.status === 'pending' && tx.kind === 'send' && tx.chainId !== SOLANA_CHAIN_ID
-          ? h(
-              'span',
-              { class: 'tx-replace' },
-              h('button', { type: 'button', class: 'link small', onclick: () => this.replaceDialog(tx, 'faster', history) }, 'Beschleunigen'),
-              h('button', { type: 'button', class: 'link small', onclick: () => this.replaceDialog(tx, 'cancel', history) }, 'Stoppen'),
-            )
-          : null,
-        explorer && tx.kind !== 'receive' && !tx.hash.startsWith('rfq:')
-          ? h(
-              'button',
-              {
-                type: 'button',
-                class: 'icon-button',
-                'aria-label': 'Im Explorer öffnen',
-                onclick: () => this.openPage(`${explorer}/tx/${tx.hash}`),
-              },
-              icon('external'),
-            )
-          : null,
-      );
-    };
+    const row = (tx: WalletTx) => this.txRow(tx, history);
     const shown = list.slice(0, 4);
     const rest = list.slice(4);
     return h(
       'div',
       { class: 'wallet-history' },
-      h('h3', {}, 'Letzte Transaktionen'),
       h('ul', { class: 'wallet-txs' }, ...shown.map(row)),
       rest.length ? this.details('wallet-history', `${rest.length} ältere`, h('ul', { class: 'wallet-txs' }, ...rest.map(row))) : null,
     );
@@ -5011,53 +5129,65 @@ export class AppUi {
   }
 
   private header(status: EngineStatus): HTMLElement {
-    const chains = h('div', { class: 'chains' });
-    for (const chain of status.chains) {
-      const state = chain.connected ? 'ok' : chain.error ? 'bad' : 'idle';
-      const gas = chain.balance === undefined ? '' : `, ${amount(Number(chain.balance))} ${chain.gasSymbol} für Gas`;
-      chains.appendChild(
-        h(
-          'span',
-          { class: `chain ${state}`, title: `${chain.error ?? (chain.connected ? 'verbunden' : 'verbindet …')}${gas}` },
-          h('span', { class: `dot ${state}` }),
-          inlineLogo(chainLogoUrl(chain.id)),
-          chain.name,
-        ),
-      );
-    }
+    const active = this.accounts.active() ?? this.accounts.list()[0];
+    const top = (tab: 'verlauf' | 'einstellungen', name: IconName, dot = false) =>
+      h('button', { type: 'button', class: `top-icon open-${tab}`, 'aria-label': labelOf(tab), onclick: () => this.showTab(tab) }, icon(name), dot ? h('span', { class: 'tab-dot' }) : null);
+    const state = this.botState(status);
     return h(
       'header',
       { class: 'top home' },
       h(
-        'div',
-        { class: 'top-row' },
-        brand('Conan Money'),
-        this.accountsView.pill() ??
-          h(
-            'button',
-            {
-              class: 'address-pill',
-              type: 'button',
-              title: 'Adresse kopieren',
-              onclick: () => {
-                this.hooks.platform.copyText(status.address);
-                this.toast('Adresse kopiert.');
-              },
-            },
-            shortAddress(status.address),
-            icon('copy'),
-          ),
+        'button',
+        { type: 'button', class: 'home-account', 'aria-label': `Konto ${active?.name ?? 'Bot-Konto'}, ${state.text}`, onclick: () => this.accountMenu() },
+        h('img', { class: 'brand-logo', src: LOGO, alt: '', 'aria-hidden': 'true' }),
+        h(
+          'span',
+          { class: 'home-account-text' },
+          h('span', { class: 'home-account-name' }, h('span', {}, active?.name ?? 'Bot-Konto'), icon('chevron')),
+          h('span', { class: `small home-bot ${state.tone}` }, h('span', { class: `dot ${state.tone}` }), state.text),
+        ),
       ),
-      h(
-        'div',
-        { class: 'top-row second' },
-        status.chains.length ? chains : h('p', { class: 'small muted' }, 'noch keine Position'),
-        canScan()
-          ? h('button', { type: 'button', class: 'secondary small-button scan-button', onclick: () => this.scan((text) => this.openScanned(readLink(text))) }, icon('scan'), 'Scannen')
-          : null,
-      ),
-      status.networkError ? h('p', { class: 'error small' }, `Netzwerk: ${status.networkError}`) : null,
+      top('verlauf', 'clock'),
+      top('einstellungen', 'gear', this.attention(status, undefined).einstellungen),
     );
+  }
+
+  /** One line about the bot in the header: whether it runs, when it last looked, what it cannot reach. */
+  private botState(status: EngineStatus): { text: string; tone: 'ok' | 'warn' | 'bad' } {
+    if (status.networkError) return { text: 'Keine Verbindung', tone: 'bad' };
+    const silent = status.chains.filter((chain) => !chain.connected && chain.error).map((chain) => chain.name);
+    if (silent.length) return { text: `${silent.length === 1 ? silent[0] : `${silent.length} Chains`} nicht erreichbar`, tone: 'warn' };
+    if (!this.hooks.settings.running) return { text: 'Bot ist aus', tone: 'warn' };
+    return { text: status.lastCycleAt ? `Bot läuft · geprüft ${time(status.lastCycleAt)}` : 'Bot läuft', tone: 'ok' };
+  }
+
+  /** Behind the account in the header: the bot's switch with the chains it reads, and the accounts of the wallet. */
+  private accountMenu(): void {
+    const status = this.engine ? shownStatus(this.engine.status()) : undefined;
+    if (!status) return;
+    const chains = status.chains.map((chain) => {
+      const state = chain.connected ? 'ok' : chain.error ? 'bad' : 'idle';
+      const gas = chain.balance === undefined ? '' : `${amount(Number(chain.balance))} ${chain.gasSymbol} für Gas`;
+      return h(
+        'li',
+        { class: `menu-chain ${state}` },
+        inlineLogo(chainLogoUrl(chain.id)),
+        h('span', {}, chain.name),
+        h('span', { class: `small ${state === 'bad' ? 'warning' : 'muted'}` }, chain.error ? 'nicht erreichbar' : chain.connected ? gas : 'verbindet …'),
+      );
+    });
+    this.accountsView.listDialog([
+      this.backgroundCard(status, true, true),
+      status.networkError ? h('p', { class: 'error small' }, `Netzwerk: ${status.networkError}`) : null,
+      chains.length ? h('ul', { class: 'menu-chains' }, ...chains) : null,
+    ]);
+  }
+
+  /** A page behind a button of the overview, with the way back. */
+  private subHeader(title: string): HTMLElement {
+    return backHeader(title, () => {
+      this.showTab(PAGES[this.tab]?.of ?? 'start');
+    });
   }
 
   /** A new version of the app: what is new and one button; download, checks and installer come from Updater.java. */
@@ -5236,8 +5366,8 @@ export class AppUi {
         'p',
         { class: 'small muted' },
         positions
-          ? `Deine ${name}-Positionen stehen im Reiter „Positionen“ unter „Solana-Positionen“.`
-          : `Lege eine ${name}-Position aus dem Pool-Finder an (Chain „Solana“, „Im Bot anlegen“) oder füge unten eine bestehende über ihre Adresse hinzu. Sie erscheint im Reiter „Positionen“ unter „Solana-Positionen“; der Bot beobachtet sie oder rebalanced und compoundet sie automatisch.`,
+          ? `Deine ${name}-Positionen stehen im Reiter „Positionen“.`
+          : `Lege eine ${name}-Position aus dem Pool-Finder an (Chain „Solana“, „Im Bot anlegen“) oder füge unten eine bestehende über ihre Adresse hinzu. Sie erscheint im Reiter „Positionen“; der Bot beobachtet sie oder rebalanced und compoundet sie automatisch.`,
       ),
       h('p', { class: 'small muted' }, info.text),
       h(
@@ -5482,7 +5612,7 @@ export class AppUi {
           { class: 'small muted' },
           state.loading
             ? 'Der Pool-Finder liest sie gerade von der Chain …'
-            : 'Noch keine Zahlen: Der Pool-Finder liest sie beim Öffnen des Reiters „Pools“ von der Chain.',
+            : 'Noch keine Zahlen: Der Pool-Finder liest sie unter „Finden“ → „Pools“ von der Chain.',
         ),
       );
     }
@@ -5701,13 +5831,53 @@ export class AppUi {
   }
 
   /** Overview (`compact`): the switch and what is missing. Settings: permissions, keep awake, manufacturer hint. */
-  private backgroundCard(status: EngineStatus, compact: boolean): HTMLElement {
+  /** What the phone has to allow so that the bot can work and report, and whether it does. */
+  private permissions(): { label: string; ok: boolean; action: string; run: () => void }[] {
+    const background = this.hooks.platform.backgroundStatus();
+    if (!background) return [];
+    if (background.web) {
+      return background.notificationsPossible
+        ? [{ label: 'Benachrichtigungen', ok: background.notifications, action: 'Erlauben', run: () => this.hooks.platform.requestNotifications() }]
+        : [];
+    }
+    return [
+      { label: 'Benachrichtigungen', ok: background.notifications, action: 'Erlauben', run: () => this.hooks.platform.requestNotifications() },
+      {
+        // the label tells the state: "aus" is what the bot needs, "an" with its button is what is missing
+        label: background.batteryOptimizationOff ? 'Akku-Optimierung aus: läuft auch im Standby' : 'Akku-Optimierung an: im Standby kann der Bot aussetzen',
+        ok: background.batteryOptimizationOff,
+        action: 'Ausschalten',
+        run: () => this.hooks.platform.requestBatteryExemption(),
+      },
+      {
+        label: background.exactAlarms ? 'Genaue Weckzeiten' : 'Genaue Weckzeiten fehlen: der Bot kann verspätet prüfen',
+        ok: background.exactAlarms,
+        action: 'Erlauben',
+        run: () => this.hooks.platform.requestExactAlarms(),
+      },
+    ];
+  }
+
+  /** On the overview, only when there is something to do: the bot is off, or the phone may stop it. */
+  private backgroundNotice(status: EngineStatus): HTMLElement | null {
+    if (!this.hooks.settings.running) return this.backgroundCard(status, true);
+    // (the notifications have their own card above)
+    const missing = this.permissions().filter((entry) => !entry.ok && entry.label !== 'Benachrichtigungen');
+    if (!missing.length) return null;
+    return h(
+      'div',
+      { class: 'notice-rows' },
+      ...missing.map((entry) => h('div', { class: 'notice-row', role: 'status' }, icon('info'), h('span', {}, entry.label), h('button', { type: 'button', class: 'link', onclick: entry.run }, entry.action))),
+    );
+  }
+
+  private backgroundCard(status: EngineStatus, compact: boolean, inMenu = false): HTMLElement {
     const settings = this.hooks.settings;
     const background = this.hooks.platform.backgroundStatus();
     // the web app (iPhone): no background; the bot checks while the app is open
     const web = background?.web === true;
     const running = h('input', { type: 'checkbox', checked: settings.running, 'aria-label': 'Bot im Hintergrund' });
-    const setRunning = (on: boolean) =>
+    const setRunning = (on: boolean) => {
       this.act(() => {
         this.hooks.setRunning(on);
         if (on) this.askNotifications();
@@ -5717,6 +5887,9 @@ export class AppUi {
             : 'Der Bot läuft jetzt im Hintergrund, auch wenn die App geschlossen ist.'
           : 'Bot ist aus: es wird nichts mehr geprüft oder gesendet.';
       });
+      // (the menu behind the account says what is now)
+      if (inMenu) this.accountMenu();
+    };
     running.addEventListener('change', () => {
       if (!running.checked && this.engine?.rebalanceOpen()) {
         running.checked = true; // stays on unless confirmed
@@ -5735,23 +5908,7 @@ export class AppUi {
         return awake.checked ? 'Das Handy bleibt wach, solange der Bot läuft.' : 'Das Handy darf wieder schlafen.';
       });
     });
-    const permissions = web
-      ? background!.notificationsPossible
-        ? [{ label: 'Benachrichtigungen', ok: background!.notifications, action: 'Erlauben', run: () => this.hooks.platform.requestNotifications() }]
-        : []
-      : background
-      ? [
-          { label: 'Benachrichtigungen', ok: background.notifications, action: 'Erlauben', run: () => this.hooks.platform.requestNotifications() },
-          {
-            // the label tells the state: "aus" is what the bot needs, "an" with its button is what is missing
-            label: background.batteryOptimizationOff ? 'Akku-Optimierung aus: läuft auch im Standby' : 'Akku-Optimierung an: im Standby kann der Bot aussetzen',
-            ok: background.batteryOptimizationOff,
-            action: 'Ausschalten',
-            run: () => this.hooks.platform.requestBatteryExemption(),
-          },
-          { label: 'Genaue Weckzeiten', ok: background.exactAlarms, action: 'Erlauben', run: () => this.hooks.platform.requestExactAlarms() },
-        ]
-      : [];
+    const permissions = this.permissions();
     if (compact) {
       // the notifications have their own card above
       const missing = permissions.filter((entry) => !entry.ok && entry.label !== 'Benachrichtigungen');
@@ -5859,38 +6016,61 @@ export class AppUi {
         ),
       );
     }
+    const { inRange, count, perDay } = this.positionsNow(status);
+    const open = openTotal(status, this.solanaView.openEarnings());
+    const stat = (label: string, value: string, cls = '') => h('div', { class: `stat ${cls}`.trim() }, h('span', { class: 'label' }, label), h('strong', {}, value));
+    const older = total.older
+      ? `${total.older === 1 ? '1 Position zählt' : `${total.older} Positionen zählen`} mit dem letzten bekannten Wert (noch nicht neu gelesen oder gerade im Rebalance).`
+      : '';
     return h(
       'section',
-      { class: 'card pnl-card' },
-      h('div', { class: 'card-head' }, h('h2', {}, 'Gewinn/Verlust'), h('span', { class: 'small muted' }, 'aller Positionen')),
-      chosen
-        ? h(
-            'div',
-            { class: 'pnl-hero' },
-            h('span', { class: `pnl-big ${cls}` }, money(chosen.amount, total.unit ?? 'USD', true)),
-            h('span', { class: `pnl-pct ${cls}` }, percent(chosen.percent, true)),
-          )
-        : h('p', { class: 'muted' }, 'Noch keine Werte aufgezeichnet.'),
+      { class: 'pnl-card' },
+      h('div', { class: 'pnl-total' }, money(total.value)),
+      h(
+        'div',
+        { class: 'worth-line-top' },
+        chosen
+          ? h('div', { class: `pnl-hero ${cls}` }, h('strong', { class: 'pnl-big' }, money(chosen.amount, total.unit ?? 'USD', true)), h('span', { class: 'pnl-pct' }, `(${percent(chosen.percent, true)})`))
+          : h('p', { class: 'muted' }, 'Noch keine Werte aufgezeichnet.'),
+        list.length > 1 ? periods : null,
+      ),
       chosen?.partial ? h('p', { class: 'small muted' }, `${chosen.label}: die Aufzeichnung ist jünger, also seit ihrem Beginn.`) : null,
-      list.length > 1 ? periods : null,
-      h('p', { class: 'small muted' }, `${parts.join(' · ')}. Mit Kursänderung, Gebühren und Rewards, abzüglich Gas.`),
-      earningsBox(total.earnings, 'USD', { gasOpen: total.gasOpen }),
-      total.older
-        ? h(
-            'p',
-            { class: 'small muted pnl-older' },
-            `${total.older === 1 ? '1 Position zählt' : `${total.older} Positionen zählen`} mit dem letzten bekannten Wert (noch nicht neu gelesen oder gerade im Rebalance).`,
-          )
-        : null,
-      total.ended
-        ? h(
-            'button',
-            { type: 'button', class: 'link small', onclick: () => this.showTab('verlauf', 'beendet') },
-            'Beendete Positionen ansehen',
-          )
-        : null,
-      total.skipped ? h('p', { class: 'small muted' }, `${total.skipped} Position(en) ohne Dollarkurs sind nicht enthalten.`) : null,
+      h(
+        'div',
+        { class: 'card pnl-stats' },
+        h('div', { class: 'position-stats' }, open !== undefined ? stat('Offene Erträge', money(open), 'stat-open') : null, perDay > 0 ? stat('Pro Tag', `≈ ${money(perDay)}`) : null, count ? stat('Im Bereich', `${inRange} von ${count}`) : null),
+        older ? h('p', { class: 'small muted pnl-older' }, older) : null,
+        this.details(
+          'gewinn',
+          'Gewinn/Verlust genauer',
+          h('p', { class: 'small muted' }, `${parts.join(' · ')}. Mit Kursänderung, Gebühren und Rewards, abzüglich Gas.${status.lastReadAt ? ` Stand ${clock(status.lastReadAt)}.` : ''}`),
+          earningsBox(total.earnings, 'USD', { gasOpen: total.gasOpen }),
+          total.ended ? h('button', { type: 'button', class: 'link small', onclick: () => this.showTab('verlauf', 'beendet') }, 'Beendete Positionen ansehen') : null,
+          total.skipped ? h('p', { class: 'small muted' }, `${total.skipped} Position(en) ohne Dollarkurs sind nicht enthalten.`) : null,
+        ),
+      ),
     );
+  }
+
+  /** All positions at a glance: how many are in their range, and what they earn a day at the APR of now. */
+  private positionsNow(status: EngineStatus): { inRange: number; count: number; perDay: number } {
+    const { positions } = this.solanaView;
+    let [inRange, count, perDay] = [0, 0, 0];
+    for (const slot of status.slots) {
+      const view = slot.bot?.position;
+      if (!view || view.empty) continue;
+      count++;
+      if (view.inRange) inRange++;
+      perDay += this.earningNow(slot, view).perDayUsd ?? 0;
+    }
+    for (const slot of positions.list) {
+      const view = positions.view(slot.id);
+      if (!view?.position || view.notOwned || view.position.liquidity === 0n) continue;
+      count++;
+      if (view.inRange) inRange++;
+      perDay += positions.liveApr(slot.id)?.perDayUsd ?? 0;
+    }
+    return { inRange, count, perDay };
   }
 
   /** Positions that left the app, with their result: it stays in the total. */
@@ -5976,19 +6156,22 @@ export class AppUi {
   private slotCard(slot: SlotStatus): HTMLElement {
     const bot = slot.bot;
     const view = bot?.position;
+    const state = stateOf(slot);
+    const worth = view ? valueOf(view) : undefined;
+    const last = !view && slot.result ? money(slot.result.value, slot.result.unit) : undefined;
     const card = h(
       'section',
-      { class: 'card position', id: `slot-${slot.id}` },
+      { class: 'card position', id: `slot-${slot.id}`, 'data-key': slot.id },
       positionHead({
-        logos: view ? pairLogos([view.token0, view.token1], 'normal', slot.chainId, view.tokenAddresses?.slice(0, 2)) : null,
+        logos: view ? pairLogos([view.token0, view.token1], 'normal', slot.chainId, view.tokenAddresses?.slice(0, 2), undefined, slot.chainId) : null,
         title: view ? `${view.token0}/${view.token1}` : slot.label,
-        sub: [
-          inlineLogo(dexLogoUrl(slotDex(slot.settings)), 'dex'),
-          inlineLogo(chainLogoUrl(slot.chainId)),
-          [view ? slot.label : '', `${dexLabel(slot)}${slot.chainName}`].filter(Boolean).join(' · '),
-        ],
-        badge: badge(slot),
+        id: view ? shortLabel(slot) : undefined,
+        sub: `${dexInfo(slotDex(slot.settings)).name} · ${slot.chainName} · ${MODE_LABELS[slot.settings.mode]}`,
+        value: worth ? money(worth.total, worth.unit) : last,
+        result: gainLine(slot.result, 'position-gain'),
       }),
+      // (in its range the bar below says it; everything else is said in words)
+      state.tone === '' && view ? null : view && !view.inRange && state.tone === 'warn' && !slot.ending ? null : stateBadge(state),
     );
 
     if (slot.ending) {
@@ -6037,16 +6220,24 @@ export class AppUi {
     }
 
     if (view && bot) {
-      const worth = valueOf(view);
       const apr = view.apr;
       const current = apr?.current;
       const now = this.earningNow(slot, view);
-      const earning = now.apr;
+      const open = openEarnings(view);
       append(card, [
-        positionHero({
-          value: money(worth.total, worth.unit),
+        rangeBlock({ ...rangeOfView(view), symbols: [view.token0, view.token1] }),
+        !view.inRange && !view.empty && state.tone === 'warn' && !slot.ending
+          ? h(
+              'p',
+              { class: 'alert warn small out-of-range' },
+              icon('info'),
+              h('span', {}, slot.settings.mode === 'automatisch' ? `${state.text.replace(': verdient nichts', '')}: verdient gerade nichts, der Bot stellt sie neu auf.` : `${state.text.replace(': verdient nichts', '')}: verdient gerade nichts.`),
+            )
+          : null,
+        positionStats({
+          open: open ? (open.value !== undefined ? money(open.value, open.unit) : /^(mindestens )?\d/.test(open.detail) ? open.detail : '–') : undefined,
           ...cardApr({
-            live: current?.earning === 'nichts' ? 0 : earning,
+            live: current?.earning === 'nichts' ? 0 : now.apr,
             perDayUsd: now.perDayUsd,
             reading: !apr && view.aprError === undefined,
             earns: view.inRange && !view.empty,
@@ -6055,20 +6246,80 @@ export class AppUi {
             note: now.finder,
           }),
         }),
+      ]);
+    } else if (!slot.error && !slot.ending) {
+      // not read yet (right after a start of the app, a chain that does not answer): the result as last recorded
+      card.appendChild(h('p', { class: 'muted' }, slot.lastError ? `Keine Verbindung zu ${slot.chainName}. Die App versucht es weiter.` : 'Daten werden gelesen …'));
+    }
+
+    const guard = this.guardOf(slot.id);
+    if (guard && view && !view.empty) {
+      const { text, watching } = this.guardLine(guard);
+      card.appendChild(h('p', { class: `small position-guard${watching ? '' : ' off'}` }, icon('shield'), h('span', {}, text)));
+    }
+    const waiting = view && bot ? this.waitingRequest(slot, bot) : null;
+    if (waiting) card.appendChild(waiting);
+    const more = moreSection(`position-${slot.id}`, () => this.slotDetails(slot));
+    append(card, [opsRow(...this.slotButtons(slot), more.button), more.body]);
+    return card;
+  }
+
+  /** What one mostly does with a position now, one or two buttons (the others are behind "Mehr"). */
+  private slotButtons(slot: SlotStatus): HTMLElement[] {
+    const bot = slot.bot;
+    const view = bot?.position;
+    if (slot.error || bot?.paused) return [opButton('resume-position', 'Fortsetzen', () => this.act(() => this.engine!.resume(slot.id), 'Fortgesetzt.'), true)];
+    if (bot?.rebalance?.retryAt) return [opButton('resume-position', 'Jetzt weiter', () => this.act(() => this.engine!.resume(slot.id), 'Geht weiter.'), true)];
+    if (!view || !bot || !this.changeable(slot)) return [];
+    if (!view.inRange && slot.settings.mode !== 'automatisch') return [opButton('rebalance-now', 'Neu aufstellen', () => this.rebalanceNow(slot), true)];
+    return [opButton('claim-position', 'Abholen', () => this.claimDialog(slot, view)), opButton('increase-position', 'Erhöhen', () => this.increaseDialog(slot, view))];
+  }
+
+  /** Its liquidity can be changed now: in the wallet, nothing under way. */
+  private changeable(slot: SlotStatus): boolean {
+    const bot = slot.bot;
+    const view = bot?.position;
+    return Boolean(view && bot && !bot.request && !view.empty && view.inWallet && !bot.rebalance && !bot.exitRequested && !slot.ending && !slot.error);
+  }
+
+  private rebalanceNow(slot: SlotStatus): void {
+    if (!this.botRunning()) return;
+    this.confirm(
+      'Jetzt neu aufstellen?',
+      slot.settings.mode === 'automatisch'
+        ? 'Der Bot zieht die Liquidität ab und legt die Position mit der eingestellten Range um den aktuellen Preis neu an, auch wenn sie gerade im Bereich ist.'
+        : 'Im Modus „Nur beobachten“ zeigt der Bot im Protokoll nur, was er tun würde.',
+      'Neu aufstellen',
+      () => this.act(() => this.engine!.requestRebalance(slot.id)),
+    );
+  }
+
+  /** Behind "Mehr": the result in its parts, the mode, what it earns, all settings and actions. */
+  private slotDetails(slot: SlotStatus): Child[] {
+    const bot = slot.bot;
+    const view = bot?.position;
+    const parts: Child[] = [];
+    const add = (...children: Child[]) => parts.push(...children);
+    if (view && bot) {
+      const change = this.changeable(slot);
+      add(
+        change
+          ? opsRow(
+              view.inRange || slot.settings.mode === 'automatisch' ? null : opButton('claim-position', 'Abholen', () => this.claimDialog(slot, view)),
+              view.inRange || slot.settings.mode === 'automatisch' ? null : opButton('increase-position', 'Erhöhen', () => this.increaseDialog(slot, view)),
+              opButton('decrease-position', 'Verringern', () => this.decreaseDialog(slot, view)),
+              opButton('exit-position', 'Auflösen', () => this.exitDialog(slot, view)),
+            )
+          : null,
         resultBox(slot.result, { running: Boolean(bot.rebalance), coin: chainInfo(slot.chainId)?.gasSymbol }),
         rewardsHero(view, slot.chainId),
         this.merklLine(slot, view),
         this.rangeBox(slot, view),
-        this.positionOps(slot, view, bot),
-      ]);
+      );
     } else {
-      // not read yet (right after a start of the app, a chain that does not answer): the result as last recorded
-      const box = resultBox(slot.result, { running: Boolean(bot?.rebalance), coin: chainInfo(slot.chainId)?.gasSymbol });
-      if (box) card.appendChild(box);
-      if (!slot.error && !slot.ending) card.appendChild(h('p', { class: 'muted' }, slot.lastError ? `Keine Verbindung zu ${slot.chainName}. Die App versucht es weiter.` : 'Daten werden gelesen …'));
+      add(resultBox(slot.result, { running: Boolean(bot?.rebalance), coin: chainInfo(slot.chainId)?.gasSymbol }));
     }
-
-    card.appendChild(
+    add(
       modeSection(slot.settings.mode, (mode) => {
         if (slot.settings.mode === 'automatisch' && this.engine!.positionRebalanceOpen(slot.id)) {
           // only "Automatisch" finishes an open rebalance
@@ -6087,7 +6338,7 @@ export class AppUi {
     );
 
     if (view && bot) {
-      append(card, [
+      add(
         this.earningsBox(slot, view, bot),
         this.compoundRow(slot, bot),
         this.betterPoolHint(slot, view),
@@ -6141,41 +6392,12 @@ export class AppUi {
               )
             : null,
         ),
-      ]);
+      );
     }
 
     const actions = h('div', { class: 'actions position-actions' });
-    if (slot.error || bot?.paused) {
-      actions.appendChild(
-        h('button', { type: 'button', class: 'primary', onclick: () => this.act(() => this.engine!.resume(slot.id), 'Fortgesetzt.') }, 'Fortsetzen'),
-      );
-    } else if (bot?.rebalance?.retryAt) {
-      actions.appendChild(
-        h('button', { type: 'button', class: 'primary', onclick: () => this.act(() => this.engine!.resume(slot.id), 'Geht weiter.') }, 'Jetzt weiter'),
-      );
-    }
     if (view && !bot?.rebalance && !slot.ending) {
-      actions.appendChild(
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'secondary',
-            onclick: () => {
-              if (!this.botRunning()) return;
-              this.confirm(
-                'Jetzt neu aufstellen?',
-                slot.settings.mode === 'automatisch'
-                  ? 'Der Bot zieht die Liquidität ab und legt die Position mit der eingestellten Range um den aktuellen Preis neu an, auch wenn sie gerade im Bereich ist.'
-                  : 'Im Modus „Nur beobachten“ zeigt der Bot im Protokoll nur, was er tun würde.',
-                'Neu aufstellen',
-                () => this.act(() => this.engine!.requestRebalance(slot.id)),
-              );
-            },
-          },
-          'Jetzt neu aufstellen',
-        ),
-      );
+      actions.appendChild(h('button', { type: 'button', class: 'secondary', onclick: () => this.rebalanceNow(slot) }, 'Jetzt neu aufstellen'));
     }
     actions.appendChild(h('button', { type: 'button', class: 'secondary', onclick: () => this.slotSettingsDialog(slot) }, 'Einstellungen'));
     const guard = this.guardOf(slot.id);
@@ -6192,9 +6414,6 @@ export class AppUi {
           icon('shield'),
           'Schutz',
         ),
-      );
-      actions.appendChild(
-        h('button', { type: 'button', class: 'secondary exit-position', onclick: () => this.exitDialog(slot, view) }, icon('power'), 'Auflösen'),
       );
     }
     actions.appendChild(
@@ -6218,12 +6437,8 @@ export class AppUi {
         'Entfernen',
       ),
     );
-    if (guard && view && !view.empty) {
-      const { text, watching } = this.guardLine(guard);
-      card.appendChild(h('p', { class: `small position-guard${watching ? '' : ' off'}` }, icon('shield'), h('span', {}, text)));
-    }
-    card.appendChild(actions);
-    return card;
+    add(actions);
+    return parts;
   }
 
   /** What the card of a position says about its protection. */
@@ -6381,12 +6596,7 @@ export class AppUi {
   /** Where the price is in the range, and the range the bot uses at the next rebalance. */
   private rangeBox(slot: SlotStatus, view: PositionView): HTMLElement {
     const range = slot.settings.range;
-    return rangeBlock({
-      price: view.price,
-      lower: view.range.priceLower,
-      upper: view.range.priceUpper,
-      state: view.empty ? 'empty' : view.inRange ? 'in' : 'out',
-      symbols: [view.token0, view.token1],
+    return nextRange({
       next:
         range.art === 'manuell'
           ? `manuell: −${num(range.unten)} % / +${num(range.oben)} % um den Preis`
@@ -6909,41 +7119,30 @@ export class AppUi {
     }
   }
 
-  /**
-   * "Auflösen": the bot takes the position out of the gauge or farm, withdraws everything and (by choice) swaps the
-   * other token into the stablecoin of the pair. Fingerprint or PIN first: it moves the whole position.
-   */
-  /** Increase, decrease and claim: three buttons under the range, or the request that waits, with "Abbrechen". */
-  private positionOps(slot: SlotStatus, view: PositionView, bot: BotStatus): HTMLElement | null {
-    if (bot.request) {
-      const what = REQUEST_NAMES[bot.request.kind];
-      return h(
-        'div',
-        { class: 'position-request' },
-        h('span', { class: 'tx-icon', 'aria-hidden': 'true' }, icon('clock')),
-        h(
-          'span',
-          { class: 'small' },
-          h('strong', {}, `${what} wartet`),
-          ` ${bot.request.note?.replace(/^wartet /, '') ?? 'auf die nächste Prüfung (gleich)'}.`,
-        ),
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'secondary small-button cancel-request',
-            onclick: () => this.act(() => this.engine!.cancelRequest(slot.id)),
-          },
-          'Abbrechen',
-        ),
-      );
-    }
-    if (view.empty || !view.inWallet || bot.rebalance || bot.exitRequested || slot.ending || slot.error) return null;
-    return opsRow({
-      increase: () => this.increaseDialog(slot, view),
-      decrease: () => this.decreaseDialog(slot, view),
-      claim: () => this.claimDialog(slot, view),
-    });
+  /** An increase, decrease or claim that waits for its turn, with "Abbrechen". */
+  private waitingRequest(slot: SlotStatus, bot: BotStatus): HTMLElement | null {
+    if (!bot.request) return null;
+    const what = REQUEST_NAMES[bot.request.kind];
+    return h(
+      'div',
+      { class: 'position-request' },
+      h('span', { class: 'tx-icon', 'aria-hidden': 'true' }, icon('clock')),
+      h(
+        'span',
+        { class: 'small' },
+        h('strong', {}, `${what} wartet`),
+        ` ${bot.request.note?.replace(/^wartet /, '') ?? 'auf die nächste Prüfung (gleich)'}.`,
+      ),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'secondary small-button cancel-request',
+          onclick: () => this.act(() => this.engine!.cancelRequest(slot.id)),
+        },
+        'Abbrechen',
+      ),
+    );
   }
 
   /** The symbol of a token on a chain: from the wallet, the token list, else the short address. */
@@ -8664,6 +8863,10 @@ export class AppUi {
       this.closeDialog(!this.dialogKeepsPage);
       return true;
     }
+    if (this.engine && this.tab === 'bots' && this.botsView.leave()) {
+      scrollPage();
+      return true;
+    }
     if (this.engine && this.tab !== 'start') {
       this.showTab('start');
       return true;
@@ -8892,15 +9095,25 @@ function permissionRow(label: string, ok: boolean, action: string, onClick: () =
   );
 }
 
-/** The tab a position is shown in. */
-function tabOf(_slot: SlotStatus): Tab {
-  return 'positionen';
+/** "#6" of "#6 (Base)": the chain stands beside it. */
+function shortLabel(slot: SlotStatus): string {
+  return slot.label.replace(/ \([^()]*\)$/, '');
 }
 
-/** "Uniswap V3 · " before the chain of positions that are not Aero's. */
-function dexLabel(slot: SlotStatus): string {
-  const dex = slotDex(slot.settings);
-  return dex === 'aero' ? '' : `${dexInfo(dex).name} · `;
+/** "8.469,72" and "$": the sign a little smaller beside a big number. */
+function splitMoney(text: string): [string, string?] {
+  const parts = /^(.*\d)[\u00a0\u202f ]?(\$)$/.exec(text);
+  return parts ? [parts[1]!, '$'] : [text];
+}
+
+/**
+ * The coin a token is on every chain: the coin gas is paid in, and tokens on the app's own list of the chain (by their
+ * address, never by their name).
+ */
+export function sameCoin(token: { chainId: string; address?: string; symbol: string }): string | undefined {
+  if (!token.address) return token.symbol.toUpperCase();
+  const address = token.address.toLowerCase();
+  return knownTokens(token.chainId).some((known) => known.toLowerCase() === address) ? token.symbol.toUpperCase() : undefined;
 }
 
 /** "850 Tsd. $", "12,3 Mio. $", "1,2 Mrd. $". */
@@ -8912,8 +9125,18 @@ function compactUsd(value: number): string {
   return money(value);
 }
 
-function pageHeader(title: string): HTMLElement {
-  return h('header', { class: 'top' }, h('h1', {}, title));
+/** The head of a card on the overview: its name, on the right what it comes to, and the way to all of it. */
+function cardHead(title: string, right: string, onOpen?: () => void, label?: string): HTMLElement {
+  return h(
+    'div',
+    { class: 'card-head' },
+    h('h2', {}, title),
+    onOpen ? h('button', { type: 'button', class: 'link card-more', 'aria-label': label ?? title, onclick: onOpen }, right, icon('chevron')) : right ? h('span', { class: 'card-sum' }, right) : null,
+  );
+}
+
+function pageHeader(title: string, action?: HTMLElement): HTMLElement {
+  return h('header', { class: 'top' }, h('h1', {}, title), action ?? null);
 }
 
 /** "Rebalance", "Compound" or, for a compound of the stake switch, "Gestakt"/"Entstakt". */
@@ -8949,34 +9172,29 @@ function operationLabel(entry: { kind: OperationKind; staking?: 'gestaked' | 'en
   return DONE_LABELS[entry.kind];
 }
 
+const TX_ICONS: Record<WalletTx['kind'], IconName> = { send: 'up', receive: 'down', swap: 'swap', position: 'plus', bridge: 'bridge', vault: 'vault', claim: 'gift' };
+
 /** Name of an open operation ("Erhöhen läuft"). */
 export function runningLabel(rb: { kind: OperationKind; staking?: 'staken' | 'entstaken' }): string {
   if (rb.staking) return rb.staking === 'staken' ? 'Staken' : 'Entstaken';
   return RUNNING_LABELS[rb.kind];
 }
 
-function badge(slot: SlotStatus): HTMLElement {
+function stateOf(slot: SlotStatus): PositionState {
   const bot = slot.bot;
   const view = bot?.position;
-  if (slot.ending) return h('span', { class: 'badge warn' }, 'Nicht mehr da');
-  if (slot.error || bot?.paused) return h('span', { class: 'badge bad' }, 'Angehalten');
-  if (bot?.rebalance) {
-    const rb = bot.rebalance;
-    return h('span', { class: 'badge busy' }, `${runningLabel(rb)} läuft`);
-  }
-  if (bot?.exitRequested) return h('span', { class: 'badge busy' }, 'Wird aufgelöst');
-  if (!view) return slot.lastError ? h('span', { class: 'badge warn' }, 'Keine Verbindung') : h('span', { class: 'badge' }, '…');
-  if (view.empty) return h('span', { class: 'badge bad' }, bot?.exited ? 'Aufgelöst' : 'Leer');
-  return view.inRange ? h('span', { class: 'badge ok' }, 'Im Bereich') : h('span', { class: 'badge warn' }, 'Außerhalb');
+  if (slot.ending) return { text: 'Nicht mehr da', tone: 'warn' };
+  if (slot.error || bot?.paused) return { text: 'Angehalten', tone: 'bad' };
+  if (bot?.rebalance) return { text: `${runningLabel(bot.rebalance)} läuft`, tone: 'busy' };
+  if (bot?.exitRequested) return { text: 'Wird aufgelöst', tone: 'busy' };
+  if (!view) return slot.lastError ? { text: 'Keine Verbindung', tone: 'warn' } : { text: '…', tone: '' };
+  if (view.empty) return { text: bot?.exited ? 'Aufgelöst' : 'Leer', tone: 'bad' };
+  return view.inRange ? { text: 'Im Bereich', tone: '' } : { text: outText(view.price, view.range.priceLower, view.range.priceUpper), tone: 'warn' };
 }
 
-/** When the positions were read last (they are read again every few seconds while the app is open). */
-function readAt(status: EngineStatus): HTMLElement {
-  return h(
-    'p',
-    { class: 'small muted read-at', title: `Liest alle ${LIVE_MS / 1000} s neu, solange die App offen ist.` },
-    status.lastReadAt ? `Stand ${clock(status.lastReadAt)}` : 'Wird gelesen …',
-  );
+/** The range of a position for its bar. */
+function rangeOfView(view: PositionView): RangeOptions {
+  return { price: view.price, lower: view.range.priceLower, upper: view.range.priceUpper, state: view.empty ? 'empty' : view.inRange ? 'in' : 'out' };
 }
 
 /** A rebalance or compound in the history, of a managed or an ended position. */
@@ -9195,7 +9413,7 @@ function rewardsHero(view: PositionView, chainId?: string): HTMLElement | null {
 }
 
 /** Sum of the open rewards and fees of all positions (in dollars, where a price is known). */
-function openTotal(status: EngineStatus, solana: { usd: number; count: number }): HTMLElement | null {
+function openTotal(status: EngineStatus, solana: { usd: number; count: number }): number | undefined {
   let { usd: sum, count } = solana;
   let walletCounted = false;
   for (const slot of status.slots) {
@@ -9209,14 +9427,7 @@ function openTotal(status: EngineStatus, solana: { usd: number; count: number })
       count++;
     }
   }
-  if (!count) return null;
-  return h(
-    'div',
-    { class: 'rewards-hero total' },
-    h('span', { class: 'rewards-icon', 'aria-hidden': 'true' }, icon('gift')),
-    h('div', { class: 'rewards-main' }, h('span', { class: 'label' }, 'Offene Rewards und Gebühren'), h('span', { class: 'small' }, 'aller Positionen, noch nicht ausgezahlt')),
-    h('strong', { class: 'rewards-value' }, money(sum)),
-  );
+  return count ? sum : undefined;
 }
 
 /**

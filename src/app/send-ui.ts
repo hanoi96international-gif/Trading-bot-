@@ -291,7 +291,7 @@ export class SendView {
     if (address) return { address };
     const scanned = readLink(text);
     if (scanned.kind === 'secret') throw new SendError('Das sieht nach einem privaten Schlüssel oder einer Seed-Phrase aus. Gib so etwas nie als Empfänger ein und zeig es niemandem.');
-    if (scanned.kind === 'pay' && scanned.family === 'solana') throw new SendError('Das ist eine Solana-Adresse. Senden auf Solana geht über die Karte „Solana“ auf der Übersicht.');
+    if (scanned.kind === 'pay' && scanned.family === 'solana') throw new SendError('Das ist eine Solana-Adresse. Auf der Übersicht fragt „Senden“, ob du von Solana senden willst.');
     if (scanned.kind === 'pay' && scanned.name) return { address: await resolveName(scanned.to, (chainId) => purse.wallet.provider(chainId)), name: scanned.to };
     if (scanned.kind === 'unknown' && /Prüfsumme/.test(scanned.reason)) throw new SendError(scanned.reason);
     throw new SendError('Die Empfängeradresse ist ungültig (0x und 40 Zeichen, oder ein Name wie alice.eth).');

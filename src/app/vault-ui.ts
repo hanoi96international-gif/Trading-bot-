@@ -17,6 +17,7 @@ import {
   vaultSteadyApy,
 } from '../vaults.ts';
 import { type Child, append, dateTime, h, money, num, percent } from './dom.ts';
+import { headButton, moreSection } from './position-card.ts';
 import { later } from './stages.ts';
 import type { LogBuffer } from './engine.ts';
 import { FilterPanel, finderField, finderPick, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
@@ -271,7 +272,34 @@ export class VaultView {
     const sortLabels: Record<VaultSort, string> = { score: 'Empfohlen', apy: 'APY', apy30: 'Ø 30 T', base: 'Basis', tvl: 'TVL' };
     const current = filter.sort ?? 'score';
     const more = this.panel.parts(
-      filter.minTvlUsd ? [{ label: `TVL ab ${compact(filter.minTvlUsd)}`, clear: () => set({ minTvlUsd: 0 }) }] : [],
+      [
+        ...(filter.minTvlUsd ? [{ label: `TVL ab ${compact(filter.minTvlUsd)}`, clear: () => set({ minTvlUsd: 0 }) }] : []),
+        ...(filter.depositOnly ? [{ label: 'In der App einzahlbar', clear: () => set({ depositOnly: false }) }] : []),
+        ...(filter.kind ? [{ label: VAULT_KIND_NAMES[filter.kind], clear: () => set({ kind: undefined }) }] : []),
+        ...(filter.noRewards ? [{ label: 'Ohne Reward-Token', clear: () => set({ noRewards: false }) }] : []),
+        ...(filter.protocol ? [{ label: filter.protocol, clear: () => set({ protocol: undefined }) }] : []),
+        ...(filter.ascending ? [{ label: 'Niedrig zuerst', clear: () => set({ ascending: false }) }] : []),
+      ],
+      kinds,
+      h(
+        'div',
+        { class: 'finder-picks' },
+        finderPick(
+          'Protokoll',
+          filter.protocol && slugs.get(filter.protocol) ? inlineLogo(protocolLogoUrl(slugs.get(filter.protocol)!), 'dex') : icon('vault'),
+          filter.protocol ?? '',
+          [['', 'Alle Protokolle'], ...protocols.map((name): [string, string] => [name, name])],
+          (name) => set({ protocol: name || undefined }),
+        ),
+      ),
+      sortBar<VaultSort>({
+        sorts: (Object.keys(sortLabels) as VaultSort[]).map((sort): [VaultSort, string, string] => [sort, sortLabels[sort], sortNames[sort]]),
+        current,
+        ascending: Boolean(filter.ascending),
+        plain: 'score',
+        onSort: (sort) => set({ sort, ascending: false }),
+        onTurn: () => set({ ascending: !filter.ascending }),
+      }),
       h(
         'div',
         { class: 'pool-filters' },
@@ -289,11 +317,11 @@ export class VaultView {
       h('div', { class: 'finder-top' }, h('div', { class: 'search-box' }, icon('search'), search), more.button, refresh),
       state.error ? h('p', { class: 'alert warn small' }, state.error) : null,
       more.panel,
-      kinds,
       groups,
       h(
         'div',
         { class: 'finder-picks' },
+        finderPick('Reihenfolge', icon('sort'), current === 'score' ? '' : current, (Object.keys(sortLabels) as VaultSort[]).map((sort): [string, string] => [sort === 'score' ? '' : sort, sort === 'score' ? 'Empfohlen' : sortNames[sort]]), (sort) => set({ sort: (sort || 'score') as VaultSort, ascending: false })),
         finderPick(
           'Chain',
           filter.chain && chainLogoUrl(filter.chain) ? inlineLogo(chainLogoUrl(filter.chain)) : icon('globe'),
@@ -301,22 +329,7 @@ export class VaultView {
           [['', 'Alle Chains'], ...chains.map((chain): [string, string] => [chain, chain])],
           (chain) => set({ chain: chain || undefined }),
         ),
-        finderPick(
-          'Protokoll',
-          filter.protocol && slugs.get(filter.protocol) ? inlineLogo(protocolLogoUrl(slugs.get(filter.protocol)!), 'dex') : icon('vault'),
-          filter.protocol ?? '',
-          [['', 'Alle Protokolle'], ...protocols.map((name): [string, string] => [name, name])],
-          (name) => set({ protocol: name || undefined }),
-        ),
       ),
-      sortBar<VaultSort>({
-        sorts: (Object.keys(sortLabels) as VaultSort[]).map((sort): [VaultSort, string, string] => [sort, sortLabels[sort], sortNames[sort]]),
-        current,
-        ascending: Boolean(filter.ascending),
-        plain: 'score',
-        onSort: (sort) => set({ sort, ascending: false }),
-        onTurn: () => set({ ascending: !filter.ascending }),
-      }),
       more.chips,
       this.results(state.vaults),
       h('p', { class: 'small muted finder-state' }, this.stateLine()),
@@ -388,7 +401,7 @@ export class VaultView {
     }
     const list = h('ol', { class: 'vault-list' });
     append(list, ranked.slice(0, this.shown).map((vault, index) => (index < 2 ? this.row(vault) : later(() => this.row(vault)))));
-    box.appendChild(h('p', { class: 'small muted pool-count' }, `${num(ranked.length, 0)} ${ranked.length === 1 ? 'Vault' : 'Vaults'}`));
+    box.appendChild(h('p', { class: 'small muted pool-count' }, h('span', {}, `${num(ranked.length, 0)} ${ranked.length === 1 ? 'Vault' : 'Vaults'}`), h('span', {}, 'APY jetzt')));
     box.appendChild(list);
     if (ranked.length > this.shown) {
       box.appendChild(
@@ -441,26 +454,7 @@ export class VaultView {
     const stat = (label: string, value: string, className = '') =>
       h('div', { class: `pool-stat ${className}`.trim() }, h('span', { class: 'pool-stat-label' }, label), h('strong', {}, value));
     const asset = vault.assetSymbol ?? vault.symbol;
-    return h(
-      'li',
-      { class: 'vault' },
-      h(
-        'div',
-        { class: 'pool-head' },
-        h('span', { class: 'pool-logos' }, tokenAvatar(asset, vault.networkId, vault.asset)),
-        h(
-          'div',
-          { class: 'pool-name' },
-          h('div', { class: 'pool-pair' }, h('strong', {}, vault.name), h('span', { class: 'fee-pill' }, VAULT_KIND_NAMES[vault.kind])),
-          h(
-            'div',
-            { class: 'pool-venue small muted' },
-            inlineLogo(protocolLogoUrl(vault.project), 'dex', vault.protocol),
-            h('span', { class: 'pool-venue-text' }, `${vault.protocol} · ${vault.chain}`),
-          ),
-        ),
-        h('div', { class: 'pool-apr' }, h('strong', { class: 'good' }, percent(vault.apy)), h('span', { class: 'small muted' }, 'APY')),
-      ),
+    const more = moreSection(`vault-${vault.id}`, () => [
       split,
       h(
         'div',
@@ -512,6 +506,28 @@ export class VaultView {
         h('button', { type: 'button', class: 'link', onclick: () => this.hooks.openPage(vault.url) }, 'DefiLlama'),
         deposit ? ' · einzahlbar in der App (ERC-4626)' : '',
       ),
+    ]);
+    return h(
+      'li',
+      { class: 'vault', 'data-key': vault.id },
+      headButton(
+        more.button,
+        { class: 'pool-head' },
+        h('span', { class: 'pool-logos' }, tokenAvatar(asset, vault.networkId, vault.asset)),
+        h(
+          'div',
+          { class: 'pool-name' },
+          h('div', { class: 'pool-pair' }, h('strong', {}, vault.name), h('span', { class: 'fee-pill' }, VAULT_KIND_NAMES[vault.kind])),
+          h(
+            'div',
+            { class: 'pool-venue small muted' },
+            inlineLogo(protocolLogoUrl(vault.project), 'dex', vault.protocol),
+            h('span', { class: 'pool-venue-text' }, `${compact(vault.tvlUsd)} · ${vault.protocol} · ${vault.chain}`),
+          ),
+        ),
+        h('div', { class: 'pool-apr' }, h('strong', {}, percent(vault.apy)), h('span', { class: 'small muted pool-mean' }, `Ø 30 T ${vault.apyMean30d !== undefined ? percent(steady) : '–'}`)),
+      ),
+      more.body,
     );
   }
 

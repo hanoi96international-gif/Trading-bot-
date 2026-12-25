@@ -21,3 +21,19 @@ export function switchRow(label: string, input: HTMLInputElement, sub?: string):
     h('span', { class: 'slider' }),
   );
 }
+
+/** The head of a page that was opened from another one, with the way back. */
+export function backHeader(title: string, onBack: () => void, action?: HTMLElement): HTMLElement {
+  return h(
+    'header',
+    { class: 'top back' },
+    h('button', { type: 'button', class: 'top-icon back-button', 'aria-label': 'Zurück', onclick: onBack }, icon('chevron')),
+    h('h1', {}, title),
+    action ?? null,
+  );
+}
+
+/** A round button with its name below. */
+export function quickButton(name: IconName, label: string, onclick: () => void): HTMLElement {
+  return h('button', { type: 'button', class: `quick quick-${name}`, onclick }, h('span', { class: 'quick-icon' }, icon(name)), h('span', { class: 'quick-label' }, label));
+}

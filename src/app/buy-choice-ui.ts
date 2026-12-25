@@ -122,7 +122,7 @@ export function buySearch(tokens: () => readonly BuyableToken[], place: () => st
     const content: Child[] = found.slice(0, shown).map(row);
     const beyond = !kind || kind === 'crypto' ? extra : undefined;
     const added = (beyond?.found ?? []).filter((token) => !list.some((known) => known.address === token.address));
-    if (!found.length && !added.length && !(beyond && !beyond.found && !beyond.failed)) content.push(h('p', { class: 'small muted' }, `Auf ${place()} nicht gefunden. Auf einer anderen Chain kann es ihn geben: Der Reiter „Pools“ → „ETF & Aktien“ zeigt alle.`));
+    if (!found.length && !added.length && !(beyond && !beyond.found && !beyond.failed)) content.push(h('p', { class: 'small muted' }, `Auf ${place()} nicht gefunden. Auf einer anderen Chain kann es ihn geben: „Finden“ → „ETFs, Aktien“ zeigt alle.`));
     if (found.length > shown) {
       const more = h('button', { type: 'button', class: 'link token-pick-more' }, `Weitere zeigen (${num(found.length - shown, 0)})`);
       more.addEventListener('click', () => {

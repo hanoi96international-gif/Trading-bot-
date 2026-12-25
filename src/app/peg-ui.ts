@@ -72,7 +72,20 @@ export class PegUi {
     );
   }
 
-  /** The card in the tab Bots: always there, it needs no setup. */
+  /** Its line in the list of bots. */
+  line(): { text: string; tone: '' | 'warn' | 'bad' } {
+    const { settings } = this.hooks.watch;
+    const views = this.hooks.watch.views();
+    if (!settings.on) return { text: 'Aus: Du erfährst nicht, wenn ein Dollar-Token fällt', tone: 'warn' };
+    const low = views.filter((view) => view.low !== undefined);
+    if (low.length) return { text: `${low.map((view) => `${view.symbol} ${view.usd !== undefined ? pegUsd(view.usd) : ''}`.trim()).join(', ')}: unter 1 $`, tone: 'bad' };
+    const unknown = views.filter((view) => view.usd === undefined || view.stale);
+    if (unknown.length) return { text: `Kein Kurs für ${[...new Set(unknown.map((view) => view.symbol))].join(', ')}, gerade ungeschützt`, tone: 'warn' };
+    if (!views.length) return { text: 'Wartet auf den ersten Dollar-Token', tone: '' };
+    return { text: views.length === 1 ? `${views[0]!.symbol} steht bei 1 $` : `Alle ${views.length} Dollar-Token stehen bei 1 $`, tone: '' };
+  }
+
+  /** The card on its page: always there, it needs no setup. */
   card(): HTMLElement {
     const { watch } = this.hooks;
     const { settings } = watch;
@@ -88,7 +101,7 @@ export class PegUi {
         'div',
         { class: 'peg-head' },
         h('span', { class: 'bots-icon', 'aria-hidden': 'true' }, icon('shield')),
-        h('div', { class: 'peg-title' }, h('h2', {}, 'Stablecoin-Wächter'), h('span', { class: 'small muted' }, 'warnt, wenn ein Dollar-Token vom Dollar abweicht')),
+        h('div', { class: 'peg-title' }, h('span', { class: 'small muted' }, 'Warnt, wenn ein Dollar-Token vom Dollar abweicht')),
         h('span', { class: `badge ${badge.tone}`.trim() }, badge.text),
       ),
       settings.on && views.length
