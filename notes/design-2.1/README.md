@@ -1,6 +1,10 @@
-# Entwurf für das neue Design (2.1)
+# Das neue Design (2.1.0): Entwurf und was gilt
 
-Auftrag vom 25.12.2026: „Welches Design findest du besser?“, dann „Ja bitte / Mach es so optimal wie möglich“ zu Bildern alt neben neu. **Nur Bilder, an der App ist nichts geändert.** Umbauen erst, wenn der Nutzer zusagt.
+Auftrag vom 25.12.2026: „Welches Design findest du besser?“, dann „Ja bitte / Mach es so optimal wie möglich“ zu Bildern alt neben neu, darauf **„Mach direkt das Release ich vertraue dir“**: gebaut als **2.1.0**. Die Skripte hier zeichnen
+nur den Entwurf; die App selbst: `src/app/ui.ts`, `position-card.ts`, `home-tokens.ts`, `bots-ui.ts`, `web/style.css` (Regeln in CLAUDE.md, „Gestaltung“).
+
+Beim Bauen anders als im Entwurf: Unter der Token-Zeile steht die Chain, die Menge unter dem Wert (wie bisher). „Ohne echtes Geld“ statt „Nur auf Papier“ (dort stehen auch Bots, die nur melden). „Finden“ behält die Zeile mit den
+Kategorien; Auswahl, DEX, Zeitraum und Mindest-TVL liegen hinter dem Filter-Knopf. Vaults und Fonds sind genauso Zeilen zum Aufklappen wie die Pools. Der Modus eines Bots lässt sich auf seiner Seite umstellen.
 
 - **Fünf Reiter:** Übersicht, Positionen, Finden (Pools, Vaults, ETFs und Aktien, DEXe), Swap (mit Bridge), Bots. Verlauf über die Uhr oben, Optionen über das Zahnrad.
 - **Übersicht:** Guthaben, vier Knöpfe, Warnungen, dann sofort die Positionen mit Balken (wo der Preis in der Range steht). Token von EVM und Solana in einer Liste.

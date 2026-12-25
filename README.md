@@ -252,42 +252,45 @@ Quelle zulassen“** einschalten und zurück, dann geht es von selbst weiter. Un
 ### Aufbau der App
 
 Beim Start zeigt die App kurz ihr Logo, das Foto von Conan, mit dem Namen „Conan Money“ (antippen
-überspringt das). Unten gibt es acht Reiter (bis 1.14.1 sieben):
+überspringt das). Seit 2.1.0 gibt es unten **fünf Reiter** (vorher acht):
 
 | Reiter | Was dort steht |
 |---|---|
-| **Übersicht** | oben Adresse (antippen kopiert) und Chains, Wallet (Gesamtguthaben in Dollar, ab 1.30.0 mit Verlauf als kleine Kurve und Änderung über 24 h, 7 T, 30 T oder alles; dazu Wallet, Positionen und gestakter Anteil, Empfangen, Senden, Tauschen, Bridge, Browser, letzte Transaktionen), Update-Hinweis, Schalter „Bot im Hintergrund“, alle Positionen in einer Zeile (Wert, APR, offene Rewards, Status; antippen öffnet die Position), offene Rewards und Gebühren aller Positionen, Gewinn/Verlust aller Positionen mit Zeitraum (1T, 1W, 1M, 1J, Gesamt), die letzten Rebalances (ab 1.16.0 ohne „Beste Pools“: der Pool-Finder ist einen Tipp entfernt) |
-| **Positionen** (ab 1.14.0, vorher „Aero“) | alle Positionen aller DEXe mit allen Daten und Einstellungen |
-| **DEXe** | ab 1.14.0 alle DEXe als Kacheln mit Logo, Zahl der Chains und deiner Positionen dort: Aero, Uniswap V3, Uniswap V4, PancakeSwap V3, SushiSwap V3, QuickSwap V3, Camelot V3, Pharaoh V3, Blackhole CLMM und Thena Integral. Darunter der gewählte DEX: Chains, was der Bot dort verdient, „Öffnen“ (Seite im Browser der App), „Pools im Finder“, vorhandene Position hinzufügen, suchen (siehe unten) |
-| **Pools** | Umschalter **Pools | Vaults | ETF & Aktien** (ab 1.16.0: tokenisierte ETFs, Edelmetalle und Rohstoffe, ab 1.66.0 auch Aktien, siehe unten). Pool-Finder wie KyberSwap Earn: nur Pools, in die der Bot einzahlen kann, aus sechs Quellen (DefiLlama, KyberSwap Earn, Merkl, GeckoTerminal, Chain, DexScreener), ohne Mindest-TVL, mit Auswahl (Hervorgehoben, Hohe APR, Gambles, Solide Erträge, Geringe Schwankung, Farming, Favoriten), Sortierung nach APR, TVL, Volumen und Gebühren je Tag (hoch → niedrig oder niedrig → hoch), Suche und Filtern (siehe unten) |
-| **Swap** (ab 1.14.0, vorher „Bridge“) | **Tauschen** wie bei KyberSwap („Du zahlst“, „Du bekommst“ mit Kurs schon beim Tippen, der beste Weg wird bei jedem Tausch automatisch gewählt, die letzten Tausche darunter) und **Bridge** zwischen Chains über Relay (siehe unten) |
-| **Bots** (ab 1.15.0) | Statuskarte „Automatik“ mit dem Not-Aus („Bots aktiv“), offene Vorschläge, eine Karte je Bot (Modus, Limits, was er zuletzt tat, „Jetzt prüfen“, „Bearbeiten“, Verlauf) und Vorlagen für neue Bots (siehe unten) |
-| **Verlauf** | alle Rebalances, Compounds und Überweisungen, darunter das Protokoll mit jedem Schritt |
-| **Optionen** (Einstellungen) | Sicherheit (App-Sperre), Berechtigungen und Hintergrund, Bot und Telegram, Netzwerke, App-Version und Updates, Wallet |
+| **Übersicht** | Oben das Konto mit dem Stand des Bots („Bot läuft · geprüft 18:09“); antippen öffnet den Schalter „Bot im Hintergrund“, die Chains und die Konten. Rechts die **Uhr** (Verlauf) und das **Zahnrad** (Optionen). Darunter das Gesamtguthaben mit Gewinn und Kurve über 24 h, 7 T, 30 T oder alles (antippen zeigt, woraus es besteht), Empfangen, Senden, Scannen und Browser, dann was zu tun ist, **alle Positionen**, alle Token, Vaults, Rewards bei Merkl, Solana und die letzten Vorgänge |
+| **Positionen** | Wert und Gewinn aller Positionen mit Zeitraum (1T, 1W, 1M, 1J, Gesamt), offene Erträge, Ertrag pro Tag, wie viele im Bereich sind; darunter jede Position (siehe unten). „Anlegen“ führt zu einer neuen, einer vorhandenen oder zur Suche in der Wallet |
+| **Finden** | Umschalter **Pools, Vaults, ETFs und Aktien, DEXe**. Pool-Finder wie KyberSwap Earn: nur Pools, in die der Bot einzahlen kann, aus sechs Quellen (DefiLlama, KyberSwap Earn, Merkl, GeckoTerminal, Chain, DexScreener). „DEXe“ zeigt alle DEXe als Kacheln, dazu den gewählten: Chains, was der Bot dort verdient, „Öffnen“ (Seite im Browser der App), vorhandene Position hinzufügen, suchen |
+| **Swap** | **Tauschen** auf den EVM-Chains, auf Solana und HyperCore („Du zahlst“, „Du bekommst“ mit Kurs schon beim Tippen, der beste Weg automatisch, die letzten Tausche darunter) und **Bridge** zwischen Chains |
+| **Bots** | Not-Aus für alle, offene Vorschläge, der Stablecoin-Wächter und eine **Zeile je Bot**, getrennt nach „Mit echtem Geld“, „Ohne echtes Geld“ (Testmodus, Meldungen, ein Lern-Trader, der noch übt), „Aus“ und „Erledigt“. Antippen öffnet die Seite des Bots; „Neuer Bot“ zeigt die Vorlagen |
 
-Ein Punkt an einem Reiter zeigt, dass dort etwas zu tun ist (eine angehaltene Position, ein Update, eine
-fehlende Berechtigung, ein Vorschlag eines Bots). Die Zurück-Taste des Handys führt zur Übersicht.
+Ein Punkt an einem Reiter zeigt, dass dort etwas zu tun ist (eine angehaltene Position, ein Update, ein Vorschlag
+eines Bots), der Punkt am Zahnrad eine fehlende Berechtigung. Die Zurück-Taste des Handys führt von einer Seite zurück
+zu der, von der sie kam, und dann zur Übersicht.
 
-Seit 1.6.0 ist die Oberfläche aufgeräumt. Jede **Position** zeigt oben das Wichtigste: Wert, APR (grün die, die
-gerade verdient) und ungefähr den Ertrag pro Tag. Darunter steht die Range als Balken mit dem aktuellen Preis,
-dann der Modus, die Wahl zwischen Staken und Gebühren mit beiden APRs und Auto-Compound. Alles Weitere ist
-zugeklappt: „Zusammensetzung des Werts“ (Preis, Status, Mindest-Stakezeit, Gas bisher) und
-„Verlauf“. Das **Protokoll** im Reiter „Verlauf“ ist nach Tagen gegliedert. „Wichtiges“ blendet die reinen
-Infozeilen aus. Transaktionen erscheinen als kurzer Link („Tx 0x1234…abcd“, antippen öffnet den Block-Explorer),
-lange Zahlen sind gerundet. Im **Pool-Finder** sind die Filter eingeklappt, oben stehen Suche, Gruppen und
-„Nur Pools, die der Bot verwalten kann“.
+**Eine Position** zeigt ohne Antippen das Wichtigste: Paar, DEX, Chain und Modus, Wert und Gewinn, die Range als Balken
+mit unterem Ende, Preis und oberem Ende, was offen ist, die APR und den Ertrag pro Tag, dazu „Abholen“ und „Erhöhen“.
+Liegt der Preis außerhalb, wird der Punkt gelb, es steht da, auf welcher Seite, und „Neu aufstellen“ ist der erste Knopf.
+Alles Weitere liegt hinter **„Mehr“**: Verringern, Auflösen, Gewinn und Verlust genauer, Range, Modus, Staken oder
+Gebühren, Auto-Compound, besserer Pool, Zusammensetzung, Verlauf, Schutz und Einstellungen.
 
-Seit 1.45.0 ist die App **farbiger**: Jeder Bereich hat seine Farbe, die Reiter unten, die Karten und die Überschriften
-tragen sie (Übersicht blau/violett, Positionen grün, DEXe pink, Pools violett, Swap cyan, Bots türkis, Verlauf orange).
-Die Wallet-Karte ist ein Farbverlauf mit dem Gesamtguthaben in Verlaufsschrift, die Schnellknöpfe haben je eine Farbe
-(Empfangen grün, Senden orange, Tauschen violett, Bridge cyan, Browser pink), Hauptknöpfe einen Verlauf, „Im Bot
-anlegen“ grün. Im Pool-Finder steht die APR in Verlaufsschrift, der Balken zeigt Gebühren cyan und Rewards
-violett/pink. Jeder Bot hat die Farbe seines Symbols (Sparplan grün, Kurs-Order orange, Gas-Wächter cyan,
-Zins-Optimierer violett, Ernte-Bot gold, Positions-Schutz pink).
+**Die Seite eines Bots** zeigt den Stand, den nächsten Schritt, was er bisher tat, den Modus (Testmodus, Vorher fragen,
+Automatisch; umstellen geht dort, „Automatisch“ nur nach Rückfrage und mit Fingerabdruck oder PIN) und seine Limits. „Was
+er tut“ und der Verlauf sind zugeklappt.
 
-Seit 1.7.0 stehen die **offenen Rewards** (gestakt, z. B. AERO) bzw. die **offenen Gebühren** (nicht gestakt) jeder
-Position groß und grün direkt unter Wert und APR, nie eingeklappt. Die Übersicht zeigt sie in jeder
-Positionszeile und als Summe über allen Positionen („Offene Rewards und Gebühren“).
+**Pools, Vaults und Fonds** sind eine Zeile je Eintrag; antippen zeigt alles dazu mit den Knöpfen. Was Geld kostet oder
+gefährlich ist (Gebühr eines Hooks, Transfergebühr, Hebel, fast leerer Pool, Gamble), steht immer da, auch zugeklappt.
+Kategorie, Reihenfolge und Chain stehen über der Liste, alles andere hinter dem Filter-Knopf; was dort gesetzt ist, steht
+als Chip über der Liste.
+
+**Eine Token-Liste für alles:** EVM-Chains, Solana und HyperCore stehen zusammen, der größte Wert zuerst. Derselbe Coin auf
+mehreren Chains ist eine Zeile („USDC · Base, Solana“); antippen zeigt, wie viel wo liegt. Zusammengezählt wird nur, was
+die App an der Adresse als echt kennt, nie nach dem Namen.
+
+**Farben:** Blau ist alles, was man antippt, Grün und Rot stehen nur für Gewinn und Verlust, Gelb nur für Warnungen (von
+1.45.0 bis 2.0.1 hatte jeder Bereich seine eigene Farbe).
+
+Das **Protokoll** auf der Seite „Verlauf“ ist nach Tagen gegliedert. „Wichtiges“ blendet die reinen Infozeilen aus.
+Transaktionen erscheinen als kurzer Link („Tx 0x1234…abcd“, antippen öffnet den Block-Explorer), lange Zahlen sind
+gerundet.
 
 ### Einrichten
 
@@ -300,7 +303,7 @@ Positionszeile und als Summe über allen Positionen („Offene Rewards und Gebü
 Ein Netzwerk musst du nicht wählen: Jede Position merkt sich ihre Chain. Auf der Übersicht steht für jede
 Chain mit Position, ob die Verbindung steht und wie viel Gas-Guthaben das Konto dort hat.
 
-**Netzwerke einstellen** (Reiter Optionen → „Netzwerke“): Für jede Chain lässt sich eine eigene
+**Netzwerke einstellen** (Optionen, das Zahnrad oben auf der Übersicht → „Netzwerke“): Für jede Chain lässt sich eine eigene
 RPC-URL und die höchste Base-Fee eintragen, leer heißt Standard. Ein eigener Zugang von Alchemy, QuickNode
 o. ä. ist zuverlässiger als die öffentlichen. Eigene Adressen müssen mit `https://` beginnen. `http://`
 nimmt die App nur für eine eigene Node im Heimnetz an (z. B. `http://192.168.1.20:8545`), weil sonst jemand
@@ -328,9 +331,9 @@ braucht keine Blocknummer mehr, sobald sie vorbei ist.
 
 ### Positionen auf aero.xyz anlegen (Browser der App)
 
-Auf der Übersicht in der Wallet-Karte auf **Browser** tippen (ab 1.16.0; die Liste nennt alle Seiten, die die Wallet
+Auf der Übersicht auf **Browser** tippen (ab 1.16.0; die Liste nennt alle Seiten, die die Wallet
 der App bekommen: die Seiten aller DEXe, DefiLlama und LlamaSwap, dazu ein Feld für jede andere Adresse, die dann im
-normalen Browser des Handys aufgeht) oder im Reiter „DEXe“ (Aero ausgewählt) bei aero.xyz auf „Öffnen“. Im Browser
+normalen Browser des Handys aufgeht) oder unter „Finden“ → „DEXe“ (Aero ausgewählt) bei aero.xyz auf „Öffnen“. Im Browser
 der App wechselt das Menü ☰ zwischen diesen Seiten. Es öffnet sich aero.xyz in einem Browser innerhalb
 der App, und die Wallet der App ist dort die Wallet: Auf aero.xyz „Connect“ bzw. „Verbinden“ wählen und
 **Conan Money** (bis 1.4.0 „Aero-Bot“, oder „Browser Wallet“) nehmen. Dann geht dort alles wie mit MetaMask, auf jeder Chain, die
@@ -367,7 +370,7 @@ WalletConnect-Wallet (EVM und Solana). So meldest du dich an, z. B. auf aero.xyz
 
 1. Auf der Seite in Safari „Connect“ bzw. „Wallet verbinden“ antippen und **WalletConnect** wählen.
 2. Unter dem QR-Code **„Copy link“** (bzw. das Kopier-Symbol) antippen.
-3. In Conan Money: Optionen (oder im Reiter „DEXe“ unter der Karte des DEX) → **„Mit Seiten verbinden“** →
+3. In Conan Money: Optionen (oder unter „Finden“ → „DEXe“ unter der Karte des DEX) → **„Mit Seiten verbinden“** →
    „Mit einer Seite verbinden“ → **„Link einfügen“**.
 4. Die App zeigt, wer sich verbinden will (Name und Adresse, so wie die Seite sie angibt; eine Seite, die die App
    nicht kennt, ist gelb markiert) und mit welchen Chains. „Verbinden“, dann zurück zu Safari: Die Seite ist mit
@@ -410,7 +413,7 @@ beliebig viele Positionen hinzufügen, auch auf verschiedenen Chains. Jede hat e
 Gebühren und Rewards ein und legt keine neue an. Unter „Auszahlen als“ wählst du: beide Token behalten, alles in einen
 Token des Paars (der Bot tauscht im Pool der Position; läge der Tausch mehr als 5 % unter dem Marktkurs, bleibt der
 Token im Wallet) oder, ab 1.19.0, **in einen beliebigen anderen Token** (siehe „Zap“ unten). Danach ist die Position
-aus der App und steht im Reiter „Verlauf“ unter „Beendete Positionen“; ihr Ergebnis zählt weiter im Gewinn/Verlust.
+aus der App und steht auf der Seite „Verlauf“ unter „Beendete Positionen“; ihr Ergebnis zählt weiter im Gewinn/Verlust.
 Läuft die Mindest-Stakezeit noch, nennt der Dialog die AERO, die verfallen. Bestätigt wird mit Fingerabdruck/PIN.
 „Schutz“ an derselben Karte legt einen Positions-Schutz an (siehe Bots).
 
@@ -554,7 +557,7 @@ tun würde. Im Verlauf steht der Wechsel als „Gestakt“ bzw. „Entstakt“.
   obwohl der Schlüssel schon gespeichert war. Und war der Schlüsselspeicher des Handys beim Start kurz nicht bereit, ließ der Bot die
   Positionen auf Solana bis zum nächsten Start liegen. Beides behoben.
 - **Neue Pools sofort nach dem Update:** Die Pools, die mit einer neuen Version dazukommen, fragt die App beim ersten Öffnen gleich ab.
-  Bisher zeigte sie bis zu eine Stunde lang noch die gemerkte Liste. Die Reiter „Pools“ und „ETF & Aktien“ zeigen dieselben Pools
+  Bisher zeigte sie bis zu eine Stunde lang noch die gemerkte Liste. „Pools“ und „ETFs, Aktien“ zeigen dieselben Pools
   auf ETFs, Aktien, Metalle, Rohstoffe und Körbe.
 - **Pool-Finder ruckelt nicht mehr mit Solana-Wallet:** Jede Abfrage der Solana-Wallet im Hintergrund baute die ganze Liste neu auf, auch
   mitten beim Lesen. Jetzt nur noch, wenn sich in der Liste etwas ändert.
@@ -666,7 +669,7 @@ Pool-Finder liest diese DEXe deshalb wie Aero und die CAKE-Farmen direkt von der
 - **Pharaoh und Ramses:** alle Pools des Voters; der Gauge zahlt seine Rate dieser Woche jeder Position in der Range.
 Gezeigt werden alle Farmen ab 100 $ TVL. Preise kommen aus den Pools selbst, für dünne Pools aus dem Preis-Orakel der
 Wallet (Uniswap und die anderen DEXe der Chain). Ein Eintrag von DefiLlama für denselben Pool bekommt die Zahlen der
-Chain dazu (zugeordnet über die Adresse, den Tick-Abstand oder ein ähnliches TVL). Im Reiter DEXe zeigen Supernova,
+Chain dazu (zugeordnet über die Adresse, den Tick-Abstand oder ein ähnliches TVL). Unter „Finden“ → „DEXe“ zeigen Supernova,
 Blackhole, Thena und KittenSwap eine Karte ihrer Farmen mit den drei besten Pools.
 
 **Nachgerechnet am 20.12.2026 (nur lesen):** Die Pools jeder Chain-Quelle wurden mit DefiLlama verglichen.
@@ -827,7 +830,7 @@ auf Uniswap, GLD/USDG und USO/USDG auf der Robinhood Chain), soweit der Bot sie 
 Die vier Quellen, „Nur Pools, in die der Bot einzahlen kann“, Gambles und die GoPlus-Prüfung kamen ebenfalls mit
 1.14.0 (sie waren für 1.13.0 vorbereitet, aber erst jetzt in einem Release).
 
-Der Reiter **„Pools“** zeigt die Pools mit der höchsten APR auf **allen EVM-Chains** (Base, Arbitrum, Ethereum,
+**„Finden“ → „Pools“** zeigt die Pools mit der höchsten APR auf **allen EVM-Chains** (Base, Arbitrum, Ethereum,
 OP Mainnet, BNB Chain, Polygon, Avalanche, Linea …) und bei allen großen DEXen (Aero, Uniswap, PancakeSwap, Curve,
 Balancer, Camelot …):
 
@@ -896,7 +899,7 @@ Balancer, Camelot …):
 Die Gebühren-APR von DefiLlama gilt für eine Position über die ganze Preisspanne; eine enge Range verdient mehr,
 solange der Preis drin bleibt (die genaue APR für deine Range zeigt „Range & APR“ bei der Position).
 
-### ETF & Aktien: tokenisierte ETFs, Aktien, Krypto-Körbe, Edelmetalle und Rohstoffe (Reiter „Pools“ → „ETF & Aktien“, ab 1.16.0, erweitert in 1.17.0, 1.18.0, 1.20.0, 1.23.0, 1.26.0 und 1.66.0)
+### ETF & Aktien: tokenisierte ETFs, Aktien, Krypto-Körbe, Edelmetalle und Rohstoffe („Finden“ → „ETFs, Aktien“, ab 1.16.0, erweitert in 1.17.0, 1.18.0, 1.20.0, 1.23.0, 1.26.0 und 1.66.0)
 
 Token, die einen ETF, eine Aktie, einen Korb aus Kryptowerten, Gold, Silber oder einen Rohstoff abbilden, auf den Chains
 der App und auf Solana.
@@ -1113,9 +1116,9 @@ Vorbild abweichen, vor allem außerhalb der Börsenzeiten und bei wenig Liquidit
 XAUt stehen für eine Feinunze im Tresor des Emittenten. Nur Token aus der Liste der App zählen, und zwar über ihre
 Adresse: Es gibt Fälschungen mit den Namen echter ETFs.
 
-### Vaults (Reiter „Pools“ → „Vaults“, ab 1.10.0)
+### Vaults („Finden“ → „Vaults“, ab 1.10.0)
 
-Oben im Reiter „Pools“ schaltest du zwischen **Pools** (Liquidität für zwei Token, der Bot verwaltet sie) und
+Oben im Reiter „Finden“ schaltest du zwischen **Pools** (Liquidität für zwei Token, der Bot verwaltet sie) und
 **Vaults** (ein Token, Zinsen) um. Ein Vault nimmt einen Token (z. B. USDC, ETH, cbBTC) und verleiht ihn oder setzt
 ihn in Strategien ein; du bekommst Anteile, deren Wert mit dem Ertrag wächst. Kein Rebalance, kein Verlust durch
 Preisbewegung zwischen zwei Token, aber das Risiko des Protokolls (Verträge, Kreditausfälle).
@@ -1144,13 +1147,13 @@ Preisbewegung zwischen zwei Token, aber das Risiko des Protokolls (Verträge, Kr
   Einzahlen in einen solchen Vault warnt die Zusammenfassung („Abheben 1 h gesperrt“).
 - **„Verlauf“** (ab 1.11.0): APY und TVL des Vaults über die Zeit, wie bei den Pools.
 
-### Uniswap V3 (Reiter „DEXe“, ab 1.4.0)
+### Uniswap V3 („Finden“ → „DEXe“, ab 1.4.0)
 
 Der Bot verwaltet jetzt auch **Uniswap-V3-Positionen** auf Base, Ethereum, Arbitrum und OP Mainnet, ab 1.8.0 auch
 auf BNB Chain, Polygon und Avalanche, ab 1.10.0 auch auf **Robinhood Chain** (dort der größte DEX, vor allem
 Aktien-Token gegen USDG) und **Unichain**: Rebalance, Compound, Rest nachlegen, wie bei Aero.
 
-- **Anlegen:** Im Reiter „DEXe“ auf „Öffnen“ bei Uniswap tippen. app.uniswap.org öffnet sich im Browser der App,
+- **Anlegen:** Unter „Finden“ → „DEXe“ auf „Öffnen“ bei Uniswap tippen. app.uniswap.org öffnet sich im Browser der App,
   angemeldet mit der Wallet der App. Eine neue V3-Position erscheint danach von selbst in der App.
 - **Hinzufügen:** Positionsnummer und Chain eintragen, oder „Uniswap-Positionen der Wallet auf allen Chains suchen“.
 - **Unterschiede zu Aero:** Uniswap hat kein Gauge, also kein Staken und keine AERO-Rewards; die Position verdient
@@ -1162,10 +1165,10 @@ Aktien-Token gegen USDG) und **Unichain**: Rebalance, Compound, Rest nachlegen, 
 - **Verträge:** NonfungiblePositionManager, SwapRouter02 und QuoterV2 von Uniswap (Adressen in `src/dexes.ts`).
   Getauscht wird nur im Pool der Position bzw. in einem Uniswap-Pool derselben Token.
 
-### Uniswap V4 (Reiter „DEXe“, ab 1.9.0)
+### Uniswap V4 („Finden“ → „DEXe“, ab 1.9.0)
 
 Der Bot verwaltet auch **Uniswap-V4-Positionen** auf Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon,
-Avalanche und Unichain, ab 1.10.0 auch auf Robinhood Chain: Rebalance, Compound, Rest nachlegen, wie bei Uniswap V3. Oben im Reiter „DEXe“ Uniswap V4
+Avalanche und Unichain, ab 1.10.0 auch auf Robinhood Chain: Rebalance, Compound, Rest nachlegen, wie bei Uniswap V3. Oben unter „Finden“ → „DEXe“ Uniswap V4
 wählen.
 
 - **Pools mit Hook (ab 1.11.0, neue Regel ab 1.66.3):** Ein Hook ist ein Zusatzvertrag, den der Pool bei Tauschen, Ein- und
@@ -1206,9 +1209,9 @@ wählen.
   Position. Beim Tauschen in der Wallet fragt die App die V4-Pools des Paares direkt (wie die anderen DEXe) und
   vergleicht mit KyberSwap.
 
-### PancakeSwap V3 (Reiter „DEXe“, ab 1.7.0)
+### PancakeSwap V3 („Finden“ → „DEXe“, ab 1.7.0)
 
-Wie Uniswap V3, auf **Base, Ethereum, Arbitrum** und (ab 1.8.0) **BNB Chain**. Oben im Reiter „DEXe“
+Wie Uniswap V3, auf **Base, Ethereum, Arbitrum** und (ab 1.8.0) **BNB Chain**. Oben unter „Finden“ → „DEXe“
 PancakeSwap V3 wählen: anlegen auf pancake.xyz (früher pancakeswap.finance, das jetzt dorthin umleitet) im Browser
 der App, hinzufügen per Nummer oder suchen.
 
@@ -1241,21 +1244,21 @@ zusammen gut 3.100 CAKE am Tag.
 - **Pool-Finder:** Die CAKE-Farmen der BNB Chain liest er direkt aus dem MasterChef (Quelle „Chain“), mit „APR je
   Range“ wie bei Aero: In der Farm zählen CAKE und Gebühren zusammen. Die Gebühren kommen ab 1.33.0 aus dem Volumen
   der letzten 24 Stunden bei DexScreener, ohne den Anteil des Protokolls (siehe Pool-Finder).
-- **Reiter DEXe** (ab 1.33.0): Unter der Karte von PancakeSwap steht „CAKE-Farmen“ mit der Zahl der Farmen, den CAKE
+- **Seite „DEXe“** (ab 1.33.0): Unter der Karte von PancakeSwap steht „CAKE-Farmen“ mit der Zahl der Farmen, den CAKE
   eines Tages in Dollar und den drei Farmen mit der besten APR einer neuen Position (1.000 $, ±1,5 %, CAKE und
   Gebühren, ab 100 Tsd. $ TVL), jede mit „Anlegen“. Dieselbe Karte gibt es für Aero und up. („Pools mit Gauge“).
 - **Geprüft** auf einem Fork der BNB Chain mit dem echten MasterChef (`npm run e2e:pancake-farm-fork`): Rebalance
   mit CAKE beim Verlassen der Farm, Tausch, neue Position wieder in der Farm, Compound in der Farm. Nicht mit echtem
   Geld.
 
-### SushiSwap V3 (Reiter „DEXe“, ab 1.8.0)
+### SushiSwap V3 („Finden“ → „DEXe“, ab 1.8.0)
 
 Wie Uniswap V3 (SushiSwap V3 ist eine Kopie davon), auf **Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain und
-Polygon**. Oben im Reiter „DEXe“ SushiSwap V3 wählen: anlegen auf www.sushi.com im Browser der App, hinzufügen per
+Polygon**. Oben unter „Finden“ → „DEXe“ SushiSwap V3 wählen: anlegen auf www.sushi.com im Browser der App, hinzufügen per
 Nummer, suchen oder direkt aus dem Pool-Finder. Gebührenstufen wie Uniswap (0,01 %, 0,05 %, 0,3 %, 1 %); getauscht
 wird über den ersten V3-SwapRouter (wie bei PancakeSwap). Kein Gauge, die Position verdient Handelsgebühren.
 
-### QuickSwap V3 und Camelot V3 (Reiter „DEXe“, ab 1.11.0)
+### QuickSwap V3 und Camelot V3 („Finden“ → „DEXe“, ab 1.11.0)
 
 Zwei DEXe auf **Algebra**, einer anderen Weiterentwicklung von Uniswap V3: **QuickSwap V3** auf **Polygon** (der
 größte DEX dort nach Uniswap) und **Camelot V3** auf **Arbitrum**. Rebalance, Compound, Nachlegen, Tauschen und
@@ -1272,13 +1275,13 @@ größte DEX dort nach Uniswap) und **Camelot V3** auf **Arbitrum**. Rebalance, 
   Farming, und von 178 geprüften QuickSwap-Pools haben zwar 30 noch eine Farm, aber keine zahlt mehr aus. Kampagnen
   über Merkl zeigt die App (ab 1.59.0) wie bei den anderen DEXen.
 
-Oben im Reiter „DEXe“ QuickSwap V3 oder Camelot V3 wählen: anlegen auf quickswap.exchange bzw. app.camelot.exchange
+Oben unter „Finden“ → „DEXe“ QuickSwap V3 oder Camelot V3 wählen: anlegen auf quickswap.exchange bzw. app.camelot.exchange
 im Browser der App (mit der Wallet), hinzufügen per Nummer, suchen oder (Camelot) direkt aus dem Pool-Finder.
 Geprüft auf Kopien von Polygon und Arbitrum mit den echten Verträgen und Pools: Anlegen mit 300 USDC (Rest unter
 0,05 USDC) und ein Rebalance durch den Bot in einem Zug (ein Tausch, neue Range um den Preis, Rest 0,07 % bzw.
 0,01 %).
 
-### Pharaoh V3 (Reiter „DEXe“, ab 1.12.0)
+### Pharaoh V3 („Finden“ → „DEXe“, ab 1.12.0)
 
 **Pharaoh** ist der größte DEX für konzentrierte Liquidität auf **Avalanche**, eine Weiterentwicklung von Ramses V3
 (Uniswap V3). Rebalance, Compound, Nachlegen, Tauschen und „Position anlegen“ wie bei Aero. Die Unterschiede:
@@ -1295,13 +1298,13 @@ Geprüft auf Kopien von Polygon und Arbitrum mit den echten Verträgen und Pools
 - Andere Rewards des Gauges (z. B. xPHAR oder Anreize in anderen Token) holt der Bot nicht ab; die gibt es auf
   phar.gg. Die alten, leeren Positionen bleiben im Wallet, ihre Rewards gehen also nicht verloren.
 
-Oben im Reiter „DEXe“ Pharaoh V3 wählen: anlegen auf www.phar.gg im Browser der App (mit der Wallet), hinzufügen per
+Oben unter „Finden“ → „DEXe“ Pharaoh V3 wählen: anlegen auf www.phar.gg im Browser der App (mit der Wallet), hinzufügen per
 Nummer, suchen oder direkt aus dem Pool-Finder. Rechner-Bot: `DEX=pharaoh-v3`.
 Geprüft auf einer Kopie von Avalanche mit den echten Verträgen und dem echten WAVAX/USDC-Pool: eine Position
 verdient eine Stunde PHAR, ein großer Verkauf schiebt den Preis aus der Range, der Bot rebalanced in einem Zug, holt
 die PHAR ab, tauscht und zahlt sie mit ein.
 
-### Blackhole CLMM und Thena Integral (Reiter „DEXe“, ab 1.13.0)
+### Blackhole CLMM und Thena Integral („Finden“ → „DEXe“, ab 1.13.0)
 
 Zwei DEXe auf **Algebra Integral** mit **Farming**: **Blackhole CLMM** auf **Avalanche** (Rewards in BLACK) und
 **Thena Integral** auf **BNB Chain** (Rewards in THE). Rebalance, Compound, Nachlegen, Tauschen und „Position
@@ -1324,14 +1327,14 @@ anlegen“ wie bei Aero. Die Unterschiede:
   BTCB/WBNB). Dort bekommt die Liquidität die Handelsgebühren (Thena behält 12 %), THE gibt es keine. Der Bot
   verwaltet beide; an der Karte und in der Position steht „ohne Farm“, einen Schalter „In die Farm“ gibt es dort nicht.
 
-Oben im Reiter „DEXe“ Blackhole CLMM oder Thena Integral wählen: anlegen auf blackhole.xyz bzw. thena.fi im Browser
+Oben unter „Finden“ → „DEXe“ Blackhole CLMM oder Thena Integral wählen: anlegen auf blackhole.xyz bzw. thena.fi im Browser
 der App (mit der Wallet), hinzufügen per Nummer, suchen oder direkt aus dem Pool-Finder. Rechner-Bot:
 `DEX=blackhole-clmm` bzw. `DEX=thena-integral`.
 Geprüft auf Kopien von Avalanche und BNB Chain mit den echten Verträgen, Pools und Farmen: Eine Position in der Farm
 verdient eine Stunde, ein großer Verkauf schiebt den Preis aus der Range, der Bot rebalanced in einem Zug und bringt
 die neue Position wieder in die Farm. „Position anlegen“ mit 300 USDC kommt in die Farm.
 
-### up. auf der Robinhood Chain (Reiter „DEXe“, ab 1.18.0)
+### up. auf der Robinhood Chain („Finden“ → „DEXe“, ab 1.18.0)
 
 **up.** (up33.io) ist ein DEX auf der **Robinhood Chain**, eine Kopie des ersten Aerodrome Slipstream (Pools nach
 Tick-Spacing, Gauges zum Staken, Rewards in **UP**). Er funktioniert wie Aero: Rebalance, Compound, Nachlegen,
@@ -1343,12 +1346,12 @@ Staken, Tauschen und „Position anlegen“. Die Unterschiede:
   Liquidität geht ganz an die Voter, wie bei Aero.
 - Die Pools von up. stehen im Pool-Finder (Quelle „Chain“, DefiLlama führt up. nicht), mit APR je Range.
 
-Oben im Reiter „DEXe“ up. wählen: anlegen auf www.up33.io im Browser der App (mit der Wallet), hinzufügen per Nummer,
+Oben unter „Finden“ → „DEXe“ up. wählen: anlegen auf www.up33.io im Browser der App (mit der Wallet), hinzufügen per Nummer,
 suchen oder direkt aus dem Pool-Finder. Rechner-Bot: `DEX=up`. Die Verträge sind an der Chain geprüft
 (Position-Manager, SwapRouter und QuoterV2 melden dieselbe Factory); an einer echten Position ist up. noch nicht
 geprüft.
 
-### Ramses V3 auf der Robinhood Chain (Reiter „DEXe“, ab 1.21.0)
+### Ramses V3 auf der Robinhood Chain („Finden“ → „DEXe“, ab 1.21.0)
 
 **Ramses V3** (ramses.xyz) ist ein DEX auf der **Robinhood Chain** mit demselben Code wie Pharaoh V3 (Pools nach
 Tick-Spacing, dynamische Gebühr). Dort liegen Pools mit den ETF-Token von Robinhood: SPY/USDG (223 Tsd. $ am
@@ -1365,12 +1368,12 @@ Verringern, Abholen, Tauschen und „Position anlegen“. Die Unterschiede:
 - Die Pools mit ETF-Token stehen im Pool-Finder (mit den Zahlen von DexScreener, wie die übrigen Pools des
   ETF-Katalogs).
 
-Oben im Reiter „DEXe“ Ramses V3 wählen: anlegen auf www.ramses.xyz im Browser der App (mit der Wallet), hinzufügen
+Oben unter „Finden“ → „DEXe“ Ramses V3 wählen: anlegen auf www.ramses.xyz im Browser der App (mit der Wallet), hinzufügen
 per Nummer, suchen oder aus dem Pool-Finder („Im Bot anlegen“). Rechner-Bot: `DEX=ramses-v3`. Geprüft auf einer Kopie
 der Robinhood Chain mit den echten Verträgen (Position SPY/USDG CL1 mit 300 USDG angelegt, Rest fast 0) und im lokalen
 Test (der eigene Quoter rechnet genau wie der QuoterV2 von Uniswap); an einer echten Position noch nicht.
 
-### Fables auf der Robinhood Chain (Reiter „DEXe“, ab 1.34.0)
+### Fables auf der Robinhood Chain („Finden“ → „DEXe“, ab 1.34.0)
 
 **Fables** (www.fables.fi) ist ein DEX auf der **Robinhood Chain** aus Uniswap-V4-Pools mit eigenem **Hook**. Die
 Gebühr setzt der Hook bei jedem Tausch (bei Aktien nach Handelszeiten, bei Krypto nach der Schwankung). Am 18.12.2026
@@ -1423,13 +1426,13 @@ Pool-Finder) und Tauschen. Die Unterschiede:
   „APR live“ einer gestakten Position kommt aus dem Pool-Finder (DefiLlama: FABLES über die gestakte Liquidität in der
   Range, ein Pool je Paar).
 
-Oben im Reiter „DEXe“ Fables wählen: anlegen auf www.fables.fi im Browser der App (mit der Wallet), hinzufügen per
+Oben unter „Finden“ → „DEXe“ Fables wählen: anlegen auf www.fables.fi im Browser der App (mit der Wallet), hinzufügen per
 Nummer der Range, suchen (Android) oder aus dem Pool-Finder („Im Bot anlegen“). Rechner-Bot: `DEX=fables` mit
 `POSITION_ID` = Nummer der Range. Geprüft auf einer Kopie der Robinhood Chain mit den echten Hooks, Pools, der
 Registry und dem Stream (`npm run e2e:fables-fork`, siehe „Für Entwickler“); an einer echten Position und mit echtem
 Geld noch nicht.
 
-### Nest auf HyperEVM (Reiter „DEXe“, ab 1.36.0)
+### Nest auf HyperEVM („Finden“ → „DEXe“, ab 1.36.0)
 
 **Nest** (app.usenest.xyz) ist ein ve(3,3)-DEX auf **HyperEVM** aus Pools von **Algebra Integral**: ein Pool je Paar,
 die Gebühr setzt ein Plugin bei jedem Tausch neu. Am 19.12.2026 hatte Nest bei DefiLlama 36 Pools (Projekt „nest-cl“),
@@ -1454,14 +1457,14 @@ z. B. WHYPE/USDC mit gut 40 % APR in NEST. Der Bot kann Rebalance, Compound, Nac
 - **Pool-Finder:** Die Pools kommen von DefiLlama mit „APR je Range“ (die NEST des Pools geteilt durch die Liquidität
   am Preis, je enger die Range, desto mehr, solange der Preis drin bleibt).
 
-Oben im Reiter „DEXe“ Nest wählen: anlegen auf app.usenest.xyz im Browser der App (mit der Wallet), hinzufügen per
+Oben unter „Finden“ → „DEXe“ Nest wählen: anlegen auf app.usenest.xyz im Browser der App (mit der Wallet), hinzufügen per
 Nummer, suchen oder aus dem Pool-Finder („Im Bot anlegen“). Rechner-Bot: `DEX=nest-cl`. Geprüft auf einer Kopie von
 HyperEVM mit den echten Verträgen und Pools von Nest (`npm run e2e:nest-fork`, „Position anlegen“ mit
 `FORK_CHAIN=999 FORK_DEXES=nest-cl npm run fork:anlegen`); die Abholung dort mit einer eigenen Unterschrift (der
 Schlüssel von Nest ist auf der Kopie ersetzt). Mit dem echten Server nur gelesen; an einer echten Position und mit
 echtem Geld noch nicht.
 
-### KittenSwap auf HyperEVM (Reiter „DEXe“, ab 1.37.0)
+### KittenSwap auf HyperEVM („Finden“ → „DEXe“, ab 1.37.0)
 
 **KittenSwap** (app.kittenswap.finance) ist ein ve(3,3)-DEX auf **HyperEVM** auf **Algebra Integral**, gebaut wie
 Thena: ein Pool je Paar, die Gebühr setzt ein Plugin bei jedem Tausch neu, die **Farm** des Pools zahlt **KITTEN**. Am
@@ -1480,13 +1483,13 @@ Abholen, „Position anlegen“ (auch aus dem Pool-Finder) und Tauschen, alles w
 - **Kein Quoter an der Chain:** Die App rechnet jeden Tausch in einem simulierten Aufruf direkt am Pool vor (ihr eigener
   kleiner Quoter, nur in der Simulation; er versteht seit 1.37.0 auch Pools von Algebra). Gas bezahlst du in HYPE.
 
-Oben im Reiter „DEXe“ KittenSwap wählen: anlegen auf app.kittenswap.finance im Browser der App (mit der Wallet),
+Oben unter „Finden“ → „DEXe“ KittenSwap wählen: anlegen auf app.kittenswap.finance im Browser der App (mit der Wallet),
 hinzufügen per Nummer, suchen oder aus dem Pool-Finder („Im Bot anlegen“). Rechner-Bot: `DEX=kittenswap`. Geprüft auf
 einer Kopie von HyperEVM mit den echten Verträgen, Pools und Farmen von KittenSwap (`FORK_CHAIN=999 npm run
 e2e:integral-fork`, „Position anlegen“ mit `FORK_CHAIN=999 FORK_DEXES=kittenswap npm run fork:anlegen`); an einer
 echten Position und mit echtem Geld noch nicht.
 
-### Hybra auf HyperEVM (Reiter „DEXe“, ab 1.38.0)
+### Hybra auf HyperEVM („Finden“ → „DEXe“, ab 1.38.0)
 
 **Hybra** (hybra.finance) ist ein ve(3,3)-DEX auf **HyperEVM**, ein Ableger von Blackhole mit Pools wie das erste
 Aerodrome Slipstream (wie up.): Pools nach Tick-Spacing (CL1 bis CL2000), die Gebühr setzt ein Modul je Tausch neu, ein
@@ -1511,13 +1514,13 @@ Compound, Nachlegen, Erhöhen, Verringern, Abholen, „Position anlegen“ (auch
 - **Kein Quoter an der Chain:** Die App rechnet jeden Tausch in einem simulierten Aufruf direkt am Pool vor (ihr eigener
   kleiner Quoter). Gas bezahlst du in HYPE.
 
-Oben im Reiter „DEXe“ Hybra wählen: anlegen auf www.hybra.finance im Browser der App (mit der Wallet), hinzufügen per
+Oben unter „Finden“ → „DEXe“ Hybra wählen: anlegen auf www.hybra.finance im Browser der App (mit der Wallet), hinzufügen per
 Nummer, suchen oder aus dem Pool-Finder („Im Bot anlegen“; ohne Tick-Spacing in DefiLlamas Daten nimmt die App den Pool
 des Paars mit der meisten Liquidität). Rechner-Bot: `DEX=hybra`. Geprüft auf einer Kopie von HyperEVM mit den echten
 Verträgen, Pools und Gauges von Hybra (`npm run e2e:hybra-fork`, „Position anlegen“ mit `FORK_CHAIN=999
 FORK_DEXES=hybra npm run fork:anlegen`); an einer echten Position und mit echtem Geld noch nicht.
 
-### Supernova auf Ethereum (Reiter „DEXe“, ab 1.39.0)
+### Supernova auf Ethereum („Finden“ → „DEXe“, ab 1.39.0)
 
 **Supernova** (supernova.xyz) ist ein ve(3,3)-DEX auf **Ethereum** auf **Algebra Integral**, gebaut wie Blackhole:
 Pools nach Tick-Spacing (CL1, CL10, CL50, CL200, je ein eigener Deployer), die Gebühr setzt ein Plugin je Tausch neu,
@@ -1545,7 +1548,7 @@ Verringern, Abholen, „Position anlegen“ (auch aus dem Pool-Finder) und Tausc
 - **Kein Quoter an der Chain:** Die App rechnet jeden Tausch in einem simulierten Aufruf direkt am Pool vor (ihr
   eigener kleiner Quoter). Gas bezahlst du in ETH (am 19.12.2026 um 0,06 gwei, ein Rebalance kostet also wenige Cent).
 
-Oben im Reiter „DEXe“ Supernova wählen: anlegen auf supernova.xyz im Browser der App (mit der Wallet), hinzufügen per
+Oben unter „Finden“ → „DEXe“ Supernova wählen: anlegen auf supernova.xyz im Browser der App (mit der Wallet), hinzufügen per
 Nummer, suchen oder aus dem Pool-Finder („Im Bot anlegen“). Rechner-Bot: `DEX=supernova-cl`. Geprüft auf einer Kopie
 von Ethereum mit den echten Verträgen, Pools und Farmen von Supernova (`FORK_CHAIN=1 npm run e2e:integral-fork`,
 „Position anlegen“ mit `FORK_CHAIN=1 FORK_DEXES=supernova-cl FORK_DEAL=1 npm run fork:anlegen`); an einer echten
@@ -1554,7 +1557,7 @@ Position und mit echtem Geld noch nicht.
 **USDT auf Ethereum** nimmt eine neue Freigabe nur an, wenn die alte auf 0 steht. Der Bot konnte das schon; ab 1.39.0
 setzen auch „Tauschen“, „Position anlegen“ und die Vaults eine übrig gebliebene Freigabe erst auf 0.
 
-### Alandale auf der Robinhood Chain (Reiter „DEXe“, ab 1.40.0)
+### Alandale auf der Robinhood Chain („Finden“ → „DEXe“, ab 1.40.0)
 
 **Alandale** (app.alandale.xyz) ist ein ve(3,3)-DEX auf der **Robinhood Chain**, gebaut wie Nest: Pools von
 **Algebra Integral** (ein Pool je Paar, die Gebühr setzt ein Plugin je Tausch neu), viele Aktien- und Meme-Token gegen
@@ -1576,7 +1579,7 @@ Nachlegen, Erhöhen, Verringern, Abholen, „Position anlegen“ (auch aus dem P
 - **Klein und schwankend:** Die Pools sind klein, LUTE kann schnell fallen. Einen Quoter hat Alandale nicht auf der
   Chain: Die App rechnet jeden Tausch mit ihrem eigenen Quoter vor. Gas bezahlst du in ETH.
 
-Oben im Reiter „DEXe“ Alandale wählen: anlegen auf app.alandale.xyz im Browser der App (mit der Wallet), hinzufügen per
+Oben unter „Finden“ → „DEXe“ Alandale wählen: anlegen auf app.alandale.xyz im Browser der App (mit der Wallet), hinzufügen per
 Nummer, suchen oder aus dem Pool-Finder („Im Bot anlegen“). Rechner-Bot: `DEX=alandale`. Geprüft auf einer Kopie der
 Robinhood Chain mit den echten Verträgen und Pools von Alandale (`npm run e2e:alandale-fork`, „Position anlegen“ mit
 `FORK_CHAIN=4663 FORK_DEXES=alandale FORK_DEAL=1 npm run fork:anlegen`); die Abholung dort mit einer eigenen
@@ -1762,14 +1765,14 @@ mit Guthaben liest die App nach einem Neustart von selbst wieder. **Prozent (ab 
 was jetzt drin ist. Vorher stand nach einer großen Einzahlung ein viel zu hoher Wert da (100 $ Gewinn auf eben eingezahlte 10.000 $ als „+19 %“ statt 1 %).
 
 **Beendete Positionen (ab 1.2.4):** Verlässt eine Position die App (auf aero.xyz geschlossen, geleert, an eine
-andere Wallet geschickt oder mit „Entfernen“ herausgenommen), bleibt ihr Ergebnis erhalten: Im Reiter „Verlauf“
+andere Wallet geschickt oder mit „Entfernen“ herausgenommen), bleibt ihr Ergebnis erhalten: Auf der Seite „Verlauf“
 steht sie unter „Beendete Positionen“ mit Gewinn/Verlust vom ersten bis zum letzten gelesenen Wert, ihre
 Rebalances bleiben im Verlauf. In „Gewinn/Verlust aller Positionen“ zählt sie in jedem Zeitraum mit, in den
 ihre Laufzeit fällt. Die Prozentangabe der Summe bezieht sich auf das Geld, das im Zeitraum in den Positionen
 steckte: Geld, das aus einer beendeten in eine neue Position gewandert ist, zählt dabei einmal, nicht doppelt.
 Mit „Löschen“ nimmst du eine beendete Position aus Liste und Summe. Bis 1.2.3 löschte die App mit einer Position
 auch ihre Aufzeichnung; was damals entfernt wurde, lässt sich aus der App heraus nicht wiederherstellen.
-Der Reiter „Verlauf“ listet alle Rebalances und Compounds, darunter das Protokoll mit jedem Schritt. Bei
+Die Seite „Verlauf“ (die Uhr oben auf der Übersicht) listet alle Rebalances und Compounds, darunter das Protokoll mit jedem Schritt. Bei
 jeder Position gibt es zusätzlich ihren eigenen „Verlauf“.
 
 **Was die Position verdient (ab 1.64.0):** Der Gewinn/Verlust enthält den Kurs der Token. Darunter stehen deshalb zwei
@@ -1789,7 +1792,7 @@ Prozentzahl der Summe nur auf einen Bruchteil des Geldes und war viel zu hoch.
 
 ### Tabelle aller Transaktionen (ab 1.64.0)
 
-Reiter „Verlauf“ → „Alle Transaktionen als Tabelle“: Die App schreibt zu jeder Transaktion, die sie sendet, Datum,
+Seite „Verlauf“ → „Alle Transaktionen als Tabelle“: Die App schreibt zu jeder Transaktion, die sie sendet, Datum,
 Chain, Vorgang, Token, Menge, Dollar-Kurs, Wert und Netzwerkgebühr auf, gelesen von der Chain, auch auf Solana und für
 Webseiten im Browser der App. „Als Tabelle speichern“ macht daraus eine CSV-Datei für Excel, LibreOffice oder ein
 Steuerprogramm, je Jahr oder alles. Trades auf Hyperliquid stehen nicht darin, und Transaktionen von vor 1.64.0 auch
@@ -1797,7 +1800,7 @@ nicht. Die Tabelle ist keine Steuerberatung. Ab 1.69.0 steht in der letzten Spal
 
 ### Steuer-Übersicht (ab 1.69.0)
 
-Reiter „Verlauf“ → „Steuer-Übersicht“: rechnet aus denselben Transaktionen das Jahr in Euro zusammen.
+Seite „Verlauf“ → „Steuer-Übersicht“: rechnet aus denselben Transaktionen das Jahr in Euro zusammen.
 
 - **Gewinne**, getrennt nach „bis 1 Jahr gehalten“ und „über 1 Jahr gehalten“ (in Deutschland steuerfrei), dazu der Teil aus Positionen;
   **Erträge** (Gebühren, Rewards, Zinsen) mit dem Wert am Tag, an dem sie kamen; **Netzwerkgebühren**. Darunter, ob die Freigrenzen
@@ -1925,7 +1928,7 @@ Oben auf der Übersicht steht die **Wallet** wie in einer Wallet-App:
 - **Logos** (ab 1.7.1): Token (ETH, USDC, USDT, DAI, EURC, cbBTC, WBTC, AERO, CAKE, UNI, OP, ARB, XRP und weitere),
   Chains (Base, Ethereum, Arbitrum, OP Mainnet, Ink, Robinhood Chain, Arc und die übrigen Chains des Pool-Finders) und
   DEXe (Aero, Uniswap, PancakeSwap …) stehen in der Wallet (mit kleinem Chain-Logo am Token), bei den Positionen, im
-  Pool-Finder, in der Bridge und im Reiter DEXe. Rund 400 Logos sind in der App enthalten. Ab 1.8.0 holt die App
+  Pool-Finder, in der Bridge und unter „DEXe“. Rund 400 Logos sind in der App enthalten. Ab 1.8.0 holt die App
   fehlende Logos nach der **Adresse des Tokens** (so auch für Token wie „O“) bzw. für Chains und Protokolle bei
   DefiLlama (llamao.fi), SmolDapp/Trust Wallet (GitHub), CoinGecko und Relay und speichert sie auf dem Handy. Ein
   Token ohne Logo bekommt ein Zeichen (Ξ, $, ₮, ◈, €, ₿) oder seinen Anfangsbuchstaben.
@@ -2034,7 +2037,7 @@ gehandelt, die es auf den anderen Chains kaum gibt (Nasdaq xStock QQQx mit 2,3 M
   höchstens 0,001 SOL). Dann simuliert die App sie an der Chain: Danach dürfen die Konten der Wallet höchstens den
   Betrag (plus Gebühr und neue Token-Konten) weniger haben, beim Tausch mindestens das Minimum mehr, und kein
   Token-Konto darf einen neuen Bevollmächtigten oder Besitzer bekommen. Sonst lehnt sie ab.
-- **ETF oder Aktie auf Solana kaufen:** Im Reiter „Pools“ → „ETF & Aktien“ hat jeder Token mit Liquidität auf Solana den Knopf **„Auf
+- **ETF oder Aktie auf Solana kaufen:** Unter „Finden“ → „ETFs, Aktien“ hat jeder Token mit Liquidität auf Solana den Knopf **„Auf
   Solana kaufen“**; er öffnet den Tausch mit dem Token als Ziel.
 - **Fonds ohne Pool: Händler (ab 1.69.0).** 152 Fonds und Metalle, die auf Solana keinen brauchbaren Pool haben, verkaufen Händler zu einem festen Preis,
   darunter der **Welt-ETF VTx**, SPYon, TLTon und SGOVon (hin und zurück meist 0,3 %, VTx 0,85 %, gemessen am 24.12.2026). Auf der Karte steht „Solana:
@@ -2087,12 +2090,12 @@ Orca. Sie stehen im Reiter „Positionen“ nach denen der EVM-Chains.
   kostet, wie viel Prozent deines Einsatzes das sind und dass es nicht zurückkommt. Oft reicht eine etwas andere Range. Die Miete der Position
   kommt beim Auflösen zurück. Reicht das SOL im Wallet nicht, steht es da, bevor du tippst.
 
-- **Reiter DEXe (ab 1.24.1):** Orca und Raydium haben dort eigene Kacheln (Chain Solana, Zahl deiner Positionen) mit
+- **Seite „DEXe“ (ab 1.24.1):** Orca und Raydium haben dort eigene Kacheln (Chain Solana, Zahl deiner Positionen) mit
   einer Karte: Seite des DEX (öffnet sich ohne die Wallet der App), was eine Position dort tut, „Pools im Finder“
   (Chain Solana und der DEX vorgewählt) und Hinzufügen einer bestehenden Position über ihre Adresse.
-- **Anlegen:** Im **Pool-Finder** (Reiter „Pools“, ab 1.23.0; Chain „Solana“) stehen die Pools von Orca und die
+- **Anlegen:** Im **Pool-Finder** („Finden“, ab 1.23.0; Chain „Solana“) stehen die Pools von Orca und die
   konzentrierten Pools von Raydium aus DefiLlama; **„Im Bot anlegen“** zeigt die Pools des Paars bei diesem DEX (der
-  aus dem Finder zuerst, markiert). Oder Reiter „Pools“ → „ETF & Aktien“ → beim Token **„Pools auf Solana“**. Die App fragt Raydium und Orca nach den
+  aus dem Finder zuerst, markiert). Oder „Finden“ → „ETFs, Aktien“ → beim Token **„Pools auf Solana“**. Die App fragt Raydium und Orca nach den
   Pools des Tokens (ab 1.000 $ Liquidität, die größten zuerst, mit Gebühr, TVL und APR der letzten 24 Stunden). Bei
   einem Pool **„Anlegen“**: Beträge, Range (siehe oben) und
   wahlweise „Automatisch rebalancen und Erträge einzahlen“. Der Bot tauscht den passenden Teil in den anderen Token
@@ -2187,7 +2190,7 @@ Meteora):
 Preisschritt (Bin-Schritt 1 = 0,01 %, 20 = 0,2 %); die Gebühr steigt, wenn der Kurs stark schwankt. Ein Tausch in
 deinen Bins geht zum Preis des Bins, die Position wechselt dabei nur den Token.
 
-- **Wo:** Kachel und Karte „Meteora“ im Reiter DEXe, Pools im Pool-Finder (Chain Solana, Protokoll Meteora) und beim
+- **Wo:** Kachel und Karte „Meteora“ unter „DEXe“, Pools im Pool-Finder (Chain Solana, Protokoll Meteora) und beim
   ETF-Token unter „Pools auf Solana“ (die App findet die Paare über Jupiter, mit Reserven, TVL und Gebühr).
 - **APR je Range (ab 1.49.0):** Die Karten im Pool-Finder zeigen wie bei allen anderen DEXen die Tabelle für ±0,5 %,
   ±1,5 %, ±3,5 % und ±10 %, mit einer Zeile „Bins“: so viele Bins legt der Bot für die Breite an, und dafür gilt die APR.
@@ -2206,7 +2209,7 @@ deinen Bins geht zum Preis des Bins, die Position wechselt dabei nur den Token.
   sie zuerst die neuen. Ab 1.53.0 blättert sie bei Wallets mit mehr als 1.000 Transaktionen Seite für Seite bis zur
   ersten zurück (vorher nur die neuesten 1.000), und kamen zwischen zwei Suchen mehr als 1.000 neue dazu, liest sie
   auch die Lücke. Oder hinzufügen über die **Adresse der Position** (auf app.meteora.ag
-  bei der Position) im Reiter DEXe → Meteora oder unter „Solana-Positionen“.
+  bei der Position) unter „DEXe“ → Meteora oder im Reiter „Positionen“.
 - **Geprüft vor dem Signieren:** wie oben, zusätzlich darf jede Transaktion das Programm von Meteora aufrufen. Das
   Abziehen kennt bei Meteora keine Mindestbeträge an der Chain; die App simuliert es vorher und zeigt, was
   herauskommt.
@@ -2425,7 +2428,7 @@ Im Formular des Sparplans oben **„Korb aus mehreren“** wählen:
 Bis 1.66.3 bot der Sparplan nur Token an, die schon in der Wallet lagen oder zu den großen Coins gehören. Jetzt kauft er alles, was auf der
 Chain handelt:
 
-- **Aussuchen:** im Reiter „Pools“ → „ETF & Aktien“ mit dem Knopf „Sparplan“, oder im Formular mit „ETF, Aktie, Metall oder Korb suchen“
+- **Aussuchen:** unter „Finden“ → „ETF & Aktien“ mit dem Knopf „Sparplan“, oder im Formular mit „ETF, Aktie, Metall oder Korb suchen“
   (Name, Kürzel oder Thema, z. B. „S&P 500“, „NVDA“, „Halbleiter“; dazu Knöpfe für ETFs und Fonds, Krypto-Körbe, Aktien, Edelmetalle, Rohstoffe und
   Krypto). Dieselbe Suche hat die **Kurs-Order** für Kauf-Limit und Preisalarm. Wechselst du die Chain, bleibt derselbe ETF gewählt, wenn er dort handelt.
 - **Was ein Kauf kostet, steht groß im Formular, bevor es den Sparplan gibt:** der Anteil in Prozent und Dollar aus Gebühr, Kurs des Tauschs
@@ -2919,7 +2922,7 @@ Kurssturz verkauft er unter dem Auslösepreis.
   die Bridge Relay (`api.relay.link`); sie bekommen dafür die Adresse der Wallet, Token und Betrag. Ab 1.59.0 fragt die
   App Merkl (`api.merkl.xyz`) mit der Adresse der Wallet nach ihren Rewards (vorher nur der Ernte-Bot). Fehlende Logos kommen von den
   oben genannten Logo-Seiten. Die Oberfläche selbst hat keinen Internetzugang. Der Browser der App lädt nur die Seiten
-  der DEXe (aero.xyz, app.uniswap.org, pancake.xyz, www.sushi.com und die übrigen im Reiter DEXe), DefiLlama und ab 2.0.0
+  der DEXe (aero.xyz, app.uniswap.org, pancake.xyz, www.sushi.com und die übrigen unter „DEXe“), DefiLlama und ab 2.0.0
   Seiten, die du selbst hereinlässt; der Schlüssel bleibt dabei im Bot-Teil der App: Die Webseite bekommt nur die Adresse und die fertigen
   Signaturen, die du bestätigt hast.
 - Nach Updates fragt die App bei GitHub (`api.github.com` nach dem neuesten Commit von `main`, ab 1.9.0, dann
@@ -3188,7 +3191,7 @@ Rebalance offen ist.
 2. Deinem neuen Bot irgendeine Nachricht schicken.
 3. Im Browser `https://api.telegram.org/bot<TOKEN>/getUpdates` öffnen (`<TOKEN>` ersetzen).
    Dort steht `"chat":{"id":123456789,...`. Das ist deine **Chat-ID**.
-4. App: Reiter Optionen → „Bot und Telegram“ → Token und Chat-ID eintragen → „Speichern und
+4. App: Optionen (Zahnrad auf der Übersicht) → „Bot und Telegram“ → Token und Chat-ID eintragen → „Speichern und
    Telegram testen“.
    Rechner: beides in die `.env` eintragen (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`) und neu starten.
 
@@ -3245,7 +3248,7 @@ startet und fertig ist, und wenn etwas schiefgeht.
 | „RPC … antwortet mit HTTP 429“ | Die öffentliche RPC begrenzt die Anfragen. Ab 1.2.4 weicht die App von selbst auf eine Ersatz-RPC aus. Kommt die Meldung trotzdem oft, eine eigene RPC-URL (Alchemy, QuickNode o. ä.) eintragen. |
 | „… kommt seit 15 Versuchen nicht weiter, das Netzwerk antwortet nicht“ | Kein Internet, oder die RPC ist überlastet. Ausfälle des Netzwerks halten den Bot nie an, er versucht es von selbst weiter. Passiert das oft, eine eigene RPC-URL (Alchemy, QuickNode o. ä.) eintragen. |
 | „Der Bot läuft schon“ | Es läuft bereits ein Bot mit derselben Zustandsdatei. |
-| App prüft im Standby nicht | Berechtigungen im Reiter Einstellungen prüfen; bei Xiaomi, Samsung & Co. den Hersteller-Hinweis befolgen. |
+| App prüft im Standby nicht | Berechtigungen in den Optionen prüfen; bei Xiaomi, Samsung & Co. den Hersteller-Hinweis befolgen. |
 | Update wird nicht angezeigt | Keine Reiter unten in der App? Dann ist 1.1.0 oder älter installiert, die kennt keine Updates: die neue APK einmal von Hand installieren (siehe oben). Sonst Einstellungen → App → „Nach Updates suchen“; dort steht auch die installierte Version. |
 | Update lässt sich nicht installieren | Die neue APK ist mit einem anderen Schlüssel signiert. Alte App deinstallieren (löscht Schlüssel und Einstellungen) und neu einrichten. |
 | „Rebalance offen, der zu Wallet … gehört“ | Ein angefangener Rebalance stammt von einer anderen Wallet oder einem anderen Netzwerk. Zurückwechseln und fertig laufen lassen, oder die Position entfernen und neu hinzufügen. |
@@ -3753,7 +3756,7 @@ Abfrage alle 2,5 s, nach HTTP 429 einmal nach 20 s neu, eine Stunde gültig, Spe
 keine Gebühr: `v4Pool` (`src/app/main.ts`) liest den Pool-Schlüssel am PositionManager und bei Hooks, was sie nehmen.
 Gebühren-Pools von Thena und KittenSwap: `hasFeePools(dex)`, Schlüssel `FEE_POOL_KEY` (1) neben dem Farm-Pool (0), eigener
 Deployer in `src/dex-adapter.ts` (`THENA_FEE_DEPLOYER`, `KITTEN_FEE_DEPLOYER`, `feePools` am Adapter), `FinderPool.feePool`.
-Der Kopf der drei Listen im Reiter „Pools“ kommt aus `src/app/finder-controls.ts` (`FilterPanel`, `sortBar`, `finderPick`).
+Der Kopf der drei Listen unter „Finden“ kommt aus `src/app/finder-controls.ts` (`FilterPanel`, `sortBar`, `finderPick`).
 
 Start der App (ab 1.60.0): Die ABIs stehen als Text im Code; `lazyInterface` (`src/lazy-interface.ts`) liest einen erst bei
 der ersten Benutzung und gilt überall als `Interface` von ethers. Gemessen mit sechsfach gebremstem Prozessor: Ausführen
@@ -3974,7 +3977,7 @@ Ein weiterer V3-artiger DEX braucht einen Eintrag in beiden Dateien, eine Prüfu
 `e2e/abi-snapshot.ts` und einen lokalen Test wie `e2e/uniswap-test.ts`.
 
 Die Oberfläche (`src/app/ui.ts`) baut die Seite des Reiters neu auf, wenn sich ändert, was sie zeigt (`pageSignature`;
-der Reiter Pools ohne Positionen, Protokoll und Uhr, sonst baute er seine vielen Karten nach jeder Abfrage neu).
+„Finden“ ohne Positionen, Protokoll und Uhr, sonst baute er seine vielen Karten nach jeder Abfrage neu).
 `src/app/page-memory.ts` (ab 1.16.1) hält dabei fest, was nur auf der Seite steht: seitlich geschobene Leisten,
 gescrollte Kästen und aufgeklappte Abschnitte je Ansicht. Liegt ein Finger auf dem Bildschirm, läuft die Seite noch
 nach oder ist Text markiert, wartet ein Neuaufbau, den niemand angetippt hat (Daten aus dem Hintergrund, die Uhr);
@@ -4252,7 +4255,7 @@ Kurs, die immer sichtbaren Rewards, der Hinweis auf einen besseren Pool (zweiter
 „Dort anlegen“ (nur USDC eingesetzt, Tausch ins Verhältnis, Anlegen, Staken, danach im Bot), „Im Bot anlegen“ im
 Pool-Finder, die Auswahl „Hervorgehoben“, Favoriten und APR über 30 Tage im Pool-Finder, die Bridge mit einem
 nachgespielten Relay (Angebot geprüft, Freigabe genau des Betrags, Einzahlung gesendet, Status „Angekommen“), der
-Ausweg ohne Antwort von KyberSwap (direkt im Pool), der Verlauf der Wallet und PancakeSwap im Reiter DEXe, die Sicherheits-Einstellungen, der Hinweis bei ausgeschalteten
+Ausweg ohne Antwort von KyberSwap (direkt im Pool), der Verlauf der Wallet und PancakeSwap unter „DEXe“, die Sicherheits-Einstellungen, der Hinweis bei ausgeschalteten
 Benachrichtigungen, die Test-Benachrichtigung und die Update-Karte („Nach Updates suchen“, Neuerungen, Download). Screenshots landen im
 Ordner aus `SCREENSHOTS`.
 

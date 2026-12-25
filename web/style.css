@@ -8154,6 +8154,11 @@ button.wallet-total {
   margin-left: 0.2em;
 }
 
+/* millions, on the narrowest phone too */
+.wallet-total.long {
+  font-size: 33px;
+}
+
 button.wallet-total .icon-svg {
   align-self: center;
   width: 18px;

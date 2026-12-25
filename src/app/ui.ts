@@ -512,6 +512,8 @@ export class AppUi {
   private tab: Tab = 'start';
   /** What "Finden" opens with: the finders or the DEXes, as last seen. */
   private finderPage: 'pools' | 'dexe' = 'pools';
+  /** The tab from which the history or the options were opened. */
+  private returnTo: Tab = 'start';
   /** DEX shown in the tab "DEXe" (its browser card and the form to add a position). */
   /** The DEX shown in the tab "DEXe": one of the bot's EVM DEXes or a Solana DEX. */
   private otherDex: DexId | SolanaDex = 'aero';
@@ -1858,7 +1860,7 @@ export class AppUi {
         const shown = this.otherDex;
         const head = [pageHeader('Finden'), this.finderModes()];
         if (shown === 'orca' || shown === 'raydium' || shown === 'meteora') {
-          content = [...head, this.dexPicker(status.slots), this.solanaDexCard(shown), this.isWeb() ? this.walletConnect?.card() : null, this.solanaView.addSection()];
+          content = [...head, this.dexPicker(status.slots), this.solanaDexCard(shown), this.isWeb() ? this.walletConnect?.card() : null, h('div', { id: 'position-hinzufuegen' }, this.solanaView.addSection())];
           break;
         }
         const mine = status.slots.filter((slot) => slotDex(slot.settings) === shown).length;
@@ -2024,6 +2026,8 @@ export class AppUi {
   /** Switches to a tab (from its button, the overview or after a new position). */
   private showTab(tab: Tab, scrollTo?: string): void {
     const changed = tab !== this.tab;
+    // the pages behind the clock and the gear lead back to where they were opened
+    if (changed && PAGES[tab]?.of === 'start') this.returnTo = PAGES[this.tab]?.of ?? this.tab;
     this.tab = tab;
     if (tab === 'pools' || tab === 'dexe') this.finderPage = tab;
     this.scrollTarget = scrollTo;
@@ -3177,7 +3181,19 @@ export class AppUi {
       { class: 'card notice-card bots-notice' },
       h('span', { class: 'tx-icon', 'aria-hidden': 'true' }, icon('bot')),
       h('span', {}, count === 1 ? 'Ein Bot wartet auf deine Bestätigung.' : `${count} Bots warten auf deine Bestätigung.`),
-      h('button', { type: 'button', class: 'small-button', onclick: () => this.showTab('bots') }, 'Ansehen'),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'small-button',
+          onclick: () => {
+            // (the proposals stand on top of the list, not on the page of a bot that was open)
+            this.botsView.leave();
+            this.showTab('bots');
+          },
+        },
+        'Ansehen',
+      ),
     );
   }
 
@@ -3478,7 +3494,7 @@ export class AppUi {
       'section',
       { class: 'wallet-card' },
       h('div', { class: 'wallet-head' }, h('span', { class: 'label' }, 'Gesamtguthaben'), h('span', { class: 'small muted' }, state)),
-      h('button', { type: 'button', class: 'wallet-total', 'aria-label': 'Gesamtguthaben aufteilen', onclick: () => this.splitDialog(status) }, value, unit ? h('span', { class: 'wallet-unit' }, unit) : null, icon('chevron')),
+      h('button', { type: 'button', class: `wallet-total${value.length > 10 ? ' long' : ''}`, 'aria-label': 'Gesamtguthaben aufteilen', onclick: () => this.splitDialog(status) }, value, unit ? h('span', { class: 'wallet-unit' }, unit) : null, icon('chevron')),
       inWallet?.without.length ? h('p', { class: 'small muted wallet-without' }, withoutText(inWallet.without)) : null,
       balances && this.solanaView.unpriced ? h('p', { class: 'small warning' }, 'Ohne das Solana-Wallet: Dessen Kurse sind gerade nicht lesbar.') : null,
       this.worthBox(),
@@ -5185,9 +5201,7 @@ export class AppUi {
 
   /** A page behind a button of the overview, with the way back. */
   private subHeader(title: string): HTMLElement {
-    return backHeader(title, () => {
-      this.showTab(PAGES[this.tab]?.of ?? 'start');
-    });
+    return backHeader(title, () => this.showTab(this.returnTo));
   }
 
   /** A new version of the app: what is new and one button; download, checks and installer come from Updater.java. */
@@ -6352,6 +6366,7 @@ export class AppUi {
             h(
               'div',
               { class: 'grid' },
+              kv('Nummer', slot.label),
               kv('Preis', `${price(view.price)} ${view.token1} je ${view.token0}`),
               kv('Status', view.empty ? 'leer' : view.inRange ? 'im Bereich' : 'außerhalb der Range'),
               view.farming
@@ -7008,7 +7023,7 @@ export class AppUi {
     });
     const card = h(
       'section',
-      { class: 'card' },
+      { class: 'card', id: 'position-hinzufuegen' },
       h('h2', {}, dex === 'aero' ? 'Vorhandene Position hinzufügen' : `Vorhandene ${dexInfo(dex).name}-Position hinzufügen`),
       h(
         'p',
@@ -8868,7 +8883,7 @@ export class AppUi {
       return true;
     }
     if (this.engine && this.tab !== 'start') {
-      this.showTab('start');
+      this.showTab(PAGES[this.tab]?.of === 'start' ? this.returnTo : 'start');
       return true;
     }
     return false;
@@ -9095,7 +9110,7 @@ function permissionRow(label: string, ok: boolean, action: string, onClick: () =
   );
 }
 
-/** "#6" of "#6 (Base)": the chain stands beside it. */
+/** "#6" of "#6 (vorher #5)": the number of before stands behind "Mehr". */
 function shortLabel(slot: SlotStatus): string {
   return slot.label.replace(/ \([^()]*\)$/, '');
 }

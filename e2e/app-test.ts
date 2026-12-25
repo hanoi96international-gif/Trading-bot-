@@ -959,15 +959,16 @@ if (process.env.JOBS) spoilAnswers(context);
 /** Requests of the page to an RPC without an answer yet: `until` names them when it gives up. */
 const openPosts = new Map<number, { at: number; url: string; body: string }>();
 let postId = 0;
-await context.addInitScript(() => {
-  const open = () => {
-    if ((window as any).__closed) return;
-    document.querySelectorAll<HTMLElement>('.position .more-button[aria-expanded="false"], .pool .head-toggle[aria-expanded="false"]').forEach((button) => button.click());
-  };
-  const start = () => new MutationObserver(open).observe(document.documentElement, { childList: true, subtree: true });
-  if (document.documentElement) start();
-  else document.addEventListener('DOMContentLoaded', start);
-});
+// (as text: tsx would put a helper into a function that the page does not have; the document itself is watched, its root
+// element is made anew after this script)
+await context.addInitScript(`
+  new MutationObserver(() => {
+    if (window.__closed) return;
+    document
+      .querySelectorAll('.position .more-button[aria-expanded="false"], .head-toggle[aria-expanded="false"], .vault-finder .finder-filter[aria-expanded="false"], .etf-finder .finder-filter[aria-expanded="false"]')
+      .forEach((button) => button.click());
+  }).observe(document, { childList: true, subtree: true });
+`);
 await context.exposeFunction('__nodePost', async (url: string, body: string) => {
   const id = ++postId;
   openPosts.set(id, { at: Date.now(), url, body: `${body.slice(0, 160)} … ${body.slice(-60)}` });
@@ -1872,7 +1873,8 @@ const fresh = await positionOf(newId);
 const now = await tick();
 assert.ok(fresh.tickLower <= now && now < fresh.tickUpper, 'neue Range enthält den Preis');
 assert.ok(fresh.tickUpper - fresh.tickLower >= 200 && fresh.tickUpper - fresh.tickLower <= 400, 'Breite ±1,5 % (≈ 300 Ticks)');
-await until('Karte nach Rebalance', async () => (await card.innerText()).includes(`vorher #${firstId}`), 30);
+await until('Karte nach Rebalance', async () => ((await card.textContent()) ?? '').includes(`vorher #${firstId}`), 30);
+assert.ok((await card.locator('.position-id').innerText()).trim() === `#${newId}`, 'neue Nummer am Paar');
 // the new position shows at once, not the old (out of range) one until the next check
 await until(
   'neue Position sofort angezeigt',
@@ -2636,6 +2638,8 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   }
   // quick selections like on KyberSwap: a second tap shows all again
   const chip = (name: string) => finder.locator('.tag-chips').getByRole('button', { name, exact: true });
+  // (behind the filter button since 2.1.0; over the list stand search, category, order and chain)
+  await finder.locator('.finder-filter').click();
   await chip('Hervorgehoben').click();
   await until('Hervorgehoben', async () => (await rows.count()) > 0 && (await rows.count()) < ALL_POOLS, 10);
   for (const text of await rows.allInnerTexts()) assert.ok(text.includes('Hervorgehoben'), text);
@@ -2654,15 +2658,15 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   // APR over 30 days: the average instead of the last day
   // what is needed less often sits behind the filter button: the panel stays open over a redraw, what is set shows as a
   // chip that a tap removes
-  await finder.locator('.finder-filter').click();
   await finder.locator('.segmented.windows').getByRole('button', { name: '30 T' }).click();
   await until('Chip des gesetzten Filters', async () => (await finder.locator('.finder-active-chip').allInnerTexts()).join() === 'APR über 30 T', 10);
   assert.equal(await finder.locator('.finder-filter').getAttribute('aria-label'), 'Filter (1 gesetzt)');
   assert.equal(await finder.locator('.finder-panel').isVisible(), true, 'das Filter-Feld bleibt offen');
-  await until('Ø 30 Tage', async () => (await rows.first().locator('.pool-apr').innerText()).includes('APR 30 T'), 10);
+  await until('Ø 30 Tage', async () => (await finder.locator('.pool-count').innerText()).includes('APR 30 T'), 10);
   // a distorted mean: struck through, the card shows the APR of the day and says so
   const xrpCard = rows.filter({ hasText: 'XRP/USDT' });
-  assert.equal(await xrpCard.locator('.pool-apr').innerText().then((text) => text.replace(/\s+/g, ' ')), '12 % APR 24 h');
+  assert.equal(await xrpCard.locator('.pool-apr').innerText().then((text) => text.replace(/\s+/g, ' ')), '12 % APR 24 h Ø 30 T 80 %');
+  assert.match(await xrpCard.locator('.pool-note').innerText(), /Ø 30 Tage verzerrt, zählt nicht/);
   assert.equal(await xrpCard.locator('.pool-stat.mean-off s').innerText(), '80 %');
   assert.equal(await xrpCard.locator('.pool-stat.mean-off strong').getAttribute('aria-label'), '80 %, verzerrt, zählt nicht');
   await scrollTo(xrpCard);
@@ -2688,7 +2692,13 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   await until('Suche', async () => (await rows.count()) === 1 && (await rows.first().innerText()).includes('EURC/USDC'), 10);
   await finder.getByLabel('Pools suchen').fill('');
   await until('Suche leer', async () => (await rows.count()) === ALL_POOLS, 10);
-  // sorting at hand: by TVL, a second tap turns the order round
+  // the order over the list, and in the filter the same with its direction
+  await finder.getByLabel('Reihenfolge').selectOption('tvl');
+  await until('nach TVL über die Auswahl', async () => (await rows.first().innerText()).includes('WBTC/WETH'), 10);
+  await finder.getByLabel('Reihenfolge').selectOption('');
+  await until('wieder empfohlen', async () => (await rows.first().innerText()).includes('WETH/USDC'), 10);
+  await finder.locator('.finder-filter').click();
+  // sorting by TVL, a second tap turns the order round
   const sorts = finder.locator('.segmented.sorts');
   await sorts.getByRole('button', { name: /Sortieren nach TVL/ }).click();
   await until('nach TVL', async () => (await rows.first().innerText()).includes('WBTC/WETH'), 10);
@@ -2709,6 +2719,12 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   await chip('Gambles').click();
   await sorts.getByRole('button', { name: /Sortieren nach Empfohlen/ }).click();
   await until('alle wieder, empfohlen', async () => (await rows.count()) === ALL_POOLS && (await rows.first().innerText()).includes('WETH/USDC'), 10);
+  await finder.locator('.finder-filter').click();
+  // the star beside the heading: the favourites, and back to all
+  await page.getByRole('button', { name: 'Nur Favoriten zeigen (0)' }).click();
+  await until('noch keine Favoriten', async () => /Noch keine Favoriten/.test(await finder.innerText()), 10);
+  await page.getByRole('button', { name: 'Alle Pools zeigen' }).click();
+  await until('alle nach dem Stern', async () => (await rows.count()) === ALL_POOLS, 10);
   assert.match(await finder.locator('.finder-sources').innerText(), /Quellen: DefiLlama 6/);
   assert.match(await finder.locator('.finder-sources').innerText(), /Chain 3/);
   await shot('13-pool-finder');

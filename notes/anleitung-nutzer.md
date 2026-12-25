@@ -19,14 +19,14 @@ nicht kennt, oder für ein zweites Gerät:
 ### 2. Update und Sicherung
 
 1. Übersicht: Steht oben „Update verfügbar“ (1.66.1), **Jetzt aktualisieren** und im Android-Fenster **Aktualisieren** tippen.
-2. Nachsehen, ob der Gewinn/Verlust noch auf der Übersicht und auf jeder Karte steht.
+2. Nachsehen, ob der Gewinn/Verlust noch oben im Reiter Positionen und auf jeder Karte steht.
 3. Optionen → „Sicherung“ → Passwort zweimal eingeben (mindestens 8 Zeichen) → **Datei speichern**.
 4. Die Datei zusätzlich an einen zweiten Ort legen (PC oder Cloud), nicht nur aufs Handy.
 5. Passwort und Seed-Phrase (oder privaten Schlüssel) getrennt davon aufschreiben: Der Schlüssel ist nicht in der Sicherung.
 
 ### 3. Läuft der Rebalance sauber durch?
 
-1. Reiter Verlauf → „Protokoll“.
+1. Übersicht → die Uhr oben rechts (Verlauf) → „Protokoll“.
 2. Den letzten Rebalance suchen, vor allem den der Position auf Arbitrum. Gut ist „Rebalance fertig. Neue Position #…“.
 3. Steht dort ein Fehler oder hängt er: Foto vom Protokoll und von der Karte der Position schicken.
 
@@ -50,12 +50,12 @@ nicht kennt, oder für ein zweites Gerät:
 
 ### 6. Lohnt sich jede Position?
 
-1. Auf jeder Karte „Verdient“ und „Gegen nur halten“ ansehen (zählt seit 1.64.0).
+1. Auf jeder Karte unter „Mehr“: „Verdient“ und „Gegen nur halten“ ansehen (zählt seit 1.64.0).
 2. Steht „Gegen nur halten“ über Wochen im Minus, lohnt sie sich nicht: breitere Range oder „Auflösen“.
 
 ### 7. Range automatisch
 
-1. Karte der Position → „Einstellungen“ → Range „automatisch: die Breite mit der besten Netto-APR“.
+1. Karte der Position → „Mehr“ → „Einstellungen“ → Range „automatisch: die Breite mit der besten Netto-APR“.
 2. Nach dem zweiten Rebalance im Protokoll „Range automatisch: ±…“ suchen. Wirkt die Breite falsch: Foto.
 
 ### 8. Tabelle fürs Finanzamt
@@ -69,32 +69,32 @@ Steht auf der Übersicht „Rewards bei Merkl“: **Abholen** und prüfen, ob es
 
 ### 9a. Neu in 1.66.1
 
-1. Reiter **Pools**, nach APR sortiert, langsam durch die ersten Karten scrollen. Auf manchen steht nach ein paar Sekunden
+1. Reiter **Finden** → Pools, nach APR sortiert, die ersten antippen. Auf manchen steht nach ein paar Sekunden
    „Nachgeprüft: …“ oder „Fast leer“. „Zum Pool“ antippen: Passt der Betrag im Pool ungefähr?
 2. Einen Pool mit „Fast leer“ auf Meteora suchen und **Im Bot anlegen** tippen: Früher kam „Meteora antwortet gerade nicht.“, jetzt
    öffnet sich das Formular mit einer Warnung. Dort nichts einzahlen, nur schauen, und **Abbrechen**.
 
 ### 9b. Neu in 1.66.0
 
-1. Reiter Pools → **ETF & Aktien** → Gruppe **Aktien**: Suchen, sortieren, eine Karte öffnen. Stimmen Name und Kurs grob?
+1. Reiter Finden → **ETFs, Aktien** → Gruppe **Aktien**: Suchen, sortieren, eine Karte öffnen. Stimmen Name und Kurs grob?
 2. Weiter unten die Karte „Auf Hyperliquid“: Aktien, Rohstoffe, Währungen und Firmen vor dem Börsengang.
-3. Portfolio-Trader: Auf seiner Karte unter **Risiko** „Ruhig“ oder „Normal“ antippen → **Wechseln**. Geht jederzeit, auch
+3. Portfolio-Trader: Bot antippen, unter **Risiko** „Ruhig“ oder „Normal“ antippen → **Wechseln**. Geht jederzeit, auch
    zurück. Mit echtem Geld kostet jeder Wechsel Tauschgebühren, denn er kauft oder verkauft dann nach.
 
 ## D. Nur, wenn du es benutzen willst (mit etwa 20 $ anfangen)
 
 ### 10. Ein Bot
 
-1. Reiter Bots → **Neuen Bot anlegen** → Vorlage wählen (am einfachsten Sparplan oder Gas-Wächter).
+1. Reiter Bots → **Neuer Bot** → Vorlage wählen (am einfachsten Sparplan oder Gas-Wächter).
 2. „Höchstens je Aktion ($)“ und „Höchstens am Tag ($)“ klein halten → **Anlegen**. Er startet im Testmodus und sendet nichts.
 3. Nach 2 bis 3 Tagen in seinem Verlauf lesen, was er getan hätte.
 4. **Bearbeiten** → „Vorher fragen“. Beim nächsten Vorschlag **Ausführen**, dann das Wallet prüfen.
-5. Passt alles: „Automatisch“. Im Notfall stoppt **Not-Aus** oben im Reiter alle Bots.
+5. Passt alles: „Automatisch“. Im Notfall stoppt der Schalter oben im Reiter (**Not-Aus**) alle Bots.
 
 ### 11. Ein neuer DEX, eine neue Chain, Solana
 
-1. Reiter Pools → Pool wählen → **Im Bot anlegen**, kleiner Betrag.
-2. Auf der Karte **Jetzt neu aufstellen** und im Protokoll auf „Rebalance fertig“ warten.
+1. Reiter Finden → Pool antippen → **Im Bot anlegen**, kleiner Betrag.
+2. Auf der Karte unter „Mehr“ **Jetzt neu aufstellen** und im Protokoll auf „Rebalance fertig“ warten.
 3. **Auflösen** und prüfen, ob das Geld zurück im Wallet ist.
 4. Bei einem Fehler: Foto vom Protokoll. Am wichtigsten sind Ink (früher „execution error“) und sehr enge Ranges (±0,5 %).
 

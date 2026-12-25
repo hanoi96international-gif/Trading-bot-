@@ -1,4 +1,4 @@
-# Offene Punkte (Stand 25.12.2026, nach 2.0.1)
+# Offene Punkte (Stand 25.12.2026, nach 2.1.0)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
@@ -11,10 +11,7 @@ wurde: `notes/version-2.0.md`.
 **Nächster großer Auftrag: echte iOS-App** (Nutzer, 25.12.2026): „Webapp reicht nicht mehr / Es ist eine vollständige App / So muss es auch für iOS sein / Für iOS ist es ohne Hintergrund aktualisieren komplett
 nutzlos“. Fakten, Folgen und die zwei Entscheidungen, die er treffen muss: `notes/ios-app/README.md`. Damit rückt auch „Betrieb ohne Handy“ nach vorn: Ohne ihn arbeitet auf dem iPhone nichts im Hintergrund.
 
-**Wartet auf seine Entscheidung (Design, für 2.1, nicht von selbst bauen):** fünf statt acht Reiter; Positionen in der Übersicht direkt unter dem Gesamtguthaben; Stablecoin-Wächter als eine Zeile, solange alles gut ist.
-
-**Design:** Der Nutzer fragte am 25.12.2026 noch einmal: „Was ist mit
-dem Design der App ? Findest du das gut?“ Ehrliche Antwort an ihn: solide, aber zu bunt, zu viel Text und zu viele Reiter; Vorschlag: eine Akzentfarbe, Bots als kurze Liste, Erklärungen erst auf Tippen.
+**Design:** entschieden und gebaut mit 2.1.0 („Welches Design findest du besser?“, dann „Ja bitte / Mach es so optimal wie möglich“, dann „Mach direkt das Release ich vertraue dir“). Was gilt: `notes/design-2.1/README.md`.
 
 Erledigt: Die fünf Punkte vom 23.12.2026 abends (Gewinn/Verlust, eigene Range, 25/50/75 %/Max, Kosten und APR im Formular, Karten wie bei EVM) sind mit
 1.68.0 erledigt. Regel des Nutzers seitdem: „Immer direkt mit fixen nicht liegen lassen“.

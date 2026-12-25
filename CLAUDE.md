@@ -281,9 +281,16 @@ Release:
   - `state.leftover0/1` ist der eigene Rest des Bots.
   - Jeder Schritt wird gespeichert, ein Absturz mitten im Ablauf ist sicher.
 - `src/app/engine.ts`: mehrere Positionen (Slots), Stake-Schalter (`requestStake`), Compound von Hand, Verlauf.
-- `src/app/ui.ts`: Oberfläche mit 8 Reitern: Übersicht, Positionen (alle DEXe), DEXe (Kacheln, mit Aero), Pools,
-  Swap (Tauschen | Bridge), Bots, Verlauf, Optionen. Dazu `icons.ts`
+- `src/app/ui.ts`: Oberfläche mit fünf Reitern (seit 2.1.0): Übersicht, Positionen, Finden (Pools, Vaults, ETFs, DEXe),
+  Swap (Tauschen | Solana | HyperCore | Bridge), Bots. Seiten ohne eigenen Reiter stehen in `PAGES`: DEXe (gehört zu
+  Finden), Verlauf und Optionen (Uhr und Zahnrad auf der Übersicht, `returnTo` führt zurück). Dazu `icons.ts`
   (SVG-Symbole), `log-text.ts` (Protokolltext) und `web/style.css` (Design-System).
+  - `position-card.ts`: Teile der Positionskarte für EVM und Solana (Kopf, Balken `rangeBar`, `positionStats`), dazu
+    `moreSection` („Mehr“: wird erst beim Öffnen gebaut, bleibt über das Neuzeichnen offen) und `headButton` (die ganze
+    Zeile eines Pools, Vaults oder Fonds klappt auf).
+  - `home-tokens.ts`: eine Token-Liste für EVM, Solana und HyperCore; `sameCoin` fasst nur zusammen, was an der Adresse
+    als echt bekannt ist.
+  - `bots-ui.ts`: Liste (`groups`, `botRow`) und je Bot eine Seite (`show`, `leave`; auch `'new'` und `'peg'`).
   - `render()` baut `<main>` neu, wenn sich `pageSignature` ändert (je Reiter eigene Daten, siehe 1.16.1).
   - `page-memory.ts` (`PageMemory`) rettet Scrollstand und offene `<details>` über das Neuzeichnen und hält
     Neuzeichnungen zurück, solange der Nutzer die Seite berührt (`busy()`).
@@ -337,6 +344,10 @@ Release:
   `httpRequest` → `__apiRequest` mit nachgespieltem Relay und KyberSwap).
 
 ## Stolpersteine
+
+- **Gestaltung (ab 2.1.0):** Eine Hauptfarbe: Blau (`--accent`, gefüllt `--accent-fill`, Schrift `--accent-ink`) ist alles, was man antippt. Grün und Rot nur für Gewinn und Verlust, Gelb nur für Warnungen; APR, TVL und
+  andere Zahlen, die etwas nur versprechen, sind weiß. Flächen ohne Rand und Verlauf. Karten zeigen das Wichtigste, der Rest liegt hinter „Mehr“. **Immer sichtbar bleiben Kosten, Limits und Warnungen**, auch an einer
+  zugeklappten Zeile (`feeStrips`, `pool-note`, Hebel, Emittent). Was mit echtem Geld handelt, steht getrennt von dem, was nur rechnet (`withRealMoney`: ein Lern-Trader unter Level Trader zählt nicht dazu).
 
 - **Senden (ab 2.0.1):** Jede neue Transaktion geht über `sendAndWait` mit `TxWatch` (EVM), `sendAndConfirm`/`sendSigned` (Solana) oder `sendAction` (HyperCore) hinaus und wird in `signed` gemerkt, **bevor** sie hinausgeht
   (Hand: `onRecord`, Bots: `signed`/`keepTx`). „Keine Antwort“ ist keine Ablehnung: nie „Senden fehlgeschlagen“ melden und nie neu signieren, solange es nicht sicher ist (`neverOut`, `minedOf`). Nach dem Beleg darf nichts
@@ -394,9 +405,10 @@ Release:
 - **Nachlegen darf keine zweite Position minten.** `complete('swap')` geht bei `topUps !== undefined` zu `increase`. In `stepMint` gibt es zusätzlich einen Schutz.
 - **Aufgeklappte Abschnitte im App-Test:** Details der Positionskarte (zum Beispiel „Zusammensetzung des Werts“)
   sind zugeklappte `<details>`. `innerText` enthält ihren Inhalt erst nach `summary` anklicken.
-- **Reiter im App-Test über ihren Namen** (`aria-label`): Der Reiter Einstellungen zeigt sichtbar „Optionen“.
-  `gotoTab('Einstellungen')`, `gotoTab('Positionen')`, `gotoTab('Swap')`, `gotoTab('Bots')`. Der Tausch-Knopf der Wallet-Karte öffnet den
-  Reiter Swap; danach für die Wallet-Karte erst `gotoTab('Übersicht')`.
+- **Reiter und Seiten im App-Test** (seit 2.1.0): `gotoTab` kennt die fünf Reiter und dazu `'DEXe'`, `'Pools'`, `'Verlauf'` und
+  `'Einstellungen'` (geht den Weg des Nutzers). Bots: `openBot(id)` öffnet die Seite eines Bots, `gotoTab('Bots')` führt immer zur
+  Liste. Alles hinter „Mehr“ und aufklappbare Zeilen öffnet der Test von selbst, sobald es da ist (`MutationObserver` im
+  Init-Skript); `showClosed(true)` zeigt die Seite ohne Antippen.
 - **`test/aero-abi-snapshot.json` neu erzeugen** nach Änderungen an `src/abis.ts`: `npx tsx e2e/abi-snapshot.ts`
   (braucht die Aero-Kompilate und die Uniswap-Artefakte aus `e2e/vorbereiten.sh`).
 - **Eigene CSS-Klassen für neue Listen im App-Test** (zum Beispiel `.best-pool`), sonst zählen Selektoren falsch.

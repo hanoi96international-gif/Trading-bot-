@@ -133,9 +133,16 @@ ok(`Erster Start: Passwort für den Tresor (zu kurz und ungleich abgelehnt)${fac
 const wallet = Wallet.createRandom();
 await page.locator('textarea').first().fill(wallet.privateKey);
 await page.getByRole('button', { name: 'Speichern und weiter' }).click();
-await until('Übersicht mit der Adresse', async () => (await page.locator('.address-pill').count()) > 0);
+await until('Übersicht mit der Adresse', async () => (await page.locator('.home-account').count()) > 0);
 const short = wallet.address.slice(2, 6).toLowerCase();
-assert.ok((await page.locator('.address-pill').first().innerText()).toLowerCase().includes(short), 'Adresse der Wallet');
+/** The account's address: in the menu behind the account in the header. */
+const shownAddress = async (): Promise<string> => {
+  await page.locator('.home-account').click();
+  const text = (await page.locator('.dialog .account-row.active').innerText()).toLowerCase();
+  await page.locator('.dialog').getByRole('button', { name: 'Schließen' }).click();
+  return text;
+};
+assert.ok((await shownAddress()).includes(short), 'Adresse der Wallet');
 await page.screenshot({ path: join(SHOTS, 'web-3-uebersicht.png') });
 // what the browser stores: the vault holds no readable key, the settings are in IndexedDB
 const stored = await page.evaluate(
@@ -212,8 +219,8 @@ if (faceId) {
   await page.getByLabel('Passwort', { exact: true }).fill(PASSWORD);
   await page.getByRole('button', { name: 'Entsperren', exact: true }).click();
 }
-await until('Übersicht nach dem Entsperren', async () => (await page.locator('.address-pill').count()) > 0);
-assert.ok((await page.locator('.address-pill').first().innerText()).toLowerCase().includes(short));
+await until('Übersicht nach dem Entsperren', async () => (await page.locator('.home-account').count()) > 0);
+assert.ok((await shownAddress()).includes(short));
 ok(`Neu geladen: falsches Passwort abgelehnt, ${faceId ? 'mit Face ID (Passkey)' : 'mit dem Passwort'} entsperrt, dieselbe Wallet`);
 
 // ------------------------------------------------------------------ DefiLlama's list, filtered like Yields.java
@@ -238,7 +245,7 @@ assert.equal(pools[0].extra, undefined, 'nur die Felder der Finder');
 ok('DefiLlama-Liste: wie Yields.java gefiltert (kleine Pools und Märkte ohne Zins raus)');
 
 // ------------------------------------------------------------------ settings: background as on the iPhone
-await page.locator('nav.tabbar').getByRole('tab', { name: 'Einstellungen', exact: true }).click();
+await page.locator('.open-einstellungen').click();
 await page.getByText('Bot und Benachrichtigungen').waitFor();
 assert.ok((await page.locator('main').innerText()).includes('Bildschirm anlassen'));
 await page.screenshot({ path: join(SHOTS, 'web-5-optionen.png'), fullPage: true });
@@ -327,10 +334,12 @@ ok('Optionen: Karte „Bot und Benachrichtigungen“ mit „Bildschirm anlassen�
     return { moved, after };
   });
   assert.deepEqual(reset, { moved: 300, after: 0 }, 'Dokument wieder oben');
-  // a re-drawing of the page keeps where #app stands (the tab of the page tapped again draws it anew)
+  // a re-drawing of the page keeps where #app stands (a switch of the page draws it anew; clicked twice, as it was)
   await page.evaluate(() => (document.getElementById('app')!.scrollTop = 400));
-  await page.locator('nav.tabbar').getByRole('tab', { name: 'Einstellungen', exact: true }).click();
-  await page.waitForTimeout(300);
+  for (let twice = 0; twice < 2; twice++) {
+    await page.evaluate(() => document.querySelector<HTMLInputElement>('main input[aria-label="Handy wach halten"], main input[aria-label="Bildschirm anlassen"]')!.click());
+    await page.waitForTimeout(200);
+  }
   assert.equal((await scroll()).appTop, 400, 'Stelle nach dem Neuzeichnen');
   // switching the tab starts at the top
   await page.locator('nav.tabbar').getByRole('tab', { name: 'Übersicht', exact: true }).click();
