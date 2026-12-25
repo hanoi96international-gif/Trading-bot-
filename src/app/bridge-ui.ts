@@ -43,6 +43,10 @@ export interface BridgeViewHooks {
   /** One trade at a time in the whole app (swap, new position, bridge). */
   busy(): boolean;
   setBusy(busy: boolean): void;
+  /** What the app knows about another receiver: a name, sent before, new, or one that only looks like a known one. */
+  receiverLines(address: string, solana: boolean): HTMLElement[];
+  /** Money went to this receiver. */
+  receiverUsed(address: string, solana: boolean): void;
   /** A Relay API key is saved (the app then asks /quote/v3). */
   hasApiKey(): boolean;
   /** Relay did not take the saved key when it was used last. */
@@ -445,6 +449,7 @@ export class BridgeView {
         h('div', { class: 'bridge-pickers' }, chainBadge(this.chain(form.toChain)), toChainSelect, tokenAvatar(toToken.symbol, form.toChain, tokenAddress(toToken), toToken.logoUrl, false), toTokenSelect),
         searchBox,
         destination ? h('p', { class: `small bridge-destination ${destination.warn ? 'warning' : 'muted'}` }, destination.text) : null,
+        ...(destination?.other ? this.hooks.receiverLines(form.recipient.trim(), form.toChain === SOLANA_CHAIN_ID) : []),
       ),
       h('details', { class: 'bridge-more' }, h('summary', {}, 'Empfänger und Slippage'), h('label', { class: 'field' }, h('span', {}, 'Empfänger'), recipient), h('label', { class: 'field' }, h('span', {}, 'Höchste Slippage'), slippage)),
       this.message ? h('p', { class: 'error small' }, this.message) : null,
@@ -606,6 +611,7 @@ export class BridgeView {
       }
       const result = await this.hooks.bridge.execute(plan, (text) => this.hooks.toast(text));
       const { quote } = plan;
+      if (plan.otherRecipient) this.hooks.receiverUsed(quote.request.recipient, quote.request.toChainId === SOLANA_CHAIN_ID);
       const title = `${formatAmount(quote.amountIn, quote.tokenIn.decimals)} ${quote.tokenIn.symbol} → ${formatAmount(quote.amountOut, quote.tokenOut.decimals)} ${quote.tokenOut.symbol}`;
       this.hooks.history.add({
         at: Date.now(),

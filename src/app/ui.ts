@@ -1,7 +1,7 @@
 // The app's screens: wallet setup, overview of the positions with APR, range, compound and profit/loss,
 // dialogs for range and settings, log.
 import { positionLabel } from '../fables.ts';
-import { getAddress, parseUnits } from 'ethers';
+import { getAddress, isAddress, parseUnits } from 'ethers';
 import qrcode from 'qrcode-generator';
 import LOGO from '../assets/logo.webp';
 import { CHAINS, SOLANA_RELAY_ID, chainInfo, chainLabel, explorerOf } from '../chains.ts';
@@ -967,6 +967,11 @@ export class AppUi {
         if (chainIds.includes(SOLANA_CHAIN_ID)) this.solanaView.reload();
         this.loadBalances(0);
       },
+      receiverLines: (address, solana) =>
+        solana
+          ? this.sendView.knownLines(this.addressBook.check(address, 'solana', this.ownOnSolana()), isSolanaAddress(address))
+          : this.sendView.knownLines(this.addressBook.check(address, 'evm', this.accounts.list()), isAddress(address)),
+      receiverUsed: (address, solana) => this.addressBook.used(address, solana ? 'solana' : 'evm'),
       hasApiKey: () => Boolean(hooks.settings.relayApiKey),
       keyProblem: () => relay.keyProblem,
       openKeySettings: () => this.relayDialog(),

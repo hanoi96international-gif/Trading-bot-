@@ -505,7 +505,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
       const n = world.bridged.length;
       // (the portfolio trader's tests count what arrives without Relay's fee)
       const quote = world.relayMoves ? { amountIn: amount, amountOut: relayOut(amount, input.from.decimals, input.to.decimals), requestId: `req-${n}`, statusPath: `/intents/status/v3?requestId=req-${n}`, ...(world.relayRefund ? { refund: world.relayRefund } : {}) } : {};
-      return { quote: quote as unknown as BridgePlan['quote'], input, at: Date.now(), lines: ['Über Relay'], warnings: [] };
+      return { quote: quote as unknown as BridgePlan['quote'], input, at: Date.now(), lines: ['Über Relay'], warnings: [], otherRecipient: false };
     },
     execute: async (plan) => {
       const { from, to } = plan.input;

@@ -45,6 +45,8 @@ export interface BridgePlan {
   at: number;
   lines: string[];
   warnings: string[];
+  /** The money goes to somebody else. */
+  otherRecipient: boolean;
 }
 
 export interface BridgeResult {
@@ -165,7 +167,7 @@ export class Bridge {
     } catch (error) {
       throw new BridgeError(error instanceof RelayError ? error.message : String((error as Error).message ?? error));
     }
-    return { quote, input, at: Date.now(), ...describe(quote, !ownRecipient, `höchstens etwa ${formatAmount(gasCost * 2n, 18)} ${gasSymbol}`) };
+    return { quote, input, at: Date.now(), otherRecipient: !ownRecipient, ...describe(quote, !ownRecipient, `höchstens etwa ${formatAmount(gasCost * 2n, 18)} ${gasSymbol}`) };
   }
 
   private async prepareFromSolana(input: BridgeInput, side: SolanaSide, amount: bigint, recipient: string, ownRecipient: boolean): Promise<BridgePlan> {
@@ -193,7 +195,7 @@ export class Bridge {
     } catch (error) {
       throw new BridgeError(error instanceof RelayError ? error.message : String((error as Error).message ?? error));
     }
-    return { quote, input, at: Date.now(), ...describe(quote, !ownRecipient, 'meist unter 0,001 SOL (ein neues Konto bei Relay einmalig etwas mehr)') };
+    return { quote, input, at: Date.now(), otherRecipient: !ownRecipient, ...describe(quote, !ownRecipient, 'meist unter 0,001 SOL (ein neues Konto bei Relay einmalig etwas mehr)') };
   }
 
   /** Sends the approval (if one is needed) and the deposit, one after the other, inside the send lock. */
@@ -266,6 +268,8 @@ export interface DestinationNote {
   text: string;
   /** Not the app's own wallet, or no wallet there yet. */
   warn: boolean;
+  /** Another receiver was typed. */
+  other?: boolean;
 }
 
 /**
@@ -282,7 +286,7 @@ export function destinationNote(input: { fromChain: string; toChain: string; rec
     const valid = toSolana ? isSolanaAddress(typed) : isAddress(typed);
     if (!valid) return undefined;
     const same = toSolana ? typed === own : own !== undefined && typed.toLowerCase() === own.toLowerCase();
-    if (!same) return { text: `Geht an ${shortDestination(typed)}, nicht an deine Wallet.`, warn: true };
+    if (!same) return { text: `Geht an ${shortDestination(typed)}, nicht an deine Wallet.`, warn: true, other: true };
   }
   if (!crossing) return undefined;
   if (toSolana) {

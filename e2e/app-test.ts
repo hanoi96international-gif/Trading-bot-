@@ -3903,6 +3903,27 @@ console.log('\n=== Bridge (Relay, gespielt) ===');
   await page.getByLabel('Token senden').selectOption(usdcAddress);
   await page.getByLabel('Nach Chain').selectOption('42161');
   await page.getByLabel('Token erhalten').selectOption('0x0000000000000000000000000000000000000000');
+  // to somebody else: named, and an address that only looks like one money went to before is an alarm here too
+  {
+    const receiver = new Wallet(KEYS[6]!).address;
+    const card = page.locator('section.bridge-card');
+    const field = card.getByLabel('Empfänger');
+    await card.locator('details.bridge-more summary').click();
+    await field.fill(`${receiver.slice(0, 6).toLowerCase()}${'0'.repeat(32)}${receiver.slice(-4).toLowerCase()}`);
+    await field.press('Tab');
+    await card.getByText('Vorsicht: Diese Adresse sieht fast aus wie').waitFor();
+    assert.match(await card.locator('.bridge-destination').innerText(), /^Geht an 0x.+, nicht an deine Wallet\.$/);
+    await shot('27b-bridge-doppelgaenger');
+    await field.fill(receiver);
+    await field.press('Tab');
+    await card.getByText(/-mal (dorthin )?gesendet/).waitFor();
+    await field.fill('');
+    await field.press('Tab');
+    await until('wieder die eigene Wallet', async () => (await card.locator('.bridge-destination').count()) === 0);
+    await card.getByLabel('Betrag', { exact: true }).fill('1.500');
+    await page.getByRole('button', { name: 'Angebot holen' }).click();
+    await card.getByText('„1.500“ kann zweierlei heißen').waitFor();
+  }
   await page.getByLabel('Betrag', { exact: true }).fill('5');
   await page.getByRole('button', { name: 'Angebot holen' }).click();
   const offer = page.locator('section.bridge-plan');
@@ -4464,22 +4485,25 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
     await page.getByRole('button', { name: 'Fonds und Aktien zu Künstliche Intelligenz' }).click();
     const hooked = topRows.filter({ hasText: 'gAIX' });
     await until('KI-Körbe', async () => (await hooked.count()) === 1 && !(await top.innerText()).includes('USDG/GLD'));
-    // (the app reads the hook's part on the real chain, and its operator changes it: 0.7 % in the morning of 23.12.2026,
-    // 1 % in the evening; so the numbers must fit together and be the same on the card and in the form)
-    const strip = /^([\d,]+)\s% je Tausch\s+([\d,]+)\s% behält der Hook, 0,3\s% die Einzahler$/.exec(await hooked.locator('.hook-fee.strip').innerText());
+    // (the app reads both parts on the real chain, and the operator changes them: 0.7 and 0.3 % in the morning of
+    // 23.12.2026, 1 and 0.4 % two days later; so the numbers must fit together and be the same on the card and in the form)
+    const strip = /^([\d,]+)\s% je Tausch\s+([\d,]+)\s% behält der Hook, ([\d,]+)\s% die Einzahler$/.exec(await hooked.locator('.hook-fee.strip').innerText());
     assert.ok(strip, `Streifen der Karte: ${await hooked.locator('.hook-fee.strip').innerText()}`);
-    const [whole, kept] = [strip[1]!, strip[2]!];
+    const [whole, kept, theirs] = [strip[1]!, strip[2]!, strip[3]!];
     const pips = (text: string) => Math.round(Number(text.replace(',', '.')) * 10_000);
-    assert.equal(pips(whole), pips(kept) + 3_000, 'der Hook und die Einzahler ergeben zusammen die Gebühr');
-    assert.ok(pips(kept) > 0 && pips(whole) <= 30_000);
-    // the deposits get 0.3 % of the day's volume, not what a swap costs
-    assert.match(await hooked.innerText(), /6,89\s%/);
+    // (each of the three is rounded for itself)
+    assert.ok(Math.abs(pips(whole) - pips(kept) - pips(theirs)) <= 100, `der Hook und die Einzahler ergeben zusammen die Gebühr: ${whole} = ${kept} + ${theirs}`);
+    assert.ok(pips(kept) > 0 && pips(theirs) > 0 && pips(whole) <= 30_000);
+    // the deposits get their part of the day's volume (6.89 % a year for 0.3 %), not what a swap costs
+    const yearly = Number(/([\d.]+,\d+|\d+)\s%\s*APR/.exec(await hooked.innerText())?.[1]?.replace(/\./g, '').replace(',', '.'));
+    const at = (part: number) => (6.89 * part) / 3_000;
+    assert.ok(yearly > at(pips(theirs) - 500) * 0.99 && yearly < at(pips(theirs) + 500) * 1.01, `APR ${yearly} % bei ${theirs} % für die Einzahler`);
     await shot('13n-etf-ki-hook');
     await hooked.getByRole('button', { name: /^Im Bot anlegen/ }).click();
     const box = page.locator('.dialog .hook-fee');
     await box.first().waitFor();
     const said = await box.first().innerText();
-    for (const part of [new RegExp(`^${whole}\\s%`), /Gebühr je Tausch, mit Hook/, new RegExp(`0,3\\s% bekommen die Einzahler, ${kept}\\s% behält der Betreiber`)]) assert.match(said, part);
+    for (const part of [new RegExp(`^${whole}\\s%`), /Gebühr je Tausch, mit Hook/, new RegExp(`${theirs}\\s% bekommen die Einzahler, ${kept}\\s% behält der Betreiber`)]) assert.match(said, part);
     const size = await box.locator('.hook-fee-number').first().evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
     assert.ok(size >= 22, `die Zahl steht groß da: ${size} px`);
     await shot('13o-anlegen-hook-gebuehr');
