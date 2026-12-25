@@ -47,12 +47,13 @@ spätere Version vormerken, auch keine Schönheitsfehler. Kosten müssen vorher 
 
 **Version 2.0.0:** Plan, Vergleich mit MetaMask, beide Fehleranalysen und die Design-Analyse in `notes/version-2.0.md`. „Conan Test“ (`assembleTrial`, eigene applicationId) steht neben der echten App; ihre APK geht nur
 über den Chat, nicht ins Repo.
-**Geprüft vor 2.0.1 (25.12.2026):** `npm test` 1008, `test:app` 130 ✔ ohne Bildfund und danach `scripts/narrow.mjs` (185 Ansichten auf 344, 360, 412), `test:web` 15, `test:guard` 19, `e2e` 40,
-`uniswap`/`pancake`/`sushi` je 11, `uniswap-v4` 15, `algebra` 2, `e2e:solana` 98, 13 Java-Tests, Lint 0, Warnungen 0, Zertifikat, Web-App in WebKit. Kopie von Base: Anlegen bei vier DEXen, vier Vaults.
-Zufallsklicker mit neuen Startwerten: zehn normale Läufe, acht mit gestörten Antworten, acht auf 344 Punkten, je 0 Funde (`e2e/suche/README.md`). Update-Probe: 2.0.0 und 2.0.1 zeigen dieselben Daten Zeile für Zeile gleich.
+**Geprüft vor 2.1.0 (25.12.2026):** `npm test` 1014, `test:app` 130 ✔ ohne Bildfund und danach `scripts/narrow.mjs` (188 Ansichten auf 344, 360, 412), `test:web` 15, `test:guard` 19, `e2e` 40,
+`uniswap`/`pancake`/`sushi` je 11, `uniswap-v4` 15, `algebra` 2, `e2e:solana` 98, 13 Java-Tests, Lint 0, Warnungen 0, Zertifikat, Web-App in WebKit. Die Fork-Proben (`fork:anlegen`, `fork:vaults`) liefen zuletzt vor
+2.0.1; `trader.ts`, `vaults.ts`, `rebalancer.ts`, `tx.ts` und `chain.ts` sind seitdem unverändert. Zufallsklicker auf dem neuen Design: fünf normale Läufe, acht mit gestörten Antworten, acht auf 344 Punkten, je 0
+Funde; ein Drittel der beschädigten Speicher-Einträge (207 Fälle) ohne Fund. Update-Probe 2.0.1 → 2.1.0 auf dem virtuellen Android 14: Wallet, Verlauf und Protokoll da, 0 Fehler, alle Seiten offen.
 **Von hier nicht prüfbar:** KyberSwap und Velora (Hosts gesperrt; ihr Code ist seit 1.70.2 unverändert, der Ausweichweg des Bots ist geprüft), Fingerabdruck, echtes Handy, echtes Geld.
 **Design (ab 2.1.0):** `notes/design-2.1/README.md`; Regeln unten bei „Stolpersteine“ (Gestaltung).
-**„Schnell und komplett flüssig“ (Nutzer, 25.12.2026):** Start 0,7 s auf ein Sechstel gebremst, Scrollen durchgehend 60 Bilder je Sekunde; den Reiterwechsel mit allen Bots misst der App-Test. Neues daran messen.
+**„Schnell und komplett flüssig“ (Nutzer, 25.12.2026):** Start 0,7 s auf ein Sechstel gebremst, Scrollen durchgehend 60 Bilder je Sekunde; den Reiterwechsel mit allen Bots misst der App-Test (2.1.0: 57 bis 198 ms je Seite, gebremst). Neues daran messen.
 **Nächster Auftrag: echte iOS-App** („Webapp reicht nicht mehr … Für iOS ist es ohne Hintergrund aktualisieren komplett nutzlos“, 25.12.2026). Erst `notes/ios-app/README.md` lesen: iOS lässt nichts regelmäßig im Hintergrund
 laufen, der Bot braucht dafür einen Server oder Rechner. Zwei Entscheidungen liegen beim Nutzer.
 **Nutzer (25.12.2026): „Auch jeden harmlosen oder erklären Befund lösen“.** Ein Befund ist erst erledigt, wenn er weg ist, nicht wenn er erklärt ist. Danach fanden sich hinter „harmlosen“ Anzeigen echte Fehler: Gas ohne

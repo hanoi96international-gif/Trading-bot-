@@ -54,6 +54,10 @@ Die PIN des Sperrbildschirms nimmt nur Tipps auf die Ziffern an, `input text` ve
 does not exist“), bis sie eingegeben ist: `locksettings clear --old <pin>`. adb meldet die ersten vier Minuten „offline“, das ist normal. Installieren dauert über eine Minute (Zeitlimit 300 s). Mit `nice` oder
 neben einem App-Test kommt das Handy nicht hoch.
 
+**25.12.2026, Update 2.0.1 → 2.1.0** (dasselbe Android 14): Wallet, Verlauf und Protokoll da, kein Fehler im Protokoll, alle Seiten des neuen Designs offen (Positionen, Finden, DEXe, Swap, Bots, Verlauf, Optionen), keine
+kaputte Karte. Dabei gelernt: Beim ersten Hochfahren blieb adb „offline“; beenden und neu starten half. `ro.hw_timeout_multiplier` wirkt erst nach `stop` und `start`; ohne das bricht das erste Installieren mit
+„Broken pipe“ ab. Vom Einschalten bis „fertig“ etwa 25 Minuten.
+
 ## Nur dort gefunden
 
 - Die Namen besuchter Seiten blieben nach dem Schließen des Browsers in „Session Storage“ stehen.

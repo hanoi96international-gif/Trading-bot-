@@ -38,6 +38,8 @@ Alle Schritte zum Mitmachen: `notes/anleitung-nutzer.md`.
 
 Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Kopien der Chains.
 
+- **Neu in 2.1.0:** (1) Stimmt auf der Übersicht jeder Token und jede Position noch, und steht derselbe Coin auf mehreren Chains in einer Zeile? (2) Reiter Bots: Steht bei jedem Bot die richtige Gruppe („Mit echtem
+  Geld“ oder „Ohne echtes Geld“)? Sagt einer „Aus, hält aber noch …“? (3) Fehlt etwas, das früher ohne Antippen zu sehen war? Dann kommt es zurück.
 - **Neu in 2.0.1:** (1) **Bots ansehen:** Stand in einem Sparplan, einer Kurs-Order oder bei „Bleibt im Wallet“ ein Betrag mit genau drei Nachkommastellen (zum Beispiel 0,125)? Bis 2.0.0 las der Bot ihn
   tausendfach; nur das Limit je Aktion bremste ihn. Hat ein Bot einmal mehr gekauft als gedacht? (2) Verlauf: Steht eine alte Bridge noch auf „läuft“? Neue enden jetzt von selbst.
 - **Neu in 2.0.0:** (1) **Vor dem Update** Seed-Phrase oder Schlüssel aufschreiben, auch den von Solana: Zurück auf 1.70.2 geht nur mit Löschen der App. (2) Danach: Sind Positionen, Bots und Guthaben da wie vorher?

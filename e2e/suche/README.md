@@ -1,6 +1,7 @@
 # Fehlersuche neben den geschriebenen Tests
 
-Die App des App-Tests bleibt am Ende offen, mit allen Positionen, Bots und Einträgen, und arbeitet Aufträge ab, die in einem Ordner auftauchen. So wurde 2.0.1 geprüft.
+Die App des App-Tests bleibt am Ende offen, mit allen Positionen, Bots und Einträgen, und arbeitet Aufträge ab, die in einem Ordner auftauchen. So wurden 2.0.1 und
+2.1.0 geprüft.
 
 ```bash
 npm run build:web && mkdir -p e2e/suche/laeuft
@@ -19,3 +20,6 @@ cp e2e/suche/auftraege/normal.job.ts e2e/suche/laeuft/                          
 
 `SEED=…` gibt andere Zufallsläufe. Ein neuer Stand in `dist/web` gilt ab dem nächsten Auftrag, die Kopie muss dafür nicht neu starten. Mit einem alten `dist/web` und danach dem neuen auf denselben Daten wird daraus
 eine Update-Probe. Nicht neben Messungen der Geschwindigkeit laufen lassen.
+
+**Ein Lauf, viele Funde (seit 2.1.0):** Beim großen Umbau eine Kopie des App-Tests nehmen, in der `assert` und `until` nur melden statt abzubrechen (`assert` in einen `Proxy` packen, der den Fehler mit der
+Zeilennummer druckt). Ein Lauf zeigt dann alle Stellen, die nicht mehr passen. Danach zählt nur der strenge Lauf.

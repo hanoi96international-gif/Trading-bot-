@@ -118,7 +118,7 @@ Alles gelesen, was Schlüssel und Geld anfasst: Konten, Tresor (Android und Web)
 
 Alle 182 Ansichten auf 344, 360 und 390 Punkten gemessen. Behoben: 197 Stellen über dem Rand (Stern im Pool-Finder, lange Adresse, Tabellen), 721 zu blasse Texte, gekürzter Betrag im Swap, kleine Tippflächen,
 „Entfernen“ rot statt „Auflösen“, Seite „Einstellungen“ im Reiter „Optionen“. `scripts/narrow.mjs` prüft das ab jetzt nach jedem App-Test.
-**Dem Nutzer vorgeschlagen, noch nicht entschieden (für 2.1, nicht von selbst bauen):** fünf statt acht Reiter, Positionen in der Übersicht direkt unter dem Gesamtguthaben, Stablecoin-Wächter als eine Zeile.
+**Gebaut mit 2.1.0:** fünf statt acht Reiter, Positionen in der Übersicht direkt unter dem Gesamtguthaben, Stablecoin-Wächter als eine Zeile (`notes/design-2.1/README.md`).
 
 ## Prüfliste für die Test-App am Handy
 

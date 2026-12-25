@@ -1,20 +1,15 @@
 {
-  "versionCode": 105,
-  "versionName": "2.0.1",
-  "apk": "aero-bot-2.0.1.apk",
-  "size": 3218616,
-  "sha256": "61cf04b1321fc732ae219489a7ecc445091e52783596ef680f422f80cf69f951",
+  "versionCode": 106,
+  "versionName": "2.1.0",
+  "apk": "aero-bot-2.1.0.apk",
+  "size": 3224916,
+  "sha256": "59d2a9e0f0c32adeebc0c118f8e173a88a305be8912bc7404e28835ecc6825a5",
   "minSdk": 26,
   "notes": [
-    "Kein doppelter Kauf und keine doppelte Überweisung mehr, wenn das Netz beim Senden abbricht oder die App dabei geschlossen wird: Sie merkt sich jede Transaktion vorher und sieht danach im Block nach. Gilt für Senden, Tausch, Bridge, Vaults, neue Positionen und alle Bots.",
-    "Bots: Beträge mit genau drei Nachkommastellen (zum Beispiel 0,125) in Sparplan, Kurs-Order und „Bleibt im Wallet“ wurden tausendfach gelesen, nur das Limit je Aktion bremste. Behoben. Bitte sieh dir solche Bots einmal an.",
-    "Verlauf: Überweisungen, Tausche, Bridges und neue Positionen stehen vom Absenden an darin, auf Solana auch. Nach einem Neustart findet die App heraus, was daraus wurde. Bridges bleiben nicht mehr auf „läuft“ stehen, HyperCore erscheint jetzt auch.",
-    "Flüssiger: Beim Einlesen vieler Pools rechnet die App nur noch ein Drittel so lange und in kurzen Stücken, Scrollen und Tippen warten nicht mehr darauf.",
-    "Preise und Mengen der Bots: Bei „1.234“ fragt die App nach, ob 1234 oder 1,234 gemeint ist. Kleine Kaufgrenzen (0,0123 $) bleiben beim Bearbeiten genau so stehen.",
-    "Steuer-Übersicht: Die Jahresfrist zählt nach ganzen Tagen, wie es das Gesetz vorsieht. Tabellen für Excel führen Namen fremder Token nie als Formel aus.",
-    "Tausch in zwei Schritten: Ist nur der erste durch, macht ein Bot nicht beide noch einmal, sondern sagt, was im Wallet liegt. Scheitert ein Tausch nach dem Umwandeln, wird aus WETH wieder ETH.",
-    "Ein kaputter Eintrag im Speicher hält weder den Start noch eine Seite auf. Ein Bot, dessen Stand nicht lesbar ist, schaltet sich aus, statt von vorn zu kaufen.",
-    "Ohne Kursdienst zeigen Positionen mit einem Stablecoin trotzdem Dollar. Meldungen in Technik-Englisch erreichen dich nicht mehr.",
-    "Fenster zum Ansehen haben nur noch einen Schließen-Knopf, Beträge mit Komma und „Max“ passen überall zusammen, statt „Verlust 0 %“ steht „Ohne Gewinn oder Verlust“."
+    "Neues Design: fünf Reiter statt acht, deine Positionen gleich auf der Übersicht mit Balken. Blau ist alles zum Antippen, Grün und Rot nur Gewinn und Verlust, Gelb nur Warnungen",
+    "Verlauf (Uhr) und Optionen (Zahnrad) sind jetzt oben rechts. „Bot im Hintergrund“ und deine Konten: oben links auf „Bot-Konto“ tippen. DEXe stehen unter „Finden“",
+    "Eine Token-Liste für alle Chains, Solana und HyperCore. Karten zeigen das Wichtigste, der Rest steht unter „Mehr“",
+    "Bots als kurze Liste, getrennt nach echtem Geld und ohne; antippen öffnet die Seite des Bots. Ist einer aus und hält noch Geld, steht es da",
+    "Behoben: Das Tausch-Formular vergaß Token und Betrag, sobald das Guthaben neu gelesen wurde. Behoben: Fehlte Jupiter, verschwanden die Kurse des ganzen Solana-Wallets"
   ]
 }
