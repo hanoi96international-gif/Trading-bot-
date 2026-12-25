@@ -1007,7 +1007,7 @@ function compactDollars(usd: number): string {
 }
 
 function signedDollars(value: number): string {
-  return signed(value, Math.abs(value) < 0.005 ? '0,00 $' : dollarText(Math.abs(value)));
+  return signed(value, dollarText(Math.abs(value)));
 }
 
 /** "18.12.26". */

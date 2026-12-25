@@ -6941,7 +6941,7 @@ export function signedPercent(share: number): string {
 }
 
 function signedDollars(value: number): string {
-  return signed(value, Math.abs(value) < 0.005 ? '0,00 $' : dollarText(Math.abs(value)));
+  return signed(value, dollarText(Math.abs(value)));
 }
 
 function dateText(at: number): string {

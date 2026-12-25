@@ -13,10 +13,12 @@ test('signed: no sign where the amount reads as zero', () => {
   assert.equal(signed(0.2, '0 %'), '0 %');
 });
 
-test('dollarText: less than a cent is said, zero stays zero', () => {
+test('dollarText: less than a cent with its own digits, zero stays zero', () => {
   const plain = (value: number) => dollarText(value).replace(/\u00a0/g, ' ');
   assert.equal(plain(0), '0,00 $');
-  assert.equal(plain(0.002), 'unter 0,01 $');
+  assert.equal(plain(0.002), '0,002 $');
+  assert.equal(plain(0.00034), '0,00034 $');
+  assert.equal(plain(0.0000001), '0,00 $');
   assert.equal(plain(0.02), '0,02 $');
   assert.equal(plain(250), '250 $');
 });
@@ -27,6 +29,8 @@ test('asShown: the page is drawn anew for what one can see, not for the ninth di
   assert.notEqual(signature(0.31, 5238.96), signature(0.32, 5238.96));
   assert.notEqual(signature(0.31, 5238.96), signature(0.31, 5238.97));
   assert.notEqual(signature(0.31, 5238.96), signature(0.31, 5238.96, 1798153574270), 'Zeiten bleiben genau');
+  // above a million a cent still counts
+  assert.notEqual(signature(0.31, 31_816_377.19), signature(0.31, 31_816_377.2));
   // tiny shares are written with four digits
   assert.notEqual(signature(0.0012, 1), signature(0.0013, 1));
 });

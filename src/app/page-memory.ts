@@ -3,6 +3,7 @@
 // a section opened. And a new drawing that nobody asked for must not come while a finger is on the screen, the page
 // still scrolls or a text is selected: it would end the swipe (the row under the finger is replaced), lose a tap or
 // the text the user wants to copy. A drawing that answers a tap of the user comes at once.
+import { percent } from './dom.ts';
 
 /** A finger on the screen counts this long without any touch event at most (its end may have gone to a system dialog). */
 export const HELD_MS = 10_000;
@@ -14,7 +15,8 @@ const RATES = new Set(['percent', 'apr', 'early']);
 /** For the page's signature: a number counts as it is shown. A digit nobody sees must not draw the page anew every two seconds. */
 export function asShown(key: string, value: unknown): unknown {
   if (typeof value !== 'number' || Number.isInteger(value) || !Number.isFinite(value)) return value;
-  return RATES.has(key) ? Number(value.toFixed(Math.abs(value) < 0.01 ? 4 : 2)) : Number(value.toPrecision(8));
+  if (RATES.has(key)) return percent(value);
+  return Math.abs(value) >= 1e6 ? Number(value.toFixed(2)) : Number(value.toPrecision(8));
 }
 /**
  * A fling goes on with scroll events after the finger has left: they hold a drawing this long after the last touch.

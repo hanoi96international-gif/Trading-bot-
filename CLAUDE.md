@@ -29,11 +29,11 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (24.12.2026, released ist 1.70.2)
+## Stand und offene Punkte (25.12.2026, released ist 1.70.2, 2.0.0 in Prüfung)
 
-### Übergabe (24.12.2026, fünfunddreißigster Stand): hier anfangen
+### Übergabe (25.12.2026, sechsunddreißigster Stand): hier anfangen
 
-**Stand:** Auf `main` ist 1.70.2 (versionCode 103). Alles vom Branch ist released, kein Code liegt offen.
+**Stand:** Auf `main` ist 1.70.2 (versionCode 103). Auf dem Branch liegt 2.0.0 (versionCode 104), fertig gebaut und geprüft, **nicht veröffentlicht**: Es wartet auf die Prüfung des Nutzers am Handy.
 
 **Die To-do-Liste ist `notes/offene-punkte.md`.** Sie gilt statt aller älteren Listen in `notes/verlauf.md`.
 

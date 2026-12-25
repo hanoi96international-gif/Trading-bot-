@@ -1750,7 +1750,7 @@ die Änderung von Wallet und Position zusammen, auf wenige Cent.
   Update, neue Positionen von Anfang an.
 
 **Ohne Netz (ab 1.70.2):** Wird eine Position gerade nicht gelesen, rechnet die Karte mit dem letzten Wert, zieht aber ab, was seitdem herausgenommen wurde (und zählt dazu, was
-hineinkam). Vorher erschien eine Entnahme bis zum nächsten Lesen als Gewinn. **Gas ohne Kurs** steht als Menge da („0,0059 (noch ohne Kurs)“) und bekommt seinen Dollarwert, sobald es einen
+hineinkam). Vorher erschien eine Entnahme bis zum nächsten Lesen als Gewinn. **Gas ohne Kurs** steht als Menge da („0,0059 ETH (noch ohne Kurs)“, ab 2.0.0 auch in der Summe aller Positionen) und bekommt seinen Dollarwert, sobald es einen
 Kurs gibt; vorher blieb es dauerhaft bei 0,00 $. Die Steuer-Übersicht sagt, bei wie vielen Transaktionen der Kurs fehlt.
 
 **Gesamtguthaben (neu in 1.68.0):** Unter dem Gesamtguthaben steht jetzt **Gewinn oder Verlust**, nicht mehr die Änderung des Betrags.
@@ -1942,7 +1942,8 @@ damit du sie noch einmal ansehen und weitere Konten daraus anlegen kannst. Von e
 - Das **Bot-Konto** bleibt, wie es ist: Alle Bots, Positionen, Solana und HyperCore gehören zu ihm.
 - **Weitere Konten** sind reine Wallet-Konten auf den EVM-Chains: Guthaben, Empfangen, Senden, Tauschen, Browser, eigener Verlauf. Kein Bot fasst sie an. Bridge und Solana gehen nur vom
   Bot-Konto aus, der Reiter „Swap“ sagt das dort. Tabelle und Steuer-Übersicht zählen nur das Bot-Konto.
-- Der Stift neben einem Konto öffnet Name, Schlüssel und „Aus der App entfernen“. Schlüssel und Wörter zeigt die App nur nach Fingerabdruck oder PIN, ohne Screenshots, und ein kopierter
+- Fehlt der Kurs eines Tokens, steht unter dem Guthaben, was nicht in der Summe ist; ohne jeden Kurs steht „–“ statt 0,00 $.
+- Der Stift neben einem Konto öffnet Name, Schlüssel und „Aus der App entfernen“ (mit Warnung, wenn Geld darauf liegt oder das Guthaben noch nicht gelesen ist). Schlüssel und Wörter zeigt die App nur nach Fingerabdruck oder PIN, ohne Screenshots, und ein kopierter
   Schlüssel verschwindet nach einer Minute aus der Zwischenablage (Android).
 
 **Senden** nimmt jetzt auch Namen: `alice.eth` (ENS) und `alice.base.eth` (Basenames). Du siehst vor dem Senden immer die volle Adresse. Unter dem Feld stehen deine eigenen Konten, deine Kontakte
