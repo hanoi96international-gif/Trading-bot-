@@ -12,6 +12,17 @@ Abhilfe: ein Byte in der WebView **des Testgeräts**. In `adler32` steht vor dem
 Für `system-images;android-36;google_atd;x86_64` (WebView 133.0.6943.137, BuildId `3fed0890…`): `libwebviewchromium.so` liegt unkomprimiert in `webview.apk` ab `0x7b3c000`, das Byte bei `+0x2762937`.
 Andere Fassung: „incorrect data check“ im Code suchen, von dort zur Adler-Funktion gehen. **Unsere APK bleibt unverändert.**
 
+## Zweiter Rechenfehler: `NaN | 0` ist hier −1 (25.12.2026)
+
+Der emulierte Prozessor wandelt „keine Zahl“ falsch um: `NaN | 0`, `undefined ^ 1` und `Infinity | 0` ergeben −1, −2, −1 statt 0, 1, 0 (geprüft in WebView 113 und 133, am Rechner und in WebKit richtig). Folge: Der
+QR-Baustein bricht mit „glog(-2)“ ab, „Empfangen“ öffnet dort nicht. **Kein Fehler der App.** Zeigt sich auf dem virtuellen Handy ein falscher Wert, zuerst dieselbe Rechnung über CDP dort und mit Node laufen lassen.
+
+## Vollständiges Android 14 (für Sperre, PIN, Bilder)
+
+Die Sparfassung (`google_atd`) kennt keine Bildschirmsperre und zeichnet nichts. `system-images;android-34;default;x86_64` hat beides (WebView 113.0.5672.136, `screencap` geht). Dort liegt `libwebviewchromium.so` in
+`webview.apk` ab `0x6f1b000`, das Byte (74 → eb) bei `+0x1913779`. Ohne zweiten Start: `adb root`, geänderte `webview.apk` und Zertifikate nach `/data/local`, dann `stop`, beide mit `mount --bind` einhängen,
+`setprop ro.hw_timeout_multiplier 30`, `start`. Nie zwei virtuelle Handys zugleich: Dann kommt keins mehr nach. PIN: `locksettings set-pin 2468`, Eingabe mit `input text` und `input keyevent 66`.
+
 ## Ablauf
 
 1. Emulator und Abbild in ein eigenes SDK im Scratchpad laden (13 GB), AVD mit 4 GB RAM. Start: `ANDROID_I_WANT_MY_TCG=yes emulator … -accel off -gpu swiftshader_indirect -qemu -cpu android64,-pclmulqdq,-aes`.
