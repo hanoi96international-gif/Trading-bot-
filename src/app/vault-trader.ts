@@ -3,7 +3,7 @@
 // token of the vault must be the one DefiLlama names, the vault must hold money, the preview of the shares must match
 // their price, and the deposit is simulated before it is sent. Approvals are for the amount only. ERC-4626 has no
 // minimum for the shares, so the simulation right before sending (in the same send lock) stands in for it.
-import { Contract, getAddress } from 'ethers';
+import { Contract, type TransactionReceipt, getAddress } from 'ethers';
 import { lazyInterface } from '../lazy-interface.ts';
 import { ERC20_ABI } from '../abis.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
@@ -11,7 +11,8 @@ import { isDollarToken } from '../pegs.ts';
 import { knownWeth } from '../prices.ts';
 import type { SavedVault } from './my-vaults.ts';
 import { type Progress, TradeError, type TokenRef, parseAmount } from './trader.ts';
-import { approveCalls, sendAndWait } from './tx.ts';
+import { tokenFlows } from './ledger.ts';
+import { type TxWatch, afterwards, approveCalls, sendAndWait } from './tx.ts';
 import { type WalletHome, formatAmount, shortError } from './wallet-home.ts';
 
 export const VAULT_ABI = [
@@ -210,8 +211,8 @@ export class VaultTrader {
     return { info, amount, wrap, shares, lines, warnings };
   }
 
-  /** Sends the deposit (after the user confirmed it): wrap, approve, simulate, deposit. */
-  async deposit(plan: VaultDepositPlan, progress: Progress): Promise<{ hashes: string[]; hash: string; shares: bigint }> {
+  /** Sends the deposit (after the user confirmed it): wrap, approve, simulate, deposit. `watch` hears of the deposit itself. */
+  async deposit(plan: VaultDepositPlan, progress: Progress, watch?: TxWatch): Promise<{ hashes: string[]; hash: string; shares: bigint }> {
     const engine = this.wallet.requireEngine();
     const { info, amount } = plan;
     const { chainId, asset } = info;
@@ -241,10 +242,13 @@ export class VaultTrader {
       }
       const before = (await vault.balanceOf(engine.address)) as bigint;
       progress(`Zahle ${formatAmount(amount, asset.decimals)} ${asset.symbol} ein …`);
-      const hash = await this.send(chainId, info.address, data);
-      hashes.push(hash);
-      const shares = ((await vault.balanceOf(engine.address)) as bigint) - before;
-      return { hashes, hash, shares };
+      const receipt = await this.sendForReceipt(chainId, info.address, data, 0n, watch);
+      hashes.push(receipt.hash);
+      const shares = await afterwards(
+        async () => ((await vault.balanceOf(engine.address, { blockTag: receipt.blockNumber })) as bigint) - before,
+        () => sharesIn(receipt, info.address, engine.address) ?? simulated,
+      );
+      return { hashes, hash: receipt.hash, shares };
     });
   }
 
@@ -299,7 +303,7 @@ export class VaultTrader {
   }
 
   /** Sends the withdrawal (after the user confirmed it), then WETH back into ETH if asked. */
-  async withdraw(plan: VaultWithdrawPlan, progress: Progress): Promise<{ hashes: string[]; hash: string; received: bigint; burned: bigint }> {
+  async withdraw(plan: VaultWithdrawPlan, progress: Progress, watch?: TxWatch): Promise<{ hashes: string[]; hash: string; received: bigint; burned: bigint }> {
     const engine = this.wallet.requireEngine();
     const { info } = plan;
     const { chainId, asset } = info;
@@ -324,16 +328,29 @@ export class VaultTrader {
         if (error instanceof TradeError) throw error;
         throw withdrawError(error);
       }
-      const hash = await this.send(chainId, info.address, data);
+      const receipt = await this.sendForReceipt(chainId, info.address, data, 0n, watch);
+      const { hash, blockNumber: blockTag } = receipt;
       hashes.push(hash);
-      const [after, sharesAfter] = await Promise.all([token.balanceOf(engine.address) as Promise<bigint>, vaultShares.balanceOf(engine.address) as Promise<bigint>]);
-      const received = after - before;
-      // the shares the withdrawal took (a bot books only its own)
-      const burned = sharesBefore > sharesAfter ? sharesBefore - sharesAfter : 0n;
+      // what came, and the shares the withdrawal took (a bot books only its own)
+      const { received, burned } = await afterwards(
+        async () => {
+          const [after, sharesAfter] = await Promise.all([token.balanceOf(engine.address, { blockTag }) as Promise<bigint>, vaultShares.balanceOf(engine.address, { blockTag }) as Promise<bigint>]);
+          return { received: after - before, burned: sharesBefore > sharesAfter ? sharesBefore - sharesAfter : 0n };
+        },
+        () => {
+          const flows = tokenFlows(receipt, engine.address);
+          return { received: flows.get(getAddress(asset.address)) ?? plan.assets, burned: -(flows.get(getAddress(info.address)) ?? -(plan.shares ?? 0n)) };
+        },
+      );
       if (received === 0n) throw new TradeError(`Der Vault hat nichts ausgezahlt (Tx ${hash}); die Auszahlung steht vielleicht in seiner Warteschlange, siehe Seite des Vaults.`);
       if (plan.unwrap && received > 0n) {
         progress(`${asset.symbol} in ${gasSymbol(chainId)} umwandeln …`);
-        hashes.push(await this.send(chainId, asset.address, weth9.encodeFunctionData('withdraw', [received])));
+        try {
+          hashes.push(await this.send(chainId, asset.address, weth9.encodeFunctionData('withdraw', [received])));
+        } catch (error) {
+          // the money is out of the vault: no failure, it lies there in its wrapped form
+          progress(`Das Umwandeln in ${gasSymbol(chainId)} hat nicht geklappt (${(error as Error).message}): Es liegt als ${asset.symbol} im Wallet, gleich viel wert.`);
+        }
       }
       return { hashes, hash, received, burned };
     });
@@ -395,8 +412,18 @@ export class VaultTrader {
   }
 
   private async send(chainId: string, to: string, data: string, value = 0n): Promise<string> {
-    return (await sendAndWait(this.wallet, chainId, { to, data, value }, (message) => new TradeError(message))).hash;
+    return (await this.sendForReceipt(chainId, to, data, value)).hash;
   }
+
+  private sendForReceipt(chainId: string, to: string, data: string, value = 0n, watch?: TxWatch) {
+    return sendAndWait(this.wallet, chainId, { to, data, value }, (message) => new TradeError(message), undefined, undefined, watch);
+  }
+}
+
+/** The shares of a vault a transaction brought to `account`, by its receipt. */
+export function sharesIn(receipt: Pick<TransactionReceipt, 'logs'>, vault: string, account: string): bigint | undefined {
+  const got = tokenFlows(receipt, account).get(getAddress(vault));
+  return got !== undefined && got > 0n ? got : undefined;
 }
 
 /** IPOR Fusion's access manager: AccountIsLocked(uint256 unlockTime). */

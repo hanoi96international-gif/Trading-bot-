@@ -72,7 +72,7 @@ import { mintedPositions } from './browser-wallet.ts';
 import { money, percent } from './dom.ts';
 import { dexContractsOn } from './settings.ts';
 import { tokenFlows } from './ledger.ts';
-import { type TxWatch, approveCalls, sendAndWait } from './tx.ts';
+import { type TxWatch, afterwards, approveCalls, sendAndWait } from './tx.ts';
 import { type WalletHome, formatAmount, shortError } from './wallet-home.ts';
 
 export class TradeError extends Error {}
@@ -157,7 +157,7 @@ export interface SwapResult {
   note?: string;
 }
 
-/** Reading what a confirmed transaction brought: this often, with this pause. */
+/** Between two swaps the second one's price is asked for this often, with this pause. */
 const READ_TRIES = 3;
 const READ_PAUSE_MS = 2000;
 
@@ -730,15 +730,7 @@ export class Trader {
    * like a failure (a bot would do it again). So the balance is asked for a few times, then the receipt itself tells.
    */
   private async brought(read: () => Promise<bigint>, receipt: TransactionReceipt, token: string | undefined, expected: bigint): Promise<bigint> {
-    for (let tries = 0; tries < READ_TRIES; tries++) {
-      if (tries) await sleep(READ_PAUSE_MS);
-      try {
-        return await read();
-      } catch {
-        // asked again
-      }
-    }
-    return (token && tokenFlows(receipt, this.wallet.requireEngine().address).get(getAddress(token))) || expected;
+    return afterwards(read, () => (token && tokenFlows(receipt, this.wallet.requireEngine().address).get(getAddress(token))) || expected);
   }
 
   /** One swap in one pool of the app (approval of the amount, then the router): what it brought, by the balance. */

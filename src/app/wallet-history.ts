@@ -3,6 +3,7 @@
 // protocol.
 import { SOLANA_RELAY_ID } from '../chains.ts';
 import type { KeyValueStorage } from './platform.ts';
+import type { TxWatch } from './tx.ts';
 
 export type WalletTxKind = 'send' | 'receive' | 'swap' | 'position' | 'bridge' | 'vault' | 'claim';
 export type WalletTxStatus = 'pending' | 'ok' | 'failed';
@@ -19,6 +20,8 @@ export interface WalletTx {
   status: WalletTxStatus;
   /** The same transaction sent again with higher fees: any of them may be the one that got into a block. */
   also?: string[];
+  /** New positions: the DEX, to find the position in the receipt if the app was closed meanwhile. */
+  dex?: string;
   /** Its number (nonce): tells for certain if it never went out. */
   nonce?: number;
   /** Solana: the last block it can get into. */
@@ -174,6 +177,33 @@ export class WalletHistory {
 
   private save(list: WalletTx[]): void {
     this.storage.set(KEY, JSON.stringify(list.slice(0, MAX_ENTRIES)));
+  }
+}
+
+/**
+ * Does something that sends a transaction, in the history from just before it goes out (`entry`): an app closed before
+ * the block looks up its end at the next start (ui.ts, settlePending). `done` says what it was in the end.
+ */
+export async function onRecord<T>(
+  history: WalletHistory,
+  entry: Pick<WalletTx, 'chainId' | 'kind' | 'title' | 'detail' | 'dex'>,
+  work: (watch: TxWatch) => Promise<T>,
+  done: (result: T) => Pick<WalletTx, 'title' | 'detail' | 'hash'>,
+): Promise<T> {
+  let first: string | undefined;
+  try {
+    const result = await work({
+      signed: (hash, nonce) => {
+        history.sent({ ...entry, at: Date.now(), hash, status: 'pending', nonce }, first);
+        first ??= hash;
+      },
+    });
+    history.done(first, { ...entry, ...done(result), at: Date.now(), status: 'ok' });
+    return result;
+  } catch (error) {
+    // clear that it did not go through; without a confirmation it stays open and is looked up
+    if (first !== undefined && !/Keine Bestätigung/.test((error as Error).message)) history.setStatus(entry.chainId, first, 'failed');
+    throw error;
   }
 }
 

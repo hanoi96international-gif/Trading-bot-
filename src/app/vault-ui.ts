@@ -27,7 +27,7 @@ import type { PoolDetailsClient } from './pool-details.ts';
 import type { PoolFinderState } from './pool-finder.ts';
 import { shareButtons, shareOf } from './position-card.ts';
 import type { VaultDepositPlan, VaultHolding, VaultInfo, VaultTrader, VaultWithdrawPlan } from './vault-trader.ts';
-import type { WalletHistory } from './wallet-history.ts';
+import { type WalletHistory, onRecord } from './wallet-history.ts';
 import { formatAmount } from './wallet-home.ts';
 import type { WorthToken } from './worth-history.ts';
 
@@ -632,8 +632,8 @@ export class VaultView {
       () => {
         void this.hooks.runTrade('In Vault einzahlen', async (progress) => {
           const { info } = plan;
-          const result = await this.hooks.trader.deposit(plan, progress);
-          this.hooks.book.add({
+          const title = `${formatAmount(plan.amount, info.asset.decimals)} ${info.asset.symbol} in ${target.name} eingezahlt`;
+          const saved: SavedVault = {
             chainId: info.chainId,
             address: info.address,
             name: target.name,
@@ -645,9 +645,21 @@ export class VaultView {
             assetDecimals: info.asset.decimals,
             shareDecimals: info.decimals,
             apy: target.apy,
-          });
-          const title = `${formatAmount(plan.amount, info.asset.decimals)} ${info.asset.symbol} in ${target.name} eingezahlt`;
-          this.hooks.history.add({ at: Date.now(), chainId: info.chainId, kind: 'vault', title, detail: `${target.protocol} · ${formatAmount(result.shares, info.decimals)} ${info.symbol}`, hash: result.hash, status: 'ok' });
+          };
+          const result = await onRecord(
+            this.hooks.history,
+            { chainId: info.chainId, kind: 'vault', title, detail: target.protocol },
+            (watch) =>
+              this.hooks.trader.deposit(plan, progress, {
+                ...watch,
+                // under "Meine Vaults" before the money goes in: an app closed then still shows where it is
+                signed: (hash, nonce) => {
+                  this.hooks.book.add(saved);
+                  watch.signed?.(hash, nonce);
+                },
+              }),
+            ({ hash, shares }) => ({ title, detail: `${target.protocol} · ${formatAmount(shares, info.decimals)} ${info.symbol}`, hash }),
+          );
           this.hooks.log.push('meldung', undefined, `Vault: ${title} (${target.protocol}, ${chainLabel(info.chainId)}): ${result.hash}`);
           this.hooks.toast(`${title}.`);
           this.holdingsAt = 0;
@@ -723,9 +735,14 @@ export class VaultView {
       () => {
         void this.hooks.runTrade('Aus Vault abheben', async (progress) => {
           const { info } = plan;
-          const result = await this.hooks.trader.withdraw(plan, progress);
-          const title = `${formatAmount(result.received, info.asset.decimals)} ${info.asset.symbol} aus ${vault.name} abgehoben`;
-          this.hooks.history.add({ at: Date.now(), chainId: info.chainId, kind: 'vault', title, detail: vault.protocol, hash: result.hash, status: 'ok' });
+          const taken = (amount: bigint) => `${formatAmount(amount, info.asset.decimals)} ${info.asset.symbol} aus ${vault.name} abgehoben`;
+          const result = await onRecord(
+            this.hooks.history,
+            { chainId: info.chainId, kind: 'vault', title: taken(plan.assets), detail: vault.protocol },
+            (watch) => this.hooks.trader.withdraw(plan, progress, watch),
+            ({ hash, received }) => ({ title: taken(received), detail: vault.protocol, hash }),
+          );
+          const title = taken(result.received);
           this.hooks.log.push('meldung', undefined, `Vault: ${title} (${vault.protocol}, ${chainLabel(info.chainId)}): ${result.hash}`);
           this.hooks.toast(`${title}.`);
           const left = await this.hooks.trader.inspect(info.chainId, info.address).catch(() => undefined);

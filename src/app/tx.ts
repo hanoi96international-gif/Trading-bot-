@@ -68,6 +68,26 @@ export interface TxRequest {
   value?: bigint;
 }
 
+/** Reading what a confirmed transaction brought: this often, with this pause. */
+const READ_TRIES = 3;
+const READ_PAUSE_MS = 2000;
+
+/**
+ * Reads something right after a transaction that is through. A node that is silent now must not make it look like a
+ * failure (somebody, or a bot, would do it again): asked a few times, then `otherwise` stands in.
+ */
+export async function afterwards<T>(read: () => Promise<T>, otherwise: () => T): Promise<T> {
+  for (let tries = 0; tries < READ_TRIES; tries++) {
+    if (tries) await sleep(READ_PAUSE_MS);
+    try {
+      return await read();
+    } catch {
+      // asked again
+    }
+  }
+  return otherwise();
+}
+
 /** What becomes of a transaction, told while it happens. Each version of it (sent again with higher fees) by itself. */
 export interface TxWatch {
   /** It is signed and goes out next: whoever keeps its hash now can tell for certain later whether it went through. */

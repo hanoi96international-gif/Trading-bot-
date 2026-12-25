@@ -227,7 +227,7 @@ import { type AppSettings, type ContractSettings, knownChainIds, maxGasOf, slotD
 import { HalfwayError, type Progress, type SwapPlan, TradeError, type Trader, keyLabel, parseAmount } from './trader.ts';
 import { tokenFlows } from './ledger.ts';
 import { sleep } from '../timers.ts';
-import { minedOf, sendAndWait } from './tx.ts';
+import { type TxWatch, minedOf, sendAndWait } from './tx.ts';
 import {
   type Candle,
   GECKO_MAX_CANDLES,
@@ -307,7 +307,7 @@ import {
 import type { BridgeInput, BridgePlan } from './bridge.ts';
 import { type BridgeQuote, type BridgeRequest, type BridgeStatus, isNativeToken } from './relay.ts';
 import { type HookFee, pipsText } from '../uniswap-v4.ts';
-import type { VaultInfo, VaultTrader } from './vault-trader.ts';
+import { type VaultInfo, type VaultTrader, sharesIn } from './vault-trader.ts';
 import { type WalletHome, formatAmount, shortError } from './wallet-home.ts';
 import type { WalletHistory } from './wallet-history.ts';
 
@@ -563,12 +563,21 @@ interface StepContext {
 }
 
 /** What a bot would do: worked out with the prices of now, sent by `run`. */
+/** Watches one transaction for the bot's record in flight. */
+const keepTx = (keep: KeepSigned, parked?: BotInFlight['parked'], first?: () => void): TxWatch => ({
+  signed: (hash, nonce) => {
+    first?.();
+    keep({ tx: (kept) => Object.assign(kept, { last: [...kept.last, hash], nonce }), ...(parked ? { parked } : {}) });
+  },
+  refused: (hash) => keep({ tx: (kept) => void (kept.last = kept.last.filter((each) => each !== hash)) }),
+});
+
 /** The transactions of a swap, kept before each goes out. */
 type KeptSwap = Pick<NonNullable<BotInFlight['swap']>, 'first' | 'last' | 'nonce'>;
 const HALF_TEXT = 'Der erste von zwei Schritten ist durch, der zweite nicht. Der Token dazwischen liegt im Wallet; tausche ihn im Reiter Swap weiter.';
 
 /** Keeps what a swap's transactions are before they go out, so that a bot whose app ended knows what became of them. */
-type KeepSigned = (swap: (SolanaSigned & { amountIn: bigint }) | { plan: SwapPlan; change?: (hashes: KeptSwap) => void } | { mint: (kept: NonNullable<BotInFlight['mint']>) => void }) => void;
+type KeepSigned = (swap: (SolanaSigned & { amountIn: bigint }) | { plan: SwapPlan; change?: (hashes: KeptSwap) => void } | { tx: (kept: NonNullable<BotInFlight['tx']>) => void; parked?: BotInFlight['parked'] }) => void;
 
 interface BotPlan {
   chainId: string;
@@ -2716,10 +2725,7 @@ export class BotRunner {
         });
         let result: Awaited<ReturnType<Trader['create']>>;
         try {
-          result = await trader.create(plan, progress, {
-            signed: (hash, nonce) => signed({ mint: (kept) => Object.assign(kept, { last: [...kept.last, hash], nonce }) }),
-            refused: (hash) => signed({ mint: (kept) => void (kept.last = kept.last.filter((each) => each !== hash)) }),
-          });
+          result = await trader.create(plan, progress, keepTx(signed));
         } catch (error) {
           const text = errorText(error);
           const open = /Keine Bestätigung/.test(text);
@@ -2979,9 +2985,10 @@ export class BotRunner {
           lines: [...plan.lines, ...plan.warnings.map((warning) => `⚠ ${warning}`)],
           usd: usdValue,
           limited: true,
-          run: async (progress) => {
-            const result = await this.hooks.vaults.deposit(plan, progress);
-            this.rememberVault(bot, state, target, info, result.shares, usdValue);
+          run: async (progress, signed) => {
+            const { parked, note } = this.parking(bot, state, target.vault, info, target.apy, plan.shares, usdValue);
+            const result = await this.hooks.vaults.deposit(plan, progress, keepTx(signed, parked, note));
+            this.bookParked(bot, state, chainId, parked, result.shares);
             const text = `${formatAmount(amount, meta.decimals)} ${meta.symbol} in ${target.name} geparkt (${target.protocol}, ${percentText(target.apy)})`;
             this.hooks.history.add({ at: Date.now(), chainId, kind: 'vault', title: text, detail: `${BOT_KIND_NAMES.yield} · ${target.protocol}`, hash: result.hash, status: 'ok' });
             return { text, usd: usdValue, hash: result.hash };
@@ -3005,7 +3012,7 @@ export class BotRunner {
         lines: [...out.lines, `Danach in ${target.name} einzahlen (${target.protocol}, ${percentText(target.apy)})`, ...out.warnings.map((warning) => `⚠ ${warning}`)],
         usd: usdValue,
         limited: false,
-        run: async (progress) => {
+        run: async (progress, signed) => {
           const withdrawn = await this.hooks.vaults.withdraw(out, progress);
           // what the vault did not give back (lent out) stays its own; the user sees it under "Meine Vaults"
           if (withdrawn.burned < own) this.log(bot, 'info', `${fromName} gab nicht alles frei: ${formatAmount(own - withdrawn.burned, from.decimals)} Anteile bleiben dort (siehe „Meine Vaults“).`);
@@ -3013,6 +3020,8 @@ export class BotRunner {
           const old = state.vault;
           const earned = (old?.earnedUsd ?? 0) + (old?.inUsd !== undefined && withdrawn.burned >= own ? toNumber(withdrawn.received, meta.decimals) * price - old.inUsd : 0);
           state.vault = undefined;
+          // (the money is out: an app that ends now must not look for it in the old vault)
+          this.saveState(bot.id, state);
           this.hooks.history.add({ at: Date.now(), chainId, kind: 'vault', title: `${formatAmount(withdrawn.received, meta.decimals)} ${meta.symbol} aus ${fromName} abgehoben`, detail: BOT_KIND_NAMES.yield, hash: withdrawn.hash, status: 'ok' });
           this.reserve = undefined;
           const fresh = await this.hooks.vaults.inspect(chainId, info.address, meta.address);
@@ -3021,8 +3030,9 @@ export class BotRunner {
           // what came out of the old vault and what may come along from the wallet, never more
           const amount = free < withdrawn.received + idleAlong ? free : withdrawn.received + idleAlong;
           const plan = await this.hooks.vaults.planDeposit(fresh, formatUnits(amount, meta.decimals));
-          const result = await this.hooks.vaults.deposit(plan, progress);
-          this.rememberVault(bot, state, target, fresh, result.shares, toNumber(amount, meta.decimals) * price);
+          const { parked: into, note } = this.parking(bot, state, target.vault, fresh, target.apy, plan.shares, toNumber(amount, meta.decimals) * price);
+          const result = await this.hooks.vaults.deposit(plan, progress, keepTx(signed, into, note));
+          this.bookParked(bot, state, chainId, into, result.shares);
           state.vault!.earnedUsd = round2(earned);
           const text = `${formatAmount(amount, meta.decimals)} ${meta.symbol} von ${fromName} nach ${target.name} gewechselt (${percentText(target.apy)})`;
           this.hooks.history.add({ at: Date.now(), chainId, kind: 'vault', title: text, detail: `${BOT_KIND_NAMES.yield} · ${target.protocol}`, hash: result.hash, status: 'ok' });
@@ -3161,42 +3171,65 @@ export class BotRunner {
     return this.hooks.vaults.inspect(chainId, address, token);
   }
 
-  private rememberVault(bot: YieldBot, state: BotState, target: VaultChoice & { vault: FinderVault }, info: VaultInfo, added: bigint, usd: number): void {
-    // more into the same vault adds to its own shares and to what it put in
-    const same = state.vault && state.vault.address.toLowerCase() === info.address.toLowerCase() ? state.vault : undefined;
-    const before = same ? (same.shares !== undefined ? BigInt(same.shares) : this.yieldShares(bot, same, info)) : 0n;
+  /** What the bot parks in a vault, for its record in flight and its book. "Meine Vaults" shows the vault from then on. */
+  private parking(bot: YieldBot | PortfolioBot, state: BotState, vault: FinderVault, info: VaultInfo, apy: number, shares: bigint, usd: number): { parked: NonNullable<BotInFlight['parked']>; note: () => void } {
+    let before = 0n;
+    if (bot.kind === 'portfolio') before = state.portfolio?.cash ? this.cashShares(state.portfolio.cash, info) : 0n;
+    // more into the same vault adds to its own shares
+    else if (state.vault && state.vault.address.toLowerCase() === info.address.toLowerCase()) before = state.vault.shares !== undefined ? BigInt(state.vault.shares) : this.yieldShares(bot, state.vault, info);
+    const { address: asset, symbol: assetSymbol, decimals: assetDecimals } = info.asset;
+    const entry = { address: info.address, name: vault.name, protocol: vault.protocol, poolId: vault.id, asset, assetSymbol, assetDecimals };
+    return {
+      parked: { vault: entry, apy: round2(apy), before: before.toString(), shares: shares.toString(), usd },
+      note: () => this.hooks.vaultBook.add({ ...entry, chainId: info.chainId, project: vault.project, shareDecimals: info.decimals, apy: vault.apy }),
+    };
+  }
+
+  /** Money that went into a vault, into the bot's book. */
+  private bookParked(bot: BotSettings, state: BotState, chainId: string, { vault, apy, before, usd }: NonNullable<BotInFlight['parked']>, added: bigint): void {
+    const shares = (BigInt(before) + added).toString();
+    if (bot.kind === 'portfolio' && state.portfolio) {
+      const book = state.portfolio;
+      const cash: PortfolioCash = book.cash ?? {
+        paper: false,
+        chainId,
+        name: vault.name,
+        protocol: vault.protocol,
+        poolId: vault.poolId,
+        apy,
+        at: Date.now(),
+        address: vault.address,
+        token: vault.asset,
+        symbol: vault.assetSymbol,
+        decimals: vault.assetDecimals,
+        inUsd: 0,
+      };
+      cash.inUsd = round2((cash.inUsd ?? 0) + usd);
+      cash.valueUsd = round2((cash.valueUsd ?? 0) + usd);
+      this.debitSpot(book, chainId, vault.asset, usd);
+      cash.shares = shares;
+      book.cash = cash;
+      return;
+    }
+    const same = state.vault && state.vault.address.toLowerCase() === vault.address.toLowerCase() ? state.vault : undefined;
     state.vault = {
-      id: target.id,
-      address: info.address,
-      name: target.name,
-      protocol: target.protocol,
-      shares: (before + added).toString(),
+      id: vault.poolId,
+      address: vault.address,
+      name: vault.name,
+      protocol: vault.protocol,
+      shares,
       // a vault of an older app knows nothing of what went in: then only from now on (its value counts as put in)
       inUsd: round2((same ? (same.inUsd ?? same.valueUsd ?? 0) : 0) + usd),
       valueUsd: round2((same?.valueUsd ?? 0) + usd),
-      apy: round2(target.apy),
+      apy,
       earnedUsd: same?.earnedUsd,
     };
     // a new vault ends the wait for a better one; more money into the same vault does not (before 1.53.0 every
     // deposit started the day of waiting anew, and money coming in now and then kept the bot from ever switching)
-    if (!same || same.id !== target.id) {
+    if (!same || same.id !== vault.poolId) {
       state.betterId = undefined;
       state.betterSince = undefined;
     }
-    // "Meine Vaults" shows it with its value
-    this.hooks.vaultBook.add({
-      chainId: bot.chainId,
-      address: info.address,
-      name: target.name,
-      protocol: target.protocol,
-      project: target.vault.project,
-      poolId: target.id,
-      asset: info.asset.address,
-      assetSymbol: info.asset.symbol,
-      assetDecimals: info.asset.decimals,
-      shareDecimals: info.decimals,
-      apy: target.vault.apy,
-    });
   }
 
   // ---------------------------------------------------------------- Merkl rewards
@@ -5891,42 +5924,10 @@ export class BotRunner {
       usd: value,
       // the bot's own money into a vault and back: no trade, the limits are for buying and selling
       limited: false,
-      run: async (progress) => {
-        // a book of 1.30.0 learns its shares before more come (from what it put in)
-        const ownBefore = book.cash ? this.cashShares(book.cash, info) : 0n;
-        const result = await this.hooks.vaults.deposit(plan, progress);
-        const cash: PortfolioCash = book.cash ?? {
-          paper: false,
-          chainId,
-          name: vault.name,
-          protocol: vault.protocol,
-          poolId: vault.id,
-          apy: round2(vault.counted),
-          at: Date.now(),
-          address: info.address,
-          token: stable.address,
-          symbol: stable.symbol,
-          decimals: stable.decimals,
-          inUsd: 0,
-        };
-        cash.inUsd = round2((cash.inUsd ?? 0) + value);
-        cash.valueUsd = round2((cash.valueUsd ?? 0) + value);
-        this.debitSpot(book, chainId, stable.address, value);
-        cash.shares = (ownBefore + result.shares).toString();
-        book.cash = cash;
-        this.hooks.vaultBook.add({
-          chainId,
-          address: info.address,
-          name: vault.name,
-          protocol: vault.protocol,
-          project: vault.project,
-          poolId: vault.id,
-          asset: info.asset.address,
-          assetSymbol: info.asset.symbol,
-          assetDecimals: info.asset.decimals,
-          shareDecimals: info.decimals,
-          apy: vault.apy,
-        });
+      run: async (progress, signed) => {
+        const { parked, note } = this.parking(bot, state, vault, info, vault.counted, plan.shares, value);
+        const result = await this.hooks.vaults.deposit(plan, progress, keepTx(signed, parked, note));
+        this.bookParked(bot, state, chainId, parked, result.shares);
         const text = `${formatAmount(amount, stable.decimals)} ${stable.symbol} freies Geld in ${vault.name} geparkt (${vault.protocol}, ${percentText(vault.counted)})`;
         this.hooks.history.add({ at: Date.now(), chainId, kind: 'vault', title: text, detail: `${BOT_KIND_NAMES.portfolio} · ${vault.protocol}`, hash: result.hash, status: 'ok' });
         return { text, usd: value, hash: result.hash };
@@ -6091,9 +6092,10 @@ export class BotRunner {
     this.planRuns++;
     try {
       done = await plan.run(ctx.progress ?? (() => undefined), (sent) => {
-        if ('mint' in sent) {
+        if ('tx' in sent) {
           if (!state.inFlight) return;
-          sent.mint((state.inFlight.mint ??= { last: [] }));
+          sent.tx((state.inFlight.tx ??= { last: [] }));
+          if (sent.parked) state.inFlight.parked = sent.parked;
           this.saveState(bot.id, state);
           return;
         }
@@ -6154,7 +6156,7 @@ export class BotRunner {
   private async settleInFlight(bot: BotSettings, state: BotState, now: number): Promise<boolean> {
     const flight = state.inFlight!;
     if (flight.solana) return this.settleSolana(bot, state, flight, flight.solana, now);
-    const swap = flight.swap ?? (flight.mint && { ...flight.mint, first: [], amountIn: '0', expected: '0' });
+    const swap = flight.swap ?? (flight.tx && { ...flight.tx, first: [], amountIn: '0', expected: '0' });
     const waits = `Wartet auf eine offene Transaktion der Wallet auf ${chainLabel(flight.chainId)} (von „${flight.title}“?).`;
     if (swap) {
       let became: Awaited<ReturnType<BotRunner['becameOf']>>;
@@ -6170,8 +6172,10 @@ export class BotRunner {
         state.retryAt = now + 60_000;
         return false;
       }
-      if (became.receipt && flight.mint) {
+      if (became.receipt && flight.tx) {
         if (bot.kind === 'switch' && state.move) return this.settleMint(bot, state, state.move, became.receipt, now);
+        if (flight.parked) this.bookParked(bot, state, flight.chainId, flight.parked, sharesIn(became.receipt, flight.parked.vault.address, this.engine().address) ?? BigInt(flight.parked.shares));
+        return this.tellSettled(bot, state, flight, became.receipt.hash, now);
       } else if (became.receipt) {
         const got = swap.tokenOut ? tokenFlows(became.receipt, this.engine().address).get(getAddress(swap.tokenOut)) : undefined;
         await this.bookSettled(bot, state, flight, BigInt(swap.amountIn), got !== undefined && got > 0n ? got : BigInt(swap.expected), now);

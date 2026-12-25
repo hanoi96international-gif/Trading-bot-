@@ -1,7 +1,7 @@
 // The app's screens: wallet setup, overview of the positions with APR, range, compound and profit/loss,
 // dialogs for range and settings, log.
 import { positionLabel } from '../fables.ts';
-import { getAddress, isAddress, parseUnits } from 'ethers';
+import { type TransactionReceipt, getAddress, isAddress, parseUnits } from 'ethers';
 import qrcode from 'qrcode-generator';
 import LOGO from '../assets/logo.webp';
 import { CHAINS, SOLANA_RELAY_ID, chainInfo, chainLabel, explorerOf } from '../chains.ts';
@@ -65,7 +65,7 @@ import { DEX_NAMES as SOLANA_DEX_NAMES, SOLANA_DOLLARS, SOLANA_USDC, type Solana
 import { pipsText } from '../uniswap-v4.ts';
 import { feeStrips, hookFeeBox, hookFeeOfPlan } from './hook-fee-ui.ts';
 import { SOLANA_DEXES, poolUrl as solanaPoolUrl } from './solana-positions-ui.ts';
-import { BOT_DEX_IDS, DEXES, type DexId, type DexInfo, OTHER_DEX_IDS, dexInfo, keyedByTickSpacing, onePoolPerPair } from '../dexes.ts';
+import { BOT_DEX_IDS, DEXES, type DexId, type DexInfo, OTHER_DEX_IDS, dexInfo, keyedByTickSpacing, onePoolPerPair, isDexId } from '../dexes.ts';
 import { AUTO_RANGE_WIDTHS, type AprRange, type AprView, type BotStatus, type OperationKind, type PositionView } from '../rebalancer.ts';
 import { bestNetRange, earningApr as rangeEarningApr, netRange, rebalanceCosts } from '../range-economics.ts';
 import { PairVolatility } from './pair-volatility.ts';
@@ -203,7 +203,7 @@ import {
   parseAmount,
 } from './trader.ts';
 import { SendError, type WalletBalances, type WalletToken, WalletHome, formatAmount, pastNodes, shownTotal, withoutText } from './wallet-home.ts';
-import { type WalletTx, WalletHistory } from './wallet-history.ts';
+import { type WalletTx, WalletHistory, onRecord } from './wallet-history.ts';
 import { type AppSettings, type ContractSettings, type RangeSetting, ValidationError, cleanJupiterKey, cleanRelayKey, dexChainIds, knownChainIds, maxGasOf, slotDex } from './settings.ts';
 
 const STATUS_MS = 2000;
@@ -3720,7 +3720,11 @@ export class AppUi {
     const provider = purse.wallet.provider(tx.chainId);
     const receipts = await Promise.all([tx.hash, ...(tx.also ?? [])].map((hash) => provider.getTransactionReceipt(hash).catch(() => null)));
     const receipt = receipts.find((each) => each !== null);
-    if (receipt) return history.settled(tx, receipt.hash, receipt.status === 1 ? 'ok' : 'failed');
+    if (receipt) {
+      const outcome = history.settled(tx, receipt.hash, receipt.status === 1 ? 'ok' : 'failed');
+      if (outcome === 'arrived') await this.takeOpened(tx, receipt);
+      return outcome;
+    }
     // for half an hour it may still come up; then its number tells for certain if it never went out
     if (tx.nonce === undefined || Date.now() - tx.at < NEVER_OUT_MS) return undefined;
     return (await neverOut(provider, purse.account.address, tx.nonce).catch(() => false)) ? history.never(tx) : undefined;
@@ -3738,7 +3742,7 @@ export class AppUi {
     for (const tx of purse.history.list()) {
       if (tx.status !== 'pending' || this.watched.has(tx.hash)) continue;
       try {
-        if (tx.kind === 'bridge' ? await this.settleBridge(purse, tx) : (tx.kind === 'send' || tx.kind === 'swap') && (tx.chainId === SOLANA_CHAIN_ID ? await this.settleSolana(tx) : /^0x/.test(tx.hash) && (await this.settleOne(purse, purse.history, tx)))) this.update();
+        if (tx.kind === 'bridge' ? await this.settleBridge(purse, tx) : tx.chainId === SOLANA_CHAIN_ID ? await this.settleSolana(tx) : /^0x/.test(tx.hash) && (await this.settleOne(purse, purse.history, tx))) this.update();
       } catch {
         // no answer: asked again in a minute
       }
@@ -4471,9 +4475,9 @@ export class AppUi {
     let first: string | undefined;
     try {
       const { received, swapHash, note } = await purse.trader.swap(plan, progress, {
-        signed: (_hash, _step, nonce) => (number = nonce),
-        sent: (hash, step) => {
+        signed: (hash, step, nonce) => {
           if (step === 'first') return;
+          number = nonce;
           purse.history.sent(entry(hash, titled(`≈ ${amountOut(plan.quoteOut)}`)), first);
           first ??= hash;
           this.update();
@@ -4484,7 +4488,9 @@ export class AppUi {
       if (note) this.hooks.log.push('warnung', undefined, note);
       return { received, swapHash, title, ...(note ? { note } : {}) };
     } catch (error) {
-      if (first) void this.settlePending(purse);
+      // clear that nothing was swapped; without a confirmation its end is looked up
+      if (first && !/Keine Bestätigung/.test((error as Error).message)) purse.history.setStatus(plan.chainId, first, 'failed');
+      else if (first) void this.settlePending(purse);
       throw error;
     }
   }
@@ -4790,7 +4796,7 @@ export class AppUi {
         void this.runTrade('Position anlegen', async (progress) => {
           const at = Date.now();
           const spent = await this.trader.watchSpending(plan.info.chainId, [plan.info.token0.address, plan.info.token1.address]).catch(() => undefined);
-          const result = await this.trader.create(plan, progress);
+          const result = await this.createOnRecord(plan, progress);
           await this.afterCreate(plan, result, { at, usd: await spent?.() });
         });
         return true;
@@ -4839,7 +4845,7 @@ export class AppUi {
           });
           progress('Plane die Position …');
           const plan = await this.trader.planCreate({ ...request, info: fresh, amount0: add(request.amount0, info.token0), amount1: add(request.amount1, info.token1) });
-          const result = await this.trader.create(plan, progress);
+          const result = await this.createOnRecord(plan, progress);
           await this.afterCreate(plan, result, { at, usd: await spent?.() });
         });
         return true;
@@ -4847,23 +4853,37 @@ export class AppUi {
     );
   }
 
-  /**
-   * After the mint: history, protocol, the position into the bot and the dialog of its settings. `spent`: what it took
-   * out of the wallet, for its profit or loss.
-   */
+  /** Opens the position, in the history from just before it goes out (its end is looked up if the app is closed meanwhile). */
+  private createOnRecord(plan: CreatePlan, progress: (text: string) => void): Promise<CreateResult> {
+    const { info } = plan;
+    const pair = `${info.token0.symbol}/${info.token1.symbol}`;
+    const where = `${dexInfo(info.dex).name} ${keyLabel(info.dex, info.key)}`;
+    return onRecord(
+      this.history,
+      { chainId: info.chainId, kind: 'position', title: `Position ${pair} anlegen`, detail: where, dex: info.dex },
+      (watch) => this.trader.create(plan, progress, watch),
+      ({ tokenId, hash, staked }) => ({ title: `Position #${positionLabel(tokenId)} ${pair} angelegt`, detail: `${where}${staked ? (info.farm ? ', in der Farm' : ', gestaked') : ''}`, hash }),
+    );
+  }
+
+  /** A position opened while nobody looked (the app was closed before its block): into the bot, as it would have been. */
+  private async takeOpened(tx: WalletTx, receipt: TransactionReceipt): Promise<void> {
+    if (tx.kind !== 'position' || !isDexId(tx.dex) || receipt.status !== 1 || !this.engine) return;
+    const tokenId = this.trader.openedIn(tx.chainId, tx.dex, receipt);
+    if (tokenId === undefined) return;
+    try {
+      await this.engine.addPosition(tx.chainId, tokenId, tx.dex);
+      this.botMessage('Conan Money: Position angelegt', `Position #${positionLabel(tokenId)} auf ${chainLabel(tx.chainId)} ist angelegt und in der App. Sieh dir ihre Einstellungen an (Reiter Positionen).`);
+    } catch (error) {
+      this.hooks.log.push('info', undefined, `Position #${positionLabel(tokenId)} auf ${chainLabel(tx.chainId)}: ${errorText(error)}`);
+    }
+  }
+
+  /** After the mint: protocol, the position into the bot and the dialog of its settings. `spent`: what it took out of the wallet, for its profit or loss. */
   private async afterCreate(plan: CreatePlan, result: CreateResult, spent: { at: number; usd?: number }): Promise<void> {
     const { info } = plan;
     const pair = `${info.token0.symbol}/${info.token1.symbol}`;
     const stakedText = info.farm ? 'in die Farm gebracht' : 'gestaked';
-    this.history.add({
-      at: Date.now(),
-      chainId: info.chainId,
-      kind: 'position',
-      title: `Position #${positionLabel(result.tokenId)} ${pair} angelegt`,
-      detail: `${dexInfo(info.dex).name} ${keyLabel(info.dex, info.key)}${result.staked ? (info.farm ? ', in der Farm' : ', gestaked') : ''}`,
-      hash: result.hash,
-      status: 'ok',
-    });
     this.hooks.log.push(
       'meldung',
       undefined,

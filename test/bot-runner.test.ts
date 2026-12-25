@@ -17,6 +17,7 @@ import { memoryStorage } from '../src/app/platform.ts';
 import type { AppSettings } from '../src/app/settings.ts';
 import { SolanaPositionError } from '../src/app/solana-positions.ts';
 import { TRANSFER_TOPIC } from '../src/chain.ts';
+import type { SavedVault } from '../src/app/my-vaults.ts';
 import type { TxWatch } from '../src/app/tx.ts';
 import { HalfwayError, type SwapPlan, type SwapWatch, TradeError, type Trader } from '../src/app/trader.ts';
 import type { VaultInfo } from '../src/app/vault-trader.ts';
@@ -140,6 +141,10 @@ interface World {
   createFails?: Error;
   /** The next open gets into a block, but the app ends before it hears of it. */
   createLost?: boolean;
+  /** The next deposit into the vault gets into a block, but the app ends before it hears of it. */
+  depositLost?: boolean;
+  /** "Meine Vaults". */
+  saved: SavedVault[];
   /** What the pool a switcher wants to move to holds and what its first token costs; an error: no answer. */
   targetPool?: { heldUsd?: number; usd0?: number } | Error;
   /** What DexScreener says was traded in it. */
@@ -189,6 +194,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     nonce: 0,
     openTx: 0,
     receipts: new Map(),
+    saved: [],
     brokenChains: new Set<string>(),
     merkl: new Map(),
     ended: [],
@@ -407,12 +413,19 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
         const amount = parseUnits(amountText, 6);
         return { info, amount, wrap: 0n, shares: amount, lines: ['In den Vault'], warnings: [] };
       },
-      deposit: async (plan: { amount: bigint }) => {
+      deposit: async (plan: { amount: bigint }, _progress?: unknown, watch?: TxWatch) => {
+        const lost = world.depositLost ? `0x${'8'.repeat(64)}` : undefined;
+        world.depositLost = undefined;
+        if (lost) {
+          watch?.signed?.(lost, world.nonce++);
+          world.receipts.set(lost, { hash: lost, status: 1, logs: [] });
+        }
         world.balances.set(USDC.toLowerCase(), world.balances.get(USDC.toLowerCase())! - plan.amount);
         // shares at the vault's price now (1:1 while it is empty)
         const shares = world.vault.shares > 0n ? (plan.amount * world.vault.shares) / world.vault.assets : plan.amount;
         world.vault.shares += shares;
         world.vault.assets += plan.amount;
+        if (lost) throw new TradeError(`Keine Bestätigung nach 10 Minuten: ${lost}`);
         return { hashes: [`0x${'4'.repeat(64)}`], hash: `0x${'4'.repeat(64)}`, shares };
       },
       // like the vault trader: "all" is all of the caller's own shares (ownShares), never more than the wallet holds
@@ -437,7 +450,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
         return { hashes: [`0x${'5'.repeat(64)}`], hash: `0x${'5'.repeat(64)}`, received, burned };
       },
     } as unknown as BotRunnerHooks['vaults'],
-    vaultBook: { add: () => undefined } as unknown as BotRunnerHooks['vaultBook'],
+    vaultBook: { add: (vault: SavedVault) => void world.saved.push(vault) } as unknown as BotRunnerHooks['vaultBook'],
     poolDetails: { details: async () => ({ address: '0x00000000000000000000000000000000000057ea' }) } as unknown as BotRunnerHooks['poolDetails'],
     history,
     candlePauseMs: 0,
@@ -2188,7 +2201,7 @@ test('bot runner: the app ends right after the new position of a move went out: 
   await world.runner.run();
   assert.equal(world.created, 1);
   assert.match(state.lastError ?? '', /noch ohne Ergebnis/);
-  assert.equal(state.inFlight!.mint!.last.length, 1, 'kept before it went out');
+  assert.equal(state.inFlight!.tx!.last.length, 1, 'kept before it went out');
   now += 10 * 60_000;
   await world.runner.run();
   assert.equal(world.created, 1, 'no second position');
@@ -4141,5 +4154,35 @@ test('bot runner: a bot whose saved state cannot be read goes off and says why, 
     assert.equal(world.sent.length, 1);
     world.runner.remove(bot.id);
     assert.equal(world.storage.get(`${botStateKey(bot.id)}-defekt`), undefined);
+  }
+});
+
+test('bot runner: the app ends while money goes into a vault: found by its receipt, in the book and under "Meine Vaults"', async () => {
+  const vaults = [
+    { id: 'vault-steak', name: 'Steak USDC', protocol: 'Morpho', project: 'morpho-blue', chainId: '8453', asset: USDC, assetSymbol: 'USDC', group: 'stable', tvlUsd: 20_000_000, apy: 5, apyBase: 5, apyMean30d: 5, days: 300, deposit: true, url: '' },
+  ] as unknown as World['finderVaults'];
+  const yieldBot = { id: 'bot-yield-1', kind: 'yield', enabled: true, mode: 'auto', chainId: '8453', token: USDC, keep: '0', minAdvantage: 1, minTvlUsd: 1_000_000, withRewards: false, maxTradeUsd: 5000, maxDayUsd: 10000, slippagePercent: 0.5, createdAt: START } as BotSettings;
+  for (const bot of [yieldBot, portfolioBot({ parkCash: true })]) {
+    const world = makeWorld([bot]);
+    world.finderVaults = vaults;
+    world.daily.set('ETH', dailyTo(500, 3000, -0.003));
+    world.depositLost = true;
+    const state = world.runner.state(bot.id);
+    for (let i = 0; i < 3 && world.vault.shares === 0n; i++) {
+      now += 6 * 60_000;
+      state.retryAt = undefined;
+      await world.runner.run();
+    }
+    const inside = world.vault.shares;
+    assert.ok(inside > 0n, `${bot.kind}: ${state.note}`);
+    assert.equal(world.saved.length, 1, 'under "Meine Vaults" although nobody heard of the end');
+    assert.ok(state.inFlight!.parked, bot.kind);
+    now += 6 * 60_000;
+    state.retryAt = undefined;
+    await world.runner.run();
+    assert.equal(world.vault.shares, inside, 'nothing put in a second time');
+    assert.equal(state.inFlight, undefined);
+    assert.equal(bot.kind === 'yield' ? state.vault!.shares : state.portfolio!.cash!.shares, inside.toString(), 'its own shares');
+    assert.ok(world.messages.some((text) => /ging durch/.test(text)));
   }
 });
