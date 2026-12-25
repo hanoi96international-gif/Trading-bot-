@@ -41,7 +41,8 @@ import { HL_FUND_TYPE_NAMES, type HlMarket, type HlUnit, hlChange, hlFundingYear
 import { type FundPool, fundPools, fundsListed, sp500Funds, worldAsked } from '../etf-pools.ts';
 import { ETF_POOL_MIN_TVL, ETF_POOL_SMALL_TVL, type EarningPool, type FinderPool, WINDOW_NAMES, earningPools, isGamble, shownWindow, tokensOf } from '../pools.ts';
 import { feeStrips } from './hook-fee-ui.ts';
-import { h, num, percent, scrollPage } from './dom.ts';
+import { append, h, num, percent, scrollPage } from './dom.ts';
+import { later } from './stages.ts';
 import { FilterPanel, finderField, finderPick, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
 import { icon } from './icons.ts';
 import { chainLogoUrl, inlineLogo, pairLogos, tokenAvatar } from './logos.ts';
@@ -399,7 +400,7 @@ export class EtfView {
       ),
     );
     const list = h('ol', { class: 'etf-list' });
-    for (const entry of listed.slice(0, this.shown)) list.appendChild(this.row(entry));
+    append(list, listed.slice(0, this.shown).map((entry, index) => (index < 2 ? this.row(entry) : later(() => this.row(entry)))));
     box.appendChild(list);
     if (listed.length > this.shown) {
       box.appendChild(

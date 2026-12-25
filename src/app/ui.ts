@@ -112,6 +112,7 @@ import {
   shortAddress,
   time,
 } from './dom.ts';
+import { later, stages } from './stages.ts';
 import type { Engine, EngineStatus, FoundPosition, LogBuffer, LogEntry, PositionPayout, SlotStatus } from './engine.ts';
 import { ZAP_MAX_LOSS_PERCENT, ZapQueue } from './zap.ts';
 import { countedBefore, emptiedWarning, isOffMarket, marketGap, offMarketWarning, poolLook } from '../pool-health.ts';
@@ -1740,6 +1741,9 @@ export class AppUi {
     }
   }
 
+  /** The view drawn last (a tab and its switch). */
+  private drawnView?: string;
+
   private render(force = false): void {
     const engine = this.engine;
     if (!engine) return;
@@ -1754,9 +1758,15 @@ export class AppUi {
     if (!force && signature === this.signature) return;
     this.signature = signature;
     const scroll = pageScroller().scrollTop;
-    this.memory.save();
+    const view = `${this.tab}:${this.tab === 'pools' ? this.finderMode : this.tab === 'swap' ? this.swapMode : ''}`;
+    // (half a page would forget what is open further down)
+    if (!stages.pending) this.memory.save();
     clear(this.main);
     this.main.classList.add('with-tabs');
+    this.main.removeAttribute('aria-busy');
+    // a view just opened, seen from its top: what is below the screen follows after the first picture
+    stages.begin(view !== this.drawnView && scroll === 0 && !this.scrollTarget);
+    this.drawnView = view;
     let content: Child[];
     try {
       content = this.pageContent(status, update);
@@ -1765,11 +1775,20 @@ export class AppUi {
     }
     append(this.main, [...content, this.tabBar(status, update)]);
     // rows swiped sideways and opened sections stay as the user left them (each view of the page keeps its own)
-    this.memory.restore(`${this.tab}:${this.tab === 'pools' ? this.finderMode : this.tab === 'swap' ? this.swapMode : ''}`);
+    this.memory.restore(view);
+    if (stages.pending) this.main.setAttribute('aria-busy', 'true');
+    stages.finish(
+      () => {
+        this.main.removeAttribute('aria-busy');
+        this.memory.restore(view);
+      },
+      (error) => this.reportBroken(TABS.find((tab) => tab.id === this.tab)?.label ?? 'Seite', error),
+    );
     const target = this.scrollTarget ? document.getElementById(this.scrollTarget) : null;
     this.scrollTarget = undefined;
     if (target) target.scrollIntoView();
-    else scrollPage(scroll);
+    // (at the top it is there already: asking for it would only have the whole page measured)
+    else if (scroll) scrollPage(scroll);
   }
 
   /** The chosen tab. */
@@ -1781,9 +1800,12 @@ export class AppUi {
         content = [
           pageHeader('Positionen'),
           status.slots.length ? readAt(status) : null,
-          ...status.slots.map((slot) => this.safely(`Position ${slot.label}`, () => this.slotCard(slot))),
+          ...status.slots.map((slot, index) => {
+            const card = () => this.safely(`Position ${slot.label}`, () => this.slotCard(slot));
+            return index ? later(card) : card();
+          }),
           status.slots.length ? null : this.noPositionsCard(),
-          this.solanaView.positionsSection(),
+          status.slots.length ? later(() => this.solanaView.positionsSection()) : this.solanaView.positionsSection(),
           this.closeAllRow(status),
         ];
         break;
@@ -1799,9 +1821,9 @@ export class AppUi {
           pageHeader('DEXe'),
           this.dexPicker(status.slots),
           this.dexCard(shown, mine),
-          this.farmsCard(shown),
+          later(() => this.farmsCard(shown)),
           this.isWeb() ? this.walletConnect?.card() : null,
-          this.addCard(shown),
+          later(() => this.addCard(shown)),
         ];
         break;
       }
@@ -1839,7 +1861,7 @@ export class AppUi {
         content = [pageHeader('Bots'), ...this.pegUi.alarms(), ...this.botsView.page(this.pegUi.card())];
         break;
       case 'verlauf':
-        content = [pageHeader('Verlauf'), this.historyCard(status), this.endedCard(status), this.taxView.card(), this.tools.tableCard(), this.logCard(status)];
+        content = [pageHeader('Verlauf'), this.historyCard(status), later(() => this.endedCard(status)), later(() => this.taxView.card()), later(() => this.tools.tableCard()), later(() => this.logCard(status))];
         break;
       case 'einstellungen':
         content = [
@@ -1881,10 +1903,10 @@ export class AppUi {
           this.botShortNotice(),
           this.zapNotice(),
           this.backgroundCard(status, true),
-          this.merklView.card(),
-          this.positionsSummary(status),
-          this.totalCard(status),
-          this.recentCard(status),
+          later(() => this.merklView.card()),
+          later(() => this.positionsSummary(status)),
+          later(() => this.totalCard(status)),
+          later(() => this.recentCard(status)),
         ];
       }
     }
@@ -1957,7 +1979,6 @@ export class AppUi {
     this.scrollTarget = scrollTo;
     if (changed && !scrollTo) scrollPage();
     this.render(true);
-    if (changed && !scrollTo) scrollPage();
     if (changed) {
       // the new page comes in (style.css; not with "reduced motion")
       clearTimeout(this.entering);
@@ -2556,7 +2577,7 @@ export class AppUi {
     this.rangeReader.want(this.engine ? shownPools : shownPools.filter((pool) => pool.solana));
     this.wantHours(shownPools);
     this.warmTransferFees(shownPools);
-    shownPools.forEach((pool) => list.appendChild(this.poolRow(pool)));
+    append(list, shownPools.map((pool, index) => (index < 2 ? this.poolRow(pool) : later(() => this.poolRow(pool)))));
     box.appendChild(h('p', { class: 'small muted pool-count' }, `${num(ranked.length, 0)} ${ranked.length === 1 ? 'Pool' : 'Pools'}`));
     box.appendChild(list);
     if (ranked.length > this.poolsShown) {

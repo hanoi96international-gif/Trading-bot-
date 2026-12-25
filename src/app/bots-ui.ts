@@ -69,6 +69,7 @@ import { SWITCH_DEFAULT_ADVANTAGE, SWITCH_MIN_TVL_USD, chooseSwitch } from '../p
 import type { BotRunner } from './bot-runner.ts';
 import { countdownText, exactWhenText, whenText } from './bot-runner.ts';
 import { type Child, append, glue, h, money, num, numInput, parseNumber, relative, shortAddress } from './dom.ts';
+import { later } from './stages.ts';
 import { PERPS_LEVERAGES } from '../trading/portfolio-perps.ts';
 import { CARRY_COINS, CARRY_LEVERAGES, CARRY_MIN_BUDGET_USD } from '../trading/carry.ts';
 import { type IconName, icon } from './icons.ts';
@@ -240,16 +241,18 @@ export class BotsView {
   page(first?: HTMLElement): Child[] {
     const runner = this.hooks.runner;
     const bots = runner.list();
-    const parts = [
-      this.statusCard(),
-      this.proposalsCard(),
-      first,
-      ...bots.map((bot) => this.safeCard(bot)),
-      this.templatesCard(bots.length === 0),
-      this.aboutCard(),
+    const glued = (part: HTMLElement | null | undefined): HTMLElement | null => {
+      if (part) glueUnits(part);
+      return part ?? null;
+    };
+    return [
+      glued(this.statusCard()),
+      glued(this.proposalsCard()),
+      glued(first),
+      ...bots.map((bot, index) => (index ? later(() => glued(this.safeCard(bot))) : glued(this.safeCard(bot)))),
+      later(() => glued(this.templatesCard(bots.length === 0))),
+      later(() => glued(this.aboutCard())),
     ];
-    for (const part of parts) if (part) glueUnits(part);
-    return parts;
   }
 
   /** A bot whose entry cannot be shown does not take the others with it, and it can be thrown out. */

@@ -56,7 +56,14 @@ export class Scanner {
     video.setAttribute('playsinline', '');
     const hint = h('p', { class: 'scanner-hint', role: 'status' }, HINT);
     clearTimeout(this.late);
-    this.late = setTimeout(() => (hint.textContent = 'Die Kamera liefert noch kein Bild. Schließe andere Apps, die sie benutzen, oder füge die Adresse von Hand ein.'), LATE_MS);
+    const wait = () => {
+      this.late = setTimeout(() => {
+        // (Android's question for the permission lies over the app: the time begins once it is answered)
+        if (!document.hasFocus()) wait();
+        else hint.textContent = 'Die Kamera liefert noch kein Bild. Schließe andere Apps, die sie benutzen, oder füge die Adresse von Hand ein.';
+      }, LATE_MS);
+    };
+    wait();
     // (until the camera delivers, Android would show a large "play" sign in its place)
     video.addEventListener(
       'playing',
@@ -88,6 +95,8 @@ export class Scanner {
           return;
         }
         this.stream = stream;
+        clearTimeout(this.late);
+        wait();
         video.srcObject = stream;
         await video.play();
         this.lampOf(stream, lamp);

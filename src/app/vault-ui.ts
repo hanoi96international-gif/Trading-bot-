@@ -17,6 +17,7 @@ import {
   vaultSteadyApy,
 } from '../vaults.ts';
 import { type Child, append, dateTime, h, money, num, percent } from './dom.ts';
+import { later } from './stages.ts';
 import type { LogBuffer } from './engine.ts';
 import { FilterPanel, finderField, finderPick, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
 import { type IconName, icon } from './icons.ts';
@@ -386,7 +387,7 @@ export class VaultView {
       return box;
     }
     const list = h('ol', { class: 'vault-list' });
-    for (const vault of ranked.slice(0, this.shown)) list.appendChild(this.row(vault));
+    append(list, ranked.slice(0, this.shown).map((vault, index) => (index < 2 ? this.row(vault) : later(() => this.row(vault)))));
     box.appendChild(h('p', { class: 'small muted pool-count' }, `${num(ranked.length, 0)} ${ranked.length === 1 ? 'Vault' : 'Vaults'}`));
     box.appendChild(list);
     if (ranked.length > this.shown) {

@@ -1565,6 +1565,8 @@ const shot = async (name: string) => {
 const gotoTab = async (label: string) => {
   await page.locator('nav.tabbar').getByRole('tab', { name: label, exact: true }).click();
   await page.locator(`nav.tabbar [aria-selected="true"][aria-label="${label}"]`).waitFor();
+  // (what is below the screen comes a moment later, src/app/stages.ts)
+  await page.locator('main:not([aria-busy])').waitFor();
 };
 const text = () => page.locator('main').innerText();
 /** Numbers and texts still "being read" on the page: with a source out none may stay (see "Alle Datendienste aus"). */
@@ -6723,8 +6725,10 @@ console.log('\n=== Tempo: alle Reiter mit allen Positionen und Bots, Prozessor a
     page.evaluate(async (tab) => {
       const button = [...document.querySelectorAll<HTMLElement>('nav.tabbar [role=tab]')].find((entry) => entry.getAttribute('aria-label') === tab)!;
       const start = performance.now();
+      // (asked for first: what the page builds after the picture is not part of it)
+      const picture = new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
       button.click();
-      await new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+      await picture;
       return performance.now() - start;
     }, name);
   const tabs = ['Positionen', 'DEXe', 'Pools', 'Swap', 'Bots', 'Verlauf', 'Einstellungen', 'Übersicht'];
@@ -6737,6 +6741,7 @@ console.log('\n=== Tempo: alle Reiter mit allen Positionen und Bots, Prozessor a
   for (let round = 0; round < 5; round++) {
     for (const name of tabs) {
       times.get(name)!.push(await switchTo(name));
+      await page.locator('main:not([aria-busy])').waitFor();
       await sleep(400);
     }
   }
