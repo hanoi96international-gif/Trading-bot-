@@ -15,7 +15,7 @@ public final class AeroApp extends Application {
     public void onCreate() {
         super.onCreate();
         // (before the first WebView of this process opens them)
-        Traces.sweep(getDir("webview", MODE_PRIVATE));
+        Traces.sweep(getDir("webview", MODE_PRIVATE), getCacheDir(), Prefs.browserUsed(this));
     }
 
     /** Any thread; created on first use. */
