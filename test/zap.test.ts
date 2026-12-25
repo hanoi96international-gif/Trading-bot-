@@ -210,7 +210,7 @@ test('a token worth less than twice its gas, or a way that loses too much, stays
   second.add(payout(USDC, [{ address: WETH, amount: parseUnits('1', 18).toString() }]));
   await second.run();
   assert.equal(thin.swaps.length, 0);
-  assert.match(thin.logs.join('\n'), /brächte 5\.0 % weniger als den Wert/);
+  assert.match(thin.logs.join('\n'), /brächte 5 % weniger als den Wert/);
 });
 
 test('a failed swap is tried again at the next run; after the last try the token stays in the wallet', async () => {

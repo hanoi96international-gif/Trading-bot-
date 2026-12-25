@@ -5937,10 +5937,10 @@ export class BotRunner {
     // send it again blindly (settleInFlight)
     if (plan.chainId !== HYPERCORE_ID && plan.chainId !== SOLANA_RELAY_ID) {
       const nonce = await (async () => this.hooks.wallet.provider(plan.chainId).getTransactionCount(engine.address, 'latest'))().catch(() => undefined);
-      if (nonce !== undefined) {
-        state.inFlight = { at: now, chainId: plan.chainId, title: plan.title, usd: plan.usd, limited: Boolean(plan.limited), nonce, ...(plan.part ? { part: plan.part } : {}) };
-        this.saveState(bot.id, state);
-      }
+      // (without it nobody could tell later whether it went out; a node that is silent here could not send it either)
+      if (nonce === undefined) throw new BotNoAnswer(`${chainLabel(plan.chainId)} antwortet gerade nicht: nichts gesendet, er versucht es gleich wieder.`);
+      state.inFlight = { at: now, chainId: plan.chainId, title: plan.title, usd: plan.usd, limited: Boolean(plan.limited), nonce, ...(plan.part ? { part: plan.part } : {}) };
+      this.saveState(bot.id, state);
     }
     let done: Awaited<ReturnType<BotPlan['run']>>;
     this.planRuns++;
