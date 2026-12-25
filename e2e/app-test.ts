@@ -2775,6 +2775,12 @@ console.log('\n=== Wallet: Guthaben, Empfangen, Senden, Sicherheit ===');
   await dialog.getByLabel('Betrag').fill('100000000');
   await dialog.getByRole('button', { name: 'Weiter' }).click();
   await dialog.getByText('So viel USDC hat die Wallet nicht').waitFor();
+  // "1.000" is a thousand here and one in English: asked back, and nothing is worked out with it; "0.5" is a half
+  await dialog.getByLabel('Betrag').fill('1.000');
+  await dialog.getByText('„1.000“ kann zweierlei heißen. Meinst du 1000 oder 1,000?').waitFor();
+  assert.equal(await dialog.locator('.send-usd').innerText(), '');
+  await dialog.getByLabel('Betrag').fill('0.5');
+  assert.match(await dialog.locator('.send-usd').innerText(), /^≈ 0,[45]\d\s\$$/, 'ein halber Dollar, nicht fünf');
   await dialog.getByLabel('Betrag').fill('12,5');
   await dialog.getByRole('button', { name: 'Weiter' }).click();
   const confirmBox = page.locator('.dialog', { hasText: 'Überweisung bestätigen' });
@@ -3627,6 +3633,8 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   await dialog.getByLabel('Betrag', { exact: true }).fill('100000000');
   await dialog.getByRole('button', { name: 'Tauschen', exact: true }).click();
   await dialog.getByText('So viel USDC hat die Wallet nicht').waitFor();
+  await dialog.getByLabel('Betrag', { exact: true }).fill('2.500');
+  await dialog.getByText('„2.500“ kann zweierlei heißen').waitFor();
   await dialog.getByLabel('Betrag', { exact: true }).fill('30');
   // the quote follows the typing: what comes out, the best way and the others compared, before any tap
   await until('Kurs beim Tippen', async () => (await dialog.locator('.swap-out.quoted').count()) === 1, 30);
@@ -4745,6 +4753,15 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   assert.ok(sendFee >= 5_000n && sendFee < 50_000n, `Gebühr ${sendFee} Lamports`);
   assert.equal(((await page.evaluate(() => (window as any).__auths)) as string[]).filter((t) => t === 'Senden auf Solana').length, 1, 'Senden mit Fingerabdruck/PIN');
   await until('Guthaben nach dem Senden', async () => /^262,[45]\d\s\$$/.test(await solTotal()), 60);
+  // an address that only looks like the one just sent to: the same alarm as on the EVM chains
+  const solTwin = `${RECIPIENT.slice(0, 20)}${RECIPIENT[20] === 'A' ? 'B' : 'A'}${RECIPIENT.slice(21)}`;
+  await solCard.locator('.quick-actions').getByRole('button', { name: 'Senden' }).click();
+  await dialog.getByLabel('Empfänger').fill(solTwin);
+  await dialog.getByText('Vorsicht: Diese Adresse sieht fast aus wie').waitFor();
+  await dialog.locator('.send-choice.recent', { hasText: RECIPIENT.slice(0, 4) }).click();
+  await dialog.getByText('Schon 1-mal dorthin gesendet').waitFor();
+  await shot('39c-solana-senden');
+  await dialog.getByRole('button', { name: 'Abbrechen' }).click();
   ok(`Solana: Wallet aus der Seed-Phrase wie Phantom, Guthaben im Gesamtguthaben, 0,25 SOL gesendet (simuliert, signiert, bestätigt; Gebühr ${sendFee} Lamports)`);
 
   // swap SOL -> USDC: all sources asked, Raydium and Relay without a way, Jupiter's transaction checked by simulation

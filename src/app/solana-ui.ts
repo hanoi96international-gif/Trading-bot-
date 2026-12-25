@@ -232,6 +232,15 @@ function planWorth(plan: SolanaSwapPlan): { usdIn?: number; usdOut?: number } {
   };
 }
 
+/** All of a balance for an amount field, digit for digit (scaled tokens as the wallet shows them, never a digit more). */
+export function allOf(holding: Pick<SolanaHolding, 'amount' | 'decimals' | 'uiAmount'>): string {
+  const exact = formatUnits(holding.amount, holding.decimals);
+  const digits = Math.min(8, holding.decimals);
+  const scaled = Math.abs(holding.uiAmount / Number(exact) - 1) > 1e-9;
+  const text = scaled ? (Math.floor(holding.uiAmount * 10 ** digits) / 10 ** digits).toFixed(digits) : exact;
+  return (text.includes('.') ? text.replace(/\.?0+$/, '') : text).replace('.', ',');
+}
+
 /** What a swap costs against the market, to see before it runs (nothing where a price is missing or seems wrong). */
 function costBox(usdIn: number | undefined, usdOut: number | undefined): HTMLElement | null {
   if (usdIn === undefined || usdOut === undefined || !(usdIn > 0)) return null;
@@ -1000,8 +1009,9 @@ export class SolanaView {
           const rest = holding.amount > SOL_RESERVE ? holding.amount - SOL_RESERVE : 0n;
           value.value = formatUnits(rest, SOL_DECIMALS).replace('.', ',');
         } else {
-          value.value = String(holding.uiAmount).replace('.', ',');
+          value.value = allOf(holding);
         }
+        value.dispatchEvent(new Event('input'));
       },
     }, 'Max');
     this.hooks.openDialog(
@@ -1214,7 +1224,7 @@ export class SolanaView {
             const rest = from.amount > SOL_RESERVE ? from.amount - SOL_RESERVE : 0n;
             this.form.amount = formatUnits(rest, SOL_DECIMALS).replace('.', ',');
           } else {
-            this.form.amount = String(from.uiAmount).replace('.', ',');
+            this.form.amount = allOf(from);
           }
           this.changed();
           this.bump();
