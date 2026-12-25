@@ -2029,7 +2029,7 @@ export class AppUi {
         this.poolSignature(),
         this.attention(status, update),
         knownChainIds(this.hooks.settings),
-        this.balancesSignature(),
+        // (nothing here shows what the wallet holds: its balances and what comes in do not draw these many cards again)
         this.hooks.platform.lockStatus(),
         Math.floor(Date.now() / 3_600_000), // the age of young pools
       ];
@@ -2063,8 +2063,8 @@ export class AppUi {
       this.zaps.list().map((job) => job.tokens.filter((token) => !token.done).length),
       this.poolSignature(),
       this.balancesSignature(),
-      // the last swaps under the swap form
-      this.tab === 'swap' ? this.history.list()[0]?.hash : null,
+      // the last transactions: in the wallet card, under the swap form, in the list; also what became of them
+      this.tab === 'start' || this.tab === 'swap' || this.tab === 'verlauf' ? this.history.list().slice(0, 8).map((tx) => [tx.hash, tx.status, tx.title]) : null,
       // the first transaction enables the table
       this.tab === 'verlauf' ? this.ledger.months() : null,
       this.hooks.platform.lockStatus(),

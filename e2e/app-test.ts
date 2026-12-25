@@ -6714,6 +6714,40 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   ok('Not-Aus: ein Schalter hält alle Bots an („Jetzt prüfen“ gesperrt), wieder an nur mit Fingerabdruck/PIN');
 }
 
+// ================================================================== how quick the app is with everything in it
+console.log('\n=== Tempo: alle Reiter mit allen Positionen und Bots, Prozessor auf ein Sechstel gebremst ===');
+{
+  const cdp = await page.context().newCDPSession(page);
+  const switchTo = (name: string) =>
+    page.evaluate(async (tab) => {
+      const button = [...document.querySelectorAll<HTMLElement>('nav.tabbar [role=tab]')].find((entry) => entry.getAttribute('aria-label') === tab)!;
+      const start = performance.now();
+      button.click();
+      await new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+      return performance.now() - start;
+    }, name);
+  const tabs = ['Positionen', 'DEXe', 'Pools', 'Swap', 'Bots', 'Verlauf', 'Einstellungen', 'Übersicht'];
+  const times = new Map<string, number[]>(tabs.map((name) => [name, []]));
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+  if (process.env.PROFILE) {
+    await cdp.send('Profiler.enable');
+    await cdp.send('Profiler.start');
+  }
+  for (let round = 0; round < 5; round++) {
+    for (const name of tabs) {
+      times.get(name)!.push(await switchTo(name));
+      await sleep(400);
+    }
+  }
+  if (process.env.PROFILE) writeFileSync(process.env.PROFILE, JSON.stringify((await cdp.send('Profiler.stop')).profile));
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+  const middle = (list: number[]) => [...list].sort((a, b) => a - b)[list.length >> 1]!;
+  const line = tabs.map((name) => `${name} ${Math.round(middle(times.get(name)!))} (${times.get(name)!.map(Math.round).join('/')})`).join(', ');
+  console.log(`Reiterwechsel in ms: ${line}`);
+  for (const name of tabs) assert.ok(middle(times.get(name)!) < 450, `${name}: ${line}`);
+  ok('Tempo: jeder Reiter steht auch auf einem sechsmal langsameren Prozessor in unter einer halben Sekunde');
+}
+
 // ================================================================== key vault not readable at the start
 console.log('\n=== Tresor beim Start nicht lesbar (Keystore noch nicht bereit) ===');
 {
