@@ -13,6 +13,9 @@ import { type Scanned, readLink } from './payment-link.ts';
 import { type SendPlan, SendError, type WalletToken, formatAmount } from './wallet-home.ts';
 import { formatUnits } from 'ethers';
 
+/** The connection broke while a transfer went out. */
+const UNCLEAR = 'Die Verbindung ist beim Senden abgebrochen. Die Überweisung ist vielleicht trotzdem unterwegs: Die App prüft es (siehe Verlauf). Bitte nicht noch einmal senden.';
+
 export type PayRequest = Extract<Scanned, { kind: 'pay' }>;
 
 export interface SendHooks {
@@ -318,18 +321,36 @@ export class SendView {
             return;
           }
           try {
-            const hash = await purse.wallet.send(plan);
             const isNew = !check.name && !check.before;
-            book.used(plan.to, 'evm');
-            purse.history.add({ at: Date.now(), chainId: plan.chainId, kind: 'send', title: `${shown} gesendet`, detail: `an ${check.name ?? name ?? shortAddress(plan.to)}`, hash, status: 'pending' });
-            this.hooks.changed();
-            this.hooks.log('meldung', `Gesendet: ${shown} auf ${chainLabel(plan.chainId)} an ${plan.to}: ${hash}`);
-            this.hooks.toast(`${shown} gesendet. Warte auf die Bestätigung …`);
+            let known = false;
+            let number: number | undefined;
+            const note = (hash: string) => {
+              if (known) return;
+              known = true;
+              book.used(plan.to, 'evm');
+              purse.history.add({ at: Date.now(), chainId: plan.chainId, kind: 'send', title: `${shown} gesendet`, detail: `an ${check.name ?? name ?? shortAddress(plan.to)}`, hash, status: 'pending', ...(number !== undefined ? { nonce: number } : {}) });
+              this.hooks.changed();
+              this.hooks.log('meldung', `Gesendet: ${shown} auf ${chainLabel(plan.chainId)} an ${plan.to}: ${hash}`);
+            };
+            let unclear = false;
+            const hash = await purse.wallet.send(plan, {
+              signed: (_hash, nonce) => (number = nonce),
+              // in the history before anyone waits for an answer
+              unclear: (each) => {
+                unclear = true;
+                note(each);
+                this.hooks.toast(UNCLEAR, true);
+              },
+              refused: (each) => purse.history.setStatus(plan.chainId, each, 'failed'),
+            });
+            note(hash);
+            if (!unclear) this.hooks.toast(`${shown} gesendet. Warte auf die Bestätigung …`);
             const ok = await purse.wallet.confirmed(plan.chainId, hash);
             if (ok !== undefined) purse.history.setStatus(plan.chainId, hash, ok ? 'ok' : 'failed');
             if (ok === false) this.hooks.toast('Die Überweisung ist fehlgeschlagen (siehe Verlauf).', true);
             else if (ok) this.hooks.toast(`${shown} sind angekommen.`);
-            this.hooks.log(ok === false ? 'warnung' : 'info', ok === false ? `Überweisung fehlgeschlagen: ${hash}` : `Überweisung bestätigt: ${hash}`);
+            else this.hooks.toast(`${shown}: noch keine Bestätigung. Der Verlauf zeigt, was daraus wird; bitte nicht noch einmal senden.`, true);
+            this.hooks.log(ok ? 'info' : 'warnung', ok === false ? `Überweisung fehlgeschlagen: ${hash}` : ok ? `Überweisung bestätigt: ${hash}` : `Überweisung noch ohne Bestätigung: ${hash}`);
             purse.reload();
             if (ok && isNew) this.offerContact(plan.to);
           } catch (error) {

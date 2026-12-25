@@ -6,7 +6,8 @@ import { formatUnits, getAddress } from 'ethers';
 import { dollarText, percentText } from '../bots.ts';
 import type { PositionPayout } from './engine.ts';
 import type { KeyValueStorage } from './platform.ts';
-import type { Progress, SwapPlan, SwapRequest, TokenRef } from './trader.ts';
+import type { Progress, SwapPlan, SwapRequest, SwapStep, SwapWatch, TokenRef } from './trader.ts';
+import type { TxWatch } from './tx.ts';
 
 const KEY = 'zapQueue';
 /** A token that failed so often stays in the wallet (the user is told). */
@@ -32,10 +33,11 @@ export interface ZapToken {
   done?: boolean;
   tries?: number;
   /**
-   * Its swap went out (every version of it, and the first of two swaps) and nobody has seen its outcome yet: an app
-   * closed at that moment looks it up instead of swapping again, which would take other money of the wallet.
+   * Its swap was signed and goes out (every version of it, and the first of two swaps) and nobody has seen its outcome
+   * yet: an app closed at that moment looks it up instead of swapping again, which would take other money of the wallet.
+   * `nonce`: the transaction's number, of the last of them.
    */
-  sent?: { at: number; title: string; way: string; first: string[]; last: string[] };
+  sent?: { at: number; title: string; way: string; first: string[]; last: string[]; nonce?: number };
 }
 
 export interface ZapJob {
@@ -54,10 +56,12 @@ export interface ZapJob {
 export interface ZapHost {
   storage: KeyValueStorage;
   prepareSwap(request: SwapRequest): Promise<SwapPlan>;
-  swap(plan: SwapPlan, progress: Progress, sent: (hash: string, step: 'first' | 'last') => void): Promise<{ swapHash: string; received: bigint }>;
-  unwrapNative(chainId: string, amount: bigint, progress: Progress, sent: (hash: string) => void): Promise<string>;
+  swap(plan: SwapPlan, progress: Progress, watch: SwapWatch): Promise<{ swapHash: string; received: bigint; note?: string }>;
+  unwrapNative(chainId: string, amount: bigint, progress: Progress, watch: TxWatch): Promise<string>;
   /** The one of these transactions that got into a block (undefined: none yet). */
   outcome(chainId: string, hashes: readonly string[]): Promise<{ hash: string; ok: boolean } | undefined>;
+  /** Certain that no transaction of the wallet with this number went out. */
+  neverOut(chainId: string, nonce: number): Promise<boolean>;
   wrappedGas(chainId: string): Promise<TokenRef | undefined>;
   balanceOf(chainId: string, token: string): Promise<bigint>;
   /** A rebalance (or another operation) of a position on the chain is open: its tokens lie in the wallet. */
@@ -179,6 +183,11 @@ export class ZapQueue {
       return { done: false };
     }
     if (Date.now() - sent.at < UNCLEAR_MS) return 'wait';
+    if (sent.nonce !== undefined && (await this.host.neverOut(job.chainId, sent.nonce))) {
+      // signed, but the app was closed before it went out (with two swaps: before the first)
+      delete token.sent;
+      return { done: false };
+    }
     this.host.notify('Conan Money: Tausch unklar', `${token.symbol} aus ${job.position}: Der Tausch ging hinaus, steht aber in keinem Block. Damit nichts zweimal getauscht wird, versucht die App ihn nicht noch einmal. Sieh im Wallet nach.`);
     return { done: true };
   }
@@ -192,18 +201,29 @@ export class ZapQueue {
     if (amount <= 0n) return undefined;
     const progress: Progress = (text) => this.host.log('info', text);
     const human = `${formatAmount(amount, token.decimals)} ${token.symbol}`;
-    const onItsWay = (title: string, way: string) => (hash: string, step: 'first' | 'last' = 'last') => {
-      token.sent ??= { at: Date.now(), title, way, first: [], last: [] };
-      token.sent[step].push(hash);
-      keep();
-    };
+    // (kept before it goes out: the app may be closed while it waits for the answer of the chain)
+    const watch = (title: string, way: string) => ({
+      signed: (hash: string, step: SwapStep, nonce: number) => {
+        token.sent ??= { at: Date.now(), title, way, first: [], last: [] };
+        token.sent[step].push(hash);
+        token.sent.nonce = nonce;
+        keep();
+      },
+      refused: (hash: string, step: SwapStep) => {
+        if (!token.sent) return;
+        token.sent[step] = token.sent[step].filter((each) => each !== hash);
+        if (!token.sent.first.length && !token.sent.last.length) delete token.sent;
+        keep();
+      },
+    });
     if (job.to !== 'native' && job.to === token.address) return undefined; // already the token wanted
     if (job.to === 'native') {
       const weth = await this.host.wrappedGas(chainId);
       if (weth && weth.address === token.address) {
         // the wrapped gas coin is the gas coin: unwrapped 1:1, no swap
         const title = `${human} → ${this.host.gasSymbol(chainId)}`;
-        const hash = await this.host.unwrapNative(chainId, amount, progress, onItsWay(title, 'umgewandelt'));
+        const { signed, refused } = watch(title, 'umgewandelt');
+        const hash = await this.host.unwrapNative(chainId, amount, progress, { signed: (each, nonce) => signed(each, 'last', nonce), refused: (each) => refused(each, 'last') });
         this.host.swapped(job, title, 'umgewandelt', hash);
         this.host.log('meldung', `${job.position}: ${title} umgewandelt: ${hash}`);
         return title;
@@ -222,11 +242,11 @@ export class ZapQueue {
       return undefined;
     }
     const decimalsOut = plan.nativeOut ? 18 : plan.tokenOut.decimals;
-    const result = await this.host.swap(plan, progress, onItsWay(`${human} → ≈ ${formatAmount(plan.quoteOut, decimalsOut)} ${plan.symbolOut}`, plan.wayLabel));
+    const result = await this.host.swap(plan, progress, watch(`${human} → ≈ ${formatAmount(plan.quoteOut, decimalsOut)} ${plan.symbolOut}`, plan.wayLabel));
     const title = `${human} → ${formatAmount(result.received, decimalsOut)} ${plan.symbolOut}`;
     this.host.swapped(job, title, plan.wayLabel, result.swapHash);
     this.host.log('meldung', `${job.position}: ${title} (${plan.wayLabel}): ${result.swapHash}`);
-    return title;
+    return result.note ? `${title}. ${result.note}` : title;
   }
 
   private targetSymbol(job: ZapJob): string {

@@ -122,7 +122,7 @@ import { MerklRewardsBook } from './merkl-rewards.ts';
 import { MerklView } from './merkl-ui.ts';
 import { MERKL_DISTRIBUTOR } from '../merkl.ts';
 import { sleep } from '../timers.ts';
-import { sendAndWait } from './tx.ts';
+import { minedOf, neverOut, sendAndWait } from './tx.ts';
 import { WORTH_KEY, WORTH_SPANS, type WorthHistory, type WorthNow, addWorth, parseWorth, withUnread, worthChange } from './worth-history.ts';
 import { historyView } from './apy-chart.ts';
 import { type ActiveFilter, FilterPanel, finderField, finderPick, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
@@ -209,6 +209,10 @@ import { type AppSettings, type ContractSettings, type RangeSetting, ValidationE
 const STATUS_MS = 2000;
 /** Storage key (with the wallet address): when the search for the wallet's positions last ran on this device. */
 const POSITION_SEARCH_KEY = 'positionSearch';
+/** A transaction without a block for this long is looked up by its number: did it ever go out? */
+const NEVER_OUT_MS = 30 * 60_000;
+/** After this long nobody says "läuft" any more of one whose end is not known. */
+const STILL_RUNNING_MS = 6 * 60 * 60_000;
 /** The search for the wallet's positions runs at every start, but not twice within this time (a reload). */
 const SEARCH_AGAIN_MS = 2 * 60_000;
 /** ... and when the app comes back to the screen after this long (the web app stays open for days). */
@@ -717,14 +721,13 @@ export class AppUi {
     this.zaps = new ZapQueue({
       storage: platform.storage,
       prepareSwap: (request) => this.trader.prepareSwap(request),
-      swap: (plan, progress, sent) => this.trader.swap(plan, progress, sent),
-      unwrapNative: (chainId, amount, progress, sent) => this.trader.unwrapNative(chainId, amount, progress, sent),
+      swap: (plan, progress, watch) => this.trader.swap(plan, progress, watch),
+      unwrapNative: (chainId, amount, progress, watch) => this.trader.unwrapNative(chainId, amount, progress, watch),
       outcome: async (chainId, hashes) => {
-        const provider = this.wallet.provider(chainId);
-        const receipts = await Promise.all(hashes.map((hash) => provider.getTransactionReceipt(hash)));
-        const receipt = receipts.find((each) => each !== null);
+        const receipt = await minedOf(this.wallet.provider(chainId), hashes);
         return receipt && { hash: receipt.hash, ok: receipt.status === 1 };
       },
+      neverOut: (chainId, nonce) => neverOut(this.wallet.provider(chainId), this.wallet.requireEngine().address, nonce),
       wrappedGas: (chainId) => this.trader.wrappedGasToken(chainId),
       balanceOf: (chainId, token) => this.trader.walletBalance(chainId, token),
       // without the engine nothing is sent (no wallet yet, or it was just removed)
@@ -3709,7 +3712,10 @@ export class AppUi {
     const provider = purse.wallet.provider(tx.chainId);
     const receipts = await Promise.all([tx.hash, ...(tx.also ?? [])].map((hash) => provider.getTransactionReceipt(hash).catch(() => null)));
     const receipt = receipts.find((each) => each !== null);
-    return receipt ? history.settled(tx, receipt.hash, receipt.status === 1 ? 'ok' : 'failed') : undefined;
+    if (receipt) return history.settled(tx, receipt.hash, receipt.status === 1 ? 'ok' : 'failed');
+    // for half an hour it may still come up; then its number tells for certain if it never went out
+    if (tx.nonce === undefined || Date.now() - tx.at < NEVER_OUT_MS) return undefined;
+    return (await neverOut(provider, purse.account.address, tx.nonce).catch(() => false)) ? history.never(tx) : undefined;
   }
 
   /** Once a minute: is anything still marked as on its way? Asks the chain only if so. */
@@ -3797,7 +3803,7 @@ export class AppUi {
       const explorer = explorerOf(tx.chainId);
       const state =
         tx.status === 'pending'
-          ? h('span', { class: 'badge warn' }, 'läuft')
+          ? h('span', { class: 'badge warn' }, Date.now() - tx.at < STILL_RUNNING_MS ? 'läuft' : 'unklar')
           : tx.status === 'failed'
             ? h('span', { class: 'badge bad' }, 'fehlgeschlagen')
             : null;
@@ -4400,11 +4406,11 @@ export class AppUi {
       'Jetzt tauschen',
       () => {
         void this.runTrade('Tausch bestätigen', async (progress) => {
-          const { swapHash, title } = await this.swapOnRecord(purse, plan, plan.wayLabel, progress);
+          const { swapHash, title, note } = await this.swapOnRecord(purse, plan, plan.wayLabel, progress);
           // the wallet shows the token bought from now on, also one that is on no list
           if (!plan.nativeOut) purse.wallet.remember(plan.chainId, plan.tokenOut.address);
           this.hooks.log.push('meldung', undefined, `Getauscht auf ${chainLabel(plan.chainId)}: ${title} (${plan.wayLabel}): ${swapHash}`);
-          this.toast(`Getauscht: ${title}.`);
+          this.toast(`Getauscht: ${title}.${note ? ` ${note}` : ''}`);
           if (!purse.account.bot) purse.reload();
         });
         return true;
@@ -4416,21 +4422,26 @@ export class AppUi {
    * A swap that stands in the history from the moment it goes out: first with what it should bring, then with what it
    * brought. If it fails or the app is closed before the block, `settlePending` finds out what became of it.
    */
-  private async swapOnRecord(purse: Purse, plan: SwapPlan, detail: string, progress: (text: string) => void): Promise<{ received: bigint; swapHash: string; title: string }> {
+  private async swapOnRecord(purse: Purse, plan: SwapPlan, detail: string, progress: (text: string) => void): Promise<{ received: bigint; swapHash: string; title: string; note?: string }> {
     const titled = (out: string) => `${formatAmount(plan.amountIn, plan.nativeIn ? 18 : plan.tokenIn.decimals)} ${plan.symbolIn} → ${out} ${plan.symbolOut}`;
     const amountOut = (amount: bigint) => formatAmount(amount, plan.nativeOut ? 18 : plan.tokenOut.decimals);
-    const entry = (hash: string, title: string): WalletTx => ({ at: Date.now(), chainId: plan.chainId, kind: 'swap', title, detail, hash, status: 'ok' });
+    let number: number | undefined;
+    const entry = (hash: string, title: string): WalletTx => ({ at: Date.now(), chainId: plan.chainId, kind: 'swap', title, detail, hash, status: 'ok', ...(number !== undefined ? { nonce: number } : {}) });
     let first: string | undefined;
     try {
-      const { received, swapHash } = await purse.trader.swap(plan, progress, (hash, step) => {
-        if (step === 'first') return;
-        purse.history.sent(entry(hash, titled(`≈ ${amountOut(plan.quoteOut)}`)), first);
-        first ??= hash;
-        this.update();
+      const { received, swapHash, note } = await purse.trader.swap(plan, progress, {
+        signed: (_hash, _step, nonce) => (number = nonce),
+        sent: (hash, step) => {
+          if (step === 'first') return;
+          purse.history.sent(entry(hash, titled(`≈ ${amountOut(plan.quoteOut)}`)), first);
+          first ??= hash;
+          this.update();
+        },
       });
       const title = titled(amountOut(received));
       purse.history.add(entry(swapHash, title));
-      return { received, swapHash, title };
+      if (note) this.hooks.log.push('warnung', undefined, note);
+      return { received, swapHash, title, ...(note ? { note } : {}) };
     } catch (error) {
       if (first) void this.settlePending(purse);
       throw error;

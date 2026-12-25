@@ -923,6 +923,53 @@ export function isNoAnswer(error: unknown): boolean {
   return typeof code === 'string' && /^E[A-Z_]+$/.test(code);
 }
 
+/** How long a signed transaction nobody answered to is asked for and offered again before its outcome counts as open. */
+const BROADCAST_MS = 45_000;
+
+/** Does the node know the transaction (waiting or in a block)? Undefined: no answer. */
+async function knowsTx(provider: Sender, hash: string): Promise<boolean | undefined> {
+  try {
+    return Boolean(await provider.send('eth_getTransactionByHash', [hash]));
+  } catch {
+    return undefined;
+  }
+}
+
+interface Sender {
+  send(method: string, params: unknown[]): Promise<unknown>;
+}
+
+/**
+ * Sends a signed transaction. A clear refusal is thrown: nothing went out. No answer (the connection broke, a gateway's
+ * timeout) is no refusal: the node may have taken it, and signing a new one could pay twice. So the chain is asked for
+ * it and the very same transaction offered again (it can be mined only once) until somebody answers. False: nobody did
+ * in time, it may be on its way or not. `unclear` is told as soon as the first answer is missing.
+ */
+export async function broadcast(provider: Sender, raw: string, unclear?: () => void, forMs = BROADCAST_MS): Promise<boolean> {
+  const hash = Transaction.from(raw).hash!;
+  const end = Date.now() + forMs;
+  for (let tries = 0; ; tries++) {
+    let refusal: unknown;
+    try {
+      await provider.send('eth_sendRawTransaction', [raw]);
+      return true;
+    } catch (error) {
+      if (isAlreadyKnown(error)) return true;
+      if (tries === 0 && isDefiniteRejection(error)) throw error;
+      // its number is used up after a try without an answer: that try most likely went through
+      if (tries > 0 && (isError(error, 'NONCE_EXPIRED') || /nonce too low/i.test(describeError(error)))) return true;
+      if (!isNoAnswer(error)) refusal = error;
+    }
+    const known = await knowsTx(provider, hash);
+    if (known) return true;
+    // refused, in whatever words, and the chain does not have it
+    if (refusal !== undefined && known === false) throw refusal;
+    if (tries === 0) unclear?.();
+    if (Date.now() >= end) return false;
+    await sleep(3000);
+  }
+}
+
 function formatGwei(wei: bigint): string {
   const gwei = Number(wei) / 1e9;
   return gwei.toLocaleString('de-DE', { maximumSignificantDigits: 4 });

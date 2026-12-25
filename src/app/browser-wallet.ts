@@ -21,7 +21,7 @@ import {
 import { plainLine, tokenName } from '../readable.ts';
 import { lazyInterface } from '../lazy-interface.ts';
 import { ERC20_ABI, GAUGE_ABI, PERMIT2_ABI, POSITION_MANAGER_ABI, ROUTER_ABI, UNISWAP_POSITION_MANAGER_ABI } from '../abis.ts';
-import { BlockGasError, TRANSFER_TOPIC, fitGasLimit, nextNonce, usesBigBlocks } from '../chain.ts';
+import { BlockGasError, TRANSFER_TOPIC, broadcast, fitGasLimit, nextNonce, usesBigBlocks } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { AERO_METAQUOTER, AERO_SWAP_ROUTER } from '../config.ts';
 import { dexAdapter, factoryOf } from '../dex-adapter.ts';
@@ -557,11 +557,9 @@ export class BrowserWallet {
       });
       const signedHash = Transaction.from(raw).hash!;
       try {
-        await provider.send('eth_sendRawTransaction', [raw]);
+        await broadcast(provider, raw, () => this.hooks.log(`Browser: ${chainLabel(chainId)} antwortet beim Senden nicht, die Transaktion ist vielleicht trotzdem unterwegs: ${signedHash}`));
       } catch (error) {
-        if (!/already known|known transaction/i.test(shortError(error))) {
-          throw new WalletError(INTERNAL, `Senden fehlgeschlagen: ${shortError(error)}`);
-        }
+        throw new WalletError(INTERNAL, `Senden fehlgeschlagen: ${shortError(error)}`);
       }
       lock.report?.(signedHash, { kind: 'Im Browser', title: described.lines[0] });
       const given = approvalIn(to, data);

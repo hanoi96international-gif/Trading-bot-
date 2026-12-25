@@ -7,7 +7,7 @@ import { Contract, Signature, Transaction, ZeroAddress, formatUnits, getAddress,
 import { lazyInterface } from '../lazy-interface.ts';
 import { ERC20_ABI } from '../abis.ts';
 import { isDefinite } from '../apr.ts';
-import { TRANSFER_TOPIC, fasterFees, nextNonce, revertMeaning } from '../chain.ts';
+import { TRANSFER_TOPIC, broadcast, fasterFees, nextNonce, revertMeaning } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { dexAdapter, factoryOf } from '../dex-adapter.ts';
 import { type DexId, dexContracts } from '../dexes.ts';
@@ -517,8 +517,12 @@ export class WalletHome {
     }
   }
 
-  /** Signs and sends a prepared transfer (after the user confirmed it). Returns the hash. */
-  async send(plan: SendPlan): Promise<string> {
+  /**
+   * Signs and sends a prepared transfer (after the user confirmed it). Returns the hash. `unclear` gets it as soon as
+   * the chain does not answer: the transfer may be on its way, so nobody should send it a second time; `refused` if it
+   * turns out after that the chain does not take it. `signed` hears of it before it goes out.
+   */
+  async send(plan: SendPlan, watch: { signed?(hash: string, nonce: number): void; unclear?(hash: string): void; refused?(hash: string): void } = {}): Promise<string> {
     const engine = this.requireEngine();
     const provider = this.provider(plan.chainId);
     const signer = engine.signerOn(provider);
@@ -537,10 +541,12 @@ export class WalletHome {
         maxPriorityFeePerGas: plan.maxPriorityFeePerGas,
       });
       const hash = Transaction.from(raw).hash!;
+      watch.signed?.(hash, nonce);
       try {
-        await provider.send('eth_sendRawTransaction', [raw]);
+        await broadcast(provider, raw, () => watch.unclear?.(hash));
       } catch (error) {
-        if (!/already known|known transaction/i.test(shortError(error))) throw new SendError(`Senden fehlgeschlagen: ${shortError(error)}`);
+        watch.refused?.(hash);
+        throw new SendError(`Senden fehlgeschlagen: ${shortError(error)}`);
       }
       lock.report?.(hash);
       return hash;
@@ -581,9 +587,10 @@ export class WalletHome {
     });
     const next = Transaction.from(raw).hash!;
     try {
-      await provider.send('eth_sendRawTransaction', [raw]);
+      // (without an answer both versions are watched: whichever gets into a block)
+      await broadcast(provider, raw);
     } catch (error) {
-      if (/nonce too low|already known/i.test(shortError(error))) throw new SendError('Zu spät: Die Überweisung ist schon in einem Block.');
+      if (/nonce too low|nonce has already been used/i.test(shortError(error))) throw new SendError('Zu spät: Die Überweisung ist schon in einem Block.');
       throw new SendError(`Das nimmt die Chain nicht an: ${shortError(error)}`);
     }
     return next;

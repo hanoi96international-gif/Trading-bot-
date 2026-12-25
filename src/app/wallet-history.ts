@@ -19,6 +19,8 @@ export interface WalletTx {
   status: WalletTxStatus;
   /** The same transaction sent again with higher fees: any of them may be the one that got into a block. */
   also?: string[];
+  /** Its number (nonce): tells for certain if it never went out. */
+  nonce?: number;
   /** Those of its versions that take it back (an empty transaction in its place). */
   stops?: string[];
   /** Bridges: where the wallet's own money comes out (`token`: its contract; none: the gas coin or not known). */
@@ -133,6 +135,19 @@ export class WalletHistory {
     // the ledger knows a plain transfer from when it went out; an empty transaction moved nothing
     if (!told && !cancelled) this.onAdd?.(entry);
     return cancelled ? 'cancelled' : status === 'ok' ? 'arrived' : 'failed';
+  }
+
+  /** It is certain that it never went out (no transaction with its number is in a block or waits for one). */
+  never(tx: WalletTx): 'failed' | undefined {
+    const list = this.list();
+    const entry = list.find((item) => item.hash === tx.hash && item.chainId === tx.chainId && item.status === 'pending');
+    if (!entry) return undefined;
+    entry.status = 'failed';
+    entry.detail = 'ging nie hinaus, dein Geld ist in der Wallet geblieben';
+    delete entry.also;
+    delete entry.stops;
+    this.save(list);
+    return 'failed';
   }
 
   /** Forgets everything (the wallet was removed from the app). */

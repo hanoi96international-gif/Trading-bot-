@@ -110,3 +110,13 @@ test('trader: pool key for people', () => {
   assert.equal(keyLabel('pancake-v3', 2500), '0,25 %');
   assert.equal(keyLabel('uniswap-v3', 10_000), '1 %');
 });
+
+test('a transfer that certainly never went out says so and waits no longer', () => {
+  const history = new WalletHistory(memoryStorage());
+  history.add(tx(1, { nonce: 4 }));
+  assert.equal(history.never(history.list()[0]!), 'failed');
+  const [entry] = history.list();
+  assert.equal(entry!.status, 'failed');
+  assert.match(entry!.detail!, /ging nie hinaus/);
+  assert.equal(history.never(entry!), undefined, 'settled');
+});

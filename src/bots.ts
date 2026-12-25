@@ -2,7 +2,7 @@
 // their settings, their saved state and every decision that needs no network (when a bot is due, whether a price
 // order fires, which vault is better, what fits the limits). src/app/bot-runner.ts reads the chain and carries the
 // decisions out. The learning trader keeps its learning in src/trading/ (this module only names its settings).
-import { isPlain, savedEntries } from './saved.ts';
+import { isPlain, savedEntries, withoutNulls } from './saved.ts';
 import { signed } from './signed.ts';
 import { type BasketPart, basketProblem } from './basket.ts';
 import type { Timeframe } from './trading/candles.ts';
@@ -557,8 +557,16 @@ export interface BotInFlight {
    * from what came in since (else the bot would buy the coin a second time).
    */
   buy?: { coin: string; token: string; symbol: string; decimals: number; before: string; usd: number; price?: number; stable: string };
+  /** A sale of the portfolio trader: the coin, and the stablecoin it goes into. */
+  sell?: { coin: string; stable: string; decimals: number };
   /** Savings plan with a basket: the token this swap buys. */
   part?: string;
+  /**
+   * A swap on an EVM chain (since 2.0.1): the hashes of its transactions, kept before each goes out (`first`: of two
+   * swaps in a row the first one). They tell for certain what became of it; without any only an approval went out.
+   * `expected`: what it brings, base units of `tokenOut` (none: the gas coin), booked if the receipt does not tell.
+   */
+  swap?: { first: string[]; last: string[]; nonce?: number; amountIn: string; expected: string; tokenOut?: string };
   /** A swap on Solana, once it was signed: its signature tells whether it went through, the amounts are booked then. */
   solana?: { signature: string; lastValidBlockHeight: number; amountIn: string; received: string };
 }
@@ -857,6 +865,8 @@ export interface RewardToSwap {
   /** Merkl's price (dollars), for tokens the app has no pool price for. */
   price?: number;
   tries: number;
+  /** Its swap was signed and nobody has seen its end yet: the transactions (first and second step), kept before they went out. */
+  sent?: { at: number; first: string[]; last: string[]; nonce?: number; amount: string; title: string };
 }
 
 export interface ParkedVault {
@@ -1125,7 +1135,7 @@ export function parseState(text: string | undefined): BotState | undefined {
   if (text === undefined) return emptyState();
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text);
+    parsed = withoutNulls(JSON.parse(text) as unknown);
   } catch {
     return undefined;
   }

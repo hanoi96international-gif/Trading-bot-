@@ -2,7 +2,7 @@
 // pool finder (swap to the ratio the range needs, mint, stake at Aero). Everything is worked out and shown first;
 // nothing is signed before the user confirmed it (and, with the app lock, gave the fingerprint or PIN). Every swap
 // and mint carries a minimum the chain enforces, approvals are for the amount needed only.
-import { Contract, type Provider, ZeroAddress, formatUnits, getAddress, parseUnits } from 'ethers';
+import { Contract, type Provider, type TransactionReceipt, ZeroAddress, formatUnits, getAddress, parseUnits } from 'ethers';
 import { lazyInterface } from '../lazy-interface.ts';
 import { ERC20_ABI, GAUGE_ABI } from '../abis.ts';
 import { AlgebraFarming, type IncentiveKey, approveForFarmingData, enterFarmingData, feesToVoters as poolFeesToVoters } from '../algebra-farming.ts';
@@ -71,10 +71,16 @@ import { type AggregatorId, type AggregatorRoute, type SwapAggregator, sourceNam
 import { mintedPositions } from './browser-wallet.ts';
 import { money, percent } from './dom.ts';
 import { dexContractsOn } from './settings.ts';
-import { approveCalls, sendAndWait } from './tx.ts';
+import { tokenFlows } from './ledger.ts';
+import { type TxWatch, approveCalls, sendAndWait } from './tx.ts';
 import { type WalletHome, formatAmount, shortError } from './wallet-home.ts';
 
 export class TradeError extends Error {}
+/**
+ * The first of two steps is through and the second is not: what the first brought lies in the wallet. Whoever repeats
+ * the whole trade by itself (a bot) would spend twice.
+ */
+export class HalfwayError extends TradeError {}
 /** A Uniswap V4 pool whose hook keeps the bot out (or is not known): the finder leaves it out. */
 export class HookedPoolError extends TradeError {}
 
@@ -129,6 +135,32 @@ export interface SwapRequest {
 }
 
 /** One way of a swap as compared: a direct pool of the app or an aggregator. */
+/** What becomes of a swap's transactions (tx.ts, TxWatch); of two swaps in a row the first one is told as 'first'. */
+export interface SwapWatch {
+  signed?(hash: string, step: SwapStep, nonce: number): void;
+  sent?(hash: string, step: SwapStep): void;
+  refused?(hash: string, step: SwapStep): void;
+}
+export type SwapStep = 'first' | 'last';
+
+const stepWatch = (watch: SwapWatch, step: SwapStep): TxWatch => ({
+  signed: (hash, nonce) => watch.signed?.(hash, step, nonce),
+  sent: (hash) => watch.sent?.(hash, step),
+  refused: (hash) => watch.refused?.(hash, step),
+});
+
+export interface SwapResult {
+  hashes: string[];
+  swapHash: string;
+  received: bigint;
+  /** The swap is through, but a step after it is not (the coin bought lies in the wallet in its wrapped form). */
+  note?: string;
+}
+
+/** Reading what a confirmed transaction brought: this often, with this pause. */
+const READ_TRIES = 3;
+const READ_PAUSE_MS = 2000;
+
 export interface SwapQuote {
   via: 'pool' | AggregatorId;
   /** "KyberSwap", "Velora", "Uniswap V3 0,05 %". */
@@ -616,11 +648,11 @@ export class Trader {
 
   /**
    * Sends the swap (after the user confirmed it): wrap, approve, swap, unwrap, one after the other. In two pools the
-   * second swap goes out only if it still brings the minimum for what the first one brought. `sent` hears of the swap as
-   * soon as it is on its way, once for every version of it; of two swaps the first is told as 'first'.
+   * second swap goes out only if it still brings the minimum for what the first one brought. `watch` hears of the swap
+   * while it goes out, of every version of it; of two swaps the first is told as 'first'.
    */
-  async swap(plan: SwapPlan, progress: Progress, sent?: (hash: string, step: 'first' | 'last') => void): Promise<{ hashes: string[]; swapHash: string; received: bigint }> {
-    const last = sent && ((hash: string) => sent(hash, 'last'));
+  async swap(plan: SwapPlan, progress: Progress, watch?: SwapWatch): Promise<SwapResult> {
+    const last = watch && stepWatch(watch, 'last');
     if (plan.via !== 'pool') return this.swapViaAggregator(plan, progress, last);
     const engine = this.wallet.requireEngine();
     const { chainId } = plan;
@@ -633,27 +665,80 @@ export class Trader {
       }
       let done: { hash: string; received: bigint };
       const next = plan.next;
-      if (next) {
-        const { mid } = next;
-        const step = await this.swapInPool(chainId, first, plan.tokenIn, mid, plan.amountIn, applySlippage(next.midOut, plan.slippagePercent), progress, hashes, sent && ((hash) => sent(hash, 'first')));
-        const again = await this.quoteLeg(chainId, next, mid.address, plan.tokenOut.address, step.received);
-        if (again === undefined || again < plan.minOut) {
-          throw new TradeError(
-            `Der erste Schritt ist durch, der zweite brächte jetzt weniger als das Minimum (der Kurs hat sich bewegt). ` +
-              `${formatAmount(step.received, mid.decimals)} ${mid.symbol} liegen im Wallet; tausche sie neu, wenn du willst.`,
-          );
+      try {
+        if (next) {
+          const { mid } = next;
+          const step = await this.swapInPool(chainId, first, plan.tokenIn, mid, plan.amountIn, applySlippage(next.midOut, plan.slippagePercent), progress, hashes, watch && stepWatch(watch, 'first'));
+          done = await this.secondStep(plan, next, step.received, progress, hashes, last);
+        } else {
+          done = await this.swapInPool(chainId, first, plan.tokenIn, plan.tokenOut, plan.amountIn, plan.minOut, progress, hashes, last);
         }
-        done = await this.swapInPool(chainId, next, mid, plan.tokenOut, step.received, plan.minOut, progress, hashes, last);
-      } else {
-        done = await this.swapInPool(chainId, first, plan.tokenIn, plan.tokenOut, plan.amountIn, plan.minOut, progress, hashes, last);
+      } catch (error) {
+        if (!plan.wrapIn || error instanceof HalfwayError || !(error instanceof Error)) throw error;
+        throw new TradeError(`${error.message} ${await this.unwrapAgain(plan, /Keine Bestätigung/.test(error.message))}`);
       }
       const received = done.received;
+      let note: string | undefined;
       if (plan.unwrapOut && received > 0n) {
         progress(`${plan.tokenOut.symbol} in ${plan.symbolOut} umwandeln …`);
-        hashes.push(await this.send(chainId, plan.tokenOut.address, weth9.encodeFunctionData('withdraw', [received])));
+        try {
+          hashes.push(await this.send(chainId, plan.tokenOut.address, weth9.encodeFunctionData('withdraw', [received])));
+        } catch (error) {
+          // the swap itself is through: no failure, or a bot would do it again
+          note = `Das Umwandeln in ${plan.symbolOut} hat nicht geklappt (${(error as Error).message}): Es liegt als ${plan.tokenOut.symbol} im Wallet, gleich viel wert.`;
+          progress(note);
+        }
       }
-      return { hashes, swapHash: done.hash, received };
+      return { hashes, swapHash: done.hash, received, ...(note ? { note } : {}) };
     });
+  }
+
+  /** The second of two swaps, with all the first one brought, if it still brings the minimum; else a HalfwayError. */
+  private async secondStep(plan: SwapPlan, next: NonNullable<SwapPlan['next']>, amount: bigint, progress: Progress, hashes: string[], watch?: TxWatch): Promise<{ hash: string; received: bigint }> {
+    const { chainId, tokenOut } = plan;
+    const { mid } = next;
+    const left = `${formatAmount(amount, mid.decimals)} ${mid.symbol} liegen im Wallet; tausche sie neu, wenn du willst.`;
+    let again: bigint | undefined;
+    for (let tries = 0; tries < READ_TRIES && again === undefined; tries++) {
+      if (tries) await sleep(READ_PAUSE_MS);
+      again = await this.quoteLeg(chainId, next, mid.address, tokenOut.address, amount);
+    }
+    if (again === undefined) throw new HalfwayError(`Der erste Schritt ist durch, für den zweiten antwortet ${chainLabel(chainId)} gerade nicht. ${left}`);
+    if (again < plan.minOut) throw new HalfwayError(`Der erste Schritt ist durch, der zweite brächte jetzt weniger als das Minimum (der Kurs hat sich bewegt). ${left}`);
+    try {
+      return await this.swapInPool(chainId, next, mid, tokenOut, amount, plan.minOut, progress, hashes, watch);
+    } catch (error) {
+      throw new HalfwayError(`Der erste Schritt ist durch, der zweite nicht: ${(error as Error).message} ${/Keine Bestätigung/.test((error as Error).message) ? 'Sieh im Wallet nach, ob er noch durchgeht.' : left}`);
+    }
+  }
+
+  /** The coin was wrapped for a swap that did not happen: back into the coin, so the wallet is as before. */
+  private async unwrapAgain(plan: SwapPlan, open: boolean): Promise<string> {
+    const amount = formatAmount(plan.amountIn, 18);
+    // (the swap may still go through: it needs the wrapped coin)
+    if (open) return `${amount} ${plan.symbolIn} liegen dafür als ${plan.tokenIn.symbol} bereit.`;
+    try {
+      await this.send(plan.chainId, plan.tokenIn.address, weth9.encodeFunctionData('withdraw', [plan.amountIn]));
+      return `Deine ${amount} ${plan.symbolIn} sind zurück.`;
+    } catch {
+      return `${amount} ${plan.symbolIn} liegen jetzt als ${plan.tokenIn.symbol} im Wallet, gleich viel wert.`;
+    }
+  }
+
+  /**
+   * What a confirmed transaction brought. It is through: a node that is silent right after it must not make it look
+   * like a failure (a bot would do it again). So the balance is asked for a few times, then the receipt itself tells.
+   */
+  private async brought(read: () => Promise<bigint>, receipt: TransactionReceipt, token: string | undefined, expected: bigint): Promise<bigint> {
+    for (let tries = 0; tries < READ_TRIES; tries++) {
+      if (tries) await sleep(READ_PAUSE_MS);
+      try {
+        return await read();
+      } catch {
+        // asked again
+      }
+    }
+    return (token && tokenFlows(receipt, this.wallet.requireEngine().address).get(getAddress(token))) || expected;
   }
 
   /** One swap in one pool of the app (approval of the amount, then the router): what it brought, by the balance. */
@@ -666,7 +751,7 @@ export class Trader {
     minOut: bigint,
     progress: Progress,
     hashes: string[],
-    sent?: (hash: string) => void,
+    watch?: TxWatch,
   ): Promise<{ hash: string; received: bigint }> {
     const engine = this.wallet.requireEngine();
     const contracts = dexContractsOn(leg.dex, chainId, this.contracts);
@@ -693,10 +778,10 @@ export class Trader {
           amountIn,
           amountOutMinimum: minOut,
         });
-    const { hash } = await this.sendForReceipt(chainId, contracts.swapRouter, data, 0n, sent);
-    hashes.push(hash);
-    const received = (await this.balanceOf(chainId, tokenOut.address, engine.address)) - before;
-    return { hash, received };
+    const receipt = await this.sendForReceipt(chainId, contracts.swapRouter, data, 0n, watch);
+    hashes.push(receipt.hash);
+    const received = await this.brought(async () => (await this.balanceOf(chainId, tokenOut.address, engine.address)) - before, receipt, tokenOut.address, minOut);
+    return { hash: receipt.hash, received };
   }
 
   /** What one pool brings for an amount now (undefined: the quote failed). */
@@ -755,7 +840,7 @@ export class Trader {
   }
 
   /** An aggregator: the transaction is built now and checked (receiver, amount, minimum), then approve and swap. */
-  private async swapViaAggregator(plan: SwapPlan, progress: Progress, sent?: (hash: string) => void): Promise<{ hashes: string[]; swapHash: string; received: bigint }> {
+  private async swapViaAggregator(plan: SwapPlan, progress: Progress, watch?: TxWatch): Promise<SwapResult> {
     const engine = this.wallet.requireEngine();
     const { chainId } = plan;
     const aggregator = this.aggregators.find((candidate) => candidate.id === plan.route?.aggregator);
@@ -791,11 +876,11 @@ export class Trader {
           : this.balanceOf(chainId, plan.tokenOut.address, engine.address);
       const before = await this.balanceBefore(chainId, plan.nativeOut ? undefined : plan.tokenOut.address, engine.address);
       progress(`Tausche ${formatAmount(plan.amountIn, plan.tokenIn.decimals)} ${plan.symbolIn} über ${aggregator.name} …`);
-      const receipt = await this.sendForReceipt(chainId, tx.to, tx.data, tx.value, sent);
+      const receipt = await this.sendForReceipt(chainId, tx.to, tx.data, tx.value, watch);
       hashes.push(receipt.hash);
       // the gas coin bought: the fee of the swap itself came out of the same balance
       const fee = plan.nativeOut ? receipt.gasUsed * receipt.gasPrice : 0n;
-      const received = (await balance()) - before + fee;
+      const received = await this.brought(async () => (await balance()) - before + fee, receipt, plan.nativeOut ? undefined : plan.tokenOut.address, plan.minOut);
       return { hashes, swapHash: receipt.hash, received };
     });
   }
@@ -1564,7 +1649,7 @@ export class Trader {
         const before = await this.balanceBefore(chainId, tokenOut.address, me);
         progress(`Ins Verhältnis tauschen: ${formatAmount(amountIn, tokenIn.decimals)} ${tokenIn.symbol} …`);
         const deadline = await this.deadline(chainId);
-        await this.send(
+        const swapped = await this.sendForReceipt(
           chainId,
           contracts.swapRouter,
           info.v4Key
@@ -1579,7 +1664,7 @@ export class Trader {
                 amountOutMinimum: minOut,
               }),
         );
-        const got = (await this.balanceOf(chainId, tokenOut.address, me)) - before;
+        const got = await this.brought(async () => (await this.balanceOf(chainId, tokenOut.address, me)) - before, swapped, tokenOut.address, minOut);
         if (zeroForOne) {
           budget0 -= amountIn;
           budget1 += got;
@@ -1649,9 +1734,10 @@ export class Trader {
           progress(`Staken hat nicht geklappt (${error instanceof Error ? error.message : String(error)}). Die Position ist angelegt, staken geht später in der Positionskarte.`);
         }
       }
+      // (the position exists: a silent node only means that nobody knows the rest just now, it lies in the wallet)
       const [after0, after1] = await Promise.all([
-        this.balanceOf(chainId, info.token0.address, me),
-        this.balanceOf(chainId, info.token1.address, me),
+        this.balanceOf(chainId, info.token0.address, me).catch(() => 0n),
+        this.balanceOf(chainId, info.token1.address, me).catch(() => 0n),
       ]);
       return {
         tokenId,
@@ -1919,13 +2005,13 @@ export class Trader {
   }
 
   /** Unwraps `amount` of the wrapped gas coin (WETH → ETH), inside the send lock of the chain; returns the hash. */
-  async unwrapNative(chainId: string, amount: bigint, progress: Progress, sent?: (hash: string) => void): Promise<string> {
+  async unwrapNative(chainId: string, amount: bigint, progress: Progress, watch?: TxWatch): Promise<string> {
     const weth = await this.wrappedGas(chainId);
     if (!weth) throw new TradeError(`Auf ${chainLabel(chainId)} kennt die App den verpackten Gas-Coin nicht.`);
     const gasSymbol = chainInfo(chainId)?.gasSymbol ?? 'ETH';
     return this.wallet.requireEngine().sendLock(chainId).run(async () => {
       progress(`${formatAmount(amount, weth.decimals)} ${weth.symbol} in ${gasSymbol} umwandeln …`);
-      return (await this.sendForReceipt(chainId, weth.address, weth9.encodeFunctionData('withdraw', [amount]), 0n, sent)).hash;
+      return (await this.sendForReceipt(chainId, weth.address, weth9.encodeFunctionData('withdraw', [amount]), 0n, watch)).hash;
     });
   }
 
@@ -2065,8 +2151,8 @@ export class Trader {
   }
 
   /** Signs and sends one transaction and waits until it is mined; throws if it failed. Inside the send lock. */
-  private sendForReceipt(chainId: string, to: string, data: string, value = 0n, sent?: (hash: string) => void) {
-    return sendAndWait(this.wallet, chainId, { to, data, value }, (message) => new TradeError(message), undefined, undefined, sent);
+  private sendForReceipt(chainId: string, to: string, data: string, value = 0n, watch?: TxWatch) {
+    return sendAndWait(this.wallet, chainId, { to, data, value }, (message) => new TradeError(message), undefined, undefined, watch);
   }
 }
 

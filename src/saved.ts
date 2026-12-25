@@ -11,6 +11,16 @@ export function isPlain(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/**
+ * A saved object without its fields that hold nothing: the app never saves null on purpose, a number that was none
+ * (NaN) becomes one. Readers know a missing field, not an empty one.
+ */
+export function withoutNulls<T>(value: T): T {
+  if (Array.isArray(value)) return value.map((entry) => withoutNulls(entry)) as T;
+  if (!isPlain(value)) return value;
+  return Object.fromEntries(Object.entries(value).flatMap(([key, entry]) => (entry === null ? [] : [[key, withoutNulls(entry)]]))) as T;
+}
+
 /** The whole entries of a saved list; anything else than a list has none. */
 export function savedEntries<T extends object>(value: unknown, fields: { [K in keyof T]?: Kind }): T[] {
   if (!Array.isArray(value)) return [];

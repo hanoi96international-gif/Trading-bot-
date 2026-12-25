@@ -16,7 +16,8 @@ import { LogBuffer } from '../src/app/engine.ts';
 import { memoryStorage } from '../src/app/platform.ts';
 import type { AppSettings } from '../src/app/settings.ts';
 import { SolanaPositionError } from '../src/app/solana-positions.ts';
-import { type SwapPlan, TradeError, type Trader } from '../src/app/trader.ts';
+import { TRANSFER_TOPIC } from '../src/chain.ts';
+import { HalfwayError, type SwapPlan, type SwapWatch, TradeError, type Trader } from '../src/app/trader.ts';
 import type { VaultInfo } from '../src/app/vault-trader.ts';
 import type { WalletHome } from '../src/app/wallet-home.ts';
 import type { WalletHistory, WalletTx } from '../src/app/wallet-history.ts';
@@ -116,7 +117,13 @@ interface World {
   nonce: number;
   openTx: number;
   /** The next swap gets no confirmation: its transaction was mined (the nonce moves on) or is still open. */
-  noConfirm?: 'mined' | 'open';
+  /**
+   * The next swap ends without a confirmation: "mined" it is in a block, "reverted" it failed there, "open" it waits,
+   * "lost" its number is used but nobody has a receipt, "never" the app ended before it went out, "half" the first of
+   * two swaps is through and the second is not sent.
+   */
+  noConfirm?: 'mined' | 'reverted' | 'open' | 'lost' | 'never' | 'half';
+  receipts: Map<string, { hash: string; status: number; logs: { address: string; topics: string[]; data: string }[] }>;
   /** Chains whose node fails every read (a node down; the others answer). */
   brokenChains: Set<string>;
   /** Merkl's answers by chain (else 404). */
@@ -178,6 +185,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     core: { spot: new Map([['USDC', 0]]), funding: new Map([['BTC', 0.0000125], ['ETH', 0.00005]]), transfers: [], paid: new Map() },
     nonce: 0,
     openTx: 0,
+    receipts: new Map(),
     brokenChains: new Set<string>(),
     merkl: new Map(),
     ended: [],
@@ -218,6 +226,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     getBalance: async () => world.balances.get('native') ?? 0n,
     getBlock: async () => ({ baseFeePerGas: parseUnits('0.01', 'gwei') }),
     // the wallet's nonce: mined, and with the transactions still open
+    getTransactionReceipt: async (hash: string) => world.receipts.get(hash) ?? null,
     getTransactionCount: async (_address: string, tag: string) => world.nonce + (tag === 'pending' ? world.openTx : 0),
     send: async (method: string) => {
       if (world.offline) throw Object.assign(new Error('RPC base nicht erreichbar'), { code: 'NETWORK_ERROR' });
@@ -341,13 +350,17 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
         warnings: [],
       };
     },
-    swap: async (plan: SwapPlan) => {
+    swap: async (plan: SwapPlan, _progress: unknown, watch?: SwapWatch) => {
       world.sent.push(plan);
-      if (world.noConfirm) {
-        if (world.noConfirm === 'mined') world.nonce++;
-        else world.openTx++;
+      const how = world.noConfirm;
+      const hash = `0x${String(world.sent.length).padStart(64, '4')}`;
+      if (how) {
         world.noConfirm = undefined;
-        throw new Error(`Keine Bestätigung nach 10 Minuten: 0x${'4'.repeat(64)}`);
+        if (how !== 'never') watch?.signed?.(hash, how === 'half' ? 'first' : 'last', world.nonce);
+        if (how === 'open') world.openTx++;
+        else if (how !== 'never') world.nonce++;
+        if (how === 'mined' || how === 'reverted' || how === 'half') world.receipts.set(hash, { hash, status: how === 'reverted' ? 0 : 1, logs: [] });
+        throw new Error(`Keine Bestätigung nach 10 Minuten: ${hash}`);
       }
       // the wallet changes like after the swap
       const inKey = plan.nativeIn ? 'native' : plan.tokenIn.address.toLowerCase();
@@ -767,6 +780,9 @@ test('Korb: endet die App mitten im Kauf, geht es mit den offenen Teilen weiter,
   // the first swap went out without a confirmation
   assert.ok(world.runner.state('bot-dca-1').inFlight, 'offen');
   now += 40 * 60_000;
+  // first that swap is booked, then the others go on
+  await world.runner.run();
+  now += 60_000;
   await world.runner.run();
   const state = world.runner.state('bot-dca-1');
   assert.equal(state.run, undefined);
@@ -774,6 +790,19 @@ test('Korb: endet die App mitten im Kauf, geht es mit den offenen Teilen weiter,
   const symbols = boughtWith(world).map(([symbol]) => symbol);
   assert.ok(symbols.filter((symbol) => symbol === 'WETH').length <= 1, 'WETH nicht noch einmal');
   assert.deepEqual(symbols.slice(-2), ['AERO', 'ARB']);
+  // its receipt tells that it is through: booked like the others
+  assert.match(world.messages.at(-1)!, /Korb gekauft: .*WETH/);
+  assert.doesNotMatch(world.messages.at(-1)!, /Unklar/);
+  assert.ok(state.parts![WETH.toLowerCase()] ?? state.parts![WETH], 'WETH steht im Buch');
+});
+
+test('Korb: weiß niemand, was aus einem Kauf wurde, wird er nicht wiederholt und als unklar genannt', async () => {
+  const world = basketWorld();
+  world.noConfirm = 'lost';
+  await world.runner.run();
+  now += 40 * 60_000;
+  await world.runner.run();
+  assert.equal(boughtWith(world).map(([symbol]) => symbol).filter((symbol) => symbol === 'WETH').length <= 1, true);
   assert.match(world.messages.at(-1)!, /Unklar: WETH/);
 });
 
@@ -1121,9 +1150,84 @@ test('bot runner: "Automatisch" sends within the limits of an action and of the 
   assert.equal(world.messages.filter((message) => /Limit/.test(message)).length, told);
 });
 
-test('bot runner: a buy that got no confirmation but was mined is not bought again, and counts for the day', async () => {
+test('bot runner: a buy that got no confirmation but is in a block is booked by its receipt', async () => {
   const world = makeWorld([dca({ amount: '50', everyHours: 24, maxTradeUsd: 100, maxDayUsd: 100 })]);
   world.noConfirm = 'mined';
+  await world.runner.run();
+  const [hash, receipt] = [...world.receipts][0]!;
+  // the receipt says what came in: a little less than expected
+  const got = (world.sent[0]!.quoteOut * 99n) / 100n;
+  const word = (value: string) => `0x${value.toLowerCase().replace('0x', '').padStart(64, '0')}`;
+  receipt.logs.push({ address: WETH, topics: [TRANSFER_TOPIC, word(`0x${'9'.repeat(40)}`), word(WALLET)], data: word(got.toString(16)) });
+  assert.deepEqual(world.runner.state('bot-dca-1').inFlight!.swap!.last, [hash], 'kept before it went out');
+  now += 6 * 60_000;
+  await world.runner.run();
+  const state = world.runner.state('bot-dca-1');
+  assert.equal(world.sent.length, 1, 'not bought again');
+  assert.equal(state.inFlight, undefined);
+  assert.ok(Math.abs(state.bought! - Number(got) / 1e18) < 1e-9, `${state.bought}`);
+  assert.ok(state.history[0]!.ok && /ging durch/.test(state.history[0]!.text));
+  assert.ok(state.nextAt! > now + 20 * 3_600_000, 'the next turn of the plan');
+  assert.ok(world.history.some((entry) => entry.hash === hash), 'in the history of the wallet');
+});
+
+test('bot runner: a buy that failed on the chain, or never went out, is simply tried again', async () => {
+  for (const how of ['reverted', 'never'] as const) {
+    const world = makeWorld([dca({ amount: '50', everyHours: 24, maxTradeUsd: 100, maxDayUsd: 200 })]);
+    world.noConfirm = how;
+    // (an approval of the plan went through before)
+    if (how === 'never') world.nonce++;
+    await world.runner.run();
+    now += 6 * 60_000;
+    await world.runner.run();
+    assert.equal(world.sent.length, 2, how);
+    const state = world.runner.state('bot-dca-1');
+    assert.equal(state.inFlight, undefined, how);
+    assert.ok(!state.history.some((entry) => /Unklar/.test(entry.text)), how);
+  }
+});
+
+test('bot runner: a price order whose app ended right after sending does not buy a second time', async () => {
+  const world = makeWorld([order({ type: 'limit-buy', priceUsd: 5000, buyAmount: '100' })]);
+  world.noConfirm = 'mined';
+  for (let i = 0; i < 12; i++) {
+    now += 10 * 60_000;
+    await world.runner.run();
+  }
+  assert.equal(world.sent.length, 1);
+  assert.equal(world.runner.state('bot-order-1').done, true);
+});
+
+test('bot runner: the first of two swaps through and the second not: not repeated, counted and told', async () => {
+  // the app ended between the two
+  const world = makeWorld([dca({ amount: '50', everyHours: 24, maxTradeUsd: 100, maxDayUsd: 200 })]);
+  world.noConfirm = 'half';
+  await world.runner.run();
+  now += 6 * 60_000;
+  await world.runner.run();
+  // the trader itself said so
+  const other = makeWorld([dca({ amount: '50', everyHours: 24, maxTradeUsd: 100, maxDayUsd: 200 })]);
+  other.hooksTrader.swap = async (plan) => {
+    other.sent.push(plan);
+    throw new HalfwayError('Der erste Schritt ist durch, der zweite brächte jetzt weniger als das Minimum. 50 USDG liegen im Wallet; tausche sie neu, wenn du willst.');
+  };
+  await other.runner.run();
+  now += 6 * 60_000;
+  await other.runner.run();
+  for (const each of [world, other]) {
+    const state = each.runner.state('bot-dca-1');
+    assert.equal(each.sent.length, 1);
+    assert.equal(state.inFlight, undefined);
+    assert.ok(state.dayUsd >= 49, 'counted for the day');
+    assert.ok(state.nextAt! > now + 20 * 3_600_000, 'the next turn of the plan');
+    assert.ok(each.messages.some((message) => /erste (von zwei Schritten|Schritt)/.test(message)), each.messages.join('\n'));
+  }
+  assert.equal(other.runner.state('bot-dca-1').failures, 0);
+});
+
+test('bot runner: a buy nobody knows the end of is not bought again, and counts for the day', async () => {
+  const world = makeWorld([dca({ amount: '50', everyHours: 24, maxTradeUsd: 100, maxDayUsd: 100 })]);
+  world.noConfirm = 'lost';
   await world.runner.run();
   assert.equal(world.sent.length, 1);
   assert.equal(world.runner.state('bot-dca-1').inFlight?.nonce, 0, 'kept open with the nonce before');
@@ -2623,10 +2727,38 @@ test('bot runner: a learning trader at the level Trader buys with its budget, a 
   assert.equal(state.watchPrice, false);
 });
 
-test('bot runner: a buy of the learning trader that got no confirmation but was mined is not bought again within its candle', async () => {
+test('bot runner: a buy and a sale of the learning trader found in a block later are booked as real trades', async () => {
   const world = makeWorld([traderBot()]);
   preset(world, liveLearner(), { trade: { action: 'enter', at: now, why: ENTER.why, decision: ENTER } });
   world.noConfirm = 'mined';
+  await world.runner.run();
+  const bought = world.sent[0]!.quoteOut;
+  world.balances.set(WETH.toLowerCase(), (world.balances.get(WETH.toLowerCase()) ?? 0n) + bought);
+  now += 6 * 60_000;
+  await world.runner.run();
+  let state = world.runner.state('bot-trader-1');
+  assert.equal(world.sent.length, 1);
+  assert.equal(state.trade, undefined);
+  assert.equal(state.holding!.amount, bought.toString());
+  assert.equal(world.runner.learner('bot-trader-1')!.position!.live, true, 'the bot manages it, with its stop');
+  // and the sale
+  state.trade = { action: 'exit', at: now, why: 'Stopp', reason: 'stop' };
+  world.noConfirm = 'mined';
+  await world.runner.run();
+  assert.equal(world.sent.length, 2);
+  now += 6 * 60_000;
+  await world.runner.run();
+  state = world.runner.state('bot-trader-1');
+  assert.equal(world.sent.length, 2, 'not sold twice');
+  assert.equal(state.holding, undefined);
+  assert.equal(world.runner.learner('bot-trader-1')!.position, undefined);
+  assert.ok(state.profitUsd !== undefined, 'the result counts');
+});
+
+test('bot runner: a buy of the learning trader nobody knows the end of is not bought again within its candle', async () => {
+  const world = makeWorld([traderBot()]);
+  preset(world, liveLearner(), { trade: { action: 'enter', at: now, why: ENTER.why, decision: ENTER } });
+  world.noConfirm = 'lost';
   await world.runner.run();
   assert.equal(world.sent.length, 1);
   assert.ok(world.runner.state('bot-trader-1').inFlight, 'kept open');
@@ -3881,10 +4013,43 @@ test('bot runner: the funding carry takes over its short when the answer to the 
   assert.equal(world.perps.positions.get('BTC'), undefined);
 });
 
-test('bot runner: a buy of the portfolio trader that went through without a confirmation is taken into its book, not bought again', async () => {
+test('bot runner: a buy and a sale of the portfolio trader found in a block later are booked', async () => {
   const world = makeWorld([portfolioBot()]);
   world.daily.set('ETH', dailyTo(500, 3000, 0.003));
   world.noConfirm = 'mined';
+  await world.runner.run();
+  const plan = world.sent[0]!;
+  world.balances.set(WETH.toLowerCase(), (world.balances.get(WETH.toLowerCase()) ?? 0n) + plan.quoteOut);
+  world.balances.set(USDC.toLowerCase(), (world.balances.get(USDC.toLowerCase()) ?? 0n) - plan.amountIn);
+  const look = async () => {
+    now += 5 * 60_000;
+    world.runner.state('bot-portfolio-1').retryAt = undefined;
+    await world.runner.run();
+    return world.runner.state('bot-portfolio-1');
+  };
+  let state = await look();
+  assert.equal(state.inFlight, undefined);
+  assert.equal(state.portfolio!.holdings.ETH!.amount, plan.quoteOut.toString());
+  assert.equal(world.sent.length, 1);
+  // the trend turns: sold, and again the answer is lost
+  world.daily.set('ETH', [...dailyTo(500, 3000, 0.003), ...dailyTo(1, 1500, 0).map((c) => ({ ...c, t: c.t + DAY }))]);
+  world.noConfirm = 'mined';
+  now += DAY;
+  state.nextAt = undefined;
+  state = await look();
+  assert.equal(world.sent.length, 2, state.note);
+  assert.equal(state.inFlight!.sell!.coin, 'ETH');
+  world.balances.set(WETH.toLowerCase(), 0n);
+  state = await look();
+  assert.equal(state.portfolio!.holdings.ETH, undefined);
+  assert.ok(state.profitUsd !== undefined);
+  assert.ok(!world.messages.some((text) => /nicht mehr im Wallet/.test(text)), 'sold by the bot, not gone');
+});
+
+test('bot runner: a buy of the portfolio trader that went through without a confirmation is taken into its book, not bought again', async () => {
+  const world = makeWorld([portfolioBot()]);
+  world.daily.set('ETH', dailyTo(500, 3000, 0.003));
+  world.noConfirm = 'lost';
   await world.runner.run();
   assert.equal(world.sent.length, 1);
   const plan = world.sent[0]!;

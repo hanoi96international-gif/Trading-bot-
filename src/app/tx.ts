@@ -7,6 +7,7 @@ import { ERC20_ABI } from '../abis.ts';
 import {
   BlockGasError,
   GasShortError,
+  broadcast,
   fitFeeCap,
   gasShortOf,
   minFeeCap,
@@ -47,10 +48,34 @@ export async function approveCalls(provider: Provider, owner: string, token: str
   return [approve(amount)];
 }
 
+/** The one of these versions of a transaction that got into a block; undefined: none yet. No answer is thrown. */
+export async function minedOf(provider: Pick<Provider, 'getTransactionReceipt'>, hashes: readonly string[]): Promise<TransactionReceipt | undefined> {
+  const looks = await Promise.allSettled(hashes.map((hash) => provider.getTransactionReceipt(hash)));
+  for (const look of looks) if (look.status === 'fulfilled' && look.value) return look.value;
+  for (const look of looks) if (look.status === 'rejected') throw look.reason;
+  return undefined;
+}
+
+/** True if no transaction of the account with this number is in a block or waits for one: it never went out. */
+export async function neverOut(provider: Pick<Provider, 'getTransactionCount'>, account: string, nonce: number): Promise<boolean> {
+  const counts = await Promise.all((['latest', 'pending'] as const).map((tag) => provider.getTransactionCount(account, tag)));
+  return counts.every((count) => count <= nonce);
+}
+
 export interface TxRequest {
   to: string;
   data: string;
   value?: bigint;
+}
+
+/** What becomes of a transaction, told while it happens. Each version of it (sent again with higher fees) by itself. */
+export interface TxWatch {
+  /** It is signed and goes out next: whoever keeps its hash now can tell for certain later whether it went through. */
+  signed?(hash: string, nonce: number): void;
+  /** It is on its way (or may be: nobody answered). */
+  sent?(hash: string): void;
+  /** The chain refused it: it never was on its way. */
+  refused?(hash: string): void;
 }
 
 /** A transaction that waits for its block is sent again with higher fees at most this often. */
@@ -68,8 +93,7 @@ export async function sendAndWait(
   timeoutMs = 10 * 60_000,
   /** Tests: wait this long (ms) for a block before the transaction goes out again with higher fees. */
   speedUpAfterMs?: number,
-  /** Told the hash of every version that went out, before anything waits for a block. */
-  onSent?: (hash: string) => void,
+  watch: TxWatch = {},
 ): Promise<TransactionReceipt> {
   const engine = wallet.requireEngine();
   const provider: PostRpcProvider = wallet.provider(chainId);
@@ -85,6 +109,8 @@ export async function sendAndWait(
     gasLimit = fitGasLimit(chainId, estimate, (estimate * 13n) / 10n + 20_000n, await usesBigBlocks(provider, chainId, engine.address));
   } catch (error) {
     if (error instanceof BlockGasError) throw fail(error.message);
+    // (nobody said it would fail: the chain just did not answer)
+    if (isNoAnswer(error)) throw fail(`Die Chain antwortet gerade nicht, nichts gesendet: ${shortError(error)}`);
     throw fail(`Die Transaktion würde fehlschlagen: ${shortError(error)}`);
   }
   let [fees, nonce, balance] = await Promise.all([
@@ -111,14 +137,22 @@ export async function sendAndWait(
     });
   const raw = await sign(fees.tip, fees.maxFee);
   const hash = Transaction.from(raw).hash!;
+  let told = false;
+  const tell = () => {
+    if (!told) watch.sent?.(hash);
+    told = true;
+  };
+  watch.signed?.(hash, nonce);
   try {
-    await provider.send('eth_sendRawTransaction', [raw]);
+    // (without an answer it may be on its way: told at once, and waited for like any other)
+    await broadcast(provider, raw, tell);
   } catch (error) {
+    watch.refused?.(hash);
     const short = gasShortOf(error, chainId, balance);
     if (short) throw fail(short.message);
-    if (!/already known|known transaction/i.test(shortError(error))) throw fail(`Senden fehlgeschlagen: ${shortError(error)}`);
+    throw fail(`Senden fehlgeschlagen: ${shortError(error)}`);
   }
-  onSent?.(hash);
+  tell();
   // every version of it (same nonce and content): whichever is mined
   const hashes = [hash];
   const speedUpMs = speedUpAfterMs ?? ((await usesBigBlocks(provider, chainId, engine.address)) ? SPEED_UP_BIG_BLOCKS_MS : SPEED_UP_MS);
@@ -140,7 +174,8 @@ export async function sendAndWait(
         const faster = await sign(next.tip, next.maxFee);
         const again = Transaction.from(faster).hash!;
         hashes.push(again);
-        onSent?.(again);
+        watch.signed?.(again, nonce);
+        watch.sent?.(again);
         await provider.send('eth_sendRawTransaction', [faster]);
         fees = next;
       } catch {

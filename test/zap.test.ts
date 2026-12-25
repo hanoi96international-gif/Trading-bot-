@@ -33,6 +33,7 @@ interface Fake {
   closed?: ('first' | 'last')[];
   /** What the chain says about a transaction. */
   receipts: Map<string, boolean>;
+  neverOut: boolean;
 }
 
 function plan(request: SwapRequest, gasUsd = 0.05, loss = 0): SwapPlan {
@@ -84,6 +85,7 @@ function fake(options: { gasUsd?: number; loss?: number } = {}): Fake {
     busy: { value: false },
     fail: { left: 0 },
     receipts: new Map(),
+    neverOut: false,
     host: undefined as unknown as ZapHost,
   };
   f.host = {
@@ -92,14 +94,17 @@ function fake(options: { gasUsd?: number; loss?: number } = {}): Fake {
       f.requests.push(request);
       return plan(request, options.gasUsd, options.loss);
     },
-    swap: async (swapPlan, _progress, sent) => {
+    swap: async (swapPlan, _progress, watch) => {
       if (f.closed) {
         f.swaps.push(swapPlan);
-        for (const step of f.closed) sent(`0x${step}${f.swaps.length}`, step);
+        for (const step of f.closed) watch.signed?.(`0x${step}${f.swaps.length}`, step, 7);
         return new Promise(() => undefined);
       }
       if (f.fail.left > 0) {
         f.fail.left--;
+        // signed and then refused: nothing is left of it
+        watch.signed?.('0xrefused', 'last', 7);
+        watch.refused?.('0xrefused', 'last');
         throw new Error('execution reverted: Too little received');
       }
       f.swaps.push(swapPlan);
@@ -113,6 +118,7 @@ function fake(options: { gasUsd?: number; loss?: number } = {}): Fake {
       const hash = hashes.find((each) => f.receipts.has(each));
       return hash === undefined ? undefined : { hash, ok: f.receipts.get(hash)! };
     },
+    neverOut: async () => f.neverOut,
     wrappedGas: async () => TOKENS[WETH],
     balanceOf: async (_chainId, token) => f.balances.get(token) ?? 0n,
     chainBusy: () => f.busy.value,
@@ -312,6 +318,20 @@ test('the first of two swaps went through, then the app was closed: said, and th
   await other.run();
   assert.equal(g.swaps.length, 1);
   assert.match(g.notes.at(-1)!.title, /zur Hälfte/);
+});
+
+test('a swap that was signed but never went out is tried again after half an hour', async () => {
+  const f = fake();
+  const queue = await closedDuring(f, ['last']);
+  await queue.run();
+  assert.equal(f.swaps.length, 1, 'first it waits: it may still be on its way');
+  const stored = JSON.parse(f.host.storage.get('zapQueue')!) as ZapJob[];
+  stored[0]!.tokens[0]!.sent!.at -= 31 * 60_000;
+  f.host.storage.set('zapQueue', JSON.stringify(stored));
+  f.neverOut = true;
+  await queue.run();
+  assert.equal(f.swaps.length, 2);
+  assert.deepEqual(queue.list(), []);
 });
 
 test('a swap that never gets into a block is left alone after half an hour, and said', async () => {

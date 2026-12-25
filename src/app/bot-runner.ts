@@ -8,7 +8,7 @@
 // that loses clearly more value than the slippage allows, and after five failures in a row the bot stops.
 import type { Proven } from './unproven.ts';
 import type { SolLend } from '../solana/lending.ts';
-import { Contract, formatUnits, getAddress, parseUnits } from 'ethers';
+import { Contract, type TransactionReceipt, formatUnits, getAddress, parseUnits } from 'ethers';
 import { ERC20_ABI } from '../abis.ts';
 import { isNoAnswer } from '../chain.ts';
 import {
@@ -224,9 +224,10 @@ import type { KeyValueStorage } from './platform.ts';
 import type { PoolDetailsClient } from './pool-details.ts';
 import type { PoolFinderState } from './pool-finder.ts';
 import { type AppSettings, type ContractSettings, knownChainIds, maxGasOf, slotDex } from './settings.ts';
-import { type Progress, type SwapPlan, TradeError, type Trader, keyLabel, parseAmount } from './trader.ts';
+import { HalfwayError, type Progress, type SwapPlan, TradeError, type Trader, keyLabel, parseAmount } from './trader.ts';
+import { tokenFlows } from './ledger.ts';
 import { sleep } from '../timers.ts';
-import { sendAndWait } from './tx.ts';
+import { minedOf, sendAndWait } from './tx.ts';
 import {
   type Candle,
   GECKO_MAX_CANDLES,
@@ -561,6 +562,13 @@ interface StepContext {
 }
 
 /** What a bot would do: worked out with the prices of now, sent by `run`. */
+/** The transactions of a swap, kept before each goes out. */
+type KeptSwap = Pick<NonNullable<BotInFlight['swap']>, 'first' | 'last' | 'nonce'>;
+const HALF_TEXT = 'Der erste von zwei Schritten ist durch, der zweite nicht. Der Token dazwischen liegt im Wallet; tausche ihn im Reiter Swap weiter.';
+
+/** Keeps what a swap's transactions are before they go out, so that a bot whose app ended knows what became of them. */
+type KeepSigned = (swap: (SolanaSigned & { amountIn: bigint }) | { plan: SwapPlan; change?: (hashes: KeptSwap) => void }) => void;
+
 interface BotPlan {
   chainId: string;
   /** "50 USDC → WETH kaufen". */
@@ -575,7 +583,7 @@ interface BotPlan {
   urgent?: boolean;
   /** Buys the gas coin: it may run while the open rebalances of the chain wait for exactly that. */
   buysGas?: boolean;
-  run(progress: Progress, signed: (swap: SolanaSigned & { amountIn: bigint }) => void): Promise<{ text: string; usd?: number; hash?: string }>;
+  run(progress: Progress, signed: KeepSigned): Promise<{ text: string; usd?: number; hash?: string }>;
   /** After it ran (or was only worked out in the mode "test"): the bot's schedule and counters move on. */
   after?(outcome: 'done' | 'tested'): void;
   /** A part of a basket: its token (kept with the action under way); one message at the end tells of all parts. */
@@ -626,7 +634,7 @@ interface BotSwap {
   /** What the swap would bring now. */
   quoteOut: bigint;
   lines: string[];
-  run(progress: Progress, signed: (swap: SolanaSigned & { amountIn: bigint }) => void): Promise<{ text: string; hash: string; received: bigint }>;
+  run(progress: Progress, signed: KeepSigned): Promise<{ text: string; hash: string; received: bigint }>;
 }
 
 /** What a buy of a savings plan or a price order would cost now, for its form: nothing is sent. */
@@ -3292,6 +3300,30 @@ export class BotRunner {
       }
       const { chainId } = reward;
       if (this.engine().chainBusy(chainId)) continue;
+      if (reward.sent) {
+        // its swap went out and the app ended (or got no confirmation): never a second one before its end is known
+        const { how, receipt } = await this.becameOf(chainId, reward.sent, reward.sent.at, now);
+        if (how === 'open') continue;
+        const { amount: sold, title, at } = reward.sent;
+        delete reward.sent;
+        if (how === 'through') {
+          acted = true;
+          recordAction(state, { at: now, test: false, ok: true, text: `„${title}“ ging durch (die App wurde vor der Bestätigung beendet).`, usd: reward.price !== undefined ? toNumber(BigInt(sold), reward.decimals) * reward.price : undefined, chainId, hash: receipt!.hash });
+          this.hooks.history.add({ at, chainId, kind: 'swap', title, detail: BOT_KIND_NAMES.harvest, hash: receipt!.hash, status: 'ok' });
+          const left = BigInt(reward.amount) - BigInt(sold);
+          if (left <= 0n) {
+            drop();
+            continue;
+          }
+          reward.amount = left.toString();
+        } else if (how === 'half' || how === 'unclear') {
+          const text = `„${title}“: ${how === 'half' ? HALF_TEXT : 'Unklar, ob der Tausch durchging. Bitte im Verlauf der Wallet nachsehen; der Bot tauscht ihn nicht noch einmal.'}`;
+          recordAction(state, { at: now, test: false, ok: false, text, chainId });
+          this.tell(bot, text);
+          drop();
+          continue;
+        }
+      }
       const balance = await this.balance(chainId, reward.token);
       let amount = BigInt(reward.amount) < balance ? BigInt(reward.amount) : balance;
       const meta: TokenMeta = { token: reward.token, address: reward.token, symbol: reward.symbol, decimals: reward.decimals };
@@ -3334,12 +3366,19 @@ export class BotRunner {
       }
       let result: Awaited<ReturnType<BotRunner['swap']>>;
       try {
-        result = await this.swap(plan, BOT_KIND_NAMES.harvest, progress);
+        result = await this.swap(plan, BOT_KIND_NAMES.harvest, progress, (kept) => {
+          if (!('plan' in kept)) return;
+          reward.sent ??= { at: Date.now(), first: [], last: [], amount: plan.amountIn.toString(), title: `${formatAmount(plan.amountIn, plan.tokenIn.decimals)} ${plan.symbolIn} → ${plan.symbolOut}` };
+          kept.change?.(reward.sent);
+          this.saveState(bot.id, state);
+        });
+        delete reward.sent;
       } catch (error) {
+        // (without a confirmation, or half done, it stays: the next look finds out)
+        if (!/Keine Bestätigung/.test(errorText(error)) && !(error instanceof HalfwayError)) delete reward.sent;
         // a swap that keeps failing (reverts, no route at the moment of sending) leaves the reward in the wallet after
-        // a few tries, like one without a route (else the bot fails on it until it switches off); one without a
-        // confirmation may have gone through: the balance at the next try tells
-        if (reward.tries >= MAX_SWAP_TRIES && !/Keine Bestätigung/.test(errorText(error))) drop(`${reward.symbol} lässt sich nicht tauschen (${shortError(error)}): bleibt im Wallet.`);
+        // a few tries, like one without a route (else the bot fails on it until it switches off)
+        if (reward.tries >= MAX_SWAP_TRIES && !reward.sent) drop(`${reward.symbol} lässt sich nicht tauschen (${shortError(error)}): bleibt im Wallet.`);
         throw error;
       }
       const usdValue = price !== undefined ? toNumber(plan.amountIn, reward.decimals) * price : undefined;
@@ -3723,16 +3762,10 @@ export class BotRunner {
         ],
         usd,
         limited: true,
-        run: async (progress) => {
+        run: async (progress, signed) => {
           const gas = (await this.gasUsd(chainId, SWAP_GAS).catch(() => undefined)) ?? 0;
-          const result = await this.swap(plan, BOT_KIND_NAMES.trader, progress);
-          const tokens = toNumber(result.received, plan.tokenOut.decimals);
-          const at = Date.now();
-          state.trade = undefined;
-          state.holding = { amount: result.received.toString(), decimals: plan.tokenOut.decimals, usd: usd + gas, at };
-          openPosition(learner, decision, tokens > 0 ? usd / tokens : price, at, true);
-          state.watchPrice = true;
-          this.saveLearner(bot.id, learner);
+          const result = await this.swap(plan, BOT_KIND_NAMES.trader, progress, signed);
+          this.bookEntry(bot, state, learner, decision, result.received, plan.tokenOut.decimals, usd, gas, price);
           return { text: `Kauf: ${result.text}`, usd, hash: result.hash };
         },
         after: (outcome) => {
@@ -3775,27 +3808,11 @@ export class BotRunner {
       // it sells only what it bought itself; a stop must not wait for the limits of the day or for cheaper gas
       limited: false,
       urgent: reason === 'stop' || reason === 'trail',
-      run: async (progress) => {
+      run: async (progress, signed) => {
         const gas = (await this.gasUsd(chainId, SWAP_GAS).catch(() => undefined)) ?? 0;
-        const result = await this.swap(plan, BOT_KIND_NAMES.trader, progress);
+        const result = await this.swap(plan, BOT_KIND_NAMES.trader, progress, signed);
         const usdOut = toNumber(result.received, quoteMeta.decimals) * stable;
-        // the share of the holding sold (all of it, unless the wallet held less)
-        const cost = holding.usd * (want > 0n ? Number(amount) / Number(want) : 1);
-        const profit = usdOut - gas - cost;
-        const ret = cost > 0 ? profit / cost : 0;
-        const tokens = toNumber(amount, meta.decimals);
-        const at = Date.now();
-        state.trade = undefined;
-        state.holding = undefined;
-        this.addProfit(bot, state, profit);
-        if (learner?.position) {
-          const level = learner.level;
-          closePosition(learner, tokens > 0 ? usdOut / tokens : (price ?? learner.position.entry), reason, at, traderOptions(bot, at), ret);
-          this.curvePoint(state, learner, at);
-          if (learner.level !== level) this.levelChanged(bot, state, learner, level, at);
-          state.watchPrice = Boolean(learner.position);
-          this.saveLearner(bot.id, learner);
-        }
+        const { profit, ret } = this.bookExit(bot, state, learner, reason, amount, usdOut, gas, price);
         return { text: `Verkauf: ${result.text} · ${signedPercent(ret)} (${signedDollars(profit)})`, usd: usdOut, hash: result.hash };
       },
       after: (outcome) => {
@@ -3803,6 +3820,41 @@ export class BotRunner {
         if (outcome === 'tested') close(price ?? holding.usd / Math.max(1e-18, toNumber(want, meta.decimals)), `Testmodus: ${meta.symbol} bleibt im Wallet, der Bot verwaltet es nicht mehr`);
       },
     });
+  }
+
+  /** A buy with real money: held from now on, the learner's position runs at its price. */
+  private bookEntry(bot: TraderBot, state: BotState, learner: LearnerState, decision: EnterDecision, received: bigint, decimals: number, usd: number, gas: number, price: number): void {
+    const tokens = toNumber(received, decimals);
+    const at = Date.now();
+    state.trade = undefined;
+    state.holding = { amount: received.toString(), decimals, usd: usd + gas, at };
+    openPosition(learner, decision, tokens > 0 ? usd / tokens : price, at, true);
+    state.watchPrice = true;
+    this.saveLearner(bot.id, learner);
+  }
+
+  /** A sale with real money: its result goes into the capital, the learner learns from it. */
+  private bookExit(bot: TraderBot, state: BotState, learner: LearnerState | undefined, reason: string, amount: bigint, usdOut: number, gas: number, price: number | undefined): { profit: number; ret: number } {
+    const holding = state.holding!;
+    const want = BigInt(holding.amount);
+    // the share of the holding sold (all of it, unless the wallet held less)
+    const cost = holding.usd * (want > 0n ? Number(amount) / Number(want) : 1);
+    const profit = usdOut - gas - cost;
+    const ret = cost > 0 ? profit / cost : 0;
+    const tokens = toNumber(amount, holding.decimals);
+    const at = Date.now();
+    state.trade = undefined;
+    state.holding = undefined;
+    this.addProfit(bot, state, profit);
+    if (learner?.position) {
+      const level = learner.level;
+      closePosition(learner, tokens > 0 ? usdOut / tokens : (price ?? learner.position.entry), reason, at, traderOptions(bot, at), ret);
+      this.curvePoint(state, learner, at);
+      if (learner.level !== level) this.levelChanged(bot, state, learner, level, at);
+      state.watchPrice = Boolean(learner.position);
+      this.saveLearner(bot.id, learner);
+    }
+    return { profit, ret };
   }
 
   /** The result of a trade with real money changes the capital (and the bot's total). */
@@ -5392,6 +5444,29 @@ export class BotRunner {
     this.tell(bot, text);
   }
 
+  /** A coin bought: into the book, its stablecoin out of it. */
+  private bookPortfolioBuy(book: PortfolioBook, chainId: string, buy: Omit<NonNullable<BotInFlight['buy']>, 'before'>, got: bigint, gas: number, at: number): void {
+    const holding: PortfolioHolding = book.holdings[buy.coin] ?? { chainId, token: buy.token, symbol: buy.symbol, amount: '0', decimals: buy.decimals, usd: 0, at };
+    holding.amount = (BigInt(holding.amount) + got).toString();
+    holding.usd += buy.usd + gas;
+    if (buy.price !== undefined) holding.price = buy.price;
+    book.holdings[buy.coin] = holding;
+    this.debitSpot(book, chainId, buy.stable, buy.usd);
+  }
+
+  /** A coin (or a part of it) sold: out of the book, the money into its stablecoin. Returns the profit. */
+  private bookPortfolioSale(bot: PortfolioBot, state: BotState, book: PortfolioBook, coin: string, amount: bigint, usdOut: number, gas: number, stable: string | undefined): number {
+    const holding = book.holdings[coin];
+    if (!holding) return 0;
+    const held = BigInt(holding.amount);
+    const cost = holding.usd * (held > 0n ? Number(amount) / Number(held) : 1);
+    const profit = usdOut - gas - cost;
+    this.addPortfolioProfit(bot, state, profit);
+    this.takeOut(book, coin, amount, cost);
+    this.creditSpot(bot, book, holding.chainId, stable, usdOut);
+    return profit;
+  }
+
   /** Lowers a holding by what was sold (and its cost); an emptied holding goes. */
   private takeOut(book: PortfolioBook, coin: string, amount: bigint, cost: number): void {
     const holding = book.holdings[coin];
@@ -5436,15 +5511,12 @@ export class BotRunner {
       // it sells only what it bought itself; the kill switch must not wait for the limits or for cheaper gas
       limited: false,
       urgent: Boolean(book.halted),
-      run: async (progress) => {
+      run: async (progress, signed) => {
         const gas = (await this.gasUsd(chainId, SWAP_GAS).catch(() => undefined)) ?? 0;
-        const result = await this.swap(plan, BOT_KIND_NAMES.portfolio, progress);
+        if (state.inFlight) state.inFlight.sell = { coin: move.coin, stable: stable.address!, decimals: stable.decimals };
+        const result = await this.swap(plan, BOT_KIND_NAMES.portfolio, progress, signed);
         const usdOut = toNumber(result.received, stable.decimals);
-        const cost = holding.usd * (held > 0n ? Number(amount) / Number(held) : 1);
-        const profit = usdOut - gas - cost;
-        this.addPortfolioProfit(bot, state, profit);
-        this.takeOut(book, move.coin, amount, cost);
-        this.creditSpot(bot, book, chainId, stable.address, usdOut);
+        const profit = this.bookPortfolioSale(bot, state, book, move.coin, amount, usdOut, gas, stable.address);
         return { text: `Verkauf ${move.coin}: ${result.text} · ${signedDollars(profit)}`, usd: usdOut, hash: result.hash };
       },
     });
@@ -5480,7 +5552,7 @@ export class BotRunner {
       lines: [`Kapital ${dollarText(book.equityUsd ?? portfolioCapital(bot, state).capital)}, Anteil von ${move.coin} ${percentText(100 * (book.signals?.find((signal) => signal.coin === move.coin)?.slot ?? 1 / bot.coins.length))} (gleich verteilt wären es ${percentText(100 / bot.coins.length)}).`, ...swapLines(plan)],
       usd,
       limited: true,
-      run: async (progress) => {
+      run: async (progress, signed) => {
         const gas = (await this.gasUsd(chainId, SWAP_GAS).catch(() => undefined)) ?? 0;
         // what the wallet holds of the coin before: an answer lost after the swap is taken into the book from it
         if (state.inFlight) {
@@ -5488,13 +5560,8 @@ export class BotRunner {
           state.inFlight.buy = { coin: move.coin, token: meta.address!, symbol: meta.symbol, decimals: meta.decimals, before: before.toString(), usd, price, stable: stable.address! };
           this.saveState(bot.id, state);
         }
-        const result = await this.swap(plan, BOT_KIND_NAMES.portfolio, progress);
-        const holding: PortfolioHolding = book.holdings[move.coin] ?? { chainId, token: meta.address!, symbol: meta.symbol, amount: '0', decimals: meta.decimals, usd: 0, at: Date.now() };
-        holding.amount = (BigInt(holding.amount) + result.received).toString();
-        holding.usd += usd + gas;
-        if (price !== undefined) holding.price = price;
-        book.holdings[move.coin] = holding;
-        this.debitSpot(book, chainId, stable.address, usd);
+        const result = await this.swap(plan, BOT_KIND_NAMES.portfolio, progress, signed);
+        this.bookPortfolioBuy(book, chainId, { coin: move.coin, token: meta.address!, symbol: meta.symbol, decimals: meta.decimals, usd, price, stable: stable.address! }, result.received, gas, Date.now());
         return { text: `Kauf ${move.coin}: ${result.text}`, usd, hash: result.hash };
       },
     });
@@ -5975,6 +6042,14 @@ export class BotRunner {
     this.planRuns++;
     try {
       done = await plan.run(ctx.progress ?? (() => undefined), (sent) => {
+        if ('plan' in sent) {
+          if (!state.inFlight) return;
+          const { amountIn, quoteOut, nativeOut, tokenOut } = sent.plan;
+          state.inFlight.swap ??= { first: [], last: [], amountIn: amountIn.toString(), expected: quoteOut.toString(), ...(nativeOut ? {} : { tokenOut: tokenOut.address }) };
+          sent.change?.(state.inFlight.swap);
+          this.saveState(bot.id, state);
+          return;
+        }
         // Solana has no nonce: the signature is kept before the transaction goes out
         state.inFlight = {
           at: now,
@@ -5989,6 +6064,13 @@ export class BotRunner {
         this.saveState(bot.id, state);
       });
     } catch (error) {
+      const flight = state.inFlight;
+      if (error instanceof HalfwayError && flight) {
+        // the first of two swaps is through: doing both again would spend twice
+        state.inFlight = undefined;
+        this.bookUnclear(bot, state, flight, error.message, now);
+        return;
+      }
       // a clear failure (refused, reverted, nothing sent) is booked as one; only "no confirmation" leaves it open
       if (!/Keine Bestätigung/.test(errorText(error))) state.inFlight = undefined;
       throw error;
@@ -6017,26 +6099,56 @@ export class BotRunner {
   private async settleInFlight(bot: BotSettings, state: BotState, now: number): Promise<boolean> {
     const flight = state.inFlight!;
     if (flight.solana) return this.settleSolana(bot, state, flight, flight.solana, now);
-    const provider = this.hooks.wallet.provider(flight.chainId);
-    const address = this.engine().address;
-    let latest: number;
-    let pending: number;
-    try {
-      [latest, pending] = await Promise.all([provider.getTransactionCount(address, 'latest'), provider.getTransactionCount(address, 'pending')]);
-    } catch {
-      state.note = `Prüft, ob „${flight.title}“ durchging: ${chainLabel(flight.chainId)} antwortet gerade nicht.`;
-      state.retryAt = now + 60_000;
-      return false;
-    }
-    if (pending > latest && now - flight.at < 30 * 60_000) {
-      state.note = `Wartet auf eine offene Transaktion der Wallet auf ${chainLabel(flight.chainId)} (von „${flight.title}“?).`;
-      state.retryAt = now + 60_000;
-      return false;
-    }
-    state.inFlight = undefined;
-    if (latest <= flight.nonce) {
-      this.log(bot, 'info', `„${flight.title}“ ging nicht raus (die App endete, bevor etwas gesendet war); der Bot macht normal weiter.`);
-      return true;
+    const { swap } = flight;
+    const waits = `Wartet auf eine offene Transaktion der Wallet auf ${chainLabel(flight.chainId)} (von „${flight.title}“?).`;
+    if (swap) {
+      let became: Awaited<ReturnType<BotRunner['becameOf']>>;
+      try {
+        became = await this.becameOf(flight.chainId, swap, flight.at, now);
+      } catch {
+        state.note = `Prüft, ob „${flight.title}“ durchging: ${chainLabel(flight.chainId)} antwortet gerade nicht.`;
+        state.retryAt = now + 60_000;
+        return false;
+      }
+      if (became.how === 'open') {
+        state.note = waits;
+        state.retryAt = now + 60_000;
+        return false;
+      }
+      if (became.receipt) {
+        const got = swap.tokenOut ? tokenFlows(became.receipt, this.engine().address).get(getAddress(swap.tokenOut)) : undefined;
+        await this.bookSettled(bot, state, flight, BigInt(swap.amountIn), got !== undefined && got > 0n ? got : BigInt(swap.expected), now);
+        return this.tellSettled(bot, state, flight, became.receipt.hash, now);
+      }
+      state.inFlight = undefined;
+      if (became.how === 'half') return this.bookUnclear(bot, state, flight, `„${flight.title}“: ${HALF_TEXT} Es zählt fürs Tageslimit.`, now);
+      if (became.how !== 'unclear') {
+        const why = became.how === 'failed' ? 'ist auf der Chain gescheitert (bezahlt wurde nur das Gas)' : 'ging nicht raus (die App endete, bevor er gesendet war)';
+        this.log(bot, 'info', `„${flight.title}“ ${why}; der Bot macht normal weiter.`);
+        return true;
+      }
+    } else {
+      const provider = this.hooks.wallet.provider(flight.chainId);
+      const { address } = this.engine();
+      let latest: number;
+      let pending: number;
+      try {
+        [latest, pending] = await Promise.all([provider.getTransactionCount(address, 'latest'), provider.getTransactionCount(address, 'pending')]);
+      } catch {
+        state.note = `Prüft, ob „${flight.title}“ durchging: ${chainLabel(flight.chainId)} antwortet gerade nicht.`;
+        state.retryAt = now + 60_000;
+        return false;
+      }
+      if (pending > latest && now - flight.at < 30 * 60_000) {
+        state.note = waits;
+        state.retryAt = now + 60_000;
+        return false;
+      }
+      state.inFlight = undefined;
+      if (latest <= flight.nonce) {
+        this.log(bot, 'info', `„${flight.title}“ ging nicht raus (die App endete, bevor etwas gesendet war); der Bot macht normal weiter.`);
+        return true;
+      }
     }
     const buy = flight.buy;
     if (bot.kind === 'portfolio' && buy && state.portfolio && !state.portfolio.paper) {
@@ -6047,13 +6159,7 @@ export class BotRunner {
       let got = have === undefined ? 0n : have - BigInt(buy.before);
       if (expected !== undefined && got > expected) got = expected;
       if (got > 0n) {
-        const book = state.portfolio;
-        const holding: PortfolioHolding = book.holdings[buy.coin] ?? { chainId: flight.chainId, token: buy.token, symbol: buy.symbol, amount: '0', decimals: buy.decimals, usd: 0, at: flight.at };
-        holding.amount = (BigInt(holding.amount) + got).toString();
-        holding.usd += buy.usd;
-        if (buy.price !== undefined) holding.price = buy.price;
-        book.holdings[buy.coin] = holding;
-        this.debitSpot(book, flight.chainId, buy.stable, buy.usd);
+        this.bookPortfolioBuy(state.portfolio, flight.chainId, buy, got, 0, flight.at);
         const taken = `„${flight.title}“ ging durch, die Bestätigung kam nicht an: ${formatAmount(got, buy.decimals)} ${buy.symbol} sind neu im Wallet und im Buch des Bots.`;
         // (a successful action counts for the limits in recordAction)
         recordAction(state, { at: now, test: false, ok: true, text: taken, usd: buy.usd, chainId: flight.chainId });
@@ -6061,7 +6167,14 @@ export class BotRunner {
         return true;
       }
     }
-    const text = `Unklar, ob „${flight.title}“ ausgeführt wurde (die App wurde dabei beendet oder bekam keine Bestätigung). Bitte im Verlauf der Wallet nachsehen; es zählt fürs Tageslimit.`;
+    return this.bookUnclear(bot, state, flight, `Unklar, ob „${flight.title}“ ausgeführt wurde (die App wurde dabei beendet oder bekam keine Bestätigung). Bitte im Verlauf der Wallet nachsehen; es zählt fürs Tageslimit.`, now);
+  }
+
+  /**
+   * An action that went out, but not as planned or without anyone knowing its end: it counts as if it went through, the
+   * user is told, and the bot does not do it again at once. Returns whether the bot may go on now.
+   */
+  private bookUnclear(bot: BotSettings, state: BotState, flight: BotInFlight, text: string, now: number): boolean {
     recordAction(state, { at: now, test: false, ok: false, text, usd: flight.usd, chainId: flight.chainId });
     // as if it went out: the limits of the day count it
     if (flight.limited) {
@@ -6084,7 +6197,7 @@ export class BotRunner {
     if (part) {
       // the other parts of the basket go on; this one is not bought a second time
       part.state = 'unknown';
-      part.why = 'unklar, ob der Tausch durchging';
+      part.why = /Schritt/.test(text) ? 'nur der erste von zwei Schritten ging durch' : 'unklar, ob der Tausch durchging';
       return true;
     }
     if (bot.kind === 'dca') {
@@ -6094,6 +6207,74 @@ export class BotRunner {
       state.retryAt = now + 30 * 60_000;
       state.note = text;
     }
+    return false;
+  }
+
+  /**
+   * What became of a swap whose transactions were kept before they went out: by their receipts, else by the wallet's
+   * numbers (`nonce`: of the last of them). "never": none of them went out, at most an approval did. "half": the first
+   * of two swaps is through, the second is not. "open": it may still come. No answer of the chain is thrown.
+   */
+  private async becameOf(chainId: string, swap: KeptSwap, at: number, now: number): Promise<{ how: 'through' | 'half' | 'failed' | 'open' | 'never' | 'unclear'; receipt?: TransactionReceipt }> {
+    const provider = this.hooks.wallet.provider(chainId);
+    const { address } = this.engine();
+    const [last, first, latest, pending] = await Promise.all([
+      minedOf(provider, swap.last),
+      minedOf(provider, swap.first),
+      provider.getTransactionCount(address, 'latest'),
+      provider.getTransactionCount(address, 'pending'),
+    ]);
+    if (last?.status === 1) return { how: 'through', receipt: last };
+    const begun = first?.status === 1;
+    if (begun && (last || !swap.last.length)) return { how: 'half' };
+    if (last || (first && !begun)) return { how: 'failed' };
+    if (pending > latest && now - at < 30 * 60_000) return { how: 'open' };
+    if (swap.nonce === undefined || latest <= swap.nonce) return { how: begun ? 'half' : 'never' };
+    // (its number is used up, but no receipt: the node may not know the newest block yet)
+    return { how: now - at < 2 * 60_000 ? 'open' : 'unclear' };
+  }
+
+  /** Books a swap found out later as the bot would have done at once. */
+  private async bookSettled(bot: BotSettings, state: BotState, flight: BotInFlight, amountIn: bigint, received: bigint, now: number): Promise<void> {
+    if (bot.kind === 'dca' && flight.part) {
+      const [inMeta, outMeta] = await Promise.all([this.meta(bot.chainId, bot.tokenIn), this.meta(bot.chainId, flight.part)]);
+      this.bookPart(state, inMeta, outMeta, amountIn, received, flight.usd);
+      const part = state.run?.parts.find((entry) => entry.token.toLowerCase() === flight.part!.toLowerCase());
+      if (part) Object.assign(part, { state: 'done', got: shownAmount(received, outMeta) });
+    } else if (bot.kind === 'dca') {
+      const [inMeta, outMeta] = await Promise.all([this.meta(bot.chainId, bot.tokenIn), this.meta(bot.chainId, bot.tokenOut)]);
+      this.bookBuy(state, inMeta, outMeta, amountIn, received, flight.usd);
+      // an extra run ("Jetzt prüfen") left the planned turn where it is
+      if ((state.nextAt ?? 0) <= now) state.nextAt = nextSchedule(state.nextAt ?? flight.at, bot.everyHours, now);
+    } else if (bot.kind === 'order') {
+      const inMeta = await this.meta(bot.chainId, isSell(bot.type) ? bot.token : bot.quote);
+      const shown = shownAmount(amountIn, inMeta);
+      this.bookOrder(state, inMeta, amountIn, flight.usd !== undefined && shown > 0 ? (flight.usd / shown) * (inMeta.multiplier ?? 1) : undefined);
+    } else if (bot.kind === 'portfolio' && state.portfolio) {
+      const gas = (await this.gasUsd(flight.chainId, SWAP_GAS).catch(() => undefined)) ?? 0;
+      if (flight.buy) this.bookPortfolioBuy(state.portfolio, flight.chainId, flight.buy, received, gas, flight.at);
+      else if (flight.sell) this.bookPortfolioSale(bot, state, state.portfolio, flight.sell.coin, amountIn, toNumber(received, flight.sell.decimals), gas, flight.sell.stable);
+    } else if (bot.kind === 'trader' && state.trade) {
+      const learner = this.learner(bot.id);
+      const [meta, quoteMeta, quotePrice, gas] = await Promise.all([this.meta(bot.chainId, bot.token), this.meta(bot.chainId, bot.quote), this.usd(bot.chainId, bot.quote).catch(() => undefined), this.gasUsd(flight.chainId, SWAP_GAS).catch(() => undefined)]);
+      const { decision, reason } = state.trade;
+      if (state.trade.action === 'exit') {
+        if (state.holding) this.bookExit(bot, state, learner, reason ?? 'signal', amountIn, toNumber(received, quoteMeta.decimals) * (quotePrice ?? 1), gas ?? 0, undefined);
+      } else if (learner && decision) this.bookEntry(bot, state, learner, decision, received, meta.decimals, flight.usd ?? toNumber(amountIn, quoteMeta.decimals), gas ?? 0, 0);
+    }
+  }
+
+  private tellSettled(bot: BotSettings, state: BotState, flight: BotInFlight, hash: string, now: number): boolean {
+    state.inFlight = undefined;
+    // it worked: the missing confirmation was no failure
+    state.failures = 0;
+    state.lastError = undefined;
+    const text = `„${flight.title}“ ging durch (die App wurde vor der Bestätigung beendet).`;
+    recordAction(state, { at: now, test: false, ok: true, text, usd: flight.usd, chainId: flight.chainId, hash });
+    this.hooks.history.add({ at: flight.at, chainId: flight.chainId, kind: 'swap', title: flight.title, detail: BOT_KIND_NAMES[bot.kind], hash, status: 'ok' });
+    state.note = text;
+    this.tell(bot, text);
+    // booked: the next look is a new one
     return false;
   }
 
@@ -6119,32 +6300,12 @@ export class BotRunner {
       this.log(bot, 'info', `„${flight.title}“ wurde nicht ausgeführt (abgelaufen oder gescheitert); der Bot macht normal weiter.`);
       return true;
     }
-    if (bot.kind === 'dca' && flight.part) {
-      const [inMeta, outMeta] = await Promise.all([this.meta(bot.chainId, bot.tokenIn), this.meta(bot.chainId, flight.part)]);
-      this.bookPart(state, inMeta, outMeta, BigInt(sent.amountIn), BigInt(sent.received), flight.usd);
-      const part = state.run?.parts.find((entry) => entry.token.toLowerCase() === flight.part!.toLowerCase());
-      if (part) Object.assign(part, { state: 'done', got: shownAmount(BigInt(sent.received), outMeta) });
-    } else if (bot.kind === 'dca') {
-      const [inMeta, outMeta] = await Promise.all([this.meta(bot.chainId, bot.tokenIn), this.meta(bot.chainId, bot.tokenOut)]);
-      this.bookBuy(state, inMeta, outMeta, BigInt(sent.amountIn), BigInt(sent.received), flight.usd);
-      // an extra run ("Jetzt prüfen") left the planned turn where it is
-      if ((state.nextAt ?? 0) <= now) state.nextAt = nextSchedule(state.nextAt ?? flight.at, bot.everyHours, now);
-    } else if (bot.kind === 'order') {
-      const inMeta = await this.meta(bot.chainId, isSell(bot.type) ? bot.token : bot.quote);
-      const shown = shownAmount(BigInt(sent.amountIn), inMeta);
-      this.bookOrder(state, inMeta, BigInt(sent.amountIn), flight.usd !== undefined && shown > 0 ? (flight.usd / shown) * (inMeta.multiplier ?? 1) : undefined);
-    } else if (bot.kind === 'yield') {
+    if (bot.kind === 'yield') {
       const lend = await this.solana().lend().then((list) => list.find((entry) => entry.asset === bot.token), () => undefined);
       if (!lend) return wait(`„${flight.title}“ ging durch; der Bot wartet auf Jupiters Angaben, um es zu buchen.`);
       this.bookSolanaLend(state, lend, BigInt(sent.received), flight.usd ?? 0);
-    }
-    state.inFlight = undefined;
-    const text = `„${flight.title}“ ging durch (die App wurde vor der Bestätigung beendet).`;
-    recordAction(state, { at: now, test: false, ok: true, text, usd: flight.usd, chainId: flight.chainId, hash: sent.signature });
-    state.note = text;
-    this.tell(bot, text);
-    // booked: the next look is a new one
-    return false;
+    } else await this.bookSettled(bot, state, flight, BigInt(sent.amountIn), BigInt(sent.received), now);
+    return this.tellSettled(bot, state, flight, sent.signature, now);
   }
 
   /** The Solana wallet for a savings plan or price order there. */
@@ -6180,7 +6341,7 @@ export class BotRunner {
   ): Promise<BotSwap> {
     if (chainId !== SOLANA_RELAY_ID) {
       const plan = await this.planSwap(chainId, tokenIn, tokenOut, amount, slippagePercent, usdIn, usdOut, onShortage);
-      return { amountIn: plan.amountIn, quoteOut: plan.quoteOut, lines: swapLines(plan), run: (progress) => this.swap(plan, botName, progress) };
+      return { amountIn: plan.amountIn, quoteOut: plan.quoteOut, lines: swapLines(plan), run: (progress, signed) => this.swap(plan, botName, progress, signed) };
     }
     const solana = this.solana();
     let plan: SolanaSwapPlan;
@@ -6321,11 +6482,24 @@ export class BotRunner {
     }
   }
 
-  /** Sends a swap and writes it into the wallet's history. */
-  private async swap(plan: SwapPlan, botName: string, progress: Progress): Promise<{ text: string; hash: string; received: bigint }> {
-    const result = await this.hooks.trader.swap(plan, progress);
-    const text = `${formatAmount(plan.amountIn, plan.tokenIn.decimals)} ${plan.symbolIn} → ${formatAmount(result.received, plan.tokenOut.decimals)} ${plan.symbolOut} (${plan.wayLabel})`;
-    this.hooks.history.add({ at: Date.now(), chainId: plan.chainId, kind: 'swap', title: text, detail: `${botName} · ${plan.wayLabel}`, hash: result.swapHash, status: 'ok' });
+  /** Sends a swap and writes it into the wallet's history. `keep`: its transactions, before each goes out. */
+  private async swap(plan: SwapPlan, botName: string, progress: Progress, keep?: KeepSigned): Promise<{ text: string; hash: string; received: bigint }> {
+    // (from now on: no hash kept means that no swap went out)
+    keep?.({ plan });
+    const result = await this.hooks.trader.swap(plan, progress, {
+      signed: (hash, step, nonce) =>
+        keep?.({
+          plan,
+          change: (hashes) => {
+            hashes[step].push(hash);
+            hashes.nonce = nonce;
+          },
+        }),
+      refused: (hash, step) => keep?.({ plan, change: (hashes) => void (hashes[step] = hashes[step].filter((each) => each !== hash)) }),
+    });
+    const title = `${formatAmount(plan.amountIn, plan.tokenIn.decimals)} ${plan.symbolIn} → ${formatAmount(result.received, plan.tokenOut.decimals)} ${plan.symbolOut} (${plan.wayLabel})`;
+    this.hooks.history.add({ at: Date.now(), chainId: plan.chainId, kind: 'swap', title, detail: `${botName} · ${plan.wayLabel}`, hash: result.swapHash, status: 'ok' });
+    const text = result.note ? `${title}. ${result.note}` : title;
     return { text, hash: result.swapHash, received: result.received };
   }
 
