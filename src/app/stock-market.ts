@@ -10,6 +10,7 @@
 // And once a day it asks for the funds, metals and baskets of the catalog that had no pool when it was made: a pool can
 // open any day (on 23.12.2026 five of about 900 had got one, CETES on Base with 92,000 $). The others are read by
 // rwa-market.ts.
+import { savedPairs } from '../saved.ts';
 import { COINBASE_CHAIN, COINBASE_LAST_NUMBER, coinbaseTokenAddress, newestCoinbaseNumber } from '../coinbase-tokens.ts';
 import { type RwaLive, type RwaToken, RWA_LIVE_MIN_USD, RWA_SOLANA, RWA_TOKENS, parseRwaLive, rwaKey, rwaLiveUrls, rwaTokenAt } from '../rwa.ts';
 import { type PoolSide, bestPools, withReserves } from '../screener.ts';
@@ -199,7 +200,7 @@ export class StockMarket {
     try {
       const saved = JSON.parse(platform.storage.get(STORAGE_KEY) ?? 'null') as Saved | null;
       if (saved && Array.isArray(saved.live) && typeof saved.updatedAt === 'number') {
-        this.live = new Map(saved.live);
+        this.live = new Map(savedPairs<RwaLive>(saved.live, { liquidityUsd: 'number' }));
         this.updatedAt = saved.updatedAt;
         this.lastNumber = Math.max(COINBASE_LAST_NUMBER, saved.lastNumber ?? 0);
         this.searchedAt = saved.searchedAt;

@@ -1,6 +1,7 @@
 // Runs the rebalancer for every position of the app, one after the other. The positions can be on several chains;
 // each chain has its own connection and its own nonce sequence of the one wallet.
 // A cycle is one pass over all positions; the host (Android alarms or a timer) decides when the next one runs.
+import { savedEntries } from '../saved.ts';
 import { Contract, type JsonRpcApiProvider, Wallet, ZeroAddress, formatEther, getAddress, parseEther } from 'ethers';
 import { ERC20_ABI, V4_POSITION_MANAGER_ABI } from '../abis.ts';
 import { dexAdapter, factoryOf } from '../dex-adapter.ts';
@@ -100,7 +101,7 @@ export class LogBuffer {
     }
     if (text) {
       try {
-        this.entries = (JSON.parse(text) as LogEntry[]).slice(-max);
+        this.entries = savedEntries<LogEntry>(JSON.parse(text), { id: 'number', at: 'number', level: 'string', text: 'string' }).slice(-max);
         this.nextId = (this.entries[this.entries.length - 1]?.id ?? 0) + 1;
       } catch {
         this.entries = [];
@@ -1618,9 +1619,9 @@ export class Engine {
       // bot not loaded (no network, error at start): what is saved
       try {
         const text = this.opts.platform.storage.get(stateKey(slot.settings.id));
-        const saved = text ? (JSON.parse(text) as { stats?: Stats; history?: HistoryEntry[] }) : {};
+        const saved = text ? (JSON.parse(text) as { stats?: Stats; history?: HistoryEntry[] } | null) ?? {} : {};
         stats = saved.stats?.samples?.length ? closeRecord(saved.stats) : undefined;
-        history = (saved.history ?? [])
+        history = savedEntries<HistoryEntry>(saved.history, { at: 'number' })
           .slice(-30)
           .reverse()
           .map((entry) => ({ kind: entry.kind ?? 'rebalance', at: entry.at, oldTokenId: entry.oldTokenId, newTokenId: entry.newTokenId, manual: entry.manual ?? false, staking: entry.staking }));
@@ -1977,8 +1978,7 @@ function loadRemoved(storage: KeyValueStorage, key: string): RemovedPosition[] {
 
 function loadEnded(storage: KeyValueStorage): EndedPosition[] {
   try {
-    const parsed = JSON.parse(storage.get(ENDED_KEY) ?? '[]') as unknown;
-    return Array.isArray(parsed) ? (parsed as EndedPosition[]) : [];
+    return savedEntries<EndedPosition>(JSON.parse(storage.get(ENDED_KEY) ?? '[]'), { id: 'string', chainId: 'string', label: 'string', addedAt: 'number', endedAt: 'number', reason: 'string', history: 'list' });
   } catch {
     return [];
   }

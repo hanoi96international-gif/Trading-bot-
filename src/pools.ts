@@ -273,6 +273,9 @@ export function transferFeeRefuses(pool: { solana?: SolanaClmmDex; transferFee?:
   return pool.transferFee !== undefined && (pool.transferFee.bps > MAX_TRANSFER_FEE_BPS || pool.solana === 'meteora');
 }
 
+/** What a saved pool must have (src/saved.ts). */
+export const POOL_FIELDS = { id: 'string', chain: 'string', project: 'string', dex: 'string', pair: 'string', categories: 'list', kind: 'string', tvlUsd: 'number', apy: 'number' } as const;
+
 export interface FinderPool {
   id: string;
   chain: string;

@@ -1,4 +1,5 @@
 // Settings of the app: networks, notifications, limits and one entry per managed position.
+import { isPlain, savedEntries } from '../saved.ts';
 import { type BotSettings, loadBots } from '../bots.ts';
 import { CHAINS, chainInfo, chainLabel } from '../chains.ts';
 import { AERO_METAQUOTER, AERO_POSITION_MANAGER, AERO_SWAP_ROUTER, type Config, type StakeMode } from '../config.ts';
@@ -129,7 +130,13 @@ export const DEFAULT_CONTRACTS: ContractSettings = {
 export function loadContracts(storage: KeyValueStorage): ContractSettings {
   const text = storage.get(CONTRACTS_KEY);
   if (!text) return { ...DEFAULT_CONTRACTS };
-  return { ...DEFAULT_CONTRACTS, ...(JSON.parse(text) as Partial<ContractSettings>) };
+  let own: unknown;
+  try {
+    own = JSON.parse(text);
+  } catch {
+    // unreadable: the app's own contracts
+  }
+  return { ...DEFAULT_CONTRACTS, ...(isPlain(own) ? (own as Partial<ContractSettings>) : {}) };
 }
 
 export class ValidationError extends Error {}
@@ -182,14 +189,16 @@ export function loadSettings(storage: KeyValueStorage): AppSettings {
   const text = storage.get(SETTINGS_KEY);
   if (text === undefined) return defaultSettings();
   const parsed = JSON.parse(text) as Partial<AppSettings>;
-  const version = (parsed as { version?: unknown }).version;
+  const version = (parsed as { version?: unknown } | null)?.version;
   if (version === 1) return fromVersion1(parsed as unknown as SettingsV1);
   if (version !== 2) throw new Error('Unbekanntes Format der gespeicherten Einstellungen.');
   const settings = { ...defaultSettings(), ...parsed } as AppSettings;
   // a bot this version does not know (or a broken entry) is left out, never a reason not to start
   settings.bots = loadBots(settings.bots);
   // positions saved by an older version lack newer fields (a missing compoundAuto is not the new default: see below)
-  settings.slots = settings.slots.map((slot) =>
+  // (the same for a broken position: the others and all settings stay)
+  settings.chains = isPlain(settings.chains) ? settings.chains : {};
+  settings.slots = savedEntries<SlotSettings>(settings.slots, { id: 'string', chainId: 'string', positionId: 'string' }).map((slot) =>
     upgradeSlot({
       ...newSlot(slot.chainId, slot.positionId, isDexId(slot.dex) ? slot.dex : 'aero'),
       ...slot,

@@ -3,7 +3,8 @@
 // (src/gauge-pools.ts; the farms' volume of the last day from DexScreener) at
 // every start of the app and on the button "Aktualisieren". The merged list (only pools the bot can deposit into)
 // stays in memory for the search; the best pools of each group are kept for the next start.
-import { type FinderPool, type PoolSource, type YieldPool, SOURCE_NAMES, finderPools, keepBest, reclassify } from '../pools.ts';
+import { savedEntries } from '../saved.ts';
+import { POOL_FIELDS, type FinderPool, type PoolSource, type YieldPool, SOURCE_NAMES, finderPools, keepBest, reclassify } from '../pools.ts';
 import {
   type TrendingMark,
   dexscreenerPoolUrls,
@@ -178,20 +179,20 @@ export class PoolFinder {
         const saved = JSON.parse(text) as Saved;
         if (Array.isArray(saved.pools)) {
           // made with other rules: shown (in the groups of now) until the new reading, which starts at once
-          this.pools = saved.rules === FINDER_RULES ? saved.pools : saved.pools.map(reclassify);
-          this.vaults = Array.isArray(saved.vaults) ? saved.vaults : [];
-          this.staking = Array.isArray(saved.solStaking) ? saved.solStaking : [];
+          const pools = savedEntries<FinderPool>(saved.pools, POOL_FIELDS);
+          this.pools = saved.rules === FINDER_RULES ? pools : pools.map(reclassify);
+          this.vaults = savedEntries<FinderVault>(saved.vaults, { id: 'string', chain: 'string', project: 'string', protocol: 'string', kind: 'string', name: 'string', symbol: 'string', group: 'string', tvlUsd: 'number', apy: 'number', url: 'string' });
+          this.staking = savedEntries<SolStaking>(saved.solStaking, { mint: 'string', symbol: 'string', name: 'string', tvlUsd: 'number', apy: 'number' });
           this.updatedAt = saved.rules === FINDER_RULES ? saved.updatedAt : undefined;
           this.checked = saved.checked;
-          this.sources = Array.isArray(saved.sources) ? saved.sources : [];
+          this.sources = savedEntries<SourceStatus>(saved.sources, { source: 'string' });
         }
       }
     } catch {
       // nothing usable saved: the next refresh reads it again
     }
     try {
-      const list = JSON.parse(platform.storage.get(FAVORITES_KEY) ?? '[]') as FinderPool[];
-      if (Array.isArray(list)) for (const pool of list) if (pool && typeof pool.id === 'string') this.favoritePools.set(pool.id, pool);
+      for (const pool of savedEntries<FinderPool>(JSON.parse(platform.storage.get(FAVORITES_KEY) ?? '[]'), POOL_FIELDS)) this.favoritePools.set(pool.id, pool);
     } catch {
       // no favourites
     }

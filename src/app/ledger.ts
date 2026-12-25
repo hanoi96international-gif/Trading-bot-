@@ -1,6 +1,7 @@
 // Every transaction the app sent, with what it moved: read from the chain after it was mined (tokens in and out, the
 // gas coin, the fee) and priced then. Kept by month on the phone, for the history as a table (CSV): each rebalance
 // contains swaps a tax return may have to name. The wallet card's short list (wallet-history.ts) stays as it is.
+import { savedEntries } from '../saved.ts';
 import { csvCell } from '../csv.ts';
 import { Interface, formatUnits, getAddress, toQuantity } from 'ethers';
 import { CHAINS, SOLANA_RELAY_ID, chainInfo, chainLabel, explorerOf } from '../chains.ts';
@@ -125,7 +126,7 @@ export class Ledger {
   private readonly contents = new WeakMap<Waiting, TransactionContent>();
 
   constructor(private readonly hooks: LedgerHooks) {
-    this.queue = parse<Waiting>(hooks.storage.get(QUEUE_KEY)).filter((entry) => typeof entry.hash === 'string' && typeof entry.chainId === 'string');
+    this.queue = savedEntries<Waiting>(parse(hooks.storage.get(QUEUE_KEY)), { hash: 'string', chainId: 'string' });
     if (this.queue.length) this.later(FIRST_LOOK_MS);
   }
 
@@ -257,7 +258,7 @@ export class Ledger {
   }
 
   private month(month: string): LedgerEntry[] {
-    return parse<LedgerEntry>(this.hooks.storage.get(`${LEDGER_KEY}/${month}`)).filter((entry) => entry && typeof entry.at === 'number' && Array.isArray(entry.moves));
+    return savedEntries<LedgerEntry>(parse(this.hooks.storage.get(`${LEDGER_KEY}/${month}`)), { at: 'number', chainId: 'string', hash: 'string', moves: 'list' });
   }
 
   private saveMonth(month: string, list: LedgerEntry[]): void {

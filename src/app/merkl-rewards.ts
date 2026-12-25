@@ -1,6 +1,7 @@
 // Open Merkl rewards of the wallet on all chains of the app: read for the overview, claimed with one tap. Merkl pays
 // campaigns for positions in many pools and for deposits in vaults; the rewards lie at Merkl's Distributor until
 // somebody claims them. The harvest bot does the same by itself; both use the checks of src/merkl.ts.
+import { savedEntries } from '../saved.ts';
 import { formatUnits } from 'ethers';
 import { type MerklClaimable, claimSelection, valueUsd } from '../bots.ts';
 import { chainLabel } from '../chains.ts';
@@ -96,7 +97,9 @@ export class MerklRewardsBook {
   ) {
     try {
       const saved = JSON.parse(host.storage.get(MERKL_KEY) ?? 'null') as Saved | null;
-      if (saved && typeof saved.address === 'string' && Number.isFinite(saved.at) && Array.isArray(saved.chains)) this.saved = saved;
+      if (saved && typeof saved.address === 'string' && Number.isFinite(saved.at) && Array.isArray(saved.chains)) {
+        this.saved = { ...saved, chains: savedEntries<MerklChainRewards>(saved.chains, { chainId: 'string', tokens: 'list', usd: 'number', pendingUsd: 'number' }) };
+      }
     } catch {
       // nothing usable: read again
     }

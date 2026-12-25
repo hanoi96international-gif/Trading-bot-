@@ -5,7 +5,8 @@
 // without a key: the calls go one after the other with a pause, a refused one is tried once more after a longer
 // pause, and the answers are kept for an hour (also between starts of the app). DexScreener allows far more; its
 // calls come first.
-import { type FinderPool } from '../pools.ts';
+import { savedEntries, savedPairs } from '../saved.ts';
+import { POOL_FIELDS, type FinderPool } from '../pools.ts';
 import { dexscreenerPoolUrls, dexscreenerPools, dexscreenerSolanaUrls, type V4PoolInfo, parseDexscreenerPools, parseDexscreenerSolana, parseGeckoTopPools, withHookNow } from '../pool-sources.ts';
 import { HOOK_POOLS } from '../hook-pool-data.ts';
 import { RWA_POOLS, RWA_SOLANA_POOLS, type RwaLive, type RwaPool, type RwaSolanaPool, parseRwaLive, rwaLiveUrls } from '../rwa.ts';
@@ -76,8 +77,8 @@ export class RwaMarket {
       if (text) {
         const saved = JSON.parse(text) as Saved;
         if (Array.isArray(saved.live) && typeof saved.updatedAt === 'number') {
-          this.live = new Map(saved.live);
-          this.pools = Array.isArray(saved.pools) ? saved.pools : [];
+          this.live = new Map(savedPairs<RwaLive>(saved.live, { liquidityUsd: 'number' }));
+          this.pools = savedEntries<FinderPool>(saved.pools, POOL_FIELDS);
           this.updatedAt = saved.updatedAt;
           this.outdated = saved.asked !== this.askedFor();
         }

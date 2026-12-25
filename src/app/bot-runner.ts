@@ -12,6 +12,7 @@ import { Contract, formatUnits, getAddress, parseUnits } from 'ethers';
 import { ERC20_ABI } from '../abis.ts';
 import { isNoAnswer } from '../chain.ts';
 import {
+  emptyState,
   BOT_KIND_NAMES,
   BotSettingsError,
   type BotSettings,
@@ -714,8 +715,30 @@ export class BotRunner {
   state(id: string): BotState {
     let state = this.states.get(id);
     if (!state) {
-      state = parseState(this.hooks.storage.get(botStateKey(id)));
+      const text = this.hooks.storage.get(botStateKey(id));
+      state = parseState(text) ?? this.lostState(id, text!);
       this.states.set(id, state);
+    }
+    return state;
+  }
+
+  /**
+   * A bot whose saved state cannot be read has forgotten what it bought and what it holds: starting over could buy
+   * again. So it goes off and says why; the unreadable text stays for a look later.
+   */
+  private lostState(id: string, text: string): BotState {
+    const why = 'Der gespeicherte Stand dieses Bots war nicht lesbar. Damit er nichts doppelt kauft, ist er ausgeschaltet. Sieh im Verlauf nach, was er schon getan hat, bevor du ihn wieder einschaltest: Er beginnt dann von vorn.';
+    const state = { ...emptyState(), note: why, history: [{ at: Date.now(), test: false, ok: false, text: why }] };
+    this.hooks.storage.set(`${botStateKey(id)}-defekt`, text);
+    this.states.set(id, state);
+    const bot = this.find(id);
+    if (bot) {
+      this.saveState(id, state);
+      if (bot.enabled) {
+        bot.enabled = false;
+        this.hooks.saveSettings();
+        this.tell(bot, why);
+      }
     }
     return state;
   }
@@ -735,6 +758,7 @@ export class BotRunner {
     this.hooks.settings.bots = [...bots, bot];
     this.states.delete(bot.id);
     this.hooks.storage.remove(botStateKey(bot.id));
+    this.hooks.storage.remove(`${botStateKey(bot.id)}-defekt`);
     this.forgetLearner(bot.id);
     // a savings plan with a chosen first buy waits for it
     if (bot.kind === 'dca' && bot.startAt !== undefined && bot.startAt > Date.now()) {
@@ -840,6 +864,7 @@ export class BotRunner {
     this.hooks.settings.bots = this.list().filter((other) => other.id !== id);
     this.states.delete(id);
     this.hooks.storage.remove(botStateKey(id));
+    this.hooks.storage.remove(`${botStateKey(id)}-defekt`);
     this.forgetLearner(id);
     this.hooks.saveSettings();
     this.log(bot, 'info', 'gelöscht.');
@@ -887,6 +912,7 @@ export class BotRunner {
   clearAll(): void {
     for (const bot of this.list()) {
       this.hooks.storage.remove(botStateKey(bot.id));
+      this.hooks.storage.remove(`${botStateKey(bot.id)}-defekt`);
       this.forgetLearner(bot.id);
     }
     this.states.clear();
@@ -1091,7 +1117,10 @@ export class BotRunner {
   private async runBot(bot: BotSettings, ctx: StepContext): Promise<void> {
     // balances and books may have changed since the last bot looked
     this.reserve = undefined;
+    const on = bot.enabled;
     const state = this.state(bot.id);
+    // (its state could not be read: lostState has just switched it off)
+    if (on && !bot.enabled) return;
     const now = Date.now();
     rollDay(state, now);
     if (state.done) return;

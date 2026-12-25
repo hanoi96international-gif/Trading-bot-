@@ -2,6 +2,8 @@
 // on BNB Chain, Uniswap V3 on Unichain, Ramses V3 on Robinhood Chain …), for the pool finder. The API allows few calls a
 // minute without a key: one page after the other with a pause, a refused one once more after a longer pause, and the
 // answers are kept for an hour (also between starts of the app). Of the Uniswap V4 pools the chain names fee and hook.
+import { POOL_FIELDS } from '../pools.ts';
+import { savedEntries } from '../saved.ts';
 import type { FinderPool } from '../pools.ts';
 import { type GeckoV4Pool, type V4PoolInfo, geckoPageUrls, geckoV4Entry, parseGeckoPage } from '../pool-sources.ts';
 import { sleep } from '../timers.ts';
@@ -41,7 +43,7 @@ export class DexPages {
     try {
       const saved = JSON.parse(platform.storage.get(STORAGE_KEY) ?? 'null') as Saved | null;
       if (saved && Array.isArray(saved.pools) && typeof saved.updatedAt === 'number') {
-        this.kept = saved.pools;
+        this.kept = savedEntries<FinderPool>(saved.pools, POOL_FIELDS);
         if (saved.rules === RULES) this.updatedAt = saved.updatedAt;
       }
     } catch {

@@ -1,5 +1,6 @@
 // The fees of Fables' pools for the pool finder (src/fables-fees.ts), read after the other sources and kept for half an
 // hour, also between starts of the app.
+import { savedEntries } from '../saved.ts';
 import type { Provider } from 'ethers';
 import { dexContracts } from '../dexes.ts';
 import { FABLES_CHAIN_ID, type FablesPool } from '../fables.ts';
@@ -27,7 +28,7 @@ export class FablesPools {
       const saved = JSON.parse(platform.storage.get(STORAGE_KEY) ?? 'null') as { readAt: number; fees: FablesFees[] } | null;
       if (saved && typeof saved.readAt === 'number' && Array.isArray(saved.fees)) {
         this.readAt = saved.readAt;
-        this.kept = saved.fees;
+        this.kept = savedEntries<FablesFees>(saved.fees, { poolId: 'string', tokens: 'list', symbols: 'list', tvlUsd: 'number', volumeUsd1d: 'number', feesUsd1d: 'number' });
       }
     } catch {
       // read again at the next refresh

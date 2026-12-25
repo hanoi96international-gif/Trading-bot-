@@ -3,6 +3,7 @@
 // tokens), the list of perp DEXes, what they say about their markets (category and shown name), then the markets of
 // Hyperliquid's own perp DEX and of each builder-deployed one, one call after the other with a short pause. A DEX that
 // did not answer keeps its markets of the last reading. Kept for 15 minutes (also between starts of the app).
+import { savedEntries } from '../saved.ts';
 import {
   type HlAnnotation,
   type HlMarket,
@@ -67,7 +68,7 @@ export class HlFunds {
       if (text) {
         const saved = JSON.parse(text) as Saved;
         if (saved.format === FORMAT && Array.isArray(saved.markets) && typeof saved.updatedAt === 'number') {
-          this.markets = saved.markets;
+          this.markets = savedEntries<HlMarket>(saved.markets, { id: 'string', venue: 'string', dex: 'string', ticker: 'string', name: 'string', kind: 'string', type: 'string', volumeUsd: 'number' });
           this.updatedAt = saved.updatedAt;
         }
       }

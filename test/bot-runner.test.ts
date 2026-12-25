@@ -3908,3 +3908,29 @@ test('bot runner: a buy of the portfolio trader that went through without a conf
   }
   assert.equal(world.sent.length, 1, 'not bought again');
 });
+
+test('bot runner: a bot whose saved state cannot be read goes off and says why, instead of buying again', async () => {
+  for (const broken of ['{"done":tr', 'null', '']) {
+    const world = makeWorld([order({ type: 'limit-buy', priceUsd: 5000, buyAmount: '100' })]);
+    world.storage.set(botStateKey('bot-order-1'), broken);
+    for (let i = 0; i < 4; i++) {
+      now += 60_000;
+      await world.runner.run();
+    }
+    assert.equal(world.sent.length, 0, `nothing bought with the state ${broken}`);
+    const bot = world.runner.find('bot-order-1')!;
+    assert.equal(bot.enabled, false);
+    assert.match(world.runner.state(bot.id).note!, /nicht lesbar/);
+    assert.equal(world.messages.filter((text) => /nicht lesbar/.test(text)).length > 0, true, 'the user hears of it');
+    assert.equal(world.storage.get(`${botStateKey(bot.id)}-defekt`), broken, 'kept for a look later');
+    // the user looked and switches it on: it begins anew
+    world.runner.setEnabled(bot.id, true);
+    for (let i = 0; i < 4; i++) {
+      now += 60_000;
+      await world.runner.run();
+    }
+    assert.equal(world.sent.length, 1);
+    world.runner.remove(bot.id);
+    assert.equal(world.storage.get(`${botStateKey(bot.id)}-defekt`), undefined);
+  }
+});

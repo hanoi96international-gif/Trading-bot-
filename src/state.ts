@@ -319,7 +319,7 @@ export class StateStore {
     const text = this.doc.read();
     if (text === undefined) return emptyState();
     const parsed = JSON.parse(text) as Partial<BotState>;
-    if (parsed.version !== 1) throw new Error('Unbekanntes Format der Zustandsdaten.');
+    if (parsed?.version !== 1) throw new Error('Unbekanntes Format der Zustandsdaten.');
     return { ...emptyState(), ...parsed } as BotState;
   }
 

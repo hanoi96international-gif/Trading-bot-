@@ -357,8 +357,12 @@ test('bots: saved bots and states are read leniently', () => {
   // a token that is no text would stop every page that names it
   assert.deepEqual(loadBots([{ ...dca(), tokenIn: { address: USDC } }, { ...dca(), chainId: 8453 }]), []);
   assert.deepEqual(loadBots([null, { id: 'x', kind: 'unknown' }, { kind: 'dca' }, dca()]).map((bot) => bot.id), ['bot-dca-1']);
-  assert.deepEqual(parseState('kaputt'), emptyState());
-  const state = parseState(JSON.stringify({ failures: 2, note: 'x', prices: 'nein' }));
+  assert.deepEqual(parseState(undefined), emptyState());
+  // a state that is there but broken is not an empty one: the bot would buy again what it has bought
+  for (const broken of ['kaputt', '', 'null', '[]', '3', '"x"']) assert.equal(parseState(broken), undefined, broken);
+  const holey = parseState('{"dayUsd":null,"dayActions":"x","failures":null,"prices":[null,[1],[2,3]],"history":[null,1,{"at":1,"text":"a"}]}')!;
+  assert.deepEqual([holey.dayUsd, holey.dayActions, holey.failures, holey.prices, holey.history.length], [0, 0, 0, [[2, 3]], 1]);
+  const state = parseState(JSON.stringify({ failures: 2, note: 'x', prices: 'nein' }))!;
   assert.deepEqual([state.failures, state.note, state.prices, state.history, state.dayUsd], [2, 'x', [], [], 0]);
   assert.equal(dayKey(NOON), '2026-12-16');
 });
@@ -552,7 +556,7 @@ test('bots: the learning trader is checked, explained and counts its capital in 
   // a new budget in the settings sets the capital anew
   assert.deepEqual(traderCapital(trader({ budgetUsd: 800 }), state), { capital: 800, inTrade: 135, free: 665 });
   // the state keeps the trader's fields when stored
-  const again = parseState(JSON.stringify(state));
+  const again = parseState(JSON.stringify(state))!;
   assert.deepEqual(again.holding, state.holding);
   assert.equal(again.capitalUsd, 540);
 });

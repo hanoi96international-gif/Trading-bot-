@@ -2,6 +2,7 @@
 // their settings, their saved state and every decision that needs no network (when a bot is due, whether a price
 // order fires, which vault is better, what fits the limits). src/app/bot-runner.ts reads the chain and carries the
 // decisions out. The learning trader keeps its learning in src/trading/ (this module only names its settings).
+import { isPlain, savedEntries } from './saved.ts';
 import { signed } from './signed.ts';
 import { type BasketPart, basketProblem } from './basket.ts';
 import type { Timeframe } from './trading/candles.ts';
@@ -1119,14 +1120,26 @@ export function loadBots(value: unknown): BotSettings[] {
   });
 }
 
-export function parseState(text: string | undefined): BotState {
-  if (!text) return emptyState();
+/** The saved state of a bot: empty for a new one, undefined if there is one that cannot be read (it knew what was bought). */
+export function parseState(text: string | undefined): BotState | undefined {
+  if (text === undefined) return emptyState();
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(text) as Partial<BotState>;
-    return { ...emptyState(), ...parsed, prices: Array.isArray(parsed.prices) ? parsed.prices : [], history: Array.isArray(parsed.history) ? parsed.history : [] };
+    parsed = JSON.parse(text);
   } catch {
-    return emptyState();
+    return undefined;
   }
+  if (!isPlain(parsed)) return undefined;
+  const count = (key: 'dayUsd' | 'dayActions' | 'failures') => (Number.isFinite(parsed[key]) ? (parsed[key] as number) : 0);
+  return {
+    ...emptyState(),
+    ...(parsed as Partial<BotState>),
+    dayUsd: count('dayUsd'),
+    dayActions: count('dayActions'),
+    failures: count('failures'),
+    prices: Array.isArray(parsed.prices) ? (parsed.prices as [number, number][]).filter((entry) => Array.isArray(entry) && entry.length === 2 && entry.every(Number.isFinite)) : [],
+    history: savedEntries<BotAction>(parsed.history, { at: 'number', text: 'string' }),
+  };
 }
 
 // ------------------------------------------------------------------ decisions

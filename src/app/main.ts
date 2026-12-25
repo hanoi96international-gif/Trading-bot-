@@ -94,7 +94,7 @@ export function start(): void {
   } catch (error) {
     // e.g. the app data cannot be read right now: never go on with empty settings (they would overwrite the saved
     // ones); the next alarm or visit of the app starts the page again
-    root.textContent = `Die App konnte nicht starten: ${errorText(error)} Sie versucht es beim nächsten Weckruf erneut.`;
+    root.textContent = `Die App konnte nicht starten: ${errorText(error).replace(/[.\s]*$/, '.')} Sie versucht es beim nächsten Weckruf erneut.`;
     window.aeroApp = { onAlarm: () => location.reload(), onResume: () => location.reload(), onBack: () => false };
   }
 }
