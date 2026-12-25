@@ -449,6 +449,12 @@ test('bots: the loss stop counts the position\'s own result, from its start or f
   assert.equal(guardLoss(now, state, { amount: 0, value: 1365, payout: 0, since: NOON + HOUR }, NOON + HOUR + 60_000), undefined);
   assert.deepEqual(guardLoss(now, state, { amount: -10, value: 1355, payout: 0, since: NOON + HOUR }, NOON + 2 * HOUR), { percent: -0, amount: 0 });
   assert.equal(guardLossNote(stop(), { percent: 5.123, amount: -51.2 }, { holds: false, fire: false }), 'Verlust 5,12 % (−51,20 $) seit Beginn · löst bei 10 % Verlust aus');
+  // about nothing: neither "Verlust 0 %" nor "Gewinn 0 %"
+  const quiet = { holds: false, fire: false };
+  assert.deepEqual(
+    [{ percent: 0, amount: 0 }, { percent: 0.003, amount: -0.01 }, { percent: -0.004, amount: 0.12 }, { percent: 0.02, amount: -0.6 }].map((loss) => guardLossNote(stop(), loss, quiet).split(' seit ')[0]),
+    ['Ohne Gewinn oder Verlust', 'Ohne Gewinn oder Verlust (−0,01 $)', 'Ohne Gewinn oder Verlust (+0,12 $)', 'Verlust 0,02 % (−0,60 $)'],
+  );
   assert.match(guardLossNote(now, { percent: -2, amount: 20 }, { holds: false, fire: false }, state.lossBase), /^Gewinn 2 % \(\+20,00 \$\) seit \d\d\.\d\d\. · löst bei 10 % Verlust aus$/);
   assert.equal(botSummary(stop()), 'Löst O/USDC auf, wenn sie 10 % verloren hat (ab Beginn, mit Rebalances und Rewards), und tauscht in USDC');
 });

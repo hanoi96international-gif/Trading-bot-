@@ -6167,7 +6167,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
   const lossStop = await added(10);
   assert.deepEqual([lossStop.trigger, lossStop.lossPercent, lossStop.lossFrom, lossStop.sell, lossStop.mode], ['loss', 5, 'now', true, 'test']);
-  await until('Verlust-Stop geprüft', async () => /Gewinn 0 % \(\+0,00 \$\) seit \d\d\.\d\d\. · löst bei 5 % Verlust aus|(Verlust|Gewinn) 0,\d+ % .* · löst bei 5 % Verlust aus/.test((await botState(lossStop.id)).note ?? ''), 90);
+  await until('Verlust-Stop geprüft', async () => /^(Ohne Gewinn oder Verlust( \([+−]\d,\d\d \$\))?|(Verlust|Gewinn) 0,\d+ % \([+−][\d.,]+ \$\)) seit \d\d\.\d\d\. · löst bei 5 % Verlust aus$/.test((await botState(lossStop.id)).note ?? ''), 90);
   await card(lossStop.id).getByRole('button', { name: 'Bearbeiten' }).click();
   dialog = page.locator('.dialog', { hasText: 'Positions-Schutz bearbeiten' });
   await dialog.getByRole('button', { name: 'Auslöser Kurs-Grenze' }).click();

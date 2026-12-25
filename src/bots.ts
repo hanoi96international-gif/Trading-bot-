@@ -1458,10 +1458,12 @@ export function checkGuardLoss(bot: GuardBot, state: BotState, loss: { percent: 
 
 /** "Verlust 3,2 % (−32,10 $) seit Beginn · löst bei 5 % aus" */
 export function guardLossNote(bot: GuardBot, loss: { percent: number; amount: number }, check: OrderCheck, base?: { at: number }): string {
-  const part = percentText(Math.abs(Math.round(loss.percent * 100) / 100));
+  const part = Math.abs(Math.round(loss.percent * 100) / 100);
   const amount = signed(loss.amount, dollarText(Math.abs(loss.amount)));
+  // (a cent up or down is neither)
+  const result = part ? `${loss.percent > 0 ? 'Verlust' : 'Gewinn'} ${percentText(part)} (${amount})` : `Ohne Gewinn oder Verlust${Math.abs(loss.amount) >= 0.005 ? ` (${amount})` : ''}`;
   const since = base ? `seit ${new Date(base.at).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })}` : 'seit Beginn';
-  return `${loss.percent > 0 ? 'Verlust' : 'Gewinn'} ${part} (${amount}) ${since} · löst bei ${percentText(bot.lossPercent ?? 0)} Verlust aus${check.holds && !check.fire ? ' · erfüllt, wird bei der nächsten Prüfung bestätigt' : ''}`;
+  return `${result} ${since} · löst bei ${percentText(bot.lossPercent ?? 0)} Verlust aus${check.holds && !check.fire ? ' · erfüllt, wird bei der nächsten Prüfung bestätigt' : ''}`;
 }
 
 /** What the protection waits for, for its card ("O 0,9120 $ · löst bei 0,80 $ aus"). */
