@@ -1032,7 +1032,8 @@ export class HyperCoreView {
     }
     const market = this.market!;
     const form = this.swapForm;
-    if (!holdings.some((holding) => holding.token === form.pay)) form.pay = holdings[0].token;
+    // (an amount belongs to its token: it never stays when another one takes its place)
+    if (!holdings.some((holding) => holding.token === form.pay)) [form.pay, form.amount] = [holdings[0].token, ''];
     const pay = holdings.find((holding) => holding.token === form.pay)!;
     const targets = swapTargets(market, form.pay).sort((a, b) => Number(b.index === 0) - Number(a.index === 0) || a.name.localeCompare(b.name));
     if (!targets.some((token) => token.index === form.receive)) form.receive = targets[0]?.index ?? 0;

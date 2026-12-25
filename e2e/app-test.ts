@@ -3923,6 +3923,29 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   assert.equal(await authCount('Tausch bestätigen'), 1, 'Tausch mit Fingerabdruck/PIN');
   // the swap tab lists it under the form, the wallet card on the overview too
   await until('unter „Letzte Tausche“', async () => (await page.locator('section.recent-swaps').innerText().catch(() => '')).includes('30 USDC →'), 30);
+  // the tokens stay chosen for the next one, the amount does not
+  const inForm = async () => [
+    (await dialog.getByLabel('Von', { exact: true }).locator('option:checked').innerText()).split(' ')[0],
+    await dialog.getByLabel('Zu').inputValue(),
+    await dialog.getByLabel('Betrag', { exact: true }).inputValue(),
+    await dialog.getByLabel('Slippage').inputValue(),
+  ];
+  await until('Formular nach dem Tausch', async () => (await dialog.getByLabel('Betrag', { exact: true }).inputValue()) === '', 30);
+  assert.deepEqual(await inForm(), ['USDC', wethAddress, '', '0.5']);
+  // what is typed outlives a new reading of the balances (a bot or a payment changes them at any time): before, the form
+  // went back to its first token and the amount typed next was meant for that one
+  await dialog.getByLabel('Slippage').selectOption('1');
+  await dialog.getByLabel('Betrag', { exact: true }).fill('12');
+  await dialog.evaluate((card) => ((card as Element & { drawnBefore?: boolean }).drawnBefore = true));
+  await (await d.deployer.sendTransaction({ to: bot.address, value: 1n })).wait();
+  await gotoTab('Übersicht');
+  await page.locator('.wallet-more').click();
+  await until('Guthaben neu gelesen', async () => page.locator('.wallet-more').isEnabled(), 120);
+  await gotoTab('Swap');
+  assert.equal(await dialog.evaluate((card) => (card as Element & { drawnBefore?: boolean }).drawnBefore ?? false), false, 'das Formular ist neu gezeichnet');
+  assert.deepEqual(await inForm(), ['USDC', wethAddress, '12', '1'], 'Token, Betrag und Slippage sind noch da');
+  await until('neues Angebot für den Betrag', async () => (await dialog.locator('.swap-out.quoted').count()) === 1, 60);
+  await dialog.getByLabel('Betrag', { exact: true }).fill('');
   await gotoTab('Übersicht');
   await until('im Wallet-Verlauf', async () => (await page.locator('.recent-card .wallet-tx').first().innerText().catch(() => '')).includes('30 USDC →'), 30);
   assert.ok(apiCalls.some((call) => call.url.startsWith('https://aggregator-api.kyberswap.com/base/api/v1/routes')), 'KyberSwap gefragt');

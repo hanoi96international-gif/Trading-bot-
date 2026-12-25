@@ -1244,9 +1244,11 @@ export class SolanaView {
   /** Opens the swap form with a token to buy (ETF tab, "Auf Solana kaufen"), paid with `pay`. */
   preset(target: { mint: string; symbol: string; pay?: string }): void {
     this.extra = { mint: target.mint, symbol: target.symbol, verified: true };
+    const paid = this.form.from;
     this.form.to = target.mint;
     if (target.pay) this.form.from = target.pay;
     if (this.form.from === target.mint) this.form.from = NATIVE_SOL;
+    if (this.form.from !== paid) this.form.amount = '';
     this.plan = undefined;
     this.swapMessage = '';
     // the kept form still names the token of before: it is built anew (see swapCard)
@@ -1287,7 +1289,8 @@ export class SolanaView {
     }
     const holdings = (this.balances?.holdings ?? []).filter((holding) => (holding.amount > 0n || holding.mint === NATIVE_SOL) && !isNft(holding));
     const from = holdings.find((holding) => holding.mint === this.form.from) ?? holdings[0];
-    if (from && from.mint !== this.form.from) this.form.from = from.mint;
+    // (an amount belongs to its token: it never stays when another one takes its place)
+    if (from && from.mint !== this.form.from) [this.form.from, this.form.amount] = [from.mint, ''];
     const fromSelect = h(
       'select',
       { 'aria-label': 'Von' },
@@ -1295,6 +1298,7 @@ export class SolanaView {
     );
     fromSelect.addEventListener('change', () => {
       this.form.from = fromSelect.value;
+      this.form.amount = '';
       this.changed();
       this.bump();
     });

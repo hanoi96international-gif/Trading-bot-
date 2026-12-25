@@ -592,6 +592,8 @@ export class AppUi {
   private readonly etfView: EtfView;
   /** The token "Kaufen" in the ETF finder chose: the swap form takes it as the target. */
   private swapPreset?: { chainId: string; address: string; symbol: string };
+  /** What is chosen and typed in the swap form: it outlives the form, which is built anew when the balances change. */
+  private swapDraft?: { account: string; chainId: string; from?: string; to: string; toLabel: string; custom: string; amount: string; slippage: string };
   /** The app's bots (savings plan, price orders, gas guard, yield optimizer, harvest), run after each pass. */
   private readonly bots: BotRunner;
   /** Zap out: what a position paid out, swapped into the token the user chose (kept until done). */
@@ -800,6 +802,7 @@ export class AppUi {
         this.closeDialog(false);
         this.openSwapTab('swap');
         this.swapSell = { chainId: token.chainId, address: token.address };
+        this.swapDraft = undefined;
         this.swapCard = undefined;
         this.render(true);
       },
@@ -856,6 +859,7 @@ export class AppUi {
       browser: () => this.browserView.home(),
       switched: () => {
         this.swapCard = undefined;
+        this.swapDraft = undefined;
         this.swapPreset = undefined;
         // (money may have moved between the accounts since it was read)
         this.purse().reload();
@@ -2202,6 +2206,7 @@ export class AppUi {
     if (preset || mode === 'swap') {
       this.swapPreset = preset;
       this.swapSell = undefined;
+      this.swapDraft = undefined;
       this.swapCard = undefined;
     }
     this.showTab('swap');
@@ -2251,10 +2256,19 @@ export class AppUi {
   /** Swapping in the tab "Swap": the best way is found for every swap. */
   private swapTabCard(): HTMLElement {
     const purse = this.purse();
-    const balances = JSON.stringify([purse.account.bot ? this.balancesSignature() : this.accountsView.signature(), this.swapPreset, this.balancesLoading]);
-    if (this.swapCard && this.swapCard.balances === balances) return this.swapCard.element;
     const preset = this.swapPreset;
-    if (preset && !(purse.balances?.tokens ?? []).some((token) => token.chainId === preset.chainId && token.amount > 0n)) {
+    const held = (purse.balances?.tokens ?? []).filter((token) => token.amount > 0n);
+    const missing = !held.length || (preset !== undefined && !held.some((token) => token.chainId === preset.chainId));
+    // built anew when there is something else to swap, not after every reading (the quote on the screen would go)
+    const balances = JSON.stringify([
+      purse.account.address,
+      preset,
+      held.map((token) => [token.chainId, token.address, token.symbol, String(token.amount), token.usd !== undefined]),
+      [...this.positionTokens()].map(([chainId, tokens]) => [chainId, ...tokens]),
+      missing ? [this.balancesLoading, this.balancesFailedAt, purse.balances?.failed, purse.balances?.updatedAt] : 0,
+    ]);
+    if (this.swapCard && this.swapCard.balances === balances) return this.swapCard.element;
+    if (preset && missing) {
       const element = this.presetMissingCard(preset);
       this.swapCard = { element, balances };
       return element;
@@ -4343,7 +4357,21 @@ export class AppUi {
         ...found.warnings.map((warning) => h('p', { class: 'warning small' }, `⚠ ${warning}`)),
       ]);
     };
+    const keep = () => {
+      const token = chosen();
+      this.swapDraft = {
+        account: purse.account.address,
+        chainId: token.chainId,
+        from: token.address,
+        to: to.value,
+        toLabel: targetSymbol(),
+        custom: custom.value,
+        amount: amountInput.value,
+        slippage: slippage.value,
+      };
+    };
     const quote = () => {
+      keep();
       clearTimeout(timer);
       message.textContent = '';
       const typed = amountInput.value.trim();
@@ -4508,6 +4536,26 @@ export class AppUi {
     fillTargets();
     shownTo = to.value;
     showUsd();
+    // the form was built anew: what was chosen and typed is still there
+    const draft = this.swapDraft?.account === purse.account.address ? this.swapDraft : undefined;
+    const again = draft ? tokens.findIndex((token) => token.chainId === draft.chainId && token.address?.toLowerCase() === draft.from?.toLowerCase()) : -1;
+    if (draft && again >= 0) {
+      from.value = String(again);
+      shownFrom = from.value;
+      fillTargets();
+      if (![...to.options].some((option) => option.value === draft.to)) {
+        to.insertBefore(h('option', { value: draft.to }, draft.toLabel), [...to.options].find((entry) => entry.value === 'custom') ?? null);
+      }
+      to.value = draft.to;
+      shownTo = to.value;
+      custom.value = draft.custom;
+      slippage.value = draft.slippage;
+      amountInput.value = draft.amount;
+      syncCustom();
+      showTokens();
+      showUsd();
+      if (draft.amount) quote();
+    }
     let busy = false;
     const submit = (): boolean => {
       if (busy) return false;
@@ -4587,8 +4635,14 @@ export class AppUi {
       ],
       'Jetzt tauschen',
       () => {
+        const typed = this.swapDraft?.amount;
         void this.runTrade('Tausch bestätigen', async (progress) => {
           const { swapHash, title, note } = await this.swapOnRecord(purse, plan, plan.wayLabel, progress);
+          // done with this amount (unless the next one is typed already); the tokens stay chosen
+          if (this.swapDraft && this.swapDraft.amount === typed) {
+            this.swapDraft.amount = '';
+            this.swapCard = undefined;
+          }
           // the wallet shows the token bought from now on, also one that is on no list
           if (!plan.nativeOut) purse.wallet.remember(plan.chainId, plan.tokenOut.address);
           this.hooks.log.push('meldung', undefined, `Getauscht auf ${chainLabel(plan.chainId)}: ${title} (${plan.wayLabel}): ${swapHash}`);

@@ -218,7 +218,8 @@ export class BridgeView {
 
   private ensureValidForm(): void {
     const from = this.fromChains();
-    if (!from.some((chain) => chain.id === this.form.fromChain) && from[0]) this.form.fromChain = from[0].id;
+    // (an amount belongs to its token: it never stays when another one takes its place)
+    if (!from.some((chain) => chain.id === this.form.fromChain) && from[0]) [this.form.fromChain, this.form.amount] = [from[0].id, ''];
     if (!this.chain(this.form.toChain)) this.form.toChain = this.toChains().find((chain) => chain.id !== this.form.fromChain)?.id ?? this.form.fromChain;
   }
 
@@ -283,7 +284,7 @@ export class BridgeView {
     const form = this.form;
     const fromChains = this.fromChains();
     const fromTokens = this.tokenChoices(form.fromChain, true);
-    if (!fromTokens.some((token) => token.address === form.fromToken)) form.fromToken = fromTokens[0]?.address ?? nativeOf(form.fromChain);
+    if (!fromTokens.some((token) => token.address === form.fromToken)) [form.fromToken, form.amount] = [fromTokens[0]?.address ?? nativeOf(form.fromChain), ''];
     const toTokens = this.tokenChoices(form.toChain, false);
     if (!toTokens.some((token) => token.address === form.toToken)) form.toToken = toTokens[0]?.address ?? nativeOf(form.toChain);
     const fromToken = this.token(form.fromChain, form.fromToken, true)!;
