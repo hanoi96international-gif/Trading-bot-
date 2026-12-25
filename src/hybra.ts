@@ -14,6 +14,7 @@
 import { Contract, ZeroAddress, getAddress, isError, type Provider } from 'ethers';
 import { lazyInterface } from './lazy-interface.ts';
 import { type MulticallFn, readMany } from './gauge-pools.ts';
+import { aggregate3Data, decodeAggregate3 } from './multicall.ts';
 import { MULTICALL3_CODE } from './multicall3-code.ts';
 import type { RawCaller } from './swap-quoter.ts';
 
@@ -39,9 +40,6 @@ const NPM = lazyInterface([
 ]);
 const FACTORY = lazyInterface(['function allPoolsLength() view returns (uint256)', 'function allPools(uint256) view returns (address)']);
 const POOL = lazyInterface(['function gauge() view returns (address)']);
-const AGGREGATE3 = lazyInterface([
-  'function aggregate3((address target, bool allowFailure, bytes callData)[] calls) payable returns ((bool success, bytes returnData)[] returnData)',
-]);
 
 /** The rHYBR conversion rate is kept this long (it changes rarely, by the owner). */
 const RATE_FRESH_MS = 10 * 60_000;
@@ -140,8 +138,7 @@ export function redeemed(raw: bigint, share: number): bigint {
 
 /** Calldata and state override: `calls` made by `owner` itself (Multicall3's code at its address for one eth_call). */
 export function asOwnerCall(owner: string, calls: readonly { to: string; data: string }[]): unknown[] {
-  const data = AGGREGATE3.encodeFunctionData('aggregate3', [calls.map((call) => ({ target: call.to, allowFailure: true, callData: call.data }))]);
-  return [{ from: owner, to: owner, data }, 'latest', { [owner]: { code: MULTICALL3_CODE } }];
+  return [{ from: owner, to: owner, data: aggregate3Data(calls) }, 'latest', { [owner]: { code: MULTICALL3_CODE } }];
 }
 
 /** Answers of calls made as `owner` (undefined where a call reverted). */
@@ -162,8 +159,8 @@ async function ownerBatch(raw: RawCaller, owner: string, calls: readonly { to: s
     const half = Math.ceil(calls.length / 2);
     return [...(await ownerBatch(raw, owner, calls.slice(0, half))), ...(await ownerBatch(raw, owner, calls.slice(half)))];
   }
-  const results = AGGREGATE3.decodeFunctionResult('aggregate3', answer)[0] as { success: boolean; returnData: string }[];
-  if (results.length !== calls.length) throw new Error('Antwort mit falscher Länge');
+  const results = decodeAggregate3(answer, calls.length);
+  if (!results) throw new Error('Antwort mit falscher Länge');
   return results.map((result) => (result.success ? result.returnData : undefined));
 }
 

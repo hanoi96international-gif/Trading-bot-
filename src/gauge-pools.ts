@@ -25,6 +25,8 @@ import { lazyInterface } from './lazy-interface.ts';
 import type { DexId } from './dexes.ts';
 import type { LiveTrading } from './pool-check.ts';
 import { FINDER_RANGES, type FinderPool, type GaugeAprs, MAX_APY, classify, dexName, feesPerDay } from './pools.ts';
+import { breathe } from './breathe.ts';
+import { addressIn, uintIn } from './checksum.ts';
 import { type BatchCall, aggregate3Data, decodeAggregate3 } from './multicall.ts';
 import type { BookGrowth } from './pool-books.ts';
 import { rangeFromPercent, sqrtPriceAtTick, sqrtPriceX96ToNumber } from './math.ts';
@@ -286,16 +288,6 @@ function decode(iface: Interface, name: string, data: string | undefined): reado
   }
 }
 
-function address(data: string | undefined): string | undefined {
-  const value = decode(POOL_ABI, 'gauge', data)?.[0];
-  return typeof value === 'string' ? getAddress(value) : undefined;
-}
-
-function uint(iface: Interface, name: string, data: string | undefined): bigint | undefined {
-  const value = decode(iface, name, data)?.[0];
-  return typeof value === 'bigint' ? value : undefined;
-}
-
 function symbolOf(data: string | undefined): string | undefined {
   const text = decode(ERC20, 'symbol', data)?.[0];
   if (typeof text === 'string' && text.trim()) return clean(text);
@@ -338,7 +330,7 @@ export async function scanGaugePools(call: MulticallFn, target: GaugeDexTarget, 
         { to: factory, data: FACTORY_ABI.encodeFunctionData('allPoolsLength') },
         ...(target.classic ? [] : [{ to: factory, data: FACTORY_ABI.encodeFunctionData('clPoolTape') }]),
       ]);
-  const length = target.voter ? memory.pools.get(key)!.length : Number(uint(FACTORY_ABI, 'allPoolsLength', lengthAnswer) ?? -1n);
+  const length = target.voter ? memory.pools.get(key)!.length : Number(uintIn(lengthAnswer) ?? -1n);
   if (length < 0) throw new Error('Pools der Factory nicht lesbar');
   // the factory only ever adds pools: read the new ones
   const known = memory.pools.get(key) ?? [];
@@ -348,7 +340,7 @@ export async function scanGaugePools(call: MulticallFn, target: GaugeDexTarget, 
       call,
       indexes.map((index) => ({ to: factory!, data: FACTORY_ABI.encodeFunctionData('allPools', [index]) })),
     );
-    const added = answers.map(address);
+    const added = answers.map(addressIn);
     if (added.some((each) => each === undefined)) throw new Error('Pools der Factory nicht lesbar');
     memory.pools.set(key, [...known, ...(added as string[])]);
   }
@@ -363,7 +355,7 @@ export async function scanGaugePools(call: MulticallFn, target: GaugeDexTarget, 
           : { to: pool, data: POOL_ABI.encodeFunctionData('gauge') },
       ),
     )
-  ).map(address);
+  ).map(addressIn);
   const withGauge = all
     .map((pool, index) => ({ pool, gauge: gauges[index] }))
     .filter((entry): entry is { pool: string; gauge: string } => entry.gauge !== undefined && entry.gauge !== ZeroAddress);
@@ -379,8 +371,8 @@ export async function scanGaugePools(call: MulticallFn, target: GaugeDexTarget, 
       ]),
     );
     fresh.forEach(({ pool }, index) => {
-      const token0 = address(answers[index * 3]);
-      const token1 = address(answers[index * 3 + 1]);
+      const token0 = addressIn(answers[index * 3]);
+      const token1 = addressIn(answers[index * 3 + 1]);
       const spacing = decode(POOL_ABI, 'tickSpacing', answers[index * 3 + 2])?.[0];
       if (token0 && token1 && typeof spacing === 'bigint' && spacing > 0n) {
         memory.static.set(pool, { token0, token1, tickSpacing: Number(spacing) });
@@ -403,9 +395,9 @@ export async function scanGaugePools(call: MulticallFn, target: GaugeDexTarget, 
   // the gauge tapes of Metadex: one per gauge factory (all gauges of a chain have the same today)
   let gaugeTapes = new Map<string, string>();
   if (!target.classic && !target.voter && pools.length) {
-    const factories = (await readMany(call, pools.map(({ gauge }) => ({ to: gauge, data: GAUGE_ABI.encodeFunctionData('gaugeFactory') })))).map(address);
+    const factories = (await readMany(call, pools.map(({ gauge }) => ({ to: gauge, data: GAUGE_ABI.encodeFunctionData('gaugeFactory') })))).map(addressIn);
     const distinct = [...new Set(factories.filter((each): each is string => each !== undefined))];
-    const tapes = (await readMany(call, distinct.map((each) => ({ to: each, data: GAUGE_FACTORY_ABI.encodeFunctionData('clGaugeTape') })))).map(address);
+    const tapes = (await readMany(call, distinct.map((each) => ({ to: each, data: GAUGE_FACTORY_ABI.encodeFunctionData('clGaugeTape') })))).map(addressIn);
     const tapeOf = new Map(distinct.map((each, index) => [each, tapes[index]]));
     gaugeTapes = new Map(
       pools
@@ -413,11 +405,12 @@ export async function scanGaugePools(call: MulticallFn, target: GaugeDexTarget, 
         .filter((entry): entry is readonly [string, string] => entry[1] !== undefined && entry[1] !== ZeroAddress),
     );
   }
-  const poolTape = address(poolTapeAnswer);
+  const poolTape = addressIn(poolTapeAnswer);
   // the numbers of each pool, in one go
   const PER_POOL = 12;
   const calls: BatchCall[] = [];
   for (const { pool, gauge } of pools) {
+    await breathe();
     const known = memory.static.get(pool)!;
     const gaugeTape = gaugeTapes.get(gauge);
     calls.push(
@@ -451,12 +444,13 @@ export async function scanGaugePools(call: MulticallFn, target: GaugeDexTarget, 
   }
   const answers = await readMany(call, calls);
   const reads: GaugePoolRead[] = [];
-  pools.forEach(({ pool, gauge }, index) => {
+  for (const [index, { pool, gauge }] of pools.entries()) {
+    await breathe();
     const at = (offset: number) => answers[index * PER_POOL + offset];
     const known = memory.static.get(pool)!;
     const slot = decode(POOL_ABI, 'slot0', at(0));
-    const liquidity = uint(POOL_ABI, 'liquidity', at(1));
-    if (!slot || liquidity === undefined) return;
+    const liquidity = uintIn(at(1));
+    if (!slot || liquidity === undefined) continue;
     const read: GaugePoolRead = {
       address: pool,
       gauge,
@@ -464,22 +458,22 @@ export async function scanGaugePools(call: MulticallFn, target: GaugeDexTarget, 
       sqrtPriceX96: slot[0] as bigint,
       tick: Number(slot[1] as bigint),
       liquidity,
-      stakedLiquidity: uint(POOL_ABI, 'stakedLiquidity', at(2)) ?? 0n,
-      fee: Number(uint(POOL_ABI, 'fee', at(3)) ?? 0n),
-      unstakedFee: Number(uint(POOL_ABI, 'unstakedFee', at(4)) ?? 0n) / 1_000_000,
-      balance0: uint(ERC20, 'balanceOf', at(5)) ?? 0n,
-      balance1: uint(ERC20, 'balanceOf', at(6)) ?? 0n,
+      stakedLiquidity: uintIn(at(2)) ?? 0n,
+      fee: Number(uintIn(at(3)) ?? 0n),
+      unstakedFee: Number(uintIn(at(4)) ?? 0n) / 1_000_000,
+      balance0: uintIn(at(5)) ?? 0n,
+      balance1: uintIn(at(6)) ?? 0n,
     };
     if (target.voter) {
       // every position in range earns (no staking): all the liquidity at the price shares the reward
-      const rate = uint(RAMSES_GAUGE_ABI, 'rewardRate', at(7));
+      const rate = uintIn(at(7));
       if (rate !== undefined) read.emissionsPerSecond = Number(rate);
       read.stakedLiquidity = liquidity;
       const share = ramsesFeeShare(at(0));
       if (share !== undefined) read.lpFeeShare = share;
     } else if (target.classic) {
-      const rate = uint(GAUGE_ABI, 'rewardRate', at(7));
-      const finish = uint(GAUGE_ABI, 'periodFinish', at(8));
+      const rate = uintIn(at(7));
+      const finish = uintIn(at(8));
       if (rate !== undefined && finish !== undefined) read.emissionsPerSecond = Number(finish) * 1000 > now ? Number(rate) : 0;
     } else if (gaugeTapes.has(gauge)) {
       read.emissionsPerSecond = tapeEmissions(at(7)) ?? tapeEmissions(at(8));
@@ -487,7 +481,7 @@ export async function scanGaugePools(call: MulticallFn, target: GaugeDexTarget, 
     if (read.emissionsPerSecond !== undefined && target.rewardShare !== undefined) read.emissionsPerSecond *= target.rewardShare;
     if (poolTape) Object.assign(read, tapeFees(at(9)) ?? tapeFees(at(10)) ?? {}, tapeLiquidity(at(10), at(9), read));
     reads.push(read);
-  });
+  }
   return { ...finishScan(target, memory, tokenSet, reads, all.length), ...(poolTape ? { poolTape } : {}) };
 }
 
@@ -497,7 +491,7 @@ async function factoryOf(call: MulticallFn, target: GaugeDexTarget, memory: Scan
   let factory = memory.factories.get(key);
   if (!factory) {
     const [answer] = await readMany(call, [{ to: target.positionManager, data: NPM_ABI.encodeFunctionData('factory') }]);
-    factory = address(answer);
+    factory = addressIn(answer);
     if (!factory || factory === ZeroAddress) throw new Error('Factory nicht gefunden');
     memory.factories.set(key, factory);
   }
@@ -520,7 +514,7 @@ async function farmListPools(call: MulticallFn, key: string, list: AlgebraFarmLi
     );
     let added = 0;
     for (const answer of answers) {
-      const pool = address(answer);
+      const pool = addressIn(answer);
       if (!pool) break;
       known.push(pool);
       added++;
@@ -554,8 +548,8 @@ async function scanAlgebraFarms(call: MulticallFn, target: GaugeDexTarget, farms
     );
     const candidates: { pool: string; token0: string; token1: string; tickSpacing: number; deployer?: string }[] = [];
     fresh.forEach((pool, index) => {
-      const token0 = address(answers[index * 3]);
-      const token1 = address(answers[index * 3 + 1]);
+      const token0 = addressIn(answers[index * 3]);
+      const token1 = addressIn(answers[index * 3 + 1]);
       const spacing = decode(POOL_ABI, 'tickSpacing', answers[index * 3 + 2])?.[0];
       // a classic pair of the same voter has no tick spacing
       if (!token0 || !token1 || typeof spacing !== 'bigint' || !(spacing > 0n)) {
@@ -579,7 +573,7 @@ async function scanAlgebraFarms(call: MulticallFn, target: GaugeDexTarget, farms
       })),
     );
     candidates.forEach(({ pool, token0, token1, tickSpacing }, index) => {
-      const known = address(checks[index]);
+      const known = addressIn(checks[index]);
       if (known === undefined) return;
       if (known !== pool) skip.add(pool);
       else memory.static.set(pool, { token0, token1, tickSpacing });
@@ -587,15 +581,16 @@ async function scanAlgebraFarms(call: MulticallFn, target: GaugeDexTarget, farms
   }
   const pools = [...new Set(listed)].filter((pool) => memory.static.has(pool));
   // the farm can end or start: plugin and its incentive every time
-  const plugins = (await readMany(call, pools.map((pool) => ({ to: pool, data: ALGEBRA_POOL_ABI.encodeFunctionData('plugin') })))).map(address);
+  const plugins = (await readMany(call, pools.map((pool) => ({ to: pool, data: ALGEBRA_POOL_ABI.encodeFunctionData('plugin') })))).map(addressIn);
   const withPlugin = pools.map((pool, index) => ({ pool, plugin: plugins[index] })).filter((entry): entry is { pool: string; plugin: string } => !!entry.plugin && entry.plugin !== ZeroAddress);
-  const incentives = (await readMany(call, withPlugin.map(({ plugin }) => ({ to: plugin, data: ALGEBRA_PLUGIN_ABI.encodeFunctionData('incentive') })))).map(address);
+  const incentives = (await readMany(call, withPlugin.map(({ plugin }) => ({ to: plugin, data: ALGEBRA_PLUGIN_ABI.encodeFunctionData('incentive') })))).map(addressIn);
   const farmed = withPlugin
     .map(({ pool }, index) => ({ pool, farm: incentives[index] }))
     .filter((entry): entry is { pool: string; farm: string } => !!entry.farm && entry.farm !== ZeroAddress);
   const tokenSet = new Set<string>([getAddress(target.rewardToken)]);
   if (farms.bonusToken) tokenSet.add(getAddress(farms.bonusToken));
   for (const { pool } of farmed) {
+    await breathe();
     const known = memory.static.get(pool)!;
     tokenSet.add(known.token0);
     tokenSet.add(known.token1);
@@ -625,11 +620,12 @@ async function scanAlgebraFarms(call: MulticallFn, target: GaugeDexTarget, farms
   );
   const sameReward = farms.bonusToken !== undefined && getAddress(farms.bonusToken) === getAddress(target.rewardToken);
   const reads: GaugePoolRead[] = [];
-  readable.forEach(({ pool, farm }, index) => {
+  for (const [index, { pool, farm }] of readable.entries()) {
+    await breathe();
     const at = (offset: number) => answers[index * PER_POOL + offset];
     const state = decode(ALGEBRA_POOL_ABI, 'globalState', at(0));
-    const liquidity = uint(POOL_ABI, 'liquidity', at(1));
-    if (!state || liquidity === undefined) return;
+    const liquidity = uintIn(at(1));
+    if (!state || liquidity === undefined) continue;
     const rates = decode(VIRTUAL_POOL_ABI, 'rewardRates', at(5));
     const reserves = decode(VIRTUAL_POOL_ABI, 'rewardReserves', at(6));
     const off = decode(VIRTUAL_POOL_ABI, 'deactivated', at(8))?.[0] === true;
@@ -646,17 +642,17 @@ async function scanAlgebraFarms(call: MulticallFn, target: GaugeDexTarget, farms
       sqrtPriceX96: state[0] as bigint,
       tick: Number(state[1] as bigint),
       liquidity,
-      stakedLiquidity: uint(VIRTUAL_POOL_ABI, 'currentLiquidity', at(7)) ?? 0n,
-      fee: Number(uint(ALGEBRA_POOL_ABI, 'fee', at(2)) ?? (state[2] as bigint)),
+      stakedLiquidity: uintIn(at(7)) ?? 0n,
+      fee: Number(uintIn(at(2)) ?? (state[2] as bigint)),
       unstakedFee: community,
-      balance0: uint(ERC20, 'balanceOf', at(3)) ?? 0n,
-      balance1: uint(ERC20, 'balanceOf', at(4)) ?? 0n,
+      balance0: uintIn(at(3)) ?? 0n,
+      balance1: uintIn(at(4)) ?? 0n,
       // Blackhole and Supernova pay their own token twice (reward and bonus): both count as the reward
       emissionsPerSecond: main === undefined ? undefined : main + (sameReward ? (bonus ?? 0) : 0),
       ...(!sameReward && farms.bonusToken && bonus !== undefined ? { bonusPerSecond: bonus } : {}),
       lpFeeShare: 1 - community,
     });
-  });
+  }
   return finishScan(target, memory, tokenSet, reads, listed.length);
 }
 
@@ -671,11 +667,12 @@ async function readTokens(call: MulticallFn, memory: ScanMemory, tokenSet: Reado
       { to: token, data: ERC20.encodeFunctionData('decimals') },
     ]),
   );
-  newTokens.forEach((token, index) => {
+  for (const [index, token] of newTokens.entries()) {
+    await breathe();
     const symbol = symbolOf(answers[index * 2]);
-    const decimals = uint(ERC20, 'decimals', answers[index * 2 + 1]);
+    const decimals = uintIn(answers[index * 2 + 1]);
     if (symbol && decimals !== undefined && decimals <= 36n) memory.tokens.set(token, { symbol, decimals: Number(decimals) });
-  });
+  }
 }
 
 /** Prices from the pools read, the reward's decimals and the tokens of a scan. */
@@ -699,7 +696,7 @@ function finishScan(target: GaugeDexTarget, memory: ScanMemory, tokenSet: Readon
  */
 async function scanChefPools(call: MulticallFn, target: GaugeDexTarget, chef: string, memory: ScanMemory, now: number): Promise<GaugeScan> {
   const [lengthAnswer] = await readMany(call, [{ to: chef, data: CHEF_ABI.encodeFunctionData('poolLength') }]);
-  const length = Number(uint(CHEF_ABI, 'poolLength', lengthAnswer) ?? -1n);
+  const length = Number(uintIn(lengthAnswer) ?? -1n);
   if (length < 0) throw new Error('Farmen des MasterChefs nicht lesbar');
   // allocation points change: every pid, every time
   const infos = await readMany(
@@ -727,7 +724,7 @@ async function scanChefPools(call: MulticallFn, target: GaugeDexTarget, chef: st
     );
     fresh.forEach(({ pool, token0, token1 }, index) => {
       const spacing = decode(POOL_ABI, 'tickSpacing', answers[index * 2])?.[0];
-      const lmPool = address(answers[index * 2 + 1]);
+      const lmPool = addressIn(answers[index * 2 + 1]);
       if (typeof spacing === 'bigint' && spacing > 0n) memory.static.set(pool, { token0, token1, tickSpacing: Number(spacing) });
       if (lmPool && lmPool !== ZeroAddress) lmPools.set(pool, lmPool);
     });
@@ -735,6 +732,7 @@ async function scanChefPools(call: MulticallFn, target: GaugeDexTarget, chef: st
   const tokenSet = new Set<string>([getAddress(target.rewardToken)]);
   const listed = farms.filter(({ pool }) => memory.static.has(pool) && lmPools.has(pool));
   for (const { token0, token1 } of listed) {
+    await breathe();
     tokenSet.add(token0);
     tokenSet.add(token1);
   }
@@ -753,12 +751,13 @@ async function scanChefPools(call: MulticallFn, target: GaugeDexTarget, chef: st
     ]),
   );
   const reads: GaugePoolRead[] = [];
-  pools.forEach(({ pool, fee }, index) => {
+  for (const [index, { pool, fee }] of pools.entries()) {
+    await breathe();
     const at = (offset: number) => answers[index * PER_POOL + offset];
     const full = decode(PANCAKE_POOL_ABI, 'slot0', at(0));
     const slot = full ?? decode(POOL_ABI, 'slot0', at(0));
-    const liquidity = uint(POOL_ABI, 'liquidity', at(1));
-    if (!slot || liquidity === undefined) return;
+    const liquidity = uintIn(at(1));
+    if (!slot || liquidity === undefined) continue;
     const period = decode(CHEF_ABI, 'getLatestPeriodInfo', at(4));
     const lpFeeShare = full ? feeShareOf(Number(full[5] as bigint)) : undefined;
     const running = period !== undefined && Number(period[1] as bigint) * 1000 > now;
@@ -769,15 +768,15 @@ async function scanChefPools(call: MulticallFn, target: GaugeDexTarget, chef: st
       sqrtPriceX96: slot[0] as bigint,
       tick: Number(slot[1] as bigint),
       liquidity,
-      stakedLiquidity: uint(LM_ABI, 'lmLiquidity', at(5)) ?? 0n,
+      stakedLiquidity: uintIn(at(5)) ?? 0n,
       fee,
       unstakedFee: 0,
-      balance0: uint(ERC20, 'balanceOf', at(2)) ?? 0n,
-      balance1: uint(ERC20, 'balanceOf', at(3)) ?? 0n,
+      balance0: uintIn(at(2)) ?? 0n,
+      balance1: uintIn(at(3)) ?? 0n,
       emissionsPerSecond: period === undefined ? undefined : running ? Number(period[0] as bigint) / CHEF_RATE_PRECISION : 0,
       ...(lpFeeShare !== undefined ? { lpFeeShare } : {}),
     });
-  });
+  }
   return finishScan(target, memory, tokenSet, reads, length);
 }
 

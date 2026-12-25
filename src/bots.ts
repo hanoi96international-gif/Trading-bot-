@@ -557,6 +557,8 @@ export interface BotInFlight {
    * from what came in since (else the bot would buy the coin a second time).
    */
   buy?: { coin: string; token: string; symbol: string; decimals: number; before: string; usd: number; price?: number; stable: string };
+  /** The pool switcher opens its new position: the transaction that does, kept before it goes out (as `swap`). */
+  mint?: { last: string[]; nonce?: number };
   /** A sale of the portfolio trader: the coin, and the stablecoin it goes into. */
   sell?: { coin: string; stable: string; decimals: number };
   /** Savings plan with a basket: the token this swap buys. */

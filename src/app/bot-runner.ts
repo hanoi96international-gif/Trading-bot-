@@ -542,7 +542,8 @@ export type BotSolana = Pick<
 /** What the portfolio trader needs of the bridge (src/app/bridge.ts). */
 export interface BotBridge {
   prepare(input: BridgeInput): Promise<BridgePlan>;
-  execute(plan: BridgePlan, progress: (text: string) => void): Promise<{ depositHash: string }>;
+  /** `out`: each version of the deposit, before it goes out. */
+  execute(plan: BridgePlan, progress: (text: string) => void, out?: (deposit: { hash: string }) => void): Promise<{ depositHash: string }>;
   /** Relay itself: a quote without the wallet's balance (the pool switcher asks before it closes) and the state of a transfer. */
   relay?: {
     quote(request: BridgeRequest): Promise<BridgeQuote>;
@@ -567,7 +568,7 @@ type KeptSwap = Pick<NonNullable<BotInFlight['swap']>, 'first' | 'last' | 'nonce
 const HALF_TEXT = 'Der erste von zwei Schritten ist durch, der zweite nicht. Der Token dazwischen liegt im Wallet; tausche ihn im Reiter Swap weiter.';
 
 /** Keeps what a swap's transactions are before they go out, so that a bot whose app ended knows what became of them. */
-type KeepSigned = (swap: (SolanaSigned & { amountIn: bigint }) | { plan: SwapPlan; change?: (hashes: KeptSwap) => void }) => void;
+type KeepSigned = (swap: (SolanaSigned & { amountIn: bigint }) | { plan: SwapPlan; change?: (hashes: KeptSwap) => void } | { mint: (kept: NonNullable<BotInFlight['mint']>) => void }) => void;
 
 interface BotPlan {
   chainId: string;
@@ -2657,7 +2658,6 @@ export class BotRunner {
 
   /** Opens the new position of a move with what the exit paid, then takes it into the app with the old settings. */
   private async createMoved(bot: SwitchBot, state: BotState, move: PoolMove, now: number, ctx: StepContext): Promise<void> {
-    const engine = this.engine();
     const target = move.target;
     const finish = (note: string) => {
       state.move = undefined;
@@ -2684,7 +2684,7 @@ export class BotRunner {
       limited: false,
       // the tokens lie unused in the wallet: the new position does not wait for the gas limit
       urgent: true,
-      run: async (progress) => {
+      run: async (progress, signed) => {
         const info = await trader.poolInfo({
           chainId: target.chainId,
           dex,
@@ -2716,28 +2716,19 @@ export class BotRunner {
         });
         let result: Awaited<ReturnType<Trader['create']>>;
         try {
-          result = await trader.create(plan, progress);
+          result = await trader.create(plan, progress, {
+            signed: (hash, nonce) => signed({ mint: (kept) => Object.assign(kept, { last: [...kept.last, hash], nonce }) }),
+            refused: (hash) => signed({ mint: (kept) => void (kept.last = kept.last.filter((each) => each !== hash)) }),
+          });
         } catch (error) {
-          throw new BotError(`Anlegen in ${target.name} hat nicht geklappt (${errorText(error)}). Die Token liegen im Wallet; der Bot versucht es wieder.`);
+          const text = errorText(error);
+          const open = /Keine Bestätigung/.test(text);
+          throw new BotError(`Anlegen in ${target.name} ${open ? `noch ohne Ergebnis (${text}). Der Bot sieht nach, ob die Position trotzdem da ist.` : `hat nicht geklappt (${text}). Die Token liegen im Wallet; der Bot versucht es wieder.`}`);
         }
         // from here on nothing may throw: the position exists, a second try would open another one
         const id = positionLabel(result.tokenId);
-        this.hooks.history.add({ at: Date.now(), chainId: target.chainId, kind: 'position', title: `Position #${id} ${bot.pair} angelegt`, detail: `${BOT_KIND_NAMES.switch} · ${target.name}`, hash: result.hash, status: 'ok' });
         const rest = [result.rest0 > 0n ? label(result.rest0, info.token0) : '', result.rest1 > 0n ? label(result.rest1, info.token1) : ''].filter(Boolean);
-        let into = '';
-        try {
-          const added = await engine.addPosition(target.chainId, result.tokenId, dex);
-          try {
-            engine.updatePosition(added.id, move.settings);
-          } catch (error) {
-            this.log(bot, 'warnung', `Einstellungen der alten Position nicht übernommen (${errorText(error)}): bitte in der Positionskarte prüfen.`);
-          }
-          this.retarget(move.slotId, added.id);
-          // the position goes on in the other pool: its profit or loss too
-          engine.follow(added.id, move.slotId);
-        } catch (error) {
-          into = ` Sie ist nicht in der App (${errorText(error)}): füge sie im Reiter Positionen mit der Nummer hinzu.`;
-        }
+        const into = await this.takeMoved(bot, move, dex, result.tokenId, result.hash);
         return {
           text:
             `${bot.pair} ist umgezogen: neue Position #${id} in ${target.name}${result.staked ? ', gestaked' : ''}` +
@@ -2754,6 +2745,47 @@ export class BotRunner {
       finish(`Umzug ${move.title}: ${error.message}. Die neue Position wurde wohl schon angelegt; „Positionen der Wallet suchen“ im Reiter Positionen findet sie.`);
       this.tell(bot, state.note!);
     });
+  }
+
+  /** The new position of a move into the app, with the settings, bots and record of the old one. Returns what did not work. */
+  private async takeMoved(bot: SwitchBot, move: PoolMove, dex: DexId, tokenId: string, hash: string): Promise<string> {
+    const { target } = move;
+    const engine = this.engine();
+    this.hooks.history.add({ at: Date.now(), chainId: target.chainId, kind: 'position', title: `Position #${positionLabel(tokenId)} ${bot.pair} angelegt`, detail: `${BOT_KIND_NAMES.switch} · ${target.name}`, hash, status: 'ok' });
+    try {
+      const added = await engine.addPosition(target.chainId, tokenId, dex);
+      try {
+        engine.updatePosition(added.id, move.settings);
+      } catch (error) {
+        this.log(bot, 'warnung', `Einstellungen der alten Position nicht übernommen (${errorText(error)}): bitte in der Positionskarte prüfen.`);
+      }
+      this.retarget(move.slotId, added.id);
+      // the position goes on in the other pool: its profit or loss too
+      engine.follow(added.id, move.slotId);
+      return '';
+    } catch (error) {
+      return ` Sie ist nicht in der App (${errorText(error)}): füge sie im Reiter Positionen mit der Nummer hinzu.`;
+    }
+  }
+
+  /** The app ended while the new position of a move was opened: its receipt names it, and the move is done. */
+  private async settleMint(bot: SwitchBot, state: BotState, move: PoolMove, receipt: TransactionReceipt, now: number): Promise<boolean> {
+    const { target } = move;
+    const dex = target.dex as DexId;
+    const tokenId = this.hooks.trader.openedIn(target.chainId, dex, receipt);
+    const into = tokenId === undefined ? ' „Positionen der Wallet suchen“ im Reiter Positionen findet sie.' : await this.takeMoved(bot, move, dex, tokenId, receipt.hash);
+    const text = `${bot.pair} ist umgezogen: neue Position${tokenId === undefined ? '' : ` #${positionLabel(tokenId)}`} in ${target.name}.${into}`;
+    state.inFlight = undefined;
+    state.failures = 0;
+    state.lastError = undefined;
+    state.move = undefined;
+    state.betterId = undefined;
+    state.betterSince = undefined;
+    state.nextAt = now + SWITCH_CHECK_MS;
+    state.note = text;
+    recordAction(state, { at: now, test: false, ok: true, text, usd: move.usd, chainId: target.chainId, hash: receipt.hash });
+    this.tell(bot, text);
+    return false;
   }
 
   /** A pool switcher is moving this position (its exit runs or its new position is not open yet). */
@@ -5674,12 +5706,29 @@ export class BotRunner {
       usd: value,
       limited: true,
       run: async (progress) => {
-        const result = await bridge.execute(plan, (text) => progress(text));
-        book.bridge = { at: Date.now(), fromChain, toChain, usd: value, hash: result.depositHash, coin };
-        // its free money is on the other chain now (less Relay's fee)
-        this.debitSpot(book, fromChain, from.address, value);
-        const arrives = typeof plan.quote?.amountOut === 'bigint' ? toNumber(plan.quote.amountOut, to.decimals) : value;
-        this.creditSpot(bot, book, toChain, to.address, Math.min(value, arrives));
+        // booked before the deposit goes out: an app that ends then does not bring the money over a second time
+        const old = { bridge: book.bridge, spots: book.spots && { ...book.spots } };
+        const booked = (hash: string) => {
+          const first = book.bridge === old.bridge;
+          book.bridge = { at: Date.now(), fromChain, toChain, usd: value, hash, coin };
+          if (!first) return;
+          // its free money is on the other chain now (less Relay's fee)
+          this.debitSpot(book, fromChain, from.address, value);
+          const arrives = typeof plan.quote?.amountOut === 'bigint' ? toNumber(plan.quote.amountOut, to.decimals) : value;
+          this.creditSpot(bot, book, toChain, to.address, Math.min(value, arrives));
+        };
+        let result: { depositHash: string };
+        try {
+          result = await bridge.execute(plan, (text) => progress(text), ({ hash }) => {
+            booked(hash);
+            this.saveState(bot.id, state);
+          });
+        } catch (error) {
+          // (without a confirmation it stays booked: the money may be on its way)
+          if (!/Keine Bestätigung/.test(errorText(error))) Object.assign(book, old);
+          throw error;
+        }
+        booked(result.depositHash);
         const title = `${formatAmount(amount, from.decimals)} ${from.symbol} → ${where}`;
         this.hooks.history.add({ at: Date.now(), chainId: fromChain, kind: 'bridge', title, detail: `${BOT_KIND_NAMES.portfolio} · Relay`, hash: result.depositHash, status: 'ok', to: { chainId: toChain, token: to.address } });
         return { text: `Bridge: ${title} über Relay (für ${coin})`, usd: value, hash: result.depositHash };
@@ -6042,6 +6091,12 @@ export class BotRunner {
     this.planRuns++;
     try {
       done = await plan.run(ctx.progress ?? (() => undefined), (sent) => {
+        if ('mint' in sent) {
+          if (!state.inFlight) return;
+          sent.mint((state.inFlight.mint ??= { last: [] }));
+          this.saveState(bot.id, state);
+          return;
+        }
         if ('plan' in sent) {
           if (!state.inFlight) return;
           const { amountIn, quoteOut, nativeOut, tokenOut } = sent.plan;
@@ -6099,7 +6154,7 @@ export class BotRunner {
   private async settleInFlight(bot: BotSettings, state: BotState, now: number): Promise<boolean> {
     const flight = state.inFlight!;
     if (flight.solana) return this.settleSolana(bot, state, flight, flight.solana, now);
-    const { swap } = flight;
+    const swap = flight.swap ?? (flight.mint && { ...flight.mint, first: [], amountIn: '0', expected: '0' });
     const waits = `Wartet auf eine offene Transaktion der Wallet auf ${chainLabel(flight.chainId)} (von „${flight.title}“?).`;
     if (swap) {
       let became: Awaited<ReturnType<BotRunner['becameOf']>>;
@@ -6115,7 +6170,9 @@ export class BotRunner {
         state.retryAt = now + 60_000;
         return false;
       }
-      if (became.receipt) {
+      if (became.receipt && flight.mint) {
+        if (bot.kind === 'switch' && state.move) return this.settleMint(bot, state, state.move, became.receipt, now);
+      } else if (became.receipt) {
         const got = swap.tokenOut ? tokenFlows(became.receipt, this.engine().address).get(getAddress(swap.tokenOut)) : undefined;
         await this.bookSettled(bot, state, flight, BigInt(swap.amountIn), got !== undefined && got > 0n ? got : BigInt(swap.expected), now);
         return this.tellSettled(bot, state, flight, became.receipt.hash, now);

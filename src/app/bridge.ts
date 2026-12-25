@@ -198,14 +198,14 @@ export class Bridge {
     return { quote, input, at: Date.now(), otherRecipient: !ownRecipient, ...describe(quote, !ownRecipient, 'meist unter 0,001 SOL (ein neues Konto bei Relay einmalig etwas mehr)') };
   }
 
-  /** Sends the approval (if one is needed) and the deposit, one after the other, inside the send lock. `sent` hears of each version of the deposit when it goes out. */
-  async execute(plan: BridgePlan, progress: (text: string) => void, sent?: (deposit: { hash: string; nonce?: number; validUntil?: number }) => void): Promise<BridgeResult> {
+  /** Sends the approval (if one is needed) and the deposit, one after the other, inside the send lock. `out` hears of each version of the deposit before it goes out. */
+  async execute(plan: BridgePlan, progress: (text: string) => void, out?: (deposit: { hash: string; nonce?: number; validUntil?: number }) => void): Promise<BridgeResult> {
     const { quote } = plan;
     if (quote.solana) {
       const side = this.solana();
       if (!side || side.address !== quote.request.user) throw new BridgeError('Die Solana-Wallet hat sich geändert. Bitte neu berechnen.');
       progress(`An Relay senden (${formatAmount(quote.amountIn, quote.tokenIn.decimals)} ${quote.tokenIn.symbol}) …`);
-      const signature = await side.trader.sendRelayStep(quote.solana, { mint: quote.request.fromToken, amount: quote.amountIn }, progress, (tx) => sent?.({ hash: tx.signature, validUntil: tx.lastValidBlockHeight }));
+      const signature = await side.trader.sendRelayStep(quote.solana, { mint: quote.request.fromToken, amount: quote.amountIn }, progress, (tx) => out?.({ hash: tx.signature, validUntil: tx.lastValidBlockHeight }));
       return { hashes: [signature], depositHash: signature };
     }
     const engine = this.wallet.requireEngine();
@@ -223,11 +223,9 @@ export class Bridge {
         } else {
           progress(`An Relay senden (${formatAmount(quote.amountIn, quote.tokenIn.decimals)} ${quote.tokenIn.symbol}) …`);
         }
-        let nonce: number | undefined;
         const receipt = await sendAndWait(this.wallet, chainId, { to: tx.to, data: tx.data, value: tx.value }, fail, undefined, undefined, {
-          signed: (_hash, number) => (nonce = number),
-          sent: (hash) => {
-            if (!tx.approve) sent?.({ hash, nonce });
+          signed: (hash, nonce) => {
+            if (!tx.approve) out?.({ hash, nonce });
           },
         });
         hashes.push(receipt.hash);

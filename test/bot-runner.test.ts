@@ -17,6 +17,7 @@ import { memoryStorage } from '../src/app/platform.ts';
 import type { AppSettings } from '../src/app/settings.ts';
 import { SolanaPositionError } from '../src/app/solana-positions.ts';
 import { TRANSFER_TOPIC } from '../src/chain.ts';
+import type { TxWatch } from '../src/app/tx.ts';
 import { HalfwayError, type SwapPlan, type SwapWatch, TradeError, type Trader } from '../src/app/trader.ts';
 import type { VaultInfo } from '../src/app/vault-trader.ts';
 import type { WalletHome } from '../src/app/wallet-home.ts';
@@ -137,6 +138,8 @@ interface World {
   planned: { amount0: string; amount1: string; rangePercent: number; stake: boolean }[];
   created: number;
   createFails?: Error;
+  /** The next open gets into a block, but the app ends before it hears of it. */
+  createLost?: boolean;
   /** What the pool a switcher wants to move to holds and what its first token costs; an error: no answer. */
   targetPool?: { heldUsd?: number; usd0?: number } | Error;
   /** What DexScreener says was traded in it. */
@@ -304,20 +307,28 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
         held1: parseUnits(String(heldUsd), 6),
       };
     },
+    openedIn: () => '99',
     planCreate: async (request: { info: unknown; amount0: string; amount1: string; rangePercent: number; stake: boolean }) => {
       world.planned.push({ amount0: request.amount0, amount1: request.amount1, rangePercent: request.rangePercent, stake: request.stake });
       return { ...request, budget0: request.amount0 ? parseUnits(request.amount0, 18) : 0n, budget1: request.amount1 ? parseUnits(request.amount1, 6) : 0n };
     },
-    create: async (plan: { budget0: bigint; budget1: bigint; stake: boolean; info: { token0: { address: string }; token1: { address: string } } }) => {
+    create: async (plan: { budget0: bigint; budget1: bigint; stake: boolean; info: { token0: { address: string }; token1: { address: string } } }, _progress?: unknown, watch?: TxWatch) => {
       if (world.createFails) {
         const error = world.createFails;
         world.createFails = undefined;
         throw error;
       }
       world.created++;
+      const lost = world.createLost ? `0x${'7'.repeat(64)}` : undefined;
+      if (lost) {
+        world.createLost = undefined;
+        watch?.signed?.(lost, world.nonce++);
+        world.receipts.set(lost, { hash: lost, status: 1, logs: [] });
+      }
       const [key0, key1] = [plan.info.token0.address.toLowerCase(), plan.info.token1.address.toLowerCase()];
       world.balances.set(key0, (world.balances.get(key0) ?? 0n) - plan.budget0);
       world.balances.set(key1, (world.balances.get(key1) ?? 0n) - plan.budget1);
+      if (lost) throw new TradeError(`Keine Bestätigung nach 10 Minuten: ${lost}`);
       return { tokenId: '99', hash: `0x${'6'.repeat(64)}`, staked: plan.stake, rest0: 0n, rest1: 12n * 10n ** 6n };
     },
     prepareSwap: async (request: { tokenIn?: string; tokenOut?: string; amount: string; slippagePercent: number }): Promise<SwapPlan> => {
@@ -2153,6 +2164,39 @@ test('bot runner: the pool switcher only moves when it pays, waits for the minim
   assert.match(state.history[0]!.text, /^Test: WETH\/USDC umziehen: Uniswap V3 0,3 % → Uniswap V3 0,05 %$/);
   assert.equal(state.betterSince, now);
   assert.equal(state.move, undefined);
+});
+
+test('bot runner: the app ends right after the new position of a move went out: found by its receipt, not opened twice', async () => {
+  const world = makeWorld([switchBot()]);
+  // the wallet holds plenty of both tokens besides: the balance alone would allow a second position
+  world.balances.set(USDC.toLowerCase(), parseUnits('90000', 6));
+  world.balances.set(WETH.toLowerCase(), parseUnits('50', 18));
+  const state = world.runner.state('bot-switch-1');
+  state.move = {
+    phase: 'create',
+    at: now - 60_000,
+    slotId: 'pos-uniswap-v3-8453-7',
+    title: 'Uniswap V3 0,3 % → Uniswap V3 0,05 %',
+    target: { chainId: '8453', dex: 'uniswap-v3', tokens: [WETH, USDC], fee: 500, poolId: 'uni05', name: 'Uniswap V3 0,05 %', apr: 32 },
+    rangePercent: 3.5,
+    stake: false,
+    settings: { mode: 'automatisch' },
+    usd: 3000,
+    paid: [{ address: WETH, symbol: 'WETH', decimals: 18, amount: String(5n * 10n ** 17n) }, { address: USDC, symbol: 'USDC', decimals: 6, amount: String(1500n * 10n ** 6n) }],
+  };
+  world.createLost = true;
+  await world.runner.run();
+  assert.equal(world.created, 1);
+  assert.match(state.lastError ?? '', /noch ohne Ergebnis/);
+  assert.equal(state.inFlight!.mint!.last.length, 1, 'kept before it went out');
+  now += 10 * 60_000;
+  await world.runner.run();
+  assert.equal(world.created, 1, 'no second position');
+  assert.equal(state.move, undefined);
+  assert.deepEqual(world.added, [{ chainId: '8453', id: '99', dex: 'uniswap-v3' }], 'in the app');
+  assert.deepEqual(world.updated.at(-1)!.patch, { mode: 'automatisch' }, 'with the old settings');
+  assert.equal(world.followed.length, 1);
+  assert.match(world.messages.at(-1)!, /ist umgezogen: neue Position #99/);
 });
 
 test('bot runner: a move whose new position fails tries again with the same tokens, and never opens a second one', async () => {

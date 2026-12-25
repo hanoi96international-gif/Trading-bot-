@@ -624,10 +624,16 @@ export class BridgeView {
       });
       // in the history from the moment the money leaves: the app may be closed before the block
       let first: string | undefined;
-      const result = await this.hooks.bridge.execute(plan, (text) => this.hooks.toast(text), ({ hash, ...known }) => {
-        this.hooks.history.sent({ ...entry(hash), ...known }, first);
-        first ??= hash;
-      });
+      const result = await this.hooks.bridge
+        .execute(plan, (text) => this.hooks.toast(text), ({ hash, ...known }) => {
+          this.hooks.history.sent({ ...entry(hash), ...known }, first);
+          first ??= hash;
+        })
+        .catch((error: unknown) => {
+          // clear that it did not go out; without a confirmation it stays open and is looked up
+          if (first !== undefined && !/Keine Bestätigung/.test(errorText(error))) this.hooks.history.setStatus(quote.request.fromChainId, first, 'failed');
+          throw error;
+        });
       this.hooks.history.add(entry(result.depositHash));
       if (plan.otherRecipient) this.hooks.receiverUsed(quote.request.recipient, quote.request.toChainId === SOLANA_CHAIN_ID);
       this.hooks.log.push('meldung', undefined, `Bridge über Relay: ${title} von ${chainName(quote.request.fromChainId)} nach ${chainName(quote.request.toChainId, this.chain(quote.request.toChainId)?.name)}: ${result.depositHash}`);

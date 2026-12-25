@@ -1624,9 +1624,10 @@ export class Trader {
 
   /**
    * Opens the position (after the user confirmed it): wrap, swap to the ratio, mint, stake. Stops at the first
-   * step that fails: what was done stays done (tokens in the wallet, never lost).
+   * step that fails: what was done stays done (tokens in the wallet, never lost). `watch` hears of the transaction that
+   * opens it: an app that ends then finds the position in its receipt (`openedIn`).
    */
-  async create(plan: CreatePlan, progress: Progress): Promise<CreateResult> {
+  async create(plan: CreatePlan, progress: Progress, watch?: TxWatch): Promise<CreateResult> {
     const engine = this.wallet.requireEngine();
     const { info } = plan;
     const chainId = info.chainId;
@@ -1681,10 +1682,10 @@ export class Trader {
       const amount1 = budget1 < balance1 ? budget1 : balance1;
       const receipt =
         info.dex === 'fables'
-          ? await this.mintFables(plan, amount0, amount1, progress)
+          ? await this.mintFables(plan, amount0, amount1, progress, watch)
           : info.v4Key
-            ? await this.mintV4(plan, amount0, amount1, progress)
-            : await this.mintV3(plan, amount0, amount1, progress);
+            ? await this.mintV4(plan, amount0, amount1, progress, watch)
+            : await this.mintV3(plan, amount0, amount1, progress, watch);
       // Fables: no NFT, the position is the wallet's shares of the range
       const ids = info.dex === 'fables' ? fablesDeposited(receipt.logs, info, plan, me) : mintedPositions(receipt.logs, contracts.positionManager, me);
       if (!ids.length) throw new TradeError('Die neue Position ist in der Transaktion nicht zu finden. Suche sie im Reiter unter „Positionen der Wallet suchen“.');
@@ -1749,10 +1750,16 @@ export class Trader {
     });
   }
 
+  /** The number of the position a transaction of the wallet opened (undefined: Fables, whose positions have none). */
+  openedIn(chainId: string, dex: DexId, receipt: Pick<TransactionReceipt, 'logs'>): string | undefined {
+    if (dex === 'fables') return undefined;
+    return mintedPositions(receipt.logs, dexContractsOn(dex, chainId, this.contracts).positionManager, this.wallet.requireEngine().address)[0];
+  }
+
   // ---------------------------------------------------------------- helpers
 
   /** Mint at a V3-style DEX: approvals of the amounts, then mint with minimums from a simulation. */
-  private async mintV3(plan: CreatePlan, amount0: bigint, amount1: bigint, progress: Progress) {
+  private async mintV3(plan: CreatePlan, amount0: bigint, amount1: bigint, progress: Progress, watch?: TxWatch) {
     const { info } = plan;
     const chainId = info.chainId;
     const contracts = dexContractsOn(info.dex, chainId, this.contracts);
@@ -1795,7 +1802,7 @@ export class Trader {
     params.amount0Min = mins.amount0;
     params.amount1Min = mins.amount1;
     progress('Position anlegen …');
-    return this.sendForReceipt(chainId, contracts.positionManager, adapter.mintData(params));
+    return this.sendForReceipt(chainId, contracts.positionManager, adapter.mintData(params), 0n, watch);
   }
 
   /**
@@ -1803,7 +1810,7 @@ export class Trader {
    * the most it may take (a price that moved further makes it fail). Tokens go through Permit2, the native coin
    * of the pool is paid as WETH (unwrapped and the rest wrapped back in the same transaction).
    */
-  private async mintV4(plan: CreatePlan, amount0: bigint, amount1: bigint, progress: Progress) {
+  private async mintV4(plan: CreatePlan, amount0: bigint, amount1: bigint, progress: Progress, watch?: TxWatch) {
     const { info } = plan;
     const chainId = info.chainId;
     const key = info.v4Key!;
@@ -1843,7 +1850,7 @@ export class Trader {
       throw new TradeError(`Die Position ließe sich so nicht anlegen: ${shortError(error)}`);
     }
     progress('Position anlegen …');
-    return this.sendForReceipt(chainId, contracts.positionManager, data);
+    return this.sendForReceipt(chainId, contracts.positionManager, data, 0n, watch);
   }
 
   /**
@@ -1851,7 +1858,7 @@ export class Trader {
    * liquidity the amounts pay for within a small price band. A pool with native ETH takes token0 as value: the WETH is
    * unwrapped for it, and the ETH the hook refunds is wrapped back (exactly that, read from the wallet's balance).
    */
-  private async mintFables(plan: CreatePlan, amount0: bigint, amount1: bigint, progress: Progress) {
+  private async mintFables(plan: CreatePlan, amount0: bigint, amount1: bigint, progress: Progress, watch?: TxWatch) {
     const { info } = plan;
     const chainId = info.chainId;
     const key = info.v4Key!;
@@ -1884,7 +1891,7 @@ export class Trader {
       throw new TradeError(`Die Position ließe sich so nicht anlegen: ${shortError(error)}`);
     }
     progress('Position anlegen …');
-    const receipt = await this.sendForReceipt(chainId, key.hooks, data, value);
+    const receipt = await this.sendForReceipt(chainId, key.hooks, data, value, watch);
     if (value > 0n) {
       // the hook refunds what the liquidity did not take: back into WETH, so it counts as the rest of the position
       const change = await nativeBalanceChange(this.wallet.provider(chainId), me, receipt);
