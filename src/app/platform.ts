@@ -400,7 +400,7 @@ export class PostRpcProvider extends JsonRpcApiProvider {
     try {
       parsed = JSON.parse(response.body);
     } catch {
-      throw makeError(`RPC ${hostOf(response.url)} liefert kein JSON`, 'BAD_DATA', { value: response.body.slice(0, 200) });
+      throw makeError(`${hostOf(response.url)} antwortet unlesbar`, 'BAD_DATA', { value: response.body.slice(0, 200) });
     }
     return (Array.isArray(parsed) ? parsed : [parsed]) as (JsonRpcResult | JsonRpcError)[];
   }

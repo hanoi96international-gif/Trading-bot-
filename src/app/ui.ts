@@ -113,6 +113,7 @@ import {
   shortAddress,
   time,
 } from './dom.ts';
+import { shownStatus } from './dollar-view.ts';
 import { later, stages } from './stages.ts';
 import type { Engine, EngineStatus, FoundPosition, LogBuffer, LogEntry, PositionPayout, SlotStatus } from './engine.ts';
 import { ZAP_MAX_LOSS_PERCENT, ZapQueue } from './zap.ts';
@@ -1758,7 +1759,7 @@ export class AppUi {
       this.refreshResults();
       return;
     }
-    const status = engine.status();
+    const status = shownStatus(engine.status());
     const background = this.hooks.platform.backgroundStatus();
     const update = this.hooks.platform.updateStatus();
     const signature = JSON.stringify(this.pageSignature(status, background, update), asShown);
@@ -7487,7 +7488,7 @@ export class AppUi {
   /** Closes every position: each like its own button "Auflösen", all at once. */
   private closeAllDialog(): void {
     const { positions } = this.solanaView;
-    const slots = this.engine!.status().slots;
+    const { slots } = shownStatus(this.engine!.status());
     const open = slots.filter((slot) => slot.bot?.position && !slot.bot.exitRequested);
     const unread = slots.filter((slot) => !slot.bot?.position && !slot.bot?.exitRequested);
     const solana = positions.list.filter((slot) => slot.mint && !positions.exitPending(slot.id) && positions.view(slot.id)?.position && !positions.view(slot.id)?.notOwned);
