@@ -370,8 +370,11 @@ Release:
   Jupiter, WalletConnect). Neuer DEX: Host in `BrowserPane.java` (`ORIGINS` **und** `isWalletSite`) und `isWalletOrigin`; ein Test vergleicht die drei.
 - **Neuzeichnen (ab 2.0):** `asShown` (`page-memory.ts`) rundet Zahlen für die Signatur der Seite auf das, was man sieht. Werte, die von der Uhrzeit abhängen (Prozent, APR), gehören in `RATES`. Hintergrund-
   Änderungen **nicht** zeitlich zusammenfassen: Dieselben Aufrufe melden auch das Tippen auf Umschalter (ausprobiert, der App-Test brach ab).
+- **Gesten (ab 2.0):** Bewegungen immer mit `followTouch` (`gestures.ts`) bis zum Ende verfolgen: Zeichnet sich die Seite unter dem Finger neu, kommen `touchmove` und `touchend` nur noch beim alten Element an, und das
+  Zeichen zum Neuladen oder ein halb gezogenes Fenster blieb hängen. Abläufe, die von selbst fertig werden, zeichnen über `drawWhenDone()`, nie direkt über `render(true)`.
 - **Fehlercodes in Worten (ab 2.0):** `readable` (`src/readable.ts`) übersetzt „HTTP 503“ und Ähnliches in `h()`, im Protokoll und in Benachrichtigungen. Im Code bleiben die Codes, Wiederholungen richten sich danach.
   Wer `textContent` direkt setzt, ruft es selbst auf. Vorzeichen über `signed` (`src/signed.ts`): kein „+0,00 $“.
+- **Gas ohne Kurs** wird nachgetragen: solange der Bot läuft in `valueGas`, bei beendeten Positionen über `priceEndedGas`. Beim Update von 1.70.2 kann der Gewinn deshalb um genau dieses Gas sinken: Es fehlte dort.
 - **Letzter Wert einer Position (ab 2.0):** `stats.last` (`keepValue`) wird alle 5 Minuten gespeichert. Nach einem Neustart ohne Netz gilt er, nicht die stündliche Aufzeichnung. Kopien für beendete Positionen über
   `closeRecord`.
 - **Test-Chain mit der Nummer von Base:** Ihr WETH hat eine eigene Adresse. `contracts.wrappedGas` geht deshalb an `PriceOracle.useWrappedGas`; ohne das hatte Gas im App-Test nie einen Kurs, und Fehler darin fielen nicht auf.

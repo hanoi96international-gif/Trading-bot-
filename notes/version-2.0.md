@@ -74,6 +74,9 @@ Siehe `notes/virtuelles-handy/README.md`: Browser, Unterschrift, Tresor und Upda
 Auf Wunsch des Nutzers auch alles, was vorher als harmlos oder erklärt galt: Summe ohne Kurs („–“ mit Grund statt 0,00 $), Warnung vor „Konto entfernen“ auch ohne Dollarwert, Gas ohne Kurs in der Übersicht und im
 Kassenbuch, letzter Wert nach einem Neustart, „+0,00 $“, Kosten unter einem Cent, Fehlercodes in Worten, geleerte Position, Neuzeichnen im Leerlauf (gemessen: vorher 276 in 3 Minuten bei einem Durchlauf alle 2 s).
 
+Beim Nachsehen auf die Frage „Ist jetzt alles fertig?“ (25.12.2026) kamen dazu: Ziehen zum Neuladen und Wegziehen von Fenstern gingen verloren, wenn die Seite dabei neu gezeichnet wurde (das Zeichen blieb hängen); Gas beendeter
+Positionen bekam nie einen Kurs; Beträge unter einem Cent stehen mit ihren Stellen da („0,002 $“). Die Update-Probe von 1.70.2 lief danach noch einmal.
+
 **Mit Absicht so gelassen:** Der Seed-Schutz greift ab sechs Wörtern. Weniger würde in normalen englischen Sätzen anschlagen; fünf von zwölf Wörtern nützen einem Dieb nichts.
 
 ## Prüfliste für die Test-App am Handy
