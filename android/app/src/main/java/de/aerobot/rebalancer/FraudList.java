@@ -41,6 +41,8 @@ final class FraudList {
     private static final long RETRY_MS = 15 * 60_000L;
     /** Without any list (the app was started without a network) it is tried again this soon, then after twice the time. */
     private static final long MISSING_MS = 10_000L;
+    /** … but never later than this: somebody may be waiting in front of a page for it. */
+    private static final long MISSING_MOST_MS = 120_000L;
     /** A list that is much shorter came broken, one that is much longer is no such list. */
     private static final int LEAST = 20_000;
     private static final int MOST = 2_000_000;
@@ -95,7 +97,7 @@ final class FraudList {
             planned = false;
             refresh(app);
         }, wait, TimeUnit.MILLISECONDS);
-        wait = Math.min(wait * 2, RETRY_MS);
+        wait = Math.min(wait * 2, MISSING_MOST_MS);
     }
 
     static synchronized boolean has(String host, String path) {

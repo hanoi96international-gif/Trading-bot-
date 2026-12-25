@@ -93,6 +93,21 @@ Alles gelesen, was Schlüssel und Geld anfasst: Konten, Tresor (Android und Web)
 - **iPhone:** Die Web-App läuft in WebKit (WebKitGTK 2.52, die Technik hinter Safari) fehlerfrei durch: Tresor, neue Wallet, alle Reiter, QR-Code, Neuladen, falsches und richtiges Passwort. Safaris „Load failed“ steht
   nicht mehr im Protokoll.
 
+## Vollständige Fehleranalyse (25.12.2026, „Es dürfen gar keine Fehler mehr vorhanden sein“)
+
+- **Kurse:** Schwieg beim stündlichen Nachsehen ein DEX, machte ein kleiner Nebenpool den Kurs (erst seit 2.0). Ohne Marktdienst zählte auch ein fast leerer Pool: unter 500 $ hinter dem Preis gilt er nicht mehr
+  (64 Token der Robinhood Chain verglichen; falsch lagen nur zwei mit 73 und 0 $).
+- **„Keine Antwort“ hieß „gibt es nicht“:** bei „Kein Weg gefunden“, „kein Pool“, „kein Gas“ und beim Guthaben der Bots. Pools werden bei einem überlasteten Knoten jetzt noch einmal gefragt.
+- **Links:** Zahlungslinks für Solana füllten kein Formular. Startete ein Link die App, war er verloren, solange das Guthaben noch gelesen wurde. War der Wallet-Browser offen, lag das Formular unsichtbar darunter.
+- **Sperre auf vollständigem Android 14 geprüft** (mit PIN-Frage des Systems): Start, Verlassen während der Frage, Bestätigen, Frage einer Seite hinter der Sperre. Die Regeln stehen in `LockClock.java` mit Java-Tests.
+- **Statische Prüfung** mit eslint (typbewusst, außerhalb des Repos) über alle 205 Dateien: keine vergessene Fehlerbehandlung.
+
+## Design-Analyse (25.12.2026, „Bist du mit dem Design Aufteilung etc einverstanden?“)
+
+Alle 182 Ansichten auf 344, 360 und 390 Punkten gemessen. Behoben: 197 Stellen über dem Rand (Stern im Pool-Finder, lange Adresse, Tabellen), 721 zu blasse Texte, gekürzter Betrag im Swap, kleine Tippflächen,
+„Entfernen“ rot statt „Auflösen“, Seite „Einstellungen“ im Reiter „Optionen“. `scripts/narrow.mjs` prüft das ab jetzt nach jedem App-Test.
+**Dem Nutzer vorgeschlagen, noch nicht entschieden (für 2.1, nicht von selbst bauen):** fünf statt acht Reiter, Positionen in der Übersicht direkt unter dem Gesamtguthaben, Stablecoin-Wächter als eine Zeile.
+
 ## Prüfliste für die Test-App am Handy
 
 „Conan Test“ steht neben der echten App und hat eigene Daten. **Nicht die echte Wallet eingeben:** Sonst arbeiten zwei Apps an denselben Positionen.

@@ -244,6 +244,9 @@ final class BrowserPane {
             return true;
         }
         if (!isUnchecked(url)) return false;
+        // (also when the page is loaded again: the network may be back)
+        Activity activity = host.activity();
+        if (activity != null) FraudList.prepare(activity, null);
         named(url.toString());
         block("Noch nicht geprüft", "Die Liste der bekannten Betrugsseiten ist noch nicht auf dem Handy. Sobald sie da ist, geht es von selbst weiter. "
                 + "Dafür braucht die App kurz Internet.");
