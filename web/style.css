@@ -8151,7 +8151,8 @@ button.wallet-total {
 }
 
 .wallet-unit {
-  margin-left: 0.2em;
+  /* (the gap of the button is already between them) */
+  margin-left: 0;
 }
 
 /* millions, on the narrowest phone too */

@@ -1,4 +1,19 @@
 import type { Suche } from '../haken.ts';
+const tabOf = (name: string) => `nav.tabbar [role=tab][aria-label="${name}"]`;
+/** Every page of the app and the taps that lead there. */
+const WAYS = [
+  ['Positionen', tabOf('Positionen')],
+  ['Bots', tabOf('Bots')],
+  ['Ein Bot', '.bots-row .bots-open'],
+  ['Bots (Liste)', '.back-button'],
+  ['Pools', tabOf('Finden')],
+  ['DEXe', '.finder-modes button:last-child'],
+  ['Vaults', '.finder-modes button:nth-child(2)'],
+  ['Swap', tabOf('Swap')],
+  ['Verlauf', tabOf('Übersicht'), '.open-verlauf'],
+  ['Optionen', '.back-button', '.open-einstellungen'],
+  ['Übersicht', '.back-button'],
+];
 // every stored entry broken in every way: the app must start, say something sensible and never lose the keys
 export default async (ctx: Suche) => {
   const { page, say, kept, origin, pageErrors } = ctx;
@@ -69,13 +84,16 @@ export default async (ctx: Suche) => {
           .replace(/\n/g, ' | ')}`,
       );
     else
-      for (const tab of ['Positionen', 'Bots', 'Pools', 'Swap', 'Verlauf', 'Einstellungen', 'Übersicht']) {
-        await page
-          .locator('nav.tabbar')
-          .getByRole('tab', { name: tab, exact: true })
-          .click({ timeout: 3000 })
-          .catch(() => told.push(`Reiter ${tab} geht nicht`));
+      for (const [tab, ...clicks] of WAYS) {
+        for (const click of clicks)
+          await page
+            .locator(click)
+            .first()
+            .click({ timeout: 3000 })
+            .catch(() => told.push(`${tab} geht nicht auf`));
         await page.waitForTimeout(120);
+        // (what a card keeps behind "Mehr" is built only now)
+        await page.evaluate(() => document.querySelectorAll<HTMLElement>('.position .more-button[aria-expanded="false"]').forEach((button) => button.click()));
         const text = await page
           .locator('main')
           .innerText()

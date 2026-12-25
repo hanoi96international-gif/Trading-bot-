@@ -17,7 +17,7 @@ export default async (ctx: Suche) => {
   };
   const tabs = async (rounds: number) =>
     page.evaluate(async (n: number) => {
-      const names = ['Positionen', 'DEXe', 'Pools', 'Swap', 'Bots', 'Verlauf', 'Einstellungen', 'Übersicht'];
+      const names = ['Positionen', 'Finden', 'Swap', 'Bots', 'Übersicht'];
       for (let i = 0; i < n; i++)
         for (const name of names) {
           ([...document.querySelectorAll('nav.tabbar [role=tab]')].find((x) => x.getAttribute('aria-label') === name) as HTMLElement).click();

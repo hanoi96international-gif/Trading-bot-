@@ -14,7 +14,7 @@ export default async (ctx: Suche) => {
     await ctx.page.goto(`${ctx.origin}/index.html`);
     await ctx.page.locator('nav.tabbar').waitFor({ timeout: 60000 });
     await ctx.page.waitForTimeout(25000);
-    for (const tab of ['Übersicht', 'Positionen', 'Bots', 'Pools', 'Verlauf']) {
+    for (const tab of ['Übersicht', 'Positionen', 'Bots', 'Finden']) {
       await ctx.gotoTab(tab);
       await ctx.page.waitForTimeout(1500);
       const left = await ctx.openEnds();

@@ -959,6 +959,8 @@ if (process.env.JOBS) spoilAnswers(context);
 /** Requests of the page to an RPC without an answer yet: `until` names them when it gives up. */
 const openPosts = new Map<number, { at: number; url: string; body: string }>();
 let postId = 0;
+/** Estimates the chain answered with an error. */
+const refused: string[] = [];
 // (as text: tsx would put a helper into a function that the page does not have; the document itself is watched, its root
 // element is made anew after this script)
 await context.addInitScript(`
@@ -1006,6 +1008,8 @@ const nodePost = async (url: string, body: string) => {
   }
   const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
   const text = await response.text();
+  // (what the chain refused, for the state printed when the test gives up: the app shows the reason only)
+  if (body.includes('eth_estimateGas') && text.includes('"error"')) refused.push(`${body.slice(0, 1500)} → ${text.slice(0, 400)}`);
   // tips as on Base (0.001 gwei) instead of anvil's 1 gwei: a single (and batched) answer
   if (cheapTips && body.includes('eth_maxPriorityFeePerGas')) {
     try {
@@ -1694,7 +1698,7 @@ async function stateOfApp(): Promise<string> {
     .map((entry) => (typeof entry === 'string' ? entry : JSON.stringify(entry)))
     .join('\n');
   const open = [...openPosts.values()].map((post) => `${Date.now() - post.at} ms ${post.url} ${post.body}`).join('\n');
-  return `${await text()}\n--- Protokoll (jetzt ${Date.now()}) ---\n${log}\n--- Offene Anfragen ---\n${open || 'keine'}`;
+  return `${await text()}\n--- Protokoll (jetzt ${Date.now()}) ---\n${log}\n--- Offene Anfragen ---\n${open || 'keine'}\n--- Von der Chain abgelehnt ---\n${refused.slice(-3).join('\n') || 'nichts'}`;
 }
 let stateShown = false;
 async function until(what: string, check: () => Promise<boolean>, seconds = 120): Promise<void> {
@@ -5212,7 +5216,7 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   await rangeForm.getByRole('button', { name: 'Speichern' }).click();
   await until('eigene Range gespeichert', async () => (await settingsOf()).rangeBelow === 3 && (await settingsOf()).rangeAbove === 8, 10);
   assert.ok((await settingsOf()).rangePercent > 3 && (await settingsOf()).rangePercent < 8);
-  await until('eigene Range auf der Karte', async () => /Beim Rebalance: −3 % \/ \+8 % um den Preis/.test(await solPosition.innerText()), 10);
+  await until('eigene Range auf der Karte', async () => /Beim Rebalance\s+−3 % \/ \+8 % um den Preis/.test(await solPosition.innerText()), 10);
   await shot('44a-solana-eigene-range');
 
   // the bot's settings, as on the EVM chains: width "automatisch", the waiting time and the compound in a dialog
@@ -5235,7 +5239,7 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   await sleep(6_000);
   assert.equal((await savedSolana())[0]?.job, undefined, 'im Bereich: nichts zu tun');
   assert.equal((await savedSolana())[0]?.lastError, undefined);
-  await until('Compound automatisch an der Karte', async () => /Auto-Compound\s+automatisch bei etwa [\d.,]+\s\$ Erträgen \(gerade [\d.,]+\s\$\)/i.test(await solPosition.locator('.info-row').innerText()), 30);
+  await until('Compound automatisch an der Karte', async () => /Auto-Compound\s+automatisch bei etwa [\d.,]+\s\$ Erträgen \(gerade [\d.,]+\s\$\)/i.test(await solPosition.locator('.info-row', { hasText: 'Auto-Compound' }).innerText()), 30);
 
   // "Auflösen" asks how to pay out; "Schutz" opens the protection's form with this position (Solana's DEXes swap)
   await solPosition.getByRole('button', { name: 'Auflösen', exact: true }).click();
