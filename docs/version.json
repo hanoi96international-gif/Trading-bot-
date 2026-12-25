@@ -1,18 +1,17 @@
 {
-  "versionCode": 104,
-  "versionName": "2.0.0-web",
-  "sw": "104-3e83dc74a6ec",
+  "versionCode": 105,
+  "versionName": "2.0.1-web",
+  "sw": "105-ab328bed3410",
   "notes": [
-    "Vor dem Update: Halte deine Seed-Phrase oder den privaten Schlüssel bereit, auch den von Solana. Zurück auf 1.70.2 geht es nur, indem du die App löschst und die Wallet neu einträgst.",
-    "Vollständige Wallet: neue Wallet mit zwölf Wörtern anlegen, mehrere Konten, Schlüssel nach Fingerabdruck ansehen, Token-Seite mit Kursverlauf, eigene Token",
-    "Eigener Wallet-Browser (Android): jede Seite wird mit rund 480.000 bekannten Betrugsseiten verglichen, Tracker sind gesperrt, deine Seed-Phrase kommt auf keiner Seite an, beim Schließen ist alles gelöscht",
-    "Senden mit Adressbuch und Namen wie alice.eth. Rote Warnung bei Adressen, die nur so aussehen wie eine bekannte, auch auf Solana und bei der Bridge",
-    "Vor jeder Bestätigung siehst du, was du gibst und was du bekommst. Getarnte Freigaben und wertlose Token erkennt die App",
-    "QR-Codes scannen, Zahlungslinks öffnen, Kurzbefehle am App-Symbol (lange drücken), Meldung bei Geldeingang, Überweisung beschleunigen oder stoppen",
-    "Sicherer (Android): Die App-Sperre greift auch, wenn du während der Abfrage weggehst, und nichts steht mehr über dem Sperrbildschirm",
-    "Schneller: Jeder Reiter steht sofort, auch mit vielen Bots und Positionen, und der Wallet-Browser öffnet ohne Wartezeit",
-    "Verlauf: Ein Tausch steht ab dem Absenden darin, und auch nach einem Neustart zeigt er, was wirklich geschah",
-    "Genauere Zahlen: kein falscher Gewinn nach einem Neustart, Kurse nie mehr aus fast leeren Pools, „keine Antwort“ heißt nicht mehr „gibt es nicht“",
-    "Auf schmalen Handys und Klapphandys ragt nichts mehr über den Rand, Texte sind besser lesbar, Knöpfe leichter zu treffen"
+    "Kein doppelter Kauf und keine doppelte Überweisung mehr, wenn das Netz beim Senden abbricht oder die App dabei geschlossen wird: Sie merkt sich jede Transaktion vorher und sieht danach im Block nach. Gilt für Senden, Tausch, Bridge, Vaults, neue Positionen und alle Bots.",
+    "Bots: Beträge mit genau drei Nachkommastellen (zum Beispiel 0,125) in Sparplan, Kurs-Order und „Bleibt im Wallet“ wurden tausendfach gelesen, nur das Limit je Aktion bremste. Behoben. Bitte sieh dir solche Bots einmal an.",
+    "Verlauf: Überweisungen, Tausche, Bridges und neue Positionen stehen vom Absenden an darin, auf Solana auch. Nach einem Neustart findet die App heraus, was daraus wurde. Bridges bleiben nicht mehr auf „läuft“ stehen, HyperCore erscheint jetzt auch.",
+    "Flüssiger: Beim Einlesen vieler Pools rechnet die App nur noch ein Drittel so lange und in kurzen Stücken, Scrollen und Tippen warten nicht mehr darauf.",
+    "Preise und Mengen der Bots: Bei „1.234“ fragt die App nach, ob 1234 oder 1,234 gemeint ist. Kleine Kaufgrenzen (0,0123 $) bleiben beim Bearbeiten genau so stehen.",
+    "Steuer-Übersicht: Die Jahresfrist zählt nach ganzen Tagen, wie es das Gesetz vorsieht. Tabellen für Excel führen Namen fremder Token nie als Formel aus.",
+    "Tausch in zwei Schritten: Ist nur der erste durch, macht ein Bot nicht beide noch einmal, sondern sagt, was im Wallet liegt. Scheitert ein Tausch nach dem Umwandeln, wird aus WETH wieder ETH.",
+    "Ein kaputter Eintrag im Speicher hält weder den Start noch eine Seite auf. Ein Bot, dessen Stand nicht lesbar ist, schaltet sich aus, statt von vorn zu kaufen.",
+    "Ohne Kursdienst zeigen Positionen mit einem Stablecoin trotzdem Dollar. Meldungen in Technik-Englisch erreichen dich nicht mehr.",
+    "Fenster zum Ansehen haben nur noch einen Schließen-Knopf, Beträge mit Komma und „Max“ passen überall zusammen, statt „Verlust 0 %“ steht „Ohne Gewinn oder Verlust“."
   ]
 }
