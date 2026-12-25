@@ -1526,7 +1526,7 @@ export class AppUi {
     const engine = this.engine;
     if (!engine || this.searchingAll) return false;
     this.searchingAll = true;
-    this.render(true);
+    this.drawWhenDone();
     if (!auto) this.toast('Suche Positionen der Wallet auf allen DEXen und Chains …');
     let complete = false;
     try {
@@ -1587,7 +1587,7 @@ export class AppUi {
     } finally {
       this.searchingAll = false;
       this.searchingDex = undefined;
-      this.render(true);
+      this.drawWhenDone();
     }
     return complete;
   }
@@ -1615,6 +1615,12 @@ export class AppUi {
       return;
     }
     this.render(force);
+  }
+
+  /** Something that took its time is done (a search, a swap, a reading): drawn at once, but never under a finger. */
+  private drawWhenDone(): void {
+    if (this.memory.busy()) this.updateLater(true);
+    else this.render(true);
   }
 
   /** Draws when the touch or the scroll is over (one timer for all the drawings that came meanwhile). */
@@ -4729,7 +4735,7 @@ export class AppUi {
       this.trading = false;
       this.hooks.log.flush();
       this.loadBalances(0);
-      this.render(true);
+      this.drawWhenDone();
     }
   }
 
@@ -4756,7 +4762,7 @@ export class AppUi {
       }
       this.hooks.platform.setLock(next);
       this.toast('Gespeichert.');
-      setTimeout(() => this.render(true), 100);
+      setTimeout(() => this.drawWhenDone(), 100);
     };
     const current = { enabled: lock.enabled, timeoutSeconds: lock.timeoutSeconds, confirmTransactions: lock.confirmTransactions };
     const enabled = h('input', { type: 'checkbox', checked: lock.enabled, disabled: !lock.available, 'aria-label': 'App-Sperre' });
@@ -6209,7 +6215,7 @@ export class AppUi {
       } catch (error) {
         this.toast(errorText(error), true);
       }
-      this.render(true);
+      this.drawWhenDone();
     });
     const current = apr?.current;
     const foot = h(
@@ -6649,7 +6655,7 @@ export class AppUi {
       this.toast(errorText(error), true);
     } finally {
       this.adding = false;
-      this.render(true);
+      this.drawWhenDone();
     }
   }
 
@@ -6669,7 +6675,7 @@ export class AppUi {
     } catch (error) {
       this.toast(errorText(error), true);
     }
-    this.render(true);
+    this.drawWhenDone();
   }
 
   // ---------------------------------------------------------------- new positions

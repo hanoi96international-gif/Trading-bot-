@@ -2907,9 +2907,9 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   await shot('62-konto-2-nach-tausch');
 
   // like an app: a sheet pulled down goes away, a short pull lets it spring back; the page pulled down reads again
-  const swipe = (selector: string, by: number) =>
+  const swipe = (selector: string, by: number, redrawn = false) =>
     page.evaluate(
-      async ([target, distance]: readonly [string, number]) => {
+      async ([target, distance, anew]: readonly [string, number, boolean]) => {
         const element = document.querySelector(target)!;
         const fire = (type: string, y: number) => {
           const touch = new Touch({ identifier: 1, target: element, clientX: 200, clientY: y });
@@ -2918,11 +2918,13 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
         fire('touchstart', 200);
         for (let step = 1; step <= 10; step++) {
           await new Promise((done) => setTimeout(done, 40));
+          // (a drawing in the middle of it takes the element under the finger out of the page)
+          if (anew && step === 5) element.replaceWith(element.cloneNode(true));
           fire('touchmove', 200 + (distance * step) / 10);
         }
         fire('touchend', 200 + distance);
       },
-      [selector, by] as const,
+      [selector, by, redrawn] as const,
     );
   await sideCard.getByRole('button', { name: 'Empfangen' }).click();
   await dialog.waitFor();
@@ -2934,6 +2936,11 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   await until('Guthaben gelesen', async () => !/liest …/.test(await sideCard.innerText()), 60);
   await swipe('.side-account .wallet-total', 200);
   assert.equal(await page.locator('.pull-mark.spinning').count(), 1, 'nach unten gezogen: es wird neu gelesen');
+  const markGone = () => page.evaluate(() => Number(document.querySelector<HTMLElement>('.pull-mark')!.style.opacity) === 0 && !document.querySelector('.pull-mark.spinning'));
+  await until('Zeichen wieder weg', markGone, 10);
+  await swipe('.side-account .wallet-total', 200, true);
+  assert.equal(await page.locator('.pull-mark.spinning').count(), 1, 'auch wenn die Seite dabei neu gezeichnet wird');
+  await until('Zeichen bleibt nicht hängen', markGone, 10);
   assert.ok(((await page.evaluate(() => (window as any).__haptics)) as string[]).includes('tick'), 'Reiter und Ziehen spürbar');
 
   // the page of a token: its price line, hiding it and showing it again, selling it

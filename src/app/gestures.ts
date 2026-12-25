@@ -76,6 +76,23 @@ export function sheetGesture(sheet: HTMLElement, close: () => void): void {
   });
 }
 
+/**
+ * Follows a touch to its end at the element it began on. The browser goes on telling that element alone: once a new
+ * drawing has taken it out of the page, nothing of the touch reaches the page any more. Returns how to stop.
+ */
+export function followTouch(target: EventTarget, tell: (event: TouchEvent) => void): () => void {
+  const types = ['touchmove', 'touchend', 'touchcancel'];
+  const stop = () => {
+    for (const type of types) target.removeEventListener(type, on);
+  };
+  const on = (event: Event) => {
+    if (event.type !== 'touchmove' && !(event as TouchEvent).touches?.length) stop();
+    tell(event as TouchEvent);
+  };
+  for (const type of types) target.addEventListener(type, on, { passive: true });
+  return stop;
+}
+
 /** Pulling the page down at its top: `mark` shows how far, `refresh` reads again. */
 export function pullToRefresh(page: HTMLElement, options: { atTop(): boolean; allowed(): boolean; mark: HTMLElement; refresh(): void; ready?(): void }): void {
   const { mark } = options;
@@ -88,37 +105,38 @@ export function pullToRefresh(page: HTMLElement, options: { atTop(): boolean; al
     mark.style.opacity = String(Math.min(1, px / REFRESH_PX));
     mark.classList.toggle('ready', px >= REFRESH_PX);
   };
+  let stop: (() => void) | undefined;
   page.addEventListener(
     'touchstart',
     (event) => {
       const touch = event.touches[0];
+      // (a second finger ends the pull)
+      end();
       pulling = false;
       start = touch && event.touches.length === 1 && options.atTop() && options.allowed() && !(event.target as Element).closest?.(OWN_MOVEMENT) ? { x: touch.clientX, y: touch.clientY } : undefined;
+      stop?.();
+      stop = start && event.target ? followTouch(event.target, (told) => (told.type === 'touchmove' ? move(told) : end())) : undefined;
     },
     { passive: true },
   );
-  page.addEventListener(
-    'touchmove',
-    (event) => {
-      const touch = event.touches[0];
-      if (!start || !touch) return;
-      const dy = touch.clientY - start.y;
-      if (!pulling) {
-        if (Math.abs(touch.clientX - start.x) > DECIDE_PX || dy < -DECIDE_PX || !options.atTop()) {
-          start = undefined;
-          return;
-        }
-        if (dy < DECIDE_PX) return;
-        pulling = true;
+  const move = (event: TouchEvent) => {
+    const touch = event.touches[0];
+    if (!start || !touch) return;
+    const dy = touch.clientY - start.y;
+    if (!pulling) {
+      if (Math.abs(touch.clientX - start.x) > DECIDE_PX || dy < -DECIDE_PX || !options.atTop()) {
+        start = undefined;
+        return;
       }
-      // (half as far as the finger: it feels held back)
-      const before = pull;
-      pull = Math.min(MAX_PULL, dy / 2);
-      if (before < REFRESH_PX && pull >= REFRESH_PX) options.ready?.();
-      show(pull, false);
-    },
-    { passive: true },
-  );
+      if (dy < DECIDE_PX) return;
+      pulling = true;
+    }
+    // (half as far as the finger: it feels held back)
+    const before = pull;
+    pull = Math.min(MAX_PULL, dy / 2);
+    if (before < REFRESH_PX && pull >= REFRESH_PX) options.ready?.();
+    show(pull, false);
+  };
   const end = () => {
     if (!pulling) return;
     pulling = false;
@@ -135,6 +153,4 @@ export function pullToRefresh(page: HTMLElement, options: { atTop(): boolean; al
       }, 900);
     } else show(0, true);
   };
-  page.addEventListener('touchend', end);
-  page.addEventListener('touchcancel', end);
 }

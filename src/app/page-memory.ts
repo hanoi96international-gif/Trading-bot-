@@ -4,6 +4,7 @@
 // still scrolls or a text is selected: it would end the swipe (the row under the finger is replaced), lose a tap or
 // the text the user wants to copy. A drawing that answers a tap of the user comes at once.
 import { percent } from './dom.ts';
+import { followTouch } from './gestures.ts';
 
 /** A finger on the screen counts this long without any touch event at most (its end may have gone to a system dialog). */
 export const HELD_MS = 10_000;
@@ -64,6 +65,8 @@ export class PageMemory {
   /** Follows the touches and scrolls of the document (all of them, in the capture phase: scroll events do not bubble). */
   listen(target: Document): void {
     const options = { capture: true, passive: true };
+    // (also when the element under the finger is drawn anew: else the finger would seem to stay on the screen)
+    target.addEventListener('touchstart', (event) => event.target && followTouch(event.target, (told) => this.touched(told.touches?.length ?? 0)), options);
     for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
       target.addEventListener(type, (event) => this.touched((event as TouchEvent).touches?.length ?? 0), options);
     }
