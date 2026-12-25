@@ -5144,9 +5144,14 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   const chosen = async (label: string) => solOrder.getByLabel(label, { exact: true }).evaluate((select: HTMLSelectElement) => select.selectedOptions[0]?.textContent ?? '');
   assert.deepEqual([await chosen('Token'), await chosen('Gegen-Token')], ['SOL', 'USDC'], 'Vorwahl: SOL gegen den Dollar');
   await until('Kurs von SOL im Formular', async () => /Kurs jetzt: 150,00\s\$/.test(await solOrder.innerText()), 30);
-  await solOrder.getByLabel('Auslösepreis in Dollar').fill('100');
   await solOrder.getByLabel('Anteil in Prozent').fill('10');
   await solOrder.getByRole('button', { name: 'Modus Automatisch' }).click();
+  // "1.234" may be a thousand or a little more than one: a price is never guessed
+  await solOrder.getByLabel('Auslösepreis in Dollar').fill('1.234');
+  await solOrder.getByRole('button', { name: 'Anlegen', exact: true }).click();
+  await until('Rückfrage zu „1.234“', async () => /1\.234.*(1234|1,234)/s.test(await solOrder.innerText()), 10);
+  assert.equal((await solOrders()).length, 0, 'nichts angelegt');
+  await solOrder.getByLabel('Auslösepreis in Dollar').fill('100');
   await shot('44e-solana-kurs-order');
   const solBefore = solana.lamports(SOL_PAIR.address);
   const usdcBefore = solana.tokenBalance(SOL_PAIR.address, USDC_MINT);
