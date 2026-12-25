@@ -206,7 +206,7 @@ test('the table: German numbers, one row per token and fee, quotes and no formul
   assert.ok(csv.startsWith('\ufeff'));
   const rows = csv.slice(1).trimEnd().split('\r\n');
   assert.equal(rows[0], CSV_HEAD.join(';'));
-  assert.equal(rows[1], `20.12.2026;09:05:07;Base;Tausch;"=1+1; ""x""";USDC;-1234,5;1,0001;-1234,62;${USDC};${HASH};https://basescan.org/tx/${HASH};1,067`);
+  assert.equal(rows[1], `20.12.2026;09:05:07;Base;Tausch;"\'=1+1; ""x""";USDC;-1234,5;1,0001;-1234,62;${USDC};${HASH};https://basescan.org/tx/${HASH};1,067`);
   assert.match(rows[2]!, /;Netzwerkgebühr;.*;ETH;-0,0000012;3000;0?-?0;;/);
   assert.match(rows[3]!, /;Solana;Staken;'=HYPERLINK\(1\);;;;;;Sig;https:\/\/solscan\.io\/tx\/Sig;$/);
 });

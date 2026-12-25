@@ -64,6 +64,10 @@ function rawAccount(json: RpcAccountJson | null): RawAccount | undefined {
   return { lamports: BigInt(json.lamports), owner: json.owner, data, executable: json.executable };
 }
 
+/** All accounts asked for, each whole (a holey one would be read as another account). */
+const wholeAccounts = (count: number) => (result: { value: (RpcAccountJson | null)[] }): boolean =>
+  Array.isArray(result?.value) && result.value.length === count && result.value.every((entry) => entry === null || (typeof entry?.owner === 'string' && Number.isFinite(entry.lamports) && entry.data !== null && entry.data !== undefined));
+
 export class SolanaRpc {
   private next = 0;
   private readonly rents = new Map<number, bigint>();
@@ -76,8 +80,11 @@ export class SolanaRpc {
     private readonly urls: string[] = SOLANA_RPCS,
   ) {}
 
-  /** One call; on a network error, 429 or 5xx the next node is asked (each at most once). */
-  async call<T>(method: string, params: unknown[]): Promise<T> {
+  /**
+   * One call; on a network error, 429 or 5xx the next node is asked (each at most once), and also when the answer is not
+   * of the kind this call has (`fits`): a node that is overloaded sometimes answers with nothing in it.
+   */
+  async call<T>(method: string, params: unknown[], fits?: (result: T) => boolean): Promise<T> {
     let lastError: Error | undefined;
     for (let attempt = 0; attempt < this.urls.length; attempt++) {
       const url = this.urls[(this.next + attempt) % this.urls.length];
@@ -92,7 +99,7 @@ export class SolanaRpc {
         } catch {
           throw new Error(`${hostOf(url)} antwortet unlesbar (HTTP ${response.status})`);
         }
-        if (json.error) {
+        if (json?.error) {
           // 429 inside the body, "node is behind", or a method this node does not serve without a key (publicnode
           // refuses getTokenAccountsByOwner): another node may answer
           if (json.error.code === 429 || json.error.code === -32005 || NODE_REFUSES.test(json.error.message)) {
@@ -100,7 +107,8 @@ export class SolanaRpc {
           }
           throw new SolanaRpcError(json.error.message, json.error.code, json.error.data);
         }
-        if (!('result' in json)) throw new Error(`${hostOf(url)} antwortet ohne Ergebnis`);
+        if (!json || !('result' in json)) throw new Error(`${hostOf(url)} antwortet ohne Ergebnis`);
+        if (fits && !fits(json.result as T)) throw new Error(`${hostOf(url)} antwortet unvollständig`);
         this.next = (this.next + attempt) % this.urls.length;
         return json.result as T;
       } catch (error) {
@@ -113,7 +121,7 @@ export class SolanaRpc {
   }
 
   async balance(address: string): Promise<bigint> {
-    const result = await this.call<{ value: number }>('getBalance', [address, { commitment: 'confirmed' }]);
+    const result = await this.call<{ value: number }>('getBalance', [address, { commitment: 'confirmed' }], (r) => Number.isSafeInteger(r?.value));
     return BigInt(result.value);
   }
 
@@ -128,7 +136,7 @@ export class SolanaRpc {
               data: { parsed?: { info?: { mint?: string; tokenAmount?: { amount: string; decimals: number; uiAmountString?: string } } } };
             };
           }[];
-        }>('getTokenAccountsByOwner', [owner, { programId: program }, { encoding: 'jsonParsed', commitment: 'confirmed' }]);
+        }>('getTokenAccountsByOwner', [owner, { programId: program }, { encoding: 'jsonParsed', commitment: 'confirmed' }], (r) => Array.isArray(r?.value) && r.value.every((entry) => typeof entry?.pubkey === 'string' && entry.account?.data));
         const holdings: TokenHolding[] = [];
         for (const entry of result.value) {
           const info = entry.account.data.parsed?.info;
@@ -153,20 +161,18 @@ export class SolanaRpc {
   async rentExempt(bytes: number): Promise<bigint> {
     const known = this.rents.get(bytes);
     if (known !== undefined) return known;
-    const lamports = BigInt(await this.call<number>('getMinimumBalanceForRentExemption', [bytes, { commitment: 'confirmed' }]));
+    const lamports = BigInt(await this.call<number>('getMinimumBalanceForRentExemption', [bytes, { commitment: 'confirmed' }], Number.isSafeInteger));
     this.rents.set(bytes, lamports);
     return lamports;
   }
 
   async latestBlockhash(): Promise<{ blockhash: string; lastValidBlockHeight: number }> {
-    const result = await this.call<{ value: { blockhash: string; lastValidBlockHeight: number } }>('getLatestBlockhash', [
-      { commitment: 'confirmed' },
-    ]);
+    const result = await this.call<{ value: { blockhash: string; lastValidBlockHeight: number } }>('getLatestBlockhash', [{ commitment: 'confirmed' }], (r) => typeof r?.value?.blockhash === 'string' && Number.isSafeInteger(r.value.lastValidBlockHeight));
     return result.value;
   }
 
   async blockHeight(): Promise<number> {
-    return this.call<number>('getBlockHeight', [{ commitment: 'confirmed' }]);
+    return this.call<number>('getBlockHeight', [{ commitment: 'confirmed' }], Number.isSafeInteger);
   }
 
   async accounts(addresses: string[]): Promise<(RawAccount | undefined)[]> {
@@ -175,13 +181,10 @@ export class SolanaRpc {
     for (let i = 0; i < addresses.length; i += ACCOUNTS_PER_CALL) chunks.push(addresses.slice(i, i + ACCOUNTS_PER_CALL));
     const results = await Promise.all(
       chunks.map((chunk) =>
-        this.call<{ value: (RpcAccountJson | null)[] }>('getMultipleAccounts', [chunk, { encoding: 'base64', commitment: 'confirmed' }]),
+        this.call<{ value: (RpcAccountJson | null)[] }>('getMultipleAccounts', [chunk, { encoding: 'base64', commitment: 'confirmed' }], wholeAccounts(chunk.length)),
       ),
     );
-    return results.flatMap((result, i) => {
-      if (!Array.isArray(result.value) || result.value.length !== chunks[i].length) throw new SolanaRpcError('Unerwartete Antwort (Konten).', 0);
-      return result.value.map(rawAccount);
-    });
+    return results.flatMap((result) => result.value.map(rawAccount));
   }
 
   /** The first `length` bytes of each account (`dataSlice`): enough to tell what an account is without its data. */
@@ -190,13 +193,10 @@ export class SolanaRpc {
     for (let i = 0; i < addresses.length; i += ACCOUNTS_PER_CALL) chunks.push(addresses.slice(i, i + ACCOUNTS_PER_CALL));
     const results = await Promise.all(
       chunks.map((chunk) =>
-        this.call<{ value: (RpcAccountJson | null)[] }>('getMultipleAccounts', [chunk, { encoding: 'base64', commitment: 'confirmed', dataSlice: { offset: 0, length } }]),
+        this.call<{ value: (RpcAccountJson | null)[] }>('getMultipleAccounts', [chunk, { encoding: 'base64', commitment: 'confirmed', dataSlice: { offset: 0, length } }], wholeAccounts(chunk.length)),
       ),
     );
-    return results.flatMap((result, i) => {
-      if (!Array.isArray(result.value) || result.value.length !== chunks[i].length) throw new SolanaRpcError('Unerwartete Antwort (Konten).', 0);
-      return result.value.map(rawAccount);
-    });
+    return results.flatMap((result) => result.value.map(rawAccount));
   }
 
   /** Program (Token or Token-2022), decimals and the factor of shown amounts (`mintUiMultiplier`) of a mint. */
@@ -221,7 +221,7 @@ export class SolanaRpc {
         commitment: 'confirmed',
         accounts: { encoding: 'base64', addresses },
       },
-    ]);
+    ], (r) => typeof r?.value === 'object' && r.value !== null);
     const value = result.value;
     return { err: value.err, logs: value.logs ?? [], unitsConsumed: value.unitsConsumed, accounts: (value.accounts ?? []).map(rawAccount) };
   }
@@ -230,7 +230,7 @@ export class SolanaRpc {
     return this.call<string>('sendTransaction', [
       encodeBase64(signed),
       { encoding: 'base64', skipPreflight: false, preflightCommitment: 'confirmed', maxRetries: 0 },
-    ]);
+    ], (r) => typeof r === 'string');
   }
 
   /**
@@ -241,8 +241,7 @@ export class SolanaRpc {
     const config: Record<string, unknown> = { limit: Math.min(1000, Math.max(1, options.limit ?? 1000)), commitment: 'confirmed' };
     if (options.before) config.before = options.before;
     if (options.until) config.until = options.until;
-    const result = await this.call<{ signature: string; slot: number; err: unknown }[]>('getSignaturesForAddress', [address, config]);
-    if (!Array.isArray(result)) throw new SolanaRpcError('Unerwartete Antwort (Signaturen).', 0);
+    const result = await this.call<{ signature: string; slot: number; err: unknown }[]>('getSignaturesForAddress', [address, config], Array.isArray);
     // failed ones too (marked): a page is full only by the node's count, and the last one is where the next begins
     return result.filter((entry) => entry && typeof entry.signature === 'string').map((entry) => ({ signature: entry.signature, slot: entry.slot, ...(entry.err ? { failed: true } : {}) }));
   }
@@ -323,7 +322,7 @@ export class SolanaRpc {
     const result = await this.call<{ value: ({ err: unknown; confirmationStatus?: string } | null)[] }>('getSignatureStatuses', [
       [signature],
       { searchTransactionHistory: false },
-    ]);
+    ], (r) => Array.isArray(r?.value));
     const entry = result.value[0];
     if (!entry) return undefined;
     return { confirmed: entry.confirmationStatus === 'confirmed' || entry.confirmationStatus === 'finalized', err: entry.err };

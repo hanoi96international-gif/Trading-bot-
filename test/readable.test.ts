@@ -26,3 +26,17 @@ test('readable: codes of servers and the phone in words', () => {
   }
   for (const text of ['https://hc-ping.com/…', 'Seite nur mit http', 'WETH/USDC 0,05 %']) assert.equal(readable(text), text);
 });
+
+test('readable: what the engine says about a mistake of the app never reaches the user', () => {
+  for (const [text, words] of [
+    ["Nicht lesbar: Cannot read properties of null (reading 'value')", 'Nicht lesbar: die Antwort war unvollständig'],
+    ['Lesen: TypeError: Cannot read properties of undefined (reading \'map\').', 'Lesen: die Antwort war unvollständig.'],
+    ["Guthaben: null is not an object (evaluating 'e.value')", 'Guthaben: die Antwort war unvollständig'],
+    ['Preis: list is not iterable', 'Preis: die Antwort war unvollständig'],
+    ['Unexpected token < in JSON at position 0', 'die Antwort war unvollständig'],
+    [`Unexpected token '<', "<html>" is not valid JSON`, 'die Antwort war unvollständig'],
+    ['Unexpected end of JSON input', 'die Antwort war unvollständig'],
+    ['Cannot convert undefined to a BigInt', 'die Antwort war unvollständig'],
+  ] as const) assert.equal(readable(text), words, text);
+  for (const text of ['Kein Kurs für WETH auf Base.', 'Die Position ist nicht mehr in der App.']) assert.equal(readable(text), text);
+});

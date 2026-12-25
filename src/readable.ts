@@ -23,10 +23,16 @@ export function tokenName(text: string): string {
   return name.length > 24 ? `${name.slice(0, 24)}…` : name || 'ohne Namen';
 }
 
+/** What the browser engines say when code stumbles over an answer (Chromium, and Safari on the iPhone). */
+const ENGINE =
+  /(?:(?:Type|Syntax|Range|Reference)Error: )?(?:Cannot (?:read|set) propert(?:y|ies) (?:of|'[^']*' of) (?:null|undefined)(?: \([^)]*\))?|(?:null|undefined) is not an object(?: \([^)]*\))?|[\w.$]+ is not (?:a function|iterable|a constructor|defined)|Unexpected (?:token|end of|identifier|string|number)[^.]*?(?:JSON(?: input| at position \d+)?)|JSON Parse error: [^.]*|Cannot (?:convert|destructure|mix)[^.]*|Invalid array length)/g;
+
 /** A text for the user without "HTTP 503" and the like. */
 export function readable(text: string): string {
   // (what ethers hangs on its messages: " (request=null, info={ … }, code=SERVER_ERROR, version=6.17.0)")
   text = text.replace(/ \([a-zA-Z]+=[^]*?\bversion=\d+\.\d+\.\d+\)/g, '');
+  // (a mistake of the app over an answer it did not expect: the words of the engine help nobody)
+  text = text.replace(ENGINE, 'die Antwort war unvollständig');
   if (!/HTTP |Java exception|Load failed|ailed to fetch|fetch failed|NetworkError/.test(text)) return text;
   return text
     // (what the browser engines say for "no connection")
