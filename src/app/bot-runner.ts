@@ -34,7 +34,6 @@ import {
   type HarvestBot,
   MAX_FAILURES,
   MAX_HISTORY,
-  type MerklClaimable,
   NATIVE,
   type ParkedVault,
   ORDER_CHECK_MS,

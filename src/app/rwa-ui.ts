@@ -43,7 +43,7 @@ import { ETF_POOL_MIN_TVL, ETF_POOL_SMALL_TVL, type EarningPool, type FinderPool
 import { feeStrips } from './hook-fee-ui.ts';
 import { h, num, percent, scrollPage } from './dom.ts';
 import { FilterPanel, finderField, finderPick, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
-import { type IconName, icon } from './icons.ts';
+import { icon } from './icons.ts';
 import { chainLogoUrl, inlineLogo, pairLogos, tokenAvatar } from './logos.ts';
 import type { HlFundsState } from './hl-funds.ts';
 import type { RwaMarketState } from './rwa-market.ts';

@@ -1401,7 +1401,7 @@ export class SolanaPositionsView {
     let checking = true;
     let offMarket: string | undefined;
     let warned = false;
-    positions
+    void positions
       .marketGap(pool.dex, pool.address)
       .catch(() => undefined)
       .then((gap) => {
@@ -1411,7 +1411,7 @@ export class SolanaPositionsView {
         offMarket = offMarketWarning(gap!);
         health.appendChild(h('p', { class: 'small warning' }, `⚠ ${offMarket}`));
       });
-    positions
+    void positions
       .transferFees(pool.mintA, pool.mintB)
       .catch(() => [])
       .then((fees) => taken.replaceChildren(...fees.map(({ mint, bps }) => transferFeeBox({ symbol: mint === pool.mintA ? pool.symbolA : pool.symbolB, bps }))));

@@ -71,7 +71,7 @@ import { bestNetRange, earningApr as rangeEarningApr, netRange, rebalanceCosts }
 import { PairVolatility } from './pair-volatility.ts';
 import { WalletInputError, accountFromPrivateKey, accountFromSeed, parseSeedPhrase, previewAccounts } from '../wallet.ts';
 import { exportPrivateKey, solanaFromMnemonic } from '../solana/keys.ts';
-import type { ApiRequest, AppPlatform, BackgroundStatus, LockStatus, UpdateStatus } from './device.ts';
+import type { AppPlatform, BackgroundStatus, LockStatus, UpdateStatus } from './device.ts';
 import { KyberClient } from './aggregator.ts';
 import { VeloraClient } from './velora.ts';
 import { tokenSafety } from './token-safety.ts';
@@ -184,7 +184,6 @@ import { pullToRefresh, sheetGesture } from './gestures.ts';
 import { type BrowserSite, BrowserView } from './browser-ui.ts';
 import { APP_PROJECT_ID, WalletConnectView, type WalletConnectViewHooks } from './walletconnect-ui.ts';
 import { JupiterAccess } from './jupiter.ts';
-import type { Requester } from './aggregator.ts';
 import { Proven } from './unproven.ts';
 import { NATIVE, RELAY_KEY_HELP, RelayClient, SOLANA_CHAIN_ID } from './relay.ts';
 import {
@@ -518,7 +517,6 @@ export class AppUi {
   /** What could not be drawn was told once. */
   private brokenTold = '';
   private readonly tokenView: TokenView;
-  private readonly requester: Requester | undefined;
   /** The wallet browser, and the pages the user let in there. */
   readonly browserView: BrowserView;
   /** "Verkaufen" on a token's page: the token the swap form starts with. */
@@ -616,7 +614,6 @@ export class AppUi {
     const jupiter = platform.request ? new JupiterAccess((request, timeoutMs) => platform.request!(request, timeoutMs), () => hooks.settings.jupiterApiKey) : undefined;
     this.jupiter = jupiter;
     const requester = jupiter?.request;
-    this.requester = requester;
     const market = requester ? new MarketPrices((url) => requester({ method: 'GET', url }, 15_000)) : undefined;
     // each account has its own: the bot's here, the further ones when they are chosen (accounts-ui.ts)
     const makeWallet = (signer: () => WalletSigner | undefined): { wallet: WalletHome; trader: Trader } => {

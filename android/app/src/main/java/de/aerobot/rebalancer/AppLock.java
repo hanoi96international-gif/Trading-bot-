@@ -29,15 +29,8 @@ final class AppLock {
     private static final String FILE = "sperre";
     private static final int DEFAULT_TIMEOUT_SECONDS = 60;
 
-    /** Locked until the owner unlocks it once after the start of the process. */
-    private static boolean locked = true;
-    /** When the app left the screen (elapsed realtime), 0 while it is on the screen. */
-    private static long leftAt;
+    private static final LockClock CLOCK = new LockClock();
     private static boolean authenticating;
-    /** It left while a check was open: the PIN screen of Android covers the app, or the owner went away from it. */
-    private static boolean leftInCheck;
-    /** As long as this the PIN screen may take without the app being locked behind it. */
-    private static final long CHECK_MS = 60_000L;
     /** Answer for the PIN screen of Android 8 and 9 (onActivityResult). */
     private static Result pending;
 
@@ -89,7 +82,7 @@ final class AppLock {
 
     /** The lock screen of the app must be shown. */
     static boolean needed(Context context) {
-        return locked && enabled(context) && available(context);
+        return CLOCK.locked() && enabled(context) && available(context);
     }
 
     static boolean authenticating() {
@@ -98,25 +91,18 @@ final class AppLock {
 
     /** The app comes back to the screen: locked again after the time in the background. */
     static void onStart(Context context) {
-        long allowed = timeoutSeconds(context) * 1000L;
-        if (leftInCheck) allowed = Math.max(allowed, CHECK_MS);
-        if (leftAt != 0 && SystemClock.elapsedRealtime() - leftAt >= allowed) locked = true;
-        leftAt = 0;
+        CLOCK.back(SystemClock.elapsedRealtime(), timeoutSeconds(context) * 1000L);
     }
 
     /** The app left the screen. */
     static void onStop() {
-        leftInCheck = authenticating;
-        if (!locked) leftAt = SystemClock.elapsedRealtime();
+        CLOCK.left(SystemClock.elapsedRealtime(), authenticating);
     }
 
     /** Opens the lock: the owner confirmed. */
     static void unlock(Activity activity, Result result) {
         authenticate(activity, "Conan Money entsperren", ok -> {
-            if (ok) {
-                locked = false;
-                leftAt = 0;
-            }
+            if (ok) CLOCK.unlock();
             result.done(ok);
         });
     }

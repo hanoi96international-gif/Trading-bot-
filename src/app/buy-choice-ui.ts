@@ -61,7 +61,7 @@ export function buySearch(tokens: () => readonly BuyableToken[], place: () => st
       if (!answer) return;
       const mine = (extra = { term } as NonNullable<typeof extra>);
       draw();
-      answer.then(
+      void answer.then(
         (found) => (mine.found = found),
         () => (mine.failed = true),
       ).then(() => {
