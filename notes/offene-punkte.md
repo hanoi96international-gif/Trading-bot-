@@ -13,6 +13,9 @@ nutzlos“. Fakten, Folgen und die zwei Entscheidungen, die er treffen muss: `no
 
 **Wartet auf seine Entscheidung (Design, für 2.1, nicht von selbst bauen):** fünf statt acht Reiter; Positionen in der Übersicht direkt unter dem Gesamtguthaben; Stablecoin-Wächter als eine Zeile, solange alles gut ist.
 
+**Für 2.1 vorgemerkt:** In den Fenstern „Pools auf Solana“ stehen „Abbrechen“ und „Schließen“ nebeneinander, beide tun dasselbe (`solana-positions-ui.ts`). Der Nutzer fragte am 25.12.2026 noch einmal: „Was ist mit
+dem Design der App ? Findest du das gut?“ Ehrliche Antwort an ihn: solide, aber zu bunt, zu viel Text und zu viele Reiter; Vorschlag: eine Akzentfarbe, Bots als kurze Liste, Erklärungen erst auf Tippen.
+
 Erledigt: Die fünf Punkte vom 23.12.2026 abends (Gewinn/Verlust, eigene Range, 25/50/75 %/Max, Kosten und APR im Formular, Karten wie bei EVM) sind mit
 1.68.0 erledigt. Regel des Nutzers seitdem: „Immer direkt mit fixen nicht liegen lassen“.
 
