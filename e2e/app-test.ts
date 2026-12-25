@@ -938,6 +938,10 @@ let cheapTips = false;
 const pings: string[] = [];
 /** No answer of any RPC and API (the phone without a network). */
 let rpcDown = false;
+/** The next transactions reach the chain, but nobody hears an answer, and for this long (ms) nothing else either. */
+let lostAnswers = 0;
+let lostFor = 0;
+let deafUntil = 0;
 /** How often the page is drawn anew and how many RPC requests go out within `ms`. */
 const drawsWithin = (ms: number): Promise<{ draws: number; posts: number }> =>
   page.evaluate(async (time) => {
@@ -962,7 +966,13 @@ await context.exposeFunction('__nodePost', async (url: string, body: string) => 
   }
 });
 const nodePost = async (url: string, body: string) => {
-  if (rpcDown) return { status: 0, body: '', error: 'Netzwerkfehler' };
+  if (rpcDown || Date.now() < deafUntil) return { status: 0, body: '', error: 'Netzwerkfehler' };
+  if (lostAnswers > 0 && body.includes('eth_sendRawTransaction')) {
+    lostAnswers--;
+    await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+    deafUntil = Date.now() + lostFor;
+    return { status: 0, body: '', error: 'Netzwerkfehler' };
+  }
   if (url.startsWith('https://hc-ping.com/')) {
     pings.push(`${url}|${body}`);
     return { status: 200, body: 'OK' };
@@ -2915,6 +2925,42 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   // (the chain shows it a moment before the app has read the receipt)
   await until('im eigenen Verlauf', async () => (await ownHistory()).some(({ title, status }) => title.startsWith('100 USDC →') && !title.includes('≈') && status === 'ok'), 10);
   assert.equal((await ownHistory()).filter(({ title }) => title.startsWith('100 USDC →')).length, 1, 'ein Eintrag, nicht zwei');
+  // the connection breaks at the moment a swap goes out: no failure, not a second swap
+  const swapsBefore = await provider.getTransactionCount(second.address);
+  lostAnswers = 1;
+  await until('wieder bereit zum Tauschen', async () => (await swapCard.getByLabel('Betrag', { exact: true }).inputValue()) !== '100', 30);
+  await swapCard.getByLabel('Von', { exact: true }).selectOption({ index: await swapCard.getByLabel('Von', { exact: true }).locator('option').allInnerTexts().then((all) => all.findIndex((entry) => entry.startsWith('USDC'))) });
+  await swapCard.getByLabel('Betrag', { exact: true }).fill('30');
+  await until('Angebot für den zweiten Tausch', async () => (await swapCard.locator('.swap-out.quoted').count()) === 1, 60);
+  await swapCard.getByRole('button', { name: 'Tauschen', exact: true }).click();
+  await page.locator('.dialog', { hasText: 'Tausch bestätigen' }).getByRole('button', { name: 'Jetzt tauschen' }).click();
+  await until('30 USDC getauscht', async () => (await ownHistory()).some(({ title, status }) => title.startsWith('30 USDC →') && !title.includes('≈') && status === 'ok'), 60);
+  assert.equal(await usdcToken.balanceOf(second.address), usdc('120'), 'nur einmal getauscht');
+  assert.equal(lostAnswers, 0, 'eine Antwort ging verloren');
+  assert.ok((await provider.getTransactionCount(second.address)) - swapsBefore <= 3, 'Freigabe, Tausch, höchstens das Umwandeln');
+  // the same with a transfer, and the chain silent for a while after it: said, kept in the history, never sent twice
+  await gotoTab('Übersicht');
+  await sideCard.getByRole('button', { name: 'Senden', exact: true }).click();
+  await dialog.getByLabel('Empfänger').fill(friendless);
+  await dialog.getByLabel('Token', { exact: true }).selectOption({ index: await dialog.getByLabel('Token', { exact: true }).locator('option').allInnerTexts().then((all) => all.findIndex((entry) => entry.startsWith('USDC'))) });
+  await dialog.getByLabel('Betrag', { exact: true }).fill('20');
+  await dialog.getByRole('button', { name: 'Weiter' }).click();
+  const sure = page.locator('.dialog', { hasText: 'Überweisung bestätigen' });
+  await sure.waitFor();
+  const [numberBefore, heldBefore] = [await provider.getTransactionCount(second.address), (await usdcToken.balanceOf(friendless)) as bigint];
+  [lostAnswers, lostFor] = [1, 9000];
+  await sure.getByRole('button', { name: 'Jetzt senden' }).click();
+  await until('Hinweis: nicht noch einmal senden', async () => /Bitte nicht noch einmal senden/.test((await page.locator('.toasts').allInnerTexts()).join(' ')), 20);
+  const transfer = async () => (await ownHistory()).filter(({ title }) => title.startsWith('20 USDC gesendet'));
+  assert.deepEqual((await transfer()).map(({ status }) => status), ['pending'], 'im Verlauf, bevor jemand geantwortet hat');
+  await shot('61b-verbindung-beim-senden-weg');
+  await until('Überweisung bestätigt', async () => (await transfer())[0]?.status === 'ok', 60);
+  assert.equal((await transfer()).length, 1);
+  assert.equal(((await usdcToken.balanceOf(friendless)) as bigint) - heldBefore, usdc('20'), 'einmal angekommen');
+  assert.equal(await provider.getTransactionCount(second.address), numberBefore + 1, 'eine einzige Transaktion');
+  lostFor = 0;
+  ok('Verbindung bricht beim Tauschen und Senden ab: kein Fehlschlag, nichts doppelt, der Verlauf zeigt den Ausgang');
+  await gotoTab('Swap');
   // the other parts of the tab work with the bot's account and say so
   await page.locator('.swap-modes, .segmented').getByRole('button', { name: 'Bridge' }).first().click();
   await page.locator('.bot-account-note').waitFor();
