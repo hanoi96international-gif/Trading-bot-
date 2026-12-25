@@ -3763,7 +3763,9 @@ export class AppUi {
 
   /** A bridge nobody follows any more: Relay tells how far it is. */
   private async settleBridge(purse: Purse, tx: WalletTx): Promise<boolean> {
-    if (!tx.relay || this.bridgeView.following(tx.hash)) return false;
+    // (to HyperCore, or from before 2.0.1: only the transaction itself can be looked up)
+    if (!tx.relay) return /^0x/.test(tx.hash) && (await this.settleOne(purse, purse.history, tx)) !== undefined;
+    if (this.bridgeView.following(tx.hash)) return false;
     const { state } = await this.relay.status(tx.relay).catch(() => ({ state: 'unknown' as const }));
     if (isFinal(state)) {
       purse.history.setStatus(tx.chainId, tx.hash, state === 'success' ? 'ok' : 'failed');

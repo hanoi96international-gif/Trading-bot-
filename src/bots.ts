@@ -558,10 +558,11 @@ export interface BotInFlight {
    */
   buy?: { coin: string; token: string; symbol: string; decimals: number; before: string; usd: number; price?: number; stable: string };
   /**
-   * One transaction that is no swap, kept before it goes out (as `swap`): the pool switcher opens its new position, or
-   * money goes into a vault (`parked`).
+   * One transaction that is no swap, kept before it goes out (as `swap`): the pool switcher opens its new position,
+   * money goes into a vault (`parked`), or rewards are fetched that are swapped afterwards (`claimed`).
    */
   tx?: { last: string[]; nonce?: number };
+  claimed?: { token: string; symbol: string; decimals: number; amount: string; price?: number }[];
   /** Into which vault, how many shares it should give, and how many of the bot's own were there before. */
   parked?: { vault: { address: string; name: string; protocol: string; poolId: string; asset: string; assetSymbol: string; assetDecimals: number }; apy: number; before: string; shares: string; usd: number };
   /** A sale of the portfolio trader: the coin, and the stablecoin it goes into. */

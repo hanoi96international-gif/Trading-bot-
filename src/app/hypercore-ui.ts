@@ -74,9 +74,9 @@ import type { ApiRequest } from './device.ts';
 import { exactInput, type Child, dateTime, h, money } from './dom.ts';
 import type { LogBuffer } from './engine.ts';
 import { tokenAvatar } from './logos.ts';
-import { approveCalls, sendAndWait } from './tx.ts';
+import { type TxWatch, approveCalls, sendAndWait } from './tx.ts';
 import { shareButtons, shareOf } from './position-card.ts';
-import type { WalletHistory } from './wallet-history.ts';
+import { type WalletHistory, onRecord } from './wallet-history.ts';
 import type { WalletHome } from './wallet-home.ts';
 import type { WorthToken } from './worth-history.ts';
 
@@ -539,24 +539,27 @@ export class HyperCoreView {
     const value = crossingWei(token, wei);
     if (value <= 0n) throw new HyperCoreError(`Zu wenig: HyperCore rechnet ${token.name} mit ${token.coreDecimals} Nachkommastellen.`);
     const before = this.coreHolding(token.index)?.amount ?? 0;
-    const send = (request: { to: string; data: string; value?: bigint }) =>
-      engine.sendLock(HYPEREVM_ID).run(() => sendAndWait(wallet, HYPEREVM_ID, { value: 0n, ...request }, (message) => new HyperCoreError(message)));
+    const send = (request: { to: string; data: string; value?: bigint }, watch?: TxWatch) =>
+      engine.sendLock(HYPEREVM_ID).run(() => sendAndWait(wallet, HYPEREVM_ID, { value: 0n, ...request }, (message) => new HyperCoreError(message), undefined, undefined, watch));
+    const shown = `${num(Number(formatUnits(value, token.evmDecimals)), 8)} ${token.name}`;
+    const title = `${shown} nach HyperCore`;
+    // in the history from just before the money leaves
+    const cross = async (request: { to: string; data: string; value?: bigint }): Promise<string> =>
+      (await onRecord(this.hooks.history, { chainId: HYPEREVM_ID, kind: 'bridge', title, detail: 'HyperEVM → HyperCore' }, (watch) => send(request, watch), ({ hash }) => ({ title, detail: 'HyperEVM → HyperCore', hash }))).hash;
     progress(`Sende ${token.name} nach HyperCore …`);
     let hash: string;
     if (token.index === HYPE_BRIDGE.index) {
-      hash = (await send({ to: HYPE_SYSTEM_ADDRESS, data: '0x', value })).hash;
+      hash = await cross({ to: HYPE_SYSTEM_ADDRESS, data: '0x', value });
     } else if (token.index === USDC_CORE_INDEX) {
       for (const data of await approveCalls(wallet.provider(HYPEREVM_ID), engine.address, token.evm!, CORE_DEPOSIT_WALLET, value)) {
         progress('USDC für die CoreDepositWallet von Circle freigeben …');
         await send({ to: token.evm!, data });
       }
       progress('USDC nach HyperCore einzahlen …');
-      hash = (await send({ to: CORE_DEPOSIT_WALLET, data: usdcDepositData(value) })).hash;
+      hash = await cross({ to: CORE_DEPOSIT_WALLET, data: usdcDepositData(value) });
     } else {
-      hash = (await send({ to: token.evm!, data: toCoreTransferData(token, value) })).hash;
+      hash = await cross({ to: token.evm!, data: toCoreTransferData(token, value) });
     }
-    const shown = `${num(Number(formatUnits(value, token.evmDecimals)), 8)} ${token.name}`;
-    this.hooks.history.add({ at: Date.now(), chainId: HYPEREVM_ID, kind: 'bridge', title: `${shown} nach HyperCore`, detail: 'HyperEVM → HyperCore', hash, status: 'ok' });
     this.hooks.log.push('info', undefined, `${shown} von HyperEVM nach HyperCore gesendet (${hash}).`);
     progress(`Warte, bis die ${token.name} auf HyperCore sind …`);
     const arrived = await this.waitFor(async () => {

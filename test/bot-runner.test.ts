@@ -4186,3 +4186,58 @@ test('bot runner: the app ends while money goes into a vault: found by its recei
     assert.ok(world.messages.some((text) => /ging durch/.test(text)));
   }
 });
+
+test('bot runner: the swap of a reward whose app ended is found by its receipt and never done twice', async () => {
+  const bot = { id: 'bot-harvest-1', kind: 'harvest', enabled: true, mode: 'auto', chainId: '8453', chains: ['8453'], target: 'stable', minUsd: 1, everyHours: 24, maxTradeUsd: 5000, maxDayUsd: 10_000, slippagePercent: 0.5, createdAt: START } as unknown as BotSettings;
+  for (const how of ['mined', 'half', 'reverted', 'never'] as const) {
+    const world = makeWorld([bot]);
+    // the wallet holds much more AERO of its own: only the reward may be swapped, and only once
+    world.balances.set(AERO.toLowerCase(), parseUnits('1000', 18));
+    world.prices.set(AERO.toLowerCase(), 1.5);
+    const state = world.runner.state(bot.id);
+    state.nextAt = now + 100 * DAY;
+    state.toSwap = [{ chainId: '8453', token: AERO, symbol: 'AERO', decimals: 18, amount: parseUnits('20', 18).toString(), price: 1.5, tries: 0 }];
+    world.noConfirm = how;
+    const look = async () => {
+      now += 6 * 60_000;
+      state.retryAt = undefined;
+      state.nextAt = now - 1;
+      await world.runner.run();
+    };
+    await look();
+    assert.equal(world.sent.length, 1, `${how}: ${state.note} / ${state.lastError}`);
+    assert.ok(state.toSwap![0]!.sent, `${how}: kept`);
+    await look();
+    await look();
+    assert.equal(world.sent.length, how === 'mined' || how === 'half' ? 1 : 2, how);
+    assert.equal(state.toSwap?.length ?? 0, 0, how);
+    if (how === 'mined') assert.ok(state.history.some((entry) => entry.ok && /ging durch/.test(entry.text)));
+    if (how === 'half') assert.ok(world.messages.some((text) => /erste von zwei Schritten/.test(text)));
+  }
+});
+
+test('bot runner: the app ended while rewards were fetched: its receipt says what came, and only that is swapped', async () => {
+  const bot = { id: 'bot-harvest-1', kind: 'harvest', enabled: true, mode: 'auto', chainId: '8453', chains: ['8453'], target: 'stable', minUsd: 1, everyHours: 24, maxTradeUsd: 5000, maxDayUsd: 10_000, slippagePercent: 0.5, createdAt: START } as unknown as BotSettings;
+  const world = makeWorld([bot]);
+  world.balances.set(AERO.toLowerCase(), parseUnits('1000', 18));
+  world.prices.set(AERO.toLowerCase(), 1.5);
+  const word = (value: string) => `0x${value.toLowerCase().replace('0x', '').padStart(64, '0')}`;
+  const hash = `0x${'c'.repeat(64)}`;
+  const came = parseUnits('15', 18);
+  world.receipts.set(hash, { hash, status: 1, logs: [{ address: AERO, topics: [TRANSFER_TOPIC, word(`0x${'9'.repeat(40)}`), word(WALLET)], data: word(came.toString(16)) }] });
+  world.nonce = 1;
+  const state = world.runner.state(bot.id);
+  state.nextAt = now - 1;
+  state.inFlight = { at: now - 60_000, chainId: '8453', title: 'Merkl-Rewards auf Base abholen', usd: 30, limited: false, nonce: 0, tx: { last: [hash], nonce: 0 }, claimed: [{ token: AERO, symbol: 'AERO', decimals: 18, amount: parseUnits('20', 18).toString(), price: 1.5 }] };
+  for (let i = 0; i < 3; i++) {
+    now += 6 * 60_000;
+    state.retryAt = undefined;
+    state.nextAt = now - 1;
+    await world.runner.run();
+  }
+  assert.equal(state.inFlight, undefined);
+  assert.ok(state.history.some((entry) => entry.ok && entry.hash === hash));
+  assert.equal(world.sent.length, 1);
+  assert.equal(world.sent[0]!.amountIn, came, 'what came, not what was promised, and nothing of the wallet\'s own');
+  assert.equal(state.toSwap?.length ?? 0, 0);
+});

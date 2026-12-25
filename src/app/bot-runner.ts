@@ -227,7 +227,7 @@ import { type AppSettings, type ContractSettings, knownChainIds, maxGasOf, slotD
 import { HalfwayError, type Progress, type SwapPlan, TradeError, type Trader, keyLabel, parseAmount } from './trader.ts';
 import { tokenFlows } from './ledger.ts';
 import { sleep } from '../timers.ts';
-import { type TxWatch, minedOf, sendAndWait } from './tx.ts';
+import { type TxWatch, afterwards, minedOf, sendAndWait } from './tx.ts';
 import {
   type Candle,
   GECKO_MAX_CANDLES,
@@ -564,10 +564,10 @@ interface StepContext {
 
 /** What a bot would do: worked out with the prices of now, sent by `run`. */
 /** Watches one transaction for the bot's record in flight. */
-const keepTx = (keep: KeepSigned, parked?: BotInFlight['parked'], first?: () => void): TxWatch => ({
+const keepTx = (keep: KeepSigned, more: Pick<BotInFlight, 'parked' | 'claimed'> = {}, first?: () => void): TxWatch => ({
   signed: (hash, nonce) => {
     first?.();
-    keep({ tx: (kept) => Object.assign(kept, { last: [...kept.last, hash], nonce }), ...(parked ? { parked } : {}) });
+    keep({ tx: (kept) => Object.assign(kept, { last: [...kept.last, hash], nonce }), ...more });
   },
   refused: (hash) => keep({ tx: (kept) => void (kept.last = kept.last.filter((each) => each !== hash)) }),
 });
@@ -577,7 +577,7 @@ type KeptSwap = Pick<NonNullable<BotInFlight['swap']>, 'first' | 'last' | 'nonce
 const HALF_TEXT = 'Der erste von zwei Schritten ist durch, der zweite nicht. Der Token dazwischen liegt im Wallet; tausche ihn im Reiter Swap weiter.';
 
 /** Keeps what a swap's transactions are before they go out, so that a bot whose app ended knows what became of them. */
-type KeepSigned = (swap: (SolanaSigned & { amountIn: bigint }) | { plan: SwapPlan; change?: (hashes: KeptSwap) => void } | { tx: (kept: NonNullable<BotInFlight['tx']>) => void; parked?: BotInFlight['parked'] }) => void;
+type KeepSigned = (swap: (SolanaSigned & { amountIn: bigint }) | { plan: SwapPlan; change?: (hashes: KeptSwap) => void } | ({ tx: (kept: NonNullable<BotInFlight['tx']>) => void } & Pick<BotInFlight, 'parked' | 'claimed'>)) => void;
 
 interface BotPlan {
   chainId: string;
@@ -2987,7 +2987,7 @@ export class BotRunner {
           limited: true,
           run: async (progress, signed) => {
             const { parked, note } = this.parking(bot, state, target.vault, info, target.apy, plan.shares, usdValue);
-            const result = await this.hooks.vaults.deposit(plan, progress, keepTx(signed, parked, note));
+            const result = await this.hooks.vaults.deposit(plan, progress, keepTx(signed, { parked }, note));
             this.bookParked(bot, state, chainId, parked, result.shares);
             const text = `${formatAmount(amount, meta.decimals)} ${meta.symbol} in ${target.name} geparkt (${target.protocol}, ${percentText(target.apy)})`;
             this.hooks.history.add({ at: Date.now(), chainId, kind: 'vault', title: text, detail: `${BOT_KIND_NAMES.yield} · ${target.protocol}`, hash: result.hash, status: 'ok' });
@@ -3031,7 +3031,7 @@ export class BotRunner {
           const amount = free < withdrawn.received + idleAlong ? free : withdrawn.received + idleAlong;
           const plan = await this.hooks.vaults.planDeposit(fresh, formatUnits(amount, meta.decimals));
           const { parked: into, note } = this.parking(bot, state, target.vault, fresh, target.apy, plan.shares, toNumber(amount, meta.decimals) * price);
-          const result = await this.hooks.vaults.deposit(plan, progress, keepTx(signed, into, note));
+          const result = await this.hooks.vaults.deposit(plan, progress, keepTx(signed, { parked: into }, note));
           this.bookParked(bot, state, chainId, into, result.shares);
           state.vault!.earnedUsd = round2(earned);
           const text = `${formatAmount(amount, meta.decimals)} ${meta.symbol} von ${fromName} nach ${target.name} gewechselt (${percentText(target.apy)})`;
@@ -3314,16 +3314,19 @@ export class BotRunner {
         lines: take.map((reward) => `${formatAmount(reward.claimable, reward.decimals)} ${reward.symbol}${reward.price !== undefined ? ` ≈ ${dollarText(toNumber(reward.claimable, reward.decimals) * reward.price)}` : ''}`),
         usd,
         limited: false,
-        run: async (progress) => {
+        run: async (progress, signed) => {
           progress(`Hole die Merkl-Rewards auf ${chainLabel(chainId)} ab …`);
-          const receipt = await engine.sendLock(chainId).run(() => sendAndWait(this.hooks.wallet, chainId, { to: distributor, data }, (message) => new BotError(message)));
+          const claimed = take.map(({ token, symbol, decimals, claimable, price }) => ({ token, symbol, decimals, amount: claimable.toString(), ...(price !== undefined ? { price } : {}) }));
+          const receipt = await engine.sendLock(chainId).run(() => sendAndWait(this.hooks.wallet, chainId, { to: distributor, data }, (message) => new BotError(message), undefined, undefined, keepTx(signed, bot.target === 'keep' ? {} : { claimed })));
           const text = `Merkl-Rewards abgeholt: ${list} (≈ ${dollarText(usd)}, ${chainLabel(chainId)})`;
           this.hooks.history.add({ at: Date.now(), chainId, kind: 'claim', title: `Merkl-Rewards abgeholt (${list})`, detail: BOT_KIND_NAMES.harvest, hash: receipt.hash, status: 'ok' });
           if (bot.target !== 'keep') {
             // only what the claim brought is swapped, never more of the wallet's own; the token that came in, not the
             // wrapper Merkl may have named
-            const got = await claimedTokens(receipt.logs, engine.address, take, (token) => this.meta(chainId, token));
-            const swaps: RewardToSwap[] = got.map(({ token, symbol, decimals, amount, price }) => ({ chainId, token, symbol, decimals, amount: amount.toString(), price, tries: 0 }));
+            const swaps = await afterwards<RewardToSwap[]>(
+              async () => (await claimedTokens(receipt.logs, engine.address, take, (token) => this.meta(chainId, token))).map(({ token, symbol, decimals, amount, price }) => ({ chainId, token, symbol, decimals, amount: amount.toString(), price, tries: 0 })),
+              () => this.claimedRewards(chainId, claimed, receipt),
+            );
             state.toSwap = [...(state.toSwap ?? []), ...swaps];
           }
           return { text, usd, hash: receipt.hash };
@@ -3346,6 +3349,15 @@ export class BotRunner {
     if (notes.length) state.note = notes.join(' · ');
     // a chain that waits (rebalance, Merkl's update) is asked again soon, else at the next turn
     state.nextAt = busy ? now + 5 * 60_000 : early ? state.nextAt : nextSchedule(state.nextAt ?? now, bot.everyHours, now);
+  }
+
+  /** What a claim brought of the rewards it was for, by its receipt alone. */
+  private claimedRewards(chainId: string, claimed: NonNullable<BotInFlight['claimed']>, receipt: Pick<TransactionReceipt, 'logs'>): RewardToSwap[] {
+    const flows = tokenFlows(receipt, this.engine().address);
+    return claimed.flatMap((reward) => {
+      const got = flows.get(getAddress(reward.token)) ?? 0n;
+      return got > 0n ? [{ chainId, ...reward, amount: (got < BigInt(reward.amount) ? got : BigInt(reward.amount)).toString(), tries: 0 }] : [];
+    });
   }
 
   /**
@@ -5926,7 +5938,7 @@ export class BotRunner {
       limited: false,
       run: async (progress, signed) => {
         const { parked, note } = this.parking(bot, state, vault, info, vault.counted, plan.shares, value);
-        const result = await this.hooks.vaults.deposit(plan, progress, keepTx(signed, parked, note));
+        const result = await this.hooks.vaults.deposit(plan, progress, keepTx(signed, { parked }, note));
         this.bookParked(bot, state, chainId, parked, result.shares);
         const text = `${formatAmount(amount, stable.decimals)} ${stable.symbol} freies Geld in ${vault.name} geparkt (${vault.protocol}, ${percentText(vault.counted)})`;
         this.hooks.history.add({ at: Date.now(), chainId, kind: 'vault', title: text, detail: `${BOT_KIND_NAMES.portfolio} · ${vault.protocol}`, hash: result.hash, status: 'ok' });
@@ -6096,6 +6108,7 @@ export class BotRunner {
           if (!state.inFlight) return;
           sent.tx((state.inFlight.tx ??= { last: [] }));
           if (sent.parked) state.inFlight.parked = sent.parked;
+          if (sent.claimed) state.inFlight.claimed = sent.claimed;
           this.saveState(bot.id, state);
           return;
         }
@@ -6175,6 +6188,7 @@ export class BotRunner {
       if (became.receipt && flight.tx) {
         if (bot.kind === 'switch' && state.move) return this.settleMint(bot, state, state.move, became.receipt, now);
         if (flight.parked) this.bookParked(bot, state, flight.chainId, flight.parked, sharesIn(became.receipt, flight.parked.vault.address, this.engine().address) ?? BigInt(flight.parked.shares));
+        if (flight.claimed) state.toSwap = [...(state.toSwap ?? []), ...this.claimedRewards(flight.chainId, flight.claimed, became.receipt)];
         return this.tellSettled(bot, state, flight, became.receipt.hash, now);
       } else if (became.receipt) {
         const got = swap.tokenOut ? tokenFlows(became.receipt, this.engine().address).get(getAddress(swap.tokenOut)) : undefined;
