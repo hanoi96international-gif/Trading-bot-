@@ -150,3 +150,14 @@ test('incoming: beside an own transaction the transfers of the blocks between te
   assert.deepEqual(arrivalsOf('8453', [{ token: USDC, amount: 20_000n }], read([usdc(83)])), [], 'Staub');
   assert.deepEqual(arrivalsOf('8453', [{ token: USDC, amount: 5_000_000n }], read([{ ...usdc(83), usd: undefined }])), [], 'ohne Kurs');
 });
+
+test('incoming: a broken look counts as none: the next one begins anew and later money is seen', () => {
+  for (const broken of ['null', '[]', '"x"', '{"a":null}', `{"${ME.toLowerCase()}:8453":{"at":1,"sent":5}}`, `{"${ME.toLowerCase()}:8453":{"at":1,"sent":5,"held":{"":"viel"}}}`, `{"${ME.toLowerCase()}:8453":{"at":1,"sent":5,"held":null}}`]) {
+    const storage = memoryStorage();
+    storage.set('geldeingang', broken);
+    const watch = new IncomingWatch(storage, () => 'always');
+    assert.deepEqual(watch.chainsOf(ME, ['1']), ['1'], broken);
+    assert.deepEqual(watch.compare(ME, read([usdc(100)]), sent(5), 2000), [], broken);
+    assert.equal(watch.compare(ME, read([usdc(150)]), sent(5), 121_000).length, 1, broken);
+  }
+});

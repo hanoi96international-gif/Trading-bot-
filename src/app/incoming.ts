@@ -1,5 +1,6 @@
 // Notices money that arrives in the wallet: a balance that grew while the wallet itself sent nothing on that chain (its
 // transaction count is the same). Worthless and unknown tokens are left out, gifts of that kind are mostly fraud.
+import { isPlain } from '../saved.ts';
 import type { KeyValueStorage } from './platform.ts';
 import type { WalletBalances, WalletToken } from './wallet-home.ts';
 
@@ -89,7 +90,9 @@ export class IncomingWatch {
     } catch {
       looks = {};
     }
-    this.looks = looks && typeof looks === 'object' ? (looks as Record<string, Look>) : {};
+    // (a broken look is as good as none: the next one begins anew instead of never seeing anything again)
+    const whole = (look: unknown): look is Look => isPlain(look) && isPlain(look.held) && Object.values(look.held).every((amount) => amount === UNSURE || (typeof amount === 'string' && /^\d+$/.test(amount)));
+    this.looks = isPlain(looks) ? Object.fromEntries(Object.entries(looks).filter((entry): entry is [string, Look] => whole(entry[1]))) : {};
   }
 
   /** Chains to look at for an account: those it held something on before, and the usual ones. */
