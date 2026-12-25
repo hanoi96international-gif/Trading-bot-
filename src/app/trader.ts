@@ -7,6 +7,7 @@ import { lazyInterface } from '../lazy-interface.ts';
 import { ERC20_ABI, GAUGE_ABI } from '../abis.ts';
 import { AlgebraFarming, type IncentiveKey, approveForFarmingData, enterFarmingData, feesToVoters as poolFeesToVoters } from '../algebra-farming.ts';
 import { isNoAnswer, nativeBalanceChange } from '../chain.ts';
+import { sleep } from '../timers.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { dexAdapter, factoryOf, isV3Style } from '../dex-adapter.ts';
 import { BOT_DEX_IDS, type DexId, FEE_POOL_KEY, PERMIT2, dexInfo, farmingDex, hasFeePools, keyedByTickSpacing, masterChefDex, onePoolPerPair } from '../dexes.ts';
@@ -345,6 +346,17 @@ function legOf({ dex, pool, key, v4Key }: PoolLeg): PoolLeg {
   return v4Key ? { dex, pool, key, v4Key } : { dex, pool, key };
 }
 
+/** A read, asked again once after a moment when the node did not answer (a public one refuses many questions at once). */
+async function twice<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    if (!isNoAnswer(error)) throw error;
+    await sleep(900);
+    return read();
+  }
+}
+
 export class Trader {
   /** Uniswap V4 per chain, checked once per provider (undefined where the app has none or it does not answer). */
   private readonly v4s = new Map<string, { provider: unknown; v4: Promise<UniswapV4 | undefined> }>();
@@ -408,12 +420,14 @@ export class Trader {
     // without an aggregator (Robinhood Chain) also two direct pools through a token between (ETH → USDG → NVDA)
     const aggregators = this.aggregators.filter((aggregator) => aggregator.supports(chainId));
     const failures = new Map<AggregatorId, string>();
+    // pools that gave no answer (which is not the same as no way)
+    const missed: unknown[] = [];
     const twoStepAsked =
       directIn && directOut && !aggregators.length
-        ? this.bestTwoStep(chainId, directIn.address, directOut.address, amountIn, weth?.address)
+        ? this.bestTwoStep(chainId, directIn.address, directOut.address, amountIn, weth?.address, missed)
         : Promise.resolve(undefined);
     const [direct, routes, [usdIn, usdOut, usdGas], twoStepFirst] = await Promise.all([
-      directIn && directOut ? this.bestQuote(chainId, directIn.address, directOut.address, amountIn) : Promise.resolve(undefined),
+      directIn && directOut ? this.bestQuote(chainId, directIn.address, directOut.address, amountIn, missed) : Promise.resolve(undefined),
       Promise.all(
         aggregators.map((aggregator) =>
           aggregator.route(chainId, inRef?.address, outRef?.address, amountIn, { in: decimalsIn, out: decimalsOut }).catch((error: unknown) => {
@@ -433,7 +447,7 @@ export class Trader {
     const twoStep =
       twoStepFirst ??
       (!direct && directIn && directOut && aggregators.length && routes.every((found) => !found)
-        ? await this.bestTwoStep(chainId, directIn.address, directOut.address, amountIn, weth?.address)
+        ? await this.bestTwoStep(chainId, directIn.address, directOut.address, amountIn, weth?.address, missed)
         : undefined);
     // what a transaction pays per gas now (base fee and tip), in the token bought
     const perGas = maxFee > tip ? (maxFee - tip) / 2n + tip : maxFee;
@@ -490,6 +504,9 @@ export class Trader {
         throw new TradeError(`${gasSymbol} lässt sich auf ${chainLabel(chainId)} hier nicht tauschen. Nimm dafür W${gasSymbol}.`);
       }
       const symbols = `${inRef?.symbol ?? gasSymbol} → ${outRef?.symbol ?? gasSymbol}`;
+      if (missed.length) {
+        throw new TradeError(`${chainLabel(chainId)} antwortet gerade nicht auf alle Fragen. Ob es einen Weg für ${symbols} gibt, weiß die App deshalb nicht. Versuch es in einer Minute noch einmal.`);
+      }
       const asked = aggregators.length ? ` (weder ein direkter Pool noch über ${aggregators.map((aggregator) => aggregator.name).join(' oder ')})` : '';
       const reason = [...failures.values()][0];
       throw new TradeError(`Kein Weg für ${symbols} auf ${chainLabel(chainId)} gefunden${asked}.${reason ? ` ${reason}` : ''}`);
@@ -513,6 +530,9 @@ export class Trader {
     const symbolIn = inRef ? inRef.symbol : gasSymbol;
     const symbolOut = outRef ? outRef.symbol : gasSymbol;
     const warnings: string[] = [];
+    if (missed.length && best.via === 'pool' && routes.every((found) => !found)) {
+      warnings.push('Nicht alle Pools haben geantwortet: Vielleicht gibt es einen besseren Weg. Kommt dir der Preis schlecht vor, hol in einer Minute ein neues Angebot.');
+    }
     if (usdIn !== undefined && usdOut !== undefined) {
       const valueIn = Number(formatUnits(amountIn, decimalsIn)) * usdIn;
       const valueOut = Number(formatUnits(quoteOut, decimalsOut)) * usdOut;
@@ -700,7 +720,7 @@ export class Trader {
    * then the best pool from it for what the first one brings. For tokens that trade against one of them only (the
    * stock tokens of Robinhood Chain against USDG or WETH).
    */
-  private async bestTwoStep(chainId: string, tokenIn: string, tokenOut: string, amountIn: bigint, weth?: string): Promise<TwoStep | undefined> {
+  private async bestTwoStep(chainId: string, tokenIn: string, tokenOut: string, amountIn: bigint, weth: string | undefined, missed: unknown[]): Promise<TwoStep | undefined> {
     const exclude = new Set([getAddress(tokenIn), getAddress(tokenOut)]);
     // the oracle's stablecoins: the chain's known ones and those it learned from the wallet (test chains)
     const oracle = await this.wallet.oracle(chainId).catch(() => undefined);
@@ -715,9 +735,9 @@ export class Trader {
     const between = [...usual, ...more.slice(0, MAX_BETWEEN_MARKET)];
     const tries = await Promise.all(
       between.map(async (mid) => {
-        const first = await this.bestQuote(chainId, tokenIn, mid, amountIn);
+        const first = await this.bestQuote(chainId, tokenIn, mid, amountIn, missed);
         if (!first || first.amountOut === 0n) return undefined;
-        const second = await this.bestQuote(chainId, mid, tokenOut, first.amountOut);
+        const second = await this.bestQuote(chainId, mid, tokenOut, first.amountOut, missed);
         return second && second.amountOut > 0n ? { first, second, mid } : undefined;
       }),
     );
@@ -786,12 +806,13 @@ export class Trader {
     return native > reserve ? native - reserve : 0n;
   }
 
-  /** Best direct pool for a pair among the DEXes of the chain, by the quoted output. */
+  /** Best direct pool for a pair among the DEXes of the chain, by the quoted output. `missed` gets what the node did not answer, also not when asked again. */
   private async bestQuote(
     chainId: string,
     tokenIn: string,
     tokenOut: string,
     amountIn: bigint,
+    missed: unknown[],
   ): Promise<PoolQuote | undefined> {
     const provider = this.wallet.provider(chainId);
     const from = this.wallet.requireEngine().address;
@@ -812,20 +833,24 @@ export class Trader {
         if (code === '0x') return [];
         factory = new Contract(getAddress(address), adapter.factoryAbi, provider);
         keys = await adapter.keys(factory);
-      } catch {
+      } catch (error) {
+        if (isNoAnswer(error)) missed.push(error);
         return [];
       }
       const quoter = new Contract(contracts.quoter, adapter.quoterAbi, provider);
       return Promise.all(
         keys.map(async (key) => {
           try {
-            const pool = await adapter.poolOf(factory, tokenIn, tokenOut, key);
-            if (pool === ZeroAddress) return undefined;
-            if ((await adapter.pool(pool, provider).liquidity()) === 0n) return undefined;
-            const { amountOut } = await adapter.quote(quoter, { pool, tokenIn, tokenOut, key, amountIn }, from);
-            return { dex, pool, key, amountOut };
-          } catch {
+            return await twice(async () => {
+              const pool = await adapter.poolOf(factory, tokenIn, tokenOut, key);
+              if (pool === ZeroAddress) return undefined;
+              if ((await adapter.pool(pool, provider).liquidity()) === 0n) return undefined;
+              const { amountOut } = await adapter.quote(quoter, { pool, tokenIn, tokenOut, key, amountIn }, from);
+              return { dex, pool, key, amountOut };
+            });
+          } catch (error) {
             // a pool without enough liquidity for the amount (the quote reverts) is skipped
+            if (isNoAnswer(error)) missed.push(error);
             return undefined;
           }
         }),
@@ -838,12 +863,15 @@ export class Trader {
       if (!v4) return [];
       const quoteOf = async (key: PoolKey): Promise<Quote | undefined> => {
         try {
-          const pool = poolIdOf(key);
-          if ((await v4.stateView.getLiquidity(pool)) === 0n) return undefined;
-          const zeroForOne = v4.bookToken(key.currency0) === getAddress(tokenIn);
-          const { amountOut } = await v4.quote(key, zeroForOne, amountIn, from, false);
-          return { dex: 'uniswap-v4' as const, pool, key: key.fee, amountOut, v4Key: key };
-        } catch {
+          return await twice(async () => {
+            const pool = poolIdOf(key);
+            if ((await v4.stateView.getLiquidity(pool)) === 0n) return undefined;
+            const zeroForOne = v4.bookToken(key.currency0) === getAddress(tokenIn);
+            const { amountOut } = await v4.quote(key, zeroForOne, amountIn, from, false);
+            return { dex: 'uniswap-v4' as const, pool, key: key.fee, amountOut, v4Key: key };
+          });
+        } catch (error) {
+          if (isNoAnswer(error)) missed.push(error);
           return undefined;
         }
       };

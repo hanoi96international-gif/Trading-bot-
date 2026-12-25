@@ -15,6 +15,8 @@ test('readable: codes of servers and the phone in words', () => {
     ['KyberSwap: HTTP 503 · Merkl: HTTP 429', 'KyberSwap: gerade gestört, Fehler 503 · Merkl: zu viele Anfragen, später noch einmal'],
     ['Kurse nicht geladen: HTTP ohne Antwort', 'Kurse nicht geladen: keine Antwort'],
     ['Unichain: RPC a.example nicht erreichbar (Keine Verbindung zu a.example (Load failed)). Ich nutze', 'Unichain: RPC a.example nicht erreichbar (Keine Verbindung zu a.example). Ich nutze'],
+    ['RPC a.example antwortet mit HTTP 429 (request=null, response=null, info={ "status": 429 }, code=SERVER_ERROR, version=6.17.0)', 'RPC a.example begrenzt gerade die Anfragen'],
+    ['missing revert data (action="call", data=null, transaction={ "to": "0x1" }, code=CALL_EXCEPTION, version=6.17.0). Später', 'missing revert data. Später'],
     ['Kurse nicht geladen: Failed to fetch', 'Kurse nicht geladen: keine Verbindung'],
     ['nicht lesbar (Java exception was raised during method invocation).', 'nicht lesbar (der Speicher des Handys antwortet nicht).'],
   ];

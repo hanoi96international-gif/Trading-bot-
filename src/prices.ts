@@ -34,6 +34,11 @@ export function movedAway(usd0: number | undefined, usd1: number | undefined, pr
  * price by 1 % costs about a 200th of it) a pool may name any price: the market is asked as well.
  */
 const THIN_USD = 250_000;
+/**
+ * With less than this behind its price a pool says nothing (25.12.2026, 64 listed tokens of the Robinhood Chain against
+ * the market: the only wrong ones, one by a factor of 1.9, had 73 and 0 dollars there, the others from 2,900 on).
+ */
+const DUST_USD = 500;
 /** A pool of two stablecoins says something about their rate from this much behind its price on (as in THIN_USD). */
 const RATE_DEPTH_USD = 100_000;
 /** Pools and the market agree up to this much; the pools' price is the newer one then. */
@@ -416,6 +421,8 @@ export class PriceOracle {
     }
     // no answer is not "no price": asked again
     if (!best && failure !== undefined) throw failure;
+    // a forgotten pool and a market that is silent: no number is better than a wrong one (the app's own positions do count)
+    if (best && best.depth < DUST_USD && ![...this.own.values()].some(({ found, token1 }) => found.token0 === token || token1 === token)) return { usd: undefined };
     return { usd: best?.price };
   }
 

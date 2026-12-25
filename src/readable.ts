@@ -25,6 +25,8 @@ export function tokenName(text: string): string {
 
 /** A text for the user without "HTTP 503" and the like. */
 export function readable(text: string): string {
+  // (what ethers hangs on its messages: " (request=null, info={ … }, code=SERVER_ERROR, version=6.17.0)")
+  text = text.replace(/ \([a-zA-Z]+=[^]*?\bversion=\d+\.\d+\.\d+\)/g, '');
   if (!/HTTP |Java exception|Load failed|ailed to fetch|fetch failed|NetworkError/.test(text)) return text;
   return text
     // (what the browser engines say for "no connection")

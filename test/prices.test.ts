@@ -40,7 +40,7 @@ function chain() {
     pools.set(address(n), { pair: [base, quote], key, sqrt: sqrtFor(base, quote, price), liquidity, factory } as never);
   pool(0x101, AERO_FACTORY, WETH, USDC, 100, 3000, 10n ** 18n);
   pool(0x102, AERO_FACTORY, WETH, USDC, 1, 2000, 10n ** 15n); // less liquidity: not the price
-  pool(0x103, AERO_FACTORY, TKN, WETH, 100, 0.01, 10n ** 18n); // TKN only against WETH
+  pool(0x103, AERO_FACTORY, TKN, WETH, 100, 0.01, 10n ** 20n); // TKN only against WETH
   pool(0x104, UNI_FACTORY, WETH, DAI, 500, 3100, 10n ** 20n); // DAI comes after USDC
   const v4Pool = poolIdOf(pairKey(X, USDC, 500, 10));
   const calls: string[] = [];
@@ -253,10 +253,10 @@ test('prices: the market where the pools have no price or next to no money, neve
   close(await none.oracle.usd(TKN), 7);
   assert.equal(await none.oracle.usd(TKN, 5_000), undefined, 'eine Preis-Order handelt nach den Pools');
   // thin: the market's price if it is another one, else the pool's (it is newer)
-  const thin = small([[TKN, USDC, 5, 10n ** 9n]], market);
+  const thin = small([[TKN, USDC, 5, 10n ** 15n]], market);
   close(await thin.oracle.usd(TKN), 7);
   quote = { usd: 5.1, liquidityUsd: 50_000 };
-  close(await small([[TKN, USDC, 5, 10n ** 9n]], market).oracle.usd(TKN), 5);
+  close(await small([[TKN, USDC, 5, 10n ** 15n]], market).oracle.usd(TKN), 5);
   // deep at an absurd price: the market counts if real money stands behind it
   quote = { usd: 7, liquidityUsd: 50_000 };
   close(await small([[TKN, USDC, 168, 10n ** 18n]], market).oracle.usd(TKN), 7);
@@ -265,8 +265,15 @@ test('prices: the market where the pools have no price or next to no money, neve
   close(await small([[TKN, USDC, 168, 10n ** 18n]], market).oracle.usd(TKN), 168);
   // a market that does not answer changes nothing
   quote = undefined;
-  close(await small([[TKN, USDC, 5, 10n ** 9n]], market).oracle.usd(TKN), 5);
+  close(await small([[TKN, USDC, 5, 10n ** 15n]], market).oracle.usd(TKN), 5);
   assert.equal(await small([], market).oracle.usd(TKN), undefined);
+  // a forgotten pool with next to nothing in it is no price: not while the market is silent, not for a price order
+  assert.equal(await small([[TKN, USDC, 5, 10n ** 9n]], market).oracle.usd(TKN), undefined);
+  assert.equal(await small([[TKN, USDC, 5, 10n ** 9n]]).oracle.usd(TKN, 5_000), undefined);
+  // unless the app holds a position in it
+  const mine = small([[TKN, USDC, 5, 10n ** 9n]], market);
+  mine.know(0);
+  close(await mine.oracle.usd(TKN), 5);
   // stablecoins are never asked
   asked.length = 0;
   assert.equal(await none.oracle.usd(USDC), 1);
@@ -344,7 +351,7 @@ test('prices: a share of X Layer over the coin it trades against (xBTC), not ove
   const SHARE = address(0xa1);
   Object.assign(TOKENS, { [XL_USDC]: { symbol: 'USDC', decimals: 6 }, [XBTC]: { symbol: 'xBTC', decimals: 8 }, [SHARE]: { symbol: 'wCRCLx', decimals: 18 } });
   const pools: Record<string, [string, string, number, bigint]> = {
-    [address(0xb01)]: [SHARE, XL_USDC, 67, 10n ** 12n],
+    [address(0xb01)]: [SHARE, XL_USDC, 67, 10n ** 14n],
     [address(0xb02)]: [SHARE, XBTC, 0.001, 10n ** 16n],
     [address(0xb03)]: [XBTC, XL_USDC, 47_000, 10n ** 14n],
   };

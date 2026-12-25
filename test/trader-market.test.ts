@@ -1,7 +1,7 @@
 // The Uniswap V4 pools the usual keys miss (another fee, a hook) and the tokens between two pools, as the market knows them.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ZeroAddress, getAddress } from 'ethers';
+import { ZeroAddress, getAddress, makeError } from 'ethers';
 import { Trader } from '../src/app/trader.ts';
 import type { WalletHome } from '../src/app/wallet-home.ts';
 import type { MarketPool } from '../src/market-price.ts';
@@ -92,4 +92,36 @@ test('between two pools: what the largest pools of the token trade against; the 
   const plain = { v4Key: pairKey(SPY, USDG, 3000, 60, ZeroAddress) };
   assert.equal(await world.trader.hookOf(CHAIN, [plain, {}]), undefined);
   assert.equal((await world.trader.hookOf(CHAIN, [plain, { v4Key: pairKey(NBIS, SPY, 3000, 60, HOOK) }]))!.hookPips, 7000);
+});
+
+test('a node that refuses is asked again; still silent, it is not taken for "no such pool"', async () => {
+  const key = pairKey(NBIS, USDG, 7500, 75, ZeroAddress);
+  const busy = () => makeError('RPC antwortet mit HTTP 429', 'SERVER_ERROR', { request: undefined as never });
+  let refused = 0;
+  let asked = 0;
+  const wallet = { requireEngine: () => ({ address: HOOK }), provider: () => ({ getCode: async () => '0x', call: async () => Promise.reject(makeError('kein Vertrag', 'CALL_EXCEPTION', { action: 'call', data: '0x', reason: null, transaction: {} as never, invocation: null, revert: null })) }) };
+  const trader = new Trader(wallet as never, {} as never, [], { marketPools: async () => [poolOf(poolIdOf(key).toLowerCase(), NBIS, USDG, 50_000)] }) as unknown as Inner & {
+    bestQuote(chainId: string, a: string, b: string, amount: bigint, missed: unknown[]): Promise<{ amountOut: bigint } | undefined>;
+  };
+  trader.v4 = async () =>
+    ({
+      weth: WETH,
+      bookToken: (address: string) => (address === ZeroAddress ? WETH : getAddress(address)),
+      poolKey: async () => key,
+      stateView: { getLiquidity: async (id: string) => (id === poolIdOf(key) ? 5n : 0n) },
+      quote: async () => {
+        asked++;
+        if (refused-- > 0) throw busy();
+        return { amountOut: 97n };
+      },
+    }) as unknown as UniswapV4;
+  // refused once: the second answer counts
+  refused = 1;
+  const missed: unknown[] = [];
+  assert.equal((await trader.bestQuote(CHAIN, USDG, NBIS, 100n, missed))?.amountOut, 97n);
+  assert.deepEqual([asked, missed.length], [2, 0]);
+  // refused twice: no pool found, but known to be no answer
+  refused = 2;
+  assert.equal(await trader.bestQuote(CHAIN, USDG, NBIS, 100n, missed), undefined);
+  assert.equal(missed.length, 1);
 });
