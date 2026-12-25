@@ -49,7 +49,7 @@ Dauerhaft gilt vom Nutzer: **„Immer direkt mit fixen nicht liegen lassen“** 
 applicationId, steht neben der echten), auf `main` erst, wenn sie bei ihm am Handy sauber läuft. Die APK der Test-App geht über den Chat, nicht ins Repo.
 Er bekräftigte: „2.0 erst veröffentlichen wenn alles perfekt ohne Fehler funktioniert“. Prüfliste für ihn in `notes/version-2.0.md`. Ablauf danach: seine Funde beheben, neue Test-App, erst nach
 seinem Okay der Release-Weg unten.
-**Geprüft (25.12.2026, Stand `497f9ed`):** `npm test` 925, `npm run test:app` 127 ✔ ohne Bildfund, `test:web` 15, `test:guard` 18, `e2e` 40, `uniswap`/`pancake`/`sushi` je 11, `uniswap-v4` 15, `algebra` 2,
+**Geprüft (25.12.2026, App-Test auf `497f9ed`, danach nur noch Texte in `BrowserPane.java`, Stand der verschickten Test-App `c2298de`):** `npm test` 925, `npm run test:app` 127 ✔ ohne Bildfund, `test:web` 15, `test:guard` 18, `e2e` 40, `uniswap`/`pancake`/`sushi` je 11, `uniswap-v4` 15, `algebra` 2,
 `e2e:solana` 98, Java-Tests, Lint 0, Warnungen 0, Zertifikat geprüft. Nie auf einem echten Handy, nie mit echtem Geld.
 **Nutzer (25.12.2026): „Auch jeden harmlosen oder erklären Befund lösen“.** Ein Befund ist erst erledigt, wenn er weg ist, nicht wenn er erklärt ist. Danach fanden sich hinter „harmlosen“ Anzeigen echte Fehler: Gas ohne
 Kurs stand in der Übersicht als 0,00 $, und die Seite baute sich alle 2 Sekunden neu, weil sich eine unsichtbare Nachkommastelle änderte.
