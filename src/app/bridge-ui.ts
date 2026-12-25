@@ -1,6 +1,7 @@
 // The tab "Bridge": money from one chain to another (or into another token) through Relay. A form keeps its
 // values across the app's redraws; the quote is shown in full and confirmed (fingerprint or PIN with the app lock)
 // before anything is sent, and a transfer under way is followed until it arrived.
+import { amountHint, typedAmount } from '../numbers.ts';
 import { chainInfo, chainLabel, explorerOf } from '../chains.ts';
 import { type BridgePlan, Bridge, BridgeError, QUOTE_MAX_AGE_MS, chainName, destinationNote, plainAmount } from './bridge.ts';
 import { type Child, append, clock, h, money, relative } from './dom.ts';
@@ -528,12 +529,14 @@ export class BridgeView {
     const from = this.token(form.fromChain, form.fromToken, true);
     const to = this.token(form.toChain, form.toToken, false);
     if (!from || !to) return;
+    this.message = amountHint(form.amount);
+    if (this.message) return this.bump();
     this.quoting = true;
     this.message = '';
     this.plan = undefined;
     this.bump();
     this.hooks.bridge
-      .prepare({ from, to, amount: form.amount, recipient: form.recipient, slippagePercent: form.slippage === 'auto' ? undefined : Number(form.slippage) })
+      .prepare({ from, to, amount: typedAmount(form.amount), recipient: form.recipient, slippagePercent: form.slippage === 'auto' ? undefined : Number(form.slippage) })
       .then((plan) => {
         this.plan = plan;
       })

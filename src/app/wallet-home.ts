@@ -1,6 +1,7 @@
 // The wallet part of the app: balances on all chains, and sending coins or tokens to another address. Every
 // transfer is shown in full and confirmed by the user (and, with the app lock, by fingerprint or PIN) before it
 // is signed.
+import { AmountError, typedAmount } from '../numbers.ts';
 import { Contract, Signature, Transaction, ZeroAddress, formatUnits, getAddress, isAddress, parseUnits, toBeHex, zeroPadValue } from 'ethers';
 import { lazyInterface } from '../lazy-interface.ts';
 import { ERC20_ABI } from '../abis.ts';
@@ -404,8 +405,9 @@ export class WalletHome {
     if (!meta) throw new SendError('Den Token kennt die Chain nicht.');
     let amount: bigint;
     try {
-      amount = parseUnits(request.amount.trim().replace(/\s/g, '').replace(',', '.'), meta.decimals);
-    } catch {
+      amount = parseUnits(typedAmount(request.amount), meta.decimals);
+    } catch (error) {
+      if (error instanceof AmountError) throw new SendError(error.message);
       throw new SendError(`Der Betrag ist keine Zahl mit höchstens ${meta.decimals} Nachkommastellen.`);
     }
     if (amount <= 0n) throw new SendError('Der Betrag muss größer als 0 sein.');

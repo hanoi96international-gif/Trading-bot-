@@ -8,6 +8,7 @@ import {
   type InterfaceAbi,
   type JsonRpcApiProvider,
   Transaction,
+  TypedDataEncoder,
   type TypedDataField,
   formatUnits,
   getAddress,
@@ -22,7 +23,9 @@ import { ERC20_ABI, GAUGE_ABI, PERMIT2_ABI, POSITION_MANAGER_ABI, ROUTER_ABI, UN
 import { BlockGasError, TRANSFER_TOPIC, fitGasLimit, nextNonce, usesBigBlocks } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { AERO_METAQUOTER, AERO_SWAP_ROUTER } from '../config.ts';
+import { dexAdapter, factoryOf } from '../dex-adapter.ts';
 import { BOT_DEX_IDS, type DexId, PERMIT2, dexInfo } from '../dexes.ts';
+import { knownWeth } from '../prices.ts';
 import { L1_DOMAIN, blockSwitchOf } from '../hypercore.ts';
 import { sqrtPriceAtTick } from '../math.ts';
 import { sleep } from '../timers.ts';
@@ -247,10 +250,40 @@ const GAUGE = lazyInterface(GAUGE_ABI as unknown as InterfaceAbi);
 const ROUTER = lazyInterface(ROUTER_ABI as unknown as InterfaceAbi);
 const PERMIT2_IFACE = lazyInterface(PERMIT2_ABI as unknown as InterfaceAbi);
 const UNLIMITED = 2n ** 128n;
+/** deposit() and withdraw(uint256) of the wrapped gas coin. */
+const WRAP = '0xd0e30db0';
+const UNWRAP = '0x2e1a7d4d';
+
+/** The named type and those it is made of: pages send more along, and only these are signed. */
+function neededTypes(primary: string, types: Record<string, TypedDataField[]>): Record<string, TypedDataField[]> {
+  const out: Record<string, TypedDataField[]> = {};
+  const add = (name: string) => {
+    if (out[name] || !Array.isArray(types[name])) return;
+    out[name] = types[name];
+    for (const field of types[name]) add(String(field?.type).replace(/\[.*$/, ''));
+  };
+  add(primary);
+  return out;
+}
+
+/** Something of value goes out, and nobody names a price for anything that comes back: a token can call itself "USDC". */
+function worthlessGain(preview: TxPreview, priced: ReadonlySet<string | undefined>): string[] {
+  if (preview.state !== 'ok' || preview.nfts.some((nft) => nft.incoming)) return [];
+  const [gone, got] = [preview.changes.filter((change) => change.delta < 0n), preview.changes.filter((change) => change.delta > 0n)];
+  const worth = (change: { token?: string }) => priced.has(change.token);
+  return gone.some(worth) && got.length && !got.some(worth) ? ['Für das, was du bekommst, kennt die App keinen Kurs: Es kann wertlos sein, auch wenn der Name bekannt klingt.'] : [];
+}
 
 interface TokenInfo {
   symbol: string;
   decimals: number;
+  /** The token did not tell: its amounts cannot be written. */
+  unread?: boolean;
+}
+
+/** An amount of a token for a dialog. With the wrong decimals 5 USDC would stand there as "< 0,000001": then it says that it does not know. */
+function amountOf(raw: bigint, token: TokenInfo): string {
+  return token.unread ? 'eine unbekannte Menge' : formatAmount(raw, token.decimals);
 }
 
 interface Described {
@@ -258,6 +291,8 @@ interface Described {
   warnings: string[];
   /** A call to a contract the app does not know: only the preview says what it does. */
   unknown?: boolean;
+  /** A call to a router whose words the app does not read: something must come back from it. */
+  router?: boolean;
 }
 
 export class BrowserWallet {
@@ -470,17 +505,21 @@ export class BrowserWallet {
     const gasSymbol = info?.gasSymbol ?? 'ETH';
     const described = await this.describe(provider, engine.address, to, value, data);
     const played = await preview;
+    const priced = new Set<string | undefined>();
     const moved = await previewWords(
       played,
       async (token) => {
-        const meta = token ? await this.token(provider, token) : { symbol: gasSymbol, decimals: 18 };
-        return meta ? { ...meta, usd: await within(this.hooks.usd?.(chainId, token) ?? Promise.resolve(undefined), PRICE_MS, undefined) } : undefined;
+        const meta: TokenInfo = token ? await this.token(provider, token) : { symbol: gasSymbol, decimals: 18 };
+        if (meta.unread) return undefined;
+        const usd = await within(this.hooks.usd?.(chainId, token) ?? Promise.resolve(undefined), PRICE_MS, undefined);
+        if (usd !== undefined) priced.add(token);
+        return { ...meta, usd };
       },
       formatAmount,
       money,
     );
     const lines = [...described.lines, ...moved];
-    const warnings = [...described.warnings, ...(await this.previewWarnings(provider, engine.address, played, to, data, !described.unknown))];
+    const warnings = [...described.warnings, ...(await this.previewWarnings(provider, engine.address, played, to, data, described)), ...worthlessGain(played, priced)];
     if (value > 0n) lines.push(`Betrag: ${formatAmount(value, 18)} ${gasSymbol}`);
     lines.push(`Netzwerk: ${chainLabel(chainId)}`, `An: ${to}`, `Gas: höchstens ${formatAmount(gasLimit * maxFee, 18)} ${gasSymbol}`);
     if (blockSwitch) {
@@ -534,7 +573,7 @@ export class BrowserWallet {
   }
 
   /** What the preview shows that the call itself does not say: rights given away on the side, everything gone for nothing. */
-  private async previewWarnings(provider: JsonRpcApiProvider, account: string, preview: TxPreview, to: string, data: string, known: boolean): Promise<string[]> {
+  private async previewWarnings(provider: JsonRpcApiProvider, account: string, preview: TxPreview, to: string, data: string, described: Described): Promise<string[]> {
     if (preview.state !== 'ok') return [];
     const out: string[] = [];
     const asked = approvalIn(to, data);
@@ -545,9 +584,12 @@ export class BrowserWallet {
     for (const right of added) {
       if (asked && getAddress(asked.token) === right.token) continue;
       const meta = await this.token(provider, right.token).catch(() => undefined);
-      out.push(`Nebenbei darf ${right.spender} danach ${right.amount === undefined ? 'alle deine NFTs' : (right.amount > UNLIMITED ? 'unbegrenzt viel' : formatAmount(right.amount, meta?.decimals ?? 18))} ${meta?.symbol ?? `von ${right.token}`} aus deiner Wallet nehmen.`);
+      out.push(`Nebenbei darf ${right.spender} danach ${right.amount === undefined ? 'alle deine NFTs' : (right.amount > UNLIMITED ? 'unbegrenzt viel' : meta ? amountOf(right.amount, meta) : 'eine unbekannte Menge')} ${meta?.symbol ?? `von ${right.token}`} aus deiner Wallet nehmen.`);
     }
-    if (!known && onlyGives(preview)) out.push('Du gibst etwas her und bekommst nichts zurück. Lehn ab, wenn du das nicht willst.');
+    if (onlyGives(preview)) {
+      if (described.router) out.push('ACHTUNG: Du gibst etwas her und bekommst nichts zurück. Bei einem Tausch heißt das: Der Erlös geht an jemand anderen.');
+      else if (described.unknown) out.push('Du gibst etwas her und bekommst nichts zurück. Lehn ab, wenn du das nicht willst.');
+    }
     return out;
   }
 
@@ -660,7 +702,7 @@ export class BrowserWallet {
       const tokenIn = await this.token(provider, p.tokenIn);
       const tokenOut = await this.token(provider, p.tokenOut);
       out.lines.push(
-        `Tausch: ${formatAmount(p.amountIn, tokenIn.decimals)} ${tokenIn.symbol} gegen mindestens ${formatAmount(p.amountOutMinimum, tokenOut.decimals)} ${tokenOut.symbol}`,
+        `Tausch: ${amountOf(p.amountIn, tokenIn)} ${tokenIn.symbol} gegen mindestens ${amountOf(p.amountOutMinimum, tokenOut)} ${tokenOut.symbol}`,
       );
       if (getAddress(p.recipient) !== account) out.warnings.push(`Der Erlös geht an eine andere Adresse (${p.recipient}).`);
       return out;
@@ -678,13 +720,21 @@ export class BrowserWallet {
         const amount: bigint = parsed.args[2];
         const until = new Date(Number(parsed.args[3]) * 1000).toLocaleDateString('de-DE');
         out.lines.push(
-          `Freigabe über Permit2: ${amount >= UNLIMITED ? 'unbegrenzt' : formatAmount(amount, token.decimals)} ${token.symbol} für ${names[spender] ? `den ${names[spender]}` : spender} bis ${until}`,
+          `Freigabe über Permit2: ${amount >= UNLIMITED ? 'unbegrenzt' : amountOf(amount, token)} ${token.symbol} für ${names[spender] ? `den ${names[spender]}` : spender} bis ${until}`,
         );
         if (!names[spender]) {
           out.warnings.push(`Freigabe für einen Vertrag, den die App nicht kennt (${spender}). Nur bestätigen, wenn du das gerade auf der Seite ausgelöst hast.`);
         }
         return out;
       }
+    }
+    const weth = this.wrappedGas();
+    if (weth && to === weth && (data.startsWith(WRAP) || (data.startsWith(UNWRAP) && data.length === 74))) {
+      const gas = chainInfo(this.chainId)?.gasSymbol ?? 'ETH';
+      const wraps = data.startsWith(WRAP);
+      const amount = formatAmount(wraps ? value : BigInt(`0x${data.slice(10)}`), 18);
+      out.lines.push(wraps ? `${amount} ${gas} in W${gas} umwandeln (1:1)` : `${amount} W${gas} in ${gas} umwandeln (1:1)`);
+      return out;
     }
     try {
       parsed = ERC20.parseTransaction({ data, value });
@@ -706,7 +756,7 @@ export class BrowserWallet {
               ? `den ${names[spender]}`
               : spender;
       out.lines.push(
-        `Freigabe: ${amount >= UNLIMITED ? 'unbegrenzt' : `${formatAmount(amount, token.decimals)}`} ${token.symbol} für ${spenderName}`,
+        `Freigabe: ${amount >= UNLIMITED ? 'unbegrenzt' : `${amountOf(amount, token)}`} ${token.symbol} für ${spenderName}`,
       );
       if (spender !== npm && spender !== uniNpm && spender !== pancakeNpm && !names[spender]) {
         out.warnings.push(`Freigabe für einen Vertrag, den die App nicht kennt (${spender}). Nur bestätigen, wenn du das gerade auf der Seite ausgelöst hast.`);
@@ -715,7 +765,7 @@ export class BrowserWallet {
     }
     if (parsed?.name === 'transfer') {
       const token = await this.token(provider, to);
-      out.lines.push(`Überweisung: ${formatAmount(parsed.args[1], token.decimals)} ${token.symbol} an ${parsed.args[0]}`);
+      out.lines.push(`Überweisung: ${amountOf(parsed.args[1], token)} ${token.symbol} an ${parsed.args[0]}`);
       out.warnings.push('Die Token verlassen die Wallet.');
       return out;
     }
@@ -724,13 +774,15 @@ export class BrowserWallet {
     } catch {
       parsed = null;
     }
-    if (parsed?.name === 'deposit' || parsed?.name === 'withdraw') {
+    // (a contract names its functions as it likes: only the one that really stakes this position is called that)
+    if ((parsed?.name === 'deposit' || parsed?.name === 'withdraw') && (await this.stakesPosition(provider, to, parsed.args[0] as bigint))) {
       out.lines.push(parsed.name === 'deposit' ? `Position #${parsed.args[0]} staken` : `Position #${parsed.args[0]} entstaken`);
       return out;
     }
     const known = names[to];
     out.lines.push(`Aufruf an ${known ?? 'einen Vertrag'} (Funktion ${data.slice(0, 10)})`);
     out.unknown = !known;
+    out.router = known?.includes('Router') ?? false;
     if (!known) out.warnings.push('Die App kennt diesen Vertrag nicht. Nur bestätigen, wenn du diese Aktion gerade auf der Seite ausgelöst hast.');
     return out;
   }
@@ -776,7 +828,7 @@ export class BrowserWallet {
         const upper = priceAt(Number(p.tickUpper), t0.decimals, t1.decimals);
         out.lines.push(
           `Neue ${dexName === 'Aero' ? '' : `${dexName}-`}Position ${t0.symbol}/${t1.symbol}`,
-          `Einsatz bis zu ${formatAmount(p.amount0Desired, t0.decimals)} ${t0.symbol} + ${formatAmount(p.amount1Desired, t1.decimals)} ${t1.symbol}`,
+          `Einsatz bis zu ${amountOf(p.amount0Desired, t0)} ${t0.symbol} + ${amountOf(p.amount1Desired, t1)} ${t1.symbol}`,
           `Range: ${formatPrice(lower)} – ${formatPrice(upper)} ${t1.symbol} je ${t0.symbol}`,
         );
         if (getAddress(p.recipient) !== account) out.warnings.push(`Die Position geht an eine andere Adresse (${p.recipient}).`);
@@ -798,7 +850,16 @@ export class BrowserWallet {
         out.lines.push(`Leere Position #${call.args[0]} löschen`);
         return;
       case 'approve':
-        out.lines.push(`Position #${call.args[1]} freigeben für ${call.args[0]} (zum Staken)`);
+        {
+          const spender = getAddress(call.args[0]);
+          if (BigInt(spender) === 0n) {
+            out.lines.push(`Freigabe der Position #${call.args[1]} entziehen`);
+            return;
+          }
+          const stakes = await this.stakesPosition(provider, spender, call.args[1] as bigint);
+          out.lines.push(`Position #${call.args[1]} freigeben für ${spender}${stakes ? ' (zum Staken)' : ''}`);
+          if (!stakes) out.warnings.push('ACHTUNG: Dieser Vertrag darf die Position danach an sich nehmen, mit allem, was darin liegt. Er ist nicht der Staking-Vertrag ihres Pools.');
+        }
         return;
       case 'transferFrom':
       case 'safeTransferFrom':
@@ -815,6 +876,29 @@ export class BrowserWallet {
     out.lines.push(`Positionsmanager: ${call.name}`);
   }
 
+  private wrappedGas(): string | undefined {
+    const own = chainInfo(this.chainId)?.gasSymbol === 'ETH' ? this.hooks.contracts.wrappedGas : undefined;
+    return own ? getAddress(own) : knownWeth(this.chainId);
+  }
+
+  /** Does this contract stake the position? The position's own pool names its gauge; no answer counts as no. */
+  private async stakesPosition(provider: JsonRpcApiProvider, contract: string, tokenId: bigint): Promise<boolean> {
+    const asked = BOT_DEX_IDS.map(async (dex) => {
+      const npm = dexContractsOn(dex, this.chainId, this.hooks.contracts).positionManager;
+      if (!npm) return false;
+      try {
+        const adapter = dexAdapter(dex);
+        const position = await new Contract(npm, adapter.positionManagerAbi, provider).positions!(tokenId);
+        const factory = new Contract(await factoryOf(adapter, npm, provider), adapter.factoryAbi, provider);
+        const pool = await adapter.poolOf(factory, position.token0, position.token1, adapter.positionKey(position));
+        return BigInt(pool) !== 0n && getAddress(await adapter.gaugeOf(pool, provider)) === getAddress(contract);
+      } catch {
+        return false;
+      }
+    });
+    return (await Promise.all(asked)).some(Boolean);
+  }
+
   private async token(provider: JsonRpcApiProvider, address: string): Promise<TokenInfo> {
     const key = `${provider._network.chainId}:${getAddress(address)}`;
     const known = this.tokens.get(key);
@@ -825,7 +909,7 @@ export class BrowserWallet {
       this.tokens.set(key, info);
       return info;
     } catch {
-      return { symbol: `${address.slice(0, 6)}…`, decimals: 18 };
+      return { symbol: `${address.slice(0, 6)}…${address.slice(-4)}`, decimals: 18, unread: true };
     }
   }
 
@@ -868,8 +952,16 @@ export class BrowserWallet {
     }
     if (!typed?.types || !typed.primaryType || !typed.message) throw new WalletError(INVALID_PARAMS, 'Unvollständige Daten zum Signieren.');
     const domain = typed.domain ?? {};
-    const types = { ...typed.types };
-    delete types.EIP712Domain;
+    // what is signed is worked out from the types, not from the name the page gives it: both must be the same, or a
+    // permission could come along as a "login"
+    const types = neededTypes(typed.primaryType, typed.types);
+    let signed: string | undefined;
+    try {
+      signed = TypedDataEncoder.from(types).primaryType;
+    } catch {
+      // told below
+    }
+    if (signed !== typed.primaryType) throw new WalletError(INVALID_PARAMS, 'Die Daten zum Signieren passen nicht zu dem, was die Seite angibt. Zur Sicherheit wird nichts unterschrieben.');
     const lines: string[] = [];
     const warnings: string[] = [];
     // Hyperliquid's own actions carry the id 1337 of HyperCore, wherever the wallet is
@@ -926,7 +1018,7 @@ export class BrowserWallet {
       if (nft !== undefined) return `NFT #${nft} von ${token ?? '?'}`;
       if (!token || BigInt(token) === 0n) return `${formatAmount(amount ?? 0n, 18)} ${chainInfo(this.chainId)?.gasSymbol ?? 'ETH'}`;
       const meta = await this.token(provider, token);
-      return `${amount !== undefined && amount >= UNLIMITED ? 'alle' : formatAmount(amount ?? 0n, meta.decimals)} ${meta.symbol}`;
+      return `${amount !== undefined && amount >= UNLIMITED ? 'alle' : amountOf(amount ?? 0n, meta)} ${meta.symbol}`;
     };
     if (Array.isArray(message.offer) && Array.isArray(message.consideration)) {
       // Seaport: itemType 0 coin, 1 token, 2 and more NFTs
@@ -987,7 +1079,7 @@ export class BrowserWallet {
       if (!isAddress(entry.token)) continue;
       const token = await this.token(provider, entry.token);
       const amount = BigInt(String(entry.amount ?? 0));
-      lines.push(`Freigabe: ${amount >= UNLIMITED ? 'unbegrenzt' : formatAmount(amount, token.decimals)} ${token.symbol}`);
+      lines.push(`Freigabe: ${amount >= UNLIMITED ? 'unbegrenzt' : amountOf(amount, token)} ${token.symbol}`);
     }
     if (!entries.length) lines.push(`Freigabe (${primaryType})`);
     if (spender) lines.push(`für ${spender}`);

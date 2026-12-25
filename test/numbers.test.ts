@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { numInput } from '../src/app/dom.ts';
-import { parseDecimal } from '../src/numbers.ts';
+import { AmountError, amountHint, parseDecimal, typedAmount, typedValue } from '../src/numbers.ts';
 
 test('parseDecimal reads German and English input', () => {
   const cases: [string, number][] = [
@@ -34,4 +34,34 @@ test('numInput writes what parseDecimal reads back exactly', () => {
     assert.ok(!/\./.test(text), `no thousands dot in ${text}`);
     assert.equal(parseDecimal(text), value, text);
   }
+});
+
+test('typedAmount: one reading for money in every form, and no guess', () => {
+  const cases: [string, string][] = [
+    ['0,5', '0.5'],
+    ['0.5', '0.5'],
+    ['1000', '1000'],
+    ['1.000,5', '1000.5'],
+    ['1,000.5', '1000.5'],
+    ['1.234.567', '1234567'],
+    ['1,234', '1.234'],
+    ['12.34', '12.34'],
+    ['0.123', '0.123'],
+    [' 1 000 ', '1000'],
+    [',5', '.5'],
+    ['', ''],
+  ];
+  for (const [text, amount] of cases) assert.equal(typedAmount(text), amount, text);
+  for (const text of ['1.000', '12.500', '999.999']) {
+    assert.throws(() => typedAmount(text), AmountError, text);
+    assert.match(amountHint(text), /kann zweierlei heißen\. Meinst du \d+ oder \d+,\d{3}\?/);
+    assert.equal(typedValue(text), undefined);
+  }
+  // no number stays what it is: the reader refuses it
+  for (const text of ['1.2,3', '1,2,3', 'abc', '1.2.3']) {
+    assert.equal(typedAmount(text), text);
+    assert.equal(typedValue(text), undefined);
+  }
+  assert.equal(amountHint('1.000,5'), '');
+  assert.equal(typedValue('1.234,5'), 1234.5);
 });

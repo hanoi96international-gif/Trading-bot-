@@ -24,6 +24,8 @@ export interface Purse {
 
 interface SidePurse extends Purse {
   loading: boolean;
+  /** Asked for while a reading was on its way: that one may still show what was there before (a transfer). */
+  again?: boolean;
   failedAt: number;
 }
 
@@ -45,7 +47,7 @@ export interface AccountsHooks {
   confirmOwner(title: string): Promise<boolean>;
   setSecure(secure: boolean): void;
   copyText(text: string): void;
-  /** The clipboard for secrets (Android hides and empties it after a minute). */
+  /** The clipboard for secrets (Android hides and empties it after a minute), with what happens to it said to the user. */
   copySecret(text: string): void;
   secretField(rows: number, placeholder: string, label: string): HTMLTextAreaElement;
   receive(address: string, account: Account): void;
@@ -366,7 +368,6 @@ export class AccountsView {
       'Kopieren',
       () => {
         this.hooks.copySecret(text);
-        this.hooks.toast('Kopiert. Nach einer Minute leert Android die Zwischenablage, sonst lösch es selbst.');
         return false;
       },
       () => {
@@ -489,6 +490,7 @@ export class AccountsView {
   }
 
   private load(purse: SidePurse, now = false): void {
+    if (purse.loading && now) purse.again = true;
     if (purse.loading || this.hooks.hidden()) return;
     if (!now && purse.balances && Date.now() - purse.balances.updatedAt < READ_AGAIN_MS) return;
     if (!now && Date.now() - purse.failedAt < RETRY_MS) return;
@@ -506,7 +508,10 @@ export class AccountsView {
       })
       .finally(() => {
         purse.loading = false;
+        const { again } = purse;
+        purse.again = undefined;
         this.hooks.changed();
+        if (again) this.load(purse, true);
       });
   }
 }

@@ -136,7 +136,10 @@ export class Accounts {
     if (!keys.phrase) throw new WalletInputError('Zu dieser Wallet kennt die App keine Seed-Phrase. Füge ein Konto mit seinem privaten Schlüssel hinzu.');
     const phrase = parseSeedPhrase(keys.phrase);
     const used = [keys.phraseIndex ?? 0, ...(keys.accounts ?? []).flatMap((account) => (account.index === undefined ? [] : [account.index]))];
-    const index = Math.max(...used) + 1;
+    // (one that was entered by its key before is passed over: it would stand in the way for good)
+    const known = new Set(this.list().map((account) => account.address));
+    let index = Math.max(...used) + 1;
+    while (known.has(accountFromSeed(phrase, index).address)) index++;
     return this.add({ evm: accountFromSeed(phrase, index).privateKey, solana: exportPrivateKey(solanaFromMnemonic(phrase, index)), index });
   }
 

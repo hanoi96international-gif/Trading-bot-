@@ -316,7 +316,7 @@ export function shareButtons(input: HTMLInputElement, amount: (share: number) =>
     const button = h('button', { type: 'button', 'aria-label': `${text} ${label}`.trim(), disabled: !held }, text);
     button.addEventListener('click', async () => {
       if (input.disabled) return;
-      input.value = await amount(share);
+      input.value = (await amount(share)).replace('.', ',');
       input.dispatchEvent(new Event('input', { bubbles: true }));
       mark(button);
     });

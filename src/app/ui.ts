@@ -88,6 +88,8 @@ import { type BotPosition, BotsView } from './bots-ui.ts';
 import { type GuardBot, type SwitchBot, botSummary } from '../bots.ts';
 import { signed } from '../signed.ts';
 import { readable } from '../readable.ts';
+import { amountHint, typedAmount, typedValue } from '../numbers.ts';
+import { isSolanaAddress } from '../solana/base.ts';
 import { sendTelegram } from '../notify.ts';
 import {
   type Child,
@@ -590,6 +592,7 @@ export class AppUi {
   private pnlPeriod = 'Gesamt';
   /** When the balances could not be read last (0: they could). */
   private balancesFailedAt = 0;
+  private balancesAgain = false;
   /** The wallet's total over time (overview), the span shown, and when it was last written to the storage. */
   private worth?: WorthHistory;
   private worthSpan = '24 h';
@@ -810,7 +813,7 @@ export class AppUi {
       confirmOwner: (title) => (platform.lockStatus()?.available ? platform.authenticate(title) : Promise.resolve(true)),
       setSecure: (secure) => platform.setSecure(secure || !this.engine),
       copyText: (text) => platform.copyText(text),
-      copySecret: (text) => (platform.copySecret ?? platform.copyText)(text),
+      copySecret: (text) => this.copySecret(text),
       secretField: (rows, placeholder, label) => secretField(rows, placeholder, label),
       receive: (address, account) => this.receiveDialog(address, account),
       openToken: (purse, token) => this.tokenView.open(purse, token),
@@ -880,6 +883,7 @@ export class AppUi {
       log: hooks.log,
       toast: (text, error) => this.toast(text, error),
       openDialog: (title, content, action, onAction) => this.openDialog(title, content, action, onAction),
+      whileOpen: (go) => this.whileOpen(go),
       runTrade: (title, run) => this.runTrade(title, run),
       openPage: (url) => this.openPage(url),
       openUrl: (url) => this.openPage(url),
@@ -1018,6 +1022,14 @@ export class AppUi {
       authenticate: (title) => (platform.lockStatus()?.available ? platform.authenticate(title) : Promise.resolve(true)),
       setSecure: (secure) => platform.setSecure(secure),
       copyText: (text) => platform.copyText(text),
+      copySecret: (text) => this.copySecret(text),
+      whileOpen: (go) => this.whileOpen(go),
+      receivers: {
+        addressOf: (text) => this.addressBook.contacts('solana').find((contact) => contact.name.toLowerCase() === text.trim().toLowerCase())?.address ?? text.trim(),
+        lines: (address) => this.sendView.knownLines(this.addressBook.check(address, 'solana', this.ownOnSolana()), isSolanaAddress(address)),
+        choices: (pick) => this.sendView.choices(this.ownOnSolana(), pick, this.solanaView.address ?? '', 'solana'),
+        used: (address) => this.addressBook.used(address, 'solana'),
+      },
       openUrl: (url) => this.openPage(url),
       openPage: (url) => this.openPage(url),
       qr: (text) => qrSvg(text),
@@ -3259,6 +3271,8 @@ export class AppUi {
   /** Reads the balances again if they are older than `maxAgeMs` (only while the overview is on the screen). */
   private loadBalances(maxAgeMs = 120_000, chains?: string[]): void {
     const engine = this.engine;
+    // (asked for right after a transfer or swap: the reading on its way may still show what was there before)
+    if (this.balancesLoading && maxAgeMs === 0) this.balancesAgain = true;
     if (!engine || this.balancesLoading || this.hidden()) return;
     const status = engine.status();
     for (const id of [...status.chains.map((chain) => chain.id), ...this.savedWalletChains()]) this.walletChains.add(id);
@@ -3987,7 +4001,7 @@ export class AppUi {
       const token = chosen();
       let value: bigint | undefined;
       try {
-        value = amountInput.value.trim() ? parseAmount(amountInput.value, token.decimals) : undefined;
+        value = amountInput.value.trim() ? parseAmount(typedAmount(amountInput.value), token.decimals) : undefined;
       } catch {
         value = undefined;
       }
@@ -4064,8 +4078,9 @@ export class AppUi {
     const quote = () => {
       clearTimeout(timer);
       message.textContent = '';
-      const text = amountInput.value.trim();
-      if (!text || (to.value === 'custom' && !/^0x[0-9a-fA-F]{40}$/.test(custom.value.trim()))) {
+      const typed = amountInput.value.trim();
+      message.textContent = amountHint(typed);
+      if (!typed || message.textContent || (to.value === 'custom' && !/^0x[0-9a-fA-F]{40}$/.test(custom.value.trim()))) {
         resetQuote();
         return;
       }
@@ -4079,7 +4094,7 @@ export class AppUi {
             chainId: token.chainId,
             tokenIn: token.address,
             tokenOut: targetAddress(),
-            amount: text,
+            amount: typedAmount(typed),
             slippagePercent: Number(slippage.value),
           })
           .then((found) => {
@@ -4228,7 +4243,8 @@ export class AppUi {
     let busy = false;
     const submit = (): boolean => {
       if (busy) return false;
-      message.textContent = '';
+      message.textContent = amountHint(amountInput.value);
+      if (message.textContent) return false;
       // the quote on the screen if it is fresh and for these inputs, else a new one
       if (plan && plan.key === requestKey() && Date.now() - plan.at < 30_000) {
         this.confirmSwap(purse, plan.plan);
@@ -4242,13 +4258,14 @@ export class AppUi {
           chainId: token.chainId,
           tokenIn: token.address,
           tokenOut: targetAddress(),
-          amount: amountInput.value,
+          amount: typedAmount(amountInput.value),
           slippagePercent: Number(slippage.value),
         })
         .then((found) => {
           plan = { plan: found, at: Date.now(), key: requestKey() };
           showPlan(found);
-          this.confirmSwap(purse, found);
+          // (another tab meanwhile: no question pops up there)
+          if (this.tab === 'swap') this.confirmSwap(purse, found);
         })
         .catch((error) => {
           message.textContent = tradeErrorText(error);
@@ -4359,9 +4376,9 @@ export class AppUi {
       // a pool without a gauge: the table the finder read from the liquidity at the price
       const gauge = pool.gauge ?? this.rangeReader.gauge(pool);
       if (!gauge || !info) return;
-      const v0 = parseNumber(amount0.value || '0');
-      const v1 = parseNumber(amount1.value || '0');
-      const usd = info.usd0 !== undefined && info.usd1 !== undefined && Number.isFinite(v0) && Number.isFinite(v1) ? v0 * info.usd0 + v1 * info.usd1 : 0;
+      const v0 = typedValue(amount0.value) ?? 0;
+      const v1 = typedValue(amount1.value) ?? 0;
+      const usd = info.usd0 !== undefined && info.usd1 !== undefined ? v0 * info.usd0 + v1 * info.usd1 : 0;
       const size = usd > 0 ? usd : RANGE_APR_USD;
       if (gauge.plain) {
         const fees = rangeApr(gauge, range, size, false);
@@ -4389,10 +4406,11 @@ export class AppUi {
     };
     const showValue = () => {
       showExpected();
+      message.textContent = amountHint(amount0.value) || amountHint(amount1.value);
       if (!info || info.usd0 === undefined || info.usd1 === undefined) return;
-      const v0 = parseNumber(amount0.value || '0');
-      const v1 = parseNumber(amount1.value || '0');
-      value.textContent = Number.isFinite(v0) && Number.isFinite(v1) ? `Einsatz ≈ ${money(v0 * info.usd0 + v1 * info.usd1)}` : '';
+      const v0 = typedValue(amount0.value) ?? 0;
+      const v1 = typedValue(amount1.value) ?? 0;
+      value.textContent = message.textContent ? '' : `Einsatz ≈ ${money(v0 * info.usd0 + v1 * info.usd1)}`;
     };
     for (const input of [amount0, amount1]) input.addEventListener('input', showValue);
     stake.addEventListener('change', showExpected);
@@ -4466,21 +4484,22 @@ export class AppUi {
         }
         const chosen = info;
         const pay = payChoices[Number(payToken.value)];
-        if (pay && payAmount.value.trim() && parseNumber(payAmount.value) > 0) {
+        message.textContent = [amount0, amount1, ...(pay ? [payAmount] : [])].map((input) => amountHint(input.value)).find(Boolean) ?? '';
+        if (message.textContent) return false;
+        const amounts = { amount0: typedAmount(amount0.value), amount1: typedAmount(amount1.value) };
+        if (pay && typedValue(payAmount.value) !== undefined) {
           const target = zapTarget(chosen);
           void this.trader
-            .prepareSwap({ chainId: chosen.chainId, tokenIn: pay.address, tokenOut: target.address, amount: payAmount.value })
-            .then((swap) =>
-              this.confirmZap(swap, { info: chosen, amount0: amount0.value, amount1: amount1.value, rangePercent: range, stake: stake.checked }),
-            )
+            .prepareSwap({ chainId: chosen.chainId, tokenIn: pay.address, tokenOut: target.address, amount: typedAmount(payAmount.value) })
+            .then(this.whileOpen((swap) => this.confirmZap(swap, { info: chosen, ...amounts, rangePercent: range, stake: stake.checked })))
             .catch((error) => {
               message.textContent = tradeErrorText(error);
             });
           return false;
         }
         void this.trader
-          .planCreate({ info: chosen, amount0: amount0.value, amount1: amount1.value, rangePercent: range, stake: stake.checked })
-          .then((plan) => this.confirmCreate(plan))
+          .planCreate({ info: chosen, ...amounts, rangePercent: range, stake: stake.checked })
+          .then(this.whileOpen((plan) => this.confirmCreate(plan)))
           .catch((error) => {
             message.textContent = tradeErrorText(error);
           });
@@ -7038,7 +7057,7 @@ export class AppUi {
               if (!input.value.trim()) return 0n;
               const decimals = balanceOf(pair[index].value)?.decimals;
               if (decimals === undefined) throw new TradeError(`Kein ${pair[index].symbol} im Wallet.`);
-              return parseAmount(input.value, decimals);
+              return parseAmount(typedAmount(input.value), decimals);
             };
             const a0 = raw(amount0, 0);
             const a1 = raw(amount1, 1);
@@ -7050,7 +7069,8 @@ export class AppUi {
             void this.startIncrease(slot.id, a0, a1, now);
             return true;
           }
-          const raw = parseAmount(single.value, token.address ? token.decimals : 18);
+          const typed = typedAmount(single.value);
+          const raw = parseAmount(typed, token.address ? token.decimals : 18);
           if (token.address && raw > token.amount) throw new TradeError(`Nur ${formatAmount(token.amount, token.decimals)} ${token.symbol} im Wallet.`);
           const side = pair.findIndex((p) => p.value.toLowerCase() === token.address?.toLowerCase());
           if (side >= 0) {
@@ -7058,7 +7078,7 @@ export class AppUi {
             return true;
           }
           message.textContent = 'Suche den besten Weg …';
-          void this.zapInPlan(slot, view, pair, token, single.value, raw, now).catch((error) => {
+          void this.zapInPlan(slot, view, pair, token, typed, raw, now).catch((error) => {
             message.textContent = tradeErrorText(error);
           });
           return false;
@@ -7101,7 +7121,10 @@ export class AppUi {
     now: boolean,
   ): Promise<void> {
     const chainId = slot.chainId;
+    // (the sheet that asked may be gone by the time the way is found: then nothing pops up)
+    const sheet = this.dialog;
     const weth = token.address ? undefined : await this.trader.wrappedGasToken(chainId);
+    if (this.dialog !== sheet) return;
     const wrapped = weth ? pair.findIndex((side) => side.value.toLowerCase() === weth.address.toLowerCase()) : -1;
     if (wrapped >= 0) {
       const gas = chainInfo(chainId)?.gasSymbol ?? 'ETH';
@@ -7134,6 +7157,7 @@ export class AppUi {
     else if (plans[0] || plans[1]) best = plans[0] ? 0 : 1;
     else throw (results[0] as PromiseRejectedResult).reason;
     const plan = plans[best]!;
+    if (this.dialog !== sheet) return;
     this.openDialog(
       'Tauschen und Position erhöhen?',
       [
@@ -8422,6 +8446,27 @@ export class AppUi {
     this.dialogClosed = onClose;
     this.root.appendChild(box);
     document.body.classList.add('modal');
+  }
+
+  /** The wallet's further accounts with an address on Solana, by that address. */
+  private ownOnSolana(): Account[] {
+    return this.accounts.list().flatMap((account) => (account.solana && account.solana !== this.solanaView.address ? [{ ...account, address: account.solana }] : []));
+  }
+
+  /** Copies a key or phrase. Android hides and empties it after a minute; nobody else does. */
+  private copySecret(text: string): void {
+    const { platform } = this.hooks;
+    if (platform.copySecret) platform.copySecret(text);
+    else platform.copyText(text);
+    this.toast(platform.copySecret ? 'Kopiert. Nach einer Minute leert Android die Zwischenablage, sonst lösch es selbst.' : 'Kopiert. Kopiere danach etwas anderes: Sonst können andere Apps es lesen.');
+  }
+
+  /** Goes on with an answer only while the sheet that asked for it is still there: who went back gets no question any more. */
+  private whileOpen<T>(go: (answer: T) => void): (answer: T) => void {
+    const sheet = this.dialog;
+    return (answer) => {
+      if (this.dialog === sheet) go(answer);
+    };
   }
 
   private closeDialog(render: boolean): void {

@@ -1,6 +1,7 @@
 // "Senden" on the EVM chains, for the bot's account and every further one: to an address, a name (alice.eth), a contact
 // or an own account, from a scanned code or a payment link. Before anything is signed the user sees the full address,
 // what the app knows about it, and a loud warning when it only looks like a known one.
+import { amountHint, typedValue } from '../numbers.ts';
 import type { Account } from './accounts.ts';
 import type { AddressBook, AddressCheck, Family } from './address-book.ts';
 import type { Purse } from './accounts-ui.ts';
@@ -56,12 +57,12 @@ export class SendView {
     const chosen = () => all[Number(select.value)]!;
     const showUsd = () => {
       const token = chosen();
-      const value = Number(amountInput.value.replace(/\./g, '').replace(',', '.'));
+      const value = typedValue(amountInput.value);
       const each = token.usd !== undefined && token.amount > 0n ? token.usd / Number(formatUnits(token.amount, token.decimals)) : undefined;
-      usd.textContent = each !== undefined && value > 0 ? `≈ ${money(value * each)}` : '';
+      usd.textContent = each !== undefined && value !== undefined ? `≈ ${money(value * each)}` : '';
     };
     if (request?.raw !== undefined && wanted >= 0) amountInput.value = plainAmount(request.raw, all[wanted]!.decimals);
-    if (request?.amount !== undefined) amountInput.value = request.amount.replace('.', ',');
+    if (request?.amount !== undefined && wanted >= 0) amountInput.value = request.amount.replace('.', ',');
     const own = this.hooks.accounts().filter((account) => account.address !== purse.account.address);
     const showKnown = () => known.replaceChildren(...this.knownLines(this.hooks.book.check(this.addressOf(to.value) ?? '', 'evm', own), this.addressOf(to.value) !== undefined));
     const fill = (scanned: Scanned) => {
@@ -77,7 +78,10 @@ export class SendView {
       if (/^(ethereum|solana|wc):/i.test(to.value.trim())) fill(readLink(to.value));
       else showKnown();
     });
-    amountInput.addEventListener('input', showUsd);
+    amountInput.addEventListener('input', () => {
+      message.textContent = amountHint(amountInput.value);
+      showUsd();
+    });
     select.addEventListener('change', showUsd);
     const max = h('button', { type: 'button', class: 'secondary small-button' }, 'Max');
     max.addEventListener('click', () => {
@@ -92,6 +96,7 @@ export class SendView {
         });
     });
     let busy = false;
+    let closed = false;
     this.hooks.openDialog(
       'Senden',
       [
@@ -121,7 +126,10 @@ export class SendView {
         message.textContent = '';
         const token = chosen();
         void this.receiverOf(to.value, purse)
-          .then(({ address, name }) => purse.wallet.prepareSend({ chainId: token.chainId, token: token.address, to: address, amount: amountInput.value }).then((plan) => this.confirm(purse, plan, own, name)))
+          .then(({ address, name }) => purse.wallet.prepareSend({ chainId: token.chainId, token: token.address, to: address, amount: amountInput.value }).then((plan) => {
+            // (gone back meanwhile: no question pops up for it any more)
+            if (!closed) this.confirm(purse, plan, own, name);
+          }))
           .catch((error) => {
             message.textContent = error instanceof SendError || error instanceof NameError ? error.message : this.hooks.errorText(error);
           })
@@ -129,6 +137,9 @@ export class SendView {
             busy = false;
           });
         return false;
+      },
+      () => {
+        closed = true;
       },
     );
     showKnown();

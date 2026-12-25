@@ -2,6 +2,7 @@
 // EVM chains, with search, filters and "Empfohlen" (steady APY weighed with the money in the vault), the vaults the
 // wallet deposited into ("Meine Vaults") with their value, and deposits and withdrawals for ERC-4626 vaults on the
 // chains of the app (src/app/vault-trader.ts checks everything on chain first).
+import { amountHint, typedAmount, typedValue } from '../numbers.ts';
 import { chainLabel } from '../chains.ts';
 import {
   type FinderVault,
@@ -41,6 +42,8 @@ export interface VaultViewHooks {
   log: LogBuffer;
   toast(text: string, error?: boolean): void;
   openDialog(title: string, content: Child[], action: string, onAction: () => boolean): void;
+  /** Goes on with an answer only while the sheet that asked for it is still there. */
+  whileOpen<T>(go: (answer: T) => void): (answer: T) => void;
   /** Fingerprint or PIN, one trade at a time, each step as a message; balances read again afterwards. */
   runTrade(title: string, run: (progress: (text: string) => void) => Promise<void>): Promise<void>;
   /** Opens a page (wallet sites in the app's browser, others in the phone's). */
@@ -544,9 +547,10 @@ export class VaultView {
     const value = h('p', { class: 'small muted create-value' });
     let info: VaultInfo | undefined;
     input.addEventListener('input', () => {
+      message.textContent = amountHint(input.value);
       if (!info || info.usd === undefined) return;
-      const typed = Number(input.value.replace(/\s/g, '').replace(',', '.'));
-      value.textContent = Number.isFinite(typed) && typed > 0 ? `≈ ${money(typed * info.usd)}` : '';
+      const typed = typedValue(input.value);
+      value.textContent = typed !== undefined ? `≈ ${money(typed * info.usd)}` : '';
     });
     this.hooks.openDialog(
       `Einzahlen · ${target.name}`,
@@ -565,11 +569,12 @@ export class VaultView {
       'Weiter',
       () => {
         if (!info) return false;
-        message.textContent = '';
+        message.textContent = amountHint(input.value);
+        if (message.textContent) return false;
         const read = info;
         void this.hooks.trader
-          .planDeposit(read, input.value)
-          .then((plan) => this.confirmDeposit(plan, target))
+          .planDeposit(read, typedAmount(input.value))
+          .then(this.hooks.whileOpen((plan) => this.confirmDeposit(plan, target)))
           .catch((error) => {
             message.textContent = this.hooks.errorText(error);
           });
@@ -675,11 +680,12 @@ export class VaultView {
       'Weiter',
       () => {
         if (!info) return false;
-        message.textContent = '';
+        message.textContent = all.checked ? '' : amountHint(input.value);
+        if (message.textContent) return false;
         const read = info;
         void this.hooks.trader
-          .planWithdraw(read, all.checked, input.value, unwrap.checked)
-          .then((plan) => this.confirmWithdraw(plan, vault))
+          .planWithdraw(read, all.checked, all.checked ? '' : typedAmount(input.value), unwrap.checked)
+          .then(this.hooks.whileOpen((plan) => this.confirmWithdraw(plan, vault)))
           .catch((error) => {
             message.textContent = this.hooks.errorText(error);
           });

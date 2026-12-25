@@ -1,6 +1,7 @@
 // Solana in the app: the card on the overview (set up with a seed phrase, a key from Phantom or a new one; balances,
 // receive, send) and the mode "Solana" of the tab Swap (best of Jupiter, Raydium and Relay). The key is kept in the
 // app's vault next to the EVM key (see vault-secret.ts); only signed transactions leave the phone.
+import { amountHint } from '../numbers.ts';
 import { formatUnits } from 'ethers';
 import type { PostFn } from '../http.ts';
 import type { SolanaPoolRef } from '../pools.ts';
@@ -72,12 +73,24 @@ export interface SolanaViewHooks {
   saveSecret(secret: string | undefined): void;
   toast(text: string, error?: boolean): void;
   openDialog(title: string, content: Child[], action: string, onAction: () => boolean, onClose?: () => void): void;
+  /** Goes on with an answer only while the sheet that asked for it is still there. */
+  whileOpen<T>(go: (answer: T) => void): (answer: T) => void;
   /** Fingerprint or PIN, one trade at a time, each step as a message. */
   runTrade(title: string, run: (progress: (text: string) => void) => Promise<void>): Promise<void>;
   authenticate(title: string): Promise<boolean>;
   /** Blocks screenshots while a key is on the screen. */
   setSecure(secure: boolean): void;
   copyText(text: string): void;
+  /** Who the wallet knows on Solana: as on the EVM chains (address-book.ts), with the warning of an address that only looks like a known one. */
+  receivers: {
+    /** The address of a typed contact, else the text itself. */
+    addressOf(text: string): string;
+    lines(address: string): HTMLElement[];
+    choices(pick: (address: string) => void): HTMLElement | null;
+    used(address: string): void;
+  };
+  /** The clipboard for secrets, with what happens to it said to the user. */
+  copySecret(text: string): void;
   openUrl(url: string): void;
   /** A DEX page: in the app's browser with the wallet where the app can (Android), else in the phone's browser. */
   openPage(url: string): void;
@@ -968,6 +981,16 @@ export class SolanaView {
     const to = h('input', { type: 'text', placeholder: 'Solana-Adresse des Empfängers', 'aria-label': 'Empfänger', autocomplete: 'off', spellcheck: false, autocapitalize: 'off' });
     const value = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0,0', 'aria-label': 'Betrag', autocomplete: 'off' });
     const message = h('p', { class: 'error', role: 'alert' });
+    const { receivers } = this.hooks;
+    const known = h('div', { class: 'send-known', role: 'status' });
+    const showKnown = () => known.replaceChildren(...receivers.lines(receivers.addressOf(to.value)));
+    to.addEventListener('input', () => {
+      message.textContent = '';
+      showKnown();
+    });
+    value.addEventListener('input', () => {
+      message.textContent = amountHint(value.value);
+    });
     const max = h('button', {
       type: 'button',
       class: 'link small',
@@ -986,25 +1009,34 @@ export class SolanaView {
       [
         h('label', { class: 'field' }, h('span', {}, 'Token'), select),
         h('label', { class: 'field' }, h('span', {}, 'An'), to),
-        h('label', { class: 'field' }, h('span', {}, 'Betrag'), h('div', { class: 'row' }, value, max)),
+        known,
+        receivers.choices((address) => {
+          to.value = address;
+          message.textContent = '';
+          showKnown();
+        }),
+        h('div', { class: 'field' }, h('span', {}, 'Betrag'), h('div', { class: 'row' }, value, max)),
         message,
+        h('p', { class: 'small muted' }, 'Eine Überweisung lässt sich nicht zurückholen. Im nächsten Schritt siehst du alles noch einmal.'),
       ],
       'Weiter',
       () => {
         const holding = holdings[Number(select.value)];
         message.textContent = 'Prüfe …';
         wallet
-          .prepareSend({ mint: holding.mint, to: to.value, amount: value.value })
-          .then((plan) => {
+          .prepareSend({ mint: holding.mint, to: receivers.addressOf(to.value), amount: value.value })
+          .then(this.hooks.whileOpen((plan) => {
             const lines: Child[] = [
               h('p', {}, h('strong', {}, `${amountText(plan.uiAmount)} ${plan.symbol}`), plan.usd !== undefined ? ` (≈ ${money(plan.usd)})` : ''),
-              h('p', { class: 'small mono' }, `an ${plan.to}`),
+              h('p', { class: 'small mono break' }, `an ${plan.to}`),
+              ...receivers.lines(plan.to),
               h('p', { class: 'small muted' }, `Gebühr ${formatSol(plan.costLamports)} SOL${plan.createsAccount ? ' (davon ≈ 0,002 SOL für das Token-Konto des Empfängers)' : ''}`),
               plan.offCurve ? h('p', { class: 'small warning' }, 'Diese Adresse ist keine normale Wallet, sondern eine Programmadresse (z. B. ein Multisig-Tresor). Sende nur, wenn du sicher bist.') : null,
             ];
             this.hooks.openDialog('Senden bestätigen', lines, 'Senden', () => {
               void this.hooks.runTrade('Senden auf Solana', async (progress) => {
                 const signature = await wallet.send(plan, progress);
+                receivers.used(plan.to);
                 this.hooks.record({ kind: 'send', title: `${amountText(plan.uiAmount)} ${plan.symbol} gesendet`, detail: `an ${shortAddress(plan.to)}`, signature });
                 this.hooks.log.push('meldung', undefined, `Solana: ${amountText(plan.uiAmount)} ${plan.symbol} an ${plan.to} gesendet: ${SOLSCAN}/tx/${signature}`);
                 this.hooks.toast(`Gesendet: ${amountText(plan.uiAmount)} ${plan.symbol}.`);
@@ -1013,7 +1045,7 @@ export class SolanaView {
               });
               return true;
             });
-          })
+          }))
           .catch((error: unknown) => {
             message.textContent = this.hooks.errorText(error);
           });
@@ -1045,8 +1077,7 @@ export class SolanaView {
       ],
       'Kopieren',
       () => {
-        this.hooks.copyText(secret!);
-        this.hooks.toast('Schlüssel kopiert. Lösche ihn danach aus der Zwischenablage.');
+        this.hooks.copySecret(secret!);
         return true;
       },
       () => {

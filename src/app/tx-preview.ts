@@ -165,7 +165,9 @@ export async function previewWords(
     const raw = change.delta < 0n ? -change.delta : change.delta;
     if (!meta) return `unbekannter Token ${change.token ?? ''}`.trim();
     const usd = meta.usd !== undefined ? ` (≈ ${moneyText((Number(raw) / 10 ** meta.decimals) * meta.usd)})` : '';
-    return `${amountText(raw, meta.decimals)} ${meta.symbol}${usd}`;
+    // (anybody can name a token "USDC": without a price its address says which one it is)
+    const which = change.token && meta.usd === undefined ? ` (Token ${change.token.slice(0, 6)}…${change.token.slice(-4)}, ohne Kurs)` : '';
+    return `${amountText(raw, meta.decimals)} ${meta.symbol}${usd}${which}`;
   };
   const nft = (entry: NftChange) => `${entry.amount > 1n ? `${entry.amount}× ` : ''}NFT #${entry.id.toString().slice(0, 12)} von ${entry.contract.slice(0, 6)}…${entry.contract.slice(-4)}`;
   const gone = [...(await Promise.all(preview.changes.filter((change) => change.delta < 0n).map(words))), ...preview.nfts.filter((entry) => !entry.incoming).map(nft)];

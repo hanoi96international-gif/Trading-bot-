@@ -3,6 +3,7 @@
 // spot and perps, swapping on HyperCore's spot market (tab Swap → HyperCore) and the switch between HyperEVM's small
 // and big blocks. What is sent is shown in full and confirmed (fingerprint or
 // PIN with the app lock) before it is signed; the signatures are made in the app (src/hypercore.ts).
+import { amountHint, typedValue } from '../numbers.ts';
 import type { Engine } from './engine.ts';
 import type { Proven } from './unproven.ts';
 import { Contract, formatUnits, parseUnits } from 'ethers';
@@ -134,14 +135,9 @@ export interface CoreHolding {
 
 export class HyperCoreError extends Error {}
 
-const SPACE = /\s/g;
-
 /** "0,5" or "0.5" as a number; undefined if it is none. */
 function typedNumber(text: string): number | undefined {
-  const clean = text.trim().replace(SPACE, '').replace(',', '.');
-  if (!/^\d*\.?\d+$/.test(clean)) return undefined;
-  const value = Number(clean);
-  return value > 0 ? value : undefined;
+  return typedValue(text);
 }
 
 function num(value: number, digits = 6): string {
@@ -735,7 +731,7 @@ export class HyperCoreView {
     this.bridgeMessage = '';
     const value = typedNumber(form.amount);
     if (value === undefined) {
-      this.bridgeMessage = 'Bitte einen Betrag eingeben.';
+      this.bridgeMessage = amountHint(form.amount) || 'Bitte einen Betrag eingeben.';
       this.bump();
       return;
     }
@@ -848,7 +844,7 @@ export class HyperCoreView {
     this.perpMessage = '';
     const value = typedNumber(form.amount);
     const room = form.toPerp ? (this.coreHolding(USDC_CORE_INDEX)?.available ?? 0) : (this.perp?.withdrawable ?? 0);
-    if (value === undefined) this.perpMessage = 'Bitte einen Betrag eingeben.';
+    if (value === undefined) this.perpMessage = amountHint(form.amount) || 'Bitte einen Betrag eingeben.';
     else if (value > room + 1e-9) this.perpMessage = `So viel USDC ${form.toPerp ? 'liegt nicht im Spot-Konto' : 'ist im Perps-Konto nicht abziehbar'} (${num(room, 6)}).`;
     if (this.perpMessage || value === undefined) {
       this.bump();
@@ -967,7 +963,7 @@ export class HyperCoreView {
     this.hlpMessage = '';
     const value = typedNumber(form.amount);
     const room = form.deposit ? this.hlpRoom() : (mine?.equity ?? 0);
-    if (value === undefined) this.hlpMessage = 'Bitte einen Betrag eingeben.';
+    if (value === undefined) this.hlpMessage = amountHint(form.amount) || 'Bitte einen Betrag eingeben.';
     else if (value > room + 1e-9) this.hlpMessage = `So viel USDC ${form.deposit ? 'ist auf HyperCore nicht frei' : 'liegt nicht im HLP-Vault'} (${num(room, 6)}).`;
     else if (form.deposit && this.hlp && !this.hlp.open) this.hlpMessage = 'HLP nimmt gerade keine Einzahlungen an.';
     if (this.hlpMessage || value === undefined) {
@@ -1130,7 +1126,7 @@ export class HyperCoreView {
   private async makePlan(): Promise<{ plan: CoreSwapPlan; payAmount: number }> {
     const form = this.swapForm;
     const amount = typedNumber(form.amount);
-    if (amount === undefined) throw new CoreSwapError('Bitte einen Betrag eingeben.');
+    if (amount === undefined) throw new CoreSwapError(amountHint(form.amount) || 'Bitte einen Betrag eingeben.');
     const pay = this.holdings().find((holding) => holding.token === form.pay);
     if (!pay || amount > pay.available + 1e-12) throw new CoreSwapError(`So viel ${pay?.coin ?? ''} liegt nicht auf HyperCore (${num(pay?.available ?? 0, 8)}).`);
     const market = await this.loadMarket();

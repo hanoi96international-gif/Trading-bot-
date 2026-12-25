@@ -1,6 +1,7 @@
 // The Solana wallet of the app: balances (SOL and all tokens, also Token-2022 such as xStocks), names, logos and
 // prices from Jupiter, sending SOL and tokens. The key stays in this object; nothing leaves the phone but the signed
 // transaction.
+import { AmountError, typedAmount } from '../numbers.ts';
 import { formatUnits, parseUnits } from 'ethers';
 import { isOnCurve, isSolanaAddress, publicKeyBytes } from '../solana/base.ts';
 import { SolanaGuardError, checkMessage, checkSimulation, messageFee } from '../solana/guard.ts';
@@ -363,8 +364,9 @@ export class SolanaTokens {
 export function rawAmount(text: string, holding: Pick<SolanaHolding, 'decimals' | 'amount' | 'uiAmount'>): bigint {
   let typed: bigint;
   try {
-    typed = parseUnits(text.trim().replace(/\s/g, '').replace(',', '.'), holding.decimals);
-  } catch {
+    typed = parseUnits(typedAmount(text), holding.decimals);
+  } catch (error) {
+    if (error instanceof AmountError) throw new SolanaWalletError(error.message);
     throw new SolanaWalletError(`Der Betrag ist keine Zahl mit höchstens ${holding.decimals} Nachkommastellen.`);
   }
   if (typed <= 0n) throw new SolanaWalletError('Der Betrag muss größer als 0 sein.');
