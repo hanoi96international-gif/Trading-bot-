@@ -1976,9 +1976,18 @@ function loadRemoved(storage: KeyValueStorage, key: string): RemovedPosition[] {
   }
 }
 
-function loadEnded(storage: KeyValueStorage): EndedPosition[] {
+export function loadEnded(storage: KeyValueStorage): EndedPosition[] {
   try {
-    return savedEntries<EndedPosition>(JSON.parse(storage.get(ENDED_KEY) ?? '[]'), { id: 'string', chainId: 'string', label: 'string', addedAt: 'number', endedAt: 'number', reason: 'string', history: 'list' });
+    // (its result counts in the total: what an older version did not save yet is filled in, never a reason to lose it)
+    return savedEntries<EndedPosition>(JSON.parse(storage.get(ENDED_KEY) ?? '[]'), { id: 'string', chainId: 'string' }).map((entry) => ({
+      ...entry,
+      label: typeof entry.label === 'string' ? entry.label : entry.id,
+      reason: typeof entry.reason === 'string' ? entry.reason : '',
+      endedAt: Number.isFinite(entry.endedAt) ? entry.endedAt : 0,
+      addedAt: Number.isFinite(entry.addedAt) ? entry.addedAt : Number.isFinite(entry.endedAt) ? entry.endedAt : 0,
+      history: savedEntries<EndedPosition['history'][number]>(entry.history, { at: 'number' }),
+      stats: Array.isArray(entry.stats?.samples) ? entry.stats : undefined,
+    }));
   } catch {
     return [];
   }

@@ -192,7 +192,8 @@ export class PoolFinder {
       // nothing usable saved: the next refresh reads it again
     }
     try {
-      for (const pool of savedEntries<FinderPool>(JSON.parse(platform.storage.get(FAVORITES_KEY) ?? '[]'), POOL_FIELDS)) this.favoritePools.set(pool.id, pool);
+      // (chosen by hand: one that an older version saved with fewer fields stays)
+      for (const pool of savedEntries<FinderPool>(JSON.parse(platform.storage.get(FAVORITES_KEY) ?? '[]'), { id: 'string' })) this.favoritePools.set(pool.id, pool);
     } catch {
       // no favourites
     }

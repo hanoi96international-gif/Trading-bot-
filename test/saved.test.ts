@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { LogBuffer } from '../src/app/engine.ts';
+import { LogBuffer, loadEnded } from '../src/app/engine.ts';
 import { DEFAULT_CONTRACTS, defaultSettings, loadContracts, loadSettings, newSlot } from '../src/app/settings.ts';
 import { savedEntries, savedPairs, withoutNulls } from '../src/saved.ts';
 
@@ -37,4 +37,14 @@ test('one broken position does not throw away the settings', () => {
   const loaded = loadSettings(memory({ einstellungen: JSON.stringify(settings) }));
   assert.deepEqual([loaded.slots.map((entry) => entry.id), loaded.chains, loaded.intervalSeconds], [[slot.id], {}, 90]);
   assert.throws(() => loadSettings(memory({ einstellungen: 'null' })), /Unbekanntes Format/);
+});
+
+test('an ended position keeps its result, whatever an older version did not save yet', () => {
+  const stats = { samples: [[1, 2, 3]] };
+  const list = loadEnded(memory({ beendet: JSON.stringify([null, 5, { id: 'pos-1', chainId: '8453', stats }, { id: 'pos-2', chainId: '10', label: 'B', reason: 'x', addedAt: 1, endedAt: 9, history: [null, { at: 3 }], stats: null }, { chainId: '1' }]) }));
+  assert.deepEqual(list.map(({ id, label, reason, addedAt, endedAt, history }) => [id, label, reason, addedAt, endedAt, history.length]), [
+    ['pos-1', 'pos-1', '', 0, 0, 0],
+    ['pos-2', 'B', 'x', 1, 9, 1],
+  ]);
+  assert.deepEqual([list[0]!.stats, list[1]!.stats], [stats, undefined]);
 });
