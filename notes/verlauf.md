@@ -3,6 +3,48 @@
 Aus CLAUDE.md hierher verschoben (22.12.2026), Wortlaut unverändert, neueste zuerst. Offene Punkte hier sind überholt: Es gilt
 `notes/offene-punkte.md`. Zum Nachschlagen mit grep, nicht zum Ganzlesen.
 
+### 1.70.0 (released 24.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 101): Korb-Sparplan, Lern-Trader nach Marktzyklen
+
+Bedienung in der README („Korb-Sparplan“, „Lern-Trader nach Marktzyklen“), Aufbau dort unter „Für Entwickler“ („Neu in 1.70.0“). Was nicht im Code steht:
+- **Korb:** Der Termin rückt beim Beginn des Kaufs weiter, `state.run` läuft unabhängig davon (über Neustarts, Wochenenden, bis zum nächsten Termin). Jeder Teil ist ein eigener `act` mit `part`; ohne
+  `part` meldet `act` jeden Tausch einzeln. Unklare Tausche (`inFlight.part`) werden nie wiederholt. Wechselt der Modus, zählt die alte Bestätigung nicht.
+- **Lern-Trader: erst messen, dann bauen** (`notes/lern-bot/README.md`). Aus Mustern auszuwählen verliert auf jede Art, die probiert wurde; nach Verlusten vorsichtiger zu werden und engere Stopps
+  schaden. Nicht noch einmal versuchen. Neue Regeln immer an Coins **und** am zurückgehaltenen Zeitraum ab 07/2024 prüfen, der ist jetzt aber einmal angesehen.
+- Im Rückblick zählt das Startwissen nicht mit (es kennt die Zukunft). Die Position, mit der der Rückblick endet, bleibt Papier, echtes Geld erst beim nächsten Einstieg.
+- **Bots von früher** haben kein `method` und laufen mit den Mustern weiter; „Umstellen“ auf der Karte beginnt neu.
+- **`[hidden]` wirkte nicht** bei Klassen mit eigenem `display` (`.field`, `.switch`, `.segmented`): Im Formular stand „Termin“ immer da. Seitdem gilt `[hidden] { display: none !important }`.
+- **Kein `label` um Knöpfe:** Ein Tipp auf den Text drückt den ersten Knopf.
+- **Base macht seit dem 05.11.2026 alle 0,2 s einen Block:** Skripte lesen Zeitstempel, zählen nie Blöcke (die App misst die Blockzeit selbst).
+- **Kurzfassungen des App-Tests:** Abschnitte mit echten Tauschen des Lern-Traders brauchen Pools aus früheren Abschnitten. Zwei gleiche Felder im Formular (eines ausgeblendet) brechen Selektoren.
+- **Tests:** `npm test` 848, `tsc`, `npm run test:app` 121 ✔, `npm run test:web` 15 ✔, `npm run e2e` 80 ✔, `e2e:uniswap`/`pancake`/`sushi` je 22 ✔, `e2e:uniswap-v4` 30 ✔, `e2e:algebra` 4 ✔,
+  `e2e:solana` 98 ✔. Aus einer sauberen `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat geprüft. Nicht am
+  Gerät, nicht mit echtem Geld.
+
+### 1.69.0 (released 24.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 100): Wächter, Verlust-Stop, Händler, Steuer
+
+Bedienung in der README („Verlust-Stop“, „Stablecoin-Wächter“, „Fonds ohne Pool: Händler“, „Steuer-Übersicht“), Aufbau dort unter „Für Entwickler“ („Neu in 1.69.0“). Was
+nicht im Code steht:
+- **Händler (RFQ):** Bauart je Händler verschieden (`notes/aktien-etf/README.md`). Die Regel ist nicht die Liste der Programme, sondern: Die Wallet darf nur in `createIdempotent` und
+  `fill` vorkommen. Nicht lockern. Händler ohne Bestand lassen sich nur mit `withAmountOut` simulieren. Kurs von Fonds ohne Pool nie aus Jupiters `usdPrice`, sondern aus dem
+  Angebot (`quote.usd`). Die Kennung der Transaktion gibt es erst nach dem Absenden, deshalb nie für den Bot der Positionen.
+- **Live prüfen ohne Geld:** `SolanaTrader.check` mit einer fremden, öffentlichen Adresse als `taker` (die Wallet-Klasse mit überschriebener `address`) simuliert an der echten Chain.
+  `solana-rpc.publicnode.com` antwortet nach vielen Anfragen mit 429: mit Pausen wiederholen.
+- **Gemerkte Dollarkurse (60 s, auf Solana 5 min) verdecken einen Kurssturz:** Der Wert der Position war danach zu hoch und der Bot stellte sie neu auf, bevor der Schutz den Verlust
+  sah. Seitdem liest er die Kurse neu, sobald der Pool mehr als 0,3 % davon abweicht (`movedAway`), und fragt den Schutz direkt vor jedem Rebalance.
+- **Keine Zahl darf an einer einzigen Quelle hängen und kein „…“ stehen bleiben** (Nutzer, 24.12.2026: „Sei bitte was solche Sachen angeht sehr gründlich das das nicht wieder
+  passiert“). Neue Anzeige: erst Zahl, sonst zweite Quelle, sonst „–“ mit Grund. Der App-Test „Alle Datendienste aus“ schaltet jeden Dienst ab und sucht in allen acht Reitern
+  nach offenen Platzhaltern; danach die Bilder `44x-ohne-dienste-*` ansehen: So fiel auf, dass ohne Jupiter „Xsv9/EPjF“ und „0,00 $“ für ein volles Wallet dastand.
+- **APR auf Solana ohne Zahl** hieß: GeckoTerminal antwortete nicht (nur etwa 30 Anfragen je Minute). In der Cloud-Umgebung ist `api.geckoterminal.com` manchmal gesperrt; das
+  spielt genau diesen Fall durch.
+- **Verlust-Stop:** hängt an `result` der Position; nie auslösen, solange `asOf` gesetzt ist oder ein Vorgang läuft (die Token sind unterwegs). Nach einem Pool-Umzug beginnt die
+  Aufzeichnung kurz neu, `RECORD_JOIN_MS` wartet das ab.
+- **Steuer:** Titel und Art im Kassenbuch sind Teil der Rechnung („Rebalance WETH/USDC“, „Gebühren eingesammelt“): Wer sie ändert, prüft `test/tax.test.ts`. Ein Einsammeln beim
+  Rebalance enthält das Kapital, beim Compound nur Gebühren.
+- **App-Test:** Der nachgespielte DexScreener antwortet sonst mit 503, dann fragt die App eine Weile gar nicht. „Reiter“ am Ende eines neuen Abschnitts wieder auf den alten stellen.
+- **Tests:** `npm test` 822, `tsc`, `npm run test:app` 119 ✔, `npm run test:web` 15 ✔, `npm run e2e` 80 ✔, `e2e:uniswap`/`pancake`/`sushi` je 22 ✔, `e2e:uniswap-v4` 30 ✔, `e2e:algebra`,
+  `e2e:solana` 98 ✔. Aus einer sauberen `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat geprüft. Nicht am
+  Gerät, nicht mit echtem Geld.
+
 ### 1.68.0 (released 24.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 99): Gewinn und Verlust stimmen, Solana wie EVM
 
 Bedienung in der README („Gewinn und Verlust“, „Solana-Positionen“), Aufbau dort unter „Für Entwickler“ („Karten und Geld (ab 1.68.0)“). Was nicht im Code steht:

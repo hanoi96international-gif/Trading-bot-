@@ -29,11 +29,11 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (25.12.2026, released ist 2.0.0)
+## Stand und offene Punkte (25.12.2026, released ist 2.0.1)
 
-### Übergabe (25.12.2026, siebenunddreißigster Stand): hier anfangen
+### Übergabe (25.12.2026, achtunddreißigster Stand): hier anfangen
 
-**Stand:** Auf `main` ist 2.0.0 (versionCode 104), veröffentlicht am 25.12.2026 auf den Wunsch „Direkt Release aber erst wenn alles funktioniert und die Tests alle sauber sind und keine Fehler mehr gefunden werden“.
+**Stand:** Auf `main` ist 2.0.1 (versionCode 105), die Fehlersuche nach 2.0.0 („Nochmal alles von a-z komplett durchsuchen und alle Fehler finden sammeln und dann der Reihe nach beheben“). Siehe „2.0.1“ unten.
 
 **Die To-do-Liste ist `notes/offene-punkte.md`.** Sie gilt statt aller älteren Listen in `notes/verlauf.md`.
 
@@ -89,6 +89,16 @@ rpc-gel.inkonchain.com, rpc.xlayer.tech, rpc.mantle.xyz, rpc.mainnet.arc.io, api
 nicht, dann nach dem Datum der Branches sehen (`git for-each-ref --sort=-committerdate`).
 Der **Keystore** liegt nur im Scratchpad dieser Session; eine neue Session braucht ihn für ein Release wieder vom Nutzer.
 
+### 2.0.1 (released 25.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 105): Fehlersuche von A bis Z
+
+Aufbau in der README („Neu in 2.0.1“ unter „Für Entwickler“), Regeln daraus unten bei „Stolpersteine“. Was nicht im Code steht:
+- **Wichtigster Fund:** Brach das Netz beim Absenden ab oder beendete Android die App zwischen Absenden und Bestätigung, galt der Vorgang als gescheitert oder unklar. Eine Kurs-Order kaufte nach 30 Minuten noch
+  einmal, von Hand sendete man leicht doppelt. Gefunden beim Lesen, kein Test hatte es bemerkt; jetzt prüft es der App-Test (`lostAnswers`).
+- **Beträge mit genau drei Nachkommastellen** in Sparplan, Kurs-Order und „Bleibt im Wallet“ las der Bot seit 1.64.0 tausendfach (nur das Limit je Aktion bremste). Dem Nutzer gesagt; er sollte seine Bots ansehen.
+- **Steuer:** Die Jahresfrist zählt nach ganzen Tagen (§§ 187, 188 BGB), nicht nach Stunden.
+- **Suchmittel, die sich gelohnt haben:** ein Zufallsklicker durch die App des App-Tests (normal, auf 344 Punkten, mit einem Drittel gestörter Antworten), jeder Speicher-Eintrag auf neun Arten beschädigt, ein Profil der
+  ersten Sekunden, und vor allem jede Stelle lesen, an der nach einer bestätigten Transaktion noch etwas scheitern kann.
+
 ### 1.70.2 (released 24.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 103): alle Bilder gesichtet, Jupiter-Zugang
 
 Auftrag: eigene Mängelliste nach 1.70.1, „1-8 direkt umsetzen“. Was nicht im Code steht:
@@ -121,51 +131,9 @@ Auftrag „Weiter“ nach 1.70.0: den neuen Code noch einmal kritisch gelesen un
 - **Tests:** `npm test` 857, `npm run test:app` 122 ✔ (das Protokoll listet jede am Ende noch einmal: `sort -u` zählen), `npm run test:web` 15 ✔, Ketten-Tests alle grün (Zahlen wie bei 1.70.0;
   danach kamen nur noch Oberfläche, Wächter, Börsenkalender und Lern-Trader dazu). Lint 0, Warnungen 0, Zertifikat geprüft. Nicht am Gerät, nicht mit echtem Geld.
 
-### 1.70.0 (released 24.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 101): Korb-Sparplan, Lern-Trader nach Marktzyklen
-
-Bedienung in der README („Korb-Sparplan“, „Lern-Trader nach Marktzyklen“), Aufbau dort unter „Für Entwickler“ („Neu in 1.70.0“). Was nicht im Code steht:
-- **Korb:** Der Termin rückt beim Beginn des Kaufs weiter, `state.run` läuft unabhängig davon (über Neustarts, Wochenenden, bis zum nächsten Termin). Jeder Teil ist ein eigener `act` mit `part`; ohne
-  `part` meldet `act` jeden Tausch einzeln. Unklare Tausche (`inFlight.part`) werden nie wiederholt. Wechselt der Modus, zählt die alte Bestätigung nicht.
-- **Lern-Trader: erst messen, dann bauen** (`notes/lern-bot/README.md`). Aus Mustern auszuwählen verliert auf jede Art, die probiert wurde; nach Verlusten vorsichtiger zu werden und engere Stopps
-  schaden. Nicht noch einmal versuchen. Neue Regeln immer an Coins **und** am zurückgehaltenen Zeitraum ab 07/2024 prüfen, der ist jetzt aber einmal angesehen.
-- Im Rückblick zählt das Startwissen nicht mit (es kennt die Zukunft). Die Position, mit der der Rückblick endet, bleibt Papier, echtes Geld erst beim nächsten Einstieg.
-- **Bots von früher** haben kein `method` und laufen mit den Mustern weiter; „Umstellen“ auf der Karte beginnt neu.
-- **`[hidden]` wirkte nicht** bei Klassen mit eigenem `display` (`.field`, `.switch`, `.segmented`): Im Formular stand „Termin“ immer da. Seitdem gilt `[hidden] { display: none !important }`.
-- **Kein `label` um Knöpfe:** Ein Tipp auf den Text drückt den ersten Knopf.
-- **Base macht seit dem 05.11.2026 alle 0,2 s einen Block:** Skripte lesen Zeitstempel, zählen nie Blöcke (die App misst die Blockzeit selbst).
-- **Kurzfassungen des App-Tests:** Abschnitte mit echten Tauschen des Lern-Traders brauchen Pools aus früheren Abschnitten. Zwei gleiche Felder im Formular (eines ausgeblendet) brechen Selektoren.
-- **Tests:** `npm test` 848, `tsc`, `npm run test:app` 121 ✔, `npm run test:web` 15 ✔, `npm run e2e` 80 ✔, `e2e:uniswap`/`pancake`/`sushi` je 22 ✔, `e2e:uniswap-v4` 30 ✔, `e2e:algebra` 4 ✔,
-  `e2e:solana` 98 ✔. Aus einer sauberen `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat geprüft. Nicht am
-  Gerät, nicht mit echtem Geld.
-
-### 1.69.0 (released 24.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 100): Wächter, Verlust-Stop, Händler, Steuer
-
-Bedienung in der README („Verlust-Stop“, „Stablecoin-Wächter“, „Fonds ohne Pool: Händler“, „Steuer-Übersicht“), Aufbau dort unter „Für Entwickler“ („Neu in 1.69.0“). Was
-nicht im Code steht:
-- **Händler (RFQ):** Bauart je Händler verschieden (`notes/aktien-etf/README.md`). Die Regel ist nicht die Liste der Programme, sondern: Die Wallet darf nur in `createIdempotent` und
-  `fill` vorkommen. Nicht lockern. Händler ohne Bestand lassen sich nur mit `withAmountOut` simulieren. Kurs von Fonds ohne Pool nie aus Jupiters `usdPrice`, sondern aus dem
-  Angebot (`quote.usd`). Die Kennung der Transaktion gibt es erst nach dem Absenden, deshalb nie für den Bot der Positionen.
-- **Live prüfen ohne Geld:** `SolanaTrader.check` mit einer fremden, öffentlichen Adresse als `taker` (die Wallet-Klasse mit überschriebener `address`) simuliert an der echten Chain.
-  `solana-rpc.publicnode.com` antwortet nach vielen Anfragen mit 429: mit Pausen wiederholen.
-- **Gemerkte Dollarkurse (60 s, auf Solana 5 min) verdecken einen Kurssturz:** Der Wert der Position war danach zu hoch und der Bot stellte sie neu auf, bevor der Schutz den Verlust
-  sah. Seitdem liest er die Kurse neu, sobald der Pool mehr als 0,3 % davon abweicht (`movedAway`), und fragt den Schutz direkt vor jedem Rebalance.
-- **Keine Zahl darf an einer einzigen Quelle hängen und kein „…“ stehen bleiben** (Nutzer, 24.12.2026: „Sei bitte was solche Sachen angeht sehr gründlich das das nicht wieder
-  passiert“). Neue Anzeige: erst Zahl, sonst zweite Quelle, sonst „–“ mit Grund. Der App-Test „Alle Datendienste aus“ schaltet jeden Dienst ab und sucht in allen acht Reitern
-  nach offenen Platzhaltern; danach die Bilder `44x-ohne-dienste-*` ansehen: So fiel auf, dass ohne Jupiter „Xsv9/EPjF“ und „0,00 $“ für ein volles Wallet dastand.
-- **APR auf Solana ohne Zahl** hieß: GeckoTerminal antwortete nicht (nur etwa 30 Anfragen je Minute). In der Cloud-Umgebung ist `api.geckoterminal.com` manchmal gesperrt; das
-  spielt genau diesen Fall durch.
-- **Verlust-Stop:** hängt an `result` der Position; nie auslösen, solange `asOf` gesetzt ist oder ein Vorgang läuft (die Token sind unterwegs). Nach einem Pool-Umzug beginnt die
-  Aufzeichnung kurz neu, `RECORD_JOIN_MS` wartet das ab.
-- **Steuer:** Titel und Art im Kassenbuch sind Teil der Rechnung („Rebalance WETH/USDC“, „Gebühren eingesammelt“): Wer sie ändert, prüft `test/tax.test.ts`. Ein Einsammeln beim
-  Rebalance enthält das Kapital, beim Compound nur Gebühren.
-- **App-Test:** Der nachgespielte DexScreener antwortet sonst mit 503, dann fragt die App eine Weile gar nicht. „Reiter“ am Ende eines neuen Abschnitts wieder auf den alten stellen.
-- **Tests:** `npm test` 822, `tsc`, `npm run test:app` 119 ✔, `npm run test:web` 15 ✔, `npm run e2e` 80 ✔, `e2e:uniswap`/`pancake`/`sushi` je 22 ✔, `e2e:uniswap-v4` 30 ✔, `e2e:algebra`,
-  `e2e:solana` 98 ✔. Aus einer sauberen `git worktree`: `assembleRelease`/`lintRelease` mit `-Xlint:all --rerun-tasks`: 0 Lint-Hinweise, 0 Warnungen, signiert, Zertifikat geprüft. Nicht am
-  Gerät, nicht mit echtem Geld.
-
 ### Ältere Versionen und Übergaben
 
-Alles bis 1.68.0 (Inhalt, Messungen, Befunde an der Chain, Prüfungen, alte Übergaben und To-do-Listen) steht unverändert in
+Alles bis 1.70.0 (Inhalt, Messungen, Befunde an der Chain, Prüfungen, alte Übergaben und To-do-Listen) steht unverändert in
 **`notes/verlauf.md`**. Die Datei ist groß: nicht ganz lesen, sondern darin suchen (`grep -n "1.36.0" notes/verlauf.md`, ein
 DEX- oder Bot-Name, ein Fehlertext), bevor du etwas an einem Teil änderst, der dort beschrieben ist, oder etwas neu
 misst. Verweise unten wie „siehe 1.9.0“ meinen Abschnitte dort.
