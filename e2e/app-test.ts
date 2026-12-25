@@ -6835,7 +6835,13 @@ console.log('\n=== Tresor beim Start nicht lesbar (Keystore noch nicht bereit) =
     }, [key, text]);
   await gotoTab('Bots');
   const all = await page.locator('.bots-card').count();
-  await write(JSON.stringify({ ...JSON.parse(good), history: [null] }));
+  // holes in it are mended when it is read: every card is there
+  await write(JSON.stringify({ ...JSON.parse(good), history: [null, 5, { at: 1 }], prices: null, failures: null }));
+  await page.reload();
+  await gotoTab('Bots');
+  assert.deepEqual([await page.locator('.card.broken').count(), await page.locator('.bots-card').count()], [0, all], 'Löcher im Eintrag stören nicht');
+  // what no reader can guess: something else where a sentence should be (and the bot rests, so that it stays there)
+  await write(JSON.stringify({ ...JSON.parse(good), note: { a: 1 }, retryAt: 4e12, nextAt: 4e12, done: undefined, pending: undefined }));
   await page.reload();
   await gotoTab('Bots');
   await page.locator('.card.broken').getByText('Dieser Bot lässt sich nicht anzeigen').waitFor();
