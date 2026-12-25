@@ -3440,6 +3440,9 @@ console.log('\n=== Positionen auf aero.xyz geschlossen, geleert, weggeschickt ==
   const closedCard = page.locator('section.position', { hasText: `#${closedId}` });
   await until('Hinweis „Nicht mehr da“', async () => (await closedCard.count()) === 1 && (await closedCard.innerText()).includes('Nicht mehr da'), 60);
   assert.ok((await closedCard.innerText()).includes('nimmt die App sie von selbst heraus'), await closedCard.innerText());
+  // emptied is not "not readable": the card says why its value is zero
+  const emptyCard = page.locator('section.position', { hasText: `#${emptiedId}` });
+  await until('geleerte Position erklärt', async () => /Sie ist leer, deshalb ist ihr Wert 0 \$/.test((await emptyCard.innerText().catch(() => '')).replace(/[\u00a0\u202f]/g, ' ')), 60);
   await shot('10-position-verschwunden');
   await until('alle drei entfernt', async () => (await settingsNow()).slots.length === slotsBefore - 3, 90);
   saved = await storage();
@@ -6749,7 +6752,10 @@ console.log('\n=== Tagesbericht, Wächter, Freigaben, Tabelle, Sicherung ===');
     await scrollTo(taxCard);
     await shot('52a-steuer');
     const text = await taxText();
-    assert.match(text, /Gewinn, bis 1 Jahr gehalten\s+−?[\d.]+,\d\d €\s+davon Positionen −?[\d.]+,\d\d €[\s\S]*Erträge\s+[\d.]+,\d\d €[\s\S]*Netzwerkgebühren\s+(–|[\d.]+,\d\d €)\s+\d+ Transaktionen, \d+ ohne Kurs des Gas-Coins/, text);
+    assert.match(text, /Gewinn, bis 1 Jahr gehalten\s+−?[\d.]+,\d\d €\s+davon Positionen −?[\d.]+,\d\d €[\s\S]*Erträge\s+[\d.]+,\d\d €[\s\S]*Netzwerkgebühren\s+([\d.]+,\d\d €)\s+\d+ Transaktionen/, text);
+    // the gas on Base has its price; only HYPE has none here
+    const [, sent = '0', open = '0'] = /(\d+) Transaktionen(?:, (\d+) ohne Kurs des Gas-Coins)?/.exec(text)!;
+    assert.ok(Number(open) < Number(sent) / 2, `Gas ohne Kurs: ${open} von ${sent}`);
     assert.match(text, /keine Steuerberatung/);
     // the wallet's coins from before the app: sold without a known buying
     assert.match(text, /ETH für [\d.]+,\d\d € verkauft, der Kauf ist nicht bekannt/, text);

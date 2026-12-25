@@ -667,7 +667,8 @@ export class AppUi {
     const usdOf = (chainId: string, token: string): Promise<number | undefined> => {
       if (chainId === SOLANA_CHAIN_ID) return this.solanaView.priceOf(token);
       if (token !== NATIVE_TOKEN) return this.tokenUsd(chainId, token);
-      const wrapped = knownWeth(chainId);
+      // (a test chain has a wrapped coin of its own)
+      const wrapped = (chainInfo(chainId)?.gasSymbol === 'ETH' ? hooks.contracts.wrappedGas : undefined) ?? knownWeth(chainId);
       // Arc pays gas in USDC
       return wrapped ? this.tokenUsd(chainId, wrapped) : Promise.resolve(chainInfo(chainId)?.gasSymbol === 'USDC' ? 1 : undefined);
     };
@@ -5794,7 +5795,7 @@ export class AppUi {
           'p',
           { class: 'alert warn' },
           `${slot.ending.reason} Bestätigt sich das, nimmt die App sie von selbst heraus (frühestens ${time(slot.ending.removeAfter)}). ` +
-            `Auf der Chain ändert das nichts.${view ? ' Die Zahlen unten sind der letzte bekannte Stand.' : ''}`,
+            `Auf der Chain ändert das nichts.${!view ? '' : view.empty ? ' Sie ist leer, deshalb ist ihr Wert 0 $. Ihr Ergebnis steht danach im Verlauf bei den beendeten Positionen.' : ' Die Zahlen unten sind der letzte bekannte Stand.'}`,
         ),
       );
     }

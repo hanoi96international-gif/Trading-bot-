@@ -1,6 +1,7 @@
 // Settings around the bot: the backup, approvals of the wallet, the daily summary, the watchdog and private sending;
 // in the tab "Verlauf" the history as a table. The work itself is in backup.ts, approvals.ts, daily-report.ts,
 // heartbeat.ts, src/private-rpc.ts and ledger.ts.
+import { readable } from '../readable.ts';
 import { formatUnits, getAddress, isAddress } from 'ethers';
 import { chainInfo, chainLabel, explorerOf } from '../chains.ts';
 import { DEXES } from '../dexes.ts';
@@ -124,7 +125,7 @@ export class ToolsView {
       }
       const ok = await this.hooks.heartbeat.call(settings.heartbeatUrl);
       if (ok) this.hooks.toast('Der Wächter hat geantwortet.');
-      else message.textContent = `Der Wächter antwortet nicht: ${this.hooks.heartbeat.problem ?? 'unbekannt'}`;
+      else message.textContent = readable(`Der Wächter antwortet nicht: ${this.hooks.heartbeat.problem ?? 'unbekannt'}`);
     });
     this.hooks.openDialog(
       'Tagesbericht, Geldeingang, Wächter',

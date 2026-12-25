@@ -1,6 +1,7 @@
 // The controls above the lists of the tab "Pools" (pools, vaults, ETF): one layout for all three. Search, the filter
 // button and refresh in one line, quick selections, categories, chain and protocol, the order. What is needed less often
 // sits in a panel behind the filter button; what is set there shows as a chip that a tap removes.
+import { readable } from '../readable.ts';
 import { type Child, h } from './dom.ts';
 import { type IconName, icon } from './icons.ts';
 
@@ -41,7 +42,7 @@ export function showReading(card: ParentNode, { loading, supported }: FinderRead
   }
   for (const [name, text] of Object.entries(lines)) {
     const line = card.querySelector(`.${name}`);
-    if (line) line.textContent = text;
+    if (line) line.textContent = readable(text);
   }
 }
 
