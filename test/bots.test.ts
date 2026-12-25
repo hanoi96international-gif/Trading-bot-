@@ -4,6 +4,7 @@ import {
   BOT_GUIDES,
   BOT_KIND_NAMES,
   type BotSettings,
+  stillHolds,
   BotSettingsError,
   type GuardBot,
   type BotState,
@@ -627,4 +628,23 @@ test('bots: a savings plan of whole days keeps its time on the clock across summ
     if (zone === undefined) delete process.env.TZ;
     else process.env.TZ = zone;
   }
+});
+
+test('ein ausgeschalteter Bot sagt, welches echte Geld er noch hält; Papier zählt nicht', () => {
+  const plain = (text: string | undefined) => text?.replace(/[\u00a0\u202f]/g, ' ');
+  const state = emptyState();
+  assert.equal(stillHolds(state), undefined);
+  state.holding = { amount: '500000000000000000', decimals: 18, usd: 1_500, at: 1 };
+  assert.equal(plain(stillHolds(state)), 'einen offenen Trade (1.500 $)');
+  state.vault = { id: 'v', address: '0x1', name: 'Steakhouse USDC', protocol: 'Morpho', inUsd: 100, valueUsd: 101.5 };
+  assert.equal(plain(stillHolds(state)), 'einen offenen Trade (1.500 $) und Geld in Steakhouse USDC (102 $)');
+  const held = { chainId: '8453', token: '0x2', symbol: 'WETH', amount: '1', decimals: 18, usd: 20, at: 1 };
+  const paper = { ...emptyState(), portfolio: { paper: true, holdings: { a: held }, rule: 'x' } } as unknown as ReturnType<typeof emptyState>;
+  assert.equal(stillHolds(paper), undefined, 'nur auf dem Papier');
+  paper.portfolio!.paper = false;
+  assert.equal(plain(stillHolds(paper)), 'WETH (20,00 $)');
+  paper.portfolio!.holdings = { a: { ...held, amount: '0' } };
+  assert.equal(stillHolds(paper), undefined, 'verkauft');
+  const carry = { ...emptyState(), carry: { paper: false, fundingUsd: 0, feesUsd: 0, coin: 'HYPE', valueUsd: 80 } } as unknown as ReturnType<typeof emptyState>;
+  assert.equal(plain(stillHolds(carry)), 'einen Carry in HYPE (80,00 $)');
 });

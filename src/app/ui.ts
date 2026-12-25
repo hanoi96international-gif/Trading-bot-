@@ -2027,7 +2027,7 @@ export class AppUi {
   private showTab(tab: Tab, scrollTo?: string): void {
     const changed = tab !== this.tab;
     // the pages behind the clock and the gear lead back to where they were opened
-    if (changed && PAGES[tab]?.of === 'start') this.returnTo = PAGES[this.tab]?.of ?? this.tab;
+    if (changed && PAGES[tab]?.of === 'start' && PAGES[this.tab]?.of !== 'start') this.returnTo = this.tab;
     this.tab = tab;
     if (tab === 'pools' || tab === 'dexe') this.finderPage = tab;
     this.scrollTarget = scrollTo;

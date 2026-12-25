@@ -34,6 +34,7 @@ import {
   defaultRemindHours,
   remindHoursOf,
   botSummary,
+  stillHolds,
   dollarText,
   everyText,
   isAlarm,
@@ -387,6 +388,10 @@ export class BotsView {
     if (state.done) return { text: state.note ?? 'Erledigt.', tone: '' };
     if (state.pending) return { text: 'Wartet auf deine Bestätigung', tone: 'busy' };
     if (state.failures > 0 && state.lastError) return { text: `Fehler ${state.failures} von 5: ${state.lastError}`, tone: 'warn' };
+    if (!bot.enabled || bot.mode === 'test') {
+      const holds = stillHolds(state);
+      if (holds) return { text: `${bot.enabled ? 'Testmodus' : 'Aus'}, hält aber noch ${holds}`, tone: 'warn' };
+    }
     if (!bot.enabled) return { text: botSummary(bot), tone: '' };
     if (state.portfolio?.halted) return { text: `Not-Stopp: ${state.portfolio.halted}`, tone: 'warn' };
     const mode = bot.mode === 'test' && !isAlarmBot(bot) ? 'Testmodus · ' : bot.mode === 'ask' ? 'Fragt vorher · ' : '';
@@ -678,6 +683,7 @@ export class BotsView {
     const about = this.hooks.folded(`bots-about-${bot.id}`, state.done ? 'Was er tat' : 'Was er tut', h('ul', { class: 'bots-lines small' }, ...explanation.map((line) => h('li', {}, line))));
     const limits = this.limitsBlock(bot, state, now);
     const facts = this.botFacts(bot, state);
+    const holds = !bot.enabled || bot.mode === 'test' ? stillHolds(state) : undefined;
     return h(
       'section',
       { class: `card bots-card kind-${bot.kind}${bot.enabled ? '' : ' off'}${state.done ? ' finished' : ''}`, 'data-id': bot.id },
@@ -689,6 +695,13 @@ export class BotsView {
         ...chains.map((chainId) => h('span', { class: 'bots-chain' }, inlineLogo(chainLogoUrl(chainId)), chainLabel(chainId))),
       ),
       stand,
+      holds
+        ? h(
+            'p',
+            { class: 'small warning bots-holds' },
+            `Er ${bot.enabled ? 'ist im Testmodus' : 'ist aus'}, hält aber noch ${holds}. Solange das so bleibt, sieht er nicht danach: kein Stopp, kein Verkauf, kein Wechsel.`,
+          )
+        : null,
       error,
       bot.kind === 'trader' ? traderBlock(bot, state, runner.learner(bot.id), this.hooks) : null,
       bot.kind === 'portfolio' ? portfolioBlock(bot, state, this.hooks) : null,

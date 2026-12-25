@@ -897,6 +897,27 @@ export interface ParkedVault {
   earnedUsd?: number;
 }
 
+/**
+ * Real money a bot still has at work, in words ("einen offenen Trade (120 $)"): said where a bot is switched off or only
+ * tests, because then nobody looks after it (no stop, no target, no better vault).
+ */
+export function stillHolds(state: BotState): string | undefined {
+  const worth = (usd: number | undefined) => (usd !== undefined && usd >= 0.01 ? ` (${dollarText(usd)})` : '');
+  const parts: string[] = [];
+  if (state.holding && BigInt(state.holding.amount) > 0n) parts.push(`einen offenen Trade${worth(state.holding.usd)}`);
+  if (state.vault) parts.push(`Geld in ${state.vault.name}${worth(state.vault.valueUsd ?? state.vault.inUsd)}`);
+  const book = state.portfolio;
+  if (book && !book.paper) {
+    const perps = Object.keys(book.perps ?? {});
+    const coins = Object.values(book.holdings).filter((held) => BigInt(held.amount) > 0n);
+    if (perps.length) parts.push(`${perps.length === 1 ? 'eine Position' : `${perps.length} Positionen`} auf Hyperliquid`);
+    if (coins.length) parts.push(`${coins.map((held) => held.symbol).join(', ')}${worth(coins.reduce((sum, held) => sum + held.usd, 0))}`);
+  }
+  if (state.carry && !state.carry.paper && state.carry.coin) parts.push(`einen Carry in ${state.carry.coin}${worth(state.carry.valueUsd)}`);
+  if (state.move) parts.push('einen halben Umzug');
+  return parts.length ? parts.join(' und ') : undefined;
+}
+
 export function emptyState(): BotState {
   return { dayUsd: 0, dayActions: 0, failures: 0, prices: [], history: [] };
 }
