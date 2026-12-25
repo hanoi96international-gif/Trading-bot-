@@ -196,6 +196,8 @@ interface Token {
   decimals: number;
 }
 
+const poolKey = (pool: FoundPool): string => ('v4' in pool ? pool.v4 : pool.address).toLowerCase();
+
 /** A pool the app holds a position in or shows: it prices its tokens whatever its fee (the keys of `sources` are the usual ones). */
 export type KnownPool = { token0: string; token1: string } & ({ address: string; dex?: Pick<DexAdapter, 'pool'> } | { v4: string; stateView: string });
 
@@ -463,7 +465,7 @@ export class PriceOracle {
     const mine = [...this.own.values()].flatMap(({ found, token1 }) =>
       (found.token0 === token && token1 === quote) || (found.token0 === quote && token1 === token) ? [found] : [],
     );
-    const key = (found: FoundPool) => ('v4' in found ? found.v4 : found.address).toLowerCase();
+    const key = poolKey;
     const seen = new Set(pools.map(key));
     const states = await Promise.all(
       [...pools, ...mine.filter((found) => !seen.has(key(found)))].map(async (found) => {
@@ -501,9 +503,12 @@ export class PriceOracle {
     if (known && Date.now() < known.until) return known.found;
     const entry = { found: Promise.resolve([] as FoundPool[]), until: Infinity };
     entry.found = this.findPools(a, b).then(
-      ({ pools, complete }) => {
+      async ({ pools, complete }) => {
         entry.until = Date.now() + (complete && pools.length ? POOLS_TTL_MS : POOLS_RETRY_MS);
-        return pools;
+        if (complete || !known) return pools;
+        // a DEX was silent: its pools of last time still count, or a small pool of another one would make the price
+        const found = new Set(pools.map(poolKey));
+        return [...pools, ...(await known.found.catch(() => [])).filter((pool) => !found.has(poolKey(pool)))];
       },
       (error: unknown) => {
         if (!known) {

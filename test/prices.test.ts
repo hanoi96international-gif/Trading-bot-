@@ -172,6 +172,40 @@ test('prices: pools added later are found without a restart, a silent DEX is ask
   close(await oracle.usd(WETH), 3100);
 });
 
+test('prices: a DEX that is silent at a later search keeps its pools, a small pool of another one does not make the price', async (context) => {
+  context.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  // the little pool answers always, the deep one belongs to the DEX that will be silent
+  const pools = new Map<string, [number, bigint]>([[address(0x900), [2500, 10n ** 15n]], [address(0xa00), [3000, 10n ** 19n]]]);
+  const DEEP_FACTORY = address(0xfad);
+  let silent = false;
+  const provider = {
+    call: async (tx: { to: string; data: string }) => {
+      const to = getAddress(tx.to);
+      const parsed = iface.parseTransaction({ data: tx.data })!;
+      const reply = (...values: unknown[]) => iface.encodeFunctionResult(parsed.fragment, values);
+      if (parsed.name === 'getPool') {
+        if (to === DEEP_FACTORY && silent) throw new Error('connection reset');
+        const pair = new Set([getAddress(parsed.args[0] as string), getAddress(parsed.args[1] as string)]);
+        return reply(pair.has(WETH) && pair.has(USDC) ? address(to === DEEP_FACTORY ? 0xa00 : 0x900) : ZeroAddress);
+      }
+      const [price, liquidity] = pools.get(to)!;
+      if (parsed.name === 'slot0') return reply(sqrtFor(WETH, USDC, price), 0n);
+      return reply(liquidity);
+    },
+  };
+  const source = (factory: string) => ({ factory: new Contract(factory, FACTORY_ABI, provider as never), keys: async () => [500] });
+  const oracle = new PriceOracle(provider as never, undefined, 31337n, undefined, [source(UNI_FACTORY), source(DEEP_FACTORY)]);
+  oracle.learn([WETH, USDC].map((where) => ({ address: where, ...TOKENS[where]! })));
+  close(await oracle.usd(WETH), 3000);
+  silent = true;
+  context.mock.timers.tick(61 * 60_000);
+  close(await oracle.usd(WETH), 3000);
+  // back again: found anew, nothing twice
+  silent = false;
+  context.mock.timers.tick(6 * 60_000);
+  close(await oracle.usd(WETH), 3000);
+});
+
 test('prices: "no price" does not outlive the stablecoin that was learned after it', async () => {
   const { oracle } = small([[WETH, USDC, 3000, 10n ** 18n]], undefined, [WETH]);
   assert.equal(await oracle.usd(WETH), undefined);
