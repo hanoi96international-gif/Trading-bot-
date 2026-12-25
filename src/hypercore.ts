@@ -17,6 +17,7 @@
 import { Signature, ZeroAddress, getAddress, keccak256, toUtf8Bytes } from 'ethers';
 import { lazyInterface } from './lazy-interface.ts';
 import { HL_INFO_URL } from './hyperliquid-funds.ts';
+import { sleep } from './timers.ts';
 
 export const HL_EXCHANGE_URL = 'https://api.hyperliquid.xyz/exchange';
 /** HYPE sent here on HyperEVM lands on HyperCore, and HYPE sent here on HyperCore lands on HyperEVM (same address). */
@@ -237,6 +238,35 @@ export function parseExchange(body: unknown): { ok: true; data: unknown } | { ok
   if (answer?.status === 'ok') return { ok: true, data: (answer.response as { data?: unknown } | undefined)?.data };
   const reason = typeof answer?.response === 'string' ? answer.response : JSON.stringify(answer ?? null).slice(0, 200);
   return { ok: false, error: reason };
+}
+
+/** What went wrong on HyperCore, in words for the user. */
+export class HyperCoreError extends Error {}
+
+/** An action went through, but what the exchange said to it got lost. */
+export const ANSWER_LOST = Symbol('answer lost');
+
+/**
+ * Sends a signed action. An answer that does not come says nothing about the action: the same one is offered again (the
+ * exchange takes each number, `nonce`, only once) until somebody answers. "Number used already" then means that the
+ * first try went through: `ANSWER_LOST`. `call` throws where there is no answer; `clear(error)`: it surely was not taken.
+ */
+export async function sendAction(call: () => Promise<unknown>, clear: (error: unknown) => boolean, tries = 4): Promise<unknown> {
+  for (let round = 1, unclear = false; ; round++) {
+    if (round > 1) await sleep(2_000);
+    let answer: ReturnType<typeof parseExchange>;
+    try {
+      answer = parseExchange(await call());
+    } catch (error) {
+      if (!unclear && clear(error)) throw error;
+      unclear = true;
+      if (round < tries) continue;
+      throw new HyperCoreError('Keine Bestätigung von HyperCore: Ob der Auftrag ankam, ist unklar. Sieh erst in deinem Guthaben nach, bevor du ihn noch einmal gibst.');
+    }
+    if (answer.ok) return answer.data;
+    if (unclear && /nonce/i.test(answer.error)) return ANSWER_LOST;
+    throw new HyperCoreError(coreErrorText(answer.error));
+  }
 }
 
 /** What happened to an order: filled (amount of the base token, average price) or the reason it was refused. */

@@ -56,7 +56,9 @@ import {
   infoRequest,
   orderAction,
   parseBook,
-  parseExchange,
+  ANSWER_LOST,
+  HyperCoreError,
+  sendAction,
   parseOrderResult,
   parseSpotBalances,
   parseSpotMarket,
@@ -133,7 +135,6 @@ export interface CoreHolding {
   usd?: number;
 }
 
-export class HyperCoreError extends Error {}
 
 /** "0,5" or "0.5" as a number; undefined if it is none. */
 function typedNumber(text: string): number | undefined {
@@ -483,9 +484,8 @@ export class HyperCoreView {
   }
 
   private async exchange(body: string): Promise<unknown> {
-    const answer = parseExchange(await this.call(body, 'exchange'));
-    if (!answer.ok) throw new HyperCoreError(coreErrorText(answer.error));
-    return answer.data;
+    // (too many requests: the exchange did not even look at it)
+    return sendAction(() => this.call(body, 'exchange'), (error) => error instanceof HyperCoreError && /zu viele Anfragen/.test(error.message));
   }
 
   /** Tokens the bridge card offers: HYPE, USDC, the usual linked ones and every linked token the wallet holds. */
@@ -1215,9 +1215,24 @@ export class HyperCoreView {
     const nonce = this.nonce();
     const signature = await signL1Action(this.signer(), action, nonce);
     progress('Sende die Order …');
-    const result = parseOrderResult(await this.exchange(exchangeBody(action, nonce, signature)));
-    if (result.error) throw new HyperCoreError(coreErrorText(result.error));
     const names = this.names(plan);
+    const received = plan.isBuy ? plan.pair.base : plan.pair.quote;
+    const holding = () => this.coreHolding(received)?.amount ?? 0;
+    const before = holding();
+    const answer = await this.exchange(exchangeBody(action, nonce, signature));
+    if (answer === ANSWER_LOST) {
+      // it was taken: the balance tells what it brought
+      await this.read(engine.address);
+      const got = holding() - before;
+      this.plan = undefined;
+      if (!(got > 0)) throw new HyperCoreError('Die Antwort auf die Order ging verloren, und es ist nichts angekommen: Sie wurde wohl nicht ausgeführt. Sieh in deinem Guthaben nach.');
+      const title = `${names.pay} → ${num(got, 6)} ${names.receive}`;
+      this.hooks.history.add({ at: Date.now(), chainId: HYPERCORE_ID, kind: 'swap', title, detail: 'HyperCore', hash: `core-${nonce}`, status: 'ok' });
+      this.hooks.toast(`Getauscht: ${title}`);
+      return this.bump();
+    }
+    const result = parseOrderResult(answer);
+    if (result.error) throw new HyperCoreError(coreErrorText(result.error));
     const filled = result.filled;
     if (!filled || !(filled.size > 0)) throw new HyperCoreError('Die Order wurde nicht ausgeführt: nichts getauscht.');
     const paid = plan.isBuy ? filled.size * filled.avgPx : filled.size;
@@ -1234,4 +1249,4 @@ export class HyperCoreView {
   }
 }
 
-export { coreErrorText };
+export { HyperCoreError, coreErrorText };

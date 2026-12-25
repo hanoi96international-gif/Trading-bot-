@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { useDelay } from '../src/timers.ts';
 import { Interface, Wallet, ZeroAddress, verifyTypedData } from 'ethers';
 import {
+  ANSWER_LOST,
+  HyperCoreError,
+  sendAction,
   HYPE_CORE,
   HYPE_SYSTEM_ADDRESS,
   CoreSwapError,
@@ -287,4 +291,39 @@ test('HLP: record of the exchange (22.12.2026) and the own deposit', () => {
   ]);
   assert.deepEqual(parseVaultEquities(null), []);
   assert.throws(() => parseVaultEquities({}));
+});
+
+test('sendAction: an answer that got lost is asked for with the same action, and never becomes a second one', async () => {
+  useDelay(() => Promise.resolve());
+  try {
+    const ok = { status: 'ok', response: { type: 'order', data: { statuses: [{ filled: { totalSz: '1', avgPx: '2' } }] } } };
+    const refused = (response: string) => ({ status: 'err', response });
+    /** What the exchange says each time; an Error: nothing. */
+    const run = async (answers: unknown[], clear = (error: unknown) => /zu viele/.test(String(error))) => {
+      let calls = 0;
+      const result = await sendAction(async () => {
+        const answer = answers[Math.min(calls++, answers.length - 1)];
+        if (answer instanceof Error) throw answer;
+        return answer;
+      }, clear).catch((error: Error) => error);
+      return { result, calls };
+    };
+    assert.deepEqual(await run([ok]), { result: ok.response.data, calls: 1 });
+    // the connection broke before it arrived: taken at the second try
+    assert.deepEqual(await run([new Error('timeout'), ok]), { result: ok.response.data, calls: 2 });
+    // it had arrived: its number is used up
+    assert.deepEqual(await run([new Error('timeout'), new Error('timeout'), refused('Invalid nonce: duplicate nonce')]), { result: ANSWER_LOST, calls: 3 });
+    // a refusal at once is one, also about the number
+    for (const text of ['Invalid nonce: too old', 'Insufficient margin to place order.']) {
+      const { result, calls } = await run([refused(text)]);
+      assert.ok(result instanceof HyperCoreError && calls === 1, text);
+    }
+    // surely not taken: said at once; nobody answers at all: open, and no "failed"
+    assert.deepEqual((await run([new Error('zu viele Anfragen')])).calls, 1);
+    const silent = await run([new Error('timeout')]);
+    assert.equal(silent.calls, 4);
+    assert.match((silent.result as Error).message, /Keine Bestätigung.*unklar.*bevor du ihn noch einmal gibst/);
+  } finally {
+    useDelay(undefined);
+  }
 });
