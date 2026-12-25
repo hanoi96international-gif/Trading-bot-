@@ -21,6 +21,7 @@ const erc20 = lazyInterface(ERC20_ABI);
 const permit2 = lazyInterface(PERMIT2_ABI);
 const NFT_ABI = ['function isApprovedForAll(address owner, address operator) view returns (bool)', 'function setApprovalForAll(address operator, bool approved)'];
 const nft = lazyInterface(NFT_ABI);
+const raising = lazyInterface(['function increaseAllowance(address spender, uint256 addedValue) returns (bool)']);
 
 export interface Approval {
   chainId: string;
@@ -82,6 +83,9 @@ export function approvalIn(to: string, data: string): Pick<ApprovalNote, 'token'
   }
   const all = parse(nft);
   if (all?.name === 'setApprovalForAll') return all.args[1] ? { kind: 'positions', token: to, spender: String(all.args[0]) } : undefined;
+  // (an allowance raised instead of set: not in the usual ABI, but it is one)
+  const raised = parse(raising);
+  if (raised) return { kind: 'token', token: to, spender: String(raised.args[0]) };
   const call = parse(erc20);
   return call?.name === 'approve' ? { kind: 'token', token: to, spender: String(call.args[0]) } : undefined;
 }

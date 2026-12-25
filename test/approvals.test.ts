@@ -110,6 +110,8 @@ test('approvals given in the browser are recognised and kept once', () => {
   assert.deepEqual(approvalIn(PERMIT2, permit2.encodeFunctionData('approve', [USDC, PAGE, 1n, 1])), { kind: 'permit2', token: USDC, spender: PAGE });
   assert.deepEqual(approvalIn(WETH, iface.encodeFunctionData('setApprovalForAll', [PAGE, true])), { kind: 'positions', token: WETH, spender: PAGE });
   assert.equal(approvalIn(WETH, iface.encodeFunctionData('setApprovalForAll', [PAGE, false])), undefined);
+  // raised instead of set (increaseAllowance)
+  assert.deepEqual(approvalIn(USDC, `0x39509351${PAGE.slice(2).toLowerCase().padStart(64, '0')}${'1'.padStart(64, '0')}`), { kind: 'token', token: USDC, spender: PAGE });
   assert.equal(approvalIn(WETH, '0x'), undefined);
   assert.equal(approvalIn(WETH, '0xa9059cbb'), undefined);
   const data = new Map<string, string>();
