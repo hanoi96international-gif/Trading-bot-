@@ -7016,6 +7016,7 @@ console.log('\n=== Tempo: alle Reiter mit allen Positionen und Bots, Prozessor a
     Swap: tab('Swap'),
     Bots: tab('Bots'),
     'Ein Bot': '.bots-row .bots-open',
+    'Bots (Liste)': '.back-button',
     Übersicht: tab('Übersicht'),
     Verlauf: '.open-verlauf',
     zurück: '.back-button',
@@ -7023,6 +7024,8 @@ console.log('\n=== Tempo: alle Reiter mit allen Positionen und Bots, Prozessor a
   };
   const tabs = Object.keys(ways);
   const times = new Map<string, number[]>(tabs.map((name) => [name, []]));
+  // (the tab keeps the page of a bot that was open: the way begins at the list)
+  await gotoTab('Bots');
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
   if (process.env.PROFILE) {
     await cdp.send('Profiler.enable');
@@ -7030,7 +7033,6 @@ console.log('\n=== Tempo: alle Reiter mit allen Positionen und Bots, Prozessor a
   }
   for (let round = 0; round < 5; round++) {
     for (const name of tabs) {
-      if (name === 'Bots' && (await page.locator('.back-button').count())) await page.locator('.back-button').click();
       times.get(name)!.push(await switchTo(ways[name]!));
       await page.locator('main:not([aria-busy])').waitFor();
       await sleep(400);

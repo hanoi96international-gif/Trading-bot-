@@ -29,11 +29,11 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (25.12.2026, released ist 2.0.1)
+## Stand und offene Punkte (25.12.2026, released ist 2.1.0)
 
-### Übergabe (25.12.2026, achtunddreißigster Stand): hier anfangen
+### Übergabe (25.12.2026, neununddreißigster Stand): hier anfangen
 
-**Stand:** Auf `main` ist 2.0.1 (versionCode 105), die Fehlersuche nach 2.0.0 („Nochmal alles von a-z komplett durchsuchen und alle Fehler finden sammeln und dann der Reihe nach beheben“). Siehe „2.0.1“ unten.
+**Stand:** Auf `main` ist 2.1.0 (versionCode 106), das neue Design („Mach direkt das Release ich vertraue dir“, nach Entwurfsbildern). Siehe „2.1.0“ unten, davor 2.0.1 (Fehlersuche von A bis Z).
 
 **Die To-do-Liste ist `notes/offene-punkte.md`.** Sie gilt statt aller älteren Listen in `notes/verlauf.md`.
 
@@ -51,7 +51,7 @@ spätere Version vormerken, auch keine Schönheitsfehler. Kosten müssen vorher 
 `uniswap`/`pancake`/`sushi` je 11, `uniswap-v4` 15, `algebra` 2, `e2e:solana` 98, 13 Java-Tests, Lint 0, Warnungen 0, Zertifikat, Web-App in WebKit. Kopie von Base: Anlegen bei vier DEXen, vier Vaults.
 Zufallsklicker mit neuen Startwerten: zehn normale Läufe, acht mit gestörten Antworten, acht auf 344 Punkten, je 0 Funde (`e2e/suche/README.md`). Update-Probe: 2.0.0 und 2.0.1 zeigen dieselben Daten Zeile für Zeile gleich.
 **Von hier nicht prüfbar:** KyberSwap und Velora (Hosts gesperrt; ihr Code ist seit 1.70.2 unverändert, der Ausweichweg des Bots ist geprüft), Fingerabdruck, echtes Handy, echtes Geld.
-**Design für 2.1:** Entwurf als Bilder gezeigt (25.12.2026, `notes/design-2.1/README.md`): fünf Reiter, Positionen direkt unter dem Guthaben, eine Zeile je Bot, eine Hauptfarbe. Umbau erst nach seiner Zusage.
+**Design (ab 2.1.0):** `notes/design-2.1/README.md`; Regeln unten bei „Stolpersteine“ (Gestaltung).
 **„Schnell und komplett flüssig“ (Nutzer, 25.12.2026):** Start 0,7 s auf ein Sechstel gebremst, Scrollen durchgehend 60 Bilder je Sekunde; den Reiterwechsel mit allen Bots misst der App-Test. Neues daran messen.
 **Nächster Auftrag: echte iOS-App** („Webapp reicht nicht mehr … Für iOS ist es ohne Hintergrund aktualisieren komplett nutzlos“, 25.12.2026). Erst `notes/ios-app/README.md` lesen: iOS lässt nichts regelmäßig im Hintergrund
 laufen, der Bot braucht dafür einen Server oder Rechner. Zwei Entscheidungen liegen beim Nutzer.
@@ -88,6 +88,17 @@ rpc-gel.inkonchain.com, rpc.xlayer.tech, rpc.mantle.xyz, rpc.mainnet.arc.io, api
 `NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost`. Der Klon ist gekürzt: Die Zählung fehlender Commits je Branch stimmt darin
 nicht, dann nach dem Datum der Branches sehen (`git for-each-ref --sort=-committerdate`).
 Der **Keystore** liegt nur im Scratchpad dieser Session; eine neue Session braucht ihn für ein Release wieder vom Nutzer.
+
+### 2.1.0 (released 25.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 106): neues Design
+
+Aufbau in der README („Aufbau der App“ und „Neu in 2.1.0“ unter „Für Entwickler“), Entwurf in `notes/design-2.1/`. Was nicht im Code steht:
+- **Der Umbau fand vier alte Fehler,** die kein Test gezeigt hatte: Das Tausch-Formular setzte sich bei jedem Lesen der Guthaben (etwa jede Minute) auf den ersten Token zurück, ein danach getippter Betrag galt dann
+  einem anderen Coin (jetzt `swapDraft`; ein Betrag bleibt nie bei einem anderen Token stehen, auch auf Solana, HyperCore und Bridge). Der Fehler einer fremden Anfrage nach einem frischen Kurs riss das
+  Solana-Guthaben mit („Kurse gerade nicht lesbar“, jetzt `ask` in `solana-wallet.ts`). „Pro Tag“ zählte Positionen außerhalb ihres Bereichs mit. Ein ausgeschalteter Bot sagte nicht, dass er noch Geld hält
+  (`stillHolds`).
+- **Gefunden wurde der erste über einen Wackler im App-Test** („30 USDC getauscht“): Statt neu zu starten, die Meldung ernst genommen („execution reverted“ ohne Grund = `deposit` am Test-WETH, also 30 ETH). Seitdem
+  druckt der App-Test bei einem Abbruch, was die Chain abgelehnt hat.
+- **Weicher Probelauf:** Beim großen Umbau hilft eine Kopie des App-Tests, in der `assert` und `until` nur melden statt abzubrechen; ein Lauf zeigt dann viele Stellen auf einmal. Daneben läuft der strenge.
 
 ### 2.0.1 (released 25.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 105): Fehlersuche von A bis Z
 
