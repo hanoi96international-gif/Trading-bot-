@@ -16,7 +16,7 @@ import { farmedPositions } from '../masterchef.ts';
 import { type PoolListMemory, stakedPositions } from '../staked-positions.ts';
 import { hybraStakedPositions } from '../hybra.ts';
 import { type Notifier, sendTelegram, timestamp } from '../notify.ts';
-import { type Opening, type PositionResult, type ResultSources, type ResultTotal, closeRecord, finalResult, positionResult, resultTotal, successorScore, withRebalances } from '../pnl.ts';
+import { type Opening, type PositionResult, type ResultSources, type ResultTotal, closeRecord, finalResult, positionResult, resultTotal, settleGas, successorScore, withRebalances } from '../pnl.ts';
 import { type AprView, type BotStatus, NotInWalletError, PositionGoneError, Rebalancer, watchDelay } from '../rebalancer.ts';
 import { type HistoryEntry, type PaidToken, type Payout, StateStore, type Stats } from '../state.ts';
 import { type OwnedPositions, UniswapV4, findOwnedPositions, hookProblem, isNativeCurrency } from '../uniswap-v4.ts';
@@ -1649,6 +1649,16 @@ export class Engine {
     });
     this.ended = this.ended.slice(0, MAX_ENDED);
     this.opts.platform.storage.set(ENDED_KEY, JSON.stringify(this.ended));
+  }
+
+  /** Ended positions have no bot any more to price their open gas (`settleGas`). `usdOf`: dollars per gas coin of a chain. */
+  priceEndedGas(usdOf: (chainId: string) => number | undefined): void {
+    let changed = false;
+    for (const { stats, chainId } of this.ended) {
+      const usd = stats?.gasOpen ? usdOf(chainId) : undefined;
+      if (usd !== undefined && settleGas(stats!, usd)) changed = true;
+    }
+    if (changed) this.opts.platform.storage.set(ENDED_KEY, JSON.stringify(this.ended));
   }
 
   /** The position `id` took the place of `before` (moved to another pool): it goes on with its profit or loss. */

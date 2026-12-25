@@ -6627,11 +6627,14 @@ console.log('\n=== Tresor beim Start nicht lesbar (Keystore noch nicht bereit) =
   // an entry that cannot be shown: its card says so, the others and the tabs stay
   const key = Object.keys(await storage()).find((entry) => entry.startsWith('bot/'))!;
   const good = (await storage())[key]!;
+  // (as the very last thing before the page goes: the running bots save their entries until then)
   const write = (text: string) =>
     page.evaluate(([at, value]) => {
-      const fake = JSON.parse(localStorage.getItem('__fake')!);
-      fake[at!] = value;
-      localStorage.setItem('__fake', JSON.stringify(fake));
+      window.addEventListener('pagehide', () => {
+        const fake = JSON.parse(localStorage.getItem('__fake')!);
+        fake[at!] = value;
+        localStorage.setItem('__fake', JSON.stringify(fake));
+      });
     }, [key, text]);
   await gotoTab('Bots');
   const all = await page.locator('.bots-card').count();

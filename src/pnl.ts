@@ -64,6 +64,17 @@ export function newestValue<T extends { t: number }>(stats: Stats, live?: T): St
   return newest;
 }
 
+/** Gas of an ended position that nobody could price while its bot ran, at the price of the coin now. True: the record changed. */
+export function settleGas(stats: Stats, usd: number): boolean {
+  if (!stats.gasOpen || stats.unit !== 'USD' || !(usd > 0)) return false;
+  const paid = stats.gasOpen * usd;
+  stats.gas += paid;
+  const last = stats.samples[stats.samples.length - 1];
+  if (last) last.g += paid;
+  delete stats.gasOpen;
+  return true;
+}
+
 /** The record of a position that is over: the newest value is its last sample. */
 export function closeRecord(stats: Stats, live?: StatsSample): Stats {
   const copy = JSON.parse(JSON.stringify(stats)) as Stats;

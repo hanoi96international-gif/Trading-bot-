@@ -3282,6 +3282,11 @@ export class AppUi {
         if (next.join() !== kept.join()) this.hooks.platform.storage.set(WALLET_CHAINS_KEY, JSON.stringify(next));
         this.balances = balances;
         this.balancesFailedAt = 0;
+        this.engine?.priceEndedGas((chainId) => {
+          const coin = balances.tokens.find((token) => token.chainId === chainId && !token.address);
+          // (a price of now, no old one)
+          return coin?.usd !== undefined && coin.pricedAt === undefined && coin.amount > 0n ? coin.usd / (Number(coin.amount) / 10 ** coin.decimals) : undefined;
+        });
       })
       .catch((error) => {
         // told once, not at every try while the network is away

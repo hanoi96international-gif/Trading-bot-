@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type PnlSource, addSample, closeRecord, emptyStats, finalResult, joinStats, keepValue, positionResult, profitAndLoss, resultTotal, successorScore, sampleOf, totalProfitAndLoss } from '../src/pnl.ts';
+import { type PnlSource, addSample, closeRecord, emptyStats, finalResult, joinStats, keepValue, positionResult, profitAndLoss, resultTotal, successorScore, sampleOf, settleGas, totalProfitAndLoss } from '../src/pnl.ts';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -262,4 +262,22 @@ test('the last value read is kept for a restart, but not saved at every look', (
   const joined = joinStats(closed, next, true)!;
   assert.equal(joined.last!.v, 1050);
   assert.equal(joined.last!.p, 1);
+});
+
+test('gas of an ended position gets its price afterwards, once', () => {
+  const at = Date.UTC(2026, 11, 1);
+  const stats = emptyStats('USD', at);
+  addSample(stats, 100, at);
+  addSample(stats, 110, at + HOUR);
+  stats.gasOpen = 0.001;
+  assert.equal(finalResult(stats)!.amount, 10);
+  assert.equal(settleGas(stats, 0), false, 'ohne Kurs bleibt es offen');
+  assert.equal(settleGas(stats, 3000), true);
+  assert.equal(finalResult(stats)!.amount, 7);
+  assert.equal(stats.gasOpen, undefined);
+  assert.equal(settleGas(stats, 3000), false);
+  assert.equal(finalResult(stats)!.amount, 7);
+  const total = resultTotal({ list: [{ stats }], value: 0, positions: 0, ended: 1, skipped: 0, older: 0 }, at + 2 * HOUR)!;
+  assert.equal(total.gasOpen, undefined);
+  assert.equal(total.pnl.find((entry) => entry.key === 'gesamt')!.amount, 7);
 });
