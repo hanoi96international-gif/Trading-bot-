@@ -24,6 +24,7 @@ test('warns without a Solana wallet and for another recipient', () => {
   assert.deepEqual(destinationNote({ fromChain: '8453', toChain: SOLANA_CHAIN_ID, recipient: ` ${OTHER_SOL} `, evmAddress: EVM }), {
     text: 'Geht an So11…1112, nicht an deine Wallet.',
     warn: true,
+    other: true,
   });
   // the own address typed by hand is still the own wallet
   assert.equal(destinationNote({ fromChain: '8453', toChain: SOLANA_CHAIN_ID, recipient: SOL, evmAddress: EVM, solanaAddress: SOL })?.warn, false);
