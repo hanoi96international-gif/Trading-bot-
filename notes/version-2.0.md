@@ -79,6 +79,20 @@ Positionen bekam nie einen Kurs; Beträge unter einem Cent stehen mit ihren Stel
 
 **Mit Absicht so gelassen:** Der Seed-Schutz greift ab sechs Wörtern. Weniger würde in normalen englischen Sätzen anschlagen; fünf von zwölf Wörtern nützen einem Dieb nichts.
 
+## Zweite Prüfung (25.12.2026, „Alles sehr detailliert prüfen und analysieren / Keine Fehler dürfen sein“)
+
+Alles gelesen, was Schlüssel und Geld anfasst: Konten, Tresor (Android und Web), Senden, Bridge, Solana, Wallet-Browser samt Java, Sperre, Updater, WalletConnect, Sicherung. Gefunden und behoben:
+- **Beträge:** Die Überweisung las „1.000“ als 1, die Anzeige daneben als 1000. Jetzt liest `typedAmount` (`numbers.ts`) überall gleich und fragt bei Mehrdeutigem nach.
+- **Tresor:** `KeyVault.save` löschte den Keystore-Schlüssel nach dem ersten gescheiterten Verschlüsseln. Wäre danach auch das Schreiben gescheitert, wäre die Wallet weg gewesen. Er weicht jetzt nur, wenn er den
+  Tresor auch nicht mehr lesen kann.
+- **Sperre:** Wer die App verließ, während die Fingerabdruck-Frage offen war, kam später ohne Sperre hinein. Eine offene Frage des Browsers stand über dem Sperrbildschirm.
+- **Fragen von Seiten:** Ein Token konnte über seinen Namen eigene Zeilen in die Frage schreiben („X⏎Du bekommst: 5 ETH“); ohne Antwort des Tokens standen erfundene Mengen da; `approve` einer Position an einen
+  fremden Vertrag hieß „zum Staken“; eine Freigabe konnte sich als „Login“ ausgeben; Zahlen über 1.000 waren auf sechs Stellen gerundet.
+- **Solana:** Senden ohne Adressbuch und Doppelgänger-Warnung, keine Warnung bei Verlust ohne Gegenwert. Bridge an fremde Empfänger ebenso.
+- **Seed-Schutz:** Felder in verschlossenen Komponenten (closed shadow root) sah er nicht.
+- **iPhone:** Die Web-App läuft in WebKit (WebKitGTK 2.52, die Technik hinter Safari) fehlerfrei durch: Tresor, neue Wallet, alle Reiter, QR-Code, Neuladen, falsches und richtiges Passwort. Safaris „Load failed“ steht
+  nicht mehr im Protokoll.
+
 ## Prüfliste für die Test-App am Handy
 
 „Conan Test“ steht neben der echten App und hat eigene Daten. **Nicht die echte Wallet eingeben:** Sonst arbeiten zwei Apps an denselben Positionen.

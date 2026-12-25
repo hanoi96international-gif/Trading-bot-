@@ -430,8 +430,12 @@ Release:
   normale Leerzeichen.
 - **APR aus den Quellen:** `lpApr`/`apr` von KyberSwap Earn nie direkt übernehmen (`kyberFeeApr` deckelt mit den
   Gebühren eines Tages), DefiLlamas `apyMean30d` nur über `steadyApy`/`windowApy` lesen (`meanDistorted`).
-- **Bots und Beträge:** Getippte Beträge der Bots immer über `normalizeAmount` (bots.ts) speichern und lesen; `parseAmount`
-  aus `trader.ts` liest „1.000“ als 1.
+- **Getippte Beträge (ab 2.0):** immer über `typedAmount` (`numbers.ts`), die Anzeige daneben über `typedValue`, der Hinweis über `amountHint`. „1.000“ wirft `AmountError` mit der Rückfrage. Bei den Bots weiter
+  `normalizeAmount` (bots.ts). `parseAmount` aus `trader.ts` ist nur für interne Texte mit Punkt und liest „1.000“ als 1.
+- **Texte von Fremden in Fragen (ab 2.0):** Token-Namen über `tokenName`, jede Zeile einer Frage über `plainLine` (`readable.ts`; `ask` in beiden Wallets macht das schon). Mengen in Fragen über `amountOf`: Antwortet
+  der Token nicht, steht „eine unbekannte Menge“ da, nie eine Zahl mit geratenen Stellen.
+- **Antworten nur ins offene Fenster (ab 2.0):** Wer in einem Dialog etwas nachliest und danach den nächsten öffnet, geht über `whileOpen` (ui.ts); sonst erscheint die Frage auch nach „Abbrechen“.
+- **Hook-Pool gAIX auf Robinhood:** Der Betreiber ändert seine Gebühr mehrmals am Tag (beide Teile). Tests vergleichen die Zahlen miteinander, nie mit einem festen Wert.
 - **Optik prüfen ohne ganzen Test:** `node scripts/preview-css.mjs <screenshot-name>` (siehe Release 1.14.0).
 - **Neuzeichnen der Seite (seit 1.16.1):**
   - Neue Daten eines Reiters gehören in seinen Teil von `pageSignature`, sonst erscheinen sie nicht.

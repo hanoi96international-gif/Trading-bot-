@@ -1950,6 +1950,9 @@ damit du sie noch einmal ansehen und weitere Konten daraus anlegen kannst. Von e
 und die letzten Empfänger zum Antippen. Die App sagt, ob sie eine Adresse kennt. **Rot** warnt sie vor Doppelgängern: Betrüger schicken Kleinstbeträge von einer Adresse, die vorne und
 hinten gleich aussieht wie eine, die du benutzt, und hoffen, dass du sie aus dem Verlauf kopierst. Kontakte stehen unter Optionen → „Adressbuch“.
 - **ETH senden auf Arbitrum und der Robinhood Chain** ging bisher nicht immer: Die App rechnete fest mit 21.000 Gas, diese Chains brauchen mehr (Robinhood Chain 22.703, gemessen am 24.12.2026).
+- **Beträge** liest die App überall gleich: „0,5“ und „0.5“ sind ein halber, „1.234,5“ und „1,234.5“ dasselbe. Bei **„1.000“** fragt sie nach, weil es hier tausend und auf Englisch eins heißt. Das gilt für
+  Senden, Tauschen, Anlegen, Bridge, Vaults, HyperCore und Solana.
+- Dieselbe Prüfung des Empfängers gibt es beim **Senden auf Solana** und bei der **Bridge** an eine andere Adresse.
 - Wartet eine Überweisung auf ihren Block, stehen im Verlauf **„Beschleunigen“** (noch einmal mit höheren Gebühren) und **„Stoppen“** (ein leerer Auftrag nimmt ihren Platz ein, wenn er schneller ist).
   War die App dazwischen zu, sieht sie beim nächsten Öffnen nach, was daraus geworden ist.
 
@@ -1978,6 +1981,11 @@ von Android (WebView, Chromium), alles darum herum ist für die Wallet gebaut:
 **Vor jeder Bestätigung** spielt die Chain die Transaktion durch, ohne sie zu senden. Der Dialog zeigt „Du gibst …“ und „Du bekommst …“ in Dollar und Rechte, die neu dazukämen. Das geht auf Base,
 Ethereum, BNB Chain, Robinhood Chain und Ink; auf X Layer, HyperEVM und Avalanche kann es der Knoten nicht, dann steht das da. Soll eine Seite einen **Verkaufs- oder Tauschauftrag** unterschrieben
 bekommen, zeigt die App, was du gibst und bekommst, und warnt, wenn du nichts bekämst oder der Erlös an jemand anderen ginge. Über Fragen der Wallet kann ab Android 12 keine andere App ihr Fenster legen.
+- **Token ohne Kurs** stehen dort mit ihrer Adresse: Jeder kann einen Token „USDC“ nennen. Hat nichts, was du bekommst, einen Kurs, warnt die App.
+- **Position freigeben:** Nur beim echten Staking-Vertrag ihres Pools steht „zum Staken“. Jeder andere Vertrag bekommt „ACHTUNG“, denn er dürfte die Position an sich nehmen.
+- **Getarnte Unterschriften** (eine Freigabe, die sich „Login“ nennt) unterschreibt die App nicht.
+- **Solana:** Gibst du etwas her und bekommst nichts zurück, warnt die App, außer bei den bekannten DEXen. Ebenso, wenn eine Unterschrift nicht verfällt oder die Probe scheitert.
+- Ist die App gesperrt, lehnt sie Fragen von Seiten ab, statt sie über dem Sperrbildschirm zu zeigen.
 
 Auf **iPhone und iPad** gibt es keinen eigenen Browser: Apple lässt das einer Web-App nicht zu. Dort öffnen die Seiten in Safari und du verbindest sie mit WalletConnect.
 
