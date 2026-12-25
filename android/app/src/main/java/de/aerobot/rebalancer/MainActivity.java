@@ -203,7 +203,8 @@ public final class MainActivity extends Activity {
             if (below != box && below != intro) below.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         }
         box.requestFocus();
-        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(frame.getWindowToken(), 0);
+        // (at the very start there is no window yet, and no keyboard either)
+        if (frame.getWindowToken() != null) getSystemService(InputMethodManager.class).hideSoftInputFromWindow(frame.getWindowToken(), 0);
         host.onLocked();
     }
 
