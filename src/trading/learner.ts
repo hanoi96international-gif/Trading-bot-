@@ -715,7 +715,7 @@ export interface StepResult {
  * reached (the app slept) gives an exit too.
  */
 export function learn(state: LearnerState, candles: readonly Candle[], opts: StepOptions): StepResult {
-  if (opts.cycle) return { decision: learnCycle(state, candles, opts, opts.cycle), newForward: 0 };
+  if (opts.cycle) return { decision: learnCycle(state, candles, opts.cycle), newForward: 0 };
   const cols = columns(candles);
   const n = cols.length;
   if (n < MIN_CANDLES) return { decision: { action: 'none', why: `Erst ${n} Kerzen da, der Test braucht ${MIN_CANDLES}.` }, newForward: 0 };
@@ -1021,7 +1021,7 @@ const TIMEFRAME_DAY = 86_400_000;
 const averages = (n: number) => (n === 1 ? '1 von 3 Schnitten' : `${n} von 3 Schnitten`);
 
 /** One look at a new daily candle: mistakes, knowledge, then the rule. */
-function learnCycle(state: LearnerState, candles: readonly Candle[], opts: StepOptions, input: CycleInput): Decision {
+function learnCycle(state: LearnerState, candles: readonly Candle[], input: CycleInput): Decision {
   const n = candles.length;
   if (n < CYCLE_MIN_DAYS) return { action: 'none', why: `Erst ${n} Tageskerzen da, der Zyklus braucht ${CYCLE_MIN_DAYS}.` };
   const last = candles[n - 1]!;

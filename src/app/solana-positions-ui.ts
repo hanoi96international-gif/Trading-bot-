@@ -91,7 +91,8 @@ export interface SolanaPositionsUiHooks {
   hasWallet(): boolean;
   setupWallet(): void;
   toast(text: string, error?: boolean): void;
-  openDialog(title: string, content: Child[], action: string, onAction: () => boolean, onClose?: () => void): void;
+  /** `close`: the words of the second button, '' for none (a window that only shows something). */
+  openDialog(title: string, content: Child[], action: string, onAction: () => boolean, onClose?: () => void, close?: string): void;
   runTrade(title: string, run: (progress: (text: string) => void) => Promise<void>): Promise<void>;
   openUrl(url: string): void;
   /** A DEX page (Orca, Raydium): in the app's browser with the Solana wallet where the app can. */
@@ -965,7 +966,7 @@ export class SolanaPositionsView {
       return;
     }
     const list = h('div', { class: 'solana-pools' }, h('p', { class: 'small muted' }, 'Lese Pools von Raydium und Orca …'));
-    this.hooks.openDialog(`${symbol}: Pools auf Solana`, [list], 'Schließen', () => true);
+    this.hooks.openDialog(`${symbol}: Pools auf Solana`, [list], 'Schließen', () => true, undefined, '');
     this.hooks.positions
       .poolsFor(mint)
       .then((pools) => {
@@ -1005,7 +1006,7 @@ export class SolanaPositionsView {
       return;
     }
     const list = h('div', { class: 'solana-pools' }, h('p', { class: 'small muted' }, `Lese die Pools von ${DEX_NAMES[pair.dex]} …`));
-    this.hooks.openDialog(`${pair.label} auf ${DEX_NAMES[pair.dex]}`, [list], 'Schließen', () => true);
+    this.hooks.openDialog(`${pair.label} auf ${DEX_NAMES[pair.dex]}`, [list], 'Schließen', () => true, undefined, '');
     this.hooks.positions
       .poolsForPair(pair.mintA, pair.mintB, pair.dex, { feeRate: pair.feeRate, tvlUsd: pair.tvlUsd, binStep: pair.binStep, address: pair.address })
       .then((pools) => {

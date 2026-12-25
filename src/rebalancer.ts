@@ -1218,7 +1218,7 @@ export class Rebalancer {
       if (this.state.rebalance || this.decreaseRequested) return;
     }
     if (this.claimRequested) {
-      await this.claim(position, meta, pool);
+      await this.claim(position, meta);
       if (this.state.rebalance || this.claimRequested) return;
     }
     if (this.increaseRequested) {
@@ -2193,7 +2193,7 @@ export class Rebalancer {
   }
 
   /** Starts a claim asked for in the app (see requestClaim). */
-  private async claim(position: PositionData, meta: PoolMeta, pool: PoolView): Promise<void> {
+  private async claim(position: PositionData, meta: PoolMeta): Promise<void> {
     const request = this.claimRequested!;
     const view = this.view!;
     if (view.earningsUnknown) {

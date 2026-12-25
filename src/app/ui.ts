@@ -1023,7 +1023,7 @@ export class AppUi {
         this.readAccounts();
       },
       toast: (text, error) => this.toast(text, error),
-      openDialog: (title, content, action, onAction, onClose) => this.openDialog(title, content, action, onAction, onClose),
+      openDialog: (title, content, action, onAction, onClose, close) => this.openDialog(title, content, action, onAction, onClose, close),
       runTrade: (title, run) => this.runTrade(title, run),
       // showing or removing a key always asks for the fingerprint or PIN if the phone has one
       authenticate: (title) => (platform.lockStatus()?.available ? platform.authenticate(title) : Promise.resolve(true)),

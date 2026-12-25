@@ -206,7 +206,7 @@ export class NestRewards {
   private readonly contract: Contract;
 
   constructor(
-    private readonly provider: Provider,
+    provider: Provider,
     private readonly get: ApiGet,
     private readonly now: () => number = Date.now,
     readonly server: RewardServer = NEST_SERVER,

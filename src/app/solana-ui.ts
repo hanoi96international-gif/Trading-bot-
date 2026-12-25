@@ -76,7 +76,7 @@ export interface SolanaViewHooks {
   /** Stores (undefined: removes) the Solana key in the vault next to the EVM key; throws if that fails. */
   saveSecret(secret: string | undefined): void;
   toast(text: string, error?: boolean): void;
-  openDialog(title: string, content: Child[], action: string, onAction: () => boolean, onClose?: () => void): void;
+  openDialog(title: string, content: Child[], action: string, onAction: () => boolean, onClose?: () => void, close?: string): void;
   /** Goes on with an answer only while the sheet that asked for it is still there. */
   whileOpen<T>(go: (answer: T) => void): (answer: T) => void;
   /** Fingerprint or PIN, one trade at a time, each step as a message. */
@@ -325,7 +325,7 @@ export class SolanaView {
       hasWallet: () => this.wallet !== undefined,
       setupWallet: () => this.setupDialog(),
       toast: (text, error) => hooks.toast(text, error),
-      openDialog: (title, content, action, onAction, onClose) => hooks.openDialog(title, content, action, onAction, onClose),
+      openDialog: (title, content, action, onAction, onClose, close) => hooks.openDialog(title, content, action, onAction, onClose, close),
       runTrade: (title, run) => hooks.runTrade(title, run),
       openUrl: (url) => hooks.openUrl(url),
       openPage: (url) => hooks.openPage(url),
@@ -826,6 +826,8 @@ export class SolanaView {
       ],
       'Schließen',
       () => true,
+      undefined,
+      '',
     );
   }
 
@@ -878,6 +880,8 @@ export class SolanaView {
       ],
       'Schließen',
       () => true,
+      undefined,
+      '',
     );
   }
 

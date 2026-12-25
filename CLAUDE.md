@@ -40,7 +40,8 @@ aktualisieren.
 **Letzter Auftrag** (Branch `claude/affectionate-euler-nk5alm`): „Analysiere weitere bots, Verbesserungen …“ (zwei Vorschlagslisten, Messungen in `notes/bot-ideen/README.md`, Abschnitte 11 bis 19), daraus
 gewählt: Sparplan-Korb, „das man einfach von allem auswählen kann als etf, Edelmetall, Kyoto, Aktien etc“, gleichmäßig oder individuell, und „Der Lern bot muss aus seinen Fehlern lernen … Zyklen besser
 analysieren und mehr Wissen aneignen“. Beides mit 1.70.0 erledigt. Bei den übrigen Vorschlägen ist er „noch skeptisch“: nicht von selbst bauen.
-Dauerhaft gilt vom Nutzer: **„Immer direkt mit fixen nicht liegen lassen“** (was beim Arbeiten auffällt, gleich mit beheben). Kosten müssen vorher angezeigt werden,
+Dauerhaft gilt vom Nutzer: **„Immer direkt mit fixen nicht liegen lassen“** und (25.12.2026) **„Jede Lücke egal wie klein immer direkt fixen / Gar nicht erst beiseite schieben“**: nichts auf eine
+spätere Version vormerken, auch keine Schönheitsfehler. Kosten müssen vorher angezeigt werden,
 „das es direkt ins Auge fällt“, für alles Neue, was Geld kostet.
 **Dem Nutzer nicht wieder „vollständig“ melden,** solange nur einzelne Quellen verglichen sind: Er hatte zweimal recht, dass etwas fehlte.
 

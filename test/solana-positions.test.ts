@@ -6,18 +6,16 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { useDelay } from '../src/timers.ts';
 import { decodeBase58, decodeBase64, publicKeyBytes } from '../src/solana/base.ts';
-import { amountsForLiquidity, sqrtPriceAtTick, tickAtSqrtPrice } from '../src/solana/clmm-math.ts';
+import { amountsForLiquidity, sqrtPriceAtTick } from '../src/solana/clmm-math.ts';
 import { depositAmounts, openPlan, rangeAround, swapForRange, withdrawPlan, collectPlan } from '../src/solana/clmm-plan.ts';
 import { newSolanaKeypair } from '../src/solana/keys.ts';
-import { anchorDiscriminator } from '../src/solana/layout.ts';
 import { TOKEN_2022_PROGRAM, TOKEN_PROGRAM, USDC_MINT, associatedTokenAddress, mintTransferFeeBps, mintUiMultiplier } from '../src/solana/programs.ts';
 import type { RawAccount } from '../src/solana/rpc.ts';
 import { MAX_TRANSACTION_BYTES, compileLegacyMessage, unsignedTransaction, type Instruction } from '../src/solana/tx.ts';
 import { WHIRLPOOL_PROGRAM, orcaPositionAddress, parseOrcaPool, parseOrcaPosition } from '../src/solana/whirlpool.ts';
-import { RAYDIUM_CLMM_PROGRAM, parseRaydiumPool, parseRaydiumPosition } from '../src/solana/raydium-clmm.ts';
+import { parseRaydiumPool, parseRaydiumPosition } from '../src/solana/raydium-clmm.ts';
 import {
   DEFAULT_WAIT_SECONDS,
-  OLD_WAIT_SECONDS,
   SOLANA_POSITIONS_KEY,
   SolanaPositionError,
   SolanaPositions,

@@ -42,6 +42,8 @@ const TOKENS: Record<string, { symbol: string; decimals: number }> = {
   [ARB_USDC.toLowerCase()]: { symbol: 'USDC', decimals: 6 },
   [ARB_WETH.toLowerCase()]: { symbol: 'WETH', decimals: 18 },
 };
+// a morning of a user in Germany, wherever the tests run: the plans go by the local clock, the daily candles by UTC
+process.env.TZ = 'Europe/Berlin';
 const START = new Date(2026, 11, 16, 9, 0, 0).getTime();
 
 let now = START;

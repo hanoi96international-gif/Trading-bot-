@@ -277,6 +277,8 @@ export class TokenView {
       ],
       'Fertig',
       () => true,
+      undefined,
+      '',
     );
   }
 }
