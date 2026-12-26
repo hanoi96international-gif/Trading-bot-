@@ -26,12 +26,13 @@ import { earningsBox, gainLine, resultBox, signClass } from './result-ui.ts';
 import {
   type ApyWindow,
   type FinderPool,
-  type GaugeAprs,
   GROUP_NAMES,
   type PoolFilter,
   type PoolGroup,
   type PoolSort,
   type PoolTag,
+  FINDER_RANGES,
+  type GaugeAprs,
   RANGE_APR_USD,
   SOURCE_NAMES,
   TAG_NAMES,
@@ -41,6 +42,7 @@ import {
   betterSolanaPool,
   solanaPoolName,
   type SolanaPoolRef,
+  bestRangeAprs,
   farmKeepsFees,
   fablesPoolApr,
   nestPoolApr,
@@ -55,7 +57,6 @@ import {
   poolMetaText,
   poolTags,
   poolVenue,
-  hourApr,
   rangeApr,
   rankPools,
   shownWindow,
@@ -66,6 +67,7 @@ import {
 import { DEX_NAMES as SOLANA_DEX_NAMES, SOLANA_DOLLARS, SOLANA_USDC, type SolanaDex, solanaPoolRef } from './solana-positions.ts';
 import { pipsText } from '../uniswap-v4.ts';
 import { feeStrips, hookFeeBox, hookFeeOfPlan } from './hook-fee-ui.ts';
+import { bigPercent, hasBooks, liveRangeStrip, rangeAprBox, rangeChoice, rangeStrip } from './range-apr-ui.ts';
 import { SOLANA_DEXES, poolUrl as solanaPoolUrl } from './solana-positions-ui.ts';
 import { BOT_DEX_IDS, DEXES, type DexId, type DexInfo, OTHER_DEX_IDS, dexInfo, keyedByTickSpacing, onePoolPerPair, isDexId } from '../dexes.ts';
 import { AUTO_RANGE_WIDTHS, type AprRange, type AprView, type BotStatus, type OperationKind, type PositionView } from '../rebalancer.ts';
@@ -102,6 +104,7 @@ import {
   compactUsd,
   dateTime,
   glue,
+  dotted,
   h,
   money,
   num,
@@ -128,7 +131,7 @@ import { sleep } from '../timers.ts';
 import { minedOf, neverOut, sendAndWait } from './tx.ts';
 import { WORTH_KEY, WORTH_SPANS, type WorthHistory, type WorthNow, addWorth, parseWorth, withUnread, worthChange } from './worth-history.ts';
 import { historyView } from './apy-chart.ts';
-import { type ActiveFilter, FilterPanel, finderField, finderPick, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
+import { type ActiveFilter, FilterPanel, finderField, finderPick, listHead, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
 import { type IconName, icon } from './icons.ts';
 import { logParts, readableAmounts } from './log-text.ts';
 import { type HomeRow, type HomeToken, homeRow, homeRows, rowsUsd } from './home-tokens.ts';
@@ -173,7 +176,7 @@ import { RESTART_NOTE_KEY, ToolsView } from './tools-ui.ts';
 import { PageMemory, SETTLE_MS, asShown } from './page-memory.ts';
 import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos, pairSymbols, protocolLogoUrl, tokenAvatar, tokenLogoUrl } from './logos.ts';
 import type { PoolFinder, PoolFinderState } from './pool-finder.ts';
-import { RangeReader } from './range-reader.ts';
+import { RangeReader, depthReadable } from './range-reader.ts';
 import { LIVE_FRESH_MS, LIVE_SOLANA, LiveTradingReader } from './live-trading.ts';
 import type { RwaMarket, RwaMarketState } from './rwa-market.ts';
 import type { StockMarket } from './stock-market.ts';
@@ -236,14 +239,6 @@ const DIALOG_APR_MS = 20_000;
 /** While the app is on the screen, the positions are read again this often (also when the bot runs). */
 const LIVE_MS = 15_000;
 
-/** A percent that can be very large (the APR of the narrowest range of a pool): thousands and millions in words. */
-function bigPercent(value: number | undefined): string {
-  if (value === undefined || !Number.isFinite(value)) return '–';
-  if (value >= 1e6) return `${num(value / 1e6, value >= 1e7 ? 0 : 1)} Mio. %`;
-  if (value >= 1e5) return `${num(value / 1e3, 0)} Tsd. %`;
-  return percent(value);
-}
-
 /** What the check of a card's pool put right (src/pool-check.ts), with what its source says. */
 function checkText(pool: FinderPool, source: string): string {
   const check = pool.check!;
@@ -254,158 +249,6 @@ function checkText(pool: FinderPool, source: string): string {
   return `Nachgeprüft: ${parts.join(', ') || 'Der Pool nimmt jetzt eine andere Gebühr'}. ${source} nennt ${percent(check.countedApy)}.`;
 }
 
-/**
- * The APR of a new position in a pool with a gauge by the width of its range (read from the chain): staked the
- * rewards, unstaked the fees, for a position of RANGE_APR_USD; and the number aero.xyz shows (the narrowest range).
- */
-function rangeAprBox(gauge: GaugeAprs, hour?: { hourUsd?: number; kept?: number }): HTMLElement {
-  const widths = gauge.ranges.map((range) => range.percent);
-  // PancakeSwap's MasterChef and Algebra's farms: "in the farm", and a farmed position keeps its fees
-  const chef = gauge.farm === 'masterchef';
-  const algebra = gauge.farm === 'algebra';
-  const keeps = chef || algebra;
-  const fables = gauge.farm === 'fables';
-  // no gauge read from the chain (Uniswap, Algebra, Pharaoh …): the fees and a source's rewards on the liquidity at the price
-  const plain = gauge.plain;
-  const row = (label: string, staked: boolean) =>
-    h(
-      'tr',
-      {},
-      h('th', {}, label),
-      ...widths.map((width) => h('td', {}, bigPercent(rangeApr(gauge, width, RANGE_APR_USD, staked)))),
-    );
-  // a farmed PancakeSwap position gets both: the CAKE and its fees; so does a position in a pool without a gauge
-  const both =
-    (keeps || plain !== undefined) && gauge.rewardsUsdYear !== undefined && gauge.feesUsdYear !== undefined
-      ? h(
-          'tr',
-          { class: 'range-apr-total' },
-          h('th', {}, 'Zusammen'),
-          ...widths.map((width) => {
-            const cake = rangeApr(gauge, width, RANGE_APR_USD, true);
-            const fees = rangeApr(gauge, width, RANGE_APR_USD, false);
-            return h('td', {}, h('strong', {}, bigPercent(cake !== undefined && fees !== undefined ? cake + fees : undefined)));
-          }),
-        )
-      : null;
-  // the fees of the last hour alone, below those of the day: some pools change their fee, and their trading comes in waves
-  const byHour = gauge.feesUsdYear !== undefined ? widths.map((width) => hourApr(gauge, width, RANGE_APR_USD, hour?.hourUsd, gauge.feeKept ?? hour?.kept)) : [];
-  const hourly = byHour.length && byHour.every((apr) => apr !== undefined) ? byHour : undefined;
-  const protocol = chef && gauge.lpFeeShare !== undefined && gauge.lpFeeShare < 1 ? Math.round((1 - gauge.lpFeeShare) * 100) : undefined;
-  return h(
-    'div',
-    { class: 'range-aprs' },
-    h('div', { class: 'range-aprs-head small' }, h('strong', {}, 'APR je Range'), h('span', { class: 'muted' }, ` · neue Position ${money(RANGE_APR_USD)}`)),
-    h(
-      'table',
-      { class: 'range-apr-table' },
-      h(
-        'thead',
-        {},
-        h('tr', {}, h('th', {}, ''), ...widths.map((width) => h('th', {}, `±${num(width)} %`))),
-        // Meteora: the bins the bot opens for each width (one bin is at least the bin step wide)
-        gauge.bins
-          ? h('tr', { class: 'range-apr-bins' }, h('th', {}, 'Bins'), ...gauge.bins.counts.map((count) => h('td', {}, num(count, 0))))
-          : null,
-      ),
-      h(
-        'tbody',
-        {},
-        gauge.rewardsUsdYear !== undefined || gauge.flatApr !== undefined
-          ? row(
-              plain === 'position'
-                ? gauge.reward
-                  ? `Rewards (${gauge.reward})`
-                  : 'Rewards'
-                : `${keeps || plain === 'farm' ? 'In der Farm' : 'Gestakt'} (${gauge.reward})`,
-              true,
-            )
-          : null,
-        gauge.feesUsdYear !== undefined ? row(keeps || plain ? 'Gebühren' : 'Ohne Staken', false) : null,
-        hourly
-          ? h('tr', { class: 'range-apr-hour' }, h('th', {}, 'Letzte Stunde'), ...hourly.map((apr) => h('td', {}, bigPercent(apr))))
-          : null,
-        both,
-      ),
-    ),
-    h(
-      'details',
-      { class: 'small muted range-aprs-note' },
-      h(
-        'summary',
-        {},
-        `${fables ? 'Die echte APR kann darunter liegen, auch 0' : 'Gilt nur, solange der Preis in der Range bleibt'}. ` +
-          (gauge.tick !== undefined && gauge.reward === 'AERO' ? `aero.xyz zeigt ${bigPercent(gauge.tick)} (engste Range, eine Tick-Spanne). ` : ''),
-      ),
-      hourly
-        ? 'Letzte Stunde: der Handel der letzten Stunde (DexScreener) mit der Gebühr und der Liquidität von jetzt, aufs Jahr gerechnet. Sie schwankt stark, ' +
-            'vor allem in Pools mit wechselnder Gebühr und nachts; für die Entscheidung zählt eher der ganze Tag. '
-        : '',
-      plain
-        ? (hasBooks(gauge)
-            ? 'Gebühren: was eine Position in der Range seit gestern wirklich bekommen hat (aus den Büchern des Pools auf der Chain, auf einen Tag gerechnet; ' +
-              'je breiter die Range, desto weniger je Dollar). Wie viel in den nächsten Stunden gehandelt wird, weiß niemand.'
-            : 'Die Gebühren der letzten 24 Stunden, geteilt mit der Liquidität, die gerade am Preis liegt ' +
-              '(von der Chain gelesen; je breiter die Range, desto mehr Liquidität teilt mit).') +
-            (gauge.bins
-              ? ` Meteora legt eine Position auf Bins von je ${num(gauge.bins.step / 100, 2)} %: die Zeile „Bins“ zeigt, wie viele der Bot für die Breite anlegt ` +
-                `(mindestens 3, höchstens 69), gerechnet ist mit genau diesen; die Liquidität am Preis ist der Median der fünf Bins um den Preis.`
-              : '') +
-            (gauge.rewardsUsdYear === undefined
-              ? ''
-              : plain === 'farm'
-                ? ` Die ${gauge.reward} laut DefiLlama bekommen Positionen in der Farm; gerechnet, als wäre die ganze Liquidität am Preis in der Farm (ist es weniger, gibt es mehr).`
-                : plain === 'gauge'
-                ? ` Die ${gauge.reward} laut DefiLlama bekommen gestakte Positionen; gerechnet, als wäre die ganze Liquidität am Preis gestakt (ist es weniger, gibt es mehr)` +
-                  (gauge.reward === 'HYBR' ? ', und mit 80 % je rHYBR, wie der Bot sie in HYBR einlöst.' : '.')
-                : gauge.rewardsFromChain
-                ? ` Die ${gauge.reward} des Gauges (Rate dieser Woche, von der Chain gelesen) bekommt jede Position in der Range, auch ohne Staken.${ramsesFeeNote(gauge.lpFeeShare)}`
-                : ` Die Rewards${gauge.reward ? ` (${gauge.reward})` : ''} laut ${gauge.reward === 'Merkl' ? 'Merkl' : 'DefiLlama'} auf die Liquidität am Preis verteilt (geschätzt).`)
-        : fables
-        ? 'Fables verteilt die FABLES einer Stunde nach dem Wert der gestakten Liquidität in der Range: jede Breite bekommt dieselbe APR, ' +
-            'solange der Preis in der Range bleibt (DefiLlama: Durchschnitt der Epoch). Höchstens so viel, wie die Gebühren der eigenen gestakten ' +
-            'Liquidität an Fee Credits bringen (Faktor nicht veröffentlicht): Die echte APR kann darunter liegen, auch 0. Gestakt gehen die ' +
-            'Gebühren an die Voter; ungestakt behält die Position ihre Gebühren.' +
-            (gauge.feesUsdYear !== undefined
-              ? ' „Ohne Staken“: Volumen der letzten 24 Stunden (DexScreener) mal der Gebühr der letzten Stunden, geteilt mit der ganzen Liquidität am Preis, ' +
-                'abzüglich 10 % Claim-Gebühr (bei neueren Pools oft 0 %).'
-              : ' Was sie gerade bringen, misst die App hier nicht.')
-        : chef
-        ? `${num(gauge.stakedShare * 100, 0)} % der Liquidität am Preis sind in der Farm. ` +
-            'In der Farm behält eine Position ihre Gebühren (sie kommen zu den CAKE dazu). Mit veCAKE-Boost gibt es bis zu doppelt so viel CAKE; die Zahlen rechnen ohne Boost.' +
-            (gauge.feesUsdYear !== undefined
-              ? ` Gebühren aus dem Volumen der letzten 24 Stunden${protocol !== undefined ? `, ohne den Anteil des Protokolls (${protocol} %)` : ''}.`
-              : '')
-        : algebra
-        ? `${num(gauge.stakedShare * 100, 0)} % der Liquidität am Preis sind in der Farm ` +
-            `(von der Chain gelesen). ${algebraFeeNote(gauge.lpFeeShare)}`
-        : `${num(gauge.stakedShare * 100, 0)} % der Liquidität am Preis sind gerade gestakt.` +
-            (gauge.usual
-              ? ' „Gestakt“ rechnet mit der Liquidität, die im Lauf der letzten 24 Stunden am Preis lag: Große Anleger verschieben ihre Ranges ständig, ein einzelner Augenblick sagt wenig.'
-              : '') +
-            (hasBooks(gauge) ? ' „Ohne Staken“: was eine ungestakte Position in der Range seit gestern wirklich bekommen hat (von der Chain gelesen).' : ''),
-      gauge.feesUsdYear === undefined && !fables && !plain && gauge.lpFeeShare !== 0
-        ? (keeps ? ' Die Gebühren misst die App hier nicht.' : ' Gebühren für ungestakte Positionen misst die App hier nicht.')
-        : '',
-    ),
-  );
-}
-/** The fees of the table come from the pool's own books of the last day (src/pool-books.ts). */
-const hasBooks = (gauge: GaugeAprs): boolean => gauge.ranges.some((range) => range.bookedApr !== undefined);
-
-/** Pharaoh, Ramses: what the positions get of the pool's swap fees (the rest goes to the voters). */
-function ramsesFeeNote(share: number | undefined): string {
-  if (share === undefined || share >= 1) return '';
-  if (share <= 0) return ' Alle Gebühren dieses Pools gehen an die Voter.';
-  return ` Von den Gebühren behält die Position ${num(share * 100, 0)} %, der Rest geht an die Voter; damit ist hier gerechnet.`;
-}
-
-/** Where the fees of an Algebra farm pool go: the share the liquidity keeps (the rest to the voters). */
-function algebraFeeNote(share: number | undefined): string {
-  if (share === undefined) return '';
-  if (share <= 0) return 'Alle Gebühren des Pools gehen an die Voter: Positionen verdienen nur die Rewards der Farm.';
-  return `In der Farm behält eine Position ihre Gebühren bis auf den Anteil der Voter (${num((1 - share) * 100, 0)} %).`;
-}
 const AERO_URL = 'https://aero.xyz';
 
 type Tab = 'start' | 'positionen' | 'dexe' | 'pools' | 'swap' | 'bots' | 'verlauf' | 'einstellungen';
@@ -979,7 +822,8 @@ export class AppUi {
           for (const pool of hooks.poolFinder.poolsWith(chainId, address)) {
             if (seen.has(pool.id)) continue;
             seen.add(pool.id);
-            pools.push(this.withTransferFee(pool));
+            // (put right by the readings, without pools whose hook rules them out, as in the pool finder)
+            pools.push(...this.rangeReader.checkedAll([pool]).map((read) => this.withTransferFee(read)));
           }
         }
         return pools;
@@ -987,7 +831,9 @@ export class AppUi {
       poolsShown: (pools) => {
         this.warmSolana(pools);
         this.warmTransferFees(pools);
+        this.wantRanges(pools);
       },
+      rangeAprs: (pool) => this.rangeAprsOf(pool),
       logoOf: (mint) => this.solanaView.positions.logoOf(mint),
       poolsLoading: () => hooks.poolFinder.state().loading,
       loadPools: () => hooks.poolFinder.refreshIfOlder(30 * 60_000),
@@ -1091,6 +937,12 @@ export class AppUi {
       secretField: (rows, placeholder, label) => secretField(rows, placeholder, label),
       staking: () => this.hooks.poolFinder.state().solStaking,
       poolHint: (ref, slotId) => this.solanaPoolHint(ref, slotId),
+      rangeStrip: (pool) => liveRangeStrip(this.rangeReader, pool),
+      rangeAprs: async (pool, usd) => {
+        await this.rangeReader.readNow(pool);
+        const gauge = this.rangeReader.gauge(pool);
+        return gauge && bestRangeAprs(gauge, usd)?.aprs;
+      },
       openSwap: (preset) => {
         // also from a dialog (the staking tokens)
         this.closeDialog(false);
@@ -2304,6 +2156,14 @@ export class AppUi {
         'section',
         { class: 'card swap-card' },
         h('p', { class: 'muted' }, purse.balances ? (purse.account.bot ? 'Kein Guthaben zum Tauschen auf den Chains der App.' : `Kein Guthaben zum Tauschen auf ${purse.account.name}.`) : this.balancesFailedAt > 0 && !this.balancesLoading ? 'Das Guthaben ist gerade nicht lesbar. Die App versucht es gleich wieder.' : 'Guthaben wird gelesen …'),
+        purse.balances
+          ? h(
+              'div',
+              { class: 'row' },
+              h('button', { type: 'button', class: 'primary', onclick: () => this.receiveDialog(purse.account.address, purse.account) }, 'Empfangen'),
+              purse.account.bot ? h('button', { type: 'button', class: 'secondary', onclick: () => this.openSwapTab('bridge') }, 'Zur Bridge') : null,
+            )
+          : null,
       );
     }
     const element = h('section', { class: 'card swap-card' }, purse.account.bot ? null : h('p', { class: 'small swap-from-account' }, `Von ${purse.account.name}`), ...form.content);
@@ -2331,7 +2191,7 @@ export class AppUi {
               'div',
               { class: 'event-main' },
               h('strong', {}, readableAmounts(tx.title)),
-              h('span', { class: 'small muted' }, [tx.detail, chainLabel(tx.chainId), dateTime(tx.at)].filter(Boolean).join(' · ')),
+              h('span', { class: 'small muted' }, dotted([tx.detail, chainLabel(tx.chainId), dateTime(tx.at)])),
             ),
           ),
         ),
@@ -2456,11 +2316,7 @@ export class AppUi {
     const finder = this.hooks.poolFinder;
     const state = finder.state();
     const filter = this.poolFilter;
-    const set = (patch: Partial<PoolFilter>) => {
-      Object.assign(filter, patch);
-      this.poolsShown = 25;
-      this.render(true);
-    };
+    const set = (patch: Partial<PoolFilter>) => this.setPoolFilter(patch);
     const refresh = refreshButton('Aktualisieren', state, () => void finder.refresh());
     // quick selections like on KyberSwap Earn: one at a time, a second tap shows all again
     const tagIcons: Record<PoolTag, IconName> = {
@@ -2510,7 +2366,7 @@ export class AppUi {
     const search = h('input', {
       type: 'search',
       class: 'pool-search',
-      placeholder: 'Token, DEX oder Chain',
+      placeholder: 'Token oder DEX',
       value: filter.query ?? '',
       autocomplete: 'off',
       autocapitalize: 'characters',
@@ -2537,18 +2393,13 @@ export class AppUi {
       clearTimeout(typing);
       if (search.value !== (filter.query ?? '')) applySearch();
     });
-    const chains = [...new Set(state.pools.map((pool) => pool.chain))].sort((a, b) => a.localeCompare(b));
-    const dexes = [...new Set(state.pools.map((pool) => pool.dex))].sort((a, b) => a.localeCompare(b));
+    // each choice names what the other one leaves: no DEX without a pool on the chosen chain, and the other way round
+    const names = (of: (pool: FinderPool) => string, kept: (pool: FinderPool) => boolean, chosen: string | undefined) =>
+      [...new Set([...(chosen ? [chosen] : []), ...state.pools.filter(kept).map(of)])].sort((a, b) => a.localeCompare(b));
+    const chains = names((pool) => pool.chain, (pool) => !filter.dex || pool.dex === filter.dex, filter.chain);
+    const dexes = names((pool) => pool.dex, (pool) => !filter.chain || pool.chain === filter.chain, filter.dex);
     const pickLogo = (logo: string | undefined, kind: 'dex' | undefined, fallback: IconName) => (logo ? inlineLogo(logo, kind) : icon(fallback));
-    const sortNames: Record<PoolSort, string> = {
-      score: 'Empfohlen (APR × TVL)',
-      apy: `APR (${WINDOW_NAMES[filter.window ?? '24h']})`,
-      apy30: 'APR Ø 30 Tage',
-      fees: 'nur Gebühren-APR',
-      tvl: 'TVL',
-      volume: 'Volumen 24 h',
-      earn: 'Gebühren in $ je Tag',
-    };
+    const sortNames = this.poolSortNames();
     // the sorts at hand, and the direction (a second tap on the active one turns it round, as does the button)
     const quickSorts: [PoolSort, string][] = [
       ['score', 'Empfohlen'],
@@ -2572,24 +2423,10 @@ export class AppUi {
     if (filter.window && filter.window !== '24h') active.push({ label: `APR über ${WINDOW_NAMES[filter.window]}`, clear: () => set({ window: '24h' }) });
     if (filter.minTvlUsd) active.push({ label: `TVL ab ${compactUsd(filter.minTvlUsd)}`, clear: () => set({ minTvlUsd: 0 }) });
     if (filter.tag) active.push({ label: filter.tag === 'favorites' ? 'Favoriten' : TAG_NAMES[filter.tag], clear: () => set({ tag: undefined }) });
-    if (filter.dex) active.push({ label: filter.dex, clear: () => set({ dex: undefined }) });
     if (filter.ascending) active.push({ label: 'Niedrig zuerst', clear: () => set({ ascending: false }) });
-    // the choice "score" is the default of the list: the pick shows it as not chosen
-    const sortChoices = (Object.entries(sortNames) as [string, string][]).map(([sort, name]): [string, string] => [sort === 'score' ? '' : sort, name.replace(' (APR × TVL)', '')]);
     const more = this.poolPanel.parts(
       active,
       tags,
-      h(
-        'div',
-        { class: 'finder-picks' },
-        finderPick(
-          'Protokoll',
-          pickLogo(filter.dex ? dexLogoUrl(filter.dex) : undefined, 'dex', 'layers'),
-          filter.dex ?? '',
-          [['', 'Alle DEXe'], ...dexes.map((dex): [string, string] => [dex, dex])],
-          (dex) => set({ dex: dex || undefined }),
-        ),
-      ),
       sorts,
       h('div', { class: 'window-pick' }, h('span', { class: 'small muted' }, 'APR über'), windows),
       h(
@@ -2614,13 +2451,19 @@ export class AppUi {
       h(
         'div',
         { class: 'finder-picks' },
-        finderPick('Reihenfolge', icon('sort'), current === 'score' ? '' : current, sortChoices, (sort) => set({ sort: (sort || 'score') as PoolSort, ascending: false })),
         finderPick(
           'Chain',
           pickLogo(filter.chain ? chainLogoUrl(filter.chain) : undefined, undefined, 'globe'),
           filter.chain ?? '',
           [['', 'Alle Chains'], ...chains.map((chain): [string, string] => [chain, chain])],
           (chain) => set({ chain: chain || undefined }),
+        ),
+        finderPick(
+          'DEX',
+          pickLogo(filter.dex ? dexLogoUrl(filter.dex) : undefined, 'dex', 'layers'),
+          filter.dex ?? '',
+          [['', 'Alle DEXe'], ...dexes.map((dex): [string, string] => [dex, dex])],
+          (dex) => set({ dex: dex || undefined }),
         ),
       ),
       more.chips,
@@ -2667,6 +2510,39 @@ export class AppUi {
     );
   }
 
+  private setPoolFilter(patch: Partial<PoolFilter>): void {
+    Object.assign(this.poolFilter, patch);
+    this.poolsShown = 25;
+    this.render(true);
+  }
+
+  private poolSortNames(): Record<PoolSort, string> {
+    return {
+      score: 'Empfohlen (APR × TVL)',
+      apy: `APR (${WINDOW_NAMES[this.poolFilter.window ?? '24h']})`,
+      apy30: 'APR Ø 30 Tage',
+      fees: 'nur Gebühren-APR',
+      tvl: 'TVL',
+      volume: 'Volumen 24 h',
+      earn: 'Gebühren in $ je Tag',
+    };
+  }
+
+  /** Has the liquidity at the price of these pools read, in the background (Solana's needs no EVM wallet). */
+  private wantRanges(pools: readonly FinderPool[]): void {
+    this.rangeReader.want(this.engine ? pools : pools.filter((pool) => pool.solana));
+  }
+
+  /** The APR by range of a pool as a card shows it: known, being read, not to be had just now, or never (undefined). */
+  private rangeAprsOf(pool: FinderPool): GaugeAprs | 'reading' | 'unread' | undefined {
+    const gauge = pool.gauge ?? this.rangeReader.gauge(pool);
+    if (gauge) return gauge;
+    if (this.rangeReader.pending(pool)) return 'reading';
+    // Aero's and up.'s numbers come from the chain with the list itself
+    if (pool.bot === 'aero' || pool.bot === 'up') return this.hooks.poolFinder.state().loading ? 'reading' : undefined;
+    return depthReadable(pool) && (this.engine || pool.solana) ? 'unread' : undefined;
+  }
+
   /** The ranked list of the pool finder (replaced on its own while the user types a search). */
   private poolResults(pools: readonly FinderPool[]): HTMLElement {
     const filter = this.poolFilter;
@@ -2696,11 +2572,18 @@ export class AppUi {
     // the APR by range of the cards on screen that have no gauge: their liquidity at the price, read in the background
     // (Solana's pools need no EVM wallet: the chain and Jupiter answer without one; their prices asked for together)
     this.warmSolana(shownPools);
-    this.rangeReader.want(this.engine ? shownPools : shownPools.filter((pool) => pool.solana));
+    this.wantRanges(shownPools);
     this.wantHours(shownPools);
     this.warmTransferFees(shownPools);
     append(list, shownPools.map((pool, index) => (index < 2 ? this.poolRow(pool) : later(() => this.poolRow(pool)))));
-    box.appendChild(h('p', { class: 'small muted pool-count' }, h('span', {}, `${num(ranked.length, 0)} ${ranked.length === 1 ? 'Pool' : 'Pools'}`), h('span', {}, `APR ${WINDOW_NAMES[filter.window ?? '24h']}`)));
+    const names = this.poolSortNames();
+    const sort = filter.sort ?? 'apy';
+    // (the choice "score" is the default of the list: the pick shows it as not chosen)
+    const sorts = (Object.entries(names) as [PoolSort, string][]).map(([key, name]): [string, string] => [key === 'score' ? '' : key, name.replace(' (APR × TVL)', '')]);
+    box.appendChild(listHead(`${num(ranked.length, 0)} ${ranked.length === 1 ? 'Pool' : 'Pools'}`, sort === 'score' ? '' : sort, sorts, (key) => this.setPoolFilter({ sort: (key || 'score') as PoolSort, ascending: false })));
+    box.appendChild(
+      h('p', { class: 'small muted list-legend' }, `±: APR je Range für neue ${num(RANGE_APR_USD, 0)} $, solange der Preis darin bleibt. Pool-Schnitt: APR ${WINDOW_NAMES[filter.window ?? '24h']} über alle Positionen.`),
+    );
     box.appendChild(list);
     if (ranked.length > this.poolsShown) {
       box.appendChild(
@@ -2906,9 +2789,9 @@ export class AppUi {
     );
     const distorted = meanDistorted(pool);
     const more = moreSection(`pool-${pool.id}`, () => [
+      rangeBox(),
       split,
       check && !emptied ? h('p', { class: 'small pool-check muted' }, glue(checkText(pool, SOURCE_NAMES[sources[0]!]))) : null,
-      rangeBox(),
       h(
         'div',
         { class: 'pool-stats' },
@@ -2964,12 +2847,13 @@ export class AppUi {
             'div',
             { class: 'pool-venue small muted' },
             inlineLogo(dexLogoUrl(pool.dex, pool.project), 'dex', pool.dex),
-            h('span', { class: 'pool-venue-text' }, `${compactUsd(pool.tvlUsd)} · ${pool.bot ? dexInfo(pool.bot).name : pool.dex} · ${pool.chain}`),
+            h('span', { class: 'pool-venue-text' }, `${pool.bot ? dexInfo(pool.bot).name : pool.dex} · ${pool.chain}`),
           ),
         ),
         h(
           'div',
           { class: 'pool-apr' },
+          h('span', { class: 'small muted' }, 'Pool-Schnitt'),
           h('strong', { class: emptied ? 'gone' : 'good' }, emptied ? h('s', { 'aria-label': `${percent(apr)}, gilt nicht mehr` }, percent(apr)) : percent(apr)),
           // (the head of the list names the window; said here where this pool's number is another)
           emptied
@@ -2991,6 +2875,8 @@ export class AppUi {
         ? h('p', { class: 'small warning pool-note' }, isGamble(pool) ? 'Gamble: sehr hohes Risiko, die APR kann morgen weg sein' : 'Ø 30 Tage verzerrt, zählt nicht')
         : null,
       more.body,
+      // the closed card: what a position gets by its range (the opened one has the table instead, see the CSS)
+      rangeStrip(this.rangeAprsOf(pool), FINDER_RANGES, pool.tvlUsd),
     );
   }
 
@@ -3088,12 +2974,12 @@ export class AppUi {
     const kind = entry.staking ? 'stake' : entry.kind;
     const sign: IconName = entry.staking ? (entry.staking === 'gestaked' ? 'lock' : 'unlock') : HISTORY_ICONS[entry.kind];
     const ids = entry.kind === 'rebalance' ? `#${positionLabel(entry.oldTokenId)} → #${positionLabel(entry.newTokenId)}` : `#${positionLabel(entry.newTokenId)}`;
-    const range = entry.kind === 'rebalance' && entry.priceLower !== undefined ? ` · ${price(entry.priceLower)} – ${price(entry.priceUpper)}` : '';
+    const range = entry.kind === 'rebalance' && entry.priceLower !== undefined ? `${price(entry.priceLower)}\u00a0–\u00a0${price(entry.priceUpper)}` : '';
     return eventLine({
       icon: sign,
       kind,
-      title: [`${operationLabel(entry)}${entry.manual && !entry.staking ? ' (von Hand)' : ''}`, pairName ? h('span', { class: 'muted' }, ` · ${pairName}`) : null],
-      sub: [`${chainName} · ${ids}${range}${entry.elsewhere ? ' · außerhalb dieser App' : ''}${ended ? ' · beendet' : ''}`],
+      title: [`${operationLabel(entry)}${entry.manual && !entry.staking ? ' (von Hand)' : ''}`],
+      sub: [dotted([pairName, ids, chainName, range, entry.elsewhere ? 'außerhalb dieser App' : '', ended ? 'beendet' : ''])],
       when: dateTime(entry.at),
     });
   }
@@ -4038,7 +3924,7 @@ export class AppUi {
         'span',
         { class: 'tx-main' },
         h('strong', {}, readableAmounts(tx.title)),
-        h('span', { class: 'small muted' }, [tx.detail, chainLabel(tx.chainId), relative(tx.at)].filter(Boolean).join(' · ')),
+        h('span', { class: 'small muted' }, dotted([tx.detail, chainLabel(tx.chainId), relative(tx.at)])),
       ),
       state,
       // one that waits: again with higher fees, or taken back
@@ -4632,7 +4518,7 @@ export class AppUi {
           'div',
           { class: 'swap-box pay' },
           h('div', { class: 'swap-box-head' }, h('span', {}, 'Du zahlst'), h('span', { class: 'swap-box-side' }, balanceText, max)),
-          h('div', { class: 'swap-box-main' }, amountInput, h('span', { class: 'swap-token' }, payLogo, paySymbol, icon('down'), from)),
+          h('div', { class: 'swap-box-main' }, amountInput, h('span', { class: 'swap-token' }, payLogo, paySymbol, icon('unfold'), from)),
           h('div', { class: 'swap-box-foot' }, payUsd, payChain),
         ),
         h('div', { class: 'swap-flip-row' }, flip),
@@ -4640,7 +4526,7 @@ export class AppUi {
           'div',
           { class: 'swap-box get' },
           h('div', { class: 'swap-box-head' }, h('span', {}, 'Du bekommst'), h('span', { class: 'swap-box-side muted' }, 'bester Weg, automatisch')),
-          h('div', { class: 'swap-box-main' }, out, h('span', { class: 'swap-token picks' }, getLogo, getSymbol, icon('down'), to, pickButton)),
+          h('div', { class: 'swap-box-main' }, out, h('span', { class: 'swap-token picks' }, getLogo, getSymbol, icon('unfold'), to, pickButton)),
           h('div', { class: 'swap-box-foot' }, outUsd),
         ),
         customField,
@@ -4751,15 +4637,28 @@ export class AppUi {
     const payToken = h('select', { 'aria-label': 'Mit Token bezahlen' });
     const payAmount = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0', 'aria-label': 'Betrag des anderen Tokens', autocomplete: 'off' });
     let payChoices: WalletToken[] = [];
-    const showExpected = () => {
-      expected.textContent = '';
-      // a pool without a gauge: the table the finder read from the liquidity at the price
-      const gauge = pool.gauge ?? this.rangeReader.gauge(pool);
-      if (!gauge || !info) return;
+    // a pool without a gauge: the table the finder read from the liquidity at the price
+    const gaugeNow = () => pool.gauge ?? this.rangeReader.gauge(pool);
+    const sizeNow = () => {
       const v0 = typedValue(amount0.value) ?? 0;
       const v1 = typedValue(amount1.value) ?? 0;
-      const usd = info.usd0 !== undefined && info.usd1 !== undefined ? v0 * info.usd0 + v1 * info.usd1 : 0;
-      const size = usd > 0 ? usd : RANGE_APR_USD;
+      const usd = info?.usd0 !== undefined && info.usd1 !== undefined ? v0 * info.usd0 + v1 * info.usd1 : 0;
+      return usd > 0 ? usd : RANGE_APR_USD;
+    };
+    /** What a position of this size gets at a width, the way it is held: fees, rewards or both. */
+    const aprAt = (width: number): number | undefined => {
+      const gauge = gaugeNow();
+      if (!gauge) return undefined;
+      const fees = rangeApr(gauge, width, sizeNow(), false);
+      const rewards = rangeApr(gauge, width, sizeNow(), true);
+      if (gauge.plain || (stake.checked && farmKeepsFees(gauge))) return fees === undefined && rewards === undefined ? undefined : (fees ?? 0) + (rewards ?? 0);
+      return stake.checked ? rewards : fees;
+    };
+    const showExpected = () => {
+      expected.textContent = '';
+      const gauge = gaugeNow();
+      if (!gauge || !info) return;
+      const size = sizeNow();
       if (gauge.plain) {
         const fees = rangeApr(gauge, range, size, false);
         const rewards = rangeApr(gauge, range, size, true);
@@ -4773,19 +4672,22 @@ export class AppUi {
           `für ${money(size)}, solange der Preis in der Range bleibt (${hasBooks(gauge) ? 'nach den Büchern des Pools seit gestern' : 'Gebühren des letzten Tages und Liquidität am Preis von jetzt'}).`;
         return;
       }
-      const apr = rangeApr(gauge, range, size, stake.checked);
+      const apr = aprAt(range);
       if (apr === undefined) return;
+      // (a farm leaves the position its fees: both together, as on the card of the pool)
+      const farmed = stake.checked && farmKeepsFees(gauge);
+      const fees = farmed ? rangeApr(gauge, range, size, false) : undefined;
       expected.textContent =
-        `Erwartete APR bei ±${num(range)} % ${stake.checked ? `${farmKeepsFees(gauge) ? 'in der Farm' : 'gestakt'} (${gauge.reward})` : 'ohne Staken (Gebühren)'}: ${bigPercent(apr)} ` +
+        `Erwartete APR bei ±${num(range)} % ${stake.checked ? `${farmed ? 'in der Farm' : 'gestakt'} (${gauge.reward}${fees ? ' + Gebühren' : ''})` : 'ohne Staken (Gebühren)'}: ${bigPercent(apr)} ` +
         `für ${money(size)}, solange der Preis in der Range bleibt (${gauge.usual || (!stake.checked && hasBooks(gauge)) ? 'nach den letzten 24 Stunden gerechnet' : 'Ertrag und Liquidität von jetzt'})` +
-        (stake.checked && farmKeepsFees(gauge) && gauge.lpFeeShare !== 0
-          ? '; dazu kommen die Gebühren.'
+        (farmed && gauge.lpFeeShare !== 0
+          ? fees === undefined ? '; dazu kommen die Gebühren.' : '.'
           : stake.checked && gauge.farm === 'fables'
             ? '; Durchschnitt der Epoch laut DefiLlama, gedeckelt durch die Fee Credits der eigenen Gebühren (kann weniger sein, auch 0).'
             : '.');
     };
     const showValue = () => {
-      showExpected();
+      drawChips();
       message.textContent = amountHint(amount0.value) || amountHint(amount1.value);
       if (!info || info.usd0 === undefined || info.usd1 === undefined) return;
       const v0 = typedValue(amount0.value) ?? 0;
@@ -4793,34 +4695,25 @@ export class AppUi {
       value.textContent = message.textContent ? '' : `Einsatz ≈ ${money(v0 * info.usd0 + v1 * info.usd1)}`;
     };
     for (const input of [amount0, amount1]) input.addEventListener('input', showValue);
-    stake.addEventListener('change', showExpected);
-    const chips = h('div', { class: 'chips' });
+    stake.addEventListener('change', () => drawChips());
+    const chips = h('div', { class: 'chips range-chips', role: 'group', 'aria-label': 'Range' });
     const drawChips = () => {
       showExpected();
-      clear(chips);
-      for (const p of RANGE_CHIPS) {
-        chips.appendChild(
-          h(
-            'button',
-            {
-              type: 'button',
-              class: `chip${p === range ? ' selected' : ''}`,
-              onclick: () => {
-                range = p;
-                rangeInput.value = numInput(p);
-                drawChips();
-              },
-            },
-            `±${num(p)} %`,
-          ),
-        );
-      }
+      chips.replaceChildren(
+        ...rangeChoice(RANGE_CHIPS, range, aprAt, !gaugeNow() && this.rangeReader.pending(pool), (width) => {
+          range = width;
+          rangeInput.value = numInput(width);
+          drawChips();
+        }),
+      );
     };
     rangeInput.addEventListener('input', () => {
       range = parseNumber(rangeInput.value);
       drawChips();
     });
     drawChips();
+    // (opened before the liquidity at the price was read, or long after: the numbers follow)
+    if (!pool.gauge && depthReadable(pool)) void this.rangeReader.readNow(pool).then(() => drawChips());
     const tokenField = (input: HTMLInputElement, token: TokenRef, balance: bigint) => {
       const { symbol, decimals } = token;
       return h(
@@ -5390,12 +5283,19 @@ export class AppUi {
   }
 
   /** Choice of the DEX in the tab "DEXe": a grid of tiles with logo, name, chains and the own positions there. */
+  private pickDex(dex: DexId | SolanaDex): void {
+    this.otherDex = dex;
+    this.render(true);
+    // its card lies below all the tiles: without this, a tap seemed to do nothing (at once: a redraw stops a glide)
+    this.main.querySelector('.dex-detail')?.scrollIntoView({ block: 'start' });
+  }
+
   private dexPicker(slots: readonly SlotStatus[]): HTMLElement {
     const grid = h('div', { class: 'dex-grid dex-picker', role: 'group', 'aria-label': 'DEX' });
     for (const dex of ['aero', ...OTHER_DEX_IDS] as DexId[]) {
       const info = dexInfo(dex);
       const count = slots.filter((slot) => slotDex(slot.settings) === dex).length;
-      const chains = dexChainIds(this.hooks.settings, dex, this.hooks.contracts).length;
+      const chains = dexChainIds(this.hooks.settings, dex, this.hooks.contracts);
       const logo = dexLogoUrl(dex);
       grid.appendChild(
         h(
@@ -5405,14 +5305,11 @@ export class AppUi {
             class: `dex-tile${dex === this.otherDex ? ' active' : ''}`,
             'aria-label': info.name,
             'aria-pressed': String(dex === this.otherDex),
-            onclick: () => {
-              this.otherDex = dex;
-              this.render(true);
-            },
+            onclick: () => this.pickDex(dex),
           },
           h('span', { class: 'dex-tile-logo' }, inlineLogo(logo, 'dex', info.name)),
           h('span', { class: 'dex-tile-name' }, info.name),
-          h('span', { class: 'dex-tile-sub' }, `${chains} ${chains === 1 ? 'Chain' : 'Chains'}`),
+          h('span', { class: 'dex-tile-sub' }, chains.length === 1 ? chainLabel(chains[0]!) : `${chains.length} Chains`),
           count ? h('span', { class: 'dex-tile-count', title: `${count} ${count === 1 ? 'Position' : 'Positionen'}` }, String(count)) : null,
         ),
       );
@@ -5429,10 +5326,7 @@ export class AppUi {
             class: `dex-tile solana-dex-tile${dex === this.otherDex ? ' active' : ''}`,
             'aria-label': SOLANA_DEX_NAMES[dex],
             'aria-pressed': String(dex === this.otherDex),
-            onclick: () => {
-              this.otherDex = dex;
-              this.render(true);
-            },
+            onclick: () => this.pickDex(dex),
           },
           h('span', { class: 'dex-tile-logo' }, inlineLogo(logo, 'dex', SOLANA_DEX_NAMES[dex])),
           h('span', { class: 'dex-tile-name' }, SOLANA_DEX_NAMES[dex]),
@@ -5462,7 +5356,7 @@ export class AppUi {
         h('button', { type: 'button', class: 'primary', onclick: () => this.openPage(info.url) }, 'Öffnen', icon('external')),
       ),
       h('div', { class: 'dex-chains' }, h('span', { class: 'chain-chip' }, inlineLogo(chainLogoUrl('solana')), 'Solana')),
-      h('div', { class: 'dex-features' }, ...info.features.map((feature, index) => h('span', { class: `badge${index === 0 ? ' ok' : ''}` }, feature))),
+      h('div', { class: 'dex-features' }, ...info.features.map((feature) => h('span', { class: 'badge' }, feature))),
       h(
         'p',
         { class: 'small muted' },
@@ -5470,7 +5364,6 @@ export class AppUi {
           ? `Deine ${name}-Positionen stehen im Reiter „Positionen“.`
           : `Lege eine ${name}-Position aus dem Pool-Finder an (Chain „Solana“, „Im Bot anlegen“) oder füge unten eine bestehende über ihre Adresse hinzu. Sie erscheint im Reiter „Positionen“; der Bot beobachtet sie oder rebalanced und compoundet sie automatisch.`,
       ),
-      h('p', { class: 'small muted' }, info.text),
       h(
         'div',
         { class: 'dex-actions' },
@@ -5490,6 +5383,7 @@ export class AppUi {
         ),
         positions ? h('button', { type: 'button', class: 'secondary', onclick: () => this.showTab('positionen') }, icon('drop'), `Deine Positionen (${positions})`) : null,
       ),
+      h('details', { class: 'dex-about' }, h('summary', {}, `So arbeitet eine Position auf ${name}`), h('p', { class: 'small muted' }, info.text)),
     );
   }
 
@@ -5653,7 +5547,7 @@ export class AppUi {
         { class: 'dex-chains' },
         ...chainIds.map((id) => h('span', { class: 'chain-chip' }, inlineLogo(chainLogoUrl(id)), chainLabel(id))),
       ),
-      h('div', { class: 'dex-features' }, ...this.dexFeatures(dex).map((feature, index) => h('span', { class: `badge${index === 0 ? ' ok' : ''}` }, feature))),
+      h('div', { class: 'dex-features' }, ...this.dexFeatures(dex).map((feature) => h('span', { class: 'badge' }, feature))),
       h(
         'p',
         { class: 'small muted' },
@@ -5663,7 +5557,6 @@ export class AppUi {
             ? 'Lege deine Position im Browser der App auf aero.xyz an (Base und alle anderen Aero-Chains) oder direkt aus dem Pool-Finder. Sie erscheint danach im Reiter „Positionen“, und du stellst ein, wie der Bot sie verwaltet.'
             : `Lege im Browser der App auf ${host} eine ${info.name}-Position an oder direkt aus dem Pool-Finder. Sie erscheint danach im Reiter „Positionen“, und der Bot rebalanced und compoundet sie wie bei Aero.`,
       ),
-      h('p', { class: 'small muted' }, this.dexText(dex)),
       h(
         'div',
         { class: 'dex-actions' },
@@ -5686,6 +5579,7 @@ export class AppUi {
           ? h('button', { type: 'button', class: 'secondary', onclick: () => this.showTab('positionen') }, icon('drop'), `Deine Positionen (${positions})`)
           : null,
       ),
+      h('details', { class: 'dex-about' }, h('summary', {}, `So verdient eine Position auf ${info.name}`), h('p', { class: 'small muted' }, this.dexText(dex))),
     );
   }
 
@@ -5718,13 +5612,8 @@ export class AppUi {
       );
     }
     const WIDTH = 1.5;
-    const aprOf = (pool: FinderPool): number | undefined => {
-      const gauge = pool.gauge!;
-      const staked = rangeApr(gauge, WIDTH, RANGE_APR_USD, true);
-      if (staked === undefined) return undefined;
-      // a farmed position keeps its fees, a position in Aero's gauge gives them up
-      return farmKeepsFees(gauge) ? staked + (rangeApr(gauge, WIDTH, RANGE_APR_USD, false) ?? 0) : staked;
-    };
+    // (as the strip of the row says it)
+    const aprOf = (pool: FinderPool): number | undefined => bestRangeAprs(pool.gauge!, RANGE_APR_USD)?.aprs.find(({ percent }) => percent === WIDTH)?.apr;
     const perDay = pools.reduce((sum, pool) => sum + (pool.gauge!.rewardsUsdYear ?? 0) / 365, 0);
     const chains = [...new Set(pools.map((pool) => pool.chainId!).filter(Boolean))];
     // the farms of the Algebra DEXes are small: from 10,000 $ on
@@ -5756,12 +5645,12 @@ export class AppUi {
             h(
               'p',
               { class: 'small muted' },
-              `Beste APR einer neuen Position (${money(RANGE_APR_USD)}, ±${num(WIDTH)} %, ab ${compactUsd(MIN_TVL)} TVL)${chef ? `: ${reward} in der Farm und die Gebühren` : `: ${reward} gestakt`}`,
+              `Beste APR je Range einer neuen Position über ${num(RANGE_APR_USD, 0)} $, sortiert nach ±${num(WIDTH)} % (Pools ab ${compactUsd(MIN_TVL)})`,
             ),
             h(
               'ol',
               { class: 'dex-farm-list' },
-              ...best.map(({ pool, apr }) =>
+              ...best.map(({ pool }) =>
                 h(
                   'li',
                   { class: 'dex-farm' },
@@ -5770,15 +5659,15 @@ export class AppUi {
                     'span',
                     { class: 'dex-farm-name' },
                     h('strong', {}, pool.pair),
-                    h('span', { class: 'small muted' }, [feePill(pool), chainLabel(pool.chainId!), `TVL ${compactUsd(pool.tvlUsd)}`].filter(Boolean).join(' · ')),
+                    h('span', { class: 'small muted' }, [feePill(pool), chainLabel(pool.chainId!)].filter(Boolean).join(' · ')),
                   ),
-                  h('strong', { class: 'dex-farm-apr' }, bigPercent(apr)),
                   h(
                     'button',
                     { type: 'button', class: 'primary small-button create-position', onclick: () => this.createFromFinder(pool) },
                     icon('plus'),
                     'Anlegen',
                   ),
+                  rangeStrip(pool.gauge, FINDER_RANGES, pool.tvlUsd),
                 ),
               ),
             ),
@@ -6969,7 +6858,7 @@ export class AppUi {
               type: 'button',
               class: 'link small',
               onclick: () => {
-                this.poolFilter = { ...this.poolFilter, group: 'all', chain: better.chain, query: better.pair.replace('/', ' '), sort: 'apy30', ascending: false };
+                this.poolFilter = { ...this.poolFilter, group: 'all', chain: better.chain, dex: undefined, tag: undefined, query: better.pair.replace('/', ' '), sort: 'apy30', ascending: false };
                 this.showTab('pools');
               },
             },
@@ -7052,7 +6941,7 @@ export class AppUi {
               type: 'button',
               class: 'link small',
               onclick: () => {
-                this.poolFilter = { ...this.poolFilter, group: 'all', chain: better.chain, query: better.pair.replace('/', ' '), sort: 'apy30', ascending: false };
+                this.poolFilter = { ...this.poolFilter, group: 'all', chain: better.chain, dex: undefined, tag: undefined, query: better.pair.replace('/', ' '), sort: 'apy30', ascending: false };
                 this.showTab('pools');
               },
             },

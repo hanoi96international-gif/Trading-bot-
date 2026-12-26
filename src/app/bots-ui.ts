@@ -70,7 +70,7 @@ import { type SolanaPoolRef, betterSolanaPool, comparableApy, poolVenue, solanaP
 import { SWITCH_DEFAULT_ADVANTAGE, SWITCH_MIN_TVL_USD, chooseSwitch } from '../pool-switch.ts';
 import type { BotRunner } from './bot-runner.ts';
 import { countdownText, exactWhenText, whenText } from './bot-runner.ts';
-import { type Child, append, compactUsd, exactInput, glue, h, money, num, pageScroller, parseNumber, relative, shortAddress } from './dom.ts';
+import { type Child, append, compactUsd, dotted, exactInput, glue, h, money, num, pageScroller, parseNumber, relative, shortAddress } from './dom.ts';
 import { typedAmount, typedNumber } from '../numbers.ts';
 import { signed } from '../signed.ts';
 import { later } from './stages.ts';
@@ -937,7 +937,7 @@ export class BotsView {
             h(
               'span',
               { class: 'small muted' },
-              [relative(entry.at), entry.usd !== undefined ? dollarText(entry.usd) : '', entry.test ? (entry.paper ? 'Papier, nichts gesendet' : 'Test, nichts gesendet') : ''].filter(Boolean).join(' · '),
+              dotted([relative(entry.at), entry.usd !== undefined ? dollarText(entry.usd) : '', entry.test && (entry.paper ? 'Papier, nichts gesendet' : 'Test, nichts gesendet')]),
             ),
           ),
           explorer

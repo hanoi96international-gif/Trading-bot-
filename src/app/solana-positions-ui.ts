@@ -1,12 +1,12 @@
 // Solana positions on the page: a section in the tab "Positionen" (cards with value, range, earnings and the
 // buttons; adding by address or by searching the wallet) and the dialogs to open a position in a pool of Orca or
 // Raydium (from the ETF tab: "Pools auf Solana").
-import type { SolanaPoolRef } from '../pools.ts';
+import type { FinderPool, SolanaPoolRef } from '../pools.ts';
 import { emptiedWarning, isOffMarket, offMarketWarning } from '../pool-health.ts';
 import { formatUnits } from 'ethers';
 import { NATIVE_SOL, WSOL_MINT } from '../solana/programs.ts';
 import { knownPair } from '../state.ts';
-import { type Child, amount as amountText, clear, clock, compactUsd, dateTime, h, money, num, numInput, parseNumber, percent, price as priceText, relative, shortAddress, time } from './dom.ts';
+import { type Child, amount as amountText, clear, clock, compactUsd, dateTime, dotted, h, money, num, numInput, parseNumber, percent, price as priceText, relative, shortAddress, time } from './dom.ts';
 import { typedValue } from '../numbers.ts';
 import { type IconName, icon } from './icons.ts';
 import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos } from './logos.ts';
@@ -41,6 +41,7 @@ import {
   valueParts,
   widthText,
 } from './position-card.ts';
+import { rangeChoice } from './range-apr-ui.ts';
 import {
   DEFAULT_RANGE_PERCENT,
   DEX_NAMES,
@@ -117,9 +118,40 @@ export interface SolanaPositionsUiHooks {
   errorText(error: unknown): string;
   /** A pool of the same pair that paid clearly more, as a hint for the card. */
   poolHint?(ref: SolanaPoolRef, slotId: string): HTMLElement | null;
+  /** The APR by range of a pool of an offer; it fills itself once the pool is read. */
+  rangeStrip?(pool: FinderPool): HTMLElement;
+  /** The same numbers for the buttons of the form, for this much money; read first if they were not. */
+  rangeAprs?(pool: FinderPool, usd: number): Promise<{ percent: number; apr: number | undefined }[] | undefined>;
 }
 
 /** An amount as wallets show it: `multiplier` is the factor of a scaled Token-2022 mint (xStocks), else 1. */
+/** An offer as the finder knows its pools, for the APR by range. */
+function offerPool(offer: SolanaPoolOffer): FinderPool {
+  const ofFees = offer.feesUsd1d !== undefined && offer.tvlUsd > 0 ? (offer.feesUsd1d * 36_500) / offer.tvlUsd : undefined;
+  const apy = offer.apr ?? ofFees ?? 0;
+  return {
+    id: `solana|${offer.dex}|${offer.address}`,
+    chain: 'Solana',
+    project: offer.dex,
+    dex: DEX_NAMES[offer.dex],
+    pair: `${offer.symbolA}/${offer.symbolB}`,
+    tokens: [offer.mintA, offer.mintB],
+    categories: [],
+    kind: '',
+    solana: offer.dex,
+    address: offer.address,
+    fee: offer.feeRate,
+    ...(offer.binStep !== undefined ? { poolMeta: `binStep ${offer.binStep}` } : {}),
+    tvlUsd: offer.tvlUsd,
+    apy,
+    apyBase: ofFees ?? apy,
+    ...(ofFees !== undefined ? { apyReward: Math.max(0, apy - ofFees) } : {}),
+    ...(offer.feesUsd1d !== undefined ? { feesUsd1d: offer.feesUsd1d } : {}),
+    ...(offer.volumeUsd1d !== undefined ? { volumeUsd1d: offer.volumeUsd1d } : {}),
+    url: '',
+  };
+}
+
 function units(value: bigint, decimals: number, multiplier = 1): string {
   return amountText(Number(formatUnits(value, decimals)) * multiplier);
 }
@@ -391,8 +423,8 @@ export class SolanaPositionsView {
             return eventLine({
               icon: name,
               kind,
-              title: [title, pair ? h('span', { class: 'muted' }, ` · ${pair}`) : null],
-              sub: [`Solana · ${DEX_NAMES[slot.dex]}`],
+              title: [title],
+              sub: [dotted([pair, DEX_NAMES[slot.dex], 'Solana'])],
               when: dateTime(entry.at),
             });
           },
@@ -982,7 +1014,8 @@ export class SolanaPositionsView {
     return h(
       'section',
       { class: 'card solana-add' },
-      h('p', { class: 'small muted' }, 'Positionen auf Orca (Whirlpools), Raydium (CLMM) und Meteora (DLMM). Neue legst du unter Finden → ETFs, Aktien an („Pools auf Solana“) oder hier über die Adresse einer bestehenden.'),
+      h('h2', {}, 'Vorhandene Position hinzufügen'),
+      h('p', { class: 'small muted' }, 'Von Orca (Whirlpools), Raydium (CLMM) oder Meteora (DLMM), über ihre Adresse. Eine neue legst du unter Finden an, bei Pools oder bei ETFs, Aktien („Pools auf Solana“).'),
       h('div', { class: 'row' }, input, h('button', { type: 'button', class: 'secondary', onclick: () => void add() }, 'Hinzufügen')),
       h('button', { type: 'button', class: 'link search-solana-positions', onclick: () => void search() }, 'Positionen der Solana-Wallet suchen'),
     );
@@ -1066,18 +1099,23 @@ export class SolanaPositionsView {
   /** `chosen`: the pool of the finder's card, with what the card says of it. */
   private poolRow(pool: SolanaPoolOffer, chosen?: PoolCard): HTMLElement {
     const emptied = emptiedWarning(heldUsd(pool), chosen?.countedUsd);
+    const strip = pool.unpriced ? undefined : this.hooks.rangeStrip?.(offerPool(pool));
     return h(
       'div',
       { class: chosen ? 'solana-pool chosen' : 'solana-pool' },
       h(
         'div',
-        {},
-        h('strong', {}, `${pool.symbolA}/${pool.symbolB}`),
-        h('span', { class: 'small muted' }, ` · ${DEX_NAMES[pool.dex]} · ${(pool.feeRate / 10_000).toLocaleString('de-DE', { maximumFractionDigits: 3 })} %`),
-        h('p', { class: 'small' }, pool.unpriced ? 'TVL unbekannt (kein Preis für die Token)' : `TVL ${compactUsd(pool.tvlUsd)}`, pool.apr !== undefined ? ` · APR 24 h ${pool.apr.toLocaleString('de-DE', { maximumFractionDigits: 1 })} %` : ''),
-        emptied ? h('p', { class: 'small warning' }, `⚠ ${emptied}`) : null,
+        { class: 'solana-pool-head' },
+        h(
+          'div',
+          {},
+          h('strong', {}, `${pool.symbolA}/${pool.symbolB}`),
+          h('p', { class: 'small muted' }, dotted([DEX_NAMES[pool.dex], `${(pool.feeRate / 10_000).toLocaleString('de-DE', { maximumFractionDigits: 3 })}\u00a0%`, pool.apr !== undefined && `Pool-Schnitt ${percent(pool.apr)}`])),
+        ),
+        h('button', { type: 'button', class: 'primary small-button', 'aria-label': `In ${pool.symbolA}/${pool.symbolB} (${DEX_NAMES[pool.dex]}) anlegen`, onclick: () => this.createDialog(pool, chosen) }, 'Anlegen'),
       ),
-      h('button', { type: 'button', class: 'primary small-button', 'aria-label': `In ${pool.symbolA}/${pool.symbolB} (${DEX_NAMES[pool.dex]}) anlegen`, onclick: () => this.createDialog(pool, chosen) }, 'Anlegen'),
+      strip ?? h('p', { class: 'small muted' }, pool.unpriced ? 'TVL unbekannt (kein Preis für die Token)' : `TVL ${compactUsd(pool.tvlUsd)}`),
+      emptied ? h('p', { class: 'small warning' }, `⚠ ${emptied}`) : null,
     );
   }
 
@@ -1309,10 +1347,25 @@ export class SolanaPositionsView {
     };
     let aprAsked = 0;
     let aprTimer: ReturnType<typeof setTimeout> | undefined;
+    // the APR of each width on its button, as on the card of the pool
+    let aprs = new Map<number, number | undefined>();
+    let aprsRead = !this.hooks.rangeAprs || Boolean(pool.unpriced);
+    const showAprs = (usd: number) => {
+      if (!this.hooks.rangeAprs || pool.unpriced) return;
+      void this.hooks
+        .rangeAprs(offerPool(pool), usd)
+        .catch(() => undefined)
+        .then((list) => {
+          aprsRead = true;
+          aprs = new Map(list?.map(({ percent: width, apr }) => [width, apr]));
+          drawChips();
+        });
+    };
     const showExpected = () => {
       const ask = ++aprAsked;
       clearTimeout(aprTimer);
       const usd = depositUsd() || DEFAULT_APR_USD;
+      showAprs(usd);
       if (!autoRange && !validRange()) {
         expected.textContent = '';
         return;
@@ -1371,30 +1424,20 @@ export class SolanaPositionsView {
           });
       }, wait);
     };
-    const chips = h('div', { class: 'chips solana-range-chips', role: 'group', 'aria-label': 'Range' });
+    const chips = h('div', { class: 'chips range-chips solana-range-chips', role: 'group', 'aria-label': 'Range' });
     const drawChips = () => {
       chips.replaceChildren(
-        ...RANGE_CHIPS.map((value) =>
-          h(
-            'button',
-            {
-              type: 'button',
-              class: `chip${!autoRange && value === range ? ' selected' : ''}`,
-              onclick: () => {
-                range = value;
-                autoRange = false;
-                rangeInput.value = numInput(value);
-                changed(0);
-              },
-            },
-            percentLabel(value),
-          ),
-        ),
+        ...rangeChoice(RANGE_CHIPS, autoRange ? undefined : range, (width) => aprs.get(width), !aprsRead, (width) => {
+          range = width;
+          autoRange = false;
+          rangeInput.value = numInput(width);
+          changed(0);
+        }),
         h(
           'button',
           {
             type: 'button',
-            class: `chip${autoRange ? ' selected' : ''}`,
+            class: `chip range-auto${autoRange ? ' selected' : ''}`,
             onclick: () => {
               autoRange = true;
               changed(0);

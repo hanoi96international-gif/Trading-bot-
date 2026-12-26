@@ -75,6 +75,7 @@ import { exactInput, type Child, compactUsd, dateTime, h, money } from './dom.ts
 import type { LogBuffer } from './engine.ts';
 import type { HomeToken } from './home-tokens.ts';
 import { tokenAvatar } from './logos.ts';
+import { swapBoxes } from './swap-boxes.ts';
 import { type TxWatch, approveCalls, sendAndWait } from './tx.ts';
 import { shareButtons, shareOf } from './position-card.ts';
 import { type WalletHistory, onRecord } from './wallet-history.ts';
@@ -1060,21 +1061,27 @@ export class HyperCoreView {
       this.swapMessage = '';
       this.bump();
     });
-    const input = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0,0', 'aria-label': 'Betrag', autocomplete: 'off', value: form.amount });
+    const input = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0', 'aria-label': 'Betrag', autocomplete: 'off', value: form.amount });
     const planHolder = h('div', { class: 'core-plan-holder' }, this.planBox());
     input.addEventListener('input', () => {
       form.amount = input.value;
       if (this.plan) {
         this.plan = undefined;
         planHolder.replaceChildren();
+        boxes.forget();
       }
     });
-    const max = h(
-      'button',
-      {
-        type: 'button',
-        class: 'link small',
-        onclick: () => {
+    const receive = targets.find((token) => token.index === form.receive);
+    const boxes = swapBoxes({
+      pay: {
+        symbol: pay.coin,
+        avatar: tokenAvatar(pay.coin, HYPERCORE_ID),
+        select: paySelect,
+        input,
+        balance: `${num(pay.available, 8)} ${pay.coin}`,
+        price: pay.usd !== undefined && pay.amount > 0 ? pay.usd / pay.amount : undefined,
+        place: 'HyperCore',
+        max: () => {
           // (digit for digit, never rounded up; 1e-7 only in words a field understands)
           const all = String(pay.available);
           form.amount = all.includes('e') ? exactInput(pay.available) : all.replace('.', ',');
@@ -1082,8 +1089,22 @@ export class HyperCoreView {
           this.bump();
         },
       },
-      'Max',
-    );
+      get: {
+        symbol: receive?.name ?? '',
+        avatar: receive ? tokenAvatar(receive.name, HYPERCORE_ID) : null,
+        select: receiveSelect,
+        side: 'Orderbuch von Hyperliquid',
+        ...(this.plan ? { amount: num(this.plan.plan.receive, 8) } : {}),
+      },
+      turn: holdings.some((holding) => holding.token === form.receive)
+        ? () => {
+            [form.pay, form.receive, form.amount] = [form.receive, form.pay, ''];
+            this.plan = undefined;
+            this.swapMessage = '';
+            this.bump();
+          }
+        : undefined,
+    });
     const slippage = h(
       'select',
       { 'aria-label': 'Höchste Slippage' },
@@ -1097,11 +1118,8 @@ export class HyperCoreView {
     return h(
       'section',
       { class: 'card swap-card hypercore-swap' },
-      h('p', { class: 'small muted logo-line' }, tokenAvatar('HYPE', HYPERCORE_ID), ' Orderbuch von HyperCore (Hyperliquid)'),
-      h('label', { class: 'field' }, h('span', {}, 'Von'), paySelect),
-      h('label', { class: 'field' }, h('span', {}, 'Betrag'), h('div', { class: 'row' }, input, max)),
-      h('label', { class: 'field' }, h('span', {}, 'Zu'), receiveSelect),
-      h('label', { class: 'field' }, h('span', {}, 'Höchste Slippage'), slippage),
+      ...boxes.parts,
+      h('label', { class: 'swap-slippage' }, h('span', { class: 'muted' }, 'Höchste Slippage'), slippage),
       h('button', { type: 'button', class: 'primary wide', disabled: this.quoting, onclick: () => void this.quote() }, this.quoting ? 'Lese das Orderbuch …' : 'Kurs holen'),
       this.swapMessage ? h('p', { class: 'small warning', role: 'alert' }, this.swapMessage) : null,
       planHolder,
@@ -1171,7 +1189,8 @@ export class HyperCoreView {
     return h(
       'div',
       { class: 'core-plan' },
-      ...this.planLines(made.plan),
+      // (what is paid and what comes stands in the boxes above)
+      ...this.planLines(made.plan).slice(2),
       h('button', { type: 'button', class: 'primary wide core-swap-go', onclick: () => this.confirmSwap() }, 'Tauschen'),
     );
   }

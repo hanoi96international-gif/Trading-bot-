@@ -46,19 +46,28 @@ export function showReading(card: ParentNode, { loading, supported }: FinderRead
   }
 }
 
-/** A choice as a pill: the logo of what is chosen, the select over the whole pill. */
-export function finderPick(label: string, logo: Child, value: string, options: [string, string][], onPick: (value: string) => void): HTMLElement {
+/**
+ * A choice as a pill: the logo of what is chosen, the select over the whole pill. `bare`: only the words, as wide as
+ * what is chosen (a select is as wide as its longest choice, so it lies unseen over them).
+ */
+export function finderPick(label: string, logo: Child, value: string, options: [string, string][], onPick: (value: string) => void, bare = false): HTMLElement {
   return h(
     'label',
-    { class: `finder-pick${value ? ' chosen' : ''}` },
+    { class: `finder-pick${value ? ' chosen' : ''}${bare ? ' bare' : ''}` },
     logo,
+    bare ? h('span', { class: 'finder-pick-text', 'aria-hidden': 'true' }, options.find(([key]) => key === value)?.[1] ?? '') : null,
     h(
       'select',
       { 'aria-label': label, onchange: (event: Event) => onPick((event.target as HTMLSelectElement).value) },
       ...options.map(([key, text]) => h('option', { value: key, selected: key === value }, text)),
     ),
-    icon('down'),
+    icon('unfold'),
   );
+}
+
+/** The line above a list: how many there are, and the order as a plain choice at its end. */
+export function listHead(count: string, sort: string, sorts: [string, string][], onSort: (sort: string) => void): HTMLElement {
+  return h('div', { class: 'list-head' }, h('span', { class: 'small muted pool-count' }, count), finderPick('Reihenfolge', icon('sort'), sort, sorts, onSort, true));
 }
 
 /** A choice of the filter panel with its label above it. */

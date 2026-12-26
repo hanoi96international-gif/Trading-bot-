@@ -159,7 +159,7 @@ export function chainLogoUrl(chain: string): string | undefined {
 }
 
 /**
- * Logo of a DEX by the app's id ("aero", "uniswap-v3"), a name ("Aero Slipstream", "Uniswap V3" …) or DefiLlama's
+ * Logo of a DEX by the app's id ("aero", "uniswap-v3"), a name ("Aero", "Uniswap V3" …) or DefiLlama's
  * slug; DEXes the app does not bundle come from DefiLlama when the slug is given.
  */
 export function dexLogoUrl(dex: string, slug?: string): string | undefined {

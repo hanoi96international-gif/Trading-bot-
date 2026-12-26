@@ -56,7 +56,7 @@ const ZERO = '0x0000000000000000000000000000000000000000';
  * list saved by an app with other rules is shown, but read again at once (an update that adds a chain shows its pools
  * at the next start, not only when the kept list is old).
  */
-export const FINDER_RULES = `7|${TOKEN_LIST_DATE}|${CHAINS.map((chain) => chain.id).join(',')}|${BOT_DEX_IDS.join(',')}`;
+export const FINDER_RULES = `8|${TOKEN_LIST_DATE}|${CHAINS.map((chain) => chain.id).join(',')}|${BOT_DEX_IDS.join(',')}`;
 
 export const POOL_SOURCES: readonly PoolSource[] = ['defillama', 'kyberswap', 'merkl', 'geckoterminal', 'chain'];
 
@@ -193,7 +193,7 @@ export class PoolFinder {
     }
     try {
       // (chosen by hand: one that an older version saved with fewer fields stays)
-      for (const pool of savedEntries<FinderPool>(JSON.parse(platform.storage.get(FAVORITES_KEY) ?? '[]'), { id: 'string' })) this.favoritePools.set(pool.id, pool);
+      for (const pool of savedEntries<FinderPool>(JSON.parse(platform.storage.get(FAVORITES_KEY) ?? '[]'), { id: 'string' })) this.favoritePools.set(pool.id, typeof pool.project === 'string' && typeof pool.chain === 'string' && typeof pool.pair === 'string' ? reclassify(pool) : pool);
     } catch {
       // no favourites
     }

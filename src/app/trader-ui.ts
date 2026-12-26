@@ -8,7 +8,7 @@ import { summary } from '../trading/stats.ts';
 import { variantById, variantName } from '../trading/strategies.ts';
 import { type BotRunner, signedPercent } from './bot-runner.ts';
 import { curveChart } from './curve-chart.ts';
-import { type Child, h, num, numInput, parseNumber, relative } from './dom.ts';
+import { type Child, dotted, h, num, numInput, parseNumber, relative } from './dom.ts';
 import { MISTAKE_NAMES, cycleMeasuredNote, mistakesBox, phaseBox, phaseMap, switchBox, usesCycle } from './cycle-ui.ts';
 import { traderPlan } from './bot-plan.ts';
 import { planBox, planTime } from './plan-ui.ts';
@@ -418,7 +418,7 @@ function tradeList(learner: LearnerState): HTMLElement {
         { class: trade.ret >= 0 ? 'win' : 'loss' },
         h('span', { class: 'trader-trade-ret' }, signedPercent(trade.ret)),
         h('span', {}, `${variant ? variantName(variant) : trade.variant}`),
-        h('span', { class: 'muted' }, `${relative(trade.exitAt)} · ${EXIT_NAMES[trade.reason] ?? trade.reason}${trade.mistake ? ` · ${MISTAKE_NAMES[trade.mistake].name}` : ''} · ${trade.live ? 'echtes Geld' : 'Papier'}`),
+        h('span', { class: 'muted' }, dotted([relative(trade.exitAt), EXIT_NAMES[trade.reason] ?? trade.reason, trade.mistake && MISTAKE_NAMES[trade.mistake].name, trade.live ? 'echtes Geld' : 'Papier'])),
       );
     }),
   );

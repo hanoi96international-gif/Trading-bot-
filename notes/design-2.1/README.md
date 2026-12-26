@@ -12,6 +12,13 @@ Kategorien; Auswahl, DEX, Zeitraum und Mindest-TVL liegen hinter dem Filter-Knop
 - **Farben:** Blau für alles, was man antippt, Grün und Rot nur für Gewinn und Verlust, Gelb nur für Warnungen. Kosten, Limits und Warnungen bleiben immer sichtbar.
 - **Preis dafür:** Verlauf, Optionen und der Schalter „Bot im Hintergrund“ (hinter „Bot läuft“) brauchen einen Tipp mehr.
 
+**Nachgebessert mit 2.1.1** (Nutzer, 26.12.2026: „Die Darstellung der Pools muss optimiert werden / Ich will die echten apr je Range sehen / So muss ich es erst über mehr öffnen“, „Finde beim Design nach der Umstellung auf 2.1 weiter
+Verbesserungen“, „Die DEX soll auf individuell ausgewählt werden nicht nur blockchain“):
+- **Was eine Entscheidung trägt, gehört auf die zugeklappte Zeile.** Beim Umbau war die APR je Range hinter „Mehr“ gerutscht, vorn stand groß der Pool-Schnitt, den niemand bekommt. Jetzt stehen die vier Ranges vorn, der Schnitt klein daneben.
+- Chain und DEX als zwei Felder über der Liste, nicht im Filter. Die Range-Tasten beim Anlegen nennen ihre APR.
+- Tauschen auf Solana und HyperCore sieht aus wie auf den EVM-Chains. Lange Erklärungen der DEX-Karten sind eingeklappt, Abzeichen sind grau (Blau nur zum Antippen).
+- Auf 344 und 360 Punkten ist die Zahl nie das, was abgeschnitten wird: Sie steht vorn in der Zeile.
+
 Alle Zahlen sind Beispiele. Gemessen mit den Seiten des App-Tests auf 412 Punkten: Übersicht jetzt 3.694 Punkte lang, neu 1.640; Bots (15 Stück) jetzt 19.730, neu 1.083.
 
 ```bash

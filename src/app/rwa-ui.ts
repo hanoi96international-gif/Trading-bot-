@@ -39,17 +39,18 @@ import {
 import { RWA_SNAPSHOT_DATE } from '../rwa-data.ts';
 import { HL_FUND_TYPE_NAMES, type HlMarket, type HlUnit, hlChange, hlFundingYearly, hlTradeUrl, rankHlMarkets } from '../hyperliquid-funds.ts';
 import { type FundPool, fundPools, fundsListed, sp500Funds, worldAsked } from '../etf-pools.ts';
-import { ETF_POOL_MIN_TVL, ETF_POOL_SMALL_TVL, type EarningPool, type FinderPool, WINDOW_NAMES, earningPools, isGamble, shownWindow, tokensOf } from '../pools.ts';
+import { ETF_POOL_MIN_TVL, ETF_POOL_SMALL_TVL, type EarningPool, FINDER_RANGES, type FinderPool, type GaugeAprs, WINDOW_NAMES, earningPools, isGamble, shownWindow, tokensOf } from '../pools.ts';
 import { feeStrips } from './hook-fee-ui.ts';
 import { toneOf } from '../signed.ts';
 import { append, compactUsd, h, num, percent, scrollPage } from './dom.ts';
 import { headButton, moreSection } from './position-card.ts';
 import { later } from './stages.ts';
-import { FilterPanel, finderField, finderPick, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
+import { FilterPanel, finderField, finderPick, listHead, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
 import { icon } from './icons.ts';
-import { chainLogoUrl, inlineLogo, pairLogos, tokenAvatar } from './logos.ts';
+import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos, tokenAvatar } from './logos.ts';
 import type { HlFundsState } from './hl-funds.ts';
 import type { RwaMarketState } from './rwa-market.ts';
+import { rangeStrip } from './range-apr-ui.ts';
 import { assetLogoUrl, stockTokenAt, stockTokens } from '../stock-tokens.ts';
 import { TOKEN_LIST_DATE } from '../token-list.ts';
 import { SOLSCAN } from './solana-ui.ts';
@@ -83,6 +84,8 @@ export interface EtfViewHooks {
   poolsLoading(): boolean;
   /** The pools now drawn (with their tokens the app reads what it cannot know from the lists). */
   poolsShown(pools: readonly FinderPool[]): void;
+  /** What a new position gets in one of them by its range, as far as it is read (range-apr-ui.ts). */
+  rangeAprs(pool: FinderPool): GaugeAprs | 'reading' | 'unread' | undefined;
   /** Jupiter's logo of a token on Solana, once it has been read. */
   logoOf(mint: string): string | undefined;
   /** Reads the pool finder's lists if they are old: the APR of the tokens' pools comes from there. */
@@ -98,6 +101,7 @@ export interface EtfViewHooks {
   changed(): void;
 }
 
+const sortNames: Record<RwaSort, string> = { liquidity: 'Liquidität', apr: 'APR', volume: 'Volumen 24 h', marketcap: 'Marktwert', name: 'Name' };
 const SHOWN_STEP = 25;
 /** Below this a token has a pool in name only: no buying, and the card says so. */
 const MIN_POOL_USD = 1_000;
@@ -129,6 +133,8 @@ export class EtfView {
   private readonly panel = new FilterPanel();
   private hlShown = HL_FIRST;
   private allPools = false;
+  /** The DEX chosen for "Pools nach APR" (empty: all). */
+  private poolDex = '';
 
   constructor(private readonly hooks: EtfViewHooks) {}
 
@@ -165,6 +171,15 @@ export class EtfView {
     this.version++;
   }
 
+  private setFilter(patch: Partial<RwaFilter>): void {
+    Object.assign(this.filter, patch);
+    this.shown = SHOWN_STEP;
+    this.hlShown = HL_FIRST;
+    this.allPools = false;
+    this.version++;
+    this.hooks.changed();
+  }
+
   finderCard(): HTMLElement {
     const state = this.hooks.market();
     const filter = this.filter;
@@ -172,19 +187,12 @@ export class EtfView {
     this.hooks.loadPools();
     this.hooks.loadStocks();
     this.hooks.loadHl();
-    const set = (patch: Partial<RwaFilter>) => {
-      Object.assign(filter, patch);
-      this.shown = SHOWN_STEP;
-      this.hlShown = HL_FIRST;
-      this.allPools = false;
-      this.version++;
-      this.hooks.changed();
-    };
+    const set = (patch: Partial<RwaFilter>) => this.setFilter(patch);
     const refresh = refreshButton('Kurse aktualisieren', state, () => this.hooks.refresh());
     const search = h('input', {
       type: 'search',
       class: 'pool-search',
-      placeholder: 'ETF, Aktie oder Gold',
+      placeholder: 'ETF oder Aktie',
       value: filter.query ?? '',
       autocomplete: 'off',
       enterkeyhint: 'search',
@@ -241,28 +249,15 @@ export class EtfView {
     );
     const issuers = [...new Set(tokens.map((token) => token.issuer))].sort((a, b) => RWA_ISSUERS[a].name.localeCompare(RWA_ISSUERS[b].name));
     const providers = rwaProviders();
-    const sortNames: Record<RwaSort, string> = { liquidity: 'Liquidität', apr: 'APR', volume: 'Volumen 24 h', marketcap: 'Marktwert', name: 'Name' };
     const sortLabels: Record<RwaSort, string> = { liquidity: 'Liquidität', apr: 'APR', volume: 'Volumen', marketcap: 'Marktwert', name: 'Name' };
     const current = filter.sort ?? 'liquidity';
     const more = this.panel.parts(
       [
         ...(filter.issuer ? [{ label: `Emittent ${RWA_ISSUERS[filter.issuer].name}`, clear: () => set({ issuer: undefined }) }] : []),
-        ...(filter.provider ? [{ label: filter.provider, clear: () => set({ provider: undefined }) }] : []),
         ...(filter.tradableOnly ? [{ label: 'Handelbar', clear: () => set({ tradableOnly: false }) }] : []),
         ...(filter.withYield ? [{ label: 'Mit Ertrag', clear: () => set({ withYield: false }) }] : []),
       ],
       chips,
-      h(
-        'div',
-        { class: 'finder-picks' },
-        finderPick(
-          'Fonds',
-          icon('layers'),
-          filter.provider ?? '',
-          [['', 'Alle Fonds'], ...providers.map((provider): [string, string] => [provider, provider])],
-          (provider) => set({ provider: provider || undefined }),
-        ),
-      ),
       sortBar<RwaSort>({
         sorts: (Object.keys(sortLabels) as RwaSort[]).map((sort): [RwaSort, string, string] => [sort, sortLabels[sort], sortNames[sort]]),
         current,
@@ -294,13 +289,19 @@ export class EtfView {
       h(
         'div',
         { class: 'finder-picks' },
-        finderPick('Reihenfolge', icon('sort'), current === 'liquidity' ? '' : current, (Object.keys(sortLabels) as RwaSort[]).map((sort): [string, string] => [sort === 'liquidity' ? '' : sort, sortNames[sort]]), (sort) => set({ sort: (sort || 'liquidity') as RwaSort, ascending: sort === 'name' })),
         finderPick(
           'Chain',
           filter.chain && chainLogoUrl(filter.chain) ? inlineLogo(chainLogoUrl(filter.chain)) : icon('globe'),
           filter.chain ?? '',
           [['', 'Alle Chains'], ...chains.map((chain): [string, string] => [chain, placeLabel(chain)])],
           (chain) => set({ chain: chain || undefined }),
+        ),
+        finderPick(
+          'Fonds',
+          icon('layers'),
+          filter.provider ?? '',
+          [['', 'Alle Fonds'], ...providers.map((provider): [string, string] => [provider, provider])],
+          (provider) => set({ provider: provider || undefined }),
         ),
       ),
       more.chips,
@@ -405,12 +406,13 @@ export class EtfView {
     }
     box.appendChild(this.topPools(listed.map((entry) => entry.token)));
     const traded = listed.filter((entry) => entry.liquidityUsd >= RWA_TRADABLE_USD || entry.solana?.traders).length;
+    const sort = this.filter.sort ?? 'liquidity';
     box.appendChild(
-      h(
-        'p',
-        { class: 'small muted pool-count' },
-        `${num(listed.length, 0)} Token`,
-        hidden ? ` · ${num(hidden, 0)} ohne Liquidität ausgeblendet` : ` · ${num(traded, 0)} handelbar`,
+      listHead(
+        `${num(listed.length, 0)} Token${hidden ? ` · ${num(hidden, 0)} ohne Liquidität ausgeblendet` : ` · ${num(traded, 0)} handelbar`}`,
+        sort === 'liquidity' ? '' : sort,
+        (Object.keys(sortNames) as RwaSort[]).map((key): [string, string] => [key === 'liquidity' ? '' : key, sortNames[key]]),
+        (key) => this.setFilter({ sort: (key || 'liquidity') as RwaSort, ascending: key === 'name' }),
       ),
     );
     const list = h('ol', { class: 'etf-list' });
@@ -447,6 +449,10 @@ export class EtfView {
       // the group "Welt" says why above; a search for such a fund has no other place for it
       if (pools.length) note = filter.group === 'world' ? '' : 'Auf einen Welt-ETF gibt es keinen Pool mit Ertrag. Am nächsten kommen Pools auf den S&P 500: Der MSCI World besteht zu gut 70\u00a0% aus US-Aktien.';
     }
+    const dexes = [...new Set(pools.map(({ pool }) => pool.dex))].sort((a, b) => a.localeCompare(b));
+    // (a choice from another group of funds, without a pool there, counts as none)
+    const dex = dexes.includes(this.poolDex) ? this.poolDex : '';
+    if (dex) pools = pools.filter(({ pool }) => pool.dex === dex);
     const box = h('section', { class: 'etf-top', 'aria-label': 'Pools nach APR' });
     if (!pools.length) {
       if (this.hooks.poolsLoading()) box.appendChild(h('p', { class: 'small muted' }, 'Die Pools mit Ertrag werden geladen …'));
@@ -454,8 +460,15 @@ export class EtfView {
     }
     const shown = this.allPools ? pools : pools.slice(0, POOLS_FIRST);
     this.hooks.poolsShown(shown.map(({ pool }) => pool));
+    const pickDex = (name: string) => {
+      this.poolDex = name;
+      this.allPools = false;
+      this.version++;
+      this.hooks.changed();
+    };
+    const dexPick = finderPick('DEX', dex ? inlineLogo(dexLogoUrl(dex), 'dex') : null, dex, [['', 'Alle DEXe'], ...dexes.map((name): [string, string] => [name, name])], pickDex, true);
     const parts = [
-      h('div', { class: 'etf-top-head' }, icon('sprout'), h('h3', {}, note !== null ? 'S&P-500-Pools nach APR' : 'Pools nach APR'), h('span', { class: 'small muted' }, num(pools.length, 0))),
+      h('div', { class: 'etf-top-head' }, icon('sprout'), h('h3', {}, note !== null ? 'S&P-500-Pools nach APR' : 'Pools nach APR'), h('span', { class: 'small muted' }, num(pools.length, 0)), dexPick),
       note ? h('p', { class: 'small muted' }, note) : null,
       h('ol', { class: 'etf-top-list' }, ...shown.map((entry) => this.topPool(entry))),
       pools.length > POOLS_FIRST
@@ -510,12 +523,13 @@ export class EtfView {
           'div',
           { class: 'pool-name etf-top-name' },
           h('strong', {}, token.name),
-          h('span', { class: 'small muted pool-venue-text' }, `${pool.pair} · ${compactUsd(pool.tvlUsd)}`),
+          h('span', { class: 'small muted pool-venue-text' }, `${pool.pair} · ${pool.dex}`),
         ),
-        h('div', { class: 'pool-apr etf-top-apr' }, h('strong', {}, percent(apr)), h('span', { class: 'small muted' }, `APR ${WINDOW_NAMES[shownWindow(pool, '30d')]}`)),
+        h('div', { class: 'pool-apr etf-top-apr' }, h('span', { class: 'small muted' }, 'Pool-Schnitt'), h('strong', {}, percent(apr)), h('span', { class: 'small muted' }, `APR ${WINDOW_NAMES[shownWindow(pool, '30d')]}`)),
       ),
       ...feeStrips(pool),
       warnings.length ? h('p', { class: 'small warning pool-note' }, `Vorsicht: ${warnings.join(', ')}`) : null,
+      rangeStrip(this.hooks.rangeAprs(pool), FINDER_RANGES, pool.tvlUsd),
       more.body,
     );
   }
@@ -826,8 +840,9 @@ export class EtfView {
           'div',
           { class: 'etf-pool-apr' },
           h('strong', {}, percent(apr)),
-          h('span', { class: 'small muted' }, `APR ${WINDOW_NAMES[shownWindow(pool, '30d')]} · TVL ${compactUsd(pool.tvlUsd)}`),
+          h('span', { class: 'small muted' }, `APR ${WINDOW_NAMES[shownWindow(pool, '30d')]}`),
         ),
+        rangeStrip(this.hooks.rangeAprs(pool), FINDER_RANGES, pool.tvlUsd),
         h(
           'div',
           { class: 'etf-pool-actions' },
@@ -1015,7 +1030,7 @@ export class EtfView {
           'div',
           { class: 'pool-apr' },
           h('strong', {}, price !== undefined ? usd(price) : '–'),
-          h('span', { class: 'small muted' }, price === undefined ? 'kein Kurs' : entry.liquidityUsd > 0 ? `${compactUsd(entry.liquidityUsd)} im Pool` : solana?.traders ? 'über Händler' : 'nicht handelbar'),
+          h('span', { class: 'small muted' }, price === undefined ? (this.hooks.market().loading || this.hooks.stocks().loading ? 'lädt …' : 'kein Kurs') : entry.liquidityUsd > 0 ? `${compactUsd(entry.liquidityUsd)} im Pool` : solana?.traders ? 'über Händler' : 'nicht handelbar'),
         ),
       ),
       // what makes it dangerous stays in sight

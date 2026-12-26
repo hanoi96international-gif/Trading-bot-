@@ -2,7 +2,15 @@
 
 [Zurück zur Übersicht](../README.md)
 
-## Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0, 1.23.0, 1.24.0, 1.31.0, 1.33.0, 1.35.0, 1.44.0, 1.60.0 und 1.66.1 bis 1.66.3)
+## Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0, 1.23.0, 1.24.0, 1.31.0, 1.33.0, 1.35.0, 1.44.0, 1.60.0, 1.66.1 bis 1.66.3 und 2.1.1)
+
+**Neu in 2.1.1: die APR je Range steht direkt in der Liste.**
+- **Ohne Aufklappen:** Jede Zeile zeigt vier Felder, ±0,5 %, ±1,5 %, ±3,5 % und ±10 %, und in jedem die APR, die eine neue Position von 1.000 $ mit dieser Range bekommt, solange der Preis darin bleibt. Zahlt der Pool Rewards und Gebühren,
+  steht da der bessere Weg (gestakt, in der Farm oder ohne Staken), der gewählte Weg steht darunter.
+- **„Pool-Schnitt“** daneben ist die APR der Quelle über alle Positionen im Pool. Sie sagt, wie viel der Pool verteilt, nicht, was du bekommst.
+- **Chain und DEX getrennt wählen:** Über der Liste stehen zwei Auswahlfelder mit Logo, „Alle Chains“ und „Alle DEXe“. Beide gelten zusammen (zum Beispiel PancakeSwap V3 auf Base), auch unter „ETFs, Aktien“ bei „Pools nach APR“.
+- **Beim Anlegen** steht die APR unter jeder Range-Taste, gerechnet mit dem Betrag, den du eingetragen hast, auch bei Orca, Raydium und Meteora.
+- Kann die App die Liquidität am Preis gerade nicht lesen, steht das in der Zeile, statt einer Zahl.
 
 **Neu in 1.66.3:**
 - **Uniswap-V4-Pools mit Hook** stehen jetzt in der Liste, und der Bot kann dort anlegen. Ein Hook ist ein Zusatzvertrag, der bei jedem

@@ -4,7 +4,7 @@
 import { amountHint } from '../numbers.ts';
 import { formatUnits } from 'ethers';
 import type { PostFn } from '../http.ts';
-import type { SolanaPoolRef } from '../pools.ts';
+import type { FinderPool, SolanaPoolRef } from '../pools.ts';
 import { RWA_TOKENS } from '../rwa.ts';
 import { isSolanaAddress } from '../solana/base.ts';
 import { exportPrivateKey, newSolanaKeypair, solanaFromMnemonic, solanaFromPrivateKey, type SolanaKeypair } from '../solana/keys.ts';
@@ -18,6 +18,7 @@ import { type Child, amount as amountText, compactUsd, h, money, percent, shortA
 import type { LogBuffer } from './engine.ts';
 import type { HomeToken } from './home-tokens.ts';
 import { icon } from './icons.ts';
+import { swapBoxes } from './swap-boxes.ts';
 import { type Scanned, readLink } from './payment-link.ts';
 import { plainLine } from '../readable.ts';
 import { chainLogoUrl, inlineLogo, tokenAvatar } from './logos.ts';
@@ -128,6 +129,8 @@ export interface SolanaViewHooks {
   /** Opens the tab Swap at "Solana", with a token to buy. */
   /** The hint for a better pool of a position's pair (undefined pools or none better: null). */
   poolHint(ref: SolanaPoolRef, slotId: string): HTMLElement | null;
+  rangeStrip(pool: FinderPool): HTMLElement;
+  rangeAprs(pool: FinderPool, usd: number): Promise<{ percent: number; apr: number | undefined }[] | undefined>;
   openSwap(preset?: { mint: string; symbol: string; pay?: string }): void;
   openBridge(): void;
   /** What staked SOL yields (the pool finder's list; empty until it is read). */
@@ -356,6 +359,8 @@ export class SolanaView {
       editGuard: (slotId) => hooks.editGuard(slotId),
       errorText: (error) => hooks.errorText(error),
       poolHint: (ref, slotId) => hooks.poolHint(ref, slotId),
+      rangeStrip: (pool) => hooks.rangeStrip(pool),
+      rangeAprs: (pool, usd) => hooks.rangeAprs(pool, usd),
     });
     this.reloadKey();
   }
@@ -1324,7 +1329,7 @@ export class SolanaView {
       this.changed();
       this.bump();
     });
-    const amountInput = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0,0', 'aria-label': 'Betrag', autocomplete: 'off', value: this.form.amount });
+    const amountInput = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0', 'aria-label': 'Betrag', autocomplete: 'off', value: this.form.amount });
     const planHolder = h('div', { class: 'solana-plan-holder' }, this.planBox());
     amountInput.addEventListener('input', () => {
       this.form.amount = amountInput.value;
@@ -1332,14 +1337,22 @@ export class SolanaView {
       if (this.plan) {
         this.plan = undefined;
         planHolder.replaceChildren();
+        boxes.forget();
       }
     });
-    const max = h(
-      'button',
-      {
-        type: 'button',
-        class: 'link small',
-        onclick: () => {
+    const target = choices.find((choice) => choice.mint === this.form.to);
+    const best = this.plan?.quotes[0];
+    const back = holdings.find((holding) => holding.mint === this.form.to);
+    const boxes = swapBoxes({
+      pay: {
+        symbol: from?.symbol ?? 'SOL',
+        avatar: solanaAvatar(from?.symbol ?? 'SOL', from?.logoUrl, false),
+        select: fromSelect,
+        input: amountInput,
+        balance: from ? `${amountText(from.uiAmount)} ${from.symbol}` : undefined,
+        price: from?.usd !== undefined && from.uiAmount > 0 ? from.usd / from.uiAmount : undefined,
+        place: h('span', { class: 'logo-line' }, inlineLogo(chainLogoUrl('solana')), `Solana · ${shortAddress(this.wallet.address)}`),
+        max: () => {
           if (!from) return;
           if (from.mint === NATIVE_SOL) {
             const rest = from.amount > SOL_RESERVE ? from.amount - SOL_RESERVE : 0n;
@@ -1351,8 +1364,21 @@ export class SolanaView {
           this.bump();
         },
       },
-      'Max',
-    );
+      get: {
+        symbol: target?.symbol ?? '',
+        avatar: target ? solanaAvatar(target.symbol, target.logoUrl, false) : null,
+        select: toSelect,
+        side: 'bester Weg, automatisch',
+        ...(this.plan && best ? { amount: units(best.outAmount, this.plan.output.decimals, this.plan.output.uiMultiplier), usd: planWorth(this.plan).usdOut } : {}),
+      },
+      turn: back
+        ? () => {
+            [this.form.from, this.form.to, this.form.amount] = [this.form.to, this.form.from, ''];
+            this.changed();
+            this.bump();
+          }
+        : undefined,
+    });
     const slippage = h(
       'select',
       { 'aria-label': 'Höchste Slippage' },
@@ -1373,10 +1399,7 @@ export class SolanaView {
     return h(
       'section',
       { class: 'card swap-card solana-swap' },
-      h('p', { class: 'small muted logo-line' }, inlineLogo(chainLogoUrl('solana')) ?? '', `Solana · ${shortAddress(this.wallet.address)}`),
-      h('label', { class: 'field' }, h('span', {}, 'Von'), fromSelect),
-      h('label', { class: 'field' }, h('span', {}, 'Betrag'), h('div', { class: 'row' }, amountInput, max)),
-      h('label', { class: 'field' }, h('span', {}, 'Zu'), toSelect),
+      ...boxes.parts,
       h(
         'details',
         { class: 'solana-search' },
@@ -1411,7 +1434,7 @@ export class SolanaView {
             )
           : null,
       ),
-      h('label', { class: 'field' }, h('span', {}, 'Höchste Slippage'), slippage),
+      h('label', { class: 'swap-slippage' }, h('span', { class: 'muted' }, 'Höchste Slippage'), slippage),
       h(
         'button',
         { type: 'button', class: 'primary wide', disabled: this.quoting, onclick: () => this.getQuote() },
@@ -1489,13 +1512,6 @@ export class SolanaView {
     return h(
       'div',
       { class: 'solana-plan' },
-      h(
-        'p',
-        { class: 'swap-out' },
-        'Du bekommst ',
-        h('strong', {}, `${units(best.outAmount, out.decimals, out.uiMultiplier)} ${out.symbol}`),
-        usdOut !== undefined ? h('span', { class: 'small muted' }, ` ≈ ${money(usdOut)}`) : null,
-      ),
       h('p', { class: 'small muted' }, `Mindestens ${units(best.minOut, out.decimals, out.uiMultiplier)} ${out.symbol} · bester Weg: ${SOURCE_NAMES[best.source]}${best.route ? ` (${best.route})` : ''}`),
       costBox(usdIn, usdOut),
       best.source === 'traders'

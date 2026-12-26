@@ -111,3 +111,21 @@ test('fees put right without a word: the corrected pool is not corrected again a
   await reader.settled();
   assert.deepEqual([asked.length, asked[1] === listed], [2, true]);
 });
+
+test('a pool outside the list (a dialog): one reading, told when it is there, at once if it was read before', async () => {
+  let reads = 0;
+  const reader = new RangeReader(
+    async () => {
+      reads++;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return depth;
+    },
+    () => undefined,
+  );
+  const one = pool('dialog');
+  await Promise.all([reader.readNow(one), reader.readNow(one)]);
+  assert.equal(reads, 1);
+  assert.equal(reader.gauge(one)?.ranges.length, 4);
+  await reader.readNow(one);
+  assert.equal(reads, 1, 'schon gelesen');
+});

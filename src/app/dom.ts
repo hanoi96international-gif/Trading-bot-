@@ -166,6 +166,14 @@ export function glue(text: string): string {
   return text.includes(' ') ? text.replace(UNIT_GAP, '$1\u00a0').replace(/Ø /g, 'Ø\u00a0') : text;
 }
 
+/** Facts in one line, "Aero · Base · vor 5 min": it breaks after a dot, never inside a fact that says when. */
+export function dotted(facts: (string | undefined | null | false)[]): string {
+  return facts
+    .filter((fact): fact is string => Boolean(fact))
+    .map((fact) => (fact.length <= 24 && /^(vor |in |\d)/.test(fact) ? fact.replace(/ /g, '\u00a0') : fact))
+    .join('\u00a0· ');
+}
+
 /** Decimals for two significant digits of a value below 1 (0,0038), at least `min`, at most `max`. */
 function smallDigits(abs: number, min: number, max: number): number {
   if (abs >= 1 || abs === 0) return min;

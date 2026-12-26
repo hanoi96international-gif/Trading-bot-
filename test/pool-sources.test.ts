@@ -32,7 +32,7 @@ test('KyberSwap Earn: pools of the bot DEXes on app chains, native ETH as addres
   // day say the same)
   assert.deepEqual(
     pools.map((pool) => `${pool.bot}@${pool.chain}`),
-    ['uniswap-v3@Base', 'uniswap-v4@Robinhood Chain', 'pancake-v3@BSC', 'uniswap-v4@BSC', 'uniswap-v3@Ethereum'],
+    ['uniswap-v3@Base', 'uniswap-v4@Robinhood Chain', 'pancake-v3@BNB Chain', 'uniswap-v4@BNB Chain', 'uniswap-v3@Ethereum'],
   );
   const [base, v4, pancake, trap, ethereum] = pools;
   assert.equal(base!.id, '8453:0xf79478d5a6bae4546f7e489e80b2fc690b558944', 'the same id whichever source names it');
@@ -226,7 +226,7 @@ test('CAKE farms: their volume of the day from DexScreener, the fees the liquidi
   // at the pool) and 0.01 % (the share not read: PancakeSwap's as its pools start)
   const farm = (address: string, fee: number, tvlUsd: number, lpFeeShare?: number): FinderPool => ({
     id: `chain:56:${address.toLowerCase()}`,
-    chain: 'BSC',
+    chain: 'BNB Chain',
     chainId: '56',
     project: 'pancakeswap-amm-v3',
     dex: 'PancakeSwap V3',

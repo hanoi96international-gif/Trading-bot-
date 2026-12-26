@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type GaugeAprs, hourApr, rangeApr } from '../src/pools.ts';
+import { dexInfo } from '../src/dexes.ts';
+import { type GaugeAprs, bestRangeAprs, hourApr, rangeApr, reclassify } from '../src/pools.ts';
 import {
   type YieldPool,
   assetPair,
@@ -19,6 +20,7 @@ import {
   keepBest,
   poolKeyOf,
   poolTags,
+  poolVenue,
   rankPools,
   shownWindow,
   steadyApy,
@@ -56,7 +58,9 @@ test('tokens and categories of a symbol', () => {
 });
 
 test('DEX names, fee tiers and tick spacings', () => {
-  assert.equal(dexName('aero-slipstream'), 'Aero Slipstream');
+  assert.equal(poolVenue({ dex: 'Uniswap V3', poolMeta: '0.30%' }), 'Uniswap V3 0,3\u00a0%');
+  assert.equal(poolVenue({ dex: 'Aero', poolMeta: 'CL50 - dynamic fee' }), 'Aero CL50');
+  assert.equal(dexName('aero-slipstream'), 'Aero');
   assert.equal(dexName('uniswap-v3'), 'Uniswap V3');
   assert.equal(dexName('pancakeswap-amm-v3'), 'PancakeSwap V3');
   assert.equal(dexName('joe-v2.2'), 'Joe V2.2');
@@ -340,7 +344,7 @@ test('the pools of a token that earn (tab ETF): only pools of the bot, enough TV
     // much trading over little money: listed, the views mark it
     pool('gamble', { apy: 500 }),
     pool('weth', { pair: 'WETH/SPY', apy: 40 }),
-    pool('aero', { project: 'aero-slipstream', dex: 'Aero Slipstream', bot: 'aero', apy: 83 }),
+    pool('aero', { project: 'aero-slipstream', dex: 'Aero', bot: 'aero', apy: 83 }),
     pool('none', { apy: 0 }),
     // a token that keeps a part of every transfer: up to 3 % on Raydium and Orca, not on Meteora
     pool('taking', { bot: undefined, solana: 'raydium', apy: 30, transferFee: { symbol: 'QUANTUM', bps: 50 } }),
@@ -454,4 +458,42 @@ test('APR der letzten Stunde: ihr Handel mit der Gebühr und Liquidität von jet
   assert.equal(hourApr({ ...gauge, feeKept: undefined }, 3.5, 1, 100), undefined);
   assert.equal(hourApr({ ...gauge, feeKept: undefined }, 3.5, 1, 100, 0.0005)! > 0, true, 'die Gebühr aus einer anderen Quelle');
   assert.equal(hourApr(gauge, 3.5, 1, 100, 0.5), undefined, 'so viel behält kein Pool');
+});
+
+test('the APR by range on a closed card: the better way of holding a position, one number per width', () => {
+  const ranges = [
+    { percent: 0.5, stakedUsd: 100_000, activeUsd: 200_000 },
+    { percent: 1.5, stakedUsd: 300_000, activeUsd: 600_000 },
+    { percent: 10, stakedUsd: 2_000_000, activeUsd: 4_000_000 },
+  ];
+  const aero: GaugeAprs = { rewardsUsdYear: 300_000, feesUsdYear: 60_000, ranges, stakedShare: 0.5, reward: 'AERO' };
+  // Aero's gauge: staked the rewards or unstaked the fees, never both
+  const staked = bestRangeAprs(aero, 1_000)!;
+  assert.equal(staked.way, 'staked');
+  assert.deepEqual(staked.aprs.map(({ percent }) => percent), [0.5, 1.5, 10]);
+  assert.deepEqual(staked.aprs.map(({ percent, apr }) => apr === rangeApr(aero, percent, 1_000, true)), [true, true, true]);
+  const fees = bestRangeAprs({ ...aero, rewardsUsdYear: 100 }, 1_000)!;
+  assert.equal(fees.way, 'fees');
+  assert.equal(fees.aprs[1]!.apr, rangeApr(aero, 1.5, 1_000, false));
+  // a farm that leaves the fees (PancakeSwap): both together
+  const farm: GaugeAprs = { ...aero, farm: 'masterchef', reward: 'CAKE' };
+  const both = bestRangeAprs(farm, 1_000)!;
+  assert.equal(both.way, 'both');
+  assert.equal(both.aprs[0]!.apr, rangeApr(farm, 0.5, 1_000, true)! + rangeApr(farm, 0.5, 1_000, false)!);
+  // only fees known (Uniswap), only rewards, and nothing at all
+  assert.equal(bestRangeAprs({ feesUsdYear: 60_000, ranges, stakedShare: 0, reward: '', plain: 'position' }, 1_000)?.way, 'fees');
+  assert.equal(bestRangeAprs({ rewardsUsdYear: 60_000, ranges, stakedShare: 1, reward: 'BLACK', farm: 'algebra' }, 1_000)?.way, 'staked');
+  assert.equal(bestRangeAprs({ ranges, stakedShare: 0, reward: '' }, 1_000), undefined);
+});
+
+test('one name for each DEX and each chain, whatever the source calls it: the choices of the finder list nothing twice', () => {
+  // the names on the cards are those of the app, also for pools saved under an older name
+  const saved = (project: string, chain: string, dex: string) =>
+    reclassify({ id: project, project, chain, dex, pair: 'WETH/USDC', categories: [], kind: '', tvlUsd: 1, apy: 1, url: '' });
+  assert.deepEqual(
+    [saved('aero-slipstream', 'Base', 'Aero Slipstream'), saved('sushiswap-v3', 'BSC', 'Sushiswap V3'), saved('pancakeswap-amm-v3', 'BSC', 'PancakeSwap V3')].map(({ dex, chain }) => `${dex} · ${chain}`),
+    ['Aero · Base', 'SushiSwap V3 · BNB Chain', 'PancakeSwap V3 · BNB Chain'],
+  );
+  assert.equal(dexName('thena-integral'), dexInfo('thena-integral').name);
+  assert.equal(dexName('blackhole-clmm'), dexInfo('blackhole-clmm').name);
 });

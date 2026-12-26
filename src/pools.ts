@@ -4,7 +4,7 @@
 // pool-sources.ts). The finder shows only pools the bot can deposit into.
 import { CHAINS } from './chains.ts';
 import { COINBASE_CHAIN, coinbaseTokenNumber } from './coinbase-tokens.ts';
-import { type DexId, dexContracts, hasFeePools, keyedByTickSpacing, onePoolPerPair } from './dexes.ts';
+import { type DexId, dexContracts, dexInfo, hasFeePools, keyedByTickSpacing, onePoolPerPair } from './dexes.ts';
 import { knownWeth } from './prices.ts';
 import { type RwaKind, rwaPoolCategory, rwaTokenAt, rwaTokenOnSolana } from './rwa.ts';
 import { reachOfRange } from './solana/meteora-dlmm.ts';
@@ -205,6 +205,26 @@ export function rangeApr(gauge: GaugeAprs, percent: number, amountUsd: number, s
   return (income / (there + amountUsd)) * 100;
 }
 
+/**
+ * The APR of a new position by the width of its range as one number each: what it gets the better way of holding it.
+ * "both": fees and rewards together (a farm that leaves the fees, rewards for every position in range); an Aero-like
+ * gauge pays staked positions the rewards ("staked") and unstaked ones the fees ("fees"): the one that brings more
+ * at the width in the middle, for all widths. Undefined where nothing is known.
+ */
+export function bestRangeAprs(gauge: GaugeAprs, amountUsd: number): { way: 'both' | 'staked' | 'fees'; aprs: { percent: number; apr: number | undefined }[] } | undefined {
+  const by = (staked: boolean) => gauge.ranges.map(({ percent }) => ({ percent, apr: rangeApr(gauge, percent, amountUsd, staked) }));
+  const known = (list: { apr: number | undefined }[]) => list.length > 0 && list.every(({ apr }) => apr !== undefined && Number.isFinite(apr));
+  const staked = by(true);
+  const fees = by(false);
+  if (known(staked) && known(fees)) {
+    if (gauge.plain !== undefined || farmKeepsFees(gauge)) return { way: 'both', aprs: staked.map(({ percent, apr }, i) => ({ percent, apr: apr! + fees[i]!.apr! })) };
+    const middle = Math.min(1, staked.length - 1);
+    return staked[middle]!.apr! >= fees[middle]!.apr! ? { way: 'staked', aprs: staked } : { way: 'fees', aprs: fees };
+  }
+  if (known(staked)) return { way: 'staked', aprs: staked };
+  return known(fees) ? { way: 'fees', aprs: fees } : undefined;
+}
+
 /** No pool leaves its positions more of a swap than this: a larger number is an error of a source. */
 const MAX_FEE_KEPT = 0.1;
 
@@ -282,7 +302,7 @@ export interface FinderPool {
   /** Chain id (decimal) if the app knows the chain. */
   chainId?: string;
   project: string;
-  /** Name of the DEX for people, e.g. "Aero Slipstream". */
+  /** Name of the DEX for people, e.g. "PancakeSwap V3". */
   dex: string;
   /** Tokens joined with "/". */
   pair: string;
@@ -495,23 +515,12 @@ function isDex(project: string): boolean {
 
 /** Names of DEXes whose slug does not read well. */
 const DEX_NAMES: Record<string, string> = {
-  'pancakeswap-amm-v3': 'PancakeSwap V3',
   'pancakeswap-amm': 'PancakeSwap V2',
   'pancakeswap-amm-v4': 'PancakeSwap Infinity',
-  'quickswap-v3': 'QuickSwap V3',
   'quickswap-dex': 'QuickSwap',
   'orca-dex': 'Orca',
   'meteora-dlmm': 'Meteora',
-  'fluxion-network': 'Fluxion',
   'raydium-amm': 'Raydium',
-  'project-x': 'Project X',
-  'hyperswap-v3': 'HyperSwap V3',
-  'ramses-cl-v2': 'Ramses V3',
-  'nest-cl': 'Nest CL',
-  'kittenswap-algebra': 'KittenSwap',
-  'hybra-v4': 'Hybra',
-  'supernova-cl': 'Supernova',
-  'alandale-v3': 'Alandale',
 };
 
 /** DefiLlama's slugs of the DEXes the bot can manage (the older Aerodrome and Velodrome have other contracts). */
@@ -541,9 +550,10 @@ const BOT_SLUGS: Record<string, DexId> = {
   fables: 'fables',
 };
 
-/** "aero-slipstream" -> "Aero Slipstream", "uniswap-v3" -> "Uniswap V3". */
+/** The app's own name of a DEX it manages ("aero-slipstream" -> "Aero"), else from the slug: "joe-v2.2" -> "Joe V2.2". */
 export function dexName(project: string): string {
-  const known = DEX_NAMES[project.toLowerCase()];
+  const slug = project.toLowerCase();
+  const known = BOT_SLUGS[slug] ? dexInfo(BOT_SLUGS[slug]).name : DEX_NAMES[slug];
   if (known) return known;
   return project
     .split('-')
@@ -562,7 +572,7 @@ export function appChainId(chain: string): string | undefined {
 }
 
 /** DefiLlama's names that the app shows by the name of its own chain (the other sources use the app's names). */
-const SHOWN_CHAIN_NAMES: Record<string, string> = { Optimism: 'OP Mainnet', Xlayer: 'X Layer', 'Hyperliquid L1': 'HyperEVM' };
+const SHOWN_CHAIN_NAMES: Record<string, string> = { BSC: 'BNB Chain', Optimism: 'OP Mainnet', Xlayer: 'X Layer', 'Hyperliquid L1': 'HyperEVM' };
 
 /** The name the finders show for a chain of DefiLlama ("Hyperliquid L1" → "HyperEVM"). */
 export function displayChain(chain: string): string {
@@ -573,7 +583,7 @@ export function displayChain(chain: string): string {
 const CHAIN_SEARCH_WORDS: Record<string, string> = {
   '999': 'HYPERLIQUID HYPE',
   '196': 'XLAYER OKX OKB',
-  '56': 'BNB BINANCE',
+  '56': 'BNB BSC BINANCE',
   '10': 'OPTIMISM',
   '137': 'MATIC POL',
   '43114': 'AVAX',
@@ -621,10 +631,13 @@ export function depositable(pool: FinderPool): boolean {
 
 /** What DefiLlama says about a pool, as shown: "CL50" for "CL50 - dynamic fee". */
 export function poolMetaText(pool: { poolMeta?: string | null }): string {
-  return (pool.poolMeta ?? '').replace(/\s*-\s*dynamic fee$/i, '');
+  // (DefiLlama writes "0.05%")
+  return (pool.poolMeta ?? '')
+    .replace(/\s*-\s*dynamic fee$/i, '')
+    .replace(/(\d+(?:\.\d+)?)\s*%/g, (_, fee: string) => `${Number(fee).toLocaleString('de-DE', { maximumFractionDigits: 4 })}\u00a0%`);
 }
 
-/** "Aero Slipstream CL50": the DEX and the kind of a pool of the finder. */
+/** "Aero CL50": the DEX and the kind of a pool of the finder. */
 export function poolVenue(pool: { dex: string; poolMeta?: string | null }): string {
   return `${pool.dex} ${poolMetaText(pool)}`.trim();
 }
@@ -719,8 +732,9 @@ export function classifySolana(symbol: string, mints: readonly string[]): { cate
   return classify(symbol, undefined, mints, rwaTokenOnSolana, (mint) => solanaStock(mint) !== undefined);
 }
 
-/** Categories and kind of a pool again, with the rules of now (a list saved by an older app). */
-export function reclassify(pool: FinderPool): FinderPool {
+/** Names, categories and kind of a pool again, with the rules of now (a list or favourite saved by an older app). */
+export function reclassify(saved: FinderPool): FinderPool {
+  const pool = { ...saved, dex: dexName(saved.project), chain: displayChain(saved.chain) };
   const symbol = pool.pair.replaceAll('/', '-');
   const kind = pool.solana ? classifySolana(symbol, pool.tokens ?? []) : classify(symbol, pool.chainId, pool.tokens);
   return kind ? { ...pool, ...kind } : pool;
@@ -995,7 +1009,8 @@ function sortKey(pool: FinderPool, sort: PoolSort | undefined, window?: ApyWindo
 function matches(pool: FinderPool, words: string[]): boolean {
   if (!words.length) return true;
   const tokens = pool.pair.toUpperCase().split('/');
-  const text = `${pool.dex} ${pool.chain} ${CHAIN_SEARCH_WORDS[pool.chainId ?? ''] ?? ''} ${pool.kind} ${pool.poolMeta ?? ''}`.toUpperCase();
+  // (the slug too: "slipstream", "clmm")
+  const text = `${pool.dex} ${pool.project} ${pool.chain} ${CHAIN_SEARCH_WORDS[pool.chainId ?? ''] ?? ''} ${pool.kind} ${pool.poolMeta ?? ''}`.toUpperCase();
   const addresses = (pool.tokens ?? []).map((address) => address.toUpperCase());
   return words.every((word) =>
     // a token address (or its start, at least 0x and 6 characters)

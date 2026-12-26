@@ -1883,8 +1883,10 @@ details[open] > summary::after {
   margin-bottom: 10px;
 }
 
+/* (as wide as its words need, so that a longer one does not break beside a short one) */
 .dialog .actions.end button {
-  flex: 1;
+  flex: 1 1 auto;
+  min-width: 38%;
 }
 
 .dialog p.big {
@@ -3361,7 +3363,7 @@ button.sort-direction .icon-svg {
 
 .dex-grid .dex-tile.active {
   border-color: var(--accent-ink);
-  background: linear-gradient(135deg, var(--accent-soft), var(--card) 75%);
+  background: var(--accent-soft);
 }
 
 .dex-tile-logo,
@@ -3452,7 +3454,6 @@ button.sort-direction .icon-svg {
 
 .dex-detail-name h2 {
   margin: 0;
-  overflow-wrap: anywhere;
 }
 
 .dex-detail-head .primary,
@@ -5547,12 +5548,15 @@ button.link.web-reset {
 }
 
 .solana-pool {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.solana-pool-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--line);
 }
 
 .solana-pool p {
@@ -9057,4 +9061,316 @@ p.good,
   background: none;
   border: 0;
   color: var(--faint);
+}
+
+/* ------------------------------------------------------------------ the APR by range on the closed card (2.1.1) */
+.range-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+}
+
+.more-body:not([hidden]) + .range-strip {
+  display: none;
+}
+
+.range-cells {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+}
+
+.range-cell {
+  min-width: 0;
+  padding: 6px 2px 7px;
+  border-radius: 10px;
+  background: var(--card2);
+  text-align: center;
+}
+
+.range-cell dt {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.3;
+}
+
+.range-cell dd {
+  margin: 1px 0 0;
+  color: var(--text);
+  font-size: 15.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.range-strip.reading .range-cell dd {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.range-made {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.range-made span:last-child {
+  flex: none;
+}
+
+/* the average of the pool on a line of its own, by its name: the names above keep their whole line */
+.pool-list button.pool-head.head-toggle,
+.etf-top-list button.pool-head.head-toggle {
+  flex-wrap: wrap;
+  gap: 5px 11px;
+}
+
+.pool-list button.pool-head.head-toggle .pool-apr,
+.etf-top-list button.pool-head.head-toggle .pool-apr {
+  order: 3;
+  flex: 1 0 100%;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 7px;
+}
+
+.pool-list button.pool-head.head-toggle .pool-apr strong,
+.etf-top-list button.pool-head.head-toggle .pool-apr strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.pool-list .pool-apr > .small,
+.etf-top-list .pool-apr > .small {
+  font-size: 12.5px;
+}
+
+.pool-list .pool-apr > span:last-child:not(:first-child),
+.etf-top-list .pool-apr > span:last-child:not(:first-child) {
+  margin-left: auto;
+}
+
+li.dex-farm {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+li.dex-farm .range-strip {
+  grid-column: 1 / -1;
+}
+
+.etf-top-list .etf-top-pool .range-strip {
+  margin-top: 8px;
+}
+
+/* ------------------------------------------------------------------ the head of a list: how many, and in which order */
+.list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 10px 0 0;
+}
+
+.list-head .pool-count {
+  margin: 0;
+  min-width: 0;
+}
+
+.pool-finder .finder-pick.bare {
+  position: relative;
+  flex: none;
+  min-height: 38px;
+  padding: 0;
+  gap: 6px;
+  border: 0;
+  background: none;
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.finder-pick.bare .icon-svg {
+  color: var(--accent-ink);
+}
+
+.pool-finder .finder-pick.bare select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+}
+
+.finder-pick.bare:focus-within .finder-pick-text {
+  text-decoration: underline;
+}
+
+.list-legend {
+  margin: 2px 0 6px;
+}
+
+/* the choices above the lists: one distance between all rows, the words in the middle of their button */
+.segmented.finder-modes button,
+.pool-finder .segmented.groups button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.pool-finder .segmented.groups,
+.pool-finder .finder-picks {
+  margin: 10px 0 0;
+}
+
+.etf-top-head h3 {
+  white-space: nowrap;
+}
+
+.pool-finder .etf-top-head .finder-pick.bare {
+  margin-left: auto;
+  min-height: 34px;
+}
+
+.pool-finder .finder-picks .finder-pick {
+  gap: 6px;
+  padding: 0 9px;
+}
+
+.dex-detail {
+  scroll-margin-top: 12px;
+}
+
+@media (max-width: 385px) {
+  .dex-grid .dex-tile {
+    grid-template-columns: 44px minmax(0, 1fr) auto;
+    padding: 9px 6px 9px 8px;
+  }
+
+  .etf-top-head h3 {
+    font-size: 13px;
+    letter-spacing: 0.02em;
+  }
+}
+
+/* ------------------------------------------------------------------ one arrow for every choice */
+select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 36px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238b93a5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 11px center;
+  background-size: 16px 16px;
+  text-overflow: ellipsis;
+}
+
+.finder-pick select {
+  padding-right: 0;
+  background-image: none;
+}
+
+.swap-slippage select {
+  padding-right: 30px;
+  background-position: right 9px center;
+}
+
+button.swap-flip:disabled {
+  color: var(--faint);
+  opacity: 1;
+}
+
+.solana-search {
+  margin: 12px 0 4px;
+}
+
+.swap-card > p + .row,
+.swap-card > p + button {
+  margin-top: 12px;
+}
+
+.dex-about {
+  margin-top: 14px;
+}
+
+@media (max-width: 385px) {
+  .dex-detail-head {
+    gap: 9px;
+  }
+
+  .dex-detail-logo {
+    width: 44px;
+    height: 44px;
+    border-radius: 13px;
+  }
+
+  .dex-detail-logo .inline-logo {
+    width: 32px;
+    height: 32px;
+  }
+
+  .dex-detail-name h2 {
+    font-size: 16px;
+  }
+
+  .dex-detail-head .primary {
+    padding: 0 12px;
+  }
+}
+
+.solana-pool .range-strip-box {
+  margin-top: 8px;
+}
+
+.token-foot .token-links {
+  margin-top: 0;
+}
+
+button.search-all-positions {
+  text-align: left;
+}
+
+@media (max-width: 385px) {
+  .finder-picks .finder-pick select {
+    font-size: 14px;
+  }
+}
+
+/* the widths to choose from in a form, each with what it would earn */
+.range-chips {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+button.range-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  min-height: 46px;
+  padding: 5px 2px;
+  border-radius: 12px;
+  font-size: 12px;
+}
+
+.range-chip-apr {
+  font-size: 14px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.range-chips .range-auto {
+  grid-column: 1 / -1;
+}
+
+.range-aprs-note > summary {
+  font-size: 13px;
+}
+
+.badge.tag-highlight,
+.badge.tag-farming {
+  background: var(--card3);
+  color: var(--text);
 }

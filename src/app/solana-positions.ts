@@ -853,8 +853,8 @@ export function parseRaydiumPools(json: unknown): SolanaPoolOffer[] {
       address: entry.id,
       mintA: a.address,
       mintB: b.address,
-      symbolA: String(a.symbol ?? a.address.slice(0, 4)),
-      symbolB: String(b.symbol ?? b.address.slice(0, 4)),
+      symbolA: coinName(a),
+      symbolB: coinName(b),
       feeRate: Math.round(Number(entry.feeRate ?? 0) * 1_000_000),
       tvlUsd: Number(entry.tvl ?? 0),
       apr: Number.isFinite(feeApr) ? feeApr * share + rewardApr : undefined,
@@ -865,6 +865,11 @@ export function parseRaydiumPools(json: unknown): SolanaPoolOffer[] {
     });
   }
   return out;
+}
+
+/** The coin as the app names it: SOL is wrapped in every pool, and "WSOL" would look like another coin. */
+function coinName(token: { address: string; symbol?: unknown }): string {
+  return token.address === WSOL_MINT ? 'SOL' : String(token.symbol ?? token.address.slice(0, 4));
 }
 
 /** Pool offers of Orca's API (whirlpools of a mint). */
@@ -889,8 +894,8 @@ export function parseOrcaPools(json: unknown): SolanaPoolOffer[] {
       address: entry.address,
       mintA: a.address,
       mintB: b.address,
-      symbolA: String(a.symbol ?? a.address.slice(0, 4)),
-      symbolB: String(b.symbol ?? b.address.slice(0, 4)),
+      symbolA: coinName(a),
+      symbolB: coinName(b),
       feeRate,
       tvlUsd,
       apr: finite(yieldOverTvl * 365 * 100 * share),

@@ -121,6 +121,8 @@ Aufbau in `notes/entwickler.md` („Neu nach 2.1.0“). Gefunden und behoben, wa
 - **Geprüft am 26.12.2026:** `npm test` 1026, `test:app` 130 ✔ und 188 schmale Ansichten, `test:web` 15, `test:guard` 19, `e2e` 40, `uniswap`/`pancake`/`sushi` je 11, `uniswap-v4` 15, `algebra` 2, `e2e:solana` 98, 13 Java-Tests, Lint 0,
   Warnungen 0. Zufallsklicker: vier Läufe normal, vier schmal, sechs mit gestörten Antworten, 207 beschädigte Speicher-Einträge, je ohne Fehler der App. Nicht gelaufen: Forks (am Senden änderte sich nichts), Update-Probe auf dem
   virtuellen Handy (vor dem Release nachholen).
+- **„Ich will die echten apr je Range sehen / So muss ich es erst über mehr öffnen“ (Nutzer, 26.12.2026):** Mit 2.1.0 war die APR je Range hinter das Aufklappen gerutscht, vorn stand groß der Pool-Schnitt. Lehre für jede Vereinfachung:
+  Was der Nutzer zum Entscheiden braucht, bleibt auf der zugeklappten Zeile. Dazu eigene Auswahl für DEX neben der für die Chain; Näheres in `notes/design-2.1/README.md`.
 - **Der Zufallsklicker neben einem Gradle-Bau** meldet Reiter als „geht nicht auf“ (3 Sekunden Frist): dann allein wiederholen und in der Seite messen, nicht mit der Uhr von Playwright.
 - **Fallstrick beim Prüfen:** Endet ein Befehl auf `; echo …`, ist sein Rückgabewert der von `echo`. Einmal deshalb zu früh „durch“ gemeldet; seitdem zählt das Ende des Protokolls.
 
@@ -302,6 +304,7 @@ Release:
   - `position-card.ts`: Teile der Positionskarte für EVM und Solana (Kopf, Balken `rangeBar`, `positionStats`), dazu
     `moreSection` („Mehr“: wird erst beim Öffnen gebaut, bleibt über das Neuzeichnen offen) und `headButton` (die ganze
     Zeile eines Pools, Vaults oder Fonds klappt auf).
+  - `range-apr-ui.ts`: APR je Range an Pool-Zeilen (`rangeStrip`), in Dialogen (`liveRangeStrip`) und auf Range-Tasten (`rangeChoice`); `swap-boxes.ts`: Tausch-Felder für Solana und HyperCore.
   - `home-tokens.ts`: eine Token-Liste für EVM, Solana und HyperCore; `sameCoin` fasst nur zusammen, was an der Adresse
     als echt bekannt ist.
   - `bots-ui.ts`: Liste (`groups`, `botRow`) und je Bot eine Seite (`show`, `leave`; auch `'new'` und `'peg'`).
@@ -441,7 +444,7 @@ Release:
   erlaubt). Pfade relativ halten (`logo?src=`, `version.json`): Die Seite liegt unter `/Trading-bot-/`.
 - **Suchfeld im App-Test:** Der Pool-Finder filtert 250 ms nach dem Tippen und ersetzt dann die Liste. Erst auf die
   gefilterte Liste warten (`until(… count() === n)`), dann klicken, sonst trifft der Klick die alte Liste.
-- **Pool-Finder-Selektoren:** Gruppen sind `.segmented.groups button`, Zeitraum `.segmented.windows`, Auswahl-Chips
+- **Pool-Finder-Selektoren:** APR je Range auf der Zeile `.range-strip .range-cell`, Range-Tasten beim Anlegen `.range-chips button` (Zeile 1 die Range, Zeile 2 die APR). Gruppen sind `.segmented.groups button`, Zeitraum `.segmented.windows`, Auswahl-Chips
   `.tag-chips` (aria-label = Name, auch „Favoriten“), Sortierung `.segmented.sorts` (aria-label „Sortieren nach …“),
   Richtung `.sort-direction`. Text in Flex-Containern: `innerText` trennt Flex-Elemente mit Zeilenumbruch
   (deshalb ist `.pool-foot` ein Block).

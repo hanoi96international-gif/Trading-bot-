@@ -38,12 +38,6 @@ export const MIN_SOURCE_TVL_USD = 100;
 
 // ------------------------------------------------------------------ chains
 
-/** DefiLlama's name of an app chain (the finder filters by it). */
-export function llamaChainName(chainId: string): string | undefined {
-  if (chainId === '56') return 'BSC';
-  return chainInfo(chainId)?.name;
-}
-
 /** A source pool on an app chain, in a DEX the bot has contracts for there. */
 function botOn(dex: DexId, chainId: string): boolean {
   return dexContracts(dex, chainId) !== undefined;
@@ -104,7 +98,7 @@ export function sourceEntry(fields: {
   hook?: HookFee;
   url: string;
 }): FinderPool | undefined {
-  const chain = llamaChainName(fields.chainId);
+  const chain = chainInfo(fields.chainId)?.name;
   const kind = classify(fields.symbols.join('-'), fields.chainId, fields.tokens);
   if (!chain || !kind || !(fields.tvlUsd >= MIN_SOURCE_TVL_USD) || !(fields.apy <= MAX_APY)) return undefined;
   return {

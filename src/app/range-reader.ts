@@ -63,6 +63,7 @@ export class RangeReader {
   private readonly depths = new Map<string, Read>();
   private readonly waiting = new Map<string, FinderPool>();
   private readonly reading = new Set<string>();
+  private readonly told = new Map<string, (() => void)[]>();
   private notifyTimer?: ReturnType<typeof setTimeout>;
 
   constructor(
@@ -133,6 +134,13 @@ export class RangeReader {
     this.pump();
   }
 
+  /** Reads one pool outside the list (a dialog's); resolves once it is read, at once if it was read before. */
+  async readNow(pool: FinderPool): Promise<void> {
+    this.want([pool]);
+    if (!this.pending(pool)) return;
+    await new Promise<void>((resolve) => this.told.set(pool.id, [...(this.told.get(pool.id) ?? []), resolve]));
+  }
+
   /** Resolves once nothing is read or waiting (tests). */
   async settled(): Promise<void> {
     while (this.reading.size || this.waiting.size) await new Promise((resolve) => setTimeout(resolve, 5));
@@ -151,6 +159,8 @@ export class RangeReader {
         .finally(() => {
           this.reading.delete(id);
           this.version++;
+          for (const tell of this.told.get(id) ?? []) tell();
+          this.told.delete(id);
           this.notify();
           this.pump();
         });

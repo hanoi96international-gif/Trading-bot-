@@ -20,6 +20,8 @@ Erledigt:
   Markt steht seit dem 13.11.2026 unter allen Durchschnitten. Oben auf der Seite beider Trader steht jetzt ein „Plan“ mit den Kursen für Kauf und Verkauf; aufs Handy kommt er mit 2.1.1.
 - **Vaults, die Geld einbehalten** (7 von 194 gemessen, bis 2,5 % rein und raus): Kosten stehen groß im Formular, die Bots lassen sie aus.
 - Kopien der Chains: `fork:vaults`, `fork:anlegen` (8453, 56, 137, 43114, 130), `e2e:uniswap-v4-fork`, `e2e:hook-fork`, `e2e:pharaoh-fork` und `e2e:integral-fork` (43114 und 56) bestanden, alle mit `FORK_DEAL=1`.
+- **Pools und Design** (Nutzer: „Die Darstellung der Pools muss optimiert werden / Ich will die echten apr je Range sehen / So muss ich es erst über mehr öffnen“, „Finde beim Design nach der Umstellung auf 2.1 weiter Verbesserungen“,
+  „Die DEX soll auf individuell ausgewählt werden nicht nur blockchain“): APR je Range auf jeder Zeile und auf den Range-Tasten beim Anlegen, Chain und DEX als zwei Auswahlfelder, dazu die Liste in `notes/design-2.1/README.md`.
 
 Noch zu tun, ohne den Nutzer (in dieser Reihenfolge):
 1. `fork:anlegen` auf Robinhood (4663): Der öffentliche Knoten brach zweimal mitten in der Probe ab.

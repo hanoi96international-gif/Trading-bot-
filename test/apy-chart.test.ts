@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { axisRoom, historyStats, inPeriod, niceMax, parseHistory } from '../src/app/apy-chart.ts';
-import { compactUsd, glue } from '../src/app/dom.ts';
+import { compactUsd, dotted, glue } from '../src/app/dom.ts';
 
 const day = (n: number) => new Date(Date.UTC(2026, 0, 1) + n * 86_400_000).toISOString();
 
@@ -73,4 +73,11 @@ test('glue: Zahl und Einheit bleiben in einer Zeile', () => {
   assert.equal(glue('letzter vor 8 min, in 21 h, etwa 40 s'), `letzter vor 8${_}min, in 21${_}h, etwa 40${_}s`);
   assert.equal(glue('1 mindestens, 2 hinten, 3 sofort'), '1 mindestens, 2 hinten, 3 sofort');
   assert.equal(glue('Ø 30 Tage'), `Ø${_}30 Tage`);
+});
+
+test('facts in one line break after a dot, never inside a time', () => {
+  assert.equal(dotted(['Aero CL100', 'Base', 'vor 5 min']), 'Aero CL100\u00a0· Base\u00a0· vor\u00a05\u00a0min');
+  assert.equal(dotted(['', undefined, false, 'WETH/USDC', '26.12., 10:15']), 'WETH/USDC\u00a0· 26.12.,\u00a010:15');
+  // (a long fact stays breakable, also one that begins with a number)
+  assert.equal(dotted(['12 Token mit einem langen Namen auf Base']), '12 Token mit einem langen Namen auf Base');
 });

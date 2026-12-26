@@ -370,7 +370,7 @@ test('finder entries: DefiLlama-like APR over the whole TVL, the APR by range on
   assert.equal(pool.tickSpacing, 100);
   assert.equal(pool.address, at(20));
   assert.deepEqual(pool.sources, ['chain']);
-  assert.equal(pool.dex, 'Aero Slipstream');
+  assert.equal(pool.dex, 'Aero');
   // rewards 182,500 $ over 400,000 $; fees only for the 40 % unstaked: 657,000 $ × 0.4 over 400,000 $
   assert.ok(Math.abs(pool.apyReward! - 45.6) < 0.2, `reward ${pool.apyReward}`);
   assert.ok(Math.abs(pool.apyBase! - 65.7) < 0.3, `base ${pool.apyBase}`);
@@ -473,7 +473,7 @@ test('the pools read from the chain enrich DefiLlama\'s entry of the same pool a
     chain: 'Base',
     chainId: '8453',
     project: 'aero-slipstream',
-    dex: 'Aero Slipstream',
+    dex: 'Aero',
     pair: 'WETH-USDC',
     tokens: [WETH, USDC],
     tickSpacing: 100,

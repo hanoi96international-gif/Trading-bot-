@@ -969,6 +969,7 @@ await context.addInitScript(`
     document
       .querySelectorAll('.position .more-button[aria-expanded="false"], .head-toggle[aria-expanded="false"], .vault-finder .finder-filter[aria-expanded="false"], .etf-finder .finder-filter[aria-expanded="false"]')
       .forEach((button) => button.click());
+    document.querySelectorAll('.dex-about:not([open])').forEach((more) => (more.open = true));
   }).observe(document, { childList: true, subtree: true });
 `);
 await context.exposeFunction('__nodePost', async (url: string, body: string) => {
@@ -2702,10 +2703,10 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   await until('Chip des gesetzten Filters', async () => (await finder.locator('.finder-active-chip').allInnerTexts()).join() === 'APR über 30 T', 10);
   assert.equal(await finder.locator('.finder-filter').getAttribute('aria-label'), 'Filter (1 gesetzt)');
   assert.equal(await finder.locator('.finder-panel').isVisible(), true, 'das Filter-Feld bleibt offen');
-  await until('Ø 30 Tage', async () => (await finder.locator('.pool-count').innerText()).includes('APR 30 T'), 10);
+  await until('Ø 30 Tage', async () => (await finder.locator('.list-legend').innerText()).replace(/\s+/g, ' ').includes('APR 30 T'), 10);
   // a distorted mean: struck through, the card shows the APR of the day and says so
   const xrpCard = rows.filter({ hasText: 'XRP/USDT' });
-  assert.equal(await xrpCard.locator('.pool-apr').innerText().then((text) => text.replace(/\s+/g, ' ')), '12 % APR 24 h Ø 30 T 80 %');
+  assert.equal(await xrpCard.locator('.pool-apr').innerText().then((text) => text.replace(/\s+/g, ' ')), 'Pool-Schnitt 12 % APR 24 h Ø 30 T 80 %');
   assert.match(await xrpCard.locator('.pool-note').innerText(), /Ø 30 Tage verzerrt, zählt nicht/);
   assert.equal(await xrpCard.locator('.pool-stat.mean-off s').innerText(), '80 %');
   assert.equal(await xrpCard.locator('.pool-stat.mean-off strong').getAttribute('aria-label'), '80 %, verzerrt, zählt nicht');
@@ -2858,6 +2859,47 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
     assert.equal(cells.length, 4, boxText);
     assert.ok(cells.every((value, index) => value > 0 && (index === 0 || value <= cells[index - 1]!)), `enger = mehr: ${cells.join(', ')}`);
     assert.equal(await uni.locator('.pool-stat').count(), 6, 'die sechs Zahlen wie bei Aero');
+    // the same numbers on the closed card, without a tap: a box for each width, what they are made of and the pool's size
+    await showClosed(true);
+    const toggle = uni.locator('.head-toggle');
+    if ((await toggle.getAttribute('aria-expanded')) === 'true') await toggle.click();
+    assert.equal(await box.isVisible(), false, 'Karte zugeklappt');
+    const strip = uni.locator('.range-strip');
+    assert.equal(await strip.isVisible(), true, 'APR je Range auch zugeklappt');
+    assert.deepEqual(await strip.locator('dt').allInnerTexts().then((texts) => texts.map((text) => text.replace(/\s/g, ' '))), ['±0,5 %', '±1,5 %', '±3,5 %', '±10 %']);
+    const closedCells = (await strip.locator('dd').allInnerTexts()).map((text) => Number(text.replace(/[^\d,]/g, '').replace(',', '.')));
+    assert.deepEqual(closedCells, cells, 'dieselben Zahlen wie in der Tabelle');
+    assert.match((await strip.locator('.range-made').innerText()).replace(/\s+/g, ' '), /^Gebühren TVL [\d.,]+ (Tsd\. |Mio\. )?\$$/);
+    await scrollTo(uni);
+    await shot('13j1-pool-zugeklappt');
+    await toggle.click();
+    await showClosed(false);
+    // the DEX by itself, beside the chain: each choice lists only what the other one leaves
+    const dexPick = finder.getByLabel('DEX', { exact: true });
+    const chainPick = finder.getByLabel('Chain', { exact: true });
+    const optionsOf = async (pick: import('playwright').Locator) => (await pick.locator('option').allInnerTexts()).map((text) => text.replace(/\s/g, ' '));
+    await finder.getByLabel('Pools suchen').fill('');
+    await until('alle Pools mit Uniswap', async () => (await rows.count()) === ALL_POOLS + 1, 10);
+    const allDexes = await optionsOf(dexPick);
+    assert.equal(allDexes[0], 'Alle DEXe');
+    assert.ok(allDexes.includes('Aero') && allDexes.includes('Uniswap V3') && new Set(allDexes).size === allDexes.length, allDexes.join(', '));
+    const allChains = await optionsOf(chainPick);
+    assert.equal(new Set(allChains).size, allChains.length, `jede Chain einmal: ${allChains.join(', ')}`);
+    await dexPick.selectOption('Uniswap V3');
+    await until('nur Uniswap V3', async () => (await rows.count()) >= 1 && (await rows.locator('.pool-venue').allInnerTexts()).every((text) => text.startsWith('Uniswap V3')), 10);
+    assert.ok((await optionsOf(chainPick)).length <= allChains.length);
+    const uniChain = (await rows.first().locator('.pool-venue').innerText()).split('·')[1]!.trim();
+    assert.ok((await optionsOf(chainPick)).includes(uniChain), 'die Chain des Pools steht zur Wahl');
+    await shot('13j2-pool-dex-auswahl');
+    // with the chain on top of it, and the DEX alone again
+    await chainPick.selectOption({ label: uniChain });
+    await until('Uniswap V3 auf der Chain', async () => (await rows.count()) >= 1, 10);
+    assert.ok((await optionsOf(dexPick)).includes('Uniswap V3'));
+    await chainPick.selectOption('');
+    await dexPick.selectOption('');
+    await until('wieder alle DEXe', async () => (await rows.count()) === ALL_POOLS + 1, 10);
+    await finder.getByLabel('Pools suchen').fill('weth');
+    await until('wieder WETH', async () => (await uni.count()) === 1 && (await rows.count()) < ALL_POOLS + 1, 10);
     await scrollTo(uni);
     await shot('13j-pool-uniswap-range');
     // "Im Bot anlegen" names the APR it expects for the range
@@ -2865,6 +2907,13 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
     const create = page.locator('.dialog', { hasText: 'Position anlegen' });
     await create.getByText('Preis jetzt').waitFor({ timeout: 60_000 });
     await until('erwartete APR', async () => /Erwartete APR bei ±\d/.test(await create.locator('.create-apr').innerText()), 10);
+    // and every width to choose from has its own below it: the numbers of the card
+    const choice = (await create.locator('.range-chips button').allInnerTexts()).map((text) => text.replace(/\s+/g, ' ').trim());
+    const listed = (await strip.locator('.range-cell').allInnerTexts()).map((text) => text.replace(/\s+/g, ' ').trim());
+    assert.deepEqual(choice, listed);
+    const chosenApr = /±[\d,]+ % ([\d.,]+ %)/.exec((await create.locator('.range-chips .selected').innerText()).replace(/\s+/g, ' '))?.[1];
+    assert.ok(chosenApr && (await create.locator('.create-apr').innerText()).replace(/\s+/g, ' ').includes(`: ${chosenApr} für`), `${chosenApr} im Satz darunter`);
+    await shot('13j3-anlegen-apr-je-range');
     await create.getByRole('button', { name: 'Abbrechen' }).click();
     await page.evaluate(() => localStorage.removeItem('__uniPool'));
     await refreshFinder(finder);
@@ -3550,7 +3599,7 @@ await page.waitForLoadState();
     await gotoTab(tab);
     await nothingOpen(`${tab} ohne Netz`);
   }
-  assert.match(await page.locator('section.history-card').innerText(), /Rebalance · WETH\/USDC/, 'der Verlauf ist auch ohne Netz da');
+  assert.match(await page.locator('section.history-card').innerText(), /Rebalance\s+WETH\/USDC/, 'der Verlauf ist auch ohne Netz da');
   await shot('5a-ohne-netz-verlauf');
   await gotoTab('Positionen');
   rpcDown = false;
@@ -4108,7 +4157,7 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
     const best = farms.locator('li.dex-farm');
     assert.ok((await best.count()) >= 1, `beste Pools: ${farmText}`);
     // sorted by the APR of a new position ±1.5 %
-    const aprs = (await best.locator('.dex-farm-apr').allInnerTexts()).map((value) => Number(value.replace(/[^\d,]/g, '').replace(',', '.')));
+    const aprs = (await best.locator('.range-cell:nth-child(2) dd').allInnerTexts()).map((value) => Number(value.replace(/[^\d,]/g, '').replace(',', '.')));
     assert.deepEqual(aprs, [...aprs].sort((a, b) => b - a), `absteigend: ${aprs.join(', ')}`);
     await shot('22a-dexe-aero-gauges');
     // "Anlegen" opens the dialog for that pool
@@ -4396,7 +4445,10 @@ console.log('\n=== HyperCore: HYPE in der Wallet, Bridge HyperEVM ↔ HyperCore,
   await page.locator('section.hypercore-swap').getByRole('button', { name: 'Kurs holen' }).click();
   const plan = page.locator('.core-plan');
   await plan.waitFor({ timeout: 30_000 });
-  assert.match(await plan.innerText(), /Du bekommst ≈ 31,8\d* USDC/);
+  const coreGet = page.locator('section.hypercore-swap .swap-box.get');
+  assert.match(await coreGet.locator('.swap-out.quoted').innerText(), /^31,8\d*$/);
+  assert.equal(await coreGet.locator('.swap-token-symbol').innerText(), 'USDC');
+  assert.match(await plan.innerText(), /Mindestens: 31,\d+ USDC/);
   await shot('26c-hypercore-tauschen');
   await plan.getByRole('button', { name: 'Tauschen' }).click();
   await page.locator('.dialog').getByRole('button', { name: 'Tauschen' }).click();
@@ -5135,7 +5187,8 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   const plan = swap.locator('.solana-plan');
   await plan.waitFor({ timeout: 30_000 });
   const planText = await plan.innerText();
-  assert.ok(planText.includes('75 USDC') && planText.includes('Jupiter') && planText.includes('Orca Whirlpool'), planText);
+  assert.equal(await swap.locator('.swap-box.get .swap-out.quoted').innerText(), '75');
+  assert.ok(planText.includes('USDC') && planText.includes('Jupiter') && planText.includes('Orca Whirlpool'), planText);
   assert.equal(await plan.locator('tr.swap-quote.failed').count(), 3, 'Raydium, Relay und die Händler ohne Weg');
   assert.match(planText, /Händler\s+kein Angebot/);
   assert.match(planText, /Raydium\s+kein Weg/);
@@ -5219,7 +5272,8 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   // laid out like the form of the EVM chains: both tokens, the same proposals for the range and a free field
   assert.match(await createDialog.innerText(), /GLDx \(nichts im Wallet\)[\s\S]*USDC \(im Wallet 75\)/);
   assert.equal(await createDialog.getByLabel('Betrag GLDx').isDisabled(), true, 'GLDx liegt nicht in der Wallet');
-  assert.deepEqual(await createDialog.locator('.solana-range-chips button').allInnerTexts(), ['±0,5 %', '±1,5 %', '±3,5 %', '±10 %', 'Automatisch']);
+  // (below each width what it would earn, once the pool is read)
+  assert.deepEqual((await createDialog.locator('.solana-range-chips button').allInnerTexts()).map((text) => text.split('\n')[0]!.replace(/\s/g, ' ')), ['±0,5 %', '±1,5 %', '±3,5 %', '±10 %', 'Automatisch']);
   // the shares stand at both tokens, grey where the wallet has nothing
   assert.deepEqual(await createDialog.locator('.share-buttons').evaluateAll((rows) => rows.map((row) => [...row.querySelectorAll('button')].map((button) => `${button.textContent}${button.disabled ? ' (grau)' : ''}`).join(' '))), [
     '25 % (grau) 50 % (grau) 75 % (grau) Max (grau)',
@@ -5692,7 +5746,8 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   await swap.getByRole('button', { name: 'Angebote holen' }).click();
   await plan.waitFor({ timeout: 30_000 });
   const vtxPlan = (await plan.innerText()).replace(/[\u00a0\u202f]/g, ' ');
-  assert.match(vtxPlan, /0,2 VTx ≈ 29,98 \$[\s\S]*Kostet etwa 0,06 \$ \(0,2 %\)[\s\S]*Fester Preis eines Händlers/, 'mit dem Marktwert, nicht mit dem alten Kurs');
+  assert.match((await swap.locator('.swap-box.get').innerText()).replace(/[\s\u00a0\u202f]+/g, ' '), /0,2 VTx ≈ 29,98 \$$/, 'was herauskommt, mit seinem Wert');
+  assert.match(vtxPlan, /Kostet etwa 0,06 \$ \(0,2 %\)[\s\S]*Fester Preis eines Händlers/, 'mit dem Marktwert, nicht mit dem alten Kurs');
   await shot('41a-haendler-angebot');
   const lamportsBefore = solana.lamports(SOL_PAIR.address);
   const dollarsBefore = solana.tokenBalance(SOL_PAIR.address, USDC_MINT);

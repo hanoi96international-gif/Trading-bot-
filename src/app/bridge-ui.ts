@@ -4,7 +4,7 @@
 import { amountHint, typedAmount } from '../numbers.ts';
 import { chainInfo, chainLabel, explorerOf } from '../chains.ts';
 import { type BridgePlan, Bridge, BridgeError, QUOTE_MAX_AGE_MS, chainName, destinationNote, plainAmount } from './bridge.ts';
-import { type Child, append, clock, h, money, relative } from './dom.ts';
+import { type Child, append, clock, dotted, h, money, relative } from './dom.ts';
 import type { LogBuffer } from './engine.ts';
 import { icon } from './icons.ts';
 import { chainLogoUrl, remoteLogoUrl, tokenAvatar } from './logos.ts';
@@ -739,7 +739,7 @@ export class BridgeView {
             'li',
             { class: `wallet-tx${tx.status === 'failed' ? ' failed' : ''}` },
             h('span', { class: 'tx-icon tx-bridge', 'aria-hidden': 'true' }, icon('bridge')),
-            h('span', { class: 'tx-main' }, h('strong', {}, readableAmounts(tx.title)), h('span', { class: 'small muted' }, [tx.detail, chainLabel(tx.chainId), relative(tx.at)].filter(Boolean).join(' · '))),
+            h('span', { class: 'tx-main' }, h('strong', {}, readableAmounts(tx.title)), h('span', { class: 'small muted' }, dotted([tx.detail, chainLabel(tx.chainId), relative(tx.at)]))),
             tx.status === 'pending' ? h('span', { class: 'badge warn' }, 'läuft') : tx.status === 'failed' ? h('span', { class: 'badge bad' }, 'fehlgeschlagen') : null,
             explorer
               ? h('button', { type: 'button', class: 'icon-button', 'aria-label': 'Im Explorer öffnen', onclick: () => this.hooks.openUrl(`${explorer}/tx/${tx.hash}`) }, icon('external'))
