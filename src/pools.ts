@@ -293,6 +293,11 @@ export function transferFeeRefuses(pool: { solana?: SolanaClmmDex; transferFee?:
   return pool.transferFee !== undefined && (pool.transferFee.bps > MAX_TRANSFER_FEE_BPS || pool.solana === 'meteora');
 }
 
+/** The app opens no position in this pool: a token's transfer fee, or the DEX warns of the pool. */
+export function staysOut(pool: Pick<FinderPool, 'solana' | 'transferFee' | 'warnedBy'>): boolean {
+  return pool.warnedBy !== undefined || transferFeeRefuses(pool);
+}
+
 /** What a saved pool must have (src/saved.ts). */
 export const POOL_FIELDS = { id: 'string', chain: 'string', project: 'string', dex: 'string', pair: 'string', categories: 'list', kind: 'string', tvlUsd: 'number', apy: 'number' } as const;
 
@@ -349,6 +354,8 @@ export interface FinderPool {
   hook?: HookFee;
   /** Solana: a token of the pool that keeps a part of every transfer (hundredths of a percent). */
   transferFee?: TransferFeeNote;
+  /** The DEX that warns of this pool of its own (Orca), as last read for the card. */
+  warnedBy?: string;
   /** The sources that list the pool; the first is the one whose numbers are shown. Undefined: DefiLlama only. */
   sources?: PoolSource[];
   /** Fees of the last 24 hours in dollars (KyberSwap). */
@@ -1120,7 +1127,7 @@ export interface EarningPool {
  */
 export function earningPools(pools: readonly FinderPool[]): EarningPool[] {
   return pools
-    .filter((pool) => (pool.bot !== undefined || pool.solana !== undefined) && pool.tvlUsd >= ETF_POOL_MIN_TVL && !transferFeeRefuses(pool))
+    .filter((pool) => (pool.bot !== undefined || pool.solana !== undefined) && pool.tvlUsd >= ETF_POOL_MIN_TVL && !staysOut(pool))
     .map((pool) => ({
       pool,
       apr: comparableApy(pool),

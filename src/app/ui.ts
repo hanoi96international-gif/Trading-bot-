@@ -62,7 +62,7 @@ import {
   shownWindow,
   steadyApy,
   windowApy,
-  transferFeeRefuses,
+  staysOut,
 } from '../pools.ts';
 import { DEX_NAMES as SOLANA_DEX_NAMES, SOLANA_DOLLARS, SOLANA_USDC, type SolanaDex, solanaPoolRef } from './solana-positions.ts';
 import { pipsText } from '../uniswap-v4.ts';
@@ -2543,7 +2543,7 @@ export class AppUi {
     if (this.rangeReader.pending(pool)) return 'reading';
     // Aero's and up.'s numbers come from the chain with the list itself
     if (pool.bot === 'aero' || pool.bot === 'up') return this.hooks.poolFinder.state().loading ? 'reading' : undefined;
-    return depthReadable(pool) && (this.engine || pool.solana) ? 'unread' : undefined;
+    return depthReadable(pool) && !pool.warnedBy && (this.engine || pool.solana) ? 'unread' : undefined;
   }
 
   /** The ranked list of the pool finder (replaced on its own while the user types a search). */
@@ -2739,7 +2739,7 @@ export class AppUi {
     const actions = h(
       'div',
       { class: 'pool-actions' },
-      ((pool.bot && pool.chainId) || pool.solana) && !transferFeeRefuses({ solana: pool.solana, transferFee })
+      ((pool.bot && pool.chainId) || pool.solana) && !staysOut({ ...pool, transferFee })
         ? pool.tokens?.length === 2
           ? h('button', { type: 'button', class: 'primary small-button create-position', onclick: () => this.createFromFinder(pool) }, icon('plus'), 'Im Bot anlegen')
           : null
@@ -2855,6 +2855,7 @@ export class AppUi {
       ),
       // what costs money or is no longer true stays in sight, whether the pool is opened or not
       ...feeStrips({ hook, transferFee, solana: pool.solana }),
+      pool.warnedBy ? h('p', { class: 'small warning pool-note pool-warned' }, `${pool.warnedBy} warnt vor diesem Pool. Die App zahlt dort nicht ein.`) : null,
       check && emptied
         ? h('p', { class: 'small pool-check warning' }, glue(`Fast leer: Im Pool liegen nur noch ${dollars(pool.tvlUsd)} statt ${dollars(check.countedUsd)}. Das Geld, das die ${percent(check.countedApy)} verdient hat, ist abgezogen.`))
         : null,

@@ -4,12 +4,12 @@ import { FINDER_RANGES, type FinderPool, RANGE_APR_USD, type GaugeAprs, bestRang
 import { append, compactUsd, h, num, percent } from './dom.ts';
 import type { RangeReader } from './range-reader.ts';
 
-/** A percent that can be very large (the APR of the narrowest range of a pool): thousands and millions in words. */
+/** A percent that can be very large (the APR of the narrowest range of a pool): thousands and millions in words, never more than two decimals. */
 export function bigPercent(value: number | undefined): string {
   if (value === undefined || !Number.isFinite(value)) return '–';
   if (value >= 1e6) return `${num(value / 1e6, value >= 1e7 ? 0 : 1)} Mio. %`;
   if (value >= 1e5) return `${num(value / 1e3, 0)} Tsd. %`;
-  return percent(value);
+  return value >= 0 && value < 0.1 ? `${num(value, 2)} %` : percent(value);
 }
 
 /**

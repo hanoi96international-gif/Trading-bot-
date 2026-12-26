@@ -8,6 +8,7 @@ import { dexInfo } from '../dexes.ts';
 import { checkedPool } from '../pool-check.ts';
 import type { FinderPool, GaugeAprs } from '../pools.ts';
 import type { HookFee } from '../uniswap-v4.ts';
+import { WarnedPoolError } from './solana-positions.ts';
 import { HookedPoolError } from './trader.ts';
 
 /** How long a pool's liquidity counts as read. */
@@ -65,6 +66,8 @@ interface Read {
   failed?: { at: number; times: number };
   /** The bot cannot open a position in it (a Uniswap V4 pool whose hook has a say in withdrawals or takes too much). */
   closed?: boolean;
+  /** The DEX that warns of the pool (Orca): its card says so and offers no position. */
+  warnedBy?: string;
 }
 
 export class RangeReader {
@@ -112,6 +115,11 @@ export class RangeReader {
   /** The pool with its numbers put right by the last reading (src/pool-check.ts), or as it is. */
   checked(pool: FinderPool): FinderPool {
     const known = this.depths.get(pool.id);
+    if (known?.warnedBy) {
+      if (pool.warnedBy) return pool;
+      if (known.checked?.from !== pool) known.checked = { from: pool, to: { ...pool, warnedBy: known.warnedBy } };
+      return known.checked.to;
+    }
     // (small corrections carry no `check`: the pool put right is known by itself)
     if (!known?.depth || pool.check || known.checked?.to === pool || this.now() - known.at >= CHECK_FRESH_MS) return pool;
     if (known.checked?.from !== pool) {
@@ -208,7 +216,11 @@ export class RangeReader {
               return true;
             }
             const before = this.depths.get(id);
-            const kept = before?.depth && now - before.at < CHECK_FRESH_MS;
+            if (error instanceof WarnedPoolError) {
+              this.depths.set(id, { at: now, warnedBy: error.by });
+              return !before?.warnedBy;
+            }
+            const kept = (before?.depth || before?.warnedBy) && now - before.at < CHECK_FRESH_MS;
             this.depths.set(id, { ...(kept ? before : { at: now }), failed: { at: now, times: (before?.failed?.times ?? 0) + 1 } });
             // (nothing new on the page: it said "not readable" before, or still shows the numbers it has)
             return !kept && !(before?.failed && !before.depth);

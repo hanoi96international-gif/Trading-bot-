@@ -42,7 +42,7 @@ import { type FundPool, fundPools, fundsListed, sp500Funds, worldAsked } from '.
 import { ETF_POOL_MIN_TVL, ETF_POOL_SMALL_TVL, type EarningPool, FINDER_RANGES, type FinderPool, type GaugeAprs, WINDOW_NAMES, earningPools, isGamble, shownWindow, tokensOf } from '../pools.ts';
 import { feeStrips } from './hook-fee-ui.ts';
 import { toneOf } from '../signed.ts';
-import { append, compactUsd, h, num, percent, scrollPage } from './dom.ts';
+import { append, compactUsd, dotted, h, num, percent, scrollPage } from './dom.ts';
 import { headButton, moreSection } from './position-card.ts';
 import { later } from './stages.ts';
 import { FilterPanel, finderField, finderPick, listHead, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
@@ -468,7 +468,7 @@ export class EtfView {
     };
     const dexPick = finderPick('DEX', dex ? inlineLogo(dexLogoUrl(dex), 'dex') : null, dex, [['', 'Alle DEXe'], ...dexes.map((name): [string, string] => [name, name])], pickDex, true);
     const parts = [
-      h('div', { class: 'etf-top-head' }, icon('sprout'), h('h3', {}, note !== null ? 'S&P-500-Pools nach APR' : 'Pools nach APR'), h('span', { class: 'small muted' }, num(pools.length, 0)), dexPick),
+      h('div', { class: 'etf-top-head' }, icon('sprout'), h('h3', {}, note !== null ? 'S&P-500-Pools' : 'Pools nach APR'), h('span', { class: 'small muted' }, num(pools.length, 0)), dexPick),
       note ? h('p', { class: 'small muted' }, note) : null,
       h('ol', { class: 'etf-top-list' }, ...shown.map((entry) => this.topPool(entry))),
       pools.length > POOLS_FIRST
@@ -820,28 +820,27 @@ export class EtfView {
     const loading = this.hooks.poolsLoading();
     const best = pools.slice(0, 3);
     if (best.length) this.hooks.poolsShown(best.map(({ pool }) => pool));
-    const poolRow = ({ pool, apr, stable }: EarningPool) => {
+    const poolRow = ({ pool, apr }: EarningPool) => {
       const key = pool.tickSpacing ? `CL${pool.tickSpacing}` : pool.fee ? `${num(pool.fee / 10_000, 2)}\u00a0%` : '';
+      const chain = pool.chainId && !pool.solana ? chainLabel(pool.chainId) : pool.chain;
+      const warnings = [pool.tvlUsd < ETF_POOL_SMALL_TVL ? 'kleiner Pool' : '', isGamble(pool) ? 'schwankt stark' : ''].filter(Boolean);
       return h(
         'li',
         { class: 'etf-pool', 'data-key': pool.id },
-        pairLogos(tokensOf(pool.pair), 'small', pool.chainId, pool.tokens, this.solanaLogos(pool)),
         h(
           'div',
-          { class: 'etf-pool-main' },
-          h('strong', {}, pool.pair),
-          h('span', { class: 'small muted' }, [pool.dex, key, pool.chainId && !pool.solana ? chainLabel(pool.chainId) : pool.chain].filter(Boolean).join(' · ')),
-          stable ? h('span', { class: 'etf-pool-tag small' }, 'mit Stablecoin') : null,
-          pool.tvlUsd < ETF_POOL_SMALL_TVL ? h('span', { class: 'etf-pool-tag small warn' }, 'kleiner Pool') : null,
-          isGamble(pool) ? h('span', { class: 'etf-pool-tag small warn' }, 'schwankt stark') : null,
+          { class: 'etf-pool-head' },
+          pairLogos(tokensOf(pool.pair), 'small', pool.chainId, pool.tokens, this.solanaLogos(pool)),
+          h(
+            'div',
+            { class: 'etf-pool-main' },
+            h('strong', {}, pool.pair),
+            h('span', { class: 'small muted' }, dotted([pool.dex, key, chain])),
+            h('span', { class: 'small muted' }, `Pool-Schnitt ${percent(apr)} (${WINDOW_NAMES[shownWindow(pool, '30d')]})`),
+          ),
         ),
         ...feeStrips(pool),
-        h(
-          'div',
-          { class: 'etf-pool-apr' },
-          h('strong', {}, percent(apr)),
-          h('span', { class: 'small muted' }, `APR ${WINDOW_NAMES[shownWindow(pool, '30d')]}`),
-        ),
+        warnings.length ? h('p', { class: 'small warning pool-note' }, `Vorsicht: ${warnings.join(', ')}`) : null,
         rangeStrip(this.hooks.rangeAprs(pool), FINDER_RANGES, pool.tvlUsd),
         h(
           'div',

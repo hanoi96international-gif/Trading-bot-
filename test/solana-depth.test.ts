@@ -3,12 +3,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { RangeReader, depthReadable } from '../src/app/range-reader.ts';
-import { SolanaPositions } from '../src/app/solana-positions.ts';
+import { DEPTH_FRESH_MS, RangeReader, depthReadable } from '../src/app/range-reader.ts';
+import { SolanaPositions, WarnedPoolError, parseOrcaPools } from '../src/app/solana-positions.ts';
 import type { SolanaTokenInfo, SolanaTokens } from '../src/app/solana-wallet.ts';
 import { type BinDepth, type PoolDepth, binDepthGauge, poolDepthGauge } from '../src/gauge-pools.ts';
 import { checkedPool } from '../src/pool-check.ts';
-import { type FinderPool, meteoraBinStep, rangeApr } from '../src/pools.ts';
+import { type FinderPool, earningPools, meteoraBinStep, rangeApr, staysOut } from '../src/pools.ts';
 import { decodeBase64 } from '../src/solana/base.ts';
 import {
   binLiquidity,
@@ -340,4 +340,56 @@ test("the price of a Solana pool against Jupiter's: the pool switcher stays out 
   const ray = (usd: number) => positionsWith({ tokens: fakeTokens({ [WSOL_MINT]: usd }) }).positions.marketGap('raydium', r.pool);
   assert.ok(Math.abs((await ray(price))!) < 1e-6);
   assert.ok(Math.abs((await ray(price / 2))! - 1) < 1e-6);
+});
+
+test('a pool Orca warns of: the finder says so and offers no position, its card never says "not readable"', async () => {
+  const [a, b] = [WSOL_MINT, USDC_MINT];
+  const offer = (address: string, tvl: number, hasWarning: boolean) => ({
+    address,
+    feeRate: 10_000,
+    protocolFeeRate: 1_300,
+    tvlUsdc: String(tvl),
+    hasWarning,
+    tokenA: { address: a, symbol: 'SOL' },
+    tokenB: { address: b, symbol: 'USDC' },
+    stats: { '24h': { yieldOverTvl: '0.001' } },
+  });
+  // (two of the same fee: the finder's 20,000 $ are the one Orca warns of)
+  const list = [offer(SPYX, 90_000, false), offer(SPYX_SOL, 20_500, true)];
+  const { positions } = positionsWith({ api: (url) => (url.startsWith('https://api.orca.so/') ? { data: list } : undefined) });
+  assert.deepEqual(parseOrcaPools({ data: list }).map((pool) => pool.warned), [undefined, true]);
+  const warned = /^Orca warnt vor diesem Pool\. Die App zahlt dort nicht ein\.$/;
+  await assert.rejects(() => positions.poolDepth('orca', a, b, { tvlUsd: 20_000 }), (error: Error) => error instanceof WarnedPoolError && warned.test(error.message));
+  await assert.rejects(() => positions.findPool('orca', a, b, { tvlUsd: 20_000 }), WarnedPoolError);
+  await assert.rejects(() => positions.poolsForPair(a, b, 'orca', { tvlUsd: 20_000 }), WarnedPoolError);
+  // the others of the pair without it
+  assert.deepEqual((await positions.poolsForPair(a, b, 'orca')).map((pool) => pool.address), [SPYX]);
+  assert.deepEqual((await positions.poolsForPair(a, b, 'orca', { tvlUsd: 90_000 })).map((pool) => pool.address), [SPYX]);
+
+  const card = finderPool({ id: 'o', solana: 'orca', project: 'orca-dex', dex: 'Orca', pair: 'GLDx/USDC', tokens: [a, b], tvlUsd: 20_000 });
+  assert.equal(staysOut(card), false);
+  let now = 1_000_000;
+  let answers = true;
+  const reader = new RangeReader(
+    (pool) => (answers ? positions.poolDepth('orca', a, b, { tvlUsd: pool.tvlUsd }) : Promise.reject(new Error('keine Antwort'))),
+    () => undefined,
+    () => now,
+  );
+  reader.want([card]);
+  await reader.settled();
+  const [shown] = reader.checkedAll([card]);
+  assert.equal(shown?.warnedBy, 'Orca');
+  assert.equal(reader.checkedAll([card])[0], shown, 'dieselbe Karte, nicht jedes Mal eine neue');
+  assert.equal(reader.checked(shown!), shown);
+  assert.equal(staysOut(shown!), true);
+  assert.deepEqual(earningPools([shown!]), []);
+  assert.equal(earningPools([card]).length, 1);
+  // Orca is silent later: the warning stays, and nothing is drawn again
+  const version = reader.version;
+  answers = false;
+  now += DEPTH_FRESH_MS;
+  reader.want([card]);
+  await reader.settled();
+  assert.equal(reader.checked(card).warnedBy, 'Orca');
+  assert.equal(reader.version, version);
 });

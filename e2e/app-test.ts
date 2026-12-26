@@ -1110,6 +1110,8 @@ let rwaLive = false;
 /** GeckoTerminal answers the pages of the DEXes DefiLlama does not list (Ramses V3 on Robinhood Chain, a real answer). */
 let pagesLive = false;
 /** DexScreener's pools on Solana (src/app/live-trading.ts). */
+/** A wallet other than the test's own was made in the app. */
+let walletMade = false;
 let solanaPairs: { pairAddress: string; volume: { h24: number; h6: number; h1?: number }; liquidity: { usd: number } }[] = [];
 /** Uniswap V3's GLD/USDG pool on Robinhood Chain (in the catalog's RWA_POOLS). */
 const GLD_POOL = '0x7a6a053eccf1446a2633e05aa6d40d09381997ec';
@@ -1170,6 +1172,18 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
     // the ETF tab's markets of Hyperliquid: real answers, cut to a few markets (test/fixtures/hl-*.json); the other
     // perp DEXes of the list answer without markets
     const info = JSON.parse(body) as { type?: string; dex?: string; user?: string; coin?: string };
+    // a wallet made in the app (the last section): HyperCore knows nothing of it
+    if (walletMade && info.user && info.user.toLowerCase() !== bot.address.toLowerCase()) {
+      const none = { accountValue: '0.0', totalNtlPos: '0.0', totalRawUsd: '0.0', totalMarginUsed: '0.0' };
+      const nothing: Record<string, unknown> = {
+        spotClearinghouseState: { balances: [] },
+        clearinghouseState: { marginSummary: none, crossMarginSummary: none, crossMaintenanceMarginUsed: '0.0', withdrawable: '0.0', assetPositions: [], time: Date.now() },
+        frontendOpenOrders: [],
+        userVaultEquities: [],
+        userRole: { role: 'missing' },
+      };
+      if (info.type && info.type in nothing) return { status: 200, body: JSON.stringify(nothing[info.type]) };
+    }
     // HyperCore's spot account of the wallet (empty until HYPE came over from HyperEVM) and the HYPE/USDC book
     if (info.type === 'spotClearinghouseState') {
       assert.equal(info.user?.toLowerCase(), bot.address.toLowerCase(), 'HyperCore: das eigene Konto');
@@ -4905,7 +4919,7 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
   await page.locator('.etf-world-note').waitFor();
   assert.match(await page.locator('.etf-world-note').innerText(), /MSCI World/);
   // no pool on a world fund: those on the S&P 500 stand in, and the note says why
-  await until('S&P-500-Pools statt Welt', async () => /S&P-500-Pools nach APR/i.test(await top.innerText()));
+  await until('S&P-500-Pools statt Welt', async () => /S&P-500-Pools/i.test(await top.innerText()));
   assert.match(await page.locator('.etf-world-note').innerText(), /Pools auf den S&P 500 unten/);
   assert.match(await top.innerText(), /SPY\/USDG/);
   assert.ok(!(await top.innerText()).includes('USDG/GLD'));
@@ -4949,7 +4963,7 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
     const card = (symbol: string) => page.locator('ol.etf-list > li.etf', { has: page.locator('.pool-pair strong', { hasText: new RegExp(`^${symbol}$`) }) });
     await page.getByLabel('ETFs suchen').fill('msci world');
     await until('URTHon', async () => (await card('URTHon').count()) === 1);
-    assert.match(await top.innerText(), /S&P-500-Pools nach APR[\s\S]*Auf einen Welt-ETF gibt es keinen Pool mit Ertrag[\s\S]*SPY\/USDG/i);
+    assert.match(await top.innerText(), /S&P-500-Pools[\s\S]*Auf einen Welt-ETF gibt es keinen Pool mit Ertrag[\s\S]*SPY\/USDG/i);
     assert.match(await card('URTHon').locator('.etf-untraded').innerText(), /Noch kein DEX-Pool/);
     assert.equal(await card('URTHon').getByRole('button', { name: /kaufen$/ }).count(), 0);
     await page.getByLabel('ETFs suchen').fill('auxite');
@@ -7492,6 +7506,7 @@ await page.getByText('Conan Money einrichten').waitFor();
   // a wallet made in the app: the words are asked before anything is kept, and "Zurück" shows the same ones
   const dialog = page.locator('.dialog');
   await shot('65-einrichten');
+  walletMade = true;
   await page.getByRole('button', { name: 'Neue Wallet anlegen' }).click();
   const words = async () => dialog.locator('.phrase-grid li strong').allInnerTexts();
   const phrase = await words();

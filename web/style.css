@@ -4927,8 +4927,7 @@ button.bots-template .icon-svg {
 .etf-yield {
   padding: 10px;
   border-radius: 12px;
-  border: 1px solid rgba(60, 207, 142, 0.25);
-  background: var(--accent-soft);
+  background: var(--card2);
 }
 
 .etf-yield-head {
@@ -4936,7 +4935,7 @@ button.bots-template .icon-svg {
   align-items: center;
   gap: 6px;
   margin-bottom: 6px;
-  color: var(--accent-ink);
+  color: var(--muted);
 }
 
 .etf-yield-head .icon-svg {
@@ -4961,55 +4960,35 @@ button.bots-template .icon-svg {
   gap: 8px;
 }
 
-/* the pair gets the whole first line; the APR with its window and TVL below it, then the buttons */
+/* one pool below the other: the pair with its place, the APR of each range over the whole width, the buttons */
 .etf-pool {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  column-gap: 8px;
-  row-gap: 6px;
-  align-items: center;
-  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
   border-radius: 10px;
   background: var(--card);
+}
+
+.etf-pool-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .etf-pool-main {
   display: flex;
   flex-direction: column;
+  flex: 1;
   min-width: 0;
 }
 
-.etf-pool-main strong,
-.etf-pool-main .small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.etf-pool-tag {
-  align-self: flex-start;
-  margin-top: 2px;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  font-size: 11px;
-}
-
-.etf-pool-apr {
-  grid-column: 2;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  column-gap: 8px;
-}
-
-.etf-pool-apr strong {
-  font-size: 18px;
+.etf-pool .hook-fee,
+.etf-pool .pool-note {
+  margin: 0;
 }
 
 .etf-pool-actions {
-  grid-column: 1 / 3;
   display: flex;
   gap: 8px;
 }
@@ -6910,6 +6889,7 @@ button.finder-active-chip .icon-svg {
   align-items: center;
   gap: 8px;
   margin: 14px 0 8px;
+  flex-wrap: wrap;
 }
 
 .etf-top-head h3 {
@@ -6919,7 +6899,7 @@ button.finder-active-chip .icon-svg {
 .etf-top-head .icon-svg {
   width: 18px;
   height: 18px;
-  color: var(--accent-ink);
+  color: var(--muted);
 }
 
 .etf-top-list {
@@ -6959,29 +6939,6 @@ button.finder-active-chip .icon-svg {
 
 .etf-top-apr strong {
   font-size: 18px;
-}
-
-.etf-top-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin: 8px 0;
-}
-
-.etf-top-foot .etf-pool-tag {
-  align-self: center;
-  margin-top: 0;
-}
-
-.etf-pool-tag.warn {
-  background: var(--warn-soft);
-  color: var(--warn);
-}
-
-.etf-pool .hook-fee {
-  grid-column: 1 / 3;
-  margin: 0;
 }
 
 .etf-top-more {
@@ -9414,6 +9371,19 @@ button.range-chip {
 
 /* the name of a chain is longer than that of a token */
 @media (max-width: 385px) {
+  /* (a box inside a card: the cells have less room) */
+  .etf-pool {
+    padding: 8px;
+  }
+
+  .etf-pool .range-cells {
+    gap: 4px;
+  }
+
+  .etf-pool .range-cell dd {
+    font-size: 14px;
+  }
+
   .bridge-pickers {
     grid-template-columns: 22px minmax(0, 1.45fr) 24px minmax(0, 1fr);
     gap: 5px;

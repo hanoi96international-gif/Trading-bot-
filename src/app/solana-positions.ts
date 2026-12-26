@@ -644,6 +644,8 @@ export interface SolanaPoolOffer {
   unpriced?: boolean;
   /** The pool that was asked for (`SolanaPoolHint`): its fee and bin step, and no other pool closer to its TVL. */
   wanted?: boolean;
+  /** The DEX warns of it (Orca): never offered for a new position. */
+  warned?: boolean;
   /** What the last day's fees (the LPs' part) and Raydium's rewards bring over the TVL, per year (%). */
   apr?: number;
   /** Fees of the last day for the LPs, in dollars (without what the protocol keeps). */
@@ -664,6 +666,16 @@ export interface SolanaCompoundLook {
 export type SolanaHold = 'limit' | 'guard';
 
 export class SolanaPositionError extends Error {}
+
+/** The DEX itself warns of this pool (Orca's `hasWarning`, without a reason): the app puts no money in. */
+export class WarnedPoolError extends SolanaPositionError {
+  readonly by: string;
+
+  constructor(dex: SolanaDex) {
+    super(`${DEX_NAMES[dex]} warnt vor diesem Pool. Die App zahlt dort nicht ein.`);
+    this.by = DEX_NAMES[dex];
+  }
+}
 
 /** The wallet has too little SOL for the next transaction: no failure, the job waits until SOL is there. */
 export class SolanaShortOfSol extends SolanaPositionError {}
@@ -878,7 +890,7 @@ export function parseOrcaPools(json: unknown): SolanaPoolOffer[] {
   if (!Array.isArray(list)) return [];
   const out: SolanaPoolOffer[] = [];
   for (const entry of list as Record<string, any>[]) {
-    if (!isSolanaAddress(entry?.address) || entry.hasWarning) continue;
+    if (!isSolanaAddress(entry?.address)) continue;
     const a = entry.tokenA ?? {};
     const b = entry.tokenB ?? {};
     if (!isSolanaAddress(a.address) || !isSolanaAddress(b.address)) continue;
@@ -902,6 +914,7 @@ export function parseOrcaPools(json: unknown): SolanaPoolOffer[] {
       feesUsd1d: finite(yieldOverTvl * tvlUsd * share),
       logoA: typeof a.imageUrl === 'string' ? a.imageUrl : undefined,
       logoB: typeof b.imageUrl === 'string' ? b.imageUrl : undefined,
+      ...(entry.hasWarning ? { warned: true } : {}),
     });
   }
   return out;
@@ -2065,19 +2078,22 @@ export class SolanaPositions {
     if (!pools.length && raydium.status === 'rejected' && orca.status === 'rejected') {
       throw new SolanaPositionError('Weder Raydium noch Orca antworten gerade.');
     }
-    return pools.filter((pool) => pool.tvlUsd >= 1_000).sort((a, b) => b.tvlUsd - a.tvlUsd);
+    return pools.filter((pool) => pool.tvlUsd >= 1_000 && !pool.warned).sort((a, b) => b.tvlUsd - a.tvlUsd);
   }
 
   /**
    * Pools of a pair on one DEX (or both), the one most like `like` first: the same fee tier (and bin step), then the
    * closest TVL (DefiLlama names Raydium's fee but not Orca's, and no pool address). Pools with less than MIN_OFFER_USD
-   * are left out, but never the one asked for: the finder shows it, so the app says what is left in it.
+   * are left out, but never the one asked for: the finder shows it, so the app says what is left in it. Pools the DEX
+   * warns of are never among them (WarnedPoolError where one was asked for).
    */
   async poolsForPair(mintA: string, mintB: string, dex?: SolanaDex, like?: SolanaPoolHint): Promise<SolanaPoolOffer[]> {
-    return (await this.offersOf(mintA, mintB, dex, like)).filter((pool) => pool.wanted || pool.tvlUsd >= MIN_OFFER_USD);
+    const pools = await this.offersOf(mintA, mintB, dex, like);
+    if (pools[0]?.wanted && pools[0].warned) throw new WarnedPoolError(pools[0].dex);
+    return pools.filter((pool) => !pool.warned && (pool.wanted || pool.tvlUsd >= MIN_OFFER_USD));
   }
 
-  /** All pools of a pair the DEX names, also nearly empty ones, sorted and marked by `like`. */
+  /** All pools of a pair the DEX names, also nearly empty ones and those it warns of, sorted and marked by `like`. */
   private async offersOf(mintA: string, mintB: string, dex?: SolanaDex, like?: SolanaPoolHint): Promise<SolanaPoolOffer[]> {
     const pair = new Set([mintA, mintB]);
     let offers: SolanaPoolOffer[];
@@ -2265,6 +2281,7 @@ export class SolanaPositions {
     if (!offer) throw new SolanaPositionError(`Den Pool gibt es bei ${DEX_NAMES[dex]} nicht (mehr).`);
     if (hint.feeRate !== undefined && offer.feeRate !== hint.feeRate) throw new SolanaPositionError(`Kein Pool dieser Gebühr bei ${DEX_NAMES[dex]}.`);
     if (!offer.wanted) throw new SolanaPositionError(`Kein Pool mit ähnlichem TVL bei ${DEX_NAMES[dex]}.`);
+    if (offer.warned) throw new WarnedPoolError(dex);
     return offer;
   }
 
@@ -4116,7 +4133,8 @@ export class SolanaPositions {
     if (kept && this.now() - kept.at < (kept.usd === undefined ? RANGE_RETRY_MS / 2 : RANGE_TABLE_MS)) return kept.usd;
     let usd: number | undefined;
     if (pool.dex !== 'meteora') {
-      const offers = await this.poolsForPair(pool.mintA, pool.mintB, pool.dex).catch(() => [] as SolanaPoolOffer[]);
+      // (also a pool the DEX has come to warn of: the position in it still earns)
+      const offers = await this.offersOf(pool.mintA, pool.mintB, pool.dex).catch(() => [] as SolanaPoolOffer[]);
       const offer = offers.find(({ address }) => address === pool.address);
       usd = offer && (await this.dayOf(offer)).feesUsd1d;
     }
