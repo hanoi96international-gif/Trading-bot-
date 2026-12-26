@@ -85,6 +85,8 @@ export default async (ctx: Suche) => {
       );
     else
       for (const [tab, ...clicks] of WAYS) {
+        // (with the settings gone there is no bot left to open)
+        if (key === 'einstellungen' && /^(Ein Bot|Bots \(Liste\))$/.test(tab) && !(await page.locator('.bots-row, .back-button').count())) continue;
         for (const click of clicks)
           await page
             .locator(click)
