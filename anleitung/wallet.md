@@ -108,6 +108,14 @@ von Android (WebView, Chromium), alles darum herum ist für die Wallet gebaut:
 - **Zu für Seiten:** unverschlüsselte Verbindungen, falsche Zertifikate, Tracker, Kamera, Mikrofon, Standort, Dateien, Downloads und andere Apps. Ein Tippen auf das Schild zeigt, was gesperrt wurde.
 - **Keine Suche:** Gefälschte Seiten kaufen sich in Suchmaschinen die ersten Plätze. Du gibst die genaue Adresse ein.
 
+**Browser ab 2.2.0:**
+- **Seite offen lassen:** Der Pfeil nach unten (oder die Zurück-Taste auf der ersten Seite) bringt dich zur App, die Seite bleibt offen. Unten in der App liegt dann eine Leiste mit der Seite: antippen führt zurück,
+  ✕ schließt den Browser. Fragt eine Seite inzwischen nach einer Unterschrift, steht das in der Leiste; gezeigt wird die Frage erst, wenn du die Seite wieder öffnest. Vorher schloss „Zurück“ den Browser und löschte alles.
+- **Tabs:** Der Knopf mit der Zahl zeigt alle offenen Seiten (bis zu 20). Links, die eine Seite in einem neuen Fenster öffnet, bekommen einen eigenen Tab. Jeder Tab hat seine eigene Chain. Wach bleiben die letzten
+  vier, ältere lädt die App beim Öffnen neu.
+- **Mehr** (⋮): auf der Seite suchen, Schriftgröße (70 bis 200 %, für alle Seiten), Desktop-Ansicht, Schutz der Seite, Adresse kopieren, alles löschen. Am Seitenanfang nach unten ziehen lädt neu.
+- Gelöscht wird weiter beim **Schließen** (abschaltbar), nicht beim Wechsel zur App.
+
 **Vor jeder Bestätigung** spielt die Chain die Transaktion durch, ohne sie zu senden. Der Dialog zeigt „Du gibst …“ und „Du bekommst …“ in Dollar und Rechte, die neu dazukämen. Das geht auf Base,
 Ethereum, BNB Chain, Robinhood Chain und Ink; auf X Layer, HyperEVM und Avalanche kann es der Knoten nicht, dann steht das da. Soll eine Seite einen **Verkaufs- oder Tauschauftrag** unterschrieben
 bekommen, zeigt die App, was du gibst und bekommst, und warnt, wenn du nichts bekämst oder der Erlös an jemand anderen ginge. Über Fragen der Wallet kann ab Android 12 keine andere App ihr Fenster legen.
@@ -124,6 +132,25 @@ Auf **iPhone und iPad** gibt es keinen eigenen Browser: Apple lässt das einer W
 
 **Bedienung.** Fenster lassen sich nach unten wegziehen, die Übersicht und die Positionen lädt man durch Ziehen neu, Meldungen stehen bei offenem Fenster oben, und Auswahl und Bestätigung sind
 am Handy zu spüren (richtet sich nach der Einstellung des Handys).
+
+## NFTs: ansehen und senden (ab 2.2.0)
+
+Unter den Token steht **„NFTs“**. Die Seite zeigt, was dem Konto auf allen Chains gehört, im Bot-Konto auch auf Solana.
+
+- **Finden:** Auf den EVM-Chains nennt der Explorer Routescan, was je ankam, und die Chain bestätigt, was noch da ist. Routescan erfährt dabei deine Adresse. Chains, die er nicht kennt (etwa Robinhood Chain), nennt die Seite;
+  dort trägst du ein NFT mit Vertrag und Nummer von Hand ein. Auf Solana liest die App die Liste vom Knoten.
+- **Bilder** kommen nur über zwei bekannte Gateways (IPFS, Arweave) oder direkt von der Chain und werden auf dem Handy verkleinert. Liegt ein Bild auf dem Server eines Fremden, fragt die App dort nicht an: Er
+  sähe, dass du es besitzt. Dann steht „Bild auf fremder Seite“ da, und du öffnest es bei Bedarf selbst.
+- **Verdächtig:** NFTs, die zu einer Webseite locken („claim“, „reward“, Adressen im Namen), liegen eingeklappt für sich, ohne Bild. Nie den Links darin folgen.
+- **Senden:** NFT antippen, „Senden“. Vor der Unterschrift stehen Empfänger, Netzwerk und das höchste Gas da. Die App prüft an der Chain, dass es dir gehört und dass ein Vertrag als Empfänger NFTs annimmt.
+  Auf Solana gehen gewöhnliche, programmierbare, Core- und komprimierte NFTs; braucht der Empfänger ein Token-Konto, zahlst du dessen Miete, und auch das steht vorher da.
+- **Positionen sind geschützt:** Das NFT einer Liquiditätsposition ist die Position. Es lässt sich hier ansehen, aber nicht senden.
+- Verkaufen und kaufen geht nicht in der App, nur auf den Marktplätzen im Wallet-Browser. In der Steuer-Übersicht zählen NFTs nicht mit.
+
+## Beträge in Euro (ab 2.2.0)
+
+Optionen → **„Beträge in: Dollar | Euro“** stellt die Anzeige der ganzen App um. Der Kurs kommt vom Euro-Token EURC und steht darunter. Auch frühere Beträge rechnet die App mit dem heutigen Kurs um. In Dollar bleiben
+die Bots mit ihren Grenzen und die Filter der Pools; die Steuer-Übersicht nimmt weiter den Kurs vom Tag der Transaktion.
 
 ## Rewards bei Merkl: anzeigen und abholen (ab 1.59.0)
 

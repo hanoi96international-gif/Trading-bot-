@@ -34,6 +34,7 @@ import {
   valueInToken1,
   rangeShare,
 } from '../math.ts';
+import { tokenText } from '../numbers.ts';
 import { knownStables, knownWeth } from '../prices.ts';
 import {
   PERMIT2_EXPIRY_SECONDS,
@@ -73,7 +74,7 @@ import { money, percent } from './dom.ts';
 import { dexContractsOn } from './settings.ts';
 import { tokenFlows } from './ledger.ts';
 import { type TxWatch, afterwards, approveCalls, sendAndWait } from './tx.ts';
-import { type WalletHome, formatAmount, shortError } from './wallet-home.ts';
+import { type WalletHome, formatAmount, mostText, shortError } from './wallet-home.ts';
 
 export class TradeError extends Error {}
 /**
@@ -608,7 +609,7 @@ export class Trader {
       lines.push(`Verglichen: ${compared.join(' · ')}`);
     }
     const gasShown = useRoute ? ((route!.gas > 0n ? route!.gas : GAS.swap) + (inRef ? GAS.approve : 0n)) * maxFee : chosenTwoStep ? twoStepGas : gasCost;
-    lines.push(`Gas: höchstens etwa ${formatAmount(gasShown, 18)} ${gasSymbol}${dollarsText(gasShown, 18, usdGas)}`);
+    lines.push(`Gas: ${mostText(gasShown, gasSymbol, true)}${dollarsText(gasShown, 18, usdGas)}`);
     const quotes: SwapQuote[] = [best, ...others].map(({ via, label, amountOut, net, gasUsd, error, best: isBest }) => ({ via, label, amountOut, net, gasUsd, error, best: isBest }));
     const note = wayNote(quotes, decimalsOut, symbolOut, usdOut);
     if (note) lines.push(note);
@@ -1505,7 +1506,7 @@ export class Trader {
     // Pharaoh and Ramses (where its gauges pay): rewards to the position itself, no staking
     const positionReward = dexContractsOn(fresh.dex, chainId, this.contracts).rewardToken ? dexInfo(fresh.dex).positionRewards : undefined;
     lines.push(stakeLine(fresh, stake, positionReward));
-    lines.push(`Gas: höchstens etwa ${formatAmount(gas * maxFee, 18)} ${gasSymbol}`);
+    lines.push(`Gas: ${mostText(gas * maxFee, gasSymbol, true)}`);
     const gap = marketGap(fresh.price, fresh.usd0, fresh.usd1);
     if (isOffMarket(gap, fresh.hook?.totalPips ?? fresh.fee)) warnings.push(offMarketWarning(gap!));
     if (request.rangePercent < 1) warnings.push('Sehr enge Range: der Preis verlässt sie oft, jeder Rebalance kostet Gas und Tauschgebühren.');
@@ -2295,7 +2296,7 @@ export function wayNote(quotes: readonly SwapQuote[], decimalsOut: number, symbo
   const value = (amount: bigint) =>
     usdOut !== undefined
       ? money(wholeTokens(amount, decimalsOut) * usdOut)
-      : `${wholeTokens(amount, decimalsOut).toLocaleString('de-DE', { maximumSignificantDigits: 6 })} ${symbolOut}`;
+      : `${tokenText(wholeTokens(amount, decimalsOut))} ${symbolOut}`;
   // the gas of each way as weighed, in the token bought
   const gasMore = more.amountOut! - more.net! - (best.amountOut - best.net);
   return `${best.label} bringt nach Abzug des Gases am meisten: ${more.label} gibt ${value(more.amountOut! - best.amountOut)} mehr, sein Gas kostet aber ${value(gasMore)} mehr.`;

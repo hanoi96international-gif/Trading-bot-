@@ -72,7 +72,7 @@ import { SWITCH_DEFAULT_ADVANTAGE, SWITCH_MIN_TVL_USD, chooseSwitch } from '../p
 import type { BotRunner } from './bot-runner.ts';
 import { countdownText, exactWhenText, whenText } from './bot-runner.ts';
 import { type Child, append, compactDollars as compactUsd, dollarMoney as money, dotted, exactInput, glue, h, num, pageScroller, parseNumber, relative, shortAddress } from './dom.ts';
-import { typedAmount, typedNumber } from '../numbers.ts';
+import { tokenText, typedAmount, typedNumber } from '../numbers.ts';
 import { signed } from '../signed.ts';
 import { later } from './stages.ts';
 import { backHeader } from './rows.ts';
@@ -2776,7 +2776,7 @@ function remindLabel(hours: number): string {
 }
 
 function amountText(value: number): string {
-  return value.toLocaleString('de-DE', { maximumSignificantDigits: 6 });
+  return tokenText(value);
 }
 
 function todayKey(): string {

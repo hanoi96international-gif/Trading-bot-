@@ -104,6 +104,7 @@ import {
 } from './pnl.ts';
 import { type MarketPrice, marketPrices } from './market-price.ts';
 import { PriceOracle, type PriceSource, movedAway } from './prices.ts';
+import { tokenText } from './numbers.ts';
 import { signed } from './signed.ts';
 import {
   type BotState,
@@ -7511,7 +7512,7 @@ function formatAmount(amount: bigint, decimals: number): string {
 /** A token amount in whole tokens: 6 significant digits, so 0.00075 WETH does not show as 0. */
 function formatTokens(value: number): string {
   if (value !== 0 && Math.abs(value) < 0.000001) return 'unter 0,000001';
-  return value.toLocaleString('de-DE', { maximumSignificantDigits: 6 });
+  return tokenText(value);
 }
 
 function min(a: bigint, b: bigint): bigint {

@@ -1,7 +1,7 @@
 // Small DOM helpers for the app. Text always goes in as text (never as HTML), so data from the chain cannot
 // inject markup.
 import { inShown, shownSign } from '../currency.ts';
-import { parseDecimal } from '../numbers.ts';
+import { parseDecimal, tokenText } from '../numbers.ts';
 import { readable } from '../readable.ts';
 
 export type Child = Node | string | number | null | undefined | false;
@@ -121,7 +121,7 @@ export function price(value: number | undefined): string {
 export function amount(value: number | undefined): string {
   if (value === undefined || !Number.isFinite(value)) return '–';
   if (value !== 0 && Math.abs(value) < 0.000001) return '< 0,000001';
-  return value.toLocaleString('de-DE', { maximumSignificantDigits: 6 });
+  return tokenText(value);
 }
 
 /**

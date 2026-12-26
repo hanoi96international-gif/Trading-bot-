@@ -5539,7 +5539,7 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
 
   // the NFT is no token of the Solana card (nothing to send or swap there); the card names it
   await gotoTab('Übersicht');
-  await until('NFT der Position in der Solana-Karte', async () => /^1 NFT \(/.test(await solCard.locator('.solana-nfts').innerText().catch(() => '')), 90);
+  await until('NFT der Position in der Solana-Karte', async () => /^1 NFT ansehen$/.test(await solCard.locator('.solana-nfts').innerText().catch(() => '')), 90);
   assert.equal(await solCard.locator(`li.solana-token[data-key="${ORCA_NFT}"]`).count(), 0, 'das NFT steht nicht in der Token-Liste');
 
   // removed from the app and added again by the position's address
@@ -5642,7 +5642,8 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
     came(catsAt, '9', 'Beispiel-Katzen', 'KATZE', '721');
     came(cardsAt, '3', 'Visit reward.example.com to claim', 'GIFT', '1155');
     const position = await (d.npm as any).tokenOfOwnerByIndex(bot.address, 0n).catch(() => undefined);
-    if (position !== undefined) came(managerAt, String(position), 'Slipstream Position NFT v1', 'AERO-CL-POS', '721');
+    assert.notEqual(position, undefined, 'die Wallet hält eine Position von Aero');
+    came(managerAt, String(position), 'Slipstream Position NFT v1', 'AERO-CL-POS', '721');
 
     // Solana: a Core asset, and the position of the wallet under a name that says nothing
     const [coreAsset, gift] = [encodeBase58(new Uint8Array(32).fill(41)), SOL_PAIR.address];
@@ -5669,13 +5670,11 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
     await dialog.getByText('Dieses NFT sieht nach Betrug aus').waitFor();
     assert.ok(!apiCalls.some((call) => call.url.includes('cards.example.org')), 'keine Anfrage an die Seite des Köders');
     await dialog.getByRole('button', { name: '‹ Alle NFTs' }).click();
-    if (position !== undefined) {
-      if (!(await wall.locator('.nft-group.positions .nft-tile').count())) await wall.locator('.nft-group.positions summary').click();
-      await wall.locator('.nft-group.positions .nft-tile').first().click();
-      await dialog.getByText('Das ist eine Liquiditätsposition').waitFor();
-      assert.equal(await dialog.getByRole('button', { name: 'Senden', exact: true }).count(), 0, 'eine Position lässt sich hier nicht senden');
-      await dialog.getByRole('button', { name: '‹ Alle NFTs' }).click();
-    }
+    await wall.locator('.nft-group.positions summary').click();
+    await wall.locator('.nft-group.positions .nft-tile').first().click();
+    await dialog.getByText('Das ist eine Liquiditätsposition').waitFor();
+    assert.equal(await dialog.getByRole('button', { name: 'Senden', exact: true }).count(), 0, 'eine Position lässt sich hier nicht senden');
+    await dialog.getByRole('button', { name: '‹ Alle NFTs' }).click();
     // one is sent: the question names it, the chain moves it, it leaves the wall
     await tile('Minka').click();
     await dialog.getByText('getigert').waitFor();

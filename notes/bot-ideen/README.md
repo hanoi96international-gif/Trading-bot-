@@ -1,4 +1,4 @@
-# Neue Bot-Ideen, gemessen (21. und 22.12.2026)
+# Neue Bot-Ideen, gemessen (21. bis 26.12.2026)
 
 Auftrag: „weiter an den Bots arbeiten, weitere revolutionäre Ideen“. Gemessen mit einem eigenen LP-Simulator auf
 Kerzen von Hyperliquid (Perps, BTC, ETH, SOL, HYPE). `candleSnapshot` gibt höchstens 5.000 Kerzen:
@@ -238,6 +238,55 @@ Kapital bleibt davon etwa die Hälfte bis zwei Drittel, vor Kosten: nicht mehr a
 `korb.py` (Monatsmittel, S&P 500 mit Dividenden, 0,3 % Kosten), ab 2018, Ausgleich ab 5 Punkten Abweichung: 60/20/20 18,9 % im Jahr bei 29 % Rückgang, 50/20/10 und 20 % Zinsen 14,2 % bei
 19 %, nur S&P 500 13,3 % bei 19 %. Das Plus kommt von BTC und muss sich nicht wiederholen; Monatsmittel zeigen Rückgänge zu klein. Ein Sparplan, der immer das zu Kleine kauft, bringt
 gleich viel wie feste Anteile (2,41- gegen 2,40-fach), hält aber die Anteile ohne Verkauf.
+
+## 20. Geld arbeitet bis zum Kauf: lohnt sich, Vorschlag (26.12.2026)
+
+Der Sparplan und die Kauf-Order lassen ihr Geld im Wallet liegen, der Zins-Optimierer parkt es, holt es aber nicht zurück, wenn der Sparplan kaufen will. `warten.py`: Vaults
+ohne Sperre im 30-Tage-Schnitt auf Base 4,4 bis 5,0 % (Morpho, 40 bis 400 Mio. $), Arbitrum 4,8 %, Solana 3,8 bis 4,0 % (Jupiter Lend), Avalanche 3,1 %, BNB Chain und Polygon 1,7 bis 3,0 %.
+Beispiel: 2.600 $ für ein Jahr zu 50 $ je Woche warten im Schnitt mit 1.300 $, das sind auf Base rund 58 $ im Jahr; 52-mal abheben kostet dort zusammen etwa 1 bis 2 $ Gas.
+Kein neuer Bot, sondern ein Schalter an Sparplan und Kauf-Order („Rest im Vault parken“).
+
+## 21. Steuer-Wächter (Deutschland): sinnvoll, aber die Rechtslage ist im Fluss (26.12.2026)
+
+`steuer.py` (braucht `steuer_px.py`, Tageskurse aus coinmetrics/data und Hyperliquid): 50 $ je Woche; am 20.12. alle Teilkäufe unter einem Jahr, die mehr als 3 % im Minus sind, verkaufen und
+sofort zurückkaufen (0,3 % je Tausch). Verbuchter Verlust in Prozent der Einzahlungen des Jahres:
+
+| | 2018 | 2019 | 2020 | 2021 | 2022 | 2023 | 2024 | 2025 | 2026 | Schnitt |
+|---|---|---|---|---|---|---|---|---|---|---|
+| BTC | 43 | 13 | 0 | 8 | 61 | 0 | 0 | 14 | 69 | 23 |
+| ETH | 65 | 26 | 0 | 1 | 42 | 0 | 2 | 14 | 55 | 23 |
+| ADA | 66 | 39 | 0 | 18 | 88 | 0 | 1 | 51 | 78 | 38 |
+
+LINK 22, AAVE 30. Etwas wert ist das nur, wenn im selben Jahr (oder später) Gewinne derselben Art anfallen, etwa aus den Tauschen der Positionen. Die Jahresfrist der zurückgekauften Coins beginnt neu.
+**Recht:** Nach § 23 EStG sind Gewinne nach einem Jahr heute steuerfrei. Ein Entwurf des Finanzministeriums vom 30.09.2026 will das für Coins ändern, die ab dem 01.01.2027 gekauft werden (25 % wie bei Aktien,
+Älteres bliebe wie bisher). Er war Mitte Dezember 2026 nicht im Kabinett; die Quellen widersprechen sich beim Stand (nur Suchergebnisse gelesen, die Seiten selbst sind in der Sandbox gesperrt). Kommt er so,
+verlöre ein Rückkauf im neuen Jahr den Schutz der alten Coins: Ein Bot, der von selbst verkauft und zurückkauft, wäre dann schädlich. Deshalb höchstens ein **Hinweis**: „in 12 Tagen steuerfrei“ vor einem
+Verkauf und im Dezember die Liste der Teilkäufe im Minus.
+
+## 22. Rotation zwischen BTC, ETH, Gold und Dollar: nicht bauen (26.12.2026)
+
+`rotation.py`: jede Woche der stärkste nach dem Schwung von 30, 90 und 180 Tagen, sonst Dollar mit 4 %, 0,3 % je Tausch. September 2020 bis Dezember 2026 sieht es gut aus (41 % im Jahr gegen 26 % bei BTC), aber mit
+66 % Rückgang, und je nach Wochentag des Wechsels 31 bis 45 %. Ohne den Anstieg von 2020/21 (ab Januar 2022) bleiben 2,6 % im Jahr, mit nur BTC und Gold 14,4 %, genau so viel wie Gold allein (14,6 %). Der
+Portfolio-Trader hat bei ähnlichem Ertrag weniger als halb so viel Rückgang.
+
+## 23. Aktien-Token am Wochenende (zu billig am Sonntag, Verkauf am Montag): nicht bauen (26.12.2026)
+
+`wochenende-laden.py`, `wochenende.py`: 800 Fälle an 29 Wochenenden (Aktien-Perps auf Hyperliquid). Was zwischen Freitag und Sonntagabend läuft, sagt nichts über den Montag (Steigung 0,14 ± 0,48). Nach einem Minus von 1 % kam im
+Schnitt +1,4 %, aber nur in 54 % der Fälle und mit t 1,7 an 15 Wochenenden: Zufall nicht ausgeschlossen. Dazu Tauschkosten der Token.
+
+## 24. Positionen nur zu bestimmten Zeiten: nicht bauen (26.12.2026)
+
+`zeitfenster.py`: 17 große Pools, 209 Tage. Am Wochenende sinken die Gebühren (0,68-fach) etwas stärker als die Schwankung (0,73-fach): Gebühren je Verlust 0,83-fach. An Werktagen von 16 bis 20 Uhr UTC ist der
+Umsatz je Schwankung am höchsten (1,4- bis 1,8-fach, Perps). Beides ist zu klein: Jeden Tag auf- und zumachen kostet schon bei 0,1 % je Tausch rund 36 % im Jahr.
+
+## 25. JLP (Korb der Jupiter-Börse mit Gebühren): als Token zum Sparen, kein Bot (26.12.2026)
+
+`jlp.py`, ein Jahr: JLP −25 %, BTC −43, ETH −46, SOL −50 %. Es läuft wie 44 % SOL, 11 % ETH, 10 % BTC und der Rest Dollar; dazu 8,7 ± 7,6 % im Jahr aus den Gebühren. Größter Rückgang 37 %. Kaufen lässt es sich schon
+heute mit dem Sparplan (Chain Solana, Token-Adresse).
+
+## 26. Paare, die fast gleich laufen (wstETH/WETH, JitoSOL/SOL, cbBTC/WBTC): nicht bauen (26.12.2026)
+
+`korreliert.py`: 30-Tage-Schnitt im Median 5,0 % (ETH, 5 Pools, fast alle auf Ethereum), 1,7 % (SOL, 5), 2,1 % (BTC, 15). SOL staken bringt 5,0 %, ohne Range und ohne Rebalance.
 
 ## Bekannt aus früheren Messungen (CLAUDE.md, Liste G)
 

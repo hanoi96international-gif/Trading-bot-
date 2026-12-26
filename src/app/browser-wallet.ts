@@ -11,7 +11,6 @@ import {
   Transaction,
   TypedDataEncoder,
   type TypedDataField,
-  formatUnits,
   getAddress,
   getBytes,
   id,
@@ -38,6 +37,7 @@ import type { Engine } from './engine.ts';
 import { type TxPreview, newRights, onlyGives, previewTx, previewWords } from './tx-preview.ts';
 import { PostRpcProvider, type PostFn, hostOf } from './platform.ts';
 import { type AppSettings, type ContractSettings, dexContractsOn, knownChainIds, privateRouteFor, publicRpcsOnly, rpcFallbacksOf, rpcUrlOf } from './settings.ts';
+import { formatAmount, mostText } from './wallet-home.ts';
 
 /** What the dialog of the app shows before a transaction or signature. */
 export interface ConfirmRequest {
@@ -524,7 +524,7 @@ export class BrowserWallet {
     const lines = [...described.lines, ...moved];
     const warnings = [...described.warnings, ...(await this.previewWarnings(provider, engine.address, played, to, data, described)), ...worthlessGain(played, priced)];
     if (value > 0n) lines.push(`Betrag: ${formatAmount(value, 18)} ${gasSymbol}`);
-    lines.push(`Netzwerk: ${chainLabel(chainId)}`, `An: ${to}`, `Gas: höchstens ${formatAmount(gasLimit * maxFee, 18)} ${gasSymbol}`);
+    lines.push(`Netzwerk: ${chainLabel(chainId)}`, `An: ${to}`, `Gas: ${mostText(gasLimit * maxFee, gasSymbol)}`);
     if (blockSwitch) {
       lines.push(
         `Große Blöcke: Die Transaktion braucht ${Number(estimate).toLocaleString('de-DE')} Gas, mehr als ein kleiner Block von ` +
@@ -1121,13 +1121,6 @@ export function mintedPositions(
 
 function toHex(value: bigint): string {
   return `0x${value.toString(16)}`;
-}
-
-function formatAmount(value: bigint, decimals: number): string {
-  const number = Number(formatUnits(value, decimals));
-  if (number !== 0 && Math.abs(number) < 0.000001) return '< 0,000001';
-  // (six digits would round 1.234.567 to 1.234.570)
-  return number.toLocaleString('de-DE', Math.abs(number) >= 1000 ? { maximumFractionDigits: 2 } : { maximumSignificantDigits: 6 });
 }
 
 function formatPrice(value: number): string {

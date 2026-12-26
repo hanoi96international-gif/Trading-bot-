@@ -23,8 +23,15 @@ final class Gateways {
     static String hop(String from, int status, String location) {
         URI uri = parse(from);
         if (uri == null || !ARWEAVE.equals(uri.getHost()) || status < 301 || status > 308 || location == null) return null;
-        URI to = parse(location);
-        return to != null && to.getHost().endsWith("." + ARWEAVE) ? to.toString() : null;
+        String address;
+        try {
+            // (Arweave writes it without the scheme: //name.arweave.net/…)
+            address = uri.resolve(location).toString();
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+        URI to = parse(address);
+        return to != null && to.getHost().endsWith("." + ARWEAVE) ? address : null;
     }
 
     private static URI parse(String address) {

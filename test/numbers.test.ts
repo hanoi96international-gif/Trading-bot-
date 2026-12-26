@@ -4,7 +4,7 @@ import { parseUnits } from 'ethers';
 import { plainAmount } from '../src/app/bridge.ts';
 import { exactInput, numInput } from '../src/app/dom.ts';
 import { dollarText } from '../src/bots.ts';
-import { AmountError, amountHint, parseDecimal, typedAmount, typedValue, typedNumber } from '../src/numbers.ts';
+import { AmountError, amountHint, parseDecimal, tokenText, typedAmount, typedValue, typedNumber } from '../src/numbers.ts';
 
 test('parseDecimal reads German and English input', () => {
   const cases: [string, number][] = [
@@ -97,4 +97,10 @@ test('dollars of a bot: a loss with a real minus, none where it reads as zero', 
   assert.equal(dollarText(-0.0000001), '0,00\u00a0$');
   assert.equal(dollarText(0), '0,00 $');
   assert.equal(dollarText(-0.002), '−0,002\u00a0$');
+});
+
+test('an amount of a token: six digits, whole units never rounded away', () => {
+  for (const [value, text] of [[0.000123456789, '0,000123457'], [12.3456789, '12,3457'], [999.98765, '999,988'], [1234.5678, '1.234,57'], [45_678.912, '45.678,91'], [1_234_567.89, '1.234.568'], [-1_234_567, '-1.234.567'], [0, '0']] as const) {
+    assert.equal(tokenText(value), text);
+  }
 });

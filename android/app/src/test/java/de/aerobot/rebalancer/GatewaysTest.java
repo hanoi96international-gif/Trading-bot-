@@ -25,6 +25,11 @@ public class GatewaysTest {
     public void followsArweaveOnlyToItself() {
         String from = "https://arweave.net/abc";
         assertEquals("https://xyz.arweave.net/abc", Gateways.hop(from, 302, "https://xyz.arweave.net/abc"));
+        // as arweave.net wrote it on 26.12.2026
+        assertEquals("https://xyz.arweave.net/abc", Gateways.hop(from, 302, "//xyz.arweave.net/abc"));
+        assertNull(Gateways.hop(from, 302, "//example.com/abc"));
+        assertNull(Gateways.hop(from, 302, "/abc"));
+        assertNull(Gateways.hop(from, 302, "kein Link"));
         assertNull(Gateways.hop(from, 200, "https://xyz.arweave.net/abc"));
         assertNull(Gateways.hop(from, 302, "https://example.com/abc"));
         assertNull(Gateways.hop(from, 302, "http://xyz.arweave.net/abc"));

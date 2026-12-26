@@ -1,7 +1,7 @@
 // The wallet part of the app: balances on all chains, and sending coins or tokens to another address. Every
 // transfer is shown in full and confirmed by the user (and, with the app lock, by fingerprint or PIN) before it
 // is signed.
-import { AmountError, typedAmount } from '../numbers.ts';
+import { AmountError, tokenText, typedAmount } from '../numbers.ts';
 import { tokenName } from '../readable.ts';
 import { Contract, Signature, Transaction, ZeroAddress, formatUnits, getAddress, isAddress, parseUnits, toBeHex, zeroPadValue } from 'ethers';
 import { lazyInterface } from '../lazy-interface.ts';
@@ -476,7 +476,7 @@ export class WalletHome {
         `${formatAmount(amount, meta.decimals)} ${meta.symbol} senden`,
         `An: ${to}`,
         `Netzwerk: ${chainLabel(chainId)}`,
-        `Gas: höchstens ${formatAmount(gasLimit * maxFee, 18)} ${gasSymbol}`,
+        `Gas: ${mostText(gasLimit * maxFee, gasSymbol)}`,
       ],
       warnings,
     };
@@ -550,7 +550,7 @@ export class WalletHome {
       maxPriorityFeePerGas: tip,
       what,
       data,
-      lines: [`${what} senden`, `An: ${to}`, `Netzwerk: ${chainLabel(chainId)}`, `Gas: höchstens ${formatAmount(gasLimit * maxFee, 18)} ${gasSymbol}`],
+      lines: [`${what} senden`, `An: ${to}`, `Netzwerk: ${chainLabel(chainId)}`, `Gas: ${mostText(gasLimit * maxFee, gasSymbol)}`],
       warnings: [
         ...(code !== '0x' ? [`Der Empfänger ist ein Vertrag (zum Beispiel ein Smart-Wallet). Prüfe, ob er NFTs auf ${chainLabel(chainId)} wieder herausgeben kann.`] : []),
         ...(gasLimit > ODD_NFT_GAS ? ['Dieser Vertrag verbraucht viel mehr Gas als üblich. Bei geschenkten NFTs ist das oft Absicht: im Zweifel liegen lassen.'] : []),
@@ -860,10 +860,16 @@ export function isSameTx(tx: Record<string, unknown>, hash: string, chainId: str
   }
 }
 
+/** The most something can cost in a coin of 18 decimals ("höchstens < 0,000001" would be two bounds at once). */
+export function mostText(most: bigint, symbol: string, about = false): string {
+  const text = formatAmount(most, 18);
+  return text.startsWith('<') ? `weniger als ${text.slice(2)} ${symbol}` : `höchstens ${about ? 'etwa ' : ''}${text} ${symbol}`;
+}
+
 export function formatAmount(value: bigint, decimals: number): string {
   const number = Number(formatUnits(value, decimals));
   if (number !== 0 && Math.abs(number) < 0.000001) return '< 0,000001';
-  return number.toLocaleString('de-DE', { maximumSignificantDigits: 6 });
+  return tokenText(number);
 }
 
 export function shortError(error: unknown): string {

@@ -68,3 +68,9 @@ export function amountHint(text: string): string {
     return (error as Error).message;
   }
 }
+
+/** An amount of a token as it is shown: six digits; whole units are never rounded (1.234.567, not 1.234.570). */
+export function tokenText(value: number): string {
+  const size = Math.abs(value);
+  return value.toLocaleString('de-DE', size >= 100_000 ? { maximumFractionDigits: 0 } : size >= 1000 ? { maximumFractionDigits: 2 } : { maximumSignificantDigits: 6 });
+}

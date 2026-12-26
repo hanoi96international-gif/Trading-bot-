@@ -11,7 +11,7 @@ import { type BridgeQuote, type BridgeStatus, NATIVE, RelayClient, RelayError, t
 import type { SolanaTrader } from './solana-swap.ts';
 import type { SolanaWallet } from './solana-wallet.ts';
 import { sendAndWait } from './tx.ts';
-import { type WalletHome, formatAmount } from './wallet-home.ts';
+import { type WalletHome, formatAmount, mostText } from './wallet-home.ts';
 
 export class BridgeError extends Error {}
 
@@ -167,7 +167,7 @@ export class Bridge {
     } catch (error) {
       throw new BridgeError(error instanceof RelayError ? error.message : String((error as Error).message ?? error));
     }
-    return { quote, input, at: Date.now(), otherRecipient: !ownRecipient, ...describe(quote, !ownRecipient, `höchstens etwa ${formatAmount(gasCost * 2n, 18)} ${gasSymbol}`) };
+    return { quote, input, at: Date.now(), otherRecipient: !ownRecipient, ...describe(quote, !ownRecipient, mostText(gasCost * 2n, gasSymbol, true)) };
   }
 
   private async prepareFromSolana(input: BridgeInput, side: SolanaSide, amount: bigint, recipient: string, ownRecipient: boolean): Promise<BridgePlan> {

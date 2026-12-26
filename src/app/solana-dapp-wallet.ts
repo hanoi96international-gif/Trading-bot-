@@ -6,6 +6,7 @@
 // transaction and message needs the user's OK in a dialog of the app.
 import { formatUnits } from 'ethers';
 import { decodeBase64, encodeBase64 } from '../solana/base.ts';
+import { tokenText } from '../numbers.ts';
 import { messageFee } from '../solana/guard.ts';
 import {
   ASSOCIATED_TOKEN_PROGRAM,
@@ -188,8 +189,7 @@ function bytesOf(param: unknown, name: string): Uint8Array {
 
 function amount(value: bigint, decimals: number): string {
   const number = Number(formatUnits(value < 0n ? -value : value, decimals));
-  const text = number.toLocaleString('de-DE', number >= 1000 ? { maximumFractionDigits: 2 } : { maximumSignificantDigits: 6 });
-  return `${value < 0n ? '−' : '+'}${text}`;
+  return `${value < 0n ? '−' : '+'}${tokenText(number)}`;
 }
 
 export class SolanaDappWallet {

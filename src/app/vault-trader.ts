@@ -14,7 +14,7 @@ import { type Progress, TradeError, type TokenRef, parseAmount } from './trader.
 import { money as shownMoney } from './dom.ts';
 import { tokenFlows } from './ledger.ts';
 import { type TxWatch, afterwards, approveCalls, sendAndWait } from './tx.ts';
-import { type WalletHome, formatAmount, shortError } from './wallet-home.ts';
+import { type WalletHome, formatAmount, mostText, shortError } from './wallet-home.ts';
 
 export const VAULT_ABI = [
   'function asset() view returns (address)',
@@ -263,7 +263,7 @@ export class VaultTrader {
       wrap > 0n ? `Davon ${formatAmount(wrap, 18)} ${gasSymbol(chainId)} erst in ${asset.symbol} umwandeln` : '',
       `Du bekommst etwa ${formatAmount(shares, info.decimals)} ${info.symbol} (Anteile am Vault, abhebbar mit Ertrag)`,
       `Vault ${info.address} auf ${chainLabel(chainId)}`,
-      `Gas: höchstens etwa ${formatAmount(gas, 18)} ${gasSymbol(chainId)}`,
+      `Gas: ${mostText(gas, gasSymbol(chainId), true)}`,
     ].filter(Boolean);
     const lost = roundTrip(info.cost);
     if (info.cost && lost > 0) {
@@ -363,7 +363,7 @@ export class VaultTrader {
     const lines = [
       `${shares !== undefined ? 'Alles' : formatAmount(assets, asset.decimals) + ' ' + asset.symbol} aus ${info.name} abheben`,
       `Du bekommst etwa ${formatAmount(assets, asset.decimals)} ${asset.symbol}${worth}${unwrap && weth ? ` als ${gasSymbol(chainId)}` : ''}`,
-      `Gas: höchstens etwa ${formatAmount(gas, 18)} ${gasSymbol(chainId)}`,
+      `Gas: ${mostText(gas, gasSymbol(chainId), true)}`,
     ];
     if (info.cost && info.cost.withdraw > 0) {
       // a redemption names what is left after the fee, a withdrawal what arrives: the fee comes on top of both

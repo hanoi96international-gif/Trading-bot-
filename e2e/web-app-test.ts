@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { extname, join, normalize } from 'node:path';
+import { crc32, deflateSync } from 'node:zlib';
 import { Wallet } from 'ethers';
 
 const ROOT = join(import.meta.dirname, '..');
@@ -68,9 +69,31 @@ const yields = {
     { pool: 'd', chain: 'Base', project: 'aave-v3', symbol: 'WETH', tvlUsd: 9_000_000, apy: 0, exposure: 'single' },
   ],
 };
+/** A picture of one colour, 1800 by 900. */
+const bigPicture = (() => {
+  const part = (name: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(name, 'latin1'), data]);
+    const [size, sum] = [Buffer.alloc(4), Buffer.alloc(4)];
+    size.writeUInt32BE(data.length);
+    sum.writeUInt32BE(crc32(body));
+    return Buffer.concat([size, body, sum]);
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(1800, 0);
+  head.writeUInt32BE(900, 4);
+  head.set([8, 2], 8);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), part('IHDR', head), part('IDAT', deflateSync(Buffer.alloc(900 * (1 + 1800 * 3)))), part('IEND', Buffer.alloc(0))]);
+})();
+/** What the picture service asked for. */
+const pictureAsked: string[] = [];
 await context.route('**/*', (route: any) => {
   const url = new URL(route.request().url());
   if (url.hostname === 'localhost' || url.hostname === '127.0.0.1') return route.continue();
+  if (['ipfs.filebase.io', 'arweave.net', 'evil.example'].includes(url.hostname)) {
+    pictureAsked.push(url.href);
+    const big = url.pathname.endsWith('.png');
+    return route.fulfill({ status: 200, contentType: big ? 'image/png' : 'application/json', headers: { 'access-control-allow-origin': '*' }, body: big ? bigPicture : '{"name":"Eins"}' });
+  }
   if (url.href === 'https://yields.llama.fi/pools') return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(yields) });
   return route.abort();
 });
@@ -207,6 +230,26 @@ assert.ok(await page.evaluate(() => Boolean(navigator.serviceWorker.controller))
 const refused = await page.evaluate(async () => (await fetch(`logo?src=${encodeURIComponent('https://evil.example/x.png')}`)).status);
 assert.equal(refused, 404, 'fremde Logo-Quelle abgelehnt');
 ok('Service Worker: hält die Dateien der App, Logo-Dienst lehnt fremde Quellen ab');
+// pictures of NFTs: only from the two gateways, made small, kept; a text is none
+const gateway = 'https://ipfs.filebase.io/ipfs/QmeSjSinHpPnmXmspMjwiXyN6zS4E9zccariGR3jxcaWtq';
+const pictures: string[] = [];
+for (const source of [`${gateway}/gross.png`, `${gateway}/1.json`, 'https://evil.example/x.png', 'http://arweave.net/x', `${gateway}/gross.png`]) {
+  pictures.push(
+    await page.evaluate(
+      (from: string) =>
+        new Promise<string>((resolve) => {
+          const image = new Image();
+          image.onload = () => resolve(`${image.naturalWidth}x${image.naturalHeight}`);
+          image.onerror = () => resolve('keins');
+          image.src = `bild?src=${encodeURIComponent(from)}`;
+        }),
+      source,
+    ),
+  );
+}
+assert.deepEqual(pictures, ['1280x640', 'keins', 'keins', 'keins', '1280x640'], 'Bilder über den Service Worker');
+assert.deepEqual(pictureAsked, [`${gateway}/gross.png`, `${gateway}/1.json`], 'jede Quelle einmal, fremde nie');
+ok('Bilder von NFTs: nur über die beiden Gateways, verkleinert und behalten, fremde Seiten nie gefragt');
 
 // ------------------------------------------------------------------ unlock after a reload
 await page.screenshot({ path: join(SHOTS, 'web-4-entsperren.png') });
