@@ -17,7 +17,9 @@ Verbesserungen“, „Die DEX soll auf individuell ausgewählt werden nicht nur 
 - **Was eine Entscheidung trägt, gehört auf die zugeklappte Zeile.** Beim Umbau war die APR je Range hinter „Mehr“ gerutscht, vorn stand groß der Pool-Schnitt, den niemand bekommt. Jetzt stehen die vier Ranges vorn, der Schnitt klein daneben.
 - Chain und DEX als zwei Felder über der Liste, nicht im Filter. Die Range-Tasten beim Anlegen nennen ihre APR.
 - Tauschen auf Solana und HyperCore sieht aus wie auf den EVM-Chains. Lange Erklärungen der DEX-Karten sind eingeklappt, Abzeichen sind grau (Blau nur zum Antippen).
-- Auf 344 und 360 Punkten ist die Zahl nie das, was abgeschnitten wird: Sie steht vorn in der Zeile.
+- Auf 344 und 360 Punkten wird nichts mit „…“ abgeschnitten, was eine Zahl, eine Chain oder ein DEX ist: Zwei lange Auswahlfelder stehen untereinander (`finderPick`), Namen brechen nur an den Punkten um (`.in-parts`), was keinen Platz hat, fällt als
+  Ganzes weg (`.whole-parts`).
+- Ein Balken nur, wo er etwas aufteilt: Kommt alles aus Gebühren, steht das in Worten da (`aprSplit`). Schildchen, die nichts sagen („Andere/Andere“, „Ø 30 T –“), sind weg.
 
 Alle Zahlen sind Beispiele. Gemessen mit den Seiten des App-Tests auf 412 Punkten: Übersicht jetzt 3.694 Punkte lang, neu 1.640; Bots (15 Stück) jetzt 19.730, neu 1.083.
 

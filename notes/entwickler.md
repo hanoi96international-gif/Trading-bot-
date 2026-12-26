@@ -286,7 +286,7 @@ getrennt davon), höchstens 45 Sekunden; ein unterschriebener Tausch wartet nie.
 `bot-plan.ts` (`portfolioPlan`, `traderPlan`) und `plan-ui.ts`: der Kasten „Plan“ der beiden Trader. Die Kurse kommen aus `closeForAverages` und `closeToLose` (`trading/portfolio.ts`): der nächste Tagesschluss, ab dem ein Durchschnitt
 mehr bzw. weniger zählt (der Schluss steckt selbst im Durchschnitt; gegen die Regel geprüft an 1.262 Fällen). Gespeichert in `CoinSignal.next`/`lose` und `CycleState.plan`; fehlen sie nach dem Update, rechnet der Bot beim nächsten Durchlauf neu.
 `range-apr-ui.ts`: APR je Range an jeder Pool-Zeile (`rangeStrip`), in Dialogen (`liveRangeStrip`, füllt sich über `RangeReader.readNow`) und auf den Range-Tasten beim Anlegen (`rangeChoice`); welcher Weg der bessere ist, sagt
-`bestRangeAprs` (`pools.ts`). `finder-controls.ts`: `finderPick` (Chain und DEX über der Liste), `listHead` (Zahl und Sortierung). Jeder DEX und jede Chain hat genau einen Namen (`reclassify`, Test „one name for each DEX and each chain“),
+`bestRangeAprs` (`pools.ts`); `aprSplit` zeigt, woraus eine APR besteht. `finder-controls.ts`: `finderPick` (Chain und DEX über der Liste), `listHead` (Zahl und Sortierung). Jeder DEX und jede Chain hat genau einen Namen (`reclassify`, Test „one name for each DEX and each chain“),
 sonst stehen sie in der Auswahl doppelt. `swap-boxes.ts`: „Du zahlst“ und „Du bekommst“ für Solana und HyperCore wie auf den EVM-Chains. `dotted` (`dom.ts`): Angaben mit „ · “ dazwischen, die nur an den Punkten umbrechen.
 
 Neu in 2.1.0 (Design): Die Oberfläche hat fünf Reiter (`TABS` in `ui.ts`); DEXe, Verlauf und Optionen sind Seiten darin (`PAGES`, `finderPage`, `returnTo`). `position-card.ts`: gemeinsame Teile der Positionskarte für EVM

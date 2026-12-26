@@ -2908,8 +2908,8 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
     await create.getByText('Preis jetzt').waitFor({ timeout: 60_000 });
     await until('erwartete APR', async () => /Erwartete APR bei ±\d/.test(await create.locator('.create-apr').innerText()), 10);
     // and every width to choose from has its own below it: the numbers of the card
-    const choice = (await create.locator('.range-chips button').allInnerTexts()).map((text) => text.replace(/\s+/g, ' ').trim());
-    const listed = (await strip.locator('.range-cell').allInnerTexts()).map((text) => text.replace(/\s+/g, ' ').trim());
+    const choice = (await create.locator('.range-chips button').allInnerTexts()).map((text) => text.replace(/\s+/g, ''));
+    const listed = (await strip.locator('.range-cell').allInnerTexts()).map((text) => text.replace(/\s+/g, ''));
     assert.deepEqual(choice, listed);
     const chosenApr = /±[\d,]+ % ([\d.,]+ %)/.exec((await create.locator('.range-chips .selected').innerText()).replace(/\s+/g, ' '))?.[1];
     assert.ok(chosenApr && (await create.locator('.create-apr').innerText()).replace(/\s+/g, ' ').includes(`: ${chosenApr} für`), `${chosenApr} im Satz darunter`);
@@ -5022,9 +5022,12 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
     await search.press('Enter');
     await etfGroups.getByRole('button', { name: 'Alle', exact: true }).click();
     await until('wieder alle', async () => (await paxGold.count()) === 1);
-    // (on Base the bot asks for the market's price of the test's own tokens, src/market-price.ts)
-    const alone = apiCalls.slice(callsBefore).filter((call) => call.url.startsWith('https://api.dexscreener.com/token-pairs/v1/robinhood/'));
-    assert.ok(alone.length >= 2 && alone.length <= 4, `einzeln gefragt nur AMC und RGTI: ${alone.map((call) => call.url).join(', ')}`);
+    // (the market's price of the tokens in the pools on screen is asked as well, src/market-price.ts: once each)
+    const alone = apiCalls.slice(callsBefore).flatMap((call) => /^https:\/\/api\.dexscreener\.com\/token-pairs\/v1\/robinhood\/(0x[0-9a-f]{40})$/i.exec(call.url)?.[1]?.toLowerCase() ?? []);
+    const unsure = ['0x05a3d1cd21d0c88145e82600e62e7e496e0f222b', '0x284358abc07f9359f19f4b5b4ac91901be2597ba']; // AMC, RGTI
+    const others = alone.filter((token) => !unsure.includes(token));
+    assert.ok(unsure.every((token) => alone.includes(token)) && alone.length - others.length <= 4, `AMC und RGTI einzeln gefragt: ${alone.join(', ')}`);
+    assert.ok(new Set(others).size === others.length && others.length <= 6, `sonst nur die Token der Pools auf dem Bildschirm: ${others.join(', ')}`);
   }
   ok('Aktien: Kurs und Liquidität von DexScreener und Jupiter, nur echte Pools zählen (AMC, RGTI), neuer Token von Coinbase selbst gefunden, Aktien und vorbörsliche Firmen auf Hyperliquid');
 

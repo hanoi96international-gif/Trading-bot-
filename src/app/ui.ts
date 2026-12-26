@@ -67,7 +67,7 @@ import {
 import { DEX_NAMES as SOLANA_DEX_NAMES, SOLANA_DOLLARS, SOLANA_USDC, type SolanaDex, solanaPoolRef } from './solana-positions.ts';
 import { pipsText } from '../uniswap-v4.ts';
 import { feeStrips, hookFeeBox, hookFeeOfPlan } from './hook-fee-ui.ts';
-import { bigPercent, hasBooks, liveRangeStrip, rangeAprBox, rangeChoice, rangeStrip } from './range-apr-ui.ts';
+import { aprSplit, bigPercent, hasBooks, liveRangeStrip, rangeAprBox, rangeChoice, rangeStrip } from './range-apr-ui.ts';
 import { SOLANA_DEXES, poolUrl as solanaPoolUrl } from './solana-positions-ui.ts';
 import { BOT_DEX_IDS, DEXES, type DexId, type DexInfo, OTHER_DEX_IDS, dexInfo, keyedByTickSpacing, onePoolPerPair, isDexId } from '../dexes.ts';
 import { AUTO_RANGE_WIDTHS, type AprRange, type AprView, type BotStatus, type OperationKind, type PositionView } from '../rebalancer.ts';
@@ -2696,28 +2696,7 @@ export class AppUi {
     // the APR in its parts: fees for all liquidity, rewards (AERO, Merkl …) on top
     const base = pool.apyBase ?? 0;
     const reward = (pool.apyReward ?? 0) + narrow;
-    let split: HTMLElement | null = null;
-    if (!emptied && (pool.apyBase !== undefined || reward > 0)) {
-      const bar = h('div', { class: 'apr-bar', 'aria-hidden': 'true' });
-      if (base + reward > 0) {
-        const fees = h('span', { class: 'fees' });
-        fees.style.width = `${(100 * base) / (base + reward)}%`;
-        const rewards = h('span', { class: 'rewards' });
-        rewards.style.width = `${(100 * reward) / (base + reward)}%`;
-        append(bar, [fees, rewards]);
-      }
-      split = h(
-        'div',
-        { class: 'apr-split' },
-        bar,
-        h(
-          'div',
-          { class: 'apr-legend small' },
-          pool.apyBase !== undefined ? h('span', { class: 'legend fees' }, `Gebühren ${percent(base)}`) : null,
-          reward > 0 ? h('span', { class: 'legend rewards' }, `Rewards ${percent(reward)}`) : null,
-        ),
-      );
-    }
+    const split = emptied ? null : aprSplit('Pool-Schnitt', { name: 'Gebühren', value: pool.apyBase === undefined ? undefined : base }, reward);
     const stat = (label: string, value: string, className = '') =>
       h('div', { class: `pool-stat ${className}`.trim() }, h('span', { class: 'pool-stat-label' }, label), h('strong', {}, value));
     const rangeBox = () => gauge
@@ -2736,7 +2715,8 @@ export class AppUi {
     const youngDays = pool.createdAt ? (Date.now() - pool.createdAt) / 86_400_000 : undefined;
     const badges = [
       emptied ? h('span', { class: 'badge warn tag-emptied' }, 'Fast leer') : null,
-      h('span', { class: 'badge' }, pool.kind),
+      // (what the two tokens are, where the app knows either of them)
+      pool.kind === 'Andere/Andere' ? null : h('span', { class: 'badge' }, pool.kind),
       // DefiLlama's own words about the pool, where the fee pill does not say it already
       poolMetaText(pool) && fromLlama(pool) && !feeLabel ? h('span', { class: 'badge' }, poolMetaText(pool)) : null,
       ...tags.filter((tag) => tag !== 'gamble').map((tag) => h('span', { class: `badge tag-${tag}` }, TAG_NAMES[tag])),
@@ -2847,7 +2827,8 @@ export class AppUi {
             'div',
             { class: 'pool-venue small muted' },
             inlineLogo(dexLogoUrl(pool.dex, pool.project), 'dex', pool.dex),
-            h('span', { class: 'pool-venue-text' }, `${pool.bot ? dexInfo(pool.bot).name : pool.dex} · ${pool.chain}`),
+            // (both names whole: on a narrow phone the chain goes to a second line instead of ending in dots)
+            h('span', { class: 'pool-venue-text in-parts' }, h('span', {}, `${pool.bot ? dexInfo(pool.bot).name : pool.dex} · `), h('span', {}, pool.chain)),
           ),
         ),
         h(
@@ -2863,7 +2844,10 @@ export class AppUi {
               : shown !== window
                 ? h('span', { class: 'small muted' }, `APR ${WINDOW_NAMES[shown]}`)
                 : null,
-          shown === '30d' ? null : h('span', { class: 'small muted pool-mean' }, distorted ? h('s', {}, `Ø 30 T ${percent(pool.apyMean30d!)}`) : `Ø 30 T ${steady !== undefined ? percent(steady) : '–'}`),
+          // (no mean yet: how long there is data, or nothing)
+          shown === '30d' || (!distorted && steady === undefined && !pool.days)
+            ? null
+            : h('span', { class: 'small muted pool-mean' }, distorted ? h('s', {}, `Ø 30 T ${percent(pool.apyMean30d!)}`) : steady !== undefined ? `Ø 30 T ${percent(steady)}` : `erst ${num(pool.days!, 0)} T Daten`),
         ),
       ),
       // what costs money or is no longer true stays in sight, whether the pool is opened or not

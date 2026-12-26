@@ -732,9 +732,14 @@ export function classifySolana(symbol: string, mints: readonly string[]): { cate
   return classify(symbol, undefined, mints, rwaTokenOnSolana, (mint) => solanaStock(mint) !== undefined);
 }
 
+/** SOL is wrapped in every pool of Solana; the sources write "WSOL" or "SOL", the app one of them. */
+export function solanaPairName(symbols: readonly string[]): string {
+  return symbols.map((symbol) => (symbol === 'WSOL' ? 'SOL' : symbol)).join('/');
+}
+
 /** Names, categories and kind of a pool again, with the rules of now (a list or favourite saved by an older app). */
 export function reclassify(saved: FinderPool): FinderPool {
-  const pool = { ...saved, dex: dexName(saved.project), chain: displayChain(saved.chain) };
+  const pool = { ...saved, dex: dexName(saved.project), chain: displayChain(saved.chain), ...(saved.solana ? { pair: solanaPairName(saved.pair.split('/')) } : {}) };
   const symbol = pool.pair.replaceAll('/', '-');
   const kind = pool.solana ? classifySolana(symbol, pool.tokens ?? []) : classify(symbol, pool.chainId, pool.tokens);
   return kind ? { ...pool, ...kind } : pool;
@@ -788,7 +793,7 @@ export function finderPools(list: readonly YieldPool[]): FinderPool[] {
       chainId: appChainId(pool.chain),
       project: pool.project,
       dex: dexName(pool.project),
-      pair: tokensOf(pool.symbol).join('/'),
+      pair: onSolana ? solanaPairName(tokensOf(pool.symbol)) : tokensOf(pool.symbol).join('/'),
       tokens,
       poolMeta: pool.poolMeta ?? undefined,
       ...poolKeyOf(pool.poolMeta),

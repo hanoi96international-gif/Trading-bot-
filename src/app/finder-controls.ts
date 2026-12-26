@@ -55,7 +55,8 @@ export function finderPick(label: string, logo: Child, value: string, options: [
     'label',
     { class: `finder-pick${value ? ' chosen' : ''}${bare ? ' bare' : ''}` },
     logo,
-    bare ? h('span', { class: 'finder-pick-text', 'aria-hidden': 'true' }, options.find(([key]) => key === value)?.[1] ?? '') : null,
+    // (the chosen words themselves, the select lies unseen above them: a select is as wide as its longest choice)
+    h('span', { class: 'finder-pick-text', 'aria-hidden': 'true' }, options.find(([key]) => key === value)?.[1] ?? ''),
     h(
       'select',
       { 'aria-label': label, onchange: (event: Event) => onPick((event.target as HTMLSelectElement).value) },

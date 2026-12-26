@@ -21,6 +21,7 @@ import {
   poolKeyOf,
   poolTags,
   poolVenue,
+  solanaPairName,
   rankPools,
   shownWindow,
   steadyApy,
@@ -484,6 +485,12 @@ test('the APR by range on a closed card: the better way of holding a position, o
   assert.equal(bestRangeAprs({ feesUsdYear: 60_000, ranges, stakedShare: 0, reward: '', plain: 'position' }, 1_000)?.way, 'fees');
   assert.equal(bestRangeAprs({ rewardsUsdYear: 60_000, ranges, stakedShare: 1, reward: 'BLACK', farm: 'algebra' }, 1_000)?.way, 'staked');
   assert.equal(bestRangeAprs({ ranges, stakedShare: 0, reward: '' }, 1_000), undefined);
+});
+
+test('SOL has one name in the pools of Solana', () => {
+  assert.equal(solanaPairName(['WSOL', 'USDC']), 'SOL/USDC');
+  assert.equal(solanaPairName(['SOL', 'ZEC']), 'SOL/ZEC');
+  assert.equal(solanaPairName(['stWSOL', 'WSOL']), 'stWSOL/SOL');
 });
 
 test('one name for each DEX and each chain, whatever the source calls it: the choices of the finder list nothing twice', () => {

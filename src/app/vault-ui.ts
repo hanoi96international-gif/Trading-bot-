@@ -26,6 +26,7 @@ import { type IconName, icon } from './icons.ts';
 import { chainLogoUrl, inlineLogo, protocolLogoUrl, tokenAvatar } from './logos.ts';
 import type { SavedVault, VaultBook } from './my-vaults.ts';
 import type { PoolDetailsClient } from './pool-details.ts';
+import { aprSplit } from './range-apr-ui.ts';
 import type { PoolFinderState } from './pool-finder.ts';
 import { shareButtons, shareOf } from './position-card.ts';
 import { type VaultDepositPlan, type VaultHolding, type VaultInfo, type VaultTrader, type VaultWithdrawPlan, roundTrip } from './vault-trader.ts';
@@ -80,7 +81,7 @@ const sortNames: Record<VaultSort, string> = {
   score: 'Empfohlen (APY × TVL)',
   apy: 'APY jetzt',
   apy30: 'APY Ø 30 Tage',
-  base: 'nur Basis-APY',
+  base: 'nur Zinsen, ohne Rewards',
   tvl: 'TVL',
 };
 
@@ -276,7 +277,7 @@ export class VaultView {
     const protocols = names((vault) => vault.protocol, (vault) => !filter.chain || vault.chain === filter.chain, filter.protocol);
     // chain and protocol as pills with the logo of the choice, like in the pool finder
     const slugs = new Map(state.vaults.map((vault) => [vault.protocol, vault.project]));
-    const sortLabels: Record<VaultSort, string> = { score: 'Empfohlen', apy: 'APY', apy30: 'Ø 30 T', base: 'Basis', tvl: 'TVL' };
+    const sortLabels: Record<VaultSort, string> = { score: 'Empfohlen', apy: 'APY', apy30: 'Ø 30 T', base: 'Zinsen', tvl: 'TVL' };
     const current = filter.sort ?? 'score';
     const more = this.panel.parts(
       [
@@ -438,28 +439,7 @@ export class VaultView {
     const reward = vault.apyReward ?? 0;
     const deposit = vault.deposit && vault.chainId && this.hooks.chainReady(vault.chainId);
     // the APY in its parts like at the pools: interest of the protocol, reward tokens on top
-    let split: HTMLElement | null = null;
-    if (vault.apyBase !== undefined || reward > 0) {
-      const bar = h('div', { class: 'apr-bar', 'aria-hidden': 'true' });
-      if (base + reward > 0) {
-        const fees = h('span', { class: 'fees' });
-        fees.style.width = `${(100 * base) / (base + reward)}%`;
-        const rewards = h('span', { class: 'rewards' });
-        rewards.style.width = `${(100 * reward) / (base + reward)}%`;
-        append(bar, [fees, rewards]);
-      }
-      split = h(
-        'div',
-        { class: 'apr-split' },
-        bar,
-        h(
-          'div',
-          { class: 'apr-legend small' },
-          h('span', { class: 'legend fees' }, `Basis ${percent(base)}`),
-          reward > 0 ? h('span', { class: 'legend rewards' }, `Rewards ${percent(reward)}`) : null,
-        ),
-      );
-    }
+    const split = aprSplit('APY', { name: 'Zinsen', value: vault.apyBase === undefined && reward <= 0 ? undefined : base }, reward);
     const stat = (label: string, value: string, className = '') =>
       h('div', { class: `pool-stat ${className}`.trim() }, h('span', { class: 'pool-stat-label' }, label), h('strong', {}, value));
     const asset = vault.assetSymbol ?? vault.symbol;
@@ -513,7 +493,7 @@ export class VaultView {
         { class: 'pool-foot small muted' },
         'Quelle: ',
         h('button', { type: 'button', class: 'link', onclick: () => this.hooks.openPage(vault.url) }, 'DefiLlama'),
-        deposit ? ' · einzahlbar in der App (ERC-4626)' : '',
+        deposit ? ' · einzahlbar in der App' : '',
       ),
     ]);
     return h(
@@ -526,16 +506,21 @@ export class VaultView {
         h(
           'div',
           { class: 'pool-name' },
-          h('div', { class: 'pool-pair' }, h('strong', {}, vault.name)),
+          h('div', { class: 'vault-line' }, h('div', { class: 'pool-pair' }, h('strong', {}, vault.name)), h('strong', { class: 'vault-apy' }, percent(vault.apy))),
           h(
             'div',
             { class: 'pool-venue small muted' },
             inlineLogo(protocolLogoUrl(vault.project), 'dex', vault.protocol),
-            h('span', { class: 'pool-venue-text' }, `${vault.protocol} · ${vault.chain}`),
+            h('span', { class: 'pool-venue-text in-parts' }, h('span', {}, `${vault.protocol} · `), h('span', {}, vault.chain)),
           ),
-          h('div', { class: 'pool-venue small muted' }, h('span', { class: 'pool-venue-text' }, `TVL ${compactUsd(vault.tvlUsd)} · ${VAULT_KIND_NAMES[vault.kind]}`)),
+          h(
+            'div',
+            { class: 'vault-line small muted' },
+            // (the kind goes as a whole where there is no room for it, never cut in the middle)
+            h('span', { class: 'whole-parts' }, h('span', {}, `TVL ${compactUsd(vault.tvlUsd)}`), h('span', {}, `\u00a0· ${VAULT_KIND_NAMES[vault.kind]}`)),
+            h('span', { class: 'pool-mean' }, `Ø 30 T ${vault.apyMean30d !== undefined ? percent(steady) : '–'}`),
+          ),
         ),
-        h('div', { class: 'pool-apr' }, h('strong', {}, percent(vault.apy)), h('span', { class: 'small muted pool-mean' }, `Ø 30 T ${vault.apyMean30d !== undefined ? percent(steady) : '–'}`)),
       ),
       more.body,
     );

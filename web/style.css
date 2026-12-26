@@ -1796,13 +1796,13 @@ details[open] > summary::after {
 }
 
 .badge.tag-merkl {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
+  background: var(--card3);
+  color: var(--text);
 }
 
 .badge.tag-trend {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--card3);
+  color: var(--text);
 }
 
 /* sorts of the pool finder: scroll sideways on a narrow screen */
@@ -6455,11 +6455,11 @@ button.link {
 }
 .apr-bar .fees,
 .legend.fees::before {
-  background: var(--accent);
+  background: #d5dbe8;
 }
 .apr-bar .rewards,
 .legend.rewards::before {
-  background: #b9c9f5;
+  background: #727d96;
 }
 .pool-list .pool-stats,
 .vault-list .pool-stats,
@@ -9373,4 +9373,121 @@ button.range-chip {
 .badge.tag-farming {
   background: var(--card3);
   color: var(--text);
+}
+
+/* a vault in the list: the APY beside its name, the mean of 30 days beside its size, the protocol's line for itself */
+.vault-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.vault-line > .pool-pair {
+  flex: 1;
+}
+
+.vault-apy {
+  flex: none;
+  font-size: 16px;
+  font-weight: 680;
+}
+
+.vault-line > .pool-mean {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* parts of one line: one that does not fit falls to a second line nobody sees, instead of ending in dots */
+.whole-parts {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  height: 1.45em;
+  line-height: 1.45;
+  overflow: hidden;
+}
+
+.whole-parts > span {
+  white-space: nowrap;
+}
+
+/* the name of a chain is longer than that of a token */
+@media (max-width: 385px) {
+  .bridge-pickers {
+    grid-template-columns: 22px minmax(0, 1.45fr) 24px minmax(0, 1fr);
+    gap: 5px;
+  }
+
+  .bridge-pickers > .token-avatar {
+    width: 24px;
+    height: 24px;
+  }
+
+  .bridge-pickers select {
+    padding-left: 9px;
+    padding-right: 24px;
+    background-position: right 7px center;
+    font-size: 14px;
+  }
+}
+
+.card > .alert:first-child {
+  margin-top: 0;
+}
+
+/* "PancakeSwap V3 · Robinhood Chain": breaks between the two names only */
+button.pool-head.head-toggle .pool-venue-text.in-parts {
+  white-space: normal;
+  line-height: 1.35;
+}
+
+.pool-venue-text.in-parts > span {
+  display: inline-block;
+  white-space: pre;
+}
+
+/* the picks above a list: side by side in halves, a long choice takes more, and two long ones stand below each other */
+.finder-picks {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.finder-picks > .finder-pick {
+  position: relative;
+  flex: 1 1 40%;
+  min-width: -webkit-min-content;
+  min-width: min-content;
+}
+
+.finder-pick-text {
+  flex: 1;
+  white-space: nowrap;
+}
+
+.finder-pick.bare .finder-pick-text {
+  flex: none;
+}
+
+.finder-picks > .finder-pick select {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+
+.range-cells.flat {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.range-cells.flat .range-cell {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding-left: 12px;
+  padding-right: 12px;
 }

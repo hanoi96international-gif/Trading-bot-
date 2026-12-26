@@ -10,7 +10,9 @@
 - **„Pool-Schnitt“** daneben ist die APR der Quelle über alle Positionen im Pool. Sie sagt, wie viel der Pool verteilt, nicht, was du bekommst.
 - **Chain und DEX getrennt wählen:** Über der Liste stehen zwei Auswahlfelder mit Logo, „Alle Chains“ und „Alle DEXe“. Beide gelten zusammen (zum Beispiel PancakeSwap V3 auf Base), auch unter „ETFs, Aktien“ bei „Pools nach APR“.
 - **Beim Anlegen** steht die APR unter jeder Range-Taste, gerechnet mit dem Betrag, den du eingetragen hast, auch bei Orca, Raydium und Meteora.
+- **Fables** zeigt eine Zahl für jede Range („bis zu …“): Dort zählt jeder Dollar in der Range gleich viel, und die Fee Credits deiner Wallet begrenzen die Auszahlung.
 - Kann die App die Liquidität am Preis gerade nicht lesen, steht das in der Zeile, statt einer Zahl.
+- **Vaults:** Die APY steht neben dem Namen, darunter Protokoll und Chain in ganzer Länge, dann TVL, Art und Ø 30 Tage.
 
 **Neu in 1.66.3:**
 - **Uniswap-V4-Pools mit Hook** stehen jetzt in der Liste, und der Bot kann dort anlegen. Ein Hook ist ein Zusatzvertrag, der bei jedem
@@ -387,9 +389,9 @@ Preisbewegung zwischen zwei Token, aber das Risiko des Protokolls (Verträge, Kr
 - **Auswahl** (ab 1.14.0 im selben Aussehen wie die Pools): Chips „In der App einzahlbar“ (nur Vaults, bei denen
   die App selbst einzahlen kann), Art (Verleihen, Vault, Festzins) und „Ohne Reward-Token“, Gruppen
   Alle/Stables/ETH/BTC/Andere, Chain und Protokoll mit Logo, Suche, Sortierung „Empfohlen“ (APY, gedeckelt auf den
-  30-Tage-Schnitt, mal TVL und Dauer der Daten), APY, Ø 30 Tage, Basis-APY oder TVL, jeweils **hoch → niedrig oder
+  30-Tage-Schnitt, mal TVL und Dauer der Daten), APY, Ø 30 Tage, nur Zinsen (ohne Rewards) oder TVL, jeweils **hoch → niedrig oder
   niedrig → hoch** (Pfeil-Knopf oder zweites Tippen auf die Sortierung). Mindest-TVL im Filter neben der Suche (ab 1.14.1 Standard „jede TVL“, wählbar ab 1, 10 oder 100 Mio. $).
-- **Jeder Vault** als Karte: Token-Logo mit Chain, Name und Art, Protokoll mit Logo, APY groß, Balken Basis/Rewards,
+- **Jeder Vault** als Karte: Token-Logo mit Chain, Name und Art, Protokoll mit Logo, APY groß, Balken Zinsen und Rewards,
   darunter TVL, Ø 30 Tage, „Tag je 1.000 $“, Token, Art und Dauer der Daten.
 - **In der App einzahlen** (Knopf „Einzahlen“): bei Vaults nach dem Standard ERC-4626 von Fluid, Morpho, Euler,
   Yearn, Spark, Sky, IPOR und Harvest auf den Chains der App. Die App liest die Adresse aus DefiLlamas Details,

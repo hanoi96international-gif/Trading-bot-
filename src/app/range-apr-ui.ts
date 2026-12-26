@@ -1,7 +1,7 @@
 // The APR of a new position by the width of its range, on the cards of the finder: in short on the closed card (what a
 // position gets, the better way of holding it), and as a table with where it comes from in the opened one.
 import { FINDER_RANGES, type FinderPool, RANGE_APR_USD, type GaugeAprs, bestRangeAprs, farmKeepsFees, hourApr, rangeApr } from '../pools.ts';
-import { compactUsd, h, num, percent } from './dom.ts';
+import { append, compactUsd, h, num, percent } from './dom.ts';
 import type { RangeReader } from './range-reader.ts';
 
 /** A percent that can be very large (the APR of the narrowest range of a pool): thousands and millions in words. */
@@ -10,6 +10,27 @@ export function bigPercent(value: number | undefined): string {
   if (value >= 1e6) return `${num(value / 1e6, value >= 1e7 ? 0 : 1)} Mio. %`;
   if (value >= 1e5) return `${num(value / 1e3, 0)} Tsd. %`;
   return percent(value);
+}
+
+/**
+ * What the APR of a pool or a vault is made of: `base` (fees, interest) and the rewards on top, as a bar of two parts.
+ * One source alone needs no bar, only its name after `what`; `base.value` undefined: the source does not say.
+ */
+export function aprSplit(what: string, base: { name: string; value: number | undefined }, reward: number): HTMLElement | null {
+  const parts: [string, string, number][] = [];
+  if (base.value !== undefined) parts.push(['fees', base.name, base.value]);
+  if (reward > 0) parts.push(['rewards', 'Rewards', reward]);
+  if (!parts.length) return null;
+  const shown = parts.filter(([, , value]) => value > 0);
+  if (shown.length < 2) return h('div', { class: 'apr-split small muted' }, reward > 0 ? `${what}: nur Rewards` : `${what}: nur ${base.name}, keine Rewards`);
+  const sum = shown.reduce((total, [, , value]) => total + value, 0);
+  const bar = h('div', { class: 'apr-bar', 'aria-hidden': 'true' });
+  for (const [cls, , value] of shown) {
+    const part = h('span', { class: cls });
+    part.style.width = `${(100 * value) / sum}%`;
+    append(bar, [part]);
+  }
+  return h('div', { class: 'apr-split' }, bar, h('div', { class: 'apr-legend small' }, ...shown.map(([cls, name, value]) => h('span', { class: `legend ${cls}` }, `${name} ${percent(value)}`))));
 }
 
 /** What the numbers of the short row are made of: "Gebühren", "AERO, gestakt", "Gebühren + CAKE in der Farm". */
@@ -29,12 +50,16 @@ function madeOf(gauge: GaugeAprs, way: 'both' | 'staked' | 'fees'): string {
 export function rangeStrip(gauge: GaugeAprs | 'reading' | 'unread' | undefined, widths: readonly number[], tvlUsd: number): HTMLElement {
   const best = typeof gauge === 'object' ? bestRangeAprs(gauge, RANGE_APR_USD) : undefined;
   const waiting = gauge === 'reading';
+  // (Fables: the same per dollar whatever the width, and no more than the wallet's Fee Credits allow)
+  const flat = best && best.way === 'staked' ? (gauge as GaugeAprs).flatApr : undefined;
   const cells = best ? best.aprs : waiting ? widths.map((width) => ({ percent: width, apr: undefined })) : [];
   const made = best ? madeOf(gauge as GaugeAprs, best.way) : waiting ? 'liest die Liquidität am Preis …' : gauge === undefined ? '' : 'APR je Range gerade nicht lesbar';
   return h(
     'div',
     { class: `range-strip${waiting ? ' reading' : ''}` },
-    cells.length
+    flat !== undefined
+      ? h('dl', { class: 'range-cells flat' }, h('div', { class: 'range-cell' }, h('dt', {}, 'Jede Range'), h('dd', {}, `bis zu ${bigPercent(flat)}`)))
+      : cells.length
       ? h(
           'dl',
           { class: 'range-cells', 'aria-label': `APR je Range einer neuen Position über ${num(RANGE_APR_USD, 0)} $` },
