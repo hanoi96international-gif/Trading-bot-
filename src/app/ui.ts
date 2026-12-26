@@ -6812,9 +6812,17 @@ export class AppUi {
 
   /** The same hint at a Solana position: another pool of its pair on Orca, Raydium or Meteora. */
   private solanaPoolHint(ref: SolanaPoolRef, slotId: string): HTMLElement | null {
-    const found = betterSolanaPool(this.hooks.poolFinder.state().pools, ref);
+    let pools = this.hooks.poolFinder.state().pools;
+    let found = betterSolanaPool(pools, ref);
+    // (one the DEX itself warns of is none to move to: known once the pool is read, the hint then names the next best)
+    while (found && this.rangeReader.checked(found.better).warnedBy) {
+      const warned = found.better;
+      pools = pools.filter((pool) => pool !== warned);
+      found = betterSolanaPool(pools, ref);
+    }
     if (!found) return null;
     const { current, better } = found;
+    void this.rangeReader.readNow(better);
     return h(
       'div',
       { class: 'pool-hint' },
