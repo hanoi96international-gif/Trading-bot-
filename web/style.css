@@ -6911,20 +6911,6 @@ button.finder-active-chip .icon-svg {
   gap: 8px;
 }
 
-.etf-top-pool {
-  padding: 12px;
-  border-radius: 14px;
-  border: 1px solid rgba(60, 207, 142, 0.25);
-  background: var(--accent-soft);
-}
-
-.etf-top-main {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 10px;
-  align-items: center;
-}
-
 .etf-top-name,
 .etf-top-apr {
   display: flex;

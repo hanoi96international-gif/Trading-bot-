@@ -1,4 +1,4 @@
-# Offene Punkte (Stand 26.12.2026 10:30 UTC, nach 2.1.0, 2.1.1 in Arbeit)
+# Offene Punkte (Stand 26.12.2026 13:00 UTC, nach 2.1.0, 2.1.1 in Arbeit)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
@@ -19,19 +19,18 @@ Erledigt:
 - **Bots** (Nutzer: „Der lern bot und der Portfolio bot haben im tesmodus seit Tagen kaum oder gar keine trades gemacht / Ist das so gewollt?“, „Es muss gerade bei den bots eine Strategie bzw. Ein Plan vorliegen“): kein Fehler, der
   Markt steht seit dem 13.11.2026 unter allen Durchschnitten. Oben auf der Seite beider Trader steht jetzt ein „Plan“ mit den Kursen für Kauf und Verkauf; aufs Handy kommt er mit 2.1.1.
 - **Vaults, die Geld einbehalten** (7 von 194 gemessen, bis 2,5 % rein und raus): Kosten stehen groß im Formular, die Bots lassen sie aus.
-- Kopien der Chains: `fork:vaults`, `fork:anlegen` (8453, 56, 137, 43114, 130), `e2e:uniswap-v4-fork`, `e2e:hook-fork`, `e2e:pharaoh-fork` und `e2e:integral-fork` (43114 und 56) bestanden, alle mit `FORK_DEAL=1`.
+- Kopien der Chains: `fork:vaults`, `fork:anlegen` (8453, 56, 137, 43114, 130 und in Stücken 4663), `e2e:uniswap-v4-fork`, `e2e:hook-fork`, `e2e:pharaoh-fork` und `e2e:integral-fork` (43114 und 56) bestanden, alle mit `FORK_DEAL=1`.
 - **Pools und Design** (Nutzer: „Die Darstellung der Pools muss optimiert werden / Ich will die echten apr je Range sehen / So muss ich es erst über mehr öffnen“, „Finde beim Design nach der Umstellung auf 2.1 weiter Verbesserungen“,
   „Die DEX soll auf individuell ausgewählt werden nicht nur blockchain“): APR je Range auf jeder Zeile und auf den Range-Tasten beim Anlegen, Chain und DEX als zwei Auswahlfelder, dazu die Liste in `notes/design-2.1/README.md`.
+- **Orcas eigene Warnung** (etwa jeder zwölfte größere Orca-Pool) steht auf der Karte, statt „APR je Range gerade nicht lesbar“; angelegt wird dort nicht mehr.
 
 Noch zu tun, ohne den Nutzer (in dieser Reihenfolge):
-1. `fork:anlegen` auf Robinhood (4663): Der öffentliche Knoten brach zweimal mitten in der Probe ab.
-2. Update-Probe 2.1.0 → 2.1.1 auf dem virtuellen Android 14 (`notes/virtuelles-handy/README.md`).
-3. **Alle Tests auf dem endgültigen Stand wiederholen.** Seit den Änderungen oben liefen nur `npm test` (1034 bestanden) und `tsc`; `test:app`, `test:web`, `test:guard`, alle `e2e` und Gradle mit Lint noch nicht.
-4. APR-Prüfung über einen ganzen Tag: erste Messung vom 26.12.2026 07:15 UTC in `notes/apr-pruefung/tag-26-12/buch.json.gz` (242 Pools). Der Vergleich ist für den 27.12.2026 07:16 UTC eingeplant (`buecher.ts vergleichen`), danach die Datei wieder entfernen.
+1. Update-Probe 2.1.0 → 2.1.1 auf dem virtuellen Android 14 (`notes/virtuelles-handy/README.md`).
+2. APR-Prüfung über einen ganzen Tag: erste Messung vom 26.12.2026 07:15 UTC in `notes/apr-pruefung/tag-26-12/buch.json.gz` (242 Pools). Der Vergleich ist für den 27.12.2026 07:16 UTC eingeplant (`buecher.ts vergleichen`), danach die Datei wieder entfernen.
 
 Wartet auf den Nutzer:
-5. **Release 2.1.1:** Versionsnummer steht (`versionCode` 107), es fehlen `aero-bot-release.jks` und `keystore.properties` und die Punkte 2 und 3.
-6. **iOS-App:** die zwei Entscheidungen aus `notes/ios-app/README.md`: Wo läuft der Bot rund um die Uhr, und Apple Developer Program (99 $ im Jahr) ja oder nein.
+3. **Release 2.1.1:** Versionsnummer steht (`versionCode` 107), es fehlen `aero-bot-release.jks` und `keystore.properties` und Punkt 1.
+4. **iOS-App:** die zwei Entscheidungen aus `notes/ios-app/README.md`: Wo läuft der Bot rund um die Uhr, und Apple Developer Program (99 $ im Jahr) ja oder nein.
 
 **Version 2.0** ist seit dem 25.12.2026 veröffentlicht („Direkt Release aber erst wenn alles funktioniert und die Tests alle sauber sind und keine Fehler mehr gefunden werden“). Was gebaut, geprüft und gefunden
 wurde: `notes/version-2.0.md`.

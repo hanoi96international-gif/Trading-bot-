@@ -496,8 +496,9 @@ export class EtfView {
     const more = moreSection(`etf-top-${pool.id}`, () => [
       h(
         'p',
-        { class: 'small muted' },
-        [`${pool.pair}${stable ? ', mit Stablecoin' : ''}`, pool.dex, key, pool.chainId && !pool.solana ? chainLabel(pool.chainId) : pool.chain, `TVL ${compactUsd(pool.tvlUsd)}`].filter(Boolean).join(' · '),
+        // (the row itself names the pair, the DEX and the TVL)
+        { class: 'small muted etf-top-facts' },
+        [stable ? 'Paar mit Stablecoin' : '', key ? `Pool ${key}` : '', pool.chainId && !pool.solana ? chainLabel(pool.chainId) : pool.chain].filter(Boolean).join(' · '),
       ),
       h(
         'div',

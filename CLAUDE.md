@@ -33,8 +33,7 @@ aktualisieren.
 
 ### Übergabe (26.12.2026, vierzigster Stand): hier anfangen
 
-**Gerade in Arbeit:** „Ja und alles was noch offen ist fixen“ (Nutzer, 26.12.2026). Was erledigt ist, was noch läuft und was auf den Nutzer wartet, steht in `notes/offene-punkte.md`, Teil 0: **dort weitermachen.** Vor dem
-Release müssen alle Tests noch einmal laufen, sie sind nur bis `npm test` (1034) auf dem neuen Stand.
+**Gerade in Arbeit:** „Ja und alles was noch offen ist fixen“ (Nutzer, 26.12.2026). Was erledigt ist, was noch läuft und was auf den Nutzer wartet, steht in `notes/offene-punkte.md`, Teil 0: **dort weitermachen.**
 
 **Noch nicht released:** Auf dem Branch `claude/exciting-clarke-eofqga` liegt die Durchsicht vom 26.12.2026 („Bist du mit der App zufrieden ? Vollständig analysieren“), siehe „Nach 2.1.0“ unten. Für das Release als 2.1.1
 fehlt nur der Keystore vom Nutzer (versionCode 107, Release-Weg wie unten).
@@ -118,9 +117,9 @@ Aufbau in `notes/entwickler.md` („Neu nach 2.1.0“). Gefunden und behoben, wa
   Kasten „Plan“ (`bot-plan.ts`). Jeder neue Bot, der wartet, sagt, worauf (Kurs, Datum), nicht nur, dass er wartet.
 - Dabei gefunden: Der Portfolio-Trader übersprang einen Vault für immer statt einen Tag (`state.skip` wurde nur beim Zins-Optimierer aufgeräumt), und auf dem Papier zählten Zinsen von Vaults, die er mit echtem Geld auslässt.
 - **KyberSwap auf Kopien einer Chain** nur über echte Pools (`e2e/fork-aggregator.ts`): Preise von Market-Makern gelten einen Block lang, auf der Kopie scheitern sie, an der echten Chain gingen 13 von 13 durch.
-- **Geprüft am 26.12.2026:** `npm test` 1026, `test:app` 130 ✔ und 188 schmale Ansichten, `test:web` 15, `test:guard` 19, `e2e` 40, `uniswap`/`pancake`/`sushi` je 11, `uniswap-v4` 15, `algebra` 2, `e2e:solana` 98, 13 Java-Tests, Lint 0,
-  Warnungen 0. Zufallsklicker: vier Läufe normal, vier schmal, sechs mit gestörten Antworten, 207 beschädigte Speicher-Einträge, je ohne Fehler der App. Nicht gelaufen: Forks (am Senden änderte sich nichts), Update-Probe auf dem
-  virtuellen Handy (vor dem Release nachholen).
+- **Geprüft am 26.12.2026, letzter Stand:** `npm test` 1047, `test:app` 132 ✔ und 193 schmale Ansichten, `test:web` 15, `test:guard` 19, `e2e` 40, `uniswap`/`pancake`/`sushi` je 11, `uniswap-v4` 15, `algebra` 2, `e2e:solana` 98, 13 Java-Tests,
+  Lint 0, Warnungen 0; die Forks siehe `notes/offene-punkte.md`, Teil 0. Zufallsklicker (auf dem Stand vor dem Umbau der Pool-Zeilen): vier Läufe normal, vier schmal, sechs mit gestörten Antworten, 207 beschädigte Speicher-Einträge, je ohne Fehler der App.
+- **Eine Grenze im Test, die reißt, ist oft ein Fund:** „21 Abfragen bei DexScreener“ (erlaubt 20) kam daher, dass die neuen Pool-Zeilen jeden Pool einzeln fragten. Jetzt fragt `RangeReader` (`ahead`) alle gezeigten Pools einer Chain auf einmal.
 - **„Ich will die echten apr je Range sehen / So muss ich es erst über mehr öffnen“ (Nutzer, 26.12.2026):** Mit 2.1.0 war die APR je Range hinter das Aufklappen gerutscht, vorn stand groß der Pool-Schnitt. Lehre für jede Vereinfachung:
   Was der Nutzer zum Entscheiden braucht, bleibt auf der zugeklappten Zeile. Dazu eigene Auswahl für DEX neben der für die Chain; Näheres in `notes/design-2.1/README.md`.
 - **Der Zufallsklicker neben einem Gradle-Bau** meldet Reiter als „geht nicht auf“ (3 Sekunden Frist): dann allein wiederholen und in der Seite messen, nicht mit der Uhr von Playwright.
