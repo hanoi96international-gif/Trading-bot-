@@ -1,4 +1,4 @@
-# Offene Punkte (Stand 26.12.2026 15:10 UTC, released ist 2.1.0, 2.1.1 liegt fertig auf dem Branch)
+# Offene Punkte (Stand 26.12.2026 14:40 UTC, released ist 2.1.0, 2.1.1 liegt fertig auf dem Branch)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
@@ -28,7 +28,7 @@ Erledigt:
 
 Noch zu tun, ohne den Nutzer:
 1. APR-Prüfung über einen ganzen Tag: erste Messung vom 26.12.2026 07:15 UTC in `notes/apr-pruefung/tag-26-12/buch.json.gz` (242 Pools). Der Vergleich ist für den 27.12.2026 07:16 UTC eingeplant (`buecher.ts vergleichen`), danach die Datei wieder entfernen.
-2. Zufallsklicker auf dem letzten Stand: normal fünf Läufe ohne Fund; schmal und mit gestörten Antworten lief am 26.12.2026 um 15:10 UTC noch, beschädigte Speicher-Einträge fehlen noch (`e2e/suche/README.md`; vor dem Umbau der Pool-Zeilen
+2. Zufallsklicker auf dem letzten Stand: normal fünf Läufe ohne Fund; schmal und mit gestörten Antworten lief am 26.12.2026 um 14:40 UTC noch, beschädigte Speicher-Einträge fehlen noch (`e2e/suche/README.md`; vor dem Umbau der Pool-Zeilen
    waren alle vier ohne Fund).
 
 Wartet auf den Nutzer:
