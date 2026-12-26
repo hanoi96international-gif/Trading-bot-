@@ -30,3 +30,6 @@ android/app/src/main/assets/web/
 notes/farming-skripte/fables/sigcache.json
 notes/farming-skripte/fables/stream-latest.json
 e2e/suche/laeuft/
+
+# downloads of tools (pip, npm pack) that a session ran in the repo folder
+*.whl
