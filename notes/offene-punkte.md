@@ -1,11 +1,31 @@
-# Offene Punkte (Stand 26.12.2026, nach 2.1.0)
+# Offene Punkte (Stand 26.12.2026 07:35 UTC, nach 2.1.0, 2.1.1 in Arbeit)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 
 ## 0. Aufträge des Nutzers, die gerade laufen
 
-**Durchsicht der ganzen App** (Nutzer, 26.12.2026: „Bist du mit der App zufrieden ? Vollständig analysieren“): Funde behoben, Liste in CLAUDE.md („Nach 2.1.0“). Offen ist nur das Release als 2.1.1, dafür braucht es den Keystore.
+**Durchsicht der ganzen App** (Nutzer, 26.12.2026: „Bist du mit der App zufrieden ? Vollständig analysieren“): Funde behoben, Liste in CLAUDE.md („Nach 2.1.0“).
+
+**„Ja und alles was noch offen ist fixen“** (Nutzer, 26.12.2026), danach „Alles sichern und to do aktualisieren“. Alles liegt auf dem Branch `claude/exciting-clarke-eofqga`, `main` ist unverändert 2.1.0.
+
+Erledigt:
+- Jupiter ohne Schlüssel hält sein Limit ein (60 Anfragen auf einmal: alle beantwortet, höchstens 21 s); der Reiter Aktien nimmt denselben Zugang wie der Rest.
+- KyberSwap und Velora: Störungen heißen nicht mehr „kein Weg“. Beide sind jetzt aus der Cloud erreichbar und geprüft (je 3 Tausche auf Kopien von Base und Arbitrum).
+- Graue Token-Logos: 87 Bilder dazu; Solana-Pools bei „ETF & Aktien“ zeigen Jupiters Logos. Rund 415 kleine oder junge Token haben auch bei CoinGecko keins und behalten den Buchstaben.
+- README geteilt: Anleitung in `anleitung/`, Aufbau in `notes/entwickler.md`. Fremdes Python-Paket entfernt.
+- An echten Diensten noch einmal bestanden: `check:hyperliquid`, `check:privat`, `fork:relay` (beide Richtungen), `fork:rebalance`, `fork:merkl`, `fork:aggregator`. Thena-Bonus: 33 Pools gelesen, keiner zahlt einen.
+
+Noch zu tun, ohne den Nutzer (in dieser Reihenfolge):
+1. Kopien der Chains zu Ende laufen lassen: `fork:vaults`, `fork:anlegen` (56, 137, 130, 4663, 43114, 8453), danach `e2e:uniswap-v4-fork`, `e2e:hook-fork`, `e2e:pharaoh-fork`, `e2e:integral-fork` (43114 und 56). Sie laden jeden Speicherplatz
+   einzeln und brauchen je Chain über 10 min.
+2. Update-Probe 2.1.0 → 2.1.1 auf dem virtuellen Android 14 (`notes/virtuelles-handy/README.md`).
+3. **Alle Tests auf dem endgültigen Stand wiederholen.** Seit den Änderungen oben liefen nur `npm test` (1034 bestanden) und `tsc`; `test:app`, `test:web`, `test:guard`, alle `e2e` und Gradle mit Lint noch nicht.
+4. APR-Prüfung über einen ganzen Tag: erste Messung vom 26.12.2026 07:15 UTC in `notes/apr-pruefung/tag-26-12/buch.json.gz` (242 Pools). Der Vergleich ist für den 27.12.2026 07:16 UTC eingeplant (`buecher.ts vergleichen`), danach die Datei wieder entfernen.
+
+Wartet auf den Nutzer:
+5. **Release 2.1.1:** Versionsnummer steht (`versionCode` 107), es fehlen `aero-bot-release.jks` und `keystore.properties` und die Punkte 2 und 3.
+6. **iOS-App:** die zwei Entscheidungen aus `notes/ios-app/README.md`: Wo läuft der Bot rund um die Uhr, und Apple Developer Program (99 $ im Jahr) ja oder nein.
 
 **Version 2.0** ist seit dem 25.12.2026 veröffentlicht („Direkt Release aber erst wenn alles funktioniert und die Tests alle sauber sind und keine Fehler mehr gefunden werden“). Was gebaut, geprüft und gefunden
 wurde: `notes/version-2.0.md`.
@@ -108,7 +128,7 @@ Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Ko
 
 1. **Fables-Spiegel:** läuft etwa 3- bis 6-mal am Tag statt alle 15 min (21.12.2026: 02:33, 09:37, 19:30 UTC, 22.12.:
    01:48, 08:03 UTC, alle erfolgreich). Empfehlung: so lassen; sonst externer Zeitgeber (braucht einen GitHub-Schlüssel des Nutzers). Seit 1.47.0 gefragt.
-2. **Graue Token-Logos:** Foto (DEX- und Chain-Logos sind seit 1.35.0 eingebaut).
+2. **Graue Token-Logos:** Ursache gefunden und behoben (kommt mit 2.1.1). Danach noch ein grauer Kreis bei einem bekannten Token: Foto.
 3. **„Die App hat noch zu viele Fehler“:** Fotos der Fehler.
 4. **„Wie meine neue Wallet-App“:** Screenshots.
 5. **Gemessen, nicht gebaut, nur mit Zustimmung:** RSI-Stimme nur für „Ruhig“. (Risiko „Ruhig“/„Normal“: seit 1.66.0 auf
@@ -141,7 +161,7 @@ Geprüft, nicht nötig: Ernte-Bot auf Solana (Merkl hat kein Solana; Rewards der
 
 1. **Web-App:** LUTE von Alandale nicht abholbar (Server ohne CORS, ohne eigenen Server nicht lösbar).
 2. **Reste der APR-Prüfung** (`notes/apr-pruefung/README.md`): am 24.12.2026 noch einmal geprüft (84 Pools, Median 1,03; über 24 h auf Base und Ink fast genau).
-   Offen ist nur ein ganzer Tag auf Chains ohne alte Stände (Robinhood, BNB Chain, Ethereum, Solana): `buecher.ts` braucht dafür eine Session, die einen Tag lebt. Das Mittel über 30 Tage bleibt überall die Zahl der Quelle.
+   Offen ist nur ein ganzer Tag auf Chains ohne alte Stände (Robinhood, BNB Chain, Ethereum, Solana): läuft seit dem 26.12.2026, siehe Teil 0. Das Mittel über 30 Tage bleibt überall die Zahl der Quelle.
 
 Erledigt in 1.64.0: alle acht Vorschläge aus der Analyse vom 22.12.2026 („Alles umsetzen“): Verdienst je Position,
 Sicherung, Freigaben, Tagesbericht, „Alle Positionen auflösen“, Wächter, privat senden, Tabelle. Dazu Tausch beim
@@ -189,7 +209,7 @@ bei Jupiter, Preis im Pool gegen den Markt vor dem Anlegen.
 - Privat senden (Ethereum, BNB Chain): Die echten Knoten antworten wie erwartet (`npm run check:privat`), ein echter Tausch darüber steht aus.
 - HLP: Der Server nahm die Signatur an (Wegwerf-Schlüssel ohne Konto), nie mit echtem Geld eingezahlt.
 - Händler auf Solana: Angebote und Prüfung sind an der echten Chain simuliert, abgeschickt (`/ultra/v1/execute`) nur nachgespielt.
-- Thena-Bonus in der APR (Bonus gerade 0).
+- Thena-Bonus in der APR (am 26.12.2026 noch einmal gelesen: 33 Pools, 31 zahlen THE, keiner einen Bonus).
 - Status echter Bridge-Vorgänge: `GET /intents/status/v3` antwortet zwar ohne Schlüssel, braucht aber die `requestId` aus dem
   Angebot. Versucht am 22.12.2026: Die Nummer in den Einzahlungen auf der Chain ist eine andere (Antwort „unknown“), und eine
   Liste der Vorgänge (`/requests/v3`) gibt es nur mit Schlüssel.

@@ -8,6 +8,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { remoteTokenLogoUrl, tokenLogoUrl } from '../src/app/logos.ts';
 import { listedToken } from '../src/token-list.ts';
+import { TOKEN_LOGO_PATHS, TOKEN_LOGO_PREFIX } from '../src/app/token-logo-data.ts';
 
 const MIN_TVL = 20_000;
 const HOSTS = ['coin-images.coingecko.com', 'assets.coingecko.com'];
@@ -121,15 +122,21 @@ for (let i = 0; i < ids.length; i += 100) {
   const images = new Map(rows.map(({ id, image }) => [id, image]));
   for (const { key, coin } of open) if (images.get(coin)) found.set(key, images.get(coin)!.split('?')[0]!);
 }
+// the pictures of the last run stay (the app knows them already, so the search above leaves them out); all from the one
+// host the app asks
+const candidates = new Map([...Object.entries(TOKEN_LOGO_PATHS).map(([key, path]) => [key, `${TOKEN_LOGO_PREFIX}${path}`] as const), ...found]);
+for (const [key, url] of candidates) candidates.set(key, url.replace('https://assets.coingecko.com/', 'https://coin-images.coingecko.com/'));
 const good: [string, string][] = [];
-await each([...found], 12, async ([key, url]) => {
+await each([...candidates], 12, async ([key, url]) => {
   if (await picture(url)) good.push([key, url]);
 });
-const PREFIX = 'https://coin-images.coingecko.com/coins/images/';
+const PREFIX = TOKEN_LOGO_PREFIX;
 const rows = good
-  .map(([key, url]) => [key, url.replace(/^https:\/\/(?:coin-images|assets)\.coingecko\.com\/coins\/images\//, '')] as const)
+  .map(([key, url]) => [key, url.replace(PREFIX, '')] as const)
   .filter(([, path]) => !path.startsWith('https:'))
   .sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }));
+// a source that did not answer must not empty the list
+if (rows.length < Object.keys(TOKEN_LOGO_PATHS).length * 0.9) throw new Error(`Nur ${rows.length} Bilder statt ${Object.keys(TOKEN_LOGO_PATHS).length}: nichts geschrieben`);
 writeFileSync(
   new URL('../src/app/token-logo-data.ts', import.meta.url),
   `// Written by scripts/token-logos.ts (${new Date().toISOString().slice(0, 10)}): pictures of tokens the other sources of the app lack, by chain and\n// address, from CoinGecko. The logos are the trademarks of their projects; the app shows them only to name the token.\nexport const TOKEN_LOGO_PREFIX = '${PREFIX}';\nexport const TOKEN_LOGO_PATHS: Readonly<Record<string, string>> = {\n${rows.map(([key, path]) => `  '${key}': ${JSON.stringify(path).replace(/^"|"$/g, "'")},`).join('\n')}\n};\n`,

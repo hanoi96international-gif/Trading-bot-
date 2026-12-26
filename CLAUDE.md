@@ -33,6 +33,9 @@ aktualisieren.
 
 ### Übergabe (26.12.2026, vierzigster Stand): hier anfangen
 
+**Gerade in Arbeit:** „Ja und alles was noch offen ist fixen“ (Nutzer, 26.12.2026). Was erledigt ist, was noch läuft und was auf den Nutzer wartet, steht in `notes/offene-punkte.md`, Teil 0: **dort weitermachen.** Vor dem
+Release müssen alle Tests noch einmal laufen, sie sind nur bis `npm test` (1034) auf dem neuen Stand.
+
 **Noch nicht released:** Auf dem Branch `claude/exciting-clarke-eofqga` liegt die Durchsicht vom 26.12.2026 („Bist du mit der App zufrieden ? Vollständig analysieren“), siehe „Nach 2.1.0“ unten. Für das Release als 2.1.1
 fehlt nur der Keystore vom Nutzer (versionCode 107, Release-Weg wie unten).
 
@@ -54,7 +57,7 @@ spätere Version vormerken, auch keine Schönheitsfehler. Kosten müssen vorher 
 `uniswap`/`pancake`/`sushi` je 11, `uniswap-v4` 15, `algebra` 2, `e2e:solana` 98, 13 Java-Tests, Lint 0, Warnungen 0, Zertifikat, Web-App in WebKit. Die Fork-Proben (`fork:anlegen`, `fork:vaults`) liefen zuletzt vor
 2.0.1; am Senden hat sich seitdem nichts geändert (nach 2.1.0 in `trader.ts`, `vaults.ts`, `rebalancer.ts` und `chain.ts` nur Texte, Anzeige und toter Code). Zufallsklicker auf dem neuen Design: fünf normale Läufe, acht mit gestörten Antworten, acht auf 344 Punkten, je 0
 Funde; ein Drittel der beschädigten Speicher-Einträge (207 Fälle) ohne Fund. Update-Probe 2.0.1 → 2.1.0 auf dem virtuellen Android 14: Wallet, Verlauf und Protokoll da, 0 Fehler, alle Seiten offen.
-**Von hier nicht prüfbar:** KyberSwap und Velora (Hosts gesperrt; ihr Code ist seit 1.70.2 unverändert, der Ausweichweg des Bots ist geprüft), Fingerabdruck, echtes Handy, echtes Geld.
+**Von hier nicht prüfbar:** Fingerabdruck, echtes Handy, echtes Geld. (KyberSwap und Velora sind seit dem 26.12.2026 erreichbar und auf Kopien von Base und Arbitrum geprüft: `fork:aggregator`.)
 **Design (ab 2.1.0):** `notes/design-2.1/README.md`; Regeln unten bei „Stolpersteine“ (Gestaltung).
 **„Schnell und komplett flüssig“ (Nutzer, 25.12.2026):** Start 0,7 s auf ein Sechstel gebremst, Scrollen durchgehend 60 Bilder je Sekunde; den Reiterwechsel mit allen Bots misst der App-Test (2.1.0: 57 bis 198 ms je Seite, gebremst). Neues daran messen.
 **Nächster Auftrag: echte iOS-App** („Webapp reicht nicht mehr … Für iOS ist es ohne Hintergrund aktualisieren komplett nutzlos“, 25.12.2026). Erst `notes/ios-app/README.md` lesen: iOS lässt nichts regelmäßig im Hintergrund
@@ -91,7 +94,8 @@ rpc-gel.inkonchain.com, rpc.xlayer.tech, rpc.mantle.xyz, rpc.mainnet.arc.io, api
 `/opt/conan-tools`, `npm ci`, `android/local.properties`, e2e-Artefakte). `e2e:solana` braucht in der Sandbox
 `NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost`. Der Klon ist gekürzt: Die Zählung fehlender Commits je Branch stimmt darin
 nicht, dann nach dem Datum der Branches sehen (`git for-each-ref --sort=-committerdate`).
-Der **Keystore** liegt nirgends in der Cloud: Für ein Release braucht jede Session ihn wieder vom Nutzer. Seit dem 26.12.2026 frei: api.jup.ag, api.gopluslabs.io und die eigene Web-App (hanoi96international-gif.github.io). Mit
+Der **Keystore** liegt nirgends in der Cloud: Für ein Release braucht jede Session ihn wieder vom Nutzer. Seit dem 26.12.2026 frei: api.jup.ag, api.gopluslabs.io und die eigene Web-App (hanoi96international-gif.github.io), dazu aggregator-api.kyberswap.com, api.paraswap.io, rpc.mevblocker.io,
+rpc.flashbots.net, bscrpc.pancakeswap.finance, rpc.48.club und die publicnode-Knoten für Base, Polygon und Avalanche, mainnet.optimism.io, mainnet.unichain.org. Mit
 dem Code der App geprüft: GoPlus antwortet, ein falscher Jupiter-Schlüssel wird erkannt, ohne Schlüssel gibt api.jup.ag nur 5 Anfragen je 10 Sekunden.
 
 ### Nach 2.1.0 (26.12.2026, Branch `claude/exciting-clarke-eofqga`, nicht released): Durchsicht der ganzen App
@@ -105,6 +109,9 @@ Aufbau in `notes/entwickler.md` („Neu nach 2.1.0“). Gefunden und behoben, wa
   Compound und Umzug an und nannten einen Tagesverdienst (EVM und Solana, jetzt `isGone` an beiden Stellen).
 - Dazu Kleineres: abgeschnittene Zahlen am Diagramm, Zeilenumbruch zwischen Zahl und Einheit, Meldungen, die nach dem Erledigen stehen blieben, Fachwörter, Farben gegen die Regel.
 - **Kein Fund** beim Lesen von Senden, Signieren und Tresor und bei `npm audit`.
+- **Danach („alles was noch offen ist fixen“):** `Turns` in `jupiter.ts` hält Jupiters Limit ein, `turnedAway` in `aggregator.ts` trennt „Störung“ von „kein Weg“, `token-logo-data.ts` (erzeugt mit `scripts/token-logos.ts`) füllt fehlende Logos.
+  Lehre: Ein Skript, das eine Datei erzeugt und sie zugleich über die App liest, hält beim zweiten Lauf alles für vorhanden und schreibt sie leer. Das alte Ergebnis immer übernehmen und bei deutlich weniger Einträgen abbrechen.
+- **KyberSwap auf Kopien einer Chain** nur über echte Pools (`e2e/fork-aggregator.ts`): Preise von Market-Makern gelten einen Block lang, auf der Kopie scheitern sie, an der echten Chain gingen 13 von 13 durch.
 - **Geprüft am 26.12.2026:** `npm test` 1026, `test:app` 130 ✔ und 188 schmale Ansichten, `test:web` 15, `test:guard` 19, `e2e` 40, `uniswap`/`pancake`/`sushi` je 11, `uniswap-v4` 15, `algebra` 2, `e2e:solana` 98, 13 Java-Tests, Lint 0,
   Warnungen 0. Zufallsklicker: vier Läufe normal, vier schmal, sechs mit gestörten Antworten, 207 beschädigte Speicher-Einträge, je ohne Fehler der App. Nicht gelaufen: Forks (am Senden änderte sich nichts), Update-Probe auf dem
   virtuellen Handy (vor dem Release nachholen).
