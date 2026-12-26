@@ -10,10 +10,12 @@ import type { FinderPool, GaugeAprs } from '../pools.ts';
 import type { HookFee } from '../uniswap-v4.ts';
 import { HookedPoolError } from './trader.ts';
 
-/** How long a pool's liquidity counts as read (a failure too: no new attempt before). */
+/** How long a pool's liquidity counts as read. */
 export const DEPTH_FRESH_MS = 10 * 60_000;
 /** How long the numbers of a reading stand in for the source's; a pool on screen is read again before (DEPTH_FRESH_MS). */
 export const CHECK_FRESH_MS = 30 * 60_000;
+/** A reading that failed is tried again after this, then after twice as long each time, up to DEPTH_FRESH_MS. */
+export const RETRY_MS = 45_000;
 /** Pools read at the same time (their calls go out together through Multicall3). */
 const PARALLEL = 4;
 /** Results of a few reads go to the screen together. */
@@ -53,6 +55,8 @@ interface Read {
   at: number;
   depth?: PoolDepth | BinDepth;
   checked?: { from: FinderPool; to: FinderPool };
+  /** The last attempts failed: when the latest was, and how many in a row (numbers read before stay until they are old). */
+  failed?: { at: number; times: number };
   /** The bot cannot open a position in it (a Uniswap V4 pool whose hook has a say in withdrawals or takes too much). */
   closed?: boolean;
 }
@@ -65,6 +69,8 @@ export class RangeReader {
   private readonly reading = new Set<string>();
   private readonly told = new Map<string, (() => void)[]>();
   private notifyTimer?: ReturnType<typeof setTimeout>;
+  /** The pools on screen, for the attempts after a failure (retry). */
+  private shown: readonly FinderPool[] = [];
 
   constructor(
     private readonly read: DepthRead,
@@ -116,18 +122,37 @@ export class RangeReader {
     return pools.flatMap((pool) => (this.depths.get(pool.id)?.closed ? [] : [this.checked(pool)]));
   }
 
-  /** The pool's liquidity is being read or waits for its turn. */
+  /** The pool's liquidity is being read or waits for its turn, the first time (a new attempt after a failure is not told). */
   pending(pool: FinderPool): boolean {
-    return this.reading.has(pool.id) || this.waiting.has(pool.id);
+    return this.underway(pool.id) && !this.depths.get(pool.id)?.failed;
+  }
+
+  private underway(id: string): boolean {
+    return this.reading.has(id) || this.waiting.has(id);
+  }
+
+  /** Read long enough ago, or it failed and it is time for another attempt. */
+  private due({ at, failed }: Read): boolean {
+    return failed ? this.now() - failed.at >= Math.min(DEPTH_FRESH_MS, RETRY_MS * 2 ** (failed.times - 1)) : this.now() - at >= DEPTH_FRESH_MS;
+  }
+
+  /** Tries the pools on screen again whose reading failed (called every few seconds while the page is open). */
+  retry(): void {
+    const failed = this.shown.filter((pool) => this.depths.get(pool.id)?.failed);
+    if (failed.length) this.ask(failed);
   }
 
   /** Reads the pools shown that are not read yet (or not for a while); the first ones first. */
   want(pools: readonly FinderPool[]): void {
-    const now = this.now();
+    this.shown = pools;
+    this.ask(pools);
+  }
+
+  private ask(pools: readonly FinderPool[]): void {
     for (const pool of pools) {
-      if (!depthReadable(pool) || this.reading.has(pool.id) || this.waiting.has(pool.id)) continue;
+      if (!depthReadable(pool) || this.underway(pool.id)) continue;
       const known = this.depths.get(pool.id);
-      if (known && now - known.at < DEPTH_FRESH_MS) continue;
+      if (known && !this.due(known)) continue;
       // with the numbers of its source, not those of the last check: they tell the pool from the others of its pair
       this.waiting.set(pool.id, known?.checked && (pool.check || known.checked.to === pool) ? known.checked.from : pool);
     }
@@ -136,8 +161,8 @@ export class RangeReader {
 
   /** Reads one pool outside the list (a dialog's); resolves once it is read, at once if it was read before. */
   async readNow(pool: FinderPool): Promise<void> {
-    this.want([pool]);
-    if (!this.pending(pool)) return;
+    this.ask([pool]);
+    if (!this.underway(pool.id)) return;
     await new Promise<void>((resolve) => this.told.set(pool.id, [...(this.told.get(pool.id) ?? []), resolve]));
   }
 
@@ -154,14 +179,25 @@ export class RangeReader {
       void this.read(pool)
         .then(
           (depth) => this.depths.set(id, { at: this.now(), depth }),
-          (error: unknown) => this.depths.set(id, { at: this.now(), ...(error instanceof HookedPoolError ? { closed: true } : {}) }),
+          (error: unknown) => {
+            const now = this.now();
+            if (error instanceof HookedPoolError) {
+              this.depths.set(id, { at: now, closed: true });
+              return true;
+            }
+            const before = this.depths.get(id);
+            const kept = before?.depth && now - before.at < CHECK_FRESH_MS;
+            this.depths.set(id, { ...(kept ? before : { at: now }), failed: { at: now, times: (before?.failed?.times ?? 0) + 1 } });
+            // (nothing new on the page: it said "not readable" before, or still shows the numbers it has)
+            return !kept && !(before?.failed && !before.depth);
+          },
         )
-        .finally(() => {
+        .then((news) => {
           this.reading.delete(id);
-          this.version++;
+          if (news) this.version++;
           for (const tell of this.told.get(id) ?? []) tell();
           this.told.delete(id);
-          this.notify();
+          if (news) this.notify();
           this.pump();
         });
     }

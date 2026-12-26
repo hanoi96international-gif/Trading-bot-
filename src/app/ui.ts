@@ -1642,6 +1642,7 @@ export class AppUi {
     if (this.tab === 'start' || (this.tab === 'swap' && this.swapMode === 'hypercore')) this.hyperCore.refresh();
     if (this.tab === 'start' || (this.tab === 'pools' && this.finderMode === 'vaults')) this.vaultView.holdings();
     if (this.tab === 'pools' && this.finderMode !== 'vaults') this.askSolana([...this.solanaShown].filter((mint) => !this.solanaView.positions.logoOf(mint)));
+    if (this.tab === 'pools' && this.finderMode !== 'vaults') this.rangeReader.retry();
   }
 
   /**
@@ -3325,7 +3326,7 @@ export class AppUi {
 
   private balancesSignature(): unknown {
     const b = this.balances;
-    return [this.balancesLoading, b?.updatedAt, b?.tokens.length];
+    return [this.balancesLoading, this.balancesFailedAt > 0, b?.updatedAt, b?.tokens.length];
   }
 
   /** Chains the wallet held something on when they were last read. */
@@ -3379,7 +3380,8 @@ export class AppUi {
       })
       .finally(() => {
         this.balancesLoading = false;
-        this.update(true);
+        // (drawn where a page shows them, balancesSignature)
+        this.update();
         void this.lookForMoney();
         if (this.balancesAgain) {
           this.balancesAgain = false;

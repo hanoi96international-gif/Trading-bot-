@@ -1,7 +1,7 @@
 // The finder's APR by range of pools without a gauge: read in the background for the cards shown, kept a while.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DEPTH_FRESH_MS, RangeReader, depthReadable, plainRewards } from '../src/app/range-reader.ts';
+import { CHECK_FRESH_MS, DEPTH_FRESH_MS, RETRY_MS, RangeReader, depthReadable, plainRewards } from '../src/app/range-reader.ts';
 import type { PoolDepth } from '../src/gauge-pools.ts';
 import type { FinderPool } from '../src/pools.ts';
 import { sqrtPriceX96AtTick } from '../src/uniswap-v4.ts';
@@ -128,4 +128,54 @@ test('a pool outside the list (a dialog): one reading, told when it is there, at
   assert.equal(reader.gauge(one)?.ranges.length, 4);
   await reader.readNow(one);
   assert.equal(reads, 1, 'schon gelesen');
+});
+
+test('a reading that failed is tried again soon, later and later, and says so once; numbers read before stay', async () => {
+  let now = 1_000_000;
+  let works = false;
+  let reads = 0;
+  const reader = new RangeReader(
+    async () => {
+      reads++;
+      if (!works) throw new Error('zu viele Anfragen');
+      return depth;
+    },
+    () => undefined,
+    () => now,
+  );
+  const one = pool('p');
+  const step = async (ms: number) => {
+    now += ms;
+    reader.retry();
+    const pending = reader.pending(one);
+    await reader.settled();
+    return pending;
+  };
+  reader.want([one]);
+  await reader.settled();
+  assert.deepEqual([reads, reader.version, reader.gauge(one)], [1, 1, undefined]);
+  assert.equal(await step(RETRY_MS - 1), false);
+  assert.equal(reads, 1, 'nicht sofort wieder');
+  // the second attempt fails as well: the card keeps saying "not readable" and the page is not drawn again
+  assert.equal(await step(1), false, 'kein „liest …“ dazwischen');
+  assert.deepEqual([reads, reader.version], [2, 1]);
+  await step(RETRY_MS);
+  assert.equal(reads, 2, 'der dritte Versuch wartet doppelt so lange');
+  works = true;
+  await step(RETRY_MS);
+  assert.deepEqual([reads, reader.version, reader.gauge(one)?.ranges.length], [3, 2, 4]);
+  // read once and not readable later: the numbers stay for half an hour
+  works = false;
+  now += DEPTH_FRESH_MS;
+  reader.want([one]);
+  await reader.settled();
+  assert.deepEqual([reads, reader.version, reader.gauge(one)?.ranges.length], [4, 2, 4]);
+  now += CHECK_FRESH_MS;
+  await step(0);
+  assert.deepEqual([reads, reader.version, reader.gauge(one)], [5, 3, undefined]);
+  // never more than one attempt in ten minutes after many failures
+  for (let i = 0; i < 6; i++) await step(DEPTH_FRESH_MS);
+  assert.equal(reads, 11);
+  await step(DEPTH_FRESH_MS - 1);
+  assert.equal(reads, 11);
 });
