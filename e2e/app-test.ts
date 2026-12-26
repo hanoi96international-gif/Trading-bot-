@@ -616,7 +616,15 @@ function fakeNative({ contractsJson, finderTokensJson, searchedKey }: { contract
     // the wallet browser (BrowserPane.java): what it is told, and what it keeps sealed
     openWalletBrowser: (config: string) => {
       w.__browserConfig = JSON.parse(config);
-      w.__browser = w.__browserConfig.url;
+      // (without an address the page that is open comes back)
+      if (w.__browserConfig.url) w.__browser = w.__browserConfig.url;
+      w.__browserHidden = false;
+    },
+    // pages that stay open behind the app: the test sets what BrowserPane.publish would tell
+    walletBrowserState: () => (w.__browserHidden && w.__browserBehind ? JSON.stringify(w.__browserBehind) : null),
+    closeWalletBrowser: () => {
+      w.__browserBehind = undefined;
+      setTimeout(() => w.aeroApp.onBrowserClosed(), 0);
     },
     updateWalletBrowser: (config: string) => {
       w.__browserConfig = { ...w.__browserConfig, ...JSON.parse(config) };
@@ -3268,7 +3276,7 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   await dialog.getByText('Eine Suche gibt es mit Absicht nicht').waitFor();
   await dialog.getByLabel('Adresse', { exact: true }).fill('dapp.example.org/swap');
   await dialog.getByRole('button', { name: 'Öffnen', exact: true }).click();
-  const told = () => page.evaluate(() => (window as any).__browserConfig) as Promise<{ url: string; hosts: string[]; stars: string[]; account: string; keep: boolean; guard: { salt: string; keys: string[] } }>;
+  const told = () => page.evaluate(() => (window as any).__browserConfig) as Promise<{ url?: string; here?: boolean; renew?: boolean; hosts: string[]; stars: string[]; account: string; keep: boolean; guard: { salt: string; keys: string[] } }>;
   await until('Seite im Wallet-Browser', async () => (await told()).url === `${DAPP}/swap`, 10);
   {
     const config = await told();
@@ -3293,6 +3301,81 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   await dialog.locator('.browser-stars').getByText('Meine DApp').waitFor();
   await shot('62c-wallet-browser');
   await dialog.getByRole('button', { name: 'Abbrechen' }).click();
+
+  // put behind the app the pages stay open: a bar over the tabs leads back to them, also from the start page
+  const behind = (state: { tabs: number; host: string; title: string; asks: boolean }) =>
+    page.evaluate((s) => {
+      (window as any).__browserBehind = s;
+      (window as any).__browserHidden = true;
+      (window as any).aeroApp.onBrowserClosed();
+    }, state);
+  const bar = page.locator('.browser-bar');
+  assert.equal(await bar.count(), 0, 'ohne offene Seiten keine Leiste');
+  await behind({ tabs: 2, host: 'dapp.example.org', title: 'Meine DApp', asks: false });
+  await bar.waitFor();
+  assert.match(await bar.innerText(), /dapp\.example\.org\s+2\s+Tabs offen\s+Öffnen/);
+  await shot('62c2-browser-minimiert');
+  await gotoTab('Positionen');
+  await bar.waitFor();
+  {
+    // nothing of the page lies under it at the end of the page, and it does not cover the tabs
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    const box = (await bar.boundingBox())!;
+    const tabs = (await page.locator('.tabbar .tab-start').boundingBox())!;
+    assert.ok(box.y + box.height <= tabs.y + 1, 'über den Reitern');
+    const last = (await page.locator('main > :not(nav)').last().boundingBox())!;
+    assert.ok(last.y + last.height <= box.y, `das Ende der Seite steht über der Leiste (${last.y + last.height} / ${box.y})`);
+    await page.evaluate(() => window.scrollTo(0, 0));
+  }
+  await gotoTab('Übersicht');
+  await bar.getByRole('button', { name: 'Zurück zu dapp.example.org' }).click();
+  {
+    const config = await told();
+    assert.deepEqual([config.url, config.renew], [undefined, false], 'zurück ohne neue Adresse, ohne neu zu laden');
+  }
+  await behind({ tabs: 1, host: 'dapp.example.org', title: 'Meine DApp', asks: false });
+  await sideCard.getByRole('button', { name: 'Browser' }).click();
+  await dialog.getByRole('button', { name: /Zurück zu dapp\.example\.org/ }).waitFor();
+  await shot('62c3-browser-startseite-offen');
+  await dialog.getByRole('button', { name: /Zurück zu dapp\.example\.org/ }).click();
+  assert.equal((await told()).url, undefined);
+  assert.equal(await dialog.count(), 0);
+  // a page behind the app wants something: the bar says so, without anything of the app being drawn anew for it
+  await behind({ tabs: 1, host: 'dapp.example.org', title: 'Meine DApp', asks: false });
+  await page.evaluate(() => ((window as any).__browserBehind.asks = true));
+  await inBrowser('state', '');
+  await until('Leiste meldet die Frage', async () => /Möchte dich etwas fragen/.test(await bar.innerText()), 10);
+  await shot('62c4-browser-fragt');
+  // from the page itself: the start page opens the next one in its place, "Neuer Tab" beside it
+  for (const [detail, here] of [['here', true], ['', false]] as const) {
+    await behind({ tabs: 1, host: 'dapp.example.org', title: 'Meine DApp', asks: false });
+    await inBrowser('home', '', detail);
+    await dialog.getByLabel('Adresse', { exact: true }).fill('dapp.example.org/swap');
+    await dialog.getByRole('button', { name: 'Öffnen', exact: true }).click();
+    await until('Seite offen', async () => (await told()).url === `${DAPP}/swap` && (await told()).here === here, 10);
+  }
+  await behind({ tabs: 3, host: 'dapp.example.org', title: 'Meine DApp', asks: false });
+  await bar.getByRole('button', { name: 'Browser schließen' }).click();
+  await until('Leiste weg', async () => (await bar.count()) === 0, 10);
+  ok('Wallet-Browser minimiert: Leiste über den Reitern führt zurück, meldet Fragen der Seiten, schließt alle Tabs');
+  // each tab has its own chain: a page that changes it does not move the page beside it
+  const inTab = (tab: number, method: string, params: unknown[] = []) =>
+    page.evaluate(
+      ([id, o, m, p, n]: readonly [number, string, string, unknown[], number]) =>
+        new Promise<string>((resolve) => {
+          const w = window as any;
+          w.__walletIntercept = (_id: number, answer: string) => {
+            w.__walletIntercept = undefined;
+            resolve(answer);
+          };
+          w.aeroApp.walletRequest(id, o, JSON.stringify({ id, method: m, params: p }), n);
+        }),
+      [asked++, DAPP, method, params, tab] as const,
+    ).then((answer: string) => JSON.parse(answer) as { result?: any; error?: { message: string } });
+  assert.equal((await inTab(1, 'eth_chainId')).result, '0x2105');
+  assert.equal((await inTab(2, 'wallet_switchEthereumChain', [{ chainId: '0xa4b1' }])).error, undefined);
+  assert.deepEqual([(await inTab(1, 'eth_chainId')).result, (await inTab(2, 'eth_chainId')).result], ['0x2105', '0xa4b1'], 'jeder Tab mit seiner Chain');
+  ok('Wallet-Browser: Jeder Tab behält seine eigene Chain');
   const kept = await storage();
   assert.match(kept.__gemerkt ?? '', /dapp\.example\.org/);
   assert.ok(!Object.entries(kept).some(([key, value]) => key !== '__gemerkt' && key !== 'protokoll' && value.includes('dapp.example.org')), 'Gemerktes nur im versiegelten Speicher');
@@ -6147,6 +6230,35 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     assert.match(stand, /IVVc[\s\S]*(59|60)[,\d]* von 60 %[\s\S]*WETH[\s\S]*(39|40)[,\d]* von 40 %/, stand);
     await scrollTo(planCard);
     await shot('30h-korb-karte');
+    // half of it back, then all of it: the costs stand there first, and only what the plan bought is sold
+    const saleAuth = await authCount('Sparplan verkaufen');
+    for (const [share, off] of [['50 %', false], ['Alles', true]] as const) {
+      await planCard.getByRole('button', { name: 'Korb verkaufen' }).click();
+      const dialog = page.locator('.dialog');
+      await dialog.locator('.plan-sale-shares').getByRole('button', { name: share }).click();
+      // tapped before the costs are known: nothing is sold
+      if (!off) await dialog.getByRole('button', { name: 'Jetzt verkaufen' }).click();
+      await until(`Kosten des Verkaufs (${share})`, async () => /^\d[\d,]*\s%\s+kostet der Verkauf/.test(await dialog.locator('.plan-sale-cost').innerText().catch(() => '')), 60);
+      const text = (await dialog.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+      assert.match(text, /Du bekommst etwa \d+(,\d+)? USDC/, text);
+      assert.match(text, /IVVc[\s\S]*kostet [\d,]+ %[\s\S]*WETH[\s\S]*kostet [\d,]+ %/, text);
+      assert.equal(await dialog.getByLabel('Sparplan danach ausschalten').isChecked(), off, 'bei „Alles“ schaltet er den Sparplan mit aus');
+      const cash = await balance(d.usdc);
+      await shot(off ? '30h2-korb-alles-verkaufen' : '30h1-korb-halb-verkaufen');
+      await dialog.getByRole('button', { name: 'Jetzt verkaufen' }).click();
+      await until(`Verkauft (${share})`, async () => /Bisher verkauft für [\d,]+\s\$/.test(await planCard.locator('.plan-sale').innerText().catch(() => '')) && (await balance(d.usdc)) > cash + usdc('40'), 120);
+      await until('Verkauf fertig', async () => (await planCard.locator('.plan-sale .alert').count()) === 0, 60);
+      if (!off) assert.match((await planCard.locator('.basket-card').innerText()).replace(/[\u00a0\u202f]/g, ' '), /Eingezahlt (49,99|50)(,00)? \$/);
+    }
+    assert.equal(await authCount('Sparplan verkaufen'), saleAuth + 2, 'jeder Verkauf einmal bestätigt');
+    const back = await Promise.all([balance(d.usdc), balance(fund), balance(d.weth)]);
+    assert.ok(back[0]! > start[0]! - usdc('2') && back[0]! <= start[0]!, `fast alles zurück: ${start[0]! - back[0]!}`);
+    for (const index of [1, 2]) assert.ok(back[index]! >= start[index]! && back[index]! - start[index]! < end[index]! / 1_000_000n, `Token ${index}: was vorher im Wallet lag, bleibt`);
+    await until('nichts mehr zu verkaufen', async () => (await planCard.getByRole('button', { name: 'Korb verkaufen' }).count()) === 0, 10);
+    assert.equal((await savedBots()).find((bot) => bot.id === plan.id)?.enabled, false, 'der Sparplan ist aus');
+    await scrollTo(planCard);
+    await shot('30h3-korb-verkauft');
+    ok('Korb verkaufen: erst die Hälfte, dann alles, Kosten vorher groß, nur was der Sparplan kaufte; bei „Alles“ ist er danach aus');
     await planCard.getByRole('button', { name: 'Löschen' }).click();
     await page.locator('.dialog').getByRole('button', { name: 'Löschen', exact: true }).click();
     await until('Korb gelöscht', async () => (await savedBots()).length === 0, 10);
@@ -6483,13 +6595,19 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   const spaced = async (part: Locator) => (await part.innerText()).replace(/[\u00a0\u202f]/g, ' ');
   await until('Ergebnis im Formular', async () => /Jetzt [+−][\d,]+ % \([+−][\d.,]+ \$\)/.test(await spaced(dialog)), 60);
   await dialog.getByRole('button', { name: 'Verlust 5 %' }).click();
-  await dialog.getByLabel('Verlust zählt ab').selectOption('now');
+  await dialog.getByLabel('Gewinn und Verlust zählen ab').selectOption('now');
   assert.match(await spaced(dialog), /Löst auf, wenn ab jetzt etwa [\d.,]+ \$ verloren sind[\s\S]*Danach liegt alles in USDC\. Kosten dabei: Gas und Tauschgebühr/);
+  // a gain beside it, or instead of it; neither is said
+  await dialog.getByRole('button', { name: 'Verlust aus' }).click();
+  await dialog.getByText('Trag einen Verlust, einen Gewinn oder beides ein.').waitFor();
+  await dialog.getByRole('button', { name: 'Verlust 5 %' }).click();
+  await dialog.getByRole('button', { name: 'Gewinn 20 %' }).click();
+  assert.match(await spaced(dialog), /Nimmt den Gewinn mit, wenn ab jetzt etwa [\d.,]+ \$ dazugekommen sind/);
   await shot('38a-verlust-stop');
   await dialog.getByRole('button', { name: 'Anlegen', exact: true }).click();
   const lossStop = await added(10);
-  assert.deepEqual([lossStop.trigger, lossStop.lossPercent, lossStop.lossFrom, lossStop.sell, lossStop.mode], ['loss', 5, 'now', true, 'test']);
-  await until('Verlust-Stop geprüft', async () => /^(Ohne Gewinn oder Verlust( \([+−]\d,\d\d \$\))?|(Verlust|Gewinn) 0,\d+ % \([+−][\d.,]+ \$\)) seit \d\d\.\d\d\. · löst bei 5 % Verlust aus$/.test((await botState(lossStop.id)).note ?? ''), 90);
+  assert.deepEqual([lossStop.trigger, lossStop.lossPercent, lossStop.gainPercent, lossStop.lossFrom, lossStop.sell, lossStop.mode], ['loss', 5, 20, 'now', true, 'test']);
+  await until('Verlust-Stop geprüft', async () => /^(Ohne Gewinn oder Verlust( \([+−]\d,\d\d \$\))?|(Verlust|Gewinn) 0,\d+ % \([+−][\d.,]+ \$\)) seit \d\d\.\d\d\. · löst bei 5 % Verlust oder 20 % Gewinn aus$/.test((await botState(lossStop.id)).note ?? ''), 90);
   await (await openBot(lossStop.id)).getByRole('button', { name: 'Bearbeiten' }).click();
   dialog = page.locator('.dialog', { hasText: 'Positions-Schutz bearbeiten' });
   await dialog.getByRole('button', { name: 'Auslöser Kurs-Grenze' }).click();
@@ -7395,6 +7513,44 @@ console.log('\n=== Tagesbericht, Wächter, Freigaben, Tabelle, Sicherung ===');
     assert.ok(taxLines.some((line) => line.startsWith('Summe Gewinn bis 1 Jahr;')));
     assert.deepEqual(JSON.parse((await storage()).steuer!).known, { ETH: { price: 1000 } });
     ok('Steuer-Übersicht: Gewinne, Erträge und Gebühren des Jahres in Euro, unbekannter Kauf getrennt und mit eigenem Kaufkurs gerechnet, Tabelle gespeichert');
+  }
+
+  // amounts in euros: what the user's money is worth everywhere, the bots go on in dollars
+  {
+    const amountOf = (text: string) => Number(/([\d.]+,\d\d)/.exec(text)![1]!.replace(/\./g, '').replace(',', '.'));
+    const total = () => page.locator('.wallet-total').first().innerText();
+    await gotoTab('Übersicht');
+    await until('Gesamtguthaben in Dollar', async () => /\d\s*\$/.test(await total()), 60);
+    const usd = amountOf(await total());
+    await gotoTab('Einstellungen');
+    const row = page.locator('.currency-row');
+    await row.getByRole('button', { name: 'Euro' }).click();
+    await until('Euro-Kurs', async () => /1 € = 1,08 \$/.test((await row.innerText()).replace(/[\u00a0\u202f]/g, ' ')), 60);
+    await scrollTo(row);
+    await shot('52c-euro-einstellung');
+    await gotoTab('Übersicht');
+    await until('Gesamtguthaben in Euro', async () => /\d\s*€/.test(await total()), 30);
+    const eur = amountOf(await total());
+    assert.ok(Math.abs(eur * 1.08 - usd) < usd * 0.02, `${usd} $ sind bei 1,08 $ je Euro nicht ${eur} €`);
+    await shot('52d-euro-uebersicht');
+    // (what stays in dollars has its own name: the dollar tokens' watch and the bots)
+    const left = await page.locator('main .wallet-card, main .positions-card, main .overview-positions').allInnerTexts();
+    assert.ok(!left.some((text) => /\d[\u00a0 ]\$/.test(text)), `noch in Dollar: ${left.join(' | ').match(/.{0,60}\d[\u00a0 ]\$/g)?.join(' … ')}`);
+    await gotoTab('Positionen');
+    await until('Positionen in Euro', async () => /\d\s€/.test(await page.locator('main').innerText()), 20);
+    await shot('52e-euro-positionen');
+    const inDollars = (await page.locator('main').innerText()).match(/.{0,40}\d[\u00a0 ]\$/g) ?? [];
+    assert.deepEqual(inDollars.filter((text) => !/(ab|über|je) [\d.,]+[\u00a0 ]\$/.test(text)), [], 'keine Beträge in Dollar auf den Karten');
+    await gotoTab('Pools');
+    await until('Pools in Euro', async () => /TVL\s+[\d.,]+[\s\u00a0](Tsd\.|Mio\.)?\s*€/.test(await page.locator('main').innerText()), 30);
+    await shot('52f-euro-pools');
+    await gotoTab('Bots');
+    assert.ok(!/\d\s€/.test(await page.locator('main').innerText()), 'die Bots bleiben in Dollar');
+    await gotoTab('Einstellungen');
+    await row.getByRole('button', { name: 'Dollar' }).click();
+    await gotoTab('Übersicht');
+    await until('wieder in Dollar', async () => /\d\s*\$/.test(await total()), 20);
+    ok(`Beträge in Euro: ${usd} $ = ${eur} €, auch Positionen und Pools; Bots, Grenzen und Filter bleiben in Dollar, mit einem Tipp zurück`);
   }
 
   // the backup: encrypted, without the key; brought back after a change

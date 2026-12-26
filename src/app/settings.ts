@@ -63,6 +63,8 @@ export interface AppSettings {
   jupiterApiKey?: string;
   /** Project id of WalletConnect (Reown): the relay over which pages outside the app's browser reach the wallet. */
   walletConnectProjectId?: string;
+  /** Amounts are shown in euros instead of dollars (src/currency.ts); the bots go on in dollars. */
+  euro?: boolean;
   intervalSeconds: number;
   maxRebalancesPerDay: number;
   /** Android: keep the processor awake while the bot runs (reacts at once even in deep sleep, uses more battery). */
@@ -627,6 +629,9 @@ export function applyGlobalPatch(settings: AppSettings, patch: Record<string, un
       case 'running':
         if (typeof value !== 'boolean') throw new ValidationError('An oder aus?');
         next.running = value;
+        break;
+      case 'euro':
+        next.euro = value === true || undefined;
         break;
       case 'keepAwake':
         if (typeof value !== 'boolean') throw new ValidationError('Wach halten: an oder aus?');

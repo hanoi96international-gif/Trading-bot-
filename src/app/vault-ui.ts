@@ -16,7 +16,8 @@ import {
   vaultDailyPer1000,
   vaultSteadyApy,
 } from '../vaults.ts';
-import { type Child, append, compactUsd, dateTime, h, money, num, percent } from './dom.ts';
+import { type Child, append, compactDollars, compactUsd, dateTime, h, money, num, percent } from './dom.ts';
+import { fromShown, shownSign } from '../currency.ts';
 import { vaultCostBox } from './hook-fee-ui.ts';
 import { headButton, moreSection } from './position-card.ts';
 import { later } from './stages.ts';
@@ -281,7 +282,7 @@ export class VaultView {
     const current = filter.sort ?? 'score';
     const more = this.panel.parts(
       [
-        ...(filter.minTvlUsd ? [{ label: `TVL ab ${compactUsd(filter.minTvlUsd)}`, clear: () => set({ minTvlUsd: 0 }) }] : []),
+        ...(filter.minTvlUsd ? [{ label: `TVL ab ${compactDollars(filter.minTvlUsd)}`, clear: () => set({ minTvlUsd: 0 }) }] : []),
         ...(filter.depositOnly ? [{ label: 'In der App einzahlbar', clear: () => set({ depositOnly: false }) }] : []),
         ...(filter.kind ? [{ label: VAULT_KIND_NAMES[filter.kind], clear: () => set({ kind: undefined }) }] : []),
         ...(filter.noRewards ? [{ label: 'Ohne Reward-Token', clear: () => set({ noRewards: false }) }] : []),
@@ -302,7 +303,7 @@ export class VaultView {
         finderField(
           'TVL ab',
           String(filter.minTvlUsd ?? 0),
-          [0, 1_000_000, 10_000_000, 100_000_000].map((value): [string, string] => [String(value), value ? compactUsd(value) : 'alle (ab 100 Tsd. $)']),
+          [0, 1_000_000, 10_000_000, 100_000_000].map((value): [string, string] => [String(value), value ? compactDollars(value) : 'alle (ab 100 Tsd. $)']),
           (value) => set({ minTvlUsd: Number(value) }),
         ),
       ),
@@ -450,7 +451,7 @@ export class VaultView {
         { class: 'pool-stats' },
         stat('TVL', compactUsd(vault.tvlUsd)),
         stat('Ø 30 Tage', vault.apyMean30d !== undefined ? percent(steady) : '–'),
-        stat('Tag je 1.000 $', `≈ ${money(vaultDailyPer1000(vault))}`, 'earn'),
+        stat(`Tag je 1.000 ${shownSign()}`, `≈ ${money(fromShown(vaultDailyPer1000(vault)))}`, 'earn'),
         stat('Token', vault.assetSymbol ?? '–'),
         stat('Art', VAULT_KIND_NAMES[vault.kind]),
         stat('Daten', vault.days !== undefined ? `${num(vault.days, 0)} Tage` : '–'),

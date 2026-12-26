@@ -1,6 +1,7 @@
 // What a pool looks like right now, before money goes in: how much of what its source counted is still there, and
 // whether its price is the market's. A pool that was emptied trades little, so nobody moves its price back: whoever
 // deposits there hands the difference to the first arbitrage trade.
+import { inShown, shownSign } from './currency.ts';
 import { type PoolDepth, depthDollars } from './gauge-pools.ts';
 import { sqrtPriceX96ToNumber } from './math.ts';
 import { EMPTIED_SHARE } from './pool-check.ts';
@@ -46,9 +47,10 @@ export function poolLook(depth: PoolDepth): PoolLook {
   return { ...(heldUsd !== undefined ? { heldUsd } : {}), ...(gap !== undefined ? { gap } : {}) };
 }
 
-/** What lies in a pool, in whole dollars (cents only below 100 $). */
+/** What lies in a pool, in whole dollars or euros (cents only below 100). */
 export function dollars(value: number): string {
-  return `${value.toLocaleString('de-DE', { maximumFractionDigits: value < 100 ? 2 : 0 })} $`;
+  const shown = inShown(value);
+  return `${shown.toLocaleString('de-DE', { maximumFractionDigits: shown < 100 ? 2 : 0 })} ${shownSign()}`;
 }
 
 /** "Im Pool liegen nur noch 60 $ statt 12.857 $", undefined while at least half is there. */

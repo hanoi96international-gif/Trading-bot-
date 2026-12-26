@@ -37,6 +37,15 @@ final class Prefs {
         if (!used || !editor.commit()) editor.apply();
     }
 
+    /** Size of the writing in the wallet browser, in percent of the usual one. */
+    static int browserZoom(Context context) {
+        return prefs(context).getInt("browser_schrift", 100);
+    }
+
+    static void setBrowserZoom(Context context, int percent) {
+        prefs(context).edit().putInt("browser_schrift", percent).apply();
+    }
+
     static boolean notificationsAsked(Context context) {
         return prefs(context).getBoolean("benachrichtigung_gefragt", false);
     }

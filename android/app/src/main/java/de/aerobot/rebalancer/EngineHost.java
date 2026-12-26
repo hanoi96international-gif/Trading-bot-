@@ -28,6 +28,8 @@ import android.widget.FrameLayout;
 
 import org.json.JSONObject;
 
+import java.util.Objects;
+
 /**
  * Owns the one WebView that runs the bot (engine and screens). The background service keeps it alive while the
  * bot runs; the activity only shows it. Main thread only, except where noted.
@@ -214,7 +216,13 @@ final class EngineHost {
             restartPage(stuck);
             return;
         }
+        browser.onResume();
         evaluate("window.aeroApp&&window.aeroApp.onResume()");
+    }
+
+    /** The app's page gets the keys and the keyboard again (the browser went behind it). */
+    void focusPage() {
+        if (webView != null) webView.requestFocus();
     }
 
     /**
@@ -274,7 +282,7 @@ final class EngineHost {
     /** From outside (another app, a shortcut): the form opens in the page, which an open browser would lie over. */
     void openedWith(String text) {
         if (text == null || text.isEmpty() || text.length() > LINK_MAX) return;
-        browser.close();
+        browser.hide();
         openLink(text);
     }
 
@@ -358,6 +366,25 @@ final class EngineHost {
         main.post(() -> browser.update(config));
     }
 
+    /** Any thread. */
+    void closeBrowser() {
+        main.post(browser::close);
+    }
+
+    /** What the browser behind the app has open (JSON), null when there is none; the page asks for it when it starts. */
+    private volatile String browserState;
+
+    void browserState(String state, boolean behind) {
+        boolean news = !Objects.equals(state, browserState);
+        browserState = state;
+        if (news && behind) browserEvent("state", "", "");
+    }
+
+    /** Any thread. */
+    String browserState() {
+        return browserState;
+    }
+
     /** Something the user did in the browser that the page decides about ("allow", "star", "home", …). */
     void browserEvent(String kind, String url, String detail) {
         evaluate("window.aeroApp&&window.aeroApp.onBrowserEvent&&window.aeroApp.onBrowserEvent("
@@ -383,10 +410,10 @@ final class EngineHost {
     }
 
     /** A wallet request of the browser goes to the app page; `fallback` answers it if the page cannot. */
-    void walletRequest(int id, String origin, String request, String fallback) {
+    void walletRequest(int id, String origin, String request, int tab, String fallback) {
         WebView view = ensure();
         String script = "(window.aeroApp&&window.aeroApp.walletRequest)?(window.aeroApp.walletRequest(" + id + ","
-                + JSONObject.quote(origin) + "," + JSONObject.quote(request) + "),'ok'):'no'";
+                + JSONObject.quote(origin) + "," + JSONObject.quote(request) + "," + tab + "),'ok'):'no'";
         view.evaluateJavascript(script, value -> {
             if (!"\"ok\"".equals(value)) browser.respond(id, fallback);
         });

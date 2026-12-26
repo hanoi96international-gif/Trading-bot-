@@ -1,5 +1,6 @@
 // Small DOM helpers for the app. Text always goes in as text (never as HTML), so data from the chain cannot
 // inject markup.
+import { inShown, shownSign } from '../currency.ts';
 import { parseDecimal } from '../numbers.ts';
 import { readable } from '../readable.ts';
 
@@ -37,6 +38,7 @@ export interface Attrs {
   'aria-expanded'?: string;
   'aria-current'?: string;
   'data-id'?: string;
+  'data-token'?: string;
   /** Scope of the sections in a card, so the page keeps them open over a new drawing (page-memory.ts). */
   'data-key'?: string;
   'data-initial'?: string;
@@ -123,28 +125,53 @@ export function amount(value: number | undefined): string {
 }
 
 /**
- * Amount of money: dollars with cents; below 1 $ with two significant digits more (0,0038 $), so small profits of a
- * young or small position do not show as 0,00 $.
+ * Amount of money: dollars (or euros, where the user wants them) with cents; below 1 $ with two significant digits more
+ * (0,0038 $), so small profits of a young or small position do not show as 0,00 $.
  */
 export function money(value: number | undefined, unit = 'USD', signed = false): string {
+  return unit === 'USD' ? written(value === undefined ? undefined : inShown(value), shownSign(), signed) : written(value, unit, signed);
+}
+
+/** Money of the bots and their limits: always dollars. */
+export function dollarMoney(value: number | undefined, signed = false): string {
+  return written(value, '$', signed);
+}
+
+function written(value: number | undefined, unit: string, signed: boolean): string {
   if (value === undefined || !Number.isFinite(value)) return '–';
   const abs = Math.abs(value);
-  const usd = unit === 'USD';
-  const digits = usd ? smallDigits(abs, 2, 6) : 6;
-  const text = abs.toLocaleString('de-DE', { minimumFractionDigits: usd ? 2 : 0, maximumFractionDigits: digits });
+  const cents = unit === '$' || unit === '€';
+  const digits = cents ? smallDigits(abs, 2, 6) : 6;
+  const text = abs.toLocaleString('de-DE', { minimumFractionDigits: cents ? 2 : 0, maximumFractionDigits: digits });
   const shown = Number(abs.toFixed(digits));
   const sign = shown === 0 ? '' : signed && value > 0 ? '+' : value < 0 ? '−' : '';
-  return usd ? `${sign}${text} $` : `${sign}${text} ${unit}`;
+  return `${sign}${text} ${unit}`;
 }
 
 /** Money where the size counts, not the cent: "883 $", "850 Tsd. $", "12,3 Mio. $", "1,2 Mrd. $". */
 export function compactUsd(value: number): string {
+  return compact(inShown(value), shownSign());
+}
+
+/** The same, always in dollars: filters, limits and other round numbers the app works with. */
+export function compactDollars(value: number): string {
+  return compact(value, '$');
+}
+
+function compact(value: number, unit: '$' | '€'): string {
   const abs = Math.abs(value);
   // (the steps lie where the smaller unit would round up to 1.000)
-  if (abs >= 999_950_000) return `${num(value / 1e9, 1)} Mrd. $`;
-  if (abs >= 999_500) return `${num(value / 1e6, 1)} Mio. $`;
-  if (abs >= 999.5) return `${num(value / 1e3, 0)} Tsd. $`;
-  return value === 0 || abs >= 100 ? `${num(value, 0)} $` : money(value);
+  if (abs >= 999_950_000) return `${num(value / 1e9, 1)} Mrd. ${unit}`;
+  if (abs >= 999_500) return `${num(value / 1e6, 1)} Mio. ${unit}`;
+  if (abs >= 999.5) return `${num(value / 1e3, 0)} Tsd. ${unit}`;
+  return value === 0 || abs >= 100 ? `${num(value, 0)} ${unit}` : written(value, unit, false);
+}
+
+/** Money as prices are written: cents, none from 10.000 on, `small` significant digits below 1. */
+export function priceMoney(usd: number, small = 6): string {
+  const value = inShown(usd);
+  if (value >= 10_000) return `${num(value, 0)} ${shownSign()}`;
+  return value >= 1 ? written(value, shownSign(), false) : `${value.toLocaleString('de-DE', { maximumSignificantDigits: small })} ${shownSign()}`;
 }
 
 export function percent(value: number | undefined, signed = false): string {

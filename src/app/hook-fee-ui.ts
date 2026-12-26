@@ -6,7 +6,7 @@ import { type HookFee, hookFeeLines, pipsText } from '../uniswap-v4.ts';
 import type { CreatePlan } from './trader.ts';
 import { type VaultCost, costEarnedIn, roundTrip, vaultCostText } from './vault-trader.ts';
 import { formatUnits } from 'ethers';
-import { h } from './dom.ts';
+import { h, money } from './dom.ts';
 
 /** The box of a dialog: the number, who gets it, and `extra` (what it means for this deposit). */
 export function hookFeeBox(fee: HookFee, extra?: string): HTMLElement {
@@ -53,7 +53,7 @@ export function hookFeeOfPlan(plan: CreatePlan): string | undefined {
   const usd = plan.swap.zeroForOne ? plan.info.usd0 : plan.info.usd1;
   const amount = Number(formatUnits(plan.swap.amountIn, token.decimals));
   const cost = (amount * fee.totalPips) / 1_000_000;
-  const text = usd !== undefined ? `${(cost * usd).toLocaleString('de-DE', { maximumFractionDigits: 2, minimumFractionDigits: 2 })} $` : `${cost.toLocaleString('de-DE', { maximumSignificantDigits: 3 })} ${token.symbol}`;
+  const text = usd !== undefined ? money(cost * usd) : `${cost.toLocaleString('de-DE', { maximumSignificantDigits: 3 })} ${token.symbol}`;
   return `Der Tausch beim Anlegen kostet dich etwa ${text}, jeder Rebalance ungefähr noch einmal so viel.`;
 }
 

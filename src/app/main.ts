@@ -1,6 +1,7 @@
 // Start of the app page: loads settings and key, shows the setup or the overview and runs the bot.
 // On Android the page lives in a background service, so the bot keeps running when the app is closed.
 import { positionLabel } from '../fables.ts';
+import { Questions } from './questions.ts';
 import { SolanaDappWallet } from './solana-dapp-wallet.ts';
 import { BrowserWallet } from './browser-wallet.ts';
 import { type AppPlatform, StorageError, nativePlatform } from './device.ts';
@@ -57,7 +58,7 @@ interface AppApi {
   /** Something the user did in the wallet browser (BrowserPane.java). */
   onBrowserEvent?(kind: string, url: string, detail: string): void;
   /** Wallet request of aero.xyz in the app's browser; answered with AeroNative.walletRespond(id, …). */
-  walletRequest?(id: number, origin: string, request: string): void;
+  walletRequest?(id: number, origin: string, request: string, tab?: number): void;
   /** The browser was closed (back to the app). */
   onBrowserClosed?(): void;
   /** Updater.java: new version found, download progress, installer answer. */
@@ -385,7 +386,12 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     platform.storage.set(CHECKED_KEY, JSON.stringify(checkedTx));
   };
 
-  const wallet = new BrowserWallet({
+  /** Questions of all pages come one after the other. */
+  const questions = new Questions();
+  const browserWallets = new Map<number, BrowserWallet>();
+  // one for each tab: a page that changes the chain changes it for itself, not for the page beside it
+  const newBrowserWallet = () => new BrowserWallet({
+    questions,
     // the account the user chose: pages in the app's browser work with it, too
     engine: () => ui.pageSigner() ?? engine,
     allowed: (origin) => ui.browserView.sites.has(origin),
@@ -402,6 +408,7 @@ function run(root: HTMLElement, platform: AppPlatform): void {
       log.flush();
     },
     solana: new SolanaDappWallet({
+      questions,
       wallet: () => ui.solanaWallet(),
       confirm: (request) => platform.walletConfirm(request),
       log: (text, warning) => {
@@ -410,6 +417,8 @@ function run(root: HTMLElement, platform: AppPlatform): void {
       },
     }),
   });
+
+  const rechecker = newBrowserWallet();
 
   // WalletConnect: pages outside the app's browser (Safari on the iPhone) with the same checks and the app's own dialog
   const logLine = (text: string, warning?: boolean) => {
@@ -449,7 +458,7 @@ function run(root: HTMLElement, platform: AppPlatform): void {
       const chainId = knownChainIds(settings).find((id) => chainLabel(id) === match[1]);
       if (!chainId) continue;
       try {
-        await wallet.recheck(chainId, match[2]!);
+        await rechecker.recheck(chainId, match[2]!);
       } catch {
         missed = true; // no network
       }
@@ -464,12 +473,17 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     recheckTimer = setTimeout(() => void recheckBrowserTransactions(retryMs), delayMs);
   }
 
-  const walletRequest = (id: number, origin: string, text: string) => {
+  const walletRequest = (id: number, origin: string, text: string, tab = 0) => {
     let request: { id?: unknown; method?: unknown; params?: unknown } = {};
     try {
       request = JSON.parse(text) as typeof request;
     } catch {
       // answered with an error below
+    }
+    let wallet = browserWallets.get(tab);
+    if (!wallet) {
+      wallet = newBrowserWallet();
+      browserWallets.set(tab, wallet);
     }
     void wallet.handle(origin, String(request.method ?? ''), request.params).then((answer) => {
       platform.walletRespond(id, JSON.stringify({ ...answer, id: request.id }));
@@ -523,7 +537,10 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     onBack: () => ui.back(),
     onLink: () => ui.openedLink(),
     walletRequest,
-    onBrowserClosed: () => ui.browserClosed(),
+    onBrowserClosed: () => {
+      if (!ui.browserView.background()) browserWallets.clear();
+      ui.browserClosed();
+    },
     onBrowserEvent: (kind, url, detail) => ui.browserEvent(kind, url, detail),
     onUpdate: () => ui.updateChanged(),
   };

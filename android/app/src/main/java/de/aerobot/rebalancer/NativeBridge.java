@@ -343,6 +343,17 @@ final class NativeBridge {
         if (config != null) host.updateBrowser(config);
     }
 
+    /** The browser behind the app: { tabs, host, title, asks }; null when none is open. */
+    @JavascriptInterface
+    public String walletBrowserState() {
+        return host.browserState();
+    }
+
+    @JavascriptInterface
+    public void closeWalletBrowser() {
+        host.closeBrowser();
+    }
+
     /** What the user keeps in the browser (stars, pages let in), encrypted with a key of the Android Keystore. */
     @JavascriptInterface
     public String browserMemory() {

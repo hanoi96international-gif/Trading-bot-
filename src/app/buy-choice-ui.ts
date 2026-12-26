@@ -6,7 +6,7 @@ import { BUY_KINDS, BUY_KIND_NAMES, BUY_THIN_USD, type BuyKind, type BuyableToke
 import { RWA_ISSUERS, RWA_SOLANA, type RwaToken, leverageNote, rwaLogoUrl } from '../rwa.ts';
 import { assetLogoUrl } from '../stock-tokens.ts';
 import type { BuyProbe } from './bot-runner.ts';
-import { type Child, append, clear, glue, h, money, num } from './dom.ts';
+import { type Child, append, clear, dollarMoney as money, glue, h, num } from './dom.ts';
 import { hookFeeStrip, transferFeeStrip } from './hook-fee-ui.ts';
 import { icon } from './icons.ts';
 import { tokenAvatar } from './logos.ts';

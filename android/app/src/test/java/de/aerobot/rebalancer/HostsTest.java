@@ -51,6 +51,20 @@ public class HostsTest {
     }
 
     @Test
+    public void onlyQuestionsToTheUserWait() {
+        for (String method : new String[] {"eth_sendTransaction", "personal_sign", "eth_signTypedData_v4", "solana_signTransaction", "solana_signAndSendTransaction", "solana_signMessage"}) assertTrue(method, Hosts.asks(method));
+        for (String method : new String[] {"eth_call", "eth_chainId", "eth_accounts", "eth_requestAccounts", "wallet_switchEthereumChain", "eth_getTransactionReceipt", "solana_connect", "", null}) assertFalse(String.valueOf(method), Hosts.asks(method));
+    }
+
+    @Test
+    public void aComputersNameHasNoPhoneInIt() {
+        String agent = Hosts.desktopAgent("Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/UQ1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/143.0.7204.63 Mobile Safari/537.36");
+        assertTrue(agent, agent.contains("Chrome/143.0.7204.63 Safari/"));
+        for (String no : new String[] {"Android", "Mobile", "Pixel", "wv", "Version/"}) assertFalse(agent, agent.contains(no));
+        assertTrue(Hosts.desktopAgent(null).contains("Chrome/"));
+    }
+
+    @Test
     public void trackersOnlyInOtherPages() {
         assertTrue(Hosts.tracker("www.google-analytics.com", "app.uniswap.org"));
         assertTrue(Hosts.tracker("region1.analytics.google.com", "aero.xyz"));

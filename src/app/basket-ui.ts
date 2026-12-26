@@ -7,7 +7,7 @@ import { SOLANA_CHAIN, dollarText, tokenLabel } from '../bots.ts';
 import { BUY_KIND_NAMES, type BuyableToken, usMarketOpen } from '../buyable.ts';
 import type { BuyProbe } from './bot-runner.ts';
 import { assetNotes, buyAvatar, buySearch } from './buy-choice-ui.ts';
-import { type Child, clear, glue, h, money, num, parseNumber } from './dom.ts';
+import { type Child, clear, dollarMoney as money, glue, h, num, parseNumber } from './dom.ts';
 import { hookFeeStrip, transferFeeStrip } from './hook-fee-ui.ts';
 import { icon } from './icons.ts';
 

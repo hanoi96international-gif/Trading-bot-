@@ -5,7 +5,8 @@
 import { formatUnits } from 'ethers';
 import { isSolanaAddress } from '../solana/base.ts';
 import { MAX_TRANSFER_FEE_BPS, SOLANA_LP_SHARE, type SolanaPoolRef } from '../pools.ts';
-import { isOffMarket, marketGap, offMarketText } from '../pool-health.ts';
+import { shownSign } from '../currency.ts';
+import { dollars, isOffMarket, marketGap, offMarketText } from '../pool-health.ts';
 import type { ClmmDex, ClmmPool, ClmmPosition, TickGrowth } from '../solana/clmm.ts';
 import {
   BIN_ARRAY_BYTES,
@@ -141,6 +142,7 @@ import { type KnownPair, type Stats, knownPair } from '../state.ts';
 import { signed } from '../signed.ts';
 import { SolanaCandles, type SolanaRange, type SolanaRangeTable, solanaRangeTable } from './solana-market.ts';
 import type { SolanaTrader } from './solana-swap.ts';
+import { money } from './dom.ts';
 import { type SolanaTokenInfo, type SolanaTokens, type SolanaWallet, formatSol, simulationText } from './solana-wallet.ts';
 
 export const SOLANA_POSITIONS_KEY = 'solanaPositions';
@@ -830,10 +832,6 @@ function usdFromTvl(tvlUsd: number | undefined, held: readonly [bigint, bigint] 
   if (!held || !tvlUsd || !(tvlUsd > 0) || !(priceAB > 0)) return undefined;
   const inB = (Number(held[0]) / 10 ** decimalsA) * priceAB + Number(held[1]) / 10 ** decimalsB;
   return inB > 0 ? tvlUsd / inB : undefined;
-}
-
-function dollars(value: number): string {
-  return `${value.toLocaleString('de-DE', { maximumFractionDigits: value < 100 ? 2 : 0 })} $`;
 }
 
 function positive(value: bigint): bigint {
@@ -4444,7 +4442,7 @@ function ownAccounts(keys: PositionKeys): string[] {
 
 /** For the position's history: what the user changed outside the app. */
 function foreignText(moved: { paid: number; taken: number; claimed: number }): string {
-  const amount = (value: number) => (value < 0.005 ? 'weniger als 0,01 $' : `${value.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`);
+  const amount = (value: number) => (value < 0.005 ? `weniger als 0,01 ${shownSign()}` : money(value));
   const parts = [
     moved.paid ? `${amount(moved.paid)} eingezahlt` : '',
     moved.taken ? `${amount(moved.taken)} herausgenommen` : '',

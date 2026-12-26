@@ -1,6 +1,7 @@
 // Wallet of the app's browser: answers the wallet requests (EIP-1193) of aero.xyz, app.uniswap.org, PancakeSwap and www.sushi.com with the
 // app's key, so the user can connect, open positions and stake there. Every transaction and signature needs the user's OK in a dialog of
 // the app itself (the page cannot draw over it). Positions minted this way are added to the app.
+import { Questions } from './questions.ts';
 import { SolanaDappError, type SolanaDappWallet } from './solana-dapp-wallet.ts';
 import {
   Contract,
@@ -69,6 +70,8 @@ export interface WalletHooks {
   log(text: string, warning?: boolean): void;
   /** The user allowed a contract to take tokens or positions (for the list of approvals, src/app/approvals.ts). */
   approved?(note: ApprovalNote): void;
+  /** The questions of all pages of the browser, one after the other; a wallet without it only orders its own. */
+  questions?: Questions;
   /** The Solana side for Solana pages (Wallet Standard requests "solana_…"). */
   solana?: SolanaDappWallet;
   /**
@@ -301,10 +304,11 @@ export class BrowserWallet {
   private chainId = '8453';
   private readonly providers = new Map<string, { url: string; provider: PostRpcProvider }>();
   private readonly tokens = new Map<string, TokenInfo | null>();
-  /** One dialog at a time. */
-  private dialogs: Promise<unknown> = Promise.resolve();
+  private readonly questions: Questions;
 
-  constructor(private readonly hooks: WalletHooks) {}
+  constructor(private readonly hooks: WalletHooks) {
+    this.questions = hooks.questions ?? new Questions();
+  }
 
   get currentChainId(): string {
     return this.chainId;
@@ -441,11 +445,9 @@ export class BrowserWallet {
    */
   private ask(request: ConfirmRequest, origin: string, account: string): Promise<void> {
     const lines = [...request.lines, `Seite: ${httpsHost(origin) ?? origin}`, `Konto: ${account}`];
-    const run = this.dialogs.then(async () => {
+    return this.questions.ask(async () => {
       if (!(await this.hooks.confirm({ ...request, lines: lines.map(plainLine), ...(request.warning ? { warning: plainLine(request.warning) } : {}) }))) throw new WalletError(USER_REJECTED, 'Abgelehnt.');
     });
-    this.dialogs = run.catch(() => undefined);
-    return run;
   }
 
   // ---------------------------------------------------------------- transactions

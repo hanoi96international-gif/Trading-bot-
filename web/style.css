@@ -7126,7 +7126,7 @@ button.finder-active-chip .icon-svg {
   color: var(--bad);
 }
 
-/* ---------------------------------------------------------------- loss stop of a position (protection bot) */
+/* ---------------------------------------------------------------- loss and gain a position is closed at (protection bot) */
 .bots-loss {
   display: grid;
   gap: 10px;
@@ -7134,7 +7134,7 @@ button.finder-active-chip .icon-svg {
 
 .bots-loss-chips {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 8px;
 }
 
@@ -9446,4 +9446,162 @@ button.pool-head.head-toggle .pool-venue-text.in-parts {
   justify-content: space-between;
   padding-left: 12px;
   padding-right: 12px;
+}
+
+/* ------------------------------------------------------------------ the browser behind the app */
+
+/* stands on the tab bar, which is as high as the writing on it */
+.browser-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  display: flex;
+  justify-content: center;
+  padding: 6px 10px;
+  background: rgba(15, 18, 25, 0.98);
+  border-top: 1px solid var(--line);
+}
+
+.tabbar .browser-bar button {
+  max-width: none;
+  flex-direction: row;
+  color: var(--text);
+}
+
+.tabbar .browser-bar .browser-back {
+  flex: 0 1 560px;
+  min-width: 0;
+  gap: 10px;
+  padding: 7px 14px;
+  border-radius: 14px 0 0 14px;
+  background: var(--card2);
+  text-align: left;
+}
+
+.tabbar .browser-bar .browser-end {
+  flex: 0 0 48px;
+  justify-content: center;
+  border-radius: 0 14px 14px 0;
+  background: var(--card2);
+  color: var(--muted);
+}
+
+.browser-bar .icon-svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+.browser-back-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.browser-back-main > * {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.browser-back-go {
+  flex: none;
+  color: var(--accent);
+  font-weight: 650;
+}
+
+.browser-bar.asks .browser-back .icon-svg,
+.browser-bar.asks .small {
+  color: var(--warn);
+}
+
+.screen.with-browser {
+  padding-bottom: 172px;
+}
+
+body.browser-behind .toasts {
+  bottom: 158px;
+}
+
+body.browser-behind.modal .toasts {
+  bottom: 92px;
+}
+
+/* while something is typed the keyboard takes half of the screen already */
+main:has(input:not([type='checkbox']):not([type='radio']):focus, textarea:focus) .browser-bar {
+  display: none;
+}
+
+/* ------------------------------------------------------------------ selling what a savings plan bought */
+
+.plan-sale {
+  display: grid;
+  gap: 8px;
+}
+
+.plan-sale .alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.plan-sell {
+  justify-self: start;
+}
+
+.plan-sale-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.plan-sale-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--card2);
+}
+
+.plan-sale-row input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 2px 0 0;
+}
+
+.plan-sale-name,
+.plan-sale-value {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.plan-sale-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.plan-sale-value {
+  flex: none;
+  max-width: 48%;
+  text-align: right;
+}
+
+/* ------------------------------------------------------------------ amounts in dollars or euros */
+
+.currency-row {
+  display: grid;
+  gap: 6px;
+  margin: 4px 0 12px;
+}
+
+.currency-row p {
+  margin: 0;
 }

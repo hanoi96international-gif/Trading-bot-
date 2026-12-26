@@ -2,7 +2,7 @@
 // use the wallet, and what it is told when it opens. What the user keeps there is stored encrypted on Android.
 import type { ConfirmRequest } from './browser-wallet.ts';
 import { guardConfig } from './browser-guard.ts';
-import type { AppPlatform } from './device.ts';
+import type { AppPlatform, BrowserState } from './device.ts';
 import { type Child, h } from './dom.ts';
 import { icon } from './icons.ts';
 import { inlineLogo } from './logos.ts';
@@ -31,6 +31,8 @@ export interface BrowserHooks {
   known(origin: string): boolean;
   /** Name of the account the pages see. */
   account(): string;
+  /** Changes with that account and with the keys of the app (their addresses, no secrets). */
+  wallet(): string;
   keys(): VaultKeys | undefined;
   confirm(request: ConfirmRequest): Promise<boolean>;
   openDialog(title: string, content: Child[], action: string, onAction: () => boolean, onClose?: () => void, close?: string): void;
@@ -77,6 +79,8 @@ export function browserStorage(platform: AppPlatform): KeyValueStorage {
 export class BrowserView {
   readonly sites: AllowedSites;
   private readonly storage: KeyValueStorage;
+  /** The wallet the pages that are open were given ({@link BrowserHooks.wallet}). */
+  private given?: string;
 
   constructor(private readonly hooks: BrowserHooks) {
     this.storage = browserStorage(hooks.platform);
@@ -88,8 +92,35 @@ export class BrowserView {
     return typeof this.hooks.platform.openWalletBrowser === 'function';
   }
 
-  /** Opens a page: in the app's own browser; where there is none (iPhone), in the browser of the device. */
-  open(url: string): void {
+  /** The pages that are open behind the app; undefined when there are none. */
+  background(): BrowserState | undefined {
+    return this.exists ? this.hooks.platform.walletBrowser?.() : undefined;
+  }
+
+  /** Back to the page that was on the screen. */
+  resume(): void {
+    this.show({});
+  }
+
+  /** Closes the pages behind the app: what they kept goes, as the user set it. */
+  close(): void {
+    this.hooks.platform.closeWalletBrowser?.();
+  }
+
+  private show(page: { url?: string; here?: boolean }): void {
+    this.hooks.opened();
+    // an account chosen or added meanwhile: pages that are open see the old one until they load again
+    const wallet = this.hooks.wallet();
+    const renew = this.background() !== undefined && this.given !== wallet;
+    this.given = wallet;
+    this.hooks.platform.openWalletBrowser!(JSON.stringify({ ...page, renew, ...this.state(), guard: guardConfig(this.hooks.keys()) }));
+  }
+
+  /**
+   * Opens a page: in the app's own browser, in a tab of its own (`here`: in the one that was on the screen); where there
+   * is none (iPhone), in the browser of the device.
+   */
+  open(url: string, here = false): void {
     if (!siteHost(url)) {
       this.hooks.toast('Das ist keine sichere Adresse (https).', true);
       return;
@@ -99,8 +130,7 @@ export class BrowserView {
       else this.hooks.platform.openUrl(url);
       return;
     }
-    this.hooks.opened();
-    this.hooks.platform.openWalletBrowser!(JSON.stringify({ url, ...this.state(), guard: guardConfig(this.hooks.keys()) }));
+    this.show({ url, here });
   }
 
   stars(): Star[] {
@@ -115,7 +145,7 @@ export class BrowserView {
   /** Something the user did in the browser. */
   async event(kind: string, url: string, detail: string): Promise<void> {
     const host = siteHost(url) ?? '';
-    if (kind === 'home') this.home();
+    if (kind === 'home') this.home(detail === 'here');
     else if (kind === 'star') this.star(url, detail);
     else if (kind === 'allow') await this.allow(url);
     else if (kind === 'forbid') {
@@ -127,13 +157,14 @@ export class BrowserView {
     else if (kind === 'secret') this.hooks.log('warnung', `Wallet-Browser: ${detail === 'key' ? 'Privaten Schlüssel' : 'Seed-Phrase'} auf ${host} abgefangen, die Seite hat nichts bekommen.`);
   }
 
-  /** The start page: an address, the stars, the DEXes. */
-  home(): void {
+  /** The start page: the pages that are open, an address, the stars, the DEXes. `here`: from the page on the screen. */
+  home(here = false): void {
+    const open = this.background();
     const input = h('input', { type: 'text', inputmode: 'url', placeholder: 'z. B. app.uniswap.org', 'aria-label': 'Adresse', autocomplete: 'off', autocapitalize: 'off', spellcheck: false, enterkeyhint: 'go' });
     const message = h('p', { class: 'error small', role: 'alert' });
     const go = (url: string) => {
       this.hooks.closeDialog();
-      this.open(url);
+      this.open(url, here);
     };
     const typed = (): boolean => {
       const url = typedAddress(input.value);
@@ -166,6 +197,22 @@ export class BrowserView {
     this.hooks.openDialog(
       this.exists ? 'Wallet-Browser' : 'Browser',
       [
+        open
+          ? h(
+              'button',
+              {
+                type: 'button',
+                class: 'nav-row browser-open',
+                onclick: () => {
+                  this.hooks.closeDialog();
+                  this.resume();
+                },
+              },
+              h('span', { class: 'nav-icon' }, icon('globe')),
+              h('span', { class: 'nav-main' }, h('strong', {}, `Zurück zu ${open.host}`), h('span', { class: 'small muted' }, openText(open))),
+              h('span', { class: 'nav-chevron' }, icon('chevron')),
+            )
+          : null,
         h('label', { class: 'field' }, h('span', {}, 'Adresse'), input),
         message,
         this.exists
@@ -254,6 +301,7 @@ export class BrowserView {
 
   /** The wallet is removed from the app: the browser forgets everything too. */
   clear(): void {
+    this.close();
     this.sites.clear();
     this.storage.remove(STARS_KEY);
     this.storage.remove(KEEP_KEY);
@@ -295,6 +343,11 @@ export class BrowserView {
     this.hooks.log('info', `Seite ${host} darf die Wallet der App benutzen.`);
     this.update();
   }
+}
+
+/** "2 Tabs offen", or that a page waits for the user. */
+export function openText(open: BrowserState): string {
+  return open.asks ? 'Möchte dich etwas fragen' : open.tabs === 1 ? open.title || 'Die Seite ist noch offen' : `${open.tabs} Tabs offen`;
 }
 
 /** The https address of what was typed (the same rules as Hosts.address in the Android app); undefined when it is none. */

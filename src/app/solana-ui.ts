@@ -15,6 +15,7 @@ import type { SolLend } from '../solana/lending.ts';
 import { SOL_STAKE_TOKENS, type SolStaking } from '../solana/staking.ts';
 import { parseSeedPhrase } from '../wallet.ts';
 import { type Child, amount as amountText, compactUsd, h, money, percent, shortAddress, time } from './dom.ts';
+import { shownSign } from '../currency.ts';
 import type { LogBuffer } from './engine.ts';
 import type { HomeToken } from './home-tokens.ts';
 import { icon } from './icons.ts';
@@ -284,7 +285,7 @@ function costBox(usdIn: number | undefined, usdOut: number | undefined): HTMLEle
   if (share < 0) return null;
   const percent = share.toLocaleString('de-DE', { maximumFractionDigits: 2 });
   // (less than can be written is not nothing)
-  const text = cost < 0.005 ? 'Kostet weniger als 0,01 $' : `Kostet etwa ${money(cost)} (${/[1-9]/.test(percent) ? percent : 'unter 0,01'}\u00a0%)`;
+  const text = cost < 0.005 ? `Kostet weniger als 0,01 ${shownSign()}` : `Kostet etwa ${money(cost)} (${/[1-9]/.test(percent) ? percent : 'unter 0,01'}\u00a0%)`;
   return h('p', { class: `solana-cost${share >= 1 ? ' high' : ''}` }, text);
 }
 

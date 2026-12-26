@@ -5,7 +5,7 @@ import { chainLabel, explorerOf } from '../chains.ts';
 import { listedToken } from '../token-list.ts';
 import type { Purse } from './accounts-ui.ts';
 import { toneOf } from '../signed.ts';
-import { type Child, amount, glue, h, money, percent, shortAddress } from './dom.ts';
+import { type Child, glue, h, money, percent, priceMoney, shortAddress } from './dom.ts';
 import { icon } from './icons.ts';
 import { tokenAvatar } from './logos.ts';
 import type { KeyValueStorage } from './platform.ts';
@@ -288,5 +288,5 @@ const SPAN_WORDS: Record<ChartSpan, string> = { '24 h': '24 Stunden', '7 T': 'ei
 
 /** A price: cents for the big ones, enough digits for the tiny ones. */
 function dollars(value: number): string {
-  return value >= 1 ? money(value) : `${amount(value)} $`;
+  return value >= 1 ? money(value) : priceMoney(value);
 }

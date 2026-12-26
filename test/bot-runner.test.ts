@@ -763,6 +763,159 @@ test('Korb: kommt der Token später, wird nur er nachgekauft', async () => {
   assert.equal(world.runner.state('bot-dca-1').run, undefined);
 });
 
+/** A basket plan that bought its three tokens once (90 USDC). */
+async function boughtBasket(patch: Partial<DcaBot> = {}): Promise<World> {
+  const world = basketWorld(patch);
+  await world.runner.run();
+  assert.equal(world.sent.length, 3);
+  world.sent.length = 0;
+  world.messages.length = 0;
+  return world;
+}
+const soldWith = (world: World) => world.sent.map((plan) => [plan.tokenIn.symbol, plan.tokenOut.symbol]);
+
+test('Korb verkaufen: alles geht zurück in das Geld des Sparplans, eine Meldung, das Buch ist leer', async () => {
+  const world = await boughtBasket();
+  const before = world.balances.get(USDC.toLowerCase())!;
+  world.prices.set(WETH.toLowerCase(), 6000);
+  const text = await world.runner.sellPlan('bot-dca-1', 100, [WETH, AERO, ARB], () => undefined);
+  assert.deepEqual(soldWith(world), [['WETH', 'USDC'], ['AERO', 'USDC'], ['ARB', 'USDC']]);
+  assert.match(text, /Verkauft: WETH, AERO, ARB für zusammen 135(,\d+)? USDC\./);
+  const state = world.runner.state('bot-dca-1');
+  assert.equal(state.sale, undefined);
+  assert.deepEqual(state.parts, {});
+  assert.ok(Math.abs(state.sold!.usd - 135) < 0.1 && Math.abs(state.sold!.gainUsd - 45) < 0.1, JSON.stringify(state.sold));
+  assert.ok(Math.abs(usdc(world.balances.get(USDC.toLowerCase())! - before) - 135) < 0.1);
+  assert.equal(world.messages.length, 1, world.messages.join('|'));
+  // the next buy comes when it is due, not at once
+  await world.runner.run();
+  assert.equal(world.sent.length, 3);
+});
+
+test('Korb verkaufen: ein Teil, nur gewählte Token, ohne Rücksicht auf Limits und Testmodus', async () => {
+  const world = await boughtBasket({ maxTradeUsd: 90, maxDayUsd: 90 });
+  const bot = world.runner.list()[0] as DcaBot;
+  world.runner.update({ ...bot, mode: 'test' });
+  await world.runner.sellPlan('bot-dca-1', 50, [AERO], () => undefined);
+  assert.deepEqual(soldWith(world), [['AERO', 'USDC']]);
+  assert.ok(Math.abs(Number(formatUnits(world.sent[0]!.amountIn, 18)) - 9) < 1e-6);
+  const state = world.runner.state('bot-dca-1');
+  assert.ok(Math.abs(state.parts![AERO.toLowerCase()]!.bought - 9) < 1e-6 && Math.abs(state.spentUsd! - 76.5) < 0.01);
+  assert.ok(state.parts![WETH.toLowerCase()]!.bought > 0);
+  assert.equal(state.dayUsd, 90, 'der Verkauf zählt nicht zum Tageslimit');
+});
+
+test('Korb verkaufen: was gerade nicht geht, wird nachgeholt, auch bei ausgeschaltetem Sparplan', async () => {
+  const world = await boughtBasket();
+  const usd = world.prices.get(AERO.toLowerCase())!;
+  world.prices.delete(AERO.toLowerCase());
+  world.runner.setEnabled('bot-dca-1', false);
+  const text = await world.runner.sellPlan('bot-dca-1', 100, [WETH, AERO, ARB], () => undefined);
+  assert.match(text, /Verkauft: WETH, ARB .*Noch offen: AERO \(.*Er versucht es weiter/);
+  assert.ok(world.runner.state('bot-dca-1').sale);
+  world.prices.set(AERO.toLowerCase(), usd);
+  now += 5 * 60_000;
+  await world.runner.run();
+  assert.equal(world.sent.length, 2, 'noch nicht dran');
+  now += 6 * 60_000;
+  await world.runner.run();
+  assert.deepEqual(soldWith(world).at(-1), ['AERO', 'USDC']);
+  assert.equal(world.runner.state('bot-dca-1').sale, undefined);
+  assert.match(world.messages.at(-1)!, /Verkauft: WETH, AERO, ARB/);
+  now += 48 * 3_600_000;
+  await world.runner.run();
+  assert.equal(world.sent.length, 3, 'er ist aus: kein Kauf');
+});
+
+test('Korb verkaufen: dreimal ohne Kurs, dann bleibt der Token im Wallet und im Buch', async () => {
+  const world = await boughtBasket();
+  world.runner.setEnabled('bot-dca-1', false);
+  world.prices.delete(AERO.toLowerCase());
+  await world.runner.sellPlan('bot-dca-1', 100, [AERO], () => undefined);
+  for (let k = 0; k < 3; k++) {
+    now += 11 * 60_000;
+    await world.runner.run();
+  }
+  const state = world.runner.state('bot-dca-1');
+  assert.equal(state.sale, undefined);
+  assert.match(state.note!, /Verkauft wurde nichts\. Nicht verkauft: AERO/);
+  assert.ok(state.parts![AERO.toLowerCase()]!.bought > 17);
+});
+
+test('Korb verkaufen: ohne Bestätigung wird nicht ein zweites Mal verkauft, der Beleg bucht den Verkauf', async () => {
+  const world = await boughtBasket();
+  world.noConfirm = 'mined';
+  await world.runner.sellPlan('bot-dca-1', 100, [WETH, AERO], () => undefined).catch(() => undefined);
+  assert.ok(world.runner.state('bot-dca-1').inFlight?.sale);
+  world.balances.set(WETH.toLowerCase(), 0n);
+  now += 40 * 60_000;
+  await world.runner.run();
+  now += 60_000;
+  await world.runner.run();
+  const state = world.runner.state('bot-dca-1');
+  assert.deepEqual(soldWith(world), [['WETH', 'USDC'], ['AERO', 'USDC']]);
+  assert.equal(state.sale, undefined);
+  assert.equal(state.parts![WETH.toLowerCase()], undefined);
+  assert.ok(state.parts![ARB.toLowerCase()]!.bought > 0, 'ARB war nicht gewählt');
+  assert.match(world.messages.at(-1)!, /Verkauft: WETH, AERO/);
+});
+
+test('Korb verkaufen: weiß niemand, was aus dem Verkauf wurde, gilt er als unklar', async () => {
+  const world = await boughtBasket();
+  world.noConfirm = 'lost';
+  await world.runner.sellPlan('bot-dca-1', 100, [WETH], () => undefined).catch(() => undefined);
+  now += 40 * 60_000;
+  await world.runner.run();
+  assert.deepEqual(soldWith(world), [['WETH', 'USDC']]);
+  assert.match(world.messages.at(-1)!, /Unklar: WETH/);
+  assert.equal(world.runner.state('bot-dca-1').sale, undefined);
+});
+
+test('Korb verkaufen: nur was frei im Wallet liegt; die Vorschau zeigt Betrag, Kosten und Gewinn', async () => {
+  const world = await boughtBasket();
+  world.balances.set(AERO.toLowerCase(), parseUnits('5', 18));
+  world.balances.set(ARB.toLowerCase(), 0n);
+  world.quoteFactor = 0.99;
+  const seen: Record<string, { amount: number; short?: boolean; got?: number; gain?: number }> = {};
+  await world.runner.saleOffer('bot-dca-1', 100, (offer) => (seen[offer.token.toLowerCase()] = { amount: offer.amount, short: offer.short, got: offer.probe?.gotUsd, gain: offer.gainUsd }), () => false);
+  assert.deepEqual(Object.keys(seen), [WETH, AERO, ARB].map((token) => token.toLowerCase()));
+  const weth = seen[WETH.toLowerCase()]!;
+  assert.ok(weth.short === false && Math.abs(weth.got! - 44.55) < 0.05 && Math.abs(weth.gain! + 0.45) < 0.05, JSON.stringify(weth));
+  assert.deepEqual([seen[AERO.toLowerCase()]!.amount, seen[AERO.toLowerCase()]!.short], [5, true]);
+  assert.deepEqual([seen[ARB.toLowerCase()]!.amount, seen[ARB.toLowerCase()]!.got], [0, undefined]);
+  assert.equal(world.sent.length, 0, 'die Vorschau sendet nichts');
+  world.quoteFactor = 1;
+  const text = await world.runner.sellPlan('bot-dca-1', 100, [AERO, ARB], () => undefined);
+  assert.match(text, /Verkauft: AERO .*Nicht verkauft: ARB \(liegt nicht mehr frei im Wallet\)/);
+  assert.equal(world.runner.state('bot-dca-1').parts![AERO.toLowerCase()], undefined);
+});
+
+test('Korb verkaufen: Not-Aus, doppelter Start und Beenden', async () => {
+  const world = await boughtBasket();
+  world.runner.setHalted(true);
+  await assert.rejects(world.runner.sellPlan('bot-dca-1', 100, [WETH], () => undefined), /Not-Aus/);
+  world.runner.setHalted(false);
+  world.prices.delete(WETH.toLowerCase());
+  await world.runner.sellPlan('bot-dca-1', 100, [WETH], () => undefined);
+  await assert.rejects(world.runner.sellPlan('bot-dca-1', 100, [AERO], () => undefined), /läuft schon ein Verkauf/);
+  assert.equal(world.runner.endSale('bot-dca-1'), true);
+  assert.equal(world.runner.state('bot-dca-1').sale, undefined);
+  assert.equal(world.runner.endSale('bot-dca-1'), false);
+  assert.equal(world.sent.length, 0);
+});
+
+test('Sparplan mit einem Token verkaufen: Menge, Gewinn und neues Ziel', async () => {
+  const world = makeWorld([dca()]);
+  await world.runner.run();
+  world.prices.set(WETH.toLowerCase(), 3300);
+  await world.runner.sellPlan('bot-dca-1', 50, [WETH], () => undefined);
+  const state = world.runner.state('bot-dca-1');
+  assert.ok(Math.abs(state.spentUsd! - 25) < 0.01 && Math.abs(state.sold!.gainUsd - 2.5) < 0.01, JSON.stringify(state.sold));
+  world.runner.update({ ...(world.runner.list()[0] as DcaBot), tokenOut: AERO, labels: { [AERO.toLowerCase()]: 'AERO' } });
+  assert.equal(world.runner.state('bot-dca-1').bought, undefined);
+  assert.ok(world.runner.state('bot-dca-1').parts![WETH.toLowerCase()]!.bought > 0);
+});
+
 test('Korb: „Vorher fragen“ macht einen Vorschlag für alles, eine Bestätigung kauft alle', async () => {
   const world = basketWorld({ mode: 'ask' });
   await world.runner.run();
@@ -1775,6 +1928,19 @@ test('bot runner: the loss stop closes a position by its own result; not while a
   await world.runner.run();
   assert.deepEqual(world.exits, [{ id: 'pos-8453-7', to: USDC, reason: 'Positions-Schutz: Verlust-Stop, 5,4 % Verlust' }]);
   assert.equal(world.runner.blocksRebalance('pos-8453-7'), false, 'erledigt');
+  // the gain is taken the same way, and what is written says so; until the second look no rebalance
+  const winner = makeWorld([guardBot({ trigger: 'loss', priceUsd: 0, gainPercent: 20, lossFrom: 'start' })]);
+  winner.slots = [slotWith(total(-60))];
+  await winner.runner.run();
+  assert.equal(winner.runner.blocksRebalance('pos-8453-7'), false, 'ohne Verlust-Grenze löst kein Verlust aus');
+  winner.slots = [slotWith(total(20.4))];
+  assert.equal(winner.runner.blocksRebalance('pos-8453-7'), true);
+  now += 120_000;
+  await winner.runner.run();
+  assert.equal(winner.exits.length, 0);
+  now += 60_000;
+  await winner.runner.run();
+  assert.deepEqual(winner.exits, [{ id: 'pos-8453-7', to: USDC, reason: 'Positions-Schutz: Gewinnmitnahme, 20,4 % Gewinn' }]);
   // the kinds that go by the price; only looked at (test mode) or dismissed, the position is managed as before
   const byPrice = makeWorld([guardBot({ mode: 'ask' })]);
   byPrice.slots = [positionSlot({ usd0: 2890 })];

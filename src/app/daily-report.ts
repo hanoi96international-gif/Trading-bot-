@@ -1,6 +1,7 @@
 // Once a day a short summary on the phone (and over Telegram): what the positions made in 24 hours, what they earned,
 // what the bot did and what waits for the user.
 import type { PnlValue } from '../pnl.ts';
+import { inShown, shownSign } from '../currency.ts';
 
 /** Hour of the summary unless the user chose another one (local time). */
 export const REPORT_HOUR = 20;
@@ -22,8 +23,8 @@ export interface ReportInput {
 
 const dollars = (exact: number, signed = false) => {
   // "−0,00 $" is no loss
-  const value = Math.abs(exact) < 0.005 ? 0 : exact;
-  return `${signed && value > 0 ? '+' : value < 0 ? '−' : ''}${Math.abs(value).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
+  const value = Math.abs(inShown(exact)) < 0.005 ? 0 : inShown(exact);
+  return `${signed && value > 0 ? '+' : value < 0 ? '−' : ''}${Math.abs(value).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${shownSign()}`;
 };
 
 /** The summary's text; undefined: there is nothing to tell (no positions, nothing done). */

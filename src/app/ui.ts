@@ -92,6 +92,7 @@ import { type BotPosition, BotsView } from './bots-ui.ts';
 import { type GuardBot, type SwitchBot, botSummary } from '../bots.ts';
 import { signed } from '../signed.ts';
 import { readable } from '../readable.ts';
+import { euroShown, fromShown, showEuros, shownSign } from '../currency.ts';
 import { amountHint, typedAmount, typedValue } from '../numbers.ts';
 import { isSolanaAddress } from '../solana/base.ts';
 import { sendTelegram } from '../notify.ts';
@@ -101,6 +102,7 @@ import {
   append,
   clear,
   clock,
+  compactDollars,
   compactUsd,
   dateTime,
   glue,
@@ -199,7 +201,7 @@ import { type AppAction, type Scanned, readLink } from './payment-link.ts';
 import { Scanner, canScan } from './scanner.ts';
 import { IncomingWatch, LookClock, arrivalsOf } from './incoming.ts';
 import { pullToRefresh, sheetGesture } from './gestures.ts';
-import { type BrowserSite, BrowserView } from './browser-ui.ts';
+import { type BrowserSite, BrowserView, openText } from './browser-ui.ts';
 import { APP_PROJECT_ID, WalletConnectView, type WalletConnectViewHooks } from './walletconnect-ui.ts';
 import type { JupiterAccess } from './jupiter.ts';
 import { Proven } from './unproven.ts';
@@ -222,6 +224,8 @@ import { type WalletTx, WalletHistory, onRecord } from './wallet-history.ts';
 import { type AppSettings, type ContractSettings, type RangeSetting, ValidationError, cleanJupiterKey, cleanRelayKey, dexChainIds, knownChainIds, maxGasOf, slotDex } from './settings.ts';
 
 const STATUS_MS = 2000;
+/** The euro's price is asked for again after this (what was read counts for hours, see EuroRate). */
+const EURO_ASK_MS = 60_000;
 /** Storage key (with the wallet address): when the search for the wallet's positions last ran on this device. */
 const POSITION_SEARCH_KEY = 'positionSearch';
 /** A transaction without a block for this long is looked up by its number: did it ever go out? */
@@ -419,6 +423,9 @@ export class AppUi {
   /** Backup, approvals, daily summary, watchdog, private sending, table. */
   private readonly tools: ToolsView;
   private readonly taxView: TaxView;
+  /** The euro's price, for amounts in euros and the tax table. */
+  private readonly euro: EuroRate;
+  private euroAskedAt = 0;
   /** The tab "Bridge" (Relay). */
   private readonly bridgeView: BridgeView;
   private readonly hyperCore: HyperCoreView;
@@ -560,10 +567,11 @@ export class AppUi {
       // Arc pays gas in USDC
       return wrapped ? this.tokenUsd(chainId, wrapped) : Promise.resolve(chainInfo(chainId)?.gasSymbol === 'USDC' ? 1 : undefined);
     };
-    const euro = new EuroRate(platform.storage, [
+    const euro = (this.euro = new EuroRate(platform.storage, [
       async () => (await market?.on(EURO_CHAIN)?.(EURC))?.usd,
       async () => (await this.solanaView.marketOf(EURC_SOLANA))?.usd,
-    ]);
+    ]));
+    showEuros(hooks.settings.euro ? euro.last?.usd : undefined);
     this.ledger = new Ledger({
       storage: platform.storage,
       read: async (chainId, hash, tries) => {
@@ -625,6 +633,7 @@ export class AppUi {
       sites: () => this.browserSites(),
       known: (origin) => isWalletOrigin(origin),
       account: () => this.accounts.active()?.name ?? 'deinem Konto',
+      wallet: () => [this.accounts.active()?.address, ...this.accounts.list().map((account) => account.address), this.solanaView.address].join(' '),
       keys: () => {
         try {
           const secret = platform.vault.load();
@@ -1639,11 +1648,63 @@ export class AppUi {
     this.hooks.checkNow();
   }
 
+  /** Euros at the rate of now where the user wants them; the last one known while nobody answers, else dollars. */
+  private readEuro(): void {
+    if (!this.hooks.settings.euro || Date.now() - this.euroAskedAt < EURO_ASK_MS) return;
+    this.euroAskedAt = Date.now();
+    void this.euro.now().then((rate) => {
+      if (!this.hooks.settings.euro || rate === euroShown()) return;
+      showEuros(rate);
+      this.update();
+    });
+  }
+
+  /** Optionen → "Beträge in": dollars or euros. */
+  private currencyRow(): HTMLElement {
+    const euros = this.hooks.settings.euro === true;
+    const rate = euroShown();
+    const last = this.euro.last;
+    const choose = (euro: boolean) =>
+      this.act(() => {
+        this.hooks.updateAppSettings({ euro });
+        this.euroAskedAt = 0;
+        showEuros(euro ? this.euro.last?.usd : undefined);
+        this.readEuro();
+        return euro ? 'Beträge stehen jetzt in Euro.' : 'Beträge stehen jetzt in Dollar.';
+      });
+    return h(
+      'div',
+      { class: 'currency-row' },
+      h(
+        'div',
+        { class: 'row space' },
+        h('span', { class: 'big' }, 'Beträge in'),
+        h(
+          'div',
+          { class: 'segmented compact', role: 'group', 'aria-label': 'Beträge in' },
+          ...([[false, 'Dollar'], [true, 'Euro']] as const).map(([euro, label]) =>
+            h('button', { type: 'button', class: euros === euro ? 'active' : '', 'aria-pressed': String(euros === euro), onclick: () => choose(euro) }, label),
+          ),
+        ),
+      ),
+      euros
+        ? h(
+            'p',
+            { class: 'small muted' },
+            rate === undefined || !last
+              ? 'Der Euro-Kurs ist gerade nicht lesbar: Bis er da ist, stehen die Beträge in Dollar.'
+              : `1 € = ${num(rate, 4)} $ (${dateTime(last.at)}, Kurs des Euro-Tokens EURC). Auch frühere Beträge rechnet die App mit diesem Kurs um. In Dollar bleiben die Bots mit ihren Grenzen und die Filter; die Steuer-Übersicht nimmt den Kurs vom Tag des Vorgangs.`,
+          )
+        : null,
+    );
+  }
+
   /**
    * What a page asks for while it is drawn is asked for in between too: a page on which nothing changes is not drawn
    * again, and an answer that failed once would stay away for good (each reading holds back until it is due).
    */
   private keepFresh(): void {
+    this.readEuro();
     if (this.tab === 'start' || this.tab === 'swap') this.loadBalances();
     if (this.tab === 'start' || this.tab === 'positionen' || this.tab === 'swap') this.solanaView.keepFresh();
     if (this.tab === 'start' || (this.tab === 'swap' && this.swapMode === 'hypercore')) this.hyperCore.refresh();
@@ -1707,6 +1768,7 @@ export class AppUi {
       content = this.brokenPage(error);
     }
     append(this.main, [...content, this.tabBar(status, update)]);
+    this.drawBrowserBar();
     // rows swiped sideways and opened sections stay as the user left them (each view of the page keeps its own)
     this.memory.restore(view);
     if (stages.pending) this.main.setAttribute('aria-busy', 'true');
@@ -1981,6 +2043,41 @@ export class AppUi {
     );
   }
 
+  /** The pages that are open behind the app: a bar over the tabs leads back to them. */
+  private drawBrowserBar(): void {
+    const open = this.engine ? this.browserView.background() : undefined;
+    this.main.classList.toggle('with-browser', open !== undefined);
+    document.body.classList.toggle('browser-behind', open !== undefined);
+    this.main.querySelector('.browser-bar')?.remove();
+    if (!open) return;
+    this.main.querySelector('.tabbar')?.prepend(
+      h(
+        'div',
+        { class: `browser-bar${open.asks ? ' asks' : ''}`, role: 'group', 'aria-label': 'Browser' },
+        h(
+          'button',
+          { type: 'button', class: 'browser-back', 'aria-label': `Zurück zu ${open.host}`, onclick: () => this.browserView.resume() },
+          icon(open.asks ? 'bell' : 'globe'),
+          h('span', { class: 'browser-back-main' }, h('strong', {}, open.host), h('span', { class: 'small muted' }, openText(open))),
+          h('span', { class: 'browser-back-go' }, 'Öffnen'),
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'browser-end',
+            'aria-label': 'Browser schließen',
+            onclick: () => {
+              this.browserView.close();
+              this.toast(open.tabs > 1 ? `Browser mit ${open.tabs} Tabs geschlossen.` : 'Browser geschlossen.');
+            },
+          },
+          icon('close'),
+        ),
+      ),
+    );
+  }
+
   /**
    * What the page of the tab shows: it is drawn anew only when that changed. The tab "Pools" leaves out the positions,
    * the log and the clock: its many cards with logos were built anew after every reading of the positions (every few
@@ -1990,6 +2087,7 @@ export class AppUi {
     if (this.tab === 'pools') {
       return [
         this.tab,
+        euroShown(),
         this.poolSignature(),
         this.attention(status, update),
         knownChainIds(this.hooks.settings),
@@ -2001,6 +2099,8 @@ export class AppUi {
     const settings = this.hooks.settings;
     return [
       this.tab,
+      euroShown(),
+      settings.euro,
       status,
       background,
       update,
@@ -2414,7 +2514,7 @@ export class AppUi {
       ['apy', 'APR'],
       ['tvl', 'TVL'],
       ['volume', 'Volumen'],
-      ['earn', '$/Tag'],
+      ['earn', `${shownSign()}/Tag`],
     ];
     const current = filter.sort ?? 'apy';
     // the sorts of the panel only (Ø 30 Tage, nur Gebühren) show in the bar while they are chosen
@@ -2429,7 +2529,7 @@ export class AppUi {
     });
     const active: ActiveFilter[] = [];
     if (filter.window && filter.window !== '24h') active.push({ label: `APR über ${WINDOW_NAMES[filter.window]}`, clear: () => set({ window: '24h' }) });
-    if (filter.minTvlUsd) active.push({ label: `TVL ab ${compactUsd(filter.minTvlUsd)}`, clear: () => set({ minTvlUsd: 0 }) });
+    if (filter.minTvlUsd) active.push({ label: `TVL ab ${compactDollars(filter.minTvlUsd)}`, clear: () => set({ minTvlUsd: 0 }) });
     if (filter.tag) active.push({ label: filter.tag === 'favorites' ? 'Favoriten' : TAG_NAMES[filter.tag], clear: () => set({ tag: undefined }) });
     if (filter.ascending) active.push({ label: 'Niedrig zuerst', clear: () => set({ ascending: false }) });
     const more = this.poolPanel.parts(
@@ -2443,7 +2543,7 @@ export class AppUi {
         finderField(
           'TVL ab',
           String(filter.minTvlUsd ?? 0),
-          [0, 1_000, 10_000, 50_000, 250_000, 1_000_000, 10_000_000].map((value): [string, string] => [String(value), value ? compactUsd(value) : 'egal']),
+          [0, 1_000, 10_000, 50_000, 250_000, 1_000_000, 10_000_000].map((value): [string, string] => [String(value), value ? compactDollars(value) : 'egal']),
           (value) => set({ minTvlUsd: Number(value) }),
         ),
       ),
@@ -2490,7 +2590,7 @@ export class AppUi {
             'ohne Mindest-TVL (im Filter neben der Suche einstellbar). Die APR ist ein ' +
             'Durchschnitt über alle Positionen im Pool: Gebühren für die ganze Liquidität, Rewards (z. B. AERO) für die ' +
             'gestakte. Eine enge Range verdient ein Vielfaches davon, solange der Preis drin bleibt; die Live-APR deiner ' +
-            'eigenen Range siehst du in der Positionskarte. „Tag je 1.000 $“: was 1.000 $ im Pool bei dieser APR am Tag verdienen. ' +
+            `eigenen Range siehst du in der Positionskarte. „Tag je 1.000 ${shownSign()}“: was 1.000 ${shownSign()} im Pool bei dieser APR am Tag verdienen. ` +
             'Durchgestrichener Ø 30 Tage: mehr als doppelt so hoch wie die APR der letzten Tage (DefiLlama zählt auch Tage ' +
             'mit fast leerem Pool und beendete Rewards voll mit); dann zählt die APR der letzten 7 Tage oder von heute, und ' +
             'die Karte nennt den Zeitraum. Bei KyberSwap zählt, was die Gebühren eines Tages bezahlen (Gebühren × 365 / TVL): ' +
@@ -2532,7 +2632,7 @@ export class AppUi {
       fees: 'nur Gebühren-APR',
       tvl: 'TVL',
       volume: 'Volumen 24 h',
-      earn: 'Gebühren in $ je Tag',
+      earn: `Gebühren in ${shownSign()} je Tag`,
     };
   }
 
@@ -2785,7 +2885,7 @@ export class AppUi {
         { class: 'pool-stats' },
         stat(check && check.countedUsd !== pool.tvlUsd ? 'TVL jetzt' : 'TVL', compactUsd(pool.tvlUsd)),
         stat('Vol. 24 h', pool.volumeUsd1d ? compactUsd(pool.volumeUsd1d) : '–'),
-        stat('Tag je 1.000 $', `≈ ${money(dailyPer1000(pool, window))}`, 'earn'),
+        stat(`Tag je 1.000 ${shownSign()}`, `≈ ${money(fromShown(dailyPer1000(pool, window)))}`, 'earn'),
         distorted
           ? h(
               'div',
@@ -3272,6 +3372,7 @@ export class AppUi {
           h('h2', {}, 'App'),
           h('span', { class: 'small muted' }, `Version ${this.hooks.platform.appVersion()}`),
         ),
+        this.currencyRow(),
         h(
           'p',
           { class: 'small muted' },
@@ -5639,7 +5740,7 @@ export class AppUi {
             h(
               'p',
               { class: 'small muted' },
-              `Beste APR je Range einer neuen Position über ${num(RANGE_APR_USD, 0)} $, sortiert nach ±${num(WIDTH)} % (Pools ab ${compactUsd(MIN_TVL)})`,
+              `Beste APR je Range einer neuen Position über ${num(RANGE_APR_USD, 0)} $, sortiert nach ±${num(WIDTH)} % (Pools ab ${compactDollars(MIN_TVL)})`,
             ),
             h(
               'ol',
@@ -6165,7 +6266,7 @@ export class AppUi {
           'p',
           { class: 'alert warn' },
           `${slot.ending.reason} Bestätigt sich das, nimmt die App sie von selbst heraus (frühestens ${time(slot.ending.removeAfter)}). ` +
-            `Auf der Chain ändert das nichts.${!view ? '' : view.empty ? ' Sie ist leer, deshalb ist ihr Wert 0 $. Ihr Ergebnis steht danach im Verlauf bei den beendeten Positionen.' : ' Die Zahlen unten sind der letzte bekannte Stand.'}`,
+            `Auf der Chain ändert das nichts.${!view ? '' : view.empty ? ` Sie ist leer, deshalb ist ihr Wert 0 ${shownSign()}. Ihr Ergebnis steht danach im Verlauf bei den beendeten Positionen.` : ' Die Zahlen unten sind der letzte bekannte Stand.'}`,
         ),
       );
     }
@@ -7088,15 +7189,20 @@ export class AppUi {
     this.showNextNewPosition();
   }
 
-  /** Back from the browser to the app. */
   /** Something the user did in the wallet browser. */
   browserEvent(kind: string, url: string, detail: string): void {
+    if (kind === 'state') {
+      this.drawBrowserBar();
+      return;
+    }
     // (what cannot be kept is told where the user looks: over the browser)
     this.browserView.event(kind, url, detail).catch((error) => this.hooks.platform.toast(errorText(error)));
   }
 
+  /** Back from the browser to the app: its pages are gone, or stay open behind it. */
   browserClosed(): void {
     this.browserOpen = false;
+    this.drawBrowserBar();
     this.update(true);
     this.refreshLive(5000);
     this.showNextNewPosition();
@@ -9125,8 +9231,8 @@ function shortLabel(slot: SlotStatus): string {
 
 /** "8.469,72" and "$": the sign a little smaller beside a big number. */
 function splitMoney(text: string): [string, string?] {
-  const parts = /^(.*\d)[\u00a0\u202f ]?(\$)$/.exec(text);
-  return parts ? [parts[1]!, '$'] : [text];
+  const parts = /^(.*\d)[\u00a0\u202f ]?([$€])$/.exec(text);
+  return parts ? [parts[1]!, parts[2]!] : [text];
 }
 
 /**

@@ -11,6 +11,7 @@ import { isDollarToken } from '../pegs.ts';
 import { knownWeth } from '../prices.ts';
 import type { SavedVault } from './my-vaults.ts';
 import { type Progress, TradeError, type TokenRef, parseAmount } from './trader.ts';
+import { money as shownMoney } from './dom.ts';
 import { tokenFlows } from './ledger.ts';
 import { type TxWatch, afterwards, approveCalls, sendAndWait } from './tx.ts';
 import { type WalletHome, formatAmount, shortError } from './wallet-home.ts';
@@ -529,5 +530,5 @@ function gasSymbol(chainId: string): string {
 }
 
 function dollars(value: number): string {
-  return `${value.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
+  return shownMoney(value);
 }

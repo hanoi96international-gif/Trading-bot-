@@ -133,6 +133,18 @@ final class Hosts {
         return false;
     }
 
+    /** Does this request of a page to the wallet end in a question to the user (a transaction, a signature)? */
+    static boolean asks(String method) {
+        String name = method == null ? "" : method.toLowerCase(Locale.ROOT);
+        return name.contains("sign") || name.contains("send");
+    }
+
+    /** What the WebView calls itself, as the same browser on a computer would. */
+    static String desktopAgent(String usual) {
+        java.util.regex.Matcher version = java.util.regex.Pattern.compile("Chrome/([0-9.]+)").matcher(usual == null ? "" : usual);
+        return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + (version.find() ? version.group(1) : "140.0.0.0") + " Safari/537.36";
+    }
+
     /** A tracker loaded by another site (its own page may be looked at). */
     static boolean tracker(String host, String page) {
         String name = clean(host);

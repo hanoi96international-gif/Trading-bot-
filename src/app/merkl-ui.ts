@@ -2,7 +2,7 @@
 // (checked at Merkl's Distributor first, src/app/merkl-rewards.ts) and, if wanted, the swap into one token afterwards.
 import type { PositionPayout } from './engine.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
-import { type Child, amount, h, money } from './dom.ts';
+import { type Child, amount, dollarMoney, h, money } from './dom.ts';
 import { icon } from './icons.ts';
 import { chainLogoUrl, inlineLogo, tokenAvatar } from './logos.ts';
 import type { MerklChainRewards, MerklClaimPlan, MerklRewardsBook } from './merkl-rewards.ts';
@@ -113,7 +113,7 @@ export class MerklView {
         { class: 'merkl-main' },
         h('strong', {}, chain.usd > 0 ? money(chain.usd) : 'ohne Kurs'),
         h('span', { class: 'small' }, `${named.join(' · ')}${more > 0 ? ` und ${more} weitere` : ''}`),
-        h('span', { class: 'small muted' }, `${chainLabel(chain.chainId)}${bot ? ` · holt der Ernte-Bot ab ${money(bot.minUsd)}` : ''}`),
+        h('span', { class: 'small muted' }, `${chainLabel(chain.chainId)}${bot ? ` · holt der Ernte-Bot ab ${dollarMoney(bot.minUsd)}` : ''}`),
       ),
       h(
         'button',

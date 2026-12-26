@@ -42,7 +42,7 @@ import { type FundPool, fundPools, fundsListed, sp500Funds, worldAsked } from '.
 import { ETF_POOL_MIN_TVL, ETF_POOL_SMALL_TVL, type EarningPool, FINDER_RANGES, type FinderPool, type GaugeAprs, WINDOW_NAMES, earningPools, isGamble, shownWindow, tokensOf } from '../pools.ts';
 import { feeStrips } from './hook-fee-ui.ts';
 import { toneOf } from '../signed.ts';
-import { append, compactUsd, dotted, h, num, percent, scrollPage } from './dom.ts';
+import { append, compactDollars, compactUsd, dotted, h, num, percent, priceMoney, scrollPage } from './dom.ts';
 import { headButton, moreSection } from './position-card.ts';
 import { later } from './stages.ts';
 import { FilterPanel, finderField, finderPick, listHead, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
@@ -338,7 +338,7 @@ export class EtfView {
           'p',
           { class: 'small muted' },
           '„Mit Ertrag“: Token mit einem Pool, den der Bot verwalten kann, ab ' +
-            `${compactUsd(ETF_POOL_MIN_TVL)} TVL. Die APR kommt aus dem Pool-Finder (Ø 30 Tage, wo es ihn gibt, ` +
+            `${compactDollars(ETF_POOL_MIN_TVL)} TVL. Die APR kommt aus dem Pool-Finder (Ø 30 Tage, wo es ihn gibt, ` +
             'sonst die letzten Tage). Einzahlen geht auch nur mit dem ETF-Token: Die App tauscht den passenden Teil in den ' +
             'anderen Token. Einseitiges Staking mit Zins gibt es für ETF-Token nicht: Lending-Märkte wie Aave oder Morpho ' +
             'nehmen Gold- und Aktien-Token nur als Sicherheit, ohne Zins.',
@@ -346,7 +346,7 @@ export class EtfView {
         h(
           'p',
           { class: 'small muted' },
-          `„Handelbar“ zeigt nur Token mit mindestens ${compactUsd(RWA_TRADABLE_USD)} Liquidität in DEX-Pools auf einer Chain ` +
+          `„Handelbar“ zeigt nur Token mit mindestens ${compactDollars(RWA_TRADABLE_USD)} Liquidität in DEX-Pools auf einer Chain ` +
             'der App oder auf Solana. Die meisten Token werden vor allem beim Emittenten gehandelt (so alle europäischen ' +
             'ETFs): Sie stehen ohne den Chip unten in der Liste, mit dem Hinweis, wo man sie bekommt. Auf den DEXen der App ' +
             'ist bei kleiner Liquidität schon ein Kauf von einigen hundert Dollar teuer (die App zeigt den Kurs vor dem ' +
@@ -876,7 +876,7 @@ export class EtfView {
             { class: 'small muted' },
             loading
               ? 'Die Pool-Listen werden geladen …'
-              : `Kein Pool mit Ertrag, den der Bot verwalten kann (ab ${compactUsd(ETF_POOL_MIN_TVL)} TVL). „Pools“ zeigt alle Pools mit dem Token.`,
+              : `Kein Pool mit Ertrag, den der Bot verwalten kann (ab ${compactDollars(ETF_POOL_MIN_TVL)} TVL). „Pools“ zeigt alle Pools mit dem Token.`,
           ),
       best.length
         ? h(
@@ -1054,8 +1054,7 @@ const hlLogoUrl = (market: HlMarket): string | undefined => assetLogoUrl(market.
 
 /** A price: always two decimals ("135,30 $"), four below a dollar, none for big values. */
 function usd(value: number): string {
-  if (value >= 10_000) return `${num(value, 0)} $`;
-  return value >= 1 ? `${value.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $` : `${num(value, 4)} $`;
+  return priceMoney(value, 4);
 }
 
 /** The price of a market of Hyperliquid in what it counts: dollars, index points, percent, a company's value … */

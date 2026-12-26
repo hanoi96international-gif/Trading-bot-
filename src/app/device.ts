@@ -68,6 +68,16 @@ export interface KeyVault {
 
 export type Haptic = 'tick' | 'ok' | 'error';
 
+/** What the wallet browser has open while the app is in front of it (BrowserPane.publish). */
+export interface BrowserState {
+  tabs: number;
+  /** The page that comes back first. */
+  host: string;
+  title: string;
+  /** A page wants to ask the user something. */
+  asks: boolean;
+}
+
 export interface AppPlatform extends Platform {
   vault: KeyVault;
   backgroundStatus(): BackgroundStatus | undefined;
@@ -117,6 +127,9 @@ export interface AppPlatform extends Platform {
   openWalletBrowser?(config: string): void;
   /** What is let in or starred changed while it is open. */
   updateWalletBrowser?(config: string): void;
+  /** The browser that stands behind the app with its pages open; undefined when there is none. */
+  walletBrowser?(): BrowserState | undefined;
+  closeWalletBrowser?(): void;
   /** What the user keeps in it, sealed with a key of its own. */
   browserMemory?(): string | undefined;
   saveBrowserMemory?(text: string): boolean;
@@ -189,6 +202,8 @@ export interface AeroNativeBridge {
   openBrowser(url: string): void;
   openWalletBrowser?(config: string): void;
   updateWalletBrowser?(config: string): void;
+  walletBrowserState?(): string | null;
+  closeWalletBrowser?(): void;
   browserMemory?(): string | null;
   saveBrowserMemory?(text: string): boolean;
   walletRespond(id: number, answer: string): void;
@@ -371,6 +386,8 @@ export function nativePlatform(bridge: AeroNativeBridge | undefined = window.Aer
     appVersion: () => bridge.appVersion(),
     openWalletBrowser: typeof bridge.openWalletBrowser === 'function' ? (config) => bridge.openWalletBrowser!(config) : undefined,
     updateWalletBrowser: typeof bridge.updateWalletBrowser === 'function' ? (config) => bridge.updateWalletBrowser!(config) : undefined,
+    walletBrowser: typeof bridge.walletBrowserState === 'function' ? () => browserState(bridge.walletBrowserState!()) : undefined,
+    closeWalletBrowser: typeof bridge.closeWalletBrowser === 'function' ? () => bridge.closeWalletBrowser!() : undefined,
     browserMemory: typeof bridge.browserMemory === 'function' ? () => bridge.browserMemory!() ?? undefined : undefined,
     saveBrowserMemory: typeof bridge.saveBrowserMemory === 'function' ? (text) => bridge.saveBrowserMemory!(text) : undefined,
     openBrowser: (url) => {
@@ -424,4 +441,15 @@ export function nativePlatform(bridge: AeroNativeBridge | undefined = window.Aer
         }
       }),
   };
+}
+
+function browserState(text: string | null): BrowserState | undefined {
+  try {
+    const state = JSON.parse(text ?? 'null') as Partial<BrowserState> | null;
+    return state && typeof state.tabs === 'number' && state.tabs > 0
+      ? { tabs: state.tabs, host: String(state.host ?? ''), title: String(state.title ?? ''), asks: state.asks === true }
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }

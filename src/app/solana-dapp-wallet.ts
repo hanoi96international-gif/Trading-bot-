@@ -24,6 +24,7 @@ import { type RawAccount, sendSigned } from '../solana/rpc.ts';
 import { type ParsedMessage, type ParsedTransaction, instructionPrograms, parseMessage, parseTransaction, transactionId } from '../solana/tx.ts';
 import { plainLine, tokenName } from '../readable.ts';
 import type { SolanaTokenInfo, SolanaWallet } from './solana-wallet.ts';
+import { Questions } from './questions.ts';
 
 /** What the dialog of the app shows (the same shape as the EVM side's). */
 export interface SolanaConfirmRequest {
@@ -34,6 +35,8 @@ export interface SolanaConfirmRequest {
 }
 
 export interface SolanaDappHooks {
+  /** The questions of all pages of the browser, one after the other; a wallet without it only orders its own. */
+  questions?: Questions;
   /** The app's Solana wallet, undefined until it is set up. */
   wallet(): SolanaWallet | undefined;
   /** Shows the dialog; resolves true if the user agreed. */
@@ -190,10 +193,11 @@ function amount(value: bigint, decimals: number): string {
 }
 
 export class SolanaDappWallet {
-  /** One dialog at a time (pages send several transactions at once). */
-  private dialogs: Promise<unknown> = Promise.resolve();
+  private readonly questions: Questions;
 
-  constructor(private readonly hooks: SolanaDappHooks) {}
+  constructor(private readonly hooks: SolanaDappHooks) {
+    this.questions = hooks.questions ?? new Questions();
+  }
 
   /** One request of a page (method without the "solana_" prefix); throws SolanaDappError. */
   async handle(method: string, param: unknown, origin: string): Promise<unknown> {
@@ -228,11 +232,9 @@ export class SolanaDappWallet {
   }
 
   private ask(request: SolanaConfirmRequest): Promise<void> {
-    const run = this.dialogs.then(async () => {
+    return this.questions.ask(async () => {
       if (!(await this.hooks.confirm({ ...request, lines: request.lines.map(plainLine), ...(request.warning ? { warning: plainLine(request.warning) } : {}) }))) throw new SolanaDappError(SOLANA_USER_REJECTED, 'Abgelehnt.');
     });
-    this.dialogs = run.catch(() => undefined);
-    return run;
   }
 
   /** Checks, simulates and shows the transaction; signs the wallet's slot after the user's OK. */

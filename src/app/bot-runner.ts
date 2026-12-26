@@ -39,6 +39,7 @@ import {
   type ParkedVault,
   ORDER_CHECK_MS,
   ORDER_DUST_USD,
+  type PlanSale,
   ORDER_TYPE_NAMES,
   type OrderBot,
   type PortfolioBook,
@@ -64,6 +65,7 @@ import {
   checkGuardLoss,
   guardLoss,
   guardLossNote,
+  guardReached,
   checkOrder,
   claimSelection,
   valueUsd as rewardUsd,
@@ -107,6 +109,7 @@ import {
 } from '../bots.ts';
 import { signed } from '../signed.ts';
 import { buyShares, splitAmount } from '../basket.ts';
+import { bookPlanSale, movePlanBook, planHoldings, saleProblem, saleText } from '../plan-book.ts';
 import { nextUsMarketOpen } from '../buyable.ts';
 import { isDollarToken } from '../pegs.ts';
 import type { PositionResult } from '../pnl.ts';
@@ -603,6 +606,8 @@ interface BotPlan {
   after?(outcome: 'done' | 'tested'): void;
   /** A part of a basket: its token (kept with the action under way); one message at the end tells of all parts. */
   part?: string;
+  /** It sells what a savings plan bought (`part`: the token). */
+  sale?: boolean;
 }
 
 /** A part of a portfolio trader's free money in the wallet: a stablecoin on a chain. */
@@ -650,6 +655,18 @@ interface BotSwap {
   quoteOut: bigint;
   lines: string[];
   run(progress: Progress, signed: KeepSigned): Promise<{ text: string; hash: string; received: bigint }>;
+}
+
+/** One token of a savings plan's sale, for its form. */
+export interface SaleOffer {
+  token: BotToken;
+  /** Whole tokens that would be sold; `short`: less than the plan bought, the rest is no longer free in the wallet. */
+  amount: number;
+  short?: boolean;
+  probe?: BuyProbe;
+  /** What the sale brings above what this much of it cost (dollars). */
+  gainUsd?: number;
+  error?: string;
 }
 
 /** What a buy of a savings plan or a price order would cost now, for its form: nothing is sent. */
@@ -873,6 +890,8 @@ export class BotRunner {
       state.funds = undefined;
       // a buy under way ends with the basket it belongs to (what was bought stays booked)
       if (bot.chainId !== before.chainId || bot.tokenIn !== before.tokenIn || JSON.stringify(bot.basket) !== JSON.stringify(before.basket)) state.run = undefined;
+      if (bot.chainId !== before.chainId) state.sale = undefined;
+      movePlanBook(bot, before, state);
     }
     this.saveState(bot.id, state);
     this.hooks.saveSettings();
@@ -953,7 +972,8 @@ export class BotRunner {
    */
   async run(): Promise<number | undefined> {
     if (this.busy || this.halted) return undefined;
-    const enabled = this.list().filter((bot) => bot.enabled);
+    // (a sale the user asked for goes on also when the savings plan is switched off)
+    const enabled = this.list().filter((bot) => this.active(bot));
     if (!enabled.length || !this.engineOrUndefined()) return undefined;
     // the bots a pass left out for its time go first in the next one (else the last ones of a long list never ran)
     const late = this.leftOut;
@@ -964,7 +984,7 @@ export class BotRunner {
     try {
       for (const [index, bot] of bots.entries()) {
         // stopped or changed meanwhile (the user acts while a pass runs)
-        if (this.halted || !bot.enabled || !this.list().includes(bot)) continue;
+        if (this.halted || !this.active(bot) || !this.list().includes(bot)) continue;
         if (Date.now() - started > RUN_BUDGET_MS) {
           for (const rest of bots.slice(index)) this.leftOut.add(rest.id);
           break;
@@ -977,6 +997,11 @@ export class BotRunner {
       this.touch();
     }
     return this.wanted(Date.now());
+  }
+
+  /** On, or switched off with a sale of its savings still under way. */
+  private active(bot: BotSettings): boolean {
+    return bot.enabled || (bot.kind === 'dca' && this.state(bot.id).sale !== undefined);
   }
 
   /** "Jetzt prüfen": the bot runs now, whatever its schedule says. */
@@ -1116,7 +1141,7 @@ export class BotRunner {
     if (this.halted) return undefined;
     let next = Infinity;
     for (const bot of this.list()) {
-      if (!bot.enabled) continue;
+      if (!this.active(bot)) continue;
       const state = this.state(bot.id);
       if (state.done) continue;
       let at: number;
@@ -1129,7 +1154,7 @@ export class BotRunner {
       // the portfolio trader makes one change of real money a pass while the rule wants more
       else if (bot.kind === 'portfolio') at = state.portfolio?.todo && !state.portfolio.paper ? now + ORDER_CHECK_MS : (state.nextAt ?? now);
       // the savings plan also looks before a buy: its reminder and the money for it
-      else if (bot.kind === 'dca') at = state.run ? now : dcaNextLook(bot, state, now);
+      else if (bot.kind === 'dca') at = state.run || state.sale ? now : dcaNextLook(bot, state, now);
       else at = state.nextAt ?? now;
       if (bot.kind === 'harvest' && state.toSwap?.length) at = Math.min(at, now + 60_000);
       next = Math.min(next, at);
@@ -1211,6 +1236,7 @@ export class BotRunner {
   // ---------------------------------------------------------------- savings plan
 
   private async stepDca(bot: DcaBot, state: BotState, now: number, ctx: StepContext): Promise<void> {
+    if (state.sale) return this.sellOpen(bot, state, ctx);
     if (bot.basket) return this.stepBasket(bot, state, now, ctx);
     if (!ctx.force && state.nextAt !== undefined && state.nextAt > now) {
       state.note = 'Wartet auf den nächsten Kauf (Termin darunter).';
@@ -1465,6 +1491,7 @@ export class BotRunner {
     const [inMeta, priceIn] = await Promise.all([this.meta(chainId, bot.tokenIn), this.usd(chainId, bot.tokenIn)]);
     for (const part of run.parts) {
       const now = Date.now();
+      if (this.halted) return;
       if (part.state !== 'open' || (part.retryAt !== undefined && part.retryAt > now && !ctx.force)) continue;
       if (now - started > BASKET_PASS_MS) {
         state.retryAt = now + ORDER_CHECK_MS;
@@ -1562,6 +1589,183 @@ export class BotRunner {
     this.tell(bot, text);
   }
 
+  // ---------------------------------------------------------------- selling what a savings plan bought
+
+  /** What a sale of `percent` of everything the plan bought would bring and cost now, token by token; nothing is sent. */
+  async saleOffer(id: string, percent: number, each: (part: SaleOffer) => void, stopped: () => boolean): Promise<void> {
+    const bot = this.find(id);
+    if (!bot || bot.kind !== 'dca') return;
+    for (const [index, held] of planHoldings(bot, this.state(id)).entries()) {
+      if (index && bot.chainId === SOLANA_RELAY_ID) await sleep(this.hooks.busyPauseMs ?? BASKET_BREATH_MS);
+      if (stopped()) return;
+      const offer: SaleOffer = { token: held.token, amount: (held.bought * percent) / 100 };
+      try {
+        const meta = await this.meta(bot.chainId, held.token);
+        const { amount, short } = await this.saleAmount(bot, held.bought, percent, meta);
+        Object.assign(offer, { amount: shownAmount(amount, meta), short });
+        if (amount > 0n) offer.probe = await this.patient(() => this.probeOnce(bot.chainId, held.token, bot.tokenIn, amount, bot.slippagePercent, 0));
+        // (what it cost: the share of the money that was paid for this much of it)
+        if (offer.probe?.gotUsd !== undefined && held.spentUsd > 0) offer.gainUsd = offer.probe.gotUsd - held.spentUsd * Math.min(1, offer.amount / held.bought);
+      } catch (error) {
+        offer.error = errorText(solanaError(error));
+      }
+      if (stopped()) return;
+      each(offer);
+    }
+  }
+
+  /** The share of a token to sell in its units: never more than lies free in the wallet (`short`: it is less). */
+  private async saleAmount(bot: DcaBot, bought: number, percent: number, meta: TokenMeta): Promise<{ amount: bigint; short: boolean }> {
+    const wanted = toUnits((bought * percent) / 100 / (meta.multiplier ?? 1), meta.decimals);
+    const free = await this.spendable(bot.chainId, meta, bot.id);
+    // (whole tokens are kept as a number: the last digits of a large balance may differ)
+    return { amount: free < wanted ? free : wanted, short: free < wanted && Number(wanted - free) > Number(wanted) * 0.001 };
+  }
+
+  /**
+   * The user sells what a savings plan bought, all of it or a share, into the token it pays with. Kept as `state.sale`,
+   * so that it goes on after a restart, also when the plan is switched off. Returns what went through at once.
+   */
+  async sellPlan(id: string, percent: number, tokens: readonly BotToken[], progress: Progress): Promise<string> {
+    await this.waitIdle();
+    const bot = this.find(id);
+    if (!bot || bot.kind !== 'dca') throw new BotSettingsError('Diesen Bot gibt es nicht mehr.');
+    if (this.halted) throw new BotError('Der Not-Aus ist an.');
+    const state = this.state(id);
+    if (state.sale) throw new BotError('Es läuft schon ein Verkauf dieses Sparplans.');
+    const wanted = new Set(tokens.map((token) => token.toLowerCase()));
+    const held = planHoldings(bot, state).filter(({ token }) => wanted.has(token.toLowerCase()));
+    const problem = saleProblem(percent, held.length);
+    if (problem) throw new BotError(problem);
+    this.busy = true;
+    try {
+      const into = await this.meta(bot.chainId, bot.tokenIn);
+      const parts: PlanSale['parts'] = [];
+      for (const { token, bought } of held) {
+        const { amount } = await this.saleAmount(bot, bought, percent, await this.meta(bot.chainId, token));
+        parts.push(amount > 0n ? { token, amount: amount.toString(), state: 'open' } : { token, amount: '0', state: 'out', why: 'liegt nicht mehr frei im Wallet' });
+      }
+      // what a buy under way still wants would be bought after its token was sold
+      state.run = undefined;
+      state.pending = undefined;
+      state.retryAt = undefined;
+      state.sale = { at: Date.now(), percent, into: bot.tokenIn, symbol: into.symbol, parts };
+      this.saveState(id, state);
+      try {
+        await this.step(bot, state, Date.now(), { mode: 'auto', force: true, confirmed: true, progress });
+      } catch (error) {
+        if (error instanceof BotSkip) state.note = error.message;
+        else if (await this.noConnection(bot, error)) this.offline(bot, state, error, Date.now());
+        else throw error;
+      }
+      return state.note ?? 'Verkauf begonnen.';
+    } finally {
+      this.saveState(id, state);
+      this.busy = false;
+      this.hooks.log.flush();
+      this.touch();
+    }
+  }
+
+  /** The user gives up what a sale has not sold yet. */
+  endSale(id: string): boolean {
+    const bot = this.find(id);
+    const state = bot ? this.state(id) : undefined;
+    // (a swap on its way is booked first, as it went)
+    if (!bot || bot.kind !== 'dca' || !state?.sale || state.inFlight || this.busy) return false;
+    for (const part of state.sale.parts) if (part.state === 'open') Object.assign(part, { state: 'out', why: 'von dir beendet' });
+    this.closeSale(bot, state);
+    this.saveState(id, state);
+    this.touch();
+    return true;
+  }
+
+  /** Goes on with the tokens of a sale that are still open. The user confirmed it, so neither mode nor limits hold it. */
+  private async sellOpen(bot: DcaBot, state: BotState, ctx: StepContext): Promise<void> {
+    const { chainId } = bot;
+    const sale = state.sale!;
+    const started = Date.now();
+    const into = await this.meta(chainId, sale.into);
+    for (const part of sale.parts) {
+      const now = Date.now();
+      if (this.halted) return;
+      if (part.state !== 'open' || (part.retryAt !== undefined && part.retryAt > now && !ctx.force)) continue;
+      if (now - started > BASKET_PASS_MS) {
+        state.retryAt = now + ORDER_CHECK_MS;
+        state.note = saleText(sale, (token) => tokenLabel(bot, token), amountLabelOf, false);
+        return;
+      }
+      let sold = false;
+      let sending = false;
+      if (chainId === SOLANA_RELAY_ID && part !== sale.parts[0]) await sleep(this.hooks.busyPauseMs ?? BASKET_BREATH_MS);
+      try {
+        const meta = await this.meta(chainId, part.token);
+        const [price, priceInto, free] = await Promise.all([this.usd(chainId, part.token), this.usd(chainId, sale.into), this.spendable(chainId, meta, bot.id)]);
+        const amount = free < BigInt(part.amount) ? free : BigInt(part.amount);
+        if (!(amount > 0n)) {
+          Object.assign(part, { state: 'out', why: 'liegt nicht mehr frei im Wallet' });
+          continue;
+        }
+        const plan = await this.patient(() => this.botSwap(chainId, meta, into, amount, bot.slippagePercent, price, priceInto, BOT_KIND_NAMES.dca));
+        const usd = price !== undefined ? shownAmount(amount, meta) * price : undefined;
+        sending = true;
+        await this.act(bot, state, { ...ctx, mode: 'auto', force: true, confirmed: true }, {
+          chainId,
+          title: `${amountOf(amount, meta)} ${meta.symbol} → ${into.symbol} (Verkauf)`,
+          lines: plan.lines,
+          usd,
+          limited: false,
+          part: part.token,
+          sale: true,
+          run: async (progress, signed) => {
+            const result = await plan.run((text) => progress(`${meta.symbol}: ${text}`), signed);
+            part.got = shownAmount(result.received, into);
+            bookPlanSale(bot, state, part.token, shownAmount(plan.amountIn, meta), priceInto === undefined ? undefined : part.got * priceInto, sale.percent === 100, Date.now());
+            return { text: result.text, usd, hash: result.hash };
+          },
+          after: () => {
+            sold = true;
+            part.state = 'done';
+            part.why = undefined;
+          },
+        });
+        if (!sold) return;
+        this.saveState(bot.id, state);
+      } catch (error) {
+        // sent without a confirmation: the next look finds out what became of it
+        if (state.inFlight) throw error;
+        if (!(error instanceof BotSkip) && (await this.noConnection(bot, error))) throw error;
+        if (error instanceof BotSkip && sending) return; // the chain is busy: later (act set the time)
+        part.why = errorText(error);
+        if (error instanceof BotClosed) part.retryAt = Math.max(nextUsMarketOpen(now), now + 30 * 60_000);
+        else if (isBusyAnswer(error)) part.retryAt = now + 60_000;
+        else {
+          part.tries = (part.tries ?? 0) + 1;
+          part.retryAt = now + BASKET_RETRY_MS;
+          if (part.tries >= BASKET_TRIES) part.state = 'out';
+        }
+        this.log(bot, 'warnung', `${tokenLabel(bot, part.token)} noch nicht verkauft: ${part.why}`);
+      }
+    }
+    const open = sale.parts.filter((part) => part.state === 'open');
+    if (!open.length) {
+      this.closeSale(bot, state);
+      return;
+    }
+    state.retryAt = Math.min(...open.map((part) => part.retryAt ?? Date.now()));
+    state.note = saleText(sale, (token) => tokenLabel(bot, token), amountLabelOf, false);
+    if (!sale.told) this.tell(bot, state.note);
+    sale.told = true;
+  }
+
+  private closeSale(bot: DcaBot, state: BotState): void {
+    state.note = saleText(state.sale!, (token) => tokenLabel(bot, token), amountLabelOf, true);
+    state.sale = undefined;
+    state.retryAt = undefined;
+    state.funds = undefined;
+    this.tell(bot, state.note);
+  }
+
   /** What each token of the basket that the plan bought is worth now; undefined where nobody names a price. */
   private async basketValues(bot: DcaBot, state: BotState, now: number): Promise<(number | undefined)[]> {
     return Promise.all(
@@ -1579,6 +1783,7 @@ export class BotRunner {
   private bookPart(state: BotState, inMeta: TokenMeta, outMeta: TokenMeta, spent: bigint, bought: bigint, usd: number | undefined, price?: number): void {
     const parts = (state.parts ??= {});
     const held = (parts[String(outMeta.token).toLowerCase()] ??= { spent: 0, spentUsd: 0, bought: 0 });
+    held.token = String(outMeta.token);
     held.spent += shownAmount(spent, inMeta);
     held.bought += shownAmount(bought, outMeta);
     held.spentUsd += usd ?? 0;
@@ -1767,7 +1972,7 @@ export class BotRunner {
     if (bot.trigger === 'loss') {
       const loss = this.lossOf(bot, state, slot.result, status?.stats?.payout, now, Boolean(status?.rebalance));
       if (!loss) {
-        if (ctx.confirmed) throw new BotSkip(state.note ?? 'Der Verlust ist gerade nicht bekannt.');
+        if (ctx.confirmed) throw new BotSkip(state.note ?? 'Das Ergebnis der Position ist gerade nicht bekannt.');
         return;
       }
       ({ check, why } = loss);
@@ -1832,30 +2037,31 @@ export class BotRunner {
   }
 
   /**
-   * The loss trigger's look at a position's result (over all its rebalances, with fees, rewards, gas and swaps). Undefined
+   * The look at a position's result, for its limits of loss and gain (over all its rebalances, with fees, rewards, gas and swaps). Undefined
    * while the result is not from now: its tokens are on their way during a rebalance, or the chain does not answer.
    */
   private lossOf(bot: GuardBot, state: BotState, result: PositionResult | undefined, payout: number | undefined, now: number, running: boolean): { check: OrderCheck; why: string } | undefined {
     const total = result?.pnl.find((entry) => entry.key === 'gesamt');
     if (!result || !total || result.asOf !== undefined || running) {
       state.armedAt = undefined;
-      state.note = running ? 'Ein Vorgang läuft: Der Verlust zählt wieder, wenn er fertig ist.' : 'Wartet auf den Wert der Position.';
+      state.note = running ? 'Ein Vorgang läuft: Gewinn und Verlust zählen wieder, wenn er fertig ist.' : 'Wartet auf den Wert der Position.';
       return undefined;
     }
     if (result.unit !== 'USD') {
       state.armedAt = undefined;
-      state.note = 'Für diese Position fehlt ein Dollarkurs: Der Verlust-Stop kann gerade nicht rechnen.';
+      state.note = 'Für diese Position fehlt ein Dollarkurs: Der Schutz kann gerade nicht rechnen.';
       return undefined;
     }
     const loss = guardLoss(bot, state, { amount: total.amount, percent: total.percent, value: result.value, payout: payout ?? 0, since: result.since }, now);
     if (!loss) {
       state.armedAt = undefined;
-      state.note = 'Der Verlust ist gerade nicht bekannt.';
+      state.note = 'Das Ergebnis der Position ist gerade nicht bekannt.';
       return undefined;
     }
     const check = checkGuardLoss(bot, state, loss, now);
     state.note = guardLossNote(bot, loss, check, bot.lossFrom === 'now' ? state.lossBase : undefined);
-    return { check, why: `${GUARD_TRIGGER_NAMES.loss}, ${percentText(Math.round(loss.percent * 10) / 10)} Verlust` };
+    const percent = percentText(Math.abs(Math.round(loss.percent * 10) / 10));
+    return { check, why: loss.percent > 0 ? `Verlust-Stop, ${percent} Verlust` : `Gewinnmitnahme, ${percent} Gewinn` };
   }
 
   /**
@@ -1893,7 +2099,7 @@ export class BotRunner {
       if (!result || !total || result.unit !== 'USD' || result.asOf !== undefined) return false;
       // (a copy: where the loss counts from is set by the protection's own look)
       const loss = guardLoss(bot, { ...state }, { amount: total.amount, percent: total.percent, value: result.value, payout: payout ?? 0, since: result.since }, now);
-      return loss !== undefined && loss.percent >= (bot.lossPercent ?? Infinity);
+      return loss !== undefined && guardReached(bot, loss.percent) !== undefined;
     });
   }
 
@@ -1935,7 +2141,7 @@ export class BotRunner {
     if (bot.trigger === 'loss') {
       const loss = this.lossOf(bot, state, solana.result(slot), slot.stats?.payout, now, Boolean(slot.job));
       if (!loss) {
-        if (ctx.confirmed) throw new BotSkip(state.note ?? 'Der Verlust ist gerade nicht bekannt.');
+        if (ctx.confirmed) throw new BotSkip(state.note ?? 'Das Ergebnis der Position ist gerade nicht bekannt.');
         return;
       }
       ({ check, why } = loss);
@@ -6139,7 +6345,7 @@ export class BotRunner {
       const nonce = await (async () => this.hooks.wallet.provider(plan.chainId).getTransactionCount(engine.address, 'latest'))().catch(() => undefined);
       // (without it nobody could tell later whether it went out; a node that is silent here could not send it either)
       if (nonce === undefined) throw new BotNoAnswer(`${chainLabel(plan.chainId)} antwortet gerade nicht: nichts gesendet, er versucht es gleich wieder.`);
-      state.inFlight = { at: now, chainId: plan.chainId, title: plan.title, usd: plan.usd, limited: Boolean(plan.limited), nonce, ...(plan.part ? { part: plan.part } : {}) };
+      state.inFlight = { at: now, chainId: plan.chainId, title: plan.title, usd: plan.usd, limited: Boolean(plan.limited), nonce, ...(plan.part ? { part: plan.part } : {}), ...(plan.sale ? { sale: true } : {}) };
       this.saveState(bot.id, state);
     }
     let done: Awaited<ReturnType<BotPlan['run']>>;
@@ -6171,6 +6377,7 @@ export class BotRunner {
           limited: Boolean(plan.limited),
           nonce: 0,
           ...(plan.part ? { part: plan.part } : {}),
+          ...(plan.sale ? { sale: true } : {}),
           solana: { signature: sent.signature, lastValidBlockHeight: sent.lastValidBlockHeight, amountIn: sent.amountIn.toString(), received: sent.received.toString() },
         };
         this.saveState(bot.id, state);
@@ -6194,7 +6401,8 @@ export class BotRunner {
       this.hooks.walletMoved?.();
     }
     state.inFlight = undefined;
-    recordAction(state, { at: Date.now(), test: false, ok: true, text: done.text, usd: done.usd ?? plan.usd, chainId: plan.chainId, hash: done.hash });
+    // (a sale of the user's savings leaves the plan's own limit for its buys alone)
+    recordAction(state, { at: Date.now(), test: false, ok: true, text: done.text, usd: done.usd ?? plan.usd, chainId: plan.chainId, hash: done.hash }, !plan.sale);
     state.note = done.text;
     plan.after?.('done');
     if (plan.part) this.log(bot, 'info', done.text);
@@ -6310,9 +6518,9 @@ export class BotRunner {
       return false;
     }
     this.tell(bot, text);
-    const part = flight.part && state.run?.parts.find((entry) => entry.token.toLowerCase() === flight.part!.toLowerCase());
+    const part = flight.part && (flight.sale ? state.sale : state.run)?.parts.find((entry) => entry.token.toLowerCase() === flight.part!.toLowerCase());
     if (part) {
-      // the other parts of the basket go on; this one is not bought a second time
+      // the other parts of the basket go on; this one is not bought (or sold) a second time
       part.state = 'unknown';
       part.why = /Schritt/.test(text) ? 'nur der erste von zwei Schritten ging durch' : 'unklar, ob der Tausch durchging';
       return true;
@@ -6353,7 +6561,15 @@ export class BotRunner {
 
   /** Books a swap found out later as the bot would have done at once. */
   private async bookSettled(bot: BotSettings, state: BotState, flight: BotInFlight, amountIn: bigint, received: bigint, now: number): Promise<void> {
-    if (bot.kind === 'dca' && flight.part) {
+    if (bot.kind === 'dca' && flight.part && flight.sale) {
+      const sale = state.sale;
+      const [meta, intoMeta] = await Promise.all([this.meta(bot.chainId, flight.part), this.meta(bot.chainId, sale?.into ?? bot.tokenIn)]);
+      const price = await this.usd(bot.chainId, String(intoMeta.token)).catch(() => undefined);
+      const got = shownAmount(received, intoMeta);
+      bookPlanSale(bot, state, flight.part, shownAmount(amountIn, meta), price === undefined ? undefined : got * price, sale?.percent === 100, now);
+      const part = sale?.parts.find((entry) => entry.token.toLowerCase() === flight.part!.toLowerCase());
+      if (part) Object.assign(part, { state: 'done', got });
+    } else if (bot.kind === 'dca' && flight.part) {
       const [inMeta, outMeta] = await Promise.all([this.meta(bot.chainId, bot.tokenIn), this.meta(bot.chainId, flight.part)]);
       this.bookPart(state, inMeta, outMeta, amountIn, received, flight.usd);
       const part = state.run?.parts.find((entry) => entry.token.toLowerCase() === flight.part!.toLowerCase());
@@ -6387,7 +6603,7 @@ export class BotRunner {
     state.failures = 0;
     state.lastError = undefined;
     const text = `„${flight.title}“ ging durch (die App wurde vor der Bestätigung beendet).`;
-    recordAction(state, { at: now, test: false, ok: true, text, usd: flight.usd, chainId: flight.chainId, hash });
+    recordAction(state, { at: now, test: false, ok: true, text, usd: flight.usd, chainId: flight.chainId, hash }, !flight.sale);
     const kind = flight.claimed ? 'claim' : flight.parked || bot.kind === 'yield' ? 'vault' : 'swap';
     this.hooks.history.add({ at: flight.at, chainId: flight.chainId, kind, title: flight.title, detail: BOT_KIND_NAMES[bot.kind], hash, status: 'ok' });
     state.note = text;
@@ -6506,9 +6722,10 @@ export class BotRunner {
     return this.patient(() => this.probeOnce(chainId, tokenIn, tokenOut, amount, slippagePercent, limitUsd));
   }
 
-  private async probeOnce(chainId: string, tokenIn: BotToken, tokenOut: BotToken, amount: string, slippagePercent: number, limitUsd: number): Promise<BuyProbe> {
+  /** `amount`: as people type it, or in the token's units. */
+  private async probeOnce(chainId: string, tokenIn: BotToken, tokenOut: BotToken, amount: string | bigint, slippagePercent: number, limitUsd: number): Promise<BuyProbe> {
     const [inMeta, outMeta, usdIn, usdOut] = await Promise.all([this.meta(chainId, tokenIn), this.meta(chainId, tokenOut), this.usd(chainId, tokenIn), this.usd(chainId, tokenOut)]);
-    const whole = rawAmount(amount, inMeta);
+    const whole = typeof amount === 'bigint' ? amount : rawAmount(amount, inMeta);
     const wholeUsd = usdIn !== undefined ? shownAmount(whole, inMeta) * usdIn : undefined;
     const capped = limitUsd > 0 && wholeUsd !== undefined && wholeUsd > limitUsd;
     const raw = capped ? (whole * BigInt(Math.floor((limitUsd / wholeUsd) * 1e9))) / 1_000_000_000n : whole;

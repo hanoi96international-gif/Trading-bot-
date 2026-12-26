@@ -39,6 +39,7 @@ import {
   checkGuardLoss,
   guardLoss,
   guardLossNote,
+  guardReached,
   guardNote,
   limitProblem,
   loadBots,
@@ -458,6 +459,29 @@ test('bots: the loss stop counts the position\'s own result, from its start or f
   );
   assert.match(guardLossNote(now, { percent: -2, amount: 20 }, { holds: false, fire: false }, state.lossBase), /^Gewinn 2 % \(\+20,00 \$\) seit \d\d\.\d\d\. · löst bei 10 % Verlust aus$/);
   assert.equal(botSummary(stop()), 'Löst O/USDC auf, wenn sie 10 % verloren hat (ab Beginn, mit Rebalances und Rewards), und tauscht in USDC');
+});
+
+test('bots: the protection takes a gain too, alone or beside a loss, only when it held at two looks', () => {
+  const take = (patch: Partial<GuardBot> = {}) => guard({ trigger: 'loss', priceUsd: 0, gainPercent: 20, lossFrom: 'start', ...patch });
+  checkBot(take());
+  checkBot(take({ lossPercent: 10 }));
+  throwsSetting(take({ gainPercent: 0.5 }), /Gewinn muss zwischen 1 und 1000/);
+  throwsSetting(take({ gainPercent: Number.NaN }), /Gewinn muss zwischen 1 und 1000/);
+  throwsSetting(take({ gainPercent: undefined }), /ab wie viel Verlust .* oder Gewinn/);
+  const [only, both] = [take(), take({ lossPercent: 10 })];
+  // (what was lost, so a gain is below zero)
+  assert.deepEqual([50, 0, -19.9, -20, -35].map((percent) => guardReached(only, percent)), [undefined, undefined, undefined, 'gain', 'gain'], 'ein Verlust löst ohne Verlust-Grenze nichts aus');
+  assert.deepEqual([12, 10, 9.9, -19.9, -20].map((percent) => guardReached(both, percent)), ['loss', 'loss', undefined, undefined, 'gain']);
+  const state = emptyState();
+  assert.deepEqual(checkGuardLoss(both, state, { percent: -21 }, NOON), { holds: true, fire: false });
+  assert.deepEqual(checkGuardLoss(both, state, { percent: -19 }, NOON + 40_000), { holds: false, fire: false }, 'ein Ausschlag für einen Block');
+  assert.equal(checkGuardLoss(both, state, { percent: -21 }, NOON + 80_000).fire, false);
+  assert.equal(checkGuardLoss(both, state, { percent: -20.5 }, NOON + 120_000).fire, true);
+  const quiet = { holds: false, fire: false };
+  assert.equal(guardLossNote(only, { percent: -12.5, amount: 125 }, quiet), 'Gewinn 12,5 % (+125 $) seit Beginn · löst bei 20 % Gewinn aus');
+  assert.equal(guardLossNote(both, { percent: 2, amount: -20 }, quiet), 'Verlust 2 % (−20,00 $) seit Beginn · löst bei 10 % Verlust oder 20 % Gewinn aus');
+  assert.equal(botSummary(only), 'Löst O/USDC auf, wenn sie 20 % gewonnen hat (ab Beginn, mit Rebalances und Rewards), und tauscht in USDC');
+  assert.equal(botSummary(both), 'Löst O/USDC auf, wenn sie 10 % verloren oder 20 % gewonnen hat (ab Beginn, mit Rebalances und Rewards), und tauscht in USDC');
 });
 
 test('bots: the protection of a position fires at its price or below its highest price, twice in a row', () => {

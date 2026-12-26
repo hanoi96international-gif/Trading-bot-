@@ -111,8 +111,24 @@ export interface BasketRunPart {
   why?: string;
 }
 
+/** A sale of what a savings plan bought, as the user asked for it: one swap after the other, across restarts. */
+export interface PlanSale {
+  at: number;
+  /** The share of each token that is sold (percent). */
+  percent: number;
+  /** What it is sold into: the token the plan pays with, and its name. */
+  into: BotToken;
+  symbol: string;
+  /** It told that some parts wait. */
+  told?: boolean;
+  /** `amount`: base units of the token; `got`: whole tokens of `into`. */
+  parts: BasketRunPart[];
+}
+
 /** What a basket plan spent on and bought of one token, and its last price. */
 export interface BasketHolding {
+  /** The contract as it is written (Solana's addresses know capital letters; missing: the key itself). */
+  token?: BotToken;
   spent: number;
   spentUsd: number;
   bought: number;
@@ -212,13 +228,15 @@ export interface GuardBot extends BotCommon {
   sell: boolean;
   /** Loss trigger: closes once the position lost this many percent … */
   lossPercent?: number;
+  /** … or gained this many (takes the profit); one of the two is set, or both. */
+  gainPercent?: number;
   /** … since its record began, or since the protection was set. */
   lossFrom?: 'start' | 'now';
   /** Loss trigger, a pair without a stablecoin: both tokens are swapped into this one (a dollar token of the chain). */
   zap?: string;
 }
 
-/** `loss`: the position's own result, over all its rebalances, with fees, rewards, gas and swaps. */
+/** `loss`: the position's own result (a loss, a gain or either), over all its rebalances, with fees, rewards, gas and swaps. */
 export type GuardTrigger = 'price' | 'trailing' | 'loss';
 
 /** What a position made at one moment (dollars), as its record says. */
@@ -339,8 +357,9 @@ export interface MoveTarget {
   apr: number;
 }
 
-export const GUARD_TRIGGER_NAMES: Record<GuardTrigger, string> = { price: 'Kurs-Grenze', trailing: 'Nachlaufender Schutz', loss: 'Verlust-Stop' };
+export const GUARD_TRIGGER_NAMES: Record<GuardTrigger, string> = { price: 'Kurs-Grenze', trailing: 'Nachlaufender Schutz', loss: 'Gewinn & Verlust' };
 export const GUARD_LOSS_CHOICES = [5, 10, 15, 20];
+export const GUARD_GAIN_CHOICES = [10, 20, 30, 50];
 
 /**
  * The learning trader ("Road to Glory", src/trading/): tests a library of well-known entries (trend following,
@@ -567,8 +586,9 @@ export interface BotInFlight {
   parked?: { vault: { address: string; name: string; protocol: string; poolId: string; asset: string; assetSymbol: string; assetDecimals: number }; apy: number; before: string; shares: string; usd: number };
   /** A sale of the portfolio trader: the coin, and the stablecoin it goes into. */
   sell?: { coin: string; stable: string; decimals: number };
-  /** Savings plan with a basket: the token this swap buys. */
+  /** Savings plan with a basket: the token this swap buys; with `sale` the token of a savings plan it sells. */
   part?: string;
+  sale?: boolean;
   /**
    * A swap on an EVM chain (since 2.0.1): the hashes of its transactions, kept before each goes out (`first`: of two
    * swaps in a row the first one). They tell for certain what became of it; without any only an approval went out.
@@ -634,6 +654,9 @@ export interface BotState {
   /** Savings plan with a basket: the buy under way, and what it bought of each token so far (contract in small letters). */
   run?: BasketRun;
   parts?: Record<string, BasketHolding>;
+  /** Savings plan: a sale under way, and what all sales brought so far (dollars, and how much of it is gain). */
+  sale?: PlanSale;
+  sold?: { at: number; usd: number; gainUsd: number };
   /** Savings plan: the buy (its planned time) it reminded of. */
   remindedFor?: number;
   /** Savings plan: the buy whose missing money it told of, and when (at most one message in 12 hours). */
@@ -1084,7 +1107,9 @@ export function checkBot(bot: BotSettings): void {
       } else if (bot.trigger === 'trailing') {
         if (!(bot.trailPercent >= 1 && bot.trailPercent <= 90)) fail('Der Abstand zum Höchststand muss zwischen 1 und 90 % liegen.');
       } else if (bot.trigger === 'loss') {
-        if (!(bot.lossPercent !== undefined && bot.lossPercent >= 1 && bot.lossPercent <= 90)) fail('Der Verlust muss zwischen 1 und 90 % liegen.');
+        if (bot.lossPercent === undefined && bot.gainPercent === undefined) fail('Bitte eingeben, ab wie viel Verlust (zwischen 1 und 90 %) oder Gewinn er auflöst.');
+        if (bot.lossPercent !== undefined && !(bot.lossPercent >= 1 && bot.lossPercent <= 90)) fail('Der Verlust muss zwischen 1 und 90 % liegen.');
+        if (bot.gainPercent !== undefined && !(bot.gainPercent >= 1 && bot.gainPercent <= 1000)) fail('Der Gewinn muss zwischen 1 und 1000 % liegen.');
         if (bot.zap !== undefined && !((isToken(bot.zap) && bot.zap !== NATIVE) || isMint(bot.zap))) fail('Bitte wählen, in was am Ende getauscht wird.');
       } else fail('Bitte wählen, wann der Schutz auslöst.');
       return;
@@ -1219,10 +1244,10 @@ export function roomUsd(bot: BotSettings, state: BotState, now: number): number 
   return Math.max(0, Math.min(bot.maxTradeUsd, bot.maxDayUsd - state.dayUsd));
 }
 
-/** Adds an action to the history; one that was sent counts for the limits of the day (a test does not). */
-export function recordAction(state: BotState, action: BotAction): void {
+/** Adds an action to the history; one that was sent counts for the limits of the day (a test does not, nor what the user did by hand). */
+export function recordAction(state: BotState, action: BotAction, counts = true): void {
   rollDay(state, action.at);
-  if (action.ok && !action.test) {
+  if (action.ok && !action.test && counts) {
     state.dayActions++;
     state.dayUsd += action.usd ?? 0;
   }
@@ -1468,12 +1493,28 @@ export function guardLoss(bot: GuardBot, state: BotState, result: GuardResult, n
   return money > 0 ? { percent: (-amount / money) * 100, amount } : undefined;
 }
 
+/** Which limit of the loss trigger a result has reached (`percent`: what was lost, negative what was gained). */
+export function guardReached(bot: GuardBot, percent: number): 'loss' | 'gain' | undefined {
+  if (percent >= (bot.lossPercent ?? Infinity) - 1e-9) return 'loss';
+  return -percent >= (bot.gainPercent ?? Infinity) - 1e-9 ? 'gain' : undefined;
+}
+
+/** "10 % Verlust", "20 % Gewinn" or both with "oder". */
+export function guardLimits(bot: GuardBot): string {
+  return [bot.lossPercent === undefined ? '' : `${percentText(bot.lossPercent)} Verlust`, bot.gainPercent === undefined ? '' : `${percentText(bot.gainPercent)} Gewinn`].filter(Boolean).join(' oder ');
+}
+
+/** "10 % verloren", "20 % gewonnen" or both with "oder". */
+function guardWon(bot: GuardBot): string {
+  return [bot.lossPercent === undefined ? '' : `${percentText(bot.lossPercent)} verloren`, bot.gainPercent === undefined ? '' : `${percentText(bot.gainPercent)} gewonnen`].filter(Boolean).join(' oder ');
+}
+
 /**
  * Whether the loss trigger fires: like the prices, only when it held at two checks in a row, here so far apart that a
  * price that jumped for one block does not close a position.
  */
 export function checkGuardLoss(bot: GuardBot, state: BotState, loss: { percent: number }, now: number): OrderCheck {
-  const holds = loss.percent >= (bot.lossPercent ?? Infinity) - 1e-9;
+  const holds = guardReached(bot, loss.percent) !== undefined;
   return { holds, fire: confirmed(state, holds, now, LOSS_CONFIRM_MS) };
 }
 
@@ -1484,7 +1525,7 @@ export function guardLossNote(bot: GuardBot, loss: { percent: number; amount: nu
   // (a cent up or down is neither)
   const result = part ? `${loss.percent > 0 ? 'Verlust' : 'Gewinn'} ${percentText(part)} (${amount})` : `Ohne Gewinn oder Verlust${Math.abs(loss.amount) >= 0.005 ? ` (${amount})` : ''}`;
   const since = base ? `seit ${new Date(base.at).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })}` : 'seit Beginn';
-  return `${result} ${since} · löst bei ${percentText(bot.lossPercent ?? 0)} Verlust aus${check.holds && !check.fire ? ' · erfüllt, wird bei der nächsten Prüfung bestätigt' : ''}`;
+  return `${result} ${since} · löst bei ${guardLimits(bot)} aus${check.holds && !check.fire ? ' · erfüllt, wird bei der nächsten Prüfung bestätigt' : ''}`;
 }
 
 /** What the protection waits for, for its card ("O 0,9120 $ · löst bei 0,80 $ aus"). */
@@ -1686,7 +1727,7 @@ export function botSummary(bot: BotSettings): string {
       const token = tokenLabel(bot, bot.token);
       const when =
         bot.trigger === 'loss'
-          ? `sie ${percentText(bot.lossPercent ?? 0)} verloren hat (${bot.lossFrom === 'now' ? 'ab dem Einschalten' : 'ab Beginn'}, mit Rebalances und Rewards)`
+          ? `sie ${guardWon(bot)} hat (${bot.lossFrom === 'now' ? 'ab dem Einschalten' : 'ab Beginn'}, mit Rebalances und Rewards)`
           : bot.trigger === 'trailing'
             ? `${token} ${percentText(bot.trailPercent)} unter seinen Höchstkurs fällt`
             : `${token} auf ${priceUsdText(bot.priceUsd)} fällt`;
@@ -1761,14 +1802,14 @@ export const BOT_GUIDES: Record<BotKind, BotGuide> = {
       'Für alle, die einen großen Coin (BTC, ETH, SOL, BNB …) nicht durch jeden Absturz tragen wollen. Etwa vier Trades im Jahr, rund zwei von drei davon mit kleinem Verlust. Für kleine Coins half es im Schnitt kaum.',
   },
   guard: {
-    short: 'Stop-Loss für eine Position: löst sie auf, wenn sie zu viel verloren hat (mit allen Rebalances, Gebühren und Rewards) oder ein Token zu stark fällt, und tauscht in den Stablecoin.',
+    short: 'Stop-Loss und Gewinnmitnahme für eine Position: löst sie auf, wenn sie zu viel verloren oder genug gewonnen hat (mit allen Rebalances, Gebühren und Rewards) oder ein Token zu stark fällt, und tauscht in den Stablecoin.',
     when:
-      'Prüft bei jedem Durchlauf (im Hintergrund etwa jede Minute) den Kurs, höchstens 5 Sekunden alt. Er löst aus, wenn die Grenze bei zwei Prüfungen mindestens 10 Sekunden auseinander erreicht ist; bis dahin wartet ein automatischer Rebalance der Position. Beim Verlust-Stop zählt das Ergebnis der Position statt des Kurses, und die zwei Prüfungen liegen mindestens 30 Sekunden auseinander.',
+      'Prüft bei jedem Durchlauf (im Hintergrund etwa jede Minute) den Kurs, höchstens 5 Sekunden alt. Er löst aus, wenn die Grenze bei zwei Prüfungen mindestens 10 Sekunden auseinander erreicht ist; bis dahin wartet ein automatischer Rebalance der Position. Bei „Gewinn & Verlust“ zählt das Ergebnis der Position statt des Kurses, und die zwei Prüfungen liegen mindestens 30 Sekunden auseinander.',
     what:
-      'Nimmt die Position aus Gauge oder Farm, zieht die ganze Liquidität ab, holt Gebühren und Rewards und tauscht den fallenden Token in den anderen (meist den Stablecoin). Der Verlust-Stop tauscht immer in einen Dollar-Token, auch wenn das Paar keinen hat. Danach verwaltet die App die Position nicht mehr und stellt sie nicht neu auf; sie steht unter „Beendete Positionen“.',
+      'Nimmt die Position aus Gauge oder Farm, zieht die ganze Liquidität ab, holt Gebühren und Rewards und tauscht den fallenden Token in den anderen (meist den Stablecoin). „Gewinn & Verlust“ tauscht immer in einen Dollar-Token, auch wenn das Paar keinen hat. Danach verwaltet die App die Position nicht mehr und stellt sie nicht neu auf; sie steht unter „Beendete Positionen“.',
     safety:
       'Handelt auch über der Gasgrenze der Chain. Läge der Tausch mehr als 5 % unter dem Marktkurs (zu dünner Pool), bleibt der Token im Wallet und du bekommst eine Meldung. In der Mindest-Stakezeit eines Aero-Gauges verfallen die offenen AERO.',
-    example: 'O/USDC mit Grenze 0,80 $ für O: fällt O darauf, liegt danach alles als USDC im Wallet, statt dass jeder Rebalance weiteres USDC in O tauscht.',
+    example: 'O/USDC mit Grenze 0,80 $ für O: fällt O darauf, liegt danach alles als USDC im Wallet, statt dass jeder Rebalance weiteres USDC in O tauscht. Oder mit 10 % Verlust und 20 % Gewinn: Was zuerst kommt, beendet die Position in USDC.',
     fits:
       'Für Positionen mit einem schwankenden Token gegen einen Stablecoin. Ein Rebalance in einem fallenden Markt kauft jedes Mal mehr vom fallenden Token: der Schutz begrenzt diesen Verlust.',
   },
@@ -1808,7 +1849,7 @@ export const BOT_GUIDES: Record<BotKind, BotGuide> = {
     short: 'Kauft in festen Abständen für einen festen Betrag: einen Token oder deinen eigenen Korb aus ETFs, Aktien, Edelmetallen und Krypto, gleichmäßig oder nach deiner Aufteilung.',
     when: 'Der erste Kauf kommt bei der ersten Prüfung nach dem Anlegen, danach im gewählten Abstand. Verpasste Termine (Handy aus) holt er nicht nach. Auf Wunsch erinnert er vorher (z. B. 12 Stunden vor dem Kauf) und sagt, ob das Guthaben reicht.',
     what:
-      'Mit „Korb aus mehreren“ stellst du bis zu zwölf Token frei zusammen: gleichmäßig verteilt oder jeder mit eigenem Anteil, auf Wunsch gleicht jeder Kauf aus, was zurückliegt. Verkauft wird nie. Kaufen kann er alles, was auf der Chain handelt, auch wenn du es noch nicht hast: Im Formular suchst du nach ETF, Aktie, Metall oder Korb, oder du tippst unter „Finden“ bei „ETFs, Aktien“ auf „Sparplan“. Was ein Kauf kostet (Gebühr, Kurs des Tauschs, Gas, Hook- und Transfergebühren), steht groß im Formular, bevor du ihn anlegst. Tauscht den Betrag über den besten Weg (direkte Pools aller DEXe, KyberSwap, Velora). Mit „Mehr bei Rücksetzern“ kauft er das 1,5-Fache, wenn der Kurs mindestens 10 % unter dem Schnitt der letzten 30 Tage liegt, und die Hälfte, wenn er 20 % darüber liegt (sobald er 7 Tageskurse kennt). Nachgerechnet (Dezember 2026, BTC, ETH, SOL, BNB, LINK, AVAX ab 2021 bis 2025, täglich und wöchentlich): im Mittel 1 bis 2,5 % günstigerer Durchschnittskurs, nur in sehr steilen Anstiegen teurer (SOL 2021).',
+      'Mit „Korb aus mehreren“ stellst du bis zu zwölf Token frei zusammen: gleichmäßig verteilt oder jeder mit eigenem Anteil, auf Wunsch gleicht jeder Kauf aus, was zurückliegt. Von selbst verkauft er nie; mit „Verkaufen“ auf seiner Seite gibst du alles oder einen Teil zurück, was das kostet, steht vorher da. Kaufen kann er alles, was auf der Chain handelt, auch wenn du es noch nicht hast: Im Formular suchst du nach ETF, Aktie, Metall oder Korb, oder du tippst unter „Finden“ bei „ETFs, Aktien“ auf „Sparplan“. Was ein Kauf kostet (Gebühr, Kurs des Tauschs, Gas, Hook- und Transfergebühren), steht groß im Formular, bevor du ihn anlegst. Tauscht den Betrag über den besten Weg (direkte Pools aller DEXe, KyberSwap, Velora). Mit „Mehr bei Rücksetzern“ kauft er das 1,5-Fache, wenn der Kurs mindestens 10 % unter dem Schnitt der letzten 30 Tage liegt, und die Hälfte, wenn er 20 % darüber liegt (sobald er 7 Tageskurse kennt). Nachgerechnet (Dezember 2026, BTC, ETH, SOL, BNB, LINK, AVAX ab 2021 bis 2025, täglich und wöchentlich): im Mittel 1 bis 2,5 % günstigerer Durchschnittskurs, nur in sehr steilen Anstiegen teurer (SOL 2021).',
     safety: 'Über der Kaufgrenze und bei zu wenig Guthaben lässt er den Kauf aus. Verlöre der Tausch mehr als 2 % (oder deine Slippage plus 1 %), kauft er nicht, ebenso automatisch ohne verlässlichen Kurs. Fehlt Geld, meldet er das schon bis zu einen Tag vor dem Kauf, damit du nachfüllen kannst. Das Gas darf höchstens 5 % des Betrags kosten. Der Betrag wird auf die Limits je Aktion und je Tag gekürzt.',
     example: '50 USDC wöchentlich in ETH: nach einem Jahr 2.600 USDC, verteilt auf 52 Kurse statt alles an einem Tag.',
     fits: 'Für langfristiges Ansparen in einen Token, an den du glaubst. Er macht keinen Gewinn aus Schwankungen, er glättet nur den Einstiegskurs.',
@@ -1854,8 +1895,8 @@ export function botExplanation(bot: BotSettings, ctx: ExplainContext): string[] 
         ? [
             `Kauft ${everyText(bot.everyHours)} für ${amountLabel(bot.amount)} ${tokenIn} auf ${chain} einen Korb: ${bot.basket.map((part) => `${percentText(Math.round(part.weight * 10) / 10)} ${tokenLabel(bot, part.token)}`).join(', ')}.`,
             bot.basketHold
-              ? 'Er hält die Aufteilung: Was zurückliegt, bekommt vom nächsten Kauf mehr, was vorne liegt weniger. Verkauft wird nie.'
-              : 'Jeder Kauf wird gleich aufgeteilt, egal wie die Kurse laufen. Verkauft wird nie.',
+              ? 'Er hält die Aufteilung: Was zurückliegt, bekommt vom nächsten Kauf mehr, was vorne liegt weniger. Von selbst verkauft er nie.'
+              : 'Jeder Kauf wird gleich aufgeteilt, egal wie die Kurse laufen. Von selbst verkauft er nie.',
             'Jeder Token ist ein eigener Tausch. Geht einer gerade nicht (kein Weg, Börse zu), kauft er die anderen und versucht diesen später noch einmal.',
           ]
         : [`Kauft ${everyText(bot.everyHours)} ${tokenOut} für ${amountLabel(bot.amount)} ${tokenIn} auf ${chain}.`];
@@ -1928,7 +1969,7 @@ export function botExplanation(bot: BotSettings, ctx: ExplainContext): string[] 
       const other = tokenLabel(bot, bot.other);
       return [
         bot.trigger === 'loss'
-          ? `Löst ${bot.pair} auf ${chain} auf, sobald die Position ${percentText(bot.lossPercent ?? 0)} verloren hat, gerechnet ${bot.lossFrom === 'now' ? 'ab dem Einschalten' : 'ab Beginn'}: Kurse, Gebühren, Rewards, alle Rebalances, Gas und Tauschkosten.`
+          ? `Löst ${bot.pair} auf ${chain} auf, sobald die Position ${guardWon(bot)} hat, gerechnet ${bot.lossFrom === 'now' ? 'ab dem Einschalten' : 'ab Beginn'}: Kurse, Gebühren, Rewards, alle Rebalances, Gas und Tauschkosten.`
           : bot.trigger === 'trailing'
           ? `Merkt sich den Höchstkurs von ${token} seit dem Start und löst ${bot.pair} auf ${chain} auf, sobald der Kurs ${percentText(bot.trailPercent)} darunter liegt.`
           : `Löst ${bot.pair} auf ${chain} auf, sobald ${token} ${priceUsdText(bot.priceUsd)} oder weniger kostet.`,

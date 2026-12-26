@@ -9,6 +9,7 @@ import {
   BOT_MODE_NAMES,
   BotSettingsError,
   GUARD_LOSS_CHOICES,
+  GUARD_GAIN_CHOICES,
   GUARD_TRIGGER_NAMES,
   type GuardTrigger,
   MAX_ACTIONS_PER_DAY,
@@ -70,7 +71,7 @@ import { type SolanaPoolRef, betterSolanaPool, comparableApy, poolVenue, solanaP
 import { SWITCH_DEFAULT_ADVANTAGE, SWITCH_MIN_TVL_USD, chooseSwitch } from '../pool-switch.ts';
 import type { BotRunner } from './bot-runner.ts';
 import { countdownText, exactWhenText, whenText } from './bot-runner.ts';
-import { type Child, append, compactUsd, dotted, exactInput, glue, h, money, num, pageScroller, parseNumber, relative, shortAddress } from './dom.ts';
+import { type Child, append, compactDollars as compactUsd, dollarMoney as money, dotted, exactInput, glue, h, num, pageScroller, parseNumber, relative, shortAddress } from './dom.ts';
 import { typedAmount, typedNumber } from '../numbers.ts';
 import { signed } from '../signed.ts';
 import { later } from './stages.ts';
@@ -90,6 +91,7 @@ import type { SolanaTokenInfo } from './solana-wallet.ts';
 import { type BuyableToken, assetAt, assetsOf, buyableTokens, foundCoins, placeOn, symbolOn } from '../buyable.ts';
 import type { RwaLive, RwaToken } from '../rwa.ts';
 import { basketBlock, basketEditor } from './basket-ui.ts';
+import { planSaleBlock } from './plan-sale-ui.ts';
 import { type BuySearch, assetNotes, buyCostBox, buySearch } from './buy-choice-ui.ts';
 import { parkedBox, portfolioBlock } from './portfolio-ui.ts';
 import { traderBlock } from './trader-ui.ts';
@@ -710,6 +712,7 @@ export class BotsView {
       bot.kind === 'yield' && state.vault ? this.yieldParked(bot, state) : null,
       bot.kind === 'dca' ? this.dcaPlanBlock(bot, state, now) : null,
       bot.kind === 'dca' && bot.basket ? basketBlock(bot, state.parts, state.run) : null,
+      bot.kind === 'dca' ? planSaleBlock(bot, state, this.hooks) : null,
       facts,
       state.done ? null : this.modeBox(bot),
       state.done ? null : limits,
@@ -898,10 +901,10 @@ export class BotsView {
     const facts: string[] = [];
     switch (bot.kind) {
       case 'dca':
-        if (state.spent && state.bought) {
+        if (state.bought && (state.spent || state.spentUsd)) {
           const inSym = tokenLabel(bot, bot.tokenIn);
           const outSym = tokenLabel(bot, bot.tokenOut);
-          facts.push(`Gekauft: ${amountText(state.bought)} ${outSym} für ${amountText(state.spent)} ${inSym}`);
+          facts.push(`Gekauft: ${amountText(state.bought)} ${outSym} für ${state.spent ? `${amountText(state.spent)} ${inSym}` : dollarText(state.spentUsd!)}`);
           if (state.spentUsd) facts.push(`Ø ${priceUsdText(state.spentUsd / state.bought)} je ${outSym}`);
         }
         break;
@@ -1694,35 +1697,41 @@ export class BotsView {
         sellTitle.append('Tauschen', sellSub);
         const priceField = field('Auflösen bei Kurs (in $) oder darunter', priceInput);
         const trailField = field('Abstand unter dem Höchstkurs (%)', trail);
-        // the loss stop: the position's own result, whatever its tokens do
-        const loss = h('input', { type: 'text', inputmode: 'decimal', value: exactInput(guard?.lossPercent ?? 10), 'aria-label': 'Verlust in Prozent', autocomplete: 'off' });
-        const lossChips = h(
-          'div',
-          { class: 'bots-loss-chips' },
-          ...GUARD_LOSS_CHOICES.map((value) =>
-            h('button', { type: 'button', class: 'secondary small', 'aria-label': `Verlust ${value} %`, onclick: () => {
-              loss.value = String(value);
-              showLoss();
-            } }, `${value} %`),
-          ),
-        );
+        // the position's own result, whatever its tokens do: a loss, a gain or either
+        const limitInput = (value: number | undefined, label: string) =>
+          h('input', { type: 'text', inputmode: 'decimal', value: value === undefined ? '' : exactInput(value), placeholder: 'aus', 'aria-label': label, autocomplete: 'off' });
+        const byResult = guard?.trigger === 'loss';
+        const loss = limitInput(byResult ? guard!.lossPercent : 10, 'Verlust in Prozent');
+        const gain = limitInput(byResult ? guard!.gainPercent : undefined, 'Gewinn in Prozent');
+        const limitChips = (input: HTMLInputElement, name: string, choices: number[]) =>
+          h(
+            'div',
+            { class: 'bots-loss-chips' },
+            ...[...choices, undefined].map((value) =>
+              h('button', { type: 'button', class: 'secondary small', 'aria-label': `${name} ${value === undefined ? 'aus' : `${value} %`}`, onclick: () => {
+                input.value = value === undefined ? '' : String(value);
+                showLoss();
+              } }, value === undefined ? 'Aus' : `${value} %`),
+            ),
+          );
         const lossFrom = h(
           'select',
-          { 'aria-label': 'Verlust zählt ab' },
+          { 'aria-label': 'Gewinn und Verlust zählen ab' },
           h('option', { value: 'start', selected: guard?.lossFrom !== 'now' }, 'Ab Beginn der Position'),
           h('option', { value: 'now', selected: guard?.lossFrom === 'now' }, 'Ab jetzt'),
         );
         const lossNow = h('div', { class: 'bots-loss-now' });
-        const lossFields = h('div', { class: 'bots-loss' }, field('Auflösen ab diesem Verlust (%)', loss), lossChips, field('Verlust zählt', lossFrom), lossNow);
+        const lossFields = h('div', { class: 'bots-loss' }, field('Auflösen ab diesem Verlust (%)', loss), limitChips(loss, 'Verlust', GUARD_LOSS_CHOICES), field('Auflösen ab diesem Gewinn (%)', gain), limitChips(gain, 'Gewinn', GUARD_GAIN_CHOICES), field('Gewinn und Verlust zählen', lossFrom), lossNow);
         /** The dollar token everything ends in: the pair's own, or the chain's. */
         const dollarOf = (position: BotPosition | undefined) => (position?.stable !== undefined ? position.tokens[position.stable] : position?.dollar);
         const showLoss = () => {
           const position = current();
           const limit = parseNumber(loss.value);
+          const goal = parseNumber(gain.value);
           const { result } = position ?? {};
           const dollar = dollarOf(position);
           const fromNow = lossFrom.value === 'now';
-          const hit = !fromNow && result !== undefined && limit > 0 && -result.percent >= limit;
+          const hit = fromNow || !result ? undefined : limit > 0 && -result.percent >= limit ? 'verloren' : goal > 0 && result.percent >= goal ? 'gewonnen' : undefined;
           const fee = result && position?.feePercent !== undefined ? (result.value * position.feePercent) / 100 : undefined;
           lossNow.replaceChildren(
             ...[
@@ -1734,7 +1743,11 @@ export class BotsView {
                   )
                 : h('p', { class: 'small warning' }, 'Das Ergebnis dieser Position ist gerade nicht bekannt. Der Schutz wartet, bis es gelesen ist.'),
               limit > 0 && result ? h('p', { class: 'small' }, glue(fromNow ? `Löst auf, wenn ab jetzt etwa ${dollarText((result.value * limit) / 100)} verloren sind.` : `Löst auf, sobald der Verlust ${percentText(limit)} erreicht.`)) : null,
-              hit ? h('p', { class: 'alert warn small' }, 'So viel hat die Position schon verloren: Er würde sofort auflösen. Nimm eine höhere Grenze oder „Ab jetzt“.') : null,
+              goal > 0 && result
+                ? h('p', { class: 'small' }, glue(fromNow ? `Nimmt den Gewinn mit, wenn ab jetzt etwa ${dollarText((result.value * goal) / 100)} dazugekommen sind.` : `Nimmt den Gewinn mit, sobald er ${percentText(goal)} erreicht.`))
+                : null,
+              limit > 0 || goal > 0 ? null : h('p', { class: 'small warning' }, 'Trag einen Verlust, einen Gewinn oder beides ein.'),
+              hit ? h('p', { class: 'alert warn small' }, `So viel hat die Position schon ${hit}: Er würde sofort auflösen. Nimm eine höhere Grenze oder „Ab jetzt“.`) : null,
               h('p', { class: 'small muted' }, 'Zählt alles mit: Kurse, Gebühren, Rewards, jeden Rebalance, Gas und Tauschkosten. Ein- und Auszahlungen zählen nicht als Gewinn oder Verlust. Positionen aus der Zeit vor Version 1.68.0 können beim Beginn ungenau sein; dann nimm „Ab jetzt“.'),
               dollar
                 ? h(
@@ -1747,6 +1760,7 @@ export class BotsView {
           );
         };
         loss.addEventListener('input', showLoss);
+        gain.addEventListener('input', showLoss);
         lossFrom.addEventListener('change', showLoss);
         const otherOf = (position: BotPosition | undefined, token: string) => position?.tokens.find((entry) => entry.address.toLowerCase() !== token.toLowerCase());
         const showPrice = () => {
@@ -1829,11 +1843,12 @@ export class BotsView {
             // (a protection whose position is not read right now keeps what it was set to)
             const zap = dollar?.address ?? (position.stable === undefined ? guard?.zap : undefined);
             if (dollar) labels[dollar.address.toLowerCase()] = dollar.symbol;
-            const lossPercent = typedNumber(loss.value);
+            const lossPercent = loss.value.trim() ? typedNumber(loss.value) : undefined;
+            const gainPercent = gain.value.trim() ? typedNumber(gain.value) : undefined;
             const from = lossFrom.value === 'now' ? 'now' : 'start';
-            if (from === 'start' && position.result && lossPercent > 0 && -position.result.percent >= lossPercent) {
-              throw new Error('So viel hat die Position schon verloren: Er würde sofort auflösen. Bitte eine höhere Grenze oder „Ab jetzt“ wählen.');
-            }
+            const made = from === 'start' ? position.result?.percent : undefined;
+            const already = made === undefined ? undefined : lossPercent! > 0 && -made >= lossPercent! ? 'verloren' : gainPercent! > 0 && made >= gainPercent! ? 'gewonnen' : undefined;
+            if (already) throw new Error(`So viel hat die Position schon ${already}: Er würde sofort auflösen. Bitte eine höhere Grenze oder „Ab jetzt“ wählen.`);
             const falling = position.stable !== undefined ? position.tokens[1 - position.stable]! : (position.tokens.find((entry) => sameToken(entry.address, token)) ?? position.tokens[0]!);
             return {
               ...common(position.chainId),
@@ -1846,7 +1861,8 @@ export class BotsView {
               priceUsd: 0,
               trailPercent: typedNumber(trail.value) || 15,
               sell: position.stable !== undefined,
-              lossPercent,
+              ...(lossPercent !== undefined ? { lossPercent } : {}),
+              ...(gainPercent !== undefined ? { gainPercent } : {}),
               lossFrom: from,
               ...(zap ? { zap } : {}),
             };

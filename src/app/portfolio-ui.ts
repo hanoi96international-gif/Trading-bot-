@@ -32,7 +32,7 @@ import {
 import { PORTFOLIO_CASH_MIN_USD, signedPercent, whenText } from './bot-runner.ts';
 import { closeText, portfolioPlan } from './bot-plan.ts';
 import { curveChart } from './curve-chart.ts';
-import { type Child, compactUsd, h, num, numInput, parseNumber } from './dom.ts';
+import { type Child, compactDollars as compactUsd, h, num, numInput, parseNumber } from './dom.ts';
 import { icon } from './icons.ts';
 import { chainLogoUrl, inlineLogo } from './logos.ts';
 import { planBox, planTime } from './plan-ui.ts';
