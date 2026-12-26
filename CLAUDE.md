@@ -101,7 +101,12 @@ Aufbau in `notes/entwickler.md` („Neu in 2.2.0“). Was nicht im Code steht:
 - **NFTs:** ipfs.io liefert seit dem 21.09.2026 nichts mehr an Programme (deshalb Filebase); Blockscout steht hinter einer Abfrage gegen Programme: nicht umgehen. Server einzelner Sammlungen fragt die App bewusst nie
   (IP und Wallet), dann steht „Bild auf fremder Seite“ da. Ein Explorer sagt nur, was einmal kam; ob es noch da ist, sagt die Chain.
 - **Fund der Probe auf dem virtuellen Handy, den kein Test zeigte:** Arweave leitet ohne „https:“ weiter (`//name.arweave.net/…`), die App folgte dem nicht, also kein Bild von Arweave. Die Tests hatten die Antwort so nachgespielt,
-  wie man sie erwartet. Lehre: Antworten fremder Dienste für Tests abschreiben, nicht ausdenken.
+  wie man sie erwartet. Lehre: Antworten fremder Dienste für Tests abschreiben, nicht ausdenken. Und mit genau den Kopfzeilen fragen, die die App schickt: Auf `Accept: application/json` packt Arweave die Weiterleitung
+  in eine eigene JSON-Antwort (`nft-book.ts` fragt deshalb mit `*/*`).
+- **Der Zufallsklicker fand wieder etwas,** das kein geschriebener Test sah: Im Verlauf einer Solana-Position stand „Fehler“ über „Fehler: …“ (`afterTitle`). Dazu beim Ansehen der Handy-Probe: Bei offenem Browser las ein
+  Vorleseprogramm die App dahinter vor (`Layers.java` ordnet jetzt Seite, Browser und Sperre).
+- **Geprüft am 26.12.2026:** `npm test` 1090, App-Test samt schmalen Ansichten (344, 360, 412) ohne Bildfund, `test:web` 15, `test:guard` 19, `e2e`, `uniswap`, `pancake`, `sushi`, `uniswap-v4`, `algebra` und `e2e:solana` (98) bestanden, Java-Tests, Lint 0,
+  Warnungen 0. Zufallsklicker: zehn Läufe normal, vier schmal, acht mit gestörten Antworten. Am Senden der Positionen hat sich nichts geändert, die Forks liefen deshalb nicht neu.
 - **Virtuelles Handy:** nimmt nur APKs mit dem Wegwerf-Schlüssel (`notes/virtuelles-handy/README.md`) und ist etwa 300-mal langsamer: Ein ✘ kann bloß Zeitablauf sein, dann den Schritt einzeln wiederholen.
 
 ### 2.1.1 (released 26.12.2026, Branch `claude/exciting-clarke-eofqga`, versionCode 107): Durchsicht der ganzen App, APR je Range, Plan der Trader

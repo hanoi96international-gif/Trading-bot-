@@ -282,7 +282,7 @@ Neu in 2.2.0 (Euro): `currency.ts`. Gerechnet und gespeichert wird immer in Doll
 Neu in 2.2.0 (NFTs): `nfts.ts` (ohne Netz: Liste von Routescan lesen, `nftSource` für IPFS, Arweave und Daten in der Chain, `isPosition`, `isLock`, `looksLikeBait`), `nft-book.ts` (`NftBook`: der Explorer nennt nur, was einmal kam;
 ob es noch da ist, sagt die Chain), `nft-ui.ts` (Wand und Seite eines NFT), `solana/nft.ts` und `solana/nft-transfer.ts` (fünf Arten auf Solana, gegen das Mainnet simuliert mit `scripts/solana-nft-check.ts`), `prepareNftSend`
 (`wallet-home.ts`), `sendNft` (`solana-wallet.ts`). Bilder holt der Java-Teil (`/bild?src=`, `Pictures.java`, `Gateways.java`), in der Web-App der Service Worker: nur `ipfs.filebase.io` und `arweave.net` (samt dem einen Sprung zu
-`<datei>.arweave.net`, den Arweave ohne „https:“ schreibt). Server einzelner Sammlungen fragt die App nie (`NftData.elsewhere`): Wer sie betreibt, sähe IP und Wallet. ipfs.io liefert seit dem 21.09.2026 nichts mehr an Programme.
+`<datei>.arweave.net`, den Arweave ohne „https:“ schreibt; in der Web-App `fetchText`). Angaben fragt die App mit `Accept: */*`, sonst schreibt Arweave die Weiterleitung in eine JSON-Antwort. Server einzelner Sammlungen fragt die App nie (`NftData.elsewhere`): Wer sie betreibt, sähe IP und Wallet. ipfs.io liefert seit dem 21.09.2026 nichts mehr an Programme.
 `numbers.ts` `tokenText`: die eine Schreibweise für Token-Mengen (ganze Einheiten nie gerundet). `wallet-home.ts` `mostText`: „höchstens … ETH“ bzw. „weniger als 0,000001 ETH“.
 Tests dazu: `nfts`, `nft-book`, `nft-send`, `solana-nft`, `browser-tabs`, `currency`, `plan-book`, `GatewaysTest`, `HostsTest`; im App-Test `e2e/MockNfts.sol` (OpenZeppelin).
 

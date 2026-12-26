@@ -287,6 +287,37 @@ assert.deepEqual(
 assert.equal(pools[0].extra, undefined, 'nur die Felder der Finder');
 ok('DefiLlama-Liste: wie Yields.java gefiltert (kleine Pools und Märkte ohne Zins raus)');
 
+// Arweave sends a file's data on to a name under its own: followed there, to nowhere else, and for no other host
+const hops: unknown[] = await page.evaluate(async () => {
+  const w = window as any;
+  const [realFetch, realAnswer] = [w.fetch, w.__aeroHttp];
+  const out: unknown[] = [];
+  const cases = [
+    ['https://arweave.net/abc', 'https://name.arweave.net/abc'],
+    ['https://arweave.net/abc', 'https://evil.example/abc'],
+    ['https://ipfs.filebase.io/ipfs/abc', ''],
+  ];
+  for (const [url, to] of cases) {
+    out.push(
+      await new Promise((resolve) => {
+        let mode = '';
+        w.fetch = async (_: string, init: RequestInit) => {
+          mode = `${init.redirect} ${(init.headers as Record<string, string>).accept}`;
+          const response = new Response('{"name":"Eins"}');
+          Object.defineProperties(response, { url: { value: to || url }, redirected: { value: Boolean(to) } });
+          return response;
+        };
+        w.__aeroHttp = (_: number, status: number, body: string | null) => resolve([mode, status, body]);
+        w.AeroNative.httpRequest(987654, 'GET', url, '', '{"accept":"*/*"}', 5000);
+      }),
+    );
+  }
+  [w.fetch, w.__aeroHttp] = [realFetch, realAnswer];
+  return out;
+});
+assert.deepEqual(hops, [['follow */*', 200, '{"name":"Eins"}'], ['follow */*', 0, null], ['error */*', 200, '{"name":"Eins"}']], 'Weiterleitung von Arweave');
+ok('Angaben über Arweave: Weiterleitung nur zu einem Namen unter arweave.net');
+
 // ------------------------------------------------------------------ settings: background as on the iPhone
 await page.locator('.open-einstellungen').click();
 await page.getByText('Bot und Benachrichtigungen').waitFor();

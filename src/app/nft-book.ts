@@ -301,11 +301,12 @@ export class NftBook {
     if (source.kind === 'foreign') return { ...listed, elsewhere: source.host };
     if (source.kind === 'data') return /^image\//.test(source.type) ? { ...listed, image: source.url } : { ...listed, ...parseNftData(source.body) };
     if (!this.hooks.request) return listed;
-    let response = await this.hooks.request({ method: 'GET', url: source.url }, TIMEOUT_MS);
-    // (Arweave sends a file to a name of its own; the Java side follows no such hint by itself, the reader names it)
+    // (asked for JSON, Arweave writes where the file lies into its answer instead of sending on: 26.12.2026)
+    const ask = { method: 'GET' as const, url: source.url, headers: { accept: '*/*' } };
+    let response = await this.hooks.request(ask, TIMEOUT_MS);
     if (response.status === 429) {
       await sleep(BUSY_MS);
-      response = await this.hooks.request({ method: 'GET', url: source.url }, TIMEOUT_MS);
+      response = await this.hooks.request(ask, TIMEOUT_MS);
     }
     if (response.status !== 200) throw new NftError(`HTTP ${response.status}`);
     // some contracts name the picture itself

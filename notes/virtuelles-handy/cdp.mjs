@@ -1,7 +1,9 @@
 // Looks into the pages of an app on the virtual phone (their page core offers the developer view on a test system).
 import { createRequire } from 'node:module'; import { execFileSync } from 'node:child_process';
 const S = '/tmp/claude-0/s/468608137354/scratchpad'; const ADB = S + '/emu/sdk/platform-tools/adb';
-export const adb = (...a) => execFileSync(ADB, ['-s', 'emulator-5582', ...a], { encoding: 'utf8', timeout: 60000 });
+/** (more patience while other tests share the machine) */
+const WEILE = Number(process.env.WEILE ?? 1);
+export const adb = (...a) => execFileSync(ADB, ['-s', 'emulator-5582', ...a], { encoding: 'utf8', timeout: 60000 * WEILE });
 export async function pages(pkg, port = 9333) {
   const pid = adb('shell', 'pidof', pkg).trim().split(' ')[0]; if (!pid) throw new Error('App läuft nicht');
   adb('forward', `tcp:${port}`, `localabstract:webview_devtools_remote_${pid}`);
@@ -17,5 +19,5 @@ export function talk(page) {
   });
 }
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-export async function until(what, test, seconds = 40) { const end = Date.now() + seconds * 1000; let last; while (Date.now() < end) { try { const v = await test(); if (v) return v; } catch (e) { last = e; } await sleep(700); } throw new Error('Zeit um: ' + what + (last ? ' (' + last.message.split('\n')[0] + ')' : '')); }
+export async function until(what, test, seconds = 40) { const end = Date.now() + seconds * WEILE * 1000; let last; while (Date.now() < end) { try { const v = await test(); if (v) return v; } catch (e) { last = e; } await sleep(700); } throw new Error('Zeit um: ' + what + (last ? ' (' + last.message.split('\n')[0] + ')' : '')); }
 export const app = async (pkg) => talk(await until('App-Seite', async () => (await pages(pkg)).find((p) => /appassets|index\.html|androidplatform/.test(p.url)), 50));

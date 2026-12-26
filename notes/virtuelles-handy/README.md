@@ -65,6 +65,15 @@ Gewinnanzeige sind da, nach einem Neustart ebenso. Alle Seiten offen (Positionen
 - Token eines Bots sind Adressen als Text, keine Objekte. Einen falsch angelegten Bot lässt die App weg, ohne etwas zu sagen; das Skript hatte ihn deshalb bis hierher nie geprüft.
 - Nach einer Stunde braucht jede Frage an die Seite über eine Minute. Ob die neue Fassung mehr rechnet, misst man am Rechner (`Performance.getMetrics`, 20 Sekunden je Seite, alte und neue Fassung), nicht hier.
 
+**26.12.2026, Browser und Bilder von 2.2.0** (dasselbe Android 14, `browser-tabs.mjs`): Minimieren und Wiederkommen ohne neues Laden (Text, Scrollstand und Zähler der Seite bleiben), Zurück-Taste, neuer Tab aus einem Link,
+Tab-Liste, Suche auf der Seite, Schriftgröße, Desktop-Ansicht, Ziehen zum Neuladen, höchstens vier wache Seiten, Aufwachen eines geschlafenen Tabs, Schließen, Bilder von NFTs. Alles bestanden, kein Fehler im Protokoll.
+Dabei gefunden und behoben: (1) Arweave leitet ohne „https:“ weiter, die App folgte dem nicht; (2) bei offenem Browser war die App dahinter für ein Vorleseprogramm erreichbar (`Layers.java`); (3) wer Arweave nach JSON
+fragt, bekommt die Weiterleitung als eigene JSON-Antwort ohne Kopfzeile: Angaben über Arweave fehlten, in der Web-App ebenso.
+Gelernt: Es nimmt nur APKs mit dem Schlüssel der installierten Fassung, sonst `INSTALL_FAILED_UPDATE_INCOMPATIBLE`; für Proben mit einem eigenen Wegwerf-Schlüssel signieren (`apksigner sign --ks …`), nie mit dem echten. Der erste
+Start der App braucht rund 240 s, ein Bild 110 s, die Suche 10 min: ein ✘ zuerst einzeln wiederholen. `<name>.arweave.net` ist aus der Cloud nicht erreichbar, `server.mjs` kann solche Namen mit einem eigenen Zertifikat selbst beantworten.
+**Bilder laden nebeneinander** (`stau`): Acht langsame Bilder brauchten zusammen so lang wie eines, Bilder daneben waren vorher da. Der erste Versuch maß nichts, weil das „langsame“ Bild schon im Bildspeicher der App lag: vor
+jeder Messung des Ladens `cache/bilder` leeren (`adb root`). `browser-tabs.mjs` braucht `server-arweave.mjs` (spielt die Namen unter arweave.net mit eigenem Zertifikat) und in `cdp.mjs` `WEILE` (alle Fristen mal so viel).
+
 ## Nur dort gefunden
 
 - Die Namen besuchter Seiten blieben nach dem Schließen des Browsers in „Session Storage“ stehen.
@@ -74,8 +83,3 @@ Gewinnanzeige sind da, nach einem Neustart ebenso. Alle Seiten offen (Positionen
 - Ein Eintrag, der sich nicht zeichnen lässt, leerte die ganze App.
 - Das Fenster zum Signieren nannte bei EVM weder Seite noch Konto.
 - Die Positionssuche zeichnete beim Start die ganze Seite über zwanzigmal neu.
-
-**26.12.2026, Browser und Bilder von 2.2.0** (dasselbe Android 14, `browser-tabs.mjs`): Minimieren und Wiederkommen ohne neues Laden (Text, Scrollstand und Zähler der Seite bleiben), Zurück-Taste, neuer Tab aus einem Link,
-Tab-Liste, Suche auf der Seite. Dabei gefunden: (1) Arweave leitet ohne „https:“ weiter, die App folgte dem nicht; (2) bei offenem Browser war die App dahinter für ein Vorleseprogramm erreichbar (`Layers.java`).
-Gelernt: Es nimmt nur APKs mit dem Schlüssel der installierten Fassung, sonst `INSTALL_FAILED_UPDATE_INCOMPATIBLE`; für Proben mit einem eigenen Wegwerf-Schlüssel signieren (`apksigner sign --ks …`), nie mit dem echten. Der erste
-Start der App braucht rund 240 s, ein Bild 110 s, die Suche 10 min: ein ✘ zuerst einzeln wiederholen. `<name>.arweave.net` ist aus der Cloud nicht erreichbar, `server.mjs` kann solche Namen mit einem eigenen Zertifikat selbst beantworten.

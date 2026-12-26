@@ -121,7 +121,8 @@ final class Http {
                 connection.setConnectTimeout(Math.max(1000, Math.min(timeoutMs, 15_000)));
                 connection.setReadTimeout(Math.max(1000, timeoutMs));
                 connection.setInstanceFollowRedirects(false);
-                connection.setRequestProperty("Accept", "application/json");
+                // (for "application/json" Arweave would wrap the file in an answer of its own)
+                connection.setRequestProperty("Accept", "*/*");
                 connection.setRequestProperty("User-Agent", "AeroBot");
                 status = connection.getResponseCode();
             }

@@ -35,6 +35,8 @@ function world() {
     node: true,
     explorer: 200 as number,
     asked: [] as string[],
+    /** What the last file was asked for as. */
+    accept: undefined as string | undefined,
     files: new Map<string, string>([[`https://ipfs.filebase.io/ipfs/${FOLDER}/1`, JSON.stringify({ name: 'Minka', image: `ipfs://${FOLDER}/1.png` })]]),
   };
   const call = (to: string, data: string): string | undefined => {
@@ -69,8 +71,9 @@ function world() {
       storage: { get: (key: string) => kept.get(key), set: (key: string, value: string) => void kept.set(key, value) } as never,
       chains: () => ['8453', '4663'],
       changed: () => undefined,
-      request: async ({ url }) => {
+      request: async ({ url, headers }) => {
         state.asked.push(url);
+        if (url.startsWith('https://ipfs.')) state.accept = headers?.accept;
         if (url.startsWith('https://ipfs.')) return state.files.has(url) ? { status: 200, body: state.files.get(url)! } : { status: 504, body: '' };
         if (state.explorer !== 200) return { status: state.explorer, body: '' };
         if (url.includes('/evm/4663/')) return { status: 404, body: 'chain not found' };
@@ -130,6 +133,7 @@ test('Daten eines NFTs: über das Gateway, einmal; auf fremder Seite wird nicht 
   assert.equal(nftTitle(cat!, data), 'Minka');
   assert.equal(data.image, `ipfs://${FOLDER}/1.png`);
   assert.equal(state.asked.filter((url) => url.includes('ipfs')).length, 1);
+  assert.equal(state.accept, '*/*', 'für „application/json“ packt Arweave die Weiterleitung in eine eigene Antwort');
   const foreign = await book.look(card!, wallet);
   assert.equal(foreign.elsewhere, 'cards.example.org');
   assert.ok(!state.asked.some((url) => url.includes('cards.example.org')));

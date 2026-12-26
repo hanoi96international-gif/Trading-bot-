@@ -410,7 +410,10 @@ async function fetchText(url: string, init: RequestInit, timeoutMs: number): Pro
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch(url, { ...init, signal: controller.signal, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' });
+    // (only Arweave may send on, to a file's own name under its own: Gateways.hop)
+    const redirect = new URL(url).hostname === 'arweave.net' ? 'follow' : 'error';
+    const response = await fetch(url, { ...init, signal: controller.signal, credentials: 'omit', redirect, referrerPolicy: 'no-referrer' });
+    if (response.redirected && !/^https:\/\/[^/:@]+\.arweave\.net\//.test(response.url)) throw new Error('unerwartete Weiterleitung');
     return { status: response.status, body: await response.text() };
   } catch (error) {
     if (controller.signal.aborted) throw new Error('Zeitüberschreitung');
