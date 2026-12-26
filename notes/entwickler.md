@@ -283,6 +283,8 @@ getrennt davon), höchstens 45 Sekunden; ein unterschriebener Tausch wartet nie.
 `scripts/token-logos.ts`): Bilder der Token, die keine andere Quelle der App hat; `warmSolana` (`ui.ts`) fragt fehlende Logos und Kurse der gezeigten Solana-Pools nach. Die Anleitung steht seitdem nach Themen in `anleitung/`.
 `VaultInfo.cost` (`vault-trader.ts`, `readCost`): was ein ERC-4626-Vault beim Einzahlen und Abheben behält, aus seinen eigenen Previews (`previewDeposit` gegen `convertToShares`, `previewRedeem` gegen `convertToAssets`);
 `vaultCostBox` (`hook-fee-ui.ts`) zeigt es im Formular, `tooDear` (`bot-runner.ts`) hält Zins-Optimierer und Portfolio-Trader ab 0,1 % davon fern.
+`bot-plan.ts` (`portfolioPlan`, `traderPlan`) und `plan-ui.ts`: der Kasten „Plan“ der beiden Trader. Die Kurse kommen aus `closeForAverages` und `closeToLose` (`trading/portfolio.ts`): der nächste Tagesschluss, ab dem ein Durchschnitt
+mehr bzw. weniger zählt (der Schluss steckt selbst im Durchschnitt; gegen die Regel geprüft an 1.262 Fällen). Gespeichert in `CoinSignal.next`/`lose` und `CycleState.plan`; fehlen sie nach dem Update, rechnet der Bot beim nächsten Durchlauf neu.
 
 Neu in 2.1.0 (Design): Die Oberfläche hat fünf Reiter (`TABS` in `ui.ts`); DEXe, Verlauf und Optionen sind Seiten darin (`PAGES`, `finderPage`, `returnTo`). `position-card.ts`: gemeinsame Teile der Positionskarte für EVM
 und Solana (`positionHead`, `rangeBar`, `positionStats`, `summaryRow`), `moreSection` („Mehr“: gebaut erst beim Öffnen, offen über das Neuzeichnen hinweg) und `headButton` (Zeilen zum Aufklappen bei Pools, Vaults und Fonds).

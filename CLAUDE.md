@@ -113,6 +113,10 @@ Aufbau in `notes/entwickler.md` („Neu nach 2.1.0“). Gefunden und behoben, wa
   Lehre: Ein Skript, das eine Datei erzeugt und sie zugleich über die App liest, hält beim zweiten Lauf alles für vorhanden und schreibt sie leer. Das alte Ergebnis immer übernehmen und bei deutlich weniger Einträgen abbrechen.
 - **Vaults behielten unbemerkt Geld ein** (7 von 194, alle IPOR, bis 2,5 % rein und raus): Die Fork-Probe hatte es seit Monaten in ihrer Ausgabe stehen („eingezahlt 0,05, zurück 0,04925“) und meldete ✔. Lehre: Beträge in den Ergebnissen lesen,
   nicht nur die Häkchen. Jetzt `VaultInfo.cost`: große Anzeige im Formular, die Bots lassen solche Vaults aus.
+- **„Lern bot und Portfolio bot haben … kaum oder gar keine trades gemacht“ (Nutzer, 26.12.2026):** kein Fehler. Mit echten Tageskerzen und dem ganzen Ablauf (`BotRunner`, auch mit tagelang schlafendem Handy) nachgespielt: Bitcoin unter allen
+  drei Schnitten seit 13.11., der Lern-Trader durfte nicht kaufen, der Portfolio-Trader kaufte zweimal klein. Die Karte sagte es nur nicht. Darauf der Nutzer: „Es muss gerade bei den bots eine Strategie bzw. Ein Plan vorliegen“, daher der
+  Kasten „Plan“ (`bot-plan.ts`). Jeder neue Bot, der wartet, sagt, worauf (Kurs, Datum), nicht nur, dass er wartet.
+- Dabei gefunden: Der Portfolio-Trader übersprang einen Vault für immer statt einen Tag (`state.skip` wurde nur beim Zins-Optimierer aufgeräumt), und auf dem Papier zählten Zinsen von Vaults, die er mit echtem Geld auslässt.
 - **KyberSwap auf Kopien einer Chain** nur über echte Pools (`e2e/fork-aggregator.ts`): Preise von Market-Makern gelten einen Block lang, auf der Kopie scheitern sie, an der echten Chain gingen 13 von 13 durch.
 - **Geprüft am 26.12.2026:** `npm test` 1026, `test:app` 130 ✔ und 188 schmale Ansichten, `test:web` 15, `test:guard` 19, `e2e` 40, `uniswap`/`pancake`/`sushi` je 11, `uniswap-v4` 15, `algebra` 2, `e2e:solana` 98, 13 Java-Tests, Lint 0,
   Warnungen 0. Zufallsklicker: vier Läufe normal, vier schmal, sechs mit gestörten Antworten, 207 beschädigte Speicher-Einträge, je ohne Fehler der App. Nicht gelaufen: Forks (am Senden änderte sich nichts), Update-Probe auf dem

@@ -255,6 +255,11 @@ Du weist ihm ein Budget zu, er verteilt es selbst auf die gewählten Coins und C
   sein Tagesschluss über seinen Durchschnitten von 40, 80 und 160 Tagen liegt (über allen dreien: der ganze Anteil,
   über zweien: zwei Drittel, unter allen: nichts, das Geld bleibt in Stablecoins). „Ruhig“ nimmt weniger von Coins,
   die stark schwanken. Kleine Abweichungen (unter einem Viertel des gleichen Anteils) lässt er, das spart Gebühren.
+- **Plan (ab 2.1.1):** Oben auf seiner Seite steht, was er gerade tut („Abwarten: Alle 9 Coins sind im Abwärtstrend, das Geld bleibt in Dollar“), bei welchem Tagesschluss er welchen Coin für wie viel
+  kauft, wann er verkauft, was das freie Geld bis dahin bringt und wann er das nächste Mal rechnet. Die Kurse gelten genau für den nächsten Tagesschluss und danach ungefähr (die Durchschnitte wandern mit).
+  Käufe unter 10 $ lässt er aus; die Karte nennt dann den Coin und den Grund.
+- **Wochen ohne Trade sind normal.** Er rechnet einmal am Tag und handelt nur, wenn ein Trend dreht. Beispiel mit echten Kursen (9 Coins, 1.000 $, „Normal“): bis zum 14.11.2026 verkaufte er alles, danach
+  kaufte er bis zum 26.12.2026 nur zweimal (HYPE und AAVE). Wer die 9 Coins stattdessen seit dem 13.11. gehalten hätte, lag 18 % im Minus; den Anstieg von 8 % seit dem 11.12. hat er dafür fast ganz verpasst.
 - **Risiko jederzeit wechseln (ab 1.66.0):** „Ruhig“ und „Normal“ stehen nebeneinander auf seiner Karte, jedes mit
   Ergebnis und größtem Rückgang im Rückblick deiner Coins. Antippen fragt nach und nennt dabei, wie viel er heute mit
   jedem in Coins halten will, wie tief beide mit dem Absturz von 2022 fielen und ob dein Not-Stopp davor zuschlägt. Der
@@ -441,6 +446,8 @@ Der Lern-Trader ist neu gebaut. Er rät nicht mehr, welches Muster gleich klappt
   Trade dann auf dem Papier). „Stand“ auf der Karte sagt, worauf er gerade wartet.
 - **Rechnet** einmal am Tag nach dem Tagesschluss, den Notstopp prüft er bei jedem Durchlauf. Level, Budget, Limits und Modi wie bisher; echtes Geld ab Level Trader, ohne
   Wartezeit auf eigene Trades (die Regel ist nicht aus Hunderten ausgesucht).
+- **Plan (ab 2.1.1):** Oben auf seiner Seite steht, ob er abwartet oder dabei ist und bei welchem Tagesschluss von Coin und Bitcoin er kauft bzw. verkauft. Er handelt selten: bei großen Coins etwa drei Käufe
+  im Jahr. Mit den alten „bekannten Einstiegen“ handelt er oft gar nicht, weil keiner nach Kosten etwas bringt; dann sagt der Plan das und bietet das Umstellen an.
 - **Bots von früher** laufen unverändert weiter. „Umstellen“ auf der Karte beginnt ein neues Buch nach Marktzyklen; hält der Bot noch Token aus einem echten Trade,
   verkauft er sie zuerst.
 

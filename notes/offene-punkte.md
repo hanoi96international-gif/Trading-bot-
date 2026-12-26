@@ -1,4 +1,4 @@
-# Offene Punkte (Stand 26.12.2026 07:35 UTC, nach 2.1.0, 2.1.1 in Arbeit)
+# Offene Punkte (Stand 26.12.2026 10:30 UTC, nach 2.1.0, 2.1.1 in Arbeit)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
@@ -16,9 +16,13 @@ Erledigt:
 - README geteilt: Anleitung in `anleitung/`, Aufbau in `notes/entwickler.md`. Fremdes Python-Paket entfernt.
 - An echten Diensten noch einmal bestanden: `check:hyperliquid`, `check:privat`, `fork:relay` (beide Richtungen), `fork:rebalance`, `fork:merkl`, `fork:aggregator`. Thena-Bonus: 33 Pools gelesen, keiner zahlt einen.
 
+- **Bots** (Nutzer: „Der lern bot und der Portfolio bot haben im tesmodus seit Tagen kaum oder gar keine trades gemacht / Ist das so gewollt?“, „Es muss gerade bei den bots eine Strategie bzw. Ein Plan vorliegen“): kein Fehler, der
+  Markt steht seit dem 13.11.2026 unter allen Durchschnitten. Oben auf der Seite beider Trader steht jetzt ein „Plan“ mit den Kursen für Kauf und Verkauf; aufs Handy kommt er mit 2.1.1.
+- **Vaults, die Geld einbehalten** (7 von 194 gemessen, bis 2,5 % rein und raus): Kosten stehen groß im Formular, die Bots lassen sie aus.
+- Kopien der Chains: `fork:vaults`, `fork:anlegen` (8453, 56, 137, 43114, 130), `e2e:uniswap-v4-fork`, `e2e:hook-fork`, `e2e:pharaoh-fork` und `e2e:integral-fork` (43114 und 56) bestanden, alle mit `FORK_DEAL=1`.
+
 Noch zu tun, ohne den Nutzer (in dieser Reihenfolge):
-1. Kopien der Chains zu Ende laufen lassen: `fork:vaults`, `fork:anlegen` (56, 137, 130, 4663, 43114, 8453), danach `e2e:uniswap-v4-fork`, `e2e:hook-fork`, `e2e:pharaoh-fork`, `e2e:integral-fork` (43114 und 56). Sie laden jeden Speicherplatz
-   einzeln und brauchen je Chain über 10 min.
+1. `fork:anlegen` auf Robinhood (4663): Der öffentliche Knoten brach zweimal mitten in der Probe ab.
 2. Update-Probe 2.1.0 → 2.1.1 auf dem virtuellen Android 14 (`notes/virtuelles-handy/README.md`).
 3. **Alle Tests auf dem endgültigen Stand wiederholen.** Seit den Änderungen oben liefen nur `npm test` (1034 bestanden) und `tsc`; `test:app`, `test:web`, `test:guard`, alle `e2e` und Gradle mit Lint noch nicht.
 4. APR-Prüfung über einen ganzen Tag: erste Messung vom 26.12.2026 07:15 UTC in `notes/apr-pruefung/tag-26-12/buch.json.gz` (242 Pools). Der Vergleich ist für den 27.12.2026 07:16 UTC eingeplant (`buecher.ts vergleichen`), danach die Datei wieder entfernen.
