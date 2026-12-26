@@ -88,5 +88,6 @@ export const TOKEN_LOGO_PATHS: Readonly<Record<string, string>> = {
   '8453:0xc52aedec3374422d7510e294cfaa90799595cba3': '102173622/large/image2.png',
   '8453:0xef8a84eb92afd22a115d5e81b2c3c605b866f044': '36839/large/logo.png',
   '42161:0x54bdbf3ce36f451ec61493236b8e6213ac87c0f6': '34052/large/Radpie_token_3_2.png',
+  '42161:0x66ba30d5d7c66afd4ed41c3498ec9e20a03a1368': '21379/thumb/bUkl8AZ4vHxogFQ.png',
   '42161:0x9500ba777560daf9d3ab148ea1cf1ed39df9ebdb': '37507/large/STYLE_Icon_200x200.png',
 };
