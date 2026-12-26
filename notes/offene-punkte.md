@@ -1,4 +1,4 @@
-# Offene Punkte (Stand 26.12.2026 13:00 UTC, nach 2.1.0, 2.1.1 in Arbeit)
+# Offene Punkte (Stand 26.12.2026 15:10 UTC, released ist 2.1.0, 2.1.1 liegt fertig auf dem Branch)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
@@ -24,14 +24,16 @@ Erledigt:
   „Die DEX soll auf individuell ausgewählt werden nicht nur blockchain“): APR je Range auf jeder Zeile und auf den Range-Tasten beim Anlegen, Chain und DEX als zwei Auswahlfelder, dazu die Liste in `notes/design-2.1/README.md`.
 - **Orcas eigene Warnung** (etwa jeder zwölfte größere Orca-Pool) steht auf der Karte, statt „APR je Range gerade nicht lesbar“; angelegt wird dort nicht mehr.
 
-- **Update-Probe 2.1.0 → 2.1.1** auf dem virtuellen Android 14 bestanden (`notes/virtuelles-handy/README.md`). Alle Tests auf dem letzten Stand bestanden, Zahlen in CLAUDE.md („Nach 2.1.0“).
+- **Update-Probe 2.1.0 → 2.1.1** auf dem virtuellen Android 14 bestanden (`notes/virtuelles-handy/README.md`). Alle Tests bestanden, Zahlen in CLAUDE.md („Nach 2.1.0“).
 
 Noch zu tun, ohne den Nutzer:
 1. APR-Prüfung über einen ganzen Tag: erste Messung vom 26.12.2026 07:15 UTC in `notes/apr-pruefung/tag-26-12/buch.json.gz` (242 Pools). Der Vergleich ist für den 27.12.2026 07:16 UTC eingeplant (`buecher.ts vergleichen`), danach die Datei wieder entfernen.
+2. Zufallsklicker auf dem letzten Stand: normal fünf Läufe ohne Fund; schmal und mit gestörten Antworten lief am 26.12.2026 um 15:10 UTC noch, beschädigte Speicher-Einträge fehlen noch (`e2e/suche/README.md`; vor dem Umbau der Pool-Zeilen
+   waren alle vier ohne Fund).
 
 Wartet auf den Nutzer:
-2. **Release 2.1.1:** Versionsnummer steht (`versionCode` 107), es fehlen `aero-bot-release.jks` und `keystore.properties`.
-3. **iOS-App:** die zwei Entscheidungen aus `notes/ios-app/README.md`: Wo läuft der Bot rund um die Uhr, und Apple Developer Program (99 $ im Jahr) ja oder nein.
+3. **Release 2.1.1:** Versionsnummer steht (`versionCode` 107), es fehlen `aero-bot-release.jks` und `keystore.properties`.
+4. **iOS-App:** die zwei Entscheidungen aus `notes/ios-app/README.md`: Wo läuft der Bot rund um die Uhr, und Apple Developer Program (99 $ im Jahr) ja oder nein.
 
 **Version 2.0** ist seit dem 25.12.2026 veröffentlicht („Direkt Release aber erst wenn alles funktioniert und die Tests alle sauber sind und keine Fehler mehr gefunden werden“). Was gebaut, geprüft und gefunden
 wurde: `notes/version-2.0.md`.
@@ -66,6 +68,8 @@ Alle Schritte zum Mitmachen: `notes/anleitung-nutzer.md`.
 
 Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Kopien der Chains.
 
+- **Neu in 2.1.1 (nach dem Release):** (1) Finden: Steht die APR je Range auf jeder Zeile, und wirkt die Auswahl nach Chain und DEX? (2) Lern-Trader und Portfolio-Trader öffnen: Oben steht der „Plan“ mit den Kursen für den nächsten
+  Kauf. Steht dort „Umstellen“, handelt der Lern-Trader noch nach dem alten Muster und fast nie.
 - **Neu in 2.1.0:** (1) Stimmt auf der Übersicht jeder Token und jede Position noch, und steht derselbe Coin auf mehreren Chains in einer Zeile? (2) Reiter Bots: Steht bei jedem Bot die richtige Gruppe („Mit echtem
   Geld“ oder „Ohne echtes Geld“)? Sagt einer „Aus, hält aber noch …“? (3) Fehlt etwas, das früher ohne Antippen zu sehen war? Dann kommt es zurück.
 - **Neu in 2.0.1:** (1) **Bots ansehen:** Stand in einem Sparplan, einer Kurs-Order oder bei „Bleibt im Wallet“ ein Betrag mit genau drei Nachkommastellen (zum Beispiel 0,125)? Bis 2.0.0 las der Bot ihn
