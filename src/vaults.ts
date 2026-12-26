@@ -81,11 +81,6 @@ const PROTOCOLS: Record<string, Protocol> = {
   'pendle-v2': { name: 'Pendle', kind: 'fixed' },
 };
 
-/** Name of a vault protocol for people (also for slugs not in the list). */
-export function vaultProtocolName(project: string): string {
-  return PROTOCOLS[project]?.name ?? project;
-}
-
 export interface FinderVault {
   /** DefiLlama's id (also of its details: link and address). */
   id: string;

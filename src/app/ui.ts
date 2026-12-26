@@ -52,7 +52,9 @@ import {
   isSpike,
   meanDistorted,
   meteoraBinStep,
+  poolMetaText,
   poolTags,
+  poolVenue,
   hourApr,
   rangeApr,
   rankPools,
@@ -97,6 +99,7 @@ import {
   append,
   clear,
   clock,
+  compactUsd,
   dateTime,
   glue,
   h,
@@ -115,9 +118,9 @@ import {
 } from './dom.ts';
 import { shownStatus } from './dollar-view.ts';
 import { later, stages } from './stages.ts';
-import type { Engine, EngineStatus, FoundPosition, LogBuffer, LogEntry, PositionPayout, SlotStatus } from './engine.ts';
+import { type Engine, type EngineStatus, type FoundPosition, type LogBuffer, type LogEntry, type PositionPayout, type SlotStatus, isGone } from './engine.ts';
 import { ZAP_MAX_LOSS_PERCENT, ZapQueue } from './zap.ts';
-import { countedBefore, emptiedWarning, isOffMarket, marketGap, offMarketWarning, poolLook } from '../pool-health.ts';
+import { countedBefore, dollars, emptiedWarning, isOffMarket, marketGap, offMarketWarning, poolLook } from '../pool-health.ts';
 import { MerklRewardsBook } from './merkl-rewards.ts';
 import { MerklView } from './merkl-ui.ts';
 import { MERKL_DISTRIBUTOR } from '../merkl.ts';
@@ -245,8 +248,8 @@ function bigPercent(value: number | undefined): string {
 function checkText(pool: FinderPool, source: string): string {
   const check = pool.check!;
   const parts = [
-    check.countedUsd !== pool.tvlUsd ? `Im Pool liegen jetzt ${money(pool.tvlUsd)} statt ${money(check.countedUsd)}` : '',
-    check.countedVolumeUsd !== undefined ? `in 24 Stunden wurden ${money(pool.volumeUsd1d ?? 0)} gehandelt statt ${money(check.countedVolumeUsd)}` : '',
+    check.countedUsd !== pool.tvlUsd ? `Im Pool liegen jetzt ${dollars(pool.tvlUsd)} statt ${dollars(check.countedUsd)}` : '',
+    check.countedVolumeUsd !== undefined ? `in 24 Stunden wurden ${dollars(pool.volumeUsd1d ?? 0)} gehandelt statt ${dollars(check.countedVolumeUsd)}` : '',
   ].filter(Boolean);
   return `Nachgeprüft: ${parts.join(', ') || 'Der Pool nimmt jetzt eine andere Gebühr'}. ${source} nennt ${percent(check.countedApy)}.`;
 }
@@ -436,7 +439,7 @@ const MONEY_HIDDEN_MS = 10 * 60_000;
 const LOAD_RETRY_MS = 15_000;
 /** Entries of "Zuletzt" on the overview. */
 const RECENT_SHOWN = 4;
-const PNL_SHORT: Record<string, string> = { '1 Tag': '1T', '1 Woche': '1W', '1 Monat': '1M', '1 Jahr': '1J', Gesamt: 'Gesamt' };
+const PNL_SHORT: Record<string, string> = { '1 Tag': '24 h', '1 Woche': '7 T', '1 Monat': '30 T', '1 Jahr': '1 J', Gesamt: 'Alles' };
 /** Start of the warning before something stops an open rebalance or compound; the caller says until when. */
 const OPEN_OPERATION_WARNING =
   'Gerade läuft ein Rebalance oder Compound. Er bleibt dann an dieser Stelle stehen: schon abgezogene Token liegen im Wallet,';
@@ -1337,10 +1340,10 @@ export class AppUi {
     const problems: string[] = [];
     let [inRange, outOfRange] = [0, 0];
     for (const slot of status.slots) {
-      for (const entry of slot.bot?.history ?? []) if (entry.at > since) count(names[entry.kind] ?? entry.kind);
+      for (const entry of slot.history) if (entry.at > since) count(names[entry.kind] ?? entry.kind);
       const view = slot.bot?.position;
       if (view) view.inRange ? inRange++ : outOfRange++;
-      const label = `${slot.bot?.pair ?? slot.label} (${slot.chainName})`;
+      const label = `${pairName(slot)} (${slot.chainName})`;
       const reason = slot.bot?.rebalance?.retryReason ?? slot.bot?.paused ?? slot.lastError;
       if (reason) problems.push(`${label}: ${reason}`);
     }
@@ -1644,7 +1647,7 @@ export class AppUi {
         this.hooks.log.push(
           'info',
           undefined,
-          `Suche nach Positionen der Wallet: ${failed.join(', ')} nicht erreichbar. ${added.length ? 'Positionen dort später über „Positionen der Wallet suchen“ holen.' : 'Die App sucht beim nächsten Start noch einmal.'}`,
+          `Suche nach Positionen der Wallet: ${failed.join(', ')} nicht erreichbar. ${added.length ? 'Positionen dort später im Reiter Positionen über „Anlegen“ → „In der Wallet suchen“ holen.' : 'Die App sucht beim nächsten Start noch einmal.'}`,
         );
       }
       this.hooks.log.flush();
@@ -1761,11 +1764,23 @@ export class AppUi {
     // (on every page of the app; it holds itself back to every few minutes)
     void this.lookForMoney();
     this.settleAll();
+    this.keepFresh();
     // the bot's rounds do it in the background; without them while the app is open
     if (!this.hooks.settings.running) void this.pegWatch.run().catch(() => undefined);
     const last = engine.lastRead;
     if (last !== undefined && Date.now() - last < maxAgeMs) return;
     this.hooks.checkNow();
+  }
+
+  /**
+   * What a page asks for while it is drawn is asked for in between too: a page on which nothing changes is not drawn
+   * again, and an answer that failed once would stay away for good (each reading holds back until it is due).
+   */
+  private keepFresh(): void {
+    if (this.tab === 'start' || this.tab === 'swap') this.loadBalances();
+    if (this.tab === 'start' || this.tab === 'positionen' || this.tab === 'swap') this.solanaView.keepFresh();
+    if (this.tab === 'start' || (this.tab === 'swap' && this.swapMode === 'hypercore')) this.hyperCore.refresh();
+    if (this.tab === 'start' || (this.tab === 'pools' && this.finderMode === 'vaults')) this.vaultView.holdings();
   }
 
   /**
@@ -2821,7 +2836,7 @@ export class AppUi {
       emptied ? h('span', { class: 'badge warn tag-emptied' }, 'Fast leer') : null,
       h('span', { class: 'badge' }, pool.kind),
       // DefiLlama's own words about the pool, where the fee pill does not say it already
-      pool.poolMeta && fromLlama(pool) && !feeLabel ? h('span', { class: 'badge' }, pool.poolMeta) : null,
+      poolMetaText(pool) && fromLlama(pool) && !feeLabel ? h('span', { class: 'badge' }, poolMetaText(pool)) : null,
       ...tags.filter((tag) => tag !== 'gamble').map((tag) => h('span', { class: `badge tag-${tag}` }, TAG_NAMES[tag])),
       isGamble(pool) ? h('span', { class: 'badge warn tag-gamble' }, 'Gamble') : null,
       pool.merkl
@@ -2939,7 +2954,7 @@ export class AppUi {
           h('strong', { class: emptied ? 'gone' : 'good' }, emptied ? h('s', { 'aria-label': `${percent(apr)}, gilt nicht mehr` }, percent(apr)) : percent(apr)),
           // (the head of the list names the window; said here where this pool's number is another)
           emptied
-            ? h('span', { class: 'small muted' }, `APR ${WINDOW_NAMES[shown]}, gilt nicht mehr`)
+            ? h('span', { class: 'small muted' }, shown === window ? 'gilt nicht mehr' : `APR ${WINDOW_NAMES[shown]}, gilt nicht mehr`)
             : pool.narrowReward !== undefined && !gauge
               ? h('span', { class: 'small muted' }, `ohne ${dex?.farming ?? 'Rewards'}`)
               : shown !== window
@@ -2951,7 +2966,7 @@ export class AppUi {
       // what costs money or is no longer true stays in sight, whether the pool is opened or not
       ...feeStrips({ hook, transferFee, solana: pool.solana }),
       check && emptied
-        ? h('p', { class: 'small pool-check warning' }, glue(`Fast leer: Im Pool liegen nur noch ${money(pool.tvlUsd)} statt ${money(check.countedUsd)}. Das Geld, das die ${percent(check.countedApy)} verdient hat, ist abgezogen.`))
+        ? h('p', { class: 'small pool-check warning' }, glue(`Fast leer: Im Pool liegen nur noch ${dollars(pool.tvlUsd)} statt ${dollars(check.countedUsd)}. Das Geld, das die ${percent(check.countedApy)} verdient hat, ist abgezogen.`))
         : null,
       isGamble(pool) || distorted
         ? h('p', { class: 'small warning pool-note' }, isGamble(pool) ? 'Gamble: sehr hohes Risiko, die APR kann morgen weg sein' : 'Ø 30 Tage verzerrt, zählt nicht')
@@ -3003,9 +3018,7 @@ export class AppUi {
         view?.totalValue !== undefined && view.unit ? money(view.totalValue, view.unit) : slot.result && !view ? money(slot.result.value, slot.result.unit) : '–';
       card.appendChild(
         summaryRow({
-          logos: view ? pairLogos([view.token0, view.token1], 'small', slot.chainId, view.tokenAddresses?.slice(0, 2), undefined, slot.chainId) : null,
-          title: view ? `${view.token0}/${view.token1}` : slot.label,
-          id: view ? shortLabel(slot) : undefined,
+          ...pairHead(slot, 'small'),
           state: stateOf(slot),
           mode: MODE_LABELS[slot.settings.mode],
           range: view ? rangeOfView(view) : undefined,
@@ -3043,9 +3056,8 @@ export class AppUi {
   private historyEntries(status: EngineStatus): { at: number; line: () => HTMLElement }[] {
     const all: HistoryItem[] = [];
     for (const slot of status.slots) {
-      const view = slot.bot?.position;
-      const pair = view ? `${view.token0}/${view.token1}` : undefined;
-      for (const entry of slot.bot?.history ?? []) all.push({ pair, chainName: slot.chainName, entry });
+      const pair = slot.pair?.symbols.join('/');
+      for (const entry of slot.history) all.push({ pair, chainName: slot.chainName, entry });
     }
     for (const ended of status.ended) {
       for (const entry of ended.history) all.push({ pair: ended.pair, chainName: ended.chainName, entry, ended: true });
@@ -3135,7 +3147,7 @@ export class AppUi {
     if (!this.isWeb()) return null;
     const open = status.slots.filter((slot) => slot.bot?.rebalance);
     if (!open.length) return null;
-    const what = open.map((slot) => `${runningLabel(slot.bot!.rebalance!)} ${slot.bot?.pair ?? slot.label}`).join(', ');
+    const what = open.map((slot) => `${runningLabel(slot.bot!.rebalance!)} ${pairName(slot)}`).join(', ');
     return h(
       'section',
       { class: 'card notice-card operation-notice', role: 'status' },
@@ -4078,12 +4090,14 @@ export class AppUi {
 
   /** Under the tokens of an account: adding one, and the hidden ones. */
   private tokenLinks(purse: Purse): HTMLElement {
-    const hidden = (purse.balances?.tokens ?? []).filter((token) => this.hiddenTokens.has(token)).length;
+    const hidden = (purse.balances?.tokens ?? []).filter((token) => this.hiddenTokens.has(token));
+    // (they are in the total above but not in the sum of this list: said here, or money seems to be missing)
+    const usd = hidden.reduce((sum, token) => sum + (token.usd ?? 0), 0);
     return h(
       'div',
       { class: 'token-links' },
       h('button', { type: 'button', class: 'link small', onclick: () => this.tokenView.addDialog(purse) }, 'Token hinzufügen'),
-      hidden ? h('button', { type: 'button', class: 'link small', onclick: () => this.tokenView.hiddenDialog(purse) }, `${hidden} ausgeblendet`) : null,
+      hidden.length ? h('button', { type: 'button', class: 'link small', onclick: () => this.tokenView.hiddenDialog(purse) }, `${hidden.length} ausgeblendet${usd >= 0.005 ? ` (${money(usd)})` : ''}`) : null,
     );
   }
 
@@ -4332,7 +4346,7 @@ export class AppUi {
           minUsd !== undefined ? h('span', { class: 'muted' }, ` ≈ ${money(minUsd)}`) : null,
         ),
         taken?.gasUsd !== undefined ? routeRow('Gas (geschätzt)', `≈ ${money(taken.gasUsd)}`) : null,
-        h('div', { class: 'swap-route-row' }, h('span', { class: 'muted' }, 'Bester Weg'), h('strong', { class: 'good' }, found.wayLabel)),
+        h('div', { class: 'swap-route-row' }, h('span', { class: 'muted' }, 'Bester Weg'), h('strong', {}, found.wayLabel)),
         found.quotes.length > 1
           ? h(
               'table',
@@ -4812,7 +4826,7 @@ export class AppUi {
         h(
           'p',
           { class: 'small muted' },
-          `${pool.dex}${pool.poolMeta ? ` ${pool.poolMeta}` : ''} auf ${pool.chain}. APR ${percent(pool.apy)}${steady !== undefined ? `, Ø 30 Tage ${percent(steady)}` : ''} (Durchschnitt aller Positionen im Pool).`,
+          `${poolVenue(pool)} auf ${pool.chain}. APR ${percent(pool.apy)}${steady !== undefined ? `, Ø 30 Tage ${percent(steady)}` : ''} (Durchschnitt aller Positionen im Pool).`,
         ),
         hookBox,
         status,
@@ -5739,7 +5753,7 @@ export class AppUi {
                     h('strong', {}, pool.pair),
                     h('span', { class: 'small muted' }, [feePill(pool), chainLabel(pool.chainId!), `TVL ${compactUsd(pool.tvlUsd)}`].filter(Boolean).join(' · ')),
                   ),
-                  h('strong', { class: 'dex-farm-apr good' }, bigPercent(apr)),
+                  h('strong', { class: 'dex-farm-apr' }, bigPercent(apr)),
                   h(
                     'button',
                     { type: 'button', class: 'primary small-button create-position', onclick: () => this.createFromFinder(pool) },
@@ -6126,7 +6140,7 @@ export class AppUi {
     let [inRange, count, perDay] = [0, 0, 0];
     for (const slot of status.slots) {
       const view = slot.bot?.position;
-      if (!view || view.empty) continue;
+      if (!view || view.empty || isGone(slot)) continue;
       count++;
       // (outside its range it earns nothing, whatever the pool does)
       if (!view.inRange) continue;
@@ -6234,9 +6248,7 @@ export class AppUi {
       'section',
       { class: 'card position', id: `slot-${slot.id}`, 'data-key': slot.id },
       positionHead({
-        logos: view ? pairLogos([view.token0, view.token1], 'normal', slot.chainId, view.tokenAddresses?.slice(0, 2), undefined, slot.chainId) : null,
-        title: view ? `${view.token0}/${view.token1}` : slot.label,
-        id: view ? shortLabel(slot) : undefined,
+        ...pairHead(slot, 'normal'),
         sub: `${dexInfo(slotDex(slot.settings)).name} · ${slot.chainName} · ${MODE_LABELS[slot.settings.mode]}`,
         value: worth ? money(worth.total, worth.unit) : last,
         result: gainLine(slot.result, 'position-gain'),
@@ -6305,7 +6317,8 @@ export class AppUi {
               h('span', {}, slot.settings.mode === 'automatisch' ? `${state.text.replace(': verdient nichts', '')}: verdient gerade nichts, der Bot stellt sie neu auf.` : `${state.text.replace(': verdient nichts', '')}: verdient gerade nichts.`),
             )
           : null,
-        positionStats({
+        // (what is not here any more earns nothing for this wallet)
+        isGone(slot) ? null : positionStats({
           open: open ? (open.value !== undefined ? money(open.value, open.unit) : /^(mindestens )?\d/.test(open.detail) ? open.detail : '–') : undefined,
           ...cardApr({
             live: current?.earning === 'nichts' ? 0 : now.apr,
@@ -6373,6 +6386,7 @@ export class AppUi {
     const add = (...children: Child[]) => parts.push(...children);
     if (view && bot) {
       const change = this.changeable(slot);
+      const gone = isGone(slot);
       add(
         change
           ? opsRow(
@@ -6382,13 +6396,14 @@ export class AppUi {
               opButton('exit-position', 'Auflösen', () => this.exitDialog(slot, view)),
             )
           : null,
-        resultBox(slot.result, { running: Boolean(bot.rebalance), coin: chainInfo(slot.chainId)?.gasSymbol }),
-        rewardsHero(view, slot.chainId),
-        this.merklLine(slot, view),
-        this.rangeBox(slot, view),
+        resultBox(slot.result, { running: Boolean(bot.rebalance), gone, coin: chainInfo(slot.chainId)?.gasSymbol }),
+        // (an emptied one in the wallet may still hold fees)
+        gone && !(view.inWallet && (openEarnings(view)?.value ?? 0) > 0) ? null : rewardsHero(view, slot.chainId),
+        gone ? null : this.merklLine(slot, view),
+        gone ? null : this.rangeBox(slot, view),
       );
     } else {
-      add(resultBox(slot.result, { running: Boolean(bot?.rebalance), coin: chainInfo(slot.chainId)?.gasSymbol }));
+      add(resultBox(slot.result, { running: Boolean(bot?.rebalance), gone: isGone(slot), coin: chainInfo(slot.chainId)?.gasSymbol }));
     }
     add(
       modeSection(slot.settings.mode, (mode) => {
@@ -6410,9 +6425,8 @@ export class AppUi {
 
     if (view && bot) {
       add(
-        this.earningsBox(slot, view, bot),
-        this.compoundRow(slot, bot),
-        this.betterPoolHint(slot, view),
+        // nothing left to stake, compound or move
+        ...(isGone(slot) ? [] : [this.earningsBox(slot, view, bot), this.compoundRow(slot, bot), this.betterPoolHint(slot, view)]),
         h(
           'div',
           { class: 'sections' },
@@ -6468,7 +6482,7 @@ export class AppUi {
     }
 
     const actions = h('div', { class: 'actions position-actions' });
-    if (view && !bot?.rebalance && !slot.ending) {
+    if (view && !bot?.rebalance && !isGone(slot)) {
       actions.appendChild(h('button', { type: 'button', class: 'secondary', onclick: () => this.rebalanceNow(slot) }, 'Jetzt neu aufstellen'));
     }
     actions.appendChild(h('button', { type: 'button', class: 'secondary', onclick: () => this.slotSettingsDialog(slot) }, 'Einstellungen'));
@@ -6978,7 +6992,7 @@ export class AppUi {
     const found = hint ?? elsewhere;
     if (!found) return null;
     const { current, better } = found;
-    const name = `${better.dex}${better.poolMeta ? ` ${better.poolMeta.replace(/\s*-\s*dynamic fee$/i, '')}` : ''}`;
+    const name = poolVenue(better);
     return h(
       'div',
       { class: 'pool-hint' },
@@ -7849,7 +7863,7 @@ export class AppUi {
     const value = open.reduce((sum, slot) => sum + (slot.bot!.position!.unit === 'USD' ? (slot.bot!.position!.totalValue ?? 0) : 0), 0) + solana.reduce((sum, slot) => sum + (positions.result(slot)?.value ?? 0), 0);
     const locked = open.filter((slot) => (slot.bot!.position!.rewardsLocked ?? 0) > 0);
     const payout = h('select', { 'aria-label': 'Auszahlen als' }, h('option', { value: 'dollar' }, 'Alles in Dollar (USDC, USDT … der Chain)'), h('option', { value: 'keep' }, 'Token behalten, wie sie kommen'));
-    const names = [...open.map((slot) => `${slot.bot!.pair ?? slot.label} (${dexInfo(slotDex(slot.settings)).name}, ${slot.chainName})`), ...solana.map((slot) => positions.label(slot))];
+    const names = [...open.map((slot) => `${pairName(slot)} (${dexInfo(slotDex(slot.settings)).name}, ${slot.chainName})`), ...solana.map((slot) => positions.label(slot))];
     this.openDialog(
       names.length === 1 ? 'Eine Position auflösen?' : `Alle ${names.length} Positionen auflösen?`,
       [
@@ -7858,7 +7872,7 @@ export class AppUi {
         h('label', { class: 'field' }, h('span', {}, 'Auszahlen als'), payout),
         h('p', { class: 'small muted' }, 'In Dollar: Der Bot tauscht im Pool der Position oder danach über den besten Weg. Was beim Tausch zu viel verlöre oder das Gas nicht wert ist, bleibt im Wallet.'),
         locked.length ? h('p', { class: 'small warning' }, `Mindest-Stakezeit: Bei ${locked.length === 1 ? 'einer Position' : `${locked.length} Positionen`} verfallen dabei Rewards.`) : null,
-        unread.length ? h('p', { class: 'small warning' }, `Nicht dabei, weil gerade nicht gelesen: ${unread.map((slot) => `${slot.bot?.pair ?? slot.label} (${slot.chainName})`).join(', ')}.`) : null,
+        unread.length ? h('p', { class: 'small warning' }, `Nicht dabei, weil gerade nicht gelesen: ${unread.map((slot) => `${pairName(slot)} (${slot.chainName})`).join(', ')}.`) : null,
       ],
       'Alle auflösen',
       () => {
@@ -7885,7 +7899,7 @@ export class AppUi {
         this.engine!.requestExit(slot.id, dollar && stable !== undefined ? pair![stable].value : undefined, 'Alle auflösen', dollar ? zap : undefined);
         asked++;
       } catch (error) {
-        failed.push(`${slot.bot?.pair ?? slot.label}: ${errorText(error)}`);
+        failed.push(`${pairName(slot)}: ${errorText(error)}`);
       }
     }
     const { positions } = this.solanaView;
@@ -8883,6 +8897,11 @@ export class AppUi {
     sheetGesture(box.querySelector<HTMLElement>('.dialog')!, () => {
       if (this.dialog === box) this.closeDialog(!this.dialogKeepsPage);
     });
+    // what was wrong is being put right: the complaint goes (first, so that the field's own check may write the next one)
+    const settle = () => {
+      for (const message of box.querySelectorAll('p.error[role="alert"]')) message.textContent = '';
+    };
+    box.addEventListener('input', settle, true);
     this.dialog = box;
     this.dialogClosed = onClose;
     this.root.appendChild(box);
@@ -8996,10 +9015,14 @@ export class AppUi {
 
   toast(text: string, error = false): void {
     // the same words again: the one on screen goes, the new one starts its time
-    for (const shown of [...this.toastBox.children]) if (shown.textContent === text) shown.remove();
-    const item: HTMLElement = h('div', { class: `toast${error ? ' bad' : ''}`, title: 'Antippen zum Schließen', onclick: () => item.remove() }, icon(error ? 'info' : 'check'), h('span', {}, text));
+    const words = glue(readable(text));
+    // (and what was still under way goes with the next word on it)
+    for (const shown of [...this.toastBox.children]) if (shown.textContent === words || shown.classList.contains('going')) shown.remove();
+    // ("Wartet auf Bestätigung …" is not done yet: no check mark, and nothing to feel)
+    const going = !error && text.trimEnd().endsWith('…');
+    const item: HTMLElement = h('div', { class: `toast${error ? ' bad' : ''}${going ? ' going' : ''}`, title: 'Antippen zum Schließen', onclick: () => item.remove() }, icon(error ? 'info' : going ? 'clock' : 'check'), h('span', {}, text));
     this.toastBox.appendChild(item);
-    this.hooks.platform.haptic?.(error ? 'error' : 'ok');
+    if (!going) this.hooks.platform.haptic?.(error ? 'error' : 'ok');
     // at most two at a time, so they never pile up over a dialog
     while (this.toastBox.children.length > 2) this.toastBox.firstElementChild!.remove();
     setTimeout(() => {
@@ -9167,6 +9190,24 @@ function permissionRow(label: string, ok: boolean, action: string, onClick: () =
   );
 }
 
+/** Logos, pair and number at the head of a position; before it is read (after a start of the app) as last known. */
+function pairHead(slot: SlotStatus, size: 'small' | 'normal'): { logos: Node | null; title: string; id?: string } {
+  const view = slot.bot?.position;
+  const known = slot.pair;
+  const symbols = view ? [view.token0, view.token1] : known?.symbols;
+  if (!symbols) return { logos: null, title: slot.label };
+  return {
+    logos: pairLogos(symbols, size, slot.chainId, view ? view.tokenAddresses?.slice(0, 2) : known?.addresses, undefined, slot.chainId),
+    title: symbols.join('/'),
+    id: shortLabel(slot),
+  };
+}
+
+/** "WETH/USDC", also before the position is read; its number when it never was. */
+function pairName(slot: SlotStatus): string {
+  return slot.pair?.symbols.join('/') ?? slot.label;
+}
+
 /** "#6" of "#6 (vorher #5)": the number of before stands behind "Mehr". */
 function shortLabel(slot: SlotStatus): string {
   return slot.label.replace(/ \([^()]*\)$/, '');
@@ -9186,15 +9227,6 @@ export function sameCoin(token: { chainId: string; address?: string; symbol: str
   if (!token.address) return token.symbol.toUpperCase();
   const address = token.address.toLowerCase();
   return knownTokens(token.chainId).some((known) => known.toLowerCase() === address) ? token.symbol.toUpperCase() : undefined;
-}
-
-/** "850 Tsd. $", "12,3 Mio. $", "1,2 Mrd. $". */
-function compactUsd(value: number): string {
-  const abs = Math.abs(value);
-  if (abs >= 1e9) return `${num(value / 1e9, 1)} Mrd. $`;
-  if (abs >= 1e6) return `${num(value / 1e6, 1)} Mio. $`;
-  if (abs >= 1e3) return `${num(value / 1e3, 0)} Tsd. $`;
-  return money(value);
 }
 
 /** The head of a card on the overview: its name, on the right what it comes to, and the way to all of it. */

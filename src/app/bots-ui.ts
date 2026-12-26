@@ -66,12 +66,13 @@ import {
 import { HYPERCORE_ID, SOLANA_RELAY_ID, chainInfo, chainLabel, explorerOf } from '../chains.ts';
 import { isStableSymbol, knownTokens } from '../prices.ts';
 import type { DexId } from '../dexes.ts';
-import { type SolanaPoolRef, betterSolanaPool, comparableApy, solanaPoolName } from '../pools.ts';
+import { type SolanaPoolRef, betterSolanaPool, comparableApy, poolVenue, solanaPoolName } from '../pools.ts';
 import { SWITCH_DEFAULT_ADVANTAGE, SWITCH_MIN_TVL_USD, chooseSwitch } from '../pool-switch.ts';
 import type { BotRunner } from './bot-runner.ts';
 import { countdownText, exactWhenText, whenText } from './bot-runner.ts';
-import { type Child, append, exactInput, glue, h, money, num, pageScroller, parseNumber, relative, shortAddress } from './dom.ts';
+import { type Child, append, compactUsd, exactInput, glue, h, money, num, pageScroller, parseNumber, relative, shortAddress } from './dom.ts';
 import { typedAmount, typedNumber } from '../numbers.ts';
+import { signed } from '../signed.ts';
 import { later } from './stages.ts';
 import { backHeader } from './rows.ts';
 import { LEVELS, mayTradeLive } from '../trading/learner.ts';
@@ -1581,7 +1582,7 @@ export class BotsView {
           'select',
           { 'aria-label': 'Mindest-TVL' },
           ...[0, 100_000, 1_000_000, 10_000_000, 100_000_000].map((value) =>
-            h('option', { value: String(value), selected: value === (yieldBot?.minTvlUsd ?? 1_000_000) }, value === 0 ? 'jede' : `ab ${compactDollars(value)}`),
+            h('option', { value: String(value), selected: value === (yieldBot?.minTvlUsd ?? 1_000_000) }, value === 0 ? 'jede' : `ab ${compactUsd(value)}`),
           ),
         );
         const rewards = h('input', { type: 'checkbox', checked: yieldBot?.withRewards ?? false, 'aria-label': 'Reward-APY mitzählen' });
@@ -1729,7 +1730,7 @@ export class BotsView {
                 ? h(
                     'p',
                     { class: 'big' },
-                    glue(`Jetzt ${result.percent < 0 ? '−' : '+'}${percentText(Math.abs(Math.round(result.percent * 100) / 100))} (${result.amount < 0 ? '−' : '+'}${dollarText(Math.abs(result.amount))})`),
+                    `Jetzt ${signed(result.percent, percentText(Math.abs(Math.round(result.percent * 100) / 100)))} (${signed(result.amount, dollarText(Math.abs(result.amount)))})`,
                   )
                 : h('p', { class: 'small warning' }, 'Das Ergebnis dieser Position ist gerade nicht bekannt. Der Schutz wartet, bis es gelesen ist.'),
               limit > 0 && result ? h('p', { class: 'small' }, glue(fromNow ? `Löst auf, wenn ab jetzt etwa ${dollarText((result.value * limit) / 100)} verloren sind.` : `Löst auf, sobald der Verlust ${percentText(limit)} erreicht.`)) : null,
@@ -2624,7 +2625,7 @@ export class BotsView {
     if (!found) return undefined;
     const { better } = found;
     return {
-      name: `${better.dex}${better.poolMeta ? ` ${better.poolMeta}` : ''}${found.cross ? ` auf ${better.chain}` : ''}`,
+      name: `${poolVenue(better)}${found.cross ? ` auf ${better.chain}` : ''}`,
       betterApr: found.betterApr,
       currentApr: found.currentApr,
     };
@@ -2760,11 +2761,6 @@ function remindLabel(hours: number): string {
 
 function amountText(value: number): string {
   return value.toLocaleString('de-DE', { maximumSignificantDigits: 6 });
-}
-
-function compactDollars(value: number): string {
-  if (value >= 1e6) return `${(value / 1e6).toLocaleString('de-DE')} Mio. $`;
-  return `${(value / 1e3).toLocaleString('de-DE')} Tsd. $`;
 }
 
 function todayKey(): string {

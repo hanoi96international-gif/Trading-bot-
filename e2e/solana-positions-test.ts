@@ -742,12 +742,16 @@ async function resultScenario(): Promise<void> {
     await check('angelegt');
     for (let round = 1; round <= 3; round++) {
       priceBelow(address, dex, positionOf(slot)!.tickLower);
+      // the range is planned around the price before the bot's own swap: how far that swap moves the price depends on how
+      // deep the pool was on the day of the snapshot
+      const { price: planned } = await bot.positions.read(slot);
       await bot.positions.run();
       advance(DEFAULT_WAIT_SECONDS * 1000 + 1_000);
       await bot.positions.run();
       assert.equal(slot.job, undefined, `Rebalance fertig (${slot.lastError ?? ''})`);
       const { price, lower, upper } = await bot.positions.read(slot);
-      assert.ok(Math.abs((1 - lower! / price) * 100 - 0.8) < 0.25 && Math.abs((upper! / price - 1) * 100 - 1.6) < 0.25, `${name}: nach dem Rebalance wieder −0,8 / +1,6 %: ${[lower, price, upper].join(' ')}`);
+      assert.ok(Math.abs((1 - lower! / planned) * 100 - 0.8) < 0.15 && Math.abs((upper! / planned - 1) * 100 - 1.6) < 0.15, `${name}: nach dem Rebalance wieder −0,8 / +1,6 %: ${[lower, planned, upper].join(' ')}`);
+      assert.ok(price > lower! && price < upper!, `${name}: der Preis liegt nach dem Tausch des Bots in der Range: ${[lower, price, upper].join(' ')}`);
       advance(200_000);
       await check(`Rebalance ${round}`);
     }

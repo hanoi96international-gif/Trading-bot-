@@ -211,7 +211,7 @@ import {
 import { knownTokens, knownWeth } from '../prices.ts';
 import { type DexId, FEE_POOL_KEY, dexInfo, hasFeePools, isDexId, keyedByTickSpacing } from '../dexes.ts';
 import { positionLabel } from '../fables.ts';
-import { type FinderPool, MAX_TRANSFER_FEE_BPS, betterSolanaPool, comparableApy as comparableApyOf, findPool, findSolanaPool, meteoraBinStep, solanaPoolName } from '../pools.ts';
+import { type FinderPool, MAX_TRANSFER_FEE_BPS, betterSolanaPool, comparableApy as comparableApyOf, findPool, findSolanaPool, meteoraBinStep, poolVenue, solanaPoolName } from '../pools.ts';
 import { type LiveTrading, checkedPool } from '../pool-check.ts';
 import { emptiedText, isOffMarket, offMarketText, poolLook } from '../pool-health.ts';
 import type { PositionView } from '../rebalancer.ts';
@@ -333,7 +333,7 @@ function finderPoolName(pool: FinderPool): string {
     const key = hasFeePools(dex) ? (pool.feePool ? FEE_POOL_KEY : 0) : keyedByTickSpacing(dex) ? pool.tickSpacing : pool.fee;
     if (key !== undefined) return `${dexInfo(dex).name} ${keyLabel(dex, key)}`;
   }
-  return `${pool.dex}${pool.poolMeta ? ` ${pool.poolMeta.replace(/\s*-\s*dynamic fee$/i, '')}` : ''}`;
+  return poolVenue(pool);
 }
 
 /** Value of a position in dollars: its tokens, open fees and rewards (undefined without prices). */
@@ -2751,7 +2751,7 @@ export class BotRunner {
       },
     }).catch((error: unknown) => {
       if (!(error instanceof MoveGone)) throw error;
-      finish(`Umzug ${move.title}: ${error.message}. Die neue Position wurde wohl schon angelegt; „Positionen der Wallet suchen“ im Reiter Positionen findet sie.`);
+      finish(`Umzug ${move.title}: ${error.message}. Die neue Position wurde wohl schon angelegt; „Anlegen“ → „In der Wallet suchen“ im Reiter Positionen findet sie.`);
       this.tell(bot, state.note!);
     });
   }
@@ -2773,7 +2773,7 @@ export class BotRunner {
       engine.follow(added.id, move.slotId);
       return '';
     } catch (error) {
-      return ` Sie ist nicht in der App (${errorText(error)}): füge sie im Reiter Positionen mit der Nummer hinzu.`;
+      return ` Sie ist nicht in der App (${errorText(error)}): füge sie im Reiter Positionen unter „Anlegen“ mit der Nummer hinzu.`;
     }
   }
 
@@ -2782,7 +2782,7 @@ export class BotRunner {
     const { target } = move;
     const dex = target.dex as DexId;
     const tokenId = this.hooks.trader.openedIn(target.chainId, dex, receipt);
-    const into = tokenId === undefined ? ' „Positionen der Wallet suchen“ im Reiter Positionen findet sie.' : await this.takeMoved(bot, move, dex, tokenId, receipt.hash);
+    const into = tokenId === undefined ? ' „Anlegen“ → „In der Wallet suchen“ im Reiter Positionen findet sie.' : await this.takeMoved(bot, move, dex, tokenId, receipt.hash);
     const text = `${bot.pair} ist umgezogen: neue Position${tokenId === undefined ? '' : ` #${positionLabel(tokenId)}`} in ${target.name}.${into}`;
     state.inFlight = undefined;
     state.failures = 0;
@@ -7426,7 +7426,7 @@ export function portfolioNote(bot: PortfolioBot, book: PortfolioBook, now: numbe
   const wanted = signals.filter((signal) => signal.weight > 0).map((signal) => signal.coin);
   const parts = [
     held.length ? `${book.paper ? 'Auf dem Papier: ' : 'Hält '}${held.join(', ')}` : book.paper ? 'Auf dem Papier noch nichts gekauft' : 'Hält gerade nichts',
-    wanted.length ? `Regel will ${wanted.length} von ${bot.coins.length} Coins` : signals.length ? 'Regel: alle Coins im Abwärtstrend, das Geld bleibt in Stablecoins' : 'wartet auf Kursdaten',
+    wanted.length ? `Regel will ${wanted.length} von ${bot.coins.length} ${bot.coins.length === 1 ? 'Coin' : 'Coins'}` : signals.length ? 'Regel: alle Coins im Abwärtstrend, das Geld bleibt in Stablecoins' : 'wartet auf Kursdaten',
   ];
   const blocked = Object.keys(book.blocked ?? {});
   if (blocked.length) parts.push(`nicht kaufbar: ${blocked.join(', ')}`);

@@ -77,9 +77,11 @@ export function h<K extends keyof HTMLElementTagNameMap>(
 }
 
 export function append(parent: Node, children: Child[]): void {
+  // (the lines of a list to choose from never break, and the system's own list shows them as they are)
+  const shown = parent.nodeName === 'OPTION' ? readable : (text: string) => glue(readable(text));
   for (const child of children) {
     if (child === null || child === undefined || child === false) continue;
-    parent.appendChild(typeof child === 'string' || typeof child === 'number' ? document.createTextNode(typeof child === 'string' ? readable(child) : String(child)) : child);
+    parent.appendChild(typeof child === 'string' || typeof child === 'number' ? document.createTextNode(typeof child === 'string' ? shown(child) : String(child)) : child);
   }
 }
 
@@ -135,6 +137,16 @@ export function money(value: number | undefined, unit = 'USD', signed = false): 
   return usd ? `${sign}${text} $` : `${sign}${text} ${unit}`;
 }
 
+/** Money where the size counts, not the cent: "883 $", "850 Tsd. $", "12,3 Mio. $", "1,2 Mrd. $". */
+export function compactUsd(value: number): string {
+  const abs = Math.abs(value);
+  // (the steps lie where the smaller unit would round up to 1.000)
+  if (abs >= 999_950_000) return `${num(value / 1e9, 1)} Mrd. $`;
+  if (abs >= 999_500) return `${num(value / 1e6, 1)} Mio. $`;
+  if (abs >= 999.5) return `${num(value / 1e3, 0)} Tsd. $`;
+  return value === 0 || abs >= 100 ? `${num(value, 0)} $` : money(value);
+}
+
 export function percent(value: number | undefined, signed = false): string {
   if (value === undefined || !Number.isFinite(value)) return '–';
   const abs = Math.abs(value);
@@ -144,11 +156,14 @@ export function percent(value: number | undefined, signed = false): string {
   return `${sign}${abs.toLocaleString('de-DE', { maximumFractionDigits: digits })} %`;
 }
 
-const UNIT_GAP = /(\d) ([$%])/g;
+const UNIT_GAP = /(\d|Tsd\.|Mio\.|Mrd\.) (?=[$€%]|(?:Tsd\.|Mio\.|Mrd\.) [$€]|(?:min|h|s)(?![\p{L}\d]))/gu;
 
-/** A number and its unit, "$" or "%", stay on one line ("3.001,95 $" broke before the "$" on narrow cards), "Ø" too. */
+/**
+ * A number and its unit stay on one line ("3.001,95 $" broke before the "$" on narrow cards, "3,1 Mio. $" and "8 min"
+ * too), "Ø" and its number as well. `append` does it for every text on the page.
+ */
 export function glue(text: string): string {
-  return text.replace(UNIT_GAP, '$1\u00a0$2').replace(/Ø /g, 'Ø\u00a0');
+  return text.includes(' ') ? text.replace(UNIT_GAP, '$1\u00a0').replace(/Ø /g, 'Ø\u00a0') : text;
 }
 
 /** Decimals for two significant digits of a value below 1 (0,0038), at least `min`, at most `max`. */

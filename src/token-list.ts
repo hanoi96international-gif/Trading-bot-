@@ -3,6 +3,7 @@
 // at the address CoinGecko names for it (tokens with the same name at other addresses are fakes and are not listed).
 // For the swap's choice of tokens and the wallet's balances.
 import { getAddress } from 'ethers';
+import { matchesWords, searchWords } from './search.ts';
 import { TOKEN_LIST, TOKEN_LIST_DATE } from './token-list-data.ts';
 
 export { TOKEN_LIST_DATE };
@@ -102,7 +103,7 @@ export function listedToken(chainId: string | undefined, address: string | undef
  * the first word, then the rest; the most liquid first within each.
  */
 export function searchListed(tokens: readonly ListedToken[], query: string): ListedToken[] {
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(query);
   if (!words.length) return [...tokens];
   const first = words[0]!;
   const found: { token: ListedToken; rank: number }[] = [];
@@ -110,7 +111,8 @@ export function searchListed(tokens: readonly ListedToken[], query: string): Lis
     const symbol = token.symbol.toLowerCase();
     const name = token.name.toLowerCase();
     const text = [symbol, name, issuerName(token.issuer) ?? '', LISTED_KIND_NAMES[token.kind], token.address].join(' ').toLowerCase();
-    if (!words.every((word) => text.includes(word))) continue;
+    // anywhere in the symbol: "btc" is in cbBTC, "spy" in rSPY (the list knows no tickers)
+    if (!words.every((word) => symbol.includes(word) || matchesWords(text, [word]))) continue;
     const rank = symbol === first ? 0 : symbol.startsWith(first) ? 1 : name.startsWith(first) || name.includes(` ${first}`) ? 2 : 3;
     found.push({ token, rank });
   }

@@ -2259,7 +2259,7 @@ test('bot runner: a move whose new position fails tries again with the same toke
   await world.runner.run();
   assert.equal(world.created, 1);
   assert.equal(state.move, undefined);
-  assert.match(state.note ?? '', /Die neue Position wurde wohl schon angelegt; „Positionen der Wallet suchen“ im Reiter Positionen findet sie\.$/);
+  assert.match(state.note ?? '', /Die neue Position wurde wohl schon angelegt; „Anlegen“ → „In der Wallet suchen“ im Reiter Positionen findet sie\.$/);
 });
 
 /** The position's pair pays 20 % on Base (22 % in the other fee tier) and 60 % on Arbitrum (5 Mio. $ TVL). */

@@ -18,17 +18,6 @@ export const TIMEFRAMES: readonly Timeframe[] = ['1h', '4h', '1d'];
 
 export const TIMEFRAME_MS: Record<Timeframe, number> = { '1h': 3_600_000, '4h': 14_400_000, '1d': 86_400_000 };
 
-export const TIMEFRAME_LABELS: Record<Timeframe, string> = { '1h': '1 Stunde', '4h': '4 Stunden', '1d': '1 Tag' };
-
-export function isTimeframe(value: unknown): value is Timeframe {
-  return typeof value === 'string' && (TIMEFRAMES as readonly string[]).includes(value);
-}
-
-/** Candles per year (crypto trades around the clock). */
-export function barsPerYear(timeframe: Timeframe): number {
-  return (365 * 86_400_000) / TIMEFRAME_MS[timeframe];
-}
-
 /** The candles as columns for the indicators (oldest first). */
 export interface Columns {
   length: number;

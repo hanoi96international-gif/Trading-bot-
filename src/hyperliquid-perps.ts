@@ -305,7 +305,3 @@ export function parseOrderStatuses(data: unknown): { filled?: { size: number; av
     return { error: JSON.stringify(status).slice(0, 200) };
   });
 }
-
-export function perpInfoBody(type: 'clearinghouseState' | 'frontendOpenOrders', user: string): Record<string, unknown> {
-  return { type, user };
-}

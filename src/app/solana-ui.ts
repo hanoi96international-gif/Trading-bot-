@@ -14,9 +14,8 @@ import { SolanaRpc } from '../solana/rpc.ts';
 import type { SolLend } from '../solana/lending.ts';
 import { SOL_STAKE_TOKENS, type SolStaking } from '../solana/staking.ts';
 import { parseSeedPhrase } from '../wallet.ts';
-import { type Child, amount as amountText, h, money, percent, shortAddress, time } from './dom.ts';
+import { type Child, amount as amountText, compactUsd, h, money, percent, shortAddress, time } from './dom.ts';
 import type { LogBuffer } from './engine.ts';
-import { compactDollars } from './apy-chart.ts';
 import type { HomeToken } from './home-tokens.ts';
 import { icon } from './icons.ts';
 import { type Scanned, readLink } from './payment-link.ts';
@@ -623,6 +622,15 @@ export class SolanaView {
       });
   }
 
+  /** Balances and positions as when they are drawn, for a page that stays open without a change. */
+  keepFresh(): void {
+    if (!this.wallet) return;
+    this.refresh();
+    if (!this.positions.list.length) return;
+    void this.positions.readAll();
+    for (const slot of this.positions.list) this.positions.wantRanges(slot.id);
+  }
+
   signature(): unknown[] {
     return [this.version, this.wallet?.address, this.balances?.updatedAt, this.loading, ...this.positions.signature()];
   }
@@ -834,7 +842,7 @@ export class SolanaView {
                 h(
                   'span',
                   { class: 'small muted' },
-                  `${compactDollars(entry.total)} verliehen, ${compactDollars(entry.withdrawable)} sofort abhebbar` +
+                  `${compactUsd(entry.total)} verliehen, ${compactUsd(entry.withdrawable)} sofort abhebbar` +
                     (shares > 0 ? ` · du hast ${amountText(shares * entry.sharePrice)}` : idle > 0 ? ` · frei ${amountText(idle)}` : ''),
                 ),
               ),
@@ -897,7 +905,7 @@ export class SolanaView {
                 'span',
                 { class: 'staking-name' },
                 h('strong', {}, option.symbol),
-                h('span', { class: 'small muted' }, `${option.name} · ${compactDollars(option.tvlUsd)} gestakt${holding ? ` · du hast ${amountText(holding.uiAmount)}` : ''}`),
+                h('span', { class: 'small muted' }, `${option.name} · ${compactUsd(option.tvlUsd)} gestakt${holding ? ` · du hast ${amountText(holding.uiAmount)}` : ''}`),
               ),
               h('span', { class: 'staking-apy' }, percent(option.apy)),
               h(

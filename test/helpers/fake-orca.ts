@@ -57,6 +57,8 @@ export function fakeOrca(options: { inRange?: boolean } = {}) {
   /** Position accounts by address (the fixture's and the ones the bot opens) and the NFTs in the wallet. */
   const positions = new Map<string, Uint8Array>([[orcaPosition.address, positionData]]);
   const nfts = new Set([position.mint]);
+  /** NFTs that lie in another wallet now. */
+  const sentAway = new Set<string>();
   const setLiquidity = (data: Uint8Array, value: bigint) => {
     for (let i = 0; i < 16; i++) data[72 + i] = Number((value >> BigInt(8 * i)) & 0xffn);
   };
@@ -100,7 +102,7 @@ export function fakeOrca(options: { inRange?: boolean } = {}) {
       if (held) return { ...raw(orcaPosition), data: new Uint8Array(held) };
       if (nfts.has(address)) return mintAccount('nft');
       const nft = [...nfts].find((mint) => associatedTokenAddress(owner.address, mint, TOKEN_2022_PROGRAM) === address);
-      if (nft) return nftAccount(nft);
+      if (nft && !sentAway.has(nft)) return nftAccount(nft);
       const array = ticks.find((entry) => entry.address === address);
       if (array) return raw(array);
       if ([pool.mintA, pool.mintB, USDT_MINT, ...pool.rewards.map((reward) => reward.mint)].includes(address)) return mintAccount(address);
@@ -246,7 +248,7 @@ export function fakeOrca(options: { inRange?: boolean } = {}) {
       }
     }
   };
-  return { owner, pool, position, state, wallet, trader, effects, positionData, positions, priceRaw, priceUsd, prices };
+  return { owner, pool, position, state, wallet, trader, effects, positionData, positions, sentAway, priceRaw, priceUsd, prices };
 }
 
 /** The transactions in order: `first`, then at most two top-ups (swap the rest into the ratio, put it in). */

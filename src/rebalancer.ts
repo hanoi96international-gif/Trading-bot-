@@ -109,6 +109,7 @@ import {
   type BotState,
   type GasTopUp,
   type HistoryEntry,
+  type KnownPair,
   type PaidToken,
   type Payout,
   type PendingTx,
@@ -119,6 +120,7 @@ import {
   type Step,
   type TxKind,
   emptyState,
+  knownPair,
 } from './state.ts';
 import { sleep } from './timers.ts';
 import {
@@ -577,6 +579,8 @@ export interface BotStatus {
   position?: PositionView;
   /** "WETH/USDC": the pool's tokens (they stay the same across rebalances). */
   pair?: string;
+  /** The tokens as last read, also in an earlier run of the app. */
+  known?: KnownPair;
   outOfRangeSince?: number;
   rebalance?: {
     kind: OperationKind;
@@ -635,6 +639,24 @@ export interface BotStatus {
     /** Opened anew outside this app (another device, the DEX's page). */
     elsewhere?: boolean;
   }[];
+}
+
+/** The last things done with a position, newest first; `price`: the price at a tick, where the tokens are known. */
+export function historyView(history: readonly HistoryEntry[], price: (tick: number) => number | undefined = () => undefined): BotStatus['history'] {
+  return history
+    .slice(-30)
+    .reverse()
+    .map((entry) => ({
+      kind: entry.kind ?? 'rebalance',
+      at: entry.at,
+      oldTokenId: entry.oldTokenId,
+      newTokenId: entry.newTokenId,
+      priceLower: entry.priceLower ?? price(entry.tickLower),
+      priceUpper: entry.priceUpper ?? price(entry.tickUpper),
+      manual: entry.manual ?? false,
+      staking: entry.staking,
+      ...(entry.elsewhere ? { elsewhere: true } : {}),
+    }));
 }
 
 interface TokenInfo {
@@ -1601,10 +1623,12 @@ export class Rebalancer {
     const last = this.state.lastCompoundAt;
     // after a rebalance the view of the old position is never shown under the number of the new one
     const position = this.view && (this.view.tokenId === this.state.tokenId || this.state.rebalance) ? this.view : undefined;
+    const known = knownPair(this.state.pair);
     return {
       tokenId: this.state.tokenId,
       position,
-      pair: this.view && `${this.view.token0}/${this.view.token1}`,
+      pair: this.view ? `${this.view.token0}/${this.view.token1}` : known?.symbols.join('/'),
+      known,
       outOfRangeSince: this.state.outOfRangeSince,
       rebalance: rb && {
         kind: operationKind(rb),
@@ -1645,20 +1669,7 @@ export class Rebalancer {
         positionResult(this.state.stats, Date.now(), position?.pnl?.length ? position.totalValue : undefined, this.lastValue),
         this.state.history,
       ),
-      history: this.state.history
-        .slice(-30)
-        .reverse()
-        .map((entry) => ({
-          kind: entry.kind ?? 'rebalance',
-          at: entry.at,
-          oldTokenId: entry.oldTokenId,
-          newTokenId: entry.newTokenId,
-          priceLower: entry.priceLower ?? price(entry.tickLower),
-          priceUpper: entry.priceUpper ?? price(entry.tickUpper),
-          manual: entry.manual ?? false,
-          staking: entry.staking,
-          ...(entry.elsewhere ? { elsewhere: true } : {}),
-        })),
+      history: historyView(this.state.history, price),
     };
   }
 
@@ -5623,6 +5634,10 @@ export class Rebalancer {
       apr,
       updatedAt: now,
     };
+    if (knownPair(this.state.pair)?.addresses.join() !== `${meta.token0.address},${meta.token1.address}`) {
+      this.state.pair = { symbols: [meta.token0.symbol, meta.token1.symbol], addresses: [meta.token0.address, meta.token1.address] };
+      this.save();
+    }
   }
 
   private rewardTokenAddress(): string | undefined {
@@ -5820,7 +5835,7 @@ export class Rebalancer {
     } else {
       const symbol = this.rewardSymbol();
       if (position.gauge === ZeroAddress) notes.push(`Der Pool hat kein Gauge: keine ${symbol}-Rewards, nur Handelsgebühren.`);
-      else if (rates.emissionsPerSecond === undefined) notes.push(`${symbol}-APR: das Gauge-Tape liefert für diesen Pool noch keine Daten.`);
+      else if (rates.emissionsPerSecond === undefined) notes.push(`${symbol}-APR: Zu diesem Gauge gibt es noch keine Daten.`);
       else if (rates.emissionsPerSecond === 0 && this.dex.classicGauges) notes.push(`Das Gauge verteilt gerade keine ${symbol}.`);
       else if (rewardUsd === undefined) notes.push(`${symbol}-APR: kein Dollarpreis für ${view.rewardSymbol} auf dieser Chain.`);
       if (this.hybra && position.gauge !== ZeroAddress) {
@@ -5830,7 +5845,7 @@ export class Rebalancer {
         notes.push(
           this.dex.classicGauges
             ? FEE_APR_PENDING
-            : 'Gebühren-APR: das Pool-Tape liefert für diesen Pool keine Daten.',
+            : 'Gebühren-APR: Zu diesem Pool gibt es keine Daten über den Handel.',
         );
       }
     }

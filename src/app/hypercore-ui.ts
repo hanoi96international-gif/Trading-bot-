@@ -71,7 +71,7 @@ import {
 } from '../hypercore.ts';
 import { sleep } from '../timers.ts';
 import type { ApiRequest } from './device.ts';
-import { exactInput, type Child, dateTime, h, money } from './dom.ts';
+import { exactInput, type Child, compactUsd, dateTime, h, money } from './dom.ts';
 import type { LogBuffer } from './engine.ts';
 import type { HomeToken } from './home-tokens.ts';
 import { tokenAvatar } from './logos.ts';
@@ -925,7 +925,7 @@ export class HyperCoreView {
               record.year === undefined ? '' : `Letzte 12 Monate ${percent(record.year)}`,
               record.month === undefined ? '' : `letzte 30 Tage aufs Jahr ${percent(record.month)}`,
               record.fall === undefined ? '' : `größter Rückgang im Jahr ${percent(record.fall)}`,
-              `im Vault ${money(record.tvl)}`,
+              `im Vault ${compactUsd(record.tvl)}`,
             ]
               .filter((part) => part !== '')
               .join(' · '),

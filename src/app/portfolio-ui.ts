@@ -5,7 +5,7 @@
 // analysis in src/trading/analysis.ts, the trading in bot-runner.ts.
 import { type BotState, type PortfolioBot, MAX_ACTIONS_PER_DAY, dollarText, perpsLeverage, portfolioCapital, priceUsdText, withRisk } from '../bots.ts';
 import { readable } from '../readable.ts';
-import { signed } from '../signed.ts';
+import { signed, toneOf } from '../signed.ts';
 import { PERPS_COST_PER_SIDE, perpsStopDistance } from '../trading/portfolio-perps.ts';
 import { chainLabel } from '../chains.ts';
 import { type CoinAnalysis, analysisLines } from '../trading/analysis.ts';
@@ -30,7 +30,8 @@ import {
   trendText,
 } from '../trading/portfolio.ts';
 import { PORTFOLIO_CASH_MIN_USD, signedPercent, whenText } from './bot-runner.ts';
-import { type Child, h, num, numInput, parseNumber } from './dom.ts';
+import { curveChart } from './curve-chart.ts';
+import { type Child, compactUsd, h, num, numInput, parseNumber } from './dom.ts';
 import { icon } from './icons.ts';
 import { chainLogoUrl, inlineLogo } from './logos.ts';
 import type { TraderViewHooks } from './trader-ui.ts';
@@ -110,7 +111,7 @@ function riskBox(bot: PortfolioBot, state: BotState, hooks: TraderViewHooks): HT
       h('strong', {}, active ? icon('check') : null, h('span', {}, `${word}${leverage}`)),
       h('span', { class: 'small muted' }, RISK_HINTS[risk]),
       result
-        ? h('span', { class: 'portfolio-risk-numbers' }, h('b', { class: result.total >= 0 ? 'good' : 'bad' }, signedPercent(result.total)), h('span', { class: 'small' }, `Rückgang bis −${percentText(result.maxDrawdown)}`))
+        ? h('span', { class: 'portfolio-risk-numbers' }, h('b', { class: toneOf(signedPercent(result.total)) }, signedPercent(result.total)), h('span', { class: 'small' }, `Rückgang bis −${percentText(result.maxDrawdown)}`))
         : null,
     );
   };
@@ -242,7 +243,7 @@ function perpsBox(bot: PortfolioBot, state: BotState, hooks: TraderViewHooks): H
         'div',
         { class: 'row space' },
         h('strong', {}, coin),
-        h('span', { class: `small ${position ? (position.size > 0 ? 'good' : 'bad') : 'muted'}` }, position ? `${position.size > 0 ? 'Long' : 'Short'} ${dollarText(Math.abs(value))}` : 'keine Position'),
+        h('span', { class: `small${position ? '' : ' muted'}` }, position ? `${position.size > 0 ? 'Long' : 'Short'} ${dollarText(Math.abs(value))}` : 'keine Position'),
       ),
       h(
         'p',
@@ -483,7 +484,7 @@ export function parkedBox(view: ParkedView, className = ''): HTMLElement {
         'span',
         {},
         h('strong', {}, view.name),
-        h('span', { class: 'small muted' }, ` · ${view.protocol} · ${chainLabel(view.chainId)}${view.tvlUsd ? ` · TVL\u00a0${compactDollars(view.tvlUsd).replace(/ /g, '\u00a0')}` : ''}${view.paper ? ' · auf dem Papier' : ''}`),
+        h('span', { class: 'small muted' }, ` · ${view.protocol} · ${chainLabel(view.chainId)}${view.tvlUsd ? ` · TVL\u00a0${compactUsd(view.tvlUsd).replace(/ /g, '\u00a0')}` : ''}${view.paper ? ' · auf dem Papier' : ''}`),
       ),
     ),
     h(
@@ -515,7 +516,7 @@ function cashLine(bot: PortfolioBot, state: BotState, hooks: TraderViewHooks): H
     const best = hooks.runner.cashChoices(bot.id)[0];
     text =
       `Freies Geld: ${dollarText(capital.free)} als Stablecoin im Wallet, ohne Zinsen; andere Bots fassen es nicht an.` +
-      (best ? ` Möglich wären gerade ${rateText(best.counted)} in ${best.name} (${best.protocol}, ${chainLabel(best.chainId!)}, TVL ${compactDollars(best.tvlUsd)}).` : '') +
+      (best ? ` Möglich wären gerade ${rateText(best.counted)} in ${best.name} (${best.protocol}, ${chainLabel(best.chainId!)}, TVL ${compactUsd(best.tvlUsd)}).` : '') +
       (review ? ` Im Rückblick hätten Zinsen ${signedPercent(review.total)} statt ${signedPercent(book!.review!.total)} gebracht.` : '') +
       (cash && !cash.paper ? ` Noch in ${cash.name}: ${dollarText(cash.valueUsd ?? cash.inUsd ?? 0)}; der Bot holt es beim nächsten Durchlauf zurück.` : '');
   } else if (cash) {
@@ -620,7 +621,7 @@ function choiceLine(bot: PortfolioBot, state: BotState, hooks: TraderViewHooks):
   return h(
     'li',
     { class: 'portfolio-cash-choice' },
-    `Jetzt wäre es ${best.name} (${best.protocol}, ${chainLabel(best.chainId!)}, TVL ${compactDollars(best.tvlUsd)}) mit ${rateText(best.counted)} im Jahr; frei sind ${dollarText(free)} (≈ ${dollarText((free * best.counted) / 100 / 12)} Zinsen im Monat).`,
+    `Jetzt wäre es ${best.name} (${best.protocol}, ${chainLabel(best.chainId!)}, TVL ${compactUsd(best.tvlUsd)}) mit ${rateText(best.counted)} im Jahr; frei sind ${dollarText(free)} (≈ ${dollarText((free * best.counted) / 100 / 12)} Zinsen im Monat).`,
   );
 }
 
@@ -852,7 +853,7 @@ function reviewBox(bot: PortfolioBot, review: NonNullable<NonNullable<BotState['
     'div',
     { class: 'portfolio-review' },
     h('span', { class: 'bots-label' }, `Rückblick ${dateText(review.from)} bis ${dateText(review.to)}`),
-    review.curve.length > 1 ? curveChart(review.curve) : null,
+    review.curve.length > 1 ? curveChart(review.curve, `Regel im Rückblick ${signedPercent(review.curve[review.curve.length - 1]![1] - 1)}`) : null,
     h(
       'div',
       { class: 'bots-stats trader-stats' },
@@ -869,10 +870,13 @@ function reviewBox(bot: PortfolioBot, review: NonNullable<NonNullable<BotState['
         : `${review.coins} ${review.coins === 1 ? 'Coin' : 'Coins'}, ${review.trades} ${review.trades === 1 ? 'Kauf oder Verkauf' : 'Käufe und Verkäufe'}, im Schnitt ${percentText(review.exposure)} in Coins; nach Kosten von ${percentText(PORTFOLIO_COST_PER_SIDE)} je Tausch. `) +
         (better
           ? 'Die Regel lag über dem Halten der Coins.'
-          : 'Halten lag diesmal vorn (in starken Anstiegen ist die Regel nicht immer ganz dabei); sie fiel dafür deutlich weniger tief.'),
+          : `Halten lag diesmal vorn (in starken Anstiegen ist die Regel nicht immer ganz dabei)${
+              // (with leverage or shorts the rule can fall just as deep: only said where it is so)
+              review.maxDrawdown < review.holdDrawdown * 0.8 ? '; sie fiel dafür deutlich weniger tief' : review.maxDrawdown > review.holdDrawdown ? ', und die Regel fiel auch nicht weniger tief' : ''
+            }.`),
     ),
     review.years.length
-      ? h('p', { class: 'small portfolio-years' }, ...review.years.map(([year, change]) => h('span', { class: change >= 0 ? 'good' : 'bad' }, `${year}: ${signedPercent(change)}`)))
+      ? h('p', { class: 'small portfolio-years' }, ...review.years.map(([year, change]) => h('span', { class: toneOf(signedPercent(change)) }, `${year}: ${signedPercent(change)}`)))
       : null,
     review.perps
       ? h(
@@ -958,32 +962,6 @@ function honestList(perps = false): HTMLElement {
 
 // ------------------------------------------------------------------ helpers
 
-/** The rule's equity over the review, as a small line. */
-function curveChart(curve: [number, number][]): SVGSVGElement {
-  const width = 300;
-  const height = 64;
-  const values = curve.map(([, equity]) => equity);
-  const low = Math.min(1, ...values);
-  const high = Math.max(1, ...values);
-  const span = high - low || 1;
-  const first = curve[0]![0];
-  const last = curve[curve.length - 1]![0];
-  const x = (t: number) => (last > first ? ((t - first) / (last - first)) * width : 0);
-  const y = (v: number) => height - 4 - ((v - low) / span) * (height - 8);
-  const points = curve.map(([t, equity]) => `${x(t).toFixed(1)},${y(equity).toFixed(1)}`).join(' ');
-  const end = values[values.length - 1]!;
-  const svg = svgElement('svg', { viewBox: `0 0 ${width} ${height}`, class: 'trader-curve', role: 'img', 'aria-label': `Regel im Rückblick ${signedPercent(end - 1)}` });
-  svg.append(svgElement('line', { x1: 0, x2: width, y1: y(1).toFixed(1), y2: y(1).toFixed(1), class: 'trader-curve-base' }));
-  svg.append(svgElement('polyline', { points, class: `trader-curve-line${end >= 1 ? ' up' : ' down'}` }));
-  return svg;
-}
-
-function svgElement<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number>): SVGElementTagNameMap[K] {
-  const element = document.createElementNS('http://www.w3.org/2000/svg', tag);
-  for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, String(value));
-  return element;
-}
-
 function stat(label: string, value: string): HTMLElement {
   return h('span', { class: 'bots-stat' }, h('span', { class: 'small muted' }, label), h('strong', {}, value));
 }
@@ -996,14 +974,6 @@ function percentText(share: number): string {
 /** A rate in percent (5.123 → "5,12 %"). */
 function rateText(percent: number): string {
   return `${percent.toLocaleString('de-DE', { maximumFractionDigits: percent < 10 ? 2 : 1 })} %`;
-}
-
-/** "20 Mio. $", "450 Tsd. $". */
-function compactDollars(usd: number): string {
-  if (usd >= 1e9) return `${(usd / 1e9).toLocaleString('de-DE', { maximumFractionDigits: 1 })} Mrd. $`;
-  if (usd >= 1e6) return `${(usd / 1e6).toLocaleString('de-DE', { maximumFractionDigits: 1 })} Mio. $`;
-  if (usd >= 1e3) return `${Math.round(usd / 1e3).toLocaleString('de-DE')} Tsd. $`;
-  return dollarText(usd);
 }
 
 function signedDollars(value: number): string {

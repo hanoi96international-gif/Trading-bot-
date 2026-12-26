@@ -41,7 +41,8 @@ import { HL_FUND_TYPE_NAMES, type HlMarket, type HlUnit, hlChange, hlFundingYear
 import { type FundPool, fundPools, fundsListed, sp500Funds, worldAsked } from '../etf-pools.ts';
 import { ETF_POOL_MIN_TVL, ETF_POOL_SMALL_TVL, type EarningPool, type FinderPool, WINDOW_NAMES, earningPools, isGamble, shownWindow, tokensOf } from '../pools.ts';
 import { feeStrips } from './hook-fee-ui.ts';
-import { append, h, num, percent, scrollPage } from './dom.ts';
+import { toneOf } from '../signed.ts';
+import { append, compactUsd, h, num, percent, scrollPage } from './dom.ts';
 import { headButton, moreSection } from './position-card.ts';
 import { later } from './stages.ts';
 import { FilterPanel, finderField, finderPick, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
@@ -334,7 +335,7 @@ export class EtfView {
           'p',
           { class: 'small muted' },
           '„Mit Ertrag“: Token mit einem Pool, den der Bot verwalten kann, ab ' +
-            `${compact(ETF_POOL_MIN_TVL)} TVL. Die APR kommt aus dem Pool-Finder (Ø 30 Tage, wo es ihn gibt, ` +
+            `${compactUsd(ETF_POOL_MIN_TVL)} TVL. Die APR kommt aus dem Pool-Finder (Ø 30 Tage, wo es ihn gibt, ` +
             'sonst die letzten Tage). Einzahlen geht auch nur mit dem ETF-Token: Die App tauscht den passenden Teil in den ' +
             'anderen Token. Einseitiges Staking mit Zins gibt es für ETF-Token nicht: Lending-Märkte wie Aave oder Morpho ' +
             'nehmen Gold- und Aktien-Token nur als Sicherheit, ohne Zins.',
@@ -342,7 +343,7 @@ export class EtfView {
         h(
           'p',
           { class: 'small muted' },
-          `„Handelbar“ zeigt nur Token mit mindestens ${compact(RWA_TRADABLE_USD)} Liquidität in DEX-Pools auf einer Chain ` +
+          `„Handelbar“ zeigt nur Token mit mindestens ${compactUsd(RWA_TRADABLE_USD)} Liquidität in DEX-Pools auf einer Chain ` +
             'der App oder auf Solana. Die meisten Token werden vor allem beim Emittenten gehandelt (so alle europäischen ' +
             'ETFs): Sie stehen ohne den Chip unten in der Liste, mit dem Hinweis, wo man sie bekommt. Auf den DEXen der App ' +
             'ist bei kleiner Liquidität schon ein Kauf von einigen hundert Dollar teuer (die App zeigt den Kurs vor dem ' +
@@ -481,7 +482,7 @@ export class EtfView {
       h(
         'p',
         { class: 'small muted' },
-        [`${pool.pair}${stable ? ', mit Stablecoin' : ''}`, pool.dex, key, pool.chainId && !pool.solana ? chainLabel(pool.chainId) : pool.chain, `TVL ${compact(pool.tvlUsd)}`].filter(Boolean).join(' · '),
+        [`${pool.pair}${stable ? ', mit Stablecoin' : ''}`, pool.dex, key, pool.chainId && !pool.solana ? chainLabel(pool.chainId) : pool.chain, `TVL ${compactUsd(pool.tvlUsd)}`].filter(Boolean).join(' · '),
       ),
       h(
         'div',
@@ -507,7 +508,7 @@ export class EtfView {
           'div',
           { class: 'pool-name etf-top-name' },
           h('strong', {}, token.name),
-          h('span', { class: 'small muted pool-venue-text' }, `${pool.pair} · ${compact(pool.tvlUsd)}`),
+          h('span', { class: 'small muted pool-venue-text' }, `${pool.pair} · ${compactUsd(pool.tvlUsd)}`),
         ),
         h('div', { class: 'pool-apr etf-top-apr' }, h('strong', {}, percent(apr)), h('span', { class: 'small muted' }, `APR ${WINDOW_NAMES[shownWindow(pool, '30d')]}`)),
       ),
@@ -643,15 +644,15 @@ export class EtfView {
     const stats =
       market.venue === 'perp'
         ? [
-            stat('Volumen 24 h', market.volumeUsd > 0 ? compact(market.volumeUsd) : '–'),
-            stat('Open Interest', market.openInterestUsd ? compact(market.openInterestUsd) : '–'),
+            stat('Volumen 24 h', market.volumeUsd > 0 ? compactUsd(market.volumeUsd) : '–'),
+            stat('Open Interest', market.openInterestUsd ? compactUsd(market.openInterestUsd) : '–'),
             stat('Funding p. a.', funding !== undefined ? percent(funding) : '–', funding !== undefined && funding < 0 ? 'earn' : ''),
             stat('Hebel bis', market.maxLeverage ? `${num(market.maxLeverage, 0)}×` : '–'),
             stat('Folgt', HL_FUND_TYPE_NAMES[market.type]),
             stat('Sicherheit', market.collateral ?? '–'),
           ]
         : [
-            stat('Volumen 24 h', market.volumeUsd > 0 ? compact(market.volumeUsd) : '–'),
+            stat('Volumen 24 h', market.volumeUsd > 0 ? compactUsd(market.volumeUsd) : '–'),
             stat('Gehandelt gegen', market.quote ?? 'USDC'),
             stat('Auf HyperEVM', market.evmAddress ? 'ja' : 'nein'),
           ];
@@ -682,7 +683,7 @@ export class EtfView {
           h('strong', {}, market.priceUsd !== undefined ? hlPrice(market.priceUsd, market.unit) : '–'),
           h(
             'span',
-            { class: `small ${change === undefined ? 'muted' : change >= 0 ? 'good' : 'bad'}` },
+            { class: `small ${change === undefined ? 'muted' : toneOf(percent(change, true))}` },
             change === undefined ? 'Kurs' : `${percent(change, true)} 24 h`,
           ),
         ),
@@ -749,7 +750,7 @@ export class EtfView {
       h('span', { class: 'muted' }, 'Korb: '),
       shown.map((part) => `${part.symbol} ${share(part.share)}`).join(' · '),
       rest > 0 ? ` · ${parts.length - shown.length} weitere ${share(rest)}` : '',
-      h('span', { class: 'muted' }, ` (Stand ${RWA_SNAPSHOT_DATE.split('-').reverse().join('.')})`),
+      h('span', { class: 'muted' }, ` (Stand ${(token.basketAt ?? RWA_SNAPSHOT_DATE).split('-').reverse().join('.')})`),
     );
   }
 
@@ -764,7 +765,7 @@ export class EtfView {
         'span',
         {},
         // no pool: traders name a fixed price
-        h('strong', {}, solana.traders ? 'Solana: Händler' : `Solana: ${compact(solana.liquidityUsd)}`),
+        h('strong', {}, solana.traders ? 'Solana: Händler' : `Solana: ${compactUsd(solana.liquidityUsd)}`),
         solana.traders ? tradersText(solana.traders) : dexes.length ? ` Liquidität (${dexes.join(', ')})` : ' Liquidität',
         solana.live && !solana.traders ? null : h('span', { class: 'muted' }, ` · Stand ${RWA_SNAPSHOT_DATE.split('-').reverse().join('.')}`),
       ),
@@ -817,8 +818,8 @@ export class EtfView {
         h(
           'div',
           { class: 'etf-pool-apr' },
-          h('strong', { class: 'good' }, percent(apr)),
-          h('span', { class: 'small muted' }, `APR ${WINDOW_NAMES[shownWindow(pool, '30d')]} · TVL ${compact(pool.tvlUsd)}`),
+          h('strong', {}, percent(apr)),
+          h('span', { class: 'small muted' }, `APR ${WINDOW_NAMES[shownWindow(pool, '30d')]} · TVL ${compactUsd(pool.tvlUsd)}`),
         ),
         h(
           'div',
@@ -853,7 +854,7 @@ export class EtfView {
             { class: 'small muted' },
             loading
               ? 'Die Pool-Listen werden geladen …'
-              : `Kein Pool mit Ertrag, den der Bot verwalten kann (ab ${compact(ETF_POOL_MIN_TVL)} TVL). „Pools“ zeigt alle Pools mit dem Token.`,
+              : `Kein Pool mit Ertrag, den der Bot verwalten kann (ab ${compactUsd(ETF_POOL_MIN_TVL)} TVL). „Pools“ zeigt alle Pools mit dem Token.`,
           ),
       best.length
         ? h(
@@ -871,6 +872,8 @@ export class EtfView {
     // a token only on Solana has no market here: its line "Solana" buys it and shows its pools
     const best: RwaMarketRow | undefined = markets[0];
     const issuer = RWA_ISSUERS[token.issuer];
+    // ("Andere" is a choice of the filter, not a name)
+    const known = token.issuer !== 'other';
     // the chain's sign, the price and the explorer are those of the place where it is traded most
     const place = !best || (solana && (solana.liquidityUsd > best.liquidityUsd || (solana.traders && best.liquidityUsd < MIN_POOL_USD))) ? RWA_SOLANA : best.chainId;
     const evmPrice = markets.find((market) => market.priceUsd !== undefined)?.priceUsd;
@@ -886,7 +889,7 @@ export class EtfView {
         { class: 'etf-market' },
         inlineLogo(chainLogoUrl(market.chainId)) ?? '',
         h('span', { class: 'etf-market-chain' }, chainLabel(market.chainId), token.wrapped ? h('span', { class: 'muted' }, ` als ${token.wrapped}`) : null),
-        h('span', { class: `etf-market-liq${market.liquidityUsd >= RWA_TRADABLE_USD ? ' good' : ''}` }, market.liquidityUsd > 0 ? compact(market.liquidityUsd) : 'keine Liquidität'),
+        h('span', { class: `etf-market-liq${market.liquidityUsd >= RWA_TRADABLE_USD ? ' good' : ''}` }, market.liquidityUsd > 0 ? compactUsd(market.liquidityUsd) : 'keine Liquidität'),
         market.pool && geckoPoolUrl(market.chainId, market.pool.address)
           ? h(
               'button',
@@ -905,10 +908,10 @@ export class EtfView {
       h(
         'div',
         { class: 'pool-stats' },
-        stat('Liquidität', entry.liquidityUsd > 0 ? compact(entry.liquidityUsd) : '–', entry.liquidityUsd >= RWA_TRADABLE_USD ? 'earn' : ''),
-        stat('Volumen 24 h', entry.volumeUsd > 0 ? compact(entry.volumeUsd) : '–'),
-        stat('Marktwert', token.marketCapUsd ? compact(token.marketCapUsd) : '–'),
-        stat('Emittent', issuer.name),
+        stat('Liquidität', entry.liquidityUsd > 0 ? compactUsd(entry.liquidityUsd) : '–', entry.liquidityUsd >= RWA_TRADABLE_USD ? 'earn' : ''),
+        stat('Volumen 24 h', entry.volumeUsd > 0 ? compactUsd(entry.volumeUsd) : '–'),
+        stat('Marktwert', token.marketCapUsd ? compactUsd(token.marketCapUsd) : '–'),
+        stat('Emittent', known ? issuer.name : 'wenig bekannt'),
         stat(issuer.fund ? 'Folgt' : 'Art', token.basket ? 'Korb' : (token.ticker ?? RWA_KIND_NAMES[token.kind])),
         token.provider ? stat('Fonds', token.provider) : stat('Chains', num(token.chains.length + (token.solana ? 1 : 0), 0)),
       ),
@@ -924,7 +927,7 @@ export class EtfView {
             icon('info'),
             solana?.traders
               ? 'Kein Pool, also auch kein Ertrag aus Gebühren. Kaufen und verkaufen geht auf Solana zum festen Preis eines Händlers, einmalig oder als Sparplan.'
-              : `Noch kein DEX-Pool ${entry.liquidityUsd > 0 ? `mit nennenswerter Liquidität (der größte hat ${compact(entry.liquidityUsd)})` : 'auf den Chains der App'}: hier nicht zu kaufen. Ausgabe und Handel über ${issuer.name}` +
+              : `Noch kein DEX-Pool ${entry.liquidityUsd > 0 ? `mit nennenswerter Liquidität (der größte hat ${compactUsd(entry.liquidityUsd)})` : 'auf den Chains der App'}: hier nicht zu kaufen. Ausgabe und Handel über ${known ? issuer.name : 'den Emittenten'}` +
               (issuer.url ? ` (${issuer.url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')})` : '') +
               '; sobald es einen Pool gibt, zeigt die App ihn hier.',
           ),
@@ -969,7 +972,7 @@ export class EtfView {
       h(
         'details',
         { class: 'etf-issuer' },
-        h('summary', { class: 'small muted' }, `Emittent ${issuer.name}: was der Token ist`),
+        h('summary', { class: 'small muted' }, known ? `Emittent ${issuer.name}: was der Token ist` : 'Was der Token ist'),
         h('p', { class: 'small muted' }, issuer.note),
         h(
           'p',
@@ -1005,7 +1008,7 @@ export class EtfView {
           'div',
           { class: 'pool-apr' },
           h('strong', {}, price !== undefined ? usd(price) : '–'),
-          h('span', { class: 'small muted' }, price === undefined ? 'kein Kurs' : entry.liquidityUsd > 0 ? `${compact(entry.liquidityUsd)} im Pool` : solana?.traders ? 'über Händler' : 'nicht handelbar'),
+          h('span', { class: 'small muted' }, price === undefined ? 'kein Kurs' : entry.liquidityUsd > 0 ? `${compactUsd(entry.liquidityUsd)} im Pool` : solana?.traders ? 'über Händler' : 'nicht handelbar'),
         ),
       ),
       // what makes it dangerous stays in sight
@@ -1051,12 +1054,4 @@ function hlPrice(value: number, unit: HlUnit | undefined): string {
     default:
       return usd(value);
   }
-}
-
-/** 1.234.567 -> "1,2 Mio. $". */
-function compact(value: number): string {
-  if (value >= 1e9) return `${num(value / 1e9, 1)} Mrd. $`;
-  if (value >= 1e6) return `${num(value / 1e6, 1)} Mio. $`;
-  if (value >= 1e3) return `${num(value / 1e3, 0)} Tsd. $`;
-  return `${num(value, 0)} $`;
 }

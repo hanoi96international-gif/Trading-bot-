@@ -4,6 +4,7 @@
 import { getAddress } from 'ethers';
 import { SOLANA_CHAIN } from './bots.ts';
 import { RWA_ISSUERS, RWA_SOLANA, RWA_TOKENS, type RwaLive, type RwaToken, type RwaTraders, rwaKey, rwaPoolCategory, rwaSearchText } from './rwa.ts';
+import { matchesWords, searchWords } from './search.ts';
 import { stockTokens } from './stock-tokens.ts';
 import { issuerName, listedTokens } from './token-list.ts';
 
@@ -178,14 +179,14 @@ export function buyableTokens(chainId: string, assets: readonly RwaToken[] = ass
 
 /** The tokens a search finds (every word somewhere), the symbol or ticker itself first; the most liquid first within each. */
 export function searchBuyable(tokens: readonly BuyableToken[], query: string, kind?: BuyKind): BuyableToken[] {
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(query);
   const first = words[0] ?? '';
   const rank = (token: BuyableToken): number => {
     const symbol = token.symbol.toLowerCase();
     if (symbol === first || token.asset?.ticker?.toLowerCase() === first) return 0;
     return symbol.startsWith(first) ? 1 : token.name.toLowerCase().includes(first) ? 2 : 3;
   };
-  const found = tokens.filter((token) => (!kind || token.kind === kind) && words.every((word) => token.text.includes(word)));
+  const found = tokens.filter((token) => (!kind || token.kind === kind) && words.every((word) => (!token.asset && token.symbol.toLowerCase().includes(word)) || matchesWords(token.text, [word])));
   return words.length ? found.sort((a, b) => rank(a) - rank(b) || b.liquidityUsd - a.liquidityUsd) : found;
 }
 

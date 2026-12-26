@@ -137,6 +137,44 @@ test('APR: ohne GeckoTerminal der Umsatz von DexScreener; nennt ihn niemand, ste
   assert.ok(Math.abs(other.positions.result(second)!.earnings!.early! - 365) < 1.5);
 });
 
+test('APR gleich nach dem Rebalance: eine Zahl aus der Rechnung davor, nie „nicht lesbar“; außerhalb der Range 0', async () => {
+  for (const change of [{ autoRange: true }, { range: { below: 5, above: 5 } }]) {
+    const fake = fakeOrca();
+    const clock = { now: START };
+    const bot = botOn(fake, memoryStorage(), clock, {
+      requester: async ({ url }) =>
+        url.includes('api.dexscreener.com')
+          ? { status: 200, body: JSON.stringify({ pairs: [{ pairAddress: fake.pool.address, volume: { h24: 400_000, h6: 100_000 }, liquidity: { usd: 500_000 } }] }) }
+          : { status: 429, body: '' },
+    });
+    const { positions } = bot;
+    const slot = await positions.add({ dex: 'orca', mint: fake.position.mint, pool: fake.pool.address });
+    positions.update(slot.id, { mode: 'automatisch', ...change });
+    await positions.readAll(0);
+    const asked = async () => {
+      positions.wantRanges(slot.id);
+      await new Promise((resolve) => setTimeout(resolve, 260));
+    };
+    await asked();
+    assert.equal(positions.view(slot.id)!.inRange, false);
+    assert.ok(positions.rangeTable(slot.id), 'gelesen');
+    assert.equal(positions.aprFailed(slot.id), false, 'gelesen ist es auch außerhalb der Range');
+    await positions.run();
+    clock.now += 31_000;
+    await positions.run();
+    assert.equal(slot.job, undefined, slot.lastError);
+    await positions.look(slot.id);
+    assert.ok(positions.view(slot.id)!.inRange);
+    const first = positions.liveApr(slot.id)!;
+    assert.ok(first?.apr > 0, `sofort eine Zahl: ${JSON.stringify(first)}`);
+    // and it is reckoned anew for the range of now, long before the ten minutes are over
+    clock.now += 121_000;
+    await asked();
+    const { range, own } = positions.rangeTable(slot.id)!;
+    assert.deepEqual([range, own?.apr], [`${positions.view(slot.id)!.position!.tickLower}:${positions.view(slot.id)!.position!.tickUpper}`, positions.liveApr(slot.id)!.apr]);
+  }
+});
+
 test('Der Kurs springt im Pool: der Wert rechnet sofort mit neuen Kursen, nicht erst nach Minuten', async () => {
   const { fake, bot, slot } = await start({ inRange: true });
   const ages: (number | undefined)[] = [];

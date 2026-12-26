@@ -123,3 +123,20 @@ test('Solana: aus der App genommen und wieder hinzugefügt: das Ergebnis geht we
   assert.equal(bot.positions.endedList.length, 0, 'nicht doppelt gezählt');
   assert.equal(bot.positions.result(again)!.since, START);
 });
+
+test('Solana: geschlossen oder weggeschickt zählt eine Position nicht mehr als Geld, ihr Ergebnis bleibt', async () => {
+  for (const leave of ['geschlossen', 'weggeschickt']) {
+    const { fake, clock, bot, slot } = await added({ inRange: true });
+    const worth = bot.positions.result(slot)!.value;
+    const before = bot.positions.results();
+    assert.deepEqual([before.positions, before.value, bot.positions.isGone(slot)], [1, worth, false], leave);
+    if (leave === 'geschlossen') fake.positions.clear();
+    else fake.sentAway.add(slot.mint);
+    clock.now += HOUR;
+    await bot.positions.readAll(0);
+    assert.equal(bot.positions.isGone(slot), true, leave);
+    const after = bot.positions.results();
+    assert.deepEqual([after.positions, after.value, after.list.length], [0, 0, 1], leave);
+    assert.equal(bot.positions.result(slot)!.value, worth, `${leave}: der letzte bekannte Wert steht auf der Karte`);
+  }
+});

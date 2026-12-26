@@ -24,7 +24,6 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Interface } from 'ethers';
 import { RWA_POOLS as LAST_POOLS, RWA_TOKENS as LAST_TOKENS } from '../src/rwa-data.ts';
 import { SOLANA_STOCKS } from '../src/solana-list-data.ts';
 import { coinbaseTokens } from './coinbase-tokens.mjs';
@@ -32,9 +31,10 @@ import { dexscreenerTokens } from './dexscreener.mjs';
 import { jupiterAssets } from './jupiter.mjs';
 import { robinhoodTokens } from './robinhood-tokens.mjs';
 import { FUND, PHYSICAL, isCompany, leverageOf } from './rwa-namen.mjs';
+import { readBaskets } from './rwa-koerbe.mjs';
 import { checkPools } from './rwa-pools.ts';
 import { solanaPools } from './solana-pools.ts';
-import { HAND_TOKENS } from './weitere-token.mjs';
+import { HAND_BASKETS_AT, HAND_TOKENS } from './weitere-token.mjs';
 import { llamaLiquidity, wrappedXstocks } from './wrapped-xstocks.mjs';
 
 /** Only the funds of Robinhood's and Coinbase's own chains the catalog does not have yet. */
@@ -61,7 +61,7 @@ const CHAINS = {
   hyperevm: { chainId: '999', network: 'hyperevm' },
 };
 
-/** Public RPCs to read the baskets of index tokens (chains without one here keep their token without a basket). */
+/** Public RPCs of the chains whose pools are checked (rwa-pools.ts). */
 const RPCS = {
   8453: 'https://mainnet.base.org',
   1: 'https://ethereum-rpc.publicnode.com',
@@ -144,24 +144,23 @@ const EXTRA_IDS = [
 ];
 
 /**
- * Index tokens: their issuer, what they count as, and how their contract tells its basket (Reserve's folio:
- * totalAssets(); Index Coop's set: getComponents() and the units of each). Others of the index categories count as
- * baskets of coins without a basket read.
+ * Index tokens: their issuer and what they count as (what they hold: rwa-koerbe.mjs). Others of the index categories
+ * count as baskets of coins without a basket read.
  */
 const INDEX = {
-  'cf-large-cap-index': { issuer: 'reserve', kind: 'index', basket: 'folio' },
-  'coinmarketcap-20-index-dtf': { issuer: 'reserve', kind: 'index', basket: 'folio' },
-  'bloomberg-galaxy-crypto-index': { issuer: 'reserve', kind: 'index', basket: 'folio' },
-  'reserve-magnificent-7-dtf': { issuer: 'reserve', kind: 'usa', basket: 'folio' },
-  'reserve-ai-infrastructure-dtf': { issuer: 'reserve', kind: 'sectors', basket: 'folio' },
-  'reserve-ai-power-dtf': { issuer: 'reserve', kind: 'sectors', basket: 'folio' },
-  'reserve-ai-photonics-dtf': { issuer: 'reserve', kind: 'sectors', basket: 'folio' },
-  'reserve-robotics-dtf': { issuer: 'reserve', kind: 'sectors', basket: 'folio' },
-  'reserve-ai-capacity-and-neocloud-dtf': { issuer: 'reserve', kind: 'sectors', basket: 'folio' },
-  'defipulse-index': { issuer: 'indexcoop', kind: 'index', basket: 'set' },
-  'metaverse-index': { issuer: 'indexcoop', kind: 'index', basket: 'set' },
-  'bankless-bed-index': { issuer: 'indexcoop', kind: 'index', basket: 'set' },
-  'index-avalanche-defi': { issuer: 'indexcoop', kind: 'index', basket: 'set' },
+  'cf-large-cap-index': { issuer: 'reserve', kind: 'index' },
+  'coinmarketcap-20-index-dtf': { issuer: 'reserve', kind: 'index' },
+  'bloomberg-galaxy-crypto-index': { issuer: 'reserve', kind: 'index' },
+  'reserve-magnificent-7-dtf': { issuer: 'reserve', kind: 'usa' },
+  'reserve-ai-infrastructure-dtf': { issuer: 'reserve', kind: 'sectors' },
+  'reserve-ai-power-dtf': { issuer: 'reserve', kind: 'sectors' },
+  'reserve-ai-photonics-dtf': { issuer: 'reserve', kind: 'sectors' },
+  'reserve-robotics-dtf': { issuer: 'reserve', kind: 'sectors' },
+  'reserve-ai-capacity-and-neocloud-dtf': { issuer: 'reserve', kind: 'sectors' },
+  'defipulse-index': { issuer: 'indexcoop', kind: 'index' },
+  'metaverse-index': { issuer: 'indexcoop', kind: 'index' },
+  'bankless-bed-index': { issuer: 'indexcoop', kind: 'index' },
+  'index-avalanche-defi': { issuer: 'indexcoop', kind: 'index' },
   'alongside-crypto-market-index': { issuer: 'alongside', kind: 'index' },
   'mag7-ssi': { issuer: 'sosovalue', kind: 'index' },
   'defi-ssi': { issuer: 'sosovalue', kind: 'index' },
@@ -329,12 +328,17 @@ function tickerOf(coin, issuer) {
 
 /** Funds by the ticker they follow, where the name does not say it ("SPY (bStocks Tokenized Stock)"). */
 const TICKER_KINDS = {
-  // JEPQ and JEPI sell options on their stocks ("Equity Premium Income"): stock funds, no bonds
-  usa: 'SPY IVV VOO UVXY VIXY SVXY SPYM SPLG QQQ QQQM VTI ITOT SCHB SCHX RSP IWM IWB IWF IWD DIA MDY IJH IJR VUG VTV SCHD SPMO MTUM QUAL USMV VIG DGRO NOBL OEF CSPX JEPQ JEPI',
-  world: 'URTH ACWI VT IOO EFA IEFA VEA VXUS',
+  // JEPQ, JEPI, IQQQ, DIVO and INCE hold stocks, whatever "Income" in their names says: no bonds
+  usa: 'SPY IVV VOO UVXY VIXY SVXY SPYM SPLG QQQ QQQM VTI ITOT SCHB SCHX RSP IWM IWB IWF IWD DIA MDY IJH IJR VUG VTV SCHD SPMO MTUM QUAL USMV VIG DGRO NOBL OEF CSPX JEPQ JEPI IQQQ DIVO INCE USPX SPYSHIELD',
+  world: 'URTH ACWI VT IOO EFA IEFA VEA VXUS SCHF',
   europe: 'VGK FEZ EZU IEV IEUR HEDJ EWG EWQ EWU EWI EWP EWL EWN EWD EUFN DAX FLGR',
-  regions: 'EEM IEMG VWO FXI MCHI KWEB EWJ EWY EWT EWZ INDA KSTR',
-  bonds: 'SGOV BIL SHV TLT IEF SHY AGG BND TIP LQD HYG IB01 IBTA ERNA ERNX C3M HIGH CSBGC3 ZPR1',
+  regions: 'EEM IEMG VWO FXI MCHI KWEB EWJ EWY EWT EWZ INDA KSTR ARGT ECH',
+  bonds: 'SGOV BIL SHV TLT IEF SHY AGG BND TIP LQD HYG IB01 IBTA ERNA ERNX C3M HIGH CSBGC3 ZPR1 SPSK BOXX TBLL SRLN BRTR',
+  // options on single stocks (MSTY: on Strategy) and other bets, whatever "Income" in their names says
+  sectors: 'MSTY YMAX KWIN SPRE',
+  commodities: 'PDBC WEAT BWET',
+  // Hashdex' Bitcoin fund, named after its trust ("Hashdex Commodities Trust")
+  crypto: 'DEFI',
 };
 const TICKER_KIND = new Map(Object.entries(TICKER_KINDS).flatMap(([kind, list]) => list.split(' ').map((ticker) => [ticker, kind])));
 
@@ -353,8 +357,8 @@ function kindOf(coin, ticker) {
   const name = coin.name.toLowerCase();
   const categories = categoriesOf.get(coin.id) ?? new Set();
   if (categories.has('index')) return 'index';
-  if (/miners|rare earth|uranium|copper|commodit|emerald|agricult|\bmetals?\b/.test(name)) return 'commodities';
   if (ticker && TICKER_KIND.has(ticker)) return TICKER_KIND.get(ticker);
+  if (/miners|rare earth|uranium|copper|commodit|emerald|agricult|\bmetals?\b/.test(name)) return 'commodities';
   if (categories.has('tokenized-gold')) return 'gold';
   if (categories.has('tokenized-silver')) return 'silver';
   if (categories.has('tokenized-uranium')) return 'commodities';
@@ -548,7 +552,7 @@ const handBaskets = new Map();
     const ticker = basket ? undefined : tickerOf(coin, issuer);
     const provider = basket ? undefined : providerOf(coin, ticker, issuer);
     entries.push({ coin, issuer, kind: group ?? kindOf(coin, ticker), ticker, name, provider, ucits: false, leverage: basket ? undefined : leverageOf(name, ticker), fromChain: true, chains });
-    if (basket) handBaskets.set(id, basket);
+    if (basket) handBaskets.set(id, { basket, basketAt: HAND_BASKETS_AT });
   }
 }
 
@@ -673,81 +677,9 @@ const solana = await solanaLiquidity(entries.map((entry) => solanaAddress(entry.
 
 // ------------------------------------------------------------------ baskets of index tokens (their contracts)
 
-const FOLIO = new Interface(['function totalAssets() view returns (address[] assets, uint256[] amounts)']);
-const ERC20 = new Interface(['function decimals() view returns (uint8)']);
-const SET = new Interface([
-  'function getComponents() view returns (address[])',
-  'function getTotalComponentRealUnits(address component) view returns (int256)',
-]);
-
-async function ethCall(chainId, to, data) {
-  const body = await cached(`rpc-${chainId}-${hashOf(`${to}:${data}`)}.json`, RPCS[chainId], 300, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to, data }, 'latest'] }),
-  });
-  if (body.error || typeof body.result !== 'string') throw new Error(body.error?.message ?? 'keine Antwort');
-  return body.result;
-}
-
-/** "cbBTC" -> "BTC", "WETH" -> "ETH": what a part of a basket is. */
-function partName(symbol) {
-  const upper = symbol.toUpperCase();
-  const named = { WETH: 'ETH', WBTC: 'BTC', BTCB: 'BTC', 'BTC.B': 'BTC', WBNB: 'BNB', WAVAX: 'AVAX', WPOL: 'POL', WMATIC: 'POL' }[upper];
-  if (named) return named;
-  return /^CB[A-Z]{2,}$/.test(upper) ? upper.slice(2) : symbol;
-}
-
-/** What one token of an index holds, by value; undefined where its contract cannot be read here. */
-async function basketOf(entry) {
-  const how = INDEX[entry.coin.id]?.basket;
-  if (!how) return undefined;
-  for (const chain of entry.chains) {
-    if (!RPCS[chain.chainId]) continue;
-    try {
-      let parts;
-      if (how === 'folio') {
-        const [assets, amounts] = FOLIO.decodeFunctionResult('totalAssets', await ethCall(chain.chainId, chain.address, FOLIO.encodeFunctionData('totalAssets')));
-        parts = assets.map((asset, index) => ({ address: asset.toLowerCase(), amount: amounts[index] }));
-      } else {
-        const [components] = SET.decodeFunctionResult('getComponents', await ethCall(chain.chainId, chain.address, SET.encodeFunctionData('getComponents')));
-        parts = [];
-        for (const component of components) {
-          const data = SET.encodeFunctionData('getTotalComponentRealUnits', [component]);
-          const [units] = SET.decodeFunctionResult('getTotalComponentRealUnits', await ethCall(chain.chainId, chain.address, data));
-          parts.push({ address: component.toLowerCase(), amount: units > 0n ? units : 0n });
-        }
-      }
-      // prices from DexScreener, decimals from each token's contract
-      const tokens = await dexscreenerTokens(cached, chain.chainId, parts.map((part) => part.address));
-      const valued = [];
-      for (const part of parts) {
-        const token = tokens.get(part.address);
-        if (!token?.price || !token.symbol) continue;
-        const [decimals] = ERC20.decodeFunctionResult('decimals', await ethCall(chain.chainId, part.address, ERC20.encodeFunctionData('decimals')));
-        const value = (Number(part.amount) / 10 ** Number(decimals)) * token.price;
-        if (value > 0) valued.push({ symbol: partName(token.symbol), value });
-      }
-      const total = valued.reduce((sum, part) => sum + part.value, 0);
-      if (!total) continue;
-      const bySymbol = new Map();
-      for (const part of valued) bySymbol.set(part.symbol, (bySymbol.get(part.symbol) ?? 0) + part.value / total);
-      return [...bySymbol]
-        .map(([symbol, share]) => ({ symbol, share: Math.round(share * 1000) / 1000 }))
-        .filter((part) => part.share >= 0.005)
-        .sort((a, b) => b.share - a.share);
-    } catch (error) {
-      console.error(`Korb von ${entry.coin.id} auf ${chain.chainId}: ${error.message}`);
-    }
-  }
-  return undefined;
-}
-
+const today = new Date().toISOString().slice(0, 10);
 const baskets = new Map(handBaskets);
-for (const entry of entries) {
-  const basket = await basketOf(entry);
-  if (basket?.length) baskets.set(entry.coin.id, basket);
-}
+for (const [id, basket] of await readBaskets(entries.map(({ coin, chains }) => ({ id: coin.id, chains })))) baskets.set(id, { basket, basketAt: today });
 
 // ------------------------------------------------------------------ write
 
@@ -789,7 +721,7 @@ const written = entries
       ...(ucits ? { ucits: true } : {}),
       ...(leverage !== undefined ? { leverage } : {}),
       ...(formerly ? { formerly } : {}),
-      ...(basket ? { basket } : {}),
+      ...basket,
       ...(coin.market_cap ? { marketCapUsd: Math.round(coin.market_cap) } : {}),
       ...(image ? { image: `${image[1]}small/${image[2]}` } : {}),
       ...(coin.solanaIcon ? { solanaIcon: coin.solanaIcon } : {}),
@@ -842,7 +774,6 @@ const solanaMints = out.map((token) => token.solana?.address).filter(Boolean);
 const solanaCatalogPools = await solanaPools(solanaMints, new Set([...PARTNERS, ...solanaMints, ...SOLANA_STOCKS.map((row) => row[0])]), POOL_MIN_USD, cached);
 console.log(`Solana: ${solanaCatalogPools.length} Pools von ${solanaMints.length} Token`);
 
-const today = new Date().toISOString().slice(0, 10);
 writeFileSync(
   OUT,
   `// Generated by scripts/rwa-katalog.mjs on ${today} from CoinGecko (categories, addresses), DexScreener (liquidity\n` +

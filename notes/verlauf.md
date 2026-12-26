@@ -1,7 +1,39 @@
-# Verlauf: Versionen, Befunde und alte Übergaben bis 1.67.0
+# Verlauf: Versionen, Befunde und alte Übergaben bis 1.70.2
 
 Aus CLAUDE.md hierher verschoben (22.12.2026), Wortlaut unverändert, neueste zuerst. Offene Punkte hier sind überholt: Es gilt
 `notes/offene-punkte.md`. Zum Nachschlagen mit grep, nicht zum Ganzlesen.
+
+### 1.70.2 (released 24.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 103): alle Bilder gesichtet, Jupiter-Zugang
+
+Auftrag: eigene Mängelliste nach 1.70.1, „1-8 direkt umsetzen“. Was nicht im Code steht:
+- **Alle 168 Bilder des App-Tests angesehen** (in Karten zerlegt, Doppelte aussortiert: 463 Karten auf 49 Blättern). Funde, die kein Test bemerkt hatte: Entnahme zählte nach einem Neustart ohne
+  Netz als Gewinn (alter Wert plus neue Auszahlung), Gas ohne Kurs blieb für immer 0,00 $, Perps-Karte zeigte den Stand vor der Order, „–“ für 0 AERO, „bis Block 142“ statt Uhrzeit, Symbole
+  über dem Text. Seitdem prüft `pageFaults` im App-Test jedes Bild; was es findet, sammelt der Lauf bis zum Ende.
+- **Jupiter:** live geprüft (24.12.2026): api.jup.ag hat dieselben Pfade, ohne Schlüssel 5 Anfragen je 10 s, falscher Schlüssel 401, CORS mit `x-api-key` erlaubt. lite-api ging da noch.
+- **Android-Emulator:** galt hier als aussichtslos (WebView stürzt ab). Gelöst, siehe `notes/virtuelles-handy/README.md`.
+- **Nie mit echtem Geld:** `check:hyperliquid` und `fork:relay` am 24.12.2026 wieder bestanden; `check:privat` geht aus der Sandbox nicht (Knoten nicht freigegeben).
+- **Tests:** `npm test` 883, `npm run test:app` 123 ✔ (`sort -u`), `npm run test:web` 15 ✔, `e2e` 40, `uniswap`/`pancake`/`sushi` je 11, `uniswap-v4` 15, `algebra` 2 (je einmal gezählt), `e2e:solana` 98 ✔,
+  Lint 0, Warnungen 0, Zertifikat geprüft. Nicht am Gerät, nicht mit echtem Geld.
+- **Nutzer (24.12.2026):** „Mach es zu einer richtigen App nicht nur eine kleine Web App / Richtige wallet / Gegen das was das hier kann kann MetaMask einpacken“: nächstes Ziel, Version 2.0.
+
+### 1.70.1 (released 24.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 102): Korb nachgebessert
+
+Auftrag „Weiter“ nach 1.70.0: den neuen Code noch einmal kritisch gelesen und live geprüft (nur Angebote, nichts gesendet). Was dabei auffiel und behoben ist:
+- Ein Token, dessen Vertrag nicht mehr antwortet, brach den ganzen Korb ab; jetzt hält er nur sich selbst auf. Ohne Kurs des Zahltokens wird automatisch nichts mehr nachgekauft.
+- **Jupiter ohne Schlüssel:** etwa 60 Anfragen je Minute, ein Token kostet 2 bis 3. Mehrere hintereinander brachten 429, und das Formular nannte den Token „nicht kaufbar“. Seitdem Pausen
+  (`patient`, 1,2 s zwischen zwei Teilen). Bei Live-Proben in der Sandbox zählt mit, was dort nebenher läuft.
+- Jupiters Suche findet Coins nur über das Kürzel („hyperliquid“ ergibt nichts Geprüftes): Bekannte stehen deshalb mit Namen in `SOLANA_COINS`.
+- **Lern-Trader nach Zyklen:** Ein Hindernis des Moments (Geld, Limit, Gas) macht den Trade nicht mehr zum Papier-Trade, er versucht es nach dem nächsten Tagesschluss wieder (`later` in
+  `traderTrade`); bei den Mustern bleibt es beim Papier. Zwischen zwei Tagesschlüssen stand auf der Karte der Satz der Muster („Kein Einstieg …“); jetzt `cycle.why`.
+- **Stablecoin-Wächter:** Das Schild sagte „Alle bei 1 $“, auch wenn ein Kurs fehlte oder die Quelle seit Stunden schwieg. Jetzt `pegBadge` und `PEG_STALE_MS` (`pegs.ts`). Gefunden beim
+  Ansehen eines Bildes aus dem App-Test, kein Test hatte es bemerkt: Bilder neuer Abschnitte immer ansehen, auch das, was daneben steht.
+- **Börse in New York:** `usMarketDay` (`buyable.ts`) rechnet Feiertage und kurze Tage nach den Regeln der Börse aus (an 2021 bis 2027 geprüft); Sonderschließungen kennt sie nicht.
+- **Prozent am Gesamtguthaben:** `worthChange` teilte nur durch das im Schnitt eingesetzte Geld, eine frische Einzahlung zählte fast nicht: absurd hohe Werte. Jetzt mindestens das Geld,
+  das jetzt drin ist. Ebenfalls auf einem Bild aufgefallen.
+- **Level im Rückblick (24.12.2026):** ETH und SOL Trader (echtes Geld erlaubt), BTC, BNB und LINK Lehrling, HYPE und AAVE Rookie. BTC bleibt also vorerst auf dem Papier.
+- **Base-Blöcke (0,2 s):** in der App geprüft, nichts zählt Blöcke als Zeit: V4-Positionen über die Nummern (`owner-scan.ts`), Mindest-Stakezeit und Bücher messen die Blockzeit selbst.
+- **Tests:** `npm test` 857, `npm run test:app` 122 ✔ (das Protokoll listet jede am Ende noch einmal: `sort -u` zählen), `npm run test:web` 15 ✔, Ketten-Tests alle grün (Zahlen wie bei 1.70.0;
+  danach kamen nur noch Oberfläche, Wächter, Börsenkalender und Lern-Trader dazu). Lint 0, Warnungen 0, Zertifikat geprüft. Nicht am Gerät, nicht mit echtem Geld.
 
 ### 1.70.0 (released 24.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 101): Korb-Sparplan, Lern-Trader nach Marktzyklen
 

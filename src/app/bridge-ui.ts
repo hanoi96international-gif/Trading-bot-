@@ -441,7 +441,7 @@ export class BridgeView {
           this.plan
             ? h(
                 'strong',
-                { class: 'good' },
+                {},
                 `≈ ${formatAmount(this.plan.quote.amountOut, this.plan.quote.tokenOut.decimals)} ${this.plan.quote.tokenOut.symbol}`,
                 this.plan.quote.usdOut !== undefined ? h('span', { class: 'muted' }, ` · ${money(this.plan.quote.usdOut)}`) : null,
               )
@@ -693,7 +693,7 @@ export class BridgeView {
     return h(
       'section',
       { class: 'card' },
-      h('h2', {}, 'Unterwegs'),
+      h('h2', {}, this.transfers.slice(0, 5).some((transfer) => !isFinal(transfer.status.state)) ? 'Unterwegs' : 'Gerade überwiesen'),
       h(
         'ul',
         { class: 'wallet-txs' },

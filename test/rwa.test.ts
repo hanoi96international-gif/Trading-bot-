@@ -268,6 +268,19 @@ test('the live data in the app: one call after the other, a refused one again, k
   }
 });
 
+test('Körbe der Index-Token: vollständig gelesen (die Anteile ergeben zusammen 100 %), mit dem Tag', () => {
+  const baskets = RWA_TOKENS.filter((token) => token.basket);
+  assert.ok(baskets.length >= 20);
+  for (const { symbol, basket, basketAt } of baskets) {
+    const sum = basket!.reduce((total, part) => total + part.share, 0);
+    assert.ok(Math.abs(sum - 1) < 0.02, `${symbol}: ${sum}`);
+    assert.match(basketAt ?? '', /^20\d\d-\d\d-\d\d$/, symbol);
+  }
+  // until 2.1.0 it showed 94 % BCH: a wrong price, and nothing compared the parts with the token's own
+  const top = baskets.find((token) => token.symbol === 'CMC20')!.basket!;
+  assert.deepEqual([top[0]!.symbol, top[1]!.symbol], ['BTC', 'ETH']);
+});
+
 test('Europa holds the UCITS funds too; the fund provider, the basket and an old ticker are found; yield and APR order', () => {
   const none = new Map();
   const token = (id: string, overrides: Partial<(typeof RWA_TOKENS)[number]>) => ({

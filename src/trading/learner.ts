@@ -808,7 +808,7 @@ export function closePosition(state: LearnerState, price: number, reason: string
   // a loss with real money that takes the book too far below its peak stops the real money (kill switch)
   const drawdown = currentDrawdown(state);
   if (trade.live && drawdown > opts.maxDrawdown && !state.halted) {
-    state.halted = `Das Buch liegt ${percent(drawdown)} unter seinem Höchststand (erlaubt sind ${percent(opts.maxDrawdown)}). Kein echtes Geld mehr, bis du es auf der Karte des Bots wieder erlaubst.`;
+    state.halted = `Das Buch liegt ${percent(drawdown)} unter seinem Höchststand (erlaubt sind ${percent(opts.maxDrawdown)}). Kein echtes Geld mehr, bis du es auf seiner Seite wieder erlaubst.`;
   }
   updateLevel(state, now, opts.maxDrawdown);
   return trade;

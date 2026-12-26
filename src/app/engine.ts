@@ -18,8 +18,8 @@ import { type PoolListMemory, stakedPositions } from '../staked-positions.ts';
 import { hybraStakedPositions } from '../hybra.ts';
 import { type Notifier, sendTelegram, timestamp } from '../notify.ts';
 import { type Opening, type PositionResult, type ResultSources, type ResultTotal, closeRecord, finalResult, positionResult, resultTotal, settleGas, successorScore, withRebalances } from '../pnl.ts';
-import { type AprView, type BotStatus, NotInWalletError, PositionGoneError, Rebalancer, watchDelay } from '../rebalancer.ts';
-import { type HistoryEntry, type PaidToken, type Payout, StateStore, type Stats } from '../state.ts';
+import { type AprView, type BotStatus, NotInWalletError, PositionGoneError, Rebalancer, historyView, watchDelay } from '../rebalancer.ts';
+import { type HistoryEntry, type KnownPair, type PaidToken, type Payout, StateStore, type Stats, knownPair } from '../state.ts';
 import { type OwnedPositions, UniswapV4, findOwnedPositions, hookProblem, isNativeCurrency } from '../uniswap-v4.ts';
 import { type OwnerScan, parseOwnerScan, scanOwnedIds } from '../owner-scan.ts';
 import {
@@ -150,7 +150,7 @@ interface Slot {
   ending?: Ending;
   busy: boolean;
   /** Record saved before this start, for the result until the bot is loaded (read once). */
-  saved?: { stats?: Stats; history?: HistoryEntry[] };
+  saved?: { stats?: Stats; history?: HistoryEntry[]; pair?: KnownPair; tokenId?: string };
 }
 
 /** A position that is no longer the wallet's to manage: burned, emptied or sent away (seen in `checks` checks). */
@@ -179,11 +179,21 @@ export interface SlotStatus {
   /** The position seems to be gone (why, since when); the app removes it on its own once confirmed (not before `removeAfter`). */
   ending?: { reason: string; since: number; removeAfter: number };
   bot?: BotStatus;
+  /** Its tokens as last read, also in an earlier run of the app. */
+  pair?: KnownPair;
+  /** What was done with it, newest first, also right after a start of the app. */
+  history: BotStatus['history'];
   /**
    * Profit or loss since the record began, across all rebalances. Always there once a value was recorded: right after
    * a start of the app, while the chain does not answer and during a rebalance with the last value known (`asOf`).
    */
   result?: PositionResult;
+}
+
+/** Closed, emptied or sent away outside the app: nothing in it is the wallet's any more (in a rebalance it is only on its way). */
+export function isGone({ bot, ending }: Pick<SlotStatus, 'bot' | 'ending'>): boolean {
+  const view = bot?.position;
+  return !bot?.rebalance && (ending !== undefined || Boolean(view && (view.empty || !view.inWallet)));
 }
 
 /** One chain with positions of the app. */
@@ -535,16 +545,16 @@ export class Engine {
   }
 
   /** The bot's status, and the result also before the bot is loaded (from the record saved before this start). */
-  private botAndResult(slot: Slot): Pick<SlotStatus, 'bot' | 'result'> {
+  private botAndResult(slot: Slot): Pick<SlotStatus, 'bot' | 'result' | 'pair' | 'history'> {
     const bot = slot.bot?.status();
-    if (bot) return { bot, result: bot.result };
-    const stats = this.savedStats(slot);
-    return { result: withRebalances(positionResult(stats, Date.now()), slot.saved?.history) };
+    if (bot) return { bot, result: bot.result, pair: bot.known, history: bot.history };
+    const { stats, history = [], pair } = this.savedOf(slot);
+    return { result: withRebalances(positionResult(stats, Date.now()), history), pair, history: historyView(history) };
   }
 
-  private savedStats(slot: Slot): Stats | undefined {
+  private savedOf(slot: Slot): NonNullable<Slot['saved']> {
     if (!slot.saved) {
-      let state: { stats?: Stats; history?: HistoryEntry[] } | undefined;
+      let state: { stats?: Stats; history?: unknown; pair?: unknown; tokenId?: unknown } | undefined;
       try {
         state = this.storedState(slot.settings.id) as typeof state;
       } catch {
@@ -552,10 +562,12 @@ export class Engine {
       }
       slot.saved = {
         stats: Array.isArray(state?.stats?.samples) && state.stats.samples.length ? state.stats : undefined,
-        history: Array.isArray(state?.history) ? state.history : undefined,
+        history: savedEntries<HistoryEntry>(state?.history, { at: 'number' }),
+        pair: knownPair(state?.pair),
+        tokenId: typeof state?.tokenId === 'string' && /^\d+$/.test(state.tokenId) ? state.tokenId : undefined,
       };
     }
-    return slot.saved.stats;
+    return slot.saved;
   }
 
   /** What the total of all positions is made of, for a total with others (the positions on Solana). */
@@ -563,13 +575,14 @@ export class Engine {
     const sources: ResultSources = { list: [], value: 0, positions: 0, ended: 0, skipped: 0, older: 0 };
     for (const status of slots) {
       const slot = this.slots.get(status.id);
-      const stats = status.bot?.stats ?? (slot && !slot.bot ? this.savedStats(slot) : undefined);
+      const stats = status.bot?.stats ?? (slot && !slot.bot ? this.savedOf(slot).stats : undefined);
       const { result } = status;
       if (!stats || !result || result.unit !== 'USD') {
         if (status.bot?.position) sources.skipped++;
         continue;
       }
       sources.list.push({ stats, current: result.value, coin: chainInfo(status.chainId)?.gasSymbol ?? 'ETH' });
+      if (isGone(status)) continue; // only its result still counts
       sources.value += result.value;
       sources.positions++;
       if (result.asOf !== undefined) sources.older++;
@@ -638,7 +651,7 @@ export class Engine {
       conn.provider?.destroy();
       conn.provider = undefined;
     }
-    for (const slot of this.slots.values()) slot.bot = undefined;
+    for (const slot of this.slots.values()) slot.bot = slot.saved = undefined;
     this.opts.log.flush();
   }
 
@@ -1461,7 +1474,8 @@ export class Engine {
     conn.reconnect = false;
     conn.provider?.destroy();
     conn.provider = undefined;
-    for (const slot of this.slotsOn(conn.id)) slot.bot = undefined;
+    // (what is saved is read anew: the bot has written since)
+    for (const slot of this.slotsOn(conn.id)) slot.bot = slot.saved = undefined;
     const url = rpcUrlOf(this.opts.settings, conn.id);
     const fallbacks = rpcFallbacksOf(this.opts.settings, conn.id);
     let actual: bigint | undefined;
@@ -1621,10 +1635,7 @@ export class Engine {
         const text = this.opts.platform.storage.get(stateKey(slot.settings.id));
         const saved = text ? (JSON.parse(text) as { stats?: Stats; history?: HistoryEntry[] } | null) ?? {} : {};
         stats = saved.stats?.samples?.length ? closeRecord(saved.stats) : undefined;
-        history = savedEntries<HistoryEntry>(saved.history, { at: 'number' })
-          .slice(-30)
-          .reverse()
-          .map((entry) => ({ kind: entry.kind ?? 'rebalance', at: entry.at, oldTokenId: entry.oldTokenId, newTokenId: entry.newTokenId, manual: entry.manual ?? false, staking: entry.staking }));
+        history = historyView(savedEntries<HistoryEntry>(saved.history, { at: 'number' }));
       } catch {
         // unreadable: nothing to keep
       }
@@ -1632,7 +1643,7 @@ export class Engine {
     const status = bot?.status();
     const paid = status?.exited?.paid;
     if (!stats && !history.length && !paid) return;
-    const pair = status?.pair;
+    const pair = status ? status.pair : this.savedOf(slot).pair?.symbols.join('/');
     this.ended.unshift({
       id: slot.settings.id,
       chainId: slot.settings.chainId,
@@ -1808,7 +1819,7 @@ export class Engine {
   }
 
   private label(slot: Slot): string {
-    const current = slot.bot?.currentTokenId ?? slot.settings.positionId;
+    const current = slot.bot?.currentTokenId ?? this.savedOf(slot).tokenId ?? slot.settings.positionId;
     return current === slot.settings.positionId ? `#${positionLabel(current)}` : `#${positionLabel(current)} (vorher #${positionLabel(slot.settings.positionId)})`;
   }
 
@@ -1915,26 +1926,6 @@ export class CycleDriver {
       this.running = false;
       this.host.end(next, this.engine.summary());
     }
-  }
-}
-
-/** Host for a browser page without the Android side: plain timers. */
-export class TimerHost implements CycleHost {
-  private timer?: ReturnType<typeof setTimeout>;
-  driver?: CycleDriver;
-
-  begin(): void {
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = undefined;
-  }
-
-  end(seconds: number): void {
-    this.timer = setTimeout(() => this.driver?.trigger(), seconds * 1000);
-  }
-
-  cancel(): void {
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = undefined;
   }
 }
 

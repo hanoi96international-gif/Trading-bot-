@@ -619,6 +619,16 @@ export function depositable(pool: FinderPool): boolean {
   );
 }
 
+/** What DefiLlama says about a pool, as shown: "CL50" for "CL50 - dynamic fee". */
+export function poolMetaText(pool: { poolMeta?: string | null }): string {
+  return (pool.poolMeta ?? '').replace(/\s*-\s*dynamic fee$/i, '');
+}
+
+/** "Aero Slipstream CL50": the DEX and the kind of a pool of the finder. */
+export function poolVenue(pool: { dex: string; poolMeta?: string | null }): string {
+  return `${pool.dex} ${poolMetaText(pool)}`.trim();
+}
+
 /** Fee tier ("0.05%" -> 500) and tick spacing ("CL50 - dynamic fee" -> 50) from DefiLlama's poolMeta. */
 export function poolKeyOf(poolMeta: string | null | undefined): { fee?: number; tickSpacing?: number } {
   const meta = poolMeta ?? '';

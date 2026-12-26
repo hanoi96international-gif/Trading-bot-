@@ -6,6 +6,7 @@
 import type { DexId } from './dexes.ts';
 import { RWA_TRADERS } from './rwa-traders-data.ts';
 import { RWA_POOLS as GENERATED_POOLS, RWA_TOKENS as GENERATED_TOKENS } from './rwa-data.ts';
+import { matchesWords, searchWords } from './search.ts';
 import type { HookFee } from './uniswap-v4.ts';
 
 export { RWA_SOLANA_POOLS } from './rwa-data.ts';
@@ -168,6 +169,8 @@ export interface RwaToken {
    * was made (index tokens: Reserve's folios, Index Coop's sets).
    */
   basket?: RwaBasketPart[];
+  /** The day `basket` was read ("2026-12-23"). */
+  basketAt?: string;
   marketCapUsd?: number;
   /** Path of the logo at CoinGecko's image server ("9519/small/paxgold.png"). */
   image?: string;
@@ -240,30 +243,70 @@ export const RWA_KIND_NAMES: Record<RwaKind, string> = {
 
 /** Words that find a kind in the search besides its name. */
 export const RWA_KIND_WORDS: Record<RwaKind, string> = {
-  world: 'welt world weltweit msci acwi global industrieländer eafe',
-  usa: 'usa us amerika s&p 500 sp500 nasdaq',
-  europe: 'europa europe eu euro eurozone stoxx dax deutschland germany frankreich france großbritannien uk ftse',
-  regions: 'länder land schwellenländer emerging markets region',
+  world: 'welt world weltweit msci global industrieländer',
+  usa: 'usa us amerika',
+  europe: 'europa europe eu euro eurozone',
+  regions: 'länder land region',
   sectors: 'branche branchen sektor themen',
   bonds: 'anleihen anleihe bonds treasury geldmarkt zins',
-  crypto: 'krypto crypto bitcoin ether',
+  crypto: 'krypto crypto',
   index: 'korb körbe basket index indizes dtf krypto-index krypto crypto top',
   gold: 'gold edelmetall edelmetalle',
   silver: 'silber silver edelmetall edelmetalle',
   pgm: 'platin palladium platinum edelmetall edelmetalle',
   energy: 'öl oil gas erdgas energie rohstoff rohstoffe',
-  commodities: 'rohstoff rohstoffe minen uran kupfer metalle commodities',
+  commodities: 'rohstoff rohstoffe commodities',
   stock: 'aktie aktien stock stocks wertpapier wertpapiere firma unternehmen',
   preipo: 'vorbörslich pre-ipo preipo börsengang aktie aktien stock stocks wertpapier wertpapiere firma unternehmen',
   other: 'sonstiges',
 };
 
 /**
- * Themes the names hardly tell ("Quanten" finds IonQ, "Künstliche Intelligenz" the chip funds): the words that find
- * them, the tickers of funds and stocks and the baskets that belong to them. The stocks are the largest holdings of
+ * Themes the names hardly tell ("Quanten" finds IonQ, "Künstliche Intelligenz" the chip funds, "Nasdaq" QQQ): the words
+ * that find them, the tickers of funds and stocks and the baskets that belong to them. The stocks are the largest holdings of
  * the funds sold in Europe (VanEck Quantum Computing, iShares AI Infrastructure), as far as they are tokenized.
  */
-const RWA_THEMES: readonly { words: string; tickers: ReadonlySet<string>; ids: ReadonlySet<string> }[] = [
+const RWA_THEMES: readonly { words: string; tickers: ReadonlySet<string>; ids?: ReadonlySet<string> }[] = [
+  { words: 's&p 500 sp500 spx', tickers: new Set(['SPY', 'IVV', 'VOO', 'SPYM', 'SPLG', 'CSPX', 'USPX']) },
+  { words: 'nasdaq 100 nasdaq-100 ndx', tickers: new Set(['QQQ', 'QQQM', 'IQQ', 'QQQI', 'TQQQ', 'SQQQ', 'QYLD']) },
+  { words: 'btc bitcoin', tickers: new Set(['IBIT', 'TBIT', 'BITB', 'BRRR', 'FBTC', 'EZBC', 'GBTC', 'BTCO', 'BITA', 'BITO', 'HODL', 'BTCW']) },
+  { words: 'eth ether ethereum', tickers: new Set(['ETHA', 'ETHE']) },
+  { words: 'dow jones djia', tickers: new Set(['DIA']) },
+  { words: 'nebenwerte small caps', tickers: new Set(['IWM', 'IWN', 'IJS', 'EWZS']) },
+  { words: 'gesamtmarkt', tickers: new Set(['VTI', 'ITOT']) },
+  { words: 'dividende dividenden', tickers: new Set(['SCHD', 'VIG', 'VYM', 'HDV', 'DGRW', 'DIVO']) },
+  { words: 'halal scharia islamisch', tickers: new Set(['HLAL', 'SPUS', 'UMMA', 'SPSK', 'SPRE', 'SPWO', 'SPTE', 'KWIN']) },
+  { words: 'schwellenländer emerging markets', tickers: new Set(['EEM', 'IEMG', 'VWO', 'LEMB']) },
+  { words: 'deutschland germany dax', tickers: new Set(['DAX', 'EWG']) },
+  { words: 'frankreich france', tickers: new Set(['EWQ']) },
+  { words: 'großbritannien england uk', tickers: new Set(['EWU']) },
+  { words: 'indien', tickers: new Set(['INDA']) },
+  { words: 'südkorea', tickers: new Set(['EWY', 'KORU', 'FLKR', 'KDEF']) },
+  { words: 'brasilien', tickers: new Set(['EWZ', 'EWZS']) },
+  { words: 'argentinien', tickers: new Set(['ARGT']) },
+  { words: 'china', tickers: new Set(['FXI', 'KWEB', 'KSTR']) },
+  { words: 'technologie technology tech software', tickers: new Set(['XLK', 'VGT', 'IYW', 'IGV', 'TTEQ', 'SPTE']) },
+  { words: 'halbleiter chips semiconductor', tickers: new Set(['SMH', 'SOXX', 'SOXQ', 'SOXL', 'SOXS', 'EUV']) },
+  { words: 'speicher memory', tickers: new Set(['DRAM', 'DISK', 'SNXX']) },
+  { words: 'roboter robotik', tickers: new Set(['BOTZ', 'ARKQ']), ids: new Set(['reserve-robotics-dtf']) },
+  { words: 'rüstung verteidigung', tickers: new Set(['ITA', 'SHLD', 'IDEF', 'ARKX', 'KDEF']) },
+  { words: 'weltraum raumfahrt', tickers: new Set(['UFO', 'NASA', 'ORBX', 'ARKX']) },
+  { words: 'immobilien reits', tickers: new Set(['VNQ', 'SCHH', 'SPRE']) },
+  { words: 'gesundheit medizin pharma', tickers: new Set(['XLV', 'IBB', 'XBI']) },
+  { words: 'biotechnologie', tickers: new Set(['IBB', 'XBI']) },
+  { words: 'solar sonne erneuerbare energie', tickers: new Set(['TAN', 'ICLN']) },
+  { words: 'energie', tickers: new Set(['XLE', 'VDE', 'AIPO']) },
+  { words: 'versorger strom', tickers: new Set(['XLU']) },
+  { words: 'batterien lithium', tickers: new Set(['LIT']) },
+  { words: 'infrastruktur', tickers: new Set(['PAVE', 'DTCR', 'AIPO']) },
+  { words: 'wasser', tickers: new Set(['PHO']) },
+  { words: 'stahl', tickers: new Set(['SLX']) },
+  { words: 'holz', tickers: new Set(['WOOD']) },
+  { words: 'weizen agrar', tickers: new Set(['WEAT']) },
+  { words: 'minen bergbau', tickers: new Set(['GDX', 'SIL', 'SILJ', 'COPX', 'NIKL', 'URNM', 'URNJ', 'URA', 'REMX']) },
+  { words: 'uran', tickers: new Set(['URNM', 'URNJ', 'URA']) },
+  { words: 'kupfer', tickers: new Set(['COPX', 'CPER']) },
+  { words: 'seltene erden', tickers: new Set(['REMX']) },
   {
     words: 'quanten quantum computing quantencomputer quantencomputing',
     tickers: new Set(['QTUM', 'IONQ', 'RGTI', 'QBTS', 'QUBT', 'QTC', 'IBM']),
@@ -689,7 +732,7 @@ export function rwaSearchText(token: RwaToken, chainName: (chainId: string) => s
     token.solana?.traders ? 'händler haendler' : '',
     // an index token is found by its parts too ("xrp", "hype")
     ...(token.basket ?? []).map((part) => part.symbol),
-    ...RWA_THEMES.filter((theme) => theme.ids.has(token.id) || (token.ticker !== undefined && theme.tickers.has(token.ticker))).map((theme) => theme.words),
+    ...RWA_THEMES.filter((theme) => theme.ids?.has(token.id) || (token.ticker !== undefined && theme.tickers.has(token.ticker))).map((theme) => theme.words),
     RWA_ISSUERS[token.issuer].name,
     RWA_KIND_NAMES[token.kind],
     RWA_KIND_WORDS[token.kind],
@@ -710,16 +753,13 @@ export function rankRwa(
   tokens: readonly RwaToken[] = RWA_TOKENS,
   aprOf?: (token: RwaToken) => number | undefined,
 ): RwaListed[] {
-  const words = (filter.query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(filter.query);
   const listed: RwaListed[] = [];
   for (const token of tokens) {
     if (!inRwaGroup(token, filter.group)) continue;
     if (filter.issuer && token.issuer !== filter.issuer) continue;
     if (filter.provider && token.provider !== filter.provider) continue;
-    if (words.length) {
-      const text = rwaSearchText(token, chainName);
-      if (!words.every((word) => text.includes(word))) continue;
-    }
+    if (words.length && !matchesWords(rwaSearchText(token, chainName), words)) continue;
     let markets = rwaMarkets(token, live);
     if (filter.chain) markets = markets.filter((market) => market.chainId === filter.chain);
     const solana = !filter.chain || filter.chain === RWA_SOLANA ? rwaSolana(token, live) : undefined;
@@ -731,6 +771,9 @@ export function rankRwa(
     const volumeUsd = markets.reduce((sum, market) => sum + (market.volumeUsd ?? 0), solana?.volumeUsd ?? 0);
     listed.push({ token, markets, ...(solana ? { solana } : {}), liquidityUsd, volumeUsd, ...(apr !== undefined ? { apr } : {}) });
   }
+  // who types a ticker means it: "v" is Visa, "meta" the share, before everything that begins like it
+  const typed = words.join(' ');
+  const named = ({ token }: RwaListed): number => (words.length && [token.ticker, token.symbol].some((name) => name?.toLowerCase() === typed) ? 1 : 0);
   const sort = filter.sort ?? 'liquidity';
   const value = (entry: RwaListed): number =>
     sort === 'apr'
@@ -740,11 +783,10 @@ export function rankRwa(
         : sort === 'marketcap'
           ? (entry.token.marketCapUsd ?? 0)
           : entry.liquidityUsd;
-  listed.sort((a, b) =>
-    sort === 'name'
-      ? (filter.ascending ? -1 : 1) * b.token.symbol.localeCompare(a.token.symbol)
-      : (filter.ascending ? -1 : 1) * (value(b) - value(a)) || b.liquidityUsd - a.liquidityUsd || a.token.symbol.localeCompare(b.token.symbol),
-  );
+  const up = filter.ascending ? -1 : 1;
+  const order = (a: RwaListed, b: RwaListed): number =>
+    sort === 'name' ? up * b.token.symbol.localeCompare(a.token.symbol) : up * (value(b) - value(a)) || b.liquidityUsd - a.liquidityUsd || a.token.symbol.localeCompare(b.token.symbol);
+  listed.sort((a, b) => named(b) - named(a) || order(a, b));
   return listed;
 }
 

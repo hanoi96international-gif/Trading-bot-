@@ -398,7 +398,7 @@ test('learner: the kill switch stops real money after a fall of the book, paper 
   // a trade with real money that ends below the limit stops the real money
   openPosition(state, decision, 100, T0 + 10, true);
   closePosition(state, 99, 'stop', T0 + 10, opts, -0.012);
-  assert.match(state.halted ?? '', /unter seinem Höchststand.*auf der Karte des Bots wieder erlaubst/);
+  assert.match(state.halted ?? '', /unter seinem Höchststand.*auf seiner Seite wieder erlaubst/);
   assert.equal(state.trades[0]!.live, true);
   near(state.trades[0]!.ret, -0.012);
   assert.equal(mayTradeLive(state), false);

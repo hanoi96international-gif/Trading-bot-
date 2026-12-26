@@ -92,6 +92,8 @@ export interface SolanaRangeTable {
   best?: NetRange;
   /** The row of the position's range as it is now (only for a position in range). */
   own?: SolanaRange;
+  /** The range `own` was reckoned for (its ticks or bins). */
+  range?: string;
   sigma?: number;
   feesUsdDay?: number;
   rewardsUsdYear?: number;

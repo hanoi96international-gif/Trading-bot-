@@ -46,7 +46,8 @@ export function poolLook(depth: PoolDepth): PoolLook {
   return { ...(heldUsd !== undefined ? { heldUsd } : {}), ...(gap !== undefined ? { gap } : {}) };
 }
 
-function dollars(value: number): string {
+/** What lies in a pool, in whole dollars (cents only below 100 $). */
+export function dollars(value: number): string {
   return `${value.toLocaleString('de-DE', { maximumFractionDigits: value < 100 ? 2 : 0 })} $`;
 }
 

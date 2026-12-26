@@ -257,7 +257,7 @@ Beim Start zeigt die App kurz ihr Logo, das Foto von Conan, mit dem Namen „Con
 | Reiter | Was dort steht |
 |---|---|
 | **Übersicht** | Oben das Konto mit dem Stand des Bots („Bot läuft · geprüft 18:09“); antippen öffnet den Schalter „Bot im Hintergrund“, die Chains und die Konten. Rechts die **Uhr** (Verlauf) und das **Zahnrad** (Optionen). Darunter das Gesamtguthaben mit Gewinn und Kurve über 24 h, 7 T, 30 T oder alles (antippen zeigt, woraus es besteht), Empfangen, Senden, Scannen und Browser, dann was zu tun ist, **alle Positionen**, alle Token, Vaults, Rewards bei Merkl, Solana und die letzten Vorgänge |
-| **Positionen** | Wert und Gewinn aller Positionen mit Zeitraum (1T, 1W, 1M, 1J, Gesamt), offene Erträge, Ertrag pro Tag, wie viele im Bereich sind; darunter jede Position (siehe unten). „Anlegen“ führt zu einer neuen, einer vorhandenen oder zur Suche in der Wallet |
+| **Positionen** | Wert und Gewinn aller Positionen mit Zeitraum (24 h, 7 T, 30 T, 1 J, Alles), offene Erträge, Ertrag pro Tag, wie viele im Bereich sind; darunter jede Position (siehe unten). „Anlegen“ führt zu einer neuen, einer vorhandenen oder zur Suche in der Wallet |
 | **Finden** | Umschalter **Pools, Vaults, ETFs und Aktien, DEXe**. Pool-Finder wie KyberSwap Earn: nur Pools, in die der Bot einzahlen kann, aus sechs Quellen (DefiLlama, KyberSwap Earn, Merkl, GeckoTerminal, Chain, DexScreener). „DEXe“ zeigt alle DEXe als Kacheln, dazu den gewählten: Chains, was der Bot dort verdient, „Öffnen“ (Seite im Browser der App), vorhandene Position hinzufügen, suchen |
 | **Swap** | **Tauschen** auf den EVM-Chains, auf Solana und HyperCore („Du zahlst“, „Du bekommst“ mit Kurs schon beim Tippen, der beste Weg automatisch, die letzten Tausche darunter) und **Bridge** zwischen Chains |
 | **Bots** | Not-Aus für alle, offene Vorschläge, der Stablecoin-Wächter und eine **Zeile je Bot**, getrennt nach „Mit echtem Geld“, „Ohne echtes Geld“ (Testmodus, Meldungen, ein Lern-Trader, der noch übt), „Aus“ und „Erledigt“. Antippen öffnet die Seite des Bots; „Neuer Bot“ zeigt die Vorlagen |
@@ -3499,6 +3499,12 @@ eines Raydium-Pools, echte Antworten der Pool-Schnittstellen, der Bot auf einer 
 Absturz mitten im Rebalance, Anlegen); im App-Test liegen die Konten von Orca im `SolanaMock`. Die Instruktionen sind
 an Mainnet als echte Besitzer simuliert (nichts gesendet).
 
+Neu nach 2.1.0 (Durchsicht der ganzen App, noch nicht released): `keepFresh` (`ui.ts`, `solana-ui.ts`) fragt alle 15 Sekunden nach, was eine offene Seite beim Zeichnen anfordert; ohne das blieb eine Zahl nach einem Ausfall weg,
+solange sich sonst nichts änderte. `rowOf`/`isTableOf` (`solana-positions.ts`): APR der Range von jetzt, auch gleich nach einem Rebalance. `KnownPair` (`state.ts`) und `Slot.saved` (`engine.ts`): Paar, Nummer und Verlauf einer
+Position stehen auch ohne Netz da; `isGone` (dort und in `SolanaPositions`): Geschlossenes, Geleertes und Weggeschicktes zählt nicht mehr als Geld in Positionen, und seine Karte bietet nichts mehr an. `search.ts` (`searchWords`, `matchesWords`): eine Suche für Fonds, Token und Hyperliquid, kurze Wörter nur
+am Wortanfang; `RWA_THEMES` mit deutschen Begriffen. `scripts/rwa-koerbe.mjs`: Körbe der Index-Token mit Gegenprobe am Preis, `basketAt` nennt den Stand. `signed.ts` `toneOf`: Farbe nach dem geschriebenen Vorzeichen. `curve-chart.ts`: eine
+Kurve für alle Bots. `dom.ts`: `append` klebt Zahl und Einheit in jedem Text zusammen, `compactUsd` ist die einzige Kurzform für Dollar.
+
 Neu in 2.1.0 (Design): Die Oberfläche hat fünf Reiter (`TABS` in `ui.ts`); DEXe, Verlauf und Optionen sind Seiten darin (`PAGES`, `finderPage`, `returnTo`). `position-card.ts`: gemeinsame Teile der Positionskarte für EVM
 und Solana (`positionHead`, `rangeBar`, `positionStats`, `summaryRow`), `moreSection` („Mehr“: gebaut erst beim Öffnen, offen über das Neuzeichnen hinweg) und `headButton` (Zeilen zum Aufklappen bei Pools, Vaults und Fonds).
 `home-tokens.ts`: eine Token-Liste für alle Chains (`homeRows`; zusammengefasst wird nur, was die Adresse als denselben Coin ausweist). `bots-ui.ts`: Liste nach echtem Geld (`withRealMoney`), je Bot eine Seite. Farben in
@@ -4086,8 +4092,9 @@ ETF-Reiter (ab 1.16.0): `src/rwa.ts` (Typen, Gruppen, Emittenten, Suche und Sort
 seit 1.20.0 `RWA_POOLS`, erzeugt mit `NODE_USE_ENV_PROXY=1 npx tsx scripts/rwa-katalog.mjs <cache-ordner>` aus
 CoinGecko (Kategorien und die ganze Liste), der Fabrik von Robinhood, DexScreener (Liquidität, alle Paare je Token,
 Solana), den von Hand eingetragenen Token in `scripts/weitere-token.mjs` und den Verträgen: `scripts/rwa-pools.ts` prüft jeden Pool gegen die Factory der DEXe der App bzw. über
-`poolKeys` des V4-PositionManagers und `hookLeavesLiquidityAlone`, dazu misst es mit `hookFee`, was ein Hook nimmt (`RwaPool.hook`); die Index-Token über `totalAssets()` der Reserve-Folios und
-`getComponents()` der Sets von Index Coop. CoinGecko braucht Pausen und drosselt stark, ein Lauf ohne Cache dauerte
+`poolKeys` des V4-PositionManagers und `hookLeavesLiquidityAlone`, dazu misst es mit `hookFee`, was ein Hook nimmt (`RwaPool.hook`); die Körbe der Index-Token liest
+`scripts/rwa-koerbe.mjs` (`totalAssets()` der Reserve-Folios, `getComponents()` der Sets von Index Coop; allein: `NODE_USE_ENV_PROXY=1 npx tsx scripts/rwa-koerbe.mjs`, eine Minute) und nimmt sie nur, wenn die Teile
+zusammen so viel wert sind, wie der Token kostet. CoinGecko braucht Pausen und drosselt stark, ein Lauf ohne Cache dauerte
 am 17.12.2026 gut eine Stunde), `src/app/rwa-market.ts` (Live-Daten: erst DexScreener für `RWA_POOLS`
 (`dexscreenerPools`, `dexscreenerPoolUrls`, `parseDexscreenerPools` in `src/pool-sources.ts`, Quelle `dexscreener`,
 APR aus Volumen × Gebühr / TVL; Aero und up. kommen mit ihren Rewards aus der Quelle „Chain“), dann GeckoTerminal,

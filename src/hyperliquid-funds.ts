@@ -5,6 +5,7 @@
 // (Hyperliquid's "annotations"), so new markets appear without an update; crypto coins stay out. A spot token counts
 // only by its token id, since anyone can deploy a token with a fund's name.
 import { RWA_KIND_NAMES, RWA_KIND_WORDS, type RwaGroup, type RwaKind, inRwaGroup } from './rwa.ts';
+import { matchesWords, searchWords } from './search.ts';
 import { stockName, stockTicker } from './stock-tokens.ts';
 
 export const HL_INFO_URL = 'https://api.hyperliquid.xyz/info';
@@ -727,13 +728,9 @@ function searchText(market: HlMarket): string {
 
 /** The markets of a filter, the most traded first (the same group and search as the tab's tokens). */
 export function rankHlMarkets(markets: readonly HlMarket[], filter: HlFilter): HlMarket[] {
-  const words = (filter.query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(filter.query);
   return markets
     .filter((market) => (filter.withDelisted || !market.delisted) && inRwaGroup(market, filter.group))
-    .filter((market) => {
-      if (!words.length) return true;
-      const text = searchText(market);
-      return words.every((word) => text.includes(word));
-    })
+    .filter((market) => !words.length || matchesWords(searchText(market), words))
     .sort((a, b) => b.volumeUsd - a.volumeUsd || (b.openInterestUsd ?? 0) - (a.openInterestUsd ?? 0) || a.id.localeCompare(b.id));
 }

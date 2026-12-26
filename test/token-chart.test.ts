@@ -32,21 +32,21 @@ test('token chart: the gas coin and listed coins by Hyperliquid, a token that on
     },
     () => WETH,
   );
-  const eth = (await charts.of({ chainId: '8453', symbol: 'ETH' }, '1 T'))!;
+  const eth = (await charts.of({ chainId: '8453', symbol: 'ETH' }, '24 h'))!;
   assert.equal(eth.source, 'Hyperliquid');
   assert.deepEqual(eth.points.map((point) => point[1]), [100, 110, 120]);
   assert.deepEqual(chartChange(eth), { from: 100, to: 120, share: 0.19999999999999996, low: 100, high: 120 });
-  await charts.of({ chainId: '8453', symbol: 'ETH' }, '1 T');
+  await charts.of({ chainId: '8453', symbol: 'ETH' }, '24 h');
   assert.equal(asked.length, 1, 'fünf Minuten gemerkt');
-  const fake = (await charts.of({ chainId: '8453', address: FAKE, symbol: 'ETH' }, '1 T'))!;
+  const fake = (await charts.of({ chainId: '8453', address: FAKE, symbol: 'ETH' }, '24 h'))!;
   assert.match(fake.source, /GeckoTerminal, Pool ETH \/ USDC/);
   assert.deepEqual(fake.points.map((point) => point[1]), [0.006, 0.004, 0.002]);
 });
 
 test('token chart: no source, no line, and asked again later', async () => {
   const charts = new TokenCharts(async () => ({ status: 503, body: '' }), () => WETH);
-  assert.equal(await charts.of({ chainId: '8453', symbol: 'ETH' }, '1 W'), undefined);
-  assert.equal(await new TokenCharts(undefined, () => undefined).of({ chainId: '8453', symbol: 'ETH' }, '1 W'), undefined);
+  assert.equal(await charts.of({ chainId: '8453', symbol: 'ETH' }, '7 T'), undefined);
+  assert.equal(await new TokenCharts(undefined, () => undefined).of({ chainId: '8453', symbol: 'ETH' }, '7 T'), undefined);
 });
 
 test('wallet: tokens the user got or added are remembered over a restart, for every account', () => {

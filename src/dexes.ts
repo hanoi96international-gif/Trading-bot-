@@ -734,11 +734,6 @@ export function farmingDex(id: DexId | undefined): boolean {
   return info.farming !== undefined && !info.masterChef;
 }
 
-/** Fables: positions in the ledger of a V4 hook (src/fables.ts). */
-export function ledgerDex(id: DexId | undefined): boolean {
-  return dexInfo(id).ledger === true;
-}
-
 /** Uniswap V4 and Fables: pools of the chain's PoolManager (src/uniswap-v4.ts reads, quotes and swaps them). */
 export function v4Dex(id: DexId | undefined): boolean {
   return id === 'uniswap-v4' || id === 'fables';

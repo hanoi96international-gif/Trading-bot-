@@ -5,7 +5,8 @@ import type { SolanaPoolRef } from '../pools.ts';
 import { emptiedWarning, isOffMarket, offMarketWarning } from '../pool-health.ts';
 import { formatUnits } from 'ethers';
 import { NATIVE_SOL, WSOL_MINT } from '../solana/programs.ts';
-import { type Child, amount as amountText, clear, clock, dateTime, h, money, num, numInput, parseNumber, percent, price as priceText, relative, shortAddress, time } from './dom.ts';
+import { knownPair } from '../state.ts';
+import { type Child, amount as amountText, clear, clock, compactUsd, dateTime, h, money, num, numInput, parseNumber, percent, price as priceText, relative, shortAddress, time } from './dom.ts';
 import { typedValue } from '../numbers.ts';
 import { type IconName, icon } from './icons.ts';
 import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos } from './logos.ts';
@@ -213,37 +214,39 @@ export class SolanaPositionsView {
     const view = positions.view(slot.id);
     const error = positions.error(slot.id);
     const live = view?.position && !view.notOwned ? view : undefined;
-    const pair = view ? `${view.tokenA.symbol}/${view.tokenB.symbol}` : slot.mint ? 'Position' : 'Neue Position';
+    const pair = knownPair(slot.pair)?.symbols.join('/') ?? (slot.mint ? 'Position' : 'Neue Position');
     const state = this.stateOf(slot, view);
     const result = positions.result(slot);
+    const gone = positions.isGone(slot);
     const out = Boolean(view?.position && !view.inRange && view.position.liquidity > 0n && !slot.job && !view.notOwned);
     const parts: Child[] = [
       positionHead({
-        logos: view ? this.logos(view, 'normal', true) : null,
+        logos: this.headLogos(slot, view, 'normal'),
         title: pair,
         sub: `${DEX_NAMES[slot.dex]} · Solana · ${MODE_LABELS[slot.mode]}`,
-        value: view?.position ? this.worthText(slot, view) : result ? money(result.value, result.unit) : undefined,
+        value: view?.position && !gone ? this.worthText(slot, view) : result ? money(result.value, result.unit) : undefined,
         result: gainLine(result, 'position-gain'),
       }),
       // (in its range the bar below says it; everything else is said in words)
       (state.tone === '' && view) || out ? null : stateBadge(state),
       error ? h('p', { class: 'alert warn small' }, `Nicht lesbar: ${error}`) : null,
       view?.notOwned
-        ? h('p', { class: 'alert bad' }, 'Die Position liegt nicht mehr in dieser Wallet; die App kann sie nur noch anzeigen.')
+        ? h('p', { class: 'alert bad' }, 'Die Position liegt nicht mehr in dieser Wallet. Die Zahlen sind der letzte bekannte Stand, das Ergebnis bleibt.')
         : view && !view.position && slot.mint && !slot.job
-          ? h('p', { class: 'alert warn' }, 'Die Position gibt es nicht mehr (geschlossen).')
+          ? h('p', { class: 'alert warn' }, 'Die Position gibt es nicht mehr (geschlossen). Die Zahlen sind der letzte bekannte Stand, das Ergebnis bleibt.')
           : null,
       slot.job ? this.progress(slot) : null,
     ];
     if (view?.position) {
-      setTimeout(() => positions.wantRanges(slot.id), 0);
+      if (!gone) setTimeout(() => positions.wantRanges(slot.id), 0);
       const apr = positions.liveApr(slot.id);
       const wait = this.waitLine(slot);
       parts.push(
         rangeBlock({ ...this.rangeOf(view), symbols: [view.tokenA.symbol, view.tokenB.symbol] }),
         out && !wait ? h('p', { class: 'alert warn small out-of-range' }, icon('info'), h('span', {}, `${this.outOf(view).replace(': verdient nichts', '')}: verdient gerade nichts.`)) : null,
         wait,
-        positionStats({
+        // (what is not here any more earns nothing for this wallet)
+        gone ? null : positionStats({
           open: view.earnedUsd !== undefined ? money(view.earnedUsd) : '–',
           ...cardApr({
             // out of range it earns nothing, whatever the pool does
@@ -263,7 +266,7 @@ export class SolanaPositionsView {
     if (slot.mint) {
       const more = moreSection(`position-${slot.id}`, () => this.details(slot));
       parts.push(opsRow(...this.buttons(slot, live), more.button), more.body);
-    } else if (result) parts.push(resultBox(result, { running: Boolean(slot.job) }));
+    } else if (result) parts.push(resultBox(result, { running: Boolean(slot.job), gone }));
     return h('section', { class: 'card position solana-position', id: `slot-${slot.id}`, 'data-key': slot.id }, ...parts);
   }
 
@@ -283,6 +286,7 @@ export class SolanaPositionsView {
     const idle = live && !slot.job;
     const held = idle && live.position!.liquidity > 0n;
     const outside = held && !live.inRange && slot.mode !== 'automatisch';
+    const gone = positions.isGone(slot);
     return [
       idle
         ? opsRow(
@@ -292,9 +296,9 @@ export class SolanaPositionsView {
             opButton('exit-position', 'Auflösen', () => this.exitDialog(live)),
           )
         : null,
-      resultBox(positions.result(slot), { running: Boolean(slot.job) }),
-      view?.position ? this.earnings(view) : null,
-      view?.position ? this.rangeBox(slot, view) : null,
+      resultBox(positions.result(slot), { running: Boolean(slot.job), gone }),
+      view?.position && !gone ? this.earnings(view) : null,
+      view?.position && !gone ? this.rangeBox(slot, view) : null,
       modeSection(slot.mode, (mode) => {
         if (mode !== 'automatisch') {
           positions.update(slot.id, { mode });
@@ -321,8 +325,8 @@ export class SolanaPositionsView {
       }),
       ...(view?.position
         ? [
-            this.earningsSection(slot, view),
-            this.compoundRow(slot),
+            // nothing left to earn or compound
+            ...(gone ? [] : [this.earningsSection(slot, view), this.compoundRow(slot)]),
             idle ? (this.hooks.poolHint?.(solanaPoolRef(slot, view), slot.id) ?? null) : null,
             h('div', { class: 'sections' }, this.valueDetails(slot, view), slot.history.length ? this.history(slot) : null),
           ]
@@ -345,6 +349,13 @@ export class SolanaPositionsView {
     return pairLogos([tokenA.symbol, tokenB.symbol], size, undefined, undefined, [tokenA.logoUrl, tokenB.logoUrl], chain ? 'solana' : undefined);
   }
 
+  /** The logos at the head of a position; before it is read (after a start of the app) as last known. */
+  private headLogos(slot: SolanaSlot, view: SolanaPositionView | undefined, size: 'small' | 'normal'): HTMLElement | null {
+    if (view) return this.logos(view, size, true);
+    const known = knownPair(slot.pair);
+    return known ? pairLogos(known.symbols, size, undefined, undefined, known.addresses.map((mint) => this.hooks.positions.logoOf(mint)), 'solana') : null;
+  }
+
   /** The positions in the short list of the overview. */
   summaryRows(onOpen: (id: string) => void): HTMLElement[] {
     const { positions } = this.hooks;
@@ -353,12 +364,12 @@ export class SolanaPositionsView {
       const view = positions.view(slot.id);
       const result = positions.result(slot);
       return summaryRow({
-        logos: view ? this.logos(view, 'small', true) : null,
-        title: view ? `${view.tokenA.symbol}/${view.tokenB.symbol}` : DEX_NAMES[slot.dex],
+        logos: this.headLogos(slot, view, 'small'),
+        title: knownPair(slot.pair)?.symbols.join('/') ?? DEX_NAMES[slot.dex],
         state: this.stateOf(slot, view),
         mode: MODE_LABELS[slot.mode],
         range: view?.position ? this.rangeOf(view) : undefined,
-        value: view?.position ? this.worthText(slot, view) : result ? money(result.value, result.unit) : '–',
+        value: view?.position && !positions.isGone(slot) ? this.worthText(slot, view) : result ? money(result.value, result.unit) : '–',
         result: gainLine(result, 'summary-pnl'),
         onOpen: () => onOpen(slot.id),
       });
@@ -1063,7 +1074,7 @@ export class SolanaPositionsView {
         {},
         h('strong', {}, `${pool.symbolA}/${pool.symbolB}`),
         h('span', { class: 'small muted' }, ` · ${DEX_NAMES[pool.dex]} · ${(pool.feeRate / 10_000).toLocaleString('de-DE', { maximumFractionDigits: 3 })} %`),
-        h('p', { class: 'small' }, pool.unpriced ? 'TVL unbekannt (kein Preis für die Token)' : `TVL ${money(pool.tvlUsd)}`, pool.apr !== undefined ? ` · APR 24 h ${pool.apr.toLocaleString('de-DE', { maximumFractionDigits: 1 })} %` : ''),
+        h('p', { class: 'small' }, pool.unpriced ? 'TVL unbekannt (kein Preis für die Token)' : `TVL ${compactUsd(pool.tvlUsd)}`, pool.apr !== undefined ? ` · APR 24 h ${pool.apr.toLocaleString('de-DE', { maximumFractionDigits: 1 })} %` : ''),
         emptied ? h('p', { class: 'small warning' }, `⚠ ${emptied}`) : null,
       ),
       h('button', { type: 'button', class: 'primary small-button', 'aria-label': `In ${pool.symbolA}/${pool.symbolB} (${DEX_NAMES[pool.dex]}) anlegen`, onclick: () => this.createDialog(pool, chosen) }, 'Anlegen'),

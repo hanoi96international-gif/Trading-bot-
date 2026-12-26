@@ -1,7 +1,7 @@
 // History of a pool or vault from DefiLlama (yields.llama.fi/chart/<id>): APY and TVL per day, drawn as two small
 // line charts (one measure each, never two scales on one axis), with a period switch, a summary and a crosshair
 // that names the day and value under the finger.
-import { type Child, h, money, num, percent } from './dom.ts';
+import { type Child, compactUsd, h, num, percent } from './dom.ts';
 
 export interface HistoryPoint {
   /** Day (ms). */
@@ -79,6 +79,17 @@ export function niceMax(value: number): number {
 const WIDTH = 340;
 const HEIGHT = 120;
 const PAD = { left: 44, right: 8, top: 8, bottom: 20 };
+/** Room between the numbers of the axis and the chart, and the width of one of their characters (style.css: 10px). */
+const AXIS_GAP = 6;
+const AXIS_CHAR = 5.9;
+
+/**
+ * Room left of the chart for the longest number of its axis: "2,5 Mio. $" was cut off to "5 Mio. $" by a fixed one, a
+ * wrong number that looks like a right one.
+ */
+export function axisRoom(labels: readonly string[]): number {
+  return Math.max(PAD.left, Math.ceil(Math.max(...labels.map((label) => label.length)) * AXIS_CHAR) + AXIS_GAP);
+}
 
 function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number>): SVGElementTagNameMap[K] {
   const element = document.createElementNS(SVG, tag);
@@ -94,29 +105,23 @@ function fullDate(at: number): string {
   return new Date(at).toLocaleDateString('de-DE', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
-export function compactDollars(value: number): string {
-  if (value >= 1e9) return `${num(value / 1e9, 1)} Mrd. $`;
-  if (value >= 1e6) return `${num(value / 1e6, 1)} Mio. $`;
-  if (value >= 1e3) return `${num(value / 1e3, 0)} Tsd. $`;
-  return money(value);
-}
-
 /**
  * One line chart: values over the days of the points, a zero-based axis with three grid lines, the first and last
  * day below. Touching or moving over it shows the day and value at that place.
  */
 function lineChart(points: HistoryPoint[], value: (point: HistoryPoint) => number, label: (v: number) => string, name: string): HTMLElement {
   const top = niceMax(Math.max(...points.map(value)));
+  const levels = [0, 0.5, 1].map((share) => ({ level: top * share, text: label(top * share) }));
+  const left = axisRoom(levels.map((entry) => entry.text));
   const first = points[0]!.at;
   const span = Math.max(points[points.length - 1]!.at - first, DAY_MS);
-  const x = (at: number) => PAD.left + ((at - first) / span) * (WIDTH - PAD.left - PAD.right);
+  const x = (at: number) => left + ((at - first) / span) * (WIDTH - left - PAD.right);
   const y = (v: number) => PAD.top + (1 - Math.max(v, 0) / top) * (HEIGHT - PAD.top - PAD.bottom);
   const chart = svg('svg', { viewBox: `0 0 ${WIDTH} ${HEIGHT}`, class: 'history-svg', role: 'img', 'aria-label': name });
-  for (const share of [0, 0.5, 1]) {
-    const level = top * share;
-    chart.append(svg('line', { x1: PAD.left, x2: WIDTH - PAD.right, y1: y(level), y2: y(level), class: 'history-grid' }));
-    const text = svg('text', { x: PAD.left - 6, y: y(level) + 4, class: 'history-axis', 'text-anchor': 'end' });
-    text.textContent = label(level);
+  for (const { level, text: words } of levels) {
+    chart.append(svg('line', { x1: left, x2: WIDTH - PAD.right, y1: y(level), y2: y(level), class: 'history-grid' }));
+    const text = svg('text', { x: left - AXIS_GAP, y: y(level) + 4, class: 'history-axis', 'text-anchor': 'end' });
+    text.textContent = words;
     chart.append(text);
   }
   for (const [at, anchor] of [
@@ -137,7 +142,7 @@ function lineChart(points: HistoryPoint[], value: (point: HistoryPoint) => numbe
   const show = (event: PointerEvent) => {
     const box = chart.getBoundingClientRect();
     if (!box.width) return;
-    const at = first + ((((event.clientX - box.left) / box.width) * WIDTH - PAD.left) / (WIDTH - PAD.left - PAD.right)) * span;
+    const at = first + ((((event.clientX - box.left) / box.width) * WIDTH - left) / (WIDTH - left - PAD.right)) * span;
     let nearest = points[0]!;
     for (const point of points) if (Math.abs(point.at - at) < Math.abs(nearest.at - at)) nearest = point;
     const px = x(nearest.at);
@@ -186,7 +191,7 @@ export function historyView(points: HistoryPoint[], initial: HistoryPeriod = '90
           h('span', {}, h('span', { class: 'muted' }, 'Max. '), percent(stats.max)),
         ),
         lineChart(shown, (point) => point.apy, (v) => `${num(v, v < 10 ? 1 : 0)} %`, 'APY'),
-        lineChart(shown, (point) => point.tvlUsd, compactDollars, 'TVL'),
+        lineChart(shown, (point) => point.tvlUsd, compactUsd, 'TVL'),
         h(
           'p',
           { class: 'small muted' },

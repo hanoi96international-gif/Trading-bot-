@@ -45,10 +45,6 @@ const UNIT_PRICE = 100_000n;
 const WITHDRAW_UNITS = 300_000;
 const DEPOSIT_UNITS = 400_000;
 
-export function tickMathOf(pool: ClmmPool): TickMath {
-  return pool.dex;
-}
-
 /** Everything about a position the instructions need. */
 export interface PositionKeys {
   owner: string;

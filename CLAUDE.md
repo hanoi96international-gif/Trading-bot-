@@ -29,9 +29,12 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (25.12.2026, released ist 2.1.0)
+## Stand und offene Punkte (26.12.2026, released ist 2.1.0)
 
-### Übergabe (25.12.2026, neununddreißigster Stand): hier anfangen
+### Übergabe (26.12.2026, vierzigster Stand): hier anfangen
+
+**Noch nicht released:** Auf dem Branch `claude/exciting-clarke-eofqga` liegt die Durchsicht vom 26.12.2026 („Bist du mit der App zufrieden ? Vollständig analysieren“), siehe „Nach 2.1.0“ unten. Für das Release als 2.1.1
+fehlt nur der Keystore vom Nutzer (versionCode 107, Release-Weg wie unten).
 
 **Stand:** Auf `main` ist 2.1.0 (versionCode 106), das neue Design („Mach direkt das Release ich vertraue dir“, nach Entwurfsbildern). Siehe „2.1.0“ unten, davor 2.0.1 (Fehlersuche von A bis Z).
 
@@ -49,7 +52,7 @@ spätere Version vormerken, auch keine Schönheitsfehler. Kosten müssen vorher 
 über den Chat, nicht ins Repo.
 **Geprüft vor 2.1.0 (25.12.2026):** `npm test` 1014, `test:app` 130 ✔ ohne Bildfund und danach `scripts/narrow.mjs` (188 Ansichten auf 344, 360, 412), `test:web` 15, `test:guard` 19, `e2e` 40,
 `uniswap`/`pancake`/`sushi` je 11, `uniswap-v4` 15, `algebra` 2, `e2e:solana` 98, 13 Java-Tests, Lint 0, Warnungen 0, Zertifikat, Web-App in WebKit. Die Fork-Proben (`fork:anlegen`, `fork:vaults`) liefen zuletzt vor
-2.0.1; `trader.ts`, `vaults.ts`, `rebalancer.ts`, `tx.ts` und `chain.ts` sind seitdem unverändert. Zufallsklicker auf dem neuen Design: fünf normale Läufe, acht mit gestörten Antworten, acht auf 344 Punkten, je 0
+2.0.1; am Senden hat sich seitdem nichts geändert (nach 2.1.0 in `trader.ts`, `vaults.ts`, `rebalancer.ts` und `chain.ts` nur Texte, Anzeige und toter Code). Zufallsklicker auf dem neuen Design: fünf normale Läufe, acht mit gestörten Antworten, acht auf 344 Punkten, je 0
 Funde; ein Drittel der beschädigten Speicher-Einträge (207 Fälle) ohne Fund. Update-Probe 2.0.1 → 2.1.0 auf dem virtuellen Android 14: Wallet, Verlauf und Protokoll da, 0 Fehler, alle Seiten offen.
 **Von hier nicht prüfbar:** KyberSwap und Velora (Hosts gesperrt; ihr Code ist seit 1.70.2 unverändert, der Ausweichweg des Bots ist geprüft), Fingerabdruck, echtes Handy, echtes Geld.
 **Design (ab 2.1.0):** `notes/design-2.1/README.md`; Regeln unten bei „Stolpersteine“ (Gestaltung).
@@ -72,7 +75,7 @@ Zeilen der Steuertabelle, Zahl der Bots). Vor jeder Vermutung messen: Drei Fehls
 **Nicht fragen:** nach dem Relay-Schlüssel für die Cloud-Umgebung (der Nutzer hat das Formular abgelehnt).
 **Nicht wieder vorschlagen:** eine längere oder automatische Wartezeit vor dem Rebalance („Nein daran Nix ändern“).
 
-**Release-Weg, der sich bewährt hat (1.57.0 bis 1.70.0):** Code committen, `git worktree add --detach <ordner> <commit>`,
+**Release-Weg, der sich bewährt hat (1.57.0 bis 2.1.0):** Code committen, `git worktree add --detach <ordner> <commit>`,
 dort `node_modules` und die Artefakte aus `e2e/` als Symlinks (`.soldeps`, `metadex-slipstream-public`,
 `pancake-artefakte`, `pancake-v3-contracts`, `uniswap-v4-artefakte`, `solana-artefakte`, `algebra-artefakte`), `android/local.properties` und
 `android/keystore.properties` als Kopie. Dann `npm run build:web`, `test:app` (eigener `E2E_PORT`, knapp 12 min),
@@ -88,7 +91,20 @@ rpc-gel.inkonchain.com, rpc.xlayer.tech, rpc.mantle.xyz, rpc.mainnet.arc.io, api
 `/opt/conan-tools`, `npm ci`, `android/local.properties`, e2e-Artefakte). `e2e:solana` braucht in der Sandbox
 `NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost`. Der Klon ist gekürzt: Die Zählung fehlender Commits je Branch stimmt darin
 nicht, dann nach dem Datum der Branches sehen (`git for-each-ref --sort=-committerdate`).
-Der **Keystore** liegt nur im Scratchpad dieser Session; eine neue Session braucht ihn für ein Release wieder vom Nutzer.
+Der **Keystore** liegt nirgends in der Cloud: Für ein Release braucht jede Session ihn wieder vom Nutzer. Gesperrt sind weiter api.jup.ag, api.gopluslabs.io und die eigene Web-App (hanoi96international-gif.github.io).
+
+### Nach 2.1.0 (26.12.2026, Branch `claude/exciting-clarke-eofqga`, nicht released): Durchsicht der ganzen App
+
+Aufbau in der README („Neu nach 2.1.0“ unter „Für Entwickler“). Gefunden und behoben, was kein Test gezeigt hatte:
+- **Falsche Angaben im Fonds-Katalog:** CMC20 stand mit 94 % BCH da (richtig: 70 % BTC, 0,3 % BCH), fünf weitere Körbe zeigten nur die Teile, die zufällig einen Kurs hatten. 25 Fonds in der falschen Gruppe (ein Optionsfonds auf
+  Strategy unter „Anleihen“), ein Short mit Hebel −2 auf US-Anleihen ohne Hebel-Warnung. „S&P 500“ fand Nasdaq-Fonds. Lehre: Erzeugte Daten brauchen eine Gegenprobe (Summe des Korbs gegen den Preis des Token), nicht nur einen Lauf ohne Fehler.
+- **Nach einem Ausfall blieb eine Zahl weg,** solange sich auf der Seite sonst nichts änderte: Vieles wird nur beim Zeichnen angefordert. Jetzt fragt `keepFresh` alle 15 s nach. Neue Quellen, die beim Zeichnen lesen, dort eintragen.
+- **Solana:** Nach einem automatischen Rebalance stand bis zu 10 Minuten „Umsatz des Pools gerade nicht lesbar“, obwohl alles gelesen war.
+- **Ohne Netz nach einem Neustart** fehlten Paar, Verlauf und die richtige Nummer einer Position; die Summe zählte geschlossene und weggeschickte Positionen mit ihrem alten Wert weiter mit. Karten von Positionen, die es nicht mehr gibt, boten weiter
+  Compound und Umzug an und nannten einen Tagesverdienst (EVM und Solana, jetzt `isGone` an beiden Stellen).
+- Dazu Kleineres: abgeschnittene Zahlen am Diagramm, Zeilenumbruch zwischen Zahl und Einheit, Meldungen, die nach dem Erledigen stehen blieben, Fachwörter, Farben gegen die Regel.
+- **Kein Fund** beim Lesen von Senden, Signieren und Tresor und bei `npm audit`.
+- **Fallstrick beim Prüfen:** Endet ein Befehl auf `; echo …`, ist sein Rückgabewert der von `echo`. Einmal deshalb zu früh „durch“ gemeldet; seitdem zählt das Ende des Protokolls.
 
 ### 2.1.0 (released 25.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 106): neues Design
 
@@ -111,41 +127,9 @@ Aufbau in der README („Neu in 2.0.1“ unter „Für Entwickler“), Regeln da
 - **Suchmittel, die sich gelohnt haben:** ein Zufallsklicker durch die App des App-Tests (normal, auf 344 Punkten, mit einem Drittel gestörter Antworten), jeder Speicher-Eintrag auf neun Arten beschädigt, ein Profil der
   ersten Sekunden, und vor allem jede Stelle lesen, an der nach einer bestätigten Transaktion noch etwas scheitern kann.
 
-### 1.70.2 (released 24.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 103): alle Bilder gesichtet, Jupiter-Zugang
-
-Auftrag: eigene Mängelliste nach 1.70.1, „1-8 direkt umsetzen“. Was nicht im Code steht:
-- **Alle 168 Bilder des App-Tests angesehen** (in Karten zerlegt, Doppelte aussortiert: 463 Karten auf 49 Blättern). Funde, die kein Test bemerkt hatte: Entnahme zählte nach einem Neustart ohne
-  Netz als Gewinn (alter Wert plus neue Auszahlung), Gas ohne Kurs blieb für immer 0,00 $, Perps-Karte zeigte den Stand vor der Order, „–“ für 0 AERO, „bis Block 142“ statt Uhrzeit, Symbole
-  über dem Text. Seitdem prüft `pageFaults` im App-Test jedes Bild; was es findet, sammelt der Lauf bis zum Ende.
-- **Jupiter:** live geprüft (24.12.2026): api.jup.ag hat dieselben Pfade, ohne Schlüssel 5 Anfragen je 10 s, falscher Schlüssel 401, CORS mit `x-api-key` erlaubt. lite-api ging da noch.
-- **Android-Emulator:** galt hier als aussichtslos (WebView stürzt ab). Gelöst, siehe `notes/virtuelles-handy/README.md`.
-- **Nie mit echtem Geld:** `check:hyperliquid` und `fork:relay` am 24.12.2026 wieder bestanden; `check:privat` geht aus der Sandbox nicht (Knoten nicht freigegeben).
-- **Tests:** `npm test` 883, `npm run test:app` 123 ✔ (`sort -u`), `npm run test:web` 15 ✔, `e2e` 40, `uniswap`/`pancake`/`sushi` je 11, `uniswap-v4` 15, `algebra` 2 (je einmal gezählt), `e2e:solana` 98 ✔,
-  Lint 0, Warnungen 0, Zertifikat geprüft. Nicht am Gerät, nicht mit echtem Geld.
-- **Nutzer (24.12.2026):** „Mach es zu einer richtigen App nicht nur eine kleine Web App / Richtige wallet / Gegen das was das hier kann kann MetaMask einpacken“: nächstes Ziel, Version 2.0.
-
-### 1.70.1 (released 24.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 102): Korb nachgebessert
-
-Auftrag „Weiter“ nach 1.70.0: den neuen Code noch einmal kritisch gelesen und live geprüft (nur Angebote, nichts gesendet). Was dabei auffiel und behoben ist:
-- Ein Token, dessen Vertrag nicht mehr antwortet, brach den ganzen Korb ab; jetzt hält er nur sich selbst auf. Ohne Kurs des Zahltokens wird automatisch nichts mehr nachgekauft.
-- **Jupiter ohne Schlüssel:** etwa 60 Anfragen je Minute, ein Token kostet 2 bis 3. Mehrere hintereinander brachten 429, und das Formular nannte den Token „nicht kaufbar“. Seitdem Pausen
-  (`patient`, 1,2 s zwischen zwei Teilen). Bei Live-Proben in der Sandbox zählt mit, was dort nebenher läuft.
-- Jupiters Suche findet Coins nur über das Kürzel („hyperliquid“ ergibt nichts Geprüftes): Bekannte stehen deshalb mit Namen in `SOLANA_COINS`.
-- **Lern-Trader nach Zyklen:** Ein Hindernis des Moments (Geld, Limit, Gas) macht den Trade nicht mehr zum Papier-Trade, er versucht es nach dem nächsten Tagesschluss wieder (`later` in
-  `traderTrade`); bei den Mustern bleibt es beim Papier. Zwischen zwei Tagesschlüssen stand auf der Karte der Satz der Muster („Kein Einstieg …“); jetzt `cycle.why`.
-- **Stablecoin-Wächter:** Das Schild sagte „Alle bei 1 $“, auch wenn ein Kurs fehlte oder die Quelle seit Stunden schwieg. Jetzt `pegBadge` und `PEG_STALE_MS` (`pegs.ts`). Gefunden beim
-  Ansehen eines Bildes aus dem App-Test, kein Test hatte es bemerkt: Bilder neuer Abschnitte immer ansehen, auch das, was daneben steht.
-- **Börse in New York:** `usMarketDay` (`buyable.ts`) rechnet Feiertage und kurze Tage nach den Regeln der Börse aus (an 2021 bis 2027 geprüft); Sonderschließungen kennt sie nicht.
-- **Prozent am Gesamtguthaben:** `worthChange` teilte nur durch das im Schnitt eingesetzte Geld, eine frische Einzahlung zählte fast nicht: absurd hohe Werte. Jetzt mindestens das Geld,
-  das jetzt drin ist. Ebenfalls auf einem Bild aufgefallen.
-- **Level im Rückblick (24.12.2026):** ETH und SOL Trader (echtes Geld erlaubt), BTC, BNB und LINK Lehrling, HYPE und AAVE Rookie. BTC bleibt also vorerst auf dem Papier.
-- **Base-Blöcke (0,2 s):** in der App geprüft, nichts zählt Blöcke als Zeit: V4-Positionen über die Nummern (`owner-scan.ts`), Mindest-Stakezeit und Bücher messen die Blockzeit selbst.
-- **Tests:** `npm test` 857, `npm run test:app` 122 ✔ (das Protokoll listet jede am Ende noch einmal: `sort -u` zählen), `npm run test:web` 15 ✔, Ketten-Tests alle grün (Zahlen wie bei 1.70.0;
-  danach kamen nur noch Oberfläche, Wächter, Börsenkalender und Lern-Trader dazu). Lint 0, Warnungen 0, Zertifikat geprüft. Nicht am Gerät, nicht mit echtem Geld.
-
 ### Ältere Versionen und Übergaben
 
-Alles bis 1.70.0 (Inhalt, Messungen, Befunde an der Chain, Prüfungen, alte Übergaben und To-do-Listen) steht unverändert in
+Alles bis 1.70.2 (Inhalt, Messungen, Befunde an der Chain, Prüfungen, alte Übergaben und To-do-Listen) steht unverändert in
 **`notes/verlauf.md`**. Die Datei ist groß: nicht ganz lesen, sondern darin suchen (`grep -n "1.36.0" notes/verlauf.md`, ein
 DEX- oder Bot-Name, ein Fehlertext), bevor du etwas an einem Teil änderst, der dort beschrieben ist, oder etwas neu
 misst. Verweise unten wie „siehe 1.9.0“ meinen Abschnitte dort.
@@ -356,6 +340,11 @@ Release:
   `httpRequest` → `__apiRequest` mit nachgespieltem Relay und KyberSwap).
 
 ## Stolpersteine
+
+- **Texte (nach 2.1.0):** `append` in `dom.ts` klebt Zahl und Einheit in jedem Text zusammen (geschütztes Leerzeichen): nie `textContent` mit einer Beschriftung vergleichen, sondern über die Stelle oder ein Attribut gehen.
+  Dollar kurz nur über `compactUsd`, im Pool über `dollars`. Farbe einer Zahl über `toneOf` (nach dem geschriebenen Vorzeichen: 0 % ist weder grün noch rot). Eine Meldung, die auf „…“ endet, gilt als unterwegs und verschwindet mit der nächsten.
+- **Suche nach Fonds und Token (nach 2.1.0):** über `searchWords`/`matchesWords` (`search.ts`), neue Begriffe in `RWA_THEMES` (`rwa.ts`). Nie nach Buchstaben mitten im Wort suchen, solange das Wort kurz ist.
+- **Position ohne Netz:** Was die Karte ohne Antwort der Chain zeigen soll, gehört in `Slot.saved` (`engine.ts`) bzw. `SolanaSlot.pair`. Zählt etwas als Geld oder bietet etwas zum Tun an, vorher `isGone` fragen (`engine.ts` und `SolanaPositions.isGone`).
 
 - **Gestaltung (ab 2.1.0):** Eine Hauptfarbe: Blau (`--accent`, gefüllt `--accent-fill`, Schrift `--accent-ink`) ist alles, was man antippt. Grün und Rot nur für Gewinn und Verlust, Gelb nur für Warnungen; APR, TVL und
   andere Zahlen, die etwas nur versprechen, sind weiß. Flächen ohne Rand und Verlauf. Karten zeigen das Wichtigste, der Rest liegt hinter „Mehr“. **Immer sichtbar bleiben Kosten, Limits und Warnungen**, auch an einer

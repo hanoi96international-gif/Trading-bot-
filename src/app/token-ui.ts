@@ -4,6 +4,7 @@ import { getAddress, isAddress } from 'ethers';
 import { chainLabel, explorerOf } from '../chains.ts';
 import { listedToken } from '../token-list.ts';
 import type { Purse } from './accounts-ui.ts';
+import { toneOf } from '../signed.ts';
 import { type Child, amount, glue, h, money, percent, shortAddress } from './dom.ts';
 import { icon } from './icons.ts';
 import { tokenAvatar } from './logos.ts';
@@ -89,7 +90,7 @@ export class TokenView {
     let shown: ChartSpan | undefined;
     const show = (span: ChartSpan) => {
       shown = span;
-      for (const button of spans.children) button.classList.toggle('active', button.textContent === span);
+      CHART_SPANS.forEach(({ label }, i) => spans.children[i]?.classList.toggle('active', label === span));
       void this.hooks.charts.of(token, span).then((line) => {
         if (shown !== span) return;
         // (up to now: the last closed candle is up to a day old)
@@ -102,8 +103,8 @@ export class TokenView {
         }
         const { share, low, high, to } = chartChange(full);
         if (each === undefined) price.textContent = dollars(to);
-        change.textContent = `${percent(share * 100, true)} in ${SPAN_WORDS[span]}`;
-        change.className = `token-change ${share > 0 ? 'good' : share < 0 ? 'bad' : ''}`;
+        change.textContent = glue(`${percent(share * 100, true)} in ${SPAN_WORDS[span]}`);
+        change.className = `token-change ${toneOf(percent(share * 100, true))}`;
         chart.replaceChildren(this.hooks.sparkline(full.points));
         chart.classList.toggle('down', share < 0);
         note.textContent = glue(`Tief ${dollars(low)} · Hoch ${dollars(high)} · Quelle: ${full.source}`);
@@ -188,7 +189,7 @@ export class TokenView {
       },
       '',
     );
-    show('1 T');
+    show('24 h');
   }
 
   /** A token by its address: read from the chain, then always looked at. */
@@ -283,7 +284,7 @@ export class TokenView {
   }
 }
 
-const SPAN_WORDS: Record<ChartSpan, string> = { '1 T': '24 Stunden', '1 W': 'einer Woche', '1 M': 'einem Monat', '1 J': 'einem Jahr' };
+const SPAN_WORDS: Record<ChartSpan, string> = { '24 h': '24 Stunden', '7 T': 'einer Woche', '30 T': 'einem Monat', '1 J': 'einem Jahr' };
 
 /** A price: cents for the big ones, enough digits for the tiny ones. */
 function dollars(value: number): string {

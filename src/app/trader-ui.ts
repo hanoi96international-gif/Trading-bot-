@@ -7,6 +7,7 @@ import { LEVELS, LIVE_LEVEL, type LearnerState, OWN_TRADES_FOR_LIVE, currentDraw
 import { summary } from '../trading/stats.ts';
 import { variantById, variantName } from '../trading/strategies.ts';
 import { type BotRunner, signedPercent } from './bot-runner.ts';
+import { curveChart } from './curve-chart.ts';
 import { type Child, h, num, numInput, parseNumber, relative } from './dom.ts';
 import { MISTAKE_NAMES, cycleMeasuredNote, mistakesBox, phaseBox, phaseMap, switchBox, usesCycle } from './cycle-ui.ts';
 import { icon } from './icons.ts';
@@ -352,7 +353,7 @@ function bookBox(bot: TraderBot, state: BotState, learner: LearnerState, symbol:
     { class: 'trader-book' },
     h('span', { class: 'bots-label' }, 'Buch (Papier und echt)'),
     h('div', { class: 'bots-stats trader-stats' }, ...facts),
-    state.curve && state.curve.length > 2 ? curveChart(state.curve) : null,
+    state.curve && state.curve.length > 2 ? curveChart(state.curve, `Buch von ${signedPercent(state.curve[0]![1] - 1)} auf ${signedPercent(state.curve[state.curve.length - 1]![1] - 1)}`) : null,
     h('ul', { class: 'bots-lines small' }, ...lines),
   );
 }
@@ -443,34 +444,6 @@ function honestList(cycle: boolean): HTMLElement {
 }
 
 // ------------------------------------------------------------------ helpers
-
-/** The book's equity over time (replay first), as a small line; the dots mark where the level changed. */
-function curveChart(curve: [number, number, number][]): SVGSVGElement {
-  const width = 300;
-  const height = 64;
-  const values = curve.map(([, equity]) => equity);
-  const low = Math.min(1, ...values);
-  const high = Math.max(1, ...values);
-  const span = high - low || 1;
-  const first = curve[0]![0];
-  const last = curve[curve.length - 1]![0];
-  const x = (t: number) => (last > first ? ((t - first) / (last - first)) * width : 0);
-  const y = (v: number) => height - 4 - ((v - low) / span) * (height - 8);
-  const points = curve.map(([t, equity]) => `${x(t).toFixed(1)},${y(equity).toFixed(1)}`).join(' ');
-  const svg = svgElement('svg', { viewBox: `0 0 ${width} ${height}`, class: 'trader-curve', role: 'img', 'aria-label': `Buch von ${signedPercent(values[0]! - 1)} auf ${signedPercent(values[values.length - 1]! - 1)}` });
-  svg.append(svgElement('line', { x1: 0, x2: width, y1: y(1).toFixed(1), y2: y(1).toFixed(1), class: 'trader-curve-base' }));
-  svg.append(svgElement('polyline', { points, class: `trader-curve-line${values[values.length - 1]! >= 1 ? ' up' : ' down'}` }));
-  for (let i = 1; i < curve.length; i++) {
-    if (curve[i]![2] !== curve[i - 1]![2]) svg.append(svgElement('circle', { cx: x(curve[i]![0]).toFixed(1), cy: y(curve[i]![1]).toFixed(1), r: 3, class: `trader-curve-level${curve[i]![2] > curve[i - 1]![2] ? ' up' : ' down'}` }));
-  }
-  return svg;
-}
-
-function svgElement<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number>): SVGElementTagNameMap[K] {
-  const element = document.createElementNS('http://www.w3.org/2000/svg', tag);
-  for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, String(value));
-  return element;
-}
 
 function stat(label: string, value: string): HTMLElement {
   return h('span', { class: 'bots-stat' }, h('span', { class: 'small muted' }, label), h('strong', {}, value));

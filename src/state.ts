@@ -247,6 +247,8 @@ export interface BotState {
   /** Position currently managed (changes after every rebalance). */
   tokenId?: string;
   pool?: string;
+  /** Its tokens as last read. */
+  pair?: KnownPair;
   start?: StartRange;
   lastCompoundAt?: number;
   /** Reward token of the gauge (AERO), known after the first payout. */
@@ -278,6 +280,19 @@ export interface BotState {
   /** Fables: the wallet's last checked leaf of the stream (shown as the least it earned when no proofs file comes). */
   fablesProof?: KeptStreamLeaf;
   history: HistoryEntry[];
+}
+
+/** The two tokens of a position, kept so that its card knows what it shows while its chain does not answer. */
+export interface KnownPair {
+  symbols: [string, string];
+  addresses: [string, string];
+}
+
+/** The pair out of a saved state; undefined when none (or no whole one) was saved. */
+export function knownPair(value: unknown): KnownPair | undefined {
+  const { symbols, addresses } = (value ?? {}) as Partial<Record<keyof KnownPair, unknown>>;
+  const two = (list: unknown): list is [string, string] => Array.isArray(list) && list.length === 2 && list.every((entry) => typeof entry === 'string' && entry !== '');
+  return two(symbols) && two(addresses) ? { symbols, addresses } : undefined;
 }
 
 /** A token paid out to the wallet: raw amount as a decimal string. */

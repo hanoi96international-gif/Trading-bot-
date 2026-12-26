@@ -304,6 +304,11 @@ test('Bot: Orca-Position außerhalb der Range wird nach der Wartezeit rebalanced
   assert.equal(left, Number(fake.state.a) * price + Number(fake.state.b), 'der Rest ist genau, was im Wallet liegt');
   assert.ok(logs.some((text) => /Neue Range um den Preis/.test(text)));
   assert.ok(JSON.parse(storage.map.get(SOLANA_POSITIONS_KEY)!)[0].history.length >= 4, 'Verlauf gespeichert');
+  // the next start knows the pair before anything is read
+  const name = positions.label(slot);
+  const { positions: next } = botOn(fake, storage, clock);
+  assert.match(name, new RegExp(`^${view.tokenA.symbol}/${view.tokenB.symbol} `));
+  assert.deepEqual([next.view(slot.id), next.label(next.list[0]!)], [undefined, name]);
 });
 
 test('Bot: Rewards in einem anderen Token tauscht der Rebalance in den Token des Paars; kleine bleiben im Wallet', async () => {

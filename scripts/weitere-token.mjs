@@ -6,6 +6,9 @@
 /** "GOOGLx 22.2 NVDAx 20.1" -> what one token of a basket holds, by value. */
 const partsOf = (text) => [...text.matchAll(/(\S+) ([\d.]+)/g)].map(([, symbol, percent]) => ({ symbol, share: Math.round(Number(percent) * 10) / 1000 }));
 
+/** The day the vaults behind the baskets below were read. */
+export const HAND_BASKETS_AT = '2026-12-23';
+
 export const HAND_TOKENS = [
   {
     // issued by nobody yet (total supply 0): in the catalog so that a search for "MSCI World" finds the genuine one

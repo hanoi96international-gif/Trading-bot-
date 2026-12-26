@@ -115,8 +115,3 @@ export function perpsMoves(args: {
   raise.sort((a, b) => Math.abs(b.usd) - Math.abs(a.usd));
   return [...lower, ...raise];
 }
-
-/** The most the positions may be worth together with this capital and leverage (and what the margin allows). */
-export function perpsExposureCap(equityUsd: number, leverage: number): number {
-  return Math.max(0, equityUsd) * Math.min(PERPS_MAX_LEVERAGE, Math.max(1, leverage));
-}

@@ -13,16 +13,13 @@ import {
   toQuantity,
 } from 'ethers';
 import { isDefinite } from './apr.ts';
-import { CHAINS, chainInfo, chainLabel } from './chains.ts';
+import { chainInfo, chainLabel } from './chains.ts';
 import { sleep } from './timers.ts';
 
 export const TRANSFER_TOPIC = id('Transfer(address,address,uint256)');
 
 /** Reads are made at the block of the wallet's last transaction for so long after it was mined. */
 const READ_PIN_MS = 60_000;
-
-/** Name of each Aero chain by id. */
-export const CHAIN_NAMES: Record<string, string> = Object.fromEntries(CHAINS.map((chain) => [chain.id, chain.name]));
 
 /** By then a transaction sent privately is mined or went out publicly (private-rpc.ts), and the nodes count it. */
 const HIDDEN_NONCE_MS = 120_000;

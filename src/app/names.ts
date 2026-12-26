@@ -9,12 +9,9 @@ export const ENS_RESOLVER = '0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe';
 export const BASENAMES_RESOLVER = '0xC6d566A56A1aFf6508b41f6c90ff131615583BCD';
 const RESOLVER_ABI = [
   'function resolve(bytes name, bytes data) view returns (bytes, address)',
-  'function reverse(bytes addr, uint256 coin) view returns (string, address, address)',
 ];
 const ADDR_ABI = ['function addr(bytes32 node) view returns (address)'];
 const OFFCHAIN_LOOKUP = '0x556f1830';
-/** The coin number ENS keeps Ethereum addresses under. */
-const COIN_ETH = 60;
 const ETHEREUM = '1';
 const BASE = '8453';
 
@@ -43,16 +40,6 @@ export async function resolveName(input: string, provider: (chainId: string) => 
       throw new NameError(`„${name}“ ist außerhalb der Chain hinterlegt. Das schlägt die App nicht nach: Nimm die Adresse.`);
     }
     throw new NameError(`Den Namen „${name}“ gibt es nicht, oder zu ihm gehört keine Adresse.`);
-  }
-}
-
-/** The name an address gave itself on ENS, checked in both directions by the resolver; undefined without one. */
-export async function nameOf(address: string, provider: (chainId: string) => Provider): Promise<string | undefined> {
-  try {
-    const [name] = (await new Contract(ENS_RESOLVER, RESOLVER_ABI, provider(ETHEREUM)).reverse(getAddress(address), COIN_ETH)) as [string];
-    return name && ensNormalize(name) === name ? name : undefined;
-  } catch {
-    return undefined;
   }
 }
 

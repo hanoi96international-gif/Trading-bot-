@@ -1,7 +1,7 @@
 // Signs and tiny amounts: "+0,00 $" is no gain, and a cost too small to write is not nothing.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { signed } from '../src/signed.ts';
+import { signed, toneOf } from '../src/signed.ts';
 import { dollarText } from '../src/bots.ts';
 import { asShown } from '../src/app/page-memory.ts';
 
@@ -33,4 +33,11 @@ test('asShown: the page is drawn anew for what one can see, not for the ninth di
   assert.notEqual(signature(0.31, 31_816_377.19), signature(0.31, 31_816_377.2));
   // tiny shares are written with four digits
   assert.notEqual(signature(0.0012, 1), signature(0.0013, 1));
+});
+
+test('toneOf: the colour follows the sign that is written, zero has none', () => {
+  assert.equal(toneOf(signed(0.4, '0,4 %')), 'good');
+  assert.equal(toneOf(signed(-0.4, '0,4 %')), 'bad');
+  assert.equal(toneOf(signed(-0.0004, '0 %')), '');
+  assert.equal(toneOf('-3 %'), 'bad');
 });

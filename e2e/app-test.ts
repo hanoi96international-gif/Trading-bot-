@@ -1517,6 +1517,15 @@ await context.addInitScript(fakeNative, {
 });
 
 const page = await context.newPage();
+// The app keeps a number and its unit together with a protected space (glue in dom.ts). For the checks it is a space.
+const locators = Object.getPrototypeOf(page.locator('body')) as Record<string, (...args: unknown[]) => Promise<unknown>>;
+const spaced = (value: unknown): unknown => (typeof value === 'string' ? value.replace(/\u00a0/g, ' ') : Array.isArray(value) ? value.map(spaced) : value);
+for (const name of ['innerText', 'textContent', 'allInnerTexts', 'allTextContents', 'evaluate', 'evaluateAll']) {
+  const read = locators[name]!;
+  locators[name] = async function (this: unknown, ...args: unknown[]) {
+    return spaced(await read.apply(this, args));
+  };
+}
 const pageErrors: string[] = [];
 page.on('pageerror', (error: Error) => pageErrors.push(error.message));
 page.on('console', (message: any) => {
@@ -1563,6 +1572,11 @@ const pageFaults = async (): Promise<string[]> =>
       const box = node.getBoundingClientRect();
       // (bars that scroll sideways hold more than the screen on purpose)
       if (box.width && box.right > width + 1 && !node.closest('.segmented, .chips, .tag-chips, [class*="scroll"], [class*="chips"]')) faults.push(`läuft aus dem Bild: ${(node.textContent ?? '').trim().slice(0, 80)}`);
+    }
+    // a number of a chart that is cut off reads as another one ("2,5 Mio. $" was "5 Mio. $" until 2.1.0)
+    for (const node of document.querySelectorAll('svg text')) {
+      const [box, chart] = [node.getBoundingClientRect(), node.closest('svg')!.getBoundingClientRect()];
+      if (box.width && (box.left < chart.left - 0.5 || box.right > chart.right + 0.5 || box.top < chart.top - 2 || box.bottom > chart.bottom + 2)) faults.push(`im Diagramm abgeschnitten: ${node.textContent}`);
     }
     // a word torn in two: its box is squeezed ("gesend|et"); hashes and addresses may break
     const words = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -3140,6 +3154,7 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   await sideCard.getByRole('button', { name: 'ETH auf Base', exact: true }).click();
   await dialog.locator('.token-chart svg').waitFor({ timeout: 30_000 });
   await until('Veränderung über einen Tag', async () => /% in 24 Stunden/.test(await dialog.locator('.token-change').innerText()), 10);
+  assert.equal(await dialog.locator('.token-spans button.active').innerText(), '24 h', 'der gewählte Zeitraum ist hervorgehoben');
   await shot('62b-token-seite');
   await dialog.getByRole('button', { name: 'Kurs 1 J' }).click();
   await until('Veränderung über ein Jahr', async () => /% in einem Jahr/.test(await dialog.locator('.token-change').innerText()), 10);
@@ -3482,6 +3497,7 @@ const slotsBeforeRestart = JSON.parse((await storage()).einstellungen!).slots.le
 assert.ok((await storage()).protokoll, 'Protokoll im Speicher');
 await gotoTab('Positionen');
 const resultBefore = await resultText(page.locator('section.position').first());
+const numberBefore = await page.locator('section.position').first().locator('.position-id').innerText();
 // the log line as the browser writes it, then the app process ends; the new one has no network at first
 rpcDown = true;
 await page
@@ -3526,12 +3542,15 @@ await page.waitForLoadState();
   const amountOf = (text: string) => Number(/([+−]?[\d.]+,\d+) \$/.exec(text)![1]!.replace('−', '-').replace(/\./g, '').replace(',', '.'));
   assert.ok(Math.abs(amountOf(kept) - amountOf(resultBefore)) < 20, `vorher ${amountOf(resultBefore)} $, ohne Netz ${amountOf(kept)} $`);
   assert.match(kept, /über \d+ Rebalances? hinweg/);
+  assert.match(await page.locator('section.position').first().innerText(), /WETH\/USDC/, 'das Paar ist auch ohne Netz bekannt');
+  assert.equal(await page.locator('section.position').first().locator('.position-id').innerText(), numberBefore, 'die Nummer nach dem Rebalance, nicht die vom Anfang');
   await shot('5a-ergebnis-nach-neustart');
   // without any network at all nothing waits for ever either
   for (const tab of ['Positionen', 'Übersicht', 'Pools', 'Swap', 'Bots', 'Verlauf']) {
     await gotoTab(tab);
     await nothingOpen(`${tab} ohne Netz`);
   }
+  assert.match(await page.locator('section.history-card').innerText(), /Rebalance · WETH\/USDC/, 'der Verlauf ist auch ohne Netz da');
   await shot('5a-ohne-netz-verlauf');
   await gotoTab('Positionen');
   rpcDown = false;
@@ -3693,6 +3712,20 @@ console.log('\n=== Positionen auf aero.xyz geschlossen, geleert, weggeschickt ==
   // emptied is not "not readable": the card says why its value is zero
   const emptyCard = page.locator('section.position', { hasText: `#${emptiedId}` });
   await until('geleerte Position erklärt', async () => /Sie ist leer, deshalb ist ihr Wert 0 \$/.test((await emptyCard.innerText().catch(() => '')).replace(/[\u00a0\u202f]/g, ' ')), 60);
+  // what is in none of them any more does not count as money in positions either
+  await until('Summe ohne die drei', async () => {
+    const total = Number(/([\d.]+,\d\d)/.exec(await page.locator('.pnl-total').innerText())![1]!.replace(/\./g, '').replace(',', '.'));
+    const left = page.locator('section.position').filter({ hasNotText: 'Nicht mehr da' });
+    const values = await left.locator('.position-worth > strong').allInnerTexts();
+    const sum = values.reduce((all, text) => all + Number(/([\d.]+,\d\d)/.exec(text)![1]!.replace(/\./g, '').replace(',', '.')), 0);
+    return values.length > 0 && Math.abs(total - sum) < 1;
+  }, 60);
+  // and none of the three earns, compounds or moves any more
+  for (const id of [closedId, sentId, emptiedId]) {
+    const card = page.locator('section.position', { hasText: `#${id}` });
+    assert.equal(await card.locator('.position-stats, .pool-hint').count(), 0, `#${id}: nichts, was sie noch verdient`);
+    assert.ok(!/Jetzt compounden|Jetzt neu aufstellen|Von selbst umziehen|gerade neu gelesen/.test(await card.innerText()), await card.innerText());
+  }
   await shot('10-position-verschwunden');
   await until('alle drei entfernt', async () => (await settingsNow()).slots.length === slotsBefore - 3, 90);
   saved = await storage();
@@ -5275,7 +5308,7 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   const solGuard = page.locator('.dialog', { hasText: 'Positions-Schutz anlegen' });
   await solGuard.waitFor();
   assert.match(await solGuard.getByLabel('Position', { exact: true }).locator('option:checked').innerText(), /GLDx\/USDC/);
-  await until('Ergebnis im Solana-Formular', async () => /Jetzt [+−][\d,]+\s%[\s\S]*Danach liegt alles in USDC/.test(await solGuard.innerText()), 30);
+  await until('Ergebnis im Solana-Formular', async () => /Jetzt [+−]?[\d,]+\s%[\s\S]*Danach liegt alles in USDC/.test(await solGuard.innerText()), 30);
   await shot('44d-solana-verlust-stop');
   await solGuard.getByRole('button', { name: 'Auslöser Kurs-Grenze' }).click();
   await solGuard.getByLabel('Token, dessen Kurs zählt').selectOption({ label: 'GLDx' });
@@ -5329,6 +5362,7 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   await until('Rückfrage zu „1.234“', async () => /1\.234.*(1234|1,234)/s.test(await solOrder.innerText()), 10);
   assert.equal((await solOrders()).length, 0, 'nichts angelegt');
   await solOrder.getByLabel('Auslösepreis in Dollar').fill('100');
+  assert.equal((await solOrder.locator('p.error').allInnerTexts()).join(''), '', 'verbessert: die Rückfrage geht weg');
   await shot('44e-solana-kurs-order');
   const solBefore = solana.lamports(SOL_PAIR.address);
   const usdcBefore = solana.tokenBalance(SOL_PAIR.address, USDC_MINT);

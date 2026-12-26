@@ -15,12 +15,12 @@ import {
 } from '../trading/candles.ts';
 import type { Requester } from './aggregator.ts';
 
-export type ChartSpan = '1 T' | '1 W' | '1 M' | '1 J';
+export type ChartSpan = '24 h' | '7 T' | '30 T' | '1 J';
 
 export const CHART_SPANS: readonly { label: ChartSpan; timeframe: Timeframe; count: number; ms: number }[] = [
-  { label: '1 T', timeframe: '1h', count: 25, ms: 86_400_000 },
-  { label: '1 W', timeframe: '1h', count: 169, ms: 7 * 86_400_000 },
-  { label: '1 M', timeframe: '4h', count: 181, ms: 30 * 86_400_000 },
+  { label: '24 h', timeframe: '1h', count: 25, ms: 86_400_000 },
+  { label: '7 T', timeframe: '1h', count: 169, ms: 7 * 86_400_000 },
+  { label: '30 T', timeframe: '4h', count: 181, ms: 30 * 86_400_000 },
   { label: '1 J', timeframe: '1d', count: 366, ms: 365 * 86_400_000 },
 ];
 

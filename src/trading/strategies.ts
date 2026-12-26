@@ -782,11 +782,6 @@ export function variantName(variant: Variant): string {
   return `${variant.family.name} ${variant.family.label(variant.params)} · ${exitText(variant.exits)}`;
 }
 
-/** The exits of a variant in words. */
-export function variantExitText(variant: Variant): string {
-  return exitText(variant.exits);
-}
-
 /** Signals of every parameter set of a family, computed once (variants share them). */
 export function signalsFor(ind: Indicators, variant: Variant, memo: Map<string, Signals>): Signals {
   const key = `${variant.family.id}:${variant.params.join('-')}`;

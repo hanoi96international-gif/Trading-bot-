@@ -45,8 +45,8 @@ test('nach dem Start (auch nach einem Update) zählt jede Position mit ihrem let
   const settings = defaultSettings();
   settings.slots.push(newSlot('8453', '7'), newSlot('42161', '8', 'uniswap-v3'), newSlot('8453', '12'));
   const storage = memory({
-    [stateKey('pos-8453-7')]: { version: 1, tokenId: '11', stats: stats(START, [1000, 1040]), history: [{ at: START, oldTokenId: '7', newTokenId: '11' }, { kind: 'compound', at: START, oldTokenId: '11', newTokenId: '11' }] },
-    [stateKey('pos-uniswap-v3-42161-8')]: { version: 1, tokenId: '8', stats: stats(START, [500, 480]) },
+    [stateKey('pos-8453-7')]: { version: 1, tokenId: '11', pair: { symbols: ['WETH', 'USDC'], addresses: ['0xWeth', '0xUsdc'] }, stats: stats(START, [1000, 1040]), history: [{ at: START, oldTokenId: '7', newTokenId: '11' }, { kind: 'compound', at: START, oldTokenId: '11', newTokenId: '11' }] },
+    [stateKey('pos-uniswap-v3-42161-8')]: { version: 1, tokenId: '8', pair: { symbols: ['WETH'], addresses: 7 }, stats: stats(START, [500, 480]) },
     beendet: [ended({ id: 'pos-8453-3', stats: stats(START - 90 * HOUR, [200, 215]) })],
   });
   const engine = new Engine(KEY, { platform: { storage }, settings, contracts: {}, log: new LogBuffer(storage as never) } as never);
@@ -54,10 +54,32 @@ test('nach dem Start (auch nach einem Update) zählt jede Position mit ihrem let
   const amount = (index: number) => status.slots[index]!.result?.pnl.find((entry) => entry.key === 'gesamt')?.amount;
   assert.deepEqual([amount(0), amount(1), amount(2)], [40, -20, undefined]);
   assert.equal(status.slots[0]!.result!.asOf, START + HOUR);
+  assert.deepEqual([status.slots[0]!.pair?.symbols.join('/'), status.slots[1]!.pair, status.slots[2]!.pair], ['WETH/USDC', undefined, undefined], 'das Paar steht da, wo es gelesen war; ein kaputtes zählt nicht');
   assert.deepEqual([status.slots[0]!.result!.rebalances, status.slots[1]!.result!.rebalances], [1, 0], 'ein Compound ist kein Rebalance');
+  assert.deepEqual([status.slots[0]!.label, status.slots[2]!.label], ['#11 (vorher #7)', '#12'], 'die Nummer von jetzt, nicht die vom Anfang');
+  assert.deepEqual(status.slots.map((slot) => slot.history.map((entry) => entry.kind)), [['compound', 'rebalance'], [], []], 'der Verlauf ist ohne Netz da');
   const { total } = status;
   assert.deepEqual([total!.positions, total!.older, total!.ended, total!.value], [2, 2, 1, 1520]);
   assert.equal(total!.pnl[total!.pnl.length - 1]!.amount, 40 - 20 + 15);
+});
+
+test('eine leere oder weggeschickte Position zählt in der Summe 0 $, ihr Ergebnis zählt weiter', () => {
+  const settings = defaultSettings();
+  settings.slots.push(newSlot('8453', '7'), newSlot('8453', '8'), newSlot('8453', '9'), newSlot('8453', '10'), newSlot('8453', '11'));
+  const storage = memory(Object.fromEntries(['7', '8', '9', '10', '11'].map((id) => [stateKey(`pos-8453-${id}`), { version: 1, tokenId: id, stats: stats(START, [1000, 1040]) }])));
+  const engine = new Engine(KEY, { platform: { storage }, settings, contracts: {}, log: new LogBuffer(storage as never) } as never);
+  const slots = engine.status().slots;
+  const read = (index: number, view: object, rebalance?: object) => Object.assign(slots[index]!, { bot: { position: { empty: false, inWallet: true, ...view }, rebalance, stats: stats(START, [1000, 1040]) } });
+  read(0, {});
+  read(1, { empty: true });
+  read(2, { inWallet: false });
+  // in the middle of a rebalance it is empty too: its money is on the way
+  read(3, { empty: true }, { stepName: 'Swap' });
+  // closed: the chain does not know it any more, its last look is still there
+  read(4, {});
+  slots[4]!.ending = { reason: 'geschlossen', since: START, removeAfter: START };
+  const sources = engine.resultSources(slots);
+  assert.deepEqual([sources.value, sources.positions, sources.list.length], [2080, 2, 5]);
 });
 
 test('welche Position eine beendete fortführt: dieselbe Nummer, oder derselbe Pool bald danach mit ähnlichem Wert', () => {

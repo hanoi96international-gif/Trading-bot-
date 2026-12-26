@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { historyStats, inPeriod, niceMax, parseHistory } from '../src/app/apy-chart.ts';
+import { axisRoom, historyStats, inPeriod, niceMax, parseHistory } from '../src/app/apy-chart.ts';
+import { compactUsd, glue } from '../src/app/dom.ts';
 
 const day = (n: number) => new Date(Date.UTC(2026, 0, 1) + n * 86_400_000).toISOString();
 
@@ -48,4 +49,28 @@ test('niceMax rounds the top of the axis up to 1, 2, 2.5 or 5 times a power of t
   assert.equal(niceMax(43), 50);
   assert.equal(niceMax(120_000_000), 200_000_000);
   assert.equal(niceMax(0), 1);
+});
+
+test('the axis of a chart has room for its longest number', () => {
+  assert.equal(axisRoom(['0 %', '25 %', '50 %']), 44);
+  assert.ok(axisRoom(['0 $', '2,5 Mio. $', '5 Mio. $']) >= 60);
+  assert.ok(axisRoom([compactUsd(0), compactUsd(250_000), compactUsd(500_000)]) >= 60);
+  assert.equal(compactUsd(0), '0 $');
+});
+
+test('compactUsd: kurze Beträge, auch an den Grenzen', () => {
+  assert.equal(compactUsd(883.4), '883 $');
+  assert.equal(compactUsd(12.345), '12,35 $');
+  assert.equal(compactUsd(850_000), '850 Tsd. $');
+  assert.equal(compactUsd(999_700), '1 Mio. $', 'nicht „1.000 Tsd. $“');
+  assert.equal(compactUsd(999_960_000), '1 Mrd. $');
+  assert.equal(compactUsd(12_345_678), '12,3 Mio. $');
+});
+
+test('glue: Zahl und Einheit bleiben in einer Zeile', () => {
+  const _ = '\u00a0';
+  assert.equal(glue('TVL 3,1 Mio. $, 45,70 $ und 12 %'), `TVL 3,1${_}Mio.${_}$, 45,70${_}$ und 12${_}%`);
+  assert.equal(glue('letzter vor 8 min, in 21 h, etwa 40 s'), `letzter vor 8${_}min, in 21${_}h, etwa 40${_}s`);
+  assert.equal(glue('1 mindestens, 2 hinten, 3 sofort'), '1 mindestens, 2 hinten, 3 sofort');
+  assert.equal(glue('Ø 30 Tage'), `Ø${_}30 Tage`);
 });

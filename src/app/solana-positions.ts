@@ -137,9 +137,9 @@ import {
   keepValue,
 } from '../pnl.ts';
 import { AUTO_RANGE_WIDTHS, learnSwapShare } from '../range-economics.ts';
-import type { Stats } from '../state.ts';
+import { type KnownPair, type Stats, knownPair } from '../state.ts';
 import { signed } from '../signed.ts';
-import { SolanaCandles, type SolanaRangeTable, solanaRangeTable } from './solana-market.ts';
+import { SolanaCandles, type SolanaRange, type SolanaRangeTable, solanaRangeTable } from './solana-market.ts';
 import type { SolanaTrader } from './solana-swap.ts';
 import { type SolanaTokenInfo, type SolanaTokens, type SolanaWallet, formatSol, simulationText } from './solana-wallet.ts';
 
@@ -472,6 +472,8 @@ export interface SolanaSlot {
   mint: string;
   /** Token account holding the NFT, if not the associated one. */
   nftAccount?: string;
+  /** Its tokens as last read. */
+  pair?: KnownPair;
   mode: SolanaPositionMode;
   /** ± percent around the price of a new range. */
   rangePercent: number;
@@ -758,6 +760,12 @@ function loadMints(text: string | undefined): string[] {
   }
 }
 
+/** The name a token of the position had when it was read before: Jupiter does not always answer. */
+function symbolBefore(slot: SolanaSlot, mint: string): string | undefined {
+  const pair = knownPair(slot.pair);
+  return pair?.symbols[pair.addresses.indexOf(mint)];
+}
+
 /**
  * Parses the stored slots; broken entries are left out. Positions from before 1.58.0 have no waiting time: automatic
  * ones keep the ten minutes the user switched them on with, the others get the default. Their compound of every 24
@@ -932,8 +940,6 @@ export class SolanaPositions {
   private slots: SolanaSlot[];
   private readonly views = new Map<string, SolanaPositionView>();
   private readonly errors = new Map<string, string>();
-  /** The pair of each position read once ("SOL/USDC"), for its name. */
-  private readonly pairs = new Map<string, string>();
   private readonly mints = new Map<string, MintInfo>();
   /** Addresses a list called a token and the chain does not (warmMints asks once). */
   private readonly noMints = new Set<string>();
@@ -1104,11 +1110,21 @@ export class SolanaPositions {
   }
 
   label(slot: SolanaSlot): string {
-    const view = this.views.get(slot.id);
-    // between two pools (a move) nothing is read: the pair is still the same
-    if (view) this.pairs.set(slot.id, `${view.tokenA.symbol}/${view.tokenB.symbol}`);
-    const pair = this.pairs.get(slot.id) ?? slot.pool.slice(0, 6);
+    // (between two pools, in a move, nothing is read: the pair is still the same)
+    const pair = knownPair(slot.pair)?.symbols.join('/') ?? slot.pool.slice(0, 6);
     return `${pair} (${DEX_NAMES[slot.dex]}, Solana)`;
+  }
+
+  private keepView(slot: SolanaSlot, view: SolanaPositionView): SolanaPositionView {
+    this.views.set(slot.id, view);
+    this.errors.delete(slot.id);
+    const { tokenA, tokenB } = view;
+    const before = knownPair(slot.pair);
+    if (before?.addresses.join() !== `${tokenA.mint},${tokenB.mint}` || before.symbols.join() !== `${tokenA.symbol},${tokenB.symbol}`) {
+      slot.pair = { symbols: [tokenA.symbol, tokenB.symbol], addresses: [tokenA.mint, tokenB.mint] };
+      this.save();
+    }
+    return view;
   }
 
   // ---------------------------------------------------------------- reading
@@ -1343,6 +1359,12 @@ export class SolanaPositions {
     return positionResult(slot.stats, this.now(), live, known);
   }
 
+  /** Closed or sent away outside the app: nothing in it is the wallet's any more (in a rebalance it is only on its way). */
+  isGone(slot: SolanaSlot): boolean {
+    const view = this.views.get(slot.id);
+    return !slot.job && slot.mint !== '' && view !== undefined && (view.notOwned || !view.position);
+  }
+
   /** The positions' records for the total of all positions of the app. */
   results(): ResultSources {
     const sum: ResultSources = { list: [], value: 0, positions: 0, ended: 0, skipped: 0, older: 0 };
@@ -1350,6 +1372,7 @@ export class SolanaPositions {
       const result = this.result(slot);
       if (!slot.stats || !result) continue;
       sum.list.push({ stats: slot.stats, current: result.value });
+      if (this.isGone(slot)) continue; // only its result still counts
       sum.value += result.value;
       sum.positions++;
       if (result.asOf !== undefined) sum.older++;
@@ -1471,7 +1494,7 @@ export class SolanaPositions {
       const known = mints.get(mint)!;
       return {
         mint,
-        symbol: mint === WSOL_MINT ? 'SOL' : (info?.symbol ?? mint.slice(0, 4)),
+        symbol: mint === WSOL_MINT ? 'SOL' : (info?.symbol ?? symbolBefore(slot, mint) ?? mint.slice(0, 4)),
         decimals: known.decimals,
         program: known.program,
         ...(known.uiMultiplier !== undefined ? { uiMultiplier: known.uiMultiplier } : {}),
@@ -1586,9 +1609,7 @@ export class SolanaPositions {
       ...(position ? this.rentOf([first[1], second[2], ...(nftProgram === TOKEN_2022_PROGRAM ? [first[2]] : [])]) : {}),
       readAt: this.now(),
     };
-    this.views.set(slot.id, view);
-    this.errors.delete(slot.id);
-    return view;
+    return this.keepView(slot, view);
   }
 
   /** Rent in a position's own accounts. */
@@ -1621,7 +1642,7 @@ export class SolanaPositions {
       const known = mints.get(mint)!;
       return {
         mint,
-        symbol: mint === WSOL_MINT ? 'SOL' : (info?.symbol ?? mint.slice(0, 4)),
+        symbol: mint === WSOL_MINT ? 'SOL' : (info?.symbol ?? symbolBefore(slot, mint) ?? mint.slice(0, 4)),
         decimals: known.decimals,
         program: known.program,
         ...(known.uiMultiplier !== undefined ? { uiMultiplier: known.uiMultiplier } : {}),
@@ -1720,9 +1741,7 @@ export class SolanaPositions {
       ...(dlmm ? this.rentOf([first[1]]) : {}),
       readAt: this.now(),
     };
-    this.views.set(slot.id, view);
-    this.errors.delete(slot.id);
-    return view;
+    return this.keepView(slot, view);
   }
 
   /** Reads all positions (for the page); errors are kept per position. */
@@ -1975,6 +1994,7 @@ export class SolanaPositions {
     this.lastViews.delete(id);
     this.ownTxAt.delete(id);
     this.tableAskedAt.delete(id);
+    this.aprFailures.delete(id);
     this.values.delete(id);
     this.errors.delete(id);
     this.tables.delete(id);
@@ -3961,8 +3981,9 @@ export class SolanaPositions {
   liveApr(id: string): { apr: number; perDayUsd?: number; at: number } | undefined {
     const view = this.views.get(id);
     const table = this.tables.get(id);
-    if (!view?.position || !table?.own) return undefined;
-    const apr = view.inRange && view.position.liquidity > 0n ? table.own.apr : 0;
+    const own = view && table && rowOf(table, view);
+    if (!view?.position || !table || !own) return undefined;
+    const apr = view.inRange && view.position.liquidity > 0n ? own.apr : 0;
     return { apr, ...(view.valueUsd !== undefined ? { perDayUsd: (apr / 100 / 365) * view.valueUsd } : {}), at: table.at };
   }
 
@@ -3974,13 +3995,14 @@ export class SolanaPositions {
   /** Reads the numbers of `liveApr` in the background when they are missing or old (a failure is tried again later). */
   wantRanges(id: string): void {
     const kept = this.tables.get(id);
-    if (!this.views.get(id)?.position || (kept && this.now() - kept.at < RANGE_TABLE_MS)) return;
+    const view = this.views.get(id);
+    if (!view?.position || (kept && this.now() - kept.at < RANGE_TABLE_MS && isTableOf(kept, view))) return;
     if (this.now() - (this.tableAskedAt.get(id) ?? -Infinity) < RANGE_RETRY_MS) return;
     this.tableAskedAt.set(id, this.now());
     void this.ranges(id)
       .catch(() => undefined)
       .then((table) => {
-        const failed = !table?.own;
+        const failed = !table;
         if (failed === this.aprFailures.has(id)) return;
         if (failed) this.aprFailures.add(id);
         else this.aprFailures.delete(id);
@@ -3991,7 +4013,8 @@ export class SolanaPositions {
   /** What each width would earn for a position, before and after its rebalances (kept ten minutes). */
   async ranges(id: string, maxAgeMs = RANGE_TABLE_MS): Promise<SolanaRangeTable | undefined> {
     const kept = this.tables.get(id);
-    if (kept && this.now() - kept.at < maxAgeMs) return kept;
+    const view = this.views.get(id);
+    if (kept && this.now() - kept.at < maxAgeMs && (!view || isTableOf(kept, view))) return kept;
     const table = await this.rangesWith(id);
     if (table) {
       this.tables.set(id, table);
@@ -4007,11 +4030,7 @@ export class SolanaPositions {
     const own = view.inRange && view.position ? { liquidity: view.position.liquidity, bins: view.position.tickUpper - view.position.tickLower } : undefined;
     const width = ownWidth(view);
     const table = await this.reckon(view.pool, { valueUsd: view.valueUsd, own, widths: [slot.rangePercent, ...(width ? [width] : []), ...(more ? [equalWidth(more.below, more.above)] : [])], feeRate: view.feeRate, swapShare: slot.swapShare });
-    if (table) {
-      // the row of the range as it is (between the widths the table knows, the nearest)
-      const off = (percent: number) => Math.abs(Math.log(percent / width!));
-      if (width) table.own = table.rows.reduce((best, row) => (off(row.percent) < off(best.percent) ? row : best), table.rows[0]!);
-    }
+    if (table && width) Object.assign(table, { own: rowOf(table, view), range: rangeKey(view) });
     return table;
   }
 
@@ -4360,6 +4379,21 @@ function ownWidth(view: SolanaPositionView): number {
   if (view.pool.dex === 'meteora') return percentOfBins(Math.max(1, (view.position.tickUpper - view.position.tickLower - 1) / 2), view.pool.pair.binStep);
   const [below, above] = [(1 - view.lower / view.price) * 100, (view.upper / view.price - 1) * 100];
   return below > 0.001 && above > 0.001 ? equalWidth(below, above) : Math.max(0.01, widthPercent(view.position.tickLower, view.position.tickUpper));
+}
+
+/** The row of the range as it is (between the widths the table knows, the nearest); undefined outside the range. */
+function rowOf(table: SolanaRangeTable, view: SolanaPositionView): SolanaRange | undefined {
+  if (table.own && table.range === rangeKey(view)) return table.own;
+  const width = ownWidth(view);
+  const off = (percent: number) => Math.abs(Math.log(percent / width));
+  return width ? table.rows.reduce((best, row) => (off(row.percent) < off(best.percent) ? row : best), table.rows[0]!) : undefined;
+}
+
+const rangeKey = ({ position }: SolanaPositionView) => (position ? `${position.tickLower}:${position.tickUpper}` : '');
+
+/** Reckoned for the range the position has now (a table from outside its range or before a rebalance is not). */
+function isTableOf(table: SolanaRangeTable, view: SolanaPositionView): boolean {
+  return !ownWidth(view) || table.range === rangeKey(view);
 }
 
 /** Sets a slot's range; sides of different width are kept apart, `rangePercent` is the ± that earns the same. */

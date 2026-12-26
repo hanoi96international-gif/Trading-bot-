@@ -16,7 +16,7 @@ import {
   vaultDailyPer1000,
   vaultSteadyApy,
 } from '../vaults.ts';
-import { type Child, append, dateTime, h, money, num, percent } from './dom.ts';
+import { type Child, append, compactUsd, dateTime, h, money, num, percent } from './dom.ts';
 import { headButton, moreSection } from './position-card.ts';
 import { later } from './stages.ts';
 import type { LogBuffer } from './engine.ts';
@@ -273,7 +273,7 @@ export class VaultView {
     const current = filter.sort ?? 'score';
     const more = this.panel.parts(
       [
-        ...(filter.minTvlUsd ? [{ label: `TVL ab ${compact(filter.minTvlUsd)}`, clear: () => set({ minTvlUsd: 0 }) }] : []),
+        ...(filter.minTvlUsd ? [{ label: `TVL ab ${compactUsd(filter.minTvlUsd)}`, clear: () => set({ minTvlUsd: 0 }) }] : []),
         ...(filter.depositOnly ? [{ label: 'In der App einzahlbar', clear: () => set({ depositOnly: false }) }] : []),
         ...(filter.kind ? [{ label: VAULT_KIND_NAMES[filter.kind], clear: () => set({ kind: undefined }) }] : []),
         ...(filter.noRewards ? [{ label: 'Ohne Reward-Token', clear: () => set({ noRewards: false }) }] : []),
@@ -306,7 +306,7 @@ export class VaultView {
         finderField(
           'TVL ab',
           String(filter.minTvlUsd ?? 0),
-          [0, 1_000_000, 10_000_000, 100_000_000].map((value): [string, string] => [String(value), value ? compact(value) : 'alle (ab 100 Tsd. $)']),
+          [0, 1_000_000, 10_000_000, 100_000_000].map((value): [string, string] => [String(value), value ? compactUsd(value) : 'alle (ab 100 Tsd. $)']),
           (value) => set({ minTvlUsd: Number(value) }),
         ),
       ),
@@ -459,7 +459,7 @@ export class VaultView {
       h(
         'div',
         { class: 'pool-stats' },
-        stat('TVL', compact(vault.tvlUsd)),
+        stat('TVL', compactUsd(vault.tvlUsd)),
         stat('Ø 30 Tage', vault.apyMean30d !== undefined ? percent(steady) : '–'),
         stat('Tag je 1.000 $', `≈ ${money(vaultDailyPer1000(vault))}`, 'earn'),
         stat('Token', vault.assetSymbol ?? '–'),
@@ -522,7 +522,7 @@ export class VaultView {
             'div',
             { class: 'pool-venue small muted' },
             inlineLogo(protocolLogoUrl(vault.project), 'dex', vault.protocol),
-            h('span', { class: 'pool-venue-text' }, `${compact(vault.tvlUsd)} · ${vault.protocol} · ${vault.chain}`),
+            h('span', { class: 'pool-venue-text' }, `${compactUsd(vault.tvlUsd)} · ${vault.protocol} · ${vault.chain}`),
           ),
         ),
         h('div', { class: 'pool-apr' }, h('strong', {}, percent(vault.apy)), h('span', { class: 'small muted pool-mean' }, `Ø 30 T ${vault.apyMean30d !== undefined ? percent(steady) : '–'}`)),
@@ -807,14 +807,6 @@ function switchRow(label: string, input: HTMLInputElement, sub?: string): HTMLEl
     input,
     h('span', { class: 'slider' }),
   );
-}
-
-/** 1.234.567 -> "1,2 Mio. $". */
-function compact(value: number): string {
-  if (value >= 1e9) return `${num(value / 1e9, 1)} Mrd. $`;
-  if (value >= 1e6) return `${num(value / 1e6, 1)} Mio. $`;
-  if (value >= 1e3) return `${num(value / 1e3, 0)} Tsd. $`;
-  return `${num(value, 0)} $`;
 }
 
 /** An amount for an input field (dot as decimal separator, no grouping). */

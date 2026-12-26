@@ -724,10 +724,13 @@ button.icon-button.spin .icon-svg {
 
 .perm > span.good:first-child {
   background: var(--accent-soft);
+  color: var(--accent-ink);
 }
 
+/* (something to look after is a warning, not a loss) */
 .perm > span.bad:first-child {
-  background: var(--bad-soft);
+  background: var(--warn-soft);
+  color: var(--warn);
 }
 
 .perm > span:nth-child(2) {
@@ -3844,12 +3847,18 @@ table.swap-quotes td:first-child {
   white-space: normal;
 }
 
+/* the check mark has its place before the name of its way (in a narrow column it stood on a line of its own above it) */
+table.swap-quotes .swap-quote.best td:first-child {
+  position: relative;
+  padding-left: 18px;
+}
+
 .swap-quote td:first-child .icon-svg {
-  display: inline-block;
+  position: absolute;
+  top: 7px;
+  left: 0;
   width: 14px;
   height: 14px;
-  margin-right: 4px;
-  vertical-align: -2px;
 }
 
 .swap-quote.best td {
@@ -4458,8 +4467,7 @@ button.bots-template .icon-svg {
 .trader-glory {
   padding: 12px;
   border-radius: var(--radius-sm);
-  background: linear-gradient(180deg, rgba(245, 185, 66, 0.08), rgba(245, 185, 66, 0.02));
-  border: 1px solid rgba(245, 185, 66, 0.18);
+  background: var(--card2);
 }
 
 .trader-road {
@@ -4527,10 +4535,10 @@ button.bots-template .icon-svg {
 }
 
 .trader-step.now .trader-step-dot {
-  background: var(--warn);
-  border-color: var(--warn);
-  color: #1b1405;
-  box-shadow: 0 0 0 4px rgba(245, 185, 66, 0.2);
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
+  color: #fff;
+  box-shadow: 0 0 0 4px var(--accent-soft);
 }
 
 .trader-step.now .trader-step-name {
@@ -4649,6 +4657,7 @@ button.bots-template .icon-svg {
 
 .trader-curve-line {
   fill: none;
+  stroke: var(--accent-ink);
   stroke-width: 2;
   stroke-linejoin: round;
   stroke-linecap: round;
@@ -4669,7 +4678,7 @@ button.bots-template .icon-svg {
 }
 
 .trader-curve-level.up {
-  fill: var(--warn);
+  fill: var(--accent-ink);
 }
 
 .trader-curve-level.down {
@@ -4870,6 +4879,17 @@ button.bots-template .icon-svg {
   width: 15px;
   height: 15px;
   margin-top: 2px;
+}
+
+/* what can cost the money looks like every other warning */
+.etf-lever {
+  background: var(--warn-soft);
+  color: #ffd98a;
+}
+
+/* "Platin & Palladium" takes two lines, amounts stay on one (glue in dom.ts) */
+.etf .pool-stat strong {
+  white-space: normal;
 }
 
 /* the token's pools that earn, with "Im Bot anlegen" */
@@ -5983,7 +6003,6 @@ button.link.web-reset {
 }
 .portfolio-cash-review {
   margin: 6px 0 0;
-  color: var(--good);
 }
 
 /* letters of a name in place of a missing logo (DEX, protocol) */
@@ -6995,6 +7014,12 @@ button.finder-active-chip .icon-svg {
 .buy-cost.bad {
   border-color: var(--bad);
   background: var(--bad-soft);
+}
+
+/* costs are no gain and no loss: the frame and the number say how much it is, the words stay white */
+.buy-cost.good,
+.buy-cost.bad {
+  color: var(--text);
 }
 
 .buy-cost-head {
@@ -8675,6 +8700,12 @@ button.pool-head.head-toggle .pool-venue {
   min-width: 0;
 }
 
+/* the name comes first: its labels go below it before it is cut ("ETH2x-FLI" read "ETH2…" until 2.1.0) */
+button.pool-head.head-toggle .pool-pair {
+  flex-wrap: wrap;
+  gap: 2px 6px;
+}
+
 button.pool-head.head-toggle .pool-pair strong,
 button.pool-head.head-toggle .pool-venue-text {
   min-width: 0;
@@ -8744,6 +8775,12 @@ button.pool-head.head-toggle .pool-apr strong.gone {
 .etf > .more-body > .apr-split,
 .etf-top-pool > .more-body > .apr-split {
   margin-top: 0;
+}
+
+/* "in order" is no gain either: the blue of the app's own check marks */
+p.good,
+.relay-key-state.good {
+  color: var(--accent-ink);
 }
 
 /* what a pool or a token may bring is no gain yet: its numbers stay white */

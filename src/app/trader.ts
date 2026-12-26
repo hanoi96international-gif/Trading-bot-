@@ -1680,7 +1680,7 @@ export class Trader {
             : await this.mintV3(plan, amount0, amount1, progress, watch);
       // Fables: no NFT, the position is the wallet's shares of the range
       const ids = info.dex === 'fables' ? fablesDeposited(receipt.logs, info, plan, me) : mintedPositions(receipt.logs, contracts.positionManager, me);
-      if (!ids.length) throw new TradeError('Die neue Position ist in der Transaktion nicht zu finden. Suche sie im Reiter unter „Positionen der Wallet suchen“.');
+      if (!ids.length) throw new TradeError('Die neue Position ist in der Transaktion nicht zu finden. „Anlegen“ → „In der Wallet suchen“ im Reiter Positionen findet sie.');
       const tokenId = ids[0]!;
       // Nest's server counts the NEST from the reports of its app; Alandale's counts the positions itself
       if (rewardServer(info.dex)?.notices && this.options.apiGet) void notifyNest(this.options.apiGet, 'add', receipt.hash, chainId);

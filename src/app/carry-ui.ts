@@ -19,7 +19,7 @@ export function carryBlock(bot: CarryBot, state: BotState): HTMLElement {
       'div',
       { class: 'carry-stats' },
       h('div', { class: 'pool-stat' }, h('span', { class: 'small muted' }, book.paper ? 'Wert (Papier)' : 'Wert'), h('strong', {}, dollarText(value))),
-      h('div', { class: 'pool-stat' }, h('span', { class: 'small muted' }, 'Funding bisher'), h('strong', { class: 'good' }, dollarText(book.fundingUsd))),
+      h('div', { class: 'pool-stat' }, h('span', { class: 'small muted' }, 'Funding bisher'), h('strong', { class: book.fundingUsd >= 0.005 ? 'good' : book.fundingUsd <= -0.005 ? 'bad' : '' }, dollarText(book.fundingUsd))),
       h('div', { class: 'pool-stat' }, h('span', { class: 'small muted' }, 'Gebühren'), h('strong', {}, dollarText(book.feesUsd))),
     ),
   );

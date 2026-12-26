@@ -80,7 +80,7 @@ export function earningsBox(view: EarningsView | undefined, unit: string, option
 }
 
 /** Block on the position's card: the result since the beginning, large, and the periods the record covers. */
-export function resultBox(result: PositionResult | undefined, options: { running?: boolean; coin?: string } = {}): HTMLElement | null {
+export function resultBox(result: PositionResult | undefined, options: { running?: boolean; gone?: boolean; coin?: string } = {}): HTMLElement | null {
   const total = result?.pnl.find((entry) => entry.key === 'gesamt');
   if (!result || !total) return null;
   const cls = signClass(total.amount);
@@ -118,7 +118,9 @@ export function resultBox(result: PositionResult | undefined, options: { running
           { class: 'small muted position-pnl-asof' },
           options.running
             ? `Mit dem Wert von ${asOfText(result.asOf)} Uhr, abzüglich Gas bis jetzt: Der Vorgang läuft noch.`
-            : `Mit dem Wert von ${asOfText(result.asOf)} Uhr: Die Position wird gerade neu gelesen.`,
+            : options.gone
+              ? `Mit dem letzten Wert, von ${asOfText(result.asOf)} Uhr.`
+              : `Mit dem Wert von ${asOfText(result.asOf)} Uhr: Die Position wird gerade neu gelesen.`,
         )
       : null,
   );
