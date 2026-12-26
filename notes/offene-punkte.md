@@ -26,13 +26,13 @@ Erledigt:
 
 - **Update-Probe 2.1.0 → 2.1.1** auf dem virtuellen Android 14 bestanden (`notes/virtuelles-handy/README.md`). Alle Tests bestanden, Zahlen in CLAUDE.md („2.1.1“).
 
+- **Zufallsklicker** auf dem Stand von 2.1.1 ohne Fehler der App: fünf Läufe normal, vier schmal, vier mit gestörten Antworten, 621 beschädigte Speicher-Einträge.
+
 Noch zu tun, ohne den Nutzer:
 1. APR-Prüfung über einen ganzen Tag: erste Messung vom 26.12.2026 07:15 UTC in `notes/apr-pruefung/tag-26-12/buch.json.gz` (242 Pools). Der Vergleich ist für den 27.12.2026 07:16 UTC eingeplant (`buecher.ts vergleichen`), danach die Datei wieder entfernen.
-2. Zufallsklicker auf dem Stand von 2.1.1: normal (fünf Läufe), schmal (vier) und mit gestörten Antworten (vier) ohne Fund. Beschädigte Speicher-Einträge (621 Fälle) laufen seit dem 26.12.2026 14:46 UTC. Bisher ein Eintrag: Mit einer kaputten
-   Test-Einstellung (`vertraege`, gibt es nur in Tests) ging der Reiter Bots nicht in 3 Sekunden auf, während daneben Java lief; einzeln wiederholen.
 
 Wartet auf den Nutzer:
-3. **iOS-App:** die zwei Entscheidungen aus `notes/ios-app/README.md`: Wo läuft der Bot rund um die Uhr, und Apple Developer Program (99 $ im Jahr) ja oder nein.
+2. **iOS-App:** die zwei Entscheidungen aus `notes/ios-app/README.md`: Wo läuft der Bot rund um die Uhr, und Apple Developer Program (99 $ im Jahr) ja oder nein.
 
 **Version 2.0** ist seit dem 25.12.2026 veröffentlicht („Direkt Release aber erst wenn alles funktioniert und die Tests alle sauber sind und keine Fehler mehr gefunden werden“). Was gebaut, geprüft und gefunden
 wurde: `notes/version-2.0.md`.
