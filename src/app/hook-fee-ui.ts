@@ -4,6 +4,7 @@
 import { type FinderPool, MAX_TRANSFER_FEE_BPS, type TransferFeeNote, transferFeeRefuses } from '../pools.ts';
 import { type HookFee, hookFeeLines, pipsText } from '../uniswap-v4.ts';
 import type { CreatePlan } from './trader.ts';
+import { type VaultCost, costEarnedIn, roundTrip, vaultCostText } from './vault-trader.ts';
 import { formatUnits } from 'ethers';
 import { h } from './dom.ts';
 
@@ -54,6 +55,18 @@ export function hookFeeOfPlan(plan: CreatePlan): string | undefined {
   const cost = (amount * fee.totalPips) / 1_000_000;
   const text = usd !== undefined ? `${(cost * usd).toLocaleString('de-DE', { maximumFractionDigits: 2, minimumFractionDigits: 2 })} $` : `${cost.toLocaleString('de-DE', { maximumSignificantDigits: 3 })} ${token.symbol}`;
   return `Der Tausch beim Anlegen kostet dich etwa ${text}, jeder Rebalance ungefähr noch einmal so viel.`;
+}
+
+/** The box of a deposit into a vault that keeps a part of the money: how much, and how long the yield works for it. */
+export function vaultCostBox(cost: VaultCost, apy?: number): HTMLElement {
+  const wait = costEarnedIn(cost, apy);
+  return h(
+    'div',
+    { class: 'hook-fee vault-cost', role: 'note' },
+    h('div', { class: 'hook-fee-head' }, h('span', { class: 'hook-fee-number' }, pipsText(Math.round(roundTrip(cost) * 1_000_000))), h('strong', {}, 'Kosten, einmal rein und wieder raus')),
+    h('p', { class: 'small' }, `Der Vault behält ${vaultCostText(cost)}.`),
+    wait ? h('p', { class: 'hook-fee-extra' }, `Beim jetzigen APY ist das erst nach ${wait} wieder verdient.`) : null,
+  );
 }
 
 /** The box of a dialog for a token that keeps a part of every transfer. */

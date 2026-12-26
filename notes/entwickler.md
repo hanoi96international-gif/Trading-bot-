@@ -281,6 +281,8 @@ Kurve für alle Bots. `dom.ts`: `append` klebt Zahl und Einheit in jedem Text zu
 `JupiterAccess` (`jupiter.ts`, jetzt in `main.ts` angelegt und auch von `StockMarket` benutzt): Nach „zu viele Anfragen“ warten die nächsten Fragen der Reihe nach (`Turns`: Token, Kurse und Guthaben 5 je 10 Sekunden, Angebote
 getrennt davon), höchstens 45 Sekunden; ein unterschriebener Tausch wartet nie. `turnedAway` (`aggregator.ts`): 403, 429 und Störungen bei KyberSwap und Velora sind ein Fehler, kein „kein Weg“. `token-logo-data.ts` (erzeugt mit
 `scripts/token-logos.ts`): Bilder der Token, die keine andere Quelle der App hat; `warmSolana` (`ui.ts`) fragt fehlende Logos und Kurse der gezeigten Solana-Pools nach. Die Anleitung steht seitdem nach Themen in `anleitung/`.
+`VaultInfo.cost` (`vault-trader.ts`, `readCost`): was ein ERC-4626-Vault beim Einzahlen und Abheben behält, aus seinen eigenen Previews (`previewDeposit` gegen `convertToShares`, `previewRedeem` gegen `convertToAssets`);
+`vaultCostBox` (`hook-fee-ui.ts`) zeigt es im Formular, `tooDear` (`bot-runner.ts`) hält Zins-Optimierer und Portfolio-Trader ab 0,1 % davon fern.
 
 Neu in 2.1.0 (Design): Die Oberfläche hat fünf Reiter (`TABS` in `ui.ts`); DEXe, Verlauf und Optionen sind Seiten darin (`PAGES`, `finderPage`, `returnTo`). `position-card.ts`: gemeinsame Teile der Positionskarte für EVM
 und Solana (`positionHead`, `rangeBar`, `positionStats`, `summaryRow`), `moreSection` („Mehr“: gebaut erst beim Öffnen, offen über das Neuzeichnen hinweg) und `headButton` (Zeilen zum Aufklappen bei Pools, Vaults und Fonds).

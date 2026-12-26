@@ -125,8 +125,18 @@ for (const vault of chosen) {
       { chainId: CHAIN, address, name: info.name, protocol: vault.protocol, asset: info.asset.address, assetSymbol: info.asset.symbol, assetDecimals: info.asset.decimals, shareDecimals: info.decimals },
     ]);
     assert.equal(holding!.shares, info.shares);
-    const part = await vaultTrader.planWithdraw(info, false, weth ? '0.01' : '20', false);
-    const partResult = await vaultTrader.withdraw(part, log);
+    // some vaults lock what was just paid in for a moment (IPOR Fusion: a second): the app names the time, then it goes
+    const takePart = async () => {
+      const part = await vaultTrader.planWithdraw(info, false, weth ? '0.01' : '20', false);
+      return { part, partResult: await vaultTrader.withdraw(part, log) };
+    };
+    const { part, partResult } = await takePart().catch(async (error: Error) => {
+      if (!/Sperrfrist/.test(error.message)) throw error;
+      console.log(`⚠ ${error.message}`);
+      await provider.send('evm_increaseTime', [60]);
+      await provider.send('evm_mine', []);
+      return takePart();
+    });
     assert.ok(partResult.received >= part.assets - 2n, 'Teil abgehoben');
     info = await vaultTrader.inspect(CHAIN, address, vault.asset);
     // the raw call: ethers answers the same getBalance within 250 ms from its cache, and the local fork is faster

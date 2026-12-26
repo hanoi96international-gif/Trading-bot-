@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { VaultBook } from '../src/app/my-vaults.ts';
 import { memoryStorage } from '../src/app/platform.ts';
-import { withdrawError } from '../src/app/vault-trader.ts';
+import { costEarnedIn, roundTrip, vaultCostOf, vaultCostText, withdrawError } from '../src/app/vault-trader.ts';
 import type { YieldPool } from '../src/pools.ts';
 import { finderVaults, keepBestVaults, rankVaults, vaultScore } from '../src/vaults.ts';
 
@@ -114,4 +114,17 @@ test('withdrawError: the lock after a deposit with its end, else the reason', ()
   assert.match(withdrawError({ data: `0xa592703b${until}` }).message, /sperrt das Abheben nach dem Einzahlen noch bis 15\.12\.|bis 14\.12\./);
   assert.match(withdrawError(new Error(`execution reverted: custom error 0xa592703b: ${until}`)).message, /Sperrfrist/);
   assert.match(withdrawError(new Error('execution reverted: liquidity')).message, /zahlt gerade nicht aus.*liquidity/);
+});
+
+test('Vaults: Was der Vault beim Einzahlen und Abheben behält, kommt aus seinen eigenen Angaben', () => {
+  // the numbers of "Base cbETH Loooper" (IPOR Fusion) on 26.12.2026 for 0.1 WETH
+  const looper = vaultCostOf({ shares: 9631341752584014271n, fairShares: 9660322720746253030n, worth: 99699999999999999n, paid: 98496775117618158n })!;
+  assert.equal(vaultCostText(looper), '0,3\u00a0% beim Einzahlen und 1,21\u00a0% beim Abheben');
+  assert.ok(Math.abs(roundTrip(looper) - 0.01503) < 0.0001, `${roundTrip(looper)}`);
+  assert.equal(costEarnedIn(looper, 4.13), 'etwa 4 Monaten');
+  assert.equal(costEarnedIn(looper, undefined), undefined);
+  // rounding is no fee, no answer says nothing
+  assert.equal(roundTrip(vaultCostOf({ shares: 94936826n, fairShares: 94936826n, worth: 99999999n, paid: 99999999n })), 0);
+  assert.equal(vaultCostOf({ shares: 1n, fairShares: 1n, worth: 1n, paid: 0n }), undefined);
+  assert.equal(roundTrip(undefined), 0);
 });

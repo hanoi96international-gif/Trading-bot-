@@ -111,6 +111,8 @@ Aufbau in `notes/entwickler.md` („Neu nach 2.1.0“). Gefunden und behoben, wa
 - **Kein Fund** beim Lesen von Senden, Signieren und Tresor und bei `npm audit`.
 - **Danach („alles was noch offen ist fixen“):** `Turns` in `jupiter.ts` hält Jupiters Limit ein, `turnedAway` in `aggregator.ts` trennt „Störung“ von „kein Weg“, `token-logo-data.ts` (erzeugt mit `scripts/token-logos.ts`) füllt fehlende Logos.
   Lehre: Ein Skript, das eine Datei erzeugt und sie zugleich über die App liest, hält beim zweiten Lauf alles für vorhanden und schreibt sie leer. Das alte Ergebnis immer übernehmen und bei deutlich weniger Einträgen abbrechen.
+- **Vaults behielten unbemerkt Geld ein** (7 von 194, alle IPOR, bis 2,5 % rein und raus): Die Fork-Probe hatte es seit Monaten in ihrer Ausgabe stehen („eingezahlt 0,05, zurück 0,04925“) und meldete ✔. Lehre: Beträge in den Ergebnissen lesen,
+  nicht nur die Häkchen. Jetzt `VaultInfo.cost`: große Anzeige im Formular, die Bots lassen solche Vaults aus.
 - **KyberSwap auf Kopien einer Chain** nur über echte Pools (`e2e/fork-aggregator.ts`): Preise von Market-Makern gelten einen Block lang, auf der Kopie scheitern sie, an der echten Chain gingen 13 von 13 durch.
 - **Geprüft am 26.12.2026:** `npm test` 1026, `test:app` 130 ✔ und 188 schmale Ansichten, `test:web` 15, `test:guard` 19, `e2e` 40, `uniswap`/`pancake`/`sushi` je 11, `uniswap-v4` 15, `algebra` 2, `e2e:solana` 98, 13 Java-Tests, Lint 0,
   Warnungen 0. Zufallsklicker: vier Läufe normal, vier schmal, sechs mit gestörten Antworten, 207 beschädigte Speicher-Einträge, je ohne Fehler der App. Nicht gelaufen: Forks (am Senden änderte sich nichts), Update-Probe auf dem

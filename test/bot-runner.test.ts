@@ -110,6 +110,8 @@ interface World {
   /** Vaults of the finder, and the one vault of the world (USDC, shares 1:1 when put in). */
   finderVaults: unknown[];
   vault: { shares: bigint; assets: bigint };
+  /** What the vaults keep of a deposit and a withdrawal. */
+  vaultCost?: { deposit: number; withdraw: number };
   /** Withdrawals asked for: everything or a part, and the caller's own shares. */
   withdrawals: { all: boolean; own?: bigint }[];
   /** Hyperliquid's perps account of the world: value, positions, open stops, and the actions signed by the wallet. */
@@ -408,6 +410,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
         shares: world.vault.shares,
         assets: world.vault.assets,
         balance: world.balances.get(USDC.toLowerCase()) ?? 0n,
+        cost: world.vaultCost,
       }),
       planDeposit: async (info: VaultInfo, amountText: string) => {
         const amount = parseUnits(amountText, 6);
@@ -3207,6 +3210,40 @@ test('bot runner: the yield optimizer leaves the free money of a portfolio trade
   // "0" in „Bleibt im Wallet“ keeps nothing (it failed at each run before 1.30.0)
   assert.equal(world.vault.assets, parseUnits('500', 6), 'only what is not the portfolio trader\'s');
   assert.equal(world.balances.get(USDC.toLowerCase()), parseUnits('500', 6));
+});
+
+test('bot runner: no bot puts money into a vault that keeps a part of it, and more never follows into one it lies in', async () => {
+  const yieldBot = { id: 'bot-yield-1', kind: 'yield', enabled: true, mode: 'auto', chainId: '8453', token: USDC, keep: '0', minAdvantage: 1, minTvlUsd: 1_000_000, withRewards: false, maxTradeUsd: 5000, maxDayUsd: 10000, slippagePercent: 0.5, createdAt: START } as BotSettings;
+  const vault = { id: 'vault-steak', name: 'Steak USDC', protocol: 'Morpho', project: 'morpho-blue', chainId: '8453', asset: USDC, assetSymbol: 'USDC', group: 'stable', tvlUsd: 20_000_000, apy: 5, apyBase: 5, apyMean30d: 5, days: 300, deposit: true };
+  const dear = { deposit: 0.003, withdraw: 0.012 };
+  for (const bot of [yieldBot, portfolioBot({ parkCash: true })]) {
+    const world = makeWorld([bot]);
+    world.finderVaults = [vault];
+    world.vaultCost = dear;
+    world.daily.set('ETH', dailyTo(500, 3000, -0.003));
+    await world.runner.run();
+    const state = world.runner.state(bot.id);
+    assert.equal(world.vault.assets, 0n, bot.kind);
+    assert.ok(state.skip?.['vault-steak'], bot.kind);
+    assert.match(JSON.stringify(world.log), /übersprungen: Der Vault behält 0,3\s% beim Einzahlen und 1,2\s% beim Abheben, das ist erst nach etwa 4 Monaten verdient/, bot.kind);
+  }
+
+  // the money lies there already (the app did not know the fee before): it stays, nothing more goes in
+  const world = makeWorld([yieldBot]);
+  world.finderVaults = [vault];
+  await world.runner.run();
+  const parked = world.vault.assets;
+  assert.ok(parked > 0n);
+  world.vaultCost = dear;
+  world.balances.set(USDC.toLowerCase(), parseUnits('700', 6));
+  const state = world.runner.state('bot-yield-1');
+  state.nextAt = undefined;
+  state.retryAt = undefined;
+  await world.runner.run();
+  assert.equal(world.vault.assets, parked);
+  assert.equal(world.withdrawals.length, 0);
+  assert.match(state.note ?? '', /Freies Geld bleibt im Wallet\. Der Vault behält/);
+  assert.equal(state.skip?.['vault-steak'], undefined);
 });
 
 test('bot runner: the portfolio trader takes its money out of the vault when parking is switched off, and earns on paper in the test mode', async () => {

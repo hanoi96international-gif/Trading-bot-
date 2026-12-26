@@ -307,7 +307,7 @@ import {
 import type { BridgeInput, BridgePlan } from './bridge.ts';
 import { type BridgeQuote, type BridgeRequest, type BridgeStatus, isNativeToken } from './relay.ts';
 import { type HookFee, pipsText } from '../uniswap-v4.ts';
-import { type VaultInfo, type VaultTrader, sharesIn } from './vault-trader.ts';
+import { type VaultInfo, type VaultTrader, costEarnedIn, roundTrip, sharesIn, vaultCostText } from './vault-trader.ts';
 import { type WalletHome, formatAmount, shortError } from './wallet-home.ts';
 import type { WalletHistory } from './wallet-history.ts';
 
@@ -354,6 +354,8 @@ const OFFLINE_TELL_MS = 60 * 60_000;
 const RUN_BUDGET_MS = 4 * 60_000;
 /** Actions worth less than this (dollars) are left out. */
 const MIN_ACTION_USD = 1;
+/** A vault that keeps more than this of the money, in and out again, is nothing for a bot (0.1 %). */
+const BOT_VAULT_COST = 0.001;
 /** Room of the day below this share of an action's limit is a stub of an earlier cut: the bot waits for the next day. */
 const ROOM_STUB_SHARE = 0.01;
 /** A swap may lose this much more value than its slippage (fees of the pools, gas of the route) before the bot refuses. */
@@ -2965,6 +2967,17 @@ export class BotRunner {
         this.log(bot, 'info', `${target.name} (${target.protocol}) übersprungen: ${shortError(error)}`);
         continue;
       }
+      const dear = this.tooDear(info, target.apy);
+      if (dear && target.id === state.vault?.id) {
+        // its money lies there since before the app knew the fee: nothing more goes in, and it is not chased out either
+        state.note = `Freies Geld bleibt im Wallet. ${dear}`;
+        return;
+      }
+      if (dear) {
+        skip[target.id] = now + YIELD_SKIP_MS;
+        this.log(bot, 'info', `${target.name} (${target.protocol}) übersprungen: ${dear}`);
+        continue;
+      }
       if (step.kind === 'deposit') {
         let amount = idle;
         if (ctx.mode !== 'test') {
@@ -3172,6 +3185,13 @@ export class BotRunner {
     const address = (await this.hooks.poolDetails.details(vault.id)).address;
     if (!address) throw new BotError('DefiLlama nennt keine Adresse des Vaults.');
     return this.hooks.vaults.inspect(chainId, address, token);
+  }
+
+  /** Why a bot leaves a vault alone that keeps a part of the money: it goes in and out often, the fee eats the yield. */
+  private tooDear(info: VaultInfo, apy: number): string | undefined {
+    if (!info.cost || roundTrip(info.cost) <= BOT_VAULT_COST) return undefined;
+    const wait = costEarnedIn(info.cost, apy);
+    return `Der Vault behält ${vaultCostText(info.cost)}${wait ? `, das ist erst nach ${wait} verdient` : ''}.`;
   }
 
   /** What the bot parks in a vault, for its record in flight and its book. "Meine Vaults" shows the vault from then on. */
@@ -5919,6 +5939,12 @@ export class BotRunner {
     } catch (error) {
       (state.skip ??= {})[vault.id] = now + YIELD_SKIP_MS;
       this.log(bot, 'info', `${vault.name} (${vault.protocol}) übersprungen: ${shortError(error)}`);
+      return false;
+    }
+    const dear = this.tooDear(info, vault.counted);
+    if (dear) {
+      (state.skip ??= {})[vault.id] = now + YIELD_SKIP_MS;
+      this.log(bot, 'info', `${vault.name} (${vault.protocol}) übersprungen: ${dear}`);
       return false;
     }
     let amount = toUnits(usd, stable.decimals);

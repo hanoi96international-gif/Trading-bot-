@@ -394,4 +394,6 @@ Preisbewegung zwischen zwei Token, aber das Risiko des Protokolls (Verträge, Kr
   spielt das Abheben vorher durch; zahlt der Vault gerade nichts aus (Geld verliehen) oder gilt eine **Sperrfrist**
   nach dem Einzahlen (IPOR Fusion, Harvest Autopilot), sagt sie das und bis wann, und sendet nichts. Vor dem
   Einzahlen in einen solchen Vault warnt die Zusammenfassung („Abheben 1 h gesperrt“).
+- **Kosten des Vaults:** Manche Vaults behalten beim Einzahlen und beim Abheben einen Teil (am 26.12.2026 waren es 7 von 194, alle von IPOR Fusion, bis 2,5 % für einmal rein und raus). Die App fragt den Vault
+  danach und zeigt es groß, bevor du einen Betrag eintippst, mit der Zeit, bis es wieder verdient ist. Vor dem Abheben steht der Betrag noch einmal da.
 - **„Verlauf“** (ab 1.11.0): APY und TVL des Vaults über die Zeit, wie bei den Pools.

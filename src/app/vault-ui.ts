@@ -17,6 +17,7 @@ import {
   vaultSteadyApy,
 } from '../vaults.ts';
 import { type Child, append, compactUsd, dateTime, h, money, num, percent } from './dom.ts';
+import { vaultCostBox } from './hook-fee-ui.ts';
 import { headButton, moreSection } from './position-card.ts';
 import { later } from './stages.ts';
 import type { LogBuffer } from './engine.ts';
@@ -27,7 +28,7 @@ import type { SavedVault, VaultBook } from './my-vaults.ts';
 import type { PoolDetailsClient } from './pool-details.ts';
 import type { PoolFinderState } from './pool-finder.ts';
 import { shareButtons, shareOf } from './position-card.ts';
-import type { VaultDepositPlan, VaultHolding, VaultInfo, VaultTrader, VaultWithdrawPlan } from './vault-trader.ts';
+import { type VaultDepositPlan, type VaultHolding, type VaultInfo, type VaultTrader, type VaultWithdrawPlan, roundTrip } from './vault-trader.ts';
 import { type WalletHistory, onRecord } from './wallet-history.ts';
 import { formatAmount } from './wallet-home.ts';
 import type { WorthToken } from './worth-history.ts';
@@ -608,6 +609,7 @@ export class VaultView {
         status.textContent = `${read.name} (${read.symbol}) · im Vault ${formatAmount(read.totalAssets, read.asset.decimals)} ${read.asset.symbol}`;
         const room = read.balance + (read.ethAvailable ?? 0n);
         append(body, [
+          read.cost && roundTrip(read.cost) > 0 ? vaultCostBox(read.cost, target.apy) : null,
           h(
             'div',
             { class: 'field' },

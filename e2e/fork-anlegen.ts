@@ -82,7 +82,7 @@ const FORK_CHAINS: Record<string, ForkChain> = {
     wrapped: '0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c',
     stable: '0x55d398326f99059fF775485246999027B3197955',
     stableSymbol: 'USDT',
-    swapIn: '3',
+    swapIn: '5',
     targets: [
       { dex: 'uniswap-v3', keys: [500, 3000, 100] },
       { dex: 'pancake-v3', keys: [100, 500, 2500] },
@@ -464,11 +464,13 @@ for (const { dex, keys, other, nextIdSlot, amount: put = AMOUNT, address, feePoo
       break;
     } catch (error) {
       log(`${dex} ${key}: ${(error as Error).message}`);
+      // the money of the test is spent: not "no pool"
+      if (/hat die Wallet nicht/.test((error as Error).message)) throw error;
       if (/zu wenig Liquidität/.test((error as Error).message)) refused.push(`${NAME} ${dex} ${key}: ${(error as Error).message}`);
     }
   }
   if (!info || !plan) {
-    results.push(`${dex}: kein passender Pool Gas-Coin/${chain.stableSymbol} auf ${NAME}`);
+    results.push(`– ${dex}: kein passender Pool Gas-Coin/${chain.stableSymbol} auf ${NAME}`);
     continue;
   }
   console.log(`\n=== ${dex} (Schlüssel ${info.key}) ===\n${plan.lines.join('\n')}`);
@@ -653,6 +655,6 @@ if (process.env.FORK_REBALANCE) {
 }
 
 if (LAG) results.push(`${lagged} Antworten vom Stand des Blocks davor (Node hinterher), trotzdem durchgelaufen`);
-console.log(`\nFork-Prüfung bestanden:\n${results.map((line) => `✔ ${line}`).join('\n')}`);
+console.log(`\nFork-Prüfung bestanden:\n${results.map((line) => (line.startsWith('–') ? line : `✔ ${line}`)).join('\n')}`);
 if (refused.length) console.log(`Abgelehnt (zu dünn):\n${refused.map((line) => `• ${line}`).join('\n')}`);
 process.exit(0);

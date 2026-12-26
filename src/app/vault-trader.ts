@@ -42,6 +42,48 @@ const GAS = { wrap: 60_000n, approve: 70_000n, deposit: 450_000n, redeem: 450_00
 /** The shares of a deposit may be this much below their price (entry fee, rounding) before the app refuses. */
 const MAX_DEPOSIT_LOSS_BPS = 200n;
 
+/** What the vault itself keeps, as a part of the money: of a deposit, and of a withdrawal. */
+export interface VaultCost {
+  deposit: number;
+  withdraw: number;
+}
+/** Below this it is rounding, not a fee. */
+const NO_COST = 0.0001;
+
+/** From the vault's own previews of `amount`: the shares it gives and their worth without fees, and what it pays for them. */
+export function vaultCostOf(answer: { shares: bigint; fairShares: bigint; worth: bigint; paid: bigint }): VaultCost | undefined {
+  const { shares, fairShares, worth, paid } = answer;
+  // (a vault that pays out only later may answer 0: that says nothing about a fee)
+  if (shares <= 0n || fairShares <= 0n || worth <= 0n || paid <= 0n) return undefined;
+  const lost = (got: bigint, fair: bigint) => {
+    const part = Number(((fair - got) * 1_000_000n) / fair) / 1_000_000;
+    return part >= NO_COST ? part : 0;
+  };
+  return { deposit: lost(shares, fairShares), withdraw: lost(paid, worth) };
+}
+
+/** Once in and out again, as a part of the money. */
+export function roundTrip(cost: VaultCost | undefined): number {
+  return cost ? 1 - (1 - cost.deposit) * (1 - cost.withdraw) : 0;
+}
+
+const partText = (part: number) => `${(part * 100).toLocaleString('de-DE', { maximumFractionDigits: 2 })}\u00a0%`;
+
+/** "0,3 % beim Einzahlen und 1,2 % beim Abheben" */
+export function vaultCostText(cost: VaultCost): string {
+  return [cost.deposit > 0 ? `${partText(cost.deposit)} beim Einzahlen` : '', cost.withdraw > 0 ? `${partText(cost.withdraw)} beim Abheben` : ''].filter(Boolean).join(' und ');
+}
+
+/** How long the yield works for the vault's own fees alone: "etwa 4 Monate"; undefined without a yield. */
+export function costEarnedIn(cost: VaultCost, apy: number | undefined): string | undefined {
+  if (!apy || !(apy > 0)) return undefined;
+  const days = (roundTrip(cost) * 100 * 365) / apy;
+  if (days < 1.5) return 'etwa einem Tag';
+  if (days < 60) return `etwa ${Math.round(days)} Tagen`;
+  if (days < 730) return `etwa ${Math.round(days / 30.4)} Monaten`;
+  return `etwa ${Math.round(days / 365)} Jahren`;
+}
+
 export interface VaultInfo {
   chainId: string;
   address: string;
@@ -60,6 +102,8 @@ export interface VaultInfo {
   ethAvailable?: bigint;
   /** Price of the token in dollars, if the app's oracle knows it. */
   usd?: number;
+  /** What the vault keeps of a deposit and of a withdrawal; undefined when it does not say. */
+  cost?: VaultCost;
 }
 
 export interface VaultDepositPlan {
@@ -157,7 +201,22 @@ export class VaultTrader {
       balance,
       ethAvailable,
       usd: await this.usd(chainId, assetAddress),
+      cost: await this.readCost(vault, asset.decimals),
     };
+  }
+
+  /** The vault's fees, from its previews of one whole token (enough units that rounding is no fee). */
+  private async readCost(vault: Contract, decimals: number): Promise<VaultCost | undefined> {
+    const amount = 10n ** BigInt(Math.max(decimals, 6));
+    try {
+      const [shares, fairShares] = (await Promise.all([vault.previewDeposit!(amount), vault.convertToShares!(amount)])) as [bigint, bigint];
+      if (shares === 0n) return undefined;
+      const [worth, paid] = (await Promise.all([vault.convertToAssets!(shares), vault.previewRedeem!(shares)])) as [bigint, bigint];
+      return vaultCostOf({ shares, fairShares, worth, paid });
+    } catch {
+      // some vaults answer no preview (or none while they are full): then nothing is claimed about their fees
+      return undefined;
+    }
   }
 
   /** Works out a deposit of `amount` (typed) and checks it; nothing is sent. */
@@ -205,6 +264,12 @@ export class VaultTrader {
       `Vault ${info.address} auf ${chainLabel(chainId)}`,
       `Gas: höchstens etwa ${formatAmount(gas, 18)} ${gasSymbol(chainId)}`,
     ].filter(Boolean);
+    const lost = roundTrip(info.cost);
+    if (info.cost && lost > 0) {
+      const part = (Number(amount) / 10 ** asset.decimals) * lost;
+      const money = info.usd !== undefined ? ` (≈ ${dollars(part * info.usd)})` : '';
+      warnings.push(`Kosten des Vaults: ${vaultCostText(info.cost)}. Einmal rein und wieder raus behält er davon etwa ${formatAmount(BigInt(Math.round(part * 10 ** asset.decimals)), asset.decimals)} ${asset.symbol}${money}.`);
+    }
     if (max === 0n) warnings.push('Der Vault nennt keine Obergrenze für Einzahlungen; die App prüft vor dem Senden, ob er sie annimmt.');
     const delay = await this.redemptionDelay(chainId, info.address);
     if (delay !== undefined && delay >= 60) warnings.push(`Nach dem Einzahlen ist Abheben ${duration(delay)} gesperrt (Sperrfrist des Vaults).`);
@@ -299,6 +364,12 @@ export class VaultTrader {
       `Du bekommst etwa ${formatAmount(assets, asset.decimals)} ${asset.symbol}${worth}${unwrap && weth ? ` als ${gasSymbol(chainId)}` : ''}`,
       `Gas: höchstens etwa ${formatAmount(gas, 18)} ${gasSymbol(chainId)}`,
     ];
+    if (info.cost && info.cost.withdraw > 0) {
+      // a redemption names what is left after the fee, a withdrawal what arrives: the fee comes on top of both
+      const fee = (Number(assets) / 10 ** asset.decimals) * (info.cost.withdraw / (1 - info.cost.withdraw));
+      const money = info.usd !== undefined ? ` (≈ ${dollars(fee * info.usd)})` : '';
+      warnings.push(`Der Vault behält beim Abheben ${partText(info.cost.withdraw)}: etwa ${formatAmount(BigInt(Math.round(fee * 10 ** asset.decimals)), asset.decimals)} ${asset.symbol}${money}${shares !== undefined ? ', oben schon abgezogen' : ' zusätzlich'}.`);
+    }
     return { info, shares, assets, unwrap: unwrap && weth, lines, warnings };
   }
 
