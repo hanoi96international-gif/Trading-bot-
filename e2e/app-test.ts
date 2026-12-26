@@ -54,6 +54,7 @@ import { AGENT_TYPES, HLP_VAULT, HYPE_SYSTEM_ADDRESS, L1_DOMAIN, SPOT_SEND_FIELD
 import { RFQ_PROGRAM } from '../src/solana/rfq.ts';
 import { addSignature, compileLegacyMessage, parseTransaction, serializeTransaction, unsignedTransaction } from '../src/solana/tx.ts';
 import { parseOrcaPosition } from '../src/solana/whirlpool.ts';
+import { CORE_PROGRAM } from '../src/solana/nft.ts';
 import { MOCK_JUPITER_PROGRAM, SolanaMock, mockSwapData } from './solana-mock.ts';
 import { startMockRelay } from './walletconnect-relay.ts';
 import { SignClient } from '@walletconnect/sign-client';
@@ -720,8 +721,15 @@ function qrFilm(text: string): Buffer {
 }
 const LOGO_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAA5klEQVR42u2aQQ6EIAxF6T+uC08wS0/gYq47riaZTBQLFvnFdqvS9+ATE1SSYc2v90dz37pMYtVT7oJuJSM9oC1lwAJfO7YwgF9ZDTDCl/QEI3xJb7DCaxnADK9hATv8GRM8wOfYkJwXvMz+ESM8we+xjhUhtwKe4vMfo4hQ7xKP8Rn3RRYCIRACIRACzxOwPGi9u9ZlkogQhYDHGH2ZI0I0Ap5i9MuKowse4MfcA8yrsMcG7Y2M8NkIMUnkWFD7IAO8ahP3lND0htVAPeBTqvhS3/ogrHSy0LpB67Gf+bPHVRnLVdwA5cVx2qDMFasAAAAASUVORK5CYII=', 'base64');
 const logoRequests: string[] = [];
+const pictureRequests: string[] = [];
 await context.route(`${ORIGIN}/**`, (route: any) => {
   const path = new URL(route.request().url()).pathname;
+  if (path === '/bild') {
+    // Pictures.java: only the two gateways, a picture for the cat, none for anything else
+    const source = new URL(route.request().url()).searchParams.get('src') ?? '';
+    pictureRequests.push(source);
+    return source === `https://ipfs.filebase.io/ipfs/${CAT_FOLDER}/7.png` ? route.fulfill({ status: 200, body: LOGO_PNG, contentType: 'image/png' }) : route.fulfill({ status: 404, body: '' });
+  }
   if (path === '/logo') {
     logoRequests.push(route.request().url());
     return route.fulfill({ status: 200, body: LOGO_PNG, contentType: 'image/png' });
@@ -1164,6 +1172,17 @@ const listedPairs = (url: string): ReturnType<typeof screenerPair>[] => {
     return token && usd ? [{ ...screenerPair(address, token.symbol, token.name, 100, usd), dexId: 'uniswap', labels: ['v3'], quoteToken: { address: `0x${'0'.repeat(40)}`, symbol: 'ETH', name: 'Ether' } }] : [];
   });
 };
+/** A folder of pictures on IPFS, and what Routescan knows of the test chain's NFTs (every other chain: none, or not known). */
+const CAT_FOLDER = 'QmeSjSinHpPnmXmspMjwiXyN6zS4E9zccariGR3jxcaWtq';
+const nftTransfers: { contractAddress: string; tokenID: string; tokenName: string; tokenSymbol: string; to: string; kind: '721' | '1155' }[] = [];
+const explorerAnswer = (url: string): { status: number; body: string } => {
+  const chainId = /\/evm\/(\d+)\//.exec(url)![1]!;
+  const params = new URL(url).searchParams;
+  if (chainId === '4663') return { status: 404, body: '{"error":"chain not found"}' };
+  const kind = params.get('action') === 'tokennfttx' ? '721' : '1155';
+  const result = chainId === '8453' ? nftTransfers.filter((entry) => entry.kind === kind && entry.to.toLowerCase() === params.get('address')!.toLowerCase()) : [];
+  return { status: 200, body: JSON.stringify(result.length ? { status: '1', message: 'OK', result } : { status: '0', message: 'No transactions found', result: [] }) };
+};
 await context.exposeFunction('__apiRequest', async (method: string, url: string, body: string, headersJson: string) => {
   if (rpcDown) return { status: 0, body: '', error: 'Netzwerkfehler' };
   const headers = JSON.parse(headersJson || '{}') as Record<string, string>;
@@ -1175,6 +1194,10 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
       .replaceAll(RELAY_USER, bot.address.slice(2).toLowerCase())
       .replaceAll(RELAY_USDC, usdcAddress.slice(2).toLowerCase());
   const { pathname } = new URL(url);
+  if (url.startsWith('https://api.routescan.io/')) return explorerAnswer(url);
+  if (url === `https://ipfs.filebase.io/ipfs/${CAT_FOLDER}/7.json`) {
+    return { status: 200, body: JSON.stringify({ name: 'Minka', description: 'Schläft am liebsten.', image: `ipfs://${CAT_FOLDER}/7.png`, attributes: [{ trait_type: 'Fell', value: 'getigert' }] }) };
+  }
   if (url === 'https://api.hyperliquid.xyz/exchange') return hyperCoreExchange(body);
   if (url === 'https://api.hyperliquid.xyz/info') {
     // the ETF tab's markets of Hyperliquid: real answers, cut to a few markets (test/fixtures/hl-*.json); the other
@@ -5600,6 +5623,97 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   await solPositions.getByRole('button', { name: 'Hinzufügen' }).click();
   await until('über die Adresse hinzugefügt', async () => (await solPosition.count()) === 1 && (await savedSolana()).length === 1, 30);
   ok('Solana-Positionen: Orca-Position (GLDx/USDC, echte Konten) über die Suche der Wallet gefunden, Range, Beträge und Erträge gelesen, „Automatisch“ mit Rückfrage, das NFT nicht als Token; „Range & APR“ je Breite mit Netto-Werten, Range/Wartezeit/Compound an der Karte, „Auszahlen als“ und Positions-Schutz (Testmodus); entfernt und über die Adresse wieder hinzugefügt (ein Pool wird abgelehnt)');
+
+  // NFTs over all chains: what the explorer names and the chain confirms, positions protected, bait folded away, sending
+  {
+    const cats = await deploy(d.deployer, 'MockNfts', ['Beispiel-Katzen', 'KATZE'], {}, 'TestNft');
+    const cards = await deploy(d.deployer, 'MockNfts', ['https://cards.example.org/{id}.json'], {}, 'TestCards');
+    const [catsAt, cardsAt, managerAt] = [await cats.getAddress(), await cards.getAddress(), npmAddress];
+    const drawn = `data:application/json;base64,${Buffer.from(JSON.stringify({ name: 'Gemalt', image_data: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><rect width="9" height="9" fill="#e4572e"/></svg>' })).toString('base64')}`;
+    const make = async (contract: Contract, ...args: unknown[]) => (await (contract as any).mint(...args)).wait();
+    await make(cats, bot.address, 7n, `ipfs://${CAT_FOLDER}/7.json`);
+    await make(cats, bot.address, 8n, drawn);
+    // (once in this wallet, given on long ago: the explorer still names it)
+    await make(cats, await d.deployer.getAddress(), 9n, '');
+    await make(cards, bot.address, 3n, 5n);
+    const came = (contractAddress: string, tokenID: string, tokenName: string, tokenSymbol: string, kind: '721' | '1155') => nftTransfers.push({ contractAddress, tokenID, tokenName, tokenSymbol, to: bot.address, kind });
+    came(catsAt, '7', 'Beispiel-Katzen', 'KATZE', '721');
+    came(catsAt, '8', 'Beispiel-Katzen', 'KATZE', '721');
+    came(catsAt, '9', 'Beispiel-Katzen', 'KATZE', '721');
+    came(cardsAt, '3', 'Visit reward.example.com to claim', 'GIFT', '1155');
+    const position = await (d.npm as any).tokenOfOwnerByIndex(bot.address, 0n).catch(() => undefined);
+    if (position !== undefined) came(managerAt, String(position), 'Slipstream Position NFT v1', 'AERO-CL-POS', '721');
+
+    // Solana: a Core asset, and the position of the wallet under a name that says nothing
+    const [coreAsset, gift] = [encodeBase58(new Uint8Array(32).fill(41)), SOL_PAIR.address];
+    solana.setAccount(coreAsset, { lamports: 3_000_000n, owner: CORE_PROGRAM, data: Uint8Array.from([1, ...decodeBase58(gift), ...new Uint8Array(40)]) });
+    solana.assets.push(
+      { id: coreAsset, interface: 'MplCoreAsset', content: { json_uri: '', files: [], metadata: { name: 'Kernstück' }, links: {} }, ownership: { owner: gift } } as never,
+      { id: ORCA_NFT, interface: 'Custom', content: { json_uri: '', files: [], metadata: { name: 'Urkunde' }, links: {} }, ownership: { owner: gift }, token_info: { decimals: 0, balance: 1, token_program: TOKEN_2022_PROGRAM } } as never,
+    );
+
+    await gotoTab('Übersicht');
+    await page.locator('.tokens-card, .wallet-card').getByRole('button', { name: /^NFTs/ }).first().click();
+    const wall = page.locator('.nft-wall');
+    await wall.waitFor();
+    const tile = (name: string) => wall.locator('.nft-tile', { hasText: name });
+    await until('NFTs von Base und Solana', async () => (await tile('Minka').count()) === 1 && (await tile('Gemalt').count()) === 1 && (await tile('Kernstück').count()) === 1, 60);
+    await until('Bild über das Gateway', async () => (await tile('Minka').locator('img').count()) > 0 && pictureRequests.length === 1, 10);
+    assert.equal(await tile('#9').count(), 0, 'was der Wallet nicht mehr gehört, steht nicht da');
+    await until('überall gesucht', async () => /Stand \d/.test(await wall.locator('.nft-state').innerText()), 90);
+    assert.match(await wall.innerText(), /Nicht durchsucht, weil der Explorer sie nicht kennt: Robinhood Chain/);
+    await shot('64-nfts');
+    // bait: folded away, nothing of it fetched
+    await wall.locator('.nft-group.bait summary').click();
+    await tile('Visit reward.example.com').click();
+    await dialog.getByText('Dieses NFT sieht nach Betrug aus').waitFor();
+    assert.ok(!apiCalls.some((call) => call.url.includes('cards.example.org')), 'keine Anfrage an die Seite des Köders');
+    await dialog.getByRole('button', { name: '‹ Alle NFTs' }).click();
+    if (position !== undefined) {
+      if (!(await wall.locator('.nft-group.positions .nft-tile').count())) await wall.locator('.nft-group.positions summary').click();
+      await wall.locator('.nft-group.positions .nft-tile').first().click();
+      await dialog.getByText('Das ist eine Liquiditätsposition').waitFor();
+      assert.equal(await dialog.getByRole('button', { name: 'Senden', exact: true }).count(), 0, 'eine Position lässt sich hier nicht senden');
+      await dialog.getByRole('button', { name: '‹ Alle NFTs' }).click();
+    }
+    // one is sent: the question names it, the chain moves it, it leaves the wall
+    await tile('Minka').click();
+    await dialog.getByText('getigert').waitFor();
+    await shot('64b-nft');
+    await dialog.getByRole('button', { name: 'Senden', exact: true }).click();
+    await dialog.getByLabel('Empfänger').fill(usdcAddress);
+    await dialog.getByRole('button', { name: 'Weiter' }).click();
+    await dialog.getByText('Der Empfänger ist ein Vertrag und nimmt dieses NFT nicht an.').waitFor();
+    const taker = new Wallet(KEYS[7]!).address;
+    await dialog.getByLabel('Empfänger').fill(taker);
+    await dialog.getByRole('button', { name: 'Weiter' }).click();
+    const question = page.locator('.dialog', { hasText: 'Überweisung bestätigen' });
+    await question.waitFor();
+    assert.match(await question.innerText(), new RegExp(`Minka senden[\\s\\S]*An: ${taker}[\\s\\S]*Netzwerk: Base[\\s\\S]*Gas: höchstens`));
+    await question.getByRole('button', { name: 'Jetzt senden' }).click();
+    await until('Minka beim Empfänger', async () => (await (cats as any).ownerOf(7n)) === taker, 30);
+    await until('im Verlauf', async () => /Minka gesendet/.test(JSON.stringify(await storage())), 20);
+
+    // Solana: the position stays whatever it is called, the Core asset goes
+    await page.locator('.solana-nfts, .token-links button', { hasText: 'NFT' }).first().click();
+    await wall.waitFor();
+    await until('Minka ist weg', async () => (await tile('Minka').count()) === 0 && (await tile('Urkunde').count()) === 1, 30);
+    const newOwner = encodeBase58(new Uint8Array(32).fill(9));
+    await tile('Urkunde').click();
+    await dialog.getByRole('button', { name: 'Senden', exact: true }).click();
+    await dialog.getByLabel('Empfänger').fill(newOwner);
+    await dialog.getByRole('button', { name: 'Weiter' }).click();
+    await dialog.getByText('Das ist eine Liquiditätsposition: Mit ihr ginge das Geld darin weg').waitFor();
+    await dialog.getByRole('button', { name: 'Abbrechen' }).click();
+    await page.locator('.solana-nfts, .token-links button', { hasText: 'NFT' }).first().click();
+    await tile('Kernstück').click();
+    await dialog.getByRole('button', { name: 'Senden', exact: true }).click();
+    await dialog.getByLabel('Empfänger').fill(newOwner);
+    await dialog.getByRole('button', { name: 'Weiter' }).click();
+    await page.locator('.dialog', { hasText: 'Kernstück senden' }).getByRole('button', { name: 'Senden', exact: true }).click();
+    await until('Kernstück beim Empfänger', async () => encodeBase58(solana.data(coreAsset).slice(1, 33)) === newOwner, 30);
+    ok('NFTs: über alle Chains gefunden und an der Chain geprüft, Bild über IPFS und direkt von der Chain, Position geschützt (auch unter anderem Namen), Köder eingeklappt und nicht geladen, auf Base und Solana gesendet');
+  }
   await gotoTab('Pools');
 
   // the finder's APR by range for Solana's pools: Orca's GLDx/USDC by its ticks (Orca's API names the pool), Meteora's
@@ -6012,7 +6126,6 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   const savedBots = async () => (JSON.parse((await storage()).einstellungen!).bots ?? []) as SavedBot[];
   const botState = async (id: string) => JSON.parse((await storage())[`bot/${id}`] ?? '{}') as SavedState;
   const history = async (id: string) => ((await botState(id)).history ?? []).map((entry) => `${entry.test ? 'Test|' : ''}${entry.ok ? 'ok' : 'nein'}|${entry.text}`);
-  const card = botPage;
   const row = botLine;
   const balance = async (token: Contract) => (await token.balanceOf(bot.address)) as bigint;
   const status = page.locator('section.bots-status');
@@ -6253,7 +6366,8 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     assert.equal(await authCount('Sparplan verkaufen'), saleAuth + 2, 'jeder Verkauf einmal bestätigt');
     const back = await Promise.all([balance(d.usdc), balance(fund), balance(d.weth)]);
     assert.ok(back[0]! > start[0]! - usdc('2') && back[0]! <= start[0]!, `fast alles zurück: ${start[0]! - back[0]!}`);
-    for (const index of [1, 2]) assert.ok(back[index]! >= start[index]! && back[index]! - start[index]! < end[index]! / 1_000_000n, `Token ${index}: was vorher im Wallet lag, bleibt`);
+    for (const index of [1, 2]) assert.ok(back[index]! >= start[index]! && back[index]! - start[index]! < end[index]! / 1_000_000n, `Token ${index}: was vorher im Wallet lag, bleibt (vorher ${start[index]}, gekauft ${end[index]! - start[index]!}, jetzt ${back[index]})`);
+    assert.match(await planCard.locator('.basket-card').innerText(), /Alles verkauft/, 'nicht „Noch nichts gekauft“');
     await until('nichts mehr zu verkaufen', async () => (await planCard.getByRole('button', { name: 'Korb verkaufen' }).count()) === 0, 10);
     assert.equal((await savedBots()).find((bot) => bot.id === plan.id)?.enabled, false, 'der Sparplan ist aus');
     await scrollTo(planCard);

@@ -26,6 +26,9 @@ import {
   USDT_MINT,
 } from '../solana/programs.ts';
 import { type SolLend, parseLend } from '../solana/lending.ts';
+import { isPosition } from '../nfts.ts';
+import { NFT_PROGRAMS, type SolanaNft, parseAssets } from '../solana/nft.ts';
+import { NftTransferError, POSITION_STAYS, nftTransfer } from '../solana/nft-transfer.ts';
 import { type SolanaRpc, type TokenHolding, sendAndConfirm } from '../solana/rpc.ts';
 import {
   type Instruction,
@@ -50,6 +53,9 @@ const INFO_TTL_MS = 5 * 60_000;
 /** Priority of the app's own transfers: 100.000 micro-lamports × 60.000 units = 0,000006 SOL. */
 const TRANSFER_UNIT_PRICE = 100_000n;
 const TRANSFER_UNITS = 60_000;
+/** NFTs listed at most: whoever has more finds the rest on Solscan. */
+const NFTS_PER_PAGE = 250;
+const NFT_PAGES = 4;
 
 export class SolanaWalletError extends Error {}
 
@@ -120,6 +126,8 @@ export interface SolanaSendPlan {
   /** The address is not a normal wallet (a program address, e.g. a multisig vault). */
   offCurve: boolean;
   instructions: Instruction[];
+  /** An NFT in words; the amount is then how many. */
+  what?: string;
 }
 
 /** Jupiter's token list entries (tokens/v2): name, logo, price, checked or not. */
@@ -505,14 +513,7 @@ export class SolanaWallet {
 
   /** Checks a transfer and simulates it; nothing is signed yet. */
   async prepareSend(request: { mint: string; to: string; amount: string }): Promise<SolanaSendPlan> {
-    let to: string;
-    try {
-      publicKeyBytes(request.to);
-      to = request.to.trim();
-    } catch {
-      throw new SolanaWalletError('Das ist keine Solana-Adresse (Base58, 32 bis 44 Zeichen).');
-    }
-    if (to === this.address) throw new SolanaWalletError('Das ist die eigene Adresse.');
+    const to = this.checkedReceiver(request.to);
     const balances = this.last ?? (await this.balances());
     const holding = balances.holdings.find((entry) => entry.mint === request.mint);
     if (!holding || holding.amount <= 0n) throw new SolanaWalletError('Davon hat die Wallet nichts.');
@@ -560,14 +561,76 @@ export class SolanaWallet {
     };
   }
 
+  private checkedReceiver(typed: string): string {
+    let to: string;
+    try {
+      publicKeyBytes(typed);
+      to = typed.trim();
+    } catch {
+      throw new SolanaWalletError('Das ist keine Solana-Adresse (Base58, 32 bis 44 Zeichen).');
+    }
+    if (to === this.address) throw new SolanaWalletError('Das ist die eigene Adresse.');
+    return to;
+  }
+
+  /** The NFTs of the wallet, positions too; `more`: it has more than the app lists. */
+  async nfts(): Promise<{ nfts: SolanaNft[]; more: boolean }> {
+    const nfts: SolanaNft[] = [];
+    for (let page = 1; page <= NFT_PAGES; page++) {
+      const found = parseAssets(await this.rpc.ask('getAssetsByOwner', { ownerAddress: this.address, page, limit: NFTS_PER_PAGE, options: { showCollectionMetadata: true } }));
+      nfts.push(...found.nfts);
+      if (found.count < NFTS_PER_PAGE) return { nfts, more: false };
+    }
+    return { nfts, more: true };
+  }
+
+  /** Checks the transfer of an NFT and simulates it; nothing is signed yet. */
+  async prepareNftSend(nft: SolanaNft, title: string, typed: string, count = '1'): Promise<SolanaSendPlan> {
+    const to = this.checkedReceiver(typed);
+    if (isPosition(nft)) throw new SolanaWalletError(POSITION_STAYS);
+    if (nft.frozen) throw new SolanaWalletError('Dieses NFT ist gesperrt (von seiner Sammlung oder weil es gestaked ist) und lässt sich gerade nicht senden.');
+    if (to === nft.contract) throw new SolanaWalletError('Das ist die Adresse des NFTs selbst: Dorthin gesendet wäre es verloren.');
+    const held = BigInt(nft.amount ?? '1');
+    if (!/^\d{1,18}$/.test(count.trim()) || BigInt(count) <= 0n) throw new SolanaWalletError('Wie viele? Bitte eine ganze Zahl ab 1.');
+    const amount = BigInt(count);
+    if (amount > held) throw new SolanaWalletError(`So viele hat die Wallet nicht (${held}).`);
+    let transfer;
+    try {
+      transfer = await nftTransfer(this.rpc, this.address, to, nft, amount);
+    } catch (error) {
+      if (error instanceof NftTransferError) throw new SolanaWalletError(error.message);
+      throw error;
+    }
+    const { instructions, cost, sources } = transfer;
+    const { blockhash } = await this.rpc.latestBlockhash();
+    const message = parseMessage(compileLegacyMessage(this.address, instructions, blockhash));
+    const costLamports = messageFee(message) + cost;
+    const sol = await this.rpc.balance(this.address);
+    if (sol < costLamports) throw new SolanaWalletError(`Zu wenig SOL für die Gebühr: nötig sind ${formatSol(costLamports)} SOL.`);
+    await this.simulate(message, instructions, sources.length ? { mint: nft.contract, accounts: sources.map((address) => ({ address })) } : undefined, sources.length ? amount : 0n, costLamports);
+    return {
+      mint: nft.contract,
+      symbol: title,
+      to,
+      amount,
+      decimals: 0,
+      uiAmount: Number(amount),
+      costLamports,
+      createsAccount: cost >= TOKEN_ACCOUNT_RENT,
+      offCurve: !isOnCurve(publicKeyBytes(to)),
+      instructions,
+      what: amount > 1n ? `${amount}-mal ${title}` : title,
+    };
+  }
+
   private async simulate(
     message: ReturnType<typeof parseMessage>,
     instructions: Instruction[],
-    token: SolanaHolding | undefined,
+    token: { mint: string; accounts: { address: string }[] } | undefined,
     amount: bigint,
     costLamports: bigint,
   ): Promise<void> {
-    checkMessage(message, this.address, new Set([SYSTEM_PROGRAM, COMPUTE_BUDGET_PROGRAM, ASSOCIATED_TOKEN_PROGRAM, TOKEN_PROGRAM, TOKEN_2022_PROGRAM]));
+    checkMessage(message, this.address, new Set([SYSTEM_PROGRAM, COMPUTE_BUDGET_PROGRAM, ASSOCIATED_TOKEN_PROGRAM, TOKEN_PROGRAM, TOKEN_2022_PROGRAM, ...NFT_PROGRAMS]));
     const watched = await this.watchList(message, token ? token.accounts.map((account) => account.address) : []);
     const before = await this.rpc.accounts(watched);
     const result = await this.rpc.simulate(unsignedTransaction(compileLegacyMessage(this.address, instructions, message.recentBlockhash)), watched);

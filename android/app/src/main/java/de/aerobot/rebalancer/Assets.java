@@ -28,6 +28,7 @@ final class Assets {
         if (path == null || path.isEmpty() || "/".equals(path)) path = "/index.html";
         if (path.contains("..")) return empty(404, "Not Found");
         if ("/logo".equals(path)) return Logos.serve(context, url);
+        if ("/bild".equals(path)) return Pictures.serve(context, url);
         try {
             InputStream in = context.getAssets().open("web" + path);
             Map<String, String> headers = new HashMap<>();

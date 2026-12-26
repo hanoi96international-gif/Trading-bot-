@@ -86,7 +86,7 @@ export class SolanaRpc {
    * One call; on a network error, 429 or 5xx the next node is asked (each at most once), and also when the answer is not
    * of the kind this call has (`fits`): a node that is overloaded sometimes answers with nothing in it.
    */
-  async call<T>(method: string, params: unknown[], fits?: (result: T) => boolean): Promise<T> {
+  async call<T>(method: string, params: unknown[] | Record<string, unknown>, fits?: (result: T) => boolean): Promise<T> {
     let lastError: Error | undefined;
     let silent = false;
     for (let attempt = 0; attempt < this.urls.length; attempt++) {
@@ -125,6 +125,17 @@ export class SolanaRpc {
     }
     this.next = (this.next + 1) % this.urls.length;
     throw lastError ?? new Error('Kein Solana-Knoten erreichbar.');
+  }
+
+  /** A question about NFTs (Digital Asset Standard): only the official node answers it, and not in a browser. */
+  async ask(method: 'getAssetsByOwner' | 'getAssetProof', params: Record<string, unknown>): Promise<unknown> {
+    const { next } = this;
+    try {
+      return await this.call<unknown>(method, params, (r) => typeof r === 'object' && r !== null);
+    } finally {
+      // (all other questions stay with the node they were with: the official one soon has enough of a phone)
+      this.next = next;
+    }
   }
 
   async balance(address: string): Promise<bigint> {

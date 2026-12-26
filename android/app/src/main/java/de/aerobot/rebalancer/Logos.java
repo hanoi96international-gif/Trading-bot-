@@ -61,13 +61,7 @@ final class Logos {
         for (int i = 0; i < sources.size() && i < MAX_SOURCES; i++) {
             Fetched fetched = fetch(sources.get(i));
             if (fetched == null) continue;
-            try (FileOutputStream out = new FileOutputStream(file)) {
-                out.write(fetched.type.getBytes(StandardCharsets.UTF_8));
-                out.write('\n');
-                out.write(fetched.bytes);
-            } catch (IOException e) {
-                // shown this time, fetched again next time
-            }
+            keep(file, fetched);
             //noinspection ResultOfMethodCallIgnored
             none.delete();
             return image(fetched.type, fetched.bytes);
@@ -85,7 +79,24 @@ final class Logos {
         return missing();
     }
 
-    private static final class Fetched {
+    /** Type in the first line, then the picture; written beside and moved, so that nobody reads half of one. */
+    static void keep(File file, Fetched fetched) {
+        File part = new File(file.getPath() + "." + System.nanoTime() + ".part");
+        try {
+            try (FileOutputStream out = new FileOutputStream(part)) {
+                out.write(fetched.type.getBytes(StandardCharsets.UTF_8));
+                out.write('\n');
+                out.write(fetched.bytes);
+            }
+            if (part.renameTo(file)) return;
+        } catch (IOException e) {
+            // shown this time, fetched again next time
+        }
+        //noinspection ResultOfMethodCallIgnored
+        part.delete();
+    }
+
+    static final class Fetched {
         final String type;
         final byte[] bytes;
 
@@ -129,7 +140,7 @@ final class Logos {
         }
     }
 
-    private static WebResourceResponse fromFile(File file) {
+    static WebResourceResponse fromFile(File file) {
         try (FileInputStream in = new FileInputStream(file)) {
             byte[] all = new byte[(int) file.length()];
             int read = 0;
@@ -144,7 +155,7 @@ final class Logos {
         }
     }
 
-    private static WebResourceResponse image(String type, byte[] bytes) {
+    static WebResourceResponse image(String type, byte[] bytes) {
         Map<String, String> headers = new HashMap<>();
         headers.put("Cache-Control", "max-age=86400");
         headers.put("X-Content-Type-Options", "nosniff");
@@ -153,12 +164,12 @@ final class Logos {
         return new WebResourceResponse(type, null, 200, "OK", headers, new ByteArrayInputStream(bytes));
     }
 
-    private static WebResourceResponse missing() {
+    static WebResourceResponse missing() {
         return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", new HashMap<>(),
                 new ByteArrayInputStream(new byte[0]));
     }
 
-    private static String hash(String text) {
+    static String hash(String text) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
             StringBuilder out = new StringBuilder();

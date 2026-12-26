@@ -194,6 +194,8 @@ import { packKeys, unpackKeys } from './vault-secret.ts';
 import { type Account, Accounts, type WalletSigner } from './accounts.ts';
 import { AccountsView, type Purse } from './accounts-ui.ts';
 import { AddressBook } from './address-book.ts';
+import { NftBook } from './nft-book.ts';
+import { NftView } from './nft-ui.ts';
 import { SendView } from './send-ui.ts';
 import { TokenCharts } from './token-chart.ts';
 import { HiddenTokens, TokenView } from './token-ui.ts';
@@ -386,6 +388,7 @@ export class AppUi {
   private readonly accountsView: AccountsView;
   private readonly addressBook: AddressBook;
   private readonly sendView: SendView;
+  private readonly nftView: NftView;
   private readonly scanner: Scanner;
   private readonly hiddenTokens: HiddenTokens;
   private readonly incoming: IncomingWatch;
@@ -684,6 +687,40 @@ export class AppUi {
       changed: () => this.update(true),
       errorText,
     });
+    const nftBook = new NftBook({
+      request: requester,
+      storage: platform.storage,
+      chains: (address) => {
+        const all = knownChainIds(hooks.settings);
+        const purse = this.purse();
+        const tokens = purse.account.address === address ? (purse.balances?.tokens ?? []) : [];
+        const used = new Set(tokens.filter((token) => token.amount > 0n).map((token) => token.chainId));
+        return [...all.filter((id) => used.has(id)), ...all.filter((id) => !used.has(id))];
+      },
+      changed: () => {
+        this.nftView.refresh();
+        this.update();
+      },
+    });
+    this.nftView = new NftView({
+      book: nftBook,
+      openDialog: (title, content, action, onAction, onClose, close) => this.openDialog(title, content, action, onAction, onClose, close),
+      toast: (text, error) => this.toast(text, error),
+      copyText: (text) => platform.copyText(text),
+      openPage: (url) => this.openPage(url),
+      openPositions: () => this.showTab('positionen'),
+      send: (purse, nft, title) => this.sendView.openNft(purse, nft, title, (amount) => nftBook.sent(purse.account.address, nft, amount)),
+      sendSolana: (nft, title) => {
+        const { wallet } = this.solanaView;
+        if (wallet) this.solanaView.sendNft(nft, title, (amount) => nftBook.sent(wallet.address, nft, amount));
+      },
+      solana: () => {
+        const { wallet } = this.solanaView;
+        return wallet && { wallet, readable: !this.isWeb() };
+      },
+      chains: () => knownChainIds(hooks.settings),
+      errorText,
+    });
     this.sendView = new SendView({
       book: this.addressBook,
       accounts: () => this.accounts.list(),
@@ -941,7 +978,7 @@ export class AppUi {
       whileOpen: (go) => this.whileOpen(go),
       receivers: {
         addressOf: (text) => this.addressBook.contacts('solana').find((contact) => contact.name.toLowerCase() === text.trim().toLowerCase())?.address ?? text.trim(),
-        lines: (address) => this.sendView.knownLines(this.addressBook.check(address, 'solana', this.ownOnSolana()), isSolanaAddress(address)),
+        lines: (address, advice) => this.sendView.knownLines(this.addressBook.check(address, 'solana', this.ownOnSolana()), isSolanaAddress(address), advice),
         choices: (pick) => this.sendView.choices(this.ownOnSolana(), pick, this.solanaView.address ?? '', 'solana'),
         used: (address) => this.addressBook.used(address, 'solana'),
       },
@@ -966,6 +1003,7 @@ export class AppUi {
         this.openSwapTab('solana');
       },
       openBridge: () => this.openSwapTab('bridge'),
+      openNfts: () => this.nftView.open(this.botPurse()),
       dailyLimit: () => hooks.settings.maxRebalancesPerDay,
       guarded: (id) => this.guarded(id),
       notify: (text) => this.botMessage('Solana-Position', text),
@@ -4093,10 +4131,12 @@ export class AppUi {
     const hidden = (purse.balances?.tokens ?? []).filter((token) => this.hiddenTokens.has(token));
     // (they are in the total above but not in the sum of this list: said here, or money seems to be missing)
     const usd = hidden.reduce((sum, token) => sum + (token.usd ?? 0), 0);
+    const nfts = this.nftView.count(purse);
     return h(
       'div',
       { class: 'token-links' },
       h('button', { type: 'button', class: 'link small', onclick: () => this.tokenView.addDialog(purse) }, 'Token hinzufügen'),
+      h('button', { type: 'button', class: 'link small', onclick: () => this.nftView.open(purse) }, nfts ? `NFTs (${nfts})` : 'NFTs'),
       hidden.length ? h('button', { type: 'button', class: 'link small', onclick: () => this.tokenView.hiddenDialog(purse) }, `${hidden.length} ausgeblendet${usd >= 0.005 ? ` (${money(usd)})` : ''}`) : null,
     );
   }

@@ -711,7 +711,7 @@ export class BotsView {
       bot.kind === 'carry' ? carryBlock(bot, state) : null,
       bot.kind === 'yield' && state.vault ? this.yieldParked(bot, state) : null,
       bot.kind === 'dca' ? this.dcaPlanBlock(bot, state, now) : null,
-      bot.kind === 'dca' && bot.basket ? basketBlock(bot, state.parts, state.run) : null,
+      bot.kind === 'dca' && bot.basket ? basketBlock(bot, state.parts, state.run, state.sold !== undefined) : null,
       bot.kind === 'dca' ? planSaleBlock(bot, state, this.hooks) : null,
       facts,
       state.done ? null : this.modeBox(bot),

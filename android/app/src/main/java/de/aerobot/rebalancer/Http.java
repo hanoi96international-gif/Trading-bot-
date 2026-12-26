@@ -29,14 +29,14 @@ final class Http {
      * (Solana: pools of a token), Hyperliquid, Fables (proofs on S3, indexer) and the copy of Fables' proofs on GitHub
      * (raw.githubusercontent.com, when S3 does not answer), Nest's server (app.usenest.xyz: the signed claim of a
      * wallet's NEST, reports of liquidity transactions) and Alandale's (app.alandale.xyz: the signed claim of a wallet's
-     * LUTE).
+     * LUTE), Routescan (which NFTs came to an address) and the two places their data lie (Gateways).
      */
     private static final Set<String> API_HOSTS = new HashSet<>(Arrays.asList(
             "api.relay.link", "aggregator-api.kyberswap.com", "yields.llama.fi", "earn-service.kyberswap.com",
             "api.merkl.xyz", "api.geckoterminal.com", "api.dexscreener.com", "api.paraswap.io", "api.gopluslabs.io",
             "lite-api.jup.ag", "api.jup.ag", "transaction-v1.raydium.io", "api-v3.raydium.io", "api.orca.so", "api.hyperliquid.xyz",
             "fables-proofs.s3.amazonaws.com", "www.fables.fi", "raw.githubusercontent.com", "app.usenest.xyz",
-            "app.alandale.xyz"));
+            "app.alandale.xyz", "api.routescan.io", Gateways.IPFS, Gateways.ARWEAVE));
 
     private static final int MAX_BODY = 32 * 1024 * 1024;
 
@@ -77,7 +77,8 @@ final class Http {
 
     /**
      * GET or POST with JSON to an API of the app (bridge quotes, swap routes, pool links): https only, only the hosts in
-     * API_HOSTS, the headers the page gives (an API key, a client id), no cookies, no redirects.
+     * API_HOSTS, the headers the page gives (an API key, a client id), no cookies, no redirects
+     * (but the one of Arweave to the file's own name, Gateways).
      */
     static void request(EngineHost host, int id, String method, String url, String body, String headersJson, int timeoutMs) {
         HttpURLConnection connection = null;
@@ -113,6 +114,17 @@ final class Http {
                 }
             }
             int status = connection.getResponseCode();
+            String on = post ? null : Gateways.hop(url, status, connection.getHeaderField("Location"));
+            if (on != null) {
+                connection.disconnect();
+                connection = (HttpURLConnection) new URL(on).openConnection();
+                connection.setConnectTimeout(Math.max(1000, Math.min(timeoutMs, 15_000)));
+                connection.setReadTimeout(Math.max(1000, timeoutMs));
+                connection.setInstanceFollowRedirects(false);
+                connection.setRequestProperty("Accept", "application/json");
+                connection.setRequestProperty("User-Agent", "AeroBot");
+                status = connection.getResponseCode();
+            }
             InputStream in = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
             String text = in == null ? "" : read(in);
             host.httpAnswer(id, status, text, null);

@@ -11,6 +11,7 @@
 import type { AeroNativeBridge, LockStatus, UpdateStatus } from './device.ts';
 import { h } from './dom.ts';
 import { setLogoService } from './logos.ts';
+import { setPictureService } from './nft-ui.ts';
 import { BEAT_MS, OperationWatch } from './web-operation.ts';
 import {
   type OpenVault,
@@ -68,6 +69,9 @@ export const API_HOSTS = new Set([
   'api.orca.so',
   'api.hyperliquid.xyz',
   'app.usenest.xyz',
+  'api.routescan.io',
+  'ipfs.filebase.io',
+  'arweave.net',
 ]);
 const YIELDS_URL = 'https://yields.llama.fi/pools';
 
@@ -1126,6 +1130,7 @@ async function onlyCopy(): Promise<void> {
 export async function bootWebApp(start: () => void): Promise<void> {
   const version = typeof __AERO_VERSION__ === 'undefined' ? { name: 'web', code: 0 } : __AERO_VERSION__;
   setLogoService('logo');
+  setPictureService('bild');
   await onlyCopy();
   if ('serviceWorker' in navigator) void navigator.serviceWorker.register('sw.js').catch(() => undefined);
   void (navigator.storage as { persist?: () => Promise<boolean> } | undefined)?.persist?.().catch(() => false);

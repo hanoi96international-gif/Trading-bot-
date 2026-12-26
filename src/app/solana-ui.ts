@@ -40,6 +40,8 @@ import {
   formatSol,
   rawAmount,
 } from './solana-wallet.ts';
+import type { SolanaNft } from '../solana/nft.ts';
+import { NFT_ADVICE } from './send-ui.ts';
 import type { WorthToken } from './worth-history.ts';
 
 export const SOLSCAN = 'https://solscan.io';
@@ -112,7 +114,7 @@ export interface SolanaViewHooks {
   receivers: {
     /** The address of a typed contact, else the text itself. */
     addressOf(text: string): string;
-    lines(address: string): HTMLElement[];
+    lines(address: string, advice?: string): HTMLElement[];
     choices(pick: (address: string) => void): HTMLElement | null;
     used(address: string): void;
   };
@@ -134,6 +136,8 @@ export interface SolanaViewHooks {
   rangeAprs(pool: FinderPool, usd: number): Promise<{ percent: number; apr: number | undefined }[] | undefined>;
   openSwap(preset?: { mint: string; symbol: string; pay?: string }): void;
   openBridge(): void;
+  /** The page of all NFTs of the bot's account. */
+  openNfts(): void;
   /** What staked SOL yields (the pool finder's list; empty until it is read). */
   staking(): readonly SolStaking[];
   /** The app's limit of rebalances in 24 hours (0: none). */
@@ -294,7 +298,7 @@ export class SolanaView {
   version = 0;
   private readonly rpc: SolanaRpc;
   private readonly tokens: SolanaTokens;
-  private wallet?: SolanaWallet;
+  wallet?: SolanaWallet;
   private trader?: SolanaTrader;
   private keyError = '';
   private balances?: SolanaBalances;
@@ -696,7 +700,7 @@ export class SolanaView {
       this.loadError ? h('p', { class: 'small warning' }, `Solana nicht erreichbar: ${this.loadError}`) : null,
       this.stakingRow(),
       this.lendingRow(),
-      nfts ? h('p', { class: 'small muted solana-nfts' }, `${nfts} ${nfts === 1 ? 'NFT' : 'NFTs'} (Positionen stehen im Reiter Positionen)`) : null,
+      nfts ? h('button', { type: 'button', class: 'link small solana-nfts', onclick: () => this.hooks.openNfts() }, `${nfts} ${nfts === 1 ? 'NFT' : 'NFTs'} ansehen`) : null,
       h(
         'details',
         { class: 'solana-more' },
@@ -1150,6 +1154,84 @@ export class SolanaView {
                 receivers.used(plan.to);
                 this.hooks.log.push('meldung', undefined, `Solana: ${amountText(plan.uiAmount)} ${plan.symbol} an ${plan.to} gesendet: ${SOLSCAN}/tx/${signature}`);
                 this.hooks.toast(`Gesendet: ${amountText(plan.uiAmount)} ${plan.symbol}.`);
+                this.balances = undefined;
+                this.refresh(0);
+              });
+              return true;
+            });
+          }))
+          .catch((error: unknown) => {
+            message.textContent = this.hooks.errorText(error);
+          });
+        return false;
+      },
+    );
+  }
+
+  /** One NFT to an address; `gone` hears when it is out of the wallet. */
+  sendNft(nft: SolanaNft, title: string, gone: (amount: bigint) => void): void {
+    const { wallet } = this;
+    if (!wallet) return;
+    const { receivers } = this.hooks;
+    const to = h('input', { type: 'text', placeholder: 'Solana-Adresse des Empfängers', 'aria-label': 'Empfänger', autocomplete: 'off', spellcheck: false, autocapitalize: 'off' });
+    const count = h('input', { type: 'text', inputmode: 'numeric', value: '1', 'aria-label': 'Wie viele', autocomplete: 'off' });
+    const message = h('p', { class: 'error', role: 'alert' });
+    const known = h('div', { class: 'send-known', role: 'status' });
+    const showKnown = () => known.replaceChildren(...receivers.lines(receivers.addressOf(to.value), NFT_ADVICE));
+    const fill = (text: string) => {
+      const scanned = readLink(text);
+      if (scanned.kind === 'pay' && scanned.family === 'solana') {
+        to.value = scanned.to;
+        showKnown();
+      } else this.hooks.route(scanned);
+    };
+    to.addEventListener('input', () => {
+      message.textContent = '';
+      if (/^(ethereum|solana|wc):/i.test(to.value.trim())) fill(to.value);
+      else showKnown();
+    });
+    this.hooks.openDialog(
+      'NFT senden',
+      [
+        h('p', { class: 'big' }, title),
+        h('p', { class: 'small muted send-from' }, `Von der Solana-Wallet (${shortAddress(wallet.address)})`),
+        h(
+          'div',
+          { class: 'field' },
+          h('span', {}, 'An'),
+          h('div', { class: 'row-input' }, to, this.hooks.scan ? h('button', { type: 'button', class: 'secondary small-button', 'aria-label': 'QR-Code scannen', onclick: () => this.hooks.scan!(fill) }, icon('scan')) : null),
+        ),
+        known,
+        receivers.choices((address) => {
+          to.value = address;
+          message.textContent = '';
+          showKnown();
+        }),
+        nft.amount ? h('label', { class: 'field' }, h('span', {}, `Wie viele (du hast ${nft.amount})`), count) : null,
+        message,
+        h('p', { class: 'small muted' }, 'Ein gesendetes NFT lässt sich nicht zurückholen. Der Empfänger braucht eine Solana-Wallet, keine Einzahladresse einer Börse. Im nächsten Schritt siehst du alles noch einmal.'),
+      ],
+      'Weiter',
+      () => {
+        message.textContent = 'Prüfe …';
+        wallet
+          .prepareNftSend(nft, title, receivers.addressOf(to.value), nft.amount ? count.value : '1')
+          .then(this.hooks.whileOpen((plan) => {
+            const lines: Child[] = [
+              h('p', { class: 'big' }, `${plan.what} senden`),
+              h('p', { class: 'small mono break' }, `an ${plan.to}`),
+              ...receivers.lines(plan.to, NFT_ADVICE),
+              h('p', { class: 'small muted' }, `Gebühr höchstens ${formatSol(plan.costLamports)} SOL${plan.createsAccount ? ' (davon ≈ 0,002 bis 0,0035 SOL für das Konto, in dem das NFT beim Empfänger liegt)' : ''}`),
+              plan.offCurve ? h('p', { class: 'small warning' }, 'Diese Adresse ist keine normale Wallet, sondern eine Programmadresse (z. B. ein Multisig-Tresor). Sende nur, wenn du sicher bist.') : null,
+            ];
+            this.hooks.openDialog('Senden bestätigen', lines, 'Senden', () => {
+              void this.hooks.runTrade('NFT senden', async (progress) => {
+                const entry = { kind: 'send' as const, title: `${plan.what} gesendet`, detail: `an ${shortAddress(plan.to)}` };
+                const signature = await this.onRecord(entry, (signed) => wallet.send(plan, progress, signed).then((id) => ({ ...entry, signature: id })));
+                receivers.used(plan.to);
+                gone(plan.amount);
+                this.hooks.log.push('meldung', undefined, `Solana: ${plan.what} an ${plan.to} gesendet: ${SOLSCAN}/tx/${signature}`);
+                this.hooks.toast(`Gesendet: ${plan.what}.`);
                 this.balances = undefined;
                 this.refresh(0);
               });

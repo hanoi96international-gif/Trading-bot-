@@ -12,6 +12,7 @@ import { chainInfo, chainLabel } from '../chains.ts';
 import { dexAdapter, factoryOf } from '../dex-adapter.ts';
 import { type DexId, dexContracts } from '../dexes.ts';
 import type { MarketPrice } from '../market-price.ts';
+import { isPosition } from '../nfts.ts';
 import { PriceOracle, type PriceSource, factoryContract, knownStables, knownTokens } from '../prices.ts';
 import { sleep } from '../timers.ts';
 import { listedTokens } from '../token-list.ts';
@@ -122,6 +123,22 @@ export interface SendPlan {
   /** Lines for the confirmation: what is sent where, and the highest gas cost. */
   lines: string[];
   warnings: string[];
+  /** What is sent, in words, and the call that does it (an NFT; `token` is its contract then). */
+  what?: string;
+  data?: string;
+}
+
+/** An NFT to be sent: how many of it only where there can be more than one (ERC-1155). */
+export interface NftSendRequest {
+  chainId: string;
+  contract: string;
+  id: string;
+  kind: '721' | '1155';
+  title: string;
+  collection?: string;
+  symbol?: string;
+  to: string;
+  amount?: string;
 }
 
 export class SendError extends Error {}
@@ -158,6 +175,15 @@ const LAST_PRICE_MS = 24 * 60 * 60_000;
 const erc20 = lazyInterface(ERC20_ABI);
 const TRANSFER_ABI = ['function transfer(address to, uint256 amount) returns (bool)'];
 const transferIface = lazyInterface(TRANSFER_ABI);
+const NFT_ABI = [
+  'function ownerOf(uint256 id) view returns (address)',
+  'function balanceOf(address owner, uint256 id) view returns (uint256)',
+  'function safeTransferFrom(address from, address to, uint256 id)',
+  'function safeTransferFrom(address from, address to, uint256 id, uint256 amount, bytes data)',
+];
+const nftIface = lazyInterface(NFT_ABI);
+/** Sending an NFT takes 50,000 to 200,000: a contract that wants far more may be built to burn it. */
+const ODD_NFT_GAS = 600_000n;
 const NPM_FACTORY_ABI = ['function factory() view returns (address)'];
 
 export class WalletHome {
@@ -388,20 +414,9 @@ export class WalletHome {
     const engine = this.requireEngine();
     const { chainId } = request;
     const provider = this.provider(chainId);
-    const info = chainInfo(chainId);
-    const gasSymbol = info?.gasSymbol ?? 'ETH';
-    const text = request.to.trim();
-    if (!isAddress(text)) throw new SendError('Die Empfängeradresse ist ungültig (0x und 40 Zeichen).');
-    let to: string;
-    try {
-      to = getAddress(text);
-    } catch {
-      throw new SendError('Die Prüfsumme der Empfängeradresse stimmt nicht (Groß-/Kleinschreibung). Bitte die Adresse neu kopieren.');
-    }
-    if (to === ZeroAddress) throw new SendError('An die Null-Adresse gesendete Token sind verloren.');
-    if (to === engine.address) throw new SendError('Das ist die eigene Adresse der Wallet.');
+    const gasSymbol = chainInfo(chainId)?.gasSymbol ?? 'ETH';
     const token = request.token ? getAddress(request.token) : undefined;
-    if (token && to === token) throw new SendError('Das ist die Adresse des Tokens selbst: dorthin gesendete Token sind verloren.');
+    const to = this.checkedReceiver(request.to, token);
     const meta = token ? await this.token(chainId, token) : { symbol: gasSymbol, decimals: 18 };
     if (!meta) throw new SendError('Den Token kennt die Chain nicht.');
     let amount: bigint;
@@ -464,6 +479,82 @@ export class WalletHome {
         `Gas: höchstens ${formatAmount(gasLimit * maxFee, 18)} ${gasSymbol}`,
       ],
       warnings,
+    };
+  }
+
+  /** The address somebody typed, if tokens can be sent there. */
+  private checkedReceiver(typed: string, token?: string): string {
+    const text = typed.trim();
+    if (!isAddress(text)) throw new SendError('Die Empfängeradresse ist ungültig (0x und 40 Zeichen).');
+    let to: string;
+    try {
+      to = getAddress(text);
+    } catch {
+      throw new SendError('Die Prüfsumme der Empfängeradresse stimmt nicht (Groß-/Kleinschreibung). Bitte die Adresse neu kopieren.');
+    }
+    if (to === ZeroAddress) throw new SendError('An die Null-Adresse gesendete Token sind verloren.');
+    if (to === this.requireEngine().address) throw new SendError('Das ist die eigene Adresse der Wallet.');
+    if (token && to === token) throw new SendError('Das ist die Adresse des Tokens selbst: dorthin gesendete Token sind verloren.');
+    return to;
+  }
+
+  /** Checks an NFT before it is sent, like prepareSend. Positions are never sent: their money would go with them. */
+  async prepareNftSend(request: NftSendRequest): Promise<SendPlan> {
+    const engine = this.requireEngine();
+    const { chainId, kind, title } = request;
+    const provider = this.provider(chainId);
+    const gasSymbol = chainInfo(chainId)?.gasSymbol ?? 'ETH';
+    const contract = getAddress(request.contract);
+    if (isPosition({ ...request, contract })) throw new SendError('Das ist eine Liquiditätsposition: Mit ihr ginge das Geld darin weg. Auflösen oder umziehen kannst du sie im Reiter Positionen.');
+    const to = this.checkedReceiver(request.to, contract);
+    const id = BigInt(request.id);
+    const nft = new Contract(contract, NFT_ABI, provider);
+    let amount = 1n;
+    if (kind === '1155') {
+      const typed = (request.amount ?? '1').trim();
+      if (!/^\d{1,30}$/.test(typed) || BigInt(typed) <= 0n) throw new SendError('Wie viele? Bitte eine ganze Zahl ab 1.');
+      amount = BigInt(typed);
+    }
+    let held: bigint;
+    try {
+      held = kind === '721' ? (getAddress((await nft.ownerOf(id)) as string) === engine.address ? 1n : 0n) : ((await nft.balanceOf(engine.address, id)) as bigint);
+    } catch (error) {
+      if (!isDefinite(error)) throw error;
+      held = 0n;
+    }
+    if (held <= 0n) throw new SendError('Dieses NFT liegt nicht (mehr) in diesem Konto.');
+    if (amount > held) throw new SendError(`So viele hat das Konto nicht (${held}).`);
+    const data =
+      kind === '721'
+        ? nftIface.encodeFunctionData('safeTransferFrom(address,address,uint256)', [engine.address, to, id])
+        : nftIface.encodeFunctionData('safeTransferFrom(address,address,uint256,uint256,bytes)', [engine.address, to, id, amount, '0x']);
+    const [native, { tip, maxFee }, code] = await Promise.all([provider.getBalance(engine.address), this.fees(provider), provider.getCode(to)]);
+    let gasLimit: bigint;
+    try {
+      gasLimit = (BigInt(await provider.send('eth_estimateGas', [{ from: engine.address, to: contract, data }])) * 13n) / 10n;
+    } catch (error) {
+      if (code !== '0x' && isDefinite(error)) throw new SendError('Der Empfänger ist ein Vertrag und nimmt dieses NFT nicht an.');
+      throw new SendError(`Das NFT lässt sich nicht senden: ${shortError(error)}`);
+    }
+    if (gasLimit * maxFee > native) throw new SendError(`Zu wenig ${gasSymbol} für das Gas auf ${chainLabel(chainId)}.`);
+    const what = amount > 1n ? `${amount}-mal ${title}` : title;
+    return {
+      chainId,
+      token: contract,
+      symbol: title,
+      decimals: 0,
+      to,
+      amount,
+      gasLimit,
+      maxFeePerGas: maxFee,
+      maxPriorityFeePerGas: tip,
+      what,
+      data,
+      lines: [`${what} senden`, `An: ${to}`, `Netzwerk: ${chainLabel(chainId)}`, `Gas: höchstens ${formatAmount(gasLimit * maxFee, 18)} ${gasSymbol}`],
+      warnings: [
+        ...(code !== '0x' ? [`Der Empfänger ist ein Vertrag (zum Beispiel ein Smart-Wallet). Prüfe, ob er NFTs auf ${chainLabel(chainId)} wieder herausgeben kann.`] : []),
+        ...(gasLimit > ODD_NFT_GAS ? ['Dieser Vertrag verbraucht viel mehr Gas als üblich. Bei geschenkten NFTs ist das oft Absicht: im Zweifel liegen lassen.'] : []),
+      ],
     };
   }
 
@@ -535,7 +626,7 @@ export class WalletHome {
         nonce,
         to: plan.token ?? plan.to,
         value: plan.token ? 0n : plan.amount,
-        data: plan.token ? transferIface.encodeFunctionData('transfer', [plan.to, plan.amount]) : '0x',
+        data: plan.data ?? (plan.token ? transferIface.encodeFunctionData('transfer', [plan.to, plan.amount]) : '0x'),
         gasLimit: plan.gasLimit,
         maxFeePerGas: plan.maxFeePerGas,
         maxPriorityFeePerGas: plan.maxPriorityFeePerGas,

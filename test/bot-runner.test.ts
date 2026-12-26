@@ -792,6 +792,28 @@ test('Korb verkaufen: alles geht zurück in das Geld des Sparplans, eine Meldung
   assert.equal(world.sent.length, 3);
 });
 
+test('Korb verkaufen: was schon vorher im Wallet lag, bleibt bis auf die letzte Stelle', async () => {
+  for (const price of [3177.77, 2999.13, 1234.567, 4021.9]) {
+    const world = basketWorld();
+    const own = 123_456_789_012_345_678n;
+    world.prices.set(WETH.toLowerCase(), price);
+    world.balances.set(WETH.toLowerCase(), own);
+    await world.runner.run();
+    const bought = world.balances.get(WETH.toLowerCase())! - own;
+    assert.ok(bought > 0n);
+    for (const percent of [33, 50, 100]) await world.runner.sellPlan('bot-dca-1', percent, [WETH], () => undefined);
+    const left = world.balances.get(WETH.toLowerCase())! - own;
+    assert.ok(left >= 0n && left * 10n ** 12n <= bought, `${price}: gekauft ${bought}, übrig ${left}`);
+  }
+  // nothing of one's own: no crumb stays behind
+  const world = basketWorld();
+  world.prices.set(WETH.toLowerCase(), 3177.77);
+  world.balances.set(WETH.toLowerCase(), 0n);
+  await world.runner.run();
+  await world.runner.sellPlan('bot-dca-1', 100, [WETH], () => undefined);
+  assert.equal(world.balances.get(WETH.toLowerCase()), 0n);
+});
+
 test('Korb verkaufen: ein Teil, nur gewählte Token, ohne Rücksicht auf Limits und Testmodus', async () => {
   const world = await boughtBasket({ maxTradeUsd: 90, maxDayUsd: 90 });
   const bot = world.runner.list()[0] as DcaBot;

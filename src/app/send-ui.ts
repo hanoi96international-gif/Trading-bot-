@@ -6,6 +6,7 @@ import type { Account } from './accounts.ts';
 import type { AddressBook, AddressCheck, Family } from './address-book.ts';
 import type { Purse } from './accounts-ui.ts';
 import { chainLabel } from '../chains.ts';
+import { type Nft, isLock } from '../nfts.ts';
 import { type Child, h, money, shortAddress } from './dom.ts';
 import { icon } from './icons.ts';
 import { NameError, resolveName } from './names.ts';
@@ -15,6 +16,9 @@ import { formatUnits } from 'ethers';
 
 /** The connection broke while a transfer went out. */
 const UNCLEAR = 'Die Verbindung ist beim Senden abgebrochen. Die Überweisung ist vielleicht trotzdem unterwegs: Die App prüft es (siehe Verlauf). Bitte nicht noch einmal senden.';
+
+/** (an NFT cannot be tried with a small part) */
+export const NFT_ADVICE = 'Vergleiche sie Zeichen für Zeichen.';
 
 export type PayRequest = Extract<Scanned, { kind: 'pay' }>;
 
@@ -149,6 +153,78 @@ export class SendView {
     showUsd();
   }
 
+  /** One NFT to an address; `gone` hears when it is out of the account for good. */
+  openNft(purse: Purse, nft: Nft, title: string, gone: (amount: bigint) => void): void {
+    const own = this.hooks.accounts().filter((account) => account.address !== purse.account.address);
+    const to = h('input', { type: 'text', placeholder: '0x…, name.eth oder Kontakt', 'aria-label': 'Empfänger', autocomplete: 'off', spellcheck: false, autocapitalize: 'off' });
+    const count = h('input', { type: 'text', inputmode: 'numeric', value: '1', 'aria-label': 'Wie viele', autocomplete: 'off' });
+    const known = h('div', { class: 'send-known', role: 'status' });
+    const message = h('p', { class: 'error small', role: 'alert' });
+    const showKnown = () => known.replaceChildren(...this.knownLines(this.hooks.book.check(this.addressOf(to.value) ?? '', 'evm', own), this.addressOf(to.value) !== undefined, NFT_ADVICE));
+    const fill = (text: string) => {
+      const scanned = readLink(text);
+      if (scanned.kind === 'pay' && scanned.family === 'evm') {
+        to.value = scanned.to;
+        showKnown();
+      } else this.hooks.route(scanned);
+    };
+    to.addEventListener('input', () => {
+      message.textContent = '';
+      if (/^(ethereum|solana|wc):/i.test(to.value.trim())) fill(to.value);
+      else showKnown();
+    });
+    let busy = false;
+    let closed = false;
+    this.hooks.openDialog(
+      'NFT senden',
+      [
+        h('p', { class: 'big' }, title),
+        h('p', { class: 'small muted send-from' }, `Von ${purse.account.name} (${shortAddress(purse.account.address)}) auf ${chainLabel(nft.chainId)}`),
+        h(
+          'div',
+          { class: 'field' },
+          h('span', {}, 'An'),
+          h('div', { class: 'row-input' }, to, this.hooks.scan ? h('button', { type: 'button', class: 'secondary small-button', 'aria-label': 'QR-Code scannen', onclick: () => this.hooks.scan!(fill) }, icon('scan')) : null),
+        ),
+        known,
+        this.choices(own, (address) => {
+          to.value = address;
+          message.textContent = '';
+          showKnown();
+        }, purse.account.address),
+        nft.kind === '1155' && BigInt(nft.amount ?? '1') > 1n ? h('label', { class: 'field' }, h('span', {}, `Wie viele (du hast ${nft.amount})`), count) : null,
+        message,
+        h('p', { class: 'small muted' }, `Ein gesendetes NFT lässt sich nicht zurückholen. Der Empfänger braucht eine Wallet auf ${chainLabel(nft.chainId)}, keine Einzahladresse einer Börse. Im nächsten Schritt siehst du alles noch einmal.`),
+      ],
+      'Weiter',
+      () => {
+        if (busy) return false;
+        busy = true;
+        message.textContent = '';
+        void this.receiverOf(to.value, purse)
+          .then(({ address, name }) =>
+            purse.wallet
+              .prepareNftSend({ chainId: nft.chainId, contract: nft.contract, id: nft.id, kind: nft.kind === '1155' ? '1155' : '721', title, collection: nft.collection, symbol: nft.symbol, to: address, amount: count.value })
+              .then((plan) => {
+                if (closed) return;
+                if (isLock(nft)) plan.warnings.unshift('In diesem NFT stecken gesperrte Token. Wer es bekommt, bekommt auch sie.');
+                this.confirm(purse, plan, own, name, () => gone(plan.amount));
+              }),
+          )
+          .catch((error) => {
+            message.textContent = error instanceof SendError || error instanceof NameError ? error.message : this.hooks.errorText(error);
+          })
+          .finally(() => {
+            busy = false;
+          });
+        return false;
+      },
+      () => {
+        closed = true;
+      },
+    );
+  }
+
   /** The contacts, to look at, add, rename and remove. */
   contactsDialog(): void {
     const { book } = this.hooks;
@@ -238,7 +314,7 @@ export class SendView {
   }
 
   /** What the app knows about an address, for a form: name, sent before, new, or a dangerous twin. */
-  knownLines(check: AddressCheck, valid: boolean): HTMLElement[] {
+  knownLines(check: AddressCheck, valid: boolean, advice = 'Sende zuerst einen kleinen Betrag.'): HTMLElement[] {
     if (!valid) return [];
     if (check.lookalike) {
       return [
@@ -256,7 +332,7 @@ export class SendView {
     }
     if (check.name) return [h('p', { class: 'small good' }, icon('check'), h('span', {}, `${check.name}${check.before ? ` · schon ${check.before.count}-mal gesendet` : ''}`))];
     if (check.before) return [h('p', { class: 'small good' }, icon('check'), h('span', {}, `Schon ${check.before.count}-mal dorthin gesendet`))];
-    return [h('p', { class: 'small warning' }, icon('info'), h('span', {}, 'Neue Adresse: Von hier ging noch nie etwas dorthin. Sende zuerst einen kleinen Betrag.'))];
+    return [h('p', { class: 'small warning' }, icon('info'), h('span', {}, `Neue Adresse: Von hier ging noch nie etwas dorthin. ${advice}`))];
   }
 
   /** Chips under the address: own accounts, contacts, the last receivers. */
@@ -301,16 +377,16 @@ export class SendView {
     return `${request.token ? `den Token ${shortAddress(request.token)}` : 'die Münze der Chain'}${request.chainId ? ` auf ${chainLabel(request.chainId)}` : ''}`;
   }
 
-  private confirm(purse: Purse, plan: SendPlan, own: readonly Account[], name?: string): void {
+  private confirm(purse: Purse, plan: SendPlan, own: readonly Account[], name?: string, gone?: () => void): void {
     const { book } = this.hooks;
     const check = book.check(plan.to, 'evm', own);
-    const shown = `${formatAmount(plan.amount, plan.decimals)} ${plan.symbol}`;
+    const shown = plan.what ?? `${formatAmount(plan.amount, plan.decimals)} ${plan.symbol}`;
     this.hooks.openDialog(
       'Überweisung bestätigen',
       [
         ...plan.lines.map((line, index) => h('p', { class: index === 0 ? 'big' : 'small break' }, line)),
         name ? h('p', { class: 'small muted' }, `„${name}“ zeigt gerade auf diese Adresse.`) : null,
-        ...this.knownLines(check, true),
+        ...this.knownLines(check, true, plan.what ? NFT_ADVICE : undefined),
         ...plan.warnings.map((warning) => h('p', { class: 'warning small' }, `⚠ ${warning}`)),
       ],
       'Jetzt senden',
@@ -347,8 +423,9 @@ export class SendView {
             if (!unclear) this.hooks.toast(`${shown} gesendet. Warte auf die Bestätigung …`);
             const ok = await purse.wallet.confirmed(plan.chainId, hash);
             if (ok !== undefined) purse.history.setStatus(plan.chainId, hash, ok ? 'ok' : 'failed');
+            if (ok) gone?.();
             if (ok === false) this.hooks.toast('Die Überweisung ist fehlgeschlagen (siehe Verlauf).', true);
-            else if (ok) this.hooks.toast(`${shown} sind angekommen.`);
+            else if (ok) this.hooks.toast(`${shown} ${plan.what && plan.amount === 1n ? 'ist' : 'sind'} angekommen.`);
             else this.hooks.toast(`${shown}: noch keine Bestätigung. Der Verlauf zeigt, was daraus wird; bitte nicht noch einmal senden.`, true);
             this.hooks.log(ok ? 'info' : 'warnung', ok === false ? `Überweisung fehlgeschlagen: ${hash}` : ok ? `Überweisung bestätigt: ${hash}` : `Überweisung noch ohne Bestätigung: ${hash}`);
             purse.reload();

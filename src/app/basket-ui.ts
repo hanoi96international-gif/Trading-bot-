@@ -310,7 +310,7 @@ export function basketEditor(start: Pick<DcaBot, 'basket' | 'basketEven' | 'bask
 }
 
 /** On the card: a bar of what the basket holds, and each token with its share now against the wanted one. */
-export function basketBlock(bot: DcaBot, held: Readonly<Record<string, BasketHolding>> | undefined, run: BasketRun | undefined): HTMLElement {
+export function basketBlock(bot: DcaBot, held: Readonly<Record<string, BasketHolding>> | undefined, run: BasketRun | undefined, sold = false): HTMLElement {
   const stand = basketStand(bot.basket!, (token) => {
     const part = held?.[token.toLowerCase()];
     if (!part || !(part.bought > 0)) return 0;
@@ -354,6 +354,6 @@ export function basketBlock(bot: DcaBot, held: Readonly<Record<string, BasketHol
           '.',
           old.length ? h('span', { class: 'muted' }, ` Früher gekauft und nicht mehr im Korb: ${old.map((token) => tokenLabel(bot, token)).join(', ')} (nicht im Wert).`) : null,
         )
-      : h('p', { class: 'small muted' }, 'Noch nichts gekauft. Der Balken zeigt die gewünschte Aufteilung.'),
+      : h('p', { class: 'small muted' }, `${sold ? 'Alles verkauft' : 'Noch nichts gekauft'}. Der Balken zeigt die gewünschte Aufteilung.`),
   );
 }

@@ -17,6 +17,7 @@ import {
   associatedTokenAddress,
   parseTokenAccount,
 } from '../src/solana/programs.ts';
+import { CORE_PROGRAM } from '../src/solana/nft.ts';
 import { RFQ_PROGRAM } from '../src/solana/rfq.ts';
 import { type ParsedTransaction, isStaticWritable, parseTransaction } from '../src/solana/tx.ts';
 
@@ -70,6 +71,10 @@ export class SolanaMock {
     if (decimals !== undefined) this.decimals.set(address, decimals);
   }
 
+  data(address: string): Uint8Array {
+    return this.accounts.get(address)!.data;
+  }
+
   setLamports(address: string, lamports: bigint): void {
     const account = this.accounts.get(address);
     if (account) account.lamports = lamports;
@@ -104,9 +109,18 @@ export class SolanaMock {
     }
   }
 
+  /** What getAssetsByOwner knows (as mainnet writes it); a Core asset is one account of its program with its owner in it. */
+  readonly assets: { id: string; interface: string; ownership: { owner: string }; token_info?: unknown }[] = [];
+
   private answer(method: string, params: unknown[]): unknown {
     const context = { context: { slot: this.height + 50_000 } };
     switch (method) {
+      case 'getAssetsByOwner': {
+        const { ownerAddress, page } = params as unknown as { ownerAddress: string; page: number };
+        const ownerOf = (id: string) => encodeBase58(this.accounts.get(id)!.data.slice(1, 33));
+        const items = this.assets.filter((asset) => (asset.interface === 'MplCoreAsset' ? ownerOf(asset.id) === ownerAddress : this.tokenBalance(ownerAddress, asset.id) + this.tokenBalance(ownerAddress, asset.id, TOKEN_2022_PROGRAM) > 0n));
+        return { total: items.length, limit: 250, page, items: page === 1 ? items : [] };
+      }
       case 'getBalance':
         return { ...context, value: Number(this.lamports(params[0] as string)) };
       case 'getTokenAccountsByOwner': {
@@ -242,7 +256,14 @@ export class SolanaMock {
       const signer = (n: number) => instruction.accounts[n] < message.numRequiredSignatures;
       const data = instruction.data;
       if (program === COMPUTE_BUDGET_PROGRAM || program === MEMO_PROGRAM) continue;
-      if (program === SYSTEM_PROGRAM && data[0] === 2) {
+      if (program === CORE_PROGRAM && data[0] === 14 && data[1] === 0) {
+        // TransferV1: the authority signs, the asset names its new owner
+        const [asset, , , authority, receiver] = accounts;
+        const account = state.get(asset!);
+        if (!account || account.owner !== CORE_PROGRAM || !writable(0)) throw new SolanaMockError('no asset');
+        if (!signer(3) || encodeBase58(account.data.slice(1, 33)) !== authority) throw new SolanaMockError('Invalid Authority');
+        account.data.set(publicKeyBytes(receiver!), 1);
+      } else if (program === SYSTEM_PROGRAM && data[0] === 2) {
         if (!signer(0) || !writable(0) || !writable(1)) throw new SolanaMockError('transfer: missing signer');
         const lamports = readU64(data, 4);
         debit(accounts[0], lamports);

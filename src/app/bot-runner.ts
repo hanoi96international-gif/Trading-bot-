@@ -1618,8 +1618,11 @@ export class BotRunner {
   private async saleAmount(bot: DcaBot, bought: number, percent: number, meta: TokenMeta): Promise<{ amount: bigint; short: boolean }> {
     const wanted = toUnits((bought * percent) / 100 / (meta.multiplier ?? 1), meta.decimals);
     const free = await this.spendable(bot.chainId, meta, bot.id);
-    // (whole tokens are kept as a number: the last digits of a large balance may differ)
-    return { amount: free < wanted ? free : wanted, short: free < wanted && Number(wanted - free) > Number(wanted) * 0.001 };
+    // (what was bought is kept as a number, its last digits may be a little too high: rounded down, so that nothing of the
+    // user's own goes with it; and all of it, if nothing but such a crumb would stay behind)
+    const kept = wanted - wanted / 10n ** 14n;
+    const crumb = percent >= 100 && free > kept && (free - kept) * 10n ** 12n <= wanted;
+    return { amount: crumb || free < kept ? free : kept, short: free < wanted && Number(wanted - free) > Number(wanted) * 0.001 };
   }
 
   /**
