@@ -28,8 +28,8 @@ Erledigt:
 
 Noch zu tun, ohne den Nutzer:
 1. APR-Prüfung über einen ganzen Tag: erste Messung vom 26.12.2026 07:15 UTC in `notes/apr-pruefung/tag-26-12/buch.json.gz` (242 Pools). Der Vergleich ist für den 27.12.2026 07:16 UTC eingeplant (`buecher.ts vergleichen`), danach die Datei wieder entfernen.
-2. Zufallsklicker auf dem letzten Stand: normal fünf Läufe ohne Fund; schmal und mit gestörten Antworten lief am 26.12.2026 um 14:40 UTC noch, beschädigte Speicher-Einträge fehlen noch (`e2e/suche/README.md`; vor dem Umbau der Pool-Zeilen
-   waren alle vier ohne Fund).
+2. Zufallsklicker auf dem Stand von 2.1.1: normal (fünf Läufe), schmal (vier) und mit gestörten Antworten (vier) ohne Fund. Beschädigte Speicher-Einträge (621 Fälle) laufen seit dem 26.12.2026 14:46 UTC. Bisher ein Eintrag: Mit einer kaputten
+   Test-Einstellung (`vertraege`, gibt es nur in Tests) ging der Reiter Bots nicht in 3 Sekunden auf, während daneben Java lief; einzeln wiederholen.
 
 Wartet auf den Nutzer:
 3. **iOS-App:** die zwei Entscheidungen aus `notes/ios-app/README.md`: Wo läuft der Bot rund um die Uhr, und Apple Developer Program (99 $ im Jahr) ja oder nein.
