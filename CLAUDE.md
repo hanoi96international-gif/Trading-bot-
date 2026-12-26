@@ -104,6 +104,10 @@ Aufbau in der README („Neu nach 2.1.0“ unter „Für Entwickler“). Gefunde
   Compound und Umzug an und nannten einen Tagesverdienst (EVM und Solana, jetzt `isGone` an beiden Stellen).
 - Dazu Kleineres: abgeschnittene Zahlen am Diagramm, Zeilenumbruch zwischen Zahl und Einheit, Meldungen, die nach dem Erledigen stehen blieben, Fachwörter, Farben gegen die Regel.
 - **Kein Fund** beim Lesen von Senden, Signieren und Tresor und bei `npm audit`.
+- **Geprüft am 26.12.2026:** `npm test` 1026, `test:app` 130 ✔ und 188 schmale Ansichten, `test:web` 15, `test:guard` 19, `e2e` 40, `uniswap`/`pancake`/`sushi` je 11, `uniswap-v4` 15, `algebra` 2, `e2e:solana` 98, 13 Java-Tests, Lint 0,
+  Warnungen 0. Zufallsklicker: vier Läufe normal, vier schmal, sechs mit gestörten Antworten, 207 beschädigte Speicher-Einträge, je ohne Fehler der App. Nicht gelaufen: Forks (am Senden änderte sich nichts), Update-Probe auf dem
+  virtuellen Handy (vor dem Release nachholen).
+- **Der Zufallsklicker neben einem Gradle-Bau** meldet Reiter als „geht nicht auf“ (3 Sekunden Frist): dann allein wiederholen und in der Seite messen, nicht mit der Uhr von Playwright.
 - **Fallstrick beim Prüfen:** Endet ein Befehl auf `; echo …`, ist sein Rückgabewert der von `echo`. Einmal deshalb zu früh „durch“ gemeldet; seitdem zählt das Ende des Protokolls.
 
 ### 2.1.0 (released 25.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 106): neues Design
