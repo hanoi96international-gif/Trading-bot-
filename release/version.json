@@ -1,15 +1,15 @@
 {
-  "versionCode": 106,
-  "versionName": "2.1.0",
-  "apk": "aero-bot-2.1.0.apk",
-  "size": 3224916,
-  "sha256": "59d2a9e0f0c32adeebc0c118f8e173a88a305be8912bc7404e28835ecc6825a5",
+  "versionCode": 107,
+  "versionName": "2.1.1",
+  "apk": "aero-bot-2.1.1.apk",
+  "size": 3239272,
+  "sha256": "4cf02bf5ceb12905049126bcef77885a1523f01cf75708cea7e5c93406d107a9",
   "minSdk": 26,
   "notes": [
-    "Neues Design: fünf Reiter statt acht, deine Positionen gleich auf der Übersicht mit Balken. Blau ist alles zum Antippen, Grün und Rot nur Gewinn und Verlust, Gelb nur Warnungen",
-    "Verlauf (Uhr) und Optionen (Zahnrad) sind jetzt oben rechts. „Bot im Hintergrund“ und deine Konten: oben links auf „Bot-Konto“ tippen. DEXe stehen unter „Finden“",
-    "Eine Token-Liste für alle Chains, Solana und HyperCore. Karten zeigen das Wichtigste, der Rest steht unter „Mehr“",
-    "Bots als kurze Liste, getrennt nach echtem Geld und ohne; antippen öffnet die Seite des Bots. Ist einer aus und hält noch Geld, steht es da",
-    "Behoben: Das Tausch-Formular vergaß Token und Betrag, sobald das Guthaben neu gelesen wurde. Behoben: Fehlte Jupiter, verschwanden die Kurse des ganzen Solana-Wallets"
+    "APR je Range steht direkt auf jeder Pool-Zeile (±0,5, ±1,5, ±3,5 und ±10 %), auch beim Anlegen unter jeder Range-Taste. Chain und DEX wählst du getrennt über der Liste",
+    "Lern-Trader und Portfolio-Trader zeigen oben einen „Plan“: ab welchem Kurs sie kaufen, wann sie verkaufen und warum sie gerade warten",
+    "Kosten sofort sichtbar: Vaults, die beim Ein- oder Auszahlen Geld einbehalten, sagen es groß im Formular, die Bots lassen sie aus. Pools, vor denen Orca selbst warnt, sind markiert",
+    "Behoben: falsche Angaben und Gruppen bei Fonds, die Suche nach „S&P 500“ fand Nasdaq-Fonds, geschlossene Positionen zählten ohne Netz weiter mit, Zahlen blieben nach einem Ausfall weg",
+    "Mehr Token-Logos, und Tauschen auf Solana und HyperCore sieht aus wie auf den anderen Chains"
   ]
 }

@@ -29,16 +29,13 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (26.12.2026, released ist 2.1.0)
+## Stand und offene Punkte (26.12.2026, released ist 2.1.1)
 
-### Übergabe (26.12.2026, einundvierzigster Stand): hier anfangen
+### Übergabe (26.12.2026, zweiundvierzigster Stand): hier anfangen
 
 **Gerade in Arbeit:** „Ja und alles was noch offen ist fixen“ (Nutzer, 26.12.2026). Was erledigt ist, was noch läuft und was auf den Nutzer wartet, steht in `notes/offene-punkte.md`, Teil 0: **dort weitermachen.**
 
-**Noch nicht released:** Auf dem Branch `claude/exciting-clarke-eofqga` liegt die Durchsicht vom 26.12.2026 („Bist du mit der App zufrieden ? Vollständig analysieren“), siehe „Nach 2.1.0“ unten. Für das Release als 2.1.1
-fehlt nur der Keystore vom Nutzer (versionCode 107, Release-Weg wie unten).
-
-**Stand:** Auf `main` ist 2.1.0 (versionCode 106), das neue Design („Mach direkt das Release ich vertraue dir“, nach Entwurfsbildern). Siehe „2.1.0“ unten, davor 2.0.1 (Fehlersuche von A bis Z).
+**Stand:** Auf `main` ist 2.1.1 (versionCode 107): die Durchsicht der ganzen App, APR je Range auf jeder Pool-Zeile, „Plan“ der beiden Trader. Siehe „2.1.1“ unten, davor 2.1.0 (neues Design).
 
 **Die To-do-Liste ist `notes/offene-punkte.md`.** Sie gilt statt aller älteren Listen in `notes/verlauf.md`.
 
@@ -77,7 +74,7 @@ Zeilen der Steuertabelle, Zahl der Bots). Vor jeder Vermutung messen: Drei Fehls
 **Nicht fragen:** nach dem Relay-Schlüssel für die Cloud-Umgebung (der Nutzer hat das Formular abgelehnt).
 **Nicht wieder vorschlagen:** eine längere oder automatische Wartezeit vor dem Rebalance („Nein daran Nix ändern“).
 
-**Release-Weg, der sich bewährt hat (1.57.0 bis 2.1.0):** Code committen, `git worktree add --detach <ordner> <commit>`,
+**Release-Weg, der sich bewährt hat (1.57.0 bis 2.1.1):** Code committen, `git worktree add --detach <ordner> <commit>`,
 dort `node_modules` und die Artefakte aus `e2e/` als Symlinks (`.soldeps`, `metadex-slipstream-public`,
 `pancake-artefakte`, `pancake-v3-contracts`, `uniswap-v4-artefakte`, `solana-artefakte`, `algebra-artefakte`), `android/local.properties` und
 `android/keystore.properties` als Kopie. Dann `npm run build:web`, `test:app` (eigener `E2E_PORT`, knapp 12 min),
@@ -97,9 +94,9 @@ Der **Keystore** liegt nirgends in der Cloud: Für ein Release braucht jede Sess
 rpc.flashbots.net, bscrpc.pancakeswap.finance, rpc.48.club und die publicnode-Knoten für Base, Polygon und Avalanche, mainnet.optimism.io, mainnet.unichain.org. Mit
 dem Code der App geprüft: GoPlus antwortet, ein falscher Jupiter-Schlüssel wird erkannt, ohne Schlüssel gibt api.jup.ag nur 5 Anfragen je 10 Sekunden.
 
-### Nach 2.1.0 (26.12.2026, Branch `claude/exciting-clarke-eofqga`, nicht released): Durchsicht der ganzen App
+### 2.1.1 (released 26.12.2026, Branch `claude/exciting-clarke-eofqga`, versionCode 107): Durchsicht der ganzen App, APR je Range, Plan der Trader
 
-Aufbau in `notes/entwickler.md` („Neu nach 2.1.0“). Gefunden und behoben, was kein Test gezeigt hatte:
+Aufbau in `notes/entwickler.md` („Neu in 2.1.1“). Gefunden und behoben, was kein Test gezeigt hatte:
 - **Falsche Angaben im Fonds-Katalog:** CMC20 stand mit 94 % BCH da (richtig: 70 % BTC, 0,3 % BCH), fünf weitere Körbe zeigten nur die Teile, die zufällig einen Kurs hatten. 25 Fonds in der falschen Gruppe (ein Optionsfonds auf
   Strategy unter „Anleihen“), ein Short mit Hebel −2 auf US-Anleihen ohne Hebel-Warnung. „S&P 500“ fand Nasdaq-Fonds. Lehre: Erzeugte Daten brauchen eine Gegenprobe (Summe des Korbs gegen den Preis des Token), nicht nur einen Lauf ohne Fehler.
 - **Nach einem Ausfall blieb eine Zahl weg,** solange sich auf der Seite sonst nichts änderte: Vieles wird nur beim Zeichnen angefordert. Jetzt fragt `keepFresh` alle 15 s nach. Neue Quellen, die beim Zeichnen lesen, dort eintragen.

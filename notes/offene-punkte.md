@@ -1,13 +1,13 @@
-# Offene Punkte (Stand 26.12.2026 14:40 UTC, released ist 2.1.0, 2.1.1 liegt fertig auf dem Branch)
+# Offene Punkte (Stand 26.12.2026 15:00 UTC, released ist 2.1.1)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 
 ## 0. Aufträge des Nutzers, die gerade laufen
 
-**Durchsicht der ganzen App** (Nutzer, 26.12.2026: „Bist du mit der App zufrieden ? Vollständig analysieren“): Funde behoben, Liste in CLAUDE.md („Nach 2.1.0“).
+**Durchsicht der ganzen App** (Nutzer, 26.12.2026: „Bist du mit der App zufrieden ? Vollständig analysieren“): Funde behoben, Liste in CLAUDE.md („2.1.1“).
 
-**„Ja und alles was noch offen ist fixen“** (Nutzer, 26.12.2026), danach „Alles sichern und to do aktualisieren“. Alles liegt auf dem Branch `claude/exciting-clarke-eofqga`, `main` ist unverändert 2.1.0.
+**„Ja und alles was noch offen ist fixen“** (Nutzer, 26.12.2026), danach „Alles sichern und to do aktualisieren“. Alles released mit 2.1.1.
 
 Erledigt:
 - Jupiter ohne Schlüssel hält sein Limit ein (60 Anfragen auf einmal: alle beantwortet, höchstens 21 s); der Reiter Aktien nimmt denselben Zugang wie der Rest.
@@ -17,14 +17,14 @@ Erledigt:
 - An echten Diensten noch einmal bestanden: `check:hyperliquid`, `check:privat`, `fork:relay` (beide Richtungen), `fork:rebalance`, `fork:merkl`, `fork:aggregator`. Thena-Bonus: 33 Pools gelesen, keiner zahlt einen.
 
 - **Bots** (Nutzer: „Der lern bot und der Portfolio bot haben im tesmodus seit Tagen kaum oder gar keine trades gemacht / Ist das so gewollt?“, „Es muss gerade bei den bots eine Strategie bzw. Ein Plan vorliegen“): kein Fehler, der
-  Markt steht seit dem 13.11.2026 unter allen Durchschnitten. Oben auf der Seite beider Trader steht jetzt ein „Plan“ mit den Kursen für Kauf und Verkauf; aufs Handy kommt er mit 2.1.1.
+  Markt steht seit dem 13.11.2026 unter allen Durchschnitten. Oben auf der Seite beider Trader steht jetzt ein „Plan“ mit den Kursen für Kauf und Verkauf; seit 2.1.1.
 - **Vaults, die Geld einbehalten** (7 von 194 gemessen, bis 2,5 % rein und raus): Kosten stehen groß im Formular, die Bots lassen sie aus.
 - Kopien der Chains: `fork:vaults`, `fork:anlegen` (8453, 56, 137, 43114, 130 und in Stücken 4663), `e2e:uniswap-v4-fork`, `e2e:hook-fork`, `e2e:pharaoh-fork` und `e2e:integral-fork` (43114 und 56) bestanden, alle mit `FORK_DEAL=1`.
 - **Pools und Design** (Nutzer: „Die Darstellung der Pools muss optimiert werden / Ich will die echten apr je Range sehen / So muss ich es erst über mehr öffnen“, „Finde beim Design nach der Umstellung auf 2.1 weiter Verbesserungen“,
   „Die DEX soll auf individuell ausgewählt werden nicht nur blockchain“): APR je Range auf jeder Zeile und auf den Range-Tasten beim Anlegen, Chain und DEX als zwei Auswahlfelder, dazu die Liste in `notes/design-2.1/README.md`.
 - **Orcas eigene Warnung** (etwa jeder zwölfte größere Orca-Pool) steht auf der Karte, statt „APR je Range gerade nicht lesbar“; angelegt wird dort nicht mehr.
 
-- **Update-Probe 2.1.0 → 2.1.1** auf dem virtuellen Android 14 bestanden (`notes/virtuelles-handy/README.md`). Alle Tests bestanden, Zahlen in CLAUDE.md („Nach 2.1.0“).
+- **Update-Probe 2.1.0 → 2.1.1** auf dem virtuellen Android 14 bestanden (`notes/virtuelles-handy/README.md`). Alle Tests bestanden, Zahlen in CLAUDE.md („2.1.1“).
 
 Noch zu tun, ohne den Nutzer:
 1. APR-Prüfung über einen ganzen Tag: erste Messung vom 26.12.2026 07:15 UTC in `notes/apr-pruefung/tag-26-12/buch.json.gz` (242 Pools). Der Vergleich ist für den 27.12.2026 07:16 UTC eingeplant (`buecher.ts vergleichen`), danach die Datei wieder entfernen.
@@ -32,8 +32,7 @@ Noch zu tun, ohne den Nutzer:
    waren alle vier ohne Fund).
 
 Wartet auf den Nutzer:
-3. **Release 2.1.1:** Versionsnummer steht (`versionCode` 107), es fehlen `aero-bot-release.jks` und `keystore.properties`.
-4. **iOS-App:** die zwei Entscheidungen aus `notes/ios-app/README.md`: Wo läuft der Bot rund um die Uhr, und Apple Developer Program (99 $ im Jahr) ja oder nein.
+3. **iOS-App:** die zwei Entscheidungen aus `notes/ios-app/README.md`: Wo läuft der Bot rund um die Uhr, und Apple Developer Program (99 $ im Jahr) ja oder nein.
 
 **Version 2.0** ist seit dem 25.12.2026 veröffentlicht („Direkt Release aber erst wenn alles funktioniert und die Tests alle sauber sind und keine Fehler mehr gefunden werden“). Was gebaut, geprüft und gefunden
 wurde: `notes/version-2.0.md`.
@@ -68,7 +67,7 @@ Alle Schritte zum Mitmachen: `notes/anleitung-nutzer.md`.
 
 Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Kopien der Chains.
 
-- **Neu in 2.1.1 (nach dem Release):** (1) Finden: Steht die APR je Range auf jeder Zeile, und wirkt die Auswahl nach Chain und DEX? (2) Lern-Trader und Portfolio-Trader öffnen: Oben steht der „Plan“ mit den Kursen für den nächsten
+- **Neu in 2.1.1:** (1) Finden: Steht die APR je Range auf jeder Zeile, und wirkt die Auswahl nach Chain und DEX? (2) Lern-Trader und Portfolio-Trader öffnen: Oben steht der „Plan“ mit den Kursen für den nächsten
   Kauf. Steht dort „Umstellen“, handelt der Lern-Trader noch nach dem alten Muster und fast nie.
 - **Neu in 2.1.0:** (1) Stimmt auf der Übersicht jeder Token und jede Position noch, und steht derselbe Coin auf mehreren Chains in einer Zeile? (2) Reiter Bots: Steht bei jedem Bot die richtige Gruppe („Mit echtem
   Geld“ oder „Ohne echtes Geld“)? Sagt einer „Aus, hält aber noch …“? (3) Fehlt etwas, das früher ohne Antippen zu sehen war? Dann kommt es zurück.
@@ -138,7 +137,7 @@ Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Ko
 
 1. **Fables-Spiegel:** läuft etwa 3- bis 6-mal am Tag statt alle 15 min (21.12.2026: 02:33, 09:37, 19:30 UTC, 22.12.:
    01:48, 08:03 UTC, alle erfolgreich). Empfehlung: so lassen; sonst externer Zeitgeber (braucht einen GitHub-Schlüssel des Nutzers). Seit 1.47.0 gefragt.
-2. **Graue Token-Logos:** Ursache gefunden und behoben (kommt mit 2.1.1). Danach noch ein grauer Kreis bei einem bekannten Token: Foto.
+2. **Graue Token-Logos:** Ursache gefunden und behoben (seit 2.1.1). Danach noch ein grauer Kreis bei einem bekannten Token: Foto.
 3. **„Die App hat noch zu viele Fehler“:** Fotos der Fehler.
 4. **„Wie meine neue Wallet-App“:** Screenshots.
 5. **Gemessen, nicht gebaut, nur mit Zustimmung:** RSI-Stimme nur für „Ruhig“. (Risiko „Ruhig“/„Normal“: seit 1.66.0 auf

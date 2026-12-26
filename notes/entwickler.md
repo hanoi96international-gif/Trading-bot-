@@ -273,7 +273,7 @@ eines Raydium-Pools, echte Antworten der Pool-Schnittstellen, der Bot auf einer 
 Absturz mitten im Rebalance, Anlegen); im App-Test liegen die Konten von Orca im `SolanaMock`. Die Instruktionen sind
 an Mainnet als echte Besitzer simuliert (nichts gesendet).
 
-Neu nach 2.1.0 (Durchsicht der ganzen App, noch nicht released): `keepFresh` (`ui.ts`, `solana-ui.ts`) fragt alle 15 Sekunden nach, was eine offene Seite beim Zeichnen anfordert; ohne das blieb eine Zahl nach einem Ausfall weg,
+Neu in 2.1.1 (Durchsicht der ganzen App): `keepFresh` (`ui.ts`, `solana-ui.ts`) fragt alle 15 Sekunden nach, was eine offene Seite beim Zeichnen anfordert; ohne das blieb eine Zahl nach einem Ausfall weg,
 solange sich sonst nichts änderte. `rowOf`/`isTableOf` (`solana-positions.ts`): APR der Range von jetzt, auch gleich nach einem Rebalance. `KnownPair` (`state.ts`) und `Slot.saved` (`engine.ts`): Paar, Nummer und Verlauf einer
 Position stehen auch ohne Netz da; `isGone` (dort und in `SolanaPositions`): Geschlossenes, Geleertes und Weggeschicktes zählt nicht mehr als Geld in Positionen, und seine Karte bietet nichts mehr an. `search.ts` (`searchWords`, `matchesWords`): eine Suche für Fonds, Token und Hyperliquid, kurze Wörter nur
 am Wortanfang; `RWA_THEMES` mit deutschen Begriffen. `scripts/rwa-koerbe.mjs`: Körbe der Index-Token mit Gegenprobe am Preis, `basketAt` nennt den Stand. `signed.ts` `toneOf`: Farbe nach dem geschriebenen Vorzeichen. `curve-chart.ts`: eine
