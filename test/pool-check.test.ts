@@ -313,6 +313,18 @@ test("DexScreener's live numbers: one call for the pools of a chain, kept for a 
   assert.ok(reader.answered('196', '0xabc') && reader.answered('8453', undefined), 'niemand zu fragen');
   status = 200;
   assert.ok(await reader.of('4663', pair.pairAddress), 'gleich wieder gefragt');
+  // wanted again while the question is on its way: that answer serves both
+  let slow = 0;
+  const waits = new LiveTradingReader(async () => {
+    slow++;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return { status: 200, body: JSON.stringify(raw) };
+  });
+  const early = waits.of('4663', pair.pairAddress);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(slow, 1);
+  assert.deepEqual(await Promise.all([early, waits.of('4663', pair.pairAddress)]), [first, first]);
+  assert.equal(slow, 1);
   // 31 pools: two calls; a chain DexScreener does not know, or no address: none
   asked.length = 0;
   await Promise.all(Array.from({ length: 31 }, (_, i) => reader.of(LIVE_SOLANA, `pool${i}`)));

@@ -4847,7 +4847,8 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
   // among GeckoTerminal's top pools in this test)
   {
     const screener = apiCalls.slice(callsBefore).filter((call) => call.url.startsWith('https://api.dexscreener.com/latest/dex/pairs/'));
-    assert.ok(screener.length >= 1 && screener.length <= 20, `${screener.length} Abfragen bei DexScreener`);
+    console.log(`  ${screener.length} Abfragen bei DexScreener`);
+    assert.ok(screener.length >= 1 && screener.length <= 20, screener.map((call) => call.url.split('/pairs/')[1]).join('\n'));
     assert.ok(screener.every((call) => call.url.split('/pairs/')[1]!.split('/')[1]!.split(',').length <= 30));
     await page.getByLabel('ETFs suchen').fill('SPDR Gold');
     await until('Suche „SPDR Gold“', async () => (await etfs.count()) >= 1 && !(await etfs.first().innerText()).includes('PAX Gold'));

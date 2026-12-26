@@ -216,3 +216,20 @@ test('no answer about the trading: the APR stands there, the trading is asked fo
   await reader.settled();
   assert.deepEqual([reads, reader.hour(one)?.hourUsd], [4, undefined]);
 });
+
+test('all the pools about to be read are named at once, each only once', async () => {
+  const told: string[][] = [];
+  const reader = new RangeReader(
+    async () => depth,
+    () => undefined,
+    Date.now,
+    (pools) => told.push(pools.map(({ id }) => id)),
+  );
+  const list = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => pool(id));
+  reader.want(list);
+  reader.want([...list, pool('g')]);
+  await reader.settled();
+  reader.want(list);
+  // (a single one asks for itself)
+  assert.deepEqual(told, [['a', 'b', 'c', 'd', 'e', 'f']]);
+});

@@ -546,6 +546,11 @@ export class AppUi {
         return this.live.answered(chain, depth.address) ? depth : { ...depth, liveMissing: true };
       },
       () => this.update(),
+      Date.now,
+      // (the trading of up to 30 pools of a chain is one question)
+      (pools) => {
+        for (const pool of pools) void this.live.of(pool.solana ? LIVE_SOLANA : pool.chainId!, pool.address);
+      },
     );
     const usdOf = (chainId: string, token: string): Promise<number | undefined> => {
       if (chainId === SOLANA_CHAIN_ID) return this.solanaView.priceOf(token);

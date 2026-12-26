@@ -85,6 +85,8 @@ export class RangeReader {
     private readonly read: DepthRead,
     private readonly onChange: () => void,
     private readonly now: () => number = Date.now,
+    /** Told of all the pools about to be read, one after the other: what can be asked for in one go. */
+    private readonly ahead?: (pools: readonly FinderPool[]) => void,
   ) {}
 
   /** The table of a pool once its liquidity is read (with the pool's numbers of now), for the finder's widths or others. */
@@ -163,13 +165,16 @@ export class RangeReader {
   }
 
   private ask(pools: readonly FinderPool[]): void {
+    const next: FinderPool[] = [];
     for (const pool of pools) {
       if (!depthReadable(pool) || this.underway(pool.id)) continue;
       const known = this.depths.get(pool.id);
       if (known && !this.due(known)) continue;
       // with the numbers of its source, not those of the last check: they tell the pool from the others of its pair
       this.waiting.set(pool.id, known?.checked && (pool.check || known.checked.to === pool) ? known.checked.from : pool);
+      next.push(pool);
     }
+    if (next.length > 1) this.ahead?.(next);
     this.pump();
   }
 

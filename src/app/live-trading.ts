@@ -64,6 +64,8 @@ export const GECKO_TRADING: TradingSource = { url: (chain, addresses) => `${GECK
 export class LiveTradingReader {
   private readonly kept = new Map<string, { at: number; live?: LiveTrading }>();
   private readonly waiting = new Map<string, Waiting[]>();
+  /** Asked and not answered yet: whoever wants the same pool meanwhile waits for that answer. */
+  private readonly underway = new Map<string, Promise<LiveTrading | undefined>>();
 
   constructor(
     private readonly request: ((request: ApiRequest, timeoutMs: number) => Promise<HttpResponse>) | undefined,
@@ -75,9 +77,12 @@ export class LiveTradingReader {
   of(chain: string, address: string | undefined): Promise<LiveTrading | undefined> {
     const name = chain === LIVE_SOLANA ? LIVE_SOLANA : DEXSCREENER_CHAINS[chain];
     if (!this.request || !name || !address) return Promise.resolve(undefined);
-    const known = this.kept.get(`${name}:${address.toLowerCase()}`);
+    const key = `${name}:${address.toLowerCase()}`;
+    const known = this.kept.get(key);
     if (known && this.now() - known.at < LIVE_FRESH_MS) return Promise.resolve(known.live);
-    return new Promise((resolve) => {
+    const underway = this.underway.get(key);
+    if (underway) return underway;
+    const answer = new Promise<LiveTrading | undefined>((resolve) => {
       const list = this.waiting.get(name);
       if (list) list.push({ address, resolve });
       else {
@@ -89,6 +94,9 @@ export class LiveTradingReader {
         }, GATHER_MS);
       }
     });
+    this.underway.set(key, answer);
+    void answer.then(() => this.underway.delete(key));
+    return answer;
   }
 
   /** False when the source should know the pool but did not answer just now (`of` then gives undefined as well). */
