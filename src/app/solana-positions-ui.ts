@@ -1452,7 +1452,7 @@ export class SolanaPositionsView {
         h(
           'div',
           { class: 'trade-preview' },
-          pairLogos([pool.symbolA, pool.symbolB]),
+          pairLogos([pool.symbolA, pool.symbolB], 'normal', undefined, undefined, [positions.logoOf(pool.mintA), positions.logoOf(pool.mintB)]),
           h('span', { class: 'logo-line small muted' }, inlineLogo(dexLogoUrl(pool.dex), 'dex'), inlineLogo(chainLogoUrl('solana')), `${DEX_NAMES[pool.dex]} · Solana · Gebühr ${percent(pool.feeRate / 10_000)}`),
         ),
         taken,

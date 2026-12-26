@@ -1,6 +1,7 @@
 // Logos of tokens, chains and DEXes. The common ones are bundled with the app (src/app/logo-data.ts, made by
 // scripts/logos.mjs, and the DEXes web3icons lacks in src/app/dex-logo-data.ts, made by scripts/dex-logos.mjs); any other token is looked up by its address: the page asks its own origin for /logo?src=…,
-// the Java side (Logos.java) fetches the picture from DefiLlama, SmolDapp or Trust Wallet and keeps it. The page
+// the Java side (Logos.java) fetches the picture from DefiLlama, SmolDapp or Trust Wallet, or from CoinGecko where these
+// have none (src/app/token-logo-data.ts, made by scripts/token-logos.ts), and keeps it. The page
 // itself still loads nothing from the internet. Without any logo a token gets a round sign with its first letter.
 import { getAddress } from 'ethers';
 import { HYPERCORE_ID, SOLANA_RELAY_ID, chainInfo } from '../chains.ts';
@@ -8,6 +9,7 @@ import { listedToken } from '../token-list.ts';
 import { h } from './dom.ts';
 import { CHAIN_EXTRA_LOGOS, DEX_EXTRA_LOGOS, PROTOCOL_LOGOS } from './dex-logo-data.ts';
 import { CHAIN_LOGOS, DEX_LOGOS, TOKEN_LOGOS } from './logo-data.ts';
+import { TOKEN_LOGO_PATHS, TOKEN_LOGO_PREFIX } from './token-logo-data.ts';
 
 /** Wrapped and bridged forms that look like the token itself. */
 const TOKEN_ALIASES: Record<string, string> = {
@@ -119,6 +121,9 @@ function logoService(sources: string[]): string {
 export function remoteTokenLogoUrl(chainId: string | undefined, address: string | undefined): string | undefined {
   if (!chainId || !/^\d+$/.test(chainId) || isNative(address) || !/^0x[0-9a-fA-F]{40}$/.test(address!)) return undefined;
   const lower = address!.toLowerCase();
+  // the others have none of these (scripts/token-logos.ts)
+  const known = TOKEN_LOGO_PATHS[`${chainId}:${lower}`];
+  if (known) return logoService([`${TOKEN_LOGO_PREFIX}${known}`]);
   const sources = [
     `https://token-icons.llamao.fi/icons/tokens/${chainId}/${lower}?h=64&w=64`,
     `https://raw.githubusercontent.com/SmolDapp/tokenAssets/main/tokens/${chainId}/${lower}/logo-128.png`,

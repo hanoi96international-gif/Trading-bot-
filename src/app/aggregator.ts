@@ -165,6 +165,7 @@ export class KyberClient implements SwapAggregator {
     } catch (error) {
       throw new AggregatorError(`KyberSwap ist gerade nicht erreichbar (${(error as Error).message ?? error}).`);
     }
+    if (turnedAway(response.status)) throw new AggregatorError(`KyberSwap antwortet mit HTTP ${response.status}.`);
     try {
       return JSON.parse(response.body);
     } catch {
@@ -206,6 +207,11 @@ export function checkRouterCall(data: string, value: bigint, expect: SwapExpecta
     throw new AggregatorError('Der Kurs ist inzwischen schlechter als das Minimum. Nichts gesendet; bitte neu tauschen.');
   }
   return desc.minReturnAmount;
+}
+
+/** The service did not look at the question (too many of them, or out of order): that is not "no way for this swap". */
+export function turnedAway(status: number): boolean {
+  return status === 0 || status === 403 || status === 429 || status >= 500;
 }
 
 /** The DEXes of a route (KyberSwap's names), each once. */

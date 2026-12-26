@@ -191,7 +191,8 @@ export class StockMarket {
   private lastNumber = COINBASE_LAST_NUMBER;
 
   constructor(
-    private readonly platform: AppPlatform,
+    /** The app's storage and its requests, those to Jupiter over the right door (jupiter.ts). */
+    private readonly platform: Pick<AppPlatform, 'storage' | 'request'>,
     private readonly onChange: () => void,
     private readonly pauseMs = PAUSE_MS,
     /** One eth_call on Base. */

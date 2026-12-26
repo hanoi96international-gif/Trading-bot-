@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { AggregatorError, KYBER_ROUTER, KyberClient, checkRouterCall, sourceName } from '../src/app/aggregator.ts';
+import { VeloraClient } from '../src/app/velora.ts';
 
 // a real route and transaction of KyberSwap (5 USDC to O on Base, for an example address)
 const FIXTURE = JSON.parse(readFileSync(new URL('./fixtures/kyber-build.json', import.meta.url), 'utf8'));
@@ -55,4 +56,14 @@ test('route and build through the client, with the router checked', async () => 
   const strange = new KyberClient(async () => ({ status: 200, body: JSON.stringify({ ...FIXTURE.route, data: { ...FIXTURE.route.data, routerAddress: USDC } }) }));
   await assert.rejects(strange.route('8453', USDC, O, 5_000_000n), /unbekannten Router/);
   assert.equal(sourceName('uniswap-v3'), 'Uniswap V3');
+});
+
+test('KyberSwap und Velora: „zu viele Anfragen“ oder eine Störung heißt nicht „kein Weg“', async () => {
+  for (const status of [403, 429, 500, 503]) {
+    const answer = async () => ({ status, body: '{"code":4030,"message":"Forbidden"}' });
+    await assert.rejects(new KyberClient(answer).route('8453', undefined, USDC, 1n), new RegExp(`KyberSwap antwortet mit HTTP ${status}`));
+    await assert.rejects(new VeloraClient(answer).route('8453', undefined, USDC, 1n, { in: 18, out: 6 }), new RegExp(`Velora antwortet mit HTTP ${status}`));
+  }
+  const none = new KyberClient(async () => ({ status: 400, body: '{"code":4008,"message":"route not found"}' }));
+  assert.equal(await none.route('8453', undefined, USDC, 1n), undefined);
 });

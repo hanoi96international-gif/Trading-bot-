@@ -432,7 +432,7 @@ export function cleanJupiterKey(value: unknown): string {
     .replace(/\s+/g, '')
     .replace(/^x-api-key[:=]/i, '')
     .replace(/^["'„“”]+|["'„“”]+$/g, '');
-  if (/\.{2,}|[…•●*]/.test(key)) throw new ValidationError('Das ist nur die gekürzte Anzeige des Schlüssels. Auf portal.jup.ag auf das Kopier-Symbol daneben tippen und den ganzen Schlüssel einfügen.');
+  if (/\.{2,}|[…•●*]/.test(key)) throw new ValidationError('Das ist nur die gekürzte Anzeige des Schlüssels. Auf developers.jup.ag/portal auf das Kopier-Symbol daneben tippen und den ganzen Schlüssel einfügen.');
   if (key && !/^[\w.-]{8,200}$/.test(key)) throw new ValidationError('Der Jupiter-API-Schlüssel enthält Zeichen, die nicht passen.');
   return key;
 }

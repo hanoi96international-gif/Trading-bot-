@@ -2285,7 +2285,11 @@ export class SolanaPositions {
     if (!tokens || !fresh.length || this.now() - this.warmedAt < WARM_PRICES_MS) return;
     this.warmedAt = this.now();
     for (const mint of mints) this.warmed.add(mint);
-    void tokens.info(mints).then(() => done?.(), () => undefined);
+    void tokens.info(mints).then(
+      () => done?.(),
+      // no answer is not "no logo": asked again
+      () => fresh.forEach((mint) => this.warmed.delete(mint)),
+    );
   }
 
   /** Jupiter's logo of a mint, if it is known already (warmPrices asks for the mints of the finder). */

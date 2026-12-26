@@ -83,6 +83,8 @@ export interface EtfViewHooks {
   poolsLoading(): boolean;
   /** The pools now drawn (with their tokens the app reads what it cannot know from the lists). */
   poolsShown(pools: readonly FinderPool[]): void;
+  /** Jupiter's logo of a token on Solana, once it has been read. */
+  logoOf(mint: string): string | undefined;
   /** Reads the pool finder's lists if they are old: the APR of the tokens' pools comes from there. */
   loadPools(): void;
   /** Hyperliquid's stock, index, ETF, commodity, currency and interest-rate markets. */
@@ -503,7 +505,7 @@ export class EtfView {
       headButton(
         more.button,
         { class: 'pool-head' },
-        h('span', { class: 'pool-logos' }, pairLogos(tokensOf(pool.pair), 'small', pool.chainId, pool.tokens, undefined, pool.solana ? 'solana' : pool.chainId)),
+        h('span', { class: 'pool-logos' }, pairLogos(tokensOf(pool.pair), 'small', pool.chainId, pool.tokens, this.solanaLogos(pool), pool.solana ? 'solana' : pool.chainId)),
         h(
           'div',
           { class: 'pool-name etf-top-name' },
@@ -794,17 +796,22 @@ export class EtfView {
     );
   }
 
+  private solanaLogos(pool: FinderPool): (string | undefined)[] | undefined {
+    return pool.solana ? pool.tokens?.map((mint) => this.hooks.logoOf(mint)) : undefined;
+  }
+
   /** The token's pools that earn (the bot can manage them), with "Im Bot anlegen" and the way in with one token. */
   private yieldBox(token: RwaToken): HTMLElement {
     const pools = earningPools(this.hooks.pools(token));
     const loading = this.hooks.poolsLoading();
     const best = pools.slice(0, 3);
+    if (best.length) this.hooks.poolsShown(best.map(({ pool }) => pool));
     const poolRow = ({ pool, apr, stable }: EarningPool) => {
       const key = pool.tickSpacing ? `CL${pool.tickSpacing}` : pool.fee ? `${num(pool.fee / 10_000, 2)}\u00a0%` : '';
       return h(
         'li',
         { class: 'etf-pool', 'data-key': pool.id },
-        pairLogos(tokensOf(pool.pair), 'small', pool.chainId, pool.tokens),
+        pairLogos(tokensOf(pool.pair), 'small', pool.chainId, pool.tokens, this.solanaLogos(pool)),
         h(
           'div',
           { class: 'etf-pool-main' },

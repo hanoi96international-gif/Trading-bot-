@@ -611,3 +611,32 @@ test('Suche nach Meteora-Positionen: eine Wallet mit mehr als 1.000 Transaktione
     useDelay(undefined);
   }
 });
+
+test('Pool-Finder: Schweigt Jupiter, werden Kurse und Logos der gezeigten Solana-Pools noch einmal gefragt, sonst nur einmal', async () => {
+  const [a, b] = [newSolanaKeypair().address, newSolanaKeypair().address];
+  let now = 1_000_000;
+  let silent = true;
+  const asked: string[][] = [];
+  const tokens = {
+    info: async (mints: string[]) => {
+      asked.push(mints);
+      if (silent) throw new Error('Jupiter antwortet mit HTTP 503.');
+      return new Map();
+    },
+    known: (mint: string) => (silent ? undefined : { mint, logoUrl: 'https://static.datapi.jup.ag/token-icons/x' }),
+  };
+  const positions = new SolanaPositions({ storage: memoryStorage(), requester: undefined, tokens: tokens as never, log: () => undefined, changed: () => undefined, now: () => now });
+  let drawn = 0;
+  const ask = async () => {
+    positions.warmPrices([a, b], () => drawn++);
+    await new Promise(setImmediate);
+    now += 31_000;
+  };
+  await ask();
+  assert.equal(positions.logoOf(a), undefined);
+  silent = false;
+  await ask();
+  await ask();
+  assert.deepEqual([asked.length, drawn], [2, 1]);
+  assert.match(positions.logoOf(a)!, /^https:/);
+});

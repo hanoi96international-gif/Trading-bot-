@@ -13,7 +13,7 @@ aktualisieren.
   - eingebauter Browser mit Wallet für aero.xyz
   - Pool-Finder
 
-  Die Bedienung ist in der README beschrieben, der Abschnitt „Für Entwickler“ erklärt den Aufbau.
+  Die Bedienung steht nach Themen in `anleitung/` (Übersicht: README), Aufbau und Neuerungen je Version in `notes/entwickler.md`.
 - Mit dem Nutzer wird **Deutsch** gesprochen. **Code-Kommentare** schreibst du auf **Englisch**.
 - Releases gehen auf `main`. Der Nutzer hat das erlaubt, und die installierten Apps holen Updates aus `main` (`release/version.json`).
   - Gearbeitet wird auf dem Branch, den die Session vorgibt.
@@ -96,7 +96,7 @@ dem Code der App geprüft: GoPlus antwortet, ein falscher Jupiter-Schlüssel wir
 
 ### Nach 2.1.0 (26.12.2026, Branch `claude/exciting-clarke-eofqga`, nicht released): Durchsicht der ganzen App
 
-Aufbau in der README („Neu nach 2.1.0“ unter „Für Entwickler“). Gefunden und behoben, was kein Test gezeigt hatte:
+Aufbau in `notes/entwickler.md` („Neu nach 2.1.0“). Gefunden und behoben, was kein Test gezeigt hatte:
 - **Falsche Angaben im Fonds-Katalog:** CMC20 stand mit 94 % BCH da (richtig: 70 % BTC, 0,3 % BCH), fünf weitere Körbe zeigten nur die Teile, die zufällig einen Kurs hatten. 25 Fonds in der falschen Gruppe (ein Optionsfonds auf
   Strategy unter „Anleihen“), ein Short mit Hebel −2 auf US-Anleihen ohne Hebel-Warnung. „S&P 500“ fand Nasdaq-Fonds. Lehre: Erzeugte Daten brauchen eine Gegenprobe (Summe des Korbs gegen den Preis des Token), nicht nur einen Lauf ohne Fehler.
 - **Nach einem Ausfall blieb eine Zahl weg,** solange sich auf der Seite sonst nichts änderte: Vieles wird nur beim Zeichnen angefordert. Jetzt fragt `keepFresh` alle 15 s nach. Neue Quellen, die beim Zeichnen lesen, dort eintragen.
@@ -113,7 +113,7 @@ Aufbau in der README („Neu nach 2.1.0“ unter „Für Entwickler“). Gefunde
 
 ### 2.1.0 (released 25.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 106): neues Design
 
-Aufbau in der README („Aufbau der App“ und „Neu in 2.1.0“ unter „Für Entwickler“), Entwurf in `notes/design-2.1/`. Was nicht im Code steht:
+Aufbau in `anleitung/positionen.md` („Aufbau der App“) und `notes/entwickler.md` („Neu in 2.1.0“), Entwurf in `notes/design-2.1/`. Was nicht im Code steht:
 - **Der Umbau fand vier alte Fehler,** die kein Test gezeigt hatte: Das Tausch-Formular setzte sich bei jedem Lesen der Guthaben (etwa jede Minute) auf den ersten Token zurück, ein danach getippter Betrag galt dann
   einem anderen Coin (jetzt `swapDraft`; ein Betrag bleibt nie bei einem anderen Token stehen, auch auf Solana, HyperCore und Bridge). Schwieg Jupiter, nahm ein Token, den niemand
   kennt (das NFT einer Position), oder der Fehler einer fremden Anfrage allen anderen Namen und Kurse („Kurse gerade nicht lesbar“; jetzt `info`/`ask` in `solana-wallet.ts`). „Pro Tag“ zählte Positionen außerhalb ihres Bereichs mit. Ein ausgeschalteter Bot sagte nicht, dass er noch Geld hält
@@ -124,7 +124,7 @@ Aufbau in der README („Aufbau der App“ und „Neu in 2.1.0“ unter „Für 
 
 ### 2.0.1 (released 25.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 105): Fehlersuche von A bis Z
 
-Aufbau in der README („Neu in 2.0.1“ unter „Für Entwickler“), Regeln daraus unten bei „Stolpersteine“. Was nicht im Code steht:
+Aufbau in `notes/entwickler.md` („Neu in 2.0.1“), Regeln daraus unten bei „Stolpersteine“. Was nicht im Code steht:
 - **Wichtigster Fund:** Brach das Netz beim Absenden ab oder beendete Android die App zwischen Absenden und Bestätigung, galt der Vorgang als gescheitert oder unklar. Eine Kurs-Order kaufte nach 30 Minuten noch
   einmal, von Hand sendete man leicht doppelt. Gefunden beim Lesen, kein Test hatte es bemerkt; jetzt prüft es der App-Test (`lostAnswers`).
 - **Beträge mit genau drei Nachkommastellen** in Sparplan, Kurs-Order und „Bleibt im Wallet“ las der Bot seit 1.64.0 tausendfach (nur das Limit je Aktion bremste). Dem Nutzer gesagt; er sollte seine Bots ansehen.

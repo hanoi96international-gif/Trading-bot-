@@ -198,7 +198,7 @@ import { IncomingWatch, LookClock, arrivalsOf } from './incoming.ts';
 import { pullToRefresh, sheetGesture } from './gestures.ts';
 import { type BrowserSite, BrowserView } from './browser-ui.ts';
 import { APP_PROJECT_ID, WalletConnectView, type WalletConnectViewHooks } from './walletconnect-ui.ts';
-import { JupiterAccess } from './jupiter.ts';
+import type { JupiterAccess } from './jupiter.ts';
 import { Proven } from './unproven.ts';
 import { NATIVE, RELAY_KEY_HELP, RelayClient, SOLANA_CHAIN_ID, isFinal } from './relay.ts';
 import {
@@ -465,6 +465,8 @@ export interface UiHooks {
   rwaMarket: RwaMarket;
   /** Live data of the tokenized stocks and of what the ETF finder shows on Solana. */
   stockMarket: StockMarket;
+  /** Jupiter's right door for every request of the app (undefined: an app too old for requests). */
+  jupiter?: JupiterAccess;
   /** Hyperliquid's stock, index, ETF, commodity and interest-rate markets (the ETF finder's card "Auf Hyperliquid"). */
   hlFunds: HlFunds;
   /** Contracts of the DEXes (Aero's by default, a test chain's own). */
@@ -562,6 +564,8 @@ export class AppUi {
   private readonly hours = new Map<string, { at: number; hourUsd?: number }>();
   /** Counts Jupiter's answers with the logos of the Solana pools in the finder (they redraw the list). */
   private solanaLogos = 0;
+  /** The mints of the pools shown so far: whose logo Jupiter still owes is asked for again (keepFresh). */
+  private readonly solanaShown = new Set<string>();
   /** The wallet's own transactions (transfers, swaps, bridges, new positions). */
   private readonly history: WalletHistory;
   /** Every transaction of the app with its amounts and prices (the history as a table). */
@@ -645,7 +649,7 @@ export class AppUi {
     this.listenForTouches();
     const platform = hooks.platform;
     // (Jupiter by the right one of its two addresses, whoever asks)
-    const jupiter = platform.request ? new JupiterAccess((request, timeoutMs) => platform.request!(request, timeoutMs), () => hooks.settings.jupiterApiKey) : undefined;
+    const jupiter = hooks.jupiter;
     this.jupiter = jupiter;
     const requester = jupiter?.request;
     const market = requester ? new MarketPrices((url) => requester({ method: 'GET', url }, 15_000)) : undefined;
@@ -980,7 +984,11 @@ export class AppUi {
         }
         return pools;
       },
-      poolsShown: (pools) => this.warmTransferFees(pools),
+      poolsShown: (pools) => {
+        this.warmSolana(pools);
+        this.warmTransferFees(pools);
+      },
+      logoOf: (mint) => this.solanaView.positions.logoOf(mint),
       poolsLoading: () => hooks.poolFinder.state().loading,
       loadPools: () => hooks.poolFinder.refreshIfOlder(30 * 60_000),
       createPosition: (pool) => this.createFromFinder(pool),
@@ -1781,6 +1789,7 @@ export class AppUi {
     if (this.tab === 'start' || this.tab === 'positionen' || this.tab === 'swap') this.solanaView.keepFresh();
     if (this.tab === 'start' || (this.tab === 'swap' && this.swapMode === 'hypercore')) this.hyperCore.refresh();
     if (this.tab === 'start' || (this.tab === 'pools' && this.finderMode === 'vaults')) this.vaultView.holdings();
+    if (this.tab === 'pools' && this.finderMode !== 'vaults') this.askSolana([...this.solanaShown].filter((mint) => !this.solanaView.positions.logoOf(mint)));
   }
 
   /**
@@ -2686,12 +2695,7 @@ export class AppUi {
     const shownPools = ranked.slice(0, this.poolsShown);
     // the APR by range of the cards on screen that have no gauge: their liquidity at the price, read in the background
     // (Solana's pools need no EVM wallet: the chain and Jupiter answer without one; their prices asked for together)
-    const solanaMints = shownPools.flatMap((pool) => (pool.solana ? (pool.tokens ?? []) : []));
-    if (solanaMints.length)
-      this.solanaView.positions.warmPrices(solanaMints, () => {
-        this.solanaLogos++;
-        this.update();
-      });
+    this.warmSolana(shownPools);
     this.rangeReader.want(this.engine ? shownPools : shownPools.filter((pool) => pool.solana));
     this.wantHours(shownPools);
     this.warmTransferFees(shownPools);
@@ -2732,6 +2736,21 @@ export class AppUi {
         })
         .catch(() => undefined);
     }
+  }
+
+  /** Asks for the prices and logos of the Solana pools shown (Jupiter's: a mint has no logo by its address). */
+  private warmSolana(pools: readonly FinderPool[]): void {
+    const mints = pools.flatMap((pool) => (pool.chain === 'Solana' ? (pool.tokens ?? []) : []));
+    for (const mint of mints) this.solanaShown.add(mint);
+    this.askSolana(mints);
+  }
+
+  private askSolana(mints: string[]): void {
+    if (!mints.length) return;
+    this.solanaView.positions.warmPrices(mints, () => {
+      this.solanaLogos++;
+      this.update();
+    });
   }
 
   private warmTransferFees(pools: readonly FinderPool[]): void {
@@ -8498,14 +8517,14 @@ export class AppUi {
       setting: 'jupiterApiKey',
       saved: this.hooks.settings.jupiterApiKey,
       help: {
-        unknown: 'Kopier ihn auf portal.jup.ag noch einmal: „API Keys“ → Kopier-Symbol neben dem Schlüssel.',
-        forbidden: 'Prüf auf portal.jup.ag, ob der Schlüssel noch aktiv ist, oder leg einen neuen an.',
+        unknown: 'Kopier ihn auf developers.jup.ag/portal noch einmal: „API Keys“ → Kopier-Symbol neben dem Schlüssel.',
+        forbidden: 'Prüf auf developers.jup.ag/portal, ob der Schlüssel noch aktiv ist, oder leg einen neuen an.',
       },
       check: (key) => jupiter.checkKey(key),
       later: 'Ob er stimmt, zeigt diese Zeile beim nächsten Blick auf Solana.',
       intro:
         'Kurse, Guthaben und Tausche auf Solana kommen vor allem von Jupiter. Ohne Schlüssel nutzt die App den freien Zugang: Er erlaubt nur wenige Anfragen je Minute, und Jupiter will ihn abschalten (ein Datum steht nicht fest). ' +
-        'Einen kostenlosen Schlüssel gibt es auf portal.jup.ag (anmelden → „API Keys“ → neuen Schlüssel anlegen). Mit deiner Wallet hat er nichts zu tun: Er darf nur Jupiter fragen, nie über dein Geld verfügen.',
+        'Einen kostenlosen Schlüssel gibt es auf developers.jup.ag/portal (anmelden → „API Keys“ → neuen Schlüssel anlegen). Mit deiner Wallet hat er nichts zu tun: Er darf nur Jupiter fragen, nie über dein Geld verfügen.',
     });
   }
 

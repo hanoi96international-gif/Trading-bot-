@@ -32,6 +32,7 @@ import { PoolFinder } from './pool-finder.ts';
 import { DexPages } from './dex-pages.ts';
 import { RwaMarket } from './rwa-market.ts';
 import { StockMarket } from './stock-market.ts';
+import { JupiterAccess } from './jupiter.ts';
 import { HlFunds } from './hl-funds.ts';
 import { AppUi, errorText, runningLabel } from './ui.ts';
 import { RESTART_NOTE_KEY } from './tools-ui.ts';
@@ -259,7 +260,9 @@ function run(root: HTMLElement, platform: AppPlatform): void {
       base.destroy();
     }
   };
-  const stockMarket = new StockMarket(platform, () => ui.update(), contracts.pagePauseMs, contracts.rewardToken ? undefined : baseCall);
+  // one door to Jupiter for the whole app: it knows whether the free one is closed and how much it takes
+  const jupiter = platform.request ? new JupiterAccess((request, timeoutMs) => platform.request!(request, timeoutMs), () => settings.jupiterApiKey) : undefined;
+  const stockMarket = new StockMarket({ storage: platform.storage, request: jupiter?.request }, () => ui.update(), contracts.pagePauseMs, contracts.rewardToken ? undefined : baseCall);
   // Hyperliquid's stock, index, ETF, commodity, currency and interest-rate markets (read when the tab "ETF" is shown,
   // kept 15 minutes)
   const hlFunds = new HlFunds(platform, () => ui.update(), contracts.pagePauseMs);
@@ -292,6 +295,7 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     rwaMarket,
     hlFunds,
     stockMarket,
+    jupiter,
     contracts,
     platform,
     settings,

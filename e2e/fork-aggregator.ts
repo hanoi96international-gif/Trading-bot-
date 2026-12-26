@@ -49,10 +49,14 @@ for (let i = 0; ; i++) {
 }
 
 // Velora likes to route over market makers whose prices are only good for the block they were written in; on a fork these
-// refuse (the same transaction simulated on the live chain goes through, 22.12.2026). FORK_LIVE_MAKERS=1 leaves them in.
+// refuse (the same transaction simulated on the live chain goes through, 22.12.2026), and since December 2026 KyberSwap
+// does so, too (its ways with Metric or DODO: 13 of 13 went through on the live chains, 26.12.2026). FORK_LIVE_MAKERS=1
+// leaves them in.
 const POOLS_ONLY = 'includeDEXS=UniswapV3,UniswapV2,PancakeswapV3,SushiSwapV3,CurveV1,CamelotV3';
+const KYBER_POOLS_ONLY = 'includedSources=uniswap,uniswapv3,pancake-v3,sushiswap-v3,aerodrome,aerodrome-cl,camelot-v3,curve-stable-ng,curve-tricrypto-ng';
 const requester = async (request: ApiRequest) => {
   if (!process.env.FORK_LIVE_MAKERS && request.url.startsWith('https://api.paraswap.io/prices')) request = { ...request, url: `${request.url}&${POOLS_ONLY}` };
+  if (!process.env.FORK_LIVE_MAKERS && /kyberswap\.com\/[^?]+\/routes\?/.test(request.url)) request = { ...request, url: `${request.url}&${KYBER_POOLS_ONLY}` };
   const response = await fetch(request.url, { method: request.method, headers: { 'content-type': 'application/json', ...(request.headers ?? {}) }, body: request.body, signal: AbortSignal.timeout(30_000) });
   return { status: response.status, body: await response.text() };
 };

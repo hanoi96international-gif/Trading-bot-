@@ -1,5 +1,5 @@
-// The app in a browser: the iPhone and iPad version (a web app on the home screen, see README „iPhone und
-// iPad“). A browser has no Java side, so this file plays it: it builds the same object `AeroNative` that
+// The app in a browser: the iPhone and iPad version (a web app on the home screen, see anleitung/iphone-und-ipad.md).
+// A browser has no Java side, so this file plays it: it builds the same object `AeroNative` that
 // NativeBridge.java offers, and the rest of the app runs unchanged.
 //
 // What differs from Android:

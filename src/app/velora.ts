@@ -14,6 +14,7 @@ import {
   type SwapExpectation,
   sameAddress,
   toBigInt,
+  turnedAway,
 } from './aggregator.ts';
 import type { ApiRequest } from './device.ts';
 import type { HttpResponse } from './platform.ts';
@@ -111,6 +112,7 @@ export class VeloraClient implements SwapAggregator {
     } catch (error) {
       throw new AggregatorError(`Velora ist gerade nicht erreichbar (${(error as Error).message ?? error}).`);
     }
+    if (turnedAway(response.status)) throw new AggregatorError(`Velora antwortet mit HTTP ${response.status}.`);
     let json: unknown;
     try {
       json = JSON.parse(response.body);
