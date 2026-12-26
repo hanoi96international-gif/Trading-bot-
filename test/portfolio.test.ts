@@ -11,6 +11,8 @@ import {
   type DailyCloses,
   type PortfolioTool,
   SLOT_CAP,
+  closeForAverages,
+  closeToLose,
   isWrappedGas,
   portfolioBudgetCheck,
   portfolioBudgetText,
@@ -321,4 +323,36 @@ test('portfolio: a budget too small for its coins buys nothing, or only whole sh
   // 1000 $ on 9: the rule as measured
   assert.equal(portfolioBudgetCheck(1000, 9).level, 'ok');
   assert.equal(portfolioBudgetText(portfolioBudgetCheck(1000, 9), 1000, 9, money), undefined);
+});
+
+test('portfolio: the closes named in the plan are the ones at which the rule changes its mind', () => {
+  // a random walk (seeded) with long rises and falls, cut at many days
+  let seed = 7;
+  const random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) - 0.5;
+  const prices = [100];
+  for (let i = 1; i < 1500; i++) prices.push(prices[i - 1]! * (1 + 0.006 * Math.sin(i / 60) + 0.05 * random()));
+  const upAfter = (rows: number[], close: number) => portfolioSignals(new Map([['X', series([...rows, close])]]), ['X'], 'normal')[0]!.up;
+  const seen = { next: [0, 0, 0, 0], lose: [0, 0, 0, 0] };
+  for (let day = 170; day < prices.length; day += 7) {
+    const rows = prices.slice(0, day);
+    const signal = portfolioSignals(new Map([['X', series(rows)]]), ['X'], 'normal')[0]!;
+    // each step up: just below the close it is not taken, just above it is
+    for (let count = signal.up + 1; count <= 3; count++) {
+      const at = closeForAverages(rows, count)!;
+      assert.ok(upAfter(rows, at * 0.9999) < count && upAfter(rows, at * 1.0001) >= count, `Tag ${day}: ${count} Schnitte ab ${at}`);
+      seen.next[count]!++;
+    }
+    assert.equal(closeForAverages(rows, signal.up), undefined);
+    // each step down
+    for (let count = signal.up - 1; count >= 0; count--) {
+      const at = closeToLose(rows, count)!;
+      assert.ok(upAfter(rows, at * 1.0001) > count && upAfter(rows, at * 0.9999) <= count, `Tag ${day}: höchstens ${count} Schnitte unter ${at}`);
+      seen.lose[count]!++;
+    }
+    assert.equal(closeToLose(rows, signal.up), undefined);
+    assert.equal(signal.next, signal.up < 3 ? closeForAverages(rows, signal.up + 1) : undefined);
+    assert.equal(signal.lose, signal.up > 0 ? closeToLose(rows, signal.up - 1) : undefined);
+    assert.ok(signal.next !== undefined || signal.lose !== undefined);
+  }
+  assert.ok(seen.next.slice(1).every((n) => n > 20) && seen.lose.slice(0, 3).every((n) => n > 20), JSON.stringify(seen));
 });
