@@ -6,6 +6,7 @@ const LOOK_MS = 4_000;
 /** The first drawings after the clock went on are fine: every source is asked once. */
 const SETTLE_MS = 3_500;
 const MOST = 5;
+const LATER_MS = 15_000;
 
 export default async ({ page, say, reset, gotoTab, pageErrors }: Suche) => {
   chaos.rate = 0;
@@ -41,11 +42,13 @@ export default async ({ page, say, reset, gotoTab, pageErrors }: Suche) => {
     }, ms);
   const press = async (selector: string, name: string) => {
     const button = page.locator(selector).getByRole('button', { name, exact: true });
-    if (await button.count()) await button.first().click();
+    if (!(await button.count())) throw new Error(`kein Knopf „${name}“ in ${selector}`);
+    await button.first().click();
   };
   const pages: [string, () => Promise<void>][] = [
-    ...['Übersicht', 'Positionen', 'Pools', 'Vaults', 'ETFs', 'DEXe', 'Verlauf', 'Einstellungen', 'Bots'].map((name): [string, () => Promise<void>] => [name, () => gotoTab(name)]),
-    ...['Tauschen', 'Solana', 'HyperCore', 'Bridge'].map((name): [string, () => Promise<void>] => [`Swap, ${name}`, async () => (await gotoTab('Swap'), await press('.segmented', name))]),
+    ...['Übersicht', 'Positionen', 'Verlauf', 'Einstellungen', 'Bots'].map((name): [string, () => Promise<void>] => [name, () => gotoTab(name)]),
+    ...['Pools', 'Vaults', 'ETFs, Aktien', 'DEXe'].map((name): [string, () => Promise<void>] => [`Finden, ${name}`, async () => (await gotoTab('Finden'), await press('.finder-modes', name))]),
+    ...['Tauschen', 'Solana', 'HyperCore', 'Bridge'].map((name): [string, () => Promise<void>] => [`Swap, ${name}`, async () => (await gotoTab('Swap'), await press('.swap-modes', name))]),
   ];
   await gotoTab('Bots');
   const finished = page.locator('.bots-finished:not([open]) > summary');
@@ -73,7 +76,12 @@ export default async ({ page, say, reset, gotoTab, pageErrors }: Suche) => {
         await alive(where, shift(minutes * 60_000));
         await alive(where, page.evaluate(() => (window as any).aeroApp.onResume()));
         await page.waitForTimeout(SETTLE_MS);
-        const count = await alive(`${where}, ${minutes} min später`, drawings(LOOK_MS));
+        let count = await alive(`${where}, ${minutes} min später`, drawings(LOOK_MS));
+        if (count > MOST) {
+          // (after hours everything is read anew, one source after the other: only a circle still goes on then)
+          await page.waitForTimeout(LATER_MS);
+          count = await alive(`${where}, ${minutes} min später`, drawings(LOOK_MS));
+        }
         const circle = pageErrors.some((text) => /immer wieder neu/.test(text));
         if (count > MOST || circle) {
           found++;

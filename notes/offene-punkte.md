@@ -31,7 +31,8 @@ Erledigt:
 
 - **Update-Probe 2.1.0 → 2.1.1** auf dem virtuellen Android 14 bestanden (`notes/virtuelles-handy/README.md`). Alle Tests bestanden, Zahlen in CLAUDE.md („2.1.1“).
 
-- **2.2.0 geprüft:** alle Tests, Zufallsklicker und Speicher-Einträge ohne offenen Fund, Browser und NFT-Bilder auf dem virtuellen Android 14 (`notes/virtuelles-handy/README.md`), Zahlen in CLAUDE.md („2.2.0“).
+- **Hänger behoben** (steckte auch in 2.1.1): Hielt ein Portfolio-Trader echtes Geld, blieb die App nach etwa einer Minute auf der Übersicht stehen. Im Testmodus nicht. Einzelheiten in CLAUDE.md („2.2.0“).
+- **2.2.0 geprüft:** alle Tests, Zufallsklicker und Speicher-Einträge ohne offenen Fund, Update-Probe 2.1.1 → 2.2.0 auf denselben Daten, Browser und NFT-Bilder auf dem virtuellen Android 14 (`notes/virtuelles-handy/README.md`), Zahlen in CLAUDE.md („2.2.0“).
 - **Zufallsklicker** auf dem Stand von 2.1.1 ohne Fehler der App: fünf Läufe normal, vier schmal, vier mit gestörten Antworten, 621 beschädigte Speicher-Einträge.
 
 Noch zu tun, ohne den Nutzer:

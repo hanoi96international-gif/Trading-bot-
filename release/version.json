@@ -1,15 +1,16 @@
 {
-  "versionCode": 107,
-  "versionName": "2.1.1",
-  "apk": "aero-bot-2.1.1.apk",
-  "size": 3239272,
-  "sha256": "4cf02bf5ceb12905049126bcef77885a1523f01cf75708cea7e5c93406d107a9",
+  "versionCode": 108,
+  "versionName": "2.2.0",
+  "apk": "aero-bot-2.2.0.apk",
+  "size": 3278120,
+  "sha256": "f93e905324d8caecc54716379024aee5c5fd4a23f4817610cad74ac638c69f2d",
   "minSdk": 26,
   "notes": [
-    "APR je Range steht direkt auf jeder Pool-Zeile (±0,5, ±1,5, ±3,5 und ±10 %), auch beim Anlegen unter jeder Range-Taste. Chain und DEX wählst du getrennt über der Liste",
-    "Lern-Trader und Portfolio-Trader zeigen oben einen „Plan“: ab welchem Kurs sie kaufen, wann sie verkaufen und warum sie gerade warten",
-    "Kosten sofort sichtbar: Vaults, die beim Ein- oder Auszahlen Geld einbehalten, sagen es groß im Formular, die Bots lassen sie aus. Pools, vor denen Orca selbst warnt, sind markiert",
-    "Behoben: falsche Angaben und Gruppen bei Fonds, die Suche nach „S&P 500“ fand Nasdaq-Fonds, geschlossene Positionen zählten ohne Netz weiter mit, Zahlen blieben nach einem Ausfall weg",
-    "Mehr Token-Logos, und Tauschen auf Solana und HyperCore sieht aus wie auf den anderen Chains"
+    "Behoben: Die App konnte auf der Übersicht stehen bleiben, wenn ein Portfolio-Trader echtes Geld hält",
+    "Browser (Android): Seite nach hinten legen und später weitermachen, mehrere Tabs, auf der Seite suchen, zum Neuladen ziehen, Schriftgröße und Desktop-Ansicht",
+    "Positions-Schutz nimmt Gewinn mit: Er löst eine Position ab dem Gewinn auf, den du einträgst, auch zusammen mit der Verlust-Grenze",
+    "Sparplan verkaufen, auch einen ganzen Korb: alles oder einen Teil. Kosten und Gewinn stehen groß da, bevor etwas verkauft wird",
+    "NFTs ansehen und senden, auf den EVM-Chains und auf Solana. Auf einzelnen Chains wie Robinhood trägst du sie von Hand ein. Betrugs-NFTs liegen getrennt, Positionen lassen sich nicht versehentlich verschicken",
+    "Beträge auf Wunsch in Euro (Optionen → Beträge in). Große Token-Mengen stehen jetzt genau da"
   ]
 }
