@@ -10,6 +10,8 @@ Solana) oder Industrieländer ohne USA (MSCI EAFE: IEFAon, EFAon) zusammen mit e
 gut 70 % aus US-Aktien. Wer einen Fonds wie diesen über einen Sparplan beim Broker kauft, besitzt echte Fondsanteile; ein
 Token ist nur eine Forderung gegen seinen Emittenten.
 
+**Neu in 2.1.1:** „Pools mit Ertrag“ auf der aufgeklappten Karte zeigt jeden Pool wie im Pool-Finder: Paar, DEX, Gebühr und Chain, darunter die APR je Range über die ganze Breite.
+
 **Neu in 1.67.0: Sparplan auf ETFs, Aktien, Metalle und Körbe.** Jede Karte, deren Token handelt, hat den Knopf **„Sparplan“**: Er
 öffnet das Formular des Sparplan-Bots mit diesem Token auf der Chain, auf der du am meisten Stablecoins hast (sonst dort, wo er am
 meisten handelt). Du musst ihn vorher nicht besitzen. Mehr unter „Bots“ → „Sparplan auf ETFs und Aktien“.

@@ -20,6 +20,8 @@ Verbesserungen“, „Die DEX soll auf individuell ausgewählt werden nicht nur 
 - Auf 344 und 360 Punkten wird nichts mit „…“ abgeschnitten, was eine Zahl, eine Chain oder ein DEX ist: Zwei lange Auswahlfelder stehen untereinander (`finderPick`), Namen brechen nur an den Punkten um (`.in-parts`), was keinen Platz hat, fällt als
   Ganzes weg (`.whole-parts`).
 - Ein Balken nur, wo er etwas aufteilt: Kommt alles aus Gebühren, steht das in Worten da (`aprSplit`). Schildchen, die nichts sagen („Andere/Andere“, „Ø 30 T –“), sind weg.
+- Ein Pool sieht überall gleich aus: im Pool-Finder, unter „Pools nach APR“ und im Kasten „Pools mit Ertrag“ einer Fonds-Karte (dort war die APR je Range in ein Raster geraten, das Paar und Zahl aus dem Bild schob).
+- Eine Seite zeichnet sich nur neu, wenn sich auf ihr etwas ändert: `update()` statt `update(true)` für alles, was im Hintergrund fertig wird und auf dieser Seite nicht steht.
 
 Alle Zahlen sind Beispiele. Gemessen mit den Seiten des App-Tests auf 412 Punkten: Übersicht jetzt 3.694 Punkte lang, neu 1.640; Bots (15 Stück) jetzt 19.730, neu 1.083.
 

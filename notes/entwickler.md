@@ -288,6 +288,9 @@ mehr bzw. weniger zählt (der Schluss steckt selbst im Durchschnitt; gegen die R
 `range-apr-ui.ts`: APR je Range an jeder Pool-Zeile (`rangeStrip`), in Dialogen (`liveRangeStrip`, füllt sich über `RangeReader.readNow`) und auf den Range-Tasten beim Anlegen (`rangeChoice`); welcher Weg der bessere ist, sagt
 `bestRangeAprs` (`pools.ts`); `aprSplit` zeigt, woraus eine APR besteht. `finder-controls.ts`: `finderPick` (Chain und DEX über der Liste), `listHead` (Zahl und Sortierung). Jeder DEX und jede Chain hat genau einen Namen (`reclassify`, Test „one name for each DEX and each chain“),
 sonst stehen sie in der Auswahl doppelt. `swap-boxes.ts`: „Du zahlst“ und „Du bekommst“ für Solana und HyperCore wie auf den EVM-Chains. `dotted` (`dom.ts`): Angaben mit „ · “ dazwischen, die nur an den Punkten umbrechen.
+`RangeReader.retry` (aus `keepFresh`): Pools auf dem Bildschirm, deren Lesen scheiterte, werden nach 45 Sekunden wieder gefragt (dann doppelt so lange, höchstens 10 Minuten); Gelesenes bleibt bis `CHECK_FRESH_MS` stehen. Dasselbe,
+wenn nur DexScreener schwieg (`liveMissing`, `LiveTradingReader.answered`): ohne seine Antwort fehlen „Letzte Stunde“ und die Prüfung des Pools. `WarnedPoolError` (`solana-positions.ts`) und `FinderPool.warnedBy`: Pools, vor denen
+Orca selbst warnt; `staysOut` (`pools.ts`) sagt, wo die App keine Position anlegt.
 
 Neu in 2.1.0 (Design): Die Oberfläche hat fünf Reiter (`TABS` in `ui.ts`); DEXe, Verlauf und Optionen sind Seiten darin (`PAGES`, `finderPage`, `returnTo`). `position-card.ts`: gemeinsame Teile der Positionskarte für EVM
 und Solana (`positionHead`, `rangeBar`, `positionStats`, `summaryRow`), `moreSection` („Mehr“: gebaut erst beim Öffnen, offen über das Neuzeichnen hinweg) und `headButton` (Zeilen zum Aufklappen bei Pools, Vaults und Fonds).
