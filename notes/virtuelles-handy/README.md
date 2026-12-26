@@ -74,3 +74,8 @@ Gewinnanzeige sind da, nach einem Neustart ebenso. Alle Seiten offen (Positionen
 - Ein Eintrag, der sich nicht zeichnen lässt, leerte die ganze App.
 - Das Fenster zum Signieren nannte bei EVM weder Seite noch Konto.
 - Die Positionssuche zeichnete beim Start die ganze Seite über zwanzigmal neu.
+
+**26.12.2026, Browser und Bilder von 2.2.0** (dasselbe Android 14, `browser-tabs.mjs`): Minimieren und Wiederkommen ohne neues Laden (Text, Scrollstand und Zähler der Seite bleiben), Zurück-Taste, neuer Tab aus einem Link,
+Tab-Liste, Suche auf der Seite. Dabei gefunden: (1) Arweave leitet ohne „https:“ weiter, die App folgte dem nicht; (2) bei offenem Browser war die App dahinter für ein Vorleseprogramm erreichbar (`Layers.java`).
+Gelernt: Es nimmt nur APKs mit dem Schlüssel der installierten Fassung, sonst `INSTALL_FAILED_UPDATE_INCOMPATIBLE`; für Proben mit einem eigenen Wegwerf-Schlüssel signieren (`apksigner sign --ks …`), nie mit dem echten. Der erste
+Start der App braucht rund 240 s, ein Bild 110 s, die Suche 10 min: ein ✘ zuerst einzeln wiederholen. `<name>.arweave.net` ist aus der Cloud nicht erreichbar, `server.mjs` kann solche Namen mit einem eigenen Zertifikat selbst beantworten.
