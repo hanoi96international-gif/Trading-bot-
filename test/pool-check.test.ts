@@ -305,9 +305,12 @@ test("DexScreener's live numbers: one call for the pools of a chain, kept for a 
   assert.ok(asked[0]!.url.startsWith('https://api.dexscreener.com/latest/dex/pairs/robinhood/') && asked[0]!.url.includes(','));
   await reader.of('4663', pair.pairAddress.toUpperCase().replace('0X', '0x'));
   assert.equal(asked.length, 1, 'behalten');
+  assert.ok(reader.answered('4663', '0xABC'), 'kennt den Pool nicht: auch eine Antwort');
   now += LIVE_FRESH_MS;
   status = 429;
   assert.equal(await reader.of('4663', pair.pairAddress), undefined);
+  assert.equal(reader.answered('4663', pair.pairAddress), false, 'keine Antwort');
+  assert.ok(reader.answered('196', '0xabc') && reader.answered('8453', undefined), 'niemand zu fragen');
   status = 200;
   assert.ok(await reader.of('4663', pair.pairAddress), 'gleich wieder gefragt');
   // 31 pools: two calls; a chain DexScreener does not know, or no address: none

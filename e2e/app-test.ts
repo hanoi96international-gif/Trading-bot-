@@ -5256,6 +5256,9 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   solana.addMint(ORCA_NFT, 0, TOKEN_2022_PROGRAM);
   solana.setTokens(SOL_PAIR.address, ORCA_NFT, 1n, TOKEN_2022_PROGRAM);
 
+  // what DexScreener knows of Orca's pool: 100 $ in its last hour (the dialog reads the pool, the finder shows it later)
+  const orcaTrading = { pairAddress: accountFixture('solana-orca-pool').address, volume: { h24: 90_000, h6: 20_000, h1: 100 }, liquidity: { usd: 160_000 } };
+  solanaPairs = [orcaTrading];
   await gotoTab('Pools');
   await page.locator('.segmented.finder-modes').getByRole('button', { name: /ETF/ }).click();
   await page.getByLabel('ETFs suchen').fill('gldx');
@@ -5265,9 +5268,12 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   const poolsDialog = page.getByRole('dialog', { name: 'GLDx: Pools auf Solana' });
   await until('Pools auf Solana', async () => (await poolsDialog.locator('.solana-pool').count()) === 2, 30);
   const poolRows = await poolsDialog.locator('.solana-pool').allInnerTexts();
-  assert.match(poolRows[0]!, /GLDx\/USDC[\s\S]*Orca · 0,04 %[\s\S]*TVL \S+[\s\S]*APR 24 h \d/, poolRows[0]);
+  assert.match(poolRows[0]!, /GLDx\/USDC[\s\S]*Orca · 0,04 % · Pool-Schnitt \d[\s\S]*±0,5 %[\s\S]*±10 %[\s\S]*TVL \d/, poolRows[0]);
   assert.match(poolRows[1]!, /GLDx\/PAXG[\s\S]*Orca · 0,01 %/, poolRows[1]);
   assert.ok(apiCalls.some((call) => call.url.includes(`mint1=${GLDX_SOL}`)), 'Raydium gefragt');
+  // the APR of each range right in the row, once the pool is read (the same numbers as in the finder)
+  await until('APR je Range im Dialog', async () => !/liest die Liquidität/.test(await poolsDialog.locator('.solana-pool').first().innerText()), 30);
+  console.log(`  ${(await poolsDialog.locator('.solana-pool').first().innerText()).replace(/\s+/g, ' ')}`);
   await shot('42-solana-pools');
   await poolsDialog.getByRole('button', { name: 'In GLDx/USDC (Orca) anlegen' }).click();
   const createDialog = page.getByRole('dialog', { name: 'GLDx/USDC auf Orca anlegen' });
@@ -5504,10 +5510,9 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
       accounts: Record<string, { owner: string; lamports: number; data: string }>;
       meteora: { pair: string };
     };
-    // (Orca's pool: 100 $ in its last hour)
     solanaPairs = [
       { pairAddress: depthFixture.meteora.pair, volume: { h24: 65_432, h6: 15_000 }, liquidity: { usd: 121_000 } },
-      { pairAddress: accountFixture('solana-orca-pool').address, volume: { h24: 90_000, h6: 20_000, h1: 100 }, liquidity: { usd: 160_000 } },
+      orcaTrading,
     ];
     for (const [address, entry] of Object.entries(depthFixture.accounts)) {
       // the mock's own SOL and USDC stay (the swaps above use them)
@@ -5749,7 +5754,8 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   await swap.getByRole('button', { name: 'Angebote holen' }).click();
   await plan.waitFor({ timeout: 30_000 });
   const vtxPlan = (await plan.innerText()).replace(/[\u00a0\u202f]/g, ' ');
-  assert.match((await swap.locator('.swap-box.get').innerText()).replace(/[\s\u00a0\u202f]+/g, ' '), /0,2 VTx ≈ 29,98 \$$/, 'was herauskommt, mit seinem Wert');
+  const outcome = (part: string) => swap.locator(`.swap-box.get ${part}`).innerText();
+  assert.equal(`${await outcome('.swap-out')} ${await outcome('.swap-token-symbol')} ${(await outcome('.swap-out-usd')).replace(/[\u00a0\u202f]/g, ' ')}`, '0,2 VTx ≈ 29,98 $', 'was herauskommt, mit seinem Wert');
   assert.match(vtxPlan, /Kostet etwa 0,06 \$ \(0,2 %\)[\s\S]*Fester Preis eines Händlers/, 'mit dem Marktwert, nicht mit dem alten Kurs');
   await shot('41a-haendler-angebot');
   const lamportsBefore = solana.lamports(SOL_PAIR.address);

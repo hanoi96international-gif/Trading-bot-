@@ -21,7 +21,8 @@ const PARALLEL = 4;
 /** Results of a few reads go to the screen together. */
 const NOTIFY_MS = 400;
 
-export type DepthRead = (pool: FinderPool) => Promise<PoolDepth | BinDepth>;
+/** `liveMissing`: the liquidity is there, but nobody answered what was traded in the pool. */
+export type DepthRead = (pool: FinderPool) => Promise<(PoolDepth | BinDepth) & { liveMissing?: boolean }>;
 
 /**
  * A pool the reader can read: one the bot can open a position in, on an EVM chain without a gauge of its own, or on
@@ -54,8 +55,13 @@ export function plainRewards(pool: FinderPool): PlainRewards {
 interface Read {
   at: number;
   depth?: PoolDepth | BinDepth;
+  /** When its trading (`depth.live`) was read: it stays if a later reading gets none. */
+  liveAt?: number;
   checked?: { from: FinderPool; to: FinderPool };
-  /** The last attempts failed: when the latest was, and how many in a row (numbers read before stay until they are old). */
+  /**
+   * The last attempts failed, or got no answer about the trading: when the latest was, and how many in a row (numbers
+   * read before stay until they are old).
+   */
   failed?: { at: number; times: number };
   /** The bot cannot open a position in it (a Uniswap V4 pool whose hook has a say in withdrawals or takes too much). */
   closed?: boolean;
@@ -178,7 +184,23 @@ export class RangeReader {
       this.reading.add(id);
       void this.read(pool)
         .then(
-          (depth) => this.depths.set(id, { at: this.now(), depth }),
+          ({ liveMissing, ...depth }) => {
+            const now = this.now();
+            if (!liveMissing) {
+              this.depths.set(id, { at: now, depth, liveAt: now });
+              return true;
+            }
+            // the check of the pool and "Letzte Stunde" need the trading: the last one read stays, and it is asked for soon
+            const before = this.depths.get(id);
+            const kept = before?.liveAt !== undefined && now - before.liveAt < CHECK_FRESH_MS ? before.depth?.live : undefined;
+            this.depths.set(id, {
+              at: now,
+              depth: kept ? { ...depth, live: { ...kept, ...depth.live } } : depth,
+              liveAt: kept && before?.liveAt,
+              failed: { at: now, times: (before?.failed?.times ?? 0) + 1 },
+            });
+            return true;
+          },
           (error: unknown) => {
             const now = this.now();
             if (error instanceof HookedPoolError) {

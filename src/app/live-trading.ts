@@ -91,6 +91,14 @@ export class LiveTradingReader {
     });
   }
 
+  /** False when the source should know the pool but did not answer just now (`of` then gives undefined as well). */
+  answered(chain: string, address: string | undefined): boolean {
+    const name = chain === LIVE_SOLANA ? LIVE_SOLANA : DEXSCREENER_CHAINS[chain];
+    if (!this.request || !name || !address) return true;
+    const known = this.kept.get(`${name}:${address.toLowerCase()}`);
+    return known !== undefined && this.now() - known.at < LIVE_FRESH_MS;
+  }
+
   private async ask(name: string, asked: Waiting[]): Promise<void> {
     let found: Map<string, LiveTrading> | undefined;
     try {

@@ -540,8 +540,10 @@ export class AppUi {
             })
           : this.trader.poolDepth({ chainId: pool.chainId!, dex: pool.bot!, tokens: pool.tokens!, fee: pool.fee, tickSpacing: pool.tickSpacing, feePool: pool.feePool, address: pool.address }));
         // and what was traded in it up to now: the list's numbers are up to a day old
-        const live = await this.live.of(pool.solana ? LIVE_SOLANA : pool.chainId!, depth.address);
-        return live ? { ...depth, live: { ...live, ...depth.live } } : depth;
+        const chain = pool.solana ? LIVE_SOLANA : pool.chainId!;
+        const live = await this.live.of(chain, depth.address);
+        if (live) return { ...depth, live: { ...live, ...depth.live } };
+        return this.live.answered(chain, depth.address) ? depth : { ...depth, liveMissing: true };
       },
       () => this.update(),
     );
@@ -716,7 +718,7 @@ export class AppUi {
         this.render(true);
         scrollPage();
       },
-      changed: () => this.update(true),
+      changed: () => this.update(this.tab !== 'pools'),
       hidden: () => this.hidden(),
       errorText,
     });
@@ -1063,7 +1065,7 @@ export class AppUi {
       claimed: (chainId, title, hash) => this.history.add({ at: Date.now(), chainId, kind: 'claim', title, detail: 'Merkl', hash, status: 'ok' }),
       payout: (payout) => this.takePayout(payout),
       errorText: (error) => tradeErrorText(error),
-      changed: () => this.update(true),
+      changed: () => this.update(this.tab !== 'pools'),
     });
     this.botsView = new BotsView({
       peg: { line: () => this.pegUi.line(), card: () => this.pegUi.card() },

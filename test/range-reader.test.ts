@@ -179,3 +179,40 @@ test('a reading that failed is tried again soon, later and later, and says so on
   await step(DEPTH_FRESH_MS - 1);
   assert.equal(reads, 11);
 });
+
+test('no answer about the trading: the APR stands there, the trading is asked for again soon and the last one stays', async () => {
+  let now = 1_000_000;
+  let answers = false;
+  let reads = 0;
+  const live = { volumeUsd1d: 90_000, recent: 1, hourUsd: 100 };
+  const reader = new RangeReader(
+    async () => {
+      reads++;
+      return answers ? { ...depth, live } : { ...depth, live: undefined, liveMissing: true };
+    },
+    () => undefined,
+    () => now,
+  );
+  const one = pool('p');
+  reader.want([one]);
+  await reader.settled();
+  assert.deepEqual([reads, reader.gauge(one)?.ranges.length, reader.hour(one)?.hourUsd], [1, 4, undefined]);
+  answers = true;
+  now += RETRY_MS;
+  reader.retry();
+  await reader.settled();
+  assert.deepEqual([reads, reader.hour(one)?.hourUsd], [2, 100], 'nach 45 Sekunden nachgeholt');
+  now += RETRY_MS;
+  reader.retry();
+  assert.equal(reads, 2, 'danach ist nichts mehr offen');
+  // silent at a later reading: what was read before stays, but not for more than half an hour
+  answers = false;
+  now += DEPTH_FRESH_MS;
+  reader.want([one]);
+  await reader.settled();
+  assert.deepEqual([reads, reader.hour(one)?.hourUsd], [3, 100]);
+  now += CHECK_FRESH_MS;
+  reader.retry();
+  await reader.settled();
+  assert.deepEqual([reads, reader.hour(one)?.hourUsd], [4, undefined]);
+});
