@@ -11,6 +11,7 @@ import { typedValue } from '../numbers.ts';
 import { type IconName, icon } from './icons.ts';
 import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos } from './logos.ts';
 import {
+  afterTitle,
   AUTO_RANGE_LABEL,
   MODE_LABELS,
   RANGE_CHIPS,
@@ -932,13 +933,14 @@ export class SolanaPositionsView {
         'ul',
         { class: 'events' },
         ...slot.history.slice(0, 10).map((entry) => {
-          const { kind, icon: name, title } = eventKind(entry.text);
+          const { kind, icon: name, title: what } = eventKind(entry.text);
+          const title = entry.error ? 'Fehler' : what;
           return eventLine({
             icon: entry.error ? 'info' : name,
             kind: entry.error ? 'info' : kind,
-            title: [entry.error ? 'Fehler' : title],
+            title: [title],
             sub: [
-              entry.text,
+              afterTitle(title, entry.text),
               entry.signature ? ' ' : null,
               entry.signature ? h('button', { type: 'button', class: 'link small', onclick: () => this.hooks.openUrl(`${SOLSCAN}/tx/${entry.signature}`) }, 'Transaktion ansehen') : null,
             ],

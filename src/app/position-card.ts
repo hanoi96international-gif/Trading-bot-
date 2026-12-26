@@ -353,6 +353,13 @@ export function kv(label: string, value: string): HTMLElement {
   return h('div', { class: 'kv' }, h('span', { class: 'label' }, label), h('span', {}, value));
 }
 
+/** What stands under a title that the text begins with itself: "Compound" and "Compound gestartet." read twice. */
+export function afterTitle(title: string, text: string): string {
+  const rest = text.startsWith(title) ? /^(?::\s*|\s+)(\S.*)$/su.exec(text.slice(title.length))?.[1] : undefined;
+  // (the name of a server stays as it is written)
+  return rest === undefined ? text : /^\S+\.\S/.test(rest) ? rest : rest[0]!.toUpperCase() + rest.slice(1);
+}
+
 /** One line of a history: icon, what, where, when. */
 export function eventLine(options: { icon: IconName; kind: string; title: Child[]; sub: Child[]; when: string }): HTMLElement {
   return h(
