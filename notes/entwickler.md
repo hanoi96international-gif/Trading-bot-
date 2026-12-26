@@ -284,7 +284,9 @@ ob es noch da ist, sagt die Chain), `nft-ui.ts` (Wand und Seite eines NFT), `sol
 (`wallet-home.ts`), `sendNft` (`solana-wallet.ts`). Bilder holt der Java-Teil (`/bild?src=`, `Pictures.java`, `Gateways.java`), in der Web-App der Service Worker: nur `ipfs.filebase.io` und `arweave.net` (samt dem einen Sprung zu
 `<datei>.arweave.net`, den Arweave ohne „https:“ schreibt; in der Web-App `fetchText`). Angaben fragt die App mit `Accept: */*`, sonst schreibt Arweave die Weiterleitung in eine JSON-Antwort. Server einzelner Sammlungen fragt die App nie (`NftData.elsewhere`): Wer sie betreibt, sähe IP und Wallet. ipfs.io liefert seit dem 21.09.2026 nichts mehr an Programme.
 `numbers.ts` `tokenText`: die eine Schreibweise für Token-Mengen (ganze Einheiten nie gerundet). `wallet-home.ts` `mostText`: „höchstens … ETH“ bzw. „weniger als 0,000001 ETH“.
-Tests dazu: `nfts`, `nft-book`, `nft-send`, `solana-nft`, `browser-tabs`, `currency`, `plan-book`, `GatewaysTest`, `HostsTest`; im App-Test `e2e/MockNfts.sol` (OpenZeppelin).
+`breather.ts` (`Breather`): zählt, wie oft die Seite gezeichnet wird, ohne dass der Browser dazwischen an die Reihe kommt; ab 40-mal wartet das nächste Zeichnen eine Sekunde. `refreshReserveShown` (`bot-runner.ts`) rechnet das freie Geld der
+Portfolio-Trader für die Seite immer neu aus und nimmt nie das Ergebnis eines Durchlaufs (`reserve`), das für die Seite schon zu alt sein kann.
+Tests dazu: `breather`, `nfts`, `nft-book`, `nft-send`, `solana-nft`, `browser-tabs`, `currency`, `plan-book`, `GatewaysTest`, `HostsTest`; im App-Test `e2e/MockNfts.sol` (OpenZeppelin).
 
 Neu in 2.1.1 (Durchsicht der ganzen App): `keepFresh` (`ui.ts`, `solana-ui.ts`) fragt alle 15 Sekunden nach, was eine offene Seite beim Zeichnen anfordert; ohne das blieb eine Zahl nach einem Ausfall weg,
 solange sich sonst nichts änderte. `rowOf`/`isTableOf` (`solana-positions.ts`): APR der Range von jetzt, auch gleich nach einem Rebalance. `KnownPair` (`state.ts`) und `Slot.saved` (`engine.ts`): Paar, Nummer und Verlauf einer

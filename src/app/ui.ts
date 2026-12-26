@@ -175,6 +175,7 @@ import { Heartbeat } from './heartbeat.ts';
 import { LEDGER_KINDS, Ledger, NATIVE_TOKEN, readEvmTransaction } from './ledger.ts';
 import { EURC, EURC_SOLANA, EURO_CHAIN, EuroRate, TAX_KEY, TaxView } from './tax-ui.ts';
 import { RESTART_NOTE_KEY, ToolsView } from './tools-ui.ts';
+import { Breather } from './breather.ts';
 import { PageMemory, SETTLE_MS, asShown } from './page-memory.ts';
 import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos, pairSymbols, protocolLogoUrl, tokenAvatar, tokenLogoUrl } from './logos.ts';
 import type { PoolFinder, PoolFinderState } from './pool-finder.ts';
@@ -286,6 +287,8 @@ const MONEY_MS = 2 * 60_000;
 const MONEY_HIDDEN_MS = 10 * 60_000;
 /** What drawing the page loads is tried again this long after a failure at the earliest. */
 const LOAD_RETRY_MS = 15_000;
+/** The page drew itself in a circle (see breather.ts): the next drawing comes this much later. */
+const CIRCLE_MS = 1_000;
 /** Entries of "Zuletzt" on the overview. */
 const RECENT_SHOWN = 4;
 const PNL_SHORT: Record<string, string> = { '1 Tag': '24 h', '1 Woche': '7 T', '1 Monat': '30 T', '1 Jahr': '1 J', Gesamt: 'Alles' };
@@ -327,6 +330,8 @@ export class AppUi {
   private readonly main = h('main', { class: 'screen' });
   /** Keeps swiped rows and opened sections over the drawings of the page; holds a drawing while a finger is on it. */
   private readonly memory = new PageMemory(this.main);
+  /** (the message is for the tests: they fail on it; the app goes on, only slower) */
+  private readonly breather = new Breather(() => console.error('Die Seite zeichnet sich ohne Pause immer wieder neu.'));
   /** A drawing waits for the end of a touch or a scroll. */
   private laterTimer?: ReturnType<typeof setTimeout>;
   private laterForce = false;
@@ -1600,6 +1605,10 @@ export class AppUi {
       this.updateLater(force);
       return;
     }
+    if (this.breather.exhausted) {
+      this.updateLater(force, CIRCLE_MS);
+      return;
+    }
     this.render(force);
   }
 
@@ -1610,7 +1619,7 @@ export class AppUi {
   }
 
   /** Draws when the touch or the scroll is over (one timer for all the drawings that came meanwhile). */
-  private updateLater(force: boolean): void {
+  private updateLater(force: boolean, ms = SETTLE_MS): void {
     this.laterForce = this.laterForce || force;
     if (this.laterTimer !== undefined) return;
     this.laterTimer = setTimeout(() => {
@@ -1618,7 +1627,7 @@ export class AppUi {
       const again = this.laterForce;
       this.laterForce = false;
       this.update(again);
-    }, SETTLE_MS);
+    }, ms);
   }
 
   /** The app came to the front again (Android onResume, also after a permission dialog): show and read now. */
@@ -1780,6 +1789,7 @@ export class AppUi {
     const engine = this.engine;
     if (!engine) return;
     if (isEditing(document.activeElement, this.main)) {
+      this.breather.drawn();
       this.refreshResults();
       return;
     }
@@ -1788,6 +1798,7 @@ export class AppUi {
     const update = this.hooks.platform.updateStatus();
     const signature = JSON.stringify(this.pageSignature(status, background, update), asShown);
     if (!force && signature === this.signature) return;
+    this.breather.drawn();
     this.signature = signature;
     const scroll = pageScroller().scrollTop;
     const view = `${this.tab}:${this.tab === 'pools' ? this.finderMode : this.tab === 'swap' ? this.swapMode : this.tab === 'bots' ? this.botsView.view : ''}`;

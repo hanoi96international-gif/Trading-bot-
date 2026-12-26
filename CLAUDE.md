@@ -105,8 +105,12 @@ Aufbau in `notes/entwickler.md` („Neu in 2.2.0“). Was nicht im Code steht:
   in eine eigene JSON-Antwort (`nft-book.ts` fragt deshalb mit `*/*`).
 - **Der Zufallsklicker fand wieder etwas,** das kein geschriebener Test sah: Im Verlauf einer Solana-Position stand „Fehler“ über „Fehler: …“ (`afterTitle`). Dazu beim Ansehen der Handy-Probe: Bei offenem Browser las ein
   Vorleseprogramm die App dahinter vor (`Layers.java` ordnet jetzt Seite, Browser und Sperre).
-- **Geprüft am 26.12.2026:** `npm test` 1090, App-Test samt schmalen Ansichten (344, 360, 412) ohne Bildfund, `test:web` 15, `test:guard` 19, `e2e`, `uniswap`, `pancake`, `sushi`, `uniswap-v4`, `algebra` und `e2e:solana` (98) bestanden, Java-Tests, Lint 0,
-  Warnungen 0. Zufallsklicker: zehn Läufe normal, vier schmal, acht mit gestörten Antworten. Am Senden der Positionen hat sich nichts geändert, die Forks liefen deshalb nicht neu.
+- **Die App konnte stehen bleiben** (mindestens seit 2.0.0, bis 2.1.1): Hielt ein Portfolio-Trader echtes Geld im Wallet, fragte die Übersicht nach einer Minute im Kreis nach dessen freiem Geld. Die Antwort war schon da, änderte nichts,
+  zeichnete aber neu, und das ohne Pause: kein Tippen mehr, der Speicher lief voll. Gefunden nur, weil die Update-Probe eine Seite lang offen ließ. Der Verdacht fiel zuerst auf die Browser-Engine, weil der Debugger nicht anhielt
+  (das Ausklappen des Speichers dauerte zu lange); mit mehr Geduld zeigte er die Schleife. Behoben in `refreshReserveShown`, dazu `Breather` als Sicherung für jede solche Schleife und `kreis` als Suche danach.
+- **Geprüft am 26.12.2026:** `npm test` 1090, App-Test samt schmalen Ansichten (344, 360, 412) ohne Bildfund, `test:web` 16, `test:guard` 19, `e2e`, `uniswap`, `pancake`, `sushi`, `uniswap-v4`, `algebra` und `e2e:solana` (98) bestanden, Java-Tests, Lint 0,
+  Warnungen 0. Zufallsklicker: zehn Läufe normal, vier schmal, acht mit gestörten Antworten. Am Senden der Positionen hat sich nichts geändert, die Forks liefen deshalb nicht neu. Auf dem virtuellen Android 14 Browser, Tabs, Vorleser und Bilder bestanden
+  (`notes/virtuelles-handy/`): Ein ✘ dort war zweimal ein echter Fehler und zweimal eine falsche Messung (das „langsame“ Bild lag schon im Speicher). Vor einem Umbau die Messung prüfen.
 - **Virtuelles Handy:** nimmt nur APKs mit dem Wegwerf-Schlüssel (`notes/virtuelles-handy/README.md`) und ist etwa 300-mal langsamer: Ein ✘ kann bloß Zeitablauf sein, dann den Schritt einzeln wiederholen.
 
 ### 2.1.1 (released 26.12.2026, Branch `claude/exciting-clarke-eofqga`, versionCode 107): Durchsicht der ganzen App, APR je Range, Plan der Trader
@@ -390,6 +394,8 @@ Release:
 - **Suche nach Fonds und Token (nach 2.1.0):** über `searchWords`/`matchesWords` (`search.ts`), neue Begriffe in `RWA_THEMES` (`rwa.ts`). Nie nach Buchstaben mitten im Wort suchen, solange das Wort kurz ist.
 - **Position ohne Netz:** Was die Karte ohne Antwort der Chain zeigen soll, gehört in `Slot.saved` (`engine.ts`) bzw. `SolanaSlot.pair`. Zählt etwas als Geld oder bietet etwas zum Tun an, vorher `isGone` fragen (`engine.ts` und `SolanaPositions.isGone`).
 
+- **Nie im Kreis zeichnen (ab 2.2.0):** Wer beim Zeichnen etwas nachliest und danach neu zeichnen lässt, braucht ein eigenes Mindestalter, das die Antwort auch wirklich erfüllt, und eine Wartezeit nach einem Fehlschlag. Eine zwischengespeicherte
+  Antwort, die für die Seite schon zu alt ist, dreht sich sonst ohne Ende. `Breather` (`breather.ts`) bremst das und meldet „Die Seite zeichnet sich ohne Pause immer wieder neu.“ als Fehler; der App-Test schlägt darauf an. Suche: `e2e/suche/auftraege/kreis.job.ts`.
 - **Gestaltung (ab 2.1.0):** Eine Hauptfarbe: Blau (`--accent`, gefüllt `--accent-fill`, Schrift `--accent-ink`) ist alles, was man antippt. Grün und Rot nur für Gewinn und Verlust, Gelb nur für Warnungen; APR, TVL und
   andere Zahlen, die etwas nur versprechen, sind weiß. Flächen ohne Rand und Verlauf. Karten zeigen das Wichtigste, der Rest liegt hinter „Mehr“. **Immer sichtbar bleiben Kosten, Limits und Warnungen**, auch an einer
   zugeklappten Zeile (`feeStrips`, `pool-note`, Hebel, Emittent). Was mit echtem Geld handelt, steht getrennt von dem, was nur rechnet (`withRealMoney`: ein Lern-Trader unter Level Trader zählt nicht dazu).

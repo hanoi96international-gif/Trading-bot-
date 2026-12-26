@@ -445,6 +445,9 @@ const CANDLE_PAUSE_MS = 250;
  */
 const CANDLE_LARGE_PAUSE_MS = 2_500;
 const CANDLE_LIMIT_WAIT_MS = 15_000;
+/** The page shows the portfolio traders' free money up to this old; after a failure it asks again this much later. */
+const RESERVE_SHOWN_MS = 60_000;
+const RESERVE_RETRY_MS = 15_000;
 /** The portfolio trader's stored daily closes. */
 const PORTFOLIO_CANDLES_KEY = 'portfolio-1d';
 /** The learning traders by the market cycle: what they share, and Bitcoin's daily closes. */
@@ -722,6 +725,10 @@ export class BotRunner {
   private reserve?: Promise<Map<string, BotReserve>>;
   /** The last one worked out, for the cards and the wallet (they draw without waiting). */
   private reserveShown?: { at: number; data: Map<string, BotReserve> };
+  /** Counts what makes a reading on its way old: money moved, a bot changed. */
+  private reserveTurn = 0;
+  /** When working it out for the page failed last. */
+  private reserveFailedAt?: number;
   private reserveLoading = false;
   private readonly learners = new Map<string, LearnerState | null>();
   /** What the learning traders by the market cycle share (kept in the storage). */
@@ -6400,6 +6407,7 @@ export class BotRunner {
       // the wallet (and a book) changed: the free money of the portfolio traders is worked out again (the cards show
       // the old one until then)
       this.reserve = undefined;
+      this.reserveTurn++;
       if (this.reserveShown) this.reserveShown = { ...this.reserveShown, at: 0 };
       this.hooks.walletMoved?.();
     }
@@ -6965,6 +6973,7 @@ export class BotRunner {
    * position bots, the learning traders and the portfolio traders before it keep. Per bot: chain:token → amount.
    */
   private async workOutReserve(): Promise<Map<string, BotReserve>> {
+    const turn = this.reserveTurn;
     const result = new Map<string, BotReserve>();
     const known = knownChainIds(this.hooks.settings);
     const left = new Map<string, ReservePart>();
@@ -7013,7 +7022,8 @@ export class BotRunner {
       }
       result.set(bot.id, { parts, wantedUsd, missingUsd: usd > 0.01 ? usd : 0 });
     }
-    this.reserveShown = { at: Date.now(), data: result };
+    // (money moved or a bot changed while it was worked out: shown, but worked out again soon)
+    this.reserveShown = { at: this.reserveTurn === turn ? Date.now() : 0, data: result };
     return result;
   }
 
@@ -7075,15 +7085,22 @@ export class BotRunner {
 
   /** Works out the portfolio traders' free money again for the page, at most once a minute. */
   private refreshReserveShown(): void {
-    if (this.reserveLoading || (this.reserveShown && Date.now() - this.reserveShown.at < 60_000)) return;
+    if (this.reserveLoading || (this.reserveShown && Math.abs(Date.now() - this.reserveShown.at) < RESERVE_SHOWN_MS)) return;
     if (!this.walletPortfolios().length) {
       if (this.reserveShown?.data.size !== 0) this.reserveShown = { at: Date.now(), data: new Map() };
       return;
     }
     if (!this.engineOrUndefined()) return;
+    // a chain that does not answer: not again with every drawing (each answer draws, and each drawing asks here)
+    if (this.reserveFailedAt !== undefined && Math.abs(Date.now() - this.reserveFailedAt) < RESERVE_RETRY_MS) return;
     this.reserveLoading = true;
-    void this.portfolioReserve()
-      .catch(() => undefined)
+    // always anew, never `portfolioReserve()`: what a pass worked out holds for that pass, however old it is. That
+    // answer came at once, was still too old for the page and was asked for again, without end: the app stood still.
+    void this.workOutReserve()
+      .then(
+        () => (this.reserveFailedAt = undefined),
+        () => (this.reserveFailedAt = Date.now()),
+      )
       .finally(() => {
         this.reserveLoading = false;
         this.touch();
@@ -7407,6 +7424,8 @@ export class BotRunner {
   private forgetReserve(): void {
     this.reserve = undefined;
     this.reserveShown = undefined;
+    this.reserveFailedAt = undefined;
+    this.reserveTurn++;
   }
 
   private touch(): void {

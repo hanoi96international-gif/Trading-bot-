@@ -1,11 +1,11 @@
-# Offene Punkte (Stand 26.12.2026 15:00 UTC, released ist 2.1.1)
+# Offene Punkte (Stand 26.12.2026 20:00 UTC, released ist 2.2.0)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 
 ## 0. Aufträge des Nutzers, die gerade laufen
 
-**„1-8 außer 6 umsetzen / Verstehe den usecase vom auszahlbot nicht wirklich / Weitere bot Vorschläge analysiere. Und die anderen Punkte der Reihe nach umsetzen“** (Nutzer, 26.12.2026), gebaut als 2.2.0:
+**„1-8 außer 6 umsetzen / Verstehe den usecase vom auszahlbot nicht wirklich / Weitere bot Vorschläge analysiere. Und die anderen Punkte der Reihe nach umsetzen“** (Nutzer, 26.12.2026), released mit 2.2.0:
 1. Browser minimieren statt schließen, 2. mehrere Tabs, 3. auf der Seite suchen, Ziehen zum Neuladen, Schriftgröße, Rechner-Ansicht, 4. Gewinnmitnahme für Positionen, 5. Sparplan (auch Korb) verkaufen, 7. Beträge in Euro,
 8. NFTs ansehen und senden. **Punkt 6 (Auszahlplan) ist verworfen.** Bot-Ideen gemessen: `notes/bot-ideen/README.md`, Abschnitte 20 bis 26. Vorschläge an den Nutzer, erst nach seinem Ja bauen: „Geld arbeitet bis zum Kauf“
 (Schalter an Sparplan und Kauf-Order) und ein Hinweis „in 12 Tagen steuerfrei“ vor Verkäufen.
@@ -31,10 +31,12 @@ Erledigt:
 
 - **Update-Probe 2.1.0 → 2.1.1** auf dem virtuellen Android 14 bestanden (`notes/virtuelles-handy/README.md`). Alle Tests bestanden, Zahlen in CLAUDE.md („2.1.1“).
 
+- **2.2.0 geprüft:** alle Tests, Zufallsklicker und Speicher-Einträge ohne offenen Fund, Browser und NFT-Bilder auf dem virtuellen Android 14 (`notes/virtuelles-handy/README.md`), Zahlen in CLAUDE.md („2.2.0“).
 - **Zufallsklicker** auf dem Stand von 2.1.1 ohne Fehler der App: fünf Läufe normal, vier schmal, vier mit gestörten Antworten, 621 beschädigte Speicher-Einträge.
 
 Noch zu tun, ohne den Nutzer:
 1. APR-Prüfung über einen ganzen Tag: erste Messung vom 26.12.2026 07:15 UTC in `notes/apr-pruefung/tag-26-12/buch.json.gz` (242 Pools). Der Vergleich ist für den 27.12.2026 07:16 UTC eingeplant (`buecher.ts vergleichen`), danach die Datei wieder entfernen.
+   Am selben Tag die Antwort von Routescan (Liste der NFTs) einmal an der echten Adresse nachsehen: Sie war am 26.12. aus der Cloud meist gedrosselt (429).
 
 Wartet auf den Nutzer:
 2. **iOS-App:** die zwei Entscheidungen aus `notes/ios-app/README.md`: Wo läuft der Bot rund um die Uhr, und Apple Developer Program (99 $ im Jahr) ja oder nein.
@@ -73,7 +75,7 @@ Alle Schritte zum Mitmachen: `notes/anleitung-nutzer.md`.
 Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Kopien der Chains.
 
 - **Neu in 2.2.0:** (1) DEX im Browser öffnen, minimieren, in der App etwas ansehen, über die Leiste unten zurück: Steht die Seite noch da, und ist die Wallet noch verbunden? (2) Zweiten Tab öffnen, wechseln, einen schließen.
-  (3) Seite nach unten ziehen: lädt sie neu, und nur ganz oben? (4) Übersicht → „NFTs“ unter den Token: Stimmen Zahl und Bilder? Ein NFT an ein eigenes zweites Konto senden. (5) Optionen → Währung → Euro: Passen die Beträge?
+  (3) Seite nach unten ziehen: lädt sie neu, und nur ganz oben? (4) Übersicht → „NFTs“ unter den Token: Stimmen Zahl und Bilder? Ein NFT an ein eigenes zweites Konto senden. (5) Optionen → „Beträge in“ → Euro: Passen die Beträge?
   (6) An einer Position „Schutz“ → „Gewinn & Verlust“ im Testmodus. (7) Sparplan → „Verkaufen“: Stehen die Kosten da, bevor etwas geschieht?
 - **Neu in 2.1.1:** (1) Finden: Steht die APR je Range auf jeder Zeile, und wirkt die Auswahl nach Chain und DEX? (2) Lern-Trader und Portfolio-Trader öffnen: Oben steht der „Plan“ mit den Kursen für den nächsten
   Kauf. Steht dort „Umstellen“, handelt der Lern-Trader noch nach dem alten Muster und fast nie.

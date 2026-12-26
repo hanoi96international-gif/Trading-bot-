@@ -135,7 +135,7 @@ am Handy zu spüren (richtet sich nach der Einstellung des Handys).
 
 ## NFTs: ansehen und senden (ab 2.2.0)
 
-Unter den Token steht **„NFTs“**. Die Seite zeigt, was dem Konto auf allen Chains gehört, im Bot-Konto auch auf Solana.
+Unter den Token steht **„NFTs“**. Die Seite zeigt, was dem Konto auf den Chains der App gehört (welche fehlen, steht dabei), im Bot-Konto auch auf Solana.
 
 - **Finden:** Auf den EVM-Chains nennt der Explorer Routescan, was je ankam, und die Chain bestätigt, was noch da ist. Routescan erfährt dabei deine Adresse. Chains, die er nicht kennt (etwa Robinhood Chain), nennt die Seite;
   dort trägst du ein NFT mit Vertrag und Nummer von Hand ein. Auf Solana liest die App die Liste vom Knoten.

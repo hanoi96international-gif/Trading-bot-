@@ -3343,8 +3343,13 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   {
     // nothing of the page lies under it at the end of the page, and it does not cover the tabs
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-    const box = (await bar.boundingBox())!;
-    const tabs = (await page.locator('.tabbar .tab-start').boundingBox())!;
+    // (the page may be drawn anew in this very moment: then an element has no place yet)
+    let [box, tabs] = [await bar.boundingBox(), await page.locator('.tabbar .tab-start').boundingBox()];
+    await until('Leiste und Reiter haben ihren Platz', async () => {
+      [box, tabs] = [await bar.boundingBox(), await page.locator('.tabbar .tab-start').boundingBox()];
+      return box !== null && tabs !== null;
+    });
+    if (!box || !tabs) throw new Error('Leiste oder Reiter fehlen');
     assert.ok(box.y + box.height <= tabs.y + 1, 'über den Reitern');
     const last = (await page.locator('main > :not(nav)').last().boundingBox())!;
     assert.ok(last.y + last.height <= box.y, `das Ende der Seite steht über der Leiste (${last.y + last.height} / ${box.y})`);
@@ -4022,9 +4027,18 @@ console.log('\n=== Live-Aktualisierung ===');
   // in the background it does not read (the bot is off); back on the screen it reads at once
   // (the reading just ended: the time shown is that of its end)
   await page.evaluate(() => (window as any).aeroApp.onPause());
-  const postsPaused = await page.evaluate(() => (window as any).__posts as number);
+  // (a search for positions that was under way comes to its end, a question every half second: that is no new reading)
+  const posts = () => page.evaluate(() => (window as any).__posts as number);
+  let postsPaused = await posts();
+  const giveUp = Date.now() + 45_000;
+  for (let quiet = 0; quiet < 3 && Date.now() < giveUp; ) {
+    await sleep(1000);
+    const now = await posts();
+    quiet = now === postsPaused ? quiet + 1 : 0;
+    postsPaused = now;
+  }
   await sleep(17_000);
-  assert.equal(await page.evaluate(() => (window as any).__posts as number), postsPaused, 'im Hintergrund keine Abfragen');
+  assert.equal(await posts(), postsPaused, 'im Hintergrund keine Abfragen');
   const before = await stand();
   await page.evaluate(() => (window as any).aeroApp.onResume());
   await until('gleich nach dem Öffnen gelesen', async () => (await stand()) !== before, 8);

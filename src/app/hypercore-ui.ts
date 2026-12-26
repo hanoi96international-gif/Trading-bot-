@@ -158,6 +158,7 @@ export class HyperCoreView {
   private loading = false;
   private market?: CoreMarket;
   private marketAt?: number;
+  private marketFailedAt?: number;
   private marketLoading?: Promise<CoreMarket>;
   /** HYPE of the wallet on HyperEVM (wei). */
   private evmHype?: bigint;
@@ -232,12 +233,24 @@ export class HyperCoreView {
       .then((body) => {
         this.market = parseSpotMarket(body);
         this.marketAt = Date.now();
+        this.marketFailedAt = undefined;
         return this.market;
+      })
+      .catch((error) => {
+        this.marketFailedAt = Date.now();
+        throw error;
       })
       .finally(() => {
         this.marketLoading = undefined;
       });
     return this.marketLoading;
+  }
+
+  /** A card shows the market: read it once, after a failure not with every drawing. */
+  private askMarket(done: () => void): void {
+    if (!this.supported || this.market || this.marketLoading) return;
+    if (this.marketFailedAt !== undefined && Date.now() - this.marketFailedAt < RETRY_AFTER_MS) return;
+    void this.loadMarket().then(done, () => undefined);
   }
 
   /** Reads the balances on HyperCore (and HYPE on HyperEVM) unless they are younger than `maxAgeMs`. */
@@ -614,7 +627,7 @@ export class HyperCoreView {
   bridgeCard(): HTMLElement {
     this.wantMarket = true;
     this.refresh();
-    if (this.supported && !this.market && !this.marketLoading) void this.loadMarket().then(() => this.refresh(0), () => undefined);
+    this.askMarket(() => this.refresh(0));
     const evm = [...this.evmBalances.entries()].map(([index, wei]) => `${index}:${wei}`).join(',');
     const key = JSON.stringify([this.version, this.bridgeMessage, this.evmHype?.toString(), evm, this.balancesAt, this.marketAt]);
     if (this.bridgeElement?.key !== key) this.bridgeElement = { key, element: this.buildBridgeCard() };
@@ -1003,7 +1016,7 @@ export class HyperCoreView {
 
   swapCard(): HTMLElement {
     this.refresh();
-    if (this.supported && !this.market && !this.marketLoading && this.balances?.length) void this.loadMarket().then(() => this.bump(), () => undefined);
+    if (this.balances?.length) this.askMarket(() => this.bump());
     const key = JSON.stringify([this.version, this.swapMessage, this.quoting, this.plan?.at, this.balancesAt, this.marketAt]);
     if (this.swapElement?.key !== key) this.swapElement = { key, element: this.buildSwapCard() };
     return this.swapElement.element;

@@ -61,6 +61,10 @@ afterEach(() => {
 });
 
 interface World {
+  /** The page: drawn when something changed. */
+  changed?: () => void;
+  /** The token balances get no answer. */
+  balancesFail?: boolean;
   /** The trader played by the test. */
   hooksTrader: Trader;
   followed: [string, string][];
@@ -234,7 +238,10 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
   const coder = AbiCoder.defaultAbiCoder();
   const provider = {
     // balanceOf of the tokens
-    call: async (tx: { to: string }) => coder.encode(['uint256'], [world.balances.get(tx.to.toLowerCase()) ?? 0n]),
+    call: async (tx: { to: string }) => {
+      if (world.balancesFail) throw new Error('keine Antwort');
+      return coder.encode(['uint256'], [world.balances.get(tx.to.toLowerCase()) ?? 0n]);
+    },
     getBalance: async () => world.balances.get('native') ?? 0n,
     getBlock: async () => ({ baseFeePerGas: parseUnits('0.01', 'gwei') }),
     // the wallet's nonce: mined, and with the transactions still open
@@ -462,7 +469,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     refreshFinder: () => undefined,
     notify: (title, text) => world.messages.push(`${title}: ${text}`),
     saveSettings: () => undefined,
-    changed: () => undefined,
+    changed: () => world.changed?.(),
     // Hyperliquid's candleSnapshot: the candles of the world in the asked time span
     requester: async (request) => {
       world.api.push(request);
@@ -3931,6 +3938,46 @@ test('bot runner: the portfolio trader keeps its free money in the stablecoin ch
   paper.daily.set('ETH', dailyTo(500, 3000, -0.003));
   await paper.runner.run();
   assert.equal(paper.runner.walletReserved('8453', USDC, 6).amount, 0n);
+});
+
+test('bot runner: the free money of a portfolio trader is worked out once a minute for the page, never in a circle', async () => {
+  const world = makeWorld([portfolioBot({ parkCash: false, source: { chainId: '8453', token: USDC, symbol: 'USDC' } })]);
+  world.daily.set('ETH', dailyTo(500, 3000, -0.003));
+  await world.runner.run();
+  // the page asks at every drawing, and is drawn whenever something changed
+  let drawn = 0;
+  const draw = () => {
+    if (++drawn < 100) world.runner.walletReserved('8453', USDC, 6);
+  };
+  world.changed = draw;
+  const settled = async () => {
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+    const count = drawn;
+    drawn = 0;
+    return count;
+  };
+  draw();
+  assert.equal(await settled(), 1, 'just worked out');
+  // the bot rests for minutes: its last pass counts no longer (up to 2.1.1 this went round without end)
+  for (let i = 0; i < 3; i++) {
+    now += 61_000;
+    draw();
+    assert.equal(await settled(), 2, 'asked once, drawn once more');
+    assert.equal(world.runner.portfolioWallet('bot-portfolio-1')!.at, now);
+  }
+  // the wallet does not answer: asked again after a while, not with every drawing
+  now += 61_000;
+  world.balancesFail = true;
+  draw();
+  assert.equal(await settled(), 2);
+  draw();
+  assert.equal(await settled(), 1, 'not yet');
+  assert.equal(world.runner.walletReserved('8453', USDC, 6).amount, parseUnits('500', 6), 'the last amount stays');
+  world.balancesFail = false;
+  now += 16_000;
+  draw();
+  assert.equal(await settled(), 2);
+  assert.equal(world.runner.portfolioWallet('bot-portfolio-1')!.at, now);
 });
 
 test('bot runner: with a source the portfolio trader pays only with its own money, never with other stablecoins of the wallet', async () => {

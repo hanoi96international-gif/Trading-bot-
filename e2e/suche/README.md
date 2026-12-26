@@ -15,6 +15,7 @@ cp e2e/suche/auftraege/normal.job.ts e2e/suche/laeuft/                          
 | `schmal` | dasselbe auf 344 Punkten |
 | `stoerung` | dasselbe, ein Drittel aller Antworten spät, leer, abgeschnitten, durchlöchert oder abgelehnt; danach darf nichts offen bleiben |
 | `speicher` | jeder gespeicherte Eintrag auf neun Arten beschädigt: Die App muss starten, der Tresor unverändert bleiben (`TEIL=1/2` und `2/2` auf zwei Kopien) |
+| `kreis` | Seiten, die sich im Kreis neu zeichnen: Die Uhr geht vor (2 min, 25 min, 3 h), einmal mit Netz, einmal ohne, einmal mit lauter Ablehnungen (knapp 1 h) |
 | `leck` | Speicher, Elemente und Lauscher über Hunderte Reiterwechsel, Fenster und Durchläufe |
 | `profil` | womit die ersten Sekunden vergehen, normal und wenn alle Verträge fehlen |
 
