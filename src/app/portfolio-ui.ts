@@ -30,10 +30,12 @@ import {
   trendText,
 } from '../trading/portfolio.ts';
 import { PORTFOLIO_CASH_MIN_USD, signedPercent, whenText } from './bot-runner.ts';
+import { closeText, portfolioPlan } from './bot-plan.ts';
 import { curveChart } from './curve-chart.ts';
 import { type Child, compactUsd, h, num, numInput, parseNumber } from './dom.ts';
 import { icon } from './icons.ts';
 import { chainLogoUrl, inlineLogo } from './logos.ts';
+import { planBox, planTime } from './plan-ui.ts';
 import type { TraderViewHooks } from './trader-ui.ts';
 
 /** Everything of the portfolio trader below the common part of its card. */
@@ -46,6 +48,7 @@ export function portfolioBlock(bot: PortfolioBot, state: BotState, hooks: Trader
       h('div', { class: 'actions' }, h('button', { type: 'button', class: 'secondary', onclick: () => resumeDialog(bot, hooks) }, book.paper ? 'Wieder starten' : 'Echtes Geld wieder erlauben')),
     );
   }
+  parts.push(planBox(portfolioPlan(bot, state, planTime(state)), bot.enabled));
   parts.push(capitalBox(bot, state, hooks));
   parts.push(riskBox(bot, state, hooks));
   const perps = bot.venue === 'perps';
@@ -762,7 +765,7 @@ function coinTable(bot: PortfolioBot, state: BotState, hooks: TraderViewHooks): 
       : book?.noData?.includes(coin)
         ? 'Hyperliquid hat für diesen Coin keine Tageskerzen: der Bot kann ihn nicht handeln. Am besten aus der Liste nehmen.'
         : days !== undefined
-          ? `Erst ${days} Tage Kursdaten: er zählt ab ${MIN_DAYS} Tagen (für den 50-Tage-Schnitt und etwas Vorlauf).`
+          ? `Erst ${days} Tage Kursdaten: er zählt ab ${MIN_DAYS} Tagen (für den ersten Durchschnitt und etwas Vorlauf).`
           : undefined;
     const blocked = book?.blocked?.[coin] ?? why;
     const trend = signal ? `${signal.up}/${signal.of}` : '–';
@@ -795,6 +798,7 @@ function coinTable(bot: PortfolioBot, state: BotState, hooks: TraderViewHooks): 
           holding ? h('span', { class: 'portfolio-chain' }, inlineLogo(chainLogoUrl(holding.chainId)), chainLabel(holding.chainId)) : null,
         ),
       ),
+      signal?.next !== undefined ? h('p', { class: 'small muted portfolio-next' }, `${signal.up === 0 ? 'Kauft' : 'Kauft mehr'}, wenn ein Tag ${closeText('above', signal.next, signal.close)} schließt.`) : null,
       blocked ? h('p', { class: 'small warning portfolio-blocked' }, blocked) : null,
       signal?.analysis ? analysisBox(bot, signal, signal.analysis, hooks) : null,
     );

@@ -36,6 +36,7 @@ import {
   runCycle,
   stakeOf,
 } from './cycle.ts';
+import { closeForAverages, closeToLose } from './portfolio.ts';
 import { accAdd, accMerge, emptyAcc, deflatedSharpe, kelly, psr, summary, type Acc, type Summary } from './stats.ts';
 
 /** Forgetting per trade (a trade 140 trades ago counts half). */
@@ -109,6 +110,14 @@ export interface LearnerPosition {
   weight?: number;
 }
 
+/** A daily close the bot waits for, and the newest close it is measured from. */
+export type AwaitedClose = [at: number, close: number];
+export interface CyclePlan {
+  /** What is missing for a buy (nothing: the trends allow it), and what ends a trade. */
+  buy: { coin?: AwaitedClose; market?: AwaitedClose };
+  sell: { coin?: AwaitedClose; market?: AwaitedClose };
+}
+
 /** What the learning trader knows when it goes by the market cycle. */
 export interface CycleState {
   rule: CycleRule;
@@ -118,6 +127,8 @@ export interface CycleState {
   vol?: number;
   /** What it decided after the newest candle, in words (the card shows it until the next one). */
   why?: string;
+  /** Its plan: the daily closes of the coin and of Bitcoin above which it buys, and those below which it sells. */
+  plan?: CyclePlan;
   /** Losing trades of the book by their cause: how many, and the sum of their results. */
   mistakes: Partial<Record<MistakeKind, [count: number, sum: number]>>;
   wins: [count: number, sum: number];
@@ -132,6 +143,8 @@ export interface CycleState {
 /** What the bot runner brings for the market cycle: Bitcoin's trend by day, the shared knowledge and the tried remedies. */
 export interface CycleInput {
   market: ReadonlyMap<number, number>;
+  /** Bitcoin's daily closes, for the plan. */
+  btc?: ArrayLike<number>;
   knowledge: Knowledge;
   remedies: Partial<Record<Lesson['kind'], Omit<Lesson, 'count'>>>;
 }
@@ -805,6 +818,8 @@ export function closePosition(state: LearnerState, price: number, reason: string
   state.trades = [trade, ...state.trades].slice(0, KEPT_TRADES);
   state.bookTrades++;
   if (now >= state.bornAt) state.ownTrades++;
+  // (what it said after the last close was "holds")
+  if (state.cycle && (reason === 'stop' || reason === 'trail')) state.cycle.why = 'Nach dem Notstopp wartet er auf den nächsten Tagesschluss und prüft den Trend neu.';
   // a loss with real money that takes the book too far below its peak stops the real money (kill switch)
   const drawdown = currentDrawdown(state);
   if (trade.live && drawdown > opts.maxDrawdown && !state.halted) {
@@ -1025,7 +1040,11 @@ function learnCycle(state: LearnerState, candles: readonly Candle[], input: Cycl
   const n = candles.length;
   if (n < CYCLE_MIN_DAYS) return { action: 'none', why: `Erst ${n} Tageskerzen da, der Zyklus braucht ${CYCLE_MIN_DAYS}.` };
   const last = candles[n - 1]!;
-  if (last.t <= state.evaluated) return { action: 'none', why: 'Keine neue Kerze.' };
+  if (last.t <= state.evaluated) {
+    // (a bot from before the app said what it waits for)
+    if (state.cycle && !state.cycle.plan) state.cycle.plan = planOf(state.cycle, cycleSeries(candles), input);
+    return { action: 'none', why: 'Keine neue Kerze.' };
+  }
   const cycle = (state.cycle ??= newCycle());
   const series = cycleSeries(candles);
   studyTrades(state, cycle, series);
@@ -1049,7 +1068,23 @@ function learnCycle(state: LearnerState, candles: readonly Candle[], input: Cycl
   cycle.experience = phase && experienceOf(input.knowledge, phase);
   const decision = exit ?? decideCycle(state, cycle, series, n - 1);
   cycle.why = decision.why;
+  cycle.plan = planOf(cycle, series, input);
   return decision;
+}
+
+/** What the bot waits for: the closes that let it buy, and those that make it sell. */
+function planOf(cycle: CycleState, series: CycleSeries, input: CycleInput): CyclePlan | undefined {
+  if (!cycle.phase) return undefined;
+  const awaited = (closes: ArrayLike<number>, at: number | undefined): AwaitedClose | undefined => (at === undefined ? undefined : [round(at), closes[closes.length - 1]!]);
+  const pair = (coin: number | undefined, market: number | undefined): CyclePlan['buy'] => ({
+    ...(coin !== undefined ? { coin: awaited(series.c, coin)! } : {}),
+    ...(market !== undefined ? { market: awaited(input.btc!, market)! } : {}),
+  });
+  const btc = input.btc?.length ? input.btc : undefined;
+  return {
+    buy: pair(closeForAverages(series.c, cycle.rule.enter), btc && closeForAverages(btc, 2)),
+    sell: pair(closeToLose(series.c, 1), btc && closeToLose(btc, cycle.rule.marketExit)),
+  };
 }
 
 function decideCycle(state: LearnerState, cycle: CycleState, series: CycleSeries, i: number): Decision {
@@ -1142,6 +1177,7 @@ function replayCycle(candles: readonly Candle[], opts: StepOptions, input: Cycle
   cycle.vol = Number.isFinite(series.vol[n - 1]!) ? round(series.vol[n - 1]!) : undefined;
   cycle.experience = phase && experienceOf(input.knowledge, phase);
   cycle.why = decideCycle(state, cycle, series, n - 1).why;
+  cycle.plan = planOf(cycle, series, input);
   const from = Math.max(0, series.t.indexOf(first));
   state.replay = {
     from: first,

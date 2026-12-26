@@ -4706,6 +4706,33 @@ console.log('\n=== Vaults: finden, einzahlen, „Meine Vaults“, abheben ===');
   await (await (vault.connect(d.deployer) as Contract).setLock(0)).wait();
   ok('Sperrfrist: vor dem Einzahlen gewarnt, Abheben in der Frist mit Uhrzeit abgelehnt, danach 50 USDC abgehoben');
 
+  // a vault that keeps a part of the money: said in large before an amount is typed, again before sending, and on the way out
+  await (await (vault.connect(d.deployer) as Contract).setFees(30, 120)).wait();
+  await finder.locator('li.vault', { hasText: 'Steakhouse USDC' }).locator('.vault-deposit').click();
+  dialog = page.locator('.dialog', { hasText: 'Einzahlen · Steakhouse USDC' });
+  const costBox = dialog.locator('.vault-cost');
+  await costBox.waitFor();
+  const plainText = async (where: Locator) => (await where.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+  assert.match(await plainText(costBox), /1,5 %\s+Kosten, einmal rein und wieder raus\s+Der Vault behält 0,3 % beim Einzahlen und 1,2 % beim Abheben\.\s+Beim jetzigen APY ist das erst nach etwa \d+ (Tagen|Monaten) wieder verdient\./);
+  await dialog.getByLabel('Betrag', { exact: true }).fill('100');
+  await shot('29c-vault-kosten');
+  await dialog.getByRole('button', { name: 'Weiter' }).click();
+  const costly = page.locator('.dialog', { hasText: 'In den Vault einzahlen?' });
+  await costly.waitFor();
+  assert.match(await plainText(costly), /Kosten des Vaults: 0,3 % beim Einzahlen und 1,2 % beim Abheben\. Einmal rein und wieder raus behält er davon etwa 1,49\d* USDC \(≈ 1,\d+ \$\)\./);
+  await costly.getByRole('button', { name: 'Abbrechen' }).click();
+  await mine.getByRole('button', { name: 'Abheben' }).click();
+  dialog = page.locator('.dialog', { hasText: 'Abheben · Steakhouse USDC' });
+  await dialog.locator('label.switch', { hasText: 'Alles abheben' }).click();
+  await dialog.getByLabel('Betrag', { exact: true }).fill('50');
+  await dialog.getByRole('button', { name: 'Weiter' }).click();
+  const paying = page.locator('.dialog', { hasText: 'Aus dem Vault abheben?' });
+  await paying.waitFor();
+  assert.match(await plainText(paying), /Der Vault behält beim Abheben 1,2 %: etwa 0,60\d* USDC \(≈ [\d,]+ \$\) zusätzlich\./);
+  await paying.getByRole('button', { name: 'Abbrechen' }).click();
+  await (await (vault.connect(d.deployer) as Contract).setFees(0, 0)).wait();
+  ok('Kosten eines Vaults (0,3 % rein, 1,2 % raus): groß im Formular mit der Zeit, bis sie verdient sind, als Betrag vor dem Senden und beim Abheben');
+
   await page.locator('.segmented.finder-modes').getByRole('button', { name: /Pools/ }).click();
 }
 
@@ -6658,6 +6685,13 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     assert.ok(new Set(apiCalls.filter((call) => /"interval":"1d"/.test(call.body)).map((call) => /"coin":"(\w+)"/.exec(call.body)![1])).size >= 12, 'Lernrunde über zwölf Coins');
     await traderCard.locator('details', { hasText: 'Was er über Marktphasen weiß' }).first().locator('summary').click();
     assert.equal(await traderCard.locator('.cycle-cell').count(), 16);
+    // the plan at the top: what it does now, and at which closes it buys or sells
+    const planText = (await traderCard.locator('.bot-plan').innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    assert.match(planText, /Plan\s+(Abwarten|Dabei): /i, planText);
+    assert.match(planText, learner.position ? /Verkauft/ : /Kauft[^\n]*\n+\s*\S+ über etwa|Kauft nach dem nächsten/, planText);
+    assert.match(planText, /Einmal am Tag nach dem Tagesschluss/, planText);
+    await scrollTo(traderCard);
+    await shot('38r-lern-trader-plan');
     await scrollTo(traderCard.locator('.cycle-phase'));
     await shot('38o-lern-trader-zyklus');
     await scrollTo(traderCard.locator('.cycle-mistakes'));
@@ -6756,6 +6790,10 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     for (const part of ['auf dem Papier', 'Gerechnet mit', 'Wert jetzt', 'APR', 'Zinsen bisher']) assert.ok(paperBox.toLowerCase().includes(part.toLowerCase()), `${part}: ${paperBox}`);
     assert.equal(await pfCard.getByRole('button', { name: 'Zinsen ausschalten' }).count(), 1);
     assert.match((await pfCard.locator('.portfolio-cash-review').innerText()).replace(/[\u00a0\u202f]/g, ' '), /Zinsen auf das freie Geld: [+−][\d.,]+ % statt/);
+    const pfPlan = (await pfCard.locator('.bot-plan').innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    assert.match(pfPlan, /Plan\s+(Abwarten|Meist abwarten|Dabei sein): /i, pfPlan);
+    assert.match(pfPlan, /freies Geld verzinst er auf dem Papier mit [\d,]+ % im Jahr/, pfPlan);
+    assert.match(pfPlan, /Einmal am Tag nach dem Tagesschluss, nächstes Mal /, pfPlan);
     await scrollTo(pfCard);
     await shot('38d-portfolio-trader');
     // the coin's chart analysis, folded under its row

@@ -22,6 +22,7 @@ import type { TxWatch } from '../src/app/tx.ts';
 import { HalfwayError, type SwapPlan, type SwapWatch, TradeError, type Trader } from '../src/app/trader.ts';
 import type { VaultInfo } from '../src/app/vault-trader.ts';
 import type { WalletHome } from '../src/app/wallet-home.ts';
+import { portfolioPlan, traderPlan } from '../src/app/bot-plan.ts';
 import type { WalletHistory, WalletTx } from '../src/app/wallet-history.ts';
 import type { Candle } from '../src/trading/candles.ts';
 import { type EnterDecision, type LearnerState, LIVE_LEVEL, closePosition, newLearner, openPosition, serializeLearner } from '../src/trading/learner.ts';
@@ -2658,6 +2659,14 @@ test('Lern-Trader nach Marktzyklen: im Abwärtstrend sagt die Karte, worauf er w
   await world.runner.run();
   const waits = /^\w+ · Wartet: Der Coin liegt über 0 von 3 Schnitten, gekauft wird ab 2\.$/;
   assert.match(world.runner.state('bot-trader-1').note!, waits);
+  // the plan: the closes of the coin and of Bitcoin that let it buy, both above the last ones
+  const learner = world.runner.learner('bot-trader-1')!;
+  const { buy } = learner.cycle!.plan!;
+  assert.ok(buy.coin![0] > buy.coin![1] && buy.market![0] > buy.market![1], JSON.stringify(buy));
+  const plan = traderPlan(learner, 'WETH', 3000, 'morgen 01:01')!;
+  assert.equal(plan.now, 'Abwarten: WETH und Bitcoin sind im Abwärtstrend, das Geld bleibt in Dollar.');
+  assert.match(plan.lines.find((line) => line.label === 'Kauft, wenn ein Tag so schließt')!.items[0]!, /^WETH über etwa [\d.]+ \$ \(\+[\d,]+ %\), und Bitcoin über etwa /);
+  assert.match(plan.lines.find((line) => line.label === 'Rechnet')!.items.join(' '), /nächstes Mal morgen 01:01\. Im Rückblick etwa \d+ Käufe und Verkäufe im Jahr/);
   now += 5 * 60_000;
   await world.runner.checkNow('bot-trader-1');
   assert.match(world.runner.state('bot-trader-1').note!, waits);
@@ -3212,6 +3221,53 @@ test('bot runner: the yield optimizer leaves the free money of a portfolio trade
   assert.equal(world.balances.get(USDC.toLowerCase()), parseUnits('500', 6));
 });
 
+test('Portfolio-Trader: Der Plan nennt die nächsten Käufe und Verkäufe mit Kurs, und was zu klein ist, steht dabei', async () => {
+  const world = makeWorld([portfolioBot({ mode: 'test', budgetUsd: 1000, coins: ['BTC', 'ETH'] })]);
+  world.daily.set('ETH', dailyTo(500, 3000, -0.003));
+  world.daily.set('BTC', dailyTo(500, 60_000, 0.003));
+  await world.runner.run();
+  const state = world.runner.state('bot-portfolio-1');
+  const bot = world.runner.find('bot-portfolio-1') as PortfolioBot;
+  const plan = portfolioPlan(bot, state, 'morgen 01:01')!;
+  const line = (label: string) => plan.lines.find((entry) => entry.label.startsWith(label))?.items.join('|') ?? '';
+  assert.match(plan.now, /^Meist abwarten: 1 von 2 Coins sind im Abwärtstrend/);
+  // ETH below all three averages: a third of its share from the first one on
+  assert.match(line('Kauft'), /^ETH über etwa 3\.\d+ \$ \(\+[\d,]+ %\): für \d+ \$$/);
+  assert.match(line('Verkauft'), /^BTC unter etwa 5\d\.\d+ \$ \(−[\d,]+ %\): einen Teil$/);
+  assert.match(line('Bis dahin'), /\$ liegen in Dollar ohne Zinsen/);
+  // from there on it buys: the day after closes a little above the level of the plan
+  const eth = state.portfolio!.signals!.find((signal) => signal.coin === 'ETH')!;
+  assert.equal(eth.up, 0);
+  for (const [factor, up] of [[0.999, 0], [1.001, 1]] as const) {
+    const again = makeWorld([portfolioBot({ mode: 'test', budgetUsd: 1000, coins: ['BTC', 'ETH'] })]);
+    again.daily.set('BTC', world.daily.get('BTC')!);
+    const rows = world.daily.get('ETH')!;
+    const c = eth.next! * factor;
+    again.daily.set('ETH', [...rows, { t: rows.at(-1)!.t + DAY, o: c, h: c, l: c, c, v: 1 }]);
+    now = START + DAY;
+    await again.runner.run();
+    const signal = again.runner.state('bot-portfolio-1').portfolio!.signals!.find((entry) => entry.coin === 'ETH')!;
+    assert.equal(signal.up, up, `${factor}`);
+    now = START;
+  }
+
+  // a budget too small for the coin's part: the note says why nothing is bought
+  const small = makeWorld([portfolioBot({ mode: 'test', budgetUsd: 9, coins: ['BTC'] })]);
+  small.daily.set('BTC', dailyTo(500, 60_000, 0.003));
+  await small.runner.run();
+  assert.match(small.runner.state('bot-portfolio-1').note!, /noch nichts gekauft · Regel will 1 von 1 Coin · BTC ausgelassen: Anteil unter 10,00 \$/);
+
+  // signals from before 2.1.1 without a plan: worked out at the next look, not only after the next close
+  for (const signal of state.portfolio!.signals!) {
+    delete signal.next;
+    delete signal.lose;
+  }
+  state.retryAt = undefined;
+  now += 60_000;
+  await world.runner.run();
+  assert.ok(world.runner.state('bot-portfolio-1').portfolio!.signals!.every((signal) => signal.next !== undefined || signal.lose !== undefined));
+});
+
 test('bot runner: no bot puts money into a vault that keeps a part of it, and more never follows into one it lies in', async () => {
   const yieldBot = { id: 'bot-yield-1', kind: 'yield', enabled: true, mode: 'auto', chainId: '8453', token: USDC, keep: '0', minAdvantage: 1, minTvlUsd: 1_000_000, withRewards: false, maxTradeUsd: 5000, maxDayUsd: 10000, slippagePercent: 0.5, createdAt: START } as BotSettings;
   const vault = { id: 'vault-steak', name: 'Steak USDC', protocol: 'Morpho', project: 'morpho-blue', chainId: '8453', asset: USDC, assetSymbol: 'USDC', group: 'stable', tvlUsd: 20_000_000, apy: 5, apyBase: 5, apyMean30d: 5, days: 300, deposit: true };
@@ -3227,6 +3283,19 @@ test('bot runner: no bot puts money into a vault that keeps a part of it, and mo
     assert.ok(state.skip?.['vault-steak'], bot.kind);
     assert.match(JSON.stringify(world.log), /übersprungen: Der Vault behält 0,3\s% beim Einzahlen und 1,2\s% beim Abheben, das ist erst nach etwa 4 Monaten verdient/, bot.kind);
   }
+
+  // on paper it does not earn the rate of a vault it would leave alone; after the day the vault is looked at again
+  const paper = makeWorld([portfolioBot({ mode: 'test', parkCash: true })]);
+  paper.finderVaults = [vault];
+  paper.vaultCost = dear;
+  paper.daily.set('ETH', dailyTo(500, 3000, -0.003));
+  await paper.runner.run();
+  assert.equal(paper.runner.state('bot-portfolio-1').portfolio!.cash, undefined);
+  paper.vaultCost = undefined;
+  now += DAY + 60_000;
+  await paper.runner.run();
+  assert.equal(paper.runner.state('bot-portfolio-1').portfolio!.cash?.apy, 5, 'die Frist ist vorbei');
+  now = START;
 
   // the money lies there already (the app did not know the fee before): it stays, nothing more goes in
   const world = makeWorld([yieldBot]);

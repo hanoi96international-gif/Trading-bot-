@@ -10,6 +10,8 @@ import { type BotRunner, signedPercent } from './bot-runner.ts';
 import { curveChart } from './curve-chart.ts';
 import { type Child, h, num, numInput, parseNumber, relative } from './dom.ts';
 import { MISTAKE_NAMES, cycleMeasuredNote, mistakesBox, phaseBox, phaseMap, switchBox, usesCycle } from './cycle-ui.ts';
+import { traderPlan } from './bot-plan.ts';
+import { planBox, planTime } from './plan-ui.ts';
 import { icon } from './icons.ts';
 import type { WalletToken } from './wallet-home.ts';
 
@@ -40,6 +42,7 @@ export function traderBlock(bot: TraderBot, state: BotState, learner: LearnerSta
   const symbol = tokenLabel(bot, bot.token);
   const cycle = bot.method === 'cycle';
   const parts: Child[] = [
+    planBox(traderPlan(learner, symbol, state.lastPrice, planTime(state)), bot.enabled),
     cycle ? null : switchBox(() => switchToCycle(bot, hooks)),
     roadToGlory(bot, learner),
     cycle ? cycleMeasuredNote() : measuredNote(),

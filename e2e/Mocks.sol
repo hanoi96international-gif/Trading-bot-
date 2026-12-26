@@ -197,6 +197,15 @@ contract MockVault is ERC20 {
     lockSeconds = seconds_;
   }
 
+  /** What the vault keeps of a deposit and of a withdrawal (hundredths of a percent), as some vaults of IPOR Fusion do. */
+  uint256 public feeIn;
+  uint256 public feeOut;
+
+  function setFees(uint256 in_, uint256 out_) external {
+    feeIn = in_;
+    feeOut = out_;
+  }
+
   /** Like IPOR Fusion: the access manager names the delay; here the vault is its own. */
   function authority() external view returns (address) {
     return address(this);
@@ -240,12 +249,12 @@ contract MockVault is ERC20 {
     return supply == 0 ? shares : (shares * totalAssets()) / supply;
   }
 
-  function previewDeposit(uint256 assets) external view returns (uint256) {
-    return convertToShares(assets);
+  function previewDeposit(uint256 assets) public view returns (uint256) {
+    return (convertToShares(assets) * (10000 - feeIn)) / 10000;
   }
 
-  function previewRedeem(uint256 shares) external view returns (uint256) {
-    return convertToAssets(shares);
+  function previewRedeem(uint256 shares) public view returns (uint256) {
+    return (convertToAssets(shares) * (10000 - feeOut)) / 10000;
   }
 
   function maxDeposit(address) external pure returns (uint256) {
@@ -257,11 +266,11 @@ contract MockVault is ERC20 {
   }
 
   function maxWithdraw(address owner) external view returns (uint256) {
-    return convertToAssets(balanceOf(owner));
+    return previewRedeem(balanceOf(owner));
   }
 
   function deposit(uint256 assets, address receiver) external returns (uint256 shares) {
-    shares = convertToShares(assets);
+    shares = previewDeposit(assets);
     require(token.transferFrom(msg.sender, address(this), assets), 'transfer');
     _mint(receiver, shares);
     if (lockSeconds > 0) lockedUntil[receiver] = block.timestamp + lockSeconds;
@@ -270,7 +279,7 @@ contract MockVault is ERC20 {
   function redeem(uint256 shares, address receiver, address owner) external returns (uint256 assets) {
     require(owner == msg.sender, 'owner');
     checkLock(owner);
-    assets = convertToAssets(shares);
+    assets = previewRedeem(shares);
     _burn(owner, shares);
     require(token.transfer(receiver, assets), 'transfer');
   }
@@ -278,7 +287,7 @@ contract MockVault is ERC20 {
   function withdraw(uint256 assets, address receiver, address owner) external returns (uint256 shares) {
     require(owner == msg.sender, 'owner');
     checkLock(owner);
-    shares = (assets * totalSupply() + totalAssets() - 1) / totalAssets();
+    shares = (((assets * totalSupply() + totalAssets() - 1) / totalAssets()) * 10000 + 9999 - feeOut) / (10000 - feeOut);
     _burn(owner, shares);
     require(token.transfer(receiver, assets), 'transfer');
   }

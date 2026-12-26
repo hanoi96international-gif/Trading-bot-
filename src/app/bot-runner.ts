@@ -3670,7 +3670,9 @@ export class BotRunner {
     let decision: Decision | undefined;
     let candleProblem: string | undefined;
     let lastClose: number | undefined;
-    if (!learner || ctx.force || (state.nextAt ?? 0) <= now) {
+    // (a bot from before 2.1.1 has no plan to show yet: it does not wait for the next close to make one)
+    const unplanned = Boolean(learner?.cycle?.phase && !learner.cycle.plan);
+    if (!learner || ctx.force || unplanned || (state.nextAt ?? 0) <= now) {
       const tfMs = TIMEFRAME_MS[bot.timeframe];
       const closeAt = Math.floor(now / tfMs) * tfMs;
       try {
@@ -3983,7 +3985,8 @@ export class BotRunner {
    * since brought is added, and the remedies for the known mistakes are tried anew.
    */
   private async cycleInput(bot: TraderBot, newest: number, now: number): Promise<CycleInput> {
-    const market = marketTrend(cycleSeries(await this.bitcoinDays(newest, now)));
+    const bitcoin = cycleSeries(await this.bitcoinDays(newest, now));
+    const market = marketTrend(bitcoin);
     const shared = (this.cycle ??= this.storedCycle());
     if (now - shared.at >= CYCLE_ROUND_MS && now - shared.triedAt >= CYCLE_RETRY_MS) {
       shared.triedAt = now;
@@ -4009,7 +4012,7 @@ export class BotRunner {
       }
       this.hooks.storage.set(CYCLE_KEY, JSON.stringify(shared));
     }
-    return { market, knowledge: shared.knowledge, remedies: shared.remedies };
+    return { market, btc: bitcoin.c, knowledge: shared.knowledge, remedies: shared.remedies };
   }
 
   /** The knowledge about the market's phases, for the cards. */
@@ -4150,7 +4153,7 @@ export class BotRunner {
     if (book.paper !== paper) this.portfolioModeChanged(bot, state, book, paper, now);
     if (book.rule !== PORTFOLIO_RULE) this.portfolioRuleChanged(bot, state, book, now);
     this.portfolioReviewDue(state, book, now);
-    if ((!book.signals || (ctx.force && !ctx.confirmed) || (state.nextAt ?? 0) <= now) && !(await this.portfolioDay(bot, state, book, now))) return;
+    if ((!book.signals || unplanned(book.signals) || (ctx.force && !ctx.confirmed) || (state.nextAt ?? 0) <= now) && !(await this.portfolioDay(bot, state, book, now))) return;
     const signals = book.signals ?? [];
     if (!signals.length) {
       if (book.noData?.length === bot.coins.length) throw new BotSkip(`Hyperliquid liefert für ${book.noData.join(', ')} keine Tageskerzen: der Bot kann ${book.noData.length === 1 ? 'ihn' : 'sie'} nicht handeln.`);
@@ -4166,7 +4169,7 @@ export class BotRunner {
       const kept = book.holdings[coin];
       if (kept) values.set(coin, toNumber(BigInt(kept.amount), kept.decimals) * (kept.price ?? 0));
     }
-    if (book.paper) this.paperInterest(bot, state, book, now);
+    if (book.paper) await this.paperInterest(bot, state, book, now);
     else if (book.cash) await this.readCash(bot, state, book, now);
     const capital = portfolioCapital(bot, state);
     const invested = [...values.values()].reduce((sum, value) => sum + value, 0);
@@ -4284,7 +4287,7 @@ export class BotRunner {
     if (book.paper !== paper) this.portfolioModeChanged(bot, state, book, paper, now);
     if (book.rule !== PORTFOLIO_RULE) this.portfolioRuleChanged(bot, state, book, now);
     this.portfolioReviewDue(state, book, now);
-    if ((!book.signals || (ctx.force && !ctx.confirmed) || (state.nextAt ?? 0) <= now) && !(await this.portfolioDay(bot, state, book, now))) return;
+    if ((!book.signals || unplanned(book.signals) || (ctx.force && !ctx.confirmed) || (state.nextAt ?? 0) <= now) && !(await this.portfolioDay(bot, state, book, now))) return;
     const signals = book.signals ?? [];
     if (!signals.length) throw new BotSkip('Noch keine Kursdaten der Coins: der Bot versucht es in 5 Minuten wieder.');
     const market = parsePerpMarket(await this.coreInfo({ type: 'metaAndAssetCtxs' }));
@@ -5824,7 +5827,7 @@ export class BotRunner {
           (token === undefined || vault.asset?.toLowerCase() === token.toLowerCase()) &&
           vault.tvlUsd >= PORTFOLIO_CASH_MIN_TVL &&
           (vault.days === undefined || vault.days >= YIELD_MIN_DAYS) &&
-          !state.skip?.[vault.id],
+          (state.skip?.[vault.id] ?? 0) <= Date.now(),
       )
       .map((vault) => ({ ...vault, counted: countedApy(vault, false) }))
       .filter((vault) => vault.counted > 0)
@@ -5838,13 +5841,23 @@ export class BotRunner {
   }
 
   /** On paper: the free money earns the rate of the best vault the bot could use (added at each look). */
-  private paperInterest(bot: PortfolioBot, state: BotState, book: PortfolioBook, now: number): void {
+  private async paperInterest(bot: PortfolioBot, state: BotState, book: PortfolioBook, now: number): Promise<void> {
     if (!bot.parkCash) {
       book.cash = undefined;
       return;
     }
     this.freshFinder(now);
-    const best = this.cashVaults(bot, state)[0];
+    let best: (FinderVault & { counted: number }) | undefined = this.cashVaults(bot, state)[0];
+    // with real money it leaves a vault that keeps a part of the money alone: on paper it must not earn its rate either
+    while (best && best.id !== book.cash?.poolId) {
+      const id: string = best.id;
+      const info: VaultInfo | undefined = await this.vaultInfo(best.chainId!, best, best.asset!).catch(() => undefined);
+      const dear = info && this.tooDear(info, best.counted);
+      if (!dear) break;
+      (state.skip ??= {})[id] = now + YIELD_SKIP_MS;
+      this.log(bot, 'info', `${best.name} (${best.protocol}) übersprungen: ${dear}`);
+      best = this.cashVaults(bot, state).find((vault) => vault.id !== id);
+    }
     const cash = book.cash?.paper ? book.cash : undefined;
     if (cash && now > cash.at) {
       const free = portfolioCapital(bot, state).free;
@@ -7436,6 +7449,11 @@ function shareOf(amount: bigint, share: number): bigint {
   return (amount * BigInt(Math.round(share * 1_000_000))) / 1_000_000n;
 }
 
+/** Signals from before 2.1.1 do not say at which close they change (each has a next step up or down). */
+function unplanned(signals: readonly CoinSignal[]): boolean {
+  return signals.some((signal) => signal.next === undefined && signal.lose === undefined);
+}
+
 /** The portfolio trader's line under its name: what it holds and when it looks again. */
 export function portfolioNote(bot: PortfolioBot, book: PortfolioBook, now: number, nextAt?: number): string {
   if (book.halted) return `Not-Stopp: ${book.halted}`;
@@ -7450,11 +7468,15 @@ export function portfolioNote(bot: PortfolioBot, book: PortfolioBook, now: numbe
   const held = Object.keys(book.holdings);
   const signals = book.signals ?? [];
   const wanted = signals.filter((signal) => signal.weight > 0).map((signal) => signal.coin);
+  const equity = book.equityUsd ?? bot.budgetUsd;
+  // wanted, but its part is too small for a swap: without a word it looked as if the bot forgot to buy
+  const small = signals.filter((signal) => signal.weight > 0 && !book.holdings[signal.coin] && !book.blocked?.[signal.coin] && signal.weight * equity < PORTFOLIO_MIN_TRADE_USD).map((signal) => signal.coin);
   const parts = [
     held.length ? `${book.paper ? 'Auf dem Papier: ' : 'Hält '}${held.join(', ')}` : book.paper ? 'Auf dem Papier noch nichts gekauft' : 'Hält gerade nichts',
     wanted.length ? `Regel will ${wanted.length} von ${bot.coins.length} ${bot.coins.length === 1 ? 'Coin' : 'Coins'}` : signals.length ? 'Regel: alle Coins im Abwärtstrend, das Geld bleibt in Stablecoins' : 'wartet auf Kursdaten',
   ];
   const blocked = Object.keys(book.blocked ?? {});
+  if (small.length) parts.push(`${small.join(', ')} ausgelassen: Anteil unter ${dollarText(PORTFOLIO_MIN_TRADE_USD)}`);
   if (blocked.length) parts.push(`nicht kaufbar: ${blocked.join(', ')}`);
   if (nextAt !== undefined && nextAt > now) parts.push(`nächste Tageskerze ${whenText(nextAt, now)}`);
   return `${parts.join(' · ')}.`;

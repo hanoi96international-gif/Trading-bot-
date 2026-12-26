@@ -4080,6 +4080,36 @@ table.swap-quotes .swap-quote.best td:first-child {
   overflow-wrap: anywhere;
 }
 
+.bot-plan {
+  margin: 14px 0 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  overflow-wrap: anywhere;
+}
+
+.bot-plan-now {
+  margin: 2px 0 0;
+  font-weight: 650;
+}
+
+.bot-plan-lines {
+  margin: 10px 0 0;
+  font-size: 14px;
+}
+
+.bot-plan-lines dt {
+  color: var(--muted);
+}
+
+.bot-plan-lines dd {
+  margin: 2px 0 0;
+}
+
+.bot-plan-lines dd + dt {
+  margin-top: 8px;
+}
+
 .bots-note.done {
   display: flex;
   align-items: center;

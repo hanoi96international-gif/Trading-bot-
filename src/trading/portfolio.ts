@@ -255,6 +255,9 @@ export interface CoinSignal {
   slot?: number;
   /** Share of the capital the bot wants in this coin (0 … its slot). */
   weight: number;
+  /** The next daily close above which one more average counts, and the one below which one fewer does. */
+  next?: number;
+  lose?: number;
   /** Fibonacci levels, support and resistance, RSI, MACD, ADX and Bollinger after the close (they inform, the trend decides). */
   analysis?: CoinAnalysis;
   /** Funding of the coin's perpetual on Hyperliquid (per year) and its open interest (dollars): information only. */
@@ -402,6 +405,43 @@ export function trendSides(closes: ArrayLike<number>, average: ArrayLike<number>
   return out;
 }
 
+/**
+ * The next daily close from which the coin counts as above `count` averages: what a bot that waits is waiting for.
+ * Undefined when it lies above that many already or has too few days. (The close is part of its own average, and an
+ * average moves with the day that drops out of it: right for the next close, about right for the days after.)
+ */
+export function closeForAverages(closes: ArrayLike<number>, count: number): number | undefined {
+  const n = closes.length;
+  let up = 0;
+  const levels: number[] = [];
+  for (const days of TREND_DAYS) {
+    const side = trendSides(closes, sma(closes, days), TREND_BAND)[n - 1] ?? -1;
+    if (side === 1) up++;
+    if (side !== 0) continue;
+    let sum = 0;
+    for (let i = n - days + 1; i < n; i++) sum += closes[i]!;
+    // above once close > (1 + band) · (sum + close) / days
+    levels.push(((1 + TREND_BAND) * sum) / (days - 1 - TREND_BAND));
+  }
+  levels.sort((a, b) => a - b);
+  return count > up ? levels[count - up - 1] : undefined;
+}
+
+/** The next daily close below which the coin lies above at most `count` averages: what a bot that holds it sells at. */
+export function closeToLose(closes: ArrayLike<number>, count: number): number | undefined {
+  const n = closes.length;
+  const levels: number[] = [];
+  for (const days of TREND_DAYS) {
+    if (trendSides(closes, sma(closes, days), TREND_BAND)[n - 1] !== 1) continue;
+    let sum = 0;
+    for (let i = n - days + 1; i < n; i++) sum += closes[i]!;
+    // below once close < (1 - band) · (sum + close) / days
+    levels.push(((1 - TREND_BAND) * sum) / (days - 1 + TREND_BAND));
+  }
+  levels.sort((a, b) => b - a);
+  return levels.length > count ? levels[levels.length - count - 1] : undefined;
+}
+
 /** The Fibonacci tool counts a coin as up while it holds above this retracement of its 200-day rise (61,8 %). */
 const FIB_HOLD = 0.618;
 
@@ -481,7 +521,7 @@ export type DailyCloses = readonly DailyRow[];
 
 /** The signals after the newest close of each coin (coins with too few days get none). */
 export function portfolioSignals(closes: ReadonlyMap<string, DailyCloses>, coins: readonly string[], risk: PortfolioRisk): CoinSignal[] {
-  const trends = new Map<string, Trend & { t: number; close: number; change30?: number; analysis?: CoinAnalysis }>();
+  const trends = new Map<string, Trend & { t: number; close: number; change30?: number; analysis?: CoinAnalysis; next?: number; lose?: number }>();
   for (const coin of coins) {
     const rows = closes.get(coin);
     if (!rows || rows.length < MIN_DAYS) continue;
@@ -490,7 +530,9 @@ export function portfolioSignals(closes: ReadonlyMap<string, DailyCloses>, coins
     const trend = series.trend(i);
     if (!trend) continue;
     const change30 = i >= 30 ? rows[i]![1] / rows[i - 30]![1] - 1 : undefined;
-    trends.set(coin, { ...trend, t: rows[i]![0], close: rows[i]![1], change30, analysis: analyseCoin(rows) });
+    const next = closeForAverages(series.closes, trend.up + 1);
+    const lose = trend.up > 0 ? closeToLose(series.closes, trend.up - 1) : undefined;
+    trends.set(coin, { ...trend, t: rows[i]![0], close: rows[i]![1], change30, analysis: analyseCoin(rows), ...(next !== undefined ? { next } : {}), ...(lose !== undefined ? { lose } : {}) });
   }
   const weights = weigh(trends, coins.length, risk);
   return [...trends].map(([coin, { factor: _factor, ...trend }]): CoinSignal => ({ coin, ...trend, ...weights.get(coin)! }));
