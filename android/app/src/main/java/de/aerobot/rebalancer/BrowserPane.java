@@ -317,6 +317,8 @@ final class BrowserPane {
             build(activity);
             parent.addView(root, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            Layers.mark(root, Layers.BROWSER);
+            Layers.sort(parent);
             // what a browser that was killed left behind goes before the first page; after a proper closing nothing is there
             if (keep || !Prefs.browserUsed(activity)) openTab(null, url);
             else {
@@ -332,6 +334,7 @@ final class BrowserPane {
         hidden = false;
         main.removeCallbacks(rest);
         root.setVisibility(View.VISIBLE);
+        if (root.getParent() instanceof ViewGroup) Layers.sort((ViewGroup) root.getParent());
         // (its first page waits for the old traces to go: then that one opens)
         if (active == null) {
             if (url != null) {
@@ -415,6 +418,7 @@ final class BrowserPane {
         closeSide();
         hidden = true;
         root.setVisibility(View.GONE);
+        if (root.getParent() instanceof ViewGroup) Layers.sort((ViewGroup) root.getParent());
         arrange();
         host.focusPage();
         main.removeCallbacks(rest);
@@ -434,7 +438,10 @@ final class BrowserPane {
         stopFinding();
         main.removeCallbacks(rest);
         ViewParent parent = root.getParent();
-        if (parent instanceof ViewGroup) ((ViewGroup) parent).removeView(root);
+        if (parent instanceof ViewGroup) {
+            ((ViewGroup) parent).removeView(root);
+            Layers.sort((ViewGroup) parent);
+        }
         // one of the views empties the common cache, the others can go at once
         WebView last = null;
         for (BrowserTab tab : tabs) {

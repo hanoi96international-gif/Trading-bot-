@@ -5,6 +5,11 @@ Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 
 ## 0. Aufträge des Nutzers, die gerade laufen
 
+**„1-8 außer 6 umsetzen / Verstehe den usecase vom auszahlbot nicht wirklich / Weitere bot Vorschläge analysiere. Und die anderen Punkte der Reihe nach umsetzen“** (Nutzer, 26.12.2026), gebaut als 2.2.0:
+1. Browser minimieren statt schließen, 2. mehrere Tabs, 3. auf der Seite suchen, Ziehen zum Neuladen, Schriftgröße, Rechner-Ansicht, 4. Gewinnmitnahme für Positionen, 5. Sparplan (auch Korb) verkaufen, 7. Beträge in Euro,
+8. NFTs ansehen und senden. **Punkt 6 (Auszahlplan) ist verworfen.** Bot-Ideen gemessen: `notes/bot-ideen/README.md`, Abschnitte 20 bis 26. Vorschläge an den Nutzer, erst nach seinem Ja bauen: „Geld arbeitet bis zum Kauf“
+(Schalter an Sparplan und Kauf-Order) und ein Hinweis „in 12 Tagen steuerfrei“ vor Verkäufen.
+
 **Durchsicht der ganzen App** (Nutzer, 26.12.2026: „Bist du mit der App zufrieden ? Vollständig analysieren“): Funde behoben, Liste in CLAUDE.md („2.1.1“).
 
 **„Ja und alles was noch offen ist fixen“** (Nutzer, 26.12.2026), danach „Alles sichern und to do aktualisieren“. Alles released mit 2.1.1.
@@ -67,6 +72,9 @@ Alle Schritte zum Mitmachen: `notes/anleitung-nutzer.md`.
 
 Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Kopien der Chains.
 
+- **Neu in 2.2.0:** (1) DEX im Browser öffnen, minimieren, in der App etwas ansehen, über die Leiste unten zurück: Steht die Seite noch da, und ist die Wallet noch verbunden? (2) Zweiten Tab öffnen, wechseln, einen schließen.
+  (3) Seite nach unten ziehen: lädt sie neu, und nur ganz oben? (4) Übersicht → „NFTs“ unter den Token: Stimmen Zahl und Bilder? Ein NFT an ein eigenes zweites Konto senden. (5) Optionen → Währung → Euro: Passen die Beträge?
+  (6) An einer Position „Schutz“ → „Gewinn & Verlust“ im Testmodus. (7) Sparplan → „Verkaufen“: Stehen die Kosten da, bevor etwas geschieht?
 - **Neu in 2.1.1:** (1) Finden: Steht die APR je Range auf jeder Zeile, und wirkt die Auswahl nach Chain und DEX? (2) Lern-Trader und Portfolio-Trader öffnen: Oben steht der „Plan“ mit den Kursen für den nächsten
   Kauf. Steht dort „Umstellen“, handelt der Lern-Trader noch nach dem alten Muster und fast nie.
 - **Neu in 2.1.0:** (1) Stimmt auf der Übersicht jeder Token und jede Position noch, und steht derselbe Coin auf mehreren Chains in einer Zeile? (2) Reiter Bots: Steht bei jedem Bot die richtige Gruppe („Mit echtem
@@ -168,6 +176,8 @@ Netz nicht mehr ständig neu. CLAUDE.md gekürzt (31 statt 480 KB, Rest in `note
 
 Geprüft, nicht nötig: Ernte-Bot auf Solana (Merkl hat kein Solana; Rewards der DEXe hängen an der Position).
 
+0. **Steuerreform beobachten:** Ein Entwurf des Finanzministeriums vom 30.09.2026 will Gewinne aus Coins, die ab dem 01.01.2027 gekauft werden, mit 25 % besteuern; die Jahresfrist gälte dann nur noch für ältere Käufe. Wird er Gesetz,
+   müssen die Texte „in Deutschland steuerfrei“ in `src/app/tax-ui.ts` und die Anleitung geändert werden. Stand 26.12.2026: nicht beschlossen (nur Suchergebnisse gelesen).
 1. **Web-App:** LUTE von Alandale nicht abholbar (Server ohne CORS, ohne eigenen Server nicht lösbar).
 2. **Reste der APR-Prüfung** (`notes/apr-pruefung/README.md`): am 24.12.2026 noch einmal geprüft (84 Pools, Median 1,03; über 24 h auf Base und Ink fast genau).
    Offen ist nur ein ganzer Tag auf Chains ohne alte Stände (Robinhood, BNB Chain, Ethereum, Solana): läuft seit dem 26.12.2026, siehe Teil 0. Das Mittel über 30 Tage bleibt überall die Zahl der Quelle.

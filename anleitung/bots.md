@@ -97,6 +97,9 @@ Im Formular des Sparplans oben **„Korb aus mehreren“** wählen:
 - **Börsenzeit (ab 1.70.1):** Fällt der erste Kauf in eine Zeit, in der die Börse in New York zu ist, sagt das Formular, welche Token des Korbs das betrifft. Die Feiertage und kurzen Tage der
   Börse kennt die App (auch beim Sparplan auf einen Token und beim Warten auf Händler).
 - **Karte:** Balken und Liste mit Wert und Anteil jedes Tokens (jetzt und gewünscht), eingezahlt und jetzt wert. Es zählt nur, was dieser Sparplan gekauft hat.
+- **Verkaufen (ab 2.2.0, auch beim Sparplan auf einen Token):** Der Knopf auf der Seite des Bots verkauft alles oder einen Teil (25, 50, 75 % oder ein eigener Anteil) zurück in den Token, mit dem
+  er bezahlt. Einzelne Token lassen sich abwählen. Vorher steht groß da, was der Verkauf kostet, je Token was du bekommst, und der Gewinn oder Verlust gegenüber den Käufen. Verkauft wird nur, was
+  dieser Sparplan gekauft hat und noch frei im Wallet liegt. Kostet ein Token zu viel, bleibt er liegen. Beim Verkauf von allem schaltest du den Sparplan im selben Fenster ab, wenn du willst.
 - Alle Token eines Korbs liegen auf **einer Chain**. Die größte Auswahl hat Solana. Wechselst du die Chain, bleiben die Token, die es dort auch gibt.
 - Kaufgrenze und „Mehr bei Rücksetzern“ gibt es nur für einen einzelnen Token.
 

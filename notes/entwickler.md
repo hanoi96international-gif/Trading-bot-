@@ -273,6 +273,19 @@ eines Raydium-Pools, echte Antworten der Pool-Schnittstellen, der Bot auf einer 
 Absturz mitten im Rebalance, Anlegen); im App-Test liegen die Konten von Orca im `SolanaMock`. Die Instruktionen sind
 an Mainnet als echte Besitzer simuliert (nichts gesendet).
 
+Neu in 2.2.0 (Browser): `BrowserPane` zeigt mehrere Tabs, jeder eine eigene WebView (`BrowserTab`; wer lange nicht dran war, schläft: Adresse und Verlauf bleiben, die WebView geht). `hide` legt den Browser hinter die App
+(Leiste unten, `browser-ui.ts`), `close` schließt ihn und löscht alles. Suche auf der Seite, Schriftgröße und Rechner-Ansicht stehen ebenfalls dort; `Look.java` hält Farben und Teile der selbst gezeichneten Fenster. `PullWebView`: Ziehen zum Neuladen nach dem, was die Seite nicht selbst verscrollt.
+Eine Frage der Wallet kommt immer mit dem Tab, der sie stellt (`questions.ts`).
+Neu in 2.2.0 (Bots): `gainPercent` am Positions-Schutz (Gewinnmitnahme) neben `lossPercent`, entschieden in `guardReached`. `plan-book.ts`: was ein Sparplan je Token gekauft hat und was davon ein Verkauf ist; `plan-sale-ui.ts`: „Verkaufen“ am Sparplan, Kosten je Token
+vorher über `BotRunner.saleOffer`, Verkauf über `sellPlan`.
+Neu in 2.2.0 (Euro): `currency.ts`. Gerechnet und gespeichert wird immer in Dollar; nur `money` und Verwandte (`dom.ts`) schreiben Euro, `fromShown` liest ein Feld zurück. Bots, ihre Grenzen, Filter und Hyperliquid bleiben in Dollar.
+Neu in 2.2.0 (NFTs): `nfts.ts` (ohne Netz: Liste von Routescan lesen, `nftSource` für IPFS, Arweave und Daten in der Chain, `isPosition`, `isLock`, `looksLikeBait`), `nft-book.ts` (`NftBook`: der Explorer nennt nur, was einmal kam;
+ob es noch da ist, sagt die Chain), `nft-ui.ts` (Wand und Seite eines NFT), `solana/nft.ts` und `solana/nft-transfer.ts` (fünf Arten auf Solana, gegen das Mainnet simuliert mit `scripts/solana-nft-check.ts`), `prepareNftSend`
+(`wallet-home.ts`), `sendNft` (`solana-wallet.ts`). Bilder holt der Java-Teil (`/bild?src=`, `Pictures.java`, `Gateways.java`), in der Web-App der Service Worker: nur `ipfs.filebase.io` und `arweave.net` (samt dem einen Sprung zu
+`<datei>.arweave.net`, den Arweave ohne „https:“ schreibt). Server einzelner Sammlungen fragt die App nie (`NftData.elsewhere`): Wer sie betreibt, sähe IP und Wallet. ipfs.io liefert seit dem 21.09.2026 nichts mehr an Programme.
+`numbers.ts` `tokenText`: die eine Schreibweise für Token-Mengen (ganze Einheiten nie gerundet). `wallet-home.ts` `mostText`: „höchstens … ETH“ bzw. „weniger als 0,000001 ETH“.
+Tests dazu: `nfts`, `nft-book`, `nft-send`, `solana-nft`, `browser-tabs`, `currency`, `plan-book`, `GatewaysTest`, `HostsTest`; im App-Test `e2e/MockNfts.sol` (OpenZeppelin).
+
 Neu in 2.1.1 (Durchsicht der ganzen App): `keepFresh` (`ui.ts`, `solana-ui.ts`) fragt alle 15 Sekunden nach, was eine offene Seite beim Zeichnen anfordert; ohne das blieb eine Zahl nach einem Ausfall weg,
 solange sich sonst nichts änderte. `rowOf`/`isTableOf` (`solana-positions.ts`): APR der Range von jetzt, auch gleich nach einem Rebalance. `KnownPair` (`state.ts`) und `Slot.saved` (`engine.ts`): Paar, Nummer und Verlauf einer
 Position stehen auch ohne Netz da; `isGone` (dort und in `SolanaPositions`): Geschlossenes, Geleertes und Weggeschicktes zählt nicht mehr als Geld in Positionen, und seine Karte bietet nichts mehr an. `search.ts` (`searchWords`, `matchesWords`): eine Suche für Fonds, Token und Hyperliquid, kurze Wörter nur

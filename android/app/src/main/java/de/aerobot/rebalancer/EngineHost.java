@@ -162,6 +162,8 @@ final class EngineHost {
         // at the bottom: the browser, the lock screen and the start screen lie over the page
         parent.addView(view, 0, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        Layers.mark(view, Layers.PAGE);
+        Layers.sort(parent);
         applySecure();
         view.requestFocus();
     }

@@ -29,13 +29,12 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (26.12.2026, released ist 2.1.1)
+## Stand und offene Punkte (26.12.2026, released ist 2.2.0)
 
-### Übergabe (26.12.2026, zweiundvierzigster Stand): hier anfangen
+### Übergabe (26.12.2026, dreiundvierzigster Stand): hier anfangen
 
-**Gerade in Arbeit:** „Ja und alles was noch offen ist fixen“ (Nutzer, 26.12.2026). Was erledigt ist, was noch läuft und was auf den Nutzer wartet, steht in `notes/offene-punkte.md`, Teil 0: **dort weitermachen.**
-
-**Stand:** Auf `main` ist 2.1.1 (versionCode 107): die Durchsicht der ganzen App, APR je Range auf jeder Pool-Zeile, „Plan“ der beiden Trader. Siehe „2.1.1“ unten, davor 2.1.0 (neues Design).
+**Stand:** Auf `main` ist 2.2.0 (versionCode 108): „1-8 außer 6 umsetzen“ (Nutzer, 26.12.2026): Browser mit Tabs, Gewinnmitnahme, Sparplan verkaufen, Euro, NFTs. Siehe „2.2.0“ unten, davor 2.1.1 und 2.1.0.
+Was erledigt ist, was noch läuft und was auf den Nutzer wartet, steht in `notes/offene-punkte.md`, Teil 0: **dort weitermachen.**
 
 **Die To-do-Liste ist `notes/offene-punkte.md`.** Sie gilt statt aller älteren Listen in `notes/verlauf.md`.
 
@@ -74,7 +73,7 @@ Zeilen der Steuertabelle, Zahl der Bots). Vor jeder Vermutung messen: Drei Fehls
 **Nicht fragen:** nach dem Relay-Schlüssel für die Cloud-Umgebung (der Nutzer hat das Formular abgelehnt).
 **Nicht wieder vorschlagen:** eine längere oder automatische Wartezeit vor dem Rebalance („Nein daran Nix ändern“).
 
-**Release-Weg, der sich bewährt hat (1.57.0 bis 2.1.1):** Code committen, `git worktree add --detach <ordner> <commit>`,
+**Release-Weg, der sich bewährt hat (1.57.0 bis 2.2.0):** Code committen, `git worktree add --detach <ordner> <commit>`,
 dort `node_modules` und die Artefakte aus `e2e/` als Symlinks (`.soldeps`, `metadex-slipstream-public`,
 `pancake-artefakte`, `pancake-v3-contracts`, `uniswap-v4-artefakte`, `solana-artefakte`, `algebra-artefakte`), `android/local.properties` und
 `android/keystore.properties` als Kopie. Dann `npm run build:web`, `test:app` (eigener `E2E_PORT`, knapp 12 min),
@@ -91,8 +90,19 @@ rpc-gel.inkonchain.com, rpc.xlayer.tech, rpc.mantle.xyz, rpc.mainnet.arc.io, api
 `NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost`. Der Klon ist gekürzt: Die Zählung fehlender Commits je Branch stimmt darin
 nicht, dann nach dem Datum der Branches sehen (`git for-each-ref --sort=-committerdate`).
 Der **Keystore** liegt nirgends in der Cloud: Für ein Release braucht jede Session ihn wieder vom Nutzer. Seit dem 26.12.2026 frei: api.jup.ag, api.gopluslabs.io und die eigene Web-App (hanoi96international-gif.github.io), dazu aggregator-api.kyberswap.com, api.paraswap.io, rpc.mevblocker.io,
-rpc.flashbots.net, bscrpc.pancakeswap.finance, rpc.48.club und die publicnode-Knoten für Base, Polygon und Avalanche, mainnet.optimism.io, mainnet.unichain.org. Mit
+rpc.flashbots.net, für NFTs api.routescan.io (dort aus der Cloud oft 429: geteilte Adresse), ipfs.filebase.io und arweave.net (nicht `*.arweave.net`), dazu bscrpc.pancakeswap.finance, rpc.48.club und die publicnode-Knoten für Base, Polygon und Avalanche, mainnet.optimism.io, mainnet.unichain.org. Mit
 dem Code der App geprüft: GoPlus antwortet, ein falscher Jupiter-Schlüssel wird erkannt, ohne Schlüssel gibt api.jup.ag nur 5 Anfragen je 10 Sekunden.
+
+### 2.2.0 (released 26.12.2026, Branch `claude/exciting-clarke-eofqga`, versionCode 108): Browser mit Tabs, Gewinnmitnahme, Sparplan verkaufen, Euro, NFTs
+
+Aufbau in `notes/entwickler.md` („Neu in 2.2.0“). Was nicht im Code steht:
+- **Den Auszahlplan (Punkt 6) wollte der Nutzer nicht** („Verstehe den usecase vom auszahlbot nicht wirklich“): nicht wieder vorschlagen. Weitere Bot-Ideen sind gemessen (`notes/bot-ideen/README.md`, 20 bis 26); empfohlen nur
+  „Geld arbeitet bis zum Kauf“ und ein Steuer-Hinweis, beides erst nach seinem Ja.
+- **NFTs:** ipfs.io liefert seit dem 21.09.2026 nichts mehr an Programme (deshalb Filebase); Blockscout steht hinter einer Abfrage gegen Programme: nicht umgehen. Server einzelner Sammlungen fragt die App bewusst nie
+  (IP und Wallet), dann steht „Bild auf fremder Seite“ da. Ein Explorer sagt nur, was einmal kam; ob es noch da ist, sagt die Chain.
+- **Fund der Probe auf dem virtuellen Handy, den kein Test zeigte:** Arweave leitet ohne „https:“ weiter (`//name.arweave.net/…`), die App folgte dem nicht, also kein Bild von Arweave. Die Tests hatten die Antwort so nachgespielt,
+  wie man sie erwartet. Lehre: Antworten fremder Dienste für Tests abschreiben, nicht ausdenken.
+- **Virtuelles Handy:** nimmt nur APKs mit dem Wegwerf-Schlüssel (`notes/virtuelles-handy/README.md`) und ist etwa 300-mal langsamer: Ein ✘ kann bloß Zeitablauf sein, dann den Schritt einzeln wiederholen.
 
 ### 2.1.1 (released 26.12.2026, Branch `claude/exciting-clarke-eofqga`, versionCode 107): Durchsicht der ganzen App, APR je Range, Plan der Trader
 
@@ -326,6 +336,7 @@ Release:
   `adapter.positionRewards` = Rewards ohne Staken (Pharaoh). Pools und Factory **nur über
   `adapter.poolOf`/`adapter.pool`** lesen (Algebra hat `poolByPair` und `globalState`). Slots mit `dex` (Id
   `pos-<dex>-<chain>-<nr>`, Aero ohne dex wie bisher).
+- `src/currency.ts` (Dollar oder Euro in der Anzeige), `src/plan-book.ts` und `src/app/plan-sale-ui.ts` (Sparplan verkaufen), `src/nfts.ts`, `src/app/nft-book.ts`, `src/app/nft-ui.ts`, `src/solana/nft.ts`, `src/solana/nft-transfer.ts` (NFTs).
 - `src/algebra-farming.ts`: Eternal Farming von Algebra Integral (aktive Farm eines Pools, Key, offene Rewards,
   Raten, Calldata für Farming-Center und Position-Manager). „Gestaked“ heißt dort „in der Farm“, das NFT bleibt im
   Wallet.
@@ -355,7 +366,7 @@ Release:
   - NativeBridge, Http (RPC, Telegram, `request` für Relay/KyberSwap), Yields (DefiLlama), Logos (Logo-Dienst),
     AppLock (Sperre, Fingerabdruck/PIN),
   - Updater, KeyVault, BotService,
-  - BrowserPane, EngineHost, Storage, Notifications.
+  - BrowserPane (Tabs: BrowserTab, Ziehen: PullWebView, Aussehen: Look), Gateways/Pictures (Bilder der NFTs), EngineHost, Storage, Notifications.
 - `e2e/lokaler-test.ts`: Szenarien gegen echte Aero-Verträge auf anvil. Dazu gehören S (Stake-Schalter) und T (enge Stable-Range, fremder Trade zwischen Swap und Mint → Nachlegen, Rest ohne Rebalance eingezahlt).
 - `e2e/uniswap-test.ts`: Uniswap V3 auf anvil (U1 Rebalance über das Startkommando, U2 Compound, U3 Status), mit
   `E2E_DEX=pancake-v3` bzw. `sushi-v3` dieselben Szenarien für PancakeSwap und SushiSwap.
@@ -365,6 +376,10 @@ Release:
 
 ## Stolpersteine
 
+- **Beträge anzeigen (ab 2.2.0):** Gerechnet und gespeichert wird in Dollar; wer Geld schreibt, geht über `money`/`compactUsd` (sie zeigen auf Wunsch Euro, `currency.ts`), Eingaben über `fromShown`. Bots, ihre Grenzen und Hyperliquid
+  bleiben in Dollar (`dollarText`). Token-Mengen über `tokenText` (`numbers.ts`), höchste Kosten über `mostText` (`wallet-home.ts`).
+- **NFTs (ab 2.2.0):** Eine Position ist auch ein NFT: `isPosition` hält sie vom Senden ab (Verträge aus `DEX_IDS`, neue DEXe kommen von selbst dazu; bei Solana nach dem Namen). Bilder nur über `/bild?src=` (Android `Gateways.java`, Web-App `sw.js`, beide mit derselben Liste).
+- **Browser (ab 2.2.0):** Alles, was zu einer Seite gehört, steht am `BrowserTab`, nicht am `BrowserPane`; eine Antwort geht an den Tab, der gefragt hat, auch wenn gerade ein anderer vorn ist.
 - **Texte (nach 2.1.0):** `append` in `dom.ts` klebt Zahl und Einheit in jedem Text zusammen (geschütztes Leerzeichen): nie `textContent` mit einer Beschriftung vergleichen, sondern über die Stelle oder ein Attribut gehen.
   Dollar kurz nur über `compactUsd`, im Pool über `dollars`. Farbe einer Zahl über `toneOf` (nach dem geschriebenen Vorzeichen: 0 % ist weder grün noch rot). Eine Meldung, die auf „…“ endet, gilt als unterwegs und verschwindet mit der nächsten.
 - **Suche nach Fonds und Token (nach 2.1.0):** über `searchWords`/`matchesWords` (`search.ts`), neue Begriffe in `RWA_THEMES` (`rwa.ts`). Nie nach Buchstaben mitten im Wort suchen, solange das Wort kurz ist.
