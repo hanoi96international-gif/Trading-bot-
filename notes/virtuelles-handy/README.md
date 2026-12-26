@@ -39,6 +39,7 @@ Die Sparfassung (`google_atd`) kennt keine Bildschirmsperre und zeichnet nichts.
 7. Alles dauert 50- bis 100-mal so lange wie auf einem Handy: Skripte im Hintergrund laufen lassen und auf Texte warten, nie feste Zeiten.
 
 `browser.mjs`, `tippen.mjs`, `wallet.mjs`, `dex.mjs` und `server.mjs` hier sind die Skripte vom 24.12.2026 (Pfade ins Scratchpad anpassen).
+Vom 26.12.2026: `seiten.mjs` (App neu starten, alle Seiten öffnen), `schau.mjs '<ausdruck>'` (eine Frage an die Seite), in `wallet.mjs` die Schritte `trader` und `pruefen`.
 
 ## Geprüft (24.12.2026, alles bestanden)
 
@@ -57,6 +58,12 @@ neben einem App-Test kommt das Handy nicht hoch.
 **25.12.2026, Update 2.0.1 → 2.1.0** (dasselbe Android 14): Wallet, Verlauf und Protokoll da, kein Fehler im Protokoll, alle Seiten des neuen Designs offen (Positionen, Finden, DEXe, Swap, Bots, Verlauf, Optionen), keine
 kaputte Karte. Dabei gelernt: Beim ersten Hochfahren blieb adb „offline“; beenden und neu starten half. `ro.hw_timeout_multiplier` wirkt erst nach `stop` und `start`; ohne das bricht das erste Installieren mit
 „Broken pipe“ ab. Vom Einschalten bis „fertig“ etwa 25 Minuten.
+
+**26.12.2026, Update 2.1.0 → 2.1.1** (dasselbe Android 14): Der Tresor ist Byte für Byte derselbe und geht auf, die Adresse ist die, die 2.1.0 notiert hatte; Einstellungen, drei Bots im Testmodus, Verlauf und der Beginn der
+Gewinnanzeige sind da, nach einem Neustart ebenso. Alle Seiten offen (Positionen, Pools mit APR je Range, Vaults, ETFs, DEXe, Swap, Bots, Verlauf, Optionen), kein Fehler außer dem bekannten „glog(-2)“ beim QR-Code. Dabei gelernt:
+- **`stand` vergleicht nur, was es findet:** Steht vorher und nachher `undefined` da, meldet es „alles wie vorher“. Die Adresse steht in `daten/geldeingang` (mit der Uhrzeit, seit wann), der Tresor lässt sich mit `md5sum` vergleichen.
+- Token eines Bots sind Adressen als Text, keine Objekte. Einen falsch angelegten Bot lässt die App weg, ohne etwas zu sagen; das Skript hatte ihn deshalb bis hierher nie geprüft.
+- Nach einer Stunde braucht jede Frage an die Seite über eine Minute. Ob die neue Fassung mehr rechnet, misst man am Rechner (`Performance.getMetrics`, 20 Sekunden je Seite, alte und neue Fassung), nicht hier.
 
 ## Nur dort gefunden
 

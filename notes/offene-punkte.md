@@ -24,13 +24,14 @@ Erledigt:
   „Die DEX soll auf individuell ausgewählt werden nicht nur blockchain“): APR je Range auf jeder Zeile und auf den Range-Tasten beim Anlegen, Chain und DEX als zwei Auswahlfelder, dazu die Liste in `notes/design-2.1/README.md`.
 - **Orcas eigene Warnung** (etwa jeder zwölfte größere Orca-Pool) steht auf der Karte, statt „APR je Range gerade nicht lesbar“; angelegt wird dort nicht mehr.
 
-Noch zu tun, ohne den Nutzer (in dieser Reihenfolge):
-1. Update-Probe 2.1.0 → 2.1.1 auf dem virtuellen Android 14 (`notes/virtuelles-handy/README.md`).
-2. APR-Prüfung über einen ganzen Tag: erste Messung vom 26.12.2026 07:15 UTC in `notes/apr-pruefung/tag-26-12/buch.json.gz` (242 Pools). Der Vergleich ist für den 27.12.2026 07:16 UTC eingeplant (`buecher.ts vergleichen`), danach die Datei wieder entfernen.
+- **Update-Probe 2.1.0 → 2.1.1** auf dem virtuellen Android 14 bestanden (`notes/virtuelles-handy/README.md`). Alle Tests auf dem letzten Stand bestanden, Zahlen in CLAUDE.md („Nach 2.1.0“).
+
+Noch zu tun, ohne den Nutzer:
+1. APR-Prüfung über einen ganzen Tag: erste Messung vom 26.12.2026 07:15 UTC in `notes/apr-pruefung/tag-26-12/buch.json.gz` (242 Pools). Der Vergleich ist für den 27.12.2026 07:16 UTC eingeplant (`buecher.ts vergleichen`), danach die Datei wieder entfernen.
 
 Wartet auf den Nutzer:
-3. **Release 2.1.1:** Versionsnummer steht (`versionCode` 107), es fehlen `aero-bot-release.jks` und `keystore.properties` und Punkt 1.
-4. **iOS-App:** die zwei Entscheidungen aus `notes/ios-app/README.md`: Wo läuft der Bot rund um die Uhr, und Apple Developer Program (99 $ im Jahr) ja oder nein.
+2. **Release 2.1.1:** Versionsnummer steht (`versionCode` 107), es fehlen `aero-bot-release.jks` und `keystore.properties`.
+3. **iOS-App:** die zwei Entscheidungen aus `notes/ios-app/README.md`: Wo läuft der Bot rund um die Uhr, und Apple Developer Program (99 $ im Jahr) ja oder nein.
 
 **Version 2.0** ist seit dem 25.12.2026 veröffentlicht („Direkt Release aber erst wenn alles funktioniert und die Tests alle sauber sind und keine Fehler mehr gefunden werden“). Was gebaut, geprüft und gefunden
 wurde: `notes/version-2.0.md`.
