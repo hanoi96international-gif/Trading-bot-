@@ -91,7 +91,8 @@ rpc-gel.inkonchain.com, rpc.xlayer.tech, rpc.mantle.xyz, rpc.mainnet.arc.io, api
 `/opt/conan-tools`, `npm ci`, `android/local.properties`, e2e-Artefakte). `e2e:solana` braucht in der Sandbox
 `NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost`. Der Klon ist gekürzt: Die Zählung fehlender Commits je Branch stimmt darin
 nicht, dann nach dem Datum der Branches sehen (`git for-each-ref --sort=-committerdate`).
-Der **Keystore** liegt nirgends in der Cloud: Für ein Release braucht jede Session ihn wieder vom Nutzer. Gesperrt sind weiter api.jup.ag, api.gopluslabs.io und die eigene Web-App (hanoi96international-gif.github.io).
+Der **Keystore** liegt nirgends in der Cloud: Für ein Release braucht jede Session ihn wieder vom Nutzer. Seit dem 26.12.2026 frei: api.jup.ag, api.gopluslabs.io und die eigene Web-App (hanoi96international-gif.github.io). Mit
+dem Code der App geprüft: GoPlus antwortet, ein falscher Jupiter-Schlüssel wird erkannt, ohne Schlüssel gibt api.jup.ag nur 5 Anfragen je 10 Sekunden.
 
 ### Nach 2.1.0 (26.12.2026, Branch `claude/exciting-clarke-eofqga`, nicht released): Durchsicht der ganzen App
 
