@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fundWords, fundsMeant, trustedToken } from '../src/fund-tokens.ts';
 import { type LookupChains, PoolLookup } from '../src/app/pool-lookup.ts';
-import { fairlyPriced, screenedPool } from '../src/pool-numbers.ts';
+import { fairlyPriced, screenedPool, withHeld } from '../src/pool-numbers.ts';
 import type { PoolVerifier, Verdict } from '../src/pool-verify.ts';
 import { type FinderPool, earnsText, paysRewards, rankPools } from '../src/pools.ts';
 
@@ -80,6 +80,17 @@ test('a pool of a stock and a coin nobody knows counts only at the price of the 
   const pasted = lookup(() => ({ pairs: [junk] }), undefined, chains);
   await pasted.looked.search(WSPYX);
   assert.match(pasted.looked.of(WSPYX).note!, /nur Pools gegen Token, die niemand kennt/);
+});
+
+test('the chain has the last word on the money in a pool, DexScreener on its trading', () => {
+  // (GMEc/USDC on Aero, 27.12.2026: 323 $ at DexScreener, 210,203 $ in the pool)
+  const named = screenedPool('57073', pair(POOL, { liquidity: { usd: 323, base: 0.2, quote: 160 }, volume: { h24: 300 } }))!.numbers;
+  const chain = { symbols: new Map(), tvlUsd: 210_203, knownUsd: 210_203, volumeUsd1d: 0, held: true };
+  const both = withHeld(named, chain);
+  assert.deepEqual([both.tvlUsd, both.knownUsd, both.volumeUsd1d, both.symbols], [210_203, 210_203, 300, named.symbols]);
+  assert.equal(withHeld({ ...named, tvlUsd: 500_000 }, chain).tvlUsd, 210_203, 'auch, wenn weniger darin liegt');
+  // about the same, no price of its own (Uniswap V2) or no answer: as named
+  for (const other of [{ ...chain, tvlUsd: 400 }, { ...chain, held: undefined }, undefined]) assert.equal(withHeld(named, other), named);
 });
 
 test('lookup: a pasted pool joins the list, or the user hears why the bot cannot manage it', async () => {

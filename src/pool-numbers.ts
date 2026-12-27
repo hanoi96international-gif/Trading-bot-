@@ -22,6 +22,8 @@ export interface PoolNumbers {
   knownUsd: number;
   /** What each token costs in this pool, in dollars, by address. */
   prices?: ReadonlyMap<string, number>;
+  /** The money is the chain's, with the price the pool itself names (PoolPurse). */
+  held?: boolean;
   volumeUsd1d: number;
   /** Trading of the last 6 hours over the day's average. */
   recent?: number;
@@ -68,6 +70,17 @@ export function screenedPool(chainId: string, raw: unknown): NamedPool | undefin
     },
   };
 }
+
+/**
+ * DexScreener's numbers of a pool with the money that lies in it on the chain, where the two are apart: it adds up
+ * deposits and withdrawals and loses count where the owner takes everything out and puts it back every hour
+ * (27.12.2026: 323 $ for the pool of GMEc on Aero, which held 210,203 $; so with four more of Coinbase's stocks).
+ */
+export function withHeld(named: PoolNumbers, onChain: PoolNumbers | undefined): PoolNumbers {
+  if (!onChain?.held || (onChain.tvlUsd < named.tvlUsd * APART && named.tvlUsd < onChain.tvlUsd * APART)) return named;
+  return { ...named, tvlUsd: onChain.tvlUsd, knownUsd: onChain.knownUsd };
+}
+const APART = 1.5;
 
 /** A token may cost this many times more or less in a pool than elsewhere (nobody traded in some for days). */
 const FAIR_TIMES = 2;

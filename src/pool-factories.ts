@@ -142,6 +142,7 @@ export class PoolPurse {
       tvlUsd: partnerUsd + ownUsd,
       knownUsd: (trustedToken(this.chainId, tokens[1]) ? partnerUsd : 0) + (trustedToken(this.chainId, tokens[0]) ? ownUsd : 0),
       prices: new Map([[tokens[0].toLowerCase(), market ?? inPool], [tokens[1].toLowerCase(), usd]]),
+      ...(rate > 0 ? { held: true } : {}),
       volumeUsd1d: 0,
       gecko: true,
     };
