@@ -1494,7 +1494,7 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
   }
   if (url === `${DIRECTORY_URL}/pools.json`) {
     // a part of the real file, with the time of now
-    return directoryLive ? { status: 200, body: JSON.stringify({ ...JSON.parse(fixture('pool-verzeichnis.json')), at: Date.now() - 3_600_000 }) } : { status: 404, body: '404: Not Found' };
+    return directoryLive ? { status: 200, body: JSON.stringify({ ...JSON.parse(readFileSync(join(ROOT, 'test', 'fixtures', 'pool-verzeichnis.json'), 'utf8')), at: Date.now() - 3_600_000 }) } : { status: 404, body: '404: Not Found' };
   }
   if (directoryLive && url.startsWith('https://api.dexscreener.com/')) {
     // real answers of 27.12.2026: a pasted Uniswap V4 pool, a V2 pool, an address nobody knows; the pools of wSPYx on Ink
@@ -5953,7 +5953,7 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
     const finder = page.locator('.pool-finder');
     const rows = finder.locator('ol.pool-list > li.pool');
     const count = async () => Number(/^([\d.]+) Pools?$/.exec((await finder.locator('.pool-count').innerText()).trim())?.[1]?.replace(/\./g, ''));
-    const listed = readDirectory({ ...JSON.parse(fixture('pool-verzeichnis.json')), at: 1 });
+    const listed = readDirectory({ ...JSON.parse(readFileSync(join(ROOT, 'test', 'fixtures', 'pool-verzeichnis.json'), 'utf8')), at: 1 });
     await gotoTab('Pools');
     await refreshFinder(finder);
     await finder.getByLabel('Pools suchen').fill('spyx ink');
@@ -5995,7 +5995,7 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
     await scrollTo(others);
     await shot('13s-pools-nicht-verwaltbar');
     // a pool nobody listed yet: its address is pasted, DexScreener names it, the chain confirms it
-    const [v2] = (JSON.parse(fixture('dexscreener-lookup.json')) as { v2Pool: { pairs: { pairAddress: string }[] } }).v2Pool.pairs;
+    const [v2] = (JSON.parse(readFileSync(join(ROOT, 'test', 'fixtures', 'dexscreener-lookup.json'), 'utf8')) as { v2Pool: { pairs: { pairAddress: string }[] } }).v2Pool.pairs;
     await finder.getByLabel('Pools suchen').fill(v2!.pairAddress);
     const line = finder.locator('.pool-lookup');
     await until('V2-Pool erklärt', async () => (await line.count()) === 1 && /V2-Pool: Dort gibt es keine Range/.test(await line.innerText()), 40);

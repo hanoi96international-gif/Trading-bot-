@@ -240,6 +240,15 @@ Weit daneben, jeder Fall nachgesehen:
 
 Base macht seit Ende 2026 alle 0,2 Sekunden einen Block (nicht mehr alle 2): Wer alte Stände über die Blocknummer sucht, muss das Tempo messen. Ein erster Lauf mit 2 Sekunden zeigte einen 50-mal zu kleinen Zähler und sah nach einem Fehler der App aus.
 
+### Pools der Fonds- und Aktien-Token (27.12.2026, „die apr immer noch nicht passen“)
+
+- **Umsatz:** jeder Tausch von 24 Stunden auf der Chain gezählt (`notes/pool-suche/umsatz-kette.ts`), Robinhood und Base: DexScreener stimmt bis auf wenige Prozent.
+- **Warum die APR nicht passte:** Sie kam für die meisten Pools aus DefiLlama, und das nennt den Vortag; bei Aktien ist der Unterschied zwischen einem Handelstag und einem Feiertag groß. Jetzt zählen Umsatz und Geld im Pool
+  der letzten 24 Stunden (Verzeichnis, `src/pool-directory.ts`). Bei Algebra Integral wird der Teil der Positionen am Pool gelesen (oben, Alandale), und ein Pool, dessen Gebühr DefiLlama rundet, steht nicht mehr
+  zweimal mit zwei verschiedenen Zahlen in der Liste (`matchLlama`).
+- **HyperEVM (45 Karten) und Ink (43):** APR je Range ohne Fehler gelesen. Nests Pools geben alle Gebühren an die Voter; ohne Staken verdient eine Position dort nichts, die Karte zeigt deshalb den Ertrag mit Staken
+  (WHYPE/USDC ±3,5 % 298 %).
+
 ### Die erste Prüfung (1.66.1, `range-gegen-kette.ts`)
 
 Ein V3-Pool führt selbst mit, wie viel Gebühren je Liquidität anfielen (`feeGrowthGlobal`). Der Unterschied über 24 Stunden ist

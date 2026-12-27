@@ -1,0 +1,59 @@
+# Finden wir alle Pools der Fonds- und Aktien-Token?
+
+Auftrag des Nutzers vom 27.12.2026: „Ich habe immer noch das Gefühl das nicht alle Pools gefunden werden und die apr immer noch nicht passen / Gerade bei den DEX tradebaren etf Token gibt es mehr / Mehr spy Pools
+oder wrapped sky zum Beispiel / Mehr Pools wie wspyx/usdg Pool auf ink“. Er hatte recht. Diese Seite sagt, was fehlte, warum, was die App jetzt tut und **wo auch das neue Verfahren blind ist**: Nie „vollständig“ melden.
+
+## Was fehlte (27.12.2026, Stand 2.2.0)
+
+`dexscreener-alle.ts` fragt DexScreener nach jedem Token auf Fonds, Aktien, Metalle und Rohstoffe der App (1.471 Verträge, etwa 6 min), `vergleichen.ts` hält die Liste des Pool-Finders dagegen und liest jeden fehlenden Pool auf
+seiner Chain. **342 Pools, die der Bot verwalten könnte, standen nicht in der App.** Die Gründe:
+- **DefiLlama kennt sie nicht** oder erst ab 10.000 $; auf Ink und der Robinhood Chain betrifft das die meisten Aktien-Pools.
+- **DexScreener nennt je Token nur 30 Pools.** Bei 34 Token (SPY, NVDA, TSLA, USDG-Paare …) fiel der Rest weg.
+- **Der Katalog war eine Momentaufnahme** (`RWA_POOLS`, erzeugt am 23.12.): Neue Pools kamen erst mit dem nächsten Release.
+
+## Was die App jetzt tut
+
+Eine GitHub Action (`pool-verzeichnis.yml`, alle drei Stunden) stellt ein Verzeichnis zusammen und legt es auf den Zweig `pool-daten`; die App liest es höchstens alle 30 Minuten. Fünf Wege, weil jeder einzelne Lücken hat:
+1. DexScreener nach jedem Token.
+2. Die Factory jedes DEX nach jedem Paar und jeder Gebührenstufe (findet, was DexScreener bei 30 abschneidet).
+3. Die Logs der Chains: `PoolCreated` und `Initialize` seit dem letzten Lauf (findet neue Pools und die Schlüssel von Uniswap V4).
+4. GeckoTerminal für die abgeschnittenen Token.
+5. Die übliche Liste der App (DefiLlama, KyberSwap, Merkl, Gauges).
+
+Jeder Pool wird auf seiner Chain geprüft, bevor er hineinkommt: gehört er zum DEX, wie hoch ist die Gebühr, wie viel davon bleibt den Positionen, was macht sein Hook. Was der Bot nicht verwalten kann, steht trotzdem in der App,
+mit dem Grund. Sucht jemand einen Pool, den auch das Verzeichnis nicht kennt (Adresse oder „Token Chain“), sieht die App selbst nach.
+
+Lauf vom 27.12.2026, 08:15 UTC (21 Minuten): **3.012 Pools, davon 863 mit Fonds, Aktie oder Metall** (Robinhood 396, BNB 180, Base 137, Ethereum 77, X Layer 23, Ink 19, HyperEVM 18, Arbitrum 6, Mantle 4, Avalanche 3, Polygon 1),
+728 nicht verwaltbare mit Grund, 413 Pools auf Solana von 335 Token. 81 Pools mit einem Token auf den S&P 500, dazu 29 nicht verwaltbare und 3 auf Solana. wSPYx/USDG auf Ink gibt es zweimal, bei Uniswap V4 und V3. Von den 342
+fehlenden blieben 19, fast alle Meme-Coins ohne Handel oder mit mehr als 3 % Gebühr.
+
+## Wo es weiter blind ist
+
+- **Pools mit weniger als 1.000 $** stehen absichtlich nicht drin.
+- **Token, die kein Katalog kennt.** Gesucht wird nach den Verträgen aus `rwa-data.ts`, `token-list-data.ts` und `solana-list-data.ts`. Ein Herausgeber, den weder CoinGecko noch die Kataloge führen, fehlt samt seinen Pools; die
+  Kataloge deshalb vor jedem Release neu erzeugen (`rwa-katalog.mjs --nur-neue`, `token-liste.mjs --nur-neue`, `solana-liste.mjs`).
+- **Schlüssel von Uniswap V4:** 74 Pools (64 Robinhood, 10 Ink, meist Meme-Coins) haben einen Schlüssel, den weder Position-Manager noch Logs verraten; ohne ihn kann der Bot nicht einzahlen.
+- **Schweigt ein Knoten,** fehlt der Pool in diesem Lauf und kommt mit dem nächsten (am 27.12. 42 Pools). Ethereum und BNB Chain geben nur Logs der letzten rund 10.000 Blöcke, HyperEVM drosselt.
+- **Solana:** nur die Token der App, Orca, Raydium und Meteora (DLMM). Der öffentliche Knoten drosselt; dann gelten die Pools des letzten Laufs.
+
+## Nicht verwaltbar, und warum
+
+- **Altes Aerodrome Slipstream auf Base** (zwei frühere Factorys): 18 Aktien-Pools, zusammen etwa 9.400 $ Umsatz am Tag. Die Gauges zahlen seit dem 22.10.2026 nichts mehr, neue Liquidität geht in die neuen Pools. Steht als
+  „Aerodrome (alt)“ mit Grund da.
+- **Metric** (BNB, Robinhood, Ethereum): Den Preis macht ein Orakel, es gibt keine Range.
+- **V2-Pools, andere Bauarten, Hooks,** die beim Ein- oder Auszahlen mitreden oder den Tausch über 3 % verteuern.
+
+## Kein Pool zweimal
+
+Mit dem Verzeichnis standen zuerst 22 Pools doppelt in der Liste und rund 20 weitere fast: Fables' Pools sind Uniswap-V4-Pools mit eigenem Hook und kamen von DexScreener noch einmal als solche; DefiLlama rundet die Gebühr von V4 auf
+0,01 % (0,9987 % heißt dort 1,00 %) und nennt bei Hooks eine andere als die gemessene; zwei Pools eines Paars mit derselben Gebühr nahmen einander den Platz weg; der Gebühren-Pool von KittenSwap und Thena sah aus wie der mit Farm.
+Behoben in `mergePools`/`matchLlama` und `withFablesFees`; geprüft mit der ganzen Liste (`finderList` mit dem Verzeichnis): keine Adresse zweimal.
+
+## Stimmt der Umsatz, aus dem die APR kommt?
+
+`umsatz-kette.ts` zählt jeden einzelnen Tausch der letzten 24 Stunden auf der Chain und hält ihn gegen DexScreener und GeckoTerminal (27.12.2026): Robinhood und Base stimmen bis auf wenige Prozent überein, etwa NVDAc/WETH auf Base
+97.589 $ zu 94.391 $. **Die Zahlen der App stimmen also; was sich ändert, ist der Markt:** Aktien-Pools handeln am Wochenende und an Feiertagen einen Bruchteil, und die APR der letzten 24 Stunden fällt mit. Deshalb steht daneben
+der Schnitt über 7 Tage, sobald das Verzeichnis genug Tage gesehen hat.
+
+Grenzen der Knoten bei Logs: Robinhood und Arbitrum 100.000 Blöcke je Abfrage, Avalanche und Base 50.000 (publicnode Base höchstens 10 Adressen, mainnet.base.org antwortet mit 429; Base macht 432.000 Blöcke am Tag), Polygon und
+Optimism 10.000, Ink 1.000, X Layer 100.
