@@ -6552,7 +6552,8 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     await shot('30k-geld-arbeitet-karte');
     // gas is dear on this chain: the bot keeps the next buys in the wallet and takes several at once out of the vault
     assert.match(costText, /der Bot holt das Geld für \d+ Käufe auf einmal/, costText);
-    assert.ok(left > 0n && left % usdc('50') === 0n, `mehrere Käufe bleiben draußen: ${formatUnits(left, 6)} USDC`);
+    // (crumbs of a position stay outside too)
+    assert.ok(left >= usdc('50') && left % usdc('50') < usdc('0.01'), `mehrere Käufe bleiben draußen: ${formatUnits(left, 6)} USDC`);
     // the user spends most of that elsewhere: for the next buy the wallet has too little, the money comes out of the
     // vault first, in the same pass
     const spent = left - usdc('20');
@@ -6617,7 +6618,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await dialog.getByLabel('Kaufen', { exact: true }).selectOption({ label: 'WETH' });
   // the amount is in the token paid: the field says so and shows the dollars, and warns above the limit per action
   await dialog.getByLabel('Betrag je Kauf').fill('300');
-  const amountHint = dialog.locator('.bots-amount-usd');
+  const amountHint = dialog.locator('label.field', { hasText: 'Betrag je Kauf' }).locator('.bots-amount-usd');
   await until('Dollarwert des Betrags', async () => /^≈\s300,00\s\$ · über „Höchstens je Aktion“: gekauft wird je Kauf für höchstens 250\s\$$/.test(await amountHint.innerText()), 10);
   assert.ok((await dialog.innerText()).includes('Betrag je Kauf in USDC'), await dialog.innerText());
   await dialog.getByLabel('Betrag je Kauf').fill('100');

@@ -7743,9 +7743,12 @@ export class BotRunner {
     if (chainId === SOLANA_RELAY_ID) return this.solana().balance(token);
     const engine = this.engine();
     const provider = this.hooks.wallet.provider(chainId);
-    const blockTag = engine.sendLock(chainId).readTag;
-    if (token === NATIVE) return provider.getBalance(engine.address, blockTag);
-    return (await new Contract(token, ERC20_ABI, provider).balanceOf(engine.address, { blockTag })) as bigint;
+    // (what the user just sent away, or got, counts at once: a buy with money that is gone would fail)
+    return engine
+      .sendLock(chainId)
+      .readNow(provider, async (blockTag) =>
+        token === NATIVE ? provider.getBalance(engine.address, blockTag) : ((await new Contract(token, ERC20_ABI, provider).balanceOf(engine.address, { blockTag })) as bigint),
+      );
   }
 
   private async meta(chainId: string, token: BotToken): Promise<TokenMeta> {

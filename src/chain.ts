@@ -56,6 +56,18 @@ export class SendLock {
     return this.minBlock > 0 && Date.now() - this.minBlockAt < READ_PIN_MS ? this.minBlock : 'latest';
   }
 
+  /**
+   * What the wallet holds now: read at the newest block, never at one older than the wallet's last transaction. At the
+   * block of that one alone, what came in or went out since (another app with the same key) stayed unseen for a minute.
+   * `at` reads at a block; a node that does not know the newest one yet answers for the last transaction's.
+   */
+  async readNow<T>(provider: Pick<JsonRpcApiProvider, 'getBlockNumber'>, at: (blockTag: number | 'latest') => Promise<T>): Promise<T> {
+    const { readTag } = this;
+    if (readTag === 'latest') return at('latest');
+    const newest = await provider.getBlockNumber().catch(() => readTag);
+    return newest > readTag ? at(newest).catch(() => at(readTag)) : at(readTag);
+  }
+
   /** Nonce after the last transaction that went out privately (the public nodes do not count it), and when. */
   private hiddenNonce?: { next: number; at: number };
 

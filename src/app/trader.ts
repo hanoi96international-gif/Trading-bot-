@@ -757,7 +757,7 @@ export class Trader {
       const approve = await this.approve(chainId, tokenIn, contracts.swapRouter, amountIn, progress);
       if (approve) hashes.push(approve);
     }
-    const before = await this.balanceBefore(chainId, tokenOut.address, engine.address);
+    const before = await this.heldBalance(chainId, tokenOut.address, engine.address);
     progress(`Tausche ${formatAmount(amountIn, tokenIn.decimals)} ${tokenIn.symbol} …`);
     const deadline = await this.deadline(chainId);
     const data = leg.v4Key
@@ -867,7 +867,7 @@ export class Trader {
         plan.nativeOut
           ? provider.getBalance(engine.address, engine.sendLock(chainId).readTag)
           : this.balanceOf(chainId, plan.tokenOut.address, engine.address);
-      const before = await this.balanceBefore(chainId, plan.nativeOut ? undefined : plan.tokenOut.address, engine.address);
+      const before = await this.heldBalance(chainId, plan.nativeOut ? undefined : plan.tokenOut.address, engine.address);
       progress(`Tausche ${formatAmount(plan.amountIn, plan.tokenIn.decimals)} ${plan.symbolIn} über ${aggregator.name} …`);
       const receipt = await this.sendForReceipt(chainId, tx.to, tx.data, tx.value, watch);
       hashes.push(receipt.hash);
@@ -1640,7 +1640,7 @@ export class Trader {
         const [tokenIn, tokenOut] = zeroForOne ? [info.token0, info.token1] : [info.token1, info.token0];
         const permit = info.v4Key ? (await this.approveV4(chainId, tokenIn, contracts.swapRouter, amountIn, progress)).permit : undefined;
         if (!info.v4Key) await this.approve(chainId, tokenIn, contracts.swapRouter, amountIn, progress);
-        const before = await this.balanceBefore(chainId, tokenOut.address, me);
+        const before = await this.heldBalance(chainId, tokenOut.address, me);
         progress(`Ins Verhältnis tauschen: ${formatAmount(amountIn, tokenIn.decimals)} ${tokenIn.symbol} …`);
         const deadline = await this.deadline(chainId);
         const swapped = await this.sendForReceipt(
@@ -2027,7 +2027,7 @@ export class Trader {
   async watchSpending(chainId: string, tokens: readonly string[]): Promise<() => Promise<number | undefined>> {
     const me = this.wallet.requireEngine().address;
     const list = [...new Set(tokens.map((token) => getAddress(token)))];
-    const before = { native: await this.balanceBefore(chainId, undefined, me), held: await Promise.all(list.map((token) => this.balanceBefore(chainId, token, me))) };
+    const before = { native: await this.heldBalance(chainId, undefined, me), held: await Promise.all(list.map((token) => this.heldBalance(chainId, token, me))) };
     const read = async () => {
       const [native, ...held] = await Promise.all([
         this.wallet.provider(chainId).getBalance(me, this.wallet.requireEngine().sendLock(chainId).readTag),
@@ -2100,34 +2100,19 @@ export class Trader {
   }
 
   /**
-   * The balance right before an own transaction, to tell what it brings (undefined: the gas coin): at the newest block,
-   * never one older than the wallet's last transaction. At the block of that one, tokens that came in since would count
-   * as brought by the next (they went into a new position beside what the user had typed).
+   * What the wallet holds now (undefined: the gas coin), for "is there enough", the amounts offered and to tell what an
+   * own transaction brings: at the newest block, never one older than the wallet's last transaction. At the block of
+   * that one, tokens that came in since would count as brought by the next (they went into a new position beside what
+   * the user had typed). After the transaction: balanceOf.
    */
-  private async balanceBefore(chainId: string, token: string | undefined, account: string): Promise<bigint> {
+  private async heldBalance(chainId: string, token: string | undefined, account: string): Promise<bigint> {
     const provider = this.wallet.provider(chainId);
-    const { readTag } = this.wallet.requireEngine().sendLock(chainId);
-    const at = async (blockTag: number | 'latest') =>
-      token ? ((await new Contract(token, ERC20_ABI, provider).balanceOf(account, { blockTag })) as bigint) : provider.getBalance(account, blockTag);
-    if (readTag === 'latest') return at('latest');
-    const newest = await provider.getBlockNumber().catch(() => readTag);
-    // (a node that does not know the newest block yet: the last transaction's)
-    return newest > readTag ? at(newest).catch(() => at(readTag)) : at(readTag);
-  }
-
-  /**
-   * What the wallet holds now, for "is there enough" and the amounts offered: the more of the block of its last
-   * transaction (a lagging node may not know it yet) and the newest block (tokens that came in after it, which the
-   * first does not show for a minute). Differences over an own transaction: balanceBefore and balanceOf.
-   */
-  private async heldBalance(chainId: string, token: string, account: string): Promise<bigint> {
-    const blockTag = this.wallet.requireEngine().sendLock(chainId).readTag;
-    const contract = new Contract(token, ERC20_ABI, this.wallet.provider(chainId));
-    if (blockTag === 'latest') return (await contract.balanceOf(account)) as bigint;
-    const [atTx, newest] = await Promise.allSettled([contract.balanceOf(account, { blockTag }), contract.balanceOf(account)]);
-    if (atTx.status === 'rejected') throw atTx.reason;
-    const held = atTx.value as bigint;
-    return newest.status === 'fulfilled' && (newest.value as bigint) > held ? (newest.value as bigint) : held;
+    return this.wallet
+      .requireEngine()
+      .sendLock(chainId)
+      .readNow(provider, async (blockTag) =>
+        token ? ((await new Contract(token, ERC20_ABI, provider).balanceOf(account, { blockTag })) as bigint) : provider.getBalance(account, blockTag),
+      );
   }
 
   /** Approval of exactly what the next step needs (none if enough is approved already). */

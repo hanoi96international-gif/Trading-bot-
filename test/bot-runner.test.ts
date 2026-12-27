@@ -218,7 +218,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
   const engine = {
     address: WALLET,
     signerOn: () => PERPS_SIGNER,
-    sendLock: () => ({ readTag: 'latest', run: <T>(work: () => Promise<T>) => work() }),
+    sendLock: () => ({ readTag: 'latest', readNow: <T>(_: unknown, at: (tag: 'latest') => Promise<T>) => at('latest'), run: <T>(work: () => Promise<T>) => work() }),
     chainBusy: (chainId: string) => world.busy.has(chainId),
     chainWaitsForGas: (chainId: string) => world.waitsForGas.has(chainId),
     positionTokensOn: () => world.reserved,

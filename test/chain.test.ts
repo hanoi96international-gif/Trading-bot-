@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type TransactionReceipt, zeroPadValue, toBeHex } from 'ethers';
 import { PostRpcProvider } from '../src/app/platform.ts';
-import { BlockGasError, TRANSFER_TOPIC, describeError, fitGasLimit, forgetBigBlocks, isDefiniteRejection, isNoAnswer, mintedTokenId, nativeBalanceChange, netTokenFlow, usesBigBlocks } from '../src/chain.ts';
+import { BlockGasError, SendLock, TRANSFER_TOPIC, describeError, fitGasLimit, forgetBigBlocks, isDefiniteRejection, isNoAnswer, mintedTokenId, nativeBalanceChange, netTokenFlow, usesBigBlocks } from '../src/chain.ts';
 
 const WALLET = '0x1111111111111111111111111111111111111111';
 const POOL = '0x2222222222222222222222222222222222222222';
@@ -173,4 +173,28 @@ test('nativeBalanceChange: ETH a transaction moved without its gas, only when th
   assert.equal(await nativeBalanceChange(old, WALLET, tx), undefined);
   const silent = { ...provider, getBalance: async () => { throw Object.assign(new Error('timeout'), { code: 'TIMEOUT' }); } };
   await assert.rejects(nativeBalanceChange(silent, WALLET, tx));
+});
+
+test('readNow: the newest block, never one older than the wallet\'s last transaction', async () => {
+  const lock = new SendLock();
+  const asked: (number | 'latest')[] = [];
+  const at = (known: number) => async (tag: number | 'latest') => {
+    asked.push(tag);
+    if (tag !== 'latest' && tag > known) throw new Error('header not found');
+    return tag;
+  };
+  const node = (block: number | Error) => ({ getBlockNumber: async () => (block instanceof Error ? Promise.reject(block) : block) });
+  assert.equal(await lock.readNow(node(120), at(120)), 'latest');
+  lock.minBlock = 100;
+  lock.minBlockAt = Date.now();
+  // what the user sent away in block 118 is gone for the bot as well
+  assert.equal(await lock.readNow(node(120), at(120)), 120);
+  // another node answers, which is behind; one that never saw the transaction; none at all
+  assert.equal(await lock.readNow(node(120), at(100)), 100);
+  assert.equal(await lock.readNow(node(98), at(120)), 100);
+  assert.equal(await lock.readNow(node(new Error('timeout')), at(120)), 100);
+  assert.deepEqual(asked, ['latest', 120, 120, 100, 100, 100]);
+  // a minute later the latest state again
+  lock.minBlockAt = Date.now() - 61_000;
+  assert.equal(await lock.readNow(node(120), at(120)), 'latest');
 });
