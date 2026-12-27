@@ -1,13 +1,13 @@
 {
-  "versionCode": 108,
-  "versionName": "2.2.0-web",
-  "sw": "108-5f5e725f20c9",
+  "versionCode": 109,
+  "versionName": "2.3.0-web",
+  "sw": "109-c48bd5ea474d",
   "notes": [
-    "Behoben: Die App konnte auf der Übersicht stehen bleiben, wenn ein Portfolio-Trader echtes Geld hält",
-    "Browser (Android): Seite nach hinten legen und später weitermachen, mehrere Tabs, auf der Seite suchen, zum Neuladen ziehen, Schriftgröße und Desktop-Ansicht",
-    "Positions-Schutz nimmt Gewinn mit: Er löst eine Position ab dem Gewinn auf, den du einträgst, auch zusammen mit der Verlust-Grenze",
-    "Sparplan verkaufen, auch einen ganzen Korb: alles oder einen Teil. Kosten und Gewinn stehen groß da, bevor etwas verkauft wird",
-    "NFTs ansehen und senden, auf den EVM-Chains und auf Solana. Auf einzelnen Chains wie Robinhood trägst du sie von Hand ein. Betrugs-NFTs liegen getrennt, Positionen lassen sich nicht versehentlich verschicken",
-    "Beträge auf Wunsch in Euro (Optionen → Beträge in). Große Token-Mengen stehen jetzt genau da"
+    "Viel mehr Pools auf ETFs, Aktien und Edelmetalle, zum Beispiel wSPYx/USDG auf Ink, auch solche, in denen gerade niemand handelt. Neue Pools und Token kommen jetzt ohne App-Update dazu",
+    "Pools auswählen: nur Gebühren oder mit Farming-Token",
+    "APR genauer: Wie viel Geld in einem Pool liegt, sagt jetzt die Blockchain",
+    "Geld arbeitet bis zum Kauf: Sparplan und Kauf-Order legen wartendes Geld auf Wunsch in einen Vault mit Zinsen und holen es vor dem Kauf zurück",
+    "Steuer-Hinweis vor Verkäufen: in wie vielen Tagen ein Verkauf steuerfrei ist, im Dezember auch Verluste, die dieses Jahr noch zählen",
+    "Behoben: Lange Pool-Listen reagieren sofort, Seiten zeichnen sich nicht mehr unnötig neu, Bots sehen neues Guthaben ohne Verzögerung"
   ]
 }
