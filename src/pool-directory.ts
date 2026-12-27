@@ -4,16 +4,18 @@
 // and puts it on the branch pool-daten; the app reads it from there (src/app/pool-listing.ts). So a new pool is in the app
 // without an update of the app, and the fee APRs are of today everywhere (DefiLlama's lag up to a day).
 //
-// Nothing here is trusted with money: a position is opened in the pool the chain names for tokens and fee, and the key
-// of a Uniswap V4 pool must hash to the pool's id (src/uniswap-v4.ts listV4Key).
+// Nothing here is trusted with money: a position is opened in the pool the chain names for tokens and fee, the key of a
+// Uniswap V4 pool must hash to the pool's id (src/uniswap-v4.ts listV4Key), and no bot buys a token only the directory
+// names (src/learned-tokens.ts).
 import { DEX_IDS, type DexId, dexContracts, keyedByTickSpacing } from './dexes.ts';
 import { chainInfo } from './chains.ts';
+import type { LearnedToken } from './learned-tokens.ts';
 import { type FinderPool, MAX_FEE, classify } from './pools.ts';
 import { checkedPool } from './pool-check.ts';
 import { DEXSCREENER_CHAINS, DEX_PROJECTS, geckoPoolUrl, lpShare, sourceEntry } from './pool-sources.ts';
 import type { Reading } from './pool-books.ts';
 import type { Refusal } from './pool-verify.ts';
-import type { RwaSolanaPool } from './rwa.ts';
+import { type RwaSolanaPool, RWA_ISSUERS, RWA_SOLANA } from './rwa.ts';
 import type { HookFee } from './uniswap-v4.ts';
 
 /** The branch with the directory (raw.githubusercontent.com lets every site read it). */
@@ -80,6 +82,8 @@ export interface PoolDirectory {
   others: OtherPool[];
   /** The pools of the tokenized funds and stocks on Solana the app can open a position in (DexScreener has their numbers). */
   solana: RwaSolanaPool[];
+  /** Tokens of the known issuers with a pool that the lists of the app this was made with do not have. */
+  tokens: LearnedToken[];
 }
 
 /** What of a pool is only written where there is something to say. */
@@ -104,7 +108,10 @@ interface Packed {
   at: number;
   chains: Record<string, { t: [string, string][]; p: Row[]; o?: OtherRow[] }>;
   solana: RwaSolanaPool[];
+  /** Chain, address, symbol, name, issuer, 1 for a fund, dollars, factor. */
+  n?: TokenRow[];
 }
+type TokenRow = [string, string, string, string, string, 0 | 1, number, number?];
 
 const HOUR = 3_600_000;
 const short = (value: number, digits = 4) => Number(value.toPrecision(digits));
@@ -145,8 +152,14 @@ export function packDirectory(directory: PoolDirectory): Packed {
     const { chain, place } = placesOf(pool);
     (chain.o ??= []).push([pool.venue, pool.address, place(0), place(1), Math.round(pool.tvlUsd), Math.round(pool.volumeUsd1d), DIRECTORY_REFUSALS.indexOf(pool.reason)]);
   }
-  return { v: VERSION, at: directory.at, chains, solana: [...directory.solana].sort((a, b) => a.address.localeCompare(b.address)) };
+  const tokens = packTokens(directory.tokens);
+  return { v: VERSION, at: directory.at, chains, solana: [...directory.solana].sort((a, b) => a.address.localeCompare(b.address)), ...(tokens.length ? { n: tokens } : {}) };
 }
+
+export const packTokens = (tokens: readonly LearnedToken[]): TokenRow[] =>
+  [...tokens]
+    .sort((a, b) => a.chainId.localeCompare(b.chainId) || a.address.localeCompare(b.address))
+    .map(({ chainId, address, symbol, name, issuer, fund, liquidityUsd, leverage }) => [chainId, address, symbol, name, issuer, fund ? 1 : 0, Math.round(liquidityUsd), ...((leverage !== undefined ? [leverage] : []) as [number?])]);
 
 const ADDRESS = /^0x[0-9a-f]{40}$/;
 const POOL_ID = /^0x[0-9a-f]{64}$/;
@@ -170,7 +183,29 @@ export function readDirectory(raw: unknown): PoolDirectory {
       if (pool) others.push(pool);
     }
   }
-  return { at: packed.at, pools, others, solana: Array.isArray(packed.solana) ? packed.solana.filter(isSolanaPool) : [] };
+  return {
+    at: packed.at,
+    pools,
+    others,
+    solana: Array.isArray(packed.solana) ? packed.solana.filter(isSolanaPool) : [],
+    tokens: readTokens(packed.n),
+  };
+}
+
+const TEXT = /^[\p{L}\p{N}][^\p{C}<>]*$/u;
+const text = (value: unknown, most: number): value is string => typeof value === 'string' && value.length <= most && TEXT.test(value);
+
+/** The new tokens of a file: only of issuers the app knows, at an address of a chain it knows. */
+export function readTokens(rows: unknown): LearnedToken[] {
+  return (Array.isArray(rows) ? (rows as unknown[]) : []).flatMap((row) => {
+    if (!Array.isArray(row)) return [];
+    const [chainId, address, symbol, name, issuer, fund, liquidityUsd, leverage] = row as TokenRow;
+    const placed = chainId === RWA_SOLANA ? isMint(address) : chainInfo(chainId) !== undefined && typeof address === 'string' && ADDRESS.test(address);
+    if (!placed || !text(symbol, 20) || !text(name, 90) || !Object.prototype.hasOwnProperty.call(RWA_ISSUERS, issuer) || issuer === 'other' || !count(liquidityUsd)) return [];
+    // (a leveraged fund never without its warning)
+    if (leverage !== undefined && !(number(leverage) && leverage !== 0 && Math.abs(leverage) <= 10)) return [];
+    return [{ chainId, address, symbol, name, issuer, fund: fund === 1, liquidityUsd, ...(leverage !== undefined ? { leverage } : {}) }];
+  });
 }
 
 const MINT = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;

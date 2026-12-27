@@ -21,7 +21,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Interface } from 'ethers';
+import { Interface, id as ethersId } from 'ethers';
 import { MULTICALL3, aggregate3Data, decodeAggregate3 } from '../src/multicall.ts';
 import { DIRECT_ONLY_CHAINS, appDex } from '../src/screener.ts';
 import { stockTicker } from '../src/stock-tokens.ts';
@@ -29,7 +29,7 @@ import { coinbaseTokens } from './coinbase-tokens.mjs';
 import { DEXSCREENER_CHAINS, dexscreenerTokens } from './dexscreener.mjs';
 import { robinhoodTokens } from './robinhood-tokens.mjs';
 import { RPCS, ethCall } from './rpc.mjs';
-import { FUND, isCompany, leverageOf } from './rwa-namen.mjs';
+import { isFund, issuerOfCoin, shortName } from './rwa-namen.mjs';
 import { HAND_TOKENS } from './weitere-token.mjs';
 import { llamaLiquidity, wrappedXstocks } from './wrapped-xstocks.mjs';
 
@@ -79,11 +79,8 @@ const METAL_CATEGORIES = { 'tokenized-gold': 'metal', 'tokenized-silver': 'metal
 const STABLE_CATEGORIES = ['usd-stablecoin', 'eur-stablecoin', 'bridged-usdc', 'bridged-usdt', 'bridged-dai'];
 /** Wrapped and bridged coins (WETH, WBTC, cbBTC, wstETH …): CoinGecko leaves them out of its ranking by market value. */
 const WRAPPED_CATEGORIES = ['wrapped-tokens', 'bridged-weth', 'bridged-wbtc'];
-/** Liquidity a token needs on the chain, in dollars: coins and stablecoins have deep pools, stocks smaller ones. */
-const MIN_LIQUIDITY = { crypto: 25_000, stable: 25_000, stock: 5_000, fund: 5_000, metal: 5_000, commodity: 5_000 };
-
-/** A fund by its name (the rules of the ETF catalog): no company such as "Northern Trust", but leveraged ones too. */
-const isFund = (name) => (FUND.test(name) || leverageOf(name) !== undefined) && !isCompany(name);
+/** Liquidity a token needs on the chain, in dollars: coins and stablecoins have deep pools, stocks (from what a pool of the app's directory needs on) smaller ones. */
+const MIN_LIQUIDITY = { crypto: 25_000, stable: 25_000, stock: 1_000, fund: 1_000, metal: 1_000, commodity: 1_000 };
 
 /** An answer from the cache folder, else read from `url` (or by the function given instead) and kept there. */
 async function cached(name, url, waitMs) {
@@ -138,6 +135,9 @@ for (const id of STABLE_CATEGORIES) for (const coin of await category(id)) found
 for (const [id, kind] of Object.entries(METAL_CATEGORIES)) for (const coin of await category(id)) found(coin, isFund(coin.name) && kind === 'commodity' ? 'fund' : kind);
 for (const id of FUND_CATEGORIES) for (const coin of await category(id)) found(coin, 'fund');
 for (const id of STOCK_CATEGORIES) for (const coin of await category(id)) found(coin, isFund(coin.name) ? 'fund' : 'stock');
+// the categories miss many stocks of the issuers and get new ones late: CoinGecko's whole list has them by name (the
+// logos follow below, for those with a pool)
+for (const coin of coinList) if (!coins.has(coin.id) && issuerOfCoin(coin)) found({ id: coin.id, symbol: coin.symbol, name: coin.name, bare: true }, isFund(coin.name) ? 'fund' : 'stock');
 for (const id of WRAPPED_CATEGORIES) for (const coin of await category(id)) found(coin, 'crypto');
 for (let page = 1; page <= (ONLY_NEW ? 0 : MARKET_PAGES); page++) {
   const list = await cached(
@@ -154,6 +154,8 @@ const kindOf = (id) => KIND_ORDER.find((kind) => kindsOf.get(id)?.has(kind)) ?? 
 function issuerOf(coin, kind) {
   const name = coin.name;
   if (kind === 'crypto' || kind === 'stable') return '';
+  const said = issuerOfCoin(coin);
+  if (said) return said;
   if (/ondo/i.test(name)) return 'ondo';
   if (/xstock/i.test(name)) return 'xstocks';
   if (/coinbase tokenized/i.test(name)) return 'coinbase';
@@ -167,19 +169,6 @@ function issuerOf(coin, kind) {
   if (/backpack/i.test(name)) return 'backpack';
   if (/\beqx\b/i.test(name)) return 'eqx';
   return '';
-}
-
-/** "NVIDIA (Robinhood Tokenized Stock)" -> "NVIDIA". */
-function shortName(name) {
-  return name
-    .replace(/&amp;/g, '&')
-    .replace(/\s*\((?:[^)]*\b(?:tokeni[sz]ed|robinhood|ondo|xstocks?|bstocks?|dinari|anchored|backed|reality|astocks?|rstocks?|coinbase)\b[^)]*)\)/gi, ' ')
-    .replace(/\b(?:robinhood (?:tokenized )?(?:stock|token)s?|ondo tokenized (?:stock|etf)s?|tokeni[sz]ed (?:stocks?|etfs?|equity)|xstocks?|astocks?|bstocks?)\b/gi, ' ')
-    .replace(/\s+/g, ' ')
-    // "NVIDIA • Robinhood Token", "Coinbase Global Inc ST0x", "Wrapped Tesla xStock"
-    .replace(/\s+st0x$/i, '')
-    .replace(/[\s,•-]+$/, '')
-    .trim();
 }
 
 // ------------------------------------------------------------------ addresses on the chains of the app
@@ -316,6 +305,13 @@ for (const entry of candidates.values()) {
   if (entry.row && DEXSCREENER_CHAINS[entry.chain.chainId]) entry.row[7] = Math.round(liquidityOf(entry) ?? 0);
 }
 const listed = [...candidates.values()].filter((entry) => !entry.row && (liquidityOf(entry) ?? 0) >= MIN_LIQUIDITY[entry.kind]);
+// the logos of the coins that came from the whole list
+const bare = [...new Set(listed.filter(({ coin }) => coin.bare).map(({ coin }) => coin.id))].sort();
+for (let start = 0; start < bare.length; start += 100) {
+  const part = bare.slice(start, start + 100);
+  const list = await cached(`cg-logos-${ethersId(part.join(',')).slice(2, 14)}.json`, `https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=${part.join(',')}&per_page=250`, 25_000);
+  for (const { id, image } of list) coins.get(id).image = image;
+}
 const decimalsByChain = {};
 for (const chainId of new Set(listed.map(({ chain }) => chain.chainId))) {
   decimalsByChain[chainId] = await decimalsOn(chainId, listed.filter(({ chain }) => chain.chainId === chainId).map(({ address }) => address));

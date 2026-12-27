@@ -35,8 +35,10 @@ export interface ParkQuestion {
 }
 
 export interface ParkForecast {
-  /** How long the money lasts (savings plan), else the days the estimate counts. */
+  /** The days the estimate counts: until the money is spent, a year at most (nobody knows the interest in ten years). */
   days: number;
+  /** How long the money of a savings plan lasts. */
+  lasts: number;
   interestUsd: number;
   gasUsd: number;
   /** Buys taken out of the vault with one withdrawal. */
@@ -60,11 +62,13 @@ export function parkForecast(question: ParkQuestion): ParkForecast {
   const atOnce = buysAtOnce(question);
   const plan = Boolean(buyUsd && everyHours);
   const buys = plan ? Math.max(1, usd / buyUsd!) : 1;
-  const days = plan ? (buys * everyHours!) / 24 : ORDER_DAYS;
-  // a plan spends it bit by bit: on average half of it is there
-  const interestUsd = ((plan ? usd / 2 : usd) * apy) / 100 * (days / DAYS_A_YEAR);
-  const gas = gasUsd / 2 + (Math.ceil(buys / atOnce) * gasUsd) / 2;
-  return { days, interestUsd, gasUsd: gas, atOnce, pays: usd >= PARK_MIN_USD && apy >= PARK_MIN_APY && interestUsd >= PARK_GAS_TIMES * gas };
+  const lasts = plan ? (buys * everyHours!) / 24 : ORDER_DAYS;
+  const days = Math.min(DAYS_A_YEAR, lasts);
+  const counted = (buys * days) / lasts;
+  // a plan spends it bit by bit: on average what lies in the middle of the time is there
+  const interestUsd = ((plan ? Math.max(usd / 2, usd - (counted * buyUsd!) / 2) : usd) * apy) / 100 * (days / DAYS_A_YEAR);
+  const gas = gasUsd / 2 + (Math.ceil(counted / atOnce) * gasUsd) / 2;
+  return { days, lasts, interestUsd, gasUsd: gas, atOnce, pays: usd >= PARK_MIN_USD && apy >= PARK_MIN_APY && interestUsd >= PARK_GAS_TIMES * gas };
 }
 
 /**

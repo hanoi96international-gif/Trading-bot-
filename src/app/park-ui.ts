@@ -17,17 +17,18 @@ export interface ParkHooks {
   toast(text: string, error?: boolean): void;
   authenticate(title: string): Promise<boolean>;
   runTrade(title: string, run: (progress: (text: string) => void) => Promise<void>): Promise<void>;
-  confirm(title: string, text: string, action: string, onConfirm: () => void): void;
 }
 
 const RISKS = 'Risiko: Ein Vault ist ein fremder Vertrag und kann Fehler haben. Ist sein Geld gerade verliehen, zahlt er nicht sofort aus: Dann wartet der Kauf. Der Zins schwankt.';
+
+const gasText = (usd: number): string => (usd < 0.01 ? 'unter 0,01\u00a0$' : money(usd));
 
 /** The gas large, the interest next to it, and where the money goes. */
 export function parkBox(preview: ParkPreview, plan: boolean): HTMLElement {
   const { forecast } = preview;
   const amount = `${num(preview.amount, preview.amount >= 100 ? 2 : 6)} ${preview.symbol}`;
   const place = `${preview.name}${preview.protocol === preview.name ? '' : ` (${preview.protocol})`}`;
-  const gas = forecast.gasUsd < 0.01 ? 'unter 0,01\u00a0$' : money(forecast.gasUsd);
+  const gas = gasText(forecast.gasUsd);
   const rate = `${place}, zurzeit ${percentText(preview.apy)} im Jahr, TVL ${compactUsd(preview.tvlUsd)}`;
   // nothing to work out: too little lies in the wallet
   if (!(preview.amount > 0) || (!forecast.pays && forecast.interestUsd < 0.01)) {
@@ -47,7 +48,7 @@ export function parkBox(preview: ParkPreview, plan: boolean): HTMLElement {
       'p',
       { class: 'small' },
       glue(
-        `${amount} in ${rate}. Gerechnet ${plan ? `bis das Geld aufgebraucht ist, in ${daysText(forecast.days)}` : `mit ${daysText(forecast.days)} Wartezeit`}${forecast.atOnce > 1 ? `; der Bot holt das Geld für ${forecast.atOnce} Käufe auf einmal, das spart Gas` : ''}. Keine Gebühr beim Ein- und Auszahlen.`,
+        `${amount} in ${rate}. Gerechnet ${!plan ? `mit ${daysText(forecast.days)} Wartezeit` : forecast.lasts > forecast.days ? 'für das erste Jahr, das Geld reicht länger' : `bis das Geld aufgebraucht ist, in ${daysText(forecast.days)}`}${forecast.atOnce > 1 ? `; der Bot holt das Geld für ${forecast.atOnce} Käufe auf einmal, das spart Gas` : ''}. Keine Gebühr beim Ein- und Auszahlen.`,
       ),
     ),
     forecast.pays ? null : h('p', { class: 'small buy-cost-refused' }, 'Das lohnt sich so nicht: Der Bot lässt das Geld im Wallet, bis es sich lohnt.'),
@@ -162,13 +163,31 @@ export function parkBlock(bot: DcaBot | OrderBot, state: BotState, hooks: ParkHo
     void hooks.runTrade('Geld zurück ins Wallet', async (progress) => {
       hooks.toast(await hooks.runner.setPark(bot.id, false, progress));
     });
+  // back at once: what the transaction costs stands large in the question
+  const askBack = (name: string) => {
+    const box = h('div', { class: 'buy-cost-holder' }, h('p', { class: 'small muted buy-cost-wait' }, 'Prüfe, was es kostet …'));
+    const unknown = () => box.replaceChildren(h('p', { class: 'small' }, 'Es kostet das Gas einer Transaktion. Der Kurs dafür ist gerade nicht lesbar.'));
+    hooks.runner.parkGasUsd(bot.chainId).then((both) => {
+      if (both === undefined) return unknown();
+      box.replaceChildren(h('div', { class: 'buy-cost good', role: 'status' }, h('div', { class: 'buy-cost-head' }, h('span', { class: 'buy-cost-number' }, gasText(both / 2)), h('strong', {}, 'kostet das Gas, sonst nichts'))));
+    }, unknown);
+    hooks.openDialog(
+      'Zurück ins Wallet holen?',
+      [h('p', {}, `Der Bot holt alles aus ${name} und schaltet „Geld arbeitet bis zum Kauf“ aus. ${bot.kind === 'dca' ? 'Der Sparplan' : 'Die Order'} läuft weiter und zahlt aus dem Wallet.`), box],
+      'Zurückholen',
+      () => {
+        off();
+        return true;
+      },
+    );
+  };
   const button = vault
     ? h(
         'button',
         {
           type: 'button',
           class: 'secondary small-button park-off',
-          onclick: () => hooks.confirm('Zurück ins Wallet holen?', `Der Bot holt alles aus ${vault.name} und schaltet „Geld arbeitet bis zum Kauf“ aus. ${bot.kind === 'dca' ? 'Der Sparplan' : 'Die Order'} läuft weiter und zahlt aus dem Wallet. Es kostet nur das Gas dieser Transaktion.`, 'Zurückholen', off),
+          onclick: () => askBack(vault.name),
         },
         'Zurück ins Wallet holen',
       )

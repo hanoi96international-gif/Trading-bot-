@@ -1,0 +1,143 @@
+import { afterEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { assetsOf } from '../src/buyable.ts';
+import { fundAddresses, trustedToken } from '../src/fund-tokens.ts';
+import { type LearnedToken, learnTokens, learnedTokens } from '../src/learned-tokens.ts';
+import { packDirectory, readDirectory } from '../src/pool-directory.ts';
+import { PoolListing } from '../src/app/pool-listing.ts';
+import type { AppPlatform } from '../src/app/device.ts';
+import { classify } from '../src/pools.ts';
+import { RWA_SOLANA, RWA_TOKENS, onlyLearned, rwaTokenAt, rwaTokenOnSolana } from '../src/rwa.ts';
+import { solanaStock, stockTokenAt, stockTokens } from '../src/stock-tokens.ts';
+import { assetOf } from '../scripts/neue-token.ts';
+import { issuerOfCoin, shortName } from '../scripts/rwa-namen.mjs';
+
+const STOCK = `0x${'a1'.repeat(20)}`;
+const FUND = `0x${'b2'.repeat(20)}`;
+const SPY_THERE = `0x${'c3'.repeat(20)}`;
+const MINT = 'HooDYv5RewLRiMLnEVq3VJqdqxhuE6c5eYvqejMC3e9B';
+const USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
+
+const stock: LearnedToken = { chainId: '8453', address: STOCK, symbol: 'ZZZQc', name: 'Neue Firma', issuer: 'coinbase', fund: false, liquidityUsd: 8_000 };
+const fund: LearnedToken = { chainId: '56', address: FUND, symbol: 'ZZZFon', name: 'Neuer Fonds 3x', issuer: 'ondo', fund: true, leverage: 3, liquidityUsd: 5_000 };
+
+afterEach(() => void learnTokens([]));
+
+test('a new stock and a new fund are known everywhere at once, and gone again without the directory', () => {
+  const before = [RWA_TOKENS.length, stockTokens().length, fundAddresses().size];
+  assert.equal(stockTokenAt('8453', STOCK), undefined);
+  assert.equal(trustedToken('8453', STOCK), false);
+  assert.equal(learnTokens([stock, fund]), true);
+  assert.equal(learnTokens([stock, fund]), false, 'dasselbe noch einmal ändert nichts');
+  assert.deepEqual([RWA_TOKENS.length, stockTokens().length, fundAddresses().size], [before[0]! + 1, before[1]! + 1, before[2]! + 2]);
+  assert.deepEqual([stockTokenAt('8453', STOCK)?.ticker, stockTokenAt('8453', STOCK)?.issuer], ['ZZZQ', 'coinbase']);
+  const entry = rwaTokenAt('56', FUND)!;
+  assert.deepEqual([entry.ticker, entry.leverage, entry.issuer, entry.kind], ['ZZZF', 3, 'ondo', 'other']);
+  assert.equal(trustedToken('8453', STOCK), true);
+  // the finder puts their pools where the others of the kind are
+  assert.equal(classify('USDC-ZZZQc', '8453', [USDC, STOCK])?.categories.includes('stock'), true);
+  assert.equal(classify('USDT-ZZZFon', '56', [`0x${'d4'.repeat(20)}`, FUND])?.categories.includes('etf'), true);
+  learnTokens([]);
+  assert.deepEqual([RWA_TOKENS.length, stockTokens().length, fundAddresses().size], before);
+  assert.equal(rwaTokenAt('56', FUND), undefined);
+});
+
+test('a fund the catalog has gets one chain more, not a second entry', () => {
+  const spy = RWA_TOKENS.find((token) => token.issuer === 'ondo' && token.ticker === 'SPY')!;
+  const [count, chains] = [RWA_TOKENS.length, spy.chains.length];
+  learnTokens([{ chainId: '4663', address: SPY_THERE, symbol: 'SPYon', name: 'SPDR S&P 500 ETF', issuer: 'ondo', fund: true, liquidityUsd: 9_000 }]);
+  assert.equal(RWA_TOKENS.length, count);
+  const now = rwaTokenAt('4663', SPY_THERE)!;
+  assert.deepEqual([now.id, now.chains.length], [spy.id, chains + 1]);
+  assert.equal(now.chains.find((chain) => chain.address === SPY_THERE)?.learned, true);
+  assert.equal(onlyLearned(now), false, 'auf den anderen Chains kaufen ihn die Bots wie bisher');
+});
+
+test('no bot buys what only the directory names', () => {
+  const choices = assetsOf().length;
+  learnTokens([stock, fund, { chainId: '4663', address: SPY_THERE, symbol: 'SPYon', name: 'SPDR S&P 500 ETF', issuer: 'ondo', fund: true, liquidityUsd: 9_000 }]);
+  const now = assetsOf();
+  assert.equal(now.length, choices);
+  assert.equal(now.some((token) => token.chains.some((chain) => [STOCK, FUND, SPY_THERE].includes(chain.address))), false);
+  assert.equal(onlyLearned(stockTokenAt('8453', STOCK)!), true);
+});
+
+test('a new stock on Solana', () => {
+  learnTokens([{ chainId: RWA_SOLANA, address: MINT, symbol: 'ZZHOOD', name: 'Neu auf Solana', issuer: 'backpack', fund: false, liquidityUsd: 13_000 }]);
+  assert.equal(solanaStock(MINT)?.[1], 'ZZHOOD');
+  assert.equal(rwaTokenOnSolana(MINT), undefined);
+  assert.equal(stockTokens().find((token) => token.solana?.address === MINT)?.solana?.learned, true);
+});
+
+test('directory: what stands in the file about a token is checked before it counts', () => {
+  const whole = JSON.parse(JSON.stringify(packDirectory({ at: 1, pools: [], others: [], solana: [], tokens: [stock, fund] })));
+  assert.deepEqual(readDirectory(whole).tokens, [fund, stock], 'nach Chain und Adresse geordnet');
+  const row = whole.n[1] as unknown[];
+  const broken: [string, unknown[]][] = [
+    ['fremder Emittent', [...row.slice(0, 4), 'other', ...row.slice(5)]],
+    ['unbekannter Emittent', [...row.slice(0, 4), 'irgendwer', ...row.slice(5)]],
+    ['Emittent aus dem Prototyp', [...row.slice(0, 4), 'toString', ...row.slice(5)]],
+    ['unbekannte Chain', ['31337', ...row.slice(1)]],
+    ['keine Adresse', [row[0], '0x12', ...row.slice(2)]],
+    ['Text mit Steuerzeichen', [...row.slice(0, 3), 'Neue\u202eFirma', ...row.slice(4)]],
+    ['zu langer Name', [...row.slice(0, 3), 'x'.repeat(500), ...row.slice(4)]],
+    ['Hebel 900', [...row.slice(0, 7), 900]],
+    ['negative Liquidität', [...row.slice(0, 6), -1]],
+  ];
+  for (const [what, entry] of broken) assert.deepEqual(readDirectory({ ...whole, n: [entry] }).tokens, [], what);
+  assert.deepEqual(readDirectory({ ...whole, n: 'nichts' }).tokens, []);
+  const { n: _n, ...older } = whole;
+  assert.deepEqual(readDirectory(older).tokens, [], 'ein Verzeichnis ohne neue Token');
+});
+
+test('listing: the app learns the tokens with the directory and still knows them after a start without a network', async () => {
+  const kept = new Map<string, string>();
+  const platformOf = (answer: () => { status: number; body: string }) =>
+    ({
+      storage: { get: (key: string) => kept.get(key), set: (key: string, value: string) => void kept.set(key, value), remove: (key: string) => void kept.delete(key) },
+      request: async () => answer(),
+    }) as unknown as AppPlatform;
+  const listing = new PoolListing(platformOf(() => ({ status: 200, body: JSON.stringify(packDirectory({ at: Date.now(), pools: [], others: [], solana: [], tokens: [stock] })) })));
+  assert.deepEqual(learnedTokens(), []);
+  await listing.refresh();
+  assert.deepEqual(learnedTokens(), [stock]);
+  learnTokens([]);
+  new PoolListing(platformOf(() => ({ status: 503, body: '' })));
+  assert.deepEqual(learnedTokens(), [stock]);
+  // a broken store holds nothing up
+  learnTokens([]);
+  kept.set([...kept.keys()][0]!, '{"kaputt');
+  new PoolListing(platformOf(() => ({ status: 503, body: '' })));
+  assert.deepEqual(learnedTokens(), []);
+});
+
+test('whose token it is: by the name CoinGecko gives it and the form of its symbol', () => {
+  const cases: [string, string, string | undefined][] = [
+    ['CRCLON', 'Circle Internet Group (Ondo Tokenized Stock)', 'ondo'],
+    ['SPCXX', 'SpaceX xStock', 'xstocks'],
+    ['CSCO', 'Cisco Systems, Inc. • Robinhood Token', 'robinhood'],
+    ['MEITUANB', 'Meituan (bStocks Tokenized Stock)', 'bstocks'],
+    ['AMCC', 'AMC Entertainment (Coinbase Tokenized Stock)', 'coinbase'],
+    ['AWDH', 'Western Digital aStock', 'anchored'],
+    ['SKHYNIXS', 'SK Hynix (Stove Tokenized Stock)', 'stove'],
+    ['HOOD', 'Robinhood (Backpack Securities)', 'backpack'],
+    ['BSPYX', 'Backed SPDR S&P 500', 'backed'],
+    // coins that only play with such a name, and shares that move only between checked wallets
+    ['BBB', 'Backed By Belief', undefined],
+    ['ONDO', 'Ondo', undefined],
+    ['AAPL', 'Apple (Securitize Tokenized Stock)', undefined],
+    ['HOODIE', 'Robinhood Inu', undefined],
+  ];
+  for (const [symbol, name, issuer] of cases) assert.equal(issuerOfCoin({ symbol, name }), issuer, name);
+  assert.equal(shortName('Cisco Systems, Inc. • Robinhood Token'), 'Cisco Systems, Inc.');
+  assert.equal(shortName('NVIDIA (Robinhood Tokenized Stock)'), 'NVIDIA');
+});
+
+test('a token of an issuer as the directory names it', () => {
+  assert.deepEqual(assetOf('56', FUND.toUpperCase().replace('0X', '0x'), 'SOXSON', 'Direxion Daily Semiconductor Bear 3X Shares (Ondo Tokenized ETF)', 'ondo'), {
+    chainId: '56', address: FUND, symbol: 'SOXSON', name: 'Direxion Daily Semiconductor Bear 3X Shares', issuer: 'ondo', fund: true, leverage: -3, liquidityUsd: 0,
+  });
+  assert.deepEqual([assetOf('8453', STOCK, 'BACc', 'Bank of America (Coinbase Tokenized Stock)', 'coinbase')].map(({ name, fund: isFund, leverage }) => [name, isFund, leverage]), [['Bank of America', false, undefined]]);
+  // whatever the name says: the ticker is a fund's
+  assert.equal(assetOf('1', FUND, 'SPYx', 'SP500 xStock', 'xstocks').fund, true);
+});

@@ -1,6 +1,7 @@
 // The tokenized funds, stocks, metals and commodities of the app by the addresses of their tokens: which tokens of a pool
 // are one, and which a search in the pool finder means ("S&P 500" finds the pools of SPYx, SPYon, IVVon …).
 import { CHAINS } from './chains.ts';
+import { onLearned } from './learned-tokens.ts';
 import { knownWeth } from './prices.ts';
 import { RWA_SOLANA, RWA_TOKENS, type RwaToken, rwaSearchText } from './rwa.ts';
 import { matchesWords, meaningWords, searchWords } from './search.ts';
@@ -19,6 +20,10 @@ export interface FundAddress {
 const MOST_MEANT = 150;
 
 let funds: ReadonlyMap<string, FundAddress> | undefined;
+onLearned(() => {
+  funds = undefined;
+  texts = undefined;
+});
 /** Every one of them on the EVM chains, by "chain:address". */
 export function fundAddresses(): ReadonlyMap<string, FundAddress> {
   if (funds) return funds;

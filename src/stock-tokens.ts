@@ -3,7 +3,8 @@
 // tokens (src/solana-list-data.ts). The stocks of one issuer count as one entry with all of its chains, like the funds
 // of the catalog (src/rwa.ts). Matched by address only: anyone can make a token with a company's name.
 import { COINBASE_CHAIN } from './coinbase-tokens.ts';
-import { type RwaIssuer, type RwaToken, RWA_ISSUERS, RWA_TOKENS, rwaKey, rwaLogoUrl, rwaTokenAt } from './rwa.ts';
+import { learnedTokens, onLearned } from './learned-tokens.ts';
+import { type RwaIssuer, type RwaToken, RWA_ISSUERS, RWA_SOLANA, RWA_TOKENS, rwaKey, rwaLogoUrl, rwaTokenAt, stockTicker } from './rwa.ts';
 import { SOLANA_STOCKS } from './solana-list-data.ts';
 import { TOKEN_LIST } from './token-list-data.ts';
 
@@ -12,34 +13,16 @@ export type SolanaStockRow = readonly [string, string, string, 'stock' | 'preipo
 
 const issuerOf = (issuer: string): RwaIssuer => (Object.prototype.hasOwnProperty.call(RWA_ISSUERS, issuer) ? (issuer as RwaIssuer) : 'other');
 
-/** The stock's ticker from the symbol of an issuer's token: "NVDAon", "wNVDAx", "EQNVDA" → "NVDA". */
-export function stockTicker(symbol: string, issuer: string): string {
-  const s = symbol.trim();
-  switch (issuer) {
-    case 'ondo':
-      return s.replace(/on$/i, '').toUpperCase();
-    case 'xstocks':
-      return s.replace(/^w(?=[A-Z])/, '').replace(/x$/i, '').toUpperCase();
-    case 'bstocks':
-      return s.replace(/b$/i, '').toUpperCase();
-    case 'coinbase':
-      return s.replace(/c$/i, '').toUpperCase();
-    case 'reality':
-      return s.replace(/^r/i, '').toUpperCase();
-    case 'st0x':
-      return s.replace(/^wt/i, '').toUpperCase();
-    case 'anchored':
-      return s.replace(/^a/i, '').toUpperCase();
-    case 'eqx':
-      return s.replace(/^eq/i, '').toUpperCase();
-    case 'tessera':
-      return s.replace(/^t(?=[A-Z])/, '').toUpperCase();
-    default:
-      return s.toUpperCase();
-  }
-}
+export { stockTicker };
 
 let tokens: readonly RwaToken[] | undefined;
+onLearned(() => {
+  tokens = undefined;
+  mints = undefined;
+  names = undefined;
+  byAddress = undefined;
+  logos = undefined;
+});
 
 /** The tokenized stocks, one entry per issuer and company with its chains (most liquidity first in each). */
 export function stockTokens(): readonly RwaToken[] {
@@ -86,6 +69,14 @@ export function stockTokens(): readonly RwaToken[] {
       token.symbol = symbol;
     }
   }
+  // what got its first pool after the app was made
+  const listed = new Set([...byStock.values()].flatMap((token) => [...token.chains.map((chain) => rwaKey(chain.chainId, chain.address)), ...(token.solana ? [rwaKey(RWA_SOLANA, token.solana.address)] : [])]));
+  for (const { chainId, address, symbol, name, issuer, fund, liquidityUsd } of learnedTokens()) {
+    if (fund || listed.has(rwaKey(chainId, address)) || rwaTokenAt(chainId, address)) continue;
+    const token = entry(issuer, symbol, name, 'stock');
+    if (chainId !== RWA_SOLANA) token.chains.push({ chainId, address, liquidityUsd, learned: true });
+    else token.solana ??= { address, liquidityUsd, learned: true };
+  }
   for (const token of byStock.values()) token.chains.sort((a, b) => b.liquidityUsd - a.liquidityUsd);
   tokens = [...byStock.values()];
   return tokens;
@@ -96,7 +87,10 @@ let mints: Map<string, SolanaStockRow> | undefined;
 /** A tokenized stock on Solana by its mint. */
 export function solanaStock(mint: string | undefined): SolanaStockRow | undefined {
   if (!mint) return undefined;
-  mints ??= new Map(SOLANA_STOCKS.map((row) => [row[0], row]));
+  mints ??= new Map<string, SolanaStockRow>([
+    ...learnedTokens().flatMap(({ chainId, address, symbol, name, issuer, fund, liquidityUsd }) => (chainId === RWA_SOLANA && !fund ? [[address, [address, symbol, name, 'stock', issuer, liquidityUsd, '']] as const] : [])),
+    ...SOLANA_STOCKS.map((row) => [row[0], row] as const),
+  ]);
   return mints.get(mint);
 }
 

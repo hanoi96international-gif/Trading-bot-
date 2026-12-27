@@ -32,3 +32,49 @@ export function leverageOf(name, ticker) {
   if (factor === undefined) return /\bvix\b/i.test(name) ? 1 : 2;
   return /\b(bear|(?:ultra)?short(?!-)|inverse)\b/i.test(name) ? -factor : factor;
 }
+
+// ------------------------------------------------------------------ whose token it is
+
+/**
+ * What CoinGecko puts into the names of the issuers' tokens, at their end ("NVIDIA (Ondo Tokenized Stock)", "SpaceX
+ * xStock", "Cisco Systems, Inc. • Robinhood Token"), and how the symbol of such a token looks. CoinGecko checks what it
+ * lists; the symbol keeps out a coin that only plays with such a name ("Backed By Belief").
+ */
+const ISSUER_NAMES = [
+  ['ondo', /\(ondo tokeni[sz]ed[^)]*\)$/i, /on$/i],
+  ['xstocks', /\bxstocks?\)?$/i, /x$/i],
+  ['coinbase', /\(coinbase tokeni[sz]ed[^)]*\)$/i, /c$/i],
+  ['robinhood', /(•\s*robinhood token|\(robinhood tokeni[sz]ed[^)]*\))$/i, /./],
+  ['bstocks', /\(bstocks? tokeni[sz]ed[^)]*\)$/i, /b$/i],
+  ['dinari', /\(dinari tokeni[sz]ed[^)]*\)$/i, /./],
+  ['reality', /tokeni[sz]ed (stock|etf) \(reality\)$/i, /^r/i],
+  ['backed', /^backed (?!by\b)/i, /^b/i],
+  ['st0x', /(\(st0x[^)]*\)|\bst0x)$/i, /^wt/i],
+  ['anchored', /(\(anchored tokeni[sz]ed[^)]*\)|\bastock)$/i, /^a/i],
+  ['backpack', /\(backpack securities\)$/i, /./],
+  ['eqx', /\(eqx tokeni[sz]ed[^)]*\)$/i, /^eq/i],
+  ['stove', /\(stove tokeni[sz]ed[^)]*\)$/i, /s$/i],
+  // (no Securitize: its shares move only between wallets whose owner showed an identity card there)
+];
+
+/** The issuer of a coin of CoinGecko's whole list, by its name; undefined where it is no token of one. */
+export function issuerOfCoin({ name, symbol }) {
+  const plain = name.replace(/&amp;/g, '&').trim();
+  return ISSUER_NAMES.find(([, mark, form]) => mark.test(plain) && form.test(symbol.trim()))?.[0];
+}
+
+/** "NVIDIA (Robinhood Tokenized Stock)" -> "NVIDIA". */
+export function shortName(name) {
+  return name
+    .replace(/&amp;/g, '&')
+    .replace(/\s*\((?:[^)]*\b(?:tokeni[sz]ed|robinhood|ondo|xstocks?|bstocks?|dinari|anchored|backed|reality|astocks?|rstocks?|coinbase|backpack|eqx|st0x|stove|securitize)\b[^)]*)\)/gi, ' ')
+    .replace(/\b(?:robinhood (?:tokenized )?(?:stock|token)s?|ondo tokenized (?:stock|etf)s?|tokeni[sz]ed (?:stocks?|etfs?|equity)|xstocks?|astocks?|bstocks?)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    // "NVIDIA • Robinhood Token", "Coinbase Global Inc ST0x", "Wrapped Tesla xStock"
+    .replace(/\s+st0x$/i, '')
+    .replace(/[\s,•-]+$/, '')
+    .trim();
+}
+
+/** A fund by its name (the rules of the ETF catalog): no company such as "Northern Trust", but leveraged ones too. */
+export const isFund = (name) => (FUND.test(name) || leverageOf(name) !== undefined) && !isCompany(name);

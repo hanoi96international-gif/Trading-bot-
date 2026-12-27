@@ -6529,20 +6529,30 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     assert.match(await card.locator('.park-block').innerText(), /Zum Kauf holt der Bot, was er braucht, aus dem Vault/);
     await scrollTo(card.locator('.park-block'));
     await shot('30k-geld-arbeitet-karte');
-    // the next buy: the wallet has too little, the money comes out of the vault first, in the same pass
+    // gas is dear on this chain: the bot keeps the next buys in the wallet and takes several at once out of the vault
+    assert.match(costText, /der Bot holt das Geld für \d+ Käufe auf einmal/, costText);
+    assert.ok(left > 0n && left % usdc('50') === 0n, `mehrere Käufe bleiben draußen: ${formatUnits(left, 6)} USDC`);
+    // the user spends most of that elsewhere: for the next buy the wallet has too little, the money comes out of the
+    // vault first, in the same pass
+    const spent = left - usdc('20');
+    await provider.send('anvil_impersonateAccount', [bot.address]);
+    await provider.waitForTransaction((await provider.send('eth_sendTransaction', [{ from: bot.address, to: await d.usdc.getAddress(), data: d.usdc.interface.encodeFunctionData('transfer', [await d.deployer.getAddress(), spent]) }])) as string);
+    await provider.send('anvil_stopImpersonatingAccount', [bot.address]);
+    assert.equal(await balance(d.usdc), usdc('20'));
     const [wethThen, sharesThen] = [await balance(d.weth), await inVault()];
     await card.getByRole('button', { name: 'Jetzt prüfen' }).click();
     await until('Kauf mit Geld aus dem Vault', async () => (await balance(d.weth)) > wethThen, 120);
     assert.ok((await inVault()) < sharesThen, 'aus dem Vault geholt');
-    const spent = left - (await balance(d.usdc));
-    assert.ok(spent >= 0n && spent <= left, `das Wallet gab höchstens, was darin lag: ${formatUnits(spent, 6)}`);
+    assert.ok((await balance(d.usdc)) >= usdc('50'), `mit dem Kauf kam das Geld für die nächsten: ${formatUnits(await balance(d.usdc), 6)} USDC im Wallet`);
     await until('beides im Verlauf des Bots', async () => (await history(plan.id)).some((line) => /USDC aus Steakhouse USDC geholt \(für den Kauf\)/.test(line)), 20);
     // off: everything is back at once
     await card.getByRole('button', { name: 'Zurück ins Wallet holen' }).click();
-    await page.locator('.dialog', { hasText: 'Zurück ins Wallet holen?' }).getByRole('button', { name: 'Zurück ins Wallet holen', exact: true }).last().click();
+    await until('Gas vor dem Zurückholen', async () => /\$\s+kostet das Gas, sonst nichts/.test(await page.locator('.dialog .buy-cost').innerText().catch(() => '')), 20);
+    await shot('30l-geld-arbeitet-zurueck');
+    await page.locator('.dialog', { hasText: 'Zurück ins Wallet holen?' }).getByRole('button', { name: 'Zurückholen', exact: true }).click();
     await until('alles zurück', async () => (await inVault()) <= start.shares + 1n, 120);
     const end = await balance(d.usdc);
-    assert.ok(end >= start.usdc - usdc('100') - 10n && end <= start.usdc - usdc('100') + usdc('1'), `zwei Käufe zu 50, der Rest ist da: ${formatUnits(start.usdc - end, 6)}`);
+    assert.ok(end + spent >= start.usdc - usdc('100') - 10n && end + spent <= start.usdc - usdc('100') + usdc('1'), `zwei Käufe zu 50, der Rest ist da: ${formatUnits(start.usdc - end - spent, 6)}`);
     await until('ausgeschaltet', async () => !((await savedBots())[0] as { park?: boolean }).park && (await box.count()) === 0, 20);
     await card.getByRole('button', { name: 'Löschen' }).click();
     await page.locator('.dialog').getByRole('button', { name: 'Löschen', exact: true }).click();

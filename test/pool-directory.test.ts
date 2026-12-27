@@ -34,7 +34,7 @@ test('directory: what is written is read again, with everything of a pool', () =
   const pools = [pool(), { ...whole, ...hooked, recent: 0.5, weekUsd: 90_000, createdAt: 1_798_300_800_000, tvlUsd: 500_000 }];
   const solana = [{ address: '7qbRF6YsyGuLUVs6Y1q64bdVrfe4ZcUUz1JRdoVNUJnm', dex: 'meteora' as const, fee: 2_000, binStep: 20, tokens: ['So11111111111111111111111111111111111111112', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'] as [string, string] }];
   const others: OtherPool[] = [{ chainId: '57073', address: `0x${'ab'.repeat(20)}`, venue: 'Uniswap V2', tokens: pool().tokens, symbols: pool().symbols, tvlUsd: 9_000, volumeUsd1d: 12, reason: 'V2' }];
-  const read = readDirectory(JSON.parse(JSON.stringify(packDirectory({ at: 1_798_355_000_000, pools, others, solana }))));
+  const read = readDirectory(JSON.parse(JSON.stringify(packDirectory({ at: 1_798_355_000_000, pools, others, solana, tokens: [] }))));
   assert.equal(read.at, 1_798_355_000_000);
   // the largest first
   assert.deepEqual(read.pools, [pools[1], pools[0]]);
@@ -46,7 +46,7 @@ test('directory: a DEX\'s fee pool goes with the entry of the fee pool, not with
   const HYPE = '0x5555555555555555555555555555555555555555';
   const USDC = '0xb88339cb7199b77e23db6e890353e22632ba630f';
   const listed = pool({ chainId: '999', dex: 'kittenswap', fee: 1_000, share: 0.5, tokens: [HYPE, USDC], symbols: ['WHYPE', 'USDC'], tvlUsd: 1_070_000, feePool: true });
-  const [read] = readDirectory(JSON.parse(JSON.stringify(packDirectory({ at: 1, pools: [listed], others: [], solana: [] })))).pools;
+  const [read] = readDirectory(JSON.parse(JSON.stringify(packDirectory({ at: 1, pools: [listed], others: [], solana: [], tokens: [] })))).pools;
   assert.equal(read!.feePool, true);
   const entry = directoryEntry(read!)!;
   const llama = (id: string, tvlUsd: number, feePool?: boolean): FinderPool => ({ ...entry, id, address: undefined, sources: ['defillama'], tvlUsd, feePool });
@@ -55,7 +55,7 @@ test('directory: a DEX\'s fee pool goes with the entry of the fee pool, not with
 });
 
 test('directory: entries that make no sense are left out, another file is refused', () => {
-  const packed = packDirectory({ at: 1, pools: [pool()], others: [], solana: [] });
+  const packed = packDirectory({ at: 1, pools: [pool()], others: [], solana: [], tokens: [] });
   const broken = structuredClone(packed) as unknown as { chains: Record<string, { p: unknown[][] }> };
   const row = broken.chains['57073']!.p[0]!;
   broken.chains['57073']!.p.push(['kein-dex', ...row.slice(1)], [row[0], '0x12', ...row.slice(2)], [...row.slice(0, 2), 0, 0, ...row.slice(4)], [...row.slice(0, 2), 0, 9, ...row.slice(4)], [...row.slice(0, 5), -1, 0], null as never);
@@ -63,7 +63,7 @@ test('directory: entries that make no sense are left out, another file is refuse
   assert.throws(() => readDirectory({ v: 99, at: 1, chains: {} }), /unlesbar/);
   assert.throws(() => readDirectory('404: Not Found'), /unlesbar/);
   // a pool of a DEX the app has no contracts of on that chain
-  assert.equal(readDirectory(packDirectory({ at: 1, pools: [pool({ dex: 'ramses-v3' })], others: [], solana: [] })).pools.length, 0);
+  assert.equal(readDirectory(packDirectory({ at: 1, pools: [pool({ dex: 'ramses-v3' })], others: [], solana: [], tokens: [] })).pools.length, 0);
 });
 
 test('directory: the APR is the fees of the last 24 hours the positions keep over the money in the pool', () => {
@@ -108,7 +108,7 @@ function platformOf(answers: (url: string) => { status: number; body: string }):
 
 test('listing: its pools join the finder at once, DexScreener is not asked pool by pool while it is of today', async () => {
   const now = Date.now();
-  const file = packDirectory({ at: now - 3_600_000, pools: [pool(), pool({ ...keyOfListed(), tokens: [USDG, WQQQX], symbols: ['USDG', 'wQQQx'] })], others: [], solana: [] });
+  const file = packDirectory({ at: now - 3_600_000, pools: [pool(), pool({ ...keyOfListed(), tokens: [USDG, WQQQX], symbols: ['USDG', 'wQQQx'] })], others: [], solana: [], tokens: [] });
   const { platform, calls } = platformOf((url) => (url.endsWith('/pools.json') ? answer(file) : answer('', 503)));
   const listing = new PoolListing(platform);
   const rwa = new RwaMarket(platform, () => undefined, 0, undefined, [], undefined, listing);
@@ -122,7 +122,7 @@ test('listing: its pools join the finder at once, DexScreener is not asked pool 
 });
 
 test('listing: an old directory still names the pools, their numbers come from DexScreener', async () => {
-  const file = packDirectory({ at: Date.now() - 30 * 3_600_000, pools: [pool()], others: [], solana: [] });
+  const file = packDirectory({ at: Date.now() - 30 * 3_600_000, pools: [pool()], others: [], solana: [], tokens: [] });
   const pair = { pairAddress: POOL, baseToken: { address: WSPYX, symbol: 'wSPYx' }, quoteToken: { address: USDG, symbol: 'USDG' }, liquidity: { usd: 50_000 }, volume: { h24: 100_000 } };
   const { platform, calls } = platformOf((url) => (url.endsWith('/pools.json') ? answer(file) : url.includes('/pairs/ink/') ? answer({ pairs: [pair] }) : answer('', 503)));
   const listing = new PoolListing(platform);
@@ -137,7 +137,7 @@ test('listing: an old directory still names the pools, their numbers come from D
 
 test('listing: an older copy than the last one does not replace it', async () => {
   let at = Date.now() - 3_600_000;
-  const { platform } = platformOf(() => answer(packDirectory({ at, pools: [pool()], others: [], solana: [] })));
+  const { platform } = platformOf(() => answer(packDirectory({ at, pools: [pool()], others: [], solana: [], tokens: [] })));
   const listing = new PoolListing(platform);
   assert.equal(await listing.refresh(), undefined);
   const first = listing.at;
@@ -153,7 +153,7 @@ test('directory: a pool the bot cannot manage is found by the search like the ot
   assert.equal(rankPools([entry], { group: 'etf', query: 'spyx ink' }).length, 1);
   assert.equal(rankPools([entry], { group: 'all', query: 'nvda' }).length, 0);
   // a reason this version of the app does not know
-  const packed = JSON.parse(JSON.stringify(packDirectory({ at: 1, pools: [], others: [v2], solana: [] })));
+  const packed = JSON.parse(JSON.stringify(packDirectory({ at: 1, pools: [], others: [v2], solana: [], tokens: [] })));
   packed.chains['57073'].o[0][6] = 77;
   assert.equal(readDirectory(packed).others.length, 0);
 });

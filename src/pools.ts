@@ -9,7 +9,7 @@ import { knownWeth } from './prices.ts';
 import { type RwaKind, rwaPoolCategory, rwaTokenAt, rwaTokenOnSolana } from './rwa.ts';
 import { matchesWords, meaningWords } from './search.ts';
 import { reachOfRange } from './solana/meteora-dlmm.ts';
-import { solanaStock } from './stock-tokens.ts';
+import { solanaStock, stockTokenAt } from './stock-tokens.ts';
 import { listedToken } from './token-list.ts';
 import type { HookFee } from './uniswap-v4.ts';
 
@@ -729,10 +729,10 @@ export function classify(
   return { categories, kind: labels.length === 1 ? `${labels[0]}/${labels[0]}` : labels.join('/') };
 }
 
-/** A tokenized stock on an EVM chain: one of the list, or a token of Coinbase the list does not have yet. */
+/** A tokenized stock on an EVM chain: one of the lists, or a token of Coinbase they do not have yet. */
 function isStockToken(chainId: string | undefined, address: string): boolean {
   const listed = listedToken(chainId, address);
-  return listed ? listed.kind === 'stock' : chainId === COINBASE_CHAIN && coinbaseTokenNumber(address) !== undefined;
+  return listed ? listed.kind === 'stock' : stockTokenAt(chainId, address) !== undefined || (chainId === COINBASE_CHAIN && coinbaseTokenNumber(address) !== undefined);
 }
 
 /** classify for a Solana pool: tokenized funds, metals and stocks by their mint. */

@@ -30,7 +30,7 @@ import { coinbaseTokens } from './coinbase-tokens.mjs';
 import { dexscreenerTokens } from './dexscreener.mjs';
 import { jupiterAssets } from './jupiter.mjs';
 import { robinhoodTokens } from './robinhood-tokens.mjs';
-import { FUND, PHYSICAL, isCompany, leverageOf } from './rwa-namen.mjs';
+import { FUND, PHYSICAL, isCompany, issuerOfCoin, leverageOf } from './rwa-namen.mjs';
 import { readBaskets } from './rwa-koerbe.mjs';
 import { checkPools } from './rwa-pools.ts';
 import { solanaPools } from './solana-pools.ts';
@@ -100,11 +100,6 @@ const ISSUER_CATEGORIES = [
 ];
 /** Index tokens: baskets of coins (and a few of stocks). */
 const INDEX_CATEGORIES = ['index-coin', 'reserve-ecosystem'];
-/**
- * Tokens of the issuers of tokenized stocks and funds, by their names: in CoinGecko's whole list the funds among them
- * are taken too (its categories miss many, e.g. Vanguard's S&P 500 xStock or most of Reality's funds).
- */
-const ISSUER_MARK = /xstock|\(ondo tokeni[sz]ed|ondo tokenized (etf|stock)\)|dinari tokenized|bstocks|\(reality\)|\bastock\b|^backed |robinhood token|backpack securities|st0x/i;
 /**
  * Tokens CoinGecko keeps in no category above: Backed's tokens of UCITS funds (the ETFs of European brokers) and the
  * index tokens with a known basket.
@@ -244,7 +239,7 @@ for (const id of INDEX_CATEGORIES) {
 const listed = coinList.filter((coin) => {
   if (coins.has(coin.id) || LEFT_OUT.has(coin.id)) return false;
   const name = coin.name.replace(/&amp;/g, '&');
-  if (!ISSUER_MARK.test(name) || !(FUND.test(name) || PHYSICAL.test(name) || leverageOf(name) !== undefined) || isCompany(name)) return false;
+  if (!issuerOfCoin(coin) || !(FUND.test(name) || PHYSICAL.test(name) || leverageOf(name) !== undefined) || isCompany(name)) return false;
   return Object.entries(coin.platforms ?? {}).some(([platform, address]) => (CHAINS[platform] || platform === 'solana') && address);
 });
 console.log(`Aus der ganzen Liste: ${listed.length} Fonds ohne Kategorie`);
@@ -266,6 +261,8 @@ function issuerOf(coin) {
   const name = coin.name;
   const symbol = coin.symbol.toLowerCase();
   if (coin.id === 'ondo-us-dollar-yield') return 'ondo-usdy';
+  const said = issuerOfCoin(coin);
+  if (said) return said;
   if (/ondo/i.test(name)) return 'ondo';
   if (/xstock/i.test(name)) return 'xstocks';
   if (/coinbase tokenized/i.test(name)) return 'coinbase';

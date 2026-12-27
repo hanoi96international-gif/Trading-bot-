@@ -10,6 +10,13 @@ test('what the waiting money of a savings plan brings and costs', () => {
   assert.equal(base.atOnce, 1);
   assert.ok(Math.abs(base.gasUsd - 1.06) < 0.001);
   assert.equal(base.pays, true);
+  // money for ten years: only the first one counts, and most of it lies there all the time
+  const long = parkForecast({ usd: 26_000, buyUsd: 50, everyHours: 168, apy: 4.5, gasUsd: 0.04 });
+  assert.equal(long.days, 365);
+  assert.equal(Math.round(long.lasts), 3640);
+  assert.ok(Math.abs(long.interestUsd - (26_000 - (365 / 7) * 25) * 0.045) < 0.01, String(long.interestUsd));
+  assert.ok(Math.abs(long.gasUsd - (0.02 + 53 * 0.02)) < 0.001, String(long.gasUsd));
+  assert.equal(base.days, base.lasts);
   // dear gas: several buys come out at once
   const dear = parkForecast({ usd: 2600, buyUsd: 50, everyHours: 168, apy: 4.5, gasUsd: 6 });
   assert.equal(dear.atOnce, 12);

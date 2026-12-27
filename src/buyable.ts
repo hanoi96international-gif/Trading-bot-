@@ -50,9 +50,17 @@ export const BUY_THIN_USD = 10_000;
 
 const KIND_OF: Record<ReturnType<typeof rwaPoolCategory>, BuyKind> = { etf: 'fund', index: 'basket', stock: 'stock', metal: 'metal', commodity: 'commodity' };
 
-/** Every entry of the tab "ETF": the catalog, the stocks, and what the app found itself. */
+/**
+ * What a bot may buy of the tab "ETF": the catalog, the stocks, and what the app found itself. Not what only the app's
+ * directory of pools names (learned-tokens.ts): a bot buys without asking again, from lists the app was made with.
+ */
 export function assetsOf(found: readonly RwaToken[] = []): readonly RwaToken[] {
-  return [...RWA_TOKENS, ...stockTokens(), ...found];
+  return [...RWA_TOKENS, ...stockTokens(), ...found].flatMap((token) => {
+    if (!token.solana?.learned && !token.chains.some((chain) => chain.learned)) return [token];
+    const { solana, ...rest } = token;
+    const own = { ...rest, chains: token.chains.filter((chain) => !chain.learned), ...(solana && !solana.learned ? { solana } : {}) };
+    return own.chains.length || own.solana ? [own] : [];
+  });
 }
 
 /** The place of an entry on a chain of the bots: its address and liquidity there (live where the app has read it). */

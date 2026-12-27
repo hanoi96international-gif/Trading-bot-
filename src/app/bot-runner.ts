@@ -6426,6 +6426,11 @@ export class BotRunner {
       .sort((a, b) => b.counted - a.counted);
   }
 
+  /** Gas of one deposit and one withdrawal together (dollars); undefined while the gas coin has no price. */
+  async parkGasUsd(chainId: string): Promise<number | undefined> {
+    return chainId === SOLANA_RELAY_ID ? SOLANA_PARK_GAS_USD : this.gasUsd(chainId, MOVE_GAS);
+  }
+
   /** What the waiting money would bring and cost, for the form: worked out before anything is sent. Throws with a sentence where there is no vault. */
   async parkPreview(question: { id: string; chainId: string; token: BotToken; amount?: string; buyAmount?: string; everyHours?: number }): Promise<ParkPreview> {
     const { id, chainId, token } = question;
@@ -6440,7 +6445,7 @@ export class BotRunner {
     const amount = Math.min(whole ?? loose, loose, room);
     const place = await this.parkPlace(chainId, meta);
     if (typeof place === 'string') throw new BotError(place);
-    const gasUsd = chainId === SOLANA_RELAY_ID ? SOLANA_PARK_GAS_USD : ((await this.gasUsd(chainId, MOVE_GAS)) ?? 0);
+    const gasUsd = (await this.parkGasUsd(chainId)) ?? 0;
     const buyUsd = question.buyAmount ? (Number(storedAmount(question.buyAmount)) || 0) * price : undefined;
     return { ...place, symbol: meta.symbol, amount, loose, forecast: parkForecast({ usd: amount * price, apy: place.apy, gasUsd, ...(buyUsd ? { buyUsd, everyHours: question.everyHours } : {}) }) };
   }
@@ -6582,7 +6587,7 @@ export class BotRunner {
       if (!parked) this.log(bot, 'info', `Geld wartet im Wallet: ${place}`);
       return;
     }
-    const gasUsd = chainId === SOLANA_RELAY_ID ? SOLANA_PARK_GAS_USD : ((await this.gasUsd(chainId, MOVE_GAS)) ?? 0);
+    const gasUsd = (await this.parkGasUsd(chainId)) ?? 0;
     const plan = (usd: number, apy: number) => parkForecast({ usd, apy, gasUsd, ...(bot.kind === 'dca' ? { buyUsd: shownAmount(buy!, meta) * price, everyHours: bot.everyHours } : {}) });
     if (parked && place.vault && place.vault.id !== state.vault!.id) {
       const current = this.hooks.finder().vaults.find((vault) => vault.id === state.vault!.id);
@@ -6752,7 +6757,7 @@ export class BotRunner {
     if (ctx.mode === 'test' || (ctx.mode === 'ask' && !ctx.confirmed)) return { go: true, probe: true, line: `Vorher holt er ${amountOf(need - loose, meta)} ${meta.symbol} aus ${name}` };
     const parked = await this.parkedNow(bot, state, now);
     const price = (await this.usd(chainId, meta.token)) ?? 1;
-    const gasUsd = chainId === SOLANA_RELAY_ID ? SOLANA_PARK_GAS_USD : ((await this.gasUsd(chainId, MOVE_GAS)) ?? 0);
+    const gasUsd = (await this.parkGasUsd(chainId)) ?? 0;
     const atOnce = bot.kind === 'dca' ? buysAtOnce({ buyUsd: shownAmount(need, meta) * price, everyHours: bot.everyHours, apy: state.vault?.apy ?? 0, gasUsd }) : 1;
     const crumbs = price > 0 ? toUnits(PARK_MIN_USD / 2 / price, meta.decimals) : 0n;
     const amount = fetchAmount({ need, loose, parked: parked?.amount ?? 0n, atOnce, crumbs });

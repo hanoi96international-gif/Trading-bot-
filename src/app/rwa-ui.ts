@@ -31,6 +31,7 @@ import {
   geckoPoolUrl,
   hiddenIlliquid,
   leverageNote,
+  onlyLearned,
   rankRwa,
   rwaLogoUrl,
   rwaProviders,
@@ -158,12 +159,13 @@ export class EtfView {
     return this.merged.live;
   }
 
-  private listed?: { found: readonly RwaToken[]; tokens: readonly RwaToken[] };
+  private listed?: { found: readonly RwaToken[]; catalog: readonly RwaToken[]; tokens: readonly RwaToken[] };
 
   /** Everything the tab lists: the catalog's funds, metals and commodities, the stocks, and what the app found itself. */
   private tokens(): readonly RwaToken[] {
     const { found } = this.hooks.stocks();
-    if (this.listed?.found !== found) this.listed = { found, tokens: [...RWA_TOKENS, ...stockTokens(), ...found] };
+    // (the catalog grows when the directory of pools names a new token)
+    if (this.listed?.found !== found || this.listed.catalog !== RWA_TOKENS) this.listed = { found, catalog: RWA_TOKENS, tokens: [...RWA_TOKENS, ...stockTokens(), ...found] };
     return this.listed.tokens;
   }
 
@@ -976,6 +978,7 @@ export class EtfView {
               (issuer.url ? ` (${issuer.url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')})` : '') +
               '; sobald es einen Pool gibt, zeigt die App ihn hier.',
           ),
+      onlyLearned(token) ? h('p', { class: 'small etf-new' }, icon('info'), 'Neu seit dem letzten Update der App. Von Hand kaufen geht schon, die Bots kaufen ihn erst nach dem nächsten Update.') : null,
       h(
         'div',
         { class: 'pool-actions' },
@@ -987,7 +990,7 @@ export class EtfView {
               'Kaufen',
             )
           : null,
-        tradable || (solana && (solana.liquidityUsd >= MIN_POOL_USD || solana.traders))
+        !onlyLearned(token) && (tradable || (solana && (solana.liquidityUsd >= MIN_POOL_USD || solana.traders)))
           ? h(
               'button',
               { type: 'button', class: `${tradable ? 'secondary ' : ''}small-button etf-plan`, 'aria-label': `Sparplan für ${token.symbol}`, onclick: () => this.hooks.savingsPlan(token) },

@@ -4,6 +4,7 @@
 // liquidity) and the categories the pool finder gives pools of these tokens. Matched by contract address only: there
 // are fakes with the names of real funds (a "URTHon" with a made-up price of hundreds of millions of dollars).
 import type { DexId } from './dexes.ts';
+import { type LearnedToken, learnedTokens, onLearned } from './learned-tokens.ts';
 import { RWA_TRADERS } from './rwa-traders-data.ts';
 import { RWA_POOLS as GENERATED_POOLS, RWA_TOKENS as GENERATED_TOKENS } from './rwa-data.ts';
 import { matchesWords, searchWords } from './search.ts';
@@ -65,8 +66,7 @@ export interface RwaTraders {
 
 const TRADED = new Map(RWA_TRADERS.map(([id, address, loss]) => [id, { address, liquidityUsd: 0, traders: loss === null ? { hours: true } : { lossPercent: loss } }] as const));
 
-/** The catalog of tokenized funds, metals and commodities: the generated one with the chains above and Solana's traders. */
-export const RWA_TOKENS: readonly RwaToken[] = GENERATED_TOKENS.map((entry) => {
+const CATALOG: readonly RwaToken[] = GENERATED_TOKENS.map((entry) => {
   const traded = entry.solana ? undefined : TRADED.get(entry.id);
   const token = traded ? { ...entry, solana: traded } : entry;
   const extra = EXTRA_CHAINS[token.id];
@@ -75,6 +75,85 @@ export const RWA_TOKENS: readonly RwaToken[] = GENERATED_TOKENS.map((entry) => {
     .filter(([chainId]) => !token.chains.some((chain) => chain.chainId === chainId))
     .map(([chainId, address, liquidityUsd]): RwaChain => ({ chainId, address, liquidityUsd }));
   return { ...token, chains: [...token.chains, ...added].sort((a, b) => b.liquidityUsd - a.liquidityUsd) };
+});
+
+/**
+ * The catalog of tokenized funds, metals and commodities: the generated one with the chains above and Solana's traders,
+ * and the funds learned since (learned-tokens.ts): read it anew each time, it is replaced then.
+ */
+export let RWA_TOKENS: readonly RwaToken[] = CATALOG;
+
+/** The stock's ticker from the symbol of an issuer's token: "NVDAon", "wNVDAx", "EQNVDA" → "NVDA". */
+export function stockTicker(symbol: string, issuer: string): string {
+  const s = symbol.trim();
+  switch (issuer) {
+    case 'ondo':
+      return s.replace(/on$/i, '').toUpperCase();
+    case 'xstocks':
+      return s.replace(/^w(?=[A-Z])/, '').replace(/x$/i, '').toUpperCase();
+    case 'bstocks':
+      return s.replace(/b$/i, '').toUpperCase();
+    case 'coinbase':
+      return s.replace(/c$/i, '').toUpperCase();
+    case 'reality':
+      return s.replace(/^r/i, '').toUpperCase();
+    case 'st0x':
+      return s.replace(/^wt/i, '').toUpperCase();
+    case 'anchored':
+      return s.replace(/^a/i, '').toUpperCase();
+    case 'eqx':
+      return s.replace(/^eq/i, '').toUpperCase();
+    case 'stove':
+      return s.replace(/s$/, '').toUpperCase();
+    case 'tessera':
+      return s.replace(/^t(?=[A-Z])/, '').toUpperCase();
+    default:
+      return s.toUpperCase();
+  }
+}
+
+/**
+ * The catalog with the funds learned since: a chain more of a fund it has from the same issuer, or a new entry, which
+ * takes what it follows from another issuer's token of the same fund.
+ */
+function withFunds(tokens: readonly LearnedToken[]): readonly RwaToken[] {
+  const known = new Set(CATALOG.flatMap((token) => [...token.chains.map((chain) => rwaKey(chain.chainId, chain.address)), ...(token.solana ? [rwaKey(RWA_SOLANA, token.solana.address)] : [])]));
+  const all = [...CATALOG];
+  for (const { chainId, address, symbol, name, issuer, fund, leverage, liquidityUsd } of tokens) {
+    if (!fund || known.has(rwaKey(chainId, address))) continue;
+    const ticker = stockTicker(symbol, issuer);
+    const onSolana = chainId === RWA_SOLANA;
+    const place = { address, liquidityUsd, learned: true as const };
+    let at = all.findIndex((token) => token.issuer === issuer && token.ticker === ticker && !(onSolana && token.solana));
+    if (at < 0) {
+      const same = CATALOG.find((token) => token.ticker === ticker);
+      const factor = leverage ?? same?.leverage;
+      at = all.push({
+        id: `neu-${issuer}-${ticker.toLowerCase()}`,
+        symbol,
+        name,
+        issuer: issuer as RwaIssuer,
+        kind: same?.kind ?? 'other',
+        ticker,
+        ...(same?.provider ? { provider: same.provider } : {}),
+        ...(factor !== undefined ? { leverage: factor } : {}),
+        fromChain: true,
+        chains: [],
+      }) - 1;
+    }
+    const entry = all[at]!;
+    all[at] = onSolana ? { ...entry, solana: place } : { ...entry, chains: [...entry.chains, { chainId, ...place }].sort((a, b) => b.liquidityUsd - a.liquidityUsd) };
+  }
+  return all;
+}
+
+/** Whether the app knows a token only from the directory of pools, not from its own lists: no bot buys it. */
+export const onlyLearned = (token: RwaToken): boolean => (token.chains.length > 0 || token.solana !== undefined) && token.chains.every((chain) => chain.learned) && (!token.solana || token.solana.learned === true);
+
+onLearned(() => {
+  RWA_TOKENS = withFunds(learnedTokens());
+  byAddress = undefined;
+  bySolanaMint = undefined;
 });
 
 export type RwaKind =
@@ -109,6 +188,7 @@ export type RwaIssuer =
   | 'anchored'
   | 'backpack'
   | 'eqx'
+  | 'stove'
   | 'paxos'
   | 'tether'
   | 'matrixdock'
@@ -143,6 +223,8 @@ export interface RwaChain {
   address: string;
   liquidityUsd: number;
   volumeUsd?: number;
+  /** Known from the app's directory of pools only, not from the list the app was made with (learned-tokens.ts). */
+  learned?: true;
 }
 
 export interface RwaToken {
@@ -178,7 +260,7 @@ export interface RwaToken {
   fromChain?: boolean;
   /** The same token on Solana (mint address), with its DEX liquidity there when the catalog was made. */
   /** `traders`: no pool there, but traders buy and sell it over Jupiter. */
-  solana?: { address: string; liquidityUsd: number; dexes?: string[]; traders?: RwaTraders };
+  solana?: { address: string; liquidityUsd: number; dexes?: string[]; traders?: RwaTraders; learned?: true };
   /** File of the logo at Jupiter's image server, for tokens CoinGecko has none of. */
   solanaIcon?: string;
   /** Most liquidity first; empty for a token only on Solana. */
@@ -469,6 +551,13 @@ export const RWA_ISSUERS: Record<RwaIssuer, RwaIssuerInfo> = {
     fund: true,
   },
   eqx: { name: 'EQX', note: 'Wenig bekannter Emittent: Deckung und Rücknahme selbst prüfen.', fund: true },
+  stove: {
+    name: 'Stove',
+    note:
+      'Token von Stove Finance (offenes Protokoll von HabitTrade) auf BNB Chain und Arbitrum, nach eigener Angabe 1:1 mit US- und koreanischen Aktien bei ' +
+      'einem Broker gedeckt. Wenig bekannter Emittent: Deckung und Rücknahme selbst prüfen.',
+    fund: true,
+  },
   paxos: {
     name: 'Paxos',
     note:

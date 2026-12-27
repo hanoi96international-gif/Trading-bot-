@@ -8,16 +8,18 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { getAddress } from 'ethers';
 import { type DexId, keyedByTickSpacing, onePoolPerPair } from '../src/dexes.ts';
 import { fundAddresses, trustedToken } from '../src/fund-tokens.ts';
+import { type LearnedToken, learnTokens, learnedTokens } from '../src/learned-tokens.ts';
 import { type DirectoryPool, type OtherPool, type PoolDirectory, packDirectory, readDirectory } from '../src/pool-directory.ts';
 import { DEXSCREENER_API, DEXSCREENER_CHAINS, GECKO_API } from '../src/pool-sources.ts';
 import { KNOWN_POOL_USD, LEAST_POOL_USD, type PoolNumbers, listedPool, screenedPool } from '../src/pool-numbers.ts';
 import { type Refusal, PoolVerifier, type VerifiedPool, guessV4Key } from '../src/pool-verify.ts';
 import type { FinderPool } from '../src/pools.ts';
 import { knownWeth } from '../src/prices.ts';
-import { RWA_TOKENS } from '../src/rwa.ts';
+import { RWA_SOLANA, RWA_TOKENS } from '../src/rwa.ts';
 import { SOLANA_STOCKS } from '../src/solana-list-data.ts';
 import { type PoolKey, keysForPair, pairKey, poolIdOf } from '../src/uniswap-v4.ts';
 import { finderList, providerOf as nodeOf } from './finder-list.ts';
+import { newTokens } from './neue-token.ts';
 import { INITIALIZE, type Reach, poolsFromLogs, widestSpan } from './pool-logs.ts';
 import { type SolanaCatalogPool, solanaPools } from './solana-pools.ts';
 
@@ -44,6 +46,10 @@ interface State {
   reach?: Record<string, Reach>;
   /** The pools those logs named: their tokens, and how often in a row and when last they held next to nothing. */
   logged?: Record<string, { tokens: [string, string]; small?: [number, number] }>;
+  /** The tokens of the issuers with a pool that some list of the app did not have: kept, as an older app may not have them. */
+  tokens?: LearnedToken[];
+  /** How often the directory was made. */
+  runs?: number;
 }
 const read = <T>(file: string): T | undefined => {
   try {
@@ -53,7 +59,7 @@ const read = <T>(file: string): T | undefined => {
   }
 };
 const before = read<State>('zustand.json');
-const state: State = { at: started, checked: before?.checked ?? {}, located: before?.located ?? {}, days: before?.days ?? {}, solana: before?.solana, reach: before?.reach ?? {}, logged: before?.logged ?? {} };
+const state: State = { at: started, checked: before?.checked ?? {}, located: before?.located ?? {}, days: before?.days ?? {}, solana: before?.solana, reach: before?.reach ?? {}, logged: before?.logged ?? {}, tokens: before?.tokens ?? [], runs: (before?.runs ?? 0) + 1 };
 let earlier: PoolDirectory | undefined;
 try {
   earlier = readDirectory(read('pools.json'));
@@ -141,6 +147,14 @@ const add = (entry: Found) => {
     if (entry.numbers && (!known.numbers || (known.numbers.gecko && !entry.numbers.gecko))) known.numbers = entry.numbers;
   }
 };
+
+// 0. the tokens that got their first pool since the lists of the app were made: from here on they count as the others
+learnTokens(state.tokens!);
+const fresh = await newTokens({ screener: (url) => screener.json(url), gecko: (url) => gecko.json(url), node, each, say }, state.runs!).catch((error: Error) => {
+  say(`Neue Token: ${error.message.slice(0, 160)}`);
+  return [];
+});
+learnTokens([...new Map([...state.tokens!, ...fresh].map((token) => [`${token.chainId}:${token.address}`, token])).values()]);
 
 const funds = fundAddresses();
 
@@ -474,7 +488,7 @@ for (const key of Object.keys(state.days)) if (!found.has(key)) delete state.day
 
 // Solana: which pools there are; the app asks DexScreener for their numbers
 const PARTNERS = ['So11111111111111111111111111111111111111112', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB', '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH', '2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo', 'USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB', 'HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr', 'cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij', 'J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn'];
-const mints = [...new Set([...RWA_TOKENS.map((token) => token.solana?.address), ...SOLANA_STOCKS.map((row) => row[0])].filter((mint): mint is string => mint !== undefined))];
+const mints = [...new Set([...RWA_TOKENS.map((token) => token.solana?.address), ...SOLANA_STOCKS.map((row) => row[0]), ...learnedTokens().flatMap((token) => (token.chainId === RWA_SOLANA ? [token.address] : []))].filter((mint): mint is string => mint !== undefined))];
 try {
   state.solana = await solanaPools(mints, new Set([...PARTNERS, ...mints]), LEAST_POOL_USD, (_name, url) => screener.json(url));
 } catch (error) {
@@ -483,7 +497,16 @@ try {
 say(`Solana: ${state.solana?.length ?? 0} Pools von ${mints.length} Token`);
 
 if (earlier && pools.length < earlier.pools.length * 0.6) throw new Error(`Nur ${pools.length} Pools statt ${earlier.pools.length}: Das alte Verzeichnis bleibt.`);
-const packed = packDirectory({ at: now, pools, others, solana: state.solana ?? [] });
+// of the new tokens those with a pool in it, and what an earlier run gave out
+const traded = new Set([...[...pools, ...others].flatMap((pool) => pool.tokens.map((token) => `${pool.chainId}:${token}`)), ...(state.solana ?? []).flatMap((pool) => pool.tokens.map((token) => `${RWA_SOLANA}:${token}`))]);
+const given = new Set(state.tokens!.map((token) => `${token.chainId}:${token.address}`));
+const best = new Map<string, number>();
+for (const pool of [...pools, ...others]) for (const token of pool.tokens) best.set(`${pool.chainId}:${token}`, Math.max(best.get(`${pool.chainId}:${token}`) ?? 0, pool.tvlUsd));
+state.tokens = learnedTokens()
+  .filter(({ chainId, address }) => traded.has(`${chainId}:${address}`) || given.has(`${chainId}:${address}`))
+  .map((token) => ({ ...token, liquidityUsd: Math.round(token.chainId === RWA_SOLANA ? token.liquidityUsd : (best.get(`${token.chainId}:${token.address}`) ?? 0)) }));
+say(`Token außerhalb der Listen: ${state.tokens.length}, davon neu ${state.tokens.length - given.size}: ${state.tokens.filter(({ chainId, address }) => !given.has(`${chainId}:${address}`)).slice(0, 60).map((token) => `${token.symbol} (${token.chainId})`).join(', ')}`);
+const packed = packDirectory({ at: now, pools, others, solana: state.solana ?? [], tokens: state.tokens });
 writeFileSync(`${out}/pools.json`, JSON.stringify(packed));
 writeFileSync(`${out}/zustand.json`, JSON.stringify(state));
 readDirectory(JSON.parse(readFileSync(`${out}/pools.json`, 'utf8')));

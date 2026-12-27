@@ -4892,6 +4892,7 @@ button.bots-template .icon-svg {
 
 /* a token without any DEX pool on the chains of the app: where to get it instead; what a buyer must know first */
 .etf-untraded,
+.etf-new,
 .etf-lever {
   display: flex;
   gap: 6px;
@@ -4905,6 +4906,7 @@ button.bots-template .icon-svg {
 }
 
 .etf-untraded .icon-svg,
+.etf-new .icon-svg,
 .etf-lever .icon-svg {
   flex: none;
   width: 15px;
@@ -9551,6 +9553,11 @@ main:has(input:not([type='checkbox']):not([type='radio']):focus, textarea:focus)
 
 .plan-sell {
   justify-self: start;
+}
+
+/* two boxes with a button of their own, one below the other */
+.park-block + .plan-sale {
+  margin-top: 12px;
 }
 
 .plan-sale-list {

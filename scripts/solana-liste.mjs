@@ -2,10 +2,11 @@
 // from Jupiter's list of verified tokens (scripts/jupiter.mjs). The pool finder tells stock pools on Solana by it and
 // the tab "ETF" lists them in its group "Aktien". Funds and metals on Solana are in the catalog of rwa-katalog.mjs.
 //
-//   NODE_USE_ENV_PROXY=1 node scripts/solana-liste.mjs [cache-folder]
+//   NODE_USE_ENV_PROXY=1 npx tsx scripts/solana-liste.mjs [cache-folder]
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { SOLANA_STOCKS } from '../src/solana-list-data.ts';
 import { jupiterAssets } from './jupiter.mjs';
 
 const CACHE = process.argv[2] ?? join(tmpdir(), 'rwa-katalog');
@@ -14,9 +15,10 @@ const OUT = new URL('../src/solana-list-data.ts', import.meta.url);
 /** Below this a token is not traded. */
 const MIN_USD = 1_000;
 
-async function cached(name, url) {
+async function cached(name, url, waitMs) {
   const file = join(CACHE, name);
   if (existsSync(file)) return JSON.parse(readFileSync(file, 'utf8'));
+  await new Promise((resolve) => setTimeout(resolve, waitMs));
   const response = await fetch(url, { headers: { accept: 'application/json' } });
   if (!response.ok) throw new Error(`${response.status} ${url}`);
   const body = await response.json();
@@ -24,9 +26,14 @@ async function cached(name, url) {
   return body;
 }
 
-const rows = (await jupiterAssets(cached, MIN_USD))
+// (what the app has stays, as long as Jupiter still vouches for it: somebody may hold it)
+const before = SOLANA_STOCKS.map((row) => row[0]);
+const rows = (await jupiterAssets(cached, MIN_USD, new Set(before)))
   .filter((asset) => asset.kind === 'stock' || asset.kind === 'preipo')
   .map((asset) => [asset.mint, asset.symbol, asset.name.replace(/^T-(?=[A-Z])/, ''), asset.kind, asset.issuer, asset.liquidityUsd, asset.icon]);
+const gone = SOLANA_STOCKS.filter(([mint]) => !rows.some((row) => row[0] === mint));
+if (gone.length > before.length / 10) throw new Error(`${gone.length} von ${before.length} Token fehlen: nichts geschrieben`);
+if (gone.length) console.log(`nicht mehr bei Jupiter: ${gone.map((row) => `${row[1]} ${row[0]}`).join(', ')}`);
 const today = new Date().toISOString().slice(0, 10);
 writeFileSync(
   OUT,

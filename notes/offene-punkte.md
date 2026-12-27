@@ -1,14 +1,18 @@
-# Offene Punkte (Stand 26.12.2026 20:00 UTC, released ist 2.2.0)
+# Offene Punkte (Stand 27.12.2026, released ist 2.3.0)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 
 ## 0. Aufträge des Nutzers, die gerade laufen
 
+**„Ich habe immer noch das Gefühl das nicht alle Pools gefunden werden und die apr immer noch nicht passen / … / Mehr Pools wie wspyx/usdg Pool auf ink / Man muss auch selektieren können ob man farming token verdient oder mir
+Gebühren / Bitte gib alles“** (Nutzer, 27.12.2026), released mit 2.3.0. Er hatte recht: 342 Pools fehlten. Was fehlte, warum, was die App jetzt tut und wo sie weiter blind ist: `notes/pool-suche/README.md`. **Nicht „vollständig“ melden.**
+Davor „Alles was noch offen ist der Reihe nach abarbeiten“ (27.12.2026): „Geld arbeitet bis zum Kauf“, Steuer-Hinweis, Neuzeichnen nur bei Änderungen, APR-Prüfung über einen Tag. Alles in 2.3.0.
+
 **„1-8 außer 6 umsetzen / Verstehe den usecase vom auszahlbot nicht wirklich / Weitere bot Vorschläge analysiere. Und die anderen Punkte der Reihe nach umsetzen“** (Nutzer, 26.12.2026), released mit 2.2.0:
 1. Browser minimieren statt schließen, 2. mehrere Tabs, 3. auf der Seite suchen, Ziehen zum Neuladen, Schriftgröße, Rechner-Ansicht, 4. Gewinnmitnahme für Positionen, 5. Sparplan (auch Korb) verkaufen, 7. Beträge in Euro,
-8. NFTs ansehen und senden. **Punkt 6 (Auszahlplan) ist verworfen.** Bot-Ideen gemessen: `notes/bot-ideen/README.md`, Abschnitte 20 bis 26. Vorschläge an den Nutzer, erst nach seinem Ja bauen: „Geld arbeitet bis zum Kauf“
-(Schalter an Sparplan und Kauf-Order) und ein Hinweis „in 12 Tagen steuerfrei“ vor Verkäufen.
+8. NFTs ansehen und senden. **Punkt 6 (Auszahlplan) ist verworfen.** Bot-Ideen gemessen: `notes/bot-ideen/README.md`, Abschnitte 20 bis 26. Die zwei empfohlenen („Geld arbeitet bis zum Kauf“
+und der Hinweis „in 12 Tagen steuerfrei“ vor Verkäufen) sind mit 2.3.0 gebaut.
 
 **Durchsicht der ganzen App** (Nutzer, 26.12.2026: „Bist du mit der App zufrieden ? Vollständig analysieren“): Funde behoben, Liste in CLAUDE.md („2.1.1“).
 

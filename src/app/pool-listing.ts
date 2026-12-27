@@ -2,7 +2,8 @@
 // hours: every pool found of the tokenized funds, stocks and metals and of the finder's usual sources, with what was
 // traded in it in the last 24 hours. The pool finder takes its pools and its numbers (pool-finder.ts). Not kept between
 // starts: it is read again in a second. Without it the app reads the pools it was made with one by one (rwa-market.ts).
-import { type DirectoryPool, type PoolDirectory, type UnmanagedPool, DIRECTORY_OLD_MS, DIRECTORY_URL, directoryEntry, otherEntry, readDirectory, renewed } from '../pool-directory.ts';
+import { type DirectoryPool, type PoolDirectory, type UnmanagedPool, DIRECTORY_OLD_MS, DIRECTORY_URL, directoryEntry, otherEntry, packTokens, readDirectory, readTokens, renewed } from '../pool-directory.ts';
+import { learnTokens } from '../learned-tokens.ts';
 import type { FinderPool } from '../pools.ts';
 import type { RwaSolanaPool } from '../rwa.ts';
 import { listV4Keys } from '../uniswap-v4.ts';
@@ -11,6 +12,8 @@ import type { AppPlatform } from './device.ts';
 /** A new directory comes every few hours at most. */
 export const LISTING_MAX_AGE_MS = 30 * 60_000;
 const TIMEOUT_MS = 30_000;
+/** Where the tokens learned from it stay between starts: a fund of the wallet keeps its name without a network. */
+const TOKENS_KEY = 'neueToken';
 
 export class PoolListing {
   private directory?: PoolDirectory;
@@ -23,9 +26,15 @@ export class PoolListing {
   private readonly listeners: (() => void)[] = [];
 
   constructor(
-    private readonly platform: Pick<AppPlatform, 'request'>,
+    private readonly platform: Pick<AppPlatform, 'request' | 'storage'>,
     private readonly now: () => number = Date.now,
-  ) {}
+  ) {
+    try {
+      learnTokens(readTokens(JSON.parse(platform.storage.get(TOKENS_KEY) ?? '[]')));
+    } catch {
+      // learned again with the first reading
+    }
+  }
 
   onLoaded(listener: () => void): void {
     this.listeners.push(listener);
@@ -94,6 +103,8 @@ export class PoolListing {
     if (this.directory && directory.at < this.directory.at) return undefined;
     this.readAt = this.now();
     this.directory = directory;
+    // (first: what the entries below count as depends on it)
+    if (learnTokens(directory.tokens)) this.platform.storage.set(TOKENS_KEY, JSON.stringify(packTokens(directory.tokens)));
     this.byAddress = new Map(directory.pools.map((pool) => [`${pool.chainId}:${pool.address}`, pool]));
     this.finderEntries = directory.pools.map(directoryEntry).filter((entry): entry is FinderPool => entry !== undefined);
     this.otherEntries = directory.others.map(otherEntry).filter((entry): entry is UnmanagedPool => entry !== undefined);

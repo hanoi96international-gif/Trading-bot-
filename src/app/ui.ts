@@ -189,7 +189,7 @@ import { RangeReader, depthReadable } from './range-reader.ts';
 import { LIVE_FRESH_MS, LIVE_SOLANA, LiveTradingReader } from './live-trading.ts';
 import type { RwaMarket, RwaMarketState } from './rwa-market.ts';
 import type { StockMarket } from './stock-market.ts';
-import { RWA_SOLANA, type RwaLive, type RwaToken } from '../rwa.ts';
+import { RWA_SOLANA, RWA_TOKENS, type RwaLive, type RwaToken } from '../rwa.ts';
 import { assetsOf, placesOf, planPlace, symbolOn } from '../buyable.ts';
 import type { HlFunds } from './hl-funds.ts';
 import { Bridge } from './bridge.ts';
@@ -484,7 +484,7 @@ export class AppUi {
   private readonly merklView: MerklView;
   /** The tab "Bots". */
   /** What the tab "ETF" lists, made once per list of found tokens. */
-  private assetList?: { found: readonly RwaToken[]; tokens: readonly RwaToken[] };
+  private assetList?: { found: readonly RwaToken[]; catalog: readonly RwaToken[]; tokens: readonly RwaToken[] };
   private readonly botsView: BotsView;
   /** A swap or a new position is being sent (one at a time). */
   private trading = false;
@@ -1197,7 +1197,7 @@ export class AppUi {
   /** Everything the tab "ETF" lists, with its live data. */
   private assets(): { tokens: readonly RwaToken[]; live: ReadonlyMap<string, RwaLive> } {
     const { found, live } = this.hooks.stockMarket.state();
-    if (this.assetList?.found !== found) this.assetList = { found, tokens: assetsOf(found) };
+    if (this.assetList?.found !== found || this.assetList.catalog !== RWA_TOKENS) this.assetList = { found, catalog: RWA_TOKENS, tokens: assetsOf(found) };
     return { tokens: this.assetList.tokens, live: new Map([...live, ...this.hooks.rwaMarket.state().live]) };
   }
 
