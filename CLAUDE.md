@@ -37,7 +37,8 @@ aktualisieren.
 Pool auf ink“), APR richtig, Auswahl nach Gebühren oder Farming-Token, „Bitte gib alles“. Was fertig ist und was bis zum Release fehlt, steht mit Reihenfolge in `notes/offene-punkte.md`, Teil 0; die Suche selbst in `notes/pool-suche/README.md`, der Aufbau
 in `notes/entwickler.md` („Neu in 2.3.0“).
 - **Volle Läufe der Listen-Skripte** (`token-liste.mjs`, `rwa-katalog.mjs`) ergänzen seit dem 27.12.2026 nur noch. Vorher hätte einer 100 Token und 12 Fonds gestrichen, bloß weil an dem Tag kein Pool gemeldet war. Nach jedem Lauf alt gegen neu vergleichen.
-- **Eine leere Antwort von DexScreener heißt nicht „kein Pool“** (siehe Punkt 1 der Liste).
+- **Eine leere Antwort von DexScreener heißt nicht „kein Pool“:** Es streicht Pools ohne Handel nach ein bis zwei Tagen und kennt X Layer nicht. Pools eines Token deshalb über `factoryPools` und `PoolPurse` (`src/pool-factories.ts`) lesen.
+- **Pause auf Wunsch des Nutzers** (27.12.2026 mittags), mitten in dieser Arbeit: `notes/offene-punkte.md`, Teil 0, Punkt 1.
 - **Guthaben** in Bots und Tausch über `SendLock.readNow` lesen: Am Block der eigenen letzten Transaktion allein bleibt eine Minute lang unsichtbar, was danach ging oder kam.
 
 

@@ -10,7 +10,7 @@ Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 **„Ich habe immer noch das Gefühl das nicht alle Pools gefunden werden und die apr immer noch nicht passen / … / Mehr Pools wie wspyx/usdg Pool auf ink / Man muss auch selektieren können ob man farming token verdient oder mir
 Gebühren / Bitte gib alles“** (Nutzer, 27.12.2026). Er hatte recht: 342 Pools fehlten. Was fehlte, warum, was die App jetzt tut und wo sie weiter blind ist: `notes/pool-suche/README.md`. **Nicht „vollständig“ melden.**
 
-Fertig (gebaut, `npm test` besteht mit 1149 Tests):
+Fertig (gebaut, `npm test` besteht mit 1156 Tests):
 - Eigenes Pool-Verzeichnis: Ein Programm auf GitHub sammelt die Pools. Der zweite Probelauf (27.12.2026) fand 2.875 Pools, davon 886 mit einem Fonds, einer Aktie oder einem Metall. DexScreener beantwortete alles; 46 Pools blieben ohne Antwort ihrer Chain, und der Knoten der Robinhood Chain bremste beim Lesen der Logs (429).
 - Neue Fonds- und Aktien-Token kommen ohne App-Update dazu; die Bots kaufen sie erst nach einem Update (Coinbase-Token sofort, ihre Adresse beweist sie).
 - Token-Liste ganz neu gelesen: 61 Token mehr, keiner weg. Fonds-Katalog: kein Fonds fehlte, 13 Pools mehr. Volle Läufe streichen nichts mehr.
@@ -19,14 +19,25 @@ Fertig (gebaut, `npm test` besteht mit 1149 Tests):
 - „Geld arbeitet bis zum Kauf“ und der Steuer-Hinweis vor Verkäufen (Auftrag „Alles was noch offen ist der Reihe nach abarbeiten“, 27.12.2026).
 - Bots lesen das Guthaben am neuesten Block: Was gerade weg- oder dazukam, sahen sie vorher bis zu einer Minute nicht.
 
+- Seiten „DEXe“, „Optionen“ und „Verlauf“ hängen nur noch an dem, was sie zeigen (der strenge App-Test fand „DEXe“ dreimal in 6 Sekunden neu gezeichnet, ohne dass sich etwas änderte).
+
+**Pause auf Wunsch des Nutzers (27.12.2026 mittags).** Größter Fund davor: **DexScreener streicht Pools, in denen ein bis zwei Tage niemand gehandelt hat, und kennt X Layer gar nicht.** Bei den Factorys der DEXe selbst gefragt (alle 1.562 Token, 4 bis 24 s je
+Chain) fehlten dem Verzeichnis vom Morgen **90 Pools** mit mindestens 500 $ auf der Gegenseite: Robinhood 25, X Layer 18, BNB 14, Base 12, Ethereum 9, Mantle 6, HyperEVM 3, Arbitrum 2, Polygon 1. Die größten: wTSLAx/USDC auf X Layer (rund 1,5 Mio. $), wSPCXx und
+wNVDAx dort, GMEc, UBERc und CRWVc auf Base (je rund 210 Tsd. $), sechs auf Mantle (je rund 100 Tsd. $, darunter wSPYx und wQQQx). Der Code dafür ist geschrieben (`src/pool-factories.ts`), seine Tests bestehen, **einmal ganz gelaufen ist er noch nicht.**
+
 Offen bis zur Veröffentlichung, in dieser Reihenfolge:
-1. **Pools ohne Handel:** DexScreener antwortete am 27.12.2026 für wSPYx auf Mantle (im Katalog vorher 106 Tsd. $), XAUH, XGZ, JMX, AUXG, SQQQon und DRAMon mit einer leeren Liste, und unser Verzeichnis kennt ihre Pools auch nicht. Vermutung, nicht geprüft: Es
-   lässt Pools weg, in denen länger niemand gehandelt hat. An der Chain nachsehen, ob noch Geld darin liegt; wenn ja, muss das Verzeichnis solche Pools von selbst behalten, und der Katalog darf nicht 0 $ schreiben.
-2. **Strenger App-Test** noch nicht bestanden: Der Lauf vom 27.12.2026 brach im Abschnitt Pool-Verzeichnis ab (der Test wartete nicht auf die gefilterte Liste; berichtigt, nicht neu gelaufen). Alles danach ist nur im weichen Lauf gesehen, vor den
-   letzten Korrekturen: „Geld arbeitet bis zum Kauf“ (dort schlug der Kauf fehl, Ursache behoben), Steuer-Hinweis, Neuzeichnen je Seite, „APR der Solana-Position wieder da“ (kam in 100 s nicht, der strenge Lauf gibt 200 s). Danach die schmalen Ansichten (344, 360, 412) und die Bilder ansehen.
+1. **Pools ohne Handel fertig machen:**
+   - Verzeichnis prüfen: Der Push hat auf GitHub einen Probelauf mit der neuen Suche gestartet (Action „pool-verzeichnis“, Lauf 52103838905). Im Protokoll müssen „Factorys, alle Token“ und „Auf der Chain nachgesehen“ stehen, und die Pools oben müssen im Ergebnis sein. Der Lauf
+     in der Sandbox wurde nach einigen Minuten angehalten und hatte bis dahin noch keine Zeile geschrieben: nachsehen, ob er am Anfang („Neue Token“) nur lange braucht oder hängt.
+   - Katalog neu schreiben: `NODE_USE_ENV_PROXY=1 npx tsx scripts/rwa-katalog.mjs <ordner>`, danach alt gegen neu vergleichen (nichts weg, keine 0 $ bei Token mit Geld im Pool). Der Lauf wurde angehalten, `src/rwa-data.ts` steht noch ohne diese Pools da (XAUH, XGZ, JMX, AUXG, SQQQon,
+     DRAMon mit 0 $). An der Chain nachgesehen: SQQQon (rund 70 Tsd. $) und AUXG (mindestens 400 $) haben Geld im Pool, JMX fast nichts; XAUH und DRAMon haben gegen USDC, USDT und WETH keinen Pool; XGZ hat einen V4-Pool, Inhalt nicht gelesen.
+   - `scripts/token-liste.mjs` kennt die stillen Pools noch nicht (dort zählt weiter nur DexScreener).
+   - `notes/pool-suche/README.md` ist ergänzt; die Zahlen vom ersten ganzen Lauf fehlen dort noch.
+2. **App-Test:** Der strenge Lauf vom 27.12.2026 bestand alles bis zum Tempo-Abschnitt (124 ✔, darunter Pool-Verzeichnis, Auswahl nach Gebühren und Farming-Token, „Geld arbeitet bis zum Kauf“) und brach dort an der Seite „DEXe“ ab. Das ist behoben, der Lauf danach wurde für die Pause
+   angehalten (bis dahin 38 ✔). Noch einmal ganz laufen lassen, samt schmalen Ansichten (344, 360, 412), und die Bilder ansehen (13p bis 13v, 30j bis 30l, 52g, 52h).
 3. **Übrige Prüfungen:** Die Ketten-Tests bestanden am 27.12.2026, aber vor der Änderung am Lesen des Guthabens: `e2e`, `uniswap` und `e2e:solana` noch einmal. Dazu `test:web`, `test:guard`, Java-Tests, Lint, Warnungen, Zufallsklicker, Update-Probe 2.2.0 → 2.3.0.
 4. **Vor dem Release:** eigenen Branch aus `.github/workflows/pool-verzeichnis.yml` nehmen, versionCode 109, Zertifikat, Notizen auf „released“ stellen.
-5. **Nach dem Release:** nachsehen, ob die Action auf `main` den Branch `pool-daten` angelegt hat. Bis dahin findet die App das Verzeichnis nicht und zeigt nur ihre übrigen Quellen.
+5. **Nach dem Release:** nachsehen, ob die Action auf `main` den Branch `pool-daten` angelegt hat. Bis dahin findet die App das Verzeichnis nicht; dann fragt sie bei einer Suche nach einem Fonds die Factorys selbst.
 
 **„1-8 außer 6 umsetzen / Verstehe den usecase vom auszahlbot nicht wirklich / Weitere bot Vorschläge analysiere. Und die anderen Punkte der Reihe nach umsetzen“** (Nutzer, 26.12.2026), released mit 2.2.0:
 1. Browser minimieren statt schließen, 2. mehrere Tabs, 3. auf der Seite suchen, Ziehen zum Neuladen, Schriftgröße, Rechner-Ansicht, 4. Gewinnmitnahme für Positionen, 5. Sparplan (auch Korb) verkaufen, 7. Beträge in Euro,

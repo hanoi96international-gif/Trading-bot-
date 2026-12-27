@@ -1,7 +1,7 @@
 // The pools of a token as the DEXes themselves know them: their factories are asked for it with each coin most pools of
 // its chain are made of, and the chain says what lies in them. DexScreener is no judge of that: it leaves out a pool in
 // which nobody traded for a day or two (on 27.12.2026, a Sunday after Christmas, wSPYx/USDC on Mantle with 100,000 $ and
-// SQQQon/USDT on BNB Chain with 80,000 $), names 30 pools of a token at most and does not know X Layer at all.
+// SQQQon/USDT on BNB Chain with 70,000 $), names 30 pools of a token at most and does not know X Layer at all.
 // Shared by the program that makes the directory (scripts/pool-verzeichnis.ts) and the app's own search
 // (src/app/pool-lookup.ts).
 import { AbiCoder, Contract, type Provider } from 'ethers';

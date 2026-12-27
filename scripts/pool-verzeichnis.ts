@@ -218,7 +218,7 @@ for (const chainId of new Set(cut.map((token) => token.chainId))) {
 say(`Factorys: ${fromFactories} weitere Pools`);
 
 // … and of every other token with the coins of its chain: DexScreener leaves out a pool in which nobody traded for a day
-// or two, however much lies in it, and does not know X Layer (27.12.2026: about 95 pools, wTSLAx/USDC with 1.5 million $)
+// or two, however much lies in it, and does not know X Layer (27.12.2026: 90 pools, wTSLAx/USDC there with 1.5 million $)
 const byFund = new Map<string, string[]>();
 for (const { chainId, address } of funds.values()) byFund.set(chainId, [...(byFund.get(chainId) ?? []), address]);
 let quietPools = 0;

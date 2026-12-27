@@ -13,9 +13,9 @@ seiner Chain. **342 Pools, die der Bot verwalten könnte, standen nicht in der A
 
 ## Was die App jetzt tut
 
-Eine GitHub Action (`pool-verzeichnis.yml`, alle drei Stunden) stellt ein Verzeichnis zusammen und legt es auf den Zweig `pool-daten`; die App liest es höchstens alle 30 Minuten. Fünf Wege, weil jeder einzelne Lücken hat:
+Eine GitHub Action (`pool-verzeichnis.yml`, alle drei Stunden) stellt ein Verzeichnis zusammen und legt es auf den Zweig `pool-daten`; die App liest es höchstens alle 30 Minuten. Mehrere Wege, weil jeder einzelne Lücken hat:
 1. DexScreener nach jedem Token.
-2. Die Factory jedes DEX nach jedem Paar und jeder Gebührenstufe (findet, was DexScreener bei 30 abschneidet).
+2. Die Factory jedes DEX nach jedem Paar und jeder Gebührenstufe (findet, was DexScreener bei 30 abschneidet), seit dem 27.12.2026 mittags für **alle** Token mit den üblichen Gegenstücken ihrer Chain (siehe „Pools ohne Handel“).
 3. Die Logs der Chains: `PoolCreated` und `Initialize` seit dem letzten Lauf (findet neue Pools und die Schlüssel von Uniswap V4).
 4. GeckoTerminal für die abgeschnittenen Token.
 5. Die übliche Liste der App (DefiLlama, KyberSwap, Merkl, Gauges).
@@ -26,6 +26,16 @@ mit dem Grund. Sucht jemand einen Pool, den auch das Verzeichnis nicht kennt (Ad
 Lauf vom 27.12.2026, 08:15 UTC (21 Minuten): **3.012 Pools, davon 863 mit Fonds, Aktie oder Metall** (Robinhood 396, BNB 180, Base 137, Ethereum 77, X Layer 23, Ink 19, HyperEVM 18, Arbitrum 6, Mantle 4, Avalanche 3, Polygon 1),
 728 nicht verwaltbare mit Grund, 413 Pools auf Solana von 335 Token. 81 Pools mit einem Token auf den S&P 500, dazu 29 nicht verwaltbare und 3 auf Solana. wSPYx/USDG auf Ink gibt es zweimal, bei Uniswap V4 und V3. Von den 342
 fehlenden blieben 19, fast alle Meme-Coins ohne Handel oder mit mehr als 3 % Gebühr.
+
+## Pools ohne Handel (27.12.2026 mittags)
+
+DexScreener streicht einen Pool, in dem ein bis zwei Tage niemand gehandelt hat, egal wie viel darin liegt, und kennt X Layer nicht. Aufgefallen an wSPYx auf Mantle: leere Antwort, im Pool lagen 71 wSPYx und 54.381 USDC. Am Wochenende und an Feiertagen trifft
+das viele Aktien-Pools (SQQQon/USDT auf BNB Chain: letzter Handel vor 65 Stunden). Den Factorys selbst gestellt, dauert die Frage nach allen 1.562 Token mit bis zu 8 Gegenstücken 2 bis 24 Sekunden je Chain. Gegen das Verzeichnis vom Morgen fehlten **90 Pools** mit
+mindestens 500 $ auf der Gegenseite (Robinhood 25, X Layer 18, BNB 14, Base 12, Ethereum 9, Mantle 6, HyperEVM 3, Arbitrum 2, Polygon 1), einige davon wohl nur, weil ihr Token erst danach in die Listen kam (MEITUANB, KUAISHOUB, GIGADEVB).
+- Was darin liegt, sagt die Chain (`PoolPurse`: Guthaben des Pools mal Kurs; der eigene Kurs eines Pools zählt nie mehr als der Markt), den Umsatz GeckoTerminal, das auch stille Pools kennt (30 je Abfrage).
+- V4-Pools teilen sich einen Vertrag: Dort sagt nur GeckoTerminal, was darin liegt; kennt es den Pool nicht, fehlt er weiter.
+- Fügt jemand eine Adresse ein, die DexScreener nicht kennt, sieht die App auf allen Chains selbst nach.
+- **Stand: geschrieben und mit Tests geprüft, noch kein ganzer Lauf.**
 
 ## Wo es weiter blind ist
 
