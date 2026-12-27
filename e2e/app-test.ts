@@ -961,16 +961,26 @@ let rpcDown = false;
 let lostAnswers = 0;
 let lostFor = 0;
 let deafUntil = 0;
-/** How often the page is drawn anew and how many RPC requests go out within `ms`. */
-const drawsWithin = (ms: number): Promise<{ draws: number; posts: number }> =>
+/** How often the page is drawn anew and how many RPC requests go out within `ms`; `lines`: what of its text changed, '' for a drawing that changed none. */
+const drawsWithin = (ms: number): Promise<{ draws: number; posts: number; lines: string[] }> =>
   page.evaluate(async (time) => {
     const posts = (window as any).__posts as number;
     let draws = 0;
-    const observer = new MutationObserver(() => void draws++);
-    observer.observe(document.querySelector('main')!, { childList: true });
+    const main = document.querySelector('main')!;
+    let before = main.textContent!;
+    const lines: string[] = [];
+    const observer = new MutationObserver(() => {
+      draws++;
+      const now = main.textContent!;
+      let at = 0;
+      while (at < now.length && now[at] === before[at]) at++;
+      lines.push(now === before ? '' : now.slice(Math.max(0, at - 25), at + 25));
+      before = now;
+    });
+    observer.observe(main, { childList: true });
     await new Promise((resolve) => setTimeout(resolve, time));
     observer.disconnect();
-    return { draws, posts: ((window as any).__posts as number) - posts };
+    return { draws, posts: ((window as any).__posts as number) - posts, lines };
   }, ms);
 // JOBS=<folder>: a search for faults instead of the end of the test (e2e/suche/README.md)
 if (process.env.JOBS) spoilAnswers(context);
@@ -7642,8 +7652,10 @@ console.log('\n=== Tempo: alle Reiter mit allen Positionen und Bots, Prozessor a
     await page.locator(ways[name]!).first().click();
     await until(`${name} fertig gezeichnet`, async () => (await page.locator('main:not([aria-busy])').count()) === 1, 20);
     await sleep(3_000);
-    const { draws } = await drawsWithin(LOOK_MS);
-    calm.push(`${name} ${draws}`);
+    const { draws, lines } = await drawsWithin(LOOK_MS);
+    calm.push(`${name} ${draws}${draws ? ` (${lines.map((line) => line || 'nichts anders').join(' | ')})` : ''}`);
+    // (these show nothing the bots change; every half minute the times on a page move on)
+    if (/^(Pools|DEXe|Swap|Optionen)/.test(name)) assert.ok(draws <= 2, `${name} zeichnet sich neu, obwohl sich nichts ändert: ${calm.at(-1)}`);
     most = Math.max(most, draws);
   }
   console.log(`Neu gezeichnet in ${LOOK_MS / 1000} s ohne Berührung: ${calm.join(', ')}`);

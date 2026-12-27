@@ -102,8 +102,9 @@ export function assetAt(assets: readonly RwaToken[], chainId: string, address: s
   return assets.find((token) => token.chains.some((chain) => chain.chainId === chainId && chain.address.toLowerCase() === wanted));
 }
 
-/** The symbol of an entry on a chain: the EVM chains trade the wrapped form of some ("wNVDAx"). */
-export const symbolOn = (token: RwaToken, chainId: string): string => (chainId === SOLANA_CHAIN ? token.symbol : (token.wrapped ?? token.symbol));
+/** What an entry is called at its address on a chain: most EVM chains trade the wrapped form of some ("wNVDAx"). */
+export const symbolOn = (token: RwaToken, chainId: string, address: string): string =>
+  token.chains.find((chain) => chain.chainId === chainId && chain.address.toLowerCase() === address.toLowerCase())?.symbol ?? token.symbol;
 
 /** Coins of Solana the app knows, for the choice there. */
 export interface SolanaCoin {
@@ -153,7 +154,7 @@ export function buyableTokens(chainId: string, assets: readonly RwaToken[] = ass
       ...(place.traders ? { traders: place.traders } : {}),
       chainId,
       address: place.address,
-      symbol: symbolOn(token, chainId),
+      symbol: symbolOn(token, chainId, place.address),
       name: token.name,
       kind: KIND_OF[rwaPoolCategory(token.kind)],
       issuer: RWA_ISSUERS[token.issuer].name,

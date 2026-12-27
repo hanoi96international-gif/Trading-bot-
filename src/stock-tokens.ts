@@ -24,6 +24,9 @@ onLearned(() => {
   logos = undefined;
 });
 
+/** Of the two names of an xStock the one without the "w" of its wrapped form. */
+const plainOf = (symbol: string, other: string): string => (symbol === `w${other}` ? other : symbol);
+
 /** The tokenized stocks, one entry per issuer and company with its chains (most liquidity first in each). */
 export function stockTokens(): readonly RwaToken[] {
   if (tokens) return tokens;
@@ -53,7 +56,7 @@ export function stockTokens(): readonly RwaToken[] {
       // a fund of the catalog that the list counts as a stock is in the tab already
       if (kind !== 'stock' || rwaTokenAt(chainId, address)) continue;
       const token = entry(issuer, symbol, name, 'stock');
-      token.chains.push({ chainId, address: address.toLowerCase(), liquidityUsd });
+      token.chains.push({ chainId, address: address.toLowerCase(), liquidityUsd, symbol });
       if (logo && !token.image) token.image = logo;
     }
   }
@@ -63,21 +66,22 @@ export function stockTokens(): readonly RwaToken[] {
     if (token.solana && token.solana.liquidityUsd >= liquidityUsd) continue;
     token.solana = { address: mint, liquidityUsd };
     if (icon) token.solanaIcon = icon;
-    // the EVM chains trade the wrapped form of an xStock: the card goes by the plain name
-    if (token.symbol === `w${symbol}`) {
-      token.wrapped = token.symbol;
-      token.symbol = symbol;
-    }
+    token.symbol = plainOf(token.symbol, symbol);
   }
   // what got its first pool after the app was made
   const listed = new Set([...byStock.values()].flatMap((token) => [...token.chains.map((chain) => rwaKey(chain.chainId, chain.address)), ...(token.solana ? [rwaKey(RWA_SOLANA, token.solana.address)] : [])]));
   for (const { chainId, address, symbol, name, issuer, fund, liquidityUsd } of learnedTokens()) {
     if (fund || listed.has(rwaKey(chainId, address)) || rwaTokenAt(chainId, address)) continue;
     const token = entry(issuer, symbol, name, 'stock');
-    if (chainId !== RWA_SOLANA) token.chains.push({ chainId, address, liquidityUsd, ...(provenToken(chainId, address) ? {} : { learned: true as const }) });
+    if (chainId !== RWA_SOLANA) token.chains.push({ chainId, address, liquidityUsd, symbol, ...(provenToken(chainId, address) ? {} : { learned: true as const }) });
     else token.solana ??= { address, liquidityUsd, learned: true };
   }
-  for (const token of byStock.values()) token.chains.sort((a, b) => b.liquidityUsd - a.liquidityUsd);
+  for (const token of byStock.values()) {
+    token.chains.sort((a, b) => b.liquidityUsd - a.liquidityUsd);
+    // most EVM chains trade the wrapped form of an xStock: the card goes by the plain name and says so where it differs
+    for (const chain of token.chains) token.symbol = plainOf(token.symbol, chain.symbol!);
+    for (const chain of token.chains) if (chain.symbol === token.symbol) delete chain.symbol;
+  }
   tokens = [...byStock.values()];
   return tokens;
 }

@@ -441,5 +441,8 @@ test('the wrapped xStocks on X Layer and Ink belong to the catalog xStock of the
   assert.equal(rwaTokenAt('57073', '0x4c1ae29c159838fc1b224636e28e086eb69101f7')?.id, 'nasdaq-xstock');
   // the most liquid chain first: the wrapped token on X Layer, no longer an xStock without a pool
   assert.equal(spy?.chains[0]?.chainId, '196');
+  // found and shown by the name it has there
+  assert.ok(rankRwa({ group: 'all', query: 'wspyx ink' }, new Map(), (id) => (id === '57073' ? 'Ink' : id)).some((entry) => entry.token.id === 'sp500-xstock'));
+  assert.equal(spy?.chains.find((chain) => chain.chainId === '57073')?.symbol, 'wSPYx');
   assert.ok(rwaLiveUrls().some(({ network, url }) => network === 'x-layer' && url.includes('0xe7e553cd128f0011777323a0b44a7b96ea1cb540')));
 });

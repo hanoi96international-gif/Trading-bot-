@@ -7,6 +7,7 @@
 // address. Below, the card "Auf Hyperliquid": the stock, index, ETF, commodity, currency and interest-rate markets of
 // Hyperliquid (perps of the HIP-3 DEXes, stock, fund and gold tokens on HyperCore), only shown, with the same group and
 // search.
+import { symbolOn } from '../buyable.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import {
   RWA_FUND_NOTE,
@@ -930,12 +931,16 @@ export class EtfView {
     const all = this.hooks.pools(token).length;
     const tradable = best !== undefined && best.liquidityUsd >= MIN_POOL_USD && this.hooks.chainReady(best.chainId);
     const explorer = place === RWA_SOLANA ? `${SOLSCAN}/token/${solana?.address ?? ''}` : `${chainInfo(place)?.explorer ?? ''}/token/${best!.address}`;
+    const nameThere = (market: { chainId: string; address: string }) => {
+      const name = symbolOn(token, market.chainId, market.address);
+      return name === token.symbol ? undefined : name;
+    };
     const chainRows = markets.slice(0, 4).map((market) =>
       h(
         'li',
         { class: 'etf-market' },
         inlineLogo(chainLogoUrl(market.chainId)) ?? '',
-        h('span', { class: 'etf-market-chain' }, chainLabel(market.chainId), token.wrapped ? h('span', { class: 'muted' }, ` als ${token.wrapped}`) : null),
+        h('span', { class: 'etf-market-chain' }, chainLabel(market.chainId), nameThere(market) ? h('span', { class: 'muted' }, ` als ${nameThere(market)}`) : null),
         h('span', { class: `etf-market-liq${market.liquidityUsd >= RWA_TRADABLE_USD ? ' good' : ''}` }, market.liquidityUsd > 0 ? compactUsd(market.liquidityUsd) : 'keine Liquidität'),
         market.pool && geckoPoolUrl(market.chainId, market.pool.address)
           ? h(

@@ -871,7 +871,7 @@ export class AppUi {
       // after the drawing that asks (a reading tells its start at once, which would draw the page within the drawing)
       loadStocks: () => void Promise.resolve().then(() => hooks.stockMarket.refresh()),
       loadHl: () => void Promise.resolve().then(() => hooks.hlFunds.refresh()),
-      buy: (token, market) => this.buyToken(token.wrapped ?? token.symbol, market.chainId, market.address),
+      buy: (token, market) => this.buyToken(symbolOn(token, market.chainId, market.address), market.chainId, market.address),
       solanaPools: (token, mint) => this.solanaView.poolsDialog(mint, token.symbol),
       buySolana: (token, mint) => {
         this.solanaView.preset({ mint, symbol: token.symbol });
@@ -1217,7 +1217,7 @@ export class AppUi {
       return;
     }
     this.botsView.editDialog('dca', undefined, {
-      buy: { chainId: place.chainId, token: place.address, symbol: symbolOn(token, place.chainId) },
+      buy: { chainId: place.chainId, token: place.address, symbol: symbolOn(token, place.chainId, place.address) },
       saved: () => this.showTab('bots'),
     });
   }
@@ -2197,10 +2197,9 @@ export class AppUi {
       this.solanaView.signature(),
       this.walletConnect?.version,
       settings.walletConnectProjectId,
-      this.bots.version,
-      this.botsView.version,
-      this.pegWatch.version,
-      this.merklView.version,
+      // a pass of the bots changes something every time one of them trades or looks: the pages that show nothing of them
+      // only have the dot at their tab
+      ...(this.tab === 'swap' || this.tab === 'dexe' || this.tab === 'einstellungen' ? [this.botsView.attention()] : [this.bots.version, this.botsView.version, this.pegWatch.version, this.merklView.version]),
       this.zaps.list().map((job) => job.tokens.filter((token) => !token.done).length),
       this.poolSignature(),
       this.balancesSignature(),
@@ -2209,7 +2208,7 @@ export class AppUi {
       // the first transaction enables the table
       this.tab === 'verlauf' ? this.ledger.months() : null,
       this.hooks.platform.lockStatus(),
-      this.hooks.log.lastId(),
+      this.tab === 'verlauf' ? this.hooks.log.lastId() : null, // its protocol
       Math.floor(Date.now() / 30_000), // relative times
     ];
   }
@@ -2220,9 +2219,9 @@ export class AppUi {
    */
   private statusShown(status: EngineStatus): unknown {
     const checked = status.lastCycleAt && Math.floor(status.lastCycleAt / 60_000);
-    const outline = [status.address, status.connected, status.networkError, checked, status.slots.map((slot) => [slot.id, slot.label, slot.error, slot.ending, slot.bot?.paused])];
-    if (this.tab === 'swap' || this.tab === 'einstellungen') return outline;
-    if (this.tab === 'verlauf') return [outline, status.chains.length, status.slots.map((slot) => [slot.pair, slot.history]), status.ended];
+    const outline = [status.address, status.connected, status.networkError, checked, status.slots.map((slot) => [slot.id, slot.label, slot.error, slot.ending, slot.bot?.paused]), status.chains.map((chain) => chain.id)];
+    if (this.tab === 'swap' || this.tab === 'dexe' || this.tab === 'einstellungen') return outline;
+    if (this.tab === 'verlauf') return [outline, status.slots.map((slot) => [slot.pair, slot.history]), status.ended];
     // (the overview and the bots say nowhere to the second when a position was read)
     if (this.tab === 'positionen') return { ...status, lastCycleAt: checked };
     const slots = status.slots.map((slot) => {

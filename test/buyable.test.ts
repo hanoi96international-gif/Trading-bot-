@@ -36,7 +36,7 @@ test('buyable: the search takes every word, the ticker itself first, and the kin
 });
 
 test('buyable: the live liquidity counts, a token with next to nothing left is not offered', () => {
-  const spy = token({ chains: [{ chainId: '1', address: at(1), liquidityUsd: 500_000 }, { chainId: '57073', address: at(2), liquidityUsd: 20_000 }] as RwaToken['chains'], solana: { address: 'XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W', liquidityUsd: 3_000_000 }, wrapped: 'wSPYx' } as Partial<RwaToken>);
+  const spy = token({ chains: [{ chainId: '1', address: at(1), liquidityUsd: 500_000, symbol: 'wSPYx' }, { chainId: '57073', address: at(2), liquidityUsd: 20_000 }] as RwaToken['chains'], solana: { address: 'XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W', liquidityUsd: 3_000_000 } } as Partial<RwaToken>);
   const live = new Map<string, RwaLive>([[rwaKey('1', at(1)), { liquidityUsd: 40 } as RwaLive]]);
   assert.deepEqual(placesOf(spy).map((place) => place.chainId), [SOLANA_CHAIN, '1', '57073']);
   assert.deepEqual(placesOf(spy, live).map((place) => place.chainId), [SOLANA_CHAIN, '57073']);
@@ -44,7 +44,7 @@ test('buyable: the live liquidity counts, a token with next to nothing left is n
   assert.ok(buyableTokens('1', [spy]).some((entry) => entry.asset === spy));
   assert.ok(!buyableTokens('1', [spy], live).some((entry) => entry.asset === spy));
   // the EVM chains trade its wrapped form
-  assert.deepEqual([symbolOn(spy, '1'), symbolOn(spy, SOLANA_CHAIN)], ['wSPYx', 'SPYx']);
+  assert.deepEqual([symbolOn(spy, '1', at(1).toUpperCase().replace('0X', '0x')), symbolOn(spy, '57073', at(2)), symbolOn(spy, SOLANA_CHAIN, 'XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W')], ['wSPYx', 'SPYx', 'SPYx']);
   assert.equal(assetAt([spy], '1', at(1).toUpperCase().replace('0X', '0x')), spy);
   assert.equal(assetAt([spy], '57073', at(1)), undefined, 'nur auf seiner Chain');
   assert.equal(assetAt([spy], SOLANA_CHAIN, 'XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W'), spy);

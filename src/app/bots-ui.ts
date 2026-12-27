@@ -1183,7 +1183,7 @@ export class BotsView {
         const asset = entry.search && assetAt(tokens, shownChain, entry.select.value);
         const place = asset && placeOn(asset, chainSelect.value, live);
         entry.value = place?.address;
-        if (place) labels[place.address.toLowerCase()] = symbolOn(asset, chainSelect.value);
+        if (place) labels[place.address.toLowerCase()] = symbolOn(asset, chainSelect.value, place.address);
         entry.search?.close();
       }
       for (const move of onChain) move(shownChain, chainSelect.value);
@@ -1330,7 +1330,7 @@ export class BotsView {
           editor.moveTo((token) => {
             const asset = assetAt(tokens, from, token);
             const place = asset && placeOn(asset, to, live);
-            if (place) return { token: place.address, symbol: symbolOn(asset, to) };
+            if (place) return { token: place.address, symbol: symbolOn(asset, to, place.address) };
             const symbol = labels[token.toLowerCase()];
             const coin = asset ? undefined : coins.find((entry) => entry.kind === 'crypto' && entry.symbol === symbol);
             return coin && { token: coin.address, symbol: coin.symbol };

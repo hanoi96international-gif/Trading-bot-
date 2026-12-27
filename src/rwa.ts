@@ -72,8 +72,8 @@ const CATALOG: readonly RwaToken[] = GENERATED_TOKENS.map((entry) => {
   const extra = EXTRA_CHAINS[token.id];
   if (!extra) return token;
   const added = extra
-    .filter(([chainId]) => !token.chains.some((chain) => chain.chainId === chainId))
-    .map(([chainId, address, liquidityUsd]): RwaChain => ({ chainId, address, liquidityUsd }));
+    .filter(([chainId, address]) => !token.chains.some((chain) => chain.chainId === chainId && chain.address === address))
+    .map(([chainId, address, liquidityUsd]): RwaChain => ({ chainId, address, liquidityUsd, ...(token.issuer === 'xstocks' ? { symbol: `w${token.symbol}` } : {}) }));
   return { ...token, chains: [...token.chains, ...added].sort((a, b) => b.liquidityUsd - a.liquidityUsd) };
 });
 
@@ -142,7 +142,8 @@ function withFunds(tokens: readonly LearnedToken[]): readonly RwaToken[] {
       }) - 1;
     }
     const entry = all[at]!;
-    all[at] = onSolana ? { ...entry, solana: place } : { ...entry, chains: [...entry.chains, { chainId, ...place }].sort((a, b) => b.liquidityUsd - a.liquidityUsd) };
+    const own = symbol === entry.symbol ? {} : { symbol };
+    all[at] = onSolana ? { ...entry, solana: place } : { ...entry, chains: [...entry.chains, { chainId, ...place, ...own }].sort((a, b) => b.liquidityUsd - a.liquidityUsd) };
   }
   return all;
 }
@@ -223,6 +224,8 @@ export interface RwaChain {
   address: string;
   liquidityUsd: number;
   volumeUsd?: number;
+  /** What the contract there is called, where it is not the token's symbol ("wSPYx": the wrapped SPYx most EVM chains trade). */
+  symbol?: string;
   /** Known from the app's directory of pools only, not from the list the app was made with (learned-tokens.ts). */
   learned?: true;
 }
@@ -244,8 +247,6 @@ export interface RwaToken {
   leverage?: number;
   /** Ticker before a rename ("ARKB" of TBIT): the search still finds it. */
   formerly?: string;
-  /** Symbol of its wrapped form, where the EVM chains trade that ("wNVDAx" of NVDAx): the search finds it too. */
-  wrapped?: string;
   /**
    * What one token holds, by value, the largest first (share 0 … 1), read from the token's contract when the catalog
    * was made (index tokens: Reserve's folios, Index Coop's sets).
@@ -813,7 +814,7 @@ export function rwaSearchText(token: RwaToken, chainName: (chainId: string) => s
     token.name,
     token.ticker ?? '',
     token.formerly ?? '',
-    token.wrapped ?? '',
+    ...token.chains.map((chain) => chain.symbol ?? ''),
     token.provider ?? '',
     token.ucits ? 'ucits' : '',
     token.leverage !== undefined ? 'gehebelt hebel leverage' : '',

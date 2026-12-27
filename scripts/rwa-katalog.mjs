@@ -465,7 +465,7 @@ for (const coin of coins.values()) {
   }
   for (const wrapped of wrappedOf.get(coin.id) ?? []) {
     const chain = Object.values(CHAINS).find((entry) => entry.chainId === wrapped.chainId);
-    if (chain && !chains.some((entry) => entry.chainId === wrapped.chainId && entry.address === wrapped.address)) chains.push({ ...chain, address: wrapped.address });
+    if (chain && !chains.some((entry) => entry.chainId === wrapped.chainId && entry.address === wrapped.address)) chains.push({ ...chain, address: wrapped.address, symbol: wrapped.symbol });
   }
   // a token only on Solana counts too (its liquidity there decides when the catalog is written)
   if (!chains.length && !solanaAddress(coin)) continue;
@@ -739,10 +739,11 @@ const written = entries
           address: chain.address,
           liquidityUsd: rounded(live?.reserve ?? 0),
           ...(live?.volume ? { volumeUsd: rounded(live.volume) } : {}),
+          ...(chain.symbol && chain.symbol !== symbol ? { symbol: chain.symbol } : {}),
         }))
         .sort((a, b) => b.liquidityUsd - a.liquidityUsd)
-        // one contract a chain: of an xStock and its wrapper the one with the pools
-        .filter((row, index, rows) => rows.findIndex((other) => other.chainId === row.chainId) === index),
+        // one contract a chain, of an xStock and its wrapper both where both have a pool
+        .filter((row, index, rows) => row.liquidityUsd >= POOL_MIN_USD || rows.findIndex((other) => other.chainId === row.chainId) === index),
     };
   })
   // a token only on Solana, and a leveraged fund (hundreds of them, almost none traded), only where it trades

@@ -7,7 +7,7 @@
 // the wrapped xStocks CoinGecko does not list); on chains without an aggregator of the app (Robinhood Chain, Ink, Arc)
 // only the liquidity in pools of DEXes the app swaps in directly counts (Uniswap V3 and V4, Aero). For a stock or fund
 // it is its best pool against a known token (src/screener.ts), as the app shows it: hundreds of meme coins are launched
-// against stocks, and some "pools" hold hardly any of the stock. CoinGecko lists new tokens late: those of Robinhood's
+// against stocks, and some "pools" hold hardly any of the stock. A token once listed stays, with the liquidity of today. CoinGecko lists new tokens late: those of Robinhood's
 // factory and of Coinbase's contract come from their chains too (scripts/robinhood-tokens.mjs,
 // scripts/coinbase-tokens.mjs).
 //
@@ -249,12 +249,14 @@ async function decimalsOn(chainId, addresses) {
   return out;
 }
 
-// tokens of the last list that CoinGecko's ranking dropped meanwhile: they stay while their pools are deep enough
+// what the last list has stays, whatever its pools hold today and whether CoinGecko still ranks it: somebody may hold it
 for (const [chainId, rows] of Object.entries(ONLY_NEW ? {} : last)) {
   const chain = chainOf(chainId);
   for (const row of rows) {
-    const key = `${chain?.network}:${row[0]}`;
-    if (chain && !candidates.has(key)) candidates.set(key, { last: row, coin: { symbol: row[1], name: row[2] }, kind: row[4], chain, address: row[0] });
+    const key = `${chain.network}:${row[0]}`;
+    const entry = candidates.get(key);
+    if (entry) entry.stays = row;
+    else candidates.set(key, { last: row, stays: row, coin: { symbol: row[1], name: row[2] }, kind: row[4], chain, address: row[0] });
   }
 }
 
@@ -283,7 +285,7 @@ for (const [chainId, addresses] of byChain) {
   const coinsHere = addresses.filter((address) => !assets.has(address));
   const tokens = [
     ...(await dexscreenerTokens(cached, chainId, [...assets], direct)),
-    ...(await dexscreenerTokens(cached, chainId, coinsHere, direct, Math.min(...Object.values(MIN_LIQUIDITY)) / 5, Math.max(...Object.values(MIN_LIQUIDITY)))),
+    ...(await dexscreenerTokens(cached, chainId, coinsHere, direct, 0, Math.max(...Object.values(MIN_LIQUIDITY)))),
   ];
   for (const [address, token] of tokens) {
     market.set(`${chainId}:${address}`, { symbol: token.symbol, liquidity: direct ? token.directLiquidity : token.liquidity, counted: token.counted });
@@ -304,7 +306,7 @@ for (const entry of candidates.values()) {
   // DexScreener names no pool of it (it knows all of these chains): none is left
   if (entry.row && DEXSCREENER_CHAINS[entry.chain.chainId]) entry.row[7] = Math.round(liquidityOf(entry) ?? 0);
 }
-const listed = [...candidates.values()].filter((entry) => !entry.row && (liquidityOf(entry) ?? 0) >= MIN_LIQUIDITY[entry.kind]);
+const listed = [...candidates.values()].filter((entry) => !entry.row && (entry.stays || (liquidityOf(entry) ?? 0) >= MIN_LIQUIDITY[entry.kind]));
 // the logos of the coins that came from the whole list
 const bare = [...new Set(listed.filter(({ coin }) => coin.bare).map(({ coin }) => coin.id))].sort();
 for (let start = 0; start < bare.length; start += 100) {
@@ -317,10 +319,10 @@ for (const chainId of new Set(listed.map(({ chain }) => chain.chainId))) {
   decimalsByChain[chainId] = await decimalsOn(chainId, listed.filter(({ chain }) => chain.chainId === chainId).map(({ address }) => address));
 }
 for (const entry of listed) {
-  const { coin, kind, chain, address, last: before, symbol: written, issuer } = entry;
-  const live = { symbol: market.get(`${chain.chainId}:${address}`).symbol, liquidity: liquidityOf(entry) };
+  const { coin, kind, chain, address, last: before, stays, symbol: written, issuer } = entry;
+  const live = { symbol: market.get(`${chain.chainId}:${address}`)?.symbol ?? stays?.[1], liquidity: liquidityOf(entry) ?? 0 };
   // -1: the app reads the decimals from the contract
-  const decimals = decimalsByChain[chain.chainId].get(address) ?? -1;
+  const decimals = decimalsByChain[chain.chainId].get(address) ?? stays?.[3] ?? -1;
   if (before) {
     (rowsByChain[chain.chainId] ??= []).push([...before.slice(0, 3), decimals, ...before.slice(4, 7), Math.round(live.liquidity)]);
     continue;
