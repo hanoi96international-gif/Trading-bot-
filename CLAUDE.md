@@ -29,21 +29,15 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (27.12.2026, released ist 2.2.0, 2.3.0 in Arbeit)
+## Stand und offene Punkte (27.12.2026, released ist 2.3.0)
 
-### Übergabe (27.12.2026, vierundvierzigster Stand): hier anfangen
+### Übergabe (27.12.2026, fünfundvierzigster Stand): hier anfangen
 
-**In Arbeit: 2.3.0** auf dem Branch `claude/exciting-clarke-eofqga`, **nicht released**, `versionName` im Gradle-Skript noch 2.2.0. Dringender Auftrag des Nutzers (27.12.2026): alle Pools der Fonds- und Aktien-Token finden („Mehr Pools wie wspyx/usdg
-Pool auf ink“), APR richtig, Auswahl nach Gebühren oder Farming-Token, „Bitte gib alles“. Was fertig ist und was bis zum Release fehlt, steht mit Reihenfolge in `notes/offene-punkte.md`, Teil 0; die Suche selbst in `notes/pool-suche/README.md`, der Aufbau
-in `notes/entwickler.md` („Neu in 2.3.0“).
+**Stand:** Auf `main` ist 2.3.0 (versionCode 109): alle Pools der Fonds- und Aktien-Token suchen, Auswahl nach Gebühren oder Farming-Token, „Geld arbeitet bis zum Kauf“, Steuer-Hinweis. Siehe „2.3.0“ unten, davor 2.2.0 und 2.1.1.
+Was erledigt ist, was noch läuft und was auf den Nutzer wartet, steht in `notes/offene-punkte.md`, Teil 0: **dort weitermachen.**
 - **Volle Läufe der Listen-Skripte** (`token-liste.mjs`, `rwa-katalog.mjs`) ergänzen seit dem 27.12.2026 nur noch. Vorher hätte einer 100 Token und 12 Fonds gestrichen, bloß weil an dem Tag kein Pool gemeldet war. Nach jedem Lauf alt gegen neu vergleichen.
 - **Eine leere Antwort von DexScreener heißt nicht „kein Pool“:** Es streicht Pools ohne Handel nach ein bis zwei Tagen und kennt X Layer nicht. Pools eines Token deshalb über `factoryPools` und `PoolPurse` (`src/pool-factories.ts`) lesen.
-- **Pause auf Wunsch des Nutzers** (27.12.2026 mittags), mitten in dieser Arbeit: `notes/offene-punkte.md`, Teil 0, Punkt 1.
 - **Guthaben** in Bots und Tausch über `SendLock.readNow` lesen: Am Block der eigenen letzten Transaktion allein bleibt eine Minute lang unsichtbar, was danach ging oder kam.
-
-
-**Stand:** Auf `main` ist 2.2.0 (versionCode 108): „1-8 außer 6 umsetzen“ (Nutzer, 26.12.2026): Browser mit Tabs, Gewinnmitnahme, Sparplan verkaufen, Euro, NFTs. Siehe „2.2.0“ unten, davor 2.1.1 und 2.1.0.
-Was erledigt ist, was noch läuft und was auf den Nutzer wartet, steht in `notes/offene-punkte.md`, Teil 0: **dort weitermachen.**
 
 **Die To-do-Liste ist `notes/offene-punkte.md`.** Sie gilt statt aller älteren Listen in `notes/verlauf.md`.
 
@@ -82,7 +76,7 @@ Zeilen der Steuertabelle, Zahl der Bots). Vor jeder Vermutung messen: Drei Fehls
 **Nicht fragen:** nach dem Relay-Schlüssel für die Cloud-Umgebung (der Nutzer hat das Formular abgelehnt).
 **Nicht wieder vorschlagen:** eine längere oder automatische Wartezeit vor dem Rebalance („Nein daran Nix ändern“).
 
-**Release-Weg, der sich bewährt hat (1.57.0 bis 2.2.0):** Code committen, `git worktree add --detach <ordner> <commit>`,
+**Release-Weg, der sich bewährt hat (1.57.0 bis 2.3.0):** Code committen, `git worktree add --detach <ordner> <commit>`,
 dort `node_modules` und die Artefakte aus `e2e/` als Symlinks (`.soldeps`, `metadex-slipstream-public`,
 `pancake-artefakte`, `pancake-v3-contracts`, `uniswap-v4-artefakte`, `solana-artefakte`, `algebra-artefakte`), `android/local.properties` und
 `android/keystore.properties` als Kopie. Dann `npm run build:web`, `test:app` (eigener `E2E_PORT`, knapp 12 min),
@@ -102,11 +96,26 @@ Der **Keystore** liegt nirgends in der Cloud: Für ein Release braucht jede Sess
 rpc.flashbots.net, für NFTs api.routescan.io (dort aus der Cloud oft 429: geteilte Adresse), ipfs.filebase.io und arweave.net (nicht `*.arweave.net`), dazu bscrpc.pancakeswap.finance, rpc.48.club und die publicnode-Knoten für Base, Polygon und Avalanche, mainnet.optimism.io, mainnet.unichain.org. Mit
 dem Code der App geprüft: GoPlus antwortet, ein falscher Jupiter-Schlüssel wird erkannt, ohne Schlüssel gibt api.jup.ag nur 5 Anfragen je 10 Sekunden.
 
+### 2.3.0 (released 27.12.2026, Branch `claude/exciting-clarke-eofqga`, versionCode 109): alle Pools suchen, Geld arbeitet bis zum Kauf, Steuer-Hinweis
+
+Auftrag: „Ich habe immer noch das Gefühl das nicht alle Pools gefunden werden und die apr immer noch nicht passen … Mehr Pools wie wspyx/usdg Pool auf ink / Man muss auch selektieren können ob man farming token verdient oder mir Gebühren /
+Bitte gib alles“. Aufbau in `notes/entwickler.md` („Neu in 2.3.0“), die Suche samt ihren blinden Stellen in `notes/pool-suche/README.md`. Was nicht im Code steht:
+- **Er hatte recht:** 342 Pools fehlten, danach noch einmal 90, in denen gerade niemand handelte. **Lehre: Eine Suche, die vom eigenen Katalog ausgeht, findet nie, was dem Katalog fehlt.** Weiter gilt: nicht „vollständig“ melden.
+- **Schweigen ist keine Antwort,** wieder: `poolsOfPair` machte aus einem stummen Knoten „kein Pool“, der erste ganze Lauf hatte deshalb still Lücken. Und die Liste der Gegenstücke kam aus den Pools, die schon bekannt waren: USDT auf BNB Chain fehlte.
+- **Das Verzeichnis** baut die GitHub Action `pool-verzeichnis.yml` auf `main` alle drei Stunden (rund 35 min) auf den Zweig `pool-daten`. Fehlt es, fragt die App bei einer Suche nach einem Fonds die Factorys selbst.
+- **Eine lange Pool-Liste kam nicht zur Ruhe:** Jedes gelesene Paket zeichnete die ganze Seite neu; bei 211 Pools brauchte ein Tipp auf „Aktualisieren“ bis zu 10 Sekunden. Jetzt wartet `RangeReader.notify` fünfmal so lang, wie das letzte Zeichnen dauerte. **Lehre: nachmessen, ob eine Behebung wirkt.** Die erste Fassung
+  maß nur das Bauen der Seite, nicht das Anordnen und Malen (drei Viertel der Zeit), und der App-Test blieb am selben Tag noch einmal an derselben Stelle hängen.
+- **DexScreener verzählt sich beim Geld in manchen Pools** (GMEc auf Base: 323 $ statt 210 Tsd. $). Über den Inhalt entscheidet im Verzeichnis die Chain (`withHeld`). Zuerst hieß es „der Knoten war überlastet“: plausibel und falsch. Fehlt etwas, bis zur einzelnen Zahl nachsehen.
+- **Geprüft am 27.12.2026:** `npm test` 1171, App-Test ganz bestanden samt 217 schmalen Ansichten (344, 360, 412) ohne Bildfund, `test:web` 17, `test:guard` 19, `e2e`, `uniswap`, `pancake`, `sushi`, `uniswap-v4`, `algebra` und `e2e:solana` (98) bestanden, Java-Tests, Lint 0, Warnungen 0.
+  Zufallsklicker: fünf Läufe normal, acht schmal, vier mit gestörten Antworten; `kreis` über 28 Seiten; 648 beschädigte Speicher-Einträge: ohne Fund. Update-Probe 2.2.0 → 2.3.0 auf dem virtuellen Android 14 bestanden (Tresor, Einstellungen, Bots, Verlauf gleich, jede Seite offen).
+- **Der App-Test räumt hinter sich auf:** Er schrieb nach dem Steuer-Teil leere Monate zurück, die es vorher nicht gab, und „Wallet entfernen“ meldete sie als nicht gelöscht. Vor der Suche in der App nachsehen, ob der Test selbst die Spur gelegt hat.
+- **Bilder ansehen lohnt sich weiter:** Die Rückfrage „1.000 kann zweierlei heißen“ stand noch da, als der Betrag längst berichtigt war (`openDialog` nimmt sie jetzt beim Tippen weg). Kein Test hatte danach gesehen.
+
 ### 2.2.0 (released 26.12.2026, Branch `claude/exciting-clarke-eofqga`, versionCode 108): Browser mit Tabs, Gewinnmitnahme, Sparplan verkaufen, Euro, NFTs
 
 Aufbau in `notes/entwickler.md` („Neu in 2.2.0“). Was nicht im Code steht:
 - **Den Auszahlplan (Punkt 6) wollte der Nutzer nicht** („Verstehe den usecase vom auszahlbot nicht wirklich“): nicht wieder vorschlagen. Weitere Bot-Ideen sind gemessen (`notes/bot-ideen/README.md`, 20 bis 26); empfohlen nur
-  „Geld arbeitet bis zum Kauf“ und ein Steuer-Hinweis; beides hat er am 27.12.2026 beauftragt, es ist für 2.3.0 gebaut.
+  „Geld arbeitet bis zum Kauf“ und ein Steuer-Hinweis; beides hat er am 27.12.2026 beauftragt, released mit 2.3.0.
 - **NFTs:** ipfs.io liefert seit dem 21.09.2026 nichts mehr an Programme (deshalb Filebase); Blockscout steht hinter einer Abfrage gegen Programme: nicht umgehen. Server einzelner Sammlungen fragt die App bewusst nie
   (IP und Wallet), dann steht „Bild auf fremder Seite“ da. Ein Explorer sagt nur, was einmal kam; ob es noch da ist, sagt die Chain.
 - **Fund der Probe auf dem virtuellen Handy, den kein Test zeigte:** Arweave leitet ohne „https:“ weiter (`//name.arweave.net/…`), die App folgte dem nicht, also kein Bild von Arweave. Die Tests hatten die Antwort so nachgespielt,
