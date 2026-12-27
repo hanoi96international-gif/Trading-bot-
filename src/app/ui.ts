@@ -2150,7 +2150,7 @@ export class AppUi {
       this.tab,
       euroShown(),
       settings.euro,
-      status,
+      this.statusShown(status),
       background,
       update,
       settings.running,
@@ -2184,6 +2184,18 @@ export class AppUi {
       this.hooks.log.lastId(),
       Math.floor(Date.now() / 30_000), // relative times
     ];
+  }
+
+  /**
+   * What this page shows of the positions' state: only that draws it anew. The pages without positions do not follow
+   * their values, and a pass that changed nothing draws nothing (its time is shown to the minute).
+   */
+  private statusShown(status: EngineStatus): unknown {
+    const checked = status.lastCycleAt && Math.floor(status.lastCycleAt / 60_000);
+    const outline = [status.address, status.connected, status.networkError, checked, status.slots.map((slot) => [slot.id, slot.label, slot.error, slot.ending, slot.bot?.paused])];
+    if (this.tab === 'swap' || this.tab === 'einstellungen') return outline;
+    if (this.tab === 'verlauf') return [outline, status.chains.length, status.slots.map((slot) => [slot.pair, slot.history]), status.ended];
+    return { ...status, lastCycleAt: checked, lastReadAt: this.tab === 'positionen' ? status.lastReadAt : undefined };
   }
 
   private poolSignature(): unknown {

@@ -85,6 +85,9 @@ export interface DcaBot extends BotCommon {
   basketEven?: boolean;
   /** Each buy goes where the basket lags behind its shares, so they hold without selling; else always the same shares. */
   basketHold?: boolean;
+  /** What waits for the next buys lies in a vault meanwhile (since 2.3.0), at most `parkMost` whole tokens (missing: all of it). */
+  park?: boolean;
+  parkMost?: string;
 }
 
 /** A buy of a basket under way: one swap after the other, across restarts and while a trader of a token is closed. */
@@ -166,6 +169,21 @@ export interface OrderBot extends BotCommon {
   sellPercent: number;
   /** Limit buy: whole tokens of `quote` to spend. */
   buyAmount: string;
+  /** Limit buy: the money lies in a vault until the price is reached (since 2.3.0). */
+  park?: boolean;
+}
+
+/** The bots whose money can lie in a vault until they buy. */
+export type ParkingBot = DcaBot | OrderBot;
+
+/** Its waiting money goes into a vault. */
+export function parks(bot: BotSettings): bot is ParkingBot {
+  return (bot.kind === 'dca' || (bot.kind === 'order' && bot.type === 'limit-buy')) && bot.park === true;
+}
+
+/** The token a savings plan or a price order to buy pays with. */
+export function payToken(bot: ParkingBot): BotToken {
+  return bot.kind === 'dca' ? bot.tokenIn : bot.quote;
 }
 
 /** Keeps enough of the gas coin on its chains: buys it with a stablecoin of the chain when it runs low. */
@@ -551,6 +569,8 @@ export interface DcaFunds {
   covers: number;
   /** Dollars of one whole token of `tokenIn`, if known. */
   usd?: number;
+  /** How much of `have` lies in the plan's vault. */
+  parked?: number;
 }
 
 export interface BotProposal {
@@ -559,6 +579,8 @@ export interface BotProposal {
   title: string;
   lines: string[];
   usd?: number;
+  /** It only moves waiting money into its vault or out of it: the bot goes on with its work meanwhile. */
+  park?: boolean;
 }
 
 /** A real action of a bot on its way: kept before it runs, gone once its result is booked. */
@@ -584,6 +606,10 @@ export interface BotInFlight {
   claimed?: { token: string; symbol: string; decimals: number; amount: string; price?: number }[];
   /** Into which vault, how many shares it should give, and how many of the bot's own were there before. */
   parked?: { vault: { address: string; name: string; protocol: string; poolId: string; asset: string; assetSymbol: string; assetDecimals: number }; apy: number; before: string; shares: string; usd: number };
+  /** Money comes out of this vault: how many shares went and what came is read from the receipt. */
+  out?: { vault: string; asset: string };
+  /** Waiting money of a savings plan or a price order on its way into its vault, or back: no buy of it is lost by that. */
+  park?: 'in' | 'out';
   /** A sale of the portfolio trader: the coin, and the stablecoin it goes into. */
   sell?: { coin: string; stable: string; decimals: number };
   /** Savings plan with a basket: the token this swap buys; with `sale` the token of a savings plan it sells. */
@@ -643,6 +669,16 @@ export interface BotState {
   done?: boolean;
   /** Yield: the vault the bot parks in, and since when another one is clearly better. */
   vault?: ParkedVault;
+  /**
+   * Savings plan and price order with their waiting money in a vault (`vault`): when it looks next whether money lies
+   * idle, what lay in the wallet at the last look (base units), what stays outside (whole tokens a sale brought), why nothing
+   * goes in, and the interest taken out so far (dollars).
+   */
+  parkLookAt?: number;
+  parkLoose?: string;
+  parkKeep?: number;
+  parkNote?: string;
+  parkEarnedUsd?: number;
   betterSince?: number;
   betterId?: string;
   /** Vaults that failed a check (no address, other token, lock): left out until then. */
@@ -1072,6 +1108,8 @@ export function checkBot(bot: BotSettings): void {
       if (bot.remindHours !== undefined && !(Number.isFinite(bot.remindHours) && bot.remindHours >= 0 && bot.remindHours <= 24 * 7)) fail('Die Erinnerung muss zwischen 0 und 7 Tagen vor dem Kauf liegen.');
       if ((bot.remindHours ?? 0) >= bot.everyHours) fail('Die Erinnerung muss nach dem Kauf davor kommen: bitte kürzer als den Abstand der Käufe wählen.');
       if (bot.startAt !== undefined && !(Number.isFinite(bot.startAt) && bot.startAt > 0)) fail('Bitte eine gültige Zeit für den ersten Kauf wählen.');
+      if (bot.park !== undefined && typeof bot.park !== 'boolean') fail('Die Einstellung „Geld arbeitet bis zum Kauf“ ist ungültig.');
+      if (bot.parkMost !== undefined && !amountText(bot.parkMost)) fail('Bitte eingeben, wie viel höchstens im Vault liegen soll.');
       return;
     case 'order':
       if (![bot.token, bot.quote].every((token) => tokenOn(bot.chainId, token))) fail('Bitte beide Token wählen.');
@@ -1081,6 +1119,7 @@ export function checkBot(bot: BotSettings): void {
       } else if (!positive(bot.priceUsd)) fail('Bitte einen Auslösepreis eingeben.');
       if (bot.type === 'limit-buy' && !amountText(bot.buyAmount)) fail('Bitte eingeben, wie viel das Kauf-Limit ausgeben soll.');
       if (isSell(bot.type) && !(bot.sellPercent > 0 && bot.sellPercent <= 100)) fail('Der Anteil, der verkauft wird, muss zwischen 1 und 100 % liegen.');
+      if (bot.park !== undefined && typeof bot.park !== 'boolean') fail('Die Einstellung „Geld arbeitet bis zum Kauf“ ist ungültig.');
       return;
     case 'gas':
       if (!bot.chains.length || bot.chains.some((chain) => !/^\d+$/.test(chain))) fail('Bitte mindestens eine Chain wählen.');
@@ -1388,6 +1427,8 @@ export function dcaNextLook(bot: DcaBot, state: BotState, now: number): number {
   const every = funds && funds.covers < 1 ? DCA_FUNDS_LOOK_MS : DCA_FUNDS_LOOK_MS * 6;
   const fundsAt = !funds ? now : funds.at < warnFrom ? warnFrom : funds.at + every;
   at = Math.min(at, Math.max(fundsAt, now));
+  // its waiting money: whether something lies idle in the wallet
+  if (parks(bot) || state.vault) at = Math.min(at, Math.max(state.parkLookAt ?? now, now));
   return at;
 }
 
@@ -1401,7 +1442,7 @@ export function dcaFundsText(bot: DcaBot, funds: DcaFunds, nextAt: number | unde
   }
   const last = nextAt !== undefined ? dcaTurns(bot, nextAt, funds.covers).pop() : undefined;
   const reach = funds.covers === 1 ? 'reicht nur noch für den nächsten Kauf' : `reicht für ${funds.covers} Käufe${last !== undefined ? ` (der letzte: ${when(last)})` : ''}`;
-  return `Frei im Wallet: ${have}, ${reach}.`;
+  return `${funds.parked ? `Frei: ${have} (davon ${amountLabel(trimNumber(funds.parked))} im Vault)` : `Frei im Wallet: ${have}`}, ${reach}.`;
 }
 
 /** A number of whole tokens for the texts: 2 decimals from 100 on, 4 from 1, else 4 significant digits ("12.5", "0.000123"). */
@@ -1902,6 +1943,7 @@ export function botExplanation(bot: BotSettings, ctx: ExplainContext): string[] 
         : [`Kauft ${everyText(bot.everyHours)} ${tokenOut} für ${amountLabel(bot.amount)} ${tokenIn} auf ${chain}.`];
       if (bot.maxPriceUsd > 0) out.push(`Kostet ${tokenOut} mehr als ${priceUsdText(bot.maxPriceUsd)}, lässt er den Kauf aus.`);
       if (bot.dipBoost) out.push('Liegt der Kurs mindestens 10 % unter dem Schnitt von 30 Tagen, kauft er das 1,5-Fache, 20 % darüber die Hälfte.');
+      if (parks(bot)) out.push(`Was auf die nächsten Käufe wartet, legt er in einen Vault${bot.parkMost ? ` (höchstens ${amountLabel(bot.parkMost)} ${tokenIn})` : ''} und holt es zum Kauf wieder heraus.`);
       const remind = remindHoursOf(bot);
       if (remind > 0 && bot.mode !== 'test') out.push(`${remindText(remind)} vor jedem Kauf erinnert er dich und sagt, ob das freie ${tokenIn} dafür reicht.`);
       out.push(`Fehlt ${tokenIn} im Wallet, meldet er das bis zu einen Tag vorher${bot.mode === 'test' ? ' (nicht im Testmodus)' : ''} und lässt den Kauf aus, wenn bis dahin nichts kommt${bot.chainId === SOLANA_CHAIN ? '. 0,03 SOL bleiben immer für Gebühren im Wallet.' : '; das Gas darf höchstens 5 % des Betrags kosten.'}`);
@@ -1922,6 +1964,7 @@ export function botExplanation(bot: BotSettings, ctx: ExplainContext): string[] 
         case 'limit-buy':
           out.push(`Kauft ${token} für ${amountLabel(bot.buyAmount)} ${quote} auf ${chain}, sobald ${token} höchstens ${priceUsdText(bot.priceUsd)} kostet.`);
           out.push('Ist der Betrag größer als das Limit je Aktion, kauft er in Schritten.');
+          if (parks(bot)) out.push('Bis dahin liegt das Geld in einem Vault und bringt Zinsen.');
           break;
         case 'take-profit':
           out.push(`Verkauft ${share} ${token} im Wallet in ${quote}, sobald ${token} ${priceUsdText(bot.priceUsd)} oder mehr kostet (${chain}).`);

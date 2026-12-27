@@ -43,6 +43,7 @@ import {
   modeExplanation,
   newBotId,
   normalizeAmount,
+  parks,
   storedAmount,
   portfolioCapital,
   percentText,
@@ -71,6 +72,7 @@ import { type SolanaPoolRef, betterSolanaPool, comparableApy, poolVenue, solanaP
 import { SWITCH_DEFAULT_ADVANTAGE, SWITCH_MIN_TVL_USD, chooseSwitch } from '../pool-switch.ts';
 import type { BotRunner } from './bot-runner.ts';
 import { countdownText, exactWhenText, whenText } from './bot-runner.ts';
+import { parkBlock, parkSwitch } from './park-ui.ts';
 import { type Child, append, compactDollars as compactUsd, dollarMoney as money, dotted, exactInput, glue, h, num, pageScroller, parseNumber, relative, shortAddress } from './dom.ts';
 import { tokenText, typedAmount, typedNumber } from '../numbers.ts';
 import { signed } from '../signed.ts';
@@ -711,6 +713,7 @@ export class BotsView {
       bot.kind === 'carry' ? carryBlock(bot, state) : null,
       bot.kind === 'yield' && state.vault ? this.yieldParked(bot, state) : null,
       bot.kind === 'dca' ? this.dcaPlanBlock(bot, state, now) : null,
+      bot.kind === 'dca' || bot.kind === 'order' ? parkBlock(bot, state, this.hooks) : null,
       bot.kind === 'dca' && bot.basket ? basketBlock(bot, state.parts, state.run, state.sold !== undefined) : null,
       bot.kind === 'dca' ? planSaleBlock(bot, state, this.hooks) : null,
       facts,
@@ -765,7 +768,9 @@ export class BotsView {
                         : 'Der Bot und sein Verlauf werden aus der App entfernt. Das USDC bleibt im Perps-Konto auf Hyperliquid.'
                     : bot.kind === 'portfolio'
                       ? 'Der Bot und sein Verlauf werden aus der App entfernt. Die Coins, die er mit echtem Geld gekauft hat, bleiben im Wallet (verkauft wird nichts).'
-                    : 'Der Bot und sein Verlauf werden aus der App entfernt. Was er gekauft oder geparkt hat, bleibt im Wallet bzw. im Vault.',
+                    : state.vault
+                      ? `Er hält noch Geld in ${state.vault.name}: Es bleibt dort, und niemand holt es mehr zum Kauf. Abheben kannst du es auch danach${bot.chainId === SOLANA_RELAY_ID ? ': es steht als eigener Token im Wallet' : ' unter „Meine Vaults“'}. Der Bot und sein Verlauf werden aus der App entfernt.`
+                      : 'Der Bot und sein Verlauf werden aus der App entfernt. Was er gekauft hat, bleibt im Wallet.',
                 'Löschen',
                 () => {
                   runner.remove(bot.id);
@@ -1397,6 +1402,16 @@ export class BotsView {
         const search = searchFor(tokenOut);
         const capField = field('Kaufgrenze (Preis in $, leer = immer)', maxPrice);
         const dipLine = switchLine('Mehr bei Rücksetzern', dip, '1,5-fach, wenn der Kurs 10 % unter dem Schnitt von 30 Tagen liegt, halb so viel 20 % darüber. Im Rückblick meist 1 bis 2,5 % günstiger; der Betrag je Kauf schwankt dann zwischen der Hälfte und dem 1,5-Fachen.');
+        const parkMost = h('input', { type: 'text', inputmode: 'decimal', value: amountInput(dca?.parkMost ?? ''), placeholder: 'alles', 'aria-label': 'Höchstens im Vault', autocomplete: 'off' });
+        const park = parkSwitch(
+          this.hooks.runner,
+          dca && existing ? dca : undefined,
+          base.id,
+          () => ({ chainId: chainSelect.value, token: tokenIn.value, symbol: tokenIn.selectedOptions[0]?.textContent ?? '', amount: normalizeAmount(amount.value), everyHours: Number(every.value), most: parkMost.value.trim() ? normalizeAmount(parkMost.value) : undefined }),
+          tokenAmount('Höchstens im Vault', parkMost, tokenIn),
+        );
+        for (const element of [tokenIn, every]) element.addEventListener('change', park.refresh);
+        for (const element of [amount, parkMost]) element.addEventListener('input', park.refresh);
         const what = h('div', { class: 'segmented basket-or-token' });
         const showWhat = () => {
           what.replaceChildren(
@@ -1447,8 +1462,10 @@ export class BotsView {
           h('p', { class: 'small muted' }, 'Eine Benachrichtigung vor jedem Kauf, mit dem freien Guthaben dafür. Fehlt Geld, meldet er sich auch ohne Erinnerung, bis zu einen Tag vorher.'),
           capField,
           dipLine,
+          park.element,
         ]);
         showWhat();
+        park.refresh();
         build = () => ({
           ...common(),
           kind: 'dca',
@@ -1460,6 +1477,7 @@ export class BotsView {
           maxPriceUsd: !many && maxPrice.value.trim() ? typedNumber(maxPrice.value) : 0,
           dipBoost: !many && dip.checked,
           remindHours: Number(remind.value) || 0,
+          ...(park.on() ? { park: true, ...(parkMost.value.trim() ? { parkMost: typedText(parkMost.value) } : {}) } : {}),
           startAt: startAtOf(startMode.value, startInput.value, dca?.startAt),
         });
         break;
@@ -1480,6 +1498,9 @@ export class BotsView {
         const quoteField = field('Gegen-Token', quote);
         const orderSearch = searchFor(token);
         const cost = costOf(quote, token, buyAmount);
+        const park = parkSwitch(this.hooks.runner, order && existing ? order : undefined, base.id, () => ({ chainId: chainSelect.value, token: quote.value, symbol: quote.selectedOptions[0]?.textContent ?? '', amount: normalizeAmount(buyAmount.value) }));
+        quote.addEventListener('change', park.refresh);
+        buyAmount.addEventListener('input', park.refresh);
         const positionHint = h(
           'div',
           { class: 'alert info small bots-order-hint' },
@@ -1510,6 +1531,7 @@ export class BotsView {
           sellField.classList.toggle('hidden', !isSell(type));
           buyField.classList.toggle('hidden', type !== 'limit-buy');
           cost.element.classList.toggle('hidden', type !== 'limit-buy');
+          park.element.classList.toggle('hidden', type !== 'limit-buy');
           // only what the wallet holds can be sold
           orderSearch.classList.toggle('hidden', isSell(type));
           quoteField.classList.toggle('hidden', isAlarm(type));
@@ -1538,7 +1560,9 @@ export class BotsView {
           sellField,
           buyField,
           cost.element,
+          park.element,
         ]);
+        park.refresh();
         queueMicrotask(showType);
         build = () => {
           const type = orderType.value as OrderType;
@@ -1552,6 +1576,7 @@ export class BotsView {
             trailPercent: typedNumber(trail.value),
             sellPercent: typedNumber(sellPercent.value),
             buyAmount: typedText(buyAmount.value),
+            ...(type === 'limit-buy' && park.on() ? { park: true } : {}),
           };
         };
         break;
@@ -2409,8 +2434,8 @@ export class BotsView {
           if (preset?.saved) setTimeout(preset.saved, 0);
           return true;
         };
-        // acting on its own is confirmed once, like a transaction
-        if (bot.mode === 'auto' && existing?.mode !== 'auto') {
+        // acting on its own is confirmed once, like a transaction, and so is money that goes into a vault
+        if (bot.mode === 'auto' && (existing?.mode !== 'auto' || (parks(bot) && !parks(existing)))) {
           void this.hooks.authenticate('Bot automatisch handeln lassen').then((ok) => {
             if (!ok) {
               message.textContent = 'Nicht bestätigt: nichts gespeichert.';

@@ -548,3 +548,45 @@ test('yield optimizer on Solana: a deposit the app ended in the middle of is boo
   assert.equal(state.vault!.shares, world.plans[0]!.quotes[0]!.outAmount.toString());
   assert.equal(state.vault!.inUsd, 400);
 });
+
+test('Geld arbeitet bis zum Kauf auf Solana: über Jupiter Lend, auch wenn die App beim Tausch endet', async () => {
+  const world = makeWorld([dca({ everyHours: 168, park: true })]);
+  await world.runner.run();
+  const state = world.runner.state('dca');
+  await world.runner.run();
+  assert.equal(world.balances.get(USDC_MINT), 0n);
+  const shares = world.balances.get(JLUSDC)!;
+  assert.ok(Math.abs(Number(shares) / 1e6 - (450 / 1.05) * 0.999) < 0.001);
+  assert.equal(state.vault?.shares, shares.toString());
+  assert.equal(state.vault?.inUsd, 450);
+  assert.equal(state.dayUsd, 50);
+  assert.match(state.history[0]!.text, /450 USDC bis zu den nächsten Käufen bei Jupiter Lend geparkt \(4 %\)/);
+  // a week later the buy fetches what it needs first (a little more, for the rounding of the swap)
+  now = START + 7 * 24 * 3_600_000;
+  await world.runner.run();
+  assert.equal(state.nextAt, START + 14 * 24 * 3_600_000);
+  assert.equal(world.plans.at(-1)!.input.amount, 50_000_000n);
+  assert.ok(world.balances.get(USDC_MINT)! < 300_000n, String(world.balances.get(USDC_MINT)));
+  assert.equal(state.vault?.shares, world.balances.get(JLUSDC)!.toString());
+  // the app ends after the way out was signed: booked by its signature, the buy follows
+  now = START + 14 * 24 * 3_600_000;
+  world.next = 'crash';
+  void world.runner.run();
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  const again = makeWorld([dca({ everyHours: 168, park: true })], world.storage);
+  again.balances = world.balances;
+  again.status = world.status;
+  again.landed = world.landed;
+  const signature = `sig${world.swaps}`;
+  world.status.set(signature, { confirmed: true, err: null });
+  again.status.set(signature, { confirmed: true, err: null });
+  const before = again.runner.state('dca');
+  assert.equal(before.inFlight?.park, 'out');
+  for (let round = 0; round < 4 && again.swaps < 1; round++) {
+    now += 2 * 60_000;
+    await again.runner.run();
+  }
+  assert.equal(again.plans.at(-1)!.input.amount, 50_000_000n);
+  assert.equal(before.nextAt, START + 21 * 24 * 3_600_000);
+  assert.equal(before.vault?.shares, again.balances.get(JLUSDC)!.toString());
+});

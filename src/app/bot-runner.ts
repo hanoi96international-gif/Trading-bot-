@@ -37,6 +37,9 @@ import {
   MAX_HISTORY,
   NATIVE,
   type ParkedVault,
+  type ParkingBot,
+  parks,
+  payToken,
   ORDER_CHECK_MS,
   ORDER_DUST_USD,
   type PlanSale,
@@ -108,6 +111,7 @@ import {
   withRisk,
 } from '../bots.ts';
 import { signed } from '../signed.ts';
+import { PARK_LOOK_MS, PARK_MIN_APY, PARK_MIN_TVL, PARK_MIN_USD, PARK_SWITCH_POINTS, type ParkForecast, buysAtOnce, fetchAmount, parkAmount, parkForecast } from '../park.ts';
 import { buyShares, splitAmount } from '../basket.ts';
 import { bookPlanSale, movePlanBook, planHoldings, saleProblem, saleText } from '../plan-book.ts';
 import { nextUsMarketOpen } from '../buyable.ts';
@@ -200,7 +204,8 @@ import {
   stopBeyondLiquidation,
   stopIsStale,
 } from '../trading/portfolio-perps.ts';
-import { num } from './dom.ts';
+import { compactDollars, num } from './dom.ts';
+import { asShown } from './page-memory.ts';
 import type { HttpResponse } from '../http.ts';
 import {
   MERKL_DISTRIBUTOR,
@@ -483,6 +488,26 @@ const PORTFOLIO_CASH_ASSUMED_APY = 4;
 /** Without a vault that fits (or with dear gas) it looks again after this long. */
 const PORTFOLIO_PARK_LOOK_MS = 6 * 3_600_000;
 const YEAR_MS = 365 * 24 * 3_600_000;
+/** A vault that does not pay out now is asked again after this. */
+const PARK_RETRY_MS = 15 * 60_000;
+/** Into Jupiter Lend and back: two swaps on Solana (dollars, rather too much). */
+const SOLANA_PARK_GAS_USD = 0.02;
+
+/** "in 12 Wochen": how long waiting money lasts. */
+export const daysText = (days: number): string => (days < 14 ? `${Math.max(1, Math.round(days))} ${Math.round(days) <= 1 ? 'Tag' : 'Tagen'}` : days < 70 ? `${Math.round(days / 7)} Wochen` : `${Math.round(days / 30.4)} Monaten`);
+
+/** What the form shows about waiting money before it is switched on. */
+export interface ParkPreview {
+  name: string;
+  protocol: string;
+  apy: number;
+  tvlUsd: number;
+  symbol: string;
+  /** Whole tokens that would go in now, and what lies in the wallet. */
+  amount: number;
+  loose: number;
+  forecast: ParkForecast;
+}
 const PORTFOLIO_PAPER_LOOK_MS = 30 * 60_000;
 /** A coin it cannot buy now (no stablecoin, no gas): it looks again after this. */
 const PORTFOLIO_BLOCKED_MS = 15 * 60_000;
@@ -567,13 +592,22 @@ interface StepContext {
   force: boolean;
   /** The user confirmed the proposal (mode "ask"). */
   confirmed?: boolean;
+  /** What was confirmed only moves waiting money into its vault or back. */
+  park?: boolean;
   progress?: Progress;
 }
 
 /** What a bot would do: worked out with the prices of now, sent by `run`. */
 /** Watches one transaction for the bot's record in flight. Called before anything goes out: no hash then means that at most an approval did. */
-const keepTx = (keep: KeepSigned, more: Pick<BotInFlight, 'parked' | 'claimed'> = {}, first?: () => void): TxWatch => {
-  keep({ tx: () => undefined, ...more });
+const keepTx = (keep: KeepSigned, more: Pick<BotInFlight, 'parked' | 'claimed' | 'out'> = {}, first?: () => void): TxWatch => {
+  // (the second transaction of an action, out of one vault and into another, starts a record of its own)
+  keep({
+    tx: (kept) => {
+      kept.last = [];
+      kept.nonce = undefined;
+    },
+    ...more,
+  });
   return {
     signed: (hash, nonce) => {
       first?.();
@@ -588,7 +622,7 @@ type KeptSwap = Pick<NonNullable<BotInFlight['swap']>, 'first' | 'last' | 'nonce
 const HALF_TEXT = 'Der erste von zwei Schritten ist durch, der zweite nicht. Der Token dazwischen liegt im Wallet; tausche ihn im Reiter Swap weiter.';
 
 /** Keeps what a swap's transactions are before they go out, so that a bot whose app ended knows what became of them. */
-type KeepSigned = (swap: (SolanaSigned & { amountIn: bigint }) | { plan: SwapPlan; change?: (hashes: KeptSwap) => void } | ({ tx: (kept: NonNullable<BotInFlight['tx']>) => void } & Pick<BotInFlight, 'parked' | 'claimed'>)) => void;
+type KeepSigned = (swap: (SolanaSigned & { amountIn: bigint }) | { plan: SwapPlan; change?: (hashes: KeptSwap) => void } | ({ tx: (kept: NonNullable<BotInFlight['tx']>) => void } & Pick<BotInFlight, 'parked' | 'claimed' | 'out'>)) => void;
 
 interface BotPlan {
   chainId: string;
@@ -611,6 +645,8 @@ interface BotPlan {
   part?: string;
   /** It sells what a savings plan bought (`part`: the token). */
   sale?: boolean;
+  /** Waiting money of a savings plan or a price order goes into its vault, or comes out for a buy (then only the log tells). */
+  park?: 'in' | 'out';
 }
 
 /** A part of a portfolio trader's free money in the wallet: a stablecoin on a chain. */
@@ -834,6 +870,15 @@ export class BotRunner {
     if (newMarket && state.holding) {
       throw new BotSettingsError('Der Bot hält noch Token aus einem Trade mit echtem Geld. Chain, Token und Kerzen lassen sich ändern, sobald er verkauft hat.');
     }
+    if ((bot.kind === 'dca' || bot.kind === 'order') && (before.kind === 'dca' || before.kind === 'order')) {
+      if (state.vault && (bot.chainId !== before.chainId || payToken(bot).toLowerCase() !== payToken(before).toLowerCase())) {
+        throw new BotSettingsError(`In ${state.vault.name} liegt noch Geld dieses Bots. Schalte auf seiner Seite zuerst „Geld arbeitet bis zum Kauf“ aus: dann kommt es zurück, und Chain und Token lassen sich ändern.`);
+      }
+      // looked at anew: another amount, the switch
+      state.parkLookAt = undefined;
+      state.parkLoose = undefined;
+      state.parkNote = undefined;
+    }
     this.hooks.settings.bots = bots.map((other, at) => (at === index ? bot : other));
     state.pending = undefined;
     state.failures = 0;
@@ -988,6 +1033,7 @@ export class BotRunner {
     this.leftOut = new Set();
     this.busy = true;
     const started = Date.now();
+    const { version } = this;
     try {
       for (const [index, bot] of bots.entries()) {
         // stopped or changed meanwhile (the user acts while a pass runs)
@@ -1001,7 +1047,8 @@ export class BotRunner {
     } finally {
       this.busy = false;
       this.hooks.log.flush();
-      this.touch();
+      // (a pass that changed nothing on the bots' pages draws nothing)
+      if (this.version !== version) this.touch();
     }
     return this.wanted(Date.now());
   }
@@ -1044,12 +1091,13 @@ export class BotRunner {
     if (this.halted) throw new BotError('Der Not-Aus ist an.');
     this.busy = true;
     const before = state.history[0];
+    const { park } = state.pending;
     try {
       state.pending = undefined;
       state.retryAt = undefined;
       this.reserve = undefined;
       try {
-        await this.step(bot, state, Date.now(), { mode: 'auto', force: true, confirmed: true, progress });
+        await this.step(bot, state, Date.now(), { mode: 'auto', force: true, confirmed: true, ...(park ? { park } : {}), progress });
       } catch (error) {
         if (!(error instanceof BotSkip)) this.failed(bot, state, error, Date.now());
         throw error instanceof BotSkip ? new BotError(error.message) : error;
@@ -1135,9 +1183,10 @@ export class BotRunner {
     const bot = this.find(id);
     const state = bot ? this.state(id) : undefined;
     if (!bot || !state?.pending) return;
-    const title = state.pending.title;
+    const { title, park } = state.pending;
     state.pending = undefined;
-    this.missed(bot, state, Date.now());
+    // (waiting money that stays in the wallet costs no buy its turn)
+    if (!park) this.missed(bot, state, Date.now());
     recordAction(state, { at: Date.now(), test: false, ok: false, text: `Vorschlag verworfen: ${title}` });
     this.saveState(id, state);
     this.touch();
@@ -1152,7 +1201,7 @@ export class BotRunner {
       const state = this.state(bot.id);
       if (state.done) continue;
       let at: number;
-      if (state.pending && state.pending.expiresAt > now) at = state.pending.expiresAt;
+      if (state.pending && !state.pending.park && state.pending.expiresAt > now) at = state.pending.expiresAt;
       else if (state.retryAt !== undefined) at = state.retryAt;
       // a price order looks at every pass; one whose condition held is confirmed soon
       else if (bot.kind === 'order' || bot.kind === 'guard') at = state.armedAt !== undefined || state.orderLeft !== undefined ? now + ORDER_CHECK_MS : Infinity;
@@ -1179,12 +1228,12 @@ export class BotRunner {
     const now = Date.now();
     rollDay(state, now);
     if (state.done) return;
-    if (state.pending) {
+    if (state.pending && (!state.pending.park || state.pending.expiresAt <= now)) {
       if (state.pending.expiresAt > now) return; // waits for the user
-      const title = state.pending.title;
+      const { title, park } = state.pending;
       state.pending = undefined;
       recordAction(state, { at: now, test: false, ok: false, text: `Vorschlag ohne Antwort verfallen: ${title}` });
-      this.missed(bot, state, now);
+      if (!park) this.missed(bot, state, now);
       this.saveState(bot.id, state);
       return;
     }
@@ -1244,10 +1293,12 @@ export class BotRunner {
 
   private async stepDca(bot: DcaBot, state: BotState, now: number, ctx: StepContext): Promise<void> {
     if (state.sale) return this.sellOpen(bot, state, ctx);
+    if (ctx.park) return this.parkWaiting(bot, state, now, ctx);
     if (bot.basket) return this.stepBasket(bot, state, now, ctx);
     if (!ctx.force && state.nextAt !== undefined && state.nextAt > now) {
       state.note = 'Wartet auf den nächsten Kauf (Termin darunter).';
       await this.watchDcaFunds(bot, state, now);
+      await this.parkWaiting(bot, state, now, ctx);
       return;
     }
     // "Jetzt prüfen" before the planned turn is an extra run: the turn stays where it is
@@ -1290,7 +1341,7 @@ export class BotRunner {
       }
       amount = cut;
     }
-    const available = await this.spendable(chainId, inMeta);
+    const available = (await this.spendable(chainId, inMeta)) + ((await this.parkedNow(bot, state, now))?.amount ?? 0n);
     // more in a dip, but the wallet holds only the usual amount: then the usual amount (not nothing)
     if (available < amount && factor > 1 && available >= base) {
       this.log(bot, 'info', `Kurs unter dem Schnitt von 30 Tagen, aber für mehr reicht das ${inMeta.symbol} nicht: der normale Betrag.`);
@@ -1320,7 +1371,9 @@ export class BotRunner {
       throw new BotSkip(`Kein Kurs für ${priceOut === undefined ? outMeta.symbol : inMeta.symbol}: Automatisch kauft der Sparplan nur, wenn er prüfen kann, was der Kauf kostet. Er versucht es weiter.`);
     }
     const usdValue = priceIn !== undefined ? shownAmount(amount, inMeta) * priceIn : undefined;
-    const plan = await this.botSwap(chainId, inMeta, outMeta, amount, bot.slippagePercent, priceIn, priceOut, BOT_KIND_NAMES.dca, () => advance());
+    const money = await this.moneyForBuy(bot, state, amount, now, ctx);
+    if (!money.go) return;
+    const plan = await this.botSwap(chainId, inMeta, outMeta, amount, bot.slippagePercent, priceIn, priceOut, BOT_KIND_NAMES.dca, () => advance(), money.probe);
     const gotUsd = priceOut !== undefined ? shownAmount(plan.quoteOut, outMeta) * priceOut : undefined;
     if (ctx.mode === 'auto' && !ctx.confirmed && (await this.priceDoubt(chainId, bot.tokenOut, usdValue, gotUsd))) {
       state.retryAt = now + DCA_PRICE_RETRY_MS;
@@ -1331,7 +1384,7 @@ export class BotRunner {
     await this.act(bot, state, ctx, {
       chainId,
       title: `${amountOf(amount, inMeta)} ${inMeta.symbol} → ${outMeta.symbol}${extra}`,
-      lines: plan.lines,
+      lines: money.line ? [money.line, ...plan.lines] : plan.lines,
       usd: usdValue,
       limited: true,
       run: async (progress, signed) => {
@@ -1404,6 +1457,7 @@ export class BotRunner {
       if (!ctx.force && !due) {
         state.note = 'Wartet auf den nächsten Kauf (Termin darunter).';
         await this.watchDcaFunds(bot, state, now);
+        await this.parkWaiting(bot, state, now, ctx);
         return;
       }
       const turn = state.nextAt ?? now;
@@ -1422,7 +1476,7 @@ export class BotRunner {
         }
         amount = cut;
       }
-      const available = await this.spendable(chainId, inMeta);
+      const available = (await this.spendable(chainId, inMeta)) + ((await this.parkedNow(bot, state, now))?.amount ?? 0n);
       if (available < amount) {
         advance();
         const have = shownAmount(available, inMeta);
@@ -1446,15 +1500,17 @@ export class BotRunner {
       const amounts = splitAmount(amount, buyShares(basket, bot.basketHold ? await this.basketValues(bot, state, now) : undefined, usdValue));
       const usdOf = (part: bigint) => (priceIn !== undefined ? shownAmount(part, inMeta) * priceIn : undefined);
       const title = `${amountOf(amount, inMeta)} ${inMeta.symbol} → ${dcaTarget(bot)}`;
+      const money = await this.moneyForBuy(bot, state, amount, now, ctx);
+      if (!money.go) return;
       if (ctx.mode === 'test' || (ctx.mode === 'ask' && !ctx.confirmed)) {
-        const lines: string[] = [];
+        const lines: string[] = money.line ? [money.line] : [];
         for (const [index, part] of basket.entries()) {
           if (!(amounts[index]! > 0n)) continue;
           const pay = `${amountOf(amounts[index]!, inMeta)} ${inMeta.symbol}`;
           try {
             const meta = await this.meta(chainId, part.token);
             const priceOut = await this.usd(chainId, part.token);
-            const plan = await this.patient(() => this.botSwap(chainId, inMeta, meta, amounts[index]!, bot.slippagePercent, priceIn, priceOut, BOT_KIND_NAMES.dca));
+            const plan = await this.patient(() => this.botSwap(chainId, inMeta, meta, amounts[index]!, bot.slippagePercent, priceIn, priceOut, BOT_KIND_NAMES.dca, undefined, money.probe));
             lines.push(`${pay} → etwa ${amountOf(plan.quoteOut, meta)} ${meta.symbol}`);
           } catch (error) {
             if (!(error instanceof BotSkip) && (await this.noConnection(bot, error))) throw error;
@@ -1769,7 +1825,11 @@ export class BotRunner {
   }
 
   private closeSale(bot: DcaBot, state: BotState): void {
-    state.note = saleText(state.sale!, (token) => tokenLabel(bot, token), amountLabelOf, true);
+    const sale = state.sale!;
+    state.note = saleText(sale, (token) => tokenLabel(bot, token), amountLabelOf, true);
+    // what it brought is the user's: it does not go straight into the plan's vault
+    const got = sale.parts.reduce((sum, part) => sum + (part.got ?? 0), 0);
+    if (got > 0 && sale.into.toLowerCase() === bot.tokenIn.toLowerCase()) state.parkKeep = (state.parkKeep ?? 0) + got;
     state.sale = undefined;
     state.retryAt = undefined;
     state.funds = undefined;
@@ -1817,8 +1877,9 @@ export class BotRunner {
     // a buy in a dip takes more when there is more, else the usual amount: only less above the mean counts here
     if (bot.dipBoost && priceOut !== undefined) need *= Math.min(1, dipFactor(priceOut, meanPrice(state, now)));
     if (priceIn !== undefined && priceIn > 0 && bot.mode !== 'test') need = Math.min(need, bot.maxTradeUsd / priceIn);
-    const have = shownAmount(available, inMeta);
-    return { at: now, symbol: inMeta.symbol, have, need, covers: dcaCovers(have, need), usd: priceIn };
+    const inVault = shownAmount((await this.parkedNow(bot, state, now))?.amount ?? 0n, inMeta);
+    const have = shownAmount(available, inMeta) + inVault;
+    return { at: now, symbol: inMeta.symbol, have, need, covers: dcaCovers(have, need), usd: priceIn, ...(inVault > 0 ? { parked: inVault } : {}) };
   }
 
   // ---------------------------------------------------------------- price orders
@@ -1836,12 +1897,15 @@ export class BotRunner {
       if (chainId === SOLANA_RELAY_ID) throw new BotNoAnswer(`Kein Kurs für ${meta.symbol} auf Solana.`);
       throw new BotError(`Kein Kurs für ${meta.symbol} auf ${chainLabel(chainId)}.`);
     }
+    if (ctx.park) return this.parkWaiting(bot, state, now, ctx);
     state.lastPrice = price;
     samplePrice(state, price, now);
     const check = checkOrder(bot, state, price, now);
     state.note = orderNote(bot, meta.symbol, price, check, state.peakUsd);
     if (!check.fire) {
       if (ctx.confirmed) throw new BotSkip(`Die Bedingung gilt nicht mehr: ${state.note}`);
+      // (once the price is reached the money stays where it is: the next look may buy)
+      if (!check.holds) await this.parkWaiting(bot, state, now, ctx);
       return;
     }
     const why = `${ORDER_TYPE_NAMES[bot.type]}, Kurs ${priceUsdText(price)}`;
@@ -1885,20 +1949,29 @@ export class BotRunner {
       }
       amount = cut;
     }
+    // its money comes out of the vault, all of it at once
+    const money: Awaited<ReturnType<BotRunner['moneyForBuy']>> = sell ? { go: true, probe: false } : await this.moneyForBuy(bot, state, amount, now, ctx);
+    if (!money.go) return;
     // the wallet may hold less by now (sent away, a position took it)
     const spendable = await this.spendable(chainId, inMeta);
-    if (amount > spendable) amount = spendable;
+    if (amount > spendable && !money.probe) {
+      if (state.vault && !sell && spendable === 0n) {
+        state.retryAt = now + PARK_RETRY_MS;
+        throw new BotSkip(`${state.vault.name} gibt gerade nichts heraus: die Order versucht es weiter.`);
+      }
+      amount = spendable;
+    }
     if (amount === 0n || (unitPrice !== undefined && toNumber(amount, inMeta.decimals) * unitPrice < MIN_ACTION_USD)) {
       this.finishOrder(bot, state, `Beendet: kein ${inMeta.symbol} mehr im Wallet.`);
       return;
     }
     const usdValue = unitPrice !== undefined ? toNumber(amount, inMeta.decimals) * unitPrice : undefined;
-    const plan = await this.botSwap(chainId, inMeta, outMeta, amount, bot.slippagePercent, inPrice, sell ? quotePrice : price, BOT_KIND_NAMES.order);
+    const plan = await this.botSwap(chainId, inMeta, outMeta, amount, bot.slippagePercent, inPrice, sell ? quotePrice : price, BOT_KIND_NAMES.order, undefined, money.probe);
     const verb = sell ? 'verkaufen' : 'kaufen';
     await this.act(bot, state, ctx, {
       chainId,
       title: `${amountOf(amount, inMeta)} ${inMeta.symbol} → ${outMeta.symbol} ${verb} (${why})`,
-      lines: plan.lines,
+      lines: money.line ? [money.line, ...plan.lines] : plan.lines,
       usd: usdValue,
       limited: !protective,
       urgent: protective,
@@ -3245,7 +3318,7 @@ export class BotRunner {
         usd: usdValue,
         limited: false,
         run: async (progress, signed) => {
-          const withdrawn = await this.hooks.vaults.withdraw(out, progress);
+          const withdrawn = await this.hooks.vaults.withdraw(out, progress, keepTx(signed, { out: { vault: from.address, asset: meta.address! } }));
           // what the vault did not give back (lent out) stays its own; the user sees it under "Meine Vaults"
           if (withdrawn.burned < own) this.log(bot, 'info', `${fromName} gab nicht alles frei: ${formatAmount(own - withdrawn.burned, from.decimals)} Anteile bleiben dort (siehe „Meine Vaults“).`);
           // the interest of the old vault (known since 1.30.1) stays in the bot's sum
@@ -3306,7 +3379,7 @@ export class BotRunner {
       const held = await solana.balance(lend.mint);
       const own = BigInt(state.vault.shares ?? '0');
       const left = held < own ? held : own;
-      if (left < own) this.leftSolanaVault(state, left);
+      if (left < own) this.leftVault(state, left);
       if (state.vault) {
         state.vault.valueUsd = round2(toNumber(left, share.decimals) * shareUsd);
         state.vault.apy = round2(lend.apy);
@@ -3367,7 +3440,7 @@ export class BotRunner {
   }
 
   /** The user took shares out: what went in counts down with them, all gone ends the bot's part. */
-  private leftSolanaVault(state: BotState, left: bigint): void {
+  private leftVault(state: BotState, left: bigint): void {
     const vault = state.vault!;
     const own = BigInt(vault.shares ?? '0');
     if (left === 0n || own === 0n) {
@@ -3411,11 +3484,11 @@ export class BotRunner {
   }
 
   /** What the bot parks in a vault, for its record in flight and its book. "Meine Vaults" shows the vault from then on. */
-  private parking(bot: YieldBot | PortfolioBot, state: BotState, vault: FinderVault, info: VaultInfo, apy: number, shares: bigint, usd: number): { parked: NonNullable<BotInFlight['parked']>; note: () => void } {
+  private parking(bot: YieldBot | PortfolioBot | ParkingBot, state: BotState, vault: FinderVault, info: VaultInfo, apy: number, shares: bigint, usd: number): { parked: NonNullable<BotInFlight['parked']>; note: () => void } {
     let before = 0n;
     if (bot.kind === 'portfolio') before = state.portfolio?.cash ? this.cashShares(state.portfolio.cash, info) : 0n;
     // more into the same vault adds to its own shares
-    else if (state.vault && state.vault.address.toLowerCase() === info.address.toLowerCase()) before = state.vault.shares !== undefined ? BigInt(state.vault.shares) : this.yieldShares(bot, state.vault, info);
+    else if (state.vault && state.vault.address.toLowerCase() === info.address.toLowerCase()) before = state.vault.shares !== undefined ? BigInt(state.vault.shares) : bot.kind === 'yield' ? this.yieldShares(bot, state.vault, info) : 0n;
     const { address: asset, symbol: assetSymbol, decimals: assetDecimals } = info.asset;
     const entry = { address: info.address, name: vault.name, protocol: vault.protocol, poolId: vault.id, asset, assetSymbol, assetDecimals };
     return {
@@ -6234,26 +6307,496 @@ export class BotRunner {
       usd: toNumber(plan.assets, decimals),
       limited: false,
       urgent: Boolean(book.halted),
-      run: async (progress) => {
-        const result = await this.hooks.vaults.withdraw(plan, progress);
+      run: async (progress, signed) => {
+        const result = await this.hooks.vaults.withdraw(plan, progress, keepTx(signed, { out: { vault: info.address, asset: info.asset.address } }));
         const received = toNumber(result.received, decimals);
-        const inUsd = cash.inUsd ?? 0;
-        const left = own > result.burned ? own - result.burned : 0n;
-        // the part of what was put in that came back, and the interest on it
-        const cost = left === 0n ? inUsd : Math.min(inUsd, value > 0 ? (inUsd * received) / value : inUsd);
-        const interest = received - cost;
-        this.addPortfolioProfit(bot, state, interest);
-        book.interestUsd = (book.interestUsd ?? 0) + interest;
-        cash.inUsd = round2(inUsd - cost);
-        cash.valueUsd = round2(Math.max(0, value - received));
-        cash.shares = left.toString();
-        if (left === 0n) book.cash = undefined;
-        this.creditSpot(bot, book, cash.chainId, cash.token, received);
+        const interest = this.bookCashOut(bot, state, book, cash, result.burned, received);
         const text = `${formatAmount(result.received, decimals)} ${cash.symbol ?? ''} aus ${cash.name} geholt (${why}) · Zinsen ${signedDollars(interest)}`;
         this.hooks.history.add({ at: Date.now(), chainId: cash.chainId, kind: 'vault', title: text, detail: `${BOT_KIND_NAMES.portfolio} · ${cash.protocol}`, hash: result.hash, status: 'ok' });
         return { text, usd: received, hash: result.hash };
       },
     });
+  }
+
+  /** What came out of the portfolio trader's vault, into its book; returns the interest in it. */
+  private bookCashOut(bot: PortfolioBot, state: BotState, book: PortfolioBook, cash: PortfolioCash, burned: bigint, received: number): number {
+    const own = BigInt(cash.shares ?? '0');
+    const inUsd = cash.inUsd ?? 0;
+    const left = own > burned ? own - burned : 0n;
+    // the part of what was put in that came back, and the interest on it
+    const cost = left === 0n || own === 0n ? inUsd : (inUsd * Number(burned)) / Number(own);
+    const interest = received - cost;
+    this.addPortfolioProfit(bot, state, interest);
+    book.interestUsd = (book.interestUsd ?? 0) + interest;
+    cash.inUsd = round2(inUsd - cost);
+    cash.valueUsd = round2(Math.max(0, (cash.valueUsd ?? 0) - received));
+    cash.shares = left.toString();
+    if (left === 0n) book.cash = undefined;
+    this.creditSpot(bot, book, cash.chainId, cash.token, received);
+    return interest;
+  }
+
+  /** A withdrawal found out later (the app ended before its confirmation): booked as at once, from the receipt. */
+  private async settleOut(bot: BotSettings, state: BotState, chainId: string, out: NonNullable<BotInFlight['out']>, receipt: TransactionReceipt): Promise<void> {
+    const flows = tokenFlows(receipt, this.engine().address);
+    const burned = -(flows.get(getAddress(out.vault)) ?? 0n);
+    const received = flows.get(getAddress(out.asset)) ?? 0n;
+    if (burned <= 0n) return;
+    const meta = await this.meta(chainId, out.asset);
+    const amount = toNumber(received > 0n ? received : 0n, meta.decimals);
+    const cash = state.portfolio?.cash;
+    if (bot.kind === 'portfolio' && state.portfolio && cash) this.bookCashOut(bot, state, state.portfolio, cash, burned, amount);
+    else this.bookOut(state, burned, amount * ((await this.usd(chainId, meta.token).catch(() => undefined)) ?? 1));
+  }
+
+  // ---------------------------------------------------------------- money that waits for a buy ("Geld arbeitet bis zum Kauf")
+
+  /** Out of the vault of a savings plan, a price order or the yield optimizer: its shares, what went in and the interest. */
+  private bookOut(state: BotState, burned: bigint, receivedUsd: number): number {
+    const vault = state.vault;
+    if (!vault) return 0;
+    const own = BigInt(vault.shares ?? '0');
+    const left = own > burned ? own - burned : 0n;
+    const inUsd = vault.inUsd ?? 0;
+    const cost = left === 0n ? inUsd : (inUsd * Number(burned)) / Number(own);
+    const interest = receivedUsd - cost;
+    state.parkEarnedUsd = (state.parkEarnedUsd ?? 0) + interest;
+    if (left === 0n) state.vault = undefined;
+    else Object.assign(vault, { shares: left.toString(), inUsd: round2(inUsd - cost), valueUsd: round2(Math.max(0, (vault.valueUsd ?? 0) - receivedUsd)) });
+    return interest;
+  }
+
+  /**
+   * What the waiting money in the vault is worth now, in base units of the token the bot pays with (its own shares only:
+   * the user or another bot may hold more of the same vault). Undefined: nothing lies in one.
+   */
+  private async parkedNow(bot: ParkingBot, state: BotState, now: number): Promise<{ amount: bigint; own: bigint; info?: VaultInfo; lend?: SolLend } | undefined> {
+    const { vault } = state;
+    if (!vault) return undefined;
+    const { chainId } = bot;
+    const meta = await this.meta(chainId, payToken(bot));
+    const price = (await this.usd(chainId, meta.token)) ?? 1;
+    const own = BigInt(vault.shares ?? '0');
+    let held: bigint;
+    let info: VaultInfo | undefined;
+    let lend: SolLend | undefined;
+    if (chainId === SOLANA_RELAY_ID) {
+      const solana = this.solana();
+      lend = (await solana.lend()).find((entry) => entry.mint === vault.address);
+      if (!lend) throw new BotNoAnswer(`Jupiter Lend nennt den Kurs seiner Anteile an ${meta.symbol} gerade nicht.`);
+      held = await solana.balance(lend.mint);
+    } else {
+      info = await this.hooks.vaults.inspect(chainId, vault.address, meta.address);
+      held = info.shares;
+    }
+    const left = held < own ? held : own;
+    if (left < own) {
+      this.leftVault(state, left);
+      const text = `${vault.name} hält ${left === 0n ? 'nichts mehr' : 'weniger'} für den Bot (von Hand abgehoben?): das Geld zählt wieder als ${meta.symbol} im Wallet.`;
+      note(state, { at: now, test: false, ok: false, text, chainId });
+      this.log(bot, 'info', text);
+    }
+    if (left === 0n) {
+      state.vault = undefined;
+      return undefined;
+    }
+    const amount = info ? sharesWorth(left, info) : toUnits(toNumber(left, (await this.meta(chainId, lend!.mint)).decimals) * lend!.sharePrice, meta.decimals);
+    vault.valueUsd = round2(toNumber(amount, meta.decimals) * price);
+    const known = lend?.apy ?? this.hooks.finder().vaults.filter((entry) => entry.id === vault.id).map((entry) => countedApy(entry, false))[0];
+    if (known !== undefined) vault.apy = round2(known);
+    return { amount, own: left, ...(info ? { info } : {}), ...(lend ? { lend } : {}) };
+  }
+
+  /** Vaults for waiting money: of exactly the token the bot pays with, large, two weeks of data; the best rate first (without reward tokens). */
+  private parkChoices(chainId: string, token: string, state?: BotState): (FinderVault & { counted: number })[] {
+    const now = Date.now();
+    return this.hooks
+      .finder()
+      .vaults.filter(
+        (vault) =>
+          vault.deposit &&
+          vault.chainId === chainId &&
+          vault.asset?.toLowerCase() === token.toLowerCase() &&
+          vault.tvlUsd >= PARK_MIN_TVL &&
+          (vault.days === undefined || vault.days >= YIELD_MIN_DAYS) &&
+          (state?.skip?.[vault.id] ?? 0) <= now,
+      )
+      .map((vault) => ({ ...vault, counted: countedApy(vault, false) }))
+      .filter((vault) => vault.counted >= PARK_MIN_APY)
+      .sort((a, b) => b.counted - a.counted);
+  }
+
+  /** What the waiting money would bring and cost, for the form: worked out before anything is sent. Throws with a sentence where there is no vault. */
+  async parkPreview(question: { id: string; chainId: string; token: BotToken; amount?: string; buyAmount?: string; everyHours?: number }): Promise<ParkPreview> {
+    const { id, chainId, token } = question;
+    const [meta, price] = await Promise.all([this.meta(chainId, token), this.usd(chainId, token)]);
+    if (price === undefined) throw new BotError(`Kein Kurs für ${meta.symbol}.`);
+    if (!meta.address) throw new BotError(`${meta.symbol} selbst nimmt kein Vault an.`);
+    const whole = question.amount ? Number(storedAmount(question.amount)) || 0 : undefined;
+    const free = await this.spendable(chainId, meta);
+    const loose = shownAmount(free, meta);
+    const plan = question.everyHours !== undefined;
+    const room = shownAmount(this.parkRoom({ id, kind: plan ? 'dca' : 'order', chainId, amount: question.buyAmount, everyHours: question.everyHours }, meta, price, free, 0n, 0n), meta);
+    const amount = Math.min(whole ?? loose, loose, room);
+    const place = await this.parkPlace(chainId, meta);
+    if (typeof place === 'string') throw new BotError(place);
+    const gasUsd = chainId === SOLANA_RELAY_ID ? SOLANA_PARK_GAS_USD : ((await this.gasUsd(chainId, MOVE_GAS)) ?? 0);
+    const buyUsd = question.buyAmount ? (Number(storedAmount(question.buyAmount)) || 0) * price : undefined;
+    return { ...place, symbol: meta.symbol, amount, loose, forecast: parkForecast({ usd: amount * price, apy: place.apy, gasUsd, ...(buyUsd ? { buyUsd, everyHours: question.everyHours } : {}) }) };
+  }
+
+  /** The best place for waiting money, checked on the chain; a sentence if there is none. */
+  private async parkPlace(chainId: string, meta: TokenMeta, state?: BotState): Promise<{ name: string; protocol: string; apy: number; tvlUsd: number; vault?: FinderVault & { counted: number }; info?: VaultInfo; lend?: SolLend } | string> {
+    if (chainId === SOLANA_RELAY_ID) {
+      const lend = (await this.solana().lend()).find((entry) => entry.asset === meta.token);
+      if (!lend) return `Jupiter Lend nimmt ${meta.symbol} nicht an.`;
+      if (lend.apy < PARK_MIN_APY) return `Jupiter Lend zahlt für ${meta.symbol} gerade nur ${percentText(lend.apy)}.`;
+      return { name: 'Jupiter Lend', protocol: 'Jupiter Lend', apy: lend.apy, tvlUsd: lend.total, lend };
+    }
+    const now = Date.now();
+    this.freshFinder(now);
+    if (!this.hooks.finder().vaults.length) return 'Die Daten des Vault-Finders fehlen noch.';
+    const skipped: BotState = state ?? { ...emptyState() };
+    for (let tries = 0; tries < 4; tries++) {
+      const vault = this.parkChoices(chainId, meta.address!, skipped)[0];
+      if (!vault) break;
+      let why: string | undefined;
+      try {
+        const info = await this.vaultInfo(chainId, vault, meta.address!);
+        why = this.tooDear(info, vault.counted);
+        if (!why) return { name: vault.name, protocol: vault.protocol, apy: vault.counted, tvlUsd: vault.tvlUsd, vault, info };
+      } catch (error) {
+        if (isNoAnswer(error)) throw error;
+        why = shortError(error);
+      }
+      (skipped.skip ??= {})[vault.id] = now + YIELD_SKIP_MS;
+      this.hooks.log.push('info', undefined, `Bots: ${vault.name} (${vault.protocol}) übersprungen: ${why}`);
+    }
+    return `Kein passender Vault für ${meta.symbol} auf ${chainLabel(chainId)} (ab ${compactDollars(PARK_MIN_TVL)}, mindestens ${YIELD_MIN_DAYS} Tage Daten, ohne Gebühr beim Ein- und Auszahlen).`;
+  }
+
+  /**
+   * A savings plan or a price order waits: its money goes into a vault, once a day at most, and after the first time
+   * only what has been lying in the wallet for a day (what has just come in may be meant for something else).
+   */
+  private async parkWaiting(bot: ParkingBot, state: BotState, now: number, ctx: StepContext): Promise<void> {
+    if (!parks(bot)) {
+      // switched off in the form: the money comes back
+      if (state.vault && ctx.mode !== 'test' && (ctx.force || (state.parkLookAt ?? 0) <= now)) {
+        state.parkLookAt = now + 3_600_000;
+        await this.fetchParked(bot, state, 'all', '„Geld arbeitet bis zum Kauf“ ist ausgeschaltet', now, ctx);
+      }
+      return;
+    }
+    if (!ctx.force && state.parkLookAt !== undefined && state.parkLookAt > now) return;
+    if (ctx.mode === 'test') {
+      state.parkNote = 'Im Testmodus bleibt das Geld im Wallet.';
+      state.parkLookAt = now + PARK_LOOK_MS;
+      return;
+    }
+    const waits = state.note;
+    try {
+      // (no answer: in an hour again, the buys go on)
+      state.parkLookAt = now + 3_600_000;
+      await this.parkNow(bot, state, now, ctx);
+    } catch (error) {
+      if (ctx.confirmed) throw error;
+      if (error instanceof BotSkip) state.retryAt = undefined;
+      state.parkNote = `Gerade nicht geparkt: ${errorText(error)}`;
+      this.log(bot, 'info', state.parkNote);
+      // sent without a confirmation: the next look finds out what became of it
+      if (state.inFlight) throw error;
+    }
+    // (the card goes on telling what the bot waits for; what was parked stands in its history)
+    if (!state.pending && waits !== undefined) state.note = waits;
+  }
+
+  /**
+   * How much of a token one bot may have in its vault at most (base units), so that the others that pay with the same
+   * money still find theirs: price orders and the gas guard keep all of theirs in the wallet, the savings plans share
+   * the rest by what they spend in a day. A price order leaves every plan its next buy.
+   */
+  private parkRoom(bot: Pick<ParkingBot, 'id' | 'kind' | 'chainId'> & { amount?: string; everyHours?: number }, meta: TokenMeta, price: number, loose: bigint, parked: bigint, keep: bigint): bigint {
+    const unit = meta.multiplier ?? 1;
+    const whole = (amount: bigint) => toNumber(amount, meta.decimals) * unit;
+    const perDay = (plan: { amount?: string; everyHours?: number }) => ((Number(storedAmount(plan.amount ?? '')) || 0) * 24) / Math.max(1, plan.everyHours ?? 24);
+    let [others, rates, elsewhere] = [0, 0, 0];
+    for (const other of this.list()) {
+      if (other.id === bot.id || !other.enabled || other.mode === 'test') continue;
+      const state = this.state(other.id);
+      if (state.done) continue;
+      if (other.kind === 'gas' && meta.token !== NATIVE && other.chains.includes(bot.chainId)) {
+        others += other.targetUsd / price;
+        continue;
+      }
+      if (other.kind !== 'dca' && !(other.kind === 'order' && other.type === 'limit-buy')) continue;
+      if (other.chainId !== bot.chainId || payToken(other).toLowerCase() !== meta.token.toLowerCase()) continue;
+      const has = state.vault ? (state.vault.valueUsd ?? state.vault.inUsd ?? 0) / price : 0;
+      const need = Number(storedAmount(other.kind === 'order' ? other.buyAmount : other.amount)) || 0;
+      if (other.kind === 'order' || bot.kind === 'order') others += Math.max(0, need - has);
+      else {
+        rates += perDay(other);
+        elsewhere += has;
+      }
+    }
+    const mine = perDay(bot);
+    const share = rates > 0 && mine > 0 ? mine / (mine + rates) : 1;
+    const room = (whole(loose + parked - keep) + elsewhere - others) * share;
+    // (nobody else: exactly what is there)
+    return others === 0 && share === 1 ? loose + parked : room > 0 ? toUnits(room / unit, meta.decimals) : 0n;
+  }
+
+  private async parkNow(bot: ParkingBot, state: BotState, now: number, ctx: StepContext): Promise<void> {
+    const { chainId } = bot;
+    const meta = await this.meta(chainId, payToken(bot));
+    const price = await this.usd(chainId, meta.token);
+    if (price === undefined) throw new BotError(`Kein Kurs für ${meta.symbol}.`);
+    const loose = await this.spendable(chainId, meta);
+    const parked = await this.parkedNow(bot, state, now);
+    const first = state.parkLoose === undefined || ctx.force;
+    const before = first ? undefined : BigInt(state.parkLoose!);
+    const seen = () => {
+      state.parkLookAt = now + PARK_LOOK_MS;
+      state.parkLoose = loose.toString();
+    };
+    // what a sale brought the user stays outside, as long as it lies there
+    let keep = state.parkKeep ? toUnits(state.parkKeep / (meta.multiplier ?? 1), meta.decimals) : 0n;
+    if (keep > loose) keep = loose;
+    state.parkKeep = keep > 0n ? shownAmount(keep, meta) : undefined;
+    const buy = bot.kind === 'dca' ? rawAmount(bot.amount, meta) : undefined;
+    const inVault = parked?.amount ?? 0n;
+    const wish = bot.kind === 'order' ? rawAmount(bot.buyAmount, meta) : bot.parkMost ? rawAmount(bot.parkMost, meta) : loose + inVault;
+    // the other bots that pay with the same token find their money in the wallet
+    const room = this.parkRoom(bot, meta, price, loose, inVault, keep);
+    const most = room < wish ? room : wish;
+    const possible = parkAmount({ loose, before, parked: parked?.amount ?? 0n, most, keep });
+    if (toNumber(possible, meta.decimals) * price < PARK_MIN_USD && !parked) {
+      seen();
+      state.parkNote = room < wish && room < loose ? 'Was im Wallet liegt, brauchen deine anderen Bots: es bleibt dort.' : `Unter ${dollarText(PARK_MIN_USD)} legt er nichts in einen Vault.`;
+      return;
+    }
+    const place = await this.parkPlace(chainId, meta, state);
+    if (typeof place === 'string') {
+      seen();
+      state.parkNote = place;
+      if (!parked) this.log(bot, 'info', `Geld wartet im Wallet: ${place}`);
+      return;
+    }
+    const gasUsd = chainId === SOLANA_RELAY_ID ? SOLANA_PARK_GAS_USD : ((await this.gasUsd(chainId, MOVE_GAS)) ?? 0);
+    const plan = (usd: number, apy: number) => parkForecast({ usd, apy, gasUsd, ...(bot.kind === 'dca' ? { buyUsd: shownAmount(buy!, meta) * price, everyHours: bot.everyHours } : {}) });
+    if (parked && place.vault && place.vault.id !== state.vault!.id) {
+      const current = this.hooks.finder().vaults.find((vault) => vault.id === state.vault!.id);
+      const rate = current ? countedApy(current, false) : (state.vault!.apy ?? 0);
+      const worth = toNumber(parked.amount, meta.decimals) * price;
+      if (place.apy >= rate + PARK_SWITCH_POINTS && plan(worth, place.apy - rate).pays) {
+        // out of the old one now, into the better one at the next look
+        const went = await this.fetchParked(bot, state, 'all', `${place.name} zahlt ${percentText(place.apy)} statt ${percentText(rate)}`, now, ctx);
+        state.parkLookAt = went ? now + ORDER_CHECK_MS : now + 3_600_000;
+        if (went) state.parkLoose = undefined;
+        return;
+      }
+    }
+    // several buys at once come out where the gas is dear: that much stays outside
+    const atOnce = plan(1, place.apy).atOnce;
+    if (buy !== undefined && atOnce > 1) keep += buy * BigInt(atOnce - 1);
+    let amount = parkAmount({ loose, before, parked: parked?.amount ?? 0n, most, keep });
+    const usd = toNumber(amount, meta.decimals) * price;
+    if (usd < PARK_MIN_USD) {
+      seen();
+      state.parkNote = undefined;
+      return;
+    }
+    const forecast = plan(usd, place.apy);
+    if (!forecast.pays) {
+      seen();
+      state.parkNote = `Lohnt nicht: etwa ${dollarText(forecast.interestUsd)} Zinsen gegen ${dollarText(forecast.gasUsd)} Gas.`;
+      return;
+    }
+    // more goes into the vault that is there (its place in the finder, checked on the chain above for a new one)
+    const same = parked && chainId !== SOLANA_RELAY_ID ? this.parkChoices(chainId, meta.address!, state).find((vault) => vault.id === state.vault!.id) : undefined;
+    if (parked && chainId !== SOLANA_RELAY_ID && !same) {
+      seen();
+      state.parkNote = `${state.vault!.name} erfüllt gerade nicht, was der Bot von einem Vault verlangt (ab ${compactDollars(PARK_MIN_TVL)}, mindestens ${percentText(PARK_MIN_APY)}): er legt nichts Neues hinein.`;
+      return;
+    }
+    if (amount > loose) amount = loose;
+    const what = `${amountOf(amount, meta)} ${meta.symbol}`;
+    const until = bot.kind === 'dca' ? 'bis zu den nächsten Käufen' : 'bis zum Kauf';
+    const lines = [`${until.charAt(0).toUpperCase()}${until.slice(1)} bringt das Geld Zinsen; vor dem Kauf holt der Bot es wieder heraus.`, `Etwa ${dollarText(forecast.interestUsd)} Zinsen in ${daysText(forecast.days)}, Gas zusammen etwa ${dollarText(forecast.gasUsd)}.`];
+    const done = () => {
+      state.parkLookAt = now + PARK_LOOK_MS;
+      state.parkLoose = (loose - amount).toString();
+      state.parkNote = undefined;
+      state.funds = undefined;
+    };
+    if (ctx.mode === 'ask' && !ctx.confirmed) seen();
+    if (place.lend) {
+      const { lend } = place;
+      const share = await this.meta(chainId, lend.mint);
+      const swap = await this.botSwap(chainId, meta, share, amount, bot.slippagePercent, price, lend.sharePrice * price, BOT_KIND_NAMES[bot.kind]);
+      await this.act(bot, state, ctx, {
+        chainId,
+        title: `${what} ${until} bei Jupiter Lend parken (${percentText(lend.apy)})`,
+        lines: [...lines, ...swap.lines],
+        usd,
+        limited: false,
+        park: 'in',
+        run: async (progress, signed) => {
+          const result = await swap.run(progress, signed);
+          this.bookSolanaLend(state, lend, result.received, usd);
+          return { text: `${what} ${until} bei Jupiter Lend geparkt (${percentText(lend.apy)})`, usd, hash: result.hash };
+        },
+        after: done,
+      });
+      return;
+    }
+    const vault = same ?? place.vault!;
+    const info = same ? parked!.info! : place.info!;
+    const deposit = await this.hooks.vaults.planDeposit(info, formatUnits(amount, meta.decimals));
+    if (deposit.warnings.some((warning) => /gesperrt/i.test(warning))) {
+      (state.skip ??= {})[vault.id] = now + YIELD_SKIP_MS;
+      state.parkLookAt = now + ORDER_CHECK_MS;
+      this.log(bot, 'info', `${vault.name} übersprungen: ${deposit.warnings.join(' ')}`);
+      return;
+    }
+    await this.act(bot, state, ctx, {
+      chainId,
+      title: `${what} ${until} in ${vault.name} parken (${vault.protocol}, ${percentText(vault.counted)})`,
+      lines: [...lines, ...deposit.lines, ...deposit.warnings.map((warning) => `⚠ ${warning}`)],
+      usd,
+      // the bot's own money into a vault and back: no trade, the limits are for buying and selling
+      limited: false,
+      park: 'in',
+      run: async (progress, signed) => {
+        const { parked: into, note: noteVault } = this.parking(bot, state, vault, info, vault.counted, deposit.shares, usd);
+        const result = await this.hooks.vaults.deposit(deposit, progress, keepTx(signed, { parked: into }, noteVault));
+        this.bookParked(bot, state, chainId, into, result.shares);
+        const text = `${what} ${until} in ${vault.name} geparkt (${vault.protocol}, ${percentText(vault.counted)})`;
+        this.hooks.history.add({ at: Date.now(), chainId, kind: 'vault', title: text, detail: `${BOT_KIND_NAMES[bot.kind]} · ${vault.protocol}`, hash: result.hash, status: 'ok' });
+        return { text, usd, hash: result.hash };
+      },
+      after: done,
+    });
+  }
+
+  /**
+   * Takes waiting money out of the vault: `need` base units (all of it if hardly anything would stay), or everything.
+   * Whether it came: false, if the bot has to wait (the reason stands in its note). A vault that pays nothing now is
+   * asked again later, the buy keeps its turn.
+   */
+  private async fetchParked(bot: ParkingBot, state: BotState, need: bigint | 'all', why: string, now: number, ctx: StepContext): Promise<boolean> {
+    const parked = await this.parkedNow(bot, state, now);
+    if (!parked) return true;
+    const { chainId } = bot;
+    const meta = await this.meta(chainId, payToken(bot));
+    const price = (await this.usd(chainId, meta.token)) ?? 1;
+    const { name, protocol } = state.vault!;
+    const all = need === 'all' || need >= parked.amount;
+    let came = false;
+    const text = (received: bigint, interest: number) => `${amountOf(received, meta)} ${meta.symbol} aus ${name} geholt (${why})${Math.abs(interest) >= 0.005 ? ` · Zinsen ${signedDollars(interest)}` : ''}`;
+    const title = `${all ? `Das geparkte ${meta.symbol}` : `${amountOf(need as bigint, meta)} ${meta.symbol}`} aus ${name} holen (${why})`;
+    const plan = { chainId, title, limited: false, park: 'out' as const, after: (outcome: 'done' | 'tested') => void (came = outcome === 'done') };
+    if (parked.lend) {
+      const share = await this.meta(chainId, parked.lend.mint);
+      // (a little more than the buy needs: the share's price at the swap may differ by a rounding)
+      let shares = all ? parked.own : (parked.own * (need as bigint) * 1005n) / (parked.amount * 1000n);
+      if (shares > parked.own) shares = parked.own;
+      const swap = await this.botSwap(chainId, share, meta, shares, bot.slippagePercent, parked.lend.sharePrice * price, price, BOT_KIND_NAMES[bot.kind]);
+      await this.act(bot, state, ctx, {
+        ...plan,
+        lines: swap.lines,
+        usd: toNumber(parked.amount, meta.decimals) * price * (Number(shares) / Number(parked.own)),
+        run: async (progress, signed) => {
+          const result = await swap.run(progress, signed);
+          const usd = toNumber(result.received, meta.decimals) * price;
+          return { text: text(result.received, this.bookOut(state, shares, usd)), usd, hash: result.hash };
+        },
+      });
+      return came;
+    }
+    const info = parked.info!;
+    let out: Awaited<ReturnType<VaultTrader['planWithdraw']>>;
+    try {
+      out = await this.hooks.vaults.planWithdraw(info, all, all ? '' : formatUnits(need as bigint, meta.decimals), false, parked.own);
+    } catch (error) {
+      if (isNoAnswer(error) || !(error instanceof TradeError)) throw error;
+      state.retryAt = now + PARK_RETRY_MS;
+      throw new BotSkip(`${name} gibt das Geld gerade nicht heraus (${error.message}). Der Bot versucht es weiter; der Kauf behält seinen Termin.`);
+    }
+    await this.act(bot, state, ctx, {
+      ...plan,
+      lines: [...out.lines, ...out.warnings.map((warning) => `⚠ ${warning}`)],
+      usd: toNumber(out.assets, meta.decimals) * price,
+      run: async (progress, signed) => {
+        const result = await this.hooks.vaults.withdraw(out, progress, keepTx(signed, { out: { vault: info.address, asset: info.asset.address } }));
+        const usd = toNumber(result.received, meta.decimals) * price;
+        const done = text(result.received, this.bookOut(state, result.burned, usd));
+        this.hooks.history.add({ at: Date.now(), chainId, kind: 'vault', title: done, detail: `${BOT_KIND_NAMES[bot.kind]} · ${protocol}`, hash: result.hash, status: 'ok' });
+        return { text: done, usd, hash: result.hash };
+      },
+    });
+    return came;
+  }
+
+  /**
+   * A buy is about to happen and its money lies (partly) in the vault: out with it first, in the same pass. Returns
+   * whether the buy may go on; `probe`: only a proposal or a test, the money stays where it is and is counted as there.
+   */
+  private async moneyForBuy(bot: ParkingBot, state: BotState, need: bigint, now: number, ctx: StepContext): Promise<{ go: boolean; probe: boolean; line?: string }> {
+    if (!state.vault) return { go: true, probe: false };
+    const { chainId } = bot;
+    const meta = await this.meta(chainId, payToken(bot));
+    const loose = await this.spendable(chainId, meta);
+    if (loose >= need) return { go: true, probe: false };
+    const { name } = state.vault;
+    if (ctx.mode === 'test' || (ctx.mode === 'ask' && !ctx.confirmed)) return { go: true, probe: true, line: `Vorher holt er ${amountOf(need - loose, meta)} ${meta.symbol} aus ${name}` };
+    const parked = await this.parkedNow(bot, state, now);
+    const price = (await this.usd(chainId, meta.token)) ?? 1;
+    const gasUsd = chainId === SOLANA_RELAY_ID ? SOLANA_PARK_GAS_USD : ((await this.gasUsd(chainId, MOVE_GAS)) ?? 0);
+    const atOnce = bot.kind === 'dca' ? buysAtOnce({ buyUsd: shownAmount(need, meta) * price, everyHours: bot.everyHours, apy: state.vault?.apy ?? 0, gasUsd }) : 1;
+    const crumbs = price > 0 ? toUnits(PARK_MIN_USD / 2 / price, meta.decimals) : 0n;
+    const amount = fetchAmount({ need, loose, parked: parked?.amount ?? 0n, atOnce, crumbs });
+    if (amount === 0n) return { go: true, probe: false };
+    const went = await this.fetchParked(bot, state, bot.kind === 'order' ? 'all' : amount, 'für den Kauf', now, ctx);
+    return { go: went, probe: false };
+  }
+
+  /** The user switches the waiting money's vault on or off on the bot's page; off brings everything back at once. */
+  async setPark(id: string, on: boolean, progress: Progress = () => undefined): Promise<string> {
+    const find = () => this.find(id) as ParkingBot | undefined;
+    if (!find()) throw new BotSettingsError('Diesen Bot gibt es nicht mehr.');
+    await this.waitIdle();
+    const bot = find();
+    if (!bot) throw new BotSettingsError('Diesen Bot gibt es nicht mehr.');
+    const state = this.state(id);
+    if (Boolean(bot.park) !== on) this.hooks.settings.bots = this.list().map((other) => (other.id === id ? { ...bot, park: on } : other));
+    state.parkLookAt = undefined;
+    state.parkLoose = undefined;
+    state.parkNote = undefined;
+    if (state.pending?.park) state.pending = undefined;
+    this.hooks.saveSettings();
+    this.saveState(id, state);
+    if (on || !state.vault) {
+      this.log(bot, 'info', on ? '„Geld arbeitet bis zum Kauf“ eingeschaltet.' : '„Geld arbeitet bis zum Kauf“ ausgeschaltet.');
+      this.touch();
+      return on ? 'Eingeschaltet: Beim nächsten Durchlauf legt der Bot das wartende Geld in einen Vault.' : 'Ausgeschaltet: Das Geld bleibt im Wallet.';
+    }
+    this.busy = true;
+    try {
+      const now = Date.now();
+      if (state.inFlight && !(await this.settleInFlight(bot, state, now))) throw new BotError(state.note ?? 'Eine Transaktion ist noch offen.');
+      const went = await this.fetchParked(find()!, state, 'all', '„Geld arbeitet bis zum Kauf“ ist ausgeschaltet', now, { mode: 'auto', force: true, confirmed: true, park: true, progress });
+      if (!went) throw new BotError(state.note ?? 'Gerade nicht möglich.');
+      state.funds = undefined;
+      return state.note ?? 'Das Geld liegt wieder im Wallet.';
+    } catch (error) {
+      throw error instanceof BotSkip ? new BotError(error.message) : error;
+    } finally {
+      this.saveState(id, state);
+      this.busy = false;
+      this.hooks.log.flush();
+      this.touch();
+    }
   }
 
   /**
@@ -6277,6 +6820,10 @@ export class BotRunner {
     else {
       let others = 0n;
       for (const other of this.list()) {
+        if (other.kind === 'dca' || other.kind === 'order') {
+          const theirs = this.state(other.id).vault;
+          if (theirs && other.chainId === bot.chainId && theirs.address.toLowerCase() === info.address.toLowerCase()) others += BigInt(theirs.shares ?? '0');
+        }
         if (other.kind !== 'portfolio') continue;
         const cash = this.state(other.id).portfolio?.cash;
         if (!cash || cash.paper || cash.chainId !== bot.chainId || cash.address?.toLowerCase() !== info.address.toLowerCase()) continue;
@@ -6344,7 +6891,7 @@ export class BotRunner {
       return;
     }
     if (ctx.mode === 'ask' && !ctx.confirmed) {
-      state.pending = { at: now, expiresAt: now + PROPOSAL_MS, title: plan.title, lines: plan.lines, usd: plan.usd };
+      state.pending = { at: now, expiresAt: now + PROPOSAL_MS, title: plan.title, lines: plan.lines, usd: plan.usd, ...(plan.park ? { park: true } : {}) };
       state.note = 'Wartet auf deine Bestätigung (Reiter Bots).';
       this.tell(bot, `Vorschlag: ${plan.title}. Bestätige ihn in der App unter „Bots“ (gilt eine Stunde).`);
       return;
@@ -6355,7 +6902,7 @@ export class BotRunner {
       const nonce = await (async () => this.hooks.wallet.provider(plan.chainId).getTransactionCount(engine.address, 'latest'))().catch(() => undefined);
       // (without it nobody could tell later whether it went out; a node that is silent here could not send it either)
       if (nonce === undefined) throw new BotNoAnswer(`${chainLabel(plan.chainId)} antwortet gerade nicht: nichts gesendet, er versucht es gleich wieder.`);
-      state.inFlight = { at: now, chainId: plan.chainId, title: plan.title, usd: plan.usd, limited: Boolean(plan.limited), nonce, ...(plan.part ? { part: plan.part } : {}), ...(plan.sale ? { sale: true } : {}) };
+      state.inFlight = { at: now, chainId: plan.chainId, title: plan.title, usd: plan.usd, limited: Boolean(plan.limited), nonce, ...(plan.part ? { part: plan.part } : {}), ...(plan.sale ? { sale: true } : {}), ...(plan.park ? { park: plan.park } : {}) };
       this.saveState(bot.id, state);
     }
     let done: Awaited<ReturnType<BotPlan['run']>>;
@@ -6367,6 +6914,8 @@ export class BotRunner {
           sent.tx((state.inFlight.tx ??= { last: [] }));
           if (sent.parked) state.inFlight.parked = sent.parked;
           if (sent.claimed) state.inFlight.claimed = sent.claimed;
+          if (sent.out) state.inFlight.out = sent.out;
+          else if (sent.parked) state.inFlight.out = undefined;
           this.saveState(bot.id, state);
           return;
         }
@@ -6388,6 +6937,7 @@ export class BotRunner {
           nonce: 0,
           ...(plan.part ? { part: plan.part } : {}),
           ...(plan.sale ? { sale: true } : {}),
+          ...(plan.park ? { park: plan.park } : {}),
           solana: { signature: sent.signature, lastValidBlockHeight: sent.lastValidBlockHeight, amountIn: sent.amountIn.toString(), received: sent.received.toString() },
         };
         this.saveState(bot.id, state);
@@ -6413,10 +6963,11 @@ export class BotRunner {
     }
     state.inFlight = undefined;
     // (a sale of the user's savings leaves the plan's own limit for its buys alone)
-    recordAction(state, { at: Date.now(), test: false, ok: true, text: done.text, usd: done.usd ?? plan.usd, chainId: plan.chainId, hash: done.hash }, !plan.sale);
+    recordAction(state, { at: Date.now(), test: false, ok: true, text: done.text, usd: done.usd ?? plan.usd, chainId: plan.chainId, hash: done.hash }, !plan.sale && !plan.park);
     state.note = done.text;
     plan.after?.('done');
-    if (plan.part) this.log(bot, 'info', done.text);
+    // (money that comes out of the vault for a buy: the buy tells)
+    if (plan.part || plan.park === 'out') this.log(bot, 'info', done.text);
     else this.tell(bot, done.text);
   }
 
@@ -6450,6 +7001,7 @@ export class BotRunner {
         if (bot.kind === 'switch' && state.move) return this.settleMint(bot, state, state.move, became.receipt, now);
         if (flight.parked) this.bookParked(bot, state, flight.chainId, flight.parked, sharesIn(became.receipt, flight.parked.vault.address, this.engine().address) ?? BigInt(flight.parked.shares));
         if (flight.claimed) state.toSwap = [...(state.toSwap ?? []), ...this.claimedRewards(flight.chainId, flight.claimed, became.receipt)];
+        if (flight.out) await this.settleOut(bot, state, flight.chainId, flight.out, became.receipt);
         return this.tellSettled(bot, state, flight, became.receipt.hash, now);
       } else if (became.receipt) {
         const got = swap.tokenOut ? tokenFlows(became.receipt, this.engine().address).get(getAddress(swap.tokenOut)) : undefined;
@@ -6529,6 +7081,12 @@ export class BotRunner {
       return false;
     }
     this.tell(bot, text);
+    if (flight.park) {
+      // waiting money, no buy: the turn stays, the vault tells at the next look what lies in it
+      state.retryAt = now + 2 * 60_000;
+      state.note = text;
+      return false;
+    }
     const part = flight.part && (flight.sale ? state.sale : state.run)?.parts.find((entry) => entry.token.toLowerCase() === flight.part!.toLowerCase());
     if (part) {
       // the other parts of the basket go on; this one is not bought (or sold) a second time
@@ -6614,8 +7172,8 @@ export class BotRunner {
     state.failures = 0;
     state.lastError = undefined;
     const text = `„${flight.title}“ ging durch (die App wurde vor der Bestätigung beendet).`;
-    recordAction(state, { at: now, test: false, ok: true, text, usd: flight.usd, chainId: flight.chainId, hash }, !flight.sale);
-    const kind = flight.claimed ? 'claim' : flight.parked || bot.kind === 'yield' ? 'vault' : 'swap';
+    recordAction(state, { at: now, test: false, ok: true, text, usd: flight.usd, chainId: flight.chainId, hash }, !flight.sale && !flight.park);
+    const kind = flight.claimed ? 'claim' : flight.parked || flight.out || flight.park || bot.kind === 'yield' ? 'vault' : 'swap';
     this.hooks.history.add({ at: flight.at, chainId: flight.chainId, kind, title: flight.title, detail: BOT_KIND_NAMES[bot.kind], hash, status: 'ok' });
     state.note = text;
     this.tell(bot, text);
@@ -6645,8 +7203,12 @@ export class BotRunner {
       this.log(bot, 'info', `„${flight.title}“ wurde nicht ausgeführt (abgelaufen oder gescheitert); der Bot macht normal weiter.`);
       return true;
     }
-    if (bot.kind === 'yield') {
-      const lend = await this.solana().lend().then((list) => list.find((entry) => entry.asset === bot.token), () => undefined);
+    if (flight.park === 'out') {
+      const token = await this.meta(bot.chainId, payToken(bot as ParkingBot));
+      const price = await this.usd(bot.chainId, token.token).catch(() => undefined);
+      this.bookOut(state, BigInt(sent.amountIn), toNumber(BigInt(sent.received), token.decimals) * (price ?? 1));
+    } else if (bot.kind === 'yield' || flight.park === 'in') {
+      const lend = await this.solana().lend().then((list) => list.find((entry) => entry.asset === (bot.kind === 'yield' ? bot.token : payToken(bot as ParkingBot))), () => undefined);
       if (!lend) return wait(`„${flight.title}“ ging durch; der Bot wartet auf Jupiters Angaben, um es zu buchen.`);
       this.bookSolanaLend(state, lend, BigInt(sent.received), flight.usd ?? 0);
     } else await this.bookSettled(bot, state, flight, BigInt(sent.amountIn), BigInt(sent.received), now);
@@ -6683,15 +7245,17 @@ export class BotRunner {
     usdOut: number | undefined,
     botName: string,
     onShortage?: () => void,
+    // its money is not in the wallet yet: worked out all the same (a proposal, a test), never sent
+    probe = false,
   ): Promise<BotSwap> {
     if (chainId !== SOLANA_RELAY_ID) {
-      const plan = await this.planSwap(chainId, tokenIn, tokenOut, amount, slippagePercent, usdIn, usdOut, onShortage);
+      const plan = await this.planSwap(chainId, tokenIn, tokenOut, amount, slippagePercent, usdIn, usdOut, onShortage, probe);
       return { amountIn: plan.amountIn, quoteOut: plan.quoteOut, lines: swapLines(plan), run: (progress, signed) => this.swap(plan, botName, progress, signed) };
     }
     const solana = this.solana();
     let plan: SolanaSwapPlan;
     try {
-      plan = await solana.plan(tokenIn.token, tokenOut.token, amount, slippagePercent);
+      plan = await (probe ? solana.probe(tokenIn.token, tokenOut.token, amount, slippagePercent) : solana.plan(tokenIn.token, tokenOut.token, amount, slippagePercent));
     } catch (error) {
       if (error instanceof SolanaShort) {
         onShortage?.();
@@ -6793,6 +7357,7 @@ export class BotRunner {
     usdIn: number | undefined,
     usdOut: number | undefined,
     onShortage?: () => void,
+    probe = false,
   ): Promise<SwapPlan> {
     let plan: SwapPlan;
     try {
@@ -6802,6 +7367,7 @@ export class BotRunner {
         tokenOut: tokenOut.token === NATIVE ? undefined : tokenOut.token,
         amount: formatUnits(amount, tokenIn.decimals),
         slippagePercent,
+        ...(probe ? { probe } : {}),
       });
     } catch (error) {
       // too little in the wallet (or for gas) is a state of the wallet, not a failure of the bot
@@ -7417,6 +7983,9 @@ export class BotRunner {
     this.noteProven(id, state);
     if (!this.find(id)) return; // deleted meanwhile
     this.hooks.storage.set(botStateKey(id), JSON.stringify(state));
+    const shown = JSON.stringify(state, stateShown);
+    if (this.shownStates.get(id) === shown) return;
+    this.shownStates.set(id, shown);
     this.version++;
   }
 
@@ -7428,6 +7997,9 @@ export class BotRunner {
     this.reserveTurn++;
   }
 
+  /** Each bot's state as its page showed it last (`stateShown`). */
+  private readonly shownStates = new Map<string, string>();
+
   private touch(): void {
     this.version++;
     this.hooks.changed();
@@ -7435,6 +8007,13 @@ export class BotRunner {
 }
 
 // ------------------------------------------------------------------ helpers
+
+/** A bot's state as its page shows it: times to the minute, numbers as they are read, not when it looked last. */
+function stateShown(key: string, value: unknown): unknown {
+  if (key === 'lastCheckAt') return undefined;
+  if (typeof value === 'number' && /(?:^a|A)t$/.test(key)) return Math.floor(value / 60_000);
+  return asShown(key, value);
+}
 
 /** "HTTP 429": the service answers, but wants a pause (Jupiter without a key: about 60 requests a minute). */
 export function isBusyAnswer(error: unknown): boolean {

@@ -113,7 +113,7 @@ interface World {
   /** Deposits move the balances (the portfolio trader's tests move them themselves). */
   relayMoves?: boolean;
   /** Vaults of the finder, and the one vault of the world (USDC, shares 1:1 when put in). */
-  finderVaults: unknown[];
+  finderVaults: object[];
   vault: { shares: bigint; assets: bigint };
   /** What the vaults keep of a deposit and a withdrawal. */
   vaultCost?: { deposit: number; withdraw: number };
@@ -150,6 +150,9 @@ interface World {
   createLost?: boolean;
   /** The next deposit into the vault gets into a block, but the app ends before it hears of it. */
   depositLost?: boolean;
+  /** The same for the next withdrawal; and a vault that pays nothing out (its sentence). */
+  withdrawLost?: boolean;
+  vaultShut?: string;
   /** "Meine Vaults". */
   saved: SavedVault[];
   /** What the pool a switcher wants to move to holds and what its first token costs; an error: no answer. */
@@ -442,6 +445,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
       // like the vault trader: "all" is all of the caller's own shares (ownShares), never more than the wallet holds
       planWithdraw: async (info: VaultInfo, all: boolean, amountText: string, _unwrap: boolean, ownShares?: bigint) => {
         const mine = ownShares !== undefined && ownShares < world.vault.shares ? ownShares : world.vault.shares;
+        if (world.vaultShut) throw new TradeError(world.vaultShut);
         world.withdrawals.push({ all, own: ownShares });
         return {
           info,
@@ -452,12 +456,19 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
           warnings: [],
         };
       },
-      withdraw: async (plan: { shares?: bigint; assets: bigint }) => {
+      withdraw: async (plan: { shares?: bigint; assets: bigint }, _progress?: unknown, watch?: TxWatch) => {
         const burned = plan.shares ?? (world.vault.shares * plan.assets) / world.vault.assets;
         const received = plan.shares !== undefined ? (world.vault.assets * burned) / world.vault.shares : plan.assets;
         world.vault.shares -= burned;
         world.vault.assets -= received;
         world.balances.set(USDC.toLowerCase(), world.balances.get(USDC.toLowerCase())! + received);
+        if (world.withdrawLost) {
+          world.withdrawLost = undefined;
+          const lost = `0x${'9'.repeat(64)}`;
+          watch?.signed?.(lost, world.nonce++);
+          world.receipts.set(lost, { hash: lost, status: 1, logs: [transferLog(VAULT, WALLET, ZERO, burned), transferLog(USDC, VAULT, WALLET, received)] });
+          throw new TradeError(`Keine Bestätigung nach 10 Minuten: ${lost}`);
+        }
         return { hashes: [`0x${'5'.repeat(64)}`], hash: `0x${'5'.repeat(64)}`, received, burned };
       },
     } as unknown as BotRunnerHooks['vaults'],
@@ -658,6 +669,16 @@ function perpsExchange(world: World, body: string): { status: number; body: stri
   }
   return { status: 200, body: JSON.stringify({ status: 'ok', response: { type: 'order', data: { statuses } } }) };
 }
+
+/** The world's vault, and a transfer as a receipt tells it. */
+const VAULT = '0x00000000000000000000000000000000000057ea';
+const ZERO = '0x0000000000000000000000000000000000000000';
+const topicOf = (address: string) => `0x${address.slice(2).toLowerCase().padStart(64, '0')}`;
+const transferLog = (address: string, from: string, to: string, amount: bigint) => ({
+  address,
+  topics: ['0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef', topicOf(from), topicOf(to)],
+  data: `0x${amount.toString(16).padStart(64, '0')}`,
+});
 
 function dca(patch: Partial<DcaBot> = {}): DcaBot {
   return {
@@ -4594,4 +4615,329 @@ test('bot runner: the app ended while rewards were fetched: its receipt says wha
   assert.equal(world.sent.length, 1);
   assert.equal(world.sent[0]!.amountIn, came, 'what came, not what was promised, and nothing of the wallet\'s own');
   assert.equal(state.toSwap?.length ?? 0, 0);
+});
+
+const STEAK = { id: 'vault-steak', name: 'Steak USDC', protocol: 'Morpho', project: 'morpho-blue', chainId: '8453', asset: USDC, assetSymbol: 'USDC', group: 'stable', tvlUsd: 20_000_000, apy: 5, apyBase: 5, apyMean30d: 5, days: 300, deposit: true };
+const inWallet = (world: World) => Number(formatUnits(world.balances.get(USDC.toLowerCase())!, 6));
+const inVault = (world: World) => Number(formatUnits(world.vault.assets, 6));
+
+test('Geld arbeitet bis zum Kauf: Der Sparplan legt weg, was wartet, holt den Betrag zum Kauf und bucht die Zinsen', async () => {
+  const world = makeWorld([dca({ park: true, everyHours: 168 })]);
+  world.finderVaults = [STEAK, { ...STEAK, id: 'small', name: 'Small', tvlUsd: 400_000, apy: 9, apyBase: 9, apyMean30d: 9 }];
+  // the first buy comes at once, from the wallet; then the rest goes to work
+  await world.runner.run();
+  const state = world.runner.state('bot-dca-1');
+  assert.equal(world.sent.length, 1);
+  assert.equal(inWallet(world), 950);
+  await world.runner.run();
+  assert.equal(inVault(world), 950);
+  assert.equal(inWallet(world), 0);
+  assert.equal(state.vault?.name, 'Steak USDC');
+  assert.match(state.history[0]!.text, /950(?:,00)? USDC bis zu den nächsten Käufen in Steak USDC geparkt \(Morpho, 5 %\)/);
+  // what goes into the vault is no buy: the limits do not count it
+  assert.equal(state.dayUsd, 50);
+  assert.equal(state.dayActions, 1);
+  // the card goes on telling what the plan waits for, and counts the vault's money for its buys
+  assert.match(state.note!, /Wartet auf den nächsten Kauf/);
+  now += 60_000;
+  await world.runner.run();
+  state.funds = undefined;
+  await world.runner.run();
+  assert.equal(state.funds!.have, 950);
+  assert.equal(state.funds!.parked, 950);
+  assert.equal(state.funds!.covers, 19);
+  // a week later: 1.9 USDC of interest, the buy fetches its 50 in the same pass
+  world.vault.assets += parseUnits('1.9', 6);
+  now = START + 7 * DAY;
+  await world.runner.run();
+  assert.equal(world.sent.length, 2);
+  assert.equal(usdc(world.sent[1]!.amountIn), 50);
+  assert.ok(Math.abs(inVault(world) - 901.9) < 0.001, String(inVault(world)));
+  assert.equal(inWallet(world), 0);
+  assert.ok(Math.abs(state.parkEarnedUsd! - 0.0998) < 0.001, String(state.parkEarnedUsd));
+  assert.ok(Math.abs(state.vault!.inUsd! - 900.1) < 0.02, String(state.vault!.inUsd));
+  assert.equal(state.dayActions, 1, 'nur der Kauf zählt');
+  assert.equal(state.nextAt, START + 14 * DAY);
+  // the buy tells, not the way of its money
+  assert.ok(world.messages.some((text) => /50(?:,00)? USDC → /.test(text)));
+  assert.ok(!world.messages.some((text) => /aus Steak USDC geholt/.test(text)));
+  assert.ok(world.history.some((entry) => /50(?:,00)? USDC aus Steak USDC geholt \(für den Kauf\) · Zinsen \+0,10 \$/.test(entry.title)));
+});
+
+test('Geld arbeitet bis zum Kauf: Frisches Geld erst nach einem Tag, höchstens der gewählte Betrag, ein Verkaufserlös bleibt im Wallet', async () => {
+  const world = makeWorld([dca({ park: true, everyHours: 168, parkMost: '1500' })]);
+  world.finderVaults = [STEAK];
+  const state = world.runner.state('bot-dca-1');
+  await world.runner.run();
+  await world.runner.run();
+  assert.equal(inVault(world), 950);
+  // 2,000 come in: they may be meant for something else, so not at the next look
+  world.balances.set(USDC.toLowerCase(), parseUnits('2000', 6));
+  now += DAY;
+  await world.runner.run();
+  assert.equal(inVault(world), 950);
+  now += DAY;
+  await world.runner.run();
+  assert.equal(inVault(world), 1500);
+  assert.equal(inWallet(world), 1450);
+  // what a sale of the savings brought stays outside
+  world.runner.update(dca({ park: true, everyHours: 168, parkMost: '5000' }));
+  state.parkKeep = 1000;
+  await world.runner.run();
+  assert.equal(inVault(world), 1950);
+  assert.equal(inWallet(world), 1000);
+  // the user spends it: the plan forgets it
+  world.balances.set(USDC.toLowerCase(), parseUnits('300', 6));
+  now += DAY;
+  await world.runner.run();
+  assert.equal(state.parkKeep, 300);
+  assert.equal(inVault(world), 1950);
+});
+
+test('Geld arbeitet bis zum Kauf: Ausschalten holt alles zurück, von Hand sofort; mit Geld im Vault bleiben Chain und Token', async () => {
+  const world = makeWorld([dca({ park: true, everyHours: 168 })]);
+  world.finderVaults = [STEAK];
+  const state = world.runner.state('bot-dca-1');
+  await world.runner.run();
+  await world.runner.run();
+  assert.throws(() => world.runner.update(dca({ park: true, everyHours: 168, tokenIn: NATIVE })), /In Steak USDC liegt noch Geld dieses Bots/);
+  // in the form
+  world.vault.assets += parseUnits('3', 6);
+  world.runner.update(dca({ park: false, everyHours: 168 }));
+  await world.runner.run();
+  assert.equal(inVault(world), 0);
+  assert.equal(inWallet(world), 953);
+  assert.equal(state.vault, undefined);
+  assert.ok(Math.abs(state.parkEarnedUsd! - 3) < 0.001);
+  // on its page: on, then off
+  assert.match(await world.runner.setPark('bot-dca-1', true), /Eingeschaltet/);
+  await world.runner.run();
+  assert.equal(inVault(world), 953);
+  assert.match(await world.runner.setPark('bot-dca-1', false), /aus Steak USDC geholt/);
+  assert.equal(inWallet(world), 953);
+  assert.equal((world.settings.bots![0] as DcaBot).park, false);
+  // taken out by hand: the money counts as the wallet's again
+  await world.runner.setPark('bot-dca-1', true);
+  await world.runner.run();
+  world.balances.set(USDC.toLowerCase(), world.vault.assets);
+  world.vault = { shares: 0n, assets: 0n };
+  state.parkLoose = '0';
+  now += DAY;
+  await world.runner.run();
+  assert.equal(state.vault, undefined);
+  assert.ok(state.history.some((entry) => /hält nichts mehr für den Bot \(von Hand abgehoben\?\)/.test(entry.text)));
+});
+
+test('Geld arbeitet bis zum Kauf: Mit Vorschlägen fragt er vor dem Einzahlen, und das Bestätigen kauft nichts', async () => {
+  const world = makeWorld([dca({ park: true, everyHours: 168, mode: 'ask', startAt: START + DAY })]);
+  world.finderVaults = [STEAK];
+  const state = world.runner.state('bot-dca-1');
+  state.nextAt = START + DAY;
+  await world.runner.run();
+  assert.equal(inVault(world), 0);
+  assert.match(state.pending!.title, /1\.000(?:,00)? USDC bis zu den nächsten Käufen in Steak USDC parken/);
+  assert.equal(state.pending!.park, true);
+  const done = await world.runner.confirm('bot-dca-1', () => undefined);
+  assert.match(done, /geparkt/);
+  assert.equal(inVault(world), 1000);
+  assert.equal(world.sent.length, 0, 'kein Kauf');
+  assert.equal(state.nextAt, START + DAY);
+  // its turn: the proposal says where the money comes from, nothing moves before the yes
+  now = START + DAY;
+  await world.runner.run();
+  assert.equal(inVault(world), 1000);
+  assert.match(state.pending!.lines.join(' '), /Vorher holt er 50(?:,00)? USDC aus Steak USDC/);
+  await world.runner.confirm('bot-dca-1', () => undefined);
+  assert.equal(world.sent.length, 1);
+  assert.equal(inVault(world), 950);
+  assert.equal(state.nextAt, START + 8 * DAY);
+  // a proposal to park that is left open holds up no buy, and dropping it costs none its turn
+  world.balances.set(USDC.toLowerCase(), parseUnits('400', 6));
+  state.parkLoose = parseUnits('400', 6).toString();
+  now = START + 8 * DAY - 600_000;
+  await world.runner.run();
+  assert.equal(state.pending!.park, true);
+  now = START + 8 * DAY;
+  await world.runner.run();
+  assert.match(state.pending!.title, /50(?:,00)? USDC → WETH/);
+  world.runner.dismiss('bot-dca-1');
+  assert.equal(state.nextAt, START + 15 * DAY);
+});
+
+test('Geld arbeitet bis zum Kauf: Endet die App beim Abheben, bucht der nächste Blick es und der Kauf behält seinen Termin', async () => {
+  const world = makeWorld([dca({ park: true, everyHours: 168 })]);
+  world.finderVaults = [STEAK];
+  const state = world.runner.state('bot-dca-1');
+  await world.runner.run();
+  await world.runner.run();
+  now = START + 7 * DAY;
+  world.withdrawLost = true;
+  await world.runner.run();
+  assert.equal(world.sent.length, 1);
+  assert.equal(state.inFlight?.park, 'out');
+  for (let round = 0; round < 4 && world.sent.length < 2; round++) {
+    now += 10 * 60_000;
+    await world.runner.run();
+  }
+  assert.equal(world.sent.length, 2);
+  assert.equal(inVault(world), 900, 'nur einmal abgehoben');
+  assert.equal(state.vault!.shares, parseUnits('900', 6).toString());
+  assert.equal(state.nextAt, START + 14 * DAY);
+  // the same on the way in: counted once
+  const other = makeWorld([dca({ park: true, everyHours: 168 })]);
+  other.finderVaults = [STEAK];
+  await other.runner.run();
+  other.depositLost = true;
+  await other.runner.run();
+  now += 10 * 60_000;
+  await other.runner.run();
+  now += 10 * 60_000;
+  await other.runner.run();
+  assert.equal(inVault(other), 950);
+  assert.equal(other.saved.length, 1, 'steht unter „Meine Vaults“');
+  assert.equal(other.runner.state('bot-dca-1').vault!.inUsd, 950);
+  assert.equal(other.runner.state('bot-dca-1').nextAt, now - 20 * 60_000 + 168 * 3_600_000);
+});
+
+test('Geld arbeitet bis zum Kauf: Zahlt der Vault gerade nicht aus, wartet der Kauf und fällt nicht aus', async () => {
+  const world = makeWorld([dca({ park: true, everyHours: 168 })]);
+  world.finderVaults = [STEAK];
+  const state = world.runner.state('bot-dca-1');
+  await world.runner.run();
+  await world.runner.run();
+  now = START + 7 * DAY;
+  world.vaultShut = 'Gerade höchstens 10 USDC abhebbar.';
+  await world.runner.run();
+  assert.equal(world.sent.length, 1);
+  assert.equal(state.nextAt, START + 7 * DAY);
+  assert.match(state.note!, /gibt das Geld gerade nicht heraus .*der Kauf behält seinen Termin/);
+  assert.equal(state.failures, 0);
+  world.vaultShut = undefined;
+  now += 16 * 60_000;
+  await world.runner.run();
+  assert.equal(world.sent.length, 2);
+});
+
+test('Geld arbeitet bis zum Kauf: Die Kauf-Order legt ihr Geld weg und holt alles, wenn der Kurs da ist', async () => {
+  const world = makeWorld([order({ type: 'limit-buy', priceUsd: 2500, buyAmount: '600', park: true })]);
+  world.finderVaults = [STEAK];
+  const state = world.runner.state('bot-order-1');
+  await world.runner.run();
+  assert.equal(inVault(world), 600);
+  assert.equal(inWallet(world), 400);
+  assert.match(state.note!, /2\.500/);
+  world.prices.set(WETH.toLowerCase(), 2400);
+  now += 5 * 60_000;
+  await world.runner.run();
+  assert.equal(inVault(world), 600, 'erst bestätigt der nächste Blick den Kurs');
+  now += 60_000;
+  await world.runner.run();
+  assert.equal(inVault(world), 0);
+  assert.equal(world.sent.length, 1);
+  assert.equal(usdc(world.sent[0]!.amountIn), 600);
+  assert.equal(state.done, true);
+  // an order that sells has nothing to park
+  const sells = makeWorld([order({ park: true })]);
+  sells.finderVaults = [STEAK];
+  await sells.runner.run();
+  assert.equal(inVault(sells), 0);
+});
+
+test('Geld arbeitet bis zum Kauf: Auch der Korb zahlt aus dem Vault', async () => {
+  const world = makeWorld([dca({ park: true, everyHours: 168, amount: '100', maxTradeUsd: 200, maxDayUsd: 400, basket: [{ token: WETH, weight: 50 }, { token: NATIVE, weight: 50 }] })]);
+  world.prices.set('native', 3000);
+  world.finderVaults = [STEAK];
+  await world.runner.run();
+  assert.equal(world.sent.length, 2);
+  await world.runner.run();
+  assert.equal(inVault(world), 900);
+  now = START + 7 * DAY;
+  await world.runner.run();
+  assert.equal(world.sent.length, 4);
+  assert.equal(inVault(world), 800);
+});
+
+test('Geld arbeitet bis zum Kauf: Test-Modus, zu kleine Beträge, kein Vault und teures Gas lassen es im Wallet', async () => {
+  const cases: [string, Partial<DcaBot>, (world: World) => void, RegExp][] = [
+    ['Test', { mode: 'test' }, () => undefined, /Im Testmodus bleibt das Geld im Wallet/],
+    ['wenig', {}, (world) => world.balances.set(USDC.toLowerCase(), parseUnits('55', 6)), /Unter 10,00 \$ legt er nichts/],
+    ['kein Vault', {}, (world) => void (world.finderVaults = [{ ...STEAK, tvlUsd: 1_000_000 }]), /Kein passender Vault für USDC auf Base/],
+    ['Gebühr', {}, (world) => void (world.vaultCost = { deposit: 0.5, withdraw: 0.5 }), /Kein passender Vault für USDC auf Base/],
+  ];
+  for (const [name, patch, prepare, why] of cases) {
+    now = START;
+    const world = makeWorld([dca({ park: true, everyHours: 168, ...patch })]);
+    world.finderVaults = [STEAK];
+    prepare(world);
+    const state = world.runner.state('bot-dca-1');
+    await world.runner.run();
+    await world.runner.run();
+    assert.equal(inVault(world), 0, name);
+    assert.match(state.parkNote ?? '', why, name);
+  }
+});
+
+test('Geld arbeitet bis zum Kauf: Zahlt ein anderer Vault klar mehr, zieht das Geld um', async () => {
+  const world = makeWorld([dca({ park: true, everyHours: 168 })]);
+  world.finderVaults = [STEAK];
+  const state = world.runner.state('bot-dca-1');
+  await world.runner.run();
+  await world.runner.run();
+  // a little more is no reason, 2 points are
+  world.finderVaults = [STEAK, { ...STEAK, id: 'better', name: 'Better USDC', apy: 6, apyBase: 6, apyMean30d: 6 }];
+  now += DAY;
+  await world.runner.run();
+  assert.equal(state.vault!.name, 'Steak USDC');
+  world.finderVaults = [STEAK, { ...STEAK, id: 'better', name: 'Better USDC', apy: 7.2, apyBase: 7.2, apyMean30d: 7.2 }];
+  now += DAY;
+  await world.runner.run();
+  assert.equal(state.vault, undefined);
+  assert.equal(inWallet(world), 950);
+  now += 10 * 60_000;
+  await world.runner.run();
+  assert.equal(state.vault!.name, 'Better USDC');
+  assert.equal(inVault(world), 950);
+});
+
+test('Geld arbeitet bis zum Kauf: Die Vorschau nennt Vault, Zinsen und Gas', async () => {
+  const world = makeWorld([]);
+  world.finderVaults = [STEAK];
+  const preview = await world.runner.parkPreview({ id: 'new', chainId: '8453', token: USDC, amount: '1000', buyAmount: '50', everyHours: 168 });
+  assert.equal(preview.name, 'Steak USDC');
+  assert.equal(preview.amount, 1000);
+  assert.equal(preview.loose, 1000);
+  assert.ok(Math.abs(preview.forecast.interestUsd - 500 * 0.05 * (140 / 365)) < 0.01);
+  await assert.rejects(world.runner.parkPreview({ id: 'new', chainId: '8453', token: WETH }), /Kein passender Vault für WETH auf Base/);
+});
+
+test('Geld arbeitet bis zum Kauf: Was andere Bots zum Zahlen brauchen, bleibt im Wallet', async () => {
+  // an order without a vault, a second plan twice as fast and the gas guard pay with the same 1,000 USDC
+  const other = dca({ id: 'bot-dca-2', everyHours: 84 });
+  const guard = { ...order(), id: 'bot-gas-1', kind: 'gas', chains: ['8453'], minUsd: 3, targetUsd: 10 } as unknown as BotSettings;
+  const paused = order({ id: 'bot-order-2', type: 'limit-buy', priceUsd: 2000, buyAmount: '500', enabled: false });
+  const world = makeWorld([dca({ park: true, everyHours: 168 }), other, order({ type: 'limit-buy', priceUsd: 2500, buyAmount: '300', maxTradeUsd: 500, maxDayUsd: 500 }), guard, paused]);
+  world.finderVaults = [STEAK];
+  await world.runner.run();
+  assert.equal(world.sent.length, 2);
+  assert.equal(inWallet(world), 900);
+  await world.runner.run();
+  // (900 - 300 - 10) / 3
+  assert.ok(Math.abs(inVault(world) - 590 / 3) < 0.001, String(inVault(world)));
+  // once the second plan has its own share in a vault, nothing moves any more
+  world.runner.state('bot-dca-1').parkLookAt = undefined;
+  await world.runner.run();
+  assert.ok(Math.abs(inVault(world) - 590 / 3) < 0.001, String(inVault(world)));
+  // an order leaves the plan its next buy
+  const scarce = makeWorld([order({ type: 'limit-buy', priceUsd: 2500, buyAmount: '980', maxTradeUsd: 1000, maxDayUsd: 1000, park: true }), dca({ startAt: START + DAY })]);
+  scarce.runner.state('bot-dca-1').nextAt = START + DAY;
+  scarce.finderVaults = [STEAK];
+  await scarce.runner.run();
+  assert.equal(inVault(scarce), 950);
+  // everything is spoken for: it says so
+  const spoken = makeWorld([dca({ park: true, startAt: START + DAY }), order({ type: 'limit-buy', priceUsd: 2500, buyAmount: '1000', maxTradeUsd: 1000, maxDayUsd: 1000 })]);
+  spoken.runner.state('bot-dca-1').nextAt = START + DAY;
+  spoken.finderVaults = [STEAK];
+  await spoken.runner.run();
+  assert.equal(inVault(spoken), 0);
+  assert.match(spoken.runner.state('bot-dca-1').parkNote!, /brauchen deine anderen Bots/);
 });
