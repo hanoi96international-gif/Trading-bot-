@@ -273,7 +273,7 @@ eines Raydium-Pools, echte Antworten der Pool-Schnittstellen, der Bot auf einer 
 Absturz mitten im Rebalance, Anlegen); im App-Test liegen die Konten von Orca im `SolanaMock`. Die Instruktionen sind
 an Mainnet als echte Besitzer simuliert (nichts gesendet).
 
-Neu in 2.3.0 (Pools): `scripts/pool-verzeichnis.ts` stellt das Verzeichnis der Pools zusammen (GitHub Action `pool-verzeichnis.yml`, alle drei Stunden, Zweig `pool-daten`, ein einziger Commit; der eigene Stand `zustand.json` liegt daneben):
+Neu in 2.3.0 (noch nicht released, Stand 27.12.2026) (Pools): `scripts/pool-verzeichnis.ts` stellt das Verzeichnis der Pools zusammen (GitHub Action `pool-verzeichnis.yml`, alle drei Stunden, Zweig `pool-daten`, ein einziger Commit; der eigene Stand `zustand.json` liegt daneben):
 jeder Token auf Fonds, Aktien und Metalle bei DexScreener und GeckoTerminal, die Factorys jedes DEX (`poolOf` für jede Gebührenstufe), die Logs der Chains (`pool-logs.ts`) und die übliche Liste der App (`finder-list.ts`). Jeder
 Pool wird auf seiner Chain nachgesehen (`pool-verify.ts`: DEX an der Factory, Gebühr, Anteil der Positionen, Hook gemessen), die Zahlen kommen von DexScreener (`pool-numbers.ts`: Umsatz und TVL der letzten 24 Stunden).
 `pool-directory.ts`: Aufbau der Datei (`packDirectory`/`readDirectory`, alles Fremde geprüft gelesen) und was die App daraus macht (`directoryEntry`; `otherEntry` für Pools, die der Bot nicht verwalten kann, mit Grund `Refusal`,

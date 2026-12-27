@@ -29,9 +29,17 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (26.12.2026, released ist 2.2.0)
+## Stand und offene Punkte (27.12.2026, released ist 2.2.0, 2.3.0 in Arbeit)
 
-### Übergabe (26.12.2026, dreiundvierzigster Stand): hier anfangen
+### Übergabe (27.12.2026, vierundvierzigster Stand): hier anfangen
+
+**In Arbeit: 2.3.0** auf dem Branch `claude/exciting-clarke-eofqga`, **nicht released**, `versionName` im Gradle-Skript noch 2.2.0. Dringender Auftrag des Nutzers (27.12.2026): alle Pools der Fonds- und Aktien-Token finden („Mehr Pools wie wspyx/usdg
+Pool auf ink“), APR richtig, Auswahl nach Gebühren oder Farming-Token, „Bitte gib alles“. Was fertig ist und was bis zum Release fehlt, steht mit Reihenfolge in `notes/offene-punkte.md`, Teil 0; die Suche selbst in `notes/pool-suche/README.md`, der Aufbau
+in `notes/entwickler.md` („Neu in 2.3.0“).
+- **Volle Läufe der Listen-Skripte** (`token-liste.mjs`, `rwa-katalog.mjs`) ergänzen seit dem 27.12.2026 nur noch. Vorher hätte einer 100 Token und 12 Fonds gestrichen, bloß weil an dem Tag kein Pool gemeldet war. Nach jedem Lauf alt gegen neu vergleichen.
+- **Eine leere Antwort von DexScreener heißt nicht „kein Pool“** (siehe Punkt 1 der Liste).
+- **Guthaben** in Bots und Tausch über `SendLock.readNow` lesen: Am Block der eigenen letzten Transaktion allein bleibt eine Minute lang unsichtbar, was danach ging oder kam.
+
 
 **Stand:** Auf `main` ist 2.2.0 (versionCode 108): „1-8 außer 6 umsetzen“ (Nutzer, 26.12.2026): Browser mit Tabs, Gewinnmitnahme, Sparplan verkaufen, Euro, NFTs. Siehe „2.2.0“ unten, davor 2.1.1 und 2.1.0.
 Was erledigt ist, was noch läuft und was auf den Nutzer wartet, steht in `notes/offene-punkte.md`, Teil 0: **dort weitermachen.**
@@ -97,7 +105,7 @@ dem Code der App geprüft: GoPlus antwortet, ein falscher Jupiter-Schlüssel wir
 
 Aufbau in `notes/entwickler.md` („Neu in 2.2.0“). Was nicht im Code steht:
 - **Den Auszahlplan (Punkt 6) wollte der Nutzer nicht** („Verstehe den usecase vom auszahlbot nicht wirklich“): nicht wieder vorschlagen. Weitere Bot-Ideen sind gemessen (`notes/bot-ideen/README.md`, 20 bis 26); empfohlen nur
-  „Geld arbeitet bis zum Kauf“ und ein Steuer-Hinweis, beides erst nach seinem Ja.
+  „Geld arbeitet bis zum Kauf“ und ein Steuer-Hinweis; beides hat er am 27.12.2026 beauftragt, es ist für 2.3.0 gebaut.
 - **NFTs:** ipfs.io liefert seit dem 21.09.2026 nichts mehr an Programme (deshalb Filebase); Blockscout steht hinter einer Abfrage gegen Programme: nicht umgehen. Server einzelner Sammlungen fragt die App bewusst nie
   (IP und Wallet), dann steht „Bild auf fremder Seite“ da. Ein Explorer sagt nur, was einmal kam; ob es noch da ist, sagt die Chain.
 - **Fund der Probe auf dem virtuellen Handy, den kein Test zeigte:** Arweave leitet ohne „https:“ weiter (`//name.arweave.net/…`), die App folgte dem nicht, also kein Bild von Arweave. Die Tests hatten die Antwort so nachgespielt,

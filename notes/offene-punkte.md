@@ -1,18 +1,37 @@
-# Offene Punkte (Stand 27.12.2026, released ist 2.3.0)
+# Offene Punkte (Stand 27.12.2026, released ist 2.2.0; 2.3.0 ist in Arbeit)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 
 ## 0. Aufträge des Nutzers, die gerade laufen
 
+**2.3.0 ist gebaut, aber NICHT veröffentlicht.** Alles liegt auf dem Branch `claude/exciting-clarke-eofqga`, auf `main` ist 2.2.0. Reihenfolge der Aufträge: zuerst die Pools, dann der Rest.
+
 **„Ich habe immer noch das Gefühl das nicht alle Pools gefunden werden und die apr immer noch nicht passen / … / Mehr Pools wie wspyx/usdg Pool auf ink / Man muss auch selektieren können ob man farming token verdient oder mir
-Gebühren / Bitte gib alles“** (Nutzer, 27.12.2026), released mit 2.3.0. Er hatte recht: 342 Pools fehlten. Was fehlte, warum, was die App jetzt tut und wo sie weiter blind ist: `notes/pool-suche/README.md`. **Nicht „vollständig“ melden.**
-Davor „Alles was noch offen ist der Reihe nach abarbeiten“ (27.12.2026): „Geld arbeitet bis zum Kauf“, Steuer-Hinweis, Neuzeichnen nur bei Änderungen, APR-Prüfung über einen Tag. Alles in 2.3.0.
+Gebühren / Bitte gib alles“** (Nutzer, 27.12.2026). Er hatte recht: 342 Pools fehlten. Was fehlte, warum, was die App jetzt tut und wo sie weiter blind ist: `notes/pool-suche/README.md`. **Nicht „vollständig“ melden.**
+
+Fertig (gebaut, `npm test` besteht mit 1149 Tests):
+- Eigenes Pool-Verzeichnis: Ein Programm auf GitHub sammelt die Pools. Der zweite Probelauf (27.12.2026) fand 2.875 Pools, davon 886 mit einem Fonds, einer Aktie oder einem Metall. DexScreener beantwortete alles; 46 Pools blieben ohne Antwort ihrer Chain, und der Knoten der Robinhood Chain bremste beim Lesen der Logs (429).
+- Neue Fonds- und Aktien-Token kommen ohne App-Update dazu; die Bots kaufen sie erst nach einem Update (Coinbase-Token sofort, ihre Adresse beweist sie).
+- Token-Liste ganz neu gelesen: 61 Token mehr, keiner weg. Fonds-Katalog: kein Fonds fehlte, 13 Pools mehr. Volle Läufe streichen nichts mehr.
+- Die Karte eines Fonds sagt, wie der Token auf einer Chain heißt (wSPYx auf Ink), und die Suche findet ihn so.
+- Auswahl „Alle / Nur Gebühren / Mit Farming-Token“; APR an 193 Pools über einen Tag geprüft.
+- „Geld arbeitet bis zum Kauf“ und der Steuer-Hinweis vor Verkäufen (Auftrag „Alles was noch offen ist der Reihe nach abarbeiten“, 27.12.2026).
+- Bots lesen das Guthaben am neuesten Block: Was gerade weg- oder dazukam, sahen sie vorher bis zu einer Minute nicht.
+
+Offen bis zur Veröffentlichung, in dieser Reihenfolge:
+1. **Pools ohne Handel:** DexScreener antwortete am 27.12.2026 für wSPYx auf Mantle (im Katalog vorher 106 Tsd. $), XAUH, XGZ, JMX, AUXG, SQQQon und DRAMon mit einer leeren Liste, und unser Verzeichnis kennt ihre Pools auch nicht. Vermutung, nicht geprüft: Es
+   lässt Pools weg, in denen länger niemand gehandelt hat. An der Chain nachsehen, ob noch Geld darin liegt; wenn ja, muss das Verzeichnis solche Pools von selbst behalten, und der Katalog darf nicht 0 $ schreiben.
+2. **Strenger App-Test** noch nicht bestanden: Der Lauf vom 27.12.2026 brach im Abschnitt Pool-Verzeichnis ab (der Test wartete nicht auf die gefilterte Liste; berichtigt, nicht neu gelaufen). Alles danach ist nur im weichen Lauf gesehen, vor den
+   letzten Korrekturen: „Geld arbeitet bis zum Kauf“ (dort schlug der Kauf fehl, Ursache behoben), Steuer-Hinweis, Neuzeichnen je Seite, „APR der Solana-Position wieder da“ (kam in 100 s nicht, der strenge Lauf gibt 200 s). Danach die schmalen Ansichten (344, 360, 412) und die Bilder ansehen.
+3. **Übrige Prüfungen:** Die Ketten-Tests bestanden am 27.12.2026, aber vor der Änderung am Lesen des Guthabens: `e2e`, `uniswap` und `e2e:solana` noch einmal. Dazu `test:web`, `test:guard`, Java-Tests, Lint, Warnungen, Zufallsklicker, Update-Probe 2.2.0 → 2.3.0.
+4. **Vor dem Release:** eigenen Branch aus `.github/workflows/pool-verzeichnis.yml` nehmen, versionCode 109, Zertifikat, Notizen auf „released“ stellen.
+5. **Nach dem Release:** nachsehen, ob die Action auf `main` den Branch `pool-daten` angelegt hat. Bis dahin findet die App das Verzeichnis nicht und zeigt nur ihre übrigen Quellen.
 
 **„1-8 außer 6 umsetzen / Verstehe den usecase vom auszahlbot nicht wirklich / Weitere bot Vorschläge analysiere. Und die anderen Punkte der Reihe nach umsetzen“** (Nutzer, 26.12.2026), released mit 2.2.0:
 1. Browser minimieren statt schließen, 2. mehrere Tabs, 3. auf der Seite suchen, Ziehen zum Neuladen, Schriftgröße, Rechner-Ansicht, 4. Gewinnmitnahme für Positionen, 5. Sparplan (auch Korb) verkaufen, 7. Beträge in Euro,
 8. NFTs ansehen und senden. **Punkt 6 (Auszahlplan) ist verworfen.** Bot-Ideen gemessen: `notes/bot-ideen/README.md`, Abschnitte 20 bis 26. Die zwei empfohlenen („Geld arbeitet bis zum Kauf“
-und der Hinweis „in 12 Tagen steuerfrei“ vor Verkäufen) sind mit 2.3.0 gebaut.
+und der Hinweis „in 12 Tagen steuerfrei“ vor Verkäufen) sind für 2.3.0 gebaut.
 
 **Durchsicht der ganzen App** (Nutzer, 26.12.2026: „Bist du mit der App zufrieden ? Vollständig analysieren“): Funde behoben, Liste in CLAUDE.md („2.1.1“).
 
