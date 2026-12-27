@@ -41,7 +41,7 @@ export interface FactoryPools {
  * Every pool of these tokens with these partners the DEXes of the app have on a chain, whatever lies in it. Pairs the
  * node did not answer for are asked for again after each of the `waits` (ms), fewer at a time.
  */
-export async function factoryPools(verifier: PoolVerifier, chainId: string, tokens: readonly string[], partners: readonly string[], atOnce = 40, waits: readonly number[] = [1_500]): Promise<FactoryPools> {
+export async function factoryPools(verifier: Pick<PoolVerifier, 'v4On' | 'poolsOfPair'>, chainId: string, tokens: readonly string[], partners: readonly string[], atOnce = 40, waits: readonly number[] = [1_500]): Promise<FactoryPools> {
   const pairs = new Map<string, [string, string]>();
   for (const a of tokens) for (const b of partners) if (a !== b) pairs.set([a, b].sort().join(), [a, b]);
   const pools: FactoryPools['pools'] = new Map();

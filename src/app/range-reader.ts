@@ -21,6 +21,12 @@ export const RETRY_MS = 45_000;
 const PARALLEL = 4;
 /** Results of a few reads go to the screen together. */
 const NOTIFY_MS = 400;
+/**
+ * A long list takes a while to draw, on a slow phone more so: the next results wait this many times as long as the last
+ * drawing took (and at most this long), or the page would do nothing but draw as long as pools are read.
+ */
+const DRAW_SHARE = 5;
+const NOTIFY_MOST_MS = 5_000;
 
 /** `liveMissing`: the liquidity is there, but nobody answered what was traded in the pool. */
 export type DepthRead = (pool: FinderPool) => Promise<(PoolDepth | BinDepth) & { liveMissing?: boolean }>;
@@ -78,6 +84,7 @@ export class RangeReader {
   private readonly reading = new Set<string>();
   private readonly told = new Map<string, (() => void)[]>();
   private notifyTimer?: ReturnType<typeof setTimeout>;
+  private notifyMs = NOTIFY_MS;
   /** The pools on screen, for the attempts after a failure (retry). */
   private shown: readonly FinderPool[] = [];
 
@@ -246,7 +253,9 @@ export class RangeReader {
     if (this.notifyTimer) return;
     this.notifyTimer = setTimeout(() => {
       this.notifyTimer = undefined;
+      const from = performance.now();
       this.onChange();
-    }, NOTIFY_MS);
+      this.notifyMs = Math.min(NOTIFY_MOST_MS, Math.max(NOTIFY_MS, DRAW_SHARE * (performance.now() - from)));
+    }, this.notifyMs);
   }
 }

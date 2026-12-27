@@ -1,15 +1,16 @@
 // Writes src/token-list-data.ts: the well-known tokens of every chain of the app, for the swap's choice of tokens and
 // the wallet's balances. Taken are the 500 largest coins by market value, dollar and euro stablecoins, and the
 // tokenized stocks, funds, metals and commodities of the issuers CoinGecko lists (Robinhood, xStocks, Ondo, bStocks,
-// Anchored, Dinari, Reality …), each with its contract on the chain as CoinGecko names it (tokens with the same name
-// at other addresses are fakes and stay out). A token is kept where DexScreener finds liquidity for it on DEXes
-// (scripts/dexscreener.mjs), on X Layer, which DexScreener does not know, DefiLlama (scripts/wrapped-xstocks.mjs, also
-// the wrapped xStocks CoinGecko does not list); on chains without an aggregator of the app (Robinhood Chain, Ink, Arc)
-// only the liquidity in pools of DEXes the app swaps in directly counts (Uniswap V3 and V4, Aero). For a stock or fund
-// it is its best pool against a known token (src/screener.ts), as the app shows it: hundreds of meme coins are launched
-// against stocks, and some "pools" hold hardly any of the stock. A token once listed stays, with the liquidity of today. CoinGecko lists new tokens late: those of Robinhood's
-// factory and of Coinbase's contract come from their chains too (scripts/robinhood-tokens.mjs,
-// scripts/coinbase-tokens.mjs).
+// Anchored, Dinari, Reality …), each with its contract on the chain as CoinGecko names it (tokens with the same name at
+// other addresses are fakes and stay out). A token is kept where DexScreener finds liquidity for it on DEXes
+// (scripts/dexscreener.mjs) or, for stocks and funds, the factories of the DEXes do (scripts/stille-pools.ts), on X
+// Layer, which DexScreener does not know, DefiLlama (scripts/wrapped-xstocks.mjs, also the wrapped xStocks CoinGecko
+// does not list); on chains without an aggregator of the app (Robinhood Chain, Ink, Arc) only the liquidity in pools of
+// DEXes the app swaps in directly counts (Uniswap V3 and V4, Aero). For a stock or fund it is its best pool against a
+// known token (src/screener.ts), as the app shows it: hundreds of meme coins are launched against stocks, and some
+// "pools" hold hardly any of the stock. A token once listed stays, with the liquidity of today. CoinGecko lists new
+// tokens late: those of Robinhood's factory and of Coinbase's contract come from their chains too (scripts/robinhood-
+// tokens.mjs, scripts/coinbase-tokens.mjs).
 //
 //   NODE_USE_ENV_PROXY=1 npx tsx scripts/token-liste.mjs [--nur-neue] [cache-folder]
 //
@@ -30,6 +31,7 @@ import { DEXSCREENER_CHAINS, dexscreenerTokens } from './dexscreener.mjs';
 import { robinhoodTokens } from './robinhood-tokens.mjs';
 import { RPCS, ethCall } from './rpc.mjs';
 import { isFund, issuerOfCoin, shortName } from './rwa-namen.mjs';
+import { quietPools } from './stille-pools.ts';
 import { HAND_TOKENS } from './weitere-token.mjs';
 import { llamaLiquidity, wrappedXstocks } from './wrapped-xstocks.mjs';
 
@@ -293,6 +295,22 @@ for (const [chainId, addresses] of byChain) {
   process.stdout.write(`${chainId} `);
 }
 console.log('');
+// stocks and funds nobody traded in for a day or two, and those on X Layer: DexScreener names no pool of them, the
+// factories of the DEXes do (what counts of them is the best pool, as above)
+await Promise.all(
+  [...(ONLY_NEW ? [] : byChain)].map(async ([chainId, addresses]) => {
+    const quiet = addresses.filter((address) => {
+      const live = market.get(`${chainId}:${address}`);
+      return isAsset(candidates.get(`${chainOf(chainId).network}:${address}`)?.kind) && (live?.counted ?? (chainId === '196' ? 0 : live?.liquidity) ?? 0) < MIN_LIQUIDITY.stock;
+    });
+    for (const { address, token, liquidityUsd } of await quietPools(chainId, quiet, new Set(), MIN_LIQUIDITY.stock)) {
+      const live = market.get(`${chainId}:${token}`);
+      if ((live?.counted ?? 0) >= liquidityUsd) continue;
+      market.set(`${chainId}:${token}`, { ...live, counted: liquidityUsd });
+      console.log(`ohne Handel auf ${chainId}: ${token} ${Math.round(liquidityUsd)} $ in ${address}`);
+    }
+  }),
+);
 
 // ------------------------------------------------------------------ write
 

@@ -48,6 +48,7 @@ import { type Holding,
   nestPoolApr,
   comparableApy,
   earnsText,
+  earnsThat,
   dailyPer1000,
   feesPerDay,
   fromLlama,
@@ -2955,7 +2956,7 @@ export class AppUi {
     // the APR in its parts: fees for all liquidity, rewards (AERO, Merkl …) on top
     const base = pool.apyBase ?? 0;
     const reward = (pool.apyReward ?? 0) + narrow;
-    const split = emptied ? null : aprSplit('Pool-Schnitt', { name: 'Gebühren', value: pool.apyBase === undefined ? undefined : base }, reward);
+    const split = emptied ? null : aprSplit('Pool-Schnitt', { name: 'Gebühren', value: pool.apyBase === undefined ? undefined : base }, reward, earnsThat(pool, 'rewards') ? earnsText(pool) : '');
     const stat = (label: string, value: string, className = '') =>
       h('div', { class: `pool-stat ${className}`.trim() }, h('span', { class: 'pool-stat-label' }, label), h('strong', {}, value));
     const rangeBox = () => gauge

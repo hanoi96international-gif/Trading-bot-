@@ -285,7 +285,10 @@ hört auf `onLearned` oder vergleicht die Liste. Bots kaufen sie nie (`assetsOf`
 Fonds-Token (`fundWords`: womit die Suche sie findet, `trustedToken`). `earnsOf`/`earnsText` (`pools.ts`): woraus ein Pool seinen Ertrag hat, nur Gebühren oder ein Farming-Token; Auswahl `earnsPick` (`finder-controls.ts`), an jeder Zeile
 über `rangeStrip`. `Holding` (`pools.ts`): alle Pools eines Fonds über alle Chains (Knopf „Alle N Pools“ in `rwa-ui.ts`). `POOL_SHARE_DEXES` (`pool-check.ts`): DEXe, bei denen der Pool selbst sagt, wie viel der Gebühren den
 Positionen bleibt.
-Dazu `pool-factories.ts`: `factoryPools` (Pools eines Token bei den Factorys selbst), `PoolPurse` (was darin liegt, von der Chain), `readGeckoPools` (Umsatz stiller Pools). Benutzt vom Verzeichnis, von `pool-lookup.ts` (eingefügte Adresse; Fonds nur, solange das Verzeichnis fehlt) und über `scripts/stille-pools.ts` vom Katalog.
+Dazu `pool-factories.ts`: `factoryPools` (Pools eines Token bei den Factorys selbst), `PoolPurse` (was darin liegt, von der Chain), `readGeckoPools` (Umsatz stiller Pools). Benutzt vom Verzeichnis, von `pool-lookup.ts` (eingefügte Adresse; Fonds nur, solange das Verzeichnis fehlt) und über `scripts/stille-pools.ts` von Katalog und Token-Liste.
+`partnersOn`: die Gegenstücke, mit denen gefragt wird (bekannte Token der Chain zuerst). Ein stummes Paar ist kein Paar ohne Pool: `poolsOfPair` wirft, `factoryPools` fragt nach den Pausen in `waits` noch einmal und zählt den Rest (`silent`).
+`scripts/pool-keys.ts`: der Schlüssel eines V4-Pools aus der Vergangenheit seiner Chain (`blockAt`: Block einer Zeit, auch wenn die Chain ihr Tempo geändert hat; `birthOf`: ab wann es den Pool gibt; `keyFromPast`); welche Knoten alte Blöcke
+hergeben, steht in `PAST_NODES`.
 
 Neu in 2.3.0 (Bots): `park.ts` (ohne Netz: wie viel, wie viele Käufe auf einmal, lohnt es sich) und `park-ui.ts`: „Geld arbeitet bis zum Kauf“ für Sparplan und Kauf-Order. In `bot-runner.ts` legt `parkWaiting` das wartende Geld weg
 (höchstens einmal am Tag, nach dem ersten Mal nur, was seit gestern liegt), `parkRoom` lässt den anderen Bots ihr Geld, `moneyForBuy` holt es im selben Durchlauf vor dem Kauf. Gibt ein Vault gerade nichts heraus, behält der Kauf

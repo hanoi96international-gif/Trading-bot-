@@ -35,7 +35,10 @@ mindestens 500 $ auf der Gegenseite (Robinhood 25, X Layer 18, BNB 14, Base 12, 
 - Was darin liegt, sagt die Chain (`PoolPurse`: Guthaben des Pools mal Kurs; der eigene Kurs eines Pools zählt nie mehr als der Markt), den Umsatz GeckoTerminal, das auch stille Pools kennt (30 je Abfrage).
 - V4-Pools teilen sich einen Vertrag: Dort sagt nur GeckoTerminal, was darin liegt; kennt es den Pool nicht, fehlt er weiter.
 - Fügt jemand eine Adresse ein, die DexScreener nicht kennt, sieht die App auf allen Chains selbst nach.
-- **Stand: geschrieben und mit Tests geprüft, noch kein ganzer Lauf.**
+- **Gegenstücke:** Gefragt wird jeder Token gegen alle Dollar-Token, die die App auf der Chain kennt, ihre eigene Münze, die gängigen Coins und was im letzten Lauf oft Gegenstück war (`partnersOn`). Zuerst fehlte USDT auf BNB Chain, und
+  mit ihm SQQQon und viele andere: Die Liste stammte aus den Pools, die schon bekannt waren.
+- **Ein stummer Knoten hieß „kein Pool“:** `poolsOfPair` schluckte jeden Fehler. Jetzt wirft es, das Paar wird nach 5, 20 und 45 Sekunden noch einmal gefragt, und was dann noch schweigt, steht als Zahl im Protokoll.
+- **Ein Teil der Pools blieb bisher ohne Lauf:** Die ersten beiden Probeläufe auf GitHub (27.12.2026, 2.987 und 2.997 Pools, davon 998 und 1.008 mit Fonds, Aktie oder Metall) hatten noch die kurze Liste der Gegenstücke.
 
 ## Wo es weiter blind ist
 
@@ -48,7 +51,9 @@ mindestens 500 $ auf der Gegenseite (Robinhood 25, X Layer 18, BNB 14, Base 12, 
   Gesucht sind darin rund 60 Ticker, nicht alle.
   Es bleibt offen, was kein bekannter Emittent ausgibt: auf Arc handeln „CRCL“, AAPLx, SPYx und SPCXx, die kein Emittent bestätigt; Aktionariat (Schweizer Firmen, eigener Market-Maker); Securitize (nur zwischen geprüften Wallets).
   Solche Pools findet die Suche der App weiter über ihre Adresse.
-- **Schlüssel von Uniswap V4:** 74 Pools (64 Robinhood, 10 Ink, meist Meme-Coins) haben einen Schlüssel, den weder Position-Manager noch Logs verraten; ohne ihn kann der Bot nicht einzahlen.
+- **Schlüssel von Uniswap V4:** Gebühr, Schrittweite und Hook eines Pools stehen nur im Eintrag seiner Entstehung, und die Knoten geben alte Einträge ungern her. `scripts/pool-keys.ts` sucht ihn: rund um den ersten Handel, sonst über den
+  Zustand der Chain (ab welchem Block gibt es den Pool?), zuletzt aus den Quittungen dieses einen Blocks. Damit sind fast alle geklärt: Auf Robinhood und X Layer redet meist der Hook mit oder kostet zu viel, die 10 auf Ink gehören gar
+  nicht zu Uniswap, sondern zu Calamari (gleiche Bauart, eigener Vertrag). Ohne Schlüssel bleiben einzelne auf BNB Chain (dort gibt kein erreichbarer Knoten alte Einträge) und solche, bei denen ein Knoten gerade bremst; der nächste Lauf fragt wieder.
 - **Schweigt ein Knoten,** fehlt der Pool in diesem Lauf und kommt mit dem nächsten (am 27.12. 42 Pools). Ethereum und BNB Chain geben nur Logs der letzten rund 10.000 Blöcke, HyperEVM drosselt.
 - **Solana:** nur die Token der App, Orca, Raydium und Meteora (DLMM). Der öffentliche Knoten drosselt; dann gelten die Pools des letzten Laufs.
 
@@ -57,6 +62,7 @@ mindestens 500 $ auf der Gegenseite (Robinhood 25, X Layer 18, BNB 14, Base 12, 
 - **Altes Aerodrome Slipstream auf Base** (zwei frühere Factorys): 18 Aktien-Pools, zusammen etwa 9.400 $ Umsatz am Tag. Die Gauges zahlen seit dem 22.10.2026 nichts mehr, neue Liquidität geht in die neuen Pools. Steht als
   „Aerodrome (alt)“ mit Grund da.
 - **Metric** (BNB, Robinhood, Ethereum): Den Preis macht ein Orakel, es gibt keine Range.
+- **Calamari** (Ink): sieht aus wie Uniswap V4, hat aber seinen eigenen Vertrag (wAAPLx, wNVDAx und wSPYx gegen ETH).
 - **V2-Pools, andere Bauarten, Hooks,** die beim Ein- oder Auszahlen mitreden oder den Tausch über 3 % verteuern.
 
 ## Kein Pool zweimal

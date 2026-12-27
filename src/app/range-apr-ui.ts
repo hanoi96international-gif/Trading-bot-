@@ -15,14 +15,16 @@ export function bigPercent(value: number | undefined): string {
 /**
  * What the APR of a pool or a vault is made of: `base` (fees, interest) and the rewards on top, as a bar of two parts.
  * One source alone needs no bar, only its name after `what`; `base.value` undefined: the source does not say.
+ * `earns`: what a position earns where that is more than `base` although the APR counts no rewards (a farming token
+ * nobody names an APR for).
  */
-export function aprSplit(what: string, base: { name: string; value: number | undefined }, reward: number): HTMLElement | null {
+export function aprSplit(what: string, base: { name: string; value: number | undefined }, reward: number, earns = ''): HTMLElement | null {
   const parts: [string, string, number][] = [];
   if (base.value !== undefined) parts.push(['fees', base.name, base.value]);
   if (reward > 0) parts.push(['rewards', 'Rewards', reward]);
   if (!parts.length) return null;
   const shown = parts.filter(([, , value]) => value > 0);
-  if (shown.length < 2) return h('div', { class: 'apr-split small muted' }, reward > 0 ? `${what}: nur Rewards` : `${what}: nur ${base.name}, keine Rewards`);
+  if (shown.length < 2) return h('div', { class: 'apr-split small muted' }, reward > 0 ? `${what}: nur Rewards` : earns ? `${what} ohne Rewards · Position verdient: ${earns}` : `${what}: nur ${base.name}, keine Rewards`);
   const sum = shown.reduce((total, [, , value]) => total + value, 0);
   const bar = h('div', { class: 'apr-bar', 'aria-hidden': 'true' });
   for (const [cls, , value] of shown) {

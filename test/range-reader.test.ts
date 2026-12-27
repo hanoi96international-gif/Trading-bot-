@@ -233,3 +233,24 @@ test('all the pools about to be read are named at once, each only once', async (
   // (a single one asks for itself)
   assert.deepEqual(told, [['a', 'b', 'c', 'd', 'e', 'f']]);
 });
+
+test('the results of a long list come in larger lots the longer the page takes to draw them', async () => {
+  const draws: number[] = [];
+  const reader = new RangeReader(
+    async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      throw new Error('stumm');
+    },
+    () => {
+      // (a drawing that takes 200 ms)
+      const from = performance.now();
+      while (performance.now() - from < 200);
+      draws.push(from);
+    },
+  );
+  reader.want(Array.from({ length: 80 }, (_, i) => pool(`p${i}`)));
+  await reader.settled();
+  await new Promise((resolve) => setTimeout(resolve, 1_100));
+  assert.ok(draws.length >= 2 && draws.length <= 4, `${draws.length}-mal gezeichnet`);
+  draws.slice(1).forEach((at, i) => assert.ok(at - draws[i]! >= 1_150, `nach ${Math.round(at - draws[i]!)} ms`));
+});

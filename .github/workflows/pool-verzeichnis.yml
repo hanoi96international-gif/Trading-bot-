@@ -9,7 +9,7 @@ on:
     - cron: '23 1,4,7,10,13,16,19,22 * * *'
   workflow_dispatch:
   push:
-    branches: [main, claude/exciting-clarke-eofqga]
+    branches: [main]
     paths:
       - .github/workflows/pool-verzeichnis.yml
       - scripts/pool-verzeichnis.ts

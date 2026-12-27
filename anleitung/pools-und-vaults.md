@@ -10,6 +10,8 @@
   wSPYx/USDG und die anderen gewrappten xStocks auf Ink.
 - **Neue Fonds und Aktien kommen von selbst dazu:** Gibt ein bekannter Emittent (Ondo, xStocks, Coinbase, Robinhood, bStocks und andere) einen neuen Token aus und bekommt der einen Pool, nimmt die App ihn ohne Update auf. An der Karte unter
   „ETFs, Aktien“ steht dann „Neu seit dem letzten Update der App“: Kaufen und Pools ansehen geht sofort, die Bots kaufen ihn erst nach dem nächsten Update. Token, die nur so heißen wie ein Fonds, nimmt die App nicht auf.
+- **Auch Pools, in denen gerade niemand handelt:** Kursdienste streichen einen Pool nach ein bis zwei Tagen ohne Tausch, am Wochenende trifft das viele Aktien-Pools. Die App fragt die Verträge der DEXe selbst und liest auf der Chain, was im
+  Pool liegt. So stehen auch die Pools auf X Layer (wTSLAx, wNVDAx, wSPCXx) und Mantle (wSPYx, wQQQx) in der Liste. Die APR ist dort oft 0 %, bis wieder gehandelt wird.
 - **Umsatz und TVL** dieser Pools sind die der letzten 24 Stunden; die Range-Felder rechnet die App weiter selbst aus dem Pool.
 - **„Alle · Nur Gebühren · Mit Farming-Token“** über der Liste: Bei „Nur Gebühren“ verdienst du die beiden Token des Pools, bei „Mit Farming-Token“ bekommst du dafür (auch) einen Token des DEX, etwa AERO oder CAKE, der im Kurs schwankt. Unter
   den Range-Feldern steht an jeder Zeile, was es ist. Die Auswahl gibt es auch unter „ETFs, Aktien“ bei „Pools nach APR“.
