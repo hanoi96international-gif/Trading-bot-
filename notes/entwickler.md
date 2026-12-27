@@ -275,7 +275,7 @@ an Mainnet als echte Besitzer simuliert (nichts gesendet).
 
 Neu in 2.3.0 (noch nicht released, Stand 27.12.2026; Pools): `scripts/pool-verzeichnis.ts` stellt das Verzeichnis der Pools zusammen (GitHub Action `pool-verzeichnis.yml`, alle drei Stunden, Zweig `pool-daten`, ein einziger Commit; der eigene Stand `zustand.json` liegt daneben):
 jeder Token auf Fonds, Aktien und Metalle bei DexScreener und GeckoTerminal, die Factorys jedes DEX (`poolOf` für jede Gebührenstufe), die Logs der Chains (`pool-logs.ts`) und die übliche Liste der App (`finder-list.ts`). Jeder
-Pool wird auf seiner Chain nachgesehen (`pool-verify.ts`: DEX an der Factory, Gebühr, Anteil der Positionen, Hook gemessen), die Zahlen kommen von DexScreener (`pool-numbers.ts`: Umsatz und TVL der letzten 24 Stunden).
+Pool wird auf seiner Chain nachgesehen (`pool-verify.ts`: DEX an der Factory, Gebühr, Anteil der Positionen, Hook gemessen), der Umsatz kommt von DexScreener, das Geld im Pool bei zwei bekannten Token von der Chain (`pool-numbers.ts`: `withHeld`).
 `pool-directory.ts`: Aufbau der Datei (`packDirectory`/`readDirectory`, alles Fremde geprüft gelesen) und was die App daraus macht (`directoryEntry`; `otherEntry` für Pools, die der Bot nicht verwalten kann, mit Grund `Refusal`,
 Texte in `refusal-text.ts`). `pool-listing.ts` (`PoolListing`) holt die Datei höchstens alle 30 Minuten und gilt bis zwei Tage; fehlt sie, zeigt der Finder, was die anderen Quellen nennen.
 `learned-tokens.ts`: Token bekannter Emittenten, die erst nach dem Bau der App einen Pool bekamen. `scripts/neue-token.ts` sucht sie bei jedem Lauf (CoinGeckos ganze Liste über `issuerOfCoin` in `rwa-namen.mjs`, Robinhoods Factory,
@@ -296,6 +296,7 @@ seinen Termin.
 Neu in 2.3.0 (Steuer): `tax-hint.ts` (`saleHint`, `losses`) rechnet auf `openLots` (`tax.ts`: was noch gehalten wird, zuerst gekauft zuerst); `TaxView.saleNote` steht beim Tauschen (EVM und Solana) und bei „Sparplan verkaufen“,
 `yearEnd` im Dezember in der Steuer-Übersicht. Nicht für Dollar, Euro und Fonds-Token (`yearCounts`).
 Neu in 2.3.0 (Zeichnen): Die Signatur einer Seite enthält nur, was man sieht; der App-Test zählt am Ende je Seite, wie oft sie sich unberührt neu zeichnet.
+`RangeReader.notify` zeichnet erst wieder, wenn fünfmal so viel Zeit vergangen ist, wie das letzte Zeichnen samt Anordnen und Malen brauchte (`whenPainted`; bei 211 Pools 400 ms je Bild, davon 300 nach `onChange`).
 Tests dazu: `pool-directory`, `learned-tokens`, `pool-lookup`, `pool-check`, `park`, `bot-runner`, `solana-orders`, `tax-hint`; im App-Test das Verzeichnis (`test/fixtures/pool-verzeichnis.json`, ein Ausschnitt des echten).
 
 Neu in 2.2.0 (Browser): `BrowserPane` zeigt mehrere Tabs, jeder eine eigene WebView (`BrowserTab`; wer lange nicht dran war, schläft: Adresse und Verlauf bleiben, die WebView geht). `hide` legt den Browser hinter die App

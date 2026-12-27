@@ -22,8 +22,6 @@ export interface PoolNumbers {
   knownUsd: number;
   /** What each token costs in this pool, in dollars, by address. */
   prices?: ReadonlyMap<string, number>;
-  /** The money is the chain's, with the price the pool itself names (PoolPurse). */
-  held?: boolean;
   volumeUsd1d: number;
   /** Trading of the last 6 hours over the day's average. */
   recent?: number;
@@ -74,12 +72,18 @@ export function screenedPool(chainId: string, raw: unknown): NamedPool | undefin
 /**
  * DexScreener's numbers of a pool with the money that lies in it on the chain, where the two are apart: it adds up
  * deposits and withdrawals and loses count where the owner takes everything out and puts it back every hour
- * (27.12.2026: 323 $ for the pool of GMEc on Aero, which held 210,203 $; so with four more of Coinbase's stocks).
+ * (27.12.2026: 323 $ for the pool of GMEc on Aero, which held 210,203 $; 423 thousand for USDC/cbZEC, which held 1.63
+ * million). `amounts`: how much of each token lies in the pool (PoolPurse.amounts), here at DexScreener's prices.
  */
-export function withHeld(named: PoolNumbers, onChain: PoolNumbers | undefined): PoolNumbers {
-  if (!onChain?.held || (onChain.tvlUsd < named.tvlUsd * APART && named.tvlUsd < onChain.tvlUsd * APART)) return named;
-  return { ...named, tvlUsd: onChain.tvlUsd, knownUsd: onChain.knownUsd };
+export function withHeld(chainId: string, named: PoolNumbers, amounts: ReadonlyMap<string, number>): PoolNumbers {
+  const worth = [...amounts].map(([token, amount]) => ({ token, usd: amount * (named.prices?.get(token) ?? NaN) }));
+  const sum = (list: typeof worth) => list.reduce((total, { usd }) => total + usd, 0);
+  const tvlUsd = sum(worth);
+  // (no price, or nothing in the pool's own contract: some DEXes keep the tokens elsewhere)
+  if (!(tvlUsd > 0) || (tvlUsd < named.tvlUsd * APART && named.tvlUsd < tvlUsd * APART)) return named;
+  return { ...named, tvlUsd, knownUsd: sum(worth.filter(({ token }) => trustedToken(chainId, token))) };
 }
+/** (what the positions have not collected yet lies in the contract too) */
 const APART = 1.5;
 
 /** A token may cost this many times more or less in a pool than elsewhere (nobody traded in some for days). */

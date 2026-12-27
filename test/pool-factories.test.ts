@@ -49,7 +49,8 @@ test('the chain says what lies in a pool nobody trades in', async () => {
     assert.ok(Math.abs(numbers.tvlUsd - (54_380.7 + 71.2416 * PRICE)) < 5, String(numbers.tvlUsd));
     assert.equal(numbers.knownUsd, numbers.tvlUsd, 'beide Token sind bekannt');
     assert.deepEqual([numbers.volumeUsd1d, numbers.symbols.get(WSPYX), numbers.symbols.get(USDC)], [0, 'wSPYx', 'USDC']);
-    assert.equal(numbers.held, true, 'mit eigenem Preis gelesen');
+    assert.deepEqual([...(await purse.amounts(POOL, [WSPYX, USDC]))].map(([token, amount]) => [token, Math.round(amount * 100) / 100]), [[WSPYX, 71.24], [USDC, 54_380.72]]);
+    await assert.rejects(purse.amounts(MUTE, [WSPYX, USDC]));
     assert.equal(await purse.look(EMPTY, [WSPYX, USDC]), undefined);
     await assert.rejects(purse.look(MUTE, [WSPYX, USDC]), 'keine Antwort ist nicht „leer“');
   }

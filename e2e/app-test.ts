@@ -4258,7 +4258,8 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   assert.ok(Math.abs(wethDiff) * 3000 < 2, `WETH der Wallet kaum verändert (Rest < 1 %): ${wethDiff}`);
   assert.equal(await authCount('Position anlegen'), 1, 'neue Position mit Fingerabdruck/PIN');
   await gotoTab('Übersicht');
-  await until('Position im Wallet-Verlauf', async () => (await page.locator('.recent-card .wallet-tx').first().innerText().catch(() => '')).includes(`Position #${createdId} WETH/USDC angelegt`), 30);
+  // (the money paid in above may be noticed after it, and then stands on top)
+  await until('Position im Wallet-Verlauf', async () => (await page.locator('.recent-card .wallet-tx', { hasText: `Position #${createdId} WETH/USDC angelegt` }).count()) === 1, 30);
   // its record begins with what it took out of the wallet, so opening it shows as the small loss it is
   const record = JSON.parse((await storage())[`position/${(created as { id: string }).id}`]!).stats as Stats;
   const ethPrice = 1.0001 ** ((await tick()) * (BigInt(await token0.getAddress()) === BigInt(wethAddress) ? 1 : -1)) * 1e12;

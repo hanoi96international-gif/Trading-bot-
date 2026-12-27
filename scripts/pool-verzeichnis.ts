@@ -12,7 +12,7 @@ import { type LearnedToken, learnTokens, learnedTokens } from '../src/learned-to
 import { type DirectoryPool, type OtherPool, type PoolDirectory, packDirectory, readDirectory } from '../src/pool-directory.ts';
 import { GECKO_POOLS, PoolPurse, factoryPools, geckoPoolsPath, partnersOn, readGeckoPools } from '../src/pool-factories.ts';
 import { DEXSCREENER_API, DEXSCREENER_CHAINS, GECKO_API } from '../src/pool-sources.ts';
-import { KNOWN_POOL_USD, LEAST_POOL_USD, type PoolNumbers, fairlyPriced, listedPool, loneToken, screenedPool, withHeld } from '../src/pool-numbers.ts';
+import { KNOWN_POOL_USD, LEAST_POOL_USD, type PoolNumbers, fairlyPriced, listedPool, screenedPool, withHeld } from '../src/pool-numbers.ts';
 import { type Refusal, PoolVerifier, type VerifiedPool, guessV4Key } from '../src/pool-verify.ts';
 import type { FinderPool } from '../src/pools.ts';
 import { knownWeth } from '../src/prices.ts';
@@ -374,11 +374,11 @@ await each(calls, 8, async ({ chainId, part }) => {
 });
 say(`Zahlen: ${calls.length} Abfragen, ${quiet} ohne Antwort`);
 
-// 7. what no source has numbers of: the chain says what lies in it, GeckoTerminal what was traded. Of the other pools
-// of two known tokens the chain is asked too: DexScreener's money is wrong for some (withHeld)
+// 7. what no source has numbers of: the chain says what lies in it, GeckoTerminal what was traded. Of the others
+// the chain is asked too: DexScreener's money is wrong for some (withHeld)
 {
   const ofChain = new Map<string, Found[]>();
-  for (const entry of found.values()) if (entry.fund && entry.tokens && (!entry.numbers || (entry.address.length === 42 && !loneToken(entry.chainId, entry.tokens)))) ofChain.set(entry.chainId, [...(ofChain.get(entry.chainId) ?? []), entry]);
+  for (const entry of found.values()) if (entry.tokens && (entry.numbers ? entry.address.length === 42 : entry.fund)) ofChain.set(entry.chainId, [...(ofChain.get(entry.chainId) ?? []), entry]);
   const wanted = new Map<string, Found[]>();
   let [money, corrected] = [0, 0];
   const mute: string[] = [];
@@ -394,14 +394,13 @@ say(`Zahlen: ${calls.length} Abfragen, ${quiet} ohne Antwort`);
           return;
         }
         const [a, b] = entry.tokens!;
-        const held = await purse.look(entry.address, funds.has(`${chainId}:${a}`) ? [a, b] : [b, a]);
         if (entry.numbers) {
-          const now = withHeld(entry.numbers, held);
-          if (now !== entry.numbers) corrected++;
-          entry.numbers = now;
+          const held = withHeld(chainId, entry.numbers, await purse.amounts(entry.address, [a, b]));
+          if (held !== entry.numbers) corrected++;
+          entry.numbers = held;
           return;
         }
-        entry.numbers = held;
+        entry.numbers = await purse.look(entry.address, funds.has(`${chainId}:${a}`) ? [a, b] : [b, a]);
         if ((entry.numbers?.tvlUsd ?? 0) < LEAST_POOL_USD) return;
         money++;
         ask.push(entry);

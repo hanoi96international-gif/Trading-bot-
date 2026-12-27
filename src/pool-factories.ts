@@ -117,6 +117,15 @@ export class PoolPurse {
     return 0;
   }
 
+  /** How much of each token lies in a pool, by address in lower case; throws where the chain does not answer. */
+  async amounts(pool: string, tokens: readonly [string, string]): Promise<Map<string, number>> {
+    const read = tokens.map(async (token): Promise<[string, number]> => {
+      const [held, { decimals }] = await Promise.all([new Contract(token, TOKEN, this.provider).balanceOf!(pool) as Promise<bigint>, this.token(token)]);
+      return [token.toLowerCase(), Number(held) / 10 ** decimals];
+    });
+    return new Map(await Promise.all(read));
+  }
+
   /**
    * The money in a pool, without its trading (nobody named any): `tokens` is a token and its partner. Where the partner
    * has no price (SPYB against a coin nobody lists) the token's own counts. Undefined for an empty pool or one without
@@ -142,7 +151,6 @@ export class PoolPurse {
       tvlUsd: partnerUsd + ownUsd,
       knownUsd: (trustedToken(this.chainId, tokens[1]) ? partnerUsd : 0) + (trustedToken(this.chainId, tokens[0]) ? ownUsd : 0),
       prices: new Map([[tokens[0].toLowerCase(), market ?? inPool], [tokens[1].toLowerCase(), usd]]),
-      ...(rate > 0 ? { held: true } : {}),
       volumeUsd1d: 0,
       gecko: true,
     };

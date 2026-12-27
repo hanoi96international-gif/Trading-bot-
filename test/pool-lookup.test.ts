@@ -82,15 +82,17 @@ test('a pool of a stock and a coin nobody knows counts only at the price of the 
   assert.match(pasted.looked.of(WSPYX).note!, /nur Pools gegen Token, die niemand kennt/);
 });
 
-test('the chain has the last word on the money in a pool, DexScreener on its trading', () => {
+test('the chain has the last word on the money in a pool, DexScreener on its trading and the prices', () => {
   // (GMEc/USDC on Aero, 27.12.2026: 323 $ at DexScreener, 210,203 $ in the pool)
-  const named = screenedPool('57073', pair(POOL, { liquidity: { usd: 323, base: 0.2, quote: 160 }, volume: { h24: 300 } }))!.numbers;
-  const chain = { symbols: new Map(), tvlUsd: 210_203, knownUsd: 210_203, volumeUsd1d: 0, held: true };
-  const both = withHeld(named, chain);
-  assert.deepEqual([both.tvlUsd, both.knownUsd, both.volumeUsd1d, both.symbols], [210_203, 210_203, 300, named.symbols]);
-  assert.equal(withHeld({ ...named, tvlUsd: 500_000 }, chain).tvlUsd, 210_203, 'auch, wenn weniger darin liegt');
-  // about the same, no price of its own (Uniswap V2) or no answer: as named
-  for (const other of [{ ...chain, tvlUsd: 400 }, { ...chain, held: undefined }, undefined]) assert.equal(withHeld(named, other), named);
+  const { numbers: named, tokens } = screenedPool('57073', pair(POOL, { liquidity: { usd: 323, base: 0.2, quote: 160 }, volume: { h24: 300 }, priceUsd: '800', priceNative: '800' } ))!;
+  const held = withHeld('57073', named, new Map([[tokens[0], 150], [tokens[1], 90_000]]));
+  assert.deepEqual([held.tvlUsd, held.knownUsd, held.volumeUsd1d, held.symbols], [210_000, 210_000, 300, named.symbols]);
+  assert.equal(withHeld('57073', { ...named, tvlUsd: 500_000 }, new Map([[tokens[0], 150], [tokens[1], 90_000]])).tvlUsd, 210_000, 'auch, wenn weniger darin liegt');
+  // about the same, nothing in the pool's own contract, no price: as named
+  assert.equal(withHeld('57073', named, new Map([[tokens[0], 0.25], [tokens[1], 180]])), named);
+  assert.equal(withHeld('57073', named, new Map([[tokens[0], 0], [tokens[1], 0]])), named);
+  const unpriced = { ...named, prices: undefined };
+  assert.equal(withHeld('57073', unpriced, new Map([[tokens[0], 150], [tokens[1], 90_000]])), unpriced);
 });
 
 test('lookup: a pasted pool joins the list, or the user hears why the bot cannot manage it', async () => {
