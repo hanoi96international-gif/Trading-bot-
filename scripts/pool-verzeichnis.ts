@@ -12,7 +12,7 @@ import { type LearnedToken, learnTokens, learnedTokens } from '../src/learned-to
 import { type DirectoryPool, type OtherPool, type PoolDirectory, packDirectory, readDirectory } from '../src/pool-directory.ts';
 import { GECKO_POOLS, PoolPurse, factoryPools, geckoPoolsPath, partnersOn, readGeckoPools } from '../src/pool-factories.ts';
 import { DEXSCREENER_API, DEXSCREENER_CHAINS, GECKO_API } from '../src/pool-sources.ts';
-import { KNOWN_POOL_USD, LEAST_POOL_USD, type PoolNumbers, listedPool, screenedPool } from '../src/pool-numbers.ts';
+import { KNOWN_POOL_USD, LEAST_POOL_USD, type PoolNumbers, fairlyPriced, listedPool, screenedPool } from '../src/pool-numbers.ts';
 import { type Refusal, PoolVerifier, type VerifiedPool, guessV4Key } from '../src/pool-verify.ts';
 import type { FinderPool } from '../src/pools.ts';
 import { knownWeth } from '../src/prices.ts';
@@ -23,7 +23,7 @@ import { finderList, providerOf as nodeOf, usdOf } from './finder-list.ts';
 import { newTokens } from './neue-token.ts';
 import { type PastNode, keyFromPast, pastNodesOf } from './pool-keys.ts';
 import { type Reach, poolsFromLogs, widestSpan } from './pool-logs.ts';
-import { type SolanaCatalogPool, solanaPools } from './solana-pools.ts';
+import { SOLANA_PARTNERS, type SolanaCatalogPool, solanaPools } from './solana-pools.ts';
 
 const [out = 'dist/pool-daten', last] = process.argv.slice(2);
 mkdirSync(out, { recursive: true });
@@ -285,20 +285,20 @@ async function askGecko(): Promise<void> {
       try {
         const raw = await gecko.json(`${GECKO_API}/networks/${GECKO[token.chainId]}/tokens/${token.address}/pools?page=${page}`);
         geckoPages++;
+        const numbers = readGeckoPools(token.chainId, raw);
         for (const pool of (raw?.data ?? []) as any[]) {
           const tokens = [pool.relationships?.base_token?.data?.id, pool.relationships?.quote_token?.data?.id].map((id) => lower(String(id ?? '').split('_').pop())) as [string, string];
           const [chainId, address, tvlUsd] = [token.chainId, lower(pool.attributes?.address), number(pool.attributes?.reserve_in_usd)];
           if (!address || tvlUsd < LEAST_POOL_USD || !tokens[0] || !tokens[1]) continue;
           if (!found.has(`${chainId}:${address}`)) geckoNew++;
-          const names = String(pool.attributes?.name ?? '').split(' / ');
-          const created = Date.parse(pool.attributes?.pool_created_at ?? '');
+          const own = numbers.get(address);
           add({
             chainId,
             address,
             fund: true,
             tokens,
             // DexScreener's numbers are asked for below where it knows the chain
-            ...(DEXSCREENER_CHAINS[chainId] ? {} : { numbers: { symbols: new Map([[tokens[0], names[0] ?? ''], [tokens[1], (names[1] ?? '').replace(/\s+[\d.]+%$/, '')]]), tvlUsd, knownUsd: tokens.some((side) => trustedToken(chainId, side)) ? tvlUsd : 0, volumeUsd1d: number(pool.attributes?.volume_usd?.h24), gecko: true, ...(created ? { createdAt: created } : {}) } }),
+            ...(DEXSCREENER_CHAINS[chainId] || !own ? {} : { numbers: own }),
           });
         }
       } catch {
@@ -516,9 +516,19 @@ const note = (reason: string, usd: number) => {
   entry.usd += usd;
 };
 let fundPools = 0;
+/** What a token costs elsewhere: in its largest pool of two tokens the app knows (fairlyPriced). */
+const market = new Map<string, { usd: number; tvlUsd: number }>();
+for (const { chainId, tokens, numbers } of found.values()) {
+  if (!numbers?.prices || !tokens?.every((token) => trustedToken(chainId, token))) continue;
+  for (const [token, usd] of numbers.prices) if (numbers.tvlUsd > (market.get(`${chainId}:${token}`)?.tvlUsd ?? 0)) market.set(`${chainId}:${token}`, { usd, tvlUsd: numbers.tvlUsd });
+}
 for (const [key, { chainId, address, fund, tokens, numbers }] of large) {
   const { pool, refused = 'stumm' } = state.checked[key] ?? { refused: 'stumm' as const };
   const usd = numbers!.tvlUsd;
+  if (fund && tokens && !fairlyPriced(chainId, { tokens, numbers: numbers! }, (token) => market.get(`${chainId}:${token}`)?.usd)) {
+    note('Kurs nur aus diesem Pool', usd);
+    continue;
+  }
   if (!pool) {
     if (!fund) continue;
     note(refused, usd);
@@ -546,10 +556,9 @@ for (const [key, { chainId, address, fund, tokens, numbers }] of large) {
 for (const key of Object.keys(state.days)) if (!found.has(key)) delete state.days[key];
 
 // Solana: which pools there are; the app asks DexScreener for their numbers
-const PARTNERS = ['So11111111111111111111111111111111111111112', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB', '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH', '2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo', 'USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB', 'HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr', 'cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij', 'J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn'];
 const mints = [...new Set([...RWA_TOKENS.map((token) => token.solana?.address), ...SOLANA_STOCKS.map((row) => row[0]), ...learnedTokens().flatMap((token) => (token.chainId === RWA_SOLANA ? [token.address] : []))].filter((mint): mint is string => mint !== undefined))];
 try {
-  state.solana = await solanaPools(mints, new Set([...PARTNERS, ...mints]), LEAST_POOL_USD, (_name, url) => screener.json(url));
+  state.solana = await solanaPools(mints, new Set([...SOLANA_PARTNERS, ...mints]), LEAST_POOL_USD, (_name, url) => screener.json(url));
 } catch (error) {
   say(`Solana: ${(error as Error).message.slice(0, 160)}`);
 }

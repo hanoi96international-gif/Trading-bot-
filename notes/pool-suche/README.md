@@ -38,7 +38,12 @@ mindestens 500 $ auf der Gegenseite (Robinhood 25, X Layer 18, BNB 14, Base 12, 
 - **Gegenstücke:** Gefragt wird jeder Token gegen alle Dollar-Token, die die App auf der Chain kennt, ihre eigene Münze, die gängigen Coins und was im letzten Lauf oft Gegenstück war (`partnersOn`). Zuerst fehlte USDT auf BNB Chain, und
   mit ihm SQQQon und viele andere: Die Liste stammte aus den Pools, die schon bekannt waren.
 - **Ein stummer Knoten hieß „kein Pool“:** `poolsOfPair` schluckte jeden Fehler. Jetzt wirft es, das Paar wird nach 5, 20 und 45 Sekunden noch einmal gefragt, und was dann noch schweigt, steht als Zahl im Protokoll.
-- **Ein Teil der Pools blieb bisher ohne Lauf:** Die ersten beiden Probeläufe auf GitHub (27.12.2026, 2.987 und 2.997 Pools, davon 998 und 1.008 mit Fonds, Aktie oder Metall) hatten noch die kurze Liste der Gegenstücke.
+- **Erster ganzer Lauf mit der langen Liste der Gegenstücke** (27.12.2026 nachmittags, in der Sandbox, 42 Minuten): 3.251 Pools, davon 1.065 mit Fonds, Aktie oder Metall. Gegen das Verzeichnis vom Morgen 206 Pools mit Fonds, Aktie oder Metall mehr: XAUt/USDT auf Ethereum
+  (1,9 und 1,4 Mio. $), wTSLAx, wNVDAx und wSPCXx auf X Layer (je 1,3 bis 1,4 Mio. $), GOOGLB/USDT auf BNB Chain (850 Tsd. $). Die Probeläufe auf GitHub vorher (2.987 und 2.997 Pools) hatten noch die kurze Liste.
+- **99 Pools antwortete der Knoten beim Nachsehen nicht,** darunter GMEc und UBERc auf Base (je 210 Tsd. $): Sie fehlten in diesem Lauf. Seitdem fragt das Programm stumme Pools zweimal nach, langsamer, und nennt sie im Protokoll je Chain.
+- **Wessen Gegenstück keinen Kurs hat,** zählt jetzt nach dem Fonds darin (SPYB gegen einen Coin ohne Kurs, 481 Tsd. $, fiel sonst weg, sobald einen Tag niemand handelte).
+- **Pools mit erfundenem Preis:** 47 Aktien von Coinbase hatten nur einen Pool gegen einen Token, den niemand kennt („VV“): 0,12 Aktien gegen 7.000 VV, angeblich 7.677 $. Das Verzeichnis hätte sie als „neu, handelbar“ gemeldet. Kennt die App nur einen der beiden Token, muss er im Pool
+  etwa so viel kosten wie anderswo (`fairlyPriced`, höchstens Faktor 2), sonst zählt der Pool nicht; ein neuer Token braucht einen Pool gegen einen bekannten (`poolSide` in `screener.ts`, dieselbe Regel wie für Kurse).
 
 ## Wo es weiter blind ist
 

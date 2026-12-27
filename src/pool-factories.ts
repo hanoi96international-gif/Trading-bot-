@@ -118,14 +118,15 @@ export class PoolPurse {
   }
 
   /**
-   * The money in a pool, without its trading (nobody named any): `tokens` is a token and its partner. Undefined for an
-   * empty pool or one whose partner has no price; throws where the chain does not answer.
+   * The money in a pool, without its trading (nobody named any): `tokens` is a token and its partner. Where the partner
+   * has no price (SPYB against a coin nobody lists) the token's own counts. Undefined for an empty pool or one without
+   * any price; throws where the chain does not answer.
    */
   async look(pool: string, tokens: readonly [string, string]): Promise<PoolNumbers | undefined> {
     const [held, paired] = (await Promise.all(tokens.map((token) => new Contract(token, TOKEN, this.provider).balanceOf!(pool)))) as [bigint, bigint];
     if (!held && !paired) return undefined;
     const usd = await this.price(tokens[1]);
-    if (!usd) return undefined;
+    if (!usd) return (await this.price(tokens[0])) ? this.look(pool, [tokens[1], tokens[0]]) : undefined;
     const [own, partner, rate] = await Promise.all([this.token(tokens[0]), this.token(tokens[1]), this.rate(pool)]);
     const partnerUsd = (Number(paired) / 10 ** partner.decimals) * usd;
     // the token at the price of the pool itself, or of the market where that is less: a pool with next to nothing on the
@@ -140,6 +141,7 @@ export class PoolPurse {
       symbols: new Map([[tokens[0].toLowerCase(), own.symbol], [tokens[1].toLowerCase(), partner.symbol]]),
       tvlUsd: partnerUsd + ownUsd,
       knownUsd: (trustedToken(this.chainId, tokens[1]) ? partnerUsd : 0) + (trustedToken(this.chainId, tokens[0]) ? ownUsd : 0),
+      prices: new Map([[tokens[0].toLowerCase(), market ?? inPool], [tokens[1].toLowerCase(), usd]]),
       volumeUsd1d: 0,
       gecko: true,
     };
@@ -168,10 +170,12 @@ export function readGeckoPools(chainId: string, raw: unknown): Map<string, PoolN
     if (!address || !tokens[0] || !tokens[1] || !(tvlUsd >= 0)) continue;
     const names = String(at!.name ?? '').split(' / ');
     const created = Date.parse(at!.pool_created_at ?? '');
+    const prices = [at!.base_token_price_usd, at!.quote_token_price_usd].map(Number) as [number, number];
     pools.set(address, {
       symbols: new Map([[tokens[0], names[0] ?? ''], [tokens[1], (names[1] ?? '').replace(/\s+[\d.]+%$/, '')]]),
       tvlUsd,
       knownUsd: tokens.some((token) => trustedToken(chainId, token)) ? tvlUsd : 0,
+      ...(prices[0] > 0 && prices[1] > 0 ? { prices: new Map([[tokens[0], prices[0]], [tokens[1], prices[1]]]) } : {}),
       volumeUsd1d: volumeUsd1d >= 0 ? volumeUsd1d : 0,
       gecko: true,
       ...(created ? { createdAt: created } : {}),

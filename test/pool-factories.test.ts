@@ -62,6 +62,14 @@ test('a pool cannot make itself rich with a price of its own', async () => {
   assert.equal(await new PoolPurse(odd, MANTLE, async () => undefined).look(POOL, [WSPYX, USDC]), undefined);
 });
 
+test('a pool whose partner nobody prices counts by the fund in it', async () => {
+  const unpriced = (await new PoolPurse(chain(), MANTLE, async (token) => (token === WSPYX ? 765 : undefined)).look(POOL, [WSPYX, USDC]))!;
+  const usual = (await new PoolPurse(chain(), MANTLE, async (token) => (token === USDC ? 1 : 765)).look(POOL, [WSPYX, USDC]))!;
+  // the fund's side counts, the other at most as much as it
+  assert.ok(unpriced.tvlUsd > 50_000 && unpriced.tvlUsd <= 2 * 72 * 765, String(unpriced.tvlUsd));
+  assert.ok(unpriced.knownUsd > 50_000 && unpriced.tvlUsd < usual.tvlUsd * 1.1);
+});
+
 test('partners: the dollars and the own coin of every chain with funds, also where no source names a pool', () => {
   for (const chainId of ['1', '56', '8453', '4663', '196', '5000', '57073', '999']) {
     const partners = partnersOn(chainId);

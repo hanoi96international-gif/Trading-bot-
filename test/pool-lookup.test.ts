@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fundWords, fundsMeant, trustedToken } from '../src/fund-tokens.ts';
-import { PoolLookup } from '../src/app/pool-lookup.ts';
+import { type LookupChains, PoolLookup } from '../src/app/pool-lookup.ts';
+import { fairlyPriced, screenedPool } from '../src/pool-numbers.ts';
 import type { PoolVerifier, Verdict } from '../src/pool-verify.ts';
 import { type FinderPool, earnsText, paysRewards, rankPools } from '../src/pools.ts';
 
@@ -21,7 +22,7 @@ const pair = (address: string, more: Record<string, unknown> = {}) => ({
   ...more,
 });
 
-function lookup(answers: (url: string) => unknown, verdict: (address: string) => Verdict = (address) => ({ pool: { chainId: '57073', address, dex: 'uniswap-v3', fee: 500, share: 0.75, tokens: [USDG, WSPYX] } })) {
+function lookup(answers: (url: string) => unknown, verdict: (address: string) => Verdict = (address) => ({ pool: { chainId: '57073', address, dex: 'uniswap-v3', fee: 500, share: 0.75, tokens: [USDG, WSPYX] } }), chains?: LookupChains) {
   const calls: string[] = [];
   const checked: string[] = [];
   const list = new Map<string, FinderPool>();
@@ -36,6 +37,7 @@ function lookup(answers: (url: string) => unknown, verdict: (address: string) =>
     { verify: async (_chain: string, address: string) => (checked.push(address), verdict(address)) } as unknown as PoolVerifier,
     { has: (chainId, address) => list.has(`${chainId}:${address}`), add: (pools) => pools.forEach((pool) => list.set(pool.id, pool)) },
     () => undefined,
+    chains,
   );
   return { looked, calls, checked, list };
 }
@@ -60,6 +62,24 @@ test('lookup: a copy of a fund with worthless money in it does not join', async 
   const { looked, checked } = lookup(() => [pair(POOL, { quoteToken: { address: FAKE, symbol: 'USDG' }, liquidity: { usd: 900_000, base: 0.1 } })]);
   await looked.ofTokens([{ chainId: '57073', address: WSPYX }]);
   assert.deepEqual(checked, []);
+});
+
+test('a pool of a stock and a coin nobody knows counts only at the price of the market', async () => {
+  // (as on 27.12.2026: 0.12 of a share of Boeing against 7,000 "VV", "7,677 $")
+  const junk = pair(POOL, { quoteToken: { address: FAKE, symbol: 'VV' }, priceUsd: '5570', priceNative: '6000', liquidity: { usd: 7_677, base: 0.1214, quote: 7_000 } });
+  const honest = pair(POOL, { quoteToken: { address: FAKE, symbol: 'CAT' }, priceUsd: '700', priceNative: '6000', liquidity: { usd: 20_000, base: 14, quote: 90_000 } });
+  const fair = (raw: unknown, usd?: number) => fairlyPriced('57073', screenedPool('57073', raw)!, () => usd);
+  assert.deepEqual([fair(junk, 690), fair(junk), fair(honest, 690), fair(honest)], [false, false, true, false]);
+  // both tokens known: nothing to compare
+  assert.equal(fair(pair(POOL)), true);
+  const chains = { provider: () => assert.fail('nicht gefragt'), usd: async () => 690, listed: () => true } as unknown as LookupChains;
+  for (const [raw, joined] of [[junk, 0], [honest, 1]] as const) {
+    const { looked } = lookup((url) => (url.includes('/search') ? { pairs: [raw] } : [raw]), (address) => ({ pool: { chainId: '57073', address, dex: 'uniswap-v3', fee: 500, share: 0.75, tokens: [FAKE, WSPYX] } }), chains);
+    assert.equal(await looked.ofTokens([{ chainId: '57073', address: WSPYX }]), joined);
+  }
+  const pasted = lookup(() => ({ pairs: [junk] }), undefined, chains);
+  await pasted.looked.search(WSPYX);
+  assert.match(pasted.looked.of(WSPYX).note!, /nur Pools gegen Token, die niemand kennt/);
 });
 
 test('lookup: a pasted pool joins the list, or the user hears why the bot cannot manage it', async () => {

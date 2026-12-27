@@ -9,7 +9,7 @@ import { CHAINS } from '../chains.ts';
 import { type FundAddress, fundsMeant } from '../fund-tokens.ts';
 import { type DirectoryPool, directoryEntry } from '../pool-directory.ts';
 import { GECKO_POOLS, PoolPurse, factoryPools, geckoPoolsPath, partnersOn, readGeckoPools } from '../pool-factories.ts';
-import { KNOWN_POOL_USD, LEAST_POOL_USD, type NamedPool, listedPool, screenedPool } from '../pool-numbers.ts';
+import { KNOWN_POOL_USD, LEAST_POOL_USD, type NamedPool, fairlyPriced, listedPool, loneToken, screenedPool } from '../pool-numbers.ts';
 import { DEXSCREENER_API, DEXSCREENER_CHAINS, GECKO_API } from '../pool-sources.ts';
 import { PoolVerifier, type Refusal } from '../pool-verify.ts';
 import type { FinderPool } from '../pools.ts';
@@ -113,7 +113,7 @@ export class PoolLookup {
       }),
     );
     // of tokens nobody knows only what the user pastes: a copy of a fund has its name, never its address
-    const known = named.flat().filter(([, { numbers }]) => numbers.knownUsd >= KNOWN_POOL_USD);
+    const known = await this.fair(named.flat().filter(([, { numbers }]) => numbers.knownUsd >= KNOWN_POOL_USD));
     const { added } = await this.check(known);
     return alone ? added + (await this.ofFactories(due, new Set(known.map(([chainId, pool]) => `${chainId}:${pool.address}`)))) : added;
   }
@@ -125,10 +125,29 @@ export class PoolLookup {
         const own = tokens.filter((token) => token.chainId === chainId).map(({ address }) => address.toLowerCase());
         const { pools } = await factoryPools(this.verifier, chainId, own, partnersOn(chainId, [], 8), 12);
         const fresh = [...pools].filter(([address]) => !known.has(`${chainId}:${address}`) && !this.list.has(chainId, address));
-        return (await this.check((await this.looked(chainId, fresh)).filter(([, { numbers }]) => numbers.knownUsd >= KNOWN_POOL_USD))).added;
+        return (await this.check(await this.fair((await this.looked(chainId, fresh)).filter(([, { numbers }]) => numbers.knownUsd >= KNOWN_POOL_USD)))).added;
       }).map((chain) => chain.catch(() => 0)),
     );
     return added.reduce((sum, count) => sum + count, 0);
+  }
+
+  /** Without the pools of a known token and one nobody knows where the known one costs far more or less than elsewhere. */
+  private async fair(pools: readonly [string, NamedPool][]): Promise<[string, NamedPool][]> {
+    const { chains } = this;
+    if (!chains) return [...pools];
+    const prices = new Map<string, Promise<number | undefined>>();
+    const priceOf = (chainId: string, token: string) => {
+      const key = `${chainId}:${token}`;
+      return prices.get(key) ?? prices.set(key, chains.usd(chainId, token).catch(() => undefined)).get(key)!;
+    };
+    const fair = await Promise.all(
+      pools.map(async ([chainId, pool]) => {
+        const lone = loneToken(chainId, pool.tokens);
+        const usd = lone && (await priceOf(chainId, lone));
+        return fairlyPriced(chainId, pool, () => usd || undefined);
+      }),
+    );
+    return pools.filter((_, index) => fair[index]);
   }
 
   /** The money in pools without numbers from the chain, their trading from GeckoTerminal; those with neither are left out. */
@@ -198,7 +217,9 @@ export class PoolLookup {
       return { added, ...(reason ? { note: `${names} auf ${chainName(chainId)} kann der Bot nicht verwalten. ${REFUSAL_TEXT[reason][0]}.` } : added ? {} : { note: `${names} auf ${chainName(chainId)} lässt sich gerade nicht einordnen.` }) };
     }
     // a token: its pools of all chains, whatever it is (the user asked for this very one)
-    const { added, refused } = await this.check(pairs);
+    const fair = await this.fair(pairs);
+    if (!fair.length) return { added: 0, note: 'Dieser Token hat nur Pools gegen Token, die niemand kennt, zu einem Preis, den es sonst nirgends gibt.' };
+    const { added, refused } = await this.check(fair);
     const waiting = pairs.some(([chainId, pool]) => this.list.has(chainId, pool.address));
     if (added || waiting) return { added };
     const reasons = [...new Set(refused.values())];

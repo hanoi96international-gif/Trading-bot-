@@ -21,6 +21,19 @@ export interface SolanaCatalogPool {
   transferBps?: [number, number];
 }
 
+/** SOL, the dollars and bitcoin: what funds and stocks are traded against there. */
+export const SOLANA_PARTNERS: readonly string[] = [
+  'So11111111111111111111111111111111111111112',
+  'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+  'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
+  '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH',
+  '2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo',
+  'USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB',
+  'HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr',
+  'cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij',
+  'J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn',
+];
+
 const RPC = 'https://solana-rpc.publicnode.com';
 const DEXES: Record<string, RegExp> = { raydium: /^CLMM$/, orca: /^wp$/i, meteora: /^DLMM/ };
 

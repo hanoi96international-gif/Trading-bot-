@@ -20,6 +20,8 @@ export interface PoolNumbers {
   tvlUsd: number;
   /** … of it in tokens the app knows. */
   knownUsd: number;
+  /** What each token costs in this pool, in dollars, by address. */
+  prices?: ReadonlyMap<string, number>;
   volumeUsd1d: number;
   /** Trading of the last 6 hours over the day's average. */
   recent?: number;
@@ -50,6 +52,7 @@ export function screenedPool(chainId: string, raw: unknown): NamedPool | undefin
   const baseUsd = Math.min(tvlUsd, number(pair.liquidity?.base) * number(pair.priceUsd));
   const volumeUsd1d = number(pair.volume?.h24);
   const createdAt = number(pair.pairCreatedAt);
+  const [first, inSecond] = [number(pair.priceUsd), number(pair.priceNative)];
   return {
     address,
     tokens: [base, quote],
@@ -57,12 +60,35 @@ export function screenedPool(chainId: string, raw: unknown): NamedPool | undefin
       symbols: new Map([[base, String(pair.baseToken.symbol ?? '')], [quote, String(pair.quoteToken.symbol ?? '')]]),
       tvlUsd,
       knownUsd: (trustedToken(chainId, base) ? baseUsd : 0) + (trustedToken(chainId, quote) ? tvlUsd - baseUsd : 0),
+      ...(first > 0 && inSecond > 0 ? { prices: new Map([[base, first], [quote, first / inSecond]]) } : {}),
       volumeUsd1d,
       ...(volumeUsd1d > 0 ? { recent: paceOf(number(pair.volume?.h6), volumeUsd1d) } : {}),
       ...(createdAt ? { createdAt } : {}),
       venue: venueName(pair.dexId, pair.labels),
     },
   };
+}
+
+/** A token may cost this many times more or less in a pool than elsewhere (nobody traded in some for days). */
+const FAIR_TIMES = 2;
+
+/**
+ * Whether the money in the pool is worth what its price says. Who makes a pool of a stock and a coin of his own names
+ * any price for the stock: on 27.12.2026 that was the only pool of 47 of Coinbase's stocks (0.12 of a share against 7,000
+ * of the coin, "7,677 $"). So where the app knows only one of the two tokens, it must cost there about what it costs
+ * elsewhere. `market`: the price of a token elsewhere, undefined where nobody names one.
+ */
+export function fairlyPriced(chainId: string, { tokens, numbers }: Pick<NamedPool, 'tokens' | 'numbers'>, market: (token: string) => number | undefined): boolean {
+  const lone = loneToken(chainId, tokens);
+  if (!lone) return true;
+  const [here, elsewhere] = [numbers.prices?.get(lone), market(lone)];
+  return Boolean(here && elsewhere && here < elsewhere * FAIR_TIMES && here > elsewhere / FAIR_TIMES);
+}
+
+/** The token the app knows, where it knows only one of the two. */
+export function loneToken(chainId: string, tokens: readonly string[]): string | undefined {
+  const known = tokens.filter((token) => trustedToken(chainId, token));
+  return known.length === 1 && tokens.length === 2 ? known[0] : undefined;
 }
 
 /** "Uniswap V2" of DexScreener's "uniswap" and ["v2"]; a DEX without a name goes by the address of its factory there. */
