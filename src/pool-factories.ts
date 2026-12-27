@@ -11,52 +11,68 @@ import { sqrtPriceX96ToNumber } from './math.ts';
 import { LEAST_POOL_USD, type PoolNumbers } from './pool-numbers.ts';
 import { GECKO_NETWORKS } from './pool-sources.ts';
 import type { PoolVerifier } from './pool-verify.ts';
-import { knownWeth } from './prices.ts';
+import { knownTokens, knownWeth } from './prices.ts';
+import { sleep } from './timers.ts';
 import { listedTokens } from './token-list.ts';
 import { keysForPair, poolIdOf } from './uniswap-v4.ts';
 
-/** The coins a fund is paired with on a chain: its dollars and its own coin, and those other pools there are made of. */
-export function partnersOn(chainId: string, seen: readonly string[] = [], most = 12): string[] {
+/**
+ * The coins a fund is paired with on a chain: its own coin and the dollars every wallet there knows, those other pools
+ * there are made of (`seen`, the most frequent first), more dollars of the list and a bitcoin.
+ */
+export function partnersOn(chainId: string, seen: readonly string[] = [], most = 16): string[] {
   const listed = listedTokens(chainId);
-  const dollars = listed.filter(({ kind }) => kind === 'stable').slice(0, 6);
+  const dollars = listed.filter(({ kind }) => kind === 'stable').slice(0, 5);
   const bitcoin = listed.filter(({ kind, symbol }) => kind === 'crypto' && /btc/i.test(symbol)).slice(0, 1);
-  const own = knownWeth(chainId);
-  const all = [...(own ? [own] : []), ...dollars.map(({ address }) => address), ...seen, ...bitcoin.map(({ address }) => address)];
+  // (the list alone will not do: it is in the order of the money in all pools, where USDT on BNB Chain and Ethereum is not
+  // among the first dollars)
+  const all = [...knownTokens(chainId), ...seen, ...[...dollars, ...bitcoin].map(({ address }) => address)];
   return [...new Set(all.map((address) => address.toLowerCase()))].slice(0, most);
 }
 
 export interface FactoryPools {
   /** By their address (Uniswap V4: the pool id): the tokens of the pool. */
   pools: Map<string, [string, string]>;
-  /** So many pairs got no answer. */
+  /** So many pairs got no answer, however often they were asked for. */
   silent: number;
 }
 
-/** Every pool of these tokens with these partners the DEXes of the app have on a chain, whatever lies in it. */
-export async function factoryPools(verifier: PoolVerifier, chainId: string, tokens: readonly string[], partners: readonly string[], atOnce = 40): Promise<FactoryPools> {
+/**
+ * Every pool of these tokens with these partners the DEXes of the app have on a chain, whatever lies in it. Pairs the
+ * node did not answer for are asked for again after each of the `waits` (ms), fewer at a time.
+ */
+export async function factoryPools(verifier: PoolVerifier, chainId: string, tokens: readonly string[], partners: readonly string[], atOnce = 40, waits: readonly number[] = [1_500]): Promise<FactoryPools> {
   const pairs = new Map<string, [string, string]>();
   for (const a of tokens) for (const b of partners) if (a !== b) pairs.set([a, b].sort().join(), [a, b]);
-  const list = [...pairs.values()];
   const pools: FactoryPools['pools'] = new Map();
   const v4 = verifier.v4On(chainId);
   const wrapped = knownWeth(chainId);
-  let silent = 0;
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(atOnce, list.length) }, async () => {
-      while (next < list.length) {
-        const pair = list[next++]!;
-        try {
-          const keys = v4 ? keysForPair(pair[0], pair[1], wrapped).map((key) => poolIdOf(key).toLowerCase()) : [];
-          const [found, held] = await Promise.all([verifier.poolsOfPair(chainId, pair[0], pair[1]), Promise.all(keys.map(async (id) => ((await v4!.stateView.getLiquidity!(id)) as bigint) > 0n))]);
-          for (const address of [...found, ...keys.filter((_, at) => held[at])]) pools.set(address, pair);
-        } catch {
-          silent++;
+  const ask = async (list: readonly [string, string][], many: number): Promise<[string, string][]> => {
+    const mute: [string, string][] = [];
+    let next = 0;
+    await Promise.all(
+      Array.from({ length: Math.min(many, list.length) }, async () => {
+        while (next < list.length) {
+          const pair = list[next++]!;
+          try {
+            const keys = v4 ? keysForPair(pair[0], pair[1], wrapped).map((key) => poolIdOf(key).toLowerCase()) : [];
+            const [found, held] = await Promise.all([verifier.poolsOfPair(chainId, pair[0], pair[1]), Promise.all(keys.map(async (id) => ((await v4!.stateView.getLiquidity!(id)) as bigint) > 0n))]);
+            for (const address of [...found, ...keys.filter((_, at) => held[at])]) pools.set(address, pair);
+          } catch {
+            mute.push(pair);
+          }
         }
-      }
-    }),
-  );
-  return { pools, silent };
+      }),
+    );
+    return mute;
+  };
+  let left = await ask([...pairs.values()], atOnce);
+  for (const [turn, wait] of waits.entries()) {
+    if (!left.length) break;
+    await sleep(wait);
+    left = await ask(left, Math.max(2, Math.floor(atOnce / 4 ** (turn + 1))));
+  }
+  return { pools, silent: left.length };
 }
 
 const TOKEN = ['function balanceOf(address) view returns (uint256)', 'function decimals() view returns (uint8)', 'function symbol() view returns (string)'];

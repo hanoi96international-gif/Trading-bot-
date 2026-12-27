@@ -65,9 +65,11 @@ test('a pool cannot make itself rich with a price of its own', async () => {
 test('partners: the dollars and the own coin of every chain with funds, also where no source names a pool', () => {
   for (const chainId of ['1', '56', '8453', '4663', '196', '5000', '57073', '999']) {
     const partners = partnersOn(chainId);
-    assert.ok(partners.length >= 2 && partners.length <= 12 && new Set(partners).size === partners.length, chainId);
+    assert.ok(partners.length >= 2 && partners.length <= 16 && new Set(partners).size === partners.length, chainId);
   }
   assert.ok(partnersOn(MANTLE).includes(USDC));
+  // USDT is what most funds on BNB Chain and many on Ethereum are paired with
+  assert.ok(partnersOn('56').includes('0x55d398326f99059ff775485246999027b3197955') && partnersOn('1').includes('0xdac17f958d2ee523a2206206994597c13d831ec7'));
   assert.ok(partnersOn(MANTLE, [WSPYX.toUpperCase().replace('0X', '0x')]).includes(WSPYX));
 });
 
@@ -80,9 +82,20 @@ test('the factories name the pools of a pair, Uniswap V4 those with liquidity', 
       return a === WSPYX && b === USDC ? [POOL] : [];
     },
   } as unknown as PoolVerifier;
-  const { pools, silent } = await factoryPools(verifier, MANTLE, [WSPYX], [USDC, WSPYX, MUTE]);
+  const { pools, silent } = await factoryPools(verifier, MANTLE, [WSPYX], [USDC, WSPYX, MUTE], 40, [1]);
   assert.deepEqual([...pools].sort(), [[POOL, [WSPYX, USDC]], [id, [WSPYX, USDC]]].sort());
   assert.equal(silent, 1);
+  // a node that was only too busy for a moment is asked again
+  let calls = 0;
+  const busy = {
+    v4On: () => undefined,
+    poolsOfPair: async () => {
+      if (++calls < 3) throw new Error('HTTP 429');
+      return [POOL];
+    },
+  } as unknown as PoolVerifier;
+  assert.deepEqual(await factoryPools(busy, MANTLE, [WSPYX], [USDC], 40, [1, 1]), { pools: new Map([[POOL, [WSPYX, USDC]]]), silent: 0 });
+  assert.equal(calls, 3);
 });
 
 // (an answer of GeckoTerminal of 27.12.2026, shortened)

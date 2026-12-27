@@ -5,7 +5,6 @@
 // Writes pools.json (the app reads it) and zustand.json (what the next run need not ask again).
 //   NODE_USE_ENV_PROXY=1 npx tsx scripts/pool-verzeichnis.ts <out folder> [folder of the last run]      (10 to 20 min)
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { getAddress } from 'ethers';
 import { type DexId, keyedByTickSpacing, onePoolPerPair } from '../src/dexes.ts';
 import { fundAddresses, trustedToken } from '../src/fund-tokens.ts';
 import { type LearnedToken, learnTokens, learnedTokens } from '../src/learned-tokens.ts';
@@ -18,10 +17,11 @@ import type { FinderPool } from '../src/pools.ts';
 import { knownWeth } from '../src/prices.ts';
 import { RWA_SOLANA, RWA_TOKENS } from '../src/rwa.ts';
 import { SOLANA_STOCKS } from '../src/solana-list-data.ts';
-import { type PoolKey, keysForPair, pairKey, poolIdOf } from '../src/uniswap-v4.ts';
+import { type PoolKey, keysForPair, poolIdOf } from '../src/uniswap-v4.ts';
 import { finderList, providerOf as nodeOf, usdOf } from './finder-list.ts';
 import { newTokens } from './neue-token.ts';
-import { INITIALIZE, type Reach, poolsFromLogs, widestSpan } from './pool-logs.ts';
+import { type PastNode, keyFromPast, pastNodesOf } from './pool-keys.ts';
+import { type Reach, poolsFromLogs, widestSpan } from './pool-logs.ts';
 import { type SolanaCatalogPool, solanaPools } from './solana-pools.ts';
 
 const [out = 'dist/pool-daten', last] = process.argv.slice(2);
@@ -192,48 +192,41 @@ for (const { chainId, tokens } of found.values()) {
   const own = partners.get(chainId) ?? partners.set(chainId, new Map()).get(chainId)!;
   for (const token of tokens ?? []) if (trustedToken(chainId, token)) own.set(token, (own.get(token) ?? 0) + 1);
 }
-let fromFactories = 0;
-for (const chainId of new Set(cut.map((token) => token.chainId))) {
-  const hubs = [...partners.get(chainId)!].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([token]) => token);
-  const own = cut.filter((token) => token.chainId === chainId).map((token) => token.address);
-  const pairs = new Map<string, [string, string]>();
-  for (const a of own) for (const b of new Set([...hubs, ...own])) if (a !== b) pairs.set([a, b].sort().join(), [a, b]);
-  const weth = knownWeth(chainId);
-  const v4 = verifier.v4On(chainId);
-  try {
-    await each([...pairs.values()], 40, async ([a, b]) => {
-      const pools = await verifier.poolsOfPair(chainId, a, b);
-      const keys = v4 ? keysForPair(a, b, weth) : [];
-      const live = await Promise.all(keys.map(async (key) => ((await v4!.slot0(poolIdOf(key)).catch(() => undefined))?.sqrtPriceX96 ? poolIdOf(key).toLowerCase() : undefined)));
-      for (const address of [...pools, ...live]) {
-        if (!address || found.has(`${chainId}:${address}`)) continue;
-        fromFactories++;
-        add({ chainId, address, fund: true, tokens: [a, b] });
-      }
-    });
-  } catch (error) {
-    say(`Factorys auf ${chainId}: ${(error as Error).message.slice(0, 120)}`);
-  }
+/** The pools the factories name that no source did; pairs a busy node did not answer for are asked for again later. */
+async function askFactories(what: string, asks: readonly (readonly [chainId: string, tokens: readonly string[], partners: readonly string[]])[]): Promise<void> {
+  let more = 0;
+  const mute: string[] = [];
+  await each(asks, 6, async ([chainId, tokens, others]) => {
+    const { pools, silent: pairs } = await factoryPools(verifier, chainId, tokens, others, 40, [5_000, 20_000, 45_000]);
+    if (pairs) mute.push(`${chainId}: ${pairs}`);
+    for (const [address, pair] of pools) {
+      if (found.has(`${chainId}:${address}`)) continue;
+      more++;
+      add({ chainId, address, fund: true, tokens: pair });
+    }
+  });
+  say(`Factorys, ${what}: ${more} weitere Pools${mute.length ? `; Paare ohne Antwort je Chain: ${mute.join(', ')}` : ''}`);
 }
-say(`Factorys: ${fromFactories} weitere Pools`);
+await askFactories(
+  'abgeschnittene Listen',
+  [...new Set(cut.map((token) => token.chainId))].map((chainId) => {
+    const hubs = [...partners.get(chainId)!].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([token]) => token);
+    const own = cut.filter((token) => token.chainId === chainId).map((token) => token.address);
+    return [chainId, own, [...new Set([...hubs, ...own])]] as const;
+  }),
+);
 
 // … and of every other token with the coins of its chain: DexScreener leaves out a pool in which nobody traded for a day
 // or two, however much lies in it, and does not know X Layer (27.12.2026: 90 pools, wTSLAx/USDC there with 1.5 million $)
 const byFund = new Map<string, string[]>();
 for (const { chainId, address } of funds.values()) byFund.set(chainId, [...(byFund.get(chainId) ?? []), address]);
-let quietPools = 0;
-let unasked = 0;
-await each([...byFund], 6, async ([chainId, tokens]) => {
-  const seen = [...(partners.get(chainId) ?? [])].filter(([token]) => !funds.has(`${chainId}:${token}`)).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([token]) => token);
-  const { pools, silent: mute } = await factoryPools(verifier, chainId, tokens, partnersOn(chainId, seen));
-  unasked += mute;
-  for (const [address, pair] of pools) {
-    if (found.has(`${chainId}:${address}`)) continue;
-    quietPools++;
-    add({ chainId, address, fund: true, tokens: pair });
-  }
-});
-say(`Factorys, alle Token: ${quietPools} weitere Pools, ${unasked} Paare ohne Antwort`);
+await askFactories(
+  'alle Token',
+  [...byFund].map(([chainId, tokens]) => {
+    const seen = [...(partners.get(chainId) ?? [])].filter(([token]) => !funds.has(`${chainId}:${token}`)).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([token]) => token);
+    return [chainId, tokens, partnersOn(chainId, seen)] as const;
+  }),
+);
 
 // 3. the logs of the chains name every pool ever made of these tokens (with another token the app knows: thousands of
 // meme coins are paired with a stock, of which DexScreener names the largest). The first runs read the past piece by
@@ -363,7 +356,7 @@ await each(usual, 60, async (pool) => {
 });
 say(`${located} Adressen auf der Chain gefunden`);
 // pools an earlier run found stay asked for: a source can leave one out for a day
-for (const pool of earlier?.pools ?? []) add({ chainId: pool.chainId, address: pool.address, fund: false, tokens: pool.tokens });
+for (const pool of earlier?.pools ?? []) add({ chainId: pool.chainId, address: pool.address, fund: pool.tokens.some((token) => funds.has(`${pool.chainId}:${token}`)), tokens: pool.tokens });
 
 // 6. DexScreener's numbers of the pools without any
 const bare = new Map<string, string[]>();
@@ -440,42 +433,22 @@ for (const key of fromLogs) {
 /** The hooks seen in the pools of a chain: a pool of the same maker mostly has the same. */
 const hooksOf = new Map<string, Set<string>>();
 for (const { pool } of Object.values(state.checked)) if (pool?.hook) (hooksOf.get(pool.chainId) ?? hooksOf.set(pool.chainId, new Set()).get(pool.chainId)!).add(pool.hook.hook);
-const clocks = new Map<string, Promise<{ head: number; at: number; pace: number }>>();
-/** The key of a V4 pool from the log of its creation, near the time the source names. */
+const keyNodes = new Map<string, Promise<PastNode[]>>();
+/** The nodes that may know how a V4 pool of a chain began. */
+const pastOn = (chainId: string): Promise<PastNode[]> => {
+  const known = keyNodes.get(chainId) ?? managerOn(chainId).then((manager) => pastNodesOf(chainId, manager));
+  keyNodes.set(chainId, known);
+  known.catch(() => keyNodes.delete(chainId));
+  return known;
+};
+/** The key of a V4 pool from the log of its creation (scripts/pool-keys.ts). */
 async function keyFromLog(chainId: string, poolId: string, tokens?: readonly [string, string]): Promise<PoolKey | undefined> {
   const hooks = hooksOf.get(chainId);
   const guessed = tokens && hooks ? guessV4Key(poolId, tokens, [...hooks]) : undefined;
   if (guessed) return guessed;
+  if (!verifier.v4On(chainId)) return undefined;
   const created = found.get(`${chainId}:${poolId}`)?.numbers?.createdAt;
-  const v4 = verifier.v4On(chainId);
-  if (!created || !v4) return undefined;
-  const provider = node(chainId);
-  let clock = clocks.get(chainId);
-  if (!clock) {
-    clock = (async () => {
-      const head = await provider.getBlockNumber();
-      const back = Math.min(100_000, head - 1);
-      const [at, then] = await Promise.all([provider.getBlock(head), provider.getBlock(head - back)]);
-      return { head, at: at!.timestamp, pace: (at!.timestamp - then!.timestamp) / back };
-    })();
-    clocks.set(chainId, clock);
-  }
-  const { head, at, pace } = await clock;
-  const wanted = created / 1000;
-  // closer in a few steps: the pace of a chain changes over the months
-  let block = Math.max(1, Math.round(head - (at - wanted) / pace));
-  for (let step = 0; step < 6; step++) {
-    const read = await provider.getBlock(block);
-    if (!read) return undefined;
-    const off = read.timestamp - wanted;
-    if (Math.abs(off) <= Math.max(30, pace * 50)) break;
-    block = Math.min(head, Math.max(1, block - Math.round(off / pace)));
-  }
-  // (DexScreener's time is that of the first trade it saw: as wide as the node lets it)
-  const span = Math.floor(((spans.get(chainId) ?? 900) - 1) / 2);
-  const logs = await provider.getLogs({ address: await managerOn(chainId), topics: [INITIALIZE.getEvent('Initialize')!.topicHash, poolId], fromBlock: Math.max(1, block - span), toBlock: Math.min(head, block + span) });
-  const event = logs[0] && INITIALIZE.parseLog(logs[0]);
-  return event ? pairKey(getAddress(event.args.currency0), getAddress(event.args.currency1), Number(event.args.fee), Number(event.args.tickSpacing), event.args.hooks) : undefined;
+  return keyFromPast({ poolId, manager: await managerOn(chainId), nodes: await pastOn(chainId), ...(created ? { since: created / 1000 } : {}) });
 }
 
 const large = [...found.entries()].filter(([, entry]) => (entry.numbers?.tvlUsd ?? 0) >= LEAST_POOL_USD);

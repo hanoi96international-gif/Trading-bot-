@@ -25,7 +25,8 @@ const TOPIC = INITIALIZE.getEvent('Initialize')!.topicHash;
 const SPANS = [100_000, 50_000, 10_000, 1_000, 100];
 const message = (error: unknown): string => `${error instanceof Error ? error.message : String(error)}`;
 const tooFar = (error: unknown): boolean => /block range|spans \d+ blocks|range is too|limited to a|exceed|too many (results|logs)|query returned more/i.test(message(error));
-const noHistory = (error: unknown): boolean => /archive|pruned|missing trie|history|not available/i.test(message(error));
+/** The node no longer has what so old a block is asked for. */
+export const noHistory = (error: unknown): boolean => /archive|pruned|missing trie|history|not available/i.test(message(error));
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** The widest search the chain's node answers (its newest blocks); undefined: none. */

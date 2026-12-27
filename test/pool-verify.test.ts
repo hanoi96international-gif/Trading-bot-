@@ -16,7 +16,7 @@ const coder = AbiCoder.defaultAbiCoder();
 const factoryFor = (manager: string): string => getAddress(`0x${id(manager.toLowerCase()).slice(-40)}`);
 const uniswap = dexContracts('uniswap-v3', INK)!;
 const FACTORY = factoryFor(uniswap.positionManager);
-const pools = new Interface(['function factory() view returns (address)', 'function token0() view returns (address)', 'function token1() view returns (address)', 'function fee() view returns (uint24)', 'function tickSpacing() view returns (int24)', 'function slot0() view returns (uint160,int24,uint16,uint16,uint16,uint8,bool)', 'function getReserves() view returns (uint112,uint112,uint32)', 'function getPool(address,address,uint24) view returns (address)']);
+const pools = new Interface(['function factory() view returns (address)', 'function token0() view returns (address)', 'function token1() view returns (address)', 'function fee() view returns (uint24)', 'function tickSpacing() view returns (int24)', 'function slot0() view returns (uint160,int24,uint16,uint16,uint16,uint8,bool)', 'function getReserves() view returns (uint112,uint112,uint32)', 'function getPool(address,address,uint24) view returns (address)', 'function feeAmountTickSpacing(uint24) view returns (int24)']);
 
 /** A chain with one real pool, a contract that only claims to be one, a V2 pair, a foreign DEX, something else, and a pool the node is silent about. */
 function chain(): Provider {
@@ -30,6 +30,7 @@ function chain(): Provider {
       const call = pools.parseTransaction({ data });
       const answer = (types: string[], values: unknown[]) => coder.encode(types, values);
       if (managers.has(address)) return call?.name === 'factory' ? answer(['address'], [factoryFor(to)]) : revert();
+      if (address === FACTORY.toLowerCase() && call?.name === 'feeAmountTickSpacing') return answer(['int24'], [10]);
       if (address === FACTORY.toLowerCase()) return call?.name === 'getPool' ? answer(['address'], [Number(call.args[2]) === 500 ? REAL : ZeroAddress]) : revert();
       if (address === DEAD) throw new Error('HTTP 429');
       switch (call?.name) {
@@ -70,6 +71,37 @@ test('verify: every other pool is refused with its reason, a silent node is no v
   assert.equal(await why(ODD), 'andere Bauart');
   assert.equal(await why('metric:usdg'), 'andere Bauart', 'gar keine Adresse');
   assert.equal(await why(DEAD), 'stumm');
+});
+
+test('verify: a pair the factory does not answer for is not one without pools', async () => {
+  const verifier = new PoolVerifier(chain);
+  assert.deepEqual(await verifier.poolsOfPair(INK, WSPYX, USDG, ['uniswap-v3']), [REAL]);
+  const busy = new PoolVerifier(() => {
+    const node = chain();
+    return { ...node, call: async (tx: { to: string; data: string }) => {
+      if (tx.data.startsWith(pools.getFunction('getPool')!.selector)) throw makeError('HTTP 429', 'SERVER_ERROR', { request: 'x' } as never);
+      return node.call(tx);
+    } } as unknown as Provider;
+  });
+  await assert.rejects(busy.poolsOfPair(INK, WSPYX, USDG, ['uniswap-v3']), /429/);
+});
+
+test('verify: a pool id Uniswap V4 has no pool of belongs to another DEX', async () => {
+  const v4 = dexContracts('uniswap-v4', INK)!;
+  const reads = new Interface(['function poolKeys(bytes25) view returns (address,address,uint24,int24,address)', 'function getSlot0(bytes32) view returns (uint160,int24,uint24,uint24)']);
+  const [calamari, unknown] = [`0x${'9a'.repeat(32)}`, `0x${'34'.repeat(32)}`];
+  const node = {
+    call: async ({ to, data }: { to: string; data: string }) => {
+      const call = reads.parseTransaction({ data });
+      if (call?.name === 'poolKeys' && to.toLowerCase() === v4.positionManager.toLowerCase()) return coder.encode(['address', 'address', 'uint24', 'int24', 'address'], [ZeroAddress, ZeroAddress, 0, 0, ZeroAddress]);
+      if (call?.name === 'getSlot0' && to.toLowerCase() === v4.stateView!.toLowerCase()) return coder.encode(['uint160', 'int24', 'uint24', 'uint24'], [call.args[0] === calamari ? 0n : 2n ** 96n, 0, 0, 0]);
+      throw new Error(`unerwartet: ${to}`);
+    },
+    resolveName: async (name: string) => name,
+  } as unknown as Provider;
+  const verifier = new PoolVerifier(() => node);
+  assert.equal((await verifier.verify(INK, calamari)).refused, 'anderer DEX');
+  assert.equal((await verifier.verify(INK, unknown)).refused, 'Schlüssel unbekannt');
 });
 
 test('verify: the key of a V4 pool is guessed from its tokens and proves itself by its hash', () => {

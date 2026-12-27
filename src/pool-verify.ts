@@ -4,6 +4,7 @@
 // a hook with no say in deposits and withdrawals that takes a bearable part of a swap. Used by the pool directory
 // (scripts/pool-verzeichnis.ts) and by the app when it looks up the pools of one token (src/app/pool-lookup.ts).
 import { Contract, ZeroAddress, getAddress, isError, type Provider } from 'ethers';
+import { isNoAnswer } from './chain.ts';
 import { type DexAdapter, dexAdapter, factoryOf, isV3Style } from './dex-adapter.ts';
 import { DEX_IDS, FEE_POOL_KEY, type DexId, dexContracts, keyedByTickSpacing } from './dexes.ts';
 import { algebraFeeShare, ramsesFeeShare, slotFeeShare } from './gauge-pools.ts';
@@ -173,6 +174,8 @@ export class PoolVerifier {
       key = await v4.poolKey(poolId);
     } catch (error) {
       if (!/unbekannt/.test(error instanceof Error ? error.message : '')) throw error;
+      // (the pools of other DEXes built like Uniswap V4 have such ids too, as Calamari's on Ink)
+      if (!(await v4.slot0(poolId)).sqrtPriceX96) return { refused: 'anderer DEX', detail: 'nicht bei Uniswap V4' };
       found = (tokens && guessV4Key(poolId, tokens)) ?? (await this.keyOf?.(chainId, poolId, tokens));
       if (!found || poolIdOf(found) !== poolId) return { refused: 'Schlüssel unbekannt' };
       key = found;
@@ -203,7 +206,7 @@ export class PoolVerifier {
     };
   }
 
-  /** The pools of a pair in every DEX of the app on a chain, by their addresses (Uniswap V4: without a hook, with the usual keys). */
+  /** The pools of a pair in every V3-style DEX of the app on a chain, by their addresses. Throws where the node does not answer. */
   async poolsOfPair(chainId: string, tokenA: string, tokenB: string, only?: readonly DexId[]): Promise<string[]> {
     const provider = this.providerOf(chainId);
     const factories = await this.factoriesOn(chainId);
@@ -213,7 +216,14 @@ export class PoolVerifier {
         const adapter = dexAdapter(dex);
         const factory = new Contract(address, adapter.factoryAbi, provider);
         const keys = adapter.onePoolPerPair ? (adapter.feePools ? [0, FEE_POOL_KEY] : [0]) : await this.keysOf(chainId, dex, () => adapter.keys(factory));
-        return Promise.all(keys.map((key) => adapter.poolOf(factory, tokenA, tokenB, key).catch(() => ZeroAddress)));
+        return Promise.all(
+          keys.map((key) =>
+            adapter.poolOf(factory, tokenA, tokenB, key).catch((error: unknown) => {
+              if (isNoAnswer(error)) throw error; // (not the same as "no pool")
+              return ZeroAddress;
+            }),
+          ),
+        );
       }),
     );
     return found.flat().filter((pool) => pool !== ZeroAddress).map((pool) => pool.toLowerCase());
