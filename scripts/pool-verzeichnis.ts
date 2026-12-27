@@ -5,6 +5,7 @@
 // Writes pools.json (the app reads it) and zustand.json (what the next run need not ask again).
 //   NODE_USE_ENV_PROXY=1 npx tsx scripts/pool-verzeichnis.ts <out folder> [folder of the last run]      (10 to 20 min)
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { isNoAnswer } from '../src/chain.ts';
 import { type DexId, keyedByTickSpacing, onePoolPerPair } from '../src/dexes.ts';
 import { fundAddresses, trustedToken } from '../src/fund-tokens.ts';
 import { type LearnedToken, learnTokens, learnedTokens } from '../src/learned-tokens.ts';
@@ -378,28 +379,44 @@ say(`Zahlen: ${calls.length} Abfragen, ${quiet} ohne Antwort`);
   const ofChain = new Map<string, Found[]>();
   for (const entry of found.values()) if (entry.fund && !entry.numbers && entry.tokens) ofChain.set(entry.chainId, [...(ofChain.get(entry.chainId) ?? []), entry]);
   const wanted = new Map<string, Found[]>();
-  let [mute, money] = [0, 0];
+  let money = 0;
+  const mute: string[] = [];
   await Promise.all(
     [...ofChain].map(async ([chainId, entries]) => {
       const purse = new PoolPurse(node(chainId), chainId, (token) => usdOf(chainId, token));
       const v4 = verifier.v4On(chainId);
       const ask: Found[] = [];
-      await each(entries, 12, async (entry) => {
-        try {
-          if (entry.address.length === 66) {
-            // (the pools of Uniswap V4 share one contract: only GeckoTerminal knows what lies in this one)
-            if (v4 && ((await v4.stateView.getLiquidity!(entry.address)) as bigint) > 0n) ask.push(entry);
-            return;
-          }
-          const [a, b] = entry.tokens!;
-          entry.numbers = await purse.look(entry.address, funds.has(`${chainId}:${a}`) ? [a, b] : [b, a]);
-          if ((entry.numbers?.tvlUsd ?? 0) < LEAST_POOL_USD) return;
-          money++;
-          ask.push(entry);
-        } catch {
-          mute++;
+      const look = async (entry: Found) => {
+        if (entry.address.length === 66) {
+          // (the pools of Uniswap V4 share one contract: only GeckoTerminal knows what lies in this one)
+          if (v4 && ((await v4.stateView.getLiquidity!(entry.address)) as bigint) > 0n) ask.push(entry);
+          return;
         }
-      });
+        const [a, b] = entry.tokens!;
+        entry.numbers = await purse.look(entry.address, funds.has(`${chainId}:${a}`) ? [a, b] : [b, a]);
+        if ((entry.numbers?.tvlUsd ?? 0) < LEAST_POOL_USD) return;
+        money++;
+        ask.push(entry);
+      };
+      // (a node that is too busy for one is asked again, more slowly each time; one that is down does not hold up the run)
+      const end = Date.now() + 6 * 60_000;
+      let left = entries;
+      for (const [wait, atOnce] of [[0, 12], [15_000, 4], [45_000, 1]] as const) {
+        if (!left.length) break;
+        await pause(wait);
+        const silent: Found[] = [];
+        await each(left, atOnce, async (entry) => {
+          try {
+            if (Date.now() > end) silent.push(entry);
+            else await look(entry);
+          } catch (error) {
+            // (a contract that says no has answered)
+            if (isNoAnswer(error)) silent.push(entry);
+          }
+        });
+        left = silent;
+      }
+      if (left.length) mute.push(`${left.length} auf ${chainId}`);
       if (ask.length) wanted.set(chainId, ask);
     }),
   );
@@ -420,7 +437,7 @@ say(`Zahlen: ${calls.length} Abfragen, ${quiet} ohne Antwort`);
       }
     }
   }
-  say(`Auf der Chain nachgesehen: ${money} Pools mit Geld, ${mute} ohne Antwort; GeckoTerminal: ${asked} Abfragen, ${named} Pools`);
+  say(`Auf der Chain nachgesehen: ${money} Pools mit Geld${mute.length ? `, ohne Antwort: ${mute.join(', ')}` : ''}; GeckoTerminal: ${asked} Abfragen, ${named} Pools`);
 }
 for (const key of fromLogs) {
   const [entry, usd] = [state.logged![key]!, found.get(key)?.numbers?.tvlUsd ?? 0];

@@ -148,7 +148,10 @@ export class PoolLookup {
     });
   }
 
-  /** The pool at an address no source knows, on whichever chain it lies; undefined where none of them has one the bot can manage. */
+  /**
+   * The pool at an address no source knows, on whichever chain it lies, or why the bot cannot manage it; undefined where
+   * all chains answered and none has one. A chain that did not answer is named: silence is not "no pool".
+   */
   private async onChains(address: string): Promise<{ added: number; note?: string } | undefined> {
     if (!this.chains) return undefined;
     const verdicts = await Promise.all(CHAINS.map(async ({ id }) => ({ chainId: id, verdict: await this.verifier.verify(id, address) })));
@@ -161,7 +164,13 @@ export class PoolLookup {
       const { added } = await this.check(found, 0);
       return { added, ...(added ? {} : { note: `Der Pool liegt auf ${chainName(chainId)}, es liegt aber kaum Geld darin.` }) };
     }
-    return undefined;
+    for (const { chainId, verdict } of verdicts) {
+      if (verdict.refused && saysPool(verdict.refused, address)) return { added: 0, note: `Den Pool auf ${chainName(chainId)} kann der Bot nicht verwalten. ${REFUSAL_TEXT[verdict.refused][0]}.` };
+    }
+    const mute = verdicts.filter(({ verdict }) => verdict.refused === 'stumm').map(({ chainId }) => chainName(chainId));
+    if (!mute.length) return undefined;
+    const names = mute.length > 3 ? `${mute.length} Chains antworten` : `${mute.join(' und ')} ${mute.length > 1 ? 'antworten' : 'antwortet'}`;
+    return { added: 0, note: `Bisher kein Pool gefunden, aber ${names} gerade nicht: Suche in ein paar Minuten noch einmal.` };
   }
 
   /** What lies at a pasted address: a pool, or the pools of a token, on whichever chain. */
@@ -233,5 +242,9 @@ export class PoolLookup {
     }
   }
 }
+
+/** This refusal means that a pool does lie there (elsewhere the address is empty, a wallet or another contract). */
+const saysPool = (refusal: Refusal, address: string): boolean =>
+  refusal !== 'stumm' && refusal !== 'andere Bauart' && refusal !== 'V4 nicht auf der Chain' && !(refusal === 'anderer DEX' && POOL_ID.test(address));
 
 const cleaned = (query: string | undefined): string => (query ?? '').trim().toLowerCase();

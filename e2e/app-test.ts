@@ -6018,8 +6018,9 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
     const line = finder.locator('.pool-lookup');
     await until('V2-Pool erklärt', async () => (await line.count()) === 1 && /V2-Pool: Dort gibt es keine Range/.test(await line.innerText()), 40);
     await shot('13t-pool-adresse-v2');
+    // (the test plays only some of the chains: the others may not answer, and the app says so)
     await finder.getByLabel('Pools suchen').fill(`0x${'12'.repeat(20)}`);
-    await until('unbekannte Adresse erklärt', async () => (await line.count()) === 1 && /kennt DexScreener keinen Pool/.test(await line.innerText()), 40);
+    await until('unbekannte Adresse erklärt', async () => (await line.count()) === 1 && /^(Unter dieser Adresse gibt es auf den Chains der App keinen Pool|Bisher kein Pool gefunden, aber )/.test(await line.innerText()), 40);
     // from the tab with the funds: all pools of one of them, on all chains, until the choice is taken away
     await finder.getByLabel('Pools suchen').fill('');
     await page.locator('.segmented.finder-modes').getByRole('button', { name: /ETF/ }).click();

@@ -122,10 +122,10 @@ test('GeckoTerminal tells what was traded in a quiet pool', () => {
   for (const broken of [undefined, {}, { data: 'x' }, { data: [{}] }]) assert.equal(readGeckoPools(MANTLE, broken).size, 0);
 });
 
-function lookup(listed: boolean) {
+function lookup(listed: boolean, others: (chainId: string) => Verdict = () => ({ refused: 'andere Bauart' })) {
   const list = new Map<string, FinderPool>();
   const urls: string[] = [];
-  const good = (chainId: string, address: string): Verdict => (chainId === MANTLE && address === POOL ? { pool: { chainId, address, dex: 'uniswap-v3', fee: 3_000, tokens: [USDC, WSPYX] } } : { refused: 'andere Bauart' });
+  const good = (chainId: string, address: string): Verdict => (chainId === MANTLE && address === POOL ? { pool: { chainId, address, dex: 'uniswap-v3', fee: 3_000, tokens: [USDC, WSPYX] } } : others(chainId));
   const looked = new PoolLookup(
     {
       request: async ({ url }) => {
@@ -150,6 +150,20 @@ test('lookup: a pasted pool DexScreener does not know is found on its chain', as
   assert.ok(pool.tvlUsd > 100_000 && pool.pair === 'USDC/wSPYx', JSON.stringify(pool));
   await looked.search(EMPTY);
   assert.match(looked.of(EMPTY).note!, /keinen Pool/);
+});
+
+test('lookup: a chain that does not answer is named, a pool the bot cannot manage gets its reason', async () => {
+  const said = async (others: (chainId: string) => Verdict, address = EMPTY) => {
+    const { looked } = lookup(true, others);
+    await looked.search(address);
+    return looked.of(address).note!;
+  };
+  assert.match(await said((chainId) => ({ refused: chainId === INK ? 'stumm' : 'andere Bauart' })), /^Bisher kein Pool gefunden, aber Ink antwortet gerade nicht/);
+  assert.match(await said((chainId) => ({ refused: chainId === INK || chainId === MANTLE ? 'stumm' : 'andere Bauart' })), /aber (Ink und Mantle|Mantle und Ink) antworten gerade nicht/);
+  assert.match(await said(() => ({ refused: 'stumm' })), /aber \d+ Chains antworten gerade nicht/);
+  assert.match(await said((chainId) => ({ refused: chainId === INK ? 'V2' : 'stumm' })), /^Den Pool auf Ink kann der Bot nicht verwalten\. Es ist ein V2-Pool/);
+  // a Uniswap V4 id nobody has: "another DEX" means only that Uniswap V4 does not know it
+  assert.match(await said(() => ({ refused: 'anderer DEX' }), `0x${'34'.repeat(32)}`), /keinen Pool/);
 });
 
 test('lookup: without the directory the app asks the factories itself, with it that is done', async () => {

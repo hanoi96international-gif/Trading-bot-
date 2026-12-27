@@ -231,7 +231,7 @@ console.log(`${coins.size} Coins, ${candidates.size} Verträge auf den Chains de
 
 // ------------------------------------------------------------------ liquidity on DEXes (DexScreener)
 
-const ERC20 = new Interface(['function decimals() view returns (uint8)']);
+const ERC20 = new Interface(['function decimals() view returns (uint8)', 'function symbol() view returns (string)']);
 /** Decimals from the contracts of the chain's tokens, 100 in one call; missing where the RPC or the token does not answer (the app reads them itself then). */
 async function decimalsOn(chainId, addresses) {
   const out = new Map();
@@ -250,6 +250,13 @@ async function decimalsOn(chainId, addresses) {
   }
   return out;
 }
+
+/** The symbol the contract itself gives; undefined where it does not. */
+const symbolOn = (chainId, address) =>
+  ethCall(chainId, address, ERC20.encodeFunctionData('symbol')).then(
+    (data) => ERC20.decodeFunctionResult('symbol', data)[0],
+    () => undefined,
+  );
 
 // what the last list has stays, whatever its pools hold today and whether CoinGecko still ranks it: somebody may hold it
 for (const [chainId, rows] of Object.entries(ONLY_NEW ? {} : last)) {
@@ -300,14 +307,18 @@ console.log('');
 await Promise.all(
   [...(ONLY_NEW ? [] : byChain)].map(async ([chainId, addresses]) => {
     const quiet = addresses.filter((address) => {
+      const { kind, stays, coin, issuer } = candidates.get(`${chainOf(chainId).network}:${address}`) ?? {};
       const live = market.get(`${chainId}:${address}`);
-      return isAsset(candidates.get(`${chainOf(chainId).network}:${address}`)?.kind) && (live?.counted ?? (chainId === '196' ? 0 : live?.liquidity) ?? 0) < MIN_LIQUIDITY.stock;
+      // (CoinGecko's categories of stocks also hold the coins of projects around them: a new one needs its issuer)
+      return isAsset(kind) && (stays || issuer || issuerOf(coin, kind)) && (live?.counted ?? (chainId === '196' ? 0 : live?.liquidity) ?? 0) < MIN_LIQUIDITY.stock;
     });
     for (const { address, token, liquidityUsd } of await quietPools(chainId, quiet, new Set(), MIN_LIQUIDITY.stock)) {
       const live = market.get(`${chainId}:${token}`);
       if ((live?.counted ?? 0) >= liquidityUsd) continue;
-      market.set(`${chainId}:${token}`, { ...live, counted: liquidityUsd });
-      console.log(`ohne Handel auf ${chainId}: ${token} ${Math.round(liquidityUsd)} $ in ${address}`);
+      // the name as the contract writes it ("TLTon"), as DexScreener would have it
+      const symbol = live?.symbol ?? (await symbolOn(chainId, token));
+      market.set(`${chainId}:${token}`, { ...live, symbol, counted: liquidityUsd });
+      console.log(`ohne Handel auf ${chainId}: ${symbol ?? token} ${Math.round(liquidityUsd)} $ in ${address}`);
     }
   }),
 );
