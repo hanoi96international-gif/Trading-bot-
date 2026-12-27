@@ -30,14 +30,24 @@ async function accounts(addresses: string[]): Promise<Json[]> {
   const out: Json[] = [];
   // publicnode refuses more keys in one call
   for (let i = 0; i < addresses.length; i += 5) {
-    const response = await fetch(RPC, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getMultipleAccounts', params: [addresses.slice(i, i + 5), { encoding: 'base64' }] }),
-    });
-    const json = (await response.json()) as { result?: { value: Json[] }; error?: { message: string } };
-    if (!json.result) throw new Error(`Solana: ${json.error?.message ?? response.status}`);
-    out.push(...json.result.value);
+    // (it lets nobody ask fast: a refusal is waited out)
+    for (let attempt = 1; ; attempt++) {
+      const json = await fetch(RPC, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getMultipleAccounts', params: [addresses.slice(i, i + 5), { encoding: 'base64' }] }),
+        signal: AbortSignal.timeout(20_000),
+      }).then(
+        async (response) => (await response.json()) as { result?: { value: Json[] }; error?: { message: string } },
+        (error: unknown) => ({ result: undefined, error: { message: String(error) } }),
+      );
+      if (json.result) {
+        out.push(...json.result.value);
+        break;
+      }
+      if (attempt >= 6) throw new Error(`Solana: ${json.error?.message ?? 'keine Antwort'}`);
+      await new Promise<void>((resolve) => setTimeout(resolve, 3_000 * attempt));
+    }
   }
   return out;
 }

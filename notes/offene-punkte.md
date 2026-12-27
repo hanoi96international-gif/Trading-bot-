@@ -35,9 +35,8 @@ Erledigt:
 - **2.2.0 geprüft:** alle Tests, Zufallsklicker und Speicher-Einträge ohne offenen Fund, Update-Probe 2.1.1 → 2.2.0 auf denselben Daten, Browser und NFT-Bilder auf dem virtuellen Android 14 (`notes/virtuelles-handy/README.md`), Zahlen in CLAUDE.md („2.2.0“).
 - **Zufallsklicker** auf dem Stand von 2.1.1 ohne Fehler der App: fünf Läufe normal, vier schmal, vier mit gestörten Antworten, 621 beschädigte Speicher-Einträge.
 
-Noch zu tun, ohne den Nutzer:
-1. APR-Prüfung über einen ganzen Tag: erste Messung vom 26.12.2026 07:15 UTC in `notes/apr-pruefung/tag-26-12/buch.json.gz` (242 Pools). Der Vergleich ist für den 27.12.2026 07:16 UTC eingeplant (`buecher.ts vergleichen`), danach die Datei wieder entfernen.
-   Am selben Tag die Antwort von Routescan (Liste der NFTs) einmal an der echten Adresse nachsehen: Sie war am 26.12. aus der Cloud meist gedrosselt (429).
+- **APR-Prüfung über einen ganzen Tag** (27.12.2026): 193 Pools, Median Karte/Buch 1,01; ein Fehler gefunden und behoben (Alandale), `notes/apr-pruefung/README.md`. Routescan (Liste der NFTs) antwortete auch am 27.12. sechsmal nur mit 429: Die Adresse der Cloud ist
+  gedrosselt, am Handy ist es nicht geprüft.
 
 Wartet auf den Nutzer:
 2. **iOS-App:** die zwei Entscheidungen aus `notes/ios-app/README.md`: Wo läuft der Bot rund um die Uhr, und Apple Developer Program (99 $ im Jahr) ja oder nein.

@@ -16,7 +16,7 @@ import * as worth from '../src/app/worth-history.ts';
 import * as bots from '../src/bots.ts';
 import * as hf from '../src/hyperliquid-funds.ts';
 import * as merkl from '../src/merkl.ts';
-let seed = 11;
+let seed = Number(process.env.SEED ?? 11);
 const r = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
 const pick = <T>(l: T[]) => l[Math.floor(r() * l.length)]!;
 

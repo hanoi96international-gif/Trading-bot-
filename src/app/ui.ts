@@ -23,7 +23,7 @@ import {
 } from '../token-list.ts';
 import { type PositionResult, type ResultSources, earnedWithin, finalResult, resultTotal } from '../pnl.ts';
 import { earningsBox, gainLine, resultBox, signClass } from './result-ui.ts';
-import {
+import { type Holding,
   type ApyWindow,
   type FinderPool,
   GROUP_NAMES,
@@ -181,6 +181,9 @@ import { PageMemory, SETTLE_MS, asShown } from './page-memory.ts';
 import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos, pairSymbols, protocolLogoUrl, tokenAvatar, tokenLogoUrl } from './logos.ts';
 import type { PoolFinder, PoolFinderState } from './pool-finder.ts';
 import type { PoolLookup } from './pool-lookup.ts';
+import type { PoolListing } from './pool-listing.ts';
+import type { UnmanagedPool } from '../pool-directory.ts';
+import { unmanagedBox } from './unmanaged-ui.ts';
 import { fundWords } from '../fund-tokens.ts';
 import { RangeReader, depthReadable } from './range-reader.ts';
 import { LIVE_FRESH_MS, LIVE_SOLANA, LiveTradingReader } from './live-trading.ts';
@@ -229,6 +232,13 @@ import { SendError, type WalletBalances, type WalletToken, WalletHome, formatAmo
 import { type WalletTx, WalletHistory, onRecord } from './wallet-history.ts';
 import { type AppSettings, type ContractSettings, type RangeSetting, ValidationError, cleanJupiterKey, cleanRelayKey, dexChainIds, knownChainIds, maxGasOf, slotDex } from './settings.ts';
 
+/** The groups of the pool finder whose pools hold a fund, a stock or a metal. */
+const FUND_GROUPS: ReadonlySet<PoolGroup> = new Set<PoolGroup>(['stock', 'metal', 'commodity', 'index', 'etf']);
+/** The pools of a fund on all of its chains, for the pool finder. */
+const holdingOf = (token: RwaToken): Holding => ({
+  name: token.symbol,
+  at: new Set([...token.chains.map((chain) => `${chain.chainId}:${chain.address.toLowerCase()}`), ...(token.solana ? [`${RWA_SOLANA}:${token.solana.address.toLowerCase()}`] : [])]),
+});
 const STATUS_MS = 2000;
 /** The euro's price is asked for again after this (what was read counts for hours, see EuroRate). */
 const EURO_ASK_MS = 60_000;
@@ -318,6 +328,7 @@ export interface UiHooks {
   poolFinder: PoolFinder;
   /** Looks for more pools of what the user searches for. */
   poolLookup: PoolLookup;
+  poolListing: PoolListing;
   /** Live data of the tokenized ETFs, metals and commodities (the ETF finder). */
   rwaMarket: RwaMarket;
   /** Live data of the tokenized stocks and of what the ETF finder shows on Solana. */
@@ -862,8 +873,9 @@ export class AppUi {
         this.openSwapTab('solana');
       },
       savingsPlan: (token) => this.savingsPlan(token),
-      showPools: (token, market) => {
-        this.poolFilter.query = market.address;
+      showPools: (token) => {
+        this.poolFilter.query = '';
+        this.poolFilter.holding = holdingOf(token);
         this.poolFilter.group = 'all';
         this.poolFilter.chain = undefined;
         this.poolFilter.dex = undefined;
@@ -871,7 +883,7 @@ export class AppUi {
         this.poolFilter.earns = undefined;
         this.poolsShown = 25;
         this.finderMode = 'pools';
-        this.toast(`Pool-Finder: Pools mit ${token.wrapped ?? token.symbol} auf ${chainLabel(market.chainId)}`);
+        this.poolFilter.minTvlUsd = 0;
         this.render(true);
         scrollPage();
       },
@@ -901,6 +913,7 @@ export class AppUi {
       },
       rangeAprs: (pool) => this.rangeAprsOf(pool),
       logoOf: (mint) => this.solanaView.positions.logoOf(mint),
+      unmanaged: (token) => rankPools(hooks.poolListing.others(), { group: 'all', holding: holdingOf(token), sort: 'tvl' }) as UnmanagedPool[],
       poolsLoading: () => hooks.poolFinder.state().loading,
       loadPools: () => hooks.poolFinder.refreshIfOlder(30 * 60_000),
       createPosition: (pool) => this.createFromFinder(pool),
@@ -2222,6 +2235,7 @@ export class AppUi {
       state.error,
       state.sources,
       state.pools.length,
+      this.hooks.poolListing.at,
       state.vaults.length,
       this.poolFilter,
       this.hooks.poolLookup.of(this.poolFilter.query),
@@ -2606,6 +2620,7 @@ export class AppUi {
       onTurn: () => set({ ascending: !filter.ascending }),
     });
     const active: ActiveFilter[] = [];
+    if (filter.holding) active.push({ label: `mit ${filter.holding.name}`, clear: () => set({ holding: undefined }) });
     if (filter.window && filter.window !== '24h') active.push({ label: `APR über ${WINDOW_NAMES[filter.window]}`, clear: () => set({ window: '24h' }) });
     if (filter.minTvlUsd) active.push({ label: `TVL ab ${compactDollars(filter.minTvlUsd)}`, clear: () => set({ minTvlUsd: 0 }) });
     if (filter.tag) active.push({ label: filter.tag === 'favorites' ? 'Favoriten' : TAG_NAMES[filter.tag], clear: () => set({ tag: undefined }) });
@@ -2739,6 +2754,9 @@ export class AppUi {
     const ranked = rankPools(this.rangeReader.checkedAll(pools), { ...filter, favorites: this.hooks.poolFinder.favorites(), wordsOf: (pool) => fundWords(pool.solana ? undefined : pool.chainId, pool.tokens) });
     const box = h('div', { class: 'pool-results' });
     const looked = this.lookupLine(ranked.length);
+    // who looks for a fund finds what the bot cannot manage too, with the reason
+    const others = filter.tag || filter.earns || !(filter.query?.trim() || filter.holding || FUND_GROUPS.has(filter.group)) ? [] : rankPools(this.hooks.poolListing.others(), { ...filter, botOnly: false, sort: 'tvl', ascending: false, wordsOf: (pool) => fundWords(pool.chainId, pool.tokens) });
+    const unmanaged = unmanagedBox(others as UnmanagedPool[], (url) => this.openPage(url));
     if (!ranked.length) {
       if (looked) box.appendChild(looked);
       else box.appendChild(
@@ -2756,6 +2774,7 @@ export class AppUi {
               : 'Noch keine Pools geladen.',
         ),
       );
+      if (unmanaged) box.appendChild(unmanaged);
       return box;
     }
     const list = h('ol', { class: 'pool-list' });
@@ -2793,6 +2812,7 @@ export class AppUi {
         ),
       );
     }
+    if (unmanaged) box.appendChild(unmanaged);
     return box;
   }
 
@@ -5573,7 +5593,7 @@ export class AppUi {
             type: 'button',
             class: 'secondary',
             onclick: () => {
-              this.poolFilter = { ...this.poolFilter, dex: finderName, chain: 'Solana', tag: undefined, earns: undefined, query: finderName ? '' : name };
+              this.poolFilter = { ...this.poolFilter, dex: finderName, chain: 'Solana', tag: undefined, earns: undefined, holding: undefined, query: finderName ? '' : name };
               this.finderMode = 'pools';
               this.showTab('pools');
             },
@@ -5767,7 +5787,7 @@ export class AppUi {
             class: 'secondary',
             onclick: () => {
               // the finder filtered to this DEX (its name there, if it has pools of it)
-              this.poolFilter = { ...this.poolFilter, dex: finderName, chain: undefined, tag: undefined, earns: undefined, query: finderName ? '' : info.name };
+              this.poolFilter = { ...this.poolFilter, dex: finderName, chain: undefined, tag: undefined, earns: undefined, holding: undefined, query: finderName ? '' : info.name };
               this.finderMode = 'pools';
               this.showTab('pools');
             },
@@ -7066,7 +7086,7 @@ export class AppUi {
               type: 'button',
               class: 'link small',
               onclick: () => {
-                this.poolFilter = { ...this.poolFilter, group: 'all', chain: better.chain, dex: undefined, tag: undefined, earns: undefined, query: better.pair.replace('/', ' '), sort: 'apy30', ascending: false };
+                this.poolFilter = { ...this.poolFilter, group: 'all', chain: better.chain, dex: undefined, tag: undefined, earns: undefined, holding: undefined, query: better.pair.replace('/', ' '), sort: 'apy30', ascending: false };
                 this.showTab('pools');
               },
             },
@@ -7149,7 +7169,7 @@ export class AppUi {
               type: 'button',
               class: 'link small',
               onclick: () => {
-                this.poolFilter = { ...this.poolFilter, group: 'all', chain: better.chain, dex: undefined, tag: undefined, earns: undefined, query: better.pair.replace('/', ' '), sort: 'apy30', ascending: false };
+                this.poolFilter = { ...this.poolFilter, group: 'all', chain: better.chain, dex: undefined, tag: undefined, earns: undefined, holding: undefined, query: better.pair.replace('/', ' '), sort: 'apy30', ascending: false };
                 this.showTab('pools');
               },
             },

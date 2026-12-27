@@ -7,10 +7,12 @@
 // Nothing here is trusted with money: a position is opened in the pool the chain names for tokens and fee, and the key
 // of a Uniswap V4 pool must hash to the pool's id (src/uniswap-v4.ts listV4Key).
 import { DEX_IDS, type DexId, dexContracts, keyedByTickSpacing } from './dexes.ts';
-import { type FinderPool, MAX_FEE } from './pools.ts';
+import { chainInfo } from './chains.ts';
+import { type FinderPool, MAX_FEE, classify } from './pools.ts';
 import { checkedPool } from './pool-check.ts';
 import { DEXSCREENER_CHAINS, DEX_PROJECTS, geckoPoolUrl, lpShare, sourceEntry } from './pool-sources.ts';
 import type { Reading } from './pool-books.ts';
+import type { Refusal } from './pool-verify.ts';
 import type { RwaSolanaPool } from './rwa.ts';
 import type { HookFee } from './uniswap-v4.ts';
 
@@ -52,10 +54,28 @@ export interface DirectoryPool {
   gecko?: boolean;
 }
 
+/** Why the bot cannot manage a pool (src/pool-verify.ts), in the order the file counts them. */
+export const DIRECTORY_REFUSALS = ['anderer DEX', 'andere Bauart', 'V2', 'V4 nicht auf der Chain', 'Schlüssel unbekannt', 'Hook redet mit', 'Hook nicht messbar', 'Hook zu teuer', 'Gebühr zu hoch'] as const satisfies readonly Refusal[];
+
+/** A pool of a fund, stock or metal the bot cannot manage: the app names it with the reason, so that nobody has to wonder. */
+export interface OtherPool {
+  chainId: string;
+  address: string;
+  /** The DEX as DexScreener names it ("Uniswap V2"). */
+  venue: string;
+  tokens: [string, string];
+  symbols: [string, string];
+  tvlUsd: number;
+  volumeUsd1d: number;
+  reason: (typeof DIRECTORY_REFUSALS)[number];
+}
+
 export interface PoolDirectory {
   /** When the numbers were read (ms). */
   at: number;
   pools: DirectoryPool[];
+  /** What the bot cannot manage. */
+  others: OtherPool[];
   /** The pools of the tokenized funds and stocks on Solana the app can open a position in (DexScreener has their numbers). */
   solana: RwaSolanaPool[];
 }
@@ -73,10 +93,12 @@ interface More {
 }
 /** DEX, address, the two tokens (their place in the chain's list), fee, TVL, volume, more. */
 type Row = [string, string, number, number, number, number, number, More?];
+/** DEX, address, the two tokens, TVL, volume, why not. */
+type OtherRow = [string, string, number, number, number, number, number];
 interface Packed {
   v: number;
   at: number;
-  chains: Record<string, { t: [string, string][]; p: Row[] }>;
+  chains: Record<string, { t: [string, string][]; p: Row[]; o?: OtherRow[] }>;
   solana: RwaSolanaPool[];
 }
 
@@ -86,7 +108,8 @@ const short = (value: number, digits = 4) => Number(value.toPrecision(digits));
 export function packDirectory(directory: PoolDirectory): Packed {
   const chains: Packed['chains'] = {};
   const places = new Map<string, number>();
-  for (const pool of [...directory.pools].sort((a, b) => b.tvlUsd - a.tvlUsd || a.address.localeCompare(b.address))) {
+  const byTvl = <T extends { tvlUsd: number; address: string }>(pools: readonly T[]): T[] => [...pools].sort((a, b) => b.tvlUsd - a.tvlUsd || a.address.localeCompare(b.address));
+  const placesOf = (pool: Pick<DirectoryPool, 'chainId' | 'tokens' | 'symbols'>) => {
     const chain = (chains[pool.chainId] ??= { t: [], p: [] });
     const place = (side: 0 | 1) => {
       const key = `${pool.chainId}:${pool.tokens[side]}`;
@@ -97,6 +120,10 @@ export function packDirectory(directory: PoolDirectory): Packed {
       }
       return at;
     };
+    return { chain, place };
+  };
+  for (const pool of byTvl(directory.pools)) {
+    const { chain, place } = placesOf(pool);
     const more: More = {
       ...(pool.share !== undefined ? { s: short(pool.share) } : {}),
       ...(pool.recent !== undefined ? { r: short(pool.recent, 2) } : {}),
@@ -108,6 +135,10 @@ export function packDirectory(directory: PoolDirectory): Packed {
       ...(pool.gecko ? { g: 1 as const } : {}),
     };
     chain.p.push([pool.dex, pool.address, place(0), place(1), pool.fee, Math.round(pool.tvlUsd), Math.round(pool.volumeUsd1d), ...(Object.keys(more).length ? [more] : [])] as Row);
+  }
+  for (const pool of byTvl(directory.others)) {
+    const { chain, place } = placesOf(pool);
+    (chain.o ??= []).push([pool.venue, pool.address, place(0), place(1), Math.round(pool.tvlUsd), Math.round(pool.volumeUsd1d), DIRECTORY_REFUSALS.indexOf(pool.reason)]);
   }
   return { v: VERSION, at: directory.at, chains, solana: [...directory.solana].sort((a, b) => a.address.localeCompare(b.address)) };
 }
@@ -122,14 +153,19 @@ export function readDirectory(raw: unknown): PoolDirectory {
   const packed = raw as Partial<Packed> | undefined;
   if (packed?.v !== VERSION || !number(packed.at) || typeof packed.chains !== 'object' || !packed.chains) throw new Error('unlesbares Pool-Verzeichnis');
   const pools: DirectoryPool[] = [];
+  const others: OtherPool[] = [];
   for (const [chainId, chain] of Object.entries(packed.chains)) {
     if (!Array.isArray(chain?.t) || !Array.isArray(chain?.p)) continue;
     for (const row of chain.p) {
       const pool = Array.isArray(row) ? readRow(chainId, chain.t, row) : undefined;
       if (pool) pools.push(pool);
     }
+    for (const row of Array.isArray(chain.o) ? chain.o : []) {
+      const pool = Array.isArray(row) ? readOther(chainId, chain.t, row) : undefined;
+      if (pool) others.push(pool);
+    }
   }
-  return { at: packed.at, pools, solana: Array.isArray(packed.solana) ? packed.solana.filter(isSolanaPool) : [] };
+  return { at: packed.at, pools, others, solana: Array.isArray(packed.solana) ? packed.solana.filter(isSolanaPool) : [] };
 }
 
 const MINT = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -144,12 +180,25 @@ const isSolanaPool = (pool: RwaSolanaPool | undefined): boolean =>
   (pool!.dex !== 'meteora' || (count(pool!.binStep) && pool!.binStep! > 0)) &&
   (pool!.transferBps === undefined || (Array.isArray(pool!.transferBps) && pool!.transferBps.length === 2 && pool!.transferBps.every(count)));
 
+/** Two different tokens of the chain's list. */
+function tokenPair(tokens: readonly unknown[], places: readonly [number, number]): [[string, string], [string, string]] | undefined {
+  const [a, b] = places.map((at) => tokens[at]).map((token) => (Array.isArray(token) && ADDRESS.test(String(token[0])) && typeof token[1] === 'string' && token[1] ? (token as [string, string]) : undefined));
+  return a && b && a[0] !== b[0] ? [a, b] : undefined;
+}
+
+function readOther(chainId: string, tokens: readonly unknown[], [venue, address, at0, at1, tvlUsd, volumeUsd1d, why]: OtherRow): OtherPool | undefined {
+  const [own, reason] = [tokenPair(tokens, [at0, at1]), DIRECTORY_REFUSALS[why]];
+  if (!own || !reason || typeof venue !== 'string' || !venue || venue.length > 40 || typeof address !== 'string' || !(ADDRESS.test(address) || POOL_ID.test(address))) return undefined;
+  if (!count(tvlUsd) || !count(volumeUsd1d)) return undefined;
+  return { chainId, address, venue, tokens: [own[0][0], own[1][0]], symbols: [own[0][1], own[1][1]], tvlUsd, volumeUsd1d, reason };
+}
+
 function readRow(chainId: string, tokens: readonly unknown[], [name, address, at0, at1, fee, tvlUsd, volumeUsd1d, more = {}]: Row): DirectoryPool | undefined {
   const dex = DEX_IDS.find((id) => id === name);
   if (!dex || !dexContracts(dex, chainId)) return undefined;
   if (typeof address !== 'string' || !(dex === 'uniswap-v4' ? POOL_ID : ADDRESS).test(address)) return undefined;
-  const own = [tokens[at0], tokens[at1]].map((token) => (Array.isArray(token) && ADDRESS.test(String(token[0])) && typeof token[1] === 'string' && token[1] ? (token as [string, string]) : undefined));
-  if (!own[0] || !own[1] || own[0][0] === own[1][0]) return undefined;
+  const own = tokenPair(tokens, [at0, at1]);
+  if (!own) return undefined;
   if (!count(fee) || fee > MAX_FEE || !count(tvlUsd) || !count(volumeUsd1d)) return undefined;
   const { s, r, w, c, t, h, k, g } = (typeof more === 'object' && more) || {};
   if (h && !(ADDRESS.test(String(h[0]).toLowerCase()) && h.slice(1).every(count))) return undefined;
@@ -208,6 +257,34 @@ export function directoryEntry(pool: DirectoryPool): FinderPool | undefined {
   if (entry && pool.share !== undefined) entry.lpShare = pool.share;
   return entry;
 }
+
+/** An entry like the finder's, for its filters and its search; the bot does nothing with it. */
+export function otherEntry(pool: OtherPool): UnmanagedPool | undefined {
+  const chain = DEXSCREENER_CHAINS[pool.chainId];
+  const url = chain ? `https://dexscreener.com/${chain}/${pool.address}` : geckoPoolUrl(pool.chainId, pool.address);
+  const name = chainInfo(pool.chainId)?.name;
+  const kind = classify(pool.symbols.join('-'), pool.chainId, pool.tokens);
+  if (!url || !name || !kind) return undefined;
+  return {
+    id: `${pool.chainId}:${pool.address}`,
+    chain: name,
+    chainId: pool.chainId,
+    networkId: pool.chainId,
+    project: pool.venue,
+    dex: pool.venue,
+    pair: pool.symbols.join('/'),
+    tokens: pool.tokens,
+    categories: kind.categories,
+    kind: kind.kind,
+    tvlUsd: pool.tvlUsd,
+    apy: 0,
+    volumeUsd1d: pool.volumeUsd1d,
+    address: pool.address,
+    url,
+    reason: pool.reason,
+  };
+}
+export type UnmanagedPool = FinderPool & Pick<OtherPool, 'reason'>;
 
 /**
  * A pool of the finder with the directory's numbers of its last 24 hours: DefiLlama's are of a day that ended up to a

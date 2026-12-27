@@ -23,6 +23,8 @@ export interface PoolNumbers {
   /** Trading of the last 6 hours over the day's average. */
   recent?: number;
   createdAt?: number;
+  /** The DEX as the source names it ("Uniswap V2"). */
+  venue?: string;
   /** GeckoTerminal's (DexScreener does not know the chain). */
   gecko?: boolean;
 }
@@ -57,8 +59,17 @@ export function screenedPool(chainId: string, raw: unknown): NamedPool | undefin
       volumeUsd1d,
       ...(volumeUsd1d > 0 ? { recent: (number(pair.volume?.h6) * 4) / volumeUsd1d } : {}),
       ...(createdAt ? { createdAt } : {}),
+      venue: venueName(pair.dexId, pair.labels),
     },
   };
+}
+
+/** "Uniswap V2" of DexScreener's "uniswap" and ["v2"]; a DEX without a name goes by the address of its factory there. */
+export function venueName(dexId: unknown, labels?: unknown): string {
+  const id = String(dexId ?? '');
+  if (!id || /^0x/i.test(id)) return 'DEX ohne Namen';
+  const kind = (Array.isArray(labels) ? labels : []).map(String).find((label) => /^(v\d|clmm|dlmm|cpmm)$/i.test(label));
+  return `${id[0]!.toUpperCase()}${id.slice(1)}${kind ? ` ${kind.toUpperCase()}` : ''}`.slice(0, 40);
 }
 
 /** The directory's entry of a pool the chain has confirmed; undefined where nobody names its tokens. */

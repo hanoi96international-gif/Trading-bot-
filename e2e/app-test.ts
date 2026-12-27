@@ -1,6 +1,7 @@
 // Test of the app in Chromium: the real page (dist/web) with a stand-in for the Android side (storage, key vault,
 // HTTP, alarms), against a local anvil chain with the real Aero contracts. No real money.
 // Preparation: e2e/vorbereiten.sh, then: npm run build:web && npm run test:app
+import { DIRECTORY_URL, readDirectory } from '../src/pool-directory.ts';
 import { serveJobs, spoilAnswers } from './suche/haken.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -1125,6 +1126,8 @@ const PAXG_ETH = '0x45804880de22913dafe09f4980848ece6ecbaf78';
 let rwaLive = false;
 /** GeckoTerminal answers the pages of the DEXes DefiLlama does not list (Ramses V3 on Robinhood Chain, a real answer). */
 let pagesLive = false;
+/** The app's own directory of pools is on GitHub (before: 404, as until its program ran for the first time), and DexScreener answers a search. */
+let directoryLive = false;
 /** DexScreener's pools on Solana (src/app/live-trading.ts). */
 /** A wallet other than the test's own was made in the app. */
 let walletMade = false;
@@ -1487,6 +1490,19 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
     return rwaLive && url.includes('/networks/eth/') && url.includes(PAXG_ETH)
       ? { status: 200, body: fixture('gecko-rwa-tokens.json') }
       : { status: 200, body: '{"data":[],"included":[]}' };
+  }
+  if (url === `${DIRECTORY_URL}/pools.json`) {
+    // a part of the real file, with the time of now
+    return directoryLive ? { status: 200, body: JSON.stringify({ ...JSON.parse(fixture('pool-verzeichnis.json')), at: Date.now() - 3_600_000 }) } : { status: 404, body: '404: Not Found' };
+  }
+  if (directoryLive && url.startsWith('https://api.dexscreener.com/')) {
+    // real answers of 27.12.2026: a pasted Uniswap V4 pool, a V2 pool, an address nobody knows; the pools of wSPYx on Ink
+    const known = JSON.parse(fixture('dexscreener-lookup.json')) as { wspyxOnInk: unknown[]; v4Pool: { pairs: { pairAddress: string }[] }; v2Pool: { pairs: { pairAddress: string }[] }; nothing: unknown };
+    if (url.includes('/latest/dex/search?q=')) {
+      const asked = decodeURIComponent(url.split('?q=')[1]!).toLowerCase();
+      return { status: 200, body: JSON.stringify([known.v4Pool, known.v2Pool].find((answer) => answer.pairs[0]!.pairAddress.toLowerCase() === asked) ?? known.nothing) };
+    }
+    if (url.toLowerCase().endsWith('/token-pairs/v1/ink/0xe7e553cd128f0011777323a0b44a7b96ea1cb540')) return { status: 200, body: JSON.stringify(known.wspyxOnInk) };
   }
   if (url.startsWith('https://api.dexscreener.com/latest/dex/pairs/solana/')) {
     // what was traded up to now in Solana's pools of the finder (the check of a card's numbers)
@@ -2914,7 +2930,7 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
     assert.deepEqual(await strip.locator('dt').allInnerTexts().then((texts) => texts.map((text) => text.replace(/\s/g, ' '))), ['±0,5 %', '±1,5 %', '±3,5 %', '±10 %']);
     const closedCells = (await strip.locator('dd').allInnerTexts()).map((text) => Number(text.replace(/[^\d,]/g, '').replace(',', '.')));
     assert.deepEqual(closedCells, cells, 'dieselben Zahlen wie in der Tabelle');
-    assert.match((await strip.locator('.range-made').innerText()).replace(/\s+/g, ' '), /^Gebühren TVL [\d.,]+ (Tsd\. |Mio\. )?\$$/);
+    assert.match((await strip.locator('.range-made').innerText()).replace(/\s+/g, ' '), /^nur Gebühren TVL [\d.,]+ (Tsd\. |Mio\. )?\$$/);
     await scrollTo(uni);
     await shot('13j1-pool-zugeklappt');
     await toggle.click();
@@ -5921,6 +5937,84 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   }
   ok('Pool-Finder: Seiten der DEXe, die DefiLlama nicht führt (Ramses V3 auf der Robinhood Chain), Gebühren nach Abzug des Protokolls');
   ok('Pool-Finder auf Solana: „APR je Range“ für Orca (GLDx/USDC, Ticks wie Uniswap) und Meteora (SPYx/SOL, Bins, das Paar an der Adresse seines Presets), echte Konten von Mainnet');
+
+  // the app's directory of pools: every pool of a fund on every chain, what it earns, what the bot cannot manage; and the
+  // search for a pool that is not in it, checked on its (real) chain
+  {
+    directoryLive = true;
+    const finder = page.locator('.pool-finder');
+    const rows = finder.locator('ol.pool-list > li.pool');
+    const count = async () => Number(/^([\d.]+) Pools?$/.exec((await finder.locator('.pool-count').innerText()).trim())?.[1]?.replace(/\./g, ''));
+    const listed = readDirectory({ ...JSON.parse(fixture('pool-verzeichnis.json')), at: 1 });
+    await gotoTab('Pools');
+    await refreshFinder(finder);
+    await finder.getByLabel('Pools suchen').fill('spyx ink');
+    const big = rows.filter({ hasText: 'USDG/wSPYx' }).filter({ hasText: 'Uniswap V4' });
+    await until('wSPYx/USDG auf Ink aus dem Verzeichnis', async () => (await big.count()) === 1, 40);
+    const names = await rows.locator('.pool-name').allInnerTexts();
+    assert.ok(names.length >= 8 && names.every((name) => /SPYx/.test(name)), names.join(', '));
+    // (the fee is what the pool leaves its positions: 0.2 %, a hook keeps nothing of it here)
+    const bigText = (await big.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    assert.ok(/0,2 %/.test(bigText) && bigText.includes('Ink') && /nur Gebühren/.test(bigText), bigText);
+    await shot('13p-pools-spyx-ink');
+    // the same words with a space or the fund's name; a filler word changes nothing
+    const found = await count();
+    await finder.getByLabel('Pools suchen').fill('wrapped spyx ink');
+    await until('„wrapped“ stört nicht', async () => (await count()) === found, 10);
+    // fees alone, or a farming token too: the choice is above the list, each row says what it earns
+    await finder.getByLabel('Pools suchen').fill('spy');
+    await until('alle S&P-500-Pools', async () => (await count()) > found, 10);
+    const all = await count();
+    const earns = finder.locator('.segmented.earns button');
+    assert.deepEqual(await earns.allInnerTexts(), ['Alle', 'Nur Gebühren', 'Mit Farming-Token']);
+    await earns.nth(1).click();
+    await until('nur Gebühren', async () => (await earns.nth(1).getAttribute('aria-pressed')) === 'true');
+    const fees = await count();
+    assert.ok((await rows.locator('.range-made, .pool-earns').allInnerTexts()).every((text) => !/AERO|CAKE|Farming/.test(text)), 'nur Pools ohne Farming-Token');
+    await shot('13q-pools-nur-gebuehren');
+    await earns.nth(2).click();
+    await until('mit Farming-Token', async () => (await earns.nth(2).getAttribute('aria-pressed')) === 'true');
+    const farming = (await finder.locator('.pool-count').count()) ? await count() : 0;
+    assert.equal(fees + farming, all, `${fees} nur Gebühren, ${farming} mit Farming-Token, zusammen ${all}`);
+    await shot('13r-pools-farming');
+    await earns.nth(0).click();
+    // what the bot cannot manage, with the reason
+    const others = finder.locator('details.unmanaged');
+    assert.match((await others.locator('summary').innerText()).replace(/[\u00a0\u202f]/g, ' '), /^\d+ weitere Pools \([\d.,]+ (Tsd\. |Mio\. )?\$\), die der Bot nicht verwalten kann$/);
+    await others.locator('summary').click();
+    const why = await others.locator('.unmanaged-why').allInnerTexts();
+    assert.ok(why.length >= 3 && why.includes('V2: keine Range') && why.every((text) => text.trim().length > 5), why.join(' | '));
+    await scrollTo(others);
+    await shot('13s-pools-nicht-verwaltbar');
+    // a pool nobody listed yet: its address is pasted, DexScreener names it, the chain confirms it
+    const [v2] = (JSON.parse(fixture('dexscreener-lookup.json')) as { v2Pool: { pairs: { pairAddress: string }[] } }).v2Pool.pairs;
+    await finder.getByLabel('Pools suchen').fill(v2!.pairAddress);
+    const line = finder.locator('.pool-lookup');
+    await until('V2-Pool erklärt', async () => (await line.count()) === 1 && /V2-Pool: Dort gibt es keine Range/.test(await line.innerText()), 40);
+    await shot('13t-pool-adresse-v2');
+    await finder.getByLabel('Pools suchen').fill(`0x${'12'.repeat(20)}`);
+    await until('unbekannte Adresse erklärt', async () => (await line.count()) === 1 && /kennt DexScreener keinen Pool/.test(await line.innerText()), 40);
+    // from the tab with the funds: all pools of one of them, on all chains, until the choice is taken away
+    await finder.getByLabel('Pools suchen').fill('');
+    await page.locator('.segmented.finder-modes').getByRole('button', { name: /ETF/ }).click();
+    await page.getByLabel('ETFs suchen').fill('SPYx');
+    const card = page.locator('ol.etf-list > li.etf').filter({ has: page.locator('.pool-name', { hasText: /^SPYx/ }) }).first();
+    const toAll = card.locator('.etf-pools');
+    await until('Knopf für alle Pools', async () => (await toAll.count()) === 1 && /^Alle \d+ Pools$/.test(await toAll.innerText()), 40);
+    const promised = Number(/\d+/.exec(await toAll.innerText())![0]);
+    await scrollTo(card);
+    await shot('13u-etf-alle-pools');
+    await toAll.click();
+    const chip = finder.getByRole('button', { name: 'Filter „mit SPYx“ entfernen' });
+    await chip.waitFor();
+    assert.equal(await count(), promised, 'so viele, wie die Karte sagt');
+    const chains = new Set(await rows.locator('.pool-venue').allInnerTexts());
+    assert.ok(chains.size > 1, [...chains].join(' | '));
+    await chip.click();
+    await until('wieder alle Pools', async () => (await count()) > promised, 10);
+    directoryLive = false;
+    ok(`Pool-Verzeichnis: ${listed.pools.length} Pools geladen, „spyx ink“ findet ${found}, Auswahl ${fees} nur Gebühren und ${farming} mit Farming-Token, ${why.length} nicht verwaltbare mit Grund, eingefügte Adressen am Pool geprüft, „Alle ${promised} Pools“ von SPYx über alle Chains`);
+  }
 
   // every service with data is out and the app starts anew: a number that cannot be read says so, "…" never stays
   // (a photo of 24.12.2026 showed "APR …" at a Meteora position for good: GeckoTerminal did not answer)

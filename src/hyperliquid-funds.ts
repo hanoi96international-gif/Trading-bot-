@@ -592,7 +592,7 @@ export function parsePerpMarkets(
       ...(info.unit ? { unit: info.unit } : {}),
       ...(number(context.prevDayPx) ? { prevDayPx: number(context.prevDayPx) } : {}),
       volumeUsd: number(context.dayNtlVlm) ?? 0,
-      ...(openInterest !== undefined && priceUsd !== undefined ? { openInterestUsd: openInterest * priceUsd } : {}),
+      ...(openInterest !== undefined && priceUsd !== undefined && Number.isFinite(openInterest * priceUsd) ? { openInterestUsd: openInterest * priceUsd } : {}),
       ...(number(context.funding) !== undefined ? { fundingHourly: number(context.funding) } : {}),
       ...(number(asset?.maxLeverage) ? { maxLeverage: number(asset?.maxLeverage) } : {}),
       ...(collateral ? { collateral } : {}),

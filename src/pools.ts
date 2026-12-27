@@ -1009,6 +1009,14 @@ export function poolScore(pool: FinderPool): number {
 /** apy and apy30 by the APR, fees by the fee APR only, earn by the dollars the pool earned in a day. */
 export type PoolSort = 'score' | 'apy' | 'apy30' | 'fees' | 'earn' | 'tvl' | 'volume';
 
+/** A token by its addresses: "chain:address" in small letters, Solana's chain is "solana". */
+export interface Holding {
+  name: string;
+  at: ReadonlySet<string>;
+}
+/** One of the pool's tokens is it. */
+const holds = (pool: FinderPool, { at }: Holding): boolean => (pool.tokens ?? []).some((token) => at.has(`${pool.solana ? 'solana' : pool.chainId}:${token.toLowerCase()}`));
+
 export interface PoolFilter {
   group: PoolGroup;
   /** A quick selection, or the pools marked as favourites. */
@@ -1026,6 +1034,8 @@ export interface PoolFilter {
   minTvlUsd?: number;
   /** Only pools the bot can manage. */
   botOnly?: boolean;
+  /** Only pools with this token, on every chain it is on (tab "ETF": "Alle 41 Pools"). */
+  holding?: Holding;
   /** Words that must each be found in the pair, the DEX or the chain (e.g. "eurc usdc"). */
   query?: string;
   /** What else a search finds a pool by, in small letters: the names of the funds in it (fund-tokens.ts). */
@@ -1083,6 +1093,7 @@ export function rankPools(pools: readonly FinderPool[], filter: PoolFilter): Fin
         (!filter.tag ||
           (filter.tag === 'favorites' ? Boolean(filter.favorites?.has(pool.id)) : poolTags(pool).includes(filter.tag))) &&
         earnsThat(pool, filter.earns) &&
+        (!filter.holding || holds(pool, filter.holding)) &&
         (!filter.chain || pool.chain === filter.chain) &&
         (!filter.dex || pool.dex === filter.dex) &&
         pool.tvlUsd >= (filter.minTvlUsd ?? 0) &&

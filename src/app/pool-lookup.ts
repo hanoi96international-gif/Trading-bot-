@@ -11,6 +11,7 @@ import { PoolVerifier, type Refusal } from '../pool-verify.ts';
 import type { FinderPool } from '../pools.ts';
 import { listV4Keys } from '../uniswap-v4.ts';
 import type { AppPlatform } from './device.ts';
+import { REFUSAL_TEXT } from './refusal-text.ts';
 
 /** What was looked up counts this long. */
 const GOOD_FOR_MS = 10 * 60_000;
@@ -21,20 +22,6 @@ const MOST_CHECKS = 24;
 const TIMEOUT_MS = 15_000;
 const ADDRESS = /^0x[0-9a-f]{40}$/;
 const POOL_ID = /^0x[0-9a-f]{64}$/;
-
-/** Why the bot cannot manage a pool, for the user. */
-const REASONS: Record<Refusal, string> = {
-  stumm: 'Die Chain antwortet gerade nicht',
-  'anderer DEX': 'Er gehört zu einem DEX, den die App nicht verwaltet',
-  'andere Bauart': 'Diese Art von Pool kennt die App nicht',
-  V2: 'Es ist ein V2-Pool: Dort gibt es keine Range, die der Bot nachführen könnte',
-  'V4 nicht auf der Chain': 'Uniswap V4 verwaltet die App auf dieser Chain nicht',
-  'Schlüssel unbekannt': 'Seine Daten (Gebühr und Hook) sind nirgends hinterlegt',
-  'Hook redet mit': 'Sein Hook (ein fremdes Zusatzprogramm) redet bei Ein- und Auszahlungen mit: Er könnte dein Geld festhalten',
-  'Hook nicht messbar': 'Was sein Hook bei einem Tausch nimmt, lässt sich nicht messen',
-  'Hook zu teuer': 'Sein Hook nimmt mehr als 3 % eines Tauschs oder lässt den Positionen nichts',
-  'Gebühr zu hoch': 'Seine Gebühr liegt über 3 %',
-};
 
 export interface LookupState {
   /** What was asked for ('' for nothing worth asking). */
@@ -132,7 +119,7 @@ export class PoolLookup {
       const { added, refused } = await this.check([own], 0);
       const names = [...pool.numbers.symbols.values()].join('/');
       const reason = refused.get(`${chainId}:${pool.address}`);
-      return { added, ...(reason ? { note: `${names} auf ${chainName(chainId)} kann der Bot nicht verwalten. ${REASONS[reason]}.` } : added ? {} : { note: `${names} auf ${chainName(chainId)} lässt sich gerade nicht einordnen.` }) };
+      return { added, ...(reason ? { note: `${names} auf ${chainName(chainId)} kann der Bot nicht verwalten. ${REFUSAL_TEXT[reason][0]}.` } : added ? {} : { note: `${names} auf ${chainName(chainId)} lässt sich gerade nicht einordnen.` }) };
     }
     // a token: its pools of all chains, whatever it is (the user asked for this very one)
     const { added, refused } = await this.check(pairs);
@@ -140,7 +127,7 @@ export class PoolLookup {
     if (added || waiting) return { added };
     const reasons = [...new Set(refused.values())];
     const best = pairs.reduce((sum, [, pool]) => Math.max(sum, pool.numbers.tvlUsd), 0);
-    return { added, note: best < LEAST_POOL_USD ? 'Dieser Token hat keinen Pool mit nennenswertem Geld.' : reasons.length === 1 ? `Keinen Pool dieses Tokens kann der Bot verwalten. ${REASONS[reasons[0]!]}.` : 'Keinen Pool dieses Tokens kann der Bot verwalten.' };
+    return { added, note: best < LEAST_POOL_USD ? 'Dieser Token hat keinen Pool mit nennenswertem Geld.' : reasons.length === 1 ? `Keinen Pool dieses Tokens kann der Bot verwalten. ${REFUSAL_TEXT[reasons[0]!][0]}.` : 'Keinen Pool dieses Tokens kann der Bot verwalten.' };
   }
 
   /** Pools the list lacks are checked on their chain; the good ones join it. */

@@ -309,6 +309,7 @@ function run(root: HTMLElement, platform: AppPlatform): void {
   const ui: AppUi = new AppUi(root, {
     poolFinder,
     poolLookup,
+    poolListing,
     rwaMarket,
     hlFunds,
     stockMarket,

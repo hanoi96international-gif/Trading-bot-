@@ -39,12 +39,14 @@ import {
 import { RWA_SNAPSHOT_DATE } from '../rwa-data.ts';
 import { HL_FUND_TYPE_NAMES, type HlMarket, type HlUnit, hlChange, hlFundingYearly, hlTradeUrl, rankHlMarkets } from '../hyperliquid-funds.ts';
 import { type FundPool, fundPools, fundsListed, sp500Funds, worldAsked } from '../etf-pools.ts';
+import type { UnmanagedPool } from '../pool-directory.ts';
 import { ETF_POOL_MIN_TVL, ETF_POOL_SMALL_TVL, type EarningPool, FINDER_RANGES, type FinderPool, type GaugeAprs, type PoolEarns, WINDOW_NAMES, earningPools, earnsText, earnsThat, isGamble, shownWindow, tokensOf } from '../pools.ts';
 import { feeStrips } from './hook-fee-ui.ts';
 import { toneOf } from '../signed.ts';
 import { append, compactDollars, compactUsd, dotted, h, num, percent, priceMoney, scrollPage } from './dom.ts';
 import { headButton, moreSection } from './position-card.ts';
 import { later } from './stages.ts';
+import { unmanagedBox } from './unmanaged-ui.ts';
 import { FilterPanel, earnsPick, finderField, finderPick, listHead, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
 import { icon } from './icons.ts';
 import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos, tokenAvatar } from './logos.ts';
@@ -73,7 +75,9 @@ export interface EtfViewHooks {
   /** Pools of this token on Orca, Raydium and Meteora, to open a position there. */
   solanaPools(token: RwaToken, mint: string): void;
   /** Opens the pool finder searching for this token. */
-  showPools(token: RwaToken, market: RwaMarketRow): void;
+  showPools(token: RwaToken): void;
+  /** Its pools the bot cannot manage. */
+  unmanaged(token: RwaToken): readonly UnmanagedPool[];
   /** A page in the phone's browser. */
   openUrl(url: string): void;
   /** The app can send transactions on this chain. */
@@ -903,6 +907,7 @@ export class EtfView {
               (pools.length > best.length ? `${num(pools.length - best.length, 0)} weitere unter „Pools“.` : ''),
           )
         : null,
+      unmanagedBox(this.hooks.unmanaged(token), (url) => this.hooks.openUrl(url)),
     );
   }
 
@@ -920,6 +925,7 @@ export class EtfView {
     const stat = (label: string, value: string, className = '') =>
       h('div', { class: `pool-stat ${className}`.trim() }, h('span', { class: 'pool-stat-label' }, label), h('strong', {}, value));
     const hasPool = entry.liquidityUsd >= MIN_POOL_USD;
+    const all = this.hooks.pools(token).length;
     const tradable = best !== undefined && best.liquidityUsd >= MIN_POOL_USD && this.hooks.chainReady(best.chainId);
     const explorer = place === RWA_SOLANA ? `${SOLSCAN}/token/${solana?.address ?? ''}` : `${chainInfo(place)?.explorer ?? ''}/token/${best!.address}`;
     const chainRows = markets.slice(0, 4).map((market) =>
@@ -989,11 +995,11 @@ export class EtfView {
               'Sparplan',
             )
           : null,
-        best && best.liquidityUsd > 0
+        all || (best && best.liquidityUsd > 0)
           ? h(
               'button',
-              { type: 'button', class: 'secondary small-button etf-pools', 'aria-label': `Pools mit ${token.symbol}`, onclick: () => this.hooks.showPools(token, best) },
-              'Pools',
+              { type: 'button', class: 'secondary small-button etf-pools', 'aria-label': `Pools mit ${token.symbol}`, onclick: () => this.hooks.showPools(token) },
+              all > 1 ? `Alle ${num(all, 0)} Pools` : 'Pools',
             )
           : null,
         h(

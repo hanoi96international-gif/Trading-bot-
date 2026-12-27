@@ -2,7 +2,7 @@
 // hours: every pool found of the tokenized funds, stocks and metals and of the finder's usual sources, with what was
 // traded in it in the last 24 hours. The pool finder takes its pools and its numbers (pool-finder.ts). Not kept between
 // starts: it is read again in a second. Without it the app reads the pools it was made with one by one (rwa-market.ts).
-import { type DirectoryPool, type PoolDirectory, DIRECTORY_OLD_MS, DIRECTORY_URL, directoryEntry, readDirectory, renewed } from '../pool-directory.ts';
+import { type DirectoryPool, type PoolDirectory, type UnmanagedPool, DIRECTORY_OLD_MS, DIRECTORY_URL, directoryEntry, otherEntry, readDirectory, renewed } from '../pool-directory.ts';
 import type { FinderPool } from '../pools.ts';
 import type { RwaSolanaPool } from '../rwa.ts';
 import { listV4Keys } from '../uniswap-v4.ts';
@@ -17,6 +17,7 @@ export class PoolListing {
   private byAddress = new Map<string, DirectoryPool>();
   private finderEntries: FinderPool[] = [];
   private onSolana: RwaSolanaPool[] = [];
+  private otherEntries: UnmanagedPool[] = [];
   private readAt?: number;
   private running?: Promise<string | undefined>;
   private readonly listeners: (() => void)[] = [];
@@ -52,6 +53,11 @@ export class PoolListing {
   /** The finder's entries of its pools; an old directory's numbers do not count any more, only which pools there are (pools). */
   entries(): FinderPool[] {
     return this.fresh() ? this.finderEntries : [];
+  }
+
+  /** Pools of the funds, stocks and metals the bot cannot manage, with the reason. */
+  others(): readonly UnmanagedPool[] {
+    return this.fresh() ? this.otherEntries : [];
   }
 
   /** The pool with the directory's numbers of the last 24 hours, where it has any. */
@@ -90,6 +96,7 @@ export class PoolListing {
     this.directory = directory;
     this.byAddress = new Map(directory.pools.map((pool) => [`${pool.chainId}:${pool.address}`, pool]));
     this.finderEntries = directory.pools.map(directoryEntry).filter((entry): entry is FinderPool => entry !== undefined);
+    this.otherEntries = directory.others.map(otherEntry).filter((entry): entry is UnmanagedPool => entry !== undefined);
     this.onSolana = directory.solana;
     listV4Keys(directory.pools.flatMap((pool) => (pool.key ? [[pool.address, { tokens: pool.tokens, ...pool.key }] as const] : [])));
     for (const listener of this.listeners) listener();

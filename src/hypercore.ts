@@ -767,7 +767,8 @@ export function parseVaultRecord(body: unknown, now = Date.now()): VaultRecord {
   };
   const rate = (steps: { days: number; factor: number }[]): number | undefined => {
     const days = steps.reduce((sum, step) => sum + step.days, 0);
-    return days < 14 ? undefined : steps.reduce((all, step) => all * step.factor, 1) ** (365 / days) - 1;
+    const yearly = days < 14 ? Number.NaN : steps.reduce((all, step) => all * step.factor, 1) ** (365 / days) - 1;
+    return Number.isFinite(yearly) ? yearly : undefined;
   };
   const value = series('allTime', 'accountValueHistory');
   const year = vaultSteps(value, series('allTime', 'pnlHistory'), now - 365 * 86_400_000);

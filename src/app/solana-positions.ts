@@ -859,6 +859,8 @@ export function parseRaydiumPools(json: unknown): SolanaPoolOffer[] {
     const feeApr = Number(entry.day?.feeApr ?? entry.day?.apr);
     const rewardApr = Math.max(0, Number(entry.day?.apr) - feeApr) || 0;
     const volumeFee = Number(entry.day?.volumeFee);
+    const [feeRate, tvlUsd] = [Math.round(Number(entry.feeRate ?? 0) * 1_000_000), Number(entry.tvl ?? 0)];
+    if (!Number.isFinite(feeRate) || !Number.isFinite(tvlUsd)) continue;
     out.push({
       dex: 'raydium',
       address: entry.id,
@@ -866,8 +868,8 @@ export function parseRaydiumPools(json: unknown): SolanaPoolOffer[] {
       mintB: b.address,
       symbolA: coinName(a),
       symbolB: coinName(b),
-      feeRate: Math.round(Number(entry.feeRate ?? 0) * 1_000_000),
-      tvlUsd: Number(entry.tvl ?? 0),
+      feeRate,
+      tvlUsd,
       apr: Number.isFinite(feeApr) ? feeApr * share + rewardApr : undefined,
       feesUsd1d: Number.isFinite(volumeFee) ? volumeFee * share : undefined,
       volumeUsd1d: Number.isFinite(Number(entry.day?.volume)) ? Number(entry.day.volume) : undefined,

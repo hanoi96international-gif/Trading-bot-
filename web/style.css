@@ -9773,3 +9773,66 @@ main:has(input:not([type='checkbox']):not([type='radio']):focus, textarea:focus)
   flex-wrap: wrap;
   margin: 12px 0;
 }
+
+/* ------------------------------------------------------------------ what the pools earn, and what the bot cannot manage (2.3.0) */
+.segmented.earns {
+  margin: 6px 0;
+}
+
+.segmented.earns button {
+  /* as wide as its words: "Mit Farming-Token" needs more than "Alle" */
+  flex: 1 1 auto;
+  min-height: 34px;
+  padding: 4px 8px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.pool-lookup {
+  margin: 8px 0;
+}
+
+.unmanaged {
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.unmanaged > summary {
+  padding: 12px 0;
+  line-height: 1.35;
+}
+
+.unmanaged-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.unmanaged-list li + li {
+  border-top: 1px solid var(--line);
+}
+
+button.unmanaged-pool {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 0;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  font-weight: 400;
+}
+
+.unmanaged-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.unmanaged-head strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
