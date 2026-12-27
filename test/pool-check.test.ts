@@ -197,8 +197,18 @@ test('QuickSwap and Camelot: what the liquidity gets of the fees is read from th
     state(['uint160', 'int24', 'uint16', 'uint16', 'uint8', 'uint8', 'bool'], [1n << 96n, -5, 2037, 7, community0, community1, true]);
   assert.deepEqual([quick(150, 150), quick(0, 0), quick(100, 200)], [0.85, 1, 0.85]);
   assert.equal(state(['uint160', 'int24', 'uint16', 'uint16', 'uint16', 'uint8', 'uint8', 'bool'], [1n << 96n, 12, 100, 90, 7, 150, 150, true]), 0.85);
-  assert.equal(state(['uint160', 'int24', 'uint16', 'uint8', 'uint16', 'bool'], [1n << 96n, 12, 100, 7, 1000, true]), undefined);
+  // Algebra Integral (Nest, Alandale, Blackhole …): six words, the community's part in thousandths
+  const integral = (community: number) => state(['uint160', 'int24', 'uint16', 'uint8', 'uint16', 'bool'], [1n << 96n, 12, 100, 7, community, true]);
+  assert.deepEqual([integral(1000), integral(150), integral(0)], [0, 0.85, 1]);
   assert.deepEqual([algebraFeeShare('0x'), algebraFeeShare(undefined)], [undefined, undefined]);
+});
+
+test('a pool whose fees all go to the voters earns its positions none (Alandale, 27.12.2026: WETH/SPY showed 27 %)', () => {
+  const spy = pool({ bot: 'alandale', chainId: '4663', sources: ['defillama'], fee: undefined, tvlUsd: 22_074, apy: 64, apyBase: 27, apyReward: 37, volumeUsd1d: 40_000, feesUsd1d: 16 });
+  const now = checkedPool(spy, { heldUsd: 22_000, fee: 1_000, lpFeeShare: 0, live: { volumeUsd1d: 40_000, recent: 0.5 } });
+  assert.deepEqual([now.apyBase, feesPerDay(now)], [0, 0]);
+  near(now.apy, 37, 0.5);
+  assert.equal(now.check?.emptied, undefined);
 });
 
 test("DefiLlama's fee APRs of Orca and Raydium are the whole swap fee: the finder shows the liquidity's part", () => {

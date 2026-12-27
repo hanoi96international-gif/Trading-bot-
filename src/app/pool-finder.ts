@@ -27,6 +27,7 @@ import type { AppPlatform, ApiRequest } from './device.ts';
 import type { HttpResponse } from './platform.ts';
 import type { RwaMarket } from './rwa-market.ts';
 import type { DexPages } from './dex-pages.ts';
+import type { PoolListing } from './pool-listing.ts';
 import type { FablesPools } from './fables-pools.ts';
 import { type FablesFees, withFablesFees } from '../fables-fees.ts';
 import { type SolStaking, solStaking } from '../solana/staking.ts';
@@ -56,9 +57,9 @@ const ZERO = '0x0000000000000000000000000000000000000000';
  * list saved by an app with other rules is shown, but read again at once (an update that adds a chain shows its pools
  * at the next start, not only when the kept list is old).
  */
-export const FINDER_RULES = `8|${TOKEN_LIST_DATE}|${CHAINS.map((chain) => chain.id).join(',')}|${BOT_DEX_IDS.join(',')}`;
+export const FINDER_RULES = `9|${TOKEN_LIST_DATE}|${CHAINS.map((chain) => chain.id).join(',')}|${BOT_DEX_IDS.join(',')}`;
 
-export const POOL_SOURCES: readonly PoolSource[] = ['defillama', 'kyberswap', 'merkl', 'geckoterminal', 'chain'];
+export const POOL_SOURCES: readonly PoolSource[] = ['defillama', 'dexscreener', 'kyberswap', 'merkl', 'geckoterminal', 'chain'];
 
 /** Reads the pools with a gauge from the chains (Aero on its chains, up. on Robinhood Chain). */
 export interface ChainPoolReader {
@@ -124,6 +125,10 @@ interface Got {
   /** What unstaked ranges of Fables' pools earn (fables-pools.ts). */
   fables?: readonly FablesFees[];
   trending?: TrendingMark[];
+  /** The app's own directory of pools, with the numbers of the last 24 hours (pool-listing.ts). */
+  listing?: Pick<PoolListing, 'entries' | 'renewed'>;
+  /** Pools the app looked up itself, for a token or an address searched for (pool-lookup.ts). */
+  looked?: readonly FinderPool[];
 }
 
 /** Longest pause between two readings while nothing answers. */
@@ -144,6 +149,7 @@ export class PoolFinder {
   /** What the sources brought at the last reading, and the list before it (the pools of the tokenized assets join later). */
   private lastGot?: Got;
   private lastPrevious: readonly FinderPool[] = [];
+  private readonly looked = new Map<string, FinderPool>();
   /** DexScreener's numbers of the farms at the last reading that answered (kept when it does not answer). */
   private lastScreener?: FinderPool[];
   /** After a reading nothing answered (no network): when the next one starts by itself, and how long it waits. */
@@ -164,6 +170,8 @@ export class PoolFinder {
     /** The fees of Fables' pools (DefiLlama names only their FABLES). */
     private readonly fables?: FablesPools,
     private readonly firstRetryMs = 15_000,
+    /** The app's own directory: every pool found, with numbers of today for the pools of all sources. */
+    private readonly listing?: PoolListing,
   ) {
     this.retryMs = firstRetryMs;
     for (const key of OLD_STORAGE_KEYS) {
@@ -200,6 +208,20 @@ export class PoolFinder {
     rwa?.onLoaded(() => this.takeLatePools());
     pages?.onLoaded(() => this.takeLatePools());
     fables?.onLoaded(() => this.takeLatePools());
+    listing?.onLoaded(() => this.takeLatePools());
+  }
+
+  /** The list has this pool (by its chain and address, or its Uniswap V4 id). */
+  has(chainId: string, address: string): boolean {
+    return this.pools.some((pool) => pool.chainId === chainId && pool.address?.toLowerCase() === address);
+  }
+
+  /** Pools looked up by hand (a token or an address searched for) join the list until the app ends. */
+  add(pools: readonly FinderPool[]): void {
+    if (!pools.length) return;
+    for (const pool of pools) this.looked.set(pool.id, pool);
+    this.lastGot ??= {};
+    this.takeLatePools();
   }
 
   /** New pools of the sources that read slowly: they join the list at once (not only at the next reading). */
@@ -208,6 +230,8 @@ export class PoolFinder {
     this.lastGot.rwa = this.rwa?.topPools();
     this.lastGot.pages = this.pages?.pools();
     this.lastGot.fables = this.fables?.fees();
+    this.lastGot.listing = this.listing;
+    this.lastGot.looked = [...this.looked.values()];
     this.pools = compose(this.lastGot, this.lastPrevious);
     this.onChange();
   }
@@ -316,7 +340,7 @@ export class PoolFinder {
       return Promise.resolve();
     }
     const previous = this.pools;
-    const got: Got = { rwa: this.rwa?.topPools(), pages: this.pages?.pools(), fables: this.fables?.fees() };
+    const got: Got = { rwa: this.rwa?.topPools(), pages: this.pages?.pools(), fables: this.fables?.fees(), listing: this.listing, looked: [...this.looked.values()] };
     this.lastGot = got;
     this.lastPrevious = previous;
     const statuses = new Map<PoolSource, SourceStatus>(POOL_SOURCES.map((source) => [source, { source, loading: true }]));
@@ -324,7 +348,7 @@ export class PoolFinder {
     // what has come in so far, shown at once (the sources still loading keep their pools of the last reading)
     const show = () => {
       this.pools = compose(got, previous);
-      this.sources = POOL_SOURCES.map((source) => {
+      this.sources = POOL_SOURCES.filter((source) => statuses.has(source)).map((source) => {
         const status = statuses.get(source)!;
         return status.loading || status.error ? status : { ...status, count: this.pools.filter((pool) => pool.sources?.includes(source)).length };
       });
@@ -403,19 +427,27 @@ export class PoolFinder {
           show();
         })()
       : Promise.resolve(missing('chain', 'braucht eine neuere App-Version')).then(() => undefined);
+    // the directory comes first of what the others need: with its numbers DexScreener is not asked pool by pool
+    const listing =
+      request && this.listing
+        ? this.listing.refresh().then((problem) => {
+            statuses.set('dexscreener', { source: 'dexscreener', ...(problem ? { error: problem } : {}) });
+            show();
+          })
+        : Promise.resolve(void statuses.delete('dexscreener'));
     // not waited for, their pools come in when they are there (takeLatePools): GeckoTerminal's pages after its trending
     // pools (it allows few calls a minute), the catalog's pools at once from DexScreener, its prices after the pages
     if (request) {
       void this.fables?.refresh();
-      const pages = gecko.then(() => this.pages?.refresh());
-      void this.rwa?.refresh(undefined, pages);
+      const pages = Promise.all([gecko, listing]).then(() => (this.listing?.fresh() ? undefined : this.pages?.refresh()));
+      void listing.then(() => this.rwa?.refresh(undefined, pages));
     }
     this.running = (async () => {
       try {
-        await Promise.all([llama, kyber, merkl, gecko, chain]);
-        const answered = POOL_SOURCES.filter((source) => !statuses.get(source)?.error);
+        await Promise.all([llama, kyber, merkl, gecko, chain, listing]);
+        const answered = [...statuses.values()].filter((status) => !status.error);
         if (!answered.length) {
-          this.error = `Pool-Listen nicht geladen: ${POOL_SOURCES.map((source) => `${SOURCE_NAMES[source]} ${statuses.get(source)?.error}`).join(', ')}.`;
+          this.error = `Pool-Listen nicht geladen: ${[...statuses.values()].map(({ source, error }) => `${SOURCE_NAMES[source]} ${error}`).join(', ')}.`;
           this.retryLater();
           return;
         }
@@ -545,12 +577,13 @@ function compose(got: Got, previous: readonly FinderPool[]): FinderPool[] {
   if (got.gecko) have.add('geckoterminal');
   if (got.chain) have.add('chain');
   // the catalog's pools, once read: one DefiLlama lists by now would stay a second time
-  if (got.rwa?.length) have.add('dexscreener');
+  const listed = got.listing?.entries() ?? [];
+  if (got.rwa?.length || listed.length) have.add('dexscreener');
   const merged = mergePools(
     got.llama ?? [],
-    [got.chain ?? [], got.screener ?? [], got.kyber ?? [], got.gecko ?? [], [...(got.pages ?? [])], [...(got.rwa ?? [])], got.merkl ?? []],
+    [got.chain ?? [], got.screener ?? [], got.kyber ?? [], got.gecko ?? [], [...(got.pages ?? [])], [...(got.rwa ?? [])], listed, [...(got.looked ?? [])], got.merkl ?? []],
     got.trending ?? [],
-  );
+  ).map((pool) => got.listing?.renewed(pool) ?? pool);
   const ids = new Set(merged.map((pool) => pool.id));
   const carried = previous.filter((pool) => !ids.has(pool.id) && (pool.bot !== undefined || pool.solana !== undefined) && (pool.sources ?? ['defillama']).every((source) => !have.has(source)));
   return withFablesFees([...merged, ...carried], got.fables ?? []);

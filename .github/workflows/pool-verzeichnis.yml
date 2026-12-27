@@ -1,0 +1,60 @@
+# Makes the app's directory of pools (scripts/pool-verzeichnis.ts, src/pool-directory.ts) and puts it on the branch
+# pool-daten: every pool of the tokenized funds, stocks and metals and the larger pools of each DEX, checked on their
+# chains, with what was traded in the last 24 hours. The app reads it from there. The branch holds one commit, replaced on
+# every run; a run that finds much less than the last one fails and leaves it as it is.
+name: Pool-Verzeichnis
+
+on:
+  schedule:
+    - cron: '23 1,4,7,10,13,16,19,22 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/pool-verzeichnis.yml
+      - scripts/pool-verzeichnis.ts
+      - src/pool-directory.ts
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pool-verzeichnis
+  cancel-in-progress: false
+
+jobs:
+  verzeichnis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci --ignore-scripts
+
+      - name: Verzeichnis des letzten Laufs holen
+        run: |
+          mkdir -p "$RUNNER_TEMP/alt"
+          if git fetch --depth=1 origin pool-daten; then
+            git show FETCH_HEAD:pools.json > "$RUNNER_TEMP/alt/pools.json" || rm -f "$RUNNER_TEMP/alt/pools.json"
+            git show FETCH_HEAD:zustand.json > "$RUNNER_TEMP/alt/zustand.json" || rm -f "$RUNNER_TEMP/alt/zustand.json"
+          fi
+
+      - name: Pools suchen und auf den Chains pruefen
+        run: npx tsx scripts/pool-verzeichnis.ts "$RUNNER_TEMP/daten" "$RUNNER_TEMP/alt"
+
+      - name: Auf den Branch pool-daten
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd "$RUNNER_TEMP/daten"
+          git init -q -b pool-daten
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -q -m "Pool-Verzeichnis $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:pool-daten

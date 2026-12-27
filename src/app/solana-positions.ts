@@ -143,6 +143,7 @@ import { signed } from '../signed.ts';
 import { SolanaCandles, type SolanaRange, type SolanaRangeTable, solanaRangeTable } from './solana-market.ts';
 import type { SolanaTrader } from './solana-swap.ts';
 import { money } from './dom.ts';
+import { asShown } from './page-memory.ts';
 import { type SolanaTokenInfo, type SolanaTokens, type SolanaWallet, formatSol, simulationText } from './solana-wallet.ts';
 
 export const SOLANA_POSITIONS_KEY = 'solanaPositions';
@@ -965,6 +966,8 @@ export class SolanaPositions {
   private trader?: SolanaTrader;
   private queue: Promise<unknown> = Promise.resolve();
   private reading = false;
+  /** What the pages showed when they were last told to draw (`shown`). */
+  private drawn = '';
 
   private removedMints: string[];
   private presetsLoading?: Promise<DlmmPreset[]>;
@@ -1088,7 +1091,7 @@ export class SolanaPositions {
   }
 
   signature(): unknown[] {
-    return [this.version, this.slots.length, this.reading];
+    return [this.version, this.slots.length];
   }
 
   private save(): void {
@@ -1098,7 +1101,19 @@ export class SolanaPositions {
 
   private bump(): void {
     this.version++;
+    this.drawn = this.shown();
     this.hooks.changed();
+  }
+
+  /** After a check: the pages are drawn anew only if it read something else than they show. */
+  private bumpIfChanged(): void {
+    if (this.shown() !== this.drawn) this.bump();
+  }
+
+  /** What the pages show of the positions, as text (without the time of the reading). */
+  private shown(): string {
+    const views = [...this.views].map(([id, { readAt, keys, meteora, pool, ...view }]) => [id, view, pool.address]);
+    return JSON.stringify([this.slots, views, [...this.errors]], (key, value: unknown) => (typeof value === 'bigint' ? value.toString() : asShown(key, value)));
   }
 
   /** One thing at a time: the bot and the buttons never send at once. */
@@ -1768,7 +1783,6 @@ export class SolanaPositions {
     const due = this.slots.filter((slot) => slot.mint && this.now() - (this.views.get(slot.id)?.readAt ?? 0) >= maxAgeMs && !waits(slot.id));
     if (!due.length) return;
     this.reading = true;
-    this.bump();
     try {
       await Promise.all(
         due.map((slot) =>
@@ -1784,7 +1798,7 @@ export class SolanaPositions {
       this.continueRecords();
     } finally {
       this.reading = false;
-      this.bump();
+      this.bumpIfChanged();
     }
   }
 
@@ -3056,7 +3070,7 @@ export class SolanaPositions {
           this.errors.set(slot.id, error instanceof Error ? error.message : String(error));
         }
       }
-      this.bump();
+      this.bumpIfChanged();
     });
   }
 

@@ -1,6 +1,6 @@
 // The APR of a new position by the width of its range, on the cards of the finder: in short on the closed card (what a
 // position gets, the better way of holding it), and as a table with where it comes from in the opened one.
-import { FINDER_RANGES, type FinderPool, RANGE_APR_USD, type GaugeAprs, bestRangeAprs, farmKeepsFees, hourApr, rangeApr } from '../pools.ts';
+import { FINDER_RANGES, type FinderPool, RANGE_APR_USD, type GaugeAprs, bestRangeAprs, earnsText, farmKeepsFees, hourApr, rangeApr } from '../pools.ts';
 import { append, compactUsd, h, num, percent } from './dom.ts';
 import type { RangeReader } from './range-reader.ts';
 
@@ -40,20 +40,23 @@ function madeOf(gauge: GaugeAprs, way: 'both' | 'staked' | 'fees'): string {
   if (way === 'both') return `Gebühren + ${reward}${farm}`;
   // (an Aero-like gauge: staked the rewards, unstaked the fees, never both)
   if (way === 'staked') return gauge.plain === 'position' ? reward : farm ? `${reward}${farm}` : `${reward}, gestakt`;
-  return gauge.plain || gauge.rewardsUsdYear === undefined ? 'Gebühren' : 'Gebühren, ohne Staken';
+  if (gauge.rewardsUsdYear === undefined) return 'nur Gebühren';
+  return gauge.plain ? 'Gebühren' : `Gebühren, ohne Staken${gauge.reward ? ` (statt ${gauge.reward})` : ''}`;
 }
 
 /**
  * The APR by range on a closed card, one box per width. `gauge`: 'reading' while the liquidity at the price is read,
- * 'unread' where that failed, undefined for a pool the app cannot work it out for (then only its size is said).
+ * 'unread' where that failed, undefined for a pool the app cannot work it out for (then only its size and what it earns
+ * are said). `earns`: that in words (earnsText), for as long as the numbers do not name it.
  */
-export function rangeStrip(gauge: GaugeAprs | 'reading' | 'unread' | undefined, widths: readonly number[], tvlUsd: number): HTMLElement {
+export function rangeStrip(gauge: GaugeAprs | 'reading' | 'unread' | undefined, widths: readonly number[], tvlUsd: number, earns = ''): HTMLElement {
   const best = typeof gauge === 'object' ? bestRangeAprs(gauge, RANGE_APR_USD) : undefined;
   const waiting = gauge === 'reading';
   // (Fables: the same per dollar whatever the width, and no more than the wallet's Fee Credits allow)
   const flat = best && best.way === 'staked' ? (gauge as GaugeAprs).flatApr : undefined;
   const cells = best ? best.aprs : waiting ? widths.map((width) => ({ percent: width, apr: undefined })) : [];
-  const made = best ? madeOf(gauge as GaugeAprs, best.way) : waiting ? 'liest die Liquidität am Preis …' : gauge === undefined ? '' : 'APR je Range gerade nicht lesbar';
+  const state = waiting ? 'liest die Liquidität am Preis …' : gauge === undefined ? '' : 'APR je Range gerade nicht lesbar';
+  const made = best ? madeOf(gauge as GaugeAprs, best.way) : [earns, state].filter(Boolean).join(' · ');
   return h(
     'div',
     { class: `range-strip${waiting ? ' reading' : ''}` },
@@ -72,7 +75,7 @@ export function rangeStrip(gauge: GaugeAprs | 'reading' | 'unread' | undefined, 
 
 /** The strip in a dialog, which is not drawn anew with the page: it fills itself once the pool is read. */
 export function liveRangeStrip(reader: RangeReader, pool: FinderPool): HTMLElement {
-  const draw = () => rangeStrip(reader.gauge(pool) ?? (reader.pending(pool) ? 'reading' : 'unread'), FINDER_RANGES, reader.checked(pool).tvlUsd);
+  const draw = () => rangeStrip(reader.gauge(pool) ?? (reader.pending(pool) ? 'reading' : 'unread'), FINDER_RANGES, reader.checked(pool).tvlUsd, earnsText(pool));
   const read = reader.readNow(pool);
   const box = h('div', { class: 'range-strip-box' }, draw());
   void read.then(() => box.replaceChildren(draw()));

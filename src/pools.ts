@@ -7,6 +7,7 @@ import { COINBASE_CHAIN, coinbaseTokenNumber } from './coinbase-tokens.ts';
 import { type DexId, dexContracts, dexInfo, hasFeePools, keyedByTickSpacing, onePoolPerPair } from './dexes.ts';
 import { knownWeth } from './prices.ts';
 import { type RwaKind, rwaPoolCategory, rwaTokenAt, rwaTokenOnSolana } from './rwa.ts';
+import { matchesWords, meaningWords } from './search.ts';
 import { reachOfRange } from './solana/meteora-dlmm.ts';
 import { solanaStock } from './stock-tokens.ts';
 import { listedToken } from './token-list.ts';
@@ -958,8 +959,39 @@ export function poolTags(pool: FinderPool): PoolTag[] {
   if (isGamble(pool)) tags.push('gamble');
   if (pool.tvlUsd >= 1_000_000 && days >= 30 && steady >= 8 && !isSpike(pool)) tags.push('solid');
   if (pool.sigma !== undefined && pool.sigma <= 0.1 && days >= 14 && pool.tvlUsd >= 100_000) tags.push('steady');
-  if ((pool.apyReward ?? 0) > 0 || (pool.merkl?.apr ?? 0) > 0) tags.push('farming');
+  if (paysRewards(pool)) tags.push('farming');
   return tags;
+}
+
+/** What a pool earns: swap fees alone, or a farming token too (or instead: Aero's gauges). */
+export type PoolEarns = 'fees' | 'rewards';
+
+export const EARNS_NAMES: Record<PoolEarns, string> = { fees: 'Nur Gebühren', rewards: 'Mit Farming-Token' };
+
+type Earning = Pick<FinderPool, 'apyReward' | 'merkl' | 'narrowReward' | 'gauge' | 'bot'>;
+
+/** The pool pays a token on top of the fees or for staking: a gauge, a farm or a campaign of Merkl. */
+export function paysRewards(pool: Earning): boolean {
+  return [pool.apyReward, pool.merkl?.apr, pool.narrowReward, pool.gauge?.rewardsUsdYear, pool.gauge?.flatApr].some((paid) => (paid ?? 0) > 0);
+}
+
+/** Nest, Alandale: all fees go to the voters, a position earns the DEX's token alone. */
+const rewardsAlone = (pool: Earning): boolean => pool.bot !== undefined && dexInfo(pool.bot).walletRewards === true;
+
+/** The pool fits the choice "Nur Gebühren" or "Mit Farming-Token" (undefined: no choice). */
+export function earnsThat(pool: Earning, earns: PoolEarns | undefined): boolean {
+  return earns === undefined || (paysRewards(pool) || rewardsAlone(pool)) === (earns === 'rewards');
+}
+
+/** What a position of the pool earns, in words: "nur Gebühren", "Gebühren + CAKE", "Gebühren oder AERO". */
+export function earnsText(pool: Earning): string {
+  if (!paysRewards(pool)) return rewardsAlone(pool) ? `nur ${dexInfo(pool.bot!).positionRewards}, gerade keine bekannt` : 'nur Gebühren';
+  const dex = pool.bot ? dexInfo(pool.bot) : undefined;
+  const campaign = pool.merkl?.symbols?.slice(0, 2).join(', ');
+  const own = pool.gauge?.reward || (dex && (dex.farming ?? dex.gaugeReward ?? dex.positionRewards ?? (dex.gauges ? 'AERO' : undefined)));
+  // staked in a gauge of Aero's kind a position gets the token instead of its fees, elsewhere both
+  const instead = dex?.gauges && !dex.farming && !dex.positionRewards;
+  return rewardsAlone(pool) ? `nur ${own}` : `Gebühren ${instead ? 'oder' : '+'} ${own || campaign || 'Rewards'}`;
 }
 
 /**
@@ -981,6 +1013,8 @@ export interface PoolFilter {
   group: PoolGroup;
   /** A quick selection, or the pools marked as favourites. */
   tag?: PoolTag | 'favorites';
+  /** Only pools that earn fees alone, or only those that pay a farming token; undefined: both. */
+  earns?: PoolEarns;
   /** Ids of the favourite pools (for tag "favorites"). */
   favorites?: ReadonlySet<string>;
   /** Window of the APR shown and sorted by ("apy"); default: now. */
@@ -994,6 +1028,8 @@ export interface PoolFilter {
   botOnly?: boolean;
   /** Words that must each be found in the pair, the DEX or the chain (e.g. "eurc usdc"). */
   query?: string;
+  /** What else a search finds a pool by, in small letters: the names of the funds in it (fund-tokens.ts). */
+  wordsOf?: (pool: FinderPool) => string;
   sort?: PoolSort;
   /** Smallest first (default: largest first). */
   ascending?: boolean;
@@ -1018,37 +1054,40 @@ function sortKey(pool: FinderPool, sort: PoolSort | undefined, window?: ApyWindo
   }
 }
 
-function matches(pool: FinderPool, words: string[]): boolean {
+function matches(pool: FinderPool, words: readonly string[], also: string): boolean {
   if (!words.length) return true;
   const tokens = pool.pair.toUpperCase().split('/');
   // (the slug too: "slipstream", "clmm")
   const text = `${pool.dex} ${pool.project} ${pool.chain} ${CHAIN_SEARCH_WORDS[pool.chainId ?? ''] ?? ''} ${pool.kind} ${pool.poolMeta ?? ''}`.toUpperCase();
-  const addresses = (pool.tokens ?? []).map((address) => address.toUpperCase());
+  const addresses = [...(pool.tokens ?? []), pool.address ?? ''].map((address) => address.toUpperCase());
   return words.every((word) =>
-    // a token address (or its start, at least 0x and 6 characters)
-    /^0X[0-9A-F]{6,40}$/.test(word)
+    // the address of a token or of the pool (or its start, at least 0x and 6 characters)
+    /^0X[0-9A-F]{6,64}$/.test(word)
       ? addresses.some((address) => address.startsWith(word))
-      : tokens.some((token) => token.includes(word)) || text.includes(word),
+      : tokens.some((token) => token.includes(word)) || text.includes(word) || (also !== '' && matchesWords(also, [word.toLowerCase()])),
   );
 }
 
 /** The pools of a group, best first. Sorting by the 30-day mean puts steady pools before short spikes. */
 export function rankPools(pools: readonly FinderPool[], filter: PoolFilter): FinderPool[] {
-  const words = (filter.query ?? '')
-    .toUpperCase()
-    .split(/[\s/,-]+/)
-    .filter(Boolean);
+  const words = meaningWords(
+    (filter.query ?? '')
+      .toUpperCase()
+      .split(/[\s/,-]+/)
+      .filter(Boolean),
+  );
   return pools
     .filter(
       (pool) =>
         (filter.group === 'all' || pool.categories.includes(filter.group)) &&
         (!filter.tag ||
           (filter.tag === 'favorites' ? Boolean(filter.favorites?.has(pool.id)) : poolTags(pool).includes(filter.tag))) &&
+        earnsThat(pool, filter.earns) &&
         (!filter.chain || pool.chain === filter.chain) &&
         (!filter.dex || pool.dex === filter.dex) &&
         pool.tvlUsd >= (filter.minTvlUsd ?? 0) &&
         (!filter.botOnly || pool.bot !== undefined || pool.solana !== undefined) &&
-        matches(pool, words),
+        matches(pool, words, (words.length && filter.wordsOf?.(pool)) || ''),
     )
     .sort((a, b) => {
       // pools known to be emptied since their source counted them: last, whatever the order

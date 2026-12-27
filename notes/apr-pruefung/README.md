@@ -224,6 +224,22 @@ Weit daneben lagen fast nur **Aero-Pools mit wechselnder Gebühr** (bis 6,7-fach
 
 Die Karte ist also ein Tageswert. Eine einzelne Stunde kann bei diesen Pools um ein Mehrfaches davon abweichen. An der App war nichts zu ändern.
 
+### Über einen ganzen Tag (26. auf 27.12.2026, `buecher.ts`, 24,35 Stunden, 242 gemerkte Pools)
+
+**193 Pools mit Handel, Median Karte/Buch 1,01, 137 höchstens ein Viertel daneben, keine Fehler.** Die Karte vom 26.12. morgens, umgerechnet auf den Umsatz des Tages danach, gegen das, was die Pools in diesen 24 Stunden wirklich je
+Liquidität verteilten. Uniswap V3 je Chain 1,00 bis 1,10, V4 0,86 bis 1,14, PancakeSwap 0,99 bis 1,04, SushiSwap, Project X, HyperSwap, Camelot, QuickSwap, Orca und Raydium 0,97 bis 1,07.
+
+Weit daneben, jeder Fall nachgesehen:
+- **Aero (Median 1,2 bis 2,2 je Chain): Die Karte stimmte, der Tag danach war ruhiger.** Mit alten Ständen auf Base und Ink nachgerechnet, Karte gegen die 24 Stunden davor: WETH/USDC 204,0 zu 204,5 %, USDC/CRCLC 140,0 zu 139,9 %,
+  USDC/cbBTC 194,0 zu 194,4 %, WETH/cbBTC 38,4 zu 38,4 %, USDC/GEN 1.190 zu 1.190 %, BNKR/WETH 789,9 zu 789,6 %, USD₮0/WETH auf Ink 372,0 zu 371,5 %, USDC/WETH 519,9 zu 519,5 %. Die Gebühr wechselt dort mit der Schwankung: Am ruhigen Samstag
+  nach Weihnachten fiel sie zusätzlich zum Umsatz, die Umrechnung über den Umsatz allein reicht deshalb nicht.
+- **Alandale, WETH/SPY: 27 % Gebühren auf der Karte, 0 im Buch. Das war ein Fehler der App.** Alle Gebühren gehen dort an die Voter (`communityFee` 1000), `algebraFeeShare` las nur die Bauart von QuickSwap und Camelot. Behoben am 27.12.2026: Der Teil der
+  Positionen wird jetzt auch bei Algebra Integral (Alandale, Nest, Blackhole, Thena, KittenSwap, Supernova) am Pool gelesen.
+- Einzelne Pools mit einem Ausschlag nach oben im Buch (WETH/USDT auf PancakeSwap Ethereum 2.750 statt 80 %, drei USDT/USDC auf Uniswap V4 BSC): Große Tausche bei wenig Liquidität am Preis; das sieht keine Karte vorher.
+- SOL/USDC mit Bin-Schritt 1 und PIXEL/SOL auf Meteora: Der Preis verließ die Range in Minuten. Die Karte sagt „solange der Preis darin bleibt“.
+
+Base macht seit Ende 2026 alle 0,2 Sekunden einen Block (nicht mehr alle 2): Wer alte Stände über die Blocknummer sucht, muss das Tempo messen. Ein erster Lauf mit 2 Sekunden zeigte einen 50-mal zu kleinen Zähler und sah nach einem Fehler der App aus.
+
 ### Die erste Prüfung (1.66.1, `range-gegen-kette.ts`)
 
 Ein V3-Pool führt selbst mit, wie viel Gebühren je Liquidität anfielen (`feeGrowthGlobal`). Der Unterschied über 24 Stunden ist

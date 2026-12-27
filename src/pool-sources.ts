@@ -762,7 +762,7 @@ export const DEXSCREENER_CHAINS: Record<string, string> = {
 };
 
 /** DefiLlama's project of each DEX (the finder names DEXes by it). */
-const DEX_PROJECTS: Record<DexId, string> = {
+export const DEX_PROJECTS: Record<DexId, string> = {
   aero: 'aero-slipstream',
   'uniswap-v3': 'uniswap-v3',
   'uniswap-v4': 'uniswap-v4',

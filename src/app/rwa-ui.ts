@@ -39,13 +39,13 @@ import {
 import { RWA_SNAPSHOT_DATE } from '../rwa-data.ts';
 import { HL_FUND_TYPE_NAMES, type HlMarket, type HlUnit, hlChange, hlFundingYearly, hlTradeUrl, rankHlMarkets } from '../hyperliquid-funds.ts';
 import { type FundPool, fundPools, fundsListed, sp500Funds, worldAsked } from '../etf-pools.ts';
-import { ETF_POOL_MIN_TVL, ETF_POOL_SMALL_TVL, type EarningPool, FINDER_RANGES, type FinderPool, type GaugeAprs, WINDOW_NAMES, earningPools, isGamble, shownWindow, tokensOf } from '../pools.ts';
+import { ETF_POOL_MIN_TVL, ETF_POOL_SMALL_TVL, type EarningPool, FINDER_RANGES, type FinderPool, type GaugeAprs, type PoolEarns, WINDOW_NAMES, earningPools, earnsText, earnsThat, isGamble, shownWindow, tokensOf } from '../pools.ts';
 import { feeStrips } from './hook-fee-ui.ts';
 import { toneOf } from '../signed.ts';
 import { append, compactDollars, compactUsd, dotted, h, num, percent, priceMoney, scrollPage } from './dom.ts';
 import { headButton, moreSection } from './position-card.ts';
 import { later } from './stages.ts';
-import { FilterPanel, finderField, finderPick, listHead, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
+import { FilterPanel, earnsPick, finderField, finderPick, listHead, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
 import { icon } from './icons.ts';
 import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos, tokenAvatar } from './logos.ts';
 import type { HlFundsState } from './hl-funds.ts';
@@ -80,6 +80,8 @@ export interface EtfViewHooks {
   chainReady(chainId: string): boolean;
   /** Pools of the pool finder with this token that the bot can manage (on any of the token's chains). */
   pools(token: RwaToken): readonly FinderPool[];
+  /** Looks whether the token has pools the lists do not have yet; they join by themselves. */
+  lookUpPools(token: RwaToken): void;
   /** The pool finder reads its lists right now. */
   poolsLoading(): boolean;
   /** The pools now drawn (with their tokens the app reads what it cannot know from the lists). */
@@ -135,6 +137,8 @@ export class EtfView {
   private allPools = false;
   /** The DEX chosen for "Pools nach APR" (empty: all). */
   private poolDex = '';
+  /** What the pools of "Pools nach APR" are to earn (undefined: all). */
+  private poolEarns?: PoolEarns;
 
   constructor(private readonly hooks: EtfViewHooks) {}
 
@@ -449,28 +453,40 @@ export class EtfView {
       // the group "Welt" says why above; a search for such a fund has no other place for it
       if (pools.length) note = filter.group === 'world' ? '' : 'Auf einen Welt-ETF gibt es keinen Pool mit Ertrag. Am nächsten kommen Pools auf den S&P 500: Der MSCI World besteht zu gut 70\u00a0% aus US-Aktien.';
     }
+    const any = pools.length > 0;
+    pools = pools.filter(({ pool }) => earnsThat(pool, this.poolEarns));
     const dexes = [...new Set(pools.map(({ pool }) => pool.dex))].sort((a, b) => a.localeCompare(b));
     // (a choice from another group of funds, without a pool there, counts as none)
     const dex = dexes.includes(this.poolDex) ? this.poolDex : '';
     if (dex) pools = pools.filter(({ pool }) => pool.dex === dex);
     const box = h('section', { class: 'etf-top', 'aria-label': 'Pools nach APR' });
-    if (!pools.length) {
+    if (!any) {
       if (this.hooks.poolsLoading()) box.appendChild(h('p', { class: 'small muted' }, 'Die Pools mit Ertrag werden geladen …'));
       return box;
     }
     const shown = this.allPools ? pools : pools.slice(0, POOLS_FIRST);
     this.hooks.poolsShown(shown.map(({ pool }) => pool));
-    const pickDex = (name: string) => {
-      this.poolDex = name;
+    const picked = () => {
       this.allPools = false;
       this.version++;
       this.hooks.changed();
+    };
+    const pickDex = (name: string) => {
+      this.poolDex = name;
+      picked();
+    };
+    const pickEarns = (earns: PoolEarns | undefined) => {
+      this.poolEarns = earns;
+      picked();
     };
     const dexPick = finderPick('DEX', dex ? inlineLogo(dexLogoUrl(dex), 'dex') : null, dex, [['', 'Alle DEXe'], ...dexes.map((name): [string, string] => [name, name])], pickDex, true);
     const parts = [
       h('div', { class: 'etf-top-head' }, icon('sprout'), h('h3', {}, note !== null ? 'S&P-500-Pools' : 'Pools nach APR'), h('span', { class: 'small muted' }, num(pools.length, 0)), dexPick),
       note ? h('p', { class: 'small muted' }, note) : null,
-      h('ol', { class: 'etf-top-list' }, ...shown.map((entry) => this.topPool(entry))),
+      earnsPick(this.poolEarns, pickEarns),
+      pools.length
+        ? h('ol', { class: 'etf-top-list' }, ...shown.map((entry) => this.topPool(entry)))
+        : h('p', { class: 'small muted empty-list' }, this.poolEarns === 'fees' ? 'Kein Pool davon verdient nur Gebühren.' : 'Kein Pool davon zahlt gerade einen Farming-Token.'),
       pools.length > POOLS_FIRST
         ? h(
             'button',
@@ -530,7 +546,7 @@ export class EtfView {
       ),
       ...feeStrips(pool),
       warnings.length ? h('p', { class: 'small warning pool-note' }, `Vorsicht: ${warnings.join(', ')}`) : null,
-      rangeStrip(this.hooks.rangeAprs(pool), FINDER_RANGES, pool.tvlUsd),
+      rangeStrip(this.hooks.rangeAprs(pool), FINDER_RANGES, pool.tvlUsd, earnsText(pool)),
       more.body,
     );
   }
@@ -817,6 +833,7 @@ export class EtfView {
 
   /** The token's pools that earn (the bot can manage them), with "Im Bot anlegen" and the way in with one token. */
   private yieldBox(token: RwaToken): HTMLElement {
+    this.hooks.lookUpPools(token);
     const pools = earningPools(this.hooks.pools(token));
     const loading = this.hooks.poolsLoading();
     const best = pools.slice(0, 3);
@@ -842,7 +859,7 @@ export class EtfView {
         ),
         ...feeStrips(pool),
         warnings.length ? h('p', { class: 'small warning pool-note' }, `Vorsicht: ${warnings.join(', ')}`) : null,
-        rangeStrip(this.hooks.rangeAprs(pool), FINDER_RANGES, pool.tvlUsd),
+        rangeStrip(this.hooks.rangeAprs(pool), FINDER_RANGES, pool.tvlUsd, earnsText(pool)),
         h(
           'div',
           { class: 'etf-pool-actions' },

@@ -42,6 +42,8 @@ const MIN_VOLUME_USD = 1_000;
 const QUIET = 0.25;
 /** DEXes whose fees go to the liquidity in every pool: with the fee tier the volume alone gives the fees. */
 export const FEE_TIER_DEXES: ReadonlySet<DexId> = new Set<DexId>(['uniswap-v3', 'uniswap-v4', 'pancake-v3', 'sushi-v3', 'fluxion', 'project-x', 'hyperswap-v3']);
+/** DEXes on Algebra: what their positions get of the fees is set pool by pool. */
+const POOL_SHARE_DEXES: ReadonlySet<DexId> = new Set<DexId>(['quickswap-v3', 'camelot-v3', 'nest-cl', 'alandale', 'blackhole-clmm', 'thena-integral', 'kittenswap', 'supernova-cl']);
 /** What a pool's chain says of it now. */
 export interface PoolNow {
   /** What the pool holds, in dollars. */
@@ -73,10 +75,14 @@ function withChainFee(pool: FinderPool, fee: number | undefined, lpFeeShare: num
 /**
  * What the liquidity gets of the fees of QuickSwap and Camelot is set pool by pool (23.12.2026: 85 % in most, all of them
  * in MYST/USDC on Polygon). KyberSwap names the whole fees, the others are reckoned with the usual share: here with the
- * share read from the pool (`lpShare` tells it, a pool put right once stays).
+ * share read from the pool (`lpShare` tells it, a pool put right once stays). The pools of Algebra Integral with a gauge
+ * or a farm leave their positions nothing: a list that only names the volume does not know that (Alandale's WETH/SPY
+ * showed 27 % of fees on 26.12.2026, all of them the voters'); DefiLlama does.
  */
 function withPoolShare(pool: FinderPool, lpFeeShare: number | undefined): number | undefined {
-  if ((pool.bot !== 'quickswap-v3' && pool.bot !== 'camelot-v3') || lpFeeShare === undefined) return undefined;
+  if (lpFeeShare === undefined || !pool.bot) return undefined;
+  if (lpFeeShare === 0) return 0;
+  if (!POOL_SHARE_DEXES.has(pool.bot) || (pool.bot !== 'quickswap-v3' && pool.bot !== 'camelot-v3' && pool.sources?.[0] === 'defillama')) return undefined;
   const taken = pool.lpShare ?? (pool.sources?.[0] === 'kyberswap' ? 1 : lpShare(pool.bot, pool.fee ?? 0, pool.chainId ?? ''));
   return taken > 0 ? (feesOfApr(pool) * lpFeeShare) / taken : undefined;
 }

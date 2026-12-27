@@ -47,6 +47,7 @@ import {
   fablesPoolApr,
   nestPoolApr,
   comparableApy,
+  earnsText,
   dailyPer1000,
   feesPerDay,
   fromLlama,
@@ -133,7 +134,7 @@ import { sleep } from '../timers.ts';
 import { minedOf, neverOut, sendAndWait } from './tx.ts';
 import { WORTH_KEY, WORTH_SPANS, type WorthHistory, type WorthNow, addWorth, parseWorth, withUnread, worthChange } from './worth-history.ts';
 import { historyView } from './apy-chart.ts';
-import { type ActiveFilter, FilterPanel, finderField, finderPick, listHead, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
+import { type ActiveFilter, FilterPanel, earnsPick, finderField, finderPick, listHead, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
 import { type IconName, icon } from './icons.ts';
 import { logParts, readableAmounts } from './log-text.ts';
 import { type HomeRow, type HomeToken, homeRow, homeRows, rowsUsd } from './home-tokens.ts';
@@ -179,6 +180,8 @@ import { Breather } from './breather.ts';
 import { PageMemory, SETTLE_MS, asShown } from './page-memory.ts';
 import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos, pairSymbols, protocolLogoUrl, tokenAvatar, tokenLogoUrl } from './logos.ts';
 import type { PoolFinder, PoolFinderState } from './pool-finder.ts';
+import type { PoolLookup } from './pool-lookup.ts';
+import { fundWords } from '../fund-tokens.ts';
 import { RangeReader, depthReadable } from './range-reader.ts';
 import { LIVE_FRESH_MS, LIVE_SOLANA, LiveTradingReader } from './live-trading.ts';
 import type { RwaMarket, RwaMarketState } from './rwa-market.ts';
@@ -313,6 +316,8 @@ export interface UiHooks {
   halt(): Promise<void>;
   /** Pool finder: best pools for BTC, ETH, XRP and stables (reads at every start of the app). */
   poolFinder: PoolFinder;
+  /** Looks for more pools of what the user searches for. */
+  poolLookup: PoolLookup;
   /** Live data of the tokenized ETFs, metals and commodities (the ETF finder). */
   rwaMarket: RwaMarket;
   /** Live data of the tokenized stocks and of what the ETF finder shows on Solana. */
@@ -863,6 +868,7 @@ export class AppUi {
         this.poolFilter.chain = undefined;
         this.poolFilter.dex = undefined;
         this.poolFilter.tag = undefined;
+        this.poolFilter.earns = undefined;
         this.poolsShown = 25;
         this.finderMode = 'pools';
         this.toast(`Pool-Finder: Pools mit ${token.wrapped ?? token.symbol} auf ${chainLabel(market.chainId)}`);
@@ -870,6 +876,8 @@ export class AppUi {
         scrollPage();
       },
       openUrl: (url) => this.openPage(url),
+      // after the drawing that asks
+      lookUpPools: (token) => void Promise.resolve().then(() => hooks.poolLookup.ofTokens(token.chains)),
       chainReady: (chainId) => knownChainIds(hooks.settings).includes(chainId),
       pools: (token) => {
         const seen = new Set<string>();
@@ -2195,7 +2203,15 @@ export class AppUi {
     const outline = [status.address, status.connected, status.networkError, checked, status.slots.map((slot) => [slot.id, slot.label, slot.error, slot.ending, slot.bot?.paused])];
     if (this.tab === 'swap' || this.tab === 'einstellungen') return outline;
     if (this.tab === 'verlauf') return [outline, status.chains.length, status.slots.map((slot) => [slot.pair, slot.history]), status.ended];
-    return { ...status, lastCycleAt: checked, lastReadAt: this.tab === 'positionen' ? status.lastReadAt : undefined };
+    // (the overview and the bots say nowhere to the second when a position was read)
+    if (this.tab === 'positionen') return { ...status, lastCycleAt: checked };
+    const slots = status.slots.map((slot) => {
+      const { position, stats } = slot.bot ?? {};
+      if (!slot.bot || !position) return slot;
+      const earn = stats?.earn && { ...stats.earn, at: undefined, valueTime: undefined };
+      return { ...slot, bot: { ...slot.bot, stats: { ...stats, earn }, position: { ...position, updatedAt: undefined, apr: position.apr && { ...position.apr, updatedAt: undefined } } } };
+    });
+    return { ...status, slots, lastCycleAt: checked, lastReadAt: undefined };
   }
 
   private poolSignature(): unknown {
@@ -2208,6 +2224,7 @@ export class AppUi {
       state.pools.length,
       state.vaults.length,
       this.poolFilter,
+      this.hooks.poolLookup.of(this.poolFilter.query),
       this.poolsShown,
       [...this.hooks.poolFinder.favorites()].join(),
       this.finderMode,
@@ -2535,7 +2552,7 @@ export class AppUi {
     const search = h('input', {
       type: 'search',
       class: 'pool-search',
-      placeholder: 'Token oder DEX',
+      placeholder: 'Token, DEX oder Adresse',
       value: filter.query ?? '',
       autocomplete: 'off',
       autocapitalize: 'characters',
@@ -2635,6 +2652,7 @@ export class AppUi {
           (dex) => set({ dex: dex || undefined }),
         ),
       ),
+      earnsPick(filter.earns, (earns) => set({ earns })),
       more.chips,
       this.poolResults(state.pools),
       h('p', { class: 'small muted finder-state' }, reading['finder-state']),
@@ -2646,8 +2664,10 @@ export class AppUi {
         h(
           'p',
           { class: 'small muted' },
-          'Quellen: DefiLlama, KyberSwap Earn, Merkl (Reward-Kampagnen) und GeckoTerminal (Trend-Pools), neu geladen bei ' +
-            'jedem Start der App. Gezeigt werden nur Pools, die der Bot verwalten kann (er kann in jeden davon einzahlen), ' +
+          'Quellen: DefiLlama, KyberSwap Earn, Merkl (Reward-Kampagnen), GeckoTerminal und das Pool-Verzeichnis der App: Ein ' +
+            'Programm sucht mehrmals am Tag bei DexScreener, GeckoTerminal und in den Verträgen der DEXe nach allen Pools ' +
+            'mit tokenisierten ETFs, Aktien und Metallen und liest den Umsatz der letzten 24 Stunden. Fehlt dir ein Pool, füge oben seine Adresse ' +
+            'oder die des Tokens ein: Die App prüft ihn auf seiner Chain. Gezeigt werden nur Pools, die der Bot verwalten kann (er kann in jeden davon einzahlen), ' +
             'ohne Mindest-TVL (im Filter neben der Suche einstellbar). Die APR ist ein ' +
             'Durchschnitt über alle Positionen im Pool: Gebühren für die ganze Liquidität, Rewards (z. B. AERO) für die ' +
             'gestakte. Eine enge Range verdient ein Vielfaches davon, solange der Preis drin bleibt; die Live-APR deiner ' +
@@ -2716,10 +2736,12 @@ export class AppUi {
   private poolResults(pools: readonly FinderPool[]): HTMLElement {
     const filter = this.poolFilter;
     // with what the readings of the cards on screen put right (src/pool-check.ts)
-    const ranked = rankPools(this.rangeReader.checkedAll(pools), { ...filter, favorites: this.hooks.poolFinder.favorites() });
+    const ranked = rankPools(this.rangeReader.checkedAll(pools), { ...filter, favorites: this.hooks.poolFinder.favorites(), wordsOf: (pool) => fundWords(pool.solana ? undefined : pool.chainId, pool.tokens) });
     const box = h('div', { class: 'pool-results' });
+    const looked = this.lookupLine(ranked.length);
     if (!ranked.length) {
-      box.appendChild(
+      if (looked) box.appendChild(looked);
+      else box.appendChild(
         h(
           'p',
           { class: 'muted empty-list' },
@@ -2753,6 +2775,7 @@ export class AppUi {
     box.appendChild(
       h('p', { class: 'small muted list-legend' }, `±: APR je Range für neue ${num(RANGE_APR_USD, 0)} $, solange der Preis darin bleibt. Pool-Schnitt: APR ${WINDOW_NAMES[filter.window ?? '24h']} über alle Positionen.`),
     );
+    if (looked) box.appendChild(looked);
     box.appendChild(list);
     if (ranked.length > this.poolsShown) {
       box.appendChild(
@@ -2773,7 +2796,25 @@ export class AppUi {
     return box;
   }
 
-  /** Reads what the tokens of the Solana pools on screen keep of a transfer; the page is drawn anew where one does. */
+  private lookupTimer?: ReturnType<typeof setTimeout>;
+  private lookupQuery?: string;
+
+  /**
+   * What the app's own search for more pools brings (src/app/pool-lookup.ts): it starts once the user stops typing.
+   * Nothing to say where the list has what was found.
+   */
+  private lookupLine(listed: number): HTMLElement | null {
+    const query = this.poolFilter.query;
+    if (query !== this.lookupQuery) {
+      this.lookupQuery = query;
+      clearTimeout(this.lookupTimer);
+      this.lookupTimer = setTimeout(() => void this.hooks.poolLookup.search(query), 700);
+    }
+    const { running, added, note } = this.hooks.poolLookup.of(query);
+    const text = running ? 'Sucht bei DexScreener nach weiteren Pools …' : (note ?? (added && listed ? `${num(added, 0)} ${added === 1 ? 'weiterer Pool' : 'weitere Pools'} bei DexScreener gefunden und auf der Chain geprüft.` : ''));
+    return text ? h('p', { class: `small pool-lookup${note ? ' warning' : ' muted'}` }, text) : null;
+  }
+
   /** Asks for the last hour of the gauge pools shown; the cards are drawn again when it is there. */
   private wantHours(pools: readonly FinderPool[]): void {
     const now = Date.now();
@@ -2805,6 +2846,7 @@ export class AppUi {
     });
   }
 
+  /** Reads what the tokens of the Solana pools on screen keep of a transfer; the page is drawn anew where one does. */
   private warmTransferFees(pools: readonly FinderPool[]): void {
     const mints = pools.flatMap((pool) => (pool.chain === 'Solana' ? (pool.tokens ?? []) : []));
     if (!mints.length) return;
@@ -3030,7 +3072,7 @@ export class AppUi {
         : null,
       more.body,
       // the closed card: what a position gets by its range (the opened one has the table instead, see the CSS)
-      rangeStrip(this.rangeAprsOf(pool), FINDER_RANGES, pool.tvlUsd),
+      rangeStrip(this.rangeAprsOf(pool), FINDER_RANGES, pool.tvlUsd, earnsText(pool)),
     );
   }
 
@@ -5531,7 +5573,7 @@ export class AppUi {
             type: 'button',
             class: 'secondary',
             onclick: () => {
-              this.poolFilter = { ...this.poolFilter, dex: finderName, chain: 'Solana', tag: undefined, query: finderName ? '' : name };
+              this.poolFilter = { ...this.poolFilter, dex: finderName, chain: 'Solana', tag: undefined, earns: undefined, query: finderName ? '' : name };
               this.finderMode = 'pools';
               this.showTab('pools');
             },
@@ -5725,7 +5767,7 @@ export class AppUi {
             class: 'secondary',
             onclick: () => {
               // the finder filtered to this DEX (its name there, if it has pools of it)
-              this.poolFilter = { ...this.poolFilter, dex: finderName, chain: undefined, tag: undefined, query: finderName ? '' : info.name };
+              this.poolFilter = { ...this.poolFilter, dex: finderName, chain: undefined, tag: undefined, earns: undefined, query: finderName ? '' : info.name };
               this.finderMode = 'pools';
               this.showTab('pools');
             },
@@ -7024,7 +7066,7 @@ export class AppUi {
               type: 'button',
               class: 'link small',
               onclick: () => {
-                this.poolFilter = { ...this.poolFilter, group: 'all', chain: better.chain, dex: undefined, tag: undefined, query: better.pair.replace('/', ' '), sort: 'apy30', ascending: false };
+                this.poolFilter = { ...this.poolFilter, group: 'all', chain: better.chain, dex: undefined, tag: undefined, earns: undefined, query: better.pair.replace('/', ' '), sort: 'apy30', ascending: false };
                 this.showTab('pools');
               },
             },
@@ -7107,7 +7149,7 @@ export class AppUi {
               type: 'button',
               class: 'link small',
               onclick: () => {
-                this.poolFilter = { ...this.poolFilter, group: 'all', chain: better.chain, dex: undefined, tag: undefined, query: better.pair.replace('/', ' '), sort: 'apy30', ascending: false };
+                this.poolFilter = { ...this.poolFilter, group: 'all', chain: better.chain, dex: undefined, tag: undefined, earns: undefined, query: better.pair.replace('/', ' '), sort: 'apy30', ascending: false };
                 this.showTab('pools');
               },
             },

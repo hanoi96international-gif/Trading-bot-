@@ -50,6 +50,28 @@ export function pairKey(a: string, b: string, fee: number, tickSpacing: number, 
   return { currency0, currency1, fee, tickSpacing, hooks: getAddress(hooks) };
 }
 
+/** What a list says of a pool's key beside its tokens (the pool directory, for pools without a position yet). */
+export interface ListedV4Key {
+  tokens: readonly [string, string];
+  fee: number;
+  tickSpacing: number;
+  hooks: string;
+}
+const listedKeys = new Map<string, ListedV4Key>();
+
+/** Notes the keys a list names, by pool id: a position manager only knows the pools it has a position in. */
+export function listV4Keys(entries: Iterable<readonly [poolId: string, key: ListedV4Key]>): void {
+  for (const [poolId, key] of entries) listedKeys.set(poolId, key);
+}
+
+/** The key a list names for a pool, if it is the pool's (it hashes to its id). */
+function listedKey(poolId: string): PoolKey | undefined {
+  const listed = listedKeys.get(poolId);
+  if (!listed) return undefined;
+  const key = pairKey(listed.tokens[0], listed.tokens[1], listed.fee, listed.tickSpacing, listed.hooks);
+  return poolIdOf(key) === poolId ? key : undefined;
+}
+
 export function keyFromResult(value: { currency0: string; currency1: string; fee: bigint | number; tickSpacing: bigint | number; hooks: string }): PoolKey {
   return {
     currency0: getAddress(value.currency0),
@@ -613,9 +635,9 @@ export class UniswapV4 {
     this.keys.set(poolIdOf(key), key);
   }
 
-  /** Key of a pool by id (known from a position, or stored in the PositionManager for its positions' pools). */
+  /** Key of a pool by id (known from a position or a list, or stored in the PositionManager for its positions' pools). */
   async poolKey(poolId: string): Promise<PoolKey> {
-    const cached = this.keys.get(poolId);
+    const cached = this.keys.get(poolId) ?? listedKey(poolId);
     if (cached) return cached;
     const stored = await this.npm.poolKeys(poolId.slice(0, 2 + 50));
     const key = keyFromResult(stored);

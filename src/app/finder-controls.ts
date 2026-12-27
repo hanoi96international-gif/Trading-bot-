@@ -1,6 +1,7 @@
 // The controls above the lists of the tab "Pools" (pools, vaults, ETF): one layout for all three. Search, the filter
 // button and refresh in one line, quick selections, categories, chain and protocol, the order. What is needed less often
 // sits in a panel behind the filter button; what is set there shows as a chip that a tap removes.
+import { EARNS_NAMES, type PoolEarns } from '../pools.ts';
 import { readable } from '../readable.ts';
 import { type Child, h } from './dom.ts';
 import { type IconName, icon } from './icons.ts';
@@ -63,6 +64,19 @@ export function finderPick(label: string, logo: Child, value: string, options: [
       ...options.map(([key, text]) => h('option', { value: key, selected: key === value }, text)),
     ),
     icon('unfold'),
+  );
+}
+
+/** What the pools of a list earn: all of them, fees alone, or a farming token too. */
+export function earnsPick(earns: PoolEarns | undefined, onPick: (earns: PoolEarns | undefined) => void): HTMLElement {
+  const choice = (value: PoolEarns | undefined, label: string) =>
+    h('button', { type: 'button', class: earns === value ? 'active' : '', 'aria-pressed': String(earns === value), onclick: () => onPick(value) }, label);
+  return h(
+    'div',
+    { class: 'segmented earns', role: 'group', 'aria-label': 'Was die Pools verdienen' },
+    choice(undefined, 'Alle'),
+    choice('fees', EARNS_NAMES.fees),
+    choice('rewards', EARNS_NAMES.rewards),
   );
 }
 

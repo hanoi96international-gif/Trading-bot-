@@ -124,7 +124,7 @@ type Noted = [tick: number, beyond0: number, beyond1: number];
  * A reading: when, and the growth of a unit of liquidity up to then in raw units of each token; where the pool's ticks
  * could be read also those around the price.
  */
-type Reading = [at: number, growth0: number, growth1: number, below?: Noted[], above?: Noted[]];
+export type Reading = [at: number, growth0: number, growth1: number, below?: Noted[], above?: Noted[]];
 
 /** Remembers the books of the pools the app looks at, for the chains whose nodes keep no old states. */
 export class BookMemory {

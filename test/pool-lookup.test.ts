@@ -1,0 +1,122 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { fundWords, fundsMeant, trustedToken } from '../src/fund-tokens.ts';
+import { PoolLookup } from '../src/app/pool-lookup.ts';
+import type { PoolVerifier, Verdict } from '../src/pool-verify.ts';
+import { type FinderPool, earnsText, paysRewards, rankPools } from '../src/pools.ts';
+
+const USDG = '0xe343167631d89b6ffc58b88d6b7fb0228795491d';
+const WSPYX = '0xe7e553cd128f0011777323a0b44a7b96ea1cb540';
+const POOL = '0x06fb000fe9c6505eb3b2cdf52445d8c7d5690f47';
+const FAKE = '0x1111111111111111111111111111111111111111';
+
+const pair = (address: string, more: Record<string, unknown> = {}) => ({
+  chainId: 'ink',
+  pairAddress: address,
+  baseToken: { address: WSPYX, symbol: 'wSPYx' },
+  quoteToken: { address: USDG, symbol: 'USDG' },
+  priceUsd: '690',
+  liquidity: { usd: 75_000, base: 60 },
+  volume: { h24: 200_000, h6: 40_000 },
+  ...more,
+});
+
+function lookup(answers: (url: string) => unknown, verdict: (address: string) => Verdict = (address) => ({ pool: { chainId: '57073', address, dex: 'uniswap-v3', fee: 500, share: 0.75, tokens: [USDG, WSPYX] } })) {
+  const calls: string[] = [];
+  const checked: string[] = [];
+  const list = new Map<string, FinderPool>();
+  const looked = new PoolLookup(
+    {
+      request: async ({ url }) => {
+        calls.push(url);
+        const body = answers(url);
+        return body === undefined ? { status: 503, body: '' } : { status: 200, body: JSON.stringify(body) };
+      },
+    },
+    { verify: async (_chain: string, address: string) => (checked.push(address), verdict(address)) } as unknown as PoolVerifier,
+    { has: (chainId, address) => list.has(`${chainId}:${address}`), add: (pools) => pools.forEach((pool) => list.set(pool.id, pool)) },
+    () => undefined,
+  );
+  return { looked, calls, checked, list };
+}
+
+test('lookup: a search for a fund brings its pools the list lacks, each checked on its chain', async () => {
+  const { looked, calls, checked, list } = lookup((url) => (url.includes('/token-pairs/v1/ink/') ? [pair(POOL), pair('0x02', { liquidity: { usd: 40, base: 0 } })] : []));
+  await looked.search('wrapped SPY');
+  assert.deepEqual([...list.keys()], [`57073:${POOL}`]);
+  assert.deepEqual(looked.of('Wrapped spy '), { query: 'wrapped spy', running: false, added: 1 });
+  assert.equal(looked.of('btc').added, 0);
+  assert.deepEqual(checked, [POOL], 'kleine Pools werden nicht geprüft');
+  assert.equal(calls.length, 24, 'die meistgehandelten Token zuerst, auf jeder Chain');
+  // the same again: the other tokens it means, and nothing twice
+  for (let turn = 0; turn < 4; turn++) {
+    await looked.search('btc');
+    await looked.search('spy');
+  }
+  assert.equal(new Set(calls).size, calls.length);
+});
+
+test('lookup: a copy of a fund with worthless money in it does not join', async () => {
+  const { looked, checked } = lookup(() => [pair(POOL, { quoteToken: { address: FAKE, symbol: 'USDG' }, liquidity: { usd: 900_000, base: 0.1 } })]);
+  await looked.ofTokens([{ chainId: '57073', address: WSPYX }]);
+  assert.deepEqual(checked, []);
+});
+
+test('lookup: a pasted pool joins the list, or the user hears why the bot cannot manage it', async () => {
+  const good = lookup(() => ({ pairs: [pair(POOL)] }));
+  await good.looked.search(POOL.toUpperCase().replace('0X', '0x'));
+  assert.equal(good.list.size, 1);
+  assert.deepEqual([good.looked.of(POOL).added, good.looked.of(POOL).note], [1, undefined]);
+  const [found] = rankPools([...good.list.values()], { group: 'all', query: POOL });
+  assert.equal(found?.pair, 'USDG/wSPYx');
+
+  const old = lookup(() => ({ pairs: [pair(POOL)] }), () => ({ refused: 'V2' }));
+  await old.looked.search(POOL);
+  assert.match(old.looked.of(POOL).note!, /wSPYx\/USDG auf Ink kann der Bot nicht verwalten\. Es ist ein V2-Pool/);
+
+  const elsewhere = lookup(() => ({ pairs: [pair(POOL, { chainId: 'elysium' })] }));
+  await elsewhere.looked.search(POOL);
+  assert.match(elsewhere.looked.of(POOL).note!, /nur auf elysium/);
+
+  const nothing = lookup(() => ({ pairs: [] }));
+  await nothing.looked.search(POOL);
+  assert.match(nothing.looked.of(POOL).note!, /keinen Pool/);
+
+  const silent = lookup(() => undefined);
+  await silent.looked.search(POOL);
+  assert.match(silent.looked.of(POOL).note!, /antwortet gerade nicht/);
+});
+
+test('lookup: general words ask nobody', async () => {
+  const { looked, calls } = lookup(() => []);
+  for (const query of ['', 'eth', 'usdc', 'aktie', 'sp', undefined]) await looked.search(query);
+  assert.deepEqual(calls, []);
+});
+
+test('funds are found by what they are, not only by their symbol', () => {
+  assert.ok(fundsMeant('S&P 500').some((fund) => fund.address === WSPYX));
+  assert.ok(fundsMeant('nvidia ink').every((fund) => fund.chainId === '57073') && fundsMeant('nvidia ink').length > 0);
+  assert.match(fundWords('57073', [USDG, WSPYX]), /s&p 500/);
+  assert.equal(fundWords('57073', [USDG]), '');
+  assert.equal(trustedToken('57073', FAKE), false);
+  const pool = { id: 'x', chain: 'Ink', chainId: '57073', project: 'uniswap-v3', dex: 'Uniswap V3', pair: 'USDG/wSPYx', kind: 'Aktie/USD', categories: ['stock'], tvlUsd: 1, apy: 1, tokens: [USDG, WSPYX] } as unknown as FinderPool;
+  const wordsOf = (entry: FinderPool) => fundWords(entry.chainId, entry.tokens);
+  for (const query of ['S&P 500', 'wrapped spy', 'spy ink', 's&p usdg']) assert.equal(rankPools([pool], { group: 'all', query, wordsOf }).length, 1, query);
+  for (const query of ['nasdaq', 'spy base']) assert.equal(rankPools([pool], { group: 'all', query, wordsOf }).length, 0, query);
+});
+
+test('what a pool earns: fees alone, or a farming token too', () => {
+  const pool = (more: Partial<FinderPool>) => ({ id: JSON.stringify(more), chain: 'Base', chainId: '8453', project: '', dex: '', pair: 'A/B', kind: 'Andere/Andere', categories: [], tvlUsd: 1, apy: 1, ...more }) as unknown as FinderPool;
+  const fees = pool({ bot: 'uniswap-v3' });
+  const aero = pool({ bot: 'aero', apyReward: 12 });
+  const cake = pool({ bot: 'pancake-v3', apyReward: 3 });
+  const merkl = pool({ bot: 'uniswap-v3', merkl: { apr: 4, symbols: ['INK'] } });
+  const nova = pool({ bot: 'supernova-cl', narrowReward: 900 });
+  const quiet = pool({ bot: 'aero', apyReward: 0 });
+  assert.deepEqual([fees, aero, cake, merkl, nova, quiet].map(paysRewards), [false, true, true, true, true, false]);
+  assert.deepEqual([fees, aero, cake, merkl].map(earnsText), ['nur Gebühren', 'Gebühren oder AERO', 'Gebühren + CAKE', 'Gebühren + INK']);
+  const all = [fees, aero, cake, merkl, nova, quiet];
+  assert.deepEqual(rankPools(all, { group: 'all', earns: 'fees' }).map((entry) => entry.id).sort(), [fees.id, quiet.id].sort());
+  assert.equal(rankPools(all, { group: 'all', earns: 'rewards' }).length, 4);
+  assert.equal(rankPools(all, { group: 'all' }).length, 6);
+});

@@ -4,11 +4,13 @@
 // (the catalog's RWA_POOLS, the Uniswap V4 pools with a hook HOOK_POOLS, on Solana RWA_SOLANA_POOLS) from DexScreener ("pairs", 30 pools a call). GeckoTerminal allows few calls a minute
 // without a key: the calls go one after the other with a pause, a refused one is tried once more after a longer
 // pause, and the answers are kept for an hour (also between starts of the app). DexScreener allows far more; its
-// calls come first.
+// calls come first. Of the pools on the EVM chains the app's own directory (pool-listing.ts) has these numbers already:
+// while it is of today, only Solana's pools are asked for.
 import { savedEntries, savedPairs } from '../saved.ts';
 import { POOL_FIELDS, type FinderPool } from '../pools.ts';
 import { dexscreenerPoolUrls, dexscreenerPools, dexscreenerSolanaUrls, type V4PoolInfo, parseDexscreenerPools, parseDexscreenerSolana, parseGeckoTopPools, withHookNow } from '../pool-sources.ts';
 import { HOOK_POOLS } from '../hook-pool-data.ts';
+import type { PoolListing } from './pool-listing.ts';
 import { RWA_POOLS, RWA_SOLANA_POOLS, type RwaLive, type RwaPool, type RwaSolanaPool, parseRwaLive, rwaLiveUrls } from '../rwa.ts';
 import { sleep } from '../timers.ts';
 import type { AppPlatform, ApiRequest } from './device.ts';
@@ -56,8 +58,8 @@ export class RwaMarket {
   private done = 0;
   private total = 0;
   private readonly loaded: (() => void)[] = [];
-  /** The kept data is of another catalog (an older version of the app): read again, however young it is. */
-  private outdated = false;
+  /** What was asked for at the last reading (askedFor): other pools or tokens by now, and it is read again, however young it is. */
+  private askedBefore?: string;
   /** Ends the wait before GeckoTerminal's calls: the tab "ETF" was opened. */
   private hurry?: () => void;
   /** Waiting for that: nothing is loading, a tap on "Aktualisieren" goes on at once. */
@@ -71,6 +73,8 @@ export class RwaMarket {
     private readonly solanaPools: readonly RwaSolanaPool[] = RWA_SOLANA_POOLS,
     /** Key of a Uniswap V4 pool with what its hook takes now; throws where the chain does not tell. */
     private readonly v4Pool?: (chainId: string, poolId: string) => Promise<V4PoolInfo>,
+    /** The directory of pools: the pools found since the app was made, with their numbers. */
+    private readonly listing?: Pick<PoolListing, 'pools' | 'solanaPools' | 'fresh'>,
   ) {
     try {
       const text = platform.storage.get(STORAGE_KEY);
@@ -80,7 +84,7 @@ export class RwaMarket {
           this.live = new Map(savedPairs<RwaLive>(saved.live, { liquidityUsd: 'number' }));
           this.pools = savedEntries<FinderPool>(saved.pools, POOL_FIELDS);
           this.updatedAt = saved.updatedAt;
-          this.outdated = saved.asked !== this.askedFor();
+          this.askedBefore = saved.asked ?? '';
         }
       }
     } catch {
@@ -113,11 +117,22 @@ export class RwaMarket {
     return this.pools;
   }
 
-  /** The pools and tokens of the catalog in one short text (FNV-1a over the calls). */
+  /** The pools on the EVM chains to ask DexScreener about: none while the directory has their numbers of today. */
+  private asked(): RwaPool[] {
+    if (this.listing?.fresh()) return [];
+    const pools = new Map([...(this.listing?.pools() ?? []), ...this.catalogPools].map((pool) => [`${pool.chainId}:${pool.address}`, pool as RwaPool]));
+    return dexscreenerPools([...pools.values()]);
+  }
+
+  private askedOnSolana(): RwaSolanaPool[] {
+    return [...new Map([...(this.listing?.solanaPools() ?? []), ...this.solanaPools].map((pool) => [pool.address, pool])).values()];
+  }
+
+  /** The pools and tokens asked for in one short text (FNV-1a over the calls). */
   private askedFor(): string {
     const urls = [
-      ...dexscreenerPoolUrls(dexscreenerPools(this.catalogPools)).map(({ url }) => url),
-      ...dexscreenerSolanaUrls(this.solanaPools),
+      ...dexscreenerPoolUrls(this.asked()).map(({ url }) => url),
+      ...dexscreenerSolanaUrls(this.askedOnSolana()),
       ...rwaLiveUrls().map(({ url }) => url),
     ].join(' ');
     let hash = 0x811c9dc5;
@@ -135,7 +150,7 @@ export class RwaMarket {
       if (!before) this.hurry?.();
       return this.running;
     }
-    if (!this.outdated && this.updatedAt !== undefined && Date.now() - this.updatedAt < maxAgeMs) return Promise.resolve();
+    if (this.updatedAt !== undefined && Date.now() - this.updatedAt < maxAgeMs && this.askedBefore === this.askedFor()) return Promise.resolve();
     const request = this.platform.request;
     if (!request) {
       this.error = 'Diese App-Version kann die Kurse noch nicht laden. Bitte die App aktualisieren.';
@@ -143,12 +158,14 @@ export class RwaMarket {
       return Promise.resolve();
     }
     const calls = rwaLiveUrls();
-    const screened = dexscreenerPools(this.catalogPools);
+    const askedFor = this.askedFor();
+    const screened = this.asked();
     const known = new Map(screened.map((pool) => [`${pool.chainId}:${pool.address}`, pool]));
-    const onSolana = new Map(this.solanaPools.map((pool) => [pool.address, pool]));
+    const solanaPools = this.askedOnSolana();
+    const onSolana = new Map(solanaPools.map((pool) => [pool.address, pool]));
     const screenerCalls = [
       ...dexscreenerPoolUrls(screened).map(({ chainId, url }) => ({ url, parse: (raw: unknown) => parseDexscreenerPools(raw, chainId, known) })),
-      ...dexscreenerSolanaUrls(this.solanaPools).map((url) => ({ url, parse: (raw: unknown) => parseDexscreenerSolana(raw, onSolana) })),
+      ...dexscreenerSolanaUrls(solanaPools).map((url) => ({ url, parse: (raw: unknown) => parseDexscreenerSolana(raw, onSolana) })),
     ];
     this.done = 0;
     this.total = screenerCalls.length + calls.length;
@@ -213,16 +230,17 @@ export class RwaMarket {
         // without GeckoTerminal's answers the prices of the last reading stay (DexScreener brought the pools)
         this.error = geckoAnswered || !calls.length ? undefined : `Kurse nicht geladen: ${failed ?? 'keine Antwort'}.`;
         if (geckoAnswered || !calls.length) this.live = live;
-        // GeckoTerminal's numbers first where both name a pool (its fee is the pool's own of now)
-        for (const [id, pool] of screenedPools) if (!pools.has(id)) pools.set(id, pool);
+        // DexScreener's numbers first where both name a pool: GeckoTerminal had 109 of the 301 thousand $ traded in
+        // wQQQx/USDG on Ink on 27.12.2026, DexScreener all of it (notes/pool-suche)
+        for (const [id, pool] of screenedPools) pools.set(id, pool);
         // without any of DexScreener's answers its pools of the last reading stay
         if (!screenerAnswered) for (const pool of poolsBefore) if (pool.sources?.[0] === 'dexscreener' && !pools.has(pool.id)) pools.set(pool.id, pool);
         this.pools = [...pools.values()];
         this.updatedAt = Date.now();
         // (asked again at the next chance if DexScreener, which has the new pools, did not answer)
-        this.outdated &&= !screenerAnswered && screenerCalls.length > 0;
+        if (screenerAnswered || !screenerCalls.length) this.askedBefore = askedFor;
         try {
-          const saved: Saved = { updatedAt: this.updatedAt, live: [...this.live], pools: this.pools, ...(this.outdated ? {} : { asked: this.askedFor() }) };
+          const saved: Saved = { updatedAt: this.updatedAt, live: [...this.live], pools: this.pools, ...(this.askedBefore === askedFor ? { asked: askedFor } : {}) };
           this.platform.storage.set(STORAGE_KEY, JSON.stringify(saved));
         } catch {
           // shown now, read again at the next start

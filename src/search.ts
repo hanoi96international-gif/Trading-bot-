@@ -5,6 +5,13 @@ export function searchWords(query: string | undefined): string[] {
   return (query ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean);
 }
 
+const FILLERS = /^(wrapped|tokenized|tokenisiert\w*|tokens?|pools?|lp)$/i;
+/** The words that say which token is meant: without "Pool", "wrapped" … ("wrapped SPY"), unless that is all there is. */
+export function meaningWords(words: readonly string[]): readonly string[] {
+  const kept = words.filter((word) => !FILLERS.test(word));
+  return kept.length ? kept : words;
+}
+
 /** Up to this many letters a word counts only where a word of the text begins. */
 const SHORT_WORD = 4;
 /** The longest word of a text that is no address (those have 32 characters and more). */

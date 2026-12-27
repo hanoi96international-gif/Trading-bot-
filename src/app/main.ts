@@ -31,6 +31,9 @@ import { FABLES_CHAIN_ID, FablesLedger } from '../fables.ts';
 import { FablesPools } from './fables-pools.ts';
 import { PoolFinder } from './pool-finder.ts';
 import { DexPages } from './dex-pages.ts';
+import { PoolListing } from './pool-listing.ts';
+import { PoolLookup } from './pool-lookup.ts';
+import { PoolVerifier } from '../pool-verify.ts';
 import { RwaMarket } from './rwa-market.ts';
 import { StockMarket } from './stock-market.ts';
 import { JupiterAccess } from './jupiter.ts';
@@ -232,14 +235,22 @@ function run(root: HTMLElement, platform: AppPlatform): void {
 
   // key of a Uniswap V4 pool by its id, from its chain's position manager (no wallet needed), and what its hook takes
   const v4Readers = new Map<string, UniswapV4>();
+  const readers = new Map<string, PostRpcProvider>();
+  /** Reads a chain, with the node of the settings and its stand-ins (no wallet needed). */
+  const chainReader = (chainId: string): PostRpcProvider => {
+    const url = rpcUrlOf(settings, chainId);
+    const key = `${chainId}|${url}`;
+    const reader = readers.get(key) ?? new PostRpcProvider(url, platform.post, BigInt(chainId), { fallbacks: rpcFallbacksOf(settings, chainId) });
+    readers.set(key, reader);
+    return reader;
+  };
   const v4Pool = async (chainId: string, poolId: string): Promise<V4PoolInfo> => {
     const contracts = dexContracts('uniswap-v4', chainId);
     if (!contracts?.stateView) throw new Error('Uniswap V4 gibt es dort nicht');
     const url = rpcUrlOf(settings, chainId);
     let reader = v4Readers.get(`${chainId}|${url}`);
     if (!reader) {
-      const provider = new PostRpcProvider(url, platform.post, BigInt(chainId), { fallbacks: rpcFallbacksOf(settings, chainId) });
-      reader = new UniswapV4({ ...contracts, stateView: contracts.stateView }, provider);
+      reader = new UniswapV4({ ...contracts, stateView: contracts.stateView }, chainReader(chainId));
       v4Readers.set(`${chainId}|${url}`, reader);
     }
     const key = await reader.poolKey(poolId.toLowerCase());
@@ -249,7 +260,9 @@ function run(root: HTMLElement, platform: AppPlatform): void {
   };
   // the pool finder reads its list at every start of the app (and when the app comes back after a while)
   // the live prices of the tokenized ETFs and metals (tab "Pools", switch "ETF"); their pools join the pool finder
-  const rwaMarket = new RwaMarket(platform, () => ui.update(), undefined, undefined, undefined, v4Pool);
+  // the app's own directory of pools: what was found of all sources, with the numbers of the last 24 hours
+  const poolListing = new PoolListing(platform);
+  const rwaMarket = new RwaMarket(platform, () => ui.update(), undefined, undefined, undefined, v4Pool, poolListing);
   // the tokenized stocks, and everything of the tab on Solana (read when the tab "ETF" is shown, kept an hour); Base
   // itself tells what the pools there hold and, once a day, how many tokens Coinbase has made (not in the tests, whose
   // chains have none of these tokens)
@@ -290,9 +303,12 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     (provider) => new FablesLedger(provider).pools(),
     knownWeth(FABLES_CHAIN_ID),
   );
-  const poolFinder = new PoolFinder(platform, () => ui.update(), rwaMarket, chainPools, v4Pool, dexPages, fablesPools);
+  const poolFinder = new PoolFinder(platform, () => ui.update(), rwaMarket, chainPools, v4Pool, dexPages, fablesPools, undefined, poolListing);
+  // the pools of a token or an address the user searches for, looked up and checked by the app itself
+  const poolLookup = new PoolLookup(platform, new PoolVerifier(chainReader), poolFinder, () => ui.update());
   const ui: AppUi = new AppUi(root, {
     poolFinder,
+    poolLookup,
     rwaMarket,
     hlFunds,
     stockMarket,

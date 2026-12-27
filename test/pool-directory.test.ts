@@ -1,0 +1,131 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { type DirectoryPool, directoryEntry, keptOf, packDirectory, readDirectory, renewed } from '../src/pool-directory.ts';
+import { PoolListing } from '../src/app/pool-listing.ts';
+import { PoolFinder } from '../src/app/pool-finder.ts';
+import { RwaMarket } from '../src/app/rwa-market.ts';
+import type { AppPlatform } from '../src/app/device.ts';
+import type { FinderPool } from '../src/pools.ts';
+import { keyOfListed } from './pool-directory-helpers.ts';
+
+const USDG = '0xe343167631d89b6ffc58b88d6b7fb0228795491d';
+const WSPYX = '0xe7e553cd128f0011777323a0b44a7b96ea1cb540';
+const WQQQX = '0x4c1ae29c159838fc1b224636e28e086eb69101f7';
+const POOL = '0x06fb000fe9c6505eb3b2cdf52445d8c7d5690f47';
+
+const pool = (more: Partial<DirectoryPool> = {}): DirectoryPool => ({
+  chainId: '57073',
+  address: POOL,
+  dex: 'uniswap-v3',
+  fee: 500,
+  share: 0.75,
+  tokens: [USDG, WSPYX],
+  symbols: ['USDG', 'wSPYx'],
+  tvlUsd: 60_000,
+  volumeUsd1d: 200_000,
+  ...more,
+});
+
+test('directory: what is written is read again, with everything of a pool', () => {
+  const hooked = keyOfListed();
+  const { share: _share, ...whole } = pool();
+  const pools = [pool(), { ...whole, ...hooked, recent: 0.5, weekUsd: 90_000, createdAt: 1_798_300_800_000, tvlUsd: 500_000 }];
+  const solana = [{ address: '7qbRF6YsyGuLUVs6Y1q64bdVrfe4ZcUUz1JRdoVNUJnm', dex: 'meteora' as const, fee: 2_000, binStep: 20, tokens: ['So11111111111111111111111111111111111111112', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'] as [string, string] }];
+  const read = readDirectory(JSON.parse(JSON.stringify(packDirectory({ at: 1_798_355_000_000, pools, solana }))));
+  assert.equal(read.at, 1_798_355_000_000);
+  // the largest first
+  assert.deepEqual(read.pools, [pools[1], pools[0]]);
+  assert.deepEqual(read.solana, solana);
+});
+
+test('directory: entries that make no sense are left out, another file is refused', () => {
+  const packed = packDirectory({ at: 1, pools: [pool()], solana: [] });
+  const broken = structuredClone(packed) as unknown as { chains: Record<string, { p: unknown[][] }> };
+  const row = broken.chains['57073']!.p[0]!;
+  broken.chains['57073']!.p.push(['kein-dex', ...row.slice(1)], [row[0], '0x12', ...row.slice(2)], [...row.slice(0, 2), 0, 0, ...row.slice(4)], [...row.slice(0, 2), 0, 9, ...row.slice(4)], [...row.slice(0, 5), -1, 0], null as never);
+  assert.equal(readDirectory(broken).pools.length, 1);
+  assert.throws(() => readDirectory({ v: 99, at: 1, chains: {} }), /unlesbar/);
+  assert.throws(() => readDirectory('404: Not Found'), /unlesbar/);
+  // a pool of a DEX the app has no contracts of on that chain
+  assert.equal(readDirectory(packDirectory({ at: 1, pools: [pool({ dex: 'ramses-v3' })], solana: [] })).pools.length, 0);
+});
+
+test('directory: the APR is the fees of the last 24 hours the positions keep over the money in the pool', () => {
+  const entry = directoryEntry(pool())!;
+  // 200,000 $ at 0.05 %, three quarters of it for the positions: 75 $ a day on 60,000 $
+  assert.ok(Math.abs(entry.apy - (75 * 36_500) / 60_000) < 1e-9);
+  assert.equal(entry.id, `57073:${POOL}`);
+  assert.deepEqual([entry.pair, entry.bot, entry.sources, entry.apyReward], ['USDG/wSPYx', 'uniswap-v3', ['dexscreener'], undefined]);
+  assert.equal(entry.categories.includes('etf'), true, 'steht bei den Fonds');
+  // without a share read at the pool the DEX's usual one; Uniswap V4's fee is all theirs
+  assert.equal(keptOf(pool({ share: undefined })), 0.000375);
+  assert.equal(keptOf(pool({ dex: 'uniswap-v4', share: undefined })), 0.0005);
+});
+
+test('directory: a pool of another source gets its numbers of today, and keeps the rest', () => {
+  const llama: FinderPool = { ...directoryEntry(pool())!, id: 'llama', sources: ['defillama'], tvlUsd: 60_000, volumeUsd1d: 700_000, apyBase: 160, apyReward: 5, apy: 165, apyMean30d: 42, feesUsd1d: 263 };
+  const now = renewed(llama, pool());
+  assert.equal(now.volumeUsd1d, 200_000);
+  assert.ok(Math.abs(now.apyBase! - 45.625) < 1e-6, String(now.apyBase));
+  assert.deepEqual([now.apyReward, now.apyMean30d, now.id], [5, 42, 'llama']);
+  assert.ok(Math.abs(now.apy - 50.625) < 1e-6);
+  assert.equal(now.check, undefined, 'kein Hinweis: das ist nur die neuere Zahl');
+  // the money is gone since the source counted it
+  assert.equal(renewed(llama, pool({ tvlUsd: 300, volumeUsd1d: 0, recent: 0 })).check?.emptied, true);
+});
+
+const answer = (body: unknown, status = 200) => ({ status, body: typeof body === 'string' ? body : JSON.stringify(body) });
+function platformOf(answers: (url: string) => { status: number; body: string }): { platform: AppPlatform; calls: string[] } {
+  const calls: string[] = [];
+  const kept = new Map<string, string>();
+  return {
+    calls,
+    platform: {
+      storage: { get: (key: string) => kept.get(key), set: (key: string, value: string) => void kept.set(key, value), remove: (key: string) => void kept.delete(key) },
+      request: async ({ url }: { url: string }) => {
+        calls.push(url);
+        return answers(url);
+      },
+    } as unknown as AppPlatform,
+  };
+}
+
+test('listing: its pools join the finder at once, DexScreener is not asked pool by pool while it is of today', async () => {
+  const now = Date.now();
+  const file = packDirectory({ at: now - 3_600_000, pools: [pool(), pool({ ...keyOfListed(), tokens: [USDG, WQQQX], symbols: ['USDG', 'wQQQx'] })], solana: [] });
+  const { platform, calls } = platformOf((url) => (url.endsWith('/pools.json') ? answer(file) : answer('', 503)));
+  const listing = new PoolListing(platform);
+  const rwa = new RwaMarket(platform, () => undefined, 0, undefined, [], undefined, listing);
+  const finder = new PoolFinder(platform, () => undefined, rwa, undefined, undefined, undefined, undefined, 60_000, listing);
+  await finder.refresh();
+  assert.deepEqual(finder.state().pools.map((entry) => entry.pair).sort(), ['USDG/wQQQx', 'USDG/wSPYx']);
+  assert.deepEqual(finder.state().sources.find((source) => source.source === 'dexscreener'), { source: 'dexscreener', count: 2 });
+  assert.equal(finder.state().error, undefined, 'eine Quelle hat geantwortet');
+  assert.equal(finder.poolsWith('57073', WSPYX).length, 1);
+  assert.equal(calls.filter((url) => url.includes('dexscreener.com')).length, 0);
+});
+
+test('listing: an old directory still names the pools, their numbers come from DexScreener', async () => {
+  const file = packDirectory({ at: Date.now() - 30 * 3_600_000, pools: [pool()], solana: [] });
+  const pair = { pairAddress: POOL, baseToken: { address: WSPYX, symbol: 'wSPYx' }, quoteToken: { address: USDG, symbol: 'USDG' }, liquidity: { usd: 50_000 }, volume: { h24: 100_000 } };
+  const { platform, calls } = platformOf((url) => (url.endsWith('/pools.json') ? answer(file) : url.includes('/pairs/ink/') ? answer({ pairs: [pair] }) : answer('', 503)));
+  const listing = new PoolListing(platform);
+  const rwa = new RwaMarket(platform, () => undefined, 0, [], [], undefined, listing);
+  const finder = new PoolFinder(platform, () => undefined, rwa, undefined, undefined, undefined, undefined, 60_000, listing);
+  await finder.refresh();
+  for (let turn = 0; turn < 50 && !finder.state().pools.length; turn++) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(calls.filter((url) => url.includes('/pairs/ink/')).length, 1);
+  assert.deepEqual(finder.state().pools.map((entry) => [entry.pair, entry.tvlUsd]), [['USDG/wSPYx', 50_000]]);
+  assert.match(finder.state().sources.find((source) => source.source === 'dexscreener')!.error!, /alt/);
+});
+
+test('listing: an older copy than the last one does not replace it', async () => {
+  let at = Date.now() - 3_600_000;
+  const { platform } = platformOf(() => answer(packDirectory({ at, pools: [pool()], solana: [] })));
+  const listing = new PoolListing(platform);
+  assert.equal(await listing.refresh(), undefined);
+  const first = listing.at;
+  at -= 7_200_000;
+  await listing.refresh(0);
+  assert.equal(listing.at, first);
+});
