@@ -94,6 +94,8 @@ Alle Schritte zum Mitmachen: `notes/anleitung-nutzer.md`.
 
 Kein Release seit 1.31.0 ist am Gerät oder mit echtem Geld geprüft, nur auf Kopien der Chains.
 
+- **Neu in 2.3.0:** (1) Finden → Pools: „spyx ink“ suchen. Stehen dort mehrere Pools, auch wSPYx/USDG, und bei jedem die APR je Range? (2) „Nur Gebühren“ und „Mit Farming-Token“ antippen: Stimmt, woraus jeder Pool verdient? (3) Fehlt ein Pool, den du auf der Seite
+  eines DEX siehst? Seine Adresse einfügen; kommt er dann, fehlt er nur in der Liste: bitte nennen. (4) Sparplan oder Kauf-Order: „Geld arbeitet bis zum Kauf“ zuerst im Testmodus. (5) Vor einem Tausch: Passt der Hinweis zur Jahresfrist?
 - **Neu in 2.2.0:** (1) DEX im Browser öffnen, minimieren, in der App etwas ansehen, über die Leiste unten zurück: Steht die Seite noch da, und ist die Wallet noch verbunden? (2) Zweiten Tab öffnen, wechseln, einen schließen.
   (3) Seite nach unten ziehen: lädt sie neu, und nur ganz oben? (4) Übersicht → „NFTs“ unter den Token: Stimmen Zahl und Bilder? Ein NFT an ein eigenes zweites Konto senden. (5) Optionen → „Beträge in“ → Euro: Passen die Beträge?
   (6) An einer Position „Schutz“ → „Gewinn & Verlust“ im Testmodus. (7) Sparplan → „Verkaufen“: Stehen die Kosten da, bevor etwas geschieht?
