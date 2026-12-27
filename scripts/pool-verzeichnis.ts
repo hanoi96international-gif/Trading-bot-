@@ -503,8 +503,10 @@ await Promise.all(
     };
     // a node that was asked too fast answers a while later (27.12.2026: 172 of 3,974 pools were silent at first)
     let left = await check(entries, 12);
-    for (const [wait, atOnce] of [[10_000, 4], [30_000, 2], [45_000, 1]] as const) {
-      if (!left.length) break;
+    // … and one that is down for minutes later still (the same day the one of Robinhood Chain left 681 pools without an
+    // answer for two minutes, and with them half of the funds)
+    for (const [wait, atOnce, least] of [[10_000, 4, 1], [30_000, 2, 1], [45_000, 1, 1], [180_000, 6, 20], [300_000, 6, 20], [600_000, 6, 20]] as const) {
+      if (left.length < least || Date.now() - started > 65 * 60_000) break;
       await pause(wait);
       left = await check(left, atOnce);
     }

@@ -41,6 +41,8 @@ mindestens 500 $ auf der Gegenseite (Robinhood 25, X Layer 18, BNB 14, Base 12, 
 - **Erster ganzer Lauf mit der langen Liste der Gegenstücke** (27.12.2026 nachmittags, in der Sandbox, 42 Minuten): 3.251 Pools, davon 1.065 mit Fonds, Aktie oder Metall. Gegen das Verzeichnis vom Morgen 206 Pools mit Fonds, Aktie oder Metall mehr: XAUt/USDT auf Ethereum
   (1,9 und 1,4 Mio. $), wTSLAx, wNVDAx und wSPCXx auf X Layer (je 1,3 bis 1,4 Mio. $), GOOGLB/USDT auf BNB Chain (850 Tsd. $). Die Probeläufe auf GitHub vorher (2.987 und 2.997 Pools) hatten noch die kurze Liste.
 - **99 Pools antwortete der Knoten beim Nachsehen nicht.** Seitdem fragt das Programm stumme Pools zweimal nach, langsamer, und nennt sie im Protokoll je Chain.
+- **Ein Knoten kann minutenlang ausfallen:** Im Probelauf auf GitHub am 27.12.2026 (15:43 UTC, ohne Vorgänger) antwortete der von Robinhood Chain für 681 Pools nicht, das Verzeichnis hatte nur 593 statt rund 1.080 Pools mit Fonds. Jetzt fragt das Programm bei vielen stummen Pools nach 3, 5 und
+  10 Minuten noch einmal. Läufe mit Vorgänger behalten ohnehin, was sie wissen.
 - **DexScreener verzählt sich beim Geld in manchen Pools:** GMEc, UBERc und CRWVc auf Base (je 210 Tsd. $) fehlten auch im nächsten Lauf, in dem alles antwortete. DexScreener nannte für sie 158 bis 323 $, also fielen sie als „fast leer“ weg (der Besitzer nimmt stündlich alles heraus und legt es
   wieder hinein; bei den Kursen war das seit dem 22.12.2026 bekannt, `withReserves`). Jetzt hat bei jedem Pool aus zwei bekannten Token die Chain das letzte Wort über den Inhalt (`withHeld`), DexScreener nur über den Umsatz. **Lehre: Fehlt etwas, bis zur einzelnen Zahl nachsehen;
   „der Knoten war überlastet“ klang plausibel und war falsch.**
