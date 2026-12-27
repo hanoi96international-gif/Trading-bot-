@@ -81,7 +81,10 @@ export function withHeld(chainId: string, named: PoolNumbers, amounts: ReadonlyM
   const tvlUsd = sum(worth);
   // (no price, or nothing in the pool's own contract: some DEXes keep the tokens elsewhere)
   if (!(tvlUsd > 0) || (tvlUsd < named.tvlUsd * APART && named.tvlUsd < tvlUsd * APART)) return named;
-  return { ...named, tvlUsd, knownUsd: sum(worth.filter(({ token }) => trustedToken(chainId, token))) };
+  // (more only of tokens the app knows: a coin of one's own costs whatever its pool says, 524 billion $ in one)
+  const known = worth.filter(({ token }) => trustedToken(chainId, token));
+  if (tvlUsd > named.tvlUsd && known.length < worth.length) return named;
+  return { ...named, tvlUsd, knownUsd: sum(known) };
 }
 /** (what the positions have not collected yet lies in the contract too) */
 const APART = 1.5;

@@ -134,6 +134,8 @@ interface Found {
   fund: boolean;
   tokens?: [string, string];
   numbers?: PoolNumbers;
+  /** They are those of the last run: nobody answered this time. */
+  stayed?: boolean;
 }
 const found = new Map<string, Found>();
 const lower = (value: unknown) => String(value ?? '').toLowerCase();
@@ -427,16 +429,27 @@ say(`Zahlen: ${calls.length} Abfragen, ${quiet} ohne Antwort`);
       if (ask.length) wanted.set(chainId, ask);
     }),
   );
-  let [asked, named] = [0, 0];
+  let [asked, named, silent, stayed] = [0, 0, 0, 0];
+  const before = new Map(earlier?.pools.map((pool) => [`${pool.chainId}:${pool.address}`, pool]));
   for (const [chainId, entries] of wanted) {
     for (let from = 0; from < entries.length; from += GECKO_POOLS) {
       const part = entries.slice(from, from + GECKO_POOLS);
       const path = geckoPoolsPath(chainId, part.map(({ address }) => address));
       if (!path) break;
       asked++;
-      const read = readGeckoPools(chainId, await gecko.json(`${GECKO_API}${path}`).catch(() => undefined));
+      const answer = await gecko.json(`${GECKO_API}${path}`).catch(() => undefined);
+      if (!answer) silent++;
+      const read = readGeckoPools(chainId, answer);
       for (const entry of part) {
         const numbers = read.get(entry.address);
+        // (no answer is no empty pool: the chain said there is liquidity in it, so the last numbers stay)
+        const last = answer || entry.numbers ? undefined : before.get(`${chainId}:${entry.address}`);
+        if (last) {
+          const { tokens, symbols, tvlUsd, volumeUsd1d, createdAt } = last;
+          entry.numbers = { symbols: new Map([[tokens[0], symbols[0]], [tokens[1], symbols[1]]]), tvlUsd, knownUsd: tvlUsd, volumeUsd1d, gecko: true, ...(createdAt ? { createdAt } : {}) };
+          entry.stayed = true;
+          stayed++;
+        }
         if (!numbers) continue;
         named++;
         // (the money is the chain's where that says it)
@@ -444,7 +457,7 @@ say(`Zahlen: ${calls.length} Abfragen, ${quiet} ohne Antwort`);
       }
     }
   }
-  say(`Auf der Chain nachgesehen: ${money} Pools mit Geld, ${corrected} mit anderem Bestand als bei DexScreener${mute.length ? `, ohne Antwort: ${mute.join(', ')}` : ''}; GeckoTerminal: ${asked} Abfragen, ${named} Pools`);
+  say(`Auf der Chain nachgesehen: ${money} Pools mit Geld, ${corrected} mit anderem Bestand als bei DexScreener${mute.length ? `, ohne Antwort: ${mute.join(', ')}` : ''}; GeckoTerminal: ${asked} Abfragen, ${silent} ohne Antwort, ${named} Pools${stayed ? `, ${stayed} mit den Zahlen vom letzten Mal` : ''}`);
 }
 for (const key of fromLogs) {
   const [entry, usd] = [state.logged![key]!, found.get(key)?.numbers?.tvlUsd ?? 0];
@@ -531,10 +544,10 @@ for (const { chainId, tokens, numbers } of found.values()) {
   if (!numbers?.prices || !tokens?.every((token) => trustedToken(chainId, token))) continue;
   for (const [token, usd] of numbers.prices) if (numbers.tvlUsd > (market.get(`${chainId}:${token}`)?.tvlUsd ?? 0)) market.set(`${chainId}:${token}`, { usd, tvlUsd: numbers.tvlUsd });
 }
-for (const [key, { chainId, address, fund, tokens, numbers }] of large) {
+for (const [key, { chainId, address, fund, tokens, numbers, stayed }] of large) {
   const { pool, refused = 'stumm' } = state.checked[key] ?? { refused: 'stumm' as const };
   const usd = numbers!.tvlUsd;
-  if (fund && tokens && !fairlyPriced(chainId, { tokens, numbers: numbers! }, (token) => market.get(`${chainId}:${token}`)?.usd)) {
+  if (fund && tokens && !stayed && !fairlyPriced(chainId, { tokens, numbers: numbers! }, (token) => market.get(`${chainId}:${token}`)?.usd)) {
     note('Kurs nur aus diesem Pool', usd);
     continue;
   }

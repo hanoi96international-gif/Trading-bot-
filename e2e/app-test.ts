@@ -6678,8 +6678,8 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   assert.equal(usdcStart - (await balance(d.usdc)), usdc('100'), 'nur ein Kauf');
   // the next debit to the minute, with the weekday, the turns after it and how far the money reaches
   const dcaNext = dcaCard.locator('.bots-dca-next');
-// (in the half minute after its turn it is "1 Tag")
-    await until('nächste Abbuchung auf der Karte', async () => /^Nächste Abbuchung\n\w\w\., \d\d\.\d\d\.\d{4}, \d\d:\d\d Uhr\n100 USDC → WETH \(≈\s[\d.,]+\s\$\) · in (\d+ Std\.|1 Tag)/i.test(await dcaNext.innerText()), 30);
+  // (in the half minute after its turn it is "1 Tag")
+  await until('nächste Abbuchung auf der Karte', async () => /^Nächste Abbuchung\n\w\w\., \d\d\.\d\d\.\d{4}, \d\d:\d\d Uhr\n100 USDC → WETH \(≈\s[\d.,]+\s\$\) · in (\d+ Std\.|1 Tag)/i.test(await dcaNext.innerText()), 30);
   assert.ok(/Danach: \w\w\.,\s\d\d\.\d\d\.,\s\d\d:\d\d\sUhr · /.test(await dcaNext.innerText()), await dcaNext.innerText());
   assert.ok(/Frei im Wallet: [\d.,]+ USDC, reicht für \d+ Käufe/.test(await dcaNext.innerText()), await dcaNext.innerText());
   assert.ok(/Erinnerung 12 Stunden vorher/.test(await dcaNext.innerText()), await dcaNext.innerText());
@@ -7911,7 +7911,8 @@ console.log('\n=== Tagesbericht, Wächter, Freigaben, Tabelle, Sicherung ===');
     await question.getByRole('button', { name: 'Abbrechen' }).click();
     await swap.getByLabel('Betrag', { exact: true }).fill('');
     await page.evaluate((before) => {
-      for (const [key, value] of Object.entries(before)) (window as any).AeroNative.storageSet(key, value ?? '[]');
+      const native = (window as any).AeroNative;
+      for (const [key, value] of Object.entries(before)) value === null ? native.storageRemove(key) : native.storageSet(key, value);
     }, kept);
     ok('Steuer-Hinweis: vor dem Verkauf stehen die Tage, bis er steuerfrei ist, im Dezember die Käufe im Minus');
   }

@@ -91,6 +91,11 @@ test('the chain has the last word on the money in a pool, DexScreener on its tra
   // about the same, nothing in the pool's own contract, no price: as named
   assert.equal(withHeld('57073', named, new Map([[tokens[0], 0.25], [tokens[1], 180]])), named);
   assert.equal(withHeld('57073', named, new Map([[tokens[0], 0], [tokens[1], 0]])), named);
+  // a coin nobody knows makes no pool richer than DexScreener says, only poorer
+  const strange = `0x${'cd'.repeat(20)}`;
+  const odd = { ...named, prices: new Map([[strange, 1], [tokens[1], 1]]) };
+  assert.equal(withHeld('57073', odd, new Map([[strange, 1e12], [tokens[1], 5]])), odd);
+  assert.equal(withHeld('57073', { ...odd, tvlUsd: 9_000 }, new Map([[strange, 10], [tokens[1], 5]])).knownUsd, 5);
   const unpriced = { ...named, prices: undefined };
   assert.equal(withHeld('57073', unpriced, new Map([[tokens[0], 150], [tokens[1], 90_000]])), unpriced);
 });
