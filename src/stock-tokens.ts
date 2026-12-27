@@ -3,7 +3,7 @@
 // tokens (src/solana-list-data.ts). The stocks of one issuer count as one entry with all of its chains, like the funds
 // of the catalog (src/rwa.ts). Matched by address only: anyone can make a token with a company's name.
 import { COINBASE_CHAIN } from './coinbase-tokens.ts';
-import { learnedTokens, onLearned } from './learned-tokens.ts';
+import { learnedTokens, onLearned, provenToken } from './learned-tokens.ts';
 import { type RwaIssuer, type RwaToken, RWA_ISSUERS, RWA_SOLANA, RWA_TOKENS, rwaKey, rwaLogoUrl, rwaTokenAt, stockTicker } from './rwa.ts';
 import { SOLANA_STOCKS } from './solana-list-data.ts';
 import { TOKEN_LIST } from './token-list-data.ts';
@@ -74,7 +74,7 @@ export function stockTokens(): readonly RwaToken[] {
   for (const { chainId, address, symbol, name, issuer, fund, liquidityUsd } of learnedTokens()) {
     if (fund || listed.has(rwaKey(chainId, address)) || rwaTokenAt(chainId, address)) continue;
     const token = entry(issuer, symbol, name, 'stock');
-    if (chainId !== RWA_SOLANA) token.chains.push({ chainId, address, liquidityUsd, learned: true });
+    if (chainId !== RWA_SOLANA) token.chains.push({ chainId, address, liquidityUsd, ...(provenToken(chainId, address) ? {} : { learned: true as const }) });
     else token.solana ??= { address, liquidityUsd, learned: true };
   }
   for (const token of byStock.values()) token.chains.sort((a, b) => b.liquidityUsd - a.liquidityUsd);

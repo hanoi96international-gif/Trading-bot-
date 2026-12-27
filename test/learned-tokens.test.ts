@@ -1,10 +1,12 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { assetsOf } from '../src/buyable.ts';
+import { coinbaseTokenAddress } from '../src/coinbase-tokens.ts';
 import { fundAddresses, trustedToken } from '../src/fund-tokens.ts';
 import { type LearnedToken, learnTokens, learnedTokens } from '../src/learned-tokens.ts';
 import { packDirectory, readDirectory } from '../src/pool-directory.ts';
 import { PoolListing } from '../src/app/pool-listing.ts';
+import { StockMarket } from '../src/app/stock-market.ts';
 import type { AppPlatform } from '../src/app/device.ts';
 import { classify } from '../src/pools.ts';
 import { RWA_SOLANA, RWA_TOKENS, onlyLearned, rwaTokenAt, rwaTokenOnSolana } from '../src/rwa.ts';
@@ -18,7 +20,7 @@ const SPY_THERE = `0x${'c3'.repeat(20)}`;
 const MINT = 'HooDYv5RewLRiMLnEVq3VJqdqxhuE6c5eYvqejMC3e9B';
 const USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
 
-const stock: LearnedToken = { chainId: '8453', address: STOCK, symbol: 'ZZZQc', name: 'Neue Firma', issuer: 'coinbase', fund: false, liquidityUsd: 8_000 };
+const stock: LearnedToken = { chainId: '8453', address: STOCK, symbol: 'ZZZQx', name: 'Neue Firma', issuer: 'xstocks', fund: false, liquidityUsd: 8_000 };
 const fund: LearnedToken = { chainId: '56', address: FUND, symbol: 'ZZZFon', name: 'Neuer Fonds 3x', issuer: 'ondo', fund: true, leverage: 3, liquidityUsd: 5_000 };
 
 afterEach(() => void learnTokens([]));
@@ -30,12 +32,12 @@ test('a new stock and a new fund are known everywhere at once, and gone again wi
   assert.equal(learnTokens([stock, fund]), true);
   assert.equal(learnTokens([stock, fund]), false, 'dasselbe noch einmal ändert nichts');
   assert.deepEqual([RWA_TOKENS.length, stockTokens().length, fundAddresses().size], [before[0]! + 1, before[1]! + 1, before[2]! + 2]);
-  assert.deepEqual([stockTokenAt('8453', STOCK)?.ticker, stockTokenAt('8453', STOCK)?.issuer], ['ZZZQ', 'coinbase']);
+  assert.deepEqual([stockTokenAt('8453', STOCK)?.ticker, stockTokenAt('8453', STOCK)?.issuer], ['ZZZQ', 'xstocks']);
   const entry = rwaTokenAt('56', FUND)!;
   assert.deepEqual([entry.ticker, entry.leverage, entry.issuer, entry.kind], ['ZZZF', 3, 'ondo', 'other']);
   assert.equal(trustedToken('8453', STOCK), true);
   // the finder puts their pools where the others of the kind are
-  assert.equal(classify('USDC-ZZZQc', '8453', [USDC, STOCK])?.categories.includes('stock'), true);
+  assert.equal(classify('USDC-ZZZQx', '8453', [USDC, STOCK])?.categories.includes('stock'), true);
   assert.equal(classify('USDT-ZZZFon', '56', [`0x${'d4'.repeat(20)}`, FUND])?.categories.includes('etf'), true);
   learnTokens([]);
   assert.deepEqual([RWA_TOKENS.length, stockTokens().length, fundAddresses().size], before);
@@ -60,6 +62,21 @@ test('no bot buys what only the directory names', () => {
   assert.equal(now.length, choices);
   assert.equal(now.some((token) => token.chains.some((chain) => [STOCK, FUND, SPY_THERE].includes(chain.address))), false);
   assert.equal(onlyLearned(stockTokenAt('8453', STOCK)!), true);
+});
+
+test('Coinbase\'s tokens prove themselves by their address: the bots buy them as before, an address made up is refused', () => {
+  const address = coinbaseTokenAddress(1_234);
+  const token: LearnedToken = { chainId: '8453', address, symbol: 'ZZZCc', name: 'Neu bei Coinbase', issuer: 'coinbase', fund: false, liquidityUsd: 8_000 };
+  // the app found it by itself before: it is not in the list twice
+  const market = new StockMarket({ storage: { get: () => JSON.stringify({ updatedAt: Date.now(), live: [], found: [[address, 'ZZZCc', 'Neu bei Coinbase', 8_000]] }), set: () => undefined }, request: undefined } as never, () => undefined);
+  assert.equal(market.state().found.length, 1);
+  learnTokens([token]);
+  assert.equal(market.state().found.length, 0);
+  assert.equal(stockTokenAt('8453', address)?.chains[0]?.learned, undefined);
+  assert.equal(assetsOf(market.state().found).filter((entry) => entry.chains.some((chain) => chain.address === address)).length, 1);
+  const file = (tokens: LearnedToken[]) => readDirectory(JSON.parse(JSON.stringify(packDirectory({ at: 1, pools: [], others: [], solana: [], tokens }))));
+  assert.deepEqual(file([token]).tokens, [token]);
+  assert.deepEqual(file([{ ...token, address: STOCK }]).tokens, []);
 });
 
 test('a new stock on Solana', () => {

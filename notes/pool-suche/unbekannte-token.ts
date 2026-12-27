@@ -1,14 +1,19 @@
 // Tokens that look like funds, stocks or metals and that no catalog of the app knows: DexScreener's search by ticker and
 // by issuer instead of by known address. What it finds must be looked at by hand: most are imitations or meme coins.
-//   NODE_USE_ENV_PROXY=1 npx tsx notes/pool-suche/unbekannte-token.ts [smallest liquidity, 1000]      (about 1 min)
+//   NODE_USE_ENV_PROXY=1 npx tsx notes/pool-suche/unbekannte-token.ts [smallest liquidity, 1000] [pools.json]      (about 1 min)
 import { DEXSCREENER_API, DEXSCREENER_CHAINS } from '../../src/pool-sources.ts';
 import { RWA_TOKENS } from '../../src/rwa.ts';
 import { SOLANA_STOCKS } from '../../src/solana-list-data.ts';
 import { stockTokens } from '../../src/stock-tokens.ts';
 import { CHAINS } from '../../src/chains.ts';
 import { listedTokens } from '../../src/token-list.ts';
+import { readDirectory } from '../../src/pool-directory.ts';
+import { learnTokens } from '../../src/learned-tokens.ts';
+import { readFileSync } from 'node:fs';
 
 const LEAST = Number(process.argv[2] ?? 1_000);
+// with a directory of pools: what that one has found since counts as known too
+if (process.argv[3]) learnTokens(readDirectory(JSON.parse(readFileSync(process.argv[3], 'utf8'))).tokens);
 const TICKERS =
   'SPY VOO IVV SPYM QQQ TQQQ SQQQ DIA IWM VTI VT VEA VWO EEM EFA TLT IEF SHY SGOV BIL AGG BND LQD HYG GLD IAU SLV PPLT PALL USO UNG URA DBC SMH SOXX SOXL XLE XLF XLK XLV ARKK KWEB FXI EWJ EWG INDA MSCI STOXX DAX NVDA TSLA AAPL MSFT GOOGL AMZN META COIN MSTR HOOD CRCL PLTR AMD AVGO NFLX GME SPCX OPENAI ANTHROPIC';
 const PATTERNS = (ticker: string) => [ticker, `${ticker}x`, `w${ticker}x`, `${ticker}on`, `b${ticker}`, `${ticker}c`, `d${ticker}`];
@@ -30,7 +35,11 @@ interface Found { chainId: string; dexId: string; pairAddress: string; baseToken
 const seen = new Map<string, { chain: string; side: Side; usd: number; volume: number; pools: Set<string> }>();
 let silent = 0;
 const ask = async (query: string) => {
-  const answer = await fetch(`${DEXSCREENER_API}/latest/dex/search?q=${encodeURIComponent(query)}`, { signal: AbortSignal.timeout(15_000) }).then((r) => (r.ok ? r.json() : undefined)).catch(() => undefined);
+  let answer: unknown;
+  for (let attempt = 1; attempt <= 4 && !answer; attempt++) {
+    if (attempt > 1) await new Promise((resolve) => setTimeout(resolve, 5_000 * attempt));
+    answer = await fetch(`${DEXSCREENER_API}/latest/dex/search?q=${encodeURIComponent(query)}`, { signal: AbortSignal.timeout(15_000) }).then((r) => (r.ok ? r.json() : undefined)).catch(() => undefined);
+  }
   if (!answer) silent++;
   for (const pair of ((answer as { pairs?: Found[] } | undefined)?.pairs ?? [])) {
     const chain = pair.chainId === 'solana' ? 'solana' : chainOf.get(pair.chainId);

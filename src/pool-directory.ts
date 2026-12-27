@@ -9,7 +9,7 @@
 // names (src/learned-tokens.ts).
 import { DEX_IDS, type DexId, dexContracts, keyedByTickSpacing } from './dexes.ts';
 import { chainInfo } from './chains.ts';
-import type { LearnedToken } from './learned-tokens.ts';
+import { type LearnedToken, provenToken } from './learned-tokens.ts';
 import { type FinderPool, MAX_FEE, classify } from './pools.ts';
 import { checkedPool } from './pool-check.ts';
 import { DEXSCREENER_CHAINS, DEX_PROJECTS, geckoPoolUrl, lpShare, sourceEntry } from './pool-sources.ts';
@@ -202,6 +202,8 @@ export function readTokens(rows: unknown): LearnedToken[] {
     const [chainId, address, symbol, name, issuer, fund, liquidityUsd, leverage] = row as TokenRow;
     const placed = chainId === RWA_SOLANA ? isMint(address) : chainInfo(chainId) !== undefined && typeof address === 'string' && ADDRESS.test(address);
     if (!placed || !text(symbol, 20) || !text(name, 90) || !Object.prototype.hasOwnProperty.call(RWA_ISSUERS, issuer) || issuer === 'other' || !count(liquidityUsd)) return [];
+    // Coinbase's tokens tell themselves by their address
+    if (issuer === 'coinbase' && !provenToken(chainId, address)) return [];
     // (a leveraged fund never without its warning)
     if (leverage !== undefined && !(number(leverage) && leverage !== 0 && Math.abs(leverage) <= 10)) return [];
     return [{ chainId, address, symbol, name, issuer, fund: fund === 1, liquidityUsd, ...(leverage !== undefined ? { leverage } : {}) }];

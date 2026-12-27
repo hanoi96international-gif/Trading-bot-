@@ -1,7 +1,7 @@
 // Test of the app in Chromium: the real page (dist/web) with a stand-in for the Android side (storage, key vault,
 // HTTP, alarms), against a local anvil chain with the real Aero contracts. No real money.
 // Preparation: e2e/vorbereiten.sh, then: npm run build:web && npm run test:app
-import { DIRECTORY_URL, readDirectory } from '../src/pool-directory.ts';
+import { DIRECTORY_URL, packDirectory, readDirectory } from '../src/pool-directory.ts';
 import { serveJobs, spoilAnswers } from './suche/haken.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -1129,6 +1129,7 @@ let rwaLive = false;
 let pagesLive = false;
 /** The app's own directory of pools is on GitHub (before: 404, as until its program ran for the first time), and DexScreener answers a search. */
 let directoryLive = false;
+const NEW_STOCK = `0x${'7e'.repeat(20)}`;
 /** DexScreener's pools on Solana (src/app/live-trading.ts). */
 /** A wallet other than the test's own was made in the app. */
 let walletMade = false;
@@ -1494,7 +1495,13 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
   }
   if (url === `${DIRECTORY_URL}/pools.json`) {
     // a part of the real file, with the time of now
-    return directoryLive ? { status: 200, body: JSON.stringify({ ...JSON.parse(readFileSync(join(ROOT, 'test', 'fixtures', 'pool-verzeichnis.json'), 'utf8')), at: Date.now() - 3_600_000 }) } : { status: 404, body: '404: Not Found' };
+    if (!directoryLive) return { status: 404, body: '404: Not Found' };
+    const listed = readDirectory(JSON.parse(readFileSync(join(ROOT, 'test', 'fixtures', 'pool-verzeichnis.json'), 'utf8')));
+    // and a stock that got its first pool after the app was made
+    const model = listed.pools.find((pool) => pool.chainId === '57073' && pool.dex !== 'uniswap-v4')!;
+    const pool = { ...model, address: `0x${'ed'.repeat(20)}`, tokens: [model.tokens[0], NEW_STOCK] as [string, string], symbols: [model.symbols[0], 'ZZZTx'] as [string, string], tvlUsd: 90_000 };
+    const token = { chainId: '57073', address: NEW_STOCK, symbol: 'ZZZTx', name: 'Neue Testfirma', issuer: 'xstocks', fund: false, liquidityUsd: 90_000 };
+    return { status: 200, body: JSON.stringify(packDirectory({ ...listed, pools: [...listed.pools, pool], tokens: [token], at: Date.now() - 3_600_000 })) };
   }
   if (directoryLive && url.startsWith('https://api.dexscreener.com/')) {
     // real answers of 27.12.2026: a pasted Uniswap V4 pool, a V2 pool, an address nobody knows; the pools of wSPYx on Ink
@@ -6020,6 +6027,20 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
     assert.ok(chains.size > 1, [...chains].join(' | '));
     await chip.click();
     await until('wieder alle Pools', async () => (await count()) > promised, 10);
+    // a stock newer than the app: the directory names it, its pool and its card are there; the bots leave it alone
+    await finder.getByLabel('Pools suchen').fill('zzzt ink');
+    await until('Pool einer neuen Aktie', async () => (await count()) === 1 && (await rows.first().innerText()).includes('ZZZTx'), 10);
+    await page.locator('.segmented.finder-modes').getByRole('button', { name: /ETF/ }).click();
+    await page.getByLabel('ETFs suchen').fill('zzzt');
+    const fresh = page.locator('ol.etf-list > li.etf').filter({ has: page.locator('.pool-name', { hasText: /^ZZZTx/ }) }).first();
+    await until('Karte der neuen Aktie', async () => /^Neu seit dem letzten Update der App/.test(await fresh.locator('.etf-new').innerText().catch(() => '')), 20);
+    assert.equal(await fresh.locator('.etf-plan').count(), 0, 'kein Sparplan darauf');
+    assert.equal(await fresh.locator('.etf-buy').count(), 1, 'von Hand kaufen geht');
+    await scrollTo(fresh);
+    await shot('13v-etf-neu-seit-update');
+    await page.getByLabel('ETFs suchen').fill('');
+    await page.locator('.segmented.finder-modes').getByRole('button', { name: 'Pools', exact: true }).click();
+    await finder.getByLabel('Pools suchen').fill('');
     directoryLive = false;
     ok(`Pool-Verzeichnis: ${listed.pools.length} Pools geladen, „spyx ink“ findet ${found}, Auswahl ${fees} nur Gebühren und ${farming} mit Farming-Token, ${why.length} nicht verwaltbare mit Grund, eingefügte Adressen am Pool geprüft, „Alle ${promised} Pools“ von SPYx über alle Chains`);
   }

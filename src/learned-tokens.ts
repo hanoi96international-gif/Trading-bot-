@@ -2,7 +2,8 @@
 // directory of pools names them (pool-directory.ts; the program that makes it takes them from CoinGecko's list and from
 // the issuers' own contracts). The catalog (rwa.ts), the stocks (stock-tokens.ts) and what is made of them take them in,
 // so that the pool finder and the tab "ETF" know a new fund or stock without an update of the app. The bots do not: what
-// they buy by themselves comes from the lists the app was made with (buyable.ts).
+// they buy by themselves comes from the lists the app was made with (buyable.ts), or its address proves whose it is.
+import { COINBASE_CHAIN, coinbaseTokenNumber } from './coinbase-tokens.ts';
 
 export interface LearnedToken {
   /** Of an EVM chain, or 'solana'. */
@@ -23,6 +24,12 @@ export interface LearnedToken {
 let learned: readonly LearnedToken[] = [];
 let written = '[]';
 const listeners: (() => void)[] = [];
+
+/**
+ * Whether the app can tell a token for itself: Coinbase's by its address alone, which is computed from Coinbase's
+ * contract and a number (coinbase-tokens.ts). The app finds those on Base without the directory too, and its bots buy them.
+ */
+export const provenToken = (chainId: string, address: string): boolean => chainId === COINBASE_CHAIN && coinbaseTokenNumber(address) !== undefined;
 
 export const learnedTokens = (): readonly LearnedToken[] => learned;
 

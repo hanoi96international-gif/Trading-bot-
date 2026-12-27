@@ -14,6 +14,7 @@ import { savedPairs } from '../saved.ts';
 import { COINBASE_CHAIN, COINBASE_LAST_NUMBER, coinbaseTokenAddress, newestCoinbaseNumber } from '../coinbase-tokens.ts';
 import { type RwaLive, type RwaToken, RWA_LIVE_MIN_USD, RWA_SOLANA, RWA_TOKENS, parseRwaLive, rwaKey, rwaLiveUrls, rwaTokenAt } from '../rwa.ts';
 import { type PoolSide, bestPools, withReserves } from '../screener.ts';
+import { onLearned } from '../learned-tokens.ts';
 import { foundCoinbaseToken, stockTokenAt, stockTokens } from '../stock-tokens.ts';
 import { sleep } from '../timers.ts';
 import type { AppPlatform, ApiRequest } from './device.ts';
@@ -198,6 +199,8 @@ export class StockMarket {
     /** One eth_call on Base. */
     private readonly baseCall?: (to: string, data: string) => Promise<string>,
   ) {
+    // what the directory of pools names from now on is in the lists, not here a second time
+    onLearned(() => this.setFound(this.found));
     try {
       const saved = JSON.parse(platform.storage.get(STORAGE_KEY) ?? 'null') as Saved | null;
       if (saved && Array.isArray(saved.live) && typeof saved.updatedAt === 'number') {

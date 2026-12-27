@@ -4,7 +4,7 @@
 // liquidity) and the categories the pool finder gives pools of these tokens. Matched by contract address only: there
 // are fakes with the names of real funds (a "URTHon" with a made-up price of hundreds of millions of dollars).
 import type { DexId } from './dexes.ts';
-import { type LearnedToken, learnedTokens, onLearned } from './learned-tokens.ts';
+import { type LearnedToken, learnedTokens, onLearned, provenToken } from './learned-tokens.ts';
 import { RWA_TRADERS } from './rwa-traders-data.ts';
 import { RWA_POOLS as GENERATED_POOLS, RWA_TOKENS as GENERATED_TOKENS } from './rwa-data.ts';
 import { matchesWords, searchWords } from './search.ts';
@@ -123,7 +123,7 @@ function withFunds(tokens: readonly LearnedToken[]): readonly RwaToken[] {
     if (!fund || known.has(rwaKey(chainId, address))) continue;
     const ticker = stockTicker(symbol, issuer);
     const onSolana = chainId === RWA_SOLANA;
-    const place = { address, liquidityUsd, learned: true as const };
+    const place = { address, liquidityUsd, ...(provenToken(chainId, address) ? {} : { learned: true as const }) };
     let at = all.findIndex((token) => token.issuer === issuer && token.ticker === ticker && !(onSolana && token.solana));
     if (at < 0) {
       const same = CATALOG.find((token) => token.ticker === ticker);

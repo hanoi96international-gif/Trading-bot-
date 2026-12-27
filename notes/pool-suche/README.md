@@ -34,6 +34,8 @@ fehlenden blieben 19, fast alle Meme-Coins ohne Handel oder mit mehr als 3 % Geb
   DexScreener suchen und die Treffer gegen CoinGeckos ganze Liste halten). `token-liste.mjs` las nur CoinGeckos Kategorien, und die führen viele Token der Emittenten nicht oder spät; dazu galt eine Schwelle von 5.000 $. So
   fehlten zum Beispiel 58 Aktien von Coinbase (die meisten Pools rund 8.000 $), CRCLon auf Robinhood und MEITUANB und KUAISHOUB auf BNB Chain (je rund 100.000 $). Jetzt gilt die ganze Liste, die Schwelle ist 1.000 $, und jeder Lauf des Verzeichnisses sucht neue Token selbst (`scripts/neue-token.ts`).
   **Lehre: Eine Suche, die vom eigenen Katalog ausgeht, findet nie, was dem Katalog fehlt.**
+  Gegenprobe danach (221 Suchen, alle beantwortet): Von 188 unbekannten Token ab 1.000 $ war keiner mehr von einem bekannten Emittenten, übrig waren Scherz-Coins und Nachahmer (auf Solana ein „SpaceX“ mit angeblich 2,9 Mrd. $).
+  Gesucht sind darin rund 60 Ticker, nicht alle.
   Es bleibt offen, was kein bekannter Emittent ausgibt: auf Arc handeln „CRCL“, AAPLx, SPYx und SPCXx, die kein Emittent bestätigt; Aktionariat (Schweizer Firmen, eigener Market-Maker); Securitize (nur zwischen geprüften Wallets).
   Solche Pools findet die Suche der App weiter über ihre Adresse.
 - **Schlüssel von Uniswap V4:** 74 Pools (64 Robinhood, 10 Ink, meist Meme-Coins) haben einen Schlüssel, den weder Position-Manager noch Logs verraten; ohne ihn kann der Bot nicht einzahlen.
