@@ -84,7 +84,10 @@ interface Read {
 }
 
 export class RangeReader {
-  /** Goes up with every result (part of the page's signature). */
+  /**
+   * Goes up when results are to be drawn (part of the page's signature). Not with every result: the page is asked to draw
+   * for many reasons, and each time it would find something new to show, however long the last drawing took.
+   */
   version = 0;
   private readonly depths = new Map<string, Read>();
   private readonly waiting = new Map<string, FinderPool>();
@@ -201,9 +204,9 @@ export class RangeReader {
     await new Promise<void>((resolve) => this.told.set(pool.id, [...(this.told.get(pool.id) ?? []), resolve]));
   }
 
-  /** Resolves once nothing is read or waiting (tests). */
+  /** Resolves once nothing is read or waiting, and the page was told of all of it (tests). */
   async settled(): Promise<void> {
-    while (this.reading.size || this.waiting.size) await new Promise((resolve) => setTimeout(resolve, 5));
+    while (this.reading.size || this.waiting.size || this.notifyTimer) await new Promise((resolve) => setTimeout(resolve, 5));
   }
 
   private pump(): void {
@@ -249,7 +252,6 @@ export class RangeReader {
         )
         .then((news) => {
           this.reading.delete(id);
-          if (news) this.version++;
           for (const tell of this.told.get(id) ?? []) tell();
           this.told.delete(id);
           if (news) this.notify();
@@ -270,6 +272,7 @@ export class RangeReader {
           const now = performance.now();
           this.quietUntil = now + Math.min(NOTIFY_MOST_MS, DRAW_SHARE * (now - from));
         };
+        this.version++;
         this.onChange();
         drawn();
         this.painted(drawn);

@@ -274,3 +274,20 @@ test('laying out and painting counts as drawing too: the next results wait for i
   assert.ok(draws.length >= 2 && draws.length <= 4, `${draws.length}-mal gezeichnet`);
   draws.slice(1).forEach((at, i) => assert.ok(at - draws[i]! >= 1_150, `nach ${Math.round(at - draws[i]!)} ms`));
 });
+
+test('results wait for their drawing, also when the page is drawn for another reason meanwhile', async () => {
+  const seen: number[] = [];
+  const reader = new RangeReader(
+    async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return depth;
+    },
+    () => void seen.push(reader.version),
+  );
+  reader.want(Array.from({ length: 8 }, (_, i) => pool(`p${i}`)));
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.ok(reader.gauge(pool('p0')), 'gelesen');
+  assert.equal(reader.version, 0, 'aber noch nichts Neues für die Seite');
+  await reader.settled();
+  assert.deepEqual(seen, [1]);
+});

@@ -296,7 +296,7 @@ seinen Termin.
 Neu in 2.3.0 (Steuer): `tax-hint.ts` (`saleHint`, `losses`) rechnet auf `openLots` (`tax.ts`: was noch gehalten wird, zuerst gekauft zuerst); `TaxView.saleNote` steht beim Tauschen (EVM und Solana) und bei „Sparplan verkaufen“,
 `yearEnd` im Dezember in der Steuer-Übersicht. Nicht für Dollar, Euro und Fonds-Token (`yearCounts`).
 Neu in 2.3.0 (Zeichnen): Die Signatur einer Seite enthält nur, was man sieht; der App-Test zählt am Ende je Seite, wie oft sie sich unberührt neu zeichnet.
-`RangeReader.notify` zeichnet erst wieder, wenn fünfmal so viel Zeit vergangen ist, wie das letzte Zeichnen samt Anordnen und Malen brauchte (`whenPainted`; bei 211 Pools 400 ms je Bild, davon 300 nach `onChange`).
+`RangeReader.notify` zeichnet erst wieder, wenn fünfmal so viel Zeit vergangen ist, wie das letzte Zeichnen samt Anordnen und Malen brauchte (`whenPainted`; bei 211 Pools 400 ms je Bild, davon 300 nach `onChange`), und erst dann zählt `version` hoch: Die Seite wird aus vielen Gründen gefragt, ob sie neu zeichnen soll, und fände sonst jedes Mal etwas Neues.
 Tests dazu: `pool-directory`, `learned-tokens`, `pool-lookup`, `pool-check`, `park`, `bot-runner`, `solana-orders`, `tax-hint`; im App-Test das Verzeichnis (`test/fixtures/pool-verzeichnis.json`, ein Ausschnitt des echten).
 
 Neu in 2.2.0 (Browser): `BrowserPane` zeigt mehrere Tabs, jeder eine eigene WebView (`BrowserTab`; wer lange nicht dran war, schläft: Adresse und Verlauf bleiben, die WebView geht). `hide` legt den Browser hinter die App
