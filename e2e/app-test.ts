@@ -5975,9 +5975,10 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
     await refreshFinder(finder);
     await finder.getByLabel('Pools suchen').fill('spyx ink');
     const big = rows.filter({ hasText: 'USDG/wSPYx' }).filter({ hasText: 'Uniswap V4' });
-    await until('wSPYx/USDG auf Ink aus dem Verzeichnis', async () => (await big.count()) === 1, 40);
-    const names = await rows.locator('.pool-name').allInnerTexts();
-    assert.ok(names.length >= 8 && names.every((name) => /SPYx/.test(name)), names.join(', '));
+    // (the list follows the typing a moment later: before, this pool stands among all others)
+    let names: string[] = [];
+    await until('wSPYx/USDG auf Ink aus dem Verzeichnis', async () => (names = await rows.locator('.pool-name').allInnerTexts()).every((name) => /SPYx/.test(name)) && (await big.count()) === 1, 40);
+    assert.ok(names.length >= 8, names.join(', '));
     // (the fee is what the pool leaves its positions: 0.2 %, a hook keeps nothing of it here)
     const bigText = (await big.innerText()).replace(/[\u00a0\u202f]/g, ' ');
     assert.ok(/0,2 %/.test(bigText) && bigText.includes('Ink') && /nur Gebühren/.test(bigText), bigText);

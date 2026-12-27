@@ -588,7 +588,10 @@ const jupiterLiquidity = new Map();
 // only pools against tokens the app knows count, as far as they hold the fund: one with none but a pool against a
 // made-up "DDD" is not traded
 const byChain = new Map();
-for (const entry of entries) for (const chain of entry.chains) byChain.set(chain.chainId, [...(byChain.get(chain.chainId) ?? []), chain.address]);
+// (those of the last catalog too: what it has stays, see below)
+for (const { chains } of [...entries, ...(ONLY_NEW ? [] : LAST_TOKENS)]) {
+  for (const { chainId, address } of chains) if (!byChain.get(chainId)?.includes(address)) byChain.set(chainId, [...(byChain.get(chainId) ?? []), address]);
+}
 const market = new Map();
 for (const [address, reserve] of ONLY_NEW ? [] : await llamaLiquidity(cached, 'Xlayer')) market.set(`196:${address}`, { reserve });
 /** Every pool of the tokens from POOL_MIN_USD on (checked below). */
@@ -640,7 +643,8 @@ const cachedPool = async (name, read) => {
 };
 // fees above 3 % (some V4 pools ask up to 50 %) are traps: the pool finder leaves them out too (MAX_FEE)
 const checked = (await checkPools(screenedPairs, RPCS, cachedPool)).filter((pool) => pool.fee <= 30_000);
-const kept = ONLY_NEW ? LAST_POOLS : [];
+// (a pool checked once stays the same contract, whatever lies in it today)
+const kept = LAST_POOLS.filter((pool) => !checked.some((other) => other.chainId === pool.chainId && other.address === pool.address));
 if (ONLY_NEW) {
   for (const pool of checked) console.log(`neuer Pool: ${pool.chainId} ${pool.dex} ${pool.address} ${pool.tokens.join('/')} ${pool.fee / 10_000} %`);
 }
@@ -670,7 +674,7 @@ async function solanaLiquidity(addresses) {
   }
   return out;
 }
-const solana = await solanaLiquidity(entries.map((entry) => solanaAddress(entry.coin)).filter(Boolean));
+const solana = await solanaLiquidity([...entries.map((entry) => solanaAddress(entry.coin)), ...(ONLY_NEW ? [] : LAST_TOKENS).map((token) => token.solana?.address)].filter(Boolean));
 
 // ------------------------------------------------------------------ baskets of index tokens (their contracts)
 
@@ -747,8 +751,50 @@ const written = entries
     };
   })
   // a token only on Solana, and a leveraged fund (hundreds of them, almost none traded), only where it trades
-  .filter((token) => (token.chains.length || token.solana) && (token.leverage === undefined || most(token) >= POOL_MIN_USD));
-const out = [...(ONLY_NEW ? LAST_TOKENS : []), ...written].sort((a, b) => most(b) - most(a) || a.id.localeCompare(b.id));
+  .filter((token) => (token.chains.length || token.solana) && (token.leverage === undefined || most(token) >= POOL_MIN_USD || lastOf(token)));
+/**
+ * The catalog of before stays: somebody may hold one of its tokens, and its names and groups were looked at by hand,
+ * while CoinGecko's change from day to day (on 27.12.2026 a run of its own would have dropped twelve funds without a
+ * pool that day, and called TLTc "TLTC"). A run adds to it and brings the numbers up to date.
+ */
+function merged() {
+  const fresh = new Map(LAST_TOKENS.map((token) => [token.id, []]));
+  const added = [];
+  for (const token of written) (fresh.get(lastOf(token)?.id) ?? added).push(token);
+  const places = (token) => token.chains.map((chain) => `${chain.chainId}:${chain.address}`);
+  return [
+    ...LAST_TOKENS.map((token) => {
+      const [now, ...more] = fresh.get(token.id);
+      const known = new Set(places(token));
+      const chains = [...token.chains, ...[now, ...more].flatMap((entry) => entry?.chains ?? []).filter((chain) => !known.has(`${chain.chainId}:${chain.address}`))].map((chain) => {
+        const live = market.get(`${chain.chainId}:${chain.address}`);
+        const symbol = chain.symbol ?? now?.chains.find((entry) => entry.chainId === chain.chainId && entry.address === chain.address)?.symbol;
+        return { chainId: chain.chainId, address: chain.address, liquidityUsd: rounded(live?.reserve ?? 0), ...(live?.volume ? { volumeUsd: rounded(live.volume) } : {}), ...(symbol ? { symbol } : {}) };
+      });
+      const mint = token.solana?.address;
+      const usd = mint ? Math.max(solana.get(mint)?.liquidity ?? 0, jupiterLiquidity.get(mint) ?? 0) : 0;
+      const there = mint ? { solana: now?.solana?.address === mint ? now.solana : { ...token.solana, liquidityUsd: rounded(usd) } } : now?.solana ? { solana: now.solana } : {};
+      const { basket, basketAt } = now?.basket ? now : token;
+      return {
+        ...token,
+        ...(basket ? { basket, basketAt } : {}),
+        ...(now?.marketCapUsd ? { marketCapUsd: now.marketCapUsd } : {}),
+        ...(token.image || !now?.image ? {} : { image: now.image }),
+        ...there,
+        chains: chains.sort((a, b) => b.liquidityUsd - a.liquidityUsd),
+      };
+    }),
+    ...added,
+  ];
+}
+/** The token of the last catalog at one of these addresses. */
+function lastOf({ id, chains, solana: there }) {
+  return (
+    LAST_TOKENS.find((token) => (there && token.solana?.address === there.address) || token.chains.some((chain) => chains.some((row) => row.chainId === chain.chainId && row.address === chain.address))) ??
+    LAST_TOKENS.find((token) => token.id === id)
+  );
+}
+const out = (ONLY_NEW ? [...LAST_TOKENS, ...written] : merged()).sort((a, b) => most(b) - most(a) || a.id.localeCompare(b.id));
 // a fund without a logo of its own gets that of another issuer's token on the same fund
 const logos = new Map();
 for (const token of out) if (token.ticker && token.image && !logos.has(token.ticker)) logos.set(token.ticker, token.image);
