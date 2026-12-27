@@ -21,8 +21,8 @@ Fertig, released mit 2.3.0:
 
 - Seiten „DEXe“, „Optionen“ und „Verlauf“ hängen nur noch an dem, was sie zeigen (der strenge App-Test fand „DEXe“ dreimal in 6 Sekunden neu gezeichnet, ohne dass sich etwas änderte).
 
-Nachsehen, sobald es Zeit hat:
-1. Läuft die Action `pool-verzeichnis` auf `main` alle drei Stunden durch, und wie viele Pools mit Fonds nennt sie (in der Sandbox zuletzt 1.056)? Ein Lauf mit deutlich weniger bricht ab und lässt das alte Verzeichnis stehen.
+Nachsehen (Stand 27.12.2026, 20:35 UTC):
+1. **Zuerst:** Ist der erste Lauf der Action `pool-verzeichnis` auf `main` durch (Lauf 52166024977, gestartet 20:20 UTC, höchstens 110 Minuten), und gibt es den Zweig `pool-daten`? Bis dahin fragt die App bei einer Suche nach einem Fonds die Factorys selbst. Danach: Läuft sie alle drei Stunden durch, und wie viele Pools mit Fonds nennt sie (in der Sandbox zuletzt 1.056)? Ein Lauf mit deutlich weniger bricht ab und lässt das alte Verzeichnis stehen.
 2. `scripts/token-liste.mjs` zählt weiter nur, was DexScreener meldet; Token, die nur stille Pools haben, kommen über das Verzeichnis (`neue-token.ts`) in die App.
 
 **„1-8 außer 6 umsetzen / Verstehe den usecase vom auszahlbot nicht wirklich / Weitere bot Vorschläge analysiere. Und die anderen Punkte der Reihe nach umsetzen“** (Nutzer, 26.12.2026), released mit 2.2.0:

@@ -74,6 +74,12 @@ Start der App braucht rund 240 s, ein Bild 110 s, die Suche 10 min: ein ✘ zuer
 **Bilder laden nebeneinander** (`stau`): Acht langsame Bilder brauchten zusammen so lang wie eines, Bilder daneben waren vorher da. Der erste Versuch maß nichts, weil das „langsame“ Bild schon im Bildspeicher der App lag: vor
 jeder Messung des Ladens `cache/bilder` leeren (`adb root`). `browser-tabs.mjs` braucht `server-arweave.mjs` (spielt die Namen unter arweave.net mit eigenem Zertifikat) und in `cdp.mjs` `WEILE` (alle Fristen mal so viel).
 
+**27.12.2026, Update 2.2.0 → 2.3.0** (dasselbe Android 14, `update-probe.sh`, danach `daten-vergleich.py`): Tresor, Einstellungen, Verlauf und die Stände der Bots Byte für Byte gleich, keine Datei weg. Alle Seiten offen, Lern-Trader und Portfolio-Trader rechnen und zeigen ihren „Plan“,
+kein Fehler im Protokoll. Dauer nach dem Hochfahren etwa eine Stunde. Dabei gelernt:
+- `stand` und `pruefen` warten auf die Übersicht. Läuft die App schon und steht auf einem anderen Reiter, endet das mit „Zeit um: Übersicht“: vorher `am force-stop`.
+- Mit `WEILE=5` braucht `pruefen` für beide Trader über 30 Minuten. Reicht die Zeit nicht, zeigt `schau.mjs`, was gerade auf der Seite steht.
+- Bots, die das Skript anlegt, haben keine Namen für ihre Token und zeigen Adressen. Bots aus der App haben sie immer.
+
 ## Nur dort gefunden
 
 - Die Namen besuchter Seiten blieben nach dem Schließen des Browsers in „Session Storage“ stehen.
