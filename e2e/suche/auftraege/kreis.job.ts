@@ -101,12 +101,14 @@ export default async ({ page, say, reset, gotoTab, pageErrors }: Suche) => {
   // (with the bot off nothing but the page itself reads anew)
   await bot(false);
   await look('Bot aus');
+  const { kinds } = chaos;
   chaos.rate = 1;
   chaos.kinds = ['fail'];
   await look('ohne Netz');
   chaos.kinds = ['429'];
   await look('alle weisen ab');
   chaos.rate = 0;
+  chaos.kinds = kinds;
   await bot(true);
   await look('Bot an');
   say(`${found} Funde`);
