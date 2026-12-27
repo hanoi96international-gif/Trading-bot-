@@ -434,6 +434,8 @@ export class AppUi {
   private readonly live: LiveTradingReader;
   /** Trading of the last hour in the pools on screen whose APR comes from a gauge (the others: `rangeReader.hour`). */
   private readonly hours = new Map<string, { at: number; hourUsd?: number }>();
+  /** Counts the answers that changed them (they redraw the list). */
+  private hoursRead = 0;
   /** Counts Jupiter's answers with the logos of the Solana pools in the finder (they redraw the list). */
   private solanaLogos = 0;
   /** The mints of the pools shown so far: whose logo Jupiter still owes is asked for again (keepFresh). */
@@ -2274,6 +2276,7 @@ export class AppUi {
       this.vaultView.version,
       this.etfView.version,
       this.rangeReader.version,
+      this.hoursRead,
       this.solanaLogos,
       ...(this.finderMode === 'etfs' ? [...rwaSignature(this.hooks.rwaMarket.state()), this.hooks.stockMarket.version, this.hooks.hlFunds.version] : []),
     ];
@@ -2867,16 +2870,25 @@ export class AppUi {
   /** Asks for the last hour of the gauge pools shown; the cards are drawn again when it is there. */
   private wantHours(pools: readonly FinderPool[]): void {
     const now = Date.now();
+    const chains = new Map<string, FinderPool[]>();
     for (const pool of pools) {
       if (!pool.gauge?.feeKept || !pool.chainId || !pool.address || now - (this.hours.get(pool.id)?.at ?? -Infinity) < LIVE_FRESH_MS) continue;
       this.hours.set(pool.id, { ...this.hours.get(pool.id), at: now });
-      void this.live
-        .of(pool.chainId, pool.address)
-        .then((live) => {
-          this.hours.set(pool.id, { at: now, hourUsd: live?.hourUsd });
-          if (live?.hourUsd !== undefined) this.update();
-        })
-        .catch(() => undefined);
+      chains.set(pool.chainId, [...(chains.get(pool.chainId) ?? []), pool]);
+    }
+    // (the pools of a chain are one question, and its answer one drawing)
+    for (const [chainId, asked] of chains) {
+      const read = asked.map(async (pool) => {
+        const before = this.hours.get(pool.id)?.hourUsd;
+        const hourUsd = (await this.live.of(chainId, pool.address))?.hourUsd;
+        this.hours.set(pool.id, { at: now, hourUsd });
+        return hourUsd !== before;
+      });
+      void Promise.all(read).then((news) => {
+        if (!news.includes(true)) return;
+        this.hoursRead++;
+        this.update();
+      });
     }
   }
 

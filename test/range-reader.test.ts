@@ -254,3 +254,23 @@ test('the results of a long list come in larger lots the longer the page takes t
   assert.ok(draws.length >= 2 && draws.length <= 4, `${draws.length}-mal gezeichnet`);
   draws.slice(1).forEach((at, i) => assert.ok(at - draws[i]! >= 1_150, `nach ${Math.round(at - draws[i]!)} ms`));
 });
+
+test('laying out and painting counts as drawing too: the next results wait for it', async () => {
+  const draws: number[] = [];
+  const reader = new RangeReader(
+    async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      throw new Error('stumm');
+    },
+    () => void draws.push(performance.now()),
+    Date.now,
+    undefined,
+    // (made at once, on the screen after 200 ms)
+    (done) => void setTimeout(done, 200),
+  );
+  reader.want(Array.from({ length: 80 }, (_, i) => pool(`p${i}`)));
+  await reader.settled();
+  await new Promise((resolve) => setTimeout(resolve, 1_100));
+  assert.ok(draws.length >= 2 && draws.length <= 4, `${draws.length}-mal gezeichnet`);
+  draws.slice(1).forEach((at, i) => assert.ok(at - draws[i]! >= 1_150, `nach ${Math.round(at - draws[i]!)} ms`));
+});
