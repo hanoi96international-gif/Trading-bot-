@@ -2967,7 +2967,9 @@ export class AppUi {
             { class: 'range-aprs pending' },
             h('div', { class: 'range-aprs-head small' }, h('strong', {}, 'APR je Range'), h('span', { class: 'muted' }, ' · liest die Liquidität am Preis …')),
           )
-        : null;
+        : this.rangeAprsOf(pool) === 'unread'
+          ? h('p', { class: 'small muted' }, 'APR je Range gerade nicht lesbar')
+          : null;
     // a hook in the pool: what a swap costs there, right under the APR (the reading of now, else the catalog's)
     const hook = this.rangeReader.hook(pool) ?? pool.hook;
     const chainLogo = chainLogoUrl(pool.chain);

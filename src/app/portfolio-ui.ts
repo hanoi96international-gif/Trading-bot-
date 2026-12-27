@@ -473,6 +473,9 @@ export interface ParkedView {
   tvlUsd?: number;
 }
 
+/** A vault rounds its shares down by a unit of the token: right after a deposit that is no interest lost. */
+export const interestShown = (usd: number): number => (usd < 0 && usd > -0.005 ? 0 : usd);
+
 /** Where a bot's money lies in a vault: the vault, then put in, worth now, rate and interest so far. */
 export function parkedBox(view: ParkedView, className = ''): HTMLElement {
   const perDay = (view.valueUsd * view.apy) / 100 / 365;
@@ -496,7 +499,7 @@ export function parkedBox(view: ParkedView, className = ''): HTMLElement {
       stat(view.paper ? 'Gerechnet mit' : 'Eingezahlt', view.inUsd !== undefined ? dollarText(view.inUsd) : '–'),
       stat('Wert jetzt', dollarText(view.valueUsd)),
       stat('APR', `${rateText(view.apy)}`),
-      stat('Zinsen bisher', view.earnedUsd !== undefined ? signedDollars(view.earnedUsd) : '–'),
+      stat('Zinsen bisher', view.earnedUsd !== undefined ? signedDollars(interestShown(view.earnedUsd)) : '–'),
     ),
     perDay >= 0.005
       ? h('p', { class: 'small muted parked-rate' }, `Bei der APR von jetzt ≈ ${dollarText(perDay)} am Tag, ≈ ${dollarText(perDay * 30)} im Monat (ohne Reward-Token; der Zins eines Vaults schwankt).`)
