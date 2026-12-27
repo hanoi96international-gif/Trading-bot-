@@ -30,8 +30,12 @@ fehlenden blieben 19, fast alle Meme-Coins ohne Handel oder mit mehr als 3 % Geb
 ## Wo es weiter blind ist
 
 - **Pools mit weniger als 1.000 $** stehen absichtlich nicht drin.
-- **Token, die kein Katalog kennt.** Gesucht wird nach den Verträgen aus `rwa-data.ts`, `token-list-data.ts` und `solana-list-data.ts`. Ein Herausgeber, den weder CoinGecko noch die Kataloge führen, fehlt samt seinen Pools; die
-  Kataloge deshalb vor jedem Release neu erzeugen (`rwa-katalog.mjs --nur-neue`, `token-liste.mjs --nur-neue`, `solana-liste.mjs`).
+- **Token, die kein Katalog kennt.** Bis zum 27.12.2026 war das die größte Lücke: Die Pools fehlten, weil die Token fehlten. Gefunden erst mit einer Suche, die nichts von den Katalogen weiß (`unbekannte-token.ts`: jeden Ticker bei
+  DexScreener suchen und die Treffer gegen CoinGeckos ganze Liste halten). `token-liste.mjs` las nur CoinGeckos Kategorien, und die führen viele Token der Emittenten nicht oder spät; dazu galt eine Schwelle von 5.000 $. So
+  fehlten zum Beispiel 58 Aktien von Coinbase (die meisten Pools rund 8.000 $), CRCLon auf Robinhood und MEITUANB und KUAISHOUB auf BNB Chain (je rund 100.000 $). Jetzt gilt die ganze Liste, die Schwelle ist 1.000 $, und jeder Lauf des Verzeichnisses sucht neue Token selbst (`scripts/neue-token.ts`).
+  **Lehre: Eine Suche, die vom eigenen Katalog ausgeht, findet nie, was dem Katalog fehlt.**
+  Es bleibt offen, was kein bekannter Emittent ausgibt: auf Arc handeln „CRCL“, AAPLx, SPYx und SPCXx, die kein Emittent bestätigt; Aktionariat (Schweizer Firmen, eigener Market-Maker); Securitize (nur zwischen geprüften Wallets).
+  Solche Pools findet die Suche der App weiter über ihre Adresse.
 - **Schlüssel von Uniswap V4:** 74 Pools (64 Robinhood, 10 Ink, meist Meme-Coins) haben einen Schlüssel, den weder Position-Manager noch Logs verraten; ohne ihn kann der Bot nicht einzahlen.
 - **Schweigt ein Knoten,** fehlt der Pool in diesem Lauf und kommt mit dem nächsten (am 27.12. 42 Pools). Ethereum und BNB Chain geben nur Logs der letzten rund 10.000 Blöcke, HyperEVM drosselt.
 - **Solana:** nur die Token der App, Orca, Raydium und Meteora (DLMM). Der öffentliche Knoten drosselt; dann gelten die Pools des letzten Laufs.

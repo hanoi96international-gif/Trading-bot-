@@ -8,6 +8,8 @@
 - **Eigenes Pool-Verzeichnis:** Bisher zeigte die App, was drei fremde Listen nannten, und denen fehlen gerade die neuen Pools auf Fonds und Aktien. Jetzt sucht ein Programm alle drei Stunden selbst: jeden Token auf einen Fonds, eine Aktie
   oder ein Metall bei zwei Kursdiensten, in den Verträgen der DEXe und in den Aufzeichnungen der Chains. Jeder Pool wird auf seiner Chain nachgesehen (richtiger DEX, Gebühr, Hook), bevor er in die Liste kommt. Dabei sind zum Beispiel
   wSPYx/USDG und die anderen gewrappten xStocks auf Ink.
+- **Neue Fonds und Aktien kommen von selbst dazu:** Gibt ein bekannter Emittent (Ondo, xStocks, Coinbase, Robinhood, bStocks und andere) einen neuen Token aus und bekommt der einen Pool, nimmt die App ihn ohne Update auf. An der Karte unter
+  „ETFs, Aktien“ steht dann „Neu seit dem letzten Update der App“: Kaufen und Pools ansehen geht sofort, die Bots kaufen ihn erst nach dem nächsten Update. Token, die nur so heißen wie ein Fonds, nimmt die App nicht auf.
 - **Umsatz und TVL** dieser Pools sind die der letzten 24 Stunden; die Range-Felder rechnet die App weiter selbst aus dem Pool.
 - **„Alle · Nur Gebühren · Mit Farming-Token“** über der Liste: Bei „Nur Gebühren“ verdienst du die beiden Token des Pools, bei „Mit Farming-Token“ bekommst du dafür (auch) einen Token des DEX, etwa AERO oder CAKE, der im Kurs schwankt. Unter
   den Range-Feldern steht an jeder Zeile, was es ist. Die Auswahl gibt es auch unter „ETFs, Aktien“ bei „Pools nach APR“.
