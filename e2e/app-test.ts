@@ -7851,6 +7851,7 @@ console.log('\n=== Tagesbericht, Wächter, Freigaben, Tabelle, Sicherung ===');
     await dialog.getByRole('button', { name: 'Speichern' }).click();
     await until('Rückfrage zum Kaufkurs', async () => /„1\.000“ kann zweierlei heißen/.test((await page.locator('.toasts').allInnerTexts()).join(' ')) && (await dialog.count()) === 1, 10);
     await dialog.getByLabel('Kaufkurs in Euro je ETH').fill('1000');
+    assert.ok(!/zweierlei/.test((await page.locator('.toasts').allInnerTexts()).join(' ')), 'berichtigt: Die Rückfrage geht');
     await dialog.getByRole('button', { name: 'Speichern' }).click();
     await until('Kaufkurs zählt', async () => /ETH: von dir eingetragen, 1\.000,00 € je Stück/.test(await taxText()) && !/ETH für .* verkauft, der Kauf ist nicht bekannt/.test(await taxText()), 20);
     assert.ok(gainOf(await taxText()) > gainOf(text), 'ETH für 1.000 € gekauft und teurer verkauft');

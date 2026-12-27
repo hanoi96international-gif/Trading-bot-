@@ -9057,7 +9057,9 @@ export class AppUi {
 
   private openDialog(title: string, content: Child[], action: string, onAction: () => boolean, onClose?: () => void, close = 'Abbrechen'): void {
     this.closeDialog(false);
-    const box = h(
+    /** What the last try found wrong with the input and said at the edge of the screen. */
+    let complaints: Element[] = [];
+    const box: HTMLElement = h(
       'div',
       { class: 'overlay' },
       h(
@@ -9075,8 +9077,12 @@ export class AppUi {
               type: 'button',
               class: 'primary',
               onclick: () => {
+                for (const toast of complaints.splice(0)) toast.remove();
+                const shown = new Set(this.toastBox.children);
+                const done = onAction();
+                if (!done) complaints = [...this.toastBox.children].filter((toast) => !shown.has(toast) && toast.classList.contains('bad'));
                 // the action may have opened the next dialog already
-                if (onAction() && this.dialog === box) this.closeDialog(true);
+                else if (this.dialog === box) this.closeDialog(true);
               },
             },
             action,
@@ -9093,6 +9099,7 @@ export class AppUi {
     // what was wrong is being put right: the complaint goes (first, so that the field's own check may write the next one)
     const settle = () => {
       for (const message of box.querySelectorAll('p.error[role="alert"]')) message.textContent = '';
+      for (const toast of complaints.splice(0)) toast.remove();
     };
     box.addEventListener('input', settle, true);
     this.dialog = box;
