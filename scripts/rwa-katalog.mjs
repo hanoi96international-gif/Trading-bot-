@@ -34,6 +34,7 @@ import { FUND, PHYSICAL, isCompany, issuerOfCoin, leverageOf } from './rwa-namen
 import { readBaskets } from './rwa-koerbe.mjs';
 import { checkPools } from './rwa-pools.ts';
 import { solanaPools } from './solana-pools.ts';
+import { quietPools } from './stille-pools.ts';
 import { HAND_BASKETS_AT, HAND_TOKENS } from './weitere-token.mjs';
 import { llamaLiquidity, wrappedXstocks } from './wrapped-xstocks.mjs';
 
@@ -602,6 +603,25 @@ for (const [chainId, addresses] of byChain) {
     for (const pair of token.pairs ?? []) if (pair.liquidityUsd >= POOL_MIN_USD) screenedPairs.push({ chainId, ...pair });
   }
 }
+
+// … and those DexScreener does not name: a pool nobody traded in for a day or two, and all of X Layer
+await Promise.all(
+  [...(ONLY_NEW ? [] : byChain)].map(async ([chainId, addresses]) => {
+    const named = new Set(screenedPairs.filter((pair) => pair.chainId === chainId).map((pair) => pair.address.toLowerCase()));
+    const quiet = await quietPools(chainId, addresses, named, POOL_MIN_USD);
+    if (quiet.length) console.log(`${chainId}: ${quiet.length} Pools ohne Handel, zusammen ${Math.round(quiet.reduce((sum, pool) => sum + pool.liquidityUsd, 0) / 1000)} Tsd. $`);
+    const sums = new Map();
+    for (const { address, token, liquidityUsd } of quiet) {
+      screenedPairs.push({ chainId, address, dexId: '', labels: [], liquidityUsd });
+      sums.set(token, (sums.get(token) ?? 0) + liquidityUsd);
+    }
+    for (const [token, usd] of sums) {
+      const known = market.get(`${chainId}:${token}`);
+      // (DefiLlama's sum on X Layer has them already)
+      market.set(`${chainId}:${token}`, { ...known, reserve: chainId === '196' ? Math.max(known?.reserve ?? 0, usd) : (known?.reserve ?? 0) + usd });
+    }
+  }),
+);
 
 /** The app reads the live numbers of tokens from this liquidity on (RWA_LIVE_MIN_USD in src/rwa.ts). */
 const LIVE_MIN_USD = 1_000;

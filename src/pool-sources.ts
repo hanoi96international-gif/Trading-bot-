@@ -408,7 +408,7 @@ function chainSlug(chain: unknown): string | undefined {
 // ------------------------------------------------------------------ GeckoTerminal
 
 /** GeckoTerminal's networks of the app chains. */
-const GECKO_NETWORKS: Record<string, string> = {
+export const GECKO_NETWORKS: Readonly<Record<string, string>> = {
   eth: '1',
   optimism: '10',
   bsc: '56',
@@ -421,6 +421,8 @@ const GECKO_NETWORKS: Record<string, string> = {
   unichain: '130',
   ink: '57073',
   'x-layer': '196',
+  mantle: '5000',
+  arc: '5042',
 };
 /** The networks whose trending pools the finder reads (the others only have their DEX pages, GECKO_PAGES). */
 const TRENDING_NETWORKS = ['eth', 'optimism', 'bsc', 'polygon_pos', 'base', 'arbitrum', 'avax', 'robinhood', 'hyperevm'];

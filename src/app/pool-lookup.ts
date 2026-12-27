@@ -1,12 +1,16 @@
 // The pool finder looks for more pools itself while the user searches: the pools of the tokens a search means, and of a
 // pasted address (a pool, a Uniswap V4 pool id or a token) on every chain of the app, from DexScreener. Each one is
 // checked on its chain (src/pool-verify.ts) before it joins the list; for a pasted address the finder says why the bot
-// cannot manage what lies there.
+// cannot manage what lies there. DexScreener leaves out pools nobody traded in for a day or two and does not know every
+// chain: what it lacks the chains themselves are asked for (src/pool-factories.ts), a token's only while the app's
+// directory is not there, which has asked for all of them.
+import type { Provider } from 'ethers';
 import { CHAINS } from '../chains.ts';
 import { type FundAddress, fundsMeant } from '../fund-tokens.ts';
 import { type DirectoryPool, directoryEntry } from '../pool-directory.ts';
+import { GECKO_POOLS, PoolPurse, factoryPools, geckoPoolsPath, partnersOn, readGeckoPools } from '../pool-factories.ts';
 import { KNOWN_POOL_USD, LEAST_POOL_USD, type NamedPool, listedPool, screenedPool } from '../pool-numbers.ts';
-import { DEXSCREENER_API, DEXSCREENER_CHAINS } from '../pool-sources.ts';
+import { DEXSCREENER_API, DEXSCREENER_CHAINS, GECKO_API } from '../pool-sources.ts';
 import { PoolVerifier, type Refusal } from '../pool-verify.ts';
 import type { FinderPool } from '../pools.ts';
 import { listV4Keys } from '../uniswap-v4.ts';
@@ -39,6 +43,15 @@ export interface LookupList {
   add(pools: readonly FinderPool[]): void;
 }
 
+/** What it needs to look on the chains itself. */
+export interface LookupChains {
+  provider(chainId: string): Provider;
+  /** The price of a token in dollars; undefined where nobody knows it. */
+  usd(chainId: string, token: string): Promise<number | undefined>;
+  /** The app's directory of pools is there and up to date. */
+  listed(): boolean;
+}
+
 const NOTHING: LookupState = { query: '', running: false, added: 0 };
 const chainName = (chainId: string) => CHAINS.find((chain) => chain.id === chainId)?.name ?? chainId;
 const CHAIN_OF = new Map(Object.entries(DEXSCREENER_CHAINS).map(([chainId, slug]) => [slug, chainId]));
@@ -53,6 +66,7 @@ export class PoolLookup {
     private readonly verifier: PoolVerifier,
     private readonly list: LookupList,
     private readonly onChange: () => void,
+    private readonly chains?: LookupChains,
     private readonly now: () => number = Date.now,
   ) {}
 
@@ -80,13 +94,15 @@ export class PoolLookup {
   /** The pools of these tokens the list lacks join it; returns how many did. Asked for again after a while only. */
   async ofTokens(tokens: readonly Pick<FundAddress, 'chainId' | 'address'>[]): Promise<number> {
     if (!this.platform.request) return 0;
+    const alone = this.chains !== undefined && !this.chains.listed();
     const due = tokens
-      .filter(({ chainId, address }) => DEXSCREENER_CHAINS[chainId] && this.now() - (this.tokensAt.get(`${chainId}:${address.toLowerCase()}`) ?? -Infinity) >= GOOD_FOR_MS)
+      .filter(({ chainId, address }) => (alone || DEXSCREENER_CHAINS[chainId]) && this.now() - (this.tokensAt.get(`${chainId}:${address.toLowerCase()}`) ?? -Infinity) >= GOOD_FOR_MS)
       .slice(0, MOST_TOKENS);
     const named = await Promise.all(
       due.map(async ({ chainId, address }) => {
         const key = `${chainId}:${address.toLowerCase()}`;
         this.tokensAt.set(key, this.now());
+        if (!DEXSCREENER_CHAINS[chainId]) return [];
         const pairs = await this.ask(`/token-pairs/v1/${DEXSCREENER_CHAINS[chainId]}/${address}`);
         // no answer: the next search asks again
         if (!Array.isArray(pairs)) this.tokensAt.delete(key);
@@ -98,7 +114,54 @@ export class PoolLookup {
     );
     // of tokens nobody knows only what the user pastes: a copy of a fund has its name, never its address
     const known = named.flat().filter(([, { numbers }]) => numbers.knownUsd >= KNOWN_POOL_USD);
-    return (await this.check(known)).added;
+    const { added } = await this.check(known);
+    return alone ? added + (await this.ofFactories(due, new Set(known.map(([chainId, pool]) => `${chainId}:${pool.address}`)))) : added;
+  }
+
+  /** The pools the DEXes themselves name for these tokens, with money in them, that neither the list nor DexScreener has. */
+  private async ofFactories(tokens: readonly Pick<FundAddress, 'chainId' | 'address'>[], known: ReadonlySet<string>): Promise<number> {
+    const added = await Promise.all(
+      [...new Set(tokens.map(({ chainId }) => chainId))].map(async (chainId) => {
+        const own = tokens.filter((token) => token.chainId === chainId).map(({ address }) => address.toLowerCase());
+        const { pools } = await factoryPools(this.verifier, chainId, own, partnersOn(chainId, [], 8), 12);
+        const fresh = [...pools].filter(([address]) => !known.has(`${chainId}:${address}`) && !this.list.has(chainId, address));
+        return (await this.check((await this.looked(chainId, fresh)).filter(([, { numbers }]) => numbers.knownUsd >= KNOWN_POOL_USD))).added;
+      }).map((chain) => chain.catch(() => 0)),
+    );
+    return added.reduce((sum, count) => sum + count, 0);
+  }
+
+  /** The money in pools without numbers from the chain, their trading from GeckoTerminal; those with neither are left out. */
+  private async looked(chainId: string, pools: readonly (readonly [string, readonly [string, string]])[]): Promise<[string, NamedPool][]> {
+    const { provider, usd } = this.chains!;
+    const purse = new PoolPurse(provider(chainId), chainId, (token) => usd(chainId, token));
+    const held = await Promise.all(
+      pools.map(async ([address, tokens]) => ({ address, tokens, numbers: POOL_ID.test(address) ? undefined : await purse.look(address, tokens).catch(() => undefined) })),
+    );
+    const asked = held.filter(({ address, numbers }) => (POOL_ID.test(address) ? true : (numbers?.tvlUsd ?? 0) >= LEAST_POOL_USD)).slice(0, GECKO_POOLS);
+    const path = asked.length ? geckoPoolsPath(chainId, asked.map(({ address }) => address)) : undefined;
+    const traded = readGeckoPools(chainId, path && (await this.ask(path, GECKO_API)));
+    return asked.flatMap(({ address, tokens, numbers }): [string, NamedPool][] => {
+      const gecko = traded.get(address);
+      const both = numbers ? { ...numbers, ...(gecko ? { volumeUsd1d: gecko.volumeUsd1d, createdAt: gecko.createdAt } : {}) } : gecko;
+      return both ? [[chainId, { address, tokens: [...tokens], numbers: both }]] : [];
+    });
+  }
+
+  /** The pool at an address no source knows, on whichever chain it lies; undefined where none of them has one the bot can manage. */
+  private async onChains(address: string): Promise<{ added: number; note?: string } | undefined> {
+    if (!this.chains) return undefined;
+    const verdicts = await Promise.all(CHAINS.map(async ({ id }) => ({ chainId: id, verdict: await this.verifier.verify(id, address) })));
+    for (const { chainId, verdict } of verdicts) {
+      if (!verdict.pool) continue;
+      if (this.list.has(chainId, address)) return { added: 0 };
+      const [a, b] = verdict.pool.tokens;
+      const partners = partnersOn(chainId);
+      const found = await this.looked(chainId, [[address, partners.includes(a) && !partners.includes(b) ? [b, a] : [a, b]]]);
+      const { added } = await this.check(found, 0);
+      return { added, ...(added ? {} : { note: `Der Pool liegt auf ${chainName(chainId)}, es liegt aber kaum Geld darin.` }) };
+    }
+    return undefined;
   }
 
   /** What lies at a pasted address: a pool, or the pools of a token, on whichever chain. */
@@ -111,7 +174,11 @@ export class PoolLookup {
       return pool ? [[chainId, pool]] : [];
     });
     const elsewhere = [...new Set((raw.pairs ?? []).map((pair) => String((pair as { chainId?: unknown } | undefined)?.chainId ?? '')))].filter((slug) => slug && !CHAIN_OF.has(slug));
-    if (!pairs.length) return { added: 0, note: elsewhere.length ? `Diese Adresse gibt es nur auf ${elsewhere.slice(0, 3).join(', ')}: Diese Chain hat die App nicht.` : 'Unter dieser Adresse kennt DexScreener keinen Pool auf den Chains der App.' };
+    if (!pairs.length) {
+      const own = elsewhere.length ? undefined : await this.onChains(address);
+      if (own) return own;
+    }
+    if (!pairs.length) return { added: 0, note: elsewhere.length ? `Diese Adresse gibt es nur auf ${elsewhere.slice(0, 3).join(', ')}: Diese Chain hat die App nicht.` : 'Unter dieser Adresse gibt es auf den Chains der App keinen Pool, den die App kennt.' };
     const own = pairs.find(([, pool]) => pool.address === address);
     if (own) {
       const [chainId, pool] = own;
@@ -157,9 +224,9 @@ export class PoolLookup {
     return { added: entries.length, refused };
   }
 
-  private async ask(path: string): Promise<unknown> {
+  private async ask(path: string, at = DEXSCREENER_API): Promise<unknown> {
     try {
-      const response = await this.platform.request!({ method: 'GET', url: `${DEXSCREENER_API}${path}` }, TIMEOUT_MS);
+      const response = await this.platform.request!({ method: 'GET', url: `${at}${path}` }, TIMEOUT_MS);
       return response.status === 200 ? JSON.parse(response.body) : undefined;
     } catch {
       return undefined;

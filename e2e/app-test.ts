@@ -7648,6 +7648,7 @@ console.log('\n=== Tempo: alle Reiter mit allen Positionen und Bots, Prozessor a
   // every minute): what nobody sees must not cost a drawing
   const LOOK_MS = 6_000;
   const calm: string[] = [];
+  const restless: string[] = [];
   let most = 0;
   for (const name of tabs) {
     await page.locator(ways[name]!).first().click();
@@ -7656,10 +7657,11 @@ console.log('\n=== Tempo: alle Reiter mit allen Positionen und Bots, Prozessor a
     const { draws, lines } = await drawsWithin(LOOK_MS);
     calm.push(`${name} ${draws}${draws ? ` (${lines.map((line) => line || 'nichts anders').join(' | ')})` : ''}`);
     // (these show nothing the bots change; every half minute the times on a page move on)
-    if (/^(Pools|DEXe|Swap|Optionen)/.test(name)) assert.ok(draws <= 2, `${name} zeichnet sich neu, obwohl sich nichts ändert: ${calm.at(-1)}`);
+    if (/^(Pools|DEXe|Swap|Optionen)/.test(name) && draws > 2) restless.push(calm.at(-1)!);
     most = Math.max(most, draws);
   }
   console.log(`Neu gezeichnet in ${LOOK_MS / 1000} s ohne Berührung: ${calm.join(', ')}`);
+  assert.deepEqual(restless, [], 'diese Seiten zeichnen sich neu, obwohl sich nichts ändert');
   assert.ok(most <= 6, `eine Seite zeichnet sich dauernd neu: ${calm.join(', ')}`);
 }
 

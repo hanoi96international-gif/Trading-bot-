@@ -2174,6 +2174,28 @@ export class AppUi {
       ];
     }
     const settings = this.hooks.settings;
+    if (this.tab === 'dexe') {
+      const finder = this.hooks.poolFinder.state();
+      return [
+        this.tab,
+        euroShown(),
+        this.statusShown(status),
+        this.attention(status, update),
+        this.otherDex,
+        // the farms of the DEX, its name in the finder
+        [finder.updatedAt, finder.loading, finder.pools.length],
+        knownChainIds(settings),
+        this.found,
+        this.searchingAll,
+        this.solanaView.signature(),
+        this.solanaLogos,
+        this.walletConnect?.version,
+        settings.walletConnectProjectId,
+        this.hooks.platform.lockStatus(),
+      ];
+    }
+    /** Options and the history show no pools and nothing of HyperCore. */
+    const plain = this.tab === 'einstellungen' || this.tab === 'verlauf';
     return [
       this.tab,
       euroShown(),
@@ -2193,15 +2215,15 @@ export class AppUi {
       this.otherDex,
       this.bridgeView.version,
       this.tab === 'start' || this.tab === 'swap' ? this.accountsView.signature() : null,
-      this.hyperCore.version,
+      plain ? null : this.hyperCore.version,
       this.solanaView.signature(),
       this.walletConnect?.version,
       settings.walletConnectProjectId,
       // a pass of the bots changes something every time one of them trades or looks: the pages that show nothing of them
       // only have the dot at their tab
-      ...(this.tab === 'swap' || this.tab === 'dexe' || this.tab === 'einstellungen' ? [this.botsView.attention()] : [this.bots.version, this.botsView.version, this.pegWatch.version, this.merklView.version]),
+      ...(this.tab === 'swap' || this.tab === 'einstellungen' ? [this.botsView.attention()] : [this.bots.version, this.botsView.version, this.pegWatch.version, this.merklView.version]),
       this.zaps.list().map((job) => job.tokens.filter((token) => !token.done).length),
-      this.poolSignature(),
+      plain ? [this.vaultView.version, this.solanaLogos] : this.poolSignature(),
       this.balancesSignature(),
       // the last transactions: in the wallet card, under the swap form, in the list; also what became of them
       this.tab === 'start' || this.tab === 'swap' || this.tab === 'verlauf' ? this.history.list().slice(0, 8).map((tx) => [tx.hash, tx.status, tx.title]) : null,

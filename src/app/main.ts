@@ -305,7 +305,11 @@ function run(root: HTMLElement, platform: AppPlatform): void {
   );
   const poolFinder = new PoolFinder(platform, () => ui.update(), rwaMarket, chainPools, v4Pool, dexPages, fablesPools, undefined, poolListing);
   // the pools of a token or an address the user searches for, looked up and checked by the app itself
-  const poolLookup = new PoolLookup(platform, new PoolVerifier(chainReader), poolFinder, () => ui.update());
+  const poolLookup = new PoolLookup(platform, new PoolVerifier(chainReader), poolFinder, () => ui.update(), {
+    provider: chainReader,
+    usd: (chainId, token) => ui.tokenUsd(chainId, token),
+    listed: () => poolListing.fresh(),
+  });
   const ui: AppUi = new AppUi(root, {
     poolFinder,
     poolLookup,

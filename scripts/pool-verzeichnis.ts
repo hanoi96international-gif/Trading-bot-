@@ -10,6 +10,7 @@ import { type DexId, keyedByTickSpacing, onePoolPerPair } from '../src/dexes.ts'
 import { fundAddresses, trustedToken } from '../src/fund-tokens.ts';
 import { type LearnedToken, learnTokens, learnedTokens } from '../src/learned-tokens.ts';
 import { type DirectoryPool, type OtherPool, type PoolDirectory, packDirectory, readDirectory } from '../src/pool-directory.ts';
+import { GECKO_POOLS, PoolPurse, factoryPools, geckoPoolsPath, partnersOn, readGeckoPools } from '../src/pool-factories.ts';
 import { DEXSCREENER_API, DEXSCREENER_CHAINS, GECKO_API } from '../src/pool-sources.ts';
 import { KNOWN_POOL_USD, LEAST_POOL_USD, type PoolNumbers, listedPool, screenedPool } from '../src/pool-numbers.ts';
 import { type Refusal, PoolVerifier, type VerifiedPool, guessV4Key } from '../src/pool-verify.ts';
@@ -18,7 +19,7 @@ import { knownWeth } from '../src/prices.ts';
 import { RWA_SOLANA, RWA_TOKENS } from '../src/rwa.ts';
 import { SOLANA_STOCKS } from '../src/solana-list-data.ts';
 import { type PoolKey, keysForPair, pairKey, poolIdOf } from '../src/uniswap-v4.ts';
-import { finderList, providerOf as nodeOf } from './finder-list.ts';
+import { finderList, providerOf as nodeOf, usdOf } from './finder-list.ts';
 import { newTokens } from './neue-token.ts';
 import { INITIALIZE, type Reach, poolsFromLogs, widestSpan } from './pool-logs.ts';
 import { type SolanaCatalogPool, solanaPools } from './solana-pools.ts';
@@ -216,6 +217,24 @@ for (const chainId of new Set(cut.map((token) => token.chainId))) {
 }
 say(`Factorys: ${fromFactories} weitere Pools`);
 
+// … and of every other token with the coins of its chain: DexScreener leaves out a pool in which nobody traded for a day
+// or two, however much lies in it, and does not know X Layer (27.12.2026: about 95 pools, wTSLAx/USDC with 1.5 million $)
+const byFund = new Map<string, string[]>();
+for (const { chainId, address } of funds.values()) byFund.set(chainId, [...(byFund.get(chainId) ?? []), address]);
+let quietPools = 0;
+let unasked = 0;
+await each([...byFund], 6, async ([chainId, tokens]) => {
+  const seen = [...(partners.get(chainId) ?? [])].filter(([token]) => !funds.has(`${chainId}:${token}`)).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([token]) => token);
+  const { pools, silent: mute } = await factoryPools(verifier, chainId, tokens, partnersOn(chainId, seen));
+  unasked += mute;
+  for (const [address, pair] of pools) {
+    if (found.has(`${chainId}:${address}`)) continue;
+    quietPools++;
+    add({ chainId, address, fund: true, tokens: pair });
+  }
+});
+say(`Factorys, alle Token: ${quietPools} weitere Pools, ${unasked} Paare ohne Antwort`);
+
 // 3. the logs of the chains name every pool ever made of these tokens (with another token the app knows: thousands of
 // meme coins are paired with a stock, of which DexScreener names the largest). The first runs read the past piece by
 // piece, the later ones what is new
@@ -360,6 +379,56 @@ await each(calls, 8, async ({ chainId, part }) => {
   }
 });
 say(`Zahlen: ${calls.length} Abfragen, ${quiet} ohne Antwort`);
+
+// 7. what no source has numbers of: the chain says what lies in it, GeckoTerminal what was traded
+{
+  const ofChain = new Map<string, Found[]>();
+  for (const entry of found.values()) if (entry.fund && !entry.numbers && entry.tokens) ofChain.set(entry.chainId, [...(ofChain.get(entry.chainId) ?? []), entry]);
+  const wanted = new Map<string, Found[]>();
+  let [mute, money] = [0, 0];
+  await Promise.all(
+    [...ofChain].map(async ([chainId, entries]) => {
+      const purse = new PoolPurse(node(chainId), chainId, (token) => usdOf(chainId, token));
+      const v4 = verifier.v4On(chainId);
+      const ask: Found[] = [];
+      await each(entries, 12, async (entry) => {
+        try {
+          if (entry.address.length === 66) {
+            // (the pools of Uniswap V4 share one contract: only GeckoTerminal knows what lies in this one)
+            if (v4 && ((await v4.stateView.getLiquidity!(entry.address)) as bigint) > 0n) ask.push(entry);
+            return;
+          }
+          const [a, b] = entry.tokens!;
+          entry.numbers = await purse.look(entry.address, funds.has(`${chainId}:${a}`) ? [a, b] : [b, a]);
+          if ((entry.numbers?.tvlUsd ?? 0) < LEAST_POOL_USD) return;
+          money++;
+          ask.push(entry);
+        } catch {
+          mute++;
+        }
+      });
+      if (ask.length) wanted.set(chainId, ask);
+    }),
+  );
+  let [asked, named] = [0, 0];
+  for (const [chainId, entries] of wanted) {
+    for (let from = 0; from < entries.length; from += GECKO_POOLS) {
+      const part = entries.slice(from, from + GECKO_POOLS);
+      const path = geckoPoolsPath(chainId, part.map(({ address }) => address));
+      if (!path) break;
+      asked++;
+      const read = readGeckoPools(chainId, await gecko.json(`${GECKO_API}${path}`).catch(() => undefined));
+      for (const entry of part) {
+        const numbers = read.get(entry.address);
+        if (!numbers) continue;
+        named++;
+        // (the money is the chain's where that says it)
+        entry.numbers = entry.numbers ? { ...entry.numbers, volumeUsd1d: numbers.volumeUsd1d, ...(numbers.createdAt ? { createdAt: numbers.createdAt } : {}) } : numbers;
+      }
+    }
+  }
+  say(`Auf der Chain nachgesehen: ${money} Pools mit Geld, ${mute} ohne Antwort; GeckoTerminal: ${asked} Abfragen, ${named} Pools`);
+}
 for (const key of fromLogs) {
   const [entry, usd] = [state.logged![key]!, found.get(key)?.numbers?.tvlUsd ?? 0];
   if (usd >= LEAST_POOL_USD) delete entry.small;
