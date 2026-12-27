@@ -84,7 +84,9 @@ export interface TaxReport {
   withoutRate: number;
 }
 
-interface Lot {
+/** What is left of a buy. */
+export interface OpenLot {
+  /** When it was bought. */
   at?: number;
   amount: number;
   /** Euros for all of it. */
@@ -124,10 +126,15 @@ export function assetOf(chainId: string, move: Pick<LedgerMove, 'token' | 'symbo
  * February has its year over at the end of February.
  */
 export function overAYear(boughtAt: number, soldAt: number): boolean {
+  return soldAt >= freeFrom(boughtAt);
+}
+
+/** The first moment a sale is free. */
+export function freeFrom(boughtAt: number): number {
   const bought = new Date(boughtAt);
   const [year, month] = [bought.getFullYear() + 1, bought.getMonth()];
   const last = new Date(year, month + 1, 0).getDate();
-  return soldAt >= new Date(year, month, Math.min(bought.getDate(), last) + 1).getTime();
+  return new Date(year, month, Math.min(bought.getDate(), last) + 1).getTime();
 }
 
 /** "WETH/USDC" as the title names it, and the same for both orders (pools list their tokens differently). */
@@ -142,17 +149,26 @@ export function taxYears(entries: readonly LedgerEntry[]): number[] {
 
 /** Works out a year. `entries`: everything the ledger has, from its beginning (what was bought earlier counts). */
 export function taxReport(entries: readonly LedgerEntry[], year: number, options: TaxOptions): TaxReport {
+  return workOut(entries, year, options).report;
+}
+
+/** What the wallet holds now, by asset (assetOf): each buy that is not sold yet, the first one first. */
+export function openLots(entries: readonly LedgerEntry[], options: TaxOptions, now: number): ReadonlyMap<string, readonly OpenLot[]> {
+  return workOut(entries, new Date(now).getFullYear(), options).lots;
+}
+
+function workOut(entries: readonly LedgerEntry[], year: number, options: TaxOptions): { report: TaxReport; lots: ReadonlyMap<string, readonly OpenLot[]> } {
   const report: TaxReport = { year, sales: [], income: [], shortGain: 0, longGain: 0, positionGain: 0, incomeEur: 0, feesEur: 0, feesUnpriced: 0, unknown: [], inPositionsEur: 0, unclear: [], sentEur: 0, bridges: 0, count: 0, withoutRate: 0 };
-  const lots = new Map<string, Lot[]>();
+  const lots = new Map<string, OpenLot[]>();
   const pools = new Map<string, Pool>();
   const unknown = new Map<string, { asset: string; amount: number; proceeds: number }>();
   const inYear = (at: number) => new Date(at).getFullYear() === year;
   const end = new Date(year + 1, 0, 1).getTime();
 
   /** Takes `amount` of an asset out of what was bought first; what is missing comes without a cost. */
-  const take = (asset: string, amount: number): { parts: Lot[]; missing: number } => {
+  const take = (asset: string, amount: number): { parts: OpenLot[]; missing: number } => {
     const list = lots.get(asset) ?? [];
-    const parts: Lot[] = [];
+    const parts: OpenLot[] = [];
     let left = amount;
     while (left > 0 && list.length) {
       const lot = list[0]!;
@@ -329,7 +345,7 @@ export function taxReport(entries: readonly LedgerEntry[], year: number, options
   for (const pool of pools.values()) settle(pool);
   report.inPositionsEur = [...pools.values()].reduce((sum, pool) => sum + pool.cost, 0);
   report.unknown = [...unknown.values()].filter((line) => line.proceeds >= 0.01).sort((a, b) => b.proceeds - a.proceeds);
-  return report;
+  return { report, lots };
 }
 
 /** German numbers; a rest of rounding below zero is 0, not "-0". */

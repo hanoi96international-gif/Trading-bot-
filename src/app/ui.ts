@@ -608,6 +608,7 @@ export class AppUi {
       eur: () => euro.now(),
       resting: () => this.hidden() && !this.hooks.settings.running,
       changed: () => {
+        this.taxView.forget();
         if (this.tab === 'verlauf') this.update();
       },
     });
@@ -615,6 +616,10 @@ export class AppUi {
       storage: platform.storage,
       ledger: this.ledger,
       euro,
+      held: () => [
+        ...(this.balances?.tokens ?? []).map((token) => ({ chainId: token.chainId, token: token.address, symbol: token.symbol, amount: Number(token.amount) / 10 ** token.decimals, usd: token.usd })),
+        ...this.solanaView.held(),
+      ],
       saveFile: platform.saveFile ? (name, type, text) => platform.saveFile!(name, type, text) : undefined,
       openDialog: (title, content, action, onAction) => this.openDialog(title, content, action, onAction),
       toast: (text, error) => this.toast(text, error),
@@ -981,6 +986,7 @@ export class AppUi {
       relay,
       post: platform.post,
       storage: platform.storage,
+      taxNote: (sale) => this.taxView.saleNote(sale),
       landed: (signature, name) => this.tracked(SOLANA_CHAIN_ID, signature, name),
       send: () => void this.sendWhenRead(undefined, true),
       loadSecret: () => {
@@ -1146,6 +1152,7 @@ export class AppUi {
       changed: () => this.update(this.tab !== 'pools'),
     });
     this.botsView = new BotsView({
+      taxNote: (sale) => this.taxView.saleNote(sale),
       peg: { line: () => this.pegUi.line(), card: () => this.pegUi.card() },
       opened: (at) => {
         scrollPage();
@@ -4494,6 +4501,7 @@ export class AppUi {
           : null,
         found.wayNote ? h('p', { class: 'small muted swap-way-note' }, found.wayNote) : null,
         ...found.warnings.map((warning) => h('p', { class: 'warning small' }, `⚠ ${warning}`)),
+        this.swapTax(purse, found),
       ]);
     };
     const keep = () => {
@@ -4764,12 +4772,20 @@ export class AppUi {
     };
   }
 
+  /** What a swap means for the tax (the ledger only knows the bot's account). */
+  private swapTax(purse: Purse, plan: SwapPlan): HTMLElement | null {
+    if (!purse.account.bot) return null;
+    const usd = swapDollars(plan.amountIn, plan.tokenIn.decimals, plan.usdIn);
+    return this.taxView.saleNote({ chainId: plan.chainId, token: plan.nativeIn ? undefined : plan.tokenIn.address, symbol: plan.symbolIn, amount: Number(plan.amountIn) / 10 ** plan.tokenIn.decimals, usd });
+  }
+
   private confirmSwap(purse: Purse, plan: SwapPlan): void {
     this.openDialog(
       'Tausch bestätigen',
       [
         ...plan.lines.map((line, index) => h('p', { class: index === 0 ? 'big' : 'small break' }, line)),
         ...plan.warnings.map((warning) => h('p', { class: 'warning small' }, `⚠ ${warning}`)),
+        this.swapTax(purse, plan),
         h('p', { class: 'small muted' }, 'Bekommt der Tausch weniger als das Minimum, bricht die Chain ihn ab: dann kostet er nur das Gas.'),
       ],
       'Jetzt tauschen',

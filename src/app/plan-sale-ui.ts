@@ -1,6 +1,6 @@
 // "Verkaufen" at a savings plan: everything it bought or a share of it back into the token it pays with. What each
 // token brings and costs is asked for and shown before anything is sent.
-import { type BotState, type BotToken, type DcaBot, dollarText, tokenLabel } from '../bots.ts';
+import { type BotState, type BotToken, type DcaBot, NATIVE, dollarText, tokenLabel } from '../bots.ts';
 import { planHoldings } from '../plan-book.ts';
 import { readable } from '../readable.ts';
 import { signed, toneOf } from '../signed.ts';
@@ -8,6 +8,7 @@ import type { BotRunner, SaleOffer } from './bot-runner.ts';
 import { type Child, clear, dollarMoney as money, glue, h, num, parseNumber } from './dom.ts';
 import { hookFeeStrip, transferFeeStrip } from './hook-fee-ui.ts';
 import { icon } from './icons.ts';
+import type { TaxToken } from './tax-ui.ts';
 
 const SHARES = [25, 50, 75, 100];
 const PROBE_WAIT_MS = 700;
@@ -16,6 +17,8 @@ const CHEAP_PERCENT = 1;
 
 export interface PlanSaleHooks {
   runner: BotRunner;
+  /** What a sale means for the tax (src/app/tax-ui.ts). */
+  taxNote?(sale: TaxToken): HTMLElement | null;
   openDialog(title: string, content: Child[], action: string, onAction: () => boolean): void;
   closeDialog(): void;
   toast(text: string, error?: boolean): void;
@@ -110,6 +113,7 @@ function saleDialog(bot: DcaBot, state: BotState, hooks: PlanSaleHooks): void {
     let gain = 0;
     let gains = 0;
     const refused: string[] = [];
+    const taxes: (HTMLElement | null)[] = [];
     for (const { token } of picked) {
       const offer = offers.get(token)!;
       const priced = saleCost(offer);
@@ -118,6 +122,7 @@ function saleDialog(bot: DcaBot, state: BotState, hooks: PlanSaleHooks): void {
         continue;
       }
       out += offer.probe.out;
+      taxes.push(hooks.taxNote?.({ chainId: bot.chainId, token: token === NATIVE ? undefined : token, symbol: label(token), amount: offer.amount, usd: offer.probe.gotUsd }) ?? null);
       if (priced.lost !== undefined) {
         paid += offer.probe.paidUsd!;
         lost += priced.lost;
@@ -143,6 +148,7 @@ function saleDialog(bot: DcaBot, state: BotState, hooks: PlanSaleHooks): void {
         h('p', { class: 'small muted' }, 'Gebühren, Kurs und Netzwerkgebühr sind darin. Ein Verkauf zählt für die Steuer.'),
         refused.length ? h('p', { class: 'small buy-cost-refused' }, `Gerade nicht so verkäuflich: ${refused.join(', ')}. Das versucht er dreimal, dann bleibt es im Wallet.`) : null,
       ),
+      ...taxes.filter((note) => note !== null),
     );
   };
   const refresh = () => {

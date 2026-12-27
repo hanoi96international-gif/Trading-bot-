@@ -97,6 +97,7 @@ import { planSaleBlock } from './plan-sale-ui.ts';
 import { type BuySearch, assetNotes, buyCostBox, buySearch } from './buy-choice-ui.ts';
 import { parkedBox, portfolioBlock } from './portfolio-ui.ts';
 import { traderBlock } from './trader-ui.ts';
+import type { TaxToken } from './tax-ui.ts';
 import { DEFAULT_SLIPPAGE } from './trader.ts';
 import type { WalletHome, WalletToken } from './wallet-home.ts';
 
@@ -123,6 +124,8 @@ export interface BotsViewHooks {
   solanaTokens?(): SolanaBotChoice[] | undefined;
   /** Coins on Solana by their name, symbol or mint, as Jupiter knows them. */
   solanaSearch?(term: string): Promise<SolanaTokenInfo[]>;
+  /** What a sale means for the tax (src/app/tax-ui.ts). */
+  taxNote?(sale: TaxToken): HTMLElement | null;
   /** What worked with real money already (src/app/unproven.ts). */
   proven?: Proven;
   /** Everything the tab "ETF" lists, and its live data: what a savings plan can buy without holding it. */

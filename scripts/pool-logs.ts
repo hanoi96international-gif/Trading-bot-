@@ -56,10 +56,12 @@ export interface LogSearch {
   /** So many windows at most in one run. */
   windows: number;
   atOnce?: number;
+  /** A search that failed is tried again after this long, then twice and three times as long (ms). */
+  waitMs?: number;
 }
 
 /** The pools made of `tokens` in the blocks not searched yet, newest first; `reach` is what is searched now. */
-export async function poolsFromLogs({ provider, manager, factories, tokens, span, reach, windows, atOnce = 4 }: LogSearch): Promise<{ pools: LoggedPool[]; reach: Reach }> {
+export async function poolsFromLogs({ provider, manager, factories, tokens, span, reach, windows, atOnce = 4, waitMs = 1_500 }: LogSearch): Promise<{ pools: LoggedPool[]; reach: Reach }> {
   const head = await provider.getBlockNumber();
   const known: Reach = reach ? { ...reach } : { low: head + 1, high: head };
   const parts: { from: number; to: number; newer: boolean }[] = [];
@@ -102,7 +104,7 @@ export async function poolsFromLogs({ provider, manager, factories, tokens, span
           outcome[index] = 'failed';
           return;
         }
-        await pause(1_500 * attempt);
+        await pause(waitMs * attempt);
       }
     }
   };

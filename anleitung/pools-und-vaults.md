@@ -2,7 +2,20 @@
 
 [Zurück zur Übersicht](../README.md)
 
-## Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0, 1.23.0, 1.24.0, 1.31.0, 1.33.0, 1.35.0, 1.44.0, 1.60.0, 1.66.1 bis 1.66.3 und 2.1.1)
+## Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0, 1.23.0, 1.24.0, 1.31.0, 1.33.0, 1.35.0, 1.44.0, 1.60.0, 1.66.1 bis 1.66.3, 2.1.1 und 2.3.0)
+
+**Neu in 2.3.0: viel mehr Pools auf ETFs, Aktien und Metalle, und du wählst, womit ein Pool bezahlt.**
+- **Eigenes Pool-Verzeichnis:** Bisher zeigte die App, was drei fremde Listen nannten, und denen fehlen gerade die neuen Pools auf Fonds und Aktien. Jetzt sucht ein Programm alle drei Stunden selbst: jeden Token auf einen Fonds, eine Aktie
+  oder ein Metall bei zwei Kursdiensten, in den Verträgen der DEXe und in den Aufzeichnungen der Chains. Jeder Pool wird auf seiner Chain nachgesehen (richtiger DEX, Gebühr, Hook), bevor er in die Liste kommt. Dabei sind zum Beispiel
+  wSPYx/USDG und die anderen gewrappten xStocks auf Ink.
+- **Umsatz und TVL** dieser Pools sind die der letzten 24 Stunden; die Range-Felder rechnet die App weiter selbst aus dem Pool.
+- **„Alle · Nur Gebühren · Mit Farming-Token“** über der Liste: Bei „Nur Gebühren“ verdienst du die beiden Token des Pools, bei „Mit Farming-Token“ bekommst du dafür (auch) einen Token des DEX, etwa AERO oder CAKE, der im Kurs schwankt. Unter
+  den Range-Feldern steht an jeder Zeile, was es ist. Die Auswahl gibt es auch unter „ETFs, Aktien“ bei „Pools nach APR“.
+- **Ein Pool fehlt trotzdem?** Tippe seine Adresse oder „SPYx Ink“ in die Suche: Die App fragt live nach und prüft ihn auf der Chain. Kann der Bot ihn nicht verwalten, steht da, warum.
+- **Was der Bot nicht verwalten kann,** steht bei einer Suche und in den Gruppen für ETFs, Aktien und Metalle unter der Liste, mit Grund: V2-Pools (keine Range), DEXe ohne Range wie Metric, Hooks, die beim Ein- und Auszahlen mitreden oder
+  mehr als 3 % kosten. Antippen öffnet die Seite des Pools.
+- **„Alle Pools“ an jedem Fonds** (unter „ETFs, Aktien“) zeigt jetzt die Pools aller Chains, auf denen es den Token gibt, vorher nur die der größten.
+- **Alandale (HyperEVM):** Die Karte zeigte bis zu 27 % aus Gebühren, die dort ganz an die Wähler gehen. Jetzt liest die App bei jedem DEX dieser Art am Pool, wie viel den Positionen bleibt.
 
 **Neu in 2.1.1: die APR je Range steht direkt in der Liste.**
 - **Ohne Aufklappen:** Jede Zeile zeigt vier Felder, ±0,5 %, ±1,5 %, ±3,5 % und ±10 %, und in jedem die APR, die eine neue Position von 1.000 $ mit dieser Range bekommt, solange der Preis darin bleibt. Zahlt der Pool Rewards und Gebühren,

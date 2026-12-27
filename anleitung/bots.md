@@ -103,6 +103,19 @@ Im Formular des Sparplans oben **„Korb aus mehreren“** wählen:
 - Alle Token eines Korbs liegen auf **einer Chain**. Die größte Auswahl hat Solana. Wechselst du die Chain, bleiben die Token, die es dort auch gibt.
 - Kaufgrenze und „Mehr bei Rücksetzern“ gibt es nur für einen einzelnen Token.
 
+### Geld arbeitet bis zum Kauf (ab 2.3.0)
+
+Was auf die nächsten Käufe eines Sparplans wartet (oder das Geld einer Kauf-Order), liegt sonst ohne Zinsen im Wallet. Mit dem Schalter **„Geld arbeitet bis zum Kauf“** legt der Bot es in einen großen Vault und holt es
+zum Kauf wieder heraus, im selben Durchlauf.
+
+- **Einschalten:** im Formular des Bots oder auf seiner Seite mit „Arbeiten lassen …“. **Vorher steht groß da, was es kostet und bringt:** das Gas für Ein- und Auszahlen, die Zinsen bis das Geld aufgebraucht ist, der Vault, sein Zins und
+  seine Größe. Lohnt es sich nicht, sagt die App das und lässt das Geld im Wallet.
+- **Welche Vaults:** nur ab 5 Mio. $, mit mindestens 14 Tagen Verlauf und ohne Gebühr beim Ein- und Auszahlen; auf Solana Jupiter Lend. Er wechselt nur, wenn ein anderer deutlich mehr zahlt und das das Gas wert ist.
+- **Wie viel:** alles, was frei ist, oder höchstens der Betrag, den du bei „Höchstens im Vault“ einträgst. Was andere Bots zum Zahlen brauchen, bleibt im Wallet. Neues Geld legt er erst weg, wenn es einen Tag da liegt.
+- **Zurückholen:** „Zurück ins Wallet holen“ auf der Seite des Bots holt alles sofort und schaltet es aus.
+- **Risiko:** Ein Vault ist ein fremder Vertrag und kann Fehler haben. Ist sein Geld gerade ganz verliehen, zahlt er nicht sofort aus: Dann wartet der Kauf und behält seinen Termin. Der Zins schwankt.
+- Im Testmodus legt er nichts weg; bei „Vorher fragen“ fragt er auch vor dem Einzahlen.
+
 ### Sparplan auf ETFs und Aktien (ab 1.67.0)
 
 Bis 1.66.3 bot der Sparplan nur Token an, die schon in der Wallet lagen oder zu den großen Coins gehören. Jetzt kauft er alles, was auf der

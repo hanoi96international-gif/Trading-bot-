@@ -2789,7 +2789,7 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   assert.equal(await rows.first().locator('.pool-apr strong').innerText(), `${40 + callsAtStart} %`);
   // search across groups
   await finder.getByLabel('Pools suchen').fill('');
-  await finder.getByRole('button', { name: 'Alle', exact: true }).click();
+  await finder.getByRole('group', { name: 'Kategorie' }).getByRole('button', { name: 'Alle', exact: true }).click();
   await finder.getByLabel('Pools suchen').fill('eurc');
   await until('Suche', async () => (await rows.count()) === 1 && (await rows.first().innerText()).includes('EURC/USDC'), 10);
   await finder.getByLabel('Pools suchen').fill('');
@@ -4273,7 +4273,7 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   // from the pool finder: every pool the bot can manage has „Im Bot anlegen“
   await gotoTab('Pools');
   const finder = page.locator('section.pool-finder');
-  await finder.getByRole('button', { name: 'Alle', exact: true }).click();
+  await finder.getByRole('group', { name: 'Kategorie' }).getByRole('button', { name: 'Alle', exact: true }).click();
   await finder.getByLabel('Pools suchen').fill('weth usdc');
   // the list is filtered 250 ms after typing and then replaced: tap only after that, or the tap hits the old list
   // the two Aero pools of the pair (the old Aerodrome pool is not shown, see above)
@@ -6486,6 +6486,62 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     ok(`Korb-Sparplan: IVVc und WETH gesucht, gleichmäßig oder 60/40, falsche Summe abgelehnt, Kosten vorher groß; ein Kauf über 100 USDC wurde zu zwei Tauschen, die Karte zeigt Anteile und Wert`);
   }
 
+  // "Geld arbeitet bis zum Kauf": the plan buys, the rest waits in a vault; the next buy takes its money out of it; back
+  {
+    const inVault = async () => (await vault.balanceOf(bot.address)) as bigint;
+    const start = { usdc: await balance(d.usdc), weth: await balance(d.weth), shares: await inVault() };
+    const form = await newBot('Sparplan', 'Zahlen mit');
+    await until('Vorwahl Zahlen mit', async () => (await form.getByLabel('Zahlen mit', { exact: true }).evaluate((select: HTMLSelectElement) => select.selectedOptions[0]?.textContent ?? '')) === 'USDC', 10);
+    await form.getByLabel('Kaufen', { exact: true }).selectOption({ label: 'WETH' });
+    await form.getByLabel('Betrag je Kauf').fill('50');
+    await form.getByLabel('Wie oft', { exact: true }).selectOption({ label: 'wöchentlich' });
+    const park = form.locator('.park-form');
+    assert.equal(await park.locator('.buy-cost').count(), 0, 'aus, bis man es einschaltet');
+    await park.locator('label.switch').click();
+    const cost = park.locator('.park-cost');
+    await until('Kosten und Zinsen vor dem Einschalten', async () => /kostet das Gas, dafür etwa [\d.,]+\s\$ Zinsen/.test(await cost.innerText().catch(() => '')), 60);
+    const costText = (await cost.innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    assert.match(costText, /Steakhouse USDC \(Morpho\), zurzeit [\d,]+ % im Jahr, TVL 50 Mio\. \$/, costText);
+    assert.match(costText, /Risiko: Ein Vault ist ein fremder Vertrag/, costText);
+    await scrollTo(park);
+    await shot('30j-geld-arbeitet-anlegen');
+    await form.getByRole('button', { name: 'Modus Automatisch' }).click();
+    await form.getByRole('button', { name: 'Anlegen', exact: true }).click();
+    const plan = await added(1);
+    assert.equal((plan as { park?: boolean }).park, true);
+    const card = await openBot(plan.id);
+    await until('erster Kauf', async () => (await balance(d.weth)) > start.weth, 120);
+    await until('der Rest liegt im Vault', async () => (await inVault()) > start.shares, 120);
+    const left = await balance(d.usdc);
+    const parked = start.usdc - left - usdc('50');
+    assert.ok(parked > usdc('100') && left < start.usdc / 2n, `im Vault ${formatUnits(parked, 6)}, im Wallet ${formatUnits(left, 6)} USDC`);
+    assert.equal((await d.usdc.allowance(bot.address, vaultAddress)) as bigint, 0n, 'Freigabe nur für den Betrag');
+    const box = card.locator('.plan-parked');
+    await until('Vault auf der Karte', async () => (await box.innerText().catch(() => '')).includes('Steakhouse USDC'), 30);
+    assert.match(await card.locator('.park-block').innerText(), /Zum Kauf holt der Bot, was er braucht, aus dem Vault/);
+    await scrollTo(card.locator('.park-block'));
+    await shot('30k-geld-arbeitet-karte');
+    // the next buy: the wallet has too little, the money comes out of the vault first, in the same pass
+    const [wethThen, sharesThen] = [await balance(d.weth), await inVault()];
+    await card.getByRole('button', { name: 'Jetzt prüfen' }).click();
+    await until('Kauf mit Geld aus dem Vault', async () => (await balance(d.weth)) > wethThen, 120);
+    assert.ok((await inVault()) < sharesThen, 'aus dem Vault geholt');
+    const spent = left - (await balance(d.usdc));
+    assert.ok(spent >= 0n && spent <= left, `das Wallet gab höchstens, was darin lag: ${formatUnits(spent, 6)}`);
+    await until('beides im Verlauf des Bots', async () => (await history(plan.id)).some((line) => /USDC aus Steakhouse USDC geholt \(für den Kauf\)/.test(line)), 20);
+    // off: everything is back at once
+    await card.getByRole('button', { name: 'Zurück ins Wallet holen' }).click();
+    await page.locator('.dialog', { hasText: 'Zurück ins Wallet holen?' }).getByRole('button', { name: 'Zurück ins Wallet holen', exact: true }).last().click();
+    await until('alles zurück', async () => (await inVault()) <= start.shares + 1n, 120);
+    const end = await balance(d.usdc);
+    assert.ok(end >= start.usdc - usdc('100') - 10n && end <= start.usdc - usdc('100') + usdc('1'), `zwei Käufe zu 50, der Rest ist da: ${formatUnits(start.usdc - end, 6)}`);
+    await until('ausgeschaltet', async () => !((await savedBots())[0] as { park?: boolean }).park && (await box.count()) === 0, 20);
+    await card.getByRole('button', { name: 'Löschen' }).click();
+    await page.locator('.dialog').getByRole('button', { name: 'Löschen', exact: true }).click();
+    await until('Sparplan gelöscht', async () => (await savedBots()).length === 0, 10);
+    ok(`Geld arbeitet bis zum Kauf: Gas und Zinsen stehen vorher da, ${formatUnits(parked, 6)} USDC liegen im Vault, der nächste Kauf holt sich sein Geld dort, beim Ausschalten ist alles zurück`);
+  }
+
   // on Solana: large coins by their name, and what the app does not list from Jupiter's search (only what Jupiter checked)
   {
     const form = await newBot('Sparplan', 'Zahlen mit');
@@ -7536,6 +7592,22 @@ console.log('\n=== Tempo: alle Reiter mit allen Positionen und Bots, Prozessor a
   console.log(`Reiterwechsel in ms: ${line}`);
   for (const name of tabs) assert.ok(middle(times.get(name)!) < 450, `${name}: ${line}`);
   ok('Tempo: jeder Reiter steht auch auf einem sechsmal langsameren Prozessor in unter einer halben Sekunde');
+
+  // left alone, a page is only drawn anew when something on it changed (the bots here look every few seconds, a phone's
+  // every minute): what nobody sees must not cost a drawing
+  const LOOK_MS = 6_000;
+  const calm: string[] = [];
+  let most = 0;
+  for (const name of tabs) {
+    await page.locator(ways[name]!).first().click();
+    await until(`${name} fertig gezeichnet`, async () => (await page.locator('main:not([aria-busy])').count()) === 1, 20);
+    await sleep(3_000);
+    const { draws } = await drawsWithin(LOOK_MS);
+    calm.push(`${name} ${draws}`);
+    most = Math.max(most, draws);
+  }
+  console.log(`Neu gezeichnet in ${LOOK_MS / 1000} s ohne Berührung: ${calm.join(', ')}`);
+  assert.ok(most <= 6, `eine Seite zeichnet sich dauernd neu: ${calm.join(', ')}`);
 }
 
 // ================================================================== key vault not readable at the start
@@ -7734,6 +7806,56 @@ console.log('\n=== Tagesbericht, Wächter, Freigaben, Tabelle, Sicherung ===');
     assert.ok(taxLines.some((line) => line.startsWith('Summe Gewinn bis 1 Jahr;')));
     assert.deepEqual(JSON.parse((await storage()).steuer!).known, { ETH: { price: 1000 } });
     ok('Steuer-Übersicht: Gewinne, Erträge und Gebühren des Jahres in Euro, unbekannter Kauf getrennt und mit eigenem Kaufkurs gerechnet, Tabelle gespeichert');
+
+    // two buys from before: much ETH 355 days ago (cheap: free of tax in a few days), AERO a month ago (dear: a loss)
+    const ago = (days: number) => new Date(Date.now() - days * 86_400_000);
+    const old: [Date, { token: string; symbol: string; amount: number; usd: number }][] = [
+      [ago(355), { token: 'native', symbol: 'ETH', amount: 5_000, usd: 100 }],
+      [ago(30), { token: await d.aero.getAddress(), symbol: 'AERO', amount: 1_000_000, usd: 50 }],
+    ];
+    const kept = await page.evaluate(
+      (buys) => {
+        const native = (window as any).AeroNative;
+        const before: Record<string, string | null> = { kassenbuch: native.storageGet('kassenbuch') };
+        for (const { at, month, move } of buys) {
+          const key = `kassenbuch/${month}`;
+          before[key] ??= native.storageGet(key);
+          const list = JSON.parse(native.storageGet(key) ?? '[]');
+          native.storageSet(key, JSON.stringify([{ at, chainId: '8453', hash: `0x${at.toString(16)}`, kind: 'Tausch', title: 'früher gekauft', moves: [move, { token: '0xusdc', symbol: 'USDC', amount: -move.amount * move.usd, usd: 1 }] }, ...list]));
+          native.storageSet('kassenbuch', JSON.stringify([...new Set([...JSON.parse(native.storageGet('kassenbuch') ?? '[]'), month])].sort()));
+        }
+        return before;
+      },
+      old.map(([day, move]) => ({ at: day.getTime(), month: `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}`, move })),
+    );
+    await taxCard.getByRole('button', { name: 'Kaufkurs von ETH ändern' }).click();
+    await dialog.getByRole('button', { name: 'Speichern' }).click();
+    const yearEnd = taxCard.locator('.tax-year-end');
+    if (new Date().getMonth() === 11) {
+      await until('Verluste zum Jahresende', async () => /Im Minus: zählt bei einem Verkauf bis 31\.12\.[\s\S]*AERO\s+−[\d.]+,\d\d €/.test((await yearEnd.innerText().catch(() => '')).replace(/[\u00a0\u202f]/g, ' ')), 20);
+      assert.ok(!/ETH/.test(await yearEnd.innerText()), 'ETH steht im Plus');
+      await scrollTo(yearEnd);
+      await shot('52g-steuer-jahresende');
+    } else assert.equal(await yearEnd.count(), 0, 'nur im Dezember');
+    // before the sale: how many days until it is free
+    await gotoTab('Swap');
+    const swap = page.locator('.swap-card');
+    const own = await swap.getByLabel('Von', { exact: true }).locator('option').allInnerTexts();
+    await swap.getByLabel('Von', { exact: true }).selectOption({ index: own.findIndex((name) => /^ETH · Base/.test(name)) });
+    await swap.getByLabel('Betrag', { exact: true }).fill('0,5');
+    const note = swap.locator('.tax-hint');
+    await until('Hinweis vor dem Verkauf', async () => /^Noch 1[01] Tage warten, dann ist der Verkauf steuerfrei/.test((await note.innerText().catch(() => '')).replace(/[\u00a0\u202f]/g, ' ')), 90);
+    await scrollTo(note);
+    await shot('52h-steuer-hinweis');
+    await swap.getByRole('button', { name: 'Tauschen', exact: true }).click();
+    const question = page.locator('.dialog', { hasText: 'Tausch bestätigen' });
+    await until('Hinweis in der Frage', async () => (await question.locator('.tax-hint.wait').count()) === 1, 60);
+    await question.getByRole('button', { name: 'Abbrechen' }).click();
+    await swap.getByLabel('Betrag', { exact: true }).fill('');
+    await page.evaluate((before) => {
+      for (const [key, value] of Object.entries(before)) (window as any).AeroNative.storageSet(key, value ?? '[]');
+    }, kept);
+    ok('Steuer-Hinweis: vor dem Verkauf stehen die Tage, bis er steuerfrei ist, im Dezember die Käufe im Minus');
   }
 
   // amounts in euros: what the user's money is worth everywhere, the bots go on in dollars

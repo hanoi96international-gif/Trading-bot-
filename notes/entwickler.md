@@ -273,6 +273,23 @@ eines Raydium-Pools, echte Antworten der Pool-Schnittstellen, der Bot auf einer 
 Absturz mitten im Rebalance, Anlegen); im App-Test liegen die Konten von Orca im `SolanaMock`. Die Instruktionen sind
 an Mainnet als echte Besitzer simuliert (nichts gesendet).
 
+Neu in 2.3.0 (Pools): `scripts/pool-verzeichnis.ts` stellt das Verzeichnis der Pools zusammen (GitHub Action `pool-verzeichnis.yml`, alle drei Stunden, Zweig `pool-daten`, ein einziger Commit; der eigene Stand `zustand.json` liegt daneben):
+jeder Token auf Fonds, Aktien und Metalle bei DexScreener und GeckoTerminal, die Factorys jedes DEX (`poolOf` für jede Gebührenstufe), die Logs der Chains (`pool-logs.ts`) und die übliche Liste der App (`finder-list.ts`). Jeder
+Pool wird auf seiner Chain nachgesehen (`pool-verify.ts`: DEX an der Factory, Gebühr, Anteil der Positionen, Hook gemessen), die Zahlen kommen von DexScreener (`pool-numbers.ts`: Umsatz und TVL der letzten 24 Stunden).
+`pool-directory.ts`: Aufbau der Datei (`packDirectory`/`readDirectory`, alles Fremde geprüft gelesen) und was die App daraus macht (`directoryEntry`; `otherEntry` für Pools, die der Bot nicht verwalten kann, mit Grund `Refusal`,
+Texte in `refusal-text.ts`). `pool-listing.ts` (`PoolListing`) holt die Datei höchstens alle 30 Minuten und gilt bis zwei Tage; fehlt sie, zeigt der Finder, was die anderen Quellen nennen.
+`pool-lookup.ts` (`PoolLookup`): Suche nach einem Pool, den keine Liste kennt (Adresse, Pool-Id oder „Token Chain“): DexScreener nennt ihn, `PoolVerifier` prüft ihn auf der Chain. `fund-tokens.ts`: Adressen, Namen und Themen aller
+Fonds-Token (`fundWords`: womit die Suche sie findet, `trustedToken`). `earnsOf`/`earnsText` (`pools.ts`): woraus ein Pool seinen Ertrag hat, nur Gebühren oder ein Farming-Token; Auswahl `earnsPick` (`finder-controls.ts`), an jeder Zeile
+über `rangeStrip`. `Holding` (`pools.ts`): alle Pools eines Fonds über alle Chains (Knopf „Alle N Pools“ in `rwa-ui.ts`). `POOL_SHARE_DEXES` (`pool-check.ts`): DEXe, bei denen der Pool selbst sagt, wie viel der Gebühren den
+Positionen bleibt.
+Neu in 2.3.0 (Bots): `park.ts` (ohne Netz: wie viel, wie viele Käufe auf einmal, lohnt es sich) und `park-ui.ts`: „Geld arbeitet bis zum Kauf“ für Sparplan und Kauf-Order. In `bot-runner.ts` legt `parkWaiting` das wartende Geld weg
+(höchstens einmal am Tag, nach dem ersten Mal nur, was seit gestern liegt), `parkRoom` lässt den anderen Bots ihr Geld, `moneyForBuy` holt es im selben Durchlauf vor dem Kauf. Gibt ein Vault gerade nichts heraus, behält der Kauf
+seinen Termin.
+Neu in 2.3.0 (Steuer): `tax-hint.ts` (`saleHint`, `losses`) rechnet auf `openLots` (`tax.ts`: was noch gehalten wird, zuerst gekauft zuerst); `TaxView.saleNote` steht beim Tauschen (EVM und Solana) und bei „Sparplan verkaufen“,
+`yearEnd` im Dezember in der Steuer-Übersicht. Nicht für Dollar, Euro und Fonds-Token (`yearCounts`).
+Neu in 2.3.0 (Zeichnen): Die Signatur einer Seite enthält nur, was man sieht; der App-Test zählt am Ende je Seite, wie oft sie sich unberührt neu zeichnet.
+Tests dazu: `pool-directory`, `pool-lookup`, `pool-check`, `park`, `bot-runner`, `solana-orders`, `tax-hint`; im App-Test das Verzeichnis (`test/fixtures/pool-verzeichnis.json`, ein Ausschnitt des echten).
+
 Neu in 2.2.0 (Browser): `BrowserPane` zeigt mehrere Tabs, jeder eine eigene WebView (`BrowserTab`; wer lange nicht dran war, schläft: Adresse und Verlauf bleiben, die WebView geht). `hide` legt den Browser hinter die App
 (Leiste unten, `browser-ui.ts`), `close` schließt ihn und löscht alles. Suche auf der Seite, Schriftgröße und Rechner-Ansicht stehen ebenfalls dort; `Look.java` hält Farben und Teile der selbst gezeichneten Fenster. `PullWebView`: Ziehen zum Neuladen nach dem, was die Seite nicht selbst verscrollt.
 Eine Frage der Wallet kommt immer mit dem Tab, der sie stellt (`questions.ts`).

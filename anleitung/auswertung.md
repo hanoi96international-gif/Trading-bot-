@@ -23,6 +23,11 @@ Seite „Verlauf“ → „Steuer-Übersicht“: rechnet aus denselben Transakti
 - **Was die App nicht wissen kann, rät sie nicht:** Token, deren Kauf sie nicht kennt (vorher gekauft oder von außen eingezahlt), stehen getrennt
   mit „Kaufkurs eintragen“, unklare Vorgänge unter „bitte selbst prüfen“. Für Vorgänge von vor 1.69.0 gilt ein Euro-Kurs, den du je Jahr
   einstellen kannst; neuere haben den des Tages (aus den Pools des EURC auf Base).
+- **Hinweis vor einem Verkauf (ab 2.3.0):** Beim Tauschen und bei „Sparplan verkaufen“ steht da, wenn sich Warten lohnt: „Noch 12 Tage warten, dann ist der Verkauf steuerfrei“
+  (bis 60 Tage vorher), „Der Verlust zählt nur noch 12 Tage für die Steuer“ oder „Steuerfrei: länger als ein Jahr gehalten“. Er rechnet mit den Käufen, die die App kennt, und nur für das Bot-Konto.
+- **Jahresende (ab 2.3.0):** Im Dezember steht in der Steuer-Übersicht, was im Minus ist und bei einem Verkauf bis zum 31.12. noch zählt, und ob dir das dieses Jahr etwas bringt. Die App verkauft dafür nie etwas von selbst.
+- **Fonds und Aktien:** Token darauf rechnet die Übersicht wie Coins. Wahrscheinlich gelten sie als Wertpapiere, dann macht auch ein Jahr einen Gewinn nicht steuerfrei; bei ihnen erscheint der Hinweis deshalb nicht.
+- **Ab 2027:** Ein Entwurf des Finanzministeriums (September 2026) will die Jahresfrist für Käufe ab dem 01.01.2027 abschaffen; was du vorher gekauft hast, bliebe wie bisher. Beschlossen war das Mitte Dezember 2026 nicht.
 - „Steuer-Tabelle speichern“ schreibt jeden Verkauf mit Kaufdatum, Kosten und Gewinn in eine CSV-Datei.
 
 Das ist eine Rechenhilfe, keine Steuerberatung. Wie Positionen in Pools besteuert werden, ist nicht abschließend geklärt.

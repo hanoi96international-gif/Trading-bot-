@@ -9836,3 +9836,37 @@ button.unmanaged-pool {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+/* ------------------------------------------------------------------ what a sale means for the tax (2.3.0) */
+.tax-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--card2);
+  text-align: left;
+}
+
+.tax-hint > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.tax-hint > span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tax-hint.wait,
+.tax-hint.hurry {
+  background: var(--warn-soft);
+}
+
+.tax-loss {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}

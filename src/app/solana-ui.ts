@@ -24,7 +24,8 @@ import { type Scanned, readLink } from './payment-link.ts';
 import { plainLine } from '../readable.ts';
 import { chainLogoUrl, inlineLogo, tokenAvatar } from './logos.ts';
 import type { SolanaSide } from './bridge.ts';
-import type { RelayClient, Requester } from './relay.ts';
+import { type RelayClient, type Requester, SOLANA_CHAIN_ID } from './relay.ts';
+import type { TaxToken } from './tax-ui.ts';
 import type { KeyValueStorage } from './platform.ts';
 import { SolanaBotWallet } from './solana-bot.ts';
 import { SOLANA_DOLLARS, SolanaPositions } from './solana-positions.ts';
@@ -94,6 +95,8 @@ export interface SolanaViewHooks {
   storage: KeyValueStorage;
   /** Opens the form for a payment as soon as the balance is read (`sendDialog`). */
   send(): void;
+  /** What a sale means for the tax (src/app/tax-ui.ts). */
+  taxNote?(sale: TaxToken): HTMLElement | null;
   /** A transaction of the Solana wallet landed (for the ledger). */
   landed?(signature: string, name?: { kind?: string; title?: string }): void;
   /** The Solana key from the vault (Phantom's format) or undefined. */
@@ -714,6 +717,12 @@ export class SolanaView {
         ),
       ),
     );
+  }
+
+  /** What it holds, for the tax overview. */
+  held(): TaxToken[] {
+    if (!this.wallet) return [];
+    return (this.balances?.holdings ?? []).filter((holding) => !isNft(holding)).map((holding) => ({ chainId: SOLANA_CHAIN_ID, token: holding.mint === NATIVE_SOL ? undefined : holding.mint, symbol: holding.symbol, amount: holding.uiAmount, usd: holding.usd }));
   }
 
   /** Its tokens for the list of all tokens on the overview. */
@@ -1597,6 +1606,7 @@ export class SolanaView {
       { class: 'solana-plan' },
       h('p', { class: 'small muted' }, `Mindestens ${units(best.minOut, out.decimals, out.uiMultiplier)} ${out.symbol} · bester Weg: ${SOURCE_NAMES[best.source]}${best.route ? ` (${best.route})` : ''}`),
       costBox(usdIn, usdOut),
+      this.taxNote(plan),
       best.source === 'traders'
         ? h('div', {}, this.hooks.proven?.note('traders') ?? null, h('p', { class: 'small muted' }, 'Fester Preis eines Händlers, gilt etwa eine Minute; beim Tauschen holt die App ihn frisch und prüft ihn. Der Händler zahlt die Gebühr des Netzes.'))
         : null,
@@ -1621,6 +1631,12 @@ export class SolanaView {
     );
   }
 
+  private taxNote(plan: SolanaSwapPlan): HTMLElement | null {
+    const { mint, symbol, amount, decimals, uiMultiplier } = plan.input;
+    const whole = Number(formatUnits(amount, decimals)) * (uiMultiplier ?? 1);
+    return this.hooks.taxNote?.({ chainId: SOLANA_CHAIN_ID, token: mint === NATIVE_SOL ? undefined : mint, symbol, amount: whole, usd: planWorth(plan).usdIn }) ?? null;
+  }
+
   private confirmSwap(): void {
     const plan = this.plan;
     const trader = this.trader;
@@ -1638,6 +1654,7 @@ export class SolanaView {
         h('p', {}, `${units(plan.input.amount, plan.input.decimals, plan.input.uiMultiplier)} ${plan.input.symbol}${plan.input.usd !== undefined ? ` (≈ ${money(plan.input.usd)})` : ''}`),
         h('p', {}, '→ ', h('strong', {}, `${units(best.outAmount, out.decimals, out.uiMultiplier)} ${out.symbol}`), ` (mindestens ${units(best.minOut, out.decimals, out.uiMultiplier)})`),
         costBox(planWorth(plan).usdIn, planWorth(plan).usdOut),
+        this.taxNote(plan),
         h(
           'p',
           { class: 'small muted' },

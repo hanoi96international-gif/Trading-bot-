@@ -1,7 +1,10 @@
 // "Steuer-Übersicht" in the tab Verlauf: the year of the ledger in euros (src/tax.ts), with what the app cannot know
 // asked for instead of guessed, and a table for the tax adviser. And the euro's price, kept with every transaction.
-import { FREE_INCOME_EUR, FREE_SALES_EUR, type KnownCost, type TaxReport, taxCsv, taxReport, taxYears } from '../tax.ts';
-import { type Child, dateTime, exactInput, h, num, parseNumber } from './dom.ts';
+import { isDollarToken } from '../pegs.ts';
+import { fundWords } from '../fund-tokens.ts';
+import { FREE_INCOME_EUR, FREE_SALES_EUR, type KnownCost, type OpenLot, type TaxReport, assetOf, openLots, taxCsv, taxReport, taxYears } from '../tax.ts';
+import { type HeldAsset, losses, saleHint } from '../tax-hint.ts';
+import { type Child, dateTime, exactInput, glue, h, num, parseNumber } from './dom.ts';
 import { amountHint } from '../numbers.ts';
 import { icon } from './icons.ts';
 import type { Ledger } from './ledger.ts';
@@ -53,10 +56,34 @@ export class EuroRate {
 /** A euro was never worth less than 0.8 or more than 1.6 dollars. */
 const plausible = (usd: unknown): usd is number => typeof usd === 'number' && usd > 0.8 && usd < 1.6;
 
+const SOLANA_ID = '792703809';
+const dayText = (at: number): string => new Date(at).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+/** The open buys are worked out again after this. */
+const LOTS_MS = 60_000;
+
+/** A token of the wallet the ledger keeps. */
+export interface TaxToken {
+  chainId: string;
+  /** undefined: the gas coin. */
+  token?: string;
+  symbol: string;
+  amount: number;
+  usd?: number;
+}
+
+/**
+ * Whether the year of holding is a question at all: not for dollars and euros, and not for tokens of funds and stocks
+ * (notes on a security are taxed like the security: no time makes them free).
+ */
+const yearCounts = ({ chainId, token, symbol }: Pick<TaxToken, 'chainId' | 'token' | 'symbol'>): boolean =>
+  !isDollarToken(symbol) && !/^EUR/i.test(symbol) && (token === undefined || !fundWords(chainId === SOLANA_ID ? undefined : chainId, [token]));
+
 export interface TaxHooks {
   storage: KeyValueStorage;
   ledger: Pick<Ledger, 'entries' | 'months'>;
   euro: EuroRate;
+  /** What the wallet of the ledger holds now. */
+  held?(): TaxToken[];
   saveFile?(name: string, type: string, text: string): Promise<boolean>;
   openDialog(title: string, content: Child[], action: string, onAction: () => boolean): void;
   toast(text: string, error?: boolean): void;
@@ -76,8 +103,82 @@ export class TaxView {
   private year?: number;
   private askedAt = -Infinity;
   private failed = false;
+  private lots?: { at: number; lots: ReadonlyMap<string, readonly OpenLot[]> };
 
   constructor(private readonly hooks: TaxHooks) {}
+
+  /** What the ledger knows is held; undefined without a euro rate or without transactions. */
+  private open(): ReadonlyMap<string, readonly OpenLot[]> | undefined {
+    const now = Date.now();
+    if (this.lots && now - this.lots.at < LOTS_MS) return this.lots.lots;
+    const rate = this.rateOf(new Date(now).getFullYear());
+    if (rate === undefined || !this.hooks.ledger.months().length) return undefined;
+    this.lots = { at: now, lots: openLots(this.hooks.ledger.entries(0, now), { usdPerEur: rate, known: this.settings.known }, now) };
+    return this.lots.lots;
+  }
+
+  /** The ledger has something new. */
+  forget(): void {
+    this.lots = undefined;
+  }
+
+  /** Before a sale: that a few days of waiting make it free of tax, that a loss soon counts no more, or that it is free. */
+  saleNote(sale: TaxToken): HTMLElement | null {
+    const rate = this.hooks.euro.last?.usd;
+    if (!rate || !sale.usd || !yearCounts(sale)) return null;
+    const lots = this.open()?.get(assetOf(sale.chainId, { token: sale.token ?? 'native', symbol: sale.symbol }));
+    const hint = lots && saleHint(lots, sale.amount, sale.usd / rate, Date.now());
+    if (!hint) return null;
+    const days = `${hint.days} ${hint.days === 1 ? 'Tag' : 'Tage'}`;
+    const part = `${num(hint.amount, 6)} von ${num(sale.amount, 6)} ${sale.symbol}`;
+    const about = euros(Math.abs(hint.gain));
+    const [title, text] =
+      hint.kind === 'wait'
+        ? [`Noch ${days} warten, dann ${hint.whole ? 'ist der Verkauf' : `sind ${part}`} steuerfrei`, `Ab ${dayText(hint.from)} länger als ein Jahr gehalten. Gewinn darauf bis jetzt etwa ${about}.`]
+        : hint.kind === 'hurry'
+          ? [`Der Verlust zählt nur noch ${days} für die Steuer`, `Etwa ${about}${hint.whole ? '' : ` auf ${part}`}. Ab ${dayText(hint.from)} länger als ein Jahr gehalten, dann zählt er nicht mehr.`]
+          : ['Steuerfrei: länger als ein Jahr gehalten', `Gewinn etwa ${about}.`];
+    return h(
+      'div',
+      { class: `tax-hint ${hint.kind}`, role: 'note' },
+      icon('info'),
+      h('span', {}, h('strong', {}, glue(title)), h('span', { class: 'small muted' }, glue(`${text} In Deutschland, nach den Käufen, die die App kennt.`))),
+    );
+  }
+
+  /** In December: what of the wallet stands below its price and still counts. */
+  private yearEnd(report: TaxReport, rate: number): HTMLElement | null {
+    const now = new Date();
+    if (now.getMonth() !== 11 || report.year !== now.getFullYear()) return null;
+    const held = new Map<string, HeldAsset>();
+    for (const token of this.hooks.held?.() ?? []) {
+      if (!token.usd || !yearCounts(token)) continue;
+      const asset = assetOf(token.chainId, { token: token.token ?? 'native', symbol: token.symbol });
+      const line = held.get(asset) ?? { asset, amount: 0, euros: 0 };
+      line.amount += token.amount;
+      line.euros += token.usd / rate;
+      held.set(asset, line);
+    }
+    const lines = losses(this.open() ?? new Map(), [...held.values()], now.getTime());
+    if (!lines.length) return null;
+    const year = report.year;
+    return h(
+      'div',
+      { class: 'tax-open tax-year-end' },
+      h('strong', {}, `Im Minus: zählt bei einem Verkauf bis 31.12.${year}`),
+      ...lines.slice(0, 12).map(({ asset, amount, loss }) => h('div', { class: 'tax-loss' }, h('span', {}, `${num(amount, 6)} ${asset}`), h('strong', { class: 'down' }, `−${euros(loss)}`))),
+      h(
+        'p',
+        { class: 'small' },
+        report.shortGain >= FREE_SALES_EUR
+          ? `Ein Verlust wird von deinen Gewinnen abgezogen (${year} bisher ${euros(report.shortGain)}, bis ein Jahr gehalten).`
+          : report.shortGain > 0
+            ? `Deine Gewinne ${year} (${euros(report.shortGain)}) liegen unter der Freigrenze: Der Verlust hilft dieses Jahr nicht. Angegeben zählt er für spätere Jahre.`
+            : `${year} hast du bisher keinen Gewinn, von dem er abgezogen würde. Angegeben zählt der Verlust für spätere Jahre.`,
+      ),
+      h('p', { class: 'small muted' }, 'Nur ein Hinweis, die App verkauft nichts von selbst. Kaufst du danach wieder, beginnt das Jahr neu; für Käufe ab 2027 könnte die Jahresfrist wegfallen (Entwurf, nicht beschlossen).'),
+    );
+  }
 
   private get settings(): TaxSettings {
     try {
@@ -89,6 +190,7 @@ export class TaxView {
   }
 
   private save(settings: TaxSettings): void {
+    this.lots = undefined;
     this.hooks.storage.set(TAX_KEY, JSON.stringify(settings));
     this.hooks.changed();
   }
@@ -155,6 +257,7 @@ export class TaxView {
         { class: 'small tax-limits' },
         `Freigrenzen in Deutschland: Gewinne aus Verkäufen unter ${num(FREE_SALES_EUR, 0)} € im Jahr (${salesOver ? 'überschritten' : 'nicht erreicht'}), Erträge bis ${num(FREE_INCOME_EUR, 0)} € (${incomeOver ? 'überschritten' : 'nicht überschritten'}). Sie gelten für alles zusammen, auch außerhalb der App.`,
       ),
+      this.yearEnd(report, rate),
       this.openPoints(report, year, rate),
       this.explained(),
       h('p', { class: 'small tax-disclaimer' }, icon('info'), 'Eine Rechenhilfe, keine Steuerberatung. Wie Positionen in Pools besteuert werden, ist nicht abschließend geklärt: Zeig die Tabelle deinem Steuerberater.'),
@@ -237,6 +340,7 @@ export class TaxView {
       h('p', { class: 'small muted' }, 'Positionen vorsichtig: Einzahlen verkauft beide Token zum Kurs dieses Moments, Entnehmen kauft sie neu. Was über das Eingezahlte hinaus zurückkommt, ist Gewinn.'),
       h('p', { class: 'small muted' }, 'Erträge zählen mit ihrem Wert am Tag, an dem sie kamen, und haben ab dann diesen Kaufpreis. Dollar-Token ohne bekannten Kauf haben einen Dollar gekostet. Netzwerkgebühren stehen für sich und sind nirgends abgezogen.'),
       h('p', { class: 'small muted' }, 'Aufgezeichnet wird seit Version 1.64.0. Nicht dabei: Trades auf Hyperliquid, Käufe an Börsen, Einzahlungen von außen.'),
+      h('p', { class: 'small muted' }, 'Token auf Fonds und Aktien rechnet die Übersicht wie Coins. Wahrscheinlich gelten sie als Wertpapiere: Dann ist ein Gewinn auch nach einem Jahr nicht steuerfrei. Frag dazu deinen Steuerberater.'),
     );
   }
 

@@ -367,7 +367,7 @@ export function parseMerklPools(raw: unknown): FinderPool[] {
     if (!tokens || tvl === undefined || tvl <= 0 || apr === undefined || apr <= 0) continue;
     const end = finite(item.latestCampaignEnd);
     const name = typeof item.name === 'string' ? item.name : '';
-    const merkl: MerklRewards = { apr, dailyUsd: finite(item.dailyRewards), endsAt: end !== undefined ? end * 1000 : undefined, symbols: rewardSymbols(item) };
+    const merkl: MerklRewards = { apr, dailyUsd: finite(item.dailyRewards), endsAt: end !== undefined && Number.isFinite(end * 1000) ? end * 1000 : undefined, symbols: rewardSymbols(item) };
     const pool = sourceEntry({
       source: 'merkl',
       chainId,

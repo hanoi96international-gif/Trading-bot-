@@ -857,7 +857,8 @@ export function parseRaydiumPools(json: unknown): SolanaPoolOffer[] {
     const kept = (Number(entry.config?.protocolFeeRate) + Number(entry.config?.fundFeeRate)) / 1_000_000;
     const share = kept >= 0 && kept < 1 ? 1 - kept : LP_FEE_SHARE.raydium;
     const feeApr = Number(entry.day?.feeApr ?? entry.day?.apr);
-    const rewardApr = Math.max(0, Number(entry.day?.apr) - feeApr) || 0;
+    const more = Math.max(0, Number(entry.day?.apr) - feeApr);
+    const rewardApr = Number.isFinite(more) ? more : 0;
     const volumeFee = Number(entry.day?.volumeFee);
     const [feeRate, tvlUsd] = [Math.round(Number(entry.feeRate ?? 0) * 1_000_000), Number(entry.tvl ?? 0)];
     if (!Number.isFinite(feeRate) || !Number.isFinite(tvlUsd)) continue;
