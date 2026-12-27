@@ -35,6 +35,7 @@ import { KEYS, TestWallet, createPool, deploy, deployAero } from './deploy.ts';
 import qrcode from 'qrcode-generator';
 import { tmpdir } from 'node:os';
 import { unpackKeys } from '../src/app/vault-secret.ts';
+import { fundAddresses } from '../src/fund-tokens.ts';
 import { decodeBase58, decodeBase64, encodeBase58, encodeBase64, u64Bytes } from '../src/solana/base.ts';
 import { exportPrivateKey, newSolanaKeypair, solanaFromMnemonic } from '../src/solana/keys.ts';
 import {
@@ -5177,9 +5178,13 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
     // (the market's price of the tokens in the pools on screen is asked as well, src/market-price.ts: once each)
     const alone = apiCalls.slice(callsBefore).flatMap((call) => /^https:\/\/api\.dexscreener\.com\/token-pairs\/v1\/robinhood\/(0x[0-9a-f]{40})$/i.exec(call.url)?.[1]?.toLowerCase() ?? []);
     const unsure = ['0x05a3d1cd21d0c88145e82600e62e7e496e0f222b', '0x284358abc07f9359f19f4b5b4ac91901be2597ba']; // AMC, RGTI
-    const others = alone.filter((token) => !unsure.includes(token));
-    assert.ok(unsure.every((token) => alone.includes(token)) && alone.length - others.length <= 4, `AMC und RGTI einzeln gefragt: ${alone.join(', ')}`);
-    assert.ok(new Set(others).size === others.length && others.length <= 6, `sonst nur die Token der Pools auf dem Bildschirm: ${others.join(', ')}`);
+    // (and the pools of a fund whose row is open, src/app/pool-lookup.ts: once more each; here every row opens by itself)
+    const open = (token: string) => fundAddresses().has(`4663:${token}`);
+    const others = alone.filter((token) => !unsure.includes(token) && !open(token));
+    const often = (token: string) => alone.filter((entry) => entry === token).length;
+    assert.ok(unsure.every((token) => alone.includes(token) && often(token) <= 3), `AMC und RGTI einzeln gefragt: ${alone.join(', ')}`);
+    assert.ok(alone.filter((token) => !unsure.includes(token)).every((token) => often(token) <= (open(token) ? 2 : 1)), `nichts doppelt: ${alone.join(', ')}`);
+    assert.ok(others.length <= 6, `sonst nur die Token der Pools auf dem Bildschirm: ${others.join(', ')}`);
   }
   ok('Aktien: Kurs und Liquidität von DexScreener und Jupiter, nur echte Pools zählen (AMC, RGTI), neuer Token von Coinbase selbst gefunden, Aktien und vorbörsliche Firmen auf Hyperliquid');
 
@@ -5237,15 +5242,18 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
   }
   ok('ETFs & Aktien: Märkte auf Hyperliquid (Perps von XYZ, EntropyIO, Paragon und Hyperliquid, Token auf HyperCore mit Warnung), Gruppe und Suche des Reiters, XAUt0 auf HyperEVM im Katalog');
 
-  // "Pools": the pool finder with the token's address; GeckoTerminal's pool of PAXG is in it, as precious metal
+  // "Pools": the pool finder with the token's pools on all its chains; GeckoTerminal's pool of PAXG is in it, as precious metal
   await paxGold.getByRole('button', { name: 'Pools mit PAXG', exact: true }).click();
   await page.locator('section.pool-finder').waitFor();
-  assert.equal(await page.getByLabel('Pools suchen').inputValue(), PAXG_ETH);
+  assert.equal(await page.getByLabel('Pools suchen').inputValue(), '');
+  const onlyPaxg = page.locator('section.pool-finder').getByRole('button', { name: /mit PAXG/ });
+  await onlyPaxg.waitFor();
   const goldPool = page.locator('ol.pool-list > li.pool', { hasText: 'PAXG/XAUt' });
   await goldPool.waitFor();
   assert.ok((await goldPool.innerText()).includes('Gold/Gold'));
-  await page.getByLabel('Pools suchen').fill('');
-  await page.getByLabel('Pools suchen').press('Enter');
+  assert.ok((await page.locator('ol.pool-list > li.pool').allInnerTexts()).every((text) => text.includes('PAXG')), 'nur Pools mit PAXG');
+  await onlyPaxg.click();
+  await onlyPaxg.waitFor({ state: 'detached' });
   await poolGroups.getByRole('button', { name: 'Edelmetalle', exact: true }).click();
   await until('Gruppe Edelmetalle', async () => (await page.locator('ol.pool-list > li.pool').count()) >= 1);
   assert.ok((await page.locator('ol.pool-list').innerText()).includes('PAXG/XAUt'));

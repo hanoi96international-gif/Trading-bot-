@@ -1,7 +1,7 @@
 // What was traded in a pool in the 24 hours up to now, from DexScreener (one call for up to 30 pools of a chain; 300 a
 // minute are free). The pool finder checks its lists with it (src/pool-check.ts): theirs are up to a day old. The same
 // from GeckoTerminal for Raydium, whose own statistics and DexScreener miss a part of the trades.
-import type { LiveTrading } from '../pool-check.ts';
+import { type LiveTrading, paceOf } from '../pool-check.ts';
 import { DEXSCREENER_API, DEXSCREENER_CHAINS, GECKO_API } from '../pool-sources.ts';
 import type { ApiRequest } from './device.ts';
 import type { HttpResponse } from './platform.ts';
@@ -32,7 +32,7 @@ export function parseLiveTrading(raw: unknown): Map<string, LiveTrading> {
     const tvlUsd = amount(pair.liquidity?.usd);
     // (left out by DexScreener when nobody traded)
     const hourUsd = amount(pair.volume?.h1) ?? (day > 0 ? 0 : undefined);
-    out.set(pair.pairAddress.toLowerCase(), { volumeUsd1d: day, recent: day > 0 ? (hours * 4) / day : 0, ...(hourUsd !== undefined ? { hourUsd } : {}), ...(tvlUsd ? { tvlUsd } : {}) });
+    out.set(pair.pairAddress.toLowerCase(), { volumeUsd1d: day, recent: paceOf(hours, day), ...(hourUsd !== undefined ? { hourUsd } : {}), ...(tvlUsd ? { tvlUsd } : {}) });
   }
   return out;
 }
@@ -47,7 +47,7 @@ export function parseGeckoTrading(raw: unknown): Map<string, LiveTrading> {
     const number = (value: unknown) => (typeof value === 'string' && value !== '' ? amount(Number(value)) : undefined);
     const day = number(attributes?.volume_usd?.h24);
     if (typeof attributes?.address !== 'string' || day === undefined) continue;
-    out.set(attributes.address.toLowerCase(), { volumeUsd1d: day, recent: day > 0 ? ((number(attributes.volume_usd?.h6) ?? 0) * 4) / day : 0 });
+    out.set(attributes.address.toLowerCase(), { volumeUsd1d: day, recent: paceOf(number(attributes.volume_usd?.h6) ?? 0, day) });
   }
   return out;
 }

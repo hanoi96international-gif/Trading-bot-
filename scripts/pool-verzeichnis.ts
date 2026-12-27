@@ -231,7 +231,7 @@ async function searchLogs(): Promise<void> {
         }
         if (reach.done || (before && before.low === reach.low && before.high === reach.high)) break;
       }
-      searched.push(`${chainId} ${state.reach![chainId]!.done ? 'alles' : `ab Block ${state.reach![chainId]!.low}`}`);
+      searched.push(`${chainId} ${state.reach![chainId]!.done ? 'so weit der Knoten zurückreicht' : `ab Block ${state.reach![chainId]!.low}`}`);
     } catch (error) {
       say(`Logs auf ${chainId}: ${(error as Error).message.slice(0, 120)}`);
     }

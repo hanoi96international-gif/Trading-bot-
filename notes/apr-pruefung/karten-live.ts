@@ -58,8 +58,9 @@ for (const pool of first.values()) {
   }
   const gauge = reader.gauge(pool);
   const ranges = gauge ? [0.5, 3.5].map((width) => n(rangeApr(gauge, width, 1000, false))).join(' / ') : '–';
+  const staked = gauge?.rewardsUsdYear ? ` | gestakt ${[0.5, 3.5].map((width) => n(rangeApr(gauge, width, 1000, true))).join(' / ')}` : '';
   const state = !now.check ? 'gleich ' : now.check.emptied ? 'LEER   ' : 'geprüft';
-  console.log(`${state} ${name} TVL ${n(pool.tvlUsd)}${now.check ? ` → ${n(now.tvlUsd)}` : ''} | Vol ${n(pool.volumeUsd1d)}${now.check ? ` → ${n(now.volumeUsd1d)}` : ''} | APR ${n(pool.apy)}${now.check ? ` → ${n(now.apy)}` : ''} | ±0,5/±3,5 %: ${ranges}`);
+  console.log(`${state} ${name} TVL ${n(pool.tvlUsd)}${now.check ? ` → ${n(now.tvlUsd)}` : ''} | Vol ${n(pool.volumeUsd1d)}${now.check ? ` → ${n(now.volumeUsd1d)}` : ''} | APR ${n(pool.apy)}${now.check ? ` → ${n(now.apy)}` : ''} | ±0,5/±3,5 %: ${ranges}${staked}`);
 }
 console.log(`${first.size} Karten in ${Math.round((Date.now() - started) / 1000)} s, Fehler ${errors.size}`);
 process.exit(0);

@@ -7,6 +7,7 @@ import { RwaMarket } from '../src/app/rwa-market.ts';
 import type { AppPlatform } from '../src/app/device.ts';
 import { type FinderPool, rankPools } from '../src/pools.ts';
 import { venueName } from '../src/pool-numbers.ts';
+import { mergePools } from '../src/pool-sources.ts';
 import { keyOfListed } from './pool-directory-helpers.ts';
 
 const USDG = '0xe343167631d89b6ffc58b88d6b7fb0228795491d';
@@ -39,6 +40,18 @@ test('directory: what is written is read again, with everything of a pool', () =
   assert.deepEqual(read.pools, [pools[1], pools[0]]);
   assert.deepEqual(read.solana, solana);
   assert.deepEqual(read.others, others);
+});
+
+test('directory: a DEX\'s fee pool goes with the entry of the fee pool, not with the one with the farm', () => {
+  const HYPE = '0x5555555555555555555555555555555555555555';
+  const USDC = '0xb88339cb7199b77e23db6e890353e22632ba630f';
+  const listed = pool({ chainId: '999', dex: 'kittenswap', fee: 1_000, share: 0.5, tokens: [HYPE, USDC], symbols: ['WHYPE', 'USDC'], tvlUsd: 1_070_000, feePool: true });
+  const [read] = readDirectory(JSON.parse(JSON.stringify(packDirectory({ at: 1, pools: [listed], others: [], solana: [] })))).pools;
+  assert.equal(read!.feePool, true);
+  const entry = directoryEntry(read!)!;
+  const llama = (id: string, tvlUsd: number, feePool?: boolean): FinderPool => ({ ...entry, id, address: undefined, sources: ['defillama'], tvlUsd, feePool });
+  const merged = mergePools([llama('farm', 207_000), llama('fees', 1_068_000, true)], [[entry]]);
+  assert.deepEqual(merged.map((one) => [one.id, one.address]), [['farm', undefined], ['fees', POOL]]);
 });
 
 test('directory: entries that make no sense are left out, another file is refused', () => {
@@ -155,5 +168,5 @@ test('finder: all pools of a fund on every chain it is on, by its addresses', ()
 });
 
 test('DexScreener names of a DEX: its kind behind it, a factory address is no name', () => {
-  assert.deepEqual([venueName('uniswap', ['v2']), venueName('metric'), venueName('meteora', ['DLMM']), venueName('0x00a38533c68327abe0cc265436e036066e2d6b38')], ['Uniswap V2', 'Metric', 'Meteora DLMM', 'DEX ohne Namen']);
+  assert.deepEqual([venueName('uniswap', ['v2']), venueName('metric'), venueName('aerodrome'), venueName('meteora', ['DLMM']), venueName('0x00a38533c68327abe0cc265436e036066e2d6b38')], ['Uniswap V2', 'Metric', 'Aerodrome (alt)', 'Meteora DLMM', 'DEX ohne Namen']);
 });

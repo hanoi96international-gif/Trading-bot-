@@ -12,8 +12,9 @@ import type { Pair } from './dexscreener-alle.ts';
 const [pairFile, chainId = '57073', least = '5000', spanText = '10000'] = process.argv.slice(2);
 const GECKO: Record<string, string> = { '57073': 'ink', '8453': 'base', '4663': 'robinhood', '56': 'bsc', '1': 'eth' };
 const { pairs } = JSON.parse(readFileSync(pairFile!, 'utf8')) as { pairs: (Pair & { priceUsd?: number })[] };
-const own = pairs.filter((pair) => pair.chainId === chainId && pair.tvl >= Number(least) && pair.dexId === 'uniswap' && pair.labels[0] !== 'v2').sort((a, b) => b.tvl - a.tvl).slice(0, 60);
-const url = rpcUrlOf(settings, chainId);
+let own = pairs.filter((pair) => pair.chainId === chainId && pair.tvl >= Number(least) && pair.dexId === 'uniswap' && pair.labels[0] !== 'v2').sort((a, b) => b.tvl - a.tvl).slice(0, 60);
+// RPC=<url>: another node than the app's (Base: its own refuses the logs of a day at once), AT_ONCE: calls in parallel
+const url = process.env.RPC ?? rpcUrlOf(settings, chainId);
 async function rpc<T>(method: string, params: unknown[]): Promise<T> {
   for (let round = 0; ; round++) {
     const answer = await post(url, JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), 40_000).catch((error: Error) => ({ status: 0, body: error.message }));
@@ -31,14 +32,16 @@ for (let i = 0; i < 5 && Math.abs(from.at - (head.at - 86_400)) > 30; i++) from 
 const V3 = topicOf('Swap(address,address,int256,int256,uint160,uint128,int24)');
 const V4 = topicOf('Swap(bytes32,address,int128,int128,uint160,uint128,int24,uint24)');
 const manager = dexContracts('uniswap-v4', chainId)!.poolManager!;
-const v3 = own.filter((pair) => pair.address.length === 42);
+// (some nodes allow 10 addresses a call)
+const v3 = own.filter((pair) => pair.address.length === 42).slice(0, Number(process.env.V3_POOLS ?? 60));
 const v4 = own.filter((pair) => pair.address.length === 66);
+own = [...v3, ...v4];
 type Log = { address: string; topics: string[]; data: string; transactionHash: string; blockNumber: string };
 const span = Number(spanText);
 const starts: number[] = [];
 for (let at = from.n; at <= head.n; at += span) starts.push(at);
 const logs: Log[] = [];
-await Promise.all(Array.from({ length: 8 }, async () => {
+await Promise.all(Array.from({ length: Number(process.env.AT_ONCE ?? 8) }, async () => {
   for (let at = starts.shift(); at !== undefined; at = starts.shift()) {
     const range = { fromBlock: hex(at), toBlock: hex(Math.min(at + span - 1, head.n)) };
     const [a, b] = await Promise.all([

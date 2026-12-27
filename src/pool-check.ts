@@ -8,6 +8,9 @@ import type { DexId } from './dexes.ts';
 import { lpShare } from './pool-sources.ts';
 import { type FinderPool, MIN_TVL_USD, SAME_TVL, feesPerDay } from './pools.ts';
 
+/** The last six hours' trades as a pace against the whole day (1: as busy as the day; the day holds them, so 4 at most). */
+export const paceOf = (sixHoursUsd: number, dayUsd: number): number => (dayUsd > 0 ? Math.min(4, (Math.min(sixHoursUsd, dayUsd) / dayUsd) * 4) : 0);
+
 /** What was traded in a pool in the 24 hours up to now. */
 export interface LiveTrading {
   volumeUsd1d?: number;

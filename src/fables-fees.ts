@@ -5,7 +5,7 @@
 // liquidity from Uniswap V4's StateView.
 import { Contract, type Provider, id as topicOf } from 'ethers';
 import { ERC20_ABI, V4_STATE_VIEW_ABI } from './abis.ts';
-import { FABLES_CHAIN_ID, fablesPoolUrl, type FablesPool } from './fables.ts';
+import { FABLES_CHAIN_ID, FABLES_HOOKS, fablesPoolUrl, type FablesPool } from './fables.ts';
 import { type PoolDepth, poolDepthGauge } from './gauge-pools.ts';
 import { DEXSCREENER_API, sourceEntry } from './pool-sources.ts';
 import { type FinderPool, type GaugeAprs, samePair } from './pools.ts';
@@ -187,10 +187,11 @@ export async function readFablesFees(
 
 /**
  * The finder's list with the fees: DefiLlama's entry of a pair (its FABLES) also gets the row "Ohne Staken", volume and
- * page; a pool DefiLlama does not list comes in with its fees alone.
+ * page; a pool DefiLlama does not list comes in with its fees alone. Fables' pools are Uniswap V4 pools with a hook of
+ * its own, and other sources name them as such: that second entry of the same pool goes.
  */
 export function withFablesFees(pools: readonly FinderPool[], fees: readonly FablesFees[]): FinderPool[] {
-  if (!fees.length) return [...pools];
+  if (!fees.length) return withoutTwins(pools);
   const left = new Set(fees);
   const out = pools.map((pool) => {
     if (pool.bot !== 'fables') return pool;
@@ -224,5 +225,19 @@ export function withFablesFees(pools: readonly FinderPool[], fees: readonly Fabl
     });
     if (entered) out.push({ ...entered, gauge: own.gauge });
   }
-  return out;
+  return withoutTwins(out);
+}
+
+const HOOKS: ReadonlySet<string> = new Set(FABLES_HOOKS.map((hook) => hook.toLowerCase()));
+/** (without the chain's answer DefiLlama's entries have no address: then the pair and Fables' hook tell) */
+function withoutTwins(pools: readonly FinderPool[]): FinderPool[] {
+  const own = pools.filter((pool) => pool.bot === 'fables');
+  const ids = new Set(own.flatMap(({ address }) => address?.toLowerCase() ?? []));
+  const unnamed = own.filter(({ address }) => !address);
+  return pools.filter(
+    (pool) =>
+      pool.bot !== 'uniswap-v4' ||
+      pool.chainId !== FABLES_CHAIN_ID ||
+      !(ids.has(pool.address?.toLowerCase() ?? '') || (HOOKS.has(pool.hook?.hook.toLowerCase() ?? '') && unnamed.some((entry) => samePair(entry, FABLES_CHAIN_ID, pool.tokens ?? [])))),
+  );
 }

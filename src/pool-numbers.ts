@@ -4,6 +4,7 @@
 import { CHAINS } from './chains.ts';
 import { keyedByTickSpacing } from './dexes.ts';
 import { trustedToken } from './fund-tokens.ts';
+import { paceOf } from './pool-check.ts';
 import type { DirectoryPool } from './pool-directory.ts';
 import type { VerifiedPool } from './pool-verify.ts';
 import { knownWeth } from './prices.ts';
@@ -57,7 +58,7 @@ export function screenedPool(chainId: string, raw: unknown): NamedPool | undefin
       tvlUsd,
       knownUsd: (trustedToken(chainId, base) ? baseUsd : 0) + (trustedToken(chainId, quote) ? tvlUsd - baseUsd : 0),
       volumeUsd1d,
-      ...(volumeUsd1d > 0 ? { recent: (number(pair.volume?.h6) * 4) / volumeUsd1d } : {}),
+      ...(volumeUsd1d > 0 ? { recent: paceOf(number(pair.volume?.h6), volumeUsd1d) } : {}),
       ...(createdAt ? { createdAt } : {}),
       venue: venueName(pair.dexId, pair.labels),
     },
@@ -68,6 +69,8 @@ export function screenedPool(chainId: string, raw: unknown): NamedPool | undefin
 export function venueName(dexId: unknown, labels?: unknown): string {
   const id = String(dexId ?? '');
   if (!id || /^0x/i.test(id)) return 'DEX ohne Namen';
+  // the DEX before it became aero.xyz: its farms are switched off since October 2026 (the app manages the new one)
+  if (/^(aero|velo)drome$/i.test(id)) return `${id[0]!.toUpperCase()}${id.slice(1)} (alt)`;
   const kind = (Array.isArray(labels) ? labels : []).map(String).find((label) => /^(v\d|clmm|dlmm|cpmm)$/i.test(label));
   return `${id[0]!.toUpperCase()}${id.slice(1)}${kind ? ` ${kind.toUpperCase()}` : ''}`.slice(0, 40);
 }
@@ -94,6 +97,7 @@ export function listedPool(pool: VerifiedPool, numbers: PoolNumbers): DirectoryP
     ...(numbers.recent !== undefined ? { recent: numbers.recent } : {}),
     ...(numbers.createdAt !== undefined ? { createdAt: numbers.createdAt } : {}),
     ...(keyedByTickSpacing(pool.dex) && pool.tickSpacing !== undefined ? { tickSpacing: pool.tickSpacing } : {}),
+    ...(pool.feePool ? { feePool: true } : {}),
     ...(pool.hook ? { hook: pool.hook } : {}),
     ...(pool.key ? { key: { fee: pool.key.fee, tickSpacing: pool.key.tickSpacing, hooks: pool.key.hooks } } : {}),
     ...(numbers.gecko ? { gecko: true } : {}),

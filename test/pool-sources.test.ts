@@ -356,6 +356,30 @@ test('Uniswap V4 pools with a hook: the fee of now makes the APR; DefiLlama\'s e
   assert.deepEqual([merged[0]!.id, merged[0]!.address, merged[0]!.hook], ['llama', address, hook]);
 });
 
+test('a Uniswap V4 pool stands in the list once: DefiLlama\'s rounded fee, a hook\'s own fee, two pools of one fee', async () => {
+  const { mergePools, parseDexscreenerPools } = await import('../src/pool-sources.ts');
+  const tokens = ['0x5fc5360d0400a0fd4f2af552add042d716f1d168', '0x0a4be7073bc336e451082502d768e8d644ca780c'] as [string, string];
+  const pool = (digit: string, fee: number, usd: number, hook?: { hook: string; lpPips: number; hookPips: number; totalPips: number }) => {
+    const address = `0x${digit.repeat(64)}`;
+    const answer = {
+      pairs: [{ pairAddress: address, baseToken: { address: tokens[1], symbol: 'B' }, quoteToken: { address: tokens[0], symbol: 'A' }, liquidity: { usd }, volume: { h24: 10_000 } }],
+    };
+    return parseDexscreenerPools(answer, '4663', new Map([[`4663:${address}`, { chainId: '4663', address, dex: 'uniswap-v4' as const, fee, tokens, hook }]]))[0]!;
+  };
+  const llama = (id: string, fee: number, tvlUsd: number) => ({ ...pool('0', fee, tvlUsd), id, address: undefined, sources: ['defillama' as const] });
+  const merged = (list: ReturnType<typeof llama>[], others: ReturnType<typeof pool>[]) => mergePools(list, [others]).map(({ id, address }) => `${id.slice(0, 1)}${address?.slice(2, 3) ?? ''}`);
+  // 0.9987 % is "1.00%" at DefiLlama; 0.89 % is another pool
+  assert.deepEqual(merged([llama('x', 10_000, 198_820), llama('y', 8_900, 99_000)], [pool('1', 9_987, 205_000)]), ['x1', 'y']);
+  // its hook takes another fee by now than the one DefiLlama names: told by its money
+  const hook = { hook: '0x71b971dAbD4c91b3ED84E5e35d6237d5ef8550CC', lpPips: 1_966, hookPips: 0, totalPips: 1_966 };
+  assert.deepEqual(merged([llama('x', 1_300, 85_577)], [pool('1', 1_966, 85_636, hook)]), ['x1']);
+  assert.equal(merged([llama('x', 1_300, 60_000)], [pool('1', 1_966, 85_636, hook)]).length, 2, 'other money: another pool');
+  // two pools of the pair with the same fee: each entry gets the one with its money, in any order
+  const two = [llama('x', 100, 4_600_000), llama('y', 100, 1_467_000)];
+  assert.deepEqual(merged(two, [pool('1', 100, 1_472_000), pool('2', 100, 4_617_000)]), ['x2', 'y1']);
+  assert.deepEqual(merged(two, [pool('2', 100, 4_617_000), pool('1', 100, 1_472_000)]), ['x2', 'y1']);
+});
+
 test('Solana pools of the ETF catalog: DexScreener\'s numbers, the part a token keeps of transfers, nothing twice', async () => {
   const { dexscreenerSolanaUrls, mergePools, parseDexscreenerSolana } = await import('../src/pool-sources.ts');
   const SOL = 'So11111111111111111111111111111111111111112';

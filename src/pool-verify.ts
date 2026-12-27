@@ -22,6 +22,8 @@ export interface VerifiedPool {
   /** The share of it the pool leaves its positions, where the chain names it. */
   share?: number;
   tickSpacing?: number;
+  /** The DEX's fee pool beside the pair's default one (KittenSwap, Thena). */
+  feePool?: boolean;
   /** Token addresses in the pool's order (small letters; Uniswap V4: 0x0 for the native coin). */
   tokens: [string, string];
   /** The hook of a Uniswap V4 pool and what it takes. */
@@ -149,6 +151,7 @@ export class PoolVerifier {
         fee,
         ...(share !== undefined ? { share } : {}),
         ...(keyedByTickSpacing(dex) ? { tickSpacing: spacing } : {}),
+        ...(adapter.feePools && Number(key) === FEE_POOL_KEY ? { feePool: true } : {}),
         tokens: [token0.toLowerCase(), token1.toLowerCase()],
       },
     };

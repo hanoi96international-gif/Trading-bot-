@@ -1003,7 +1003,9 @@ function pairKey(pool: FinderPool): string | undefined {
 /**
  * The DefiLlama entry of a pool a source names by address: same chain, DEX and tokens, and the same fee tier (Aero
  * and Pharaoh: tick spacing, which of the other sources only the chain names; one pool per pair at Algebra). KyberSwap
- * counts Uniswap's protocol fee into a V4 pool's fee, which is at most 0.1 % more than the pool's own.
+ * counts Uniswap's protocol fee into a V4 pool's fee, which is at most 0.1 % more than the pool's own. DefiLlama rounds a
+ * V4 pool's fee to 0.01 %, and what it says of one whose hook changes the fee is another number than the one measured:
+ * such a pool is told by its money alone. Where two pools of a pair have the same fee, the money tells them apart too.
  */
 function matchLlama(candidates: FinderPool[] | undefined, pool: FinderPool): FinderPool | undefined {
   if (!candidates?.length || !pool.bot) return undefined;
@@ -1027,22 +1029,25 @@ function matchLlama(candidates: FinderPool[] | undefined, pool: FinderPool): Fin
   }
   if (pool.fee === undefined || pool.bot === 'aero' || pool.bot === 'pharaoh-v3' || pool.bot === 'ramses-v3') return undefined;
   if (pool.bot === 'uniswap-v4') {
+    const rounded = Math.round(pool.fee / 100) * 100;
     let best: FinderPool | undefined;
     for (const candidate of candidates) {
-      if (candidate.fee === undefined || candidate.fee > pool.fee || pool.fee > candidate.fee + 1000) continue;
+      if (candidate.fee === undefined || (candidate.fee !== rounded && (candidate.fee > pool.fee || pool.fee > candidate.fee + 1000))) continue;
       // DefiLlama does not say which of its pools have a hook: beside one without, it is told by its money
       if (pool.hook && (candidate.fee !== pool.fee || !sameMoney(candidate, pool))) continue;
-      if (!best || candidate.fee > best.fee!) best = candidate;
+      if (!best || candidate.fee > best.fee! || (candidate.fee === best.fee && apart(candidate, pool) < apart(best, pool))) best = candidate;
     }
-    return best;
+    if (best || !pool.hook) return best;
+    const near = candidates.filter((candidate) => apart(candidate, pool) <= Math.log(1.05));
+    return near.sort((a, b) => apart(a, pool) - apart(b, pool))[0];
   }
   return candidates.find((candidate) => candidate.fee === pool.fee);
 }
 
+/** How far the TVL of two entries is apart (0: the same; the logarithm of how many times). */
+const apart = (a: FinderPool, b: FinderPool): number => (a.tvlUsd > 0 && b.tvlUsd > 0 ? Math.abs(Math.log(a.tvlUsd / b.tvlUsd)) : Infinity);
 /** Two sources count about the same TVL (at most half as much again). */
-function sameMoney(a: FinderPool, b: FinderPool): boolean {
-  return a.tvlUsd > 0 && b.tvlUsd > 0 && Math.abs(Math.log(a.tvlUsd / b.tvlUsd)) <= Math.log(1.5);
-}
+const sameMoney = (a: FinderPool, b: FinderPool): boolean => apart(a, b) <= Math.log(1.5);
 
 /**
  * DefiLlama's numbers of a pool the app read from the chain, where the chain says otherwise. Its rewards: they are the
@@ -1122,6 +1127,7 @@ function enrich(target: FinderPool, other: FinderPool): void {
   target.volumeUsd7d ??= other.volumeUsd7d;
   target.createdAt ??= other.createdAt;
   target.tickSpacing ??= other.tickSpacing;
+  if (other.feePool) target.feePool = true;
   target.gauge ??= other.gauge;
   // a pool read from the chain without its fees (PancakeSwap's CAKE farms): the other source's fees of the last day
   // over the chain's TVL (the same money the CAKE APR is counted on), else its fee APR
@@ -1172,9 +1178,9 @@ export function mergePools(llama: readonly FinderPool[], others: readonly Finder
       let target = key ? byAddress.get(key) : undefined;
       if (!target) {
         const pair = pairKey(pool);
-        const llamaPool = pair ? matchLlama(byPair.get(pair), pool) : undefined;
         // a DefiLlama entry stands for one pool: the first address that matches it
-        if (llamaPool && (llamaPool.address === undefined || llamaPool.address === pool.address)) target = llamaPool;
+        const free = pair ? byPair.get(pair)?.filter(({ address }) => address === undefined || address === pool.address) : undefined;
+        target = matchLlama(free, pool);
       }
       if (target) {
         enrich(target, pool);

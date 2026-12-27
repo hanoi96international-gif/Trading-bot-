@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AbiCoder, id } from 'ethers';
 import { FABLES_LP_SHARE, fablesFees, meanSwapFees, parseScreenedPools, withFablesFees } from '../src/fables-fees.ts';
+import { FABLES_HOOKS } from '../src/fables.ts';
 import { finderPools, rangeApr } from '../src/pools.ts';
 
 const SWAP = id('Swap(bytes32,address,int128,int128,uint160,uint128,int24,uint24)');
@@ -82,4 +83,13 @@ test('fees of a day and the APR by range, less the claim fee; the finder shows t
   assert.deepEqual(added!.sources, ['chain']);
   assert.ok(Math.abs(added!.apy - (90 / 40_000) * 36_500) < 1e-9);
   assert.equal(added!.url, `https://www.fables.fi/deposit/${OTHER}`);
+  // other sources name Fables' pools as what they are, Uniswap V4 with a hook: not a second time in the list
+  const v4 = (address: string, tokens: [string, string], hook?: string) => ({
+    ...known!, id: address, bot: 'uniswap-v4' as const, address, tokens, gauge: undefined, hook: hook ? { hook, lpPips: 1_000, hookPips: 0, totalPips: 1_000 } : undefined,
+  });
+  const NEXT = `0x${'77'.repeat(32)}`;
+  const twins = [v4(POOL, [USDG, NVDA], FABLES_HOOKS[0]), v4(OTHER, other.tokens, FABLES_HOOKS[0]), v4(NEXT, [USDG, NVDA])];
+  assert.deepEqual(withFablesFees([...llama, ...twins], [fees, other]).map((pool) => pool.address), [POOL, NEXT, OTHER]);
+  // (the chain silent: DefiLlama's entry has no address, the hook and the pair tell)
+  assert.deepEqual(withFablesFees([...llama, ...twins], []).map((pool) => pool.id), ['f1', OTHER, NEXT]);
 });

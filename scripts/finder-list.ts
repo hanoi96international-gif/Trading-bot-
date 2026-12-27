@@ -5,6 +5,7 @@ import { ChainPools, gaugeTargets } from '../src/app/chain-pools.ts';
 import { DexPages } from '../src/app/dex-pages.ts';
 import { FablesPools } from '../src/app/fables-pools.ts';
 import { PoolFinder, type PoolFinderState } from '../src/app/pool-finder.ts';
+import type { PoolListing } from '../src/app/pool-listing.ts';
 import { RwaMarket } from '../src/app/rwa-market.ts';
 import { DEFAULT_CONTRACTS, defaultSettings, knownChainIds, rpcFallbacksOf, rpcUrlOf } from '../src/app/settings.ts';
 import { WalletHome, pastNodes } from '../src/app/wallet-home.ts';
@@ -40,8 +41,8 @@ export const wallet = new WalletHome({ engine: () => undefined, settings, contra
 export const providerOf = (chainId: string) => new PostRpcProvider(rpcUrlOf(settings, chainId), post as never, BigInt(chainId), { fallbacks: rpcFallbacksOf(settings, chainId) });
 export const usdOf = async (chainId: string, token: string) => (await wallet.oracle(chainId))?.usd(token);
 
-/** Reads all sources and waits for the pages that come later (about 90 s: GeckoTerminal's pages pause). */
-export async function finderList(longestMs = 200_000): Promise<PoolFinderState> {
+/** `listing`: the pool directory, as in the app (the program that makes it does without). Reads all sources and waits for the pages that come later (about 90 s: GeckoTerminal's pages pause). */
+export async function finderList(longestMs = 200_000, listing?: PoolListing): Promise<PoolFinderState> {
   const started = Date.now();
   const v4 = new Map<string, UniswapV4>();
   const v4Pool = async (chainId: string, poolId: string): Promise<V4PoolInfo> => {
@@ -55,7 +56,7 @@ export async function finderList(longestMs = 200_000): Promise<PoolFinderState> 
     return hook && hook.totalPips <= MAX_HOOK_SWAP_COST_PIPS ? { ...key, hook } : key;
   };
   const quiet = () => undefined;
-  const rwa = new RwaMarket(platform, quiet, undefined, undefined, undefined, v4Pool);
+  const rwa = new RwaMarket(platform, quiet, undefined, undefined, undefined, v4Pool, listing);
   const pages = new DexPages(platform, v4Pool);
   const fables = new FablesPools(
     platform,
@@ -64,7 +65,7 @@ export async function finderList(longestMs = 200_000): Promise<PoolFinderState> 
     knownWeth(FABLES_CHAIN_ID),
   );
   const chain = new ChainPools(() => gaugeTargets(settings, contracts), providerOf, usdOf, pastNodes(settings, post));
-  const finder = new PoolFinder(platform, quiet, rwa, chain, v4Pool, pages, fables);
+  const finder = new PoolFinder(platform, quiet, rwa, chain, v4Pool, pages, fables, undefined, listing);
   await finder.refresh();
   // the pages of the DEXes DefiLlama does not list come later
   let count = -1;

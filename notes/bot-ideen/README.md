@@ -244,7 +244,8 @@ gleich viel wie feste Anteile (2,41- gegen 2,40-fach), hält aber die Anteile oh
 Der Sparplan und die Kauf-Order lassen ihr Geld im Wallet liegen, der Zins-Optimierer parkt es, holt es aber nicht zurück, wenn der Sparplan kaufen will. `warten.py`: Vaults
 ohne Sperre im 30-Tage-Schnitt auf Base 4,4 bis 5,0 % (Morpho, 40 bis 400 Mio. $), Arbitrum 4,8 %, Solana 3,8 bis 4,0 % (Jupiter Lend), Avalanche 3,1 %, BNB Chain und Polygon 1,7 bis 3,0 %.
 Beispiel: 2.600 $ für ein Jahr zu 50 $ je Woche warten im Schnitt mit 1.300 $, das sind auf Base rund 58 $ im Jahr; 52-mal abheben kostet dort zusammen etwa 1 bis 2 $ Gas.
-Kein neuer Bot, sondern ein Schalter an Sparplan und Kauf-Order („Rest im Vault parken“).
+Kein neuer Bot, sondern ein Schalter an Sparplan und Kauf-Order („Rest im Vault parken“). **Gebaut in 2.3.0** („Geld arbeitet bis zum Kauf“, `park.ts`): Der Bot holt so viel auf einmal, wie Gas und
+entgangener Zins es günstig machen, und lässt das Geld liegen, wo beides zusammen mehr kostet als der Zins bringt (etwa kleine Beträge auf Ethereum).
 
 ## 21. Steuer-Wächter (Deutschland): sinnvoll, aber die Rechtslage ist im Fluss (26.12.2026)
 
@@ -261,7 +262,7 @@ LINK 22, AAVE 30. Etwas wert ist das nur, wenn im selben Jahr (oder später) Gew
 **Recht:** Nach § 23 EStG sind Gewinne nach einem Jahr heute steuerfrei. Ein Entwurf des Finanzministeriums vom 30.09.2026 will das für Coins ändern, die ab dem 01.01.2027 gekauft werden (25 % wie bei Aktien,
 Älteres bliebe wie bisher). Er war Mitte Dezember 2026 nicht im Kabinett; die Quellen widersprechen sich beim Stand (nur Suchergebnisse gelesen, die Seiten selbst sind in der Sandbox gesperrt). Kommt er so,
 verlöre ein Rückkauf im neuen Jahr den Schutz der alten Coins: Ein Bot, der von selbst verkauft und zurückkauft, wäre dann schädlich. Deshalb höchstens ein **Hinweis**: „in 12 Tagen steuerfrei“ vor einem
-Verkauf und im Dezember die Liste der Teilkäufe im Minus.
+Verkauf und im Dezember die Liste der Teilkäufe im Minus. **Beides gebaut in 2.3.0** (`tax-hint.ts`), nur als Hinweis; Fonds- und Aktien-Token bleiben außen vor, weil dort die Jahresfrist nicht gilt.
 
 ## 22. Rotation zwischen BTC, ETH, Gold und Dollar: nicht bauen (26.12.2026)
 

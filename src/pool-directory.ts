@@ -48,6 +48,8 @@ export interface DirectoryPool {
   weekUsd?: number;
   createdAt?: number;
   tickSpacing?: number;
+  /** The DEX's fee pool beside the pair's default one (KittenSwap, Thena). */
+  feePool?: boolean;
   hook?: HookFee;
   key?: ListedKey;
   /** The numbers are GeckoTerminal's (DexScreener does not know the chain). */
@@ -90,6 +92,8 @@ interface More {
   h?: [string, number, number, number];
   k?: [number, number, string];
   g?: 1;
+  /** The DEX's fee pool beside the pair's default one. */
+  f?: 1;
 }
 /** DEX, address, the two tokens (their place in the chain's list), fee, TVL, volume, more. */
 type Row = [string, string, number, number, number, number, number, More?];
@@ -133,6 +137,7 @@ export function packDirectory(directory: PoolDirectory): Packed {
       ...(pool.hook ? { h: [pool.hook.hook, pool.hook.lpPips, pool.hook.hookPips, pool.hook.totalPips] as [string, number, number, number] } : {}),
       ...(pool.key ? { k: [pool.key.fee, pool.key.tickSpacing, pool.key.hooks] as [number, number, string] } : {}),
       ...(pool.gecko ? { g: 1 as const } : {}),
+      ...(pool.feePool ? { f: 1 as const } : {}),
     };
     chain.p.push([pool.dex, pool.address, place(0), place(1), pool.fee, Math.round(pool.tvlUsd), Math.round(pool.volumeUsd1d), ...(Object.keys(more).length ? [more] : [])] as Row);
   }
@@ -200,7 +205,7 @@ function readRow(chainId: string, tokens: readonly unknown[], [name, address, at
   const own = tokenPair(tokens, [at0, at1]);
   if (!own) return undefined;
   if (!count(fee) || fee > MAX_FEE || !count(tvlUsd) || !count(volumeUsd1d)) return undefined;
-  const { s, r, w, c, t, h, k, g } = (typeof more === 'object' && more) || {};
+  const { s, r, w, c, t, h, k, g, f } = (typeof more === 'object' && more) || {};
   if (h && !(ADDRESS.test(String(h[0]).toLowerCase()) && h.slice(1).every(count))) return undefined;
   if (k && !(number(k[0]) && number(k[1]) && ADDRESS.test(String(k[2]).toLowerCase()))) return undefined;
   return {
@@ -220,6 +225,7 @@ function readRow(chainId: string, tokens: readonly unknown[], [name, address, at
     ...(h ? { hook: { hook: h[0], lpPips: h[1], hookPips: h[2], totalPips: h[3] } } : {}),
     ...(k ? { key: { fee: k[0], tickSpacing: k[1], hooks: k[2] } } : {}),
     ...(g ? { gecko: true } : {}),
+    ...(f ? { feePool: true } : {}),
   };
 }
 
@@ -253,6 +259,7 @@ export function directoryEntry(pool: DirectoryPool): FinderPool | undefined {
     url,
   });
   if (entry && pool.tickSpacing !== undefined && keyedByTickSpacing(pool.dex)) entry.tickSpacing = pool.tickSpacing;
+  if (entry && pool.feePool) entry.feePool = true;
   // (the fees are reckoned with it already: pool-check.ts must not take it off again)
   if (entry && pool.share !== undefined) entry.lpShare = pool.share;
   return entry;
