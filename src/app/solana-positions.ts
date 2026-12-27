@@ -954,6 +954,9 @@ export interface SolanaPoolHint {
   address?: string;
 }
 
+/** Earnings without their clock, which goes on with every look (Earnings.valueTime, at). */
+const withoutClock = (value: unknown): unknown => (value && typeof value === 'object' && 'valueTime' in value ? { ...value, valueTime: undefined, at: undefined } : value);
+
 export class SolanaPositions {
   /** Goes up with every change, part of the page's signature. */
   version = 0;
@@ -1113,10 +1116,10 @@ export class SolanaPositions {
     if (this.shown() !== this.drawn) this.bump();
   }
 
-  /** What the pages show of the positions, as text (without the time of the reading). */
+  /** What the pages show of the positions, as text (without the time of the reading and the clock of the statistics). */
   private shown(): string {
     const views = [...this.views].map(([id, { readAt, keys, meteora, pool, ...view }]) => [id, view, pool.address]);
-    return JSON.stringify([this.slots, views, [...this.errors]], (key, value: unknown) => (typeof value === 'bigint' ? value.toString() : asShown(key, value)));
+    return JSON.stringify([this.slots, views, [...this.errors]], (key, value: unknown) => (typeof value === 'bigint' ? value.toString() : asShown(key, withoutClock(value))));
   }
 
   /** One thing at a time: the bot and the buttons never send at once. */
