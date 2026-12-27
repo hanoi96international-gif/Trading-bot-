@@ -4818,6 +4818,28 @@ test('Geld arbeitet bis zum Kauf: Zahlt der Vault gerade nicht aus, wartet der K
   assert.equal(world.sent.length, 2);
 });
 
+test('Geld arbeitet bis zum Kauf: Der letzte Kauf geht durch, auch wenn der Vault ein Millionstel wegrundet', async () => {
+  for (const basket of [undefined, [{ token: WETH, weight: 50 }, { token: NATIVE, weight: 50 }]]) {
+    const world = makeWorld([dca({ park: true, everyHours: 168, ...(basket ? { basket } : {}) })]);
+    world.prices.set('native', 3000);
+    world.finderVaults = [STEAK];
+    const state = world.runner.state('bot-dca-1');
+    await world.runner.run();
+    await world.runner.run();
+    assert.equal(inVault(world), 950);
+    // all but one buy was spent meanwhile; the vault gives back a hair less than went in
+    world.vault = { shares: parseUnits('50', 6), assets: parseUnits('50', 6) - 1n };
+    state.vault!.shares = world.vault.shares.toString();
+    const before = world.sent.length;
+    now = START + 7 * DAY;
+    for (let round = 0; round < 3; round++) await world.runner.run();
+    assert.equal(world.sent.length, before + (basket ? 2 : 1), state.note);
+    assert.equal(inVault(world), 0);
+    assert.ok(!state.history.some((entry) => /Zu wenig/.test(entry.text)) && !/Zu wenig/.test(state.note ?? ''), state.note);
+    now = START;
+  }
+});
+
 test('Geld arbeitet bis zum Kauf: Die Kauf-Order legt ihr Geld weg und holt alles, wenn der Kurs da ist', async () => {
   const world = makeWorld([order({ type: 'limit-buy', priceUsd: 2500, buyAmount: '600', park: true })]);
   world.finderVaults = [STEAK];

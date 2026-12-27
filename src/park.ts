@@ -93,3 +93,11 @@ export function fetchAmount({ need, loose, parked, atOnce, crumbs }: { need: big
   const wanted = need * BigInt(Math.max(1, atOnce)) - loose;
   return wanted + crumbs >= parked ? parked : wanted;
 }
+
+/**
+ * What a buy may spend of the money that is there: all of the money, if only a hair is missing. A vault rounds in its
+ * own favour, and a buy of everything that waited would else miss its turn for a millionth.
+ */
+export function spendsAll(amount: bigint, there: bigint): bigint {
+  return there < amount && (amount - there) * 10_000n <= amount ? there : amount;
+}

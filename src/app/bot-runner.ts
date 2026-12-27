@@ -111,7 +111,7 @@ import {
   withRisk,
 } from '../bots.ts';
 import { signed } from '../signed.ts';
-import { PARK_LOOK_MS, PARK_MIN_APY, PARK_MIN_TVL, PARK_MIN_USD, PARK_SWITCH_POINTS, type ParkForecast, buysAtOnce, fetchAmount, parkAmount, parkForecast } from '../park.ts';
+import { PARK_LOOK_MS, PARK_MIN_APY, PARK_MIN_TVL, PARK_MIN_USD, PARK_SWITCH_POINTS, type ParkForecast, buysAtOnce, fetchAmount, parkAmount, parkForecast, spendsAll } from '../park.ts';
 import { buyShares, splitAmount } from '../basket.ts';
 import { bookPlanSale, movePlanBook, planHoldings, saleProblem, saleText } from '../plan-book.ts';
 import { nextUsMarketOpen } from '../buyable.ts';
@@ -1343,11 +1343,13 @@ export class BotRunner {
     }
     const available = (await this.spendable(chainId, inMeta)) + ((await this.parkedNow(bot, state, now))?.amount ?? 0n);
     // more in a dip, but the wallet holds only the usual amount: then the usual amount (not nothing)
-    if (available < amount && factor > 1 && available >= base) {
+    const usual = state.vault ? spendsAll(base, available) : base;
+    if (available < amount && factor > 1 && available >= usual) {
       this.log(bot, 'info', `Kurs unter dem Schnitt von 30 Tagen, aber für mehr reicht das ${inMeta.symbol} nicht: der normale Betrag.`);
-      amount = base;
+      amount = usual;
       factor = 1;
     }
+    if (state.vault) amount = spendsAll(amount, available);
     if (available < amount) {
       const turn = state.nextAt;
       advance();
@@ -1373,6 +1375,7 @@ export class BotRunner {
     const usdValue = priceIn !== undefined ? shownAmount(amount, inMeta) * priceIn : undefined;
     const money = await this.moneyForBuy(bot, state, amount, now, ctx);
     if (!money.go) return;
+    if (money.there !== undefined) amount = spendsAll(amount, money.there);
     const plan = await this.botSwap(chainId, inMeta, outMeta, amount, bot.slippagePercent, priceIn, priceOut, BOT_KIND_NAMES.dca, () => advance(), money.probe);
     const gotUsd = priceOut !== undefined ? shownAmount(plan.quoteOut, outMeta) * priceOut : undefined;
     if (ctx.mode === 'auto' && !ctx.confirmed && (await this.priceDoubt(chainId, bot.tokenOut, usdValue, gotUsd))) {
@@ -1477,6 +1480,7 @@ export class BotRunner {
         amount = cut;
       }
       const available = (await this.spendable(chainId, inMeta)) + ((await this.parkedNow(bot, state, now))?.amount ?? 0n);
+      if (state.vault) amount = spendsAll(amount, available);
       if (available < amount) {
         advance();
         const have = shownAmount(available, inMeta);
@@ -1497,11 +1501,13 @@ export class BotRunner {
         throw new BotSkip(`Kein Kurs für ${inMeta.symbol}: Automatisch kauft der Sparplan nur, wenn er prüfen kann, was der Kauf kostet. Er versucht es weiter.`);
       }
       const usdValue = priceIn !== undefined ? shownAmount(amount, inMeta) * priceIn : undefined;
-      const amounts = splitAmount(amount, buyShares(basket, bot.basketHold ? await this.basketValues(bot, state, now) : undefined, usdValue));
+      const shares = buyShares(basket, bot.basketHold ? await this.basketValues(bot, state, now) : undefined, usdValue);
+      let amounts = splitAmount(amount, shares);
       const usdOf = (part: bigint) => (priceIn !== undefined ? shownAmount(part, inMeta) * priceIn : undefined);
       const title = `${amountOf(amount, inMeta)} ${inMeta.symbol} → ${dcaTarget(bot)}`;
       const money = await this.moneyForBuy(bot, state, amount, now, ctx);
       if (!money.go) return;
+      if (money.there !== undefined && spendsAll(amount, money.there) < amount) amounts = splitAmount(money.there, shares);
       if (ctx.mode === 'test' || (ctx.mode === 'ask' && !ctx.confirmed)) {
         const lines: string[] = money.line ? [money.line] : [];
         for (const [index, part] of basket.entries()) {
@@ -6495,7 +6501,7 @@ export class BotRunner {
     }
     if (!ctx.force && state.parkLookAt !== undefined && state.parkLookAt > now) return;
     if (ctx.mode === 'test') {
-      state.parkNote = 'Im Testmodus bleibt das Geld im Wallet.';
+      state.parkNote = state.vault ? `Im Testmodus bewegt er nichts: Das Geld liegt weiter in ${state.vault.name}.` : 'Im Testmodus bleibt das Geld im Wallet.';
       state.parkLookAt = now + PARK_LOOK_MS;
       return;
     }
@@ -6745,9 +6751,10 @@ export class BotRunner {
 
   /**
    * A buy is about to happen and its money lies (partly) in the vault: out with it first, in the same pass. Returns
-   * whether the buy may go on; `probe`: only a proposal or a test, the money stays where it is and is counted as there.
+   * whether the buy may go on; `probe`: only a proposal or a test, the money stays where it is and is counted as there;
+   * `there`: what lies in the wallet now that some came out.
    */
-  private async moneyForBuy(bot: ParkingBot, state: BotState, need: bigint, now: number, ctx: StepContext): Promise<{ go: boolean; probe: boolean; line?: string }> {
+  private async moneyForBuy(bot: ParkingBot, state: BotState, need: bigint, now: number, ctx: StepContext): Promise<{ go: boolean; probe: boolean; line?: string; there?: bigint }> {
     if (!state.vault) return { go: true, probe: false };
     const { chainId } = bot;
     const meta = await this.meta(chainId, payToken(bot));
@@ -6763,7 +6770,7 @@ export class BotRunner {
     const amount = fetchAmount({ need, loose, parked: parked?.amount ?? 0n, atOnce, crumbs });
     if (amount === 0n) return { go: true, probe: false };
     const went = await this.fetchParked(bot, state, bot.kind === 'order' ? 'all' : amount, 'für den Kauf', now, ctx);
-    return { go: went, probe: false };
+    return went ? { go: true, probe: false, there: await this.spendable(chainId, meta) } : { go: false, probe: false };
   }
 
   /** The user switches the waiting money's vault on or off on the bot's page; off brings everything back at once. */

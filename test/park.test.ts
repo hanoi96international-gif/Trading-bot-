@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buysAtOnce, fetchAmount, parkAmount, parkForecast } from '../src/park.ts';
+import { buysAtOnce, fetchAmount, parkAmount, parkForecast, spendsAll } from '../src/park.ts';
 
 test('what the waiting money of a savings plan brings and costs', () => {
   // 2,600 $ at 50 $ a week: a year, on average half of it lies in the vault
@@ -71,4 +71,13 @@ test('how much comes out for a buy', () => {
   assert.equal(fetchAmount({ need: 50n, loose: 0n, parked: 54n, atOnce: 1, crumbs: 5n }), 54n);
   assert.equal(fetchAmount({ need: 50n, loose: 0n, parked: 120n, atOnce: 4, crumbs: 5n }), 120n);
   assert.equal(fetchAmount({ need: 50n, loose: 0n, parked: 0n, atOnce: 1, crumbs: 5n }), 0n);
+});
+
+test('a buy of all the money is not lost for a millionth the vault rounds away', () => {
+  assert.equal(spendsAll(50_000_000n, 49_999_999n), 49_999_999n);
+  assert.equal(spendsAll(50_000_000n, 49_995_000n), 49_995_000n);
+  // really too little, or enough
+  assert.equal(spendsAll(50_000_000n, 49_994_999n), 50_000_000n);
+  assert.equal(spendsAll(50_000_000n, 80_000_000n), 50_000_000n);
+  assert.equal(spendsAll(50_000_000n, 0n), 50_000_000n);
 });
