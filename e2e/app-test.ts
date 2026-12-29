@@ -1327,6 +1327,9 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
         // a coin the app does not list: the savings plan's search finds it, the fake with its name not
         { id: 'ED5nyyWEzpPPiWimP8vYm7sD7TD3LAt3Q3gRTWHzPJBY', symbol: 'MOODENG', name: 'Moo Deng', decimals: 6, tokenProgram: TOKEN_PROGRAM, usdPrice: 0.05, liquidity: 5_000_000, isVerified: true },
         { id: 'Fa1seMoodeng11111111111111111111111111111111', symbol: 'MOODENG', name: 'Moo Deng 2', decimals: 6, tokenProgram: TOKEN_PROGRAM, usdPrice: 0.05, liquidity: 9_000_000, isVerified: false },
+        // the finder's two tokens that keep a part of a transfer: Jupiter has checked one of them
+        { id: '8nTzRn2pbSD6dBZoAKqGcvQ3dJ5BNnuLYU7yRZMmDJJi', symbol: 'ONEPCT', name: 'One Percent', decimals: 6, tokenProgram: TOKEN_2022_PROGRAM, usdPrice: 0.5, isVerified: true },
+        { id: '3Kz9Wq5hoyvJQn6aHC9SxSPyGbFTyMuxAoYPL1cs8YB7', symbol: 'FOURPCT', name: 'Four Percent', decimals: 6, tokenProgram: TOKEN_2022_PROGRAM, usdPrice: 0.5, isVerified: false },
         // NVDAx and SPYx (a real answer) for the tab "ETFs & Aktien"
         ...(rwaLive ? (JSON.parse(fixture('jupiter-tokens.json')) as { id: string; symbol: string }[]) : []),
       ].filter((token) => terms.some((term) => term === token.id.toLowerCase() || term === token.symbol.toLowerCase()));
@@ -5810,6 +5813,9 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
     assert.match(await taking('FOURPCT').locator('.hook-fee.strip').innerText(), /^4\s% je Bewegung\s+behält der Herausgeber von FOURPCT\. Über 3\s% zahlt die App nicht ein$/);
     assert.equal(await taking('ONEPCT').getByRole('button', { name: 'Im Bot anlegen' }).count(), 1);
     assert.equal(await taking('FOURPCT').getByRole('button', { name: 'Im Bot anlegen' }).count(), 0);
+    // a token Jupiter has not checked is named on the closed card, a checked one is not
+    await until('ungeprüfter Token auf der Karte', async () => (await rows.locator('.pool-unchecked').count()) === 1, 60);
+    assert.match(await taking('FOURPCT').locator('.pool-unchecked').innerText(), /^FOURPCT ist bei Jupiter nicht geprüft: Fälschungen tragen oft den Namen eines bekannten Coins\.$/);
     await scrollTo(taking('FOURPCT'));
     await shot('13k0-pool-transfergebuehr');
     ok('Pool-Finder: Was ein Solana-Token bei jedem Transfer einbehält, steht auf der Karte (von der Chain gelesen); über 3 % ohne „Im Bot anlegen“');

@@ -52,6 +52,7 @@ import {
 } from '../solana/meteora-plan.ts';
 import { sha256 } from '@noble/hashes/sha256';
 import { bytesToHex } from '@noble/hashes/utils';
+import { rwaTokenOnSolana } from '../rwa.ts';
 import { pendingEarnings } from '../solana/clmm.ts';
 import { amountsForLiquidity, priceOfSqrt, sqrtPriceAtTick, tickArrayStart } from '../solana/clmm-math.ts';
 import {
@@ -140,6 +141,7 @@ import {
 import { AUTO_RANGE_WIDTHS, learnSwapShare } from '../range-economics.ts';
 import { type KnownPair, type Stats, knownPair } from '../state.ts';
 import { signed } from '../signed.ts';
+import { solanaStock } from '../stock-tokens.ts';
 import { SolanaCandles, type SolanaRange, type SolanaRangeTable, solanaRangeTable } from './solana-market.ts';
 import type { SolanaTrader } from './solana-swap.ts';
 import { money } from './dom.ts';
@@ -1220,6 +1222,23 @@ export class SolanaPositions {
     const parts = mints.map((mint) => this.mints.get(mint)?.transferFee?.bps ?? 0);
     const bps = Math.max(0, ...parts);
     return bps > 0 ? { index: parts.indexOf(bps), bps } : undefined;
+  }
+
+  /**
+   * The tokens of a pool Jupiter has not checked, by their place, as far as it has answered (warmPrices): many bear the
+   * name of a known coin. Funds and stocks of the app's own catalog are none of them.
+   */
+  uncheckedOf(mints: readonly string[]): number[] {
+    const tokens = this.wallet?.tokens ?? this.hooks.tokens;
+    return mints.flatMap((mint, index) => (tokens?.unchecked(mint) && !rwaTokenOnSolana(mint) && !solanaStock(mint) ? [index] : []));
+  }
+
+  /** The same for a deposit, after asking Jupiter; `silent`: the tokens it does not answer for just now. */
+  async askUnchecked(mints: readonly string[]): Promise<{ unchecked: number[]; silent: number[] }> {
+    const tokens = this.wallet?.tokens ?? this.hooks.tokens;
+    await tokens?.info([...mints]).catch(() => undefined);
+    const silent = mints.flatMap((mint, index) => (tokens?.unchecked(mint) === undefined && !rwaTokenOnSolana(mint) && !solanaStock(mint) ? [index] : []));
+    return { unchecked: this.uncheckedOf(mints), silent };
   }
 
   /** Throws where a token of the pool keeps the app from putting money in. */

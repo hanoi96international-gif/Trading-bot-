@@ -2,7 +2,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { TOKEN_2022_PROGRAM, TOKEN_PROGRAM, USDC_MINT, WSOL_MINT } from '../src/solana/programs.ts';
+import { uncheckedText } from '../src/app/hook-fee-ui.ts';
 import { SolanaBotWallet } from '../src/app/solana-bot.ts';
+import { SolanaPositions } from '../src/app/solana-positions.ts';
 import { SolanaTokens, SolanaWallet, parseScreenerPrices } from '../src/app/solana-wallet.ts';
 import { newSolanaKeypair } from '../src/solana/keys.ts';
 
@@ -92,4 +94,29 @@ test('Solana-Guthaben ohne Kurse: alte Kurse mit Uhrzeit, und nie „0 $“ für
   const tokens = make();
   const bot = new SolanaBotWallet(() => ({ wallet: { tokens } as never, trader: {} as never }), { reserved: () => 0n, working: () => false });
   await assert.rejects(bot.usd(SPYX), /Jupiter antwortet gerade nicht/);
+});
+
+test('Ungeprüfte Token in Pools: erst wenn Jupiter geantwortet hat, nie ein Fonds aus dem eigenen Katalog', async () => {
+  const [fake, unknown, checked] = [newSolanaKeypair().address, newSolanaKeypair().address, newSolanaKeypair().address];
+  // CETES: in the app's catalog of funds, not checked by Jupiter (as on 2026-12-29)
+  const cetes = 'CETES7CKqqKQizuSN6iWQwmTeFRjbJR6Vw2XRKfEDR8f';
+  const state = { status: 503 };
+  const rows = [
+    { ...jupiterRow(fake, 'BTC', 0.002), isVerified: false },
+    { ...jupiterRow(cetes, 'CETES', 0.06), isVerified: false },
+    jupiterRow(checked, 'JUP', 0.5),
+  ];
+  const requester = async ({ url }: { url: string }) => (url.startsWith('https://lite-api.jup.ag') ? { status: state.status, body: state.status === 200 ? JSON.stringify(rows) : '' } : { status: 503, body: '' });
+  const tokens = new SolanaTokens(requester as never, {});
+  const positions = new SolanaPositions({ storage: { get: () => undefined, set: () => undefined }, tokens, now: () => Date.now(), changed: () => undefined } as never);
+  const mints = [fake, cetes, checked, unknown, USDC_MINT];
+  // no answer is no verdict: nothing is called unchecked because Jupiter is silent
+  assert.deepEqual(await positions.askUnchecked(mints), { unchecked: [], silent: [0, 2, 3] });
+  assert.deepEqual(positions.uncheckedOf(mints), []);
+  state.status = 200;
+  // the fake and the one Jupiter does not know
+  assert.deepEqual(await positions.askUnchecked(mints), { unchecked: [0, 3], silent: [] });
+  assert.deepEqual(positions.uncheckedOf([USDC_MINT, fake]), [1]);
+  assert.equal(uncheckedText(['BTC']), 'BTC ist bei Jupiter nicht geprüft: Fälschungen tragen oft den Namen eines bekannten Coins.');
+  assert.match(uncheckedText(['BTC', 'XMR']), /^BTC und XMR sind bei Jupiter nicht geprüft/);
 });

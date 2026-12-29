@@ -287,6 +287,12 @@ export class SolanaTokens {
     return this.cache.get(mint)?.info ?? undefined;
   }
 
+  /** Jupiter has answered for this mint and not checked it, or does not know it (fakes); undefined while nothing is known. */
+  unchecked(mint: string): boolean | undefined {
+    const entry = this.cache.get(mint);
+    return entry && !entry.info?.verified;
+  }
+
   get available(): boolean {
     return this.requester !== undefined;
   }

@@ -909,7 +909,7 @@ export class AppUi {
             if (seen.has(pool.id)) continue;
             seen.add(pool.id);
             // (put right by the readings, without pools whose hook rules them out, as in the pool finder)
-            pools.push(...this.rangeReader.checkedAll([pool]).map((read) => this.withTransferFee(read)));
+            pools.push(...this.rangeReader.checkedAll([pool]).map((read) => this.withTokenNotes(read)));
           }
         }
         return pools;
@@ -2917,11 +2917,20 @@ export class AppUi {
     });
   }
 
-  /** The pool with the transfer fee of a token as the app has read it on Solana: the lists of pools do not name it. */
-  private withTransferFee(pool: FinderPool): FinderPool {
-    const fee = pool.chain === 'Solana' && pool.tokens ? this.solanaView.positions.transferFeeOf(pool.tokens) : undefined;
-    if (!fee || pool.transferFee?.bps === fee.bps) return pool;
-    return { ...pool, transferFee: { symbol: pairSymbols(pool.pair)[fee.index] ?? 'diesem Token', bps: fee.bps } };
+  /**
+   * The pool with what the app has read of its tokens on Solana, which the lists of pools do not name: the transfer fee
+   * one of them takes, and those Jupiter has not checked.
+   */
+  private withTokenNotes(pool: FinderPool): FinderPool {
+    if (pool.chain !== 'Solana' || !pool.tokens) return pool;
+    const names = pairSymbols(pool.pair);
+    const fee = this.solanaView.positions.transferFeeOf(pool.tokens);
+    const unchecked = this.solanaView.positions.uncheckedOf(pool.tokens).map((index) => names[index] ?? shortAddress(pool.tokens![index]!));
+    return {
+      ...pool,
+      ...(fee ? { transferFee: { symbol: names[fee.index] ?? 'diesem Token', bps: fee.bps } } : {}),
+      ...(unchecked.length ? { unchecked } : {}),
+    };
   }
 
   /** One pool of the finder, laid out like KyberSwap Earn: pair, DEX and chain, the APR big, then the numbers. */
@@ -2931,7 +2940,7 @@ export class AppUi {
     const dex = pool.bot ? dexInfo(pool.bot) : undefined;
     const favorite = this.hooks.poolFinder.isFavorite(pool.id);
     const tags = poolTags(pool);
-    const { transferFee } = this.withTransferFee(pool);
+    const { transferFee, unchecked } = this.withTokenNotes(pool);
     // the APR by the width of a new position: read from the chain with the pool (gauges), else from the liquidity at
     // the price the app reads for the cards on screen
     const gauge = pool.gauge ?? this.rangeReader.gauge(pool);
@@ -3125,7 +3134,7 @@ export class AppUi {
         ),
       ),
       // what costs money or is no longer true stays in sight, whether the pool is opened or not
-      ...feeStrips({ hook, transferFee, solana: pool.solana }),
+      ...feeStrips({ hook, transferFee, solana: pool.solana, unchecked }),
       pool.warnedBy ? h('p', { class: 'small warning pool-note pool-warned' }, `${pool.warnedBy} warnt vor diesem Pool. Die App zahlt dort nicht ein.`) : null,
       check && emptied
         ? h('p', { class: 'small pool-check warning' }, glue(`Fast leer: Im Pool liegen nur noch ${dollars(pool.tvlUsd)} statt ${dollars(check.countedUsd)}. Das Geld, das die ${percent(check.countedApy)} verdient hat, ist abgezogen.`))

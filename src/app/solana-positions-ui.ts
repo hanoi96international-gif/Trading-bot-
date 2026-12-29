@@ -60,7 +60,7 @@ import {
   solanaPoolRef,
 } from './solana-positions.ts';
 import { switchRow } from './rows.ts';
-import { transferFeeBox, transferFeeStrip } from './hook-fee-ui.ts';
+import { transferFeeBox, transferFeeStrip, uncheckedText } from './hook-fee-ui.ts';
 import { AUTO_RANGE_WIDTHS } from '../range-economics.ts';
 import { gainLine, resultBox } from './result-ui.ts';
 import type { SolanaRangeTable } from './solana-market.ts';
@@ -1486,6 +1486,14 @@ export class SolanaPositionsView {
         if (!isOffMarket(gap, pool.feeRate)) return;
         offMarket = offMarketWarning(gap!);
         health.appendChild(h('p', { class: 'small warning' }, `⚠ ${offMarket}`));
+      });
+    void positions
+      .askUnchecked([pool.mintA, pool.mintB])
+      .then(({ unchecked, silent }) => {
+        const names = (places: number[]) => places.map((place) => (place ? `${pool.symbolB} (${shortAddress(pool.mintB)})` : `${pool.symbolA} (${shortAddress(pool.mintA)})`));
+        const say = (text: string) => health.appendChild(h('p', { class: 'small warning pool-unchecked' }, `⚠ ${text}`));
+        if (unchecked.length) say(`${uncheckedText(names(unchecked))} Vergleiche vorher die Adresse.`);
+        if (silent.length) say(`Jupiter antwortet gerade nicht: Ob ${names(silent).join(' und ')} geprüft ${silent.length > 1 ? 'sind' : 'ist'}, ist offen.`);
       });
     void positions
       .transferFees(pool.mintA, pool.mintB)

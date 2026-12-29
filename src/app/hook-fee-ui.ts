@@ -95,12 +95,24 @@ export function transferFeeStrip(fee: TransferFeeNote, refusal = ''): HTMLElemen
   );
 }
 
-/** What a pool's card says of costs besides its fee: a hook's part, a token's transfer fee. */
-export function feeStrips(pool: Pick<FinderPool, 'hook' | 'transferFee' | 'solana'>): (HTMLElement | null)[] {
+/**
+ * Tokens nobody has checked, said before money goes in: on Solana dozens of pools hold a "BTC", "USDT" or "MONERO" that
+ * is none.
+ */
+export function uncheckedText(symbols: readonly string[]): string {
+  return `${symbols.join(' und ')} ${symbols.length > 1 ? 'sind' : 'ist'} bei Jupiter nicht geprüft: Fälschungen tragen oft den Namen eines bekannten Coins.`;
+}
+
+/** What a pool's card says besides its fee: a hook's part, a token's transfer fee, tokens nobody has checked. */
+export function feeStrips(pool: Pick<FinderPool, 'hook' | 'transferFee' | 'solana' | 'unchecked'>): (HTMLElement | null)[] {
   const refusal = !transferFeeRefuses(pool)
     ? ''
     : pool.transferFee!.bps > MAX_TRANSFER_FEE_BPS
       ? '. Über 3\u00a0% zahlt die App nicht ein'
       : '. Bei Meteora zahlt die App solche Token nicht ein';
-  return [pool.hook ? hookFeeStrip(pool.hook) : null, pool.transferFee ? transferFeeStrip(pool.transferFee, refusal) : null];
+  return [
+    pool.hook ? hookFeeStrip(pool.hook) : null,
+    pool.transferFee ? transferFeeStrip(pool.transferFee, refusal) : null,
+    pool.unchecked?.length ? h('p', { class: 'small warning pool-note pool-unchecked' }, uncheckedText(pool.unchecked)) : null,
+  ];
 }
