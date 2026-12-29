@@ -5031,7 +5031,9 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
     const rows = await topRows.allInnerTexts();
     const aprs = rows.map((row) => Number(/([\d.]+,\d+|\d+)\s%\s*APR/.exec(row)?.[1]?.replace(/\./g, '').replace(',', '.')));
     assert.ok(aprs.every((apr) => apr > 0) && aprs.every((apr, n) => n === 0 || apr <= aprs[n - 1]!), `nach APR: ${aprs}\n${rows.join('\n--\n')}`);
-    assert.ok(rows[0]!.includes('USDG/GLD') && rows[0]!.includes('Uniswap V3') && rows[0]!.includes('mit Stablecoin'), rows[0]);
+    // (which one leads depends on the catalog: since 29.12.2026 it knows a pool SPY/USDG of Ramses that earns more)
+    const gldRow = rows.find((row) => row.includes('USDG/GLD'));
+    assert.ok(gldRow?.includes('Uniswap V3') && gldRow.includes('mit Stablecoin'), rows.join('\n--\n'));
     assert.ok(rows.some((row) => row.includes('SPY/USDG')), rows.join('\n'));
     assert.ok(!rows.some((row) => /PAXG|XAUt|NVDA/.test(row)), rows.join('\n'));
     assert.equal(await topRows.first().getByRole('button', { name: /^Im Bot anlegen/ }).count(), 1);
