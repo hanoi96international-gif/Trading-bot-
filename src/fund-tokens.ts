@@ -2,7 +2,7 @@
 // are one, and which a search in the pool finder means ("S&P 500" finds the pools of SPYx, SPYon, IVVon …).
 import { CHAINS } from './chains.ts';
 import { onLearned } from './learned-tokens.ts';
-import { knownWeth } from './prices.ts';
+import { knownTokens } from './prices.ts';
 import { RWA_SOLANA, RWA_TOKENS, type RwaToken, rwaSearchText } from './rwa.ts';
 import { matchesWords, meaningWords, searchWords } from './search.ts';
 import { stockTokens } from './stock-tokens.ts';
@@ -40,10 +40,18 @@ export function fundAddresses(): ReadonlyMap<string, FundAddress> {
   return (funds = all);
 }
 
-/** A token the app knows by its address: of its lists, the chain's coin or a tokenized fund. */
+const builtIn = new Map<string, ReadonlySet<string>>();
+/** The main coins of a chain, built into the app (small letters). */
+function mainCoins(chainId: string): ReadonlySet<string> {
+  let coins = builtIn.get(chainId);
+  if (!coins) builtIn.set(chainId, (coins = new Set(knownTokens(chainId).map((token) => token.toLowerCase()))));
+  return coins;
+}
+
+/** A token the app knows by its address: of its lists, the chain's main coins or a tokenized fund. */
 export function trustedToken(chainId: string, token: string): boolean {
   const address = token.toLowerCase();
-  return /^0x0{40}$/.test(address) || knownWeth(chainId)?.toLowerCase() === address || listedToken(chainId, address) !== undefined || fundAddresses().has(`${chainId}:${address}`);
+  return /^0x0{40}$/.test(address) || mainCoins(chainId).has(address) || listedToken(chainId, address) !== undefined || fundAddresses().has(`${chainId}:${address}`);
 }
 
 const chainName = (chainId: string): string => CHAINS.find((chain) => chain.id === chainId)?.name ?? '';

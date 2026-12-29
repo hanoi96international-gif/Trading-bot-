@@ -2,7 +2,9 @@ import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { assetsOf } from '../src/buyable.ts';
 import { coinbaseTokenAddress } from '../src/coinbase-tokens.ts';
+import { CHAINS } from '../src/chains.ts';
 import { fundAddresses, trustedToken } from '../src/fund-tokens.ts';
+import { knownTokens } from '../src/prices.ts';
 import { type LearnedToken, learnTokens, learnedTokens } from '../src/learned-tokens.ts';
 import { packDirectory, readDirectory } from '../src/pool-directory.ts';
 import { PoolListing } from '../src/app/pool-listing.ts';
@@ -157,4 +159,10 @@ test('a token of an issuer as the directory names it', () => {
   assert.deepEqual([assetOf('8453', STOCK, 'BACc', 'Bank of America (Coinbase Tokenized Stock)', 'coinbase')].map(({ name, fund: isFund, leverage }) => [name, isFund, leverage]), [['Bank of America', false, undefined]]);
   // whatever the name says: the ticker is a fund's
   assert.equal(assetOf('1', FUND, 'SPYx', 'SP500 xStock', 'xstocks').fund, true);
+});
+
+test('the main coins of every chain are known by their address, listed or not', () => {
+  const unknown = CHAINS.flatMap(({ id }) => knownTokens(id).filter((token) => !trustedToken(id, token)).map((token) => `${id}:${token}`));
+  assert.deepEqual(unknown, []);
+  assert.equal(trustedToken('56', '0x7130d2a12b9bcbfae4f2634d864a1ee1ce3ead9d'), false, 'eine andere Adresse mit demselben Namen nicht');
 });

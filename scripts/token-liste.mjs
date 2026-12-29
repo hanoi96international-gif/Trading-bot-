@@ -25,11 +25,12 @@ import { join } from 'node:path';
 import { Interface, id as ethersId } from 'ethers';
 import { MULTICALL3, aggregate3Data, decodeAggregate3 } from '../src/multicall.ts';
 import { DIRECT_ONLY_CHAINS, appDex } from '../src/screener.ts';
+import { knownTokens } from '../src/prices.ts';
 import { stockTicker } from '../src/stock-tokens.ts';
 import { coinbaseTokens } from './coinbase-tokens.mjs';
 import { DEXSCREENER_CHAINS, dexscreenerTokens } from './dexscreener.mjs';
 import { robinhoodTokens } from './robinhood-tokens.mjs';
-import { RPCS, ethCall } from './rpc.mjs';
+import { ethCall } from './rpc.mjs';
 import { isFund, issuerOfCoin, shortName } from './rwa-namen.mjs';
 import { quietPools } from './stille-pools.ts';
 import { HAND_TOKENS } from './weitere-token.mjs';
@@ -79,8 +80,25 @@ const FUND_CATEGORIES = [
 ];
 const METAL_CATEGORIES = { 'tokenized-gold': 'metal', 'tokenized-silver': 'metal', 'tokenized-commodities': 'commodity' };
 const STABLE_CATEGORIES = ['usd-stablecoin', 'eur-stablecoin', 'bridged-usdc', 'bridged-usdt', 'bridged-dai'];
-/** Wrapped and bridged coins (WETH, WBTC, cbBTC, wstETH …): CoinGecko leaves them out of its ranking by market value. */
-const WRAPPED_CATEGORIES = ['wrapped-tokens', 'bridged-weth', 'bridged-wbtc'];
+/**
+ * Wrapped, bridged and staked coins (WETH, WBTC, cbBTC, wstETH …): CoinGecko leaves them out of its ranking by market
+ * value. (Until 29.12.2026 only the first three were read: BTCB and ETH on BNB Chain, UBTC on HyperEVM, rETH, stETH, LBTC
+ * and sUSDe were missing, tokens of pools with 100 million $.)
+ */
+const WRAPPED_CATEGORIES = [
+  'wrapped-tokens',
+  'bridged-weth',
+  'bridged-wbtc',
+  'bridged-tokens',
+  'bridged-wsteth',
+  'binance-peg-tokens',
+  'tokenized-btc',
+  'liquid-staking-tokens',
+  'liquid-restaking-tokens',
+  'hyperunit-ecosystem',
+  'yield-bearing-stablecoins',
+  'asset-backed-tokens',
+];
 /** Liquidity a token needs on the chain, in dollars: coins and stablecoins have deep pools, stocks (from what a pool of the app's directory needs on) smaller ones. */
 const MIN_LIQUIDITY = { crypto: 25_000, stable: 25_000, stock: 1_000, fund: 1_000, metal: 1_000, commodity: 1_000 };
 
@@ -148,6 +166,14 @@ for (let page = 1; page <= (ONLY_NEW ? 0 : MARKET_PAGES); page++) {
     25_000,
   );
   for (const coin of list) found(coin, 'crypto');
+}
+// the main coins built into the app, whatever category they are in (BTCB was in none of them)
+for (const { chainId } of ONLY_NEW ? [] : Object.values(CHAINS)) {
+  const main = new Set(knownTokens(chainId).map((address) => address.toLowerCase()));
+  for (const coin of coinList) {
+    if (coins.has(coin.id)) continue;
+    if (Object.entries(CHAINS).some(([platform, chain]) => chain.chainId === chainId && main.has(String(platforms.get(coin.id)?.[platform] ?? '').toLowerCase()))) found({ id: coin.id, symbol: coin.symbol, name: coin.name, bare: true }, 'crypto');
+  }
 }
 const kindOf = (id) => KIND_ORDER.find((kind) => kindsOf.get(id)?.has(kind)) ?? 'crypto';
 
@@ -235,7 +261,6 @@ const ERC20 = new Interface(['function decimals() view returns (uint8)', 'functi
 /** Decimals from the contracts of the chain's tokens, 100 in one call; missing where the RPC or the token does not answer (the app reads them itself then). */
 async function decimalsOn(chainId, addresses) {
   const out = new Map();
-  if (!RPCS[chainId]) return out;
   for (let i = 0; i < addresses.length; i += 100) {
     const part = addresses.slice(i, i + 100);
     try {
