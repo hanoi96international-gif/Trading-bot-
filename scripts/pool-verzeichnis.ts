@@ -6,7 +6,7 @@
 //   NODE_USE_ENV_PROXY=1 npx tsx scripts/pool-verzeichnis.ts <out folder> [folder of the last run]      (10 to 20 min)
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { isNoAnswer } from '../src/chain.ts';
-import { type DexId, keyedByTickSpacing, onePoolPerPair } from '../src/dexes.ts';
+import { type DexId, dexContracts, keyedByTickSpacing, onePoolPerPair } from '../src/dexes.ts';
 import { fundAddresses, trustedToken } from '../src/fund-tokens.ts';
 import { type LearnedToken, learnTokens, learnedTokens } from '../src/learned-tokens.ts';
 import { type DirectoryPool, type OtherPool, type PoolDirectory, packDirectory, readDirectory } from '../src/pool-directory.ts';
@@ -371,19 +371,24 @@ say(`Zahlen: ${calls.length} Abfragen, ${quiet} ohne Antwort`);
 // 7. what no source has numbers of: the chain says what lies in it, GeckoTerminal what was traded. Of the others
 // the chain is asked too: DexScreener's money is wrong for some (withHeld)
 {
+  const before = new Map(earlier?.pools.map((pool) => [`${pool.chainId}:${pool.address}`, pool]));
   const ofChain = new Map<string, Found[]>();
-  for (const entry of found.values()) if (entry.tokens && (entry.numbers ? entry.address.length === 42 : entry.fund)) ofChain.set(entry.chainId, [...(ofChain.get(entry.chainId) ?? []), entry]);
+  // (of the pools without numbers those of a fund, and those of the last directory: DexScreener drops a pool after a day or
+  // two without a trade, its money is still there; 12 pools fell out that way on 29.12.2026)
+  for (const [key, entry] of found) if (entry.tokens && (entry.numbers ? entry.address.length === 42 : entry.fund || before.has(key))) ofChain.set(entry.chainId, [...(ofChain.get(entry.chainId) ?? []), entry]);
+  const purses = new Map<string, PoolPurse>();
+  const purseOn = (chainId: string) => purses.get(chainId) ?? purses.set(chainId, new PoolPurse(node(chainId), chainId, (token) => usdOf(chainId, token))).get(chainId)!;
   const wanted = new Map<string, Found[]>();
   let [money, corrected] = [0, 0];
   const mute: string[] = [];
   await Promise.all(
     [...ofChain].map(async ([chainId, entries]) => {
-      const purse = new PoolPurse(node(chainId), chainId, (token) => usdOf(chainId, token));
+      const purse = purseOn(chainId);
       const v4 = verifier.v4On(chainId);
       const ask: Found[] = [];
       const look = async (entry: Found) => {
         if (entry.address.length === 66) {
-          // (the pools of Uniswap V4 share one contract: only GeckoTerminal knows what lies in this one)
+          // (the pools of Uniswap V4 share one contract: GeckoTerminal is asked what lies in this one, else its ticks tell)
           if (v4 && ((await v4.stateView.getLiquidity!(entry.address)) as bigint) > 0n) ask.push(entry);
           return;
         }
@@ -421,8 +426,14 @@ say(`Zahlen: ${calls.length} Abfragen, ${quiet} ohne Antwort`);
       if (ask.length) wanted.set(chainId, ask);
     }),
   );
-  let [asked, named, silent, stayed] = [0, 0, 0, 0];
-  const before = new Map(earlier?.pools.map((pool) => [`${pool.chainId}:${pool.address}`, pool]));
+  let [asked, named, silent, stayed, counted] = [0, 0, 0, 0, 0];
+  /** What the ticks of a V4 pool say lies in it: neither DexScreener nor GeckoTerminal knows a pool nobody trades in for long. */
+  const byTicks = async ({ chainId, address, tokens }: Found): Promise<PoolNumbers | undefined> => {
+    const [v4, stateView] = [verifier.v4On(chainId), dexContracts('uniswap-v4', chainId)?.stateView];
+    if (!v4 || !stateView || !tokens) return undefined;
+    const spacing = state.checked[`${chainId}:${address}`]?.pool?.tickSpacing ?? (await v4.poolKey(address).catch(() => guessV4Key(address, tokens)))?.tickSpacing;
+    return spacing ? purseOn(chainId).lookV4(stateView, address, tokens, spacing) : undefined;
+  };
   for (const [chainId, entries] of wanted) {
     for (let from = 0; from < entries.length; from += GECKO_POOLS) {
       const part = entries.slice(from, from + GECKO_POOLS);
@@ -432,10 +443,16 @@ say(`Zahlen: ${calls.length} Abfragen, ${quiet} ohne Antwort`);
       const answer = await gecko.json(`${GECKO_API}${path}`).catch(() => undefined);
       if (!answer) silent++;
       const read = readGeckoPools(chainId, answer);
+      const mute = new Set<Found>();
+      await each(part, 6, async (entry) => {
+        if (entry.numbers || read.has(entry.address) || entry.address.length !== 66) return;
+        entry.numbers = await byTicks(entry).catch(() => void mute.add(entry));
+        if (entry.numbers) counted++;
+      });
       for (const entry of part) {
         const numbers = read.get(entry.address);
         // (no answer is no empty pool: the chain said there is liquidity in it, so the last numbers stay)
-        const last = answer || entry.numbers ? undefined : before.get(`${chainId}:${entry.address}`);
+        const last = entry.numbers || (answer && !mute.has(entry)) ? undefined : before.get(`${chainId}:${entry.address}`);
         if (last) {
           const { tokens, symbols, tvlUsd, volumeUsd1d, createdAt } = last;
           entry.numbers = { symbols: new Map([[tokens[0], symbols[0]], [tokens[1], symbols[1]]]), tvlUsd, knownUsd: tvlUsd, volumeUsd1d, gecko: true, ...(createdAt ? { createdAt } : {}) };
@@ -449,7 +466,7 @@ say(`Zahlen: ${calls.length} Abfragen, ${quiet} ohne Antwort`);
       }
     }
   }
-  say(`Auf der Chain nachgesehen: ${money} Pools mit Geld, ${corrected} mit anderem Bestand als bei DexScreener${mute.length ? `, ohne Antwort: ${mute.join(', ')}` : ''}; GeckoTerminal: ${asked} Abfragen, ${silent} ohne Antwort, ${named} Pools${stayed ? `, ${stayed} mit den Zahlen vom letzten Mal` : ''}`);
+  say(`Auf der Chain nachgesehen: ${money} Pools mit Geld, ${corrected} mit anderem Bestand als bei DexScreener${mute.length ? `, ohne Antwort: ${mute.join(', ')}` : ''}; GeckoTerminal: ${asked} Abfragen, ${silent} ohne Antwort, ${named} Pools; ${counted} Pools von Uniswap V4 nach ihren Ticks gezählt${stayed ? `, ${stayed} mit den Zahlen vom letzten Mal` : ''}`);
 }
 for (const key of fromLogs) {
   const [entry, usd] = [state.logged![key]!, found.get(key)?.numbers?.tvlUsd ?? 0];

@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AbiCoder, Interface, type Provider, makeError } from 'ethers';
 import { PoolLookup } from '../src/app/pool-lookup.ts';
-import { PoolPurse, factoryPools, geckoPoolsPath, partnersOn, readGeckoPools } from '../src/pool-factories.ts';
+import { amountsForLiquidity } from '../src/math.ts';
+import { PoolPurse, factoryPools, geckoPoolsPath, partnersOn, readGeckoPools, v4Held } from '../src/pool-factories.ts';
 import type { PoolVerifier, Verdict } from '../src/pool-verify.ts';
 import type { FinderPool } from '../src/pools.ts';
 import { keysForPair, poolIdOf } from '../src/uniswap-v4.ts';
@@ -183,4 +184,52 @@ test('lookup: without the directory the app asks the factories itself, with it t
   assert.equal(await alone.looked.ofTokens([{ chainId: MANTLE, address: WSPYX }]), 0, 'erst nach einer Weile wieder');
   const listed = lookup(true);
   assert.equal(await listed.looked.ofTokens([{ chainId: MANTLE, address: WSPYX }]), 0);
+});
+
+test('Uniswap V4: what lies in a pool comes from its ticks, for its pools share one contract', async () => {
+  const ID = `0x${'ab'.repeat(32)}`;
+  const VIEW = `0x${'7'.repeat(40)}`;
+  const NATIVE = `0x${'0'.repeat(40)}`;
+  const view = new Interface(['function getSlot0(bytes32) view returns (uint160, int24, uint24, uint24)', 'function getLiquidity(bytes32) view returns (uint128)', 'function getTickBitmap(bytes32, int16) view returns (uint256)', 'function getTickLiquidity(bytes32, int24) view returns (uint128, int128)']);
+  const spacing = 10;
+  const tick = -196_257;
+  const root = 1.0001 ** (tick / 2);
+  const read = { calls: 0, silent: false };
+  /** A pool of these positions: lower tick, upper tick, liquidity. */
+  const poolOf = (positions: readonly (readonly [number, number, bigint])[]): Provider => {
+    const net = new Map<number, bigint>();
+    for (const [low, high, liquidity] of positions) for (const [at, change] of [[low, liquidity], [high, -liquidity]] as const) net.set(at, (net.get(at) ?? 0n) + change);
+    return {
+      call: async ({ to, data }: { to: string; data: string }) => {
+        read.calls++;
+        if (read.silent) throw makeError('timeout', 'TIMEOUT', { operation: 'x', reason: 'x' } as never);
+        const named = calls.parseTransaction({ data });
+        if (named) return named.name === 'decimals' ? coder.encode(['uint8'], [to.toLowerCase() === USDC ? 6 : 18]) : coder.encode(['string'], ['USDC']);
+        const { name, args } = view.parseTransaction({ data })!;
+        assert.equal(args[0], ID);
+        if (name === 'getSlot0') return coder.encode(['uint160', 'int24', 'uint24', 'uint24'], [BigInt(Math.floor(root * 2 ** 80)) * 2n ** 16n, tick, 0, 500]);
+        if (name === 'getLiquidity') return coder.encode(['uint128'], [positions.reduce((sum, [low, high, liquidity]) => (low <= tick && tick < high ? sum + liquidity : sum), 0n)]);
+        if (name === 'getTickBitmap') return coder.encode(['uint256'], [[...net.keys()].reduce((map, at) => (Math.floor(at / spacing / 256) === Number(args[1]) ? map | (1n << BigInt(at / spacing - 256 * Number(args[1]))) : map), 0n)]);
+        return coder.encode(['uint128', 'int128'], [1n, net.get(Number(args[1])) ?? 0n]);
+      },
+      resolveName: async (name: string) => name,
+    } as unknown as Provider;
+  };
+  // ETH/USDC around 3,000 $: one narrow, one wide, one over (nearly) every price
+  const positions = [[-196_300, -196_200, 9n * 10n ** 15n], [-202_000, -190_000, 4n * 10n ** 14n], [-887_270, 887_270, 10n ** 14n]] as const;
+  const [most0, most1] = positions.map(([low, high, liquidity]) => amountsForLiquidity(Number(liquidity), root, 1.0001 ** (low / 2), 1.0001 ** (high / 2))).reduce(([a, b], { amount0, amount1 }) => [a + amount0, b + amount1], [0, 0] as [number, number]);
+  const held = (await v4Held(VIEW, poolOf(positions), ID, spacing))!;
+  assert.ok(Math.abs(held.held0 / most0 - 1) < 1e-6 && Math.abs(held.held1 / most1 - 1) < 1e-6, `${held.held0} ${most0} ${held.held1} ${most1}`);
+  const purse = (provider: Provider) => new PoolPurse(provider, MANTLE, async (token) => (token === USDC ? 1 : 1e12 * root * root));
+  const numbers = (await purse(poolOf(positions)).lookV4(VIEW, ID, [USDC, NATIVE], spacing))!;
+  const usd = (most0 / 1e18) * 1e12 * root * root + most1 / 1e6;
+  assert.ok(Math.abs(numbers.tvlUsd / usd - 1) < 1e-6, `${numbers.tvlUsd} statt ${usd}`);
+  assert.deepEqual([numbers.volumeUsd1d, numbers.symbols.get(USDC), numbers.symbols.get(NATIVE)], [0, 'USDC', 'MNT'], 'die Münze der Chain hat keinen Vertrag');
+  // money beside the price earns nothing; a pool that cannot hold much is not read any further
+  assert.equal(await v4Held(VIEW, poolOf([[-196_200, -196_100, 10n ** 15n]]), ID, spacing), undefined);
+  read.calls = 0;
+  assert.equal(await purse(poolOf([[-196_300, -196_200, 10n ** 9n]])).lookV4(VIEW, ID, [USDC, NATIVE], spacing), undefined);
+  assert.ok(read.calls <= 4, `${read.calls} Fragen`);
+  read.silent = true;
+  await assert.rejects(purse(poolOf(positions)).lookV4(VIEW, ID, [USDC, NATIVE], spacing), 'keine Antwort ist nicht „leer“');
 });

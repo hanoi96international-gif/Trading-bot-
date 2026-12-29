@@ -6,6 +6,7 @@
 // (src/app/pool-lookup.ts).
 import { AbiCoder, Contract, type Provider } from 'ethers';
 import { isNoAnswer } from './chain.ts';
+import { CHAINS } from './chains.ts';
 import { trustedToken } from './fund-tokens.ts';
 import { sqrtPriceX96ToNumber } from './math.ts';
 import { LEAST_POOL_USD, type PoolNumbers } from './pool-numbers.ts';
@@ -79,7 +80,57 @@ const TOKEN = ['function balanceOf(address) view returns (uint256)', 'function d
 /** slot0() of Uniswap's pools and of those made after it, globalState() of Algebra's: the price stands first in both. */
 const PRICE_CALLS = ['0x3850c7bd', '0xe76c01e4'];
 
-/** What the chain says of the pools with a contract of their own (not Uniswap V4: its pools share one). */
+const NATIVE = /^0x0{40}$/;
+const V4_TICKS = ['function getSlot0(bytes32) view returns (uint160 sqrtPriceX96, int24 tick, uint24, uint24)', 'function getLiquidity(bytes32) view returns (uint128)', 'function getTickBitmap(bytes32, int16) view returns (uint256)', 'function getTickLiquidity(bytes32, int24) view returns (uint128 gross, int128 net)'];
+const MAX_TICK = 887_272;
+/** Words of the tick bitmap read on one side of the price at most: what lies beyond is worth nothing. */
+const MOST_WORDS = 1_024;
+const rootAt = (tick: number): number => 1.0001 ** (tick / 2);
+
+/**
+ * What lies in a Uniswap V4 pool at its price, in the smallest units of its tokens: V4's pools share one contract, so no
+ * balance tells. Read by its ticks from the price outwards, until no liquidity is left. Undefined without liquidity at
+ * the price; `enough` says whether a pool with at most these amounts is worth the reading of its ticks. Throws where the
+ * chain does not answer.
+ */
+export async function v4Held(stateView: string, provider: Provider, poolId: string, spacing: number, enough: (most0: number, most1: number) => Promise<boolean> = async () => true): Promise<{ held0: number; held1: number; root: number } | undefined> {
+  const view = new Contract(stateView, V4_TICKS, provider);
+  const [slot0, liquidity] = await Promise.all([view.getSlot0!(poolId), view.getLiquidity!(poolId) as Promise<bigint>]);
+  const [root, tick] = [sqrtPriceX96ToNumber(slot0.sqrtPriceX96 as bigint), Number(slot0.tick)];
+  if (!liquidity || !root) return undefined;
+  // (as much as if it all reached over every price: no range holds more)
+  if (!(await enough(Number(liquidity) / root, Number(liquidity) * root))) return { held0: 0, held1: 0, root };
+  const at = Math.floor(tick / spacing);
+  const side = async (up: boolean): Promise<number> => {
+    let [sum, left, from] = [0, liquidity, root];
+    const last = Math.floor((up ? Math.floor(MAX_TICK / spacing) : Math.ceil(-MAX_TICK / spacing)) / 256);
+    const step = up ? 1 : -1;
+    const until = (tickTo: number) => {
+      const to = rootAt(tickTo);
+      sum += Number(left) * (up ? 1 / from - 1 / to : from - to);
+      from = to;
+    };
+    for (let [word, many, seen] = [Math.floor(at / 256), 4, 0]; left > 0n && (last - word) * step >= 0 && seen < MOST_WORDS; many *= 2) {
+      const words = Array.from({ length: Math.min(many, (last - word) * step + 1) }, (_, turn) => word + turn * step);
+      const maps = await Promise.all(words.map((index) => view.getTickBitmap!(poolId, index) as Promise<bigint>));
+      const ticks = maps.flatMap((map, turn) => Array.from({ length: 256 }, (_, bit) => ((map >> BigInt(bit)) & 1n ? words[turn]! * 256 + bit : undefined)).filter((index): index is number => index !== undefined && (up ? index > at : index <= at)));
+      ticks.sort((a, b) => (a - b) * step);
+      const nets = await Promise.all(ticks.map(async (index) => (await view.getTickLiquidity!(poolId, index * spacing)).net as bigint));
+      for (const [turn, index] of ticks.entries()) {
+        until(index * spacing);
+        left += up ? nets[turn]! : -nets[turn]!;
+      }
+      word += words.length * step;
+      seen += words.length;
+    }
+    if (left > 0n) until(step * MAX_TICK);
+    return sum;
+  };
+  const [held0, held1] = await Promise.all([side(true), side(false)]);
+  return { held0, held1, root };
+}
+
+/** What the chain says of the pools: those with a contract of their own by its balances, Uniswap V4's by their ticks. */
 export class PoolPurse {
   private readonly tokens = new Map<string, Promise<{ decimals: number; symbol: string }>>();
   private readonly prices = new Map<string, Promise<number | undefined>>();
@@ -94,6 +145,8 @@ export class PoolPurse {
   private token(address: string) {
     const known = this.tokens.get(address);
     if (known) return known;
+    // (the chain's own coin, in pools of Uniswap V4)
+    if (NATIVE.test(address)) return Promise.resolve({ decimals: 18, symbol: CHAINS.find(({ id }) => id === this.chainId)?.gasSymbol ?? 'ETH' });
     const contract = new Contract(address, TOKEN, this.provider);
     const read = Promise.all([contract.decimals!(), contract.symbol!()]).then(([decimals, symbol]) => ({ decimals: Number(decimals), symbol: String(symbol) }));
     this.tokens.set(address, read);
@@ -101,7 +154,8 @@ export class PoolPurse {
     return read;
   }
   private price(address: string) {
-    return this.prices.get(address) ?? this.prices.set(address, this.priceOf(address).catch(() => undefined)).get(address)!;
+    const token = NATIVE.test(address) ? (knownWeth(this.chainId) ?? address) : address;
+    return this.prices.get(token) ?? this.prices.set(token, this.priceOf(token).catch(() => undefined)).get(token)!;
   }
 
   /** The price of the pool: token1 for a token0, both in their smallest unit. */
@@ -133,16 +187,33 @@ export class PoolPurse {
    */
   async look(pool: string, tokens: readonly [string, string]): Promise<PoolNumbers | undefined> {
     const [held, paired] = (await Promise.all(tokens.map((token) => new Contract(token, TOKEN, this.provider).balanceOf!(pool)))) as [bigint, bigint];
+    return this.worth(tokens, Number(held), Number(paired), () => this.rate(pool));
+  }
+
+  /** The same for a pool of Uniswap V4 with this tick spacing: the money that earns, by its ticks (v4Held). */
+  async lookV4(stateView: string, poolId: string, tokens: readonly [string, string], spacing: number): Promise<PoolNumbers | undefined> {
+    const [first, second] = [...tokens].map((token) => token.toLowerCase()).sort() as [string, string];
+    const inDollars = async (token: string, amount: number) => ((await this.price(token)) ?? 0) * (amount / 10 ** (await this.token(token)).decimals);
+    const enough = async (most0: number, most1: number) => {
+      const usd = await Promise.all([inDollars(first, most0), inDollars(second, most1)]);
+      return 2 * Math.max(...usd) >= LEAST_POOL_USD;
+    };
+    const held = await v4Held(stateView, this.provider, poolId, spacing, enough);
+    return held && this.worth([first, second], held.held0, held.held1, async () => held.root ** 2);
+  }
+
+  /** `held` and `paired`: what lies in the pool of both tokens, in their smallest unit; `rateOf`: its price. */
+  private async worth(tokens: readonly [string, string], held: number, paired: number, rateOf: () => Promise<number>): Promise<PoolNumbers | undefined> {
     if (!held && !paired) return undefined;
     const usd = await this.price(tokens[1]);
-    if (!usd) return (await this.price(tokens[0])) ? this.look(pool, [tokens[1], tokens[0]]) : undefined;
-    const [own, partner, rate] = await Promise.all([this.token(tokens[0]), this.token(tokens[1]), this.rate(pool)]);
-    const partnerUsd = (Number(paired) / 10 ** partner.decimals) * usd;
+    if (!usd) return (await this.price(tokens[0])) ? this.worth([tokens[1], tokens[0]], paired, held, rateOf) : undefined;
+    const [own, partner, rate] = await Promise.all([this.token(tokens[0]), this.token(tokens[1]), rateOf()]);
+    const partnerUsd = (paired / 10 ** partner.decimals) * usd;
     // the token at the price of the pool itself, or of the market where that is less: a pool with next to nothing on the
     // other side can name any price
     const first = tokens[0].toLowerCase() < tokens[1].toLowerCase();
     const inPool = rate > 0 ? (first ? rate : 1 / rate) * 10 ** (own.decimals - partner.decimals) * usd : 0;
-    const amount = Number(held) / 10 ** own.decimals;
+    const amount = held / 10 ** own.decimals;
     const most = amount * inPool;
     const market = partnerUsd + most >= LEAST_POOL_USD ? await this.price(tokens[0]) : undefined;
     const ownUsd = Math.min(most, market ? amount * market : partnerUsd);
