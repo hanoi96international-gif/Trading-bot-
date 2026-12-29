@@ -172,7 +172,9 @@ export function checkedPool(pool: FinderPool, now: PoolNow): FinderPool {
   }
   const otherFee = shared === undefined && apart(countedFees, listed, 1.1);
   const silent = !less && !more && !traded && !otherFee;
-  if (silent && !((exact || shared !== undefined || onChain !== undefined || pool.dayFeesUsd !== undefined) && Math.abs(fees - shown) > shown * 0.005)) return pool;
+  // the pool names its own fee: KyberSwap's of a Uniswap V4 pool has Uniswap's part in it, others change theirs
+  const ownFee = fee !== undefined && pool.fee !== undefined && fee !== pool.fee ? { fee } : undefined;
+  if (silent && !((exact || shared !== undefined || onChain !== undefined || pool.dayFeesUsd !== undefined) && Math.abs(fees - shown) > shown * 0.005)) return ownFee ? { ...pool, ...ownFee } : pool;
 
   // Merkl's APR is on the liquidity Merkl counts; the other rewards are dollars, shared by the money that is there
   const merkl = Math.min(pool.merkl?.apr ?? 0, pool.apyReward ?? 0);
@@ -196,7 +198,7 @@ export function checkedPool(pool: FinderPool, now: PoolNow): FinderPool {
     feesUsd1d: fees,
     ...(seen && !pool.solana && fees < whole ? { dayFeesUsd: whole } : {}),
     ...(shared !== undefined || (onChain !== undefined && lpFeeShare !== undefined) ? { lpShare: lpFeeShare } : {}),
-    ...(onChain !== undefined ? { fee } : {}),
+    ...ownFee,
     ...(silent
       ? {}
       : {

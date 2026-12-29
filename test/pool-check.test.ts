@@ -205,6 +205,17 @@ test('a pool put right stays as it is at the second look (the list first, then i
   near(checkedPool(once, { heldUsd: 1_840_347, live }).apy, once.apy, 0.001);
 });
 
+test("the fee on a card is the pool's own once it is read", () => {
+  // ETH/FOO on Uniswap V4: KyberSwap names 0.0625 %, of which 0.05 % are the positions'
+  const kyber = pool({ bot: 'uniswap-v4', chainId: '1', fee: 625, sources: ['kyberswap'], apy: 18.25, apyBase: 18.25 });
+  const read = checkedPool(kyber, { fee: 500, lpFeeShare: 1 });
+  assert.deepEqual(read, { ...kyber, fee: 500 });
+  assert.equal(checkedPool(read, { fee: 500, lpFeeShare: 1 }), read);
+  assert.equal(checkedPool(kyber, { fee: 500, lpFeeShare: 1, live: { volumeUsd1d: 300_000, recent: 1 } }).fee, 500);
+  // a source that names none leaves the card to the tick spacing
+  assert.equal(checkedPool(pool({ fee: undefined, tickSpacing: 50 }), { fee: 500 }).fee, undefined);
+});
+
 test('a fee of 0 is a fee: the positions get nothing, whatever is traded', () => {
   // USDC/mUSD on Uniswap V4: KyberSwap names 0.0001 %, which is Uniswap's own part
   const free = pool({ bot: 'uniswap-v4', chainId: '1', fee: 1, tvlUsd: 2_492_528, apy: 0.038, apyBase: 0.038, volumeUsd1d: 2_579_944, sources: ['kyberswap'] });
@@ -226,7 +237,7 @@ test('QuickSwap and Camelot: what the liquidity gets of the fees is read from th
   const all = pool({ bot: 'quickswap-v3', chainId: '137', sources: ['geckoterminal'], fee: undefined, tvlUsd: 90_088, apy: 8.317, apyBase: 8.317, volumeUsd1d: 11_839 });
   near(checkedPool(all, { lpFeeShare: 1 }).apy, 8.317 / 0.85, 0.001);
   // Camelot at DefiLlama: its part is off already
-  const camelot = pool({ bot: 'camelot-v3', chainId: '42161', tvlUsd: 101_864, apy: 9.119, apyBase: 9.119, volumeUsd1d: 299_414 });
+  const camelot = pool({ bot: 'camelot-v3', chainId: '42161', fee: 100, tvlUsd: 101_864, apy: 9.119, apyBase: 9.119, volumeUsd1d: 299_414 });
   assert.equal(checkedPool(camelot, { heldUsd: 100_000, fee: 100, lpFeeShare: 0.85 }), camelot);
   // the share could not be read: the source's numbers stay
   assert.equal(checkedPool(whole, { heldUsd: 142_000, fee: 10 }), whole);
