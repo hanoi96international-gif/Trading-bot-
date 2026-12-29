@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { AbiCoder, Interface, type Provider, ZeroAddress, getAddress, id, makeError } from 'ethers';
 import { dexContracts, DEX_IDS } from '../src/dexes.ts';
 import { isV3Style } from '../src/dex-adapter.ts';
-import { PoolVerifier, guessV4Key } from '../src/pool-verify.ts';
+import { contractSaysNo } from '../src/apr.ts';
+import { type KeptVerdict, PoolVerifier, guessV4Key, keptVerdict, verdictCounts } from '../src/pool-verify.ts';
 import { pairKey, poolIdOf } from '../src/uniswap-v4.ts';
 
 const INK = '57073';
@@ -71,6 +72,52 @@ test('verify: every other pool is refused with its reason, a silent node is no v
   assert.equal(await why(ODD), 'andere Bauart');
   assert.equal(await why('metric:usdg'), 'andere Bauart', 'gar keine Adresse');
   assert.equal(await why(DEAD), 'stumm');
+});
+
+/** The way ethers hands on an error answer of the node to an eth_call: always as CALL_EXCEPTION. */
+const nodeError = (message: string, data: string | null = null) =>
+  makeError('missing revert data', 'CALL_EXCEPTION', { action: 'call', data, reason: null, transaction: { to: null, data: '0x' }, invocation: null, revert: null, info: { error: { code: -32016, message } } } as never);
+
+test('verify: a busy node is no verdict, although ethers reports it like a contract that says no', async () => {
+  // 27.12.2026: Base's node was too busy for a while, and 77 real pools counted as "another kind of pool" for 90 days
+  for (const words of ['over rate limit', 'no backend is currently healthy to serve traffic', 'header not found', 'Too many requests, please slow down']) {
+    const busy = new PoolVerifier(() => {
+      const node = chain();
+      return { ...node, call: async (tx: { to: string; data: string }) => {
+        if (tx.data.startsWith(pools.getFunction('factory')!.selector) && tx.to.toLowerCase() === REAL) throw nodeError(words);
+        return node.call(tx);
+      } } as unknown as Provider;
+    });
+    assert.equal((await busy.verify(INK, REAL)).refused, 'stumm', words);
+    assert.equal(contractSaysNo(nodeError(words)), false, words);
+  }
+  for (const words of ['execution reverted', 'invalid opcode: INVALID', 'out of gas', 'EVM error: StackUnderflow', 'OutOfGas']) assert.equal(contractSaysNo(nodeError(words)), true, words);
+  assert.equal(contractSaysNo(nodeError('whatever', '0x08c379a0')), true, 'mit den Daten eines Reverts');
+  assert.equal(contractSaysNo(makeError('HTTP 503', 'SERVER_ERROR', { request: 'x' } as never)), false);
+});
+
+test('verify: a refusal counts for long only once a second run got it too', () => {
+  const HOUR = 3_600_000;
+  const pool = { chainId: INK, address: REAL, dex: 'uniswap-v3' as const, fee: 500, tokens: [WSPYX, USDG] as [string, string] };
+  const once = keptVerdict(undefined, { refused: 'andere Bauart' }, 0)!;
+  assert.deepEqual(once, { at: 0, refused: 'andere Bauart' });
+  assert.deepEqual([verdictCounts(once, HOUR), verdictCounts(once, 3 * HOUR)], [true, false], 'der nächste Lauf fragt noch einmal');
+  // (the entries of the runs before this rule are such ones: they are all asked for again)
+  assert.equal(verdictCounts({ at: 0, refused: 'anderer DEX' }, 47 * HOUR), false);
+  // … but for what the chain proved: finding the key of a Uniswap V4 pool again takes a search through old logs
+  assert.deepEqual((['V2', 'Hook redet mit'] as const).map((refused) => verdictCounts({ at: 0, refused }, 47 * HOUR)), [true, true]);
+  const twice = keptVerdict(once, { refused: 'andere Bauart' }, 5 * HOUR)!;
+  assert.deepEqual([twice.twice, verdictCounts(twice, 60 * 24 * HOUR), verdictCounts(twice, 100 * 24 * HOUR)], [true, true, false]);
+  assert.equal(keptVerdict(once, { refused: 'V2' }, 5 * HOUR)!.twice, undefined, 'zweimal etwas anderes ist keine Bestätigung');
+  assert.deepEqual(keptVerdict(twice, { pool }, 9 * HOUR), { at: 9 * HOUR, pool });
+  // no answer changes nothing that is known, and a pool that was one stays one
+  const good: KeptVerdict = { at: 0, pool };
+  assert.equal(keptVerdict(good, { refused: 'stumm' }, HOUR), undefined);
+  assert.equal(keptVerdict(good, { refused: 'andere Bauart' }, 80 * HOUR), undefined);
+  assert.equal(keptVerdict(good, { refused: 'Hook zu teuer' }, 80 * HOUR)!.refused, 'Hook zu teuer', 'was ein Hook nimmt, ändert sich');
+  assert.deepEqual(keptVerdict(undefined, { refused: 'stumm' }, HOUR), { at: HOUR, refused: 'stumm' });
+  assert.equal(verdictCounts({ at: HOUR, refused: 'stumm' }, HOUR), false);
+  assert.deepEqual([verdictCounts(good, 71 * HOUR), verdictCounts(good, 73 * HOUR), verdictCounts(undefined, 0)], [true, false, false]);
 });
 
 test('verify: a pair the factory does not answer for is not one without pools', async () => {

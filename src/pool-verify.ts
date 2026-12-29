@@ -3,7 +3,8 @@
 // to the DEX whose factory names it for its tokens and key; a V4 pool needs its key, which must hash to the pool's id, and
 // a hook with no say in deposits and withdrawals that takes a bearable part of a swap. Used by the pool directory
 // (scripts/pool-verzeichnis.ts) and by the app when it looks up the pools of one token (src/app/pool-lookup.ts).
-import { Contract, ZeroAddress, getAddress, isError, type Provider } from 'ethers';
+import { Contract, ZeroAddress, getAddress, type Provider } from 'ethers';
+import { contractSaysNo } from './apr.ts';
 import { isNoAnswer } from './chain.ts';
 import { type DexAdapter, dexAdapter, factoryOf, isV3Style } from './dex-adapter.ts';
 import { DEX_IDS, FEE_POOL_KEY, type DexId, dexContracts, keyedByTickSpacing } from './dexes.ts';
@@ -37,12 +38,58 @@ export interface VerifiedPool {
 export type Refusal = 'stumm' | 'anderer DEX' | 'andere Bauart' | 'V2' | 'V4 nicht auf der Chain' | 'Schlüssel unbekannt' | 'Hook redet mit' | 'Hook nicht messbar' | 'Hook zu teuer' | 'Gebühr zu hoch';
 export type Verdict = { pool: VerifiedPool; refused?: undefined } | { pool?: undefined; refused: Refusal; detail?: string };
 
+const [HOUR, DAY] = [3_600_000, 86_400_000];
+/** How long a refusal counts: what a pool is does not change, what a hook takes does. */
+const REFUSED_FOR: Record<Refusal, number> = {
+  stumm: 0,
+  'anderer DEX': 30 * DAY,
+  'andere Bauart': 90 * DAY,
+  V2: 90 * DAY,
+  'V4 nicht auf der Chain': 30 * DAY,
+  'Schlüssel unbekannt': DAY,
+  'Hook redet mit': 90 * DAY,
+  'Hook nicht messbar': DAY,
+  'Hook zu teuer': DAY,
+  'Gebühr zu hoch': DAY,
+};
+/** What a pool leaves its positions, and a fee that changes, is read again after this time (a hook's every time). */
+const VERIFIED_FOR = 3 * DAY;
+/** A refusal said once is asked for again after this time: a node in trouble can say anything. */
+const ONCE_FOR = 2 * HOUR;
+/** Refusals the chain itself proved (the hook is in a key that hashes to the pool's id, the pair told its reserves). */
+const PROVEN: ReadonlySet<Refusal> = new Set<Refusal>(['Hook redet mit', 'V2', 'V4 nicht auf der Chain']);
+/** What a pool is stays: one that was the DEX's is no other kind of contract later. */
+const LASTING: ReadonlySet<Refusal> = new Set<Refusal>(['anderer DEX', 'andere Bauart', 'V2', 'V4 nicht auf der Chain', 'Schlüssel unbekannt', 'Hook redet mit']);
+
+/** What is kept of a verdict from one run of the pool directory to the next. */
+export interface KeptVerdict {
+  at: number;
+  pool?: VerifiedPool;
+  refused?: Refusal;
+  /** Two runs got the same refusal: it counts for as long as such a thing lasts. */
+  twice?: true;
+}
+
+/** The verdict needs no new look at the chain. */
+export function verdictCounts(known: KeptVerdict | undefined, now: number): boolean {
+  if (!known) return false;
+  const age = now - known.at;
+  if (known.refused) return age < (known.twice || PROVEN.has(known.refused) ? REFUSED_FOR[known.refused] : Math.min(ONCE_FOR, REFUSED_FOR[known.refused]));
+  return known.pool !== undefined && !known.pool.hook && age < VERIFIED_FOR;
+}
+
+/** What to keep of a new verdict; undefined: what was known stays as it is, and is asked for again. */
+export function keptVerdict(known: KeptVerdict | undefined, verdict: Verdict, now: number): KeptVerdict | undefined {
+  if (verdict.pool) return { at: now, pool: { ...known?.pool, ...verdict.pool } };
+  if (known && verdict.refused === 'stumm') return undefined;
+  if (known?.pool && LASTING.has(verdict.refused)) return undefined;
+  return { at: now, refused: verdict.refused, ...(known?.refused === verdict.refused ? { twice: true as const } : {}) };
+}
+
 const POOL_ID = /^0x[0-9a-f]{64}$/;
 const ADDRESS = /^0x[0-9a-f]{40}$/;
 const ABI = ['function factory() view returns (address)', 'function getReserves() view returns (uint112,uint112,uint32)'];
 const [SLOT0, GLOBAL_STATE] = ['0x3850c7bd', '0xe76c01e4'];
-/** A pool that answers "no such function" is another kind of pool; anything else is a node that did not answer. */
-const reverted = (error: unknown): boolean => isError(error, 'CALL_EXCEPTION') || isError(error, 'BAD_DATA');
 
 /** What the pool leaves its positions of the swap fee, where its DEX tells (Uniswap V4: the fee of the key is theirs). */
 async function shareOf(dex: DexId, pool: string, provider: Provider): Promise<number | undefined> {
@@ -121,13 +168,14 @@ export class PoolVerifier {
     try {
       factory = getAddress((await contract.factory!()) as string);
     } catch (error) {
-      if (reverted(error)) return { refused: 'andere Bauart' };
+      // "no such function": another kind of pool. Anything else is a node that did not answer
+      if (contractSaysNo(error)) return { refused: 'andere Bauart' };
       throw error;
     }
     const dex = (await this.factoriesOn(chainId)).get(factory);
     if (!dex) {
       const v2 = await contract.getReserves!().then(() => true, (error: unknown) => {
-        if (reverted(error)) return false;
+        if (contractSaysNo(error)) return false;
         throw error;
       });
       return { refused: v2 ? 'V2' : 'anderer DEX', detail: factory };
@@ -186,7 +234,7 @@ export class PoolVerifier {
     try {
       hook = await v4.hookFee(key);
     } catch (error) {
-      if (reverted(error) || /keine Liquidität/.test(String(error))) return { refused: 'Hook nicht messbar', detail: key.hooks };
+      if (contractSaysNo(error) || /keine Liquidität/.test(String(error))) return { refused: 'Hook nicht messbar', detail: key.hooks };
       throw error;
     }
     if (hook && (hook.totalPips > MAX_HOOK_SWAP_COST_PIPS || hook.lpPips === 0)) return { refused: 'Hook zu teuer', detail: `${key.hooks} ${hook.totalPips}` };

@@ -497,3 +497,18 @@ export function isDefinite(error: unknown): boolean {
   }
   return isError(error, 'BAD_DATA') && typeof (error.info as { method?: unknown } | undefined)?.method === 'string';
 }
+
+/** What the chain's machine says of a call that failed without a revert: also an answer of the contract. */
+const MACHINE_SAYS_NO = /opcode|out ?of ?gas|gas required|stack ?(?:under|over)flow|invalid jump|jump ?dest|\b[er]?vm\b.{0,20}(?:error|exception|halt)/i;
+
+/**
+ * The contract says no to a call: it has no such function, or refuses it. A node in trouble says CALL_EXCEPTION too
+ * (isDefinite), with words of its own: that is no answer. On 27.12.2026 the pool directory took the "too many requests"
+ * of Base's node for "no such function", and left 77 pools of Aero, Uniswap, PancakeSwap and SushiSwap out for 90 days.
+ */
+export function contractSaysNo(error: unknown): boolean {
+  if (isDefinite(error)) return true;
+  if (!isError(error, 'CALL_EXCEPTION')) return false;
+  const answer = (error.info as { error?: { message?: unknown } } | undefined)?.error?.message;
+  return typeof answer === 'string' && MACHINE_SAYS_NO.test(answer);
+}

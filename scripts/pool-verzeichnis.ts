@@ -13,7 +13,7 @@ import { type DirectoryPool, type OtherPool, type PoolDirectory, packDirectory, 
 import { GECKO_POOLS, PoolPurse, factoryPools, geckoPoolsPath, partnersOn, readGeckoPools } from '../src/pool-factories.ts';
 import { DEXSCREENER_API, DEXSCREENER_CHAINS, GECKO_API } from '../src/pool-sources.ts';
 import { KNOWN_POOL_USD, LEAST_POOL_USD, type PoolNumbers, fairlyPriced, listedPool, screenedPool, withHeld } from '../src/pool-numbers.ts';
-import { type Refusal, PoolVerifier, type VerifiedPool, guessV4Key } from '../src/pool-verify.ts';
+import { type KeptVerdict, PoolVerifier, guessV4Key, keptVerdict, verdictCounts } from '../src/pool-verify.ts';
 import type { FinderPool } from '../src/pools.ts';
 import { knownWeth } from '../src/prices.ts';
 import { RWA_SOLANA, RWA_TOKENS } from '../src/rwa.ts';
@@ -38,7 +38,7 @@ const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 interface State {
   at: number;
   /** By "chain:address": the pool, or why the bot cannot manage it, and when that was read. */
-  checked: Record<string, { at: number; pool?: VerifiedPool; refused?: Refusal }>;
+  checked: Record<string, KeptVerdict>;
   /** Address of the pool of an entry that names none ("chain|dex|tokens|key"); '' where there is none. */
   located: Record<string, string>;
   /** The volume of up to 7 days before, one a day: [time, dollars]. */
@@ -68,21 +68,6 @@ try {
 } catch {
   // the first run
 }
-/** How long a refusal counts: what a pool is does not change, what a hook takes does. */
-const GOOD_FOR: Record<Refusal, number> = {
-  stumm: 0,
-  'anderer DEX': 30 * DAY,
-  'andere Bauart': 90 * DAY,
-  V2: 90 * DAY,
-  'V4 nicht auf der Chain': 30 * DAY,
-  'Schlüssel unbekannt': DAY,
-  'Hook redet mit': 90 * DAY,
-  'Hook nicht messbar': DAY,
-  'Hook zu teuer': DAY,
-  'Gebühr zu hoch': DAY,
-};
-/** What a pool leaves its positions, and a fee that changes, is read again after this time (a hook's at every run). */
-const POOL_GOOD_FOR = 3 * DAY;
 
 // ------------------------------------------------------------------ asking
 
@@ -497,7 +482,7 @@ async function keyFromLog(chainId: string, poolId: string, tokens?: readonly [st
 }
 
 const large = [...found.entries()].filter(([, entry]) => (entry.numbers?.tvlUsd ?? 0) >= LEAST_POOL_USD);
-let asked = 0;
+let [asked, corrected] = [0, 0];
 const now = Date.now();
 const byChain = new Map<string, typeof large>();
 for (const entry of large) byChain.set(entry[1].chainId, [...(byChain.get(entry[1].chainId) ?? []), entry]);
@@ -509,14 +494,14 @@ await Promise.all(
       await each(list, atOnce, async (entry) => {
         const [key, { address, tokens }] = entry;
         const known = state.checked[key];
-        const age = now - (known?.at ?? 0);
-        if (known?.refused ? age < GOOD_FOR[known.refused] : known?.pool && !known.pool.hook && age < POOL_GOOD_FOR) return;
+        if (verdictCounts(known, now)) return;
         asked++;
         const verdict = await verifier.verify(chainId, address, tokens);
         if (verdict.refused === 'stumm') silent.push(entry);
-        // a chain that does not answer: what is known of the pool stays
-        if (verdict.refused === 'stumm' && known) return;
-        state.checked[key] = { at: now, ...(verdict.pool ? { pool: { ...known?.pool, ...verdict.pool } } : { refused: verdict.refused }) };
+        const kept = keptVerdict(known, verdict, now);
+        if (!kept) return;
+        if (known?.refused && kept.pool) corrected++;
+        state.checked[key] = kept;
         if (verdict.pool?.hook) (hooksOf.get(chainId) ?? hooksOf.set(chainId, new Set()).get(chainId)!).add(verdict.pool.hook.hook);
       });
       return silent;
@@ -533,7 +518,7 @@ await Promise.all(
     if (left.length) say(`${chainId}: ${left.length} Pools ohne Antwort der Chain`);
   }),
 );
-say(`${asked} Pools auf ihrer Chain geprüft`);
+say(`${asked} Pools auf ihrer Chain geprüft${corrected ? `, ${corrected} davon waren vorher abgelehnt` : ''}`);
 
 // ------------------------------------------------------------------ the directory
 
