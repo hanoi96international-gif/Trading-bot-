@@ -1,5 +1,6 @@
 // The chains themselves, for the scripts that write the catalogs: one eth_call over a public RPC, tried again after a
-// pause (the RPCs limit the requests).
+// pause (the RPCs limit the requests) and at the app's other nodes of the chain (one may be out of reach from here).
+import { CHAINS } from '../src/chains.ts';
 
 /** Public RPCs by chain id (Arc has none here). */
 export const RPCS = {
@@ -17,11 +18,18 @@ export const RPCS = {
   999: 'https://rpc.hypurrscan.io',
 };
 
+/** The one above, then the app's own. */
+const nodesOf = (chainId) => {
+  const { rpcUrl, fallbackRpcUrls = [] } = CHAINS.find(({ id }) => id === String(chainId)) ?? {};
+  return [...new Set([RPCS[chainId], rpcUrl, ...fallbackRpcUrls].filter(Boolean))];
+};
+
 /** The result of one eth_call at the newest block; throws after the fifth try without one. */
 export async function ethCall(chainId, to, data) {
+  const nodes = nodesOf(chainId);
   for (let attempt = 0; ; attempt++) {
     try {
-      const response = await fetch(RPCS[chainId], {
+      const response = await fetch(nodes[attempt % nodes.length], {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to, data }, 'latest'] }),

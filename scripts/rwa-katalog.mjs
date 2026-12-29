@@ -608,7 +608,10 @@ for (const [chainId, addresses] of byChain) {
 await Promise.all(
   [...(ONLY_NEW ? [] : byChain)].map(async ([chainId, addresses]) => {
     const named = new Set(screenedPairs.filter((pair) => pair.chainId === chainId).map((pair) => pair.address.toLowerCase()));
-    const quiet = await quietPools(chainId, addresses, named, POOL_MIN_USD);
+    const quiet = await quietPools(chainId, addresses, named, POOL_MIN_USD).catch((error) => {
+      console.error(`Pools ohne Handel auf ${chainId} nicht gelesen: ${error.message}`);
+      return [];
+    });
     if (quiet.length) console.log(`${chainId}: ${quiet.length} Pools ohne Handel, zusammen ${Math.round(quiet.reduce((sum, pool) => sum + pool.liquidityUsd, 0) / 1000)} Tsd. $`);
     const sums = new Map();
     for (const { address, token, liquidityUsd } of quiet) {

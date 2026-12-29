@@ -2,7 +2,8 @@
 // (notes/apr-pruefung/app-liste.ts): each one the app does not show is read on its chain, with the reason.
 //   NODE_USE_ENV_PROXY=1 npx tsx notes/pool-suche/vergleichen.ts <paare.json> <liste.json> <out.json> [smallest TVL, 1000]
 import { readFileSync, writeFileSync } from 'node:fs';
-import { Contract, getAddress, isError } from 'ethers';
+import { Contract, getAddress } from 'ethers';
+import { contractSaysNo } from '../../src/apr.ts';
 import { DEX_IDS, dexContracts } from '../../src/dexes.ts';
 import { dexAdapter, factoryOf, isV3Style } from '../../src/dex-adapter.ts';
 import { MAX_HOOK_SWAP_COST_PIPS, UniswapV4, hookLeavesLiquidityAlone } from '../../src/uniswap-v4.ts';
@@ -30,7 +31,6 @@ const factoriesOn = (chainId: string) => factories.get(chainId) ?? factories.set
   return map;
 })()).get(chainId)!;
 const ABI = ['function factory() view returns (address)', 'function fee() view returns (uint24)', 'function tickSpacing() view returns (int24)', 'function getReserves() view returns (uint112,uint112,uint32)'];
-const reverted = (error: unknown) => isError(error, 'CALL_EXCEPTION') || isError(error, 'BAD_DATA');
 async function why(pair: Pair): Promise<{ state: string; detail: string; dex?: string }> {
   try {
     if (/^0x[0-9a-f]{64}$/.test(pair.address)) {
@@ -51,7 +51,7 @@ async function why(pair: Pair): Promise<{ state: string; detail: string; dex?: s
     if (!/^0x[0-9a-f]{40}$/.test(pair.address)) return { state: 'keine Adresse', detail: pair.dexId };
     const pool = new Contract(pair.address, ABI, node(pair.chainId));
     let factory: string;
-    try { factory = getAddress(await pool.factory!()); } catch (error) { return { state: reverted(error) ? 'andere Bauart' : 'keine Antwort', detail: `${pair.dexId} ${pair.labels.join(' ')}` }; }
+    try { factory = getAddress(await pool.factory!()); } catch (error) { return { state: contractSaysNo(error) ? 'andere Bauart' : 'keine Antwort', detail: `${pair.dexId} ${pair.labels.join(' ')}` }; }
     const dex = (await factoriesOn(pair.chainId)).get(factory);
     if (!dex) {
       const v2 = await pool.getReserves!().then(() => true, () => false);

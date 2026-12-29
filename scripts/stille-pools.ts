@@ -22,8 +22,12 @@ export async function issuedTokens(chainId: string, tokens: readonly string[]): 
   const call = ERC20.encodeFunctionData('totalSupply');
   for (let start = 0; start < tokens.length; start += 400) {
     const part = tokens.slice(start, start + 400);
-    const answers = decodeAggregate3(await ethCall(chainId, MULTICALL3, aggregate3Data(part.map((to) => ({ to, data: call })))), part.length);
-    // (no answer at all: rather ask for its pools once too often)
+    // (no answer at all: rather ask for its pools once too often; on 29.12.2026 one node out of reach ended a run of 48
+    // minutes just before it wrote its list)
+    const answers = await ethCall(chainId, MULTICALL3, aggregate3Data(part.map((to) => ({ to, data: call })))).then(
+      (data: string) => decodeAggregate3(data, part.length),
+      () => undefined,
+    );
     part.forEach((token, i) => (answers?.[i]?.success === false || (answers?.[i] && BigInt(answers[i]!.returnData.slice(0, 66).padEnd(3, '0')) === 0n) ? undefined : issued.push(token)));
   }
   return issued;

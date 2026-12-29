@@ -302,6 +302,11 @@ for (const [chainId, addresses] of byChain) {
   process.stdout.write(`${chainId} `);
 }
 console.log('');
+/** A chain whose pools could not be read is told, the others go on (what the last list has stays). */
+const unread = (chainId) => (error) => {
+  console.error(`Pools ohne Handel auf ${chainId} nicht gelesen: ${error.message}`);
+  return [];
+};
 // stocks and funds nobody traded in for a day or two, and those on X Layer: DexScreener names no pool of them, the
 // factories of the DEXes do (what counts of them is the best pool, as above)
 await Promise.all(
@@ -312,7 +317,7 @@ await Promise.all(
       // (CoinGecko's categories of stocks also hold the coins of projects around them: a new one needs its issuer)
       return isAsset(kind) && (stays || issuer || issuerOf(coin, kind)) && (live?.counted ?? (chainId === '196' ? 0 : live?.liquidity) ?? 0) < MIN_LIQUIDITY.stock;
     });
-    for (const { address, token, liquidityUsd } of await quietPools(chainId, quiet, new Set(), MIN_LIQUIDITY.stock)) {
+    for (const { address, token, liquidityUsd } of await quietPools(chainId, quiet, new Set(), MIN_LIQUIDITY.stock).catch(unread(chainId))) {
       const live = market.get(`${chainId}:${token}`);
       if ((live?.counted ?? 0) >= liquidityUsd) continue;
       // the name as the contract writes it ("TLTon"), as DexScreener would have it

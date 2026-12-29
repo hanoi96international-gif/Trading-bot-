@@ -5,7 +5,9 @@
 // key (poolKeys) and its hook has no say in deposits and withdrawals; what such a hook takes of a swap is measured. The
 // fee read there makes the pool finder's APR (volume × fee / liquidity) from DexScreener's live numbers in the app
 // (src/rwa.ts, RWA_POOLS).
-import { Contract, JsonRpcProvider, Network, getAddress, type Provider } from 'ethers';
+import { Contract, JsonRpcProvider, Network, getAddress, isError, type Provider } from 'ethers';
+import { contractSaysNo } from '../src/apr.ts';
+import { isNoAnswer } from '../src/chain.ts';
 import { DEX_IDS, type DexId, dexContracts, keyedByTickSpacing } from '../src/dexes.ts';
 import { dexAdapter, factoryOf, isV3Style } from '../src/dex-adapter.ts';
 import { type HookFee, MAX_HOOK_SWAP_COST_PIPS, UniswapV4, hookLeavesLiquidityAlone } from '../src/uniswap-v4.ts';
@@ -53,14 +55,15 @@ function providerOf(chainId: string, rpcs: Record<string, string>): Provider | u
   return provider;
 }
 
+/** The chain's own word (no such function, a pool nobody knows), not that of a node that is busy: ethers calls both CALL_EXCEPTION. */
+const isAnswer = (error: unknown): boolean => contractSaysNo(error) || (!isError(error, 'CALL_EXCEPTION') && /unbekannt|could not decode/i.test(error instanceof Error ? error.message : ''));
+
 async function retry<T>(read: () => Promise<T>): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await read();
     } catch (error) {
-      const text = String((error as { shortMessage?: string }).shortMessage ?? error);
-      // a revert is an answer (no such function, unknown pool); only network trouble is tried again
-      if (attempt >= 3 || /revert|CALL_EXCEPTION|BAD_DATA|could not decode/i.test(text)) throw error;
+      if (attempt >= 3 || isAnswer(error)) throw error;
       await new Promise((resolve) => setTimeout(resolve, 2000 * (attempt + 1)));
     }
   }
@@ -94,7 +97,9 @@ async function checkV3(pair: ScreenedPair, provider: Provider): Promise<CheckedP
   let factory: string;
   try {
     factory = getAddress(await retry(() => pool.factory() as Promise<string>));
-  } catch {
+  } catch (error) {
+    // (no answer at all is told below, and asked for again in the next run)
+    if (!isAnswer(error)) throw error;
     return undefined;
   }
   const dex = (await factoriesOn(pair.chainId, provider)).get(factory);
@@ -131,7 +136,8 @@ async function checkV4(pair: ScreenedPair, provider: Provider): Promise<CheckedP
   let key;
   try {
     key = await retry(() => v4!.poolKey(id));
-  } catch {
+  } catch (error) {
+    if (!isAnswer(error)) throw error;
     // no position of the app's PositionManager in this pool yet: its key (and hook) is not known
     return undefined;
   }
@@ -139,7 +145,8 @@ async function checkV4(pair: ScreenedPair, provider: Provider): Promise<CheckedP
   let hook: HookFee | undefined;
   try {
     hook = await retry(async () => v4!.hookFee(key));
-  } catch {
+  } catch (error) {
+    if (isNoAnswer(error)) throw error;
     // a hook whose cost cannot be measured (it refuses the quote, or nothing is in range)
     return undefined;
   }

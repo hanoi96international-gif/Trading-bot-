@@ -64,6 +64,18 @@ beim nächsten Lauf wieder bei ihm an. HyperEVM bremst („rate limited“) und 
 und das Protokoll nennt je Chain, wie viele Blöcke verloren oder noch offen sind. An den echten Knoten geprüft: BNB Chain holt in 2 Sekunden auf (364.000 Blöcke verloren), Base in 3, Arc in 50. HyperEVM lässt nur etwa 5 solche Fragen je Minute zu und bleibt zurück. Verloren gehen damit höchstens Uniswap-V4-Pools, die
 auch DexScreener nicht unter den 30 größten eines Token nennt: Pools der übrigen DEXe erfragt der Lauf direkt bei den Factorys. **Lehre: „so weit der Knoten zurückreicht“ klang nach Erfolg. Ein Protokoll muss sagen, was fehlt.**
 
+**Der Probelauf danach verschwieg BNB Chain noch einmal** (29.12.2026): Ihr Knoten war kurz überlastet, ein Ersatzknoten sprang ein, und der lehnt jede Suche in den Aufzeichnungen ab. Das galt als „diese Chain hat keine“, ohne ein Wort im Protokoll. Jetzt wartet
+die Suche länger, als die App einen überlasteten Knoten meidet (zwei Minuten), und sagt sonst, woran es lag.
+
+## Zu Unrecht abgelehnt (29.12.2026)
+
+**77 echte Pools auf Base fehlten seit dem 27.12.2026** (Uniswap V3 37, Aero 33, PancakeSwap 6, SushiSwap 1, darunter ANTc/USDC mit rund 55.000 $). Sie standen als „andere Bauart“ auf der Liste der Absagen, und die gilt 90 Tage. Der Knoten hatte „zu viele Anfragen“ gesagt;
+ethers macht aus jeder Fehlerantwort auf einen Aufruf eine `CALL_EXCEPTION`, und das las der Lauf als „der Vertrag kennt diese Funktion nicht“. Jetzt unterscheidet `contractSaysNo` (`src/apr.ts`), ob die Chain nein sagt oder nur der Knoten. Dazu gilt eine Absage erst lange,
+wenn ein zweiter Lauf sie bestätigt, und ein Pool, der einmal geprüft war, wird durch eine spätere Absage nicht aussortiert (`keptVerdict` in `src/pool-verify.ts`). Alle 1.290 gespeicherten Absagen noch einmal gefragt: 77 waren falsch.
+**Lehre: Eine Störung ist keine Absage. Was lange gilt, muss zweimal gesagt worden sein.**
+
+Derselbe Fehler steckte bei Hybra (überlasteter Knoten: „nicht gestaked“) und beim Einfügen einer Vault-Adresse („kein Vault nach ERC-4626“); beides behoben.
+
 ## Wo es weiter blind ist
 
 - **Pools mit weniger als 1.000 $** stehen absichtlich nicht drin.
@@ -103,3 +115,8 @@ der Schnitt über 7 Tage, sobald das Verzeichnis genug Tage gesehen hat.
 
 Grenzen der Knoten bei Logs: Robinhood und Arbitrum 100.000 Blöcke je Abfrage, Avalanche und Base 50.000 (publicnode Base höchstens 10 Adressen, mainnet.base.org antwortet mit 429; Base macht 432.000 Blöcke am Tag), Polygon und
 Optimism 10.000, Ink 1.000, X Layer 100.
+
+**Noch einmal am 29.12.2026, mit den Zählern der Pools selbst:** 152 Pools auf Base, OP Mainnet, Unichain, Ink und Mantle, gebuchte Gebühren gegen Umsatz mal Gebühr: Median 1,00, keiner unter 0,29. Nur bei Token, für die es keinen verlässlichen Kurs gibt, nennt DexScreener
+ein Vielfaches: GROW/RALLY 44.623 $ (wirklich etwa 300 $), GROW/GULD 29.985 $ (etwa 1.840 $), GULD/CDXR 8.884 $ (fast nichts). Die Karte zeigt dort trotzdem rund 0 % APR, falsch ist nur die Zahl neben „Vol. 24 h“.
+**Versucht und verworfen:** den Umsatz verwerfen, wenn die Bücher des Pools ihm um das Zehnfache widersprechen. An echten Pools traf das die drei gar nicht (ohne Kurs auch keine Bücher in Dollar), dafür CRV/cbBTC auf Base, und dort zu Unrecht: 209 Tausche über rund 74.000 $ stehen auf der Chain,
+danach zog jemand das Geld am Preis ab. Die Bücher sagen, was eine Einheit Liquidität verdient hat, nicht, wie viel davon tagsüber da war.
