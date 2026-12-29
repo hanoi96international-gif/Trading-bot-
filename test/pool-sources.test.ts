@@ -185,6 +185,11 @@ test('merge: DefiLlama first, others matched by address or pair and fee, Merkl r
   const xdp = merged.find((pool) => pool.pair === 'xdp/USDC')!;
   assert.deepEqual(xdp.sources, ['geckoterminal']);
   assert.ok(xdp.trending);
+  // two tokens nobody knows, and dollars only GeckoTerminal counts (QUSD/M1: 2.9 billion $): not shown; another list's stay
+  const foreign: FinderPool = { ...xdp, id: 'quoll', pair: 'QUSD/M1', address: `0x${'5b'.repeat(20)}`, tokens: [`0x${'a2'.repeat(20)}`, `0x${'af'.repeat(20)}`], tvlUsd: 2_853_067_473 };
+  assert.deepEqual(mergePools([], [[foreign]]), []);
+  assert.equal(mergePools([], [[{ ...foreign, sources: ['kyberswap'] }]]).length, 1);
+  assert.equal(mergePools([], [[{ ...foreign, tokens: [foreign.tokens![0]!, xdp.tokens!.find((token) => /^0x833589/i.test(token))!] }]]).length, 1);
   // the order: by APR, a visible sort of its own
   const byApr = rankPools(merged, { group: 'all', sort: 'apy' });
   assert.equal(byApr[0]!.pair, 'WETH/BASECAT');

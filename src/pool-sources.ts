@@ -7,6 +7,7 @@
 import { getAddress, isAddress } from 'ethers';
 import { chainInfo } from './chains.ts';
 import { type DexId, dexContracts, keyedByTickSpacing, onePoolPerPair } from './dexes.ts';
+import { trustedToken } from './fund-tokens.ts';
 import {
   SAME_TVL,
   type FinderPool,
@@ -1074,6 +1075,14 @@ const unread = (pool: FinderPool): boolean =>
   (pool.bot === 'pharaoh-v3' || pool.bot === 'ramses-v3') && pool.sources?.[0] === 'defillama' && !pool.gauge?.rewardsFromChain;
 
 /**
+ * Two tokens the app does not know, and only GeckoTerminal counts dollars in the pool: it takes the one's price from the
+ * other. QUSD/M1 on Polygon had 2,853 million $ that way on 29.12.2026, the largest pool of the whole list, and
+ * DexScreener names neither a price nor any money for it. (The other lists check their prices; it was one pool of 6,920.)
+ */
+const outOfThinAir = ({ sources, chainId, tokens }: FinderPool): boolean =>
+  sources?.length === 1 && sources[0] === 'geckoterminal' && chainId !== undefined && tokens?.length === 2 && !tokens.some((token) => trustedToken(chainId, token));
+
+/**
  * Pharaoh and Ramses: DefiLlama's APRs are not the pools' (on 23.12.2026 SAVAX/WAVAX 30 % rewards instead of 0.5 %, and
  * single fee APRs more than 100 times the whole swap fee; its 30-day mean there 1,435 %). So the rewards are the
  * gauge's, the fees the volume times the fee and the share the pool leaves its positions, all read from the chain, and
@@ -1198,7 +1207,7 @@ export function mergePools(llama: readonly FinderPool[], others: readonly Finder
     if (pool) pool.trending = true;
   }
   for (const pool of result) ownNumbers(pool);
-  const shown = result.filter((pool) => !unread(pool));
+  const shown = result.filter((pool) => !unread(pool) && !outOfThinAir(pool));
   // Merkl's rewards on top where the shown numbers do not have them yet
   for (const pool of shown) {
     const primary = pool.sources?.[0] ?? 'defillama';

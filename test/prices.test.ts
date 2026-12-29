@@ -80,7 +80,7 @@ function chain() {
 }
 
 /** A pool-less or thin token and what the oracle makes of it: pools by [token0, token1, price of token0 in token1, liquidity]. */
-function small(pools: [string, string, number, bigint][], market?: MarketPrice, learned = Object.keys(TOKENS)) {
+function small(pools: [string, string, number, bigint][], market?: MarketPrice, learned = Object.keys(TOKENS), held?: number[]) {
   const at = new Map(pools.map((pool, index) => [address(0x900 + index), pool]));
   let failing: boolean | string = false;
   const provider = {
@@ -89,9 +89,11 @@ function small(pools: [string, string, number, bigint][], market?: MarketPrice, 
       const parsed = iface.parseTransaction({ data: tx.data })!;
       const reply = (...values: unknown[]) => iface.encodeFunctionResult(parsed.fragment, values);
       if (failing === true || failing === parsed.name) throw new Error('connection reset');
-      // only the first pool has a usual key
+      if (parsed.name === 'balanceOf' && held) return reply(BigInt(Math.round(held[[...at.keys()].indexOf(getAddress(parsed.args[0] as string))]! * 10 ** TOKENS[to]!.decimals)));
+      // only the first pool has a usual key (all of them where their money is known)
       if (parsed.name === 'getPool') {
         const [a, b] = parsed.args as unknown as [string, string];
+        if (held) return reply([...at].find(([, pool]) => new Set(pool.slice(0, 2)).has(getAddress(a)) && new Set(pool.slice(0, 2)).has(getAddress(b)))?.[0] ?? ZeroAddress);
         const [first] = at;
         return reply(first && new Set(first[1].slice(0, 2)).has(getAddress(a)) && new Set(first[1].slice(0, 2)).has(getAddress(b)) ? first[0] : ZeroAddress);
       }
@@ -423,4 +425,38 @@ test('prices: a pool that moved away from the kept prices; read again, but a pri
   const market = small([[TKN, USDC, 5, 10n ** 9n]], async () => ({ usd: 7, liquidityUsd: 900_000 }) as never);
   close(await market.oracle.usd(TKN), 7);
   close(await market.oracle.again(TKN), 7);
+});
+
+test('prices: a pool that looks deep with next to nothing in it does not make the price where the market is silent (KET on Avalanche)', async () => {
+  const pools: [string, string, number, bigint][] = [
+    [TKN, USDC, 10_210, 10n ** 16n], // 1.43 USDC in it, and a depth of about a million dollars
+    [WETH, USDC, 3000, 10n ** 18n],
+    [TKN, WETH, 0.00000005, 10n ** 23n], // the pool people trade in
+  ];
+  const silent: MarketPrice = async () => {
+    throw new Error('DexScreener antwortet nicht');
+  };
+  for (const market of [undefined, silent, async () => undefined]) {
+    const { oracle } = small(pools, market, undefined, [1.43, 900_000, 45]);
+    close(await oracle.usd(TKN), 0.00015);
+    // a price order asks the pools only, and gets the same
+    close(await oracle.usd(TKN, 1_000), 0.00015);
+  }
+  // nothing in the other pool either: no price is better than that one
+  assert.equal(await small(pools, silent, undefined, [1.43, 900_000, 0.01]).oracle.usd(TKN), undefined);
+  // the market agrees with a little pool: nobody needs to look at its money
+  close(await small([[TKN, USDC, 2, 10n ** 16n]], async () => ({ usd: 2.01, liquidityUsd: 5_000 }), undefined, [20]).oracle.usd(TKN), 2);
+  // the app's own pool counts, whatever is in it; so does one whose money the chain does not tell
+  const own = small([pools[0]!], silent, undefined, [1.43]);
+  own.know(0);
+  close(await own.oracle.usd(TKN), 10_210);
+  const mute = small([pools[0]!], silent, undefined, [1.43]);
+  mute.fail('balanceOf');
+  close(await mute.oracle.usd(TKN), 10_210);
+});
+
+test('prices: a stablecoin has no rate from a pool without money in it', async () => {
+  const rate = (held: number) => small([[DAI, USDC, 0.5, 10n ** 20n]], undefined, undefined, [held]).oracle.stableRate(DAI);
+  assert.equal(await rate(12), undefined);
+  close((await rate(400_000))?.rate, 0.5);
 });

@@ -1,5 +1,6 @@
 // The pool finder's list exactly as the app builds it (its own classes, wired as in src/app/main.ts), read live without
-// a phone: all sources, all chains. For the pool directory (scripts/pool-verzeichnis.ts) and the checks in
+// a phone: all sources, all chains. Only the market's word on a token's price is left out: DexScreener's limit is for the
+// pools of the directory (notes/apr-pruefung/kurse.ts asks it). For the pool directory (scripts/pool-verzeichnis.ts) and the checks in
 // notes/apr-pruefung and notes/pool-suche. Reads only.
 import { ChainPools, gaugeTargets } from '../src/app/chain-pools.ts';
 import { DexPages } from '../src/app/dex-pages.ts';

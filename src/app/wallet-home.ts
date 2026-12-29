@@ -6,7 +6,7 @@ import { tokenName } from '../readable.ts';
 import { Contract, Signature, Transaction, ZeroAddress, formatUnits, getAddress, isAddress, parseUnits, toBeHex, zeroPadValue } from 'ethers';
 import { lazyInterface } from '../lazy-interface.ts';
 import { ERC20_ABI } from '../abis.ts';
-import { isDefinite } from '../apr.ts';
+import { contractSaysNo, isDefinite } from '../apr.ts';
 import { TRANSFER_TOPIC, broadcast, fasterFees, nextNonce, revertMeaning } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { dexAdapter, factoryOf } from '../dex-adapter.ts';
@@ -186,9 +186,16 @@ const nftIface = lazyInterface(NFT_ABI);
 const ODD_NFT_GAS = 600_000n;
 const NPM_FACTORY_ABI = ['function factory() view returns (address)'];
 
+/** Looks up one DEX's factory for the prices; fails when the chain is silent. */
+type SourceAsk = () => Promise<PriceSource>;
+/** A DEX that was silent is asked again this long after the last time. */
+const SILENT_SOURCE_MS = 30_000;
+
 export class WalletHome {
   private readonly providers = new Map<string, { url: string; provider: PostRpcProvider }>();
   private readonly oracles = new Map<string, Promise<PriceOracle | undefined>>();
+  /** DEXes that were silent as a chain's prices were set up. */
+  private readonly silentSources = new Map<string, { oracle: PriceOracle; asks: SourceAsk[]; at: number }>();
   private readonly tokenInfo = new Map<string, { symbol: string; decimals: number } | null>();
   /** When "no token" was the answer: asked again after a while, a node that stumbled must not hide a token until the next start. */
   private readonly noToken = new Map<string, number>();
@@ -758,43 +765,28 @@ export class WalletHome {
   /**
    * Dollar prices from the pools of the chain: Aero's where Aero runs, and Uniswap V3 and PancakeSwap V3 where Aero
    * is not the main market (chains without Aero, Ethereum, Arbitrum …). The first source must answer, the others
-   * are left out when they do not.
+   * are left out when they do not, and asked again (the app runs for weeks, and often starts without a network).
    */
   oracle(chainId: string): Promise<PriceOracle | undefined> {
     let oracle = this.oracles.get(chainId);
     if (!oracle) {
       const provider = this.provider(chainId);
+      const asks = this.priceSources(chainId, provider);
       oracle = (async () => {
-        const sources: PriceSource[] = [];
-        if (chainInfo(chainId)?.aero !== false) {
-          try {
-            const npm = new Contract(this.hooks.contracts.positionManager, NPM_FACTORY_ABI, provider);
-            const factory = getAddress(await npm.factory());
-            sources.push({ factory: factoryContract(factory, provider), keys: aeroKeys });
-          } catch {
-            // no Aero position manager on this chain (or no answer): the other DEXes may still give prices
-          }
-        }
-        if (!AERO_MARKETS.has(chainId)) {
-          // the factories of the other DEXes, asked together; one that does not answer is left out
-          const factories = await Promise.all(
-            PRICE_DEX_IDS.map(async (dex): Promise<PriceSource | undefined> => {
-              const contracts = dexContracts(dex, chainId);
-              if (!contracts) return undefined;
-              try {
-                const adapter = dexAdapter(dex);
-                const factory = new Contract(await factoryOf(adapter, contracts.positionManager, provider), adapter.factoryAbi, provider);
-                return { factory, keys: (f) => adapter.keys(f), dex: adapter };
-              } catch {
-                return undefined;
-              }
+        // the factories of the DEXes, asked together
+        const silent: SourceAsk[] = [];
+        const found = await Promise.all(
+          asks.map((ask) =>
+            ask().catch((error: unknown) => {
+              if (!contractSaysNo(error)) silent.push(ask);
+              return undefined;
             }),
-          );
-          for (const source of factories) if (source) sources.push(source);
-          // Uniswap V4 last: the only DEX of some chains (Unichain), elsewhere often the deepest ETH pools
-          const v4 = dexContracts('uniswap-v4', chainId);
-          if (v4?.stateView) sources.push({ v4: { stateView: v4.stateView } });
-        }
+          ),
+        );
+        const sources = found.filter((source) => source !== undefined);
+        // Uniswap V4 last: the only DEX of some chains (Unichain), elsewhere often the deepest ETH pools
+        const v4 = AERO_MARKETS.has(chainId) ? undefined : dexContracts('uniswap-v4', chainId);
+        if (v4?.stateView) sources.push({ v4: { stateView: v4.stateView } });
         if (!sources.length) {
           this.oracles.delete(chainId);
           return undefined;
@@ -802,11 +794,53 @@ export class WalletHome {
         const made = new PriceOracle(provider, undefined, BigInt(chainId), undefined, sources, this.hooks.market?.(chainId));
         const { wrappedGas } = this.hooks.contracts;
         if (wrappedGas && chainInfo(chainId)?.gasSymbol === 'ETH') made.useWrappedGas(wrappedGas);
+        if (silent.length) this.silentSources.set(chainId, { oracle: made, asks: silent, at: Date.now() });
         return made;
       })();
       this.oracles.set(chainId, oracle);
+    } else {
+      void this.askSilentSources(chainId);
     }
     return oracle;
+  }
+
+  /** The DEXes whose pools price the tokens of a chain; each looks up its factory, and fails when the chain is silent. */
+  private priceSources(chainId: string, provider: PostRpcProvider): SourceAsk[] {
+    const asks: SourceAsk[] = [];
+    if (chainInfo(chainId)?.aero !== false) {
+      asks.push(async () => {
+        const npm = new Contract(this.hooks.contracts.positionManager, NPM_FACTORY_ABI, provider);
+        return { factory: factoryContract(getAddress(await npm.factory()), provider), keys: aeroKeys };
+      });
+    }
+    if (AERO_MARKETS.has(chainId)) return asks;
+    for (const dex of PRICE_DEX_IDS) {
+      const contracts = dexContracts(dex, chainId);
+      if (!contracts) continue;
+      asks.push(async () => {
+        const adapter = dexAdapter(dex);
+        const factory = new Contract(await factoryOf(adapter, contracts.positionManager, provider), adapter.factoryAbi, provider);
+        return { factory, keys: (f) => adapter.keys(f), dex: adapter };
+      });
+    }
+    return asks;
+  }
+
+  /** The DEXes that were silent as the chain's prices were set up: without them a token has no price, or a worse one. */
+  private async askSilentSources(chainId: string): Promise<void> {
+    const entry = this.silentSources.get(chainId);
+    if (!entry || Date.now() - entry.at < SILENT_SOURCE_MS) return;
+    entry.at = Date.now();
+    const still: SourceAsk[] = [];
+    await Promise.all(entry.asks.map(async (ask) => {
+      try {
+        entry.oracle.addSource(await ask());
+      } catch (error) {
+        if (!contractSaysNo(error)) still.push(ask);
+      }
+    }));
+    entry.asks = still;
+    if (!still.length && this.silentSources.get(chainId) === entry) this.silentSources.delete(chainId);
   }
 
   provider(chainId: string): PostRpcProvider {
@@ -815,6 +849,7 @@ export class WalletHome {
     if (known && known.url === url) return known.provider;
     known?.provider.destroy();
     this.oracles.delete(chainId);
+    this.silentSources.delete(chainId);
     const provider = new PostRpcProvider(url, this.hooks.post, BigInt(chainId), {
       fallbacks: rpcFallbacksOf(this.hooks.settings, chainId),
       relayTransactions: publicRpcsOnly(this.hooks.settings, chainId),
