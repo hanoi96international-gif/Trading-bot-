@@ -29,9 +29,9 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (27.12.2026, released ist 2.3.0)
+## Stand und offene Punkte (29.12.2026, released ist 2.3.0)
 
-### Übergabe (27.12.2026, fünfundvierzigster Stand): hier anfangen
+### Übergabe (29.12.2026, sechsundvierzigster Stand): hier anfangen
 
 **Stand:** Auf `main` ist 2.3.0 (versionCode 109): alle Pools der Fonds- und Aktien-Token suchen, Auswahl nach Gebühren oder Farming-Token, „Geld arbeitet bis zum Kauf“, Steuer-Hinweis. Siehe „2.3.0“ unten, davor 2.2.0 und 2.1.1.
 Was erledigt ist, was noch läuft und was auf den Nutzer wartet, steht in `notes/offene-punkte.md`, Teil 0: **dort weitermachen.**
@@ -84,7 +84,9 @@ dort `node_modules` und die Artefakte aus `e2e/` als Symlinks (`.soldeps`, `meta
 die Symlinks), Vorfahren-Prüfung, Push auf Branch und `main`. Während ein App-Test läuft, in dessen Ordner kein
 `build:web`, auch nicht über Gradle (das baut die Seite selbst neu). Ketten-Tests und App-Test laufen gut nebeneinander.
 
-**Umgebung:** „Trading-bot-“ (`env_013qUU7gmuiNfVY6Vp3pkHne`, 23.12.2026). Frei sind neben Paketquellen und GitHub die Knoten der
+**Umgebung:** Am 29.12.2026 gab es unter diesem Namen nur noch die ältere (`env_017UvjgaNP1eUXaP1VAJ9LDp`, 15.12.2026) mit kürzerer Freigabe: gesperrt sind dort api.hyperliquid.xyz, api.relay.link, api.jup.ag, rpc.mevblocker.io,
+rpc.flashbots.net, rpc.48.club, bscrpc.pancakeswap.finance und rpc.hypurrscan.io, also gehen `check:hyperliquid`, `check:privat` und `fork:relay` nicht. Mit `get_environment` nachsehen, welche es ist. Die folgende Liste galt für
+`env_013qUU7gmuiNfVY6Vp3pkHne` (23.12.2026). Frei waren neben Paketquellen und GitHub die Knoten der
 Chains, DefiLlama, Relay, KyberSwap (auch earn-service), Hyperliquid und seit dem 23.12.2026 solana-rpc.publicnode.com,
 lite-api.jup.ag, api.orca.so, api-v3.raydium.io, api.geckoterminal.com, api.dexscreener.com, api.merkl.xyz,
 rpc-gel.inkonchain.com, rpc.xlayer.tech, rpc.mantle.xyz, rpc.mainnet.arc.io, api.coingecko.com, coinmarketcap.com, defillama.com
@@ -102,7 +104,7 @@ Auftrag: „Ich habe immer noch das Gefühl das nicht alle Pools gefunden werden
 Bitte gib alles“. Aufbau in `notes/entwickler.md` („Neu in 2.3.0“), die Suche samt ihren blinden Stellen in `notes/pool-suche/README.md`. Was nicht im Code steht:
 - **Er hatte recht:** 342 Pools fehlten, danach noch einmal 90, in denen gerade niemand handelte. **Lehre: Eine Suche, die vom eigenen Katalog ausgeht, findet nie, was dem Katalog fehlt.** Weiter gilt: nicht „vollständig“ melden.
 - **Schweigen ist keine Antwort,** wieder: `poolsOfPair` machte aus einem stummen Knoten „kein Pool“, der erste ganze Lauf hatte deshalb still Lücken. Und die Liste der Gegenstücke kam aus den Pools, die schon bekannt waren: USDT auf BNB Chain fehlte.
-- **Das Verzeichnis** baut die GitHub Action `pool-verzeichnis.yml` auf `main` alle drei Stunden (rund 35 min) auf den Zweig `pool-daten`. Fehlt es, fragt die App bei einer Suche nach einem Fonds die Factorys selbst.
+- **Das Verzeichnis** baut die GitHub Action `pool-verzeichnis.yml` auf `main` mehrmals am Tag (rund 35 min; GitHub startet weit seltener, als der Plan sagt) auf den Zweig `pool-daten`. Fehlt es, fragt die App bei einer Suche nach einem Fonds die Factorys selbst.
 - **Eine lange Pool-Liste kam nicht zur Ruhe:** Jedes gelesene Paket zeichnete die ganze Seite neu; bei 211 Pools brauchte ein Tipp auf „Aktualisieren“ bis zu 10 Sekunden. Jetzt wartet `RangeReader.notify` fünfmal so lang, wie das letzte Zeichnen dauerte. **Lehre: nachmessen, ob eine Behebung wirkt.** Die erste Fassung
   maß nur das Bauen der Seite, nicht das Anordnen und Malen (drei Viertel der Zeit), und der App-Test blieb am selben Tag noch einmal an derselben Stelle hängen.
 - **DexScreener verzählt sich beim Geld in manchen Pools** (GMEc auf Base: 323 $ statt 210 Tsd. $). Über den Inhalt entscheidet im Verzeichnis die Chain (`withHeld`). Zuerst hieß es „der Knoten war überlastet“: plausibel und falsch. Fehlt etwas, bis zur einzelnen Zahl nachsehen.

@@ -1,4 +1,4 @@
-# Offene Punkte (Stand 27.12.2026, released ist 2.3.0)
+# Offene Punkte (Stand 29.12.2026, released ist 2.3.0)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
@@ -21,9 +21,12 @@ Fertig, released mit 2.3.0:
 
 - Seiten „DEXe“, „Optionen“ und „Verlauf“ hängen nur noch an dem, was sie zeigen (der strenge App-Test fand „DEXe“ dreimal in 6 Sekunden neu gezeichnet, ohne dass sich etwas änderte).
 
-Nachsehen (Stand 27.12.2026, 20:35 UTC):
-1. **Zuerst:** Ist der erste Lauf der Action `pool-verzeichnis` auf `main` durch (Lauf 52166024977, gestartet 20:20 UTC, höchstens 110 Minuten), und gibt es den Zweig `pool-daten`? Bis dahin fragt die App bei einer Suche nach einem Fonds die Factorys selbst. Danach: Läuft sie alle drei Stunden durch, und wie viele Pools mit Fonds nennt sie (in der Sandbox zuletzt 1.056)? Ein Lauf mit deutlich weniger bricht ab und lässt das alte Verzeichnis stehen.
-2. `scripts/token-liste.mjs` zählt weiter nur, was DexScreener meldet; Token, die nur stille Pools haben, kommen über das Verzeichnis (`neue-token.ts`) in die App.
+**Nachgesehen am 29.12.2026** (Branch `claude/magical-fermi-924d9i`, Einzelheiten in `notes/pool-suche/README.md`, „Wie oft es läuft“):
+1. Das Verzeichnis entsteht auf `main` ohne Fehler (sechs Läufe, zuletzt 3.341 Pools, 1.110 davon mit Fonds, Aktie oder Metall), aber GitHub startet nur alle 6 bis 11 Stunden statt alle drei. Die Action steht jetzt öfter im Plan und läuft nur weiter, wenn sie fällig ist.
+2. Gefunden und behoben: Die Suche in den Aufzeichnungen der Chains stand auf BNB Chain und HyperEVM seit dem ersten Lauf still, und das Protokoll sagte nichts davon.
+3. **Beides wirkt erst, wenn es auf `main` ist** (geplante Läufe nimmt GitHub nur von dort). Danach nachsehen: Kommt etwa alle drei bis fünf Stunden ein Verzeichnis, und nennt das Protokoll offene Blöcke auf einer Chain in zwei Läufen hintereinander?
+4. `scripts/token-liste.mjs` zählt weiter nur, was DexScreener meldet; Token, die nur stille Pools haben, kommen über das Verzeichnis (`neue-token.ts`) in die App.
+5. Jahreswechsel geprüft: 40 Testdateien mit verstellter Uhr (Neujahr 2027, 29.02.2028) ohne Fund; der Steuer-Teil nimmt im neuen Jahr den zuletzt gelesenen Euro-Kurs.
 
 **„1-8 außer 6 umsetzen / Verstehe den usecase vom auszahlbot nicht wirklich / Weitere bot Vorschläge analysiere. Und die anderen Punkte der Reihe nach umsetzen“** (Nutzer, 26.12.2026), released mit 2.2.0:
 1. Browser minimieren statt schließen, 2. mehrere Tabs, 3. auf der Seite suchen, Ziehen zum Neuladen, Schriftgröße, Rechner-Ansicht, 4. Gewinnmitnahme für Positionen, 5. Sparplan (auch Korb) verkaufen, 7. Beträge in Euro,
@@ -201,7 +204,7 @@ Netz nicht mehr ständig neu. CLAUDE.md gekürzt (31 statt 480 KB, Rest in `note
 Geprüft, nicht nötig: Ernte-Bot auf Solana (Merkl hat kein Solana; Rewards der DEXe hängen an der Position).
 
 0. **Steuerreform beobachten:** Ein Entwurf des Finanzministeriums vom 30.09.2026 will Gewinne aus Coins, die ab dem 01.01.2027 gekauft werden, mit 25 % besteuern; die Jahresfrist gälte dann nur noch für ältere Käufe. Wird er Gesetz,
-   müssen die Texte „in Deutschland steuerfrei“ in `src/app/tax-ui.ts` und die Anleitung geändert werden. Stand 26.12.2026: nicht beschlossen (nur Suchergebnisse gelesen).
+   müssen die Texte „in Deutschland steuerfrei“ in `src/app/tax-ui.ts` und die Anleitung geändert werden. Stand 29.12.2026: nicht beschlossen, auch nicht in der letzten Sitzung des Kabinetts am 16.12.2026; ein neuer Termin ist nicht bekannt (nur Suchergebnisse gelesen). Ein Gesetz von 2027 könnte trotzdem für Käufe ab dem 01.01.2027 gelten: Der Satz in der App („könnte … wegfallen, Entwurf, nicht beschlossen“) stimmt weiter.
 1. **Web-App:** LUTE von Alandale nicht abholbar (Server ohne CORS, ohne eigenen Server nicht lösbar).
 2. **Reste der APR-Prüfung** (`notes/apr-pruefung/README.md`): am 24.12.2026 noch einmal geprüft (84 Pools, Median 1,03; über 24 h auf Base und Ink fast genau).
    Offen ist nur ein ganzer Tag auf Chains ohne alte Stände (Robinhood, BNB Chain, Ethereum, Solana): läuft seit dem 26.12.2026, siehe Teil 0. Das Mittel über 30 Tage bleibt überall die Zahl der Quelle.
