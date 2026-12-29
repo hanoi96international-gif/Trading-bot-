@@ -33,6 +33,9 @@ Fertig, released mit 2.3.0:
 6. **Die APR auf der Karte passte bei einigen Pools nicht zur Liste** (PONS/WETH auf Ramses: 88,8 % in der Liste, 7,1 % auf der Karte): Die Gebühr der Chain wurde beim zweiten Blick noch einmal abgezogen. Behoben, dazu nennt die Karte jetzt die Gebühr, die der Pool selbst nennt (vorher bei 112 von 2.922 Pools eine andere), und
    winzige Gebühren stehen nicht mehr als „0 %“ da (`notes/apr-pruefung/README.md`, „Der zweite Blick“). **Kommt erst mit dem nächsten Release zum Nutzer; dafür braucht es seinen Keystore.**
 
+7. **Falsche Milliarden in der Pool-Liste und Kurse aus leeren Pools** (`notes/apr-pruefung/README.md`, „Milliarden, die es nicht gibt“): behoben, ebenso ein DEX, der nach einem Start ohne Netz bis zum nächsten App-Start in den Kursen fehlte. Kommt mit dem nächsten Release.
+8. Token-Liste neu gelesen: 48 mehr, keiner weniger, die neuen gegen ihre Chain geprüft. Kommt mit dem nächsten Release.
+
 **„1-8 außer 6 umsetzen / Verstehe den usecase vom auszahlbot nicht wirklich / Weitere bot Vorschläge analysiere. Und die anderen Punkte der Reihe nach umsetzen“** (Nutzer, 26.12.2026), released mit 2.2.0:
 1. Browser minimieren statt schließen, 2. mehrere Tabs, 3. auf der Seite suchen, Ziehen zum Neuladen, Schriftgröße, Rechner-Ansicht, 4. Gewinnmitnahme für Positionen, 5. Sparplan (auch Korb) verkaufen, 7. Beträge in Euro,
 8. NFTs ansehen und senden. **Punkt 6 (Auszahlplan) ist verworfen.** Bot-Ideen gemessen: `notes/bot-ideen/README.md`, Abschnitte 20 bis 26. Die zwei empfohlenen („Geld arbeitet bis zum Kauf“

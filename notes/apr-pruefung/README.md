@@ -250,6 +250,17 @@ Die Zahlen eines Pools werden zweimal berichtigt: in der Liste mit dem Verzeichn
 Behoben: Der berichtigte Eintrag trägt Gebühr, Anteil (`fee`, `lpShare`) und die Gebühren des ganzen Tages (`dayFeesUsd`). Gegenprobe mit der Liste, wie die App sie baut (6.920 Pools): Bei 2.917 Pools, die in Liste und Verzeichnis stehen, ändert der zweite Blick nichts mehr, und keiner nennt eine andere
 Gebühr als seine Chain. **Regel: `checkedPool` zweimal angewandt muss dasselbe ergeben wie einmal** (Tests in `test/pool-check.test.ts` und `test/pool-directory.test.ts`).
 
+### Milliarden, die es nicht gibt (29.12.2026)
+
+Aufgefallen beim Sortieren der Liste nach Geld: Die zwei größten Pools waren keine.
+- **USDT/KET auf Blackhole: 1,85 Mrd. $**, darin 1,43 USDT. Die Kursberechnung (`src/prices.ts`) nimmt den Pool mit der größten Tiefe, und die wird aus der Liquidität am Preis gerechnet. Bei einem unsinnigen Preis kostet die nichts:
+  44.000 $ Tiefe bei 10.210 $ je KET, der Markt sagt 0,00016 $. Die App fragt dann DexScreener und zeigt es richtig; schweigt DexScreener, galt der falsche Kurs.
+- Gemessen an 396 Token auf 9 Chains (Kurs nur aus Pools gegen den Markt): Liegen unter 100 $ des Gegenstücks im Pool, war der Kurs bei 5 von 10 falsch, bis zum 62-Millionenfachen; darüber bei keinem um mehr als ein Viertel.
+  **Regel:** Sagt der Markt nichts dazu, zählt ein Pool nur mit 100 $ echtem Geld, sonst der nächste (`hasMoney`). Gegenprobe: 441 von 457 Kursen unverändert. DAI auf Optimism hat ohne den Markt jetzt keinen Kurs: Aero hat dort nur
+  einen leeren Pool, und auf Base und Optimism fragt die Wallet bewusst nur Aero und den Markt.
+- **QUSD/M1 auf Polygon: 2,85 Mrd. $** aus zwei Token, die niemand kennt, nur von GeckoTerminal gezählt. Der einzige solche unter 6.920 Pools (`outOfThinAir` in `src/pool-sources.ts`).
+- Dabei gefunden: Antwortete ein DEX beim ersten Blick auf eine Chain nicht, fehlte er in den Kursen **bis zum nächsten App-Start**. Startete die App ohne Netz, blieb auf den meisten Chains nur Uniswap V4 (`askSilentSources` in `wallet-home.ts`).
+
 ### Pools der Fonds- und Aktien-Token (27.12.2026, „die apr immer noch nicht passen“)
 
 - **Umsatz:** jeder Tausch von 24 Stunden auf der Chain gezählt (`notes/pool-suche/umsatz-kette.ts`), Robinhood und Base: DexScreener stimmt bis auf wenige Prozent.
