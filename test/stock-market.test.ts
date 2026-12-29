@@ -6,6 +6,7 @@ import { COINBASE_LAST_NUMBER, coinbaseTokenAddress } from '../src/coinbase-toke
 import { RWA_SOLANA, RWA_TOKENS, rwaKey, rwaTokenAt } from '../src/rwa.ts';
 import { stockTokenAt, stockTokens } from '../src/stock-tokens.ts';
 import { useDelay } from '../src/timers.ts';
+import { listedToken } from '../src/token-list.ts';
 import { tokenChain } from './helpers/token-chain.ts';
 
 const file = (name: string): string => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
@@ -156,7 +157,10 @@ test('a service that does not answer: what is known stays, an error only without
     // all pools of AMC cannot be read: the number of the first answer counts, and RGTI keeps the last one
     down = '/token-pairs/';
     await market.refresh(0);
-    assert.ok(Math.abs(market.state().live.get(rwaKey('4663', AMC))!.liquidityUsd - 1821.2043 * 3.65 * 10) < 1e-6);
+    // (unless it is less than half of what the token list or the last reading knows: then the last number stays)
+    const [first, last] = [1821.2043 * 3.65 * 10, 104_017.82];
+    const amc = first < Math.max(listedToken('4663', AMC)!.liquidityUsd, last) / 2 ? last : first;
+    assert.ok(Math.abs(market.state().live.get(rwaKey('4663', AMC))!.liquidityUsd - amc) < 1e-6);
     assert.deepEqual(market.state().live.get(rwaKey('4663', RGTI)), { liquidityUsd: 0 });
     assert.equal(market.state().error, undefined);
     down = 'https://';

@@ -64,7 +64,12 @@ test('the tokenized stocks: one entry per issuer and company, with all of its ch
     return [token.symbol, symbolOn(token, chainId, token.chains.find((chain) => chain.chainId === chainId)!.address)];
   };
   assert.deepEqual(nameOn('aktie-xstocks-nvda', '196'), ['NVDAx', 'wNVDAx']);
-  assert.deepEqual(nameOn('aktie-xstocks-nvda', '1'), ['NVDAx', 'NVDAx']);
+  // Ethereum has both forms: each address goes by its own name
+  const nvdax = tokens.find((token) => token.id === 'aktie-xstocks-nvda')!;
+  assert.deepEqual(
+    ['0xc845b2894dbddd03858fd2d643b4ef725fe0849d', '0xa8ddb5cd96b5222afe198316e9a57caa642850d5'].map((address) => symbolOn(nvdax, '1', address)),
+    ['NVDAx', 'wNVDAx'],
+  );
   assert.equal(tokens.find((token) => token.id === 'aktie-xstocks-tcent')!.symbol, 'wTCENTx');
   assert.equal(stockTokenAt('4663', NVDA_ROBINHOOD)?.issuer, 'robinhood');
   assert.equal(stockTokenAt('8453', NVDAC)?.issuer, 'coinbase');
