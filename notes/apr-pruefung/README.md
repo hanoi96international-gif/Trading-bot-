@@ -240,6 +240,16 @@ Weit daneben, jeder Fall nachgesehen:
 
 Base macht seit Ende 2026 alle 0,2 Sekunden einen Block (nicht mehr alle 2): Wer alte Stände über die Blocknummer sucht, muss das Tempo messen. Ein erster Lauf mit 2 Sekunden zeigte einen 50-mal zu kleinen Zähler und sah nach einem Fehler der App aus.
 
+### Der zweite Blick auf denselben Pool (29.12.2026)
+
+Die Zahlen eines Pools werden zweimal berichtigt: in der Liste mit dem Verzeichnis (`renewed`) und noch einmal, sobald seine Karte gelesen ist (`RangeReader.checked`). Beide gehen durch `checkedPool`, und das rechnete beim zweiten Mal dasselbe noch einmal ab:
+- **PONS/WETH auf Ramses (Robinhood): 88,8 % in der Liste, 7,1 % auf der gelesenen Karte**, PONS/USDG 34,4 und 9,2 %. Richtig war die Liste. Die Gebühr, die der Pool selbst nennt (0,08 statt 1 %), wurde zweimal eingerechnet.
+- GROW/GULD: 0,93 % in der Liste, 1,78 % auf der Karte. Die Kürzung für ruhige Pools galt beim zweiten Mal nicht mehr.
+- 112 von 2.922 Pools nannten eine andere Gebühr als die Chain, 31 winzige standen als „0 %“ da.
+
+Behoben: Der berichtigte Eintrag trägt Gebühr, Anteil (`fee`, `lpShare`) und die Gebühren des ganzen Tages (`dayFeesUsd`). Gegenprobe mit der Liste, wie die App sie baut (6.920 Pools): Bei 2.917 Pools, die in Liste und Verzeichnis stehen, ändert der zweite Blick nichts mehr, und keiner nennt eine andere
+Gebühr als seine Chain. **Regel: `checkedPool` zweimal angewandt muss dasselbe ergeben wie einmal** (Tests in `test/pool-check.test.ts` und `test/pool-directory.test.ts`).
+
 ### Pools der Fonds- und Aktien-Token (27.12.2026, „die apr immer noch nicht passen“)
 
 - **Umsatz:** jeder Tausch von 24 Stunden auf der Chain gezählt (`notes/pool-suche/umsatz-kette.ts`), Robinhood und Base: DexScreener stimmt bis auf wenige Prozent.

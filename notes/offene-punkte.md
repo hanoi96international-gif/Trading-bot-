@@ -25,8 +25,13 @@ Fertig, released mit 2.3.0:
 1. Das Verzeichnis entsteht auf `main` ohne Fehler (sechs Läufe, zuletzt 3.341 Pools, 1.110 davon mit Fonds, Aktie oder Metall), aber GitHub startet nur alle 6 bis 11 Stunden statt alle drei. Die Action steht jetzt öfter im Plan und läuft nur weiter, wenn sie fällig ist.
 2. Gefunden und behoben: Die Suche in den Aufzeichnungen der Chains stand auf BNB Chain und HyperEVM seit dem ersten Lauf still, und das Protokoll sagte nichts davon.
 3. **Beides wirkt erst, wenn es auf `main` ist** (geplante Läufe nimmt GitHub nur von dort). Danach nachsehen: Kommt etwa alle drei bis fünf Stunden ein Verzeichnis, und nennt das Protokoll offene Blöcke auf einer Chain in zwei Läufen hintereinander?
+   Den Push auf `main` nach einem sauberen Probelauf hat der Nutzer am 29.12.2026 erlaubt („Ja“).
+   **Noch gefunden und behoben:** 77 echte Pools auf Base fehlten seit dem 27.12., weil „zu viele Anfragen“ als „andere Bauart“ galt (`notes/pool-suche/README.md`, „Zu Unrecht abgelehnt“); und BNB Chain fiel im ersten Probelauf ohne ein Wort aus der Log-Suche.
 4. `scripts/token-liste.mjs` zählt weiter nur, was DexScreener meldet; Token, die nur stille Pools haben, kommen über das Verzeichnis (`neue-token.ts`) in die App.
 5. Jahreswechsel geprüft: 40 Testdateien mit verstellter Uhr (Neujahr 2027, 29.02.2028) ohne Fund; der Steuer-Teil nimmt im neuen Jahr den zuletzt gelesenen Euro-Kurs.
+
+6. **Die APR auf der Karte passte bei einigen Pools nicht zur Liste** (PONS/WETH auf Ramses: 88,8 % in der Liste, 7,1 % auf der Karte): Die Gebühr der Chain wurde beim zweiten Blick noch einmal abgezogen. Behoben, dazu nennt die Karte jetzt die Gebühr, die der Pool selbst nennt (vorher bei 112 von 2.922 Pools eine andere), und
+   winzige Gebühren stehen nicht mehr als „0 %“ da (`notes/apr-pruefung/README.md`, „Der zweite Blick“). **Kommt erst mit dem nächsten Release zum Nutzer; dafür braucht es seinen Keystore.**
 
 **„1-8 außer 6 umsetzen / Verstehe den usecase vom auszahlbot nicht wirklich / Weitere bot Vorschläge analysiere. Und die anderen Punkte der Reihe nach umsetzen“** (Nutzer, 26.12.2026), released mit 2.2.0:
 1. Browser minimieren statt schließen, 2. mehrere Tabs, 3. auf der Seite suchen, Ziehen zum Neuladen, Schriftgröße, Rechner-Ansicht, 4. Gewinnmitnahme für Positionen, 5. Sparplan (auch Korb) verkaufen, 7. Beträge in Euro,
@@ -207,7 +212,8 @@ Geprüft, nicht nötig: Ernte-Bot auf Solana (Merkl hat kein Solana; Rewards der
    müssen die Texte „in Deutschland steuerfrei“ in `src/app/tax-ui.ts` und die Anleitung geändert werden. Stand 29.12.2026: nicht beschlossen, auch nicht in der letzten Sitzung des Kabinetts am 16.12.2026; ein neuer Termin ist nicht bekannt (nur Suchergebnisse gelesen). Ein Gesetz von 2027 könnte trotzdem für Käufe ab dem 01.01.2027 gelten: Der Satz in der App („könnte … wegfallen, Entwurf, nicht beschlossen“) stimmt weiter.
 1. **Web-App:** LUTE von Alandale nicht abholbar (Server ohne CORS, ohne eigenen Server nicht lösbar).
 2. **Reste der APR-Prüfung** (`notes/apr-pruefung/README.md`): am 24.12.2026 noch einmal geprüft (84 Pools, Median 1,03; über 24 h auf Base und Ink fast genau).
-   Offen ist nur ein ganzer Tag auf Chains ohne alte Stände (Robinhood, BNB Chain, Ethereum, Solana): läuft seit dem 26.12.2026, siehe Teil 0. Das Mittel über 30 Tage bleibt überall die Zahl der Quelle.
+   Der ganze Tag auf Chains ohne alte Stände ist seit dem 27.12.2026 geprüft (193 Pools, Median 1,01). Am 29.12.2026 noch die Zähler von 152 Pools gegen den Umsatz: Median 1,00. Bekannt und so gelassen: Bei Token ohne verlässlichen Kurs (GROW, GULD, RALLY) nennt DexScreener einen viel zu hohen
+   Umsatz; die APR stimmt dort trotzdem, falsch ist nur „Vol. 24 h“. Das Mittel über 30 Tage bleibt überall die Zahl der Quelle.
 
 Erledigt in 1.64.0: alle acht Vorschläge aus der Analyse vom 22.12.2026 („Alles umsetzen“): Verdienst je Position,
 Sicherung, Freigaben, Tagesbericht, „Alle Positionen auflösen“, Wächter, privat senden, Tabelle. Dazu Tausch beim

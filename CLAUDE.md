@@ -98,6 +98,14 @@ Der **Keystore** liegt nirgends in der Cloud: Für ein Release braucht jede Sess
 rpc.flashbots.net, für NFTs api.routescan.io (dort aus der Cloud oft 429: geteilte Adresse), ipfs.filebase.io und arweave.net (nicht `*.arweave.net`), dazu bscrpc.pancakeswap.finance, rpc.48.club und die publicnode-Knoten für Base, Polygon und Avalanche, mainnet.optimism.io, mainnet.unichain.org. Mit
 dem Code der App geprüft: GoPlus antwortet, ein falscher Jupiter-Schlüssel wird erkannt, ohne Schlüssel gibt api.jup.ag nur 5 Anfragen je 10 Sekunden.
 
+### Nach 2.3.0 (29.12.2026, Branch `claude/magical-fermi-924d9i`, noch kein Release): Pool-Verzeichnis und APR nachgeprüft
+
+Auftrag: „Weiter mit den offenen Punkten“. Aufbau in `notes/entwickler.md` („Nach 2.3.0“), Messungen in `notes/pool-suche/README.md` und `notes/apr-pruefung/README.md`. Änderungen an der App kommen erst mit dem nächsten Release an (Keystore vom Nutzer nötig). Was nicht im Code steht:
+- **Eine Störung ist keine Absage.** ethers macht aus jeder Fehlerantwort auf einen Aufruf eine `CALL_EXCEPTION`, auch aus „zu viele Anfragen“. 77 echte Pools auf Base fehlten deshalb seit dem 27.12. (90 Tage gesperrt). Ob der Vertrag nein sagt, entscheidet nur `contractSaysNo` (`src/apr.ts`); was lange gilt, muss ein zweiter Lauf bestätigen.
+- **`checkedPool` zweimal angewandt muss dasselbe ergeben wie einmal:** erst in der Liste (`renewed`), dann auf der gelesenen Karte (`RangeReader.checked`). PONS/WETH hatte dort 88,8 und dann 7,1 %.
+- **Eine neue Regel zuerst an echten Pools ausprobieren.** „Umsatz verwerfen, wenn die Bücher widersprechen“ bestand jeden Test und lag am ersten echten Pool falsch; zurückgenommen (`notes/pool-suche/README.md`, letzter Abschnitt). Nicht wieder bauen.
+- **Ein Protokoll muss sagen, was fehlt,** zum dritten Mal: BNB Chain fiel aus einem Probelauf ohne ein Wort heraus (`if (!span) return`). Nach jedem Lauf der Action die Chains in der Zeile „Logs der Chains“ zählen.
+
 ### 2.3.0 (released 27.12.2026, Branch `claude/exciting-clarke-eofqga`, versionCode 109): alle Pools suchen, Geld arbeitet bis zum Kauf, Steuer-Hinweis
 
 Auftrag: „Ich habe immer noch das Gefühl das nicht alle Pools gefunden werden und die apr immer noch nicht passen … Mehr Pools wie wspyx/usdg Pool auf ink / Man muss auch selektieren können ob man farming token verdient oder mir Gebühren /
@@ -414,6 +422,7 @@ Release:
 - **Suche nach Fonds und Token (nach 2.1.0):** über `searchWords`/`matchesWords` (`search.ts`), neue Begriffe in `RWA_THEMES` (`rwa.ts`). Nie nach Buchstaben mitten im Wort suchen, solange das Wort kurz ist.
 - **Position ohne Netz:** Was die Karte ohne Antwort der Chain zeigen soll, gehört in `Slot.saved` (`engine.ts`) bzw. `SolanaSlot.pair`. Zählt etwas als Geld oder bietet etwas zum Tun an, vorher `isGone` fragen (`engine.ts` und `SolanaPositions.isGone`).
 
+- **Gebühr eines Pools anzeigen (nach 2.3.0):** nur über `pipsText` (`uniswap-v4.ts`): Stablecoin-Pools nehmen 0,0005 %, mit zwei Stellen stand „0 %“ da.
 - **Nie im Kreis zeichnen (ab 2.2.0):** Wer beim Zeichnen etwas nachliest und danach neu zeichnen lässt, braucht ein eigenes Mindestalter, das die Antwort auch wirklich erfüllt, und eine Wartezeit nach einem Fehlschlag. Eine zwischengespeicherte
   Antwort, die für die Seite schon zu alt ist, dreht sich sonst ohne Ende. `Breather` (`breather.ts`) bremst das und meldet „Die Seite zeichnet sich ohne Pause immer wieder neu.“ als Fehler; der App-Test schlägt darauf an. Suche: `e2e/suche/auftraege/kreis.job.ts`.
 - **Gestaltung (ab 2.1.0):** Eine Hauptfarbe: Blau (`--accent`, gefüllt `--accent-fill`, Schrift `--accent-ink`) ist alles, was man antippt. Grün und Rot nur für Gewinn und Verlust, Gelb nur für Warnungen; APR, TVL und

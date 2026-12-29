@@ -273,6 +273,10 @@ eines Raydium-Pools, echte Antworten der Pool-Schnittstellen, der Bot auf einer 
 Absturz mitten im Rebalance, Anlegen); im App-Test liegen die Konten von Orca im `SolanaMock`. Die Instruktionen sind
 an Mainnet als echte Besitzer simuliert (nichts gesendet).
 
+Nach 2.3.0 (noch nicht released): `checkedPool` (`pool-check.ts`) ändert an einem schon berichtigten Pool nichts mehr; der Eintrag trägt dafür `fee`, `lpShare` und `dayFeesUsd` (Gebühren des ganzen Tages, wenn die APR nur einen Teil davon zählt).
+`renewed` (`pool-directory.ts`) übernimmt die Gebühr der Chain. `pipsText` (`uniswap-v4.ts`) ist die eine Schreibweise für Gebühren von Pools (unter 0,1 % mit vier Stellen). `contractSaysNo` (`apr.ts`): sagt der Vertrag nein oder nur ein überlasteter Knoten; benutzt von `pool-verify.ts`, `hybra.ts`,
+`vault-trader.ts` und den Skripten. `verdictCounts`/`keptVerdict` (`pool-verify.ts`): Eine Absage gilt im Verzeichnis erst lange, wenn ein zweiter Lauf sie bestätigt. `widestSpan` (`scripts/pool-logs.ts`) wirft, statt „keine Logs“ zu melden. Tests: `pool-check`, `pool-directory`, `pool-verify`, `pool-logs`, `hybra`, `uniswap-v4`.
+
 Neu in 2.3.0 (Pools): `scripts/pool-verzeichnis.ts` stellt das Verzeichnis der Pools zusammen (GitHub Action `pool-verzeichnis.yml`, frühestens alle zweieinhalb Stunden, siehe `notes/pool-suche/README.md`, Zweig `pool-daten`, ein einziger Commit; der eigene Stand `zustand.json` liegt daneben):
 jeder Token auf Fonds, Aktien und Metalle bei DexScreener und GeckoTerminal, die Factorys jedes DEX (`poolOf` für jede Gebührenstufe), die Logs der Chains (`pool-logs.ts`) und die übliche Liste der App (`finder-list.ts`). Jeder
 Pool wird auf seiner Chain nachgesehen (`pool-verify.ts`: DEX an der Factory, Gebühr, Anteil der Positionen, Hook gemessen), der Umsatz kommt von DexScreener, das Geld im Pool bei zwei bekannten Token von der Chain (`pool-numbers.ts`: `withHeld`).
