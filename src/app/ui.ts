@@ -2948,7 +2948,7 @@ export class AppUi {
     const feeLabel = pool.tickSpacing && (pool.fee === undefined || (pool.bot !== undefined && keyedByTickSpacing(pool.bot)))
       ? `CL${pool.tickSpacing}`
       : pool.fee !== undefined
-        ? `${num(pool.fee / 10_000, 2)} %`
+        ? pipsText(pool.fee)
         : pool.bot && onePoolPerPair(pool.bot)
           ? pool.feePool ? 'Gebühren-Pool' : 'dyn. Gebühr'
           : undefined;
@@ -3004,7 +3004,7 @@ export class AppUi {
         : null,
       pool.trending ? h('span', { class: 'badge tag-trend' }, 'Trend') : null,
       youngDays !== undefined && youngDays < 7 ? h('span', { class: 'badge warn' }, 'Neu') : null,
-      pool.fee !== undefined && pool.fee > 10_000 ? h('span', { class: 'badge warn' }, `Gebühr ${num(pool.fee / 10_000, 2)} %`) : null,
+      pool.fee !== undefined && pool.fee > 10_000 ? h('span', { class: 'badge warn' }, `Gebühr ${pipsText(pool.fee)}`) : null,
       isSpike(pool) ? h('span', { class: 'badge warn' }, 'gerade hoch') : null,
     ];
     const actions = h(
@@ -5897,7 +5897,7 @@ export class AppUi {
       .sort((a, b) => b.apr - a.apr)
       .slice(0, 3);
     const feePill = (pool: FinderPool) =>
-      pool.fee !== undefined && !keyedByTickSpacing(dex) ? `${num(pool.fee / 10_000, 2)} %` : pool.tickSpacing ? `CL${pool.tickSpacing}` : '';
+      pool.fee !== undefined && !keyedByTickSpacing(dex) ? pipsText(pool.fee) : pool.tickSpacing ? `CL${pool.tickSpacing}` : '';
     const withFees = pools.filter((pool) => pool.gauge!.feesUsdYear !== undefined).length;
     return h(
       'section',
@@ -6636,13 +6636,13 @@ export class AppUi {
                 : dexInfo(slotDex(slot.settings)).gauges
                 ? kv('Gestakt', view.staked ? `ja (verdient ${view.rewardSymbol ?? 'AERO'})` : view.hasGauge ? 'nein (verdient Gebühren)' : 'kein Gauge')
                 : view.dynamicFee
-                  ? kv('Gebühr (dynamisch)', view.feeTier !== undefined ? `gerade ${num(view.feeTier / 10_000, 3)} %` : '–')
-                  : kv('Gebührenstufe', view.feeTier !== undefined ? `${num(view.feeTier / 10_000, 2)} %` : '–'),
+                  ? kv('Gebühr (dynamisch)', view.feeTier !== undefined ? `gerade ${num(view.feeTier / 10_000, 4)} %` : '–')
+                  : kv('Gebührenstufe', view.feeTier !== undefined ? pipsText(view.feeTier) : '–'),
               // farms and Fables: staked or not above, the fee of the moment here
               slotDex(slot.settings) === 'fables'
                 ? kv('Gebühr (dynamisch)', 'setzt der Hook bei jedem Tausch')
                 : view.farming && view.dynamicFee
-                ? kv('Gebühr (dynamisch)', view.feeTier !== undefined ? `gerade ${num(view.feeTier / 10_000, 3)} %` : '–')
+                ? kv('Gebühr (dynamisch)', view.feeTier !== undefined ? `gerade ${num(view.feeTier / 10_000, 4)} %` : '–')
                 : null,
               view.penaltyEndBlock
                 ? kv('Mindest-Stakezeit', stakeEnd(view))

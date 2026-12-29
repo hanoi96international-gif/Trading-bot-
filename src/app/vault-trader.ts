@@ -6,6 +6,7 @@
 import { Contract, type TransactionReceipt, getAddress } from 'ethers';
 import { lazyInterface } from '../lazy-interface.ts';
 import { ERC20_ABI } from '../abis.ts';
+import { contractSaysNo } from '../apr.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { isDollarToken } from '../pegs.ts';
 import { knownWeth } from '../prices.ts';
@@ -160,7 +161,7 @@ export class VaultTrader {
       ]);
     } catch (error) {
       // a revert: the contract has not these functions; anything else: the chain did not answer
-      if ((error as { code?: string }).code === 'CALL_EXCEPTION') {
+      if (contractSaysNo(error)) {
         throw new TradeError(`Das ist kein Vault nach ERC-4626, die App kann hier nicht selbst einzahlen (${shortError(error)}).`);
       }
       throw new TradeError(`Der Vault ist gerade nicht lesbar: ${shortError(error)}`);

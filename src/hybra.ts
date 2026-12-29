@@ -11,7 +11,8 @@
 //   Multicall3 is placed at the wallet's own address for one eth_call (a state override): its calls then come from the
 //   wallet. The NFTs a gauge holds come from the position manager (balanceOf, tokenOfOwnerByIndex);
 // - no minimum stake time; unstaked positions earn no fees (unstakedFee 100 %), staked ones' fees go to the voters.
-import { Contract, ZeroAddress, getAddress, isError, type Provider } from 'ethers';
+import { Contract, ZeroAddress, getAddress, type Provider } from 'ethers';
+import { contractSaysNo } from './apr.ts';
 import { lazyInterface } from './lazy-interface.ts';
 import { type MulticallFn, readMany } from './gauge-pools.ts';
 import { aggregate3Data, decodeAggregate3 } from './multicall.ts';
@@ -65,11 +66,6 @@ export function claimData(gauge: string, tokenIds: readonly bigint[]): string {
   return MANAGER.encodeFunctionData('claimRewards', [gauge, tokenIds, REDEEM_TO_HYBR]);
 }
 
-/** A revert of the gauge itself ("Not Staked", "NA"): the position is not staked by that wallet. */
-function refused(error: unknown): boolean {
-  return isError(error, 'CALL_EXCEPTION');
-}
-
 export class HybraGauges {
   private readonly managers = new Map<string, Promise<string>>();
   private readonly rates = new Map<string, { at: number; rate: Promise<number> }>();
@@ -85,7 +81,8 @@ export class HybraGauges {
       const data = await this.provider.call({ from: account, to: gauge, data: GAUGE.encodeFunctionData('earned', [tokenId]) });
       return GAUGE.decodeFunctionResult('earned', data)[0] as bigint;
     } catch (error) {
-      if (refused(error)) return undefined;
+      // the gauge itself ("Not Staked", "NA"): not staked by that wallet. A busy node does not say that
+      if (contractSaysNo(error)) return undefined;
       throw error;
     }
   }

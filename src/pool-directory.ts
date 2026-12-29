@@ -333,7 +333,9 @@ export type UnmanagedPool = FinderPool & Pick<OtherPool, 'reason'>;
 /**
  * A pool of the finder with the directory's numbers of its last 24 hours: DefiLlama's are of a day that ended up to a
  * day ago (on Sunday 27.12.2026 the volumes of the stock pools on Robinhood Chain were twice those of the day itself),
- * and GeckoTerminal had 109 of the 301 thousand $ traded in wQQQx/USDG on Ink. Rewards, history and means stay.
+ * and GeckoTerminal had 109 of the 301 thousand $ traded in wQQQx/USDG on Ink. Rewards, history and means stay. The fee
+ * is the pool's own as well: KyberSwap's of Uniswap V4 pools has Uniswap's part in it, GeckoTerminal's is the one in the
+ * pool's name, DefiLlama's of pools that change it an old one (29.12.2026: another one in 112 of 2,922 pools).
  */
 export function renewed(pool: FinderPool, now: DirectoryPool): FinderPool {
   if (pool.sources?.[0] === 'chain' && pool.gauge) return pool;
@@ -343,7 +345,9 @@ export function renewed(pool: FinderPool, now: DirectoryPool): FinderPool {
     lpFeeShare: now.dex === 'uniswap-v4' ? 1 : now.share,
     live: { volumeUsd1d: now.volumeUsd1d, tvlUsd: now.tvlUsd, ...(now.recent !== undefined ? { recent: now.recent } : {}) },
   });
-  return check?.emptied ? { ...rest, check } : rest;
+  // (the finder reads what a hook takes itself, later than the directory did)
+  const fee = (pool.hook ?? now.hook)?.lpPips ?? now.fee;
+  return { ...rest, fee, ...(check?.emptied ? { check } : {}) };
 }
 
 // ------------------------------------------------------------------ books

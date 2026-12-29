@@ -176,6 +176,7 @@ test('Hybra: earned() from the wallet, "Not Staked" means another wallet, at the
   const RHYBR = '0x6879Db7E84c38E5f580B464d2F19e91e09f4Bc98';
   const MANAGER = '0x742CAA5bA7C92ca6CFeBfD0e73c21739b3b65d5e';
   const requests: { to: string; from?: string; data: string }[] = [];
+  let busy = false;
   const provider = new PostRpcProvider(
     'https://rpc.example',
     async (_url, body) => {
@@ -185,6 +186,7 @@ test('Hybra: earned() from the wallet, "Not Staked" means another wallet, at the
       const sel = tx.data.slice(0, 10);
       const reply = (result: string) => ({ status: 200, body: JSON.stringify({ jsonrpc: '2.0', id: requestId, result }) });
       if (sel === selector('earned(uint256)')) {
+        if (busy) return { status: 200, body: JSON.stringify({ jsonrpc: '2.0', id: requestId, error: { code: -32005, message: 'rate limited' } }) };
         if (tx.from?.toLowerCase() !== OWNER.toLowerCase()) {
           const data = new Interface(['function Error(string)']).encodeFunctionData('Error', ['Not Staked']);
           return { status: 200, body: JSON.stringify({ jsonrpc: '2.0', id: requestId, error: { code: 3, message: 'execution reverted: Not Staked', data } }) };
@@ -210,6 +212,8 @@ test('Hybra: earned() from the wallet, "Not Staked" means another wallet, at the
     await gauges.redeemShare(GAUGE);
     await gauges.manager(GAUGE);
     assert.equal(requests.length, before, 'conversion rate and GaugeManager are kept');
+    busy = true;
+    await assert.rejects(gauges.stakedFor(GAUGE, 235691n, OWNER), 'a busy node does not say that the position is not staked');
   } finally {
     provider.destroy();
   }

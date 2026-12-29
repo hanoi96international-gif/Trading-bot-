@@ -57,6 +57,7 @@ import type { RwaMarketState } from './rwa-market.ts';
 import { rangeStrip } from './range-apr-ui.ts';
 import { assetLogoUrl, stockTokenAt, stockTokens } from '../stock-tokens.ts';
 import { TOKEN_LIST_DATE } from '../token-list.ts';
+import { pipsText } from '../uniswap-v4.ts';
 import { SOLSCAN } from './solana-ui.ts';
 import type { StockMarketState } from './stock-market.ts';
 
@@ -515,7 +516,7 @@ export class EtfView {
   }
 
   private topPool({ token, pool, apr, stable }: FundPool): HTMLElement {
-    const key = pool.tickSpacing ? `CL${pool.tickSpacing}` : pool.fee ? `${num(pool.fee / 10_000, 2)}\u00a0%` : '';
+    const key = pool.tickSpacing ? `CL${pool.tickSpacing}` : pool.fee ? pipsText(pool.fee) : '';
     const more = moreSection(`etf-top-${pool.id}`, () => [
       h(
         'p',
@@ -846,7 +847,7 @@ export class EtfView {
     const best = pools.slice(0, 3);
     if (best.length) this.hooks.poolsShown(best.map(({ pool }) => pool));
     const poolRow = ({ pool, apr }: EarningPool) => {
-      const key = pool.tickSpacing ? `CL${pool.tickSpacing}` : pool.fee ? `${num(pool.fee / 10_000, 2)}\u00a0%` : '';
+      const key = pool.tickSpacing ? `CL${pool.tickSpacing}` : pool.fee ? pipsText(pool.fee) : '';
       const chain = pool.chainId && !pool.solana ? chainLabel(pool.chainId) : pool.chain;
       const warnings = [pool.tvlUsd < ETF_POOL_SMALL_TVL ? 'kleiner Pool' : '', isGamble(pool) ? 'schwankt stark' : ''].filter(Boolean);
       return h(

@@ -67,12 +67,14 @@ const feesOfApr = (pool: FinderPool): number => feesPerDay({ ...pool, feesUsd1d:
 /**
  * GeckoTerminal names no fee but in the pool's name, and Ramses changes the fee of its pools: PONS/WETH, there "1%",
  * took 0.1 % on 23.12.2026 (1,939 % APR instead of 190 %). The fees of such a list with the fee of the chain, and with the
- * share its positions get there (QQQ/USDG a half, most others three quarters).
+ * share its positions get there (QQQ/USDG a half, most others three quarters). The pool put right carries both (`fee`,
+ * `lpShare`): the next look must not take them off once more (on 29.12.2026 PONS/WETH had 88.8 % in the list, and 7.1 %
+ * as soon as its card was read).
  */
-function withChainFee(pool: FinderPool, fee: number | undefined, lpFeeShare: number | undefined): number | undefined {
+function withChainFee(pool: FinderPool, fees: number, fee: number | undefined, lpFeeShare: number | undefined): number | undefined {
   if (pool.bot !== 'ramses-v3' || pool.sources?.[0] !== 'geckoterminal' || !fee || !pool.fee) return undefined;
-  const share = lpFeeShare === undefined ? 1 : lpFeeShare / lpShare(pool.bot, pool.fee, pool.chainId ?? '');
-  return ((feesOfApr(pool) * fee) / pool.fee) * share;
+  const taken = pool.lpShare ?? lpShare(pool.bot, pool.fee, pool.chainId ?? '');
+  return ((fees * fee) / pool.fee) * (lpFeeShare === undefined || !(taken > 0) ? 1 : lpFeeShare / taken);
 }
 
 /**
@@ -82,12 +84,12 @@ function withChainFee(pool: FinderPool, fee: number | undefined, lpFeeShare: num
  * or a farm leave their positions nothing: a list that only names the volume does not know that (Alandale's WETH/SPY
  * showed 27 % of fees on 26.12.2026, all of them the voters'); DefiLlama does.
  */
-function withPoolShare(pool: FinderPool, lpFeeShare: number | undefined): number | undefined {
+function withPoolShare(pool: FinderPool, fees: number, lpFeeShare: number | undefined): number | undefined {
   if (lpFeeShare === undefined || !pool.bot) return undefined;
   if (lpFeeShare === 0) return 0;
   if (!POOL_SHARE_DEXES.has(pool.bot) || (pool.bot !== 'quickswap-v3' && pool.bot !== 'camelot-v3' && pool.sources?.[0] === 'defillama')) return undefined;
   const taken = pool.lpShare ?? (pool.sources?.[0] === 'kyberswap' ? 1 : lpShare(pool.bot, pool.fee ?? 0, pool.chainId ?? ''));
-  return taken > 0 ? (feesOfApr(pool) * lpFeeShare) / taken : undefined;
+  return taken > 0 ? (fees * lpFeeShare) / taken : undefined;
 }
 
 /** The fees of the last 24 hours by the live trading; undefined where it does not tell them. */
@@ -121,7 +123,8 @@ export function wholeDay<T extends Pick<LiveTrading, 'volumeUsd1d' | 'feesUsd1d'
  * not taken off, days that are not over).
  */
 function bookedFees(pool: FinderPool, { fee, lpFeeShare, live }: PoolNow): number | undefined {
-  if (!pool.bot || !FEE_TIER_DEXES.has(pool.bot) || !fee || lpFeeShare === undefined || !known(live?.volumeUsd1d)) return undefined;
+  // (a fee of 0 is one: some Uniswap V4 pools leave their positions nothing, whatever is traded)
+  if (!pool.bot || !FEE_TIER_DEXES.has(pool.bot) || fee === undefined || lpFeeShare === undefined || !known(live?.volumeUsd1d)) return undefined;
   return ((live.volumeUsd1d * fee) / 1_000_000) * lpFeeShare;
 }
 
@@ -144,9 +147,12 @@ export function checkedPool(pool: FinderPool, now: PoolNow): FinderPool {
   const more = known(heldUsd) && heldUsd * SAME_TVL > countedUsd && !agrees;
   const tvlUsd = less || more ? heldUsd! : countedUsd;
 
-  const listed = feesOfApr(pool);
-  const shared = withPoolShare(pool, lpFeeShare);
-  const countedFees = shared ?? withChainFee(pool, fee, lpFeeShare) ?? listed;
+  // what the APR shown counts, and the fees of its whole day
+  const shown = feesOfApr(pool);
+  const listed = pool.dayFeesUsd ?? shown;
+  const shared = withPoolShare(pool, listed, lpFeeShare);
+  const onChain = withChainFee(pool, listed, fee, lpFeeShare);
+  const countedFees = shared ?? onChain ?? listed;
   const booked = bookedFees(pool, now);
   let fresh = booked ?? liveFees(pool, live, countedFees);
   if (fresh !== undefined && fresh > countedFees && live?.recent !== undefined && live.recent < STILL_TRADED) fresh = undefined;
@@ -156,38 +162,41 @@ export function checkedPool(pool: FinderPool, now: PoolNow): FinderPool {
   // (Orca and Raydium name the fees of the day themselves; Orca's are the chain's, notes/apr-pruefung/README.md)
   const exact = fresh !== undefined && (booked !== undefined || (pool.solana !== undefined && known(live?.feesUsd1d)));
   let fees = fresh !== undefined && (traded || exact) ? fresh : countedFees;
-  if (less) {
+  const whole = fees;
+  if (less || pool.dayFeesUsd !== undefined) {
     // less in it than counted: taken out since, or never there. DefiLlama counts Solana's pools right, so there it was
     // taken out, and the rest earns at most its part of the fees; the same where nothing is known of the trading.
     // Elsewhere the fees go on as the trading does
-    const part = (countedFees * heldUsd!) / countedUsd;
     if (seen) fees *= Math.min(1, (live?.recent ?? 1) / (pool.solana ? 1 : QUIET));
-    if (!seen || pool.solana || heldUsd! < MIN_TVL_USD) fees = Math.min(fees, part);
+    if (less && (!seen || pool.solana || heldUsd! < MIN_TVL_USD)) fees = Math.min(fees, (countedFees * heldUsd!) / countedUsd);
   }
   const otherFee = shared === undefined && apart(countedFees, listed, 1.1);
   const silent = !less && !more && !traded && !otherFee;
-  if (silent && !((exact || shared !== undefined) && Math.abs(fees - listed) > listed * 0.005)) return pool;
+  if (silent && !((exact || shared !== undefined || onChain !== undefined || pool.dayFeesUsd !== undefined) && Math.abs(fees - shown) > shown * 0.005)) return pool;
 
   // Merkl's APR is on the liquidity Merkl counts; the other rewards are dollars, shared by the money that is there
   const merkl = Math.min(pool.merkl?.apr ?? 0, pool.apyReward ?? 0);
   const spread = (reward: number) => merkl + (tvlUsd > 0 ? ((reward - merkl) * countedUsd) / tvlUsd : 0);
   const apyBase = tvlUsd > 0 ? (fees * 36_500) / tvlUsd : 0;
   // all of the source's APR that is not fees (some name no rewards of their own)
-  const apy = apyBase + spread(Math.max(merkl, pool.apy - (listed * 36_500) / countedUsd));
+  const apy = apyBase + spread(Math.max(merkl, pool.apy - (shown * 36_500) / countedUsd));
   const share = less ? heldUsd! / countedUsd : 1;
   // a pool nobody traded in had no APR to lose
   const lost = apy < pool.apy * EMPTIED_SHARE && (pool.volumeUsd1d ?? MIN_VOLUME_USD) >= MIN_VOLUME_USD;
   const emptied = less && (heldUsd! < MIN_TVL_USD || (share < EMPTIED_SURELY && (!seen || pool.solana !== undefined)) || (share < EMPTIED_SHARE && lost));
   const volumeUsd1d = known(live?.volumeUsd1d) && (traded || less || exact) ? live.volumeUsd1d : pool.volumeUsd1d;
+  const { dayFeesUsd: _, ...rest } = pool;
   return {
-    ...pool,
+    ...rest,
     tvlUsd,
     apy,
     ...(pool.apyBase !== undefined || fees > 0 ? { apyBase } : {}),
     ...(pool.apyReward !== undefined ? { apyReward: spread(pool.apyReward) } : {}),
     ...(volumeUsd1d !== undefined ? { volumeUsd1d } : {}),
     feesUsd1d: fees,
-    ...(shared !== undefined ? { lpShare: lpFeeShare } : {}),
+    ...(seen && !pool.solana && fees < whole ? { dayFeesUsd: whole } : {}),
+    ...(shared !== undefined || (onChain !== undefined && lpFeeShare !== undefined) ? { lpShare: lpFeeShare } : {}),
+    ...(onChain !== undefined ? { fee } : {}),
     ...(silent
       ? {}
       : {

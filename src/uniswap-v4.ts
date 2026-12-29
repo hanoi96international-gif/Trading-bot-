@@ -138,10 +138,13 @@ export interface HookFee {
   totalPips: number;
 }
 
-/** "0,7 %" of millionths, to a tenth of a percent (small ones to a hundredth). */
+/**
+ * "0,7 %" of millionths, as the fee of a pool is written everywhere: two digits (0,36 % and not 0,4 %), and all of them
+ * below a tenth of a percent, where two are not enough (stable coins: 0,0005 %, which would be "0 %").
+ */
 export function pipsText(pips: number): string {
   // (two digits, as the fee of a pool is written everywhere else: 0,36 % and not 0,4 %)
-  return `${(pips / 10_000).toLocaleString('de-DE', { maximumFractionDigits: 2 })} %`;
+  return `${(pips / 10_000).toLocaleString('de-DE', { maximumFractionDigits: pips < 1_000 ? 4 : 2 })} %`;
 }
 
 /** What the fee of a pool with a hook means for whoever puts money in, in one sentence each. */

@@ -172,6 +172,46 @@ test("Ramses changes the fee of its pools: the chain's counts, not the one in th
   assert.equal(ramsesFeeShare('0x'), undefined);
 });
 
+test('a pool put right stays as it is at the second look (the list first, then its card)', () => {
+  // 29.12.2026: the directory put PONS/WETH right to 88.8 %, and reading its card made 7.1 % of it: the fee taken off twice
+  const pons = pool({ bot: 'ramses-v3', chainId: '4663', sources: ['geckoterminal'], fee: 10_000, tvlUsd: 386_840, apy: 1_110, apyBase: 1_110, volumeUsd1d: 1_568_329 });
+  const paid = (1_568_329 * 0.0008 * 36_500) / 386_840;
+  for (const lpFeeShare of [0.75, 0.5]) {
+    const now = { heldUsd: 386_000, fee: 800, lpFeeShare, live: { volumeUsd1d: 1_555_907, recent: 1.1, tvlUsd: 386_840 } };
+    const first = checkedPool(pons, now);
+    near(first.apy, paid * lpFeeShare);
+    assert.deepEqual([first.fee, first.lpShare], [800, lpFeeShare]);
+    near(checkedPool(first, now).apy, first.apy, 0.001);
+    // … and a fee that changed since is counted from the last one
+    near(checkedPool(first, { ...now, fee: 400 }).apy, first.apy / 2, 0.001);
+  }
+
+  // GROW/GULD: less in it than DefiLlama counted, and hardly traded: a part of the day's fees, at the second look the same part
+  const quiet = pool({ bot: 'uniswap-v4', chainId: '8453', fee: 3_000, tvlUsd: 3_500_000, apy: 1, apyBase: 1, volumeUsd1d: 30_000 });
+  const live = { volumeUsd1d: 29_985, recent: 0.13, tvlUsd: 1_840_347 };
+  const part = checkedPool(quiet, { heldUsd: 1_840_347, fee: 3_000, lpFeeShare: 1, live });
+  near(feesPerDay(part), (29_985 * 0.003 * 0.13) / 0.25);
+  near(part.dayFeesUsd, 29_985 * 0.003);
+  const { check: _, ...listed } = part;
+  assert.equal(checkedPool(listed, { heldUsd: 1_840_347, fee: 3_000, lpFeeShare: 1, live }), listed);
+  // traded as usual again: all of the fees, and nothing is left of the slow hours
+  const lively = checkedPool(listed, { heldUsd: 1_840_347, fee: 3_000, lpFeeShare: 1, live: { ...live, recent: 0.9 } });
+  near(feesPerDay(lively), 29_985 * 0.003);
+  assert.equal(lively.dayFeesUsd, undefined);
+  // a DEX whose fees are not booked: the part is not taken of the part
+  const nest = pool({ bot: 'pharaoh-v3', tvlUsd: 3_500_000, apy: 1, apyBase: 1, volumeUsd1d: 30_000 });
+  const { check: __, ...once } = checkedPool(nest, { heldUsd: 1_840_347, live });
+  assert.ok(once.apy > 0 && once.dayFeesUsd! > feesPerDay(once));
+  near(checkedPool(once, { heldUsd: 1_840_347, live }).apy, once.apy, 0.001);
+});
+
+test('a fee of 0 is a fee: the positions get nothing, whatever is traded', () => {
+  // USDC/mUSD on Uniswap V4: KyberSwap names 0.0001 %, which is Uniswap's own part
+  const free = pool({ bot: 'uniswap-v4', chainId: '1', fee: 1, tvlUsd: 2_492_528, apy: 0.038, apyBase: 0.038, volumeUsd1d: 2_579_944, sources: ['kyberswap'] });
+  const now = checkedPool(free, { fee: 0, lpFeeShare: 1, live: { volumeUsd1d: 2_579_944, recent: 1, tvlUsd: 2_492_528 } });
+  assert.deepEqual([now.apy, now.feesUsd1d], [0, 0]);
+});
+
 test('QuickSwap and Camelot: what the liquidity gets of the fees is read from the pool', () => {
   // USDC/USDT0 on Polygon: KyberSwap names the whole fees, 15 % of them go to the DEX
   const whole = pool({ bot: 'quickswap-v3', chainId: '137', sources: ['kyberswap'], fee: undefined, tvlUsd: 142_418, apy: 2.374, apyBase: 2.374, volumeUsd1d: 926_354, feesUsd1d: 9.2636 });

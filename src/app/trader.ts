@@ -2204,7 +2204,7 @@ export function keyLabel(dex: DexId, key: number): string {
   if (onePoolPerPair(dex) || dex === 'fables') return 'dyn. Gebühr';
   // Uniswap V4: the hook sets the fee
   if (dex === 'uniswap-v4' && (key & DYNAMIC_FEE_FLAG) !== 0) return 'Gebühr vom Hook';
-  return keyedByTickSpacing(dex) ? `CL${key}` : `${(key / 10_000).toLocaleString('de-DE', { maximumFractionDigits: 2 })} %`;
+  return keyedByTickSpacing(dex) ? `CL${key}` : pipsText(key);
 }
 
 /** An amount typed by the user ("0,5" or "0.5") in units of the token; throws TradeError if it is none or not above 0. */

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { checkedPool } from '../src/pool-check.ts';
 import { type DirectoryPool, type OtherPool, directoryEntry, keptOf, otherEntry, packDirectory, readDirectory, renewed } from '../src/pool-directory.ts';
 import { PoolListing } from '../src/app/pool-listing.ts';
 import { PoolFinder } from '../src/app/pool-finder.ts';
@@ -88,6 +89,31 @@ test('directory: a pool of another source gets its numbers of today, and keeps t
   assert.equal(now.check, undefined, 'kein Hinweis: das ist nur die neuere Zahl');
   // the money is gone since the source counted it
   assert.equal(renewed(llama, pool({ tvlUsd: 300, volumeUsd1d: 0, recent: 0 })).check?.emptied, true);
+});
+
+test("directory: the fee named is the pool's own, and a second look changes nothing", () => {
+  const live = (now: DirectoryPool) => ({ heldUsd: now.tvlUsd, fee: now.fee, lpFeeShare: now.dex === 'uniswap-v4' ? 1 : now.share, live: { volumeUsd1d: now.volumeUsd1d, tvlUsd: now.tvlUsd, recent: now.recent } });
+  const cases: [Partial<FinderPool>, DirectoryPool][] = [
+    // Ramses changes it, GeckoTerminal has the one in the pool's name
+    [{ bot: 'ramses-v3', chainId: '4663', sources: ['geckoterminal'], fee: 10_000 }, pool({ chainId: '4663', dex: 'ramses-v3', fee: 800, share: 0.75, tvlUsd: 384_072, volumeUsd1d: 1_555_907, recent: 1.1 })],
+    // KyberSwap's has Uniswap's own part in it
+    [{ bot: 'uniswap-v4', sources: ['kyberswap'], fee: 6 }, pool({ dex: 'uniswap-v4', fee: 5, share: undefined, recent: 0.9 })],
+    // less in it than counted, and hardly traded
+    [{ bot: 'uniswap-v4', sources: ['defillama'], fee: 500, tvlUsd: 100_000 }, pool({ dex: 'uniswap-v4', share: undefined, recent: 0.12 })],
+    [{ sources: ['defillama'], tvlUsd: 100_000 }, pool({ recent: 0.05 })],
+  ];
+  for (const [entry, now] of cases) {
+    const before: FinderPool = { ...directoryEntry(now)!, volumeUsd1d: 180_000, apy: 100, apyBase: 100, lpShare: undefined, ...entry };
+    const first = renewed(before, now);
+    assert.equal(first.fee, now.fee);
+    assert.equal(first.check, undefined);
+    const again = checkedPool(first, live(now));
+    assert.ok(Math.abs(again.apy - first.apy) <= first.apy * 0.001, `${entry.bot ?? 'uniswap-v3'}: ${first.apy} → ${again.apy}`);
+    assert.ok(Math.abs(renewed(first, now).apy - first.apy) <= first.apy * 0.001);
+  }
+  // what a hook takes the finder read itself, later than the directory
+  const hook = { hook: `0x${'8'.repeat(40)}`, lpPips: 1_800, hookPips: 200, totalPips: 2_000 };
+  assert.equal(renewed({ ...directoryEntry(pool())!, bot: 'uniswap-v4', hook }, pool({ dex: 'uniswap-v4', hook: { ...hook, lpPips: 3_000 } })).fee, 1_800);
 });
 
 const answer = (body: unknown, status = 200) => ({ status, body: typeof body === 'string' ? body : JSON.stringify(body) });
