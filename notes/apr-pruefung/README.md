@@ -289,4 +289,9 @@ erfundene Zahl: ETH/LWT auf Base viermal 25.821 %, ETH/UNRESTRICT 10.678 %, ATOS
 - Jetzt steht dort „gerade keine Liquidität am Kurs, deshalb keine APR“ (`emptyAtPrice` in `src/pools.ts`), in der Tabelle und in den Formularen ein ganzer Satz. Rewards zählen weiter: Die fließen auch, wenn niemand da ist, und wer kommt, bekommt sie alle.
 - Hat der Pool Bücher über den letzten Tag (`bookedApr`), gelten die: Sie sagen, was eine Position dort wirklich bekommen hat.
 - Bei Meteora hieß derselbe Fall „gerade nicht lesbar“; auch das sagt jetzt den wahren Grund. Die Range-Automatik für Solana wählt dann keine Breite nach solchen Zahlen.
+- **Fast niemand ist auch niemand:** In HAVANA/USDT auf BNB Chain liegen 1,3 Mio. $, innerhalb von ±10 % um den Kurs aber 1,12 $; die Karte zeigte viermal 658 %. Bei 2.500 Pools gemessen, welcher Teil des Gelds innerhalb von ±10 % liegt: Unter
+  einem Zehntausendstel sind es 36, davon 7 mit Handel; der nächste gehandelte liegt erst bei einem Tausendstel. Dort sitzt die Grenze (`LEAST_AT_PRICE` in `src/gauge-pools.ts`). Kleine Pools (2.000 bis 6.000 $), in denen 1.000 $ fast allein
+  wären, behalten ihre hohe Zahl: Die Rechnung stimmt dort, nur der Umsatz hält nicht.
+- Bücher gelten bei leerem Kurs nur, wenn sie an den Ticks nachgesehen haben (`near`); sonst gibt es nichts, woran man sie messen könnte.
+- Nachprüfen an echten Pools: `notes/apr-pruefung/niemand-am-kurs.ts`.
 - **Erkennungszeichen:** dieselbe APR bei ±0,5 % und ±10 %. Das gibt es bei keinem echten Pool außer Fables.

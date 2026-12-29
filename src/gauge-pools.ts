@@ -1215,6 +1215,13 @@ export function heldDollars(
 export type PlainRewards = { symbol?: string; farm: boolean; gauge?: boolean };
 
 /**
+ * Less of a pool's money than this within ±10 % of the price is as good as none (emptyAtPrice): HAVANA/USDT holds 1.3
+ * million dollars and 1.12 $ there, and would show 658 % for every width. A position over all prices has 5 % of its
+ * money there. Of 2,500 pools (29.12.2026) 36 lie below, 7 of them traded; the next traded one has ten times as much.
+ */
+const LEAST_AT_PRICE = 0.0001;
+
+/**
  * The APR by the width of a new position in a pool whose rewards the app does not read from the chain (Uniswap,
  * SushiSwap, PancakeSwap without farm, Algebra, Pharaoh …): the fees of the last day (as "Gebühren/Tag" shows them)
  * and the rewards DefiLlama or Merkl count, shared by the liquidity at the price as it grows with the width, like
@@ -1236,17 +1243,23 @@ export function poolDepthGauge(depth: PoolDepth, pool: EarningPool, rewards: Pla
     const step = active * unitValue(sqrtP, lower, lower + depth.tickSpacing, usd0, usd1, depth.decimals0, depth.decimals1);
     rewardsYear = step > 0 ? (pool.narrowReward / 100) * step : undefined;
   }
+  const perUnit = (percent: number) => {
+    const { tickLower, tickUpper } = rangeFromPercent(depth.tick, depth.tickSpacing, percent, percent);
+    return unitValue(sqrtP, tickLower, tickUpper, usd0, usd1, depth.decimals0, depth.decimals1);
+  };
+  const nobody = !(active * perUnit(10) >= pool.tvlUsd * LEAST_AT_PRICE);
   const booked = depth.growth ? growthUsd(depth.growth, usd0, usd1, depth.decimals0, depth.decimals1) * 365 : undefined;
-  const grown = booked !== undefined && believable(depth.growth!, booked, Number.isFinite(fees) && active > 0 ? fees / active : undefined) ? booked : undefined;
+  // (where nobody is at the price there is nothing to hold the books against: only those that looked at the ticks count)
+  const grown = booked !== undefined && (nobody ? depth.growth!.near === true : believable(depth.growth!, booked, Number.isFinite(fees) && active > 0 ? fees / active : undefined)) ? booked : undefined;
   const feesYear = Number.isFinite(fees) && (fees > 0 || grown === undefined) ? fees : grown !== undefined ? grown * active : undefined;
   if (feesYear === undefined && rewardsYear === undefined) return undefined;
   return {
     feesUsdYear: round(feesYear),
     rewardsUsdYear: round(rewardsYear),
     ranges: widths.map((percent) => {
-      const { tickLower, tickUpper } = rangeFromPercent(depth.tick, depth.tickSpacing, percent, percent);
-      const per = unitValue(sqrtP, tickLower, tickUpper, usd0, usd1, depth.decimals0, depth.decimals1);
-      const there = round(active * per) ?? 0;
+      const per = perUnit(percent);
+      // (never rounded to nothing: the card would take that for a pool nobody is in)
+      const there = nobody || !(active > 0) ? 0 : Math.max(0.01, round(active * per) ?? 0);
       const bookedApr = grown !== undefined && per > 0 ? round((grown / per) * 100) : undefined;
       // the rewards go to the liquidity in range (a farm: the farmed part, here taken as all of it)
       return { percent, stakedUsd: there, activeUsd: there, ...(bookedApr !== undefined ? { bookedApr } : {}) };
@@ -1286,13 +1299,18 @@ export function binDepthGauge(depth: BinDepth, pool: EarningPool, rewards: Plain
   if (!Number.isFinite(fees) && rewardsYear === undefined) return undefined;
   const step = 1 + depth.binStep / 10_000;
   const counts: number[] = [];
-  const ranges = widths.map((percent) => {
+  const lying = (percent: number) => {
     const { side } = binsForPercent(percent, depth.binStep);
-    counts.push(2 * side + 1);
     // the active bin and the bins below (token Y) are worth their liquidity, a bin k above (token X) 1/step^k of it
     let bins = 1 + side;
     for (let k = 1; k <= side; k++) bins += step ** -k;
-    const there = round(Math.max(depth.binUsd, 0) * bins) ?? 0;
+    return { count: 2 * side + 1, usd: Math.max(depth.binUsd, 0) * bins };
+  };
+  const nobody = !(lying(10).usd >= pool.tvlUsd * LEAST_AT_PRICE);
+  const ranges = widths.map((percent) => {
+    const { count, usd } = lying(percent);
+    counts.push(count);
+    const there = nobody || !(usd > 0) ? 0 : Math.max(0.01, round(usd) ?? 0);
     return { percent, stakedUsd: there, activeUsd: there };
   });
   return {

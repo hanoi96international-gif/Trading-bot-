@@ -148,6 +148,7 @@ test('APR by range of a Meteora pair: the bins the bot opens, at least 3 and at 
   // nothing at the price: the card says so instead of a number
   assert.equal(emptyAtPrice(binDepthGauge({ binStep: 20, binUsd: 0 }, pool, { farm: false })!), true);
   assert.equal(emptyAtPrice(gauge), false);
+  assert.equal(emptyAtPrice(binDepthGauge({ binStep: 20, binUsd: 0.001 }, { ...pool, tvlUsd: 1_000_000 }, { farm: false })!), true, 'ein paar Cent am Kurs von einer Million');
 });
 
 test('a Meteora pair read for the finder: found by its preset, the median of the bins at the price in dollars', async () => {

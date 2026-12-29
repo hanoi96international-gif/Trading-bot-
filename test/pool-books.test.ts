@@ -6,7 +6,7 @@ import { type PoolDepth, poolDepthGauge } from '../src/gauge-pools.ts';
 import { sqrtPriceAtTick } from '../src/math.ts';
 import { MULTICALL3 } from '../src/multicall.ts';
 import { BookMemory, PoolBooks, bookStyle } from '../src/pool-books.ts';
-import { type GaugeAprs, rangeApr } from '../src/pools.ts';
+import { type GaugeAprs, emptyAtPrice, rangeApr } from '../src/pools.ts';
 
 const DAY = 86_400;
 const Q128 = 2n ** 128n;
@@ -149,11 +149,16 @@ test("no old states: the app's own readings, from the next day on (Ethereum, BNB
 test('the APR by range from the books: what a small position got, a larger one shares it', () => {
   // price 1, both tokens 1 $, 18 decimals; 1e24 units of liquidity at the price, fees 100 $ a day by the source
   const depth: PoolDepth = { tick: 0, sqrtPriceX96: 1n << 96n, tickSpacing: 10, liquidity: 10n ** 24n, decimals0: 18, decimals1: 18, usd0: 1, usd1: 1 };
-  const pool = { tvlUsd: 100_000, apy: 36.5, apyBase: 36.5, feesUsd1d: 100 } as never;
+  const numbers = { tvlUsd: 100_000, apy: 36.5, apyBase: 36.5, feesUsd1d: 100 };
+  const pool = numbers as never;
   const plain = poolDepthGauge(depth, pool, { farm: false })!;
   // on average twice as much lay there over the day: a unit earned half of 100 $ / 1e24
   const growth = { growth0: 2.5e-5, growth1: 2.5e-5 };
   assert.equal(rangeApr(poolDepthGauge({ ...depth, liquidity: 0n }, pool, { farm: false })!, 3.5, 1_000, false), undefined, 'niemand am Kurs: keine Zahl');
+  // a dollar of a million at the price: as good as nobody; the same dollars in a small pool are what there is
+  const crumbs = plain.ranges.map(({ activeUsd }) => activeUsd);
+  assert.equal(emptyAtPrice(poolDepthGauge(depth, { ...numbers, tvlUsd: crumbs.at(-1)! * 20_000 }, { farm: false })!), true);
+  assert.equal(emptyAtPrice(poolDepthGauge(depth, { ...numbers, tvlUsd: crumbs.at(-1)! * 5_000 }, { farm: false })!), false);
   const booked = poolDepthGauge({ ...depth, growth }, pool, { farm: false })!;
   near(rangeApr(booked, 3.5, 1, false)! / rangeApr(plain, 3.5, 1, false)!, 0.5, 0.01);
   const { tickUpper } = { tickUpper: 340 };
