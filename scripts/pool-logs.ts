@@ -61,23 +61,33 @@ class Pace {
   }
 }
 
-/** The widest search the chain's node answers (its newest blocks); undefined: none. Throws while the node refuses to be asked. */
-export async function widestSpan(provider: Provider, address: string, waitMs = 1_000): Promise<number | undefined> {
-  const head = await provider.getBlockNumber();
-  for (const span of SPANS) {
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      try {
-        await provider.getLogs({ address, topics: [TOPIC, `0x${'11'.repeat(32)}`], fromBlock: Math.max(1, head - span + 1), toBlock: head });
-        return span;
-      } catch (error) {
-        if (tooFar(error) || noHistory(error)) break;
-        // (says nothing about the span: a smaller one would only mean ten times as many requests)
-        if (limited(error) && attempt === 3) throw error;
-        await pause((limited(error) ? 4 : 1) * waitMs * attempt);
+/**
+ * The widest search the chain's node answers (its newest blocks). Throws, with what the node said last, while it refuses
+ * to be asked and where even the smallest search gets nothing: that is no "this chain has no logs" but another node that
+ * stands in for a moment and gives none (29.12.2026: BNB Chain was left out of a run without a word). So it is asked
+ * again after a while, longer in all than the app leaves a busy node alone (two minutes).
+ */
+export async function widestSpan(provider: Provider, address: string, waitMs = 1_000): Promise<number> {
+  let last: unknown;
+  for (let round = 1; round <= 3; round++) {
+    if (round > 1) await pause(45 * waitMs * (round - 1));
+    const head = await provider.getBlockNumber();
+    for (const span of SPANS) {
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          await provider.getLogs({ address, topics: [TOPIC, `0x${'11'.repeat(32)}`], fromBlock: Math.max(1, head - span + 1), toBlock: head });
+          return span;
+        } catch (error) {
+          last = error;
+          if (tooFar(error) || noHistory(error)) break;
+          // (says nothing about the span: a smaller one would only mean ten times as many requests)
+          if (limited(error) && attempt === 3) throw error;
+          await pause((limited(error) ? 4 : 1) * waitMs * attempt);
+        }
       }
     }
   }
-  return undefined;
+  throw new Error(`der Knoten gibt keine Logs her: ${message(last)}`);
 }
 
 export interface LogSearch {

@@ -152,3 +152,17 @@ test('logs: a node that refuses to be asked does not make the search ten times a
   await assert.rejects(widestSpan(provider, MANAGER, 1), /rate limited/);
   assert.equal(asked, 3);
 });
+
+test('logs: a node standing in that gives no logs at all is not the end of the chain', async () => {
+  // BNB Chain, 29.12.2026: the node was busy, the next one says "limit exceeded" to every search, however small
+  let asked = 0;
+  const standing = (answersFrom: number) => ({ getBlockNumber: async () => 500_000, getLogs: async ({ fromBlock, toBlock }: { fromBlock: number; toBlock: number }) => {
+    if (++asked < answersFrom) throw new Error('limit exceeded');
+    if (toBlock - fromBlock + 1 > 10_000) throw new Error('Archive requests require a personal token');
+    return [];
+  } }) as unknown as Provider;
+  assert.equal(await widestSpan(standing(7), MANAGER, 1), 10_000, 'der eigene Knoten antwortet wieder');
+  asked = 0;
+  await assert.rejects(widestSpan(standing(Infinity), MANAGER, 1), /keine Logs her: limit exceeded/, 'das wird gesagt, nicht verschwiegen');
+  assert.equal(asked, 15);
+});

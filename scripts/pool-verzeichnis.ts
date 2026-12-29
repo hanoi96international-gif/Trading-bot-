@@ -233,7 +233,6 @@ async function searchLogs(): Promise<void> {
       const factories = [...(await verifier.factoriesOn(chainId)).keys()];
       if (!manager && !factories.length) return;
       const span = await widestSpan(provider, manager ?? factories[0]!);
-      if (!span) return;
       spans.set(chainId, span);
       const until = Date.now() + LOG_CALLS_MS;
       let lostBlocks = 0;
@@ -255,7 +254,7 @@ async function searchLogs(): Promise<void> {
       if (lostBlocks) say(`Logs auf ${chainId}: ${lostBlocks} Blöcke seit dem letzten Lauf hat der Knoten nicht mehr`);
       if (behind) say(`Logs auf ${chainId}: ${behind} neue Blöcke noch nicht gelesen${problem ? `: ${problem.slice(0, 160)}` : ''}`);
     } catch (error) {
-      say(`Logs auf ${chainId}: ${(error as Error).message.slice(0, 120)}`);
+      say(`Logs auf ${chainId}: nicht gelesen, ${(error as Error).message.slice(0, 200)}`);
     }
   });
   // an empty one is asked for after 1, 2, 4 … days again
