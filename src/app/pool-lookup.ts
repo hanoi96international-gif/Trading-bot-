@@ -8,7 +8,7 @@ import type { Provider } from 'ethers';
 import { CHAINS } from '../chains.ts';
 import { type FundAddress, fundsMeant } from '../fund-tokens.ts';
 import { type DirectoryPool, directoryEntry } from '../pool-directory.ts';
-import { GECKO_POOLS, PoolPurse, factoryPools, geckoPoolsPath, partnersOn, readGeckoPools } from '../pool-factories.ts';
+import { GECKO_POOLS, PoolPurse, factoryPools, geckoPoolsPath, partnersOn, readGeckoPools, v4Numbers } from '../pool-factories.ts';
 import { KNOWN_POOL_USD, LEAST_POOL_USD, type NamedPool, fairlyPriced, listedPool, loneToken, screenedPool } from '../pool-numbers.ts';
 import { DEXSCREENER_API, DEXSCREENER_CHAINS, GECKO_API } from '../pool-sources.ts';
 import { PoolVerifier, type Refusal } from '../pool-verify.ts';
@@ -150,18 +150,22 @@ export class PoolLookup {
     return pools.filter((_, index) => fair[index]);
   }
 
-  /** The money in pools without numbers from the chain, their trading from GeckoTerminal; those with neither are left out. */
-  private async looked(chainId: string, pools: readonly (readonly [string, readonly [string, string]])[]): Promise<[string, NamedPool][]> {
+  /** The money in pools without numbers from the chain, their trading from GeckoTerminal; those with neither are left out (`silent`: the chain did not say what lies in one). */
+  private async looked(chainId: string, pools: readonly (readonly [string, readonly [string, string]])[], silent: () => void = () => undefined): Promise<[string, NamedPool][]> {
     const { provider, usd } = this.chains!;
     const purse = new PoolPurse(provider(chainId), chainId, (token) => usd(chainId, token));
     const held = await Promise.all(
-      pools.map(async ([address, tokens]) => ({ address, tokens, numbers: POOL_ID.test(address) ? undefined : await purse.look(address, tokens).catch(() => undefined) })),
+      pools.map(async ([address, tokens]) => ({ address, tokens, numbers: POOL_ID.test(address) ? undefined : await purse.look(address, tokens).catch(silent) || undefined })),
     );
     const asked = held.filter(({ address, numbers }) => (POOL_ID.test(address) ? true : (numbers?.tvlUsd ?? 0) >= LEAST_POOL_USD)).slice(0, GECKO_POOLS);
     const path = asked.length ? geckoPoolsPath(chainId, asked.map(({ address }) => address)) : undefined;
     const traded = readGeckoPools(chainId, path && (await this.ask(path, GECKO_API)));
+    // (Uniswap V4: what no source knows is counted by its ticks)
+    const counted = new Map(
+      await Promise.all(asked.filter(({ address, numbers }) => !numbers && !traded.has(address)).map(async ({ address, tokens }) => [address, await v4Numbers(this.verifier, purse, chainId, address, tokens).catch(silent) || undefined] as const)),
+    );
     return asked.flatMap(({ address, tokens, numbers }): [string, NamedPool][] => {
-      const gecko = traded.get(address);
+      const gecko = traded.get(address) ?? counted.get(address);
       const both = numbers ? { ...numbers, ...(gecko ? { volumeUsd1d: gecko.volumeUsd1d, createdAt: gecko.createdAt } : {}) } : gecko;
       return both ? [[chainId, { address, tokens: [...tokens], numbers: both }]] : [];
     });
@@ -179,9 +183,10 @@ export class PoolLookup {
       if (this.list.has(chainId, address)) return { added: 0 };
       const [a, b] = verdict.pool.tokens;
       const partners = partnersOn(chainId);
-      const found = await this.looked(chainId, [[address, partners.includes(a) && !partners.includes(b) ? [b, a] : [a, b]]]);
+      let silent = false;
+      const found = await this.looked(chainId, [[address, partners.includes(a) && !partners.includes(b) ? [b, a] : [a, b]]], () => void (silent = true));
       const { added } = await this.check(found, 0);
-      return { added, ...(added ? {} : { note: `Der Pool liegt auf ${chainName(chainId)}, es liegt aber kaum Geld darin.` }) };
+      return { added, ...(added ? {} : { note: silent ? `Der Pool liegt auf ${chainName(chainId)}. Wie viel Geld darin liegt, sagt die Chain gerade nicht: Suche in ein paar Minuten noch einmal.` : `Der Pool liegt auf ${chainName(chainId)}, ${POOL_ID.test(address) ? 'am Kurs liegt dort aber' : 'es liegt aber'} kaum Geld${POOL_ID.test(address) ? '' : ' darin'}.` }) };
     }
     for (const { chainId, verdict } of verdicts) {
       if (verdict.refused && saysPool(verdict.refused, address)) return { added: 0, note: `Den Pool auf ${chainName(chainId)} kann der Bot nicht verwalten. ${REFUSAL_TEXT[verdict.refused][0]}.` };

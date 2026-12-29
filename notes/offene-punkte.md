@@ -34,7 +34,12 @@ Fertig, released mit 2.3.0:
    winzige Gebühren stehen nicht mehr als „0 %“ da (`notes/apr-pruefung/README.md`, „Der zweite Blick“). **Kommt erst mit dem nächsten Release zum Nutzer; dafür braucht es seinen Keystore.**
 
 7. **Falsche Milliarden in der Pool-Liste und Kurse aus leeren Pools** (`notes/apr-pruefung/README.md`, „Milliarden, die es nicht gibt“): behoben, ebenso ein DEX, der nach einem Start ohne Netz bis zum nächsten App-Start in den Kursen fehlte. Kommt mit dem nächsten Release.
-8. Token-Liste neu gelesen: 48 mehr, keiner weniger, die neuen gegen ihre Chain geprüft. Kommt mit dem nächsten Release.
+8. Token-Liste und Fonds-Katalog neu gelesen, nichts verloren, die neuen Token gegen ihre Chain geprüft. Gebrückte und gestakte Coins (BTCB und ETH auf BNB Chain, stETH, rETH, LBTC, sUSDe …) fehlten bisher ganz, weil sie bei CoinGecko in
+   eigenen Kategorien stehen; Mantle und HyperEVM kannten nicht einmal ihre eigenen Hauptmünzen als „geprüft“. Kommt mit dem nächsten Release.
+9. **Nachahmer auf Solana:** 841 von 1.372 Token in den Solana-Pools des Pool-Finders sind bei Jupiter nicht geprüft, darunter Dutzende, die BTC, USDT oder MONERO heißen. Das steht jetzt auf der Karte und im Formular vor dem Einzahlen (vorher
+   nur beim Tauschen). Kommt mit dem nächsten Release.
+10. **Stille Pools** fielen aus dem Verzeichnis, obwohl Geld darin lag, und V4-Pools ohne Quelle fehlten ganz: behoben (`notes/pool-suche/README.md`, „Was in einem stillen Pool liegt“).
+11. **Erfundene APR, wenn am Kurs gerade niemand liegt** (26 von 3.523 Pools, bis 25.821 % für jede Range): behoben (`notes/apr-pruefung/README.md`, „Niemand am Kurs“). Kommt mit dem nächsten Release.
 
 **„1-8 außer 6 umsetzen / Verstehe den usecase vom auszahlbot nicht wirklich / Weitere bot Vorschläge analysiere. Und die anderen Punkte der Reihe nach umsetzen“** (Nutzer, 26.12.2026), released mit 2.2.0:
 1. Browser minimieren statt schließen, 2. mehrere Tabs, 3. auf der Seite suchen, Ziehen zum Neuladen, Schriftgröße, Rechner-Ansicht, 4. Gewinnmitnahme für Positionen, 5. Sparplan (auch Korb) verkaufen, 7. Beträge in Euro,

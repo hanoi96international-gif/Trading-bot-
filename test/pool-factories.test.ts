@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { AbiCoder, Interface, type Provider, makeError } from 'ethers';
 import { PoolLookup } from '../src/app/pool-lookup.ts';
 import { amountsForLiquidity } from '../src/math.ts';
-import { PoolPurse, factoryPools, geckoPoolsPath, partnersOn, readGeckoPools, v4Held } from '../src/pool-factories.ts';
+import { PoolPurse, factoryPools, geckoPoolsPath, partnersOn, readGeckoPools, v4Held, v4Numbers } from '../src/pool-factories.ts';
 import type { PoolVerifier, Verdict } from '../src/pool-verify.ts';
 import type { FinderPool } from '../src/pools.ts';
 import { keysForPair, poolIdOf } from '../src/uniswap-v4.ts';
@@ -133,10 +133,10 @@ test('GeckoTerminal tells what was traded in a quiet pool', () => {
   for (const broken of [undefined, {}, { data: 'x' }, { data: [{}] }]) assert.equal(readGeckoPools(MANTLE, broken).size, 0);
 });
 
-function lookup(listed: boolean, others: (chainId: string) => Verdict = () => ({ refused: 'andere Bauart' })) {
+function lookup(listed: boolean, others: (chainId: string) => Verdict = () => ({ refused: 'andere Bauart' }), there = POOL) {
   const list = new Map<string, FinderPool>();
   const urls: string[] = [];
-  const good = (chainId: string, address: string): Verdict => (chainId === MANTLE && address === POOL ? { pool: { chainId, address, dex: 'uniswap-v3', fee: 3_000, tokens: [USDC, WSPYX] } } : others(chainId));
+  const good = (chainId: string, address: string): Verdict => (chainId === MANTLE && address === there ? { pool: { chainId, address, dex: 'uniswap-v3', fee: 3_000, tokens: [USDC, WSPYX] } } : others(chainId));
   const looked = new PoolLookup(
     {
       request: async ({ url }) => {
@@ -163,6 +163,17 @@ test('lookup: a pasted pool DexScreener does not know is found on its chain', as
   assert.match(looked.of(EMPTY).note!, /keinen Pool/);
 });
 
+test('lookup: a chain that does not say what lies in a pool is no pool without money', async () => {
+  const noted = async (address: string) => {
+    const { looked, list } = lookup(true, () => ({ refused: 'andere Bauart' }), address);
+    await looked.search(address);
+    assert.equal(list.size, 0);
+    return looked.of(address).note!;
+  };
+  assert.match(await noted(MUTE), /liegt auf Mantle\. Wie viel Geld darin liegt, sagt die Chain gerade nicht/);
+  assert.match(await noted(EMPTY), /liegt auf Mantle, es liegt aber kaum Geld darin\./);
+});
+
 test('lookup: a chain that does not answer is named, a pool the bot cannot manage gets its reason', async () => {
   const said = async (others: (chainId: string) => Verdict, address = EMPTY) => {
     const { looked } = lookup(true, others);
@@ -186,17 +197,18 @@ test('lookup: without the directory the app asks the factories itself, with it t
   assert.equal(await listed.looked.ofTokens([{ chainId: MANTLE, address: WSPYX }]), 0);
 });
 
-test('Uniswap V4: what lies in a pool comes from its ticks, for its pools share one contract', async () => {
-  const ID = `0x${'ab'.repeat(32)}`;
-  const VIEW = `0x${'7'.repeat(40)}`;
-  const NATIVE = `0x${'0'.repeat(40)}`;
-  const view = new Interface(['function getSlot0(bytes32) view returns (uint160, int24, uint24, uint24)', 'function getLiquidity(bytes32) view returns (uint128)', 'function getTickBitmap(bytes32, int16) view returns (uint256)', 'function getTickLiquidity(bytes32, int24) view returns (uint128, int128)']);
-  const spacing = 10;
-  const tick = -196_257;
-  const root = 1.0001 ** (tick / 2);
-  const read = { calls: 0, silent: false };
-  /** A pool of these positions: lower tick, upper tick, liquidity. */
-  const poolOf = (positions: readonly (readonly [number, number, bigint])[]): Provider => {
+const ID = `0x${'ab'.repeat(32)}`;
+const VIEW = `0x${'7'.repeat(40)}`;
+const NATIVE = `0x${'0'.repeat(40)}`;
+const view = new Interface(['function getSlot0(bytes32) view returns (uint160, int24, uint24, uint24)', 'function getLiquidity(bytes32) view returns (uint128)', 'function getTickBitmap(bytes32, int16) view returns (uint256)', 'function getTickLiquidity(bytes32, int24) view returns (uint128, int128)']);
+// ETH/USDC around 3,000 $: one narrow, one wide, one over (nearly) every price
+const [spacing, tick] = [10, -196_257];
+const root = 1.0001 ** (tick / 2);
+const POSITIONS = [[-196_300, -196_200, 9n * 10n ** 15n], [-202_000, -190_000, 4n * 10n ** 14n], [-887_270, 887_270, 10n ** 14n]] as const;
+
+/** The StateView of a Uniswap V4 pool `ID` of these positions: lower tick, upper tick, liquidity. */
+function v4Chain(read = { calls: 0, silent: false }) {
+  return (positions: readonly (readonly [number, number, bigint])[]): Provider => {
     const net = new Map<number, bigint>();
     for (const [low, high, liquidity] of positions) for (const [at, change] of [[low, liquidity], [high, -liquidity]] as const) net.set(at, (net.get(at) ?? 0n) + change);
     return {
@@ -215,13 +227,16 @@ test('Uniswap V4: what lies in a pool comes from its ticks, for its pools share 
       resolveName: async (name: string) => name,
     } as unknown as Provider;
   };
-  // ETH/USDC around 3,000 $: one narrow, one wide, one over (nearly) every price
-  const positions = [[-196_300, -196_200, 9n * 10n ** 15n], [-202_000, -190_000, 4n * 10n ** 14n], [-887_270, 887_270, 10n ** 14n]] as const;
-  const [most0, most1] = positions.map(([low, high, liquidity]) => amountsForLiquidity(Number(liquidity), root, 1.0001 ** (low / 2), 1.0001 ** (high / 2))).reduce(([a, b], { amount0, amount1 }) => [a + amount0, b + amount1], [0, 0] as [number, number]);
-  const held = (await v4Held(VIEW, poolOf(positions), ID, spacing))!;
+}
+
+test('Uniswap V4: what lies in a pool comes from its ticks, for its pools share one contract', async () => {
+  const read = { calls: 0, silent: false };
+  const poolOf = v4Chain(read);
+  const [most0, most1] = POSITIONS.map(([low, high, liquidity]) => amountsForLiquidity(Number(liquidity), root, 1.0001 ** (low / 2), 1.0001 ** (high / 2))).reduce(([a, b], { amount0, amount1 }) => [a + amount0, b + amount1], [0, 0] as [number, number]);
+  const held = (await v4Held(VIEW, poolOf(POSITIONS), ID, spacing))!;
   assert.ok(Math.abs(held.held0 / most0 - 1) < 1e-6 && Math.abs(held.held1 / most1 - 1) < 1e-6, `${held.held0} ${most0} ${held.held1} ${most1}`);
   const purse = (provider: Provider) => new PoolPurse(provider, MANTLE, async (token) => (token === USDC ? 1 : 1e12 * root * root));
-  const numbers = (await purse(poolOf(positions)).lookV4(VIEW, ID, [USDC, NATIVE], spacing))!;
+  const numbers = (await purse(poolOf(POSITIONS)).lookV4(VIEW, ID, [USDC, NATIVE], spacing))!;
   const usd = (most0 / 1e18) * 1e12 * root * root + most1 / 1e6;
   assert.ok(Math.abs(numbers.tvlUsd / usd - 1) < 1e-6, `${numbers.tvlUsd} statt ${usd}`);
   assert.deepEqual([numbers.volumeUsd1d, numbers.symbols.get(USDC), numbers.symbols.get(NATIVE)], [0, 'USDC', 'MNT'], 'die Münze der Chain hat keinen Vertrag');
@@ -231,5 +246,17 @@ test('Uniswap V4: what lies in a pool comes from its ticks, for its pools share 
   assert.equal(await purse(poolOf([[-196_300, -196_200, 10n ** 9n]])).lookV4(VIEW, ID, [USDC, NATIVE], spacing), undefined);
   assert.ok(read.calls <= 4, `${read.calls} Fragen`);
   read.silent = true;
-  await assert.rejects(purse(poolOf(positions)).lookV4(VIEW, ID, [USDC, NATIVE], spacing), 'keine Antwort ist nicht „leer“');
+  await assert.rejects(purse(poolOf(POSITIONS)).lookV4(VIEW, ID, [USDC, NATIVE], spacing), 'keine Antwort ist nicht „leer“');
+});
+
+test('Uniswap V4: a pool no source knows is counted by its ticks, also without its key', async () => {
+  const provider = v4Chain()(POSITIONS);
+  const purse = new PoolPurse(provider, '1', async (token) => (token === USDC ? 1 : 1e12 * root * root));
+  const asked: string[] = [];
+  const verifier = (key?: number) => ({ v4On: () => ({ poolKey: async (id: string) => { asked.push(id); if (!key) throw new Error('kein Eintrag'); return { tickSpacing: key }; } }) }) as unknown as PoolVerifier;
+  const full = (await v4Numbers(verifier(spacing), purse, '1', ID, [NATIVE, USDC]))!;
+  assert.deepEqual([full.tvlUsd, asked], [(await purse.lookV4(VIEW, ID, [NATIVE, USDC], spacing))!.tvlUsd, [ID]]);
+  assert.equal((await v4Numbers(verifier(), purse, '1', ID, [NATIVE, USDC], spacing))!.tvlUsd, full.tvlUsd, 'die bekannte Schrittweite reicht');
+  assert.equal(await v4Numbers(verifier(), purse, '1', ID, [NATIVE, USDC]), undefined, 'ohne Schrittweite keine geratene Zahl');
+  assert.equal(await v4Numbers({ v4On: () => undefined }, purse, '1', ID, [NATIVE, USDC], spacing), undefined, 'eine Chain ohne Uniswap V4');
 });

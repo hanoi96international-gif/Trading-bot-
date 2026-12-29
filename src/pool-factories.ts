@@ -7,11 +7,12 @@
 import { AbiCoder, Contract, type Provider } from 'ethers';
 import { isNoAnswer } from './chain.ts';
 import { CHAINS } from './chains.ts';
+import { dexContracts } from './dexes.ts';
 import { trustedToken } from './fund-tokens.ts';
 import { sqrtPriceX96ToNumber } from './math.ts';
 import { LEAST_POOL_USD, type PoolNumbers } from './pool-numbers.ts';
 import { GECKO_NETWORKS } from './pool-sources.ts';
-import type { PoolVerifier } from './pool-verify.ts';
+import { type PoolVerifier, guessV4Key } from './pool-verify.ts';
 import { knownTokens, knownWeth } from './prices.ts';
 import { sleep } from './timers.ts';
 import { listedTokens } from './token-list.ts';
@@ -226,6 +227,17 @@ export class PoolPurse {
       gecko: true,
     };
   }
+}
+
+/**
+ * What the ticks of a Uniswap V4 pool say lies in it, for one neither DexScreener nor GeckoTerminal knows (nobody trades
+ * in it for long). `spacing`: its tick spacing where that is known. Throws where the chain does not answer.
+ */
+export async function v4Numbers(verifier: Pick<PoolVerifier, 'v4On'>, purse: Pick<PoolPurse, 'lookV4'>, chainId: string, poolId: string, tokens: readonly [string, string], spacing?: number): Promise<PoolNumbers | undefined> {
+  const [v4, stateView] = [verifier.v4On(chainId), dexContracts('uniswap-v4', chainId)?.stateView];
+  if (!v4 || !stateView) return undefined;
+  const step = spacing ?? (await v4.poolKey(poolId).catch(() => guessV4Key(poolId, tokens)))?.tickSpacing;
+  return step ? purse.lookV4(stateView, poolId, tokens, step) : undefined;
 }
 
 /** So many pools GeckoTerminal answers for in one call. */

@@ -33,7 +33,7 @@ DexScreener streicht einen Pool, in dem ein bis zwei Tage niemand gehandelt hat,
 das viele Aktien-Pools (SQQQon/USDT auf BNB Chain: letzter Handel vor 65 Stunden). Den Factorys selbst gestellt, dauert die Frage nach allen 1.562 Token mit bis zu 8 Gegenstücken 2 bis 24 Sekunden je Chain. Gegen das Verzeichnis vom Morgen fehlten **90 Pools** mit
 mindestens 500 $ auf der Gegenseite (Robinhood 25, X Layer 18, BNB 14, Base 12, Ethereum 9, Mantle 6, HyperEVM 3, Arbitrum 2, Polygon 1), einige davon wohl nur, weil ihr Token erst danach in die Listen kam (MEITUANB, KUAISHOUB, GIGADEVB).
 - Was darin liegt, sagt die Chain (`PoolPurse`: Guthaben des Pools mal Kurs; der eigene Kurs eines Pools zählt nie mehr als der Markt), den Umsatz GeckoTerminal, das auch stille Pools kennt (30 je Abfrage).
-- V4-Pools teilen sich einen Vertrag: Dort sagt nur GeckoTerminal, was darin liegt; kennt es den Pool nicht, fehlt er weiter.
+- V4-Pools teilen sich einen Vertrag: Was darin liegt, sagt GeckoTerminal; kennt es den Pool nicht, zählt seit dem 29.12.2026 die Chain (nächster Abschnitt).
 - Fügt jemand eine Adresse ein, die DexScreener nicht kennt, sieht die App auf allen Chains selbst nach.
 - **Gegenstücke:** Gefragt wird jeder Token gegen alle Dollar-Token, die die App auf der Chain kennt, ihre eigene Münze, die gängigen Coins und was im letzten Lauf oft Gegenstück war (`partnersOn`). Zuerst fehlte USDT auf BNB Chain, und
   mit ihm SQQQon und viele andere: Die Liste stammte aus den Pools, die schon bekannt waren.
@@ -75,6 +75,19 @@ wenn ein zweiter Lauf sie bestätigt, und ein Pool, der einmal geprüft war, wir
 **Lehre: Eine Störung ist keine Absage. Was lange gilt, muss zweimal gesagt worden sein.**
 
 Derselbe Fehler steckte bei Hybra (überlasteter Knoten: „nicht gestaked“) und beim Einfügen einer Vault-Adresse („kein Vault nach ERC-4626“); beides behoben.
+
+## Was in einem stillen Pool liegt (29.12.2026)
+
+Ein neuer Lauf neben dem alten verglichen (3.523 gegen 3.417 Pools): 16 Pools fehlten im neuen, und in den meisten lag weiter Geld.
+- **Pools ohne Fonds, die einmal im Verzeichnis standen,** fragte das Skript nicht mehr an der Chain, wenn DexScreener sie nach ein, zwei Tagen ohne Handel strich: Das galt nur für Pools mit einem Fonds. Zwölf fielen so heraus.
+  Jetzt zählt „stand im letzten Verzeichnis“ genauso.
+- **Uniswap V4 ohne Quelle:** wUSDM/USDC auf Ethereum (1,4 Mio. $) kennt weder DexScreener noch GeckoTerminal. Der Bestand steht in den Ticks: `v4Held` (`src/pool-factories.ts`) geht vom Kurs aus nach beiden Seiten durch die Tick-Karte des
+  Pools, bis keine Liquidität mehr da ist, und zählt zusammen. An 35 Pools auf sechs Chains gegen das Verzeichnis gehalten: 27 stimmen auf 2 % genau. Die acht anderen einzeln nachgesehen: Bei fünf stimmen die Mengen, nur
+  der Token ohne eigenen Kurs zählt bei uns höchstens so viel wie die Gegenseite (`worth`); bei einem hat keiner der beiden Token einen Kurs; bei einem (USDC/ROLL) liegt das Geld neben dem Kurs, wo es nichts verdient, und zählt absichtlich nicht;
+  und USDC/ANTc auf Base ist leer, obwohl DexScreener 99.785 $ nennt. Braucht die Schrittweite des Pools, geraten wird sie nie. Zwei bis zehn Sekunden je Pool.
+- **Wie groß war das Loch?** 3.170 V4-Pools aus den Aufzeichnungen der Chains, zu denen keine Quelle Zahlen hat, einzeln nachgesehen: 685 haben Liquidität, keiner davon 1.000 $ (der größte 994 $). Eine grobe Obergrenze hatte bei 104 mehr
+  vermuten lassen, bei wSPYx/USDC auf Ink sogar 1,86 Mio. $; darin liegen 465 $. **Obergrenzen nie als Funde melden.**
+- Die Suche der App zählt genauso, wenn jemand die Nummer eines solchen Pools einfügt, und sagt „gerade nicht lesbar“, wenn die Chain schweigt. Vorher hieß das „kaum Geld darin“.
 
 ## Wo es weiter blind ist
 

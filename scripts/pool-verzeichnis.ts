@@ -6,11 +6,11 @@
 //   NODE_USE_ENV_PROXY=1 npx tsx scripts/pool-verzeichnis.ts <out folder> [folder of the last run]      (10 to 20 min)
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { isNoAnswer } from '../src/chain.ts';
-import { type DexId, dexContracts, keyedByTickSpacing, onePoolPerPair } from '../src/dexes.ts';
+import { type DexId, keyedByTickSpacing, onePoolPerPair } from '../src/dexes.ts';
 import { fundAddresses, trustedToken } from '../src/fund-tokens.ts';
 import { type LearnedToken, learnTokens, learnedTokens } from '../src/learned-tokens.ts';
 import { type DirectoryPool, type OtherPool, type PoolDirectory, packDirectory, readDirectory } from '../src/pool-directory.ts';
-import { GECKO_POOLS, PoolPurse, factoryPools, geckoPoolsPath, partnersOn, readGeckoPools } from '../src/pool-factories.ts';
+import { GECKO_POOLS, PoolPurse, factoryPools, geckoPoolsPath, partnersOn, readGeckoPools, v4Numbers } from '../src/pool-factories.ts';
 import { DEXSCREENER_API, DEXSCREENER_CHAINS, GECKO_API } from '../src/pool-sources.ts';
 import { KNOWN_POOL_USD, LEAST_POOL_USD, type PoolNumbers, fairlyPriced, listedPool, screenedPool, withHeld } from '../src/pool-numbers.ts';
 import { type KeptVerdict, PoolVerifier, guessV4Key, keptVerdict, verdictCounts } from '../src/pool-verify.ts';
@@ -427,13 +427,6 @@ say(`Zahlen: ${calls.length} Abfragen, ${quiet} ohne Antwort`);
     }),
   );
   let [asked, named, silent, stayed, counted] = [0, 0, 0, 0, 0];
-  /** What the ticks of a V4 pool say lies in it: neither DexScreener nor GeckoTerminal knows a pool nobody trades in for long. */
-  const byTicks = async ({ chainId, address, tokens }: Found): Promise<PoolNumbers | undefined> => {
-    const [v4, stateView] = [verifier.v4On(chainId), dexContracts('uniswap-v4', chainId)?.stateView];
-    if (!v4 || !stateView || !tokens) return undefined;
-    const spacing = state.checked[`${chainId}:${address}`]?.pool?.tickSpacing ?? (await v4.poolKey(address).catch(() => guessV4Key(address, tokens)))?.tickSpacing;
-    return spacing ? purseOn(chainId).lookV4(stateView, address, tokens, spacing) : undefined;
-  };
   for (const [chainId, entries] of wanted) {
     for (let from = 0; from < entries.length; from += GECKO_POOLS) {
       const part = entries.slice(from, from + GECKO_POOLS);
@@ -446,7 +439,7 @@ say(`Zahlen: ${calls.length} Abfragen, ${quiet} ohne Antwort`);
       const mute = new Set<Found>();
       await each(part, 6, async (entry) => {
         if (entry.numbers || read.has(entry.address) || entry.address.length !== 66) return;
-        entry.numbers = await byTicks(entry).catch(() => void mute.add(entry));
+        entry.numbers = await v4Numbers(verifier, purseOn(chainId), chainId, entry.address, entry.tokens!, state.checked[`${chainId}:${entry.address}`]?.pool?.tickSpacing).catch(() => void mute.add(entry));
         if (entry.numbers) counted++;
       });
       for (const entry of part) {
