@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { dexInfo } from '../src/dexes.ts';
-import { type GaugeAprs, bestRangeAprs, hourApr, rangeApr, reclassify } from '../src/pools.ts';
+import { FINDER_RANGES, type GaugeAprs, bestRangeAprs, emptyAtPrice, hourApr, rangeApr, reclassify } from '../src/pools.ts';
 import {
   type YieldPool,
   assetPair,
@@ -503,4 +503,19 @@ test('one name for each DEX and each chain, whatever the source calls it: the ch
   );
   assert.equal(dexName('thena-integral'), dexInfo('thena-integral').name);
   assert.equal(dexName('blackhole-clmm'), dexInfo('blackhole-clmm').name);
+});
+
+test('nobody at the price: no APR of the fees, whatever was traded in the last day', () => {
+  const nobody = FINDER_RANGES.map((percent) => ({ percent, stakedUsd: 0, activeUsd: 0 }));
+  const empty: GaugeAprs = { feesUsdYear: 258_000, ranges: nobody, stakedShare: 1, reward: '', plain: 'position' };
+  assert.equal(rangeApr(empty, 3.5, 1_000, false), undefined, 'sonst stünden 25.800 % da');
+  assert.equal(hourApr({ ...empty, feeKept: 0.003 }, 3.5, 1_000, 5_000), undefined);
+  assert.deepEqual([bestRangeAprs(empty, 1_000), emptyAtPrice(empty)], [undefined, true]);
+  // rewards flow all the same, and the one who comes gets them all
+  const paid = bestRangeAprs({ ...empty, rewardsUsdYear: 500, reward: 'Merkl' }, 1_000)!;
+  assert.deepEqual([paid.way, paid.aprs[0]!.apr], ['staked', 50]);
+  // the pool's books of the last day say what a position got, also where the price just left the liquidity
+  const booked: GaugeAprs = { ...empty, ranges: nobody.map((range) => ({ ...range, bookedApr: 40 / range.percent })) };
+  assert.ok(rangeApr(booked, 3.5, 1_000, false)! > 0 && !emptyAtPrice(booked));
+  assert.equal(emptyAtPrice({ ranges: nobody, stakedShare: 1, reward: 'FABLES', farm: 'fables', flatApr: 30 }), false);
 });

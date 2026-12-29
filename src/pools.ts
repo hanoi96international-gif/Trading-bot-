@@ -202,8 +202,16 @@ export function rangeApr(gauge: GaugeAprs, percent: number, amountUsd: number, s
     return small * (others / (others + amountUsd));
   }
   if (income === undefined) return undefined;
+  // nobody at the price: the fees of the day were earned by liquidity that is gone, the next trade would not come here
+  // (ETH/LWT on Base read 25,821 % for every width). Rewards flow all the same, all to the one who is there.
+  if (!staked && !(nearest.activeUsd > 0)) return undefined;
   const there = (staked ? nearest.stakedUsd : nearest.activeUsd) * (percent / nearest.percent);
   return (income / (there + amountUsd)) * 100;
+}
+
+/** No liquidity at the price just now, and no books of the last day: what a position would get of the fees nobody can say. */
+export function emptyAtPrice(gauge: GaugeAprs): boolean {
+  return gauge.feesUsdYear !== undefined && gauge.ranges.length > 0 && gauge.ranges.every((range) => !(range.activeUsd > 0) && range.bookedApr === undefined);
 }
 
 /**
@@ -241,7 +249,7 @@ export function hourApr(gauge: GaugeAprs, percent: number, amountUsd: number, ho
   for (const range of gauge.ranges) {
     if (!nearest || Math.abs(Math.log(range.percent / percent)) < Math.abs(Math.log(nearest.percent / percent))) nearest = range;
   }
-  if (!nearest) return undefined;
+  if (!nearest || !(nearest.activeUsd > 0)) return undefined;
   const there = nearest.activeUsd * (percent / nearest.percent) * (gauge.momentShare ?? 1);
   return ((hourUsd * 24 * 365 * kept) / (there + amountUsd)) * 100;
 }

@@ -8,7 +8,7 @@ import { SolanaPositions, WarnedPoolError, parseOrcaPools } from '../src/app/sol
 import type { SolanaTokenInfo, SolanaTokens } from '../src/app/solana-wallet.ts';
 import { type BinDepth, type PoolDepth, binDepthGauge, poolDepthGauge } from '../src/gauge-pools.ts';
 import { checkedPool } from '../src/pool-check.ts';
-import { type FinderPool, earningPools, meteoraBinStep, rangeApr, staysOut } from '../src/pools.ts';
+import { type FinderPool, earningPools, emptyAtPrice, meteoraBinStep, rangeApr, staysOut } from '../src/pools.ts';
 import { decodeBase64 } from '../src/solana/base.ts';
 import {
   binLiquidity,
@@ -145,7 +145,9 @@ test('APR by range of a Meteora pair: the bins the bot opens, at least 3 and at 
   // a wide bin step: the narrow widths are all one bin each side
   const wide = binDepthGauge({ binStep: 400, binUsd: 1_000 }, pool, { farm: false })!;
   assert.deepEqual(wide.bins!.counts, [3, 3, 3, 5]);
-  assert.equal(binDepthGauge({ binStep: 20, binUsd: 0 }, pool, { farm: false }), undefined);
+  // nothing at the price: the card says so instead of a number
+  assert.equal(emptyAtPrice(binDepthGauge({ binStep: 20, binUsd: 0 }, pool, { farm: false })!), true);
+  assert.equal(emptyAtPrice(gauge), false);
 });
 
 test('a Meteora pair read for the finder: found by its preset, the median of the bins at the price in dollars', async () => {

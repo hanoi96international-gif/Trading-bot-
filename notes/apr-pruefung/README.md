@@ -281,3 +281,12 @@ Unichain und Avalanche (Uniswap, PancakeSwap, SushiSwap), 19 davon zwischen 0,75
 - Nicht ging es auf Ethereum, BNB Chain, Arbitrum, HyperEVM und der Robinhood Chain: Deren freie Knoten geben den Stand von
   gestern nicht heraus.
 - Nicht dabei: Uniswap V4, Algebra-DEXe, Solana und die Zeile „Gestaked“ von Aero.
+
+## Niemand am Kurs (29.12.2026)
+
+Alle 3.523 Pools des Verzeichnisses nach der Liquidität am Kurs gefragt: Bei 26 ist sie gerade null (15 davon Uniswap V4). Die Karte teilte dort die Gebühren des letzten Tages nur durch die eigenen 1.000 $ und zeigte für jede Range dieselbe
+erfundene Zahl: ETH/LWT auf Base viermal 25.821 %, ETH/UNRESTRICT 10.678 %, ATOS/USDC auf Ethereum 10.550 %. Der Umsatz kam aber von Liquidität, die inzwischen woanders liegt; ohne sie kommt der nächste Tausch gar nicht erst hierher.
+- Jetzt steht dort „gerade keine Liquidität am Kurs, deshalb keine APR“ (`emptyAtPrice` in `src/pools.ts`), in der Tabelle und in den Formularen ein ganzer Satz. Rewards zählen weiter: Die fließen auch, wenn niemand da ist, und wer kommt, bekommt sie alle.
+- Hat der Pool Bücher über den letzten Tag (`bookedApr`), gelten die: Sie sagen, was eine Position dort wirklich bekommen hat.
+- Bei Meteora hieß derselbe Fall „gerade nicht lesbar“; auch das sagt jetzt den wahren Grund. Die Range-Automatik für Solana wählt dann keine Breite nach solchen Zahlen.
+- **Erkennungszeichen:** dieselbe APR bei ±0,5 % und ±10 %. Das gibt es bei keinem echten Pool außer Fables.

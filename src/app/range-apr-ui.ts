@@ -1,6 +1,6 @@
 // The APR of a new position by the width of its range, on the cards of the finder: in short on the closed card (what a
 // position gets, the better way of holding it), and as a table with where it comes from in the opened one.
-import { FINDER_RANGES, type FinderPool, RANGE_APR_USD, type GaugeAprs, bestRangeAprs, earnsText, farmKeepsFees, hourApr, rangeApr } from '../pools.ts';
+import { FINDER_RANGES, type FinderPool, RANGE_APR_USD, type GaugeAprs, bestRangeAprs, earnsText, emptyAtPrice, farmKeepsFees, hourApr, rangeApr } from '../pools.ts';
 import { append, compactUsd, h, num, percent } from './dom.ts';
 import type { RangeReader } from './range-reader.ts';
 
@@ -46,6 +46,11 @@ function madeOf(gauge: GaugeAprs, way: 'both' | 'staked' | 'fees'): string {
   return gauge.plain ? 'Gebühren' : `Gebühren, ohne Staken${gauge.reward ? ` (statt ${gauge.reward})` : ''}`;
 }
 
+/** Said instead of the APR of the fees where no liquidity lies at the price (emptyAtPrice). */
+export const NOBODY = 'gerade keine Liquidität am Kurs, deshalb keine APR';
+export const EMPTY_AT_PRICE =
+  'Am Kurs dieses Pools liegt gerade keine Liquidität: Was eine Position hier an Gebühren bekäme, lässt sich nicht sagen. Der Handel des letzten Tages lief über Liquidität, die inzwischen woanders liegt.';
+
 /**
  * The APR by range on a closed card, one box per width. `gauge`: 'reading' while the liquidity at the price is read,
  * 'unread' where that failed, undefined for a pool the app cannot work it out for (then only its size and what it earns
@@ -57,7 +62,7 @@ export function rangeStrip(gauge: GaugeAprs | 'reading' | 'unread' | undefined, 
   // (Fables: the same per dollar whatever the width, and no more than the wallet's Fee Credits allow)
   const flat = best && best.way === 'staked' ? (gauge as GaugeAprs).flatApr : undefined;
   const cells = best ? best.aprs : waiting ? widths.map((width) => ({ percent: width, apr: undefined })) : [];
-  const state = waiting ? 'liest die Liquidität am Preis …' : gauge === undefined ? '' : 'APR je Range gerade nicht lesbar';
+  const state = waiting ? 'liest die Liquidität am Preis …' : gauge === undefined ? '' : typeof gauge === 'object' && emptyAtPrice(gauge) ? NOBODY : 'APR je Range gerade nicht lesbar';
   const made = best ? madeOf(gauge as GaugeAprs, best.way) : [earns, state].filter(Boolean).join(' · ');
   return h(
     'div',
@@ -113,6 +118,7 @@ export function rangeAprBox(gauge: GaugeAprs, hour?: { hourUsd?: number; kept?: 
   const fables = gauge.farm === 'fables';
   // no gauge read from the chain (Uniswap, Algebra, Pharaoh …): the fees and a source's rewards on the liquidity at the price
   const plain = gauge.plain;
+  const empty = emptyAtPrice(gauge);
   const row = (label: string, staked: boolean) =>
     h(
       'tr',
@@ -122,7 +128,7 @@ export function rangeAprBox(gauge: GaugeAprs, hour?: { hourUsd?: number; kept?: 
     );
   // a farmed PancakeSwap position gets both: the CAKE and its fees; so does a position in a pool without a gauge
   const both =
-    (keeps || plain !== undefined) && gauge.rewardsUsdYear !== undefined && gauge.feesUsdYear !== undefined
+    (keeps || plain !== undefined) && gauge.rewardsUsdYear !== undefined && gauge.feesUsdYear !== undefined && !empty
       ? h(
           'tr',
           { class: 'range-apr-total' },
@@ -135,7 +141,7 @@ export function rangeAprBox(gauge: GaugeAprs, hour?: { hourUsd?: number; kept?: 
         )
       : null;
   // the fees of the last hour alone, below those of the day: some pools change their fee, and their trading comes in waves
-  const byHour = gauge.feesUsdYear !== undefined ? widths.map((width) => hourApr(gauge, width, RANGE_APR_USD, hour?.hourUsd, gauge.feeKept ?? hour?.kept)) : [];
+  const byHour = gauge.feesUsdYear !== undefined && !empty ? widths.map((width) => hourApr(gauge, width, RANGE_APR_USD, hour?.hourUsd, gauge.feeKept ?? hour?.kept)) : [];
   const hourly = byHour.length && byHour.every((apr) => apr !== undefined) ? byHour : undefined;
   const protocol = chef && gauge.lpFeeShare !== undefined && gauge.lpFeeShare < 1 ? Math.round((1 - gauge.lpFeeShare) * 100) : undefined;
   return h(
@@ -174,6 +180,9 @@ export function rangeAprBox(gauge: GaugeAprs, hour?: { hourUsd?: number; kept?: 
         both,
       ),
     ),
+    empty
+      ? h('p', { class: 'small muted range-aprs-empty' }, EMPTY_AT_PRICE)
+      : null,
     h(
       'details',
       { class: 'small muted range-aprs-note' },

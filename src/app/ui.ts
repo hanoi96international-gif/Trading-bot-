@@ -43,6 +43,7 @@ import { type Holding,
   solanaPoolName,
   type SolanaPoolRef,
   bestRangeAprs,
+  emptyAtPrice,
   farmKeepsFees,
   fablesPoolApr,
   nestPoolApr,
@@ -69,7 +70,7 @@ import { type Holding,
 import { DEX_NAMES as SOLANA_DEX_NAMES, SOLANA_DOLLARS, SOLANA_USDC, type SolanaDex, solanaPoolRef } from './solana-positions.ts';
 import { pipsText } from '../uniswap-v4.ts';
 import { feeStrips, hookFeeBox, hookFeeOfPlan } from './hook-fee-ui.ts';
-import { aprSplit, bigPercent, hasBooks, liveRangeStrip, rangeAprBox, rangeChoice, rangeStrip } from './range-apr-ui.ts';
+import { EMPTY_AT_PRICE, aprSplit, bigPercent, hasBooks, liveRangeStrip, rangeAprBox, rangeChoice, rangeStrip } from './range-apr-ui.ts';
 import { SOLANA_DEXES, poolUrl as solanaPoolUrl } from './solana-positions-ui.ts';
 import { BOT_DEX_IDS, DEXES, type DexId, type DexInfo, OTHER_DEX_IDS, dexInfo, keyedByTickSpacing, onePoolPerPair, isDexId } from '../dexes.ts';
 import { AUTO_RANGE_WIDTHS, type AprRange, type AprView, type BotStatus, type OperationKind, type PositionView } from '../rebalancer.ts';
@@ -4943,7 +4944,10 @@ export class AppUi {
       if (gauge.plain) {
         const fees = rangeApr(gauge, range, size, false);
         const rewards = rangeApr(gauge, range, size, true);
-        if (fees === undefined && rewards === undefined) return;
+        if (fees === undefined && rewards === undefined) {
+          if (emptyAtPrice(gauge)) expected.textContent = EMPTY_AT_PRICE;
+          return;
+        }
         const parts = [
           fees !== undefined ? `Gebühren ${bigPercent(fees)}` : '',
           rewards !== undefined ? `${gauge.reward ? `${gauge.reward}-` : ''}Rewards ${bigPercent(rewards)}` : '',
@@ -6037,7 +6041,7 @@ export class AppUi {
         if (!gauge) return undefined;
         const fees = rangeApr(gauge, range, usd, false);
         const rewards = rangeApr(gauge, range, usd, true);
-        if (fees === undefined && rewards === undefined) return undefined;
+        if (fees === undefined && rewards === undefined) return emptyAtPrice(gauge) ? EMPTY_AT_PRICE : undefined;
         const bins = gauge.bins ? ` (${num(gauge.bins.counts[0]!, 0)} Bins)` : '';
         return (
           `Erwartete APR bei ±${num(range)} %${bins}: ${bigPercent((fees ?? 0) + (rewards ?? 0))}` +

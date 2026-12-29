@@ -1280,8 +1280,7 @@ export interface BinDepth {
  */
 export function binDepthGauge(depth: BinDepth, pool: EarningPool, rewards: PlainRewards, widths: readonly number[] = FINDER_RANGES): GaugeAprs | undefined {
   if (!(depth.binStep > 0)) return undefined;
-  // no liquidity at the price: nothing to share with, but also nothing to go by
-  if (!(depth.binUsd > 0)) return undefined;
+  // (no liquidity at the price: nothing to share with, but also nothing to go by; the card says so, emptyAtPrice)
   const fees = feesPerDay(pool) * 365;
   const rewardsYear = pool.apyReward !== undefined && pool.apyReward > 0 ? (pool.apyReward / 100) * pool.tvlUsd : undefined;
   if (!Number.isFinite(fees) && rewardsYear === undefined) return undefined;

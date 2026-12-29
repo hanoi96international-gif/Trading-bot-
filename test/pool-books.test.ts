@@ -153,6 +153,7 @@ test('the APR by range from the books: what a small position got, a larger one s
   const plain = poolDepthGauge(depth, pool, { farm: false })!;
   // on average twice as much lay there over the day: a unit earned half of 100 $ / 1e24
   const growth = { growth0: 2.5e-5, growth1: 2.5e-5 };
+  assert.equal(rangeApr(poolDepthGauge({ ...depth, liquidity: 0n }, pool, { farm: false })!, 3.5, 1_000, false), undefined, 'niemand am Kurs: keine Zahl');
   const booked = poolDepthGauge({ ...depth, growth }, pool, { farm: false })!;
   near(rangeApr(booked, 3.5, 1, false)! / rangeApr(plain, 3.5, 1, false)!, 0.5, 0.01);
   const { tickUpper } = { tickUpper: 340 };
