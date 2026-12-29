@@ -194,6 +194,11 @@ test('a pool put right stays as it is at the second look (the list first, then i
   near(part.dayFeesUsd, 29_985 * 0.003);
   const { check: _, ...listed } = part;
   assert.equal(checkedPool(listed, { heldUsd: 1_840_347, fee: 3_000, lpFeeShare: 1, live }), listed);
+  // DexScreener is silent as the card is read: the APR of the list stays, and the look after that goes on from it
+  const mute = checkedPool(listed, { heldUsd: 1_840_347, fee: 3_000, lpFeeShare: 1 });
+  assert.equal(mute, listed);
+  const smaller = checkedPool(listed, { heldUsd: 1_200_000, fee: 3_000, lpFeeShare: 1 });
+  assert.ok(feesPerDay(smaller) <= feesPerDay(listed) && smaller.dayFeesUsd! > feesPerDay(smaller), `${feesPerDay(smaller)} von ${smaller.dayFeesUsd}`);
   // traded as usual again: all of the fees, and nothing is left of the slow hours
   const lively = checkedPool(listed, { heldUsd: 1_840_347, fee: 3_000, lpFeeShare: 1, live: { ...live, recent: 0.9 } });
   near(feesPerDay(lively), 29_985 * 0.003);

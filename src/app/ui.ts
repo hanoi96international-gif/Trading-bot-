@@ -267,7 +267,7 @@ function checkText(pool: FinderPool, source: string): string {
     check.countedUsd !== pool.tvlUsd ? `Im Pool liegen jetzt ${dollars(pool.tvlUsd)} statt ${dollars(check.countedUsd)}` : '',
     check.countedVolumeUsd !== undefined ? `in 24 Stunden wurden ${dollars(pool.volumeUsd1d ?? 0)} gehandelt statt ${dollars(check.countedVolumeUsd)}` : '',
   ].filter(Boolean);
-  return `Nachgeprüft: ${parts.join(', ') || 'Der Pool nimmt jetzt eine andere Gebühr'}. ${source} nennt ${percent(check.countedApy)}.`;
+  return `Nachgeprüft: ${parts.join(', ') || (pool.fee === 0 ? 'Die Einzahler bekommen in diesem Pool nichts von der Gebühr' : 'Der Pool nimmt jetzt eine andere Gebühr')}. ${source} nennt ${percent(check.countedApy)}.`;
 }
 
 const AERO_URL = 'https://aero.xyz';
@@ -6636,13 +6636,13 @@ export class AppUi {
                 : dexInfo(slotDex(slot.settings)).gauges
                 ? kv('Gestakt', view.staked ? `ja (verdient ${view.rewardSymbol ?? 'AERO'})` : view.hasGauge ? 'nein (verdient Gebühren)' : 'kein Gauge')
                 : view.dynamicFee
-                  ? kv('Gebühr (dynamisch)', view.feeTier !== undefined ? `gerade ${num(view.feeTier / 10_000, 4)} %` : '–')
+                  ? kv('Gebühr (dynamisch)', view.feeTier !== undefined ? `gerade ${pipsText(view.feeTier)}` : '–')
                   : kv('Gebührenstufe', view.feeTier !== undefined ? pipsText(view.feeTier) : '–'),
               // farms and Fables: staked or not above, the fee of the moment here
               slotDex(slot.settings) === 'fables'
                 ? kv('Gebühr (dynamisch)', 'setzt der Hook bei jedem Tausch')
                 : view.farming && view.dynamicFee
-                ? kv('Gebühr (dynamisch)', view.feeTier !== undefined ? `gerade ${num(view.feeTier / 10_000, 4)} %` : '–')
+                ? kv('Gebühr (dynamisch)', view.feeTier !== undefined ? `gerade ${pipsText(view.feeTier)}` : '–')
                 : null,
               view.penaltyEndBlock
                 ? kv('Mindest-Stakezeit', stakeEnd(view))
