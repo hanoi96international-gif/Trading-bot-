@@ -2,17 +2,25 @@
 # pool-daten: every pool of the tokenized funds, stocks and metals and the larger pools of each DEX, checked on their
 # chains, with what was traded in the last 24 hours. The app reads it from there. The branch holds one commit, replaced on
 # every run; a run that finds much less than the last one fails and leaves it as it is.
+#
+# GitHub starts far fewer runs than a schedule names (29.12.2026: every 6 to 11 hours instead of every 3). So it is asked
+# more often, also after each run of the other workflow, and the first job lets only a run through whose directory is due.
 name: Pool-Verzeichnis
 
 on:
   schedule:
-    - cron: '23 1,4,7,10,13,16,19,22 * * *'
+    - cron: '11,31,51 * * * *'
+  workflow_run:
+    workflows: ['Fables-Beweise spiegeln']
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
   push:
     branches: [main]
     paths:
       - .github/workflows/pool-verzeichnis.yml
       - scripts/pool-verzeichnis.ts
+      - scripts/pool-logs.ts
       - scripts/neue-token.ts
       - src/pool-directory.ts
 
@@ -24,7 +32,31 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  faellig:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ja: ${{ steps.alter.outputs.ja }}
+    steps:
+      - name: Ist das Verzeichnis aelter als zweieinhalb Stunden?
+        id: alter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EREIGNIS: ${{ github.event_name }}
+        run: |
+          ja=true
+          if [ "$EREIGNIS" = schedule ] || [ "$EREIGNIS" = workflow_run ]; then
+            wann=$(gh api "repos/$GITHUB_REPOSITORY/branches/pool-daten" --jq .commit.commit.committer.date || true)
+            case "$wann" in
+              20*) [ $(( $(date +%s) - $(date -d "$wann" +%s) )) -ge 9000 ] || ja=false ;;
+            esac
+            echo "Letztes Verzeichnis: $wann"
+          fi
+          echo "ja=$ja" | tee -a "$GITHUB_OUTPUT"
+
   verzeichnis:
+    needs: faellig
+    if: needs.faellig.outputs.ja == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 110
     steps:

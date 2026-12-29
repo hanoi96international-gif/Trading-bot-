@@ -273,11 +273,11 @@ eines Raydium-Pools, echte Antworten der Pool-Schnittstellen, der Bot auf einer 
 Absturz mitten im Rebalance, Anlegen); im App-Test liegen die Konten von Orca im `SolanaMock`. Die Instruktionen sind
 an Mainnet als echte Besitzer simuliert (nichts gesendet).
 
-Neu in 2.3.0 (Pools): `scripts/pool-verzeichnis.ts` stellt das Verzeichnis der Pools zusammen (GitHub Action `pool-verzeichnis.yml`, alle drei Stunden, Zweig `pool-daten`, ein einziger Commit; der eigene Stand `zustand.json` liegt daneben):
+Neu in 2.3.0 (Pools): `scripts/pool-verzeichnis.ts` stellt das Verzeichnis der Pools zusammen (GitHub Action `pool-verzeichnis.yml`, frühestens alle zweieinhalb Stunden, siehe `notes/pool-suche/README.md`, Zweig `pool-daten`, ein einziger Commit; der eigene Stand `zustand.json` liegt daneben):
 jeder Token auf Fonds, Aktien und Metalle bei DexScreener und GeckoTerminal, die Factorys jedes DEX (`poolOf` für jede Gebührenstufe), die Logs der Chains (`pool-logs.ts`) und die übliche Liste der App (`finder-list.ts`). Jeder
 Pool wird auf seiner Chain nachgesehen (`pool-verify.ts`: DEX an der Factory, Gebühr, Anteil der Positionen, Hook gemessen), der Umsatz kommt von DexScreener, das Geld im Pool bei zwei bekannten Token von der Chain (`pool-numbers.ts`: `withHeld`).
 `pool-directory.ts`: Aufbau der Datei (`packDirectory`/`readDirectory`, alles Fremde geprüft gelesen) und was die App daraus macht (`directoryEntry`; `otherEntry` für Pools, die der Bot nicht verwalten kann, mit Grund `Refusal`,
-Texte in `refusal-text.ts`). `pool-listing.ts` (`PoolListing`) holt die Datei höchstens alle 30 Minuten und gilt bis zwei Tage; fehlt sie, zeigt der Finder, was die anderen Quellen nennen.
+Texte in `refusal-text.ts`). `pool-listing.ts` (`PoolListing`) holt die Datei höchstens alle 30 Minuten; ihre Zahlen gelten 20 Stunden (`DIRECTORY_OLD_MS`); fehlt sie, zeigt der Finder, was die anderen Quellen nennen.
 `learned-tokens.ts`: Token bekannter Emittenten, die erst nach dem Bau der App einen Pool bekamen. `scripts/neue-token.ts` sucht sie bei jedem Lauf (CoinGeckos ganze Liste über `issuerOfCoin` in `rwa-namen.mjs`, Robinhoods Factory,
 Coinbases Vertrag, verpackte xStocks über `asset()`), das Verzeichnis nennt sie (`n`, geprüft gelesen mit `readTokens`), `PoolListing` merkt sie sich (`neueToken`). `RWA_TOKENS` ist deshalb veränderlich: Wer daraus etwas aufhebt,
 hört auf `onLearned` oder vergleicht die Liste. Bots kaufen sie nie (`assetsOf`, `onlyLearned`): Was ein Bot kauft, steht in den Listen, mit denen die App gebaut ist.

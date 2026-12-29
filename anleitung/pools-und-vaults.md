@@ -5,7 +5,7 @@
 ## Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0, 1.23.0, 1.24.0, 1.31.0, 1.33.0, 1.35.0, 1.44.0, 1.60.0, 1.66.1 bis 1.66.3, 2.1.1 und 2.3.0)
 
 **Neu in 2.3.0: viel mehr Pools auf ETFs, Aktien und Metalle, und du wählst, womit ein Pool bezahlt.**
-- **Eigenes Pool-Verzeichnis:** Bisher zeigte die App, was drei fremde Listen nannten, und denen fehlen gerade die neuen Pools auf Fonds und Aktien. Jetzt sucht ein Programm alle drei Stunden selbst: jeden Token auf einen Fonds, eine Aktie
+- **Eigenes Pool-Verzeichnis:** Bisher zeigte die App, was drei fremde Listen nannten, und denen fehlen gerade die neuen Pools auf Fonds und Aktien. Jetzt sucht ein Programm mehrmals am Tag selbst: jeden Token auf einen Fonds, eine Aktie
   oder ein Metall bei zwei Kursdiensten, in den Verträgen der DEXe und in den Aufzeichnungen der Chains. Jeder Pool wird auf seiner Chain nachgesehen (richtiger DEX, Gebühr, Hook), bevor er in die Liste kommt. Dabei sind zum Beispiel
   wSPYx/USDG und die anderen gewrappten xStocks auf Ink.
 - **Neue Fonds und Aktien kommen von selbst dazu:** Gibt ein bekannter Emittent (Ondo, xStocks, Coinbase, Robinhood, bStocks und andere) einen neuen Token aus und bekommt der einen Pool, nimmt die App ihn ohne Update auf. An der Karte unter

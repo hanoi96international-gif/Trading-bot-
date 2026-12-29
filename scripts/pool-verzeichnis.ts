@@ -251,16 +251,24 @@ async function searchLogs(): Promise<void> {
       if (!span) return;
       spans.set(chainId, span);
       const until = Date.now() + LOG_CALLS_MS;
+      let lostBlocks = 0;
+      let behind = 0;
+      let problem: string | undefined;
       while (Date.now() < until) {
         const before = state.reach![chainId];
-        const { pools, reach } = await poolsFromLogs({ provider, manager, factories, tokens, span, reach: before, windows: 80 });
+        const { pools, reach, head, lost, trouble } = await poolsFromLogs({ provider, manager, factories, tokens, span, reach: before, windows: 80, until });
         state.reach![chainId] = reach;
         for (const { address, tokens: sides } of pools) {
           if (sides.every((side) => trustedToken(chainId, side))) state.logged![`${chainId}:${address}`] ??= { tokens: sides };
         }
-        if (reach.done || (before && before.low === reach.low && before.high === reach.high)) break;
+        lostBlocks += lost ?? 0;
+        [behind, problem] = [head - reach.high, trouble];
+        if ((reach.done && !behind) || (before && before.low === reach.low && before.high === reach.high)) break;
       }
       searched.push(`${chainId} ${state.reach![chainId]!.done ? 'so weit der Knoten zurückreicht' : `ab Block ${state.reach![chainId]!.low}`}`);
+      // (said aloud: two chains stood still for two days, and every run looked fine)
+      if (lostBlocks) say(`Logs auf ${chainId}: ${lostBlocks} Blöcke seit dem letzten Lauf hat der Knoten nicht mehr`);
+      if (behind) say(`Logs auf ${chainId}: ${behind} neue Blöcke noch nicht gelesen${problem ? `: ${problem.slice(0, 160)}` : ''}`);
     } catch (error) {
       say(`Logs auf ${chainId}: ${(error as Error).message.slice(0, 120)}`);
     }

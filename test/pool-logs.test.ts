@@ -69,3 +69,86 @@ test('logs: a piece the node did not answer is asked for again next time', async
   assert.deepEqual(second.pools.map((pool) => pool.address).sort(), [ONE, TWO].sort());
   assert.deepEqual(second.reach, { low: 1, high: 5_000, done: true });
 });
+
+test('logs: what the node threw away since the last run is left behind, not asked for in every run again', async () => {
+  // BNB Chain: a node that keeps 10,000 blocks, runs that are hours apart. Asked piece by piece from the oldest on, the
+  // first piece is gone every time (27.12.2026: two days without a single new pool, and no word of it)
+  let head = 100_000;
+  const logs = [v4(97_500, ONE), v4(498_700, TWO), v4(500_000, THREE)];
+  const provider = {
+    getBlockNumber: async () => head,
+    getLogs: (search: never) => node(() => head, logs, { oldest: head - 2_000 }).getLogs(search),
+  } as unknown as Provider;
+  const first = await poolsFromLogs({ ...search, provider, span: 1_000, windows: 5 });
+  assert.equal(first.reach.high, 100_000);
+  head = 500_000;
+  const second = await poolsFromLogs({ ...search, provider, span: 1_000, windows: 5, reach: first.reach });
+  assert.deepEqual(second.pools.map((pool) => pool.address).sort(), [TWO, THREE].sort(), 'was der Knoten noch hat, wird gelesen');
+  assert.equal(second.reach.high, 500_000);
+  assert.ok(second.lost! > 390_000 && second.lost! < 400_000, `verloren: ${second.lost}`);
+  head = 500_900;
+  const third = await poolsFromLogs({ ...search, provider, span: 1_000, windows: 5, reach: second.reach });
+  assert.equal(third.reach.high, 500_900);
+  assert.equal(third.lost, undefined);
+});
+
+test('logs: a node that gives nothing at all has not lost anything', async () => {
+  const provider = node(() => 9_000, [v4(5_500, ONE)], { oldest: Infinity });
+  const { pools, reach, lost, trouble } = await poolsFromLogs({ ...search, provider, span: 1_000, windows: 5, reach: { low: 4_000, high: 5_000 } });
+  assert.deepEqual([pools, reach.high, lost], [[], 5_000, undefined], 'nächstes Mal wieder ab dort');
+  assert.match(trouble!, /Archive/);
+});
+
+test('logs: a node that counts the requests is asked slowly instead of not at all', async () => {
+  // HyperEVM answered "rate limited" to four at once and was given up in every run
+  const logs = [v4(1_500, ONE), v4(7_200, TWO)];
+  const plain = node(() => 8_000, logs);
+  let [last, refused] = [0, 0];
+  const provider = {
+    getBlockNumber: async () => 8_000,
+    getLogs: async (search: never) => {
+      const now = performance.now();
+      if (now - last < 4) {
+        refused++;
+        throw new Error('rate limited');
+      }
+      last = now;
+      return plain.getLogs(search);
+    },
+  } as unknown as Provider;
+  const { pools, reach } = await poolsFromLogs({ ...search, provider, span: 1_000, windows: 10, waitMs: 12 });
+  assert.deepEqual(pools.map((pool) => pool.address).sort(), [ONE, TWO].sort());
+  assert.deepEqual(reach, { low: 1, high: 8_000, done: true });
+  assert.ok(refused > 0, 'der Knoten hat wirklich gebremst');
+});
+
+test('logs: a node that lets hardly anything through does not hold up the run', async () => {
+  const provider = node(() => 90_000, [v4(89_500, ONE)], { fail: (from) => from < 89_001 });
+  const started = Date.now();
+  const { reach, head, trouble } = await poolsFromLogs({ ...search, provider, span: 1_000, windows: 80, waitMs: 60, until: started + 400, reach: { low: 80_000, high: 88_000 } });
+  assert.ok(Date.now() - started < 1_500, `${Date.now() - started} ms`);
+  assert.deepEqual([reach.high, head], [88_000, 90_000], 'nächstes Mal wieder ab dort');
+  assert.match(trouble!, /rate limited/);
+});
+
+test('logs: how much a node lets one search, in the words of each', async () => {
+  for (const words of ['requested range too large', 'query exceeds max block range 1000', 'exceed maximum block range: 1000', 'eth_getLogs is limited to a 1,000 range']) {
+    const provider = { getBlockNumber: async () => 500_000, getLogs: async ({ fromBlock, toBlock }: { fromBlock: number; toBlock: number }) => {
+      if (toBlock - fromBlock + 1 > 1_000) throw new Error(words);
+      return [];
+    } } as unknown as Provider;
+    const started = Date.now();
+    assert.equal(await widestSpan(provider, MANAGER), 1_000);
+    assert.ok(Date.now() - started < 500, `„${words}“ ist eine Antwort, kein Aussetzer`);
+  }
+});
+
+test('logs: a node that refuses to be asked does not make the search ten times as long', async () => {
+  let asked = 0;
+  const provider = { getBlockNumber: async () => 500_000, getLogs: async () => {
+    asked++;
+    throw new Error('rate limited');
+  } } as unknown as Provider;
+  await assert.rejects(widestSpan(provider, MANAGER, 1), /rate limited/);
+  assert.equal(asked, 3);
+});

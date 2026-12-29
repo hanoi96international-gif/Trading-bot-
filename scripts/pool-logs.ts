@@ -1,7 +1,9 @@
 // The pools of some tokens from the logs of their creation: Uniswap V4's pool manager and the factories of the V3-style
 // DEXes name both tokens of every pool they make, so nothing is missed that a list of sources cuts off (DexScreener names
 // 30 pools a token). How far a node lets one search differs (100 to 100,000 blocks a call); some keep no old logs. So
-// each run reads what is new since the last one and then goes further back, as far as its number of calls reaches.
+// each run reads what is new since the last one and then goes further back, as far as its number of calls reaches. What a
+// node threw away between two runs (BNB Chain keeps 75 minutes) is left behind and counted, a node that counts the requests
+// (HyperEVM) is asked slowly.
 import { Interface, type Provider, zeroPadValue } from 'ethers';
 
 /** The blocks a chain was searched in. */
@@ -24,13 +26,43 @@ export const INITIALIZE = new Interface([
 const TOPIC = INITIALIZE.getEvent('Initialize')!.topicHash;
 const SPANS = [100_000, 50_000, 10_000, 1_000, 100];
 const message = (error: unknown): string => `${error instanceof Error ? error.message : String(error)}`;
-const tooFar = (error: unknown): boolean => /block range|spans \d+ blocks|range is too|limited to a|exceed|too many (results|logs)|query returned more/i.test(message(error));
+const tooFar = (error: unknown): boolean => /block range|spans \d+ blocks|range (is )?too|limited to a|exceed|too many (results|logs)|query returned more/i.test(message(error));
 /** The node no longer has what so old a block is asked for. */
 export const noHistory = (error: unknown): boolean => /archive|pruned|missing trie|history|not available/i.test(message(error));
+/** The node counts the requests of this address. */
+const limited = (error: unknown): boolean => /rate.?limit|too many requests|\b429\b/i.test(message(error));
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/** The widest search the chain's node answers (its newest blocks); undefined: none. */
-export async function widestSpan(provider: Provider, address: string): Promise<number | undefined> {
+/** Lets every request through until the node says that it counts them, then one at a time with a pause between, longer if it still does. */
+class Pace {
+  private gap = 0;
+  private free = 0;
+  private slowedAt = -Infinity;
+
+  constructor(private readonly firstMs: number) {}
+
+  /** Waits for its turn; what it returns goes to `slower`. */
+  async turn(): Promise<number> {
+    if (this.gap) {
+      const now = performance.now();
+      const at = Math.max(now, this.free);
+      this.free = at + this.gap;
+      if (at > now) await pause(at - now);
+    }
+    return performance.now();
+  }
+
+  /** The request of this turn was refused. (Those sent before the last slowing down say nothing new.) */
+  slower(turn: number): void {
+    if (turn < this.slowedAt) return;
+    this.gap = this.gap ? Math.min(this.gap * 1.5, this.firstMs * 40) : this.firstMs;
+    this.slowedAt = performance.now();
+    this.free = Math.max(this.free, this.slowedAt + 4 * this.gap);
+  }
+}
+
+/** The widest search the chain's node answers (its newest blocks); undefined: none. Throws while the node refuses to be asked. */
+export async function widestSpan(provider: Provider, address: string, waitMs = 1_000): Promise<number | undefined> {
   const head = await provider.getBlockNumber();
   for (const span of SPANS) {
     for (let attempt = 1; attempt <= 3; attempt++) {
@@ -39,7 +71,9 @@ export async function widestSpan(provider: Provider, address: string): Promise<n
         return span;
       } catch (error) {
         if (tooFar(error) || noHistory(error)) break;
-        await pause(1_000 * attempt);
+        // (says nothing about the span: a smaller one would only mean ten times as many requests)
+        if (limited(error) && attempt === 3) throw error;
+        await pause((limited(error) ? 4 : 1) * waitMs * attempt);
       }
     }
   }
@@ -59,12 +93,84 @@ export interface LogSearch {
   atOnce?: number;
   /** A search that failed is tried again after this long, then twice and three times as long (ms). */
   waitMs?: number;
+  /** From then on (Date.now) nothing more is asked: a node that lets through five searches a minute would take hours. */
+  until?: number;
+}
+
+export interface LogsFound {
+  pools: LoggedPool[];
+  reach: Reach;
+  /** The newest block when it began: a `reach.high` below it means that some of the new blocks are still to be read. */
+  head: number;
+  /** So many blocks since the last run the node no longer has: what was made in them only the other sources name. */
+  lost?: number;
+  /** The first answer that was none. */
+  trouble?: string;
 }
 
 /** The pools made of `tokens` in the blocks not searched yet, newest first; `reach` is what is searched now. */
-export async function poolsFromLogs({ provider, manager, factories, tokens, span, reach, windows, atOnce = 4, waitMs = 1_500 }: LogSearch): Promise<{ pools: LoggedPool[]; reach: Reach }> {
+export async function poolsFromLogs({ provider, manager, factories, tokens, span, reach, windows, atOnce = 4, waitMs = 1_500, until = Infinity }: LogSearch): Promise<LogsFound> {
   const head = await provider.getBlockNumber();
   const known: Reach = reach ? { ...reach } : { low: head + 1, high: head };
+  const pace = new Pace(waitMs / 6);
+  let trouble: string | undefined;
+  let lost: number | undefined;
+  /** Asks again unless the node says that it has nothing so old; throws what it said last. */
+  const ask = async (search: object): Promise<{ address: string; topics: readonly string[]; data: string }[]> => {
+    for (let [failed, refused] = [0, 0]; ; ) {
+      const turn = await pace.turn();
+      if (Date.now() >= until) throw new Error(trouble ?? 'keine Zeit mehr');
+      try {
+        return await provider.getLogs(search as never);
+      } catch (error) {
+        if (!noHistory(error)) {
+          if (limited(error)) {
+            pace.slower(turn);
+            trouble ??= message(error);
+            if (++refused < 12) continue;
+          } else if (++failed < 4) {
+            await pause(waitMs * failed);
+            continue;
+          }
+        }
+        trouble ??= message(error);
+        throw error;
+      }
+    }
+  };
+
+  // between two runs the node may have thrown away the first of the new blocks. They would be asked for in every run from
+  // now on, and nothing after them: the search goes on at the oldest block it still has
+  if (reach && known.high < head) {
+    const has = async (block: number): Promise<boolean> => {
+      try {
+        await ask({ address: manager ?? factories[0], topics: [TOPIC], fromBlock: block, toBlock: block });
+        return true;
+      } catch (error) {
+        if (noHistory(error)) return false;
+        throw error;
+      }
+    };
+    try {
+      if (!(await has(known.high + 1)) && (await has(head))) {
+        const step = Math.max(1, Math.floor(span / 20));
+        let [kept, gone] = [0, Math.ceil((head - known.high) / step)]; // steps back from the newest block
+        while (gone - kept > 1) {
+          const middle = Math.floor((kept + gone) / 2);
+          if (await has(head - middle * step)) kept = middle;
+          else gone = middle;
+        }
+        // (a step less: the chain goes on while this reads)
+        const from = head - Math.max(0, kept - 1) * step;
+        lost = from - 1 - known.high;
+        known.high = from - 1;
+        known.done = true;
+        trouble = undefined;
+      }
+    } catch {
+      // asked again below, piece by piece
+    }
+  }
   const parts: { from: number; to: number; newer: boolean }[] = [];
   // what is new first, the oldest of it first: a run cut short leaves no gap
   for (let from = known.high + 1; from <= head && parts.length < windows; from += span) parts.push({ from, to: Math.min(head, from + span - 1), newer: true });
@@ -82,36 +188,25 @@ export async function poolsFromLogs({ provider, manager, factories, tokens, span
       ...(manager ? [{ address: manager, topics: [TOPIC, null, null, pads] }] : []),
       ...(factories.length ? [{ address: [...factories], topics: [null, pads] }] : []),
     ];
-    for (let attempt = 1; ; attempt++) {
-      try {
-        const logs = (await Promise.all(searches.map((search) => provider.getLogs({ ...search, fromBlock, toBlock } as never)))).flat();
-        for (const log of logs) {
-          const v4 = manager !== undefined && log.address.toLowerCase() === manager.toLowerCase();
-          if (v4 && log.topics[0] !== TOPIC) continue;
-          const sides = (v4 ? log.topics.slice(2, 4) : log.topics.slice(1, 3)).map((topic) => `0x${topic.slice(26)}`.toLowerCase());
-          // (a factory's event names the new pool last: Uniswap's, Aero's, Ramses' and Algebra's)
-          const address = v4 ? log.topics[1]!.toLowerCase() : `0x${log.data.slice(-40)}`.toLowerCase();
-          if (sides.length !== 2 || !sides.some((side) => wanted.has(side)) || (!v4 && (log.data.length < 66 || /^0x0{24}/.test(address)))) continue;
-          found.set(address, { address, tokens: [sides[0]!, sides[1]!] });
-        }
-        outcome[index] = 'read';
-        return;
-      } catch (error) {
-        if (noHistory(error)) {
-          outcome[index] = 'none';
-          return;
-        }
-        if (attempt >= 4) {
-          outcome[index] = 'failed';
-          return;
-        }
-        await pause(waitMs * attempt);
+    try {
+      const logs = (await Promise.all(searches.map((search) => ask({ ...search, fromBlock, toBlock })))).flat();
+      for (const log of logs) {
+        const v4 = manager !== undefined && log.address.toLowerCase() === manager.toLowerCase();
+        if (v4 && log.topics[0] !== TOPIC) continue;
+        const sides = (v4 ? log.topics.slice(2, 4) : log.topics.slice(1, 3)).map((topic) => `0x${topic.slice(26)}`.toLowerCase());
+        // (a factory's event names the new pool last: Uniswap's, Aero's, Ramses' and Algebra's)
+        const address = v4 ? log.topics[1]!.toLowerCase() : `0x${log.data.slice(-40)}`.toLowerCase();
+        if (sides.length !== 2 || !sides.some((side) => wanted.has(side)) || (!v4 && (log.data.length < 66 || /^0x0{24}/.test(address)))) continue;
+        found.set(address, { address, tokens: [sides[0]!, sides[1]!] });
       }
+      outcome[index] = 'read';
+    } catch (error) {
+      outcome[index] = noHistory(error) ? 'none' : 'failed';
     }
   };
   await Promise.all(
     Array.from({ length: atOnce }, async () => {
-      while (next < parts.length) await readPart(next++);
+      while (next < parts.length && Date.now() < until) await readPart(next++);
     }),
   );
   // only an unbroken stretch counts as searched: the rest is asked for again
@@ -127,5 +222,5 @@ export async function poolsFromLogs({ provider, manager, factories, tokens, span
       if (known.low <= 1) known.done = true;
     }
   }
-  return { pools: [...found.values()], reach: known };
+  return { pools: [...found.values()], reach: known, head, ...(lost ? { lost } : {}), ...(trouble ? { trouble } : {}) };
 }

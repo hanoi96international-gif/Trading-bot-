@@ -13,7 +13,7 @@ seiner Chain. **342 Pools, die der Bot verwalten könnte, standen nicht in der A
 
 ## Was die App jetzt tut
 
-Eine GitHub Action (`pool-verzeichnis.yml`, alle drei Stunden) stellt ein Verzeichnis zusammen und legt es auf den Zweig `pool-daten`; die App liest es höchstens alle 30 Minuten. Mehrere Wege, weil jeder einzelne Lücken hat:
+Eine GitHub Action (`pool-verzeichnis.yml`, mehrmals am Tag, siehe „Wie oft es läuft“) stellt ein Verzeichnis zusammen und legt es auf den Zweig `pool-daten`; die App liest es höchstens alle 30 Minuten. Mehrere Wege, weil jeder einzelne Lücken hat:
 1. DexScreener nach jedem Token.
 2. Die Factory jedes DEX nach jedem Paar und jeder Gebührenstufe (findet, was DexScreener bei 30 abschneidet), seit dem 27.12.2026 mittags für **alle** Token mit den üblichen Gegenstücken ihrer Chain (siehe „Pools ohne Handel“).
 3. Die Logs der Chains: `PoolCreated` und `Initialize` seit dem letzten Lauf (findet neue Pools und die Schlüssel von Uniswap V4).
@@ -52,6 +52,17 @@ mindestens 500 $ auf der Gegenseite (Robinhood 25, X Layer 18, BNB 14, Base 12, 
   angesehen: fast leer, zu teurer Hook, oder geplündert (wMSTRx/USDG auf Ink steht am untersten Preis ohne Liquidität, obwohl noch Token darin liegen: zu Recht draußen).
 - **Pools mit erfundenem Preis:** 47 Aktien von Coinbase hatten nur einen Pool gegen einen Token, den niemand kennt („VV“): 0,12 Aktien gegen 7.000 VV, angeblich 7.677 $. Das Verzeichnis hätte sie als „neu, handelbar“ gemeldet. Kennt die App nur einen der beiden Token, muss er im Pool
   etwa so viel kosten wie anderswo (`fairlyPriced`, höchstens Faktor 2), sonst zählt der Pool nicht; ein neuer Token braucht einen Pool gegen einen bekannten (`poolSide` in `screener.ts`, dieselbe Regel wie für Kurse).
+
+## Wie oft es läuft (29.12.2026)
+
+Im Zeitplan standen alle drei Stunden, gestartet hat GitHub die ersten fünf geplanten Läufe mit 6, 11, 10, 9 und 10 Stunden Abstand (alle durchgelaufen, je rund 35 Minuten: 2.976, 3.162, 3.261, 3.298, 3.308, 3.341 Pools, davon 998 bis 1.110 mit Fonds, Aktie oder Metall).
+Den Spiegel der Fables-Beweise startet es statt alle 15 Minuten auch nur alle 4 bis 9 Stunden. Deshalb steht die Action jetzt alle 20 Minuten im Plan und läuft zusätzlich nach jedem Lauf des Spiegels an; ihr erster Schritt (`faellig`) lässt sie nur weitermachen, wenn das letzte Verzeichnis
+älter als zweieinhalb Stunden ist. Ob das reicht, zeigt erst der Betrieb.
+
+**Zwei Chains standen seit dem ersten Lauf still, und jeder Lauf sah gut aus.** Die Suche in den Aufzeichnungen (`pool-logs.ts`) liest ab dem Block, an dem sie aufgehört hat. Der Knoten von BNB Chain hält nur rund 10.000 Blöcke (75 Minuten): Nach Stunden Pause war der erste fehlende Block weg, die Suche brach dort ab und fing
+beim nächsten Lauf wieder bei ihm an. HyperEVM bremst („rate limited“) und wurde nach vier Versuchen aufgegeben. Arc blieb an einem HTTP 429 hängen, Base an einem Aussetzer. Jetzt sucht sie den ältesten Block, den der Knoten noch hat, und macht dort weiter; bremsende Knoten fragt sie langsam und mit fester Zeitgrenze;
+und das Protokoll nennt je Chain, wie viele Blöcke verloren oder noch offen sind. An den echten Knoten geprüft: BNB Chain holt in 2 Sekunden auf (364.000 Blöcke verloren), Base in 3, Arc in 50. HyperEVM lässt nur etwa 5 solche Fragen je Minute zu und bleibt zurück. Verloren gehen damit höchstens Uniswap-V4-Pools, die
+auch DexScreener nicht unter den 30 größten eines Token nennt: Pools der übrigen DEXe erfragt der Lauf direkt bei den Factorys. **Lehre: „so weit der Knoten zurückreicht“ klang nach Erfolg. Ein Protokoll muss sagen, was fehlt.**
 
 ## Wo es weiter blind ist
 
