@@ -4838,9 +4838,9 @@ export class AppUi {
 
   /**
    * Said before a token is bought that no list of the app has (chosen by its address): that, with the address, and the
-   * traps GoPlus finds. Null for a token the app knows. `trapped`: it could not be sold again.
+   * traps GoPlus finds. Null for a token the app knows. `trapped`: a fake, or it could not be sold again.
    */
-  private tokenCaution(plan: SwapPlan, trapped?: (why: string) => void): HTMLElement | null {
+  private tokenCaution(plan: SwapPlan, trapped?: () => void): HTMLElement | null {
     const { chainId, symbolOut } = plan;
     const { address } = plan.tokenOut;
     if (plan.nativeOut || trustedToken(chainId, address)) return null;
@@ -4856,21 +4856,21 @@ export class AppUi {
         box.appendChild(h('p', { class: 'small muted' }, 'Der Prüfdienst GoPlus sagt zu diesem Token gerade nichts: Ob er sich wieder verkaufen lässt, ist offen.'));
         return;
       }
-      if (found.block) trapped?.(found.block);
+      if (found.block) trapped?.();
       for (const line of [found.block, ...found.warnings].filter(Boolean)) box.appendChild(h('p', { class: found.block === line ? 'error small' : 'warning small' }, `⚠ ${line}`));
     });
     return box;
   }
 
   private confirmSwap(purse: Purse, plan: SwapPlan): void {
-    let trap: string | undefined;
+    let trap = false;
     const refusal = h('p', { class: 'error small', role: 'alert' });
     this.openDialog(
       'Tausch bestätigen',
       [
         ...plan.lines.map((line, index) => h('p', { class: index === 0 ? 'big' : 'small break' }, line)),
         ...plan.warnings.map((warning) => h('p', { class: 'warning small' }, `⚠ ${warning}`)),
-        this.tokenCaution(plan, (why) => (trap = why)),
+        this.tokenCaution(plan, () => (trap = true)),
         this.swapTax(purse, plan),
         h('p', { class: 'small muted' }, 'Bekommt der Tausch weniger als das Minimum, bricht die Chain ihn ab: dann kostet er nur das Gas.'),
         refusal,
@@ -4879,7 +4879,7 @@ export class AppUi {
       () => {
         // as when a position is opened: no money into a token that cannot be sold
         if (trap) {
-          refusal.textContent = `${trap} Die App kauft ihn nicht.`;
+          refusal.textContent = 'Die App kauft diesen Token nicht.';
           return false;
         }
         const typed = this.swapDraft?.amount;

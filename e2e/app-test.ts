@@ -4134,7 +4134,7 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
     await until('Fälschung laut GoPlus', async () => /USDC ist laut GoPlus eine Fälschung\. Der echte Token: 0x833589fc/.test(await ask.locator('.token-safety').innerText()), 20);
     const asked = await authCount('Tausch bestätigen');
     await ask.getByRole('button', { name: 'Jetzt tauschen' }).click();
-    await until('nicht gekauft', async () => /Die App kauft ihn nicht\./.test(await ask.innerText()), 10);
+    await until('nicht gekauft', async () => /Die App kauft diesen Token nicht\./.test(await ask.innerText()), 10);
     assert.equal(await authCount('Tausch bestätigen'), asked, 'ohne Fingerabdruck/PIN, nichts gesendet');
     await shot('17b-token-falle');
     fakeTokens = false;
