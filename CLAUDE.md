@@ -33,8 +33,6 @@ aktualisieren.
 
 ### Übergabe (30.12.2026, achtundvierzigster Stand): hier anfangen
 
-**Noch nicht veröffentlicht (Zwischenstand):** 2.3.1 ist gebaut und geprüft bis auf den letzten App-Test; `release/version.json` auf `main` sagt, was wirklich released ist. Diese Zeile fällt mit dem Release weg.
-
 **Stand:** Auf `main` ist 2.3.1 (versionCode 110): Kein Bot tauscht mehr in einen Nachahmer, richtige APR in Liste und Karte, mehr bekannte Token, schmale Handys. Siehe „2.3.1“ unten, davor 2.3.0 (alle Pools suchen, Geld arbeitet bis zum Kauf).
 Was erledigt ist, was noch läuft und was auf den Nutzer wartet, steht in `notes/offene-punkte.md`, Teil 0: **dort weitermachen.**
 - **Volle Läufe der Listen-Skripte** (`token-liste.mjs`, `rwa-katalog.mjs`) ergänzen seit dem 27.12.2026 nur noch. Vorher hätte einer 100 Token und 12 Fonds gestrichen, bloß weil an dem Tag kein Pool gemeldet war. Nach jedem Lauf alt gegen neu vergleichen.
@@ -138,6 +136,9 @@ Auftrag: „Weiter mit den offenen Punkten“. Aufbau in `notes/entwickler.md` (
 - **„0 Funde“ kann heißen, dass nichts geprüft wurde.** Der Zufallsklicker traf bei offenem Fenster die Seite dahinter (1 von 45 Klicks kam an), mindestens seit 2.1.1: Was unten bei 2.1.1 bis 2.3.0 über seine Läufe steht, gilt nicht für Fenster und
   Formulare. Aufgefallen nur, weil zwei Läufe genau dieselben Schrittzahlen hatten. Seitdem sagt jeder Lauf, wie viele Klicks ankamen, und `stoerung`, wie viele Antworten gestört waren. Wer ein Prüfmittel baut, lässt es melden, wie viel es geprüft hat.
 - **Aufträge der Fehlersuche gehören in einen Ordner im Repo** (`e2e/suche/…`): Außerhalb lädt tsx eine zweite Kopie von `haken.ts`. Schalter deshalb nur über `ctx`.
+- **Geprüft am 30.12.2026:** `npm test` 1206, App-Test ganz bestanden samt 220 schmalen Ansichten auf fünf Breiten, `test:web` 17, `test:guard` 19, `e2e:solana` 98, `e2e`, `uniswap`, `pancake`, `sushi`, `uniswap-v4` und `algebra` bestanden, 18 Java-Tests, Lint 0, Warnungen 0.
+  Zufallsklicker normal, schmal und mit gestörten Antworten; `kreis` über 28 Seiten; 648 beschädigte Speicher-Einträge: am Ende ohne Fund. Update-Probe 2.3.0 → 2.3.1 im Browser bestanden (Tresor gleich, nichts verloren, jede Seite offen), auf dem virtuellen Android
+  nicht wiederholt: Am Java-Teil hat sich nichts geändert.
 - **Schmal heißt auch 360:** Auf Fonds- und Aktienkarten stand dort seit 2.1.0 „502,1 Mi…“, und `narrow.mjs` meldete „jeder Text ist lesbar“, weil es nur nach Rand und Farbe sah. Es sucht jetzt auch abgeschnittene Zahlen und zerrissene Wörter, auf fünf Breiten.
 
 ### 2.3.0 (released 27.12.2026, Branch `claude/exciting-clarke-eofqga`, versionCode 109): alle Pools suchen, Geld arbeitet bis zum Kauf, Steuer-Hinweis

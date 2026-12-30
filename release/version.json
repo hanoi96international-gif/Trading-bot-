@@ -1,16 +1,16 @@
 {
-  "versionCode": 109,
-  "versionName": "2.3.0",
-  "apk": "aero-bot-2.3.0.apk",
-  "size": 3309572,
-  "sha256": "9772c40147d2adbe834c4171f7d3c4a703f8f5d46df98c65093176bb30788607",
+  "versionCode": 110,
+  "versionName": "2.3.1",
+  "apk": "aero-bot-2.3.1.apk",
+  "size": 3331468,
+  "sha256": "77c1b41662d8ff6c6e5deca671409e2dd5b262481f691538b6c0f17b4126b0b9",
   "minSdk": 26,
   "notes": [
-    "Viel mehr Pools auf ETFs, Aktien und Edelmetalle, zum Beispiel wSPYx/USDG auf Ink, auch solche, in denen gerade niemand handelt. Neue Pools und Token kommen jetzt ohne App-Update dazu",
-    "Pools auswählen: nur Gebühren oder mit Farming-Token",
-    "APR genauer: Wie viel Geld in einem Pool liegt, sagt jetzt die Blockchain",
-    "Geld arbeitet bis zum Kauf: Sparplan und Kauf-Order legen wartendes Geld auf Wunsch in einen Vault mit Zinsen und holen es vor dem Kauf zurück",
-    "Steuer-Hinweis vor Verkäufen: in wie vielen Tagen ein Verkauf steuerfrei ist, im Dezember auch Verluste, die dieses Jahr noch zählen",
-    "Behoben: Lange Pool-Listen reagieren sofort, Seiten zeichnen sich nicht mehr unnötig neu, Bots sehen neues Guthaben ohne Verzögerung"
+    "Bots tauschen nie mehr in einen Token, der nur so heißt wie ein bekannter Coin (Positions-Schutz, Stablecoin-Wächter, Pool-Wechsler). Unbekannte Token stehen mit Adresse da und tragen kein falsches Logo",
+    "APR stimmt in Liste und Karte überein, keine erfundenen APR und keine falschen Milliarden mehr",
+    "Mehr bekannte Token, zum Beispiel BTCB, stETH, rETH, LBTC und sUSDe",
+    "Wallet entfernen und Sicherung zurückholen: Die App zeigt, dass sie arbeitet, und braucht dafür nur noch Sekunden",
+    "Beträge bleiben beim Wechsel des Tokens nicht mehr stehen; „Mit einem anderen Token bezahlen“ nimmt „Keinen“ jetzt ernst",
+    "Behoben: Lange Pool-Listen nehmen beim Aktualisieren wieder jeden Tipp an, ohne Netz keine Dauerlast mehr, Beträge auf schmalen Handys nicht mehr abgeschnitten, Endergebnis auch ohne Dollar-Kurs richtig"
   ]
 }

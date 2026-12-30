@@ -57,6 +57,9 @@ Fertig, released mit 2.3.0:
 17. **Verzeichnis auf `main`** (e705900, 30.12.2026, 08:48 UTC): 3.489 Pools, 1.162 davon mit Fonds, Aktie oder Metall, jede Chain im Protokoll. Beim nächsten Nachsehen: Kommen die geplanten Läufe, und bleiben die Zahlen in dieser Größe?
 18. **Nach einem Ausfall** (gefunden bei der Kontrolle vor 2.3.1): Ohne Netz fragte die Fonds-Seite bei jedem Zeichnen sofort wieder und suchte an den Factorys aller Chains; der Prozessor kam nicht zur Ruhe. Umgekehrt fehlten die Token einer Chain
    in der Bridge nach einer einzigen Störung bis zum nächsten Start der App. Beides behoben; die Suche `kreis` misst seitdem auch die Rechenzeit.
+19. **Wallet entfernen:** Nach der Bestätigung wartete die App still auf den Durchgang des Bots, bei trägen Knoten minutenlang. Wer sie dann schloss, hielt den Schlüssel für gelöscht. Jetzt ein Fenster bis zum Neustart, höchstens etwa 13 Sekunden; ebenso beim Zurückholen einer Sicherung.
+20. **Lange Pool-Liste:** „Aktualisieren“ zeichnete mit jeder Quelle neu, sekundenlang kam kein Tipp durch. Behoben (`draw-pace.ts`), gemessen an 216 Pools: 1 bis 2 statt 5 bis 8 Zeichnungen, bis der Tipp durch ist.
+21. **Beträge und Token:** „Keinen“ unter „Mit einem anderen Token bezahlen“ meinte den ersten Token der Liste; „50 % / Max“ des Gas-Coins schwiegen, wenn die Chain schwieg; ein Betrag blieb beim Wechsel des Tokens stehen (Senden, auch auf Solana). Alles behoben und im App-Test.
 
 **„1-8 außer 6 umsetzen / Verstehe den usecase vom auszahlbot nicht wirklich / Weitere bot Vorschläge analysiere. Und die anderen Punkte der Reihe nach umsetzen“** (Nutzer, 26.12.2026), released mit 2.2.0:
 1. Browser minimieren statt schließen, 2. mehrere Tabs, 3. auf der Seite suchen, Ziehen zum Neuladen, Schriftgröße, Rechner-Ansicht, 4. Gewinnmitnahme für Positionen, 5. Sparplan (auch Korb) verkaufen, 7. Beträge in Euro,
