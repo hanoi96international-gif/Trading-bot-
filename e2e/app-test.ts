@@ -3103,6 +3103,26 @@ console.log('\n=== Wallet: Guthaben, Empfangen, Senden, Sicherheit ===');
   await shot('15-empfangen');
   await receive.getByRole('button', { name: 'Adresse kopieren' }).click();
   assert.equal(await page.evaluate(() => (window as any).__copied), bot.address);
+  // a device that cannot draw the code (the virtual phone could not): the window opens all the same, with the address
+  await page.evaluate(() => {
+    const real = document.createElementNS;
+    document.createElementNS = ((ns: string, name: string) => {
+      const element = real.call(document, ns, name);
+      const set = element.setAttribute.bind(element);
+      element.setAttribute = (key: string, value: string) => {
+        if (value.startsWith('QR-Code: ')) throw new Error('glog(-2)');
+        set(key, value);
+      };
+      return element;
+    }) as typeof document.createElementNS;
+    (window as any).__drawAgain = () => (document.createElementNS = real);
+  });
+  await card.getByRole('button', { name: /Empfangen/ }).click();
+  await page.locator('.dialog').getByRole('button', { name: 'Empfangen auf den EVM-Chains' }).click();
+  await receive.locator('.qr-missing').waitFor();
+  assert.ok((await receive.innerText()).includes(bot.address.slice(2, 6)), 'Adresse ohne QR-Code');
+  await page.evaluate(() => (window as any).__drawAgain());
+  await receive.getByRole('button', { name: 'Adresse kopieren' }).click();
 
   // send: checks first, then the summary, then fingerprint or PIN
   const receiver = Wallet.createRandom().address;

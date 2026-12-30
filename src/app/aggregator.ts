@@ -7,6 +7,7 @@ import { getAddress, isAddress } from 'ethers';
 import { lazyInterface } from '../lazy-interface.ts';
 import { sleep } from '../timers.ts';
 import type { ApiRequest } from './device.ts';
+import { NoConnectionError } from '../no-connection.ts';
 import type { HttpResponse } from './platform.ts';
 import { Turns } from './turns.ts';
 
@@ -183,9 +184,9 @@ export class KyberClient implements SwapAggregator {
     try {
       response = await this.turns.take(LONGEST_WAIT_MS, () => requester({ ...request, headers: { 'x-client-id': CLIENT_ID, accept: 'application/json' } }, TIMEOUT_MS));
     } catch (error) {
-      throw new AggregatorError(`KyberSwap ist gerade nicht erreichbar (${(error as Error).message ?? error}).`);
+      throw new AggregatorError(`KyberSwap ist gerade nicht erreichbar (${(error as Error).message ?? error}).`, { cause: error });
     }
-    if (turnedAway(response.status)) throw new AggregatorError(`KyberSwap antwortet mit HTTP ${response.status}.`);
+    if (turnedAway(response.status)) throw new AggregatorError(`KyberSwap antwortet mit HTTP ${response.status}.`, { cause: new NoConnectionError(`HTTP ${response.status}`) });
     try {
       return JSON.parse(response.body);
     } catch {

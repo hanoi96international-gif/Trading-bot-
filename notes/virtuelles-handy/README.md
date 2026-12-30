@@ -89,3 +89,8 @@ kein Fehler im Protokoll. Dauer nach dem Hochfahren etwa eine Stunde. Dabei gele
 - Ein Eintrag, der sich nicht zeichnen lässt, leerte die ganze App.
 - Das Fenster zum Signieren nannte bei EVM weder Seite noch Konto.
 - Die Positionssuche zeichnete beim Start die ganze Seite über zwanzigmal neu.
+
+**30.12.2026, Update 2.3.0 → 2.3.2** (dasselbe Android 14, `wallet.mjs` mit `trader`, `stand`, `pruefen`, `fehler`): Tresor, Einstellungen, Verlauf und bekannte Token danach unverändert, jede Seite offen, keine Fehler der Seite.
+Gefunden: Bots schalteten sich aus, wenn ein Dienst schwieg (der Java-Teil lässt die Anfrage scheitern, die Tests spielten einen Status 0 nach), und die Seite eines Bots sagte nicht, dass der Hintergrund aus ist. Beides hätte kein Test am Rechner gezeigt.
+Gelernt: (1) Der nachgestellte Prozessor rechnet falsch: `NaN|0` ist dort −1 statt 0, `undefined^1` −2. Deshalb scheitert das Zeichnen von QR-Codes (`glog(-2)`), auf echten Handys nicht. (2) api.hyperliquid.xyz ist in dieser Umgebung gesperrt:
+Bots, die Kurse von dort brauchen, sagen „Keine Verbindung“. (3) Ein Hintergrund-Befehl lebt höchstens zwei Stunden, danach ist das Handy weg. (4) Ein Schritt, der ✔ schreibt, muss auch wirklich nachsehen: `wallet.mjs` hielt „Wird geladen …“ für die fertige App.

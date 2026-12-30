@@ -8,6 +8,7 @@ import { SOLANA_RELAY_ID } from '../chains.ts';
 import { isSolanaAddress } from '../solana/base.ts';
 import type { Instruction } from '../solana/tx.ts';
 import type { ApiRequest } from './device.ts';
+import { busyCause } from '../no-connection.ts';
 import type { HttpResponse } from './platform.ts';
 
 export const RELAY_API = 'https://api.relay.link';
@@ -39,8 +40,8 @@ export class RelayError extends Error {
   /** Relay refused the API key the request carried. */
   readonly key?: RelayKeyProblem;
 
-  constructor(message: string, answer: { status?: number; key?: RelayKeyProblem } = {}) {
-    super(message);
+  constructor(message: string, answer: { status?: number; key?: RelayKeyProblem; cause?: unknown } = {}) {
+    super(message, { cause: answer.cause });
     this.status = answer.status;
     this.key = answer.key;
   }
@@ -273,7 +274,7 @@ export class RelayClient {
     try {
       return await this.requester({ ...request, headers }, TIMEOUT_MS);
     } catch (error) {
-      throw new RelayError(`Relay ist gerade nicht erreichbar (${(error as Error).message ?? error}).`);
+      throw new RelayError(`Relay ist gerade nicht erreichbar (${(error as Error).message ?? error}).`, { cause: error });
     }
   }
 
@@ -282,7 +283,7 @@ export class RelayClient {
     const json = jsonOf(body);
     if (status < 200 || status >= 300) {
       const problem = key && (status === 401 || status === 403) ? (status === 401 ? 'unknown' : 'forbidden') : undefined;
-      throw new RelayError(relayMessage(status, json, Boolean(key)), { status, key: problem });
+      throw new RelayError(relayMessage(status, json, Boolean(key)), { status, key: problem, ...busyCause(status) });
     }
     if (json === undefined) throw new RelayError('Relay hat keine lesbare Antwort geschickt.');
     return json;

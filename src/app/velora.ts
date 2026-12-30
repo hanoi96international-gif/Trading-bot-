@@ -17,6 +17,7 @@ import {
   turnedAway,
 } from './aggregator.ts';
 import type { ApiRequest } from './device.ts';
+import { NoConnectionError } from '../no-connection.ts';
 import type { HttpResponse } from './platform.ts';
 
 /** Augustus V6.2: router and spender of the approval, the same address on every chain. */
@@ -110,9 +111,9 @@ export class VeloraClient implements SwapAggregator {
     try {
       response = await this.requester({ ...request, headers: { accept: 'application/json' } }, TIMEOUT_MS);
     } catch (error) {
-      throw new AggregatorError(`Velora ist gerade nicht erreichbar (${(error as Error).message ?? error}).`);
+      throw new AggregatorError(`Velora ist gerade nicht erreichbar (${(error as Error).message ?? error}).`, { cause: error });
     }
-    if (turnedAway(response.status)) throw new AggregatorError(`Velora antwortet mit HTTP ${response.status}.`);
+    if (turnedAway(response.status)) throw new AggregatorError(`Velora antwortet mit HTTP ${response.status}.`, { cause: new NoConnectionError(`HTTP ${response.status}`) });
     let json: unknown;
     try {
       json = JSON.parse(response.body);

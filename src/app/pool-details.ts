@@ -3,6 +3,7 @@
 // user taps, through Java (Http.request, host yields.llama.fi), and kept for the session.
 import type { ApiRequest } from './device.ts';
 import type { HttpResponse } from '../http.ts';
+import { busyCause } from '../no-connection.ts';
 import { type HistoryPoint, parseHistory } from './apy-chart.ts';
 
 export type Requester = (request: ApiRequest, timeoutMs: number) => Promise<HttpResponse>;
@@ -55,7 +56,7 @@ export class PoolDetailsClient {
     if (!this.requester) throw new Error('Diese Version der App kann DefiLlama nicht direkt fragen.');
     if (!/^[\w-]{6,80}$/.test(id)) throw new Error('Unbekannte Kennung des Pools.');
     const response = await this.requester({ method: 'GET', url: CHART_API + encodeURIComponent(id) }, 30_000);
-    if (response.status !== 200 || !response.body) throw new Error(`DefiLlama antwortet nicht (${response.status || 'kein Netz'}).`);
+    if (response.status !== 200 || !response.body) throw new Error(`DefiLlama antwortet nicht (${response.status ? `HTTP ${response.status}` : 'kein Netz'}).`, busyCause(response.status));
     return parseHistory(JSON.parse(response.body));
   }
 
@@ -63,7 +64,7 @@ export class PoolDetailsClient {
     if (!this.requester) throw new Error('Diese Version der App kann DefiLlama nicht direkt fragen.');
     if (!/^[\w-]{6,80}$/.test(id)) throw new Error('Unbekannte Kennung des Pools.');
     const response = await this.requester({ method: 'GET', url: API + encodeURIComponent(id) }, TIMEOUT_MS);
-    if (response.status !== 200 || !response.body) throw new Error(`DefiLlama antwortet nicht (${response.status || 'kein Netz'}).`);
+    if (response.status !== 200 || !response.body) throw new Error(`DefiLlama antwortet nicht (${response.status ? `HTTP ${response.status}` : 'kein Netz'}).`, busyCause(response.status));
     return parseDetails(JSON.parse(response.body));
   }
 }

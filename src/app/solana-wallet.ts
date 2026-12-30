@@ -47,6 +47,7 @@ import {
 } from '../solana/tx.ts';
 import { rwaTokenOnSolana } from '../rwa.ts';
 import { solanaStock } from '../stock-tokens.ts';
+import { busyCause } from '../no-connection.ts';
 import type { Requester } from './relay.ts';
 
 export const JUPITER_API = 'https://lite-api.jup.ag';
@@ -321,7 +322,7 @@ export class SolanaTokens {
   private async get(path: string): Promise<unknown> {
     if (!this.requester) throw new SolanaWalletError('Diese App-Version kann Jupiter nicht fragen. Bitte die App aktualisieren.');
     const response = await this.requester({ method: 'GET', url: `${JUPITER_API}${path}` }, TIMEOUT_MS);
-    if (response.status !== 200) throw new SolanaWalletError(`Jupiter antwortet mit HTTP ${response.status}.`);
+    if (response.status !== 200) throw new SolanaWalletError(`Jupiter antwortet mit HTTP ${response.status}.`, busyCause(response.status));
     return JSON.parse(response.body) as unknown;
   }
 

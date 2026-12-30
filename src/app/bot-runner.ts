@@ -208,6 +208,7 @@ import {
 import { compactDollars, num } from './dom.ts';
 import { asShown } from './page-memory.ts';
 import type { HttpResponse } from '../http.ts';
+import { isSilentService } from '../no-connection.ts';
 import {
   MERKL_DISTRIBUTOR,
   claimedTokens,
@@ -2350,7 +2351,7 @@ export class BotRunner {
     const toName = `${finderPoolName(better)}${cross ? ` auf ${chainLabel(toChain)}` : ''}`;
     const compare = `${toName} bringt Ø 30 Tage ${percentText(candidate.betterApr)} statt ${percentText(candidate.currentApr)} in ${fromName}`;
     if (!held.held) {
-      state.note = `${compare}. Besser seit ${whenText(held.betterSince!, now)}; bleibt es ${holdMs === SWITCH_HOLD_MS ? '24 Stunden' : `${Math.round(holdMs / 1000)} Sekunden`} so, rechnet er den Umzug.`;
+      state.note = `${compare}. Besser seit ${pointText(held.betterSince!, now)}; bleibt es ${holdMs === SWITCH_HOLD_MS ? '24 Stunden' : `${Math.round(holdMs / 1000)} Sekunden`} so, rechnet er den Umzug.`;
       state.nextAt = Math.min(state.nextAt ?? Infinity, held.betterSince! + holdMs);
       if (ctx.confirmed) throw new BotSkip(state.note);
       return;
@@ -2465,7 +2466,7 @@ export class BotRunner {
       chainId: slot.chainId,
       title: `${bot.pair} umziehen: ${title}`,
       lines: [
-        `${compare} (TVL ${dollarText(better.tvlUsd)}, seit ${whenText(held.betterSince!, now)} klar besser).`,
+        `${compare} (TVL ${dollarText(better.tvlUsd)}, seit ${pointText(held.betterSince!, now)} klar besser).`,
         `${money}.`,
         cross
           ? `Löst die Position auf (beide Token bleiben im Wallet), bringt sie mit Relay nach ${chainLabel(toChain)} und legt sie in ${finderPoolName(better)} neu an: ±${String(rangePercent).replace('.', ',')} %${stake ? ', gestakt' : ''}, mit denselben Einstellungen.`
@@ -2553,7 +2554,7 @@ export class BotRunner {
     const compare = `${solanaPoolName(better)} bringt Ø 30 Tage ${percentText(betterApr)} statt ${percentText(currentApr)} in ${solanaPoolName(current)}`;
     if (!held.held) {
       return skip(
-        `${compare}. Besser seit ${whenText(held.betterSince!, now)}; bleibt es ${holdMs === SWITCH_HOLD_MS ? '24 Stunden' : `${Math.round(holdMs / 1000)} Sekunden`} so, rechnet er den Umzug.`,
+        `${compare}. Besser seit ${pointText(held.betterSince!, now)}; bleibt es ${holdMs === SWITCH_HOLD_MS ? '24 Stunden' : `${Math.round(holdMs / 1000)} Sekunden`} so, rechnet er den Umzug.`,
         Math.min(state.nextAt, held.betterSince! + holdMs),
       );
     }
@@ -2580,7 +2581,7 @@ export class BotRunner {
       chainId: bot.chainId,
       title: `${bot.pair} umziehen: ${look.back.name} → ${look.move.name}`,
       lines: [
-        `${compare} (TVL ${dollarText(better.tvlUsd)}, seit ${whenText(held.betterSince!, now)} klar besser).`,
+        `${compare} (TVL ${dollarText(better.tvlUsd)}, seit ${pointText(held.betterSince!, now)} klar besser).`,
         `${money}.`,
         `Löst die Position auf und legt genau diese Token in ${look.move.name} neu an: ${width}, mit denselben Einstellungen.`,
         'Die APR des Pool-Finders ist der Schnitt aller Positionen eines Pools, nicht deine Range.',
@@ -3590,7 +3591,7 @@ export class BotRunner {
       }
       const runs = this.planRuns;
       try {
-        const response = await requester({ method: 'GET', url: merklRewardsUrl(engine.address, chainId), headers: { accept: 'application/json' } }, 20_000);
+        const response = await requester({ method: 'GET', url: merklRewardsUrl(engine.address, chainId), headers: { accept: 'application/json' } }, 20_000).catch((error: unknown) => Promise.reject(new BotNoAnswer(`Merkl antwortet nicht (${errorText(error)}).`)));
         if (response.status === 429 || !response.status || response.status >= 500) throw new BotNoAnswer(`Merkl antwortet nicht (${response.status ? `HTTP ${response.status}` : 'keine Verbindung'}).`);
         if (response.status !== 200) throw new BotError(`Merkl antwortet mit HTTP ${response.status}.`);
         let body: unknown;
@@ -4433,14 +4434,19 @@ export class BotRunner {
   private async apiJson(request: ApiRequest, source: string): Promise<unknown> {
     const requester = this.hooks.requester;
     if (!requester) throw new BotError('Diese Version der App kann keine Kursdaten laden. Bitte die App aktualisieren.');
-    const response = await requester(request, CANDLE_TIMEOUT_MS);
+    let response: HttpResponse;
+    try {
+      response = await requester(request, CANDLE_TIMEOUT_MS);
+    } catch (error) {
+      throw new BotNoAnswer(`${source} antwortet nicht (${errorText(error)}).`);
+    }
     if (response.status === 429) throw new BotNoAnswer(`${source}: gerade zu viele Anfragen.`);
-    if (!response.status || response.status >= 500) throw new BotNoAnswer(`${source} antwortet mit ${response.status || 'keiner Verbindung'}.`);
-    if (response.status < 200 || response.status >= 300) throw new BotError(`${source} antwortet mit ${response.status}.`);
+    if (!response.status || response.status >= 500) throw new BotNoAnswer(response.status ? `${source} antwortet mit HTTP ${response.status}.` : `${source} antwortet nicht.`);
+    if (response.status < 200 || response.status >= 300) throw new BotError(`${source} antwortet mit HTTP ${response.status}.`);
     try {
       return JSON.parse(response.body) as unknown;
     } catch {
-      throw new BotError(`${source}: unlesbare Antwort.`);
+      throw new BotNoAnswer(`${source}: unlesbare Antwort.`);
     }
   }
 
@@ -5593,6 +5599,7 @@ export class BotRunner {
     const closes = new Map<string, DailyRow[]>();
     const failed: string[] = [];
     const noData: string[] = [];
+    let silent: BotNoAnswer | undefined;
     // Bitcoin always: its 200-day average tells the market (the card, the review's market tool)
     const load = bot.coins.includes('BTC') ? bot.coins : [...bot.coins, 'BTC'];
     for (const coin of load) {
@@ -5619,12 +5626,15 @@ export class BotRunner {
         // Hyperliquid answered without a single day: it has no market of this coin
         if (!merged.size && bot.coins.includes(coin)) noData.push(coin);
       } catch (error) {
+        if (error instanceof BotNoAnswer) silent = error;
         if (bot.coins.includes(coin)) failed.push(coin);
         if (have.length) closes.set(coin, have);
         this.log(bot, 'info', `Tageskerzen von ${coin} gerade nicht abrufbar (${errorText(error)}).`);
       }
       if (this.hooks.requester) await sleep(this.hooks.candlePauseMs ?? (count > 200 ? CANDLE_LARGE_PAUSE_MS : CANDLE_PAUSE_MS));
     }
+    // not one day of any coin, now or kept: the card says why (it said "Noch keine Kursdaten" for as long as it lasted)
+    if (silent && !closes.size) throw silent;
     const signals = portfolioSignals(closes, bot.coins, bot.risk);
     // funding and open interest of the coins' perpetuals: what traders with leverage expect (information only)
     if (signals.length) {
@@ -7902,7 +7912,7 @@ export class BotRunner {
    */
   private async noConnection(bot: BotSettings, error: unknown): Promise<boolean> {
     if (error instanceof BotSettingsError || error instanceof CoreRefusal) return false;
-    if (error instanceof BotNoAnswer || isNoAnswer(error)) return true;
+    if (error instanceof BotNoAnswer || isNoAnswer(error) || isSilentService(error)) return true;
     if (bot.chainId === SOLANA_RELAY_ID && this.hooks.solanaWallet) return !(await this.hooks.solanaWallet.reachable());
     const known = knownChainIds(this.hooks.settings);
     const chainId = known.includes(bot.chainId) ? bot.chainId : known[0];
@@ -7924,11 +7934,11 @@ export class BotRunner {
     state.offlineTries = (state.offlineTries ?? 0) + 1;
     state.lastError = text;
     state.retryAt = now + OFFLINE_RETRY_MS[Math.min(state.offlineTries, OFFLINE_RETRY_MS.length) - 1]!;
-    state.note = `Keine Verbindung (seit ${whenText(state.offlineSince, now)}): ${text} Nächster Versuch ${whenText(state.retryAt, now)}.`;
+    state.note = `Keine Verbindung (seit ${pointText(state.offlineSince, now)}): ${text} Nächster Versuch ${whenText(state.retryAt, now)}.`;
     if (state.offlineTries === 1) this.log(bot, 'info', `keine Antwort aus dem Netz: ${text} Nächster Versuch ${whenText(state.retryAt, now)}.`);
     if (now - state.offlineSince >= OFFLINE_TELL_MS && !state.offlineTold) {
       state.offlineTold = true;
-      this.tell(bot, `Seit ${whenText(state.offlineSince, now)} keine Verbindung: Der Bot kann gerade nichts prüfen und versucht es alle paar Minuten wieder. Letzte Meldung: ${text}`);
+      this.tell(bot, `Seit ${pointText(state.offlineSince, now)} keine Verbindung: Der Bot kann gerade nichts prüfen und versucht es alle paar Minuten wieder. Letzte Meldung: ${text}`);
     }
   }
 
@@ -8098,7 +8108,7 @@ export function traderNote(learner: LearnerState, decision: Decision | undefined
   const position = learner.position;
   if (position) {
     return (
-      `${level}${halted} · hält ${symbol} (${position.live ? 'echtes Geld' : 'Papier'}) seit ${whenText(position.entryAt, now).replace(/^(um|am) /, '')}: ` +
+      `${level}${halted} · hält ${symbol} (${position.live ? 'echtes Geld' : 'Papier'}) seit ${pointText(position.entryAt, now)}: ` +
       `Kauf ${priceUsdText(position.entry)}, jetzt ${priceUsdText(price)} (${signedPercent(price / position.entry - 1)}), Stopp ${priceUsdText(position.stop)}` +
       `${position.target > 0 ? `, Ziel ${priceUsdText(position.target)}` : ''}.`
     );
@@ -8188,7 +8198,7 @@ async function solanaStep(step: () => Promise<void>): Promise<void> {
 function solanaError(error: unknown): unknown {
   if (error instanceof SolanaShort) return new BotSkip(error.message);
   if (error instanceof BotError || error instanceof BotSkip || error instanceof BotSettingsError || error instanceof SolanaSendError) return error;
-  if (/antwortet|HTTP (?:0|429|5\d\d)|Kein Solana-Knoten/.test(errorText(error))) return new BotNoAnswer(`Solana antwortet gerade nicht (${errorText(error)}).`);
+  if (isSilentService(error) || /antwortet|HTTP (?:0|429|5\d\d)|Kein Solana-Knoten/.test(errorText(error))) return new BotNoAnswer(`Solana antwortet gerade nicht (${errorText(error)}).`);
   return error;
 }
 
@@ -8234,6 +8244,11 @@ export function whenText(at: number, now = Date.now()): string {
   if (dayKey(at) === dayKey(now)) return `um ${time}`;
   if (dayKey(at) === dayKey(now + 86_400_000)) return `morgen ${time}`;
   return `am ${date.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })} ${time}`;
+}
+
+/** The same after "seit" and "bis": "14:35", "20.12. 09:00" (it said "seit um 14:35"). */
+export function pointText(at: number, now = Date.now()): string {
+  return whenText(at, now).replace(/^(?:um|am) /, '');
 }
 
 /**

@@ -2,6 +2,7 @@
 // app files, the key vault (Android Keystore), HTTP requests, notifications and the background service.
 import { readable } from '../readable.ts';
 import type { ConfirmRequest } from './browser-wallet.ts';
+import { NoConnectionError } from '../no-connection.ts';
 import type { HttpResponse, KeyValueStorage, Platform, PostFn } from './platform.ts';
 
 export interface BackgroundStatus {
@@ -271,6 +272,10 @@ export function nativePlatform(bridge: AeroNativeBridge | undefined = window.Aer
     if (error !== null && error !== undefined) request.reject(new Error(error));
     else request.resolve({ status, body: body ?? '' });
   };
+  /** What Http.java itself refuses is a mistake of the app, everything else a line without an answer. */
+  const failure = (text: string) => (/nicht erlaubt|^nur |zu groß/.test(text) ? new Error(text) : new NoConnectionError(text));
+  /** A request to a server: an error is "no answer", never an answer (isSilentService). */
+  const ask = (send: (id: number) => void, timeoutMs: number) => call(send, timeoutMs).catch((error: unknown) => Promise.reject(failure((error as Error).message)));
   /** A request of the Java side that answers through window.__aeroHttp. */
   const call = (send: (id: number) => void, timeoutMs: number) =>
     new Promise<HttpResponse>((resolve, reject) => {
@@ -288,7 +293,7 @@ export function nativePlatform(bridge: AeroNativeBridge | undefined = window.Aer
         reject(error as Error);
       }
     });
-  const post: PostFn = (url, body, timeoutMs) => call((id) => bridge.httpPost(id, url, body, timeoutMs), timeoutMs);
+  const post: PostFn = (url, body, timeoutMs) => ask((id) => bridge.httpPost(id, url, body, timeoutMs), timeoutMs);
 
   const timers = new Map<number, () => void>();
   let nextTimer = 1;
@@ -323,11 +328,11 @@ export function nativePlatform(bridge: AeroNativeBridge | undefined = window.Aer
     storage,
     post,
     yieldPools: bridge.yieldPools
-      ? (timeoutMs) => call((id) => bridge.yieldPools!(id, timeoutMs), timeoutMs)
+      ? (timeoutMs) => ask((id) => bridge.yieldPools!(id, timeoutMs), timeoutMs)
       : undefined,
     request: bridge.httpRequest
       ? (request, timeoutMs) =>
-          call(
+          ask(
             (id) => bridge.httpRequest!(id, request.method, request.url, request.body ?? '', JSON.stringify(request.headers ?? {}), timeoutMs),
             timeoutMs,
           )

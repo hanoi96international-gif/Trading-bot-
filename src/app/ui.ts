@@ -1036,7 +1036,7 @@ export class AppUi {
       route: (scanned) => this.openScanned(scanned),
       openUrl: (url) => this.openPage(url),
       openPage: (url) => this.openPage(url),
-      qr: (text) => qrSvg(text),
+      qr: (text) => qrBox(text),
       secretField: (rows, placeholder, label) => secretField(rows, placeholder, label),
       staking: () => this.hooks.poolFinder.state().solStaking,
       poolHint: (ref, slotId) => this.solanaPoolHint(ref, slotId),
@@ -4273,7 +4273,7 @@ export class AppUi {
     this.openDialog(
       account && !account.bot ? `Empfangen auf ${account.name}` : 'Empfangen',
       [
-        h('div', { class: 'qr' }, qrSvg(address)),
+        qrBox(address),
         h('p', { class: 'mono center address-groups' }, `0x ${groups}`),
         h(
           'p',
@@ -9426,6 +9426,15 @@ function secretField(rows: number, placeholder: string, label: string): HTMLText
   field.setAttribute('autocapitalize', 'off');
   field.setAttribute('autocorrect', 'off');
   return field;
+}
+
+/** The QR code of an address; if it cannot be drawn, the window with the address opens all the same. */
+function qrBox(text: string): HTMLElement {
+  try {
+    return h('div', { class: 'qr' }, qrSvg(text));
+  } catch {
+    return h('p', { class: 'small muted qr-missing' }, 'Der QR-Code lässt sich auf diesem Gerät nicht zeichnen. Nimm die Adresse darunter.');
+  }
 }
 
 /** QR code of `text` as SVG (dark modules on white, with the quiet zone). */

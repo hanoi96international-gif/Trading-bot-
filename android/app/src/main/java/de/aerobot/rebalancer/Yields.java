@@ -54,7 +54,7 @@ final class Yields {
             host.httpAnswer(id, 200, pools.toString(), null);
         } catch (Exception e) {
             if (connection != null) connection.disconnect();
-            host.httpAnswer(id, 0, null, Http.describe(e));
+            host.httpAnswer(id, 0, null, Trouble.describe(e));
         }
     }
 

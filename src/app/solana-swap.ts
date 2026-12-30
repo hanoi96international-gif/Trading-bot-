@@ -33,6 +33,7 @@ import {
   MAX_TRANSACTION_BYTES,
 } from '../solana/tx.ts';
 import { sleep } from '../timers.ts';
+import { NoConnectionError, busyCause, isSilentService } from '../no-connection.ts';
 import { reasonOf } from '../readable.ts';
 import type { Requester } from './relay.ts';
 import { type RelayClient, type RelaySolanaStep, relaySolanaStep } from './relay.ts';
@@ -170,11 +171,11 @@ export class SolanaTrader {
     try {
       json = JSON.parse(response.body);
     } catch {
-      throw new SolanaSwapError(`HTTP ${response.status}`);
+      throw new SolanaSwapError(`HTTP ${response.status}`, busyCause(response.status));
     }
     if (response.status !== 200) {
       const message = (json as { message?: string; error?: string; msg?: string }) ?? {};
-      throw new SolanaSwapError(message.message ?? message.error ?? message.msg ?? `HTTP ${response.status}`);
+      throw new SolanaSwapError(message.message ?? message.error ?? message.msg ?? `HTTP ${response.status}`, busyCause(response.status));
     }
     return json;
   }
@@ -222,6 +223,8 @@ export class SolanaTrader {
         closed
           ? 'Diesen Token kaufen und verkaufen auf Solana nur Händler, und die handeln gerade nicht (nur zu den Zeiten der US-Börse, Mo–Fr etwa 15:30 bis 22 Uhr).'
           : `Kein Angebot. ${failed.map((f) => reasonOf(SOURCE_NAMES[f.source], f.reason)).join(' · ')}`,
+        // (all of them silent: that is no "no")
+        results.every((result) => result.status === 'rejected' && isSilentService(result.reason)) ? { cause: new NoConnectionError('kein Dienst antwortet') } : {},
       );
       if (closed) error.closed = true;
       throw error;

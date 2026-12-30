@@ -212,7 +212,7 @@ final class Updater {
             if (!apk.matches("aero-bot(-[0-9A-Za-z.-]{1,30})?\\.apk")) apk = APK_FILE;
             JSONArray notes = json.optJSONArray("notes");
             if (code <= 0 || name.isEmpty() || name.length() > 40 || !sha256.matches("[0-9a-f]{64}") || size <= 0 || size > MAX_APK) {
-                throw new IOException("Update-Info unvollständig");
+                throw new Trouble.Own("Update-Info unvollständig");
             }
             JSONArray cleanNotes = new JSONArray();
             if (notes != null) {
@@ -245,7 +245,7 @@ final class Updater {
             }
         } catch (Exception e) {
             Log.w(EngineHost.TAG, "Update-Prüfung fehlgeschlagen: " + e);
-            if (manual) error = "Prüfen fehlgeschlagen: " + Http.describe(e);
+            if (manual) error = "Prüfen fehlgeschlagen: " + Trouble.describe(e);
         } finally {
             state = "idle";
             changed(context);
@@ -295,7 +295,7 @@ final class Updater {
         try {
             deleteDownloads(context);
             File dir = new File(context.getCacheDir(), "update");
-            if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Kein Platz für den Download");
+            if (!dir.isDirectory() && !dir.mkdirs()) throw new Trouble.Own("Kein Platz für den Download");
             apk = new File(dir, "aero-bot-" + code + ".apk");
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             try (OutputStream out = new FileOutputStream(apk)) {
@@ -319,7 +319,7 @@ final class Updater {
             Log.w(EngineHost.TAG, "Update fehlgeschlagen: " + e);
             if (apk != null) apk.delete();
             state = "idle";
-            error = e instanceof UpdateError ? e.getMessage() : "Update fehlgeschlagen: " + Http.describe(e);
+            error = e instanceof UpdateError ? e.getMessage() : "Update fehlgeschlagen: " + Trouble.describe(e);
             changed(context);
         }
     }

@@ -71,7 +71,7 @@ import type { DexId } from '../dexes.ts';
 import { type SolanaPoolRef, betterSolanaPool, comparableApy, poolVenue, solanaPoolName } from '../pools.ts';
 import { SWITCH_DEFAULT_ADVANTAGE, SWITCH_MIN_TVL_USD, chooseSwitch } from '../pool-switch.ts';
 import type { BotRunner } from './bot-runner.ts';
-import { countdownText, exactWhenText, whenText } from './bot-runner.ts';
+import { countdownText, exactWhenText, pointText, whenText } from './bot-runner.ts';
 import { parkBlock, parkSwitch } from './park-ui.ts';
 import { type Child, append, compactDollars as compactUsd, dollarMoney as money, dotted, exactInput, glue, h, num, pageScroller, parseNumber, relative, shortAddress } from './dom.ts';
 import { tokenText, typedAmount, typedNumber } from '../numbers.ts';
@@ -628,7 +628,7 @@ export class BotsView {
             'div',
             { class: 'row space' },
             h('span', { class: 'logo-line small muted' }, kindIcon(bot.kind), `${BOT_KIND_NAMES[bot.kind]} · ${chainLabel(bot.chainId)}`),
-            h('span', { class: 'small muted' }, `gilt bis ${whenText(pending.expiresAt).replace(/^um /, '')}`),
+            h('span', { class: 'small muted' }, `gilt bis ${pointText(pending.expiresAt)}`),
           ),
           h('p', { class: 'big bots-proposal-title' }, pending.title),
           pending.lines.length ? h('ul', { class: 'bots-lines small' }, ...pending.lines.map((line) => h('li', {}, line))) : null,
@@ -675,7 +675,7 @@ export class BotsView {
     const now = Date.now();
     // (nothing runs while the emergency stop is on or the background is off: that stands on the page of the bot, too)
     const standing = bot.enabled && !state.done ? this.standing() : null;
-    const standText = state.note ?? (state.done ? 'Erledigt.' : !bot.enabled ? 'Aus.' : standing ? 'Noch nicht gestartet.' : 'Startet beim nächsten Durchlauf.');
+    const standText = state.note ?? (state.done ? 'Erledigt.' : !bot.enabled ? 'Aus.' : state.lastError ? 'Noch ohne Ergebnis.' : standing ? 'Noch nicht gestartet.' : 'Startet beim nächsten Durchlauf.');
     const stand = h(
       'div',
       { class: `bots-note${state.done ? ' done' : state.note ? '' : ' muted'}` },
@@ -817,7 +817,7 @@ export class BotsView {
                 : state.move.phase === 'bridge'
                   ? `die Token sind mit Relay unterwegs nach ${chainLabel(state.move.target.chainId)}`
                   : 'die neue Position wird angelegt'
-            } (seit ${whenText(state.move.at, now)}).`
+            } (seit ${pointText(state.move.at, now)}).`
           : 'Ohne Limits: er zieht die ganze Position um, nur mit ihren eigenen Token; das Gas zahlt das Wallet.',
       );
     }

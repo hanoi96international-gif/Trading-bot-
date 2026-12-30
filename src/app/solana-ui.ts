@@ -1070,7 +1070,7 @@ export class SolanaView {
     this.hooks.openDialog(
       'Empfangen auf Solana',
       [
-        h('div', { class: 'qr' }, this.hooks.qr(address)),
+        this.hooks.qr(address),
         h('p', { class: 'mono center address-groups' }, address),
         h(
           'p',

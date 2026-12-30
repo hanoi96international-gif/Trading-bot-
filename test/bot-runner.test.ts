@@ -5,6 +5,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { AbiCoder, Wallet, formatUnits, parseUnits, verifyTypedData } from 'ethers';
 import { AGENT_TYPES, L1_DOMAIN, actionHash } from '../src/hypercore.ts';
 import { type BotSettings, type BotState, type CarryBot, type DcaBot, type GuardBot, type OrderBot, type PortfolioBot, type SwitchBot, type TraderBot, NATIVE, checkBot, emptyState, traderCapital } from '../src/bots.ts';
+import { NoConnectionError } from '../src/no-connection.ts';
 import type { LiveTrading } from '../src/pool-check.ts';
 import { type YieldPool, finderPools } from '../src/pools.ts';
 import { BotRunner, type BotRunnerHooks, botStateKey, candlesKey, learnerKey } from '../src/app/bot-runner.ts';
@@ -91,6 +92,8 @@ interface World {
   failWith?: Error;
   /** The chain gives no answer (a phone without network). */
   offline?: boolean;
+  /** The services give none, as the phone says it: the request fails (never a status 0), while the chain answers. */
+  silent?: boolean;
   /** Positions of the engine (status().slots), exits asked for and rebalance holds by slot. */
   slots: unknown[];
   exits: { id: string; to?: string; reason?: string }[];
@@ -484,6 +487,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     // Hyperliquid's candleSnapshot: the candles of the world in the asked time span
     requester: async (request) => {
       world.api.push(request);
+      if (world.silent) throw new NoConnectionError('Zeitüberschreitung');
       if (request.url === 'https://api.hyperliquid.xyz/exchange') return coreExchange(world, request.body ?? '') ?? perpsExchange(world, request.body ?? '');
       if (request.url.startsWith('https://api.merkl.xyz/')) return world.merkl.get(new URL(request.url).searchParams.get('chainId') ?? '') ?? { status: 404, body: '' };
       if (request.url !== 'https://api.hyperliquid.xyz/info') return { status: 404, body: '' };
@@ -1753,6 +1757,25 @@ test('bot runner: a gas guard checks each chain on its own: a chain whose node f
   await broken.runner.run();
   assert.equal(broken.runner.state('bot-gas-1').failures, 1);
   assert.equal(broken.sent.length, 0);
+});
+
+test('bot runner: a service that does not answer while the chain does never switches a bot off', async () => {
+  const harvest = { ...dca(), id: 'bot-harvest-1', kind: 'harvest', chains: ['42161', '8453'], minUsd: 5, target: 'stable', everyHours: 24 } as BotSettings;
+  const learning = { ...dca(), id: 'bot-trader-1', kind: 'trader', method: 'cycle', mode: 'test', token: WETH, quote: USDC, budgetUsd: 500, timeframe: '1d', maxDrawdownPercent: 40 } as unknown as BotSettings;
+  const bots = [harvest, learning, portfolioBot({ mode: 'test' }), portfolioBot({ id: 'bot-perps-1', mode: 'test', venue: 'perps' }), carryBot()];
+  const world = makeWorld(bots);
+  world.silent = true;
+  for (let attempt = 1; attempt <= 7; attempt++) {
+    for (const { id } of bots) await world.runner.checkNow(id);
+    now += 10 * 60_000;
+  }
+  for (const { id } of bots) {
+    const state = world.runner.state(id);
+    assert.equal(world.runner.find(id)!.enabled, true, id);
+    assert.equal(state.failures, 0, `${id}: ${state.lastError}`);
+    const service = id === 'bot-harvest-1' ? 'Merkl' : 'Hyperliquid';
+    assert.match(state.note!, new RegExp(`^Keine Verbindung \\(seit \\d\\d:\\d\\d\\): ${service} antwortet nicht \\(Zeitüberschreitung\\)`), id);
+  }
 });
 
 test('bot runner: a harvest bot goes on with the other chains when Merkl fails for one; all of them without an answer is no failure', async () => {

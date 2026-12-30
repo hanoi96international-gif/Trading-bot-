@@ -4,14 +4,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.net.ConnectException;
 import java.net.HttpURLConnection;
-import java.net.SocketTimeoutException;
 import java.net.URL;
-import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 
-import javax.net.ssl.SSLException;
 
 import org.json.JSONObject;
 
@@ -47,7 +43,7 @@ final class Http {
         try {
             URL target = new URL(url);
             String protocol = target.getProtocol();
-            if (!"https".equals(protocol) && !"http".equals(protocol)) throw new IOException("nur http(s)-Adressen");
+            if (!"https".equals(protocol) && !"http".equals(protocol)) throw new Trouble.Own("nur http(s)-Adressen");
             connection = (HttpURLConnection) target.openConnection();
             connection.setRequestMethod("POST");
             connection.setConnectTimeout(Math.max(1000, Math.min(timeoutMs, 15_000)));
@@ -71,7 +67,7 @@ final class Http {
             host.httpAnswer(id, status, text, null);
         } catch (Exception e) {
             if (connection != null) connection.disconnect();
-            host.httpAnswer(id, 0, null, describe(e));
+            host.httpAnswer(id, 0, null, Trouble.describe(e));
         }
     }
 
@@ -84,10 +80,10 @@ final class Http {
         HttpURLConnection connection = null;
         try {
             URL target = new URL(url);
-            if (!"https".equals(target.getProtocol())) throw new IOException("nur https-Adressen");
-            if (!API_HOSTS.contains(target.getHost())) throw new IOException("Adresse nicht erlaubt: " + target.getHost());
+            if (!"https".equals(target.getProtocol())) throw new Trouble.Own("nur https-Adressen");
+            if (!API_HOSTS.contains(target.getHost())) throw new Trouble.Own("Adresse nicht erlaubt: " + target.getHost());
             boolean post = "POST".equals(method);
-            if (!post && !"GET".equals(method)) throw new IOException("nur GET und POST");
+            if (!post && !"GET".equals(method)) throw new Trouble.Own("nur GET und POST");
             connection = (HttpURLConnection) target.openConnection();
             connection.setRequestMethod(method);
             connection.setConnectTimeout(Math.max(1000, Math.min(timeoutMs, 15_000)));
@@ -131,7 +127,7 @@ final class Http {
             host.httpAnswer(id, status, text, null);
         } catch (Exception e) {
             if (connection != null) connection.disconnect();
-            host.httpAnswer(id, 0, null, describe(e));
+            host.httpAnswer(id, 0, null, Trouble.describe(e));
         }
     }
 
@@ -142,19 +138,10 @@ final class Http {
             int total = 0;
             for (int n; (n = input.read(buffer)) > 0; ) {
                 total += n;
-                if (total > MAX_BODY) throw new IOException("Antwort zu groß");
+                if (total > MAX_BODY) throw new Trouble.Own("Antwort zu groß");
                 out.write(buffer, 0, n);
             }
             return out.toString("UTF-8");
         }
-    }
-
-    static String describe(Exception e) {
-        if (e instanceof UnknownHostException) return "Adresse nicht gefunden (kein Internet?)";
-        if (e instanceof SocketTimeoutException) return "Zeitüberschreitung";
-        if (e instanceof ConnectException) return "Verbindung abgelehnt";
-        if (e instanceof SSLException) return "Verschlüsselte Verbindung fehlgeschlagen";
-        String message = e.getMessage();
-        return e.getClass().getSimpleName() + (message == null ? "" : ": " + message);
     }
 }
