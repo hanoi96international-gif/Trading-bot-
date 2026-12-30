@@ -2795,7 +2795,9 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   // a distorted mean: struck through, the card shows the APR of the day and says so
   const xrpCard = rows.filter({ hasText: 'XRP/USDT' });
   assert.equal(await xrpCard.locator('.pool-apr').innerText().then((text) => text.replace(/\s+/g, ' ')), 'Pool-Schnitt 12 % APR 24 h Ø 30 T 80 %');
-  assert.match(await xrpCard.locator('.pool-note').innerText(), /Ø 30 Tage verzerrt, zählt nicht/);
+  assert.match(await xrpCard.locator('.pool-note:not(.pool-unchecked)').innerText(), /Ø 30 Tage verzerrt, zählt nicht/);
+  // (the invented addresses of the list's tokens: a famous name no list has, said on the card)
+  assert.match(await xrpCard.locator('.pool-unchecked').innerText(), /^XRP und USDT stehen in keiner Token-Liste der App: Fälschungen tragen oft den Namen eines bekannten Coins\.$/);
   assert.equal(await xrpCard.locator('.pool-stat.mean-off s').innerText(), '80 %');
   assert.equal(await xrpCard.locator('.pool-stat.mean-off strong').getAttribute('aria-label'), '80 %, verzerrt, zählt nicht');
   await scrollTo(xrpCard);
