@@ -545,7 +545,8 @@ So schützen sich die Bots:
   Verbindung, HTTP 429 oder 5xx), zählt das nicht als Fehler. Der Bot versucht es nach 2, 5 und dann alle 10 Minuten
   wieder, die Karte zeigt „Keine Verbindung (seit …)“, nach einer Stunde kommt eine Meldung und, sobald es wieder
   geht, „Verbindung wieder da“. Vorher schaltete sich jeder Bot (auch der Positions-Schutz) nach gut 5 Stunden ohne
-  Netz ab, z. B. nachts im Flugmodus.
+  Netz ab, z. B. nachts im Flugmodus. **Ab 2.3.2** gilt das auch, wenn von einem Dienst (Hyperliquid, Merkl, Relay,
+  KyberSwap, Jupiter) gar nichts kommt, während die Chain antwortet: Auf Android zählte das bis 2.3.1 als Fehler.
 - **Je Chain getrennt (ab 1.53.0):** Gas-Wächter und Ernte-Bot prüfen jede Chain für sich. Scheitert eine (kein Weg
   zum Tauschen, ihr Knoten oder Merkl antwortet nicht), steht der Grund in der Karte und die anderen Chains kommen
   trotzdem dran; ein Fehler des Bots ist es nur, wenn keine Chain ging. Vorher hielt eine Chain alle an.
