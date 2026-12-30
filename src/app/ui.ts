@@ -4841,7 +4841,7 @@ export class AppUi {
         h(
           'p',
           { class: 'small muted' },
-          'Bei jedem Tausch fragt die App die direkten Pools aller ihrer DEXe und die Aggregatoren KyberSwap und Velora und nimmt automatisch den Weg, der nach Abzug des Gases am meisten bringt. Wo es keinen Aggregator gibt (Robinhood Chain), tauscht sie auch in zwei Schritten über WETH oder einen Stablecoin, z. B. ETH → USDG → NVDA. Die Dollarwerte kommen aus den Kursen der Wallet. Vor dem Senden siehst du alles noch einmal und bestätigst mit Fingerabdruck oder PIN.',
+          'Bei jedem Tausch fragt die App die direkten Pools aller ihrer DEXe und die Aggregatoren KyberSwap und Velora und nimmt automatisch den Weg, der nach Abzug des Gases am meisten bringt. Auf den jüngeren Chains (z. B. Robinhood Chain) und wo sonst nichts geht, rechnet sie auch zwei Schritte über WETH oder einen Stablecoin mit, z. B. ETH → USDG → NVDA. Die Dollarwerte kommen aus den Kursen der Wallet. Vor dem Senden siehst du alles noch einmal und bestätigst mit Fingerabdruck oder PIN.',
         ),
       ],
       submit,

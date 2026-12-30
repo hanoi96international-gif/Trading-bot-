@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { AggregatorError, KYBER_ROUTER, KyberClient, checkRouterCall, sourceName } from '../src/app/aggregator.ts';
+import { Turns } from '../src/app/turns.ts';
 import { VeloraClient } from '../src/app/velora.ts';
 
 // a real route and transaction of KyberSwap (5 USDC to O on Base, for an example address)
@@ -40,7 +41,8 @@ test('route and build through the client, with the router checked', async () => 
     return { status: 200, body: JSON.stringify(request.method === 'GET' ? FIXTURE.route : FIXTURE.build) };
   });
   assert.equal(client.supports('8453'), true);
-  assert.equal(client.supports('57073'), false, 'Ink: not served by KyberSwap');
+  for (const chainId of ['999', '4663', '5042', '57073']) assert.equal(client.supports(chainId), true, chainId);
+  assert.equal(client.supports('5000'), false, 'Mantle: not served by KyberSwap');
   const route = await client.route('8453', USDC, O, 5_000_000n);
   assert.ok(route && route.amountOut > MIN);
   assert.ok(route.sources.length > 0);
@@ -58,10 +60,28 @@ test('route and build through the client, with the router checked', async () => 
   assert.equal(sourceName('uniswap-v3'), 'Uniswap V3');
 });
 
+test('KyberSwap: Nach „zu viele Anfragen“ fragt die App nach ein paar Sekunden noch einmal, aber nicht ohne Ende', async () => {
+  // as measured on 30.12.2026: a window of ten seconds for everybody behind the address, used up by others in its second half
+  let clock = 5_000;
+  const asked: number[] = [];
+  const world = async () => {
+    asked.push(clock);
+    return clock % 10_000 >= 5_000 ? { status: 429, body: '{"message":"Forbidden"}' } : { status: 200, body: JSON.stringify(FIXTURE.route) };
+  };
+  const turns = () => new Turns(20, () => clock, async (ms) => void (clock += ms), 3_000);
+  const route = await new KyberClient(world, turns()).route('8453', USDC, O, 5_000_000n);
+  assert.equal(route?.amountOut, BigInt(FIXTURE.route.data.routeSummary.amountOut));
+  assert.deepEqual(asked, [5_000, 8_000, 11_000]);
+  // refused for good: the answer comes after at most twelve seconds
+  const since = clock;
+  await assert.rejects(new KyberClient(async () => ({ status: 429, body: '' }), turns()).route('8453', USDC, O, 5_000_000n), /HTTP 429/);
+  assert.ok(clock - since <= 12_000, String(clock - since));
+});
+
 test('KyberSwap und Velora: „zu viele Anfragen“ oder eine Störung heißt nicht „kein Weg“', async () => {
   for (const status of [403, 429, 500, 503]) {
     const answer = async () => ({ status, body: '{"code":4030,"message":"Forbidden"}' });
-    await assert.rejects(new KyberClient(answer).route('8453', undefined, USDC, 1n), new RegExp(`KyberSwap antwortet mit HTTP ${status}`));
+    await assert.rejects(new KyberClient(answer, new Turns(20, () => 0, async () => undefined, 60_000)).route('8453', undefined, USDC, 1n), new RegExp(`KyberSwap antwortet mit HTTP ${status}`));
     await assert.rejects(new VeloraClient(answer).route('8453', undefined, USDC, 1n, { in: 18, out: 6 }), new RegExp(`Velora antwortet mit HTTP ${status}`));
   }
   const none = new KyberClient(async () => ({ status: 400, body: '{"code":4008,"message":"route not found"}' }));

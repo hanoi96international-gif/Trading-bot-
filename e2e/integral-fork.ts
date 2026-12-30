@@ -71,7 +71,7 @@ const SETUPS: Record<string, ForkSetup> = {
     other: '0x55d398326f99059fF775485246999027B3197955', // USDT
     key: 0,
     deployer: ZeroAddress,
-    amount: '0.6',
+    amount: '4',
     whale: '20000',
   },
   '999': {
@@ -293,8 +293,13 @@ console.log(
 );
 
 // an hour in range: the farm owes the position rewards
-// (long enough that the rewards are worth the gas of their swap, whatever the token costs now)
-const EARN_HOURS = 36;
+// (long enough that the rewards are worth the gas of their swap, whatever the token costs now, but well before the farm
+// has paid out what it holds: Blackhole and Thena fill it for a week, until Thursday 00:00 UTC, and after that the farm
+// pays nothing on a copy, where nobody fills it again)
+const { reserve0 } = (await new Contract(farm.virtualPool, ['function rewardReserves() view returns (uint128 reserve0, uint128 reserve1)'], provider).rewardReserves()) as { reserve0: bigint };
+const filledFor = Number(reserve0) / Number(rates.rewardPerSecond) / 3600;
+const EARN_HOURS = Math.min(36, Math.floor(filledFor / 3));
+assert.ok(EARN_HOURS >= 1, `Die Farm hat nur noch für ${filledFor.toFixed(1)} Stunden Rewards: nach Donnerstag 00:00 UTC wiederholen`);
 await provider.send('evm_increaseTime', [3600 * EARN_HOURS]);
 await provider.send('evm_mine', []);
 const earned = await farming.earned(farm.key, id, bot.address);

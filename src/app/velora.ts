@@ -27,7 +27,7 @@ const API = 'https://api.paraswap.io';
 const PARTNER = 'conan-money';
 const TIMEOUT_MS = 20_000;
 /** Chains of the app Velora serves. */
-const CHAINS = new Set(['1', '10', '56', '130', '137', '8453', '42161', '43114']);
+const CHAINS = new Set(['1', '10', '56', '130', '137', '999', '4663', '8453', '42161', '43114']);
 /** Partner fee in basis points, the lowest 14 bits of partnerAndFee; the partner is in its top 160 bits. */
 const FEE_MASK = 0x3fffn;
 

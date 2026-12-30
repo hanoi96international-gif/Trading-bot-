@@ -602,7 +602,7 @@ export class SolanaWallet {
   async prepareNftSend(nft: SolanaNft, title: string, typed: string, count = '1'): Promise<SolanaSendPlan> {
     const to = this.checkedReceiver(typed);
     if (isPosition(nft)) throw new SolanaWalletError(POSITION_STAYS);
-    if (nft.frozen) throw new SolanaWalletError('Dieses NFT ist gesperrt (von seiner Sammlung oder weil es gestaked ist) und lässt sich gerade nicht senden.');
+    if (nft.frozen) throw new SolanaWalletError('Dieses NFT ist gesperrt (von seiner Sammlung oder weil es gestakt ist) und lässt sich gerade nicht senden.');
     if (to === nft.contract) throw new SolanaWalletError('Das ist die Adresse des NFTs selbst: Dorthin gesendet wäre es verloren.');
     const held = BigInt(nft.amount ?? '1');
     if (!/^\d{1,18}$/.test(count.trim()) || BigInt(count) <= 0n) throw new SolanaWalletError('Wie viele? Bitte eine ganze Zahl ab 1.');

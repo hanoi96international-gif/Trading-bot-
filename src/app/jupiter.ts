@@ -5,6 +5,7 @@
 import { sleep } from '../timers.ts';
 import type { ApiRequest } from './device.ts';
 import type { HttpResponse } from './platform.ts';
+import { Turns } from './turns.ts';
 
 export const JUPITER_LITE = 'https://lite-api.jup.ag';
 export const JUPITER_MAIN = 'https://api.jup.ag';
@@ -13,12 +14,8 @@ const CLOSED_MS = 6 * 60 * 60_000;
 /** A key that was refused is left out for this long (another one saved is tried at once). */
 const REFUSED_MS = 60 * 60_000;
 const CHECK_TIMEOUT_MS = 20_000;
-/** Jupiter counts the requests of the last ten seconds (its answers name the count, 26.12.2026). */
-const WINDOW_MS = 10_000;
-/** What it allows in them without a key for tokens, prices and holdings; quotes are counted apart (100). */
+/** What Jupiter allows in ten seconds (its answers name the count, 26.12.2026) without a key for tokens, prices and holdings; quotes are counted apart (100). */
 const FREE_REQUESTS = 5;
-/** After "too many requests" the app keeps to that count for this long; before, it sends as it likes. */
-const CAREFUL_MS = 10 * 60_000;
 /** Longer than this no request waits for its turn: then the refusal is the answer. */
 const LONGEST_WAIT_MS = 45_000;
 /** Hands a signed trade over before its offer ends: never held back, never sent twice from here. */
@@ -32,52 +29,6 @@ export type JupiterKeyProblem = 'unknown' | 'forbidden';
 /** The old door is closed (not: busy, or an error in the request): gone, moved, or only for those with a key. */
 function isClosed(response: HttpResponse): boolean {
   return [301, 302, 308, 401, 403, 410].includes(response.status) || (response.status === 404 && !/^\s*[{[]/.test(response.body));
-}
-
-/** One counter of Jupiter: after "too many requests" the next ones wait for their turn, one behind the other. */
-class Turns {
-  private readonly sent: number[] = [];
-  private refusedAt?: number;
-  private line: Promise<void> = Promise.resolve();
-
-  constructor(
-    private readonly most: number,
-    private readonly now: () => number,
-    private readonly pause: (ms: number) => Promise<void>,
-  ) {}
-
-  /** Waits until a request may go out; false: not before `until`. */
-  async next(until: number): Promise<boolean> {
-    const before = this.line;
-    let done!: () => void;
-    this.line = new Promise((resolve) => (done = resolve));
-    await before;
-    try {
-      for (;;) {
-        const wait = this.wait();
-        if (wait <= 0) break;
-        if (this.now() + wait > until) return false;
-        await this.pause(wait);
-      }
-      this.sent.push(this.now());
-      return true;
-    } finally {
-      done();
-    }
-  }
-
-  refused(): void {
-    this.refusedAt = this.now();
-  }
-
-  private wait(): number {
-    const now = this.now();
-    // (a clock set back must not hold anything up)
-    while (this.sent.length && (now - this.sent[0]! >= WINDOW_MS || this.sent[0]! > now)) this.sent.shift();
-    if (this.refusedAt === undefined || this.refusedAt > now || now - this.refusedAt >= CAREFUL_MS) return 0;
-    const pause = this.refusedAt + WINDOW_MS - now;
-    return Math.max(pause, this.sent.length >= this.most ? this.sent[0]! + WINDOW_MS - now : 0);
-  }
 }
 
 export class JupiterAccess {
@@ -114,14 +65,7 @@ export class JupiterAccess {
     const path = request.url.slice(JUPITER_LITE.length);
     if (path.startsWith(EXECUTE_PATH)) return this.send(request, path, timeoutMs);
     const turns = /^\/(tokens|ultra|price)\//.test(path) ? this.names : this.others;
-    const until = this.now() + LONGEST_WAIT_MS;
-    let response: HttpResponse | undefined;
-    while (await turns.next(until)) {
-      response = await this.send(request, path, timeoutMs);
-      if (response.status !== 429) return response;
-      turns.refused();
-    }
-    return response ?? { status: 429, body: '' };
+    return turns.take(LONGEST_WAIT_MS, () => this.send(request, path, timeoutMs));
   };
 
   private async send(request: ApiRequest, path: string, timeoutMs: number): Promise<HttpResponse> {

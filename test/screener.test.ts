@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { KyberClient } from '../src/app/aggregator.ts';
 import { VeloraClient } from '../src/app/velora.ts';
-import { DIRECT_ONLY_CHAINS, appDex, bestPools, poolSide, withReserves } from '../src/screener.ts';
+import { CHAINS } from '../src/chains.ts';
+import { OWN_DEXES_CHAINS, appDex, bestPools, poolSide, withReserves } from '../src/screener.ts';
 import { tokenChain } from './helpers/token-chain.ts';
 
 // answers of DexScreener on 22.12.2026: "tokens/v1" for some stocks on Robinhood Chain, "token-pairs/v1" for AMC
@@ -85,13 +86,15 @@ test('a pool counts where the app gets there and DexScreener knows its price', (
   assert.equal(poolSide(real, '56', NVDAB)!.counts, true);
   assert.equal(poolSide({ ...metric, dexId: 'pancakeswap', labels: ['v2'] }, '56', NVDAB)!.counts, true, 'nur bei Metric');
   assert.equal(poolSide({ ...metric, liquidity: { usd: 100 } }, '56', NVDAB)!.counts, false);
-  // Robinhood Chain has no aggregator: only pools of DEXes the app swaps in itself
+  // Robinhood Chain, whose aggregators are new: only pools of DEXes the app swaps in itself
   const direct = answers.tokens.find((pair) => pair.baseToken.symbol === 'NVDA');
   assert.equal(poolSide(direct, '4663', NVDA)!.counts, true);
   assert.equal(poolSide({ ...direct, dexId: 'metric' }, '4663', NVDA)!.counts, false);
   assert.equal(poolSide({ ...direct, dexId: 'uniswap', labels: ['v2'] }, '4663', NVDA)!.counts, false);
   const requester = async () => ({ status: 200, body: '' });
-  for (const chainId of DIRECT_ONLY_CHAINS) assert.ok(![new KyberClient(requester), new VeloraClient(requester)].some((aggregator) => aggregator.supports(chainId)), chainId);
+  // on every chain without an aggregator (X Layer, which DexScreener does not know, aside) only the own DEXes count
+  const aggregators = [new KyberClient(requester), new VeloraClient(requester)];
+  for (const { id } of CHAINS) assert.ok(id === '196' || OWN_DEXES_CHAINS.has(id) || aggregators.some((aggregator) => aggregator.supports(id)), id);
   assert.ok(appDex('aero', []) && appDex('uniswap', ['v4']) && !appDex('uniswap', ['v2']) && !appDex('metric', []));
 });
 

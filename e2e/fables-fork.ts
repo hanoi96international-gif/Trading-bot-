@@ -607,9 +607,10 @@ if (runs('eth')) {
 if (runs('eth')) {
   const start = await mark();
   const info = await trader.poolInfo({ chainId: CHAIN_ID, dex: DEX, tokens: [v4.weth, PONS], address: ETH_PONS_POOL });
+  // (little: since December 2026 there is not enough in the pool for 0.05 ETH, which the app refuses)
   assert.ok(info.v4Key && isNativeCurrency(info.v4Key.currency0), 'ETH/PONS mit nativem ETH');
   assert.ok(FABLES_CURRENT_HOOKS.map((hook) => getAddress(hook)).includes(getAddress(info.v4Key.hooks)), 'Hook des aktuellen Builds');
-  const plan = await trader.planCreate({ info, amount0: '0.05', amount1: '', rangePercent: 3, stake: info.gauge !== undefined });
+  const plan = await trader.planCreate({ info, amount0: '0.015', amount1: '', rangePercent: 3, stake: info.gauge !== undefined });
   console.log(`\n=== Anlegen ETH/PONS (Hook ${info.v4Key.hooks}) ===\n${plan.lines.join('\n')}`);
   const wethBefore = (await erc20(v4.weth).balanceOf(bot.address)) as bigint;
   const result = await trader.create(plan, log);
@@ -630,7 +631,7 @@ if (runs('eth')) {
   const next = await checkRebalanced(range, state, before, tokens, !!info.gauge);
   await onlyGas(rebalanceStart, 'Rebalance ETH/PONS');
   results.push(
-    `ETH/PONS (natives ETH, aktueller Hook ${range.hook.slice(0, 8)}…): aus 0,05 ETH angelegt${info.gauge ? ' und gestakt' : ''}, Preis auf Tick ` +
+    `ETH/PONS (natives ETH, aktueller Hook ${range.hook.slice(0, 8)}…): aus 0,015 ETH angelegt${info.gauge ? ' und gestakt' : ''}, Preis auf Tick ` +
       `${moved}, Rebalance in Range ${next.tickLower}..${next.tickUpper}; ETH nur ums Gas geändert`,
   );
 }

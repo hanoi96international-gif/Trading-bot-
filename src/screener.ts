@@ -14,8 +14,11 @@ import { listedToken } from './token-list.ts';
 /** A pool counts at most this many times the value of what it holds of the token. */
 const OWN_SIDE_TIMES = 10;
 
-/** Chains without an aggregator of the app: there it swaps only in pools of its own DEXes, and only these count. */
-export const DIRECT_ONLY_CHAINS: ReadonlySet<string> = new Set(['4663', '57073', '5042', '999', '5000']);
+/**
+ * Chains on which only pools of the app's own DEXes count: on Mantle it swaps in no others, and which DEXes the aggregators
+ * know on those they serve since December 2026 is not known. A swap there weighs two own pools against their offers.
+ */
+export const OWN_DEXES_CHAINS: ReadonlySet<string> = new Set(['4663', '57073', '5042', '999', '5000']);
 
 /**
  * The DEXes the app swaps in itself, as DexScreener names them: Uniswap V3 and V4, Aero (Slipstream), HyperEVM's
@@ -161,7 +164,7 @@ export function poolSide(pair: unknown, chainId: string, address: string): PoolS
     counts:
       typeof other?.address === 'string' &&
       knownToken(chainId, other.address.toLowerCase()) &&
-      (!DIRECT_ONLY_CHAINS.has(chainId) || appDex(String(pool.dexId), Array.isArray(pool.labels) ? pool.labels : [])) &&
+      (!OWN_DEXES_CHAINS.has(chainId) || appDex(String(pool.dexId), Array.isArray(pool.labels) ? pool.labels : [])) &&
       !priceUnknown(pool),
   };
 }

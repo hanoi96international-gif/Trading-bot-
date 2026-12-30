@@ -721,6 +721,8 @@ export interface BuyProbe {
   /** Dollars paid and got, as far as both prices are known. */
   paidUsd?: number;
   gotUsd?: number;
+  /** Without both prices: the share the amount brings less than a small one would (above `maxLossPercent` the bot refuses). */
+  impact?: number;
   /** The token's price does not fit the pool: nobody can tell what the buy loses. */
   doubtful: boolean;
   /** What the gas costs, in dollars. */
@@ -7356,6 +7358,7 @@ export class BotRunner {
       ...(gasUsd !== undefined ? { gasUsd } : {}),
       gasTooHigh: usualGas !== undefined && paidUsd !== undefined && usualGas > paidUsd * MAX_GAS_SHARE,
       way: plan.wayLabel,
+      ...(plan.impact !== undefined ? { impact: plan.impact } : {}),
       ...(plan.hook ? { hook: plan.hook } : {}),
     };
   }
@@ -7399,6 +7402,12 @@ export class BotRunner {
       throw error instanceof TradeError ? new BotError(error.message) : error;
     }
     this.checkLoss(toNumber(plan.amountIn, plan.tokenIn.decimals), toNumber(plan.quoteOut, plan.tokenOut.decimals), slippagePercent, usdIn, usdOut);
+    // without a price: what the size of the amount costs
+    if ((plan.impact ?? 0) > maxLossPercent(slippagePercent) / 100) {
+      throw new BotError(
+        `Der Tausch brächte ${percentText(Math.round(plan.impact! * 1000) / 10)} weniger, als es für einen kleinen Betrag gäbe (erlaubt sind ${percentText(maxLossPercent(slippagePercent))}). Der Bot tauscht nicht.`,
+      );
+    }
     return plan;
   }
 

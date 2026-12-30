@@ -342,7 +342,7 @@ export class NftView {
         group === 'positions' ? warning('Das ist eine Liquiditätsposition: In ihr liegt Geld. Senden geht hier deshalb nicht. Im Reiter Positionen kannst du sie verwalten, auflösen und umziehen.') : null,
         group === 'bait' ? warning('Dieses NFT sieht nach Betrug aus. Öffne keine Webseite, die darin steht, und unterschreibe dort nichts. Liegen lassen schadet nicht.') : null,
         isLock(nft) ? warning('In diesem NFT stecken gesperrte Token. Wer es bekommt, bekommt auch sie.') : null,
-        nft.frozen ? h('p', { class: 'small warning' }, 'Gesperrt (von seiner Sammlung oder weil es gestaked ist): Es lässt sich gerade nicht senden.') : null,
+        nft.frozen ? h('p', { class: 'small warning' }, 'Gesperrt (von seiner Sammlung oder weil es gestakt ist): Es lässt sich gerade nicht senden.') : null,
         facts,
         h(
           'div',

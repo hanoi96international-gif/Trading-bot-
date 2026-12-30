@@ -317,7 +317,7 @@ const aprMatch = /CAKE-Rewards \(in der Farm\) ([\d.,]+) %, Handelsgebühren ([\
 assert.ok(aprMatch, `APR-Zeile lesbar: ${aprLine}`);
 const cakeApr = Number(aprMatch[1]!.replace(/\./g, '').replace(',', '.'));
 assert.ok(cakeApr > 0, `CAKE-APR der neuen Position über 0 (${aprMatch[1]} %)`);
-assert.match(observe.output, /in der CAKE-Farm \(gestaked\)/, 'Startzeile nennt die Farm');
+assert.match(observe.output, /in der CAKE-Farm \(gestakt\)/, 'Startzeile nennt die Farm');
 
 // another hour in the farm, then the auto-compound: CAKE and fees through the MasterChef (harvest and collect in one
 // multicall), the CAKE swapped, everything paid in through the MasterChef; the position never leaves the farm

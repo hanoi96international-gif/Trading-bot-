@@ -204,6 +204,9 @@ export function buyCostBox(probe: BuyProbe, symbol: string, order = false): HTML
       h('p', { class: 'small' }, `Für ${paid} bekämst du etwa ${amount}. Was der Kauf kostet, kann die App nicht prüfen: ${
           order ? 'Die Order richtet sich nach dem Kurs der App, sie könnte zu früh, zu spät oder gar nicht auslösen.' : 'Automatisch kauft der Bot dann nicht, nur nach deiner Bestätigung.'
         }`),
+      (probe.impact ?? 0) * 100 > probe.maxLossPercent
+        ? h('p', { class: 'small buy-cost-refused' }, glue(`So kauft der Bot nicht: Es wären ${num(probe.impact! * 100, 0)} % weniger, als es für einen kleinen Betrag gäbe. Dafür ist zu wenig Liquidität da.`))
+        : null,
       ...strips,
     );
   }

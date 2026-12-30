@@ -275,8 +275,8 @@ export class ZapQueue {
 
 /**
  * Why a swap of the payout is not worth it (undefined: it is): worth less than twice its gas, or the best way brings
- * more than ZAP_MAX_LOSS_PERCENT less than the value paid in (a thin pool). Without prices the swap goes ahead, the
- * trader's minimum protects it.
+ * more than ZAP_MAX_LOSS_PERCENT less than the value paid in (a thin pool), without prices less than a small amount
+ * would.
  */
 export function zapProblem(plan: SwapPlan, amount: bigint, decimals: number): string | undefined {
   const best = plan.quotes.find((quote) => quote.best);
@@ -289,6 +289,9 @@ export function zapProblem(plan: SwapPlan, amount: bigint, decimals: number): st
   if (valueIn !== undefined && valueOut !== undefined && valueIn > 0 && valueOut < valueIn * (1 - ZAP_MAX_LOSS_PERCENT / 100)) {
     const loss = ((valueIn - valueOut) / valueIn) * 100;
     return `der beste Weg (${plan.wayLabel}) brächte ${percentText(Math.round(loss * 10) / 10)} weniger als den Wert`;
+  }
+  if ((plan.impact ?? 0) > ZAP_MAX_LOSS_PERCENT / 100) {
+    return `der beste Weg (${plan.wayLabel}) brächte ${percentText(Math.round(plan.impact! * 1000) / 10)} weniger, als es für einen kleinen Betrag gäbe`;
   }
   return undefined;
 }

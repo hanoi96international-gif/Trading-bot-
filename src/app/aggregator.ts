@@ -5,8 +5,10 @@
 // the amount, at least the minimum the user agreed to and no fee taken by anybody.
 import { getAddress, isAddress } from 'ethers';
 import { lazyInterface } from '../lazy-interface.ts';
+import { sleep } from '../timers.ts';
 import type { ApiRequest } from './device.ts';
 import type { HttpResponse } from './platform.ts';
+import { Turns } from './turns.ts';
 
 /** KyberSwap's MetaAggregationRouterV2, the same address on every chain. */
 export const KYBER_ROUTER = '0x6131B5fae19EA4f9D964eAc0408E4408b66337b5';
@@ -15,8 +17,18 @@ export const KYBER_NATIVE = '0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE';
 const API = 'https://aggregator-api.kyberswap.com';
 const CLIENT_ID = 'conan-money';
 const TIMEOUT_MS = 20_000;
+/**
+ * KyberSwap allows 20 requests in each ten seconds (its answers name the count, 30.12.2026) for everybody behind one
+ * internet address, as on a mobile network. Who comes when others have used them up is served a few seconds later, when
+ * the next ten begin; asking exactly ten seconds later would meet the same crowd again.
+ */
+const ALLOWED = 20;
+const AGAIN_MS = 3_000;
+const TURNS = new Turns(ALLOWED, Date.now, sleep, AGAIN_MS);
+/** So long a question waits for its turn; before, KyberSwap's way, often the best, was missing after one refusal. */
+const LONGEST_WAIT_MS = 12_000;
 
-/** KyberSwap's names of the chains the app knows. */
+/** KyberSwap's names of the chains it serves (HyperEVM, Ink and Robinhood Chain since December 2026, Arc as well). */
 const CHAINS: Record<string, string> = {
   '1': 'ethereum',
   '10': 'optimism',
@@ -26,6 +38,10 @@ const CHAINS: Record<string, string> = {
   '8453': 'base',
   '42161': 'arbitrum',
   '43114': 'avalanche',
+  '999': 'hyperevm',
+  '4663': 'robinhood',
+  '5042': 'arc',
+  '57073': 'ink',
 };
 
 const DESC =
@@ -93,7 +109,10 @@ export class KyberClient implements SwapAggregator {
   readonly id = 'kyberswap' as const;
   readonly name = 'KyberSwap';
 
-  constructor(private readonly requester: Requester | undefined) {}
+  constructor(
+    private readonly requester: Requester | undefined,
+    private readonly turns: Turns = TURNS,
+  ) {}
 
   supports(chainId: string): boolean {
     return this.requester !== undefined && chainId in CHAINS;
@@ -158,10 +177,11 @@ export class KyberClient implements SwapAggregator {
   }
 
   private async call(request: ApiRequest): Promise<unknown> {
-    if (!this.requester) throw new AggregatorError('Diese Version der App kann KyberSwap nicht erreichen.');
+    const { requester } = this;
+    if (!requester) throw new AggregatorError('Diese Version der App kann KyberSwap nicht erreichen.');
     let response: HttpResponse;
     try {
-      response = await this.requester({ ...request, headers: { 'x-client-id': CLIENT_ID, accept: 'application/json' } }, TIMEOUT_MS);
+      response = await this.turns.take(LONGEST_WAIT_MS, () => requester({ ...request, headers: { 'x-client-id': CLIENT_ID, accept: 'application/json' } }, TIMEOUT_MS));
     } catch (error) {
       throw new AggregatorError(`KyberSwap ist gerade nicht erreichbar (${(error as Error).message ?? error}).`);
     }

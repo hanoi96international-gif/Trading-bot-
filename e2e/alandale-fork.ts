@@ -31,6 +31,7 @@ const DEX = 'alandale';
 const WETH = getAddress('0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73');
 const USDG = getAddress('0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168');
 const LUTE = getAddress('0xD1e861CC5Eee7eA88649206b74504D78CCD7AEeA');
+const TOKEN = parseEther('1');
 const ANVIL = process.env.ANVIL ?? 'anvil';
 const PORT = Number(process.env.E2E_PORT ?? 8563);
 const RPC = `http://127.0.0.1:${PORT}`;
@@ -178,8 +179,13 @@ assert.ok(moved < lower, `Preis außerhalb des Bereichs (Tick ${moved})`);
 // the stand-in for Alandale's server: the wallet's total LUTE, signed for 30 days (like the live server); the rewarder
 // pays from what the gauges handed it
 const paid = (await erc20(LUTE).balanceOf(ALANDALE_REWARDER)) as bigint;
-assert.ok(paid > parseEther('2000'), `Rewarder hält LUTE (${paid})`);
-let earnedTotal = parseEther('1000');
+// (enough that swapping them is worth the gas: 1,000 LUTE were worth 0.16 dollars on 30.12.2026)
+const part = parseEther('50000');
+assert.ok(paid > part * 3n, `Rewarder hält LUTE (${paid})`);
+const lute = (amount: bigint) => Number(amount / TOKEN).toLocaleString('de-DE');
+console.log(`Rewarder: ${lute(paid)} LUTE, je Schritt ${lute(part)}`);
+let earnedTotal = part;
+const last = part / 5n;
 const notices: string[] = [];
 let asked = 0;
 const domain = { name: 'GaugeRewarder', version: '1', chainId: 4663, verifyingContract: ALANDALE_REWARDER };
@@ -257,7 +263,7 @@ const now = Number((await pool.slot0()).tick);
 assert.ok(Number(position.tickLower) <= now && now < Number(position.tickUpper), 'neuer Bereich enthält den Preis');
 assert.equal((await npm.positions(id)).liquidity, 0n, 'alte Position leer');
 assert.equal((await rewarder.claimed(bot.address)) as bigint, earnedTotal, 'LUTE der Wallet abgeholt');
-assert.ok(lines.some((line) => /1\.000 LUTE-Rewards abholen \(für die ganze Wallet\)/.test(line)), 'Schritt „LUTE-Rewards abholen“');
+assert.ok(lines.some((line) => line.includes(`${lute(part)} LUTE-Rewards abholen (für die ganze Wallet)`)), 'Schritt „LUTE-Rewards abholen“');
 assert.ok(lines.some((line) => /LUTE-Rewards erhalten/.test(line)), 'LUTE erhalten');
 assert.equal(await nestBalance(), nestBefore, 'LUTE getauscht, nichts bleibt im Wallet');
 const after = [await erc20(token0).balanceOf(bot.address), await erc20(token1).balanceOf(bot.address)] as bigint[];
@@ -268,14 +274,14 @@ await new Promise((resolve) => setTimeout(resolve, 500));
 assert.deepEqual(notices, [], 'keine Meldungen an den Server');
 
 // 2. the card: the wallet's open LUTE as the server counts them (its answer counts two minutes; asked again here)
-earnedTotal += parseEther('500');
+earnedTotal += part;
 const forgetAnswer = () => new NestRewards(provider, apiGet, Date.now, ALANDALE_SERVER).forget(bot.address);
 forgetAnswer();
 await app.tick();
 const view = app.status().position!;
 assert.equal(view.positionRewards, true, 'Rewards ohne Staken');
 assert.equal(view.rewardSymbol, 'LUTE');
-assert.equal(view.rewards, 500, 'offene LUTE = Summe des Servers − abgeholt');
+assert.equal(view.rewards, Number(part / TOKEN), 'offene LUTE = Summe des Servers − abgeholt');
 assert.ok(view.rewardsAsOf !== undefined, 'Stand der Abfrage');
 assert.ok(view.tokenAddresses?.map((a) => a.toLowerCase()).includes(LUTE.toLowerCase()), 'LUTE unter den Token der Position');
 
@@ -289,12 +295,12 @@ assert.equal((await rewarder.claimed(bot.address)) as bigint, earnedTotal, 'LUTE
 assert.equal(await nestBalance(), nestBefore, 'LUTE getauscht');
 
 // 4. the app's claim: the LUTE go to the wallet as they are
-earnedTotal += parseEther('200');
+earnedTotal += last;
 forgetAnswer();
 app.requestClaim();
 const claimed = await runUntil('claim', 3);
 assert.equal(claimed.tokenId, next.toString());
-assert.equal(await nestBalance(), nestBefore + parseEther('200'), '200 LUTE im Wallet');
+assert.equal(await nestBalance(), nestBefore + last, 'LUTE im Wallet');
 assert.equal((await rewarder.claimed(bot.address)) as bigint, earnedTotal);
 // nothing left: the server's total is claimed, no claim is sent
 const askedBefore = asked;
@@ -302,7 +308,7 @@ await app.tick();
 assert.ok(asked >= askedBefore, 'Server gefragt');
 assert.equal(app.status().position!.rewards, 0, 'keine offenen LUTE mehr');
 console.log(
-  `\n✔ Alandale-Fork: Position #${id} -> #${next} im echten Pool WETH/USDG, Adressen aus dexes.ts, 1.000 LUTE beim Rebalance ` +
-    `abgeholt und getauscht, Compound mit 500 LUTE, Abholen von 200 LUTE, keine Meldungen an den Server`,
+  `\n✔ Alandale-Fork: Position #${id} -> #${next} im echten Pool WETH/USDG, Adressen aus dexes.ts, ${lute(part)} LUTE beim Rebalance ` +
+    `abgeholt und getauscht, Compound mit ebenso vielen, Abholen von ${lute(last)} LUTE, keine Meldungen an den Server`,
 );
 process.exit(0);

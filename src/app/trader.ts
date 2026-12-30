@@ -67,6 +67,7 @@ import type { MarketPool } from '../market-price.ts';
 import { listedTokens } from '../token-list.ts';
 import { FEE_TIER_DEXES } from '../pool-check.ts';
 import { isOffMarket, marketGap, offMarketWarning } from '../pool-health.ts';
+import { OWN_DEXES_CHAINS } from '../screener.ts';
 import type { V4KeyParts } from '../pool-sources.ts';
 import { type AggregatorId, type AggregatorRoute, type SwapAggregator, sourceName } from './aggregator.ts';
 import { mintedPositions } from './browser-wallet.ts';
@@ -105,6 +106,8 @@ const GAS = { wrap: 60_000n, approve: 70_000n, swap: 260_000n, unwrap: 60_000n, 
 const TYPICAL_GAS = { direct: 150_000n, directV4: 180_000n, aggregator: 250_000n, approve: 46_000n, permit: 35_000n, wrap: 45_000n, unwrap: 40_000n };
 /** Tokens tried between two direct pools (the wrapped gas coin and stablecoins): each costs the quotes of two pools. */
 const MAX_BETWEEN = 5;
+/** Where a price is missing, this part of the amount is asked for as well: it tells what the size costs. */
+const IMPACT_PARTS = 100n;
 /** Besides them, tokens the largest pools of the bought or sold token trade against (Ink: wMSTRx against wSPYx). */
 const MAX_BETWEEN_MARKET = 3;
 /** Uniswap V4 pools of a pair tried besides the usual keys, and the least money in one. */
@@ -221,6 +224,11 @@ export interface SwapPlan {
   /** Dollars per whole token paid and bought, from the wallet's prices (undefined: it has none). */
   usdIn?: number;
   usdOut?: number;
+  /**
+   * Where one of the two prices is missing: the share this amount brings less than a hundredth of it would by the same
+   * kind of way (0.9: a tenth of the rate). Undefined with both prices, or if it could not be asked.
+   */
+  impact?: number;
   /** A Uniswap V4 pool of the way has a hook: what a swap costs there, and what of it the hook keeps. */
   hook?: HookFee;
   /** Short name of the way, for the history ("Aero CL100", "KyberSwap"). */
@@ -421,6 +429,8 @@ export class Trader {
     const provider = this.wallet.provider(chainId);
     const gasSymbol = chainInfo(chainId)?.gasSymbol ?? 'ETH';
     const weth = await this.wrappedGas(chainId);
+    // Arc pays gas in USDC, which has no wrapped coin: only an aggregator swaps it there
+    const gasPrice = () => (weth ? this.usd(chainId, weth.address) : Promise.resolve(gasSymbol === 'USDC' ? 1 : undefined));
     const inRef = request.tokenIn ? await this.tokenRef(chainId, request.tokenIn) : undefined;
     const outRef = request.tokenOut ? await this.tokenRef(chainId, request.tokenOut) : undefined;
     const directIn = inRef ?? weth;
@@ -450,13 +460,14 @@ export class Trader {
       throw new TradeError(`So viel ${gasSymbol} hat die Wallet nicht, mit Gas (${formatAmount(native, 18)} ${gasSymbol}).`);
     }
     // all ways at once: the app's direct pools and every aggregator of the chain, with the prices to weigh the gas;
-    // without an aggregator (Robinhood Chain) also two direct pools through a token between (ETH → USDG → NVDA)
+    // where there is no aggregator, or a new one (Robinhood Chain), also two direct pools through a token between
+    // (ETH → USDG → NVDA)
     const aggregators = this.aggregators.filter((aggregator) => aggregator.supports(chainId));
     const failures = new Map<AggregatorId, string>();
     // pools that gave no answer (which is not the same as no way)
     const missed: unknown[] = [];
     const twoStepAsked =
-      directIn && directOut && !aggregators.length
+      directIn && directOut && (!aggregators.length || OWN_DEXES_CHAINS.has(chainId))
         ? this.bestTwoStep(chainId, directIn.address, directOut.address, amountIn, weth?.address, missed)
         : Promise.resolve(undefined);
     const [direct, routes, [usdIn, usdOut, usdGas], twoStepFirst] = await Promise.all([
@@ -470,16 +481,16 @@ export class Trader {
         ),
       ),
       Promise.all([
-        directIn ? this.usd(chainId, directIn.address) : Promise.resolve(undefined),
-        directOut ? this.usd(chainId, directOut.address) : Promise.resolve(undefined),
-        weth ? this.usd(chainId, weth.address) : Promise.resolve(undefined),
+        inRef ? this.usd(chainId, inRef.address) : gasPrice(),
+        outRef ? this.usd(chainId, outRef.address) : gasPrice(),
+        gasPrice(),
       ]),
       twoStepAsked,
     ]);
-    // with an aggregator, two direct pools are the way out only where nothing else found a way
+    // elsewhere two direct pools are the way out only where nothing else found a way
     const twoStep =
       twoStepFirst ??
-      (!direct && directIn && directOut && aggregators.length && routes.every((found) => !found)
+      (!direct && directIn && directOut && aggregators.length && !OWN_DEXES_CHAINS.has(chainId) && routes.every((found) => !found)
         ? await this.bestTwoStep(chainId, directIn.address, directOut.address, amountIn, weth?.address, missed)
         : undefined);
     // what a transaction pays per gas now (base fee and tip), in the token bought
@@ -533,7 +544,7 @@ export class Trader {
     let best: Way | undefined;
     for (const way of usable) if (!best || (weighGas ? way.net! > best.net! : way.amountOut! > best.amountOut!)) best = way;
     if (!best) {
-      if (!weth && (!inRef || !outRef)) {
+      if (!weth && (!inRef || !outRef) && !aggregators.length) {
         throw new TradeError(`${gasSymbol} lässt sich auf ${chainLabel(chainId)} hier nicht tauschen. Nimm dafür W${gasSymbol}.`);
       }
       const symbols = `${inRef?.symbol ?? gasSymbol} → ${outRef?.symbol ?? gasSymbol}`;
@@ -572,6 +583,16 @@ export class Trader {
       if (valueIn > 0 && valueOut < valueIn * 0.97) {
         warnings.push(`Du bekommst etwa ${Math.round((1 - valueOut / valueIn) * 100)} % weniger Wert, als du gibst (wenig Liquidität oder ein großer Betrag).`);
       }
+    }
+    const impact =
+      usdIn === undefined || usdOut === undefined ? await this.impactOf(chainId, best, { inRef, outRef, directIn, directOut, decimalsIn, decimalsOut }, amountIn) : undefined;
+    if (usdIn === undefined || usdOut === undefined) {
+      if (impact !== undefined && impact > 0.03) {
+        warnings.push(`Du bekommst etwa ${Math.round(impact * 100)} % weniger, als es für einen kleinen Betrag gäbe: Für so viel ist zu wenig Liquidität da.`);
+      }
+      warnings.push(
+        `Den Dollarkurs von ${usdOut === undefined ? symbolOut : symbolIn} kennt die App nicht: Ob das Angebot gut ist, kann sie nicht prüfen. Vergleich es vorher mit dem Kurs auf einer anderen Seite.`,
+      );
     }
     if (hook && hook.hookPips > 0) {
       warnings.push(`Dieser Pool hat einen Hook: Ein Tausch kostet dort ${pipsText(hook.totalPips)}, davon behält der Betreiber des Hooks ${pipsText(hook.hookPips)}.`);
@@ -638,6 +659,7 @@ export class Trader {
       symbolOut,
       usdIn,
       usdOut,
+      ...(impact !== undefined ? { impact } : {}),
       ...(hook ? { hook } : {}),
       wayLabel: best.label,
       quotes,
@@ -791,6 +813,32 @@ export class Trader {
       const adapter = dexAdapter(leg.dex);
       const quoter = new Contract(contracts.quoter, adapter.quoterAbi, this.wallet.provider(chainId));
       return (await adapter.quote(quoter, { pool: leg.pool, tokenIn, tokenOut, key: leg.key, amountIn }, from)).amountOut;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** What a swap loses by its size, from a hundredth of it by the same way (undefined: no answer, or too little to split). */
+  private async impactOf(
+    chainId: string,
+    way: { via: SwapQuote['via']; amountOut?: bigint; twoStep?: TwoStep },
+    pair: { inRef?: TokenRef; outRef?: TokenRef; directIn?: TokenRef; directOut?: TokenRef; decimalsIn: number; decimalsOut: number },
+    amountIn: bigint,
+  ): Promise<number | undefined> {
+    const part = amountIn / IMPACT_PARTS;
+    if (part < IMPACT_PARTS || !way.amountOut) return undefined;
+    try {
+      let small: bigint | undefined;
+      const aggregator = this.aggregators.find((candidate) => candidate.id === way.via);
+      if (aggregator) {
+        const { inRef, outRef, decimalsIn, decimalsOut } = pair;
+        small = (await aggregator.route(chainId, inRef?.address, outRef?.address, part, { in: decimalsIn, out: decimalsOut }))?.amountOut;
+      } else if (pair.directIn && pair.directOut) {
+        const between = way.twoStep?.mid.address;
+        const first = await this.bestQuote(chainId, pair.directIn.address, between ?? pair.directOut.address, part, []);
+        small = between && first ? (await this.bestQuote(chainId, between, pair.directOut.address, first.amountOut, []))?.amountOut : first?.amountOut;
+      }
+      return small === undefined || small < IMPACT_PARTS ? undefined : lostBySize(amountIn, way.amountOut, part, small);
     } catch {
       return undefined;
     }
@@ -2264,6 +2312,12 @@ function leadText(best: SwapQuote, runnerUp: SwapQuote, afterGas: boolean, decim
   if (ours <= theirs) return ` (gleich viel wie ${runnerUp.label}${after})`;
   if (usdOut !== undefined) return ` (${money(wholeTokens(ours - theirs, decimalsOut) * usdOut)} mehr als ${runnerUp.label}${after})`;
   return theirs > 0n ? ` (${percent((Number(ours) / Number(theirs) - 1) * 100)} mehr als ${runnerUp.label}${after})` : '';
+}
+
+/** The share an amount brings less than its smaller part's rate promises (0 where it brings as much or more). */
+export function lostBySize(amountIn: bigint, amountOut: bigint, partIn: bigint, partOut: bigint): number {
+  const promised = (partOut * amountIn) / partIn;
+  return promised <= amountOut ? 0 : Number(((promised - amountOut) * 1_000_000n) / promised) / 1_000_000;
 }
 
 /**
