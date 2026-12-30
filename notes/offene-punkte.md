@@ -1,11 +1,11 @@
-# Offene Punkte (Stand 30.12.2026, released ist 2.3.1)
+# Offene Punkte (Stand 30.12.2026, released ist 2.3.2)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 
 ## 0. Aufträge des Nutzers, die gerade laufen
 
-**2.3.1 ist seit dem 30.12.2026 veröffentlicht** (alles unten ab „Nachgesehen am 29.12.2026“, das die App betrifft). **2.3.0 seit dem 27.12.2026** („1-4 umsetzen“, Nutzer, 27.12.2026).
+**2.3.2 ist seit dem 30.12.2026 veröffentlicht** (Punkte 22 bis 30 unten). **2.3.1 seit demselben Tag** (alles unten ab „Nachgesehen am 29.12.2026“, das die App betrifft). **2.3.0 seit dem 27.12.2026** („1-4 umsetzen“, Nutzer, 27.12.2026).
 
 **„Ich habe immer noch das Gefühl das nicht alle Pools gefunden werden und die apr immer noch nicht passen / … / Mehr Pools wie wspyx/usdg Pool auf ink / Man muss auch selektieren können ob man farming token verdient oder mir
 Gebühren / Bitte gib alles“** (Nutzer, 27.12.2026). Er hatte recht: 342 Pools fehlten. Was fehlte, warum, was die App jetzt tut und wo sie weiter blind ist: `notes/pool-suche/README.md`. **Nicht „vollständig“ melden.**
@@ -61,7 +61,7 @@ Fertig, released mit 2.3.0:
 20. **Lange Pool-Liste:** „Aktualisieren“ zeichnete mit jeder Quelle neu, sekundenlang kam kein Tipp durch. Behoben (`draw-pace.ts`), gemessen an 216 Pools: 1 bis 2 statt 5 bis 8 Zeichnungen, bis der Tipp durch ist.
 21. **Beträge und Token:** „Keinen“ unter „Mit einem anderen Token bezahlen“ meinte den ersten Token der Liste; „50 % / Max“ des Gas-Coins schwiegen, wenn die Chain schwieg; ein Betrag blieb beim Wechsel des Tokens stehen (Senden, auch auf Solana). Alles behoben und im App-Test.
 
-**Nachgeholt nach 2.3.1** (30.12.2026, „Weiter mit den offenen Punkten“), alles unten ist mit 2.3.2 gebaut:
+**Nachgeholt nach 2.3.1** (30.12.2026, „Weiter mit den offenen Punkten“), released mit 2.3.2:
 22. **Alle Proben an Kopien echter Chains** (zuletzt vor 2.1.1 gelaufen) bestanden: Anlegen auf Base, BNB Chain, Polygon, Avalanche und Unichain, Vaults, Rebalance über Vermittler, Uniswap V4, Hook-Pool, Nest, Hybra, Alandale, Pharaoh, Blackhole, Thena, Algebra, PancakeSwap-Farm, Fables, Merkl.
    Ebenso Robinhood Chain in Stücken: Anlegen auf Uniswap V3 und V4, Ramses, Alandale und PancakeSwap, Tausche in SPY, NBIS, HAS und gAIX. SushiSwap auf Polygon hat keinen Pool Gas-Coin/USDC mehr mit genug Geld; die App lehnt dort richtig ab.
 23. **Knoten, die nur so tun, als antworteten sie:** Manche schicken bei einer Störung HTTP 200 mit einem Störungstext, einer Webseite oder „Block 0“, andere stehen Stunden still und antworten mit alten Zahlen. Die App fragt dann jetzt den nächsten. Davor konnte ein Rebalance deshalb unnötig warten.
@@ -69,7 +69,7 @@ Fertig, released mit 2.3.0:
 25. **Tausch ohne Dollarkurs:** Kannte die App einen Kurs nicht, warnte sie vor einem schlechten Tausch gar nicht, und die Bots hätten ihn gemacht. Jetzt vergleicht sie mit einem Hundertstel des Betrags (auf Solana mit der Preiswirkung aus dem Angebot), warnt, und die Bots lassen es.
 26. **KyberSwaps Limit** (20 Anfragen in 10 Sekunden für alle hinter einer Internet-Adresse) hält die App jetzt ein, statt „kein Angebot“ zu melden.
 27. **Stille Uniswap-V4-Pools beim Tauschen:** Für HAS auf Robinhood Chain hieß es „Kein Weg“, obwohl zwei Pools im eigenen Verzeichnis stehen: Der Tausch fragte nur DexScreener, und das streicht Pools ohne Handel. Jetzt fragt er auch das Verzeichnis (`PoolListing.poolsOf`).
-28. **Zufallsklicker mit gestörten Antworten** (30.12.2026, 1.403 gestört, dazu fünf Läufe normal und vier schmal): Zwei Texte berichtigt („Relay Relay bekommt …“; „abgelehnt, Fehler 200“ hieß eine Antwort, die nur unlesbar war). Sonst kein Fund.
+28. **Zufallsklicker mit gestörten Antworten** (30.12.2026, 1.403 gestört, dazu fünf Läufe normal und vier schmal): Zwei Texte berichtigt, danach noch zwölf Läufe ohne Fund („Relay Relay bekommt …“; „abgelehnt, Fehler 200“ hieß eine Antwort, die nur unlesbar war).
 29. **Probe auf dem virtuellen Handy, 2.3.0 → 2.3.2** (30.12.2026): Zeigte, dass die Seite eines Bots „Startet beim nächsten Durchlauf“ sagt, obwohl der Bot im Hintergrund aus ist und keiner kommt; der Hinweis samt Knopf stand nur auf der Liste. Jetzt steht er (wie der Not-Aus) auf jeder Bot-Seite. Dort hieß es außerdem „gekauft wird erst, wenn die App läuft“; richtig ist: erst, wenn der Hintergrund an ist.
 30. **Bots schalteten sich aus, obwohl nur ein Dienst schwieg** (gefunden auf dem virtuellen Handy, seit es die Bots gibt): Kam auf Android von Hyperliquid, Merkl, Relay, KyberSwap oder Jupiter gar keine Antwort, zählte das als „Fehler 1 von 5“, und nach fünfen ging der Bot aus. Jetzt heißt es „Keine Verbindung (seit …)“, und er versucht es weiter. Kein Test hatte es gezeigt, weil sie „keine Antwort“ als Status 0 nachspielten; der Java-Teil der App lässt die Anfrage aber scheitern.
     Dazu: Fehlertexte aus dem Java-Teil auf Deutsch statt „IOException: Unexpected response code …“; die Portfolio-Trader nennen den Grund, statt „Noch keine Kursdaten“ zu wiederholen; „Fehler 2 von 5“ steht nicht mehr neben „Keine Verbindung“, und die Liste der Bots zeigt eine stumme Leitung auch; „Empfangen“ öffnet sich mit der Adresse auch, wenn der QR-Code nicht gezeichnet werden kann; „seit um 14:35“ heißt „seit 14:35“.

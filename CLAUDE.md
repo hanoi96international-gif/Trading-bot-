@@ -29,11 +29,11 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (30.12.2026, released ist 2.3.1)
+## Stand und offene Punkte (30.12.2026, released ist 2.3.2)
 
-### Übergabe (30.12.2026, achtundvierzigster Stand): hier anfangen
+### Übergabe (30.12.2026, neunundvierzigster Stand): hier anfangen
 
-**Stand:** Auf `main` ist 2.3.1 (versionCode 110): Kein Bot tauscht mehr in einen Nachahmer, richtige APR in Liste und Karte, mehr bekannte Token, schmale Handys. Siehe „2.3.1“ unten, davor 2.3.0 (alle Pools suchen, Geld arbeitet bis zum Kauf).
+**Stand:** Auf `main` ist 2.3.2 (versionCode 111): Knoten, die nur so tun, als antworteten sie; KyberSwap und Velora auf den jungen Chains; Tausch ohne Dollarkurs wird geprüft; ein stummer Dienst schaltet keinen Bot mehr aus. Siehe „2.3.2“ unten, davor 2.3.1 (Nachahmer, richtige APR) und 2.3.0 (alle Pools suchen, Geld arbeitet bis zum Kauf).
 Was erledigt ist, was noch läuft und was auf den Nutzer wartet, steht in `notes/offene-punkte.md`, Teil 0: **dort weitermachen.**
 - **Volle Läufe der Listen-Skripte** (`token-liste.mjs`, `rwa-katalog.mjs`) ergänzen seit dem 27.12.2026 nur noch. Vorher hätte einer 100 Token und 12 Fonds gestrichen, bloß weil an dem Tag kein Pool gemeldet war. Nach jedem Lauf alt gegen neu vergleichen.
 - **Eine leere Antwort von DexScreener heißt nicht „kein Pool“:** Es streicht Pools ohne Handel nach ein bis zwei Tagen und kennt X Layer nicht. Pools eines Token deshalb über `factoryPools` und `PoolPurse` (`src/pool-factories.ts`) lesen.
@@ -76,7 +76,7 @@ Zeilen der Steuertabelle, Zahl der Bots). Vor jeder Vermutung messen: Drei Fehls
 **Nicht fragen:** nach dem Relay-Schlüssel für die Cloud-Umgebung (der Nutzer hat das Formular abgelehnt).
 **Nicht wieder vorschlagen:** eine längere oder automatische Wartezeit vor dem Rebalance („Nein daran Nix ändern“).
 
-**Release-Weg, der sich bewährt hat (1.57.0 bis 2.3.1):** Code committen, `git worktree add --detach <ordner> <commit>`,
+**Release-Weg, der sich bewährt hat (1.57.0 bis 2.3.2):** Code committen, `git worktree add --detach <ordner> <commit>`,
 dort `node_modules` und die Artefakte aus `e2e/` als Symlinks (`.soldeps`, `metadex-slipstream-public`,
 `pancake-artefakte`, `pancake-v3-contracts`, `uniswap-v4-artefakte`, `solana-artefakte`, `algebra-artefakte`), `android/local.properties` und
 `android/keystore.properties` als Kopie. Dann `npm run build:web`, `test:app` (eigener `E2E_PORT`, knapp 12 min),
@@ -98,15 +98,23 @@ Der **Keystore** liegt nirgends in der Cloud: Für ein Release braucht jede Sess
 rpc.flashbots.net, für NFTs api.routescan.io (dort aus der Cloud oft 429: geteilte Adresse), ipfs.filebase.io und arweave.net (nicht `*.arweave.net`), dazu bscrpc.pancakeswap.finance, rpc.48.club und die publicnode-Knoten für Base, Polygon und Avalanche, mainnet.optimism.io, mainnet.unichain.org. Mit
 dem Code der App geprüft: GoPlus antwortet, ein falscher Jupiter-Schlüssel wird erkannt, ohne Schlüssel gibt api.jup.ag nur 5 Anfragen je 10 Sekunden.
 
-### 2.3.2 (Branch `claude/magical-fermi-924d9i`, versionCode 111): Knoten, die nur so tun, Vermittler auf jungen Chains, Tausch ohne Kurs
+### 2.3.2 (released 30.12.2026, Branch `claude/magical-fermi-924d9i`, versionCode 111): Knoten, die nur so tun, Vermittler auf jungen Chains, Tausch ohne Kurs
 
-Auftrag: „Weiter mit den offenen Punkten“: die Proben nachholen, die bei 2.3.1 offen blieben. Aufbau in `notes/entwickler.md` („Neu in 2.3.2“), Liste in `notes/offene-punkte.md` (Punkte 22 bis 26). Was nicht im Code steht:
+Auftrag: „Weiter mit den offenen Punkten“: die Proben nachholen, die bei 2.3.1 offen blieben. Aufbau in `notes/entwickler.md` („Neu in 2.3.2“), Liste in `notes/offene-punkte.md` (Punkte 22 bis 30). Was nicht im Code steht:
 - **Den Anfang machten die Proben an Kopien echter Chains,** kein Unit-Test: Sie liefen zuletzt vor 2.1.1, weil „sich am Senden nichts geändert hat“. Geändert hatte sich die Welt draußen. Vor jedem größeren Release laufen lassen, mehrere Reihen nebeneinander.
 - **HTTP 200 ist keine Antwort,** und Block 0 auch nicht: Störungstexte stehen in `NODE_OWN_TROUBLE` (`chain.ts`). Ein neuer Text gehört dort hinein, nicht in eine zweite Liste.
 - **Welche Chains ein Dienst bedient, altert.** Vor größeren Releases einmal mit `npm run check:wege` nachsehen (vergleicht an den echten Chains, sendet nichts) und nicht in der eigenen Liste.
 - **Feste Zahlen in Fork-Proben altern** (Beträge, Dauer einer Farm, Tiefe eines Pools): Bricht eine ab, nachsehen, ob die Zahl noch zur Chain passt. Meist lag es daran, aber nicht immer: Zwei Abbrüche waren Fehler der App (Knoten ohne Stand, KyberSwaps Limit).
 - **Eine fehlende Zahl darf keine Prüfung abschalten:** Ohne Dollarkurs fielen Warnung und Verlust-Grenze der Bots still weg. Wer eine Prüfung an einen Wert hängt, der fehlen kann, sagt, was dann gilt (`SwapPlan.impact`, `checkImpact`).
-- **Arc auf einer Kopie geht nicht** (USDC ist dort ein Teil der Chain selbst, kein Vertrag): nur an der echten Chain simulieren. HyperEVM: `FORK_URL=https://rpc.hyperliquid.xyz/evm`.
+- **Arc auf einer Kopie geht nicht** (USDC ist dort ein Teil der Chain selbst, kein Vertrag): nur an der echten Chain simulieren. HyperEVM: `FORK_URL=https://rpc.hyperliquid.xyz/evm`. Robinhood Chain in Stücken, siehe „2.1.1“.
+- **Eine Probe, die abbricht, ernst nehmen, auch wenn der Grund bekannt scheint:** „Robinhood hält alte Stände nur kurz“ stimmte, aber HAS fand die App auch einzeln nicht: Der Tausch kannte stille V4-Pools nicht, obwohl sie im eigenen Verzeichnis stehen. Wer Pools eines Token braucht, fragt DexScreener **und** `PoolListing.poolsOf`.
+- **Zwei App-Tests und der Klicker laufen nebeneinander,** auch die Messung des Tempos besteht dabei (4 Kerne). Nur das virtuelle Handy braucht den Rechner allein.
+- **Ein stummer Dienst ist kein Fehler des Bots, ein stummer Knoten wieder etwas anderes:** `isSilentService` (`no-connection.ts`) für Dienste, `isNoAnswer` (`chain.ts`) für den Knoten. Erst hatte ich beides zusammengelegt: Dann hätte ein Rebalance auf einen toten Server für Rewards gewartet.
+- **Antworten in Tests so nachspielen, wie der Java-Teil sie wirklich gibt** (`Http.java`: Anfrage scheitert, kein Status 0). Deshalb fiel seit den ersten Bots niemandem auf, dass sie sich bei fünf stummen Antworten ausschalteten; gezeigt hat es das virtuelle Handy.
+- **Hängt das virtuelle Handy beim Start** (adb nach 5 Minuten noch „offline“, sonst nach 90 Sekunden da), einfach neu starten, nicht warten.
+- **Geprüft am 30.12.2026:** `npm test` 1232, App-Test sechsmal ganz bestanden samt 221 schmalen Ansichten, `test:web` 17, `test:guard` 19, `e2e`, `uniswap`, `pancake`, `sushi`, `uniswap-v4`, `algebra` und `e2e:solana` (98) bestanden, 20 Java-Tests, Lint 0, Warnungen 0. Zufallsklicker: fünf Läufe normal, zwölf schmal, acht mit
+  gestörten Antworten (2.316 gestört), am Ende ohne Fund. Alle Forks (`notes/offene-punkte.md`, Punkt 22). Update-Probe 2.3.0 → 2.3.2 auf dem virtuellen
+  Android 14: Tresor, Einstellungen, Verlauf und Bots gleich, jede Seite offen, keine Fehler; danach noch eine Anzeige berichtigt („Fehler 2 von 5“ stand neben „Keine Verbindung“; Unit-Test mit `isFailing`).
 
 ### 2.3.1 (released 30.12.2026, Branch `claude/magical-fermi-924d9i`, versionCode 110): Nachahmer, APR und Pool-Verzeichnis nachgeprüft
 

@@ -1,16 +1,16 @@
 {
-  "versionCode": 110,
-  "versionName": "2.3.1",
-  "apk": "aero-bot-2.3.1.apk",
-  "size": 3331468,
-  "sha256": "77c1b41662d8ff6c6e5deca671409e2dd5b262481f691538b6c0f17b4126b0b9",
+  "versionCode": 111,
+  "versionName": "2.3.2",
+  "apk": "aero-bot-2.3.2.apk",
+  "size": 3334432,
+  "sha256": "ea7bd85e300941a25cdca700785434069484a8afec75b57790a6adb3dbd4112a",
   "minSdk": 26,
   "notes": [
-    "Bots tauschen nie mehr in einen Token, der nur so heißt wie ein bekannter Coin (Positions-Schutz, Stablecoin-Wächter, Pool-Wechsler). Unbekannte Token stehen mit Adresse da und tragen kein falsches Logo",
-    "APR stimmt in Liste und Karte überein, keine erfundenen APR und keine falschen Milliarden mehr",
-    "Mehr bekannte Token, zum Beispiel BTCB, stETH, rETH, LBTC und sUSDe",
-    "Wallet entfernen und Sicherung zurückholen: Die App zeigt, dass sie arbeitet, und braucht dafür nur noch Sekunden",
-    "Beträge bleiben beim Wechsel des Tokens nicht mehr stehen; „Mit einem anderen Token bezahlen“ nimmt „Keinen“ jetzt ernst",
-    "Behoben: Lange Pool-Listen nehmen beim Aktualisieren wieder jeden Tipp an, ohne Netz keine Dauerlast mehr, Beträge auf schmalen Handys nicht mehr abgeschnitten, Endergebnis auch ohne Dollar-Kurs richtig"
+    "Knoten, die nur so tun, als antworteten sie, oder die stehen geblieben sind, erkennt die App und fragt den nächsten",
+    "Tauschen auf Robinhood Chain, HyperEVM, Ink und Arc jetzt auch über KyberSwap oder Velora: oft ein besserer Kurs. Auch stille Uniswap-V4-Pools werden gefunden",
+    "Fehlt ein Dollarkurs, prüft die App trotzdem, ob ein Tausch zu viel verliert, auch die Bots und auf Solana",
+    "Bots schalten sich nicht mehr aus, wenn nur ein Dienst (zum Beispiel Hyperliquid) eine Weile nicht antwortet. Die Karte sagt, woran es liegt",
+    "Jede Bot-Seite zeigt, wenn der Bot im Hintergrund aus oder der Not-Aus an ist, mit Knopf zum Einschalten",
+    "Fehlermeldungen verständlich auf Deutsch, KyberSwaps Limit wird eingehalten"
   ]
 }
