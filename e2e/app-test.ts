@@ -1029,6 +1029,11 @@ const nodePost = async (url: string, body: string) => {
   // read there that the wallet holds nothing
   if (BASE_RPCS.includes(url)) return { status: 0, body: '', error: 'Netzwerkfehler' };
   while (nodesHang) await sleep(100);
+  // (what of the gas coin can be spent: the only direct question for a balance, the others go through Multicall3)
+  if (gasBalance !== 'now' && body.includes('"eth_getBalance"')) {
+    if (gasBalance === 'silent') return { status: 200, body: '' };
+    while (gasBalance === 'held') await sleep(50);
+  }
   try {
     const request = JSON.parse(body) as { method?: string; params?: [{ to?: string; data?: string }] };
     if (request.method === 'eth_call') {
@@ -1088,6 +1093,8 @@ let relayStatusCalls = 0;
 /** The API key the played Relay knows (/quote/v3 answers only with it). */
 /** No node answers any more, none refuses either. */
 let nodesHang = false;
+/** How the node answers the question for the balance of the gas coin: at once, unreadably, or not before it is let go. */
+let gasBalance: 'now' | 'silent' | 'held' = 'now';
 /** Paths of Relay that do not answer, and how often it gave a chain's tokens. */
 const relayDown = new Set<string>();
 let relayLists = 0;
@@ -2267,6 +2274,28 @@ console.log('\n=== Erhöhen, Verringern, Abholen (Zap) ===');
   dialog = page.locator('.dialog', { hasText: /(WETH|USDC)\/(WETH|USDC) erhöhen/ });
   await dialog.waitFor();
   const pick = dialog.getByLabel('Einzahlen mit');
+  // what of the gas coin can be spent is asked of the chain: an unreadable answer is told, a late one never lands in the
+  // field of another token
+  const gasOption = (await pick.locator('option').allInnerTexts()).find((t) => t.includes('(Gas-Coin)'));
+  assert.ok(gasOption, 'ETH wählbar');
+  const payIn = dialog.getByLabel('Betrag', { exact: true });
+  await pick.selectOption({ label: gasOption });
+  gasBalance = 'silent';
+  await dialog.getByRole('button', { name: /^50 % / }).click();
+  await dialog.getByText('Guthaben gerade nicht lesbar.').waitFor({ timeout: 60_000 });
+  assert.equal(await payIn.inputValue(), '');
+  await shot('12e-erhoehen-stumm');
+  gasBalance = 'now';
+  await dialog.getByRole('button', { name: /^50 % / }).click();
+  await until('Hälfte des Gas-Coins', async () => (await payIn.inputValue()) !== '', 30);
+  assert.equal(await dialog.locator('.share-silent').count(), 0, 'Hinweis wieder weg');
+  gasBalance = 'held';
+  await dialog.getByRole('button', { name: /^Max / }).click();
+  const aeroFirst = (await pick.locator('option').allInnerTexts()).find((t) => t.startsWith('AERO'))!;
+  await pick.selectOption({ label: aeroFirst });
+  gasBalance = 'now';
+  await sleep(1_500);
+  assert.equal(await payIn.inputValue(), '', 'der Betrag in ETH steht nicht bei AERO');
   const aeroOption = (await pick.locator('option').allInnerTexts()).find((t) => t.startsWith('AERO'));
   assert.ok(aeroOption, `AERO wählbar: ${(await pick.locator('option').allInnerTexts()).join(' | ')}`);
   await pick.selectOption({ label: aeroOption });
@@ -3196,7 +3225,9 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   await page.locator('.wallet-card').getByRole('button', { name: 'Senden', exact: true }).click();
   await dialog.getByRole('button', { name: 'Senden auf den EVM-Chains' }).click();
   await dialog.getByLabel('Empfänger').waitFor();
+  await dialog.getByLabel('Betrag', { exact: true }).fill('7');
   await dialog.getByLabel('Token', { exact: true }).selectOption({ index: await dialog.getByLabel('Token', { exact: true }).locator('option').allInnerTexts().then((all) => all.findIndex((entry) => entry.startsWith('USDC'))) });
+  assert.equal(await dialog.getByLabel('Betrag', { exact: true }).inputValue(), '', 'der Betrag bleibt nicht beim nächsten Token stehen');
   await dialog.locator('.send-choice', { hasText: 'Konto 2' }).click();
   assert.equal(await dialog.getByLabel('Empfänger').inputValue(), second.address);
   assert.match(await dialog.locator('.send-known').innerText(), /Konto 2/);
@@ -4281,6 +4312,14 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   assert.match(await dialog.locator('.pool-unchecked').innerText(), /^⚠ (WETH|USDC) \(0x\S+\) und (WETH|USDC) \(0x\S+\) stehen in keiner Token-Liste der App: .+ Vergleiche vorher die Adresse\.$/);
   await dialog.locator('.field', { hasText: 'USDC (im Wallet' }).locator('input').fill('200');
   await dialog.getByRole('button', { name: '±10 %' }).click();
+  // another token chosen for the payment and taken back: its amount goes with it, and nothing is swapped (until 2.3.0 the
+  // app then paid with the first token of the list)
+  const payWith = dialog.getByLabel('Mit Token bezahlen');
+  if (!(await payWith.isVisible())) await dialog.locator('summary', { hasText: 'Mit einem anderen Token bezahlen' }).click();
+  await payWith.selectOption({ index: 1 });
+  await dialog.getByLabel('Betrag des anderen Tokens').fill('5');
+  await payWith.selectOption('');
+  assert.equal(await dialog.getByLabel('Betrag des anderen Tokens').inputValue(), '');
   await shot('20-position-anlegen');
   await dialog.getByRole('button', { name: 'Weiter' }).click();
   const createBox = page.locator('.dialog', { hasText: 'Position anlegen?' });
@@ -5970,8 +6009,21 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
       localStorage.setItem('__solanaPools', '1');
       localStorage.setItem('__gldxMeteora', '1');
     });
+    // the whole long list: what each source brings is drawn together, or no tap comes through for seconds
+    await page.evaluate(() => {
+      const w = window as any;
+      w.__drawn = 0;
+      w.__drawnBy = new MutationObserver((records) => void (records.some((record) => [...record.removedNodes].some((node) => node.nodeName === 'NAV')) && w.__drawn++));
+      w.__drawnBy.observe(document.querySelector('main')!, { childList: true });
+    });
     await refreshFinder(finder);
     await until('Liste mit dem Meteora-Pool', async () => /18 Einträge von DefiLlama/.test(await finder.innerText()), 120);
+    await until('Pool-Finder fertig geladen', async () => finder.getByRole('button', { name: 'Aktualisieren' }).isEnabled(), 120);
+    const drawnMeanwhile = await page.evaluate(() => {
+      (window as any).__drawnBy.disconnect();
+      return (window as any).__drawn as number;
+    });
+    assert.ok(drawnMeanwhile <= 5, `„Aktualisieren“ mit ${await rows.count()} Pools: ${drawnMeanwhile}-mal gezeichnet`);
     await gotoTab('Positionen');
     const solHint = page.locator('section.solana-position .pool-hint');
     await until('Hinweis auf den besseren Pool', async () => /Besserer Pool für GLDx\/USDC/.test(await solHint.innerText().catch(() => '')), 30);

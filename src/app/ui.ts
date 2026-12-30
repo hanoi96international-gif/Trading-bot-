@@ -180,6 +180,7 @@ import { LEDGER_KINDS, Ledger, NATIVE_TOKEN, readEvmTransaction } from './ledger
 import { EURC, EURC_SOLANA, EURO_CHAIN, EuroRate, TAX_KEY, TaxView } from './tax-ui.ts';
 import { RESTART_NOTE_KEY, ToolsView } from './tools-ui.ts';
 import { Breather } from './breather.ts';
+import { DrawPace } from './draw-pace.ts';
 import { PageMemory, SETTLE_MS, asShown } from './page-memory.ts';
 import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos, pairSymbols, protocolLogoUrl, tokenAvatar, tokenLogoUrl } from './logos.ts';
 import type { PoolFinder, PoolFinderState } from './pool-finder.ts';
@@ -350,6 +351,8 @@ export class AppUi {
   /** Keeps swiped rows and opened sections over the drawings of the page; holds a drawing while a finger is on it. */
   private readonly memory = new PageMemory(this.main);
   /** (the message is for the tests: they fail on it; the app goes on, only slower) */
+  /** When the background may draw the page. */
+  private readonly pace = new DrawPace();
   private readonly breather = new Breather(() => console.error('Die Seite zeichnet sich ohne Pause immer wieder neu.'));
   /** A drawing waits for the end of a touch or a scroll. */
   private laterTimer?: ReturnType<typeof setTimeout>;
@@ -591,6 +594,7 @@ export class AppUi {
       (pools) => {
         for (const pool of pools) void this.live.of(pool.solana ? LIVE_SOLANA : pool.chainId!, pool.address);
       },
+      this.pace,
     );
     const usdOf = (chainId: string, token: string): Promise<number | undefined> => {
       if (chainId === SOLANA_CHAIN_ID) return this.solanaView.priceOf(token);
@@ -1653,6 +1657,13 @@ export class AppUi {
     this.render(force);
   }
 
+  private readonly updateNow = (): void => this.update();
+
+  /** Something came in from the background: drawn with whatever else comes, with a pause after each drawing. */
+  updateInTurn(): void {
+    this.pace.ask(this.updateNow);
+  }
+
   /** Something that took its time is done (a search, a swap, a reading): drawn at once, but never under a finger. */
   private drawWhenDone(): void {
     if (this.memory.busy()) this.updateLater(true);
@@ -1842,6 +1853,7 @@ export class AppUi {
     const signature = JSON.stringify(this.pageSignature(status, background, update), asShown);
     if (!force && signature === this.signature) return;
     this.breather.drawn();
+    const from = performance.now();
     this.signature = signature;
     const scroll = pageScroller().scrollTop;
     const view = `${this.tab}:${this.tab === 'pools' ? this.finderMode : this.tab === 'swap' ? this.swapMode : this.tab === 'bots' ? this.botsView.view : ''}`;
@@ -1877,6 +1889,7 @@ export class AppUi {
     if (target) target.scrollIntoView();
     // (at the top it is there already: asking for it would only have the whole page measured)
     else if (scroll) scrollPage(scroll);
+    this.pace.drew(from);
   }
 
   /** The chosen tab. */
@@ -2900,7 +2913,7 @@ export class AppUi {
       void Promise.all(read).then((news) => {
         if (!news.includes(true)) return;
         this.hoursRead++;
-        this.update();
+        this.updateInTurn();
       });
     }
   }
@@ -2916,7 +2929,7 @@ export class AppUi {
     if (!mints.length) return;
     this.solanaView.positions.warmPrices(mints, () => {
       this.solanaLogos++;
-      this.update();
+      this.updateInTurn();
     });
   }
 
@@ -2926,7 +2939,7 @@ export class AppUi {
     if (!mints.length) return;
     this.solanaView.positions.warmMints(mints, () => {
       this.solanaLogos++;
-      this.update();
+      this.updateInTurn();
     });
   }
 
@@ -4709,10 +4722,12 @@ export class AppUi {
     const max = h('button', { type: 'button', class: 'swap-max' }, 'Max');
     max.addEventListener('click', async () => {
       const token = chosen();
+      const before = amountInput.value;
       try {
-        amountInput.value = fieldAmount(
-          token.address ? formatUnitsPlain(token.amount, token.decimals) : formatUnitsPlain(await purse.trader.maxNative(token.chainId), 18),
-        );
+        const most = token.address ? formatUnitsPlain(token.amount, token.decimals) : formatUnitsPlain(await purse.trader.maxNative(token.chainId), 18);
+        // the user went on meanwhile: not the amount of the token chosen before
+        if (chosen() !== token || amountInput.value !== before) return;
+        amountInput.value = fieldAmount(most);
         showUsd();
         quote();
       } catch (error) {
@@ -4974,6 +4989,11 @@ export class AppUi {
     // pay with another token of the wallet: swapped first (best way, KyberSwap or a direct pool), then the position
     const payToken = h('select', { 'aria-label': 'Mit Token bezahlen' });
     const payAmount = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0', 'aria-label': 'Betrag des anderen Tokens', autocomplete: 'off' });
+    // an amount never stays with another token
+    payToken.addEventListener('change', () => {
+      payAmount.value = '';
+      payAmount.dispatchEvent(new Event('input', { bubbles: true }));
+    });
     let payChoices: WalletToken[] = [];
     // a pool without a gauge: the table the finder read from the liquidity at the price
     const gaugeNow = () => pool.gauge ?? this.rangeReader.gauge(pool);
@@ -5097,7 +5117,7 @@ export class AppUi {
           return false;
         }
         const chosen = info;
-        const pay = payChoices[Number(payToken.value)];
+        const pay = payToken.value === '' ? undefined : payChoices[Number(payToken.value)];
         message.textContent = [amount0, amount1, ...(pay ? [payAmount] : [])].map((input) => amountHint(input.value)).find(Boolean) ?? '';
         if (message.textContent) return false;
         const amounts = { amount0: typedAmount(amount0.value), amount1: typedAmount(amount1.value) };

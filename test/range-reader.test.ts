@@ -1,6 +1,7 @@
 // The finder's APR by range of pools without a gauge: read in the background for the cards shown, kept a while.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { DrawPace } from '../src/app/draw-pace.ts';
 import { CHECK_FRESH_MS, DEPTH_FRESH_MS, RETRY_MS, RangeReader, depthReadable, plainRewards } from '../src/app/range-reader.ts';
 import type { PoolDepth } from '../src/gauge-pools.ts';
 import type { FinderPool } from '../src/pools.ts';
@@ -266,7 +267,7 @@ test('laying out and painting counts as drawing too: the next results wait for i
     Date.now,
     undefined,
     // (made at once, on the screen after 200 ms)
-    (done) => void setTimeout(done, 200),
+    new DrawPace((done) => void setTimeout(done, 200)),
   );
   reader.want(Array.from({ length: 80 }, (_, i) => pool(`p${i}`)));
   await reader.settled();

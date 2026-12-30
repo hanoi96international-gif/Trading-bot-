@@ -158,7 +158,8 @@ export class PoolFinder {
 
   constructor(
     private readonly platform: AppPlatform,
-    private readonly onChange: () => void,
+    /** `inTurn`: something came in that nobody tapped for just now; it may wait for its turn (src/app/draw-pace.ts). */
+    private readonly onChange: (inTurn?: boolean) => void,
     /** Live data of the tokenized assets: its pools join the list (the yields lists miss most of them). */
     private readonly rwa?: RwaMarket,
     /** The pools with a gauge read from the chains: all of Aero and up., with the APR by range. */
@@ -233,7 +234,7 @@ export class PoolFinder {
     this.lastGot.listing = this.listing;
     this.lastGot.looked = [...this.looked.values()];
     this.pools = compose(this.lastGot, this.lastPrevious);
-    this.onChange();
+    this.onChange(true);
   }
 
   /** The pools by their tokens (chain id and address), built again when the list changes. */
@@ -345,14 +346,14 @@ export class PoolFinder {
     this.lastPrevious = previous;
     const statuses = new Map<PoolSource, SourceStatus>(POOL_SOURCES.map((source) => [source, { source, loading: true }]));
     const missing = (source: PoolSource, message: string) => statuses.set(source, { source, error: message });
-    // what has come in so far, shown at once (the sources still loading keep their pools of the last reading)
+    // what has come in so far, shown soon (the sources still loading keep their pools of the last reading)
     const show = () => {
       this.pools = compose(got, previous);
       this.sources = POOL_SOURCES.filter((source) => statuses.has(source)).map((source) => {
         const status = statuses.get(source)!;
         return status.loading || status.error ? status : { ...status, count: this.pools.filter((pool) => pool.sources?.includes(source)).length };
       });
-      this.onChange();
+      this.onChange(true);
     };
     const llama = load
       ? (async () => {

@@ -89,12 +89,20 @@ export class SendView {
       message.textContent = amountHint(amountInput.value);
       showUsd();
     });
-    select.addEventListener('change', showUsd);
+    select.addEventListener('change', () => {
+      // an amount never stays with another token
+      amountInput.value = '';
+      message.textContent = '';
+      showUsd();
+    });
     const max = h('button', { type: 'button', class: 'secondary small-button' }, 'Max');
     max.addEventListener('click', () => {
       const token = chosen();
+      const before = amountInput.value;
       void (token.address ? Promise.resolve(plainAmount(token.amount, token.decimals)) : purse.wallet.maxNative(token.chainId, this.addressOf(to.value) ?? '').then((text) => text.replace('.', ',')))
         .then((text) => {
+          // (the user went on meanwhile: not the amount of the token chosen before)
+          if (chosen() !== token || amountInput.value !== before) return;
           amountInput.value = text;
           showUsd();
         })

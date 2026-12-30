@@ -397,16 +397,34 @@ export function shareButtons(input: HTMLInputElement, amount: (share: number) =>
   const mark = (chosen?: Element) => {
     for (const button of row.children) button.classList.toggle('active', button === chosen);
   };
+  // (what of the gas coin can be spent is asked of the chain: it may be silent, and the user goes on meanwhile)
+  const silent = h('p', { class: 'small warning share-silent', role: 'status' }, 'Guthaben gerade nicht lesbar. Tippe gleich noch einmal oder gib den Betrag ein.');
+  /** Goes up with each tap and each typing: only the answer to the last one counts. */
+  let turn = 0;
   for (const [share, text] of shares) {
     const button = h('button', { type: 'button', 'aria-label': `${text} ${label}`.trim(), disabled: !held }, text);
     button.addEventListener('click', async () => {
       if (input.disabled) return;
-      input.value = (await amount(share)).replace('.', ',');
+      const mine = ++turn;
+      let text: string;
+      try {
+        text = await amount(share);
+      } catch {
+        if (mine === turn && row.isConnected) row.after(silent);
+        return;
+      }
+      // (the form shows another token meanwhile: this row is gone)
+      if (mine !== turn || !row.isConnected) return;
+      input.value = text.replace('.', ',');
       input.dispatchEvent(new Event('input', { bubbles: true }));
       mark(button);
     });
     row.appendChild(button);
   }
-  input.addEventListener('input', () => mark());
+  input.addEventListener('input', () => {
+    turn++;
+    silent.remove();
+    mark();
+  });
   return row;
 }

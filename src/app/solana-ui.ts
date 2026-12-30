@@ -1109,6 +1109,11 @@ export class SolanaView {
     value.addEventListener('input', () => {
       message.textContent = amountHint(value.value);
     });
+    select.addEventListener('change', () => {
+      // an amount never stays with another token
+      value.value = '';
+      message.textContent = '';
+    });
     const max = h('button', {
       type: 'button',
       class: 'link small',

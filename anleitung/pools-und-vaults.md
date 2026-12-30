@@ -25,6 +25,9 @@
 - **Ohne Netz bleibt das Handy ruhig:** Die Seite „ETFs, Aktien“ suchte ohne Verbindung pausenlos weiter und kostete Akku. Jetzt fragt sie nach einer Minute wieder. Auch die Token der Bridge kommen nach einer Störung von selbst nach.
 - **Wallet entfernen und Sicherung zurückholen:** Die App zeigt jetzt, dass sie es gerade tut, und braucht dafür höchstens etwa 13 Sekunden. Vorher wartete sie still auf den laufenden Durchgang des Bots; wer sie dann schloss, hielt den
   Schlüssel für gelöscht, obwohl er noch da war.
+- **Lange Pool-Liste:** Beim Aktualisieren zeichnete die App die ganze Liste mit jeder Antwort einer Quelle neu, 5- bis 8-mal direkt hintereinander; bei vielen Pools nahm sie so lange keinen Tipp an. Jetzt fasst sie zusammen, was hereinkommt.
+- **„25 % / 50 % / Max“ beim Gas-Coin:** Antwortet die Chain nicht, steht das jetzt da. Und wechselst du den Token, bleibt nie der Betrag des vorigen stehen, auch nicht beim Senden.
+- **„Mit einem anderen Token bezahlen“:** Wer dort einen Betrag eintippte und wieder „Keinen“ wählte, bekam trotzdem einen Tausch angeboten, mit dem ersten Token der Liste. Das ist behoben.
 - **Schmale Handys:** Große Beträge auf Fonds- und Aktienkarten und im Tausch werden nicht mehr abgeschnitten.
 
 **Neu in 2.3.0: viel mehr Pools auf ETFs, Aktien und Metalle, und du wählst, womit ein Pool bezahlt.**

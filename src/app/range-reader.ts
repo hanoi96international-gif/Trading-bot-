@@ -8,6 +8,7 @@ import { dexInfo } from '../dexes.ts';
 import { checkedPool } from '../pool-check.ts';
 import type { FinderPool, GaugeAprs } from '../pools.ts';
 import type { HookFee } from '../uniswap-v4.ts';
+import { DrawPace } from './draw-pace.ts';
 import { WarnedPoolError } from './solana-positions.ts';
 import { HookedPoolError } from './trader.ts';
 
@@ -21,19 +22,6 @@ export const RETRY_MS = 45_000;
 const PARALLEL = 4;
 /** Results of a few reads go to the screen together. */
 const NOTIFY_MS = 400;
-/**
- * A long list takes a while to draw, on a slow phone more so: the next results wait this many times as long as the last
- * drawing took (and at most this long), or the page would do nothing but draw as long as pools are read.
- */
-const DRAW_SHARE = 5;
-const NOTIFY_MOST_MS = 5_000;
-/**
- * Calls back when the browser is through with a drawing: laying out and painting a long list takes three times as long
- * as making it (27.12.2026: 211 pools, 300 ms of 400 after `onChange` had returned). Never in a page nobody sees.
- */
-const whenPainted = (done: () => void): void => {
-  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => setTimeout(done, 0));
-};
 
 /** `liveMissing`: the liquidity is there, but nobody answered what was traded in the pool. */
 export type DepthRead = (pool: FinderPool) => Promise<(PoolDepth | BinDepth) & { liveMissing?: boolean }>;
@@ -93,9 +81,6 @@ export class RangeReader {
   private readonly waiting = new Map<string, FinderPool>();
   private readonly reading = new Set<string>();
   private readonly told = new Map<string, (() => void)[]>();
-  private notifyTimer?: ReturnType<typeof setTimeout>;
-  /** No drawing before this (performance.now). */
-  private quietUntil = 0;
   /** The pools on screen, for the attempts after a failure (retry). */
   private shown: readonly FinderPool[] = [];
 
@@ -105,7 +90,8 @@ export class RangeReader {
     private readonly now: () => number = Date.now,
     /** Told of all the pools about to be read, one after the other: what can be asked for in one go. */
     private readonly ahead?: (pools: readonly FinderPool[]) => void,
-    private readonly painted: (done: () => void) => void = whenPainted,
+    /** When the page may be drawn (with the other things that come in). */
+    private readonly pace: DrawPace = new DrawPace(),
   ) {}
 
   /** The table of a pool once its liquidity is read (with the pool's numbers of now), for the finder's widths or others. */
@@ -206,7 +192,7 @@ export class RangeReader {
 
   /** Resolves once nothing is read or waiting, and the page was told of all of it (tests). */
   async settled(): Promise<void> {
-    while (this.reading.size || this.waiting.size || this.notifyTimer) await new Promise((resolve) => setTimeout(resolve, 5));
+    while (this.reading.size || this.waiting.size || this.pace.waiting) await new Promise((resolve) => setTimeout(resolve, 5));
   }
 
   private pump(): void {
@@ -260,24 +246,12 @@ export class RangeReader {
     }
   }
 
+  private readonly draw = (): void => {
+    this.version++;
+    this.onChange();
+  };
+
   private notify(): void {
-    if (this.notifyTimer) return;
-    this.notifyTimer = setTimeout(
-      () => {
-        this.notifyTimer = undefined;
-        // (the last drawing took longer than it looked when this was set)
-        if (performance.now() < this.quietUntil) return this.notify();
-        const from = performance.now();
-        const drawn = () => {
-          const now = performance.now();
-          this.quietUntil = now + Math.min(NOTIFY_MOST_MS, DRAW_SHARE * (now - from));
-        };
-        this.version++;
-        this.onChange();
-        drawn();
-        this.painted(drawn);
-      },
-      Math.max(NOTIFY_MS, Math.ceil(this.quietUntil - performance.now())),
-    );
+    this.pace.ask(this.draw, NOTIFY_MS);
   }
 }

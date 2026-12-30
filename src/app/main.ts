@@ -314,7 +314,7 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     (provider) => new FablesLedger(provider).pools(),
     knownWeth(FABLES_CHAIN_ID),
   );
-  const poolFinder = new PoolFinder(platform, () => ui.update(), rwaMarket, chainPools, v4Pool, dexPages, fablesPools, undefined, poolListing);
+  const poolFinder = new PoolFinder(platform, (inTurn) => (inTurn ? ui.updateInTurn() : ui.update()), rwaMarket, chainPools, v4Pool, dexPages, fablesPools, undefined, poolListing);
   // the pools of a token or an address the user searches for, looked up and checked by the app itself
   const poolLookup = new PoolLookup(platform, new PoolVerifier(chainReader), poolFinder, () => ui.update(), {
     provider: chainReader,

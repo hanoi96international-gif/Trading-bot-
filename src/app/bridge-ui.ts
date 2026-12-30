@@ -354,9 +354,12 @@ export class BridgeView {
     });
     const max = h('button', { type: 'button', class: 'secondary small-button' }, 'Max');
     max.addEventListener('click', () => {
+      const from = { chain: form.fromChain, token: form.fromToken, amount: form.amount };
       void this.hooks.bridge
         .max(fromToken)
         .then((value) => {
+          // (the user went on meanwhile: not the amount of the token chosen before)
+          if (form.fromChain !== from.chain || form.fromToken !== from.token || form.amount !== from.amount) return;
           form.amount = plainAmount(value, fromToken.decimals);
           this.changedForm();
           this.bump();
