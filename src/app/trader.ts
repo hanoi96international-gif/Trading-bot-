@@ -266,7 +266,7 @@ export interface TraderOptions {
   apiGet?: ApiGet;
   /** The node of a chain for states of yesterday, if not the usual one (src/pool-books.ts). */
   pastNode?: (chainId: string) => Provider | undefined;
-  /** The pools the market knows of a token, the largest first (DexScreener). */
+  /** The pools the market and the app's directory know of a token, the largest first. */
   marketPools?: (chainId: string, token: string) => Promise<readonly MarketPool[]>;
   /** Remembers the pools' books where no node knows those of yesterday. */
   bookMemory?: BookMemory;
@@ -2305,13 +2305,16 @@ function dollarsText(amount: bigint, decimals: number, usd: number | undefined):
 }
 
 /** What the way taken brings more than the next best: in dollars when the token bought has a price, else in percent. */
-function leadText(best: SwapQuote, runnerUp: SwapQuote, afterGas: boolean, decimalsOut: number, usdOut: number | undefined): string {
+export function leadText(best: SwapQuote, runnerUp: SwapQuote, afterGas: boolean, decimalsOut: number, usdOut: number | undefined): string {
   const ours = afterGas ? best.net! : best.amountOut!;
   const theirs = afterGas ? runnerUp.net! : runnerUp.amountOut!;
   const after = afterGas ? ', nach Gas' : '';
   if (ours <= theirs) return ` (gleich viel wie ${runnerUp.label}${after})`;
   if (usdOut !== undefined) return ` (${money(wholeTokens(ours - theirs, decimalsOut) * usdOut)} mehr als ${runnerUp.label}${after})`;
-  return theirs > 0n ? ` (${percent((Number(ours) / Number(theirs) - 1) * 100)} mehr als ${runnerUp.label}${after})` : '';
+  if (theirs <= 0n) return '';
+  // (a way through a nearly empty pool: "14.735.451 % mehr" says nothing)
+  if (ours >= theirs * 10n) return ` (über ${runnerUp.label} käme nicht einmal ein Zehntel davon an)`;
+  return ` (${percent((Number(ours) / Number(theirs) - 1) * 100)} mehr als ${runnerUp.label}${after})`;
 }
 
 /** The share an amount brings less than its smaller part's rate promises (0 where it brings as much or more). */

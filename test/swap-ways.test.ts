@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { SwapAggregator } from '../src/app/aggregator.ts';
 import { DEFAULT_CONTRACTS } from '../src/app/settings.ts';
-import { Trader, lostBySize } from '../src/app/trader.ts';
+import { type SwapQuote, Trader, leadText, lostBySize } from '../src/app/trader.ts';
 import type { WalletHome } from '../src/app/wallet-home.ts';
 import { zapProblem } from '../src/app/zap.ts';
 import { SendLock } from '../src/chain.ts';
@@ -66,6 +66,16 @@ test('Arc: Das Gas ist USDC und ein Dollar, damit warnt die App in Dollar, ohne 
   assert.match(plan.warnings.join(), /^Du bekommst etwa 91 % weniger Wert, als du gibst/);
   // nobody has a way: says so, not that there is a "WUSDC"
   await assert.rejects(arc(1, () => undefined).trader.prepareSwap(request), /Kein Weg für USDC → syrupUSDC auf Arc gefunden \(weder ein direkter Pool noch über KyberSwap\)/);
+});
+
+test('leadText: what the way taken brings more, without a number that says nothing', () => {
+  const way = (label: string, amountOut: bigint) => ({ label, amountOut }) as SwapQuote;
+  const best = way('KyberSwap', 1_100_000n);
+  assert.equal(leadText(best, way('Uniswap V4', 1_000_000n), false, 6, undefined).replace(/\s%/, ' %'), ' (10 % mehr als Uniswap V4)');
+  assert.match(leadText(best, way('Uniswap V4', 1_000_000n), false, 6, 100), /^ \(10,00\s\$ mehr als Uniswap V4\)$/);
+  // a nearly empty pool in between: it read "14.735.451 % mehr"
+  assert.equal(leadText(best, way('Über WETH', 7n), false, 6, undefined), ' (über Über WETH käme nicht einmal ein Zehntel davon an)');
+  assert.equal(leadText(best, way('Über WETH', 1_100_000n), false, 6, undefined), ' (gleich viel wie Über WETH)');
 });
 
 test('lostBySize: what an amount brings less than its small part promises', () => {

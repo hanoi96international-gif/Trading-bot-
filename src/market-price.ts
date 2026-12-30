@@ -123,6 +123,12 @@ export class MarketPrices {
   }
 }
 
+/** Two lists of a token's pools as one: the first one's numbers, the second one's pools it does not have. */
+export function mergedPools(first: readonly MarketPool[], second: readonly MarketPool[]): MarketPool[] {
+  const known = new Set(first.map((pool) => pool.address));
+  return [...first, ...second.filter((pool) => !known.has(pool.address))].sort((a, b) => b.liquidityUsd - a.liquidityUsd);
+}
+
 /** The pools of an answer of DexScreener. */
 export function marketPools(raw: unknown): MarketPool[] {
   if (!Array.isArray(raw)) return [];

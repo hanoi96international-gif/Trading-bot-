@@ -26,7 +26,9 @@ import type { Engine } from '../src/app/engine.ts';
 import { DEFAULT_CONTRACTS, defaultSettings } from '../src/app/settings.ts';
 import { type CreatePlan, type PoolInfo, Trader } from '../src/app/trader.ts';
 import { WalletHome } from '../src/app/wallet-home.ts';
-import { MarketPrices } from '../src/market-price.ts';
+import { MarketPrices, mergedPools } from '../src/market-price.ts';
+import { PoolListing } from '../src/app/pool-listing.ts';
+import type { AppPlatform } from '../src/app/device.ts';
 import { SendLock } from '../src/chain.ts';
 import { chainLabel } from '../src/chains.ts';
 
@@ -353,8 +355,18 @@ const market = new MarketPrices(async (url) => {
   const response = await fetch(url);
   return { status: response.status, body: await response.text() };
 });
+// … and the app's own directory, with those nobody traded in lately
+const kept = new Map<string, string>();
+const listing = new PoolListing({
+  storage: { get: (key: string) => kept.get(key), set: (key: string, value: string) => void kept.set(key, value), remove: (key: string) => void kept.delete(key) },
+  request: async ({ url }: { url: string }) => {
+    const response = await fetch(url);
+    return { status: response.status, body: await response.text() };
+  },
+} as unknown as AppPlatform);
+const poolsOf = async (chainId: string, token: string) => mergedPools(...(await Promise.all([market.poolsOf(chainId, token), listing.poolsOf(chainId, token)])));
 const trader = new Trader(wallet, DEFAULT_CONTRACTS, [], {
-  marketPools: (chainId, token) => market.poolsOf(chainId, token),
+  marketPools: poolsOf,
   apiGet: async (url) => {
     notices.push(url);
     return { status: 200, body: '{}' };
@@ -374,7 +386,7 @@ const planner = new Trader(
   }),
   DEFAULT_CONTRACTS,
   [],
-  { marketPools: (chainId, token) => market.poolsOf(chainId, token) },
+  { marketPools: poolsOf },
 );
 const erc20 = (address: string) => new Contract(address, ['function balanceOf(address) view returns (uint256)'], provider);
 const results: string[] = [];

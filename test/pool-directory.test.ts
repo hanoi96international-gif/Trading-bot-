@@ -7,6 +7,7 @@ import { PoolFinder } from '../src/app/pool-finder.ts';
 import { RwaMarket } from '../src/app/rwa-market.ts';
 import type { AppPlatform } from '../src/app/device.ts';
 import { type FinderPool, rankPools } from '../src/pools.ts';
+import { mergedPools } from '../src/market-price.ts';
 import { venueName } from '../src/pool-numbers.ts';
 import { mergePools } from '../src/pool-sources.ts';
 import { keyOfListed } from './pool-directory-helpers.ts';
@@ -159,6 +160,27 @@ test('listing: an old directory still names the pools, their numbers come from D
   assert.equal(calls.filter((url) => url.includes('/pairs/ink/')).length, 1);
   assert.deepEqual(finder.state().pools.map((entry) => [entry.pair, entry.tvlUsd]), [['USDG/wSPYx', 50_000]]);
   assert.match(finder.state().sources.find((source) => source.source === 'dexscreener')!.error!, /alt/);
+});
+
+test('listing: a swap finds the pools DexScreener leaves out, waits for the first reading and does not ask in circles', async () => {
+  let down = true;
+  let now = Date.now();
+  const small = pool({ ...keyOfListed(), tokens: [USDG, WSPYX], symbols: ['USDG', 'wSPYx'], tvlUsd: 1_500 });
+  // (an old directory: which pools there are does not age)
+  const { platform, calls } = platformOf(() => (down ? answer('', 503) : answer(packDirectory({ at: now - 30 * 3_600_000, pools: [small, pool(), pool({ address: `0x${'9'.repeat(40)}`, tokens: [USDG, WQQQX] })], others: [], solana: [], tokens: [] }))));
+  const listing = new PoolListing(platform, () => now);
+  assert.deepEqual(await listing.poolsOf('57073', WSPYX), []);
+  assert.deepEqual(await listing.poolsOf('57073', WSPYX), []);
+  assert.equal(calls.length, 1, 'eine Minute lang nicht noch einmal');
+  down = false;
+  now += 61_000;
+  const found = await listing.poolsOf('57073', WSPYX.toUpperCase().replace('0X', '0x'));
+  assert.deepEqual(found.map((entry) => entry.address), [POOL, small.address]);
+  assert.deepEqual(await listing.poolsOf('1', WSPYX), []);
+  assert.equal(calls.length, 2);
+  // DexScreener's numbers win where it knows the pool
+  const merged = mergedPools([{ ...found[1]!, liquidityUsd: 9 }], found);
+  assert.deepEqual(merged.map((entry) => [entry.address, entry.liquidityUsd]), [[POOL, found[0]!.liquidityUsd], [small.address, 9]]);
 });
 
 test('listing: an older copy than the last one does not replace it', async () => {

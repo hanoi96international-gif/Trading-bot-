@@ -5,7 +5,7 @@ import { type TransactionReceipt, getAddress, isAddress, parseUnits } from 'ethe
 import qrcode from 'qrcode-generator';
 import LOGO from '../assets/logo.webp';
 import { CHAINS, SOLANA_RELAY_ID, chainInfo, chainLabel, explorerOf } from '../chains.ts';
-import { MarketPrices } from '../market-price.ts';
+import { MarketPrices, mergedPools } from '../market-price.ts';
 import { isStableSymbol, knownStables, knownTokens, knownWeth, poolStableIndex, setStablePrice } from '../prices.ts';
 import { isDollarToken } from '../pegs.ts';
 import { PegUi } from './peg-ui.ts';
@@ -560,7 +560,8 @@ export class AppUi {
               return response.status === 200 ? parseKyberV4Key(JSON.parse(response.body)) : undefined;
             }
           : undefined,
-        marketPools: market && ((chainId, token) => market.poolsOf(chainId, token)),
+        // (the app's own directory has the pools DexScreener leaves out because nobody traded there lately)
+        marketPools: async (chainId, token) => mergedPools(...(await Promise.all([market?.poolsOf(chainId, token) ?? [], hooks.poolListing.poolsOf(chainId, token)]))),
         apiGet: requester
           ? async (url) => {
               const response = await requester({ method: 'GET', url }, 30_000);

@@ -5,7 +5,7 @@
 // npm run check:wege (needs aggregator-api.kyberswap.com, api.paraswap.io and the chains' public nodes)
 import { Wallet, formatUnits } from 'ethers';
 import { KyberClient } from '../src/app/aggregator.ts';
-import type { ApiRequest } from '../src/app/device.ts';
+import type { ApiRequest, AppPlatform } from '../src/app/device.ts';
 import type { Engine } from '../src/app/engine.ts';
 import { DEFAULT_CONTRACTS, defaultSettings } from '../src/app/settings.ts';
 import { Trader } from '../src/app/trader.ts';
@@ -13,7 +13,8 @@ import { VeloraClient } from '../src/app/velora.ts';
 import { WalletHome, formatAmount } from '../src/app/wallet-home.ts';
 import { SendLock } from '../src/chain.ts';
 import { chainInfo, chainLabel } from '../src/chains.ts';
-import { marketPrices } from '../src/market-price.ts';
+import { MarketPrices, marketPrices, mergedPools } from '../src/market-price.ts';
+import { PoolListing } from '../src/app/pool-listing.ts';
 import { listedTokens } from '../src/token-list.ts';
 
 const DOLLARS = 100;
@@ -40,7 +41,11 @@ const wallet = new WalletHome({
     return { status: response.status, body: await response.text() };
   },
 });
-const trader = new Trader(wallet, DEFAULT_CONTRACTS, [new KyberClient(requester), new VeloraClient(requester)]);
+const pools = new MarketPrices((url) => requester({ method: 'GET', url }));
+const listing = new PoolListing({ storage: { get: () => undefined, set: () => undefined, remove: () => undefined }, request: requester } as unknown as AppPlatform);
+const trader = new Trader(wallet, DEFAULT_CONTRACTS, [new KyberClient(requester), new VeloraClient(requester)], {
+  marketPools: async (chainId, token) => mergedPools(...(await Promise.all([pools.poolsOf(chainId, token), listing.poolsOf(chainId, token)]))),
+});
 let failed = 0;
 await Promise.all(chains.map(async (chainId) => {
   const amount = AMOUNT[chainInfo(chainId)?.gasSymbol ?? 'ETH'] ?? '0.05';
