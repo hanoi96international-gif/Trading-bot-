@@ -186,7 +186,7 @@ import type { PoolLookup } from './pool-lookup.ts';
 import type { PoolListing } from './pool-listing.ts';
 import type { UnmanagedPool } from '../pool-directory.ts';
 import { unmanagedBox } from './unmanaged-ui.ts';
-import { fundWords, isStranger, strangers, trustedToken } from '../fund-tokens.ts';
+import { famousName, fundWords, isStranger, strangers, trustedToken } from '../fund-tokens.ts';
 import { RangeReader, depthReadable } from './range-reader.ts';
 import { LIVE_FRESH_MS, LIVE_SOLANA, LiveTradingReader } from './live-trading.ts';
 import type { RwaMarket, RwaMarketState } from './rwa-market.ts';
@@ -1214,7 +1214,7 @@ export class AppUi {
     const dollars = (chainId: string) =>
       chainId === SOLANA_RELAY_ID
         ? (solana ?? []).reduce((sum, choice) => sum + (choice.stable ? (choice.usd ?? 0) : 0), 0)
-        : (this.balances?.tokens ?? []).reduce((sum, held) => sum + (held.chainId === chainId && held.address && isStableSymbol(held.symbol) ? (held.usd ?? 0) : 0), 0);
+        : (this.balances?.tokens ?? []).reduce((sum, held) => sum + (held.chainId === chainId && held.address && isStableSymbol(held.symbol) && !this.imitates(chainId, held.address, held.symbol) ? (held.usd ?? 0) : 0), 0);
     const place = planPlace(usable, dollars);
     if (!place) {
       this.toast(places.length ? `${token.symbol} handelt nur auf Solana: Dafür braucht die App eine Solana-Wallet (Übersicht → Solana).` : `${token.symbol} hat keinen Pool, in dem ein Sparplan kaufen könnte.`, true);
@@ -6792,6 +6792,11 @@ export class AppUi {
     return this.hooks.settings.running && !this.bots.halted;
   }
 
+  /** A token that only bears the name of a known coin; on a test chain nothing does (its tokens are in no list). */
+  private imitates(chainId: string, address: string, symbol: string): boolean {
+    return this.hooks.contracts.wrappedGas === undefined && isStranger(chainId, address, symbol);
+  }
+
   /** Closes a position into its other token for the stablecoin watch; why it cannot, or undefined. */
   private exitInto(position: PegPosition, reason: string): string | undefined {
     try {
@@ -6816,8 +6821,11 @@ export class AppUi {
       return holding;
     };
     const add = (chainId: string, tokens: readonly { address: string; symbol: string }[], position: Omit<PegPosition, 'other'>) => {
+      const fakes = tokens.map(({ address, symbol }) => (position.solana ? famousName(symbol) && this.solanaView.positions.uncheckedOf([address]).length > 0 : this.imitates(chainId, address, symbol)));
       tokens.forEach((token, i) => {
-        if (isDollarToken(token.symbol)) at(chainId, token.address, token.symbol).positions.push({ ...position, other: tokens[1 - i]! });
+        if (!isDollarToken(token.symbol) || fakes[i]) return;
+        const other = tokens[1 - i]!;
+        at(chainId, token.address, token.symbol).positions.push({ ...position, other: { ...other, ...(fakes[1 - i] ? { doubt: uncheckedText([other.symbol], position.solana) } : {}) } });
       });
     };
     for (const slot of this.engine?.status().slots ?? []) {
@@ -6833,13 +6841,13 @@ export class AppUi {
       add(SOLANA_CHAIN_ID, [view.tokenA, view.tokenB].map((token) => ({ address: token.mint, symbol: token.symbol })), { id: slot.id, solana: true, label: positions.label(slot) });
     }
     for (const token of this.balances?.tokens ?? []) {
-      if (token.address && (token.usd ?? 0) >= PEG_MIN_USD && isDollarToken(token.symbol)) at(token.chainId, token.address, token.symbol).places.push('Wallet');
+      if (token.address && (token.usd ?? 0) >= PEG_MIN_USD && isDollarToken(token.symbol) && !this.imitates(token.chainId, token.address, token.symbol)) at(token.chainId, token.address, token.symbol).places.push('Wallet');
     }
     for (const holding of this.solanaView.holdings()) {
       if ((holding.usd ?? 0) >= PEG_MIN_USD && isDollarToken(holding.symbol) && holding.verified) at(SOLANA_CHAIN_ID, holding.mint, holding.symbol).places.push('Solana-Wallet');
     }
     for (const { vault, usd } of this.vaultView.holdings()) {
-      if ((usd ?? 0) >= PEG_MIN_USD && isDollarToken(vault.assetSymbol)) at(vault.chainId, vault.asset, vault.assetSymbol).places.push(`Vault ${vault.name}`);
+      if ((usd ?? 0) >= PEG_MIN_USD && isDollarToken(vault.assetSymbol) && !this.imitates(vault.chainId, vault.asset, vault.assetSymbol)) at(vault.chainId, vault.asset, vault.assetSymbol).places.push(`Vault ${vault.name}`);
     }
     return [...found.values()];
   }
@@ -6893,8 +6901,7 @@ export class AppUi {
       ];
       // the pair's dollar token: one of the chain's main ones, else a known smaller one (USDe, GHO, crvUSD …)
       // (never one that only bears the name: the protection would sell the other token for it)
-      const testChain = this.hooks.contracts.wrappedGas !== undefined;
-      const smaller = tokens.findIndex((token) => isDollarToken(token.symbol) && (testChain || !isStranger(slot.chainId, token.address, token.symbol)));
+      const smaller = tokens.findIndex((token) => isDollarToken(token.symbol) && !this.imitates(slot.chainId, token.address, token.symbol));
       const stable = poolStableIndex(slot.chainId, tokens) ?? (smaller >= 0 ? smaller : undefined);
       const dollar = knownStables(slot.chainId)[0];
       out.push({
@@ -7504,7 +7511,8 @@ export class AppUi {
     for (const token of this.balances?.tokens ?? []) {
       if (token.chainId !== chainId || !token.address || token.amount <= 0n) continue;
       const address = getAddress(token.address);
-      if (!tokens.has(address)) tokens.set(address, token.symbol);
+      // (a "USDC" somebody sent to the wallet is nothing to be paid out in)
+      if (!tokens.has(address) && !this.imitates(chainId, address, token.symbol)) tokens.set(address, token.symbol);
     }
     return [...tokens].map(([address, symbol]) => ({ address, symbol }));
   }
@@ -7536,6 +7544,7 @@ export class AppUi {
     const add = (value: string, symbol: string) => {
       if (!choices.some((choice) => choice.value.toLowerCase() === value.toLowerCase())) choices.push({ value, symbol });
     };
+    const fake = ({ value, symbol }: TokenChoice) => value !== 'native' && this.imitates(chainId, value, symbol);
     for (const token of pair) add(token.value, token.symbol);
     add('native', gas);
     for (const token of this.payoutTokens(chainId)) add(token.address, token.symbol);
@@ -7545,7 +7554,8 @@ export class AppUi {
       h('option', { value: 'keep' }, options.kind === 'claim' ? 'Wie sie kommen (kein Tausch)' : `Beide Token behalten (${view.token0} und ${view.token1})`),
     );
     for (const choice of choices) {
-      select.appendChild(h('option', { value: choice.value }, choice.value === 'native' ? `Alles in ${gas} (Gas-Coin)` : `Alles in ${choice.symbol}`));
+      const name = fake(choice) ? `${choice.symbol} (unbekannt, ${shortAddress(choice.value)})` : choice.symbol;
+      select.appendChild(h('option', { value: choice.value }, choice.value === 'native' ? `Alles in ${gas} (Gas-Coin)` : `Alles in ${name}`));
     }
     select.appendChild(h('option', { value: 'custom' }, 'Anderen Token wählen …'));
     const stable = poolStableIndex(chainId, pair.map((token) => ({ address: token.value, symbol: token.symbol })));
@@ -7554,10 +7564,14 @@ export class AppUi {
     const reward = view.rewardSymbol ?? (view.staked ? 'AERO' : undefined);
     const rewardText = reward && (view.staked || view.positionRewards) ? ` und die ${reward}` : '';
     const note = h('p', { class: 'small muted payout-note' });
+    const doubt = h('p', { class: 'small warning payout-doubt' });
     const describe = () => {
       const value = select.value;
       const index = pair.findIndex((token) => token.value === value);
-      const symbol = choices.find((choice) => choice.value === value)?.symbol ?? '';
+      const chosen = choices.find((choice) => choice.value === value);
+      const symbol = chosen?.symbol ?? '';
+      doubt.hidden = !(chosen && fake(chosen));
+      doubt.textContent = doubt.hidden ? '' : `⚠ ${uncheckedText([symbol], false)} Vergleiche vorher die Adresse: ${value}`;
       if (value === 'keep') {
         note.textContent =
           options.kind === 'claim'
@@ -7595,7 +7609,7 @@ export class AppUi {
     });
     describe();
     return {
-      element: h('div', { class: 'payout-target' }, h('label', { class: 'field' }, h('span', {}, 'Auszahlen als'), select), note),
+      element: h('div', { class: 'payout-target' }, h('label', { class: 'field' }, h('span', {}, 'Auszahlen als'), select), note, doubt),
       target: () => {
         const value = select.value;
         if (value === 'keep' || value === 'custom') return {};
@@ -8183,6 +8197,8 @@ export class AppUi {
     if (!view) return undefined;
     const volatility = this.volatilities();
     if (!volatility) return undefined;
+    // (a "BTC" that only bears the name does not move like Bitcoin)
+    if (view.tokenAddresses?.some((address, index) => this.imitates(slot.chainId, address, index ? view.token1 : view.token0))) return undefined;
     const sigma = await volatility.of(view.token0, view.token1).catch(() => undefined);
     if (sigma === undefined) return undefined;
     // as the bot reckons at a rebalance (Rebalancer.chooseAutoPercent)

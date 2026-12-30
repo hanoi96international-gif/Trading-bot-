@@ -47,7 +47,9 @@ export class PegUi {
               'div',
               { class: 'peg-position' },
               h('span', { class: 'small' }, position.label),
-              h('button', { type: 'button', class: 'small-button', onclick: () => this.exitDialog(view, position) }, `Auflösen in ${position.other.symbol}`),
+              position.other.doubt
+                ? h('span', { class: 'small warning' }, `${position.other.doubt} „Auflösen“ auf der Karte der Position geht auch ohne Tausch.`)
+                : h('button', { type: 'button', class: 'small-button', onclick: () => this.exitDialog(view, position) }, `Auflösen in ${position.other.symbol}`),
             ),
           ),
           h('button', { type: 'button', class: 'link small', onclick: () => this.hooks.watch.dismiss(view.key) }, 'Verstanden, erst wieder melden, wenn es schlimmer wird'),

@@ -14,8 +14,8 @@ export interface PegPosition {
   solana: boolean;
   /** "WETH/USDC #12 (Base)" */
   label: string;
-  /** Its other token: what the exit swaps into. */
-  other: { address: string; symbol: string };
+  /** Its other token: what the exit swaps into. `doubt`: it may only bear the name of a coin (why); nothing is swapped into it then. */
+  other: { address: string; symbol: string; doubt?: string };
 }
 
 /** A dollar token the wallet has something in. */
@@ -205,6 +205,12 @@ export class PegWatch {
   /** Closes a position of a token in trouble, unless its other token is in trouble as well. */
   private close(holding: PegHolding, position: PegPosition, why: string): void {
     if (this.closing.has(position.id)) return;
+    if (position.other.doubt) {
+      this.closing.add(position.id);
+      this.hooks.log('warnung', `Stablecoin-Wächter: ${position.label} bleibt. ${position.other.doubt} Bitte selbst entscheiden.`);
+      this.hooks.notify('Stablecoin-Wächter', `${position.label}: ${why}. Die App löst sie nicht von selbst auf: ${position.other.doubt} „Auflösen“ auf der Karte der Position geht auch ohne Tausch.`);
+      return;
+    }
     const other = this.states.get(keyOf({ chainId: holding.chainId, address: position.other.address }));
     if (other?.told !== undefined || (other?.lows ?? 0) > 0) {
       this.closing.add(position.id);

@@ -54,6 +54,7 @@ import { type Config, ConfigError } from './config.ts';
 import { AUTO_RANGE_WIDTHS, bestNetRange, earningApr, learnSwapShare, netRange, rebalanceCosts } from './range-economics.ts';
 import { AlgebraFarming, type IncentiveKey, claimTokens, feesToVoters } from './algebra-farming.ts';
 import { type DexAdapter, UNISWAP_V3_ADAPTER, dexAdapter, factoryOf } from './dex-adapter.ts';
+import { isStranger } from './fund-tokens.ts';
 import { FEE_POOL_KEY, PERMIT2, dexContracts, dexInfo, farmingDex } from './dexes.ts';
 import { convertEarnings, observe, paidIn, takenOut } from './earnings.ts';
 import {
@@ -5164,7 +5165,9 @@ export class Rebalancer {
    */
   private async chooseAutoPercent(rb: RebalanceState, meta: PoolMeta, pool: PoolView): Promise<number | undefined> {
     try {
-      const sigma = this.volatility ? await this.volatility(meta.token0.symbol, meta.token1.symbol) : undefined;
+      // the volatility goes by the names: a token that only bears a coin's name does not move like it
+      const named = this.cfg.testChain || this.wrappedGas || ![meta.token0, meta.token1].some((token) => isStranger(this.chain.chainId.toString(), token.address, token.symbol));
+      const sigma = this.volatility && named ? await this.volatility(meta.token0.symbol, meta.token1.symbol) : undefined;
       if (sigma === undefined || !this.oracle) {
         this.out.log('Range automatisch: die Schwankung des Paars ist nicht bekannt, ich nehme die Breite vom Start.');
         return undefined;

@@ -75,8 +75,8 @@ function setup() {
   const clock = { now: T0 };
   const prices: Record<string, number | undefined> = { '0xusdc': 1, '0xusdt': 1 };
   const seen = { notes: [] as string[], exits: [] as string[], pegs: {} as Record<string, number | undefined>, log: [] as string[] };
-  const options = { may: true, refuse: undefined as string | undefined, held: true };
-  const position = (id: string, label: string, other: [string, string]) => ({ id, solana: false, label, other: { address: other[0], symbol: other[1] } });
+  const options = { may: true, refuse: undefined as string | undefined, held: true, doubt: undefined as string | undefined };
+  const position = (id: string, label: string, other: [string, string]) => ({ id, solana: false, label, other: { address: other[0], symbol: other[1], ...(options.doubt ? { doubt: options.doubt } : {}) } });
   const make = () =>
     new PegWatch({
       storage: { get: (key) => map.get(key), set: (key, value) => void map.set(key, value), remove: (key) => void map.delete(key) },
@@ -179,6 +179,19 @@ test('Wächter: löst auf Wunsch auf, in den anderen Token; nicht ohne Erlaubnis
   for (let i = 0; i < 4; i++) await both.look(second);
   assert.deepEqual(both.seen.exits, ['a → WETH (Stablecoin-Wächter: USDC bei 0,90 $)']);
   assert.ok(both.seen.notes.some((note) => /USDC\/USDT #2: Beide Token sind unter 1 \$/.test(note)));
+});
+
+test('Wächter: tauscht nichts in einen Token, der nur so heißt wie ein bekannter; einmal gesagt, der Nutzer entscheidet', async () => {
+  const { make, prices, seen, look, options } = setup();
+  options.doubt = 'WETH steht in keiner Token-Liste der App: Fälschungen tragen oft den Namen eines bekannten Coins.';
+  const watch = make();
+  watch.change({ on: true, warnPercent: 1, exitPercent: 5 });
+  await watch.run(true);
+  prices['0xusdc'] = 0.9;
+  for (let i = 0; i < 6; i++) await look(watch);
+  assert.deepEqual(seen.exits, []);
+  const said = seen.notes.filter((note) => /WETH\/USDC #1: USDC bei 0,90 \$\. Die App löst sie nicht von selbst auf: WETH steht in keiner Token-Liste/.test(note));
+  assert.equal(said.length, 1);
 });
 
 test('Wächter: aus heißt aus, und eine Quelle ohne Antwort ändert nichts', async () => {

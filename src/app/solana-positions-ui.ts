@@ -894,12 +894,22 @@ export class SolanaPositionsView {
 
   /** Closes the position: both tokens stay, or one is swapped into the other. */
   private exitDialog(view: SolanaPositionView): void {
+    // a token Jupiter has not checked may only bear the name: said at the choice, and once more when it is chosen
+    const unchecked = new Set(this.hooks.positions.uncheckedOf([view.tokenA.mint, view.tokenB.mint]).map((index) => [view.tokenA, view.tokenB][index]!));
+    const all = (token: SolanaPositionView['tokenA']) => h('option', { value: token.mint }, `Alles in ${token.symbol}${unchecked.has(token) ? ` (nicht geprüft, ${shortAddress(token.mint)})` : ''}`);
+    const doubt = h('p', { class: 'small warning payout-doubt' });
+    doubt.hidden = true;
+    const describe = () => {
+      const token = [...unchecked].find(({ mint }) => mint === payout.value);
+      doubt.hidden = !token;
+      doubt.textContent = token ? `⚠ ${uncheckedText([token.symbol], true)} Vergleiche vorher die Adresse: ${token.mint}` : '';
+    };
     const payout = h(
       'select',
-      { 'aria-label': 'Auszahlen als' },
+      { 'aria-label': 'Auszahlen als', onchange: describe },
       h('option', { value: '' }, `Beide Token (${view.tokenA.symbol} und ${view.tokenB.symbol})`),
-      h('option', { value: view.tokenA.mint }, `Alles in ${view.tokenA.symbol}`),
-      h('option', { value: view.tokenB.mint }, `Alles in ${view.tokenB.symbol}`),
+      all(view.tokenA),
+      all(view.tokenB),
       // a pair without a dollar token: both go into USDC
       SOLANA_DOLLARS.has(view.tokenA.mint) || SOLANA_DOLLARS.has(view.tokenB.mint) ? null : h('option', { value: SOLANA_USDC }, 'Alles in USDC (zwei Tausche)'),
     );
@@ -908,6 +918,7 @@ export class SolanaPositionsView {
       [
         h('p', {}, 'Alles abziehen, Gebühren und Rewards abholen und die Position schließen. Die Token und die Miete der Position kommen ins Wallet.'),
         h('label', { class: 'field' }, h('span', {}, 'Auszahlen als'), payout),
+        doubt,
         h('p', { class: 'small muted' }, 'Getauscht wird über das beste Angebot von Jupiter, Raydium und Relay; läge es mehr als 5 % unter dem Marktkurs, bleibt der Token im Wallet.'),
       ],
       'Auflösen',

@@ -1626,12 +1626,13 @@ console.log('\n=== O: Range automatisch: ruhiges Paar eng, wildes Paar breit, oh
   const stateO = join(WORK, 'o.json');
   const lines: string[] = [];
   let sigma: number | undefined = 0.05;
+  let asked = 0;
   const bot = await inProcessBot(
     'O',
     botO.privateKey,
     { ZUSTAND_DATEI: stateO, POSITION_ID: id.toString(), STAKEN: 'nein', RANGE_BREITE_PROZENT: 'auto' },
     lines,
-    { volatility: async () => sigma },
+    { volatility: async () => (asked++, sigma) },
   );
   const sign = (text: string) => Number(text.replace('−', '-').replace(/\./g, '').replace(',', '.'));
   /** The width the bot chose at the rebalance and the net APR it listed for each candidate. */
@@ -1674,6 +1675,14 @@ console.log('\n=== O: Range automatisch: ruhiges Paar eng, wildes Paar breit, oh
   const unknown = await rebalanceOut();
   assert.ok(lines.slice(unknown.from).some((l) => l.includes('Schwankung des Paars ist nicht bekannt')), 'ohne Schwankung: Hinweis');
   assert.ok(widthOf(unknown.position) <= 200, `Breite vom Start (±1 %: ${widthOf(unknown.position)} Ticks)`);
+
+  // tokens that only bear the names (in no list of the app): the candles of the real coins say nothing about them
+  sigma = 0.05;
+  (bot as unknown as { cfg: { testChain?: boolean } }).cfg.testChain = undefined;
+  const before = asked;
+  const named = await rebalanceOut();
+  assert.equal(asked, before, 'die Schwankung des echten Coins wird nicht gefragt');
+  assert.ok(lines.slice(named.from).some((l) => l.includes('Schwankung des Paars ist nicht bekannt')), 'Nachahmer: Hinweis');
   await (await d.poolTape.setFeeRate(poolAddress, 0, 0)).wait();
   ok(`O: Range automatisch: ruhig ±${first.chosen} %, wild ±${second.chosen} %, ohne Schwankung die Breite vom Start`);
 }
