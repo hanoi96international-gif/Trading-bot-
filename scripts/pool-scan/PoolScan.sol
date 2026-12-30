@@ -155,9 +155,14 @@ contract PoolScanV4 {
                 mstore(32, 6)
                 at := keccak256(0, 64)
                 let liquidity := and(managerSlot(add(at, 3)), 0xffffffffffffffffffffffffffffffff)
-                if iszero(liquidity) { leave }
                 let slot0 := managerSlot(at)
-                if iszero(enough(and(slot0, 0xffffffffffffffffffffffffffffffffffffffff), liquidity, leastA, leastB)) { leave }
+                switch or(iszero(leastA), iszero(leastB))
+                // two known tokens: the money may lie beside the price (USDG/QQQ: 37,000 $, next to nothing at the price)
+                case 0 { if iszero(and(slot0, 0xffffffffffffffffffffffffffffffffffffffff)) { leave } }
+                default {
+                    if iszero(liquidity) { leave }
+                    if iszero(enough(and(slot0, 0xffffffffffffffffffffffffffffffffffffffff), liquidity, leastA, leastB)) { leave }
+                }
                 mstore(add(out, 32), b)
                 mstore(add(out, 64), hook)
                 mstore(add(out, 96), slot0)
