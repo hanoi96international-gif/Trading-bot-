@@ -979,6 +979,11 @@ export class BotRunner {
       state.failures = 0;
       state.retryAt = undefined;
       state.lastError = undefined;
+      // "Keine Verbindung (seit …)" of the time before it was off says nothing about now
+      if (state.offlineSince !== undefined) state.note = undefined;
+      state.offlineSince = undefined;
+      state.offlineTries = undefined;
+      state.offlineTold = undefined;
     } else state.pending = undefined;
     this.saveState(id, state);
     this.hooks.saveSettings();
@@ -1257,7 +1262,10 @@ export class BotRunner {
         this.tellOnce(bot, state, error.message, now);
         this.online(bot, state);
       } else if (await this.noConnection(bot, error)) this.offline(bot, state, error, now);
-      else this.failed(bot, state, error, now);
+      else {
+        this.online(bot, state);
+        this.failed(bot, state, error, now);
+      }
     }
     this.saveState(bot.id, state);
   }
@@ -7932,7 +7940,8 @@ export class BotRunner {
     const text = errorText(error);
     state.offlineSince ??= now;
     state.offlineTries = (state.offlineTries ?? 0) + 1;
-    state.lastError = text;
+    // (a real failure before keeps its own text: "Fehler 2 von 5" must not name the silent service)
+    if (state.failures === 0) state.lastError = text;
     state.retryAt = now + OFFLINE_RETRY_MS[Math.min(state.offlineTries, OFFLINE_RETRY_MS.length) - 1]!;
     state.note = `Keine Verbindung (seit ${pointText(state.offlineSince, now)}): ${text} Nächster Versuch ${whenText(state.retryAt, now)}.`;
     if (state.offlineTries === 1) this.log(bot, 'info', `keine Antwort aus dem Netz: ${text} Nächster Versuch ${whenText(state.retryAt, now)}.`);

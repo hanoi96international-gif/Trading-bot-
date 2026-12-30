@@ -35,6 +35,7 @@ import {
   defaultRemindHours,
   remindHoursOf,
   botSummary,
+  isFailing,
   stillHolds,
   dollarText,
   everyText,
@@ -397,7 +398,8 @@ export class BotsView {
     const now = Date.now();
     if (state.done) return { text: state.note ?? 'Erledigt.', tone: '' };
     if (state.pending) return { text: 'Wartet auf deine Bestätigung', tone: 'busy' };
-    if (state.failures > 0 && state.lastError) return { text: `Fehler ${state.failures} von 5: ${state.lastError}`, tone: 'warn' };
+    if (isFailing(state)) return { text: `Fehler ${state.failures} von 5: ${state.lastError}`, tone: 'warn' };
+    if (bot.enabled && state.offlineSince !== undefined) return { text: `Keine Verbindung (seit ${pointText(state.offlineSince, now)})`, tone: 'warn' };
     if (!bot.enabled || bot.mode === 'test') {
       const holds = stillHolds(state);
       if (holds) return { text: `${bot.enabled ? 'Testmodus' : 'Aus'}, hält aber noch ${holds}`, tone: 'warn' };
@@ -683,7 +685,7 @@ export class BotsView {
       h('span', { class: 'bots-note-text' }, h('span', { class: 'bots-label' }, state.done ? 'Erledigt' : 'Stand'), standText),
     );
     const error =
-      state.failures > 0 && state.lastError
+      isFailing(state)
         ? h(
             'p',
             { class: 'error small bots-error' },
@@ -748,7 +750,7 @@ export class BotsView {
                 .checkNow(bot.id)
                 .then(() => {
                   const after = runner.state(bot.id);
-                  this.hooks.toast(after.lastError && after.failures ? after.lastError : (after.note ?? 'Geprüft.'), Boolean(after.lastError && after.failures));
+                  this.hooks.toast(isFailing(after) ? after.lastError! : (after.note ?? 'Geprüft.'), isFailing(after));
                 })
                 .catch((caught: unknown) => this.hooks.toast((caught as Error).message, true));
             },

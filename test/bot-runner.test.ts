@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { AbiCoder, Wallet, formatUnits, parseUnits, verifyTypedData } from 'ethers';
 import { AGENT_TYPES, L1_DOMAIN, actionHash } from '../src/hypercore.ts';
-import { type BotSettings, type BotState, type CarryBot, type DcaBot, type GuardBot, type OrderBot, type PortfolioBot, type SwitchBot, type TraderBot, NATIVE, checkBot, emptyState, traderCapital } from '../src/bots.ts';
+import { type BotSettings, type BotState, type CarryBot, type DcaBot, type GuardBot, type OrderBot, type PortfolioBot, type SwitchBot, type TraderBot, NATIVE, checkBot, emptyState, isFailing, traderCapital } from '../src/bots.ts';
 import { NoConnectionError } from '../src/no-connection.ts';
 import type { LiveTrading } from '../src/pool-check.ts';
 import { type YieldPool, finderPools } from '../src/pools.ts';
@@ -1776,6 +1776,38 @@ test('bot runner: a service that does not answer while the chain does never swit
     const service = id === 'bot-harvest-1' ? 'Merkl' : 'Hyperliquid';
     assert.match(state.note!, new RegExp(`^Keine Verbindung \\(seit \\d\\d:\\d\\d\\): ${service} antwortet nicht \\(Zeitüberschreitung\\)`), id);
   }
+});
+
+test('bot runner: a silent service after a real failure keeps the text of that failure, and the card does not count it', async () => {
+  const world = makeWorld([{ ...dca(), id: 'bot-harvest-1', kind: 'harvest', chains: ['42161'], minUsd: 5, target: 'stable', everyHours: 24 } as BotSettings]);
+  const state = () => world.runner.state('bot-harvest-1');
+  world.merkl.set('42161', { status: 400, body: '' });
+  await world.runner.checkNow('bot-harvest-1');
+  assert.equal(state().failures, 1);
+  assert.equal(isFailing(state()), true);
+  world.silent = true;
+  now += 10 * 60_000;
+  await world.runner.checkNow('bot-harvest-1');
+  assert.equal(state().failures, 1);
+  assert.equal(isFailing(state()), false);
+  assert.match(state().note!, /^Keine Verbindung/);
+  assert.match(state().lastError!, /HTTP 400/);
+  // off for weeks and on again: the old "seit …" is gone
+  world.runner.setEnabled('bot-harvest-1', false);
+  now += 21 * 86_400_000;
+  world.runner.setEnabled('bot-harvest-1', true);
+  assert.equal(state().offlineSince, undefined);
+  assert.equal(state().note, undefined);
+  await world.runner.checkNow('bot-harvest-1'); // (silent)
+  assert.match(state().note!, /^Keine Verbindung/);
+  assert.equal(state().failures, 0);
+  // it answers again, with a refusal: a failure like before, and the connection is back
+  world.silent = false;
+  now += 10 * 60_000;
+  await world.runner.checkNow('bot-harvest-1');
+  assert.equal(state().failures, 1);
+  assert.equal(state().offlineSince, undefined);
+  assert.equal(isFailing(state()), true);
 });
 
 test('bot runner: a harvest bot goes on with the other chains when Merkl fails for one; all of them without an answer is no failure', async () => {

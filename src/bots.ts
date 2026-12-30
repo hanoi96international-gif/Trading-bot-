@@ -956,6 +956,11 @@ export interface ParkedVault {
   earnedUsd?: number;
 }
 
+/** The bot's last looks failed; not while a service or the network is silent, that is no failure ("Keine Verbindung"). */
+export function isFailing(state: BotState): boolean {
+  return state.failures > 0 && Boolean(state.lastError) && state.offlineSince === undefined;
+}
+
 /**
  * Real money a bot still has at work, in words ("einen offenen Trade (120 $)"): said where a bot is switched off or only
  * tests, because then nobody looks after it (no stop, no target, no better vault).
