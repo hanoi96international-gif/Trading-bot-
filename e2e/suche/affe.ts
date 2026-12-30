@@ -63,6 +63,8 @@ export async function walk(ctx: Suche, seed: number, ms: number, label: string, 
         const top = document.querySelector('.scanner') ?? [...document.querySelectorAll('.overlay')].at(-1);
         const root = top ?? document.body;
         const out: any[] = [];
+        // the marks of the last step go first: the page behind a window kept its own, and every tap went there, onto the cover
+        document.querySelectorAll('[data-affe]').forEach((node: any) => delete node.dataset.affe);
         [...root.querySelectorAll('button, summary, input, select, textarea, a, [role=tab], label.switch')].forEach((node: any) => {
           if (!node.offsetParent && getComputedStyle(node).position !== 'fixed') return;
           const box = node.getBoundingClientRect();
@@ -102,7 +104,10 @@ export async function walk(ctx: Suche, seed: number, ms: number, label: string, 
     } catch (error) {
       // redrawn or covered: the next one
       const lines = String((error as Error).message).split('\n').map((line) => line.trim());
-      const why = (lines.find((line) => /intercepts pointer events|not visible|not enabled|outside of the viewport|not stable|detached/.test(line)) ?? lines.at(-1) ?? '').replace(/^- /, '').slice(0, 120);
+      const why = (lines.find((line) => /intercepts pointer events|not visible|not enabled|outside of the viewport|not stable|detached/.test(line)) ?? lines.at(-1) ?? '')
+        .replace(/\u001b\[\d+m/g, '')
+        .replace(/^[\s-]+/, '')
+        .slice(0, 120);
       missed.set(`${t.tag} ${why}`, (missed.get(`${t.tag} ${why}`) ?? 0) + 1);
     }
     await page.waitForTimeout(60 + next() * 240);
@@ -136,6 +141,8 @@ export async function walk(ctx: Suche, seed: number, ms: number, label: string, 
         await note('weder Reiter noch Fenster zu sehen');
     }
   }
+  // (said as a finding: from 2.0.1 to 2.3.0 most taps went nowhere, and every walk looked fine)
+  if (landed * 2 < count) await note(`nur ${landed} von ${count} Klicks kamen an: Der Lauf sagt nichts aus`);
   const reasons = [...missed].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([why, times]) => `${times}× ${why}`);
   say(`[${label}/${seed}] ${count} Schritte, davon ${landed} angekommen, ${found.size} Funde${reasons.length ? `\n      Daneben: ${reasons.join(' | ')}` : ''}`);
   if (process.env.WEG) say(`      Weg: ${steps.join(' → ')}`);
