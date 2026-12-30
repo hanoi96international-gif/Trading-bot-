@@ -1,5 +1,5 @@
 // After the app test: every page it kept (SCREENSHOTS/*.html) once more on narrow phones. Nothing may lie outside the
-// screen, no writing may be too pale to read. (The app test itself runs at 390 points: until 2.0.0 nobody noticed that
+// screen, no writing may be too pale to read, no number cut off by "…", no word torn in two. (The app test itself runs at 390 points: until 2.0.0 nobody noticed that
 // the star of a pool lay outside its card on a phone with 360.) Run by `npm run test:app`.
 import { readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -8,7 +8,7 @@ import { join } from 'node:path';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const ROOT = join(import.meta.dirname, '..');
 const DIR = process.env.SCREENSHOTS ?? join(ROOT, 'dist', 'screenshots');
-const WIDTHS = [344, 360, 412];
+const WIDTHS = [344, 360, 375, 390, 412];
 const css = readFileSync(join(ROOT, 'web', 'style.css'), 'utf8');
 const files = readdirSync(DIR).filter((file) => file.endsWith('.html'));
 if (!files.length) throw new Error(`${DIR} enthält keine Seiten: zuerst e2e/app-test.ts`);
@@ -53,6 +53,8 @@ function look() {
       for (let at = node.parentElement; at; at = at.parentElement) scrolls ||= getComputedStyle(at).overflowX !== 'visible' && at !== document.body && at !== document.documentElement;
       if (!scrolls) found.push(`ragt über den Rand: ${name}`);
     }
+    // a number cut off by "…" is no number any more ("16,6 Mi…"); names may be shortened
+    if (style.overflowX !== 'visible' && style.textOverflow === 'ellipsis' && node.scrollWidth > node.clientWidth + 1 && /\d/.test(text) && !/\p{L}{4,}/u.test(text)) found.push(`Zahl abgeschnitten: ${name}`);
     const writes = [...node.childNodes].some((child) => child.nodeType === 3 && child.textContent.trim());
     if (!writes || style.webkitBackgroundClip === 'text' || node.closest(':disabled, .disabled')) continue;
     let seen = 1;
@@ -63,6 +65,18 @@ function look() {
     const size = parseFloat(style.fontSize);
     const ratio = (high + 0.05) / (low + 0.05);
     if (seen === 1 && ratio < (size >= 18.66 || (size >= 14 && Number(style.fontWeight) >= 700) ? 3 : 4.45)) found.push(`zu blass (${ratio.toFixed(1)} zu 1): ${name}`);
+  }
+  // a word on two lines without a hyphen (addresses and the like may break)
+  const words = document.createTreeWalker(document.querySelector('.dialog') ?? document.body, NodeFilter.SHOW_TEXT);
+  for (let node = words.nextNode(); node; node = words.nextNode()) {
+    const parent = node.parentElement;
+    if (!parent || !shown(parent) || parent.closest('script, style, svg, textarea, .mono, .address')) continue;
+    for (const match of node.textContent.matchAll(/(?<![\p{L}\d./:_-])\p{L}{4,24}(?![\p{L}\d./:_-])/gu)) {
+      const range = document.createRange();
+      range.setStart(node, match.index);
+      range.setEnd(node, match.index + match[0].length);
+      if (new Set([...range.getClientRects()].filter((box) => box.width).map((box) => Math.round(box.top))).size > 1) found.push(`Wort zerrissen: ${match[0]} in „${node.textContent.trim().slice(0, 60)}“`);
+    }
   }
   return found;
 }

@@ -126,6 +126,7 @@ import {
 } from './dom.ts';
 import { shownStatus } from './dollar-view.ts';
 import { later, stages } from './stages.ts';
+import { showOut } from './swap-boxes.ts';
 import { type Engine, type EngineStatus, type FoundPosition, type LogBuffer, type LogEntry, type PositionPayout, type SlotStatus, isGone } from './engine.ts';
 import { ZAP_MAX_LOSS_PERCENT, ZapQueue } from './zap.ts';
 import { countedBefore, dollars, emptiedWarning, isOffMarket, marketGap, offMarketWarning, poolLook } from '../pool-health.ts';
@@ -4493,8 +4494,7 @@ export class AppUi {
     const requestKey = () => JSON.stringify([from.value, targetAddress() ?? 'native', amountInput.value.trim(), slippage.value]);
     const resetQuote = (text = '0') => {
       plan = undefined;
-      out.textContent = text;
-      out.classList.remove('quoted', 'long', 'longer');
+      showOut(out, text, false);
       outUsd.textContent = '';
       clear(route);
     };
@@ -4502,10 +4502,7 @@ export class AppUi {
       h('div', { class: 'swap-route-row' }, h('span', { class: 'muted' }, label), h('span', {}, ...value));
     const showPlan = (found: SwapPlan) => {
       const decimalsOut = found.tokenOut.decimals;
-      out.textContent = formatAmount(found.quoteOut, decimalsOut);
-      out.classList.add('quoted');
-      out.classList.toggle('long', out.textContent.length > 8 && out.textContent.length <= 12);
-      out.classList.toggle('longer', out.textContent.length > 12);
+      showOut(out, formatAmount(found.quoteOut, decimalsOut), true);
       // both sides in dollars from the same prices, and what the swap costs in value (fees, price impact)
       const valueIn = swapDollars(found.amountIn, found.tokenIn.decimals, found.usdIn);
       const valueOut = swapDollars(found.quoteOut, decimalsOut, found.usdOut);

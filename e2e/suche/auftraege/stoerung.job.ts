@@ -1,8 +1,9 @@
 import { rng, walk } from '../affe.ts';
-import { type Suche, chaos } from '../haken.ts';
+import type { Suche } from '../haken.ts';
 const seed = Number(process.env.SEED ?? 1);
 // a third of all answers late, cut, empty, refused or with holes; afterwards the net is back: nothing may stay open
 export default async (ctx: Suche) => {
+  const { chaos } = ctx;
   for (let s = 0; s < 4; s++) {
     chaos.rate = 0;
     await ctx.reset();
@@ -21,5 +22,6 @@ export default async (ctx: Suche) => {
       if (left.length) ctx.say(`[danach/${seed + s}] ${tab}: bleibt offen: ${left.slice(0, 4).join(' | ')}`);
     }
   }
-  ctx.say(JSON.stringify(chaos.seen));
+  const spoiled = Object.values(chaos.seen).reduce((sum, times) => sum + times, 0);
+  ctx.say(spoiled ? `${spoiled} Antworten gestört: ${JSON.stringify(chaos.seen)}` : 'FUND: keine einzige Antwort gestört, die Läufe sagen nichts aus');
 };

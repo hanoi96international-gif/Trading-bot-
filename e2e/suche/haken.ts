@@ -54,6 +54,8 @@ export interface Suche {
   pageFaults(): Promise<string[]>;
   pageErrors: string[];
   openEnds(): Promise<string[]>;
+  /** The spoiling of answers. (Never by import: a job outside the repo gets a copy of this file of its own, and spoiled nothing.) */
+  chaos: typeof chaos;
   /** What the page had saved when the search began. */
   kept: string;
   /** The app and the chain as they were when the search began. */
@@ -63,7 +65,7 @@ export interface Suche {
 }
 
 /** Waits for jobs (*.job.ts with a default function) in `folder` and does one after the other, until a file named `ende` appears there: the test goes on then. */
-export async function serveJobs(folder: string, app: Omit<Suche, 'kept' | 'reset' | 'say'>): Promise<void> {
+export async function serveJobs(folder: string, app: Omit<Suche, 'chaos' | 'kept' | 'reset' | 'say'>): Promise<void> {
   const { page, provider, origin } = app;
   const kept = await page.evaluate(() => JSON.stringify(Object.fromEntries(Object.entries(localStorage))));
   let snapshot = await provider.send('evm_snapshot', []);
@@ -100,7 +102,7 @@ export async function serveJobs(folder: string, app: Omit<Suche, 'kept' | 'reset
       writeFileSync(path.replace('.lauf.ts', '.txt'), `${lines.join('\n')}\n`);
     };
     try {
-      await ((await import(path)) as { default(suche: Suche): Promise<void> }).default({ ...app, kept, reset, say });
+      await ((await import(path)) as { default(suche: Suche): Promise<void> }).default({ ...app, chaos, kept, reset, say });
       say('FERTIG');
     } catch (error) {
       say(`ABBRUCH ${(error as Error).stack}`);

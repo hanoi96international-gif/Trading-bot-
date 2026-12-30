@@ -3233,9 +3233,10 @@ button.sort-direction .icon-svg {
 .vault-list .pool-stats,
 .etf-list .pool-stats {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px 8px;
-  padding: 10px 12px;
+  /* three in a row where "502,1 Mio. $" fits three times, else two: a number is never cut off */
+  grid-template-columns: repeat(auto-fit, minmax(88px, 1fr));
+  gap: 10px 6px;
+  padding: 10px 11px;
   background: var(--card);
   border-radius: 12px;
   font-size: 14px;
@@ -4882,6 +4883,8 @@ button.bots-template .icon-svg {
   flex-wrap: wrap;
   gap: 4px 6px;
   align-items: center;
+  /* (two buttons under each other on the narrowest phones: both at the right) */
+  justify-content: flex-end;
   margin: 0;
   padding: 8px 10px;
   border-radius: 12px;
@@ -5695,9 +5698,9 @@ button.link.web-reset {
 
 .hl-list .pool-stats {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px 8px;
-  padding: 10px 12px;
+  grid-template-columns: repeat(auto-fit, minmax(88px, 1fr));
+  gap: 10px 6px;
+  padding: 10px 11px;
   background: var(--card);
   border-radius: 12px;
   font-size: 14px;
@@ -9885,4 +9888,14 @@ button.unmanaged-pool {
   display: flex;
   justify-content: space-between;
   gap: 12px;
+}
+
+/* a market's price leaves its name enough room for "(Firmenwert)" in one piece */
+@media (max-width: 385px) {
+  .hl-list .pool-head {
+    gap: 8px;
+  }
+  .hl-list .pool-apr strong {
+    font-size: 17px;
+  }
 }

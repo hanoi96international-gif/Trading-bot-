@@ -13,7 +13,7 @@ cp e2e/suche/auftraege/normal.job.ts e2e/suche/laeuft/                          
 | --- | --- |
 | `normal` | Zufallsklicker: tippt, füllt Felder, scrollt; meldet Seitenfehler, „undefined“, „NaN“, Bildfehler |
 | `schmal` | dasselbe auf 344 Punkten |
-| `stoerung` | dasselbe, ein Drittel aller Antworten spät, leer, abgeschnitten, durchlöchert oder abgelehnt; danach darf nichts offen bleiben |
+| `stoerung` | (muss am Ende sagen, wie viele Antworten gestört waren; Schalter nur über `ctx.chaos`, nie per Import) dasselbe, ein Drittel aller Antworten spät, leer, abgeschnitten, durchlöchert oder abgelehnt; danach darf nichts offen bleiben |
 | `speicher` | jeder gespeicherte Eintrag auf neun Arten beschädigt: Die App muss starten, der Tresor unverändert bleiben (`TEIL=1/2` und `2/2` auf zwei Kopien) |
 | `kreis` | Seiten, die sich im Kreis neu zeichnen: Die Uhr geht vor (2 min, 25 min, 3 h), einmal mit Netz, einmal ohne, einmal mit lauter Ablehnungen (knapp 1 h) |
 | `leck` | Speicher, Elemente und Lauscher über Hunderte Reiterwechsel, Fenster und Durchläufe |
@@ -22,7 +22,7 @@ cp e2e/suche/auftraege/normal.job.ts e2e/suche/laeuft/                          
 Eine leere Datei `ende` im Ordner beendet das Warten: Der App-Test läuft dann normal zu Ende (Tempo, schmale Ansichten). So reicht ein Lauf für Suche und strengen Test.
 
 **Am Ende jedes Laufs steht, wie viele Klicks ankamen** (rund 200 in einer Minute, über 90 %). Bis zum 30.12.2026 traf der Klicker bei offenem Fenster immer die Seite dahinter: 46 Schritte in einer Minute, einer davon angekommen, „0 Funde“. Aufgefallen ist es nur
-an den Schrittzahlen, die in zwei Läufen genau gleich waren. Seine Läufe vor diesem Tag (2.0.1 bis 2.3.0) sagen über Fenster und Formulare nichts aus. Kommt weniger als die Hälfte an, ist das jetzt selbst ein Fund. `WEG=1` schreibt jeden Schritt mit.
+an den Schrittzahlen, die in zwei Läufen genau gleich waren. Seine Läufe mit der Fassung im Repo (seit 2.1.1) sagen deshalb über Fenster und Formulare nichts aus; was bei 2.0.1 und 2.1.0 lief, liegt nicht mehr vor. Kommt weniger als die Hälfte an, ist das jetzt selbst ein Fund. `WEG=1` schreibt jeden Schritt mit.
 
 `SEED=…` gibt andere Zufallsläufe. Ein neuer Stand in `dist/web` gilt ab dem nächsten Auftrag, die Kopie muss dafür nicht neu starten. Mit einem alten `dist/web` und danach dem neuen auf denselben Daten wird daraus
 eine Update-Probe. Nicht neben Messungen der Geschwindigkeit laufen lassen.

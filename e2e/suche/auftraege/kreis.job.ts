@@ -1,4 +1,4 @@
-import { type Suche, chaos } from '../haken.ts';
+import type { Suche } from '../haken.ts';
 // does a page ask in a circle: something it shows is too old, the answer changes nothing, it is drawn and asks again.
 // Every page is left alone for a while after the clock went on, with the net there and with every answer failing; the
 // drawings are counted. (Up to 2.1.1 the free money of a portfolio trader did this without a pause: the app hung.)
@@ -8,7 +8,7 @@ const SETTLE_MS = 3_500;
 const MOST = 5;
 const LATER_MS = 15_000;
 
-export default async ({ page, say, reset, gotoTab, pageErrors }: Suche) => {
+export default async ({ page, say, reset, gotoTab, pageErrors, chaos }: Suche) => {
   chaos.rate = 0;
   await reset();
   await page.waitForTimeout(8_000);

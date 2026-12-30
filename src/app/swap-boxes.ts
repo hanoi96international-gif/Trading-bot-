@@ -21,6 +21,14 @@ export interface SwapBoxes {
 const pill = (token: SwapToken): HTMLElement =>
   h('span', { class: 'swap-token' }, h('span', { class: 'swap-token-logo' }, token.avatar), h('span', { class: 'swap-token-symbol' }, token.symbol), icon('unfold'), token.select);
 
+/** The amount one gets, in letters small enough that all its digits fit beside the token. */
+export function showOut(out: HTMLElement, text: string, quoted: boolean): void {
+  out.textContent = text;
+  out.classList.toggle('quoted', quoted);
+  out.classList.toggle('long', quoted && text.length > 8 && text.length <= 12);
+  out.classList.toggle('longer', quoted && text.length > 12);
+}
+
 export function swapBoxes({ pay, get, turn }: SwapBoxes): { parts: HTMLElement[]; /** The offer no longer fits what is typed. */ forget: () => void } {
   const worth = h('span', { class: 'swap-usd' });
   const showWorth = () => {
@@ -30,7 +38,8 @@ export function swapBoxes({ pay, get, turn }: SwapBoxes): { parts: HTMLElement[]
   pay.input.classList.add('swap-amount');
   pay.input.addEventListener('input', showWorth);
   showWorth();
-  const out = h('div', { class: `swap-out${get.amount !== undefined ? ' quoted' : ''}`, 'aria-label': 'Du bekommst', role: 'status' }, get.amount ?? '0');
+  const out = h('div', { class: 'swap-out', 'aria-label': 'Du bekommst', role: 'status' });
+  showOut(out, get.amount ?? '0', get.amount !== undefined);
   const outUsd = h('span', { class: 'swap-usd swap-out-usd' }, get.usd !== undefined ? `≈ ${money(get.usd)}` : '');
   return {
     parts: [
@@ -65,8 +74,7 @@ export function swapBoxes({ pay, get, turn }: SwapBoxes): { parts: HTMLElement[]
       ),
     ],
     forget: () => {
-      out.textContent = '0';
-      out.classList.remove('quoted');
+      showOut(out, '0', false);
       outUsd.textContent = '';
     },
   };
