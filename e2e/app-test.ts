@@ -8326,7 +8326,8 @@ ok(`Neues Gerät (wie die Web-App auf dem iPhone): ${foundSlots.length} Position
 console.log('\n=== Zwei Geräte, ein Stand ===');
 {
   const old = BigInt((foundSlots.find((slot) => slot.positionId !== stakedId) ?? foundSlots[0]!).positionId);
-  const cardOf = (id: bigint) => page.locator('section.position', { hasText: `#${id}` });
+  // by its own number: the card of the new one names the old one in its history ("#13 → #14")
+  const cardOf = (id: bigint) => page.locator('section.position', { has: page.locator('.position-id', { hasText: new RegExp(`#${id}\\s*$`) }) });
   const slotId = (JSON.parse((await storage()).einstellungen!).slots as { id: string; positionId: string }[]).find((slot) => slot.positionId === old.toString())!.id;
   const recordOf = async (id: string) => (JSON.parse((await storage())[`position/${id}`] ?? '{}') as { stats?: { samples: { t: number }[] } }).stats;
   await until('Aufzeichnung der alten Position', async () => ((await recordOf(slotId))?.samples.length ?? 0) > 0, 60);
