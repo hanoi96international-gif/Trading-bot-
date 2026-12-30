@@ -6,6 +6,13 @@ test('GoPlus: honeypots and high sell taxes are refused, other traps are warned 
   assert.match(judge({ is_honeypot: '1' }, 'BAD').block!, /Honeypot/);
   assert.match(judge({ cannot_sell_all: '1' }, 'BAD').block!, /nicht vollständig verkaufen/);
   assert.match(judge({ sell_tax: '0.6' }, 'BAD').block!, /60 %/);
+  // the "USDC" on Ethereum with a trillion pieces, as GoPlus answers (30.12.2026): nothing else is wrong with its contract
+  const real = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48';
+  const fake = { fake_token: { true_token_address: real, value: 1 }, is_honeypot: '0', buy_tax: '0', sell_tax: '0', is_open_source: '1' };
+  assert.equal(judge(fake, 'USDC').block, `USDC ist laut GoPlus eine Fälschung. Der echte Token: ${real}.`);
+  assert.equal(judge({ ...fake, fake_token: { value: 1, true_token_address: '<b>' } }, 'USDC').block, 'USDC ist laut GoPlus eine Fälschung.');
+  assert.equal(judge({ ...fake, fake_token: { value: 0 } }, 'USDC').block, undefined);
+  assert.equal(judge({ ...fake, fake_token: null }, 'USDC').block, undefined);
   const taxed = judge({ is_honeypot: '0', buy_tax: '0.03', sell_tax: '0.05', is_mintable: '1', is_open_source: '1' }, 'TAX');
   assert.equal(taxed.block, undefined);
   assert.deepEqual(taxed.warnings, ['TAX: 5 % Steuer beim Verkauf.', 'TAX: 3 % Steuer beim Kauf.', 'TAX: Es können neue Token geschaffen werden.']);

@@ -1,6 +1,6 @@
-// Token safety from GoPlus (no key needed): honeypots (a token that cannot be sold), taxes on buying and selling and
-// other traps of new tokens. The app asks for the tokens of a pool it does not know (gambles) before a position is
-// opened there: it warns, and it refuses a token that cannot be sold.
+// Token safety from GoPlus (no key needed): fakes of known coins, honeypots (a token that cannot be sold), taxes on
+// buying and selling and other traps of new tokens. The app asks for the tokens it does not know before a position is
+// opened in their pool or one is bought: it warns, and it refuses a fake and a token that cannot be sold.
 import type { Requester } from './aggregator.ts';
 
 const API = 'https://api.gopluslabs.io/api/v1/token_security';
@@ -9,7 +9,7 @@ const TIMEOUT_MS = 15_000;
 const BLOCKING_TAX = 0.5;
 
 export interface TokenSafety {
-  /** Why a position must not be opened (a honeypot, a token that cannot be sold); undefined: allowed. */
+  /** Why no money goes into it (a fake, a honeypot, a token that cannot be sold); undefined: allowed. */
   block?: string;
   warnings: string[];
 }
@@ -41,7 +41,12 @@ export function judge(info: Record<string, unknown>, symbol: string): TokenSafet
   let block: string | undefined;
   const sellTax = share('sell_tax');
   const buyTax = share('buy_tax');
-  if (yes('is_honeypot')) block = `${symbol} ist laut GoPlus ein Honeypot: er lässt sich nicht verkaufen.`;
+  // a copy of a known coin: GoPlus names the genuine one (30.12.2026: none of 85 genuine tokens of the list was called one)
+  const fake = info.fake_token as { value?: unknown; true_token_address?: unknown } | null | undefined;
+  if (fake && Number(fake.value) === 1) {
+    const genuine = typeof fake.true_token_address === 'string' && /^0x[0-9a-fA-F]{40}$/.test(fake.true_token_address) ? ` Der echte Token: ${fake.true_token_address}.` : '';
+    block = `${symbol} ist laut GoPlus eine Fälschung.${genuine}`;
+  } else if (yes('is_honeypot')) block = `${symbol} ist laut GoPlus ein Honeypot: er lässt sich nicht verkaufen.`;
   else if (yes('cannot_sell_all')) block = `${symbol} lässt sich laut GoPlus nicht vollständig verkaufen.`;
   else if (sellTax !== undefined && sellTax >= BLOCKING_TAX) block = `${symbol} behält laut GoPlus beim Verkauf ${Math.round(sellTax * 100)} % ein.`;
   if (sellTax !== undefined && sellTax > 0 && sellTax < BLOCKING_TAX) warnings.push(`${symbol}: ${Math.round(sellTax * 1000) / 10} % Steuer beim Verkauf.`);

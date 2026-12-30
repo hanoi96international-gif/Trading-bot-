@@ -1175,8 +1175,8 @@ const screenerPair = (address: string, symbol: string, name: string, price: numb
 });
 /** Every service with data (prices, trading, lists) answers with an error; the chains still do. */
 let servicesDown = false;
-/** GoPlus calls every token it is asked for a trap (otherwise it does not answer). */
-let honeypot = false;
+/** GoPlus calls every token it is asked for a fake (otherwise it does not answer). */
+let fakeTokens = false;
 /** Dollar price of the test chain's USDC at DexScreener (undefined: it does not answer). */
 let usdcMarket: number | undefined;
 /** The pools DexScreener names for the other stocks of the app's list: with the liquidity the list has, at 100 $ a share. */
@@ -1212,9 +1212,9 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
       .replaceAll(RELAY_USDC, usdcAddress.slice(2).toLowerCase());
   const { pathname } = new URL(url);
   if (url.startsWith('https://api.routescan.io/')) return explorerAnswer(url);
-  if (honeypot && url.startsWith('https://api.gopluslabs.io/')) {
+  if (fakeTokens && url.startsWith('https://api.gopluslabs.io/')) {
     const token = new URL(url).searchParams.get('contract_addresses')!;
-    return { status: 200, body: JSON.stringify({ code: 1, result: { [token]: { is_honeypot: '1', is_open_source: '1' } } }) };
+    return { status: 200, body: JSON.stringify({ code: 1, result: { [token]: { fake_token: { value: 1, true_token_address: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913' }, is_open_source: '1' } } }) };
   }
   if (url === `https://ipfs.filebase.io/ipfs/${CAT_FOLDER}/7.json`) {
     return { status: 200, body: JSON.stringify({ name: 'Minka', description: 'Schläft am liebsten.', image: `ipfs://${CAT_FOLDER}/7.png`, attributes: [{ trait_type: 'Fell', value: 'getigert' }] }) };
@@ -4122,20 +4122,20 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   const toOptions = async () => dialog.getByLabel('Zu').locator('option').allInnerTexts();
   await until('Ziel-Token für ETH', async () => (await toOptions()).includes('USDC'), 10);
   await dialog.getByLabel('Zu').selectOption({ label: 'USDC' });
-  // the test chain's USDC is on no list of the app; GoPlus calls it a trap: said in the form, and it is not bought
-  honeypot = true;
+  // the test chain's USDC is on no list of the app; GoPlus calls it a fake: said in the form, and it is not bought
+  fakeTokens = true;
   await dialog.getByRole('button', { name: 'Tauschen', exact: true }).click();
   {
     const ask = page.locator('.dialog', { hasText: 'Tausch bestätigen' });
     await ask.waitFor();
     assert.match(await ask.locator('.token-unlisted').innerText(), /^⚠ USDC \(0x\S+\) steht in keiner Token-Liste der App: .+ Vergleiche vorher die Adresse\.$/);
-    await until('Falle laut GoPlus', async () => /Honeypot: er lässt sich nicht verkaufen/.test(await ask.locator('.token-safety').innerText()), 20);
+    await until('Fälschung laut GoPlus', async () => /USDC ist laut GoPlus eine Fälschung\. Der echte Token: 0x833589fc/.test(await ask.locator('.token-safety').innerText()), 20);
     const asked = await authCount('Tausch bestätigen');
     await ask.getByRole('button', { name: 'Jetzt tauschen' }).click();
     await until('nicht gekauft', async () => /Die App kauft ihn nicht\./.test(await ask.innerText()), 10);
     assert.equal(await authCount('Tausch bestätigen'), asked, 'ohne Fingerabdruck/PIN, nichts gesendet');
     await shot('17b-token-falle');
-    honeypot = false;
+    fakeTokens = false;
     assert.match((await ask.innerText()).replace(/[\u00a0\u202f]/g, ' '), /0,1 ETH tauschen \(≈ [\d.,]+ \$\)[\s\S]*Du bekommst etwa [\d.,]+ USDC \(≈ [\d.,]+ \$\), mindestens [\d.,]+/);
     await ask.getByRole('button', { name: 'Abbrechen' }).click();
     await ask.waitFor({ state: 'detached' });

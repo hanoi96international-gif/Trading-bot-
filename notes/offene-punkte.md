@@ -41,7 +41,8 @@ Fertig, released mit 2.3.0:
    nur beim Tauschen). Kommt mit dem nächsten Release.
    Auf den EVM-Chains (30.12.2026): 22 Token in 3.881 Pools heißen wie ein großer Coin und standen in keiner Liste. Acht davon sind echt (UNI und MATIC auf BNB Chain, UNI und PAXG auf Polygon …; an Eigentümer, Brücke oder CoinGecko nachgesehen)
    und stehen jetzt in der Token-Liste, vor den anderen warnt die App. Dabei gefunden und behoben: Nachahmer bekamen das Logo des echten Coins (die mitgelieferten Bilder gehen nach dem Namen); der Tausch in einen Token per Adresse
-   warnte auf den EVM-Chains vor gar nichts, auch nicht vor einem unverkäuflichen; schwieg Jupiter, stand in der Wallet bei jedem Solana-Token „nicht geprüft“. GoPlus findet an den falschen „USDC“ und „USDT“ nichts: Es prüft den Vertrag, nicht den Namen.
+   warnte auf den EVM-Chains vor gar nichts, auch nicht vor einem unverkäuflichen; schwieg Jupiter, stand in der Wallet bei jedem Solana-Token „nicht geprüft“. GoPlus nennt Fälschungen in einem
+   eigenen Feld (`fake_token`, samt Adresse des echten), das die App nie gelesen hatte: Jetzt legt sie dort nichts an und kauft nichts. Gemessen: drei Fälschungen erkannt, keiner von 85 echten Token der Liste betroffen.
 10. **Stille Pools** fielen aus dem Verzeichnis, obwohl Geld darin lag, und V4-Pools ohne Quelle fehlten ganz: behoben (`notes/pool-suche/README.md`, „Was in einem stillen Pool liegt“).
 11. **Erfundene APR, wenn am Kurs gerade niemand liegt** (26 von 3.523 Pools, bis 25.821 % für jede Range): behoben (`notes/apr-pruefung/README.md`, „Niemand am Kurs“). Kommt mit dem nächsten Release.
 
