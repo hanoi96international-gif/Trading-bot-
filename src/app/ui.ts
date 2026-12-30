@@ -6841,6 +6841,11 @@ export class AppUi {
     return this.hooks.contracts.wrappedGas === undefined && isStranger(chainId, address, symbol);
   }
 
+  /** Does a token count as a dollar? On a test chain by its name, as its tokens are in no list. */
+  private isDollar(chainId: string, address: string, symbol: string): boolean {
+    return isDollarAt(this.hooks.contracts.wrappedGas === undefined ? chainId : undefined, address, symbol);
+  }
+
   /** The token with the sentence that says so, if it only bears the name of a known coin. */
   private doubted(chainId: string, token: { address: string; symbol: string }): { address: string; symbol: string; doubt?: string } {
     const { address, symbol } = token;
@@ -6867,7 +6872,7 @@ export class AppUi {
   private dollarHoldings(): PegHolding[] {
     const found = new Map<string, PegHolding>();
     // (one that lost its dollar already is the first to warn about)
-    const watched = (chainId: string, address: string, symbol: string) => isDollarAt(chainId, address, symbol) || isBrokenDollar(chainId, address);
+    const watched = (chainId: string, address: string, symbol: string) => this.isDollar(chainId, address, symbol) || isBrokenDollar(chainId, address);
     const at = (chainId: string, address: string, symbol: string): PegHolding => {
       const key = `${chainId}:${chainId === SOLANA_CHAIN_ID ? address : address.toLowerCase()}`;
       let holding = found.get(key);
@@ -6953,7 +6958,7 @@ export class AppUi {
       ];
       // the pair's dollar token: one of the chain's main ones, else a known smaller one (USDe, GHO, crvUSD …)
       // (never one that only bears the name: the protection would sell the other token for it)
-      const smaller = tokens.findIndex((token) => isDollarAt(slot.chainId, token.address, token.symbol) && !token.doubt);
+      const smaller = tokens.findIndex((token) => this.isDollar(slot.chainId, token.address, token.symbol) && !token.doubt);
       const stable = poolStableIndex(slot.chainId, tokens) ?? (smaller >= 0 ? smaller : undefined);
       const dollar = knownStables(slot.chainId)[0];
       out.push({

@@ -6190,7 +6190,7 @@ export class BotRunner {
           vault.group === 'stable' &&
           vault.chainId !== undefined &&
           // (the free money is dollars: a vault for euros or francs would take their course with it)
-          isDollarAt(vault.chainId, vault.asset, vault.assetSymbol ?? vault.symbol) &&
+          isDollarAt(this.hooks.contracts.wrappedGas === undefined ? vault.chainId : undefined, vault.asset, vault.assetSymbol ?? vault.symbol) &&
           bot.chains.includes(vault.chainId) &&
           (chainId === undefined || vault.chainId === chainId) &&
           (token === undefined || vault.asset?.toLowerCase() === token.toLowerCase()) &&

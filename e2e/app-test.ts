@@ -88,8 +88,9 @@ const BTC_POOL_PAGE = `https://app.aero.xyz/pools/8453-0x${'11'.repeat(20)}`;
 const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const SEED = 'test test test test test test test test test test test junk';
 
-if (!existsSync(join(WEB, 'app.js'))) {
-  console.error('dist/web fehlt: zuerst npm run build:web');
+// (a build that broke off leaves app.js alone, and the page stays empty)
+if (!['app.js', 'index.html', 'style.css'].every((file) => existsSync(join(WEB, file)))) {
+  console.error('dist/web fehlt oder ist unvollständig: zuerst npm run build:web (und auf seinen Rückgabewert achten)');
   process.exit(1);
 }
 mkdirSync(SHOTS, { recursive: true });
@@ -467,7 +468,11 @@ function fakeNative({ contractsJson, finderTokensJson }: { contractsJson: string
         { ...pool('eth-aero-50', 'Base', 'aero-slipstream', 'WETH-USDC', 84, 75, 3_100_000), apyBase: 73.8, apyReward: 10.2, underlyingTokens: local, poolMeta: 'CL50 - dynamic fee' },
         // its 30-day mean (80 %) is far above the last days (12 %): distorted, it does not count
         pool('xrp', 'BSC', 'pancakeswap-amm-v3', 'XRP-USDT', 12, 80, 900_000),
-        pool('eur', 'Base', 'aero-slipstream', 'EURC-USDC', 9, 8, 3_000_000),
+        // (the real addresses: a "EURC" at any other one is no euro)
+        {
+          ...pool('eur', 'Base', 'aero-slipstream', 'EURC-USDC', 9, 8, 3_000_000),
+          underlyingTokens: ['0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42', '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'],
+        },
         pool('usd', 'Ethereum', 'curve-dex', 'USDC-USDT', 3, 4, 200_000_000),
         // an old Aerodrome pool (other contracts): the bot cannot deposit there, so the finder does not show it
         pool('old', 'Base', 'aerodrome-slipstream', 'WETH-USDC', 20, 19, 8_000_000),
