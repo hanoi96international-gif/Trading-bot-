@@ -47,6 +47,8 @@ const MARKET_BIN = pairOf().activeId;
 const SOL_USD = binPrice(MARKET_BIN, 1) * 1e3;
 
 const tokens = {
+  // (Jupiter knows every token of this test and has checked it)
+  unchecked: () => false,
   available: false,
   holdings: async () => [],
   known: () => undefined,

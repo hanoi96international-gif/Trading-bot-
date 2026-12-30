@@ -15,8 +15,9 @@ cp e2e/suche/auftraege/normal.job.ts e2e/suche/laeuft/                          
 | `schmal` | dasselbe auf 344 Punkten |
 | `stoerung` | (muss am Ende sagen, wie viele Antworten gestört waren; Schalter nur über `ctx.chaos`, nie per Import) dasselbe, ein Drittel aller Antworten spät, leer, abgeschnitten, durchlöchert oder abgelehnt; danach darf nichts offen bleiben |
 | `speicher` | jeder gespeicherte Eintrag auf neun Arten beschädigt: Die App muss starten, der Tresor unverändert bleiben (`TEIL=1/2` und `2/2` auf zwei Kopien) |
-| `kreis` | Seiten, die sich im Kreis neu zeichnen: Die Uhr geht vor (2 min, 25 min, 3 h), einmal mit Netz, einmal ohne, einmal mit lauter Ablehnungen (knapp 1 h) |
+| `kreis` | Seiten, die sich im Kreis neu zeichnen: Die Uhr geht vor (2 min, 25 min, 3 h), einmal mit Netz, einmal ohne, einmal mit lauter Ablehnungen (knapp 1 h). Zählt die Zeichnungen und misst die Rechenzeit: Eine Seite, die niemand anfasst, hat Ruhe. Geteilt mit `TEIL=1/2`, einzelne Durchgänge mit `MODI=ohne Netz,Bot an` |
 | `leck` | Speicher, Elemente und Lauscher über Hunderte Reiterwechsel, Fenster und Durchläufe |
+| `update` | die alte Fassung (`ALT=<ordner>/dist/web`) arbeitet auf den Daten, dann startet die neue darauf: Tresor, Einstellungen, Bots, Verlauf, jede Seite. Ohne den Java-Teil |
 | `profil` | womit die ersten Sekunden vergehen, normal und wenn alle Verträge fehlen |
 
 Eine leere Datei `ende` im Ordner beendet das Warten: Der App-Test läuft dann normal zu Ende (Tempo, schmale Ansichten). So reicht ein Lauf für Suche und strengen Test.

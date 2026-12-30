@@ -22,7 +22,7 @@ const pair = (address: string, more: Record<string, unknown> = {}) => ({
   ...more,
 });
 
-function lookup(answers: (url: string) => unknown, verdict: (address: string) => Verdict = (address) => ({ pool: { chainId: '57073', address, dex: 'uniswap-v3', fee: 500, share: 0.75, tokens: [USDG, WSPYX] } }), chains?: LookupChains) {
+function lookup(answers: (url: string) => unknown, verdict: (address: string) => Verdict = (address) => ({ pool: { chainId: '57073', address, dex: 'uniswap-v3', fee: 500, share: 0.75, tokens: [USDG, WSPYX] } }), chains?: LookupChains, now?: () => number) {
   const calls: string[] = [];
   const checked: string[] = [];
   const list = new Map<string, FinderPool>();
@@ -38,6 +38,7 @@ function lookup(answers: (url: string) => unknown, verdict: (address: string) =>
     { has: (chainId, address) => list.has(`${chainId}:${address}`), add: (pools) => pools.forEach((pool) => list.set(pool.id, pool)) },
     () => undefined,
     chains,
+    now,
   );
   return { looked, calls, checked, list };
 }
@@ -157,4 +158,27 @@ test('what a pool earns: fees alone, or a farming token too', () => {
   assert.deepEqual(rankPools(all, { group: 'all', earns: 'fees' }).map((entry) => entry.id).sort(), [fees.id, quiet.id].sort());
   assert.equal(rankPools(all, { group: 'all', earns: 'rewards' }).length, 4);
   assert.equal(rankPools(all, { group: 'all' }).length, 6);
+});
+
+test('lookup: without an answer a drawn page waits before it asks again, a search does not', async () => {
+  // (30.12.2026: offline the page of the funds asked with every drawing, and the phone never came to rest)
+  let now = 1_000_000;
+  let online = false;
+  const { looked, calls, list } = lookup(() => (online ? [pair(POOL)] : undefined), undefined, undefined, () => now);
+  const drawn = () => looked.ofTokens([{ chainId: '57073', address: WSPYX }]);
+  for (let turn = 0; turn < 5; turn++) await drawn();
+  assert.equal(calls.length, 1, 'jedes Zeichnen fragt wieder');
+  now += 59_000;
+  await drawn();
+  assert.equal(calls.length, 1);
+  online = true;
+  now += 2_000;
+  assert.equal(await drawn(), 1);
+  assert.equal(calls.length, 2);
+  assert.ok(list.size === 1);
+  // what the user types asks at once, also right after a failure
+  const typed = lookup(() => undefined, undefined, undefined, () => now);
+  await typed.looked.ofTokens([{ chainId: '57073', address: WSPYX }]);
+  await typed.looked.search('wrapped SPY');
+  assert.ok(typed.calls.filter((url) => url.includes(WSPYX) && url.includes('/ink/')).length === 2, typed.calls.join(' '));
 });

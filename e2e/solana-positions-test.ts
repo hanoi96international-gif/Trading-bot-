@@ -58,6 +58,8 @@ const SOL_USD = priceOfSqrt(readPool(TEST_POOLS.solUsdc.address, 'raydium').sqrt
 
 /** Jupiter's token list as the wallet sees it: prices of USDC and SOL (the bot derives the other side from the pool). */
 const tokens = {
+  // (Jupiter knows every token of this test and has checked it)
+  unchecked: () => false,
   available: false,
   holdings: async () => [],
   known: () => undefined,
@@ -184,6 +186,13 @@ function priceBelow(slotPool: string, dex: 'orca' | 'raydium', tickLower: number
   const pool = readPool(slotPool, dex);
   strangerSwap(slotPool, dex, true, chain.tokenAmount(pool.vaultA) * 10n, sqrtPriceAtTick(tickLower - 3 * pool.tickSpacing, dex));
   assert.ok(readPool(slotPool, dex).tickCurrent < tickLower, 'Preis unter der Range');
+}
+
+/** The other way: strangers buy until the price is above the range. */
+function priceAbove(slotPool: string, dex: 'orca' | 'raydium', tickUpper: number): void {
+  const pool = readPool(slotPool, dex);
+  strangerSwap(slotPool, dex, false, chain.tokenAmount(pool.vaultB) * 100n, sqrtPriceAtTick(tickUpper + 3 * pool.tickSpacing, dex));
+  assert.ok(readPool(slotPool, dex).tickCurrent >= tickUpper, 'Preis über der Range');
 }
 
 /** Trades back and forth inside the range until the position has `usd` of earnings. */
@@ -740,8 +749,12 @@ async function resultScenario(): Promise<void> {
       assert.ok(Math.abs(shown() - real) < 0.3, `${name}, ${what}: die App zeigt ${shown().toFixed(2)} $, wirklich sind es ${real.toFixed(2)} $`);
     };
     await check('angelegt');
+    // Three ranges in a row the price moves to where the pool of the snapshot has money: nearly all of it in its first token
+    // (30.12.2026: 160,000 $ of GLDx against 8,000 USDC) lies above the price, and below it the pool would run dry.
+    const worthA = (Number(chain.tokenAmount(first.vaultA)) * (Number(first.sqrtPrice) / 2 ** 64) ** 2) / Number(chain.tokenAmount(first.vaultB));
     for (let round = 1; round <= 3; round++) {
-      priceBelow(address, dex, positionOf(slot)!.tickLower);
+      if (worthA > 4) priceAbove(address, dex, positionOf(slot)!.tickUpper);
+      else priceBelow(address, dex, positionOf(slot)!.tickLower);
       // the range is planned around the price before the bot's own swap: how far that swap moves the price depends on how
       // deep the pool was on the day of the snapshot
       const { price: planned } = await bot.positions.read(slot);

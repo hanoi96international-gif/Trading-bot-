@@ -19,6 +19,8 @@ import { REFUSAL_TEXT } from './refusal-text.ts';
 
 /** What was looked up counts this long. */
 const GOOD_FOR_MS = 10 * 60_000;
+/** A page that is drawn asks for a token without an answer again after this long; a search asks at once. */
+const RETRY_MS = 60_000;
 /** A search asks about so many tokens at most (DexScreener allows 300 calls a minute). */
 const MOST_TOKENS = 24;
 /** … and checks so many pools the finder does not have yet, the largest first. */
@@ -59,6 +61,8 @@ const CHAIN_OF = new Map(Object.entries(DEXSCREENER_CHAINS).map(([chainId, slug]
 export class PoolLookup {
   private state: LookupState = NOTHING;
   private readonly tokensAt = new Map<string, number>();
+  /** Tokens without an answer: when they were asked for last. */
+  private readonly silentAt = new Map<string, number>();
   private readonly refused = new Map<string, { at: number; refusal: Refusal }>();
 
   constructor(
@@ -85,18 +89,25 @@ export class PoolLookup {
     if (!pasted && !tokens.length) return;
     this.state = { query: wanted, running: true, added: 0 };
     this.onChange();
-    const done = pasted ? await this.lookAt(wanted) : { added: await this.ofTokens(tokens) };
+    const done = pasted ? await this.lookAt(wanted) : { added: await this.ofTokens(tokens, true) };
     if (this.state.query !== wanted) return;
     this.state = { query: wanted, running: false, ...done };
     this.onChange();
   }
 
-  /** The pools of these tokens the list lacks join it; returns how many did. Asked for again after a while only. */
-  async ofTokens(tokens: readonly Pick<FundAddress, 'chainId' | 'address'>[]): Promise<number> {
+  /**
+   * The pools of these tokens the list lacks join it; returns how many did. Asked for again after a while only, also
+   * where no answer came: every drawing of the page calls this, and without a pause the phone would never rest offline.
+   */
+  async ofTokens(tokens: readonly Pick<FundAddress, 'chainId' | 'address'>[], searched = false): Promise<number> {
     if (!this.platform.request) return 0;
     const alone = this.chains !== undefined && !this.chains.listed();
     const due = tokens
-      .filter(({ chainId, address }) => (alone || DEXSCREENER_CHAINS[chainId]) && this.now() - (this.tokensAt.get(`${chainId}:${address.toLowerCase()}`) ?? -Infinity) >= GOOD_FOR_MS)
+      .filter(({ chainId, address }) => {
+        const key = `${chainId}:${address.toLowerCase()}`;
+        const since = (at: ReadonlyMap<string, number>) => this.now() - (at.get(key) ?? -Infinity);
+        return (alone || DEXSCREENER_CHAINS[chainId]) && since(this.tokensAt) >= GOOD_FOR_MS && (searched || since(this.silentAt) >= RETRY_MS);
+      })
       .slice(0, MOST_TOKENS);
     const named = await Promise.all(
       due.map(async ({ chainId, address }) => {
@@ -104,8 +115,12 @@ export class PoolLookup {
         this.tokensAt.set(key, this.now());
         if (!DEXSCREENER_CHAINS[chainId]) return [];
         const pairs = await this.ask(`/token-pairs/v1/${DEXSCREENER_CHAINS[chainId]}/${address}`);
-        // no answer: the next search asks again
-        if (!Array.isArray(pairs)) this.tokensAt.delete(key);
+        // no answer: it does not count as looked up
+        if (Array.isArray(pairs)) this.silentAt.delete(key);
+        else {
+          this.tokensAt.delete(key);
+          this.silentAt.set(key, this.now());
+        }
         return (Array.isArray(pairs) ? pairs : []).flatMap((pair): [string, NamedPool][] => {
           const pool = screenedPool(chainId, pair);
           return pool ? [[chainId, pool]] : [];

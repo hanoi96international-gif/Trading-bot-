@@ -108,15 +108,21 @@ interface Transfer {
 
 const SLIPPAGES = ['auto', '0.5', '1', '2', '3'];
 
+/** Chains and tokens that did not come are asked for again after this long (the app runs for weeks without a new start). */
+const RETRY_MS = 60_000;
+
 export class BridgeView {
   /** Goes up with every change, part of the page's signature (redraw only when something changed). */
   version = 0;
   private chains?: RelayChain[];
   private chainsError?: string;
+  private chainsFailedAt = -Infinity;
   private chainsLoading = false;
   /** Relay's token list per chain. */
   private readonly tokens = new Map<string, RelayToken[]>();
   private readonly tokensLoading = new Set<string>();
+  /** Chains whose tokens did not come: when they were asked for. */
+  private readonly tokensFailedAt = new Map<string, number>();
   /** Tokens found by a search, kept for the chain. */
   private readonly found = new Map<string, RelayToken[]>();
   private readonly form: Form = { fromChain: '8453', fromToken: NATIVE, toChain: '42161', toToken: NATIVE, amount: '', recipient: '', slippage: 'auto' };
@@ -174,17 +180,26 @@ export class BridgeView {
     this.hooks.changed();
   }
 
-  private loadChains(force = false): void {
+  /** What did not come the last time is asked for again, with what stands there now left in place meanwhile. */
+  keepFresh(): void {
+    if (this.chainsError && Date.now() - this.chainsFailedAt >= RETRY_MS) this.loadChains(true, true);
+    if (!this.chains) return;
+    for (const chainId of new Set([this.form.fromChain, this.form.toChain])) if (!this.tokens.has(chainId)) this.loadTokens(chainId);
+  }
+
+  private loadChains(force = false, quiet = false): void {
     if (this.chainsLoading || (this.chainsError && !force)) return;
     this.chainsLoading = true;
-    this.chainsError = undefined;
+    if (!quiet) this.chainsError = undefined;
     this.hooks.bridge.relay
       .chains()
       .then((chains) => {
         this.chains = chains;
+        this.chainsError = undefined;
         this.ensureValidForm();
       })
       .catch((error) => {
+        this.chainsFailedAt = Date.now();
         this.chainsError = error instanceof RelayError ? error.message : `Relay ist nicht erreichbar: ${(error as Error).message}`;
       })
       .finally(() => {
@@ -254,7 +269,7 @@ export class BridgeView {
   }
 
   private loadTokens(chainId: string): void {
-    if (this.tokensLoading.has(chainId)) return;
+    if (this.tokensLoading.has(chainId) || Date.now() - (this.tokensFailedAt.get(chainId) ?? -Infinity) < RETRY_MS) return;
     this.tokensLoading.add(chainId);
     this.hooks.bridge.relay
       .currencies(chainId)
@@ -263,8 +278,8 @@ export class BridgeView {
         this.bump();
       })
       .catch(() => {
-        // the list stays at the gas coin and the featured tokens; asked again at the next start of the app
-        this.tokens.set(chainId, []);
+        // the list stays at the gas coin and the featured tokens until it is asked for again
+        this.tokensFailedAt.set(chainId, Date.now());
       })
       .finally(() => this.tokensLoading.delete(chainId));
   }

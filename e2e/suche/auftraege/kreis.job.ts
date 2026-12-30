@@ -7,6 +7,11 @@ const LOOK_MS = 4_000;
 const SETTLE_MS = 3_500;
 const MOST = 5;
 const LATER_MS = 15_000;
+/** A page nobody touches has nothing to work on: more of the time than this is a circle too, also without a drawing. */
+const MOST_LOAD = 0.5;
+/** TEIL=2/3: only the second of three parts of the pages; MODI=ohne Netz,Bot an: only these rounds. */
+const [PART, PARTS] = (process.env.TEIL ?? '1/1').split('/').map(Number) as [number, number];
+const ROUNDS = process.env.MODI?.split(',');
 
 export default async ({ page, say, reset, gotoTab, pageErrors, chaos }: Suche) => {
   chaos.rate = 0;
@@ -40,6 +45,17 @@ export default async ({ page, say, reset, gotoTab, pageErrors, chaos }: Suche) =
       watch.disconnect();
       return count;
     }, ms);
+  // (30.12.2026: without the net the page of the funds asked the factories of all chains again with every drawing: few
+  // drawings, but the processor never came to rest. Only a click that hung gave it away.)
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Performance.enable');
+  const clock = async () => Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map(({ name, value }: { name: string; value: number }) => [name, value])) as Record<string, number>;
+  const watched = async (ms: number) => {
+    const before = await clock();
+    const count = await drawings(ms);
+    const after = await clock();
+    return { count, load: (after.TaskDuration! - before.TaskDuration!) / (after.Timestamp! - before.Timestamp!) };
+  };
   const press = async (selector: string, name: string) => {
     const button = page.locator(selector).getByRole('button', { name, exact: true });
     if (!(await button.count())) throw new Error(`kein Knopf „${name}“ in ${selector}`);
@@ -65,10 +81,12 @@ export default async ({ page, say, reset, gotoTab, pageErrors, chaos }: Suche) =
       },
     ]);
   }
-  say(`${pages.length} Seiten`);
+  const mine = pages.filter((_, i) => i % PARTS === PART - 1);
+  say(`${mine.length} von ${pages.length} Seiten`);
   let found = 0;
   const look = async (how: string) => {
-    for (const [name, open] of pages) {
+    if (ROUNDS && !ROUNDS.includes(how)) return;
+    for (const [name, open] of mine) {
       const where = `${name} (${how})`;
       await alive(where, open());
       for (const minutes of [2, 25, 180]) {
@@ -76,19 +94,20 @@ export default async ({ page, say, reset, gotoTab, pageErrors, chaos }: Suche) =
         await alive(where, shift(minutes * 60_000));
         await alive(where, page.evaluate(() => (window as any).aeroApp.onResume()));
         await page.waitForTimeout(SETTLE_MS);
-        let count = await alive(`${where}, ${minutes} min später`, drawings(LOOK_MS));
-        if (count > MOST) {
+        let { count, load } = await alive(`${where}, ${minutes} min später`, watched(LOOK_MS));
+        if (count > MOST || load > MOST_LOAD) {
           // (after hours everything is read anew, one source after the other: only a circle still goes on then)
           await page.waitForTimeout(LATER_MS);
-          count = await alive(`${where}, ${minutes} min später`, drawings(LOOK_MS));
+          ({ count, load } = await alive(`${where}, ${minutes} min später`, watched(LOOK_MS)));
         }
         const circle = pageErrors.some((text) => /immer wieder neu/.test(text));
-        if (count > MOST || circle) {
+        if (count > MOST || load > MOST_LOAD || circle) {
           found++;
-          say(`${where}, ${minutes} min später: ${count}-mal gezeichnet in ${LOOK_MS / 1000} s${circle ? ', im Kreis' : ''}`);
+          say(`${where}, ${minutes} min später: ${count}-mal gezeichnet in ${LOOK_MS / 1000} s, ${Math.round(load * 100)} % Rechenzeit${circle ? ', im Kreis' : ''}`);
         }
       }
     }
+    say(`${how}: durch`);
   };
   const bot = async (on: boolean) => {
     await gotoTab('Übersicht');

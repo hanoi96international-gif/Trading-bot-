@@ -442,6 +442,8 @@ export class AppUi {
   private solanaLogos = 0;
   /** The mints of the pools shown so far: whose logo Jupiter still owes is asked for again (keepFresh). */
   private readonly solanaShown = new Set<string>();
+  /** The funds whose pools the page drawn looked up: those without an answer are asked for again (keepFresh). */
+  private readonly fundsLookedUp = new Map<string, RwaToken>();
   /** The wallet's own transactions (transfers, swaps, bridges, new positions). */
   private readonly history: WalletHistory;
   /** Every transaction of the app with its amounts and prices (the history as a table). */
@@ -899,7 +901,10 @@ export class AppUi {
       },
       openUrl: (url) => this.openPage(url),
       // after the drawing that asks
-      lookUpPools: (token) => void Promise.resolve().then(() => hooks.poolLookup.ofTokens(token.chains)),
+      lookUpPools: (token) => {
+        this.fundsLookedUp.set(token.id, token);
+        void Promise.resolve().then(() => hooks.poolLookup.ofTokens(token.chains));
+      },
       chainReady: (chainId) => knownChainIds(hooks.settings).includes(chainId),
       pools: (token) => {
         const seen = new Set<string>();
@@ -1791,6 +1796,8 @@ export class AppUi {
     if (this.tab === 'start' || (this.tab === 'pools' && this.finderMode === 'vaults')) this.vaultView.holdings();
     if (this.tab === 'pools' && this.finderMode !== 'vaults') this.askSolana([...this.solanaShown].filter((mint) => !this.solanaView.positions.logoOf(mint)));
     if (this.tab === 'pools' && this.finderMode !== 'vaults') this.rangeReader.retry();
+    if (this.tab === 'pools' && this.finderMode === 'etfs') for (const { chains } of this.fundsLookedUp.values()) void this.hooks.poolLookup.ofTokens(chains);
+    if (this.tab === 'swap' && this.swapMode === 'bridge') this.bridgeView.keepFresh();
   }
 
   /**
@@ -1843,6 +1850,7 @@ export class AppUi {
     // a view just opened, seen from its top: what is below the screen follows after the first picture
     stages.begin(view !== this.drawnView && scroll === 0 && !this.scrollTarget);
     this.drawnView = view;
+    this.fundsLookedUp.clear();
     let content: Child[];
     try {
       content = this.pageContent(status, update);

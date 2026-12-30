@@ -1085,6 +1085,9 @@ const RELAY_USDC = '833589fcd6edb6e08f4c7c32d4f71b54bda02913';
 const RELAY_DEPOSIT = '0x4cD00E387622C35bDDB9b4c962C136462338BC31';
 let relayStatusCalls = 0;
 /** The API key the played Relay knows (/quote/v3 answers only with it). */
+/** Paths of Relay that do not answer, and how often it gave a chain's tokens. */
+const relayDown = new Set<string>();
+let relayLists = 0;
 let relayKey = '0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0';
 /** Price of ETH the test's Hyperliquid candles end at (the learning trader compares them with the wallet's price). */
 let ethCandlePrice = 3000;
@@ -1463,8 +1466,12 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
     return { status: 400, body: '{"message":"No routes found","errorCode":"NO_SWAP_ROUTES_FOUND"}' };
   }
   if (url.startsWith('https://api.relay.link/')) {
+    if (relayDown.has(pathname)) return { status: 503, body: '' };
     if (pathname === '/chains') return { status: 200, body: fixture('relay-chains.json') };
-    if (pathname === '/currencies/v2') return { status: 200, body: '[]' };
+    if (pathname === '/currencies/v2') {
+      relayLists++;
+      return { status: 200, body: '[]' };
+    }
     if (pathname === '/quote/v2') return { status: 200, body: local(fixture('relay-quote-v2.json')) };
     if (pathname === '/quote/v3') return { status: 200, body: local(JSON.stringify(asQuoteV3(JSON.parse(fixture('relay-quote-v2.json'))))) };
     if (pathname.startsWith('/intents/status')) {
@@ -3251,8 +3258,11 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   ok('Verbindung bricht beim Tauschen und Senden ab: kein Fehlschlag, nichts doppelt, der Verlauf zeigt den Ausgang');
   await gotoTab('Swap');
   // the other parts of the tab work with the bot's account and say so
+  // (Relay is away the first time somebody opens the bridge: its section further down comes back by itself)
+  relayDown.add('/chains').add('/currencies/v2');
   await page.locator('.swap-modes, .segmented').getByRole('button', { name: 'Bridge' }).first().click();
   await page.locator('.bot-account-note').waitFor();
+  await page.getByRole('button', { name: 'Noch einmal versuchen' }).waitFor();
   await gotoTab('Übersicht');
   await shot('62-konto-2-nach-tausch');
 
@@ -4440,10 +4450,12 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
 // ================================================================== bridge with Relay (played)
 console.log('\n=== Bridge (Relay, gespielt) ===');
 {
+  relayDown.delete('/chains');
   await gotoTab('Swap');
   await page.locator('.swap-modes').getByRole('button', { name: 'Bridge' }).click();
   const fromChain = page.getByLabel('Von Chain');
   await fromChain.waitFor({ timeout: 30_000 });
+  ok('Bridge: Relay war beim ersten Öffnen weg, die Chains kommen von selbst nach');
   await fromChain.selectOption('8453');
   await until('USDC zum Senden', async () => (await page.getByLabel('Token senden').locator(`option[value="${usdcAddress}"]`).count()) === 1, 30);
   await page.getByLabel('Token senden').selectOption(usdcAddress);
@@ -4585,6 +4597,11 @@ console.log('\n=== HyperCore: HYPE in der Wallet, Bridge HyperEVM ↔ HyperCore,
   await hyperProvider.send('anvil_setBalance', [bot.address, toBeHex(parseUnits('2', 18))]);
   await gotoTab('Swap');
   await page.locator('.swap-modes').getByRole('button', { name: 'Bridge' }).click();
+  // the tokens of the chains did not come either: they are asked for again without a new start of the app
+  relayDown.clear();
+  assert.equal(relayLists, 0);
+  await until('Token der Bridge nach dem Ausfall geholt', async () => relayLists >= 2, 90);
+  ok('Bridge: auch die Token der Chains kommen nach einem Ausfall von selbst nach');
   const card = page.locator('section.hypercore-bridge');
   await card.waitFor({ timeout: 30_000 });
   // the card reads HyperEVM again once its last reading is a minute old (an earlier one may have seen anvil's start
