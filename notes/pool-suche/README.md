@@ -144,3 +144,42 @@ keines ohne Antwort, samt Vergangenheit. **Lehre: Bevor man eine Quelle schnelle
 **Pools von Uniswap V4 ohne Schlüssel:** Unter „0 Pools nach ihren Ticks gezählt“ verbargen sich 787 Pools mit Liquidität, deren Tick-Abstand niemand nannte (Robinhood 630, Base 74, Ink 55, X Layer 19), sie galten ohne ein Wort als leer. Bei 71 davon ist nach oben gerechnet Platz für
 1.000 $. Der Abstand steht im Log ihrer Entstehung: `poolsFromLogs` merkt ihn sich jetzt, bei älteren sucht ihn `keyFromLog`, aber nur, wenn die Liquidität für 1.000 $ reichen kann (`v4Held` fragt erst dann). Die acht größten Verdachtsfälle einzeln angesehen: 0 bis 404 $, es fehlte also
 kein Pool von Belang. Was offen bleibt, zählt das Protokoll („mit unbekanntem Tick-Abstand“).
+
+## Alle Pools aus den Verträgen der DEXe selbst (30.12.2026, in Arbeit)
+
+Auftrag des Nutzers: „Es fehlen so viele Pools / Bei stables fehlen die ganzen ausländischen Währungen / CHF, gbp, ausd etc etc. / … / Edelmetalle, Aktien und ETFs sind ebenso noch nicht vollständig“ und „Wir verlassen uns zu sehr auf coingecko und das halte ich für keine gute Lösung“.
+Die Suche geht bisher von Token aus, die ein Katalog kennt; nach Fremdwährungen fragt sie gar nicht. Der neue Weg fragt niemanden mehr, welche Pools es gibt:
+
+**So geht es:** Jeder Position-Manager der V3-Bauart führt eine nummerierte Liste aller Pools, in denen je eine Position eröffnet wurde (`_poolIdToPoolKey`), zeigt sie aber nicht. `scripts/pool-scan/PoolScan.sol` wird für einen einzelnen `eth_call` an dessen Adresse gelegt (nichts wird gesendet, nichts veröffentlicht) und liest
+seinen Speicher: 3.000 Pools je Abfrage, samt dem Geld darin. Bei Uniswap V4 dasselbe über die Positionen (`positionInfo` Platz 9, `poolKeys` Platz 10). Speicherplätze der Listen: Uniswap V3, PancakeSwap, SushiSwap, QuickSwap, Camelot, Pharaoh, Ramses, HyperSwap, Project X und Fluxion 11 (Zähler 13),
+Aero, Up und Hybra 12 (14); mit Deployer im Schlüssel (drei Wörter, eigene Leseart noch zu schreiben) Nest, Alandale und Blackhole 14 (16), Supernova 17 (19), Thena und KittenSwap 16. Nachsehen: `speicherplaetze.ts`, zählen: `zaehlen.ts` (eine Chain dauert Sekunden bis drei Minuten).
+
+| Chain | Pools in den Listen (V3-Bauart) | davon mit 500 $ eines bekannten Token | V4-Positionen | V4-Pools mit Liquidität am Kurs |
+|---|---|---|---|---|
+| Ethereum | 77.147 | 3.253 | 600.576 | 24.131 |
+| Base | 1.081.879 | 4.143 | 3.487.873 | 420.518 |
+| Robinhood | 450.012 | 1.768 | 4.616.864 | 129.068 |
+| BNB Chain | 146.379 | 5.428 | 1.957.768 | 14.044 |
+| Polygon | 50.144 | 1.014 | 196.691 | 682 |
+| Arbitrum | 21.381 | 739 | 276.824 | 1.113 |
+| OP Mainnet | 13.149 | 604 | 633.472 | 404 |
+| HyperEVM | 10.947 | 459 | kein V4 | |
+| X Layer | 7.412 | 135 | 43.212 | 2.306 |
+| Unichain | 5.277 | 20 | 2.505.298 | 1.456 |
+| Avalanche | 2.620 | 109 | 13.321 | 215 |
+| Ink | 2.209 | 65 | 299.877 | 3.828 |
+| Mantle | 96 | 63 | kein V4 | |
+| Arc | 14 | 7 | kein V4 | |
+
+Vergleich: Das Verzeichnis hat heute rund 3.500 Pools ab 1.000 $. **Noch nicht verglichen,** wie viele der gefundenen darin fehlen; das ist der nächste Schritt. Bei V4 zählt die Liquidität am Kurs, nicht das Geld: Die meisten sind winzig, was darin liegt, sagt `v4Held`.
+
+**Auch dieser Weg ist blind** für Pools, in denen nie jemand über den üblichen Position-Manager eingezahlt hat (nur über Vaults oder eigene Verträge), und für DEXe, die die App nicht kennt.
+
+**Als Nächstes:**
+1. Leseart für die Listen mit Deployer (Integral: Nest, Alandale, Blackhole, Supernova, Thena, KittenSwap).
+2. Name, Symbol und Stellen aller Token in den gefundenen Pools lesen; die Pools ab 1.000 $ auflisten, die das Verzeichnis nicht kennt, und alle Token, die die App nicht kennt. Das misst, wie viel fehlt.
+3. Unbekannte Token am Vertrag des Herausgebers erkennen (gleiche Implementierung, gleicher Beacon, gleicher Eigentümer, Factory oder Liste des Herausgebers) statt an CoinGeckos Kategorien: xStocks, Ondo, Dinari, Backed, Robinhood, Coinbase und weitere; dasselbe für Metalle.
+4. Fremdwährungen mit Nachweis (Chain und Herausgeber). Kandidaten: EURC, EURe, EURS, EURCV, EURA, EURI, EURQ, EURR, EURØP, VEUR, dEURO; ZCHF, VCHF, XCHF; tGBP, VGBP, GBPe; JPYC, GYEN; AUDD, AUDF, AUDM; QCAD, CADC; XSGD, XIDR; BRZ, BRLA, BBRL, BRL1; MXNB, MXNe, MXNT; TRYB; IDRX, IDRT; PHPC; ZARP; cNGN; KRWQ, KRW1; NZDS; COPM;
+   A7A5; AxCNH, CNHT; wARS; dazu AUSD (Agora, ein Dollar-Coin) und weitere fehlende Dollar-Coins.
+5. App: `assetOf`/`classify` (`src/pools.ts`) kennen heute nur Dollar und Euro. Weitere Währungen nach der Adresse, dann nach dem Symbol; Auswahl der Währung in der Gruppe „Stables“; Suche, Logos, Kurse zum Wechselkurs (**nie 1 $**), `trustedToken`, Steuer-Hinweis.
+6. Das Verzeichnis (`scripts/pool-verzeichnis.ts`) beginnt mit diesem Weg; DexScreener, GeckoTerminal und CoinGecko nur noch zur Gegenprobe.
