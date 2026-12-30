@@ -131,6 +131,10 @@ p {
 .bad,
 .error {
   color: var(--bad);
+}
+
+/* (addresses in it, as in .warning; not .bad: that is also the colour of a loss, whose number must not break) */
+.error {
   overflow-wrap: anywhere;
 }
 
