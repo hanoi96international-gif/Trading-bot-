@@ -45,6 +45,9 @@ export async function walk(ctx: Suche, seed: number, ms: number, label: string, 
   const found = new Map<string, string>();
   const end = Date.now() + ms;
   let count = 0;
+  // (what a walk really touched: one whose taps all miss finds nothing either)
+  let landed = 0;
+  const missed = new Map<string, number>();
   pageErrors.length = 0;
   const note = async (what: string) => {
     const key = what.replace(/\d+/g, '#').slice(0, 160);
@@ -95,8 +98,12 @@ export async function walk(ctx: Suche, seed: number, ms: number, label: string, 
         steps.push(act);
         await at.click({ timeout: 1200, noWaitAfter: true });
       }
-    } catch {
-      /* redrawn or covered: the next one */
+      landed++;
+    } catch (error) {
+      // redrawn or covered: the next one
+      const lines = String((error as Error).message).split('\n').map((line) => line.trim());
+      const why = (lines.find((line) => /intercepts pointer events|not visible|not enabled|outside of the viewport|not stable|detached/.test(line)) ?? lines.at(-1) ?? '').replace(/^- /, '').slice(0, 120);
+      missed.set(`${t.tag} ${why}`, (missed.get(`${t.tag} ${why}`) ?? 0) + 1);
     }
     await page.waitForTimeout(60 + next() * 240);
     for (const error of pageErrors.splice(0))
@@ -129,5 +136,7 @@ export async function walk(ctx: Suche, seed: number, ms: number, label: string, 
         await note('weder Reiter noch Fenster zu sehen');
     }
   }
-  say(`[${label}/${seed}] ${count} Schritte, ${found.size} Funde`);
+  const reasons = [...missed].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([why, times]) => `${times}× ${why}`);
+  say(`[${label}/${seed}] ${count} Schritte, davon ${landed} angekommen, ${found.size} Funde${reasons.length ? `\n      Daneben: ${reasons.join(' | ')}` : ''}`);
+  if (process.env.WEG) say(`      Weg: ${steps.join(' → ')}`);
 }
