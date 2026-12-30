@@ -6,7 +6,7 @@ import { Contract, type JsonRpcApiProvider, Wallet, ZeroAddress, formatEther, ge
 import { ERC20_ABI, V4_POSITION_MANAGER_ABI } from '../abis.ts';
 import { dexAdapter, factoryOf } from '../dex-adapter.ts';
 import { BOT_DEX_IDS, type DexId, dexInfo, isDexId } from '../dexes.ts';
-import { type BigBlockSwitch, Chain, SendLock, describeError } from '../chain.ts';
+import { type BigBlockSwitch, Chain, SendLock, describeError, gasAmountText } from '../chain.ts';
 import { CHAINS, chainInfo, chainLabel } from '../chains.ts';
 import { readable } from '../readable.ts';
 import { type Config, ConfigError } from '../config.ts';
@@ -1516,7 +1516,7 @@ export class Engine {
     const symbol = info?.gasSymbol ?? 'ETH';
     const name = chainLabel(conn.chainId);
     const message =
-      `Wenig ${symbol} für Gas auf ${name} (${formatEther(conn.balance)} ${symbol}). ` +
+      `Wenig ${symbol} für Gas auf ${name} (${gasAmountText(conn.balance, symbol)}). ` +
       `Schick etwas ${symbol} auf ${name} an die Wallet, sonst kann der Bot dort bald nicht mehr rebalancen.`;
     this.appLog('meldung', message);
     this.opts.platform.notify(`Conan Money: wenig ${symbol} auf ${name}`, message);

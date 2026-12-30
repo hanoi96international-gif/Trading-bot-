@@ -35,6 +35,7 @@ import { KEYS, TestWallet, createPool, deploy, deployAero } from './deploy.ts';
 import qrcode from 'qrcode-generator';
 import { tmpdir } from 'node:os';
 import { unpackKeys } from '../src/app/vault-secret.ts';
+import { chainInfo } from '../src/chains.ts';
 import { fundAddresses } from '../src/fund-tokens.ts';
 import { decodeBase58, decodeBase64, encodeBase58, encodeBase64, u64Bytes } from '../src/solana/base.ts';
 import { exportPrivateKey, newSolanaKeypair, solanaFromMnemonic } from '../src/solana/keys.ts';
@@ -146,6 +147,7 @@ await hyperProvider.send('anvil_setCode', [
   MULTICALL3_CODE,
 ]);
 const HYPEREVM_RPCS = ['https://rpc.hyperliquid.xyz/evm', 'https://rpc.hypurrscan.io'];
+const BASE_RPCS = [chainInfo('8453')!.rpcUrl, ...(chainInfo('8453')!.fallbackRpcUrls ?? [])];
 
 const d = await deployAero(RPC);
 const provider = d.provider;
@@ -1023,6 +1025,9 @@ const nodePost = async (url: string, body: string) => {
   }
   if (SOLANA_RPCS.includes(url)) return { status: 200, body: solana.handle(body) };
   if (HYPEREVM_RPCS.includes(url)) return hyperEvmPost(body);
+  // the backup nodes of Base know another chain than the test's: with its own node disturbed (e2e/suche, `stoerung`) the app
+  // read there that the wallet holds nothing
+  if (BASE_RPCS.includes(url)) return { status: 0, body: '', error: 'Netzwerkfehler' };
   try {
     const request = JSON.parse(body) as { method?: string; params?: [{ to?: string; data?: string }] };
     if (request.method === 'eth_call') {
