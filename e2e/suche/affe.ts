@@ -59,6 +59,7 @@ export async function walk(ctx: Suche, seed: number, ms: number, label: string, 
   // it gets through the window "Wallet entfernen" too (the test's fingerprint always says yes): the app is right to stand at
   // its setup then, but a walk has little to find there
   let removed = 0;
+  let waited = 0;
   const startOver = async (): Promise<boolean> => {
     if (!(await page.getByText('Conan Money einrichten').count().catch(() => 0))) return false;
     removed++;
@@ -92,6 +93,12 @@ export async function walk(ctx: Suche, seed: number, ms: number, label: string, 
       })
       .catch(() => []);
     const free = things.filter((t) => !(options.avoid ?? /^$/).test(t.text));
+    // the app ends something and starts anew (the wallet goes, a backup comes back): nothing to tap for up to 13 seconds
+    if (!things.length && (await page.locator('.overlay.leaving, #app:has-text("Wird geladen")').count().catch(() => 1)) && ++waited < 40) {
+      await page.waitForTimeout(500);
+      continue;
+    }
+    waited = 0;
     if (!free.length) {
       await note('nichts mehr zum Tippen da');
       await page.keyboard.press('Escape').catch(() => undefined);

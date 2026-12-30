@@ -1028,6 +1028,7 @@ const nodePost = async (url: string, body: string) => {
   // the backup nodes of Base know another chain than the test's: with its own node disturbed (e2e/suche, `stoerung`) the app
   // read there that the wallet holds nothing
   if (BASE_RPCS.includes(url)) return { status: 0, body: '', error: 'Netzwerkfehler' };
+  while (nodesHang) await sleep(100);
   try {
     const request = JSON.parse(body) as { method?: string; params?: [{ to?: string; data?: string }] };
     if (request.method === 'eth_call') {
@@ -1085,6 +1086,8 @@ const RELAY_USDC = '833589fcd6edb6e08f4c7c32d4f71b54bda02913';
 const RELAY_DEPOSIT = '0x4cD00E387622C35bDDB9b4c962C136462338BC31';
 let relayStatusCalls = 0;
 /** The API key the played Relay knows (/quote/v3 answers only with it). */
+/** No node answers any more, none refuses either. */
+let nodesHang = false;
 /** Paths of Relay that do not answer, and how often it gave a chain's tokens. */
 const relayDown = new Set<string>();
 let relayLists = 0;
@@ -8076,6 +8079,12 @@ const removed = async (confirm: () => Promise<void>) => {
   await until('Seite neu gestartet', async () => (await page.evaluate(() => (window as any).__oldPage).catch(() => true)) === undefined, 30);
   await page.getByText('Conan Money einrichten').waitFor();
 };
+// the bot runs, so that a pass can be under way when the wallet goes
+await gotoTab('Übersicht');
+await page.locator('.home-account').click();
+await page.locator('.dialog label.switch', { hasText: 'Bot im Hintergrund' }).click();
+await page.locator('.dialog').getByRole('button', { name: 'Schließen' }).click();
+await until('Bot an', async () => (await page.evaluate(() => localStorage.getItem('__botNow'))) === 'true', 20);
 await gotoTab('Einstellungen');
 // without fingerprint or PIN the wallet stays
 await page.evaluate(() => {
@@ -8092,7 +8101,22 @@ await page.evaluate(() => {
 });
 await page.getByRole('button', { name: 'Wallet entfernen' }).click();
 await page.getByText('Wallet aus der App entfernen?').waitFor();
-await removed(() => page.locator('.dialog').getByRole('button', { name: 'Entfernen' }).click());
+// (the nodes hang meanwhile: the bot's pass does not end, the app says what it does and goes on without it)
+nodesHang = true;
+await page.evaluate(() => (window as any).aeroApp.onResume());
+await sleep(1_000);
+const removalBegan = Date.now();
+await removed(async () => {
+  await page.locator('.dialog').getByRole('button', { name: 'Entfernen' }).click();
+  const veil = page.getByRole('alertdialog', { name: 'Wallet wird entfernt …' });
+  await veil.waitFor({ timeout: 5_000 });
+  await shot('90-wallet-wird-entfernt');
+  assert.equal(await veil.getByRole('button').count(), 0);
+  assert.equal(await page.evaluate(() => (window as any).aeroApp.onBack()), true, 'die Zurück-Taste schließt es nicht');
+  assert.equal(await veil.count(), 1);
+});
+nodesHang = false;
+assert.ok(Date.now() - removalBegan < 25_000, `entfernt nach ${Date.now() - removalBegan} ms`);
 saved = await storage();
 assert.equal(saved.__tresor, undefined, 'Schlüssel gelöscht');
 assert.equal(saved[stateKey], undefined, 'Positionsdaten gelöscht');

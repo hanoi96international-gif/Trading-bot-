@@ -50,6 +50,8 @@ export interface ToolsHooks {
   busy(): boolean;
   /** Stops the bot for good (the app starts again right after). */
   halt(): Promise<void>;
+  /** Covers the app until it starts anew; returns the way out for a failure. */
+  leaving(title: string, text: string): () => void;
   walletTokens(): readonly WalletToken[];
   /** Resolves once the wallet's balances are read (right after a start they are not), or could not be read. */
   balancesRead(): Promise<void>;
@@ -289,7 +291,10 @@ export class ToolsView {
         restoring = true;
         void this.restore(content)
           .catch((error) => {
-            message.textContent = this.hooks.errorText(error);
+            const text = this.hooks.errorText(error);
+            // (once it has begun, this window is gone)
+            if (message.isConnected) message.textContent = text;
+            else this.hooks.toast(text, true);
           })
           .finally(() => {
             restoring = false;
@@ -308,14 +313,20 @@ export class ToolsView {
     }
     if (this.hooks.busy()) throw this.hooks.fail('Gerade läuft noch etwas (Rebalance, Tausch oder Compound). Warte, bis es fertig ist.');
     if (!(await this.hooks.authenticate('Sicherung zurückholen'))) throw this.hooks.fail('Nicht bestätigt, nichts geändert.');
-    await this.hooks.halt();
-    restoreBackup(platform.storage, content, engine.address, this.hooks.solanaAddress());
-    platform.storage.set(RESTART_NOTE_KEY, `Sicherung vom ${dateTime(content.createdAt)} zurückgeholt. Der Bot und die Bots sind aus: Sieh alles durch und schalte sie dann wieder ein.`);
-    platform.storage.set(BACKUP_AT_KEY, String(content.createdAt));
-    // whatever still runs in this page writes its old state no more
-    platform.storage.set = () => undefined;
-    platform.storage.remove = () => undefined;
-    platform.restart();
+    const done = this.hooks.leaving('Sicherung wird zurückgeholt …', 'Lass die App offen, bis sie neu startet.');
+    try {
+      await this.hooks.halt();
+      restoreBackup(platform.storage, content, engine.address, this.hooks.solanaAddress());
+      platform.storage.set(RESTART_NOTE_KEY, `Sicherung vom ${dateTime(content.createdAt)} zurückgeholt. Der Bot und die Bots sind aus: Sieh alles durch und schalte sie dann wieder ein.`);
+      platform.storage.set(BACKUP_AT_KEY, String(content.createdAt));
+      // whatever still runs in this page writes its old state no more
+      platform.storage.set = () => undefined;
+      platform.storage.remove = () => undefined;
+      platform.restart();
+    } catch (error) {
+      done();
+      throw error;
+    }
   }
 
   // ---------------------------------------------------------------- approvals

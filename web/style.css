@@ -1876,6 +1876,15 @@ details[open] > summary::after {
   padding: 10px 18px calc(20px + env(safe-area-inset-bottom));
 }
 
+/* over everything, and nothing to pull or tap: the app ends something and starts anew */
+.overlay.leaving {
+  z-index: 70;
+}
+
+.overlay.leaving > .dialog::before {
+  display: none;
+}
+
 /* the handle of a sheet */
 .dialog::before {
   content: '';

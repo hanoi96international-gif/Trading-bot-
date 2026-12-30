@@ -23,6 +23,8 @@
 - **Eine Pool-Nummer von Uniswap V4** in der Suche findet den Pool auch dann, wenn ihn kein Kursdienst kennt.
 - **Mehr bekannte Token** in Tausch und Suche, zum Beispiel BTCB, stETH, rETH, LBTC und sUSDe.
 - **Ohne Netz bleibt das Handy ruhig:** Die Seite „ETFs, Aktien“ suchte ohne Verbindung pausenlos weiter und kostete Akku. Jetzt fragt sie nach einer Minute wieder. Auch die Token der Bridge kommen nach einer Störung von selbst nach.
+- **Wallet entfernen und Sicherung zurückholen:** Die App zeigt jetzt, dass sie es gerade tut, und braucht dafür höchstens etwa 13 Sekunden. Vorher wartete sie still auf den laufenden Durchgang des Bots; wer sie dann schloss, hielt den
+  Schlüssel für gelöscht, obwohl er noch da war.
 - **Schmale Handys:** Große Beträge auf Fonds- und Aktienkarten und im Tausch werden nicht mehr abgeschnitten.
 
 **Neu in 2.3.0: viel mehr Pools auf ETFs, Aktien und Metalle, und du wählst, womit ein Pool bezahlt.**

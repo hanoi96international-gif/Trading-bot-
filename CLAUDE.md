@@ -127,6 +127,9 @@ Auftrag: „Weiter mit den offenen Punkten“. Aufbau in `notes/entwickler.md` (
 
 - **Wer nach einem Fehlschlag sofort vergisst, dass er gefragt hat, fragt ohne Ende:** Die Fonds-Seite suchte ohne Netz mit jedem Zeichnen an den Factorys aller Chains (Prozessor durchgehend voll, wenige Zeichnungen, deshalb sah `kreis` nichts; aufgefallen
   nur, weil ein Klick hing). `kreis` misst jetzt auch die Rechenzeit. Und das Gegenteil ist genauso ein Fehler: „beim nächsten Start der App wieder“ heißt bei dieser App Wochen (Token der Bridge). Richtig ist: nach einer Minute wieder, angestoßen von `keepFresh`.
+- **Ein Fund des Klickers lohnt auch, wenn er harmlos aussieht** („nichts mehr zum Tippen da“, weil die Seite neu lud): Dahinter wartete „Wallet entfernen“ still auf den Durchgang des Bots, bei trägen Knoten minutenlang. Wer die App dann schloss, hielt den
+  Schlüssel für gelöscht. Was nach einer Bestätigung noch dauert, zeigt jetzt `leaving` (`ui.ts`), und das Warten hat eine Grenze.
+- **`allInnerTexts` liest in zwei Schritten:** Zeichnet die App dazwischen neu, fehlen die Zeilenumbrüche. Der App-Test ersetzt es deshalb an einer Stelle.
 - **`e2e:solana` vor jedem Release laufen lassen,** auch ohne Änderung an Solana: Es holt frische Daten der Chain. Diesmal fehlte einer Attrappe eine neue Methode, und GLDx/USDC hatte fast kein USDC mehr (der Test schiebt den Kurs jetzt dorthin, wo Geld liegt).
 - **„0 Funde“ kann heißen, dass nichts geprüft wurde.** Der Zufallsklicker traf bei offenem Fenster die Seite dahinter (1 von 45 Klicks kam an), mindestens seit 2.1.1: Was unten bei 2.1.1 bis 2.3.0 über seine Läufe steht, gilt nicht für Fenster und
   Formulare. Aufgefallen nur, weil zwei Läufe genau dieselben Schrittzahlen hatten. Seitdem sagt jeder Lauf, wie viele Klicks ankamen, und `stoerung`, wie viele Antworten gestört waren. Wer ein Prüfmittel baut, lässt es melden, wie viel es geprüft hat.

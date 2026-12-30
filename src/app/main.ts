@@ -42,7 +42,7 @@ import { AppUi, errorText, runningLabel } from './ui.ts';
 import { RESTART_NOTE_KEY } from './tools-ui.ts';
 import { frozenNote } from './web-operation.ts';
 import { unpackKeys } from './vault-secret.ts';
-import { useDelay } from '../timers.ts';
+import { sleep, useDelay } from '../timers.ts';
 
 /** What the Java side calls on the page. */
 interface AppApi {
@@ -77,6 +77,8 @@ declare global {
 
 /** Coming back to the app after this long reads the pool list again. */
 const POOLS_ON_RESUME_MS = 5 * 60_000;
+/** So long the end of the bot waits for the pass that runs. */
+const LAST_PASS_MS = 10_000;
 /** Longest pause between two looks at transactions of the browser that could not be read (no network), and with the app on the screen. */
 const RECHECK_MAX_MS = 5 * 60_000;
 const RECHECK_SHOWN_MS = 15_000;
@@ -136,6 +138,15 @@ function run(root: HTMLElement, platform: AppPlatform): void {
   let engine: Engine | undefined;
   let driver: CycleDriver | undefined;
   const save = () => saveSettings(platform.storage, settings);
+  /**
+   * Ends the bot before the page starts anew. The pass that runs now may hang on slow nodes for minutes; it dies with the
+   * page anyway, and the user waits for a key to be deleted.
+   */
+  const stopBot = async () => {
+    await Promise.race([driver?.stop(), sleep(LAST_PASS_MS)]);
+    engine?.stop();
+  };
+
   const syncBackground = () => platform.setBotEnabled(settings.running, settings.keepAwake);
 
   /**
@@ -335,16 +346,14 @@ function run(root: HTMLElement, platform: AppPlatform): void {
       syncBackground();
     },
     halt: async () => {
-      await driver?.stop();
-      engine?.stop();
+      await stopBot();
       driver = undefined;
     },
     removeWallet: async () => {
       settings.running = false;
       save();
       syncBackground();
-      await driver?.stop();
-      engine?.stop();
+      await stopBot();
       engine?.forgetRemoved();
       for (const slot of settings.slots) platform.storage.remove(stateKey(slot.id));
       settings.slots = [];

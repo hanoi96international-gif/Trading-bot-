@@ -4,6 +4,8 @@ const seed = Number(process.env.SEED ?? 1);
 // a third of all answers late, cut, empty, refused or with holes; afterwards the net is back: nothing may stay open
 export default async (ctx: Suche) => {
   const { chaos } = ctx;
+  // (the jobs before this one counted too)
+  for (const kind of Object.keys(chaos.seen)) delete chaos.seen[kind as keyof typeof chaos.seen];
   for (let s = 0; s < 4; s++) {
     chaos.rate = 0;
     await ctx.reset();

@@ -356,6 +356,8 @@ export class AppUi {
   private laterForce = false;
   private readonly toastBox = h('div', { class: 'toasts', role: 'status' });
   private dialog?: HTMLElement;
+  /** Lies over everything while the app ends something and starts anew (`leaving`). */
+  private veil?: HTMLElement;
   private dialogClosed?: () => void;
   /** The open dialog is a picker: closing it leaves the page as it is (a form keeps what was typed). */
   private dialogKeepsPage = false;
@@ -826,6 +828,7 @@ export class AppUi {
       updateSettings: (patch) => hooks.updateAppSettings(patch),
       busy: () => this.trading || Boolean(this.engine?.rebalanceOpen()) || this.solanaView.positions.busy(),
       halt: () => hooks.halt(),
+      leaving: (title, text) => this.leaving(title, text),
       walletTokens: () => this.balances?.tokens ?? [],
       balancesRead: async () => {
         this.loadBalances();
@@ -3464,6 +3467,7 @@ export class AppUi {
         'Entfernen',
         async () => {
           if (!(await this.authenticate('Wallet entfernen'))) return;
+          const done = this.leaving('Wallet wird entfernt …', 'Lass die App offen, bis sie neu startet: Erst dann ist der Schlüssel gelöscht.');
           try {
             // (the other sides are told if they can be reached; the wallet does not wait for them)
             await Promise.race([this.walletConnect?.clear().catch(() => undefined), sleep(3000)]);
@@ -3494,6 +3498,7 @@ export class AppUi {
             storage.remove = () => undefined;
             this.hooks.platform.restart();
           } catch (error) {
+            done();
             this.toast(errorText(error), true);
           }
         },
@@ -9223,6 +9228,29 @@ export class AppUi {
     };
   }
 
+  /**
+   * Covers the app while something ends that nobody can stop any more (the wallet goes, a backup comes back): without it
+   * the app looked as if nothing happened, and whoever closed it then believed the key was gone. Returns the way out.
+   */
+  private leaving(title: string, text: string): () => void {
+    this.closeDialog(false);
+    this.veil?.remove();
+    const veil = h(
+      'div',
+      { class: 'overlay leaving' },
+      h('div', { class: 'dialog', role: 'alertdialog', 'aria-label': title }, h('h2', {}, title), h('p', { role: 'status' }, text)),
+    );
+    this.veil = veil;
+    this.root.appendChild(veil);
+    document.body.classList.add('modal');
+    return () => {
+      veil.remove();
+      if (this.veil !== veil) return;
+      this.veil = undefined;
+      if (!this.dialog) document.body.classList.remove('modal');
+    };
+  }
+
   private closeDialog(render: boolean): void {
     const closed = this.dialogClosed;
     this.dialogClosed = undefined;
@@ -9240,6 +9268,7 @@ export class AppUi {
 
   /** Back button of the phone: closes an open dialog. True if there was one. */
   back(): boolean {
+    if (this.veil) return true;
     if (this.scanner.isOpen) {
       this.scanner.close();
       return true;
