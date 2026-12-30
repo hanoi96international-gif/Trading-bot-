@@ -1,11 +1,11 @@
-# Offene Punkte (Stand 30.12.2026, released ist 2.3.0)
+# Offene Punkte (Stand 30.12.2026, released ist 2.3.1)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 
 ## 0. Aufträge des Nutzers, die gerade laufen
 
-**2.3.0 ist seit dem 27.12.2026 veröffentlicht** („1-4 umsetzen“, Nutzer, 27.12.2026).
+**2.3.1 ist seit dem 30.12.2026 veröffentlicht** (alles unten ab „Nachgesehen am 29.12.2026“, das die App betrifft). **2.3.0 seit dem 27.12.2026** („1-4 umsetzen“, Nutzer, 27.12.2026).
 
 **„Ich habe immer noch das Gefühl das nicht alle Pools gefunden werden und die apr immer noch nicht passen / … / Mehr Pools wie wspyx/usdg Pool auf ink / Man muss auch selektieren können ob man farming token verdient oder mir
 Gebühren / Bitte gib alles“** (Nutzer, 27.12.2026). Er hatte recht: 342 Pools fehlten. Was fehlte, warum, was die App jetzt tut und wo sie weiter blind ist: `notes/pool-suche/README.md`. **Nicht „vollständig“ melden.**
@@ -32,29 +32,31 @@ Fertig, released mit 2.3.0:
 5. Jahreswechsel geprüft: 40 Testdateien mit verstellter Uhr (Neujahr 2027, 29.02.2028) ohne Fund; der Steuer-Teil nimmt im neuen Jahr den zuletzt gelesenen Euro-Kurs.
 
 6. **Die APR auf der Karte passte bei einigen Pools nicht zur Liste** (PONS/WETH auf Ramses: 88,8 % in der Liste, 7,1 % auf der Karte): Die Gebühr der Chain wurde beim zweiten Blick noch einmal abgezogen. Behoben, dazu nennt die Karte jetzt die Gebühr, die der Pool selbst nennt (vorher bei 112 von 2.922 Pools eine andere), und
-   winzige Gebühren stehen nicht mehr als „0 %“ da (`notes/apr-pruefung/README.md`, „Der zweite Blick“). **Kommt erst mit dem nächsten Release zum Nutzer; dafür braucht es seinen Keystore.**
+   winzige Gebühren stehen nicht mehr als „0 %“ da (`notes/apr-pruefung/README.md`, „Der zweite Blick“). Released mit 2.3.1.
 
-7. **Falsche Milliarden in der Pool-Liste und Kurse aus leeren Pools** (`notes/apr-pruefung/README.md`, „Milliarden, die es nicht gibt“): behoben, ebenso ein DEX, der nach einem Start ohne Netz bis zum nächsten App-Start in den Kursen fehlte. Kommt mit dem nächsten Release.
+7. **Falsche Milliarden in der Pool-Liste und Kurse aus leeren Pools** (`notes/apr-pruefung/README.md`, „Milliarden, die es nicht gibt“): behoben, ebenso ein DEX, der nach einem Start ohne Netz bis zum nächsten App-Start in den Kursen fehlte. Released mit 2.3.1.
 8. Token-Liste und Fonds-Katalog neu gelesen, nichts verloren, die neuen Token gegen ihre Chain geprüft. Gebrückte und gestakte Coins (BTCB und ETH auf BNB Chain, stETH, rETH, LBTC, sUSDe …) fehlten bisher ganz, weil sie bei CoinGecko in
-   eigenen Kategorien stehen; Mantle und HyperEVM kannten nicht einmal ihre eigenen Hauptmünzen als „geprüft“. Kommt mit dem nächsten Release.
+   eigenen Kategorien stehen; Mantle und HyperEVM kannten nicht einmal ihre eigenen Hauptmünzen als „geprüft“. Released mit 2.3.1.
 9. **Nachahmer auf Solana:** 841 von 1.372 Token in den Solana-Pools des Pool-Finders sind bei Jupiter nicht geprüft, darunter Dutzende, die BTC, USDT oder MONERO heißen. Das steht jetzt auf der Karte und im Formular vor dem Einzahlen (vorher
-   nur beim Tauschen). Kommt mit dem nächsten Release.
+   nur beim Tauschen). Released mit 2.3.1.
    Auf den EVM-Chains (30.12.2026): 22 Token in 3.881 Pools heißen wie ein großer Coin und standen in keiner Liste. Acht davon sind echt (UNI und MATIC auf BNB Chain, UNI und PAXG auf Polygon …; an Eigentümer, Brücke oder CoinGecko nachgesehen)
    und stehen jetzt in der Token-Liste, vor den anderen warnt die App. Dabei gefunden und behoben: Nachahmer bekamen das Logo des echten Coins (die mitgelieferten Bilder gehen nach dem Namen); der Tausch in einen Token per Adresse
    warnte auf den EVM-Chains vor gar nichts, auch nicht vor einem unverkäuflichen; schwieg Jupiter, stand in der Wallet bei jedem Solana-Token „nicht geprüft“. GoPlus nennt Fälschungen in einem
    eigenen Feld (`fake_token`, samt Adresse des echten), das die App nie gelesen hatte: Jetzt legt sie dort nichts an und kauft nichts. Gemessen: drei Fälschungen erkannt, keiner von 85 echten Token der Liste betroffen.
 10. **Stille Pools** fielen aus dem Verzeichnis, obwohl Geld darin lag, und V4-Pools ohne Quelle fehlten ganz: behoben (`notes/pool-suche/README.md`, „Was in einem stillen Pool liegt“).
-11. **Erfundene APR, wenn am Kurs gerade niemand liegt** (26 von 3.523 Pools, bis 25.821 % für jede Range): behoben (`notes/apr-pruefung/README.md`, „Niemand am Kurs“). Kommt mit dem nächsten Release.
+11. **Erfundene APR, wenn am Kurs gerade niemand liegt** (26 von 3.523 Pools, bis 25.821 % für jede Range): behoben (`notes/apr-pruefung/README.md`, „Niemand am Kurs“). Released mit 2.3.1.
 12. **Alles durchgesehen, was einen Token nur am Namen erkennt** (30.12.2026). Am schwersten wog: Positions-Schutz und Stablecoin-Wächter hätten im Ernstfall den echten Token in einen „USDC“ getauscht, der nur so heißt, und der Pool-Wechsler (nur mit „Auch auf anderen Chains“) hätte einen Pool damit als besseren angesehen.
    Die ersten beiden tauschen dann jetzt nichts, der Wechsler zieht nur noch zu Token, die eine Liste kennt. Außerdem: Ein
    Nachahmer galt überall als 1 $, stand beim Auflösen ununterscheidbar neben dem echten, konnte beim Umzug eines Sparplan-Korbs auf eine andere Chain gewählt werden und gab den Kerzen für die Range-Breite seinen Namen. Dass je ein Bot so getauscht hätte, ist nicht bekannt.
    Bewusst nicht geändert: Die Steuer-Liste kennt nur Symbole. Der Verkauf eines falschen „USDC“ zählt dort wie der eines echten; dabei geht es um Cent-Beträge, denn mehr bekommt man für ihn nicht.
-13. **Endergebnis ohne Dollar-Kurs:** Eine aufgelöste Position, deren Token keinen Dollar-Kurs haben, meldete den letzten aufgezeichneten Wert statt ihres Ergebnisses (bei jungen 0). Behoben, von `e2e:sushi` geprüft. Kommt mit dem nächsten Release.
+13. **Endergebnis ohne Dollar-Kurs:** Eine aufgelöste Position, deren Token keinen Dollar-Kurs haben, meldete den letzten aufgezeichneten Wert statt ihres Ergebnisses (bei jungen 0). Behoben, von `e2e:sushi` geprüft. Released mit 2.3.1.
 14. **HyperEVM, Mantle und Arc** sucht das Verzeichnis jetzt über jedes Paar der bekannten Token statt über die Aufzeichnungen der Chain: Dort fehlten auf HyperEVM seit Tagen 212.000 Blöcke, und kein Lauf hätte sie je aufgeholt (`notes/pool-suche/README.md`, letzter Abschnitt).
 
-15. **Abgeschnittene Beträge auf schmalen Handys** (schon ab 360 Punkten): „502,1 Mi…“ auf Fonds- und Aktienkarten, „Firmenwert“ auf 344 Punkten mitten im Wort getrennt, im Tausch auf Solana und HyperCore fehlten langen Beträgen die letzten Ziffern. Behoben. Kommt mit dem nächsten Release.
+15. **Abgeschnittene Beträge auf schmalen Handys** (schon ab 360 Punkten): „502,1 Mi…“ auf Fonds- und Aktienkarten, „Firmenwert“ auf 344 Punkten mitten im Wort getrennt, im Tausch auf Solana und HyperCore fehlten langen Beträgen die letzten Ziffern. Behoben. Released mit 2.3.1.
 16. **Zufallsklicker berichtigt:** Seine Läufe seit 2.1.1 hatten Fenster und Formulare kaum berührt (`e2e/suche/README.md`). Nachgeholt am 30.12.2026 mit dem berichtigten: 18 Läufe normal, 8 schmal, 4 mit gestörten Antworten (992 gestört), über 90 % der Klicks angekommen; einziger Fund war Punkt 15.
 17. **Verzeichnis auf `main`** (e705900, 30.12.2026, 08:48 UTC): 3.489 Pools, 1.162 davon mit Fonds, Aktie oder Metall, jede Chain im Protokoll. Beim nächsten Nachsehen: Kommen die geplanten Läufe, und bleiben die Zahlen in dieser Größe?
+18. **Nach einem Ausfall** (gefunden bei der Kontrolle vor 2.3.1): Ohne Netz fragte die Fonds-Seite bei jedem Zeichnen sofort wieder und suchte an den Factorys aller Chains; der Prozessor kam nicht zur Ruhe. Umgekehrt fehlten die Token einer Chain
+   in der Bridge nach einer einzigen Störung bis zum nächsten Start der App. Beides behoben; die Suche `kreis` misst seitdem auch die Rechenzeit.
 
 **„1-8 außer 6 umsetzen / Verstehe den usecase vom auszahlbot nicht wirklich / Weitere bot Vorschläge analysiere. Und die anderen Punkte der Reihe nach umsetzen“** (Nutzer, 26.12.2026), released mit 2.2.0:
 1. Browser minimieren statt schließen, 2. mehrere Tabs, 3. auf der Seite suchen, Ziehen zum Neuladen, Schriftgröße, Rechner-Ansicht, 4. Gewinnmitnahme für Positionen, 5. Sparplan (auch Korb) verkaufen, 7. Beträge in Euro,

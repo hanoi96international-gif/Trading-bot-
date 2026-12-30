@@ -18,8 +18,8 @@ gehandelt, die es auf den anderen Chains kaum gibt (Nasdaq xStock QQQx mit 2,3 M
   Web-App); die Seed-Phrase wird nicht gespeichert. Unter „Mehr“: **„Schlüssel anzeigen“** (nach Fingerabdruck/PIN,
   zum Import in Phantom oder Solflare) und „Solana-Wallet entfernen“ (das Geld bleibt auf der Adresse).
 - **Guthaben:** SOL und alle Token, auch Token-2022 wie die xStocks, mit Namen, Logo und Dollarwert (von Jupiter).
-  Token, die Jupiter nicht geprüft hat, tragen „nicht geprüft“; heißen sie wie ein bekannter Coin, zeigen sie ab dem
-  nächsten Update (nach 2.3.0) ein Fragezeichen statt dessen Logo. Antwortet Jupiter gerade nicht, sagt die App das, statt
+  Token, die Jupiter nicht geprüft hat, tragen „nicht geprüft“; heißen sie wie ein bekannter Coin, zeigen sie
+  ab 2.3.1 ein Fragezeichen statt dessen Logo. Antwortet Jupiter gerade nicht, sagt die App das, statt
   „nicht geprüft“ zu schreiben. Der Wert zählt im Gesamtguthaben mit (Aufteilung „Solana“).
 - **Empfangen:** Adresse als QR-Code. Nur für SOL und Solana-Token; von einer EVM-Chain kommt Geld nur über die
   [Bridge](wallet.md) hierher.
@@ -108,7 +108,7 @@ Orca. Sie stehen im Reiter „Positionen“ nach denen der EVM-Chains.
   Miete der Position (Raydium 0,003, Orca 0,005, Meteora 0,02 SOL, kommt beim Auflösen zurück); fehlt ein Tick- oder Bin-Array für die Range,
   kostet es einmalig etwa 0,027 SOL (bleibt im Pool, kommt nicht zurück; bei Orca meist weniger). Der Bot liest die Miete
   an der Chain und rechnet sie beim Tausch und Einzahlen mit ein. Hat Jupiter einen Token des Pools nicht geprüft, steht
-  das vor dem Einzahlen da, mit seiner Adresse (ab dem nächsten Update).
+  das vor dem Einzahlen da, mit seiner Adresse (ab 2.3.1).
 - **Vorhandene Positionen:** Beim ersten Start mit einer Solana-Wallet sucht die App in ihr die Positionen von Orca
   und Raydium (deren NFTs) und ab 1.53.0 die von Meteora (siehe unten) und übernimmt sie im Modus „Nur beobachten“; ab 1.25.0 bei jedem Start (von Hand
   entfernte bleiben draußen). Später: **„Positionen der Solana-Wallet suchen“**, oder die Adresse der Position bzw.

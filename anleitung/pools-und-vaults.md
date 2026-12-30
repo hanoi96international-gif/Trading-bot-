@@ -4,7 +4,7 @@
 
 ## Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0, 1.23.0, 1.24.0, 1.31.0, 1.33.0, 1.35.0, 1.44.0, 1.60.0, 1.66.1 bis 1.66.3, 2.1.1 und 2.3.0)
 
-**Kommt mit dem nächsten Update (nach 2.3.0): Zahlen und Token, auf die du dich verlassen kannst.**
+**Neu in 2.3.1: Zahlen und Token, auf die du dich verlassen kannst.**
 - **Nicht geprüfte Token auf Solana:** Auf Solana kann jeder einen Token „BTC“ nennen. Hat Jupiter einen Token des Pools nicht geprüft, steht das gelb auf der Karte („BTC ist bei Jupiter nicht geprüft“) und noch einmal im Formular vor dem
   Einzahlen, mit dem Anfang und Ende seiner Adresse. Vergleiche sie, bevor du einzahlst.
 - **Nachahmer auf den anderen Chains:** Dasselbe steht jetzt an Pools, deren Token wie ein bekannter Coin heißt, aber in keiner Liste der App vorkommt („USDC steht in keiner Token-Liste der App“). Am 30.12.2026 traf das 13 Pools, darunter
@@ -22,6 +22,8 @@
 - **Kein Pool mit erfundenen Milliarden** mehr oben, wenn du nach TVL sortierst.
 - **Eine Pool-Nummer von Uniswap V4** in der Suche findet den Pool auch dann, wenn ihn kein Kursdienst kennt.
 - **Mehr bekannte Token** in Tausch und Suche, zum Beispiel BTCB, stETH, rETH, LBTC und sUSDe.
+- **Ohne Netz bleibt das Handy ruhig:** Die Seite „ETFs, Aktien“ suchte ohne Verbindung pausenlos weiter und kostete Akku. Jetzt fragt sie nach einer Minute wieder. Auch die Token der Bridge kommen nach einer Störung von selbst nach.
+- **Schmale Handys:** Große Beträge auf Fonds- und Aktienkarten und im Tausch werden nicht mehr abgeschnitten.
 
 **Neu in 2.3.0: viel mehr Pools auf ETFs, Aktien und Metalle, und du wählst, womit ein Pool bezahlt.**
 - **Eigenes Pool-Verzeichnis:** Bisher zeigte die App, was drei fremde Listen nannten, und denen fehlen gerade die neuen Pools auf Fonds und Aktien. Jetzt sucht ein Programm mehrmals am Tag selbst: jeden Token auf einen Fonds, eine Aktie

@@ -29,11 +29,13 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (30.12.2026, released ist 2.3.0)
+## Stand und offene Punkte (30.12.2026, released ist 2.3.1)
 
-### Übergabe (30.12.2026, siebenundvierzigster Stand): hier anfangen
+### Übergabe (30.12.2026, achtundvierzigster Stand): hier anfangen
 
-**Stand:** Auf `main` ist 2.3.0 (versionCode 109): alle Pools der Fonds- und Aktien-Token suchen, Auswahl nach Gebühren oder Farming-Token, „Geld arbeitet bis zum Kauf“, Steuer-Hinweis. Siehe „2.3.0“ unten, davor 2.2.0 und 2.1.1.
+**Noch nicht veröffentlicht (Zwischenstand):** 2.3.1 ist gebaut und geprüft bis auf den letzten App-Test; `release/version.json` auf `main` sagt, was wirklich released ist. Diese Zeile fällt mit dem Release weg.
+
+**Stand:** Auf `main` ist 2.3.1 (versionCode 110): Kein Bot tauscht mehr in einen Nachahmer, richtige APR in Liste und Karte, mehr bekannte Token, schmale Handys. Siehe „2.3.1“ unten, davor 2.3.0 (alle Pools suchen, Geld arbeitet bis zum Kauf).
 Was erledigt ist, was noch läuft und was auf den Nutzer wartet, steht in `notes/offene-punkte.md`, Teil 0: **dort weitermachen.**
 - **Volle Läufe der Listen-Skripte** (`token-liste.mjs`, `rwa-katalog.mjs`) ergänzen seit dem 27.12.2026 nur noch. Vorher hätte einer 100 Token und 12 Fonds gestrichen, bloß weil an dem Tag kein Pool gemeldet war. Nach jedem Lauf alt gegen neu vergleichen.
 - **Eine leere Antwort von DexScreener heißt nicht „kein Pool“:** Es streicht Pools ohne Handel nach ein bis zwei Tagen und kennt X Layer nicht. Pools eines Token deshalb über `factoryPools` und `PoolPurse` (`src/pool-factories.ts`) lesen.
@@ -76,7 +78,7 @@ Zeilen der Steuertabelle, Zahl der Bots). Vor jeder Vermutung messen: Drei Fehls
 **Nicht fragen:** nach dem Relay-Schlüssel für die Cloud-Umgebung (der Nutzer hat das Formular abgelehnt).
 **Nicht wieder vorschlagen:** eine längere oder automatische Wartezeit vor dem Rebalance („Nein daran Nix ändern“).
 
-**Release-Weg, der sich bewährt hat (1.57.0 bis 2.3.0):** Code committen, `git worktree add --detach <ordner> <commit>`,
+**Release-Weg, der sich bewährt hat (1.57.0 bis 2.3.1):** Code committen, `git worktree add --detach <ordner> <commit>`,
 dort `node_modules` und die Artefakte aus `e2e/` als Symlinks (`.soldeps`, `metadex-slipstream-public`,
 `pancake-artefakte`, `pancake-v3-contracts`, `uniswap-v4-artefakte`, `solana-artefakte`, `algebra-artefakte`), `android/local.properties` und
 `android/keystore.properties` als Kopie. Dann `npm run build:web`, `test:app` (eigener `E2E_PORT`, knapp 12 min),
@@ -98,9 +100,9 @@ Der **Keystore** liegt nirgends in der Cloud: Für ein Release braucht jede Sess
 rpc.flashbots.net, für NFTs api.routescan.io (dort aus der Cloud oft 429: geteilte Adresse), ipfs.filebase.io und arweave.net (nicht `*.arweave.net`), dazu bscrpc.pancakeswap.finance, rpc.48.club und die publicnode-Knoten für Base, Polygon und Avalanche, mainnet.optimism.io, mainnet.unichain.org. Mit
 dem Code der App geprüft: GoPlus antwortet, ein falscher Jupiter-Schlüssel wird erkannt, ohne Schlüssel gibt api.jup.ag nur 5 Anfragen je 10 Sekunden.
 
-### Nach 2.3.0 (29.12.2026, Branch `claude/magical-fermi-924d9i`, noch kein Release): Pool-Verzeichnis und APR nachgeprüft
+### 2.3.1 (released 30.12.2026, Branch `claude/magical-fermi-924d9i`, versionCode 110): Nachahmer, APR und Pool-Verzeichnis nachgeprüft
 
-Auftrag: „Weiter mit den offenen Punkten“. Aufbau in `notes/entwickler.md` („Nach 2.3.0“), Messungen in `notes/pool-suche/README.md` und `notes/apr-pruefung/README.md`. Änderungen an der App kommen erst mit dem nächsten Release an (Keystore vom Nutzer nötig). Was nicht im Code steht:
+Auftrag: „Weiter mit den offenen Punkten“. Aufbau in `notes/entwickler.md` („Neu in 2.3.1“), Messungen in `notes/pool-suche/README.md` und `notes/apr-pruefung/README.md`. Was nicht im Code steht:
 - **Eine Störung ist keine Absage.** ethers macht aus jeder Fehlerantwort auf einen Aufruf eine `CALL_EXCEPTION`, auch aus „zu viele Anfragen“. 77 echte Pools auf Base fehlten deshalb seit dem 27.12. (90 Tage gesperrt). Ob der Vertrag nein sagt, entscheidet nur `contractSaysNo` (`src/apr.ts`); was lange gilt, muss ein zweiter Lauf bestätigen.
 - **`checkedPool` zweimal angewandt muss dasselbe ergeben wie einmal:** erst in der Liste (`renewed`), dann auf der gelesenen Karte (`RangeReader.checked`). PONS/WETH hatte dort 88,8 und dann 7,1 %.
 - **Eine neue Regel zuerst an echten Pools ausprobieren.** „Umsatz verwerfen, wenn die Bücher widersprechen“ bestand jeden Test und lag am ersten echten Pool falsch; zurückgenommen (`notes/pool-suche/README.md`, letzter Abschnitt). Nicht wieder bauen.
@@ -123,6 +125,9 @@ Auftrag: „Weiter mit den offenen Punkten“. Aufbau in `notes/entwickler.md` (
 - **Eine Fehlerzeile im Protokoll, die jeder Lauf hat, ist ein Fund:** „Logs auf 999: rate limited“ hieß, dass HyperEVM nie gelesen wurde. Gelöst nicht mit mehr Geduld, sondern mit einer Quelle, die dasselbe ganz weiß (`everyToken`, `notes/pool-suche/README.md`, letzter Abschnitt).
 - **Ein Protokoll muss sagen, was fehlt,** zum dritten Mal: BNB Chain fiel aus einem Probelauf ohne ein Wort heraus (`if (!span) return`). Nach jedem Lauf der Action die Chains in der Zeile „Logs der Chains“ zählen.
 
+- **Wer nach einem Fehlschlag sofort vergisst, dass er gefragt hat, fragt ohne Ende:** Die Fonds-Seite suchte ohne Netz mit jedem Zeichnen an den Factorys aller Chains (Prozessor durchgehend voll, wenige Zeichnungen, deshalb sah `kreis` nichts; aufgefallen
+  nur, weil ein Klick hing). `kreis` misst jetzt auch die Rechenzeit. Und das Gegenteil ist genauso ein Fehler: „beim nächsten Start der App wieder“ heißt bei dieser App Wochen (Token der Bridge). Richtig ist: nach einer Minute wieder, angestoßen von `keepFresh`.
+- **`e2e:solana` vor jedem Release laufen lassen,** auch ohne Änderung an Solana: Es holt frische Daten der Chain. Diesmal fehlte einer Attrappe eine neue Methode, und GLDx/USDC hatte fast kein USDC mehr (der Test schiebt den Kurs jetzt dorthin, wo Geld liegt).
 - **„0 Funde“ kann heißen, dass nichts geprüft wurde.** Der Zufallsklicker traf bei offenem Fenster die Seite dahinter (1 von 45 Klicks kam an), mindestens seit 2.1.1: Was unten bei 2.1.1 bis 2.3.0 über seine Läufe steht, gilt nicht für Fenster und
   Formulare. Aufgefallen nur, weil zwei Läufe genau dieselben Schrittzahlen hatten. Seitdem sagt jeder Lauf, wie viele Klicks ankamen, und `stoerung`, wie viele Antworten gestört waren. Wer ein Prüfmittel baut, lässt es melden, wie viel es geprüft hat.
 - **Aufträge der Fehlersuche gehören in einen Ordner im Repo** (`e2e/suche/…`): Außerhalb lädt tsx eine zweite Kopie von `haken.ts`. Schalter deshalb nur über `ctx`.
@@ -437,7 +442,7 @@ Release:
 
 - **Beträge anzeigen (ab 2.2.0):** Gerechnet und gespeichert wird in Dollar; wer Geld schreibt, geht über `money`/`compactUsd` (sie zeigen auf Wunsch Euro, `currency.ts`), Eingaben über `fromShown`. Bots, ihre Grenzen und Hyperliquid
   bleiben in Dollar (`dollarText`). Token-Mengen über `tokenText` (`numbers.ts`), höchste Kosten über `mostText` (`wallet-home.ts`).
-- **Bekannte Namen (nach 2.3.0):** Kommt ein großer Coin dazu, gehört sein Symbol in `FAMOUS` (`fund-tokens.ts`); fällt dabei ein echter, aber nicht gelisteter Token auf (Brücke, Binance-Kopie), in `HAND_COINS` (`scripts/weitere-token.mjs`), mit
+- **Bekannte Namen (ab 2.3.1):** Kommt ein großer Coin dazu, gehört sein Symbol in `FAMOUS` (`fund-tokens.ts`); fällt dabei ein echter, aber nicht gelisteter Token auf (Brücke, Binance-Kopie), in `HAND_COINS` (`scripts/weitere-token.mjs`), mit
   Nachweis. Neue Vergleiche: `token-liste.mjs --nur-neue` (mit `npx tsx`) ergänzt nur.
 - **NFTs (ab 2.2.0):** Eine Position ist auch ein NFT: `isPosition` hält sie vom Senden ab (Verträge aus `DEX_IDS`, neue DEXe kommen von selbst dazu; bei Solana nach dem Namen). Bilder nur über `/bild?src=` (Android `Gateways.java`, Web-App `sw.js`, beide mit derselben Liste).
 - **Browser (ab 2.2.0):** Alles, was zu einer Seite gehört, steht am `BrowserTab`, nicht am `BrowserPane`; eine Antwort geht an den Tab, der gefragt hat, auch wenn gerade ein anderer vorn ist.
@@ -446,7 +451,7 @@ Release:
 - **Suche nach Fonds und Token (nach 2.1.0):** über `searchWords`/`matchesWords` (`search.ts`), neue Begriffe in `RWA_THEMES` (`rwa.ts`). Nie nach Buchstaben mitten im Wort suchen, solange das Wort kurz ist.
 - **Position ohne Netz:** Was die Karte ohne Antwort der Chain zeigen soll, gehört in `Slot.saved` (`engine.ts`) bzw. `SolanaSlot.pair`. Zählt etwas als Geld oder bietet etwas zum Tun an, vorher `isGone` fragen (`engine.ts` und `SolanaPositions.isGone`).
 
-- **Gebühr eines Pools anzeigen (nach 2.3.0):** nur über `pipsText` (`uniswap-v4.ts`): Stablecoin-Pools nehmen 0,0005 %, mit zwei Stellen stand „0 %“ da.
+- **Gebühr eines Pools anzeigen (ab 2.3.1):** nur über `pipsText` (`uniswap-v4.ts`): Stablecoin-Pools nehmen 0,0005 %, mit zwei Stellen stand „0 %“ da.
 - **Nie im Kreis zeichnen (ab 2.2.0):** Wer beim Zeichnen etwas nachliest und danach neu zeichnen lässt, braucht ein eigenes Mindestalter, das die Antwort auch wirklich erfüllt, und eine Wartezeit nach einem Fehlschlag. Eine zwischengespeicherte
   Antwort, die für die Seite schon zu alt ist, dreht sich sonst ohne Ende. `Breather` (`breather.ts`) bremst das und meldet „Die Seite zeichnet sich ohne Pause immer wieder neu.“ als Fehler; der App-Test schlägt darauf an. Suche: `e2e/suche/auftraege/kreis.job.ts`.
 - **Gestaltung (ab 2.1.0):** Eine Hauptfarbe: Blau (`--accent`, gefüllt `--accent-fill`, Schrift `--accent-ink`) ist alles, was man antippt. Grün und Rot nur für Gewinn und Verlust, Gelb nur für Warnungen; APR, TVL und
