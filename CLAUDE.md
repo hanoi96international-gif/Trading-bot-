@@ -110,6 +110,10 @@ Auftrag: „Weiter mit den offenen Punkten“. Aufbau in `notes/entwickler.md` (
 - **Eine Erklärung für eine Abweichung ist erst eine, wenn sie nachgesehen ist:** „Geld neben dem Kurs“ stimmte bei einem von acht Pools; beim Nachsehen fiel der leere Pool auf und dahinter der Fehler darüber.
 - **Rückgabewert von Hintergrund-Befehlen,** schon wieder: „exit code 0“ gehörte zum letzten `tail`, der App-Test war abgebrochen. Immer `r=$?` merken und mit `exit $r` enden.
 - **Weicher App-Test:** `assert` und `until` nur melden lassen (Kopie im Prüf-Ordner) zeigt alle Stellen auf einmal; 0 Meldungen zählen wie bestanden. Neue Katalog-Daten können Reihenfolgen ändern: im Test nie „der erste ist X“ aus echten Daten.
+- **Ein Name beweist nichts, auch nicht gegenüber den eigenen Bildern:** Nachahmer („USDC“ auf Ethereum, zwei „USDT“ auf Base) trugen in der App das Logo des echten Coins, weil die mitgelieferten Logos nach dem Namen gehen. Gefunden nur, weil
+  jemand das Logo-Skript las. Wer etwas nach dem Symbol nachschlägt, fragt vorher `isStranger`/`trustedToken` (`fund-tokens.ts`).
+- **Antworten fremder Dienste einmal ganz ansehen:** GoPlus nennt Fälschungen samt Adresse des echten Token (`fake_token`), die App las seit Monaten daran vorbei. Vor dem Einbau an 85 echten Token gemessen: keiner zu Unrecht.
+- **Vor einer Behebung nachsehen, ob es sie schon gibt:** Der eingebaute Browser nennt fremde Token längst mit Adresse („ohne Kurs“); eine zweite Kennzeichnung ist wieder draußen (`test/page-tricks.test.ts` hat es gezeigt).
 - **Ein Protokoll muss sagen, was fehlt,** zum dritten Mal: BNB Chain fiel aus einem Probelauf ohne ein Wort heraus (`if (!span) return`). Nach jedem Lauf der Action die Chains in der Zeile „Logs der Chains“ zählen.
 
 ### 2.3.0 (released 27.12.2026, Branch `claude/exciting-clarke-eofqga`, versionCode 109): alle Pools suchen, Geld arbeitet bis zum Kauf, Steuer-Hinweis
@@ -421,6 +425,8 @@ Release:
 
 - **Beträge anzeigen (ab 2.2.0):** Gerechnet und gespeichert wird in Dollar; wer Geld schreibt, geht über `money`/`compactUsd` (sie zeigen auf Wunsch Euro, `currency.ts`), Eingaben über `fromShown`. Bots, ihre Grenzen und Hyperliquid
   bleiben in Dollar (`dollarText`). Token-Mengen über `tokenText` (`numbers.ts`), höchste Kosten über `mostText` (`wallet-home.ts`).
+- **Bekannte Namen (nach 2.3.0):** Kommt ein großer Coin dazu, gehört sein Symbol in `FAMOUS` (`fund-tokens.ts`); fällt dabei ein echter, aber nicht gelisteter Token auf (Brücke, Binance-Kopie), in `HAND_COINS` (`scripts/weitere-token.mjs`), mit
+  Nachweis. Neue Vergleiche: `token-liste.mjs --nur-neue` (mit `npx tsx`) ergänzt nur.
 - **NFTs (ab 2.2.0):** Eine Position ist auch ein NFT: `isPosition` hält sie vom Senden ab (Verträge aus `DEX_IDS`, neue DEXe kommen von selbst dazu; bei Solana nach dem Namen). Bilder nur über `/bild?src=` (Android `Gateways.java`, Web-App `sw.js`, beide mit derselben Liste).
 - **Browser (ab 2.2.0):** Alles, was zu einer Seite gehört, steht am `BrowserTab`, nicht am `BrowserPane`; eine Antwort geht an den Tab, der gefragt hat, auch wenn gerade ein anderer vorn ist.
 - **Texte (nach 2.1.0):** `append` in `dom.ts` klebt Zahl und Einheit in jedem Text zusammen (geschütztes Leerzeichen): nie `textContent` mit einer Beschriftung vergleichen, sondern über die Stelle oder ein Attribut gehen.
