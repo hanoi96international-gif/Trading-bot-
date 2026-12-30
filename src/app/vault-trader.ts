@@ -8,6 +8,7 @@ import { lazyInterface } from '../lazy-interface.ts';
 import { ERC20_ABI } from '../abis.ts';
 import { contractSaysNo } from '../apr.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
+import { isStranger } from '../fund-tokens.ts';
 import { isDollarToken } from '../pegs.ts';
 import { knownWeth } from '../prices.ts';
 import type { SavedVault } from './my-vaults.ts';
@@ -438,7 +439,7 @@ export class VaultTrader {
           const vault = new Contract(saved.address, VAULT_ABI, this.wallet.provider(saved.chainId));
           const shares = (await vault.balanceOf(engine.address)) as bigint;
           const assets = shares > 0n ? await this.sharesWorth(vault, shares) : 0n;
-          const price = assets > 0n ? await this.wallet.shownPrice(saved.chainId, saved.asset, isDollarToken(saved.assetSymbol)) : { usd: 0 };
+          const price = assets > 0n ? await this.wallet.shownPrice(saved.chainId, saved.asset, isDollarToken(saved.assetSymbol) && !isStranger(saved.chainId, saved.asset, saved.assetSymbol)) : { usd: 0 };
           return { vault: saved, shares, assets, usd: price === undefined ? undefined : (Number(assets) / 10 ** saved.assetDecimals) * price.usd };
         } catch (error) {
           return { vault: saved, shares: 0n, assets: 0n, error: shortError(error) };

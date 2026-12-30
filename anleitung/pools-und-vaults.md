@@ -12,6 +12,7 @@
 - **Kein falsches Logo:** Solche Token tragen nicht mehr das Logo des echten Coins, sondern ein Fragezeichen oder ihr eigenes Bild, auch in Wallet und Tausch.
 - **Kauf eines unbekannten Token per Adresse:** Vor dem Tausch steht jetzt da, dass ihn keine Liste der App kennt, mit seiner Adresse und dem, was der Prüfdienst GoPlus findet. Ist er laut GoPlus eine Fälschung oder lässt er sich nicht
   wieder verkaufen, kauft die App ihn nicht und nennt die Adresse des echten. Bisher prüfte sie das nur beim Anlegen einer Position, und Fälschungen erkannte sie auch dort nicht.
+- **Kein falscher Dollar:** Ein Token, der sich „USDC“ nennt, aber in keiner Liste der App steht, zählt in Wallet und Positionen nicht mehr als 1 $, nur weil er so heißt. Er zählt, was seine Pools hergeben.
 - **Keine erfundene APR mehr:** Liegt am Kurs eines Pools gerade kein Geld, stand auf der Karte für jede Range dieselbe riesige Zahl. Jetzt steht dort „gerade keine Liquidität am Kurs, deshalb keine APR“.
 - **Gleiche APR in Liste und Karte,** und die Gebühr ist die, die der Pool selbst nennt (auch winzige, etwa 0,0005 %).
 - **Kein Pool mit erfundenen Milliarden** mehr oben, wenn du nach TVL sortierst.

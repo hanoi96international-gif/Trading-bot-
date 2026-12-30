@@ -1825,7 +1825,7 @@ export class AppUi {
       this.refreshResults();
       return;
     }
-    const status = shownStatus(engine.status());
+    const status = shownStatus(engine.status(), this.hooks.contracts.wrappedGas !== undefined);
     const background = this.hooks.platform.backgroundStatus();
     const update = this.hooks.platform.updateStatus();
     const signature = JSON.stringify(this.pageSignature(status, background, update), asShown);
@@ -5496,7 +5496,7 @@ export class AppUi {
 
   /** Behind the account in the header: the bot's switch with the chains it reads, and the accounts of the wallet. */
   private accountMenu(): void {
-    const status = this.engine ? shownStatus(this.engine.status()) : undefined;
+    const status = this.engine ? shownStatus(this.engine.status(), this.hooks.contracts.wrappedGas !== undefined) : undefined;
     if (!status) return;
     const chains = status.chains.map((chain) => {
       const state = chain.connected ? 'ok' : chain.error ? 'bad' : 'idle';
@@ -8109,7 +8109,7 @@ export class AppUi {
   /** Closes every position: each like its own button "Auflösen", all at once. */
   private closeAllDialog(): void {
     const { positions } = this.solanaView;
-    const { slots } = shownStatus(this.engine!.status());
+    const { slots } = shownStatus(this.engine!.status(), this.hooks.contracts.wrappedGas !== undefined);
     const open = slots.filter((slot) => slot.bot?.position && !slot.bot.exitRequested);
     const unread = slots.filter((slot) => !slot.bot?.position && !slot.bot?.exitRequested);
     const solana = positions.list.filter((slot) => slot.mint && !positions.exitPending(slot.id) && positions.view(slot.id)?.position && !positions.view(slot.id)?.notOwned);

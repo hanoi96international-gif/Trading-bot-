@@ -5,6 +5,7 @@ import { COMMON_POOL_ABI, ERC20_ABI, FACTORY_ABI, V4_STATE_VIEW_ABI } from './ab
 import { isDefinite } from './apr.ts';
 import type { DexAdapter } from './dex-adapter.ts';
 import type { MarketPrice, MarketQuote } from './market-price.ts';
+import { listedToken, listedTokens } from './token-list.ts';
 import { candidateKeys, isNativeCurrency, poolIdOf } from './uniswap-v4.ts';
 
 const STABLE_SYMBOLS = new Set(['USDC', 'USDBC', 'USDC.E', 'USDT', 'USDT0', 'USD₮0', 'DAI', 'USDS', 'LUSD', 'GHO', 'PYUSD', 'FRAX', 'CRVUSD', 'USD1']);
@@ -269,6 +270,8 @@ export class PriceOracle {
   private readonly stables = new Set<string>();
   private weth?: string;
   private readonly gasInEth: boolean;
+  /** A chain with tokens of its own under the number of a real one (useWrappedGas). */
+  private testChain = false;
   private readonly sources: ((FactorySource & { list?: Promise<number[]> }) | { v4: V4Source; view: Contract })[];
   /** The main tokens of the chain: their pools are deep enough to believe them. */
   private readonly main: ReadonlySet<string>;
@@ -320,14 +323,24 @@ export class PriceOracle {
     for (const [token, price] of this.prices) if (price.usd === undefined) this.prices.delete(token);
   }
 
-  /** Tokens of the managed pools: stablecoins and WETH among them become price anchors (test chains). */
+  /**
+   * Whether a token may be a price anchor for its name. Anybody can call a token USDC: counted as a dollar, it would
+   * inflate the wallet and give every token traded against it a price. So on the chains of the app only a token its
+   * lists know; by the name alone on test chains.
+   */
+  private mayAnchor(address: string): boolean {
+    const chain = this.chainId.toString();
+    return this.testChain || !listedTokens(chain).length || this.main.has(getAddress(address)) || listedToken(chain, address) !== undefined;
+  }
+
+  /** Tokens of the managed pools and of the wallet: stablecoins and WETH among them become price anchors. */
   learn(tokens: Token[]): void {
     const before = this.stables.size + (this.weth ? 1 : 0);
     for (const token of tokens) {
       this.tokens.set(token.address, token);
       const symbol = token.symbol.toUpperCase();
-      if (STABLE_SYMBOLS.has(symbol)) this.stables.add(token.address);
-      if (WETH_SYMBOLS.has(symbol) && !this.weth) this.weth = token.address;
+      if (STABLE_SYMBOLS.has(symbol) && this.mayAnchor(token.address)) this.stables.add(token.address);
+      if (WETH_SYMBOLS.has(symbol) && !this.weth && this.mayAnchor(token.address)) this.weth = token.address;
     }
     if (this.stables.size + (this.weth ? 1 : 0) === before) return;
     this.lookAgain();
@@ -346,6 +359,7 @@ export class PriceOracle {
 
   /** A test chain wears the number of a real one, with a wrapped coin of its own: that one is the anchor there. */
   useWrappedGas(address: string): void {
+    this.testChain = true;
     const weth = getAddress(address);
     if (!this.gasInEth || this.weth === weth) return;
     this.weth = weth;

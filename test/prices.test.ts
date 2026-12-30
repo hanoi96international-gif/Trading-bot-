@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import { Contract, Interface, ZeroAddress, getAddress } from 'ethers';
 import { COMMON_POOL_ABI, ERC20_ABI, FACTORY_ABI, V4_STATE_VIEW_ABI } from '../src/abis.ts';
 import { type MarketPrice, MarketPrices, marketPools } from '../src/market-price.ts';
-import { PriceOracle, movedAway, setStablePrice } from '../src/prices.ts';
+import { PriceOracle, isStableSymbol, knownStables, movedAway, setStablePrice } from '../src/prices.ts';
+import { listedTokens } from '../src/token-list.ts';
 import { pairKey, poolIdOf } from '../src/uniswap-v4.ts';
 
 const address = (n: number) => getAddress(`0x${n.toString(16).padStart(40, '0')}`);
@@ -459,4 +460,25 @@ test('prices: a stablecoin has no rate from a pool without money in it', async (
   const rate = (held: number) => small([[DAI, USDC, 0.5, 10n ** 20n]], undefined, undefined, [held]).oracle.stableRate(DAI);
   assert.equal(await rate(12), undefined);
   close((await rate(400_000))?.rate, 0.5);
+});
+
+test('prices: on the chains of the app a token is no dollar for its name alone', async () => {
+  const fake = getAddress('0x5555555555555555555555555555555555555555');
+  const made = (chainId: bigint) => new PriceOracle({} as never, undefined, chainId, undefined, [{ factory: {} as never, keys: async () => [500] }]);
+  const base = made(8453n);
+  base.learn([{ address: fake, symbol: 'USDC', decimals: 6 }]);
+  assert.equal(base.isStable(fake), false);
+  // one the lists know, besides the few built in, is a dollar
+  const listed = listedTokens('8453').find((token) => isStableSymbol(token.symbol) && !knownStables('8453').includes(token.address))!;
+  assert.equal(base.isStable(listed.address), false);
+  base.learn([{ address: listed.address, symbol: listed.symbol, decimals: 18 }]);
+  assert.equal(base.isStable(listed.address), true);
+  // test chains have tokens of their own: under a number of their own, and under Base's
+  const own = made(31337n);
+  own.learn([{ address: fake, symbol: 'USDC', decimals: 6 }]);
+  assert.equal(own.isStable(fake), true);
+  const local = made(8453n);
+  local.useWrappedGas(getAddress('0x6666666666666666666666666666666666666666'));
+  local.learn([{ address: fake, symbol: 'USDC', decimals: 6 }]);
+  assert.equal(local.isStable(fake), true);
 });

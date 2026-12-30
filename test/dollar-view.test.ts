@@ -22,3 +22,13 @@ test('real prices stay, and a pair without a stablecoin stays as it is', () => {
   const none = view({ price: 0 });
   assert.equal(inDollars(none), none);
 });
+
+test('a token nobody knows is no dollar, whatever it calls itself; a test chain has a stablecoin of its own', () => {
+  const [weth, usdc, fake] = ['0x4200000000000000000000000000000000000006', '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', '0x5555555555555555555555555555555555555555'];
+  assert.equal(inDollars(view({ tokenAddresses: [weth, usdc] }), '8453').usd1, 1);
+  const pretender = view({ tokenAddresses: [weth, fake] });
+  assert.equal(inDollars(pretender, '8453'), pretender);
+  assert.equal(inDollars(pretender).usd1, 1);
+  // the real one on the other side still counts
+  assert.equal(inDollars(view({ token0: 'USDC', token1: 'USDT', price: 2, tokenAddresses: [usdc, fake] }), '8453').usd0, 1);
+});

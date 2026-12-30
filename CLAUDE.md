@@ -112,6 +112,8 @@ Auftrag: „Weiter mit den offenen Punkten“. Aufbau in `notes/entwickler.md` (
 - **Weicher App-Test:** `assert` und `until` nur melden lassen (Kopie im Prüf-Ordner) zeigt alle Stellen auf einmal; 0 Meldungen zählen wie bestanden. Neue Katalog-Daten können Reihenfolgen ändern: im Test nie „der erste ist X“ aus echten Daten.
 - **Ein Name beweist nichts, auch nicht gegenüber den eigenen Bildern:** Nachahmer („USDC“ auf Ethereum, zwei „USDT“ auf Base) trugen in der App das Logo des echten Coins, weil die mitgelieferten Logos nach dem Namen gehen. Gefunden nur, weil
   jemand das Logo-Skript las. Wer etwas nach dem Symbol nachschlägt, fragt vorher `isStranger`/`trustedToken` (`fund-tokens.ts`).
+- **Eine Regel für Test-Chains lief auf allen Chains:** `PriceOracle.learn` machte jeden Token namens „USDC“ zu 1 $ und zum Maß anderer Kurse. Gefunden beim Suchen nach weiteren Stellen, die nach dem Namen gehen. Nach einem solchen Fund immer
+  alle Stellen durchgehen (`grep` nach `isStableSymbol`, `isDollarToken`, `STABLE_SYMBOLS`).
 - **Antworten fremder Dienste einmal ganz ansehen:** GoPlus nennt Fälschungen samt Adresse des echten Token (`fake_token`), die App las seit Monaten daran vorbei. Vor dem Einbau an 85 echten Token gemessen: keiner zu Unrecht.
 - **Vor einer Behebung nachsehen, ob es sie schon gibt:** Der eingebaute Browser nennt fremde Token längst mit Adresse („ohne Kurs“); eine zweite Kennzeichnung ist wieder draußen (`test/page-tricks.test.ts` hat es gezeigt).
 - **Ein Protokoll muss sagen, was fehlt,** zum dritten Mal: BNB Chain fiel aus einem Probelauf ohne ein Wort heraus (`if (!span) return`). Nach jedem Lauf der Action die Chains in der Zeile „Logs der Chains“ zählen.
