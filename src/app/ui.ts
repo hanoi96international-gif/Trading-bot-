@@ -6797,6 +6797,14 @@ export class AppUi {
     return this.hooks.contracts.wrappedGas === undefined && isStranger(chainId, address, symbol);
   }
 
+  /** The token with the sentence that says so, if it only bears the name of a known coin. */
+  private doubted(chainId: string, token: { address: string; symbol: string }): { address: string; symbol: string; doubt?: string } {
+    const { address, symbol } = token;
+    const solana = chainId === SOLANA_CHAIN_ID;
+    const fake = solana ? famousName(symbol) && this.solanaView.positions.uncheckedOf([address]).length > 0 : this.imitates(chainId, address, symbol);
+    return { address, symbol, ...(fake ? { doubt: uncheckedText([symbol], solana) } : {}) };
+  }
+
   /** Closes a position into its other token for the stablecoin watch; why it cannot, or undefined. */
   private exitInto(position: PegPosition, reason: string): string | undefined {
     try {
@@ -6821,11 +6829,9 @@ export class AppUi {
       return holding;
     };
     const add = (chainId: string, tokens: readonly { address: string; symbol: string }[], position: Omit<PegPosition, 'other'>) => {
-      const fakes = tokens.map(({ address, symbol }) => (position.solana ? famousName(symbol) && this.solanaView.positions.uncheckedOf([address]).length > 0 : this.imitates(chainId, address, symbol)));
-      tokens.forEach((token, i) => {
-        if (!isDollarToken(token.symbol) || fakes[i]) return;
-        const other = tokens[1 - i]!;
-        at(chainId, token.address, token.symbol).positions.push({ ...position, other: { ...other, ...(fakes[1 - i] ? { doubt: uncheckedText([other.symbol], position.solana) } : {}) } });
+      const sides = tokens.map((token) => this.doubted(chainId, token));
+      sides.forEach((token, i) => {
+        if (isDollarToken(token.symbol) && !token.doubt) at(chainId, token.address, token.symbol).positions.push({ ...position, other: sides[1 - i]! });
       });
     };
     for (const slot of this.engine?.status().slots ?? []) {
@@ -6874,7 +6880,7 @@ export class AppUi {
     const solana: BotPosition[] = positions.list.flatMap((slot) => {
       const view = this.solanaView.positions.view(slot.id);
       if (!view?.position || view.position.liquidity === 0n || view.notOwned) return [];
-      const tokens = [view.tokenA, view.tokenB].map((token) => ({ address: token.mint, symbol: token.symbol }));
+      const tokens = [view.tokenA, view.tokenB].map((token) => this.doubted(SOLANA_CHAIN_ID, { address: token.mint, symbol: token.symbol }));
       const stable = [view.tokenA, view.tokenB].findIndex((token) => this.solanaView.positions.isDollar(token));
       return [
         {
@@ -6896,12 +6902,12 @@ export class AppUi {
       const addresses = view?.tokenAddresses ?? [];
       if (!view || view.empty || !view.inWallet || slot.bot?.exited || addresses.length < 2 || !slot.chainId) continue;
       const tokens = [
-        { address: addresses[0]!, symbol: view.token0 },
-        { address: addresses[1]!, symbol: view.token1 },
+        this.doubted(slot.chainId, { address: addresses[0]!, symbol: view.token0 }),
+        this.doubted(slot.chainId, { address: addresses[1]!, symbol: view.token1 }),
       ];
       // the pair's dollar token: one of the chain's main ones, else a known smaller one (USDe, GHO, crvUSD …)
       // (never one that only bears the name: the protection would sell the other token for it)
-      const smaller = tokens.findIndex((token) => isDollarToken(token.symbol) && !this.imitates(slot.chainId, token.address, token.symbol));
+      const smaller = tokens.findIndex((token) => isDollarToken(token.symbol) && !token.doubt);
       const stable = poolStableIndex(slot.chainId, tokens) ?? (smaller >= 0 ? smaller : undefined);
       const dollar = knownStables(slot.chainId)[0];
       out.push({

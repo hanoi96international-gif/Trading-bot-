@@ -1,4 +1,4 @@
-# Offene Punkte (Stand 29.12.2026, released ist 2.3.0)
+# Offene Punkte (Stand 30.12.2026, released ist 2.3.0)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
@@ -45,6 +45,11 @@ Fertig, released mit 2.3.0:
    eigenen Feld (`fake_token`, samt Adresse des echten), das die App nie gelesen hatte: Jetzt legt sie dort nichts an und kauft nichts. Gemessen: drei Fälschungen erkannt, keiner von 85 echten Token der Liste betroffen.
 10. **Stille Pools** fielen aus dem Verzeichnis, obwohl Geld darin lag, und V4-Pools ohne Quelle fehlten ganz: behoben (`notes/pool-suche/README.md`, „Was in einem stillen Pool liegt“).
 11. **Erfundene APR, wenn am Kurs gerade niemand liegt** (26 von 3.523 Pools, bis 25.821 % für jede Range): behoben (`notes/apr-pruefung/README.md`, „Niemand am Kurs“). Kommt mit dem nächsten Release.
+12. **Alles durchgesehen, was einen Token nur am Namen erkennt** (30.12.2026). Am schwersten wog: Positions-Schutz und Stablecoin-Wächter hätten im Ernstfall den echten Token in einen „USDC“ getauscht, der nur so heißt. Beide tauschen dann jetzt nichts. Außerdem: Ein
+   Nachahmer galt überall als 1 $, stand beim Auflösen ununterscheidbar neben dem echten, konnte beim Umzug eines Sparplan-Korbs auf eine andere Chain gewählt werden und gab den Kerzen für die Range-Breite seinen Namen. Dass je ein Bot so getauscht hätte, ist nicht bekannt.
+   Bewusst nicht geändert: Die Steuer-Liste kennt nur Symbole. Der Verkauf eines falschen „USDC“ zählt dort wie der eines echten; dabei geht es um Cent-Beträge, denn mehr bekommt man für ihn nicht.
+13. **Endergebnis ohne Dollar-Kurs:** Eine aufgelöste Position, deren Token keinen Dollar-Kurs haben, meldete den letzten aufgezeichneten Wert statt ihres Ergebnisses (bei jungen 0). Behoben, von `e2e:sushi` geprüft. Kommt mit dem nächsten Release.
+14. **HyperEVM, Mantle und Arc** sucht das Verzeichnis jetzt über jedes Paar der bekannten Token statt über die Aufzeichnungen der Chain: Dort fehlten auf HyperEVM seit Tagen 212.000 Blöcke, und kein Lauf hätte sie je aufgeholt (`notes/pool-suche/README.md`, letzter Abschnitt).
 
 **„1-8 außer 6 umsetzen / Verstehe den usecase vom auszahlbot nicht wirklich / Weitere bot Vorschläge analysiere. Und die anderen Punkte der Reihe nach umsetzen“** (Nutzer, 26.12.2026), released mit 2.2.0:
 1. Browser minimieren statt schließen, 2. mehrere Tabs, 3. auf der Seite suchen, Ziehen zum Neuladen, Schriftgröße, Rechner-Ansicht, 4. Gewinnmitnahme für Positionen, 5. Sparplan (auch Korb) verkaufen, 7. Beträge in Euro,

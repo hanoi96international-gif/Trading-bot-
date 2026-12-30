@@ -702,6 +702,10 @@ button.icon-button.spin .icon-svg {
   transform: translateX(20px);
 }
 
+.switch input:disabled + .slider {
+  opacity: 0.4;
+}
+
 .switch input:focus-visible + .slider {
   outline: 2px solid var(--accent);
 }

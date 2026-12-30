@@ -168,7 +168,8 @@ export interface BotPosition {
   pair: string;
   /** "#8428482". */
   label: string;
-  tokens: { address: string; symbol: string }[];
+  /** `doubt`: it may only bear the name of a known coin (why): the protection swaps nothing into it. */
+  tokens: { address: string; symbol: string; doubt?: string }[];
   /** Index of the pair's stablecoin, if it has one. */
   stable?: number;
   /** A pair without a stablecoin: the dollar token of its chain the loss stop swaps into. */
@@ -1724,6 +1725,9 @@ export class BotsView {
         const sellTitle = h('span', { class: 'big' });
         const sellSub = h('span', { class: 'switch-sub' });
         sellTitle.append('Tauschen', sellSub);
+        const sellDoubt = h('p', { class: 'small warning bots-sell-doubt' });
+        let wantSell = sell.checked;
+        sell.addEventListener('change', () => (wantSell = sell.checked));
         const priceField = field('Auflösen bei Kurs (in $) oder darunter', priceInput);
         const trailField = field('Abstand unter dem Höchstkurs (%)', trail);
         // the position's own result, whatever its tokens do: a loss, a gain or either
@@ -1800,6 +1804,10 @@ export class BotsView {
           const symbol = tokenPick.selectedOptions[0]?.textContent ?? '';
           const other = otherOf(position, token);
           sellTitle.firstChild!.textContent = `In ${other?.symbol ?? 'den anderen Token'} tauschen`;
+          // said here, not only when the protection goes off
+          sell.disabled = other?.doubt !== undefined;
+          sell.checked = wantSell && !sell.disabled;
+          sellDoubt.textContent = other?.doubt ? `⚠ ${other.doubt} Darin tauscht der Schutz nichts: Beide Token bleiben nach dem Auflösen im Wallet.` : '';
           sellSub.textContent = `Aus: ${symbol} und ${other?.symbol ?? 'der andere Token'} bleiben nach dem Auflösen im Wallet.`;
           void this.priceOf(position.chainId, token).then((usd) => {
             if (usd === undefined || tokenPick.value !== token) return;
@@ -1834,7 +1842,7 @@ export class BotsView {
           priceField.classList.toggle('hidden', trigger !== 'price');
           trailField.classList.toggle('hidden', trigger !== 'trailing');
           lossFields.classList.toggle('hidden', trigger !== 'loss');
-          for (const part of [tokenField, now, sellLine]) part.classList.toggle('hidden', trigger === 'loss');
+          for (const part of [tokenField, now, sellLine, sellDoubt]) part.classList.toggle('hidden', trigger === 'loss');
           showPrice();
           showLoss();
         };
@@ -1852,6 +1860,7 @@ export class BotsView {
           trailField,
           now,
           sellLine,
+          sellDoubt,
           h(
             'p',
             { class: 'small muted' },
