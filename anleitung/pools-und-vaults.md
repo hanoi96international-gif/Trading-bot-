@@ -4,6 +4,15 @@
 
 ## Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0, 1.23.0, 1.24.0, 1.31.0, 1.33.0, 1.35.0, 1.44.0, 1.60.0, 1.66.1 bis 1.66.3, 2.1.1 und 2.3.0)
 
+**Kommt mit dem nächsten Update (nach 2.3.0): Zahlen und Token, auf die du dich verlassen kannst.**
+- **Nicht geprüfte Token auf Solana:** Auf Solana kann jeder einen Token „BTC“ nennen. Hat Jupiter einen Token des Pools nicht geprüft, steht das gelb auf der Karte („BTC ist bei Jupiter nicht geprüft“) und noch einmal im Formular vor dem
+  Einzahlen, mit dem Anfang und Ende seiner Adresse. Vergleiche sie, bevor du einzahlst.
+- **Keine erfundene APR mehr:** Liegt am Kurs eines Pools gerade kein Geld, stand auf der Karte für jede Range dieselbe riesige Zahl. Jetzt steht dort „gerade keine Liquidität am Kurs, deshalb keine APR“.
+- **Gleiche APR in Liste und Karte,** und die Gebühr ist die, die der Pool selbst nennt (auch winzige, etwa 0,0005 %).
+- **Kein Pool mit erfundenen Milliarden** mehr oben, wenn du nach TVL sortierst.
+- **Eine Pool-Nummer von Uniswap V4** in der Suche findet den Pool auch dann, wenn ihn kein Kursdienst kennt.
+- **Mehr bekannte Token** in Tausch und Suche, zum Beispiel BTCB, stETH, rETH, LBTC und sUSDe.
+
 **Neu in 2.3.0: viel mehr Pools auf ETFs, Aktien und Metalle, und du wählst, womit ein Pool bezahlt.**
 - **Eigenes Pool-Verzeichnis:** Bisher zeigte die App, was drei fremde Listen nannten, und denen fehlen gerade die neuen Pools auf Fonds und Aktien. Jetzt sucht ein Programm mehrmals am Tag selbst: jeden Token auf einen Fonds, eine Aktie
   oder ein Metall bei zwei Kursdiensten, in den Verträgen der DEXe und in den Aufzeichnungen der Chains. Jeder Pool wird auf seiner Chain nachgesehen (richtiger DEX, Gebühr, Hook), bevor er in die Liste kommt. Dabei sind zum Beispiel

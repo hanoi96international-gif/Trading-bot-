@@ -106,6 +106,10 @@ Auftrag: „Weiter mit den offenen Punkten“. Aufbau in `notes/entwickler.md` (
 - **Eine neue Regel zuerst an echten Pools ausprobieren.** „Umsatz verwerfen, wenn die Bücher widersprechen“ bestand jeden Test und lag am ersten echten Pool falsch; zurückgenommen (`notes/pool-suche/README.md`, letzter Abschnitt). Nicht wieder bauen.
 - **Die Liste einmal nach jeder Spalte sortieren und oben nachsehen.** Nach Geld sortiert standen oben 2,85 und 1,85 Milliarden Dollar, die es nicht gibt (`notes/apr-pruefung/README.md`). Dahinter: Ein Kurs aus einem Pool mit 1,43 USDT, und ein DEX, der bis zum nächsten App-Start fehlte, wenn er einmal schwieg.
 - **Ein Test, der ohne die Änderung auch besteht, prüft nichts.** Immer die Gegenprobe machen: Kopie von `src` und `test` ins Scratchpad, Änderung dort zurücknehmen, der neue Test muss scheitern (am 29.12. war einer so geschrieben, dass er nie scheitern konnte).
+- **Dieselbe APR bei ±0,5 % und ±10 % ist erfunden** (außer Fables): Am Kurs liegt dann niemand, und die Karte teilte die Gebühren des Tages durch die eigenen 1.000 $ (bis 25.821 %). Jetzt `emptyAtPrice`; Grenze an 2.500 Pools gemessen (`LEAST_AT_PRICE`).
+- **Eine Erklärung für eine Abweichung ist erst eine, wenn sie nachgesehen ist:** „Geld neben dem Kurs“ stimmte bei einem von acht Pools; beim Nachsehen fiel der leere Pool auf und dahinter der Fehler darüber.
+- **Rückgabewert von Hintergrund-Befehlen,** schon wieder: „exit code 0“ gehörte zum letzten `tail`, der App-Test war abgebrochen. Immer `r=$?` merken und mit `exit $r` enden.
+- **Weicher App-Test:** `assert` und `until` nur melden lassen (Kopie im Prüf-Ordner) zeigt alle Stellen auf einmal; 0 Meldungen zählen wie bestanden. Neue Katalog-Daten können Reihenfolgen ändern: im Test nie „der erste ist X“ aus echten Daten.
 - **Ein Protokoll muss sagen, was fehlt,** zum dritten Mal: BNB Chain fiel aus einem Probelauf ohne ein Wort heraus (`if (!span) return`). Nach jedem Lauf der Action die Chains in der Zeile „Logs der Chains“ zählen.
 
 ### 2.3.0 (released 27.12.2026, Branch `claude/exciting-clarke-eofqga`, versionCode 109): alle Pools suchen, Geld arbeitet bis zum Kauf, Steuer-Hinweis
