@@ -1,60 +1,45 @@
 // The tokens of the counted pools (zaehlen.ts) no list of the app knows: name, symbol, decimals and how much money lies
 // against them. What is missing in the app can be read off it. A name proves nothing: see notes/pool-suche/README.md.
 // Usage: POOLS=<folder of zaehlen.ts> NODE_USE_ENV_PROXY=1 npx tsx scripts/pool-scan/token.ts <chainId> [least dollars]
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { AbiCoder, Interface, ZeroAddress, toUtf8String } from 'ethers';
 import { everyToken } from '../../src/pool-factories.ts';
-import { knownWeth } from '../../src/prices.ts';
 import { providerOf } from '../finder-list.ts';
 
 const [chainId, leastText = '500'] = process.argv.slice(2) as [string, string?];
 const LEAST = Number(leastText);
 const S = process.env.POOLS ?? 'dist/pool-scan';
 const MULTICALL3 = '0xcA11bde05977b3631167028862bE2a173976CA11';
-/** Of a V4 pool only the depth at the price is known: so much within a percent of it, for each dollar asked. */
-const V4_SHARE = 0.05;
 const started = Date.now();
 const say = (...text: unknown[]) => console.log(`${chainId} ${String(Math.round((Date.now() - started) / 1000)).padStart(4)} s`, ...text);
-type Row = { dex: string; id: string; tokens: [string, string]; key: number; held?: [string, string]; slot0?: string; liquidity?: string; hook?: string };
+type Row = { dex: string; id: string; tokens: [string, string]; key: number; held?: [string, string]; hook?: string };
 type File = { usd: [string, number][]; decimals: [string, number][]; rows: Row[] };
 const known = new Set(everyToken(chainId));
 known.add(ZeroAddress);
 interface Seen { token: string; usd: number; pools: number; with: Map<string, number>; best: { id: string; dex: string; usd: number } }
 const seen = new Map<string, Seen>();
 let [pools, both] = [0, 0];
-for (const kind of ['v3', 'v4']) {
-  const file = `${S}/${kind}-${chainId}.json`;
-  if (!existsSync(file)) continue;
-  const data = JSON.parse(readFileSync(file, 'utf8')) as File;
-  const usd = new Map(data.usd.map(([token, price]) => [token.toLowerCase(), price]));
-  const decimals = new Map(data.decimals.map(([token, count]) => [token.toLowerCase(), count]));
-  const wrapped = knownWeth(chainId)?.toLowerCase();
-  if (wrapped) { usd.set(ZeroAddress, usd.get(wrapped) ?? 0); decimals.set(ZeroAddress, 18); }
-  for (const row of data.rows) {
-    let money = 0;
-    row.tokens.forEach((token, i) => {
-      const [price, dec] = [usd.get(token.toLowerCase()), decimals.get(token.toLowerCase())];
-      if (!price || dec === undefined) return;
-      if (row.held) money += (Number(row.held[i]) / 10 ** dec) * price;
-      else {
-        const root = Number(BigInt(row.slot0!) & ((1n << 160n) - 1n)) / 2 ** 96;
-        const liquidity = Number(row.liquidity);
-        if (root > 0) money = Math.max(money, ((i === 0 ? liquidity / root : liquidity * root) * 0.005 / 10 ** dec) * price);
-      }
-    });
-    if (money < (row.held ? LEAST : LEAST * V4_SHARE)) continue;
-    pools++;
-    const strange = row.tokens.map((token) => token.toLowerCase()).filter((token) => !known.has(token));
-    if (!strange.length) both++;
-    for (const token of strange) {
-      const other = row.tokens.find((each) => each.toLowerCase() !== token)!.toLowerCase();
-      const entry = seen.get(token) ?? { token, usd: 0, pools: 0, with: new Map<string, number>(), best: { id: row.id, dex: row.dex, usd: 0 } };
-      entry.usd += money;
-      entry.pools++;
-      entry.with.set(other, (entry.with.get(other) ?? 0) + money);
-      if (money > entry.best.usd) entry.best = { id: row.id, dex: row.dex, usd: Math.round(money) };
-      seen.set(token, entry);
-    }
+const data = JSON.parse(readFileSync(`${S}/${chainId}.json`, 'utf8')) as File;
+const usd = new Map(data.usd.map(([token, price]) => [token.toLowerCase(), price]));
+const decimals = new Map(data.decimals.map(([token, count]) => [token.toLowerCase(), count]));
+for (const row of data.rows) {
+  let money = 0;
+  row.tokens.forEach((token, i) => {
+    const [price, dec] = [usd.get(token.toLowerCase()), decimals.get(token.toLowerCase())];
+    if (row.held && price && dec !== undefined) money += (Number(row.held[i]) / 10 ** dec) * price;
+  });
+  if (money < LEAST) continue;
+  pools++;
+  const strange = row.tokens.map((token) => token.toLowerCase()).filter((token) => !known.has(token));
+  if (!strange.length) both++;
+  for (const token of strange) {
+    const other = row.tokens.find((each) => each.toLowerCase() !== token)!.toLowerCase();
+    const entry = seen.get(token) ?? { token, usd: 0, pools: 0, with: new Map<string, number>(), best: { id: row.id, dex: row.dex, usd: 0 } };
+    entry.usd += money;
+    entry.pools++;
+    entry.with.set(other, (entry.with.get(other) ?? 0) + money);
+    if (money > entry.best.usd) entry.best = { id: row.id, dex: row.dex, usd: Math.round(money) };
+    seen.set(token, entry);
   }
 }
 say(`${pools} Pools ab ${LEAST} $, ${both} nur aus bekannten Token, ${seen.size} unbekannte Token`);

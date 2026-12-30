@@ -6,17 +6,25 @@
 import { readFileSync } from 'node:fs';
 import { AbiCoder, Contract, id as hashOf, keccak256, toBeHex } from 'ethers';
 import type { PostRpcProvider } from '../../src/app/platform.ts';
+import { contractSaysNo } from '../../src/apr.ts';
 import { dexAdapter, factoryOf, isV3Style } from '../../src/dex-adapter.ts';
 import { DEX_IDS, type DexId, dexContracts } from '../../src/dexes.ts';
 import { everyToken } from '../../src/pool-factories.ts';
+import { LEAST_POOL_USD } from '../../src/pool-numbers.ts';
+import { DEXSCREENER_API, DEXSCREENER_CHAINS } from '../../src/pool-sources.ts';
 import { knownWeth } from '../../src/prices.ts';
+import { bestPools } from '../../src/screener.ts';
 import { listedToken } from '../../src/token-list.ts';
 
-const codes = JSON.parse(readFileSync(new URL('./codes.json', import.meta.url), 'utf8')) as Record<'PoolScan' | 'PoolScanV4', string>;
+const codes = JSON.parse(readFileSync(new URL('./codes.json', import.meta.url), 'utf8')) as Record<'PoolScan' | 'PoolScanV4' | 'PoolDepthV4', string>;
 const NATIVE = '0x0000000000000000000000000000000000000000';
 /** Pools (V4: positions) in one call: with more, the slower nodes give up. */
 const POOLS_A_CALL = 3_000;
 const POSITIONS_A_CALL = 8_000;
+/** … and pools of Uniswap V4 whose ticks are gone through. */
+const DEPTHS_A_CALL = 500;
+/** So many words of ticks are looked at on each side of the price of such a pool, then only the outermost one. */
+const TICK_WORDS = 128;
 const TRIES = 8;
 
 export interface ScannedPool {
@@ -29,7 +37,10 @@ export interface ScannedPool {
   /** Uniswap V4: the rest of its key. */
   spacing?: number;
   hook?: string;
-  /** What the pool's contract holds of both tokens. */
+  /**
+   * What the pool holds of both tokens (Uniswap V4: what its liquidity does, of the known ones only). Missing where no
+   * node told it.
+   */
   held?: [bigint, bigint];
   /** Uniswap V4, whose pools share one contract: the price and the liquidity there. */
   slot0?: bigint;
@@ -57,6 +68,17 @@ async function each<T>(list: readonly T[], atOnce: number, run: (entry: T) => Pr
   );
 }
 
+/** What DexScreener says the tokens of a chain cost, 30 a call: the price of a token's largest pool, if that holds enough. */
+export async function marketPrices(chainId: string, tokens: readonly string[], ask: (url: string) => Promise<unknown>): Promise<Map<string, number>> {
+  const prices = new Map<string, number>();
+  if (!DEXSCREENER_CHAINS[chainId]) return prices;
+  await each(Array.from({ length: Math.ceil(tokens.length / 30) }, (_, turn) => tokens.slice(turn * 30, turn * 30 + 30)), 4, async (part) => {
+    const raw = await ask(`${DEXSCREENER_API}/tokens/v1/${DEXSCREENER_CHAINS[chainId]}/${part.join(',')}`).catch(() => undefined);
+    for (const [token, side] of bestPools(raw, chainId, part).best) if (side.priceUsd && side.liquidityUsd >= LEAST_POOL_USD) prices.set(token.toLowerCase(), side.priceUsd);
+  });
+  return prices;
+}
+
 /**
  * The tokens the app knows on a chain with what they cost: DexScreener's price where it has one (`market`), else that of
  * the chain's own pools. The native coin counts as the wrapped one.
@@ -75,8 +97,8 @@ export async function coinsOn(chainId: string, provider: PostRpcProvider, usdOf:
 }
 
 /**
- * What the known tokens in a pool are worth. Uniswap V4: at most this much, as if the liquidity at the price went over
- * all prices (no range holds more of it at the price; what lies beside the price is not in it).
+ * What the known tokens in a pool are worth. Uniswap V4 where only the liquidity at the price is known: at most this
+ * much, as if it went over all prices (no range holds more of it there).
  */
 export function knownWorth(pool: ScannedPool, coins: ReadonlyMap<string, Coin>): number {
   const sides = pool.tokens.map((token, at) => {
@@ -100,6 +122,71 @@ export function knownWorth(pool: ScannedPool, coins: ReadonlyMap<string, Coin>):
 const word = (value: bigint | number | string): string => BigInt(value).toString(16).padStart(64, '0');
 const addressIn = (text: string): string => `0x${text.slice(24)}`;
 const coder = AbiCoder.defaultAbiCoder();
+
+/** Asks again after a while where the node did not answer (HyperEVM's turns away who asks too fast). */
+async function patiently<T>(run: () => Promise<T>): Promise<T> {
+  for (let tries = 0; ; tries++) {
+    try {
+      return await run();
+    } catch (error) {
+      if (tries >= TRIES || contractSaysNo(error)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, Math.min(20_000, 2_000 * (tries + 1))));
+    }
+  }
+}
+
+/** 1/sqrt(1.0001)^(2^i) in 128.128 fixed point, i = 0 … 19: the square root of the price at any tick is made of these. */
+export const TICK_ROOTS: readonly bigint[] = (() => {
+  const square = (10_000n << 512n) / 10_001n;
+  let root = 1n << 256n;
+  for (let i = 0; i < 300; i++) root = (root + square / root) >> 1n;
+  const roots: bigint[] = [];
+  for (let i = 0; i < 20; i++) {
+    roots.push(root >> 128n);
+    root = (root * root) >> 256n;
+  }
+  return roots;
+})();
+
+/** One call of a contract of PoolScan.sol put at an address, tried again where the node was busy; undefined: too much at once. */
+async function callWith(provider: PostRpcProvider, at: string, code: string, data: string): Promise<string | undefined> {
+  for (let tries = 0; ; tries++) {
+    try {
+      return (await provider.send('eth_call', [{ to: at, data }, 'latest', { [at]: { code } }])) as string;
+    } catch (error) {
+      const text = (error as Error).message;
+      const busy = /rate|too many requests|request limit/i.test(text);
+      if (!busy && /missing revert data|gas|timeout|timed out|aborted|exceed|limit/i.test(text)) return undefined;
+      if (tries >= TRIES) throw error;
+      await new Promise((resolve) => setTimeout(resolve, Math.min(20_000, 1_500 * (tries + 1))));
+    }
+  }
+}
+
+/**
+ * What really lies in pools of Uniswap V4 (all of them share one contract): the liquidity of every range, tick by tick.
+ * Only the `sides` asked for are counted. By the pool's id; one that no node said anything about is missing.
+ */
+export async function depthsV4(provider: PostRpcProvider, manager: string, pools: readonly { address: string; spacing: number; sides: readonly [boolean, boolean] }[], atOnce = 4): Promise<Map<string, [bigint, bigint]>> {
+  const held = new Map<string, [bigint, bigint]>();
+  const head = TICK_ROOTS.map(word).join('') + word(TICK_WORDS);
+  const read = async (part: typeof pools): Promise<void> => {
+    const data = `0x${head}${part.map(({ address, spacing, sides }) => address.slice(2) + word(BigInt(spacing) | (BigInt((sides[0] ? 1 : 0) | (sides[1] ? 2 : 0)) << 24n))).join('')}`;
+    const result = await callWith(provider, manager, codes.PoolDepthV4, data).catch(() => null);
+    if (result === null) return;
+    if (result === undefined) {
+      if (part.length === 1) return;
+      const middle = part.length >> 1;
+      await read(part.slice(0, middle));
+      return read(part.slice(middle));
+    }
+    const words = result.slice(2).match(/.{64}/g) ?? [];
+    for (const [i, pool] of part.entries()) if (words[i]) held.set(pool.address, [BigInt(`0x${words[i]!.slice(0, 32)}`), BigInt(`0x${words[i]!.slice(32)}`)]);
+  };
+  const parts = Array.from({ length: Math.ceil(pools.length / DEPTHS_A_CALL) }, (_, turn) => pools.slice(turn * DEPTHS_A_CALL, (turn + 1) * DEPTHS_A_CALL));
+  await each(parts, atOnce, read);
+  return held;
+}
 
 /** The table of the tokens whose money counts, as the contract reads it. */
 function tableOf(coins: ReadonlyMap<string, Coin>, leastUsd: number, native: boolean): string {
@@ -213,7 +300,7 @@ export async function scanPools(options: {
     const manager = contracts.positionManager;
     const adapter = dexAdapter(dex);
     try {
-      const [factory, list] = await Promise.all([factoryOf(adapter, manager, provider), listOf(provider, manager)]);
+      const [factory, list] = await patiently(() => Promise.all([factoryOf(adapter, manager, provider), listOf(provider, manager)]));
       if (!list) {
         say(`${dex}: Liste nicht gefunden`);
         continue;
@@ -236,8 +323,8 @@ export async function scanPools(options: {
     const started = Date.now();
     try {
       const npm = new Contract(v4.positionManager, ['function nextTokenId() view returns (uint256)', 'function poolManager() view returns (address)'], provider);
-      const [end, manager] = await Promise.all([npm.nextTokenId!().then(Number) as Promise<number>, npm.poolManager!() as Promise<string>]);
-      const seen = new Set<string>();
+      const [end, manager] = await patiently(() => Promise.all([npm.nextTokenId!().then(Number) as Promise<number>, npm.poolManager!() as Promise<string>]));
+      const pools = new Map<string, ScannedPool>();
       // (positionInfo in slot 9, poolKeys in slot 10: the same build everywhere)
       const silent = await readList(provider, v4.positionManager, codes.PoolScanV4, word(9), word(10) + word(manager) + tableOf(coins, leastUsd, true), 1, end, POSITIONS_A_CALL, 3, (words) => {
         const [a, b, hook] = [addressIn(words[0]!), addressIn(words[1]!), addressIn(words[2]!)];
@@ -245,10 +332,19 @@ export async function scanPools(options: {
         const raw = parseInt(words[1]!.slice(12, 18), 16);
         const spacing = raw >= 0x800000 ? raw - 0x1000000 : raw;
         const address = keccak256(coder.encode(['address', 'address', 'uint24', 'int24', 'address'], [a, b, key, spacing, hook]));
-        seen.add(address);
-        take({ dex: 'uniswap-v4', address, tokens: [a, b], key, spacing, hook, slot0: BigInt(`0x${words[3]}`), liquidity: BigInt(`0x${words[4]}`) });
+        if (!pools.has(address)) pools.set(address, { dex: 'uniswap-v4', address, tokens: [a, b], key, spacing, hook, slot0: BigInt(`0x${words[3]}`), liquidity: BigInt(`0x${words[4]}`) });
       });
-      report('uniswap-v4', end - 1, seen.size, silent, started);
+      const counting = Date.now();
+      const held = await depthsV4(provider, manager, [...pools.values()].map(({ address, spacing, tokens }) => ({ address, spacing: spacing!, sides: [coins.has(tokens[0]), coins.has(tokens[1])] as const })));
+      let real = 0;
+      for (const pool of pools.values()) {
+        const own = held.get(pool.address);
+        if (own) pool.held = own;
+        if (knownWorth(pool, coins) >= leastUsd) real++;
+        take(pool);
+      }
+      report('uniswap-v4', end - 1, real, silent, started);
+      say(`uniswap-v4: ${pools.size} Pools mit Liquidität am Kurs, nach ihren Ticks gezählt in ${Math.round((Date.now() - counting) / 1000)} s${held.size < pools.size ? `, ${pools.size - held.size} ohne Antwort` : ''}`);
     } catch (error) {
       say(`uniswap-v4: nicht gelesen, ${(error as Error).message.slice(0, 160)}`);
     }

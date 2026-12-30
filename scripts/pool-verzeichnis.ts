@@ -23,9 +23,8 @@ import { SOLANA_STOCKS } from '../src/solana-list-data.ts';
 import { type PoolKey, keysForPair, poolIdOf } from '../src/uniswap-v4.ts';
 import { finderList, providerOf as nodeOf, usdOf } from './finder-list.ts';
 import { newTokens } from './neue-token.ts';
-import { bestPools } from '../src/screener.ts';
 import { type PastNode, keyFromPast, pastNodesOf } from './pool-keys.ts';
-import { type ScannedPool, coinsOn, knownWorth, scanPools } from './pool-scan/lesen.ts';
+import { type ScannedPool, coinsOn, knownWorth, marketPrices, scanPools } from './pool-scan/lesen.ts';
 import { type Reach, poolsFromLogs, widestSpan } from './pool-logs.ts';
 import { SOLANA_PARTNERS, type SolanaCatalogPool, solanaPools } from './solana-pools.ts';
 
@@ -175,21 +174,11 @@ function screened(chainId: string, pair: unknown, fund: boolean): void {
 const STRANGE = { knownUsd: 2_500, v4Usd: 8_000, tvlUsd: 10_000, volumeUsd1d: 1_000, days: 3 };
 /** The pools with a token in no list of the app: DexScreener is asked whether anybody trades in them. */
 const strange = new Map<string, Map<string, ScannedPool>>();
-/** What DexScreener says the tokens of a chain cost, 30 a call. */
-async function marketOf(chainId: string, tokens: readonly string[]): Promise<Map<string, number>> {
-  const prices = new Map<string, number>();
-  if (!DEXSCREENER_CHAINS[chainId]) return prices;
-  await each(Array.from({ length: Math.ceil(tokens.length / 30) }, (_, turn) => tokens.slice(turn * 30, turn * 30 + 30)), 4, async (part) => {
-    const raw = await screener.json(`${DEXSCREENER_API}/tokens/v1/${DEXSCREENER_CHAINS[chainId]}/${part.join(',')}`).catch(() => undefined);
-    for (const [token, side] of bestPools(raw, chainId, part).best) if (side.priceUsd && side.liquidityUsd >= LEAST_POOL_USD) prices.set(token.toLowerCase(), side.priceUsd);
-  });
-  return prices;
-}
 /** The tokens of a scanned pool as the other sources name them: the wrapped coin for the chain's own. */
 const wrappedTokens = (chainId: string, tokens: readonly [string, string]) => tokens.map((token) => (/^0x0{40}$/.test(token) ? (knownWeth(chainId)?.toLowerCase() ?? token) : token)) as [string, string];
 async function askChain(chainId: string, name: string): Promise<void> {
   try {
-    const coins = await coinsOn(chainId, node(chainId), usdOf, await marketOf(chainId, everyToken(chainId)));
+    const coins = await coinsOn(chainId, node(chainId), usdOf, await marketPrices(chainId, everyToken(chainId), (url) => screener.json(url)));
     const enough = (pool: ScannedPool): boolean => {
       const usd = knownWorth(pool, coins);
       // (what really lies at the price of a V4 pool step 8 asks)
