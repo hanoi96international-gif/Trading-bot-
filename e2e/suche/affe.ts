@@ -56,6 +56,20 @@ export async function walk(ctx: Suche, seed: number, ms: number, label: string, 
     say(`[${label}/${seed}] ${what}\n      Weg: ${steps.slice(-7).join(' → ')}`);
     await page.screenshot({ path: `${process.env.SCREENSHOTS}/affe-${label}-${seed}-${found.size}.png` }).catch(() => undefined);
   };
+  // it gets through the window "Wallet entfernen" too (the test's fingerprint always says yes): the app is right to stand at
+  // its setup then, but a walk has little to find there
+  let removed = 0;
+  const startOver = async (): Promise<boolean> => {
+    if (!(await page.getByText('Conan Money einrichten').count().catch(() => 0))) return false;
+    removed++;
+    steps.push('(Wallet entfernt, neu begonnen)');
+    const { rate } = ctx.chaos;
+    ctx.chaos.rate = 0;
+    await ctx.reset();
+    ctx.chaos.rate = rate;
+    pageErrors.length = 0;
+    return true;
+  };
   while (Date.now() < end) {
     count++;
     const things: { i: number; tag: string; text: string; type: string }[] = await page
@@ -136,17 +150,19 @@ export async function walk(ctx: Suche, seed: number, ms: number, label: string, 
     if (count % 12 === 0) {
       for (const f of await pageFaults().catch(() => [])) await note(`Bild: ${f}`);
       if (
+        !(await startOver()) &&
         !(await page
-          .locator('nav.tabbar, .setup, .overlay, .scanner')
+          .locator('nav.tabbar, .overlay, .scanner')
           .count()
           .catch(() => 1))
       )
         await note('weder Reiter noch Fenster zu sehen');
     }
   }
+  await startOver();
   // (said as a finding: up to 2.3.0 most taps went nowhere, and every walk looked fine)
   if (landed * 2 < count) await note(`nur ${landed} von ${count} Klicks kamen an: Der Lauf sagt nichts aus`);
   const reasons = [...missed].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([why, times]) => `${times}× ${why}`);
-  say(`[${label}/${seed}] ${count} Schritte, davon ${landed} angekommen, ${found.size} Funde${reasons.length ? `\n      Daneben: ${reasons.join(' | ')}` : ''}`);
+  say(`[${label}/${seed}] ${count} Schritte, davon ${landed} angekommen, ${found.size} Funde${removed ? `, ${removed}× die Wallet entfernt` : ''}${reasons.length ? `\n      Daneben: ${reasons.join(' | ')}` : ''}`);
   if (process.env.WEG) say(`      Weg: ${steps.join(' → ')}`);
 }

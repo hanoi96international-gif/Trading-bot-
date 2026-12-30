@@ -26,7 +26,7 @@ export default async ({ page, say, reset, origin, pageErrors, pageFaults, gotoTa
     }
     pageErrors.length = 0;
     // (nothing may write between the look and the start of the new version)
-    await page.goto('about:blank').catch(() => undefined);
+    await page.goto(`${origin}/check.js`);
     cpSync(kept, WEB, { recursive: true });
     await start();
     const [before] = [await store()];
