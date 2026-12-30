@@ -273,7 +273,7 @@ export function nativePlatform(bridge: AeroNativeBridge | undefined = window.Aer
     else request.resolve({ status, body: body ?? '' });
   };
   /** What Http.java itself refuses is a mistake of the app, everything else a line without an answer. */
-  const failure = (text: string) => (/nicht erlaubt|^nur |zu groß/.test(text) ? new Error(text) : new NoConnectionError(text));
+  const failure = (text: string) => (/nicht erlaubt|^nur |zu groß/i.test(text) ? new Error(text) : new NoConnectionError(text));
   /** A request to a server: an error is "no answer", never an answer (isSilentService). */
   const ask = (send: (id: number) => void, timeoutMs: number) => call(send, timeoutMs).catch((error: unknown) => Promise.reject(failure((error as Error).message)));
   /** A request of the Java side that answers through window.__aeroHttp. */

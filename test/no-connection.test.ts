@@ -31,7 +31,7 @@ test('phone: a line without an answer is "no answer" for every kind of request, 
       assert.equal(isSilentService(error), true);
     }
   }
-  for (const text of ['Adresse nicht erlaubt: a.example', 'nur https-Adressen', 'Antwort zu groß']) {
+  for (const text of ['Adresse nicht erlaubt: a.example', 'nur https-Adressen', 'Nur https-Adressen (oder http zum eigenen Rechner).', 'Antwort zu groß']) {
     assert.equal(isSilentService(await problem(phone(text).request!({ method: 'GET', url: 'https://a.example' }, 1000))), false, text);
   }
 });
