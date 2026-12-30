@@ -255,6 +255,8 @@ const MAX_RECENTRES = 2;
  */
 const REPLAN_PAUSES_MS = [3 * 60_000, 8 * 60_000, 15 * 60_000];
 const STUCK_MS = 15 * 60_000;
+/** A node may be this many blocks behind; further back it does not know its own block (see effective stake time). */
+const MAX_NODE_LAG = 1000n;
 /**
  * A transaction counts as replaced only if it still looks so this long after the first time: a node behind a
  * load balancer that lags a few blocks can show the nonce as used but not yet know the receipt. Sending the
@@ -7282,6 +7284,8 @@ export class Rebalancer {
       // with eth_blockNumber, not block.number in a call: Arbitrum's gauges count L2 blocks (ArbSys), its EVM L1 ones.
       if (this.knownBlock < endBlock) {
         const blockNumber = BigInt(await provider.getBlockNumber());
+        // (Unichain's node said 0 for a while, 30.12.2026: the bot would wait for millions of blocks)
+        if (blockNumber + MAX_NODE_LAG < BigInt(depositBlock)) throw new LaggingNodeError(`Die Node nennt Block ${blockNumber}, gestakt wurde in Block ${depositBlock}.`);
         if (blockNumber > this.knownBlock) this.knownBlock = blockNumber;
       }
       const now = this.knownBlock;

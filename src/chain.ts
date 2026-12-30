@@ -912,6 +912,13 @@ const NODE_TROUBLE =
   /time ?out|timed out|upstream|gateway|unavailable|temporar|try again|rate|too many|limit exceeded|busy|overload|capacity|internal|header not found|block not found|unknown block|block .{0,40}not (?:found|available)|invalid block (?:height|number)|missing trie node|syncing|not synced|connection/i;
 
 /**
+ * What a node or the gateway in front of it says about itself, whatever was asked: nothing behind it, too many requests,
+ * a key it wants. Another node may answer. (Refusals of a request, such as a range of blocks or an archive, are not here.)
+ */
+export const NODE_OWN_TROUBLE =
+  /no backend|not healthy|unhealthy|\brate[- ]?limit|request rate|request limit|over rate|too many requests|compute units|\bquota\b|usage limit|daily (?:request|limit)|capacity exceeded|service unavailable|temporarily unavailable|overloaded|server (?:is )?busy|bad gateway|suitable provider|must (?:be authenticated|authenticate)|\bunauthori[sz]ed\b|invalid (?:api key|project id)|api key (?:is )?(?:missing|required|invalid|disabled|expired)|access denied|not synced|(?:node|still) (?:is )?syncing/i;
+
+/**
  * The network gave no usable answer: no connection, timeout, HTTP error, rate limit, a broken reply or a node in
  * trouble. Asking again later can work and costs no gas. A revert, a refused transaction or any other answer of
  * the node (e.g. "gas required exceeds allowance" for a wallet without ETH) is not such a case.
@@ -925,7 +932,7 @@ export function isNoAnswer(error: unknown): boolean {
     // the node's message: in info.error for calls (CALL_EXCEPTION), in error for other requests (UNKNOWN_ERROR)
     const e = error as { info?: { error?: { message?: unknown } }; error?: { message?: unknown } };
     const message = e.info?.error?.message ?? e.error?.message;
-    return typeof message === 'string' && NODE_TROUBLE.test(message);
+    return typeof message === 'string' && (NODE_TROUBLE.test(message) || NODE_OWN_TROUBLE.test(message));
   }
   // connection errors of Node.js on the command line: ECONNREFUSED, ENOTFOUND, ECONNRESET, EAI_AGAIN, ...
   const code = (error as { code?: unknown } | null)?.code;

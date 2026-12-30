@@ -8,7 +8,7 @@ import {
   Network,
   makeError,
 } from 'ethers';
-import { isNoAnswer } from '../chain.ts';
+import { NODE_OWN_TROUBLE, isNoAnswer } from '../chain.ts';
 import { type HttpResponse, type PostFn, hostOf, redact } from '../http.ts';
 import { type BatchCall, MULTICALL3, aggregate3Data, decodeAggregate3 } from '../multicall.ts';
 import { type PrivateRoute, hideable } from '../private-rpc.ts';
@@ -46,6 +46,15 @@ const RATE_LIMIT_PAUSE_MS = 2 * 60_000;
 const FAILURE_PAUSE_MS = 30_000;
 /** A backup RPC that answered with another chain (or not at all when it was checked) is not asked for so long. */
 const WRONG_CHAIN_PAUSE_MS = 30 * 60_000;
+/** A node that stands still (its newest block grows old while the others go on) is left alone for so long. */
+const STILL_PAUSE_MS = 10 * 60_000;
+/** A block this much older than the newest one seen makes the app ask the other nodes for theirs (s). */
+const LATE_S = 120;
+/** Theirs must be newer by this much: then the node is behind, not the chain or the phone's clock (s). */
+const NEWER_S = 60;
+/** Nobody has a newer block: the next look at the others comes after this pause; nobody answered: after this one. */
+const LOOK_AGAIN_MS = 5 * 60_000;
+const LOOK_SOON_MS = 30_000;
 /** With no other RPC to ask, one more try after this pause. */
 const RETRY_PAUSE_MS = 1000;
 /** A switch to the same backup RPC is reported at most this often. */
@@ -86,6 +95,8 @@ export interface RpcOptions {
 const PRIVATE_TIMEOUT_MS = 6_000;
 /** Multicall3.getBlockNumber(): the block a batch was answered at. */
 const GET_BLOCK_NUMBER = '0x42cbb15c';
+/** Multicall3.getCurrentBlockTimestamp(): the time of the block a batch was answered at. */
+const GET_BLOCK_TIME = '0x0f28c97d';
 /** A node is never this many blocks behind; a block number further back counts other blocks (Arbitrum: Ethereum's). */
 const MAX_NODE_LAG_BLOCKS = 1000n;
 
@@ -133,6 +144,8 @@ interface Endpoint {
   checked: boolean;
   pausedUntil: number;
   noteAt?: number;
+  /** An old block of this node was found to be the newest there is (or nobody could tell): not asked again before this. */
+  fineUntil?: number;
 }
 
 /** Why the request was not answered: the error, and whether asking again (here or elsewhere) is safe. */
@@ -140,7 +153,43 @@ class Unanswered {
   constructor(
     readonly error: Error,
     readonly status?: number,
+    /** What the node did instead of answering ("nennt keinen Block"), for the log. */
+    readonly did?: string,
   ) {}
+}
+
+/** Refusals of a page or gateway in front of the node (blocked, no key, gone), not of the request. */
+const GATEWAY_REFUSALS = new Set([401, 402, 403, 404, 405, 410, 451]);
+const LIMITED = /rate|too many|request limit|quota|usage limit|capacity|compute units/i;
+
+/**
+ * What a reply says about the node instead of answering: its gateway sent a page of its own, or it says in words, often
+ * with HTTP 200, that it is limited or has nothing behind it. Undefined: a real answer, also a revert or a refusal of
+ * the request itself ("block range greater than 1000 max"), which other nodes would give as well.
+ */
+function troubleOf(response: HttpResponse, body: string): string | undefined {
+  const ok = response.status >= 200 && response.status < 300;
+  if (!ok && !GATEWAY_REFUSALS.has(response.status)) return undefined;
+  const text = response.body.trim();
+  // (a large answer is not read twice: it only has to be whole)
+  if (text.length > 4000) return /^[[{][^]*[\]}]$/.test(text) ? undefined : 'antwortet unlesbar';
+  let answer: { result?: unknown; error?: { code?: unknown; message?: unknown; data?: unknown } } | null;
+  try {
+    answer = JSON.parse(text) as typeof answer;
+  } catch {
+    return ok ? 'antwortet unlesbar' : `antwortet mit HTTP ${response.status}`;
+  }
+  if (Array.isArray(answer)) return undefined;
+  const error = answer?.error;
+  if (typeof error?.message === 'string') {
+    // (a contract may refuse with the same words: "execution reverted: Unauthorized")
+    const contract = error.code === 3 || typeof error.data === 'string' || /revert/i.test(error.message);
+    return !contract && NODE_OWN_TROUBLE.test(error.message) ? `meldet „${error.message.trim().slice(0, 100)}“` : undefined;
+  }
+  if (!answer || !('result' in answer || 'error' in answer)) return ok ? 'antwortet ohne Ergebnis' : `antwortet mit HTTP ${response.status}`;
+  // Unichain's own node, 30.12.2026: "no backend is currently healthy" (HTTP 503) to everything, but HTTP 200 and block 0 here
+  if (/^0x0*$/.test(String(answer.result)) && body.includes('"method":"eth_blockNumber"')) return 'nennt keinen Block';
+  return undefined;
 }
 
 /**
@@ -164,6 +213,14 @@ export class PostRpcProvider extends JsonRpcApiProvider {
    */
   private blockNumberInCalls: boolean | undefined;
   private queue: QueuedCall[] = [];
+  /**
+   * The newest block time seen on this chain against the phone's clock (s): how far a node is behind can be told from
+   * it even if the phone's clock is wrong. Undefined: no block seen yet.
+   */
+  private lead: number | undefined;
+  /** The look at the other nodes under way, for a node that seems to stand still. */
+  private readonly looks = new Map<Endpoint, Promise<number | undefined>>();
+  private chainNoteAt?: number;
   /** Nonces that went out privately: a second transaction with one of them (higher fees, sent again) goes the public way. */
   private readonly hidden = new Set<number>();
 
@@ -273,13 +330,19 @@ export class PostRpcProvider extends JsonRpcApiProvider {
 
   /** Reads the provider sends now (not batched). */
   private async sendNow(method: string, params: unknown[] | Record<string, unknown>): Promise<any> {
+    return (await this.askNow(method, params)).result;
+  }
+
+  /** The answer, and the URL of the node that gave it (undefined: a private one took the transaction). */
+  private async askNow(method: string, params: unknown[] | Record<string, unknown>): Promise<{ result: any; url?: string }> {
     const payload: JsonRpcPayload = { method, params: params as JsonRpcPayload['params'], id: this.nextRequestId++, jsonrpc: '2.0' };
-    const [response] = await this._send(payload);
+    const { answers, url } = await this.exchange(payload);
+    const [response] = answers;
     if (!response || response.id !== payload.id) {
       throw makeError('missing response for request', 'BAD_DATA', { value: response, info: { payload } });
     }
     if ('error' in response) throw this.getRpcError(payload, response);
-    return response.result;
+    return { result: response.result, url };
   }
 
   /**
@@ -331,12 +394,16 @@ export class PostRpcProvider extends JsonRpcApiProvider {
       await Promise.all(calls.map((call) => this.sendAlone(call)));
       return;
     }
-    const sent: BatchCall[] = checkBlock ? [...calls, { to: MULTICALL3, data: GET_BLOCK_NUMBER }] : calls;
+    // and the time of that block: a node that stands still would show old prices and balances for hours
+    const checkTime = this.endpoints.length > 1 || this.options.onSwitch !== undefined;
+    const sent: BatchCall[] = [...calls, ...(checkTime ? [{ to: MULTICALL3, data: GET_BLOCK_TIME }] : []), ...(checkBlock ? [{ to: MULTICALL3, data: GET_BLOCK_NUMBER }] : [])];
     let results: ReturnType<typeof decodeAggregate3>;
+    let old = 0;
     for (let attempt = 0; ; attempt++) {
       let answer: unknown;
+      let url: string | undefined;
       try {
-        answer = await this.sendNow('eth_call', [{ to: MULTICALL3, data: aggregate3Data(sent) }, 'latest']);
+        ({ result: answer, url } = await this.askNow('eth_call', [{ to: MULTICALL3, data: aggregate3Data(sent) }, 'latest']));
       } catch (error) {
         // no answer from the network: the calls one by one would fail the same way
         if (isNoAnswer(error)) {
@@ -349,6 +416,11 @@ export class PostRpcProvider extends JsonRpcApiProvider {
       }
       results = decodeAggregate3(answer as string, sent.length);
       if (!results) break;
+      const time = checkTime ? results[calls.length]! : undefined;
+      if (time?.success && time.returnData.length === 66 && old < this.endpoints.length && (await this.standsStill(url, Number(BigInt(time.returnData)), old > 0))) {
+        old++;
+        continue;
+      }
       if (!checkBlock) break;
       const block = results[results.length - 1]!;
       const answered = block.success && block.returnData.length === 66 ? BigInt(block.returnData) : undefined;
@@ -380,6 +452,75 @@ export class PostRpcProvider extends JsonRpcApiProvider {
     );
   }
 
+  /**
+   * True if other nodes of the chain have a much newer block than the one this answer was made at (`blockTime`, s): the
+   * answer is old, ask again. The node is left alone then, unless it was only this one answer (one of many machines
+   * behind the same address; or the phone slept before it read the answer). A chain that stands still itself, a quiet
+   * one and a wrong clock of the phone are told apart by asking: nobody has a newer block.
+   */
+  private async standsStill(url: string | undefined, blockTime: number, again: boolean): Promise<boolean> {
+    const endpoint = this.endpoints.find((each) => each.url === url);
+    if (!endpoint || !(blockTime > 0)) return false;
+    const lead = blockTime - Date.now() / 1000;
+    const seen = this.lead;
+    if (lead >= (seen ?? 0) - LATE_S) {
+      this.lead = Math.max(lead, seen ?? lead);
+      return false;
+    }
+    if ((endpoint.fineUntil ?? 0) > Date.now()) return false;
+    let look = this.looks.get(endpoint);
+    if (!look) {
+      look = this.newestBlockTime(endpoint, blockTime, again).finally(() => this.looks.delete(endpoint));
+      this.looks.set(endpoint, look);
+    }
+    const newest = await look;
+    if (newest !== undefined && newest - blockTime >= NEWER_S) return true;
+    // nobody has a newer one: the chain's own time from now on
+    endpoint.fineUntil = Date.now() + (newest === undefined ? LOOK_SOON_MS : LOOK_AGAIN_MS);
+    if (seen !== undefined && newest !== undefined) this.noteChain(blockTime);
+    if (newest !== undefined) this.lead = Math.max(lead, newest - Date.now() / 1000);
+    return false;
+  }
+
+  /**
+   * The time of the newest block any node of the chain has (s; undefined: no other one answered). The suspect is asked as
+   * well: is its own block still old, or did it answer with an old one (`blockTime`) twice, it is left alone for a while.
+   */
+  private async newestBlockTime(suspect: Endpoint, blockTime: number, again: boolean): Promise<number | undefined> {
+    const now = Date.now();
+    const timeAt = async (endpoint: Endpoint): Promise<number | undefined> => {
+      if (endpoint !== suspect && endpoint.pausedUntil > now) return undefined;
+      if (!endpoint.checked && !(await this.check(endpoint))) return undefined;
+      const result = await this.postTo(endpoint, JSON.stringify({ jsonrpc: '2.0', id: this.nextRequestId++, method: 'eth_getBlockByNumber', params: ['latest', false] }));
+      if (result instanceof Unanswered) return undefined;
+      try {
+        const time = Number((JSON.parse(result.body) as { result?: { timestamp?: string } | null }).result?.timestamp);
+        return time > 0 ? time : undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    const [own, ...others] = await Promise.all([suspect, ...this.endpoints.filter((each) => each !== suspect)].map(timeAt));
+    const known = others.filter((time) => time !== undefined);
+    if (!known.length) return this.endpoints.length > 1 ? undefined : own;
+    const newest = Math.max(own ?? 0, ...known);
+    if (newest - (again ? blockTime : own ?? 0) >= NEWER_S) {
+      suspect.pausedUntil = Date.now() + STILL_PAUSE_MS;
+      const next = this.pick(Date.now());
+      if (next && next !== suspect) this.note(suspect, next, new Unanswered(new Error(), undefined, `hinkt ${ageText(newest - blockTime)} hinterher`));
+    }
+    return newest;
+  }
+
+  /** The whole chain stands still (or its only node): said in the log, no price is newer than that. */
+  private noteChain(blockTime: number): void {
+    const now = Date.now();
+    if (this.chainNoteAt !== undefined && now - this.chainNoteAt < SWITCH_NOTE_MS) return;
+    this.chainNoteAt = now;
+    const age = Math.round(now / 1000 + (this.lead ?? 0) - blockTime);
+    this.options.onSwitch?.(`Der neueste Block ist ${ageText(age)} alt${this.endpoints.length > 1 ? ', bei allen Knoten' : ''}: So lange die Chain steht, gelten Kurse und Guthaben von da.`);
+  }
+
   private async sendAlone(call: QueuedCall): Promise<void> {
     try {
       call.resolve(await this.sendNow('eth_call', [{ to: call.to, data: call.data }, 'latest']));
@@ -389,10 +530,14 @@ export class PostRpcProvider extends JsonRpcApiProvider {
   }
 
   override async _send(payload: JsonRpcPayload | JsonRpcPayload[]): Promise<(JsonRpcResult | JsonRpcError)[]> {
+    return (await this.exchange(payload)).answers;
+  }
+
+  private async exchange(payload: JsonRpcPayload | JsonRpcPayload[]): Promise<{ answers: (JsonRpcResult | JsonRpcError)[]; url?: string }> {
     const single = Array.isArray(payload) ? undefined : payload;
     if (single?.method === 'eth_sendRawTransaction' && Array.isArray(single.params)) {
       const hash = await this.sendPrivately(String(single.params[0]), JSON.stringify(payload));
-      if (hash) return [{ id: single.id, result: hash }];
+      if (hash) return { answers: [{ id: single.id, result: hash }] };
     }
     const response = await this.postRaw(JSON.stringify(payload), single?.method === 'eth_sendRawTransaction');
     if (response.status < 200 || response.status >= 300) throw httpError(response.url, response.status, rpcErrorMessage(response.body, response.url));
@@ -402,7 +547,7 @@ export class PostRpcProvider extends JsonRpcApiProvider {
     } catch {
       throw makeError(`${hostOf(response.url)} antwortet unlesbar`, 'BAD_DATA', { value: response.body.slice(0, 200) });
     }
-    return (Array.isArray(parsed) ? parsed : [parsed]) as (JsonRpcResult | JsonRpcError)[];
+    return { answers: (Array.isArray(parsed) ? parsed : [parsed]) as (JsonRpcResult | JsonRpcError)[], url: response.url };
   }
 
   /**
@@ -457,7 +602,7 @@ export class PostRpcProvider extends JsonRpcApiProvider {
         if (!endpoint) break;
       }
       if (!endpoint.checked && !(await this.check(endpoint))) continue;
-      const result = await this.postTo(endpoint, body);
+      const result = await this.postTo(endpoint, body, sending);
       if (!(result instanceof Unanswered)) {
         if (failed && last && failed !== endpoint) this.note(failed, endpoint, last);
         if (sending && this.options.relayTransactions) this.relay(body, endpoint);
@@ -465,7 +610,7 @@ export class PostRpcProvider extends JsonRpcApiProvider {
       }
       last = result;
       failed ??= endpoint;
-      endpoint.pausedUntil = Date.now() + (result.status === 429 ? RATE_LIMIT_PAUSE_MS : FAILURE_PAUSE_MS);
+      endpoint.pausedUntil = Date.now() + (result.status === 429 || (result.did && LIMITED.test(result.did)) ? RATE_LIMIT_PAUSE_MS : FAILURE_PAUSE_MS);
       // a transaction that may have reached the node is not sent again (the next round checks it)
       if (sending && result.status !== 429) break;
     }
@@ -493,7 +638,7 @@ export class PostRpcProvider extends JsonRpcApiProvider {
     return this.endpoints.find((endpoint) => endpoint.pausedUntil <= now);
   }
 
-  private async postTo(endpoint: Endpoint, body: string): Promise<HttpResponse | Unanswered> {
+  private async postTo(endpoint: Endpoint, body: string, sending = false): Promise<HttpResponse | Unanswered> {
     let response: HttpResponse;
     try {
       response = await this.post(endpoint.url, body, this.timeoutMs);
@@ -507,6 +652,12 @@ export class PostRpcProvider extends JsonRpcApiProvider {
     // rate limit, timeout of a gateway, overloaded or broken node: another RPC may answer
     if (response.status === 429 || response.status === 408 || response.status >= 500) {
       return new Unanswered(httpError(endpoint.url, response.status), response.status);
+    }
+    // (whatever a node says to a signed transaction goes to the sender: only it knows whether it may have arrived)
+    const trouble = sending ? undefined : troubleOf(response, body);
+    if (trouble) {
+      const error = makeError(`RPC ${hostOf(endpoint.url)} ${redact(trouble, endpoint.url)}`, 'SERVER_ERROR', { request: undefined as never, response: undefined as never, info: { status: response.status } });
+      return new Unanswered(error, undefined, redact(trouble, endpoint.url));
     }
     return response;
   }
@@ -529,11 +680,17 @@ export class PostRpcProvider extends JsonRpcApiProvider {
     const now = Date.now();
     if (to.noteAt !== undefined && now - to.noteAt < SWITCH_NOTE_MS) return;
     to.noteAt = now;
-    const reason = why.status === 429 ? 'begrenzt die Anfragen (HTTP 429)' : why.status ? `antwortet mit HTTP ${why.status}` : 'antwortet nicht';
+    const reason = why.status === 429 ? 'begrenzt die Anfragen (HTTP 429)' : why.status ? `antwortet mit HTTP ${why.status}` : why.did ?? 'antwortet nicht';
     this.options.onSwitch?.(
       `RPC ${hostOf(from.url)} ${reason}: Ich frage vorübergehend über ${hostOf(to.url)} und später wieder über ${hostOf(from.url)}.`,
     );
   }
+}
+
+/** "12 min", "3 h" */
+function ageText(seconds: number): string {
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  return minutes < 120 ? `${minutes} min` : `${Math.round(minutes / 60)} h`;
 }
 
 function httpError(url: string, status: number, rpcMessage?: string): Error {

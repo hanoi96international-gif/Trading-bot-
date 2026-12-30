@@ -14,6 +14,14 @@ const ACCOUNTS_PER_CALL = 10;
 // (api.mainnet-beta.solana.com answers "Access forbidden" to pages in a browser, the web app's requests)
 const NODE_REFUSES = /personal token|request blocked|access forbidden|not (?:allowed|supported|available)|method not found|disabled|rate limit|too many requests/i;
 
+/** A node whose newest slot stands still or is far behind the others' is left alone for so long. */
+const STILL_PAUSE_MS = 10 * 60_000;
+/** Slots a node may be behind (Solana makes 2 to 5 a second); at least so many come in a second. */
+const LATE_SLOTS = 150;
+const LEAST_SLOTS_A_SECOND = 1;
+/** No other node answered or has more: the next look at them comes after this pause. */
+const LOOK_AGAIN_MS = 5 * 60_000;
+
 /** The node answered with an error (not a network problem): asking another node would give the same. */
 export class SolanaRpcError extends Error {
   constructor(
@@ -74,6 +82,10 @@ export class SolanaRpc {
   private next = 0;
   private readonly rents = new Map<number, bigint>();
   private id = 1;
+  /** The newest slot any node named, and when (tells a node that stands still). */
+  private newest?: { slot: number; at: number };
+  private readonly still = new Map<string, number>();
+  private lookAgainAt = 0;
   /** The app's ledger (src/app/ledger.ts): a confirmed transaction of the wallet, and what it was once that is known. */
   report?: (signature: string, name?: { kind: string; title?: string }) => void;
 
@@ -89,8 +101,13 @@ export class SolanaRpc {
   async call<T>(method: string, params: unknown[] | Record<string, unknown>, fits?: (result: T) => boolean): Promise<T> {
     let lastError: Error | undefined;
     let silent = false;
-    for (let attempt = 0; attempt < this.urls.length; attempt++) {
-      const url = this.urls[(this.next + attempt) % this.urls.length];
+    const { urls, next } = this;
+    const order = urls.map((_, index) => (next + index) % urls.length);
+    // (one that stands still comes last: an old answer only if there is no other)
+    const isStill = (index: number) => (this.still.get(urls[index]) ?? 0) > Date.now();
+    order.sort((a, b) => Number(isStill(a)) - Number(isStill(b)));
+    for (const index of order) {
+      const url = urls[index];
       let refused = false;
       try {
         const response = await this.post(url, JSON.stringify({ jsonrpc: '2.0', id: this.id++, method, params }), TIMEOUT_MS);
@@ -115,7 +132,12 @@ export class SolanaRpc {
         }
         if (!json || !('result' in json)) throw new Error(`${hostOf(url)} antwortet ohne Ergebnis`);
         if (fits && !fits(json.result as T)) throw new Error(`${hostOf(url)} antwortet unvollständig`);
-        this.next = (this.next + attempt) % this.urls.length;
+        const slot = (json.result as { context?: { slot?: unknown } } | null)?.context?.slot;
+        if (typeof slot === 'number' && !isStill(index) && (await this.standsStill(url, slot))) {
+          refused = true;
+          throw new Error(`${hostOf(url)} hinkt hinterher`);
+        }
+        this.next = index;
         return json.result as T;
       } catch (error) {
         if (error instanceof SolanaRpcError) throw error;
@@ -125,6 +147,47 @@ export class SolanaRpc {
     }
     this.next = (this.next + 1) % this.urls.length;
     throw lastError ?? new Error('Kein Solana-Knoten erreichbar.');
+  }
+
+  /**
+   * True if this answer comes from a node far behind another one: its slot has not grown as it must since the last look,
+   * or was old from the start (the others are asked once in the background then). Old prices and balances would come
+   * from it for hours. A chain that stands still itself has no node that is ahead.
+   */
+  private async standsStill(url: string, slot: number): Promise<boolean> {
+    if (this.urls.length < 2) return false;
+    const now = Date.now();
+    const before = this.newest;
+    const least = before ? before.slot + ((now - before.at) / 1000) * LEAST_SLOTS_A_SECOND - LATE_SLOTS : slot;
+    if (!before || slot > before.slot) this.newest = { slot, at: now };
+    if (!before) void this.othersSlot(url);
+    if (slot >= least || now < this.lookAgainAt) return false;
+    this.lookAgainAt = now + LOOK_AGAIN_MS;
+    const others = await this.othersSlot(url);
+    if (others !== undefined && others - slot > LATE_SLOTS) {
+      this.still.set(url, Date.now() + STILL_PAUSE_MS);
+      this.lookAgainAt = 0;
+      return true;
+    }
+    this.newest = { slot, at: now };
+    return false;
+  }
+
+  /** The newest slot of the other nodes; undefined: none answered. */
+  private async othersSlot(url: string): Promise<number | undefined> {
+    const slots = await Promise.all(
+      this.urls.filter((other) => other !== url).map(async (other) => {
+        try {
+          const response = await this.post(other, JSON.stringify({ jsonrpc: '2.0', id: this.id++, method: 'getSlot', params: [{ commitment: 'confirmed' }] }), TIMEOUT_MS);
+          return Number((JSON.parse(response.body) as { result?: unknown }).result) || 0;
+        } catch {
+          return 0;
+        }
+      }),
+    );
+    const slot = Math.max(...slots);
+    if (slot > (this.newest?.slot ?? 0)) this.newest = { slot, at: Date.now() };
+    return slot > 0 ? slot : undefined;
   }
 
   /** A question about NFTs (Digital Asset Standard): only the official node answers it, and not in a browser. */
