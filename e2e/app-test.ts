@@ -8155,8 +8155,9 @@ await page.getByRole('button', { name: 'Wallet entfernen' }).click();
 await page.getByText('Wallet aus der App entfernen?').waitFor();
 // (the nodes hang meanwhile: the bot's pass does not end, the app says what it does and goes on without it)
 nodesHang = true;
-await page.evaluate(() => (window as any).aeroApp.onResume());
-await sleep(1_000);
+await page.evaluate(() => (window as any).aeroApp.onAlarm());
+await sleep(2_000);
+assert.ok(await page.evaluate(() => (window as any).__cycles.begin > (window as any).__cycles.end), 'ein Durchgang des Bots läuft und kommt nicht weiter');
 const removalBegan = Date.now();
 await removed(async () => {
   await page.locator('.dialog').getByRole('button', { name: 'Entfernen' }).click();
