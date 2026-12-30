@@ -1,5 +1,6 @@
 // Start of the app page: loads settings and key, shows the setup or the overview and runs the bot.
 // On Android the page lives in a background service, so the bot keeps running when the app is closed.
+import './old-webview.ts';
 import { positionLabel } from '../fables.ts';
 import { Questions } from './questions.ts';
 import { SolanaDappWallet } from './solana-dapp-wallet.ts';

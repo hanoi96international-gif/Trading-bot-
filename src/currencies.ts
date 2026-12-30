@@ -53,7 +53,7 @@ export const CURRENCIES: Readonly<Record<string, Currency>> = {
 
 export const CURRENCY_CODES: readonly string[] = Object.keys(CURRENCIES);
 
-export const isCurrency = (code: string): boolean => Object.hasOwn(CURRENCIES, code);
+export const isCurrency = (code: string): boolean => CURRENCY_CODES.includes(code);
 
 /** "Franken (CHF)"; the code alone for one without a name here. */
 export const currencyLabel = (code: string): string => (isCurrency(code) ? `${CURRENCIES[code]!.name} (${code})` : code);
