@@ -72,7 +72,7 @@ import { pipsText } from '../uniswap-v4.ts';
 import { feeStrips, hookFeeBox, hookFeeOfPlan, uncheckedText } from './hook-fee-ui.ts';
 import { EMPTY_AT_PRICE, aprSplit, bigPercent, hasBooks, liveRangeStrip, rangeAprBox, rangeChoice, rangeStrip } from './range-apr-ui.ts';
 import { SOLANA_DEXES, poolUrl as solanaPoolUrl } from './solana-positions-ui.ts';
-import { BOT_DEX_IDS, DEXES, type DexId, type DexInfo, OTHER_DEX_IDS, dexInfo, keyedByTickSpacing, onePoolPerPair, isDexId } from '../dexes.ts';
+import { DEXES, type DexId, type DexInfo, OTHER_DEX_IDS, dexInfo, keyedByTickSpacing, onePoolPerPair, isDexId } from '../dexes.ts';
 import { AUTO_RANGE_WIDTHS, type AprRange, type AprView, type BotStatus, type OperationKind, type PositionView } from '../rebalancer.ts';
 import { bestNetRange, earningApr as rangeEarningApr, netRange, rebalanceCosts } from '../range-economics.ts';
 import { PairVolatility } from './pair-volatility.ts';
@@ -246,16 +246,16 @@ const holdingOf = (token: RwaToken): Holding => ({
 const STATUS_MS = 2000;
 /** The euro's price is asked for again after this (what was read counts for hours, see EuroRate). */
 const EURO_ASK_MS = 60_000;
-/** Storage key (with the wallet address): when the search for the wallet's positions last ran on this device. */
-const POSITION_SEARCH_KEY = 'positionSearch';
+/** Storage key (with the wallet address): when the wallet's positions were last searched for (up to 2.3.2). */
+const OLD_SEARCH_KEY = 'positionSearch';
+/** While the app is on the screen, what it shows is compared with the chains this often (`Engine.compare`). */
+const COMPARE_MS = 60_000;
+/** A transaction of the app still counts as on its way for so long when the app compares itself with the chains. */
+const SENDING_MS = 10 * 60_000;
 /** A transaction without a block for this long is looked up by its number: did it ever go out? */
 const NEVER_OUT_MS = 30 * 60_000;
 /** After this long nobody says "läuft" any more of one whose end is not known. */
 const STILL_RUNNING_MS = 6 * 60 * 60_000;
-/** The search for the wallet's positions runs at every start, but not twice within this time (a reload). */
-const SEARCH_AGAIN_MS = 2 * 60_000;
-/** ... and when the app comes back to the screen after this long (the web app stays open for days). */
-const SEARCH_ON_RETURN_MS = 30 * 60_000;
 const APR_MS = 30_000;
 /** APR younger than this is not read again by the timer (each check reads it anyway). */
 const APR_FRESH_MS = 25_000;
@@ -379,10 +379,12 @@ export class AppUi {
   private addChain = CHAINS[0]!.id;
   private found?: FoundPosition[];
   private adding = false;
-  /** The search over all DEXes and chains runs (button "Positionen suchen", or by itself on a new device). */
+  /** The user has the wallet's positions searched for on all DEXes and chains (button "Positionen suchen"). */
   private searchingAll = false;
-  /** The DEX the search for the wallet's positions is asking right now (shown on its button). */
-  private searchingDex: DexId | undefined;
+  /** The app compares itself with the chains; when it last began to, and which chains did not answer then (said once). */
+  private comparing = false;
+  private comparedFrom = 0;
+  private silentTold = '';
   /** The app's browser covers the page: dialogs wait until it is closed. */
   private browserOpen = false;
   /** "Nach Updates suchen" was tapped: its answer comes as a message. */
@@ -1056,6 +1058,7 @@ export class AppUi {
       openNfts: () => this.nftView.open(this.botPurse()),
       dailyLimit: () => hooks.settings.maxRebalancesPerDay,
       guarded: (id) => this.guarded(id),
+      succeeded: (before, now, name) => this.succeeded(before, now, name),
       notify: (text) => this.botMessage('Solana-Position', text),
       volatility: async (a, b) => this.volatilities()?.of(a, b),
       guard: (slotId) => {
@@ -1261,6 +1264,11 @@ export class AppUi {
   /** A protection of the position has reached its limit: no rebalance any more, it closes the position. */
   guarded(slotId: string): boolean {
     return this.bots.blocksRebalance(slotId);
+  }
+
+  /** A position goes on as another one (opened anew on another device or on the DEX's page): its bots follow it. */
+  succeeded(before: string, now: string, name: string): void {
+    this.bots.follow(before, now, name);
   }
 
   /** A transaction of the wallet is in its chain (or a name for one): into the ledger. */
@@ -1532,115 +1540,102 @@ export class AppUi {
     this.startTimers();
     void this.refreshAprAll();
     this.refreshLive(0);
-    this.autoFindPositions();
     this.walletConnect?.wake();
     setTimeout(() => this.openedLink(), 0);
     this.settleAll();
   }
 
   /**
-   * At every start of the app, and when it comes back after a while: looks for the wallet's positions on all DEXes and
-   * chains (also staked and farmed ones) and adds the new ones in "Nur beobachten" (positions opened elsewhere, on
-   * another device, in another wallet app). Positions removed here by hand stay out (the engine remembers them). Not
-   * again within `minAgeMs` of the last search (a reload, a quick switch to another app).
+   * The same wallet may be in the app on another device, or be used on the page of a DEX: at every start, when the app
+   * comes back to the front and every minute while it is open, what it shows is compared with the chains
+   * (`Engine.compare`). Positions of the wallet it does not have come in in "Nur beobachten" (on a second device the bot
+   * must not rebalance the same position as on the first), closed ones leave. Positions removed here by hand stay out.
+   * `byHand`: searches every DEX on every chain, whatever changed, and says what came of it.
    */
-  private autoFindPositions(minAgeMs = SEARCH_AGAIN_MS): void {
+  private async compareWithWallet(byHand = false): Promise<void> {
     const engine = this.engine;
-    if (!engine || this.searchingAll) return;
-    const key = `${POSITION_SEARCH_KEY}:${engine.status().address.toLowerCase()}`;
-    const last = Number(this.hooks.platform.storage.get(key)?.match(/^(?:done|at):(\d+)$/)?.[1]);
-    if (Number.isFinite(last) && Date.now() - last < minAgeMs) return;
-    this.hooks.platform.storage.set(key, `at:${Date.now()}`);
-    void this.findAndAddAll(true);
-  }
-
-  /**
-   * Searches every DEX on every chain for positions of the wallet (also staked ones) and adds the new ones. They
-   * start in "Beobachten": on a second device the bot must not rebalance the same position as the first. True if every
-   * chain answered.
-   */
-  private async findAndAddAll(auto: boolean): Promise<boolean> {
-    const engine = this.engine;
-    if (!engine || this.searchingAll) return false;
-    this.searchingAll = true;
-    this.drawWhenDone();
-    if (!auto) this.toast('Suche Positionen der Wallet auf allen DEXen und Chains …');
-    let complete = false;
+    if (!engine || (byHand ? this.searchingAll : this.comparing)) return;
+    this.comparedFrom = Date.now();
+    if (byHand) {
+      this.searchingAll = true;
+      this.drawWhenDone();
+      this.toast('Suche Positionen der Wallet auf allen DEXen und Chains …');
+    } else {
+      this.comparing = true;
+      this.hooks.platform.storage.remove(`${OLD_SEARCH_KEY}:${engine.status().address.toLowerCase()}`);
+    }
     try {
-      // one DEX after the other (Aero first), each found position added at once: it shows before the slow DEXes
-      // (Uniswap V4 reads logs) have answered, and a search cut short by iOS keeps what it found
-      const added: string[] = [];
-      const problems: string[] = [];
-      const failedSet = new Set<string>();
-      const partialSet = new Set<string>();
-      for (const dex of BOT_DEX_IDS) {
-        this.searchingDex = dex;
-        // only the button says which DEX it is: drawing the whole page again some twenty times at every start is a lot of work
-        for (const button of this.main.querySelectorAll('.search-all-positions')) button.textContent = this.searchText();
-        this.update();
-        const result = await engine.findPositions(dex);
-        for (const label of result.failed) failedSet.add(label);
-        for (const label of result.partial) partialSet.add(label);
-        for (const entry of result.found) {
-          try {
-            await engine.addPosition(entry.chainId, entry.id, entry.dex);
-            added.push(`${entry.pair} (${dexInfo(entry.dex).name}, ${entry.chainName})`);
-          } catch (error) {
-            problems.push(`#${positionLabel(entry.id)} ${entry.pair}: ${errorText(error)}`);
-          }
-        }
-      }
-      const failed = [...failedSet];
-      const partial = [...partialSet];
-      complete = !failed.length;
+      const { added, gone, problems, failed, partial } = await engine.compare({ all: byHand });
+      if (this.engine !== engine) return;
+      const log = this.hooks.log;
       if (added.length) {
         void this.refreshAprAll();
         this.found = undefined;
-        this.hooks.log.push(
+        log.push(
           'meldung',
           undefined,
-          `${added.length === 1 ? 'Position der Wallet gefunden und hinzugefügt' : `${added.length} Positionen der Wallet gefunden und hinzugefügt`}: ${added.join(', ')}. Der Bot beobachtet sie nur; „Automatisch“ bitte nur auf einem Gerät einschalten.`,
-        );
-        this.toast(
-          `${added.length === 1 ? '1 Position' : `${added.length} Positionen`} gefunden und hinzugefügt (Modus „Nur beobachten“). Automatisch rebalancen nur auf einem Gerät.`,
-        );
-      } else if (!auto) {
-        this.toast(failed.length ? `Keine Position gefunden. Nicht erreichbar: ${failed.join(', ')}.` : 'Keine Position der Wallet gefunden.', failed.length > 0);
-      }
-      if (problems.length) this.hooks.log.push('warnung', undefined, `Nicht hinzugefügt: ${problems.join('; ')}.`);
-      if (auto && failed.length) {
-        this.hooks.log.push(
-          'info',
-          undefined,
-          `Suche nach Positionen der Wallet: ${failed.join(', ')} nicht erreichbar. ${added.length ? 'Positionen dort später im Reiter Positionen über „Anlegen“ → „In der Wallet suchen“ holen.' : 'Die App sucht beim nächsten Start noch einmal.'}`,
+          `${added.length === 1 ? 'Position der Wallet gefunden und hinzugefügt' : `${added.length} Positionen der Wallet gefunden und hinzugefügt`}: ${added.map((entry) => `${entry.pair} (${dexInfo(entry.dex).name}, ${entry.chainName})`).join(', ')}. Der Bot beobachtet sie nur; „Automatisch“ bitte nur auf einem Gerät einschalten.`,
         );
       }
-      this.hooks.log.flush();
-      if (partial.length && !auto) {
-        this.toast(`Uniswap V4 auf ${partial.join(', ')}: noch nicht alle Positionen gefunden, die nächste Suche macht dort weiter.`, true);
+      const count = (list: readonly unknown[], one: string, many: string) => `${list.length} ${list.length === 1 ? one : many}`;
+      if (added.length && gone.length) {
+        this.toast(`Mit der Wallet abgeglichen: ${count(added, 'neue Position', 'neue Positionen')} (Modus „Nur beobachten“), ${count(gone, 'geschlossene', 'geschlossene')} herausgenommen. Automatisch rebalancen nur auf einem Gerät.`);
+      } else if (added.length) {
+        this.toast(`${count(added, 'Position', 'Positionen')} gefunden und hinzugefügt (Modus „Nur beobachten“). Automatisch rebalancen nur auf einem Gerät.`);
+      } else if (gone.length) {
+        this.toast(`Mit der Wallet abgeglichen: ${gone.join(', ')} gibt es nicht mehr.`);
+      } else if (byHand) {
+        this.toast(failed.length ? `Keine Position gefunden. Nicht erreichbar: ${failed.join(', ')}.` : 'Keine weitere Position der Wallet gefunden.', failed.length > 0);
       }
+      if (problems.length) log.push('warnung', undefined, `Nicht hinzugefügt: ${problems.join('; ')}.`);
+      // (every minute the same chains: said once)
+      const silent = failed.join(', ');
+      if (silent && silent !== this.silentTold) log.push('info', undefined, `Abgleich mit der Wallet: ${silent} nicht erreichbar. Was die App dort zeigt, kann alt sein; sie versucht es von selbst wieder.`);
+      this.silentTold = silent;
+      log.flush();
+      if (partial.length && byHand) this.toast(`Uniswap V4 auf ${partial.join(', ')}: noch nicht alle Positionen gefunden, die Suche macht dort von selbst weiter.`, true);
     } catch (error) {
-      if (!auto) this.toast(errorText(error), true);
+      if (byHand) this.toast(errorText(error), true);
     } finally {
-      this.searchingAll = false;
-      this.searchingDex = undefined;
-      this.drawWhenDone();
+      if (byHand) this.searchingAll = false;
+      else this.comparing = false;
+      if (byHand) this.drawWhenDone();
+      else this.update();
     }
-    return complete;
+  }
+
+  /** The app has a transaction of its wallet out on this chain: what that opens or closes it enters itself. */
+  sendingOn(chainId: string): boolean {
+    return this.history.list().some((tx) => tx.status === 'pending' && tx.chainId === chainId && Date.now() - tx.at < SENDING_MS) || this.bots.sendingOn(chainId);
+  }
+
+  /** Whether what the app shows of the positions is what the chains say, and since when: a line under them. */
+  private compareLine(status: EngineStatus): HTMLElement {
+    const { at, open, searching } = status.compared;
+    const solana = this.solanaView.compared;
+    const silent = [...open, ...(solana?.open ? ['Solana'] : [])];
+    const search = [...searching, ...(solana?.searching ? ['Solana'] : [])];
+    const times = [at, solana?.at].filter((each) => each !== undefined);
+    const names = (chains: readonly string[]) => (chains.length > 3 ? `${chains.length} Chains` : chains.join(' und '));
+    const since = times.length ? `Mit der Wallet abgeglichen: ${time(Math.min(...times))} Uhr` : '';
+    if (silent.length) {
+      const text = `${since || 'Noch nicht mit der Wallet abgeglichen'}. ${names(silent)} ${silent.length > 1 ? 'antworten' : 'antwortet'} gerade nicht: Was dort steht, kann alt sein.`;
+      return h('p', { class: 'small compare-line warning' }, text);
+    }
+    return h('p', { class: 'small compare-line muted' }, search.length ? `${since ? `${since}. ` : ''}Suche neue Positionen auf ${names(search)} …` : since || 'Gleiche mit der Wallet ab …');
   }
 
   /** Button "Positionen suchen" where no position is shown yet. */
   private searchAllButton(): HTMLElement {
     return h(
       'button',
-      { type: 'button', class: 'link search-all-positions', disabled: this.searchingAll, onclick: () => void this.findAndAddAll(false) },
+      { type: 'button', class: 'link search-all-positions', disabled: this.searchingAll, onclick: () => void this.compareWithWallet(true) },
       this.searchText(),
     );
   }
 
   private searchText(): string {
-    if (!this.searchingAll) return 'Positionen der Wallet suchen (alle DEXe, auch gestakte)';
-    return `Suche Positionen der Wallet …${this.searchingDex ? ` (${dexInfo(this.searchingDex).name})` : ''}`;
+    return this.searchingAll ? 'Suche Positionen der Wallet …' : 'Positionen der Wallet suchen (alle DEXe, auch gestakte)';
   }
 
   /** Shows the current state (after each check, every few seconds and when the app comes to the front). */
@@ -1737,6 +1732,11 @@ export class AppUi {
   private refreshLive(maxAgeMs = LIVE_MS - 2000): void {
     const engine = this.engine;
     if (!engine || this.hidden() || this.browserOpen) return;
+    // (after a start, a return or a pull at once)
+    if (Date.now() - this.comparedFrom >= (maxAgeMs < LIVE_MS - 2000 ? maxAgeMs : COMPARE_MS)) {
+      void this.compareWithWallet();
+      this.solanaView.comparePositions();
+    }
     // (on every page of the app; it holds itself back to every few minutes)
     void this.lookForMoney();
     this.settleAll();
@@ -1902,6 +1902,7 @@ export class AppUi {
         const any = status.slots.length > 0 || this.solanaView.positions.list.length > 0;
         content = [
           pageHeader('Positionen', h('button', { type: 'button', class: 'primary head-button new-position', onclick: () => this.newPositionMenu() }, icon('plus'), 'Anlegen')),
+          this.compareLine(status),
           any ? this.totalCard(status) : null,
           ...status.slots.map((slot, index) => {
             const card = () => this.safely(`Position ${slot.label}`, () => this.slotCard(slot));
@@ -2274,15 +2275,18 @@ export class AppUi {
     const outline = [status.address, status.connected, status.networkError, checked, status.slots.map((slot) => [slot.id, slot.label, slot.error, slot.ending, slot.bot?.paused]), status.chains.map((chain) => chain.id)];
     if (this.tab === 'swap' || this.tab === 'dexe' || this.tab === 'einstellungen') return outline;
     if (this.tab === 'verlauf') return [outline, status.slots.map((slot) => [slot.pair, slot.history]), status.ended];
+    // (the line below the positions says it to the minute)
+    const minute = <T extends { at?: number }>(side: T | undefined) => side && { ...side, at: side.at && Math.floor(side.at / 60_000) };
+    const compared = [minute(status.compared), minute(this.solanaView.compared)];
     // (the overview and the bots say nowhere to the second when a position was read)
-    if (this.tab === 'positionen') return { ...status, lastCycleAt: checked };
+    if (this.tab === 'positionen') return { ...status, lastCycleAt: checked, compared };
     const slots = status.slots.map((slot) => {
       const { position, stats } = slot.bot ?? {};
       if (!slot.bot || !position) return slot;
       const earn = stats?.earn && { ...stats.earn, at: undefined, valueTime: undefined };
       return { ...slot, bot: { ...slot.bot, stats: { ...stats, earn }, position: { ...position, updatedAt: undefined, apr: position.apr && { ...position.apr, updatedAt: undefined } } } };
     });
-    return { ...status, slots, lastCycleAt: checked, lastReadAt: undefined };
+    return { ...status, slots, lastCycleAt: checked, lastReadAt: undefined, compared: this.tab === 'start' ? compared : undefined };
   }
 
   private poolSignature(): unknown {
@@ -3208,11 +3212,11 @@ export class AppUi {
           'p',
           { class: 'small muted' },
           this.isWeb()
-            ? 'Noch keine Position auf diesem Gerät. Positionen, die du auf einem anderen Gerät (z. B. in der Android-App) angelegt hast, findet die Suche; sonst lege eine unter „Finden“ an („Im Bot anlegen“).'
-            : 'Noch keine Position. Lege eine unter „Finden“ an („Im Bot anlegen“), auf der Seite eines DEX (oben „Browser“) oder lass die App die Positionen der Wallet suchen.',
+            ? 'Noch keine Position. Was du mit dieser Wallet woanders angelegt hast (z. B. in der Android-App), kommt von selbst dazu; sonst lege eine unter „Finden“ an („Im Bot anlegen“).'
+            : 'Noch keine Position. Lege eine unter „Finden“ an („Im Bot anlegen“) oder auf der Seite eines DEX (oben „Browser“). Was du mit dieser Wallet auf einem anderen Gerät angelegt hast, kommt von selbst dazu.',
         ),
       );
-      card.appendChild(this.searchAllButton());
+      card.append(this.searchAllButton(), this.compareLine(status));
       return card;
     }
     for (const slot of status.slots) {
@@ -3237,6 +3241,7 @@ export class AppUi {
     if (open !== undefined) {
       card.appendChild(h('div', { class: 'open-total' }, icon('gift'), h('span', {}, 'Offene Erträge, noch nicht ausgezahlt'), h('strong', {}, money(open))));
     }
+    card.appendChild(this.compareLine(status));
     return card;
   }
 
@@ -3252,7 +3257,7 @@ export class AppUi {
         this.showTab('pools');
       })),
       navRow('plus', 'Vorhandene hinzufügen', 'mit ihrer Nummer, auf der Seite ihres DEX', 'Vorhandene Position hinzufügen', go(() => this.showTab('dexe', 'position-hinzufuegen'))),
-      navRow('refresh', 'In der Wallet suchen', 'alle Chains, auch gestakte Positionen', 'Positionen der Wallet suchen', go(() => void this.findAndAddAll(false))),
+      navRow('refresh', 'In der Wallet suchen', 'alle Chains, auch gestakte Positionen', 'Positionen der Wallet suchen', go(() => void this.compareWithWallet(true))),
     ]);
   }
 
@@ -6538,7 +6543,7 @@ export class AppUi {
         h(
           'p',
           { class: 'alert warn' },
-          `${slot.ending.reason} Bestätigt sich das, nimmt die App sie von selbst heraus (frühestens ${time(slot.ending.removeAfter)}). ` +
+          `${slot.ending.reason} Bestätigt sich das, nimmt die App sie von selbst heraus, meist in ein paar Minuten. ` +
             `Auf der Chain ändert das nichts.${!view ? '' : view.empty ? ` Sie ist leer, deshalb ist ihr Wert 0 ${shownSign()}. Ihr Ergebnis steht danach im Verlauf bei den beendeten Positionen.` : ' Die Zahlen unten sind der letzte bekannte Stand.'}`,
         ),
       );
@@ -9415,8 +9420,6 @@ export class AppUi {
     this.refreshLive(5000);
     this.merkl.refreshIfOlder(5 * 60_000);
     void this.refreshAprAll();
-    this.autoFindPositions(SEARCH_ON_RETURN_MS);
-    this.solanaView.autoFindPositions(SEARCH_ON_RETURN_MS);
   }
 }
 

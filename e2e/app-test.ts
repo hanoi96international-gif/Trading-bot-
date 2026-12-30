@@ -368,21 +368,20 @@ const contracts = JSON.stringify({
   wrappedGas: await d.weth.getAddress(),
   // a position that looks gone leaves the app after a few seconds here (3 minutes in the app)
   endingConfirmSeconds: 4,
+  // the test adds the wallet's positions one by one (the scenario "Neues Gerät" at the end lets the app find them)
+  findPositions: false,
   // the pool switcher moves once another pool stayed better this long (a day in the app)
   switchHoldSeconds: 5,
   pagePauseMs: 20,
 });
 
 /** Stand-in for the Java side (NativeBridge.java); runs in the page before the app. */
-function fakeNative({ contractsJson, finderTokensJson, searchedKey }: { contractsJson: string; finderTokensJson: string; searchedKey: string }): void {
+function fakeNative({ contractsJson, finderTokensJson }: { contractsJson: string; finderTokensJson: string }): void {
   const w = window as any;
   const store: Record<string, string> = JSON.parse(localStorage.getItem('__fake') ?? '{}');
   const save = () => localStorage.setItem('__fake', JSON.stringify(store));
   if (!store.vertraege) {
     store.vertraege = contractsJson;
-    // the search for the wallet's positions ran on this device before: the test adds them one by one (the scenario
-    // "Neues Gerät" at the end removes this mark)
-    store[searchedKey] = 'vorher';
     save();
     // CycleWatch.java started the page again because a check hung: the new page writes it into its log
     w.__restartNote = 'Der Prüflauf kam seit 7 min nicht weiter';
@@ -1624,7 +1623,6 @@ await context.addInitScript('window.__name = (target) => target;');
 await context.addInitScript(fakeNative, {
   contractsJson: contracts,
   finderTokensJson: JSON.stringify([await d.weth.getAddress(), await d.usdc.getAddress()]),
-  searchedKey: `positionSearch:${bot.address.toLowerCase()}`,
 });
 
 const page = await context.newPage();
@@ -8227,13 +8225,13 @@ console.log('\n=== Neues Gerät: Positionen der Wallet finden ===');
 // like the web app on an iPhone next to the Android app: nothing of this wallet on the device (the network settings
 // stay, the local chain stands in for Base)
 await page
-  .evaluate((key) => {
+  .evaluate(() => {
     const all = JSON.parse(localStorage.getItem('__fake') ?? '{}');
     delete all.beendet;
-    delete all[key];
+    all.vertraege = JSON.stringify({ ...JSON.parse(all.vertraege), findPositions: true });
     localStorage.setItem('__fake', JSON.stringify(all));
     location.reload();
-  }, `positionSearch:${bot.address.toLowerCase()}`)
+  })
   .catch(() => undefined);
 await page.waitForLoadState();
 await page.getByText('Conan Money einrichten').waitFor();
@@ -8324,30 +8322,91 @@ await until('gefundene Karte gestakt', async () => (await foundCard.count()) ===
 await shot('41-positionen-gefunden');
 ok(`Neues Gerät (wie die Web-App auf dem iPhone): ${foundSlots.length} Position(en) der Wallet von selbst gefunden, auch die gestakte #${stakedId}, alle „Nur beobachten“`);
 
+// ================================================================== the same wallet on two devices
+console.log('\n=== Zwei Geräte, ein Stand ===');
+{
+  const old = BigInt((foundSlots.find((slot) => slot.positionId !== stakedId) ?? foundSlots[0]!).positionId);
+  const cardOf = (id: bigint) => page.locator('section.position', { hasText: `#${id}` });
+  const slotId = (JSON.parse((await storage()).einstellungen!).slots as { id: string; positionId: string }[]).find((slot) => slot.positionId === old.toString())!.id;
+  const recordOf = async (id: string) => (JSON.parse((await storage())[`position/${id}`] ?? '{}') as { stats?: { samples: { t: number }[] } }).stats;
+  await until('Aufzeichnung der alten Position', async () => ((await recordOf(slotId))?.samples.length ?? 0) > 0, 60);
+  const since = (await recordOf(slotId))!.samples[0]!.t;
+  const { slots: before } = JSON.parse((await storage()).einstellungen!) as { slots: unknown[] };
+  // the app is closed here, as on an iPhone; on the other device its bot rebalances: everything out, a new position from it
+  const address = page.url();
+  await page.goto('about:blank');
+  const npmBot = d.npm.connect(bot) as Contract;
+  const was = await d.npm.positions(old);
+  if (getAddress(await d.npm.ownerOf(old)) === gaugeAddress) await (await (gauge.connect(bot) as Contract).withdraw(old)).wait();
+  const [weth0, usdc0] = (await Promise.all([d.weth.balanceOf(bot.address), d.usdc.balanceOf(bot.address)])) as [bigint, bigint];
+  await (
+    await npmBot.multicall([
+      npmBot.interface.encodeFunctionData('decreaseLiquidity', [{ tokenId: old, liquidity: was.liquidity, amount0Min: 0n, amount1Min: 0n, deadline: 2n ** 40n }]),
+      npmBot.interface.encodeFunctionData('collect', [{ tokenId: old, recipient: bot.address, amount0Max: 2n ** 128n - 1n, amount1Max: 2n ** 128n - 1n }]),
+      npmBot.interface.encodeFunctionData('burn', [old]),
+    ])
+  ).wait();
+  const [weth1, usdc1] = (await Promise.all([d.weth.balanceOf(bot.address), d.usdc.balanceOf(bot.address)])) as [bigint, bigint];
+  const out = [weth1 - weth0, usdc1 - usdc0];
+  const spacing = Number(was.tickSpacing);
+  const at = Math.floor((await tick()) / spacing) * spacing;
+  const receipt = await (
+    await npmBot.mint({
+      token0: was.token0,
+      token1: was.token1,
+      tickSpacing: was.tickSpacing,
+      tickLower: at - 5 * spacing,
+      tickUpper: at + 6 * spacing,
+      amount0Desired: getAddress(was.token0) === wethAddress ? out[0] : out[1],
+      amount1Desired: getAddress(was.token0) === wethAddress ? out[1] : out[0],
+      amount0Min: 0n,
+      amount1Min: 0n,
+      recipient: bot.address,
+      deadline: 2n ** 40n,
+      sqrtPriceX96: 0n,
+    })
+  ).wait();
+  const minted = receipt!.logs.find((log: { address: string; topics: string[] }) => log.address === npmAddress && log.topics[0] === TRANSFER && BigInt(log.topics[1]!) === 0n)!;
+  const anew = BigInt(minted.topics[3]!);
+  // opened again: nothing to tap, the old one leaves and the new one comes by itself
+  await page.goto(address);
+  await gotoTab('Positionen');
+  await until('die neue Position ist da, die alte weg', async () => (await cardOf(anew).count()) === 1 && (await cardOf(old).count()) === 0, 150);
+  const { slots: after } = JSON.parse((await storage()).einstellungen!) as { slots: { id: string; positionId: string; mode: string }[] };
+  assert.equal(after.length, before.length, 'keine doppelt, keine zu viel');
+  const now = after.find((slot) => slot.positionId === anew.toString())!;
+  assert.equal(now.mode, 'beobachten');
+  await until('Aufzeichnung fortgeführt', async () => (await recordOf(now.id))?.samples[0]?.t === since, 60);
+  await until('Zeile zum Abgleich', async () => /^Mit der Wallet abgeglichen: \d\d:\d\d Uhr/.test(await page.locator('main .compare-line').first().innerText()), 60);
+  await shot('41a-zwei-geraete');
+  ok(`Zwei Geräte, ein Stand: Auf dem anderen Gerät neu aufgestellt (#${old} → #${anew}); beim nächsten Öffnen ist die alte von selbst heraus, die neue da, mit dem Ergebnis der alten`);
+}
+
 // ================================================================== close all positions at once
 console.log('\n=== Alle Positionen auflösen ===');
 {
+  const openSlots = JSON.parse((await storage()).einstellungen!).slots as unknown[];
   await gotoTab('Übersicht');
   await page.locator('label.switch', { hasText: 'Bot im Hintergrund' }).click();
   await until('Bot an', async () => JSON.parse((await storage()).einstellungen!).running === true, 10);
   await gotoTab('Positionen');
-  await until('alle gelesen', async () => (await page.locator('section.position').count()) === foundSlots.length, 90);
+  await until('alle gelesen', async () => (await page.locator('section.position').count()) === openSlots.length, 90);
   const usdcBefore = (await d.usdc.balanceOf(bot.address)) as bigint;
   const dialog = page.locator('.dialog');
   await until('Dialog mit allen', async () => {
     await page.getByRole('button', { name: 'Alle Positionen auflösen' }).click();
-    if ((await dialog.innerText()).includes(foundSlots.length === 1 ? 'Eine Position auflösen?' : `Alle ${foundSlots.length} Positionen auflösen?`)) return true;
+    if ((await dialog.innerText()).includes(openSlots.length === 1 ? 'Eine Position auflösen?' : `Alle ${openSlots.length} Positionen auflösen?`)) return true;
     await dialog.getByRole('button', { name: 'Abbrechen' }).click();
     return false;
   }, 90);
-  assert.equal(await dialog.locator('.close-all-list li').count(), foundSlots.length);
+  assert.equal(await dialog.locator('.close-all-list li').count(), openSlots.length);
   assert.equal(await dialog.getByLabel('Auszahlen als').inputValue(), 'dollar', 'in Dollar vorgewählt');
   await shot('55-alle-aufloesen');
   await dialog.getByRole('button', { name: 'Alle auflösen', exact: true }).click();
   await until('alle Positionen aufgelöst', async () => (JSON.parse((await storage()).einstellungen!).slots as unknown[]).length === 0, 300);
   assert.ok(((await d.usdc.balanceOf(bot.address)) as bigint) > usdcBefore, 'in Dollar ausgezahlt');
   await until('keine Karte mehr', async () => (await page.locator('section.position').count()) === 0, 30);
-  ok(`Alle auflösen: ${foundSlots.length} Positionen mit einem Knopf (Liste, Fingerabdruck/PIN), in Dollar ausgezahlt`);
+  ok(`Alle auflösen: ${openSlots.length} Positionen mit einem Knopf (Liste, Fingerabdruck/PIN), in Dollar ausgezahlt`);
 }
 
 assert.ok(rpcCalls.batched > 0 && rpcCalls.inBatches > rpcCalls.batched * 2, `Multicall3 genutzt: ${JSON.stringify(rpcCalls)}`);

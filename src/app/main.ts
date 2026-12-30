@@ -227,6 +227,9 @@ function run(root: HTMLElement, platform: AppPlatform): void {
       onPayout: (payout) => ui.takePayout(payout),
       // a protection that has reached its limit: no rebalance any more, it closes the position
       guarded: (slotId) => ui.guarded(slotId),
+      // rebalanced on another device: the bots of the position follow it
+      onSuccessor: (before, now) => ui.succeeded(before, now.id, `${now.pair ? `${now.pair.symbols.join('/')} ` : ''}${now.label}`),
+      sending: (chainId) => ui.sendingOn(chainId),
       // every transaction the chain took, for the history as a table
       onTransaction: (chainId, hash, name) => ui.tracked(chainId, hash, name),
       // HyperEVM: the wallet moves to the big blocks for a transaction larger than a small block holds
@@ -372,7 +375,8 @@ function run(root: HTMLElement, platform: AppPlatform): void {
   const adoptMinted = async (chainId: string, tokenId: string, dex: DexId) => {
     for (let attempt = 1; ; attempt++) {
       const current = engine;
-      if (!current || current.manages(chainId, tokenId, dex)) return;
+      // (the search for the wallet's positions may have been faster: then it is taken over from there)
+      if (!current || (current.manages(chainId, tokenId, dex) && !current.cameBySearch(chainId, tokenId, dex))) return;
       try {
         const slot = await current.addPosition(chainId, tokenId, dex);
         platform.toast(`Position #${positionLabel(tokenId)} (${slot.chainName}) ist jetzt in der App. Lege dort fest, wie sie rebalanced wird.`);

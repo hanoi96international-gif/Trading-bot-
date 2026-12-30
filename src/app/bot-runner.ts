@@ -392,6 +392,8 @@ const SWAP_GAS = 300_000n;
 const MOVE_GAS = 1_000_000n;
 /** The pool switcher looks at the finder's list this often, and reads it again when it is older than an hour. */
 const SWITCH_CHECK_MS = 30 * 60_000;
+/** Rebalanced on another device, a position goes and comes back as a new one: its protection and its switcher wait so long for it. */
+const SUCCESSOR_WAIT_MS = 10 * 60_000;
 const SWITCH_FINDER_MAX_AGE_MS = 60 * 60_000;
 /** While its exit runs, a move looks again this soon. */
 const MOVE_LOOK_MS = 15_000;
@@ -571,7 +573,7 @@ export interface BotRunnerHooks {
 /** What the protection of a position needs of the Solana positions (src/app/solana-positions.ts). */
 export type BotSolana = Pick<
   SolanaPositions,
-  'list' | 'view' | 'result' | 'guardLook' | 'requestExit' | 'exitPending' | 'holdRebalance' | 'look' | 'moving' | 'findPool' | 'lookAtMove' | 'requestMove' | 'askUnchecked'
+  'list' | 'endedList' | 'view' | 'result' | 'guardLook' | 'requestExit' | 'exitPending' | 'holdRebalance' | 'look' | 'moving' | 'findPool' | 'lookAtMove' | 'requestMove' | 'askUnchecked'
 >;
 
 /** What the portfolio trader needs of the bridge (src/app/bridge.ts). */
@@ -894,6 +896,7 @@ export class BotRunner {
       const goesOn = !state.done && bot.kind === 'guard' && before.kind === 'guard' && bot.trigger === 'loss' && before.trigger === 'loss' && bot.lossFrom === before.lossFrom && bot.slotId === before.slotId;
       if (!goesOn) state.lossBase = undefined;
       state.done = undefined;
+      state.lostAt = undefined;
       state.orderLeft = undefined;
       state.orderTotal = undefined;
       state.armedAt = undefined;
@@ -2040,18 +2043,22 @@ export class BotRunner {
       if (ctx.confirmed) throw new BotSkip(state.note);
       return;
     }
-    const slot = engine.status().slots.find((entry) => entry.id === bot.slotId);
+    const { slots, ended } = engine.status();
+    const slot = slots.find((entry) => entry.id === bot.slotId);
     const status = slot?.bot;
-    if (!slot || status?.exited || status?.position?.empty) {
+    if (status?.exited) {
       engine.holdRebalance(bot.slotId, undefined);
       state.done = true;
       state.armedAt = undefined;
-      state.note = status?.exited
-        ? `Die Position ist aufgelöst (${whenText(status.exited.at, now)}). Der Schutz ist beendet.`
-        : 'Die Position ist nicht mehr in der App. Der Schutz ist beendet.';
+      state.note = `Die Position ist aufgelöst (${whenText(status.exited.at, now)}). Der Schutz ist beendet.`;
       if (ctx.confirmed) throw new BotSkip(state.note);
       return;
     }
+    if (!slot || status?.position?.empty) {
+      engine.holdRebalance(bot.slotId, undefined);
+      return this.withoutPosition(bot, state, now, ctx, slot ? 'leer' : ended.find((entry) => entry.id === bot.slotId)?.reason);
+    }
+    state.lostAt = undefined;
     if (engine.exitPending(bot.slotId)) {
       state.note = 'Die Position wird gerade aufgelöst.';
       if (ctx.confirmed) throw new BotSkip(state.note);
@@ -2229,13 +2236,8 @@ export class BotRunner {
     const solana = this.hooks.solana;
     if (!solana) throw new BotError('Diese App-Version kennt keine Solana-Positionen.');
     const slot = solana.list.find((entry) => entry.id === bot.slotId);
-    if (!slot) {
-      state.done = true;
-      state.armedAt = undefined;
-      state.note = 'Die Position ist nicht mehr in der App (aufgelöst oder entfernt). Der Schutz ist beendet.';
-      if (ctx.confirmed) throw new BotSkip(state.note);
-      return;
-    }
+    if (!slot) return this.withoutPosition(bot, state, now, ctx, solana.endedList.find((entry) => entry.id === bot.slotId)?.reason);
+    state.lostAt = undefined;
     if (solana.exitPending(bot.slotId)) {
       state.note = 'Die Position wird gerade aufgelöst.';
       if (ctx.confirmed) throw new BotSkip(state.note);
@@ -2314,14 +2316,13 @@ export class BotRunner {
     if (!ctx.force && state.nextAt !== undefined && state.nextAt > now) return;
     state.nextAt = now + SWITCH_CHECK_MS;
     const engine = this.engine();
-    const slot = engine.status().slots.find((entry) => entry.id === bot.slotId);
+    const { slots, ended } = engine.status();
+    const slot = slots.find((entry) => entry.id === bot.slotId);
     const status = slot?.bot;
     if (!slot || status?.exited || status?.position?.empty) {
-      state.done = true;
-      state.note = 'Die Position ist nicht mehr in der App. Der Pool-Wechsler ist beendet.';
-      if (ctx.confirmed) throw new BotSkip(state.note);
-      return;
+      return this.withoutPosition(bot, state, now, ctx, status?.exited ? 'aufgelöst' : slot ? 'leer' : ended.find((entry) => entry.id === bot.slotId)?.reason);
     }
+    state.lostAt = undefined;
     if (slot.error) throw new BotSkip(`Die Position ist angehalten: ${slot.error}`);
     const view = status?.position;
     const tokens = view?.tokenAddresses?.slice(0, 2);
@@ -2520,10 +2521,8 @@ export class BotRunner {
       if (ctx.confirmed) throw new BotSkip(note);
     };
     const slot = solana.list.find((entry) => entry.id === bot.slotId);
-    if (!slot) {
-      state.done = true;
-      return skip('Die Position ist nicht mehr in der App. Der Pool-Wechsler ist beendet.');
-    }
+    if (!slot) return this.withoutPosition(bot, state, now, ctx, solana.endedList.find((entry) => entry.id === bot.slotId)?.reason);
+    state.lostAt = undefined;
     const under = solana.moving(bot.slotId);
     if (under) return skip(`Umzug nach ${under.name} läuft (Fortschritt an der Karte der Position).`, now + 60_000);
     if (!ctx.force && state.nextAt !== undefined && state.nextAt > now) return;
@@ -3117,6 +3116,50 @@ export class BotRunner {
   /** A pool switcher is moving this position (its exit runs or its new position is not open yet). */
   private moving(slotId: string): boolean {
     return this.list().some((other) => other.kind === 'switch' && other.enabled && this.state(other.id).move?.slotId === slotId);
+  }
+
+  /**
+   * The position of a protection or a pool switcher is not in the app any more (`reason`: why it left). Rebalanced on
+   * another device it comes back as a new one within minutes (`follow`): so long the bot waits. Then it ends and says so,
+   * unless the user or the app itself took the position out.
+   */
+  private withoutPosition(bot: GuardBot | SwitchBot, state: BotState, now: number, ctx: StepContext, reason = ''): void {
+    const what = bot.kind === 'guard' ? 'Der Schutz' : 'Der Pool-Wechsler';
+    const where = reason === 'leer' ? 'Die Position ist leer.' : 'Die Position ist nicht mehr in der App.';
+    const own = /aufgelöst|von Hand/.test(reason);
+    const until = (state.lostAt = Math.min(state.lostAt ?? now, now)) + SUCCESSOR_WAIT_MS;
+    state.armedAt = undefined;
+    if (!own && now < until) {
+      state.nextAt = bot.kind === 'switch' ? now + 60_000 : undefined;
+      state.note = `${where} ${what} wartet bis ${pointText(until, now)}, ob sie als neue wiederkommt (auf einem anderen Gerät neu aufgestellt).`;
+    } else {
+      state.done = true;
+      state.note = `${where} ${what} ist beendet.`;
+      if (!own) this.tell(bot, state.note);
+    }
+    if (ctx.confirmed) throw new BotSkip(state.note);
+  }
+
+  /**
+   * A position goes on as another one (`name`), opened anew on another device or on the DEX's page: its protection and
+   * its pool switcher go on with it, also if they had ended because it was gone.
+   */
+  follow(from: string, to: string, name: string): void {
+    const followers = this.list().filter((bot) => (bot.kind === 'guard' || bot.kind === 'switch') && bot.slotId === from);
+    if (!followers.length) return;
+    this.retarget(from, to);
+    for (const bot of followers) {
+      const state = this.state(bot.id);
+      if (state.lostAt !== undefined) state.done = state.lostAt = state.nextAt = undefined;
+      state.note = `Die Position geht als ${name} weiter (auf einem anderen Gerät oder beim DEX neu aufgestellt), ${bot.kind === 'guard' ? 'der Schutz' : 'der Pool-Wechsler'} mit ihr.`;
+      this.log(bot, 'info', state.note);
+      this.saveState(bot.id, state);
+    }
+  }
+
+  /** A transaction of a bot is out on this chain. */
+  sendingOn(chainId: string): boolean {
+    return this.list().some((bot) => this.state(bot.id).inFlight?.chainId === chainId);
   }
 
   /** Bots of a position (protection, switcher) follow it into its new slot after a move. */

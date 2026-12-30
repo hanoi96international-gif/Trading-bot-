@@ -10,7 +10,7 @@ import { anchorDiscriminator } from '../../src/solana/layout.ts';
 import { NATIVE_SOL, TOKEN_2022_PROGRAM, TOKEN_PROGRAM, USDC_MINT, WSOL_MINT, associatedTokenAddress } from '../../src/solana/programs.ts';
 import type { RawAccount } from '../../src/solana/rpc.ts';
 import type { Instruction } from '../../src/solana/tx.ts';
-import { WHIRLPOOL_PROGRAM, parseOrcaPool, parseOrcaPosition } from '../../src/solana/whirlpool.ts';
+import { WHIRLPOOL_PROGRAM, orcaPositionAddress, parseOrcaPool, parseOrcaPosition } from '../../src/solana/whirlpool.ts';
 import { SolanaPositions, type SolanaPositionsHooks } from '../../src/app/solana-positions.ts';
 
 export interface Fixture {
@@ -76,6 +76,12 @@ export function fakeOrca(options: { inRange?: boolean } = {}) {
     crashAfter: '',
     crashed: false,
     signers: [] as (string | undefined)[],
+    /** The wallet's transactions, newest first (the search for its positions reads them). */
+    signatures: ['tx-1'],
+    /** The node gives none of them, nor the token accounts (or only the accounts not). */
+    silent: false as boolean | 'accounts',
+    /** How often the token accounts were listed: one search each. */
+    searches: 0,
   };
   /** Dollar prices Jupiter names (a token without one has none). */
   const prices = new Map([[USDC_MINT, 1]]);
@@ -113,10 +119,22 @@ export function fakeOrca(options: { inRange?: boolean } = {}) {
     status: async () => ({ confirmed: true, err: null }),
     blockHeight: async () => 1,
     rentExempt: async (bytes: number) => BigInt(bytes + 128) * 2575n,
+    signatures: async (_address: string, { until, limit }: { until?: string; limit?: number }) => {
+      if (state.silent === true) throw new Error('solana-rpc.publicnode.com antwortet mit HTTP 429');
+      const to = until === undefined ? -1 : state.signatures.indexOf(until);
+      return state.signatures.slice(0, to < 0 ? limit : Math.min(to, limit ?? to)).map((signature) => ({ signature, slot: 1 }));
+    },
+    transactionAccounts: async () => [owner.address],
+    accountHeads: async (addresses: string[]) => addresses.map(() => undefined),
   };
   const wallet = {
     address: owner.address,
     rpc,
+    tokenAccounts: async () => {
+      state.searches++;
+      if (state.silent) throw new Error('solana-rpc.publicnode.com antwortet mit HTTP 429');
+      return [...nfts].filter((mint) => !sentAway.has(mint)).map((mint) => ({ mint, amount: 1n, decimals: 0, account: associatedTokenAddress(owner.address, mint, TOKEN_2022_PROGRAM) }));
+    },
     tokens: {
       known: () => undefined,
       info: async () =>
@@ -248,7 +266,20 @@ export function fakeOrca(options: { inRange?: boolean } = {}) {
       }
     }
   };
-  return { owner, pool, position, state, wallet, trader, effects, positionData, positions, sentAway, priceRaw, priceUsd, prices };
+  /** On another device: the position is closed, and one with the same liquidity and range opened in the pool. */
+  const openedElsewhere = (from = position.mint): string => {
+    const [address, data] = [...positions].find(([, each]) => parseOrcaPosition('', each).mint === from)!;
+    const { address: mint } = newSolanaKeypair();
+    const opened = new Uint8Array(data);
+    opened.set(decodeBase58(mint), 40);
+    positions.delete(address);
+    nfts.delete(from);
+    positions.set(orcaPositionAddress(mint), opened);
+    nfts.add(mint);
+    state.signatures.unshift(`tx-${state.signatures.length + 1}`);
+    return mint;
+  };
+  return { owner, pool, position, state, wallet, trader, effects, positionData, positions, nfts, sentAway, openedElsewhere, priceRaw, priceUsd, prices };
 }
 
 /** The transactions in order: `first`, then at most two top-ups (swap the rest into the ratio, put it in). */
@@ -267,7 +298,7 @@ export function botOn(
   fake: ReturnType<typeof fakeOrca>,
   storage: ReturnType<typeof memoryStorage>,
   clock: { now: number },
-  hooks: Partial<Pick<SolanaPositionsHooks, 'requester' | 'dailyLimit' | 'volatility'>> = {},
+  hooks: Partial<Pick<SolanaPositionsHooks, 'requester' | 'dailyLimit' | 'volatility' | 'succeeded'>> = {},
 ) {
   const logs: string[] = [];
   const notes: string[] = [];

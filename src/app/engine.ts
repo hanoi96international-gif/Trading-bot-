@@ -2,7 +2,7 @@
 // each chain has its own connection and its own nonce sequence of the one wallet.
 // A cycle is one pass over all positions; the host (Android alarms or a timer) decides when the next one runs.
 import { savedEntries } from '../saved.ts';
-import { Contract, type JsonRpcApiProvider, Wallet, ZeroAddress, formatEther, getAddress, parseEther } from 'ethers';
+import { Contract, type JsonRpcApiProvider, type Result, Wallet, ZeroAddress, formatEther, getAddress, parseEther } from 'ethers';
 import { ERC20_ABI, V4_POSITION_MANAGER_ABI } from '../abis.ts';
 import { dexAdapter, factoryOf } from '../dex-adapter.ts';
 import { BOT_DEX_IDS, type DexId, dexInfo, isDexId } from '../dexes.ts';
@@ -42,6 +42,7 @@ import type { ApiRequest } from './device.ts';
 import { KyberClient, type SwapAggregator } from './aggregator.ts';
 import { PairVolatility } from './pair-volatility.ts';
 import { VeloraClient } from './velora.ts';
+import { type ChainMark, type KnownPosition, type Manager, type Sight, type WalletLook, type Witness, lookAtWallet, marked, provenGone, searchDue, withWitness } from './wallet-look.ts';
 import { type KeyValueStorage, type Platform, PostRpcProvider, fetchChainId, hostOf } from './platform.ts';
 import {
   type AppSettings,
@@ -54,6 +55,7 @@ import {
   applySlotPatch,
   dexChainIds,
   dexContractsOn,
+  knownChainIds,
   newSlot,
   parseChainId,
   parsePositionId,
@@ -158,6 +160,8 @@ interface Ending {
   since: number;
   checks: number;
   reason: string;
+  /** Nodes that said it is burned or empty when the app compared itself with the chains (`compare`). */
+  seen?: readonly Witness[];
 }
 
 /**
@@ -166,6 +170,22 @@ interface Ending {
  */
 const ENDING_CHECKS = 3;
 const ENDING_CONFIRM_SECONDS = 180;
+/** Two checks this far apart do as well: the web app, open for a moment now and then, never gets to three in a row. */
+const ENDING_APART_MS = 10 * 60_000;
+/** Endings seen but not confirmed yet, by slot. */
+const ENDING_KEY = 'verschwunden';
+/** Position NFTs of one DEX the search reads at most (a wallet with more is a contract or a market maker). */
+const OWNED_MAX = 3_000;
+/** Per wallet: what it had on each chain when its positions there were last searched for (ChainMark). */
+const MARKS_KEY = 'walletStand';
+/** After a transaction of its own the app leaves a chain to itself for so long: it knows what it opened and closed. */
+const OWN_TX_MS = 2 * 60_000;
+/** A chain the wallet never used is looked at this often (someone may send a position there), the others at each look. */
+const UNUSED_CHAIN_MS = 30 * 60_000;
+/** The search on a chain that did not answer whole comes again after this, then twice as long, and so on up to the second. */
+const SEARCH_RETRY_MS = [60_000, 15 * 60_000] as const;
+/** A node that has not answered a look by then is left to the next one. */
+const LOOK_TIMEOUT_MS = 15_000;
 
 export interface SlotStatus {
   id: string;
@@ -176,8 +196,8 @@ export interface SlotStatus {
   busy: boolean;
   error?: string;
   lastError?: string;
-  /** The position seems to be gone (why, since when); the app removes it on its own once confirmed (not before `removeAfter`). */
-  ending?: { reason: string; since: number; removeAfter: number };
+  /** The position seems to be gone (why, since when); the app removes it on its own once that is confirmed. */
+  ending?: { reason: string; since: number };
   bot?: BotStatus;
   /** Its tokens as last read, also in an earlier run of the app. */
   pair?: KnownPair;
@@ -218,6 +238,7 @@ export interface EngineStatus {
   lastCycleAt?: number;
   /** Last time all positions were read (cycle of the bot, or reading only). */
   lastReadAt?: number;
+  compared: CompareStatus;
   slots: SlotStatus[];
   /** Positions that left the app (closed, sent away or removed by hand), newest first. */
   ended: EndedStatus[];
@@ -248,7 +269,14 @@ export interface EndedPosition {
   history: BotStatus['history'];
   /** Closed by the bot (exit): the tokens it brought to the wallet (raw), for the pool switcher. */
   paid?: PaidToken[];
+  /** What the user had set for it: the position that goes on for it keeps that. */
+  set?: SlotChoices;
 }
+
+/** The settings of a position the user chooses, apart from whether the bot may act on it. */
+type SlotChoices = Pick<SlotSettings, (typeof SLOT_CHOICES)[number]>;
+const SLOT_CHOICES = ['range', 'stake', 'compoundHours', 'compoundAuto', 'waitSeconds', 'slippagePercent'] as const;
+const choicesOf = (settings: SlotSettings): SlotChoices => Object.fromEntries(SLOT_CHOICES.map((key) => [key, settings[key]])) as unknown as SlotChoices;
 
 export interface EndedStatus extends Omit<EndedPosition, 'stats'> {
   chainName: string;
@@ -302,6 +330,30 @@ interface Connection {
   reconnect: boolean;
 }
 
+/** How far the app has compared itself with the chains (`compare`). */
+export interface CompareStatus {
+  /** When the chains last answered (ms): what the app shows was there then. */
+  at?: number;
+  /** Chains that did not answer, or not for every DEX: what the app shows there may be old. */
+  open: string[];
+  /** Chains whose positions are being searched for right now, or whose search goes on in a minute (Uniswap V4). */
+  searching: string[];
+}
+
+/** What comparing the app with the chains changed (`compare`). */
+export interface Comparison {
+  /** Positions of the wallet the app did not have: in it now, in "Nur beobachten". */
+  added: FoundPosition[];
+  /** Positions closed elsewhere: out of the app ("WETH/USDC #5 (Base)"). */
+  gone: string[];
+  /** Positions of the wallet the bot cannot take, and why. */
+  problems: string[];
+  /** Chains that did not answer, or not for every DEX. */
+  failed: string[];
+  /** Chains where the search ran out of time: the next one goes on there (Uniswap V4). */
+  partial: string[];
+}
+
 export interface EngineOptions {
   platform: Platform;
   settings: AppSettings;
@@ -317,6 +369,10 @@ export interface EngineOptions {
   onPayout?: (payout: PositionPayout) => void;
   /** Asked right before an automatic rebalance of a position: its protection is about to close it. */
   guarded?: (slotId: string) => boolean;
+  /** A position goes on as another one, opened anew on another device or on the DEX's page: what belongs to it follows. */
+  onSuccessor?: (before: string, now: SlotStatus) => void;
+  /** The wallet has a transaction out on this chain that the app sent: what it opens is taken into the app by whoever sent it. */
+  sending?: (chainId: string) => boolean;
   /** A transaction of the wallet was mined (the ledger reads what it moved); `name`: what it was, once that is known. */
   onTransaction?: (chainId: string, hash: string, name?: { kind: string; title?: string }) => void;
   /** HTTP to HyperCore (platform.request): lets the app move the wallet to HyperEVM's big blocks when needed. */
@@ -351,6 +407,25 @@ export class Engine {
   private lastCycleAt?: number;
   private lastReadAt?: number;
   private queue: Promise<unknown> = Promise.resolve();
+  /** Per chain: what is under way with its connection and its positions (`onChain`). */
+  private readonly lanes = new Map<string, Promise<unknown>>();
+  /** Per chain: the connection of the looks at the wallet, apart from the bots' (a look never waits for them). */
+  private readonly lookers = new Map<string, { urls: string; provider: PostRpcProvider }>();
+  private readonly marks: Map<string, ChainMark>;
+  /** Chains looked at since the start of the app, and when. */
+  private readonly lookedAt = new Map<string, number>();
+  /** Chains none of whose nodes answered the last look. */
+  private readonly silent = new Set<string>();
+  /** Searches for positions under way, by chain. */
+  private readonly searches = new Map<string, Promise<void>>();
+  private readonly searchRetry = new Map<string, { at: number; pause: number; why: 'silent' | 'long' | 'busy' }>();
+  /** Positions of the wallet the bot cannot take: said once, not at every search. */
+  private readonly unfit = new Set<string>();
+  /** Slots of positions the search took in: whoever opened one (the app, a bot, the browser) may still come for it. */
+  private readonly fromSearch = new Set<string>();
+  private comparedAtMs?: number;
+  /** The wallet was taken out of the app, or another engine took over: nothing may be added any more. */
+  private stopped = false;
   private readonly signer: Wallet;
   private ended: EndedPosition[];
   private removed: RemovedPosition[];
@@ -362,9 +437,15 @@ export class Engine {
     private readonly opts: EngineOptions,
   ) {
     this.signer = new Wallet(privateKey);
-    for (const settings of opts.settings.slots) this.slots.set(settings.id, this.createSlot(settings));
+    const endings = loadEndings(opts.platform.storage);
+    for (const settings of opts.settings.slots) {
+      const slot = this.createSlot(settings);
+      slot.ending = endings.get(settings.id);
+      this.slots.set(settings.id, slot);
+    }
     this.ended = loadEnded(opts.platform.storage);
     this.removed = loadRemoved(opts.platform.storage, this.removedKey());
+    this.marks = loadMarks(opts.platform.storage, this.marksKey());
   }
 
   get address(): string {
@@ -389,27 +470,42 @@ export class Engine {
   refreshAll(): Promise<void> {
     return this.exclusive(async () => {
       await this.resolveLegacy();
-      for (const conn of this.chainsInUse()) {
-        if (!(await this.prepare(conn, false))) continue;
-        for (const slot of this.slotsOn(conn.id)) {
-          if (slot.error || !this.slots.has(slot.settings.id) || conn.reconnect) continue;
-          await this.check(slot, true);
-        }
-      }
+      await Promise.all(this.chainsInUse().map((conn) => this.readChain(conn)));
       this.continueRecords();
       this.lastReadAt = Date.now();
       this.opts.log.flush();
     });
   }
 
+  /** Reads the positions of one chain. The chains go side by side: one that does not answer holds up only itself. */
+  private async readChain(conn: Connection): Promise<void> {
+    try {
+      if (!(await this.onChain(conn.id, () => this.prepare(conn, false)))) return;
+      for (const slot of this.slotsOn(conn.id)) {
+        if (conn.reconnect) return;
+        await this.onChain(conn.id, async () => {
+          if (!slot.error && this.slots.has(slot.settings.id)) await this.check(slot, true);
+        });
+      }
+      this.opts.onChange?.();
+    } catch (error) {
+      console.error(error);
+    }
+  }
+
   private async cycle(): Promise<number> {
     await this.resolveLegacy();
-    for (const conn of this.chainsInUse()) {
-      if (!(await this.prepare(conn, true))) continue;
+    const chains = this.chainsInUse();
+    // right after a start the cards show what was saved last: the chains whose turn comes later are read meanwhile
+    const reads = this.lastReadAt === undefined ? new Map(chains.slice(1).map((conn) => [conn.id, this.readChain(conn)])) : undefined;
+    for (const conn of chains) {
+      await reads?.get(conn.id);
+      if (!(await this.onChain(conn.id, () => this.prepare(conn, true)))) continue;
       for (const slot of this.slotsOn(conn.id)) {
         if (conn.reconnect) break;
-        if (!this.slots.has(slot.settings.id)) continue; // removed meanwhile
-        await this.check(slot);
+        await this.onChain(conn.id, async () => {
+          if (this.slots.has(slot.settings.id)) await this.check(slot); // (else removed meanwhile)
+        });
       }
     }
     // back to HyperEVM's small blocks where the app moved the wallet for a transaction that is mined by now
@@ -461,10 +557,21 @@ export class Engine {
     this.appLog('info', `Die eigene RPC-URL (${hostOf(url)}) gehört zu ${chainLabel(chainId)}. Sie gilt jetzt für diese Chain.`);
   }
 
-  /** Cycles, reads and new positions run one after the other: two bots for one position must never exist. */
+  /** The passes over the positions run one after the other. */
   private exclusive<T>(task: () => Promise<T>): Promise<T> {
     const run = this.queue.then(task, task);
     this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  /**
+   * One thing at a time on each chain: connecting, the check of a position, a position that comes in or leaves. Two bots
+   * for one position must never exist, and a new connection never comes in the middle of a check. Between two checks of
+   * a pass there is room: a new position does not wait until the whole pass is over, let alone for another chain.
+   */
+  private onChain<T>(chainId: string, task: () => Promise<T>): Promise<T> {
+    const run = (this.lanes.get(chainId) ?? Promise.resolve()).then(task, task);
+    this.lanes.set(chainId, run.catch(() => undefined));
     return run;
   }
 
@@ -512,7 +619,6 @@ export class Engine {
       ending: slot.ending && {
         reason: slot.ending.reason,
         since: slot.ending.since,
-        removeAfter: slot.ending.since + this.endingConfirmMs,
       },
       ...this.botAndResult(slot),
     }));
@@ -533,6 +639,11 @@ export class Engine {
       networkError: this.legacyError ?? (failed ? `${failed.name}: ${failed.error}` : undefined),
       lastCycleAt: this.lastCycleAt,
       lastReadAt: this.lastReadAt,
+      compared: {
+        at: this.comparedAtMs,
+        open: [...new Set([...this.silent, ...this.retries('silent')])].map(chainLabel),
+        searching: [...new Set([...this.searches.keys(), ...this.retries('long')])].map(chainLabel),
+      },
       slots,
       ended: this.ended.map(({ stats, ...entry }) => ({
         ...entry,
@@ -651,6 +762,9 @@ export class Engine {
       conn.provider?.destroy();
       conn.provider = undefined;
     }
+    for (const { provider } of this.lookers.values()) provider.destroy();
+    this.lookers.clear();
+    this.stopped = true;
     for (const slot of this.slots.values()) slot.bot = slot.saved = undefined;
     this.opts.log.flush();
   }
@@ -669,9 +783,17 @@ export class Engine {
 
   /** True if the app manages this position (or a successor of it) of this DEX on this chain. */
   manages(chainId: string, positionId: string, dex: DexId = 'aero'): boolean {
-    return [...this.slots.values()].some(
-      (slot) => slotDex(slot.settings) === dex && slot.settings.chainId === chainId && this.slotTokenIds(slot).includes(positionId),
-    );
+    return this.slotOf(chainId, positionId, dex) !== undefined;
+  }
+
+  /** True if the search for the wallet's positions took this one in, and nobody who opened it has come for it (`addPosition`). */
+  cameBySearch(chainId: string, positionId: string, dex: DexId = 'aero'): boolean {
+    const slot = this.slotOf(chainId, positionId, dex);
+    return slot !== undefined && this.fromSearch.has(slot.settings.id);
+  }
+
+  private slotOf(chainId: string, positionId: string, dex: DexId): Slot | undefined {
+    return [...this.slots.values()].find((slot) => slotDex(slot.settings) === dex && slot.settings.chainId === chainId && this.slotTokenIds(slot).includes(positionId));
   }
 
   /** True if the user took this position out of the app by hand: the search does not bring it back. */
@@ -686,6 +808,9 @@ export class Engine {
     for (const chainId of this.bigBlockSwitches.keys()) this.opts.platform.storage.remove(this.bigBlocksKey(chainId));
     this.opts.platform.storage.remove(this.fablesScanKey());
     for (const { id } of CHAINS) this.opts.platform.storage.remove(this.v4ScanKey(id));
+    this.marks.clear();
+    this.opts.platform.storage.remove(this.marksKey());
+    this.opts.platform.storage.remove(ENDING_KEY);
   }
 
   /** Where the search of the wallet's Uniswap V4 positions keeps what it read (src/owner-scan.ts). */
@@ -738,6 +863,10 @@ export class Engine {
     return `${REMOVED_KEY}:${this.address.toLowerCase()}`;
   }
 
+  private marksKey(): string {
+    return `${MARKS_KEY}:${this.address.toLowerCase()}`;
+  }
+
   // ---------------------------------------------------------------- actions from the app
 
   /** `opening`: the app just opened it, and this is what that took out of the wallet. */
@@ -749,12 +878,16 @@ export class Engine {
     if (!dexChainIds(this.opts.settings, dex, this.opts.contracts).includes(chainId)) {
       throw new ValidationError(`${dexInfo(dex).name} unterstützt die App auf ${chainLabel(chainId)} nicht.`);
     }
-    return this.exclusive(() => this.add(chainId, positionId, dex, opening));
+    return this.onChain(chainId, () => this.add(chainId, positionId, dex, opening));
   }
 
   private async add(chainId: string, positionId: string, dex: DexId, opening?: Opening): Promise<SlotStatus> {
-    if (this.manages(chainId, positionId, dex)) {
-      throw new ValidationError(`Position #${positionLabel(positionId)} auf ${chainLabel(chainId)} wird schon verwaltet.`);
+    const known = this.slotOf(chainId, positionId, dex);
+    if (known) {
+      // (the search for the wallet's positions may be faster than whoever opened this one)
+      if (!this.fromSearch.delete(known.settings.id)) throw new ValidationError(`Position #${positionLabel(positionId)} auf ${chainLabel(chainId)} wird schon verwaltet.`);
+      if (opening) known.bot?.opened(opening);
+      return this.status().slots.find((entry) => entry.id === known.settings.id)!;
     }
     const conn = this.connection(chainId);
     if (!conn.provider || conn.reconnect) {
@@ -851,6 +984,7 @@ export class Engine {
   private forget(slot: Slot, reason: string): void {
     const id = slot.settings.id;
     this.archive(slot, reason);
+    this.setEnding(slot, undefined);
     this.slots.delete(id);
     this.opts.settings.slots = this.opts.settings.slots.filter((entry) => entry.id !== id);
     this.saveSettings();
@@ -1021,7 +1155,7 @@ export class Engine {
   async refreshApr(id: string, extra: { below: number; above: number }[] = []): Promise<AprView | undefined> {
     const slot = this.slot(id);
     if (!slot.bot && !slot.error && slot.settings.chainId) {
-      await this.exclusive(async () => {
+      await this.onChain(slot.settings.chainId, async () => {
         const conn = this.connection(slot.settings.chainId);
         if (!conn.provider) await this.connect(conn);
         if (!slot.bot) await this.check(slot, true);
@@ -1105,29 +1239,11 @@ export class Engine {
     return { found, failed, partial };
   }
 
-  /**
-   * All positions of the wallet the bot can manage, on every DEX and chain (also staked ones) that the app does not
-   * manage yet: a new installation (the web app next to the Android app) finds them itself. One DEX after the other,
-   * its chains at once.
-   */
-  async findAllPositions(): Promise<{ found: FoundPosition[]; failed: string[]; partial: string[] }> {
-    const found: FoundPosition[] = [];
-    const failed = new Set<string>();
-    const partial = new Set<string>();
-    for (const dex of BOT_DEX_IDS) {
-      const result = await this.findPositions(dex);
-      found.push(...result.found);
-      for (const label of result.failed) failed.add(label);
-      for (const label of result.partial) partial.add(label);
-    }
-    return { found, failed: [...failed], partial: [...partial] };
-  }
-
   private async findOn(chainId: string, dex: DexId): Promise<{ found: FoundPosition[]; complete: boolean }> {
     const conn = this.connection(chainId);
-    // connecting replaces the provider of the bots: never in the middle of a cycle
+    // connecting replaces the provider of the bots: never in the middle of a check
     if (!conn.provider) {
-      await this.exclusive(async () => {
+      await this.onChain(chainId, async () => {
         if (!conn.provider) await this.connect(conn);
       });
     }
@@ -1184,10 +1300,10 @@ export class Engine {
     const [balance, factoryAddress] = await Promise.all([npm.balanceOf(this.address), factoryOf(adapter, npmAddress, provider)]);
     const count = Number(balance);
     const factory = new Contract(getAddress(factoryAddress), adapter.factoryAbi, provider);
-    // every rebalance leaves an empty NFT behind: the newest 100 (they are appended at the end), newest first
-    const indexes = Array.from({ length: Math.min(count, 100) }, (_, i) => count - 1 - i);
+    // every rebalance leaves an empty NFT behind, and a position opened long ago lies before all of them: newest first
+    const indexes = Array.from({ length: Math.min(count, OWNED_MAX) }, (_, i) => count - 1 - i);
     const [ids, staked] = await Promise.all([
-      Promise.all(indexes.map((index) => npm.tokenOfOwnerByIndex(this.address, index))) as Promise<bigint[]>,
+      inSteps(indexes, (index) => npm.tokenOfOwnerByIndex(this.address, index) as Promise<bigint>),
       // Aero and up.: a staked position's NFT lies in the gauge, every gauge lists its depositors' ids; PancakeSwap: a
       // farmed one lies in the MasterChef, which lists them per wallet
       adapter.masterChef && contracts.masterChef
@@ -1203,7 +1319,7 @@ export class Engine {
     const open = entries.filter(
       ({ tokenId }) => !this.manages(chainId, tokenId.toString(), dex) && !this.removedByHand(chainId, tokenId.toString(), dex),
     );
-    const positions = await Promise.all(open.map(({ tokenId }) => npm.positions(tokenId)));
+    const positions = await inSteps(open, ({ tokenId }) => npm.positions(tokenId) as Promise<Result>);
     const live = open.flatMap((entry, i) => (positions[i].liquidity === 0n ? [] : [{ ...entry, position: positions[i] }]));
     const found = await Promise.all(
       live.map(async ({ tokenId, staked: inGauge, position }): Promise<FoundPosition | undefined> => {
@@ -1429,6 +1545,279 @@ export class Engine {
     return this.nestGet;
   }
 
+  // ---------------------------------------------------------------- the app and the chains
+
+  /**
+   * Makes the app show what the wallet has: the same wallet may be in the app on another device, or be used on the page
+   * of a DEX. One small look per chain, all at once (src/app/wallet-look.ts). Positions that are gone leave the app as
+   * soon as that is certain. Where the wallet changed since its positions were last searched for, they are searched for
+   * again; new ones come in in "Nur beobachten": on a second device the bot must not rebalance the same position as on
+   * the first. `all`: searches everywhere, whatever the looks say.
+   */
+  async compare(options: { all?: boolean } = {}): Promise<Comparison> {
+    const all = options.all === true;
+    const done: Comparison = { added: [], gone: [], problems: [], failed: [], partial: [] };
+    const now = Date.now();
+    /** The wallet never did anything there, as far as the app knows. */
+    const unused = (chainId: string) => this.marks.get(chainId)?.used === false && !this.slotsOn(chainId).length;
+    const chainIds = knownChainIds(this.opts.settings).filter((chainId) => all || !unused(chainId) || now - (this.lookedAt.get(chainId) ?? 0) >= UNUSED_CHAIN_MS);
+    await Promise.all(
+      chainIds.map(async (chainId) => {
+        try {
+          await this.compareOn(chainId, all, done);
+          this.silent.delete(chainId);
+          this.comparedAtMs = Date.now();
+        } catch {
+          if (all || !unused(chainId)) done.failed.push(chainLabel(chainId));
+          if (!unused(chainId)) this.silent.add(chainId);
+        }
+      }),
+    );
+    if (this.stopped) return done;
+    await this.leaveReplaced(done);
+    if (done.added.length || done.gone.length) this.continueRecords();
+    this.opts.onChange?.();
+    this.opts.log.flush();
+    return { ...done, failed: [...new Set(done.failed)], partial: [...new Set(done.partial)] };
+  }
+
+  /** One chain; throws if none of its nodes answers. */
+  private async compareOn(chainId: string, all: boolean, done: Comparison): Promise<void> {
+    const managers = this.managersOn(chainId);
+    if (!managers.length) return;
+    const slots = this.slotsOn(chainId);
+    const urls = [rpcUrlOf(this.opts.settings, chainId), ...rpcFallbacksOf(this.opts.settings, chainId)];
+    const provider = this.looker(chainId, urls);
+    const look = await lookAtWallet(provider, chainId, this.address, managers, slots.map((slot) => this.known(slot)));
+    if (this.stopped) return;
+    this.lookedAt.set(chainId, Date.now());
+    await Promise.all([this.takeOut(chainId, slots, look, { urls, host: hostOf(provider.currentUrl) }, done), this.searchIfDue(chainId, look, all, done)]);
+  }
+
+  /**
+   * An empty position the bot manages stays a few minutes, in case the user fills it again. Not if the one opened for
+   * it is here already (rebalanced on another device): both would stand side by side.
+   */
+  private async leaveReplaced(done: Comparison): Promise<void> {
+    if (!done.added.length) return;
+    for (const slot of [...this.slots.values()]) {
+      const { ending, settings } = slot;
+      const pair = this.pairOf(slot).trim();
+      if (!ending || !pair || !done.added.some((entry) => entry.chainId === settings.chainId && entry.dex === slotDex(settings) && entry.pair === pair)) continue;
+      await this.onChain(settings.chainId, async () => {
+        if (this.stopped || slot.ending?.since !== ending.since || !this.slots.has(settings.id) || this.slotRebalanceOpen(slot)) return;
+        done.gone.push(`${this.pairOf(slot)}${this.label(slot)} (${chainLabel(settings.chainId)})`);
+        await this.leave(slot, ending.reason);
+      });
+    }
+  }
+
+  /** The app's own connection for these looks. */
+  private looker(chainId: string, urls: readonly string[]): PostRpcProvider {
+    const key = urls.join(' ');
+    const kept = this.lookers.get(chainId);
+    if (kept?.urls === key) return kept.provider;
+    kept?.provider.destroy();
+    const provider = new PostRpcProvider(urls[0]!, this.opts.platform.post, BigInt(chainId), {
+      fallbacks: urls.slice(1),
+      timeoutMs: LOOK_TIMEOUT_MS,
+      ownTxBlock: () => this.connection(chainId).lock.readTag,
+    });
+    this.lookers.set(chainId, { urls: key, provider });
+    return provider;
+  }
+
+  /** The position managers of the DEXes the app knows on a chain. */
+  private managersOn(chainId: string): Manager[] {
+    const { settings, contracts } = this.opts;
+    return BOT_DEX_IDS.flatMap((dex) => {
+      const address = dexChainIds(settings, dex, contracts).includes(chainId) ? dexContractsOn(dex, chainId, contracts).positionManager : '';
+      return address ? [{ dex, address }] : [];
+    });
+  }
+
+  private known(slot: Slot): KnownPosition {
+    const { chainId, positionId } = slot.settings;
+    const dex = slotDex(slot.settings);
+    return {
+      dex,
+      address: dexContractsOn(dex, chainId, this.opts.contracts).positionManager,
+      tokenId: slot.bot?.currentTokenId ?? this.savedOf(slot).tokenId ?? positionId,
+    };
+  }
+
+  /** The app sent something on the chain just now, or has something out there: it knows itself what that does. */
+  private atWorkOn(chainId: string): boolean {
+    return Date.now() - this.connection(chainId).lock.minBlockAt < OWN_TX_MS || this.opts.sending?.(chainId) === true;
+  }
+
+  /** Positions the look did not find any more: marked at once, out of the app as soon as it is certain. */
+  private async takeOut(chainId: string, slots: readonly Slot[], look: WalletLook, node: { urls: readonly string[]; host: string }, done: Comparison): Promise<void> {
+    // (a node that lags behind knows nothing yet of what the app just did)
+    if (this.atWorkOn(chainId)) return;
+    const gone = slots.filter((slot, index) => this.saw(slot, look.sights[index]!, node.host, look.at));
+    if (!gone.length) return;
+    this.opts.onChange?.();
+    // an empty position the bot manages: the user may be about to fill it again, the bot's own checks tell in a few minutes
+    const certain = () => gone.filter((slot) => slot.ending?.seen && provenGone(slot.ending.seen));
+    let open = gone.filter((slot) => slot.ending?.seen?.length && !provenGone(slot.ending.seen));
+    for (const url of node.urls) {
+      if (!open.length) break;
+      const host = hostOf(url);
+      if (host === node.host) continue;
+      const provider = new PostRpcProvider(url, this.opts.platform.post, BigInt(chainId), { timeoutMs: LOOK_TIMEOUT_MS });
+      try {
+        const second = await lookAtWallet(provider, chainId, this.address, [], open.map((slot) => this.known(slot)));
+        open.forEach((slot, index) => this.saw(slot, second.sights[index]!, host, second.at));
+        open = [];
+      } catch {
+        // the next node; without one the look in a minute is the second one
+      } finally {
+        provider.destroy();
+      }
+    }
+    for (const slot of certain()) {
+      await this.onChain(chainId, async () => {
+        const { ending, settings } = slot;
+        if (this.stopped || !ending?.seen || !this.slots.has(settings.id) || this.slotRebalanceOpen(slot)) return; // back again, or out already
+        done.gone.push(`${this.pairOf(slot)}${this.label(slot)} (${chainLabel(chainId)})`);
+        await this.leave(slot, ending.reason);
+      });
+    }
+    this.opts.onChange?.();
+  }
+
+  /** What a node said about a position at a block of `at`. True if it says that the position is gone. */
+  private saw(slot: Slot, sight: Sight, host: string, at: number): boolean {
+    const { settings, ending } = slot;
+    if (sight !== 'empty' && sight !== 'closed') {
+      // (seen by nobody else: that node was behind, or the user filled it again)
+      if (sight === 'there' && ending?.checks === 0) this.setEnding(slot, undefined);
+      return false;
+    }
+    const alive = this.aliveAt(slot);
+    if (this.stopped || !this.slots.has(settings.id) || this.slotRebalanceOpen(slot) || slot.bot?.status().exited || at < alive) return false;
+    const { tokenId, dex } = this.known(slot);
+    const reason = sight === 'closed' ? closedText(tokenId, chainLabel(settings.chainId), dex) : emptyText(tokenId, dex);
+    // an empty position the bot manages may only wait to be filled again: that is left to the bot's own checks
+    const counts = sight === 'closed' || settings.mode !== 'automatisch';
+    this.setEnding(slot, {
+      since: ending?.since ?? Date.now(),
+      checks: ending?.checks ?? 0,
+      reason,
+      seen: counts ? withWitness(ending?.seen ?? [], host, at, alive) : [],
+    });
+    return true;
+  }
+
+  /** When the app last read the position with liquidity in it. */
+  private aliveAt(slot: Slot): number {
+    const status = slot.bot?.status();
+    const view = status?.position;
+    const stats = status?.stats ?? this.savedOf(slot).stats;
+    return Math.max(
+      slot.settings.addedAt,
+      view && !view.empty && view.inWallet ? view.updatedAt : 0,
+      stats?.last?.t ?? 0,
+      stats?.samples[stats.samples.length - 1]?.t ?? 0,
+    );
+  }
+
+  private async searchIfDue(chainId: string, look: WalletLook, all: boolean, done: Comparison): Promise<void> {
+    const now = Date.now();
+    const mark = marked(this.marks.get(chainId), look, now);
+    this.setMark(chainId, mark);
+    const running = this.searches.get(chainId);
+    if (!all) {
+      if (running || !searchDue(mark, now) || now < (this.searchRetry.get(chainId)?.at ?? 0) || this.opts.contracts.findPositions === false) return;
+      if (this.atWorkOn(chainId) || this.chainBusy(chainId)) return;
+    }
+    // (asked for by hand while one runs: that one may have begun before the user opened the position)
+    const search = (running ?? Promise.resolve()).catch(() => undefined).then(() => this.searchOn(chainId, look.mark, all, done));
+    this.searches.set(chainId, search);
+    this.opts.onChange?.();
+    try {
+      await search;
+    } finally {
+      if (this.searches.get(chainId) === search) this.searches.delete(chainId);
+    }
+  }
+
+  /** Searches every DEX of the chain for the wallet's positions (also staked ones); each one found comes in at once. */
+  private async searchOn(chainId: string, mark: string, byHand: boolean, done: Comparison): Promise<void> {
+    const began = Date.now();
+    const name = chainLabel(chainId);
+    let why: 'silent' | 'long' | 'busy' | undefined;
+    await Promise.all(
+      this.managersOn(chainId).map(async ({ dex }) => {
+        try {
+          const { found, complete } = await this.findOn(chainId, dex);
+          if (!complete) {
+            why ??= 'long';
+            done.partial.push(name);
+          }
+          for (const entry of found) if (!(await this.takeIn(entry, byHand, done))) why ??= 'busy';
+        } catch {
+          why = 'silent';
+          done.failed.push(name);
+        }
+      }),
+    );
+    if (!why) {
+      this.searchRetry.delete(chainId);
+      const kept = this.marks.get(chainId);
+      // (changed again meanwhile: the next look searches once more)
+      if (kept?.mark === mark) this.setMark(chainId, { ...kept, searched: began });
+      return;
+    }
+    // (only a node that does not answer is left alone longer and longer: a long search goes on where it stopped)
+    const last = this.searchRetry.get(chainId);
+    const pause = why === 'silent' && last?.why === 'silent' ? Math.min(SEARCH_RETRY_MS[1], 2 * last.pause) : SEARCH_RETRY_MS[0];
+    this.searchRetry.set(chainId, { at: Date.now() + pause, pause, why });
+  }
+
+  private retries(why: 'silent' | 'long'): string[] {
+    return [...this.searchRetry].flatMap(([chainId, retry]) => (retry.why === why ? [chainId] : []));
+  }
+
+  /** A position of the wallet that the search found: into the app and read at once. False: not now, the next search takes it. */
+  private takeIn(entry: FoundPosition, byHand: boolean, done: Comparison): Promise<boolean> {
+    const { chainId, dex, id } = entry;
+    const key = `${dex}:${chainId}:${id}`;
+    const name = `${entry.pair} #${positionLabel(id)} (${dexInfo(dex).name}, ${entry.chainName})`;
+    return this.onChain(chainId, async () => {
+      if (this.stopped) return false;
+      if ((this.unfit.has(key) && !byHand) || this.manages(chainId, id, dex) || this.removedByHand(chainId, id, dex)) return true;
+      // the one the bot or the user is opening right now: whoever opens it takes it in, with what it cost
+      if (this.chainBusy(chainId)) {
+        if (byHand) done.problems.push(`${name}: Auf ${entry.chainName} arbeitet der Bot gerade, danach noch einmal suchen`);
+        return false;
+      }
+      if (!byHand && this.atWorkOn(chainId)) return false;
+      try {
+        const { id: slotId } = await this.add(chainId, id, dex);
+        this.fromSearch.add(slotId);
+        await this.check(this.slots.get(slotId)!, true);
+        done.added.push(entry);
+        this.opts.onChange?.();
+        return true;
+      } catch (error) {
+        done.problems.push(`${name}: ${(error as Error).message}`);
+        if (!(error instanceof UnmanageableError)) return false;
+        this.unfit.add(key);
+        return true;
+      }
+    });
+  }
+
+  private setMark(chainId: string, mark: ChainMark): void {
+    if (this.stopped) return; // the wallet may be removed: nothing of it is written again
+    const kept = this.marks.get(chainId);
+    if (kept && kept.mark === mark.mark && kept.used === mark.used && kept.since === mark.since && kept.searched === mark.searched) return;
+    this.marks.set(chainId, mark);
+    this.opts.platform.storage.set(this.marksKey(), JSON.stringify(Object.fromEntries(this.marks)));
+  }
+
   // ---------------------------------------------------------------- cycle
 
   private nextDelay(now = Date.now()): number {
@@ -1539,13 +1928,13 @@ export class Engine {
       if ((readOnly || slot.settings.mode === 'aus') && !slot.bot.userPending) await slot.bot.refresh();
       else await slot.bot.tick();
       slot.lastError = undefined;
-      answer = { ended: endedReason(slot.bot, started) };
+      answer = { ended: endedReason(slot.bot, started, slotDex(slot.settings)) };
     } catch (error) {
       const message = describeError(error);
       const chain = chainLabel(slot.settings.chainId);
       if (error instanceof PositionGoneError) {
         slot.lastError = undefined;
-        answer = { ended: `Position #${positionLabel(error.tokenId)} gibt es auf ${chain} nicht mehr (auf aero.xyz geschlossen).`, note: error.note };
+        answer = { ended: closedText(error.tokenId, chain, slotDex(slot.settings)), note: error.note };
       } else if (error instanceof NotInWalletError) {
         slot.lastError = undefined;
         answer = { ended: notInWallet(error.tokenId) };
@@ -1585,26 +1974,26 @@ export class Engine {
   }
 
   /**
-   * A position that was closed, emptied or sent away on aero.xyz leaves the app on its own: once the chain says so in
-   * several checks over a few minutes, never during an open rebalance or compound. Found again: nothing happens.
+   * A position that was closed, emptied or sent away outside the app leaves it on its own: once the chain says so in
+   * several checks over a few minutes, or as soon as it is certain (`provenGone`), never during an open rebalance or
+   * compound. Found again: nothing happens.
    */
   private async watchEnding(slot: Slot, reason: string | undefined, note?: string): Promise<void> {
     if (!reason || this.slotRebalanceOpen(slot)) {
-      if (slot.ending) {
-        slot.ending = undefined;
-        this.slotLog(slot, 'info', 'Die Position ist wieder da, der Bot verwaltet sie weiter.');
-      }
+      if (slot.ending?.checks) this.slotLog(slot, 'info', 'Die Position ist wieder da, der Bot verwaltet sie weiter.');
+      this.setEnding(slot, undefined);
       return;
     }
-    const now = Date.now();
     // closed by the bot itself (exit): nothing to confirm, it leaves the list at once
     if (slot.bot?.status().exited) {
       this.forget(slot, reason);
       return;
     }
-    const ending = slot.ending;
-    if (!ending) {
-      slot.ending = { since: now, checks: 1, reason };
+    const before = slot.ending;
+    const ending = { ...before, since: before?.since ?? Date.now(), checks: (before?.checks ?? 0) + 1, reason };
+    this.setEnding(slot, ending);
+    // (seen by the look at the wallet before: not said yet)
+    if (!before?.checks) {
       this.slotLog(
         slot,
         'warnung',
@@ -1612,13 +2001,26 @@ export class Engine {
       );
       return;
     }
-    ending.checks++;
-    ending.reason = reason;
-    if (ending.checks < ENDING_CHECKS || now - ending.since < this.endingConfirmMs) return;
+    const age = Date.now() - ending.since;
+    if ((ending.checks < ENDING_CHECKS || age < this.endingConfirmMs) && (ending.checks < 2 || age < ENDING_APART_MS)) return;
+    await this.leave(slot, reason);
+  }
+
+  private async leave(slot: Slot, reason: string): Promise<void> {
+    this.savedOf(slot); // (its pair, for the message, if the bot was never loaded)
     this.forget(slot, reason);
-    await this.notifier(slot).notify(
-      `🗑️ ${reason} Ich habe sie aus der App genommen. Tokens in deinem Wallet bleiben, wie sie sind.`,
-    );
+    await this.notifier(slot).notify(`🗑️ ${reason} Ich habe sie aus der App genommen. Tokens in deinem Wallet bleiben, wie sie sind.`);
+  }
+
+  /** Kept over a restart: iOS starts the web app anew at every opening, and it would begin to count again each time. */
+  private setEnding(slot: Slot, ending: Ending | undefined): void {
+    if (!ending && !slot.ending) return;
+    slot.ending = ending;
+    if (this.stopped) return;
+    const all = [...this.slots.values()].flatMap(({ settings, ending: each }) => (each ? [[settings.id, each] as const] : []));
+    const { storage } = this.opts.platform;
+    if (all.length) storage.set(ENDING_KEY, JSON.stringify(Object.fromEntries(all)));
+    else storage.remove(ENDING_KEY);
   }
 
   private wake(): void {
@@ -1643,7 +2045,7 @@ export class Engine {
     const status = bot?.status();
     const paid = status?.exited?.paid;
     if (!stats && !history.length && !paid) return;
-    const pair = status ? status.pair : this.savedOf(slot).pair?.symbols.join('/');
+    const pair = status?.pair ?? this.savedOf(slot).pair?.symbols.join('/');
     this.ended.unshift({
       id: slot.settings.id,
       chainId: slot.settings.chainId,
@@ -1658,6 +2060,7 @@ export class Engine {
       stats,
       history,
       ...(paid ? { paid } : {}),
+      set: choicesOf(slot.settings),
     });
     this.ended = this.ended.slice(0, MAX_ENDED);
     this.opts.platform.storage.set(ENDED_KEY, JSON.stringify(this.ended));
@@ -1689,7 +2092,7 @@ export class Engine {
       if (!this.ended.length) return;
       let best: { slot: Slot; entry: EndedPosition; score: number; moved: boolean } | undefined;
       for (const slot of this.slots.values()) {
-        const status = slot.bot?.status();
+        const status = slot.busy ? undefined : slot.bot?.status(); // (in the middle of a check: after the next pass)
         const first = status?.stats?.samples[0];
         if (!status?.position || !first) continue;
         for (const entry of this.ended) {
@@ -1712,8 +2115,26 @@ export class Engine {
       if (!joined) continue;
       this.ended = this.ended.filter((other) => other !== entry);
       this.opts.platform.storage.set(ENDED_KEY, JSON.stringify(this.ended));
-      this.slotLog(slot, 'info', `Führt ${entry.label} fort: Gewinn/Verlust und Verlauf laufen weiter seit ${new Date(entry.stats!.samples[0]!.t).toLocaleDateString('de-DE')}.`);
+      const kept = this.keepChoices(slot, entry);
+      this.slotLog(slot, 'info', `Führt ${entry.label} fort: Gewinn/Verlust und Verlauf laufen weiter seit ${new Date(entry.stats!.samples[0]!.t).toLocaleDateString('de-DE')}${kept ? ', deine Einstellungen gelten weiter' : ''}.`);
+      this.opts.onSuccessor?.(entry.id, this.status().slots.find((each) => each.id === slot.settings.id)!);
     }
+  }
+
+  /** What was set for the ended position goes on, unless the user has set something for this one. */
+  private keepChoices(slot: Slot, { set }: EndedPosition): boolean {
+    const { settings } = slot;
+    const fresh = JSON.stringify(choicesOf(newSlot(settings.chainId, settings.positionId, slotDex(settings))));
+    if (!set || JSON.stringify(set) === fresh || JSON.stringify(choicesOf(settings)) !== fresh) return false;
+    const { compoundAuto, compoundHours, ...others } = set;
+    try {
+      applySlotPatch(settings, { ...others, compoundHours: compoundAuto ? 'auto' : compoundHours });
+    } catch {
+      return false; // (saved wrongly: the defaults of a new position do)
+    }
+    Object.assign(slot.cfg, slotConfig(this.opts.settings, settings, this.opts.contracts));
+    this.saveSettings();
+    return true;
   }
 
   /** Takes an ended position out of the list (and out of the total). */
@@ -1797,8 +2218,7 @@ export class Engine {
       notify: async (message) => {
         this.slotLog(slot, 'meldung', message);
         this.opts.log.flush();
-        const pair = slot.bot?.status().pair;
-        const what = `${pair ? `${pair} ` : ''}${this.label(slot)}`;
+        const what = `${this.pairOf(slot)}${this.label(slot)}`;
         // the title says what happened, the position and the chain: "✅ Rebalanced · WETH/USDC #5 · Base"
         const title = `${notificationKind(message)} · ${what}${slot.settings.chainId ? ` · ${chainLabel(slot.settings.chainId)}` : ''}`;
         this.opts.platform.notify(title, message);
@@ -1821,6 +2241,12 @@ export class Engine {
   private label(slot: Slot): string {
     const current = slot.bot?.currentTokenId ?? this.savedOf(slot).tokenId ?? slot.settings.positionId;
     return current === slot.settings.positionId ? `#${positionLabel(current)}` : `#${positionLabel(current)} (vorher #${positionLabel(slot.settings.positionId)})`;
+  }
+
+  /** "WETH/USDC ", if it was ever read. */
+  private pairOf(slot: Slot): string {
+    const pair = slot.bot?.status().pair ?? this.savedOf(slot).pair?.symbols.join('/');
+    return pair ? `${pair} ` : '';
   }
 
   /** " (Base)" when positions are on more than one chain. */
@@ -1950,6 +2376,45 @@ export function succeeds(
   return successorScore(last, first);
 }
 
+/** Reads a long list a hundred at a time: a node takes only so much at once. */
+async function inSteps<T, R>(list: readonly T[], read: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = [];
+  for (let from = 0; from < list.length; from += 100) results.push(...(await Promise.all(list.slice(from, from + 100).map(read))));
+  return results;
+}
+
+/** Entries of an object kept in the storage that `is` accepts; none if it cannot be read. */
+function loadEntries<T>(storage: KeyValueStorage, key: string, is: (entry: Partial<T>) => boolean): Map<string, T> {
+  try {
+    const parsed = JSON.parse(storage.get(key) ?? '{}') as unknown;
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return new Map();
+    return new Map(Object.entries(parsed).filter((entry): entry is [string, T] => typeof entry[1] === 'object' && entry[1] !== null && is(entry[1] as Partial<T>)));
+  } catch {
+    return new Map();
+  }
+}
+
+/** (one dated ahead, by a clock that was wrong then, begins anew) */
+const loadEndings = (storage: KeyValueStorage): Map<string, Ending> =>
+  loadEntries<Ending>(
+    storage,
+    ENDING_KEY,
+    ({ since, checks, reason, seen }) =>
+      Number.isFinite(since) &&
+      since! <= Date.now() &&
+      Number.isInteger(checks) &&
+      typeof reason === 'string' &&
+      (seen === undefined || (Array.isArray(seen) && seen.every((each: Partial<Witness> | null) => typeof each?.host === 'string' && Number.isFinite(each.first) && Number.isFinite(each.last)))),
+  );
+
+const loadMarks = (storage: KeyValueStorage, key: string): Map<string, ChainMark> =>
+  loadEntries<ChainMark>(
+    storage,
+    key,
+    ({ mark, used, since, searched }) =>
+      typeof mark === 'string' && typeof used === 'boolean' && Number.isFinite(since) && (searched === undefined || Number.isFinite(searched)),
+  );
+
 function loadRemoved(storage: KeyValueStorage, key: string): RemovedPosition[] {
   try {
     const parsed = JSON.parse(storage.get(key) ?? '[]') as unknown;
@@ -1986,6 +2451,15 @@ export function loadEnded(storage: KeyValueStorage): EndedPosition[] {
 
 const MODE_NAMES = { aus: 'Aus', beobachten: 'Nur beobachten', automatisch: 'Automatisch' } as const;
 
+/** Its number does not exist any more: closed on another device or on the page of the DEX. */
+function closedText(tokenId: string, chain: string, dex: DexId): string {
+  return `Position #${positionLabel(tokenId)} gibt es auf ${chain} nicht mehr (auf einem anderen Gerät oder bei ${dexInfo(dex).name} geschlossen).`;
+}
+
+function emptyText(tokenId: string, dex: DexId): string {
+  return `Position #${positionLabel(tokenId)} ist leer: Ihre ganze Liquidität wurde abgezogen (auf einem anderen Gerät oder bei ${dexInfo(dex).name}).`;
+}
+
 function notInWallet(tokenId: string): string {
   return `Position #${positionLabel(tokenId)} liegt nicht mehr in deiner Wallet (an eine andere Adresse geschickt oder für eine andere gestakt).`;
 }
@@ -1994,14 +2468,14 @@ function notInWallet(tokenId: string): string {
  * Why the position the check just read (after `since`) is no longer the bot's to manage: emptied by hand, or in
  * another wallet. Undefined while a rebalance or compound is open or if the check did not read it.
  */
-export function endedReason(bot: Rebalancer, since: number): string | undefined {
+export function endedReason(bot: Rebalancer, since: number, dex: DexId = 'aero'): string | undefined {
   if (bot.rebalanceOpen) return undefined;
   const view = bot.status().position;
   if (!view || view.tokenId !== bot.currentTokenId || view.updatedAt < since) return undefined;
   if (!view.inWallet) return notInWallet(view.tokenId);
   const exited = bot.status().exited;
   if (view.empty && exited) return `Position #${positionLabel(view.tokenId)} ist aufgelöst${exited.reason ? ` (${exited.reason})` : ''}.`;
-  if (view.empty) return `Position #${positionLabel(view.tokenId)} ist leer: ihre ganze Liquidität wurde abgezogen (z. B. auf aero.xyz geschlossen).`;
+  if (view.empty) return emptyText(view.tokenId, dex);
   return undefined;
 }
 

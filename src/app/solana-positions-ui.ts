@@ -1008,16 +1008,14 @@ export class SolanaPositionsView {
       this.searching = true;
       this.hooks.toast('Suche Positionen der Solana-Wallet …');
       try {
-        const found = await positions.discover();
-        const added: string[] = [];
-        for (const entry of found) {
-          try {
-            added.push(positions.label(await positions.add(entry)));
-          } catch (error) {
-            this.hooks.toast(this.hooks.errorText(error), true);
-          }
-        }
-        this.hooks.toast(added.length ? `Gefunden und hinzugefügt (Nur beobachten): ${added.join(', ')}.` : 'Keine weitere Position von Orca, Raydium oder Meteora in der Wallet.');
+        const { added, gone, problems, failed, partial } = await positions.compare(true);
+        for (const problem of problems) this.hooks.toast(problem, true);
+        if (added.length) this.hooks.toast(`Gefunden und hinzugefügt (Nur beobachten): ${added.join(', ')}.`);
+        else if (gone.length) this.hooks.toast(`Nicht mehr da, aus der App genommen: ${gone.join(', ')}.`);
+        // (what could not be asked is not "none")
+        else if (failed) this.hooks.toast('Weder ein Solana-Knoten noch Jupiter liefern gerade alle Token-Konten und Transaktionen der Wallet. Füge die Position über ihre Adresse hinzu (auf orca.so, raydium.io bzw. app.meteora.ag unter der Position) oder such später noch einmal.', true);
+        else if (partial) this.hooks.toast('Noch keine weitere Position gefunden. Die Wallet hat viele Transaktionen: Die Suche nach Meteora-Positionen geht in einer Minute von selbst weiter.');
+        else if (!problems.length) this.hooks.toast('Keine weitere Position von Orca, Raydium oder Meteora in der Wallet.');
       } catch (error) {
         this.hooks.toast(this.hooks.errorText(error), true);
       } finally {

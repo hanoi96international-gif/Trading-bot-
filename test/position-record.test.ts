@@ -77,7 +77,7 @@ test('eine leere oder weggeschickte Position zählt in der Summe 0 $, ihr Ergebn
   read(3, { empty: true }, { stepName: 'Swap' });
   // closed: the chain does not know it any more, its last look is still there
   read(4, {});
-  slots[4]!.ending = { reason: 'geschlossen', since: START, removeAfter: START };
+  slots[4]!.ending = { reason: 'geschlossen', since: START };
   const sources = engine.resultSources(slots);
   assert.deepEqual([sources.value, sources.positions, sources.list.length], [2080, 2, 5]);
 });

@@ -1973,10 +1973,84 @@ test('bot runner: the protection in the test mode only says when it would close;
   const again = world.runner.state('bot-guard-1');
   assert.equal(again.done, undefined);
   assert.equal(again.peakUsd, undefined);
-  // the second protection watches a position that is not in the app (any more)
+  // the second protection watches a position that is not in the app (any more): rebalanced on another device it may come
+  // back as a new one, so it waits a while, then it ends and tells the user
   const gone = world.runner.state('bot-guard-2');
+  assert.equal(gone.done, undefined);
+  assert.match(gone.note!, /^Die Position ist nicht mehr in der App\. Der Schutz wartet bis \d\d:\d\d, ob sie als neue wiederkommt/);
+  const told = () => world.messages.filter((message) => /nicht mehr in der App/.test(message)).length;
+  assert.equal(told(), 0);
+  now += 10 * 60_000;
+  await world.runner.run();
   assert.equal(gone.done, true);
-  assert.match(gone.note!, /nicht mehr in der App/);
+  assert.equal(gone.note, 'Die Position ist nicht mehr in der App. Der Schutz ist beendet.');
+  assert.equal(told(), 1);
+  now += 10 * 60_000;
+  await world.runner.run();
+  assert.equal(told(), 1, 'einmal');
+});
+
+test('bot runner: a position rebalanced on another device: its protection and its switcher go on with the new one', async () => {
+  const world = makeWorld([guardBot(), switchBot({ slotId: 'pos-8453-7' }), guardBot({ id: 'bot-guard-2', slotId: 'pos-8453-8' })]);
+  world.slots = [positionSlot(), { ...positionSlot(), id: 'pos-8453-8' }];
+  await world.runner.run();
+  // closed there; the new one is not in the app yet
+  world.slots = [{ ...positionSlot(), id: 'pos-8453-8' }];
+  now += 60 * 60_000;
+  await world.runner.run();
+  const [guard, mover] = [world.runner.state('bot-guard-1'), world.runner.state('bot-switch-1')];
+  assert.match(guard.note!, /Der Schutz wartet bis/);
+  assert.match(mover.note!, /Der Pool-Wechsler wartet bis/);
+  world.slots = [{ ...positionSlot(), id: 'pos-8453-9' }, { ...positionSlot(), id: 'pos-8453-8' }];
+  world.runner.follow('pos-8453-7', 'pos-8453-9', 'WETH/USDC #9');
+  assert.deepEqual(world.runner.list().map((bot) => (bot as { slotId?: string }).slotId), ['pos-8453-9', 'pos-8453-9', 'pos-8453-8']);
+  assert.match(guard.note!, /^Die Position geht als WETH\/USDC #9 weiter .*, der Schutz mit ihr\.$/);
+  // it protects the new one
+  world.prices.set(WETH.toLowerCase(), 2800);
+  now += 60_000;
+  await world.runner.run();
+  now += 20_000;
+  await world.runner.run();
+  assert.deepEqual(world.exits.map((exit) => exit.id).sort(), ['pos-8453-8', 'pos-8453-9']);
+  assert.deepEqual([guard.done, guard.lostAt], [true, undefined], 'ausgelöst, nicht verloren');
+  // the new one only came after it had given up (the phone was off for a day): it starts again
+  const late = makeWorld([guardBot()]);
+  await late.runner.run();
+  now += 11 * 60_000;
+  await late.runner.run();
+  assert.equal(late.runner.state('bot-guard-1').done, true);
+  late.slots = [{ ...positionSlot(), id: 'pos-8453-9' }];
+  late.runner.follow('pos-8453-7', 'pos-8453-9', 'WETH/USDC #9');
+  now += 60_000;
+  await late.runner.run();
+  assert.equal(late.runner.state('bot-guard-1').done, undefined);
+  assert.match(late.runner.state('bot-guard-1').note!, /löst bei 2\.900,00 \$ oder darunter aus/);
+  // one that had fired stays done
+  const fired = world.runner.state('bot-guard-1');
+  world.runner.follow('pos-8453-9', 'pos-8453-10', 'WETH/USDC #10');
+  assert.equal(fired.done, true);
+});
+
+test('bot runner: closed by the app or taken out by hand, nothing is waited for', async () => {
+  for (const reason of ['Position #7 ist aufgelöst (von dir).', 'von Hand aus der App entfernt']) {
+    const world = makeWorld([guardBot(), switchBot({ slotId: 'pos-8453-7' })]);
+    world.ended = [{ id: 'pos-8453-7', reason }] as never;
+    await world.runner.run();
+    assert.deepEqual([world.runner.state('bot-guard-1').done, world.runner.state('bot-switch-1').done], [true, true], reason);
+    assert.equal(world.messages.length, 0, 'der Nutzer weiß es');
+  }
+  // still in the app, but empty
+  const world = makeWorld([guardBot()]);
+  world.slots = [positionSlot({ empty: true })];
+  await world.runner.run();
+  assert.match(world.runner.state('bot-guard-1').note!, /^Die Position ist leer\. Der Schutz wartet bis/);
+});
+
+test('bot runner: the app knows on which chains a transaction of a bot is out', () => {
+  const world = makeWorld([guardBot(), switchBot({ slotId: 'pos-8453-7' })]);
+  assert.equal(world.runner.sendingOn('8453'), false);
+  world.runner.state('bot-switch-1').inFlight = { chainId: '8453' } as never;
+  assert.deepEqual([world.runner.sendingOn('8453'), world.runner.sendingOn('42161')], [true, false]);
 });
 
 test('bot runner: a proposal of the protection keeps the rebalance waiting; a dropped one lets it go on', async () => {
@@ -2169,6 +2243,7 @@ test('bot runner: the protection of a Solana position closes it over the Solana 
   const view = { position: {}, tokenA: { mint: MINT, symbol: 'SOL' }, tokenB: { mint: SOLANA_USDC, symbol: 'USDC' }, valueUsd: 990, earnedUsd: 10 };
   const solana = {
     list: [{ id: 'sol-orca-1' }] as { id: string }[],
+    endedList: [] as { id: string; reason: string }[],
     price: 200 as number | undefined,
     broken: '' as string,
     exits: [] as unknown[],
@@ -2177,6 +2252,9 @@ test('bot runner: the protection of a Solana position closes it over the Solana 
   (world.runner as unknown as { hooks: { solana: unknown } }).hooks.solana = {
     get list() {
       return solana.list;
+    },
+    get endedList() {
+      return solana.endedList;
     },
     guardLook: async (_id: string, mint: string) => {
       assert.equal(mint, MINT);
@@ -2188,6 +2266,7 @@ test('bot runner: the protection of a Solana position closes it over the Solana 
     requestExit: async (id: string, to: string | undefined, reason: string) => {
       solana.exits.push({ id, to, reason });
       solana.list = [];
+      solana.endedList = [{ id, reason: 'Position aufgelöst.' }];
     },
   };
   await world.runner.run();
@@ -2389,6 +2468,7 @@ test('bot runner: the pool switcher moves a Solana position over its own bot, wi
       get list() {
         return solana.list;
       },
+      endedList: [],
       exitPending: () => false,
       holdRebalance: () => undefined,
       moving: () => solana.under,
@@ -2464,8 +2544,12 @@ test('bot runner: the pool switcher moves a Solana position over its own bot, wi
   await world.runner.run();
   assert.match(state.note!, /^Umzug nach Meteora 0,1 % läuft/);
   solana.under = undefined;
+  // gone: it may come back as a new one (rebalanced on another device), then the switcher ends
   solana.list = [];
   now += 2 * 60_000;
+  await world.runner.run();
+  assert.match(state.note!, /^Die Position ist nicht mehr in der App\. Der Pool-Wechsler wartet bis/);
+  now += 10 * 60_000;
   await world.runner.run();
   assert.equal(state.done, true);
 });

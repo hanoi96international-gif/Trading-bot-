@@ -147,6 +147,7 @@ import type { SolanaTrader } from './solana-swap.ts';
 import { money } from './dom.ts';
 import { asShown } from './page-memory.ts';
 import { type SolanaTokenInfo, type SolanaTokens, type SolanaWallet, formatSol, simulationText } from './solana-wallet.ts';
+import { type ChainMark, marked, searchDue } from './wallet-look.ts';
 
 export const SOLANA_POSITIONS_KEY = 'solanaPositions';
 /** Position NFTs (mints) removed from the app by hand: the search for the wallet's positions leaves them out. */
@@ -230,6 +231,8 @@ export const OLD_WAIT_SECONDS = 600;
 export const DEFAULT_RANGE_PERCENT = 5;
 /** Hours between compounds when "automatisch" has no prices to reckon with. */
 export const DEFAULT_COMPOUND_HOURS = 24;
+/** The settings of a position nobody has set anything for yet. */
+const FRESH_CHOICES: Partial<SlotChoices> = { waitSeconds: DEFAULT_WAIT_SECONDS, compoundHours: DEFAULT_COMPOUND_HOURS, compoundAuto: true };
 /** Earnings below this are not worth a compound (swap costs, rounding). */
 const MIN_COMPOUND_USD = 1;
 /** A reward in another token than the pair's is swapped into the pair only from this value on (else it stays). */
@@ -297,6 +300,12 @@ const OWN_TX_SETTLE_MS = 120_000;
 const TOP_UP_SHARE_BPS = 50;
 const MAX_TOP_UPS = 2;
 const VIEW_MAX_AGE_MS = 60_000;
+/** A position leaves the app once two readings this far apart do not find it any more: a node may be behind, or overloaded. */
+const GONE_APART_MS = 20_000;
+/** The search for the wallet's positions that did not get an answer comes again after this, then twice as long, up to the second. */
+const SEARCH_RETRY_MS = [60_000, 15 * 60_000] as const;
+/** Per wallet: its newest transaction when its positions were last searched for (ChainMark). */
+const SOLANA_MARK_KEY = 'solanaStand';
 /** A position that could not be read is read again for the page after this time at the earliest. */
 const READ_RETRY_MS = 15_000;
 /** Meteora's preset parameters (v2), kept a week: the bin steps and base fees pairs are made from. */
@@ -530,6 +539,26 @@ export interface SolanaSlot {
   putIn?: SolanaPutIn;
   /** What the swaps of the last rebalances cost, as a share (running average, src/range-economics.ts). */
   swapShare?: number;
+  /** A reading did not find it any more, then (ms): closed or sent away outside the app. */
+  goneAt?: number;
+}
+
+/** What the user has set for a position, apart from whether the bot may act on it. */
+const SLOT_CHOICES = ['rangePercent', 'rangeBelow', 'rangeAbove', 'autoRange', 'waitSeconds', 'compoundHours', 'compoundAuto'] as const;
+type SlotChoices = Pick<SolanaSlot, (typeof SLOT_CHOICES)[number]>;
+const choicesOf = (slot: SlotChoices): SlotChoices => Object.fromEntries(SLOT_CHOICES.map((key) => [key, slot[key]])) as unknown as SlotChoices;
+
+/** What comparing the app with the chain changed (`SolanaPositions.compare`). */
+export interface SolanaComparison {
+  /** Positions of the wallet the app did not have: in it now, in "Nur beobachten". */
+  added: string[];
+  /** Positions closed or sent away elsewhere: out of the app. */
+  gone: string[];
+  problems: string[];
+  /** Nobody answered, or not for everything. */
+  failed: boolean;
+  /** The search ran out of time: the next one goes on there (Meteora). */
+  partial: boolean;
 }
 
 /** A Solana position that left the app, with its record: its result stays in the total. */
@@ -543,6 +572,9 @@ export interface SolanaEnded {
   endedAt: number;
   reason: string;
   stats: Stats;
+  /** For the position that goes on for it (opened anew elsewhere): its history and what the user had set. */
+  history?: SolanaHistoryEntry[];
+  set?: SlotChoices;
 }
 
 /** Percent below and above the price. */
@@ -938,6 +970,8 @@ export interface SolanaPositionsHooks {
   tokens?: SolanaTokens;
   /** Asked right before an automatic rebalance: a protection of the position is about to close it. */
   guarded?(id: string): boolean;
+  /** A position goes on as another one, opened anew on another device or the DEX's page: what belongs to it follows. */
+  succeeded?(before: string, now: SolanaSlot): void;
   /** Rebalances a position may have in 24 hours (the app's setting; 0: no limit). */
   dailyLimit?(): number;
   /** A message on the phone (a job waits for SOL, the daily limit is reached). */
@@ -1002,6 +1036,16 @@ export class SolanaPositions {
   private readonly ownTxAt = new Map<string, number>();
   private readonly tableAskedAt = new Map<string, number>();
   private ended: SolanaEnded[];
+  /** Comparing with the chain (`compare`): what runs, when it was answered, and what is still open. */
+  private comparing?: Promise<void>;
+  private comparedAtMs?: number;
+  private compareFailed = false;
+  private searchRuns = false;
+  private searchRetry?: { at: number; pause: number; why: 'silent' | 'long' | 'busy' };
+  /** The last search for positions did not see everything: no answer to a part of it, or the wallet's transactions are not all read. */
+  private searchOpen?: 'silent' | 'long';
+  /** Positions that left the app since the last comparison was told. */
+  private readonly tookOut: string[] = [];
 
   /** The books of the pools the finder looked at: Solana keeps no old states (src/pool-books.ts). */
   private readonly books: BookMemory;
@@ -1075,6 +1119,7 @@ export class SolanaPositions {
     this.hooks.storage.remove(SOLANA_REMOVED_KEY);
     this.hooks.storage.remove(SOLANA_ENDED_KEY);
     this.hooks.storage.remove(METEORA_SEARCH_KEY);
+    if (this.wallet) this.hooks.storage.remove(this.markKey());
     this.bump();
   }
 
@@ -1468,7 +1513,10 @@ export class SolanaPositions {
     if (!stats || !last) return;
     const known = this.values.get(slot.id);
     const closed = closeRecord(stats, known && sampleOf(stats, known.v, known.t));
-    this.ended = [{ id: slot.id, dex: slot.dex, pool: slot.pool, mint: slot.mint, label: this.label(slot), endedAt: this.now(), reason, stats: closed }, ...this.ended].slice(0, MAX_ENDED);
+    this.ended = [
+      { id: slot.id, dex: slot.dex, pool: slot.pool, mint: slot.mint, label: this.label(slot), endedAt: this.now(), reason, stats: closed, history: slot.history, set: choicesOf(slot) },
+      ...this.ended,
+    ].slice(0, MAX_ENDED);
     this.saveEnded();
   }
 
@@ -1482,7 +1530,7 @@ export class SolanaPositions {
       const gone = this.slots.filter((slot) => slot.mint && !slot.job && slot.stats?.samples.length && this.views.has(slot.id) && !this.views.get(slot.id)!.position);
       const before = [
         ...this.ended.map((entry) => ({ ...entry, slot: undefined as SolanaSlot | undefined })),
-        ...gone.map((slot) => ({ id: slot.id, dex: slot.dex, pool: slot.pool, mint: slot.mint, reason: '', stats: slot.stats!, slot })),
+        ...gone.map((slot) => ({ id: slot.id, dex: slot.dex, pool: slot.pool, mint: slot.mint, reason: '', stats: slot.stats!, history: slot.history, set: choicesOf(slot), slot })),
       ];
       let best: { slot: SolanaSlot; entry: (typeof before)[number]; score: number } | undefined;
       for (const slot of this.slots) {
@@ -1503,18 +1551,67 @@ export class SolanaPositions {
       if (!best || !joined) return;
       const { slot, entry } = best;
       slot.stats = joined;
+      // its history goes on too (the one added again brought none), and what was set for it
+      slot.history = [...slot.history, ...(entry.history ?? [])].slice(0, HISTORY_MAX);
+      const kept = this.keepChoices(slot, entry.set);
       if (entry.slot) {
-        // its history goes on too, the closed position leaves the list
-        slot.history = [...slot.history, ...entry.slot.history].slice(0, HISTORY_MAX);
+        // the closed position leaves the list
         this.slots = this.slots.filter((other) => other !== entry.slot);
         this.forget(entry.id);
       } else {
         this.ended = this.ended.filter((other) => !(other.id === entry.id && other.stats === entry.stats));
         this.saveEnded();
       }
-      this.note(slot, 'Führt die vorherige Position fort: Gewinn/Verlust läuft weiter.');
+      this.note(slot, `Führt die vorherige Position fort: Gewinn/Verlust läuft weiter${kept ? ', deine Einstellungen gelten weiter' : ''}.`);
       this.save();
+      this.hooks.succeeded?.(entry.id, slot);
     }
+  }
+
+  /** What was set for the position before goes on, unless the user has set something for this one. */
+  private keepChoices(slot: SolanaSlot, set: SlotChoices | undefined): boolean {
+    const own = choicesOf(slot);
+    // (a position that comes in takes its range from the chain: that alone is no choice)
+    const fresh = Object.entries(own).every(([key, value]) => key === 'rangePercent' || value === undefined || value === FRESH_CHOICES[key as keyof SlotChoices]);
+    if (!set || !fresh || JSON.stringify(set) === JSON.stringify(own) || !(set.rangePercent > 0)) return false;
+    Object.assign(slot, set);
+    return true;
+  }
+
+  /**
+   * A position closed or sent away outside the app leaves it on its own, as on the EVM chains: as soon as a second
+   * reading says the same. The first one stays known over a restart (iOS starts the web app anew at every opening).
+   */
+  private takeOutGone(): void {
+    let changed = false;
+    for (const slot of [...this.slots]) {
+      const view = this.views.get(slot.id);
+      if (!view || slot.job || view.readAt - (this.ownTxAt.get(slot.id) ?? -Infinity) < OWN_TX_SETTLE_MS) continue;
+      if (!this.isGone(slot)) {
+        changed ||= slot.goneAt !== undefined;
+        slot.goneAt = undefined;
+        continue;
+      }
+      if (slot.goneAt === undefined || slot.goneAt > view.readAt) {
+        slot.goneAt = view.readAt;
+        changed = true;
+        continue;
+      }
+      if (view.readAt - slot.goneAt < GONE_APART_MS) continue;
+      const label = this.label(slot);
+      const reason = view.notOwned
+        ? `Die Position ${label} liegt nicht mehr in deiner Wallet (an eine andere Adresse geschickt).`
+        : `Die Position ${label} gibt es nicht mehr (auf einem anderen Gerät oder bei ${DEX_NAMES[slot.dex]} geschlossen).`;
+      this.archive(slot, reason);
+      this.slots = this.slots.filter((other) => other !== slot);
+      this.forget(slot.id);
+      this.tookOut.push(label);
+      const text = `🗑️ ${reason} Ich habe sie aus der App genommen. Token in deiner Wallet bleiben, wie sie sind.`;
+      this.hooks.log('meldung', text, label);
+      this.hooks.notify?.(text);
+      changed = true;
+    }
+    if (changed) this.save();
   }
 
   private async readClmm(slot: SolanaSlot, dex: ClmmDex): Promise<SolanaPositionView> {
@@ -1827,10 +1924,128 @@ export class SolanaPositions {
         ),
       );
       this.continueRecords();
+      this.takeOutGone();
     } finally {
       this.reading = false;
       this.bumpIfChanged();
     }
+  }
+
+  // ---------------------------------------------------------------- the app and the chain
+
+  /** When the chain last answered a comparison (ms). */
+  get comparedAt(): number | undefined {
+    return this.comparedAtMs;
+  }
+
+  /** The chain did not answer the last comparison, or not for everything: what the app shows may be old. */
+  get compareOpen(): boolean {
+    return this.compareFailed || this.searchRetry?.why === 'silent';
+  }
+
+  /** The wallet's positions are being searched for, or the search goes on in a minute (Meteora). */
+  get compareSearching(): boolean {
+    return this.searchRuns || this.searchRetry?.why === 'long';
+  }
+
+  private markKey(): string {
+    return `${SOLANA_MARK_KEY}:${this.need().wallet.address}`;
+  }
+
+  /**
+   * Makes the app show what the Solana wallet has, as `Engine.compare` does for the EVM chains: positions closed on
+   * another device or on the DEX's page leave the app, and where the wallet did something since the last search, its
+   * positions are searched for; new ones come in in "Nur beobachten". `byHand`: searches whatever happened.
+   */
+  async compare(byHand = false): Promise<SolanaComparison> {
+    const done: SolanaComparison = { added: [], gone: [], problems: [], failed: false, partial: false };
+    if (!this.wallet || (this.comparing && !byHand)) return done;
+    // (one asked for by hand while another runs: that one may have begun before the user opened the position)
+    const before = this.comparing;
+    const run = (async () => {
+      await before?.catch(() => undefined);
+      await this.compareNow(byHand, done);
+    })();
+    this.comparing = run;
+    try {
+      await run;
+    } finally {
+      if (this.comparing === run) this.comparing = undefined;
+      done.gone.push(...this.tookOut.splice(0));
+      this.bumpIfChanged();
+    }
+    return done;
+  }
+
+  private async compareNow(byHand: boolean, done: SolanaComparison): Promise<void> {
+    const { wallet, rpc } = this.need();
+    const { storage } = this.hooks;
+    const key = this.markKey();
+    let look: Pick<ChainMark, 'mark' | 'used'>;
+    try {
+      const [newest] = (await Promise.all([rpc.signatures(wallet.address, { limit: 1 }), this.readAll(GONE_APART_MS)]))[0];
+      look = { mark: newest?.signature ?? '', used: newest !== undefined };
+      this.compareFailed = false;
+      this.comparedAtMs = this.now();
+    } catch {
+      this.compareFailed = done.failed = true;
+      if (!byHand) return;
+      look = { mark: '', used: true };
+    }
+    const now = this.now();
+    let kept: ChainMark | undefined;
+    try {
+      const saved = JSON.parse(storage.get(key) ?? 'null') as Partial<ChainMark> | null;
+      if (typeof saved?.mark === 'string' && typeof saved.used === 'boolean' && Number.isFinite(saved.since) && (saved.searched === undefined || Number.isFinite(saved.searched))) kept = saved as ChainMark;
+    } catch {
+      // unreadable: searched for anew
+    }
+    const mark = marked(kept, look, now);
+    if (mark !== kept && !done.failed) storage.set(key, JSON.stringify(mark));
+    if (!byHand && (!searchDue(mark, now) || now < (this.searchRetry?.at ?? 0))) return;
+    // (the app opens or moves a position itself: it is not in its slot yet)
+    if (this.busy()) {
+      if (byHand) done.problems.push('Der Bot arbeitet gerade an einer Solana-Position, danach noch einmal suchen');
+      return;
+    }
+    let why: 'silent' | 'long' | 'busy' | undefined;
+    this.searchRuns = true;
+    this.bump();
+    try {
+      for (const found of await this.discover()) {
+        if (this.wallet?.address !== wallet.address) return; // another key was entered meanwhile
+        if (this.busy()) {
+          why = 'busy';
+          break;
+        }
+        try {
+          done.added.push(this.label(await this.add(found)));
+        } catch (error) {
+          // (its NFT is no longer in this wallet, or it was added meanwhile)
+          done.problems.push(`${DEX_NAMES[found.dex]} ${found.mint.slice(0, 6)}…: ${(error as Error).message}`);
+        }
+      }
+      if (this.searchOpen === 'silent') done.failed = true;
+      if (this.searchOpen === 'long') done.partial = true;
+      why = this.searchOpen ?? why;
+    } catch {
+      why = 'silent';
+      done.failed = true;
+    } finally {
+      this.searchRuns = false;
+    }
+    if (done.added.length) {
+      this.continueRecords();
+      this.save();
+    }
+    if (!why) {
+      this.searchRetry = undefined;
+      if (!this.compareFailed) storage.set(key, JSON.stringify({ ...mark, searched: now }));
+      return;
+    }
+    // (only nodes that do not answer are left alone longer and longer: a long search goes on where it stopped)
+    const pause = why === 'silent' && this.searchRetry?.why === 'silent' ? Math.min(SEARCH_RETRY_MS[1], 2 * this.searchRetry.pause) : SEARCH_RETRY_MS[0];
+    this.searchRetry = { at: this.now() + pause, pause, why };
   }
 
   // ---------------------------------------------------------------- finding and adding
@@ -1843,7 +2058,9 @@ export class SolanaPositions {
   async discover(): Promise<FoundSolanaPosition[]> {
     // positions in the app and those removed by hand
     const known = new Set([...this.slots.map((slot) => slot.mint), ...this.removedMints]);
+    this.searchOpen = undefined;
     const [nfts, meteora] = await Promise.allSettled([this.discoverNfts(known), this.discoverMeteora(known)]);
+    if (nfts.status === 'rejected' || meteora.status === 'rejected') this.searchOpen = 'silent';
     if (nfts.status === 'rejected' && meteora.status === 'rejected') {
       throw new SolanaPositionError(
         'Weder ein Solana-Knoten noch Jupiter liefern gerade die Token-Konten oder Transaktionen der Wallet. Füge die Position über ihre Adresse hinzu (auf orca.so, raydium.io bzw. app.meteora.ag unter der Position) oder such später noch einmal.',
@@ -1941,6 +2158,7 @@ export class SolanaPositions {
       if (read % 20 === 19) keep();
       if (state.pending.length) await sleep(METEORA_SEARCH_GAP_MS);
     }
+    if (state.pending.length || state.older !== undefined) this.searchOpen = 'long';
     keep();
     if (!candidates.size) {
       state.found = undefined;

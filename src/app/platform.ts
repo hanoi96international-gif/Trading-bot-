@@ -357,7 +357,8 @@ export class PostRpcProvider extends JsonRpcApiProvider {
     const { to, data, ...rest } = tx as Record<string, unknown>;
     if (Object.values(rest).some((value) => value !== undefined && value !== null)) return undefined;
     if (typeof to !== 'string' || typeof data !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(to)) return undefined;
-    if (to.toLowerCase() === MULTICALL3.toLowerCase()) return undefined;
+    // (a batch of its own stays one; a question to Multicall3 itself, like the time of the block, goes along)
+    if (to.toLowerCase() === MULTICALL3.toLowerCase() && data.length > 10) return undefined;
     return { to, data };
   }
 

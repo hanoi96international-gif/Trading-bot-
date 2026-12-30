@@ -59,10 +59,8 @@ export function isNft(holding: SolanaHolding): boolean {
 }
 
 const BALANCES_MAX_AGE_MS = 60_000;
-/** Mark of the automatic search for positions per Solana wallet ("done:<time>" or "try:<n>"). */
-const POSITION_SEARCH_KEY = 'solanaPositionSearch';
-/** The search for the wallet's Solana positions runs at every start, but not twice within this time (a reload). */
-const SEARCH_AGAIN_MS = 2 * 60_000;
+/** When the positions were last searched for, per wallet (up to 2.3.2). */
+const OLD_SEARCH_KEY = 'solanaPositionSearch';
 /** A plan older than this is asked for again before it is sent. */
 const PLAN_MAX_AGE_MS = 30_000;
 /** SOL that "Max" leaves for fees and new token accounts. */
@@ -148,6 +146,8 @@ export interface SolanaViewHooks {
   dailyLimit(): number;
   /** A protection of the position is about to close it. */
   guarded(id: string): boolean;
+  /** A position goes on as another one (`name`), opened anew elsewhere. */
+  succeeded(before: string, now: string, name: string): void;
   /** A message on the phone (a Solana position needs SOL, was closed …). */
   notify(text: string): void;
   /** Annual volatility of a pair by its symbols, where GeckoTerminal has no candles of the pool. */
@@ -334,9 +334,6 @@ export class SolanaView {
   private swapMessage = '';
   private search = '';
   private searching = false;
-  /** The search for the wallet's Solana positions is under way. */
-  /** The wallet whose positions are searched now. */
-  private findingPositions?: string;
   private found: Choice[] = [];
   /** Interest on dollars (Jupiter Lend), read again after half an hour. */
   private lend: SolLend[] = [];
@@ -366,6 +363,7 @@ export class SolanaView {
       changed: () => hooks.changed(),
       dailyLimit: () => hooks.dailyLimit(),
       guarded: (id) => hooks.guarded(id),
+      succeeded: (before, slot) => hooks.succeeded(before, slot.id, this.positions.label(slot)),
       notify: (text) => hooks.notify(text),
       volatility: (a, b) => hooks.volatility(a, b),
     });
@@ -534,46 +532,32 @@ export class SolanaView {
       this.plan = undefined;
     }
     this.positions.attach(this.wallet, this.trader);
-    if (this.wallet && this.wallet.address !== old) setTimeout(() => this.autoFindPositions(), 0);
+    if (this.wallet && this.wallet.address !== old) setTimeout(() => this.comparePositions(), 0);
   }
 
   /**
-   * At every start, and when the app comes back after a while: the Solana wallet's positions of Orca and Raydium that
-   * are not in the app yet (opened in Phantom, on another device) come in as "Nur beobachten". Positions removed here
-   * by hand stay out. Not again within `minAgeMs` of the last search.
+   * At every start, when the app comes back to the front and every minute while it is open: what the app shows is
+   * compared with the chain (`SolanaPositions.compare`). Positions opened in Phantom or on another device come in as
+   * "Nur beobachten", those closed there leave. Ones removed here by hand stay out.
    */
-  autoFindPositions(minAgeMs = SEARCH_AGAIN_MS): void {
+  comparePositions(): void {
     const wallet = this.wallet;
-    if (!wallet || this.findingPositions === wallet.address) return;
-    const key = `${POSITION_SEARCH_KEY}:${wallet.address}`;
-    const last = Number(this.hooks.storage.get(key)?.match(/^(?:done|at):(\d+)$/)?.[1]);
-    if (Number.isFinite(last) && Date.now() - last < minAgeMs) return;
-    this.hooks.storage.set(key, `at:${Date.now()}`);
-    this.findingPositions = wallet.address;
+    if (!wallet) return;
+    // (up to 2.3.2: when the positions were last searched for)
+    this.hooks.storage.remove(`${OLD_SEARCH_KEY}:${wallet.address}`);
     void this.positions
-      .discover()
-      .then(async (found) => {
-        const added: string[] = [];
-        for (const entry of found) {
-          // another key was entered meanwhile
-          if (this.wallet?.address !== wallet.address) return;
-          try {
-            added.push(this.positions.label(await this.positions.add(entry)));
-          } catch {
-            // the NFT is no longer in this wallet, or the position was added meanwhile
-          }
-        }
-        if (added.length) {
-          this.hooks.toast(`${added.length === 1 ? '1 Solana-Position' : `${added.length} Solana-Positionen`} gefunden und hinzugefügt (Modus „Nur beobachten“): ${added.join(', ')}.`);
-        }
+      .compare()
+      .then(({ added, gone }) => {
+        if (this.wallet?.address !== wallet.address) return;
+        if (added.length) this.hooks.toast(`${added.length === 1 ? '1 Solana-Position' : `${added.length} Solana-Positionen`} gefunden und hinzugefügt (Modus „Nur beobachten“): ${added.join(', ')}.`);
+        else if (gone.length) this.hooks.toast(`Nicht mehr da, aus der App genommen: ${gone.join(', ')}.`);
       })
-      .catch(() => {
-        // no node and no Jupiter: the next start searches again
-        this.hooks.storage.remove(key);
-      })
-      .finally(() => {
-        if (this.findingPositions === wallet.address) this.findingPositions = undefined;
-      });
+      .catch(() => undefined); // no wallet any more
+  }
+
+  /** When the positions were last compared with the chain (ms), and what is still open; undefined without a wallet. */
+  get compared(): { at?: number; open: boolean; searching: boolean } | undefined {
+    return this.wallet && { at: this.positions.comparedAt, open: this.positions.compareOpen, searching: this.positions.compareSearching };
   }
 
   get address(): string | undefined {

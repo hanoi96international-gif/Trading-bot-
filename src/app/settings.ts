@@ -103,6 +103,8 @@ export interface ContractSettings {
   rewardToken?: string;
   /** Only for tests: how long a position must look gone before the app removes it (default 180 s). */
   endingConfirmSeconds?: number;
+  /** Only for tests: false leaves the search for the wallet's positions to the button (a test adds them one by one). */
+  findPositions?: boolean;
   /** Only for tests: Uniswap V3 contracts of the local chain (otherwise the ones of dexes.ts per chain). */
   uniswap?: DexContracts;
   /** Only for tests: PancakeSwap V3 contracts of the local chain. */
