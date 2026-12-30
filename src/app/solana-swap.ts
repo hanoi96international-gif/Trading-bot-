@@ -33,6 +33,7 @@ import {
   MAX_TRANSACTION_BYTES,
 } from '../solana/tx.ts';
 import { sleep } from '../timers.ts';
+import { reasonOf } from '../readable.ts';
 import type { Requester } from './relay.ts';
 import { type RelayClient, type RelaySolanaStep, relaySolanaStep } from './relay.ts';
 import { JUPITER_API, type SolanaHolding, type SolanaWallet, simulationText } from './solana-wallet.ts';
@@ -220,7 +221,7 @@ export class SolanaTrader {
       const error = new SolanaSwapError(
         closed
           ? 'Diesen Token kaufen und verkaufen auf Solana nur Händler, und die handeln gerade nicht (nur zu den Zeiten der US-Börse, Mo–Fr etwa 15:30 bis 22 Uhr).'
-          : `Kein Angebot: ${failed.map((f) => `${SOURCE_NAMES[f.source]} ${f.reason}`).join('; ')}`,
+          : `Kein Angebot. ${failed.map((f) => reasonOf(SOURCE_NAMES[f.source], f.reason)).join(' · ')}`,
       );
       if (closed) error.closed = true;
       throw error;
@@ -587,7 +588,7 @@ export class SolanaTrader {
       try {
         checked = await this.check(quote, plan);
       } catch (error) {
-        reasons.push(`${SOURCE_NAMES[quote.source]}: ${shortReason(error)}`);
+        reasons.push(reasonOf(SOURCE_NAMES[quote.source], shortReason(error)));
         continue;
       }
       onStatus?.(`Sende über ${SOURCE_NAMES[quote.source]} …`);

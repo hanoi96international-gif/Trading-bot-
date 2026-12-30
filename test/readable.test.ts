@@ -1,7 +1,7 @@
 // No "HTTP 503" on the page: codes in words, everything else untouched.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readable } from '../src/readable.ts';
+import { readable, reasonOf } from '../src/readable.ts';
 
 test('readable: codes of servers and the phone in words', () => {
   const cases: [string, string][] = [
@@ -25,6 +25,19 @@ test('readable: codes of servers and the phone in words', () => {
     assert.equal(readable(to), to, 'zweimal ändert nichts');
   }
   for (const text of ['https://hc-ping.com/…', 'Seite nur mit http', 'WETH/USDC 0,05 %']) assert.equal(readable(text), text);
+});
+
+test('readable: an answer that came and says nothing is no refusal', () => {
+  assert.equal(readable('Raydium: HTTP 200'), 'Raydium: unlesbare Antwort');
+  assert.equal(readable('Relay antwortet mit HTTP 200'), 'Relay antwortet unlesbar');
+});
+
+test('reasonOf: the name of a service stands there once', () => {
+  assert.equal(reasonOf('KyberSwap', 'KyberSwap antwortet mit HTTP 503'), 'KyberSwap antwortet mit HTTP 503');
+  assert.equal(reasonOf('Relay', 'Relay bekommt gerade zu viele Anfragen.'), 'Relay bekommt gerade zu viele Anfragen.');
+  assert.equal(reasonOf('Relay', 'Relays Antwort fehlt'), 'Relay: Relays Antwort fehlt');
+  assert.equal(reasonOf('Jupiter', 'kein Weg'), 'Jupiter: kein Weg');
+  assert.equal(reasonOf('Uniswap V4 0,01 %', 'HTTP 503'), 'Uniswap V4 0,01 %: HTTP 503');
 });
 
 test('readable: what the engine says about a mistake of the app never reaches the user', () => {

@@ -71,6 +71,15 @@ export async function walk(ctx: Suche, seed: number, ms: number, label: string, 
     pageErrors.length = 0;
     return true;
   };
+  /** Something to use: the tabs, a window or the setup. (After "Wallet entfernen" the app loads anew: "Wird geladen …" may stand for a moment, not for ten seconds.) */
+  const usable = () =>
+    page
+      .locator('nav.tabbar, .overlay, .scanner')
+      .or(page.getByText('Conan Money einrichten'))
+      .first()
+      .waitFor({ state: 'attached', timeout: 10_000 })
+      .then(() => true)
+      .catch(() => false);
   while (Date.now() < end) {
     count++;
     const things: { i: number; tag: string; text: string; type: string }[] = await page
@@ -156,14 +165,8 @@ export async function walk(ctx: Suche, seed: number, ms: number, label: string, 
     }
     if (count % 12 === 0) {
       for (const f of await pageFaults().catch(() => [])) await note(`Bild: ${f}`);
-      if (
-        !(await startOver()) &&
-        !(await page
-          .locator('nav.tabbar, .overlay, .scanner')
-          .count()
-          .catch(() => 1))
-      )
-        await note('weder Reiter noch Fenster zu sehen');
+      const there = await usable();
+      if (!(await startOver()) && !there) await note('weder Reiter noch Fenster zu sehen');
     }
   }
   await startOver();

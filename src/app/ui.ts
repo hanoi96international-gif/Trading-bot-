@@ -94,7 +94,7 @@ import { BotRunner, exactWhenText } from './bot-runner.ts';
 import { type BotPosition, BotsView } from './bots-ui.ts';
 import { type GuardBot, type SwitchBot, botSummary } from '../bots.ts';
 import { signed } from '../signed.ts';
-import { readable } from '../readable.ts';
+import { readable, reasonOf } from '../readable.ts';
 import { euroShown, fromShown, showEuros, shownSign } from '../currency.ts';
 import { amountHint, typedAmount, typedValue } from '../numbers.ts';
 import { isSolanaAddress } from '../solana/base.ts';
@@ -10002,7 +10002,7 @@ function sparkline(points: readonly [number, number][]): SVGSVGElement {
 function finderLines(state: PoolFinderState): Record<'finder-state' | 'finder-sources', string> {
   const sources = state.sources.map(({ source, loading, error, count, note }) => {
     const name = SOURCE_NAMES[source];
-    return loading ? `${name} lädt …` : error ? `${name}: ${error}` : `${name} ${num(count ?? 0, 0)}${note ? ` (${note})` : ''}`;
+    return loading ? `${name} lädt …` : error ? reasonOf(name, error) : `${name} ${num(count ?? 0, 0)}${note ? ` (${note})` : ''}`;
   });
   return {
     'finder-state': state.updatedAt

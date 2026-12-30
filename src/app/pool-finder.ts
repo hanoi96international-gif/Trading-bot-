@@ -33,6 +33,7 @@ import { type FablesFees, withFablesFees } from '../fables-fees.ts';
 import { type SolStaking, solStaking } from '../solana/staking.ts';
 import { CHAINS } from '../chains.ts';
 import { RWA_SOLANA } from '../rwa.ts';
+import { reasonOf } from '../readable.ts';
 import { TOKEN_LIST_DATE } from '../token-list.ts';
 import { BOT_DEX_IDS } from '../dexes.ts';
 
@@ -448,7 +449,7 @@ export class PoolFinder {
         await Promise.all([llama, kyber, merkl, gecko, chain, listing]);
         const answered = [...statuses.values()].filter((status) => !status.error);
         if (!answered.length) {
-          this.error = `Pool-Listen nicht geladen: ${[...statuses.values()].map(({ source, error }) => `${SOURCE_NAMES[source]} ${error}`).join(', ')}.`;
+          this.error = `Pool-Listen nicht geladen: ${[...statuses.values()].map(({ source, error }) => reasonOf(SOURCE_NAMES[source], error ?? '')).join(' · ')}.`;
           this.retryLater();
           return;
         }

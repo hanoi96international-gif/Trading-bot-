@@ -67,6 +67,7 @@ import type { MarketPool } from '../market-price.ts';
 import { listedTokens } from '../token-list.ts';
 import { FEE_TIER_DEXES } from '../pool-check.ts';
 import { isOffMarket, marketGap, offMarketWarning } from '../pool-health.ts';
+import { reasonOf } from '../readable.ts';
 import { OWN_DEXES_CHAINS } from '../screener.ts';
 import type { V4KeyParts } from '../pool-sources.ts';
 import { type AggregatorId, type AggregatorRoute, type SwapAggregator, sourceName } from './aggregator.ts';
@@ -625,7 +626,7 @@ export class Trader {
     }
     if (others.length) {
       const compared = others.map((other) =>
-        other.amountOut !== undefined ? `${other.label} ${formatAmount(other.amountOut, decimalsOut)}` : `${other.label}: ${shortReason(other.error)}`,
+        other.amountOut !== undefined ? `${other.label} ${formatAmount(other.amountOut, decimalsOut)}` : reasonOf(other.label, shortReason(other.error)),
       );
       lines.push(`Verglichen: ${compared.join(' · ')}`);
     }

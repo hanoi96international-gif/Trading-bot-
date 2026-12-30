@@ -1664,7 +1664,7 @@ const pageFaults = async (): Promise<string[]> =>
       if (/\b(NaN|undefined|Infinity)\b|\[object |\bnull\b(?!;)/.test(text) && !/über null|Technischer Grund: /.test(text)) faults.push(`kein Wert: ${text.slice(0, 80)}`);
       // (readable() puts the engine's words for a mistake of the app this way: here every answer is whole)
       if (/die Antwort war unvollständig/.test(text)) faults.push(`Fehler der App: ${text.slice(0, 80)}`);
-      if (/\b(\p{L}{4,}) \1\b/u.test(text)) faults.push(`doppeltes Wort: ${text.slice(0, 80)}`);
+      if (/\b(\p{L}{4,}):? \1\b/u.test(text)) faults.push(`doppeltes Wort: ${text.slice(0, 80)}`);
       if (/\bbis Block \d/.test(text) && !node.closest('.log')) faults.push(`Block statt Uhrzeit: ${text.slice(0, 80)}`);
       if (/(?<![\d.,#/v])0\.\d+ ?(ETH|WETH|USDC|SOL|\$|%)/.test(text)) faults.push(`Punkt statt Komma: ${text.slice(0, 80)}`);
     }

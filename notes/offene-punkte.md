@@ -69,6 +69,7 @@ Fertig, released mit 2.3.0:
 25. **Tausch ohne Dollarkurs:** Kannte die App einen Kurs nicht, warnte sie vor einem schlechten Tausch gar nicht, und die Bots hätten ihn gemacht. Jetzt vergleicht sie mit einem Hundertstel des Betrags (auf Solana mit der Preiswirkung aus dem Angebot), warnt, und die Bots lassen es.
 26. **KyberSwaps Limit** (20 Anfragen in 10 Sekunden für alle hinter einer Internet-Adresse) hält die App jetzt ein, statt „kein Angebot“ zu melden.
 27. **Stille Uniswap-V4-Pools beim Tauschen:** Für HAS auf Robinhood Chain hieß es „Kein Weg“, obwohl zwei Pools im eigenen Verzeichnis stehen: Der Tausch fragte nur DexScreener, und das streicht Pools ohne Handel. Jetzt fragt er auch das Verzeichnis (`PoolListing.poolsOf`).
+28. **Zufallsklicker mit gestörten Antworten** (30.12.2026, 1.403 gestört, dazu fünf Läufe normal und vier schmal): Zwei Texte berichtigt („Relay Relay bekommt …“; „abgelehnt, Fehler 200“ hieß eine Antwort, die nur unlesbar war). Sonst kein Fund.
 
 **„1-8 außer 6 umsetzen / Verstehe den usecase vom auszahlbot nicht wirklich / Weitere bot Vorschläge analysiere. Und die anderen Punkte der Reihe nach umsetzen“** (Nutzer, 26.12.2026), released mit 2.2.0:
 1. Browser minimieren statt schließen, 2. mehrere Tabs, 3. auf der Seite suchen, Ziehen zum Neuladen, Schriftgröße, Rechner-Ansicht, 4. Gewinnmitnahme für Positionen, 5. Sparplan (auch Korb) verkaufen, 7. Beträge in Euro,

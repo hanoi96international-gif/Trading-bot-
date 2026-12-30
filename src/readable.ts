@@ -6,6 +6,8 @@ const inWords = (status: number): string => {
   if (status === 429) return 'zu viele Anfragen, später noch einmal';
   if (status === 401 || status === 403) return `kein Zugang, Fehler ${status}`;
   if (status === 404) return 'nicht gefunden, Fehler 404';
+  // (the server said yes, and what came with it was cut or empty)
+  if (status >= 200 && status < 300) return 'unlesbare Antwort';
   return status >= 500 ? `gerade gestört, Fehler ${status}` : `abgelehnt, Fehler ${status}`;
 };
 
@@ -21,6 +23,11 @@ export function plainLine(text: string): string {
 export function tokenName(text: string): string {
   const name = plainLine(text).replace(/\s+/g, ' ').trim();
   return name.length > 24 ? `${name.slice(0, 24)}…` : name || 'ohne Namen';
+}
+
+/** What a service said, with its name before it unless it names itself ("KyberSwap: KyberSwap ist gerade gestört"). */
+export function reasonOf(name: string, reason: string): string {
+  return reason.startsWith(name) && !/^[\p{L}\d]/u.test(reason.slice(name.length)) ? reason : `${name}: ${reason}`;
 }
 
 /** What the browser engines say when code stumbles over an answer (Chromium, and Safari on the iPhone). */
@@ -42,6 +49,7 @@ export function readable(text: string): string {
       const status = Number(code);
       if (!status) return ' antwortet nicht';
       if (status === 429) return ' begrenzt gerade die Anfragen';
+      if (status >= 200 && status < 300) return ' antwortet unlesbar';
       return status >= 500 ? ` ist gerade gestört (Fehler ${status})` : ` lehnt die Anfrage ab (Fehler ${status})`;
     })
     .replace(/(begrenzt die Anfragen|antwortet nicht) \(HTTP (\d{1,3}|–)\)/g, (_, what: string, code: string) => (code === '429' || !Number(code) ? what : `${what} (Fehler ${code})`))
