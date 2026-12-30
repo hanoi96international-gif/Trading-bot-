@@ -1,0 +1,31 @@
+// one V4 pool counted twice: by the scan's contract, and tick by tick through StateView
+import { readFileSync } from 'node:fs';
+import { Contract } from 'ethers';
+import { dexContracts } from '../../src/dexes.ts';
+import { providerOf } from '../../scripts/finder-list.ts';
+import { depthsV4 } from '../../scripts/pool-scan/lesen.ts';
+const S = process.env.S!;
+const [chainId, nth = '0'] = process.argv.slice(2) as [string, string];
+const real = (JSON.parse(readFileSync(`${S}/ketten/tiefe-${chainId}.json`, 'utf8')) as { id: string; is: number }[]).sort((a, b) => b.is - a.is);
+const id = real[Number(nth)]!.id;
+const row = (JSON.parse(readFileSync(`${S}/ketten/v4-${chainId}.json`, 'utf8')).rows as any[]).find((r) => r.id === id);
+console.log(row);
+const provider = providerOf(chainId);
+const at = dexContracts('uniswap-v4', chainId)!;
+const view = new Contract(at.stateView!, ['function getSlot0(bytes32) view returns (uint160,int24,uint24,uint24)', 'function getLiquidity(bytes32) view returns (uint128)', 'function getTickBitmap(bytes32,int16) view returns (uint256)', 'function getTickLiquidity(bytes32,int24) view returns (uint128,int128)'], provider);
+const manager = await new Contract(at.positionManager, ['function poolManager() view returns (address)'], provider).poolManager!() as string;
+const [[root, tick], active] = await Promise.all([view.getSlot0!(id), view.getLiquidity!(id)]);
+const spacing = row.spacing as number;
+const [low, high] = [Math.floor(-887272 / spacing / 256), Math.floor(887272 / spacing / 256)];
+const words = await Promise.all(Array.from({ length: high - low + 1 }, (_, i) => view.getTickBitmap!(id, low + i)));
+const ticks: number[] = [];
+words.forEach((bits: bigint, i: number) => { for (let b = 0; b < 256; b++) if ((bits >> BigInt(b)) & 1n) ticks.push(((low + i) * 256 + b) * spacing); });
+const nets = await Promise.all(ticks.map(async (t) => Number((await view.getTickLiquidity!(id, t))[1])));
+const price = Number(root) / 2 ** 96;
+let [a, b, l] = [0, 0, 0];
+const rt = (t: number) => 1.0001 ** (t / 2);
+for (let i = 0; i < ticks.length - 1; i++) { l += nets[i]!; const [lo, hi] = [rt(ticks[i]!), rt(ticks[i + 1]!)]; const [x, y] = [Math.max(lo, price), Math.min(hi, price)]; if (hi > price) a += l * (1 / Math.max(lo, price) - 1 / hi); if (lo < price) b += l * (Math.min(hi, price) - lo); if (ticks[i]! <= Number(tick) && Number(tick) < ticks[i + 1]!) console.log('Liquidität am Kurs', l, 'laut Pool', String(active)); }
+console.log(ticks.length, 'Ticks von', ticks[0], 'bis', ticks.at(-1), 'Kurs bei', String(tick));
+console.log('Tick für Tick:', a, b);
+console.log('Vertrag:      ', ...(await depthsV4(provider, manager, [{ address: id, spacing, sides: [true, true] }])).get(id)!.map(Number));
+process.exit(0);

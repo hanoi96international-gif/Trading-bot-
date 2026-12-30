@@ -147,39 +147,58 @@ kein Pool von Belang. Was offen bleibt, zählt das Protokoll („mit unbekanntem
 
 ## Alle Pools aus den Verträgen der DEXe selbst (30.12.2026, in Arbeit)
 
-Auftrag des Nutzers: „Es fehlen so viele Pools / Bei stables fehlen die ganzen ausländischen Währungen / CHF, gbp, ausd etc etc. / … / Edelmetalle, Aktien und ETFs sind ebenso noch nicht vollständig“ und „Wir verlassen uns zu sehr auf coingecko und das halte ich für keine gute Lösung“.
-Die Suche geht bisher von Token aus, die ein Katalog kennt; nach Fremdwährungen fragt sie gar nicht. Der neue Weg fragt niemanden mehr, welche Pools es gibt:
+Aufträge des Nutzers (30.12.2026): „Es fehlen so viele Pools / Bei stables fehlen die ganzen ausländischen Währungen / CHF, gbp, ausd etc etc. / … / Edelmetalle, Aktien und ETFs sind ebenso noch nicht vollständig“, „Wir verlassen uns zu sehr auf coingecko und das halte ich für keine gute Lösung“ und
+„Stelll bitte endlich sicher dass wirklich alle Pools gefunden werden / Und wenn ich alle sagen meine ich alle / Fremdwöhrngen, Aktien, Rohstoffe, Edelmetall, krypto baskets. Etf etc / Wirklich alles !“
+Die Suche ging bisher von Token aus, die ein Katalog kennt. Der neue Weg fragt niemanden mehr, welche Pools es gibt. (Die Token dazu: `notes/herausgeber/README.md`.)
 
 **So geht es:** Jeder Position-Manager der V3-Bauart führt eine nummerierte Liste aller Pools, in denen je eine Position eröffnet wurde (`_poolIdToPoolKey`), zeigt sie aber nicht. `scripts/pool-scan/PoolScan.sol` wird für einen einzelnen `eth_call` an dessen Adresse gelegt (nichts wird gesendet, nichts veröffentlicht) und liest
-seinen Speicher: 3.000 Pools je Abfrage, samt dem Geld darin. Bei Uniswap V4 dasselbe über die Positionen (`positionInfo` Platz 9, `poolKeys` Platz 10). Speicherplätze der Listen: Uniswap V3, PancakeSwap, SushiSwap, QuickSwap, Camelot, Pharaoh, Ramses, HyperSwap, Project X und Fluxion 11 (Zähler 13),
-Aero, Up und Hybra 12 (14); mit Deployer im Schlüssel (drei Wörter, eigene Leseart noch zu schreiben) Nest, Alandale und Blackhole 14 (16), Supernova 17 (19), Thena und KittenSwap 16. Nachsehen: `speicherplaetze.ts`, zählen: `zaehlen.ts` (eine Chain dauert Sekunden bis drei Minuten).
+seinen Speicher: 3.000 Pools je Abfrage, samt dem Geld darin. Bei Uniswap V4 dasselbe über die Positionen (`positionInfo` Platz 9, `poolKeys` Platz 10); das Geld zählt der Vertrag Tick für Tick. Wo die Liste im Speicher steht, findet `listOf` selbst (Platz 10 bis 20), auch bei Algebra Integral mit Deployer im Schlüssel
+(Nest, Alandale, Blackhole, Supernova, Thena, KittenSwap). Zählen: `node --max-old-space-size=4000 --import tsx scripts/pool-scan/zaehlen.ts <chain> <datei> [v3|v4|<dex>]`, Namen der unbekannten Token: `token.ts`.
 
-| Chain | Pools in den Listen (V3-Bauart) | davon mit 500 $ eines bekannten Token | V4-Positionen | V4-Pools mit Liquidität am Kurs |
+**Gezählt auf allen 14 Chains** (Pools mit mindestens 500 $ in bekannten Token | dazu Pools, deren Token keinen Kurs haben; daneben, wie viele Pools aus zwei bekannten Token ab 1.000 $ es gibt und wie viele davon das Verzeichnis vom 30.12.2026, 17:10 UTC kannte):
+
+| Chain | Pools ab 500 $ | ohne Kurs | aus bekannten Token ab 1.000 $ | davon im Verzeichnis |
 |---|---|---|---|---|
-| Ethereum | 77.147 | 3.253 | 600.576 | 24.131 |
-| Base | 1.081.879 | 4.143 | 3.487.873 | 420.518 |
-| Robinhood | 450.012 | 1.768 | 4.616.864 | 129.068 |
-| BNB Chain | 146.379 | 5.428 | 1.957.768 | 14.044 |
-| Polygon | 50.144 | 1.014 | 196.691 | 682 |
-| Arbitrum | 21.381 | 739 | 276.824 | 1.113 |
-| OP Mainnet | 13.149 | 604 | 633.472 | 404 |
-| HyperEVM | 10.947 | 459 | kein V4 | |
-| X Layer | 7.412 | 135 | 43.212 | 2.306 |
-| Unichain | 5.277 | 20 | 2.505.298 | 1.456 |
-| Avalanche | 2.620 | 109 | 13.321 | 215 |
-| Ink | 2.209 | 65 | 299.877 | 3.828 |
-| Mantle | 96 | 63 | kein V4 | |
-| Arc | 14 | 7 | kein V4 | |
+| Ethereum | 5.412 | 626 | 1.123 | 523 |
+| Base | 4.579 | 117 | 592 | 388 |
+| Robinhood Chain | 13.922 | 81 | 675 | 483 |
+| BNB Chain | 5.615 | 918 | 827 | 511 |
+| Arbitrum | 892 | 46 | 340 | 150 |
+| Polygon | 741 | 176 | 226 | 99 |
+| OP Mainnet | 253 | 6 | 123 | 55 |
+| Avalanche | 179 | 3 | 71 | 39 |
+| HyperEVM | 367 | | 171 | 123 |
+| X Layer | 148 | 45 | 64 | 34 |
+| Ink | 120 | | 42 | 34 |
+| Unichain | 89 | | 45 | 29 |
+| Mantle | 19 | 39 | 12 | 10 |
+| Arc | 6 | | 4 | 4 |
 
-Vergleich: Das Verzeichnis hat heute rund 3.500 Pools ab 1.000 $. **Noch nicht verglichen,** wie viele der gefundenen darin fehlen; das ist der nächste Schritt. Bei V4 zählt die Liquidität am Kurs, nicht das Geld: Die meisten sind winzig, was darin liegt, sagt `v4Held`.
+**Der Nutzer hatte recht: Rund 1.830 von 4.315 Pools aus lauter bekannten Token fehlten.** Dauer: Robinhood Chain 682 s, Base 463 s, BNB Chain 88 s, Ethereum 55 s, die übrigen 10 bis 26 s.
+Nach Art, ab 1.000 $ (Krypto und Stablecoins = K, Fonds, Aktien und Metalle = F, unbekannt = x): KK 3.044, KF 1.120, FF 151, Fx 3.398 (fast alle auf Robinhood Chain), Kx 19.229, zusammen 26.942.
 
-**Auch dieser Weg ist blind** für Pools, in denen nie jemand über den üblichen Position-Manager eingezahlt hat (nur über Vaults oder eigene Verträge), und für DEXe, die die App nicht kennt.
+**Rund 100 Pools standen nur im alten Verzeichnis,** einzeln nachgesehen: V4-Pools, deren Geld neben dem Kurs liegt (werden seitdem mitgezählt, wenn beide Token bekannt sind); Pools, deren Geld fast ganz im Token ohne Kurs steckt; inzwischen geleerte; und Pools, in denen nie jemand über den üblichen Position-Manager eingezahlt hat
+(nest-cl rstHYPE/wstHYPE auf HyperEVM mit 127.874 $, WBNB/LIME auf PancakeSwap). Für die bleiben DexScreeners Listen je Token und das vorige Verzeichnis als zweite Quelle.
 
-**Als Nächstes:**
-1. Leseart für die Listen mit Deployer (Integral: Nest, Alandale, Blackhole, Supernova, Thena, KittenSwap).
-2. Name, Symbol und Stellen aller Token in den gefundenen Pools lesen; die Pools ab 1.000 $ auflisten, die das Verzeichnis nicht kennt, und alle Token, die die App nicht kennt. Das misst, wie viel fehlt.
-3. Unbekannte Token am Vertrag des Herausgebers erkennen (gleiche Implementierung, gleicher Beacon, gleicher Eigentümer, Factory oder Liste des Herausgebers) statt an CoinGeckos Kategorien: xStocks, Ondo, Dinari, Backed, Robinhood, Coinbase und weitere; dasselbe für Metalle.
-4. Fremdwährungen mit Nachweis (Chain und Herausgeber). Kandidaten: EURC, EURe, EURS, EURCV, EURA, EURI, EURQ, EURR, EURØP, VEUR, dEURO; ZCHF, VCHF, XCHF; tGBP, VGBP, GBPe; JPYC, GYEN; AUDD, AUDF, AUDM; QCAD, CADC; XSGD, XIDR; BRZ, BRLA, BBRL, BRL1; MXNB, MXNe, MXNT; TRYB; IDRX, IDRT; PHPC; ZARP; cNGN; KRWQ, KRW1; NZDS; COPM;
-   A7A5; AxCNH, CNHT; wARS; dazu AUSD (Agora, ein Dollar-Coin) und weitere fehlende Dollar-Coins.
-5. App: `assetOf`/`classify` (`src/pools.ts`) kennen heute nur Dollar und Euro. Weitere Währungen nach der Adresse, dann nach dem Symbol; Auswahl der Währung in der Gruppe „Stables“; Suche, Logos, Kurse zum Wechselkurs (**nie 1 $**), `trustedToken`, Steuer-Hinweis.
-6. Das Verzeichnis (`scripts/pool-verzeichnis.ts`) beginnt mit diesem Weg; DexScreener, GeckoTerminal und CoinGecko nur noch zur Gegenprobe.
+**Solana:** Orcas und Raydiums eigene Dienste nennen in Sekunden jeden Pool mit Geld und Umsatz (`solana-alle.mjs`): 6.884 ab 1.000 $. Von 2.779 mit einem bekannten Fonds, einer Aktie oder einem Metall stehen **2.359 nicht im Verzeichnis,** weil `scripts/solana-pools.ts` nur neun Gegenstücke gelten lässt (SPYx/STONK 1,03 Mio. $,
+DATABRICKS/USDC 263 Tsd. $, CRUSOE/USDC 260 Tsd. $, OPENAI/USDC 215 Tsd. $). Mit Handel ab 100 $ am Tag: 40 aus zwei solchen Token, 347 gegen einen bei Jupiter geprüften Token (48,4 Mio. $), 45 gegen einen unbekannten (11,7 Mio. $), dazu 560 Pools aus zwei geprüften und 333 gegen einen unbekannten Coin. Meteoras eigener Dienst ist abgeschaltet: dort weiter über DexScreener.
+
+**Auch dieser Weg ist blind** für DEXe, die die App nicht kennt (V2, PancakeSwap Infinity, Metric, Calamari …), und auf Uniswap V4 für Pools, in denen nur Hooks Geld halten.
+
+**Regeln, welche Pools ins Verzeichnis kommen** (entschieden, noch nicht gebaut): zwei bekannte Token ab 1.000 $, ohne Bedingung an den Handel; Fonds, Aktie, Metall oder Währung gegen einen unbekannten Token ab 1.000 $ mit etwas Handel (etwa 100 $ am Tag, mindestens 3 Tage alt, Kurs stimmt mit dem anderswo überein); Krypto gegen einen unbekannten nur
+nach `STRANGE` (`scripts/pool-verzeichnis.ts`). Das Geld kommt immer von der Chain, Handel und Alter von DexScreener.
+
+**Als Nächstes** (Programm `scripts/pool-verzeichnis.ts`, dazu `scripts/neue-token.ts`):
+1. Neue Token aus den gefundenen Pools lesen und am Vertrag des Herausgebers erkennen statt bei CoinGecko (spart rund 390 s je Lauf).
+2. Zahlen aller Kandidaten bei DexScreener holen, 30 je Aufruf (rund 17.000 Adressen, 2 bis 4 Minuten); seine Listen je Token bleiben zweite Quelle, auch für Währungen.
+3. Bekannte Token ohne Kurs: Kurs desselben Token auf einer anderen Chain oder aus dem Pool.
+4. Solana mit Zahlen aus Orcas und Raydiums Diensten, unbekannte Token bei Jupiter nachsehen.
+5. Je Chain mitschreiben, wie viele Pools mit Geld es gibt, wie viele in der App stehen und warum der Rest fehlt, samt den Namen unbekannter Token, die nach Fonds, Aktie, Metall oder Währung klingen. Das zeigt die Hilfe im Pool-Finder.
+6. Probelauf mit dem alten Verzeichnis vergleichen; Größe der Datei (heute 822 KB, erwartet um 1,7 MB) und Tempo der App damit messen; `.github/workflows/pool-verzeichnis.yml` mit mehr Speicher (`--max-old-space-size=6000`) und den neuen Pfaden.
+7. Base, Robinhood Chain, BNB Chain, Avalanche, Mantle und Arc mit dem neuen Zählvertrag noch einmal zählen (V4 mit Geld neben dem Kurs).
+
+**Fremdwährungen** sind seit dem 30.12.2026 im Code (`src/currencies.ts`, `src/currency-data.ts`: 283 Verträge in 25 Währungen; Quellen DefiLlama, Superchain-Liste, PancakeSwap, Ondo und von Hand nachgewiesene in `scripts/waehrungen-hand.ts`; Kurse von Chainlink auf der Chain). Neu lesen: `npx tsx scripts/offene-listen.ts <ordner der Listen> <ordner der Zählungen> --schreiben`.
+Keine Rubel-Coins (A7A5 und andere: für Nutzer in der EU durch Sanktionen gesperrt).
+
+**Werkzeuge in diesem Ordner:** `alt-neu.ts` (altes Verzeichnis gegen die Zählung), `arten-zahl.ts` (Pools nach Art der Token), `lebend.ts` (was DexScreener zu fehlenden sagt), `fremd.ts` (wie viele Fragen kosten Pools mit unbekanntem Token), `tiefe-eins.ts` und `v4-fehlt.ts` (ein V4-Pool, zweimal gezählt), `solana-alle.mjs`, `solana-fehlt.ts`, `solana-arten.ts`, `solana-pools-art.ts`
+(Solana), `waehrung-schwankung.ts` (wie stark eine Währung schwankt, aus Chainlinks Runden). `S` ist der Ordner mit den Zählungen.

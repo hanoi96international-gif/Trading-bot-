@@ -31,14 +31,16 @@ aktualisieren.
 
 ## Stand und offene Punkte (30.12.2026, released ist 2.3.2)
 
-### Übergabe (30.12.2026, fünfzigster Stand): hier anfangen
+### Übergabe (30.12.2026, einundfünfzigster Stand): hier anfangen
 
-**Stand:** Auf `main` ist 2.3.2 (versionCode 111). **Auf dem Branch `claude/magical-fermi-924d9i` liegt mehr als auf `main`, dort weiterarbeiten** (`git fetch origin claude/magical-fermi-924d9i`): vier Aufträge vom 30.12.2026, noch nichts davon veröffentlicht.
-Was erledigt ist, was läuft und was auf den Nutzer wartet, steht in `notes/offene-punkte.md`, Teil 0 (A bis D, mit Häkchen): **dort weitermachen.** Reihenfolge, dem Nutzer so angekündigt: Abgleich zwischen den Geräten, Tauschen, Pools.
+**Stand:** Auf `main` ist 2.3.2 (versionCode 111). **Auf dem Branch `claude/magical-fermi-924d9i` liegt mehr als auf `main`, dort weiterarbeiten** (`git fetch origin claude/magical-fermi-924d9i`): Aufträge vom 30.12.2026, noch nichts davon veröffentlicht.
+Was erledigt ist, was läuft und was auf den Nutzer wartet, steht in `notes/offene-punkte.md`, Teil 0 (A bis D, mit Häkchen): **dort weitermachen.** Reihenfolge, dem Nutzer so angekündigt: Pools, Währungen, Aktien, ETFs, Metalle, Körbe (C, D), dann Tauschen (B). Nach jedem fertigen Stück committen und pushen.
 - **A Abgleich** („beide den selben Stand anzeigen“): Code und Unit-Tests fertig (`src/app/wallet-look.ts`, `Engine.compare`), offen sind Ketten-Tests, Bilder, Anleitung. Zwei Regeln daraus: Eine Position verschwindet nur nach **zwei Zeugen** (zwei Knoten oder zwei Blicke im Abstand von 20 Sekunden), nie weil ein Knoten schweigt.
   Und was über das Schließen der App hinweg gelten soll, gehört in den Speicher, nicht in eine Variable: iOS startet die Web-App bei jedem Öffnen neu.
+- **C und D Pools und Token** („Wirklich alles !“, „Wir verlassen uns zu sehr auf coingecko“): Alle Pools lassen sich aus dem Speicher der Position-Manager lesen (`scripts/pool-scan/`); rund 1.830 von 4.315 fehlten im Verzeichnis, auf Solana 2.359 von 2.779 mit Fonds, Aktie oder Metall. Zahlen, Regeln und Schritte: `notes/pool-suche/README.md`, letzter Abschnitt.
+  Wer die Token ausgibt und woran man die echten erkennt: `notes/herausgeber/README.md`. Als Nächstes `scripts/herausgeber.ts`, dann der Umbau von `scripts/neue-token.ts` und `scripts/pool-verzeichnis.ts`.
+- **Währungen (im Code seit 6968b00):** Was ein Dollar ist, fragt nur `isDollarAt` (`fund-tokens.ts`), welche Währung ein Coin hat, nur `currencyAt` (`currencies.ts`), beides nach der Adresse, nie nach dem Symbol. `src/currency-data.ts` ist erzeugt (`scripts/offene-listen.ts`), Nachweise von Hand in `scripts/waehrungen-hand.ts`. Keine Rubel-Coins (Sanktionen).
 - **B Tauschen** („müssen auch die Alternativen ausgewählt werden können / … Probleme beim swap mit hooks oder v4 Pools“): gemessen und geplant in `notes/tausch/README.md`, im Code der App noch nichts geändert.
-- **C und D Pools** („Es fehlen so viele Pools … CHF, gbp, ausd“, „Wir verlassen uns zu sehr auf coingecko“): Alle Pools lassen sich aus dem Speicher der Position-Manager lesen (`scripts/pool-scan/`, Zahlen und Schritte in `notes/pool-suche/README.md`, letzter Abschnitt).
 - **Code für einen einzelnen `eth_call` an eine fremde Adresse legen** (Überschreiben des Zustands) nimmt jeder Knoten der App an, auf allen 14 Chains; `eth_simulateV1` fehlt auf Avalanche, X Layer, HyperEVM und Arc (`scripts/rehearsal/knoten.ts`).
 - **Volle Läufe der Listen-Skripte** (`token-liste.mjs`, `rwa-katalog.mjs`) ergänzen seit dem 27.12.2026 nur noch. Vorher hätte einer 100 Token und 12 Fonds gestrichen, bloß weil an dem Tag kein Pool gemeldet war. Nach jedem Lauf alt gegen neu vergleichen.
 - **Eine leere Antwort von DexScreener heißt nicht „kein Pool“:** Es streicht Pools ohne Handel nach ein bis zwei Tagen und kennt X Layer nicht. Pools eines Token deshalb über `factoryPools` und `PoolPurse` (`src/pool-factories.ts`) lesen.
