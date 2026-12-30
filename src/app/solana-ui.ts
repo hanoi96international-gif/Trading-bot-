@@ -300,6 +300,21 @@ function costBox(usdIn: number | undefined, usdOut: number | undefined): HTMLEle
   return h('p', { class: `solana-cost${share >= 1 ? ' high' : ''}` }, text);
 }
 
+/** What a swap costs, how thin its pool is for the amount, and that nobody can tell where a price is missing. */
+function worthNotes(plan: SolanaSwapPlan): (HTMLElement | null)[] {
+  const { usdIn, usdOut } = planWorth(plan);
+  const impact = plan.quotes[0]!.priceImpactPct;
+  return [
+    costBox(usdIn, usdOut),
+    impact !== undefined && impact > 1
+      ? h('p', { class: 'small warning' }, `Preiswirkung ${impact.toLocaleString('de-DE', { maximumFractionDigits: 2 })} %: der Pool ist für diesen Betrag dünn.`)
+      : null,
+    usdIn === undefined || usdOut === undefined
+      ? h('p', { class: 'small warning' }, `Den Dollarkurs von ${usdOut === undefined ? plan.output.symbol : plan.input.symbol} kennt die App nicht: Ob das Angebot gut ist, kann sie nicht prüfen. Vergleich es vorher mit dem Kurs auf einer anderen Seite.`)
+      : null,
+  ];
+}
+
 export class SolanaView {
   /** Goes up with every change, part of the page's signature. */
   version = 0;
@@ -1610,19 +1625,15 @@ export class SolanaView {
     if (!plan) return null;
     const best = plan.quotes[0];
     const out = plan.output;
-    const { usdIn, usdOut } = planWorth(plan);
     const choice = this.choices().find((entry) => entry.mint === out.mint);
     return h(
       'div',
       { class: 'solana-plan' },
       h('p', { class: 'small muted' }, `Mindestens ${units(best.minOut, out.decimals, out.uiMultiplier)} ${out.symbol} · bester Weg: ${SOURCE_NAMES[best.source]}${best.route ? ` (${best.route})` : ''}`),
-      costBox(usdIn, usdOut),
+      ...worthNotes(plan),
       this.taxNote(plan),
       best.source === 'traders'
         ? h('div', {}, this.hooks.proven?.note('traders') ?? null, h('p', { class: 'small muted' }, 'Fester Preis eines Händlers, gilt etwa eine Minute; beim Tauschen holt die App ihn frisch und prüft ihn. Der Händler zahlt die Gebühr des Netzes.'))
-        : null,
-      best.priceImpactPct !== undefined && best.priceImpactPct > 1
-        ? h('p', { class: 'small warning' }, `Preiswirkung ${best.priceImpactPct.toLocaleString('de-DE', { maximumFractionDigits: 2 })} %: der Pool ist für diesen Betrag dünn.`)
         : null,
       choice?.verified === false ? h('p', { class: 'small warning' }, 'Jupiter hat diesen Token nicht geprüft. Es gibt viele Fälschungen mit echten Namen: Adresse prüfen.') : null,
       h(
@@ -1664,7 +1675,7 @@ export class SolanaView {
       [
         h('p', {}, `${units(plan.input.amount, plan.input.decimals, plan.input.uiMultiplier)} ${plan.input.symbol}${plan.input.usd !== undefined ? ` (≈ ${money(plan.input.usd)})` : ''}`),
         h('p', {}, '→ ', h('strong', {}, `${units(best.outAmount, out.decimals, out.uiMultiplier)} ${out.symbol}`), ` (mindestens ${units(best.minOut, out.decimals, out.uiMultiplier)})`),
-        costBox(planWorth(plan).usdIn, planWorth(plan).usdOut),
+        ...worthNotes(plan),
         this.taxNote(plan),
         h(
           'p',

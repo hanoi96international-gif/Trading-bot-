@@ -7295,6 +7295,7 @@ export class BotRunner {
     // (a trader's offer brings the market's value of both sides: a token without a pool has only an old price)
     const got = shownAmount(best.outAmount, tokenOut);
     this.checkLoss(shownAmount(amount, tokenIn), got, slippagePercent, best.usd ? best.usd.in / shownAmount(amount, tokenIn) : usdIn, best.usd ? best.usd.out / got : usdOut);
+    if (!best.usd && (usdIn === undefined || usdOut === undefined)) this.checkImpact((best.priceImpactPct ?? 0) / 100, slippagePercent);
     return {
       amountIn: amount,
       quoteOut: best.outAmount,
@@ -7341,7 +7342,8 @@ export class BotRunner {
     if (chainId === SOLANA_RELAY_ID) {
       const [plan, { transferFeeBps }] = await Promise.all([this.solana().probe(tokenIn, tokenOut, raw, slippagePercent), this.solana().token(tokenOut)]);
       const best = plan.quotes[0]!;
-      return { ...(await known(shownAmount(best.outAmount, outMeta), best.usd)), gasTooHigh: false, way: `${SOURCE_NAMES[best.source]}${best.route ? ` (${best.route})` : ''}`, ...(transferFeeBps ? { transferFeeBps } : {}), note: 'Dazu kommt auf Solana weniger als 1 Cent Gebühr, beim ersten Kauf eines Tokens einmal etwa 0,002 SOL Pfand für sein Konto.' };
+      const impact = best.usd || (usdIn !== undefined && usdOut !== undefined) || best.priceImpactPct === undefined ? {} : { impact: best.priceImpactPct / 100 };
+      return { ...(await known(shownAmount(best.outAmount, outMeta), best.usd)), ...impact, gasTooHigh: false, way: `${SOURCE_NAMES[best.source]}${best.route ? ` (${best.route})` : ''}`, ...(transferFeeBps ? { transferFeeBps } : {}), note: 'Dazu kommt auf Solana weniger als 1 Cent Gebühr, beim ersten Kauf eines Tokens einmal etwa 0,002 SOL Pfand für sein Konto.' };
     }
     const plan = await this.hooks.trader.prepareSwap({
       chainId,
@@ -7402,13 +7404,17 @@ export class BotRunner {
       throw error instanceof TradeError ? new BotError(error.message) : error;
     }
     this.checkLoss(toNumber(plan.amountIn, plan.tokenIn.decimals), toNumber(plan.quoteOut, plan.tokenOut.decimals), slippagePercent, usdIn, usdOut);
-    // without a price: what the size of the amount costs
-    if ((plan.impact ?? 0) > maxLossPercent(slippagePercent) / 100) {
-      throw new BotError(
-        `Der Tausch brächte ${percentText(Math.round(plan.impact! * 1000) / 10)} weniger, als es für einen kleinen Betrag gäbe (erlaubt sind ${percentText(maxLossPercent(slippagePercent))}). Der Bot tauscht nicht.`,
-      );
-    }
+    this.checkImpact(plan.impact ?? 0, slippagePercent);
     return plan;
+  }
+
+  /** Where a price is missing: refuses a swap that is too large for its pools (the share it brings less than a small one). */
+  private checkImpact(impact: number, slippagePercent: number): void {
+    const maxLoss = maxLossPercent(slippagePercent);
+    if (impact * 100 <= maxLoss) return;
+    throw new BotError(
+      `Der Tausch brächte ${percentText(Math.round(impact * 1000) / 10)} weniger, als es für einen kleinen Betrag gäbe (erlaubt sind ${percentText(maxLoss)}). Der Bot tauscht nicht.`,
+    );
   }
 
   /** Refuses a swap that loses clearly more value than the slippage allows (whole tokens, dollars per token). */

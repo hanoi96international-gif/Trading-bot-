@@ -44,11 +44,14 @@ Oben auf der Übersicht steht die **Wallet** wie in einer Wallet-App:
   KyberSwap, richtige Token und Betrag, diese Wallet als Empfänger, keine Gebühr an Dritte, Mindestbetrag nicht
   kleiner als angezeigt. Freigegeben wird nur der getauschte Betrag. Gibt der Tausch weniger als das Minimum,
   bricht die Chain ihn ab. KyberSwap gibt es auf Ethereum, OP Mainnet, BNB Chain, Unichain, Polygon, Base, Arbitrum
-  und Avalanche; sonst und ohne Antwort tauscht die App direkt im Pool. **Ab 1.17.0** tauscht sie dort, wo es keinen
-  Aggregator gibt (Robinhood Chain), auch in **zwei Schritten** über WETH oder einen Stablecoin, z. B. ETH → USDG →
+  und Avalanche, **ab 2.3.2** auch auf Robinhood Chain, HyperEVM, Ink und Arc (**Velora** auf denselben Chains außer Ink
+  und Arc); sonst und ohne Antwort tauscht die App direkt im Pool. **Ab 1.17.0** tauscht sie, wo es keinen
+  Aggregator gibt oder er noch neu ist (Robinhood Chain), auch in **zwei Schritten** über WETH oder einen Stablecoin, z. B. ETH → USDG →
   NVDA, jeweils im besten Pool von Aero, Uniswap V3 oder V4. Das sind zwei Transaktionen. Der zweite Schritt geht
   nur raus, wenn er das bestätigte Minimum noch bringt; sonst bleibt der Zwischen-Token im Wallet, und die App sagt
-  es.
+  es. **Ab 2.3.2** prüft die App auch einen Tausch, dessen Dollarkurs sie nicht kennt: Sie rechnet ihn zusätzlich mit einem
+  Hundertstel des Betrags. Bekäme der kleine Betrag einen deutlich besseren Kurs, warnt sie (für so viel ist zu wenig
+  Liquidität da). Dass sie den Kurs nicht kennt, steht dann ebenfalls dabei: Vergleich ihn vorher auf einer anderen Seite.
 - **Logos** (ab 1.7.1): Token (ETH, USDC, USDT, DAI, EURC, cbBTC, WBTC, AERO, CAKE, UNI, OP, ARB, XRP und weitere),
   Chains (Base, Ethereum, Arbitrum, OP Mainnet, Ink, Robinhood Chain, Arc und die übrigen Chains des Pool-Finders) und
   DEXe (Aero, Uniswap, PancakeSwap …) stehen in der Wallet (mit kleinem Chain-Logo am Token), bei den Positionen, im

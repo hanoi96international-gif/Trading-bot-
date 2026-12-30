@@ -1534,6 +1534,15 @@ test('bot runner: never the rest a position keeps in the wallet, and never a swa
   assert.equal(lossy.sent.length, 0);
   assert.equal(state.failures, 1);
   assert.match(state.lastError!, /weniger Wert.*Der Bot tauscht nicht/);
+  // no price of the token, but the amount is too large for its pools: refused after a tap as well
+  const thin = makeWorld([dca()]);
+  const { prepareSwap } = thin.hooksTrader;
+  thin.hooksTrader.prepareSwap = async (request) => ({ ...(await prepareSwap(request)), usdOut: undefined, impact: 0.915 });
+  await thin.runner.run();
+  assert.equal(thin.sent.length, 0);
+  assert.match(thin.runner.state('bot-dca-1').lastError!, /brächte 91,5\s% weniger, als es für einen kleinen Betrag gäbe \(erlaubt sind 2\s%\)\. Der Bot tauscht nicht/);
+  thin.hooksTrader.prepareSwap = async (request) => ({ ...(await prepareSwap(request)), usdOut: undefined, impact: 0.01 });
+  assert.equal((await thin.runner.probeBuy('8453', USDC, WETH, '50', 0.5)).impact, 0.01);
 });
 
 test('bot runner: five failures in a row switch a bot off and say so', async () => {

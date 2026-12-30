@@ -63,8 +63,8 @@ meisten handelt). Du musst ihn vorher nicht besitzen. Mehr unter „Bots“ → 
 - **Nur echte Pools zählen.** Gegen viele Aktien-Token werden Meme-Coins gehandelt, und in manchen Pools liegt fast nichts
   von der Aktie selbst. Ein Pool zählt deshalb nur gegen einen Token, den die App kennt, und höchstens mit dem Zehnfachen
   dessen, was vom Aktien-Token darin liegt. Beispiel vom 22.12.2026: Der größte Pool von AMC (Robinhood Chain) war einer
-  gegen einen Meme-Coin; gezählt werden die 104 Tsd. $ gegen USDG. Auf Chains ohne Aggregator (Robinhood Chain, HyperEVM,
-  Mantle, Ink) zählen nur Pools, in denen die App selbst tauschen kann.
+  gegen einen Meme-Coin; gezählt werden die 104 Tsd. $ gegen USDG. Auf den jüngeren Chains (Robinhood Chain,
+  HyperEVM, Mantle, Ink) zählen nur Pools, in denen die App selbst tauschen kann.
 - **Bestände auf Base direkt von der Chain:** Was in den Pools auf Base liegt, liest die App aus deren Verträgen, denn
   DexScreener verzählt sich dort oft (Beispiel ADBEc am 22.12.2026: 939 $ laut DexScreener, 210 Tsd. $ im Pool). Antwortet
   Base nicht, gelten die Zahlen von DexScreener.
