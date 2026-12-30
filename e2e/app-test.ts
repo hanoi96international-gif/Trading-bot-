@@ -7650,11 +7650,28 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   assert.equal(JSON.parse((await storage()).einstellungen!).botsHalted, true, 'Not-Aus gespeichert');
   await shot('36-bots-not-aus');
   assert.ok(await (await openBot(dca.id)).getByRole('button', { name: 'Jetzt prüfen' }).isDisabled(), '„Jetzt prüfen“ gesperrt');
+  assert.match(await botPage(dca.id).locator('.bots-standing').innerText(), /Der Not-Aus ist an: Kein Bot handelt/, 'der Not-Aus steht auch auf der Seite des Bots');
   await gotoTab('Bots');
   await status.locator('label.switch').click();
   await until('wieder an', async () => /\d+ Bots an/.test(await status.innerText()), 10);
   assert.equal(await authCount('Bots wieder einschalten'), 1, 'Einschalten mit Fingerabdruck/PIN');
   assert.equal(JSON.parse((await storage()).einstellungen!).botsHalted, false);
+  // the background off: every bot says so on its own page (found on the virtual phone on 30.12.2026: "Startet beim nächsten Durchlauf", and none came)
+  {
+    assert.equal(await (await openBot(dca.id)).locator('.bots-standing').count(), 0, 'solange alles läuft, steht dort nichts');
+    await gotoTab('Übersicht');
+    await page.locator('.home-account').click();
+    await page.locator('.dialog label.switch', { hasText: 'Bot im Hintergrund' }).click();
+    await until('Bot aus', async () => !(await page.evaluate(() => (window as any).__bot.enabled)), 10);
+    await page.locator('.dialog').getByRole('button', { name: 'Schließen' }).click();
+    const off = (await openBot(dca.id)).locator('.bots-standing');
+    assert.match(await off.innerText(), /laufen zusammen mit dem Bot im Hintergrund, und der ist aus/);
+    await shot('36b-bot-hintergrund-aus');
+    await off.getByRole('button', { name: 'Hintergrund einschalten' }).click();
+    await until('Bot wieder an', async () => Boolean(await page.evaluate(() => (window as any).__bot.enabled)), 10);
+    await off.waitFor({ state: 'detached' });
+    await gotoTab('Bots');
+  }
   // orders that are done and a protection that has acted do not count as on, and their cards are short
   const done = (await Promise.all((await savedBots()).map(async (bot) => (await botState(bot.id)).done))).filter(Boolean).length;
   assert.ok(done >= 4, `${done} erledigt`);
@@ -7699,6 +7716,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
   await gotoTab('Bots');
   await page.evaluate(() => window.scrollTo(0, 0));
   await shot('37-bots');
+  ok('Hintergrund aus oder Not-Aus: steht auf der Liste und auf der Seite jedes Bots, einschalten geht dort');
   ok('Not-Aus: ein Schalter hält alle Bots an („Jetzt prüfen“ gesperrt), wieder an nur mit Fingerabdruck/PIN; Liste nach echtem Geld getrennt, Modus auf der Seite des Bots');
 }
 

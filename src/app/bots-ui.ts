@@ -541,12 +541,23 @@ export class BotsView {
 
   // ---------------------------------------------------------------- status and emergency stop
 
+  /** Why no bot runs at all, on the list and on the page of every bot: it said "Startet beim nächsten Durchlauf", and none came. */
+  private standing(): HTMLElement | null {
+    if (this.hooks.runner.halted) return h('div', { class: 'alert warn bots-standing' }, 'Der Not-Aus ist an: Kein Bot handelt, auch dieser nicht. Du schaltest ihn auf der Liste der Bots wieder aus.');
+    if (this.hooks.backgroundOn()) return null;
+    return h(
+      'div',
+      { class: 'alert warn bots-standing' },
+      'Die Bots laufen zusammen mit dem Bot im Hintergrund, und der ist aus.',
+      h('div', { class: 'actions' }, h('button', { type: 'button', class: 'small-button', onclick: () => this.hooks.setBackground(true) }, 'Hintergrund einschalten')),
+    );
+  }
+
   private statusCard(): HTMLElement {
     const runner = this.hooks.runner;
     const bots = runner.list();
     const on = bots.filter((bot) => bot.enabled && !runner.state(bot.id).done);
     const halted = runner.halted;
-    const background = this.hooks.backgroundOn();
     const today = bots.reduce(
       (sum, bot) => {
         const state = runner.state(bot.id);
@@ -589,14 +600,7 @@ export class BotsView {
         h('span', { class: 'slider' }),
       ),
       h('p', { class: 'small muted' }, halted ? 'Einschalten geht nur mit Fingerabdruck oder PIN.' : 'Ausschalten = Not-Aus: Sofort handelt kein Bot mehr.'),
-      !background && on.length && !halted
-        ? h(
-            'div',
-            { class: 'alert warn' },
-            'Die Bots laufen zusammen mit dem Bot im Hintergrund, und der ist aus.',
-            h('div', { class: 'actions' }, h('button', { type: 'button', class: 'small-button', onclick: () => this.hooks.setBackground(true) }, 'Hintergrund einschalten')),
-          )
-        : null,
+      on.length && !halted ? this.standing() : null,
     );
   }
 
@@ -669,7 +673,9 @@ export class BotsView {
     const title = bot.kind === 'order' ? ORDER_TYPE_NAMES[bot.type] : BOT_KIND_NAMES[bot.kind];
     const chains = bot.kind === 'gas' || bot.kind === 'harvest' || bot.kind === 'portfolio' ? bot.chains : [bot.chainId];
     const now = Date.now();
-    const standText = state.note ?? (state.done ? 'Erledigt.' : bot.enabled ? 'Startet beim nächsten Durchlauf.' : 'Aus.');
+    // (nothing runs while the emergency stop is on or the background is off: that stands on the page of the bot, too)
+    const standing = bot.enabled && !state.done ? this.standing() : null;
+    const standText = state.note ?? (state.done ? 'Erledigt.' : !bot.enabled ? 'Aus.' : standing ? 'Noch nicht gestartet.' : 'Startet beim nächsten Durchlauf.');
     const stand = h(
       'div',
       { class: `bots-note${state.done ? ' done' : state.note ? '' : ' muted'}` },
@@ -704,6 +710,7 @@ export class BotsView {
         isAlarmBot(bot) ? h('span', { class: 'badge' }, 'Nur Meldung') : null,
         ...chains.map((chainId) => h('span', { class: 'bots-chain' }, inlineLogo(chainLogoUrl(chainId)), chainLabel(chainId))),
       ),
+      standing,
       stand,
       holds
         ? h(
