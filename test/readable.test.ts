@@ -27,6 +27,15 @@ test('readable: codes of servers and the phone in words', () => {
   for (const text of ['https://hc-ping.com/…', 'Seite nur mit http', 'WETH/USDC 0,05 %']) assert.equal(readable(text), text);
 });
 
+test('readable: an error in brackets brings no full stop of its own', () => {
+  for (const [from, to] of [
+    ['Die Einstellungen waren nicht lesbar (Unbekanntes Format der Einstellungen.). Die App startet neu.', 'Die Einstellungen waren nicht lesbar (Unbekanntes Format der Einstellungen). Die App startet neu.'],
+    ['Der Kauf ging nicht (Jupiter kennt keinen Weg.): Ich warte.', 'Der Kauf ging nicht (Jupiter kennt keinen Weg): Ich warte.'],
+    ['Nicht lesbar (RPC a.example antwortet mit HTTP 503.).', 'Nicht lesbar (RPC a.example ist gerade gestört (Fehler 503)).'],
+  ] as const) assert.equal(readable(from), to);
+  for (const text of ['Aktien, Fonds (usw.).', 'Selten (z. B.).', 'Gekauft (am 30.12.).', 'Kein Kurs. (Später noch einmal.)']) assert.equal(readable(text), text);
+});
+
 test('readable: an answer that came and says nothing is no refusal', () => {
   assert.equal(readable('Raydium: HTTP 200'), 'Raydium: unlesbare Antwort');
   assert.equal(readable('Relay antwortet mit HTTP 200'), 'Relay antwortet unlesbar');

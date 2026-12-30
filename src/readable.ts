@@ -34,8 +34,16 @@ export function reasonOf(name: string, reason: string): string {
 const ENGINE =
   /(?:(?:Type|Syntax|Range|Reference)Error: )?(?:Cannot (?:read|set) propert(?:y|ies) (?:of|'[^']*' of) (?:null|undefined)(?: \([^)]*\))?|(?:null|undefined) is not an object(?: \([^)]*\))?|[\w.$]+ is not (?:a function|iterable|a constructor|defined)|Unexpected (?:token|end of|identifier|string|number)[^.]*?(?:JSON(?: input| at position \d+)?)|JSON Parse error: [^.]*|Cannot (?:convert|destructure|mix)[^.]*|Invalid array length)/g;
 
+/** Short forms that keep their full stop before a bracket: "(usw.).", "(z. B.).", "(am 30.12.).". */
+const SHORT_FORM = /(?:^|[^\p{L}])(?:usw|etc|bzw|Nr|Mio|Mrd|Tsd|Std|Min|Sek|Jh|ca|inkl|exkl|evtl|ggf|mind|max|\p{L}|\d+)$/u;
+
 /** A text for the user without "HTTP 503" and the like. */
 export function readable(text: string): string {
+  // An error is a sentence of its own, and it often stands in brackets within another one: "(… nicht lesbar.). Die App …".
+  return worded(text).replace(/\.\)(?=[.:,;])/g, (stop, at: number, whole: string) => (SHORT_FORM.test(whole.slice(0, at)) ? stop : ')'));
+}
+
+function worded(text: string): string {
   // (what ethers hangs on its messages: " (request=null, info={ … }, code=SERVER_ERROR, version=6.17.0)")
   text = text.replace(/ \([a-zA-Z]+=[^]*?\bversion=\d+\.\d+\.\d+\)/g, '');
   // (a mistake of the app over an answer it did not expect: the words of the engine help nobody)
