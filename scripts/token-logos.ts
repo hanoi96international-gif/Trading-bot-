@@ -65,6 +65,12 @@ async function each<T>(list: readonly T[], workers: number, work: (item: T) => P
   }));
 }
 
+// a source this machine cannot reach has none of the pictures, it seems: 974 tokens "without a logo" on 30.12.2026
+const WETH = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
+for (const source of new URLSearchParams(remoteTokenLogoUrl('1', WETH)!.split('?')[1]).getAll('src')) {
+  if (!(await picture(source))) throw new Error(`${new URL(source).host} zeigt nicht einmal das Logo von WETH: nicht erreichbar, nichts geschrieben`);
+}
+
 const wanted = [...tokens.values()].filter(({ tvl }) => tvl >= MIN_TVL);
 const missing: Token[] = [];
 await each(wanted, 24, async (token) => {

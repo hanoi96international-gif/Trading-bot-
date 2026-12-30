@@ -9,6 +9,9 @@
   Einzahlen, mit dem Anfang und Ende seiner Adresse. Vergleiche sie, bevor du einzahlst.
 - **Nachahmer auf den anderen Chains:** Dasselbe steht jetzt an Pools, deren Token wie ein bekannter Coin heißt, aber in keiner Liste der App vorkommt („USDC steht in keiner Token-Liste der App“). Am 30.12.2026 traf das 13 Pools, darunter
   einen „USDC“ auf Ethereum und zwei „USDT“ auf Base, die nichts wert sind. Bei einem unbekannten, aber echten Token (etwa einer neuen Brücke) kommt der Hinweis auch: Dann hilft der Vergleich der Adresse mit der Seite des Coins.
+- **Kein falsches Logo:** Solche Token tragen nicht mehr das Logo des echten Coins, sondern ein Fragezeichen oder ihr eigenes Bild, auch in Wallet und Tausch.
+- **Kauf eines unbekannten Token per Adresse:** Vor dem Tausch steht jetzt da, dass ihn keine Liste der App kennt, mit seiner Adresse und dem, was der Prüfdienst GoPlus findet. Lässt er sich laut GoPlus nicht wieder verkaufen, kauft die App
+  ihn nicht. Bisher stand das nur beim Anlegen einer Position.
 - **Keine erfundene APR mehr:** Liegt am Kurs eines Pools gerade kein Geld, stand auf der Karte für jede Range dieselbe riesige Zahl. Jetzt steht dort „gerade keine Liquidität am Kurs, deshalb keine APR“.
 - **Gleiche APR in Liste und Karte,** und die Gebühr ist die, die der Pool selbst nennt (auch winzige, etwa 0,0005 %).
 - **Kein Pool mit erfundenen Milliarden** mehr oben, wenn du nach TVL sortierst.

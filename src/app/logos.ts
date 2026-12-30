@@ -5,6 +5,7 @@
 // itself still loads nothing from the internet. Without any logo a token gets a round sign with its first letter.
 import { getAddress } from 'ethers';
 import { HYPERCORE_ID, SOLANA_RELAY_ID, chainInfo } from '../chains.ts';
+import { NO_LOGO, isStranger } from '../fund-tokens.ts';
 import { listedToken } from '../token-list.ts';
 import { h } from './dom.ts';
 import { CHAIN_EXTRA_LOGOS, DEX_EXTRA_LOGOS, PROTOCOL_LOGOS } from './dex-logo-data.ts';
@@ -226,33 +227,40 @@ export function logoMark(name: string, kind?: string): HTMLElement {
   return mark;
 }
 
-/** The round sign with the token's mark or first letter (also shown while its logo loads, and if it has none). */
-function initial(avatar: HTMLElement, symbol: string): void {
-  const mark = TOKEN_MARKS[symbol.toUpperCase()];
+/** The round sign with the token's mark or first letter (also shown while its logo loads, and if it has none); "?" for one that only bears a known name. */
+function initial(avatar: HTMLElement, symbol: string, stranger = false): void {
+  const mark = stranger ? '?' : TOKEN_MARKS[symbol.toUpperCase()];
   avatar.setAttribute('data-initial', mark ?? symbol.replace(/^(W|cb)(?=[A-Z])/, '').slice(0, 1).toUpperCase());
   if (mark) avatar.classList.add('token-mark');
   avatar.style.background = tokenColor(symbol);
 }
 
 /**
- * Round sign of a token: its logo (bundled, else by its address on the chain), else its usual mark (Ξ, $, ₿ …) or
- * first letter; with the chain's logo small. A tokenized stock, fund or metal of the token list (src/token-list.ts)
- * shows its own logo first. `share` says that the symbol is the ticker of a share or fund: such a ticker may be a
- * coin's symbol as well ("ANT", "NOW", "NEAR"), whose bundled logo it must not get.
+ * The picture of a token: bundled, else by its address on the chain. A tokenized stock, fund or metal of the token list
+ * (src/token-list.ts) shows its own logo first. `share` says that the symbol is the ticker of a share or fund: such a
+ * ticker may be a coin's symbol as well ("ANT", "NOW", "NEAR"), whose bundled logo it must not get. Nor must a token
+ * that borrows the name of a big coin (`stranger`; `isStranger`, NO_LOGO): in the pool list a worthless "USDC" looked
+ * like the real one.
  */
-export function tokenAvatar(symbol: string, chainId?: string, address?: string, logoUrl?: string, chainBadge = true, share = false): HTMLElement {
+export function tokenPicture(symbol: string, chainId?: string, address?: string, logoUrl?: string, share = false): { url?: string; stranger: boolean } {
   const listed = listedToken(chainId, address);
   const asset = listed?.logoUrl && listed.kind !== 'crypto' && listed.kind !== 'stable' ? remoteLogoUrl(listed.logoUrl) : undefined;
-  const bundled = share || listed?.kind === 'stock' || listed?.kind === 'fund' ? undefined : tokenLogoUrl(symbol, chainId, address);
-  const url = asset ?? bundled ?? remoteLogoUrl(logoUrl ?? listed?.logoUrl) ?? remoteTokenLogoUrl(chainId, address);
+  const stranger = logoUrl === NO_LOGO || isStranger(chainId, address, symbol);
+  const bundled = stranger || share || listed?.kind === 'stock' || listed?.kind === 'fund' ? undefined : tokenLogoUrl(symbol, chainId, address);
+  return { url: asset ?? bundled ?? remoteLogoUrl(logoUrl ?? listed?.logoUrl) ?? remoteTokenLogoUrl(chainId, address), stranger };
+}
+
+/** Round sign of a token: its picture, else its usual mark (Ξ, $, ₿ …) or first letter; with the chain's logo small. */
+export function tokenAvatar(symbol: string, chainId?: string, address?: string, logoUrl?: string, chainBadge = true, share = false): HTMLElement {
+  const { url, stranger } = tokenPicture(symbol, chainId, address, logoUrl, share);
   const avatar = h('span', { class: `token-avatar${url ? ' has-logo' : ''}`, 'aria-hidden': 'true' });
   if (url) {
     const remote = isServiceLogo(url);
     // a logo that has to be fetched shows the letter until it is there (and stays so if there is none)
-    if (remote) initial(avatar, symbol);
+    if (remote) initial(avatar, symbol, stranger);
     const logo = img(url, 'token-logo', () => {
       avatar.classList.remove('has-logo');
-      if (!remote) initial(avatar, symbol);
+      if (!remote) initial(avatar, symbol, stranger);
     });
     if (remote) {
       logo.addEventListener('load', () => {
@@ -262,7 +270,7 @@ export function tokenAvatar(symbol: string, chainId?: string, address?: string, 
     }
     avatar.appendChild(logo);
   } else {
-    initial(avatar, symbol);
+    initial(avatar, symbol, stranger);
   }
   const chain = chainId && chainBadge ? chainLogoUrl(chainId) : undefined;
   if (chain) avatar.appendChild(img(chain, 'chain-badge'));

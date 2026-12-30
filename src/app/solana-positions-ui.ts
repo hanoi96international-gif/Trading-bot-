@@ -379,7 +379,7 @@ export class SolanaPositionsView {
 
   private logos(view: SolanaPositionView, size: 'small' | 'normal' = 'normal', chain = false): HTMLElement {
     const { tokenA, tokenB } = view;
-    return pairLogos([tokenA.symbol, tokenB.symbol], size, undefined, undefined, [tokenA.logoUrl, tokenB.logoUrl], chain ? 'solana' : undefined);
+    return pairLogos([tokenA.symbol, tokenB.symbol], size, undefined, undefined, [tokenA, tokenB].map((token) => this.hooks.positions.logoOf(token.mint) ?? token.logoUrl), chain ? 'solana' : undefined);
   }
 
   /** The logos at the head of a position; before it is read (after a start of the app) as last known. */

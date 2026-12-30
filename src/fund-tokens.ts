@@ -59,7 +59,18 @@ const FAMOUS = new Set(
   'ETH WETH BTC WBTC CBBTC BTCB BNB WBNB SOL WSOL XRP DOGE ADA AVAX WAVAX HYPE WHYPE TRX TON LTC BCH DOT ZEC SHIB PEPE LINK UNI AAVE POL MATIC XMR XAUT PAXG'.split(' '),
 );
 /** A symbol as the lists write it: no difference between USD₮0, USDt0 and USDT0. */
-const plainSymbol = (symbol: string): string => symbol.replaceAll('₮', 'T').toUpperCase();
+const plainSymbol = (symbol: string): string => symbol.trim().replaceAll('₮', 'T').toUpperCase();
+/** The name of a big coin or of a dollar everybody knows. */
+export const famousName = (symbol: string): boolean => FAMOUS.has(plainSymbol(symbol)) || isStableSymbol(plainSymbol(symbol));
+
+/** Given as a token's logo: it only bears the name of a known coin, so it gets neither that coin's picture nor its own (often the same). */
+export const NO_LOGO = 'none';
+
+/** A token on a chain of the app that has such a name but is in no list of the app: it gets no logo of the coin either. */
+export function isStranger(chainId: string | undefined, address: string | undefined, symbol: string): boolean {
+  if (!chainId || !address || !/^0x[0-9a-fA-F]{40}$/.test(address) || !famousName(symbol) || !listedTokens(chainId).length) return false;
+  return !/^0xe{40}$/i.test(address) && !trustedToken(chainId, address);
+}
 
 /**
  * Which tokens of a pool on an EVM chain carry a famous name but are in no list of the app (their places in `names`):
@@ -80,7 +91,7 @@ export function strangers(chainId: string, tokens: readonly string[], names: rea
     }
   }
   for (const { index } of known) left.delete(left.has(index) ? index : [...left][0]!);
-  return [...left].filter((place) => FAMOUS.has(plainSymbol(names[place]!)) || isStableSymbol(names[place]!));
+  return [...left].filter((place) => famousName(names[place]!));
 }
 
 const chainName = (chainId: string): string => CHAINS.find((chain) => chain.id === chainId)?.name ?? '';

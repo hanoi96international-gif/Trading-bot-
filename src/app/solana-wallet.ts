@@ -45,6 +45,8 @@ import {
   unsignedTransaction,
   writableAccounts,
 } from '../solana/tx.ts';
+import { rwaTokenOnSolana } from '../rwa.ts';
+import { solanaStock } from '../stock-tokens.ts';
 import type { Requester } from './relay.ts';
 
 export const JUPITER_API = 'https://lite-api.jup.ag';
@@ -96,7 +98,8 @@ export interface SolanaHolding {
   program?: string;
   /** Token accounts, the fullest first. */
   accounts: { address: string; amount: bigint }[];
-  verified: boolean;
+  /** Checked by Jupiter or in the app's catalog of funds; undefined: Jupiter has not answered yet. */
+  verified?: boolean;
 }
 
 export interface SolanaBalances {
@@ -287,8 +290,12 @@ export class SolanaTokens {
     return this.cache.get(mint)?.info ?? undefined;
   }
 
-  /** Jupiter has answered for this mint and not checked it, or does not know it (fakes); undefined while nothing is known. */
+  /**
+   * Jupiter has answered for this mint and not checked it, or does not know it (fakes); undefined while nothing is known.
+   * Funds and stocks of the app's own catalog are none of them.
+   */
   unchecked(mint: string): boolean | undefined {
+    if (rwaTokenOnSolana(mint) || solanaStock(mint)) return false;
     const entry = this.cache.get(mint);
     return entry && !entry.info?.verified;
   }
@@ -462,7 +469,6 @@ export class SolanaWallet {
           uiAmount: ui,
           program: account.program,
           accounts: [{ address: account.account, amount: account.amount }],
-          verified: false,
         });
       }
     }
@@ -496,11 +502,13 @@ export class SolanaWallet {
     for (const holding of tokens) {
       holding.accounts.sort((a, b) => (a.amount === b.amount ? 0 : a.amount > b.amount ? -1 : 1));
       const info = infos.get(holding.mint);
+      const unchecked = this.tokens.unchecked(holding.mint);
+      // (no answer is no verdict)
+      if (unchecked !== undefined) holding.verified = !unchecked;
       if (!info) continue;
       holding.symbol = info.symbol;
       holding.name = info.name;
       holding.logoUrl = info.logoUrl;
-      holding.verified = info.verified;
       price(holding, info);
     }
     tokens.sort((a, b) => (b.usd ?? 0) - (a.usd ?? 0) || a.symbol.localeCompare(b.symbol));

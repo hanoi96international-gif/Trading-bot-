@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { TOKEN_2022_PROGRAM, TOKEN_PROGRAM, USDC_MINT, WSOL_MINT } from '../src/solana/programs.ts';
 import { uncheckedText } from '../src/app/hook-fee-ui.ts';
+import { tokenPicture } from '../src/app/logos.ts';
 import { SolanaBotWallet } from '../src/app/solana-bot.ts';
 import { SolanaPositions } from '../src/app/solana-positions.ts';
 import { SolanaTokens, SolanaWallet, parseScreenerPrices } from '../src/app/solana-wallet.ts';
@@ -102,9 +103,9 @@ test('Ungeprüfte Token in Pools: erst wenn Jupiter geantwortet hat, nie ein Fon
   const cetes = 'CETES7CKqqKQizuSN6iWQwmTeFRjbJR6Vw2XRKfEDR8f';
   const state = { status: 503 };
   const rows = [
-    { ...jupiterRow(fake, 'BTC', 0.002), isVerified: false },
+    { ...jupiterRow(fake, 'BTC', 0.002), isVerified: false, icon: 'https://example.org/btc.png' },
     { ...jupiterRow(cetes, 'CETES', 0.06), isVerified: false },
-    jupiterRow(checked, 'JUP', 0.5),
+    { ...jupiterRow(checked, 'JUP', 0.5), icon: 'https://example.org/jup.png' },
   ];
   const requester = async ({ url }: { url: string }) => (url.startsWith('https://lite-api.jup.ag') ? { status: state.status, body: state.status === 200 ? JSON.stringify(rows) : '' } : { status: 503, body: '' });
   const tokens = new SolanaTokens(requester as never, {});
@@ -113,10 +114,25 @@ test('Ungeprüfte Token in Pools: erst wenn Jupiter geantwortet hat, nie ein Fon
   // no answer is no verdict: nothing is called unchecked because Jupiter is silent
   assert.deepEqual(await positions.askUnchecked(mints), { unchecked: [], silent: [0, 2, 3] });
   assert.deepEqual(positions.uncheckedOf(mints), []);
+  assert.equal(positions.logoOf(fake), undefined);
+  const rpc = {
+    balance: async () => 0n,
+    tokenHoldings: async () => [fake, cetes, checked].map((mint, index) => ({ mint, account: `a${index}`, amount: 1_000_000n, uiAmount: '1', decimals: 6, program: TOKEN_PROGRAM })),
+  };
+  // the wallet: in doubt while Jupiter is silent, not "nicht geprüft"
+  const verified = async () => new Map((await new SolanaWallet(rpc as never, tokens, newSolanaKeypair()).balances()).holdings.map((holding) => [holding.mint, holding.verified]));
+  const doubt = await verified();
+  assert.deepEqual([doubt.get(fake), doubt.get(cetes), doubt.get(checked)], [undefined, true, undefined]);
   state.status = 200;
   // the fake and the one Jupiter does not know
   assert.deepEqual(await positions.askUnchecked(mints), { unchecked: [0, 3], silent: [] });
   assert.deepEqual(positions.uncheckedOf([USDC_MINT, fake]), [1]);
+  const known = await verified();
+  assert.deepEqual([known.get(fake), known.get(cetes), known.get(checked)], [false, true, true]);
+  // the "BTC" gets neither the coin's picture nor its own, which looks the same
+  assert.deepEqual([fake, unknown, checked].map((mint) => positions.logoOf(mint)), ['none', 'none', 'https://example.org/jup.png']);
+  assert.deepEqual(tokenPicture('BTC', undefined, undefined, positions.logoOf(fake)), { url: undefined, stranger: true });
+  assert.ok(tokenPicture('BTC').url?.startsWith('data:image/'));
   assert.equal(uncheckedText(['BTC'], true), 'BTC ist bei Jupiter nicht geprüft: Fälschungen tragen oft den Namen eines bekannten Coins.');
   assert.match(uncheckedText(['BTC', 'XMR'], true), /^BTC und XMR sind bei Jupiter nicht geprüft/);
   // on the EVM chains nobody is asked: the lists of the app do not have it

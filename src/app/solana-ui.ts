@@ -22,6 +22,7 @@ import { icon } from './icons.ts';
 import { swapBoxes } from './swap-boxes.ts';
 import { type Scanned, readLink } from './payment-link.ts';
 import { plainLine } from '../readable.ts';
+import { NO_LOGO, famousName } from '../fund-tokens.ts';
 import { chainLogoUrl, inlineLogo, tokenAvatar } from './logos.ts';
 import type { SolanaSide } from './bridge.ts';
 import { type RelayClient, type Requester, SOLANA_CHAIN_ID } from './relay.ts';
@@ -167,7 +168,8 @@ interface Choice {
   symbol: string;
   name?: string;
   logoUrl?: string;
-  verified: boolean;
+  /** Undefined: Jupiter has not said yet. */
+  verified?: boolean;
 }
 
 /** Large coins on Solana (mint, symbol, name), checked at Jupiter on 2026-12-22: verified, more than 100,000 $ liquidity. */
@@ -224,8 +226,8 @@ function baseChoices(): Choice[] {
   return out;
 }
 
-function solanaAvatar(symbol: string, logoUrl?: string, withChain = true): HTMLElement {
-  const avatar = tokenAvatar(symbol, undefined, undefined, logoUrl, false);
+function solanaAvatar({ symbol, logoUrl, verified }: { symbol: string; logoUrl?: string; verified?: boolean }, withChain = true): HTMLElement {
+  const avatar = tokenAvatar(symbol, undefined, undefined, verified === false && famousName(symbol) ? NO_LOGO : logoUrl, false);
   const badge = withChain ? chainLogoUrl('solana') : undefined;
   if (badge) {
     const img = document.createElement('img');
@@ -736,8 +738,8 @@ export class SolanaView {
         amount: holding.uiAmount,
         usd: holding.usd,
         coin: SAME_COINS.get(holding.mint),
-        note: holding.verified ? undefined : 'nicht geprüft',
-        avatar: (badge) => solanaAvatar(holding.symbol, holding.logoUrl, badge),
+        note: holding.verified === false ? 'nicht geprüft' : undefined,
+        avatar: (badge) => solanaAvatar(holding, badge),
         open: () => this.tokenDialog(holding),
         className: 'solana-token',
         key: holding.mint,
@@ -757,10 +759,11 @@ export class SolanaView {
         h(
           'div',
           { class: 'token-head' },
-          solanaAvatar(holding.symbol, holding.logoUrl),
+          solanaAvatar(holding),
           h('div', { class: 'token-holding' }, h('strong', {}, `${amountText(holding.uiAmount)} ${holding.symbol}`), h('span', { class: 'muted' }, holding.usd === undefined ? 'Wert unbekannt' : `≈ ${money(holding.usd)}`)),
         ),
-        holding.verified ? null : h('p', { class: 'small warning' }, 'Jupiter hat diesen Token nicht geprüft. Geschenkte Token sind oft Betrug: Öffne keine Webseite, die im Namen steht.'),
+        holding.verified === undefined ? h('p', { class: 'small muted' }, 'Jupiter antwortet gerade nicht: Ob dieser Token geprüft ist, ist offen.') : null,
+        holding.verified === false ? h('p', { class: 'small warning' }, 'Jupiter hat diesen Token nicht geprüft. Geschenkte Token sind oft Betrug: Öffne keine Webseite, die im Namen steht.') : null,
         h(
           'div',
           { class: 'quick-actions token-actions' },
@@ -853,7 +856,7 @@ export class SolanaView {
             return h(
               'li',
               { class: 'staking-option', 'data-key': entry.mint },
-              solanaAvatar(entry.assetSymbol, holdings.find((holding) => holding.mint === entry.asset)?.logoUrl),
+              solanaAvatar({ symbol: entry.assetSymbol, logoUrl: holdings.find((holding) => holding.mint === entry.asset)?.logoUrl }),
               h(
                 'span',
                 { class: 'staking-name' },
@@ -919,7 +922,7 @@ export class SolanaView {
             return h(
               'li',
               { class: 'staking-option', 'data-key': option.mint },
-              solanaAvatar(option.symbol),
+              solanaAvatar(option),
               h(
                 'span',
                 { class: 'staking-name' },
@@ -1413,7 +1416,7 @@ export class SolanaView {
       'select',
       { 'aria-label': 'Zu' },
       ...choices.map((choice) =>
-        h('option', { value: choice.mint, selected: choice.mint === this.form.to }, `${choice.symbol}${choice.name && choice.name !== choice.symbol ? ` · ${choice.name}` : ''}${choice.verified ? '' : ' (nicht geprüft)'}`),
+        h('option', { value: choice.mint, selected: choice.mint === this.form.to }, `${choice.symbol}${choice.name && choice.name !== choice.symbol ? ` · ${choice.name}` : ''}${choice.verified === false ? ' (nicht geprüft)' : ''}`),
       ),
     );
     toSelect.addEventListener('change', () => {
@@ -1438,7 +1441,7 @@ export class SolanaView {
     const boxes = swapBoxes({
       pay: {
         symbol: from?.symbol ?? 'SOL',
-        avatar: solanaAvatar(from?.symbol ?? 'SOL', from?.logoUrl, false),
+        avatar: solanaAvatar(from ?? { symbol: 'SOL' }, false),
         select: fromSelect,
         input: amountInput,
         balance: from ? `${amountText(from.uiAmount)} ${from.symbol}` : undefined,
@@ -1458,7 +1461,7 @@ export class SolanaView {
       },
       get: {
         symbol: target?.symbol ?? '',
-        avatar: target ? solanaAvatar(target.symbol, target.logoUrl, false) : null,
+        avatar: target ? solanaAvatar(target, false) : null,
         select: toSelect,
         side: 'bester Weg, automatisch',
         ...(this.plan && best ? { amount: units(best.outAmount, this.plan.output.decimals, this.plan.output.uiMultiplier), usd: planWorth(this.plan).usdOut } : {}),
@@ -1517,9 +1520,9 @@ export class SolanaView {
                         this.bump();
                       },
                     },
-                    solanaAvatar(choice.symbol, choice.logoUrl),
+                    solanaAvatar(choice),
                     ` ${choice.symbol}`,
-                    h('span', { class: 'small muted' }, ` ${choice.name ?? ''} · ${shortAddress(choice.mint)}${choice.verified ? '' : ' · nicht geprüft'}`),
+                    h('span', { class: 'small muted' }, ` ${choice.name ?? ''} · ${shortAddress(choice.mint)}${choice.verified === false ? ' · nicht geprüft' : ''}`),
                   ),
                 ),
               ),
@@ -1613,7 +1616,7 @@ export class SolanaView {
       best.priceImpactPct !== undefined && best.priceImpactPct > 1
         ? h('p', { class: 'small warning' }, `Preiswirkung ${best.priceImpactPct.toLocaleString('de-DE', { maximumFractionDigits: 2 })} %: der Pool ist für diesen Betrag dünn.`)
         : null,
-      choice && !choice.verified ? h('p', { class: 'small warning' }, 'Jupiter hat diesen Token nicht geprüft. Es gibt viele Fälschungen mit echten Namen: Adresse prüfen.') : null,
+      choice?.verified === false ? h('p', { class: 'small warning' }, 'Jupiter hat diesen Token nicht geprüft. Es gibt viele Fälschungen mit echten Namen: Adresse prüfen.') : null,
       h(
         'table',
         { class: 'swap-quotes solana-quotes' },

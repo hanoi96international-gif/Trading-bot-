@@ -623,7 +623,8 @@ test('Pool-Finder: Schweigt Jupiter, werden Kurse und Logos der gezeigten Solana
       if (silent) throw new Error('Jupiter antwortet mit HTTP 503.');
       return new Map();
     },
-    known: (mint: string) => (silent ? undefined : { mint, logoUrl: 'https://static.datapi.jup.ag/token-icons/x' }),
+    known: (mint: string) => (silent ? undefined : { mint, symbol: 'JUP', logoUrl: 'https://static.datapi.jup.ag/token-icons/x' }),
+    unchecked: () => (silent ? undefined : false),
   };
   const positions = new SolanaPositions({ storage: memoryStorage(), requester: undefined, tokens: tokens as never, log: () => undefined, changed: () => undefined, now: () => now });
   let drawn = 0;

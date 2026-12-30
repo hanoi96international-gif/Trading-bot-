@@ -81,7 +81,7 @@ import { exportPrivateKey, solanaFromMnemonic } from '../solana/keys.ts';
 import type { AppPlatform, BackgroundStatus, LockStatus, UpdateStatus } from './device.ts';
 import { KyberClient } from './aggregator.ts';
 import { VeloraClient } from './velora.ts';
-import { tokenSafety } from './token-safety.ts';
+import { type TokenSafety, tokenSafety } from './token-safety.ts';
 import { BookMemory } from '../pool-books.ts';
 import { dexPoolUrl, kyberPoolUrl, parseKyberV4Key } from '../pool-sources.ts';
 import { isWalletOrigin } from './browser-wallet.ts';
@@ -186,7 +186,7 @@ import type { PoolLookup } from './pool-lookup.ts';
 import type { PoolListing } from './pool-listing.ts';
 import type { UnmanagedPool } from '../pool-directory.ts';
 import { unmanagedBox } from './unmanaged-ui.ts';
-import { fundWords, strangers } from '../fund-tokens.ts';
+import { fundWords, strangers, trustedToken } from '../fund-tokens.ts';
 import { RangeReader, depthReadable } from './range-reader.ts';
 import { LIVE_FRESH_MS, LIVE_SOLANA, LiveTradingReader } from './live-trading.ts';
 import type { RwaMarket, RwaMarketState } from './rwa-market.ts';
@@ -4551,6 +4551,7 @@ export class AppUi {
           : null,
         found.wayNote ? h('p', { class: 'small muted swap-way-note' }, found.wayNote) : null,
         ...found.warnings.map((warning) => h('p', { class: 'warning small' }, `⚠ ${warning}`)),
+        this.tokenCaution(found),
         this.swapTax(purse, found),
       ]);
     };
@@ -4829,17 +4830,58 @@ export class AppUi {
     return this.taxView.saleNote({ chainId: plan.chainId, token: plan.nativeIn ? undefined : plan.tokenIn.address, symbol: plan.symbolIn, amount: Number(plan.amountIn) / 10 ** plan.tokenIn.decimals, usd });
   }
 
+  /**
+   * GoPlus's verdicts on tokens no list of the app has, by "chain:address", kept while the app is open: the price is asked
+   * for with every digit typed. Not kept: no answer, and "cannot be sold" (one wrong reading must not bar a token for weeks).
+   */
+  private readonly verdicts = new Map<string, Promise<TokenSafety | undefined>>();
+
+  /**
+   * Said before a token is bought that no list of the app has (chosen by its address): that, with the address, and the
+   * traps GoPlus finds. Null for a token the app knows. `trapped`: it could not be sold again.
+   */
+  private tokenCaution(plan: SwapPlan, trapped?: (why: string) => void): HTMLElement | null {
+    const { chainId, symbolOut } = plan;
+    const { address } = plan.tokenOut;
+    if (plan.nativeOut || trustedToken(chainId, address)) return null;
+    const box = h('div', { class: 'token-safety' }, h('p', { class: 'warning small token-unlisted' }, `⚠ ${uncheckedText([`${symbolOut} (${shortAddress(address)})`], false)} Vergleiche vorher die Adresse.`));
+    const request = this.hooks.platform.request;
+    if (!request) return box;
+    const key = `${chainId}:${address.toLowerCase()}`;
+    const verdict = this.verdicts.get(key) ?? tokenSafety((req, ms) => request(req, ms), chainId, address, symbolOut);
+    this.verdicts.set(key, verdict);
+    void verdict.then((found) => {
+      if (!found || found.block) this.verdicts.delete(key);
+      if (!found) {
+        box.appendChild(h('p', { class: 'small muted' }, 'Der Prüfdienst GoPlus sagt zu diesem Token gerade nichts: Ob er sich wieder verkaufen lässt, ist offen.'));
+        return;
+      }
+      if (found.block) trapped?.(found.block);
+      for (const line of [found.block, ...found.warnings].filter(Boolean)) box.appendChild(h('p', { class: found.block === line ? 'error small' : 'warning small' }, `⚠ ${line}`));
+    });
+    return box;
+  }
+
   private confirmSwap(purse: Purse, plan: SwapPlan): void {
+    let trap: string | undefined;
+    const refusal = h('p', { class: 'error small', role: 'alert' });
     this.openDialog(
       'Tausch bestätigen',
       [
         ...plan.lines.map((line, index) => h('p', { class: index === 0 ? 'big' : 'small break' }, line)),
         ...plan.warnings.map((warning) => h('p', { class: 'warning small' }, `⚠ ${warning}`)),
+        this.tokenCaution(plan, (why) => (trap = why)),
         this.swapTax(purse, plan),
         h('p', { class: 'small muted' }, 'Bekommt der Tausch weniger als das Minimum, bricht die Chain ihn ab: dann kostet er nur das Gas.'),
+        refusal,
       ],
       'Jetzt tauschen',
       () => {
+        // as when a position is opened: no money into a token that cannot be sold
+        if (trap) {
+          refusal.textContent = `${trap} Die App kauft ihn nicht.`;
+          return false;
+        }
         const typed = this.swapDraft?.amount;
         void this.runTrade('Tausch bestätigen', async (progress) => {
           const { swapHash, title, note } = await this.swapOnRecord(purse, plan, plan.wayLabel, progress);

@@ -40,7 +40,8 @@ Fertig, released mit 2.3.0:
 9. **Nachahmer auf Solana:** 841 von 1.372 Token in den Solana-Pools des Pool-Finders sind bei Jupiter nicht geprüft, darunter Dutzende, die BTC, USDT oder MONERO heißen. Das steht jetzt auf der Karte und im Formular vor dem Einzahlen (vorher
    nur beim Tauschen). Kommt mit dem nächsten Release.
    Auf den EVM-Chains (30.12.2026): 22 Token in 3.881 Pools heißen wie ein großer Coin und standen in keiner Liste. Acht davon sind echt (UNI und MATIC auf BNB Chain, UNI und PAXG auf Polygon …; an Eigentümer, Brücke oder CoinGecko nachgesehen)
-   und stehen jetzt in der Token-Liste, vor den anderen warnt die App.
+   und stehen jetzt in der Token-Liste, vor den anderen warnt die App. Dabei gefunden und behoben: Nachahmer bekamen das Logo des echten Coins (die mitgelieferten Bilder gehen nach dem Namen); der Tausch in einen Token per Adresse
+   warnte auf den EVM-Chains vor gar nichts, auch nicht vor einem unverkäuflichen; schwieg Jupiter, stand in der Wallet bei jedem Solana-Token „nicht geprüft“. GoPlus findet an den falschen „USDC“ und „USDT“ nichts: Es prüft den Vertrag, nicht den Namen.
 10. **Stille Pools** fielen aus dem Verzeichnis, obwohl Geld darin lag, und V4-Pools ohne Quelle fehlten ganz: behoben (`notes/pool-suche/README.md`, „Was in einem stillen Pool liegt“).
 11. **Erfundene APR, wenn am Kurs gerade niemand liegt** (26 von 3.523 Pools, bis 25.821 % für jede Range): behoben (`notes/apr-pruefung/README.md`, „Niemand am Kurs“). Kommt mit dem nächsten Release.
 
