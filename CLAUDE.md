@@ -98,6 +98,16 @@ Der **Keystore** liegt nirgends in der Cloud: Für ein Release braucht jede Sess
 rpc.flashbots.net, für NFTs api.routescan.io (dort aus der Cloud oft 429: geteilte Adresse), ipfs.filebase.io und arweave.net (nicht `*.arweave.net`), dazu bscrpc.pancakeswap.finance, rpc.48.club und die publicnode-Knoten für Base, Polygon und Avalanche, mainnet.optimism.io, mainnet.unichain.org. Mit
 dem Code der App geprüft: GoPlus antwortet, ein falscher Jupiter-Schlüssel wird erkannt, ohne Schlüssel gibt api.jup.ag nur 5 Anfragen je 10 Sekunden.
 
+### 2.3.2 (Branch `claude/magical-fermi-924d9i`, versionCode 111): Knoten, die nur so tun, Vermittler auf jungen Chains, Tausch ohne Kurs
+
+Auftrag: „Weiter mit den offenen Punkten“: die Proben nachholen, die bei 2.3.1 offen blieben. Aufbau in `notes/entwickler.md` („Neu in 2.3.2“), Liste in `notes/offene-punkte.md` (Punkte 22 bis 26). Was nicht im Code steht:
+- **Den Anfang machten die Proben an Kopien echter Chains,** kein Unit-Test: Sie liefen zuletzt vor 2.1.1, weil „sich am Senden nichts geändert hat“. Geändert hatte sich die Welt draußen. Vor jedem größeren Release laufen lassen, mehrere Reihen nebeneinander.
+- **HTTP 200 ist keine Antwort,** und Block 0 auch nicht: Störungstexte stehen in `NODE_OWN_TROUBLE` (`chain.ts`). Ein neuer Text gehört dort hinein, nicht in eine zweite Liste.
+- **Welche Chains ein Dienst bedient, altert.** Vor größeren Releases einmal mit `npm run check:wege` nachsehen (vergleicht an den echten Chains, sendet nichts) und nicht in der eigenen Liste.
+- **Feste Zahlen in Fork-Proben altern** (Beträge, Dauer einer Farm, Tiefe eines Pools): Bricht eine ab, nachsehen, ob die Zahl noch zur Chain passt. Meist lag es daran, aber nicht immer: Zwei Abbrüche waren Fehler der App (Knoten ohne Stand, KyberSwaps Limit).
+- **Eine fehlende Zahl darf keine Prüfung abschalten:** Ohne Dollarkurs fielen Warnung und Verlust-Grenze der Bots still weg. Wer eine Prüfung an einen Wert hängt, der fehlen kann, sagt, was dann gilt (`SwapPlan.impact`, `checkImpact`).
+- **Arc auf einer Kopie geht nicht** (USDC ist dort ein Teil der Chain selbst, kein Vertrag): nur an der echten Chain simulieren. HyperEVM: `FORK_URL=https://rpc.hyperliquid.xyz/evm`.
+
 ### 2.3.1 (released 30.12.2026, Branch `claude/magical-fermi-924d9i`, versionCode 110): Nachahmer, APR und Pool-Verzeichnis nachgeprüft
 
 Auftrag: „Weiter mit den offenen Punkten“. Aufbau in `notes/entwickler.md` („Neu in 2.3.1“), Messungen in `notes/pool-suche/README.md` und `notes/apr-pruefung/README.md`. Was nicht im Code steht:
@@ -426,7 +436,7 @@ Release:
 - `src/vaults.ts`, `src/app/vault-ui.ts`, `vault-trader.ts`, `my-vaults.ts`, `pool-details.ts`: Vault-Finder, ERC-4626
   Einzahlen/Abheben, „Meine Vaults“, Links zu Pool/Vault-Seiten (DefiLlama poolsEnriched).
 - `src/app/trader.ts` (Tauschen über den besten Weg, Anlegen), `aggregator.ts` (KyberSwap, Schnittstelle
-  `SwapAggregator`), `velora.ts` (Velora/ParaSwap), `relay.ts`/`bridge.ts`/`bridge-ui.ts`
+  `SwapAggregator`; `CHAINS` = wo er Angebote macht), `turns.ts` (Limits fremder Dienste), `velora.ts` (Velora/ParaSwap), `relay.ts`/`bridge.ts`/`bridge-ui.ts`
   (Bridge), `tx.ts` (`sendAndWait`), `logos.ts`/`logo-data.ts` (Logos), `wallet-history.ts` (Verlauf).
 - `src/bots.ts` (Regeln der Bots, ohne Netz), `src/merkl.ts` (Merkl-API und Distributor), `src/app/bot-runner.ts`
   (`BotRunner`: führt die Bots nach jedem Durchlauf aus), `src/app/bots-ui.ts` (Reiter Bots, CSS-Präfix `bots-`).

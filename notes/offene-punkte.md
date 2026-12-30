@@ -61,6 +61,14 @@ Fertig, released mit 2.3.0:
 20. **Lange Pool-Liste:** „Aktualisieren“ zeichnete mit jeder Quelle neu, sekundenlang kam kein Tipp durch. Behoben (`draw-pace.ts`), gemessen an 216 Pools: 1 bis 2 statt 5 bis 8 Zeichnungen, bis der Tipp durch ist.
 21. **Beträge und Token:** „Keinen“ unter „Mit einem anderen Token bezahlen“ meinte den ersten Token der Liste; „50 % / Max“ des Gas-Coins schwiegen, wenn die Chain schwieg; ein Betrag blieb beim Wechsel des Tokens stehen (Senden, auch auf Solana). Alles behoben und im App-Test.
 
+**Nachgeholt nach 2.3.1** (30.12.2026, „Weiter mit den offenen Punkten“), alles unten ist mit 2.3.2 gebaut:
+22. **Alle Proben an Kopien echter Chains** (zuletzt vor 2.1.1 gelaufen) bestanden: Anlegen auf Base, BNB Chain, Polygon, Avalanche und Unichain, Vaults, Rebalance über Vermittler, Uniswap V4, Hook-Pool, Nest, Hybra, Alandale, Pharaoh, Blackhole, Thena, Algebra, PancakeSwap-Farm, Fables, Merkl.
+   Nicht wiederholt: Anlegen auf Robinhood (in Stücken, siehe CLAUDE.md „2.1.1“). SushiSwap auf Polygon hat keinen Pool Gas-Coin/USDC mehr mit genug Geld; die App lehnt dort richtig ab.
+23. **Knoten, die nur so tun, als antworteten sie:** Manche schicken bei einer Störung HTTP 200 mit einem Störungstext, einer Webseite oder „Block 0“, andere stehen Stunden still und antworten mit alten Zahlen. Die App fragt dann jetzt den nächsten. Davor konnte ein Rebalance deshalb unnötig warten.
+24. **KyberSwap und Velora auf den jungen Chains:** KyberSwap bedient inzwischen Robinhood Chain, HyperEVM, Ink und Arc, Velora Robinhood Chain und HyperEVM; die App wusste es nicht und tauschte dort nur im eigenen Pool. Gemessen auf Ink: 100 $ in wSPYx brachten vorher halb so viel. Verträge und Tausche auf Kopien geprüft (Arc nur simuliert).
+25. **Tausch ohne Dollarkurs:** Kannte die App einen Kurs nicht, warnte sie vor einem schlechten Tausch gar nicht, und die Bots hätten ihn gemacht. Jetzt vergleicht sie mit einem Hundertstel des Betrags (auf Solana mit der Preiswirkung aus dem Angebot), warnt, und die Bots lassen es.
+26. **KyberSwaps Limit** (20 Anfragen in 10 Sekunden für alle hinter einer Internet-Adresse) hält die App jetzt ein, statt „kein Angebot“ zu melden.
+
 **„1-8 außer 6 umsetzen / Verstehe den usecase vom auszahlbot nicht wirklich / Weitere bot Vorschläge analysiere. Und die anderen Punkte der Reihe nach umsetzen“** (Nutzer, 26.12.2026), released mit 2.2.0:
 1. Browser minimieren statt schließen, 2. mehrere Tabs, 3. auf der Seite suchen, Ziehen zum Neuladen, Schriftgröße, Rechner-Ansicht, 4. Gewinnmitnahme für Positionen, 5. Sparplan (auch Korb) verkaufen, 7. Beträge in Euro,
 8. NFTs ansehen und senden. **Punkt 6 (Auszahlplan) ist verworfen.** Bot-Ideen gemessen: `notes/bot-ideen/README.md`, Abschnitte 20 bis 26. Die zwei empfohlenen („Geld arbeitet bis zum Kauf“

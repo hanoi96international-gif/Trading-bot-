@@ -27,6 +27,8 @@ interface ForkChain {
   coinDecimals?: number;
   /** KyberSwap's sources on this chain whose prices are the pools' own. */
   sources?: string;
+  /** The same for Velora, by its own names. */
+  dexes?: string;
 }
 
 const CHAINS: Record<string, ForkChain> = {
@@ -64,15 +66,9 @@ const CHAINS: Record<string, ForkChain> = {
     coin: '0x9FDBdA0A5e284c32744D2f17Ee5c74B284993463',
     coinSymbol: 'UBTC',
     sources: 'uniswapv3,project-x,hyperswap-v3,ramses-v3',
+    dexes: 'hyperswapv3,projectx,hybrav3,ramsesv2,kittenswapalgebra',
   },
-  '5042': {
-    rpc: 'https://rpc.mainnet.arc.io',
-    gas: { symbol: 'USDC', amount: '100' },
-    usdc: '0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1', // EURC
-    coin: '0x171a4217b86a807a64eb94757db6849fb4bdbaa0',
-    coinSymbol: 'cirBTC',
-    sources: 'uniswapv3,uniswap-v4,aero-cl',
-  },
+  // (not Arc, 5042: its USDC is part of the chain itself, a copy cannot run it; simulate on the live chain)
 };
 const CHAIN_ID = process.env.FORK_CHAIN ?? '8453';
 const chain = CHAINS[CHAIN_ID];
@@ -96,7 +92,7 @@ for (let i = 0; ; i++) {
 // refuse (the same transaction simulated on the live chain goes through, 22.12.2026), and since December 2026 KyberSwap
 // does so, too (its ways with Metric or DODO: 13 of 13 went through on the live chains, 26.12.2026). FORK_LIVE_MAKERS=1
 // leaves them in.
-const POOLS_ONLY = 'includeDEXS=UniswapV3,UniswapV2,PancakeswapV3,SushiSwapV3,CurveV1,CamelotV3';
+const POOLS_ONLY = `includeDEXS=${chain.dexes ?? 'UniswapV3,UniswapV2,PancakeswapV3,SushiSwapV3,CurveV1,CamelotV3'}`;
 const KYBER_POOLS_ONLY = 'includedSources=uniswap,uniswapv3,pancake-v3,sushiswap-v3,aerodrome,aerodrome-cl,camelot-v3,curve-stable-ng,curve-tricrypto-ng';
 const requester = async (request: ApiRequest) => {
   if (!process.env.FORK_LIVE_MAKERS && request.url.startsWith('https://api.paraswap.io/prices')) request = { ...request, url: `${request.url}&${POOLS_ONLY}` };
