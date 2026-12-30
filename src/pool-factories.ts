@@ -8,7 +8,7 @@ import { AbiCoder, Contract, type Provider } from 'ethers';
 import { isNoAnswer } from './chain.ts';
 import { CHAINS } from './chains.ts';
 import { dexContracts } from './dexes.ts';
-import { trustedToken } from './fund-tokens.ts';
+import { fundAddresses, trustedToken } from './fund-tokens.ts';
 import { sqrtPriceX96ToNumber } from './math.ts';
 import { LEAST_POOL_USD, type PoolNumbers } from './pool-numbers.ts';
 import { GECKO_NETWORKS } from './pool-sources.ts';
@@ -30,6 +30,12 @@ export function partnersOn(chainId: string, seen: readonly string[] = [], most =
   // among the first dollars)
   const all = [...knownTokens(chainId), ...seen, ...[...dollars, ...bitcoin].map(({ address }) => address)];
   return [...new Set(all.map((address) => address.toLowerCase()))].slice(0, most);
+}
+
+/** Every token the app knows on a chain: its main coins, its list and the funds of the catalog. */
+export function everyToken(chainId: string): string[] {
+  const funds = [...fundAddresses().values()].filter((token) => token.chainId === chainId);
+  return [...new Set([...knownTokens(chainId), ...listedTokens(chainId).map(({ address }) => address), ...funds.map(({ address }) => address)].map((address) => address.toLowerCase()))];
 }
 
 export interface FactoryPools {
@@ -88,19 +94,24 @@ const MAX_TICK = 887_272;
 const MOST_WORDS = 1_024;
 const rootAt = (tick: number): number => 1.0001 ** (tick / 2);
 
+/** The tick spacing of a pool, or how to find it out (only asked for where a pool may hold enough). */
+export type Spacing = number | (() => Promise<number | undefined>);
+
 /**
  * What lies in a Uniswap V4 pool at its price, in the smallest units of its tokens: V4's pools share one contract, so no
  * balance tells. Read by its ticks from the price outwards, until no liquidity is left. Undefined without liquidity at
- * the price; `enough` says whether a pool with at most these amounts is worth the reading of its ticks. Throws where the
+ * the price, or where nobody knows its tick spacing; `enough` says whether a pool with at most these amounts is worth the reading of its ticks. Throws where the
  * chain does not answer.
  */
-export async function v4Held(stateView: string, provider: Provider, poolId: string, spacing: number, enough: (most0: number, most1: number) => Promise<boolean> = async () => true): Promise<{ held0: number; held1: number; root: number } | undefined> {
+export async function v4Held(stateView: string, provider: Provider, poolId: string, stepOf: Spacing, enough: (most0: number, most1: number) => Promise<boolean> = async () => true): Promise<{ held0: number; held1: number; root: number } | undefined> {
   const view = new Contract(stateView, V4_TICKS, provider);
   const [slot0, liquidity] = await Promise.all([view.getSlot0!(poolId), view.getLiquidity!(poolId) as Promise<bigint>]);
   const [root, tick] = [sqrtPriceX96ToNumber(slot0.sqrtPriceX96 as bigint), Number(slot0.tick)];
   if (!liquidity || !root) return undefined;
   // (as much as if it all reached over every price: no range holds more)
   if (!(await enough(Number(liquidity) / root, Number(liquidity) * root))) return { held0: 0, held1: 0, root };
+  const spacing = typeof stepOf === 'number' ? stepOf : await stepOf();
+  if (!spacing) return undefined;
   const at = Math.floor(tick / spacing);
   const side = async (up: boolean): Promise<number> => {
     let [sum, left, from] = [0, liquidity, root];
@@ -192,7 +203,7 @@ export class PoolPurse {
   }
 
   /** The same for a pool of Uniswap V4 with this tick spacing: the money that earns, by its ticks (v4Held). */
-  async lookV4(stateView: string, poolId: string, tokens: readonly [string, string], spacing: number): Promise<PoolNumbers | undefined> {
+  async lookV4(stateView: string, poolId: string, tokens: readonly [string, string], spacing: Spacing): Promise<PoolNumbers | undefined> {
     const [first, second] = [...tokens].map((token) => token.toLowerCase()).sort() as [string, string];
     const inDollars = async (token: string, amount: number) => ((await this.price(token)) ?? 0) * (amount / 10 ** (await this.token(token)).decimals);
     const enough = async (most0: number, most1: number) => {
@@ -231,13 +242,13 @@ export class PoolPurse {
 
 /**
  * What the ticks of a Uniswap V4 pool say lies in it, for one neither DexScreener nor GeckoTerminal knows (nobody trades
- * in it for long). `spacing`: its tick spacing where that is known. Throws where the chain does not answer.
+ * in it for long). `spacing`: its tick spacing where that is known; `search` finds it where neither the position manager
+ * nor the usual keys say it (dear, so last, and only for a pool that may hold enough). Throws where the chain does not answer.
  */
-export async function v4Numbers(verifier: Pick<PoolVerifier, 'v4On'>, purse: Pick<PoolPurse, 'lookV4'>, chainId: string, poolId: string, tokens: readonly [string, string], spacing?: number): Promise<PoolNumbers | undefined> {
+export async function v4Numbers(verifier: Pick<PoolVerifier, 'v4On'>, purse: Pick<PoolPurse, 'lookV4'>, chainId: string, poolId: string, tokens: readonly [string, string], spacing?: number, search?: () => Promise<number | undefined>): Promise<PoolNumbers | undefined> {
   const [v4, stateView] = [verifier.v4On(chainId), dexContracts('uniswap-v4', chainId)?.stateView];
   if (!v4 || !stateView) return undefined;
-  const step = spacing ?? (await v4.poolKey(poolId).catch(() => guessV4Key(poolId, tokens)))?.tickSpacing;
-  return step ? purse.lookV4(stateView, poolId, tokens, step) : undefined;
+  return purse.lookV4(stateView, poolId, tokens, spacing ?? (async () => (await v4.poolKey(poolId).catch(() => guessV4Key(poolId, tokens)))?.tickSpacing ?? search?.()));
 }
 
 /** So many pools GeckoTerminal answers for in one call. */

@@ -10,7 +10,7 @@ import { type DexId, keyedByTickSpacing, onePoolPerPair } from '../src/dexes.ts'
 import { fundAddresses, trustedToken } from '../src/fund-tokens.ts';
 import { type LearnedToken, learnTokens, learnedTokens } from '../src/learned-tokens.ts';
 import { type DirectoryPool, type OtherPool, type PoolDirectory, packDirectory, readDirectory } from '../src/pool-directory.ts';
-import { GECKO_POOLS, PoolPurse, factoryPools, geckoPoolsPath, partnersOn, readGeckoPools, v4Numbers } from '../src/pool-factories.ts';
+import { GECKO_POOLS, PoolPurse, factoryPools, geckoPoolsPath, everyToken, partnersOn, readGeckoPools, v4Numbers } from '../src/pool-factories.ts';
 import { DEXSCREENER_API, DEXSCREENER_CHAINS, GECKO_API } from '../src/pool-sources.ts';
 import { KNOWN_POOL_USD, LEAST_POOL_USD, type PoolNumbers, fairlyPriced, listedPool, screenedPool, withHeld } from '../src/pool-numbers.ts';
 import { type KeptVerdict, PoolVerifier, guessV4Key, keptVerdict, verdictCounts } from '../src/pool-verify.ts';
@@ -47,7 +47,7 @@ interface State {
   /** The blocks of each chain that were searched for new pools (pool-logs.ts). */
   reach?: Record<string, Reach>;
   /** The pools those logs named: their tokens, and how often in a row and when last they held next to nothing. */
-  logged?: Record<string, { tokens: [string, string]; small?: [number, number] }>;
+  logged?: Record<string, { tokens: [string, string]; small?: [number, number]; spacing?: number }>;
   /** The tokens of the issuers with a pool that some list of the app did not have: kept, as an older app may not have them. */
   tokens?: LearnedToken[];
   /** How often the directory was made. */
@@ -175,6 +175,26 @@ const verifier = new PoolVerifier(node, (chainId, poolId, tokens) => keyFromLog(
 const managers = new Map<string, Promise<string>>();
 /** Uniswap V4's pool manager on a chain. */
 const managerOn = (chainId: string): Promise<string> => managers.get(chainId) ?? managers.set(chainId, verifier.v4On(chainId)!.npm.poolManager!() as Promise<string>).get(chainId)!;
+/** The hooks seen in the pools of a chain: a pool of the same maker mostly has the same. */
+const hooksOf = new Map<string, Set<string>>();
+for (const { pool } of Object.values(state.checked)) if (pool?.hook) (hooksOf.get(pool.chainId) ?? hooksOf.set(pool.chainId, new Set()).get(pool.chainId)!).add(pool.hook.hook);
+const keyNodes = new Map<string, Promise<PastNode[]>>();
+/** The nodes that may know how a V4 pool of a chain began. */
+const pastOn = (chainId: string): Promise<PastNode[]> => {
+  const known = keyNodes.get(chainId) ?? managerOn(chainId).then((manager) => pastNodesOf(chainId, manager));
+  keyNodes.set(chainId, known);
+  known.catch(() => keyNodes.delete(chainId));
+  return known;
+};
+/** The key of a V4 pool from the log of its creation (scripts/pool-keys.ts). */
+async function keyFromLog(chainId: string, poolId: string, tokens?: readonly [string, string]): Promise<PoolKey | undefined> {
+  const hooks = hooksOf.get(chainId);
+  const guessed = tokens && hooks ? guessV4Key(poolId, tokens, [...hooks]) : undefined;
+  if (guessed) return guessed;
+  if (!verifier.v4On(chainId)) return undefined;
+  const created = found.get(`${chainId}:${poolId}`)?.numbers?.createdAt;
+  return keyFromPast({ poolId, manager: await managerOn(chainId), nodes: await pastOn(chainId), ...(created ? { since: created / 1000 } : {}) });
+}
 const partners = new Map<string, Map<string, number>>();
 for (const { chainId, tokens } of found.values()) {
   const own = partners.get(chainId) ?? partners.set(chainId, new Map()).get(chainId)!;
@@ -212,7 +232,9 @@ await askFactories(
   'alle Token',
   [...byFund].map(([chainId, tokens]) => {
     const seen = [...(partners.get(chainId) ?? [])].filter(([token]) => !funds.has(`${chainId}:${token}`)).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([token]) => token);
-    return [chainId, tokens, partnersOn(chainId, seen)] as const;
+    // (without Uniswap V4 the factories know every pool there is, so all pairs are asked for: the node of HyperEVM lets two to
+    // five searches of its logs through a minute, of 1,000 blocks each, and never got to the end of them)
+    return [chainId, tokens, verifier.v4On(chainId) ? partnersOn(chainId, seen) : everyToken(chainId)] as const;
   }),
 );
 
@@ -225,14 +247,16 @@ const fromLogs: string[] = [];
 async function searchLogs(): Promise<void> {
   const LOG_CALLS_MS = 4 * 60_000;
   const searched: string[] = [];
-  await each([...new Set([...funds.values()].map((token) => token.chainId))], 6, async (chainId) => {
+  const chains = [...new Set([...funds.values()].map((token) => token.chainId))];
+  const paired = chains.filter((chainId) => !verifier.v4On(chainId));
+  for (const chainId of paired) delete state.reach![chainId];
+  await each(chains.filter((chainId) => !paired.includes(chainId)), 6, async (chainId) => {
     const tokens = [...funds.values()].filter((token) => token.chainId === chainId).map((token) => token.address);
     try {
       const provider = node(chainId);
-      const manager = verifier.v4On(chainId) ? await managerOn(chainId) : undefined;
+      const manager = await managerOn(chainId);
       const factories = [...(await verifier.factoriesOn(chainId)).keys()];
-      if (!manager && !factories.length) return;
-      const span = await widestSpan(provider, manager ?? factories[0]!);
+      const span = await widestSpan(provider, manager);
       spans.set(chainId, span);
       const until = Date.now() + LOG_CALLS_MS;
       let lostBlocks = 0;
@@ -242,8 +266,8 @@ async function searchLogs(): Promise<void> {
         const before = state.reach![chainId];
         const { pools, reach, head, lost, trouble } = await poolsFromLogs({ provider, manager, factories, tokens, span, reach: before, windows: 80, until });
         state.reach![chainId] = reach;
-        for (const { address, tokens: sides } of pools) {
-          if (sides.every((side) => trustedToken(chainId, side))) state.logged![`${chainId}:${address}`] ??= { tokens: sides };
+        for (const { address, tokens: sides, spacing } of pools) {
+          if (sides.every((side) => trustedToken(chainId, side))) state.logged![`${chainId}:${address}`] ??= { tokens: sides, ...(spacing ? { spacing } : {}) };
         }
         lostBlocks += lost ?? 0;
         [behind, problem] = [head - reach.high, trouble];
@@ -264,7 +288,7 @@ async function searchLogs(): Promise<void> {
     add({ chainId, address, fund: true, tokens });
     fromLogs.push(key);
   }
-  say(`Logs der Chains: ${fromLogs.length} weitere Pools; ${searched.join(', ')}`);
+  say(`Logs der Chains: ${fromLogs.length} weitere Pools; ${searched.join(', ')}${paired.length ? `; ohne Logs, weil die Factorys nach jedem Paar gefragt sind: ${paired.join(', ')}` : ''}`);
 }
 
 // 4. GeckoTerminal's pools of the tokens DexScreener cuts off, and of X Layer, which it does not know: a few minutes at most
@@ -426,7 +450,7 @@ say(`Zahlen: ${calls.length} Abfragen, ${quiet} ohne Antwort`);
       if (ask.length) wanted.set(chainId, ask);
     }),
   );
-  let [asked, named, silent, stayed, counted] = [0, 0, 0, 0, 0];
+  let [asked, named, silent, stayed, counted, keyless] = [0, 0, 0, 0, 0, 0];
   for (const [chainId, entries] of wanted) {
     for (let from = 0; from < entries.length; from += GECKO_POOLS) {
       const part = entries.slice(from, from + GECKO_POOLS);
@@ -439,7 +463,14 @@ say(`Zahlen: ${calls.length} Abfragen, ${quiet} ohne Antwort`);
       const mute = new Set<Found>();
       await each(part, 6, async (entry) => {
         if (entry.numbers || read.has(entry.address) || entry.address.length !== 66) return;
-        entry.numbers = await v4Numbers(verifier, purseOn(chainId), chainId, entry.address, entry.tokens!, state.checked[`${chainId}:${entry.address}`]?.pool?.tickSpacing).catch(() => void mute.add(entry));
+        const at = `${chainId}:${entry.address}`;
+        const noted = state.logged![at];
+        entry.numbers = await v4Numbers(verifier, purseOn(chainId), chainId, entry.address, entry.tokens!, state.checked[at]?.pool?.tickSpacing ?? noted?.spacing, async () => {
+          const spacing = (await keyFromLog(chainId, entry.address, entry.tokens))?.tickSpacing;
+          if (!spacing) keyless++;
+          else if (noted) noted.spacing = spacing;
+          return spacing;
+        }).catch(() => void mute.add(entry));
         if (entry.numbers) counted++;
       });
       for (const entry of part) {
@@ -459,7 +490,7 @@ say(`Zahlen: ${calls.length} Abfragen, ${quiet} ohne Antwort`);
       }
     }
   }
-  say(`Auf der Chain nachgesehen: ${money} Pools mit Geld, ${corrected} mit anderem Bestand als bei DexScreener${mute.length ? `, ohne Antwort: ${mute.join(', ')}` : ''}; GeckoTerminal: ${asked} Abfragen, ${silent} ohne Antwort, ${named} Pools; ${counted} Pools von Uniswap V4 nach ihren Ticks gezählt${stayed ? `, ${stayed} mit den Zahlen vom letzten Mal` : ''}`);
+  say(`Auf der Chain nachgesehen: ${money} Pools mit Geld, ${corrected} mit anderem Bestand als bei DexScreener${mute.length ? `, ohne Antwort: ${mute.join(', ')}` : ''}; GeckoTerminal: ${asked} Abfragen, ${silent} ohne Antwort, ${named} Pools; ${counted} Pools von Uniswap V4 nach ihren Ticks gezählt${keyless ? `, ${keyless} mit unbekanntem Tick-Abstand` : ''}${stayed ? `, ${stayed} mit den Zahlen vom letzten Mal` : ''}`);
 }
 for (const key of fromLogs) {
   const [entry, usd] = [state.logged![key]!, found.get(key)?.numbers?.tvlUsd ?? 0];
@@ -468,27 +499,6 @@ for (const key of fromLogs) {
 }
 
 // ------------------------------------------------------------------ on the chain
-
-/** The hooks seen in the pools of a chain: a pool of the same maker mostly has the same. */
-const hooksOf = new Map<string, Set<string>>();
-for (const { pool } of Object.values(state.checked)) if (pool?.hook) (hooksOf.get(pool.chainId) ?? hooksOf.set(pool.chainId, new Set()).get(pool.chainId)!).add(pool.hook.hook);
-const keyNodes = new Map<string, Promise<PastNode[]>>();
-/** The nodes that may know how a V4 pool of a chain began. */
-const pastOn = (chainId: string): Promise<PastNode[]> => {
-  const known = keyNodes.get(chainId) ?? managerOn(chainId).then((manager) => pastNodesOf(chainId, manager));
-  keyNodes.set(chainId, known);
-  known.catch(() => keyNodes.delete(chainId));
-  return known;
-};
-/** The key of a V4 pool from the log of its creation (scripts/pool-keys.ts). */
-async function keyFromLog(chainId: string, poolId: string, tokens?: readonly [string, string]): Promise<PoolKey | undefined> {
-  const hooks = hooksOf.get(chainId);
-  const guessed = tokens && hooks ? guessV4Key(poolId, tokens, [...hooks]) : undefined;
-  if (guessed) return guessed;
-  if (!verifier.v4On(chainId)) return undefined;
-  const created = found.get(`${chainId}:${poolId}`)?.numbers?.createdAt;
-  return keyFromPast({ poolId, manager: await managerOn(chainId), nodes: await pastOn(chainId), ...(created ? { since: created / 1000 } : {}) });
-}
 
 const large = [...found.entries()].filter(([, entry]) => (entry.numbers?.tvlUsd ?? 0) >= LEAST_POOL_USD);
 let [asked, corrected] = [0, 0];

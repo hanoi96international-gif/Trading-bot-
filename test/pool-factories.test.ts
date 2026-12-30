@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { AbiCoder, Interface, type Provider, makeError } from 'ethers';
 import { PoolLookup } from '../src/app/pool-lookup.ts';
 import { amountsForLiquidity } from '../src/math.ts';
-import { PoolPurse, factoryPools, geckoPoolsPath, partnersOn, readGeckoPools, v4Held, v4Numbers } from '../src/pool-factories.ts';
+import { PoolPurse, factoryPools, geckoPoolsPath, everyToken, partnersOn, readGeckoPools, v4Held, v4Numbers } from '../src/pool-factories.ts';
 import type { PoolVerifier, Verdict } from '../src/pool-verify.ts';
 import type { FinderPool } from '../src/pools.ts';
 import { keysForPair, poolIdOf } from '../src/uniswap-v4.ts';
@@ -82,6 +82,13 @@ test('partners: the dollars and the own coin of every chain with funds, also whe
   // USDT is what most funds on BNB Chain and many on Ethereum are paired with
   assert.ok(partnersOn('56').includes('0x55d398326f99059ff775485246999027b3197955') && partnersOn('1').includes('0xdac17f958d2ee523a2206206994597c13d831ec7'));
   assert.ok(partnersOn(MANTLE, [WSPYX.toUpperCase().replace('0X', '0x')]).includes(WSPYX));
+});
+
+test('every token the app knows on a chain: main coins, list and funds, each once', () => {
+  const all = everyToken(MANTLE);
+  assert.equal(new Set(all).size, all.length);
+  for (const token of [WSPYX, ...partnersOn(MANTLE)]) assert.ok(all.includes(token), token);
+  assert.deepEqual(everyToken('31337'), []);
 });
 
 test('the factories name the pools of a pair, Uniswap V4 those with liquidity', async () => {
@@ -258,5 +265,14 @@ test('Uniswap V4: a pool no source knows is counted by its ticks, also without i
   assert.deepEqual([full.tvlUsd, asked], [(await purse.lookV4(VIEW, ID, [NATIVE, USDC], spacing))!.tvlUsd, [ID]]);
   assert.equal((await v4Numbers(verifier(), purse, '1', ID, [NATIVE, USDC], spacing))!.tvlUsd, full.tvlUsd, 'die bekannte Schrittweite reicht');
   assert.equal(await v4Numbers(verifier(), purse, '1', ID, [NATIVE, USDC]), undefined, 'ohne Schrittweite keine geratene Zahl');
+  // the log of its creation knows it: looked for last, and not at all for a pool that cannot hold enough
+  const crumbs = new PoolPurse(v4Chain()([[-196_300, -196_200, 10n ** 9n]]), '1', async (token) => (token === USDC ? 1 : 1e12 * root * root));
+  let searched = 0;
+  const search = async () => (searched++, spacing);
+  assert.equal((await v4Numbers(verifier(), purse, '1', ID, [NATIVE, USDC], undefined, search))!.tvlUsd, full.tvlUsd);
+  await v4Numbers(verifier(spacing), purse, '1', ID, [NATIVE, USDC], undefined, search);
+  assert.equal(searched, 1);
+  assert.equal(await v4Numbers(verifier(), crumbs, '1', ID, [NATIVE, USDC], undefined, search), undefined);
+  assert.equal(searched, 1);
   assert.equal(await v4Numbers({ v4On: () => undefined }, purse, '1', ID, [NATIVE, USDC], spacing), undefined, 'eine Chain ohne Uniswap V4');
 });

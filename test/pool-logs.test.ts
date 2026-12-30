@@ -40,6 +40,13 @@ test('logs: pools of Uniswap V4 and of the V3 factories, whichever side the toke
   assert.deepEqual(reach, { low: 3_001, high: 5_000 });
 });
 
+test('logs: the tick spacing of a Uniswap V4 pool comes with it, hardly anybody else names it', async () => {
+  const { data, topics } = INITIALIZE.encodeEventLog('Initialize', [ONE, USDG, TOKEN, 8_388_608, 200, `0x${'0c'.repeat(20)}`, 2n ** 96n, -5]);
+  const provider = node(() => 1_000, [{ block: 900, address: MANAGER, topics: topics as string[], data }, v3(800, PLAIN)]);
+  const { pools } = await poolsFromLogs({ ...search, provider, span: 1_000, windows: 1 });
+  assert.deepEqual(new Map(pools.map((pool) => [pool.address, pool.spacing])), new Map([[ONE, 200], [PLAIN, undefined]]));
+});
+
 test('logs: each run reads what is new, then goes further back until nothing is left', async () => {
   let head = 5_000;
   const provider = node(() => head, [v4(1_500, ONE), v4(5_600, TWO), v4(200, THREE)], { oldest: 1_001 });

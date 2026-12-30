@@ -18,6 +18,8 @@ export interface LoggedPool {
   /** Pool contract, or the pool id of a Uniswap V4 pool (small letters). */
   address: string;
   tokens: [string, string];
+  /** The tick spacing of a Uniswap V4 pool, which its creation names and hardly anybody else. */
+  spacing?: number;
 }
 
 export const INITIALIZE = new Interface([
@@ -207,7 +209,8 @@ export async function poolsFromLogs({ provider, manager, factories, tokens, span
         // (a factory's event names the new pool last: Uniswap's, Aero's, Ramses' and Algebra's)
         const address = v4 ? log.topics[1]!.toLowerCase() : `0x${log.data.slice(-40)}`.toLowerCase();
         if (sides.length !== 2 || !sides.some((side) => wanted.has(side)) || (!v4 && (log.data.length < 66 || /^0x0{24}/.test(address)))) continue;
-        found.set(address, { address, tokens: [sides[0]!, sides[1]!] });
+        const spacing = v4 && log.data.length > 130 ? Number(INITIALIZE.parseLog({ topics: [...log.topics], data: log.data })?.args.tickSpacing) : 0;
+        found.set(address, { address, tokens: [sides[0]!, sides[1]!], ...(spacing > 0 ? { spacing } : {}) });
       }
       outcome[index] = 'read';
     } catch (error) {

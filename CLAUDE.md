@@ -116,6 +116,7 @@ Auftrag: „Weiter mit den offenen Punkten“. Aufbau in `notes/entwickler.md` (
   alle Stellen durchgehen (`grep` nach `isStableSymbol`, `isDollarToken`, `STABLE_SYMBOLS`).
 - **Antworten fremder Dienste einmal ganz ansehen:** GoPlus nennt Fälschungen samt Adresse des echten Token (`fake_token`), die App las seit Monaten daran vorbei. Vor dem Einbau an 85 echten Token gemessen: keiner zu Unrecht.
 - **Vor einer Behebung nachsehen, ob es sie schon gibt:** Der eingebaute Browser nennt fremde Token längst mit Adresse („ohne Kurs“); eine zweite Kennzeichnung ist wieder draußen (`test/page-tricks.test.ts` hat es gezeigt).
+- **Eine Fehlerzeile im Protokoll, die jeder Lauf hat, ist ein Fund:** „Logs auf 999: rate limited“ hieß, dass HyperEVM nie gelesen wurde. Gelöst nicht mit mehr Geduld, sondern mit einer Quelle, die dasselbe ganz weiß (`everyToken`, `notes/pool-suche/README.md`, letzter Abschnitt).
 - **Ein Protokoll muss sagen, was fehlt,** zum dritten Mal: BNB Chain fiel aus einem Probelauf ohne ein Wort heraus (`if (!span) return`). Nach jedem Lauf der Action die Chains in der Zeile „Logs der Chains“ zählen.
 
 ### 2.3.0 (released 27.12.2026, Branch `claude/exciting-clarke-eofqga`, versionCode 109): alle Pools suchen, Geld arbeitet bis zum Kauf, Steuer-Hinweis

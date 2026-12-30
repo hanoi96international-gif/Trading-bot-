@@ -103,7 +103,7 @@ Ein neuer Lauf neben dem alten verglichen (3.523 gegen 3.417 Pools): 16 Pools fe
 - **Schlüssel von Uniswap V4:** Gebühr, Schrittweite und Hook eines Pools stehen nur im Eintrag seiner Entstehung, und die Knoten geben alte Einträge ungern her. `scripts/pool-keys.ts` sucht ihn: rund um den ersten Handel, sonst über den
   Zustand der Chain (ab welchem Block gibt es den Pool?), zuletzt aus den Quittungen dieses einen Blocks. Damit sind fast alle geklärt: Auf Robinhood und X Layer redet meist der Hook mit oder kostet zu viel, die 10 auf Ink gehören gar
   nicht zu Uniswap, sondern zu Calamari (gleiche Bauart, eigener Vertrag). Ohne Schlüssel bleiben einzelne auf BNB Chain (dort gibt kein erreichbarer Knoten alte Einträge) und solche, bei denen ein Knoten gerade bremst; der nächste Lauf fragt wieder.
-- **Schweigt ein Knoten,** fehlt der Pool in diesem Lauf und kommt mit dem nächsten (am 27.12. 42 Pools). Ethereum und BNB Chain geben nur Logs der letzten rund 10.000 Blöcke, HyperEVM drosselt.
+- **Schweigt ein Knoten,** fehlt der Pool in diesem Lauf und kommt mit dem nächsten (am 27.12. 42 Pools). Ethereum und BNB Chain geben nur Logs der letzten rund 10.000 Blöcke. HyperEVM drosselt, dort (und auf Mantle und Arc) braucht es seit dem 30.12.2026 keine Logs mehr, siehe unten.
 - **Solana:** nur die Token der App, Orca, Raydium und Meteora (DLMM). Der öffentliche Knoten drosselt; dann gelten die Pools des letzten Laufs.
 
 ## Nicht verwaltbar, und warum
@@ -133,3 +133,14 @@ Optimism 10.000, Ink 1.000, X Layer 100.
 ein Vielfaches: GROW/RALLY 44.623 $ (wirklich etwa 300 $), GROW/GULD 29.985 $ (etwa 1.840 $), GULD/CDXR 8.884 $ (fast nichts). Die Karte zeigt dort trotzdem rund 0 % APR, falsch ist nur die Zahl neben „Vol. 24 h“.
 **Versucht und verworfen:** den Umsatz verwerfen, wenn die Bücher des Pools ihm um das Zehnfache widersprechen. An echten Pools traf das die drei gar nicht (ohne Kurs auch keine Bücher in Dollar), dafür CRV/cbBTC auf Base, und dort zu Unrecht: 209 Tausche über rund 74.000 $ stehen auf der Chain,
 danach zog jemand das Geld am Preis ab. Die Bücher sagen, was eine Einheit Liquidität verdient hat, nicht, wie viel davon tagsüber da war.
+
+## Chains ohne Uniswap V4: jedes Paar statt der Logs (30.12.2026)
+
+Im Protokoll des Probelaufs stand „Logs auf 999: nicht gelesen … rate limited“. Der Stand dahinter: In drei Tagen hatte die Suche auf HyperEVM **1.000 Blöcke** gelesen, 212.000 fehlten, 86.400 kommen am Tag dazu. Gemessen: 1.000 Blöcke je Suche, zwei bis
+fünf Suchen je Minute, gleich wie oft man fragt. Eine Suche statt zwei je Abschnitt, mehr Pausen und acht statt vier Minuten halfen nicht (3.000 Blöcke in 167 Sekunden); wieder ausgebaut.
+Aus den Logs behält die Suche nur Pools, deren beide Token die App kennt. Auf einer Chain ohne Uniswap V4 kennen die Factorys jeden davon: `everyToken` (alle Token der App dort), jedes Paar mit jedem Fonds, 22 Sekunden für 49 × 74 Paare auf HyperEVM, 10 auf Mantle, 1 auf Arc,
+keines ohne Antwort, samt Vergangenheit. **Lehre: Bevor man eine Quelle schneller macht, fragen, ob eine andere dasselbe ganz weiß.**
+
+**Pools von Uniswap V4 ohne Schlüssel:** Unter „0 Pools nach ihren Ticks gezählt“ verbargen sich 787 Pools mit Liquidität, deren Tick-Abstand niemand nannte (Robinhood 630, Base 74, Ink 55, X Layer 19), sie galten ohne ein Wort als leer. Bei 71 davon ist nach oben gerechnet Platz für
+1.000 $. Der Abstand steht im Log ihrer Entstehung: `poolsFromLogs` merkt ihn sich jetzt, bei älteren sucht ihn `keyFromLog`, aber nur, wenn die Liquidität für 1.000 $ reichen kann (`v4Held` fragt erst dann). Die acht größten Verdachtsfälle einzeln angesehen: 0 bis 404 $, es fehlte also
+kein Pool von Belang. Was offen bleibt, zählt das Protokoll („mit unbekanntem Tick-Abstand“).
