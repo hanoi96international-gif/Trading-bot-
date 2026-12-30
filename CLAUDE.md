@@ -29,9 +29,9 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (29.12.2026, released ist 2.3.0)
+## Stand und offene Punkte (30.12.2026, released ist 2.3.0)
 
-### Übergabe (29.12.2026, sechsundvierzigster Stand): hier anfangen
+### Übergabe (30.12.2026, siebenundvierzigster Stand): hier anfangen
 
 **Stand:** Auf `main` ist 2.3.0 (versionCode 109): alle Pools der Fonds- und Aktien-Token suchen, Auswahl nach Gebühren oder Farming-Token, „Geld arbeitet bis zum Kauf“, Steuer-Hinweis. Siehe „2.3.0“ unten, davor 2.2.0 und 2.1.1.
 Was erledigt ist, was noch läuft und was auf den Nutzer wartet, steht in `notes/offene-punkte.md`, Teil 0: **dort weitermachen.**
@@ -122,6 +122,11 @@ Auftrag: „Weiter mit den offenen Punkten“. Aufbau in `notes/entwickler.md` (
 - **Vor einer Behebung nachsehen, ob es sie schon gibt:** Der eingebaute Browser nennt fremde Token längst mit Adresse („ohne Kurs“); eine zweite Kennzeichnung ist wieder draußen (`test/page-tricks.test.ts` hat es gezeigt).
 - **Eine Fehlerzeile im Protokoll, die jeder Lauf hat, ist ein Fund:** „Logs auf 999: rate limited“ hieß, dass HyperEVM nie gelesen wurde. Gelöst nicht mit mehr Geduld, sondern mit einer Quelle, die dasselbe ganz weiß (`everyToken`, `notes/pool-suche/README.md`, letzter Abschnitt).
 - **Ein Protokoll muss sagen, was fehlt,** zum dritten Mal: BNB Chain fiel aus einem Probelauf ohne ein Wort heraus (`if (!span) return`). Nach jedem Lauf der Action die Chains in der Zeile „Logs der Chains“ zählen.
+
+- **„0 Funde“ kann heißen, dass nichts geprüft wurde.** Der Zufallsklicker traf bei offenem Fenster die Seite dahinter (1 von 45 Klicks kam an), mindestens seit 2.1.1: Was unten bei 2.1.1 bis 2.3.0 über seine Läufe steht, gilt nicht für Fenster und
+  Formulare. Aufgefallen nur, weil zwei Läufe genau dieselben Schrittzahlen hatten. Seitdem sagt jeder Lauf, wie viele Klicks ankamen, und `stoerung`, wie viele Antworten gestört waren. Wer ein Prüfmittel baut, lässt es melden, wie viel es geprüft hat.
+- **Aufträge der Fehlersuche gehören in einen Ordner im Repo** (`e2e/suche/…`): Außerhalb lädt tsx eine zweite Kopie von `haken.ts`. Schalter deshalb nur über `ctx`.
+- **Schmal heißt auch 360:** Auf Fonds- und Aktienkarten stand dort seit 2.1.0 „502,1 Mi…“, und `narrow.mjs` meldete „jeder Text ist lesbar“, weil es nur nach Rand und Farbe sah. Es sucht jetzt auch abgeschnittene Zahlen und zerrissene Wörter, auf fünf Breiten.
 
 ### 2.3.0 (released 27.12.2026, Branch `claude/exciting-clarke-eofqga`, versionCode 109): alle Pools suchen, Geld arbeitet bis zum Kauf, Steuer-Hinweis
 

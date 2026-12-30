@@ -52,6 +52,10 @@ Fertig, released mit 2.3.0:
 13. **Endergebnis ohne Dollar-Kurs:** Eine aufgelöste Position, deren Token keinen Dollar-Kurs haben, meldete den letzten aufgezeichneten Wert statt ihres Ergebnisses (bei jungen 0). Behoben, von `e2e:sushi` geprüft. Kommt mit dem nächsten Release.
 14. **HyperEVM, Mantle und Arc** sucht das Verzeichnis jetzt über jedes Paar der bekannten Token statt über die Aufzeichnungen der Chain: Dort fehlten auf HyperEVM seit Tagen 212.000 Blöcke, und kein Lauf hätte sie je aufgeholt (`notes/pool-suche/README.md`, letzter Abschnitt).
 
+15. **Abgeschnittene Beträge auf schmalen Handys** (schon ab 360 Punkten): „502,1 Mi…“ auf Fonds- und Aktienkarten, „Firmenwert“ auf 344 Punkten mitten im Wort getrennt, im Tausch auf Solana und HyperCore fehlten langen Beträgen die letzten Ziffern. Behoben. Kommt mit dem nächsten Release.
+16. **Zufallsklicker berichtigt:** Seine Läufe seit 2.1.1 hatten Fenster und Formulare kaum berührt (`e2e/suche/README.md`). Nachgeholt am 30.12.2026 mit dem berichtigten: 18 Läufe normal, 8 schmal, 4 mit gestörten Antworten (992 gestört), über 90 % der Klicks angekommen; einziger Fund war Punkt 15.
+17. **Verzeichnis auf `main`** (e705900, 30.12.2026, 08:48 UTC): 3.489 Pools, 1.162 davon mit Fonds, Aktie oder Metall, jede Chain im Protokoll. Beim nächsten Nachsehen: Kommen die geplanten Läufe, und bleiben die Zahlen in dieser Größe?
+
 **„1-8 außer 6 umsetzen / Verstehe den usecase vom auszahlbot nicht wirklich / Weitere bot Vorschläge analysiere. Und die anderen Punkte der Reihe nach umsetzen“** (Nutzer, 26.12.2026), released mit 2.2.0:
 1. Browser minimieren statt schließen, 2. mehrere Tabs, 3. auf der Seite suchen, Ziehen zum Neuladen, Schriftgröße, Rechner-Ansicht, 4. Gewinnmitnahme für Positionen, 5. Sparplan (auch Korb) verkaufen, 7. Beträge in Euro,
 8. NFTs ansehen und senden. **Punkt 6 (Auszahlplan) ist verworfen.** Bot-Ideen gemessen: `notes/bot-ideen/README.md`, Abschnitte 20 bis 26. Die zwei empfohlenen („Geld arbeitet bis zum Kauf“
