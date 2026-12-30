@@ -8334,8 +8334,9 @@ console.log('\n=== Zwei Geräte, ein Stand ===');
   const since = (await recordOf(slotId))!.samples[0]!.t;
   const { slots: before } = JSON.parse((await storage()).einstellungen!) as { slots: unknown[] };
   // the app is closed here, as on an iPhone; on the other device its bot rebalances: everything out, a new position from it
+  // (closed: a page of the same address without the app in it; on about:blank the Java part of the test has no storage)
   const address = page.url();
-  await page.goto('about:blank');
+  await page.goto(new URL('/zu', address).href);
   const npmBot = d.npm.connect(bot) as Contract;
   const was = await d.npm.positions(old);
   if (getAddress(await d.npm.ownerOf(old)) === gaugeAddress) await (await (gauge.connect(bot) as Contract).withdraw(old)).wait();
