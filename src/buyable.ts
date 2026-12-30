@@ -39,6 +39,8 @@ export interface BuyableToken {
   asset?: RwaToken;
   /** CoinGecko's logo of a coin of the token list. */
   logoUrl?: string;
+  /** It lies in the wallet, and no list (Solana: Jupiter) knows it: it may only bear a coin's name. */
+  unchecked?: true;
   /** Lower-case words the search looks through. */
   text: string;
 }
@@ -111,6 +113,8 @@ export interface SolanaCoin {
   token: string;
   symbol: string;
   name?: string;
+  /** Not checked by Jupiter. */
+  unchecked?: true;
 }
 
 /** A coin found at Jupiter by its name is offered from this liquidity on (and only if Jupiter checked it). */
@@ -181,9 +185,14 @@ export function buyableTokens(chainId: string, assets: readonly RwaToken[] = ass
   for (const coin of chainId === SOLANA_CHAIN ? solanaCoins : []) {
     if (seen.has(coin.token)) continue;
     seen.add(coin.token);
-    out.push({ chainId, address: coin.token, symbol: coin.symbol, name: coin.name ?? coin.symbol, kind: 'crypto', liquidityUsd: 0, text: `${coin.symbol} ${coin.name ?? ''} krypto ${coin.token}`.toLowerCase() });
+    out.push({ chainId, address: coin.token, symbol: coin.symbol, name: coin.name ?? coin.symbol, kind: 'crypto', liquidityUsd: 0, ...(coin.unchecked ? { unchecked: true as const } : {}), text: `${coin.symbol} ${coin.name ?? ''} krypto ${coin.token}`.toLowerCase() });
   }
   return out.sort((a, b) => b.liquidityUsd - a.liquidityUsd);
+}
+
+/** The coin of this name on another chain, for a basket that moves there: never one that may only bear the name. */
+export function sameCoinIn(tokens: readonly BuyableToken[], symbol: string | undefined): BuyableToken | undefined {
+  return tokens.find((token) => token.kind === 'crypto' && token.symbol === symbol && !token.unchecked);
 }
 
 /** The tokens a search finds (every word somewhere), the symbol or ticker itself first; the most liquid first within each. */

@@ -16,6 +16,7 @@ import { isPosition } from '../nfts.ts';
 import { PriceOracle, type PriceSource, factoryContract, knownStables, knownTokens } from '../prices.ts';
 import { sleep } from '../timers.ts';
 import { listedTokens } from '../token-list.ts';
+import { trustedToken } from '../fund-tokens.ts';
 import type { WalletSigner } from './accounts.ts';
 import { type PostFn, PostRpcProvider } from './platform.ts';
 import { type AppSettings, type ContractSettings, pastRpcOf, privateRouteFor, publicRpcsOnly, rpcFallbacksOf, rpcUrlOf } from './settings.ts';
@@ -401,10 +402,10 @@ export class WalletHome {
     for (const token of now) this.seen.set(seenKey(token.address!), token);
     // one that is silent is shown with what it held before: the total does not shrink because a node stumbled
     out.push(...now, ...[...silent].flatMap((address) => this.seen.get(seenKey(address)) ?? []));
-    // the gas token is worth what wrapped ETH is worth, where the oracle could not price it directly
+    // the gas token is worth what wrapped ETH is worth (the chain's own, not one that is called so), where the oracle could not price it directly
     const gas = out[0];
     if (gas && gas.address === undefined && gas.usd === undefined) {
-      const wrapped = out.find((token) => token.address && token.usd !== undefined && token.symbol === `W${gas.symbol}`);
+      const wrapped = out.find((token) => token.address && token.usd !== undefined && token.symbol === `W${gas.symbol}` && (this.hooks.contracts.wrappedGas !== undefined || !listedTokens(chainId).length || trustedToken(chainId, token.address)));
       if (wrapped?.usd !== undefined && wrapped.amount > 0n) {
         const unit = wrapped.usd / Number(formatUnits(wrapped.amount, wrapped.decimals));
         gas.usd = Number(formatUnits(gas.amount, 18)) * unit;

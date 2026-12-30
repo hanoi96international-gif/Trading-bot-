@@ -86,12 +86,12 @@ import { chainLogoUrl, inlineLogo } from './logos.ts';
 import type { PoolFinderState } from './pool-finder.ts';
 import { type AppSettings, knownChainIds } from './settings.ts';
 import { carryBlock } from './carry-ui.ts';
-import { isStranger } from '../fund-tokens.ts';
+import { isStranger, trustedToken } from '../fund-tokens.ts';
 import { SOLANA_DOLLARS } from './solana-positions.ts';
 import type { Proven } from './unproven.ts';
 import type { SolanaBotChoice } from './solana-ui.ts';
 import type { SolanaTokenInfo } from './solana-wallet.ts';
-import { type BuyableToken, assetAt, assetsOf, buyableTokens, foundCoins, placeOn, symbolOn } from '../buyable.ts';
+import { type BuyableToken, assetAt, assetsOf, buyableTokens, foundCoins, placeOn, sameCoinIn, symbolOn } from '../buyable.ts';
 import type { RwaLive, RwaToken } from '../rwa.ts';
 import { basketBlock, basketEditor } from './basket-ui.ts';
 import { planSaleBlock } from './plan-sale-ui.ts';
@@ -1333,7 +1333,7 @@ export class BotsView {
             const place = asset && placeOn(asset, to, live);
             if (place) return { token: place.address, symbol: symbolOn(asset, to, place.address) };
             const symbol = labels[token.toLowerCase()];
-            const coin = asset ? undefined : coins.find((entry) => entry.kind === 'crypto' && entry.symbol === symbol);
+            const coin = asset ? undefined : sameCoinIn(coins, symbol);
             return coin && { token: coin.address, symbol: coin.symbol };
           });
         });
@@ -2636,7 +2636,7 @@ export class BotsView {
     for (const token of this.hooks.walletTokens()) {
       if (token.chainId !== chainId || !token.address || seen.has(token.address.toLowerCase()) || isStableSymbol(token.symbol)) continue;
       seen.add(token.address.toLowerCase());
-      more.push({ chainId, address: getAddress(token.address), symbol: token.symbol, name: 'Im Wallet', kind: 'crypto', liquidityUsd: 0, text: `${token.symbol} wallet krypto ${token.address}`.toLowerCase() });
+      more.push({ chainId, address: getAddress(token.address), symbol: token.symbol, name: 'Im Wallet', kind: 'crypto', liquidityUsd: 0, ...(trustedToken(chainId, token.address) ? {} : { unchecked: true as const }), text: `${token.symbol} wallet krypto ${token.address}`.toLowerCase() });
     }
     return [...list, ...more];
   }

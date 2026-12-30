@@ -261,6 +261,8 @@ export interface SolanaBotChoice {
   amount: number;
   usd?: number;
   stable: boolean;
+  /** Not checked by Jupiter: it may only bear a coin's name. */
+  unchecked?: true;
 }
 
 /** Dollars both sides of a swap are worth: the market's by the trader's offer, else by Jupiter's prices. */
@@ -467,6 +469,7 @@ export class SolanaView {
       amount: held.get(choice.mint)?.uiAmount ?? 0,
       usd: held.get(choice.mint)?.usd,
       stable: SOLANA_DOLLARS.has(choice.mint),
+      ...(held.get(choice.mint)?.verified === false ? { unchecked: true as const } : {}),
     }));
   }
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { SOLANA_CHAIN } from '../src/bots.ts';
-import { BUY_KINDS, BUY_MIN_USD, assetAt, assetsOf, buyableTokens, foundCoins, nextUsMarketOpen, placeOn, placesOf, planPlace, searchBuyable, symbolOn, usMarketDay, usMarketOpen } from '../src/buyable.ts';
+import { BUY_KINDS, BUY_MIN_USD, type BuyableToken, assetAt, assetsOf, buyableTokens, foundCoins, nextUsMarketOpen, placeOn, placesOf, planPlace, sameCoinIn, searchBuyable, symbolOn, usMarketDay, usMarketOpen } from '../src/buyable.ts';
 import { type RwaLive, type RwaToken, rwaKey } from '../src/rwa.ts';
 
 const at = (n: number) => `0x${n.toString(16).padStart(40, 'a')}`;
@@ -33,6 +33,18 @@ test('buyable: the search takes every word, the ticker itself first, and the kin
   const order = tokens.map((entry) => entry.address);
   searchBuyable(tokens, 'a');
   assert.deepEqual(tokens.map((entry) => entry.address), order);
+});
+
+test('buyable: a basket that moves to another chain takes no token that only bears the name', () => {
+  const coin = (address: string, patch: Partial<BuyableToken> = {}): BuyableToken => ({ chainId: '8453', address, symbol: 'AAVE', name: 'AAVE', kind: 'crypto', liquidityUsd: 0, text: 'aave', ...patch });
+  const [fake, real] = [coin(at(1), { unchecked: true }), coin(at(2))];
+  assert.equal(sameCoinIn([fake], 'AAVE'), undefined);
+  assert.equal(sameCoinIn([fake, real], 'AAVE')?.address, at(2));
+  assert.equal(sameCoinIn([real], undefined), undefined);
+  assert.equal(sameCoinIn([coin(at(3), { kind: 'stock' })], 'AAVE'), undefined);
+  // what the Solana wallet holds: Jupiter's word goes with it
+  const own = buyableTokens(SOLANA_CHAIN, [], undefined, [{ token: 'FakeAave', symbol: 'AAVE', unchecked: true }, { token: 'RealAave', symbol: 'AAVE' }]);
+  assert.equal(sameCoinIn(own, 'AAVE')?.address, 'RealAave');
 });
 
 test('buyable: the live liquidity counts, a token with next to nothing left is not offered', () => {

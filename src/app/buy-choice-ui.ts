@@ -98,7 +98,7 @@ export function buySearch(tokens: () => readonly BuyableToken[], place: () => st
     }
   };
   const row = (token: BuyableToken) => {
-    const notes = [token.name, token.issuer ?? '', token.asset?.leverage !== undefined ? `gehebelt ${num(token.asset.leverage, 1)}×` : ''].filter(Boolean);
+    const notes = [token.name, token.issuer ?? '', token.asset?.leverage !== undefined ? `gehebelt ${num(token.asset.leverage, 1)}×` : '', token.unchecked ? 'nicht geprüft' : ''].filter(Boolean);
     return h(
       'button',
       {
