@@ -225,7 +225,7 @@ test('better pool for the same two tokens: same chain, bot-capable, clearly more
     // more APR, but too little money in it
     base({ pool: 'thin', project: 'pancakeswap-amm-v3', symbol: 'WETH-USDC', poolMeta: '0.01%', apy: 400, apyMean30d: 390, tvlUsd: 50_000, underlyingTokens: pair }),
     // the same tokens on another chain do not count
-    base({ pool: 'arb', chain: 'Arbitrum', project: 'uniswap-v3', symbol: 'WETH-USDC', poolMeta: '0.05%', apy: 500, apyMean30d: 500, underlyingTokens: pair }),
+    base({ pool: 'arb', chain: 'Arbitrum', project: 'uniswap-v3', symbol: 'WETH-USDC', poolMeta: '0.05%', apy: 500, apyMean30d: 500, underlyingTokens: ['0x82aF49447D8a07e3bd95BD0d56f35241523fBab1', '0xaf88d065e77c8cC2239327C5EDb3A432268e5831'] }),
     // an old Aerodrome pool: not for the bot
     base({ pool: 'old', project: 'aerodrome-slipstream', symbol: 'WETH-USDC', poolMeta: 'CL100', apy: 900, apyMean30d: 900, underlyingTokens: pair }),
   ]);
@@ -247,7 +247,9 @@ test('better pool for the same two tokens: same chain, bot-capable, clearly more
   assert.equal(betterPoolElsewhere(pools, uni, 1e12), undefined, 'zu wenig TVL');
   const bridged = finderPools([
     base({ pool: 'uni', project: 'uniswap-v3', symbol: 'WETH-USDC', poolMeta: '0.3%', apy: 48, apyMean30d: 103, underlyingTokens: pair }),
-    base({ pool: 'poly', chain: 'Polygon', project: 'uniswap-v3', symbol: 'WETH-USDC.E', poolMeta: '0.05%', apy: 130, apyMean30d: 160, underlyingTokens: pair }),
+    base({ pool: 'poly', chain: 'Polygon', project: 'uniswap-v3', symbol: 'WETH-USDC.E', poolMeta: '0.05%', apy: 130, apyMean30d: 160, underlyingTokens: ['0x7ceB23fD6bC0adD59E62ac25578270cFf1b9f619', '0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174'] }),
+    // a "USDC" that only bears the name: more APR than any, and never a place to move to
+    base({ pool: 'fake', chain: 'Polygon', project: 'uniswap-v3', symbol: 'WETH-USDC', poolMeta: '0.05%', apy: 2_000, apyMean30d: 2_000, underlyingTokens: ['0x7ceB23fD6bC0adD59E62ac25578270cFf1b9f619', '0x5555555555555555555555555555555555555555'] }),
     base({ pool: 'avax', chain: 'Avalanche', project: 'uniswap-v3', symbol: 'WETH.E-USDT', poolMeta: '0.05%', apy: 900, apyMean30d: 900, underlyingTokens: pair }),
   ]);
   assert.equal(betterPoolElsewhere(bridged, uni)?.better.id, 'poly', 'USDC.e zählt als USDC, USDT nicht');

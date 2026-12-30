@@ -5,6 +5,7 @@
 import { CHAINS } from './chains.ts';
 import { COINBASE_CHAIN, coinbaseTokenNumber } from './coinbase-tokens.ts';
 import { type DexId, dexContracts, dexInfo, hasFeePools, keyedByTickSpacing, onePoolPerPair } from './dexes.ts';
+import { trustedToken } from './fund-tokens.ts';
 import { knownWeth } from './prices.ts';
 import { type RwaKind, rwaPoolCategory, rwaTokenAt, rwaTokenOnSolana } from './rwa.ts';
 import { matchesWords, meaningWords } from './search.ts';
@@ -1312,6 +1313,8 @@ export function betterPoolElsewhere(
     if (!pool.chainId || pool.chainId === ref.chainId || pool.bot === undefined || pool.tvlUsd < minTvlUsd) continue;
     if (chains && !chains.includes(pool.chainId)) continue;
     if (pool.tokens?.length !== 2 || assetPair(pool) !== pair) continue;
+    // the pairs are compared by their names: only between tokens the app's lists know (a "USDC" may be anything)
+    if (!pool.tokens.every((token) => trustedToken(pool.chainId!, token))) continue;
     const apy = comparableApy(pool);
     if (apy < base * 1.5 || apy < base + minPoints) continue;
     if (!best || apy > comparableApy(best)) best = pool;
