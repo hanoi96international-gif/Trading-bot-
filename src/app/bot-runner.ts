@@ -115,7 +115,7 @@ import { PARK_LOOK_MS, PARK_MIN_APY, PARK_MIN_TVL, PARK_MIN_USD, PARK_SWITCH_POI
 import { buyShares, splitAmount } from '../basket.ts';
 import { bookPlanSale, movePlanBook, planHoldings, saleProblem, saleText } from '../plan-book.ts';
 import { nextUsMarketOpen } from '../buyable.ts';
-import { famousName, isStranger } from '../fund-tokens.ts';
+import { famousName, isDollarAt, isStranger } from '../fund-tokens.ts';
 import { isDollarToken } from '../pegs.ts';
 import type { PositionResult } from '../pnl.ts';
 import { HYPERCORE_ID, SOLANA_RELAY_ID, chainInfo, chainLabel } from '../chains.ts';
@@ -6189,6 +6189,8 @@ export class BotRunner {
           vault.deposit &&
           vault.group === 'stable' &&
           vault.chainId !== undefined &&
+          // (the free money is dollars: a vault for euros or francs would take their course with it)
+          isDollarAt(vault.chainId, vault.asset, vault.assetSymbol ?? vault.symbol) &&
           bot.chains.includes(vault.chainId) &&
           (chainId === undefined || vault.chainId === chainId) &&
           (token === undefined || vault.asset?.toLowerCase() === token.toLowerCase()) &&

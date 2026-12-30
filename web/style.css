@@ -1043,6 +1043,11 @@ details[open] > summary::after {
   font-size: 18px;
 }
 
+/* the sign of a currency with more than one letter (Fr, R$, Rp) */
+.token-avatar.token-sign::before {
+  font-size: 12px;
+}
+
 .token-avatar::before {
   content: attr(data-initial);
   color: #fff;
@@ -9800,6 +9805,62 @@ main:has(input:not([type='checkbox']):not([type='radio']):focus, textarea:focus)
   align-items: center;
   flex-wrap: wrap;
   margin: 12px 0;
+}
+
+/* ------------------------------------------------------------------ the currencies of the stablecoins (2.3.3) */
+/* one line that scrolls sideways and fades out at the card's edge, like the quick selections of the filter */
+.currency-chips {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  margin: 10px -14px 0 -2px;
+  padding: 2px 0 2px 2px;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent);
+}
+
+.currency-chips::after {
+  content: '';
+  flex: none;
+  width: 30px;
+}
+
+.currency-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.currency-chip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 11px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--card2);
+  color: var(--text);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.currency-chip strong {
+  font-weight: 600;
+}
+
+.currency-chip span {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.currency-chip.active {
+  background: var(--accent-fill);
+  color: var(--accent-ink);
+}
+
+.currency-chip.active span {
+  color: inherit;
 }
 
 /* ------------------------------------------------------------------ what the pools earn, and what the bot cannot manage (2.3.0) */

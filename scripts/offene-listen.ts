@@ -27,7 +27,7 @@ import { TOKEN_LIST } from '../src/token-list-data.ts';
 import type { ListedKind, ListedTokenRow } from '../src/token-list.ts';
 import { ethCall } from './rpc.mjs';
 import { isFund, leverageOf, shortName } from './rwa-namen.mjs';
-import { HAND_CURRENCIES, NOT_LISTED } from './waehrungen-hand.ts';
+import { HAND_CURRENCIES, NOT_DOLLARS, NOT_LISTED } from './waehrungen-hand.ts';
 
 const [lists, scans, ...flags] = process.argv.slice(2) as [string, string, ...string[]];
 const WRITE = flags.includes('--schreiben');
@@ -35,7 +35,7 @@ const SOLANA = 'solana';
 /** DefiLlama's names of the chains of the app. */
 const LLAMA_CHAINS: Record<string, string> = { ethereum: '1', optimism: '10', bsc: '56', unichain: '130', polygon: '137', xlayer: '196', hyperliquid: '999', robinhood: '4663', mantle: '5000', arc: '5042', base: '8453', arbitrum: '42161', avax: '43114', ink: '57073', solana: SOLANA };
 /** A coin of a currency counts from this much in a pool on, another one from more: there are thousands of those. */
-const LEAST_USD = { currency: 500, dollar: 5_000, fund: 1_000, other: 10_000 };
+const LEAST_USD = { currency: 500, dollar: 1_000, fund: 1_000, other: 2_500 };
 /** A coin this far from its currency lost it (a share of the rate; small pools stray by a few percent). */
 const FAR = 0.08;
 /** Currencies left out: coins of the ruble may not be traded in the EU (sanctions). */
@@ -51,6 +51,8 @@ export interface Named {
   /** What the list of the app calls it where it says more than "a coin". */
   kind?: ListedKind;
   issuer?: string;
+  /** It earns interest: worth more than its currency, and every day a little more. */
+  grows?: boolean;
   list: string;
 }
 
@@ -96,7 +98,7 @@ for (const coin of llamaCoins(`${lists}/defillama/peggedassets-server/src/pegged
     }
   }
 }
-for (const { currency, symbol, name, chains } of HAND_CURRENCIES) for (const [chainId, address] of Object.entries(chains)) named.push({ chainId, address, symbol, name, currency, list: 'von Hand' });
+for (const { currency, symbol, name, chains, grows } of HAND_CURRENCIES) for (const [chainId, address] of Object.entries(chains)) named.push({ chainId, address, symbol, name, currency, ...(grows ? { grows } : {}), list: 'von Hand' });
 const tokenList = (file: string, list: string) => {
   if (!existsSync(file)) return console.warn(`fehlt: ${file}`);
   for (const token of JSON.parse(readFileSync(file, 'utf8')).tokens ?? []) named.push({ chainId: String(token.chainId), address: token.address, symbol: token.symbol, name: token.name, list });
@@ -109,6 +111,10 @@ if (existsSync(ondo)) {
     named.push({ chainId: String(chainId), address, symbol, name: shortName(name) || name, kind: isFund(name) || leverageOf(name, symbol.replace(/on$/, '')) !== undefined ? 'fund' : 'stock', issuer: 'ondo', list: 'Ondo' });
   }
 } else console.warn(`fehlt: ${ondo}`);
+
+// What the app's own list calls a stablecoin, and what bears the name of a dollar in it: is it still worth one?
+const isDollarRow = ([address, symbol, , , kind]: ListedTokenRow, chainId: string) => kind === 'stable' || (kind === 'crypto' && isDollarToken(symbol) && !NOT_DOLLARS[`${chainId}:${address}`]);
+for (const [chainId, list] of Object.entries(TOKEN_LIST)) for (const row of list) if (isDollarRow(row, chainId)) named.push({ chainId, address: row[0], symbol: row[1], name: row[2], kind: row[4], issuer: row[5], list: 'App' });
 
 const appChains = new Set(CHAINS.map(({ id }) => id));
 const keyOf = (chainId: string, address: string) => `${chainId}:${chainId === SOLANA ? address : address.toLowerCase()}`;
@@ -140,6 +146,7 @@ for (const entry of named) {
     known.currency ??= entry.currency;
     known.kind ??= entry.kind;
     known.issuer ??= entry.issuer;
+    known.grows ??= entry.grows;
   }
 }
 const rows = new Map<string, ListedTokenRow>(Object.entries(TOKEN_LIST).flatMap(([chainId, list]) => list.map((row) => [`${chainId}:${row[0]}`, row] as const)));
@@ -215,15 +222,34 @@ for (const [chainId, chain] of [...Object.entries(DEXSCREENER_CHAINS), [SOLANA, 
 
 /** The contract bears the name of the list, or that of its symbol. */
 const sameName = (token: Named, chain: OnChain) => [chain.symbol, chain.name].some((text) => text && [token.symbol, token.name].some((own) => plain(own) && (plain(text).includes(plain(own)) || plain(own).includes(plain(text)))));
-const dollars = (token: Named) => token.currency === 'USD' || (!token.currency && isDollarToken(token.symbol));
+const dollars = (token: Named) => token.currency === 'USD' || (!token.currency && (token.kind === 'stable' || isDollarToken(token.symbol)) && !NOT_DOLLARS[keyOf(token.chainId, token.address)]);
 const rates = await readRates((feed, data) => ethCall(feed.chainId, feed.address, data));
 console.log(`Wechselkurse: ${Object.keys(RATE_FEEDS).map((code) => `${code} ${rates.get(code)?.usd.toPrecision(4) ?? 'fehlt'}`).join(', ')}`);
-/** What the market pays for a coin, as a share of what its currency is worth; undefined where one of them is unknown. */
-const worth = (key: string, currency: string): number | undefined => {
-  const [price, rate] = [prices.get(key)?.usd, currency === 'USD' ? 1 : rates.get(currency)?.usd];
-  return price && rate ? price / rate : undefined;
+/** A pool with less in it says nothing of a coin's price: the last who traded there may have paid any (EURe on Polygon). */
+const PRICED_USD = 2_500;
+const ownWorth = (key: string, currency: string): { share: number; from: number } | undefined => {
+  const own = prices.get(key);
+  const rate = currency === 'USD' ? 1 : rates.get(currency)?.usd;
+  return own && own.from >= PRICED_USD && rate ? { share: own.usd / rate, from: own.from } : undefined;
 };
+const peggedTo = (token: Named): string | undefined => token.currency ?? (dollars(token) ? 'USD' : undefined);
+/** What the coin of that name is worth on the chain where most of it lies in a pool, for the chains without a price. */
+const elsewhere = new Map<string, { share: number; from: number }>();
+for (const [key, token] of byToken) {
+  const pegged = peggedTo(token);
+  const own = pegged ? ownWorth(key, pegged) : undefined;
+  const name = `${pegged}:${token.name.toLowerCase()}`;
+  if (own && own.from > (elsewhere.get(name)?.from ?? 0)) elsewhere.set(name, own);
+}
+/** What the market pays for a coin, as a share of what its currency is worth; undefined where one of them is unknown. */
+const worth = (token: Named, currency: string): number | undefined => (ownWorth(keyOf(token.chainId, token.address), currency) ?? elsewhere.get(`${currency}:${token.name.toLowerCase()}`))?.share;
 const out = { odd: [] as string[], gone: [] as string[], far: [] as string[], poor: 0, known: 0 };
+/** Coins of the app's list that lost their currency: they stay (somebody may hold them), but no longer among the stablecoins. */
+const lost = new Set<string>();
+/** All that were meant to be a dollar and are not worth one, by chain. */
+const brokenDollars = new Map<string, Set<string>>();
+/** And those it called crypto though they are worth their currency. */
+const found = new Set<string>();
 const fresh: { chainId: string; row: ListedTokenRow; token: Named & { lists: string[] }; share?: number }[] = [];
 const currencies = new Map<string, Map<string, Set<string>>>();
 const stands = (code: string, chainId: string, address: string) => {
@@ -243,16 +269,20 @@ for (const [key, token] of byToken) {
       continue;
     }
   }
-  const pegged = currency ?? (dollars(token) ? 'USD' : undefined);
-  const share = pegged ? worth(key, pegged) : undefined;
-  if (pegged && share !== undefined && Math.abs(share - 1) > FAR) {
-    out.far.push(`${pegged} ${token.symbol} ${chainId} ${address}: ${(share * 100).toFixed(1)} % ihres Kurses, ${Math.round(prices.get(key)!.from)} $ im Pool${rows.has(key) ? ' (steht schon in der Liste der App)' : ''}`);
+  const pegged = peggedTo(token);
+  const share = pegged ? worth(token, pegged) : undefined;
+  // (a dollar of the list that is worth more than one earns interest: it stays what it is)
+  if (pegged && share !== undefined && (share < 1 - FAR || (share > 1 + FAR && !token.grows && !(pegged === 'USD' && rows.has(key))))) {
+    out.far.push(`${pegged} ${token.symbol} ${chainId} ${address}: ${(share * 100).toFixed(1)} % ihres Kurses, ${Math.round(prices.get(key)?.from ?? 0)} $ im Pool${rows.has(key) ? ' (steht schon in der Liste der App, dort ab jetzt kein Stablecoin mehr)' : ''}`);
+    if (rows.has(key)) lost.add(key);
+    if (pegged === 'USD' && share < 1) (brokenDollars.get(chainId) ?? brokenDollars.set(chainId, new Set()).get(chainId)!).add(address);
     continue;
   }
   if (currency && currency !== 'USD') stands(currency, chainId, address);
   if (chainId === SOLANA) continue;
   if (rows.has(key)) {
     out.known++;
+    if (rows.get(key)![4] === 'crypto' && pegged && (currency || share !== undefined) && (share ?? 1) < 1 + FAR) found.add(key);
     continue;
   }
   const usd = Math.round(money.get(key) ?? 0);
@@ -272,7 +302,12 @@ for (const what of ['Währungen', 'Dollar', 'Aktien und Fonds', 'andere']) {
   console.log(`\n== ${what}: ${part.length} neu`);
   for (const { chainId, row, token, share } of part) console.log(`${String(row[7]).padStart(10)} $ ${(token.currency ?? '').padEnd(4)} ${row[1].slice(0, 14).padEnd(14)} ${row[2].slice(0, 34).padEnd(34)} ${nameOf(chainId).padEnd(12)} ${row[0]} ${share ? `${(share * 100).toFixed(1)} % ` : ''}${token.lists.join(', ')}`);
 }
-if (out.far.length) console.log(`\n== weit weg von ihrer Währung (bleiben draußen):\n${out.far.join('\n')}`);
+if (out.far.length) console.log(`\n== weit weg von ihrer Währung (zählen nicht als Stablecoin):\n${out.far.join('\n')}`);
+if (found.size) console.log(`\n== hieß in der Liste der App Krypto, ist aber ein Stablecoin:\n${[...found].map((key) => `${key} ${rows.get(key)![1]} „${rows.get(key)![2]}“ ${worth(byToken.get(key)!, byToken.get(key)!.currency ?? 'USD')?.toFixed(3) ?? 'ohne Kurs'}`).join('\n')}`);
+// (a coin whose name speaks of a currency, but which no list gives one: the table would take it for a dollar)
+const CURRENCY_NAMES = /eur|chf|franc|gbp|pound|sterling|jpy|yen|aud|cad|nzd|sgd|hkd|cnh|cny|yuan|krw|\bwon\b|brl|real|mxn|peso|cop|clp|ars|try|lira|zar|rand|ngn|naira|php|idr|rupiah|myr|ringgit|vnd|uah|inr|rupee|pln|zlot|thb|baht/i;
+const nameless = [...rows].filter(([key, row]) => row[4] === 'stable' && !byToken.get(key)?.currency && CURRENCY_NAMES.test(`${row[1]} ${row[2]}`));
+if (nameless.length) console.log(`\n== Stablecoins, deren Name nach einer Währung klingt, ohne dass eine eingetragen ist:\n${nameless.map(([key, row]) => `${key} ${row[1]} „${row[2]}“`).join('\n')}`);
 if (out.odd.length) console.log(`\n== im Vertrag steht ein anderer Name (bleiben draußen):\n${out.odd.join('\n')}`);
 if (out.gone.length) console.log(`\n== Währungs-Coins ohne Antwort oder ohne ausgegebene Menge:\n${out.gone.join('\n')}`);
 
@@ -281,20 +316,32 @@ if (out.gone.length) console.log(`\n== Währungs-Coins ohne Antwort oder ohne au
 if (WRITE) {
   const codes = [...currencies].sort(([a], [b]) => a.localeCompare(b));
   const today = new Date().toISOString().slice(0, 10);
+  const byChain = (chains: ReadonlyMap<string, ReadonlySet<string>>, indent: string) =>
+    [...chains]
+      .sort(([a], [b]) => Number(a) - Number(b) || a.localeCompare(b))
+      .map(([chainId, tokens]) => `${indent}${/^\d+$/.test(chainId) ? `'${chainId}'` : chainId}: ${JSON.stringify([...tokens].sort()).replaceAll('"', "'").replaceAll("','", "', '")},`)
+      .join('\n');
   writeFileSync(
     new URL('../src/currency-data.ts', import.meta.url),
     `// Generated by scripts/offene-listen.ts on ${today} from DefiLlama's open list of pegged coins and scripts/waehrungen-hand.ts;\n` +
       `// each contract was read on its chain. Do not edit by hand: run the script again.\n\n` +
       `/** The coins that stand for a currency other than the dollar: by its code and the chain (small letters; Solana: mints). */\n` +
       `export const CURRENCY_TOKENS: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {\n` +
-      codes.map(([code, chains]) => `  ${code}: {\n${[...chains].sort(([a], [b]) => Number(a) - Number(b) || a.localeCompare(b)).map(([chainId, tokens]) => `    ${/^\d+$/.test(chainId) ? `'${chainId}'` : chainId}: ${JSON.stringify([...tokens].sort()).replaceAll('"', "'").replaceAll("','", "', '")},`).join('\n')}\n  },`).join('\n') +
-      `\n};\n`,
+      codes.map(([code, chains]) => `  ${code}: {\n${byChain(chains, '    ')}\n  },`).join('\n') +
+      `\n};\n\n/** Stablecoins that were meant to be a dollar and cost at least ${FAR * 100} % less on that day, by chain (small letters). */\n` +
+      `export const BROKEN_DOLLARS: Readonly<Record<string, readonly string[]>> = {\n${byChain(brokenDollars, '  ')}\n};\n`,
   );
   const file = new URL('../src/token-list-data.ts', import.meta.url);
   const text = readFileSync(file, 'utf8');
   const all: Record<string, ListedTokenRow[]> = Object.fromEntries(Object.entries(TOKEN_LIST).map(([chainId, list]) => [chainId, [...list]]));
   // a coin of a currency is a stablecoin, whatever its first list called it (JPYC and ZCHF stood among the crypto coins)
   for (const [, chains] of codes) for (const [chainId, tokens] of chains) for (const [at, row] of (all[chainId] ?? []).entries()) if (row[4] === 'crypto' && tokens.has(row[0])) all[chainId]![at] = [row[0], row[1], row[2], row[3], 'stable', row[5], row[6], row[7]];
+  for (const [chainId, list] of Object.entries(all)) {
+    for (const [at, row] of list.entries()) {
+      const key = `${chainId}:${row[0]}`;
+      if (row[4] === 'stable' ? lost.has(key) : row[4] === 'crypto' && found.has(key)) list[at] = [row[0], row[1], row[2], row[3], row[4] === 'stable' ? 'crypto' : 'stable', row[5], row[6], row[7]];
+    }
+  }
   for (const { chainId, row } of fresh) (all[chainId] ??= []).push(row);
   for (const list of Object.values(all)) list.sort((a, b) => b[7] - a[7] || a[1].localeCompare(b[1]));
   const head = text.slice(0, text.indexOf('export const TOKEN_LIST:'));

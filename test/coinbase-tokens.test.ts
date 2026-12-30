@@ -8,6 +8,7 @@ import { RWA_TOKENS } from '../src/rwa.ts';
 import { TOKEN_LIST } from '../src/token-list-data.ts';
 
 const USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
+const USDC_ETHEREUM = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48';
 /** "BLUECHIP", a B20 token of somebody else with a pool against NVDAc. */
 const FOREIGN = '0xb200000000000000000000cfbdf64a8706a94a01';
 
@@ -37,7 +38,9 @@ test('pools with a token of Coinbase the lists do not have yet are stock pools, 
   const unlisted = coinbaseTokenAddress(COINBASE_LAST_NUMBER + 1);
   assert.deepEqual(classify('NEWc-USDC', COINBASE_CHAIN, [unlisted, USDC]), { categories: ['stock'], kind: 'Aktie/Stable' });
   assert.deepEqual(classify('NEWc-USDC', COINBASE_CHAIN, [FOREIGN, USDC]), { categories: ['crypto'], kind: 'Stable/Andere' });
-  assert.deepEqual(classify('NEWc-USDC', '1', [unlisted, USDC]), { categories: ['crypto'], kind: 'Stable/Andere' }, 'nur auf Base');
+  assert.deepEqual(classify('NEWc-USDC', '1', [unlisted, USDC_ETHEREUM]), { categories: ['crypto'], kind: 'Stable/Andere' }, 'nur auf Base');
+  // (the address of Base's USDC is nobody's on Ethereum)
+  assert.deepEqual(classify('NEWc-USDC', '1', [unlisted, USDC]), { categories: ['crypto'], kind: 'Andere/Andere' });
 });
 
 /** Base with tokens up to `last` (without `gaps`): answers Multicall3's aggregate3 like the chain. */

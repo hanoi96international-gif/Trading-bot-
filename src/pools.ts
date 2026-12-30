@@ -4,8 +4,9 @@
 // pool-sources.ts). The finder shows only pools the bot can deposit into.
 import { CHAINS } from './chains.ts';
 import { COINBASE_CHAIN, coinbaseTokenNumber } from './coinbase-tokens.ts';
+import { CURRENCY_CODES, currencyAt, currencyNamed, isCurrency } from './currencies.ts';
 import { type DexId, dexContracts, dexInfo, hasFeePools, keyedByTickSpacing, onePoolPerPair } from './dexes.ts';
-import { trustedToken } from './fund-tokens.ts';
+import { isStranger, trustedToken } from './fund-tokens.ts';
 import { knownWeth } from './prices.ts';
 import { type RwaKind, rwaPoolCategory, rwaTokenAt, rwaTokenOnSolana } from './rwa.ts';
 import { matchesWords, meaningWords } from './search.ts';
@@ -331,7 +332,7 @@ export interface FinderPool {
   /** Thena, KittenSwap: the pair's fee pool (fees for the liquidity, no farm), not its farm pool (dexes.ts hasFeePools). */
   feePool?: boolean;
   categories: PoolCategory[];
-  /** E.g. "BTC/Stable", "ETH/ETH", "USD/EUR". */
+  /** E.g. "BTC/Stable", "ETH/ETH", "EUR/USD", "CHF/USD". */
   kind: string;
   tvlUsd: number;
   /** Total APY in percent (fees and rewards). */
@@ -472,21 +473,43 @@ const USD = new Set([
   'CRVUSD', 'GHO', 'LUSD', 'BOLD', 'FRAX', 'FRXUSD', 'SFRXUSD', 'PYUSD', 'USD0', 'USD0++', 'RLUSD', 'USDG', 'USDX',
   'FDUSD', 'TUSD', 'USDP', 'MIM', 'DOLA', 'MUSD', 'USDZ', 'USDA', 'USD+', 'AXLUSDC', 'BUSD', 'EUSD', 'MSUSD',
   'SCUSD', 'USDF', 'USDH', 'USDTB', 'AUSD', 'WUSDM', 'USDM', 'DEUSD', 'SDEUSD', 'RUSD', 'USR', 'USDO', 'CUSD',
-  'USDL', 'YUSD', 'APXUSD', 'USDAI', 'SUSDAI', 'USDHL', 'FEUSD', 'USOL', 'USDB', 'USDBC', 'USD1',
+  'USDL', 'YUSD', 'APXUSD', 'USDAI', 'SUSDAI', 'USDHL', 'FEUSD', 'USDB', 'USDBC', 'USD1',
 ]);
-const EUR = new Set(['EURC', 'EURE', 'EURA', 'AGEUR', 'EURS', 'EUROC', 'EURCV', 'EUROP', 'EURT', 'CEUR', 'EURR', 'EURI']);
+/** Dollars that earn interest: worth more than one by now, and no stablecoin in the list of tokens. */
+const SAVED_USD = new Set(['SUSDE', 'SUSDS', 'SFRXUSD', 'SCUSD', 'SDEUSD', 'SUSDAI', 'USD0++', 'WUSDM', 'SDAI']);
 
-export type Asset = 'BTC' | 'ETH' | 'XRP' | 'USD' | 'EUR' | 'other';
+/** BTC, ETH, XRP, a currency by its code (USD, EUR, CHF …: isCurrency) or "other". */
+export type Asset = string;
 
-/** What a token stands for (WETH, stETH -> ETH; USDC, DAI -> USD), by its symbol. */
+/** What a token stands for (WETH, stETH -> ETH; USDC, DAI -> USD; ZCHF -> CHF), by its symbol. */
 export function assetOf(symbol: string): Asset {
   const s = symbol.trim().toUpperCase();
   if (BTC.has(s)) return 'BTC';
   if (ETH.has(s)) return 'ETH';
   if (XRP.has(s)) return 'XRP';
   if (USD.has(s)) return 'USD';
-  if (EUR.has(s)) return 'EUR';
-  return 'other';
+  return currencyNamed(s) ?? 'other';
+}
+
+/**
+ * The same by its address where the app knows that, for anyone can call a token USDC or EURC: a coin of a currency and
+ * what the list of tokens says of it. A token no list has goes by its name, unless that is one everybody knows.
+ */
+export function assetOfToken(chainId: string | undefined, address: string | undefined, symbol: string): Asset {
+  if (!address) return assetOf(symbol);
+  const currency = currencyAt(chainId, address);
+  if (currency) return currency;
+  const listed = listedToken(chainId, address);
+  if (listed?.kind === 'stable') return 'USD';
+  if (listed) {
+    const asset = assetOf(listed.symbol);
+    // (a dollar the list calls no stablecoin lost it, or earns interest)
+    return !isCurrency(asset) || SAVED_USD.has(listed.symbol.toUpperCase()) ? asset : 'other';
+  }
+  if (isStranger(chainId, address, symbol)) return 'other';
+  const asset = assetOf(symbol);
+  // (Solana: every coin of a currency is known by its mint, the dollars are too many)
+  return asset === 'USD' || !isCurrency(asset) ? asset : 'other';
 }
 
 /** Tokens of a DefiLlama symbol ("WETH-USDC", sometimes with spaces or "/"). */
@@ -722,13 +745,13 @@ export function classify(
   const funds = inOrder ? found : tokens.map(() => undefined);
   const stocks = (addresses ?? []).map((address, index) => !found[index] && isStock(address));
   const stockAt = (index: number) => inOrder && stocks[index] === true;
-  const assets = tokens.map((token, index) => (funds[index] || stockAt(index) ? 'other' : assetOf(token)));
+  const assets = tokens.map((token, index) => (funds[index] || stockAt(index) ? 'other' : inOrder ? assetOfToken(chainId, addresses[index], token) : assetOf(token)));
   const categories: PoolCategory[] = [];
   // crypto: a coin that is no stablecoin, fund or stock (also when the addresses are missing or out of order)
   // (addresses out of order with a fund or stock among them: only the coins the symbol names surely)
   const unsure = !inOrder && (found.some(Boolean) || stocks.some(Boolean));
-  if (assets.some((asset, index) => asset !== 'USD' && asset !== 'EUR' && !funds[index] && !stockAt(index) && !(unsure && asset === 'other'))) categories.push('crypto');
-  if (assets.every((asset) => asset === 'USD' || asset === 'EUR')) categories.push('stable');
+  if (assets.some((asset, index) => !isCurrency(asset) && !funds[index] && !stockAt(index) && !(unsure && asset === 'other'))) categories.push('crypto');
+  if (assets.every(isCurrency)) categories.push('stable');
   if (stocks.some(Boolean)) categories.push('stock');
   for (const fund of found) {
     const category = fund && rwaPoolCategory(fund.kind);
@@ -738,7 +761,7 @@ export function classify(
     const fund = funds[index];
     if (fund) return RWA_LABELS[fund.kind];
     if (stockAt(index)) return 'Aktie';
-    if (asset === 'USD' || asset === 'EUR') return categories.includes('stable') ? asset : 'Stable';
+    if (asset === 'USD') return categories.includes('stable') ? asset : 'Stable';
     return asset === 'other' ? 'Andere' : asset;
   };
   const labels = [...new Set(assets.map(label))].sort(kindOrder);
@@ -769,7 +792,7 @@ export function reclassify(saved: FinderPool): FinderPool {
   return kind ? { ...pool, ...kind } : pool;
 }
 
-const KIND_ORDER = ['BTC', 'ETH', 'XRP', 'Aktie', 'Gold', 'Silber', 'Platin', 'Öl', 'Rohstoff', 'Index', 'ETF', 'EUR', 'USD', 'Stable', 'Andere'];
+const KIND_ORDER = ['BTC', 'ETH', 'XRP', 'Aktie', 'Gold', 'Silber', 'Platin', 'Öl', 'Rohstoff', 'Index', 'ETF', ...CURRENCY_CODES.filter((code) => code !== 'USD'), 'USD', 'Stable', 'Andere'];
 function kindOrder(a: string, b: string): number {
   return KIND_ORDER.indexOf(a) - KIND_ORDER.indexOf(b);
 }
@@ -1047,6 +1070,8 @@ export interface PoolFilter {
   chain?: string;
   /** Name of the DEX (FinderPool.dex); undefined: all. */
   dex?: string;
+  /** Only pools of stablecoins with a coin of this currency ("CHF"); of dollars alone for "USD", nearly every pool has one. */
+  currency?: string;
   minTvlUsd?: number;
   /** Only pools the bot can manage. */
   botOnly?: boolean;
@@ -1094,6 +1119,25 @@ function matches(pool: FinderPool, words: readonly string[], also: string): bool
   );
 }
 
+/** The currencies of a pool of stablecoins, by their codes ("CHF/USD"); none for any other pool. */
+export function currenciesOf(pool: Pick<FinderPool, 'categories' | 'kind'>): string[] {
+  return pool.categories.includes('stable') ? [...new Set(pool.kind.split('/'))].filter(isCurrency) : [];
+}
+
+const inCurrency = (pool: FinderPool, currency: string): boolean => {
+  const own = currenciesOf(pool);
+  return currency === 'USD' ? own.length === 1 && own[0] === 'USD' : own.includes(currency);
+};
+
+/** The currencies pools of stablecoins are in and how many pools each has (as PoolFilter.currency finds them), in the order of the app. */
+export function currencyCounts(pools: readonly FinderPool[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const code of CURRENCY_CODES) counts.set(code, 0);
+  for (const pool of pools) for (const code of currenciesOf(pool)) if (inCurrency(pool, code)) counts.set(code, counts.get(code)! + 1);
+  for (const [code, count] of counts) if (!count) counts.delete(code);
+  return counts;
+}
+
 /** The pools of a group, best first. Sorting by the 30-day mean puts steady pools before short spikes. */
 export function rankPools(pools: readonly FinderPool[], filter: PoolFilter): FinderPool[] {
   const words = meaningWords(
@@ -1112,6 +1156,7 @@ export function rankPools(pools: readonly FinderPool[], filter: PoolFilter): Fin
         (!filter.holding || holds(pool, filter.holding)) &&
         (!filter.chain || pool.chain === filter.chain) &&
         (!filter.dex || pool.dex === filter.dex) &&
+        (!filter.currency || inCurrency(pool, filter.currency)) &&
         pool.tvlUsd >= (filter.minTvlUsd ?? 0) &&
         (!filter.botOnly || pool.bot !== undefined || pool.solana !== undefined) &&
         matches(pool, words, (words.length && filter.wordsOf?.(pool)) || ''),
@@ -1145,6 +1190,10 @@ export function keepBest(pools: readonly FinderPool[], perGroup = 100): FinderPo
   }
   for (const tag of Object.keys(TAG_NAMES) as PoolTag[]) {
     for (const pool of rankPools(pools, { group: 'all', tag, sort: 'score' }).slice(0, perGroup)) kept.set(pool.id, pool);
+  }
+  // (few pools are in francs or pounds: among all stablecoins they would not be the best of any order)
+  for (const currency of currencyCounts(pools).keys()) {
+    for (const pool of rankPools(pools, { group: 'stable', currency, sort: 'tvl' }).slice(0, perGroup)) kept.set(pool.id, pool);
   }
   return [...kept.values()];
 }
@@ -1197,10 +1246,7 @@ export function earningPools(pools: readonly FinderPool[]): EarningPool[] {
     .map((pool) => ({
       pool,
       apr: comparableApy(pool),
-      stable: tokensOf(pool.pair).some((symbol) => {
-        const asset = assetOf(symbol);
-        return asset === 'USD' || asset === 'EUR';
-      }),
+      stable: tokensOf(pool.pair).some((symbol, index) => ['USD', 'EUR'].includes(assetOfToken(pool.solana ? undefined : pool.chainId, pool.tokens?.[index], symbol))),
     }))
     .filter((entry) => entry.apr > 0)
     .sort((a, b) => b.apr - a.apr || b.pool.tvlUsd - a.pool.tvlUsd);

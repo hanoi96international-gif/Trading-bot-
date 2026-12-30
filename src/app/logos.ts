@@ -5,6 +5,7 @@
 // itself still loads nothing from the internet. Without any logo a token gets a round sign with its first letter.
 import { getAddress } from 'ethers';
 import { HYPERCORE_ID, SOLANA_RELAY_ID, chainInfo } from '../chains.ts';
+import { CURRENCIES, currencyAt } from '../currencies.ts';
 import { NO_LOGO, isStranger } from '../fund-tokens.ts';
 import { listedToken } from '../token-list.ts';
 import { h } from './dom.ts';
@@ -227,11 +228,14 @@ export function logoMark(name: string, kind?: string): HTMLElement {
   return mark;
 }
 
-/** The round sign with the token's mark or first letter (also shown while its logo loads, and if it has none); "?" for one that only bears a known name. */
-function initial(avatar: HTMLElement, symbol: string, stranger = false): void {
-  const mark = stranger ? '?' : TOKEN_MARKS[symbol.toUpperCase()];
+/**
+ * The round sign with the token's mark or first letter (also shown while its logo loads, and if it has none); "?" for one
+ * that only bears a known name. `sign`: that of the currency a coin stands for ("Fr", "£").
+ */
+function initial(avatar: HTMLElement, symbol: string, stranger = false, sign?: string): void {
+  const mark = stranger ? '?' : (TOKEN_MARKS[symbol.toUpperCase()] ?? sign);
   avatar.setAttribute('data-initial', mark ?? symbol.replace(/^(W|cb)(?=[A-Z])/, '').slice(0, 1).toUpperCase());
-  if (mark) avatar.classList.add('token-mark');
+  if (mark) avatar.classList.add([...mark].length > 1 ? 'token-sign' : 'token-mark');
   avatar.style.background = tokenColor(symbol);
 }
 
@@ -253,14 +257,15 @@ export function tokenPicture(symbol: string, chainId?: string, address?: string,
 /** Round sign of a token: its picture, else its usual mark (Ξ, $, ₿ …) or first letter; with the chain's logo small. */
 export function tokenAvatar(symbol: string, chainId?: string, address?: string, logoUrl?: string, chainBadge = true, share = false): HTMLElement {
   const { url, stranger } = tokenPicture(symbol, chainId, address, logoUrl, share);
+  const sign = CURRENCIES[currencyAt(chainId, address) ?? '']?.sign;
   const avatar = h('span', { class: `token-avatar${url ? ' has-logo' : ''}`, 'aria-hidden': 'true' });
   if (url) {
     const remote = isServiceLogo(url);
     // a logo that has to be fetched shows the letter until it is there (and stays so if there is none)
-    if (remote) initial(avatar, symbol, stranger);
+    if (remote) initial(avatar, symbol, stranger, sign);
     const logo = img(url, 'token-logo', () => {
       avatar.classList.remove('has-logo');
-      if (!remote) initial(avatar, symbol, stranger);
+      if (!remote) initial(avatar, symbol, stranger, sign);
     });
     if (remote) {
       logo.addEventListener('load', () => {
@@ -270,7 +275,7 @@ export function tokenAvatar(symbol: string, chainId?: string, address?: string, 
     }
     avatar.appendChild(logo);
   } else {
-    initial(avatar, symbol, stranger);
+    initial(avatar, symbol, stranger, sign);
   }
   const chain = chainId && chainBadge ? chainLogoUrl(chainId) : undefined;
   if (chain) avatar.appendChild(img(chain, 'chain-badge'));

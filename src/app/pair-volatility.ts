@@ -3,6 +3,7 @@
 // a token Hyperliquid has no market for leaves the pair unknown. Each coin's candles are kept an hour.
 import type { ApiRequest } from './device.ts';
 import type { HttpResponse } from './platform.ts';
+import { currencyNamed } from '../currencies.ts';
 import { isStableSymbol } from '../prices.ts';
 import { hyperliquidCandleRequest, hyperliquidCoin, parseHyperliquidCandles } from '../trading/candles.ts';
 import { pairVolatility } from '../range-economics.ts';
@@ -12,6 +13,13 @@ const HOURS = 7 * 24;
 const KEEP_MS = 60 * 60_000;
 /** Two stablecoins of the same currency hardly move against each other: a small volatility, not none. */
 export const STABLE_PAIR_VOLATILITY = 0.02;
+/**
+ * How much the currencies move against the dollar in a year: measured on 30.12.2026 from half a year of the daily rates
+ * Chainlink keeps on the chain (exchange-rates.ts); no exchange the app reads has a market for them.
+ */
+const CURRENCY_VOLATILITY: Readonly<Record<string, number>> = {
+  EUR: 0.054, CHF: 0.07, GBP: 0.056, JPY: 0.077, AUD: 0.074, CAD: 0.044, NZD: 0.076, SGD: 0.028, KRW: 0.083, CNY: 0.014, TRY: 0.025, BRL: 0.174, MXN: 0.101, PHP: 0.042, INR: 0.05, PLN: 0.079,
+};
 
 export type Requester = (request: ApiRequest, timeoutMs: number) => Promise<HttpResponse>;
 
@@ -28,6 +36,15 @@ export class PairVolatility {
     const stable0 = isStableSymbol(symbol0);
     const stable1 = isStableSymbol(symbol1);
     if (stable0 && stable1) return STABLE_PAIR_VOLATILITY;
+    const currency0 = currencyNamed(symbol0);
+    const currency1 = currencyNamed(symbol1);
+    // currencies against the dollar or each other (the livelier of the two tells); none that a coin of crypto is paired with
+    if ((stable0 || currency0) && (stable1 || currency1)) {
+      if (currency0 === currency1) return STABLE_PAIR_VOLATILITY;
+      const moves = [currency0, currency1].map((code) => (code ? (CURRENCY_VOLATILITY[code] ?? NaN) : 0));
+      const most = Math.max(...moves);
+      return Number.isNaN(most) ? undefined : most;
+    }
     const coin0 = stable0 ? undefined : hyperliquidCoin(symbol0);
     const coin1 = stable1 ? undefined : hyperliquidCoin(symbol1);
     if ((!stable0 && !coin0) || (!stable1 && !coin1)) return undefined;

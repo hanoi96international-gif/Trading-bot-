@@ -7,6 +7,7 @@
 import { AbiCoder, Contract, type Provider } from 'ethers';
 import { isNoAnswer } from './chain.ts';
 import { CHAINS } from './chains.ts';
+import { currencyAt } from './currencies.ts';
 import { dexContracts } from './dexes.ts';
 import { fundAddresses, trustedToken } from './fund-tokens.ts';
 import { sqrtPriceX96ToNumber } from './math.ts';
@@ -24,7 +25,7 @@ import { keysForPair, poolIdOf } from './uniswap-v4.ts';
  */
 export function partnersOn(chainId: string, seen: readonly string[] = [], most = 16): string[] {
   const listed = listedTokens(chainId);
-  const dollars = listed.filter(({ kind }) => kind === 'stable').slice(0, 5);
+  const dollars = listed.filter(({ kind, address }) => kind === 'stable' && !currencyAt(chainId, address)).slice(0, 5);
   const bitcoin = listed.filter(({ kind, symbol }) => kind === 'crypto' && /btc/i.test(symbol)).slice(0, 1);
   // (the list alone will not do: it is in the order of the money in all pools, where USDT on BNB Chain and Ethereum is not
   // among the first dollars)

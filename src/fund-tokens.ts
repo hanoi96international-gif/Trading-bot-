@@ -1,7 +1,9 @@
 // The tokenized funds, stocks, metals and commodities of the app by the addresses of their tokens: which tokens of a pool
 // are one, and which a search in the pool finder means ("S&P 500" finds the pools of SPYx, SPYon, IVVon …).
 import { CHAINS } from './chains.ts';
+import { currencyAt, currencyNamed, currencyWords, isBrokenDollar, isNoDollar } from './currencies.ts';
 import { onLearned } from './learned-tokens.ts';
+import { isDollarToken } from './pegs.ts';
 import { isStableSymbol, knownTokens } from './prices.ts';
 import { RWA_SOLANA, RWA_TOKENS, type RwaToken, rwaSearchText } from './rwa.ts';
 import { matchesWords, meaningWords, searchWords } from './search.ts';
@@ -48,10 +50,10 @@ function mainCoins(chainId: string): ReadonlySet<string> {
   return coins;
 }
 
-/** A token the app knows by its address: of its lists, the chain's main coins or a tokenized fund. */
+/** A token the app knows by its address: of its lists, the chain's main coins, a coin of a currency or a tokenized fund. */
 export function trustedToken(chainId: string, token: string): boolean {
   const address = token.toLowerCase();
-  return /^0x0{40}$/.test(address) || mainCoins(chainId).has(address) || listedToken(chainId, address) !== undefined || fundAddresses().has(`${chainId}:${address}`);
+  return /^0x0{40}$/.test(address) || mainCoins(chainId).has(address) || listedToken(chainId, address) !== undefined || currencyAt(chainId, address) !== undefined || fundAddresses().has(`${chainId}:${address}`);
 }
 
 /** Names so well known that a token nobody knows takes them to look like one. */
@@ -60,8 +62,8 @@ const FAMOUS = new Set(
 );
 /** A symbol as the lists write it: no difference between USD₮0, USDt0 and USDT0. */
 const plainSymbol = (symbol: string): string => symbol.trim().replaceAll('₮', 'T').toUpperCase();
-/** The name of a big coin or of a dollar everybody knows. */
-export const famousName = (symbol: string): boolean => FAMOUS.has(plainSymbol(symbol)) || isStableSymbol(plainSymbol(symbol));
+/** The name of a big coin, of a dollar everybody knows or of a coin that stands for another currency (EURC, ZCHF). */
+export const famousName = (symbol: string): boolean => FAMOUS.has(plainSymbol(symbol)) || isStableSymbol(plainSymbol(symbol)) || currencyNamed(symbol) !== undefined;
 
 /** Given as a token's logo: it only bears the name of a known coin, so it gets neither that coin's picture nor its own (often the same). */
 export const NO_LOGO = 'none';
@@ -70,6 +72,15 @@ export const NO_LOGO = 'none';
 export function isStranger(chainId: string | undefined, address: string | undefined, symbol: string): boolean {
   if (!chainId || !address || !/^0x[0-9a-fA-F]{40}$/.test(address) || !famousName(symbol) || !listedTokens(chainId).length) return false;
   return !/^0xe{40}$/i.test(address) && !trustedToken(chainId, address);
+}
+
+/**
+ * Does this token count as a dollar: the list of tokens says so, or it has the name of one. Not one that only bears the
+ * name, none that lost its dollar and no coin of another currency.
+ */
+export function isDollarAt(chainId: string | undefined, address: string | undefined, symbol: string): boolean {
+  if (currencyAt(chainId, address) || isNoDollar(address) || isBrokenDollar(chainId, address)) return false;
+  return listedToken(chainId, address)?.kind === 'stable' || (isDollarToken(symbol) && !isStranger(chainId, address, symbol));
 }
 
 /**
@@ -109,6 +120,12 @@ export function fundWords(chainId: string | undefined, tokens: readonly string[]
   }
   const at = chainId ?? RWA_SOLANA;
   return (tokens ?? []).map((token) => texts!.get(`${at}:${at === RWA_SOLANA ? token : token.toLowerCase()}`) ?? '').join(' ').trim();
+}
+
+/** The same with what names the currency of a coin ("franken" finds ZCHF, "fremdwährung" all of them), for the pool finder. */
+export function poolWords(chainId: string | undefined, tokens: readonly string[] | undefined): string {
+  const currencies = [...new Set((tokens ?? []).flatMap((token) => currencyAt(chainId, token) ?? []))];
+  return [fundWords(chainId, tokens), ...currencies.map(currencyWords)].filter(Boolean).join(' ');
 }
 
 /** The tokens a search means, the most traded first; none where it fits too many. */

@@ -1,0 +1,185 @@
+// Which coin stands for which currency: told by its address, never by its name, and never taken for a dollar.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { CHAINS } from '../src/chains.ts';
+import { CURRENCIES, CURRENCY_CODES, currencyAt, currencyLabel, currencyNamed, currencyWords, isBrokenDollar, isCurrency, isNoDollar } from '../src/currencies.ts';
+import { BROKEN_DOLLARS, CURRENCY_TOKENS } from '../src/currency-data.ts';
+import { type RateFeed, RATE_FEEDS, rateOf, readRates } from '../src/exchange-rates.ts';
+import { famousName, fundWords, isDollarAt, isStranger, poolWords, trustedToken } from '../src/fund-tokens.ts';
+import { partnersOn } from '../src/pool-factories.ts';
+import { type FinderPool, assetOf, assetOfToken, classify, currenciesOf, currencyCounts, keepBest, rankPools, reclassify } from '../src/pools.ts';
+import { knownStables, knownTokens } from '../src/prices.ts';
+import { listedTokens, searchListed } from '../src/token-list.ts';
+import { TOKEN_LIST } from '../src/token-list-data.ts';
+import { finderVaults } from '../src/vaults.ts';
+import { buyableTokens, coinKind, searchBuyable } from '../src/buyable.ts';
+import { SOLANA_CHAIN } from '../src/bots.ts';
+
+const ZCHF = '0xb58e61c3098d85632df34eecfb899a1ed80921cb';
+const CHFAU = '0xbd4dfc058eb95b8de5ceaf39966a1a70f5556f78';
+const EURC = '0x1abaea1f7c830bd89acc67ec4af516284b1bc33c';
+const USDC = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48';
+const WETH = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
+const NOBODY = '0x1234567890123456789012345678901234567890';
+
+test('the table of currencies: each has a name, each contract stands once, for one currency, on a chain of the app', () => {
+  const chains = new Set([...CHAINS.map(({ id }) => id), 'solana']);
+  const seen = new Map<string, string>();
+  for (const [code, tokens] of Object.entries(CURRENCY_TOKENS)) {
+    assert.ok(isCurrency(code) && code !== 'USD', `${code} hat keinen Namen`);
+    assert.ok(CURRENCIES[code]!.name && CURRENCIES[code]!.sign);
+    for (const [chainId, addresses] of Object.entries(tokens)) {
+      assert.ok(chains.has(chainId), chainId);
+      for (const address of addresses) {
+        assert.match(address, chainId === 'solana' ? /^[1-9A-HJ-NP-Za-km-z]{32,44}$/ : /^0x[0-9a-f]{40}$/);
+        assert.equal(seen.get(`${chainId}:${address}`), undefined, `${address} doppelt`);
+        seen.set(`${chainId}:${address}`, code);
+        assert.equal(currencyAt(chainId === 'solana' ? undefined : chainId, chainId === 'solana' ? address : address.toUpperCase().replace('0X', '0x')), code);
+      }
+    }
+  }
+  assert.ok(seen.size > 200, String(seen.size));
+  assert.equal(currencyAt('8453', ZCHF), undefined, 'an der Adresse von Ethereum steht auf Base nichts');
+  assert.equal(currencyAt(undefined, undefined), undefined);
+  for (const code of ['EUR', 'CHF', 'GBP', 'JPY', 'AUD', 'CAD', 'BRL', 'MXN', 'SGD', 'IDR', 'TRY', 'ZAR', 'KRW']) assert.ok(CURRENCY_TOKENS[code], `${code} fehlt`);
+});
+
+test('no list calls a coin of another currency a dollar, nor one whose name speaks of a currency', () => {
+  const names = /\b(eur|euro|chf|franc|franken|gbp|pound|sterling|jpy|yen|aud|australian|cad|canadian|sgd|singapore|hkd|cnh|cny|yuan|krw|brl|mxn|peso|lira|zar|rand|naira|rupiah|ringgit|hryvnia)\b/i;
+  for (const [chainId, rows] of Object.entries(TOKEN_LIST)) {
+    for (const [address, symbol, name, , kind] of rows) {
+      const code = currencyAt(chainId, address);
+      if (code) assert.equal(kind, 'stable', `${symbol} (${code}) auf ${chainId} ist ein Stablecoin`);
+      else if (kind === 'stable') assert.ok(!names.test(`${symbol} ${name}`), `${symbol} „${name}“ auf ${chainId} (${address}) steht für eine Währung, die niemand einträgt`);
+      if (kind === 'stable') assert.ok(!isBrokenDollar(chainId, address), `${symbol} auf ${chainId} ist keinen Dollar wert`);
+    }
+    for (const stable of knownStables(chainId)) assert.equal(currencyAt(chainId, stable), undefined, `${stable} zählt als 1 $`);
+    // what a fund is looked for against, beside the chain's main coins (EURC on Base is one): dollars, no francs
+    const main = new Set(knownTokens(chainId).map((token) => token.toLowerCase()));
+    for (const partner of partnersOn(chainId)) assert.ok(main.has(partner) || !currencyAt(chainId, partner), `${partner} auf ${chainId}`);
+  }
+});
+
+test('a coin counts as a dollar by its address: not one of another currency, none that lost it, none that only bears the name', () => {
+  assert.ok(isDollarAt('1', USDC, 'USDC'));
+  assert.ok(isDollarAt('8453', '0x04c0599ae5a44757c0af6f9ec3b93da8976c150a', 'weETH') === false);
+  for (const [address, symbol] of [[ZCHF, 'ZCHF'], [EURC, 'EURC'], [CHFAU, 'CHFAU']] as const) assert.ok(!isDollarAt('1', address, symbol), symbol);
+  // even if it called itself a dollar
+  assert.ok(!isDollarAt('1', ZCHF, 'USDC'));
+  assert.ok(!isDollarAt('1', NOBODY, 'USDC'));
+  assert.ok(isDollarAt('1', undefined, 'USDC'), 'ohne Adresse gilt der Name');
+  assert.ok(isDollarAt(undefined, NOBODY, 'USDC'), 'eine Test-Chain hat ihren eigenen Dollar');
+  // USDX on BNB Chain stood at 71 % of a dollar, and the shares FXS are called FRAX now
+  const usdx = Object.entries(BROKEN_DOLLARS).flatMap(([chainId, tokens]) => tokens.map((token) => [chainId, token] as const));
+  assert.ok(usdx.length > 5);
+  for (const [chainId, token] of usdx) assert.ok(!isDollarAt(chainId, token, 'USDX'), `${token} auf ${chainId}`);
+  assert.ok(isNoDollar('0x3432B6A60D23Ca0dFCa7761B7ab56459D9C964D0') && !isDollarAt('1', '0x3432B6A60D23Ca0dFCa7761B7ab56459D9C964D0', 'FRAX'));
+  // a dollar only the list knows, by no famous name
+  const quiet = listedTokens('1').find((token) => token.kind === 'stable' && !token.currency && !/^(USD|DAI|GHO|LUSD|FRAX|CRVUSD|PYUSD|BOLD)/i.test(token.symbol))!;
+  assert.ok(isDollarAt('1', quiet.address, quiet.symbol), quiet.symbol);
+});
+
+test('pools of stablecoins are in the currencies of their coins', () => {
+  assert.deepEqual(classify('ZCHF-USDC', '1', [ZCHF, USDC]), { categories: ['stable'], kind: 'CHF/USD' });
+  assert.deepEqual(classify('EURC-CHFAU', '1', [EURC, CHFAU]), { categories: ['stable'], kind: 'EUR/CHF' });
+  // against a coin of crypto the currency is named, a dollar stays "Stable"
+  assert.deepEqual(classify('WETH-ZCHF', '1', [WETH, ZCHF]), { categories: ['crypto'], kind: 'ETH/CHF' });
+  assert.deepEqual(classify('WETH-USDC', '1', [WETH, USDC]), { categories: ['crypto'], kind: 'ETH/Stable' });
+  // a name alone is no franc: neither at an address nobody knows nor at one of something else
+  assert.deepEqual(classify('ZCHF-USDC', '1', [NOBODY, USDC]), { categories: ['crypto'], kind: 'Stable/Andere' });
+  assert.deepEqual(classify('XYZ-USDC', '1', [ZCHF, USDC]), { categories: ['stable'], kind: 'CHF/USD' }, 'und umgekehrt zählt die Adresse, nicht der Name');
+  // without addresses the name is all there is
+  assert.deepEqual(classify('ZCHF-USDC'), { categories: ['stable'], kind: 'CHF/USD' });
+  assert.deepEqual(classify('EURC-USDC'), { categories: ['stable'], kind: 'EUR/USD' });
+  // (Unit's Solana stood among the dollars until 2.3.2)
+  assert.equal(assetOf('USOL'), 'other');
+  assert.equal(assetOfToken('8453', NOBODY, 'EURC'), 'other');
+  // Solana: by the mint
+  const eurc = CURRENCY_TOKENS.EUR!.solana!.find((mint) => mint.startsWith('Hzwqb'))!;
+  assert.equal(assetOfToken(undefined, eurc, 'EURC'), 'EUR');
+  assert.equal(assetOfToken(undefined, 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', 'USDC'), 'USD');
+  assert.equal(assetOfToken(undefined, 'So11111111111111111111111111111111111111112', 'ZCHF'), 'other', 'ein Name an fremder Adresse');
+});
+
+const pool = (id: string, pair: string, tokens: string[], more: Partial<FinderPool> = {}): FinderPool => {
+  const { categories, kind } = classify(pair, '1', tokens)!;
+  return { id, chain: 'Ethereum', chainId: '1', project: 'uniswap-v3', dex: 'Uniswap V3', bot: 'uniswap-v3', pair: pair.replace('-', '/'), tokens, categories, kind, tvlUsd: 50_000, apy: 10, url: '', ...more } as FinderPool;
+};
+
+test('the finder: by currency, counted, and found by the words for it', () => {
+  const pools = [
+    pool('chf', 'ZCHF-USDC', [ZCHF, USDC]),
+    pool('chf-eur', 'EURC-CHFAU', [EURC, CHFAU]),
+    pool('eur', 'EURC-USDC', [EURC, USDC]),
+    pool('usd', 'USDC-USDT', [USDC, '0xdac17f958d2ee523a2206206994597c13d831ec7']),
+    pool('eth', 'WETH-ZCHF', [WETH, ZCHF]),
+  ];
+  assert.deepEqual(currenciesOf(pools[1]!), ['EUR', 'CHF']);
+  assert.deepEqual(currenciesOf(pools[4]!), [], 'kein Pool aus Stablecoins');
+  assert.deepEqual([...currencyCounts(pools)], [['USD', 1], ['EUR', 2], ['CHF', 2]], 'Dollar nur, wo beide Seiten Dollar sind');
+  const found = (filter: object) => rankPools(pools, { group: 'all', wordsOf: (entry) => poolWords(entry.chainId, entry.tokens), ...filter }).map(({ id }) => id).sort();
+  assert.deepEqual(found({ group: 'stable', currency: 'CHF' }), ['chf', 'chf-eur']);
+  assert.deepEqual(found({ group: 'stable', currency: 'USD' }), ['usd']);
+  assert.deepEqual(found({ query: 'franken' }), ['chf', 'chf-eur', 'eth']);
+  assert.deepEqual(found({ query: 'schweizer franken' }), ['chf', 'chf-eur', 'eth']);
+  assert.deepEqual(found({ query: 'chf usdc' }), ['chf']);
+  assert.deepEqual(found({ query: 'fremdwährung' }), ['chf', 'chf-eur', 'eth', 'eur']);
+  assert.deepEqual(found({ query: 'euro' }), ['chf-eur', 'eur']);
+  assert.deepEqual(found({ query: 'yen' }), []);
+  assert.equal(fundWords('1', [ZCHF]), '', 'ein Franken ist kein Fonds');
+  // few of them are the best of any order: they are kept for the next start all the same
+  const many = Array.from({ length: 30 }, (_, i) => pool(`d${i}`, 'USDC-USDT', [USDC, '0xdac17f958d2ee523a2206206994597c13d831ec7'], { tvlUsd: 1e6 + i, apy: 50 + i }));
+  assert.ok(keepBest([...many, ...pools], 3).some(({ id }) => id === 'chf'));
+  // a pool kept by an older version gets its currency when it is read again
+  assert.equal(reclassify({ ...pools[0]!, categories: ['crypto'], kind: 'Stable/Andere' }).kind, 'CHF/USD');
+});
+
+test('a coin of a currency is known to the app, and one that only bears its name is a stranger', () => {
+  assert.ok(trustedToken('1', CHFAU));
+  assert.ok(famousName('EURC') && famousName('ZCHF') && famousName('EURØP'));
+  assert.ok(isStranger('8453', NOBODY, 'EURC'));
+  assert.ok(!isStranger('1', EURC, 'EURC'));
+  assert.equal(currencyNamed('CNH₮'), 'CNY');
+  assert.equal(currencyNamed('USDC'), undefined);
+  assert.equal(currencyLabel('CHF'), 'Franken (CHF)');
+  assert.ok(CURRENCY_CODES.indexOf('USD') === 0 && !/fremd/.test(currencyWords('USD')) && /fremdwährung/.test(currencyWords('CHF')));
+});
+
+test('the choice of tokens and the savings plan: francs and yen by their name, no dollar to buy', () => {
+  const listed = listedTokens('1');
+  assert.ok(searchListed(listed, 'franken').some(({ symbol }) => symbol === 'ZCHF'));
+  assert.ok(searchListed(listed, 'franken').every(({ currency }) => currency === 'CHF' || currency === undefined));
+  assert.ok(searchListed(listed, 'yen').every(({ currency, name }) => currency === 'JPY' || /yen/i.test(name)));
+  const buyable = buyableTokens('1');
+  const zchf = searchBuyable(buyable, 'franken', 'currency');
+  assert.ok(zchf.some(({ symbol }) => symbol === 'ZCHF'), 'Franken lassen sich besparen');
+  assert.ok(buyable.every(({ address, kind }) => (kind === 'currency') === Boolean(currencyAt('1', address))));
+  for (const { id } of CHAINS) for (const { address, symbol } of buyableTokens(id)) assert.ok(!isDollarAt(id, address, symbol) && !isBrokenDollar(id, address), `${symbol} auf ${id}: ein Dollar als Kauf`);
+  const mint = CURRENCY_TOKENS.EUR!.solana![0]!;
+  assert.equal(coinKind(SOLANA_CHAIN, mint).kind, 'currency');
+  assert.equal(coinKind('1', WETH).kind, 'crypto');
+});
+
+test('a vault for francs or euros stands among the stablecoins, by the contract it takes', () => {
+  const entry = (patch: object) => ({ pool: 'v', chain: 'Ethereum', project: 'aave-v3', symbol: 'ZCHF', tvlUsd: 5e6, apy: 5, apyBase: 5, exposure: 'single', stablecoin: false, underlyingTokens: [ZCHF], count: 90, ...patch });
+  const [vault] = finderVaults([entry({})] as never);
+  assert.equal(vault?.group, 'stable');
+  const [other] = finderVaults([entry({ underlyingTokens: [NOBODY] })] as never);
+  assert.equal(other?.group, 'other', 'nur der Name');
+});
+
+test('what a franc is worth comes from the chain; an old or senseless answer says nothing', async () => {
+  const now = Date.UTC(2026, 11, 30, 12);
+  const answer = (usd: number, at: number) => `0x${[1n, BigInt(Math.round(usd * 1e8)), BigInt(Math.floor(at / 1000)), BigInt(Math.floor(at / 1000)), 1n].map((value) => value.toString(16).padStart(64, '0')).join('')}`;
+  assert.deepEqual(rateOf(answer(1.1514, now - 60_000), now), { usd: 1.1514, at: now - 60_000 });
+  assert.equal(rateOf(answer(1.1514, now - 6 * 86_400_000), now), undefined, 'eine Woche alt');
+  assert.equal(rateOf(answer(0, now), now), undefined);
+  assert.equal(rateOf('0x', now), undefined);
+  const asked: RateFeed[] = [];
+  const rates = await readRates(async (feed) => {
+    asked.push(feed);
+    if (feed.address === RATE_FEEDS.EUR!.address) throw new Error('still');
+    return answer(1.15, Date.now());
+  }, ['EUR', 'CHF']);
+  assert.deepEqual([[...rates.keys()], asked.length], [['CHF'], 2], 'eine stumme Antwort nimmt den anderen nichts');
+});

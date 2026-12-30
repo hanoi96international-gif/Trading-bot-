@@ -1,9 +1,10 @@
 // The controls above the lists of the tab "Pools" (pools, vaults, ETF): one layout for all three. Search, the filter
 // button and refresh in one line, quick selections, categories, chain and protocol, the order. What is needed less often
 // sits in a panel behind the filter button; what is set there shows as a chip that a tap removes.
+import { CURRENCIES, currencyLabel } from '../currencies.ts';
 import { EARNS_NAMES, type PoolEarns } from '../pools.ts';
 import { readable } from '../readable.ts';
-import { type Child, h } from './dom.ts';
+import { type Child, h, num } from './dom.ts';
 import { type IconName, icon } from './icons.ts';
 
 /** A round choice with an icon ("Hervorgehoben", "Handelbar"). */
@@ -78,6 +79,26 @@ export function earnsPick(earns: PoolEarns | undefined, onPick: (earns: PoolEarn
     choice('fees', EARNS_NAMES.fees),
     choice('rewards', EARNS_NAMES.rewards),
   );
+}
+
+/** The currencies of the stablecoins in a list, each with its number of pools: one row, a second tap on one shows all again. */
+export function currencyChips(counts: ReadonlyMap<string, number>, chosen: string | undefined, onPick: (currency: string | undefined) => void): HTMLElement {
+  const chip = (code: string, count: number) =>
+    h(
+      'button',
+      {
+        type: 'button',
+        class: `currency-chip${code === chosen ? ' active' : ''}`,
+        'aria-pressed': String(code === chosen),
+        'aria-label': `${currencyLabel(code)}: ${num(count, 0)} ${count === 1 ? 'Pool' : 'Pools'}`,
+        onclick: () => onPick(code === chosen ? undefined : code),
+      },
+      h('strong', {}, code === 'USD' ? 'Nur Dollar' : (CURRENCIES[code]?.name ?? code)),
+      h('span', {}, num(count, 0)),
+    );
+  // (one chosen before the list lost its pools stays in the row, else nothing would show why the list is empty)
+  const codes = [...new Set([...counts.keys(), ...(chosen ? [chosen] : [])])];
+  return h('div', { class: 'currency-chips', role: 'group', 'aria-label': 'Währung' }, ...codes.map((code) => chip(code, counts.get(code) ?? 0)));
 }
 
 /** The line above a list: how many there are, and the order as a plain choice at its end. */

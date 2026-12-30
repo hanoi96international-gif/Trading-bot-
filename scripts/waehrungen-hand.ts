@@ -11,11 +11,13 @@ export interface HandCurrency {
   name: string;
   /** Contract by chain ("solana": the mint). */
   chains: Readonly<Record<string, string>>;
+  /** It earns interest: worth more than its currency, and every day a little more. */
+  grows?: true;
 }
 
 export const HAND_CURRENCIES: readonly HandCurrency[] = [
   // DefiLlama's programs: src/adapters/peggedAssets/<name>/index.ts
-  { currency: 'EUR', symbol: 'EURC', name: 'Euro Coin (Circle)', chains: { 1: '0x1abaea1f7c830bd89acc67ec4af516284b1bc33c', 43114: '0xc891eb4cbdeff6e073e859e987815ed1505c2acd', 8453: '0x60a3e35cc302bfa44cb288bc5a4f316fdb1adb42', 5042: '0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1', 57073: '0x7956db5b0e49d12cf9f1216bbb8f60e2d719a63f', 137: '0x8a037dbca8134ffc72c362e394e35e0cad618f85', solana: 'HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr' } },
+  { currency: 'EUR', symbol: 'EURC', name: 'Euro Coin (Circle)', chains: { 1: '0x1abaea1f7c830bd89acc67ec4af516284b1bc33c', 43114: '0xc891eb4cbdeff6e073e859e987815ed1505c2acd', 8453: '0x60a3e35cc302bfa44cb288bc5a4f316fdb1adb42', 5042: '0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1', 57073: '0x7956db5b0e49d12cf9f1216bbb8f60e2d719a63f', 137: '0x8a037dbca8134ffc72c362e394e35e0cad618f85', 10: '0xdcb612005417dc906ff72c87df732e5a90d49e11', solana: 'HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr' } },
   { currency: 'EUR', symbol: 'EUROe', name: 'EUROe', chains: { 1: '0x820802fa8a99901f52e39acd21177b0be6ee2974', 137: '0x820802fa8a99901f52e39acd21177b0be6ee2974', 43114: '0x820802fa8a99901f52e39acd21177b0be6ee2974', 10: '0x820802fa8a99901f52e39acd21177b0be6ee2974', 42161: '0xcf985aba4647a432e60efceeb8054bbd64244305', solana: '2VhjJ9WxaGC3EZFwJG9BDUs9KxKCAjQY4vgd1qxgYWVg' } },
   // (Monerium: two contracts a chain keep the same books, the older one is still in use)
   { currency: 'EUR', symbol: 'EURe', name: 'Monerium EURe', chains: { 1: '0x39b8b6385416f4ca36a20319f70d28621895279d', 137: '0xe0aea583266584dafbb3f9c3211d5588c73fea8d', 42161: '0x0c06ccf38114ddfc35e07427b9424adcca9f44f8', 8453: '0xbf6e2966a9c3d99c9e4d069e04f7bdb9c8aa762c' } },
@@ -43,6 +45,25 @@ export const HAND_CURRENCIES: readonly HandCurrency[] = [
   { currency: 'PHP', symbol: 'PHPC', name: 'Philippine Peso Coin (Coins.ph)', chains: { 137: '0x87a25dc121db52369f4a9971f664ae5e372cf69a' } },
   // VNDC (ONUS): in the lists of PancakeSwap's repository (coingecko.json)
   { currency: 'VND', symbol: 'VNDC', name: 'VNDC', chains: { 56: '0xdde5b33a56f3f1c22e5a6bd8429e6ad508bff24e' } },
+  // Found missing on 30.12.2026 by the cross-check with CoinGecko's lists of the coins of a currency: DefiLlama's list has
+  // some of them without their contracts, some not at all. Each contract was read on its chain (name, symbol, amount).
+  // EURAU: allunity.com/llms.txt names the contract, the same on every chain; CHFAU: Coinbase's page of the coin
+  { currency: 'EUR', symbol: 'EURAU', name: 'AllUnity EUR', chains: { 1: '0x4933a85b5b5466fbaf179f72d3de273c287ec2c2', 10: '0x4933a85b5b5466fbaf179f72d3de273c287ec2c2', 56: '0x4933a85b5b5466fbaf179f72d3de273c287ec2c2', 137: '0x4933a85b5b5466fbaf179f72d3de273c287ec2c2', 5042: '0x4933a85b5b5466fbaf179f72d3de273c287ec2c2', 8453: '0x4933a85b5b5466fbaf179f72d3de273c287ec2c2', 42161: '0x4933a85b5b5466fbaf179f72d3de273c287ec2c2', solana: '9pCWprxbZMW2rYSMhPTeoyLMV2sN2WJqshdT7DQVt6hS' } },
+  { currency: 'CHF', symbol: 'CHFAU', name: 'AllUnity CHF', chains: { 1: '0xbd4dfc058eb95b8de5ceaf39966a1a70f5556f78', 137: '0xbd4dfc058eb95b8de5ceaf39966a1a70f5556f78', 5042: '0xc6df1b92a6ae61a27059c41e541a91ce8dcb1605', 8453: '0xbd4dfc058eb95b8de5ceaf39966a1a70f5556f78', solana: '3GJfXJvPcjuAu6VQZmcs9pAXQau8nz3z88CCpBztgQSv' } },
+  { currency: 'EUR', symbol: 'EURA', name: 'EURA (Angle)', chains: { 56: '0x12f31b73d812c6bb0d735a218c086d44d5fe5f89', 8453: '0xa61beb4a3d02decb01039e378237032b351125b4' } },
+  { currency: 'EUR', symbol: 'EUROT', name: 'Token Teknoloji A.Ş. EURO', chains: { 137: '0x14eb40fb7900185c01adc6a5b8ac506d8a600e3c', 43114: '0x14eb40fb7900185c01adc6a5b8ac506d8a600e3c' } },
+  { currency: 'EUR', symbol: 'jEUR', name: 'Jarvis Synthetic Euro', chains: { 1: '0x0f17bc9a994b87b5225cfb6a2cd4d667adb4f20b', 56: '0x23b8683ff98f9e4781552dfe6f12aa32814924e8', 137: '0x4e3decbb3645551b8a19f0ea1678079fcb33fb4c', 8453: '0x4154550f4db74dc38d1fe98e1f3f28ed6dad627d' } },
+  // (JPYC: the older contract is still in use beside the one of the licensed coin)
+  { currency: 'JPY', symbol: 'JPYC', name: 'JPY Coin (JPYC, erster Vertrag)', chains: { 1: '0x431d5dff03120afa4bdf332c61a6e1766ef37bdb', 137: '0x431d5dff03120afa4bdf332c61a6e1766ef37bdb', 43114: '0x431d5dff03120afa4bdf332c61a6e1766ef37bdb' } },
+  { currency: 'JPY', symbol: 'GYEN', name: 'GMO Yen', chains: { solana: 'Crn4x1Y2HUKko7ox2EZMT6N2t2ZyH7eKtwkBGVnhEq1g' } },
+  { currency: 'CNY', symbol: 'AxCNH', name: 'AxCNH (AnchorX)', chains: { 1: '0x2925ac3be7d585874b88ea51ed50add376ad8239' } },
+  { currency: 'IDR', symbol: 'IDRX', name: 'IDRX', chains: { solana: 'idrxZcP8xiKkYk6XGD4uz1dxEYCWSgKDHqgjsBbwDur' } },
+  { currency: 'KRW', symbol: 'KRW1', name: 'KRW1', chains: { 137: '0xa5a7b3933b89d386f1cc2efb9c932cc1dd08ed45', 5042: '0x303dbb88ba14626c7a927e983b73267c575315f7', 43114: '0x45617d14ff85f0f93ac9ab33f4344e87ea6669fd' } },
+  { currency: 'MXN', symbol: 'eMXN', name: 'Telcoin MXN', chains: { 137: '0x68727e573d21a49c767c3c86a92d9f24bd933c99' } },
+  { currency: 'MXN', symbol: 'wMXN', name: 'Mexican Peso (Ripio)', chains: { 999: '0x337e7456b420bd3481e7fa61fa9850343d610d34', 5042: '0x337e7456b420bd3481e7fa61fa9850343d610d34' } },
+  { currency: 'SGD', symbol: 'XSGD', name: 'XSGD (StraitsX)', chains: { 42161: '0xe333e7754a2dc1e020a162ecab019254b9dab653' } },
+  { currency: 'TRY', symbol: 'TRYB', name: 'BiLira', chains: { 5042: '0xfb0705023603dc86325b83d9ff6b0da7921fec17' } },
+  { currency: 'TRY', symbol: 'wiTRY', name: 'Wrapped iTRY (verzinste Lira)', grows: true, chains: { 1: '0xe346c29b5b60ef870b9724c57ccfbbc631e47dee', 4663: '0x15b271d9012b5820fc42b1c495b4c1e206547de5' } },
 ];
 
 /** Contracts of the open lists that stay out, by "chain:address", and why. */
@@ -50,4 +71,11 @@ export const NOT_LISTED: Readonly<Record<string, string>> = {
   '1:0xc581b735a1688071a1746c968e0798d642ede491': 'EURT: Tether nimmt ihn seit dem 27.11.2025 nicht mehr zurück',
   '137:0x7bdf330f423ea880ff95fc41a280fd5ecfd3d09f': 'EURT: wie oben',
   '8453:0x043eb4b75d0805c43d7c834902e335621983cf03': 'CADC (Deprecated): der alte Vertrag, abgelöst durch 0x5e63…b5e4',
+};
+
+/** Tokens that bear the name of a dollar and are none, by "chain:address". */
+export const NOT_DOLLARS: Readonly<Record<string, string>> = {
+  '1:0x3432b6a60d23ca0dfca7761b7ab56459d9c964d0': 'FRAX: heißt seit der Umbenennung so, ist der frühere Anteils-Token FXS',
+  '56:0xe48a3d7d0bc88d552f730b62c006bc925eadb9ee': 'FRAX: wie oben',
+  '42161:0x9d2f299715d94d8a7e6f5eaa8e654e8c74a988a7': 'FRAX: wie oben',
 };

@@ -1,16 +1,14 @@
 // A position whose dollar prices nobody told just now (every price source silent, no network): the pool itself names the
 // price of its other token in the stablecoin, and that is a dollar. For the page only: records, protections and bots
 // wait for real prices.
-import { isStranger } from '../fund-tokens.ts';
-import { isDollarToken } from '../pegs.ts';
+import { isDollarAt } from '../fund-tokens.ts';
 import type { PositionView } from '../rebalancer.ts';
 import type { EngineStatus } from './engine.ts';
 
 /** `chainId`: not given on a test chain, whose stablecoin no list knows. */
 export function inDollars(view: PositionView, chainId?: string): PositionView {
   if ((view.unit === 'USD' && view.usd0 !== undefined && view.usd1 !== undefined) || !(view.price > 0)) return view;
-  // (anybody can call a token USDC)
-  const dollar = (symbol: string, index: number) => isDollarToken(symbol) && !isStranger(chainId, view.tokenAddresses?.[index], symbol);
+  const dollar = (symbol: string, index: number) => isDollarAt(chainId, view.tokenAddresses?.[index], symbol);
   const [usd0, usd1] = dollar(view.token1, 1) ? [view.price, 1] : dollar(view.token0, 0) ? [1, 1 / view.price] : [undefined, undefined];
   if (usd0 === undefined || usd1 === undefined) return view;
   // (without prices the value counts in the second token)

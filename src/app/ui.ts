@@ -11,12 +11,13 @@ import { isDollarToken } from '../pegs.ts';
 import { PegUi } from './peg-ui.ts';
 import { type PegHolding, type PegPosition, PegWatch } from './peg-watch.ts';
 import {
-  LISTED_KINDS,
-  LISTED_KIND_NAMES,
-  type ListedKind,
+  LISTED_GROUPS,
+  LISTED_GROUP_NAMES,
+  type ListedGroup,
   type ListedToken,
   TOKEN_LIST_DATE,
   issuerName,
+  listedGroup,
   listedToken,
   listedTokens,
   searchListed,
@@ -48,6 +49,7 @@ import { type Holding,
   fablesPoolApr,
   nestPoolApr,
   comparableApy,
+  currencyCounts,
   earnsText,
   earnsThat,
   dailyPer1000,
@@ -95,6 +97,7 @@ import { type BotPosition, BotsView } from './bots-ui.ts';
 import { type GuardBot, type SwitchBot, botSummary } from '../bots.ts';
 import { signed } from '../signed.ts';
 import { readable, reasonOf } from '../readable.ts';
+import { currencyLabel, isBrokenDollar } from '../currencies.ts';
 import { euroShown, fromShown, showEuros, shownSign } from '../currency.ts';
 import { amountHint, typedAmount, typedValue } from '../numbers.ts';
 import { isSolanaAddress } from '../solana/base.ts';
@@ -137,7 +140,7 @@ import { sleep } from '../timers.ts';
 import { minedOf, neverOut, sendAndWait } from './tx.ts';
 import { WORTH_KEY, WORTH_SPANS, type WorthHistory, type WorthNow, addWorth, parseWorth, withUnread, worthChange } from './worth-history.ts';
 import { historyView } from './apy-chart.ts';
-import { type ActiveFilter, FilterPanel, earnsPick, finderField, finderPick, listHead, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
+import { type ActiveFilter, FilterPanel, currencyChips, earnsPick, finderField, finderPick, listHead, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
 import { type IconName, icon } from './icons.ts';
 import { logParts, readableAmounts } from './log-text.ts';
 import { type HomeRow, type HomeToken, homeRow, homeRows, rowsUsd } from './home-tokens.ts';
@@ -188,7 +191,7 @@ import type { PoolLookup } from './pool-lookup.ts';
 import type { PoolListing } from './pool-listing.ts';
 import type { UnmanagedPool } from '../pool-directory.ts';
 import { unmanagedBox } from './unmanaged-ui.ts';
-import { famousName, fundWords, isStranger, strangers, trustedToken } from '../fund-tokens.ts';
+import { famousName, isDollarAt, isStranger, poolWords, strangers, trustedToken } from '../fund-tokens.ts';
 import { RangeReader, depthReadable } from './range-reader.ts';
 import { LIVE_FRESH_MS, LIVE_SOLANA, LiveTradingReader } from './live-trading.ts';
 import type { RwaMarket, RwaMarketState } from './rwa-market.ts';
@@ -899,6 +902,7 @@ export class AppUi {
         this.poolFilter.query = '';
         this.poolFilter.holding = holdingOf(token);
         this.poolFilter.group = 'all';
+        this.poolFilter.currency = undefined;
         this.poolFilter.chain = undefined;
         this.poolFilter.dex = undefined;
         this.poolFilter.tag = undefined;
@@ -2611,7 +2615,7 @@ export class AppUi {
       groups.appendChild(
         h(
           'button',
-          { type: 'button', class: filter.group === group ? 'active' : '', onclick: () => set({ group }) },
+          { type: 'button', class: filter.group === group ? 'active' : '', onclick: () => set({ group, currency: undefined }) },
           GROUP_NAMES[group],
         ),
       );
@@ -2704,6 +2708,9 @@ export class AppUi {
         ),
       ),
     );
+    // the currencies of the stablecoins, where there are pools of others than dollars
+    const inPicks = (pool: FinderPool) => (!filter.chain || pool.chain === filter.chain) && (!filter.dex || pool.dex === filter.dex) && pool.tvlUsd >= (filter.minTvlUsd ?? 0) && earnsThat(pool, filter.earns);
+    const currencies = filter.group === 'stable' ? currencyCounts(state.pools.filter(inPicks)) : undefined;
     const reading = finderLines(state);
     return h(
       'section',
@@ -2712,6 +2719,7 @@ export class AppUi {
       state.error ? h('p', { class: 'alert warn small' }, state.error) : null,
       more.panel,
       groups,
+      currencies && ([...currencies.keys()].some((code) => code !== 'USD') || filter.currency) ? currencyChips(currencies, filter.currency, (currency) => set({ currency })) : null,
       h(
         'div',
         { class: 'finder-picks' },
@@ -2814,11 +2822,11 @@ export class AppUi {
   private poolResults(pools: readonly FinderPool[]): HTMLElement {
     const filter = this.poolFilter;
     // with what the readings of the cards on screen put right (src/pool-check.ts)
-    const ranked = rankPools(this.rangeReader.checkedAll(pools), { ...filter, favorites: this.hooks.poolFinder.favorites(), wordsOf: (pool) => fundWords(pool.solana ? undefined : pool.chainId, pool.tokens) });
+    const ranked = rankPools(this.rangeReader.checkedAll(pools), { ...filter, favorites: this.hooks.poolFinder.favorites(), wordsOf: (pool) => poolWords(pool.solana ? undefined : pool.chainId, pool.tokens) });
     const box = h('div', { class: 'pool-results' });
     const looked = this.lookupLine(ranked.length);
     // who looks for a fund finds what the bot cannot manage too, with the reason
-    const others = filter.tag || filter.earns || !(filter.query?.trim() || filter.holding || FUND_GROUPS.has(filter.group)) ? [] : rankPools(this.hooks.poolListing.others(), { ...filter, botOnly: false, sort: 'tvl', ascending: false, wordsOf: (pool) => fundWords(pool.chainId, pool.tokens) });
+    const others = filter.tag || filter.earns || !(filter.query?.trim() || filter.holding || FUND_GROUPS.has(filter.group)) ? [] : rankPools(this.hooks.poolListing.others(), { ...filter, botOnly: false, sort: 'tvl', ascending: false, wordsOf: (pool) => poolWords(pool.chainId, pool.tokens) });
     const unmanaged = unmanagedBox(others as UnmanagedPool[], (url) => this.openPage(url));
     if (!ranked.length) {
       if (looked) box.appendChild(looked);
@@ -5746,7 +5754,7 @@ export class AppUi {
             type: 'button',
             class: 'secondary',
             onclick: () => {
-              this.poolFilter = { ...this.poolFilter, dex: finderName, chain: 'Solana', tag: undefined, earns: undefined, holding: undefined, query: finderName ? '' : name };
+              this.poolFilter = { ...this.poolFilter, dex: finderName, chain: 'Solana', currency: undefined, tag: undefined, earns: undefined, holding: undefined, query: finderName ? '' : name };
               this.finderMode = 'pools';
               this.showTab('pools');
             },
@@ -5940,7 +5948,7 @@ export class AppUi {
             class: 'secondary',
             onclick: () => {
               // the finder filtered to this DEX (its name there, if it has pools of it)
-              this.poolFilter = { ...this.poolFilter, dex: finderName, chain: undefined, tag: undefined, earns: undefined, holding: undefined, query: finderName ? '' : info.name };
+              this.poolFilter = { ...this.poolFilter, dex: finderName, chain: undefined, currency: undefined, tag: undefined, earns: undefined, holding: undefined, query: finderName ? '' : info.name };
               this.finderMode = 'pools';
               this.showTab('pools');
             },
@@ -6858,6 +6866,8 @@ export class AppUi {
   /** Every dollar token of the wallet with where it lies: positions on all chains, vaults and free balances. */
   private dollarHoldings(): PegHolding[] {
     const found = new Map<string, PegHolding>();
+    // (one that lost its dollar already is the first to warn about)
+    const watched = (chainId: string, address: string, symbol: string) => isDollarAt(chainId, address, symbol) || isBrokenDollar(chainId, address);
     const at = (chainId: string, address: string, symbol: string): PegHolding => {
       const key = `${chainId}:${chainId === SOLANA_CHAIN_ID ? address : address.toLowerCase()}`;
       let holding = found.get(key);
@@ -6867,7 +6877,7 @@ export class AppUi {
     const add = (chainId: string, tokens: readonly { address: string; symbol: string }[], position: Omit<PegPosition, 'other'>) => {
       const sides = tokens.map((token) => this.doubted(chainId, token));
       sides.forEach((token, i) => {
-        if (isDollarToken(token.symbol) && !token.doubt) at(chainId, token.address, token.symbol).positions.push({ ...position, other: sides[1 - i]! });
+        if (watched(chainId, token.address, token.symbol) && !token.doubt) at(chainId, token.address, token.symbol).positions.push({ ...position, other: sides[1 - i]! });
       });
     };
     for (const slot of this.engine?.status().slots ?? []) {
@@ -6883,13 +6893,13 @@ export class AppUi {
       add(SOLANA_CHAIN_ID, [view.tokenA, view.tokenB].map((token) => ({ address: token.mint, symbol: token.symbol })), { id: slot.id, solana: true, label: positions.label(slot) });
     }
     for (const token of this.balances?.tokens ?? []) {
-      if (token.address && (token.usd ?? 0) >= PEG_MIN_USD && isDollarToken(token.symbol) && !this.imitates(token.chainId, token.address, token.symbol)) at(token.chainId, token.address, token.symbol).places.push('Wallet');
+      if (token.address && (token.usd ?? 0) >= PEG_MIN_USD && watched(token.chainId, token.address, token.symbol) && !this.imitates(token.chainId, token.address, token.symbol)) at(token.chainId, token.address, token.symbol).places.push('Wallet');
     }
     for (const holding of this.solanaView.holdings()) {
       if ((holding.usd ?? 0) >= PEG_MIN_USD && isDollarToken(holding.symbol) && holding.verified) at(SOLANA_CHAIN_ID, holding.mint, holding.symbol).places.push('Solana-Wallet');
     }
     for (const { vault, usd } of this.vaultView.holdings()) {
-      if ((usd ?? 0) >= PEG_MIN_USD && isDollarToken(vault.assetSymbol) && !this.imitates(vault.chainId, vault.asset, vault.assetSymbol)) at(vault.chainId, vault.asset, vault.assetSymbol).places.push(`Vault ${vault.name}`);
+      if ((usd ?? 0) >= PEG_MIN_USD && watched(vault.chainId, vault.asset, vault.assetSymbol) && !this.imitates(vault.chainId, vault.asset, vault.assetSymbol)) at(vault.chainId, vault.asset, vault.assetSymbol).places.push(`Vault ${vault.name}`);
     }
     return [...found.values()];
   }
@@ -6943,7 +6953,7 @@ export class AppUi {
       ];
       // the pair's dollar token: one of the chain's main ones, else a known smaller one (USDe, GHO, crvUSD …)
       // (never one that only bears the name: the protection would sell the other token for it)
-      const smaller = tokens.findIndex((token) => isDollarToken(token.symbol) && !token.doubt);
+      const smaller = tokens.findIndex((token) => isDollarAt(slot.chainId, token.address, token.symbol) && !token.doubt);
       const stable = poolStableIndex(slot.chainId, tokens) ?? (smaller >= 0 ? smaller : undefined);
       const dollar = knownStables(slot.chainId)[0];
       out.push({
@@ -7254,7 +7264,7 @@ export class AppUi {
               type: 'button',
               class: 'link small',
               onclick: () => {
-                this.poolFilter = { ...this.poolFilter, group: 'all', chain: better.chain, dex: undefined, tag: undefined, earns: undefined, holding: undefined, query: better.pair.replace('/', ' '), sort: 'apy30', ascending: false };
+                this.poolFilter = { ...this.poolFilter, group: 'all', chain: better.chain, dex: undefined, currency: undefined, tag: undefined, earns: undefined, holding: undefined, query: better.pair.replace('/', ' '), sort: 'apy30', ascending: false };
                 this.showTab('pools');
               },
             },
@@ -7337,7 +7347,7 @@ export class AppUi {
               type: 'button',
               class: 'link small',
               onclick: () => {
-                this.poolFilter = { ...this.poolFilter, group: 'all', chain: better.chain, dex: undefined, tag: undefined, earns: undefined, holding: undefined, query: better.pair.replace('/', ' '), sort: 'apy30', ascending: false };
+                this.poolFilter = { ...this.poolFilter, group: 'all', chain: better.chain, dex: undefined, currency: undefined, tag: undefined, earns: undefined, holding: undefined, query: better.pair.replace('/', ' '), sort: 'apy30', ascending: false };
                 this.showTab('pools');
               },
             },
@@ -9040,11 +9050,11 @@ export class AppUi {
       return token ? formatAmount(token.amount, token.decimals) : undefined;
     };
     const listedRow = (token: ListedToken) => {
-      const issuer = issuerName(token.issuer);
+      const more = token.currency ? currencyLabel(token.currency) : issuerName(token.issuer);
       return row(
         token.address,
         token.symbol,
-        issuer ? `${token.name} · ${issuer}` : token.name,
+        more ? `${token.name} · ${more}` : token.name,
         heldText(token.address) ?? `Liq. ${compactUsd(token.liquidityUsd)}`,
       );
     };
@@ -9054,8 +9064,8 @@ export class AppUi {
       const name = option.value === 'native' ? `Gas-Coin von ${chainLabel(chainId)}` : isAddress(option.value) ? shortAddress(option.value) : undefined;
       return row(option.value, option.label, name, heldText(option.value));
     };
-    const kinds = LISTED_KINDS.filter((kind) => listed.some((token) => token.kind === kind));
-    let kind: ListedKind | 'all' = 'all';
+    const kinds = LISTED_GROUPS.filter((kind) => listed.some((token) => listedGroup(token) === kind));
+    let kind: ListedGroup | 'all' = 'all';
     const search = h('input', {
       type: 'search',
       placeholder: 'Name, Symbol oder Adresse (0x…)',
@@ -9084,7 +9094,7 @@ export class AppUi {
                 draw();
               },
             },
-            value === 'all' ? 'Alle' : LISTED_KIND_NAMES[value],
+            value === 'all' ? 'Alle' : LISTED_GROUP_NAMES[value],
           ),
         );
       }
@@ -9093,7 +9103,7 @@ export class AppUi {
     const draw = () => {
       const query = search.value.trim();
       const content: Child[] = [];
-      const ofKind = kind === 'all' ? listed : listed.filter((token) => token.kind === kind);
+      const ofKind = kind === 'all' ? listed : listed.filter((token) => listedGroup(token) === kind);
       if (query) {
         const lower = query.toLowerCase();
         const listedAt = new Set(listed.map((token) => token.address.toLowerCase()));
@@ -9111,9 +9121,9 @@ export class AppUi {
         for (const option of first) shown.add(option.value.toLowerCase());
         if (first.length) content.push(head('Im Wallet und bekannt'), ...first.map(ownRow));
         for (const value of kinds) {
-          const all = listed.filter((token) => token.kind === value && !shown.has(token.address.toLowerCase()));
+          const all = listed.filter((token) => listedGroup(token) === value && !shown.has(token.address.toLowerCase()));
           if (!all.length) continue;
-          content.push(head(LISTED_KIND_NAMES[value]), ...all.slice(0, SHOWN).map(listedRow));
+          content.push(head(LISTED_GROUP_NAMES[value]), ...all.slice(0, SHOWN).map(listedRow));
           if (all.length > SHOWN) {
             content.push(
               h(

@@ -92,7 +92,7 @@ import { SOLANA_DOLLARS } from './solana-positions.ts';
 import type { Proven } from './unproven.ts';
 import type { SolanaBotChoice } from './solana-ui.ts';
 import type { SolanaTokenInfo } from './solana-wallet.ts';
-import { type BuyableToken, assetAt, assetsOf, buyableTokens, foundCoins, placeOn, sameCoinIn, symbolOn } from '../buyable.ts';
+import { type BuyableToken, assetAt, assetsOf, buyableTokens, coinKind, foundCoins, placeOn, sameCoinIn, symbolOn } from '../buyable.ts';
 import type { RwaLive, RwaToken } from '../rwa.ts';
 import { basketBlock, basketEditor } from './basket-ui.ts';
 import { planSaleBlock } from './plan-sale-ui.ts';
@@ -2654,7 +2654,8 @@ export class BotsView {
     for (const token of this.hooks.walletTokens()) {
       if (token.chainId !== chainId || !token.address || seen.has(token.address.toLowerCase()) || isStableSymbol(token.symbol)) continue;
       seen.add(token.address.toLowerCase());
-      more.push({ chainId, address: getAddress(token.address), symbol: token.symbol, name: 'Im Wallet', kind: 'crypto', liquidityUsd: 0, ...(trustedToken(chainId, token.address) ? {} : { unchecked: true as const }), text: `${token.symbol} wallet krypto ${token.address}`.toLowerCase() });
+      const { kind, words } = coinKind(chainId, token.address);
+      more.push({ chainId, address: getAddress(token.address), symbol: token.symbol, name: 'Im Wallet', kind, liquidityUsd: 0, ...(trustedToken(chainId, token.address) ? {} : { unchecked: true as const }), text: `${token.symbol} wallet ${words} ${token.address}`.toLowerCase() });
     }
     return [...list, ...more];
   }
