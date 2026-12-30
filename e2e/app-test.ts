@@ -4233,6 +4233,8 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   dialog = page.locator('.dialog', { hasText: 'Position anlegen · WETH/USDC' });
   await dialog.getByText('Preis jetzt').waitFor({ timeout: 30_000 });
   assert.ok((await dialog.innerText()).includes('Pool CL50'), await dialog.innerText());
+  // the test chain's own WETH and USDC carry famous names at addresses no list has: said with the addresses, before money goes in
+  assert.match(await dialog.locator('.pool-unchecked').innerText(), /^⚠ (WETH|USDC) \(0x\S+\) und (WETH|USDC) \(0x\S+\) stehen in keiner Token-Liste der App: .+ Vergleiche vorher die Adresse\.$/);
   await dialog.locator('.field', { hasText: 'USDC (im Wallet' }).locator('input').fill('200');
   await dialog.getByRole('button', { name: '±10 %' }).click();
   await shot('20-position-anlegen');

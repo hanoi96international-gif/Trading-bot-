@@ -97,10 +97,13 @@ export function transferFeeStrip(fee: TransferFeeNote, refusal = ''): HTMLElemen
 
 /**
  * Tokens nobody has checked, said before money goes in: on Solana dozens of pools hold a "BTC", "USDT" or "MONERO" that
- * is none.
+ * is none; on the EVM chains a token with a famous name that no list of the app has (`strangers`).
  */
-export function uncheckedText(symbols: readonly string[]): string {
-  return `${symbols.join(' und ')} ${symbols.length > 1 ? 'sind' : 'ist'} bei Jupiter nicht geprüft: Fälschungen tragen oft den Namen eines bekannten Coins.`;
+export function uncheckedText(symbols: readonly string[], onSolana: boolean): string {
+  const names = symbols.join(' und ');
+  const several = symbols.length > 1;
+  const why = onSolana ? `${several ? 'sind' : 'ist'} bei Jupiter nicht geprüft` : `${several ? 'stehen' : 'steht'} in keiner Token-Liste der App`;
+  return `${names} ${why}: Fälschungen tragen oft den Namen eines bekannten Coins.`;
 }
 
 /** What a pool's card says besides its fee: a hook's part, a token's transfer fee, tokens nobody has checked. */
@@ -113,6 +116,6 @@ export function feeStrips(pool: Pick<FinderPool, 'hook' | 'transferFee' | 'solan
   return [
     pool.hook ? hookFeeStrip(pool.hook) : null,
     pool.transferFee ? transferFeeStrip(pool.transferFee, refusal) : null,
-    pool.unchecked?.length ? h('p', { class: 'small warning pool-note pool-unchecked' }, uncheckedText(pool.unchecked)) : null,
+    pool.unchecked?.length ? h('p', { class: 'small warning pool-note pool-unchecked' }, uncheckedText(pool.unchecked, pool.solana !== undefined)) : null,
   ];
 }

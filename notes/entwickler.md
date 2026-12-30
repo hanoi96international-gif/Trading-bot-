@@ -281,6 +281,8 @@ Kurse (`prices.ts`): `Quote.from` nennt den Pool hinter einem Kurs; bestätigt i
 `v4Held`/`v4Numbers`/`PoolPurse.lookV4` (`pool-factories.ts`): was in einem V4-Pool liegt, aus seinen Ticks; benutzt vom Verzeichnis und von `pool-lookup.ts`. `emptyAtPrice` (`pools.ts`): niemand am Kurs, also keine Gebühren-APR.
 `SolanaTokens.unchecked`/`SolanaPositions.uncheckedOf`/`askUnchecked`: Token, die Jupiter nicht geprüft hat; `withTokenNotes` (`ui.ts`) hängt sie an den Pool (`FinderPool.unchecked`), `feeStrips` zeigt sie. `trustedToken` kennt jetzt alle eingebauten
 Hauptmünzen jeder Chain. Tests: `pool-factories`, `pools`, `solana-tokens`, `learned-tokens`.
+`strangers` (`fund-tokens.ts`): Token auf den EVM-Chains, die wie ein großer Coin heißen und in keiner Liste stehen (feste Namensliste `FAMOUS` und die Dollar-Coins; eine breitere Liste hätte auch echte wie UniBTC angeprangert). Sie laufen über
+denselben Weg wie die ungeprüften auf Solana (`unchecked`, `uncheckedText`). Echte Kopien, die dabei auffielen, stehen in `HAND_COINS` (`scripts/weitere-token.mjs`), je mit Nachweis.
 
 Neu in 2.3.0 (Pools): `scripts/pool-verzeichnis.ts` stellt das Verzeichnis der Pools zusammen (GitHub Action `pool-verzeichnis.yml`, frühestens alle zweieinhalb Stunden, siehe `notes/pool-suche/README.md`, Zweig `pool-daten`, ein einziger Commit; der eigene Stand `zustand.json` liegt daneben):
 jeder Token auf Fonds, Aktien und Metalle bei DexScreener und GeckoTerminal, die Factorys jedes DEX (`poolOf` für jede Gebührenstufe), die Logs der Chains (`pool-logs.ts`) und die übliche Liste der App (`finder-list.ts`). Jeder

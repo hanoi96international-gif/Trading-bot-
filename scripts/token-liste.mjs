@@ -33,7 +33,7 @@ import { robinhoodTokens } from './robinhood-tokens.mjs';
 import { ethCall } from './rpc.mjs';
 import { isFund, issuerOfCoin, shortName } from './rwa-namen.mjs';
 import { quietPools } from './stille-pools.ts';
-import { HAND_TOKENS } from './weitere-token.mjs';
+import { HAND_COINS, HAND_TOKENS } from './weitere-token.mjs';
 import { llamaLiquidity, wrappedXstocks } from './wrapped-xstocks.mjs';
 
 /** Only the tokens of Robinhood's and Coinbase's own chains the list does not have yet. */
@@ -247,6 +247,15 @@ for (const { symbol, name, issuer, kind, chains } of HAND_TOKENS) {
     candidates.set(key, { coin: { symbol, name }, kind, chain, address, symbol, issuer });
   }
 }
+// (known by hand: listed whatever their pools hold)
+for (const { symbol, name, kind, image, chains } of HAND_COINS) {
+  for (const [chainId, address] of Object.entries(chains)) {
+    const chain = chainOf(chainId);
+    const key = `${chain.network}:${address}`;
+    if (ONLY_NEW && last[chainId]?.some((row) => row[0] === address)) continue;
+    candidates.set(key, { ...(candidates.get(key) ?? { coin: { symbol, name, image }, kind, chain, address, symbol, issuer: '' }), byHand: true });
+  }
+}
 // the listed stocks and funds keep their rows and get the liquidity of today
 const isAsset = (kind) => kind === 'stock' || kind === 'fund';
 for (const [chainId, rows] of Object.entries(ONLY_NEW ? last : {})) {
@@ -365,7 +374,7 @@ for (const entry of candidates.values()) {
   // DexScreener names no pool of it (it knows all of these chains): none is left
   if (entry.row && DEXSCREENER_CHAINS[entry.chain.chainId]) entry.row[7] = Math.round(liquidityOf(entry) ?? 0);
 }
-const listed = [...candidates.values()].filter((entry) => !entry.row && (entry.stays || (liquidityOf(entry) ?? 0) >= MIN_LIQUIDITY[entry.kind]));
+const listed = [...candidates.values()].filter((entry) => !entry.row && (entry.stays || entry.byHand || (liquidityOf(entry) ?? 0) >= MIN_LIQUIDITY[entry.kind]));
 // the logos of the coins that came from the whole list
 const bare = [...new Set(listed.filter(({ coin }) => coin.bare).map(({ coin }) => coin.id))].sort();
 for (let start = 0; start < bare.length; start += 100) {

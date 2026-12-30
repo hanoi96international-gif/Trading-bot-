@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { assetsOf } from '../src/buyable.ts';
 import { coinbaseTokenAddress } from '../src/coinbase-tokens.ts';
 import { CHAINS } from '../src/chains.ts';
-import { fundAddresses, trustedToken } from '../src/fund-tokens.ts';
+import { listedToken } from '../src/token-list.ts';
+import { fundAddresses, strangers, trustedToken } from '../src/fund-tokens.ts';
 import { knownTokens } from '../src/prices.ts';
 import { type LearnedToken, learnTokens, learnedTokens } from '../src/learned-tokens.ts';
 import { packDirectory, readDirectory } from '../src/pool-directory.ts';
@@ -165,4 +166,31 @@ test('the main coins of every chain are known by their address, listed or not', 
   const unknown = CHAINS.flatMap(({ id }) => knownTokens(id).filter((token) => !trustedToken(id, token)).map((token) => `${id}:${token}`));
   assert.deepEqual(unknown, []);
   assert.equal(trustedToken('56', '0x7130d2a12b9bcbfae4f2634d864a1ee1ce3ead9d'), false, 'eine andere Adresse mit demselben Namen nicht');
+});
+
+test('ein fremder Token mit bekanntem Namen fällt auf, ein echter nicht (30.12.2026)', () => {
+  const WETH = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
+  const USDC = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48';
+  // Uniswap V3 on Ethereum lists this pool as USDC/WETH: a joke with a trillion pieces
+  const JOKE = '0x9abc68b33961268a3ea4116214d7039226de01e1';
+  assert.deepEqual(strangers('1', [USDC, WETH], ['USDC', 'WETH']), []);
+  assert.deepEqual(strangers('1', [JOKE, WETH], ['USDC', 'WETH']), [0]);
+  // the sources do not keep the order of the addresses
+  assert.deepEqual(strangers('1', [WETH, JOKE], ['USDC', 'WETH']), [0]);
+  assert.deepEqual(strangers('1', [USDC, JOKE], ['USDT', 'USDC']), [0], 'der echte USDC bleibt der echte');
+  // an unknown token with a name of its own is no imitation
+  assert.deepEqual(strangers('1', [JOKE, WETH], ['GRIN', 'WETH']), []);
+  assert.deepEqual(strangers('1', [JOKE, WETH], ['GRIN', 'ETH', 'WETH']), [], 'Namen und Token passen nicht zusammen');
+  // ETH itself has no address; the lists call WETH ETH and USDT0 USDT
+  assert.deepEqual(strangers('1', ['0x0000000000000000000000000000000000000000', USDC], ['ETH', 'USDC']), []);
+  assert.deepEqual(strangers('1', [JOKE, WETH], ['ETH', 'GRIN']), []);
+  const USDT0 = '0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9';
+  assert.equal(listedToken('42161', USDT0)?.symbol, 'USDT0');
+  assert.deepEqual(strangers('42161', [JOKE, USDT0], ['USDT', 'GRIN']), []);
+  // two on Base that are worth nothing, and Binance's own UNI, which CoinGecko does not name
+  const WETH_BASE = '0x4200000000000000000000000000000000000006';
+  assert.deepEqual(strangers('8453', ['0x60bc28525602c813c835fa708668ec8bdbbf7a53', WETH_BASE], ['USDT', 'WETH']), [0]);
+  assert.deepEqual(strangers('8453', [WETH_BASE, '0x2150ffa1b3a5c9c9fa6ff6ef1c7b68dd8d67716b'], ['WETH', 'XRP']), [1]);
+  assert.deepEqual(strangers('56', ['0xbf5140a22578168fd562dccf235e5d43a02ce9b1', '0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c'], ['UNI', 'WBNB']), []);
+  assert.deepEqual(strangers('137', ['0x553d3d295e0f695b9228246232edf400ed3560b5', '0x7ceb23fd6bc0add59e62ac25578270cff1b9f619'], ['PAXG', 'WETH']), []);
 });

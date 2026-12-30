@@ -117,6 +117,9 @@ test('Ungeprüfte Token in Pools: erst wenn Jupiter geantwortet hat, nie ein Fon
   // the fake and the one Jupiter does not know
   assert.deepEqual(await positions.askUnchecked(mints), { unchecked: [0, 3], silent: [] });
   assert.deepEqual(positions.uncheckedOf([USDC_MINT, fake]), [1]);
-  assert.equal(uncheckedText(['BTC']), 'BTC ist bei Jupiter nicht geprüft: Fälschungen tragen oft den Namen eines bekannten Coins.');
-  assert.match(uncheckedText(['BTC', 'XMR']), /^BTC und XMR sind bei Jupiter nicht geprüft/);
+  assert.equal(uncheckedText(['BTC'], true), 'BTC ist bei Jupiter nicht geprüft: Fälschungen tragen oft den Namen eines bekannten Coins.');
+  assert.match(uncheckedText(['BTC', 'XMR'], true), /^BTC und XMR sind bei Jupiter nicht geprüft/);
+  // on the EVM chains nobody is asked: the lists of the app do not have it
+  assert.equal(uncheckedText(['USDC'], false), 'USDC steht in keiner Token-Liste der App: Fälschungen tragen oft den Namen eines bekannten Coins.');
+  assert.match(uncheckedText(['TRX', 'XRP'], false), /^TRX und XRP stehen in keiner Token-Liste der App/);
 });

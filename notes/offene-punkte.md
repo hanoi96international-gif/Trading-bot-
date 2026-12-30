@@ -26,6 +26,7 @@ Fertig, released mit 2.3.0:
 2. Gefunden und behoben: Die Suche in den Aufzeichnungen der Chains stand auf BNB Chain und HyperEVM seit dem ersten Lauf still, und das Protokoll sagte nichts davon.
 3. **Beides wirkt erst, wenn es auf `main` ist** (geplante Läufe nimmt GitHub nur von dort). Danach nachsehen: Kommt etwa alle drei bis fünf Stunden ein Verzeichnis, und nennt das Protokoll offene Blöcke auf einer Chain in zwei Läufen hintereinander?
    Den Push auf `main` nach einem sauberen Probelauf hat der Nutzer am 29.12.2026 erlaubt („Ja“).
+   **Seit dem 29.12.2026 auf `main`, zwei Läufe ohne Fehler:** 3.408 und 3.426 Pools, 64 der zu Unrecht abgelehnten zurück, jede Chain steht im Protokoll, keine mit offenen Blöcken in beiden Läufen.
    **Noch gefunden und behoben:** 77 echte Pools auf Base fehlten seit dem 27.12., weil „zu viele Anfragen“ als „andere Bauart“ galt (`notes/pool-suche/README.md`, „Zu Unrecht abgelehnt“); und BNB Chain fiel im ersten Probelauf ohne ein Wort aus der Log-Suche.
 4. `scripts/token-liste.mjs` zählt weiter nur, was DexScreener meldet; Token, die nur stille Pools haben, kommen über das Verzeichnis (`neue-token.ts`) in die App.
 5. Jahreswechsel geprüft: 40 Testdateien mit verstellter Uhr (Neujahr 2027, 29.02.2028) ohne Fund; der Steuer-Teil nimmt im neuen Jahr den zuletzt gelesenen Euro-Kurs.
@@ -38,6 +39,8 @@ Fertig, released mit 2.3.0:
    eigenen Kategorien stehen; Mantle und HyperEVM kannten nicht einmal ihre eigenen Hauptmünzen als „geprüft“. Kommt mit dem nächsten Release.
 9. **Nachahmer auf Solana:** 841 von 1.372 Token in den Solana-Pools des Pool-Finders sind bei Jupiter nicht geprüft, darunter Dutzende, die BTC, USDT oder MONERO heißen. Das steht jetzt auf der Karte und im Formular vor dem Einzahlen (vorher
    nur beim Tauschen). Kommt mit dem nächsten Release.
+   Auf den EVM-Chains (30.12.2026): 22 Token in 3.881 Pools heißen wie ein großer Coin und standen in keiner Liste. Acht davon sind echt (UNI und MATIC auf BNB Chain, UNI und PAXG auf Polygon …; an Eigentümer, Brücke oder CoinGecko nachgesehen)
+   und stehen jetzt in der Token-Liste, vor den anderen warnt die App.
 10. **Stille Pools** fielen aus dem Verzeichnis, obwohl Geld darin lag, und V4-Pools ohne Quelle fehlten ganz: behoben (`notes/pool-suche/README.md`, „Was in einem stillen Pool liegt“).
 11. **Erfundene APR, wenn am Kurs gerade niemand liegt** (26 von 3.523 Pools, bis 25.821 % für jede Range): behoben (`notes/apr-pruefung/README.md`, „Niemand am Kurs“). Kommt mit dem nächsten Release.
 

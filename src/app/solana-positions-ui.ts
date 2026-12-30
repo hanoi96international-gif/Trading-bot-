@@ -1492,7 +1492,7 @@ export class SolanaPositionsView {
       .then(({ unchecked, silent }) => {
         const names = (places: number[]) => places.map((place) => (place ? `${pool.symbolB} (${shortAddress(pool.mintB)})` : `${pool.symbolA} (${shortAddress(pool.mintA)})`));
         const say = (text: string) => health.appendChild(h('p', { class: 'small warning pool-unchecked' }, `⚠ ${text}`));
-        if (unchecked.length) say(`${uncheckedText(names(unchecked))} Vergleiche vorher die Adresse.`);
+        if (unchecked.length) say(`${uncheckedText(names(unchecked), true)} Vergleiche vorher die Adresse.`);
         if (silent.length) say(`Jupiter antwortet gerade nicht: Ob ${names(silent).join(' und ')} geprüft ${silent.length > 1 ? 'sind' : 'ist'}, ist offen.`);
       });
     void positions

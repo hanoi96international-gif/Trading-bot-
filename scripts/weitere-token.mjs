@@ -72,3 +72,19 @@ export const HAND_TOKENS = [
   { symbol: 'wtSOI', name: 'Soitec', issuer: 'st0x', kind: 'stock', chains: { 8453: '0xd50020eca7caac05ba7e7571c7b498781ca98d47' } },
   { symbol: 'wtTPRO', name: 'Technoprobe', issuer: 'st0x', kind: 'stock', chains: { 8453: '0x5ed9f297f10e2b72950f5abc2c2b770ee831805b' } },
 ];
+
+const logo = (path) => `https://coin-images.coingecko.com/coins/images/${path}`;
+/**
+ * Genuine bridged copies of well-known coins with too little liquidity for the list, or that CoinGecko does not name:
+ * without them the app would warn of them as of a token that only borrows the name (`strangers` in fund-tokens.ts).
+ * Checked on 30.12.2026: Binance's own tokens have the owner of its listed ones, Polygon's bridge names UNI and PAXG
+ * of Ethereum for its two, the contract that swaps MATIC for POL names MATIC; CoinGecko lists the other three.
+ */
+export const HAND_COINS = [
+  { symbol: 'UNI', name: 'Uniswap', kind: 'crypto', image: logo('12504/small/uniswap-logo.png'), chains: { 56: '0xbf5140a22578168fd562dccf235e5d43a02ce9b1', 137: '0xb33eaad8d922b1083446dc23f610c2567fb5180f' } },
+  { symbol: 'MATIC', name: 'Matic Token', kind: 'crypto', image: logo('32440/small/pol.png'), chains: { 1: '0x7d1afa7b718fb893db30a3abc0cfc608aacfebb0', 56: '0xcc42724c6683b7e57334c4e856f4c9965ed682bd' } },
+  { symbol: 'PAXG', name: 'PAX Gold', kind: 'metal', image: logo('9519/small/asset-paxg.png'), chains: { 137: '0x553d3d295e0f695b9228246232edf400ed3560b5' } },
+  { symbol: 'USD1', name: 'USD1', kind: 'stable', image: logo('54977/small/USD1_1000x1000_transparent.png'), chains: { 5000: '0x111111d2bf19e43c34263401e0cad979ed1cdb61' } },
+  { symbol: 'DOGE', name: 'Dogecoin', kind: 'crypto', image: logo('5/small/dogecoin.png'), chains: { 43114: '0x846e52d0dd71c2fdc891538b2d37ff84345c7b9f' } },
+  { symbol: 'SOL', name: 'Solana', kind: 'crypto', image: logo('4128/small/solana.png'), chains: { 43114: '0x634608ed64c61ca9e741f8095193c0bfa0fa19cc' } },
+];

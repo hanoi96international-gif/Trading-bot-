@@ -7,6 +7,8 @@
 **Kommt mit dem nächsten Update (nach 2.3.0): Zahlen und Token, auf die du dich verlassen kannst.**
 - **Nicht geprüfte Token auf Solana:** Auf Solana kann jeder einen Token „BTC“ nennen. Hat Jupiter einen Token des Pools nicht geprüft, steht das gelb auf der Karte („BTC ist bei Jupiter nicht geprüft“) und noch einmal im Formular vor dem
   Einzahlen, mit dem Anfang und Ende seiner Adresse. Vergleiche sie, bevor du einzahlst.
+- **Nachahmer auf den anderen Chains:** Dasselbe steht jetzt an Pools, deren Token wie ein bekannter Coin heißt, aber in keiner Liste der App vorkommt („USDC steht in keiner Token-Liste der App“). Am 30.12.2026 traf das 13 Pools, darunter
+  einen „USDC“ auf Ethereum und zwei „USDT“ auf Base, die nichts wert sind. Bei einem unbekannten, aber echten Token (etwa einer neuen Brücke) kommt der Hinweis auch: Dann hilft der Vergleich der Adresse mit der Seite des Coins.
 - **Keine erfundene APR mehr:** Liegt am Kurs eines Pools gerade kein Geld, stand auf der Karte für jede Range dieselbe riesige Zahl. Jetzt steht dort „gerade keine Liquidität am Kurs, deshalb keine APR“.
 - **Gleiche APR in Liste und Karte,** und die Gebühr ist die, die der Pool selbst nennt (auch winzige, etwa 0,0005 %).
 - **Kein Pool mit erfundenen Milliarden** mehr oben, wenn du nach TVL sortierst.

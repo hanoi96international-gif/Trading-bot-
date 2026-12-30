@@ -69,7 +69,7 @@ import { type Holding,
 } from '../pools.ts';
 import { DEX_NAMES as SOLANA_DEX_NAMES, SOLANA_DOLLARS, SOLANA_USDC, type SolanaDex, solanaPoolRef } from './solana-positions.ts';
 import { pipsText } from '../uniswap-v4.ts';
-import { feeStrips, hookFeeBox, hookFeeOfPlan } from './hook-fee-ui.ts';
+import { feeStrips, hookFeeBox, hookFeeOfPlan, uncheckedText } from './hook-fee-ui.ts';
 import { EMPTY_AT_PRICE, aprSplit, bigPercent, hasBooks, liveRangeStrip, rangeAprBox, rangeChoice, rangeStrip } from './range-apr-ui.ts';
 import { SOLANA_DEXES, poolUrl as solanaPoolUrl } from './solana-positions-ui.ts';
 import { BOT_DEX_IDS, DEXES, type DexId, type DexInfo, OTHER_DEX_IDS, dexInfo, keyedByTickSpacing, onePoolPerPair, isDexId } from '../dexes.ts';
@@ -186,7 +186,7 @@ import type { PoolLookup } from './pool-lookup.ts';
 import type { PoolListing } from './pool-listing.ts';
 import type { UnmanagedPool } from '../pool-directory.ts';
 import { unmanagedBox } from './unmanaged-ui.ts';
-import { fundWords } from '../fund-tokens.ts';
+import { fundWords, strangers } from '../fund-tokens.ts';
 import { RangeReader, depthReadable } from './range-reader.ts';
 import { LIVE_FRESH_MS, LIVE_SOLANA, LiveTradingReader } from './live-trading.ts';
 import type { RwaMarket, RwaMarketState } from './rwa-market.ts';
@@ -2919,12 +2919,16 @@ export class AppUi {
   }
 
   /**
-   * The pool with what the app has read of its tokens on Solana, which the lists of pools do not name: the transfer fee
-   * one of them takes, and those Jupiter has not checked.
+   * The pool with what the app knows of its tokens and the lists of pools do not tell: on Solana the transfer fee one of
+   * them takes and those Jupiter has not checked, on the EVM chains those that only carry a famous name.
    */
   private withTokenNotes(pool: FinderPool): FinderPool {
-    if (pool.chain !== 'Solana' || !pool.tokens) return pool;
+    if (!pool.tokens) return pool;
     const names = pairSymbols(pool.pair);
+    if (pool.chain !== 'Solana') {
+      const unknown = pool.chainId ? strangers(pool.chainId, pool.tokens, names).map((index) => names[index]!) : [];
+      return unknown.length ? { ...pool, unchecked: unknown } : pool;
+    }
     const fee = this.solanaView.positions.transferFeeOf(pool.tokens);
     const unchecked = this.solanaView.positions.uncheckedOf(pool.tokens).map((index) => names[index] ?? shortAddress(pool.tokens![index]!));
     return {
@@ -5084,6 +5088,12 @@ export class AppUi {
             if (gone) health.prepend(h('p', { class: 'warning small' }, `⚠ ${gone}`));
           })
           .catch(() => undefined);
+        const both = [read.token0, read.token1];
+        const unknown = strangers(read.chainId, both.map(({ address }) => address), both.map(({ symbol }) => symbol));
+        if (unknown.length) {
+          const names = unknown.map((index) => `${both[index]!.symbol} (${shortAddress(both[index]!.address)})`);
+          health.appendChild(h('p', { class: 'warning small pool-unchecked' }, `⚠ ${uncheckedText(names, false)} Vergleiche vorher die Adresse.`));
+        }
         const known = new Set(knownTokens(read.chainId));
         const request = this.hooks.platform.request;
         for (const token of [read.token0, read.token1]) {

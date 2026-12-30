@@ -2,7 +2,7 @@
 // are one, and which a search in the pool finder means ("S&P 500" finds the pools of SPYx, SPYon, IVVon …).
 import { CHAINS } from './chains.ts';
 import { onLearned } from './learned-tokens.ts';
-import { knownTokens } from './prices.ts';
+import { isStableSymbol, knownTokens } from './prices.ts';
 import { RWA_SOLANA, RWA_TOKENS, type RwaToken, rwaSearchText } from './rwa.ts';
 import { matchesWords, meaningWords, searchWords } from './search.ts';
 import { stockTokens } from './stock-tokens.ts';
@@ -52,6 +52,35 @@ function mainCoins(chainId: string): ReadonlySet<string> {
 export function trustedToken(chainId: string, token: string): boolean {
   const address = token.toLowerCase();
   return /^0x0{40}$/.test(address) || mainCoins(chainId).has(address) || listedToken(chainId, address) !== undefined || fundAddresses().has(`${chainId}:${address}`);
+}
+
+/** Names so well known that a token nobody knows takes them to look like one. */
+const FAMOUS = new Set(
+  'ETH WETH BTC WBTC CBBTC BTCB BNB WBNB SOL WSOL XRP DOGE ADA AVAX WAVAX HYPE WHYPE TRX TON LTC BCH DOT ZEC SHIB PEPE LINK UNI AAVE POL MATIC XMR XAUT PAXG'.split(' '),
+);
+/** A symbol as the lists write it: no difference between USD₮0, USDt0 and USDT0. */
+const plainSymbol = (symbol: string): string => symbol.replaceAll('₮', 'T').toUpperCase();
+
+/**
+ * Which tokens of a pool on an EVM chain carry a famous name but are in no list of the app (their places in `names`):
+ * a "USDC" on Ethereum was a joke with a trillion pieces, two "USDT" on Base were worth nothing. `names` and `tokens`
+ * need not be in the same order (the sources differ): the names of the tokens the app knows are taken off first.
+ */
+export function strangers(chainId: string, tokens: readonly string[], names: readonly string[]): number[] {
+  const unknown = tokens.map((token) => !trustedToken(chainId, token));
+  if (tokens.length !== names.length || !unknown.some(Boolean)) return [];
+  const left = new Set(names.keys());
+  const known = [...tokens.entries()].filter(([index]) => !unknown[index]).map(([index, token]) => ({ index, symbol: plainSymbol(listedToken(chainId, token)?.symbol ?? '') }));
+  // the same name first, then one in the other (USDT0 is called USDT, WETH ETH), then the place
+  for (const same of [(a: string, b: string) => a === b, (a: string, b: string) => a.includes(b) || b.includes(a)]) {
+    for (const token of known.splice(0)) {
+      const at = token.symbol ? [...left].find((place) => same(plainSymbol(names[place]!), token.symbol)) : undefined;
+      if (at !== undefined) left.delete(at);
+      else known.push(token);
+    }
+  }
+  for (const { index } of known) left.delete(left.has(index) ? index : [...left][0]!);
+  return [...left].filter((place) => FAMOUS.has(plainSymbol(names[place]!)) || isStableSymbol(names[place]!));
 }
 
 const chainName = (chainId: string): string => CHAINS.find((chain) => chain.id === chainId)?.name ?? '';
