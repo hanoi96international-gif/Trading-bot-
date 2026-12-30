@@ -5,6 +5,37 @@ Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 
 ## 0. Aufträge des Nutzers, die gerade laufen
 
+**Vier Aufträge vom 30.12.2026, in Arbeit auf dem Branch `claude/magical-fermi-924d9i`** (weiter als `main`; nichts davon ist veröffentlicht, nächste Version: 2.3.3, versionCode 112). Reihenfolge, wie dem Nutzer angekündigt: Abgleich, Tauschen, Pools.
+
+**A. Zwei Geräte, ein Stand** („Wenn ich die selbe wallet auf der iOS Web App und auf einem android Gerät verwenden müssen beide den selben Stand anzeigen / Wenn ich die Web os App auf dem iPhone öffne werden alte Positionen angezeigt und es wird nicht korrekt synchronisiert“)
+- [x] Ursache: Eine verschwundene Position ging erst nach drei Prüfungen in drei Minuten, gezählt nur im Arbeitsspeicher; iOS startet die Web-App bei jedem Öffnen neu. Neue Positionen suchte die App nur selten.
+- [x] Jetzt vergleicht die App beim Start, beim Zurückkommen, beim Ziehen und jede Minute mit den Chains (`src/app/wallet-look.ts`, `Engine.compare`): Verschwundenes geht nach zwei übereinstimmenden Zeugen, Neues kommt dazu, eine Nachfolgerin übernimmt die Aufzeichnung, Bots folgen ihr. EVM und Solana. Zeile „Mit der Wallet abgeglichen: hh:mm Uhr“.
+- [x] Unit-Tests (18 neue, 29 Gegenproben), `test:web` 17, `e2e:solana` 98 bestanden.
+- [ ] App-Test ganz durch (lief beim Sichern noch, bis dahin 64 ✔ ohne Fehler), Bilder `41a-zwei-geraete` und `10-position-verschwunden` ansehen.
+- [ ] Übrige Ketten-Tests (`e2e`, `uniswap`, `pancake`, `sushi`, `uniswap-v4`, `algebra`), `test:guard`, Java-Tests.
+- [ ] Anleitung (`anleitung/positionen.md`, Web-App) und `notes/entwickler.md` („Neu in 2.3.3“).
+- [ ] Dem Nutzer sagen, was die Chain nicht weiß und deshalb je Gerät verschieden bleibt: Gewinn seit Beginn, Bots, Verlauf, Favoriten, Einstellungen. Fragen, ob er dafür einen eigenen verschlüsselten Abgleich will (Daten gingen dann über fremde Server: seine Entscheidung) oder ob die Sicherungsdatei reicht. Nicht von selbst bauen.
+
+**B. Tauschen: Alternativen wählen, V4 und Hooks** („Bei den swap wird zwar der beste Weg vorverlegt aber es müssen auch die Alternativen ausgewählt werden können / Ich hatte oft Probleme beim swap mit hooks oder v4 Pools“). Messung, Ursachen und Plan: `notes/tausch/README.md`.
+- [x] Code gelesen, sechs Chains gemessen, Ursachen gefunden (3-%-Grenze auch für Hand-Tausche, Hooks, die nur den Quoter ablehnen, Token mit Steuer, Hooks, die mehr nehmen als gesagt, Pools, aus denen man nicht verkaufen kann).
+- [x] Vertrag für die Generalprobe geschrieben (`scripts/rehearsal/Rehearsal.sol`), geht auf allen 14 Chains.
+- [ ] `src/rehearsal.ts`, `prepareSwap` in „alle Wege“ und „Plan eines Weges“ teilen, Auswahl im Formular, nächster Weg nach einem Fehlschlag, Warnung vor Fallen.
+- [ ] Bezahlen mit anderem Token, Solana, HyperCore und Bridge nachsehen.
+- [ ] Tests mit Gegenprobe, App-Test.
+
+**C. Fehlende Pools** („Es fehlen so viele Pools / Bei stables fehlen die ganzen ausländischen Währungen / CHF, gbp, ausd etc etc. / Wir sind bei den Pools noch lange nicht fertig / Edelmetalle, Aktien und ETFs sind ebenso noch nicht vollständig / Gib dieses Mal dein bestes und löse das“). Weg, Zahlen und nächste Schritte:
+`notes/pool-suche/README.md`, letzter Abschnitt.
+- [x] Neuer Weg gefunden: alle Pools jedes DEX aus dessen eigenem Vertrag, auf allen 14 Chains gezählt (`scripts/pool-scan/`).
+- [ ] Listen mit Deployer (Integral), Token-Namen lesen, gegen das Verzeichnis vergleichen: Was fehlt?
+- [ ] Fremdwährungen: Token mit Nachweis, Kurs (nie 1 $), Gruppe „Stables“ mit Auswahl der Währung, Suche, Logos.
+- [ ] Edelmetalle, Aktien, ETFs: unbekannte Token am Vertrag des Herausgebers erkennen.
+- [ ] In das Verzeichnis einbauen, auf `main` bringen, einen Lauf abwarten und nachsehen.
+
+**D. Weg von CoinGecko** („Wir verlassen uns zu sehr auf coingecko und das halte ich für keine gute Lösung“): Quellen sind die Chains und die Herausgeber, CoinGecko und GeckoTerminal nur noch Gegenprobe. Hängt heute noch daran: `scripts/neue-token.ts` (`coins`, `issuerOfCoin`), `scripts/token-liste.mjs`, `scripts/weitere-token.mjs`,
+Schritte 4 und 7 in `scripts/pool-verzeichnis.ts`, `src/pool-sources.ts`, `src/app/dex-pages.ts`.
+
+**Danach:** alle Tests, Anleitung und Notizen, Release (braucht den Keystore vom Nutzer, falls die Session neu ist). **Nicht „vollständig“ melden.**
+
 **2.3.2 ist seit dem 30.12.2026 veröffentlicht** (Punkte 22 bis 30 unten). **2.3.1 seit demselben Tag** (alles unten ab „Nachgesehen am 29.12.2026“, das die App betrifft). **2.3.0 seit dem 27.12.2026** („1-4 umsetzen“, Nutzer, 27.12.2026).
 
 **„Ich habe immer noch das Gefühl das nicht alle Pools gefunden werden und die apr immer noch nicht passen / … / Mehr Pools wie wspyx/usdg Pool auf ink / Man muss auch selektieren können ob man farming token verdient oder mir
