@@ -1,6 +1,6 @@
 // The search for faults beyond the written tests: the app of the app test stays open with everything in it (positions,
 // bots, history), its answers can be spoiled, and jobs are done as they appear in a folder. See README.md here.
-import { readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { BrowserContext, Page } from 'playwright';
 
@@ -62,8 +62,8 @@ export interface Suche {
   say(text: string): void;
 }
 
-/** Waits for jobs (*.job.ts with a default function) in `folder` and does one after the other; never returns. */
-export async function serveJobs(folder: string, app: Omit<Suche, 'kept' | 'reset' | 'say'>): Promise<never> {
+/** Waits for jobs (*.job.ts with a default function) in `folder` and does one after the other, until a file named `ende` appears there: the test goes on then. */
+export async function serveJobs(folder: string, app: Omit<Suche, 'kept' | 'reset' | 'say'>): Promise<void> {
   const { page, provider, origin } = app;
   const kept = await page.evaluate(() => JSON.stringify(Object.fromEntries(Object.entries(localStorage))));
   let snapshot = await provider.send('evm_snapshot', []);
@@ -79,11 +79,15 @@ export async function serveJobs(folder: string, app: Omit<Suche, 'kept' | 'reset
     await page.goto(`${origin}/index.html`);
     await page.locator('nav.tabbar').waitFor({ timeout: 60_000 });
   };
-  console.log(`BEREIT: Aufträge (*.job.ts) nach ${folder} legen`);
+  console.log(`BEREIT: Aufträge (*.job.ts) nach ${folder} legen, eine Datei „ende“ lässt den Test weiterlaufen`);
   for (;;) {
     const job = readdirSync(folder)
       .filter((name) => name.endsWith('.job.ts'))
       .sort()[0];
+    if (!job && existsSync(join(folder, 'ende'))) {
+      chaos.rate = 0;
+      return reset();
+    }
     if (!job) {
       await new Promise((done) => setTimeout(done, 500));
       continue;

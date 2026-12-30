@@ -19,6 +19,8 @@ cp e2e/suche/auftraege/normal.job.ts e2e/suche/laeuft/                          
 | `leck` | Speicher, Elemente und Lauscher über Hunderte Reiterwechsel, Fenster und Durchläufe |
 | `profil` | womit die ersten Sekunden vergehen, normal und wenn alle Verträge fehlen |
 
+Eine leere Datei `ende` im Ordner beendet das Warten: Der App-Test läuft dann normal zu Ende (Tempo, schmale Ansichten). So reicht ein Lauf für Suche und strengen Test.
+
 `SEED=…` gibt andere Zufallsläufe. Ein neuer Stand in `dist/web` gilt ab dem nächsten Auftrag, die Kopie muss dafür nicht neu starten. Mit einem alten `dist/web` und danach dem neuen auf denselben Daten wird daraus
 eine Update-Probe. Nicht neben Messungen der Geschwindigkeit laufen lassen.
 
