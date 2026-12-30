@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.7.6;
+pragma solidity =0.7.6;
 pragma abicoder v2;
 
 /// Never deployed. For one eth_call the app gives the wallet's address this code (a state override) and asks what the
 /// transactions of a swap would do if the wallet sent them one after the other: src/rehearsal.ts. Nothing is signed,
 /// nothing is sent.
+/// Build: scripts/rehearsal/uebersetzen.ts (writes src/rehearsal-code.ts)
 contract Rehearsal {
     struct Step {
         address to;
@@ -12,6 +13,10 @@ contract Rehearsal {
         bytes data;
         // may fail without ending the rehearsal (setting an allowance to 0 first)
         bool soft;
+        // what the wallet gained of this token since the beginning goes into `data` at the places `gainAt`: the amount of
+        // a second swap is only known when the first one is through (0: nothing to fill in)
+        address gainOf;
+        uint256[] gainAt;
     }
     struct Done {
         bool ok;
@@ -32,20 +37,38 @@ contract Rehearsal {
 
     /// The steps of one way in a row; the answer comes as the revert data, which undoes everything.
     function run(Step[] calldata steps) external {
+        uint256[] memory before = new uint256[](steps.length);
+        for (uint256 i = 0; i < steps.length; i++) if (steps[i].gainOf != address(0)) before[i] = held(steps[i].gainOf);
         Done[] memory done = new Done[](steps.length);
         for (uint256 i = 0; i < steps.length; i++) {
+            bytes memory data = steps[i].data;
+            if (steps[i].gainOf != address(0)) {
+                uint256 gain = held(steps[i].gainOf) - before[i];
+                for (uint256 j = 0; j < steps[i].gainAt.length; j++) {
+                    uint256 at = steps[i].gainAt[j];
+                    require(at + 32 <= data.length);
+                    assembly {
+                        mstore(add(add(data, 32), at), gain)
+                    }
+                }
+            }
             uint256 gasBefore = gasleft();
-            (bool ok, bytes memory data) = steps[i].to.call{value: steps[i].value}(steps[i].data);
-            done[i] = Done(ok, gasBefore - gasleft(), data);
+            (bool ok, bytes memory answer) = steps[i].to.call{value: steps[i].value}(data);
+            done[i] = Done(ok, gasBefore - gasleft(), answer);
             if (!ok && !steps[i].soft) break;
         }
-        bytes memory answer = abi.encode(done);
+        bytes memory all = abi.encode(done);
         assembly {
-            revert(add(answer, 32), mload(answer))
+            revert(add(all, 32), mload(all))
         }
     }
 
-    /// Permit2 asks a wallet with code whether a signature is its own: the rehearsal carries a made-up one.
+    function held(address token) private view returns (uint256 amount) {
+        (bool ok, bytes memory answer) = token.staticcall(abi.encodeWithSelector(0x70a08231, address(this)));
+        if (ok && answer.length >= 32) amount = abi.decode(answer, (uint256));
+    }
+
+    /// Permit2 asks a wallet with code whether a signature is its own: the rehearsal has none to show.
     function isValidSignature(bytes32, bytes calldata) external pure returns (bytes4) {
         return 0x1626ba7e;
     }

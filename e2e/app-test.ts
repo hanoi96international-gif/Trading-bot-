@@ -8350,6 +8350,9 @@ console.log('\n=== Zwei Geräte, ein Stand ===');
   const out = [weth1 - weth0, usdc1 - usdc0];
   const spacing = Number(was.tickSpacing);
   const at = Math.floor((await tick()) / spacing) * spacing;
+  // (exactly the amounts, as every bot approves them)
+  await (await (d.weth.connect(bot) as Contract).approve(npmAddress, out[0]!)).wait();
+  await (await (d.usdc.connect(bot) as Contract).approve(npmAddress, out[1]!)).wait();
   const receipt = await (
     await npmBot.mint({
       token0: was.token0,
