@@ -2013,6 +2013,17 @@ test('bot runner: the loss stop closes a position by its own result; not while a
   assert.equal(weak.exits[0]!.to, undefined);
   assert.match(weak.runner.state('bot-guard-1').history[0]!.text, /USDC kostet selbst nur 0,90 \$: Beide Token bleiben im Wallet/);
 
+  // the other token only calls itself USDC: the position is closed, the real coin is not sold for it
+  const FAKE = '0x5555555555555555555555555555555555555555';
+  const fake = makeWorld([guardBot({ trigger: 'loss', priceUsd: 0, lossPercent: 5, lossFrom: 'start', other: FAKE })]);
+  fake.slots = [{ ...positionSlot({ tokenAddresses: [WETH, FAKE] }), result: total(-6) }];
+  await fake.runner.run();
+  now += 80_000;
+  await fake.runner.run();
+  assert.equal(fake.exits.length, 1);
+  assert.equal(fake.exits[0]!.to, undefined);
+  assert.match(fake.runner.state('bot-guard-1').history[0]!.text, /USDC steht in keiner Token-Liste der App und kann eine Fälschung sein: Beide Token bleiben im Wallet/);
+
   // a pair without a dollar token: everything into the chain's stablecoin; the limit changed on the way keeps its start
   const other = makeWorld([guardBot({ trigger: 'loss', priceUsd: 0, lossPercent: 20, lossFrom: 'now', sell: false, zap: USDC })]);
   other.slots = [slotWith(total(-10))];
@@ -2058,6 +2069,33 @@ test('bot runner: the loss stop on Solana reads the result of its own bot and cl
   now += 80_000;
   await world.runner.run();
   assert.deepEqual(exits, [{ id: 'sol-orca-1', to: SOLANA_USDC, reason: 'Positions-Schutz: Verlust-Stop, 12 % Verlust' }]);
+});
+
+test('bot runner: on Solana the protection sells into no token Jupiter has not checked, whatever its name', async () => {
+  const [MINT, FAKE] = ['So11111111111111111111111111111111111111112', 'FakeUSDC1111111111111111111111111111111111'];
+  for (const [unchecked, to] of [[[0], undefined], [[], FAKE]] as const) {
+    const world = makeWorld([guardBot({ chainId: '792703809', slotId: 'sol-orca-1', pair: 'SOL/USDC', token: MINT, other: FAKE, priceUsd: 150 })]);
+    const exits: unknown[] = [];
+    let list = [{ id: 'sol-orca-1' }];
+    (world.runner as unknown as { hooks: { solana: unknown } }).hooks.solana = {
+      get list() {
+        return list;
+      },
+      guardLook: async () => ({ view: { position: {}, tokenA: { mint: MINT, symbol: 'SOL' }, tokenB: { mint: FAKE, symbol: 'USDC' }, valueUsd: 900 }, priceUsd: 149 }),
+      askUnchecked: async (mints: string[]) => (assert.deepEqual(mints, [FAKE]), { unchecked, silent: [] }),
+      exitPending: () => false,
+      holdRebalance: () => undefined,
+      requestExit: async (_id: string, into: string | undefined) => {
+        exits.push(into);
+        list = [];
+      },
+    };
+    await world.runner.run();
+    now += 80_000;
+    await world.runner.run();
+    assert.deepEqual(exits, [to]);
+    if (!to) assert.match(world.runner.state('bot-guard-1').history[0]!.text, /USDC ist bei Jupiter nicht geprüft und kann eine Fälschung sein/);
+  }
 });
 
 test('bot runner: the protection of a Solana position closes it over the Solana bot; no answer of the node is no failure', async () => {

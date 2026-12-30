@@ -173,6 +173,7 @@ function env(extra: Record<string, string>): Record<string, string> {
   return {
     RPC_URL: RPC,
     TESTMODUS: 'nein',
+    TESTCHAIN: 'ja',
     WARTEZEIT_SEKUNDEN: '0',
     PRUEF_INTERVALL_SEKUNDEN: '5',
     POSITION_MANAGER_ADRESSE: npmAddress,

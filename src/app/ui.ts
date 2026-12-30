@@ -186,7 +186,7 @@ import type { PoolLookup } from './pool-lookup.ts';
 import type { PoolListing } from './pool-listing.ts';
 import type { UnmanagedPool } from '../pool-directory.ts';
 import { unmanagedBox } from './unmanaged-ui.ts';
-import { fundWords, strangers, trustedToken } from '../fund-tokens.ts';
+import { fundWords, isStranger, strangers, trustedToken } from '../fund-tokens.ts';
 import { RangeReader, depthReadable } from './range-reader.ts';
 import { LIVE_FRESH_MS, LIVE_SOLANA, LiveTradingReader } from './live-trading.ts';
 import type { RwaMarket, RwaMarketState } from './rwa-market.ts';
@@ -6867,7 +6867,7 @@ export class AppUi {
       const view = this.solanaView.positions.view(slot.id);
       if (!view?.position || view.position.liquidity === 0n || view.notOwned) return [];
       const tokens = [view.tokenA, view.tokenB].map((token) => ({ address: token.mint, symbol: token.symbol }));
-      const stable = tokens.findIndex((token) => isStableSymbol(token.symbol) || isDollarToken(token.symbol));
+      const stable = [view.tokenA, view.tokenB].findIndex((token) => this.solanaView.positions.isDollar(token));
       return [
         {
           slotId: slot.id,
@@ -6892,7 +6892,9 @@ export class AppUi {
         { address: addresses[1]!, symbol: view.token1 },
       ];
       // the pair's dollar token: one of the chain's main ones, else a known smaller one (USDe, GHO, crvUSD …)
-      const smaller = tokens.findIndex((token) => isDollarToken(token.symbol));
+      // (never one that only bears the name: the protection would sell the other token for it)
+      const testChain = this.hooks.contracts.wrappedGas !== undefined;
+      const smaller = tokens.findIndex((token) => isDollarToken(token.symbol) && (testChain || !isStranger(slot.chainId, token.address, token.symbol)));
       const stable = poolStableIndex(slot.chainId, tokens) ?? (smaller >= 0 ? smaller : undefined);
       const dollar = knownStables(slot.chainId)[0];
       out.push({

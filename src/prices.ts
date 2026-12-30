@@ -270,7 +270,7 @@ export class PriceOracle {
   private readonly stables = new Set<string>();
   private weth?: string;
   private readonly gasInEth: boolean;
-  /** A chain with tokens of its own under the number of a real one (useWrappedGas). */
+  /** A chain with tokens of its own under the number of a real one (useNames). */
   private testChain = false;
   private readonly sources: ((FactorySource & { list?: Promise<number[]> }) | { v4: V4Source; view: Contract })[];
   /** The main tokens of the chain: their pools are deep enough to believe them. */
@@ -357,9 +357,14 @@ export class PriceOracle {
     for (const token of [token0, token1]) this.prices.delete(token);
   }
 
-  /** A test chain wears the number of a real one, with a wrapped coin of its own: that one is the anchor there. */
-  useWrappedGas(address: string): void {
+  /** A test chain wears the number of a real one, with tokens of its own: they go by their names there. */
+  useNames(): void {
     this.testChain = true;
+  }
+
+  /** The same, and this wrapped coin is the anchor (its gas gets a price with it). */
+  useWrappedGas(address: string): void {
+    this.useNames();
     const weth = getAddress(address);
     if (!this.gasInEth || this.weth === weth) return;
     this.weth = weth;

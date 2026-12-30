@@ -115,6 +115,7 @@ test('Ungeprüfte Token in Pools: erst wenn Jupiter geantwortet hat, nie ein Fon
   assert.deepEqual(await positions.askUnchecked(mints), { unchecked: [], silent: [0, 2, 3] });
   assert.deepEqual(positions.uncheckedOf(mints), []);
   assert.equal(positions.logoOf(fake), undefined);
+  assert.equal(positions.isDollar({ mint: checked, symbol: 'USDC' }), false, 'ohne Antwort kein Dollar');
   const rpc = {
     balance: async () => 0n,
     tokenHoldings: async () => [fake, cetes, checked].map((mint, index) => ({ mint, account: `a${index}`, amount: 1_000_000n, uiAmount: '1', decimals: 6, program: TOKEN_PROGRAM })),
@@ -127,6 +128,10 @@ test('Ungeprüfte Token in Pools: erst wenn Jupiter geantwortet hat, nie ein Fon
   // the fake and the one Jupiter does not know
   assert.deepEqual(await positions.askUnchecked(mints), { unchecked: [0, 3], silent: [] });
   assert.deepEqual(positions.uncheckedOf([USDC_MINT, fake]), [1]);
+  // what the protection may sell into: a known dollar, or one Jupiter has checked; never by the name alone
+  const dollars = [USDC_MINT, fake, unknown, checked].map((mint) => positions.isDollar({ mint, symbol: 'USDC' }));
+  assert.deepEqual(dollars, [true, false, false, true]);
+  assert.equal(positions.isDollar({ mint: checked, symbol: 'JUP' }), false);
   const known = await verified();
   assert.deepEqual([known.get(fake), known.get(cetes), known.get(checked)], [false, true, true]);
   // the "BTC" gets neither the coin's picture nor its own, which looks the same

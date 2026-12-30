@@ -86,6 +86,7 @@ import { chainLogoUrl, inlineLogo } from './logos.ts';
 import type { PoolFinderState } from './pool-finder.ts';
 import { type AppSettings, knownChainIds } from './settings.ts';
 import { carryBlock } from './carry-ui.ts';
+import { isStranger } from '../fund-tokens.ts';
 import { SOLANA_DOLLARS } from './solana-positions.ts';
 import type { Proven } from './unproven.ts';
 import type { SolanaBotChoice } from './solana-ui.ts';
@@ -2075,7 +2076,7 @@ export class BotsView {
           const onChain = tokens.filter((token) => token.chainId === chainId);
           // the stablecoins the prices know; only without any of them those called like one (a test chain)
           const known = onChain.filter((token) => oracle?.isStable(token.address!));
-          for (const token of known.length ? known : onChain.filter((token) => isStableSymbol(token.symbol))) {
+          for (const token of known.length ? known : onChain.filter((token) => isStableSymbol(token.symbol) && !isStranger(chainId, token.address, token.symbol))) {
             found.push({ chainId, token: token.address!, symbol: token.symbol, amount: Number(token.amount) / 10 ** token.decimals });
           }
         }

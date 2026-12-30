@@ -273,6 +273,7 @@ function env(extra: Record<string, string>): Record<string, string> {
     RPC_URL: RPC,
     DEX: 'uniswap-v4',
     TESTMODUS: 'nein',
+    TESTCHAIN: 'ja',
     WARTEZEIT_SEKUNDEN: '0',
     PRUEF_INTERVALL_SEKUNDEN: '5',
     POSITION_MANAGER_ADRESSE: posmAddress,

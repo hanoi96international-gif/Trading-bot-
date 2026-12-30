@@ -284,7 +284,9 @@ Hauptmünzen jeder Chain. Tests: `pool-factories`, `pools`, `solana-tokens`, `le
 `strangers` (`fund-tokens.ts`): Token auf den EVM-Chains, die wie ein großer Coin heißen und in keiner Liste stehen (feste Namensliste `FAMOUS` und die Dollar-Coins; eine breitere Liste hätte auch echte wie UniBTC angeprangert). Sie laufen über
 denselben Weg wie die ungeprüften auf Solana (`unchecked`, `uncheckedText`). Echte Kopien, die dabei auffielen, stehen in `HAND_COINS` (`scripts/weitere-token.mjs`), je mit Nachweis.
 `PriceOracle.learn` (`prices.ts`): Ein Token wird nur Preis-Anker (1 $, und Maß für alles, was gegen ihn gehandelt wird), wenn eine Liste der App seine Adresse kennt (`mayAnchor`). Bis 2.3.0 genügte der Name: Ein fremder „USDC“ in einer Position
-oder in der Token-Liste des Wallets zählte voll mit. Nach dem Namen geht es nur noch auf Test-Chains (ohne Liste, oder mit `useWrappedGas`). `inDollars` (`dollar-view.ts`) hält es ebenso.
+oder in der Token-Liste des Wallets zählte voll mit. Nach dem Namen geht es nur noch auf Test-Chains: ohne Liste, in der App über `contracts.wrappedGas`, beim Rechner-Bot über `TESTCHAIN=ja` (`Config.testChain`, `useNames`; nur für die Ketten-Tests).
+`weakDollar` (`bot-runner.ts`): Der Positions-Schutz tauscht nichts in einen Nachahmer (`isStranger`, auf Solana `askUnchecked`), auch bei Bots, die schon angelegt sind; beim Anlegen wählt `ui.ts` den Dollar des Paars nach der Adresse
+(`isStranger`, `SolanaPositions.isDollar`). `recordExit` (`rebalancer.ts`) schreibt den Schlusswert auch für Positionen, die in token1 statt in Dollar rechnen; `e2e:sushi` läuft deshalb ohne `TESTCHAIN`, also ohne Dollar-Kurs. `inDollars` (`dollar-view.ts`) hält es ebenso.
 `tokenPicture` (`logos.ts`): welches Bild ein Token bekommt; ein Nachahmer (`isStranger`, auf Solana `NO_LOGO` aus `logoOf`) nie das des Coins. `tokenCaution` (`ui.ts`): vor dem Kauf eines Token, den keine Liste kennt. `SolanaHolding.verified` ist
 `undefined`, solange Jupiter schweigt. `scripts/token-logos.ts` bricht ab, wenn eine Bildquelle nicht erreichbar ist (aus der Cloud oft: token-icons.llamao.fi), statt 974 Token für bildlos zu halten.
 

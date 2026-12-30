@@ -115,12 +115,13 @@ import { PARK_LOOK_MS, PARK_MIN_APY, PARK_MIN_TVL, PARK_MIN_USD, PARK_SWITCH_POI
 import { buyShares, splitAmount } from '../basket.ts';
 import { bookPlanSale, movePlanBook, planHoldings, saleProblem, saleText } from '../plan-book.ts';
 import { nextUsMarketOpen } from '../buyable.ts';
+import { famousName, isStranger } from '../fund-tokens.ts';
 import { isDollarToken } from '../pegs.ts';
 import type { PositionResult } from '../pnl.ts';
 import { HYPERCORE_ID, SOLANA_RELAY_ID, chainInfo, chainLabel } from '../chains.ts';
 import { type SolanaBotWallet, SolanaShort, type SolanaSigned } from './solana-bot.ts';
 import { SolanaSendError } from '../solana/rpc.ts';
-import { SolanaPositionError, type SolanaPositions, solanaPoolRef, solanaRangeText } from './solana-positions.ts';
+import { SOLANA_DOLLARS, SolanaPositionError, type SolanaPositions, solanaPoolRef, solanaRangeText } from './solana-positions.ts';
 import { SOURCE_NAMES, SolanaSwapError, type SolanaSwapPlan } from './solana-swap.ts';
 import {
   type CorePair,
@@ -569,7 +570,7 @@ export interface BotRunnerHooks {
 /** What the protection of a position needs of the Solana positions (src/app/solana-positions.ts). */
 export type BotSolana = Pick<
   SolanaPositions,
-  'list' | 'view' | 'result' | 'guardLook' | 'requestExit' | 'exitPending' | 'holdRebalance' | 'look' | 'moving' | 'findPool' | 'lookAtMove' | 'requestMove'
+  'list' | 'view' | 'result' | 'guardLook' | 'requestExit' | 'exitPending' | 'holdRebalance' | 'look' | 'moving' | 'findPool' | 'lookAtMove' | 'requestMove' | 'askUnchecked'
 >;
 
 /** What the portfolio trader needs of the bridge (src/app/bridge.ts). */
@@ -2193,15 +2194,23 @@ export class BotRunner {
   }
 
   /**
-   * The dollar token the protection would swap into has fallen itself (a position in it loses value by that alone):
-   * nothing is swapped into it then. The sentence that says so, or undefined.
+   * The dollar token the protection would swap into has fallen itself (a position in it loses value by that alone), or it
+   * only bears the name of a known coin and no list knows it (a fake "USDC" as the pair's other token: the real coin would
+   * be sold for nothing). Nothing is swapped into it then. The sentence that says so, or undefined.
    */
   private async weakDollar(bot: GuardBot, otherSymbol: string): Promise<string | undefined> {
     const into = bot.zap ?? (bot.sell ? bot.other : undefined);
     const symbol = bot.zap ? tokenLabel(bot, bot.zap) : otherSymbol;
-    if (!into || !isDollarToken(symbol)) return undefined;
+    if (!into) return undefined;
+    const stays = 'Beide Token bleiben im Wallet, getauscht wird nichts.';
+    if (bot.chainId === SOLANA_RELAY_ID) {
+      if (!SOLANA_DOLLARS.has(into) && famousName(symbol) && (await this.hooks.solana?.askUnchecked([into]))?.unchecked.length) return `${symbol} ist bei Jupiter nicht geprüft und kann eine Fälschung sein: ${stays}`;
+    } else if (this.hooks.contracts.wrappedGas === undefined && isStranger(bot.chainId, into, symbol)) {
+      return `${symbol} steht in keiner Token-Liste der App und kann eine Fälschung sein: ${stays}`;
+    }
+    if (!isDollarToken(symbol)) return undefined;
     const usd = await this.usd(bot.chainId, into).catch(() => undefined);
-    return usd !== undefined && usd < WEAK_DOLLAR_USD ? `${symbol} kostet selbst nur ${dollarText(usd)}: Beide Token bleiben im Wallet, getauscht wird nichts.` : undefined;
+    return usd !== undefined && usd < WEAK_DOLLAR_USD ? `${symbol} kostet selbst nur ${dollarText(usd)}: ${stays}` : undefined;
   }
 
   /** The protection of a position on Solana: the same rules, with its own bot closing the position. */

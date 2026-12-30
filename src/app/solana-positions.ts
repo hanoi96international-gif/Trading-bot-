@@ -117,7 +117,8 @@ import {
   raydiumTickArrayAddress,
   raydiumTickGrowth,
 } from '../solana/raydium-clmm.ts';
-import { movedAway } from '../prices.ts';
+import { isStableSymbol, movedAway } from '../prices.ts';
+import { isDollarToken } from '../pegs.ts';
 import { sleep } from '../timers.ts';
 import type { Requester } from './relay.ts';
 import { GECKO_TRADING, LIVE_SOLANA, LiveTradingReader } from './live-trading.ts';
@@ -1230,6 +1231,12 @@ export class SolanaPositions {
   uncheckedOf(mints: readonly string[]): number[] {
     const tokens = this.wallet?.tokens ?? this.hooks.tokens;
     return mints.flatMap((mint, index) => (tokens?.unchecked(mint) ? [index] : []));
+  }
+
+  /** A dollar to sell into: one of the known ones, or called like one and checked by Jupiter (anybody can make a "USDC"). */
+  isDollar(token: { mint: string; symbol: string }): boolean {
+    if (SOLANA_DOLLARS.has(token.mint)) return true;
+    return (isStableSymbol(token.symbol) || isDollarToken(token.symbol)) && (this.wallet?.tokens ?? this.hooks.tokens)?.unchecked(token.mint) === false;
   }
 
   /** The same for a deposit, after asking Jupiter; `silent`: the tokens it does not answer for just now. */

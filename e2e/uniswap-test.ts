@@ -247,6 +247,8 @@ function env(extra: Record<string, string>): Record<string, string> {
     RPC_URL: RPC,
     DEX,
     TESTMODUS: 'nein',
+    // (SushiSwap's run goes without: its USDC is a token nobody knows, and the pair has no price in dollars)
+    ...(DEX === 'sushi-v3' ? {} : { TESTCHAIN: 'ja' }),
     WARTEZEIT_SEKUNDEN: '0',
     PRUEF_INTERVALL_SEKUNDEN: '5',
     POSITION_MANAGER_ADRESSE: npmAddress,

@@ -904,6 +904,7 @@ export class Rebalancer {
     } else {
       await this.initV3();
     }
+    if (this.cfg.testChain) this.oracle?.useNames();
     if (this.wrappedGas) this.oracle?.useWrappedGas(this.wrappedGas);
     await this.initState();
   }
@@ -2450,10 +2451,17 @@ export class Rebalancer {
   /** The last value of a position that is closed: what came out of it, after the swaps (its gas is booked already). */
   private async recordExit(meta: PoolMeta, got0: bigint, got1: bigint, now: number): Promise<void> {
     const stats = this.state.stats;
-    if (!stats?.samples.length || stats.unit !== 'USD') return;
-    const [usd0, usd1] = await Promise.all([this.usdNow(meta.token0.address), this.usdNow(meta.token1.address)]);
-    if (usd0 === undefined || usd1 === undefined) return;
-    const value = Number(formatUnits(got0, meta.token0.decimals)) * usd0 + Number(formatUnits(got1, meta.token1.decimals)) * usd1;
+    if (!stats?.samples.length) return;
+    let prices: [number | undefined, number | undefined];
+    if (stats.unit === 'USD') prices = await Promise.all([this.usdNow(meta.token0.address), this.usdNow(meta.token1.address)]);
+    else {
+      // a pair without a dollar price: the record counts in token1, at the pool's price
+      const pool = await this.readPool(meta.address).catch(() => undefined);
+      prices = [pool && humanPrice(sqrtPriceX96ToNumber(pool.sqrtPriceX96), meta.token0.decimals, meta.token1.decimals), 1];
+    }
+    const [price0, price1] = prices;
+    if (price0 === undefined || price1 === undefined) return;
+    const value = Number(formatUnits(got0, meta.token0.decimals)) * price0 + Number(formatUnits(got1, meta.token1.decimals)) * price1;
     this.lastValue = sampleOf(stats, value, now);
     stats.samples.push(this.lastValue);
   }

@@ -44,6 +44,8 @@ export interface Config {
   maxGasGwei: number;
   stake: StakeMode;
   testMode: boolean;
+  /** Only for tests: a local chain under the number of a real one. Its tokens are in no list and go by their names. */
+  testChain?: boolean;
   telegramToken?: string;
   telegramChatId?: string;
   stateFile: string;
@@ -147,6 +149,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     maxGasGwei: nonNegative(env.MAX_GASPREIS_GWEI, 1, 'MAX_GASPREIS_GWEI'),
     stake: stakeText,
     testMode,
+    ...(yesNo(env.TESTCHAIN, false, 'TESTCHAIN') ? { testChain: true } : {}),
     telegramToken: text(env.TELEGRAM_BOT_TOKEN),
     telegramChatId: text(env.TELEGRAM_CHAT_ID),
     stateFile: text(env.ZUSTAND_DATEI) ?? 'zustand.json',
