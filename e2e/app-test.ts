@@ -1618,6 +1618,14 @@ await context.addInitScript(fakeNative, {
 });
 
 const page = await context.newPage();
+// Playwright fetches the elements first and reads them after. Where the app draws anew in between, the old ones are read, and
+// the text of an element that is no longer in the page has no line breaks ("±0,5 %182 %", 30.12.2026): then once more.
+Object.getPrototypeOf(page.locator('html')).allInnerTexts = async function (this: any): Promise<string[]> {
+  for (;;) {
+    const texts = await this.evaluateAll((all: HTMLElement[]) => (all.every((element) => element.isConnected) ? all.map((element) => element.innerText) : undefined));
+    if (texts) return texts;
+  }
+};
 // The app keeps a number and its unit together with a protected space (glue in dom.ts). For the checks it is a space.
 const locators = Object.getPrototypeOf(page.locator('body')) as Record<string, (...args: unknown[]) => Promise<unknown>>;
 const spaced = (value: unknown): unknown => (typeof value === 'string' ? value.replace(/\u00a0/g, ' ') : Array.isArray(value) ? value.map(spaced) : value);
