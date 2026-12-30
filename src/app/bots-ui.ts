@@ -898,7 +898,7 @@ export class BotsView {
       h(
         'span',
         { class: 'small muted' },
-        `${remind > 0 && bot.mode !== 'test' ? `Erinnerung ${remindLabel(remind)} vorher. ` : ''}Geplant auf die Minute; im Tiefschlaf des Handys kann der Kauf bis zu ein paar Minuten später kommen${this.hooks.backgroundOn() ? '' : ' (der Bot im Hintergrund ist aus: gekauft wird erst, wenn die App läuft)'}.`,
+        `${remind > 0 && bot.mode !== 'test' ? `Erinnerung ${remindLabel(remind)} vorher. ` : ''}Geplant auf die Minute; im Tiefschlaf des Handys kann der Kauf bis zu ein paar Minuten später kommen${this.hooks.backgroundOn() ? '' : ' (der Bot im Hintergrund ist aus: Gekauft wird erst, wenn er an ist)'}.`,
       ),
     );
   }

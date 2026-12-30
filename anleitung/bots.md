@@ -579,6 +579,7 @@ Verkaufskursen), Hebel und Kredit-Schleifen (Liquidation bei einem Kurssturz), F
 eine Börse), dazu die schon genannten Arbitrage, Sniping und Copy-Trading.
 
 **Was du wissen solltest:** Die Bots handeln mit echtem Geld. Lass einen neuen Bot ein paar Tage im Testmodus laufen
-und setze die Limits klein. Kurs-Orders prüfen nur, wenn die App läuft (im Hintergrund etwa jede Minute, im
-Tiefschlaf von Android auch seltener). Ein Stop-Loss ersetzt deshalb keine Order an einer Börse: Bei einem schnellen
+und setze die Limits klein. Alle Bots laufen nur, solange der
+„Bot im Hintergrund“ an ist; ist er aus, steht das auf jeder Bot-Seite, mit Knopf zum Einschalten. Kurs-Orders prüfen
+dann etwa jede Minute, im Tiefschlaf von Android auch seltener. Ein Stop-Loss ersetzt deshalb keine Order an einer Börse: Bei einem schnellen
 Kurssturz verkauft er unter dem Auslösepreis.

@@ -7666,6 +7666,7 @@ console.log('\n=== Bots: Sparplan, Kurs-Orders, Vorschlag, Zins-Optimierer, Ernt
     await page.locator('.dialog').getByRole('button', { name: 'Schließen' }).click();
     const off = (await openBot(dca.id)).locator('.bots-standing');
     assert.match(await off.innerText(), /laufen zusammen mit dem Bot im Hintergrund, und der ist aus/);
+    assert.match(await botPage(dca.id).innerText(), /Gekauft wird erst, wenn er an ist/);
     await shot('36b-bot-hintergrund-aus');
     await off.getByRole('button', { name: 'Hintergrund einschalten' }).click();
     await until('Bot wieder an', async () => Boolean(await page.evaluate(() => (window as any).__bot.enabled)), 10);
