@@ -119,4 +119,7 @@ run src/market-price.ts prices.test.ts stumm-markt.json
 run src/app/platform.ts http.test.ts knoten-allein.json
 run src/market-price.ts prices.test.ts v4-ungelistet.json
 run src/app/pool-lookup.ts pool-lookup.test.ts v4-ungelistet-suche.json
+run src/app/pool-finder.ts pool-directory.test.ts hoerensagen.json
+run src/pool-sources.ts pool-directory.test.ts,pool-sources.test.ts hoerensagen-quellen.json
+run scripts/pool-scan/auswahl.ts pool-auswahl.test.ts behauptet.json
 echo "Ende"

@@ -9,7 +9,42 @@ Auftrag des Nutzers (30.12.2026): „Bei den swap wird zwar der beste Weg vorver
 - **Bridge und HyperCore** haben nichts zu wählen: Die Bridge kennt nur Relay, HyperCore nur sein eigenes Orderbuch.
 - **Gefunden beim Schreiben der Anleitung,** nicht durch einen Test: Ein Weg, den die App nicht von selbst nimmt, war nicht antippbar, wenn er der einzige war. Und ein Token, der sich nicht wieder verkaufen ließ, stand zwar mit Warnung da, aber vorgewählt.
 - **Ganz gegengelesen** (31.12.2026), auch die Teile einer anderen Session. Gefunden und behoben: Beträge in Anlegen und Bridge standen in Dollar, auch wenn jemand Euro eingestellt hat; „Umwandeln“ nannte auf jeder Chain ETH; ein Tipp, während die App noch rechnete, tat nichts und sagte nichts (`SwapChoice.taken`).
-- **Noch offen (braucht Netz):** `scripts/rehearsal/v4-tausch.ts` noch einmal gegen die sechs gemessenen und die fehlenden Chains, jetzt mit dem Weg der App (`prepareSwap` statt eigener Rechnung), und wie lange die Proben an echten Knoten dauern.
+- **An allen 14 Chains mit dem Weg der App geprobt:** nächster Abschnitt.
+
+## Die Tausche der App an den echten Chains (31.12.2026)
+
+`scripts/rehearsal/wege-probe.ts <chain> [hooks] [ohne] [andere]` nimmt aus einem Lauf des Verzeichnisses (mit `DETAILS=1`) die Pools mit dem meisten Handel, kauft jeden Token für rund 25 $ und verkauft ihn wieder, als Wallet, die ihn wirklich hält, alles mit `Trader.prepareSwap`, wie jemand von Hand es sieht. Nichts wird gesendet. Gezählt wird wie am Handy (vier Anfragen zugleich, je 40 ms dazu).
+Wo der Knoten `eth_simulateV1` kann, rechnet ein zweiter Zeuge V4-Wege ohne die Probe der App nach. Ein Angebot über 4 Sekunden sagt, worauf es gewartet hat.
+
+| Chain | Tausche | Angebot | kein Weg | kein Halter gefunden | Mitte | Anfragen (höchstens) |
+|---|---|---|---|---|---|---|
+| Ethereum | 34 | 34 | 0 | 0 | 1,2 s | 17 (52) |
+| BNB Chain | 24 | 23 | 0 | 1 | 0,9 s | 13 (28) |
+| Base | 34 | 31 | 2 | 1 | 1,3 s | 17 (35) |
+| Arbitrum | 24 | 21 | 1 | 2 | 0,9 s | 13 (30) |
+| OP Mainnet | 18 | 18 | 0 | 0 | 1,5 s | 12 (28) |
+| Polygon | 20 | 20 | 0 | 0 | 1,0 s | 13 (29) |
+| Avalanche | 20 | 18 | 0 | 2 | 1,2 s | 15 (35) |
+| Unichain | 12 | 12 | 0 | 0 | 0,7 s | 11 (24) |
+| Ink | 34 | 33 | 0 | 1 | 2,7 s | 31 (57) |
+| Robinhood Chain | 34 | 28 | 0 | 6 | 3,0 s | 47 (73) |
+| X Layer | 20 | 15 | 2 | 3 | 3,2 s | 19 (33) |
+| HyperEVM | 8 | 8 | 0 | 0 | 3,6 s | 31 (51) |
+| Arc | 30 | 23 | 0 | 7 | 1,7 s | 26 (56) |
+| Mantle | 8 | 8 | 0 | 0 | 3,6 s | 16 (27) |
+
+- **Der zweite Zeuge** kam überall auf dieselbe Menge (0,000 %), außer bei RUBBO auf Ink, dessen Kurs sich sekündlich verschiebt.
+- **Die fünf ohne Weg** sind richtig: Aus dem Pool von QUADRA auf Base war um 16:52 Uhr UTC alles Geld abgezogen worden (die Ticks sind leer, DexScreener nannte eine halbe Stunde später noch 91.000 $); v4MSTR und v4CRCL auf X Layer und FORA auf Arbitrum liegen in Pools, deren Hook jeden fremden Router ablehnt. Die App nennt jetzt diesen Grund statt „Kein Weg gefunden“.
+- **Langsame Angebote** (6 bis 8,6 s, je Chain eins oder zwei) lagen an der Probe selbst: So viele Angebote hintereinander bremst KyberSwap („zu viele Anfragen“), dann wartet die App 3 Sekunden (`Turns`). Eine einzelne Person kommt da nicht hin.
+
+**Was die Probe fand, und was jetzt gilt:**
+1. **Fallen, bei denen der Verkauf durchgeht,** aber 99,9 % weg sind: RUBBO (`0x17b829f1…`, 1,9 Mio. $ „Handel“ am Tag) und `0x761a30ca…` auf Ink, `0x717c65f9…` auf der Robinhood Chain, `0xb2000…eadf23` auf Base. Die App schrieb nur „kostet zusammen etwa 100 %“ und nahm so einen Weg von selbst. Jetzt gilt als Falle, was weniger als die Hälfte zurückbringt (`isTrap`, `LEAST_BACK` in `trader.ts`): nie von selbst, in der Liste „beim Verkauf wären 99 % weg“, vor der Wahl die Warnung.
+2. **Köder:** Für 25 $ kamen nach den Kursen 107 $ oder 1.537 $ heraus. Ab dem 1,2-fachen (`TOO_GOOD`) sagt die App, dass ein Kurs nicht stimmt oder der Token ein Köder ist.
+3. **V4-Pools, deren Schlüssel niemand nennt** (X Layer: 75 von 186 mit Handel): `v4-keys.ts`, siehe `notes/pool-suche/README.md`.
+4. **Schweigt der Kursdienst,** der die Pools eines Token nennt, hieß das „Kein Weg gefunden“. Jetzt sagt die App, dass sie es gerade nicht weiß (`MarketPrices.silentAbout`); Bots zählen es nicht als Fehlschlag.
+5. **Zwei Schritte über einen Token dazwischen:** Lehnte der Hook des zweiten Pools den Quoter ab, fiel der Weg wortlos weg. Von Hand wird er jetzt an der Chain geprobt (`TwoStep.silent`): Er geht, oder der Grund steht da.
+6. **Chains mit einem einzigen Knoten** (Robinhood Chain, Arc): Der der Robinhood Chain nimmt rund 25 Anfragen je Sekunde und antwortet nach 0,4 s wieder. Kam eine Anfrage, während er gerade „zu viele“ gesagt hatte, gab es nur einen Versuch. Jetzt einen zweiten nach einer Sekunde (`postRaw` in `platform.ts`).
+7. **Arbitrum, Polygon, OP Mainnet:** DexScreener kennt dort keinen V4-Pool (0 von je 30, überall sonst alle). 37 Pools mit 6,9 Mio. $ und 17 Token, die nur dort handeln, blieben unbekannt. Tausch und Suche fragen dort auch GeckoTerminal (`V4_UNLISTED` in `pool-sources.ts`), der Tausch höchstens 2,5 s.
 
 ## Das Tempo eines Angebots (31.12.2026)
 

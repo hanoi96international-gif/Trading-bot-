@@ -3,7 +3,7 @@
 import { currencyAt, isDoubtfulDollar } from '../../src/currencies.ts';
 import { famousName, fundAddresses, fundNamed, isDollarAt, isMoney, trustedToken } from '../../src/fund-tokens.ts';
 import type { DirectoryPool, Omission } from '../../src/pool-directory.ts';
-import { KNOWN_POOL_USD, LEAST_POOL_USD, type PoolNumbers, fairlyPriced, isFair, pricedAs } from '../../src/pool-numbers.ts';
+import { KNOWN_POOL_USD, LEAST_POOL_USD, MOST_CLAIMED, type PoolNumbers, fairlyPriced, isFair, pricedAs } from '../../src/pool-numbers.ts';
 import type { Refusal } from '../../src/pool-verify.ts';
 import { plainLine } from '../../src/readable.ts';
 import { MOST_POOL_USD } from '../../src/screener.ts';
@@ -85,13 +85,15 @@ export const isHollow = ({ tvlUsd, knownUsd }: Pick<PoolNumbers, 'tvlUsd' | 'kno
 
 /**
  * Whether the app had better not show a pool another source of its finder names (PoolDirectory.blanks): nothing lies in it,
- * next to nothing against a coin of its maker, or the bot cannot manage it. One that is only small or quiet is real and
- * stays. `why`: what spoke against listing it; `bare`: its contract holds neither token.
+ * next to nothing against a coin of its maker, far less than that source says (`claimedUsd`), or the bot cannot manage it.
+ * One that is only small or quiet is real and stays. `why`: what spoke against listing it; `bare`: its contract holds neither
+ * token.
  */
-export function isBlank({ numbers, countedUsd, bare, why }: { numbers?: PoolNumbers; countedUsd?: number; bare?: boolean; why?: Omission | Refusal }): boolean {
+export function isBlank({ numbers, countedUsd, bare, why, claimedUsd = 0 }: { numbers?: PoolNumbers; countedUsd?: number; bare?: boolean; why?: Omission | Refusal; claimedUsd?: number }): boolean {
   // (nobody answered, or nobody knows how the pool was made: that says nothing against it)
   if (why === 'stumm' || why === 'Schlüssel unbekannt') return false;
   if (bare || (why && why !== 'unbekannter Token')) return true;
+  if (numbers && claimedUsd > numbers.tvlUsd * MOST_CLAIMED) return true;
   const known = numbers?.knownUsd ?? countedUsd;
   return known !== undefined && (known < KNOWN_POOL_USD || (numbers !== undefined && isHollow(numbers)));
 }

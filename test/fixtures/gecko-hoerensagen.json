@@ -1,0 +1,298 @@
+{
+ "data": [
+  {
+   "id": "robinhood_0x090f2f033c16fe92e28f0204435590548aedc3f0",
+   "type": "pool",
+   "attributes": {
+    "base_token_price_usd": "1.000064031358",
+    "base_token_price_native_currency": "0.000632062567990065017700719017704787438916087",
+    "quote_token_price_usd": "1.00056671047278",
+    "quote_token_price_native_currency": "0.000632313595556583",
+    "base_token_price_quote_token": "0.9996030015",
+    "quote_token_price_base_token": "1.0003971562",
+    "address": "0x090f2f033c16fe92e28f0204435590548aedc3f0",
+    "name": "U / USDG 0.01%",
+    "pool_created_at": "2026-09-08T13:34:19Z",
+    "fdv_usd": "30002120.9548063",
+    "market_cap_usd": "1842762922.56492",
+    "price_change_percentage": {
+     "m5": "0",
+     "m15": "0.082",
+     "m30": "0.082",
+     "h1": "-0.214",
+     "h6": "0.001",
+     "h24": "-0.053"
+    },
+    "transactions": {
+     "m5": {
+      "buys": 0,
+      "sells": 0,
+      "buyers": 0,
+      "sellers": 0,
+      "unique_traders": 0
+     },
+     "m15": {
+      "buys": 0,
+      "sells": 8,
+      "buyers": 0,
+      "sellers": 8,
+      "unique_traders": 8
+     },
+     "m30": {
+      "buys": 0,
+      "sells": 8,
+      "buyers": 0,
+      "sellers": 8,
+      "unique_traders": 8
+     },
+     "h1": {
+      "buys": 0,
+      "sells": 12,
+      "buyers": 0,
+      "sellers": 11,
+      "unique_traders": 11
+     },
+     "h6": {
+      "buys": 2,
+      "sells": 35,
+      "buyers": 2,
+      "sellers": 32,
+      "unique_traders": 34
+     },
+     "h24": {
+      "buys": 46,
+      "sells": 109,
+      "buyers": 25,
+      "sellers": 62,
+      "unique_traders": 77
+     }
+    },
+    "volume_usd": {
+     "m5": "0.0",
+     "m15": "5761.5701476273",
+     "m30": "5761.5701476273",
+     "h1": "7392.1814253829",
+     "h6": "79650.1630006394",
+     "h24": "126325.863676093"
+    },
+    "reserve_in_usd": "5965441.6284"
+   },
+   "relationships": {
+    "base_token": {
+     "data": {
+      "id": "robinhood_0xce24439f2d9c6a2289f741120fe202248b666666",
+      "type": "token"
+     }
+    },
+    "quote_token": {
+     "data": {
+      "id": "robinhood_0x5fc5360d0400a0fd4f2af552add042d716f1d168",
+      "type": "token"
+     }
+    },
+    "dex": {
+     "data": {
+      "id": "pancakeswap-v3-robinhood",
+      "type": "dex"
+     }
+    }
+   }
+  },
+  {
+   "id": "robinhood_0xd8c884ee4f20cd48186c0ee83047371a6e752a85",
+   "type": "pool",
+   "attributes": {
+    "base_token_price_usd": "73.5350675670808",
+    "base_token_price_native_currency": "0.0467803598677261",
+    "quote_token_price_usd": "1599.44",
+    "quote_token_price_native_currency": "1.0",
+    "base_token_price_quote_token": "0.04678035987",
+    "quote_token_price_base_token": "21.376492246",
+    "address": "0xd8c884ee4f20cd48186c0ee83047371a6e752a85",
+    "name": "SMK2 / WETH 1%",
+    "pool_created_at": "2026-07-09T22:54:43Z",
+    "fdv_usd": "73535067.5671",
+    "market_cap_usd": null,
+    "price_change_percentage": {
+     "m5": "0",
+     "m15": "0",
+     "m30": "0",
+     "h1": "0",
+     "h6": "0",
+     "h24": "0.834"
+    },
+    "transactions": {
+     "m5": {
+      "buys": 0,
+      "sells": 0,
+      "buyers": 0,
+      "sellers": 0,
+      "unique_traders": 0
+     },
+     "m15": {
+      "buys": 0,
+      "sells": 0,
+      "buyers": 0,
+      "sellers": 0,
+      "unique_traders": 0
+     },
+     "m30": {
+      "buys": 0,
+      "sells": 0,
+      "buyers": 0,
+      "sellers": 0,
+      "unique_traders": 0
+     },
+     "h1": {
+      "buys": 0,
+      "sells": 0,
+      "buyers": 0,
+      "sellers": 0,
+      "unique_traders": 0
+     },
+     "h6": {
+      "buys": 1,
+      "sells": 1,
+      "buyers": 1,
+      "sellers": 1,
+      "unique_traders": 2
+     },
+     "h24": {
+      "buys": 2,
+      "sells": 2,
+      "buyers": 2,
+      "sellers": 2,
+      "unique_traders": 4
+     }
+    },
+    "volume_usd": {
+     "m5": "0.0",
+     "m15": "0.0",
+     "m30": "0.0",
+     "h1": "0.0",
+     "h6": "262.5846180384",
+     "h24": "1029.2312098141"
+    },
+    "reserve_in_usd": "64801.7164"
+   },
+   "relationships": {
+    "base_token": {
+     "data": {
+      "id": "robinhood_0x0d6b6f604c1bf5b3533c445334bb4e1044145688",
+      "type": "token"
+     }
+    },
+    "quote_token": {
+     "data": {
+      "id": "robinhood_0x0bd7d308f8e1639fab988df18a8011f41eacad73",
+      "type": "token"
+     }
+    },
+    "dex": {
+     "data": {
+      "id": "pancakeswap-v3-robinhood",
+      "type": "dex"
+     }
+    }
+   }
+  },
+  {
+   "id": "robinhood_0x5df5668238176e10476662318cc6fc0f4a6dcff9",
+   "type": "pool",
+   "attributes": {
+    "base_token_price_usd": "2.00014350702787",
+    "base_token_price_native_currency": "0.00127979662998626",
+    "quote_token_price_usd": "1.00015305532161",
+    "quote_token_price_native_currency": "0.000639885001677274",
+    "base_token_price_quote_token": "2.0000416116",
+    "quote_token_price_base_token": "0.4999895973",
+    "address": "0x5df5668238176e10476662318cc6fc0f4a6dcff9",
+    "name": "Pilly / USDG 0.01%",
+    "pool_created_at": "2026-12-24T23:35:46Z",
+    "fdv_usd": "2000143507.0",
+    "market_cap_usd": null,
+    "price_change_percentage": {
+     "m5": "0",
+     "m15": "0",
+     "m30": "0",
+     "h1": "0",
+     "h6": "0",
+     "h24": "0"
+    },
+    "transactions": {
+     "m5": {
+      "buys": 0,
+      "sells": 0,
+      "buyers": 0,
+      "sellers": 0,
+      "unique_traders": 0
+     },
+     "m15": {
+      "buys": 0,
+      "sells": 0,
+      "buyers": 0,
+      "sellers": 0,
+      "unique_traders": 0
+     },
+     "m30": {
+      "buys": 0,
+      "sells": 0,
+      "buyers": 0,
+      "sellers": 0,
+      "unique_traders": 0
+     },
+     "h1": {
+      "buys": 0,
+      "sells": 0,
+      "buyers": 0,
+      "sellers": 0,
+      "unique_traders": 0
+     },
+     "h6": {
+      "buys": 0,
+      "sells": 0,
+      "buyers": 0,
+      "sellers": 0,
+      "unique_traders": 0
+     },
+     "h24": {
+      "buys": 0,
+      "sells": 0,
+      "buyers": 0,
+      "sellers": 0,
+      "unique_traders": 0
+     }
+    },
+    "volume_usd": {
+     "m5": "0.0",
+     "m15": "0.0",
+     "m30": "0.0",
+     "h1": "0.0",
+     "h6": "0.0",
+     "h24": "0.0"
+    },
+    "reserve_in_usd": "1009337208.1821"
+   },
+   "relationships": {
+    "base_token": {
+     "data": {
+      "id": "robinhood_0x71386461696802c66ccef97f6390bce69939ceeb",
+      "type": "token"
+     }
+    },
+    "quote_token": {
+     "data": {
+      "id": "robinhood_0x5fc5360d0400a0fd4f2af552add042d716f1d168",
+      "type": "token"
+     }
+    },
+    "dex": {
+     "data": {
+      "id": "pancakeswap-v3-robinhood",
+      "type": "dex"
+     }
+    }
+   }
+  }
+ ]
+}

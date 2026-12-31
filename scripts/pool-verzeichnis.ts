@@ -536,6 +536,10 @@ const isBlind = (kind: string): boolean => (([there, all]) => there * 10 < all)(
 const wantedOf = ({ chainId, tokens }: Found) => (tokens ? demandsOf(chainId, tokens, listed) : undefined);
 const dropped = (entry: Found): boolean =>
   isIdle({ ...entry, silent: unanswered.has(`${entry.chainId}:${entry.address}`) || (!entry.numbers && (entry.unpriced || isBlind(kindOf(entry)) || !DEXSCREENER_CHAINS[entry.chainId])) }, wantedOf(entry), started);
+/** A pool other sources of the app name and nobody else has numbers of: the app shows what they say, unless the chain counts another thing (isBlank). */
+const unsaid = ({ numbers, by }: Found): boolean => !numbers && by.has('Quellen der App');
+/** Whether a pool only the chain has counted needs to be asked about its trading: not with little money in it and a token nobody knows. */
+const quiet = (entry: Found, { tvlUsd, knownUsd }: PoolNumbers): boolean => tvlUsd < LEAST_POOL_USD || dropped({ ...entry, numbers: undefined, countedUsd: entry.countedUsd ?? knownUsd });
 const symbolOf = (chainId: string) => (token: string) => scans.get(chainId)?.said.get(token)?.symbol;
 const digitsOf = (chainId: string) => (token: string) => (/^0x0{40}$/.test(token) ? 18 : (scans.get(chainId)?.coins.get(token)?.decimals ?? scans.get(chainId)?.said.get(token)?.decimals));
 /** What a token costs: what is traded says it (marketOf), else what the app and its currency do. */
@@ -562,7 +566,7 @@ async function weighV4(chainId: string, open: readonly { entry: Found; spacing: 
   await Promise.all(
     CHAINS.map(async ({ id: chainId }) => {
       const v4 = verifier.v4On(chainId);
-      const entries = [...found].filter(([, entry]) => entry.chainId === chainId && entry.address.length === 66 && !entry.held && !dropped(entry));
+      const entries = [...found].filter(([, entry]) => entry.chainId === chainId && entry.address.length === 66 && !entry.held && (unsaid(entry) || !dropped(entry)));
       if (!v4 || !entries.length) return;
       const scanned = new Map(scans.get(chainId)?.pools.map((pool) => [pool.address, pool]));
       const open: Parameters<typeof weighV4>[1][number][] = [];
@@ -595,7 +599,7 @@ async function weighV4(chainId: string, open: readonly { entry: Found; spacing: 
   const wanted: Found[] = [];
   const ofChain = new Map<string, Found[]>();
   for (const [key, entry] of found) {
-    if (!entry.tokens || dropped(entry)) continue;
+    if (!entry.tokens || (dropped(entry) && !unsaid(entry))) continue;
     if (entry.held) {
       // (GeckoTerminal's money counts no more than DexScreener's, and it does not say which of the two tokens holds it)
       const counted = entry.numbers && !entry.numbers.gecko ? undefined : countedNumbers(entry.chainId, entry.held, priceOf(entry.chainId), symbolOf(entry.chainId), entry.rate);
@@ -607,14 +611,14 @@ async function weighV4(chainId: string, open: readonly { entry: Found; spacing: 
       }
       if (counted) {
         entry.numbers = counted;
-        if (counted.tvlUsd < LEAST_POOL_USD) continue;
+        if (quiet(entry, counted)) continue;
         money++;
         wanted.push(entry);
         continue;
       }
     }
-    // (of those without numbers the ones of a fund, the ones a list on the chain names and those of the last directory)
-    if (entry.numbers ? entry.address.length === 42 : entry.fund || entry.by.has('Listen der DEXe') || before.has(key)) ofChain.set(entry.chainId, [...(ofChain.get(entry.chainId) ?? []), entry]);
+    // (of those without numbers the ones of a fund, the ones a list on the chain or another source of the app names and those of the last directory)
+    if (entry.numbers ? entry.address.length === 42 : entry.fund || unsaid(entry) || entry.by.has('Listen der DEXe') || before.has(key)) ofChain.set(entry.chainId, [...(ofChain.get(entry.chainId) ?? []), entry]);
   }
   const looked = [...ofChain.values()].flat().length;
   await Promise.all(
@@ -643,7 +647,7 @@ async function weighV4(chainId: string, open: readonly { entry: Found; spacing: 
           return;
         }
         entry.numbers = counted;
-        if ((entry.numbers?.tvlUsd ?? 0) < LEAST_POOL_USD) return;
+        if (!counted || quiet(entry, counted)) return;
         money++;
         wanted.push(entry);
       };
@@ -947,7 +951,7 @@ const blanks = new Set<string>();
 for (const [pool, address] of where) {
   const key = `${pool.chainId}:${address}`;
   const entry = found.get(key);
-  if (address ? !inIt.has(key) && entry && isBlank({ ...entry, why: unfit.get(key) ?? state.checked[key]?.refused }) : true) blanks.add(pool.address ? key : entryKey(pool)!);
+  if (address ? !inIt.has(key) && entry && isBlank({ ...entry, claimedUsd: pool.tvlUsd, why: unfit.get(key) ?? state.checked[key]?.refused }) : true) blanks.add(pool.address ? key : entryKey(pool)!);
 }
 say(`Von den ${usual.length} Einträgen der anderen Quellen ${blanks.size} leer, erfunden oder nicht zu verwalten`);
 const counts = tally.ids().map((chainId) => {

@@ -81,6 +81,11 @@ test('a pool another source names and the app had better not show: empty, made u
   assert.equal(isBlank({ countedUsd: 499, why: 'unbekannter Token' }), true);
   // small, quiet, or of a token nobody lists: real, and shown with a word about it
   for (const real of [{ numbers: numbers(500), why: 'unbekannter Token' }, { countedUsd: 500, why: 'unbekannter Token' }, { numbers: numbers(600) }, { numbers: numbers(5_000, 90_000), why: 'unbekannter Token' }] as const) assert.equal(isBlank(real), false, JSON.stringify(real));
+  // what the other source says is far from what lies in it (USDC/AVLT and CRD/USDT on 31.12.2026; ITCHAT/ADS is real and too small)
+  assert.equal(isBlank({ numbers: numbers(3_504), why: 'unbekannter Token', claimedUsd: 169_994 }), true);
+  assert.equal(isBlank({ numbers: numbers(3_504), claimedUsd: 21_025 }), true, 'mehr als das Dreifache');
+  assert.equal(isBlank({ numbers: numbers(3_504), why: 'unbekannter Token', claimedUsd: 21_024 }), false, 'das Dreifache');
+  assert.equal(isBlank({ claimedUsd: 474_499 }), false, 'niemand hat gezählt');
   // what the bot cannot do, and what is not what its name says
   for (const why of ['Hook redet mit', 'Hook zu teuer', 'Hook nicht messbar', 'Gebühr zu hoch', 'Token mit Abzug', 'keine Range', 'Nachahmer', 'ohne Namen', 'Geld nur in unbekannten Token', 'Kurs nur aus diesem Pool', 'V4 nicht auf der Chain'] as const) assert.equal(isBlank({ numbers: numbers(90_000), why }), true, why);
   // nobody answered: that says nothing against a pool

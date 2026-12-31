@@ -1,0 +1,22 @@
+[
+ [
+  "Auswahl: was behauptet wird, zaehlt nicht",
+  "  if (numbers && claimedUsd > numbers.tvlUsd * MOST_CLAIMED) return true;\n",
+  ""
+ ],
+ [
+  "Auswahl: ungezaehlt und trotzdem verworfen",
+  "  if (numbers && claimedUsd > numbers.tvlUsd * MOST_CLAIMED) return true;",
+  "  if (claimedUsd > (numbers?.tvlUsd ?? 0) * MOST_CLAIMED) return true;"
+ ],
+ [
+  "Auswahl: schon das Doppelte gilt als falsch",
+  "claimedUsd > numbers.tvlUsd * MOST_CLAIMED",
+  "claimedUsd > numbers.tvlUsd * (MOST_CLAIMED - 1)"
+ ],
+ [
+  "Auswahl: das Vierfache geht durch",
+  "claimedUsd > numbers.tvlUsd * MOST_CLAIMED",
+  "claimedUsd > numbers.tvlUsd * (MOST_CLAIMED + 1)"
+ ]
+]

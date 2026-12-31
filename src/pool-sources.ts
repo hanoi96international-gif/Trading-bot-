@@ -31,7 +31,7 @@ import {
 } from './pools.ts';
 import { knownWeth } from './prices.ts';
 import type { RwaPool, RwaSolanaPool } from './rwa.ts';
-import { isUnpriced } from './screener.ts';
+import { MOST_POOL_USD, isUnpriced } from './screener.ts';
 import type { HookFee } from './uniswap-v4.ts';
 
 const ZERO = '0x0000000000000000000000000000000000000000';
@@ -1135,6 +1135,15 @@ const outOfThinAir = ({ sources, chainId, tokens }: FinderPool): boolean =>
   sources?.length === 1 && sources[0] === 'geckoterminal' && chainId !== undefined && tokens?.length === 2 && !tokens.some((token) => isMoney(chainId, token));
 
 /**
+ * Whether GeckoTerminal alone names a pool, against a token nobody knows: it counts that token at whatever its maker made it
+ * cost. Of 29 such pools eight held next to nothing on 31.12.2026: Pilly/USDG on Robinhood Chain 0 $ of 1,009 million (the
+ * largest pool of the whole list), JPG/USDC on Polygon 212 $ of 2.2 million. Of the 74 with two known tokens all were right.
+ * The app shows such a pool once somebody has looked at it on its chain (pool-finder.ts).
+ */
+export const isHearsay = ({ sources, chainId, tokens }: FinderPool): boolean =>
+  sources?.length === 1 && sources[0] === 'geckoterminal' && chainId !== undefined && tokens?.length === 2 && !tokens.every((token) => isMoney(chainId, token));
+
+/**
  * Pharaoh and Ramses: DefiLlama's APRs are not the pools' (on 23.12.2026 SAVAX/WAVAX 30 % rewards instead of 0.5 %, and
  * single fee APRs more than 100 times the whole swap fee; its 30-day mean there 1,435 %). So the rewards are the
  * gauge's, the fees the volume times the fee and the share the pool leaves its positions, all read from the chain, and
@@ -1225,8 +1234,10 @@ export function mergePools(llama: readonly FinderPool[], others: readonly Finder
   const byPair = new Map<string, FinderPool[]>();
   const addressKey = (chainId: string | undefined, address: string | undefined) =>
     chainId && address ? `${chainId}|${address.toLowerCase()}` : undefined;
+  // (whoever names it: no pool holds a billion)
+  const real = (pool: FinderPool) => depositable(pool) && pool.tvlUsd <= MOST_POOL_USD;
   for (const pool of llama) {
-    if (!depositable(pool)) continue;
+    if (!real(pool)) continue;
     const copy: FinderPool = { ...pool, sources: pool.sources ?? ['defillama'] };
     result.push(copy);
     const key = pairKey(pool);
@@ -1236,10 +1247,10 @@ export function mergePools(llama: readonly FinderPool[], others: readonly Finder
     else byPair.set(key, [copy]);
   }
   for (const list of others) {
-    const onSolana = list.filter((pool) => pool.solana && depositable(pool));
+    const onSolana = list.filter((pool) => pool.solana && real(pool));
     if (onSolana.length) result.push(...newOnSolana(result, onSolana).map((pool) => ({ ...pool, sources: [...(pool.sources ?? [])] })));
     for (const pool of list) {
-      if (pool.solana || !depositable(pool)) continue;
+      if (pool.solana || !real(pool)) continue;
       const key = addressKey(pool.chainId, pool.address);
       let target = key ? byAddress.get(key) : undefined;
       if (!target) {

@@ -12,6 +12,7 @@ import {
   geckoUrls,
   kyberListUrls,
   kyberPoolUrl,
+  isHearsay,
   mergePools,
   merklUrl,
   parseGeckoPools,
@@ -22,6 +23,7 @@ import {
   type V4PoolInfo,
   v4LpPips,
 } from '../pool-sources.ts';
+import { MOST_CLAIMED } from '../pool-numbers.ts';
 import { type FinderVault, finderVaults, keepBestVaults } from '../vaults.ts';
 import type { AppPlatform, ApiRequest } from './device.ts';
 import type { HttpResponse } from './platform.ts';
@@ -127,7 +129,7 @@ interface Got {
   fables?: readonly FablesFees[];
   trending?: TrendingMark[];
   /** The app's own directory of pools, with the numbers of the last 24 hours (pool-listing.ts). */
-  listing?: Pick<PoolListing, 'entries' | 'renewed' | 'gone'>;
+  listing?: Pick<PoolListing, 'entries' | 'renewed' | 'gone' | 'has'>;
   /** Pools the app looked up itself, for a token or an address searched for (pool-lookup.ts). */
   looked?: readonly FinderPool[];
 }
@@ -592,15 +594,24 @@ function compose(got: Got, previous: readonly FinderPool[]): FinderPool[] {
   if (got.gecko) have.add('geckoterminal');
   if (got.chain) have.add('chain');
   // the catalog's pools, once read: one DefiLlama lists by now would stay a second time
-  const listed = got.listing?.entries() ?? [];
+  const { listing } = got;
+  const listed = listing?.entries() ?? [];
   if (got.catalog?.length || listed.length) have.add('dexscreener');
+  // (the program that makes the directory has none, and takes what every source names)
+  const hidden = (pool: FinderPool) => listing !== undefined && (listing.gone(pool) || (isHearsay(pool) && !listing.has(pool.chainId!, pool.address!)));
+  /** What the app has read of a pool itself counts more than what others say of it. */
+  const looked = new Map(got.looked?.map((pool) => [pool.id, pool]));
+  const ownOf = (pool: FinderPool) => {
+    const own = pool.address ? looked.get(`${pool.chainId}:${pool.address.toLowerCase()}`) : undefined;
+    return own && (hidden(pool) || (!pool.gauge && pool.tvlUsd > own.tvlUsd * MOST_CLAIMED)) ? own : undefined;
+  };
   const merged = mergePools(
     got.llama ?? [],
     [got.chain ?? [], got.screener ?? [], got.kyber ?? [], got.gecko ?? [], [...(got.pages ?? [])], [...(got.catalog ?? [])], listed, [...(got.looked ?? [])], got.merkl ?? []],
     got.trending ?? [],
-  ).flatMap((pool) => (got.listing?.gone(pool) ? [] : [got.listing?.renewed(pool) ?? pool]));
+  ).flatMap((pool) => ownOf(pool) ?? (hidden(pool) ? [] : (listing?.renewed(pool) ?? pool)));
   const ids = new Set(merged.map((pool) => pool.id));
-  const carried = previous.filter((pool) => !ids.has(pool.id) && !got.listing?.gone(pool) && (pool.bot !== undefined || pool.solana !== undefined) && (pool.sources ?? ['defillama']).every((source) => !have.has(source)));
+  const carried = previous.filter((pool) => !ids.has(pool.id) && !hidden(pool) && (pool.bot !== undefined || pool.solana !== undefined) && (pool.sources ?? ['defillama']).every((source) => !have.has(source)));
   return withFablesFees([...merged, ...carried], got.fables ?? []);
 }
 

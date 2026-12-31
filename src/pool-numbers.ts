@@ -14,6 +14,12 @@ import { MOST_POOL_USD, isUnpriced, priceUnknown, provenUsd } from './screener.t
 export const LEAST_POOL_USD = 1_000;
 /** So much of a pool's money must lie in tokens the app knows (isMoney): a token nobody wants can have any price. */
 export const KNOWN_POOL_USD = 500;
+/**
+ * What another source says lies in a pool may be this many times what does. DefiLlama goes on naming the money of a pool
+ * everybody left: on 31.12.2026 474,499 $ for USDC/AVLT on HyperEVM with 559 $ in it. Of 542 pools the directory does not
+ * have, 463 held at least a third of what their source said, 46 less than a twentieth.
+ */
+export const MOST_CLAIMED = 3;
 
 export interface PoolNumbers {
   /** By token address (small letters). */

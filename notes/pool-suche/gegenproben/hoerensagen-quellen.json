@@ -1,0 +1,17 @@
+[
+ [
+  "Quellen: ein bekannter Token genuegt GeckoTerminal",
+  "!tokens.every((token) => isMoney(chainId, token));",
+  "!tokens.some((token) => isMoney(chainId, token));"
+ ],
+ [
+  "Quellen: Hoerensagen auch bei zwei bekannten Token",
+  " && tokens?.length === 2 && !tokens.every((token) => isMoney(chainId, token));",
+  " && tokens?.length === 2;"
+ ],
+ [
+  "Quellen: eine Milliarde in einem Pool",
+  " && pool.tvlUsd <= MOST_POOL_USD;",
+  ";"
+ ]
+]

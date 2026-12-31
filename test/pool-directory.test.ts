@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkedPool } from '../src/pool-check.ts';
@@ -7,6 +8,7 @@ import { PoolListing } from '../src/app/pool-listing.ts';
 import { reasonText } from '../src/app/refusal-text.ts';
 import { PoolFinder } from '../src/app/pool-finder.ts';
 import { CatalogPools } from '../src/app/catalog-pools.ts';
+import { DexPages } from '../src/app/dex-pages.ts';
 import type { AppPlatform } from '../src/app/device.ts';
 import { type FinderPool, rankPools } from '../src/pools.ts';
 import { mergedPools } from '../src/market-price.ts';
@@ -304,6 +306,46 @@ test('listing: the pools on Solana come with their numbers, nobody else is asked
   assert.deepEqual(await started(), ['base', 'lebt', 'leer', 'leer-fremd', 'leer-meteora', 'leer-raydium']);
   [llamaUp, listed] = [false, true];
   assert.deepEqual(await started(), ['base', `solana:${orca.address}`, `solana:${onRaydium().address}`].sort());
+});
+
+test('finder: a pool GeckoTerminal alone names against a token nobody knows is shown once somebody has looked at it', async () => {
+  // GeckoTerminal's answer for PancakeSwap V3 on Robinhood Chain (31.12.2026): U/USDG and SMK2/WETH are real, and "Pilly/USDG" with 1,009 million $ holds 500 million Pilly and not one cent
+  const [u, smk2, pilly] = ['0x090f2f033c16fe92e28f0204435590548aedc3f0', '0xd8c884ee4f20cd48186c0ee83047371a6e752a85', '0x5df5668238176e10476662318cc6fc0f4a6dcff9'].map((address) => `4663:${address}`) as [string, string, string];
+  const page = readFileSync(new URL('./fixtures/gecko-hoerensagen.json', import.meta.url), 'utf8');
+  const listed = pool({ chainId: '4663', dex: 'pancake-v3', address: smk2.slice(5), fee: 10_000, tokens: ['0x0bd7d308f8e1639fab988df18a8011f41eacad73', '0x0d6b6f604c1bf5b3533c445334bb4e1044145688'], symbols: ['WETH', 'SMK2'], tvlUsd: 64_000, volumeUsd1d: 1_029 });
+  const run = async (at: number | undefined, withListing = true, blanks: string[] = []) => {
+    const { platform } = platformOf((url) => (url.endsWith('/pools.json') ? (at ? answer(packDirectory({ at, pools: [listed], others: [], onSolana: [], solana: [], tokens: [], blanks })) : answer('', 503)) : url.includes('pancakeswap-v3-robinhood') ? { status: 200, body: page } : answer('', 503)));
+    const listing = withListing ? new PoolListing(platform) : undefined;
+    const pages = new DexPages(platform, async () => assert.fail('kein Pool von Uniswap V4'), { between: 0, retry: 0 });
+    const finder = new PoolFinder(platform, () => undefined, undefined, undefined, undefined, pages, undefined, 60_000, listing);
+    await finder.refresh();
+    await pages.refresh();
+    return { finder, pages, ids: () => finder.state().pools.map(({ id }) => id).sort() };
+  };
+  const DAY = 24 * 3_600_000;
+  // the directory of two days ago: its numbers do not count any more, which pools there are it still knows
+  const { finder, ids } = await run(Date.now() - 2 * DAY);
+  assert.deepEqual(ids(), [u, smk2].sort());
+  // without a directory only what has two known tokens
+  const { finder: without, ids: idsWithout } = await run(undefined);
+  assert.deepEqual(idsWithout(), [u]);
+  // one the user looked up is there: the app has read it on its chain, and its number counts where the others' is far off
+  const own = (tvlUsd: number, id = smk2) => ({ ...finder.state().pools.find(({ id }) => id === smk2)!, id, address: id.slice(5), tvlUsd, sources: ['dexscreener' as const] });
+  const money = (of: PoolFinder, id = smk2) => of.state().pools.find((pool) => pool.id === id)?.tvlUsd;
+  without.add([own(63_000)]);
+  assert.deepEqual([idsWithout(), Math.round(money(without)!)], [[u, smk2].sort(), 64_802], 'beide sagen dasselbe');
+  without.add([own(9_000), own(2_400, pilly)]);
+  assert.deepEqual([idsWithout(), money(without), money(without, pilly)], [[u, smk2, pilly].sort(), 9_000, 2_400]);
+  // … also of one the directory hides for what another source says of it
+  const hiding = await run(Date.now(), true, [u]);
+  await hiding.pages.refresh();
+  assert.deepEqual(hiding.ids(), [smk2]);
+  for (const usd of [1_500, 4_000_000]) {
+    hiding.finder.add([own(usd, u)]);
+    assert.deepEqual([hiding.ids(), money(hiding.finder, u)], [[u, smk2].sort(), usd]);
+  }
+  // the program that makes the directory has none and judges them all (but the billion no pool holds)
+  assert.deepEqual((await run(undefined, false)).ids(), [u, smk2].sort());
 });
 
 test('directory: what tells a pool without an address is what its DEX goes by, in any order of the tokens', () => {
