@@ -2434,8 +2434,8 @@ await page.locator('.wallet-card .quick-actions').getByRole('button', { name: 'B
 {
   const sites = page.locator('.dialog', { has: page.locator('button.browser-site') });
   await sites.waitFor();
-  assert.equal(await sites.locator('button.browser-site').count(), 22, 'zwanzig DEX-Seiten (mit Fluxion, Project X, HyperSwap, Fables, Nest, KittenSwap, Hybra, Supernova und Alandale), DefiLlama und LlamaSwap');
-  for (const name of ['Aero', 'Uniswap', 'PancakeSwap', 'Pharaoh', 'Blackhole', 'Thena', 'Up', 'Fluxion', 'Project X', 'HyperSwap', 'Fables', 'Nest', 'KittenSwap', 'Hybra', 'Supernova', 'Alandale', 'LlamaSwap']) {
+  assert.equal(await sites.locator('button.browser-site').count(), 23, 'einundzwanzig DEX-Seiten (mit Fluxion, Project X, HyperSwap, Fables, Nest, KittenSwap, Hybra, Supernova, Alandale und CommunityV3), DefiLlama und LlamaSwap');
+  for (const name of ['Aero', 'Uniswap', 'PancakeSwap', 'Pharaoh', 'Blackhole', 'Thena', 'Up', 'Fluxion', 'Project X', 'HyperSwap', 'Fables', 'Nest', 'KittenSwap', 'Hybra', 'Supernova', 'Alandale', 'CommunityV3', 'LlamaSwap']) {
     assert.equal(await sites.getByRole('button', { name: `${name} öffnen`, exact: true }).count(), 1, name);
   }
   await shot('5a-browser');

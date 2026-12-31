@@ -34,3 +34,4 @@ e2e/app-test-weich.ts
 
 # downloads of tools (pip, npm pack) that a session ran in the repo folder
 *.whl
+e2e/app-test-weich.ts
