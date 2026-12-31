@@ -20,7 +20,7 @@ Alle 24.575 Token, die auf den 14 Chains in Pools ab 500 $ liegen und die die Ap
    - **Der Herausgeber führt selbst Buch** (ein Aufruf, ja oder nein): Ondo `gmTokenAccepted(address)` auf Ethereum `0x2c158bc456e027b2affccadf1bdbd9f5fc4c5c8c` und BNB Chain `0x91f8aff3738825e8eb16fc6f6b1a7a4647bdb299`; Dinari `isTokenDShare(address)` auf Arbitrum `0xb4ca72ea4d072c779254269fd56093d3adf603b8` (74 von 78 bekannten) und
      Ethereum `0x60b5e7eecb2aee0382db86491b8cffa39347c747` (50 von 78; neuere macht dort eine Wallet direkt).
    - **Die Adresse verrät die Fabrik:** Der n-te Vertrag, den eine Fabrik mit CREATE macht, hat eine Adresse, die sich ausrechnen lässt, und ihr Zähler sagt, wie viele es gibt. Anchored `0x500769f4544c5cc75436a615101f27ff4350469a` (Ethereum, BNB Chain, Base, Arbitrum, Robinhood Chain; Zähler 122), Reality
-     `0x3e3d9bab75179713792be8a39c3ec28d135a4130` (Arbitrum, 756), Dinaris zwei Verträge oben (433). xStocks: `scripts/xstocks.ts`. Coinbase: `src/coinbase-tokens.ts`.
+     `0x3e3d9bab75179713792be8a39c3ec28d135a4130` (Arbitrum, 756), Dinaris zwei Verträge oben (433). **Ondo auf Robinhood Chain** `0x834932218bc3ccc9fca0c774635f8d093875b3e7` (Zähler 18; alle 11 bekannten sind ihre Kinder). xStocks: `scripts/xstocks.ts`. Coinbase: `src/coinbase-tokens.ts`.
    - **Die Liste der Ereignisse:** Robinhood (`scripts/robinhood-tokens.mjs`, Fabrik `0x4783c67b63de2b358ac5951a7d41f47a38f3c046`).
    - **Die eigene Liste im Netz:** Ondo (`raw.githubusercontent.com/ondoprotocol/ondo-global-markets-token-list/main/tokenlist.json`, 982 Token).
    - **Die Wallet, die den Token gemacht hat** (GoPlus, Feld `creator_address`; höchstens eine Anfrage je 2,2 Sekunden, sonst Fehler 4029), siehe nächste Tabelle.
@@ -54,7 +54,7 @@ Robinhood Chain `0x883d9f54f50c9d096b6b3823532fdc8fd8dfa293` (18, darunter BMNRo
 | Herausgeber | Chain | Wallet |
 |---|---|---|
 | Ondo | Ethereum, BNB Chain | `0x8ddda3d1b193862cc6345d7c91c507ce2de86de2` |
-| Ondo | Robinhood Chain | `0x834932218bc3ccc9fca0c774635f8d093875b3e7` (8 von 8 bekannten, auch GOOGLon) |
+| Ondo | Robinhood Chain | `0x834932218bc3ccc9fca0c774635f8d093875b3e7` (8 von 8 bekannten, auch GOOGLon; keine Wallet, sondern die Fabrik von oben) |
 | bStocks | BNB Chain | `0x64fdaf82d69d5a8ab409331e3042042e8a178d53` (9 von 9 bekannten, auch NOKB und INTWB) |
 | ST0x | Base | mehrere: `0x21cc8a5fe957a167cb92f12f4e658d755b00be53`, `0xe2d4a7ff2b7bb9f92ad5d1edd438224c1646733c`, `0x691accd4c6dc147e3cf983bcbf3198896e794451`, `0xc4e7263dd870a29f1cfe438d1a7db48547b16888`, `0x8de14e014402c0677b075a69122f94c0425cc179`; wtNVDA `0xb3aa47edbc9a1178b56bb55d1a9e3821845870e8` ist dort **neu**, also kein Beweis allein |
 | Stove | BNB Chain | `0x026b37994721d877f2882b31fa7cb8728c372e70` |
@@ -63,6 +63,9 @@ Robinhood Chain `0x883d9f54f50c9d096b6b3823532fdc8fd8dfa293` (18, darunter BMNRo
 | OpenStocks | BNB Chain | `0x0b35796712976e0457d2f6050bb4466737b9cf60` |
 
 HyperEVM (chainId 999) kennt GoPlus nicht.
+
+**ST0x** zusätzlich: Jeder verpackte Token hält innen (`asset()`) einen Token mit Eigentümer `0x48ba1371a78e6cc54157c63721756ab444510db3`, auch wtNVDA (20 von 20). Ein Eigentümer lässt sich verschenken, deshalb allein kein Beweis. **CoinGecko** nennt wtNVDA (ST0x), NOKB (bStocks), EQMSFT (EQX), ANTon (Ondo) und aWDH (Anchored) mit genau diesen Adressen.
+bStocks: Die Wallet macht die Token nicht selbst (weder Kinder noch Enkel ihrer Adresse), die Fabrik dazwischen ist noch unbekannt.
 
 ## Fehlende Token am Bauplan eines Herausgebers
 
