@@ -1,0 +1,5 @@
+[
+["Orca sperrt wieder", "return splash ? `In einem", "return (splash || (arguments[0] as SolanaPoolOffer).unrated) ? `In einem"],
+["Warnung nicht gelesen", "...(entry.hasWarning ? { unrated: true } : {}),", ""],
+["Splash offen", "return splash ? `In einem", "return false ? `In einem"]
+]

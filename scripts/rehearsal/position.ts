@@ -115,7 +115,7 @@ const swapIn = most1 / 50n;
 const swap: RehearsalStep = {
   to: contracts.swapRouter,
   data: key
-    ? swapData({ key, zeroForOne: false, amountIn: swapIn, amountOutMinimum: 0n, weth: v4!.weth, deadline, ...(v4!.hopPrice ? { minHopPrice: true } : {}) } as Parameters<typeof swapData>[0])
+    ? swapData({ key, zeroForOne: false, amountIn: swapIn, amountOutMinimum: 0n, weth: v4!.weth, deadline, hopPrice: v4!.hopPrice })
     : adapter!.swapData({ tokenIn: tokens[1], tokenOut: tokens[0], key: poolKey, recipient: me, deadline, amountIn: swapIn, amountOutMinimum: 0n }),
 };
 const out: RehearsalStep[] = key
