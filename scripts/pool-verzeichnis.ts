@@ -16,7 +16,7 @@ import { currencyAt } from '../src/currencies.ts';
 import { CURRENCY_TOKENS } from '../src/currency-data.ts';
 import { type DexId, keyedByTickSpacing, onePoolPerPair } from '../src/dexes.ts';
 import { readRates } from '../src/exchange-rates.ts';
-import { fundAddresses, trustedToken } from '../src/fund-tokens.ts';
+import { fundAddresses, symbolAt, trustedToken } from '../src/fund-tokens.ts';
 import { type LearnedToken, learnTokens, learnedTokens } from '../src/learned-tokens.ts';
 import { type DirectoryPool, type Omission, type OtherPool, type PoolDirectory, type SolanaDirectoryPool, entryKey, packDirectory, readDirectory } from '../src/pool-directory.ts';
 import { GECKO_POOLS, PoolPurse, factoryPools, geckoDexPath, geckoPoolsPath, everyToken, readGeckoPools, v4Numbers } from '../src/pool-factories.ts';
@@ -889,7 +889,7 @@ for (const [key, entry] of large) {
       if (fund) foreign.out(chainId, refused, usd);
     } else tally.out(chainId, refused, usd);
     if (!fund) continue;
-    const symbols = tokens?.map((token) => numbers!.symbols.get(token) ?? '');
+    const symbols = tokens?.map((token) => numbers!.symbols.get(token) || symbolAt(chainId, token) || '');
     if (refused !== 'stumm' && numbers!.knownUsd >= KNOWN_POOL_USD && symbols?.[0] && symbols[1]) {
       others.push({ chainId, address, venue: numbers!.venue ?? 'DEX ohne Namen', tokens: tokens!, symbols: [symbols[0], symbols[1]], tvlUsd: usd, volumeUsd1d: numbers!.volumeUsd1d, reason: refused });
     }

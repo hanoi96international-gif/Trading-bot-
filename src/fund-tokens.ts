@@ -57,6 +57,10 @@ export function trustedToken(chainId: string, token: string): boolean {
   return /^0x0{40}$/.test(address) || mainCoins(chainId).has(address) || listedToken(chainId, address) !== undefined || currencyAt(chainId, address) !== undefined || fundAddresses().has(`${chainId}:${address}`);
 }
 
+/** What the app's own lists call the token at this address (a pool only the chain knows comes without names). */
+export const symbolAt = (chainId: string, token: string): string | undefined =>
+  listedToken(chainId, token)?.symbol ?? fundAddresses().get(`${chainId}:${token.toLowerCase()}`)?.symbol;
+
 /** Names so well known that a token nobody knows takes them to look like one. */
 const FAMOUS = new Set(
   'ETH WETH BTC WBTC CBBTC BTCB BNB WBNB SOL WSOL XRP DOGE ADA AVAX WAVAX HYPE WHYPE TRX TON LTC BCH DOT ZEC SHIB PEPE LINK UNI AAVE POL MATIC XMR XAUT PAXG'.split(' '),

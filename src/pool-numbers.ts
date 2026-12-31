@@ -3,7 +3,7 @@
 // one token (src/app/pool-lookup.ts).
 import { CHAINS } from './chains.ts';
 import { keyedByTickSpacing } from './dexes.ts';
-import { trustedToken } from './fund-tokens.ts';
+import { symbolAt, trustedToken } from './fund-tokens.ts';
 import { paceOf } from './pool-check.ts';
 import type { DirectoryPool } from './pool-directory.ts';
 import type { VerifiedPool } from './pool-verify.ts';
@@ -145,7 +145,7 @@ export function venueName(dexId: unknown, labels?: unknown): string {
 /** The directory's entry of a pool the chain has confirmed; undefined where nobody names its tokens. */
 export function listedPool(pool: VerifiedPool, numbers: PoolNumbers): DirectoryPool | undefined {
   // (DexScreener calls the coin of every chain "ETH" in the pools of Uniswap V4, that of Avalanche too)
-  const symbols = pool.tokens.map((token) => (NATIVE.test(token) ? CHAINS.find((chain) => chain.id === pool.chainId)?.gasSymbol : numbers.symbols.get(token)));
+  const symbols = pool.tokens.map((token) => (NATIVE.test(token) ? CHAINS.find((chain) => chain.id === pool.chainId)?.gasSymbol : numbers.symbols.get(token) || symbolAt(pool.chainId, token)));
   if (!symbols[0] || !symbols[1]) return undefined;
   return {
     chainId: pool.chainId,

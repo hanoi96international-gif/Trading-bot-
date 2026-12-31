@@ -109,6 +109,17 @@ test('a pool of Uniswap V4 with the coin of the chain itself: the services name 
   assert.deepEqual(listed.symbols, ['AVAX', 'API3']);
 });
 
+test('a pool only the chain knows comes without names: those of the app\'s lists count, a token nobody knows keeps it out', () => {
+  // (USDG/WDAY on Robinhood Chain, 31.12.2026: verified, 1,450 $ in it, and left out because no service had named WDAY)
+  const [USDG, WDAY] = ['0x5fc5360d0400a0fd4f2af552add042d716f1d168', '0x82da4646242e1d962e96e932269dc644c94a9caa'];
+  const id = '0x7c0180436641abbad47b7aa1a2bb439a903b45a2022f3775ff972662a96f5852';
+  const numbers = (symbols: [string, string][]) => ({ symbols: new Map(symbols), tvlUsd: 1_450, knownUsd: 1_450, volumeUsd1d: 0, gecko: true });
+  const pool = (tokens: [string, string]) => ({ chainId: '4663', address: id, dex: 'uniswap-v4' as const, fee: 30_000, tickSpacing: 300, tokens });
+  assert.deepEqual(listedPool(pool([USDG, WDAY]), numbers([[USDG, ''], [WDAY, '']]))!.symbols, ['USDG', 'WDAY']);
+  assert.deepEqual(listedPool(pool([USDG, WDAY]), numbers([[USDG, 'Global Dollar']]))!.symbols, ['Global Dollar', 'WDAY'], 'was die Quelle sagt, geht vor');
+  assert.equal(listedPool(pool([USDG, `0x${'ab'.repeat(20)}`]), numbers([[USDG, 'USDG']])), undefined);
+});
+
 test('the chain has the last word on the money in a pool, DexScreener on its trading and the prices', () => {
   // (GMEc/USDC on Aero, 27.12.2026: 323 $ at DexScreener, 210,203 $ in the pool)
   const { numbers: named, tokens } = screenedPool('57073', pair(POOL, { liquidity: { usd: 323, base: 0.2, quote: 160 }, volume: { h24: 300 }, priceUsd: '800', priceNative: '800' } ))!;
