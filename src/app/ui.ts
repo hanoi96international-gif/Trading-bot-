@@ -6953,6 +6953,11 @@ export class AppUi {
     return isDollarAt(this.hooks.contracts.wrappedGas === undefined ? chainId : undefined, address, symbol);
   }
 
+  /** The one dollar token of a pair (its index); on a test chain by its name, too. */
+  private dollarSide(chainId: string, tokens: readonly { address: string; symbol: string }[]): number | undefined {
+    return poolStableIndex(this.hooks.contracts.wrappedGas === undefined ? chainId : '', tokens);
+  }
+
   /** The token with the sentence that says so, if it only bears the name of a known coin. */
   private doubted(chainId: string, token: { address: string; symbol: string }): { address: string; symbol: string; doubt?: string } {
     const { address, symbol } = token;
@@ -7066,7 +7071,7 @@ export class AppUi {
       // the pair's dollar token: one of the chain's main ones, else a known smaller one (USDe, GHO, crvUSD …)
       // (never one that only bears the name: the protection would sell the other token for it)
       const smaller = tokens.findIndex((token) => this.isDollar(slot.chainId, token.address, token.symbol) && !token.doubt);
-      const stable = poolStableIndex(slot.chainId, tokens) ?? (smaller >= 0 ? smaller : undefined);
+      const stable = this.dollarSide(slot.chainId, tokens) ?? (smaller >= 0 ? smaller : undefined);
       const dollar = knownStables(slot.chainId)[0];
       out.push({
         slotId: slot.id,
@@ -7722,7 +7727,7 @@ export class AppUi {
       select.appendChild(h('option', { value: choice.value }, choice.value === 'native' ? `Alles in ${gas} (Gas-Coin)` : `Alles in ${name}`));
     }
     select.appendChild(h('option', { value: 'custom' }, 'Anderen Token wählen …'));
-    const stable = poolStableIndex(chainId, pair.map((token) => ({ address: token.value, symbol: token.symbol })));
+    const stable = this.dollarSide(chainId, pair.map((token) => ({ address: token.value, symbol: token.symbol })));
     select.value = options.preset?.value ?? (options.kind === 'exit' && stable !== undefined ? pair[stable].value : 'keep');
     let last = select.value;
     const reward = view.rewardSymbol ?? (view.staked ? 'AERO' : undefined);
@@ -8332,7 +8337,7 @@ export class AppUi {
     for (const slot of slots) {
       const view = slot.bot!.position!;
       const pair = this.pairOf(slot, view);
-      const stable = pair && poolStableIndex(slot.chainId, pair.map((token) => ({ address: token.value, symbol: token.symbol })));
+      const stable = pair && this.dollarSide(slot.chainId, pair.map((token) => ({ address: token.value, symbol: token.symbol })));
       const zap = stable === undefined ? knownStables(slot.chainId)[0] : undefined;
       try {
         this.engine!.requestExit(slot.id, dollar && stable !== undefined ? pair![stable].value : undefined, 'Alle auflösen', dollar ? zap : undefined);

@@ -772,6 +772,8 @@ const rpcCalls = { batched: 0, inBatches: 0, alone: 0 };
 // Solana: a small chain in memory (see solana-mock.ts); the seed phrase's account 3 (Phantom's path) has 2 SOL
 const SOL_PAIR = solanaFromMnemonic(Mnemonic.fromPhrase(SEED), 2);
 const SOL_PRICE = 150;
+/** Raydium's router offers a way for SOL → USDC, a little worse than Jupiter's, and then builds no transaction for it. */
+let raydiumOffers = false;
 /** PAX Gold on Solana (the ETF tab buys it there). */
 const PAXG_SOL = '5GgRAEmv8ZxF2PR5hY72Qs5x1bnQ6UK2RbTPoqJ3wSwW';
 /** Gold xStock on Solana: its pool with USDC on Orca and a position in it are real accounts of mainnet (fixtures). */
@@ -1472,6 +1474,14 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
     return { status: 200, body: gldx ? fixture('orca-pools-gldx.json') : JSON.stringify({ data: [], meta: { cursor: { previous: null, next: null } } }) };
   }
   if (url.startsWith('https://transaction-v1.raydium.io/')) {
+    if (raydiumOffers && pathname === '/compute/swap-base-in') {
+      const params = new URL(url).searchParams;
+      const out = (BigInt(params.get('amount')!) * BigInt(SOL_PRICE) * 995n) / 1_000_000n;
+      return {
+        status: 200,
+        body: JSON.stringify({ id: 'test', success: true, version: 'V1', data: { outputAmount: out.toString(), otherAmountThreshold: ((out * 995n) / 1000n).toString(), priceImpactPct: 0.02, routePlan: [{}] } }),
+      };
+    }
     // Raydium's router has no way for this pair (the app shows it among the failed sources)
     return { status: 200, body: JSON.stringify({ id: 'test', success: false, version: 'V1', msg: 'ROUTE_NOT_FOUND' }) };
   }
@@ -4240,11 +4250,13 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   await dialog.getByLabel('Betrag', { exact: true }).fill('2.500');
   await dialog.getByText('„2.500“ kann zweierlei heißen').waitFor();
   await dialog.getByLabel('Betrag', { exact: true }).fill('30');
-  // the quote follows the typing: what comes out, the best way and the others compared, before any tap
-  await until('Kurs beim Tippen', async () => (await dialog.locator('.swap-out.quoted').count()) === 1, 30);
+  // the quote follows the typing: what comes out and the ways to choose from, the best one taken, before any tap
+  const quoted = async () => (await dialog.locator('.swap-out.quoted').count()) === 1;
+  await until('Kurs beim Tippen', quoted, 30);
   const quoteText = await dialog.innerText();
-  assert.ok(/Bester Weg\s+Aero CL(50|100)/.test(quoteText) && quoteText.includes('Kurs') && /Mindestens\s+[\d,.]+ WETH ≈ [\d,.]+ \$/.test(quoteText), quoteText);
-  assert.ok((await dialog.locator('.swap-quote').count()) >= 2, 'Vergleich der Wege');
+  assert.ok(quoteText.includes('bester Weg, automatisch') && quoteText.includes('Kurs') && /Mindestens\s+[\d,.]+ WETH ≈ [\d,.]+ \$/.test(quoteText), quoteText);
+  assert.match(await dialog.locator('.swap-way.best.chosen').innerText(), /^Aero CL(50|100)\s*bester Weg\n0,0\d+\n(Gas [\d,.]+ \$ · )?geprobt$/, 'der beste Weg ist vorgewählt, an der Chain geprobt');
+  assert.ok((await dialog.locator('.swap-way:not(.failed)').count()) >= 2, 'mehr als ein Weg zur Wahl');
   // what comes out in dollars too, and what the swap costs in value (pool fee, price impact)
   const outUsd = await dialog.locator('.swap-out-usd').innerText();
   // (the wallet values WETH from another pool of the test chain, whose price the earlier scenarios moved: no arbitrage)
@@ -4269,18 +4281,62 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   await picker.waitFor({ state: 'detached' });
   assert.equal(await dialog.getByLabel('Zu').inputValue(), wethAddress, 'WETH der Wallet gewählt');
   assert.equal(await dialog.getByLabel('Betrag', { exact: true }).inputValue(), '30', 'die Auswahl lässt das Formular stehen');
+  // the pool that is not the best one, taken with a tap: its numbers stand there at once, nobody is asked again
+  await until('Angebot nach der Auswahl', quoted, 30);
+  const wayId = async (kind: string) => (await dialog.locator(`.swap-way${kind}`).getAttribute('data-id')) ?? '';
+  const [id50, id100] = [`pool:aero:${(await pool50.pool.getAddress()).toLowerCase()}`, `pool:aero:${(await pool.getAddress()).toLowerCase()}`];
+  const bestWay = await wayId('.best');
+  assert.ok([id50, id100].includes(bestWay), bestWay);
+  const otherWay = bestWay === id50 ? id100 : id50;
+  const otherRow = dialog.locator(`.swap-way[data-id="${otherWay}"]`);
+  assert.match((await otherRow.innerText()).replace(/[\u00a0\u202f]/g, ' '), /^Aero CL(50|100)\n0,0\d+\n(0,\d\d \$|[\d,]+ %|weniger als \S+ \$) weniger/, 'was der andere Weg weniger bringt');
+  const kyberAsked = () => apiCalls.filter((call) => call.url.startsWith('https://aggregator-api.kyberswap.com/')).length;
+  const askedBefore = kyberAsked();
+  const outText = () => dialog.locator('.swap-out').innerText();
+  const bestOut = await outText();
+  await otherRow.click();
+  await until('anderer Weg gewählt', async () => (await quoted()) && (await wayId('.chosen')) === otherWay, 10);
+  assert.ok(Number((await outText()).replace(',', '.')) < Number(bestOut.replace(',', '.')), `weniger als ${bestOut}: ${await outText()}`);
+  assert.match(await dialog.innerText(), /Weg selbst gewählt/);
+  assert.equal(await wayId('.best'), bestWay, 'der beste bleibt gekennzeichnet');
+  assert.equal(kyberAsked(), askedBefore, 'nichts neu gefragt');
+  await shot('18c-weg-selbst-gewaehlt');
+  // another amount: the way chosen stays chosen
+  await dialog.getByLabel('Betrag', { exact: true }).fill('31');
+  await until('Angebot über 31 USDC', quoted, 30);
+  assert.equal(await wayId('.chosen'), otherWay, 'die Wahl gilt auch für den nächsten Betrag');
+  await dialog.getByLabel('Betrag', { exact: true }).fill('30');
+  await until('Angebot über 30 USDC', quoted, 30);
+  assert.equal(await wayId('.chosen'), otherWay);
   await dialog.getByRole('button', { name: 'Tauschen', exact: true }).click();
   const swapBox = page.locator('.dialog', { hasText: 'Tausch bestätigen' });
   await swapBox.waitFor();
   const swapText = await swapBox.innerText();
-  assert.ok(swapText.includes('30 USDC tauschen (≈ 30,00 $)') && /Du bekommst etwa [\d,.]+ WETH \(≈ [\d,.]+ \$\), mindestens [\d,.]+ \(≈ [\d,.]+ \$\)/.test(swapText) && /direkt im Pool Aero CL(50|100) auf Base/.test(swapText) && swapText.includes('Verglichen:'), swapText);
+  assert.ok(swapText.includes('30 USDC tauschen (≈ 30,00 $)') && /Du bekommst etwa [\d,.]+ WETH \(≈ [\d,.]+ \$\), mindestens [\d,.]+ \(≈ [\d,.]+ \$\)/.test(swapText), swapText);
+  assert.ok(/Gewählter Weg: direkt im Pool Aero CL(50|100) auf Base/.test(swapText) && !swapText.includes('Verglichen:'), swapText);
   await shot('18-tauschen');
+  // meanwhile somebody else buys WETH in that pool: the last trial says no before anything is sent, and the other ways
+  // stand there to go on with
+  const otherSpacing = otherWay === id50 ? 50 : 100;
+  const otherTick = Number((await (otherWay === id50 ? pool50.pool : pool).slot0()).tick);
+  await moveTo(otherTick + (isWethToken0 ? 150 : -150), otherSpacing);
   await swapBox.getByRole('button', { name: 'Jetzt tauschen' }).click();
+  const refusedBox = page.getByRole('dialog', { name: 'Der Tausch ging nicht' });
+  await until('Fenster mit den anderen Wegen', async () => (await refusedBox.locator('.swap-way.chosen').count()) === 1, 60);
+  assert.match((await refusedBox.locator('.swap-refused').innerText()).replace(/[\u00a0\u202f]/g, ' '), /^(Der Tausch würde gerade scheitern: .+|Es kämen jetzt nur [\d,]+ WETH in der Wallet an, weniger als das Minimum)\. Die App hat nichts gesendet, getauscht ist nichts und bezahlt auch nichts\.$/);
+  assert.equal(await refusedBox.locator('.swap-way.chosen').getAttribute('data-id'), bestWay, 'der nächste Weg ist vorgewählt');
+  assert.match(await refusedBox.locator(`.swap-way[data-id="${otherWay}"]`).innerText(), /⚠ eben gescheitert/);
+  assert.match(await refusedBox.innerText(), /Bester Weg: direkt im Pool Aero CL(50|100) auf Base/);
+  assert.equal((await d.usdc.balanceOf(bot.address)) as bigint, usdcBefore, 'nichts gesendet');
+  assert.equal(await page.locator('.toast.going').count(), 0, 'keine Meldung bleibt stehen');
+  await shot('18d-tausch-ging-nicht');
+  await refusedBox.getByRole('button', { name: 'Jetzt tauschen' }).click();
   await until('getauscht', async () => ((await d.weth.balanceOf(bot.address)) as bigint) > wethBefore, 60);
+  await moveTo(otherTick, otherSpacing);
   assert.equal((await d.usdc.balanceOf(bot.address)) as bigint, usdcBefore - usdc('30'), 'genau 30 USDC getauscht');
   const gotWeth = Number(((await d.weth.balanceOf(bot.address)) as bigint) - wethBefore) / 1e18;
   assert.ok(gotWeth > 0.005 && gotWeth < 0.02, `etwa 0,01 WETH für 30 USDC: ${gotWeth}`);
-  assert.equal(await authCount('Tausch bestätigen'), 1, 'Tausch mit Fingerabdruck/PIN');
+  assert.equal(await authCount('Tausch bestätigen'), 2, 'jeder Versuch mit Fingerabdruck/PIN');
   // the swap tab lists it under the form, the wallet card on the overview too
   await until('unter „Letzte Tausche“', async () => (await page.locator('section.recent-swaps').innerText().catch(() => '')).includes('30 USDC →'), 30);
   // the tokens stay chosen for the next one, the amount does not
@@ -4292,6 +4348,7 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   ];
   await until('Formular nach dem Tausch', async () => (await dialog.getByLabel('Betrag', { exact: true }).inputValue()) === '', 30);
   assert.deepEqual(await inForm(), ['USDC', wethAddress, '', '0.5']);
+  assert.match(await dialog.innerText(), /bester Weg, automatisch/, 'die Wahl galt für diesen Tausch');
   // what is typed outlives a new reading of the balances (a bot or a payment changes them at any time): before, the form
   // went back to its first token and the amount typed next was meant for that one
   await dialog.getByLabel('Slippage').selectOption('1');
@@ -4310,7 +4367,8 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   await until('im Wallet-Verlauf', async () => (await page.locator('.recent-card .wallet-tx').first().innerText().catch(() => '')).includes('30 USDC →'), 30);
   assert.ok(apiCalls.some((call) => call.url.startsWith('https://aggregator-api.kyberswap.com/base/api/v1/routes')), 'KyberSwap gefragt');
   assert.ok(apiCalls.some((call) => call.url.startsWith('https://api.paraswap.io/prices/')), 'Velora gefragt');
-  ok(`Tauschen: 30 USDC gegen ${gotWeth.toFixed(5)} WETH im Pool mit dem besten Kurs, mit Dollarwert (${outUsd}), Mindestbetrag und Fingerabdruck/PIN; ETH ohne bekanntes WETH und zu viel werden abgelehnt; ohne Antwort von KyberSwap und Velora direkt im Pool`);
+  ok(`Tauschen: 30 USDC gegen ${gotWeth.toFixed(5)} WETH, mit Dollarwert (${outUsd}), Mindestbetrag und Fingerabdruck/PIN; ETH ohne bekanntes WETH und zu viel werden abgelehnt; ohne Antwort von KyberSwap und Velora direkt im Pool`);
+  ok('Wege: jeder an der Chain geprobt, der beste vorgewählt, ein anderer mit einem Tipp; ging er beim Bestätigen nicht mehr, wurde nichts gesendet, und die übrigen standen sofort zur Wahl');
 
   // the position card points to a pool of the same tokens that paid clearly more
   await gotoTab('Positionen');
@@ -5493,13 +5551,36 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   assert.equal(await swap.getByLabel('Von').inputValue(), '11111111111111111111111111111111', 'zahlt mit SOL');
   await swap.getByLabel('Zu').selectOption(USDC_MINT);
   await swap.getByLabel('Betrag', { exact: true }).fill('0,5');
-  await swap.getByRole('button', { name: 'Angebote holen' }).click();
   const plan = swap.locator('.solana-plan');
+  // two ways: the second one taken by hand, it does not go, and the first one stands there to go on with
+  raydiumOffers = true;
+  await swap.getByRole('button', { name: 'Angebote holen' }).click();
   await plan.waitFor({ timeout: 30_000 });
+  const solWay = (id: string) => plan.locator(`.swap-way[data-id="${id}"]`);
+  assert.match(await solWay('jupiter').innerText(), /^Jupiter\s*bester Weg\n75$/);
+  assert.match((await solWay('raydium').innerText()).replace(/[\u00a0\u202f]/g, ' '), /^Raydium\n74,625\n0,3[78] \$ weniger \(0,5 %\)$/);
+  await solWay('raydium').click();
+  await plan.getByRole('button', { name: 'Tauschen über Raydium' }).waitFor({ timeout: 10_000 });
+  assert.match(await plan.innerText(), /^Mindestens 74,25\d* USDC · über Raydium/);
+  await shot('40c-solana-weg-gewaehlt');
+  await plan.getByRole('button', { name: 'Tauschen über Raydium' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Tauschen auf Solana' });
+  assert.match(await sheet.innerText(), /Über Raydium, selbst gewählt\./);
+  await sheet.getByRole('button', { name: 'Tauschen', exact: true }).click();
+  await until('die übrigen Wege nach der Absage', async () => (await solWay('raydium').locator('.swap-way-warning').innerText().catch(() => '')) === '⚠ eben gescheitert', 60);
+  assert.match(await swap.locator('.warning[role="alert"]').innerText(), /^Der Weg hat die Prüfung nicht bestanden, getauscht ist nichts\. Raydium: kein Weg$/);
+  assert.equal(await plan.locator('.swap-way.chosen').getAttribute('data-id'), 'jupiter', 'der nächste Weg ist vorgewählt');
+  await plan.getByRole('button', { name: 'Tauschen über Jupiter' }).waitFor();
+  await shot('40d-solana-weg-gescheitert');
+  assert.equal(solana.landed.length, 1, 'nichts gesendet');
+  raydiumOffers = false;
+  await swap.getByRole('button', { name: 'Angebote holen' }).click();
+  await until('Angebot ohne Raydium', async () => (await solWay('raydium').getAttribute('class').catch(() => ''))?.includes('failed') ?? false, 30);
+  await plan.locator('.solana-ways-refused:not([open]) > summary').click();
   const planText = await plan.innerText();
   assert.equal(await swap.locator('.swap-box.get .swap-out.quoted').innerText(), '75');
   assert.ok(planText.includes('USDC') && planText.includes('Jupiter') && planText.includes('Orca Whirlpool'), planText);
-  assert.equal(await plan.locator('tr.swap-quote.failed').count(), 3, 'Raydium, Relay und die Händler ohne Weg');
+  assert.equal(await plan.locator('.swap-way.failed').count(), 3, 'Raydium, Relay und die Händler ohne Weg');
   assert.match(planText, /Händler\s+kein Angebot/);
   assert.match(planText, /Raydium\s+kein Weg/);
   assert.ok(!planText.includes('ROUTE_NOT_FOUND') && planText.includes('Für dieses Paar hat Relay gerade keinen Weg.'), planText);
@@ -5519,7 +5600,7 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   assert.match((await page.locator('.dialog .coin-places').innerText()).replace(/[\u00a0\u202f]/g, ' '), /USDC\s+Solana\s+75,00 \$/);
   await shot('40b-usdc-auf-mehreren-chains');
   await page.locator('.dialog').getByRole('button', { name: 'Schließen' }).click();
-  ok('Solana-Tausch: Jupiter, Raydium und Relay gefragt, Jupiters Transaktion vor dem Signieren geprüft und simuliert, 0,5 SOL → 75 USDC');
+  ok('Solana-Tausch: Jupiter, Raydium und Relay gefragt, Jupiters Transaktion vor dem Signieren geprüft und simuliert, 0,5 SOL → 75 USDC; ein selbst gewählter Weg, der nicht geht, kostet nichts und macht dem nächsten Platz');
 
   // idle dollars can earn interest: the row names Jupiter Lend's rate, the dialog leads into the swap USDC -> jlUSDC
   const lending = solCard.locator('.solana-lending');
@@ -8411,7 +8492,10 @@ console.log('\n=== Alle Positionen auflösen ===');
   await until('Bot an', async () => JSON.parse((await storage()).einstellungen!).running === true, 10);
   await gotoTab('Positionen');
   await until('alle gelesen', async () => (await page.locator('section.position').count()) === openSlots.length, 90);
-  const usdcBefore = (await d.usdc.balanceOf(bot.address)) as bigint;
+  const held = async () => Promise.all([d.usdc, d.weth, d.aero].map(async (token) => (await token.balanceOf(bot.address)) as bigint));
+  const before = await held();
+  const said = async () => (JSON.parse((await storage()).protokoll ?? '[]') as Array<{ t?: number; text?: string }>).map((entry) => entry.text ?? '');
+  const saidBefore = (await said()).length;
   const dialog = page.locator('.dialog');
   await until('Dialog mit allen', async () => {
     await page.getByRole('button', { name: 'Alle Positionen auflösen' }).click();
@@ -8424,7 +8508,11 @@ console.log('\n=== Alle Positionen auflösen ===');
   await shot('55-alle-aufloesen');
   await dialog.getByRole('button', { name: 'Alle auflösen', exact: true }).click();
   await until('alle Positionen aufgelöst', async () => (JSON.parse((await storage()).einstellungen!).slots as unknown[]).length === 0, 300);
-  assert.ok(((await d.usdc.balanceOf(bot.address)) as bigint) > usdcBefore, 'in Dollar ausgezahlt');
+  // the other token of each pair (and the rewards) went into dollars: nothing of them is left over
+  const [usdcNow, wethNow, aeroNow] = await held();
+  const words = (await said()).slice(saidBefore > 40 ? -40 : saidBefore);
+  assert.ok(usdcNow! > before[0]!, 'in Dollar ausgezahlt');
+  assert.ok(wethNow! <= before[1]! + weth('0.0001') && aeroNow! <= before[2]! + weth('0.01'), `übrig: ${formatUnits(wethNow! - before[1]!, 18)} WETH, ${formatUnits(aeroNow! - before[2]!, 18)} AERO\n${words.join('\n')}`);
   await until('keine Karte mehr', async () => (await page.locator('section.position').count()) === 0, 30);
   ok(`Alle auflösen: ${openSlots.length} Positionen mit einem Knopf (Liste, Fingerabdruck/PIN), in Dollar ausgezahlt`);
 }
