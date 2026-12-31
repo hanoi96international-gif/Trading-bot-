@@ -237,18 +237,23 @@ function tableOf(coins: ReadonlyMap<string, Coin>, leastUsd: number, native: boo
   return word(size) + word(rows.length) + rows.map(word).join('');
 }
 
-/** Where a position manager keeps its list of pools, and how long it is. Undefined: not found (another build). */
-export async function listOf(provider: PostRpcProvider, manager: string): Promise<{ slot: number; end: number; deployers: boolean } | undefined> {
+/**
+ * Where a position manager keeps its list of pools, and how long it is. The counter stands two slots on, in the younger
+ * build of Velodrome (Ink, Unichain) three. Undefined: not found (another build).
+ */
+export async function listOf(provider: Pick<PostRpcProvider, 'getStorage'>, manager: string): Promise<{ slot: number; end: number; deployers: boolean } | undefined> {
+  const read = async (slot: bigint | number) => BigInt(await provider.getStorage(manager, toBeHex(slot, 32)));
+  const isAddress = (value: bigint) => value > 1n << 100n;
   for (let slot = 10; slot <= 20; slot++) {
-    // two slots on: the number of the next pool (80 bits) above that of the next position (176 bits)
-    const counter = BigInt(await provider.getStorage(manager, slot + 2));
-    const end = Number(counter >> 176n);
-    if (!(end > 0 && end < 1e9 && (counter & ((1n << 176n) - 1n)) > 0n)) continue;
-    const at = BigInt(keccak256(coder.encode(['uint256', 'uint256'], [1n, slot])));
-    const [a, b, c] = (await Promise.all([0n, 1n, 2n].map((offset) => provider.getStorage(manager, toBeHex(at + offset, 32))))).map(BigInt) as [bigint, bigint, bigint];
-    const isAddress = (value: bigint) => value > 1n << 100n;
-    if (!isAddress(b)) continue;
-    return { slot, end, deployers: isAddress(c) && b >> 160n === 0n && (a === 0n || isAddress(a)) };
+    for (const on of [2, 3]) {
+      // the number of the next pool (80 bits) above that of the next position (176 bits)
+      const counter = await read(slot + on);
+      const end = Number(counter >> 176n);
+      if (!(end > 0 && end < 1e9 && (counter & ((1n << 176n) - 1n)) > 0n)) continue;
+      const at = BigInt(keccak256(coder.encode(['uint256', 'uint256'], [1n, slot])));
+      const [a, b, c] = (await Promise.all([0n, 1n, 2n].map((offset) => read(at + offset)))) as [bigint, bigint, bigint];
+      if (isAddress(b)) return { slot, end, deployers: isAddress(c) && b >> 160n === 0n && (a === 0n || isAddress(a)) };
+    }
   }
   return undefined;
 }

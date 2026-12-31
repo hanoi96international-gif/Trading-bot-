@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AbiCoder } from 'ethers';
+import { AbiCoder, keccak256, toBeHex } from 'ethers';
 import { AGAINST_COIN, AGAINST_FUND, AGAINST_LISTED, type Candidate, MOST_OF_KNOWN, TURNS, Tally, amountsIn, countedNumbers, demandsOf, isAlive, isBlank, isForsaken, isHollow, isIdle, isTurnOf, largeEnough, marketOf, parOf, plainName, rateIn, unfitBecause } from '../scripts/pool-scan/auswahl.ts';
-import { type Coin, type ScannedPool, coinsOn, knownWorth, marketPrices, slotsOn } from '../scripts/pool-scan/lesen.ts';
+import { type Coin, type ScannedPool, coinsOn, knownWorth, listOf, marketPrices, slotsOn } from '../scripts/pool-scan/lesen.ts';
 import { BROKEN_DOLLARS, CURRENCY_TOKENS } from '../src/currency-data.ts';
 import { dexContracts } from '../src/dexes.ts';
 import { everyToken } from '../src/pool-factories.ts';
@@ -31,6 +31,24 @@ const coins = new Map<string, Coin>([
 const pool = (tokens: [string, string], held: [bigint, bigint]): ScannedPool => ({ dex: 'uniswap-v3', address: `0x${'12'.repeat(20)}`, tokens, key: 500, held });
 const eth = (amount: number) => BigInt(Math.round(amount * 1e6)) * 10n ** 12n;
 const usd = (amount: number) => BigInt(Math.round(amount * 1e6));
+
+/** A position manager with nothing but these words in its storage. */
+const manager = (words: Record<string, string>) => {
+  const kept = new Map(Object.entries(words).map(([slot, word]) => [BigInt(slot), word]));
+  return { getStorage: async (_address: unknown, slot: unknown) => kept.get(BigInt(slot as string)) ?? toBeHex(0, 32) };
+};
+const entry = (slot: number, word = 0n) => String(BigInt(keccak256(AbiCoder.defaultAbiCoder().encode(['uint256', 'uint256'], [1n, slot]))) + word);
+
+test('the list of a position manager is found by its counter, two slots on or three (Velodrome on Ink and Unichain)', async () => {
+  // as it stood on 31 December 2026: pools above positions in one word, tick spacing above the second token in another
+  const counter = (pools: bigint, positions: bigint) => toBeHex((pools << 176n) | positions, 32);
+  const firstPool = (other: string) => ({ [entry(12)]: toBeHex(WETH, 32), [entry(12, 1n)]: toBeHex((100n << 160n) | BigInt(other), 32) });
+  const op = manager({ 14: counter(137n, 53_896_410n), ...firstPool('0xc40f949f8a4e094d1b49a23ea9241d289b7b2819') });
+  assert.deepEqual(await listOf(op, NOBODY), { slot: 12, end: 137, deployers: false });
+  const ink = manager({ 15: counter(82n, 1_796_924n), ...firstPool('0xf1815bd50389c46847f0bda824ec8da914045d14') });
+  assert.deepEqual(await listOf(ink, NOBODY), { slot: 12, end: 82, deployers: false }, 'hieß bis zum 31.12.2026 „Liste nicht gefunden“');
+  assert.equal(await listOf(manager({ 15: counter(82n, 1_796_924n) }), NOBODY), undefined, 'ein Zähler ohne Liste davor');
+});
 
 test('a pool with an unknown token DexScreener has forgotten: the known money the chain counted decides, not its silence', () => {
   const idle = (countedUsd: number | undefined, silent = false, wanted: Parameters<typeof isIdle>[1] = AGAINST_COIN) => isIdle({ ...(countedUsd === undefined ? {} : { countedUsd }), silent }, wanted, NOW);
