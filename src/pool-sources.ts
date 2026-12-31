@@ -454,12 +454,14 @@ const GECKO_DEXES: Record<string, { dex: DexId; project: string }> = {
   'sushiswap-v3-base': { dex: 'sushi-v3', project: 'sushiswap-v3' },
   'sushiswap-v3-arbitrum': { dex: 'sushi-v3', project: 'sushiswap-v3' },
   'sushiswap-v3-avalanche': { dex: 'sushi-v3', project: 'sushiswap-v3' },
+  'sushiswap-v3-robinhood': { dex: 'sushi-v3', project: 'sushiswap-v3' },
   'camelot-v3': { dex: 'camelot-v3', project: 'camelot-v3' },
   quickswap_v3: { dex: 'quickswap-v3', project: 'quickswap-v3' },
   'uniswap-v3-robinhood': { dex: 'uniswap-v3', project: 'uniswap-v3' },
   'uniswap-v3-unichain': { dex: 'uniswap-v3', project: 'uniswap-v3' },
   'pancakeswap-v3-robinhood': { dex: 'pancake-v3', project: 'pancakeswap-amm-v3' },
   'ramses-v3-robinhood': { dex: 'ramses-v3', project: 'ramses-v3' },
+  communityv3: { dex: 'community-v3', project: 'communityv3' },
 };
 
 /** GeckoTerminal's ids of Uniswap V4 where the finder reads its pages: fee and hook come from the chain (GeckoV4Pool). */
@@ -787,6 +789,7 @@ export const DEX_PROJECTS: Record<DexId, string> = {
   hybra: 'hybra-v4',
   'supernova-cl': 'supernova-cl',
   alandale: 'alandale-v3',
+  'community-v3': 'communityv3',
   up: 'up',
   fables: 'fables',
 };

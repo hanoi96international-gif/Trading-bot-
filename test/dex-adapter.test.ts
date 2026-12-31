@@ -21,6 +21,7 @@ import { PostRpcProvider } from '../src/app/platform.ts';
 import {
   AERO_ADAPTER,
   BLACKHOLE_ADAPTER,
+  COMMUNITY_V3_ADAPTER,
   HYPERSWAP_V3_ADAPTER,
   KITTENSWAP_ADAPTER,
   NEST_CL_ADAPTER,
@@ -29,12 +30,14 @@ import {
   PANCAKE_V3_ADAPTER,
   PHARAOH_V3_ADAPTER,
   RAMSES_V3_ADAPTER,
+  SUSHI_V3_ADAPTER,
   QUICKSWAP_V3_ADAPTER,
   THENA_ADAPTER,
   UNISWAP_V3_ADAPTER,
   UNKNOWN_KEY,
   UP_ADAPTER,
   dexAdapter,
+  isV3Style,
 } from '../src/dex-adapter.ts';
 import {
   BOT_DEX_IDS,
@@ -50,6 +53,7 @@ import {
 } from '../src/dexes.ts';
 import { keyLabel } from '../src/app/trader.ts';
 import { botDex, findPool, finderPools, poolKeyOf } from '../src/pools.ts';
+import { DEX_PROJECTS, lpShare } from '../src/pool-sources.ts';
 import { SWAP_QUOTER_ADDRESS, SWAP_QUOTER_CODE } from '../src/swap-quoter.ts';
 
 const A = '0x00000000000000000000000000000000000000a1';
@@ -574,6 +578,58 @@ test('Project X and HyperSwap V3 (HyperEVM): Uniswap V3 copies with the first Sw
   assert.equal(botDex({ project: 'hyperswap-v3', chain: 'Hyperliquid L1', poolMeta: '0.3%' }), 'hyperswap-v3');
   assert.equal(botDex({ project: 'ramses-cl-v2', chain: 'Hyperliquid L1', poolMeta: 'CL 0.15%' }), 'ramses-v3');
   assert.equal(botDex({ project: 'ramses-cl-v2', chain: 'Arbitrum', poolMeta: 'CL 0.15%' }), undefined, 'no contracts there');
+});
+
+test('SushiSwap V3 on Robinhood Chain has no quoter: the app\'s own answers there, the chain\'s everywhere else', async () => {
+  const there = dexContracts('sushi-v3', '4663')!;
+  assert.deepEqual(there, { positionManager: '0x51d0e5188afe12d502e29D982d20C190e7816107', swapRouter: '0x1e406484F1F204b23cE84B9901C0171a738fd406', quoter: SWAP_QUOTER_ADDRESS });
+  for (const chain of dexChainIds('sushi-v3')) if (chain !== '4663') assert.notEqual(dexContracts('sushi-v3', chain)!.quoter, SWAP_QUOTER_ADDRESS, chain);
+  const own = new Interface(['function quote(address pool, bool zeroForOne, uint256 amountIn) returns (uint256 amountOut, uint160 sqrtPriceX96After)']);
+  const chains = new Interface(['function quoteExactInputSingle((address tokenIn, address tokenOut, uint256 amountIn, uint24 fee, uint160 sqrtPriceLimitX96) params) returns (uint256 amountOut, uint160 sqrtPriceX96After, uint32 initializedTicksCrossed, uint256 gasEstimate)']);
+  const asked: string[] = [];
+  const runner = {
+    send: async (method: string, [tx, , override]: [{ to: string; data: string }, string, Record<string, { code: string }>]) => {
+      asked.push(`${method} ${tx.to} ${override[SWAP_QUOTER_ADDRESS]!.code === SWAP_QUOTER_CODE ? 'mit Code' : 'ohne Code'} ${own.parseTransaction(tx)!.args.join()}`);
+      return own.encodeFunctionResult('quote', [7n, 8n]);
+    },
+    call: async (tx: { to: string; data: string }) => {
+      asked.push(`call ${tx.to}`);
+      return chains.encodeFunctionResult('quoteExactInputSingle', [5n, 6n, 1, 1n]);
+    },
+    resolveName: async (name: string) => name,
+  };
+  const input = { pool: A, tokenIn: B, tokenOut: A, key: 3000, amountIn: 3n };
+  const quote = (quoter: string) => SUSHI_V3_ADAPTER.quote(new Contract(quoter, SUSHI_V3_ADAPTER.quoterAbi, runner as never), input, ME);
+  assert.deepEqual(await quote(there.quoter), { amountOut: 7n, sqrtPriceX96After: 8n });
+  assert.deepEqual(await quote(dexContracts('sushi-v3', '8453')!.quoter), { amountOut: 5n, sqrtPriceX96After: 6n });
+  assert.deepEqual(asked, [`eth_call ${SWAP_QUOTER_ADDRESS} mit Code ${getAddress(A)},${BigInt(B) < BigInt(A)},3`, `call ${dexContracts('sushi-v3', '8453')!.quoter}`]);
+  // only the tiers its factory has there
+  const tiers = { feeAmountTickSpacing: async (fee: bigint | number) => ([500, 3000, 10000].includes(Number(fee)) ? 10n : 0n) };
+  assert.deepEqual(await SUSHI_V3_ADAPTER.keys(tiers as never), [500, 3000, 10000]);
+});
+
+test('CommunityV3 (Ethereum): Uniswap V3 as it is with the first SwapRouter, 25 fee tiers nobody can change, all fees to the liquidity', async () => {
+  const contracts = dexContracts('community-v3', '1')!;
+  assert.equal(dexAdapter('community-v3'), COMMUNITY_V3_ADAPTER);
+  assert.ok(BOT_DEX_IDS.includes('community-v3') && isV3Style('community-v3'));
+  assert.deepEqual(dexChainIds('community-v3'), ['1']);
+  assert.ok(!keyedByTickSpacing('community-v3') && !onePoolPerPair('community-v3') && !COMMUNITY_V3_ADAPTER.gauges && !COMMUNITY_V3_ADAPTER.dynamicFee);
+  // the tiers as the factory named them on 31.12.2026; it has no owner, so they are not asked for (a factory that throws)
+  const tiers = await COMMUNITY_V3_ADAPTER.keys(new Proxy({}, { get: () => () => Promise.reject(new Error('gefragt')) }) as never);
+  assert.equal(tiers.length, 25);
+  assert.deepEqual([tiers[0], tiers[1], tiers[2], tiers[21], tiers.at(-1)], [100, 500, 1000, 20_000, 50_000]);
+  assert.deepEqual([...tiers].sort((a, b) => a - b), tiers);
+  // the first SwapRouter (exactInputSingle with the deadline in the parameters), the chain's own QuoterV2
+  const data = COMMUNITY_V3_ADAPTER.swapData({ tokenIn: A, tokenOut: B, key: 30_000, recipient: ME, deadline: 99n, amountIn: 5n, amountOutMinimum: 4n });
+  assert.equal(data.slice(0, 10), '0x414bf389');
+  assert.notEqual(contracts.quoter, SWAP_QUOTER_ADDRESS);
+  // the names of DefiLlama and GeckoTerminal
+  assert.equal(botDex({ project: 'communityv3', chain: 'Ethereum', poolMeta: '3%' }), 'community-v3');
+  assert.equal(botDex({ project: 'communityv3', chain: 'Base', poolMeta: '3%' }), undefined, 'no contracts there');
+  assert.equal(DEX_PROJECTS['community-v3'], 'communityv3');
+  // no part of the fees for a protocol, unlike at Uniswap itself
+  assert.equal(lpShare('community-v3', 3000, '1'), 1);
+  assert.ok(lpShare('uniswap-v3', 3000, '1') < 1);
 });
 
 test('Algebra Integral (Blackhole, Thena): pools by deployer, mint, swap and quote with the deployer', async () => {

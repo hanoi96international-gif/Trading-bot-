@@ -43,7 +43,9 @@
 // built like Nest: Algebra Integral pools (one per pair) with the position manager and router of Algebra 1.x (found
 // from the Mint and Swap events of its pools; both report the factory), all swap fees of the pools with a gauge go to
 // the voters, LUTE is paid for the whole wallet by a GaugeRewarder against the signature of Alandale's server
-// (src/nest.ts); no quoter on the chain (December 2026).
+// (src/nest.ts); no quoter on the chain (December 2026). CommunityV3 (Ethereum, since September 2026) is Uniswap V3 as it
+// is: compared byte by byte with Uniswap's own contracts on 31.12.2026, the only difference is the address of the factory,
+// whose owner is the zero address, so nobody can turn on a share for the protocol or add fee tiers.
 import { AERO_METAQUOTER, AERO_POSITION_MANAGER, AERO_SWAP_ROUTER } from './config.ts';
 import { AERO_CHAINS } from './chains.ts';
 import { SWAP_QUOTER_ADDRESS } from './swap-quoter.ts';
@@ -69,6 +71,7 @@ export type DexId =
   | 'hybra'
   | 'supernova-cl'
   | 'alandale'
+  | 'community-v3'
   | 'fables';
 
 export const DEX_IDS: readonly DexId[] = [
@@ -92,6 +95,7 @@ export const DEX_IDS: readonly DexId[] = [
   'hybra',
   'supernova-cl',
   'alandale',
+  'community-v3',
   'fables',
 ];
 
@@ -497,6 +501,22 @@ export const DEXES: Record<DexId, DexInfo> = {
       },
     },
   },
+  // CommunityV3 (communityv3.org, Ethereum): Uniswap V3's code with the first SwapRouter and QuoterV2, made in one go by one
+  // wallet on 03.09.2026 (factory 0x00a3…6B38 nonce 0, router 1, quoter 2, position manager 5); fee tiers from 0.01 to 5 %
+  // (checked 31.12.2026: all three report the factory and WETH; most pools are of Ondo's stocks)
+  'community-v3': {
+    id: 'community-v3',
+    name: 'CommunityV3',
+    url: 'https://communityv3.org',
+    gauges: false,
+    chains: {
+      '1': {
+        positionManager: '0xDd2Bf86EFEf5C67F16ca43FD2Db63bE63729987a',
+        swapRouter: '0xd53bE749711E7DFf31F4940D42386310b23c4C1E',
+        quoter: '0xCC1c929D41106D78D798315AFfFEF6A832eDe90A',
+      },
+    },
+  },
   'sushi-v3': {
     id: 'sushi-v3',
     name: 'SushiSwap V3',
@@ -517,6 +537,9 @@ export const DEXES: Record<DexId, DexInfo> = {
       '10': { positionManager: '0x1af415a1EbA07a4986a52B6f2e7dE7003D82231e', swapRouter: '0x8c32Fd078B89Eccb06B40289A539D84A4aA9FDA6', quoter: SUSHI_QUOTER },
       '137': { positionManager: '0xb7402ee99F0A008e461098AC3A27F4957Df89a40', swapRouter: '0x0aF89E1620b96170e2a9D0b68fEebb767eD044c3', quoter: SUSHI_QUOTER },
       '56': { positionManager: '0xF70c086618dcf2b1A461311275e00D6B722ef914', swapRouter: '0x909662a99605382dB1E8d69cc1f182bb577d9038', quoter: SUSHI_QUOTER },
+      // Robinhood Chain (since October 2026; from the Mint and Swap events of its pools, checked on-chain 31.12.2026: both
+      // report the factory 0xE519…433B and WETH 0x0Bd7…AD73, 13,698 positions; tiers 0.05, 0.3 and 1 %): no QuoterV2 there
+      '4663': { positionManager: '0x51d0e5188afe12d502e29D982d20C190e7816107', swapRouter: '0x1e406484F1F204b23cE84B9901C0171a738fd406', quoter: SWAP_QUOTER_ADDRESS },
     },
   },
   'quickswap-v3': {

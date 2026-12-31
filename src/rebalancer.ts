@@ -123,6 +123,7 @@ import {
   type TxKind,
   emptyState,
   knownPair,
+  lastReinvested,
 } from './state.ts';
 import { sleep } from './timers.ts';
 import {
@@ -1626,7 +1627,7 @@ export class Rebalancer {
     const price = (tick: number) =>
       meta ? humanPrice(sqrtPriceAtTick(tick), meta.token0.decimals, meta.token1.decimals) : undefined;
     const hours = this.cfg.compoundHours;
-    const last = this.state.lastCompoundAt;
+    const clock = this.state.lastCompoundAt;
     // after a rebalance the view of the old position is never shown under the number of the new one
     const position = this.view && (this.view.tokenId === this.state.tokenId || this.state.rebalance) ? this.view : undefined;
     const known = knownPair(this.state.pair);
@@ -1662,8 +1663,8 @@ export class Rebalancer {
       exited: this.state.exited,
       compound: {
         hours,
-        last,
-        next: this.cfg.compoundAuto ? this.compoundLook?.nextAt : hours > 0 && last !== undefined ? last + hours * HOUR_MS : undefined,
+        last: lastReinvested(this.state.history),
+        next: this.cfg.compoundAuto ? this.compoundLook?.nextAt : hours > 0 && clock !== undefined ? clock + hours * HOUR_MS : undefined,
         requested: this.compoundRequested,
         ...(this.cfg.compoundAuto ? { auto: true, targetUsd: this.compoundLook?.targetUsd, earnedUsd: this.compoundLook?.earnedUsd } : {}),
       },

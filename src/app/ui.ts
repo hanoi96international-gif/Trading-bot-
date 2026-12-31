@@ -5913,6 +5913,8 @@ export class AppUi {
         return ['NEST-Rewards ohne Staken', 'Gebühren an die Voter', 'Dynamische Gebühr', 'HyperEVM'];
       case 'alandale':
         return ['LUTE-Rewards ohne Staken', 'Gebühren an die Voter', 'Dynamische Gebühr', 'Robinhood Chain'];
+      case 'community-v3':
+        return ['Alle Gebühren an die Liquidität', 'Kein Gauge', 'Aktien-Token von Ondo', 'Ethereum'];
       default:
         return ['Gebühren', 'Kein Gauge'];
     }
@@ -5932,6 +5934,8 @@ export class AppUi {
         return 'Kein Gauge: SushiSwap-V3-Positionen verdienen Handelsgebühren.';
       case 'fluxion':
         return 'Fluxion ist der DEX auf Mantle für tokenisierte Aktien und ETFs (gewrappte xStocks wie wSPYx und wQQQx), eine Kopie von Uniswap V3. Kein Gauge: Positionen verdienen Handelsgebühren (Stufen 0,05 %, 0,3 % und 1 %). Gas bezahlst du in MNT.';
+      case 'community-v3':
+        return 'CommunityV3 ist Uniswap V3 noch einmal auf Ethereum: Die Verträge sind Byte für Byte dieselben (von der App-Entwicklung an der Chain verglichen), nur die Fabrik hat keinen Besitzer mehr. Deshalb kann niemand einen Teil der Gebühren für das Protokoll abzweigen, sie gehen ganz an die Liquidität. Kein Gauge: Positionen verdienen Handelsgebühren (25 Stufen von 0,01 % bis 5 %). Die meisten Pools halten Aktien-Token von Ondo. Der DEX ist jung (seit September 2026), und wer die Seite communityv3.org betreibt, steht nirgends: Dort fragt dich der Browser der App deshalb erst, ob sie die Wallet benutzen darf. Anlegen, Tauschen und Auflösen gehen ganz in der App, ohne die Seite. Gas bezahlst du in ETH.';
       case 'uniswap-v4':
         return 'Kein Gauge: V4-Positionen verdienen Handelsgebühren. Der Bot verwaltet Pools ohne Hook und Pools, deren Hook beim Ein- und Auszahlen keine Beträge verändern darf. Behält ein Hook einen Teil der Tausche, misst die App das und zeigt es groß vor dem Anlegen; nimmt er mehr als 3 %, tauscht sie dort nicht. Natives ETH eines Pools zahlt er aus WETH ein und bekommt es als WETH zurück, dein ETH für Gas bleibt unberührt. Freigaben laufen über Permit2, nur für den Betrag eines Schritts; ab 1.42.0 die an Router und Position-Manager als Signatur in derselben Transaktion (eine Transaktion weniger je Token).';
       case 'quickswap-v3':

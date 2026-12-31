@@ -25,6 +25,7 @@ import {
   hookLeavesLiquidityAlone,
   hookProblem,
   hookTakesFromSwaps,
+  isUnwrappable,
   pipsText,
   spotLossPips,
   keysForPair,
@@ -313,6 +314,14 @@ test('pool keys of a finder pair: native coin and WETH both, usual and custom fe
   );
   assert.deepEqual(keysForPair(ZeroAddress, weth, weth), [], 'ETH/WETH ist kein Paar');
   for (const key of fromNative) assert.ok(BigInt(key.currency0) < BigInt(key.currency1) && key.hooks === ZeroAddress);
+});
+
+test('the chain\'s own coin where nothing wraps it (USDC on Arc): not a pool for the bot, the pools of the token USDC are', () => {
+  const ARC = '5042';
+  const token = '0x3600000000000000000000000000000000000000';
+  assert.equal(isUnwrappable(ARC, { currency0: ZeroAddress }), true);
+  assert.equal(isUnwrappable(ARC, { currency0: token }), false, 'dasselbe Geld, aber als Token');
+  for (const chainId of ['1', '8453', '999', '5000']) assert.equal(isUnwrappable(chainId, { currency0: ZeroAddress }), false, `${chainId}: dort gibt es eine eingewickelte Fassung`);
 });
 
 test('positions found through the Transfer logs: newest first, still owned, narrower ranges when refused', async () => {

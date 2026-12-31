@@ -171,6 +171,19 @@ export interface HistoryEntry {
   elsewhere?: boolean;
 }
 
+/**
+ * When the bot put earnings back into the position for the last time: a compound, a rebalance or an increase (both take
+ * them along). Undefined where it never did, and where the position was opened anew elsewhere since: nobody knows when.
+ */
+export function lastReinvested(history: readonly Pick<HistoryEntry, 'kind' | 'at' | 'elsewhere'>[]): number | undefined {
+  for (let index = history.length - 1; index >= 0; index--) {
+    const { kind, at, elsewhere } = history[index]!;
+    if (kind === 'exit' || kind === 'decrease' || kind === 'claim') continue;
+    return elsewhere ? undefined : at;
+  }
+  return undefined;
+}
+
 /** The position the bot took over. Rebalances keep its ±percent unless a manual range is set. */
 export interface StartRange {
   tokenId: string;
@@ -250,6 +263,7 @@ export interface BotState {
   /** Its tokens as last read. */
   pair?: KnownPair;
   start?: StartRange;
+  /** The clock of the next compound. It also starts when the app sees a position for the first time: see `lastReinvested`. */
   lastCompoundAt?: number;
   /** Reward token of the gauge (AERO), known after the first payout. */
   rewardToken?: string;

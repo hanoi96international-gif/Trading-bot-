@@ -1,0 +1,7 @@
+[
+ ["CommunityV3: Stufen fragen statt kennen", "  keys: async () => [...COMMUNITY_V3_FEE_TIERS],\n};", "};"],
+ ["CommunityV3: eine Stufe weniger", "Array.from({ length: 20 }, (_, index) => (index + 1) * 1_000), 30_000", "Array.from({ length: 19 }, (_, index) => (index + 1) * 1_000), 30_000"],
+ ["CommunityV3 fehlt im Schalter", "    case 'community-v3':\n      return COMMUNITY_V3_ADAPTER;\n", ""],
+ ["Kopien ohne eigenen Quoter", "      if (isOwnQuoter(quoter)) return ownQuote(quoter, input, from);\n", ""],
+ ["eigener Quoter überall", "return getAddress(String(quoter.target)) === SWAP_QUOTER_ADDRESS;", "return true;"]
+]

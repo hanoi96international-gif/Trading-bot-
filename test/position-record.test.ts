@@ -3,7 +3,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Engine, LogBuffer, type EndedPosition, succeeds } from '../src/app/engine.ts';
-import { defaultSettings, newSlot, stateKey } from '../src/app/settings.ts';
+import { DEFAULT_CONTRACTS, defaultSettings, newSlot, stateKey } from '../src/app/settings.ts';
+import { Rebalancer } from '../src/rebalancer.ts';
+import { emptyState, lastReinvested } from '../src/state.ts';
 
 const HOUR = 3_600_000;
 const START = Date.UTC(2026, 11, 1);
@@ -101,4 +103,21 @@ test('welche Position eine beendete fortführt: dieselbe Nummer, oder derselbe P
   assert.equal(score(ended({ ...old, pair: 'WETH/AERO' })), undefined);
   assert.equal(score(ended({ ...old, id: 'pos-uniswap-v3-8453-7' })), undefined);
   assert.ok(score(ended({ ...old, id: 'pos-uniswap-v3-8453-7' }), first, newSlot('8453', '20', 'uniswap-v3')) !== undefined);
+});
+
+test('„letzter Compound“ nennt nur, was wirklich wieder angelegt wurde: nicht das Hinzufügen, keine Auszahlung, nichts von einem anderen Gerät', () => {
+  const at = (hours: number) => START + hours * HOUR;
+  assert.equal(lastReinvested([]), undefined, 'eben erst hinzugefügt: die Uhr des nächsten Compounds läuft, einen letzten gab es nicht');
+  assert.equal(lastReinvested([{ at: at(1) }]), at(1), 'ein Rebalance legt die Erträge mit an');
+  assert.equal(lastReinvested([{ at: at(1) }, { kind: 'compound', at: at(2) }]), at(2));
+  assert.equal(lastReinvested([{ kind: 'compound', at: at(2) }, { kind: 'increase', at: at(3) }]), at(3), 'Erhöhen nimmt sie auch mit');
+  assert.equal(lastReinvested([{ kind: 'compound', at: at(2) }, { kind: 'claim', at: at(3) }, { kind: 'decrease', at: at(4) }, { kind: 'exit', at: at(5) }]), at(2), 'eine Auszahlung legt nichts an');
+  assert.equal(lastReinvested([{ kind: 'compound', at: at(2) }, { at: at(3), elsewhere: true }]), undefined, 'anderswo neu aufgestellt: wann, weiß niemand');
+  assert.equal(lastReinvested([{ at: at(3), elsewhere: true }, { kind: 'compound', at: at(4) }]), at(4));
+
+  // the bot itself: a position found a moment ago has a clock for its next compound, but no last one
+  const bot = new Rebalancer({ dex: 'uniswap-v3', compoundHours: 24, ...DEFAULT_CONTRACTS } as never, { chainId: 8453n, chainName: 'Base', provider: {} } as never, {} as never, {} as never, KEY);
+  const compound = (change: object) => (Object.assign(bot, { state: { ...emptyState(), lastCompoundAt: at(1), ...change } }), bot.status().compound);
+  assert.deepEqual([compound({}).last, compound({}).next], [undefined, at(25)]);
+  assert.deepEqual([compound({ history: [{ kind: 'compound', at: at(1) }] }).last, compound({}).next], [at(1), at(25)]);
 });

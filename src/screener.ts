@@ -67,7 +67,7 @@ const finite = (value: unknown): number | undefined => {
  * DEXes whose pools hold their two tokens themselves, as DexScreener names them. Elsewhere one contract holds the tokens
  * of all pools (Uniswap V4, whose pools have an id instead of an address, Balancer, Fluid).
  */
-const HOLDS_ITS_TOKENS = /^(aero|aerodrome|aerodrome-slipstream|velodrome|velodrome-slipstream|uniswap|pancakeswap|sushiswap)$/;
+const HOLDS_ITS_TOKENS = /^(aero|aerodrome|aerodrome-slipstream|velodrome|velodrome-slipstream|uniswap|pancakeswap|sushiswap|communityV3)$/;
 const ADDRESS = /^0x[0-9a-f]{40}$/;
 const erc20 = lazyInterface(['function balanceOf(address owner) view returns (uint256)', 'function decimals() view returns (uint8)']);
 

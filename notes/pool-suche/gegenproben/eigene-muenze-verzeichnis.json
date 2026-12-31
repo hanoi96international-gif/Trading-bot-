@@ -1,0 +1,3 @@
+[
+ ["Verzeichnis nimmt solche Pools", "    if (isUnwrappable(chainId, key)) return { refused: 'andere Bauart', detail: 'die eigene Münze der Chain' };\n", ""]
+]

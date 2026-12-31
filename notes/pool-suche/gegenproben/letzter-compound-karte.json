@@ -1,0 +1,3 @@
+[
+ ["die Uhr als letzter Compound", "last: lastReinvested(this.state.history),", "last: clock,"]
+]

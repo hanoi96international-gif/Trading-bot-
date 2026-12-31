@@ -203,6 +203,8 @@ export function dexLogoUrl(dex: string, slug?: string): string | undefined {
   if (lower.startsWith('supernova')) return DEX_EXTRA_LOGOS['supernova-cl'];
   // Alandale (Robinhood Chain): DefiLlama's protocol "alandale-v3"
   if (lower.startsWith('alandale')) return DEX_EXTRA_LOGOS.alandale;
+  // CommunityV3 (Ethereum): DefiLlama's protocol "communityv3"
+  if (lower.startsWith('community')) return DEX_EXTRA_LOGOS['community-v3'];
   return slug ? protocolLogoUrl(slug) : undefined;
 }
 

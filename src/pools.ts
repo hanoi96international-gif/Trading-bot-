@@ -455,7 +455,7 @@ const DEX_PREFIXES = [
   'kim-', 'syncswap', 'izumi', 'iziswap', 'dackieswap', 'spookyswap', 'zyberswap', 'hydrex', 'katana', 'woofi',
   'vvs-', 'fluxion', 'sparkdex', 'hybra', 'supernova', 'alandale', 'kittenswap', 'hercules', 'icarus', 'shapeswap', 'smardex',
   'oswap', 'zkswap', 'pangolin', 'mdex', 'kyberswap', 'nest-', 'satsuma', 'metropolis', 'sovryn', 'clipper',
-  'velocore', 'swapr', 'honeyswap', 'spiritswap', 'beamswap', 'stellaswap', 'ubeswap', 'mento', 'fables',
+  'velocore', 'swapr', 'honeyswap', 'spiritswap', 'beamswap', 'stellaswap', 'ubeswap', 'mento', 'fables', 'communityv3',
 ];
 
 const BTC = new Set([
@@ -594,6 +594,7 @@ const BOT_SLUGS: Record<string, DexId> = {
   'hybra-v4': 'hybra',
   'supernova-cl': 'supernova-cl',
   'alandale-v3': 'alandale',
+  communityv3: 'community-v3',
   up: 'up',
   fables: 'fables',
 };

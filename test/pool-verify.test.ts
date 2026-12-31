@@ -74,6 +74,22 @@ test('verify: every other pool is refused with its reason, a silent node is no v
   assert.equal(await why(DEAD), 'stumm');
 });
 
+test('verify: a V4 pool with the chain\'s own coin is refused on Arc, where nothing wraps it, and nowhere else', async () => {
+  const BTC = at('8');
+  const v4 = new Interface(['function poolKeys(bytes25) view returns (address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks)']);
+  const verdict = async (chainId: string, coin: string) => {
+    const key = { currency0: coin, currency1: BTC, fee: 500, tickSpacing: 10, hooks: ZeroAddress };
+    const node = { call: async ({ data }: { data: string }) => {
+      if (v4.parseTransaction({ data })?.name === 'poolKeys') return v4.encodeFunctionResult('poolKeys', [key.currency0, key.currency1, key.fee, key.tickSpacing, key.hooks]);
+      throw nodeError('execution reverted');
+    }, resolveName: async (name: string) => name } as unknown as Provider;
+    return new PoolVerifier(() => node).verify(chainId, poolIdOf(key));
+  };
+  assert.deepEqual(await verdict('5042', ZeroAddress), { refused: 'andere Bauart', detail: 'die eigene Münze der Chain' });
+  assert.equal((await verdict('5042', '0x3600000000000000000000000000000000000000')).pool?.dex, 'uniswap-v4', 'mit dem Token USDC geht er');
+  assert.equal((await verdict(INK, ZeroAddress)).pool?.dex, 'uniswap-v4', 'ETH lässt sich einwickeln');
+});
+
 /** The way ethers hands on an error answer of the node to an eth_call: always as CALL_EXCEPTION. */
 const nodeError = (message: string, data: string | null = null) =>
   makeError('missing revert data', 'CALL_EXCEPTION', { action: 'call', data, reason: null, transaction: { to: null, data: '0x' }, invocation: null, revert: null, info: { error: { code: -32016, message } } } as never);

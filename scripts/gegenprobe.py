@@ -5,20 +5,34 @@ import json, os, shutil, subprocess, sys, tempfile
 repo=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 path, tests, spec = sys.argv[1], sys.argv[2].split(','), json.load(open(sys.argv[3]))
 from concurrent.futures import ThreadPoolExecutor
-def run(entry):
-    name, old, new = entry
+def copy():
     base=tempfile.mkdtemp(prefix='gegen-', dir=os.environ.get('S'))
-    for part in ('src','test','scripts','e2e'):
-        shutil.copytree(f'{repo}/{part}', f'{base}/{part}', symlinks=True, ignore=shutil.ignore_patterns('.soldeps','metadex-slipstream-public','*-artefakte','pancake-v3-contracts','_mess','suche')) if part!='e2e' else None
-    os.symlink(f'{repo}/node_modules', f'{base}/node_modules')
-    for f in ('package.json','tsconfig.json'): shutil.copy(f'{repo}/{f}', base)
-    s=open(f'{base}/{path}').read()
-    if s.count(old)!=1: return f'?? {name}: Stelle {s.count(old)}-mal gefunden'
-    open(f'{base}/{path}','w').write(s.replace(old,new))
+    for part in ('src','test','scripts'): shutil.copytree(f'{repo}/{part}', f'{base}/{part}', symlinks=True)
+    # what some tests only read (the manual, the Java part, the web app): the file to change is copied, the rest linked
+    for part in ('anleitung','android','web','docs','notes','node_modules'):
+        if path.startswith(part+'/'): shutil.copytree(f'{repo}/{part}', f'{base}/{part}', symlinks=True)
+        elif os.path.exists(f'{repo}/{part}'): os.symlink(f'{repo}/{part}', f'{base}/{part}')
+    for f in ('package.json','tsconfig.json','README.md'): shutil.copy(f'{repo}/{f}', base)
+    return base
+def play(base):
     r=subprocess.run(['node','--import','tsx','--test',*[t if t.startswith('test/') else f'test/{t}' for t in tests]],cwd=base,capture_output=True,text=True,timeout=300)
     failed=[l[l.index(' - ')+3:] for l in r.stdout.splitlines() if l.strip().startswith('not ok')]
+    ran=bool(failed) or any(l.strip().startswith('ok ') for l in r.stdout.splitlines())
     shutil.rmtree(base)
-    if not failed and not any(l.strip().startswith('ok ') for l in r.stdout.splitlines()): return f'?? {name}: ES LIEF KEIN TEST: {r.stderr[-200:]}'
+    return failed, ran, r.stderr[-200:]
+def run(entry):
+    name, old, new = entry
+    base=copy()
+    s=open(f'{base}/{path}').read()
+    if s.count(old)!=1:
+        shutil.rmtree(base)
+        return f'?? {name}: Stelle {s.count(old)}-mal gefunden'
+    open(f'{base}/{path}','w').write(s.replace(old,new))
+    failed, ran, error = play(base)
+    if not ran: return f'?? {name}: ES LIEF KEIN TEST: {error}'
     return ('✔ ' if failed else '✘ KEIN TEST MERKT ES: ')+name+(f' → {failed[0][:90]}' if failed else '')
+# a test that fails without any change notices nothing: it would call every line below noticed
+failed, ran, error = play(copy())
+if failed or not ran: sys.exit(f'Schon ohne Änderung: {failed[0][:120] if failed else "ES LIEF KEIN TEST: "+error}')
 with ThreadPoolExecutor(3) as pool:
     for line in pool.map(run, spec): print(line, flush=True)

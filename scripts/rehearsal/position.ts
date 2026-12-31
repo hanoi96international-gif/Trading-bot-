@@ -1,7 +1,8 @@
 // Opens a position in a pool of a chain the way the app does, swaps in it, collects, takes all of it out again and burns
 // it: worked out by the node in one eth_call (src/rehearsal.ts), nothing is signed or sent. For chains of which no copy
 // can be made (Arc: its USDC is a part of the chain), and for a DEX that is new in the app.
-// The steps are played at the address of somebody who holds both tokens, by default another pool of the pair.
+// The steps are played at the address of somebody who holds both tokens, by default another pool of the pair; if nobody
+// does, at the address of somebody with one of them, who buys the other in the pool first.
 // Usage: NODE_USE_ENV_PROXY=1 npx tsx scripts/rehearsal/position.ts <chainId> <dex> <pool or pool id> [holder]
 import { Contract, Interface, getAddress, id } from 'ethers';
 import type { PostRpcProvider } from '../../src/app/platform.ts';
@@ -71,7 +72,48 @@ for (const candidates of [async () => (given ? [given] : await pairPools()), rec
   });
   if (me) break;
 }
-if (!me) throw new Error('niemand gefunden, der beide Token hält: als letztes Argument angeben');
+// nobody has both: somebody with one of them buys the other in this very pool first, for a price moved by about 0.5 %
+let buys: { side: 0 | 1; amount: bigint } | undefined;
+if (!me) {
+  const depth = v4 ? ((await v4.stateView.getLiquidity!(poolId)) as bigint) : ((await new Contract(poolId, ['function liquidity() view returns (uint128)'], provider).liquidity!()) as bigint);
+  const wanted = [((depth << 96n) / root) / 400n, (depth * root) / (1n << 96n) / 400n] as const;
+  const lists = await Promise.all(tokens.map((address) => fetch(`${DEXSCREENER_API}/token-pairs/v1/${DEXSCREENER_CHAINS[chainId]}/${address}`).then((response) => response.json()).catch(() => [])));
+  const holders = [...new Set([...(given ? [given] : []), ...lists.flatMap((list) => (Array.isArray(list) ? list : []).map((pair: any) => String(pair.pairAddress))), ...(await receivers())])]
+    .filter((address) => /^0x[0-9a-f]{40}$/i.test(address) && !own.has(address.toLowerCase()));
+  const held = await Promise.all(holders.map((address) => balancesOf(address).catch(() => [0n, 0n])));
+  for (const side of [0, 1] as const) {
+    const index = held.findIndex((one) => wanted[side] > 1_000n && one[side]! > wanted[side] * 3n);
+    if (index < 0 || me) continue;
+    [me, buys] = [getAddress(holders[index]!), { side, amount: wanted[side] }];
+  }
+}
+if (!me) throw new Error('niemand gefunden, der einen der beiden Token hält: als letztes Argument angeben');
+const approve = (address: string, spender: string): RehearsalStep => ({ to: address, data: erc20.encodeFunctionData('approve', [spender, (1n << 255n) - 1n]) });
+const look = (side: 0 | 1): RehearsalStep => ({ to: tokens[side], data: erc20.encodeFunctionData('balanceOf', [me!]) });
+const until = Number(deadline);
+const MAX = (1n << 128n) - 1n;
+const allow = onV4
+  ? tokens.flatMap((address) => [approve(address, PERMIT2), ...[contracts.positionManager, contracts.swapRouter].map((spender) => ({ to: PERMIT2, data: permit2ApproveData(address, spender, (1n << 160n) - 1n, until) }))])
+  : tokens.flatMap((address) => [contracts.positionManager, contracts.swapRouter].map((spender) => approve(address, spender)));
+const swapping = (side: 0 | 1, amountIn: bigint): RehearsalStep => ({
+  to: contracts.swapRouter,
+  data: key
+    ? swapData({ key, zeroForOne: side === 0, amountIn, amountOutMinimum: 0n, weth: v4!.weth, deadline, hopPrice: v4!.hopPrice })
+    : adapter!.swapData({ tokenIn: tokens[side], tokenOut: tokens[side === 0 ? 1 : 0], key: poolKey, recipient: me!, deadline, amountIn, amountOutMinimum: 0n }),
+});
+const why = (results: readonly StepResult[] | undefined, steps: readonly RehearsalStep[]) => {
+  const at = results?.findIndex(({ ok }) => !ok) ?? -1;
+  return !results ? 'keine Antwort' : at < 0 ? undefined : `Schritt ${at + 1} von ${steps.length}: ${refusalWords(results[at]!.data) || results[at]!.data.slice(0, 74)}`;
+};
+const before: RehearsalStep[] = buys ? [swapping(buys.side, buys.amount)] : [];
+if (buys) {
+  const steps = [...allow, ...before, look(0), look(1)];
+  const [bought] = await rehearse(provider, me, [steps]);
+  const failed = why(bought, steps);
+  if (failed) throw new Error(`Kauf des anderen Token: ${failed}`);
+  has = [wordOf(bought!.at(-2))!, wordOf(bought!.at(-1))!];
+  console.log(`niemand hält beide Token: ${me} tauscht hier zuerst ${text(buys.amount, buys.side)}`);
+}
 console.log(`${chainInfo(chainId)?.name} ${dexId} ${symbols.join('/')} (Schlüssel ${key ? `${key.fee}/${spacing}` : poolKey}), gespielt an ${me} mit ${text(has[0]!, 0)} und ${text(has[1]!, 1)}`);
 
 // a position of a tenth of what they hold, about 2 % around the price
@@ -80,25 +122,14 @@ const [lower, upper] = [near(tick - Math.max(200, spacing)), near(tick + Math.ma
 const [low, high] = [sqrtPriceX96AtTick(lower), sqrtPriceX96AtTick(upper)];
 const [most0, most1] = [has[0]! / 10n, has[1]! / 10n];
 const liquidity = liquidityForAmounts(root, low, high, most0, most1);
-const approve = (address: string, spender: string): RehearsalStep => ({ to: address, data: erc20.encodeFunctionData('approve', [spender, (1n << 255n) - 1n]) });
-const look = (side: 0 | 1): RehearsalStep => ({ to: tokens[side], data: erc20.encodeFunctionData('balanceOf', [me!]) });
-const until = Number(deadline);
-const MAX = (1n << 128n) - 1n;
-
-const allow = onV4
-  ? tokens.flatMap((address) => [approve(address, PERMIT2), ...[contracts.positionManager, contracts.swapRouter].map((spender) => ({ to: PERMIT2, data: permit2ApproveData(address, spender, (1n << 160n) - 1n, until) }))])
-  : tokens.flatMap((address) => [contracts.positionManager, contracts.swapRouter].map((spender) => approve(address, spender)));
+const part = buys ? 60n : 99n; // (the price moved a little since `root` was read when something was bought before)
 const mint: RehearsalStep = {
   to: contracts.positionManager,
   data: key
-    ? depositData({ key, liquidity: (liquidity * 99n) / 100n, amount0Max: most0, amount1Max: most1, weth: v4!.weth, deadline, mint: { tickLower: lower, tickUpper: upper, owner: me } })
+    ? depositData({ key, liquidity: (liquidity * part) / 100n, amount0Max: most0, amount1Max: most1, weth: v4!.weth, deadline, mint: { tickLower: lower, tickUpper: upper, owner: me } })
     : adapter!.mintData({ token0: tokens[0], token1: tokens[1], key: poolKey, tickLower: lower, tickUpper: upper, amount0Desired: most0, amount1Desired: most1, amount0Min: 0n, amount1Min: 0n, recipient: me, deadline }),
 };
-const why = (results: readonly StepResult[] | undefined, steps: readonly RehearsalStep[]) => {
-  const at = results?.findIndex(({ ok }) => !ok) ?? -1;
-  return !results ? 'keine Antwort' : at < 0 ? undefined : `Schritt ${at + 1} von ${steps.length}: ${refusalWords(results[at]!.data) || results[at]!.data.slice(0, 74)}`;
-};
-const first = [...allow, mint];
+const first = [...allow, ...before, mint];
 const [opened] = await rehearse(provider, me, [first]);
 const failed = why(opened, first);
 if (failed) throw new Error(`Anlegen: ${failed}`);
@@ -110,14 +141,9 @@ const npm = new Interface([
   'function collect((uint256 tokenId, address recipient, uint128 amount0Max, uint128 amount1Max) params) payable returns (uint256, uint256)',
   'function burn(uint256 tokenId) payable',
 ]);
-const made = key ? (liquidity * 99n) / 100n : BigInt(`0x${opened!.at(-1)!.data.slice(66, 130)}`);
+const made = key ? (liquidity * part) / 100n : BigInt(`0x${opened!.at(-1)!.data.slice(66, 130)}`);
 const swapIn = most1 / 50n;
-const swap: RehearsalStep = {
-  to: contracts.swapRouter,
-  data: key
-    ? swapData({ key, zeroForOne: false, amountIn: swapIn, amountOutMinimum: 0n, weth: v4!.weth, deadline, hopPrice: v4!.hopPrice })
-    : adapter!.swapData({ tokenIn: tokens[1], tokenOut: tokens[0], key: poolKey, recipient: me, deadline, amountIn: swapIn, amountOutMinimum: 0n }),
-};
+const swap = swapping(1, swapIn);
 const out: RehearsalStep[] = key
   ? [
       { to: contracts.positionManager, data: withdrawData({ tokenId, liquidity: 0n, amount0Min: 0n, amount1Min: 0n, key, weth: v4!.weth, deadline }) },
@@ -133,7 +159,7 @@ const out: RehearsalStep[] = key
       { to: contracts.positionManager, data: npm.encodeFunctionData('collect', [[tokenId, me, MAX, MAX]]) },
       { to: contracts.positionManager, data: npm.encodeFunctionData('burn', [tokenId]) },
     ];
-const all = [look(0), look(1), ...first, look(0), look(1), swap, look(0), look(1), ...out, look(0), look(1)];
+const all = [...allow, ...before, look(0), look(1), mint, look(0), look(1), swap, look(0), look(1), ...out, look(0), look(1)];
 const [played] = await rehearse(provider, me, [all]);
 const broken = why(played, all);
 if (broken) throw new Error(`Ablauf: ${broken}`);

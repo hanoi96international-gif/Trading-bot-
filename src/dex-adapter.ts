@@ -293,7 +293,7 @@ export const HYBRA_ADAPTER: DexAdapter = {
   classicGauges: true,
   hybraGauges: true,
   quote: async (quoter, input, from) =>
-    quoteWithCode(rawCaller(quoter), input.pool, BigInt(input.tokenIn) < BigInt(input.tokenOut), input.amountIn, from),
+    ownQuote(quoter, input, from),
 };
 
 function uniMintParams(input: MintInput) {
@@ -368,6 +368,7 @@ function feeKeyedAdapter(
     swapData: router.data,
     swapStatic: router.staticCall,
     quote: async (quoter, input, from) => {
+      if (isOwnQuoter(quoter)) return ownQuote(quoter, input, from);
       const result = await quoter.quoteExactInputSingle.staticCall(
         { tokenIn: input.tokenIn, tokenOut: input.tokenOut, amountIn: input.amountIn, fee: input.key, sqrtPriceLimitX96: 0n },
         { from },
@@ -392,59 +393,39 @@ function pancakeSwapParams(input: SwapInput) {
   return { ...uniSwapParams(input), deadline: input.deadline };
 }
 
-const PANCAKE_V3_BASE = feeKeyedAdapter('pancake-v3', 'PancakeSwap V3', PANCAKE_FEE_TIERS, {
+/** The first SwapRouter of Uniswap V3, which PancakeSwap V3 and most copies kept: the deadline is one of the parameters. */
+const FIRST_ROUTER: Parameters<typeof feeKeyedAdapter>[3] = {
   abi: PANCAKE_ROUTER_ABI,
   data: (input) => pancakeRouter.encodeFunctionData('exactInputSingle', [pancakeSwapParams(input)]),
   staticCall: async (router, input, from) => (await router.exactInputSingle.staticCall(pancakeSwapParams(input), { from })) as bigint,
-});
+};
 
 export const PANCAKE_V3_ADAPTER: DexAdapter = {
-  ...PANCAKE_V3_BASE,
+  ...feeKeyedAdapter('pancake-v3', 'PancakeSwap V3', PANCAKE_FEE_TIERS, FIRST_ROUTER),
   masterChef: true,
   // the "gauge" of a pool is the MasterChef while its farm pays CAKE
   gaugeOf: chefGaugeOf,
-  // Robinhood Chain has no QuoterV2 of PancakeSwap: the app's own quoter (pancakeV3SwapCallback) inside eth_call
-  quote: async (quoter, input, from) =>
-    getAddress(String(quoter.target)) === SWAP_QUOTER_ADDRESS
-      ? quoteWithCode(rawCaller(quoter), input.pool, BigInt(input.tokenIn) < BigInt(input.tokenOut), input.amountIn, from)
-      : PANCAKE_V3_BASE.quote(quoter, input, from),
 };
 
-/** SushiSwap V3: Uniswap V3's fee tiers, the first SwapRouter (deadline in the parameters, like PancakeSwap's). */
-export const SUSHI_V3_ADAPTER: DexAdapter = feeKeyedAdapter('sushi-v3', 'SushiSwap V3', UNISWAP_FEE_TIERS, {
-  abi: PANCAKE_ROUTER_ABI,
-  data: (input) => pancakeRouter.encodeFunctionData('exactInputSingle', [pancakeSwapParams(input)]),
-  staticCall: async (router, input, from) => (await router.exactInputSingle.staticCall(pancakeSwapParams(input), { from })) as bigint,
-});
+/** SushiSwap V3: Uniswap V3's fee tiers. */
+export const SUSHI_V3_ADAPTER: DexAdapter = feeKeyedAdapter('sushi-v3', 'SushiSwap V3', UNISWAP_FEE_TIERS, FIRST_ROUTER);
 
-/** Fluxion (Mantle): SushiSwap's kind of Uniswap V3 copy (first SwapRouter), fee tiers 0.05/0.3/1 % only. */
+/** Fluxion (Mantle): fee tiers 0.05/0.3/1 % only. */
 export const FLUXION_FEE_TIERS: readonly number[] = [500, 3000, 10000];
-export const FLUXION_ADAPTER: DexAdapter = feeKeyedAdapter('fluxion', 'Fluxion', FLUXION_FEE_TIERS, {
-  abi: PANCAKE_ROUTER_ABI,
-  data: (input) => pancakeRouter.encodeFunctionData('exactInputSingle', [pancakeSwapParams(input)]),
-  staticCall: async (router, input, from) => (await router.exactInputSingle.staticCall(pancakeSwapParams(input), { from })) as bigint,
-});
+export const FLUXION_ADAPTER: DexAdapter = feeKeyedAdapter('fluxion', 'Fluxion', FLUXION_FEE_TIERS, FIRST_ROUTER);
 
-/**
- * Project X and HyperSwap V3 (HyperEVM): copies of Uniswap V3 with the first SwapRouter (deadline in the parameters)
- * and no quoter on the chain: the quote runs the code of src/swap-quoter.ts at an empty address inside eth_call.
- */
-function hyperEvmV3Adapter(id: DexId, name: string, tiers: readonly number[]): DexAdapter {
-  return {
-    ...feeKeyedAdapter(id, name, tiers, {
-      abi: PANCAKE_ROUTER_ABI,
-      data: (input) => pancakeRouter.encodeFunctionData('exactInputSingle', [pancakeSwapParams(input)]),
-      staticCall: async (router, input, from) => (await router.exactInputSingle.staticCall(pancakeSwapParams(input), { from })) as bigint,
-    }),
-    quote: async (quoter, input, from) =>
-      quoteWithCode(rawCaller(quoter), input.pool, BigInt(input.tokenIn) < BigInt(input.tokenOut), input.amountIn, from),
-  };
-}
+/** CommunityV3 (Ethereum): 25 fee tiers from 0.01 to 5 % (asked of the factory 31.12.2026). */
+export const COMMUNITY_V3_FEE_TIERS: readonly number[] = [100, 500, ...Array.from({ length: 20 }, (_, index) => (index + 1) * 1_000), 30_000, 40_000, 50_000];
+export const COMMUNITY_V3_ADAPTER: DexAdapter = {
+  ...feeKeyedAdapter('community-v3', 'CommunityV3', COMMUNITY_V3_FEE_TIERS, FIRST_ROUTER),
+  // nobody can add or change a tier any more (the factory has no owner): not asked for each time
+  keys: async () => [...COMMUNITY_V3_FEE_TIERS],
+};
 
-/** Project X has a fifth fee tier of 2 % (tick spacing 400). */
+/** Project X and HyperSwap V3 (HyperEVM): no quoter on the chain. Project X has a fifth fee tier of 2 % (tick spacing 400). */
 export const PROJECT_X_FEE_TIERS: readonly number[] = [100, 500, 3000, 10000, 20000];
-export const PROJECT_X_ADAPTER: DexAdapter = hyperEvmV3Adapter('project-x', 'Project X', PROJECT_X_FEE_TIERS);
-export const HYPERSWAP_V3_ADAPTER: DexAdapter = hyperEvmV3Adapter('hyperswap-v3', 'HyperSwap V3', UNISWAP_FEE_TIERS);
+export const PROJECT_X_ADAPTER: DexAdapter = feeKeyedAdapter('project-x', 'Project X', PROJECT_X_FEE_TIERS, FIRST_ROUTER);
+export const HYPERSWAP_V3_ADAPTER: DexAdapter = feeKeyedAdapter('hyperswap-v3', 'HyperSwap V3', UNISWAP_FEE_TIERS, FIRST_ROUTER);
 
 const algebraNpm = lazyInterface(ALGEBRA_POSITION_MANAGER_ABI);
 const algebraRouter = lazyInterface(ALGEBRA_ROUTER_ABI);
@@ -633,6 +614,15 @@ function rawCaller(contract: Contract): RawCaller {
   return caller as RawCaller;
 }
 
+/** The chain has no quoter of the DEX: the app's own (src/swap-quoter.ts) runs at an empty address inside eth_call. */
+function isOwnQuoter(quoter: Contract): boolean {
+  return getAddress(String(quoter.target)) === SWAP_QUOTER_ADDRESS;
+}
+
+function ownQuote(quoter: Contract, input: QuoteInput, from: string): Promise<{ amountOut: bigint; sqrtPriceX96After: bigint }> {
+  return quoteWithCode(rawCaller(quoter), input.pool, BigInt(input.tokenIn) < BigInt(input.tokenOut), input.amountIn, from);
+}
+
 /**
  * Ramses V3 (ramses.xyz): Pharaoh's code. On Robinhood Chain without rewards (its voter is 0) and without a quoter on
  * the chain: the quote runs the code of src/swap-quoter.ts at an empty address inside eth_call. On HyperEVM with a
@@ -655,8 +645,8 @@ export const RAMSES_V3_ADAPTER: DexAdapter = {
     },
   },
   quote: async (quoter, input, from) =>
-    getAddress(String(quoter.target)) === SWAP_QUOTER_ADDRESS
-      ? quoteWithCode(rawCaller(quoter), input.pool, BigInt(input.tokenIn) < BigInt(input.tokenOut), input.amountIn, from)
+    isOwnQuoter(quoter)
+      ? ownQuote(quoter, input, from)
       : PHARAOH_V3_ADAPTER.quote(quoter, input, from),
 };
 
@@ -837,8 +827,8 @@ const KITTEN_BASE: DexAdapter = {
 export const KITTENSWAP_ADAPTER: DexAdapter = {
   ...KITTEN_BASE,
   quote: async (quoter, input, from) =>
-    getAddress(String(quoter.target)) === SWAP_QUOTER_ADDRESS
-      ? quoteWithCode(rawCaller(quoter), input.pool, BigInt(input.tokenIn) < BigInt(input.tokenOut), input.amountIn, from)
+    isOwnQuoter(quoter)
+      ? ownQuote(quoter, input, from)
       : KITTEN_BASE.quote(quoter, input, from),
 };
 
@@ -859,8 +849,8 @@ const SUPERNOVA_BASE = algebraIntegralAdapter('supernova-cl', 'Supernova', { dep
 export const SUPERNOVA_ADAPTER: DexAdapter = {
   ...SUPERNOVA_BASE,
   quote: async (quoter, input, from) =>
-    getAddress(String(quoter.target)) === SWAP_QUOTER_ADDRESS
-      ? quoteWithCode(rawCaller(quoter), input.pool, BigInt(input.tokenIn) < BigInt(input.tokenOut), input.amountIn, from)
+    isOwnQuoter(quoter)
+      ? ownQuote(quoter, input, from)
       : SUPERNOVA_BASE.quote(quoter, input, from),
 };
 
@@ -892,8 +882,8 @@ const ALANDALE_BASE: DexAdapter = { ...algebraAdapter('alandale', 'Alandale'), p
 export const ALANDALE_ADAPTER: DexAdapter = {
   ...ALANDALE_BASE,
   quote: async (quoter, input, from) =>
-    getAddress(String(quoter.target)) === SWAP_QUOTER_ADDRESS
-      ? quoteWithCode(rawCaller(quoter), input.pool, BigInt(input.tokenIn) < BigInt(input.tokenOut), input.amountIn, from)
+    isOwnQuoter(quoter)
+      ? ownQuote(quoter, input, from)
       : ALANDALE_BASE.quote(quoter, input, from),
 };
 
@@ -947,6 +937,8 @@ export function dexAdapter(id: DexId | undefined): DexAdapter {
       return SUSHI_V3_ADAPTER;
     case 'fluxion':
       return FLUXION_ADAPTER;
+    case 'community-v3':
+      return COMMUNITY_V3_ADAPTER;
     case 'project-x':
       return PROJECT_X_ADAPTER;
     case 'hyperswap-v3':
