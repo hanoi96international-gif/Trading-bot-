@@ -144,7 +144,19 @@ export async function newTokens({ screener, gecko, node, each, say }: Asking, tu
     }
   };
   const calls = [...byChain].flatMap(([chainId, tokens]) => chunks(tokens, 30).map((part) => ({ chainId, part })));
-  let silent = 0;
+  const missed: { what: string; again: () => Promise<string | undefined> }[] = [];
+  /** One question; `use` says whether that was an answer. What stays without one is asked again at the end. */
+  const question = async (what: string, get: () => Promise<any>, use: (answer: any) => boolean) => {
+    const again = async () => {
+      try {
+        return use(await get()) ? undefined : 'keine brauchbare Antwort';
+      } catch (error) {
+        return String((error as Error).message ?? error).replace(/: https?:.*$/s, '');
+      }
+    };
+    const why = await again();
+    if (why) missed.push({ what, again });
+  };
   const keep = (token: LearnedToken, usd: number, symbol?: string) => {
     const key = `${token.chainId}:${token.address}`;
     const before = traded.get(key);
@@ -152,26 +164,38 @@ export async function newTokens({ screener, gecko, node, each, say }: Asking, tu
   };
   await each(calls.filter(({ chainId }) => chainId === RWA_SOLANA || DEXSCREENER_CHAINS[chainId]), 8, async ({ chainId, part }) => {
     const addresses = part.map((token) => token.address);
-    const pairs = await screener(`${DEXSCREENER_API}/tokens/v1/${chainId === RWA_SOLANA ? 'solana' : DEXSCREENER_CHAINS[chainId]}/${addresses.join(',')}`).catch(() => undefined);
-    if (!Array.isArray(pairs)) silent++;
-    read(chainId, pairs, part);
+    const url = `${DEXSCREENER_API}/tokens/v1/${chainId === RWA_SOLANA ? 'solana' : DEXSCREENER_CHAINS[chainId]}/${addresses.join(',')}`;
+    await question(`DexScreener, ${part.length} Token auf ${chainId}`, () => screener(url), (pairs) => {
+      read(chainId, pairs, part);
+      return Array.isArray(pairs);
+    });
   });
   // (that answer names one pool of a token, not always the best)
   const again = [...unsure].filter(([key]) => !counting.has(key)).map(([, token]) => token);
   await each(again, 8, async (token) => {
-    const pairs = await screener(`${DEXSCREENER_API}/token-pairs/v1/${token.chainId === RWA_SOLANA ? 'solana' : DEXSCREENER_CHAINS[token.chainId]}/${token.address}`).catch(() => undefined);
-    if (!Array.isArray(pairs)) silent++;
-    read(token.chainId, pairs, [token]);
+    const url = `${DEXSCREENER_API}/token-pairs/v1/${token.chainId === RWA_SOLANA ? 'solana' : DEXSCREENER_CHAINS[token.chainId]}/${token.address}`;
+    await question(`DexScreener, ${token.symbol} auf ${token.chainId}`, () => screener(url), (pairs) => {
+      read(token.chainId, pairs, [token]);
+      return Array.isArray(pairs);
+    });
   });
   // (DexScreener does not know X Layer)
   for (const { part } of calls.filter((call) => call.chainId === '196')) {
-    const raw = await gecko(`${GECKO_API}/networks/x-layer/tokens/multi/${part.map((token) => token.address).join(',')}`).catch(() => undefined);
-    if (!raw) silent++;
-    for (const { attributes } of raw?.data ?? []) {
-      const token = part.find(({ address }) => address === String(attributes?.address ?? '').toLowerCase());
-      if (token) keep(token, Number(attributes.total_reserve_in_usd) || 0, String(attributes.symbol ?? ''));
-    }
+    const url = `${GECKO_API}/networks/x-layer/tokens/multi/${part.map((token) => token.address).join(',')}`;
+    await question(`GeckoTerminal, ${part.length} Token auf 196 ab ${part[0]!.symbol}`, () => gecko(url), (raw) => {
+      for (const { attributes } of raw?.data ?? []) {
+        const token = part.find(({ address }) => address === String(attributes?.address ?? '').toLowerCase());
+        if (token) keep(token, Number(attributes.total_reserve_in_usd) || 0, String(attributes.symbol ?? ''));
+      }
+      return Array.isArray(raw?.data);
+    });
   }
-  say(`Neue Token: ${list.length} Coins bei CoinGecko, ${candidates.size} Verträge der Emittenten nicht in den Listen, ${traded.size} davon gehandelt, ${again.filter((token) => !counting.has(`${token.chainId}:${token.address}`)).length} nur gegen fremde Token; ${calls.length + again.length} Abfragen, ${silent} ohne Antwort`);
+  // a limit is over by now
+  const silent: string[] = [];
+  for (const { what, again: retry } of missed) {
+    const why = await retry();
+    if (why) silent.push(`${what} (${why})`);
+  }
+  say(`Neue Token: ${list.length} Coins bei CoinGecko, ${candidates.size} Verträge der Emittenten nicht in den Listen, ${traded.size} davon gehandelt, ${again.filter((token) => !counting.has(`${token.chainId}:${token.address}`)).length} nur gegen fremde Token; ${calls.length + again.length} Abfragen, ${missed.length} noch einmal gefragt, ${silent.length} ohne Antwort${silent.length ? `: ${silent.join('; ')}` : ''}`);
   return [...traded.values()];
 }

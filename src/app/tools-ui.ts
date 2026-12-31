@@ -479,6 +479,9 @@ export class ToolsView {
 
   // ---------------------------------------------------------------- the history as a table
 
+  /** The year the user chose for the table ('': everything). */
+  private tableYear?: string;
+
   /** Card of the tab "Verlauf". */
   tableCard(): HTMLElement | null {
     if (!this.hooks.platform.saveFile) return null;
@@ -486,7 +489,12 @@ export class ToolsView {
     const months = ledger.months();
     const years = [...new Set(months.map((month) => month.slice(0, 4)))].reverse();
     const span = h('select', { 'aria-label': 'Zeitraum der Tabelle' }, h('option', { value: '' }, 'Alles'), ...years.map((year) => h('option', { value: year }, year)));
-    if (years[0]) span.value = years[0];
+    // the page is drawn anew while it is open (a new line in the log): the choice stays
+    const chosen = this.tableYear !== undefined && ['', ...years].includes(this.tableYear) ? this.tableYear : years[0];
+    if (chosen !== undefined) span.value = chosen;
+    span.addEventListener('change', () => {
+      this.tableYear = span.value;
+    });
     const save = h('button', { type: 'button', class: 'secondary', disabled: !months.length }, 'Als Tabelle speichern');
     save.addEventListener('click', () => {
       const year = Number(span.value);

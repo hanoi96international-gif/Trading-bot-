@@ -80,12 +80,22 @@ const tokens = {
  * trader's interface: prepare, and swap that reports the signed transaction and what it brings before it goes out).
  */
 function poolTrader(wallet: () => SolanaWallet, owner: SolanaKeypair, poolAddress: string, dex: 'orca' | 'raydium') {
+  /** The pool a swap goes through: the bot's own, for SOL (the fees) one of the sold token with SOL. */
+  const wayOf = (holding: SolanaHolding, out: string) => {
+    const [sell, buy] = [holding.mint, out].map((mint) => (mint === NATIVE_SOL ? WSOL_MINT : mint)) as [string, string];
+    const own = readPool(poolAddress, dex);
+    const inOwn = [sell, buy].every((mint) => mint === own.mintA || mint === own.mintB);
+    const via = inOwn ? { address: poolAddress, dex } : sell === USDC_MINT ? TEST_POOLS.solUsdc : TEST_POOLS.solQqqx;
+    const pool = readPool(via.address, via.dex);
+    assert.ok([sell, buy].every((mint) => mint === pool.mintA || mint === pool.mintB), 'ein Pool für den Tausch');
+    return { sell, buy, pool };
+  };
   return {
-    // the exit compares the offer with the market price: here the price of the pool is the market
+    // the bot compares every offer with the market price: here the price of the pool the swap goes through is the market
     prepare: async (holding: SolanaHolding, out: string, amount: bigint) => {
-      const pool = readPool(poolAddress, dex);
+      const { sell, pool } = wayOf(holding, out);
       const price = (Number(pool.sqrtPrice) / 2 ** 64) ** 2;
-      const outAmount = BigInt(Math.floor((holding.mint === pool.mintA || (holding.mint === NATIVE_SOL && pool.mintA === WSOL_MINT) ? Number(amount) * price : Number(amount) / price) * 0.997));
+      const outAmount = BigInt(Math.floor((sell === pool.mintA ? Number(amount) * price : Number(amount) / price) * 0.997));
       return { holding, out, amount, quotes: [{ outAmount }] } as unknown as SolanaSwapPlan;
     },
     swap: async (
@@ -94,14 +104,7 @@ function poolTrader(wallet: () => SolanaWallet, owner: SolanaKeypair, poolAddres
       onSigned?: (sent: { signature: string; lastValidBlockHeight: number; received: bigint }) => void,
     ) => {
       const { holding, out, amount } = plan as unknown as { holding: SolanaHolding; out: string; amount: bigint };
-      const sell = holding.mint === NATIVE_SOL ? WSOL_MINT : holding.mint;
-      const buy = out === NATIVE_SOL ? WSOL_MINT : out;
-      // SOL for the fees: over a pool of the sold token with SOL
-      const own = readPool(poolAddress, dex);
-      const inOwn = [sell, buy].every((mint) => mint === own.mintA || mint === own.mintB);
-      const via = inOwn ? { address: poolAddress, dex } : sell === USDC_MINT ? TEST_POOLS.solUsdc : TEST_POOLS.solQqqx;
-      const pool = readPool(via.address, via.dex);
-      assert.ok([sell, buy].every((mint) => mint === pool.mintA || mint === pool.mintB), 'ein Pool für den Tausch');
+      const { sell, buy, pool } = wayOf(holding, out);
       const programA = chain.get(pool.mintA)!.owner;
       const programB = chain.get(pool.mintB)!.owner;
       const address = owner.address;

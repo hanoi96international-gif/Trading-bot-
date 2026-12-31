@@ -14,7 +14,7 @@ import type { AppPlatform } from '../src/app/device.ts';
 import { classify } from '../src/pools.ts';
 import { RWA_SOLANA, RWA_TOKENS, onlyLearned, rwaTokenAt, rwaTokenOnSolana } from '../src/rwa.ts';
 import { solanaStock, stockTokenAt, stockTokens } from '../src/stock-tokens.ts';
-import { assetOf } from '../scripts/neue-token.ts';
+import { assetOf, newTokens } from '../scripts/neue-token.ts';
 import { issuerOfCoin, shortName } from '../scripts/rwa-namen.mjs';
 
 const STOCK = `0x${'a1'.repeat(20)}`;
@@ -193,4 +193,49 @@ test('ein fremder Token mit bekanntem Namen fällt auf, ein echter nicht (30.12.
   assert.deepEqual(strangers('8453', [WETH_BASE, '0x2150ffa1b3a5c9c9fa6ff6ef1c7b68dd8d67716b'], ['WETH', 'XRP']), [1]);
   assert.deepEqual(strangers('56', ['0xbf5140a22578168fd562dccf235e5d43a02ce9b1', '0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c'], ['UNI', 'WBNB']), []);
   assert.deepEqual(strangers('137', ['0x553d3d295e0f695b9228246232edf400ed3560b5', '0x7ceb23fd6bc0add59e62ac25578270cff1b9f619'], ['PAXG', 'WETH']), []);
+});
+
+test('Verzeichnis, neue Token: Was ein Dienst nicht beantwortet, fragt er am Ende noch einmal; was dann fehlt, steht mit Grund im Protokoll', async (t) => {
+  const [one, two] = [`0x${'c1'.repeat(20)}`, `0x${'c2'.repeat(20)}`];
+  const list = [
+    ...Array.from({ length: 5_001 }, (_, at) => ({ id: `coin-${at}`, symbol: 'x', name: 'Coin', platforms: {} })),
+    { id: 'one-xstock', symbol: 'onex', name: 'One xStock', platforms: { 'x-layer': one } },
+    { id: 'two-xstock', symbol: 'twox', name: 'Two xStock', platforms: { base: two } },
+  ];
+  t.mock.method(globalThis, 'fetch', async (url: unknown) => (String(url).includes('coins/list') ? Response.json(list) : Response.json({ error: { message: 'no' } }, { status: 400 })));
+  // (the other lists wait between their tries)
+  t.mock.method(globalThis, 'setTimeout', ((work: () => void) => setImmediate(work)) as never);
+  const run = async (geckoFails: number, screenerFails: number) => {
+    const said: string[] = [];
+    const asked = { gecko: 0, screener: 0 };
+    const tokens = await newTokens(
+      {
+        gecko: async (url) => {
+          if (asked.gecko++ < geckoFails) throw new Error(`HTTP 429: ${url}`);
+          return { data: [{ attributes: { address: one, symbol: 'ONEx', total_reserve_in_usd: '5000' } }] };
+        },
+        screener: async (url) => {
+          if (!url.includes('/tokens/v1/')) return { pairs: [] };
+          return asked.screener++ < screenerFails ? undefined : [];
+        },
+        node: () => ({ call: async () => Promise.reject(new Error('no node')) }) as never,
+        each: async (entries, _atOnce, work) => {
+          for (const entry of entries) await work(entry);
+        },
+        say: (...text) => void said.push(text.join(' ')),
+      },
+      0,
+    );
+    return { tokens: tokens.map(({ chainId, address, liquidityUsd }) => [chainId, address, liquidityUsd]), said: said.join('\n'), asked };
+  };
+  const found = [['196', one, 5000]];
+  const calm = await run(0, 0);
+  assert.deepEqual([calm.tokens, calm.asked], [found, { gecko: 1, screener: 1 }]);
+  assert.match(calm.said, /, 0 noch einmal gefragt, 0 ohne Antwort$/);
+  const again = await run(1, 1);
+  assert.deepEqual([again.tokens, again.asked], [found, { gecko: 2, screener: 2 }]);
+  assert.match(again.said, /, 2 noch einmal gefragt, 0 ohne Antwort$/);
+  const silent = await run(9, 9);
+  assert.deepEqual(silent.tokens, []);
+  assert.match(silent.said, /, 2 noch einmal gefragt, 2 ohne Antwort: DexScreener, 1 Token auf 8453 \(keine brauchbare Antwort\); GeckoTerminal, 1 Token auf 196 ab ONEX \(HTTP 429\)$/);
 });

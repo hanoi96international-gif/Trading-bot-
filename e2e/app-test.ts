@@ -7959,11 +7959,19 @@ console.log('\n=== Tagesbericht, Wächter, Freigaben, Tabelle, Sicherung ===');
     if (entry.chainId === '8453') assert.equal(await provider.getTransactionReceipt(entry.hash), null, `nicht gelesen, obwohl die Chain sie kennt: ${JSON.stringify(entry)}`);
   }
   await gotoTab('Verlauf');
+  const span = page.locator('.ledger-card').getByLabel('Zeitraum der Tabelle');
+  assert.match(await span.inputValue(), /^\d{4}$/, 'zuerst das laufende Jahr');
+  // everything: this run may have begun last year (31.12.2026, 23:50)
+  await span.selectOption('');
+  // the page drawn anew keeps the choice (until 2.3.2 it jumped back to this year)
+  await gotoTab('Positionen');
+  await gotoTab('Verlauf');
+  assert.equal(await span.inputValue(), '', 'die Wahl bleibt');
   await page.locator('.ledger-card').getByRole('button', { name: 'Als Tabelle speichern' }).click();
   const savedFile = async () => JSON.parse((await page.evaluate(() => localStorage.getItem('__saved'))) ?? '{}') as { name?: string; mime?: string; text?: string };
   await until('Tabelle gespeichert', async () => (await savedFile()).mime === 'text/csv', 20);
   const table = await savedFile();
-  assert.match(table.name!, /^Conan-Money-Verlauf-\d{4}\.csv$/);
+  assert.match(table.name!, /^Conan-Money-Verlauf-alles\.csv$/);
   const lines = table.text!.replace(/^\ufeff/, '').trimEnd().split('\r\n');
   assert.ok(lines[0]!.startsWith('Datum;Uhrzeit;Chain;Art;Vorgang;Token;Menge;Kurs USD;Wert USD'), lines[0]);
   assert.ok(lines.length > 60, `${lines.length} Zeilen`);
