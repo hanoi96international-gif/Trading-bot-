@@ -113,5 +113,55 @@
   "keine Brücken gefunden",
   "  if (!bridges.size || !contracts.size) throw",
   "  if (bridges.size < 0) throw"
+ ],
+ [
+  "der billigste Pool statt der Mitte",
+  "(sum += from) >= all / 2",
+  "(sum += from) > 0"
+ ],
+ [
+  "das Geld aller Pools zusammen",
+  "usd: middle.usd, from: all",
+  "usd: middle.usd, from: middle.from"
+ ],
+ [
+  "Pools ohne Kurs oder ohne Geld",
+  "pools.filter(({ usd, from }) => usd > 0 && from > 0)",
+  "[...pools]"
+ ],
+ [
+  "ohne Beleg keiner",
+  "return proof ? 'dollar' : 'unproven';",
+  "return 'dollar';"
+ ],
+ [
+  "der Kurs spricht dagegen",
+  "  if (off === 'below') return 'broken';\n",
+  ""
+ ],
+ [
+  "verzinst nach der Liste",
+  "if (grows || off === 'above')",
+  "if (off === 'above')"
+ ],
+ [
+  "verzinst nach dem Kurs",
+  "if (grows || off === 'above')",
+  "if (grows)"
+ ],
+ [
+  "zu viele auf einmal",
+  "lost > dollars / 10",
+  "lost > dollars / 5"
+ ],
+ [
+  "zu wenige auf einmal",
+  "lost > dollars / 10",
+  "lost > dollars / 40"
+ ],
+ [
+  "verzinst schlägt den Verlust",
+  "  if (off === 'below') return 'broken';\n  if (grows || off === 'above') return 'grows';\n",
+  "  if (grows || off === 'above') return 'grows';\n  if (off === 'below') return 'broken';\n"
  ]
 ]

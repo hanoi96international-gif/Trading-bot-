@@ -1,0 +1,47 @@
+[
+ [
+  "V4 wird nicht gefragt, ob Geld da ist",
+  "        if (!pool.key || !pool.quoter) return true;\n",
+  "        return true;\n"
+ ],
+ [
+  "falsche Seite des Pools",
+  "zeroForOne: getAddress(quote) !== getAddress(pool.token0)",
+  "zeroForOne: getAddress(quote) === getAddress(pool.token0)"
+ ],
+ [
+  "Menge ohne den Kurs des anderen Token",
+  "(MONEY_USD / unit) * 10 ** coin.decimals",
+  "MONEY_USD * 10 ** coin.decimals"
+ ],
+ [
+  "stummer Quoter gilt als leer",
+  "            if (contractSaysNo(error)) return false;\n            throw error;\n",
+  "            void contractSaysNo(error);\n            return false;\n"
+ ],
+ [
+  "Absage gilt als Störung",
+  "            if (contractSaysNo(error)) return false;\n",
+  "            void contractSaysNo;\n"
+ ],
+ [
+  "der leere Pool bleibt der tiefste",
+  "[...pools.filter((found) => !this.isHollow(found)), ...mine",
+  "[...pools.filter((found) => 'v4' in found || !this.isHollow(found)), ...mine"
+ ],
+ [
+  "Kurs aus V4 ohne seinen Pool",
+  "      from: { pool: best.pool, quote: other.address, unit: 1 },\n",
+  "      ...('v4' in best.pool ? {} : { from: { pool: best.pool, quote: other.address, unit: 1 } }),\n"
+ ],
+ [
+  "Arc: die Münze der Chain gilt als WETH",
+  "const weth = this.gasIsToken ? undefined : (source.v4.weth ?? this.weth);",
+  "const weth = source.v4.weth ?? this.weth;"
+ ],
+ [
+  "anderswo zählt ETH nicht mehr als WETH",
+  "const weth = this.gasIsToken ? undefined : (source.v4.weth ?? this.weth);",
+  "const weth = undefined as string | undefined;"
+ ]
+]

@@ -1,7 +1,7 @@
 // The tokenized funds, stocks, metals and commodities of the app by the addresses of their tokens: which tokens of a pool
 // are one, and which a search in the pool finder means ("S&P 500" finds the pools of SPYx, SPYon, IVVon …).
 import { CHAINS } from './chains.ts';
-import { currencyAt, currencyNamed, currencyWords, isBrokenDollar, isNoDollar } from './currencies.ts';
+import { currencyAt, currencyNamed, currencyWords, isBrokenDollar, isDoubtfulDollar, isNoDollar } from './currencies.ts';
 import { onLearned } from './learned-tokens.ts';
 import { isDollarToken } from './pegs.ts';
 import { isStableSymbol, knownTokens, listedDollar } from './prices.ts';
@@ -57,6 +57,13 @@ export function trustedToken(chainId: string, token: string): boolean {
   return /^0x0{40}$/.test(address) || mainCoins(chainId).has(address) || listedToken(chainId, address) !== undefined || currencyAt(chainId, address) !== undefined || fundAddresses().has(`${chainId}:${address}`);
 }
 
+/**
+ * Does what a pool holds of this token count as money? That of every token the app knows, but not of a coin that calls
+ * itself a dollar and is none: its own pools name any price for it. On 31.12.2026 51 million "Lydia USAD" lay against 320
+ * USDT on Base and 50 million USDX against eight cents on BNB Chain, and both led the list of the largest pools.
+ */
+export const isMoney = (chainId: string, token: string): boolean => trustedToken(chainId, token) && !isDoubtfulDollar(chainId, token);
+
 /** What the app's own lists call the token at this address (a pool only the chain knows comes without names). */
 export const symbolAt = (chainId: string, token: string): string | undefined =>
   listedToken(chainId, token)?.symbol ?? fundAddresses().get(`${chainId}:${token.toLowerCase()}`)?.symbol;
@@ -98,8 +105,19 @@ export function isStranger(chainId: string | undefined, address: string | undefi
  * nobody told, the name counts. None that lost its dollar, and no coin of another currency.
  */
 export function isDollarAt(chainId: string | undefined, address: string | undefined, symbol: string): boolean {
-  if (currencyAt(chainId, address) || isNoDollar(address) || isBrokenDollar(chainId, address)) return false;
+  if (currencyAt(chainId, address) || isNoDollar(address) || isDoubtfulDollar(chainId, address)) return false;
   return listedDollar(chainId, address) ?? isDollarToken(symbol);
+}
+
+/**
+ * Whether the stablecoin watch looks at a coin. 'sure': the app's lists call it a dollar, or say that it lost it (the first
+ * to warn about). 'named': no list has it, or nobody answers for it, and only its name says so: it counts from when it was
+ * seen at a dollar, or a coin that is a joke about the dollar would raise an alarm.
+ */
+export function watchedDollar(chainId: string | undefined, address: string, symbol: string): 'sure' | 'named' | undefined {
+  if (isDollarAt(chainId, address, symbol) || isBrokenDollar(chainId, address)) return 'sure';
+  if (!isDollarToken(symbol) && !isDoubtfulDollar(chainId, address)) return undefined;
+  return isNoDollar(address) || currencyAt(chainId, address) || isStranger(chainId, address, symbol) ? undefined : 'named';
 }
 
 /**

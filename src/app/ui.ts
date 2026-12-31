@@ -97,7 +97,7 @@ import { type BotPosition, BotsView } from './bots-ui.ts';
 import { type GuardBot, type SwitchBot, botSummary } from '../bots.ts';
 import { signed } from '../signed.ts';
 import { readable, reasonOf } from '../readable.ts';
-import { currencyAt, currencyLabel, isBrokenDollar, isNoDollar } from '../currencies.ts';
+import { currencyAt, currencyLabel } from '../currencies.ts';
 import { euroShown, fromShown, showEuros, shownSign } from '../currency.ts';
 import { amountHint, typedAmount, typedValue } from '../numbers.ts';
 import { isSolanaAddress } from '../solana/base.ts';
@@ -192,7 +192,7 @@ import type { PoolLookup } from './pool-lookup.ts';
 import type { PoolListing } from './pool-listing.ts';
 import type { UnmanagedPool } from '../pool-directory.ts';
 import { unmanagedBox } from './unmanaged-ui.ts';
-import { famousName, isDollarAt, isStranger, movesAsNamed, poolWords, strangers, trustedToken } from '../fund-tokens.ts';
+import { famousName, isDollarAt, isStranger, movesAsNamed, poolWords, strangers, trustedToken, watchedDollar } from '../fund-tokens.ts';
 import { RangeReader, depthReadable } from './range-reader.ts';
 import { LIVE_FRESH_MS, LIVE_SOLANA, LiveTradingReader } from './live-trading.ts';
 import type { CatalogPools } from './catalog-pools.ts';
@@ -7039,16 +7039,16 @@ export class AppUi {
   /** Every dollar token of the wallet with where it lies: positions on all chains, vaults and free balances. */
   private dollarHoldings(): PegHolding[] {
     const found = new Map<string, PegHolding>();
-    // the app's lists call it a dollar (one that lost it already is the first to warn about); on Solana, where they are
-    // short, and for a coin no list has, its name has to do: the watch waits then until it was seen at a dollar
-    const sure = (chainId: string, address: string, symbol: string) =>
-      chainId === SOLANA_CHAIN_ID ? SOLANA_DOLLARS.has(address) : this.isDollar(chainId, address, symbol) || isBrokenDollar(chainId, address);
+    // (on Solana the app's lists are short: the name of a coin has to do there, and the watch waits until it was seen at a dollar)
     const watched = (chainId: string, address: string, symbol: string) =>
-      sure(chainId, address, symbol) || (isDollarToken(symbol) && !isNoDollar(address) && !currencyAt(chainId, address) && !this.imitates(chainId, address, symbol));
+      chainId !== SOLANA_CHAIN_ID ? watchedDollar(this.hooks.contracts.wrappedGas === undefined ? chainId : undefined, address, symbol)
+      : SOLANA_DOLLARS.has(address) ? 'sure'
+      : isDollarToken(symbol) && !currencyAt(chainId, address) ? 'named'
+      : undefined;
     const at = (chainId: string, address: string, symbol: string): PegHolding => {
       const key = `${chainId}:${chainId === SOLANA_CHAIN_ID ? address : address.toLowerCase()}`;
       let holding = found.get(key);
-      if (!holding) found.set(key, (holding = { chainId, chainName: chainId === SOLANA_CHAIN_ID ? 'Solana' : chainLabel(chainId), address, symbol, ...(sure(chainId, address, symbol) ? {} : { named: true as const }), places: [], positions: [] }));
+      if (!holding) found.set(key, (holding = { chainId, chainName: chainId === SOLANA_CHAIN_ID ? 'Solana' : chainLabel(chainId), address, symbol, ...(watched(chainId, address, symbol) === 'sure' ? {} : { named: true as const }), places: [], positions: [] }));
       return holding;
     };
     const add = (chainId: string, tokens: readonly { address: string; symbol: string }[], position: Omit<PegPosition, 'other'>) => {

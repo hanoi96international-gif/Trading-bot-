@@ -9,6 +9,7 @@ import type { PostRpcProvider } from '../../src/app/platform.ts';
 import { contractSaysNo } from '../../src/apr.ts';
 import { dexAdapter, factoryOf, isV3Style } from '../../src/dex-adapter.ts';
 import { DEX_IDS, type DexId, dexContracts } from '../../src/dexes.ts';
+import { isMoney } from '../../src/fund-tokens.ts';
 import { MULTICALL3, aggregate3Data, decodeAggregate3 } from '../../src/multicall.ts';
 import { everyToken } from '../../src/pool-factories.ts';
 import { LEAST_POOL_USD } from '../../src/pool-numbers.ts';
@@ -48,10 +49,12 @@ export interface ScannedPool {
   liquidity?: bigint;
 }
 
-/** A token whose money counts: its price in dollars where one is known, and its decimals. */
+/** A token the app knows: its price in dollars where one is known, and its decimals. */
 export interface Coin {
   usd?: number;
   decimals: number;
+  /** A coin that calls itself a dollar and is none: what a pool holds of it does not count as known money (isMoney). */
+  hollow?: boolean;
 }
 
 export interface ScanResult {
@@ -100,7 +103,7 @@ export async function coinsOn(
     const listed = listedToken(chainId, token)?.decimals;
     const decimals = listed ?? Number(await new Contract(token, ['function decimals() view returns (uint8)'], provider).decimals!().catch(() => 18));
     const usd = market.get(token) ?? (await usdOf(chainId, token).catch(() => undefined)) ?? par(token);
-    coins.set(token, { decimals, ...(usd ? { usd } : {}) });
+    coins.set(token, { decimals, ...(usd ? { usd } : {}), ...(isMoney(chainId, token) ? {} : { hollow: true }) });
   });
   const wrapped = coins.get(knownWeth(chainId)?.toLowerCase() ?? '');
   if (wrapped) coins.set(NATIVE, wrapped);
@@ -114,7 +117,7 @@ export async function coinsOn(
 export function knownWorth(pool: ScannedPool, coins: ReadonlyMap<string, Coin>): number {
   const sides = pool.tokens.map((token, at) => {
     const coin = coins.get(token);
-    if (!coin?.usd) return undefined;
+    if (!coin?.usd || coin.hollow) return undefined;
     let amount: number;
     if (pool.held) amount = Number(pool.held[at]);
     else {
@@ -226,8 +229,8 @@ export async function slotsOn(chainId: string, provider: Pick<PostRpcProvider, '
 /** The table of the tokens whose money counts, as the contract reads it. */
 function tableOf(coins: ReadonlyMap<string, Coin>, leastUsd: number, native: boolean): string {
   const rows: bigint[] = [];
-  for (const [token, { usd, decimals }] of coins) {
-    if (token === NATIVE && !native) continue;
+  for (const [token, { usd, decimals, hollow }] of coins) {
+    if (hollow || (token === NATIVE && !native)) continue;
     const amount = usd ? (leastUsd / usd) * 10 ** decimals : 1;
     // (96 bits hold no more than 7.9e28)
     rows.push((BigInt(token) << 96n) | BigInt(Math.max(1, Math.floor(Math.min(amount, 7e28)))));

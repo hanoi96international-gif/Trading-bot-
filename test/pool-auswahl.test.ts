@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { AbiCoder, keccak256, toBeHex } from 'ethers';
 import { AGAINST_COIN, AGAINST_FUND, AGAINST_LISTED, type Candidate, MOST_OF_KNOWN, TURNS, Tally, amountsIn, countedNumbers, demandsOf, isAlive, isBlank, isForsaken, isHollow, isIdle, isTurnOf, largeEnough, marketOf, parOf, plainName, rateIn, unfitBecause } from '../scripts/pool-scan/auswahl.ts';
 import { type Coin, type ScannedPool, coinsOn, knownWorth, listOf, marketPrices, slotsOn } from '../scripts/pool-scan/lesen.ts';
-import { BROKEN_DOLLARS, CURRENCY_TOKENS } from '../src/currency-data.ts';
+import { BROKEN_DOLLARS, CURRENCY_TOKENS, UNPROVEN_DOLLARS } from '../src/currency-data.ts';
 import { dexContracts } from '../src/dexes.ts';
 import { everyToken } from '../src/pool-factories.ts';
 import { type PoolNumbers, screenedPool, withHeld } from '../src/pool-numbers.ts';
@@ -100,7 +100,7 @@ test('a coin nobody trades counts what it is meant to be worth: a dollar, or its
   const [eure, emxn, ejpy] = ['EUR', 'MXN', 'JPY'].map((code) => CURRENCY_TOKENS[code]!['137']![0]!);
   const dollar = listedTokens('137').find(({ symbol }) => symbol === 'USDT0' || symbol === 'USDT')!.address;
   assert.deepEqual([par(eure!), par(emxn!), par(ejpy!), par(dollar), par(dollar.toLowerCase()), par(NOBODY), par(WETH)], [1.18, 0.055, undefined, 1, 1, undefined, undefined]);
-  for (const [chainId, tokens] of Object.entries(BROKEN_DOLLARS)) for (const token of tokens) assert.equal(parOf(chainId, rates)(token), undefined, `${chainId} ${token}`);
+  for (const table of [BROKEN_DOLLARS, UNPROVEN_DOLLARS]) for (const [chainId, tokens] of Object.entries(table)) for (const token of tokens) assert.equal(parOf(chainId, rates)(token), undefined, `${chainId} ${token}`);
 
   // the market comes first, then the pools of the chain, then that
   const mute = { call: async () => assert.fail('keine Antwort') } as never;

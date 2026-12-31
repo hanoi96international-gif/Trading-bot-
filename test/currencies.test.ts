@@ -2,11 +2,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { CHAINS } from '../src/chains.ts';
-import { CURRENCIES, CURRENCY_CODES, currencyAt, currencyLabel, currencyNamed, currencyWords, isBrokenDollar, isCurrency, isNoDollar } from '../src/currencies.ts';
-import { BROKEN_DOLLARS, CURRENCY_TOKENS } from '../src/currency-data.ts';
+import { CURRENCIES, CURRENCY_CODES, currencyAt, currencyLabel, currencyNamed, currencyWords, isBrokenDollar, isCurrency, isDoubtfulDollar, isNoDollar } from '../src/currencies.ts';
+import { BROKEN_DOLLARS, CURRENCY_TOKENS, UNPROVEN_DOLLARS } from '../src/currency-data.ts';
 import { getAddress } from 'ethers';
 import { type RateFeed, RATE_FEEDS, rateOf, readRates } from '../src/exchange-rates.ts';
-import { famousName, fundWords, isDollarAt, isStranger, movesAsNamed, poolWords, trustedToken } from '../src/fund-tokens.ts';
+import { famousName, fundWords, isDollarAt, isStranger, movesAsNamed, poolWords, trustedToken, watchedDollar } from '../src/fund-tokens.ts';
 import { partnersOn } from '../src/pool-factories.ts';
 import { type FinderPool, assetOf, assetOfToken, classify, currenciesOf, currencyCounts, keepBest, rankPools, reclassify } from '../src/pools.ts';
 import { PriceOracle, knownStables, knownTokens, listedDollar } from '../src/prices.ts';
@@ -23,6 +23,8 @@ const EURC = '0x1abaea1f7c830bd89acc67ec4af516284b1bc33c';
 const USDC = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48';
 const WETH = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
 const NOBODY = '0x1234567890123456789012345678901234567890';
+/** By chain: the coins that lost their dollar, and those nobody answers for. */
+const DOUBTFUL = Object.fromEntries(CHAINS.map(({ id }) => [id, [...(BROKEN_DOLLARS[id] ?? []), ...(UNPROVEN_DOLLARS[id] ?? [])]]));
 
 test('the table of currencies: each has a name, each contract stands once, for one currency, on a chain of the app', () => {
   const chains = new Set([...CHAINS.map(({ id }) => id), 'solana']);
@@ -53,7 +55,7 @@ test('no list calls a coin of another currency a dollar, nor one whose name spea
       const code = currencyAt(chainId, address);
       if (code) assert.equal(kind, 'stable', `${symbol} (${code}) auf ${chainId} ist ein Stablecoin`);
       else if (kind === 'stable') assert.ok(!names.test(`${symbol} ${name}`), `${symbol} „${name}“ auf ${chainId} (${address}) steht für eine Währung, die niemand einträgt`);
-      if (kind === 'stable') assert.ok(!isBrokenDollar(chainId, address), `${symbol} auf ${chainId} ist keinen Dollar wert`);
+      if (kind === 'stable') assert.ok(!isDoubtfulDollar(chainId, address), `${symbol} auf ${chainId} ist keinen Dollar wert`);
     }
     for (const stable of knownStables(chainId)) assert.equal(currencyAt(chainId, stable), undefined, `${stable} zählt als 1 $`);
     // what a fund is looked for against, beside the chain's main coins (EURC on Base is one): dollars, no francs
@@ -81,8 +83,8 @@ test('a coin counts as a dollar by its address: not one of another currency, non
   assert.ok(isDollarAt('1', undefined, 'USDC'), 'ohne Adresse gilt der Name');
   assert.ok(isDollarAt(undefined, NOBODY, 'USDC'), 'eine Test-Chain hat ihren eigenen Dollar');
   // USDX on BNB Chain stood at 71 % of a dollar, and the shares FXS are called FRAX now
-  const usdx = Object.entries(BROKEN_DOLLARS).flatMap(([chainId, tokens]) => tokens.map((token) => [chainId, token] as const));
-  assert.ok(usdx.length > 5);
+  const usdx = Object.entries(DOUBTFUL).flatMap(([chainId, tokens]) => tokens.map((token) => [chainId, token] as const));
+  assert.ok(usdx.length > 20);
   for (const [chainId, token] of usdx) assert.ok(!isDollarAt(chainId, token, 'USDX'), `${token} auf ${chainId}`);
   assert.ok(isNoDollar('0x3432B6A60D23Ca0dFCa7761B7ab56459D9C964D0') && !isDollarAt('1', '0x3432B6A60D23Ca0dFCa7761B7ab56459D9C964D0', 'FRAX'));
   // a dollar only the list knows, by no famous name
@@ -90,11 +92,45 @@ test('a coin counts as a dollar by its address: not one of another currency, non
   assert.ok(isDollarAt('1', quiet.address, quiet.symbol), quiet.symbol);
 });
 
+test('two tables of coins that call themselves a dollar: those that cost less, and those nobody answers for', () => {
+  const seen = new Set<string>();
+  for (const table of [BROKEN_DOLLARS, UNPROVEN_DOLLARS]) {
+    for (const [chainId, tokens] of Object.entries(table)) {
+      assert.ok(CHAINS.some(({ id }) => id === chainId), chainId);
+      for (const token of tokens) {
+        assert.match(token, /^0x[0-9a-f]{40}$/);
+        assert.ok(!seen.has(`${chainId}:${token}`), `${token} auf ${chainId} steht zweimal`);
+        seen.add(`${chainId}:${token}`);
+        const written = getAddress(token);
+        assert.ok(isDoubtfulDollar(chainId, written) && isBrokenDollar(chainId, written) === (table === BROKEN_DOLLARS), `${token} auf ${chainId}`);
+        assert.equal(currencyAt(chainId, token), undefined, `${token} auf ${chainId} steht für eine andere Währung`);
+      }
+    }
+  }
+  assert.ok(isBrokenDollar('56', '0x69633DE1d26d6FbE7cf47b96bc12c410d50618D8'), 'USDX: verlor im November 2025 seinen Dollar');
+  assert.ok(isDoubtfulDollar('8453', '0x3d66e6fe9a3cf698db5af3d70830b299c9235151') && !isBrokenDollar('8453', '0x3d66e6fe9a3cf698db5af3d70830b299c9235151'), 'USAD steht bei 1 $, nur bürgt niemand für ihn');
+  assert.ok(!isDoubtfulDollar('1', '0x0d86883faf4ffd7aeb116390af37746f45b6f378'), 'USD3 ist verzinst, an ihm ist nichts zweifelhaft');
+  assert.ok(!isDoubtfulDollar(undefined, USDC) && !isDoubtfulDollar('1', undefined) && !isDoubtfulDollar('1', USDC));
+});
+
+test('the stablecoin watch: a coin the lists call a dollar, or did, at once; one that only calls itself so from when it was seen at one', () => {
+  assert.equal(watchedDollar('1', USDC, 'USDC'), 'sure');
+  for (const [chainId, tokens] of Object.entries(BROKEN_DOLLARS)) for (const token of tokens) assert.equal(watchedDollar(chainId, getAddress(token), 'ABCD'), 'sure', `${token} auf ${chainId}`);
+  for (const [chainId, tokens] of Object.entries(UNPROVEN_DOLLARS)) for (const token of tokens) assert.equal(watchedDollar(chainId, getAddress(token), 'ABCD'), 'named', `${token} auf ${chainId}`);
+  assert.equal(watchedDollar('1', NOBODY, 'CASH'), 'named', 'in keiner Liste');
+  assert.equal(watchedDollar(undefined, NOBODY, 'USDC'), 'sure', 'Test-Chain: der Name zählt');
+  // an imitator, the renamed shares FRAX, a coin of another currency whatever it calls itself, and no dollar at all
+  assert.equal(watchedDollar('1', NOBODY, 'USDC'), undefined);
+  assert.equal(watchedDollar('1', listedTokens('1').find((token) => token.symbol === 'FRAX' && token.kind === 'crypto')!.address, 'FRAX'), undefined);
+  assert.equal(watchedDollar('1', ZCHF, 'CASH'), undefined);
+  assert.equal(watchedDollar('1', WETH, 'WETH'), undefined);
+});
+
 test('no coin that lost its dollar, stands for another currency or only bears the name is ever the measure of other prices', () => {
   for (const { id } of CHAINS) {
     const oracle = () => new PriceOracle({} as never, undefined, BigInt(id));
     const own = oracle().stableAddresses().length;
-    const wrong = [...(BROKEN_DOLLARS[id] ?? []), ...Object.values(CURRENCY_TOKENS).flatMap((chains) => chains[id] ?? []), ...(TOKEN_LIST[id]?.length ? [NOBODY] : [])];
+    const wrong = [...DOUBTFUL[id]!, ...Object.values(CURRENCY_TOKENS).flatMap((chains) => chains[id] ?? []), ...(TOKEN_LIST[id]?.length ? [NOBODY] : [])];
     // whatever dollar's name it takes
     for (const symbol of ['USDC', 'FRAX', 'DAI', 'USD1']) {
       const asked = oracle();
@@ -136,7 +172,7 @@ test('pools of stablecoins are in the currencies of their coins', () => {
   assert.equal(assetOfToken('8453', NOBODY, 'EURC'), 'other');
   // a dollar by its address too: any coin can be called USDM, and what lost its dollar keeps its name
   for (const symbol of ['USDC', 'USDM', 'CASH', 'SUSDE']) assert.equal(assetOfToken('1', NOBODY, symbol), 'other', symbol);
-  for (const [chainId, tokens] of Object.entries(BROKEN_DOLLARS)) for (const token of tokens) assert.equal(assetOfToken(chainId, token, 'USDX'), 'other', token);
+  for (const [chainId, tokens] of Object.entries(DOUBTFUL)) for (const token of tokens) assert.equal(assetOfToken(chainId, token, 'USDX'), 'other', token);
   for (const { id } of CHAINS) for (const stable of knownStables(id)) assert.equal(assetOfToken(id, stable, 'USDC'), 'USD', `${stable} auf ${id}`);
   assert.equal(assetOfToken('31337', NOBODY, 'USDC'), 'USD', 'eine Test-Chain hat keine Liste');
   // Solana: by the mint
@@ -199,7 +235,7 @@ test('the choice of tokens and the savings plan: francs and yen by their name, n
   const zchf = searchBuyable(buyable, 'franken', 'currency');
   assert.ok(zchf.some(({ symbol }) => symbol === 'ZCHF'), 'Franken lassen sich besparen');
   assert.ok(buyable.every(({ address, kind }) => (kind === 'currency') === Boolean(currencyAt('1', address))));
-  for (const { id } of CHAINS) for (const { address, symbol } of buyableTokens(id)) assert.ok(!isDollarAt(id, address, symbol) && !isBrokenDollar(id, address), `${symbol} auf ${id}: ein Dollar als Kauf`);
+  for (const { id } of CHAINS) for (const { address, symbol } of buyableTokens(id)) assert.ok(!isDollarAt(id, address, symbol) && !isDoubtfulDollar(id, address), `${symbol} auf ${id}: ein Dollar als Kauf`);
   const mint = CURRENCY_TOKENS.EUR!.solana![0]!;
   assert.equal(coinKind(SOLANA_CHAIN, mint).kind, 'currency');
   assert.equal(coinKind('1', WETH).kind, 'crypto');
@@ -212,7 +248,7 @@ test('a vault for francs or euros stands among the stablecoins, by the contract 
   const [other] = finderVaults([entry({ underlyingTokens: [NOBODY] })] as never);
   assert.equal(other?.group, 'other', 'nur der Name');
   // a dollar that lost its dollar is none, though DefiLlama still calls it stable
-  for (const token of BROKEN_DOLLARS['1']!) assert.equal(finderVaults([entry({ symbol: 'USDX', stablecoin: true, underlyingTokens: [token] })] as never)[0]?.group, 'other', token);
+  for (const token of DOUBTFUL['1']!) assert.equal(finderVaults([entry({ symbol: 'USDX', stablecoin: true, underlyingTokens: [token] })] as never)[0]?.group, 'other', token);
   assert.equal(finderVaults([entry({ symbol: 'USDC', stablecoin: true, underlyingTokens: [USDC] })] as never)[0]?.group, 'stable');
 });
 

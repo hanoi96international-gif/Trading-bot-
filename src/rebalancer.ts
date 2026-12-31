@@ -1019,7 +1019,7 @@ export class Rebalancer {
    */
   private async v4Oracle(): Promise<PriceOracle> {
     const provider = this.chain.provider;
-    const sources: PriceSource[] = [{ v4: { stateView: this.cfg.stateView!, weth: this.v4!.weth } }];
+    const sources: PriceSource[] = [{ v4: { stateView: this.cfg.stateView!, quoter: this.cfg.quoter, weth: this.v4!.weth } }];
     const v3 = dexContracts('uniswap-v3', this.chain.chainId.toString());
     if (v3) {
       try {

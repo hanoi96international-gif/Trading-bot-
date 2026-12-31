@@ -1,7 +1,7 @@
 // Vault finder: where a single token earns the most, safely enough. The data is the same yields list of DefiLlama
 // as the pool finder (Yields.java keeps the single-token entries with at least MIN_VAULT_TVL_USD of them); this
 // part keeps the lending markets, savings and strategy vaults of known protocols on EVM chains.
-import { isBrokenDollar, isCurrency } from './currencies.ts';
+import { isDoubtfulDollar, isCurrency } from './currencies.ts';
 import { type YieldPool, appChainId, assetOfToken, assetOf, displayChain, isEvm, networkIdOf } from './pools.ts';
 
 /** Vaults with less money in them are left out (Yields.java filters the same). */
@@ -133,7 +133,7 @@ function assetSymbolOf(symbol: string, kind: VaultKind): string | undefined {
 
 function groupOf(pool: YieldPool, assetSymbol: string | undefined, token: string | undefined): FinderVault['group'] {
   // (DefiLlama still calls a dollar stable that lost it: deUSD, sUSD)
-  if (isBrokenDollar(appChainId(pool.chain!), token)) return 'other';
+  if (isDoubtfulDollar(appChainId(pool.chain!), token)) return 'other';
   const named = assetOf(assetSymbol ?? pool.symbol);
   // (what the vault takes, by its contract; its name where no list knows that)
   const asset = named === 'other' || isCurrency(named) ? assetOfToken(appChainId(pool.chain!), token, assetSymbol ?? pool.symbol) : named;

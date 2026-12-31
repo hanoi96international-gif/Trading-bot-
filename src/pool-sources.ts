@@ -7,7 +7,7 @@
 import { getAddress, isAddress } from 'ethers';
 import { chainInfo } from './chains.ts';
 import { type DexId, dexContracts, keyedByTickSpacing, onePoolPerPair } from './dexes.ts';
-import { trustedToken } from './fund-tokens.ts';
+import { isMoney } from './fund-tokens.ts';
 import { GECKO_API, GECKO_NETWORKS, geckoNetwork } from './gecko-networks.ts';
 import {
   SAME_TVL,
@@ -1121,12 +1121,12 @@ const unread = (pool: FinderPool): boolean =>
   (pool.bot === 'pharaoh-v3' || pool.bot === 'ramses-v3') && pool.sources?.[0] === 'defillama' && !pool.gauge?.rewardsFromChain;
 
 /**
- * Two tokens the app does not know, and only GeckoTerminal counts dollars in the pool: it takes the one's price from the
+ * Two tokens the app does not know (isMoney), and only GeckoTerminal counts dollars in the pool: it takes the one's price from the
  * other. QUSD/M1 on Polygon had 2,853 million $ that way on 29.12.2026, the largest pool of the whole list, and
  * DexScreener names neither a price nor any money for it. (The other lists check their prices; it was one pool of 6,920.)
  */
 const outOfThinAir = ({ sources, chainId, tokens }: FinderPool): boolean =>
-  sources?.length === 1 && sources[0] === 'geckoterminal' && chainId !== undefined && tokens?.length === 2 && !tokens.some((token) => trustedToken(chainId, token));
+  sources?.length === 1 && sources[0] === 'geckoterminal' && chainId !== undefined && tokens?.length === 2 && !tokens.some((token) => isMoney(chainId, token));
 
 /**
  * Pharaoh and Ramses: DefiLlama's APRs are not the pools' (on 23.12.2026 SAVAX/WAVAX 30 % rewards instead of 0.5 %, and

@@ -790,7 +790,7 @@ export class WalletHome {
         const sources = found.filter((source) => source !== undefined);
         // Uniswap V4 last: the only DEX of some chains (Unichain), elsewhere often the deepest ETH pools
         const v4 = AERO_MARKETS.has(chainId) ? undefined : dexContracts('uniswap-v4', chainId);
-        if (v4?.stateView) sources.push({ v4: { stateView: v4.stateView } });
+        if (v4?.stateView) sources.push({ v4: { stateView: v4.stateView, quoter: v4.quoter } });
         if (!sources.length) {
           this.oracles.delete(chainId);
           return undefined;

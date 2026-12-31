@@ -3,8 +3,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { CHAINS } from '../src/chains.ts';
-import { type DollarSources, LLAMA_CHAINS, alike, dollarProofs, isGivenUp, listContracts, llamaCoins, offDollar, programContracts, robbedBridges, wasRobbed } from '../scripts/dollar-nachweis.ts';
-import { HAND_DOLLARS, NOT_DOLLARS } from '../scripts/waehrungen-hand.ts';
+import { currencyAt, isDoubtfulDollar } from '../src/currencies.ts';
+import { TOKEN_LIST } from '../src/token-list-data.ts';
+import { DOLLAR_PROOFS } from '../scripts/dollar-belege.ts';
+import { type DollarSources, LLAMA_CHAINS, alike, dollarProofs, isGivenUp, judgeDollar, listContracts, llamaCoins, losesTooMany, middlePrice, offDollar, programContracts, robbedBridges, wasRobbed } from '../scripts/dollar-nachweis.ts';
+import { HAND_CURRENCIES, HAND_DOLLARS, HAND_GROWS, NOT_DOLLARS, NOT_LISTED } from '../scripts/waehrungen-hand.ts';
+import { keptKind } from '../scripts/waehrungen-stand.ts';
 
 const at = (n: number): string => `0x${n.toString(16).padStart(39, '0')}a`;
 
@@ -110,6 +114,57 @@ test('the market only speaks against a dollar, and only with enough money behind
     assert.equal(offDollar(usd, from), undefined, name);
 });
 
+test('a coin costs what the middle of the money behind its prices says, not its largest pool alone', () => {
+  // USDX on BNB Chain as it stood on 31.12.2026: next to nothing behind the price of its largest pools
+  assert.deepEqual(middlePrice([{ usd: 0.985, from: 0.8 }, { usd: 0.7, from: 3_000 }, { usd: 0.74, from: 40_000 }, { usd: 0.76, from: 5_000 }]), { usd: 0.74, from: 48_000.8 });
+  // more lies in one odd pool than in any other, but not than in the others together
+  assert.deepEqual(middlePrice([{ usd: 3, from: 4_000 }, { usd: 0.999, from: 3_000 }, { usd: 1.001, from: 3_000 }]), { usd: 1.001, from: 10_000 });
+  assert.deepEqual(middlePrice([{ usd: 1, from: 500 }]), { usd: 1, from: 500 });
+  // pools without a price or without money behind it say nothing
+  assert.equal(middlePrice([]), undefined);
+  assert.equal(middlePrice([{ usd: 0, from: 9_000 }, { usd: 1, from: 0 }]), undefined);
+  assert.deepEqual(middlePrice([{ usd: 0, from: 9_000 }, { usd: 1, from: 10 }]), { usd: 1, from: 10 });
+});
+
+test('a dollar needs a proof and no price that speaks against it; one that costs more earns interest', () => {
+  const proof = 'DefiLlama: USDC';
+  assert.equal(judgeDollar({ proof }), 'dollar', 'ohne Kurs gilt der Beleg');
+  assert.equal(judgeDollar({ proof, price: { usd: 0.98, from: 1e6 } }), 'dollar');
+  assert.equal(judgeDollar({ proof, price: { usd: 0.96, from: 1e6 } }), 'broken');
+  assert.equal(judgeDollar({ price: { usd: 0.74, from: 1e4 } }), 'broken', 'USDX: ohne Beleg, aber der Kurs sagt mehr');
+  assert.equal(judgeDollar({ proof, price: { usd: 0.5, from: 100 } }), 'dollar', 'hinter dem Kurs liegt kein Geld');
+  assert.equal(judgeDollar({ price: { usd: 1, from: 1e6 } }), 'unproven', 'der Markt beweist nichts');
+  assert.equal(judgeDollar({}), 'unproven');
+  assert.equal(judgeDollar({ proof, price: { usd: 1.13, from: 80_000 } }), 'grows');
+  assert.equal(judgeDollar({ price: { usd: 1.15, from: 80_000 } }), 'grows', 'USD3 hat keinen Beleg und ist trotzdem in Ordnung');
+  assert.equal(judgeDollar({ proof, grows: true }), 'grows', 'eine Liste nennt ihn verzinst');
+  assert.equal(judgeDollar({ grows: true, price: { usd: 0.4, from: 1e5 } }), 'broken', 'verzinst hilft nicht, wenn er seinen Dollar verlor');
+});
+
+test('a run in which many dollars lose their proof at once writes nothing', () => {
+  assert.ok(!losesTooMany(0, 0) && !losesTooMany(9, 218) && !losesTooMany(21, 218));
+  assert.ok(losesTooMany(22, 218) && losesTooMany(1, 0));
+});
+
+test('each dollar of the app\'s list has its proof, and no other coin has one', () => {
+  const dollars = Object.entries(TOKEN_LIST).flatMap(([chainId, rows]) => rows.filter((row) => row[4] === 'stable' && !currencyAt(chainId, row[0])).map(([address, symbol, name]) => ({ key: `${chainId}:${address}`, chainId, address, text: `${symbol} „${name}“ auf ${chainId} (${address})` })));
+  assert.ok(dollars.length > 150, String(dollars.length));
+  for (const { key, chainId, address, text } of dollars) {
+    assert.ok(DOLLAR_PROOFS[key], `${text} zählt als Dollar ohne Beleg: scripts/offene-listen.ts laufen lassen`);
+    assert.ok(!isDoubtfulDollar(chainId, address), text);
+    assert.equal(NOT_DOLLARS[key], undefined, text);
+  }
+  const keys = new Set(dollars.map(({ key }) => key));
+  for (const key of Object.keys(DOLLAR_PROOFS)) assert.ok(keys.has(key), `${key} hat einen Beleg, steht aber nicht als Dollar in der Liste`);
+  // (a proof by hand is no longer needed once the coin is out of the list)
+  for (const key of Object.keys(HAND_DOLLARS)) assert.ok(keys.has(key), `${key}: der Nachweis von Hand gilt keinem Dollar der Liste`);
+});
+
+test('CoinGecko\'s category turns no coin of the list back into a dollar, nor a dollar into a coin', () => {
+  assert.deepEqual([keptKind('crypto', 'stable'), keptKind('stable', 'crypto')], ['crypto', 'stable']);
+  assert.deepEqual([keptKind('crypto', 'metal'), keptKind('stock', 'crypto'), keptKind('fund', 'stock')], ['metal', 'crypto', 'stock']);
+});
+
 test('the proofs by hand: on chains of the app, with a reason, and none of what only bears the name', () => {
   const chains = new Set(CHAINS.map(({ id }) => id));
   for (const id of Object.values(LLAMA_CHAINS)) assert.ok(id === 'solana' || chains.has(id), id);
@@ -120,4 +175,8 @@ test('the proofs by hand: on chains of the app, with a reason, and none of what 
     assert.ok(chains.has(chainId) && /^0x[0-9a-f]{40}$/.test(address), key);
     assert.ok(why.length > 15 && !NOT_DOLLARS[key], key);
   }
+  // no contract stands in two of the tables made by hand
+  const currencies = HAND_CURRENCIES.flatMap(({ chains }) => Object.entries(chains).map(([chainId, address]) => `${chainId}:${address}`));
+  const all = [...currencies, ...[HAND_DOLLARS, HAND_GROWS, NOT_DOLLARS, NOT_LISTED].flatMap((table) => Object.keys(table))];
+  assert.deepEqual(all.filter((key, at) => all.indexOf(key) !== at), []);
 });

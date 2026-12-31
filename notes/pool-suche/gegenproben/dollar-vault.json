@@ -1,7 +1,7 @@
 [
  [
   "Vault: gefallener Dollar bleibt Stablecoin",
-  "  if (isBrokenDollar(appChainId(pool.chain!), token)) return 'other';\n",
+  "  if (isDoubtfulDollar(appChainId(pool.chain!), token)) return 'other';\n",
   ""
  ]
 ]

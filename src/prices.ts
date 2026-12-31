@@ -1,14 +1,15 @@
 // Dollar prices from the pools of a DEX factory, the Aero factory by default, and further factories of the chain
 // (Uniswap V3 …) where Aero has no pool of a token (spot prices, for display and cost estimates only).
 import { Contract, type Provider, ZeroAddress, getAddress } from 'ethers';
-import { COMMON_POOL_ABI, ERC20_ABI, FACTORY_ABI, V4_STATE_VIEW_ABI } from './abis.ts';
-import { isDefinite } from './apr.ts';
+import { COMMON_POOL_ABI, ERC20_ABI, FACTORY_ABI, V4_QUOTER_ABI, V4_STATE_VIEW_ABI } from './abis.ts';
+import { contractSaysNo, isDefinite } from './apr.ts';
 import { isNoAnswer } from './chain.ts';
+import { chainInfo } from './chains.ts';
 import type { DexAdapter } from './dex-adapter.ts';
 import type { MarketPrice, MarketQuote } from './market-price.ts';
 import { isSilentService } from './no-connection.ts';
 import { listedToken, listedTokens } from './token-list.ts';
-import { candidateKeys, isNativeCurrency, poolIdOf } from './uniswap-v4.ts';
+import { type PoolKey, candidateKeys, isNativeCurrency, poolIdOf } from './uniswap-v4.ts';
 
 const STABLE_SYMBOLS = new Set(['USDC', 'USDBC', 'USDC.E', 'USDT', 'USDT0', 'USD₮0', 'DAI', 'USDS', 'LUSD', 'GHO', 'PYUSD', 'FRAX', 'CRVUSD', 'USD1']);
 
@@ -209,19 +210,32 @@ export interface FactorySource {
 /** Uniswap V4: the hook-less pools of the usual fee tiers, read through StateView; native coin = the wrapped one. */
 export interface V4Source {
   stateView: string;
+  /** Its quoter says whether a pool has the money its price speaks of. */
+  quoter?: string;
   /** Wrapped native coin: its pools with the native coin count for it. */
   weth?: string;
 }
 
 export type PriceSource = FactorySource | { v4: V4Source };
 
+interface V4Reader {
+  v4: V4Source;
+  view: Contract;
+  quoter?: Contract;
+}
+const v4Reader = (v4: V4Source, provider: Provider): V4Reader => ({
+  v4,
+  view: new Contract(v4.stateView, V4_STATE_VIEW_ABI, provider),
+  ...(v4.quoter ? { quoter: new Contract(v4.quoter, V4_QUOTER_ABI, provider) } : {}),
+});
+
 /**
  * A pool found for a pair with its first token: a V3-style pool contract (its factory sorts the two tokens), or a V4
- * pool id (WETH for the native coin).
+ * pool id (WETH for the native coin), with its key and the quoter where they are known.
  */
 type FoundPool =
   | { address: string; token0: string; dex?: Pick<DexAdapter, 'pool'> }
-  | { v4: string; token0: string; stateView: Contract };
+  | { v4: string; token0: string; stateView: Contract; key?: PoolKey; quoter?: Contract };
 
 interface Token {
   address: string;
@@ -241,8 +255,8 @@ export type KnownPool = { token0: string; token1: string } & ({ address: string;
 interface Quote {
   price: number;
   depth: number;
-  /** The pool the price comes from (Uniswap V4 keeps the money of all pools in one place), and what one of its quote token counts. */
-  from?: { pool: string; quote: string; unit: number };
+  /** The pool the price comes from, and what one of its quote token counts. */
+  from?: { pool: FoundPool; quote: string; unit: number };
 }
 
 /** A price in units of a token that costs `unit`, in dollars. */
@@ -290,16 +304,18 @@ export class PriceOracle {
   private readonly stables = new Set<string>();
   private weth?: string;
   private readonly gasInEth: boolean;
+  /** The chain's own coin is a token (USDC on Arc), not what the wrapped coin wraps: its pools say nothing of that one. */
+  private readonly gasIsToken: boolean;
   /** A chain with tokens of its own under the number of a real one (useNames). */
   private testChain = false;
-  private readonly sources: ((FactorySource & { list?: Promise<number[]> }) | { v4: V4Source; view: Contract })[];
+  private readonly sources: ((FactorySource & { list?: Promise<number[]> }) | V4Reader)[];
   /** The main tokens of the chain: their pools are deep enough to believe them. */
   private readonly main: ReadonlySet<string>;
   /** Coins that price a token its pools against stablecoins and wrapped ETH do not price well (HUBS). */
   private readonly hubs: readonly string[];
   /** Pools the app knows (learnPool), by address or V4 id. */
   private readonly own = new Map<string, { found: FoundPool; token1: string }>();
-  /** Pools whose money was looked at (hasMoney). */
+  /** Pools whose money was looked at (hasMoney), by address or V4 id. */
   private readonly money = new Map<string, { at: number; enough: boolean }>();
 
   /**
@@ -316,10 +332,11 @@ export class PriceOracle {
     more: readonly PriceSource[] = [],
     private readonly market?: MarketPrice,
   ) {
-    const rest = more.map((source) => ('v4' in source ? { v4: source.v4, view: new Contract(source.v4.stateView, V4_STATE_VIEW_ABI, provider) } : source));
+    const rest = more.map((source) => ('v4' in source ? v4Reader(source.v4, provider) : source));
     this.sources = factory ? [{ factory, keys: poolKeys }, ...rest] : rest;
     const known = KNOWN[chainId.toString()];
     this.gasInEth = known !== undefined;
+    this.gasIsToken = chainInfo(chainId)?.gasToken !== undefined;
     this.main = new Set(knownTokens(chainId.toString()));
     const hubs = HUBS[chainId.toString()];
     this.hubs = hubs ? [...hubs, ...(known?.others ?? [])].map((address) => getAddress(address)) : [];
@@ -332,7 +349,7 @@ export class PriceOracle {
 
   /** A DEX whose factory did not answer as the oracle was made: its pools count from now on. */
   addSource(source: PriceSource): void {
-    this.sources.push('v4' in source ? { v4: source.v4, view: new Contract(source.v4.stateView, V4_STATE_VIEW_ABI, this.provider) } : source);
+    this.sources.push('v4' in source ? v4Reader(source.v4, this.provider) : source);
     this.pools.clear();
     this.lookAgain();
   }
@@ -468,15 +485,35 @@ export class PriceOracle {
     return { usd: undefined };
   }
 
-  /** Real money of the quote token in the pool; a chain that does not answer changes nothing. */
+  /**
+   * Real money of the quote token in the pool; a chain that does not answer changes nothing. Uniswap V4 keeps the money of
+   * all its pools in one place: there a pool is asked whether it would pay so much out. (USDX on BNB Chain stood at 1 $ on
+   * 31.12.2026 in a pool with 50 million USDX and 8 cents in it, whose liquidity looked like a billion dollars; it cost 0.74.)
+   */
   private async hasMoney({ pool, quote, unit }: NonNullable<Quote['from']>): Promise<boolean> {
-    const known = this.money.get(pool);
+    const id = poolKey(pool);
+    const known = this.money.get(id);
     if (known && Date.now() - known.at < MONEY_CHECK_MS) return known.enough;
     try {
-      const [held, coin] = await Promise.all([new Contract(quote, ERC20_ABI, this.provider).balanceOf!(pool) as Promise<bigint>, this.token(quote)]);
+      const coin = await this.token(quote);
       if (!coin) return true;
-      const enough = (Number(held) / 10 ** coin.decimals) * unit >= MONEY_USD;
-      this.money.set(pool, { at: Date.now(), enough });
+      let enough: boolean;
+      if ('v4' in pool) {
+        if (!pool.key || !pool.quoter) return true;
+        const exactAmount = BigInt(Math.ceil((MONEY_USD / unit) * 10 ** coin.decimals));
+        const params = { poolKey: pool.key, zeroForOne: getAddress(quote) !== getAddress(pool.token0), exactAmount, hookData: '0x' };
+        enough = await pool.quoter.quoteExactOutputSingle!.staticCall(params).then(
+          () => true,
+          (error: unknown) => {
+            if (contractSaysNo(error)) return false;
+            throw error;
+          },
+        );
+      } else {
+        const held = (await new Contract(quote, ERC20_ABI, this.provider).balanceOf!(pool.address)) as bigint;
+        enough = (Number(held) / 10 ** coin.decimals) * unit >= MONEY_USD;
+      }
+      this.money.set(id, { at: Date.now(), enough });
       return enough;
     } catch {
       return true;
@@ -570,9 +607,10 @@ export class PriceOracle {
   }
 
   /** Found with next to nothing in it a moment ago, and no pool of the app's own positions. */
-  private isHollow(pool: string): boolean {
-    const known = this.money.get(pool);
-    return known !== undefined && !known.enough && Date.now() - known.at < MONEY_CHECK_MS && !this.own.has(pool.toLowerCase());
+  private isHollow(pool: FoundPool): boolean {
+    const id = poolKey(pool);
+    const known = this.money.get(id);
+    return known !== undefined && !known.enough && Date.now() - known.at < MONEY_CHECK_MS && !this.own.has(id);
   }
 
   private isAnchor(token: string): boolean {
@@ -610,22 +648,22 @@ export class PriceOracle {
     const key = poolKey;
     const seen = new Set(pools.map(key));
     const states = await Promise.all(
-      [...pools.filter((found) => 'v4' in found || !this.isHollow(found.address)), ...mine.filter((found) => !seen.has(key(found)))].map(async (found) => {
+      [...pools.filter((found) => !this.isHollow(found)), ...mine.filter((found) => !seen.has(key(found)))].map(async (found) => {
         if ('v4' in found) {
           const [slot0, active] = await Promise.all([found.stateView.getSlot0(found.v4), found.stateView.getLiquidity(found.v4)]);
-          return { sqrtPriceX96: slot0.sqrtPriceX96 as bigint, liquidity: active as bigint, token0: found.token0, pool: undefined };
+          return { sqrtPriceX96: slot0.sqrtPriceX96 as bigint, liquidity: active as bigint, pool: found };
         }
         const pool = found.dex ? found.dex.pool(found.address, this.provider) : new Contract(found.address, COMMON_POOL_ABI, this.provider);
         const [slot0, active] = await Promise.all([pool.slot0(), pool.liquidity()]);
-        return { sqrtPriceX96: slot0.sqrtPriceX96 as bigint, liquidity: active as bigint, token0: found.token0, pool: found.address };
+        return { sqrtPriceX96: slot0.sqrtPriceX96 as bigint, liquidity: active as bigint, pool: found };
       }),
     );
-    let best: { price: number; liquidity: bigint; pool?: string } | undefined;
-    for (const { sqrtPriceX96, liquidity, token0, pool } of states) {
+    let best: { price: number; liquidity: bigint; pool: FoundPool } | undefined;
+    for (const { sqrtPriceX96, liquidity, pool } of states) {
       if (liquidity === 0n || (best && liquidity <= best.liquidity)) continue;
       const sqrt = Number(sqrtPriceX96) / 2 ** 96;
       const raw = sqrt * sqrt; // token1 per token0 in raw units
-      const baseIs0 = getAddress(token0) === base.address;
+      const baseIs0 = getAddress(pool.token0) === base.address;
       const price = baseIs0
         ? raw * 10 ** (base.decimals - other.decimals)
         : (1 / raw) * 10 ** (base.decimals - other.decimals);
@@ -635,7 +673,7 @@ export class PriceOracle {
     return best && {
       price: best.price,
       depth: (Number(best.liquidity) * Math.sqrt(best.price * 10 ** (other.decimals - base.decimals))) / 10 ** other.decimals,
-      ...(best.pool ? { from: { pool: best.pool, quote: other.address, unit: 1 } } : {}),
+      from: { pool: best.pool, quote: other.address, unit: 1 },
     };
   }
 
@@ -677,13 +715,13 @@ export class PriceOracle {
     const perSource = await Promise.allSettled(
       this.sources.map(async (source): Promise<FoundPool[]> => {
         if ('v4' in source) {
-          const weth = source.v4.weth ?? this.weth;
+          const weth = this.gasIsToken ? undefined : (source.v4.weth ?? this.weth);
           const keys = candidateKeys(a, b, weth);
           const slots = await Promise.all(keys.map((k) => source.view.getSlot0(poolIdOf(k))));
           return keys.flatMap((k, i) => {
             if ((slots[i]!.sqrtPriceX96 as bigint) === 0n) return [];
             const first = isNativeCurrency(k.currency0) ? getAddress(weth!) : k.currency0;
-            return [{ v4: poolIdOf(k), token0: first, stateView: source.view }];
+            return [{ v4: poolIdOf(k), token0: first, stateView: source.view, key: k, ...(source.quoter ? { quoter: source.quoter } : {}) }];
           });
         }
         source.list ??= source.keys(source.factory);

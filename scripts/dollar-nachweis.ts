@@ -207,3 +207,40 @@ export function offDollar(usd: number, from: number): 'below' | 'above' | undefi
   if (most === undefined) return undefined;
   return usd < 1 - most ? 'below' : usd > 1 + ABOVE ? 'above' : undefined;
 }
+
+/** A price, and the money behind it (provenUsd). */
+export interface BackedPrice {
+  usd: number;
+  from: number;
+}
+
+/**
+ * What a coin costs in all of its pools: the price in the middle of the money behind them, and all of that money. (One
+ * pool with an odd price must not speak for the others, though more lies in it than in any of them.)
+ */
+export function middlePrice(pools: readonly BackedPrice[]): BackedPrice | undefined {
+  const list = pools.filter(({ usd, from }) => usd > 0 && from > 0).sort((a, b) => a.usd - b.usd);
+  const all = list.reduce((sum, { from }) => sum + from, 0);
+  let sum = 0;
+  const middle = list.find(({ from }) => (sum += from) >= all / 2);
+  return middle && { usd: middle.usd, from: all };
+}
+
+/**
+ * What a coin is that calls itself a dollar: one ("dollar"); one that costs more, because it earns interest, and is none,
+ * though there is nothing wrong with it ("grows"); one that costs less ("broken"), proven or not; or one nobody answers
+ * for ("unproven").
+ */
+export type DollarVerdict = 'dollar' | 'grows' | 'broken' | 'unproven';
+export function judgeDollar({ proof, grows, price }: { proof?: string; grows?: boolean; price?: BackedPrice }): DollarVerdict {
+  const off = price && offDollar(price.usd, price.from);
+  if (off === 'below') return 'broken';
+  if (grows || off === 'above') return 'grows';
+  return proof ? 'dollar' : 'unproven';
+}
+
+/**
+ * Whether so many of the app's dollars would lose their place at once that something is wrong with the lists or the
+ * prices, not with the coins (on 31.12.2026 it were 9 of 218).
+ */
+export const losesTooMany = (lost: number, dollars: number): boolean => lost > dollars / 10;

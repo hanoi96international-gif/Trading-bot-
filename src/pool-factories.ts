@@ -9,7 +9,7 @@ import { isNoAnswer } from './chain.ts';
 import { CHAINS } from './chains.ts';
 import { currencyAt, currencyCoins } from './currencies.ts';
 import { dexContracts } from './dexes.ts';
-import { fundAddresses, trustedToken } from './fund-tokens.ts';
+import { fundAddresses, isMoney } from './fund-tokens.ts';
 import { sqrtPriceX96ToNumber } from './math.ts';
 import { LEAST_POOL_USD, type PoolNumbers } from './pool-numbers.ts';
 import { geckoNetwork } from './gecko-networks.ts';
@@ -255,7 +255,7 @@ export class PoolPurse {
     return {
       symbols: new Map([[tokens[0].toLowerCase(), own.symbol], [tokens[1].toLowerCase(), partner.symbol]]),
       tvlUsd: partnerUsd + ownUsd,
-      knownUsd: (trustedToken(this.chainId, tokens[1]) ? partnerUsd : 0) + (trustedToken(this.chainId, tokens[0]) ? ownUsd : 0),
+      knownUsd: (isMoney(this.chainId, tokens[1]) ? partnerUsd : 0) + (isMoney(this.chainId, tokens[0]) ? ownUsd : 0),
       prices: new Map([[tokens[0].toLowerCase(), market ?? inPool], [tokens[1].toLowerCase(), usd]]),
       volumeUsd1d: 0,
       gecko: true,
@@ -306,7 +306,7 @@ export function readGeckoPools(chainId: string, raw: unknown): Map<string, PoolN
     pools.set(address, {
       symbols: new Map([[tokens[0], names[0] ?? ''], [tokens[1], (names[1] ?? '').replace(/\s+[\d.]+%$/, '')]]),
       tvlUsd,
-      knownUsd: tokens.every((token) => trustedToken(chainId, token)) ? tvlUsd : 0,
+      knownUsd: tokens.every((token) => isMoney(chainId, token)) ? tvlUsd : 0,
       ...(prices[0] > 0 && prices[1] > 0 ? { prices: new Map([[tokens[0], prices[0]], [tokens[1], prices[1]]]) } : {}),
       volumeUsd1d: volumeUsd1d >= 0 ? volumeUsd1d : 0,
       gecko: true,

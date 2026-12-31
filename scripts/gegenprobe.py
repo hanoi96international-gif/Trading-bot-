@@ -30,6 +30,8 @@ def run(entry):
     open(f'{base}/{path}','w').write(s.replace(old,new))
     failed, ran, error = play(base)
     if not ran: return f'?? {name}: ES LIEF KEIN TEST: {error}'
+    # (a file that cannot even be loaded: the change is no valid code, and that proves nothing)
+    if failed and all(f.endswith('.test.ts') for f in failed): return f'?? {name}: DIE TESTDATEI LÄDT NICHT, die Änderung ist kein gültiger Code'
     return ('✔ ' if failed else '✘ KEIN TEST MERKT ES: ')+name+(f' → {failed[0][:90]}' if failed else '')
 # a test that fails without any change notices nothing: it would call every line below noticed
 failed, ran, error = play(copy())

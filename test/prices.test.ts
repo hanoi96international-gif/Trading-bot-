@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { Contract, Interface, ZeroAddress, getAddress } from 'ethers';
-import { COMMON_POOL_ABI, ERC20_ABI, FACTORY_ABI, V4_STATE_VIEW_ABI } from '../src/abis.ts';
+import { Contract, Interface, ZeroAddress, getAddress, makeError } from 'ethers';
+import { COMMON_POOL_ABI, ERC20_ABI, FACTORY_ABI, V4_QUOTER_ABI, V4_STATE_VIEW_ABI } from '../src/abis.ts';
 import { type MarketPrice, MarketPrices, marketPools } from '../src/market-price.ts';
 import { NoConnectionError, isSilentService } from '../src/no-connection.ts';
 import { PriceOracle, isStableSymbol, knownStables, movedAway, setStablePrice } from '../src/prices.ts';
@@ -480,6 +480,80 @@ test('prices: a pool that looks deep with next to nothing in it does not make th
   const mute = small([pools[0]!], silent, undefined, [1.43]);
   mute.fail('balanceOf');
   close(await mute.oracle.usd(TKN), 10_210);
+});
+
+/** A chain with nothing but Uniswap V4: hook-less pools of 0.05 %, `pays`: so much of token 1 each can pay out (undefined: the quoter is silent). */
+function v4Only(pools: { base: string; quote: string; price: number; liquidity: bigint; pays?: number }[], market?: MarketPrice) {
+  const reads = new Interface([...ERC20_ABI, ...V4_STATE_VIEW_ABI, ...V4_QUOTER_ABI]);
+  const at = new Map(pools.map((pool) => [poolIdOf(pairKey(pool.base, pool.quote, 500, 10)), pool]));
+  const asked: { sells: string; amount: bigint }[] = [];
+  const provider = {
+    call: async (tx: { data: string }) => {
+      const { name, args, fragment } = reads.parseTransaction({ data: tx.data })!;
+      const reply = (...values: unknown[]) => reads.encodeFunctionResult(fragment, values);
+      const pool = at.get(name === 'quoteExactOutputSingle' ? poolIdOf(pairKey(args[0].poolKey.currency0, args[0].poolKey.currency1, 500, 10)) : (args[0] as string));
+      if (name === 'getSlot0') return reply(pool ? sqrtFor(pool.base, pool.quote, pool.price) : 0n, 0n, 0n, 500n);
+      if (name === 'getLiquidity') return reply(pool!.liquidity);
+      assert.equal(name, 'quoteExactOutputSingle');
+      const { poolKey, zeroForOne, exactAmount } = args[0];
+      const [sells, buys] = zeroForOne ? [poolKey.currency0, poolKey.currency1] : [poolKey.currency1, poolKey.currency0];
+      assert.equal(buys, pool!.quote, 'gefragt ist das Geld, nicht der Token');
+      asked.push({ sells, amount: exactAmount });
+      if (pool!.pays === undefined) throw new Error('connection reset');
+      // (what the quoter of V4 says of a pool without so much: UnexpectedRevertBytes around NotEnoughLiquidity)
+      if (Number(exactAmount) > pool!.pays * 10 ** TOKENS[pool!.quote]!.decimals) throw makeError('execution reverted', 'CALL_EXCEPTION', { data: '0x6190b2b0' } as never);
+      return reply(1n, 100_000n);
+    },
+  };
+  const oracle = new PriceOracle(provider as never, undefined, 31337n, undefined, [{ v4: { stateView: STATE_VIEW, quoter: address(0xf5) } }], market);
+  oracle.learn(Object.entries(TOKENS).map(([where, meta]) => ({ address: where, ...meta })));
+  return { oracle, asked };
+}
+
+test('prices: a pool of Uniswap V4 that looks deep and can pay nothing out does not make the price (USDX on BNB Chain, 1 $ instead of 0.74)', async () => {
+  const hollow = { base: TKN, quote: USDC, price: 1, liquidity: 10n ** 21n, pays: 0.08 };
+  const deep = { base: WETH, quote: USDC, price: 3000, liquidity: 10n ** 18n, pays: 900_000 };
+  const traded = { base: TKN, quote: WETH, price: 0.74 / 3000, liquidity: 10n ** 20n, pays: 0.5 };
+  const { oracle, asked } = v4Only([hollow, deep, traded]);
+  close(await oracle.usd(TKN), 0.74);
+  // 100 $ of the other token are asked for: of USDC, then of WETH
+  const [usdc, weth, ...more] = asked.filter(({ sells }) => sells === TKN).map(({ amount }) => amount);
+  assert.equal(usdc, 100_000_000n);
+  assert.ok(Math.abs(Number(weth) / 1e18 - 100 / 3000) < 1e-9, String(weth));
+  assert.equal(more.length, 0);
+  // no other pool: no price; a quoter that is silent changes nothing; neither does one where the market agrees
+  assert.equal(await v4Only([hollow]).oracle.usd(TKN), undefined);
+  close(await v4Only([{ ...hollow, pays: undefined }]).oracle.usd(TKN), 1);
+  const agreed = v4Only([hollow], async () => ({ usd: 1.01, liquidityUsd: 5_000 }));
+  close(await agreed.oracle.usd(TKN), 1);
+  assert.equal(agreed.asked.length, 0);
+  // the pool of a position of the app counts, whatever is in it
+  const own = v4Only([hollow]);
+  own.oracle.learnPool({ v4: poolIdOf(pairKey(TKN, USDC, 500, 10)), stateView: STATE_VIEW, token0: USDC, token1: TKN });
+  close(await own.oracle.usd(TKN), 1);
+});
+
+test("prices: on Arc the chain's own coin is USDC, its pools say nothing of wrapped ETH", async () => {
+  // the pool of the coin and USDC stands at 1 on the chain (31.12.2026, read there)
+  const pool = poolIdOf(pairKey(ZeroAddress, '0x3600000000000000000000000000000000000000', 100, 1));
+  const ethereum = poolIdOf(pairKey(ZeroAddress, '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', 500, 10));
+  const read: string[] = [];
+  const provider = {
+    call: async (tx: { data: string }) => {
+      const { name, args, fragment } = iface.parseTransaction({ data: tx.data })!;
+      const reply = (...values: unknown[]) => iface.encodeFunctionResult(fragment, values);
+      if (name === 'symbol') return reply('?');
+      if (name === 'decimals') return reply(/^0x(36|a0b8)/i.test((tx as unknown as { to: string }).to) ? 6n : 18n);
+      if (name === 'getLiquidity') return reply(10n ** 20n);
+      read.push(args[0] as string);
+      return reply(args[0] === pool ? 79231360513478140727896n : args[0] === ethereum ? BigInt(Math.round(Math.sqrt(3000 / 1e12) * 2 ** 96)) : 0n, 0n, 0n, 100n);
+    },
+  };
+  const made = (chainId: bigint) => new PriceOracle(provider as never, undefined, chainId, undefined, [{ v4: { stateView: STATE_VIEW } }]);
+  assert.equal(await made(5042n).usd('0x128cc466b61f542da60c70e3aa11c10e19b84edb'), undefined);
+  assert.ok(read.length > 0 && !read.includes(pool), 'der Pool wird gar nicht erst gelesen');
+  // where the coin is ETH its pools do count for wrapped ETH
+  close(await made(1n).usd('0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2'), 3000);
 });
 
 test('prices: a stablecoin has no rate from a pool without money in it', async () => {

@@ -13,5 +13,15 @@
   "Eine neue Chain ueberschreibt",
   "(now.get(chainId) ?? new Set()).add(token)",
   "new Set([token])"
+ ],
+ [
+  "CoinGeckos Kategorie dreht die Einstufung zurück",
+  "(isCoin(before) && isCoin(now) ? before : now)",
+  "now"
+ ],
+ [
+  "auch ein Metall bliebe ein Coin",
+  "(isCoin(before) && isCoin(now) ? before : now)",
+  "before"
  ]
 ]

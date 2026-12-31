@@ -34,4 +34,8 @@ run src/app/catalog-pools.ts catalog-pools.test.ts,pool-directory.test.ts fonds-
 run src/app/pool-finder.ts pool-directory.test.ts fonds-quelle.json
 run src/rwa.ts rwa.test.ts,stock-market.test.ts fonds-liste.json
 run scripts/dollar-nachweis.ts dollar-nachweis.test.ts dollar-nachweis.json
+run scripts/waehrungen-stand.ts currencies.test.ts,dollar-nachweis.test.ts waehrungen-stand.json
+run src/fund-tokens.ts currencies.test.ts dollar-namen.json
+run src/vaults.ts currencies.test.ts dollar-vault.json
+run src/prices.ts prices.test.ts kurs-v4-geld.json
 echo "Ende"

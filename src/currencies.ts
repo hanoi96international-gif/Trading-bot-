@@ -2,7 +2,7 @@
 // its address (src/currency-data.ts, written by scripts/offene-listen.ts), never by its name: on Base alone 40 contracts
 // call themselves EURC. A coin of another currency than the dollar is a stablecoin too, but never worth a dollar: its
 // price comes from its pools like that of any other token.
-import { BROKEN_DOLLARS, CURRENCY_TOKENS } from './currency-data.ts';
+import { BROKEN_DOLLARS, CURRENCY_TOKENS, UNPROVEN_DOLLARS } from './currency-data.ts';
 
 export interface Currency {
   /** As the app calls it ("Franken"). */
@@ -77,8 +77,13 @@ export function currencyAt(chainId: string | undefined, address: string | undefi
 /** The coins of other currencies than the dollar on a chain. */
 export const currencyCoins = (chainId: string): string[] => Object.values(CURRENCY_TOKENS).flatMap((chains) => chains[chainId] ?? []);
 
-/** Was meant to be a dollar and is worth much less (USDX, MIM), as the lists of the app were made. */
-export const isBrokenDollar = (chainId: string | undefined, address: string | undefined): boolean => Boolean(chainId && address && BROKEN_DOLLARS[chainId]?.includes(address.toLowerCase()));
+const isIn = (table: Readonly<Record<string, readonly string[]>>, chainId: string | undefined, address: string | undefined): boolean => Boolean(chainId && address && table[chainId]?.includes(address.toLowerCase()));
+
+/** Was meant to be a dollar and is worth less (USDX, MIM), as the lists of the app were made. */
+export const isBrokenDollar = (chainId: string | undefined, address: string | undefined): boolean => isIn(BROKEN_DOLLARS, chainId, address);
+
+/** Calls itself a dollar and does not count as one: broken, or nobody answers for it (no open list names its contract). */
+export const isDoubtfulDollar = (chainId: string | undefined, address: string | undefined): boolean => isBrokenDollar(chainId, address) || isIn(UNPROVEN_DOLLARS, chainId, address);
 
 /** Bears the name of a dollar and is none: FRAX, the renamed shares (FXS) of the project whose stablecoin once was called so. */
 export const isNoDollar = (address: string | undefined): boolean => NO_DOLLARS.has(address?.toLowerCase() ?? '');

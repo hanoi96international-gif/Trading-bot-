@@ -11,6 +11,8 @@
 // "pools" hold hardly any of the stock. A token once listed stays, with the liquidity of today. CoinGecko lists new
 // tokens late: those of Robinhood's factory and of Coinbase's contract come from their chains too (scripts/robinhood-
 // tokens.mjs, scripts/coinbase-tokens.mjs), and of every issuer what the directory of pools has learned (gelernte-token.ts).
+// And its categories do not prove that a coin is a dollar: scripts/offene-listen.ts decides that and has to run after this
+// one (test/currencies.test.ts fails until every dollar has a proof).
 //
 //   NODE_USE_ENV_PROXY=1 npx tsx scripts/token-liste.mjs [--nur-neue] [cache-folder]
 //
@@ -34,6 +36,7 @@ import { robinhoodTokens } from './robinhood-tokens.mjs';
 import { ethCall } from './rpc.mjs';
 import { isFund, issuerOfCoin, shortName } from './rwa-namen.mjs';
 import { quietPools } from './stille-pools.ts';
+import { keptKind } from './waehrungen-stand.ts';
 import { HAND_COINS, HAND_TOKENS } from './weitere-token.mjs';
 import { llamaLiquidity, wrappedXstocks } from './wrapped-xstocks.mjs';
 
@@ -307,7 +310,7 @@ for (const [chainId, rows] of Object.entries(ONLY_NEW ? {} : last)) {
   for (const row of rows) {
     const key = `${chain.network}:${row[0]}`;
     const entry = candidates.get(key);
-    if (entry) entry.stays = row;
+    if (entry) Object.assign(entry, { stays: row, kind: keptKind(row[4], entry.kind) });
     else candidates.set(key, { last: row, stays: row, coin: { symbol: row[1], name: row[2] }, kind: row[4], chain, address: row[0] });
   }
 }

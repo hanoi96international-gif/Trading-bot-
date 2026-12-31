@@ -3,7 +3,7 @@
 // one token (src/app/pool-lookup.ts).
 import { CHAINS } from './chains.ts';
 import { keyedByTickSpacing } from './dexes.ts';
-import { symbolAt, trustedToken } from './fund-tokens.ts';
+import { isMoney, symbolAt, trustedToken } from './fund-tokens.ts';
 import { paceOf } from './pool-check.ts';
 import type { DirectoryPool } from './pool-directory.ts';
 import type { VerifiedPool } from './pool-verify.ts';
@@ -12,14 +12,14 @@ import { MOST_POOL_USD, isUnpriced, priceUnknown, provenUsd } from './screener.t
 
 /** Pools with less in them are left out: a deposit of a hundred dollars would be a tenth of them. */
 export const LEAST_POOL_USD = 1_000;
-/** So much of a pool's money must lie in tokens the app knows: a token nobody wants can have any price. */
+/** So much of a pool's money must lie in tokens the app knows (isMoney): a token nobody wants can have any price. */
 export const KNOWN_POOL_USD = 500;
 
 export interface PoolNumbers {
   /** By token address (small letters). */
   symbols: ReadonlyMap<string, string>;
   tvlUsd: number;
-  /** … of it in tokens the app knows. */
+  /** … of it in tokens the app knows (isMoney). */
   knownUsd: number;
   /** … and behind its price (screener.ts), where the source says how much lies on each side. */
   provenUsd?: number;
@@ -68,7 +68,7 @@ export function screenedPool(chainId: string, raw: unknown): NamedPool | undefin
     numbers: {
       symbols: new Map([[base, String(pair.baseToken.symbol ?? '')], [quote, String(pair.quoteToken.symbol ?? '')]]),
       tvlUsd,
-      knownUsd: (trustedToken(chainId, base) ? baseUsd : 0) + (trustedToken(chainId, quote) ? tvlUsd - baseUsd : 0),
+      knownUsd: (isMoney(chainId, base) ? baseUsd : 0) + (isMoney(chainId, quote) ? tvlUsd - baseUsd : 0),
       ...(first > 0 && inSecond > 0 && !priceUnknown(pair) ? { prices: new Map([[base, first], [quote, first / inSecond]]), provenUsd: provenUsd(pair) } : {}),
       volumeUsd1d,
       ...(volumeUsd1d > 0 ? { recent: paceOf(number(pair.volume?.h6), volumeUsd1d) } : {}),
@@ -102,7 +102,7 @@ export function withHeld(chainId: string, named: PoolNumbers, amounts: ReadonlyM
   // (no price or one that is none, or nothing in the pool's own contract: some DEXes keep the tokens elsewhere)
   if (!(tvlUsd > 0 && tvlUsd <= MOST_POOL_USD) || (tvlUsd < named.tvlUsd * APART && named.tvlUsd < tvlUsd * APART)) return named;
   // (more only of tokens the app knows: a coin of one's own costs whatever its pool says, 524 billion $ in one)
-  const known = worth.filter(({ token }) => trustedToken(chainId, token));
+  const known = worth.filter(({ token }) => isMoney(chainId, token));
   if (tvlUsd > named.tvlUsd && known.length < worth.length) return named;
   return { ...named, tvlUsd, knownUsd: sum(known) };
 }
@@ -126,9 +126,9 @@ export function fairlyPriced(chainId: string, { tokens, numbers }: Pick<NamedPoo
   return Boolean(here && elsewhere && isFair(here, elsewhere));
 }
 
-/** The token the app knows, where it knows only one of the two. */
+/** The token the app knows (isMoney), where it knows only one of the two. */
 export function loneToken(chainId: string, tokens: readonly string[]): string | undefined {
-  const known = tokens.filter((token) => trustedToken(chainId, token));
+  const known = tokens.filter((token) => isMoney(chainId, token));
   return known.length === 1 && tokens.length === 2 ? known[0] : undefined;
 }
 

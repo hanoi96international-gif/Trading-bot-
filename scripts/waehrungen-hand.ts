@@ -31,7 +31,6 @@ export const HAND_CURRENCIES: readonly HandCurrency[] = [
   { currency: 'KRW', symbol: 'KRW1', name: 'KRW1', chains: { 1: '0xb83fc84df7028251066c25f5d61d12fd9d9c8be4' } },
   { currency: 'KRW', symbol: 'KRWQ', name: 'KRWQ', chains: { 1: '0xc00db6b41473d065027f5ed6fada20fde75f142e', 8453: '0x370923d39f139c64813f173a1bf0b4f9ba36a24f' } },
   { currency: 'HKD', symbol: 'HKDAP', name: 'HKD At Par (Anchorpoint)', chains: { 1: '0x87622385f960fccb3121d6d0a9513bd1d9bed6ca' } },
-  { currency: 'CNY', symbol: 'CNH₮', name: 'Tether CNH', chains: { 1: '0x6e109e9dd7fa1a58bc3eff667e8e41fc3cc07aef' } },
   { currency: 'MXN', symbol: 'MXN₮', name: 'Tether MXN', chains: { 1: '0xed03ed872159e199065401b6d0d487d78d9464aa' } },
   // BRZ: the Superchain's list (Ethereum, Base, OP Mainnet); on BNB Chain and Polygon as Transfero's page names it
   { currency: 'BRL', symbol: 'BRZ', name: 'Brazilian Digital (Transfero)', chains: { 1: '0x01d33fd36ec67c6ada32cf36b31e88ee190b1839', 8453: '0xe9185ee218cae427af7b9764a011bb89fea761b4', 10: '0xe9185ee218cae427af7b9764a011bb89fea761b4', 137: '0x4ed141110f6eeeaba9a1df36d8c26f684d2475dc' } },
@@ -70,6 +69,7 @@ export const HAND_CURRENCIES: readonly HandCurrency[] = [
 export const NOT_LISTED: Readonly<Record<string, string>> = {
   '1:0xc581b735a1688071a1746c968e0798d642ede491': 'EURT: Tether nimmt ihn seit dem 27.11.2025 nicht mehr zurück',
   '137:0x7bdf330f423ea880ff95fc41a280fd5ecfd3d09f': 'EURT: wie oben',
+  '1:0x6e109e9dd7fa1a58bc3eff667e8e41fc3cc07aef': 'CNH₮: Tether hat ihn eingestellt, seit Juli 2026 fehlt er in seiner Übersicht (DefiLlama)',
   '8453:0x043eb4b75d0805c43d7c834902e335621983cf03': 'CADC (Deprecated): der alte Vertrag, abgelöst durch 0x5e63…b5e4',
 };
 
@@ -93,4 +93,9 @@ export const HAND_DOLLARS: Readonly<Record<string, string>> = {
   '137:0xa3fa99a148fa48d14ed51d610c367c61876997f1': 'miMATIC (MAI): der Dollar von QiDao, DefiLlama-Adapters, projects/qidao (mit Umtausch-Vertrag)',
   '8453:0x1217bfe6c773eec6cc4a38b5dc45b92292b6e189': 'oUSDT: wie auf OP Mainnet',
   '43114:0x9a5926fd88f747c357738b1e82afb46ab80f0a6b': 'USAT: derselbe Eigner (0x62b3a0f6ffc5efd7692053A9040fE44F9AC8c5Cb) wie beim Vertrag auf Ethereum, den DefiLlama führt',
+};
+
+/** Worth more than a dollar and every day a little more, though no list has it as such, by "chain:address", and what says so. */
+export const HAND_GROWS: Readonly<Record<string, string>> = {
+  '1:0x0d86883faf4ffd7aeb116390af37746f45b6f378': 'USD3 (Reserve): 1,148 Dollar je Stück am 31.12.2026; in DefiLlamas Liste auskommentiert, weil verzinst',
 };

@@ -334,7 +334,7 @@ Im Finder stehen unbekannte „Dollar“ unter „Krypto“, bis eine Liste sie 
   sUSDD `56:0x8ba9da75…`/`1:0xc5d6a7b6…`, USDHL `999:0xb50a96253abdf803d85efcdce07ad8becbc52bd5`, USDRIF `42161:0x8eef5ed3…`, sUSDS `8453:0x5875eee11cf8398102fdad704c9e96607675467a`/`10:0xb5b2dc7fd34c249f4be7fb1fcea07950784229e0`, SPUSD `137:0xe979926c…`, eUSD (alt) `1:0x97de57ec…`, iUSD `1:0x0a3bb08b…`, USDX `137:0x1ff2a62d…`, USDat `56:0x0bb150df…`,
   USDA „Atlantis USD“ `0x36c51c465f5f8f25dc201f0152357cca394d2510` (Robinhood Chain, Arc, Base, BNB Chain), srUSDe `1:0x3d7d6fdf…`, reUSD `43114:0x180af87b…`, USDFI `56:0xc9f5955f…`, sUSDe `0x211cc4dd073734da055fbf44a2b4667d5e5fe5d2` (Base, Arbitrum …), frxUSD `0x80eede496655fb9047dd39d9f418d5483ed600df` (Unichain, Ink, Polygon …), limUSD `999:0x1822bd33…`, sUSD `56:0xbe192275…`, USDX (Stables Labs) `56:0xf3527ef8…`,
   USDe auf Mantle `0x5d3a1ff2b6bab83b63cd9ad0787074081a52ef34`, YUSD auf Avalanche `0x111111111111ed1d73f860f57b2798b683f2d325`, DUSD (Alto) `1:0x63d74d22…`. Nicht in dessen Liste: RLUSD auf Base `0x3ea828723d70b406041f055d007e39fe302e0715`.
-- **Kein Dollar mehr:** USDz auf Base `0x04D5ddf5f3a8939889F11E97f8c4BB48317F1938` (0,337 $): Kandidat für `BROKEN_DOLLARS`.
+- **Kein Dollar mehr:** USDz auf Base `0x04D5ddf5f3a8939889F11E97f8c4BB48317F1938` (0,337 $): steht seit dem 31.12.2026 in `BROKEN_DOLLARS`.
 - **Zweifelhaft oder falsch:** USDM „USD Mapped Token“ `1:0xbbaec992fc2d637151daf40451f160bf85f3c8c1`, enUSD `1:0x00f04529…`, bUSDT `56:0x00f5bf58…`, USDX „USDBox“ `56:0x181c07b8…`, USDT.z `56:0x4be35ec3…`, TFUSD `56:0x1794f2bb…`, USDi `1:0xaf115714…`, USDx `1:0xddf73eac…`, omUSD `1:0xd3043d66…`, USDm `8453:0x30ca9d6be6a5e0a52aa74112e3508feaaba99596`, USAD „Lydia USAD“ auf Base `0x3d66e6fe9a3cf698db5af3d70830b299c9235151` (51 Mio. gegen 312 USDT).
 
 **Namensvettern, die echt sind** (`HAND_COINS` in `scripts/weitere-token.mjs`, Brücke oder Eigentümer nachgesehen): HYPE auf der Robinhood Chain `0xd6adce5eac5f40d29e2101436c38cf1cee8f4856`, auf Arbitrum `0x0e867974275cd31c25015c2753c9d75f9f355379` (LayerZero) und auf BNB Chain `0xaed86a53a8f3dbba4fb6ae7a5f65f337c606bf28` (Celer), TRX `0xfa1df3f6108db461fd89437f320fe50c125af5f0` und WBNB `0x7fdaa50d7399ac436943028eda6ed9a1bd89509f`
@@ -375,17 +375,20 @@ Je Chain: Ethereum 2.283, Base 1.744, BNB Chain 1.567, Robinhood Chain 1.088, Ar
 - **Eine stumme Börse auf Solana** nimmt die Pools der beiden anderen nicht mehr mit (vor dem Lauf behoben).
 - cbETH stand im Protokoll mit 2.990 statt 1.890 $: nur die Schätzung vor dem Lauf, aus einem leer gekauften V4-Pool. Der Kurs danach und der Kursleser der App stimmen.
 
-### Offen 1: Dollar-Coins ohne Beleg (halb fertig, Stand 31.12.2026, 15 Uhr UTC)
+### Dollar-Coins ohne Beleg (erledigt am 31.12.2026)
 
-Die App zählt 218 Coins als Dollar, weil ihre Liste sie `stable` nennt. Die Einstufung kommt aus **CoinGeckos Kategorien** (`STABLE_CATEGORIES` in `scripts/token-liste.mjs`), `listedDollar` (`src/prices.ts`) glaubt ihr.
+Bis dahin zählte die App 218 Coins als Dollar, weil CoinGecko sie unter „Stablecoins“ führt (`STABLE_CATEGORIES` in `scripts/token-liste.mjs`). Jetzt entscheidet ein Beleg, und jeder Dollar der App hat einen (`scripts/dollar-belege.ts`, erzeugt; ein Unit-Test vergleicht beide Listen).
 
-**Die Regel** (`scripts/dollar-nachweis.ts`, getestet, 23 Gegenproben, **noch nicht eingebaut**): Einen Dollar belegt nur, dass eine offene Liste den Vertrag nennt, oder ein Nachweis von Hand (`HAND_DOLLARS` in `scripts/waehrungen-hand.ts`). In dieser Reihenfolge:
+**Die Regel** (`judgeDollar` in `scripts/dollar-nachweis.ts`, 33 Gegenproben; gefragt von `scripts/offene-listen.ts`): Einen Dollar belegt nur, dass eine offene Liste den Vertrag nennt, oder ein Nachweis von Hand (`HAND_DOLLARS` in `scripts/waehrungen-hand.ts`). In dieser Reihenfolge:
 1. DefiLlama nennt den Vertrag, in seiner Liste (`peggedData.ts`) oder in einem seiner Programme (`src/adapters/peggedAssets/<module oder gecko_id>/*.ts`: dort stehen USDC, USDT, DAI, GHO und die Brücken-Fassungen). Aufgegebene Coins (`delisted`, `deadFrom`, `deadUrl`) zählen nicht, verzinste (`yieldBearing`) auch nicht.
-2. Die Superchain-Liste nennt ihn die Fassung eines so belegten Coins (gleiche `opTokenId`; sie prüft die Brücke).
+2. Die Superchain-Liste nennt ihn die Fassung eines so belegten Coins (gleiche `opTokenId`; sie prüft die Brücke). Fehlt sie, bricht das Programm ab: Sonst verlöre USDT auf Base seinen Beleg.
 3. Von Hand, 4. fest in der App (`knownStables`),
 5. dieselbe Adresse auf einer anderen Chain, wenn er auch so heißt (nur der Ersteller kann dort einen Vertrag hinlegen; so sind USD₮0 auf Base über Zora und axlUSDC über Kava belegt).
 
-An den echten Listen: **204 von 218 belegt** (189 DefiLlama, 5 Superchain, 10 dieselbe Adresse), 14 nicht; davon 7 von Hand:
+**Ergebnis:** 227 Dollar (205 DefiLlama, 7 von Hand, 10 dieselbe Adresse, 5 Superchain). Zehn der alten 218 sind heraus: USAD, BtcUSD, AIUSD und hyUSD auf Base, USDR, USD3, alUSD und das alte USDD auf Ethereum, FUSD auf Arbitrum, AXD auf Avalanche; dazu kamen 19, die eine Liste nennt, darunter ein USDT auf BNB Chain, der bis dahin als Krypto galt.
+**Zwei Tabellen in der App** (`src/currency-data.ts`): `BROKEN_DOLLARS` (45, kosten nachweislich weniger) und `UNPROVEN_DOLLARS` (69, heißen Dollar, niemand steht dafür ein). `isDoubtfulDollar` fragt beide, `isBrokenDollar` nur die erste. Wer darin steht, zählt nirgends 1 $; der Stablecoin-Wächter passt trotzdem auf ihn auf (`watchedDollar`), Sparplan und Kurs-Order bieten ihn nicht an. Verzinste (USD3, hyUSD) stehen in keiner: Mehr als ein Dollar ist kein Schaden.
+**Jeder Lauf urteilt neu:** Was in den Tabellen steht, prüft `offene-listen.ts` beim nächsten Mal wieder; die Einstufung in der Token-Liste behält `token-liste.mjs` (`keptKind`), sonst drehte jeder volle Lauf die Berichtigung zurück. Verlieren mehr als 10 % der Dollar ihren Beleg (`losesTooMany`) oder bleibt ein neuer ohne Urteil, schreibt das Programm nichts.
+Aufruf, erst ohne `--schreiben`: `NODE_USE_ENV_PROXY=1 npx tsx scripts/offene-listen.ts <listen> <leerer ordner>`; `<listen>` enthält die Klone `defillama/peggedassets-server`, `ethereum-optimism/ethereum-optimism.github.io`, `pancakeswap/token-list`, `ondoprotocol/ondo-global-markets-token-list` (öffentlich, vorher `add_repo` mit Lesezugriff). Ein zweiter Lauf gleich danach findet 0 Neue.
 
 | Coin | Befund |
 |---|---|
@@ -401,21 +404,12 @@ An den echten Listen: **204 von 218 belegt** (189 DefiLlama, 5 Superchain, 10 di
 | AXD „Aesyx Dollar“, Avalanche `0x67ea3abd…` | 12.863 Stück, ein Pool mit 31.300 USDC zu 1,032 $, niemand steht dafür ein: **keiner** |
 | USDR „Ring USD“, Ethereum `0x4ea40dce…` | 100,4 Mio. Stück, 380.000 $ echtes Geld in vier Pools; DefiLlama lässt ihn bei Ring ausdrücklich weg: **keiner** |
 | USD3 „Web 3 Dollar“, Ethereum `0x0d86883f…` | verzinst, 1,148 Dollar je Stück; DefiLlama hat ihn deshalb auskommentiert: **kein** Coin zu 1 $ |
-| altes USDD, Ethereum `0x0c10bf8f…` | nur in der Superchain-Liste, 7.200 $ zu 0,992 $: **noch zu entscheiden** (von Hand oder heraus) |
+| altes USDD, Ethereum `0x0c10bf8f…` | nur in der Superchain-Liste, 7.200 $ zu 0,992 $, DefiLlama führt nur noch das neue: **keiner** |
 
 **Der Kurs spricht dagegen** (`offDollar`: 3 % darunter ab 25.000 $ dahinter, 5 % ab 2.500 $, 5 % darüber): hyUSD auf Base (1,13 $, verzinst), alUSD auf Ethereum (0,962 $, 3,5 Mio. $ dahinter; auf OP Mainnet mit 0,984 $ bleibt er einer), FUSD auf Arbitrum (0,938 $). Zu wenig Geld für ein Urteil: apxUSD (Base), USDe (Ink).
 **Der Markt beweist nichts:** Hinter thUSD lagen 20.600 $ fremdes Geld, hinter AIUSD 16.300 $. Und **eine Adresse im Text eines Programms ist kein Beleg:** Eine einfache Suche nannte BtcUSD belegt, dabei steht er dort nur im Kommentar. Deshalb liest `programContracts` nur, was das Programm selbst zählt.
 **Ausgeraubte Brücken:** DefiLlama führt die Fassungen von Multichain (`hackedBridges.ts`, `bridgeData.ts`, 41 Verträge); sie gelten nie als Dollar. Von den 218 ist keine dabei.
-
-**Was noch zu tun ist:**
-- a. `scripts/offene-listen.ts` auf das Modul umstellen (sein eigenes `llamaCoins` und `plain` fallen weg), Programme und ausgeraubte Brücken lesen, für alle Währungen. Fehlt die Superchain-Liste, abbrechen statt warnen: Sonst verlöre USDT auf Base seinen Beleg.
-- b. Ohne Beleg, oder wenn der Kurs dagegen spricht: in der Liste `crypto` statt `stable`. Dafür den Kurs aus **allen** Pools (`token-pairs/v1`, Summe von `provenUsd`), aber nur für Coins ohne Kurs oder mehr als 1,5 % daneben (rund 30 Anfragen).
-- c. Wer keinen Beleg hat oder darunter steht, kommt in die Tabelle der App, die heute `BROKEN_DOLLARS` heißt; besser umbenennen (`DOUBTFUL_DOLLARS`, `isDoubtfulDollar`). Dann passt der Stablecoin-Wächter weiter auf ihn auf, und der Sparplan bietet ihn nicht an. Verzinste (USD3, hyUSD) gehören nicht hinein.
-- d. Die Belege in eine erzeugte Datei `scripts/dollar-belege.ts` („chain:adresse“ mit Grund) und ein Unit-Test: Jede Zeile `stable` ohne Währung braucht einen, und keiner bleibt übrig. Das Messprogramm `notes/pool-suche/dollar-belege.ts` ist damit überflüssig.
-- e. `scripts/token-liste.mjs`: Was schon in der Liste steht, behält seine Einstufung (`stable`/`crypto`), sonst dreht jeder volle Lauf die Berichtigung zurück. Neue kommen mit CoinGeckos Wort herein; der Test aus d schlägt an, bis `offene-listen.ts` gelaufen ist.
-- f. Sicherung: Verlieren mehr als 10 % der Dollar ihren Beleg, nichts schreiben.
-- g. Laufen lassen, erst ohne `--schreiben`: `NODE_USE_ENV_PROXY=1 npx tsx scripts/offene-listen.ts <listen> <leerer ordner>`; `<listen>` enthält die Klone `defillama/peggedassets-server`, `ethereum-optimism/ethereum-optimism.github.io`, `pancakeswap/token-list`, `ondoprotocol/ondo-global-markets-token-list` (öffentlich, vorher `add_repo` mit Lesezugriff). Erwartet: rund 9 weniger als 218. Dabei EURR ansehen (StablR wurde ausgeraubt).
-- h. Tests, Gegenproben, alt gegen neu, dann die Ketten-Tests.
+**Vorher und nachher verglichen:** keine Zeile der Token-Liste verloren, 53 dazu, 11 anders eingestuft, 0 doppelt. Aus den Währungen fielen CNH₮ (heißt nur so) und IBEUR (verzinst), dazu kam KRW1 auf Polygon.
 
 ### Offen 2: Geld, das nur auf einer Seite liegt
 
@@ -423,9 +417,11 @@ Nach Geld sortiert stehen drei Pools oben, in denen es das nicht gibt: USAD/USDT
 `MOST_OF_KNOWN` greift nicht, weil die App beide Token kennt. **Idee:** Von einem Token zählt in einem Pool höchstens das 10- bis 20-Fache dessen, was in allen seinen Pools zusammen an echtem Geld dahintersteht (Summe von `provenUsd`); ausgenommen Hauptmünzen, belegte Dollar, Währungen und Fonds. Einzubauen bei `marketOf`/`withHeld` im Programm.
 **Zuerst an den echten Pools ausprobieren** und zählen, wie viele es trifft: WHITE/WETH auf Ethereum (8.402 WETH) und USDM/USDT `0x4a25dbdf9629b1782c3e2c7de3bdce41f1c7f801` (11,6 Mio. USDT) enthalten wirklich so viel, ebenso USDT/UUSD.
 
-### Offen 3: USDX kostet in der App 1 $
+### USDX kostete in der App 1 $ (erledigt am 31.12.2026)
 
-`usdOf('56', '0x69633de1d26d6fbe7cf47b96bc12c410d50618d8')` nennt 1 $, obwohl der Coin in `BROKEN_DOLLARS` steht und dort, wo auf beiden Seiten Geld lag, 0,74 $ kostete. Ansehen: `hasMoney`, `MARKET_FAR` und `MARKET_LIQUIDITY_USD` in `src/prices.ts`.
+`usdOf` nannte 1 $ für USDX auf BNB Chain, der dort, wo auf beiden Seiten Geld lag, 0,74 $ kostete. Der Grund war nicht die Tabelle, sondern ein **V4-Pool**: Bei V3-Pools liest der Kursleser das Guthaben des Vertrags, V4-Pools teilen sich einen, also glaubte er ihnen ungefragt. In diesem lagen Millionen USDX gegen ein paar Cent.
+Jetzt muss ein V4-Pool, der einen Kurs nennt, `MONEY_USD` von der anderen Seite auszahlen können; gefragt wird der Quoter der Chain (`quoteExactOutputSingle`, `src/prices.ts`), höchstens alle zehn Minuten je Pool, zusammen mit den übrigen Fragen. Antwortet er nicht, gilt das als Schweigen, nicht als „kein Geld“. An den echten Chains nachgesehen: USDX hat jetzt keinen Kurs mehr, USDC, WETH, WBNB und WPOL sind unverändert.
+Auf Arc ist die Münze der Chain ein Dollar und kein WETH: V4-Pools mit ihr zählten dort als WETH-Pools (`gasIsToken`).
 
 ### Noch nicht ausgewertet
 

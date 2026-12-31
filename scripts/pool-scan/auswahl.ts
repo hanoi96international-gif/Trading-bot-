@@ -1,7 +1,7 @@
 // Which of the pools a chain has go into the app's directory, what lies in them, and how many stay out for which reason:
 // the rules of scripts/pool-verzeichnis.ts that need neither a node nor a service.
 import { currencyAt } from '../../src/currencies.ts';
-import { famousName, fundAddresses, fundNamed, isDollarAt, trustedToken } from '../../src/fund-tokens.ts';
+import { famousName, fundAddresses, fundNamed, isDollarAt, isMoney, trustedToken } from '../../src/fund-tokens.ts';
 import type { Omission } from '../../src/pool-directory.ts';
 import { KNOWN_POOL_USD, LEAST_POOL_USD, type PoolNumbers, fairlyPriced, isFair, pricedAs } from '../../src/pool-numbers.ts';
 import type { Refusal } from '../../src/pool-verify.ts';
@@ -16,7 +16,7 @@ const NONE: ReadonlySet<string> = new Set();
 /**
  * What a coin nobody trades is meant to be worth: a dollar coin a dollar, one of another currency its rate. On 31.12.2026
  * EURe, eMXN and eUSD counted as nothing on Polygon, and with them every pool that holds only such coins. (A coin that lost
- * its worth is traded, so the market names its price first; the known ones are no dollars, isBrokenDollar.)
+ * its worth is traded, so the market names its price first; the known ones are no dollars, isDoubtfulDollar.)
  */
 export const parOf =
   (chainId: string, rates: ReadonlyMap<string, { usd: number }>) =>
@@ -50,11 +50,11 @@ export const PLENTY_USD = 25_000;
  */
 export const MOST_OF_KNOWN = 20;
 
-/** Undefined for a pool of two tokens the app knows, else what is asked of it. `listed`: the coins somebody else lists, by "chain:address". */
+/** Undefined for a pool of two tokens the app knows (isMoney), else what is asked of it. `listed`: the coins somebody else lists, by "chain:address". */
 export function demandsOf(chainId: string, tokens: readonly string[], listed: ReadonlySet<string> = NONE): Demands | undefined {
-  const known = tokens.filter((token) => trustedToken(chainId, token));
+  const known = tokens.filter((token) => isMoney(chainId, token));
   if (known.length === tokens.length) return undefined;
-  if (known.length && tokens.every((token) => known.includes(token) || listed.has(`${chainId}:${token}`))) return AGAINST_LISTED;
+  if (known.length && tokens.every((token) => trustedToken(chainId, token) || listed.has(`${chainId}:${token}`))) return AGAINST_LISTED;
   return known.some((token) => fundAddresses().has(`${chainId}:${token}`) || currencyAt(chainId, token) !== undefined) ? AGAINST_FUND : AGAINST_COIN;
 }
 
@@ -221,7 +221,7 @@ export function countedNumbers(chainId: string, amounts: ReadonlyMap<string, num
   return {
     symbols: new Map([first, second].map((token) => [token, symbolOf(token) ?? ''])),
     tvlUsd: sum([first, second]),
-    knownUsd: sum([first, second].filter((token) => trustedToken(chainId, token))),
+    knownUsd: sum([first, second].filter((token) => isMoney(chainId, token))),
     prices,
     volumeUsd1d: 0,
     gecko: true,

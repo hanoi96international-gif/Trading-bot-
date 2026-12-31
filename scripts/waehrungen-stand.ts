@@ -1,4 +1,5 @@
 // What stays of an earlier run of scripts/offene-listen.ts.
+import type { ListedKind } from '../src/token-list.ts';
 
 /** Contracts by chain. */
 export type ByChain = Map<string, Set<string>>;
@@ -21,3 +22,10 @@ export function keepEarlier(now: ByChain, before: Readonly<Record<string, readon
   }
   return kept;
 }
+
+const isCoin = (kind: ListedKind): boolean => kind === 'stable' || kind === 'crypto';
+/**
+ * What a token of the app's list is when scripts/token-liste.mjs finds it again: whether a coin counts as a stablecoin was
+ * decided by scripts/offene-listen.ts (a proof, and its price), and CoinGecko's category must not turn that back.
+ */
+export const keptKind = (before: ListedKind, now: ListedKind): ListedKind => (isCoin(before) && isCoin(now) ? before : now);
