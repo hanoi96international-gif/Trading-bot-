@@ -365,7 +365,7 @@ Auspacken: `mkdir -p $S/verzeichnis/neu5 && xz -dc notes/pool-suche/lauf5/pools.
 
 **8.477 Pools auf den EVM-Chains,** 1.526 davon mit Fonds, Aktie, Metall oder Währung; veröffentlicht sind am selben Tag 4.182, 3.810 stehen in beiden. 108 gelernte Token (19 neu), 393 leere Einträge fremder Listen, 111 verlassene Pools weit neben dem Markt ausgelassen.
 Je Chain: Ethereum 2.283, Base 1.744, BNB Chain 1.567, Robinhood Chain 1.088, Arbitrum 516, Polygon 452, HyperEVM 246, OP Mainnet 195, Avalanche 91, X Layer 82, Ink 64, Unichain 57, Arc 55, Mantle 37.
-**Solana nur 1.563 (517), denn `dlmm.datapi.meteora.ag` ist aus dieser Umgebung gesperrt.** Es gilt weiter die Zahl des vierten Laufs (2.689); der Teil muss noch einmal laufen, sobald der Host frei ist.
+**Solana nur 1.563 (517), denn `dlmm.datapi.meteora.ag` war aus der Umgebung gesperrt** (freigegeben erst danach). Es gilt weiter die Zahl des vierten Laufs (2.689); der Teil muss noch einmal laufen.
 
 **Weg gegenüber dem veröffentlichten (372), alle nachgesehen:** 277 „unbekannter Token“, 49 „Geld nur in unbekannten Token“, 38 „nicht gefunden“ (einzeln an der Chain gelesen: ausgeräumt, oder unbekannte Token, die niemand handelt), 3 „Kurs neben dem Markt“, 3 Nachahmer, 2 ohne Namen (WDAY: ein Fehler, behoben).
 
