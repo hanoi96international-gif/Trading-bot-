@@ -360,7 +360,7 @@ test('directory: entries that name no pool are not among those to leave out', ()
 
 test('listing: an old directory still names the pools, their numbers come from DexScreener', async () => {
   const file = packDirectory({ at: Date.now() - 30 * 3_600_000, pools: [pool()], others: [], onSolana: [], solana: [], tokens: [] });
-  const pair = { pairAddress: POOL, baseToken: { address: WSPYX, symbol: 'wSPYx' }, quoteToken: { address: USDG, symbol: 'USDG' }, liquidity: { usd: 50_000 }, volume: { h24: 100_000 } };
+  const pair = { pairAddress: POOL, baseToken: { address: WSPYX, symbol: 'wSPYx' }, quoteToken: { address: USDG, symbol: 'USDG' }, priceUsd: '690', liquidity: { usd: 50_000 }, volume: { h24: 100_000 } };
   const { platform, calls } = platformOf((url) => (url.endsWith('/pools.json') ? answer(file) : url.includes('/pairs/ink/') ? answer({ pairs: [pair] }) : answer('', 503)));
   const listing = new PoolListing(platform);
   const finder = new PoolFinder(platform, () => undefined, new CatalogPools(platform, [], [], undefined, listing), undefined, undefined, undefined, undefined, 60_000, listing);

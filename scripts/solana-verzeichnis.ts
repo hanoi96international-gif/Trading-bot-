@@ -13,6 +13,7 @@ import type { Refusal } from '../src/pool-verify.ts';
 import { DEXSCREENER_API } from '../src/pool-sources.ts';
 import { MAX_FEE, MAX_TRANSFER_FEE_BPS } from '../src/pools.ts';
 import { RWA_SOLANA, rwaTokenOnSolana } from '../src/rwa.ts';
+import { isUnpriced } from '../src/screener.ts';
 import { decodeBase64 } from '../src/solana/base.ts';
 import { TOKEN_PROGRAM } from '../src/solana/programs.ts';
 import { solanaStock } from '../src/stock-tokens.ts';
@@ -196,7 +197,7 @@ const MINT = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 export function screenedPairs(raw: unknown): ScreenedPair[] {
   return (Array.isArray(raw) ? (raw as Record<string, any>[]) : []).flatMap((pair) => {
     const tokens = [pair?.baseToken?.address, pair?.quoteToken?.address] as [string, string];
-    if (![pair?.pairAddress, ...tokens].every((address) => typeof address === 'string' && MINT.test(address)) || tokens[0] === tokens[1]) return [];
+    if (![pair?.pairAddress, ...tokens].every((address) => typeof address === 'string' && MINT.test(address)) || tokens[0] === tokens[1] || isUnpriced(pair)) return [];
     const held = [number(pair.liquidity?.base), number(pair.liquidity?.quote)];
     const createdAt = number(pair.pairCreatedAt);
     return [

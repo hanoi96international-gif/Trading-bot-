@@ -81,6 +81,8 @@ run scripts/neue-token.ts neue-token.test.ts neue-token.json
 run src/app/live-trading.ts pool-check.test.ts ohne-preis-live.json
 run src/market-price.ts prices.test.ts ohne-preis-markt.json
 run src/screener.ts screener.test.ts ohne-preis-regel.json
+run src/pool-sources.ts pool-sources.test.ts ohne-preis-katalog.json
+run scripts/solana-verzeichnis.ts solana-verzeichnis.test.ts ohne-preis-solana.json
 run src/app/pool-lookup.ts pool-factories.test.ts ohne-preis-suche.json
 run src/pool-numbers.ts pool-lookup.test.ts ohne-preis-zahlen.json
 run src/app/trader.ts trader-market.test.ts schluessel.json

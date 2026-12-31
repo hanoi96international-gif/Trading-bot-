@@ -367,10 +367,13 @@ test('Uniswap V4 pools with a hook: the fee of now makes the APR; DefiLlama\'s e
   const known = new Map([[`4663:${address}`, { chainId: '4663', address, dex: 'uniswap-v4' as const, fee: 3_000, tokens, hook }]]);
   const answer = {
     pairs: [
-      { pairAddress: address, baseToken: { address: tokens[1], symbol: 'gAIX' }, quoteToken: { address: tokens[0], symbol: 'USDG' }, liquidity: { usd: 230_000 }, volume: { h24: 100_000 } },
+      { pairAddress: address, baseToken: { address: tokens[1], symbol: 'gAIX' }, quoteToken: { address: tokens[0], symbol: 'USDG' }, priceUsd: '1.02', liquidity: { usd: 230_000 }, volume: { h24: 100_000 } },
     ],
   };
   const [pool] = parseDexscreenerPools(answer, '4663', known);
+  // (no numbers of a pool DexScreener has no price for, nor of one with more money than any has)
+  const other = (more: object) => parseDexscreenerPools({ pairs: [{ ...answer.pairs[0], ...more }] }, '4663', known).length;
+  assert.deepEqual([other({}), other({ priceUsd: undefined }), other({ liquidity: { usd: 2.3e9 } })], [1, 0, 0]);
   assert.deepEqual([pool!.fee, pool!.hook], [3_000, hook]);
   assert.ok(Math.abs(pool!.apy - (300 / 230_000) * 36_500) < 1e-9, "the positions' part alone");
   const key = { currency0: tokens[0], currency1: tokens[1], fee: 0x800000, hooks: hook.hook };
@@ -393,7 +396,7 @@ test('a Uniswap V4 pool stands in the list once: DefiLlama\'s rounded fee, a hoo
   const pool = (digit: string, fee: number, usd: number, hook?: { hook: string; lpPips: number; hookPips: number; totalPips: number }) => {
     const address = `0x${digit.repeat(64)}`;
     const answer = {
-      pairs: [{ pairAddress: address, baseToken: { address: tokens[1], symbol: 'B' }, quoteToken: { address: tokens[0], symbol: 'A' }, liquidity: { usd }, volume: { h24: 10_000 } }],
+      pairs: [{ pairAddress: address, baseToken: { address: tokens[1], symbol: 'B' }, quoteToken: { address: tokens[0], symbol: 'A' }, priceUsd: '1', liquidity: { usd }, volume: { h24: 10_000 } }],
     };
     return parseDexscreenerPools(answer, '4663', new Map([[`4663:${address}`, { chainId: '4663', address, dex: 'uniswap-v4' as const, fee, tokens, hook }]]))[0]!;
   };
@@ -420,12 +423,13 @@ test('Solana pools of the ETF catalog: DexScreener\'s numbers, the part a token 
   assert.deepEqual(dexscreenerSolanaUrls([entry, entry]), [`https://api.dexscreener.com/latest/dex/pairs/solana/${address}`]);
   const answer = {
     pairs: [
-      { pairAddress: address, baseToken: { address: QUANTUM, symbol: 'QUANTUM' }, quoteToken: { address: SOL, symbol: 'SOL' }, liquidity: { usd: 6_000 }, volume: { h24: 4_000 } },
-      { pairAddress: 'another', baseToken: { address: QUANTUM, symbol: 'QUANTUM' }, quoteToken: { address: SOL, symbol: 'SOL' }, liquidity: { usd: 6_000 }, volume: { h24: 4_000 } },
+      { pairAddress: address, baseToken: { address: QUANTUM, symbol: 'QUANTUM' }, quoteToken: { address: SOL, symbol: 'SOL' }, priceUsd: '0.002', liquidity: { usd: 6_000 }, volume: { h24: 4_000 } },
+      { pairAddress: 'another', baseToken: { address: QUANTUM, symbol: 'QUANTUM' }, quoteToken: { address: SOL, symbol: 'SOL' }, priceUsd: '0.002', liquidity: { usd: 6_000 }, volume: { h24: 4_000 } },
     ],
   };
   const pools = parseDexscreenerSolana(answer, new Map([[address, entry]]));
   assert.equal(pools.length, 1, 'only the catalog\'s');
+  assert.deepEqual([{ priceUsd: undefined }, { liquidity: { usd: 2.3e9 } }].map((more) => parseDexscreenerSolana({ pairs: [{ ...answer.pairs[0], ...more }] }, new Map([[address, entry]])).length), [0, 0], 'ohne Preis, mehr Geld als es gibt');
   const [pool] = pools;
   assert.deepEqual([pool!.pair, pool!.solana, pool!.fee, pool!.address, pool!.transferFee], ['SOL/QUANTUM', 'raydium', 2_500, address, { symbol: 'QUANTUM', bps: 50 }]);
   assert.ok(Math.abs(pool!.apy - ((4_000 * 0.0025 * 0.84) / 6_000) * 36_500) < 0.01, `the positions' 84 % of the fee: ${pool!.apy}`);

@@ -31,6 +31,7 @@ import {
 } from './pools.ts';
 import { knownWeth } from './prices.ts';
 import type { RwaPool, RwaSolanaPool } from './rwa.ts';
+import { isUnpriced } from './screener.ts';
 import type { HookFee } from './uniswap-v4.ts';
 
 const ZERO = '0x0000000000000000000000000000000000000000';
@@ -870,7 +871,7 @@ export function parseDexscreenerPools(raw: unknown, chainId: string, known: Read
   for (const pair of pairs as ScreenerPair[]) {
     const address = typeof pair?.pairAddress === 'string' ? pair.pairAddress.toLowerCase() : '';
     const pool = known.get(`${chainId}:${address}`);
-    if (!pool || !chain) continue;
+    if (!pool || !chain || isUnpriced(pair)) continue;
     const symbolOf = new Map<string, string>();
     for (const side of [pair.baseToken, pair.quoteToken]) {
       if (typeof side?.address === 'string' && typeof side.symbol === 'string') symbolOf.set(side.address.toLowerCase(), side.symbol);
@@ -933,7 +934,7 @@ export function parseDexscreenerSolana(raw: unknown, known: ReadonlyMap<string, 
   const out: FinderPool[] = [];
   for (const pair of pairs as ScreenerPair[]) {
     const pool = typeof pair?.pairAddress === 'string' ? known.get(pair.pairAddress) : undefined;
-    if (!pool) continue;
+    if (!pool || isUnpriced(pair)) continue;
     const symbols = pool.tokens.map((mint) => [pair.baseToken, pair.quoteToken].find((side) => side?.address === mint)?.symbol);
     if (!symbols.every((symbol): symbol is string => typeof symbol === 'string' && symbol !== '')) continue;
     const tvl = finite(pair.liquidity?.usd);

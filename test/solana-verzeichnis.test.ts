@@ -227,11 +227,12 @@ test('Solana: the lists of the DEXes are read to their end, a list that turns in
 });
 
 test('Solana: DexScreener\'s pairs, without what is none', () => {
-  const pair = { pairAddress: POOL, dexId: 'meteora', labels: ['DLMM'], baseToken: { address: SPYX, symbol: 'SPYx' }, quoteToken: { address: USDC, symbol: 'USDC' }, liquidity: { usd: 5_000, base: 3, quote: 2_900 }, volume: { h24: 40 }, pairCreatedAt: 1_700_000_000_000 };
+  const pair = { pairAddress: POOL, dexId: 'meteora', labels: ['DLMM'], baseToken: { address: SPYX, symbol: 'SPYx' }, quoteToken: { address: USDC, symbol: 'USDC' }, priceUsd: '690', liquidity: { usd: 5_000, base: 3, quote: 2_900 }, volume: { h24: 40 }, pairCreatedAt: 1_700_000_000_000 };
   assert.deepEqual(screenedPairs([pair]), [{ address: POOL, dex: 'meteora', labels: ['DLMM'], tokens: [SPYX, USDC], symbols: ['SPYx', 'USDC'], held: [3, 2_900], tvlUsd: 5_000, volumeUsd1d: 40, createdAt: 1_700_000_000_000 }]);
   assert.deepEqual(screenedPairs([null, {}, { ...pair, pairAddress: '0x12' }, { ...pair, quoteToken: { address: SPYX } }, { ...pair, baseToken: { symbol: 'X' } }]), []);
   assert.equal(screenedPairs([{ ...pair, liquidity: { usd: 5_000 } }])[0]!.held, undefined);
   assert.deepEqual(screenedPairs({ pairs: [pair] }), []);
+  assert.deepEqual([{ priceUsd: undefined }, { liquidity: { usd: 2.3e9, base: 3, quote: 2_900 } }].flatMap((more) => screenedPairs([{ ...pair, ...more }])), [], 'ohne Preis, mehr Geld als es gibt');
 });
 
 /** The services of a run, with what each of them was asked. */
@@ -272,7 +273,7 @@ function world(more: { verified?: object[]; found?: object[]; orca?: object[]; r
 
 test('Solana: the three DEXes together, each pool once, the funds\' ones marked and those of other DEXes named', async () => {
   assert.ok(rwaTokenOnSolana(SPYX), 'SPYx steht im Katalog der App');
-  const dlmm = (address: string, usd: number, rest: object = {}) => ({ pairAddress: address, dexId: 'meteora', labels: ['DLMM'], baseToken: { address: SPYX, symbol: 'SPYx' }, quoteToken: { address: USDC, symbol: 'USDC' }, liquidity: { usd, base: 3, quote: 2_900 }, volume: { h24: 40 }, ...rest });
+  const dlmm = (address: string, usd: number, rest: object = {}) => ({ pairAddress: address, dexId: 'meteora', labels: ['DLMM'], baseToken: { address: SPYX, symbol: 'SPYx' }, quoteToken: { address: USDC, symbol: 'USDC' }, priceUsd: '690', liquidity: { usd, base: 3, quote: 2_900 }, volume: { h24: 40 }, ...rest });
   // (a coin's pool at another DEX is nobody's question: there are thousands)
   const coin = dlmm('5AahUKUmnqGgGt7hGmCeR9iqyMzdAFM2tygqPS8yy7Cy', 90_000, { dexId: 'pumpswap', labels: [], baseToken: { address: SOL, symbol: 'SOL' }, liquidity: { usd: 90_000, base: 450, quote: 45_000 } });
   const AT = { meteora: 'HTvjzsfX3yU6BUodCjZ5vZkUrAxMDTrBs3CJaq43ashR', amm: '58oQChx4yWmvKdwLLZzBi4ChoCc2fqCUWBkwMihLYQo2', splash: 'Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE', off: 'BVmtS5jS6S6rPT1zqGBNeSh9Y1pd1Ce7FGi9kWpE1LZk' };
@@ -320,7 +321,7 @@ test('Solana: Jupiter is asked for the unknown tokens of the pools worth it only
 });
 
 test('Solana: a DEX that is silent takes the two others not with it; where nothing can be said the reading fails', async () => {
-  const amm = { pairAddress: NOBODY, dexId: 'raydium', labels: ['CPMM'], baseToken: { address: SPYX, symbol: 'SPYx' }, quoteToken: { address: USDC, symbol: 'USDC' }, liquidity: { usd: 8_000, base: 3, quote: 2_900 }, volume: { h24: 40 } };
+  const amm = { pairAddress: NOBODY, dexId: 'raydium', labels: ['CPMM'], baseToken: { address: SPYX, symbol: 'SPYx' }, quoteToken: { address: USDC, symbol: 'USDC' }, priceUsd: '690', liquidity: { usd: 8_000, base: 3, quote: 2_900 }, volume: { h24: 40 } };
   const kept = () => ({ [SPYX]: { at: NOW } });
   const here = { orca: [orcaRow(POOL, 3_000)], raydium: [raydiumRow(OTHER, 9_000)], pairs: { [SPYX]: [amm] } };
   const all = await world(here).ask(kept());

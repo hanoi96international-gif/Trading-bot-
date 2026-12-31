@@ -1191,7 +1191,7 @@ let walletMade = false;
 /** Orca, Raydium and Meteora name the pools of SPYx, and one of each by its address (before: only Orca's of GLDx). */
 let placesLive = false;
 /** DexScreener's pools on Solana (src/app/live-trading.ts). */
-let solanaPairs: { pairAddress: string; volume: { h24: number; h6: number; h1?: number }; liquidity: { usd: number } }[] = [];
+let solanaPairs: { pairAddress: string; priceUsd: string; volume: { h24: number; h6: number; h1?: number }; liquidity: { usd: number } }[] = [];
 /** Uniswap V3's GLD/USDG pool on Robinhood Chain (in the catalog's RWA_POOLS). */
 const GLD_POOL = '0x7a6a053eccf1446a2633e05aa6d40d09381997ec';
 /** A Uniswap V4 pool there whose hook keeps a part of every swap: the AI basket gAIX against USDG (its numbers of 23.12.2026). */
@@ -5819,7 +5819,7 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   solana.setTokens(SOL_PAIR.address, ORCA_NFT, 1n, TOKEN_2022_PROGRAM);
 
   // what DexScreener knows of Orca's pool: 100 $ in its last hour (the dialog reads the pool, the finder shows it later)
-  const orcaTrading = { pairAddress: accountFixture('solana-orca-pool').address, volume: { h24: 90_000, h6: 20_000, h1: 100 }, liquidity: { usd: 160_000 } };
+  const orcaTrading = { pairAddress: accountFixture('solana-orca-pool').address, priceUsd: '150', volume: { h24: 90_000, h6: 20_000, h1: 100 }, liquidity: { usd: 160_000 } };
   solanaPairs = [orcaTrading];
   await gotoTab('Pools');
   await page.locator('.segmented.finder-modes').getByRole('button', { name: /ETF/ }).click();
@@ -6165,7 +6165,7 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
       meteora: { pair: string };
     };
     solanaPairs = [
-      { pairAddress: depthFixture.meteora.pair, volume: { h24: 65_432, h6: 15_000 }, liquidity: { usd: 121_000 } },
+      { pairAddress: depthFixture.meteora.pair, priceUsd: '150', volume: { h24: 65_432, h6: 15_000 }, liquidity: { usd: 121_000 } },
       orcaTrading,
     ];
     for (const [address, entry] of Object.entries(depthFixture.accounts)) {
