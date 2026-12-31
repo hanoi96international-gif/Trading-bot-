@@ -359,18 +359,18 @@ Suche nach einer eingefügten Adresse an 14 echten Beispielen: 55 bis 1.400 ms, 
 - **Wie FRAX zu Unrecht als Dollar geführt und berichtigt:** deUSD und sUSD auf Ethereum, TUSD auf BNB Chain (dort 1,25 $), MIM auf Base. Echt ist dagegen „Wormhole Wrapped USDT“ auf BNB Chain (1,00 $).
 - **Idee:** Das Protokoll des Verzeichnisses könnte Namensvettern nennen, deren Kurs zum echten Coin passt: Unter ihnen sind die echten, die nur nirgends gelistet sind.
 
-## Fünfter Probelauf (31.12.2026 mittags): was hält und was offen ist
+## Sechster Probelauf (31.12.2026, 16 Uhr UTC): was hält und was offen ist
 
-Auf b15ebf0, 2.217 s, keine Zeile `FALSCH GEZÄHLT`. **Gesichert in `lauf5/`** (gepackt, nur öffentliche Daten der Chains): `pools.json.xz` ist das Verzeichnis, `stand-des-laufs.json.xz` gehört als `zustand.json` daneben, `protokoll.txt` ist die Ausgabe.
-Auspacken: `mkdir -p $S/verzeichnis/neu5 && xz -dc notes/pool-suche/lauf5/pools.json.xz > $S/verzeichnis/neu5/pools.json && xz -dc notes/pool-suche/lauf5/stand-des-laufs.json.xz > $S/verzeichnis/neu5/zustand.json`. Der Ordner geht mit dem nächsten ganzen Lauf wieder weg.
+Auf 7f30638, 2.500 s, keine Zeile `FALSCH GEZÄHLT`. **Gesichert in `lauf6/`** (gepackt, nur öffentliche Daten der Chains): `pools.json.xz` ist das Verzeichnis, `stand-des-laufs.json.xz` gehört als `zustand.json` daneben, `protokoll.txt` ist die Ausgabe.
+Auspacken: `mkdir -p $S/verzeichnis/neu6 && xz -dc notes/pool-suche/lauf6/pools.json.xz > $S/verzeichnis/neu6/pools.json && xz -dc notes/pool-suche/lauf6/stand-des-laufs.json.xz > $S/verzeichnis/neu6/zustand.json`. Der Ordner geht mit dem nächsten ganzen Lauf wieder weg.
 
-**8.477 Pools auf den EVM-Chains,** 1.526 davon mit Fonds, Aktie, Metall oder Währung; veröffentlicht sind am selben Tag 4.182, 3.810 stehen in beiden. 108 gelernte Token (19 neu), 393 leere Einträge fremder Listen, 111 verlassene Pools weit neben dem Markt ausgelassen.
-Je Chain: Ethereum 2.283, Base 1.744, BNB Chain 1.567, Robinhood Chain 1.088, Arbitrum 516, Polygon 452, HyperEVM 246, OP Mainnet 195, Avalanche 91, X Layer 82, Ink 64, Unichain 57, Arc 55, Mantle 37.
-**Solana nur 1.563 (517), denn `dlmm.datapi.meteora.ag` war aus der Umgebung gesperrt** (freigegeben erst danach). Es gilt weiter die Zahl des vierten Laufs (2.689); der Teil muss noch einmal laufen.
+**8.449 Pools auf den EVM-Chains,** 1.525 davon mit Fonds, Aktie, Metall oder Währung, **und 2.541 auf Solana** (645); veröffentlicht sind am selben Tag 4.182 und 533. 2.262 Pools nennen nur die Verträge der DEXe selbst. Ohne Antwort der Chain blieben 14, 111 verlassene weit neben dem Markt fehlen.
+Je Chain: Ethereum 2.285, Base 1.732, BNB Chain 1.556, Robinhood Chain 1.083, Arbitrum 508, Polygon 451, HyperEVM 246, OP Mainnet 193, Avalanche 94, X Layer 84, Ink 67, Unichain 57, Arc 56, Mantle 37.
+Weggelassen: 20.908 mit einem Token, den niemand kennt, 1.265 mit zu hoher Gebühr, 582 mit zu teurem Hook, 412 „Hook redet mit“, 233 „Kurs neben dem Markt“, 154 „Geld nur in unbekannten Token“, 108 Nachahmer, 72 mit Transfergebühr, 31 ohne Range, 20 mit nicht messbarem Hook, 3 ohne Namen.
 
-**Weg gegenüber dem veröffentlichten (372), alle nachgesehen:** 277 „unbekannter Token“, 49 „Geld nur in unbekannten Token“, 38 „nicht gefunden“ (einzeln an der Chain gelesen: ausgeräumt, oder unbekannte Token, die niemand handelt), 3 „Kurs neben dem Markt“, 3 Nachahmer, 2 ohne Namen (WDAY: ein Fehler, behoben).
+**Gegen den fünften Lauf** (8.477, 31.12.2026 mittags, vor den neuen Regeln für Dollar-Coins): 8.400 stehen in beiden, 49 sind neu, 77 weg. Davon 30 „nicht gefunden“ (einzeln an der Chain gelesen: Geld abgezogen, unter der Grenze, oder Coins ohne Beleg wie FUSD), 29 „unbekannter Token“, 13 mit Geld nur in Coins ohne Beleg (USAD/USDT, USDX …), 3 neben dem Markt, 2 mit zu teurem Hook.
 
-**Durch diesen Lauf gefunden und behoben:**
+**Durch den fünften Lauf gefunden und behoben:**
 - **Pools ohne Namen:** Einen Pool, den nur die Chain kennt, ließ das Programm als „ohne Namen“ weg, obwohl beide Token in den Listen der App stehen (zwei USDG/WDAY auf der Robinhood Chain, IEMGon/EEMon auf Ethereum). Jetzt nennt `symbolAt` (`fund-tokens.ts`) den Namen.
 - **Liste des alten Velodrome auf Ink und Unichain:** Die jüngere Fassung des Vertrags zählt ihre Pools einen Speicherplatz später. `listOf` (`scripts/pool-scan/lesen.ts`) sieht jetzt an beiden Stellen nach: Ink 81 Pools, 17 davon mit Geld (größter 248 Tsd. $), Unichain 15 und 3.
 - **Eine stumme Börse auf Solana** nimmt die Pools der beiden anderen nicht mehr mit (vor dem Lauf behoben).
