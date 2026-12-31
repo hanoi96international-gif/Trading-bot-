@@ -144,6 +144,7 @@ import {
   signPermit,
   withPositionManagerPermits,
   isNativeCurrency,
+  isUnwrappable,
   DEPOSIT_PRICE_TOLERANCE_PERCENT,
   liquidityWithinBand,
   permit2ApproveData,
@@ -6269,6 +6270,9 @@ export class Rebalancer {
     const { key } = position;
     const hookRefused = hookProblem(key.hooks);
     if (hookRefused) throw new ConfigError(`Position #${this.idText(tokenId)}: ${hookRefused}`);
+    if (isUnwrappable(this.chain.chainId.toString(), key)) {
+      throw new ConfigError(`Position #${this.idText(tokenId)} liegt in einem Pool mit der eigenen Münze von ${this.chain.chainName}. Der Bot verwaltet dort nur Pools mit dem Token USDC.`);
+    }
     if (isNativeCurrency(key.currency0) && getAddress(key.currency1) === v4.weth) {
       // the bot keeps the native coin as its wrapped token: both sides would be the same token in the wallet
       const wrapped = await this.tokenInfo(v4.weth);

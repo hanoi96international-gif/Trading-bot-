@@ -12,7 +12,7 @@ import { algebraFeeShare, ramsesFeeShare, slotFeeShare } from './gauge-pools.ts'
 import { FEE_TIER_DEXES } from './pool-check.ts';
 import { bookStyle } from './pool-books.ts';
 import { MAX_FEE } from './pools.ts';
-import { type HookFee, MAX_HOOK_SWAP_COST_PIPS, type PoolKey, UniswapV4, hookLeavesLiquidityAlone, pairKey, poolIdOf } from './uniswap-v4.ts';
+import { type HookFee, MAX_HOOK_SWAP_COST_PIPS, type PoolKey, UniswapV4, hookLeavesLiquidityAlone, isUnwrappable, pairKey, poolIdOf } from './uniswap-v4.ts';
 
 export interface VerifiedPool {
   chainId: string;
@@ -244,6 +244,7 @@ export class PoolVerifier {
       key = found;
       v4.rememberKey(key);
     }
+    if (isUnwrappable(chainId, key)) return { refused: 'andere Bauart', detail: 'die eigene Münze der Chain' };
     if (!hookLeavesLiquidityAlone(key.hooks)) return { refused: 'Hook redet mit', detail: key.hooks };
     let hook: HookFee | undefined;
     try {

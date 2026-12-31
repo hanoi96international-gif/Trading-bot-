@@ -19,6 +19,7 @@ import {
   V4_QUOTER_ABI,
   V4_STATE_VIEW_ABI,
 } from './abis.ts';
+import { chainInfo } from './chains.ts';
 import { PERMIT2 } from './dexes.ts';
 
 const coder = AbiCoder.defaultAbiCoder();
@@ -123,6 +124,12 @@ export function hookProblem(hooks: string): string | undefined {
     'Auszahlungen mitredet. Solche Pools verwaltet der Bot nicht: der Hook könnte Token einbehalten oder eine Auszahlung sperren.'
   );
 }
+
+/**
+ * True for a pool with the chain's own coin where nothing wraps that (Arc): the wallet holds the same dollars as the
+ * token USDC, and the position manager cannot turn one into the other. Its pools with the token are ordinary ones.
+ */
+export const isUnwrappable = (chainId: string, key: Pick<PoolKey, 'currency0'>): boolean => isNativeCurrency(key.currency0) && chainInfo(chainId)?.gasToken !== undefined;
 
 /** A swap in a pool whose hook takes a part may cost this much in all (fee and hook, in millionths), else the bot does not swap there. */
 export const MAX_HOOK_SWAP_COST_PIPS = 30_000;

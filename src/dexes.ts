@@ -297,6 +297,18 @@ export const DEXES: Record<DexId, DexInfo> = {
         swapRouter: '0x4f0c28f5926afda16bf2506d5d9e57ea190f9bca',
         quoter: '0xd1b797d92d87b688193a2b976efc8d577d204343',
       },
+      // HyperEVM and Arc (deployments/999.md and 5042.md, made in September and May 2026; checked on-chain 31.12.2026:
+      // factory 0xf0db…3918 for all three; WETH9 is WHYPE on HyperEVM, Arc has no wrapped coin: its own one is USDC)
+      '999': {
+        positionManager: '0x39654a85a4c05127f5fd6ed22caec077a0fb1377',
+        swapRouter: '0x7adf4701abcdbc5dcf5cb58b526f897e048f0d11',
+        quoter: '0x7dfd4f31be6814d2906bde155c3e1b146eac1468',
+      },
+      '5042': {
+        positionManager: '0x39654a85a4c05127f5fd6ed22caec077a0fb1377',
+        swapRouter: '0x53bf6b0684ec7ef91e1387da3d1a1769bc5a6f77',
+        quoter: '0x7dfd4f31be6814d2906bde155c3e1b146eac1468',
+      },
     },
   },
   'uniswap-v4': {
@@ -384,6 +396,22 @@ export const DEXES: Record<DexId, DexInfo> = {
         '0x76fd297e2d437cd7f76d50f01afe6160f86e9990',
         '0x8928074ca1b241d8ec02815881c1af11e8bc5219',
         '0x1cd182C94fcF42277B80DBB9060F88024809E61E',
+      ),
+      // HyperEVM and Arc (deployments/999.md and 5042.md; PositionManager, StateView, V4Quoter and router report the
+      // PoolManager, checked on-chain 31.12.2026)
+      '999': v4(
+        '0x12d4fd9c5dedd00ab8a0bce2cf0167bbf94b6b1f',
+        '0x0d7ab5b3db668128aff6f70c4ebc71d7d4da9bf9',
+        '0x1656326235cb9e34cb58cade53ae30789ab32a1a',
+        '0x108bfe38532c98f8cd8d7ab49c9ddaa3675a1c5e',
+        '0xed270a1bcdc63cf1356d695e7f40961d4819d6bf',
+      ),
+      '5042': v4(
+        '0x8366a39cc670b4001a1121b8f6a443a643e40951',
+        '0x6049c9a0e26405c0985f9e3685c87d0ae917f82b',
+        '0xf3334192d15450cdd385c8b70e03f9a6bd9e673b',
+        '0x8dc178efb8111bb0973dd9d722ebeff267c98f94',
+        '0x8702463e73f74d0b6765abceb314ef07acb92650',
       ),
     },
   },
