@@ -6,7 +6,7 @@ import qrcode from 'qrcode-generator';
 import LOGO from '../assets/logo.webp';
 import { CHAINS, SOLANA_RELAY_ID, chainInfo, chainLabel, explorerOf } from '../chains.ts';
 import { MarketPrices, mergedPools } from '../market-price.ts';
-import { isStableSymbol, knownStables, knownTokens, knownWeth, poolStableIndex, setStablePrice } from '../prices.ts';
+import { knownStables, knownTokens, knownWeth, poolStableIndex, setStablePrice } from '../prices.ts';
 import { isDollarToken } from '../pegs.ts';
 import { PegUi } from './peg-ui.ts';
 import { type PegHolding, type PegPosition, PegWatch } from './peg-watch.ts';
@@ -97,7 +97,7 @@ import { type BotPosition, BotsView } from './bots-ui.ts';
 import { type GuardBot, type SwitchBot, botSummary } from '../bots.ts';
 import { signed } from '../signed.ts';
 import { readable, reasonOf } from '../readable.ts';
-import { currencyLabel, isBrokenDollar } from '../currencies.ts';
+import { currencyAt, currencyLabel, isBrokenDollar, isNoDollar } from '../currencies.ts';
 import { euroShown, fromShown, showEuros, shownSign } from '../currency.ts';
 import { amountHint, typedAmount, typedValue } from '../numbers.ts';
 import { isSolanaAddress } from '../solana/base.ts';
@@ -192,7 +192,7 @@ import type { PoolLookup } from './pool-lookup.ts';
 import type { PoolListing } from './pool-listing.ts';
 import type { UnmanagedPool } from '../pool-directory.ts';
 import { unmanagedBox } from './unmanaged-ui.ts';
-import { famousName, isDollarAt, isStranger, poolWords, strangers, trustedToken } from '../fund-tokens.ts';
+import { famousName, isDollarAt, isStranger, movesAsNamed, poolWords, strangers, trustedToken } from '../fund-tokens.ts';
 import { RangeReader, depthReadable } from './range-reader.ts';
 import { LIVE_FRESH_MS, LIVE_SOLANA, LiveTradingReader } from './live-trading.ts';
 import type { RwaMarket, RwaMarketState } from './rwa-market.ts';
@@ -1195,6 +1195,7 @@ export class AppUi {
       wallet: this.wallet,
       finder: () => hooks.poolFinder.state(),
       walletTokens: () => this.balances?.tokens ?? [],
+      isDollar: (chainId, address, symbol) => this.isDollar(chainId, address, symbol),
       positionChains: () => [...new Set(hooks.settings.slots.map((slot) => slot.chainId))],
       coreUsdc: () => this.hyperCore?.usdcFree(),
       merklRewards: () => this.merkl.state().chains,
@@ -1239,7 +1240,7 @@ export class AppUi {
     const dollars = (chainId: string) =>
       chainId === SOLANA_RELAY_ID
         ? (solana ?? []).reduce((sum, choice) => sum + (choice.stable ? (choice.usd ?? 0) : 0), 0)
-        : (this.balances?.tokens ?? []).reduce((sum, held) => sum + (held.chainId === chainId && held.address && isStableSymbol(held.symbol) && !this.imitates(chainId, held.address, held.symbol) ? (held.usd ?? 0) : 0), 0);
+        : (this.balances?.tokens ?? []).reduce((sum, held) => sum + (held.chainId === chainId && held.address && this.isDollar(chainId, held.address, held.symbol) ? (held.usd ?? 0) : 0), 0);
     const place = planPlace(usable, dollars);
     if (!place) {
       this.toast(places.length ? `${token.symbol} handelt nur auf Solana: Dafür braucht die App eine Solana-Wallet (Übersicht → Solana).` : `${token.symbol} hat keinen Pool, in dem ein Sparplan kaufen könnte.`, true);
@@ -6996,12 +6997,16 @@ export class AppUi {
   /** Every dollar token of the wallet with where it lies: positions on all chains, vaults and free balances. */
   private dollarHoldings(): PegHolding[] {
     const found = new Map<string, PegHolding>();
-    // (one that lost its dollar already is the first to warn about)
-    const watched = (chainId: string, address: string, symbol: string) => this.isDollar(chainId, address, symbol) || isBrokenDollar(chainId, address);
+    // the app's lists call it a dollar (one that lost it already is the first to warn about); on Solana, where they are
+    // short, and for a coin no list has, its name has to do: the watch waits then until it was seen at a dollar
+    const sure = (chainId: string, address: string, symbol: string) =>
+      chainId === SOLANA_CHAIN_ID ? SOLANA_DOLLARS.has(address) : this.isDollar(chainId, address, symbol) || isBrokenDollar(chainId, address);
+    const watched = (chainId: string, address: string, symbol: string) =>
+      sure(chainId, address, symbol) || (isDollarToken(symbol) && !isNoDollar(address) && !currencyAt(chainId, address) && !this.imitates(chainId, address, symbol));
     const at = (chainId: string, address: string, symbol: string): PegHolding => {
       const key = `${chainId}:${chainId === SOLANA_CHAIN_ID ? address : address.toLowerCase()}`;
       let holding = found.get(key);
-      if (!holding) found.set(key, (holding = { chainId, chainName: chainId === SOLANA_CHAIN_ID ? 'Solana' : chainLabel(chainId), address, symbol, places: [], positions: [] }));
+      if (!holding) found.set(key, (holding = { chainId, chainName: chainId === SOLANA_CHAIN_ID ? 'Solana' : chainLabel(chainId), address, symbol, ...(sure(chainId, address, symbol) ? {} : { named: true as const }), places: [], positions: [] }));
       return holding;
     };
     const add = (chainId: string, tokens: readonly { address: string; symbol: string }[], position: Omit<PegPosition, 'other'>) => {
@@ -7023,13 +7028,13 @@ export class AppUi {
       add(SOLANA_CHAIN_ID, [view.tokenA, view.tokenB].map((token) => ({ address: token.mint, symbol: token.symbol })), { id: slot.id, solana: true, label: positions.label(slot) });
     }
     for (const token of this.balances?.tokens ?? []) {
-      if (token.address && (token.usd ?? 0) >= PEG_MIN_USD && watched(token.chainId, token.address, token.symbol) && !this.imitates(token.chainId, token.address, token.symbol)) at(token.chainId, token.address, token.symbol).places.push('Wallet');
+      if (token.address && (token.usd ?? 0) >= PEG_MIN_USD && watched(token.chainId, token.address, token.symbol)) at(token.chainId, token.address, token.symbol).places.push('Wallet');
     }
     for (const holding of this.solanaView.holdings()) {
       if ((holding.usd ?? 0) >= PEG_MIN_USD && isDollarToken(holding.symbol) && holding.verified) at(SOLANA_CHAIN_ID, holding.mint, holding.symbol).places.push('Solana-Wallet');
     }
     for (const { vault, usd } of this.vaultView.holdings()) {
-      if ((usd ?? 0) >= PEG_MIN_USD && watched(vault.chainId, vault.asset, vault.assetSymbol) && !this.imitates(vault.chainId, vault.asset, vault.assetSymbol)) at(vault.chainId, vault.asset, vault.assetSymbol).places.push(`Vault ${vault.name}`);
+      if ((usd ?? 0) >= PEG_MIN_USD && watched(vault.chainId, vault.asset, vault.assetSymbol)) at(vault.chainId, vault.asset, vault.assetSymbol).places.push(`Vault ${vault.name}`);
     }
     return [...found.values()];
   }
@@ -8381,7 +8386,7 @@ export class AppUi {
     const volatility = this.volatilities();
     if (!volatility) return undefined;
     // (a "BTC" that only bears the name does not move like Bitcoin)
-    if (view.tokenAddresses?.some((address, index) => this.imitates(slot.chainId, address, index ? view.token1 : view.token0))) return undefined;
+    if (this.hooks.contracts.wrappedGas === undefined && view.tokenAddresses?.some((address, index) => !movesAsNamed(slot.chainId, address, index ? view.token1 : view.token0))) return undefined;
     const sigma = await volatility.of(view.token0, view.token1).catch(() => undefined);
     if (sigma === undefined) return undefined;
     // as the bot reckons at a rebalance (Rebalancer.chooseAutoPercent)

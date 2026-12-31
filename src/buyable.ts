@@ -3,8 +3,9 @@
 // list (src/token-list.ts). Matched by address only, like everywhere: anyone can make a token with a fund's name.
 import { getAddress } from 'ethers';
 import { SOLANA_CHAIN } from './bots.ts';
-import { currencyAt, currencyWords, isBrokenDollar } from './currencies.ts';
+import { currencyAt, currencyWords, isBrokenDollar, isNoDollar } from './currencies.ts';
 import { isDollarAt } from './fund-tokens.ts';
+import { isStableSymbol } from './prices.ts';
 import { RWA_ISSUERS, RWA_SOLANA, RWA_TOKENS, type RwaLive, type RwaToken, type RwaTraders, rwaKey, rwaPoolCategory, rwaSearchText } from './rwa.ts';
 import { matchesWords, searchWords } from './search.ts';
 import { stockTokens } from './stock-tokens.ts';
@@ -180,8 +181,10 @@ export function buyableTokens(chainId: string, assets: readonly RwaToken[] = ass
     });
   }
   for (const token of chainId === SOLANA_CHAIN ? [] : listedTokens(chainId)) {
-    // (what a bot pays with is a dollar, so it buys none, broken or not; francs or yen it can buy)
-    if (isDollarAt(chainId, token.address, token.symbol) || isBrokenDollar(chainId, token.address) || token.liquidityUsd < BUY_MIN_USD || seen.has(key(token.address))) continue;
+    // (what a bot pays with is a dollar, so it buys none, broken or not, nor a bridge's copy of the same name; francs or
+    // yen it can buy, and FRAX, the renamed shares)
+    const dollar = isDollarAt(chainId, token.address, token.symbol) || isBrokenDollar(chainId, token.address) || (isStableSymbol(token.symbol) && !isNoDollar(token.address));
+    if (dollar || token.liquidityUsd < BUY_MIN_USD || seen.has(key(token.address))) continue;
     const issuer = issuerName(token.issuer);
     const kind = token.currency || token.kind === 'stable' ? 'currency' : token.kind;
     out.push({

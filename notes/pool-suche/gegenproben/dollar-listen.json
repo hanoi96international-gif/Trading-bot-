@@ -1,0 +1,27 @@
+[
+ [
+  "FRAX wieder ein Anker",
+  "return dollar ? listedDollar(chain, address) === true : ",
+  "return "
+ ],
+ [
+  "Fremde Waehrung ein Dollar",
+  "if (listed) return listed.kind === 'stable' && !listed.currency;",
+  "if (listed) return listed.kind === 'stable';"
+ ],
+ [
+  "Krypto mit Dollar-Namen",
+  "if (listed) return listed.kind === 'stable' && !listed.currency;",
+  "if (listed?.kind === 'stable') return !listed.currency;\n  if (listed) return undefined;"
+ ],
+ [
+  "Eingebaute vergessen",
+  "return (KNOWN[chainId]?.stables ?? []).some((stable) => stable.toLowerCase() === address.toLowerCase());",
+  "return false;"
+ ],
+ [
+  "Ohne Liste ein Nein",
+  "|| !listedTokens(chainId).length) return undefined;\n  const listed",
+  "|| !listedTokens(chainId).length) return false;\n  const listed"
+ ]
+]

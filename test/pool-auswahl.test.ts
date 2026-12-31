@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AGAINST_COIN, AGAINST_FUND, AGAINST_LISTED, type Candidate, MOST_OF_KNOWN, TURNS, Tally, amountsIn, countedNumbers, demandsOf, isAlive, isHollow, isTurnOf, largeEnough, marketOf, parOf, plainName, rateIn, unfitBecause } from '../scripts/pool-scan/auswahl.ts';
+import { AGAINST_COIN, AGAINST_FUND, AGAINST_LISTED, type Candidate, MOST_OF_KNOWN, TURNS, Tally, amountsIn, countedNumbers, demandsOf, isAlive, isHollow, isIdle, isTurnOf, largeEnough, marketOf, parOf, plainName, rateIn, unfitBecause } from '../scripts/pool-scan/auswahl.ts';
 import { type Coin, type ScannedPool, coinsOn, knownWorth } from '../scripts/pool-scan/lesen.ts';
 import { BROKEN_DOLLARS, CURRENCY_TOKENS } from '../src/currency-data.ts';
 import { everyToken } from '../src/pool-factories.ts';
@@ -28,6 +28,24 @@ const coins = new Map<string, Coin>([
 const pool = (tokens: [string, string], held: [bigint, bigint]): ScannedPool => ({ dex: 'uniswap-v3', address: `0x${'12'.repeat(20)}`, tokens, key: 500, held });
 const eth = (amount: number) => BigInt(Math.round(amount * 1e6)) * 10n ** 12n;
 const usd = (amount: number) => BigInt(Math.round(amount * 1e6));
+
+test('a pool with an unknown token DexScreener has forgotten: the known money the chain counted decides, not its silence', () => {
+  const idle = (countedUsd: number | undefined, silent = false, wanted: Parameters<typeof isIdle>[1] = AGAINST_COIN) => isIdle({ ...(countedUsd === undefined ? {} : { countedUsd }), silent }, wanted, NOW);
+  assert.equal(idle(24_999), true);
+  assert.equal(idle(25_000), false, 'so viel zählt auch ohne Handel');
+  assert.equal(idle(undefined), true, 'niemand hat gezählt');
+  assert.equal(idle(24_999, false, AGAINST_FUND), true);
+  assert.equal(idle(0, true), false, 'es hat nicht geantwortet');
+  assert.equal(isIdle({ silent: false }, undefined, NOW), false, 'zwei bekannte Token');
+  assert.equal(idle(0, false, AGAINST_LISTED), false, 'da muss niemand handeln');
+  // with numbers: too little trading and too little money, by the larger of the two counts
+  const numbers: PoolNumbers = { symbols: new Map(), tvlUsd: 20_000, knownUsd: 10_000, volumeUsd1d: 999, prices: new Map(), createdAt: NOW - 30 * 86_400_000 };
+  assert.equal(isIdle({ numbers, silent: false }, AGAINST_COIN, NOW), true);
+  assert.equal(isIdle({ numbers: { ...numbers, volumeUsd1d: 1_000 }, silent: false }, AGAINST_COIN, NOW), false);
+  assert.equal(isIdle({ numbers, countedUsd: 25_000, silent: false }, AGAINST_COIN, NOW), false, 'es zählt zu wenig');
+  assert.equal(isIdle({ numbers: { ...numbers, tvlUsd: 25_000 }, countedUsd: 1, silent: false }, AGAINST_COIN, NOW), false);
+  assert.equal(isIdle({ numbers, silent: true }, AGAINST_COIN, NOW), false);
+});
 
 test('two known tokens: money is enough, nobody has to trade; one without a price needs half of it', () => {
   assert.equal(demandsOf('8453', [WETH, USDC]), undefined);

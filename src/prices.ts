@@ -166,6 +166,18 @@ export function knownStables(chainId: string): string[] {
   return (KNOWN[chainId]?.stables ?? []).map((address) => getAddress(address));
 }
 
+/**
+ * Whether the app's lists call the token at this address a dollar. Undefined where no list speaks: a test chain, or a
+ * token whose address nobody told. A coin of another currency is none, and neither is one the lists call by a dollar's
+ * name that is worth something else (FRAX are the renamed shares FXS since 2025, 0.24 $ on 31.12.2026).
+ */
+export function listedDollar(chainId: string | undefined, address: string | undefined): boolean | undefined {
+  if (!chainId || !address || !/^0x[0-9a-fA-F]{40}$/.test(address) || !listedTokens(chainId).length) return undefined;
+  const listed = listedToken(chainId, address);
+  if (listed) return listed.kind === 'stable' && !listed.currency;
+  return (KNOWN[chainId]?.stables ?? []).some((stable) => stable.toLowerCase() === address.toLowerCase());
+}
+
 /** Wrapped gas coin, dollar stablecoins and common tokens the app knows on a chain (the wallet's balance list). */
 export function knownTokens(chainId: string): string[] {
   const known = KNOWN[chainId];
@@ -334,11 +346,12 @@ export class PriceOracle {
   /**
    * Whether a token may be a price anchor for its name. Anybody can call a token USDC: counted as a dollar, it would
    * inflate the wallet and give every token traded against it a price. So on the chains of the app only a token its
-   * lists know; by the name alone on test chains.
+   * lists know, and for a dollar only one they call a dollar; by the name alone on test chains.
    */
-  private mayAnchor(address: string): boolean {
+  private mayAnchor(address: string, dollar: boolean): boolean {
     const chain = this.chainId.toString();
-    return this.testChain || !listedTokens(chain).length || this.main.has(getAddress(address)) || listedToken(chain, address) !== undefined;
+    if (this.testChain || !listedTokens(chain).length) return true;
+    return dollar ? listedDollar(chain, address) === true : this.main.has(getAddress(address)) || listedToken(chain, address) !== undefined;
   }
 
   /** Tokens of the managed pools and of the wallet: stablecoins and WETH among them become price anchors. */
@@ -347,8 +360,8 @@ export class PriceOracle {
     for (const token of tokens) {
       this.tokens.set(token.address, token);
       const symbol = token.symbol.toUpperCase();
-      if (STABLE_SYMBOLS.has(symbol) && this.mayAnchor(token.address)) this.stables.add(token.address);
-      if (WETH_SYMBOLS.has(symbol) && !this.weth && this.mayAnchor(token.address)) this.weth = token.address;
+      if (STABLE_SYMBOLS.has(symbol) && this.mayAnchor(token.address, true)) this.stables.add(token.address);
+      if (WETH_SYMBOLS.has(symbol) && !this.weth && this.mayAnchor(token.address, false)) this.weth = token.address;
     }
     if (this.stables.size + (this.weth ? 1 : 0) === before) return;
     this.lookAgain();

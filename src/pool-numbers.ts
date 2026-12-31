@@ -8,6 +8,7 @@ import { paceOf } from './pool-check.ts';
 import type { DirectoryPool } from './pool-directory.ts';
 import type { VerifiedPool } from './pool-verify.ts';
 import { knownWeth } from './prices.ts';
+import { isUnpriced } from './screener.ts';
 
 /** Pools with less in them are left out: a deposit of a hundred dollars would be a tenth of them. */
 export const LEAST_POOL_USD = 1_000;
@@ -30,6 +31,8 @@ export interface PoolNumbers {
   venue?: string;
   /** GeckoTerminal's (DexScreener does not know the chain). */
   gecko?: boolean;
+  /** DexScreener has no price for it: it knows the pool, but none of the numbers count (isUnpriced). */
+  unpriced?: boolean;
 }
 
 export interface NamedPool {
@@ -51,9 +54,10 @@ export function screenedPool(chainId: string, raw: unknown): NamedPool | undefin
   const [base, quote] = [lower(pair?.baseToken?.address), lower(pair?.quoteToken?.address)];
   const address = lower(pair?.pairAddress);
   if (!pair || !address || !base || !quote || base === quote) return undefined;
+  const unpriced = isUnpriced(pair);
   const tvlUsd = number(pair.liquidity?.usd);
   const baseUsd = Math.min(tvlUsd, number(pair.liquidity?.base) * number(pair.priceUsd));
-  const volumeUsd1d = number(pair.volume?.h24);
+  const volumeUsd1d = unpriced ? 0 : number(pair.volume?.h24);
   const createdAt = number(pair.pairCreatedAt);
   const [first, inSecond] = [number(pair.priceUsd), number(pair.priceNative)];
   return {
@@ -68,6 +72,7 @@ export function screenedPool(chainId: string, raw: unknown): NamedPool | undefin
       ...(volumeUsd1d > 0 ? { recent: paceOf(number(pair.volume?.h6), volumeUsd1d) } : {}),
       ...(createdAt ? { createdAt } : {}),
       venue: venueName(pair.dexId, pair.labels),
+      ...(unpriced ? { unpriced } : {}),
     },
   };
 }

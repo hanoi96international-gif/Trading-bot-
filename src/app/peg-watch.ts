@@ -1,7 +1,7 @@
 // The stablecoin watch: reads the price of every dollar token the wallet has in positions, vaults or lying free, from two
 // sources of their own, tells the user when one loses its dollar and closes the positions with it if the user wants that
 // (rules in src/pegs.ts).
-import { type PegJudgement, type PegReading, type PegSettings, type PegState, PEG_CHECK_MS, PEG_SOON_MS, PEG_STALE_MS, judgePeg, parsePegSettings, pegShown } from '../pegs.ts';
+import { type PegJudgement, type PegReading, type PegSettings, type PegState, PEG_CHECK_MS, PEG_SOON_MS, PEG_STALE_MS, PEG_STOOD_PERCENT, judgePeg, parsePegSettings, pegShown } from '../pegs.ts';
 import type { KeyValueStorage } from './platform.ts';
 
 const SETTINGS_KEY = 'stablecoinWaechter';
@@ -24,6 +24,8 @@ export interface PegHolding {
   chainName: string;
   address: string;
   symbol: string;
+  /** No list of the app has it: only its name makes it a dollar. Watched once it was seen at one. */
+  named?: true;
   /** Free in the wallet or in vaults (names), beside the positions. */
   places: string[];
   positions: PegPosition[];
@@ -138,9 +140,15 @@ export class PegWatch {
       for (const holding of this.holdings) {
         const quote = prices.get(keyOf(holding));
         if (!quote) continue;
+        const stood = this.states.get(keyOf(holding))?.stood;
+        if (holding.named && !stood && Math.abs(quote.usd - 1) * 100 > PEG_STOOD_PERCENT) {
+          this.states.delete(keyOf(holding));
+          continue;
+        }
         const reading: PegReading = { at: this.now(), usd: quote.usd, liquidityUsd: quote.liquidityUsd };
         const state = this.states.get(keyOf(holding)) ?? { symbol: holding.symbol, lows: 0, deep: 0 };
         this.states.set(keyOf(holding), state);
+        if (holding.named) state.stood = true;
         // the second source is asked when the first one is off (and now and then whether there is one at all)
         const off = quote.usd < 1 - this.settingsNow.warnPercent / 200;
         if (off || this.now() - (state.pairedAt ?? -Infinity) > KEEP_MS) {
@@ -244,6 +252,7 @@ export class PegWatch {
 
   views(): PegView[] {
     return this.holdings
+      .filter((holding) => !holding.named || this.states.get(keyOf(holding))?.stood)
       .map((holding): PegView => {
         const state = this.states.get(keyOf(holding));
         const last = state?.last;

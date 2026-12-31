@@ -1,6 +1,7 @@
 // The pools the DEXes themselves name, and what the chain says lies in them: DexScreener leaves out the quiet ones.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { AbiCoder, Interface, type Provider, makeError } from 'ethers';
 import { PoolLookup } from '../src/app/pool-lookup.ts';
 import { CHAINS } from '../src/chains.ts';
@@ -152,7 +153,7 @@ test('GeckoTerminal tells what was traded in a quiet pool', () => {
   for (const broken of [undefined, {}, { data: 'x' }, { data: [{}] }]) assert.equal(readGeckoPools(MANTLE, broken).size, 0);
 });
 
-function lookup(listed: boolean, others: (chainId: string) => Verdict = () => ({ refused: 'andere Bauart' }), there = POOL) {
+function lookup(listed: boolean, others: (chainId: string) => Verdict = () => ({ refused: 'andere Bauart' }), there = POOL, named: readonly unknown[] = [], provider = chain) {
   const list = new Map<string, FinderPool>();
   const urls: string[] = [];
   const good = (chainId: string, address: string): Verdict => (chainId === MANTLE && address === there ? { pool: { chainId, address, dex: 'uniswap-v3', fee: 3_000, tokens: [USDC, WSPYX] } } : others(chainId));
@@ -160,14 +161,14 @@ function lookup(listed: boolean, others: (chainId: string) => Verdict = () => ({
     {
       request: async ({ url }) => {
         urls.push(url);
-        // (DexScreener has the chain and the token, and names no pool)
-        return { status: 200, body: JSON.stringify(url.includes('geckoterminal') ? GECKO : url.includes('/search') ? { pairs: null } : []) };
+        // (DexScreener has the chain and the token, and names no pool unless told to)
+        return { status: 200, body: JSON.stringify(url.includes('geckoterminal') ? GECKO : url.includes('/search') ? { pairs: named.length ? named : null } : url.includes('/mantle/') ? named : []) };
       },
     },
     { verify: async (chainId: string, address: string) => good(chainId, address), v4On: () => undefined, poolsOfPair: async (chainId: string, a: string, b: string) => (chainId === MANTLE && a === WSPYX && b === USDC ? [POOL] : []) } as unknown as PoolVerifier,
     { has: (chainId, address) => list.has(`${chainId}:${address}`), add: (pools) => pools.forEach((pool) => list.set(`${pool.chainId}:${pool.address}`, pool)) },
     () => undefined,
-    { provider: () => chain(), usd: async (_chain, token) => (token === USDC ? 1 : 765), listed: () => listed },
+    { provider: () => provider(), usd: async (_chain, token) => (token === USDC ? 1 : 765), listed: () => listed },
   );
   return { looked, list, urls };
 }
@@ -180,6 +181,39 @@ test('lookup: a pasted pool DexScreener does not know is found on its chain', as
   assert.ok(pool.tvlUsd > 100_000 && pool.pair === 'USDC/wSPYx', JSON.stringify(pool));
   await looked.search(EMPTY);
   assert.match(looked.of(EMPTY).note!, /keinen Pool/);
+});
+
+test('lookup: a pool DexScreener names without a price counts by what lies in it', async () => {
+  // (an answer of 31.12.2026 for 3.97 million $ on Mantle, with the tokens of this test)
+  const answer = JSON.parse(readFileSync(new URL('./fixtures/dexscreener-ohne-preis.json', import.meta.url), 'utf8')).pairs[0];
+  const bare = { ...answer, pairAddress: POOL, baseToken: { address: WSPYX, symbol: 'wSPYx' }, quoteToken: { address: USDC, symbol: 'USDC' } };
+  const good = () => ({ refused: 'andere Bauart' }) as Verdict;
+  for (const search of [(looked: PoolLookup) => looked.search(POOL), (looked: PoolLookup) => looked.search(WSPYX), (looked: PoolLookup) => looked.ofTokens([{ chainId: MANTLE, address: WSPYX }])]) {
+    const { looked, list } = lookup(true, good, POOL, [bare]);
+    await search(looked);
+    const pool = list.get(`${MANTLE}:${POOL}`)!;
+    assert.ok(pool.tvlUsd > 100_000, JSON.stringify(pool));
+    // (of the trading DexScreener has only the hours with a price: GeckoTerminal's counts)
+    assert.equal(pool.volumeUsd1d, 12.5);
+  }
+  // its neighbours with a price keep DexScreener's numbers
+  const priced = { ...bare, pairAddress: EMPTY, priceUsd: '765', liquidity: { usd: 5_000, base: 3, quote: 2_700 }, volume: { h24: 90 } };
+  const both = lookup(true, good, EMPTY, [bare, priced]);
+  await both.looked.ofTokens([{ chainId: MANTLE, address: WSPYX }]);
+  assert.deepEqual([...both.list.values()].map(({ address, tvlUsd, volumeUsd1d }) => [address, tvlUsd, volumeUsd1d]), [[EMPTY, 5_000, 90]]);
+  // nothing in it, or no word of the chain: no pool of 0 $ in the list
+  const empty = lookup(true, good, EMPTY, [{ ...bare, pairAddress: EMPTY }]);
+  await empty.looked.search(EMPTY);
+  assert.deepEqual([empty.list.size, empty.looked.of(EMPTY).note], [0, 'In wSPYx/USDC auf Mantle liegt kaum Geld.']);
+  const mute = lookup(true, good, MUTE, [{ ...bare, pairAddress: MUTE }]);
+  await mute.looked.search(MUTE);
+  assert.deepEqual([mute.list.size, mute.looked.of(MUTE).note], [0, 'Wie viel Geld in wSPYx/USDC auf Mantle liegt, sagt die Chain gerade nicht: Suche in ein paar Minuten noch einmal.']);
+  // … and the token does not count as looked up: the next search asks again
+  for (const [address, times] of [[MUTE, 2], [EMPTY, 1]] as const) {
+    const { looked, urls } = lookup(true, good, address, [{ ...bare, pairAddress: address }]);
+    for (let turn = 0; turn < 2; turn++) assert.equal(await looked.ofTokens([{ chainId: MANTLE, address: WSPYX }], true), 0);
+    assert.equal(urls.length, times, address);
+  }
 });
 
 test('lookup: a chain that does not say what lies in a pool is no pool without money', async () => {

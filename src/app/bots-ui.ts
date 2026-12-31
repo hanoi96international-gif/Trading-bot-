@@ -87,7 +87,7 @@ import { chainLogoUrl, inlineLogo } from './logos.ts';
 import type { PoolFinderState } from './pool-finder.ts';
 import { type AppSettings, knownChainIds } from './settings.ts';
 import { carryBlock } from './carry-ui.ts';
-import { isStranger, trustedToken } from '../fund-tokens.ts';
+import { trustedToken } from '../fund-tokens.ts';
 import { SOLANA_DOLLARS } from './solana-positions.ts';
 import type { Proven } from './unproven.ts';
 import type { SolanaBotChoice } from './solana-ui.ts';
@@ -112,6 +112,8 @@ export interface BotsViewHooks {
   finder(): PoolFinderState;
   /** Tokens of the wallet as last read (token choices of the forms). */
   walletTokens(): WalletToken[];
+  /** Does a token on an EVM chain count as a dollar? By its address, as anyone can call a token USDC. */
+  isDollar(chainId: string, address: string, symbol: string): boolean;
   /** Chains with positions (the first choices of the gas guard and the harvest). */
   positionChains(): string[];
   /** USDC on HyperCore that nothing uses (spot and perps), for the funding carry's hint. */
@@ -1043,7 +1045,7 @@ export class BotsView {
       break;
     }
     const tokens = this.hooks.walletTokens();
-    const idle = tokens.filter((token) => token.address && /^(USDC|USDBC|USDT|USDT0|DAI|USDS|USDC\.E)$/i.test(token.symbol) && (token.usd ?? 0) >= IDLE_STABLE_USD);
+    const idle = tokens.filter((token) => token.address && this.hooks.isDollar(token.chainId, token.address, token.symbol) && (token.usd ?? 0) >= IDLE_STABLE_USD);
     if (idle.length && !bots.some((bot) => bot.kind === 'yield')) {
       const best = idle.reduce((a, b) => ((b.usd ?? 0) > (a.usd ?? 0) ? b : a));
       out.set('yield', `Passt zu dir: ${best.symbol} für ${money(best.usd ?? 0)} liegt ohne Zinsen auf ${chainLabel(best.chainId)}.`);
@@ -1324,7 +1326,7 @@ export class BotsView {
           const value = Number(normalizeAmount(amount.value)) || 0;
           // the bot buys for at most its limit per action at once
           const limit = parseNumber(maxTrade.value);
-          return { token: tokenIn.value, symbol, amount: isStableSymbol(symbol) && limit > 0 ? Math.min(value, limit) : value };
+          return { token: tokenIn.value, symbol, amount: this.paysInDollars(chainSelect.value, tokenIn.value, symbol) && limit > 0 ? Math.min(value, limit) : value };
         };
         const editor = basketEditor(dca, {
           tokens: () => this.basketTokens(chainSelect.value),
@@ -2094,7 +2096,7 @@ export class BotsView {
           const onChain = tokens.filter((token) => token.chainId === chainId);
           // the stablecoins the prices know; only without any of them those called like one (a test chain)
           const known = onChain.filter((token) => oracle?.isStable(token.address!));
-          for (const token of known.length ? known : onChain.filter((token) => isStableSymbol(token.symbol) && !isStranger(chainId, token.address, token.symbol))) {
+          for (const token of known.length ? known : onChain.filter((token) => this.hooks.isDollar(chainId, token.address!, token.symbol))) {
             found.push({ chainId, token: token.address!, symbol: token.symbol, amount: Number(token.amount) / 10 ** token.decimals });
           }
         }
@@ -2652,12 +2654,17 @@ export class BotsView {
     const gas = chainInfo(chainId)?.gasSymbol ?? 'ETH';
     const more: BuyableToken[] = [{ chainId, address: NATIVE, symbol: gas, name: `${gas} (Gas-Coin der Chain)`, kind: 'crypto', liquidityUsd: 0, text: `${gas} gas-coin krypto`.toLowerCase() }];
     for (const token of this.hooks.walletTokens()) {
-      if (token.chainId !== chainId || !token.address || seen.has(token.address.toLowerCase()) || isStableSymbol(token.symbol)) continue;
+      if (token.chainId !== chainId || !token.address || seen.has(token.address.toLowerCase()) || this.hooks.isDollar(chainId, token.address, token.symbol)) continue;
       seen.add(token.address.toLowerCase());
       const { kind, words } = coinKind(chainId, token.address);
       more.push({ chainId, address: getAddress(token.address), symbol: token.symbol, name: 'Im Wallet', kind, liquidityUsd: 0, ...(trustedToken(chainId, token.address) ? {} : { unchecked: true as const }), text: `${token.symbol} wallet ${words} ${token.address}`.toLowerCase() });
     }
     return [...list, ...more];
+  }
+
+  /** Is the token a bot pays with worth a dollar apiece? */
+  private paysInDollars(chainId: string, token: string, symbol: string): boolean {
+    return chainId === SOLANA_RELAY_ID ? SOLANA_DOLLARS.has(token) : token.startsWith('0x') && this.hooks.isDollar(chainId, token, symbol);
   }
 
   /** The stablecoin a new bot pays with: the one with the most in the wallet on the chain, else the first one known. */
@@ -2670,7 +2677,7 @@ export class BotsView {
     const tokens = choices.filter((choice) => choice.token !== NATIVE);
     // the stablecoins the prices know; only without any of them one that is called like one (a test chain)
     const known = tokens.filter((choice) => oracle?.isStable(choice.token));
-    const stables = known.length ? known : tokens.filter((choice) => /^(USDC|USDBC|USDT|USDT0|DAI|USDS)$/i.test(choice.symbol));
+    const stables = known.length ? known : tokens.filter((choice) => this.hooks.isDollar(chainId, choice.token, choice.symbol));
     const held = (choice: TokenChoice) =>
       this.hooks.walletTokens().find((token) => token.chainId === chainId && token.address !== undefined && sameToken(choice.token, token.address))?.usd ?? 0;
     return [...stables].sort((a, b) => held(b) - held(a))[0]?.token;

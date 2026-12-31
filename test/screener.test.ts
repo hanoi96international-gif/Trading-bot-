@@ -66,6 +66,10 @@ test('the best pool of each token; doubtful ones are named, to be asked for alon
   assert.equal(all.best.get(AMC)!.liquidityUsd, 104_017.82);
   assert.equal(all.best.get(AMC)!.priceUsd, 3.65);
   assert.deepEqual(bestPools([], '4663', [AMC]).best.size, 0);
+  // a pool DexScreener has no price for says nothing: the token may have a better one
+  const { pairs } = JSON.parse(readFileSync(new URL('./fixtures/dexscreener-ohne-preis.json', import.meta.url), 'utf8'));
+  const usdt0 = '0x779ded0c9e1022225f8e0630b35a9b54be713736';
+  assert.deepEqual([bestPools(pairs, '5000', [usdt0]).best.size, [...bestPools(pairs, '5000', [usdt0]).unsure]], [0, [usdt0]]);
   assert.throws(() => bestPools({ pairs: null }, '4663', [AMC]), /unerwartete Antwort/);
 });
 

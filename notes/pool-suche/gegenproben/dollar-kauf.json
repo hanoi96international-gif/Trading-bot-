@@ -1,0 +1,12 @@
+[
+ [
+  "Kopie einer Bridge wird angeboten",
+  " || (isStableSymbol(token.symbol) && !isNoDollar(token.address))",
+  ""
+ ],
+ [
+  "FRAX fehlt wieder",
+  "(isStableSymbol(token.symbol) && !isNoDollar(token.address))",
+  "isStableSymbol(token.symbol)"
+ ]
+]

@@ -32,6 +32,16 @@ export function appDex(dexId: string, labels: readonly string[]): boolean {
 }
 
 /**
+ * True if DexScreener has no price for a pool: then it does not say what lies in it either, and of the trading only what
+ * fell into the hours it had one. On 31.12.2026 it named 42,829 $ a day for USDT0/WETH on Mantle and nothing of the 3.97
+ * million $ in it; GeckoTerminal counted 446,206 $ a day. None of its numbers count for such a pool.
+ */
+export function isUnpriced(pair: unknown): boolean {
+  const { priceUsd, liquidity } = (pair ?? {}) as { priceUsd?: unknown; liquidity?: unknown };
+  return !priceUsd && !liquidity;
+}
+
+/**
  * True if DexScreener does not know the price of the pool: a market maker sets the price of Metric's pools, and where
  * DexScreener's is just the ratio of the two amounts in it, it is made up (22.12.2026: 7,875 $ for a share worth 136 $,
  * so in 7 of 43 pools; all others fit the other pools of the share).
@@ -165,6 +175,7 @@ export function poolSide(pair: unknown, chainId: string, address: string): PoolS
       typeof other?.address === 'string' &&
       knownToken(chainId, other.address.toLowerCase()) &&
       (!OWN_DEXES_CHAINS.has(chainId) || appDex(String(pool.dexId), Array.isArray(pool.labels) ? pool.labels : [])) &&
+      !isUnpriced(pool) &&
       !priceUnknown(pool),
   };
 }

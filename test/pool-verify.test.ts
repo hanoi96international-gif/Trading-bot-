@@ -5,7 +5,7 @@ import { AbiCoder, Interface, type Provider, ZeroAddress, getAddress, id, makeEr
 import { dexContracts, DEX_IDS } from '../src/dexes.ts';
 import { isV3Style } from '../src/dex-adapter.ts';
 import { contractSaysNo } from '../src/apr.ts';
-import { type KeptVerdict, PoolVerifier, guessV4Key, keptVerdict, verdictCounts } from '../src/pool-verify.ts';
+import { type KeptVerdict, PoolVerifier, dexesOn, guessV4Key, keptVerdict, lastVerdicts, verdictCounts } from '../src/pool-verify.ts';
 import { pairKey, poolIdOf } from '../src/uniswap-v4.ts';
 
 const INK = '57073';
@@ -110,6 +110,23 @@ test('verify: a busy node is no verdict, although ethers reports it like a contr
   for (const words of ['execution reverted', 'invalid opcode: INVALID', 'out of gas', 'EVM error: StackUnderflow', 'OutOfGas']) assert.equal(contractSaysNo(nodeError(words)), true, words);
   assert.equal(contractSaysNo(nodeError('whatever', '0x08c379a0')), true, 'mit den Daten eines Reverts');
   assert.equal(contractSaysNo(makeError('HTTP 503', 'SERVER_ERROR', { request: 'x' } as never)), false);
+});
+
+test('verify: "another DEX" is forgotten where the app knows other DEXes since', () => {
+  // (31.12.2026: CommunityV3 was built in, its 66 pools with 19.7 million $ stayed out on the word of an earlier run)
+  const checked: Record<string, KeptVerdict> = {
+    '1:0xa': { at: 5, refused: 'anderer DEX', twice: true },
+    '1:0xb': { at: 5, refused: 'V2' },
+    '1:0xc': { at: 5, pool: { chainId: '1', address: '0xc', dex: 'uniswap-v3', fee: 500, tokens: ['0x1', '0x2'] } },
+    '8453:0xd': { at: 5, refused: 'anderer DEX', twice: true },
+  };
+  const now = { '1': dexesOn('1'), '8453': dexesOn('8453') };
+  assert.deepEqual(lastVerdicts(checked, now), checked);
+  assert.deepEqual(Object.keys(lastVerdicts(checked, { ...now, '1': now['1'].replace(/community-v3 0x[0-9a-f]{40}, /, '') })), ['1:0xb', '1:0xc', '8453:0xd']);
+  assert.deepEqual(Object.keys(lastVerdicts(checked, {})), ['1:0xb', '1:0xc'], 'der erste Lauf mit dieser Regel');
+  // what is remembered: each DEX with its contracts, so also a DEX that moved to new ones
+  assert.match(now['1'], /community-v3 0x[0-9a-f]{40}, .*uniswap-v4 0x[0-9a-f]{40}/);
+  assert.notEqual(now['1'], now['8453']);
 });
 
 test('verify: a refusal counts for long only once a second run got it too', () => {

@@ -2,7 +2,8 @@
 // list of the Superchain (Optimism), PancakeSwap's own lists and Ondo's. Each is kept in public by people who answer for
 // it, with the coin's own page or its issuer behind every entry. And a token of the app's list at the same address on
 // another chain: nobody but its maker can put it there. Written are
-//  - src/currency-data.ts: which coin stands for which currency (all of them, so that a wallet knows its francs),
+//  - src/currency-data.ts: which coin stands for which currency (all of them, so that a wallet knows its francs); what is
+//    in there stays unless a run finds otherwise (scripts/waehrungen-stand.ts),
 //  - rows added to src/token-list-data.ts for those with money in a pool. A row once there stays (scripts/token-liste.mjs
 //    keeps it too).
 // Each contract is read on its chain: it has to be there, to have issued something and to bear the name the list says.
@@ -18,6 +19,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { Interface } from 'ethers';
 import ts from 'typescript';
 import { CHAINS } from '../src/chains.ts';
+import { BROKEN_DOLLARS, CURRENCY_TOKENS } from '../src/currency-data.ts';
 import { RATE_FEEDS, readRates } from '../src/exchange-rates.ts';
 import { MULTICALL3, aggregate3Data, decodeAggregate3 } from '../src/multicall.ts';
 import { isDollarToken } from '../src/pegs.ts';
@@ -28,6 +30,7 @@ import type { ListedKind, ListedTokenRow } from '../src/token-list.ts';
 import { ethCall } from './rpc.mjs';
 import { isFund, leverageOf, shortName } from './rwa-namen.mjs';
 import { HAND_CURRENCIES, NOT_DOLLARS, NOT_LISTED } from './waehrungen-hand.ts';
+import { keepEarlier } from './waehrungen-stand.ts';
 
 const [lists, scans, ...flags] = process.argv.slice(2) as [string, string, ...string[]];
 const WRITE = flags.includes('--schreiben');
@@ -248,6 +251,9 @@ const out = { odd: [] as string[], gone: [] as string[], far: [] as string[], po
 const lost = new Set<string>();
 /** All that were meant to be a dollar and are not worth one, by chain. */
 const brokenDollars = new Map<string, Set<string>>();
+/** Contracts this run looked at that are no coin of the currency somebody gives them, and dollars that are worth one (again). */
+const refused = new Set(Object.keys(NOT_LISTED));
+const sound = new Set<string>();
 /** And those it called crypto though they are worth their currency. */
 const found = new Set<string>();
 const fresh: { chainId: string; row: ListedTokenRow; token: Named & { lists: string[] }; share?: number }[] = [];
@@ -261,20 +267,24 @@ for (const [key, token] of byToken) {
   const chain = onChain.get(key);
   if (chainId !== SOLANA) {
     if (!chain || !(chain.supply > 0)) {
+      if (chain) refused.add(key);
       if (currency && currency !== 'USD') out.gone.push(`${currency} ${token.symbol} ${chainId} ${address}${chain ? ' (nichts ausgegeben)' : ''}`);
       continue;
     }
     if (!sameName(token, chain)) {
+      refused.add(key);
       out.odd.push(`${key} ${token.symbol} „${token.name}“ (${token.lists.join(', ')}) heißt im Vertrag ${chain.symbol} „${chain.name}“`);
       continue;
     }
   }
   const pegged = peggedTo(token);
   const share = pegged ? worth(token, pegged) : undefined;
+  if (pegged === 'USD' && share !== undefined && share >= 1 - FAR) sound.add(key);
   // (a dollar of the list that is worth more than one earns interest: it stays what it is)
   if (pegged && share !== undefined && (share < 1 - FAR || (share > 1 + FAR && !token.grows && !(pegged === 'USD' && rows.has(key))))) {
     out.far.push(`${pegged} ${token.symbol} ${chainId} ${address}: ${(share * 100).toFixed(1)} % ihres Kurses, ${Math.round(prices.get(key)?.from ?? 0)} $ im Pool${rows.has(key) ? ' (steht schon in der Liste der App, dort ab jetzt kein Stablecoin mehr)' : ''}`);
     if (rows.has(key)) lost.add(key);
+    refused.add(key);
     if (pegged === 'USD' && share < 1) (brokenDollars.get(chainId) ?? brokenDollars.set(chainId, new Set()).get(chainId)!).add(address);
     continue;
   }
@@ -294,6 +304,8 @@ for (const [key, token] of byToken) {
   const kind: ListedKind = pegged ? 'stable' : (token.kind ?? 'crypto');
   fresh.push({ chainId, token, share, row: [address, chain!.symbol || token.symbol, token.name || chain!.name, chain!.decimals, kind, token.issuer ?? '', '', usd] });
 }
+const kept = Object.entries(CURRENCY_TOKENS).flatMap(([code, chains]) => keepEarlier(currencies.get(code) ?? currencies.set(code, new Map()).get(code)!, chains, refused).map((key) => `${code} ${key}`));
+kept.push(...keepEarlier(brokenDollars, BROKEN_DOLLARS, sound).map((key) => `kaputter Dollar ${key}`));
 
 const nameOf = (chainId: string) => CHAINS.find(({ id }) => id === chainId)?.name ?? chainId;
 console.log(`${byToken.size} Verträge in den Listen, ${out.known} davon kennt die App, ${out.poor} ohne nennenswertes Geld in einem Pool, ${fresh.length} neu`);
@@ -308,6 +320,7 @@ if (found.size) console.log(`\n== hieß in der Liste der App Krypto, ist aber ei
 const CURRENCY_NAMES = /eur|chf|franc|gbp|pound|sterling|jpy|yen|aud|cad|nzd|sgd|hkd|cnh|cny|yuan|krw|\bwon\b|brl|real|mxn|peso|cop|clp|ars|try|lira|zar|rand|ngn|naira|php|idr|rupiah|myr|ringgit|vnd|uah|inr|rupee|pln|zlot|thb|baht/i;
 const nameless = [...rows].filter(([key, row]) => row[4] === 'stable' && !byToken.get(key)?.currency && CURRENCY_NAMES.test(`${row[1]} ${row[2]}`));
 if (nameless.length) console.log(`\n== Stablecoins, deren Name nach einer Währung klingt, ohne dass eine eingetragen ist:\n${nameless.map(([key, row]) => `${key} ${row[1]} „${row[2]}“`).join('\n')}`);
+if (kept.length) console.log(`\n== aus dem letzten Lauf behalten, heute nennt oder bewertet sie niemand:\n${kept.join('\n')}`);
 if (out.odd.length) console.log(`\n== im Vertrag steht ein anderer Name (bleiben draußen):\n${out.odd.join('\n')}`);
 if (out.gone.length) console.log(`\n== Währungs-Coins ohne Antwort oder ohne ausgegebene Menge:\n${out.gone.join('\n')}`);
 

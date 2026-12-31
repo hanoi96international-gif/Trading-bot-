@@ -122,12 +122,8 @@ export class PoolLookup {
         this.tokensAt.set(key, this.now());
         if (!DEXSCREENER_CHAINS[chainId]) return [];
         const pairs = await this.ask(`/token-pairs/v1/${DEXSCREENER_CHAINS[chainId]}/${address}`);
-        // no answer: it does not count as looked up
         if (Array.isArray(pairs)) this.silentAt.delete(key);
-        else {
-          this.tokensAt.delete(key);
-          this.silentAt.set(key, this.now());
-        }
+        else this.unanswered(key);
         return (Array.isArray(pairs) ? pairs : []).flatMap((pair): [string, NamedPool][] => {
           const pool = screenedPool(chainId, pair);
           return pool ? [[chainId, pool]] : [];
@@ -135,9 +131,18 @@ export class PoolLookup {
       }),
     );
     // of tokens nobody knows only what the user pastes: a copy of a fund has its name, never its address
-    const known = await this.fair(named.flat().filter(([, { numbers }]) => numbers.knownUsd >= KNOWN_POOL_USD));
+    const mute = new Set<string>();
+    const priced = await this.priced(named.flat(), (chainId) => void mute.add(chainId));
+    for (const { chainId, address } of due) if (mute.has(chainId)) this.unanswered(`${chainId}:${address.toLowerCase()}`);
+    const known = await this.fair(priced.filter(([, { numbers }]) => numbers.knownUsd >= KNOWN_POOL_USD));
     const { added } = await this.check(known);
     return alone ? added + (await this.ofFactories(due, new Set(known.map(([chainId, pool]) => `${chainId}:${pool.address}`)))) : added;
+  }
+
+  /** No answer: the token does not count as looked up. */
+  private unanswered(key: string): void {
+    this.tokensAt.delete(key);
+    this.silentAt.set(key, this.now());
   }
 
   /** The pools the DEXes themselves name for these tokens, with money in them, that neither the list nor DexScreener has. */
@@ -170,6 +175,15 @@ export class PoolLookup {
       }),
     );
     return pools.filter((_, index) => fair[index]);
+  }
+
+  /** The pools DexScreener names without a price (isUnpriced) with the numbers of the chain and of GeckoTerminal; without those nothing lies in (`silent`: a chain did not say). */
+  private async priced(pools: readonly [string, NamedPool][], silent: (chainId: string) => void = () => undefined): Promise<[string, NamedPool][]> {
+    const bare = pools.filter(([, { numbers }]) => numbers.unpriced);
+    if (!bare.length) return [...pools];
+    const chainIds = this.chains ? [...new Set(bare.map(([chainId]) => chainId))] : [];
+    const looked = await Promise.all(chainIds.map((chainId) => this.looked(chainId, bare.flatMap(([id, { address, tokens }]) => (id === chainId ? [[address, tokens] as const] : [])), () => silent(chainId))));
+    return [...pools.filter(([, { numbers }]) => !numbers.unpriced), ...looked.flat()];
   }
 
   /** The money in pools without numbers from the chain, their trading from GeckoTerminal; those with neither are left out (`silent`: the chain did not say what lies in one). */
@@ -234,23 +248,29 @@ export class PoolLookup {
       if (own) return own;
     }
     if (!pairs.length) return { added: 0, note: elsewhere.length ? `Diese Adresse gibt es nur auf ${elsewhere.slice(0, 3).join(', ')}: Diese Chain hat die App nicht.` : 'Unter dieser Adresse gibt es auf den Chains der App keinen Pool, den die App kennt.' };
-    const own = pairs.find(([, pool]) => pool.address === address);
-    if (own) {
-      const [chainId, pool] = own;
-      if (this.list.has(chainId, pool.address)) return { added: 0 };
-      const { added, refused } = await this.check([own], 0);
-      const names = [...pool.numbers.symbols.values()].join('/');
-      const reason = refused.get(`${chainId}:${pool.address}`);
-      return { added, ...(reason ? { note: `${names} auf ${chainName(chainId)} kann der Bot nicht verwalten. ${REFUSAL_TEXT[reason][0]}.` } : added ? {} : { note: `${names} auf ${chainName(chainId)} lässt sich gerade nicht einordnen.` }) };
+    const named = pairs.find(([, pool]) => pool.address === address);
+    if (named) {
+      const [chainId, { numbers }] = named;
+      if (this.list.has(chainId, address)) return { added: 0 };
+      let silent = false;
+      const [own] = await this.priced([named], () => void (silent = true));
+      const { added, refused } = await this.check([own ?? named], 0);
+      if (added) return { added };
+      const place = `${[...numbers.symbols.values()].join('/')} auf ${chainName(chainId)}`;
+      const reason = refused.get(`${chainId}:${address}`);
+      if (reason) return { added, note: `${place} kann der Bot nicht verwalten. ${REFUSAL_TEXT[reason][0]}.` };
+      if (own) return { added, note: `${place} lässt sich gerade nicht einordnen.` };
+      return { added, note: silent ? `Wie viel Geld in ${place} liegt, sagt die Chain gerade nicht: Suche in ein paar Minuten noch einmal.` : `In ${place} liegt kaum Geld.` };
     }
     // a token: its pools of all chains, whatever it is (the user asked for this very one)
-    const fair = await this.fair(pairs);
+    const priced = await this.priced(pairs);
+    const fair = await this.fair(priced);
     if (!fair.length) return { added: 0, note: 'Dieser Token hat nur Pools gegen Token, die niemand kennt, zu einem Preis, den es sonst nirgends gibt.' };
     const { added, refused } = await this.check(fair);
     const waiting = pairs.some(([chainId, pool]) => this.list.has(chainId, pool.address));
     if (added || waiting) return { added };
     const reasons = [...new Set(refused.values())];
-    const best = pairs.reduce((sum, [, pool]) => Math.max(sum, pool.numbers.tvlUsd), 0);
+    const best = priced.reduce((sum, [, pool]) => Math.max(sum, pool.numbers.tvlUsd), 0);
     return { added, note: best < LEAST_POOL_USD ? 'Dieser Token hat keinen Pool mit nennenswertem Geld.' : reasons.length === 1 ? `Keinen Pool dieses Tokens kann der Bot verwalten. ${REFUSAL_TEXT[reasons[0]!][0]}.` : 'Keinen Pool dieses Tokens kann der Bot verwalten.' };
   }
 

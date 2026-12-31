@@ -1,0 +1,22 @@
+[
+ [
+  "Der Name gilt wieder",
+  "return listedDollar(chainId, address) ?? isDollarToken(symbol);",
+  "return listedDollar(chainId, address) || isDollarToken(symbol);"
+ ],
+ [
+  "Kaputte zaehlen",
+  "if (currencyAt(chainId, address) || isNoDollar(address) || isBrokenDollar(chainId, address)) return false;\n  return listedDollar",
+  "if (currencyAt(chainId, address)) return false;\n  return isBrokenDollar(chainId, address) || isNoDollar(address) || listedDollar"
+ ],
+ [
+  "Nachahmer schwanken wie echt",
+  "  !isStranger(chainId, address, symbol) && (!isStableSymbol(symbol)",
+  "  (!isStableSymbol(symbol)"
+ ],
+ [
+  "FRAX schwankt nicht",
+  "&& (!isStableSymbol(symbol) || isDollarAt(chainId, address, symbol));",
+  ";"
+ ]
+]

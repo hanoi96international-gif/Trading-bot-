@@ -101,6 +101,26 @@ export function keptVerdict(known: KeptVerdict | undefined, verdict: Verdict, no
   return { at: now, refused: verdict.refused, ...(known?.refused === verdict.refused ? { twice: true as const } : {}) };
 }
 
+/** The DEXes the app has on a chain, each with its position manager: with them "another DEX" is said. */
+export const dexesOn = (chainId: string): string =>
+  DEX_IDS.flatMap((dex) => {
+    const contracts = dexContracts(dex, chainId);
+    return contracts ? [`${dex} ${contracts.positionManager.toLowerCase()}`] : [];
+  })
+    .sort()
+    .join(', ');
+
+/**
+ * The verdicts of the last run without those that only said "another DEX" on a chain where the app has other DEXes since
+ * (`was`: dexesOn of that run). On 31.12.2026 66 pools of CommunityV3 with 19.7 million $ were still left out on the word
+ * of a run before the app knew that DEX: said twice, it would have counted for 30 days.
+ */
+export function lastVerdicts(checked: Readonly<Record<string, KeptVerdict>>, was: Readonly<Record<string, string>>): Record<string, KeptVerdict> {
+  const same = new Map<string, boolean>();
+  const isSame = (chainId: string) => same.get(chainId) ?? same.set(chainId, was[chainId] === dexesOn(chainId)).get(chainId)!;
+  return Object.fromEntries(Object.entries(checked).filter(([key, { refused }]) => refused !== 'anderer DEX' || isSame(key.split(':')[0]!)));
+}
+
 const POOL_ID = /^0x[0-9a-f]{64}$/;
 const ADDRESS = /^0x[0-9a-f]{40}$/;
 const ABI = ['function factory() view returns (address)', 'function getReserves() view returns (uint112,uint112,uint32)'];

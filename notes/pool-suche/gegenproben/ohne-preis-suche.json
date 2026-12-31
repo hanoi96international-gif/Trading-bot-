@@ -1,0 +1,32 @@
+[
+ [
+  "Suche nach Token ohne Chain",
+  "const priced = await this.priced(named.flat(), (chainId) => void mute.add(chainId));",
+  "const priced = named.flat();"
+ ],
+ [
+  "Eingefuegter Token ohne Chain",
+  "const priced = await this.priced(pairs);",
+  "const priced = pairs;"
+ ],
+ [
+  "Eingefuegter Pool ohne Chain",
+  "const [own] = await this.priced([named], () => void (silent = true));",
+  "const own = named;"
+ ],
+ [
+  "Pools mit Preis fallen weg",
+  "return [...pools.filter(([, { numbers }]) => !numbers.unpriced), ...looked.flat()];",
+  "return looked.flat();"
+ ],
+ [
+  "Schweigen heisst leer",
+  "note: silent ? `Wie viel Geld in",
+  "note: !silent ? `Wie viel Geld in"
+ ],
+ [
+  "Token gilt trotz Schweigen als nachgesehen",
+  "for (const { chainId, address } of due) if (mute.has(chainId))",
+  "for (const { chainId, address } of due) if (false && mute.has(chainId))"
+ ]
+]

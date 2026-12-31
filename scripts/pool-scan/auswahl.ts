@@ -42,7 +42,7 @@ export const AGAINST_FUND: Demands = { tvlUsd: LEAST_POOL_USD, knownUsd: KNOWN_P
 /** Any token against one that is listed elsewhere, a coin like those of the app's own list, which is never complete (31.12.2026: SAN, MOR, SDL): only money. */
 export const AGAINST_LISTED: Demands = { tvlUsd: LEAST_POOL_USD, knownUsd: KNOWN_POOL_USD, volumeUsd1d: 0, days: 0 };
 /** With so much of the known token in it a pool is listed though nobody trades, and with as much trading on its first day. */
-const PLENTY_USD = 25_000;
+export const PLENTY_USD = 25_000;
 /**
  * In all a pool holds at most so many times what of it lies in tokens the app knows. The rest has any price its owner
  * likes: on 31.12.2026 "50 million $" of POO lay against 27,053 $.
@@ -65,6 +65,19 @@ export const plainName = (symbol: string): boolean =>
 export function isAlive({ tvlUsd, knownUsd, volumeUsd1d, createdAt }: Pick<PoolNumbers, 'tvlUsd' | 'knownUsd' | 'volumeUsd1d' | 'createdAt'>, wanted: Demands, now: number): boolean {
   const [plenty, young] = [knownUsd >= PLENTY_USD, createdAt !== undefined && now - createdAt < wanted.days * DAY];
   return tvlUsd >= wanted.tvlUsd && knownUsd >= wanted.knownUsd && (plenty || volumeUsd1d >= wanted.volumeUsd1d) && (!young || (plenty && volumeUsd1d >= PLENTY_USD));
+}
+/**
+ * Whether nothing more needs to be asked about a pool with a token nobody lists: too little money in it or too little
+ * trading, by what DexScreener says. It forgets a pool in which nobody trades after a day or two; then the known money the
+ * chain counted decides (`countedUsd`): on 31.12.2026 pools with 8,402 and 270 WETH in them were dropped for its silence.
+ * `silent`: it did not answer, or it is blind there, so nothing is known yet.
+ */
+export function isIdle({ numbers, countedUsd = 0, silent }: { numbers?: PoolNumbers; countedUsd?: number; silent: boolean }, wanted: Demands | undefined, now: number): boolean {
+  if (!wanted?.volumeUsd1d || silent) return false;
+  if (!numbers) return countedUsd < PLENTY_USD;
+  // (of the two only its count of the money is ever wrong)
+  const most = numbers.volumeUsd1d >= wanted.volumeUsd1d ? Infinity : Math.max(numbers.tvlUsd, countedUsd);
+  return !isAlive({ ...numbers, tvlUsd: most, knownUsd: most }, wanted, now);
 }
 /** Whether its money is mostly a price somebody made up. */
 export const isHollow = ({ tvlUsd, knownUsd }: Pick<PoolNumbers, 'tvlUsd' | 'knownUsd'>): boolean => tvlUsd > knownUsd * MOST_OF_KNOWN;

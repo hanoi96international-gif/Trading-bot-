@@ -360,6 +360,10 @@ test("DexScreener's live numbers: one call for the pools of a chain, kept for a 
   assert.deepEqual(parsed.get(pair.pairAddress.toLowerCase()), { volumeUsd1d: pair.volume.h24, recent: (pair.volume.h6 * 4) / pair.volume.h24, hourUsd: pair.volume.h1 ?? 0, tvlUsd: pair.liquidity.usd });
   assert.equal(parseLiveTrading({ pairs: null }).size, 0);
   assert.equal(parseLiveTrading({ pairs: [{ pairAddress: 'x', volume: {} }, null] }).size, 0);
+  // a pool it has no price for: its volume is that of the hours with one, here a tenth of the day's
+  const bare = JSON.parse(readFileSync(new URL('./fixtures/dexscreener-ohne-preis.json', import.meta.url), 'utf8'));
+  assert.equal(parseLiveTrading(bare).size, 0);
+  assert.equal(parseLiveTrading({ pairs: [{ ...bare.pairs[0], priceUsd: '1' }] }).size, 1);
 
   let now = 1_000_000;
   let status = 200;

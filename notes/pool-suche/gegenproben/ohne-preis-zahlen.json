@@ -1,0 +1,12 @@
+[
+ [
+  "Umsatz bleibt",
+  "unpriced ? 0 : number(pair.volume?.h24)",
+  "number(pair.volume?.h24)"
+ ],
+ [
+  "Zeichen fehlt",
+  "      ...(unpriced ? { unpriced } : {}),\n",
+  ""
+ ]
+]

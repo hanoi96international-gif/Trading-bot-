@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { Contract, Interface, ZeroAddress, getAddress } from 'ethers';
 import { COMMON_POOL_ABI, ERC20_ABI, FACTORY_ABI, V4_STATE_VIEW_ABI } from '../src/abis.ts';
@@ -368,6 +369,9 @@ test('the pools of a token: from the answer that has its price, the largest firs
   assert.deepEqual(await market.poolsOf('4663', OTHER), []);
   assert.deepEqual(await market.poolsOf('31337', TOKEN), []);
   assert.deepEqual(marketPools('kein JSON'), []);
+  // one without a price is no pool of 0 $: the money in it says the app's directory
+  const { pairs } = JSON.parse(readFileSync(new URL('./fixtures/dexscreener-ohne-preis.json', import.meta.url), 'utf8'));
+  assert.deepEqual([marketPools(pairs), marketPools([{ ...pairs[0], priceUsd: '1' }]).length], [[], 1]);
 });
 
 test('prices: a share of X Layer over the coin it trades against (xBTC), not over a little pool with a stablecoin', async () => {
@@ -495,6 +499,11 @@ test('prices: on the chains of the app a token is no dollar for its name alone',
   assert.equal(base.isStable(listed.address), false);
   base.learn([{ address: listed.address, symbol: listed.symbol, decimals: 18 }]);
   assert.equal(base.isStable(listed.address), true);
+  // one they list by a dollar's name and call none: FRAX are the renamed shares FXS, worth a quarter of it
+  const shares = listedTokens('1').find((token) => token.symbol === 'FRAX' && token.kind === 'crypto')!;
+  const ethereum = made(1n);
+  ethereum.learn([{ address: shares.address, symbol: 'FRAX', decimals: 18 }]);
+  assert.equal(ethereum.isStable(shares.address), false);
   // test chains have tokens of their own: under a number of their own, and under Base's
   const own = made(31337n);
   own.learn([{ address: fake, symbol: 'USDC', decimals: 6 }]);

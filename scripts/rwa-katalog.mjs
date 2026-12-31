@@ -302,7 +302,8 @@ function tickerOf(coin, issuer) {
     case 'ondo':
       return symbol.replace(/ON$/, '');
     case 'xstocks':
-      return symbol.replace(/X$/, '');
+      // (the wrapped ones are written "wSPYx"; CoinGecko's small letters say nothing: "wmtx" is Walmart)
+      return coin.symbol.replace(/^w(?=[A-Z])/, '').replace(/x$/i, '').toUpperCase();
     case 'bstocks':
       return symbol.replace(/B$/, '');
     case 'coinbase':
@@ -563,6 +564,7 @@ const handBaskets = new Map();
   const { joined, fresh } = fundsForCatalog(await directoryTokens(), [...rows, ...LAST_TOKENS]);
   // (the catalog's own rows are written from: they get the chain, and its liquidity is read below like that of the others)
   for (const { fund, chain } of joined) (fund.entry?.chains ?? fund.chains).push(fund.entry ? { ...Object.values(CHAINS).find(({ chainId }) => chainId === chain.chainId), address: chain.address, symbol: chain.symbol } : chain);
+  for (const { fund } of joined) fund.chains?.sort((a, b) => b.liquidityUsd - a.liquidityUsd);
   for (const { chainId, address, symbol, name, issuer, leverage } of fresh) {
     const coin = { id: `${issuer}-${symbol.toLowerCase()}`, symbol, name, exact: true };
     const ticker = tickerOf(coin, issuer);

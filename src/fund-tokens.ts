@@ -4,7 +4,7 @@ import { CHAINS } from './chains.ts';
 import { currencyAt, currencyNamed, currencyWords, isBrokenDollar, isNoDollar } from './currencies.ts';
 import { onLearned } from './learned-tokens.ts';
 import { isDollarToken } from './pegs.ts';
-import { isStableSymbol, knownTokens } from './prices.ts';
+import { isStableSymbol, knownTokens, listedDollar } from './prices.ts';
 import { RWA_SOLANA, RWA_TOKENS, type RwaToken, rwaSearchText } from './rwa.ts';
 import { matchesWords, meaningWords, searchWords } from './search.ts';
 import { solanaStocks, stockTokens } from './stock-tokens.ts';
@@ -89,13 +89,21 @@ export function isStranger(chainId: string | undefined, address: string | undefi
 }
 
 /**
- * Does this token count as a dollar: the list of tokens says so, or it has the name of one. Not one that only bears the
- * name, none that lost its dollar and no coin of another currency.
+ * Does this token count as a dollar? On a chain of the app its lists decide, by the address: a name proves nothing there
+ * (deUSD and sUSD lost their dollar, and any coin can be called CASH). Only on a test chain, and for a token whose address
+ * nobody told, the name counts. None that lost its dollar, and no coin of another currency.
  */
 export function isDollarAt(chainId: string | undefined, address: string | undefined, symbol: string): boolean {
   if (currencyAt(chainId, address) || isNoDollar(address) || isBrokenDollar(chainId, address)) return false;
-  return listedToken(chainId, address)?.kind === 'stable' || (isDollarToken(symbol) && !isStranger(chainId, address, symbol));
+  return listedDollar(chainId, address) ?? isDollarToken(symbol);
 }
+
+/**
+ * Does the price of this token move as its name says (WETH like Ethereum, USDC not at all)? Not that of one which only
+ * bears the name of a known coin, nor of one called like a dollar that is none.
+ */
+export const movesAsNamed = (chainId: string, address: string, symbol: string): boolean =>
+  !isStranger(chainId, address, symbol) && (!isStableSymbol(symbol) || isDollarAt(chainId, address, symbol));
 
 /**
  * Which tokens of a pool on an EVM chain carry a famous name, or that of a fund or stock on the chain, but are in no list

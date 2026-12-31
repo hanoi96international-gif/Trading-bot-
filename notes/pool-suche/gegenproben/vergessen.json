@@ -1,0 +1,32 @@
+[
+ [
+  "Vergessene fallen wieder",
+  "if (!numbers) return countedUsd < PLENTY_USD;",
+  "if (!numbers) return true;"
+ ],
+ [
+  "Grenze ein Dollar hoeher",
+  "if (!numbers) return countedUsd < PLENTY_USD;",
+  "if (!numbers) return countedUsd <= PLENTY_USD;"
+ ],
+ [
+  "Stumm zaehlt als vergessen",
+  "if (!wanted?.volumeUsd1d || silent) return false;",
+  "if (!wanted?.volumeUsd1d) return false;"
+ ],
+ [
+  "Gelistete muessen handeln",
+  "if (!wanted?.volumeUsd1d || silent) return false;",
+  "if (!wanted || silent) return false;"
+ ],
+ [
+  "Nur DexScreeners Geld",
+  ": Math.max(numbers.tvlUsd, countedUsd);",
+  ": numbers.tvlUsd;"
+ ],
+ [
+  "Nur das gezaehlte Geld",
+  ": Math.max(numbers.tvlUsd, countedUsd);",
+  ": countedUsd;"
+ ]
+]

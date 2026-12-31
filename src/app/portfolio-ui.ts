@@ -701,8 +701,8 @@ function budgetDialog(bot: PortfolioBot, state: BotState, hooks: TraderViewHooks
   const message = h('p', { class: 'error small', role: 'alert' });
   const stables = hooks
     .walletTokens()
-    .filter((token) => bot.chains.includes(token.chainId) && token.address !== undefined && /^(USDC|USDT|USD₮0?|USDG|DAI|USDC\.e|USDbC)$/i.test(token.symbol));
-  const inWallet = stables.reduce((sum, token) => sum + Number(token.amount) / 10 ** token.decimals, 0);
+    .filter((token) => bot.chains.includes(token.chainId) && token.address !== undefined && hooks.isDollar(token.chainId, token.address, token.symbol));
+  const inWallet = stables.reduce((sum, token) => sum + (token.usd ?? Number(token.amount) / 10 ** token.decimals), 0);
   hooks.openDialog(
     'Budget zuweisen',
     [

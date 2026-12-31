@@ -41,6 +41,8 @@ export interface PegReading {
 /** What the watch keeps of a token. */
 export interface PegState {
   symbol: string;
+  /** Only its name makes it a dollar, and it was seen at one. */
+  stood?: true;
   last?: PegReading;
   /** The price is low since then, seen this often in a row. */
   lowSince?: number;
@@ -70,6 +72,11 @@ export interface PegJudgement {
   exit: boolean;
 }
 
+/**
+ * So far from a dollar a token that only its name makes one may stand to be taken for one (percent): a coin called CASH
+ * never was a dollar, so it cannot lose it.
+ */
+export const PEG_STOOD_PERCENT = 3;
 /** Below this much money a pool's price alone says little. */
 const THIN_USD = 50_000;
 const THIN_PERCENT = 3;

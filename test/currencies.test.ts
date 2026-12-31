@@ -5,15 +5,16 @@ import { CHAINS } from '../src/chains.ts';
 import { CURRENCIES, CURRENCY_CODES, currencyAt, currencyLabel, currencyNamed, currencyWords, isBrokenDollar, isCurrency, isNoDollar } from '../src/currencies.ts';
 import { BROKEN_DOLLARS, CURRENCY_TOKENS } from '../src/currency-data.ts';
 import { type RateFeed, RATE_FEEDS, rateOf, readRates } from '../src/exchange-rates.ts';
-import { famousName, fundWords, isDollarAt, isStranger, poolWords, trustedToken } from '../src/fund-tokens.ts';
+import { famousName, fundWords, isDollarAt, isStranger, movesAsNamed, poolWords, trustedToken } from '../src/fund-tokens.ts';
 import { partnersOn } from '../src/pool-factories.ts';
 import { type FinderPool, assetOf, assetOfToken, classify, currenciesOf, currencyCounts, keepBest, rankPools, reclassify } from '../src/pools.ts';
-import { knownStables, knownTokens } from '../src/prices.ts';
+import { knownStables, knownTokens, listedDollar } from '../src/prices.ts';
 import { listedTokens, searchListed } from '../src/token-list.ts';
 import { TOKEN_LIST } from '../src/token-list-data.ts';
 import { finderVaults } from '../src/vaults.ts';
 import { buyableTokens, coinKind, searchBuyable } from '../src/buyable.ts';
 import { SOLANA_CHAIN } from '../src/bots.ts';
+import { type ByChain, keepEarlier } from '../scripts/waehrungen-stand.ts';
 
 const ZCHF = '0xb58e61c3098d85632df34eecfb899a1ed80921cb';
 const CHFAU = '0xbd4dfc058eb95b8de5ceaf39966a1a70f5556f78';
@@ -67,6 +68,15 @@ test('a coin counts as a dollar by its address: not one of another currency, non
   // even if it called itself a dollar
   assert.ok(!isDollarAt('1', ZCHF, 'USDC'));
   assert.ok(!isDollarAt('1', NOBODY, 'USDC'));
+  // nor for a name nobody guards: any coin can be called CASH, and deUSD and sUSD lost their dollar without being in a list
+  for (const symbol of ['CASH', 'DEUSD', 'SUSD', 'USDX', 'BOLD']) assert.ok(!isDollarAt('1', NOBODY, symbol), symbol);
+  // a dollar's name the list calls crypto is none either: what it is worth was looked at when the list was made
+  for (const { id } of CHAINS) for (const token of listedTokens(id)) if (token.kind !== 'stable') assert.ok(!isDollarAt(id, token.address, token.symbol), `${token.symbol} auf ${id}`);
+  // each main dollar of a chain is one, whether a list has it or not
+  for (const { id } of CHAINS) for (const stable of knownStables(id)) assert.ok(isDollarAt(id, stable, 'USDC') && listedDollar(id, stable), `${stable} auf ${id}`);
+  assert.equal(listedDollar('1', EURC), false, 'ein Stablecoin, aber kein Dollar');
+  assert.equal(listedDollar('1', undefined), undefined);
+  assert.equal(listedDollar('31337', NOBODY), undefined, 'von einer Test-Chain weiß keine Liste');
   assert.ok(isDollarAt('1', undefined, 'USDC'), 'ohne Adresse gilt der Name');
   assert.ok(isDollarAt(undefined, NOBODY, 'USDC'), 'eine Test-Chain hat ihren eigenen Dollar');
   // USDX on BNB Chain stood at 71 % of a dollar, and the shares FXS are called FRAX now
@@ -77,6 +87,13 @@ test('a coin counts as a dollar by its address: not one of another currency, non
   // a dollar only the list knows, by no famous name
   const quiet = listedTokens('1').find((token) => token.kind === 'stable' && !token.currency && !/^(USD|DAI|GHO|LUSD|FRAX|CRVUSD|PYUSD|BOLD)/i.test(token.symbol))!;
   assert.ok(isDollarAt('1', quiet.address, quiet.symbol), quiet.symbol);
+});
+
+test('a price moves as the name says only where the name is true: the range a bot chooses hangs on it', () => {
+  assert.ok(movesAsNamed('1', USDC, 'USDC') && movesAsNamed('1', WETH, 'WETH') && movesAsNamed('1', EURC, 'EURC'));
+  assert.ok(!movesAsNamed('1', NOBODY, 'WETH') && !movesAsNamed('1', NOBODY, 'EURC'), 'ein Nachahmer');
+  assert.ok(!movesAsNamed('1', '0x3432b6a60d23ca0dfca7761b7ab56459d9c964d0', 'FRAX'), 'die umbenannten Anteile FXS schwanken wie ein Coin, nicht wie ein Dollar');
+  assert.ok(movesAsNamed('1', NOBODY, 'XYZ'), 'wer keinen bekannten Namen trägt, täuscht auch keinen vor');
 });
 
 test('pools of stablecoins are in the currencies of their coins', () => {
@@ -182,4 +199,10 @@ test('what a franc is worth comes from the chain; an old or senseless answer say
     return answer(1.15, Date.now());
   }, ['EUR', 'CHF']);
   assert.deepEqual([[...rates.keys()], asked.length], [['CHF'], 2], 'eine stumme Antwort nimmt den anderen nichts');
+});
+
+test('a new run of the lists keeps what the last one found, unless it looked and found otherwise', () => {
+  const now: ByChain = new Map([['1', new Set(['0xa'])]]);
+  assert.deepEqual(keepEarlier(now, { '1': ['0xa', '0xb', '0xc'], '56': ['0xb'], solana: ['Mint'] }, new Set(['1:0xc', '56:0xa'])), ['1:0xb', '56:0xb', 'solana:Mint']);
+  assert.deepEqual([...now].map(([chainId, tokens]) => [chainId, ...tokens]), [['1', '0xa', '0xb'], ['56', '0xb'], ['solana', 'Mint']]);
 });

@@ -1,7 +1,7 @@
 // The market's dollar price of a token from DexScreener (price of its best pool), for tokens the pools the app looks at
 // itself (prices.ts) do not price, or only with next to no money in them. Used for display and cost estimates only.
 import { NoConnectionError, busyCause } from './no-connection.ts';
-import { bestPools } from './screener.ts';
+import { bestPools, isUnpriced } from './screener.ts';
 import { DEXSCREENER_API, DEXSCREENER_CHAINS } from './pool-sources.ts';
 import { sleep } from './timers.ts';
 
@@ -147,6 +147,8 @@ export function marketPools(raw: unknown): MarketPool[] {
   for (const pair of raw as { pairAddress?: unknown; baseToken?: { address?: unknown }; quoteToken?: { address?: unknown }; liquidity?: { usd?: unknown } }[]) {
     const [address, base, quote] = [pair?.pairAddress, pair?.baseToken?.address, pair?.quoteToken?.address].map((value) => (typeof value === 'string' ? value.toLowerCase() : ''));
     const liquidityUsd = Number(pair?.liquidity?.usd);
+    // (the money in one it has no price for says the directory)
+    if (isUnpriced(pair)) continue;
     if (!/^0x([0-9a-f]{40}|[0-9a-f]{64})$/.test(address!) || !/^0x[0-9a-f]{40}$/.test(base!) || !/^0x[0-9a-f]{40}$/.test(quote!)) continue;
     pools.push({ address: address!, tokens: [base!, quote!], liquidityUsd: Number.isFinite(liquidityUsd) ? liquidityUsd : 0 });
   }

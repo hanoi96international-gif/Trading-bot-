@@ -75,7 +75,7 @@ function setup() {
   const clock = { now: T0 };
   const prices: Record<string, number | undefined> = { '0xusdc': 1, '0xusdt': 1 };
   const seen = { notes: [] as string[], exits: [] as string[], pegs: {} as Record<string, number | undefined>, log: [] as string[] };
-  const options = { may: true, refuse: undefined as string | undefined, held: true, doubt: undefined as string | undefined };
+  const options = { may: true, refuse: undefined as string | undefined, held: true, doubt: undefined as string | undefined, more: [] as PegHolding[] };
   const position = (id: string, label: string, other: [string, string]) => ({ id, solana: false, label, other: { address: other[0], symbol: other[1], ...(options.doubt ? { doubt: options.doubt } : {}) } });
   const make = () =>
     new PegWatch({
@@ -85,10 +85,11 @@ function setup() {
           ? [
               { chainId: '8453', chainName: 'Base', address: '0xusdc', symbol: 'USDC', places: ['Wallet'], positions: [position('a', 'WETH/USDC #1', ['0xweth', 'WETH']), position('b', 'USDC/USDT #2', ['0xusdt', 'USDT'])] },
               { chainId: '8453', chainName: 'Base', address: '0xusdt', symbol: 'USDT', places: [], positions: [position('b', 'USDC/USDT #2', ['0xusdc', 'USDC'])] },
+              ...options.more,
             ]
           : [],
       market: async (_chain, address) => (prices[address] === undefined ? undefined : { usd: prices[address], liquidityUsd: 5e6 }),
-      rate: async (_chain, address) => (address === '0xusdc' ? { other: '0xusdt', rate: prices['0xusdc']! / prices['0xusdt']! } : { other: '0xusdc', rate: prices['0xusdt']! / prices['0xusdc']! }),
+      rate: async (_chain, address) => (address === '0xusdc' ? { other: '0xusdt', rate: prices['0xusdc']! / prices['0xusdt']! } : { other: '0xusdc', rate: prices[address]! / prices['0xusdc']! }),
       exit: (entry, reason) => {
         if (options.refuse) return options.refuse;
         seen.exits.push(`${entry.id} → ${entry.other.symbol} (${reason})`);
@@ -192,6 +193,27 @@ test('Wächter: tauscht nichts in einen Token, der nur so heißt wie ein bekannt
   assert.deepEqual(seen.exits, []);
   const said = seen.notes.filter((note) => /WETH\/USDC #1: USDC bei 0,90 \$\. Die App löst sie nicht von selbst auf: WETH steht in keiner Token-Liste/.test(note));
   assert.equal(said.length, 1);
+});
+
+test('Wächter: Was nur dem Namen nach ein Dollar ist, beobachtet er erst, wenn es einmal bei einem stand', async () => {
+  const { make, prices, seen, look, options } = setup();
+  const cash = (address: string): PegHolding => ({ chainId: '4663', chainName: 'Robinhood Chain', address, symbol: 'CASH', named: true, places: [], positions: [{ id: address, solana: false, label: `WETH/CASH ${address}`, other: { address: '0xweth', symbol: 'WETH' } }] });
+  options.more = [cash('0xcoin'), cash('0xdollar')];
+  prices['0xcoin'] = 0.0001;
+  prices['0xdollar'] = 0.995;
+  const watch = make();
+  watch.change({ on: true, warnPercent: 1, exitPercent: 5 });
+  await watch.run(true);
+  for (let i = 0; i < 6; i++) await look(watch, 5);
+  assert.deepEqual([seen.exits, seen.notes], [[], []], 'ein Coin, der nie ein Dollar war, hat keinen zu verlieren');
+  assert.deepEqual(watch.views().filter(({ symbol }) => symbol === 'CASH').map(({ address }) => address), ['0xdollar'], 'und steht nicht unter den Dollar-Token');
+  // the other one falls, and from then on it counts like any dollar, after a start of the app as well
+  const later = make();
+  prices['0xdollar'] = 0.6;
+  await later.run(true);
+  for (let i = 0; i < 6; i++) await look(later);
+  assert.deepEqual(seen.exits, ['0xdollar → WETH (Stablecoin-Wächter: CASH bei 0,60 $)']);
+  assert.equal(seen.notes.filter((note) => /CASH auf Robinhood Chain kostet nur noch 0,60 \$/.test(note)).length, 1);
 });
 
 test('Wächter: aus heißt aus, und eine Quelle ohne Antwort ändert nichts', async () => {

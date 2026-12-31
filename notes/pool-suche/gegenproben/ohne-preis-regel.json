@@ -1,0 +1,22 @@
+[
+ [
+  "Ohne Preis zaehlt doch",
+  "return !priceUsd && !liquidity;",
+  "return false;"
+ ],
+ [
+  "Preis allein entscheidet",
+  "return !priceUsd && !liquidity;",
+  "return !priceUsd;"
+ ],
+ [
+  "Geld allein entscheidet",
+  "return !priceUsd && !liquidity;",
+  "return !liquidity;"
+ ],
+ [
+  "Bester Pool ohne Preis",
+  "      !isUnpriced(pool) &&\n",
+  ""
+ ]
+]
