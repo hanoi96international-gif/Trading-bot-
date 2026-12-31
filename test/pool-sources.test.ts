@@ -13,6 +13,7 @@ import {
   feeInName,
   geckoPageUrls,
   geckoV4Entry,
+  hasTwins,
   lpShare,
   kyberListUrls,
   mergePools,
@@ -149,6 +150,11 @@ test('GeckoTerminal: trending pools with the fee APR of the day, Aero and V4 onl
   assert.ok(xdp!.trending);
   assert.equal(xdp!.createdAt, Date.parse('2026-09-28T12:52:05Z'));
   assert.equal(parseGeckoPools(fixture('gecko-trending-base.json'), 'solana').pools.length, 0);
+});
+
+test('a pool of a token with itself is an empty entry of a list, however the address is written', () => {
+  const usdc = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+  assert.deepEqual([[usdc, usdc], [usdc, usdc.toLowerCase()], [usdc, ZERO], [], [usdc]].map(hasTwins), [true, true, false, false, false]);
 });
 
 test('merge: DefiLlama first, others matched by address or pair and fee, Merkl rewards on top, only pools for the bot', () => {

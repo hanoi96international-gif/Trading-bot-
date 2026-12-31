@@ -69,12 +69,16 @@ async function each<T>(list: readonly T[], atOnce: number, run: (entry: T) => Pr
   );
 }
 
-/** What DexScreener says the tokens of a chain cost, 30 a call: the price of the pool it names for each, if enough stands behind it. */
-export async function marketPrices(chainId: string, tokens: readonly string[], ask: (url: string) => Promise<unknown>): Promise<Map<string, number>> {
+/**
+ * What DexScreener says the tokens of a chain cost, 30 a call: the price of the pool it names for each, if enough stands
+ * behind it. `silent`: it gave no answer for so many of them, whose price somebody else has to say (coinsOn).
+ */
+export async function marketPrices(chainId: string, tokens: readonly string[], ask: (url: string) => Promise<unknown>, silent: (tokens: number) => void = () => undefined): Promise<Map<string, number>> {
   const prices = new Map<string, number>();
   if (!DEXSCREENER_CHAINS[chainId]) return prices;
   await each(Array.from({ length: Math.ceil(tokens.length / 30) }, (_, turn) => tokens.slice(turn * 30, turn * 30 + 30)), 4, async (part) => {
     const raw = await ask(`${DEXSCREENER_API}/tokens/v1/${DEXSCREENER_CHAINS[chainId]}/${part.join(',')}`).catch(() => undefined);
+    if (!Array.isArray(raw)) return silent(part.length);
     for (const [token, side] of bestPools(raw, chainId, part).best) if (side.priceUsd && side.provenUsd >= LEAST_POOL_USD) prices.set(token.toLowerCase(), side.priceUsd);
   });
   return prices;

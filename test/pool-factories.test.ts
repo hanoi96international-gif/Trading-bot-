@@ -349,12 +349,15 @@ test('Uniswap V4: a pool no source knows is counted by its ticks, also without i
 
 test("lookup: what lies in a pool of Uniswap V4 its ticks say, not GeckoTerminal, whose word counts only where nobody can count it", async () => {
   const WETH = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
-  const found = async (positions: readonly (readonly [number, number, bigint])[], { silent = false, key = true, gecko = true } = {}) => {
+  // (as DexScreener names a pool it has no price for)
+  const bare = { chainId: 'ethereum', dexId: 'uniswap', labels: ['v4'], pairAddress: ID, priceNative: '3000', baseToken: { address: NATIVE, symbol: 'ETH' }, quoteToken: { address: DOLLAR, symbol: 'USDC' } };
+  const lookOf = (positions: readonly (readonly [number, number, bigint])[], { silent = false, key = true, gecko = true, named = false } = {}) => {
     const list = new Map<string, FinderPool>();
+    const asked: string[] = [];
     const read = { calls: 0, silent };
     const said = { data: [{ id: `eth_${ID}`, attributes: { address: ID, name: 'ETH / USDC', reserve_in_usd: '3846109794'.slice(0, 9), volume_usd: { h24: '640' } }, relationships: { base_token: { data: { id: `eth_${NATIVE}` } }, quote_token: { data: { id: `eth_${DOLLAR}` } } } }] };
     const looked = new PoolLookup(
-      { request: async ({ url }) => ({ status: 200, body: JSON.stringify(url.includes('geckoterminal') ? (gecko ? said : { data: [] }) : { pairs: null }) }) },
+      { request: async ({ url }) => (asked.push(url), { status: 200, body: JSON.stringify(url.includes('geckoterminal') ? (gecko ? said : { data: [] }) : !named ? { pairs: null } : url.includes('/search') ? { pairs: [bare] } : [bare]) }) },
       {
         verify: async (chainId: string, address: string): Promise<Verdict> => (chainId === '1' ? { pool: { chainId, address, dex: 'uniswap-v4', fee: 500, tickSpacing: spacing, tokens: [NATIVE, DOLLAR] } } : { refused: 'anderer DEX' }),
         v4On: () => ({ poolKey: async () => { if (!key) throw new Error('kein Eintrag'); return { tickSpacing: spacing }; } }),
@@ -364,8 +367,12 @@ test("lookup: what lies in a pool of Uniswap V4 its ticks say, not GeckoTerminal
       () => undefined,
       { provider: () => v4Chain(read)(positions), usd: async (_chain, token) => (token.toLowerCase() === DOLLAR ? 1 : token.toLowerCase() === WETH ? 3_000 : undefined), listed: () => true },
     );
+    return { looked, asked, there: () => list.get(`1:${ID}`) };
+  };
+  const found = async (...world: Parameters<typeof lookOf>) => {
+    const { looked, there } = lookOf(...world);
     await looked.search(ID);
-    const pool = list.get(`1:${ID}`);
+    const pool = there();
     return [pool && Math.round(pool.tvlUsd), pool?.volumeUsd1d, looked.of(ID).note];
   };
   const [money, traded] = await found(POSITIONS);
@@ -374,4 +381,14 @@ test("lookup: what lies in a pool of Uniswap V4 its ticks say, not GeckoTerminal
   assert.deepEqual(await found([]), [undefined, undefined, 'Der Pool liegt auf Ethereum, am Kurs liegt dort aber kaum Geld.']);
   assert.deepEqual(await found(POSITIONS, { silent: true, gecko: false }), [undefined, undefined, 'Der Pool liegt auf Ethereum. Wie viel Geld darin liegt, sagt die Chain gerade nicht: Suche in ein paar Minuten noch einmal.']);
   for (const nobody of [{ silent: true }, { key: false }]) assert.deepEqual(await found(POSITIONS, nobody), [384_610_979, 640, undefined], JSON.stringify(nobody));
+  // a few hundred dollars are no pool to offer, whoever names it (DexScreener without a price for it, or nobody)
+  const few = [[-196_300, -196_200, 18n * 10n ** 14n]] as const;
+  assert.deepEqual(await found(few), [undefined, undefined, 'Der Pool liegt auf Ethereum, am Kurs liegt dort aber kaum Geld.']);
+  assert.deepEqual(await found(few, { named: true }), [undefined, undefined, 'In ETH/USDC auf Ethereum liegt kaum Geld.']);
+  // a silent chain is no reason to ask for the token again where GeckoTerminal has said what lies in its pool
+  for (const [gecko, times, there] of [[true, 1, true], [false, 2, false]] as const) {
+    const world = lookOf(POSITIONS, { silent: true, gecko, named: true });
+    for (let turn = 0; turn < 2; turn++) await world.looked.ofTokens([{ chainId: '1', address: DOLLAR }], true);
+    assert.deepEqual([world.asked.filter((url) => url.includes('/token-pairs/')).length, world.there() !== undefined], [times, there]);
+  }
 });

@@ -2013,7 +2013,7 @@ export class Trader {
         : undefined;
     const lines = [
       `${dexInfo(fresh.dex).name} ${t0.symbol}/${t1.symbol} ${keyLabel(fresh.dex, fresh.key)} auf ${chainLabel(chainId)}`,
-      `Einsatz: ${formatAmount(budget0, t0.decimals)} ${t0.symbol} + ${formatAmount(budget1, t1.decimals)} ${t1.symbol}${valueUsd !== undefined ? ` (≈ ${money(valueUsd)})` : ''}`,
+      depositLine([budget0, budget1], [t0, t1], valueUsd),
       `Range ±${request.rangePercent.toLocaleString('de-DE')} %: ${formatPrice(priceLower)} – ${formatPrice(priceUpper)} ${t1.symbol} je ${t0.symbol} (jetzt ${formatPrice(fresh.price)})`,
       ...(gridNote ? [gridNote] : []),
     ];
@@ -2153,7 +2153,7 @@ export class Trader {
       let budget1 = plan.budget1;
       if (plan.wrap > 0n) {
         const weth = info.ethFor === 0 ? info.token0 : info.token1;
-        progress(`${formatAmount(plan.wrap, 18)} ${chainInfo(chainId)?.gasSymbol ?? 'ETH'} in ${weth.symbol} umwandeln …`);
+        progress(wrapText(chainId, plan.wrap, weth.symbol));
         await this.send(chainId, weth.address, weth9.encodeFunctionData('deposit'), plan.wrap);
       }
       if (plan.swap) {
@@ -2522,9 +2522,8 @@ export class Trader {
   async wrapNative(chainId: string, amount: bigint, progress: Progress): Promise<string> {
     const weth = await this.wrappedGas(chainId);
     if (!weth) throw new TradeError(`Auf ${chainLabel(chainId)} kennt die App den verpackten Gas-Coin nicht.`);
-    const gasSymbol = chainInfo(chainId)?.gasSymbol ?? 'ETH';
     return this.wallet.requireEngine().sendLock(chainId).run(async () => {
-      progress(`${formatAmount(amount, 18)} ${gasSymbol} in ${weth.symbol} umwandeln …`);
+      progress(wrapText(chainId, amount, weth.symbol));
       return this.send(chainId, weth.address, weth9.encodeFunctionData('deposit'), amount);
     });
   }
@@ -2687,6 +2686,13 @@ function fablesDeposited(logs: readonly { address: string; topics: readonly stri
   }
   return [];
 }
+
+/** What goes into a new position, and what that is worth where both tokens have a price. */
+export const depositLine = ([amount0, amount1]: readonly [bigint, bigint], [t0, t1]: readonly [TokenRef, TokenRef], usd: number | undefined): string =>
+  `Einsatz: ${formatAmount(amount0, t0.decimals)} ${t0.symbol} + ${formatAmount(amount1, t1.decimals)} ${t1.symbol}${usd === undefined ? '' : ` (≈ ${money(usd)})`}`;
+
+/** Said while the coin of a chain is wrapped: BNB on BNB Chain, not ETH. */
+export const wrapText = (chainId: string, amount: bigint, wrapped: string): string => `${formatAmount(amount, 18)} ${chainInfo(chainId)?.gasSymbol ?? 'ETH'} in ${wrapped} umwandeln …`;
 
 /** What the new position earns: in the gauge or farm, or not staked. */
 function stakeLine(info: PoolInfo, stake: boolean, positionReward?: string): string {

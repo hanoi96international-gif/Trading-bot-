@@ -15,7 +15,7 @@ run() {
 }
 run src/screener.ts screener.test.ts,solana-tokens.test.ts,stock-market.test.ts,pool-auswahl.test.ts kurs-geld.json
 run src/market-price.ts screener.test.ts kurs-geld-markt.json
-run src/pool-numbers.ts pool-factories.test.ts,screener.test.ts,pool-auswahl.test.ts,pool-directory.test.ts geld-markt.json
+run src/pool-numbers.ts pool-factories.test.ts,pool-lookup.test.ts,screener.test.ts,pool-auswahl.test.ts,pool-directory.test.ts geld-markt.json
 run src/pool-sources.ts pool-sources.test.ts zwillinge.json
 run src/pool-factories.ts pool-factories.test.ts,pool-lookup.test.ts geld-fabriken.json
 run src/app/pool-lookup.ts pool-factories.test.ts,pool-lookup.test.ts geld-suche.json
@@ -24,4 +24,7 @@ run scripts/pool-scan/lesen.ts pool-auswahl.test.ts,screener.test.ts verlassen-l
 run scripts/solana-verzeichnis.ts solana-verzeichnis.test.ts verlassen-solana.json
 run src/app/solana-positions.ts solana-positions.test.ts kurs-solana.json
 run src/app/solana-wallet.ts solana-tokens.test.ts,solana-wallet.test.ts kurs-solana-wallet.json
+run src/app/bridge.ts currency.test.ts geld-bruecke.json
+run src/app/trader.ts currency.test.ts geld-anlegen.json
+run src/app/swap-ways-ui.ts swap-list.test.ts tausch-fenster.json
 echo "Ende"

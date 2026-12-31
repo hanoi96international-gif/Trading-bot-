@@ -23,5 +23,15 @@
   "Kurs null zählt",
   "if (first > 0n && !slots.has(address))",
   "if (!slots.has(address))"
+ ],
+ [
+  "Schweigt DexScreener bei einem Paket, hat die ganze Chain keine Kurse",
+  "    if (!Array.isArray(raw)) return silent(part.length);\n",
+  ""
+ ],
+ [
+  "… und niemand erfährt davon",
+  "return silent(part.length);",
+  "return;"
  ]
 ]

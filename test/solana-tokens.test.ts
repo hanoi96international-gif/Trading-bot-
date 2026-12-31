@@ -56,6 +56,9 @@ test('ein Kurs von DexScreener kommt nicht aus einem Pool, der fast nur den Toke
   const both = pool('46.88', { base: 100, quote: 4_700, usd: 9_388 });
   assert.deepEqual([...parseScreenerPrices([alone, both])], [[MINT, 46.88]]);
   assert.deepEqual([...parseScreenerPrices([alone, null])], []);
+  // of two that count the one with more behind it, whichever comes first
+  const less = pool('46.1', { base: 80, quote: 3_600, usd: 7_288 });
+  for (const answer of [[both, less], [less, both]]) assert.deepEqual([...parseScreenerPrices(answer)], [[MINT, 46.88]]);
 });
 
 test('Jupiter fällt aus: Wer einen frischen Kurs will, bekommt den Fehler, und reißt niemanden mit, der auf dieselbe Antwort wartet', async () => {

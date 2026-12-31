@@ -1,0 +1,32 @@
+[
+ [
+  "Ein Tipp, während die App rechnet, bleibt ohne Antwort",
+  "      this.say('Einen Moment, die App rechnet noch.');\n",
+  ""
+ ],
+ [
+  "… oder nimmt die alten Zahlen",
+  "    if (this.waiting) {\n",
+  "    if (Number(this.waiting) > 1) {\n"
+ ],
+ [
+  "Zahlen gelten beliebig lang",
+  "if (Date.now() - this.shownAt > SHOWN_MS) {",
+  "if (Date.now() - this.shownAt > 1e12) {"
+ ],
+ [
+  "Ohne Wahl wird der erste Weg genommen",
+  "    if (plan.mustChoose) {\n      this.say(",
+  "    if (!plan) {\n      this.say("
+ ],
+ [
+  "Eine ältere Antwort überschreibt die neuere",
+  "        if (mine !== this.turn) return;\n        this.waiting = false;\n        this.show(plan);",
+  "        this.waiting = false;\n        this.show(plan);"
+ ],
+ [
+  "Der Grund, warum ein Weg nicht mehr geht, fehlt",
+  "        this.say(this.hooks.errorText(error));\n",
+  ""
+ ]
+]

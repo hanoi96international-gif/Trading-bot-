@@ -303,6 +303,10 @@ export function destinationNote(input: { fromChain: string; toChain: string; rec
   return { text: `Geht an deine Wallet ${shortDestination(own)} (dieselbe Adresse auf allen EVM-Chains).`, warn: false };
 }
 
+/** One of the fees of an offer, in its token and in money. */
+export const feeLine = ({ label, amount, symbol, usd }: BridgeQuote['fees'][number]): string =>
+  `${label}: ${Number(amount).toLocaleString('de-DE', { maximumSignificantDigits: 4 })} ${symbol}${usd === undefined ? '' : ` (${money(usd)})`}`;
+
 /** What the bridge will do, in the lines before the confirmation. */
 export function describe(quote: BridgeQuote, otherRecipient: boolean, gasText: string): { lines: string[]; warnings: string[] } {
   const { tokenIn, tokenOut } = quote;

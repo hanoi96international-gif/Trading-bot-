@@ -1,0 +1,17 @@
+[
+ [
+  "Die Bridge schreibt Beträge in Dollar",
+  "` (≈ ${money(value)})`",
+  "` (≈ ${value.toFixed(2)} $)`"
+ ],
+ [
+  "Relays Gebühr steht in Dollar",
+  "`Relay-Gebühr: ${money(feeUsd)}`",
+  "`Relay-Gebühr: ${feeUsd.toFixed(2)} $`"
+ ],
+ [
+  "Die einzelnen Gebühren stehen in Dollar",
+  "${usd === undefined ? '' : ` (${money(usd)})`}`",
+  "${usd === undefined ? '' : ` (${usd.toFixed(3)} $)`}`"
+ ]
+]

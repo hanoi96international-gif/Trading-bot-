@@ -209,11 +209,12 @@ async function askChain(chainId: string, name: string): Promise<void> {
   let theirs: string[] = [];
   try {
     const provider = node(chainId);
-    const market = await marketPrices(chainId, everyToken(chainId), (url) => screener.json(url));
+    let unpriced = 0;
+    const market = await marketPrices(chainId, everyToken(chainId), (url) => screener.json(url), (tokens) => void (unpriced += tokens));
     const coins = await coinsOn(chainId, provider, usdOf, market, parOf(chainId, await rates));
     const lines: string[] = [];
     const { pools } = await scanPools({ chainId, provider, coins, leastUsd: KNOWN_POOL_USD, keep: (pool) => knownWorth(pool, coins) >= KNOWN_POOL_USD, say: (text) => void lines.push(text) });
-    say(`Listen der DEXe, ${name}: ${pools.length} Pools mit mindestens ${KNOWN_POOL_USD} $ in bekannten Token; ${coins.size} Token, ${[...coins.values()].filter(({ usd }) => usd).length} mit Kurs; ${lines.join('; ')}`);
+    say(`Listen der DEXe, ${name}: ${pools.length} Pools mit mindestens ${KNOWN_POOL_USD} $ in bekannten Token; ${coins.size} Token, ${[...coins.values()].filter(({ usd }) => usd).length} mit Kurs${unpriced ? `, zu ${unpriced} schwieg DexScreener` : ''}; ${lines.join('; ')}`);
     // whose the others in them are, and what all of them are called
     const [seen, strangers] = [new Set<string>(), new Map<string, number>()];
     for (const pool of pools) {

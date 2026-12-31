@@ -3,7 +3,7 @@
 // before anything is sent, and a transfer under way is followed until it arrived.
 import { amountHint, typedAmount } from '../numbers.ts';
 import { chainInfo, chainLabel, explorerOf } from '../chains.ts';
-import { type BridgePlan, Bridge, BridgeError, QUOTE_MAX_AGE_MS, chainName, destinationNote, plainAmount } from './bridge.ts';
+import { type BridgePlan, Bridge, BridgeError, QUOTE_MAX_AGE_MS, chainName, destinationNote, feeLine, plainAmount } from './bridge.ts';
 import { type Child, append, clock, dotted, h, money, relative } from './dom.ts';
 import type { LogBuffer } from './engine.ts';
 import { icon } from './icons.ts';
@@ -599,7 +599,7 @@ export class BridgeView {
             'details',
             {},
             h('summary', {}, 'Gebühren im Einzelnen'),
-            h('ul', { class: 'plain small' }, ...quote.fees.map((fee) => h('li', {}, `${fee.label}: ${Number(fee.amount).toLocaleString('de-DE', { maximumSignificantDigits: 4 })} ${fee.symbol}${fee.usd !== undefined ? ` (${money(fee.usd)})` : ''}`))),
+            h('ul', { class: 'plain small' }, ...quote.fees.map((fee) => h('li', {}, feeLine(fee)))),
           )
         : null,
       h('p', { class: 'small muted' }, `Stand ${clock(plan.at)}. Ist das Angebot älter als ${QUOTE_MAX_AGE_MS / 1000} s, fragt die App vor dem Senden neu.`),

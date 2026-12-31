@@ -98,6 +98,9 @@ test('the price comes from the pool with money on both sides, not from the one t
   assert.equal(usdx.usd, 0.7374);
   close(usdx.liquidityUsd, 8_703, 1e-3);
   assert.equal((await market.on('56')!(GOOGLB))!.usd, 280.41);
+  // … nor are 1,949 $ of the share itself with 63 cents against them (all that "tokens/v1" names: one pool a token)
+  const lonely = marketPrices(async () => ({ status: 200, body: JSON.stringify(sided.wyfi!.slice(0, 1)) }));
+  assert.equal(await lonely.on('4663')!(WYFI), undefined);
   // without amounts in the answer nothing speaks against a pool; an answer that is none has nothing in it
   assert.equal(provenUsd({ priceUsd: '2', priceNative: '2', liquidity: { usd: 5_000 } }), 5_000);
   assert.deepEqual([provenUsd(undefined), provenUsd({ priceUsd: '2' }), provenUsd({ liquidity: null })], [0, 0, 0]);

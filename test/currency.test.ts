@@ -4,7 +4,8 @@ import { euroShown, fromShown, inShown, showEuros, shownSign } from '../src/curr
 import { compactDollars, compactUsd, dollarMoney, money, priceMoney } from '../src/app/dom.ts';
 import { reportText } from '../src/app/daily-report.ts';
 import { dollars } from '../src/pool-health.ts';
-import { describe } from '../src/app/bridge.ts';
+import { describe, feeLine } from '../src/app/bridge.ts';
+import { depositLine, wrapText } from '../src/app/trader.ts';
 import { readFileSync, readdirSync } from 'node:fs';
 
 afterEach(() => showEuros(undefined));
@@ -47,6 +48,19 @@ test('Bridge: Beträge und Gebühr in der gewählten Währung', () => {
   assert.deepEqual([lines()[0], lines()[1], lines().find((line) => line.startsWith('Relay'))], ['100 USDC auf Base (≈ 100,00 $)', '→ etwa 99 USDC auf Ethereum (≈ 99,00 $)', 'Relay-Gebühr: 1,00 $']);
   showEuros(1.25);
   assert.deepEqual([lines()[0], lines()[1], lines().find((line) => line.startsWith('Relay'))], ['100 USDC auf Base (≈ 80,00 €)', '→ etwa 99 USDC auf Ethereum (≈ 79,20 €)', 'Relay-Gebühr: 0,80 €']);
+});
+
+test('Bridge und Anlegen: jede Gebühr und der Einsatz in der gewählten Währung, Umwandeln mit dem Coin der Chain', () => {
+  const plain = (text: string) => text.replace(/\s/g, ' ');
+  const fee = { label: 'Gas', amount: '0.0243', symbol: 'USDC', usd: 0.0243 };
+  const [weth, usdc] = [{ address: '0x1', symbol: 'WETH', decimals: 18 }, { address: '0x2', symbol: 'USDC', decimals: 6 }];
+  const deposit = (usd?: number) => plain(depositLine([5n * 10n ** 16n, 100_000_000n], [weth, usdc], usd));
+  assert.deepEqual([plain(feeLine(fee)), deposit(250)], ['Gas: 0,0243 USDC (0,024 $)', 'Einsatz: 0,05 WETH + 100 USDC (≈ 250,00 $)']);
+  showEuros(1.25);
+  assert.deepEqual([plain(feeLine(fee)), deposit(250)], ['Gas: 0,0243 USDC (0,019 €)', 'Einsatz: 0,05 WETH + 100 USDC (≈ 200,00 €)']);
+  // what nobody has a price for stays without one
+  assert.deepEqual([plain(feeLine({ ...fee, usd: undefined })), deposit()], ['Gas: 0,0243 USDC', 'Einsatz: 0,05 WETH + 100 USDC']);
+  assert.deepEqual([wrapText('56', 10n ** 17n, 'WBNB'), wrapText('8453', 10n ** 17n, 'WETH')].map(plain), ['0,1 BNB in WBNB umwandeln …', '0,1 ETH in WETH umwandeln …']);
 });
 
 test('Geld schreibt nur money und seine Verwandten, sonst bliebe es bei Euro in Dollar stehen', () => {

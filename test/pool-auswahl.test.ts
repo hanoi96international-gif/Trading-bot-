@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AbiCoder } from 'ethers';
 import { AGAINST_COIN, AGAINST_FUND, AGAINST_LISTED, type Candidate, MOST_OF_KNOWN, TURNS, Tally, amountsIn, countedNumbers, demandsOf, isAlive, isBlank, isForsaken, isHollow, isIdle, isTurnOf, largeEnough, marketOf, parOf, plainName, rateIn, unfitBecause } from '../scripts/pool-scan/auswahl.ts';
-import { type Coin, type ScannedPool, coinsOn, knownWorth, slotsOn } from '../scripts/pool-scan/lesen.ts';
+import { type Coin, type ScannedPool, coinsOn, knownWorth, marketPrices, slotsOn } from '../scripts/pool-scan/lesen.ts';
 import { BROKEN_DOLLARS, CURRENCY_TOKENS } from '../src/currency-data.ts';
 import { dexContracts } from '../src/dexes.ts';
 import { everyToken } from '../src/pool-factories.ts';
@@ -265,8 +265,26 @@ test('a pool everybody left stands anywhere: far from the market and nobody trad
   assert.deepEqual([isForsaken(undefined, [22, 1], 0), isForsaken(100, [undefined, 1], 0), isForsaken(100, [22, undefined], 0)], [false, false, false]);
 });
 
+test('the first price of a token is one with money on both sides of its pool, or none', async () => {
+  // DexScreener on 31.12.2026: a share at 7.41 $ in a pool of 1,949 $ with 63 cents against it, a coin at 0.985 $ against 8 cents
+  const sided = JSON.parse(readFileSync(new URL('./fixtures/dexscreener-einseitig.json', import.meta.url), 'utf8')) as Record<'wyfi' | 'usdx' | 'googlb', unknown[]>;
+  const [wyfi, usdx, googlb] = ['0x9e7abd3c9139d14e4c86dce0e455aab7a0c2fb3e', '0x69633de1d26d6fbe7cf47b96bc12c410d50618d8', '0x3f53de71c126bdabae20f9cd64848d317f6c3238'];
+  const named = async (chainId: string, token: string, pools: unknown[]) => [...(await marketPrices(chainId, [token], async () => pools))];
+  assert.deepEqual(await named('4663', wyfi, sided.wyfi.slice(0, 1)), []);
+  assert.deepEqual(await named('56', usdx, sided.usdx.slice(1, 2)), []);
+  assert.deepEqual(await named('56', googlb, sided.googlb), [[googlb, 280.41]]);
+  // a chain DexScreener does not know is not asked for
+  assert.deepEqual(await named('196', googlb, sided.googlb), []);
+  // one part of 30 without an answer, or with one that is none, leaves the prices of the others and is counted
+  const many = [googlb, ...Array.from({ length: 61 }, (_, i) => `0x${String(i + 1).padStart(40, '0')}`)];
+  let mute = 0;
+  const some = await marketPrices('56', many, async (url) => (url.includes(googlb) ? sided.googlb : url.includes(many[40]!) ? Promise.reject(new Error('HTTP 429')) : { error: 'busy' }), (tokens) => void (mute += tokens));
+  assert.deepEqual([[...some], mute], [[[googlb, 280.41]], 32]);
+});
+
 test('where the price of each pool stands: slot0, the globalState of Algebra, the reader of Uniswap V4', async () => {
   const [v3, algebra, silent, v4] = [`0x${'11'.repeat(20)}`, `0x${'22'.repeat(20)}`, `0x${'33'.repeat(20)}`, `0x${'44'.repeat(32)}`];
+  const refusing = `0x${'55'.repeat(20)}`;
   const view = dexContracts('uniswap-v4', '8453')!.stateView!.toLowerCase();
   const coder = AbiCoder.defaultAbiCoder();
   const words = (...values: bigint[]) => coder.encode(values.map(() => 'uint256'), values);
@@ -280,11 +298,13 @@ test('where the price of each pool stands: slot0, the globalState of Algebra, th
         if (at === `${v3} 0x3850c7bd`) return [true, words(7n, 1n, 2n)];
         if (at === `${algebra} 0xe76c01e4`) return [true, words(8n, 1n)];
         if (at === `${view} 0xc815641c` && asked.slice(10) === v4.slice(2)) return [true, words(9n, 0n)];
+        // (a refusal with its reason is long enough for a price)
+        if (to.toLowerCase() === refusing) return [false, `0x08c379a0${coder.encode(['string'], ['paused']).slice(2)}`];
         return [false, '0x'];
       })]);
     },
   };
-  assert.deepEqual([...(await slotsOn('8453', provider as never, [v3, algebra, silent, v4]))].sort(), [[v3, 7n], [algebra, 8n], [v4, 9n]].sort());
+  assert.deepEqual([...(await slotsOn('8453', provider as never, [v3, algebra, silent, refusing, v4]))].sort(), [[v3, 7n], [algebra, 8n], [v4, 9n]].sort());
   assert.equal(sent, 1, 'alle auf einmal gefragt');
   // (Mantle has no Uniswap V4: such an id cannot be asked for there)
   assert.equal((await slotsOn('5000', provider as never, [v4])).size, 0);

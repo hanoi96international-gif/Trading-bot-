@@ -1,0 +1,12 @@
+[
+ [
+  "Beim Anlegen steht der Einsatz in Dollar",
+  "(≈ ${money(usd)})`}`",
+  "(≈ ${usd.toFixed(2)} $)`}`"
+ ],
+ [
+  "Umwandeln nennt auf jeder Chain ETH",
+  "${formatAmount(amount, 18)} ${chainInfo(chainId)?.gasSymbol ?? 'ETH'} in ${wrapped}",
+  "${formatAmount(amount, 18)} ETH in ${wrapped}"
+ ]
+]
