@@ -9,9 +9,9 @@
   einen Raspberry Pi oder einen PC ohne Energiesparmodus. GitHub Actions eignet sich nicht,
   geplante Läufe starten dort oft Stunden zu spät.
 - **Node.js 20.12 oder neuer** (am besten die aktuelle LTS-Version von [nodejs.org](https://nodejs.org)).
-- Eine Position auf **aero.xyz**. Alte Positionen von Aerodrome oder Velodrome laufen über die alten
-  Verträge und müssen zuerst auf aero.xyz migriert werden. Für die findet der Bot sonst nichts.
-  (Das gilt auch für die App.)
+- Eine Position auf **aero.xyz** oder einem der anderen DEXe unter `DEX`. Alte Positionen von Aerodrome oder Velodrome
+  laufen über die alten Verträge: Für sie steht unter `DEX` ab 2.3.3 `aerodrome`, `aerodrome-2`, `aerodrome-3` oder `velodrome`
+  (welche, sagt der Vertrag des NFT, siehe [DEXe und Chains](dexe.md)). Rewards zahlen sie nicht mehr, nur Handelsgebühren.
 
 ## Einrichten in 6 Schritten
 
@@ -88,7 +88,7 @@ Rebalance offen ist.
 | `MAX_REBALANCES_PRO_TAG` | `6` | höchstens so viele Rebalances in 24 Stunden (`0` = kein Limit) |
 | `MAX_GASPREIS_GWEI` | je Chain wie in der App | bei höherer Base-Fee wartet der Bot (`0` = egal). Ohne Eintrag ab 1.11.0 die Grenze der App für die Chain: 1 gwei auf Base und den anderen Aero-Chains, 5 auf Ethereum, 3 auf BNB Chain, 25 auf Avalanche, 500 auf Polygon (vorher überall 1) |
 | `STAKEN` | `auto` | `auto` = wie die alte Position, `ja` = immer staken, `nein` = nie (bei Uniswap ohne Wirkung; bei PancakeSwap auf BNB Chain ab 1.31.0: in die CAKE-Farm) |
-| `DEX` | `aero` | `aero`, `uniswap-v3`, `uniswap-v4`, `pancake-v3`, `sushi-v3`, `quickswap-v3`, `camelot-v3`, `pharaoh-v3`, `blackhole-clmm`, `thena-integral`, `fables`, `nest-cl`, `kittenswap`, `hybra`, `supernova-cl`, `alandale`, `up`, `ramses-v3`, `project-x`, `hyperswap-v3`, `fluxion` oder `community-v3`; dann nimmt der Bot die Verträge der Chain aus `src/dexes.ts` (Uniswap V3 und V4: Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain, Ink, X Layer, HyperEVM, Arc; PancakeSwap: Base, Ethereum, Arbitrum, BNB Chain, dort mit der CAKE-Farm des MasterChefs, und Robinhood Chain; SushiSwap: Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Robinhood Chain; CommunityV3 und Supernova: Ethereum; QuickSwap: Polygon; Camelot: Arbitrum; Pharaoh: Avalanche; Blackhole: Avalanche; Thena: BNB Chain; up., Fables und Alandale: Robinhood Chain; Ramses: Robinhood Chain und HyperEVM; Fluxion: Mantle; Nest, KittenSwap, Hybra, Project X und HyperSwap: HyperEVM). Bei `uniswap-v4` braucht der Bot `POSITION_ID` (V4-Positionen lassen sich nicht über die Wallet finden), bei `fables` die Nummer der Range (dezimal oder `0x…`) |
+| `DEX` | `aero` | `aero`, `uniswap-v3`, `uniswap-v4`, `pancake-v3`, `sushi-v3`, `quickswap-v3`, `camelot-v3`, `pharaoh-v3`, `blackhole-clmm`, `thena-integral`, `fables`, `nest-cl`, `kittenswap`, `hybra`, `supernova-cl`, `alandale`, `up`, `ramses-v3`, `project-x`, `hyperswap-v3`, `fluxion`, `community-v3`, `agni`, `aerodrome`, `aerodrome-2`, `aerodrome-3` oder `velodrome`; dann nimmt der Bot die Verträge der Chain aus `src/dexes.ts` (Uniswap V3 und V4: Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Avalanche, Robinhood Chain, Unichain, Ink, X Layer, HyperEVM, Arc; PancakeSwap: Base, Ethereum, Arbitrum, BNB Chain, dort mit der CAKE-Farm des MasterChefs, und Robinhood Chain; SushiSwap: Base, Ethereum, Arbitrum, OP Mainnet, BNB Chain, Polygon, Robinhood Chain; CommunityV3 und Supernova: Ethereum; QuickSwap: Polygon; Camelot: Arbitrum; Pharaoh: Avalanche; Blackhole: Avalanche; Thena: BNB Chain; up., Fables und Alandale: Robinhood Chain; Ramses: Robinhood Chain und HyperEVM; Fluxion und Agni: Mantle; Aerodrome (alt): Base; Velodrome (alt): OP Mainnet, Ink, Unichain; Nest, KittenSwap, Hybra, Project X und HyperSwap: HyperEVM). Bei `uniswap-v4` braucht der Bot `POSITION_ID` (V4-Positionen lassen sich nicht über die Wallet finden), bei `fables` die Nummer der Range (dezimal oder `0x…`) |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | leer | Telegram-Nachrichten |
 | `ZUSTAND_DATEI` | `zustand.json` | hier merkt sich der Bot, woran er gerade arbeitet |
 | `SWAP_PRIORITY_FEE_GWEI` | `0` | Priority-Fee für Swaps; `0` bedeutet 1 wei (siehe unten) |

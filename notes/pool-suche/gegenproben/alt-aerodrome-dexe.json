@@ -1,0 +1,7 @@
+[
+["Staken an", "    url: 'https://velodrome.finance',\n    gauges: false,", "    url: 'https://velodrome.finance',\n    gauges: true,"],
+["zweite Generation eigener DEX", "    id: 'aerodrome-2',\n    name: 'Aerodrome (alt)',\n    partOf: 'aerodrome',", "    id: 'aerodrome-2',\n    name: 'Aerodrome (alt)',"],
+["nach der Gebühr statt nach dem Tick-Abstand", "    firstSlipstream(id) ||\n", ""],
+["Velodrome vergessen", "new Set<DexId>(['aerodrome', 'aerodrome-2', 'aerodrome-3', 'velodrome'])", "new Set<DexId>(['aerodrome', 'aerodrome-2', 'aerodrome-3'])"],
+["alle DEXe einzeln gezeigt", "DEX_IDS.filter((id) => shownDex(id) === id)", "DEX_IDS"]
+]

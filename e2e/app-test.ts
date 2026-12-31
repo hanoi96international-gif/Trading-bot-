@@ -2441,10 +2441,12 @@ await page.locator('.wallet-card .quick-actions').getByRole('button', { name: 'B
 {
   const sites = page.locator('.dialog', { has: page.locator('button.browser-site') });
   await sites.waitFor();
-  assert.equal(await sites.locator('button.browser-site').count(), 23, 'einundzwanzig DEX-Seiten (mit Fluxion, Project X, HyperSwap, Fables, Nest, KittenSwap, Hybra, Supernova, Alandale und CommunityV3), DefiLlama und LlamaSwap');
-  for (const name of ['Aero', 'Uniswap', 'PancakeSwap', 'Pharaoh', 'Blackhole', 'Thena', 'Up', 'Fluxion', 'Project X', 'HyperSwap', 'Fables', 'Nest', 'KittenSwap', 'Hybra', 'Supernova', 'Alandale', 'CommunityV3', 'LlamaSwap']) {
+  assert.equal(await sites.locator('button.browser-site').count(), 22, 'zwanzig DEX-Seiten (mit Fluxion, Project X, HyperSwap, Fables, Nest, KittenSwap, Hybra, Supernova und Alandale), DefiLlama und LlamaSwap');
+  for (const name of ['Aero', 'Uniswap', 'PancakeSwap', 'Pharaoh', 'Blackhole', 'Thena', 'Up', 'Fluxion', 'Project X', 'HyperSwap', 'Fables', 'Nest', 'KittenSwap', 'Hybra', 'Supernova', 'Alandale', 'LlamaSwap']) {
     assert.equal(await sites.getByRole('button', { name: `${name} öffnen`, exact: true }).count(), 1, name);
   }
+  // the list says „Auf diesen Seiten ist die Wallet verbunden“: not the pages that have to ask for it first
+  for (const name of ['CommunityV3', 'Agni', 'Aerodrome', 'Velodrome']) assert.equal(await sites.getByRole('button', { name }).count(), 0, name);
   await shot('5a-browser');
   await sites.getByLabel('Adresse').fill('app.uniswap.org/positions');
   await sites.getByRole('button', { name: 'Öffnen', exact: true }).click();
@@ -2455,19 +2457,25 @@ await page.locator('.wallet-card .quick-actions').getByRole('button', { name: 'B
   await sites.getByLabel('Adresse').press('Enter');
   await until('fremde Seite im eigenen Browser', async () => (await page.evaluate(() => (window as any).__browser)) === 'https://example.org/', 10);
   assert.deepEqual(await page.evaluate(() => (window as any).__browserConfig.hosts), [], 'ohne Wallet');
+  // … so do the pages of the first Aerodrome, which thieves had twice
+  await page.locator('.wallet-card .quick-actions').getByRole('button', { name: 'Browser' }).click();
+  await sites.getByLabel('Adresse').fill('aerodrome.finance');
+  await sites.getByLabel('Adresse').press('Enter');
+  await until('aerodrome.finance im eigenen Browser', async () => (await page.evaluate(() => (window as any).__browser)) === 'https://aerodrome.finance/', 10);
+  assert.deepEqual(await page.evaluate(() => (window as any).__browserConfig.hosts), [], 'auch dort ohne Wallet');
 }
 ok('Übersicht: Knopf „Browser“ statt „aero.xyz“ mit allen Seiten mit Wallet (DEXe, DefiLlama, LlamaSwap) und Adressfeld; andere Seiten im selben Browser, ohne Wallet');
 // the Aero card is in the tab DEXe (Aero picked)
 await gotoTab('DEXe');
 // the DEXes as tiles with their logos, Aero picked; positions of a DEX counted on its tile
-assert.equal(await page.locator('.dex-grid .dex-tile').count(), 25, 'alle DEXe als Kacheln (mit Ramses V3, Fluxion, Project X, HyperSwap, Fables, Nest, KittenSwap, Hybra, Supernova, Alandale, CommunityV3, Orca, Raydium und Meteora)');
+assert.equal(await page.locator('.dex-grid .dex-tile').count(), 28, 'alle DEXe als Kacheln (mit Ramses V3, Fluxion, Project X, HyperSwap, Fables, Nest, KittenSwap, Hybra, Supernova, Alandale, CommunityV3, Agni, Aerodrome (alt), Velodrome (alt), Orca, Raydium und Meteora), das alte Aerodrome einmal');
 assert.equal(await page.locator('.dex-tile.active').getAttribute('aria-label'), 'Aero');
 assert.ok(Number(await page.locator('.dex-tile.active .dex-tile-count').innerText()) >= 1, 'Zahl der Aero-Positionen');
 // every tile's logo is built in (before, up., Ramses, Fluxion, Project X, HyperSwap, Fables, Orca and Raydium came
 // over the network and stayed grey when that failed)
 {
   const logos = await page.locator('.dex-grid .dex-tile img').evaluateAll((images) => images.map((image) => [image.closest('.dex-tile')?.getAttribute('aria-label'), (image as HTMLImageElement).src.slice(0, 5)]));
-  assert.equal(logos.length, 25, `ein Logo je Kachel (${JSON.stringify(logos)})`);
+  assert.equal(logos.length, 28, `ein Logo je Kachel (${JSON.stringify(logos)})`);
   assert.deepEqual(logos.filter(([, src]) => src !== 'data:'), [], 'alle DEX-Logos eingebaut');
 }
 await shot('22-dexe');
@@ -2835,7 +2843,7 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
     assert.ok(swiped > 0, `die Gruppen lassen sich seitlich schieben (${swiped} px)`);
     await finder.locator('details.finder-help summary').click();
     const help = (await finder.locator('details.finder-help').innerText()).replace(/[\u00a0\u202f]/g, ' ');
-    assert.ok(['Up', 'Fluxion', 'Project X', 'CommunityV3', 'Alandale', 'Orca, Raydium, Meteora'].every((dex) => help.includes(dex)), 'die Hilfe nennt jeden DEX des Bots');
+    assert.ok(['Up', 'Fluxion', 'Project X', 'CommunityV3', 'Agni', 'Aerodrome (alt)', 'Velodrome (alt)', 'Alandale', 'Orca, Raydium, Meteora'].every((dex) => help.split(dex).length === 2), 'die Hilfe nennt jeden DEX des Bots');
     await mark();
     await page.waitForTimeout(800);
     await redraw();
@@ -3496,8 +3504,11 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   assert.equal(((await page.evaluate(() => (window as any).__confirms)) as { title: string; lines: string[] }[]).slice(-1)[0]!.title, 'Wallet für diese Seite?');
   // a name that only looks like a known one is said so; „nein“ lets nothing in
   await page.evaluate(() => ((window as any).__confirmAnswer = false));
+  const warned = async () => ((await page.evaluate(() => (window as any).__confirms)) as { warning?: string }[]).slice(-1)[0]!.warning ?? '';
   await inBrowser('allow', 'https://app.unlswap.org/');
-  await until('Warnung vor ähnlichem Namen', async () => /fast aus wie uniswap\.org/.test(((await page.evaluate(() => (window as any).__confirms)) as { warning?: string }[]).slice(-1)[0]!.warning ?? ''), 10);
+  await until('Warnung vor ähnlichem Namen', async () => /fast aus wie uniswap\.org/.test(await warned()), 10);
+  await inBrowser('allow', 'https://aerodrome.finance/');
+  await until('Warnung: Die Seite war in fremden Händen', async () => /aerodrome\.finance war schon zweimal in den Händen von Betrügern/.test(await warned()), 10);
   await page.evaluate(() => ((window as any).__confirmAnswer = true));
   assert.deepEqual((await told()).hosts, ['dapp.example.org']);
   await inBrowser('star', `${DAPP}/swap`, 'Meine DApp');
@@ -4613,6 +4624,21 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
     assert.ok((await text()).includes(part), `Alandale-Karte nennt „${part}“`);
   }
   await shot('23i-dexe-alandale');
+  // Agni on Mantle (2.3.3), and the first Aerodrome and Velodrome: their pools go on, their gauges pay nothing any more
+  await page.locator('.dex-picker').getByRole('button', { name: 'Agni', exact: true }).click();
+  await until('Agni', async () => (await text()).includes('agni.finance'), 10);
+  for (const part of ['Mantle', 'Kopie von PancakeSwap V3', '32 bis 34 %', 'fragt dich der Browser der App erst']) assert.ok((await text()).includes(part), `Agni-Karte nennt „${part}“`);
+  await shot('23j-dexe-agni');
+  for (const [name, host, chains, picture] of [['Aerodrome (alt)', 'aerodrome.finance', ['Base'], '23k-dexe-aerodrome-alt'], ['Velodrome (alt)', 'velodrome.finance', ['OP Mainnet', 'Ink', 'Unichain'], '23l-dexe-velodrome-alt']] as const) {
+    await page.locator('.dex-picker').getByRole('button', { name, exact: true }).click();
+    await until(name, async () => (await page.locator('.dex-detail').innerText()).includes(host), 10);
+    const card = (await text()).replace(/[\u00a0\u202f]/g, ' ');
+    for (const part of ['Keine AERO-Rewards mehr', 'Alle Gebühren an die Liquidität', 'seit dem 22.10.2026 nichts', 'zweimal in den Händen von Betrügern', `Vorhandene ${name}-Position hinzufügen`, 'verdient da nichts mehr', ...chains]) {
+      assert.ok(card.includes(part), `${name}: „${part}“`);
+    }
+    assert.equal(card.includes('gestakte'), false, 'nichts zu staken');
+    await shot(picture);
+  }
   // Algebra DEXes (one pool per pair, dynamic fee)
   await page.locator('.dex-picker').getByRole('button', { name: 'Camelot V3' }).click();
   await until('Camelot', async () => (await text()).includes('app.camelot.exchange') && (await text()).includes('Algebra'), 10);
@@ -4622,7 +4648,7 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   await shot('23c-dexe-quickswap');
   await page.locator('.dex-picker').getByRole('button', { name: 'Uniswap V3' }).click();
   await until('Uniswap', async () => (await text()).includes('app.uniswap.org') && !(await text()).includes('Pools ohne Hook'), 10);
-  ok('Reiter DEXe: Uniswap V3 und V4, Fables, PancakeSwap V3 (mit CAKE-Farm), SushiSwap V3, QuickSwap V3 und Camelot V3 zur Auswahl');
+  ok('Reiter DEXe: Uniswap V3 und V4, Fables, PancakeSwap V3 (mit CAKE-Farm), SushiSwap V3, Agni, das alte Aerodrome und Velodrome, QuickSwap V3 und Camelot V3 zur Auswahl');
 }
 
 // ================================================================== bridge with Relay (played)

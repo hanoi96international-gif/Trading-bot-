@@ -48,8 +48,8 @@ gerundet.
 ## Positionen auf aero.xyz anlegen (Browser der App)
 
 Auf der Übersicht auf **Browser** tippen (ab 1.16.0; die Liste nennt alle Seiten, die die Wallet
-der App bekommen: die Seiten aller DEXe, DefiLlama und LlamaSwap, dazu ein Feld für jede andere Adresse, die dann im
-normalen Browser des Handys aufgeht) oder unter „Finden“ → „DEXe“ (Aero ausgewählt) bei aero.xyz auf „Öffnen“. Im Browser
+der App von selbst bekommen: die Seiten der DEXe, DefiLlama und LlamaSwap, dazu ein Feld für jede andere Adresse; dort fragt
+dich der Browser erst, ob die Seite die Wallet benutzen darf, siehe [Wallet](wallet.md)) oder unter „Finden“ → „DEXe“ (Aero ausgewählt) bei aero.xyz auf „Öffnen“. Im Browser
 der App wechselt das Menü ☰ zwischen diesen Seiten. Es öffnet sich aero.xyz in einem Browser innerhalb
 der App, und die Wallet der App ist dort die Wallet: Auf aero.xyz „Connect“ bzw. „Verbinden“ wählen und
 **Conan Money** (bis 1.4.0 „Aero-Bot“, oder „Browser Wallet“) nehmen. Dann geht dort alles wie mit MetaMask, auf jeder Chain, die
@@ -75,8 +75,9 @@ aero.xyz anbietet: Netzwerk wechseln, tauschen, Position anlegen, staken.
   „Automatisch“ schaltet die App den Bot im Hintergrund gleich mit ein. Ab dann läuft alles von selbst.
 - Bot und Browser senden über dieselbe Wallet nacheinander, nie gleichzeitig, damit sich ihre
   Transaktionen nicht in die Quere kommen.
-- Der Browser öffnet nur die Seiten aus der Liste (die DEXe, DefiLlama und LlamaSwap). Links zu anderen Seiten
-  (X, Discord, Docs) öffnen sich im normalen Browser des Handys, und andere Seiten bekommen die Wallet nie.
+- Von selbst bekommen die Wallet nur die Seiten aus der Liste (die DEXe, DefiLlama und LlamaSwap). Ab 2.0.0 öffnet der Browser auch
+  jede andere `https`-Seite; dort fragt er dich erst, bevor sie die Wallet sieht. So ist es auch bei communityv3.org, agni.finance,
+  aerodrome.finance und velodrome.finance (warum, steht unter [DEXe und Chains](dexe.md)).
 
 ## Mit Seiten verbinden: WalletConnect (ab 1.25.0)
 

@@ -45,7 +45,13 @@
 // the voters, LUTE is paid for the whole wallet by a GaugeRewarder against the signature of Alandale's server
 // (src/nest.ts); no quoter on the chain (December 2026). CommunityV3 (Ethereum, since September 2026) is Uniswap V3 as it
 // is: compared byte by byte with Uniswap's own contracts on 31.12.2026, the only difference is the address of the factory,
-// whose owner is the zero address, so nobody can turn on a share for the protocol or add fee tiers.
+// whose owner is the zero address, so nobody can turn on a share for the protocol or add fee tiers. Agni (Mantle) is
+// PancakeSwap V3's code without a MasterChef. The first Aerodrome (Base: three factories, each with its own position
+// manager, router and quoter) and Velodrome (OP Mainnet, Ink, Unichain) became aero.xyz in autumn 2026: their pools go on,
+// their gauges have paid nothing since 22.10.2026, and with that no pool holds back a part of the fees any more. The
+// contracts of both were found from the Mint and Swap events of their pools and the nonces of their deployers and checked on
+// the chain (31.12.2026: each reports its factory); the four position managers and the four routers of Aerodrome and
+// Velodrome differ in the addresses built into them only.
 import { AERO_METAQUOTER, AERO_POSITION_MANAGER, AERO_SWAP_ROUTER } from './config.ts';
 import { AERO_CHAINS } from './chains.ts';
 import { SWAP_QUOTER_ADDRESS } from './swap-quoter.ts';
@@ -72,6 +78,11 @@ export type DexId =
   | 'supernova-cl'
   | 'alandale'
   | 'community-v3'
+  | 'agni'
+  | 'aerodrome'
+  | 'aerodrome-2'
+  | 'aerodrome-3'
+  | 'velodrome'
   | 'fables';
 
 export const DEX_IDS: readonly DexId[] = [
@@ -96,6 +107,11 @@ export const DEX_IDS: readonly DexId[] = [
   'supernova-cl',
   'alandale',
   'community-v3',
+  'agni',
+  'aerodrome',
+  'aerodrome-2',
+  'aerodrome-3',
+  'velodrome',
   'fables',
 ];
 
@@ -104,9 +120,6 @@ export const DEX_IDS: readonly DexId[] = [
  * src/uniswap-v4.ts) and Fables (V4 pools whose hook keeps the positions, src/fables.ts).
  */
 export const BOT_DEX_IDS: readonly DexId[] = DEX_IDS;
-
-/** The DEXes besides Aero (tab "DEXe" of the app). */
-export const OTHER_DEX_IDS: readonly DexId[] = DEX_IDS.filter((id) => id !== 'aero');
 
 export interface DexContracts {
   positionManager: string;
@@ -139,6 +152,12 @@ export const PERMIT2 = '0x000000000022D473030F116dDEE9F6B43aC78BA3';
 export interface DexInfo {
   id: DexId;
   name: string;
+  /**
+   * One DEX may have several sets of contracts on a chain (the first Aerodrome made a new factory twice). Each has an id of
+   * its own, for a position's number and a pool's tick spacing only mean something at one of them; the app shows them as
+   * one: the DEX this one belongs to.
+   */
+  partOf?: DexId;
   /** Web app of the DEX: opened in the built-in browser (its wallet works there). */
   url: string;
   /**
@@ -215,6 +234,13 @@ function pancake(chainId: string): DexContracts {
   const { masterChef, cake } = PANCAKE_MASTERCHEFS[chainId]!;
   return { ...PANCAKE_V3, masterChef, rewardToken: cake };
 }
+
+/** The first Velodrome on the chains it came to after OP Mainnet: the same addresses on each. */
+const VELODROME_NEXT: DexContracts = {
+  positionManager: '0x991d5546C4B442B4c5fdc4c8B8b8d131DEB24702',
+  swapRouter: '0x63951637d667f23D5251DEdc0f9123D22d8595be',
+  quoter: '0x3FA596fAC2D6f7d16E01984897Ac04200Cb9cA05',
+};
 
 /** SushiSwap V3: QuoterV2 has the same address on most chains. */
 const SUSHI_QUOTER = '0xb1E835Dc2785b52265711e17fCCb0fd018226a6e';
@@ -517,6 +543,82 @@ export const DEXES: Record<DexId, DexInfo> = {
       },
     },
   },
+  // Agni Finance (agni.finance, Mantle): PancakeSwap V3's code with the first SwapRouter and QuoterV2 (WMNT() instead of
+  // WETH9()), fee tiers 0.01/0.05/0.25/1 %, no MasterChef; factory 0x2578…2035, position manager "Agni Positions NFT-V1"
+  // (checked 31.12.2026: all three report the factory, 327,896 positions)
+  agni: {
+    id: 'agni',
+    name: 'Agni',
+    url: 'https://agni.finance',
+    gauges: false,
+    chains: {
+      '5000': {
+        positionManager: '0x218bf598D1453383e2F4AA7b14fFB9BfB102D637',
+        swapRouter: '0x319B69888b0d11cEC22caA5034e25FfFBDc88421',
+        quoter: '0xc4aaDc921E1cdb66c5300Bc158a313292923C0cb',
+      },
+    },
+  },
+  // The first Aerodrome Slipstream. Factory 0x5e7B…809A (2024)
+  aerodrome: {
+    id: 'aerodrome',
+    name: 'Aerodrome (alt)',
+    url: 'https://aerodrome.finance',
+    gauges: false,
+    chains: {
+      '8453': {
+        positionManager: '0x827922686190790b37229fd06084350E74485b72',
+        swapRouter: '0xBE6D8f0d05cC4be24d5167a3eF062215bE6D18a5',
+        quoter: '0x254cF9E1E6e233aa1AC962CB9B05b2cfeAaE15b0',
+      },
+    },
+  },
+  // Its second factory 0xaDe6…716a (since October 2025)
+  'aerodrome-2': {
+    id: 'aerodrome-2',
+    name: 'Aerodrome (alt)',
+    partOf: 'aerodrome',
+    url: 'https://aerodrome.finance',
+    gauges: false,
+    chains: {
+      '8453': {
+        positionManager: '0xa990C6a764b73BF43cee5Bb40339c3322FB9D55F',
+        swapRouter: '0xcbBb8035cAc7D4B3Ca7aBb74cF7BdF900215Ce0D',
+        quoter: '0x3d4C22254F86f64B7eC90ab8F7aeC1FBFD271c6C',
+      },
+    },
+  },
+  // Its third factory 0xf8f2…61Ef (since April 2026)
+  'aerodrome-3': {
+    id: 'aerodrome-3',
+    name: 'Aerodrome (alt)',
+    partOf: 'aerodrome',
+    url: 'https://aerodrome.finance',
+    gauges: false,
+    chains: {
+      '8453': {
+        positionManager: '0xe1f8cd9AC4e4A65F54f38a5CdAfCA44f6dD68b53',
+        swapRouter: '0x698Cb2b6dd822994581fEa6eA4Fc755d1363A92F',
+        quoter: '0x514c8B5f54112481E28028F1166Bd78501089259',
+      },
+    },
+  },
+  // The first Velodrome Slipstream: OP Mainnet factory 0xCc0b…d12F, Ink and Unichain 0x0462…a55F (the same contracts)
+  velodrome: {
+    id: 'velodrome',
+    name: 'Velodrome (alt)',
+    url: 'https://velodrome.finance',
+    gauges: false,
+    chains: {
+      '10': {
+        positionManager: '0x416b433906b1B72FA758e166e239c43d68dC6F29',
+        swapRouter: '0x0792a633F0c19c351081CF4B211F68F79bCc9676',
+        quoter: '0x89D8218ed5fF1e46d8dcd33fb0bbeE3be1621466',
+      },
+      '57073': VELODROME_NEXT,
+      '130': VELODROME_NEXT,
+    },
+  },
   'sushi-v3': {
     id: 'sushi-v3',
     name: 'SushiSwap V3',
@@ -766,10 +868,18 @@ export function hasFeePools(id: DexId | undefined): boolean {
   return id === 'thena-integral' || id === 'kittenswap';
 }
 
+const FIRST_SLIPSTREAM: ReadonlySet<DexId> = new Set<DexId>(['aerodrome', 'aerodrome-2', 'aerodrome-3', 'velodrome']);
+
+/** The first Aerodrome and Velodrome Slipstream: Aero's pools before it, whose gauges pay nothing any more. */
+export function firstSlipstream(id: DexId | undefined): boolean {
+  return id !== undefined && FIRST_SLIPSTREAM.has(id);
+}
+
 /** Pools of the DEX are keyed by tick spacing (Aero, up., Hybra, Pharaoh, Ramses, Blackhole, Supernova), not by fee tier. */
 export function keyedByTickSpacing(id: DexId | undefined): boolean {
   return (
     (id ?? 'aero') === 'aero' ||
+    firstSlipstream(id) ||
     id === 'up' ||
     id === 'hybra' ||
     id === 'pharaoh-v3' ||
@@ -797,6 +907,19 @@ export function masterChefDex(id: DexId | undefined): boolean {
 
 export function dexInfo(id: DexId | undefined): DexInfo {
   return DEXES[id ?? 'aero'] ?? DEXES.aero;
+}
+
+/** The DEX as the user sees it: for a further set of contracts the DEX it belongs to. */
+export function shownDex(id: DexId): DexId {
+  return DEXES[id].partOf ?? id;
+}
+
+/** The DEXes as the user sees them (tab "DEXe" of the app): each once, however many sets of contracts it has. */
+export const SHOWN_DEX_IDS: readonly DexId[] = DEX_IDS.filter((id) => shownDex(id) === id);
+
+/** All sets of contracts of the DEX the user sees, its first one first. */
+export function setsOf(id: DexId): DexId[] {
+  return DEX_IDS.filter((each) => shownDex(each) === shownDex(id));
 }
 
 export function isDexId(value: unknown): value is DexId {

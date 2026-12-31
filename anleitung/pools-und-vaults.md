@@ -381,8 +381,8 @@ Balancer, Camelot …):
   **„Bot-fähig“** heißt: ein Pool von Aero (Slipstream, aero.xyz), Uniswap V3, Uniswap V4 (ab 1.9.0, mit Hook ab 1.66.3),
   PancakeSwap V3 (ab 1.7.0), SushiSwap V3 (ab 1.8.0), Camelot V3 (ab 1.11.0), Pharaoh V3 (ab 1.12.0), Blackhole CLMM oder
   Thena Integral (ab 1.13.0; bei Thena ab 1.60.0 auch die Gebühren-Pools ohne Farm) auf einer Chain der App (dazu
-  die DEXe, die später kamen, siehe ihre Abschnitte; QuickSwap V3 kommt ab 1.60.0 über GeckoTerminal). Alte Aerodrome- und
-  Velodrome-Pools laufen über andere Verträge und sind nicht Bot-fähig. V4-Pools mit Hook
+  die DEXe, die später kamen, siehe ihre Abschnitte; QuickSwap V3 kommt ab 1.60.0 über GeckoTerminal; die alten Pools von
+  Aerodrome und Velodrome ab 2.3.3). V4-Pools mit Hook
   kommen aus der eigenen Liste der App mit den Zahlen von DexScreener, denn DefiLlama nennt weder die Adresse des Pools noch den
   Hook (siehe Uniswap V4).
 - **„Im Bot anlegen“** (ab 1.7.0, an jedem Bot-fähigen Pool): Die App liest den Pool und dein Guthaben der beiden

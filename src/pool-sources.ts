@@ -147,7 +147,7 @@ const SUSHI_SLUGS: Record<string, string> = {
   '1': 'ethereum', '10': 'optimism', '56': 'bsc', '137': 'polygon', '8453': 'base', '42161': 'arbitrum', '43114': 'avalanche',
 };
 
-/** The pool's own page at its DEX, where its address is known and the DEX has pages by address. */
+/** The pool's own page at its DEX, where its address is known and the DEX has pages by address (a few: at DexScreener). */
 export function dexPoolUrl(pool: Pick<FinderPool, 'bot' | 'chainId' | 'address'>): string | undefined {
   const { bot, chainId, address } = pool;
   if (!bot || !chainId || !address) return undefined;
@@ -163,6 +163,15 @@ export function dexPoolUrl(pool: Pick<FinderPool, 'bot' | 'chainId' | 'address'>
       return `https://app.aero.xyz/pools/${chainId}-${address}`;
     case 'fables':
       return chainId === '4663' ? `https://www.fables.fi/deposit/${address}` : undefined;
+    // their own pages would have to ask for the wallet first (src/app/browser-wallet.ts isWalletOrigin): the pool's numbers
+    // and chart elsewhere, and the app itself opens a position there
+    case 'community-v3':
+    case 'agni':
+    case 'aerodrome':
+    case 'aerodrome-2':
+    case 'aerodrome-3':
+    case 'velodrome':
+      return DEXSCREENER_CHAINS[chainId] ? `https://dexscreener.com/${DEXSCREENER_CHAINS[chainId]}/${address}` : undefined;
     default:
       return undefined;
   }
@@ -180,19 +189,31 @@ const KYBER_EXCHANGES: Record<string, { dex: DexId; project: string }> = {
   'sushiswap-v3': { dex: 'sushi-v3', project: 'sushiswap-v3' },
   'camelot-v3': { dex: 'camelot-v3', project: 'camelot-v3' },
   'quickswap-v3': { dex: 'quickswap-v3', project: 'quickswap-v3' },
+  // the three factories of the first Aerodrome on Base (45 of its pools compared with the chain on 31.12.2026: each of the
+  // factory its name says; the fee is the one of the moment, a tick spacing is not named)
+  aerodromecl: { dex: 'aerodrome', project: 'aerodrome-slipstream' },
+  aerodromecl2: { dex: 'aerodrome-2', project: 'aerodrome-slipstream' },
+  aerodromecl3: { dex: 'aerodrome-3', project: 'aerodrome-slipstream' },
 };
+/**
+ * Asked for in a list of their own: among the others only the 5 with the highest APR of the 157 pools of the first Aerodrome
+ * would come, and take the place of others (31.12.2026).
+ */
+const KYBER_APART: ReadonlySet<string> = new Set(['aerodromecl', 'aerodromecl2', 'aerodromecl3']);
 /** App chains KyberSwap Earn lists pools of. */
 const KYBER_CHAINS = ['1', '10', '56', '137', '8453', '42161', '43114', '4663'];
 
 /**
  * The lists read from KyberSwap at each refresh: the highest APR (three pages, the gambles), the most fees and the
- * most volume (the big pools), the steadiest and those with reward campaigns. Each answer holds at most 100 pools.
+ * most volume (the big pools), the steadiest and those with reward campaigns, and of the first Aerodrome the pools with
+ * the most fees. Each answer holds at most 100 pools.
  */
 export function kyberListUrls(): string[] {
+  const names = Object.keys(KYBER_EXCHANGES);
   const list = (params: Record<string, string>) =>
     `${KYBER_EARN_API}/explorer/pools?${new URLSearchParams({
       chainIds: KYBER_CHAINS.join(','),
-      protocol: Object.keys(KYBER_EXCHANGES).join(','),
+      protocol: names.filter((name) => !KYBER_APART.has(name)).join(','),
       limit: '100',
       interval: '24h',
       tag: '',
@@ -209,6 +230,7 @@ export function kyberListUrls(): string[] {
     list({ sortBy: 'volume' }),
     list({ tag: 'low_volatility' }),
     list({ tag: 'farming_pool' }),
+    list({ sortBy: 'earn_fee', protocol: names.filter((name) => KYBER_APART.has(name)).join(','), chainIds: '8453' }),
   ];
 }
 
@@ -431,8 +453,8 @@ export const GECKO_NETWORKS: Readonly<Record<string, string>> = {
 const TRENDING_NETWORKS = ['eth', 'optimism', 'bsc', 'polygon_pos', 'base', 'arbitrum', 'avax', 'robinhood', 'hyperevm'];
 
 /**
- * GeckoTerminal's ids of the DEXes the bot can manage, with DefiLlama's slug of each. Not Aero (its pools are told
- * apart by tick spacing, which GeckoTerminal does not name, and staked positions earn AERO, not the fees) and not
+ * GeckoTerminal's ids of the DEXes the bot can manage, with DefiLlama's slug of each. Not Aero and the first Aerodrome and
+ * Velodrome (their pools are told apart by tick spacing, which GeckoTerminal does not name) and not
  * Uniswap V4 (no fee in the name): their trending pools only mark the entries of the other sources.
  */
 const GECKO_DEXES: Record<string, { dex: DexId; project: string }> = {
@@ -467,6 +489,7 @@ const GECKO_DEXES: Record<string, { dex: DexId; project: string }> = {
   'pancakeswap-v3-robinhood': { dex: 'pancake-v3', project: 'pancakeswap-amm-v3' },
   'ramses-v3-robinhood': { dex: 'ramses-v3', project: 'ramses-v3' },
   communityv3: { dex: 'community-v3', project: 'communityv3' },
+  'agni-finance': { dex: 'agni', project: 'agni-finance' },
 };
 
 /** GeckoTerminal's ids of Uniswap V4 where the finder reads its pages: fee and hook come from the chain (GeckoV4Pool). */
@@ -726,6 +749,7 @@ function geckoPool(item: GeckoPoolItem, network: string, chainId: string, trendi
  * fees over volume times fee). GeckoTerminal and DexScreener name the volume only.
  * - Uniswap V3: a quarter to the protocol up to 0.05 %, a sixth above (nothing on Avalanche and Unichain).
  * - PancakeSwap V3: 12 %, on BNB Chain 33 % at 0.01 %, 34 % at 0.05 %, 32 % else (the CAKE farms read it at the pool).
+ *   Agni the same as on BNB Chain (31.12.2026, all 16 of its larger pools).
  * - SushiSwap, Fluxion, Ramses on Robinhood Chain: a quarter. Project X: a seventh. HyperSwap: a sixth. QuickSwap,
  *   Camelot: 15 %.
  */
@@ -734,7 +758,8 @@ export function lpShare(dex: DexId, fee: number, chainId: string): number {
     case 'uniswap-v3':
       return chainId === '43114' || chainId === '130' ? 1 : fee <= 500 ? 3 / 4 : 5 / 6;
     case 'pancake-v3':
-      return chainId !== '56' ? 0.88 : fee === 100 ? 0.67 : fee === 500 ? 0.66 : 0.68;
+    case 'agni':
+      return dex === 'pancake-v3' && chainId !== '56' ? 0.88 : fee === 100 ? 0.67 : fee === 500 ? 0.66 : 0.68;
     case 'sushi-v3':
     case 'fluxion':
       return 3 / 4;
@@ -795,6 +820,11 @@ export const DEX_PROJECTS: Record<DexId, string> = {
   'supernova-cl': 'supernova-cl',
   alandale: 'alandale-v3',
   'community-v3': 'communityv3',
+  agni: 'agni-finance',
+  aerodrome: 'aerodrome-slipstream',
+  'aerodrome-2': 'aerodrome-slipstream',
+  'aerodrome-3': 'aerodrome-slipstream',
+  velodrome: 'velodrome-v3',
   up: 'up',
   fables: 'fables',
 };

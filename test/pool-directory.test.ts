@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkedPool } from '../src/pool-check.ts';
-import { type DirectoryPool, type OtherPool, type SolanaDirectoryPool, directoryEntry, keptOf, otherEntry, packDirectory, readDirectory, renewed, renewedOnSolana, solanaDirectoryEntry } from '../src/pool-directory.ts';
+import { type DirectoryPool, type OtherPool, type SolanaDirectoryPool, directoryEntry, entryKey, keptOf, otherEntry, packDirectory, readDirectory, renewed, renewedOnSolana, solanaDirectoryEntry } from '../src/pool-directory.ts';
 import { RWA_SOLANA } from '../src/rwa.ts';
 import { PoolListing } from '../src/app/pool-listing.ts';
 import { reasonText } from '../src/app/refusal-text.ts';
@@ -306,6 +306,58 @@ test('listing: the pools on Solana come with their numbers, nobody else is asked
   assert.deepEqual(await started(), ['base', 'lebt', 'leer', 'leer-fremd', 'leer-meteora', 'leer-raydium']);
   [llamaUp, listed] = [false, true];
   assert.deepEqual(await started(), ['base', `solana:${orca.address}`, `solana:${onRaydium().address}`].sort());
+});
+
+test('directory: what tells a pool without an address is what its DEX goes by, in any order of the tokens', () => {
+  const [upper, other] = [WSPYX.replace('a1', 'A1').replace('0xe7', '0xE7'), USDG];
+  const entry = (bot: DirectoryPool['dex'] | undefined, more: Partial<FinderPool> = {}) => entryKey({ chainId: '57073', bot, tokens: [upper, other], fee: 500, tickSpacing: 60, ...more } as FinderPool);
+  const both = [USDG, WSPYX].sort().join('|');
+  assert.equal(entry('uniswap-v3'), `57073|uniswap-v3|${both}|500`);
+  assert.equal(entry('uniswap-v3', { tokens: [other, upper] }), entry('uniswap-v3'));
+  assert.equal(entry('aerodrome-2'), `57073|aerodrome-2|${both}|60`, 'nach dem Abstand der Ticks');
+  assert.deepEqual([entry('kittenswap'), entry('kittenswap', { feePool: true })], [`57073|kittenswap|${both}|0`, `57073|kittenswap|${both}|1`], 'ein Pool je Paar, dazu der Gebühren-Pool');
+  for (const without of [entry(undefined), entry('uniswap-v3', { tokens: [USDG] as never }), entry('uniswap-v3', { chainId: undefined })]) assert.equal(without, undefined);
+});
+
+test('listing: what other sources name and is empty or made up leaves the finder, as long as the directory is of today', async () => {
+  const [ether, usdc, usd3] = ['0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', '0x056b269eb1f75477a8666ae8c7fe01b64dd55ecc'];
+  const entry = (more: object = {}) => ({ id: 'x', chainId: '1', bot: 'uniswap-v4', project: 'uniswap-v4', tokens: [usd3, usdc], fee: 20_000, ...more }) as unknown as FinderPool;
+  const [invented, id] = [`0x${'ab'.repeat(20)}`, `0x${'cd'.repeat(32)}`];
+  const HOUR = 3_600_000;
+  const listed = async (at: number, blanks?: string[], pools: DirectoryPool[] = [pool()]) => {
+    const file = JSON.parse(JSON.stringify(packDirectory({ at, pools, others: [], onSolana: [], solana: [], tokens: [], ...(blanks ? { blanks } : {}) })));
+    const listing = new PoolListing(platformOf(() => answer(file)).platform);
+    await listing.refresh();
+    return listing;
+  };
+  const old = pool({ chainId: '8453', dex: 'aerodrome', address: `0x${'ef'.repeat(20)}`, fee: 400, tickSpacing: 100 });
+  const listing = await listed(Date.now() - HOUR, [entryKey(entry())!, `56:${invented}`, `1:${id}`], [pool(), old]);
+  assert.equal(listing.gone(entry()), true, 'ohne Adresse: nach dem, was seinen Pool ausmacht');
+  assert.equal(listing.gone(entry({ tokens: [usdc, usd3] })), true);
+  assert.equal(listing.gone(entry({ fee: 500 })), false, 'die andere Gebührenstufe ist ein anderer Pool');
+  assert.equal(listing.gone(entry({ chainId: '56', bot: 'pancake-v3', address: `0x${'AB'.repeat(20)}` })), true);
+  assert.equal(listing.gone(entry({ address: invented })), false, 'dieselbe Adresse auf einer anderen Chain');
+  assert.equal(listing.gone(entry({ address: id })), true, 'Uniswap V4: die Nummer des Pools');
+  assert.equal(listing.gone(entry({ bot: 'uniswap-v3', tokens: [ether, usdc], fee: 500 })), false, 'nichts gegen ihn gesagt');
+  // rewards of its own bring people to a pool with little in it
+  assert.equal(listing.gone(entry({ merkl: { apr: 12 } })), false);
+  assert.equal(listing.gone(entry({ chainId: '56', address: invented, gauge: {} })), false);
+  // DefiLlama's rows of the first Aerodrome name neither pool nor factory, and an APR far too low: where the directory has its pools
+  const llama = (project: string, chainId: string) => entry({ project, chainId, bot: undefined });
+  assert.deepEqual([listing.gone(llama('aerodrome-slipstream', '8453')), listing.gone(llama('velodrome-v3', '10')), listing.gone(llama('aerodrome-v1', '8453'))], [true, false, false]);
+  // … and none of this from a directory of the day before yesterday, or one of the program before
+  const before = await listed(Date.now() - 48 * HOUR, [entryKey(entry())!], [old]);
+  assert.deepEqual([before.gone(entry()), before.gone(llama('aerodrome-slipstream', '8453'))], [false, false]);
+  assert.equal((await listed(Date.now() - HOUR)).gone(entry()), false);
+});
+
+test('directory: entries that name no pool are not among those to leave out', () => {
+  const file = packDirectory({ at: 1, pools: [], others: [], onSolana: [], solana: [], tokens: [], blanks: [`1:${POOL}`] }) as { blanks?: unknown };
+  const good = [`1:${POOL}`, `4663:0x${'ab'.repeat(32)}`, `8453|aerodrome-3|${USDG}|${WSPYX}|100`, `56|pancake-v3|${USDG}|${WSPYX}|undefined`];
+  const blanksOf = (blanks: unknown) => readDirectory({ ...file, blanks })!.blanks;
+  assert.deepEqual(blanksOf([...good, 5, null, 'x', `1:${POOL.slice(2)}`, `1:${POOL}00`, `1|uniswap-v3|${USDG}|500`, `1|uniswap-v3|${USDG}|${WSPYX}|500|x`, `1:${POOL.toUpperCase()}`]), good);
+  assert.equal(blanksOf('alles'), undefined);
+  assert.equal('blanks' in packDirectory({ at: 1, pools: [], others: [], onSolana: [], solana: [], tokens: [], blanks: [] }), false);
 });
 
 test('listing: an old directory still names the pools, their numbers come from DexScreener', async () => {

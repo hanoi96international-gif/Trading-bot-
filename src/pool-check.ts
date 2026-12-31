@@ -44,7 +44,7 @@ const MIN_VOLUME_USD = 1_000;
  */
 const QUIET = 0.25;
 /** DEXes whose fees go to the liquidity in every pool: with the fee tier the volume alone gives the fees. */
-export const FEE_TIER_DEXES: ReadonlySet<DexId> = new Set<DexId>(['uniswap-v3', 'uniswap-v4', 'pancake-v3', 'sushi-v3', 'fluxion', 'project-x', 'hyperswap-v3', 'community-v3']);
+export const FEE_TIER_DEXES: ReadonlySet<DexId> = new Set<DexId>(['uniswap-v3', 'uniswap-v4', 'pancake-v3', 'sushi-v3', 'fluxion', 'project-x', 'hyperswap-v3', 'community-v3', 'agni']);
 /** DEXes on Algebra: what their positions get of the fees is set pool by pool. */
 const POOL_SHARE_DEXES: ReadonlySet<DexId> = new Set<DexId>(['quickswap-v3', 'camelot-v3', 'nest-cl', 'alandale', 'blackhole-clmm', 'thena-integral', 'kittenswap', 'supernova-cl']);
 /** What a pool's chain says of it now. */

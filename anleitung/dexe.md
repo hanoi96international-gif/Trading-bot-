@@ -133,6 +133,36 @@ hat SushiSwap keinen Quoter; die App rechnet jeden Tausch dort mit ihrem eigenen
 Oben unter „Finden“ → „DEXe“ CommunityV3 wählen: hinzufügen per Nummer, suchen oder aus dem Pool-Finder („Im Bot anlegen“).
 Rechner-Bot: `DEX=community-v3`.
 
+## Agni auf Mantle („Finden“ → „DEXe“, ab 2.3.3)
+
+**Agni** ist der größte DEX dieser Art auf **Mantle** und eine Kopie von PancakeSwap V3 mit den Stufen 0,01 %, 0,05 %, 0,25 % und 1 %.
+Rebalance, Compound, Nachlegen, Tauschen und „Position anlegen“ gehen wie dort.
+
+- **Gebühren:** Ein Drittel behält das Protokoll (32 bis 34 %, je nach Stufe, an 16 Pools der Chain gelesen am 31.12.2026). Die APR in der
+  App rechnet diesen Teil schon ab.
+- **Keine Farm:** Die Position bleibt in deinem Wallet und verdient die Handelsgebühren.
+- **Die Seite agni.finance** bekommt die Wallet nicht von selbst: Der Browser der App fragt dich dort erst. Du brauchst sie nicht.
+
+Rechner-Bot: `DEX=agni`.
+
+## Aerodrome (alt) und Velodrome (alt) („Finden“ → „DEXe“, ab 2.3.3)
+
+Aerodrome und Velodrome sind in **Aero** aufgegangen. Ihre alten Pools gibt es weiter, und in vielen wird noch kräftig gehandelt:
+**Aerodrome (alt)** auf **Base** (drei Generationen von Verträgen, zusammen rund 160 Pools mit Geld), **Velodrome (alt)** auf **OP Mainnet,
+Ink und Unichain**. Ab 2.3.3 verwaltet der Bot dort Positionen, neue und solche, die du noch von früher hast.
+
+- **Rewards gibt es dort keine mehr.** Die alten Gauges zahlen seit dem 22.10.2026 nichts. Eine Position verdient ihren Anteil an den
+  **Handelsgebühren**, und zwar nur, wenn sie **nicht** gestaked ist. Staken bietet die App dort deshalb nicht an.
+- **Liegt deine Position noch im alten Gauge,** verdient sie nichts. Hole sie auf aerodrome.finance bzw. velodrome.finance heraus, dann
+  findet die App sie. Trägst du vorher ihre Nummer ein, sagt die App, dass sie noch im Gauge liegt.
+- **Vorsicht auf den beiden Seiten:** Ihre Adressen waren schon zweimal in den Händen von Betrügern (im November 2023 und im November
+  2025); wer dort eine Transaktion bestätigte, verlor sein Guthaben. Der Browser der App fragt dich deshalb erst, ob die Seite die Wallet
+  benutzen darf, und weist darauf hin. Zum Anlegen, Rebalancen und Auflösen brauchst du die Seiten nicht.
+- **Die Gebühr ändert sich:** Wie bei Aero setzt ein Modul sie laufend neu. Die Karte zeigt die, die der Pool gerade nimmt.
+- **Eine Nummer reicht:** Auf Base haben die drei Generationen eigene Position-Manager, und jeder zählt ab 1. Die App sucht selbst, in
+  welchem die Nummer dir gehört. Nur der Rechner-Bot braucht die richtige: Steht beim NFT der Vertrag `0x8279…5b72`, ist es
+  `DEX=aerodrome`, bei `0xa990…D55F` `DEX=aerodrome-2`, bei `0xe1f8…8b53` `DEX=aerodrome-3`. Velodrome: `DEX=velodrome`.
+
 ## QuickSwap V3 und Camelot V3 („Finden“ → „DEXe“, ab 1.11.0)
 
 Zwei DEXe auf **Algebra**, einer anderen Weiterentwicklung von Uniswap V3: **QuickSwap V3** auf **Polygon** (der
@@ -472,26 +502,26 @@ Was der Bot wo verwalten kann (ab 1.10.0):
 
 | Chain | DEXe für den Bot |
 |---|---|
-| Base | Aero, Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3 |
+| Base | Aero, Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3, Aerodrome (alt) (neu in 2.3.3) |
 | Ethereum | Aero, Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3, Supernova (neu in 1.39.0, NOVA in der Farm), CommunityV3 (neu in 2.3.3) |
 | Arbitrum | Aero, Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3, Camelot V3 (neu in 1.11.0) |
-| OP Mainnet | Aero, Uniswap V3 und V4, SushiSwap V3 |
+| OP Mainnet | Aero, Uniswap V3 und V4, SushiSwap V3, Velodrome (alt) (neu in 2.3.3) |
 | Robinhood Chain | Aero, Uniswap V3 und V4 (neu in 1.10.0), up. (neu in 1.18.0), Ramses V3 (neu in 1.21.0), Fables (neu in 1.34.0), Alandale (neu in 1.40.0, LUTE für die Wallet), PancakeSwap V3 (neu in 1.54.0), SushiSwap V3 (neu in 2.3.3) |
 | BNB Chain | Uniswap V3 und V4, PancakeSwap V3, SushiSwap V3, Thena Integral (neu in 1.13.0) |
 | Polygon | Uniswap V3 und V4, SushiSwap V3, QuickSwap V3 (neu in 1.11.0) |
 | Avalanche | Uniswap V3 und V4, Pharaoh V3 (neu in 1.12.0), Blackhole CLMM (neu in 1.13.0) |
-| Unichain | Uniswap V3 (neu in 1.10.0) und V4 |
-| Ink | Aero, Uniswap V3 und V4 (neu in 1.23.0) |
+| Unichain | Uniswap V3 (neu in 1.10.0) und V4, Velodrome (alt) (neu in 2.3.3) |
+| Ink | Aero, Uniswap V3 und V4 (neu in 1.23.0), Velodrome (alt) (neu in 2.3.3) |
 | X Layer (neu in 1.23.0, Gas in OKB) | Uniswap V3 und V4 |
-| Mantle (neu in 1.24.0, Gas in MNT) | Fluxion |
+| Mantle (neu in 1.24.0, Gas in MNT) | Fluxion, Agni (neu in 2.3.3) |
 | HyperEVM (neu in 1.25.0, Gas in HYPE) | Project X, HyperSwap V3, Ramses V3 (mit RAM-Rewards an der Position), Nest (neu in 1.36.0, NEST für die Wallet), KittenSwap (neu in 1.37.0, KITTEN in der Farm), Hybra (neu in 1.38.0, HYBR im Gauge), Uniswap V3 und V4 (neu in 2.3.3) |
 | Arc (Gas in USDC) | Aero, Uniswap V3 und V4 (neu in 2.3.3) |
 
 „Position anlegen“ (Tausch, Anlegen, Staken) ist mit den echten Verträgen auf Kopien der Chains geprüft (Base,
 BNB Chain, Polygon, Arbitrum, Avalanche, Robinhood Chain, Unichain; Uniswap V3, PancakeSwap, SushiSwap, QuickSwap,
 Camelot, Aero; seit 1.21.0 auch Ramses V3; seit 1.25.0 HyperEVM mit Project X, HyperSwap V3 und Ramses V3, seit 1.36.0 auch Nest, seit 1.37.0 KittenSwap, seit 1.38.0 Hybra, seit 1.39.0 Supernova auf Ethereum, seit 1.40.0 Alandale), ohne
-echtes Geld. Seit 2.3.3 sind CommunityV3 auf Ethereum, SushiSwap auf der Robinhood Chain und Uniswap auf HyperEVM und Arc statt auf einer Kopie an der
-echten Chain durchgespielt: Anlegen, Tauschen, Gebühren und Auflösen in einem einzigen simulierten Aufruf, gesendet wird dabei nichts. Project X, HyperSwap, KittenSwap, Hybra, Supernova und Alandale haben auf der Chain keinen Quoter: Die App rechnet Kurse dort mit ihrem eigenen
+echtes Geld. Seit 2.3.3 sind CommunityV3 auf Ethereum, SushiSwap auf der Robinhood Chain, Uniswap auf HyperEVM und Arc, Agni auf Mantle, Aerodrome (alt) auf Base (alle
+drei Generationen) und Velodrome (alt) auf OP Mainnet, Ink und Unichain statt auf einer Kopie an der echten Chain durchgespielt: Anlegen, Tauschen, Gebühren und Auflösen in einem einzigen simulierten Aufruf, gesendet wird dabei nichts. Project X, HyperSwap, KittenSwap, Hybra, Supernova und Alandale haben auf der Chain keinen Quoter: Die App rechnet Kurse dort mit ihrem eigenen
 Quoter (siehe Ramses V3 auf der Robinhood Chain).
 
 Solana (ab 1.21.0) ist keine Chain für den Bot: Die App hat dort eine Wallet zum Halten, Senden und Tauschen (siehe

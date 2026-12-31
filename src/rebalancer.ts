@@ -18,6 +18,7 @@ import {
   CLASSIC_GAUGE_ABI,
   GAUGE_ABI,
   GAUGE_FACTORY_ABI,
+  POOL_ABI,
   POSITION_MANAGER_ABI,
   UNISWAP_FACTORY_ABI,
   UNISWAP_POSITION_MANAGER_ABI,
@@ -55,7 +56,7 @@ import { AUTO_RANGE_WIDTHS, bestNetRange, earningApr, learnSwapShare, netRange, 
 import { AlgebraFarming, type IncentiveKey, claimTokens, feesToVoters } from './algebra-farming.ts';
 import { type DexAdapter, UNISWAP_V3_ADAPTER, dexAdapter, factoryOf } from './dex-adapter.ts';
 import { movesAsNamed } from './fund-tokens.ts';
-import { FEE_POOL_KEY, PERMIT2, dexContracts, dexInfo, farmingDex } from './dexes.ts';
+import { FEE_POOL_KEY, PERMIT2, dexContracts, dexInfo, farmingDex, firstSlipstream } from './dexes.ts';
 import { convertEarnings, observe, paidIn, takenOut } from './earnings.ts';
 import {
   ChefRatesReader,
@@ -6185,12 +6186,12 @@ export class Rebalancer {
       // that failed without that reason (rate limit, timeout, node out of sync) is an ordinary error: retried.
       if (!isError(error, 'CALL_EXCEPTION') || !isInvalidTokenRevert(error.reason)) throw error;
       throw new PositionGoneError(
-        this.dex.gauges
+        this.dex.id === 'aero'
           ? `Position #${this.idText(tokenId)} gibt es im Aero-Position-Manager auf ${this.chain.chainName} nicht (mehr): falsche ` +
-              'Nummer, auf aero.xyz aufgelöst, oder eine alte Aerodrome-/Velodrome-Position, die du zuerst auf aero.xyz ' +
-              'migrieren musst.'
+              'Nummer, auf aero.xyz aufgelöst, oder eine alte Position von Aerodrome oder Velodrome (die gehört zu „Aerodrome (alt)“ ' +
+              'bzw. „Velodrome (alt)“).'
           : `Position #${this.idText(tokenId)} gibt es im ${this.dex.name}-Position-Manager auf ${this.chain.chainName} nicht (mehr): ` +
-              'falsche Nummer, oder bei Uniswap aufgelöst.',
+              'falsche Nummer, oder schon aufgelöst.',
         tokenId.toString(),
       );
     }
@@ -7157,8 +7158,26 @@ export class Rebalancer {
   }
 
   private async assertOwnership(position: PositionData): Promise<void> {
-    if (!position.mine) {
-      throw new NotInWalletError(`Position #${this.idText(position.tokenId)} gehört nicht zur Wallet ${this.account}.`, position.tokenId.toString());
+    if (position.mine) return;
+    const name = `Position #${this.idText(position.tokenId)}`;
+    throw new NotInWalletError(
+      (await this.inDeadGauge(position))
+        ? `${name} liegt noch im alten Gauge. Das zahlt seit dem 22.10.2026 nichts mehr, sie verdient dort nichts: Hole sie auf ` +
+            `${new URL(dexInfo(this.dex.id).url).hostname} heraus, dann kann der Bot sie verwalten.`
+        : `${name} gehört nicht zur Wallet ${this.account}.`,
+      position.tokenId.toString(),
+    );
+  }
+
+  /** A position of the first Aerodrome or Velodrome this wallet once staked (`gauges` is off there: the bot leaves them alone). */
+  private async inDeadGauge({ tokenId, pool }: PositionData): Promise<boolean> {
+    if (!firstSlipstream(this.dex.id)) return false;
+    try {
+      const gauge = getAddress(await new Contract(pool, POOL_ABI, this.chain.provider).gauge!());
+      return gauge !== ZeroAddress && (await new Contract(gauge, GAUGE_ABI, this.chain.provider).stakedContains!(this.account, tokenId)) === true;
+    } catch (error) {
+      if (isNoAnswer(error)) throw error;
+      return false;
     }
   }
 

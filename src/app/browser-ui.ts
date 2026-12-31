@@ -27,6 +27,8 @@ export interface BrowserHooks {
   platform: AppPlatform;
   /** The DEXes and what else always has the wallet. */
   sites(): BrowserSite[];
+  /** Hosts of all pages the app knows, also of those that have to ask first: what others are compared with. */
+  names(): string[];
   /** True for the pages that always have the wallet. */
   known(origin: string): boolean;
   /** Name of the account the pages see. */
@@ -328,10 +330,7 @@ export class BrowserView {
   private async allow(url: string): Promise<void> {
     const host = siteHost(url);
     if (!host || this.sites.has(url)) return;
-    const doubts = siteDoubts(
-      host,
-      this.hooks.sites().flatMap((site) => siteHost(site.url) ?? []),
-    );
+    const doubts = siteDoubts(host, this.hooks.names());
     const yes = await this.hooks.confirm({
       title: 'Wallet für diese Seite?',
       lines: [host, `Sie sieht die Adresse von ${this.hooks.account()} und darf dich nach Transaktionen fragen.`, 'Jede bestätigst du einzeln und siehst vorher, was sie bewegt. Erlaube nur Seiten, deren Adresse du selbst kennst.'],

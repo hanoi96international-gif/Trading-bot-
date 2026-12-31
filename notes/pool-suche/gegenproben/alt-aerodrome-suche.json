@@ -1,0 +1,8 @@
+[
+["nur die erste Generation gesucht", "const places = setsOf(dex).flatMap((set) =>", "const places = [dex].flatMap((set) =>"],
+["eine stumme Chain dreimal genannt", "return { found, failed: [...failed], partial: [...partial] };\n  }\n\n  /**\n   * The set", "return { found, failed: results.flatMap((result, index) => (result.status === 'rejected' ? [chainLabel(places[index]!.chainId)] : [])), partial: [...partial] };\n  }\n\n  /**\n   * The set"],
+["die Wallet zählt nicht", "if (mine >= 0) return sets[mine]!;", "if (mine >= 99) return sets[mine]!;"],
+["gestaked zählt nicht", "const at = staked.indexOf(true);", "const at = -1;"],
+["Schweigen heißt: gibt es nicht", "if (isNoAnswer(error)) throw new ValidationError(`${chainLabel(chainId)} antwortet gerade nicht. Versuche es gleich noch einmal.`);\n        return undefined;", "return undefined;"],
+["unbekannt überall: nichts", "return sets[at >= 0 ? at : Math.max(0, owners.findIndex(Boolean))]!;", "return sets[at >= 0 ? at : owners.findIndex(Boolean)]!;"]
+]

@@ -74,7 +74,7 @@ import { pipsText } from '../uniswap-v4.ts';
 import { feeStrips, hookFeeBox, hookFeeOfPlan, uncheckedText } from './hook-fee-ui.ts';
 import { EMPTY_AT_PRICE, aprSplit, bigPercent, hasBooks, liveRangeStrip, rangeAprBox, rangeChoice, rangeStrip } from './range-apr-ui.ts';
 import { SOLANA_DEXES, poolUrl as solanaPoolUrl } from './solana-positions-ui.ts';
-import { DEXES, DEX_IDS, type DexId, type DexInfo, OTHER_DEX_IDS, dexInfo, keyedByTickSpacing, onePoolPerPair, isDexId } from '../dexes.ts';
+import { DEXES, type DexId, type DexInfo, SHOWN_DEX_IDS, dexInfo, firstSlipstream, isDexId, keyedByTickSpacing, onePoolPerPair, setsOf, shownDex } from '../dexes.ts';
 import { AUTO_RANGE_WIDTHS, type AprRange, type AprView, type BotStatus, type OperationKind, type PositionView } from '../rebalancer.ts';
 import { bestNetRange, earningApr as rangeEarningApr, netRange, rebalanceCosts } from '../range-economics.ts';
 import { PairVolatility } from './pair-volatility.ts';
@@ -219,6 +219,7 @@ import { Scanner, canScan } from './scanner.ts';
 import { IncomingWatch, LookClock, arrivalsOf } from './incoming.ts';
 import { pullToRefresh, sheetGesture } from './gestures.ts';
 import { type BrowserSite, BrowserView, openText } from './browser-ui.ts';
+import { siteHost } from './sites.ts';
 import { APP_PROJECT_ID, WalletConnectView, type WalletConnectViewHooks } from './walletconnect-ui.ts';
 import type { JupiterAccess } from './jupiter.ts';
 import { Proven } from './unproven.ts';
@@ -683,6 +684,7 @@ export class AppUi {
     this.browserView = new BrowserView({
       platform,
       sites: () => this.browserSites(),
+      names: () => [...this.browserSites().map((site) => site.url), ...Object.values(DEXES).map((dex) => dex.url)].flatMap((url) => siteHost(url) ?? []),
       known: (origin) => isWalletOrigin(origin),
       account: () => this.accounts.active()?.name ?? 'deinem Konto',
       wallet: () => [this.accounts.active()?.address, ...this.accounts.list().map((account) => account.address), this.solanaView.address].join(' '),
@@ -1930,7 +1932,7 @@ export class AppUi {
           content = [...head, this.dexPicker(status.slots), this.solanaDexCard(shown), this.isWeb() ? this.walletConnect?.card() : null, h('div', { id: 'position-hinzufuegen' }, this.solanaView.addSection())];
           break;
         }
-        const mine = status.slots.filter((slot) => slotDex(slot.settings) === shown).length;
+        const mine = this.positionsAt(shown, status.slots);
         content = [
           ...head,
           this.dexPicker(status.slots),
@@ -2783,7 +2785,7 @@ export class AppUi {
         h(
           'p',
           { class: 'small muted' },
-          `Der Bot verwaltet ${DEX_IDS.map((id) => (id === 'aero' ? 'Aero (neue Pools)' : DEXES[id].name)).join(', ')}, auf Solana ${Object.values(SOLANA_DEX_NAMES).join(', ')}; auf welcher Chain welchen, steht unter „DEXe“. ` +
+          `Der Bot verwaltet ${SHOWN_DEX_IDS.map((id) => DEXES[id].name).join(', ')}, auf Solana ${Object.values(SOLANA_DEX_NAMES).join(', ')}; auf welcher Chain welchen, steht unter „DEXe“. ` +
             'Bei Uniswap V4 geht ein Hook nur, wenn er bei Ein- und Auszahlungen nichts zu sagen hat. Gebühren ' +
             'über 3 % und APR über 100.000 % werden nicht gezeigt. Merkl-Rewards bekommt eine Position in der Wallet, ' +
             'solange der Preis in ihrer Range ist.',
@@ -3080,7 +3082,7 @@ export class AppUi {
         {
           type: 'button',
           class: 'secondary small-button open-pool',
-          'aria-label': `Pool bei ${(dex?.name ?? pool.dex).replace(/ V\d+$/, '')} öffnen`,
+          'aria-label': `Pool bei ${dexPoolUrl(pool)?.startsWith('https://dexscreener.com/') ? 'DexScreener' : (dex?.name ?? pool.dex).replace(/ V\d+$/, '')} öffnen`,
           onclick: (event: Event) => void this.openPoolPage(pool, event.currentTarget as HTMLButtonElement),
         },
         'Zum Pool',
@@ -5783,12 +5785,22 @@ export class AppUi {
     this.main.querySelector('.dex-detail')?.scrollIntoView({ block: 'start' });
   }
 
+  /** The positions of the app at a DEX, whichever of its sets of contracts they are of. */
+  private positionsAt(dex: DexId, slots: readonly SlotStatus[]): number {
+    return slots.filter((slot) => shownDex(slotDex(slot.settings)) === dex).length;
+  }
+
+  /** The chains of a DEX, whichever of its sets of contracts is there. */
+  private chainsOf(dex: DexId): string[] {
+    return [...new Set(setsOf(dex).flatMap((set) => dexChainIds(this.hooks.settings, set, this.hooks.contracts)))];
+  }
+
   private dexPicker(slots: readonly SlotStatus[]): HTMLElement {
     const grid = h('div', { class: 'dex-grid dex-picker', role: 'group', 'aria-label': 'DEX' });
-    for (const dex of ['aero', ...OTHER_DEX_IDS] as DexId[]) {
+    for (const dex of SHOWN_DEX_IDS) {
       const info = dexInfo(dex);
-      const count = slots.filter((slot) => slotDex(slot.settings) === dex).length;
-      const chains = dexChainIds(this.hooks.settings, dex, this.hooks.contracts);
+      const count = this.positionsAt(dex, slots);
+      const chains = this.chainsOf(dex);
       const logo = dexLogoUrl(dex);
       grid.appendChild(
         h(
@@ -5920,6 +5932,11 @@ export class AppUi {
         return ['LUTE-Rewards ohne Staken', 'Gebühren an die Voter', 'Dynamische Gebühr', 'Robinhood Chain'];
       case 'community-v3':
         return ['Alle Gebühren an die Liquidität', 'Kein Gauge', 'Aktien-Token von Ondo', 'Ethereum'];
+      case 'agni':
+        return ['Gebühren', 'Kein Gauge', 'Mantle', 'Gas in MNT'];
+      case 'aerodrome':
+      case 'velodrome':
+        return ['Alle Gebühren an die Liquidität', 'Keine AERO-Rewards mehr', 'Dynamische Gebühr', 'Pools nach Tick-Spacing'];
       default:
         return ['Gebühren', 'Kein Gauge'];
     }
@@ -5941,6 +5958,23 @@ export class AppUi {
         return 'Fluxion ist der DEX auf Mantle für tokenisierte Aktien und ETFs (gewrappte xStocks wie wSPYx und wQQQx), eine Kopie von Uniswap V3. Kein Gauge: Positionen verdienen Handelsgebühren (Stufen 0,05 %, 0,3 % und 1 %). Gas bezahlst du in MNT.';
       case 'community-v3':
         return 'CommunityV3 ist Uniswap V3 noch einmal auf Ethereum: Die Verträge sind Byte für Byte dieselben (von der App-Entwicklung an der Chain verglichen), nur die Fabrik hat keinen Besitzer mehr. Deshalb kann niemand einen Teil der Gebühren für das Protokoll abzweigen, sie gehen ganz an die Liquidität. Kein Gauge: Positionen verdienen Handelsgebühren (25 Stufen von 0,01 % bis 5 %). Die meisten Pools halten Aktien-Token von Ondo. Der DEX ist jung (seit September 2026), und wer die Seite communityv3.org betreibt, steht nirgends: Dort fragt dich der Browser der App deshalb erst, ob sie die Wallet benutzen darf. Anlegen, Tauschen und Auflösen gehen ganz in der App, ohne die Seite. Gas bezahlst du in ETH.';
+      case 'agni':
+        return 'Agni (agni.finance) ist der DEX mit den größten Pools auf Mantle, eine Kopie von PancakeSwap V3 ohne dessen CAKE-Farm: Positionen verdienen Handelsgebühren (Stufen 0,01 %, 0,05 %, 0,25 % und 1 %). Von jeder Gebühr behält Agni einen Teil (32 bis 34 %, je Pool gelesen); die App rechnet mit dem, was der Liquidität bleibt. Anlegen, Tauschen und Auflösen gehen ganz in der App; auf agni.finance fragt dich der Browser der App erst, ob die Seite die Wallet benutzen darf. Gas bezahlst du in MNT.';
+      case 'aerodrome':
+        return (
+          'Das erste Aerodrome auf Base, aus dem im Herbst 2026 Aero wurde. Seine Pools laufen weiter, und in vielen wird noch gehandelt. AERO gibt es dort keine mehr: ' +
+          'Die Gauges zahlen seit dem 22.10.2026 nichts, dafür gehen die Handelsgebühren ganz an die Positionen im Wallet. Der Bot rebalanced und compoundet sie, gestaked wird nicht. ' +
+          'Aerodrome hat seine Verträge zweimal erneuert; die App kennt alle drei Ausgaben und findet deine Positionen in jeder. Die Pools sind kleiner als die von Aero: ' +
+          'Vergleiche im Pool-Finder die APR je Range. Hast du noch eine alte Position im Gauge, verdient sie dort nichts: Hole sie auf aerodrome.finance heraus, dann kannst du ' +
+          `sie hier hinzufügen. ${TAKEN_PAGE}`
+        );
+      case 'velodrome':
+        return (
+          'Das erste Velodrome auf OP Mainnet, Ink und Unichain, aus dem im Herbst 2026 Aero wurde. Seine Pools laufen weiter. Rewards gibt es dort keine mehr: ' +
+          'Die Gauges zahlen seit dem 22.10.2026 nichts, dafür gehen die Handelsgebühren ganz an die Positionen im Wallet. Der Bot rebalanced und compoundet sie, gestaked wird nicht. ' +
+          'Die Pools sind klein, bei vielen fehlt der Handel: Vergleiche im Pool-Finder die APR je Range. Hast du noch eine alte Position im Gauge, verdient sie dort nichts: ' +
+          `Hole sie auf velodrome.finance heraus, dann kannst du sie hier hinzufügen. ${TAKEN_PAGE}`
+        );
       case 'uniswap-v4':
         return 'Kein Gauge: V4-Positionen verdienen Handelsgebühren. Der Bot verwaltet Pools ohne Hook und Pools, deren Hook beim Ein- und Auszahlen keine Beträge verändern darf. Behält ein Hook einen Teil der Tausche, misst die App das und zeigt es groß vor dem Anlegen; nimmt er mehr als 3 %, tauscht sie dort nicht. Natives ETH eines Pools zahlt er aus WETH ein und bekommt es als WETH zurück, dein ETH für Gas bleibt unberührt. Freigaben laufen über Permit2, nur für den Betrag eines Schritts; ab 1.42.0 die an Router und Position-Manager als Signatur in derselben Transaktion (eine Transaktion weniger je Token).';
       case 'quickswap-v3':
@@ -6024,11 +6058,11 @@ export class AppUi {
     const info = dexInfo(dex);
     const url = dex === 'aero' ? AERO_URL : info.url;
     const host = new URL(url).hostname;
-    const chainIds = dexChainIds(this.hooks.settings, dex, this.hooks.contracts);
+    const chainIds = this.chainsOf(dex);
     const logo = dexLogoUrl(dex);
     const finderName = this.hooks.poolFinder
       .state()
-      .pools.find((pool) => pool.bot === dex)?.dex;
+      .pools.find((pool) => pool.bot !== undefined && shownDex(pool.bot) === dex)?.dex;
     return h(
       'section',
       { class: `card dex-detail${dex === 'aero' ? ' aero' : ''}` },
@@ -6052,7 +6086,9 @@ export class AppUi {
           ? `Neue ${info.name}-Positionen, die du dort mit dieser Wallet anlegst, erscheinen im Reiter „Positionen“ von selbst.`
           : dex === 'aero'
             ? 'Lege deine Position im Browser der App auf aero.xyz an (Base und alle anderen Aero-Chains) oder direkt aus dem Pool-Finder. Sie erscheint danach im Reiter „Positionen“, und du stellst ein, wie der Bot sie verwaltet.'
-            : `Lege im Browser der App auf ${host} eine ${info.name}-Position an oder direkt aus dem Pool-Finder. Sie erscheint danach im Reiter „Positionen“, und der Bot rebalanced und compoundet sie wie bei Aero.`,
+            : firstSlipstream(dex)
+              ? 'Lege eine Position direkt aus dem Pool-Finder an, oder füge unten eine hinzu, die du noch von früher hast. Sie erscheint danach im Reiter „Positionen“, und der Bot rebalanced und compoundet sie wie bei Aero.'
+              : `Lege im Browser der App auf ${host} eine ${info.name}-Position an oder direkt aus dem Pool-Finder. Sie erscheint danach im Reiter „Positionen“, und der Bot rebalanced und compoundet sie wie bei Aero.`,
       ),
       h(
         'div',
@@ -6191,7 +6227,8 @@ export class AppUi {
     const seen = new Set<string>();
     const dexSites = (Object.values(DEXES) as DexInfo[])
       .filter((dex) => {
-        if (seen.has(dex.url)) return false;
+        // (the wallet asks first on a DEX's page the app does not trust by itself: opened from the DEX's own card)
+        if (seen.has(dex.url) || !isWalletOrigin(new URL(dex.url).origin)) return false;
         seen.add(dex.url);
         return true;
       })
@@ -7520,7 +7557,7 @@ export class AppUi {
   }
 
   private addCard(dex: DexId): HTMLElement {
-    const chainIds = dexChainIds(this.hooks.settings, dex, this.hooks.contracts);
+    const chainIds = this.chainsOf(dex);
     const selected = chainIds.includes(this.addChain) ? this.addChain : chainIds[0];
     const input = h('input', {
       type: 'text',
@@ -7554,24 +7591,26 @@ export class AppUi {
             ? 'Fables-Positionen haben keine Nummer auf fables.fi: Die Suche liest die Ranges dieser Wallet aus den Logs der Chain (beim ersten Mal gut eine Minute, danach Sekunden; in der Android-App fragt sie auch fables.fi) und prüft jede an der Chain. Die Nummer einer Range (Zahl oder 0x…) kannst du auch eintragen.'
             : dex === 'uniswap-v4'
             ? `Für V4-Positionen dieser Wallet, die du nicht in der App angelegt hast. Die Nummer steht auf ${new URL(dexInfo(dex).url).hostname} bei der Position (und in deren Adresse). Die Suche findet alle Positionen dieser Wallet, auch ältere (beim ersten Mal dauert sie etwas).`
+            : firstSlipstream(dex)
+              ? `Für Positionen, die du noch von früher hast. Die Nummer steht auf ${new URL(dexInfo(dex).url).hostname} bei der Position. Die Suche findet alle, die in deinem Wallet liegen; eine, die noch im alten Gauge liegt, holst du erst dort heraus (sie verdient da nichts mehr).`
             : `Für V3-Positionen dieser Wallet, die du nicht im Browser der App angelegt hast. Die Nummer steht auf ${new URL(dexInfo(dex).url).hostname} bei der Position (und in deren Adresse).`,
       ),
       h('label', { class: 'field' }, 'Netzwerk', chain),
-      h('div', { class: 'row' }, input, h('button', { type: 'button', class: 'primary', onclick: () => void this.add(chain.value, input.value, dex) }, 'Hinzufügen')),
+      h('div', { class: 'row' }, input, h('button', { type: 'button', class: 'primary', onclick: () => void this.addTyped(chain.value, input.value, dex) }, 'Hinzufügen')),
       h(
         'button',
         { type: 'button', class: 'link', onclick: () => void this.search(dex) },
         dex === 'aero' ? 'Positionen der Wallet auf allen Chains suchen (auch gestakte)' : `${dexInfo(dex).name}-Positionen der Wallet auf allen Chains suchen`,
       ),
     );
-    const found = this.found?.filter((entry) => entry.dex === dex);
+    const found = this.found?.filter((entry) => shownDex(entry.dex) === dex);
     if (found?.length) {
       const list = h('div', { class: 'found' });
       for (const entry of found) {
         list.appendChild(
           h(
             'button',
-            { type: 'button', class: 'secondary', onclick: () => void this.add(entry.chainId, entry.id, dex) },
+            { type: 'button', class: 'secondary', onclick: () => void this.add(entry.chainId, entry.id, entry.dex) },
             `${entry.chainName} #${positionLabel(entry.id)} ${entry.pair} ${entry.inRange ? '(im Bereich' : '(außerhalb'}${entry.staked ? ', gestakt)' : ')'}`,
           ),
         );
@@ -7581,11 +7620,17 @@ export class AppUi {
     return card;
   }
 
-  private async add(chainId: string, id: string, dex: DexId = 'aero'): Promise<void> {
+  /** A number typed in: at a DEX with several sets of contracts it says nothing of the set its position is of. */
+  private addTyped(chainId: string, id: string, dex: DexId): Promise<void> {
+    return this.add(chainId, id, () => this.engine!.setOf(chainId, id, dex));
+  }
+
+  private async add(chainId: string, id: string, at: DexId | (() => Promise<DexId>) = 'aero'): Promise<void> {
     if (this.adding || !this.engine) return;
     this.adding = true;
     this.toast('Position wird geladen …');
     try {
+      const dex = typeof at === 'string' ? at : await at();
       const slot = await this.engine.addPosition(chainId, id, dex);
       this.addValue = '';
       this.found = this.found?.filter((entry) => entry.id !== id || entry.chainId !== chainId || entry.dex !== dex);
@@ -7605,7 +7650,7 @@ export class AppUi {
     this.toast('Suche Positionen der Wallet auf allen Chains …');
     try {
       const { found, failed, partial } = await this.engine.findPositions(dex);
-      this.found = [...(this.found ?? []).filter((entry) => entry.dex !== dex), ...found];
+      this.found = [...(this.found ?? []).filter((entry) => shownDex(entry.dex) !== dex), ...found];
       if (failed.length) this.toast(`Nicht erreichbar: ${failed.join(', ')}.`, true);
       else if (partial.length) {
         this.toast(
@@ -9655,6 +9700,11 @@ interface TokenChoice {
   value: string;
   symbol: string;
 }
+
+/** The pages of the first Aerodrome and Velodrome led to thieves twice (src/app/sites.ts): why the browser asks there. */
+const TAKEN_PAGE =
+  'Die Seite war schon zweimal in den Händen von Betrügern (November 2023 und November 2025): Dort fragt dich der Browser der App deshalb erst, ' +
+  'ob sie die Wallet benutzen darf. Anlegen, Tauschen und Auflösen gehen ganz in der App.';
 
 const REQUEST_NAMES = { increase: 'Erhöhen', decrease: 'Verringern', claim: 'Abholen' } as const;
 /** Shares offered by the decrease dialog; 100 % opens the exit. */

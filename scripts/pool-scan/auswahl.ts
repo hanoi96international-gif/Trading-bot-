@@ -82,6 +82,19 @@ export function isIdle({ numbers, countedUsd = 0, silent }: { numbers?: PoolNumb
 /** Whether its money is mostly a price somebody made up. */
 export const isHollow = ({ tvlUsd, knownUsd }: Pick<PoolNumbers, 'tvlUsd' | 'knownUsd'>): boolean => tvlUsd > knownUsd * MOST_OF_KNOWN;
 
+/**
+ * Whether the app had better not show a pool another source of its finder names (PoolDirectory.blanks): nothing lies in it,
+ * next to nothing against a coin of its maker, or the bot cannot manage it. One that is only small or quiet is real and
+ * stays. `why`: what spoke against listing it; `bare`: its contract holds neither token.
+ */
+export function isBlank({ numbers, countedUsd, bare, why }: { numbers?: PoolNumbers; countedUsd?: number; bare?: boolean; why?: Omission | Refusal }): boolean {
+  // (nobody answered, or nobody knows how the pool was made: that says nothing against it)
+  if (why === 'stumm' || why === 'Schlüssel unbekannt') return false;
+  if (bare || (why && why !== 'unbekannter Token')) return true;
+  const known = numbers?.knownUsd ?? countedUsd;
+  return known !== undefined && (known < KNOWN_POOL_USD || (numbers !== undefined && isHollow(numbers)));
+}
+
 /** A pool with its numbers, before the chain is asked about it. */
 export interface Candidate {
   chainId: string;

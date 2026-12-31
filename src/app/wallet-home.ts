@@ -24,7 +24,8 @@ import { type AppSettings, type ContractSettings, pastRpcOf, privateRouteFor, pu
 
 /**
  * Chains where Aero's pools are deep enough for prices; elsewhere the wallet also asks Uniswap, PancakeSwap, Pharaoh,
- * Blackhole, Thena, KittenSwap, Hybra and up. (their reward tokens BLACK, THE, KITTEN, HYBR and UP trade mostly there).
+ * Blackhole, Thena, KittenSwap, Hybra and up. (their reward tokens BLACK, THE, KITTEN, HYBR and UP trade mostly there) and
+ * Agni, which has Mantle's largest pools.
  */
 const AERO_MARKETS = new Set(['8453', '10']);
 const PRICE_DEX_IDS: readonly DexId[] = [
@@ -34,6 +35,7 @@ const PRICE_DEX_IDS: readonly DexId[] = [
   'blackhole-clmm',
   'thena-integral',
   'up',
+  'agni',
   'fluxion',
   'project-x',
   'hyperswap-v3',

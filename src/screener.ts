@@ -22,12 +22,13 @@ export const OWN_DEXES_CHAINS: ReadonlySet<string> = new Set(['4663', '57073', '
 
 /**
  * The DEXes the app swaps in itself, as DexScreener names them: Uniswap V3 and V4, Aero (Slipstream), HyperEVM's
- * (Project X, HyperSwap V3, Ramses, Nest, Hybra, KittenSwap) and Mantle's Fluxion (DexScreener names it by its factory).
+ * (Project X, HyperSwap V3, Ramses, Nest, Hybra, KittenSwap) and Mantle's Agni and Fluxion (DexScreener names that one by
+ * its factory).
  */
 export function appDex(dexId: string, labels: readonly string[]): boolean {
   if (dexId === 'uniswap') return labels.includes('v3') || labels.includes('v4');
   if (dexId === 'hyperswap') return labels.includes('v3');
-  if (/^(prjx|ramses|nest|hybra-finance|kittenswap|fluxion|0xf883162ed9c7e8ef604214c964c678e40c9b737c)$/i.test(dexId)) return true;
+  if (/^(prjx|ramses|nest|hybra-finance|kittenswap|agni|fluxion|0xf883162ed9c7e8ef604214c964c678e40c9b737c)$/i.test(dexId)) return true;
   return /^(aero|aerodrome|aerodrome-slipstream|velodrome|velodrome-slipstream)$/.test(dexId);
 }
 
@@ -77,7 +78,7 @@ const finite = (value: unknown): number | undefined => {
  * DEXes whose pools hold their two tokens themselves, as DexScreener names them. Elsewhere one contract holds the tokens
  * of all pools (Uniswap V4, whose pools have an id instead of an address, Balancer, Fluid).
  */
-const HOLDS_ITS_TOKENS = /^(aero|aerodrome|aerodrome-slipstream|velodrome|velodrome-slipstream|uniswap|pancakeswap|sushiswap|communityV3)$/;
+const HOLDS_ITS_TOKENS = /^(aero|aerodrome|aerodrome-slipstream|velodrome|velodrome-slipstream|uniswap|pancakeswap|sushiswap|communityV3|agni)$/;
 const ADDRESS = /^0x[0-9a-f]{40}$/;
 const erc20 = lazyInterface(['function balanceOf(address owner) view returns (uint256)', 'function decimals() view returns (uint8)']);
 

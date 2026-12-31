@@ -1,6 +1,6 @@
 // The chains of the app as its look at the wallet and its search for positions see them (src/app/wallet-look.ts,
 // Engine.compare): several nodes per chain, each of which may be behind the others or silent, and position managers of
-// Uniswap V3's and V4's kind.
+// Uniswap V3's and V4's kind and those of the first Aerodrome and Velodrome (whose old gauges may hold a position).
 import { Interface } from 'ethers';
 import { CHAINS } from '../../src/chains.ts';
 import { dexContracts, type DexId } from '../../src/dexes.ts';
@@ -18,6 +18,9 @@ const views = new Interface([
   'function ownerOf(uint256 tokenId) view returns (address)',
   'function factory() view returns (address)',
   'function getPool(address, address, uint24) view returns (address)',
+  'function getPool(address, address, int24) view returns (address)',
+  'function gauge() view returns (address)',
+  'function stakedContains(address depositor, uint256 tokenId) view returns (bool)',
   'function slot0() view returns (uint160, int24, uint16, uint16, uint16, uint8, bool)',
   'function symbol() view returns (string)',
 ]);
@@ -29,17 +32,27 @@ const FACTORY = '0x00000000000000000000000000000000000000fa';
 export const POOL = '0x0000000000000000000000000000000000000fee';
 const ZERO = `0x${'00'.repeat(20)}`;
 
+/** The gauge of the pool: it holds what `HeldPosition.staker` staked there. */
+export const GAUGE = '0x000000000000000000000000000000000000c1ed';
+
 export interface HeldPosition {
   dex: DexId;
   owner: string;
   liquidity: bigint;
+  /** Whose it is while the gauge holds it. */
+  staker?: string;
+  /** Its number, where the key of the map is another one (the same number at several position managers). */
+  id?: string;
 }
+
+/** The DEXes whose positions the search finds here (the others have farms and storage of their own to read). */
+const SEARCHED: readonly DexId[] = ['uniswap-v3', 'aerodrome', 'aerodrome-2', 'aerodrome-3', 'velodrome'];
 
 /** What one node says about its chain. */
 export interface ChainState {
   /** Transactions the wallet sent there. */
   nonce: number;
-  /** By token id; a closed one is not there any more. */
+  /** By token id (or see `id`); a closed one is not there any more. */
   positions: Map<string, HeldPosition>;
   /** Its newest block is so much older than now (ms). */
   behind?: number;
@@ -80,13 +93,14 @@ export function walletChains(now: () => number) {
         return say(rows);
       }
     }
-    if (target === FACTORY.toLowerCase()) return say(POOL);
-    if (target === POOL.toLowerCase()) return say(2n ** 96n, 0, 0, 0, 0, 0, true);
+    if (target === FACTORY.toLowerCase()) return { ok: true, data: views.encodeFunctionResult(call.signature, [POOL]) };
+    if (target === GAUGE.toLowerCase()) return say([...state.positions].some(([key, held]) => held.staker === String(args[0]) && (held.id ?? key) === String(args[1])));
+    if (target === POOL.toLowerCase()) return name === 'gauge' ? say(GAUGE) : say(2n ** 96n, 0, 0, 0, 0, 0, true);
     if (target === WETH) return say('WETH');
     if (target === USDC.toLowerCase()) return say('USDC');
-    const dex = (['uniswap-v3', 'uniswap-v4'] as const).find((id) => dexContracts(id, chainId)?.positionManager.toLowerCase() === target);
+    const dex = [...SEARCHED, 'uniswap-v4' as const].find((id) => dexContracts(id, chainId)?.positionManager.toLowerCase() === target);
     if (!dex) return { ok: true, data: '0x' }; // no such contract on this chain
-    const held = [...state.positions].filter(([, position]) => position.dex === dex);
+    const held = [...state.positions].filter(([, position]) => position.dex === dex).map(([key, position]) => [position.id ?? key, position] as const);
     if (name === 'factory') return say(FACTORY);
     const mine = held.filter(([, position]) => position.owner === String(args[0]));
     if (name === 'balanceOf') return say(mine.length);
@@ -112,8 +126,7 @@ export function walletChains(now: () => number) {
     if (method === 'eth_getBlockByNumber') return reply({ result: { timestamp: `0x${Math.floor((now() - (state.behind ?? 0)) / 1000).toString(16)}`, number: '0x1' } });
     if (method === 'eth_getCode') {
       const address = String((params as unknown[])[0]).toLowerCase();
-      // (the search only finds this DEX here: the others have farms and storage of their own to read)
-      return reply({ result: dexContracts('uniswap-v3', chainId)?.positionManager.toLowerCase() === address ? '0x60' : '0x' });
+      return reply({ result: SEARCHED.some((id) => dexContracts(id, chainId)?.positionManager.toLowerCase() === address) ? '0x60' : '0x' });
     }
     if (method !== 'eth_call') return reply({ error: { code: -32601, message: `the method ${method} does not exist` } });
     const { ok, data } = answer(chainId, state, params[0].to, params[0].data);

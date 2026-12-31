@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AGAINST_COIN, AGAINST_FUND, AGAINST_LISTED, type Candidate, MOST_OF_KNOWN, TURNS, Tally, amountsIn, countedNumbers, demandsOf, isAlive, isHollow, isIdle, isTurnOf, largeEnough, marketOf, parOf, plainName, rateIn, unfitBecause } from '../scripts/pool-scan/auswahl.ts';
+import { AGAINST_COIN, AGAINST_FUND, AGAINST_LISTED, type Candidate, MOST_OF_KNOWN, TURNS, Tally, amountsIn, countedNumbers, demandsOf, isAlive, isBlank, isHollow, isIdle, isTurnOf, largeEnough, marketOf, parOf, plainName, rateIn, unfitBecause } from '../scripts/pool-scan/auswahl.ts';
 import { type Coin, type ScannedPool, coinsOn, knownWorth } from '../scripts/pool-scan/lesen.ts';
 import { BROKEN_DOLLARS, CURRENCY_TOKENS } from '../src/currency-data.ts';
 import { everyToken } from '../src/pool-factories.ts';
@@ -45,6 +45,23 @@ test('a pool with an unknown token DexScreener has forgotten: the known money th
   assert.equal(isIdle({ numbers, countedUsd: 25_000, silent: false }, AGAINST_COIN, NOW), false, 'es zählt zu wenig');
   assert.equal(isIdle({ numbers: { ...numbers, tvlUsd: 25_000 }, countedUsd: 1, silent: false }, AGAINST_COIN, NOW), false);
   assert.equal(isIdle({ numbers, silent: true }, AGAINST_COIN, NOW), false);
+});
+
+test('a pool another source names and the app had better not show: empty, made up or not for the bot; never a small or quiet one', () => {
+  const numbers = (knownUsd: number, tvlUsd = 2 * knownUsd): PoolNumbers => ({ symbols: new Map(), tvlUsd, knownUsd, volumeUsd1d: 0 });
+  assert.equal(isBlank({ bare: true }), true, 'auf der Chain liegt nichts darin');
+  // the coin of its maker against next to nothing (DYPE/USDT on 31.12.2026: 263,667 $ named, 354 $ of them real)
+  assert.equal(isBlank({ numbers: numbers(354, 263_667), why: 'unbekannter Token' }), true);
+  assert.equal(isBlank({ numbers: numbers(499), why: 'unbekannter Token' }), true);
+  assert.equal(isBlank({ numbers: numbers(1_000, 25_000), why: 'unbekannter Token' }), true, 'mehr als das Zwanzigfache');
+  assert.equal(isBlank({ countedUsd: 499, why: 'unbekannter Token' }), true);
+  // small, quiet, or of a token nobody lists: real, and shown with a word about it
+  for (const real of [{ numbers: numbers(500), why: 'unbekannter Token' }, { countedUsd: 500, why: 'unbekannter Token' }, { numbers: numbers(600) }, { numbers: numbers(5_000, 90_000), why: 'unbekannter Token' }] as const) assert.equal(isBlank(real), false, JSON.stringify(real));
+  // what the bot cannot do, and what is not what its name says
+  for (const why of ['Hook redet mit', 'Hook zu teuer', 'Hook nicht messbar', 'Gebühr zu hoch', 'Token mit Abzug', 'keine Range', 'Nachahmer', 'ohne Namen', 'Geld nur in unbekannten Token', 'Kurs nur aus diesem Pool', 'V4 nicht auf der Chain'] as const) assert.equal(isBlank({ numbers: numbers(90_000), why }), true, why);
+  // nobody answered: that says nothing against a pool
+  for (const why of ['stumm', 'Schlüssel unbekannt'] as const) assert.equal(isBlank({ numbers: numbers(10), bare: true, why }), false, why);
+  assert.equal(isBlank({}), false, 'niemand hat gezählt');
 });
 
 test('two known tokens: money is enough, nobody has to trade; one without a price needs half of it', () => {

@@ -569,9 +569,16 @@ const DEX_NAMES: Record<string, string> = {
   'orca-dex': 'Orca',
   'meteora-dlmm': 'Meteora',
   'raydium-amm': 'Raydium',
+  'aerodrome-slipstream': dexInfo('aerodrome').name,
+  'velodrome-v3': dexInfo('velodrome').name,
 };
 
-/** DefiLlama's slugs of the DEXes the bot can manage (the older Aerodrome and Velodrome have other contracts). */
+/**
+ * DefiLlama's slugs of the DEXes the bot can manage. Not the first Aerodrome's and Velodrome's: DefiLlama names neither the
+ * address of a pool nor which of Aerodrome's three factories it is of, and its APRs are far too low (31.12.2026: 1.4 % for
+ * WETH/USDC, whose fees of a day are 13.5 % a year at KyberSwap). Their pools come from the app's own directory and from
+ * KyberSwap.
+ */
 const BOT_SLUGS: Record<string, DexId> = {
   'aero-slipstream': 'aero',
   'uniswap-v3': 'uniswap-v3',
@@ -595,6 +602,7 @@ const BOT_SLUGS: Record<string, DexId> = {
   'supernova-cl': 'supernova-cl',
   'alandale-v3': 'alandale',
   communityv3: 'community-v3',
+  'agni-finance': 'agni',
   up: 'up',
   fables: 'fables',
 };
@@ -641,7 +649,7 @@ const CHAIN_SEARCH_WORDS: Record<string, string> = {
 
 /**
  * The DEX adapter of the bot that can manage a position in this pool: the concentrated pools of the new Aero
- * (Metadex Slipstream, "aero-slipstream"; the older Aerodrome and Velodrome deployments have other contracts),
+ * (Metadex Slipstream, "aero-slipstream"; not those of the first Aerodrome and Velodrome, see BOT_SLUGS),
  * Uniswap V3 and V4, PancakeSwap V3, SushiSwap V3, Camelot V3 (Algebra), Pharaoh V3, Blackhole CLMM and Thena Integral
  * (Algebra Integral), each on the chains the app has its contracts for. Uniswap V4 pools whose hook sets the fee
  * (DefiLlama: "Dynamic fee (hook)", "… (hook)") are not for the bot from this source: it names neither the pool's

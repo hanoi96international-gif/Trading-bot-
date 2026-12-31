@@ -22,7 +22,7 @@ const written: Partial<Record<DexId, RegExp>> = {
   'blackhole-clmm': /Blackhole CLMM/,
   'thena-integral': /Thena Integral/,
 };
-const named = (dex: DexId, cell: string) => (written[dex] ?? new RegExp(`\\b${DEXES[dex].name}`)).test(cell);
+const named = (dex: DexId, cell: string) => (written[dex] ?? new RegExp(`\\b${DEXES[dex].name.replace(/[()]/g, '\\$&')}(?![a-z])`)).test(cell);
 
 test('Anleitung: Die Tabelle der Chains nennt je Chain genau die DEXe der App', () => {
   assert.deepEqual([...rows.keys()].sort(), CHAINS.map(({ name }) => name).sort(), 'jede Chain eine Zeile');

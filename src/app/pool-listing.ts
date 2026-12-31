@@ -11,6 +11,7 @@ import {
   DIRECTORY_OLD_MS,
   DIRECTORY_URL,
   directoryEntry,
+  entryKey,
   otherEntry,
   packTokens,
   readDirectory,
@@ -19,6 +20,7 @@ import {
   renewedOnSolana,
   solanaDirectoryEntry,
 } from '../pool-directory.ts';
+import type { DexId } from '../dexes.ts';
 import { learnTokens } from '../learned-tokens.ts';
 import type { MarketPool } from '../market-price.ts';
 import type { FinderPool } from '../pools.ts';
@@ -34,6 +36,11 @@ const TIMEOUT_MS = 30_000;
 const SWAP_WAIT_MS = 8_000;
 /** After a failure the next swap does not wait again. */
 const SWAP_AGAIN_MS = 60_000;
+/**
+ * DefiLlama's names of the first Aerodrome and Velodrome. It names neither the address of a pool nor its factory, and an APR
+ * far below the real one (src/pools.ts BOT_SLUGS): where the directory has the pools of the DEX, its own entries say it.
+ */
+const FIRST_SLIPSTREAM: Readonly<Record<string, DexId>> = { 'aerodrome-slipstream': 'aerodrome', 'velodrome-v3': 'velodrome' };
 /** Where the tokens learned from it stay between starts: a fund of the wallet keeps its name without a network. */
 const TOKENS_KEY = 'neueToken';
 
@@ -41,7 +48,10 @@ export class PoolListing {
   private directory?: PoolDirectory;
   private byAddress = new Map<string, DirectoryPool>();
   private onSolana = new Map<string, SolanaDirectoryPool>();
-  /** The tokens of those: ones somebody vouches for. */
+  /** Pools other sources name and in which nothing real lies (PoolDirectory.blanks). */
+  private blanks: ReadonlySet<string> = new Set();
+  /** The DEXes it has pools of, as "chain:dex". */
+  private dexes: ReadonlySet<string> = new Set();
   private finderEntries: FinderPool[] = [];
   private otherEntries: UnmanagedPool[] = [];
   private readAt?: number;
@@ -121,9 +131,15 @@ export class PoolListing {
    * search brings those that are left, with the warning). On 31.12.2026 these were 845 of DefiLlama's 2,080. The DEXes did
    * not have 418 of them any more, most of a "TRC20" or a "MONERO" whose maker had taken the money out; in the others lay
    * tokens nobody trades, or ones their makers trade with themselves ("TRC20/USDC, 53 %").
+   * On the other chains the directory names what it looked for and found empty or made up (PoolDirectory.blanks). A pool with
+   * rewards of its own stays: little lies in it as long as few know of them.
    */
   gone(pool: FinderPool): boolean {
-    return pool.solana !== undefined && !pool.address && this.freshOnSolana();
+    if (pool.solana) return !pool.address && this.freshOnSolana();
+    if (!pool.chainId || pool.gauge || pool.merkl || !this.fresh()) return false;
+    if (pool.address) return this.blanks.has(`${pool.chainId}:${pool.address.toLowerCase()}`);
+    const first = FIRST_SLIPSTREAM[pool.project];
+    return first ? this.dexes.has(`${pool.chainId}:${first}`) : this.blanks.size > 0 && this.blanks.has(entryKey(pool) ?? '');
   }
 
   /**
@@ -174,6 +190,8 @@ export class PoolListing {
     if (learnTokens(directory.tokens)) this.platform.storage.set(TOKENS_KEY, JSON.stringify(packTokens(directory.tokens)));
     this.byAddress = new Map(directory.pools.map((pool) => [`${pool.chainId}:${pool.address}`, pool]));
     this.onSolana = new Map(directory.onSolana.map((pool) => [pool.address, pool]));
+    this.blanks = new Set(directory.blanks);
+    this.dexes = new Set(directory.pools.map((pool) => `${pool.chainId}:${pool.dex}`));
     this.finderEntries = [...directory.pools.map(directoryEntry), ...directory.onSolana.map(solanaDirectoryEntry)].filter((entry): entry is FinderPool => entry !== undefined);
     this.otherEntries = directory.others.map(otherEntry).filter((entry): entry is UnmanagedPool => entry !== undefined);
     listV4Keys(directory.pools.flatMap((pool) => (pool.key ? [[pool.address, { tokens: pool.tokens, ...pool.key }] as const] : [])));

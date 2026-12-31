@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { ZeroAddress, getAddress } from 'ethers';
+import { isWalletOrigin } from '../src/app/browser-wallet.ts';
+import { DEXES } from '../src/dexes.ts';
 import {
+  DEXSCREENER_CHAINS,
   GECKO_PAGES,
   dexPoolUrl,
   dexscreenerPoolUrls,
@@ -67,14 +70,18 @@ test('KyberSwap Earn: pools of the bot DEXes on app chains, native ETH as addres
 });
 
 test('KyberSwap Earn: the lists read and the key of a V4 pool from its details', () => {
-  const urls = kyberListUrls();
-  assert.equal(urls.length, 7);
+  const all = kyberListUrls();
+  assert.equal(all.length, 8);
+  // the first Aerodrome has a list of its own: among the others its pools would be left out, and push some of them out
+  const [urls, apart] = [all.slice(0, 7), new URL(all[7]!).searchParams];
+  assert.deepEqual([apart.get('protocol'), apart.get('chainIds'), apart.get('sortBy'), apart.get('limit'), apart.get('page')], ['aerodromecl,aerodromecl2,aerodromecl3', '8453', 'earn_fee', '100', '1']);
   for (const url of urls) {
     const query = new URL(url).searchParams;
     assert.equal(new URL(url).host, 'earn-service.kyberswap.com');
     assert.equal(query.get('limit'), '100');
     assert.match(query.get('protocol')!, /uniswapv3,uniswap-v4,pancake-v3,sushiswap-v3/);
     assert.match(query.get('chainIds')!, /\b8453\b/);
+    assert.doesNotMatch(query.get('protocol')!, /aerodrome/);
   }
   assert.deepEqual(
     urls.map((url) => `${new URL(url).searchParams.get('sortBy') || new URL(url).searchParams.get('tag')}#${new URL(url).searchParams.get('page')}`),
@@ -221,6 +228,11 @@ test('earnings of 1,000 $ shrink in a small pool, fees a day, page of a pool at 
   // PancakeSwap's new domain (the old one redirects there; in the app's browser that left the app before)
   assert.equal(dexPoolUrl({ bot: 'pancake-v3', chainId: '56', address: '0xabc' }), 'https://pancake.xyz/info/v3/pairs/0xabc');
   assert.equal(dexPoolUrl({ bot: 'camelot-v3', chainId: '42161', address: '0xabc' }), undefined);
+  // a DEX whose page would have to ask for the wallet first: the pool at DexScreener, never that page
+  for (const { id, url, chains } of Object.values(DEXES)) {
+    if (isWalletOrigin(new URL(url).origin)) continue;
+    for (const chainId of Object.keys(chains)) assert.equal(dexPoolUrl({ bot: id, chainId, address: '0xabc' }), `https://dexscreener.com/${DEXSCREENER_CHAINS[chainId]}/0xabc`, `${id} ${chainId}`);
+  }
   assert.equal(dexPoolUrl({ bot: 'uniswap-v3', chainId: '8453' }), undefined);
 });
 

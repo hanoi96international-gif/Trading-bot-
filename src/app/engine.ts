@@ -3,10 +3,10 @@
 // A cycle is one pass over all positions; the host (Android alarms or a timer) decides when the next one runs.
 import { savedEntries } from '../saved.ts';
 import { Contract, type JsonRpcApiProvider, type Result, Wallet, ZeroAddress, formatEther, getAddress, parseEther } from 'ethers';
-import { ERC20_ABI, V4_POSITION_MANAGER_ABI } from '../abis.ts';
+import { ERC20_ABI, GAUGE_ABI, V4_POSITION_MANAGER_ABI } from '../abis.ts';
 import { dexAdapter, factoryOf } from '../dex-adapter.ts';
-import { BOT_DEX_IDS, type DexId, dexInfo, isDexId } from '../dexes.ts';
-import { type BigBlockSwitch, Chain, SendLock, describeError, gasAmountText } from '../chain.ts';
+import { BOT_DEX_IDS, type DexId, dexInfo, isDexId, setsOf } from '../dexes.ts';
+import { type BigBlockSwitch, Chain, SendLock, describeError, gasAmountText, isNoAnswer } from '../chain.ts';
 import { CHAINS, chainInfo, chainLabel } from '../chains.ts';
 import { readable } from '../readable.ts';
 import { type Config, ConfigError } from '../config.ts';
@@ -1218,28 +1218,63 @@ export class Engine {
   /**
    * Positions of the wallet with liquidity on all chains of one DEX: those in the wallet and, for Aero and up., those
    * staked in a gauge. `failed`: chains that could not be asked. `partial`: chains where not all were found (Uniswap
-   * V4: only the recent blocks can be searched, older positions go by number).
+   * V4: only the recent blocks can be searched, older positions go by number). A DEX with several sets of contracts:
+   * the positions at all of them.
    */
   async findPositions(dex: DexId = 'aero'): Promise<{ found: FoundPosition[]; failed: string[]; partial: string[] }> {
     const found: FoundPosition[] = [];
-    const failed: string[] = [];
-    const partial: string[] = [];
+    const failed = new Set<string>();
+    const partial = new Set<string>();
     // all chains at once, the results in the order of the chains
-    const chainIds = dexChainIds(this.opts.settings, dex, this.opts.contracts);
-    const results = await Promise.allSettled(chainIds.map((chainId) => this.findOn(chainId, dex)));
+    const places = setsOf(dex).flatMap((set) => dexChainIds(this.opts.settings, set, this.opts.contracts).map((chainId) => ({ chainId, set })));
+    const results = await Promise.allSettled(places.map(({ chainId, set }) => this.findOn(chainId, set)));
     results.forEach((result, index) => {
-      const label = chainLabel(chainIds[index]!);
+      const label = chainLabel(places[index]!.chainId);
       if (result.status === 'rejected') {
-        failed.push(label);
+        failed.add(label);
         return;
       }
       found.push(...result.value.found);
-      if (!result.value.complete) partial.push(label);
+      if (!result.value.complete) partial.add(label);
     });
-    return { found, failed, partial };
+    return { found, failed: [...failed], partial: [...partial] };
   }
 
-  private async findOn(chainId: string, dex: DexId): Promise<{ found: FoundPosition[]; complete: boolean }> {
+  /**
+   * The set of contracts a position's number belongs to, for a DEX with several on a chain: each position manager counts
+   * from 1, so the number alone does not say. The one where it is this wallet's (or was staked by it), else the first that
+   * has it at all.
+   */
+  async setOf(chainInput: unknown, input: unknown, dex: DexId): Promise<DexId> {
+    const chainId = parseChainId(this.opts.settings, chainInput);
+    const tokenId = parsePositionId(input);
+    const sets = setsOf(dex).filter((set) => dexChainIds(this.opts.settings, set, this.opts.contracts).includes(chainId));
+    if (sets.length < 2) return sets[0] ?? dex;
+    const provider = await this.providerOn(chainId).catch((error) => {
+      throw new ValidationError(`Keine Verbindung zu ${chainLabel(chainId)} (${describeError(error)}). Prüfe die RPC-URL.`);
+    });
+    /** What a contract says; undefined if it says no. */
+    const said = async <T>(answer: Promise<T>): Promise<T | undefined> => {
+      try {
+        return await answer;
+      } catch (error) {
+        if (isNoAnswer(error)) throw new ValidationError(`${chainLabel(chainId)} antwortet gerade nicht. Versuche es gleich noch einmal.`);
+        return undefined;
+      }
+    };
+    const owners = await Promise.all(
+      sets.map((set) => said<string>(new Contract(dexContractsOn(set, chainId, this.opts.contracts).positionManager, dexAdapter(set).positionManagerAbi, provider).ownerOf!(tokenId))),
+    );
+    const mine = owners.findIndex((owner) => owner && getAddress(owner) === getAddress(this.address));
+    if (mine >= 0) return sets[mine]!;
+    // (staked, the NFT is the gauge's)
+    const staked = await Promise.all(owners.map((owner) => owner && said<boolean>(new Contract(owner, GAUGE_ABI, provider).stakedContains!(this.address, tokenId))));
+    const at = staked.indexOf(true);
+    return sets[at >= 0 ? at : Math.max(0, owners.findIndex(Boolean))]!;
+  }
+
+  /** The connection to a chain, made if there is none yet. */
+  private async providerOn(chainId: string): Promise<PostRpcProvider> {
     const conn = this.connection(chainId);
     // connecting replaces the provider of the bots: never in the middle of a check
     if (!conn.provider) {
@@ -1247,7 +1282,11 @@ export class Engine {
         if (!conn.provider) await this.connect(conn);
       });
     }
-    const provider = conn.provider!;
+    return conn.provider!;
+  }
+
+  private async findOn(chainId: string, dex: DexId): Promise<{ found: FoundPosition[]; complete: boolean }> {
+    const provider = await this.providerOn(chainId);
     const contracts = dexContractsOn(dex, chainId, this.opts.contracts);
     const npmAddress = contracts.positionManager;
     if (!npmAddress || (await provider.getCode(npmAddress)) === '0x') return { found: [], complete: true };

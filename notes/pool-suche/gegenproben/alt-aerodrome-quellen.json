@@ -1,0 +1,8 @@
+[
+["zweite Fabrik als erste", "aerodromecl2: { dex: 'aerodrome-2',", "aerodromecl2: { dex: 'aerodrome',"],
+["dritte Fabrik fehlt", "  aerodromecl3: { dex: 'aerodrome-3', project: 'aerodrome-slipstream' },\n", ""],
+["keine eigene Liste", "    list({ sortBy: 'earn_fee', protocol: names.filter((name) => KYBER_APART.has(name)).join(','), chainIds: '8453' }),\n", ""],
+["unter den anderen", "names.filter((name) => !KYBER_APART.has(name)).join(',')", "names.join(',')"],
+["Agni ohne Protokoll-Anteil", "    case 'agni':\n", ""],
+["Agni wie PancakeSwap auf Base", "return dex === 'pancake-v3' && chainId !== '56' ? 0.88", "return chainId !== '56' ? 0.88"]
+]

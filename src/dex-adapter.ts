@@ -281,6 +281,19 @@ export const UP_ADAPTER: DexAdapter = {
 };
 
 /**
+ * The first Aerodrome and Velodrome Slipstream, the original up. was copied from: the same calls, but no staking. Their
+ * gauges ended on 22.10.2026, so a position earns its share of the swap fees, which the factory's fee module changes.
+ */
+function firstSlipstreamAdapter(id: DexId, name: string): DexAdapter {
+  const { classicGauges: _none, ...rest } = UP_ADAPTER;
+  return { ...rest, id, name, gauges: false, dynamicFee: true, gaugeOf: async () => ZeroAddress };
+}
+export const AERODROME_ADAPTER: DexAdapter = firstSlipstreamAdapter('aerodrome', 'Aerodrome (alt)');
+export const AERODROME_2_ADAPTER: DexAdapter = firstSlipstreamAdapter('aerodrome-2', 'Aerodrome (alt)');
+export const AERODROME_3_ADAPTER: DexAdapter = firstSlipstreamAdapter('aerodrome-3', 'Aerodrome (alt)');
+export const VELODROME_ADAPTER: DexAdapter = firstSlipstreamAdapter('velodrome', 'Velodrome (alt)');
+
+/**
  * Hybra (HyperEVM): position manager, factory, router and pools of the first Aerodrome Slipstream (pools by tick
  * spacing, mint with a start price, a gauge per pool), Blackhole's gauges (hybraGauges) and no quoter on the chain:
  * the app's own (src/swap-quoter.ts; the pools call uniswapV3SwapCallback).
@@ -421,6 +434,9 @@ export const COMMUNITY_V3_ADAPTER: DexAdapter = {
   // nobody can add or change a tier any more (the factory has no owner): not asked for each time
   keys: async () => [...COMMUNITY_V3_FEE_TIERS],
 };
+
+/** Agni (Mantle): PancakeSwap V3's fee tiers, no farms. */
+export const AGNI_ADAPTER: DexAdapter = feeKeyedAdapter('agni', 'Agni', PANCAKE_FEE_TIERS, FIRST_ROUTER);
 
 /** Project X and HyperSwap V3 (HyperEVM): no quoter on the chain. Project X has a fifth fee tier of 2 % (tick spacing 400). */
 export const PROJECT_X_FEE_TIERS: readonly number[] = [100, 500, 3000, 10000, 20000];
@@ -939,6 +955,16 @@ export function dexAdapter(id: DexId | undefined): DexAdapter {
       return FLUXION_ADAPTER;
     case 'community-v3':
       return COMMUNITY_V3_ADAPTER;
+    case 'agni':
+      return AGNI_ADAPTER;
+    case 'aerodrome':
+      return AERODROME_ADAPTER;
+    case 'aerodrome-2':
+      return AERODROME_2_ADAPTER;
+    case 'aerodrome-3':
+      return AERODROME_3_ADAPTER;
+    case 'velodrome':
+      return VELODROME_ADAPTER;
     case 'project-x':
       return PROJECT_X_ADAPTER;
     case 'hyperswap-v3':

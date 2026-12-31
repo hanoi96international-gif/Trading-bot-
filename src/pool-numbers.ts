@@ -128,7 +128,7 @@ export function loneToken(chainId: string, tokens: readonly string[]): string | 
 export function venueName(dexId: unknown, labels?: unknown): string {
   const id = String(dexId ?? '');
   if (!id || /^0x/i.test(id)) return 'DEX ohne Namen';
-  // the DEX before it became aero.xyz: its farms are switched off since October 2026 (the app manages the new one)
+  // the DEX before it became aero.xyz, as the app names it too: here its V2 pools, whose farms are switched off since October 2026
   if (/^(aero|velo)drome$/i.test(id)) return `${id[0]!.toUpperCase()}${id.slice(1)} (alt)`;
   const kind = (Array.isArray(labels) ? labels : []).map(String).find((label) => /^(v\d|clmm|dlmm|cpmm)$/i.test(label));
   return `${id[0]!.toUpperCase()}${id.slice(1)}${kind ? ` ${kind.toUpperCase()}` : ''}`.slice(0, 40);

@@ -205,6 +205,8 @@ export function dexLogoUrl(dex: string, slug?: string): string | undefined {
   if (lower.startsWith('alandale')) return DEX_EXTRA_LOGOS.alandale;
   // CommunityV3 (Ethereum): DefiLlama's protocol "communityv3"
   if (lower.startsWith('community')) return DEX_EXTRA_LOGOS['community-v3'];
+  // Agni (Mantle): DefiLlama's protocol "agni-finance"
+  if (lower.startsWith('agni')) return DEX_EXTRA_LOGOS.agni;
   return slug ? protocolLogoUrl(slug) : undefined;
 }
 

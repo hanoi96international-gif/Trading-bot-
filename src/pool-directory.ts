@@ -7,7 +7,7 @@
 // Nothing here is trusted with money: a position is opened in the pool the chain names for tokens and fee, the key of a
 // Uniswap V4 pool must hash to the pool's id (src/uniswap-v4.ts listV4Key), and no bot buys a token only the directory
 // names (src/learned-tokens.ts).
-import { DEX_IDS, type DexId, dexContracts, keyedByTickSpacing } from './dexes.ts';
+import { DEX_IDS, type DexId, dexContracts, keyedByTickSpacing, onePoolPerPair } from './dexes.ts';
 import { chainInfo } from './chains.ts';
 import { type LearnedToken, provenToken } from './learned-tokens.ts';
 import { type FinderPool, MAX_FEE, classify, classifySolana, pairName, solanaPairName } from './pools.ts';
@@ -125,7 +125,19 @@ export interface PoolDirectory {
   tokens: LearnedToken[];
   /** By chain (none in the files of the program before 2.3.3). */
   counts?: ChainCount[];
+  /**
+   * Pools the finder's other sources name and in which nothing real lies: "chain:address", or the key of an entry without an
+   * address (entryKey). On 31.12.2026 DefiLlama had USD3/USDC with 237 % and APXUSD/USDC with 251 % a year on Ethereum, both
+   * without one position, and KyberSwap 263,667 $ in a pool that held 354 $ and a coin of its maker.
+   */
+  blanks?: string[];
 }
+
+/** What tells a pool of an entry that does not name its address: chain, DEX, tokens, and the fee or what else the DEX goes by. */
+export const entryKey = (pool: Pick<FinderPool, 'chainId' | 'bot' | 'tokens' | 'fee' | 'tickSpacing' | 'feePool'>): string | undefined =>
+  pool.chainId && pool.bot && pool.tokens?.length === 2
+    ? `${pool.chainId}|${pool.bot}|${pool.tokens.map((token) => token.toLowerCase()).sort().join('|')}|${keyedByTickSpacing(pool.bot) ? pool.tickSpacing : onePoolPerPair(pool.bot) ? (pool.feePool ? 1 : 0) : pool.fee}`
+    : undefined;
 
 /** What of a pool is only written where there is something to say. */
 interface More {
@@ -157,6 +169,7 @@ interface Packed {
   n?: TokenRow[];
   /** Chain, pools listed, and of those that are not the reason, how many, and the dollars in them. */
   counts?: [string, number, [string, number, number][]][];
+  blanks?: string[];
 }
 type TokenRow = [string, string, string, string, string, 0 | 1, number, number?];
 
@@ -213,7 +226,7 @@ export function packDirectory(directory: PoolDirectory): Packed {
   }
   const tokens = packTokens(directory.tokens);
   const counts = directory.counts?.map(({ chainId, listed, out }): NonNullable<Packed['counts']>[number] => [chainId, listed, out.map(({ reason, count, tvlUsd }) => [reason, count, Math.round(tvlUsd)])]);
-  return { v: VERSION, at: directory.at, chains, solana: [...directory.solana].sort((a, b) => a.address.localeCompare(b.address)), ...(tokens.length ? { n: tokens } : {}), ...(counts?.length ? { counts } : {}) };
+  return { v: VERSION, at: directory.at, chains, solana: [...directory.solana].sort((a, b) => a.address.localeCompare(b.address)), ...(tokens.length ? { n: tokens } : {}), ...(counts?.length ? { counts } : {}), ...(directory.blanks?.length ? { blanks: [...directory.blanks].sort() } : {}) };
 }
 
 export const packTokens = (tokens: readonly LearnedToken[]): TokenRow[] =>
@@ -259,8 +272,10 @@ export function readDirectory(raw: unknown): PoolDirectory {
     solana: Array.isArray(packed.solana) ? packed.solana.filter(isSolanaPool) : [],
     tokens: readTokens(packed.n),
     ...(Array.isArray(packed.counts) ? { counts: readCounts(packed.counts) } : {}),
+    ...(Array.isArray(packed.blanks) ? { blanks: packed.blanks.filter((key) => typeof key === 'string' && BLANK.test(key)) } : {}),
   };
 }
+const BLANK = /^\d+(:0x[0-9a-f]{40}([0-9a-f]{24})?|\|[a-z0-9-]+(\|0x[0-9a-f]{40}){2}\|\w+)$/;
 
 const readCounts = (rows: readonly unknown[]): ChainCount[] =>
   rows.flatMap((row) => {
