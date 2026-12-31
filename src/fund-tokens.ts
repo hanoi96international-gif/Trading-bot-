@@ -7,7 +7,7 @@ import { isDollarToken } from './pegs.ts';
 import { isStableSymbol, knownTokens } from './prices.ts';
 import { RWA_SOLANA, RWA_TOKENS, type RwaToken, rwaSearchText } from './rwa.ts';
 import { matchesWords, meaningWords, searchWords } from './search.ts';
-import { stockTokens } from './stock-tokens.ts';
+import { solanaStocks, stockTokens } from './stock-tokens.ts';
 import { listedToken, listedTokens } from './token-list.ts';
 
 export interface FundAddress {
@@ -25,6 +25,7 @@ let funds: ReadonlyMap<string, FundAddress> | undefined;
 onLearned(() => {
   funds = undefined;
   texts = undefined;
+  fundNames = undefined;
 });
 /** Every one of them on the EVM chains, by "chain:address". */
 export function fundAddresses(): ReadonlyMap<string, FundAddress> {
@@ -65,12 +66,25 @@ const plainSymbol = (symbol: string): string => symbol.trim().replaceAll('₮', 
 /** The name of a big coin, of a dollar everybody knows or of a coin that stands for another currency (EURC, ZCHF). */
 export const famousName = (symbol: string): boolean => FAMOUS.has(plainSymbol(symbol)) || isStableSymbol(plainSymbol(symbol)) || currencyNamed(symbol) !== undefined;
 
+let fundNames: ReadonlySet<string> | undefined;
+/** Whether a fund, a stock or a metal of the app's lists is called so: on this chain, or (none given) on any, Solana too. */
+export function fundNamed(symbol: string, chainId?: string): boolean {
+  fundNames ??= new Set([
+    ...[...fundAddresses().values()].flatMap((fund) => [plainSymbol(fund.symbol), `${fund.chainId}:${plainSymbol(fund.symbol)}`]),
+    ...[...RWA_TOKENS.filter((token) => token.solana).map((token) => token.symbol), ...solanaStocks().map(([, own]) => own)].flatMap((own) => [plainSymbol(own), `${RWA_SOLANA}:${plainSymbol(own)}`]),
+  ]);
+  return fundNames.has(chainId ? `${chainId}:${plainSymbol(symbol)}` : plainSymbol(symbol));
+}
+
 /** Given as a token's logo: it only bears the name of a known coin, so it gets neither that coin's picture nor its own (often the same). */
 export const NO_LOGO = 'none';
 
-/** A token on a chain of the app that has such a name but is in no list of the app: it gets no logo of the coin either. */
+/**
+ * A token on a chain of the app that has such a name, or that of a fund or stock there, but is in no list of the app: it
+ * gets no logo of the coin either. (On Robinhood Chain "MCD" is McDonald's, and a coin called Meridian Capital.)
+ */
 export function isStranger(chainId: string | undefined, address: string | undefined, symbol: string): boolean {
-  if (!chainId || !address || !/^0x[0-9a-fA-F]{40}$/.test(address) || !famousName(symbol) || !listedTokens(chainId).length) return false;
+  if (!chainId || !address || !/^0x[0-9a-fA-F]{40}$/.test(address) || !listedTokens(chainId).length || !(famousName(symbol) || fundNamed(symbol, chainId))) return false;
   return !/^0xe{40}$/i.test(address) && !trustedToken(chainId, address);
 }
 
@@ -84,9 +98,10 @@ export function isDollarAt(chainId: string | undefined, address: string | undefi
 }
 
 /**
- * Which tokens of a pool on an EVM chain carry a famous name but are in no list of the app (their places in `names`):
- * a "USDC" on Ethereum was a joke with a trillion pieces, two "USDT" on Base were worth nothing. `names` and `tokens`
- * need not be in the same order (the sources differ): the names of the tokens the app knows are taken off first.
+ * Which tokens of a pool on an EVM chain carry a famous name, or that of a fund or stock on the chain, but are in no list
+ * of the app (their places in `names`): a "USDC" on Ethereum was a joke with a trillion pieces, two "USDT" on Base were
+ * worth nothing. `names` and `tokens` need not be in the same order (the sources differ): the names of the tokens the app
+ * knows are taken off first.
  */
 export function strangers(chainId: string, tokens: readonly string[], names: readonly string[]): number[] {
   const unknown = tokens.map((token) => !trustedToken(chainId, token));
@@ -102,7 +117,7 @@ export function strangers(chainId: string, tokens: readonly string[], names: rea
     }
   }
   for (const { index } of known) left.delete(left.has(index) ? index : [...left][0]!);
-  return [...left].filter((place) => famousName(names[place]!));
+  return [...left].filter((place) => famousName(names[place]!) || fundNamed(names[place]!, chainId));
 }
 
 const chainName = (chainId: string): string => CHAINS.find((chain) => chain.id === chainId)?.name ?? '';

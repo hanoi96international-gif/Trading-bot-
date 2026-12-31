@@ -8,6 +8,7 @@ import { CURRENCY_CODES, currencyAt, currencyNamed, isCurrency } from './currenc
 import { type DexId, dexContracts, dexInfo, hasFeePools, keyedByTickSpacing, onePoolPerPair } from './dexes.ts';
 import { isStranger, trustedToken } from './fund-tokens.ts';
 import { knownWeth } from './prices.ts';
+import { tokenName } from './readable.ts';
 import { type RwaKind, rwaPoolCategory, rwaTokenAt, rwaTokenOnSolana } from './rwa.ts';
 import { matchesWords, meaningWords } from './search.ts';
 import { reachOfRange } from './solana/meteora-dlmm.ts';
@@ -304,9 +305,9 @@ export function transferFeeRefuses(pool: { solana?: SolanaClmmDex; transferFee?:
   return pool.transferFee !== undefined && (pool.transferFee.bps > MAX_TRANSFER_FEE_BPS || pool.solana === 'meteora');
 }
 
-/** The app opens no position in this pool: a token's transfer fee, or the DEX warns of the pool. */
-export function staysOut(pool: Pick<FinderPool, 'solana' | 'transferFee' | 'warnedBy'>): boolean {
-  return pool.warnedBy !== undefined || transferFeeRefuses(pool);
+/** The app opens no position in this pool: a token's transfer fee, or the pool itself (`shut`). */
+export function staysOut(pool: Pick<FinderPool, 'solana' | 'transferFee' | 'shut'>): boolean {
+  return pool.shut !== undefined || transferFeeRefuses(pool);
 }
 
 /** What a saved pool must have (src/saved.ts). */
@@ -367,8 +368,8 @@ export interface FinderPool {
   transferFee?: TransferFeeNote;
   /** The pool's tokens (as the pair names them) Jupiter has not checked (Solana), or that carry a famous name and are in no list (EVM), as last read for the card. */
   unchecked?: string[];
-  /** The DEX that warns of this pool of its own (Orca), as last read for the card. */
-  warnedBy?: string;
+  /** Why the app opens no position in it, in a sentence (Orca warns of the pool, or it knows no range), as last read for the card. */
+  shut?: string;
   /** The sources that list the pool; the first is the one whose numbers are shown. Undefined: DefiLlama only. */
   sources?: PoolSource[];
   /** Fees of the last 24 hours in dollars (KyberSwap). */
@@ -779,9 +780,14 @@ export function classifySolana(symbol: string, mints: readonly string[]): { cate
   return classify(symbol, undefined, mints, rwaTokenOnSolana, (mint) => solanaStock(mint) !== undefined);
 }
 
+/** "WETH/USDC": the names two tokens give themselves, which can be anything (a line of advertising, a slash). */
+export function pairName(symbols: readonly string[]): string {
+  return symbols.map((symbol) => tokenName(symbol).replaceAll('/', '-')).join('/');
+}
+
 /** SOL is wrapped in every pool of Solana; the sources write "WSOL" or "SOL", the app one of them. */
 export function solanaPairName(symbols: readonly string[]): string {
-  return symbols.map((symbol) => (symbol === 'WSOL' ? 'SOL' : symbol)).join('/');
+  return pairName(symbols.map((symbol) => (symbol === 'WSOL' ? 'SOL' : symbol)));
 }
 
 /** Names, categories and kind of a pool again, with the rules of now (a list or favourite saved by an older app). */
@@ -840,7 +846,7 @@ export function finderPools(list: readonly YieldPool[]): FinderPool[] {
       chainId: appChainId(pool.chain),
       project: pool.project,
       dex: dexName(pool.project),
-      pair: onSolana ? solanaPairName(tokensOf(pool.symbol)) : tokensOf(pool.symbol).join('/'),
+      pair: (onSolana ? solanaPairName : pairName)(tokensOf(pool.symbol)),
       tokens,
       poolMeta: pool.poolMeta ?? undefined,
       ...poolKeyOf(pool.poolMeta),
@@ -1397,6 +1403,8 @@ export function betterPool(
 export interface SolanaPoolRef {
   dex: SolanaClmmDex;
   mints: readonly [string, string];
+  /** The pool itself: an entry with this address is surely the position's. */
+  address?: string;
   /** Fee in millionths (Orca, Raydium). */
   feeRate?: number;
   /** Meteora: the step between two bins. */
@@ -1407,8 +1415,8 @@ export interface SolanaPoolRef {
 
 /**
  * Like `betterPool` on Solana: another pool of the pair on Orca, Raydium or Meteora that paid clearly more (30-day
- * mean). DefiLlama names no fee for Orca's pools: with several of the pair the position's own is not known, and there
- * is nothing to compare with.
+ * mean). DefiLlama names neither address nor fee of Orca's pools: with several of the pair and no directory of pools the
+ * position's own is not known, and there is nothing to compare with.
  */
 export function betterSolanaPool(pools: readonly FinderPool[], ref: SolanaPoolRef, minTvlUsd = 250_000, minPoints = 5): { current: FinderPool; better: FinderPool } | undefined {
   const current = findSolanaPool(pools, ref);
@@ -1433,7 +1441,11 @@ function solanaPairPools(pools: readonly FinderPool[], ref: SolanaPoolRef): Find
 
 /** The finder's entry of a position's pool on Solana, if it can be told from the others of the pair. */
 export function findSolanaPool(pools: readonly FinderPool[], ref: SolanaPoolRef): FinderPool | undefined {
-  const same = solanaPairPools(pools, ref).filter((pool) => pool.solana === ref.dex);
+  const all = solanaPairPools(pools, ref).filter((pool) => pool.solana === ref.dex);
+  const named = ref.address ? all.find((pool) => pool.address === ref.address) : undefined;
+  if (named) return named;
+  // (one with another address is another pool)
+  const same = ref.address ? all.filter((pool) => !pool.address) : all;
   const own = same.filter((pool) =>
     ref.dex === 'meteora' ? ref.binStep !== undefined && meteoraBinStep(pool) === ref.binStep : pool.fee !== undefined && ref.feeRate !== undefined && pool.fee === ref.feeRate,
   );

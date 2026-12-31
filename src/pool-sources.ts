@@ -23,8 +23,10 @@ import {
   solanaPairName,
   depositable,
   dexName,
+  feesPerDay,
   farmKeepsFees,
   meteoraBinStep,
+  pairName,
 } from './pools.ts';
 import { knownWeth } from './prices.ts';
 import type { RwaPool, RwaSolanaPool } from './rwa.ts';
@@ -110,7 +112,7 @@ export function sourceEntry(fields: {
     chainId: fields.chainId,
     project: fields.project,
     dex: dexName(fields.project),
-    pair: fields.symbols.join('/'),
+    pair: pairName(fields.symbols),
     tokens: fields.tokens,
     fee: onePoolPerPair(fields.dex) ? undefined : fields.fee,
     ...(fields.hook ? { hook: fields.hook } : {}),
@@ -927,72 +929,101 @@ export function parseDexscreenerSolana(raw: unknown, known: ReadonlyMap<string, 
     const symbols = pool.tokens.map((mint) => [pair.baseToken, pair.quoteToken].find((side) => side?.address === mint)?.symbol);
     if (!symbols.every((symbol): symbol is string => typeof symbol === 'string' && symbol !== '')) continue;
     const tvl = finite(pair.liquidity?.usd);
-    const volume = finite(pair.volume?.h24) ?? 0;
-    if (tvl === undefined || tvl < MIN_SOURCE_TVL_USD) continue;
-    const kind = classifySolana(symbols.join('-'), pool.tokens);
-    const fees = ((volume * pool.fee) / 1_000_000) * SOLANA_LP_SHARE[pool.dex];
-    const apy = (fees / tvl) * 365 * 100;
-    if (!kind || !(apy <= MAX_APY)) continue;
-    const percent = `${pool.fee / 10_000}%`;
-    const project = SOLANA_PROJECTS[pool.dex];
-    const taker = pool.transferBps ? pool.transferBps.indexOf(Math.max(...pool.transferBps)) : -1;
-    out.push({
-      id: `solana:${pool.address}`,
-      chain: 'Solana',
-      project,
-      dex: dexName(project),
-      pair: solanaPairName(symbols),
-      tokens: [...pool.tokens],
-      ...(pool.dex === 'raydium' ? { poolMeta: `Concentrated - ${percent}` } : pool.dex === 'meteora' ? { poolMeta: `${percent} - binStep ${pool.binStep}` } : {}),
-      fee: pool.fee,
-      categories: kind.categories,
-      kind: kind.kind,
-      tvlUsd: tvl,
-      apy,
-      apyBase: apy,
-      volumeUsd1d: volume,
-      feesUsd1d: fees,
-      createdAt: finite(pair.pairCreatedAt),
-      ...(taker >= 0 ? { transferFee: { symbol: symbols[taker]!, bps: pool.transferBps![taker]! } } : {}),
-      solana: pool.dex,
-      url: `https://dexscreener.com/solana/${pool.address}`,
-      address: pool.address,
-      sources: ['dexscreener'],
-    });
+    const entry = tvl === undefined ? undefined : solanaEntry(pool, { symbols, tvlUsd: tvl, volumeUsd1d: finite(pair.volume?.h24) ?? 0, createdAt: finite(pair.pairCreatedAt) });
+    if (entry) out.push(entry);
   }
   return out;
 }
 
+/** What is known of a pool's day on Solana. */
+export interface SolanaNumbers {
+  symbols: readonly string[];
+  tvlUsd: number;
+  volumeUsd1d: number;
+  /** The positions' part of the fees, where the DEX names it; else the volume at the pool's fee counts. */
+  feesUsd1d?: number;
+  /** The mean volume of a day over the last 7. */
+  weekUsd?: number;
+  createdAt?: number;
+}
+
+/** The finder's entry of a pool on Solana, written like DefiLlama's of these DEXes; undefined for one too small or without a kind. */
+export function solanaEntry(pool: RwaSolanaPool, { symbols, tvlUsd, volumeUsd1d, feesUsd1d, weekUsd, createdAt }: SolanaNumbers): FinderPool | undefined {
+  if (!(tvlUsd >= MIN_SOURCE_TVL_USD)) return undefined;
+  const kind = classifySolana(symbols.join('-'), pool.tokens);
+  const fees = feesUsd1d ?? ((volumeUsd1d * pool.fee) / 1_000_000) * SOLANA_LP_SHARE[pool.dex];
+  const apy = (fees / tvlUsd) * 365 * 100;
+  if (!kind || !(apy <= MAX_APY)) return undefined;
+  const percent = `${pool.fee / 10_000}%`;
+  const project = SOLANA_PROJECTS[pool.dex];
+  const taker = pool.transferBps ? pool.transferBps.indexOf(Math.max(...pool.transferBps)) : -1;
+  return {
+    id: `solana:${pool.address}`,
+    chain: 'Solana',
+    project,
+    dex: dexName(project),
+    pair: solanaPairName(symbols),
+    tokens: [...pool.tokens],
+    ...(pool.dex === 'raydium' ? { poolMeta: `Concentrated - ${percent}` } : pool.dex === 'meteora' ? { poolMeta: `${percent} - binStep ${pool.binStep}` } : {}),
+    fee: pool.fee,
+    categories: kind.categories,
+    kind: kind.kind,
+    tvlUsd,
+    apy,
+    apyBase: apy,
+    // (the week at the part of the volume the day's fees were)
+    ...(weekUsd !== undefined ? { volumeUsd7d: weekUsd * 7, ...(volumeUsd1d > 0 ? { apyBase7d: (((fees / volumeUsd1d) * weekUsd) / tvlUsd) * 36_500 } : {}) } : {}),
+    volumeUsd1d,
+    feesUsd1d: fees,
+    createdAt,
+    ...(taker >= 0 ? { transferFee: { symbol: symbols[taker]!, bps: pool.transferBps![taker]! } } : {}),
+    solana: pool.dex,
+    url: `https://dexscreener.com/solana/${pool.address}`,
+    address: pool.address,
+    sources: ['dexscreener'],
+  };
+}
+
 /**
- * Leaves out of `pools` (DexScreener's on Solana) those DefiLlama lists too (`llama`), whose entries have a history.
- * DefiLlama names no address: Raydium has one pool of a pair and fee (its entry gets the address), Meteora's is told by
- * bin step and base fee, Orca's by the TVL alone; of several the one with the closest TVL, each entry once. A token's
- * transfer fee, which DefiLlama does not name, goes to the entry too.
+ * Leaves out of `pools` (on Solana, with their addresses) those of the list so far (`llama`), whose entries have a
+ * history: each such entry gets the address, the fee and what a token keeps of a transfer. DefiLlama names no address.
+ * Raydium's and Meteora's pools are told by fee and bin step, Orca's by the money in them; of several the closest ones
+ * belong together, each entry once. (On 31.12.2026 that was the pool whose fee DefiLlama's own numbers tell in 241 of
+ * 245 cases, the other four had the same money to a hair: there the fee decides.)
  */
 export function newOnSolana(llama: readonly FinderPool[], pools: readonly FinderPool[]): FinderPool[] {
   const key = (pool: FinderPool) => `${pool.solana}|${[...(pool.tokens ?? [])].sort().join('|')}`;
-  const listed = new Map<string, FinderPool[]>();
-  for (const pool of llama) if (pool.solana) listed.set(key(pool), [...(listed.get(key(pool)) ?? []), pool]);
-  const apart = (a: FinderPool, b: FinderPool) => Math.abs(Math.log((a.tvlUsd + 1) / (b.tvlUsd + 1)));
+  const known = new Map(llama.flatMap((pool) => (pool.solana && pool.address ? [[pool.address, pool] as const] : [])));
+  const open = new Map<string, FinderPool[]>();
+  for (const pool of llama) if (pool.solana && !pool.address) open.set(key(pool), [...(open.get(key(pool)) ?? []), pool]);
+  const meets = (entry: FinderPool, pool: FinderPool): number | undefined => {
+    const apart = Math.abs(Math.log((entry.tvlUsd + 1) / (pool.tvlUsd + 1)));
+    if (entry.fee !== undefined) return entry.fee === pool.fee && meteoraBinStep(entry) === meteoraBinStep(pool) ? apart : undefined;
+    // (a trade since DefiLlama's reading moves the money a little, not by half)
+    if (apart >= Math.log(2)) return undefined;
+    const fee = entry.volumeUsd1d && pool.fee ? feesPerDay(entry) / entry.volumeUsd1d / ((pool.fee / 1_000_000) * SOLANA_LP_SHARE[pool.solana!]) : 0;
+    return apart + (fee > 0 ? 0.05 * Math.min(2, Math.abs(Math.log(fee))) : 0.1);
+  };
+  const pairs = pools
+    .filter((pool) => !known.has(pool.address ?? ''))
+    .flatMap((pool) => (open.get(key(pool)) ?? []).flatMap((entry) => ({ entry, pool, apart: meets(entry, pool) })))
+    .filter((pair): pair is typeof pair & { apart: number } => pair.apart !== undefined)
+    .sort((a, b) => a.apart - b.apart);
   const taken = new Set<FinderPool>();
-  return [...pools]
-    .sort((a, b) => b.tvlUsd - a.tvlUsd)
-    .filter((pool) => {
-      const same = (listed.get(key(pool)) ?? [])
-        .filter((entry) => !taken.has(entry))
-        .filter((entry) =>
-          entry.fee !== undefined
-            ? entry.fee === pool.fee && meteoraBinStep(entry) === meteoraBinStep(pool)
-            : // a trade since DefiLlama's reading moves the TVL a little, not by half
-              apart(entry, pool) < Math.log(2),
-        )
-        .sort((a, b) => apart(a, pool) - apart(b, pool))[0];
-      if (!same) return true;
-      taken.add(same);
-      if (pool.solana === 'raydium') same.address ??= pool.address;
-      if (pool.transferFee) same.transferFee ??= pool.transferFee;
-      return false;
-    });
+  const found = new Map<FinderPool, FinderPool>();
+  for (const { entry, pool } of pairs) {
+    if (taken.has(entry) || found.has(pool)) continue;
+    taken.add(entry);
+    found.set(pool, entry);
+  }
+  return pools.filter((pool) => {
+    const same = known.get(pool.address ?? '') ?? found.get(pool);
+    if (!same) return true;
+    same.address ??= pool.address;
+    same.fee ??= pool.fee;
+    if (pool.transferFee) same.transferFee ??= pool.transferFee;
+    return false;
+  });
 }
 
 // ------------------------------------------------------------------ merge

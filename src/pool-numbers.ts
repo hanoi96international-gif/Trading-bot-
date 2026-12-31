@@ -40,6 +40,9 @@ export interface NamedPool {
 }
 
 const lower = (value: unknown) => String(value ?? '').toLowerCase();
+const NATIVE = /^0x0{40}$/;
+/** A token as those who know prices call it: the coin of a chain, which pools of Uniswap V4 hold as address zero, costs what the wrapped one does. */
+export const pricedAs = (chainId: string, token: string): string => (NATIVE.test(token) ? (knownWeth(chainId) ?? token) : token).toLowerCase();
 const number = (value: unknown) => (Number.isFinite(Number(value)) ? Number(value) : 0);
 
 /** A pair of DexScreener's answers. */
@@ -96,12 +99,12 @@ const FAIR_TIMES = 2;
  * Whether the money in the pool is worth what its price says. Who makes a pool of a stock and a coin of his own names
  * any price for the stock: on 27.12.2026 that was the only pool of 47 of Coinbase's stocks (0.12 of a share against 7,000
  * of the coin, "7,677 $"). So where the app knows only one of the two tokens, it must cost there about what it costs
- * elsewhere. `market`: the price of a token elsewhere, undefined where nobody names one.
+ * elsewhere. `market`: the price of a token (`pricedAs`) elsewhere, undefined where nobody names one.
  */
 export function fairlyPriced(chainId: string, { tokens, numbers }: Pick<NamedPool, 'tokens' | 'numbers'>, market: (token: string) => number | undefined): boolean {
   const lone = loneToken(chainId, tokens);
   if (!lone) return true;
-  const [here, elsewhere] = [numbers.prices?.get(lone), market(lone)];
+  const [here, elsewhere] = [numbers.prices?.get(lone), market(pricedAs(chainId, lone))];
   return Boolean(here && elsewhere && here < elsewhere * FAIR_TIMES && here > elsewhere / FAIR_TIMES);
 }
 
@@ -123,12 +126,8 @@ export function venueName(dexId: unknown, labels?: unknown): string {
 
 /** The directory's entry of a pool the chain has confirmed; undefined where nobody names its tokens. */
 export function listedPool(pool: VerifiedPool, numbers: PoolNumbers): DirectoryPool | undefined {
-  const symbols = pool.tokens.map((token) => {
-    const own = numbers.symbols.get(token);
-    if (own || !/^0x0{40}$/.test(token)) return own;
-    // the native coin of a V4 pool goes by the wrapped one at DexScreener
-    return numbers.symbols.get(lower(knownWeth(pool.chainId)))?.replace(/^W(?=[A-Z])/, '') ?? CHAINS.find((chain) => chain.id === pool.chainId)?.gasSymbol;
-  });
+  // (DexScreener calls the coin of every chain "ETH" in the pools of Uniswap V4, that of Avalanche too)
+  const symbols = pool.tokens.map((token) => (NATIVE.test(token) ? CHAINS.find((chain) => chain.id === pool.chainId)?.gasSymbol : numbers.symbols.get(token)));
   if (!symbols[0] || !symbols[1]) return undefined;
   return {
     chainId: pool.chainId,

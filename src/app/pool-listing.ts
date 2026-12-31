@@ -2,11 +2,26 @@
 // hours: every pool found of the tokenized funds, stocks and metals and of the finder's usual sources, with what was
 // traded in it in the last 24 hours. The pool finder takes its pools and its numbers (pool-finder.ts). Not kept between
 // starts: it is read again in a second. Without it the app reads the pools it was made with one by one (rwa-market.ts).
-import { type DirectoryPool, type PoolDirectory, type UnmanagedPool, DIRECTORY_OLD_MS, DIRECTORY_URL, directoryEntry, otherEntry, packTokens, readDirectory, readTokens, renewed } from '../pool-directory.ts';
+import {
+  type DirectoryPool,
+  type PoolDirectory,
+  type SolanaDirectoryPool,
+  type UnmanagedPool,
+  DIRECTORY_OLD_MS,
+  DIRECTORY_URL,
+  directoryEntry,
+  otherEntry,
+  packTokens,
+  readDirectory,
+  readTokens,
+  renewed,
+  renewedOnSolana,
+  solanaDirectoryEntry,
+} from '../pool-directory.ts';
 import { learnTokens } from '../learned-tokens.ts';
 import type { MarketPool } from '../market-price.ts';
 import type { FinderPool } from '../pools.ts';
-import type { RwaSolanaPool } from '../rwa.ts';
+import { type RwaSolanaPool, RWA_SOLANA } from '../rwa.ts';
 import { sleep } from '../timers.ts';
 import { listV4Keys } from '../uniswap-v4.ts';
 import type { AppPlatform } from './device.ts';
@@ -24,8 +39,10 @@ const TOKENS_KEY = 'neueToken';
 export class PoolListing {
   private directory?: PoolDirectory;
   private byAddress = new Map<string, DirectoryPool>();
+  private onSolana = new Map<string, SolanaDirectoryPool>();
+  /** The tokens of those: ones somebody vouches for. */
+  private solanaMints: ReadonlySet<string> = new Set();
   private finderEntries: FinderPool[] = [];
-  private onSolana: RwaSolanaPool[] = [];
   private otherEntries: UnmanagedPool[] = [];
   private readAt?: number;
   private running?: Promise<string | undefined>;
@@ -58,13 +75,18 @@ export class PoolListing {
     return this.directory !== undefined && this.now() - this.directory.at < DIRECTORY_OLD_MS;
   }
 
-  /** Its pools on the EVM chains, and on Solana (whose numbers DexScreener has). */
+  /** Its pools on the EVM chains, and those of the funds and stocks on Solana. */
   pools(): readonly DirectoryPool[] {
     return this.directory?.pools ?? [];
   }
 
   solanaPools(): readonly RwaSolanaPool[] {
-    return this.onSolana;
+    return this.directory?.solana ?? [];
+  }
+
+  /** It has today's numbers of the pools on Solana, too (a directory of an older program names only the funds' there). */
+  freshOnSolana(): boolean {
+    return this.fresh() && this.onSolana.size > 0;
   }
 
   /** The finder's entries of its pools; an old directory's numbers do not count any more, only which pools there are (pools). */
@@ -79,8 +101,22 @@ export class PoolListing {
 
   /** The pool with the directory's numbers of the last 24 hours, where it has any. */
   renewed(pool: FinderPool): FinderPool {
-    const now = this.fresh() && pool.chainId && pool.address ? this.byAddress.get(`${pool.chainId}:${pool.address.toLowerCase()}`) : undefined;
+    if (!pool.address || !this.fresh()) return pool;
+    if (pool.solana) {
+      const now = this.onSolana.get(pool.address);
+      return now ? renewedOnSolana(pool, now) : pool;
+    }
+    const now = pool.chainId ? this.byAddress.get(`${pool.chainId}:${pool.address.toLowerCase()}`) : undefined;
     return now ? renewed(pool, now) : pool;
+  }
+
+  /**
+   * A pool of Orca or Raydium that DefiLlama still lists though there is hardly any money in it: the DEXes' own lists,
+   * read to the end for the directory, do not have it, and its tokens are ones they would have it for. (On 31.12.2026
+   * DefiLlama counted 48,002 $ in a pool of JLP and WETH that held 42 $.)
+   */
+  gone(pool: FinderPool): boolean {
+    return (pool.solana === 'orca' || pool.solana === 'raydium') && !pool.address && this.freshOnSolana() && pool.tokens !== undefined && pool.tokens.every((mint) => this.solanaMints.has(mint));
   }
 
   /**
@@ -100,7 +136,7 @@ export class PoolListing {
   }
 
   has(chainId: string, address: string): boolean {
-    return this.byAddress.has(`${chainId}:${address.toLowerCase()}`);
+    return chainId === RWA_SOLANA ? this.onSolana.has(address) : this.byAddress.has(`${chainId}:${address.toLowerCase()}`);
   }
 
   /** Reads the directory unless it was read a short while ago; returns what went wrong. Never throws. */
@@ -130,9 +166,10 @@ export class PoolListing {
     // (first: what the entries below count as depends on it)
     if (learnTokens(directory.tokens)) this.platform.storage.set(TOKENS_KEY, JSON.stringify(packTokens(directory.tokens)));
     this.byAddress = new Map(directory.pools.map((pool) => [`${pool.chainId}:${pool.address}`, pool]));
-    this.finderEntries = directory.pools.map(directoryEntry).filter((entry): entry is FinderPool => entry !== undefined);
+    this.onSolana = new Map(directory.onSolana.map((pool) => [pool.address, pool]));
+    this.solanaMints = new Set(directory.onSolana.flatMap((pool) => pool.tokens));
+    this.finderEntries = [...directory.pools.map(directoryEntry), ...directory.onSolana.map(solanaDirectoryEntry)].filter((entry): entry is FinderPool => entry !== undefined);
     this.otherEntries = directory.others.map(otherEntry).filter((entry): entry is UnmanagedPool => entry !== undefined);
-    this.onSolana = directory.solana;
     listV4Keys(directory.pools.flatMap((pool) => (pool.key ? [[pool.address, { tokens: pool.tokens, ...pool.key }] as const] : [])));
     for (const listener of this.listeners) listener();
     return this.fresh() ? undefined : 'das Verzeichnis ist alt';

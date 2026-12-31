@@ -9,7 +9,7 @@ import { checkedPool } from '../pool-check.ts';
 import type { FinderPool, GaugeAprs } from '../pools.ts';
 import type { HookFee } from '../uniswap-v4.ts';
 import { DrawPace } from './draw-pace.ts';
-import { WarnedPoolError } from './solana-positions.ts';
+import { ShutPoolError } from './solana-positions.ts';
 import { HookedPoolError } from './trader.ts';
 
 /** How long a pool's liquidity counts as read. */
@@ -67,8 +67,8 @@ interface Read {
   failed?: { at: number; times: number };
   /** The bot cannot open a position in it (a Uniswap V4 pool whose hook has a say in withdrawals or takes too much). */
   closed?: boolean;
-  /** The DEX that warns of the pool (Orca): its card says so and offers no position. */
-  warnedBy?: string;
+  /** Why the app puts no money into it (Orca warns of it, or it knows no range): its card says so and offers no position. */
+  shut?: string;
 }
 
 export class RangeReader {
@@ -122,9 +122,9 @@ export class RangeReader {
   /** The pool with its numbers put right by the last reading (src/pool-check.ts), or as it is. */
   checked(pool: FinderPool): FinderPool {
     const known = this.depths.get(pool.id);
-    if (known?.warnedBy) {
-      if (pool.warnedBy) return pool;
-      if (known.checked?.from !== pool) known.checked = { from: pool, to: { ...pool, warnedBy: known.warnedBy } };
+    if (known?.shut) {
+      if (pool.shut) return pool;
+      if (known.checked?.from !== pool) known.checked = { from: pool, to: { ...pool, shut: known.shut } };
       return known.checked.to;
     }
     // (small corrections carry no `check`: the pool put right is known by itself)
@@ -226,11 +226,11 @@ export class RangeReader {
               return true;
             }
             const before = this.depths.get(id);
-            if (error instanceof WarnedPoolError) {
-              this.depths.set(id, { at: now, warnedBy: error.by });
-              return !before?.warnedBy;
+            if (error instanceof ShutPoolError) {
+              this.depths.set(id, { at: now, shut: error.why });
+              return !before?.shut;
             }
-            const kept = (before?.depth || before?.warnedBy) && now - before.at < CHECK_FRESH_MS;
+            const kept = (before?.depth || before?.shut) && now - before.at < CHECK_FRESH_MS;
             this.depths.set(id, { ...(kept ? before : { at: now }), failed: { at: now, times: (before?.failed?.times ?? 0) + 1 } });
             // (nothing new on the page: it said "not readable" before, or still shows the numbers it has)
             return !kept && !(before?.failed && !before.depth);

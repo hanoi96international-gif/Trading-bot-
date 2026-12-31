@@ -685,12 +685,20 @@ export interface SolanaPoolOffer {
   wanted?: boolean;
   /** The DEX warns of it (Orca): never offered for a new position. */
   warned?: boolean;
+  /** Orca's "Splash" pools: every position there is for all prices, the program takes no other. Never offered either. */
+  splash?: boolean;
   /** What the last day's fees (the LPs' part) and Raydium's rewards bring over the TVL, per year (%). */
   apr?: number;
   /** Fees of the last day for the LPs, in dollars (without what the protocol keeps). */
   feesUsd1d?: number;
   /** What was traded in it on the last day, by the DEX's own count. */
   volumeUsd1d?: number;
+  /** The mean of a day over the last 7. */
+  weekUsd?: number;
+  /** What lies in it, in whole tokens (before the factor of a scaled one), where the DEX says so. */
+  held?: [number, number];
+  /** The token programs of A and B: only a Token-2022 token can keep a part of a transfer. */
+  programs?: [string, string];
   logoA?: string;
   logoB?: string;
 }
@@ -706,14 +714,17 @@ export type SolanaHold = 'limit' | 'guard';
 
 export class SolanaPositionError extends Error {}
 
-/** The DEX itself warns of this pool (Orca's `hasWarning`, without a reason): the app puts no money in. */
-export class WarnedPoolError extends SolanaPositionError {
-  readonly by: string;
-
-  constructor(dex: SolanaDex) {
-    super(`${DEX_NAMES[dex]} warnt vor diesem Pool. Die App zahlt dort nicht ein.`);
-    this.by = DEX_NAMES[dex];
+/** The app puts no money into this pool, and `why` is the reason in one sentence (shutBecause). */
+export class ShutPoolError extends SolanaPositionError {
+  constructor(readonly why: string) {
+    super(`${why} Die App zahlt dort nicht ein.`);
   }
+}
+
+/** Why the app opens no position in a pool, whatever else speaks for it: the DEX warns of it (Orca names no reason), or it knows no range. */
+export function shutBecause({ dex, warned, splash }: Pick<SolanaPoolOffer, 'dex' | 'warned' | 'splash'>): string | undefined {
+  if (splash) return `In einem Splash-Pool von ${DEX_NAMES[dex]} gilt jede Position für alle Preise: Eine Range gibt es dort nicht.`;
+  return warned ? `${DEX_NAMES[dex]} warnt vor diesem Pool.` : undefined;
 }
 
 /** The wallet has too little SOL for the next transaction: no failure, the job waits until SOL is there. */
@@ -909,7 +920,9 @@ export function parseRaydiumPools(json: unknown): SolanaPoolOffer[] {
       tvlUsd,
       apr: Number.isFinite(feeApr) ? feeApr * share + rewardApr : undefined,
       feesUsd1d: Number.isFinite(volumeFee) ? volumeFee * share : undefined,
-      volumeUsd1d: Number.isFinite(Number(entry.day?.volume)) ? Number(entry.day.volume) : undefined,
+      volumeUsd1d: finiteOf(entry.day?.volume),
+      weekUsd: overWeek(entry.week?.volume),
+      ...holdings([entry.mintAmountA, entry.mintAmountB], [a, b]),
       logoA: typeof a.logoURI === 'string' ? a.logoURI : undefined,
       logoB: typeof b.logoURI === 'string' ? b.logoURI : undefined,
     });
@@ -917,10 +930,25 @@ export function parseRaydiumPools(json: unknown): SolanaPoolOffer[] {
   return out;
 }
 
+const finiteOf = (value: unknown): number | undefined => (value !== undefined && value !== null && Number.isFinite(Number(value)) ? Number(value) : undefined);
+const overWeek = (volume: unknown): number | undefined => (finiteOf(volume) === undefined ? undefined : Number(volume) / 7);
+/** What the DEX says lies in a pool, and whose programs move it. */
+function holdings(amounts: readonly [unknown, unknown], tokens: readonly [{ programId?: unknown }, { programId?: unknown }]): Pick<SolanaPoolOffer, 'held' | 'programs'> {
+  const [a, b] = amounts.map(finiteOf);
+  const [programA, programB] = tokens.map(({ programId }) => programId);
+  return {
+    ...(a !== undefined && b !== undefined ? { held: [a, b] } : {}),
+    ...(typeof programA === 'string' && typeof programB === 'string' ? { programs: [programA, programB] } : {}),
+  };
+}
+
 /** The coin as the app names it: SOL is wrapped in every pool, and "WSOL" would look like another coin. */
 function coinName(token: { address: string; symbol?: unknown }): string {
   return token.address === WSOL_MINT ? 'SOL' : String(token.symbol ?? token.address.slice(0, 4));
 }
+
+/** From this tick spacing on Orca's program takes only positions over all prices (its FULL_RANGE_ONLY_TICK_SPACING_THRESHOLD). */
+const ORCA_ALL_PRICES = 32_768;
 
 /** Pool offers of Orca's API (whirlpools of a mint). */
 export function parseOrcaPools(json: unknown): SolanaPoolOffer[] {
@@ -938,7 +966,7 @@ export function parseOrcaPools(json: unknown): SolanaPoolOffer[] {
     const yieldOverTvl = Number(entry.stats?.['24h']?.yieldOverTvl ?? entry.yieldOverTvl);
     const [feeRate, tvlUsd] = [Number(entry.feeRate ?? 0), Number(entry.tvlUsdc ?? 0)];
     if (!Number.isFinite(feeRate) || !Number.isFinite(tvlUsd)) continue;
-    const finite = (value: number) => (Number.isFinite(value) ? value : undefined);
+    const whole = (raw: unknown, token: { decimals?: unknown }) => (raw === undefined ? undefined : Number(raw) / 10 ** Number(token.decimals));
     out.push({
       dex: 'orca',
       address: entry.address,
@@ -948,11 +976,15 @@ export function parseOrcaPools(json: unknown): SolanaPoolOffer[] {
       symbolB: coinName(b),
       feeRate,
       tvlUsd,
-      apr: finite(yieldOverTvl * 365 * 100 * share),
-      feesUsd1d: finite(yieldOverTvl * tvlUsd * share),
+      apr: finiteOf(yieldOverTvl * 365 * 100 * share),
+      feesUsd1d: finiteOf(yieldOverTvl * tvlUsd * share),
+      volumeUsd1d: finiteOf(entry.stats?.['24h']?.volume ?? undefined),
+      weekUsd: overWeek(entry.stats?.['7d']?.volume ?? undefined),
+      ...holdings([whole(entry.tokenBalanceA, a), whole(entry.tokenBalanceB, b)], [a, b]),
       logoA: typeof a.imageUrl === 'string' ? a.imageUrl : undefined,
       logoB: typeof b.imageUrl === 'string' ? b.imageUrl : undefined,
       ...(entry.hasWarning ? { warned: true } : {}),
+      ...(entry.poolType === 'splashpool' || Number(entry.tickSpacing) >= ORCA_ALL_PRICES ? { splash: true } : {}),
     });
   }
   return out;
@@ -2336,7 +2368,7 @@ export class SolanaPositions {
     }
     const pools = [raydium, orca].flatMap((answer) => (answer.status === 'fulfilled' ? answer.value : []));
     return {
-      pools: pools.filter((pool) => pool.tvlUsd >= 1_000 && !pool.warned).sort((a, b) => b.tvlUsd - a.tvlUsd),
+      pools: pools.filter((pool) => pool.tvlUsd >= 1_000 && !shutBecause(pool)).sort((a, b) => b.tvlUsd - a.tvlUsd),
       ...(raydium.status === 'rejected' ? { silent: 'raydium' } : orca.status === 'rejected' ? { silent: 'orca' } : {}),
     };
   }
@@ -2344,13 +2376,14 @@ export class SolanaPositions {
   /**
    * Pools of a pair on one DEX, the one most like `like` first: the same fee tier (and bin step), then the
    * closest TVL (DefiLlama names Raydium's fee but not Orca's, and no pool address). Pools with less than MIN_OFFER_USD
-   * are left out, but never the one asked for: the finder shows it, so the app says what is left in it. Pools the DEX
-   * warns of are never among them (WarnedPoolError where one was asked for).
+   * are left out, but never the one asked for: the finder shows it, so the app says what is left in it. Pools the app
+   * puts no money into are never among them (ShutPoolError where one was asked for).
    */
   async poolsForPair(mintA: string, mintB: string, dex: SolanaDex, like?: SolanaPoolHint): Promise<SolanaPoolOffer[]> {
     const pools = await this.offersOf(mintA, mintB, dex, like);
-    if (pools[0]?.wanted && pools[0].warned) throw new WarnedPoolError(pools[0].dex);
-    return pools.filter((pool) => !pool.warned && (pool.wanted || pool.tvlUsd >= MIN_OFFER_USD));
+    const shut = pools[0]?.wanted ? shutBecause(pools[0]) : undefined;
+    if (shut) throw new ShutPoolError(shut);
+    return pools.filter((pool) => !shutBecause(pool) && (pool.wanted || pool.tvlUsd >= MIN_OFFER_USD));
   }
 
   /** All pools of a pair the DEX names, also nearly empty ones and those it warns of, sorted and marked by `like`. */
@@ -2534,7 +2567,8 @@ export class SolanaPositions {
     if (!offer) throw new SolanaPositionError(`Den Pool gibt es bei ${DEX_NAMES[dex]} nicht (mehr).`);
     if (hint.feeRate !== undefined && offer.feeRate !== hint.feeRate) throw new SolanaPositionError(`Kein Pool dieser Gebühr bei ${DEX_NAMES[dex]}.`);
     if (!offer.wanted) throw new SolanaPositionError(`Kein Pool mit ähnlichem TVL bei ${DEX_NAMES[dex]}.`);
-    if (offer.warned) throw new WarnedPoolError(dex);
+    const shut = shutBecause(offer);
+    if (shut) throw new ShutPoolError(shut);
     return offer;
   }
 
@@ -4595,7 +4629,7 @@ function signedText(value: number): string {
 /** The position's pool for the comparison with the pool finder's (the hint, the pool switcher). */
 export function solanaPoolRef(slot: Pick<SolanaSlot, 'dex' | 'autoRange' | 'rangePercent'>, view: Pick<SolanaPositionView, 'pool' | 'feeRate'>): SolanaPoolRef {
   const { pool } = view;
-  return { dex: slot.dex, mints: [pool.mintA, pool.mintB], feeRate: view.feeRate, ...('pair' in pool ? { binStep: pool.pair.binStep } : {}), ...(slot.autoRange ? {} : { rangePercent: slot.rangePercent }) };
+  return { dex: slot.dex, mints: [pool.mintA, pool.mintB], address: pool.address, feeRate: view.feeRate, ...('pair' in pool ? { binStep: pool.pair.binStep } : {}), ...(slot.autoRange ? {} : { rangePercent: slot.rangePercent }) };
 }
 
 /** The simulation failed because the wallet cannot pay fees or rents (not for lack of a token). */

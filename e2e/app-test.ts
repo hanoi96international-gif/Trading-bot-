@@ -2875,7 +2875,7 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   assert.equal(await xrpCard.locator('.pool-apr').innerText().then((text) => text.replace(/\s+/g, ' ')), 'Pool-Schnitt 12 % APR 24 h Ø 30 T 80 %');
   assert.match(await xrpCard.locator('.pool-note:not(.pool-unchecked)').innerText(), /Ø 30 Tage verzerrt, zählt nicht/);
   // (the invented addresses of the list's tokens: a famous name no list has, said on the card)
-  assert.match(await xrpCard.locator('.pool-unchecked').innerText(), /^XRP und USDT stehen in keiner Token-Liste der App: Fälschungen tragen oft den Namen eines bekannten Coins\.$/);
+  assert.match(await xrpCard.locator('.pool-unchecked').innerText(), /^XRP und USDT stehen in keiner Token-Liste der App: Fälschungen tragen oft den Namen eines bekannten Coins oder einer Aktie\.$/);
   assert.equal(await xrpCard.locator('.pool-stat.mean-off s').innerText(), '80 %');
   assert.equal(await xrpCard.locator('.pool-stat.mean-off strong').getAttribute('aria-label'), '80 %, verzerrt, zählt nicht');
   await scrollTo(xrpCard);
@@ -6026,7 +6026,7 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
     assert.equal(await taking('FOURPCT').getByRole('button', { name: 'Im Bot anlegen' }).count(), 0);
     // a token Jupiter has not checked is named on the closed card, a checked one is not
     await until('ungeprüfter Token auf der Karte', async () => (await rows.locator('.pool-unchecked').count()) === 1, 60);
-    assert.match(await taking('FOURPCT').locator('.pool-unchecked').innerText(), /^FOURPCT ist bei Jupiter nicht geprüft: Fälschungen tragen oft den Namen eines bekannten Coins\.$/);
+    assert.match(await taking('FOURPCT').locator('.pool-unchecked').innerText(), /^FOURPCT ist bei Jupiter nicht geprüft: Fälschungen tragen oft den Namen eines bekannten Coins oder einer Aktie\.$/);
     await scrollTo(taking('FOURPCT'));
     await shot('13k0-pool-transfergebuehr');
     ok('Pool-Finder: Was ein Solana-Token bei jedem Transfer einbehält, steht auf der Karte (von der Chain gelesen); über 3 % ohne „Im Bot anlegen“');

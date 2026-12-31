@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fundWords, fundsMeant, trustedToken } from '../src/fund-tokens.ts';
 import { type LookupChains, PoolLookup } from '../src/app/pool-lookup.ts';
-import { fairlyPriced, screenedPool, withHeld } from '../src/pool-numbers.ts';
+import { fairlyPriced, listedPool, pricedAs, screenedPool, withHeld } from '../src/pool-numbers.ts';
 import type { PoolVerifier, Verdict } from '../src/pool-verify.ts';
 import { type FinderPool, earnsText, paysRewards, rankPools } from '../src/pools.ts';
 
@@ -81,6 +81,29 @@ test('a pool of a stock and a coin nobody knows counts only at the price of the 
   const pasted = lookup(() => ({ pairs: [junk] }), undefined, chains);
   await pasted.looked.search(WSPYX);
   assert.match(pasted.looked.of(WSPYX).note!, /nur Pools gegen Token, die niemand kennt/);
+});
+
+test('a pool of Uniswap V4 with the coin of the chain itself: the services name it by address zero, it costs what WETH does', async () => {
+  // (as DexScreener answered on 31.12.2026: 169 such pools were missing, "Kurs nur aus diesem Pool")
+  const [API3, WETH, ZERO] = ['0x0b38210ea11411557c13457D4dA7dC6ea731B88a', '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', `0x${'0'.repeat(40)}`];
+  const id = '0x81a98ae40148e298c77bd43082c6baf2b69c2940e3815c6b56c11dd2c467b05f';
+  const raw = {
+    chainId: 'ethereum', dexId: 'uniswap', labels: ['v4'], pairAddress: id, priceNative: '0.00009270', priceUsd: '0.1521', volume: { h24: 8937.77, h6: 5199.45 }, liquidity: { base: 1966390, quote: 174.6075, usd: 585911.68 }, pairCreatedAt: 1765812551000,
+    baseToken: { address: API3, name: 'API3', symbol: 'API3' }, quoteToken: { address: ZERO, name: 'Ether', symbol: 'ETH' },
+  };
+  const pool = screenedPool('1', raw)!;
+  const market = (usd: number) => (token: string) => (token === WETH ? usd : undefined);
+  assert.deepEqual([fairlyPriced('1', pool, market(1_640)), fairlyPriced('1', pool, market(700)), pricedAs('1', ZERO), pricedAs('1', API3)], [true, false, WETH, API3.toLowerCase()]);
+  // what the chain counts goes by the same address
+  assert.equal(withHeld('1', pool.numbers, new Map([[API3.toLowerCase(), 1_000], [ZERO, 10]])).knownUsd, (10 * 0.1521) / 0.0000927);
+  // the app's own search for the token
+  const chains = { provider: () => assert.fail('nicht gefragt'), usd: async (_chain: string, token: string) => market(1_640)(token), listed: () => true } as unknown as LookupChains;
+  const { looked, list } = lookup(() => ({ pairs: [raw] }), (address) => ({ pool: { chainId: '1', address, dex: 'uniswap-v4', fee: 10_000, tickSpacing: 200, tokens: [ZERO, API3.toLowerCase()] } }), chains);
+  await looked.search(API3);
+  assert.deepEqual([looked.of(API3).note, [...list.values()].map(({ pair: name }) => name)], [undefined, ['ETH/API3']]);
+  // … whose name is the chain's: DexScreener says "ETH" on Avalanche, too
+  const listed = listedPool({ chainId: '43114', address: id, dex: 'uniswap-v4', fee: 500, tokens: [ZERO, API3.toLowerCase()] }, pool.numbers)!;
+  assert.deepEqual(listed.symbols, ['AVAX', 'API3']);
 });
 
 test('the chain has the last word on the money in a pool, DexScreener on its trading and the prices', () => {

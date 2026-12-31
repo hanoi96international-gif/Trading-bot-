@@ -77,7 +77,7 @@ test('Coinbase\'s tokens prove themselves by their address: the bots buy them as
   assert.equal(market.state().found.length, 0);
   assert.equal(stockTokenAt('8453', address)?.chains[0]?.learned, undefined);
   assert.equal(assetsOf(market.state().found).filter((entry) => entry.chains.some((chain) => chain.address === address)).length, 1);
-  const file = (tokens: LearnedToken[]) => readDirectory(JSON.parse(JSON.stringify(packDirectory({ at: 1, pools: [], others: [], solana: [], tokens }))));
+  const file = (tokens: LearnedToken[]) => readDirectory(JSON.parse(JSON.stringify(packDirectory({ at: 1, pools: [], others: [], onSolana: [], solana: [], tokens }))));
   assert.deepEqual(file([token]).tokens, [token]);
   assert.deepEqual(file([{ ...token, address: STOCK }]).tokens, []);
 });
@@ -90,7 +90,7 @@ test('a new stock on Solana', () => {
 });
 
 test('directory: what stands in the file about a token is checked before it counts', () => {
-  const whole = JSON.parse(JSON.stringify(packDirectory({ at: 1, pools: [], others: [], solana: [], tokens: [stock, fund] })));
+  const whole = JSON.parse(JSON.stringify(packDirectory({ at: 1, pools: [], others: [], onSolana: [], solana: [], tokens: [stock, fund] })));
   assert.deepEqual(readDirectory(whole).tokens, [fund, stock], 'nach Chain und Adresse geordnet');
   const row = whole.n[1] as unknown[];
   const broken: [string, unknown[]][] = [
@@ -117,7 +117,7 @@ test('listing: the app learns the tokens with the directory and still knows them
       storage: { get: (key: string) => kept.get(key), set: (key: string, value: string) => void kept.set(key, value), remove: (key: string) => void kept.delete(key) },
       request: async () => answer(),
     }) as unknown as AppPlatform;
-  const listing = new PoolListing(platformOf(() => ({ status: 200, body: JSON.stringify(packDirectory({ at: Date.now(), pools: [], others: [], solana: [], tokens: [stock] })) })));
+  const listing = new PoolListing(platformOf(() => ({ status: 200, body: JSON.stringify(packDirectory({ at: Date.now(), pools: [], others: [], onSolana: [], solana: [], tokens: [stock] })) })));
   assert.deepEqual(learnedTokens(), []);
   await listing.refresh();
   assert.deepEqual(learnedTokens(), [stock]);

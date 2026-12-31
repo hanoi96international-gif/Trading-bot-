@@ -39,29 +39,36 @@ const DEXES: Record<string, RegExp> = { raydium: /^CLMM$/, orca: /^wp$/i, meteor
 
 type Json = { owner: string; data: [string, string] } | null;
 
-async function accounts(addresses: string[]): Promise<Json[]> {
-  const out: Json[] = [];
-  // publicnode refuses more keys in one call
-  for (let i = 0; i < addresses.length; i += 5) {
-    // (it lets nobody ask fast: a refusal is waited out)
-    for (let attempt = 1; ; attempt++) {
-      const json = await fetch(RPC, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getMultipleAccounts', params: [addresses.slice(i, i + 5), { encoding: 'base64' }] }),
-        signal: AbortSignal.timeout(20_000),
-      }).then(
-        async (response) => (await response.json()) as { result?: { value: Json[] }; error?: { message: string } },
-        (error: unknown) => ({ result: undefined, error: { message: String(error) } }),
-      );
-      if (json.result) {
-        out.push(...json.result.value);
-        break;
+/** The accounts of these addresses, in their order; null for one that does not exist. */
+export async function accounts(addresses: readonly string[]): Promise<Json[]> {
+  const out: Json[] = new Array<Json>(addresses.length).fill(null);
+  let next = 0;
+  // publicnode refuses more keys in one call, and more than one such call in a request; six at a time it answers all
+  await Promise.all(
+    Array.from({ length: 6 }, async () => {
+      while (next < addresses.length) {
+        const at = next;
+        next += 5;
+        // (it lets nobody ask fast: a refusal is waited out)
+        for (let attempt = 1; ; attempt++) {
+          const json = await fetch(RPC, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getMultipleAccounts', params: [addresses.slice(at, at + 5), { encoding: 'base64' }] }),
+            signal: AbortSignal.timeout(20_000),
+          })
+            .then(async (response) => (await response.json()) as { result?: { value: Json[] }; error?: { message: string } })
+            .catch((error: unknown) => ({ result: undefined, error: { message: String(error) } }));
+          if (json.result) {
+            json.result.value.forEach((account, index) => (out[at + index] = account));
+            break;
+          }
+          if (attempt >= 6) throw new Error(`Solana: ${json.error?.message ?? 'keine Antwort'}`);
+          await new Promise<void>((resolve) => setTimeout(resolve, 3_000 * attempt));
+        }
       }
-      if (attempt >= 6) throw new Error(`Solana: ${json.error?.message ?? 'keine Antwort'}`);
-      await new Promise<void>((resolve) => setTimeout(resolve, 3_000 * attempt));
-    }
-  }
+    }),
+  );
   return out;
 }
 

@@ -3,7 +3,7 @@
 import { currencyAt } from '../../src/currencies.ts';
 import { fundAddresses, trustedToken } from '../../src/fund-tokens.ts';
 import { KNOWN_POOL_USD, LEAST_POOL_USD, type PoolNumbers } from '../../src/pool-numbers.ts';
-import { knownWeth } from '../../src/prices.ts';
+import { plainLine } from '../../src/readable.ts';
 import { type Coin, type ScannedPool, knownWorth } from './lesen.ts';
 
 const DAY = 86_400_000;
@@ -21,15 +21,16 @@ export const AGAINST_COIN: Demands = { tvlUsd: 10_000, knownUsd: 2_500, volumeUs
 /** A fund, stock, metal or currency against it: there are few of those. */
 export const AGAINST_FUND: Demands = { tvlUsd: LEAST_POOL_USD, knownUsd: KNOWN_POOL_USD, volumeUsd1d: 100, days: 3 };
 
-/** The tokens of a scanned pool as the other sources name them: the wrapped coin for the chain's own. */
-export const wrappedTokens = (chainId: string, tokens: readonly [string, string]) => tokens.map((token) => (NATIVE.test(token) ? (knownWeth(chainId)?.toLowerCase() ?? token) : token)) as [string, string];
-
 /** Undefined for a pool of two tokens the app knows, else what is asked of it. */
 export function demandsOf(chainId: string, tokens: readonly string[]): Demands | undefined {
   const known = tokens.filter((token) => trustedToken(chainId, token));
   if (known.length === tokens.length) return undefined;
   return known.some((token) => fundAddresses().has(`${chainId}:${token}`) || currencyAt(chainId, token) !== undefined) ? AGAINST_FUND : AGAINST_COIN;
 }
+
+/** Whether a symbol names a token and nothing else: some are a line of advertising with a web address in it. */
+export const plainName = (symbol: string): boolean =>
+  symbol.trim() !== '' && symbol.length <= 24 && symbol === plainLine(symbol) && !/https?:|www\.|t\.me\b|\w\.(?:com|net|org|io|xyz|app|fi|gg|me|site|online|live|link|vip|top)\b/i.test(symbol);
 
 /** Whether there is enough going on in a pool with an unknown token. */
 export const isAlive = ({ tvlUsd, knownUsd, volumeUsd1d, createdAt }: PoolNumbers, wanted: Demands, now: number): boolean =>
@@ -38,18 +39,18 @@ export const isAlive = ({ tvlUsd, knownUsd, volumeUsd1d, createdAt }: PoolNumber
 /** Whether a pool of a DEX's list is large enough to ask the services about it. */
 export function largeEnough(chainId: string, pool: ScannedPool, coins: ReadonlyMap<string, Coin>): boolean {
   const usd = knownWorth(pool, coins);
-  const wanted = demandsOf(chainId, wrappedTokens(chainId, pool.tokens));
+  const wanted = demandsOf(chainId, pool.tokens);
   if (wanted) return usd >= wanted.knownUsd;
   // (one of the two without a price: half of the money counts)
   return usd >= (pool.tokens.every((token) => coins.get(token)?.usd) ? LEAST_POOL_USD : KNOWN_POOL_USD);
 }
 
-/** What lies in a pool of a DEX's list, in whole tokens, by address (wrapped for the chain's own coin); undefined where nobody counted it. */
-export function amountsIn(chainId: string, { tokens, held }: Pick<ScannedPool, 'tokens' | 'held'>, decimalsOf: (token: string) => number | undefined): Map<string, number> | undefined {
+/** What lies in a pool of a DEX's list, in whole tokens, by address; undefined where nobody counted it. */
+export function amountsIn({ tokens, held }: Pick<ScannedPool, 'tokens' | 'held'>, decimalsOf: (token: string) => number | undefined): Map<string, number> | undefined {
   if (!held) return undefined;
   const digits = tokens.map((token) => (NATIVE.test(token) ? 18 : decimalsOf(token)));
   if (digits.includes(undefined)) return undefined;
-  return new Map(wrappedTokens(chainId, tokens).map((token, at) => [token, Number(held[at]) / 10 ** digits[at]!]));
+  return new Map(tokens.map((token, at) => [token, Number(held[at]) / 10 ** digits[at]!]));
 }
 
 /** The numbers of a pool nobody else has any of: the money in it, at the prices of the market. Undefined where one of the two has none. */

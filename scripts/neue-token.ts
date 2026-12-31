@@ -45,35 +45,40 @@ export interface Sources {
   robinhood: ReadonlySet<string>;
   /** The issuer in CoinGecko's name of a contract, by "chain:address". */
   coins: ReadonlyMap<string, string>;
+  /** Every contract CoinGecko lists, by "chain:address": a coin of its own, whatever it is called. */
+  listed: ReadonlySet<string>;
   /** Who made a contract, by "chain:address", as GoPlus said once: that never changes, so the runs hand it on. */
   makers: Record<string, string>;
 }
 
-async function coinNames(): Promise<Map<string, string>> {
-  const names = new Map<string, string>();
+async function coinNames(): Promise<Pick<Sources, 'coins' | 'listed'>> {
+  const [coins, listed] = [new Map<string, string>(), new Set<string>()];
   for (let attempt = 1; attempt <= 3; attempt++) {
     const list = await fetch(COINS_URL, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(60_000) }).then(async (answer) => (answer.ok ? ((await answer.json()) as unknown) : undefined)).catch(() => undefined);
     if (Array.isArray(list) && list.length > 5_000) {
       for (const coin of list as { name: string; symbol: string; platforms?: Record<string, string> }[]) {
         const issuer = issuerOfCoin(coin);
-        if (!issuer) continue;
-        for (const [platform, address] of Object.entries(coin.platforms ?? {})) if (PLATFORMS[platform] && /^0x[0-9a-fA-F]{40}$/.test(address)) names.set(`${PLATFORMS[platform]}:${address.toLowerCase()}`, issuer);
+        for (const [platform, address] of Object.entries(coin.platforms ?? {})) {
+          if (!PLATFORMS[platform] || !/^0x[0-9a-fA-F]{40}$/.test(address)) continue;
+          listed.add(`${PLATFORMS[platform]}:${address.toLowerCase()}`);
+          if (issuer) coins.set(`${PLATFORMS[platform]}:${address.toLowerCase()}`, issuer);
+        }
       }
-      return names;
+      return { coins, listed };
     }
     if (attempt < 3) await pause(20_000 * attempt);
   }
-  return names;
+  return { coins, listed };
 }
 
 /** One that does not answer is missing for this run: its new tokens come with the next. */
 export async function readSources(node: (chainId: string) => AbstractProvider, makers: Record<string, string>, say: (text: string) => void): Promise<Sources> {
   const missing: string[] = [];
   const or = <T>(name: string, read: Promise<T>, instead: T): Promise<T> => read.catch(() => (missing.push(name), instead));
-  const [xstocks, hood, coins] = await Promise.all([or('Fabriken der xStocks', XstockMakers.read(node('1')), undefined), or('Fabrik von Robinhood', robinhoodTokens() as Promise<{ address: string }[]>, []), coinNames()]);
+  const [xstocks, hood, { coins, listed }] = await Promise.all([or('Fabriken der xStocks', XstockMakers.read(node('1')), undefined), or('Fabrik von Robinhood', robinhoodTokens() as Promise<{ address: string }[]>, []), coinNames()]);
   if (!coins.size) missing.push('CoinGecko');
   say(`Herausgeber: ${hood.length} Token aus der Fabrik von Robinhood, ${coins.size} Verträge bei CoinGecko mit einem Herausgeber im Namen${missing.length ? `; ohne Antwort: ${missing.join(', ')}` : ''}`);
-  return { ...(xstocks ? { xstocks } : {}), robinhood: new Set(hood.map(({ address }) => address)), coins, makers };
+  return { ...(xstocks ? { xstocks } : {}), robinhood: new Set(hood.map(({ address }) => address)), coins, listed, makers };
 }
 
 let nextAsk = 0;

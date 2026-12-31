@@ -88,14 +88,19 @@ export function stockTokens(): readonly RwaToken[] {
 
 let mints: Map<string, SolanaStockRow> | undefined;
 
+/** The tokenized stocks on Solana. */
+export function solanaStocks(): SolanaStockRow[] {
+  return [...stockMints().values()];
+}
+
 /** A tokenized stock on Solana by its mint. */
-export function solanaStock(mint: string | undefined): SolanaStockRow | undefined {
-  if (!mint) return undefined;
-  mints ??= new Map<string, SolanaStockRow>([
+export const solanaStock = (mint: string | undefined): SolanaStockRow | undefined => (mint ? stockMints().get(mint) : undefined);
+
+function stockMints(): ReadonlyMap<string, SolanaStockRow> {
+  return (mints ??= new Map<string, SolanaStockRow>([
     ...learnedTokens().flatMap(({ chainId, address, symbol, name, issuer, fund, liquidityUsd }) => (chainId === RWA_SOLANA && !fund ? [[address, [address, symbol, name, sellsBeforeListing(issuer) ? 'preipo' : 'stock', issuer, liquidityUsd, '']] as const] : [])),
     ...SOLANA_STOCKS.map((row) => [row[0], row] as const),
-  ]);
-  return mints.get(mint);
+  ]));
 }
 
 let names: Map<string, string> | undefined;

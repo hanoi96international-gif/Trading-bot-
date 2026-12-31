@@ -35,7 +35,21 @@ export interface VerifiedPool {
 }
 
 /** Why the bot cannot manage a pool; `stumm`: the chain did not answer, nothing is known. */
-export type Refusal = 'stumm' | 'anderer DEX' | 'andere Bauart' | 'V2' | 'V4 nicht auf der Chain' | 'Schlüssel unbekannt' | 'Hook redet mit' | 'Hook nicht messbar' | 'Hook zu teuer' | 'Gebühr zu hoch';
+export type Refusal =
+  | 'stumm'
+  | 'anderer DEX'
+  | 'andere Bauart'
+  | 'V2'
+  | 'V4 nicht auf der Chain'
+  | 'Schlüssel unbekannt'
+  | 'Hook redet mit'
+  | 'Hook nicht messbar'
+  | 'Hook zu teuer'
+  | 'Gebühr zu hoch'
+  // (on Solana, scripts/solana-verzeichnis.ts)
+  | 'DEX warnt'
+  | 'Token mit Abzug'
+  | 'keine Range';
 export type Verdict = { pool: VerifiedPool; refused?: undefined } | { pool?: undefined; refused: Refusal; detail?: string };
 
 const [HOUR, DAY] = [3_600_000, 86_400_000];
@@ -51,6 +65,9 @@ const REFUSED_FOR: Record<Refusal, number> = {
   'Hook nicht messbar': DAY,
   'Hook zu teuer': DAY,
   'Gebühr zu hoch': DAY,
+  'DEX warnt': DAY,
+  'Token mit Abzug': DAY,
+  'keine Range': 90 * DAY,
 };
 /** What a pool leaves its positions, and a fee that changes, is read again after this time (a hook's every time). */
 const VERIFIED_FOR = 3 * DAY;

@@ -183,7 +183,7 @@ test('Wächter: löst auf Wunsch auf, in den anderen Token; nicht ohne Erlaubnis
 
 test('Wächter: tauscht nichts in einen Token, der nur so heißt wie ein bekannter; einmal gesagt, der Nutzer entscheidet', async () => {
   const { make, prices, seen, look, options } = setup();
-  options.doubt = 'WETH steht in keiner Token-Liste der App: Fälschungen tragen oft den Namen eines bekannten Coins.';
+  options.doubt = 'WETH steht in keiner Token-Liste der App: Fälschungen tragen oft den Namen eines bekannten Coins oder einer Aktie.';
   const watch = make();
   watch.change({ on: true, warnPercent: 1, exitPercent: 5 });
   await watch.run(true);

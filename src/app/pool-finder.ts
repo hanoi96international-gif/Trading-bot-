@@ -127,7 +127,7 @@ interface Got {
   fables?: readonly FablesFees[];
   trending?: TrendingMark[];
   /** The app's own directory of pools, with the numbers of the last 24 hours (pool-listing.ts). */
-  listing?: Pick<PoolListing, 'entries' | 'renewed'>;
+  listing?: Pick<PoolListing, 'entries' | 'renewed' | 'gone'>;
   /** Pools the app looked up itself, for a token or an address searched for (pool-lookup.ts). */
   looked?: readonly FinderPool[];
 }
@@ -585,7 +585,7 @@ function compose(got: Got, previous: readonly FinderPool[]): FinderPool[] {
     got.llama ?? [],
     [got.chain ?? [], got.screener ?? [], got.kyber ?? [], got.gecko ?? [], [...(got.pages ?? [])], [...(got.rwa ?? [])], listed, [...(got.looked ?? [])], got.merkl ?? []],
     got.trending ?? [],
-  ).map((pool) => got.listing?.renewed(pool) ?? pool);
+  ).flatMap((pool) => (got.listing?.gone(pool) ? [] : [got.listing?.renewed(pool) ?? pool]));
   const ids = new Set(merged.map((pool) => pool.id));
   const carried = previous.filter((pool) => !ids.has(pool.id) && (pool.bot !== undefined || pool.solana !== undefined) && (pool.sources ?? ['defillama']).every((source) => !have.has(source)));
   return withFablesFees([...merged, ...carried], got.fables ?? []);

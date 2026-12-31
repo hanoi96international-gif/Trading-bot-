@@ -9,7 +9,7 @@ import { CHAINS } from '../chains.ts';
 import { type FundAddress, fundsMeant } from '../fund-tokens.ts';
 import { type DirectoryPool, directoryEntry } from '../pool-directory.ts';
 import { GECKO_POOLS, PoolPurse, factoryPools, geckoPoolsPath, partnersOn, readGeckoPools, v4Numbers } from '../pool-factories.ts';
-import { KNOWN_POOL_USD, LEAST_POOL_USD, type NamedPool, fairlyPriced, listedPool, loneToken, screenedPool } from '../pool-numbers.ts';
+import { KNOWN_POOL_USD, LEAST_POOL_USD, type NamedPool, fairlyPriced, listedPool, loneToken, pricedAs, screenedPool } from '../pool-numbers.ts';
 import { DEXSCREENER_API, DEXSCREENER_CHAINS, GECKO_API } from '../pool-sources.ts';
 import { PoolVerifier, type Refusal } from '../pool-verify.ts';
 import type { FinderPool } from '../pools.ts';
@@ -158,7 +158,7 @@ export class PoolLookup {
     const fair = await Promise.all(
       pools.map(async ([chainId, pool]) => {
         const lone = loneToken(chainId, pool.tokens);
-        const usd = lone && (await priceOf(chainId, lone));
+        const usd = lone && (await priceOf(chainId, pricedAs(chainId, lone)));
         return fairlyPriced(chainId, pool, () => usd || undefined);
       }),
     );

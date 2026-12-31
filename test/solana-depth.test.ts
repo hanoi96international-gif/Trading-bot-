@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { DEPTH_FRESH_MS, RangeReader, depthReadable } from '../src/app/range-reader.ts';
-import { SolanaPositions, WarnedPoolError, parseOrcaPools } from '../src/app/solana-positions.ts';
+import { ShutPoolError, SolanaPositions, parseOrcaPools } from '../src/app/solana-positions.ts';
 import type { SolanaTokenInfo, SolanaTokens } from '../src/app/solana-wallet.ts';
 import { type BinDepth, type PoolDepth, binDepthGauge, poolDepthGauge } from '../src/gauge-pools.ts';
 import { isSilentService } from '../src/no-connection.ts';
@@ -378,9 +378,9 @@ test('a pool Orca warns of: the finder says so and offers no position, its card 
   const { positions } = positionsWith({ api: (url) => (url.startsWith('https://api.orca.so/') ? { data: list } : undefined) });
   assert.deepEqual(parseOrcaPools({ data: list }).map((pool) => pool.warned), [undefined, true]);
   const warned = /^Orca warnt vor diesem Pool\. Die App zahlt dort nicht ein\.$/;
-  await assert.rejects(() => positions.poolDepth('orca', a, b, { tvlUsd: 20_000 }), (error: Error) => error instanceof WarnedPoolError && warned.test(error.message));
-  await assert.rejects(() => positions.findPool('orca', a, b, { tvlUsd: 20_000 }), WarnedPoolError);
-  await assert.rejects(() => positions.poolsForPair(a, b, 'orca', { tvlUsd: 20_000 }), WarnedPoolError);
+  await assert.rejects(() => positions.poolDepth('orca', a, b, { tvlUsd: 20_000 }), (error: Error) => error instanceof ShutPoolError && warned.test(error.message));
+  await assert.rejects(() => positions.findPool('orca', a, b, { tvlUsd: 20_000 }), ShutPoolError);
+  await assert.rejects(() => positions.poolsForPair(a, b, 'orca', { tvlUsd: 20_000 }), ShutPoolError);
   // the others of the pair without it
   assert.deepEqual((await positions.poolsForPair(a, b, 'orca')).map((pool) => pool.address), [SPYX]);
   assert.deepEqual((await positions.poolsForPair(a, b, 'orca', { tvlUsd: 90_000 })).map((pool) => pool.address), [SPYX]);
@@ -397,7 +397,7 @@ test('a pool Orca warns of: the finder says so and offers no position, its card 
   reader.want([card]);
   await reader.settled();
   const [shown] = reader.checkedAll([card]);
-  assert.equal(shown?.warnedBy, 'Orca');
+  assert.equal(shown?.shut, 'Orca warnt vor diesem Pool.');
   assert.equal(reader.checkedAll([card])[0], shown, 'dieselbe Karte, nicht jedes Mal eine neue');
   assert.equal(reader.checked(shown!), shown);
   assert.equal(staysOut(shown!), true);
@@ -409,6 +409,31 @@ test('a pool Orca warns of: the finder says so and offers no position, its card 
   now += DEPTH_FRESH_MS;
   reader.want([card]);
   await reader.settled();
-  assert.equal(reader.checked(card).warnedBy, 'Orca');
+  assert.equal(reader.checked(card).shut, 'Orca warnt vor diesem Pool.');
   assert.equal(reader.version, version);
+});
+
+test('Orca\'s Splash pools know no range: the app offers none, neither from the finder nor for a pair', async () => {
+  const [a, b] = [WSOL_MINT, USDC_MINT];
+  const offer = (address: string, tvl: number, more: object) => ({
+    address,
+    feeRate: 10_000,
+    protocolFeeRate: 1_300,
+    tvlUsdc: String(tvl),
+    tokenA: { address: a, symbol: 'SOL' },
+    tokenB: { address: b, symbol: 'USDC' },
+    stats: { '24h': { yieldOverTvl: '0.001' } },
+    ...more,
+  });
+  // (told by its kind, and by the tick spacing its program knows no range from)
+  const list = [offer(SPYX, 90_000, { poolType: 'whirlpool', tickSpacing: 64 }), offer(SPYX_SOL, 20_500, { poolType: 'splashpool', tickSpacing: 32_896 }), offer(a, 5_000, { tickSpacing: 32_896 })];
+  assert.deepEqual(parseOrcaPools({ data: list }).map((pool) => pool.splash), [undefined, true, true]);
+  const { positions } = positionsWith({ api: (url) => (url.startsWith('https://api.orca.so/') ? { data: list } : undefined) });
+  const noRange = /^In einem Splash-Pool von Orca gilt jede Position für alle Preise: Eine Range gibt es dort nicht\. Die App zahlt dort nicht ein\.$/;
+  const refused = (error: Error) => error instanceof ShutPoolError && noRange.test(error.message);
+  await assert.rejects(() => positions.poolDepth('orca', a, b, { tvlUsd: 20_000 }), refused);
+  await assert.rejects(() => positions.findPool('orca', a, b, { tvlUsd: 20_000 }), refused);
+  await assert.rejects(() => positions.poolsForPair(a, b, 'orca', { address: SPYX_SOL }), refused);
+  assert.deepEqual((await positions.poolsForPair(a, b, 'orca')).map((pool) => pool.address), [SPYX]);
+  assert.deepEqual((await positions.poolsFor(a)).pools.map((pool) => pool.address), [SPYX]);
 });

@@ -13,4 +13,7 @@ export const REFUSAL_TEXT: Record<Refusal, [string, string]> = {
   'Hook nicht messbar': ['Was sein Hook bei einem Tausch nimmt, lässt sich nicht messen', 'Kosten des Hooks nicht messbar'],
   'Hook zu teuer': ['Sein Hook nimmt mehr als 3 % eines Tauschs oder lässt den Positionen nichts', 'Hook nimmt über 3 % oder alles'],
   'Gebühr zu hoch': ['Seine Gebühr liegt über 3 %', 'Gebühr über 3 %'],
+  'DEX warnt': ['Das DEX selbst warnt vor diesem Pool', 'Das DEX warnt davor'],
+  'Token mit Abzug': ['Einer seiner Token behält bei jeder Überweisung einen Teil ein oder lässt ein fremdes Programm mitreden', 'Token behält bei Überweisungen etwas ein'],
+  'keine Range': ['Jede Position gilt dort für alle Preise: Es gibt keine Range, die der Bot nachführen könnte', 'Positionen nur ohne Range'],
 };

@@ -53,12 +53,12 @@ test('a pool with an unknown token is alive with money, trading and some days be
   assert.equal(isAlive({ ...numbers, tvlUsd: 1_000, knownUsd: 500, volumeUsd1d: 99 }, AGAINST_FUND, now), false);
 });
 
-test('what lies in a pool: in whole tokens, the own coin of the chain as the wrapped one, nothing where the decimals are unknown', () => {
+test('what lies in a pool: in whole tokens, the own coin of the chain by the address its pool has for it, nothing where the decimals are unknown', () => {
   const digits = (token: string) => ({ [USDC]: 6, [NOBODY]: 9 })[token];
-  assert.deepEqual([...amountsIn('8453', { tokens: [NATIVE, USDC], held: [eth(1.5), usd(20)] }, digits)!], [[WETH, 1.5], [USDC, 20]]);
-  assert.deepEqual([...amountsIn('8453', { tokens: [USDC, NOBODY], held: [usd(20), 5_000_000_000n] }, digits)!], [[USDC, 20], [NOBODY, 5]]);
-  assert.equal(amountsIn('8453', { tokens: [USDC, `0x${'cd'.repeat(20)}`], held: [usd(20), 1n] }, digits), undefined);
-  assert.equal(amountsIn('8453', { tokens: [USDC, NOBODY] }, digits), undefined, 'kein Knoten hat es gesagt');
+  assert.deepEqual([...amountsIn({ tokens: [NATIVE, USDC], held: [eth(1.5), usd(20)] }, digits)!], [[NATIVE, 1.5], [USDC, 20]]);
+  assert.deepEqual([...amountsIn({ tokens: [USDC, NOBODY], held: [usd(20), 5_000_000_000n] }, digits)!], [[USDC, 20], [NOBODY, 5]]);
+  assert.equal(amountsIn({ tokens: [USDC, `0x${'cd'.repeat(20)}`], held: [usd(20), 1n] }, digits), undefined);
+  assert.equal(amountsIn({ tokens: [USDC, NOBODY] }, digits), undefined, 'kein Knoten hat es gesagt');
 });
 
 test('numbers of a pool only the chain knows: at the prices of the market, nothing where one is missing', () => {

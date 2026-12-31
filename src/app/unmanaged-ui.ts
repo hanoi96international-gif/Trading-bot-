@@ -26,7 +26,7 @@ export function unmanagedBox(pools: readonly UnmanagedPool[], openPage: (url: st
             'button',
             { type: 'button', class: 'unmanaged-pool', 'aria-label': `${pool.pair} auf DexScreener öffnen`, onclick: () => openPage(pool.url) },
             h('span', { class: 'unmanaged-head' }, h('strong', {}, pool.pair), h('span', {}, compactUsd(pool.tvlUsd))),
-            h('span', { class: 'small muted' }, dotted([pool.dex, chainLabel(pool.chainId!)])),
+            h('span', { class: 'small muted' }, dotted([pool.dex, pool.chainId ? chainLabel(pool.chainId) : pool.chain])),
             h('span', { class: 'small unmanaged-why' }, REFUSAL_TEXT[pool.reason][1]),
           ),
         ),

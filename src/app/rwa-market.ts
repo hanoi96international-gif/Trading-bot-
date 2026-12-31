@@ -74,7 +74,7 @@ export class RwaMarket {
     /** Key of a Uniswap V4 pool with what its hook takes now; throws where the chain does not tell. */
     private readonly v4Pool?: (chainId: string, poolId: string) => Promise<V4PoolInfo>,
     /** The directory of pools: the pools found since the app was made, with their numbers. */
-    private readonly listing?: Pick<PoolListing, 'pools' | 'solanaPools' | 'fresh'>,
+    private readonly listing?: Pick<PoolListing, 'pools' | 'solanaPools' | 'fresh' | 'freshOnSolana'>,
   ) {
     try {
       const text = platform.storage.get(STORAGE_KEY);
@@ -125,6 +125,7 @@ export class RwaMarket {
   }
 
   private askedOnSolana(): RwaSolanaPool[] {
+    if (this.listing?.freshOnSolana()) return [];
     return [...new Map([...(this.listing?.solanaPools() ?? []), ...this.solanaPools].map((pool) => [pool.address, pool])).values()];
   }
 
@@ -233,8 +234,8 @@ export class RwaMarket {
         // DexScreener's numbers first where both name a pool: GeckoTerminal had 109 of the 301 thousand $ traded in
         // wQQQx/USDG on Ink on 27.12.2026, DexScreener all of it (notes/pool-suche)
         for (const [id, pool] of screenedPools) pools.set(id, pool);
-        // without any of DexScreener's answers its pools of the last reading stay
-        if (!screenerAnswered) for (const pool of poolsBefore) if (pool.sources?.[0] === 'dexscreener' && !pools.has(pool.id)) pools.set(pool.id, pool);
+        // without any of DexScreener's answers its pools of the last reading stay (it was not asked: the directory has them)
+        if (!screenerAnswered && screenerCalls.length) for (const pool of poolsBefore) if (pool.sources?.[0] === 'dexscreener' && !pools.has(pool.id)) pools.set(pool.id, pool);
         this.pools = [...pools.values()];
         this.updatedAt = Date.now();
         // (asked again at the next chance if DexScreener, which has the new pools, did not answer)

@@ -97,13 +97,13 @@ export function transferFeeStrip(fee: TransferFeeNote, refusal = ''): HTMLElemen
 
 /**
  * Tokens nobody has checked, said before money goes in: on Solana dozens of pools hold a "BTC", "USDT" or "MONERO" that
- * is none; on the EVM chains a token with a famous name that no list of the app has (`strangers`).
+ * is none; on the EVM chains a token with a famous name, or that of a stock, that no list of the app has (`strangers`).
  */
 export function uncheckedText(symbols: readonly string[], onSolana: boolean): string {
   const names = symbols.join(' und ');
   const several = symbols.length > 1;
   const why = onSolana ? `${several ? 'sind' : 'ist'} bei Jupiter nicht geprüft` : `${several ? 'stehen' : 'steht'} in keiner Token-Liste der App`;
-  return `${names} ${why}: Fälschungen tragen oft den Namen eines bekannten Coins.`;
+  return `${names} ${why}: Fälschungen tragen oft den Namen eines bekannten Coins oder einer Aktie.`;
 }
 
 /** What a pool's card says besides its fee: a hook's part, a token's transfer fee, tokens nobody has checked. */

@@ -10,9 +10,9 @@
 import { DEX_IDS, type DexId, dexContracts, keyedByTickSpacing } from './dexes.ts';
 import { chainInfo } from './chains.ts';
 import { type LearnedToken, provenToken } from './learned-tokens.ts';
-import { type FinderPool, MAX_FEE, classify } from './pools.ts';
+import { type FinderPool, MAX_FEE, classify, classifySolana, pairName, solanaPairName } from './pools.ts';
 import { checkedPool } from './pool-check.ts';
-import { DEXSCREENER_CHAINS, DEX_PROJECTS, geckoPoolUrl, lpShare, sourceEntry } from './pool-sources.ts';
+import { DEXSCREENER_CHAINS, DEX_PROJECTS, geckoPoolUrl, lpShare, solanaEntry, sourceEntry } from './pool-sources.ts';
 import type { Reading } from './pool-books.ts';
 import type { Refusal } from './pool-verify.ts';
 import { type RwaSolanaPool, RWA_ISSUERS, RWA_SOLANA } from './rwa.ts';
@@ -59,10 +59,24 @@ export interface DirectoryPool {
 }
 
 /** Why the bot cannot manage a pool (src/pool-verify.ts), in the order the file counts them. */
-export const DIRECTORY_REFUSALS = ['anderer DEX', 'andere Bauart', 'V2', 'V4 nicht auf der Chain', 'Schlüssel unbekannt', 'Hook redet mit', 'Hook nicht messbar', 'Hook zu teuer', 'Gebühr zu hoch'] as const satisfies readonly Refusal[];
+export const DIRECTORY_REFUSALS = [
+  'anderer DEX',
+  'andere Bauart',
+  'V2',
+  'V4 nicht auf der Chain',
+  'Schlüssel unbekannt',
+  'Hook redet mit',
+  'Hook nicht messbar',
+  'Hook zu teuer',
+  'Gebühr zu hoch',
+  'DEX warnt',
+  'Token mit Abzug',
+  'keine Range',
+] as const satisfies readonly Refusal[];
 
 /** A pool of a fund, stock or metal the bot cannot manage: the app names it with the reason, so that nobody has to wonder. */
 export interface OtherPool {
+  /** An EVM chain, or RWA_SOLANA. */
   chainId: string;
   address: string;
   /** The DEX as DexScreener names it ("Uniswap V2"). */
@@ -74,16 +88,41 @@ export interface OtherPool {
   reason: (typeof DIRECTORY_REFUSALS)[number];
 }
 
+/** A pool on Solana the app can open a position in, with what Orca and Raydium themselves (Meteora: DexScreener) say of its day. */
+export interface SolanaDirectoryPool extends RwaSolanaPool {
+  symbols: [string, string];
+  tvlUsd: number;
+  volumeUsd1d: number;
+  /** What its positions got of the day's fees, where that is not the volume at the pool's fee: some move with the market. */
+  feesUsd1d?: number;
+  /** The mean volume of a day over the last 7. */
+  weekUsd?: number;
+  createdAt?: number;
+}
+
+/** The pools of a chain with money in them that were found, and why some of them are not listed. */
+export interface ChainCount {
+  /** An EVM chain, or RWA_SOLANA. */
+  chainId: string;
+  listed: number;
+  /** The reasons in words (src/app/refusal-text.ts), the most frequent first. */
+  out: { reason: string; count: number; tvlUsd: number }[];
+}
+
 export interface PoolDirectory {
   /** When the numbers were read (ms). */
   at: number;
   pools: DirectoryPool[];
   /** What the bot cannot manage. */
   others: OtherPool[];
-  /** The pools of the tokenized funds and stocks on Solana the app can open a position in (DexScreener has their numbers). */
+  /** The pools on Solana, of all tokens, with their numbers. */
+  onSolana: SolanaDirectoryPool[];
+  /** Those of the tokenized funds and stocks among them without numbers: what apps up to 2.3.2 know of Solana. */
   solana: RwaSolanaPool[];
   /** Tokens of the known issuers with a pool that the lists of the app this was made with do not have. */
   tokens: LearnedToken[];
+  /** By chain (none in the files of the program before 2.3.3). */
+  counts?: ChainCount[];
 }
 
 /** What of a pool is only written where there is something to say. */
@@ -98,6 +137,10 @@ interface More {
   g?: 1;
   /** The DEX's fee pool beside the pair's default one. */
   f?: 1;
+  /** Solana: the positions' fees of the day, Meteora's bin step, what the tokens keep of a transfer. */
+  e?: number;
+  b?: number;
+  x?: [number, number];
 }
 /** DEX, address, the two tokens (their place in the chain's list), fee, TVL, volume, more. */
 type Row = [string, string, number, number, number, number, number, More?];
@@ -110,6 +153,8 @@ interface Packed {
   solana: RwaSolanaPool[];
   /** Chain, address, symbol, name, issuer, 1 for a fund, dollars, factor. */
   n?: TokenRow[];
+  /** Chain, pools listed, and of those that are not the reason, how many, and the dollars in them. */
+  counts?: [string, number, [string, number, number][]][];
 }
 type TokenRow = [string, string, string, string, string, 0 | 1, number, number?];
 
@@ -120,7 +165,7 @@ export function packDirectory(directory: PoolDirectory): Packed {
   const chains: Packed['chains'] = {};
   const places = new Map<string, number>();
   const byTvl = <T extends { tvlUsd: number; address: string }>(pools: readonly T[]): T[] => [...pools].sort((a, b) => b.tvlUsd - a.tvlUsd || a.address.localeCompare(b.address));
-  const placesOf = (pool: Pick<DirectoryPool, 'chainId' | 'tokens' | 'symbols'>) => {
+  const placesOf = (pool: Pick<OtherPool, 'chainId' | 'tokens' | 'symbols'>) => {
     const chain = (chains[pool.chainId] ??= { t: [], p: [] });
     const place = (side: 0 | 1) => {
       const key = `${pool.chainId}:${pool.tokens[side]}`;
@@ -152,8 +197,21 @@ export function packDirectory(directory: PoolDirectory): Packed {
     const { chain, place } = placesOf(pool);
     (chain.o ??= []).push([pool.venue, pool.address, place(0), place(1), Math.round(pool.tvlUsd), Math.round(pool.volumeUsd1d), DIRECTORY_REFUSALS.indexOf(pool.reason)]);
   }
+  // (apps up to 2.3.2 pass over these: they know no DEX of that name)
+  for (const pool of byTvl(directory.onSolana)) {
+    const { chain, place } = placesOf({ ...pool, chainId: RWA_SOLANA });
+    const more: More = {
+      ...(pool.feesUsd1d !== undefined ? { e: short(pool.feesUsd1d) } : {}),
+      ...(pool.weekUsd !== undefined ? { w: Math.round(pool.weekUsd) } : {}),
+      ...(pool.createdAt !== undefined ? { c: Math.round(pool.createdAt / HOUR) } : {}),
+      ...(pool.binStep !== undefined ? { b: pool.binStep } : {}),
+      ...(pool.transferBps ? { x: pool.transferBps } : {}),
+    };
+    chain.p.push([pool.dex, pool.address, place(0), place(1), pool.fee, Math.round(pool.tvlUsd), Math.round(pool.volumeUsd1d), ...(Object.keys(more).length ? [more] : [])] as Row);
+  }
   const tokens = packTokens(directory.tokens);
-  return { v: VERSION, at: directory.at, chains, solana: [...directory.solana].sort((a, b) => a.address.localeCompare(b.address)), ...(tokens.length ? { n: tokens } : {}) };
+  const counts = directory.counts?.map(({ chainId, listed, out }): NonNullable<Packed['counts']>[number] => [chainId, listed, out.map(({ reason, count, tvlUsd }) => [reason, count, Math.round(tvlUsd)])]);
+  return { v: VERSION, at: directory.at, chains, solana: [...directory.solana].sort((a, b) => a.address.localeCompare(b.address)), ...(tokens.length ? { n: tokens } : {}), ...(counts?.length ? { counts } : {}) };
 }
 
 export const packTokens = (tokens: readonly LearnedToken[]): TokenRow[] =>
@@ -172,11 +230,19 @@ export function readDirectory(raw: unknown): PoolDirectory {
   if (packed?.v !== VERSION || !number(packed.at) || typeof packed.chains !== 'object' || !packed.chains) throw new Error('unlesbares Pool-Verzeichnis');
   const pools: DirectoryPool[] = [];
   const others: OtherPool[] = [];
+  const onSolana: SolanaDirectoryPool[] = [];
   for (const [chainId, chain] of Object.entries(packed.chains)) {
     if (!Array.isArray(chain?.t) || !Array.isArray(chain?.p)) continue;
-    for (const row of chain.p) {
-      const pool = Array.isArray(row) ? readRow(chainId, chain.t, row) : undefined;
-      if (pool) pools.push(pool);
+    if (chainId === RWA_SOLANA) {
+      for (const row of chain.p) {
+        const pool = Array.isArray(row) ? readSolanaRow(chain.t, row) : undefined;
+        if (pool) onSolana.push(pool);
+      }
+    } else {
+      for (const row of chain.p) {
+        const pool = Array.isArray(row) ? readRow(chainId, chain.t, row) : undefined;
+        if (pool) pools.push(pool);
+      }
     }
     for (const row of Array.isArray(chain.o) ? chain.o : []) {
       const pool = Array.isArray(row) ? readOther(chainId, chain.t, row) : undefined;
@@ -187,10 +253,19 @@ export function readDirectory(raw: unknown): PoolDirectory {
     at: packed.at,
     pools,
     others,
+    onSolana,
     solana: Array.isArray(packed.solana) ? packed.solana.filter(isSolanaPool) : [],
     tokens: readTokens(packed.n),
+    ...(Array.isArray(packed.counts) ? { counts: readCounts(packed.counts) } : {}),
   };
 }
+
+const readCounts = (rows: readonly unknown[]): ChainCount[] =>
+  rows.flatMap((row) => {
+    const [chainId, listed, out] = Array.isArray(row) ? (row as unknown[]) : [];
+    if (typeof chainId !== 'string' || !count(listed) || !Array.isArray(out)) return [];
+    return [{ chainId, listed, out: (out as unknown[]).flatMap((entry) => (Array.isArray(entry) && text(entry[0], 40) && count(entry[1]) && count(entry[2]) ? [{ reason: entry[0], count: entry[1], tvlUsd: entry[2] }] : [])) }];
+  });
 
 const TEXT = /^[\p{L}\p{N}][^\p{C}<>]*$/u;
 const text = (value: unknown, most: number): value is string => typeof value === 'string' && value.length <= most && TEXT.test(value);
@@ -223,14 +298,32 @@ const isSolanaPool = (pool: RwaSolanaPool | undefined): boolean =>
   (pool!.transferBps === undefined || (Array.isArray(pool!.transferBps) && pool!.transferBps.length === 2 && pool!.transferBps.every(count)));
 
 /** Two different tokens of the chain's list. */
-function tokenPair(tokens: readonly unknown[], places: readonly [number, number]): [[string, string], [string, string]] | undefined {
-  const [a, b] = places.map((at) => tokens[at]).map((token) => (Array.isArray(token) && ADDRESS.test(String(token[0])) && typeof token[1] === 'string' && token[1] ? (token as [string, string]) : undefined));
+function tokenPair(tokens: readonly unknown[], places: readonly [number, number], address = ADDRESS): [[string, string], [string, string]] | undefined {
+  const [a, b] = places.map((at) => tokens[at]).map((token) => (Array.isArray(token) && address.test(String(token[0])) && typeof token[1] === 'string' && token[1] ? (token as [string, string]) : undefined));
   return a && b && a[0] !== b[0] ? [a, b] : undefined;
 }
 
+function readSolanaRow(tokens: readonly unknown[], [dex, address, at0, at1, fee, tvlUsd, volumeUsd1d, more = {}]: Row): SolanaDirectoryPool | undefined {
+  const own = tokenPair(tokens, [at0, at1], MINT);
+  if (!own || !count(tvlUsd) || !count(volumeUsd1d)) return undefined;
+  const { e, w, c, b, x } = (typeof more === 'object' && more) || {};
+  const pool: RwaSolanaPool = { address, dex: dex as RwaSolanaPool['dex'], fee, tokens: [own[0][0], own[1][0]], ...(b !== undefined ? { binStep: b } : {}), ...(x !== undefined ? { transferBps: x } : {}) };
+  if (!isSolanaPool(pool)) return undefined;
+  return {
+    ...pool,
+    symbols: [own[0][1], own[1][1]],
+    tvlUsd,
+    volumeUsd1d,
+    ...(count(e) ? { feesUsd1d: e } : {}),
+    ...(count(w) ? { weekUsd: w } : {}),
+    ...(count(c) ? { createdAt: c * HOUR } : {}),
+  };
+}
+
 function readOther(chainId: string, tokens: readonly unknown[], [venue, address, at0, at1, tvlUsd, volumeUsd1d, why]: OtherRow): OtherPool | undefined {
-  const [own, reason] = [tokenPair(tokens, [at0, at1]), DIRECTORY_REFUSALS[why]];
-  if (!own || !reason || typeof venue !== 'string' || !venue || venue.length > 40 || typeof address !== 'string' || !(ADDRESS.test(address) || POOL_ID.test(address))) return undefined;
+  const onSolana = chainId === RWA_SOLANA;
+  const [own, reason] = [tokenPair(tokens, [at0, at1], onSolana ? MINT : ADDRESS), DIRECTORY_REFUSALS[why]];
+  if (!own || !reason || typeof venue !== 'string' || !venue || venue.length > 40 || !(onSolana ? isMint(address) : typeof address === 'string' && (ADDRESS.test(address) || POOL_ID.test(address)))) return undefined;
   if (!count(tvlUsd) || !count(volumeUsd1d)) return undefined;
   return { chainId, address, venue, tokens: [own[0][0], own[1][0]], symbols: [own[0][1], own[1][1]], tvlUsd, volumeUsd1d, reason };
 }
@@ -302,21 +395,25 @@ export function directoryEntry(pool: DirectoryPool): FinderPool | undefined {
   return entry;
 }
 
+/** The same of a pool on Solana. */
+export const solanaDirectoryEntry = ({ symbols, tvlUsd, volumeUsd1d, feesUsd1d, weekUsd, createdAt, ...pool }: SolanaDirectoryPool): FinderPool | undefined =>
+  solanaEntry(pool, { symbols, tvlUsd, volumeUsd1d, feesUsd1d, weekUsd, createdAt });
+
 /** An entry like the finder's, for its filters and its search; the bot does nothing with it. */
 export function otherEntry(pool: OtherPool): UnmanagedPool | undefined {
-  const chain = DEXSCREENER_CHAINS[pool.chainId];
+  const onSolana = pool.chainId === RWA_SOLANA;
+  const chain = onSolana ? 'solana' : DEXSCREENER_CHAINS[pool.chainId];
   const url = chain ? `https://dexscreener.com/${chain}/${pool.address}` : geckoPoolUrl(pool.chainId, pool.address);
-  const name = chainInfo(pool.chainId)?.name;
-  const kind = classify(pool.symbols.join('-'), pool.chainId, pool.tokens);
+  const name = onSolana ? 'Solana' : chainInfo(pool.chainId)?.name;
+  const kind = onSolana ? classifySolana(pool.symbols.join('-'), pool.tokens) : classify(pool.symbols.join('-'), pool.chainId, pool.tokens);
   if (!url || !name || !kind) return undefined;
   return {
     id: `${pool.chainId}:${pool.address}`,
     chain: name,
-    chainId: pool.chainId,
-    networkId: pool.chainId,
+    ...(onSolana ? {} : { chainId: pool.chainId, networkId: pool.chainId }),
     project: pool.venue,
     dex: pool.venue,
-    pair: pool.symbols.join('/'),
+    pair: (onSolana ? solanaPairName : pairName)(pool.symbols),
     tokens: pool.tokens,
     categories: kind.categories,
     kind: kind.kind,
@@ -348,6 +445,13 @@ export function renewed(pool: FinderPool, now: DirectoryPool): FinderPool {
   // (the finder reads what a hook takes itself, later than the directory did)
   const fee = (pool.hook ?? now.hook)?.lpPips ?? now.fee;
   return { ...rest, fee, ...(check?.emptied ? { check } : {}) };
+}
+
+/** The same on Solana, where the DEXes say themselves what their positions got of the day's fees. */
+export function renewedOnSolana(pool: FinderPool, now: SolanaDirectoryPool): FinderPool {
+  const { tvlUsd, volumeUsd1d, feesUsd1d } = now;
+  const { check, ...rest } = checkedPool(pool, { heldUsd: tvlUsd, live: { volumeUsd1d, tvlUsd, ...(feesUsd1d !== undefined ? { feesUsd1d } : {}) } });
+  return { ...rest, fee: pool.fee ?? now.fee, ...(check?.emptied ? { check } : {}) };
 }
 
 // ------------------------------------------------------------------ books
