@@ -1,0 +1,10 @@
+[
+  ["Absender fehlt im Bündel", "[{ ...(from ? { from } : {}), to: MULTICALL3, data: aggregate3Data(sent) }, 'latest', ...(override ? [override] : [])]", "[{ to: MULTICALL3, data: aggregate3Data(sent) }, 'latest', ...(override ? [override] : [])]"],
+  ["Code fehlt im Bündel", "[{ ...(from ? { from } : {}), to: MULTICALL3, data: aggregate3Data(sent) }, 'latest', ...(override ? [override] : [])]", "[{ ...(from ? { from } : {}), to: MULTICALL3, data: aggregate3Data(sent) }, 'latest']"],
+  ["alles in ein Bündel", "const key = `${call.from ?? ''}|${call.override ? 'own' : ''}`;", "const key = '';"],
+  ["Kursfragen zu 50", "const most = group[0]!.from ? MAX_QUOTES : MAX_BATCH;", "const most = MAX_BATCH;"],
+  ["nicht halbieren", "if (calls.length > 1 && TOO_MUCH.test(nodeText(error))) {", "if (calls.length > 99) {"],
+  ["nach eigener Transaktion nicht allein", "if (returnData === '0x' || (call.from && typeof pinned === 'number')) return this.sendAlone(call);", "if (returnData === '0x') return call.reject(new Error('nein'));"],
+  ["allein ohne Nachsehen am eigenen Block", "call.resolve(await (this.forWallet(params) ? this.afterOwnTx('eth_call', params) : this.sendNow('eth_call', params)));", "call.resolve(await this.sendNow('eth_call', params));"],
+  ["Chain-Nummer jedes Mal", "endpoint.checking ??= this.rightChain(endpoint).finally(() => (endpoint.checking = undefined));", "endpoint.checking = this.rightChain(endpoint);"]
+]

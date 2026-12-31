@@ -10,7 +10,7 @@ import { isNoAnswer, nativeBalanceChange } from '../chain.ts';
 import { sleep } from '../timers.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { dexAdapter, factoryOf, isV3Style } from '../dex-adapter.ts';
-import { BOT_DEX_IDS, type DexId, FEE_POOL_KEY, PERMIT2, dexInfo, farmingDex, hasFeePools, keyedByTickSpacing, masterChefDex, onePoolPerPair } from '../dexes.ts';
+import { type DexId, FEE_POOL_KEY, PERMIT2, dexInfo, farmingDex, hasFeePools, keyedByTickSpacing, masterChefDex, onePoolPerPair } from '../dexes.ts';
 import { type ApiGet, notifyNest, rewardServer } from '../nest.ts';
 import { stakeData as chefStakeData } from '../masterchef.ts';
 import {
@@ -82,6 +82,7 @@ import { refusal, shortError, silence } from './chain-error.ts';
 import { money, percent } from './dom.ts';
 import { dexContractsOn } from './settings.ts';
 import { tokenFlows } from './ledger.ts';
+import { PoolMap } from './pool-map.ts';
 import { type SaleResult, type Trial, type TrialResult, type TrialSwap, trySale, tryWays } from './swap-trial.ts';
 import { type TxWatch, afterwards, approveCalls, sendAndWait } from './tx.ts';
 import { type WalletHome, formatAmount, mostText } from './wallet-home.ts';
@@ -554,6 +555,7 @@ async function twice<T>(read: () => Promise<T>): Promise<T> {
 export class Trader {
   /** Uniswap V4 per chain, checked once per provider (undefined where the app has none or it does not answer). */
   private readonly v4s = new Map<string, { provider: unknown; v4: Promise<UniswapV4 | undefined> }>();
+  private readonly poolMaps = new Map<string, { provider: unknown; map: PoolMap }>();
   /** The pools' own books of the last day, where a chain's node or the app itself still knows them. */
   private readonly books: PoolBooks;
   /** Algebra farming per DEX and chain, connected once per provider (undefined: the DEX has none there). */
@@ -1412,36 +1414,15 @@ export class Trader {
     const from = this.wallet.requireEngine().address;
     type Quote = PoolQuote;
     // all DEXes and all their pools at once (the reads are bundled by the provider); ties go to the earlier one
-    const v3Quotes = async (dex: DexId): Promise<(Quote | undefined)[]> => {
-      if (!isV3Style(dex)) return [];
-      const contracts = dexContractsOn(dex, chainId, this.contracts);
-      if (!contracts.positionManager || !contracts.quoter) return [];
-      const adapter = dexAdapter(dex);
-      let factory: Contract;
-      let keys: number[];
-      try {
-        const [code, address] = await Promise.all([
-          provider.getCode(contracts.positionManager),
-          factoryOf(adapter, contracts.positionManager, provider),
-        ]);
-        if (code === '0x') return [];
-        factory = new Contract(getAddress(address), adapter.factoryAbi, provider);
-        keys = await adapter.keys(factory);
-      } catch (error) {
-        if (isNoAnswer(error)) missed.push(error);
-        return [];
-      }
-      const quoter = new Contract(contracts.quoter, adapter.quoterAbi, provider);
+    const v3Quotes = async (): Promise<(Quote | undefined)[]> => {
+      const { pools, missed: silentPools } = await this.poolMap(chainId, provider).poolsOf(tokenIn, tokenOut);
+      missed.push(...silentPools);
+      const quoters = new Map([...new Set(pools.map(({ dex }) => dex))].map((dex) => [dex, new Contract(dexContractsOn(dex, chainId, this.contracts).quoter, dexAdapter(dex).quoterAbi, provider)]));
       return Promise.all(
-        keys.map(async (key) => {
+        pools.map(async ({ dex, pool, key }) => {
           try {
-            return await twice(async () => {
-              const pool = await adapter.poolOf(factory, tokenIn, tokenOut, key);
-              if (pool === ZeroAddress) return undefined;
-              if ((await adapter.pool(pool, provider).liquidity()) === 0n) return undefined;
-              const { amountOut } = await adapter.quote(quoter, { pool, tokenIn, tokenOut, key, amountIn }, from);
-              return { dex, pool, key, amountOut };
-            });
+            const { amountOut } = await twice(() => dexAdapter(dex).quote(quoters.get(dex)!, { pool, tokenIn, tokenOut, key, amountIn }, from));
+            return { dex, pool, key, amountOut };
           } catch (error) {
             // a pool without enough liquidity for the amount (the quote reverts) is skipped
             if (isNoAnswer(error)) missed.push(error);
@@ -1476,9 +1457,25 @@ export class Trader {
       const more = this.marketKeys(chainId, v4, tokenIn, tokenOut, usual).then((keys) => Promise.all(keys.map(quoteOf)));
       return (await Promise.all([Promise.all(usual.map(quoteOf)), more])).flat();
     };
-    const all = await Promise.all([...BOT_DEX_IDS.map(v3Quotes), v4Quotes()]);
+    const all = await Promise.all([v3Quotes(), v4Quotes()]);
     const quotes = all.flat().filter((quote) => quote !== undefined);
     return { quotes: quotes.sort((a, b) => cmp(b.amountOut, a.amountOut)), silent, dear };
+  }
+
+  /** The pools of the DEXes on a chain by pair, kept for a few minutes (a new provider: another node, asked anew). */
+  private poolMap(chainId: string, provider: Provider): PoolMap {
+    const known = this.poolMaps.get(chainId);
+    if (known?.provider === provider) return known.map;
+    const map = new PoolMap(
+      provider,
+      (dex) => {
+        const { positionManager, quoter } = dexContractsOn(dex, chainId, this.contracts);
+        return quoter ? positionManager : '';
+      },
+      twice,
+    );
+    this.poolMaps.set(chainId, { provider, map });
+    return map;
   }
 
   /** What a swap costs in the pools of a way that have a hook (the dearest of them); undefined without one. */

@@ -1,0 +1,7 @@
+[
+  ["Hook wird mitgebündelt", "return !V4_QUOTERS.has(target) || /^0{64}$/.test(data.slice(HOOK_AT, HOOK_AT + 64));", "return true;"],
+  ["fremder Code zählt als eigener", "return code === SWAP_QUOTER_CODE && Object.keys(rest).length === 0;", "return code !== undefined;"],
+  ["jeder Vertrag darf", "if (override !== undefined || !QUOTERS.has(target)) return false;", "if (override !== undefined) return false;"],
+  ["mit fremdem Stand", "if (override !== undefined || !QUOTERS.has(target)) return false;", "if (!QUOTERS.has(target)) return false;"],
+  ["zweiter Eintrag im Stand", "if (!entry || others.length || entry[0].toLowerCase() !== OWN) return false;", "if (!entry || entry[0].toLowerCase() !== OWN) return false;"]
+]

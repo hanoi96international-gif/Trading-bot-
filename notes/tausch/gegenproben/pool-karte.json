@@ -1,0 +1,13 @@
+[
+  ["nichts behalten", "if (known && known.until > this.now()) return known.pools;", ""],
+  ["ewig behalten", "if (known && known.until > this.now()) return known.pools;", "if (known) return known.pools;"],
+  ["Stille behalten", "if ((missed.length || !pools.length) && this.pairs.get(id) === entry) this.pairs.delete(id);", "if (!pools.length && !missed.length && this.pairs.get(id) === entry) this.pairs.delete(id);"],
+  ["kein Pool behalten", "if ((missed.length || !pools.length) && this.pairs.get(id) === entry) this.pairs.delete(id);", "if (missed.length && this.pairs.get(id) === entry) this.pairs.delete(id);"],
+  ["leere Pools zählen", "if (pool === ZeroAddress || (await adapter.pool(pool, this.provider).liquidity()) === 0n) return undefined;", "if (pool === ZeroAddress) return undefined;"],
+  ["stumme Fabrik gemerkt", "        entry.until = 0;\n", ""],
+  ["stumme Fabrik verschwiegen", "        missed.push(error);\n        entry.until = 0;", "        entry.until = 0;"],
+  ["Fabrik jedes Mal", "if (!entry || entry.until <= this.now()) {", "if (true) {"],
+  ["Fabrik für immer", "if (!entry || entry.until <= this.now()) {", "if (!entry || entry.until === 0) {"],
+  ["Richtung zählt", "const id = [tokenA, tokenB].map((token) => token.toLowerCase()).sort().join('|');", "const id = [tokenA, tokenB].map((token) => token.toLowerCase()).join('|');"],
+  ["Speicher ohne Grenze", "if (this.pairs.size <= MOST_PAIRS) break;", "break;"]
+]

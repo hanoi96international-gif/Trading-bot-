@@ -12,6 +12,7 @@ import { NODE_OWN_TROUBLE, isNoAnswer } from '../chain.ts';
 import { type HttpResponse, type PostFn, hostOf, redact } from '../http.ts';
 import { type BatchCall, MULTICALL3, aggregate3Data, decodeAggregate3 } from '../multicall.ts';
 import { type PrivateRoute, hideable } from '../private-rpc.ts';
+import { isQuote } from '../quoters.ts';
 import { sleep } from '../timers.ts';
 
 export { type HttpResponse, type PostFn, fetchPost, hostOf } from '../http.ts';
@@ -112,9 +113,7 @@ const BLOCK_PARAM: Record<string, number> = {
 
 /** The node's answer says it does not have the block (yet): a node behind the others. */
 function lacksBlock(error: unknown): boolean {
-  const e = error as { info?: { error?: { message?: unknown } }; error?: { message?: unknown } } | null;
-  const message = e?.info?.error?.message ?? e?.error?.message;
-  return typeof message === 'string' && /header not found|block not found|unknown block|block .{0,40}not (?:found|available)|invalid block (?:height|number)/i.test(message);
+  return /header not found|block not found|unknown block|block .{0,40}not (?:found|available)|invalid block (?:height|number)/i.test(nodeText(error));
 }
 
 /** A simulation that failed on a node behind the wallet's last transaction is asked again at most this often. */
@@ -128,12 +127,23 @@ const LAG_PAUSE_MS = 1000;
 /** At most this many calls in one Multicall3 call (the gas of an eth_call is limited by the RPC). */
 const MAX_BATCH = 50;
 /**
+ * The same for quotes, which play a whole swap: many nodes stop at 50 million gas. Measured at the nodes of all chains of the
+ * app, 31.12.2026: ten went through everywhere, twenty not at BNB Chain's and Mantle's, fifty at half of them.
+ */
+const MAX_QUOTES = 10;
+/** What nodes say to a call that is too much for them in one go: "out of gas: gas required exceeds: 50000000". */
+const TOO_MUCH = /\bgas\b|too (?:large|big)|execution (?:aborted|time)|timeout = /i;
+/**
  * Calls started together reach the provider a few microtasks apart (ethers resolves the request first). The batch
  * goes out after this many microtasks: no timer, which pages in the background run late.
  */
 const BATCH_MICROTASKS = 12;
 
 interface QueuedCall extends BatchCall {
+  /** Quotes only (src/quoters.ts): who starts the transaction. */
+  from?: string;
+  /** Quotes only: the state override that puts the app's own quoter on the chain. */
+  override?: object;
   resolve: (result: string) => void;
   reject: (error: unknown) => void;
 }
@@ -146,6 +156,18 @@ interface Endpoint {
   noteAt?: number;
   /** An old block of this node was found to be the newest there is (or nobody could tell): not asked again before this. */
   fineUntil?: number;
+  /** Its chain id is being asked for. */
+  checking?: Promise<boolean>;
+}
+
+/** The parameters of a queued call that goes out on its own. */
+const aloneParams = ({ to, data, from, override }: QueuedCall): unknown[] => [{ ...(from ? { from } : {}), to, data }, 'latest', ...(override ? [override] : [])];
+
+/** What the node said in its refusal of a call ('' if there is no answer of a node in the error). */
+function nodeText(error: unknown): string {
+  const e = error as { info?: { error?: { message?: unknown } }; error?: { message?: unknown } } | null;
+  const message = e?.info?.error?.message ?? e?.error?.message;
+  return typeof message === 'string' ? message : '';
 }
 
 /** Why the request was not answered: the error, and whether asking again (here or elsewhere) is safe. */
@@ -347,22 +369,26 @@ export class PostRpcProvider extends JsonRpcApiProvider {
 
   /**
    * A plain read of the latest block (only to and data: no sender, value, gas or state override): such calls are
-   * the same through Multicall3, apart from msg.sender, which no view the app uses depends on.
+   * the same through Multicall3, apart from msg.sender, which no view the app uses depends on. And a quote, with its
+   * sender as the one who starts the transaction.
    */
-  private batchable(params: unknown[] | Record<string, unknown>): BatchCall | undefined {
-    if (this.options.batchCalls === false || this.multicall === false || !Array.isArray(params) || params.length > 2) return undefined;
-    const [tx, block] = params as [unknown, unknown];
+  private batchable(params: unknown[] | Record<string, unknown>): Omit<QueuedCall, 'resolve' | 'reject'> | undefined {
+    if (this.options.batchCalls === false || this.multicall === false || !Array.isArray(params) || params.length > 3) return undefined;
+    const [tx, block, override] = params as [unknown, unknown, unknown];
     if (block !== undefined && block !== 'latest') return undefined;
     if (!tx || typeof tx !== 'object') return undefined;
-    const { to, data, ...rest } = tx as Record<string, unknown>;
+    const { to, data, from, ...rest } = tx as Record<string, unknown>;
     if (Object.values(rest).some((value) => value !== undefined && value !== null)) return undefined;
     if (typeof to !== 'string' || typeof data !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(to)) return undefined;
+    if ((from !== undefined && from !== null) || override !== undefined) {
+      return typeof from === 'string' && isQuote(to, data, override) ? { to, data, from, ...(override ? { override } : {}) } : undefined;
+    }
     // (a batch of its own stays one; a question to Multicall3 itself, like the time of the block, goes along)
     if (to.toLowerCase() === MULTICALL3.toLowerCase() && data.length > 10) return undefined;
     return { to, data };
   }
 
-  private enqueue(call: BatchCall): Promise<string> {
+  private enqueue(call: Omit<QueuedCall, 'resolve' | 'reject'>): Promise<string> {
     return new Promise<string>((resolve, reject) => {
       this.queue.push({ ...call, resolve, reject });
       if (this.queue.length > 1) return;
@@ -376,12 +402,26 @@ export class PostRpcProvider extends JsonRpcApiProvider {
   private flush(): void {
     const calls = this.queue;
     this.queue = [];
-    for (let start = 0; start < calls.length; start += MAX_BATCH) {
-      const batch = calls.slice(start, start + MAX_BATCH);
-      // whatever goes wrong, every call gets an answer: a call left open would hold the bot's check for good
-      this.sendBatch(batch).catch((error: unknown) => {
-        for (const call of batch) call.reject(error);
-      });
+    // plain reads together, quotes by who asks and by whose quoter
+    const groups = new Map<string, QueuedCall[]>();
+    for (const call of calls) {
+      const key = `${call.from ?? ''}|${call.override ? 'own' : ''}`;
+      const group = groups.get(key);
+      if (group) group.push(call);
+      else groups.set(key, [call]);
+    }
+    for (const group of groups.values()) {
+      const most = group[0]!.from ? MAX_QUOTES : MAX_BATCH;
+      for (let start = 0; start < group.length; start += most) void this.answerAll(group.slice(start, start + most));
+    }
+  }
+
+  /** Whatever goes wrong, every call gets an answer: a call left open would hold the bot's check for good. */
+  private async answerAll(calls: QueuedCall[]): Promise<void> {
+    try {
+      await this.sendBatch(calls);
+    } catch (error) {
+      for (const call of calls) call.reject(error);
     }
   }
 
@@ -397,6 +437,7 @@ export class PostRpcProvider extends JsonRpcApiProvider {
     }
     // and the time of that block: a node that stands still would show old prices and balances for hours
     const checkTime = this.endpoints.length > 1 || this.options.onSwitch !== undefined;
+    const { from, override } = calls[0]!;
     const sent: BatchCall[] = [...calls, ...(checkTime ? [{ to: MULTICALL3, data: GET_BLOCK_TIME }] : []), ...(checkBlock ? [{ to: MULTICALL3, data: GET_BLOCK_NUMBER }] : [])];
     let results: ReturnType<typeof decodeAggregate3>;
     let old = 0;
@@ -404,14 +445,20 @@ export class PostRpcProvider extends JsonRpcApiProvider {
       let answer: unknown;
       let url: string | undefined;
       try {
-        ({ result: answer, url } = await this.askNow('eth_call', [{ to: MULTICALL3, data: aggregate3Data(sent) }, 'latest']));
+        ({ result: answer, url } = await this.askNow('eth_call', [{ ...(from ? { from } : {}), to: MULTICALL3, data: aggregate3Data(sent) }, 'latest', ...(override ? [override] : [])]));
       } catch (error) {
+        // too much for this node in one go: in halves, down to the one call that is
+        if (calls.length > 1 && TOO_MUCH.test(nodeText(error))) {
+          const half = Math.ceil(calls.length / 2);
+          await Promise.all([this.answerAll(calls.slice(0, half)), this.answerAll(calls.slice(half))]);
+          return;
+        }
         // no answer from the network: the calls one by one would fail the same way
         if (isNoAnswer(error)) {
           for (const call of calls) call.reject(error);
           return;
         }
-        // the node refused the batch (too much gas, too large): one by one
+        // the node refused the batch: one by one
         await Promise.all(calls.map((call) => this.sendAlone(call)));
         return;
       }
@@ -445,9 +492,10 @@ export class PostRpcProvider extends JsonRpcApiProvider {
       calls.map(async (call, index) => {
         const { success, returnData } = results[index]!;
         if (success) return call.resolve(returnData);
-        // a revert without data can also be gas the batch ran out of: asked alone, the answer is the node's own
-        if (returnData === '0x') return this.sendAlone(call);
-        const payload: JsonRpcPayload = { method: 'eth_call', params: [{ to: call.to, data: call.data }, 'latest'], id: 0, jsonrpc: '2.0' };
+        // a revert without data can also be gas the batch ran out of: asked alone, the answer is the node's own. So is a quote
+        // that fails right after a transaction of the wallet: the node may be behind it
+        if (returnData === '0x' || (call.from && typeof pinned === 'number')) return this.sendAlone(call);
+        const payload: JsonRpcPayload = { method: 'eth_call', params: aloneParams(call), id: 0, jsonrpc: '2.0' };
         call.reject(this.getRpcError(payload, { id: 0, error: { code: 3, message: 'execution reverted', data: returnData } }));
       }),
     );
@@ -523,8 +571,9 @@ export class PostRpcProvider extends JsonRpcApiProvider {
   }
 
   private async sendAlone(call: QueuedCall): Promise<void> {
+    const params = aloneParams(call);
     try {
-      call.resolve(await this.sendNow('eth_call', [{ to: call.to, data: call.data }, 'latest']));
+      call.resolve(await (this.forWallet(params) ? this.afterOwnTx('eth_call', params) : this.sendNow('eth_call', params)));
     } catch (error) {
       call.reject(error);
     }
@@ -663,8 +712,13 @@ export class PostRpcProvider extends JsonRpcApiProvider {
     return response;
   }
 
-  /** A backup RPC (or the first one, if it did not answer when the app connected) is used only for the same chain. */
-  private async check(endpoint: Endpoint): Promise<boolean> {
+  /** A backup RPC (or the first one, if it did not answer when the app connected) is used only for the same chain: asked once, however many requests wait for it. */
+  private check(endpoint: Endpoint): Promise<boolean> {
+    endpoint.checking ??= this.rightChain(endpoint).finally(() => (endpoint.checking = undefined));
+    return endpoint.checking;
+  }
+
+  private async rightChain(endpoint: Endpoint): Promise<boolean> {
     let actual: bigint;
     try {
       actual = await fetchChainId(endpoint.url, this.post);
