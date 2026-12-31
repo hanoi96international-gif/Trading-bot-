@@ -29,19 +29,25 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (30.12.2026, released ist 2.3.2)
+## Stand und offene Punkte (31.12.2026, released ist 2.3.2)
 
-### Übergabe (30.12.2026, einundfünfzigster Stand): hier anfangen
+### Übergabe (31.12.2026, zweiundfünfzigster Stand): hier anfangen
 
-**Stand:** Auf `main` ist 2.3.2 (versionCode 111). **Auf dem Branch `claude/magical-fermi-924d9i` liegt mehr als auf `main`, dort weiterarbeiten** (`git fetch origin claude/magical-fermi-924d9i`): Aufträge vom 30.12.2026, noch nichts davon veröffentlicht.
-Was erledigt ist, was läuft und was auf den Nutzer wartet, steht in `notes/offene-punkte.md`, Teil 0 (A bis D, mit Häkchen): **dort weitermachen.** Reihenfolge, dem Nutzer so angekündigt: Pools, Währungen, Aktien, ETFs, Metalle, Körbe (C, D), dann Tauschen (B). Nach jedem fertigen Stück committen und pushen.
-- **A Abgleich** („beide den selben Stand anzeigen“): Code und Unit-Tests fertig (`src/app/wallet-look.ts`, `Engine.compare`), offen sind Ketten-Tests, Bilder, Anleitung. Zwei Regeln daraus: Eine Position verschwindet nur nach **zwei Zeugen** (zwei Knoten oder zwei Blicke im Abstand von 20 Sekunden), nie weil ein Knoten schweigt.
+**Stand:** Auf `main` ist 2.3.2 (versionCode 111). **Auf dem Branch `claude/magical-fermi-924d9i` liegt mehr als auf `main`, dort weiterarbeiten** (`git fetch origin claude/magical-fermi-924d9i`): vier Aufträge vom 30.12.2026, noch nichts davon veröffentlicht, nächste Version 2.3.3 (versionCode 112).
+Was erledigt ist, was fehlt und in welcher Reihenfolge, steht in `notes/offene-punkte.md`, Teil 0 (A bis D, mit Häkchen): **dort weitermachen.** Nach jedem fertigen Stück committen und pushen: Am 30./31.12.2026 arbeiteten zwei Sessions nebeneinander, deshalb zu Beginn immer nach neueren Branches sehen (`git for-each-ref --sort=-committerdate`).
+- **B Tauschen** hat die andere Session gebaut (`claude/tender-darwin-srty8i`, hier ganz übernommen): alle Wege wählbar, jeder vorher an der Chain geprobt. Offen: den Rest gegenlesen und an echten Chains messen (`notes/tausch/README.md`).
+- **A Abgleich zweier Geräte** ist fertig bis auf den ganzen App-Test. Zwei Regeln daraus: Eine Position verschwindet nur nach **zwei Zeugen** (zwei Knoten oder zwei Blicke im Abstand von 20 Sekunden), nie weil ein Knoten schweigt.
   Und was über das Schließen der App hinweg gelten soll, gehört in den Speicher, nicht in eine Variable: iOS startet die Web-App bei jedem Öffnen neu.
-- **C und D Pools und Token** („Wirklich alles !“, „Wir verlassen uns zu sehr auf coingecko“): Alle Pools lassen sich aus dem Speicher der Position-Manager lesen (`scripts/pool-scan/`); rund 1.830 von 4.315 fehlten im Verzeichnis, auf Solana 2.359 von 2.779 mit Fonds, Aktie oder Metall. Zahlen, Regeln und Schritte: `notes/pool-suche/README.md`, letzter Abschnitt.
-  Wer die Token ausgibt und woran man die echten erkennt: `notes/herausgeber/README.md`. Als Nächstes `scripts/herausgeber.ts`, dann der Umbau von `scripts/neue-token.ts` und `scripts/pool-verzeichnis.ts`.
-- **Währungen (im Code seit 6968b00):** Was ein Dollar ist, fragt nur `isDollarAt` (`fund-tokens.ts`), welche Währung ein Coin hat, nur `currencyAt` (`currencies.ts`), beides nach der Adresse, nie nach dem Symbol. `src/currency-data.ts` ist erzeugt (`scripts/offene-listen.ts`), Nachweise von Hand in `scripts/waehrungen-hand.ts`. Keine Rubel-Coins (Sanktionen).
-- **B Tauschen** („müssen auch die Alternativen ausgewählt werden können / … Probleme beim swap mit hooks oder v4 Pools“): gemessen und geplant in `notes/tausch/README.md`, im Code der App noch nichts geändert.
-- **Code für einen einzelnen `eth_call` an eine fremde Adresse legen** (Überschreiben des Zustands) nimmt jeder Knoten der App an, auf allen 14 Chains; `eth_simulateV1` fehlt auf Avalanche, X Layer, HyperEVM und Arc (`scripts/rehearsal/knoten.ts`).
+- **C und D Pools und Token** („Wirklich alles !“, „Wir verlassen uns zu sehr auf coingecko“): Das Verzeichnis-Programm liest jetzt jeden Pool aus den Verträgen der DEXe (Probelauf 5.554 statt 4.068), Solana aus Orcas und Raydiums eigenen Listen (1.678 statt 533), neue Fonds-Token aus den Verträgen der Herausgeber. **Es läuft noch nicht auf `main`.** Regeln, Zahlen und die
+  sechs beschlossenen Änderungen (A bis F): `notes/pool-suche/README.md`, letzter Abschnitt; Herausgeber: `notes/herausgeber/README.md`.
+- **Dem Nutzer zugesagt, noch zu bauen:** zwei Vereinfachungen im Finder, die das längere Verzeichnis ausgleichen, und die Suche nach einer eingefügten Solana-Adresse. **Noch nicht gesagt:** was je Gerät verschieden bleibt (A).
+- **DEXe altern:** Uniswap V3 und V4 gab es auf Arc und HyperEVM seit September, und keine Suche bemerkte es, weil jede von den DEXen der App ausging (cirBTC/USDC auf Arc: 11 Mio. $). Vor größeren Releases `uni-vergleich.ts` und `dexe-je-chain.ts` (`notes/pool-suche/`) laufen lassen.
+- **Die Münze der Chain** heißt in V4-Pools Adresse null: Kurse nur über `pricedAs` (`pool-numbers.ts`). Auf Arc ist sie USDC und lässt sich nicht einwickeln; solche Pools lässt die App aus (`isUnwrappable`).
+- **Probe an einer Chain, von der keine Kopie geht:** `scripts/rehearsal/position.ts <chain> <dex> <pool>` spielt Anlegen, Tauschen, Gebühren und Auflösen in einem einzigen `eth_call` durch, nichts wird gesendet. Code für so einen Aufruf an eine fremde Adresse zu legen, nimmt jeder Knoten der App an, auf allen 14 Chains; `eth_simulateV1` fehlt auf Avalanche, X Layer, HyperEVM und Arc.
+- **Gegenprobe:** `scripts/gegenprobe.py` nimmt Änderungen einzeln zurück und sagt, ob ein Test es bemerkt. Es meldete einmal lauter Häkchen, weil gar kein Test gelaufen war; jetzt sagt es das. Jedes Prüfmittel muss sagen, wie viel es geprüft hat und wie weit es ist.
+- **Eine Warnung nachlesen, bevor man danach handelt:** Orcas `hasWarning` hielt die App seit 2.1.1 für eine Warnung vor dem Pool. Sie heißt nur, dass Orca einen Token nicht eingestuft hat, auch den echten LINK.
+- **Quellen:** DexScreeners `tokens/v1` nennt nur einen Pool je Token (nur für Kurse), alle nennt `token-pairs/v1`; blind ist es für V4 auf Arbitrum, Polygon und OP Mainnet und für ganz X Layer. GeckoTerminal erlaubt 30 Anfragen je Minute und Adresse: nie zwei Skripte zugleich fragen lassen.
+- **Währungen:** Was ein Dollar ist, fragt nur `isDollarAt` (`fund-tokens.ts`), welche Währung ein Coin hat, nur `currencyAt` (`currencies.ts`), beides nach der Adresse, nie nach dem Symbol. `src/currency-data.ts` ist erzeugt (`scripts/offene-listen.ts`), Nachweise von Hand in `scripts/waehrungen-hand.ts`. Keine Rubel-Coins (Sanktionen).
 - **Volle Läufe der Listen-Skripte** (`token-liste.mjs`, `rwa-katalog.mjs`) ergänzen seit dem 27.12.2026 nur noch. Vorher hätte einer 100 Token und 12 Fonds gestrichen, bloß weil an dem Tag kein Pool gemeldet war. Nach jedem Lauf alt gegen neu vergleichen.
 - **Eine leere Antwort von DexScreener heißt nicht „kein Pool“:** Es streicht Pools ohne Handel nach ein bis zwei Tagen und kennt X Layer nicht. Pools eines Token deshalb über `factoryPools` und `PoolPurse` (`src/pool-factories.ts`) lesen.
 - **Guthaben** in Bots und Tausch über `SendLock.readNow` lesen: Am Block der eigenen letzten Transaktion allein bleibt eine Minute lang unsichtbar, was danach ging oder kam.
@@ -91,7 +97,7 @@ dort `node_modules` und die Artefakte aus `e2e/` als Symlinks (`.soldeps`, `meta
 die Symlinks), Vorfahren-Prüfung, Push auf Branch und `main`. Während ein App-Test läuft, in dessen Ordner kein
 `build:web`, auch nicht über Gradle (das baut die Seite selbst neu). Ketten-Tests und App-Test laufen gut nebeneinander.
 
-**Umgebung:** Am 29.12.2026 gab es unter diesem Namen nur noch die ältere (`env_017UvjgaNP1eUXaP1VAJ9LDp`, 15.12.2026) mit kürzerer Freigabe: gesperrt sind dort api.hyperliquid.xyz, api.relay.link, api.jup.ag, rpc.mevblocker.io,
+**Umgebung:** Seit dem 29.12.2026 gibt es unter diesem Namen nur noch die ältere (`env_017UvjgaNP1eUXaP1VAJ9LDp`, 15.12.2026) mit kürzerer Freigabe: gesperrt sind dort ganz meteora.ag, api.llama.fi, api.routescan.io, api.hyperliquid.xyz, api.relay.link, api.jup.ag, rpc.mevblocker.io,
 rpc.flashbots.net, rpc.48.club, bscrpc.pancakeswap.finance und rpc.hypurrscan.io, also gehen `check:hyperliquid`, `check:privat` und `fork:relay` nicht. Mit `get_environment` nachsehen, welche es ist. Die folgende Liste galt für
 `env_013qUU7gmuiNfVY6Vp3pkHne` (23.12.2026). Frei waren neben Paketquellen und GitHub die Knoten der
 Chains, DefiLlama, Relay, KyberSwap (auch earn-service), Hyperliquid und seit dem 23.12.2026 solana-rpc.publicnode.com,

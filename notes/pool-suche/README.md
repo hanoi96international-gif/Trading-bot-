@@ -145,7 +145,7 @@ keines ohne Antwort, samt Vergangenheit. **Lehre: Bevor man eine Quelle schnelle
 1.000 $. Der Abstand steht im Log ihrer Entstehung: `poolsFromLogs` merkt ihn sich jetzt, bei älteren sucht ihn `keyFromLog`, aber nur, wenn die Liquidität für 1.000 $ reichen kann (`v4Held` fragt erst dann). Die acht größten Verdachtsfälle einzeln angesehen: 0 bis 404 $, es fehlte also
 kein Pool von Belang. Was offen bleibt, zählt das Protokoll („mit unbekanntem Tick-Abstand“).
 
-## Alle Pools aus den Verträgen der DEXe selbst (30.12.2026, in Arbeit)
+## Alle Pools aus den Verträgen der DEXe selbst (30.12.2026)
 
 Aufträge des Nutzers (30.12.2026): „Es fehlen so viele Pools / Bei stables fehlen die ganzen ausländischen Währungen / CHF, gbp, ausd etc etc. / … / Edelmetalle, Aktien und ETFs sind ebenso noch nicht vollständig“, „Wir verlassen uns zu sehr auf coingecko und das halte ich für keine gute Lösung“ und
 „Stelll bitte endlich sicher dass wirklich alle Pools gefunden werden / Und wenn ich alle sagen meine ich alle / Fremdwöhrngen, Aktien, Rohstoffe, Edelmetall, krypto baskets. Etf etc / Wirklich alles !“
@@ -181,24 +181,67 @@ Nach Art, ab 1.000 $ (Krypto und Stablecoins = K, Fonds, Aktien und Metalle = F,
 (nest-cl rstHYPE/wstHYPE auf HyperEVM mit 127.874 $, WBNB/LIME auf PancakeSwap). Für die bleiben DexScreeners Listen je Token und das vorige Verzeichnis als zweite Quelle.
 
 **Solana:** Orcas und Raydiums eigene Dienste nennen in Sekunden jeden Pool mit Geld und Umsatz (`solana-alle.mjs`): 6.884 ab 1.000 $. Von 2.779 mit einem bekannten Fonds, einer Aktie oder einem Metall stehen **2.359 nicht im Verzeichnis,** weil `scripts/solana-pools.ts` nur neun Gegenstücke gelten lässt (SPYx/STONK 1,03 Mio. $,
-DATABRICKS/USDC 263 Tsd. $, CRUSOE/USDC 260 Tsd. $, OPENAI/USDC 215 Tsd. $). Mit Handel ab 100 $ am Tag: 40 aus zwei solchen Token, 347 gegen einen bei Jupiter geprüften Token (48,4 Mio. $), 45 gegen einen unbekannten (11,7 Mio. $), dazu 560 Pools aus zwei geprüften und 333 gegen einen unbekannten Coin. Meteoras eigener Dienst ist abgeschaltet: dort weiter über DexScreener.
+DATABRICKS/USDC 263 Tsd. $, CRUSOE/USDC 260 Tsd. $, OPENAI/USDC 215 Tsd. $). Mit Handel ab 100 $ am Tag: 40 aus zwei solchen Token, 347 gegen einen bei Jupiter geprüften Token (48,4 Mio. $), 45 gegen einen unbekannten (11,7 Mio. $), dazu 560 Pools aus zwei geprüften und 333 gegen einen unbekannten Coin. Meteora: siehe nächster Abschnitt.
 
 **Auch dieser Weg ist blind** für DEXe, die die App nicht kennt (V2, PancakeSwap Infinity, Metric, Calamari …), und auf Uniswap V4 für Pools, in denen nur Hooks Geld halten.
 
-**Regeln, welche Pools ins Verzeichnis kommen** (entschieden, noch nicht gebaut): zwei bekannte Token ab 1.000 $, ohne Bedingung an den Handel; Fonds, Aktie, Metall oder Währung gegen einen unbekannten Token ab 1.000 $ mit etwas Handel (etwa 100 $ am Tag, mindestens 3 Tage alt, Kurs stimmt mit dem anderswo überein); Krypto gegen einen unbekannten nur
-nach `STRANGE` (`scripts/pool-verzeichnis.ts`). Das Geld kommt immer von der Chain, Handel und Alter von DexScreener.
-
-**Als Nächstes** (Programm `scripts/pool-verzeichnis.ts`, dazu `scripts/neue-token.ts`):
-1. Neue Token aus den gefundenen Pools lesen und am Vertrag des Herausgebers erkennen statt bei CoinGecko (spart rund 390 s je Lauf).
-2. Zahlen aller Kandidaten bei DexScreener holen, 30 je Aufruf (rund 17.000 Adressen, 2 bis 4 Minuten); seine Listen je Token bleiben zweite Quelle, auch für Währungen.
-3. Bekannte Token ohne Kurs: Kurs desselben Token auf einer anderen Chain oder aus dem Pool.
-4. Solana mit Zahlen aus Orcas und Raydiums Diensten, unbekannte Token bei Jupiter nachsehen.
-5. Je Chain mitschreiben, wie viele Pools mit Geld es gibt, wie viele in der App stehen und warum der Rest fehlt, samt den Namen unbekannter Token, die nach Fonds, Aktie, Metall oder Währung klingen. Das zeigt die Hilfe im Pool-Finder.
-6. Probelauf mit dem alten Verzeichnis vergleichen; Größe der Datei (heute 822 KB, erwartet um 1,7 MB) und Tempo der App damit messen; `.github/workflows/pool-verzeichnis.yml` mit mehr Speicher (`--max-old-space-size=6000`) und den neuen Pfaden.
-7. Base, Robinhood Chain, BNB Chain, Avalanche, Mantle und Arc mit dem neuen Zählvertrag noch einmal zählen (V4 mit Geld neben dem Kurs).
+**Regeln, Umbau des Programms und erster Probelauf:** nächster Abschnitt.
 
 **Fremdwährungen** sind seit dem 30.12.2026 im Code (`src/currencies.ts`, `src/currency-data.ts`: 283 Verträge in 25 Währungen; Quellen DefiLlama, Superchain-Liste, PancakeSwap, Ondo und von Hand nachgewiesene in `scripts/waehrungen-hand.ts`; Kurse von Chainlink auf der Chain). Neu lesen: `npx tsx scripts/offene-listen.ts <ordner der Listen> <ordner der Zählungen> --schreiben`.
 Keine Rubel-Coins (A7A5 und andere: für Nutzer in der EU durch Sanktionen gesperrt).
 
 **Werkzeuge in diesem Ordner:** `alt-neu.ts` (altes Verzeichnis gegen die Zählung), `arten-zahl.ts` (Pools nach Art der Token), `lebend.ts` (was DexScreener zu fehlenden sagt), `fremd.ts` (wie viele Fragen kosten Pools mit unbekanntem Token), `tiefe-eins.ts` und `v4-fehlt.ts` (ein V4-Pool, zweimal gezählt), `solana-alle.mjs`, `solana-fehlt.ts`, `solana-arten.ts`, `solana-pools-art.ts`
 (Solana), `waehrung-schwankung.ts` (wie stark eine Währung schwankt, aus Chainlinks Runden). `S` ist der Ordner mit den Zählungen.
+
+## Das neue Verzeichnis-Programm: Regeln, erster Probelauf, was noch fehlt (31.12.2026)
+
+`scripts/pool-verzeichnis.ts` ist umgebaut (Branch `claude/magical-fermi-924d9i`, **noch nicht auf `main`**, dort läuft weiter das alte): Hauptquelle sind die Listen der DEXe auf den Chains, dazu DexScreener, das vorige Verzeichnis und die Quellen der App. Solana steht in `scripts/solana-verzeichnis.ts`, neue Token in `scripts/neue-token.ts`
+(am Vertrag des Herausgebers, `scripts/herausgeber.ts`), die Regeln ohne Netz in `scripts/pool-scan/auswahl.ts` mit `test/pool-auswahl.test.ts`. Probelauf: `DETAILS=1 node --max-old-space-size=6000 --import tsx scripts/pool-verzeichnis.ts <neuer ordner> <ordner mit dem alten pools.json und zustand.json>`; `DETAILS=1` schreibt `herkunft.json` (wer den Pool nannte, warum er fehlt).
+
+**Regeln, welche Pools hineinkommen** (`auswahl.ts`):
+- Zwei bekannte Token: ab 1.000 $, ohne Bedingung an den Handel.
+- Ein Token, den die App nicht kennt, den aber jemand anderes als Coin führt (CoinGecko, auf Solana Jupiter): ab 1.000 $, davon 500 $ in bekannten Token, ohne Bedingung an den Handel. Ohne diese Regel fielen 345 Pools des alten Verzeichnisses heraus (SAN, MOR, SDL …).
+- Fonds, Aktie, Metall oder Währung gegen einen Token, den niemand führt: 1.000 $, 500 $ bekanntes Geld, 100 $ Handel am Tag, 3 Tage alt.
+- Ein Coin gegen einen solchen: 10.000 $, 2.500 $, 1.000 $, 3 Tage. Ab 25.000 $ bekanntem Geld auch ohne Handel.
+- **Eingebildete Beträge:** Ein Pool hält höchstens 20-mal so viel, wie in bekannten Token darin liegt („50 Mio. $“ POO lagen gegen 27.053 $).
+- **Nachahmer** (heißt wie ein großer Coin oder ein Fonds und ist es nicht) bleiben draußen, außer ihre Adresse führt jemand als eigenen Coin.
+- Was fehlt, wird je Chain mit seinem Grund gezählt (`counts` in der Datei; ältere Apps übergehen das Feld).
+
+**Erster Probelauf** (vor der Regel für gelistete Coins, 2.318 s): **5.554 statt 4.068 Pools**, 1.178 mit Fonds, Aktie oder Metall, 985 KB, 35 neue Token am Vertrag erkannt. Ethereum 1.420, BNB Chain 1.148, Base 938, Robinhood Chain 743, Arbitrum 386, Polygon 298, HyperEVM 198, OP Mainnet 148, X Layer 84, Avalanche 78, Unichain 50, Ink 46, Mantle 11, Arc 6.
+Draußen blieben 14.657 „unbekannter Token“, 618 „Gebühr zu hoch“, 177 „Hook redet mit“, 77 „Hook zu teuer“, 16 „Hook nicht messbar“; bei fremden DEXen liegen 413 Pools mit einem Fonds. Erwartet mit den heutigen Regeln: 8.300 bis 9.000 EVM-Pools und rund 1.700 auf Solana, 1,7 bis 1,9 MB (gepackt 650 bis 800 KB).
+Welche Quelle was brachte (genannt / im Verzeichnis / nur von ihr): Listen der DEXe 16.458 / 5.528 / 2.238, DexScreener 3.614 / 993 / 9, Quellen der App 4.127 / 2.863 / 5, voriges Verzeichnis 4.068 / 3.319 / 6, GeckoTerminal 23 / 15 / 1, Factorys 1.856 / 1 / 1, Logs 564 / 2 / 2.
+Zeiten: Listen der Chains bis 874 s (Robinhood 852, Base 545, sonst unter 175), DexScreener 402 s, Factorys bis 1.079 s, Logs 1.365 s, Liste der App und GeckoTerminals Seiten bis 1.502 s, Zahlen 1.643 s, Chain 1.659 s, GeckoTerminals Zahlen 480 s.
+
+**Gefunden und behoben:**
+- **Die Münze der Chain heißt in V4-Pools Adresse null,** bei DexScreener wie bei GeckoTerminal. 169 ETH-Pools galten deshalb als „Kurs nur aus diesem Pool“. Jetzt `pricedAs` (`src/pool-numbers.ts`).
+- **Orcas Warnung gilt dem Token, nicht dem Pool** und heißt nur: Orca hat ihn nicht eingestuft (auch den echten TAO, LINK, AAVE). Seit 2.1.1 sperrte die App diese Pools; jetzt legt sie dort an und sagt es im Formular (`unrated`). Gesperrt bleiben Splash-Pools (`shut`).
+- **DexScreener nennt unter `tokens/v1` nur einen Pool je Token:** gut für Kurse, unbrauchbar zum Suchen. Alle Pools nennt nur `token-pairs/v1` (höchstens 30 je Token).
+
+**Wo eine Quelle blind ist:** DexScreener kennt keine V4-Pools auf Arbitrum, Polygon und OP Mainnet und nichts auf X Layer; dort hat nur GeckoTerminal Zahlen (`/networks/<netz>/dexes/<dex>/pools?page=1..10&sort=h24_volume_usd_desc`: `uniswap-v4-arbitrum`, `uniswap-v4-optimism`, `uniswap-v3-x-layer`, `uniswap-v4-x-layer`, Polygon unter `polygon_pos`).
+**Der Liste des Position-Managers fehlen Pools, in die ein anderer Vertrag eingezahlt hat:** syrupUSDG/USDG auf Ethereum `0x7a52ba9092e364c766820ed007fd0fc13be21290d329eaade1948c984c821f2d` (1,97 Mio. $, ohne Hook, die App könnte ihn verwalten), syrupUSDC/USDC auf Base `0x22c561b359…` (484 Tsd. $), AEON/USDC auf Arbitrum `0xc49d2f2793ac…` (2,69 Mio. $), dazu Flaunchs Pools mit Hook.
+Stichprobe (220 von 513 Token auf Ethereum, 201 auf Base): 34 und 59 V4-Pools ab 1.000 $ fehlten in der Liste, die meisten ganz gewöhnliche.
+
+**Uniswap auf Arc und HyperEVM (seit 31.12.2026 in der App, `src/dexes.ts`):** Uniswap V3 und V4 gibt es dort seit September; keine der bisherigen Suchen konnte es bemerken, weil sie von den DEXen der App ausgehen. Gefunden beim Vergleich mit GeckoTerminals Liste der DEXe (`dexe-je-chain.ts`) und mit Uniswaps eigener (`uni-vergleich.ts`).
+Auf Arc: V3 40.232 Pools, 150 mit Geld; V4 353.353 Positionen, 216 mit Geld; 366 Pools ab 500 $, 22 davon aus zwei bekannten Token: **cirBTC/USDC V3 0,01 % `0x82916bee18fCEF517B26C72d7Cb5F13694E1dB41` mit 11 Mio. $ und 16 Mio. $ Umsatz am Tag,** syrupUSDC/USDC V4 0,05 % (962 Tsd. $), Gold XAUM/USDC V3 0,05 % `0x5E82892d361A6C680027A97da2280064B8FC8A52` (258 Tsd. $), XTEN/USDC V4 0,9 % (240 Tsd. $).
+HyperEVM: nur drei Pools ab 500 $. Anlegen, Tauschen, Gebühren abholen und Auflösen am echten Knoten durchgespielt (`scripts/rehearsal/position.ts`, nichts gesendet): Arc V3 (cirBTC, XAUM) und V4 (XTEN) bestehen. **Offen:** dasselbe auf HyperEVM.
+Arcs eigene Münze ist USDC; Pools damit (Adresse null) lässt die App aus (`isUnwrappable`): Der Position-Manager kann sie dort nicht umwandeln. Uniswaps Adressen auf den anderen Chains stimmen mit denen der App überein, außer dass StateView, Quoter und Router auf Avalanche nicht in seiner Liste stehen (nachsehen).
+
+**Solana** (`scripts/solana-verzeichnis.ts`, 25 s für alles): 2.580 Pools von Orca, 8.000 von Raydium, 186 von Meteora; davon 1.678 im Verzeichnis (bisher 533), 621 mit Fonds oder Währung. Draußen: 881 „unbekannter Token“, 60 „Nachahmer“, 31 „keine Range“ (Splash), 31 „Token mit Abzug“, 29 „Gebühr zu hoch“, 6 „Geld nur in unbekannten Token“, 3 „ohne Namen“.
+Meteora hat einen neuen Dienst, der alle Pools nennt: `https://dlmm.datapi.meteora.ag/pools` (Beschreibung: docs.meteora.ag, „dlmm/overview“). Aus der Cloud gesperrt, auf GitHub nicht; bis er freigegeben ist, kommen Meteoras Pools über DexScreener, also nicht alle. 195 von 1.382 Pools weichen vom Kurs bei Jupiter um mehr als 5 % ab, fast alle ohne Handel; davor warnt die App schon.
+
+**Tempo der App mit dem längeren Verzeichnis** (`finder-tempo.ts`, Rechner, ungebremst; Pools / KB / ein Zusammenführen): 5.554 / 984 / 27 ms, 7.120 / 1.166 / 30, 10.120 / 1.687 / 57, 13.120 / 2.208 / 58. Zwei Vereinfachungen gleichen es aus (noch zu bauen): in `compose` (`src/app/pool-finder.ts`) `renewed` nicht für Einträge aufrufen, die aus dem Verzeichnis selbst kommen; in `mergePools` `pairKey` je Pool einmal rechnen.
+
+**Noch zu ändern in `scripts/pool-verzeichnis.ts`** (beschlossen, nicht geschrieben):
+- A. Kurs für Token ohne Marktkurs (EURe, eMXN, eUSD auf Polygon zählten als 0, ihre Pools fielen still weg): erst Markt, dann der Wechselkurs der Währung (`readRates`, `currencyAt`), dann 1 $ bei `isDollarAt`; an `coinsOn` und `PoolPurse` geben.
+- B. DexScreener nach **jedem** Token fragen, den die App kennt (`everyToken`: 2.866, rund 250 s neben den Listen der Chains): findet, was dem Position-Manager fehlt. `ds-alle.ts` macht das schon einmal für alle.
+- C. Gelistete, der App unbekannte Token aus den Pools (3.630) auf drei Läufe verteilt ebenso fragen; Gefundenes bleibt über das vorige Verzeichnis.
+- D. Die Schritte über die Factorys streichen (rund 200 s für einen Pool), die Suche in den Logs bleibt.
+- E. GeckoTerminal nur noch nach DEXen seitenweise fragen, wo DexScreener blind ist (siehe oben, rund 110 s), beides gleich zu Beginn neben den Listen der Chains.
+- F. Nachsehen: USD3/USDC (180 Tsd. $), USDP/USDC, STRK/USDC und XTEN/USDC auf Ethereum kennt der Position-Manager, aber keine Quelle nannte sie im Probelauf (`warum-nicht.ts 1 …`).
+Danach zweiter Probelauf, Vergleich (`verzeichnis-vergleich.py`, `verzeichnis-warum.py`, `vettern-evm.ts`, `verhaeltnis.ts`, einmal nach Geld sortiert ansehen; zweifelhaft: BTC.b/cbBTC auf Ethereum `0x9c25d738109f…` mit 5,09 Mio. $), dann `.github/workflows/pool-verzeichnis.yml` (mit `node --max-old-space-size=6000 --import tsx`, Auslöser auch für `scripts/pool-scan/**`,
+`scripts/solana-*.ts`, `scripts/xstocks.ts`, `scripts/herausgeber.ts`). Das größere Verzeichnis erst zusammen mit der schnelleren App veröffentlichen: Die Apps bis 2.3.2 lesen dieselbe Datei.
+
+**Lehre:** Eine Suche findet nur DEXe, die sie kennt, und Verträge altern. Vor jedem größeren Release `uni-vergleich.ts` und `dexe-je-chain.ts` laufen lassen.
+
+**Neue Werkzeuge:** `ds-alle.ts` (jedes Paar jedes bekannten Token), `v4-ausserhalb.ts`, `v4-im-manager.ts`, `v4-fremd.ts` und `warum-nicht.ts` (V4-Pools, die der Zählung fehlen), `gecko-seiten.ts`, `dexe-je-chain.ts`, `uni-vergleich.ts`, `uni-neu-scan.ts`, `arc-null.ts`, `null-adresse.ts`, `bezeugt.ts`, `offener.ts`, `verhaeltnis.ts`, `namensvettern.ts`, `vettern-evm.ts`, `solana-probe.ts`, `orca-risk.mjs`, `namen.ts`,
+`finder-tempo.ts`, `finder-profil.ts`; Listen von Änderungen, die ein Test bemerken muss, in `gegenproben/` (für `scripts/gegenprobe.py`).

@@ -1,15 +1,17 @@
-# Aktien, ETFs, Metalle, Körbe: wer gibt die Token aus, und woran erkennt man die echten? (30.12.2026)
+# Aktien, ETFs, Metalle, Körbe: wer gibt die Token aus, und woran erkennt man die echten? (Stand 31.12.2026)
 
 Aufträge des Nutzers (30.12.2026): „ETFs und Aktien fehlen ebenso noch / Stelll bitte endlich sicher dass wirklich alle Pools gefunden werden / … / Fremdwöhrngen, Aktien, Rohstoffe, Edelmetall, krypto baskets. Etf etc / Wirklich alles !“,
 „21shares hat meiner Meinung nach auch ETFs und Aktien Token auf DEX genauso wie Robin hood und Coinbase etc / Ich bin mir sicher du hast immer noch nicht alle Quellen“ und „Wir verlassen uns zu sehr auf coingecko und das halte ich für keine gute Lösung“.
 
-Ein Name beweist nichts: Jeder kann einen Token „Tesla xStock“ nennen. Hier steht, woran man an der Chain selbst sieht, dass ein Token vom Herausgeber kommt, was der App noch fehlt und welche Token sie nie zeigen darf. **Im Code der App ist davon noch nichts;** gebaut ist nur
-`scripts/xstocks.ts` (xStocks an ihrer Adresse erkennen).
+Ein Name beweist nichts: Jeder kann einen Token „Tesla xStock“ nennen. Hier steht, woran man an der Chain selbst sieht, dass ein Token vom Herausgeber kommt, was der App noch fehlt und welche Token sie nie zeigen darf.
+
+**Im Code seit dem 31.12.2026** (Branch, noch nicht auf `main`): `scripts/herausgeber.ts` (Bücher, Fabriken, Bauplan und Wallet als Zeugen; 14 Gegenproben) und `scripts/xstocks.ts`; `scripts/neue-token.ts` sieht damit bei jedem Lauf des Pool-Verzeichnisses die Token aus den gefundenen Pools nach, statt CoinGecko zu fragen.
+Im ersten Probelauf kamen so 35 Token dazu (124 statt 89), darunter fast alle aus der Tabelle unten. OpenStocks ist als Herausgeber eingetragen (`src/rwa.ts`). **Es fehlen noch** die Unit-Tests für `neue-token.ts` und die festen Einträge in den Listen der App (nur was dort steht, kaufen die Bots).
 
 ## Ergebnis
 
 Alle 24.575 Token, die auf den 14 Chains in Pools ab 500 $ liegen und die die App nicht kennt, wurden angesehen. **Nur 54 davon hängen am Bauplan eines Herausgebers** (Tabelle unten), zusammen mit kleinen Beträgen. Die Token-Listen der App sind also fast voll. Was fehlt, sind vor allem **Pools** von Token, die sie längst kennt
-(`notes/pool-suche/README.md`), dazu Solana. Neu sind zwei Herausgeber: **Flap** und **OpenStocks**.
+(`notes/pool-suche/README.md`), dazu Solana. Neu ist ein Herausgeber, **OpenStocks**; **Flap** entpuppte sich als Anbieter zweier Körbe bei Reserve.
 
 ## So findet man sie
 
@@ -42,7 +44,7 @@ Alle 24.575 Token, die auf den 14 Chains in Pools ab 500 $ liegen und die die Ap
 | Stove | BNB Chain | `0xa858865c09e55962c8674688678f2c518e338392` |
 | ST0x | Base | `0x4c2d2d3bf1232bf0d3fb7123007a9b8444637bc8` |
 | xStocks | alle (Logik) | `0x65c40d624af3b18c109fbf87b7deff34cdc5f19b`; verpackt: X Layer `0x76c6851ea0b2741eedcbbed240715e8817e85583`, HyperEVM `0x9f5b00929db749a65481b7bfd14bd26d7596ed77` |
-| Flap (neu) | BNB Chain (Logik) | `0x6f2c6343f997dc9c8c4d96a51cdde9b8283e9a07` |
+| Reserve (Index-DTFs; auch die beiden von Flap) | BNB Chain (Logik) | `0x6f2c6343f997dc9c8c4d96a51cdde9b8283e9a07`; Base `0x6368e66a38bab5a03c4f1be64b9d890305959a10`. Jeder darf dort einen Korb anlegen: Der Bauplan beweist deshalb nichts, die App lernt solche Token nie von selbst |
 | OpenStocks (neu) | BNB Chain (Logik) | `0xf00c955954d1f59c671c24d8b3f840c6c65a788c`, Eigentümer `0xd5c0d2fb74cb4b902f9bf08b8065f5ddce9d4dc1` |
 | EQX | HyperEVM (Fabrik) | `0x41ef2dc74c356db031ff6487e3610e2db12e9902` |
 
@@ -59,7 +61,7 @@ Robinhood Chain `0x883d9f54f50c9d096b6b3823532fdc8fd8dfa293` (18, darunter BMNRo
 | ST0x | Base | mehrere: `0x21cc8a5fe957a167cb92f12f4e658d755b00be53`, `0xe2d4a7ff2b7bb9f92ad5d1edd438224c1646733c`, `0x691accd4c6dc147e3cf983bcbf3198896e794451`, `0xc4e7263dd870a29f1cfe438d1a7db48547b16888`, `0x8de14e014402c0677b075a69122f94c0425cc179`; wtNVDA `0xb3aa47edbc9a1178b56bb55d1a9e3821845870e8` ist dort **neu**, also kein Beweis allein |
 | Stove | BNB Chain | `0x026b37994721d877f2882b31fa7cb8728c372e70` |
 | Dinari | Ethereum, Base, Arbitrum, Avalanche | `0xc96fbe547f9cc728dc0a476378fb7bab58069af6`, `0x269e944ad9140fc6e21794e8ea71ce1afbfe38c8`, `0xe044f49a4e341f635622dc88e86919227a1362d5`, `0x1a39a74b9081747971fafc5ada8a7da3302e3853` |
-| Flap | BNB Chain | `0x57d5656b4212af89f0afcc9680a7fb1d08b5c5c9` |
+| Flap (Körbe bei Reserve) | BNB Chain | `0x57d5656b4212af89f0afcc9680a7fb1d08b5c5c9`; Reserves eigene Wallet: `0x8d2aa07f1a245d72b009c344690edd8e22a9e993` |
 | OpenStocks | BNB Chain | `0x0b35796712976e0457d2f6050bb4466737b9cf60` |
 
 HyperEVM (chainId 999) kennt GoPlus nicht.
@@ -128,11 +130,13 @@ Geld = alles, was in Pools des Token liegt, auch die Gegenseite. ANTon, AMCon un
 | xStocks (verpackt) | X Layer | wJDx | Wrapped JD.com xStock | `0x680ec47a922710059a661b4427caf132aa7964f4` | 3.224 |
 | xStocks (verpackt) | X Layer | wMRNAx | Wrapped Moderna xStock | `0xce0fbc16e820ab7fd6d2936f1533c2654ad49ae9` | 2.218 |
 
-## Neue Herausgeber: Flap und OpenStocks
+## OpenStocks und die Körbe von Flap
 
-- **Flap** (BNB Chain): Körbe aus bStocks, junger, kleiner Anbieter; seine Seite war am 31.10. umgeleitet worden (DNS-Angriff). FQI („Quantum computing-themed index curated by Flap.sh: Quantinuum, IBM, Alphabet and Anthropic bStocks“, so steht es im Vertrag) und FMUSK, je ein Pool gegen USDT auf PancakeSwap V3. `totalAssets()` nennt die Teile.
-- **OpenStocks** (BNB Chain): Pre-IPO-Token oOPENAI und oANTHROPIC, je gegen USDT auf PancakeSwap V3; der Haupthandel läuft über PancakeSwap Infinity, das die App nicht kann.
-- Einzutragen in `RwaIssuer`, `RWA_ISSUERS`, `stockTicker` (`src/rwa.ts`) und `ISSUER_NAMES` (`scripts/rwa-namen.mjs`), mit Hinweis auf den jungen Anbieter. Ältere Apps überspringen Herausgeber, die sie nicht kennen.
+- **Flap** (BNB Chain) ist kein eigener Herausgeber: FQI `0xf9973eb58045da17066bc8fc4807602852547777` („Quantum computing-themed index curated by Flap.sh: Quantinuum, IBM, Alphabet and Anthropic bStocks“) und FMUSK `0xfe1049935c793a8ba171ea5f2e2c5562bed07777` („Elon Musk-themed index …: SpaceX and Tesla bStocks, Dogecoin and MarsCoin“) sind gewöhnliche Index-DTFs
+  von **Reserve** (Version 5.0.0, 0,3 % beim Ausgeben), angelegt von Flaps Wallet. `totalAssets()` nennt die Teile. Je ein Pool gegen USDT auf PancakeSwap V3 (211 und 181 Tsd. $). Junger, kleiner Anbieter; seine Seite war am 31.10. umgeleitet worden (DNS-Angriff).
+  **Entschieden, noch zu tun:** beide von Hand in den Fonds-Katalog, Herausgeber `reserve`, Anbieter „Flap“, Korb aus dem Vertrag, mit Hinweis auf den jungen Anbieter.
+- **OpenStocks** (BNB Chain): Pre-IPO-Token oOPENAI und oANTHROPIC, je gegen USDT auf PancakeSwap V3; der Haupthandel läuft über PancakeSwap Infinity, das die App nicht kann. Eigentümer ist eine Wallet, für die 3 von 5 unterschreiben müssen (`0xd5c0d2fb74cb4b902f9bf08b8065f5ddce9d4dc1`): Sie darf Token ausgeben, anhalten, Wallets sperren und den Vertrag tauschen.
+  Eingetragen in `RwaIssuer`, `RWA_ISSUERS` und `stockTicker`, mit Hinweis. Ältere Apps überspringen Herausgeber, die sie nicht kennen.
 
 ## 21Shares
 
@@ -155,11 +159,33 @@ Die größten Herausgeber nach Marktwert Ende Dezember 2026: bStocks 1,21 Mrd. $
 Robinhood Chain: MCD `0x08e91b65…`, GPRO `0xbc269b61…`, OPAI `0x69756f3f…`, ANTH „ANTHROPIC • Pre IPO Token“ `0x1e4482b8…` (alle genau 1.000.000 Stück, fremder Bauplan), EURC `0x37688059…`, USDG `0x9e781f1e…`, VND `0x31dd995e…`. Base: HKDAP, HKDA, RCHKD, EUR `0x832bcced…`, BRL, PLN, CAD$, MXNB `0x0eb6317e…`, EURC.z, alle Kopien auf `…07`,
 alle „… Oil Fund“, „Gold Reserve“ und USFF. Ethereum: DCEUR, EURCV `0x1510a0ec…`, CNYT, CNH, RCHKD, GBP `0xb85bdbba…`, XAUt `0x86d9de11…`. BNB Chain: EURC `0x8a972ed3…`, CNYb, XAUT `0x75532019…` und `0x10b2b973…`, „ETF“ `0xec7bac72…` (1,47 Mio. $, nur ein Name). Solana: Digital und Global Oil Fund, USFF, SPDR.
 
+## Viel Geld, aber niemand nennt sie (31.12.2026)
+
+Token in Pools, die weder ein Herausgeber noch eine Liste kennt. Ohne Nachweis bleiben sie „unbekannter Token“:
+- **Ethereum:** ETHM „Ethereum Mapped Token“ `0xf80fc1ce16cbcbd18421e9cd055ca1bb58a9e097` (7,87 Mio. $), USDM `0xbbaec992…` (3,6 Mio.) und BTCM `0x36f9975d…` (1,29 Mio.), alle drei am Beacon `0x52980e38866bc070c4b29107b82bbd40034d5191`; GBT `0x75aca4cd…` (2,6 Mio.), SIERRA `0xbceb5f6877d979ec621ae694da1102cb95691ad3` (103 Tsd.), NEST `0x07c57e32…`, BGB.
+- **Andere Chains:** DeAI-T (BNB Chain); xOKSOL (631 Tsd. $) und syrupUSDC auf X Layer; ApeETH (551 Tsd. $) und syrupUSDC `0x41ca7586…` (619 Tsd. $) auf Arbitrum; SolvBTC `0xae4efbc7…` (482 Tsd. $) auf Ink; PRIME „Hastra PRIME“ `0x19ebb352…` (2,46 Mio. $) auf Avalanche; KII `0xeec6574e…` auf Mantle; QQQAI `0xa91d704b`, RWIV `0xcafeaa46`; PEAR auf HyperEVM.
+- **Anteile an Tresoren von Ensemble** (HyperEVM): BEAR `0xe12f4758…`, SPACEANT `0xeb824306…`, VOL `0xeb22ec1b…`, iBULL `0xd2778440…`, BULL `0x2d561b24…`, iVOL `0x59a72a4b…`. **Volmex** (Arbitrum): ETHV, iETHV, iBTCV, klein.
+- **Arc:** ARGUS `0xece5ca8bf9220718e5727754026757512212cb3c`, ARCMAN, ARCOON, TOLLY, WPAY, COOL, PEACH, DIVIDEND, UBI (Coins von Startplattformen).
+
+**Weitere Belege, die sonst nirgends stehen:** Ondos Fabrik auf Robinhood Chain machte der Reihe nach 3 NVDAon, 4 SPCXon, 5 SPYon, 6 METAon, 8 AAPLon, 9 MSTRon, 10 CRCLon, 11 TSLAon, 12 QQQon, 13 FXION, 16 CPERon (15 Token insgesamt). BMNRon dort (`0x05d8e73787acd02c70a9c43dd6f0443e3b8d3d77`) ist über die Brücke der Chain gekommen, von Ondos Token auf Ethereum
+(`0x33483A58079b4225b10e57958Ca28ad7b9CDbAF7`). ST0x: die inneren Token haben den Beacon `0xea084c8f…`, `asset()` = `0x38d52e0f`. EQX macht Token über den Aufruf `0x3b212a14`. Schon früher bewiesene xStocks: AAPLx `0x9d275685dc284c8eb1c79f6aba7a63dc75ec890a`, MSFTx `0x5621737f42dae558b81269fcb9e9e70c19aa6b35`, PLTRx `0x6d482cec5f9dd1f05ccee9fd3ff79b246170f8e2`.
+
+**Nachahmer, die das alte Verzeichnis führte:** TRX `0x08942b84…` und `0x511aec8c…` (Ethereum), `0xfa1df3f6…` (Base), HYPE `0xaed86a53…` und BOT `0x59537849…` (BNB Chain), WBNB `0x7fdaa50d…` und HODL `0x4ba0d748…` (Base), MetaX `0xdc1b3f63…` (Arbitrum); auf Robinhood Chain MCD „Meridian Capital“ `0x378a50eac56f45fb74e4ce7f1962dbca33515c14`
+(echt: `0x2fdaa4604f10f4ae7f66fa48a174bcd25b1ece20`) und MSFT „MemeSoft“ `0x82c6fe1082dcc6e71e9411cef2846a0a107c34ab` (echt: `0xe93237c50d904957cf27e7b1133b510c669c2e74`). ON auf BNB Chain `0x0e4f6209ed984b21edea43ace6e09559ed051d48` ist **kein** Nachahmer.
+
+**Währungen ohne Nachweis** (bleiben draußen, bis einer gefunden ist): XZAR, PLNdt, DZAR, CLPC, ARSe, INRTX, KWDK, KESX, jCHF, weEUR, stEUR, CFR, soEUR, THBT; NZDS Ethereum `0xda446fad08277b4d2591536f204e018f32b6831c`, MXP Base `0xfb8d6faecacbe6c39906019ec468f2e084dbc526`, Dinar Solana `AgCpt2wgiLaV29fmaFTZMuM4Hn59gwCArkiMj24zHTVb`; bei Jupiter geprüft: IDRX, XSGD, TESOURO, BRZ (Solana); GBPA auf Arc.
+Bleiben ganz draußen: EURT, CJPY, XCHF, alter JPYC, AUDF auf Avalanche.
+
+**Solana, bei Jupiter geprüft, Adressen:** LINx `XsSr8anD1hkvNMu8XQiVcmiaTP7XGvYu7Q58LdmtE8Z`, MAx `XsApJFV9MAktqnAc6jqzsHVujxkGm9xcSUffaBoYLKC`, UBERx `XsAsZLF4MmsvS1sDxRMrUz7REjHfwbC9UAMXSRBqgEB`, AMBRx `XsaQTCgebC2KPbf27KUhdv5JFvHhQ4GDAPURwrEhAzb`, SNDKx `Xswbpc8UqU6e1j9QZEWCjBMjyvz4twqD7PCy6j2e7jj`, ABTx `XsHtf5RpxsQ7jeJ9ivNewouZKJHbPxhPoEy6yYvULr7`,
+JPMx `XsMAqkcKsUewDrzVkait4e5u4y8REgtyS7jWgCpLV2C`, ONyc `5Y8NV33Vv7WbnLfq3zBcKSdYPrk7g2KoiQoe7M2tcxp5`, CAKE `CAKEcebDN4vqwAHBgj4ApzBvYCXsLWdsqCfFHNfW6Rui` und 3056.HK `FtUCRrJPCAXs3hJksduogAPbdjUH4PekdjyAHEjU6izr` (Backpack), KAG `8psBMSjPsyoNkgftQCDGAPtJtVto5Stzknk5W1rcdrVX`, Republic preOPAI `8jo8yuaQj2t48rKKUy5V7txxVihDo1Ayb2HvuBwSisS3`.
+Nur bei Orca eingestuft: wECX/USDC (615 Tsd. $), GLDY/USDC (300 Tsd. $). GOLD `GoLDppdjB1vDTPSGxyMJFqdnj134yH6Prg9eqsGDiw6A` ist ein Token für Gold, SPDR `SPDRqi64yCd5seujmhHs6sdzCkkS5BqgJ4BN3arDDWA` nur ein Coin.
+
 ## Nächste Schritte
 
-1. `scripts/herausgeber.ts`: Bauplan lesen, Herausgeber bestimmen (die Zuordnung aus den Token der App ableiten, dazu Flap und OpenStocks fest), Zeugen in der Reihenfolge von oben. Unit-Test mit Gegenprobe: richtiger Bauplan ohne Zeugen → nicht genannt; richtiger Name, fremder Bauplan → nicht gefragt.
-2. Flap und OpenStocks als Herausgeber eintragen, die bewiesenen Token in die Listen der App aufnehmen.
-3. `scripts/neue-token.ts` darauf umbauen: Token aus den gefundenen Pools statt aus CoinGecko.
+1. Unit-Tests für `scripts/neue-token.ts` (OpenStocks, Dinaris verpackte `.dw`, Namen, Art „vor dem Börsengang“, `newTokensOn` mit nachgespieltem Knoten), mit Gegenproben (`scripts/gegenprobe.py`).
+2. FQI und FMUSK in den Fonds-Katalog (siehe oben); die bewiesenen Token der Tabelle und die auf Solana in die festen Listen der App.
+3. Metalle, Rohstoffe und Krypto-Körbe aus „Braucht noch einen Beweis“ nachweisen (Controller von Set Protocol, `isSet`) oder weglassen.
+4. Ondo, EQX und Dinari auf HyperEVM: GoPlus kennt die Chain nicht, dort bleibt CoinGecko der Zeuge.
 
 ## Werkzeuge in diesem Ordner
 
