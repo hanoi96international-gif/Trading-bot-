@@ -1,0 +1,12 @@
+[
+ [
+  "der Fehler des Verzeichnisses bleibt stehen",
+  "      this.statuses?.set('dexscreener', { source: 'dexscreener' });\n",
+  ""
+ ],
+ [
+  "die Zahl der Pools bleibt die alte",
+  "    this.take(this.lastGot, this.lastPrevious);\n",
+  "    this.pools = compose(this.lastGot, this.lastPrevious);\n    this.onChange(true);\n"
+ ]
+]

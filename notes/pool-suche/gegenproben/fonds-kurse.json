@@ -1,0 +1,152 @@
+[
+ [
+  "stummer Dienst wird für jeden Aufruf gefragt",
+  "      if ((inVain.get(call.service) ?? 0) >= MOST_SILENT) continue;\n",
+  ""
+ ],
+ [
+  "ein Fehlschlag zählt für immer",
+  "        inVain.delete(call.service);\n",
+  ""
+ ],
+ [
+  "die Reichsten nicht zuerst (Token)",
+  "sort(([a, first], [b, second]) => second - first || a.localeCompare(b))",
+  "sort(([a], [b]) => a.localeCompare(b))"
+ ],
+ [
+  "die Reichsten nicht zuerst (Aufrufe)",
+  "[...onSolana, ...onChains.sort((a, b) => b.usd - a.usd).map(({ call }) => call)]",
+  "[...onSolana, ...onChains.map(({ call }) => call)]"
+ ],
+ [
+  "X Layer nur mit den großen Fonds",
+  "if (liquidityUsd >= LISTED_MIN_USD || !DEXSCREENER_CHAINS[chainId]) want",
+  "if (liquidityUsd >= LISTED_MIN_USD) want"
+ ],
+ [
+  "Fonds ohne Pool bei jedem Lesen",
+  "if (liquidityUsd >= LISTED_MIN_USD || !DEXSCREENER_CHAINS[chainId]) want(",
+  "want("
+ ],
+ [
+  "jede Minute alles neu",
+  "young ? (key) => !this.heard.has(key) : undefined",
+  "undefined"
+ ],
+ [
+  "nie wieder nach denen ohne Antwort",
+  "    if (!calls.length) return Promise.resolve();\n    const listed",
+  "    if (!calls.length || young) return Promise.resolve();\n    const listed"
+ ],
+ [
+  "bei jedem Zeichnen",
+  "(maxAgeMs > 0 && this.triedAt !== undefined && now - this.triedAt < RETRY_AFTER_MS)",
+  "false"
+ ],
+ [
+  "Stand der übrigen Kurse mitgezogen",
+  "[...asked].filter(([service]) => !young || this.silent.has(service))",
+  "[...asked]"
+ ],
+ [
+  "nach einem Start gilt Unvollständiges als gelesen",
+  "        if (!saved.open) this.heard = new Set(this.live.keys());\n",
+  "        this.heard = new Set(this.live.keys());\n"
+ ],
+ [
+  "nach einem Start immer alles neu",
+  "        if (!saved.open) this.heard = new Set(this.live.keys());\n",
+  ""
+ ],
+ [
+  "erst am Ende gezeigt",
+  "      take: (read) => this.keep(livesOf(read)),\n      step: (done, total) => {",
+  "      take: (read) => void (this.late = [...(this.late ?? []), ...livesOf(read)]),\n      step: (done, total) => {\n        if (done === total) this.keep(this.late!);"
+ ],
+ [
+  "das Geld aller Pools erwartet statt des größten",
+  "counted.get(key)?.pool?.tvlUsd ??",
+  "counted.get(key)?.liquidityUsd ??"
+ ],
+ [
+  "das Verzeichnis sagt nicht, was zu erwarten ist",
+  "counted.get(key)?.pool?.tvlUsd ?? ",
+  ""
+ ],
+ [
+  "ohne die Summen des Verzeichnisses",
+  "both: withCounted(this.live, counted) }",
+  "both: this.live }"
+ ],
+ [
+  "bei jedem Zeichnen neu gerechnet",
+  "if (this.shown?.live !== this.live || this.shown.counted !== counted) ",
+  ""
+ ],
+ [
+  "Fonds ohne Pool trotz Verzeichnis gesucht",
+  "if (!this.platform.request || this.counted().size || (this.quietAt",
+  "if (!this.platform.request || (this.quietAt"
+ ],
+ [
+  "neue Pools nur aus dem eigenen Lesen",
+  "Math.max(this.live.get(key)?.liquidityUsd ?? 0, counted.get(key)?.liquidityUsd ?? 0) >= FOUND_MIN_USD",
+  "(this.live.get(key)?.liquidityUsd ?? 0) >= FOUND_MIN_USD"
+ ],
+ [
+  "welcher Dienst schweigt, steht nicht da",
+  "[reasonOf(name, this.silent.get(service)!)]",
+  "[this.silent.get(service)!]"
+ ],
+ [
+  "ein Fehler bleibt stehen",
+  "why === undefined ? this.silent.delete(service) : this.silent.set(service, why)",
+  "why !== undefined && this.silent.set(service, why)"
+ ],
+ [
+  "alte App ohne Hinweis",
+  "    if (!this.platform.request) return 'Diese App-Version kann die Kurse noch nicht laden. Bitte die App aktualisieren.';\n",
+  ""
+ ],
+ [
+  "Zwischenstände stören das Tippen",
+  "        this.version++;\n        this.onChange(true);\n      },\n    };",
+  "        this.version++;\n        this.onChange();\n      },\n    };"
+ ],
+ [
+  "GeckoTerminal: ein Kurs von null zählt",
+  "      ...(price !== undefined && price > 0 ? { priceUsd: price } : {}),\n      ...(volume !== undefined ? { volumeUsd: volume } : {}),",
+  "      ...(price !== undefined ? { priceUsd: price } : {}),\n      ...(volume !== undefined ? { volumeUsd: volume } : {}),"
+ ],
+ [
+  "eine leere Antwort gilt als „kein Pool“",
+  "    if (!call.alone && !best.size && !unsure.size) return { read, doubtful };\n",
+  ""
+ ],
+ [
+  "nach dem Nachfragen gilt die Stunde von vorn",
+  "        if (!young) this.updatedAt = this.triedAt;\n",
+  "        this.updatedAt = this.triedAt;\n"
+ ],
+ [
+  "ein stummer Dienst bekommt die Zeit des anderen",
+  "whole.filter(([, why]) => why === undefined).map(",
+  "whole.map("
+ ],
+ [
+  "wie viele fehlen, sagt niemand",
+  "this.missing = calls.flatMap(",
+  "this.missing = 0 * calls.flatMap("
+ ],
+ [
+  "die Zeiten sind nach einem Start weg",
+  "        readAt: [...this.readAt],\n",
+  ""
+ ],
+ [
+  "beschädigte Zeiten gelten",
+  "saved.readAt.filter((entry) => typeof entry?.[1] === 'number')",
+  "saved.readAt"
+ ]
+]

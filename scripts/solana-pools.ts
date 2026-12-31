@@ -2,7 +2,7 @@
 // whirlpools, Raydium's concentrated pools, Meteora's DLMM pairs). DefiLlama, the pool finder's source there, lists
 // pools from 10,000 $ on only, and a fund's pool is often smaller. DexScreener names every pool of a token; the DEX,
 // the tokens and the fee come from the pool's own account. In the app DexScreener brings the live numbers
-// (src/app/rwa-market.ts), and the fee read here makes the APR.
+// (src/app/catalog-pools.ts), and the fee read here makes the APR.
 import { mintInfoOf } from '../src/app/solana-positions.ts';
 import { decodeBase64 } from '../src/solana/base.ts';
 import { METEORA_DLMM_PROGRAM, baseFeeRate, parseDlmmPair } from '../src/solana/meteora-dlmm.ts';

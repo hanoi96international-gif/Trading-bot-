@@ -8,6 +8,7 @@ import { getAddress, isAddress } from 'ethers';
 import { chainInfo } from './chains.ts';
 import { type DexId, dexContracts, keyedByTickSpacing, onePoolPerPair } from './dexes.ts';
 import { trustedToken } from './fund-tokens.ts';
+import { GECKO_API, GECKO_NETWORKS, geckoNetwork } from './gecko-networks.ts';
 import {
   SAME_TVL,
   type FinderPool,
@@ -438,23 +439,6 @@ function chainSlug(chain: unknown): string | undefined {
 
 // ------------------------------------------------------------------ GeckoTerminal
 
-/** GeckoTerminal's networks of the app chains. */
-export const GECKO_NETWORKS: Readonly<Record<string, string>> = {
-  eth: '1',
-  optimism: '10',
-  bsc: '56',
-  polygon_pos: '137',
-  base: '8453',
-  arbitrum: '42161',
-  avax: '43114',
-  robinhood: '4663',
-  hyperevm: '999',
-  unichain: '130',
-  ink: '57073',
-  'x-layer': '196',
-  mantle: '5000',
-  arc: '5042',
-};
 /** The networks whose trending pools the finder reads (the others only have their DEX pages, GECKO_PAGES). */
 const TRENDING_NETWORKS = ['eth', 'optimism', 'bsc', 'polygon_pos', 'base', 'arbitrum', 'avax', 'robinhood', 'hyperevm'];
 
@@ -519,11 +503,9 @@ export const GECKO_PAGES: readonly { network: string; dex: string; pages: number
   { network: 'robinhood', dex: 'pancakeswap-v3-robinhood', pages: 1 },
 ];
 
-export const GECKO_API = 'https://api.geckoterminal.com/api/v2';
-
 /** The page of a pool on GeckoTerminal, for DEXes without pool pages of their own (up.). */
 export function geckoPoolUrl(chainId: string, address: string): string | undefined {
-  const network = Object.keys(GECKO_NETWORKS).find((key) => GECKO_NETWORKS[key] === chainId);
+  const network = geckoNetwork(chainId);
   return network ? `https://www.geckoterminal.com/${network}/pools/${address.toLowerCase()}` : undefined;
 }
 
@@ -569,24 +551,6 @@ export function parseGeckoPools(raw: unknown, network: string): { pools: FinderP
     if (pool) pools.push(pool);
   }
   return { pools, trending };
-}
-
-/**
- * The pools GeckoTerminal sends along with tokens ("tokens/multi/…?include=top_pools": the pool with the most
- * liquidity of each token): those of the DEXes the bot can manage, not marked as trending. The finder takes them for
- * the tokenized metals, commodities and funds, which the yields lists often miss.
- */
-export function parseGeckoTopPools(raw: unknown, network: string): FinderPool[] {
-  const list = (raw as { included?: unknown } | undefined)?.included;
-  const chainId = GECKO_NETWORKS[network];
-  if (!Array.isArray(list) || !chainId) return [];
-  const pools: FinderPool[] = [];
-  for (const item of list as (GeckoPoolItem & { type?: unknown })[]) {
-    if (item?.type !== undefined && item.type !== 'pool') continue;
-    const pool = geckoPool(item, network, chainId, false);
-    if (pool) pools.push(pool);
-  }
-  return pools;
 }
 
 /** A Uniswap V4 pool of a GeckoTerminal page: its fee and hook are not named, the chain knows them by the pool id. */

@@ -72,6 +72,7 @@ import { usMarketOpen } from '../src/buyable.ts';
 import { COINBASE_LAST_NUMBER } from '../src/coinbase-tokens.ts';
 import { parseWorth } from '../src/app/worth-history.ts';
 import { positionResult } from '../src/pnl.ts';
+import { rwaTokenAt } from '../src/rwa.ts';
 import { RWA_POOLS } from '../src/rwa-data.ts';
 import type { Stats } from '../src/state.ts';
 import { asQuoteV3 } from '../test/helpers/relay-v3.ts';
@@ -1167,7 +1168,7 @@ await (await (vault.connect(lp) as Contract).deposit(usdc('2000000'), lp.address
 const VAULT_PAGE = `https://app.morpho.org/base/vault/${vaultAddress}`;
 /** PAX Gold on Ethereum (the catalog of tokenized assets). */
 const PAXG_ETH = '0x45804880de22913dafe09f4980848ece6ecbaf78';
-/** GeckoTerminal has data for PAXG only from the ETF test on (the pool finder's tests before count without it). */
+/** DexScreener has data of the funds, metals and stocks only from the ETF test on (the pool finder's tests before count without it). */
 let rwaLive = false;
 /** GeckoTerminal answers the pages of the DEXes DefiLlama does not list (Ramses V3 on Robinhood Chain, a real answer). */
 let pagesLive = false;
@@ -1216,18 +1217,33 @@ const screenerPair = (address: string, symbol: string, name: string, price: numb
   volume: { h24: 441.3 },
   liquidity: { usd, base: usd / 2 / price, quote: usd / 2 },
 });
+/** PAXG against XAUt on Ethereum (Uniswap V3, among the catalog's pools), as DexScreener writes it. */
+const GOLD_PAIR = {
+  chainId: 'ethereum',
+  dexId: 'uniswap',
+  labels: ['v3'],
+  pairAddress: '0xc756bba710d45647715079ce50aa16aab36ded42',
+  baseToken: { address: PAXG_ETH, symbol: 'PAXG', name: 'PAX Gold' },
+  quoteToken: { address: '0x68749665ff8d2d112fa859aa293f07a622782f38', symbol: 'XAUt', name: 'Tether Gold' },
+  priceNative: '0.9997',
+  priceUsd: '3628.56',
+  volume: { h24: 4_011_680.28 },
+  liquidity: { usd: 5_920_142.21, base: 815.77, quote: 815.52 },
+};
+/** TSMC's token of xStocks, on X Layer alone (a chain DexScreener does not know). */
+const TSMX = '0x27d62249488fc66ecbb92c8da3f56f700b8e8501';
 /** Every service with data (prices, trading, lists) answers with an error; the chains still do. */
 let servicesDown = false;
 /** GoPlus calls every token it is asked for a fake (otherwise it does not answer). */
 let fakeTokens = false;
 /** Dollar price of the test chain's USDC at DexScreener (undefined: it does not answer). */
 let usdcMarket: number | undefined;
-/** The pools DexScreener names for the other stocks of the app's list: with the liquidity the list has, at 100 $ a share. */
+/** The pools DexScreener names for the other stocks and funds of the app's lists: with the liquidity the list has, at 100 $ each. */
 const listedPairs = (url: string): ReturnType<typeof screenerPair>[] => {
   const [, chain, asked] = /\/tokens\/v1\/([a-z]+)\/([0-9a-fx,]+)$/.exec(url) ?? [];
   const chainId = Object.entries(DEXSCREENER_CHAINS).find(([, name]) => name === chain)?.[0];
   return (asked ?? '').split(',').flatMap((address) => {
-    const token = stockTokenAt(chainId, address);
+    const token = stockTokenAt(chainId, address) ?? rwaTokenAt(chainId, address);
     const usd = token?.chains.find((place) => place.chainId === chainId)?.liquidityUsd;
     return token && usd ? [{ ...screenerPair(address, token.symbol, token.name, 100, usd), dexId: 'uniswap', labels: ['v3'], quoteToken: { address: `0x${'0'.repeat(40)}`, symbol: 'ETH', name: 'Ether' } }] : [];
   });
@@ -1582,11 +1598,9 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
     return { status: 200, body: JSON.stringify(url.includes('/ramses-v3-robinhood/') && url.includes('page=1&') ? pages.robinhood : { data: [] }) };
   }
   if (url.startsWith('https://api.geckoterminal.com/api/v2/networks/') && url.includes('/tokens/multi/')) {
-    // GeckoTerminal's live data of the tokenized ETFs and metals: PAXG and XAUt on Ethereum (a real answer), the
-    // others without data
-    return rwaLive && url.includes('/networks/eth/') && url.includes(PAXG_ETH)
-      ? { status: 200, body: fixture('gecko-rwa-tokens.json') }
-      : { status: 200, body: '{"data":[],"included":[]}' };
+    // GeckoTerminal is asked for the tokens on X Layer alone: one of them (the others without data)
+    const attributes = { address: TSMX, symbol: 'TSMx', price_usd: '245.5', total_reserve_in_usd: '256645.1', volume_usd: { h24: '91000.5' } };
+    return { status: 200, body: JSON.stringify({ data: rwaLive && url.includes(TSMX) ? [{ type: 'token', attributes }] : [] }) };
   }
   if (url === `${DIRECTORY_URL}/pools.json`) {
     // a part of the real file, with the time of now
@@ -1615,11 +1629,12 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
   }
   if (url.startsWith('https://api.dexscreener.com/latest/dex/pairs/')) {
     // DexScreener's numbers of the catalog's pools: GLD/USDG (Uniswap V3) and SPY/USDG (Uniswap V4) on Robinhood
-    // Chain (a real answer), the others without data
+    // Chain (a real answer), PAXG/XAUt on Ethereum, the others without data
     const robinhood = rwaLive && url.includes('/pairs/robinhood/') ? url.toLowerCase() : '';
     const pairs = [
       ...(robinhood.includes(GLD_POOL) ? (JSON.parse(fixture('dexscreener-pairs.json')) as { pairs: unknown[] }).pairs : []),
       ...(robinhood.includes(HOOK_POOL.address) ? [hookPair] : []),
+      ...(rwaLive && url.includes('/pairs/ethereum/') && url.toLowerCase().includes(GOLD_PAIR.pairAddress) ? [GOLD_PAIR] : []),
     ];
     return { status: 200, body: JSON.stringify({ schemaVersion: '1.0.0', pairs: pairs.length ? pairs : null }) };
   }
@@ -1634,8 +1649,9 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
     return { status: 200, body: JSON.stringify(asked ? [screenerPair(usdcAddress, 'USDC', 'USD Coin', usdcMarket, 5_000_000)] : []) };
   }
   if (rwaLive && url.startsWith('https://api.dexscreener.com/token')) {
-    // DexScreener's pools of the tokenized stocks ("tokens/v1": one pool for each asked token, "token-pairs/v1": all of
-    // one): NVDA, AMC and RGTI on Robinhood Chain (real answers), on Base NVDAc and the token the app finds itself
+    // DexScreener's pools of the tokenized funds and stocks ("tokens/v1": one pool for each asked token, "token-pairs/v1":
+    // all of one): NVDA, AMC and RGTI on Robinhood Chain (real answers), on Base NVDAc and the token the app finds itself,
+    // on Ethereum the gold tokens
     const stocks = JSON.parse(fixture('dexscreener-stocks.json')) as { tokens: any[]; amc: any[] };
     const all = url.endsWith('/token-pairs/v1/robinhood/0x05a3d1cd21d0c88145e82600e62e7e496e0f222b')
       ? stocks.amc
@@ -1643,7 +1659,9 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
         ? stocks.tokens
         : url.includes('/base/')
           ? [screenerPair(NVDAC_BASE, 'NVDAc', 'NVIDIA Corporation', 135.3, 4_300_000), screenerPair(FOUND_BASE, 'ZZTc', 'Zett Test, Inc.', 206.15, 211_116)]
-          : [];
+          : url.includes('/ethereum/')
+            ? [GOLD_PAIR]
+            : [];
     const sides = (pair: any): string[] => [pair.baseToken.address.toLowerCase(), pair.quoteToken.address.toLowerCase()];
     const real = all.filter((pair) => sides(pair).some((address) => url.includes(address)));
     return { status: 200, body: JSON.stringify([...real, ...listedPairs(url).filter((pair) => !real.some((other) => sides(other).includes(pair.baseToken.address)))]) };
@@ -5228,22 +5246,21 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
   // Tether's gold and PAXG take turns at the top (by liquidity): the card is found by its name
   const paxGold = etfs.filter({ hasText: 'PAX Gold' }).first();
   await until('ETF-Liste', async () => (await etfs.count()) > 5);
-  // read at the start, but GeckoTerminal had no data yet: the catalog's liquidity, no prices
-  await until('Stand des Katalogs', async () => /Liquidität vom \d\d\.\d\d\.\d{4} \(Kurse noch nicht geladen\)/.test(await page.locator('.etf-finder .finder-state').innerText()), 60);
+  // read when the tab opened, but DexScreener does not answer: the tab says so, and of when the numbers are that stand there
+  // (a tap while the reading runs would only wait for it)
+  const etfState = async () => (await page.locator('.etf-finder .finder-state').innerText()).replace(/[\u00a0\u202f]/g, ' ');
+  await until('erste Abfrage vorbei', async () => /^Kurse auf Solana von Jupiter, Stand [\d.]+, [\d:]+ · Liquidität außer auf Solana vom \d\d\.\d\d\.\d{4} · /.test(await etfState()), 60);
   assert.ok(/PAXG|XAUt/.test(await etfs.first().innerText()), 'am meisten Liquidität zuerst');
-  const etfError = await page.locator('.etf-finder .alert.warn').allInnerTexts();
-  assert.deepEqual(etfError, [], `kein Fehler, nur keine Daten; Aufrufe: ${apiCalls.filter((call) => call.url.includes('/tokens/multi/')).length}`);
-  // the first reading of the stocks is over (it got no data either): a tap while it runs would only wait for it
-  await until('erste Abfrage der Aktien vorbei', async () => !/werden geladen/.test(await page.locator('.etf-finder .finder-state').innerText()), 180);
+  assert.deepEqual(await page.locator('.etf-finder .alert.warn').allInnerTexts(), ['Kurse nicht geladen (DexScreener: gerade gestört, Fehler 503).']);
   // "Kurse aktualisieren": PAXG on Ethereum with price and its pool
   rwaLive = true;
   const callsBefore = apiCalls.length;
   await page.getByRole('button', { name: 'Kurse aktualisieren' }).click();
   await until('Kurs von PAXG', async () => (await paxGold.innerText()).includes('3.628,56'), 60);
   const paxg = await paxGold.innerText();
-  for (const part of ['PAXG', 'PAX Gold', 'Gold', 'Paxos', 'Ethereum', 'PAXG / XAUt']) assert.ok(paxg.includes(part), `PAXG-Karte: ${part}\n${paxg}`);
-  // the pools that earn: GeckoTerminal's pool PAXG/XAUt (Uniswap V3 on Ethereum), with its APR and "Im Bot anlegen"
-  // (the pool finder gets GeckoTerminal's pools after the last of its calls, 2.5 s apart)
+  for (const part of ['PAXG', 'PAX Gold', 'Gold', 'Paxos', 'Ethereum']) assert.ok(paxg.includes(part), `PAXG-Karte: ${part}\n${paxg}`);
+  // the pools that earn: PAXG/XAUt (Uniswap V3 on Ethereum), with its APR and "Im Bot anlegen"
+  // (the pool finder gets the catalog's pools after the last of their calls)
   const paxgPools = paxGold.locator('.etf-pool');
   await until('Pool mit Ertrag bei PAXG', async () => (await paxgPools.count()) >= 1, 60);
   const paxgPool = await paxgPools.first().innerText();
@@ -5256,8 +5273,7 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
   });
   await shot('13f-etf-ertrag');
   await page.getByRole('button', { name: 'Nur mit Pool, der Ertrag bringt' }).click();
-  // every pool of the catalog's tokens the bot can manage, with DexScreener's numbers: GLD/USDG of Robinhood (not
-  // among GeckoTerminal's top pools in this test)
+  // every pool of the catalog's tokens the bot can manage, with DexScreener's numbers: GLD/USDG of Robinhood
   {
     const screener = apiCalls.slice(callsBefore).filter((call) => call.url.startsWith('https://api.dexscreener.com/latest/dex/pairs/'));
     // (the catalog's pools in batches, and a few for the cards on screen whose APR by range is read; 300 a minute are free)
@@ -5275,9 +5291,11 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
     await page.getByLabel('ETFs suchen').press('Enter');
     await until('wieder alle', async () => (await paxGold.count()) === 1);
   }
+  await until('alle Kurse', async () => /^Kurse von DexScreener \(Solana: Jupiter, X Layer: GeckoTerminal\), Stand [\d.]+, [\d:]+ · Das eigene Verzeichnis der App fehlt gerade: /.test(await etfState()), 60);
+  assert.deepEqual(await page.locator('.etf-finder .alert.warn').allInnerTexts(), [], 'alle antworten');
+  // GeckoTerminal is asked for the tokens on X Layer alone
   const multi = apiCalls.slice(callsBefore).filter((call) => call.url.includes('/tokens/multi/'));
-  assert.ok(multi.length >= 1 && multi.length <= 15, `${multi.length} Abfragen bei GeckoTerminal`);
-  assert.ok(multi.every((call) => call.url.split('/tokens/multi/')[1]!.split('?')[0]!.split(',').length <= 30));
+  assert.ok(multi.length >= 1 && multi.length <= 4 && multi.every(({ url }) => url.includes('/networks/x-layer/') && url.split('/tokens/multi/')[1]!.split(',').length <= 30), multi.map(({ url }) => url).join('\n'));
   // the pools on funds by APR, above the tokens: one pool once, the best first, no pool of a metal or a stock among them
   const top = page.locator('.etf-top');
   const topRows = top.locator('.etf-top-pool');
@@ -5401,7 +5419,7 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
   await page.getByLabel('ETFs suchen').fill('');
   await page.getByLabel('ETFs suchen').press('Enter');
   await until('wieder alle', async () => (await paxGold.count()) === 1);
-  ok('ETFs & Aktien: Katalog mit Live-Kursen von GeckoTerminal (gedrosselt), alle Token (ohne DEX-Pool mit Hinweis, „Handelbar“ blendet sie aus), Gruppen mit Europa, Hinweis zum MSCI World, Suche; alle Pools des Katalogs mit den Zahlen von DexScreener (GLD/USDG, Uniswap V3)');
+  ok('ETFs & Aktien: Katalog mit Kursen von DexScreener (ohne Antwort steht es da, und von wann die Zahlen sind), alle Token (ohne DEX-Pool mit Hinweis, „Handelbar“ blendet sie aus), Gruppen mit Europa, Hinweis zum MSCI World, Suche; alle Pools des Katalogs mit den Zahlen von DexScreener (GLD/USDG, Uniswap V3)');
 
   // the tokenized stocks: DexScreener's numbers on the EVM chains, Jupiter's on Solana, and a token of Coinbase that is in
   // no list and that the app found on Base
@@ -5426,6 +5444,9 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
     await until('NVDAx auf Solana', async () => /Solana: 2,2 Mio\. \$/.test(await nvdax.innerText()), 30);
     assert.match(await nvdax.innerText(), /X Layer als wNVDAx/);
     await shot('13l-aktien-nvidia');
+    // X Layer, which DexScreener does not know: the price of GeckoTerminal
+    await search.fill('tsmc x layer');
+    await until('Kurs auf X Layer', async () => (await stock('TSMx').count()) === 1 && (await stock('TSMx').innerText()).includes('245,50 $'), 30);
     // the found one: its card says who issues it, its logo is not the one of a coin
     await search.fill('zett test');
     await until('Karte des gefundenen Tokens', async () => (await etfs.count()) === 1 && (await etfs.first().innerText()).includes('ZZTc'));
@@ -5520,7 +5541,7 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
   }
   ok('ETFs & Aktien: Märkte auf Hyperliquid (Perps von XYZ, EntropyIO, Paragon und Hyperliquid, Token auf HyperCore mit Warnung), Gruppe und Suche des Reiters, XAUt0 auf HyperEVM im Katalog');
 
-  // "Pools": the pool finder with the token's pools on all its chains; GeckoTerminal's pool of PAXG is in it, as precious metal
+  // "Pools": the pool finder with the token's pools on all its chains; PAXG/XAUt is in it, as precious metal
   await paxGold.getByRole('button', { name: 'Pools mit PAXG', exact: true }).click();
   await page.locator('section.pool-finder').waitFor();
   assert.equal(await page.getByLabel('Pools suchen').inputValue(), '');

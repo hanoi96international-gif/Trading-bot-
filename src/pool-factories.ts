@@ -12,7 +12,7 @@ import { dexContracts } from './dexes.ts';
 import { fundAddresses, trustedToken } from './fund-tokens.ts';
 import { sqrtPriceX96ToNumber } from './math.ts';
 import { LEAST_POOL_USD, type PoolNumbers } from './pool-numbers.ts';
-import { GECKO_NETWORKS } from './pool-sources.ts';
+import { geckoNetwork } from './gecko-networks.ts';
 import { type PoolVerifier, guessV4Key } from './pool-verify.ts';
 import { knownTokens, knownWeth } from './prices.ts';
 import { MOST_POOL_USD } from './screener.ts';
@@ -276,16 +276,15 @@ export async function v4Numbers(verifier: Pick<PoolVerifier, 'v4On'>, purse: Pic
 
 /** So many pools GeckoTerminal answers for in one call. */
 export const GECKO_POOLS = 30;
-const NETWORK_OF = new Map(Object.entries(GECKO_NETWORKS).map(([network, chainId]) => [chainId, network]));
 
 /** The call for the numbers of these pools at GeckoTerminal (it knows quiet pools too); undefined for a chain it lacks. */
 export function geckoPoolsPath(chainId: string, addresses: readonly string[]): string | undefined {
-  const network = NETWORK_OF.get(chainId);
+  const network = geckoNetwork(chainId);
   return network && `/networks/${network}/pools/multi/${addresses.slice(0, GECKO_POOLS).join(',')}`;
 }
 
 /** The call for 20 pools of one DEX there, those with the most trading of the last 24 hours first. */
-export const geckoDexPath = (chainId: string, dex: string, page: number): string => `/networks/${NETWORK_OF.get(chainId)}/dexes/${dex}/pools?page=${page}&sort=h24_volume_usd_desc`;
+export const geckoDexPath = (chainId: string, dex: string, page: number): string => `/networks/${geckoNetwork(chainId)}/dexes/${dex}/pools?page=${page}&sort=h24_volume_usd_desc`;
 
 /**
  * Its answer: what was traded in each pool in the last 24 hours, by address, with the money and the names it knows. In which

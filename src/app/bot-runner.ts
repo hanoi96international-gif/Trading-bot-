@@ -236,6 +236,7 @@ import type { PoolFinderState } from './pool-finder.ts';
 import { type AppSettings, type ContractSettings, knownChainIds, maxGasOf, slotDex } from './settings.ts';
 import { HalfwayError, type Progress, type SwapPlan, TradeError, type Trader, keyLabel, parseAmount } from './trader.ts';
 import { tokenFlows } from './ledger.ts';
+import { geckoNetwork } from '../gecko-networks.ts';
 import { sleep } from '../timers.ts';
 import { type TxWatch, afterwards, minedOf, sendAndWait } from './tx.ts';
 import {
@@ -243,7 +244,6 @@ import {
   GECKO_MAX_CANDLES,
   TIMEFRAME_MS,
   cleanCandles,
-  geckoNetwork,
   geckoOhlcvUrl,
   geckoTokenPoolsUrl,
   hyperliquidCandleRequest,

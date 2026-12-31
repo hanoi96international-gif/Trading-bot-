@@ -2,7 +2,7 @@
 // tokens DexScreener cuts off at 30. About 28 calls a minute; answers are kept in the folder, so it can be run again.
 //   NODE_USE_ENV_PROXY=1 npx tsx notes/pool-suche/gecko-alle.ts <folder> <paare.json>
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { GECKO_API } from '../../src/pool-sources.ts';
+import { GECKO_API } from '../../src/gecko-networks.ts';
 
 const [folder = 'gecko', pairFile] = process.argv.slice(2);
 mkdirSync(folder, { recursive: true });

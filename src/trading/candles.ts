@@ -1,6 +1,7 @@
 // Candles of the trading bot (src/trading/): parsers for the two sources the app asks, and helpers that keep only
 // closed candles on a regular time grid. Hyperliquid (api.hyperliquid.xyz, candleSnapshot) has deep markets for the
 // big coins and up to 5000 candles per request; GeckoTerminal gives the candles of any DEX pool (up to 1000).
+import { GECKO_API } from '../gecko-networks.ts';
 
 export interface Candle {
   /** Open time in ms. */
@@ -184,32 +185,8 @@ export function parseHyperliquidCandles(body: unknown, timeframe: Timeframe, now
 
 // --- GeckoTerminal -------------------------------------------------------------------------------------------------
 
-export const GECKO_API = 'https://api.geckoterminal.com/api/v2';
-
 /** At most this many candles per request (GeckoTerminal's limit). */
 export const GECKO_MAX_CANDLES = 1000;
-
-/** GeckoTerminal's network of an app chain (undefined: GeckoTerminal does not know it). */
-const GECKO_NETWORKS: Record<string, string> = {
-  '1': 'eth',
-  '10': 'optimism',
-  '56': 'bsc',
-  '130': 'unichain',
-  '137': 'polygon_pos',
-  '196': 'x-layer',
-  '999': 'hyperevm',
-  '4663': 'robinhood',
-  '5000': 'mantle',
-  '5042': 'arc',
-  '8453': 'base',
-  '42161': 'arbitrum',
-  '43114': 'avax',
-  '57073': 'ink',
-};
-
-export function geckoNetwork(chainId: string): string | undefined {
-  return GECKO_NETWORKS[chainId];
-}
 
 /** The pools of a token, the largest first. */
 export function geckoTokenPoolsUrl(network: string, token: string): string {

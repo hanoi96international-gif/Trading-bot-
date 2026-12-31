@@ -1,29 +1,28 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { dexscreenerPoolUrls, dexscreenerPools, parseDexscreenerPools, parseGeckoTopPools } from '../src/pool-sources.ts';
-import { classify } from '../src/pools.ts';
+import { stockCalls } from '../src/app/stock-market.ts';
+import { geckoNetwork } from '../src/gecko-networks.ts';
+import { dexscreenerPoolUrls, dexscreenerPools, parseDexscreenerPools } from '../src/pool-sources.ts';
+import { type FinderPool, classify } from '../src/pools.ts';
 import {
   type RwaPool,
   RWA_ISSUERS,
   RWA_KIND_NAMES,
-  RWA_NETWORKS,
   RWA_SOLANA,
   RWA_TRADABLE_USD,
   hiddenIlliquid,
   inRwaGroup,
-  parseRwaLive,
   rankRwa,
   rwaKey,
-  rwaLiveUrls,
   rwaLogoUrl,
   rwaTokenAt,
   rwaTokenOnSolana,
+  withCounted,
 } from '../src/rwa.ts';
 import { RWA_TOKENS } from '../src/rwa-data.ts';
 import { TOKEN_LIST } from '../src/token-list-data.ts';
 
-const fixture = JSON.parse(readFileSync(new URL('./fixtures/gecko-rwa-tokens.json', import.meta.url), 'utf8')) as unknown;
 const PAXG_ETH = '0x45804880de22913dafe09f4980848ece6ecbaf78';
 const XAUT_ETH = '0x68749665ff8d2d112fa859aa293f07a622782f38';
 const PAXG_BASE = '0xe904aea5e1b110c9174728fa2effc8aed19e98ef';
@@ -55,7 +54,7 @@ test('the catalog: valid addresses on known chains, one token per address, most 
     }
     for (const [index, chain] of token.chains.entries()) {
       assert.match(chain.address, /^0x[0-9a-f]{40}$/, `${token.id}: Adresse klein geschrieben`);
-      assert.ok(RWA_NETWORKS[chain.chainId], `${token.id}: Chain ${chain.chainId}`);
+      assert.ok(geckoNetwork(chain.chainId), `${token.id}: Chain ${chain.chainId}`);
       const key = rwaKey(chain.chainId, chain.address);
       assert.ok(!seen.has(key), `${token.id}: Adresse doppelt`);
       seen.add(key);
@@ -94,52 +93,6 @@ test('pools of tokenized metals, commodities and funds: by address only, never b
   });
   // addresses in another number than the symbols: the categories still count
   assert.deepEqual(classify('PAXG-XAUT-USDC', '1', [PAXG_ETH, XAUT_ETH])?.categories, ['metal']);
-});
-
-test('GeckoTerminal: live price, liquidity and the most liquid pool of each token', () => {
-  const live = parseRwaLive(fixture, '1');
-  const paxg = live.get(rwaKey('1', PAXG_ETH))!;
-  assert.ok(Math.abs(paxg.priceUsd! - 3628.56) < 0.01);
-  assert.ok(Math.abs(paxg.liquidityUsd - 13_417_581.8) < 1);
-  assert.ok(Math.abs(paxg.volumeUsd! - 6_991_335.3) < 1);
-  assert.deepEqual(paxg.pool, {
-    address: '0xc756bba710d45647715079ce50aa16aab36ded42',
-    name: 'PAXG / XAUt 0.01%',
-    dex: 'uniswap_v3',
-    liquidityUsd: 5_920_142.2133,
-  });
-  assert.equal(live.get(rwaKey('1', XAUT_ETH))?.pool?.address, '0xc756bba710d45647715079ce50aa16aab36ded42');
-  assert.throws(() => parseRwaLive({ errors: [] }, '1'), /unerwartete Antwort/);
-
-  // the pool for the pool finder: Uniswap V3 on Ethereum, gold against gold, fee APR of a day, not trending
-  const pools = parseGeckoTopPools(fixture, 'eth');
-  assert.equal(pools.length, 1);
-  const pool = pools[0]!;
-  assert.equal(pool.id, '1:0xc756bba710d45647715079ce50aa16aab36ded42');
-  assert.equal(pool.bot, 'uniswap-v3');
-  assert.equal(pool.fee, 100);
-  assert.deepEqual(pool.tokens, [PAXG_ETH, XAUT_ETH]);
-  assert.deepEqual(pool.categories, ['metal']);
-  assert.equal(pool.kind, 'Gold/Gold');
-  assert.equal(pool.trending, undefined);
-  // a quarter of the fee goes to Uniswap (0.01 %)
-  assert.ok(Math.abs(pool.apy - ((4_011_680.28 * 100 * 0.75) / 1e6 / 5_920_142.2133) * 365 * 100) < 0.01);
-  assert.deepEqual(parseGeckoTopPools({ data: [] }, 'eth'), [], 'ohne Pools nichts');
-});
-
-test('the calls for the live data: only tokens with liquidity, 30 a call, one network each', () => {
-  const urls = rwaLiveUrls();
-  assert.ok(urls.length > 0 && urls.length <= 15, `${urls.length} Aufrufe`);
-  for (const { network, chainId, url } of urls) {
-    assert.equal(RWA_NETWORKS[chainId], network);
-    const match = /\/networks\/([a-z_-]+)\/tokens\/multi\/([0-9a-fx,]+)\?include=top_pools$/.exec(url);
-    assert.ok(match, url);
-    assert.equal(match![1], network);
-    const addresses = match![2]!.split(',');
-    assert.ok(addresses.length <= 30);
-    for (const address of addresses) assert.ok((rwaTokenAt(chainId, address)?.chains.find((chain) => chain.address === address)?.liquidityUsd ?? 0) >= 1_000);
-  }
-  assert.ok(urls.some(({ url }) => url.includes(PAXG_ETH)));
 });
 
 test('the ETF list: groups, search, only tradable, order', () => {
@@ -205,67 +158,6 @@ test('Solana in the ETF list: its liquidity counts, a token only there is listed
   assert.deepEqual(first.solana, { address: MINT, liquidityUsd: 3_000_000, priceUsd: 729, volumeUsd: 4_000, live: true });
   assert.equal(first.volumeUsd, 4_000);
   assert.equal(rwaTokenOnSolana(MINT)?.symbol, 'SPYx');
-});
-
-test('the live data in the app: one call after the other, a refused one again, kept for an hour', async () => {
-  const { RwaMarket } = await import('../src/app/rwa-market.ts');
-  const { useDelay } = await import('../src/timers.ts');
-  const waits: number[] = [];
-  useDelay(async (ms) => {
-    waits.push(ms);
-  });
-  try {
-    const store = new Map<string, string>();
-    const calls: string[] = [];
-    let open = 0;
-    let most = 0;
-    let refused = false;
-    const platform = {
-      storage: { get: (key: string) => store.get(key), set: (key: string, value: string) => void store.set(key, value), remove: (key: string) => void store.delete(key) },
-      request: async (call: { url: string }) => {
-        calls.push(call.url);
-        open++;
-        most = Math.max(most, open);
-        await Promise.resolve();
-        open--;
-        // the first call is refused once ("too many calls")
-        if (!refused) {
-          refused = true;
-          return { status: 429, body: '' };
-        }
-        return { status: 200, body: call.url.includes('/networks/eth/') && call.url.includes(PAXG_ETH) ? JSON.stringify(fixture) : '{"data":[]}' };
-      },
-    };
-    let changes = 0;
-    // without pools of the catalog: only GeckoTerminal (DexScreener's part is the next test)
-    const market = new RwaMarket(platform as never, () => changes++, 2_500, [], []);
-    await market.refresh();
-    const urls = rwaLiveUrls();
-    assert.equal(calls.length, urls.length + 1, 'ein Aufruf zweimal');
-    assert.equal(most, 1, 'nie zwei Aufrufe zugleich');
-    assert.ok(waits.includes(20_000), 'nach „zu viele Anfragen“ länger warten');
-    assert.equal(waits.filter((ms) => ms === 2_500).length, urls.length - 1, 'Pause zwischen den Aufrufen');
-    const state = market.state();
-    assert.equal(state.loading, false);
-    assert.equal(state.error, undefined);
-    assert.equal(state.done, urls.length);
-    assert.ok(Math.abs(state.live.get(rwaKey('1', PAXG_ETH))!.priceUsd! - 3628.56) < 0.01);
-    assert.equal(market.topPools().length, 1);
-    assert.ok(changes > urls.length);
-    // younger than an hour: not read again; a new start reads it from storage
-    await market.refresh();
-    assert.equal(calls.length, urls.length + 1);
-    const again = new RwaMarket(platform as never, () => undefined, 2_500, [], []);
-    assert.equal(again.state().live.size, state.live.size);
-    assert.equal(again.topPools()[0]?.id, '1:0xc756bba710d45647715079ce50aa16aab36ded42');
-    // nothing answers: an error, the old data stays
-    const broken = new RwaMarket({ ...platform, request: async () => ({ status: 503, body: '' }) } as never, () => undefined, 2_500, [], []);
-    await broken.refresh(0);
-    assert.match(broken.state().error ?? '', /Kurse nicht geladen: HTTP 503/);
-    assert.equal(broken.state().live.size, state.live.size);
-  } finally {
-    useDelay(undefined);
-  }
 });
 
 test('Körbe der Index-Token: vollständig gelesen (die Anteile ergeben zusammen 100 %), mit dem Tag', () => {
@@ -355,84 +247,21 @@ test('DexScreener: Pools des Katalogs mit APR aus der gespeicherten Gebühr', ()
   assert.deepEqual(parseDexscreenerPools({ pairs: null }, '4663', known), [], 'keine Pools: nichts');
 });
 
-test('DexScreener in the app: its calls come first, the pool finder gets the pools at once; kept without an answer', async () => {
-  const { RwaMarket } = await import('../src/app/rwa-market.ts');
-  const { useDelay } = await import('../src/timers.ts');
-  useDelay(async () => undefined);
-  try {
-    const answer = readFileSync(new URL('./fixtures/dexscreener-pairs.json', import.meta.url), 'utf8');
-    const catalog: RwaPool[] = [
-      {
-        chainId: '4663',
-        address: '0x7a6a053eccf1446a2633e05aa6d40d09381997ec',
-        dex: 'uniswap-v3',
-        fee: 3000,
-        tokens: ['0x5fc5360d0400a0fd4f2af552add042d716f1d168', '0xc9a981fee1f9dec688bb123ccdecc63d0debfc4e'],
-      },
-    ];
-    const store = new Map<string, string>();
-    const calls: string[] = [];
-    let screenerUp = true;
-    const platform = {
-      storage: { get: (key: string) => store.get(key), set: (key: string, value: string) => void store.set(key, value), remove: (key: string) => void store.delete(key) },
-      request: async (call: { url: string }) => {
-        calls.push(call.url);
-        if (call.url.startsWith('https://api.dexscreener.com/')) return screenerUp ? { status: 200, body: answer } : { status: 503, body: '' };
-        return { status: 200, body: '{"data":[]}' };
-      },
-    };
-    const market = new RwaMarket(platform as never, () => undefined, 0, catalog, []);
-    const seen: number[] = [];
-    market.onLoaded(() => seen.push(market.topPools().length));
-    await market.refresh();
-    assert.match(calls[0]!, /^https:\/\/api\.dexscreener\.com\/latest\/dex\/pairs\/robinhood\/0x7a6a/);
-    assert.equal(calls.length, rwaLiveUrls().length + 1);
-    assert.deepEqual(seen, [1, 1], 'vor GeckoTerminal und am Ende');
-    assert.equal(market.topPools()[0]?.pair, 'USDG/GLD');
-    assert.equal(market.state().done, market.state().total);
-    // DexScreener does not answer: its pools of the last reading stay
-    screenerUp = false;
-    await market.refresh(0);
-    assert.equal(market.state().error, undefined, 'GeckoTerminal hat geantwortet');
-    assert.equal(market.topPools()[0]?.pair, 'USDG/GLD');
-
-    // an update of the app with more pools: read again at once, though the kept data is a few seconds old
-    screenerUp = true;
-    const more: RwaPool[] = [...catalog, { ...catalog[0]!, address: '0x00000000000000000000000000000000000000aa' }];
-    calls.length = 0;
-    const same = new RwaMarket(platform as never, () => undefined, 0, catalog, []);
-    await same.refresh();
-    assert.equal(calls.length, 0, 'derselbe Katalog: noch frisch');
-    const updated = new RwaMarket(platform as never, () => undefined, 0, more, []);
-    assert.equal(updated.topPools()[0]?.pair, 'USDG/GLD', 'bis dahin die gemerkten Pools');
-    // the pool finder's reading: DexScreener at once, GeckoTerminal after the finder's own calls there
-    let free = () => undefined as void;
-    let reading = updated.refresh(undefined, new Promise<void>((resolve) => (free = resolve)));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.deepEqual(calls.map((url) => new URL(url).host), ['api.dexscreener.com'], 'GeckoTerminal wartet');
-    assert.equal(updated.state().loading, false, 'beim Warten lädt nichts');
-    free();
-    await reading;
-    assert.equal(calls.length, rwaLiveUrls().length + 1);
-    calls.length = 0;
-    await updated.refresh();
-    await new RwaMarket(platform as never, () => undefined, 0, more, []).refresh();
-    assert.equal(calls.length, 0, 'einmal gelesen reicht');
-    // the tab "ETF" opened meanwhile: its prices do not wait
-    reading = updated.refresh(0, new Promise(() => undefined));
-    void updated.refresh();
-    await reading;
-    assert.equal(calls.length, rwaLiveUrls().length + 1);
-    // no answer from DexScreener after an update: asked again at the next chance, not only after an hour
-    screenerUp = false;
-    const refused = new RwaMarket(platform as never, () => undefined, 0, catalog, []);
-    await refused.refresh();
-    calls.length = 0;
-    await refused.refresh();
-    assert.ok(calls.length > 0);
-  } finally {
-    useDelay(undefined);
-  }
+test('the money the directory counted in all pools of a token stands beside the price just read; nothing else changes', () => {
+  const [both, alone, only] = [rwaKey('1', PAXG_ETH), rwaKey('1', XAUT_ETH), rwaKey('8453', PAXG_BASE)];
+  const live = new Map([[both, { priceUsd: 3_600, liquidityUsd: 10, volumeUsd: 1 }], [alone, { priceUsd: 3_590, liquidityUsd: 5 }]]);
+  const pool = { id: 'p', pair: 'PAXG/XAUt' } as FinderPool;
+  const counted = new Map([[both, { liquidityUsd: 100, volumeUsd: 20, pool }], [only, { liquidityUsd: 7, volumeUsd: 0, pool }]]);
+  const shown = withCounted(live, counted);
+  assert.deepEqual([...shown], [
+    [both, { priceUsd: 3_600, liquidityUsd: 100, volumeUsd: 20, pool }],
+    [alone, { priceUsd: 3_590, liquidityUsd: 5 }],
+    [only, { liquidityUsd: 7, volumeUsd: 0, pool }],
+  ]);
+  assert.equal(live.get(both)!.liquidityUsd, 10, 'das Gelesene selbst bleibt');
+  assert.equal(withCounted(live, new Map()), live);
+  // the list and the card take the pool from there
+  assert.equal(rankRwa({ group: 'metals', query: 'PAXG' }, shown).find(({ token }) => token.symbol === 'PAXG')!.markets[0]!.pool, pool);
 });
 
 test('the wrapped xStocks on X Layer and Ink belong to the catalog xStock of the same fund', () => {
@@ -444,5 +273,5 @@ test('the wrapped xStocks on X Layer and Ink belong to the catalog xStock of the
   // found and shown by the name it has there
   assert.ok(rankRwa({ group: 'all', query: 'wspyx ink' }, new Map(), (id) => (id === '57073' ? 'Ink' : id)).some((entry) => entry.token.id === 'sp500-xstock'));
   assert.equal(spy?.chains.find((chain) => chain.chainId === '57073')?.symbol, 'wSPYx');
-  assert.ok(rwaLiveUrls().some(({ network, url }) => network === 'x-layer' && url.includes('0xe7e553cd128f0011777323a0b44a7b96ea1cb540')));
+  assert.ok(stockCalls().some(({ service, chainId, addresses }) => service === 'geckoterminal' && chainId === '196' && addresses.includes('0xe7e553cd128f0011777323a0b44a7b96ea1cb540')));
 });

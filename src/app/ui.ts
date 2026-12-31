@@ -195,7 +195,7 @@ import { unmanagedBox } from './unmanaged-ui.ts';
 import { famousName, isDollarAt, isStranger, movesAsNamed, poolWords, strangers, trustedToken } from '../fund-tokens.ts';
 import { RangeReader, depthReadable } from './range-reader.ts';
 import { LIVE_FRESH_MS, LIVE_SOLANA, LiveTradingReader } from './live-trading.ts';
-import type { RwaMarket, RwaMarketState } from './rwa-market.ts';
+import type { CatalogPools } from './catalog-pools.ts';
 import type { StockMarket } from './stock-market.ts';
 import { RWA_SOLANA, RWA_TOKENS, type RwaLive, type RwaToken } from '../rwa.ts';
 import { assetsOf, placesOf, planPlace, symbolOn } from '../buyable.ts';
@@ -341,9 +341,9 @@ export interface UiHooks {
   /** Looks for more pools of what the user searches for. */
   poolLookup: PoolLookup;
   poolListing: PoolListing;
-  /** Live data of the tokenized ETFs, metals and commodities (the ETF finder). */
-  rwaMarket: RwaMarket;
-  /** Live data of the tokenized stocks and of what the ETF finder shows on Solana. */
+  /** The pools the app was made with, for the time without the directory. */
+  catalogPools: CatalogPools;
+  /** Prices of the tokenized funds, metals and stocks, and the money in their pools (the ETF finder). */
   stockMarket: StockMarket;
   /** Jupiter's right door for every request of the app (undefined: an app too old for requests). */
   jupiter?: JupiterAccess;
@@ -888,16 +888,16 @@ export class AppUi {
       errorText: (error) => tradeErrorText(error),
     });
     this.etfView = new EtfView({
-      market: () => hooks.rwaMarket.state(),
+      market: () => hooks.stockMarket.state(),
+      countedAt: () => (hooks.poolListing.counted().size ? hooks.poolListing.at : undefined),
       refresh: () => {
-        void hooks.rwaMarket.refresh(0);
         void hooks.stockMarket.refresh(0);
+        void hooks.poolListing.refresh(0).then(() => hooks.catalogPools.refresh(0));
         void hooks.hlFunds.refresh(0);
       },
-      stocks: () => hooks.stockMarket.state(),
       hl: () => hooks.hlFunds.state(),
       // after the drawing that asks (a reading tells its start at once, which would draw the page within the drawing)
-      loadStocks: () => void Promise.resolve().then(() => hooks.stockMarket.refresh()),
+      loadMarket: () => void Promise.resolve().then(() => hooks.stockMarket.refresh()),
       loadHl: () => void Promise.resolve().then(() => hooks.hlFunds.refresh()),
       buy: (token, market) => this.buyToken(symbolOn(token, market.chainId, market.address), market.chainId, market.address),
       solanaPools: (token, mint) => this.solanaView.poolsDialog(mint, token.symbol),
@@ -1232,7 +1232,7 @@ export class AppUi {
   private assets(): { tokens: readonly RwaToken[]; live: ReadonlyMap<string, RwaLive> } {
     const { found, live } = this.hooks.stockMarket.state();
     if (this.assetList?.found !== found || this.assetList.catalog !== RWA_TOKENS) this.assetList = { found, catalog: RWA_TOKENS, tokens: assetsOf(found) };
-    return { tokens: this.assetList.tokens, live: new Map([...live, ...this.hooks.rwaMarket.state().live]) };
+    return { tokens: this.assetList.tokens, live };
   }
 
   /** The savings plan's form with this fund, share or metal, on the chain where the wallet can pay for it. */
@@ -1824,7 +1824,12 @@ export class AppUi {
     if (this.tab === 'start' || (this.tab === 'pools' && this.finderMode === 'vaults')) this.vaultView.holdings();
     if (this.tab === 'pools' && this.finderMode !== 'vaults') this.askSolana([...this.solanaShown].filter((mint) => !this.solanaView.positions.logoOf(mint)));
     if (this.tab === 'pools' && this.finderMode !== 'vaults') this.rangeReader.retry();
-    if (this.tab === 'pools' && this.finderMode === 'etfs') for (const { chains } of this.fundsLookedUp.values()) void this.hooks.poolLookup.ofTokens(chains);
+    if (this.tab === 'pools') this.hooks.poolListing.keepFresh();
+    if (this.tab === 'pools' && this.finderMode === 'etfs') {
+      void this.hooks.stockMarket.refresh();
+      void this.hooks.hlFunds.refresh();
+      for (const { chains } of this.fundsLookedUp.values()) void this.hooks.poolLookup.ofTokens(chains);
+    }
     if (this.tab === 'swap' && this.swapMode === 'bridge') this.bridgeView.keepFresh();
   }
 
@@ -2322,7 +2327,7 @@ export class AppUi {
       this.rangeReader.version,
       this.hoursRead,
       this.solanaLogos,
-      ...(this.finderMode === 'etfs' ? [...rwaSignature(this.hooks.rwaMarket.state()), this.hooks.stockMarket.version, this.hooks.hlFunds.version] : []),
+      ...(this.finderMode === 'etfs' ? [this.hooks.stockMarket.version, this.hooks.hlFunds.version] : []),
     ];
   }
 
@@ -2532,8 +2537,6 @@ export class AppUi {
               return;
             }
             this.finderMode = id;
-            // the live prices of the tokenized ETFs and metals: read when the list is shown (kept for an hour)
-            if (id === 'etfs') void this.hooks.rwaMarket.refresh();
             this.showTab('pools');
             scrollPage();
           },
@@ -10209,11 +10212,6 @@ function browserHost(url: string): string {
 
 function brand(text: string): HTMLElement {
   return h('h1', { class: 'brand' }, h('img', { class: 'brand-logo', src: LOGO, alt: '', 'aria-hidden': 'true' }), text);
-}
-
-/** What of the live data of the ETF finder changes its page. */
-function rwaSignature(state: RwaMarketState): unknown[] {
-  return [state.updatedAt, state.loading, state.done, state.error, state.live.size];
 }
 
 /** "14:20" today, else "12.12." (the start of a younger line of the total). */

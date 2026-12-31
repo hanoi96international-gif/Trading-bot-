@@ -2,7 +2,8 @@
 // minute are free). The pool finder checks its lists with it (src/pool-check.ts): theirs are up to a day old. The same
 // from GeckoTerminal for Raydium, whose own statistics and DexScreener miss a part of the trades.
 import { type LiveTrading, paceOf } from '../pool-check.ts';
-import { DEXSCREENER_API, DEXSCREENER_CHAINS, GECKO_API } from '../pool-sources.ts';
+import { GECKO_API } from '../gecko-networks.ts';
+import { DEXSCREENER_API, DEXSCREENER_CHAINS } from '../pool-sources.ts';
 import { isUnpriced } from '../screener.ts';
 import type { ApiRequest } from './device.ts';
 import type { HttpResponse } from './platform.ts';

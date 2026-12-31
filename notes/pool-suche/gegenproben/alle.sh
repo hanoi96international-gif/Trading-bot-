@@ -28,4 +28,9 @@ run src/app/solana-wallet.ts solana-tokens.test.ts,solana-wallet.test.ts kurs-so
 run src/app/bridge.ts currency.test.ts geld-bruecke.json
 run src/app/trader.ts currency.test.ts geld-anlegen.json
 run src/app/swap-ways-ui.ts swap-list.test.ts tausch-fenster.json
+run src/app/stock-market.ts stock-market.test.ts,rwa.test.ts fonds-kurse.json
+run src/app/pool-listing.ts pool-directory.test.ts fonds-summen.json
+run src/app/catalog-pools.ts catalog-pools.test.ts,pool-directory.test.ts fonds-katalog.json
+run src/app/pool-finder.ts pool-directory.test.ts fonds-quelle.json
+run src/rwa.ts rwa.test.ts,stock-market.test.ts fonds-liste.json
 echo "Ende"

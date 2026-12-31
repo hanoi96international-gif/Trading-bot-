@@ -7,7 +7,7 @@ import { DexPages } from '../src/app/dex-pages.ts';
 import { FablesPools } from '../src/app/fables-pools.ts';
 import { PoolFinder, type PoolFinderState } from '../src/app/pool-finder.ts';
 import type { PoolListing } from '../src/app/pool-listing.ts';
-import { RwaMarket } from '../src/app/rwa-market.ts';
+import { CatalogPools } from '../src/app/catalog-pools.ts';
 import { DEFAULT_CONTRACTS, defaultSettings, knownChainIds, rpcFallbacksOf, rpcUrlOf } from '../src/app/settings.ts';
 import { WalletHome, pastNodes } from '../src/app/wallet-home.ts';
 import { knownWeth } from '../src/prices.ts';
@@ -59,7 +59,7 @@ export async function finderList(longestMs = 200_000, listing?: PoolListing): Pr
     return hook && hook.totalPips <= MAX_HOOK_SWAP_COST_PIPS ? { ...key, hook } : key;
   };
   const quiet = () => undefined;
-  const rwa = new RwaMarket(platform, quiet, undefined, undefined, undefined, v4Pool, listing);
+  const catalog = new CatalogPools(platform, undefined, undefined, v4Pool, listing);
   const pages = new DexPages(platform, v4Pool);
   const fables = new FablesPools(
     platform,
@@ -68,7 +68,7 @@ export async function finderList(longestMs = 200_000, listing?: PoolListing): Pr
     knownWeth(FABLES_CHAIN_ID),
   );
   const chain = new ChainPools(() => gaugeTargets(settings, contracts), providerOf, usdOf, pastNodes(settings, post));
-  const finder = new PoolFinder(platform, quiet, rwa, chain, v4Pool, pages, fables, undefined, listing);
+  const finder = new PoolFinder(platform, quiet, catalog, chain, v4Pool, pages, fables, undefined, listing);
   await finder.refresh();
   // the pages of the DEXes DefiLlama does not list come later
   let count = -1;

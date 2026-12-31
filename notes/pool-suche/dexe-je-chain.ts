@@ -2,15 +2,14 @@
 // Usage: LAUT=1 … dexe-je-chain.ts [chainId …]; about three minutes for each chain (30 requests a minute).
 import { CHAINS } from '../../src/chains.ts';
 import { DEX_IDS, dexContracts } from '../../src/dexes.ts';
-import { GECKO_NETWORKS } from '../../src/pool-sources.ts';
+import { geckoNetwork } from '../../src/gecko-networks.ts';
 const api = 'https://api.geckoterminal.com/api/v2';
 let next = 0;
 const get = async (path: string): Promise<any> => { for (let t = 0; t < 6; t++) { const wait = next - Date.now(); next = Math.max(next, Date.now()) + 2300; if (wait > 0) await new Promise((r) => setTimeout(r, wait)); const r = await fetch(api + path).catch(() => undefined); if (r?.status === 200) return r.json(); if (r?.status === 404) return undefined; next = Date.now() + 12_000; } return undefined; };
-const netOf = new Map(Object.entries(GECKO_NETWORKS).map(([net, id]) => [id, net]));
 const only = process.argv.slice(2);
 for (const { id, name } of CHAINS) {
   if (only.length && !only.includes(id)) continue;
-  const net = netOf.get(id);
+  const net = geckoNetwork(id);
   if (!net) { console.log(name, 'kein Netz'); continue; }
   const dexes = [...((await get(`/networks/${net}/dexes`))?.data ?? []), ...((await get(`/networks/${net}/dexes?page=2`))?.data ?? [])].map((d: any) => String(d.id));
   const mine = DEX_IDS.filter((dex) => dexContracts(dex, id));

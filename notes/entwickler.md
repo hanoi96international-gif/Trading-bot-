@@ -731,7 +731,7 @@ Positionen): keine „returns delta“-Rechte beim Ein- und Auszahlen; `hookLeav
 liest den Teil der Positionen (`HookFee`: `lpPips`, `hookPips`, `totalPips`); `quote` wirft über `MAX_HOOK_SWAP_COST_PIPS` (3 %) einen
 `HookCostError`. Liste: `NODE_USE_ENV_PROXY=1 npx tsx scripts/hook-pools.ts <cache-ordner> [seiten]` schreibt
 `src/hook-pool-data.ts` aus den Seiten von GeckoTerminal und den Verträgen (ab 10.000 $, nur Pools, deren Einzahler etwas bekommen).
-Die Zahlen bringt DexScreener über `RwaMarket`, das die Hooks danach neu fragt (`withHookNow`: eine Gebühr kann sich stündlich ändern).
+Die Zahlen bringt das Verzeichnis, ohne es DexScreener über `CatalogPools` (`catalog-pools.ts`), das die Hooks danach neu fragt (`withHookNow`: eine Gebühr kann sich stündlich ändern).
 Anzeige: `src/app/hook-fee-ui.ts` (Kasten und Streifen, auch für Transfergebühren). Tests: `test/uniswap-v4.test.ts`,
 `test/pool-sources.test.ts`, App-Test (gAIX) und `npm run e2e:hook-fork` (Kopie der Robinhood Chain, Port 8558: Rebalance in gAIX/USDG mit
 dem echten Hook; nähme der Hook 5 % mehr, tauscht der Bot dort nicht); das Anlegen prüft `npm run fork:anlegen` mit `FORK_CHAIN=4663`. Zählung vom 23.12.2026: `notes/hooks/README.md`.
@@ -970,28 +970,28 @@ Trader. Tests: `test/zap.test.ts`, e2e-Szenario P in `e2e/lokaler-test.ts` (Aero
 `e2e/uniswap-test.ts` (auch PancakeSwap und SushiSwap) und V7 in `e2e/uniswap-v4-test.ts`.
 
 ETF-Reiter (ab 1.16.0): `src/rwa.ts` (Typen, Gruppen, Emittenten, Suche und Sortierung, Zuordnung über die Adresse
-`rwaTokenAt`, Abfragen bei GeckoTerminal `rwaLiveUrls`/`parseRwaLive`), `src/rwa-data.ts` (Katalog `RWA_TOKENS` und
+`rwaTokenAt`), `src/rwa-data.ts` (Katalog `RWA_TOKENS` und
 seit 1.20.0 `RWA_POOLS`, erzeugt mit `NODE_USE_ENV_PROXY=1 npx tsx scripts/rwa-katalog.mjs <cache-ordner>` aus
 CoinGecko (Kategorien und die ganze Liste), der Fabrik von Robinhood, DexScreener (Liquidität, alle Paare je Token,
 Solana), den von Hand eingetragenen Token in `scripts/weitere-token.mjs` und den Verträgen: `scripts/rwa-pools.ts` prüft jeden Pool gegen die Factory der DEXe der App bzw. über
 `poolKeys` des V4-PositionManagers und `hookLeavesLiquidityAlone`, dazu misst es mit `hookFee`, was ein Hook nimmt (`RwaPool.hook`); die Körbe der Index-Token liest
 `scripts/rwa-koerbe.mjs` (`totalAssets()` der Reserve-Folios, `getComponents()` der Sets von Index Coop; allein: `NODE_USE_ENV_PROXY=1 npx tsx scripts/rwa-koerbe.mjs`, eine Minute) und nimmt sie nur, wenn die Teile
 zusammen so viel wert sind, wie der Token kostet. CoinGecko braucht Pausen und drosselt stark, ein Lauf ohne Cache dauerte
-am 17.12.2026 gut eine Stunde), `src/app/rwa-market.ts` (Live-Daten: erst DexScreener für `RWA_POOLS`
-(`dexscreenerPools`, `dexscreenerPoolUrls`, `parseDexscreenerPools` in `src/pool-sources.ts`, Quelle `dexscreener`,
-APR aus Volumen × Gebühr / TVL; Aero und up. kommen mit ihren Rewards aus der Quelle „Chain“), dann GeckoTerminal,
-gedrosselt, 1 h gespeichert; seine Pools gehen über `topPools()` in den Pool-Finder) und `src/app/rwa-ui.ts`
+am 17.12.2026 gut eine Stunde), `src/app/catalog-pools.ts` (die Pools aus `RWA_POOLS`, `HOOK_POOLS` und `RWA_SOLANA_POOLS`
+mit den Zahlen von DexScreener, solange das eigene Verzeichnis fehlt; `dexscreenerPools`, `dexscreenerPoolUrls`,
+`parseDexscreenerPools` in `src/pool-sources.ts`, APR aus Volumen × Gebühr / TVL; Aero und up. kommen mit ihren Rewards aus
+der Quelle „Chain“), `src/app/stock-market.ts` (Kurse, siehe nächster Absatz) und `src/app/rwa-ui.ts`
 (`EtfView`; die Pools mit Ertrag kommen über `PoolFinder.poolsWith` und `earningPools` in `src/pools.ts`; „Pools nach APR“ aus
 `src/etf-pools.ts`). Ab 1.66.3 dazu `RWA_SOLANA_POOLS` (`scripts/solana-pools.ts`: Pools der Token auf Orca, Raydium und Meteora,
 `transferBps` = Transfergebühr je Seite) und `HOOK_POOLS` (`src/hook-pool-data.ts`, unten). Tests: `test/etf-pools.test.ts`,
-`test/rwa.test.ts` mit echten Antworten von GeckoTerminal (`test/fixtures/gecko-rwa-tokens.json`) und DexScreener
-(`test/fixtures/dexscreener-pairs.json`).
+`test/rwa.test.ts` und `test/catalog-pools.test.ts` mit echten Antworten von DexScreener (`test/fixtures/dexscreener-pairs.json`).
 
 Aktien im selben Reiter (ab 1.66.0): `src/stock-tokens.ts` (`stockTokens`: ein Eintrag je Emittent und Firma, aus der
 Token-Liste und `src/solana-list-data.ts`; `stockTokenAt`, `solanaStock`, `stockName`), `src/app/stock-market.ts`
-(`StockMarket`: Live-Daten von DexScreener, Jupiter und für X Layer GeckoTerminal, einmal am Tag die Frage nach ersten Pools der
-Fonds ohne Pool (`askQuiet`) und die Suche nach neuen Token
-von Coinbase), `src/screener.ts` (welcher Pool zählt: `poolSide`, `bestPools`; `tokens/v1` nennt je Token nur einen Pool,
+(`StockMarket`: Kurse von allem, was der Reiter zeigt, von DexScreener, Jupiter und für X Layer GeckoTerminal, die mit dem meisten
+Geld zuerst; was nicht antwortet, fragt sie nach einer Minute allein noch einmal. Das Geld in allen Pools zusammen kommt aus dem
+eigenen Verzeichnis: `PoolListing.counted`, `withCounted` in `src/rwa.ts`. Einmal am Tag sucht sie neue Token von Coinbase und, solange
+das Verzeichnis fehlt, erste Pools der Fonds ohne Pool (`askQuiet`)), `src/screener.ts` (welcher Pool zählt: `poolSide`, `bestPools`; `tokens/v1` nennt je Token nur einen Pool,
 oft nicht den besten: zweifelhafte und solche mit weniger als der Hälfte der bekannten Liquidität fragt die App mit
 `token-pairs/v1` einzeln nach; `withReserves` liest auf Base, was die Pools wirklich halten; `appDex` und
 `DIRECT_ONLY_CHAINS`: wo die App selbst tauscht) und `src/coinbase-tokens.ts` (Adresse aus Coinbases Vertrag und der

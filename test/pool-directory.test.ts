@@ -6,7 +6,7 @@ import { RWA_SOLANA } from '../src/rwa.ts';
 import { PoolListing } from '../src/app/pool-listing.ts';
 import { reasonText } from '../src/app/refusal-text.ts';
 import { PoolFinder } from '../src/app/pool-finder.ts';
-import { RwaMarket } from '../src/app/rwa-market.ts';
+import { CatalogPools } from '../src/app/catalog-pools.ts';
 import type { AppPlatform } from '../src/app/device.ts';
 import { type FinderPool, rankPools } from '../src/pools.ts';
 import { mergedPools } from '../src/market-price.ts';
@@ -242,8 +242,7 @@ test('listing: its pools join the finder at once, DexScreener is not asked pool 
   const file = packDirectory({ at: now - 3_600_000, pools: [pool(), pool({ ...keyOfListed(), tokens: [USDG, WQQQX], symbols: ['USDG', 'wQQQx'] })], others: [], onSolana: [], solana: [], tokens: [] });
   const { platform, calls } = platformOf((url) => (url.endsWith('/pools.json') ? answer(file) : answer('', 503)));
   const listing = new PoolListing(platform);
-  const rwa = new RwaMarket(platform, () => undefined, 0, undefined, [], undefined, listing);
-  const finder = new PoolFinder(platform, () => undefined, rwa, undefined, undefined, undefined, undefined, 60_000, listing);
+  const finder = new PoolFinder(platform, () => undefined, new CatalogPools(platform, undefined, [], undefined, listing), undefined, undefined, undefined, undefined, 60_000, listing);
   await finder.refresh();
   assert.deepEqual(finder.state().pools.map((entry) => entry.pair).sort(), ['USDG/wQQQx', 'USDG/wSPYx']);
   assert.deepEqual(finder.state().sources.find((source) => source.source === 'dexscreener'), { source: 'dexscreener', count: 2 });
@@ -271,8 +270,7 @@ test('listing: the pools on Solana come with their numbers, nobody else is asked
     const { platform, calls } = platformOf((url) => (url.endsWith('/pools.json') ? answer(packed) : answer('', 503)));
     const withYields = { ...platform, yieldPools: async () => answer(yields) } as unknown as AppPlatform;
     const listing = new PoolListing(withYields);
-    const rwa = new RwaMarket(withYields, () => undefined, 0, [], undefined, undefined, listing);
-    const finder = new PoolFinder(withYields, () => undefined, rwa, undefined, undefined, undefined, undefined, 60_000, listing);
+    const finder = new PoolFinder(withYields, () => undefined, new CatalogPools(withYields, [], undefined, undefined, listing), undefined, undefined, undefined, undefined, 60_000, listing);
     await finder.refresh();
     return { listing, calls, pools: finder.state().pools };
   };
@@ -299,7 +297,7 @@ test('listing: the pools on Solana come with their numbers, nobody else is asked
   const turning = { ...platform, yieldPools: async () => (llamaUp ? answer(yields) : answer('', 503)) } as unknown as AppPlatform;
   const started = async () => {
     const listing = new PoolListing(turning);
-    const finder = new PoolFinder(turning, () => undefined, new RwaMarket(turning, () => undefined, 0, [], undefined, undefined, listing), undefined, undefined, undefined, undefined, 0, listing);
+    const finder = new PoolFinder(turning, () => undefined, new CatalogPools(turning, [], undefined, undefined, listing), undefined, undefined, undefined, undefined, 0, listing);
     await finder.refresh();
     return finder.state().pools.map(({ id }) => id).sort();
   };
@@ -365,8 +363,7 @@ test('listing: an old directory still names the pools, their numbers come from D
   const pair = { pairAddress: POOL, baseToken: { address: WSPYX, symbol: 'wSPYx' }, quoteToken: { address: USDG, symbol: 'USDG' }, liquidity: { usd: 50_000 }, volume: { h24: 100_000 } };
   const { platform, calls } = platformOf((url) => (url.endsWith('/pools.json') ? answer(file) : url.includes('/pairs/ink/') ? answer({ pairs: [pair] }) : answer('', 503)));
   const listing = new PoolListing(platform);
-  const rwa = new RwaMarket(platform, () => undefined, 0, [], [], undefined, listing);
-  const finder = new PoolFinder(platform, () => undefined, rwa, undefined, undefined, undefined, undefined, 60_000, listing);
+  const finder = new PoolFinder(platform, () => undefined, new CatalogPools(platform, [], [], undefined, listing), undefined, undefined, undefined, undefined, 60_000, listing);
   await finder.refresh();
   for (let turn = 0; turn < 50 && !finder.state().pools.length; turn++) await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(calls.filter((url) => url.includes('/pairs/ink/')).length, 1);
@@ -404,6 +401,87 @@ test('listing: an older copy than the last one does not replace it', async () =>
   at -= 7_200_000;
   await listing.refresh(0);
   assert.equal(listing.at, first);
+});
+
+test('listing: what lies in all pools of a fund together, without those in which a swap costs too much; nothing of an old directory', async () => {
+  const [v2, dear] = [`0x${'ab'.repeat(20)}`, `0x${'cd'.repeat(32)}`];
+  const unmanaged = (address: string, reason: OtherPool['reason'], tvlUsd: number, tokens = pool().tokens): OtherPool => ({ chainId: '57073', address, venue: 'Uniswap V2', tokens, symbols: pool().symbols, tvlUsd, volumeUsd1d: 12, reason });
+  let at = Date.now() - 3_600_000;
+  const { platform } = platformOf(() =>
+    answer(
+      packDirectory({
+        at,
+        pools: [pool(), pool({ ...keyOfListed(), tokens: [WSPYX, WQQQX], symbols: ['wSPYx', 'wQQQx'], tvlUsd: 90_000, volumeUsd1d: 5_000 }), pool({ chainId: '196', address: `0x${'9'.repeat(40)}`, tvlUsd: 700 })],
+        others: [
+          unmanaged(v2, 'V2', 9_000),
+          ...(['Hook zu teuer', 'Gebühr zu hoch', 'Hook nicht messbar', 'Schlüssel unbekannt'] as const).map((reason, index) => unmanaged(dear.slice(0, -1) + index, reason, 400_000)),
+          // the bot stays away from it, but one swaps there like anywhere else
+          unmanaged(dear, 'Hook redet mit', 20_000, [USDG, WQQQX]),
+        ],
+        onSolana: [],
+        solana: [],
+        tokens: [],
+      }),
+    ),
+  );
+  const listing = new PoolListing(platform);
+  assert.equal(listing.counted().size, 0);
+  await listing.refresh();
+  const sums = [...listing.counted()].map(([key, { liquidityUsd, volumeUsd, pool: largest }]) => [key, liquidityUsd, volumeUsd, largest?.pair] as const);
+  assert.deepEqual(sums.sort((a, b) => b[1] - a[1]), [
+    [`57073:${WSPYX}`, 159_000, 205_012, 'wSPYx/wQQQx'],
+    [`57073:${WQQQX}`, 110_000, 5_012, 'wSPYx/wQQQx'],
+    [`196:${WSPYX}`, 700, 200_000, 'USDG/wSPYx'],
+  ], 'der Dollar ist kein Fonds');
+  assert.equal(listing.counted(), listing.counted());
+  at = Date.now() - 30 * 3_600_000;
+  const old = new PoolListing(platform);
+  await old.refresh();
+  assert.deepEqual([old.pools().length, old.counted().size], [3, 0]);
+});
+
+test('listing: while a page shows it, it is read again after an hour, and a minute after a failure', async () => {
+  let now = Date.now();
+  let down = true;
+  let older = 0;
+  const { platform, calls } = platformOf(() => (down ? answer('', 503) : answer(packDirectory({ at: now - older, pools: [pool()], others: [], onSolana: [], solana: [], tokens: [] }))));
+  const listing = new PoolListing(platform, () => now);
+  /** How often it was read by then, looked after twice that much later. */
+  const after = async (ms: number) => {
+    now += ms;
+    for (let turn = 0; turn < 2; turn++) {
+      listing.keepFresh();
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    return calls.length;
+  };
+  assert.deepEqual([await after(0), await after(59_000), await after(1_000)], [1, 1, 2]);
+  down = false;
+  assert.deepEqual([await after(59_000), listing.pools().length, await after(1_000), listing.pools().length], [2, 0, 3, 1]);
+  assert.deepEqual([await after(59 * 60_000), await after(60_000)], [3, 4]);
+  // an older copy of GitHub's counts as read too
+  const { at } = listing;
+  older = 5 * 3_600_000;
+  assert.deepEqual([await after(60 * 60_000), await after(60_000), listing.at], [5, 5, at]);
+  // an app too old for requests
+  new PoolListing({ storage: platform.storage } as unknown as AppPlatform).keepFresh();
+});
+
+test('finder: a directory that comes late takes the error off its line, and its pools are counted', async () => {
+  let now = Date.now();
+  let down = true;
+  const { platform } = platformOf((url) => (url.endsWith('/pools.json') && !down ? answer(packDirectory({ at: now, pools: [pool()], others: [], onSolana: [], solana: [], tokens: [] })) : answer('', 503)));
+  const listing = new PoolListing(platform, () => now);
+  const finder = new PoolFinder(platform, () => undefined, undefined, undefined, undefined, undefined, undefined, 60_000, listing);
+  await finder.refresh();
+  const line = () => finder.state().sources.find(({ source }) => source === 'dexscreener');
+  assert.deepEqual(line(), { source: 'dexscreener', error: 'HTTP 503' });
+  down = false;
+  now += 60_000;
+  listing.keepFresh();
+  await listing.refresh(Infinity);
+  assert.deepEqual(line(), { source: 'dexscreener', count: 1 });
+  assert.deepEqual(finder.state().sources.find(({ source }) => source === 'kyberswap'), { source: 'kyberswap', error: 'HTTP 503' }, 'die übrigen wie zuvor');
 });
 
 test('directory: a pool the bot cannot manage is found by the search like the others, with its reason', () => {

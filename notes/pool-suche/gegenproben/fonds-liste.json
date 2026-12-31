@@ -1,0 +1,17 @@
+[
+ [
+  "der Kurs geht mit den Summen verloren",
+  "priceUsd === undefined ? sums : { ...sums, priceUsd }",
+  "sums"
+ ],
+ [
+  "die Summen ändern das Gelesene",
+  "const out = new Map(live);",
+  "const out = live as Map<string, RwaLive>;"
+ ],
+ [
+  "ohne Verzeichnis jedes Mal neue Daten",
+  "  if (!counted.size) return live;\n",
+  ""
+ ]
+]

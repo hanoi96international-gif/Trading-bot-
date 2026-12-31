@@ -1,0 +1,52 @@
+[
+ [
+  "trotz Verzeichnis gefragt (EVM)",
+  "    if (this.listing?.fresh()) return [];\n",
+  ""
+ ],
+ [
+  "trotz Verzeichnis gefragt (Solana)",
+  "    if (this.listing?.freshOnSolana()) return [];\n",
+  ""
+ ],
+ [
+  "Pools des Verzeichnisses vergessen",
+  "[...(this.listing?.pools() ?? []), ...this.catalog]",
+  "[...this.catalog]"
+ ],
+ [
+  "ein Fehlschlag kostet seine Pools",
+  "      for (const pool of this.read) if (pool.address && !read.has(pool.id) && failed.some((url) => url.includes(pool.address!))) read.set(pool.id, pool);\n",
+  ""
+ ],
+ [
+  "nach einem Fehlschlag erst in einer Stunde wieder",
+  "this.askedBefore = failed.length ? undefined : askedFor;",
+  "this.askedBefore = askedFor;"
+ ],
+ [
+  "ohne Antwort alles weg",
+  "      if (calls.length && failed.length === calls.length) return;\n",
+  "      if (calls.length && failed.length === calls.length) this.read = [];\n"
+ ],
+ [
+  "mehr Pools nach einem Update: erst in einer Stunde",
+  " && this.askedBefore === askedFor) return Promise.resolve();",
+  ") return Promise.resolve();"
+ ],
+ [
+  "zu viele Anfragen: nicht noch einmal",
+  "response.status === 429 && attempt === 0",
+  "response.status === 429 && attempt === 9"
+ ],
+ [
+  "was der Hook heute nimmt, nicht gefragt",
+  "      if (await this.hooksNow(read)) this.take(read);\n",
+  ""
+ ],
+ [
+  "ohne Antwort des Hooks fällt der Pool heraus",
+  "          if (!info) continue;\n",
+  "          if (!info) { pools.delete(pool.id); changed = true; continue; }\n"
+ ]
+]

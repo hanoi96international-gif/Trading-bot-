@@ -1,10 +1,10 @@
 // The price of a token over time, for its page: Hyperliquid's candles for the big coins (one request, no limit in the
 // way), else the token's largest pool at GeckoTerminal. A token that only calls itself like a big coin gets its own pool.
+import { geckoNetwork } from '../gecko-networks.ts';
 import { listedToken } from '../token-list.ts';
 import {
   type Candle,
   type Timeframe,
-  geckoNetwork,
   geckoOhlcvUrl,
   geckoTokenPoolsUrl,
   hyperliquidCandleRequest,

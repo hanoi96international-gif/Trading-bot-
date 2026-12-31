@@ -2,7 +2,7 @@
 // withdrawals, a swap costs at most MAX_HOOK_SWAP_COST_PIPS), on every chain the app has Uniswap V4 on. The lists the
 // pool finder reads leave such pools out (KyberSwap) or name neither their address nor their hook (DefiLlama). The
 // candidates are GeckoTerminal's pools by volume and by number of trades; key, hook and what a swap costs come from the
-// chain (scripts/rwa-pools.ts). In the app DexScreener brings the live numbers (src/app/rwa-market.ts).
+// chain (scripts/rwa-pools.ts). In the app DexScreener brings the live numbers (src/app/catalog-pools.ts).
 // NODE_USE_ENV_PROXY=1 npx tsx scripts/hook-pools.ts <cache folder> [pages, up to 10]
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { type CheckedPool, checkPools } from './rwa-pools.ts';
