@@ -74,6 +74,9 @@ export function currencyAt(chainId: string | undefined, address: string | undefi
   return address.startsWith('0x') ? table.get(`${chainId}:${address.toLowerCase()}`) : table.get(`solana:${address}`);
 }
 
+/** The coins of other currencies than the dollar on a chain. */
+export const currencyCoins = (chainId: string): string[] => Object.values(CURRENCY_TOKENS).flatMap((chains) => chains[chainId] ?? []);
+
 /** Was meant to be a dollar and is worth much less (USDX, MIM), as the lists of the app were made. */
 export const isBrokenDollar = (chainId: string | undefined, address: string | undefined): boolean => Boolean(chainId && address && BROKEN_DOLLARS[chainId]?.includes(address.toLowerCase()));
 

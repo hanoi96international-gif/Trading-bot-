@@ -459,6 +459,11 @@ const GECKO_DEXES: Record<string, { dex: DexId; project: string }> = {
   quickswap_v3: { dex: 'quickswap-v3', project: 'quickswap-v3' },
   'uniswap-v3-robinhood': { dex: 'uniswap-v3', project: 'uniswap-v3' },
   'uniswap-v3-unichain': { dex: 'uniswap-v3', project: 'uniswap-v3' },
+  'uniswap-v3-x-layer': { dex: 'uniswap-v3', project: 'uniswap-v3' },
+  'uniswap-v3-arc': { dex: 'uniswap-v3', project: 'uniswap-v3' },
+  // (Uniswap V3 on Ink was deployed by Reservoir)
+  'reservoir-v3-ink': { dex: 'uniswap-v3', project: 'uniswap-v3' },
+  'hyperswap-v3': { dex: 'hyperswap-v3', project: 'hyperswap-v3' },
   'pancakeswap-v3-robinhood': { dex: 'pancake-v3', project: 'pancakeswap-amm-v3' },
   'ramses-v3-robinhood': { dex: 'ramses-v3', project: 'ramses-v3' },
   communityv3: { dex: 'community-v3', project: 'communityv3' },
@@ -1031,10 +1036,17 @@ export function newOnSolana(llama: readonly FinderPool[], pools: readonly Finder
 
 // ------------------------------------------------------------------ merge
 
+/** The keys of the sources' entries: these stay the same while the list is put together again with every source that answers. */
+const pairKeys = new WeakMap<FinderPool, string>();
 /** What tells pools apart: chain, DEX and the tokens (any order). */
 function pairKey(pool: FinderPool): string | undefined {
   if (!pool.chainId || !pool.bot || pool.tokens?.length !== 2) return undefined;
-  return `${pool.chainId}|${pool.bot}|${pool.tokens.map((token) => token.toLowerCase()).sort().join('|')}`;
+  let key = pairKeys.get(pool);
+  if (key === undefined) {
+    const [a, b] = [pool.tokens[0]!.toLowerCase(), pool.tokens[1]!.toLowerCase()];
+    pairKeys.set(pool, (key = `${pool.chainId}|${pool.bot}|${a < b ? a : b}|${a < b ? b : a}`));
+  }
+  return key;
 }
 
 /**
@@ -1211,8 +1223,11 @@ export function mergePools(llama: readonly FinderPool[], others: readonly Finder
     if (!depositable(pool)) continue;
     const copy: FinderPool = { ...pool, sources: pool.sources ?? ['defillama'] };
     result.push(copy);
-    const key = pairKey(copy);
-    if (key) byPair.set(key, [...(byPair.get(key) ?? []), copy]);
+    const key = pairKey(pool);
+    if (!key) continue;
+    const same = byPair.get(key);
+    if (same) same.push(copy);
+    else byPair.set(key, [copy]);
   }
   for (const list of others) {
     const onSolana = list.filter((pool) => pool.solana && depositable(pool));

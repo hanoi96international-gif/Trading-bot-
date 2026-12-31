@@ -1,0 +1,5 @@
+[
+["neben dem Kurs nicht gesucht", "(left > 0n || seen < beside)", "left > 0n"],
+["ohne Liquidität nie gezählt", "if (!root || (!liquidity && !beside)) return undefined;", "if (!root || !liquidity) return undefined;"],
+["ohne Liquidität immer gezählt", "if (!root || (!liquidity && !beside)) return undefined;", "if (!root) return undefined;"]
+]

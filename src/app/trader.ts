@@ -70,6 +70,8 @@ import type { RawCaller } from '../swap-quoter.ts';
 import { listedTokens } from '../token-list.ts';
 import { NoConnectionError } from '../no-connection.ts';
 import { FEE_TIER_DEXES } from '../pool-check.ts';
+import { BESIDE_WORDS, v4Held } from '../pool-factories.ts';
+import { guessV4Key } from '../pool-verify.ts';
 import { isOffMarket, marketGap, offMarketWarning } from '../pool-health.ts';
 import { reasonOf } from '../readable.ts';
 import { OWN_DEXES_CHAINS } from '../screener.ts';
@@ -1511,16 +1513,26 @@ export class Trader {
         .sort((a, b) => b.liquidityUsd - a.liquidityUsd)
         .slice(0, MAX_MARKET_KEYS)
         .map(async (pool): Promise<PoolKey | undefined> => {
-          try {
-            return await v4.poolKey(pool.address);
-          } catch {
-            const parts = await this.options.v4KeyLookup?.(chainId, pool.address).catch(() => undefined);
-            const key = parts && pairKey(pool.tokens[0], pool.tokens[1], parts.fee, parts.tickSpacing, parts.hooks);
-            return key && poolIdOf(key).toLowerCase() === pool.address ? key : undefined;
-          }
+          return v4.poolKey(pool.address).catch(() => this.unlistedKey(chainId, v4, pool.address, pool.tokens));
         }),
     );
     return keys.filter((key): key is PoolKey => key !== undefined);
+  }
+
+  /**
+   * The key of a Uniswap V4 pool its PositionManager does not know (its positions were made by others): one of the usual
+   * ones, else what KyberSwap says, which knows no V4 pools of the younger chains. Its hash proves it either way.
+   */
+  private async unlistedKey(chainId: string, v4: UniswapV4, id: string, [a, b]: readonly [string, string]): Promise<PoolKey | undefined> {
+    // (a list may write the wrapped coin where the pool has the native one)
+    const native = (token: string) => (v4.weth && token.toLowerCase() === v4.weth.toLowerCase() ? ZeroAddress : token);
+    const pairs = [[a, b], [native(a), native(b)]] as const;
+    for (const pair of pairs) {
+      const guessed = guessV4Key(id, pair);
+      if (guessed) return guessed;
+    }
+    const parts = await this.options.v4KeyLookup?.(chainId, id).catch(() => undefined);
+    return parts && pairs.map(([x, y]) => pairKey(x, y, parts.fee, parts.tickSpacing, parts.hooks)).find((key) => poolIdOf(key).toLowerCase() === id);
   }
 
   /** Tokens the largest pools of two tokens trade against, to go through them. */
@@ -1633,7 +1645,7 @@ export class Trader {
       : this.needV4(chainId).then((v4) => {
           return v4.stateView.getLiquidity(found.pool) as Promise<bigint>;
         });
-    // what the pool holds now (Uniswap V4 keeps the tokens of all its pools in one place: not known there)
+    // what the pool holds now (Uniswap V4 keeps the tokens of all its pools in one place: DexScreener tells there, below)
     const holds = (token: string) =>
       isV3Style(dex) ? (new Contract(token, ERC20_ABI, this.wallet.provider(chainId)).balanceOf(found.pool) as Promise<bigint>).catch(() => undefined) : undefined;
     // what the positions get of the swap fee differs from pool to pool; in Uniswap V4 the fee of the key is all theirs
@@ -1654,7 +1666,15 @@ export class Trader {
       feeShare,
       dex === 'fables' ? [] : this.books.growth(chainId, this.wallet.provider(chainId), [{ address: found.pool, style: bookStyle(dex), stateView: contracts.stateView, tickSpacing: found.tickSpacing }]),
     ]);
-    const [usd0, usd1] = await this.poolPrices(chainId, dex, found, token0.address, token1.address);
+    const [[usd0, usd1], beside] = await Promise.all([
+      this.poolPrices(chainId, dex, found, token0.address, token1.address),
+      // DexScreener goes on naming what lay in a Uniswap V4 pool everybody left (31.12.2026: 2.1 million $ in USDC/QUADRA
+      // on Base, whose hook lends its money only while somebody trades): with nothing at the price, its ticks tell
+      dex === 'uniswap-v4' && active === 0n && contracts.stateView
+        ? v4Held(contracts.stateView, this.wallet.provider(chainId), found.pool, found.tickSpacing, { beside: BESIDE_WORDS }).catch(() => undefined)
+        : undefined,
+    ]);
+    const [in0, in1] = beside ? [beside.held0, beside.held1].map((amount) => BigInt(Math.round(amount))) : [held0, held1];
     return {
       tick: found.tick,
       sqrtPriceX96: found.sqrtPriceX96,
@@ -1664,7 +1684,7 @@ export class Trader {
       decimals1: token1.decimals,
       ...(usd0 !== undefined ? { usd0 } : {}),
       ...(usd1 !== undefined ? { usd1 } : {}),
-      ...(held0 !== undefined && held1 !== undefined ? { held0, held1 } : {}),
+      ...(in0 !== undefined && in1 !== undefined ? { held0: in0, held1: in1 } : {}),
       address: found.pool,
       fee: found.fee,
       ...(found.hook ? { hook: found.hook } : {}),
@@ -1887,18 +1907,12 @@ export class Trader {
 
   /**
    * Key of the Uniswap V4 pool a source named by its id: stored in the PositionManager for pools with positions,
-   * else from the pool details of KyberSwap; checked against the id, and only without a hook or with one that has no say
-   * in deposits and withdrawals (hookLeavesLiquidityAlone).
+   * else unlistedKey; checked against the id, and only without a hook or with one that has no say in deposits and
+   * withdrawals (hookLeavesLiquidityAlone).
    */
   private async v4KeyOf(target: PoolTarget, v4: UniswapV4): Promise<PoolKey> {
     const id = target.address!.toLowerCase();
-    let key: PoolKey | undefined;
-    try {
-      key = await v4.poolKey(id);
-    } catch {
-      const parts = await this.options.v4KeyLookup?.(target.chainId, id).catch(() => undefined);
-      if (parts) key = pairKey(target.tokens[0]!, target.tokens[1]!, parts.fee, parts.tickSpacing, parts.hooks);
-    }
+    const key = await v4.poolKey(id).catch(() => this.unlistedKey(target.chainId, v4, id, target.tokens as [string, string]));
     if (!key || poolIdOf(key) !== id) throw new TradeError('Diesen Uniswap-V4-Pool findet die App nicht (sein Schlüssel ist unbekannt).');
     if (!hookLeavesLiquidityAlone(key.hooks)) {
       throw new HookedPoolError(

@@ -115,6 +115,10 @@ test('the chain has the last word on the money in a pool, DexScreener on its tra
   // about the same, nothing in the pool's own contract, no price: as named
   assert.equal(withHeld('57073', named, new Map([[tokens[0], 0.25], [tokens[1], 180]])), named);
   assert.equal(withHeld('57073', named, new Map([[tokens[0], 0], [tokens[1], 0]])), named);
+  // … but where that is all there is of it (the ticks of a pool of Uniswap V4), nothing means that everybody left
+  const left = withHeld('57073', named, new Map([[tokens[0], 0], [tokens[1], 0]]), true);
+  assert.deepEqual([left.tvlUsd, left.knownUsd, left.volumeUsd1d], [0, 0, 300]);
+  assert.equal(withHeld('57073', named, new Map([[tokens[0], 0], [tokens[1], 300]]), true), named, 'nur eine Seite ist leer');
   // a coin nobody knows makes no pool richer than DexScreener says, only poorer
   const strange = `0x${'cd'.repeat(20)}`;
   const odd = { ...named, prices: new Map([[strange, 1], [tokens[1], 1]]) };

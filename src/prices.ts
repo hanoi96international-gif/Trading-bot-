@@ -153,10 +153,12 @@ const ANCHORS: Record<string, { weth: string; stables: string[] }> = {
   '5042': { weth: '0x128cc466b61f542da60c70e3aa11c10e19b84edb', stables: ['0x3600000000000000000000000000000000000000'] },
 };
 
+const wrappedCoins = new Map<string, string | undefined>();
 /** The wrapped gas coin of a chain the app knows (WETH, WBNB …; also where Aero has no pools for prices). */
 export function knownWeth(chainId: string): string | undefined {
-  const known = KNOWN[chainId];
-  return known ? getAddress(known.weth) : undefined;
+  // (asked thousands of times while the finder puts its list together; the checksum is dear)
+  if (!wrappedCoins.has(chainId)) wrappedCoins.set(chainId, KNOWN[chainId] && getAddress(KNOWN[chainId]!.weth));
+  return wrappedCoins.get(chainId);
 }
 
 /** The dollar stablecoins the app knows on a chain (USDC, USDT …; USDG on Robinhood Chain), the largest first. */

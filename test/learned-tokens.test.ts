@@ -4,7 +4,7 @@ import { assetsOf } from '../src/buyable.ts';
 import { coinbaseTokenAddress } from '../src/coinbase-tokens.ts';
 import { CHAINS } from '../src/chains.ts';
 import { listedToken } from '../src/token-list.ts';
-import { fundAddresses, strangers, trustedToken } from '../src/fund-tokens.ts';
+import { fundAddresses, fundNamed, isStranger, strangers, trustedToken } from '../src/fund-tokens.ts';
 import { knownTokens } from '../src/prices.ts';
 import { type LearnedToken, learnTokens, learnedTokens } from '../src/learned-tokens.ts';
 import { packDirectory, readDirectory } from '../src/pool-directory.ts';
@@ -193,4 +193,24 @@ test('ein fremder Token mit bekanntem Namen fällt auf, ein echter nicht (30.12.
   assert.deepEqual(strangers('8453', [WETH_BASE, '0x2150ffa1b3a5c9c9fa6ff6ef1c7b68dd8d67716b'], ['WETH', 'XRP']), [1]);
   assert.deepEqual(strangers('56', ['0xbf5140a22578168fd562dccf235e5d43a02ce9b1', '0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c'], ['UNI', 'WBNB']), []);
   assert.deepEqual(strangers('137', ['0x553d3d295e0f695b9228246232edf400ed3560b5', '0x7ceb23fd6bc0add59e62ac25578270cff1b9f619'], ['PAXG', 'WETH']), []);
+});
+
+test('the name of a stock on its chain is a namesake there, and an ordinary coin where no stock is called so', () => {
+  // (Robinhood Chain, 30.12.2026: "MCD" is McDonald's and Meridian Capital, "MSFT" Microsoft and MemeSoft)
+  const real: [string, string, string][] = [
+    ['MCD', '0x2fdaa4604f10f4ae7f66fa48a174bcd25b1ece20', '0x378a50eac56f45fb74e4ce7f1962dbca33515c14'],
+    ['MSFT', '0xe93237c50d904957cf27e7b1133b510c669c2e74', '0x82c6fe1082dcc6e71e9411cef2846a0a107c34ab'],
+  ];
+  const usdg = knownTokens('4663')[1]!;
+  for (const [symbol, own, other] of real) {
+    assert.deepEqual([fundNamed(symbol), fundNamed(symbol, '4663')], [true, true]);
+    assert.deepEqual([isStranger('4663', own, symbol), isStranger('4663', other, symbol), isStranger('4663', other, symbol.toLowerCase())], [false, true, true]);
+    assert.deepEqual([strangers('4663', [own, usdg], [symbol, 'USDG']), strangers('4663', [other, usdg], [symbol, 'USDG']), strangers('4663', [usdg, other], [symbol, 'USDG'])], [[], [0], [0]]);
+    // both in one pool: the one the app knows keeps its name
+    assert.deepEqual(strangers('4663', [own, other], [symbol, symbol]).length, 1);
+  }
+  // "ON" is a stock on Robinhood Chain and a coin of its own on BNB Chain
+  const on = '0x0e4f6209ed984b21edea43ace6e09559ed051d48';
+  assert.deepEqual([fundNamed('ON', '4663'), fundNamed('ON', '56'), isStranger('56', on, 'ON'), strangers('56', [on, knownTokens('56')[0]!], ['ON', 'WBNB'])], [true, false, false, []]);
+  assert.equal(isStranger('4663', on, 'ON'), true);
 });

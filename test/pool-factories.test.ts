@@ -3,8 +3,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AbiCoder, Interface, type Provider, makeError } from 'ethers';
 import { PoolLookup } from '../src/app/pool-lookup.ts';
+import { CHAINS } from '../src/chains.ts';
+import { currencyCoins } from '../src/currencies.ts';
+import { CURRENCY_TOKENS } from '../src/currency-data.ts';
+import { trustedToken } from '../src/fund-tokens.ts';
 import { amountsForLiquidity } from '../src/math.ts';
-import { PoolPurse, factoryPools, geckoPoolsPath, everyToken, partnersOn, readGeckoPools, v4Held, v4Numbers } from '../src/pool-factories.ts';
+import { BESIDE_WORDS, PoolPurse, factoryPools, geckoDexPath, geckoPoolsPath, everyToken, partnersOn, readGeckoPools, v4Held, v4Numbers } from '../src/pool-factories.ts';
 import type { PoolVerifier, Verdict } from '../src/pool-verify.ts';
 import type { FinderPool } from '../src/pools.ts';
 import { keysForPair, poolIdOf } from '../src/uniswap-v4.ts';
@@ -89,6 +93,13 @@ test('every token the app knows on a chain: main coins, list and funds, each onc
   assert.equal(new Set(all).size, all.length);
   for (const token of [WSPYX, ...partnersOn(MANTLE)]) assert.ok(all.includes(token), token);
   assert.deepEqual(everyToken('31337'), []);
+  // (147 of the 253 coins of the currencies were missing: their money counted as nothing when the lists of the DEXes were read)
+  for (const { id } of CHAINS) {
+    const known = everyToken(id);
+    assert.deepEqual(known.filter((token) => !trustedToken(id, token)), [], `${id}: nur Token, die die App als echt kennt`);
+    assert.deepEqual(currencyCoins(id).filter((token) => !known.includes(token)), [], `${id}: alle Währungen`);
+  }
+  assert.ok(everyToken('8453').includes(CURRENCY_TOKENS.CHF!['8453']![0]!));
 });
 
 test('the factories name the pools of a pair, Uniswap V4 those with liquidity', async () => {
@@ -132,6 +143,7 @@ const GECKO = {
 test('GeckoTerminal tells what was traded in a quiet pool', () => {
   assert.equal(geckoPoolsPath(MANTLE, [POOL, EMPTY]), `/networks/mantle/pools/multi/${POOL},${EMPTY}`);
   assert.equal(geckoPoolsPath('12345', [POOL]), undefined);
+  assert.equal(geckoDexPath('137', 'uniswap-v4-polygon', 3), '/networks/polygon_pos/dexes/uniswap-v4-polygon/pools?page=3&sort=h24_volume_usd_desc');
   const read = readGeckoPools(MANTLE, GECKO);
   assert.equal(read.size, 1);
   const { symbols, createdAt, ...numbers } = read.get(POOL)!;
@@ -248,7 +260,16 @@ test('Uniswap V4: what lies in a pool comes from its ticks, for its pools share 
   assert.ok(Math.abs(numbers.tvlUsd / usd - 1) < 1e-6, `${numbers.tvlUsd} statt ${usd}`);
   assert.deepEqual([numbers.volumeUsd1d, numbers.symbols.get(USDC), numbers.symbols.get(NATIVE)], [0, 'USDC', 'MNT'], 'die Münze der Chain hat keinen Vertrag');
   // money beside the price earns nothing; a pool that cannot hold much is not read any further
-  assert.equal(await v4Held(VIEW, poolOf([[-196_200, -196_100, 10n ** 15n]]), ID, spacing), undefined);
+  const above: [number, number, bigint] = [-196_200, -196_100, 10n ** 15n];
+  assert.equal(await v4Held(VIEW, poolOf([above]), ID, spacing), undefined);
+  // the card of a pool asks for that money as well, to tell one everybody left from one with money at another price
+  const beside = (positions: Parameters<typeof poolOf>[0]) => v4Held(VIEW, poolOf(positions), ID, spacing, { beside: BESIDE_WORDS });
+  const [low, high] = [1.0001 ** (above[0] / 2), 1.0001 ** (above[1] / 2)];
+  const apart = (await beside([above, [-202_000, -200_000, 10n ** 14n]]))!;
+  assert.ok(Math.abs(apart.held0 / amountsForLiquidity(Number(above[2]), root, low, high).amount0 - 1) < 1e-6 && Math.abs(apart.held1 / amountsForLiquidity(1e14, root, 1.0001 ** -101_000, 1.0001 ** -100_000).amount1 - 1) < 1e-6);
+  const nothing = (await beside([]))!;
+  assert.deepEqual([nothing.held0, nothing.held1], [0, 0]);
+  assert.deepEqual(await beside(POSITIONS), held, 'mit Geld am Kurs dieselbe Zählung');
   read.calls = 0;
   assert.equal(await purse(poolOf([[-196_300, -196_200, 10n ** 9n]])).lookV4(VIEW, ID, [USDC, NATIVE], spacing), undefined);
   assert.ok(read.calls <= 4, `${read.calls} Fragen`);

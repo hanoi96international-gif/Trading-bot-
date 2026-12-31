@@ -12,6 +12,7 @@
 // V9: the pool's books of the last day (finder, "APR je Range") against what a position earned
 // V10: the ways of a swap in pools whose hook takes a share, refuses the quoter or lets nobody swap, and tokens that keep a
 //      part of a transfer or cannot be sold: what the trial at the chain says is what the swap brings, to the last digit
+// V11: what the finder's card says lies in a pool nobody is in, and in one with money beside the price only
 // Preparation: e2e/vorbereiten.sh, then: npm run e2e:uniswap-v4
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -977,6 +978,40 @@ console.log('\n=== V10: Wege zum Auswählen: Hooks, die nehmen, schweigen oder a
   await assertNoStandingAllowances(user.address, [usdcAddress, hookedAddress, taxedAddress]);
   await assertSignedPermits(user.address, v10Start);
   ok('V10: Token mit 5 % Steuer gekauft und verkauft (erst eingezahlt, dann getauscht), beides mit dem Betrag, der ankam; ein Token, den niemand verkaufen kann, wird vor dem Kauf genannt und nie von selbst genommen, außer ein anderer Pool nimmt ihn zurück');
+}
+
+// ================================================================== V11: a pool everybody left
+console.log('\n=== V11: was in einem Pool liegt, in dem am Kurs niemand ist ===');
+{
+  const quietToken = await deploy(deployer, 'Mocks', ['Quiet Token', 'QUIET', 18], {}, 'TestToken');
+  const address = getAddress(await quietToken.getAddress());
+  const reader = appTrader(new Wallet(KEYS[6]!, provider));
+  for (const [fee, spacing] of [[3000, 60], [100, 1]] as const) {
+    const key = pairKey(usdcAddress, address, fee, spacing);
+    const usdcIs0 = getAddress(key.currency0) === usdcAddress;
+    await (await poolManager.connect(deployer).getFunction('initialize')(keyTuple(key), sqrtPriceFor(usdcIs0 ? 10 ** (18 - 6) / 80 : 80 * 10 ** (6 - 18)))).wait();
+    await (await quietToken.mint(lp.address, eth('100000000'))).wait();
+    const look = () => reader.poolDepth({ chainId: '8453', dex: 'uniswap-v4', tokens: [key.currency0, key.currency1], fee, tickSpacing: spacing, address: poolIdOf(key) } as Parameters<Trader['poolDepth']>[0]);
+    const empty = await look();
+    assert.deepEqual([empty.liquidity, empty.held0, empty.held1], [0n, 0n, 0n], 'niemand darin');
+    // money above and below the price, none at it: one token in each
+    const centre = Math.round((await tick(key)) / spacing) * spacing;
+    const lies = async () => [await balanceOf(key.currency0, pmAddress), await balanceOf(key.currency1, pmAddress)] as const;
+    const before = await lies();
+    const [dollars, tokens] = [usdc('5000'), eth('70')];
+    const [above, below] = usdcIs0 ? [dollars, tokens] : [tokens, dollars];
+    await mintPosition(lp, key, centre + 100 * spacing, centre + 900 * spacing, above, 0n);
+    await mintPosition(lp, key, centre - 700 * spacing, centre - 50 * spacing, 0n, below);
+    const [paid0, paid1] = (await lies()).map((now, at) => now - before[at]!) as [bigint, bigint];
+    const beside = await look();
+    assert.equal(beside.liquidity, 0n);
+    for (const [said, paid] of [[beside.held0, paid0], [beside.held1, paid1]] as const) assert.ok(paid > 0n && Math.abs(Number(said) / Number(paid) - 1) < 1e-6, `${said} statt ${paid}`);
+    // with somebody at the price DexScreener tells
+    await mintPosition(lp, key, centre - 10 * spacing, centre + 10 * spacing, above, below);
+    const lively = await look();
+    assert.deepEqual([lively.liquidity > 0n, lively.held0, lively.held1], [true, undefined, undefined]);
+  }
+  ok('V11: Ein Pool ohne eine Position gilt als leer, einer mit Geld nur neben dem Kurs hat genau das darin, was eingezahlt wurde (Tick-Abstand 60 und 1)');
 }
 
 console.log(`\nAlle Uniswap-V4-Szenarien bestanden:\n${results.join('\n')}`);

@@ -141,8 +141,9 @@ export function checkedPool(pool: FinderPool, now: PoolNow): FinderPool {
   const heldUsd = read ?? (pool.solana || pool.bot === 'uniswap-v4' ? live?.tvlUsd : undefined);
   const countedUsd = pool.tvlUsd;
   if (!(countedUsd > 0)) return pool;
-  // the chain says something else than the source; if DexScreener agrees with the source, the app's price of a token is off
-  const agrees = known(live?.tvlUsd) && live.tvlUsd >= countedUsd * SAME_TVL && live.tvlUsd * SAME_TVL <= countedUsd;
+  // the chain says something else than the source; if DexScreener agrees with the source, the app's price of a token is
+  // off (but nothing is nothing at any price)
+  const agrees = known(live?.tvlUsd) && live.tvlUsd >= countedUsd * SAME_TVL && live.tvlUsd * SAME_TVL <= countedUsd && read !== 0;
   const less = known(heldUsd) && heldUsd < countedUsd * SAME_TVL && !agrees;
   const more = known(heldUsd) && heldUsd * SAME_TVL > countedUsd && !agrees;
   const tvlUsd = less || more ? heldUsd! : countedUsd;

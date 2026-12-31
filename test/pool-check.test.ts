@@ -77,6 +77,12 @@ test('emptied: the money and the trading are gone (BROK/SOL on Meteora)', () => 
   const real = checkedPool(net, { live: { volumeUsd1d: 334_000, recent: 1, tvlUsd: 410_618 } });
   assert.deepEqual([real.tvlUsd, real.check!.emptied], [410_618, false]);
   near(real.apy, 89);
+  // USDC/QUADRA on Base: DexScreener and the source name 2.1 million $, not one position is in it (a price can be off, nothing is nothing)
+  const quadra = pool({ bot: 'uniswap-v4', tvlUsd: 2_090_000, apy: 12, apyBase: 12 });
+  const live = { volumeUsd1d: quadra.volumeUsd1d, recent: 1, tvlUsd: 2_090_000 };
+  const gone = checkedPool(quadra, { heldUsd: 0, live });
+  assert.deepEqual([gone.tvlUsd, gone.apy, gone.check!.emptied, gone.check!.countedUsd], [0, 0, true, 2_090_000]);
+  assert.equal(checkedPool(quadra, { heldUsd: 40_000, live }).check, undefined, 'etwas liegt darin und zwei Quellen sind sich einig: dann ist der Kurs der App falsch');
   // the 1,000 $ join what is left
   assert.ok(dailyPer1000(now, '24h') < 1.5);
   // nothing left at all

@@ -81,14 +81,20 @@ export async function marketPrices(chainId: string, tokens: readonly string[], a
 
 /**
  * The tokens the app knows on a chain with what they cost: DexScreener's price where it has one (`market`), else that of
- * the chain's own pools. The native coin counts as the wrapped one.
+ * the chain's own pools, else what a coin is meant to be worth (`par`, auswahl.ts). The native coin counts as the wrapped one.
  */
-export async function coinsOn(chainId: string, provider: PostRpcProvider, usdOf: (chainId: string, token: string) => Promise<number | undefined>, market: ReadonlyMap<string, number> = new Map()): Promise<Map<string, Coin>> {
+export async function coinsOn(
+  chainId: string,
+  provider: PostRpcProvider,
+  usdOf: (chainId: string, token: string) => Promise<number | undefined>,
+  market: ReadonlyMap<string, number> = new Map(),
+  par: (token: string) => number | undefined = () => undefined,
+): Promise<Map<string, Coin>> {
   const coins = new Map<string, Coin>();
   await each(everyToken(chainId), 40, async (token) => {
     const listed = listedToken(chainId, token)?.decimals;
     const decimals = listed ?? Number(await new Contract(token, ['function decimals() view returns (uint8)'], provider).decimals!().catch(() => 18));
-    const usd = market.get(token) ?? (await usdOf(chainId, token).catch(() => undefined));
+    const usd = market.get(token) ?? (await usdOf(chainId, token).catch(() => undefined)) ?? par(token);
     coins.set(token, { decimals, ...(usd ? { usd } : {}) });
   });
   const wrapped = coins.get(knownWeth(chainId)?.toLowerCase() ?? '');

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkedPool } from '../src/pool-check.ts';
 import { type DirectoryPool, type OtherPool, type SolanaDirectoryPool, directoryEntry, keptOf, otherEntry, packDirectory, readDirectory, renewed, renewedOnSolana, solanaDirectoryEntry } from '../src/pool-directory.ts';
+import { RWA_SOLANA } from '../src/rwa.ts';
 import { PoolListing } from '../src/app/pool-listing.ts';
 import { PoolFinder } from '../src/app/pool-finder.ts';
 import { RwaMarket } from '../src/app/rwa-market.ts';
@@ -168,6 +169,41 @@ test('directory: on Solana the DEX says itself what its positions got, and a poo
   assert.ok(Math.abs((now.apy * now.tvlUsd) / 36_500 - 9.5) < 1e-6);
   // the money is gone since the source counted it
   assert.equal(renewedOnSolana(llama, onRaydium({ tvlUsd: 1_100, volumeUsd1d: 0, feesUsd1d: 0 })).check?.emptied, true);
+});
+
+test('directory: how many pools of a chain are listed, and why the others are not', () => {
+  const counts = [
+    { chainId: '1', listed: 2_904, out: [{ reason: 'unbekannter Token', count: 911, tvlUsd: 1_234_567 }, { reason: 'Hook redet mit', count: 3, tvlUsd: 0 }] },
+    { chainId: RWA_SOLANA, listed: 1_678, out: [] },
+  ];
+  const file = (of: object) => JSON.parse(JSON.stringify(packDirectory({ at: 1, pools: [], others: [], onSolana: [], solana: [], tokens: [], ...of }))) as { counts?: unknown[] };
+  assert.deepEqual(readDirectory(file({ counts })).counts, counts);
+  // a file of the program before 2.3.3 has none
+  assert.equal(readDirectory(file({})).counts, undefined);
+  // what is broken in it is left out, the rest stays
+  const torn = file({ counts });
+  torn.counts!.push(['56', -1, []], ['10'], 'x', null);
+  (torn.counts![0] as [string, number, unknown[]])[2].push(['<b>böse</b>', 1, 1], ['zu wenig'], 7);
+  assert.deepEqual(readDirectory(torn).counts, counts);
+});
+
+test("directory: its own entries have these numbers already and are not reckoned again (the finder puts its list together many times)", () => {
+  const hook = { hook: `0x${'8'.repeat(40)}`, lpPips: 1_800, hookPips: 200, totalPips: 2_000 };
+  for (const now of [pool(), pool({ volumeUsd1d: 0, recent: 0 }), pool({ dex: 'uniswap-v4', share: undefined }), pool({ dex: 'uniswap-v4', share: undefined, fee: 1_800, hook })]) {
+    const own = directoryEntry(now)!;
+    assert.equal(renewed(own, now), own, now.dex);
+    // with the rewards of another source on top as well
+    const rewarded = { ...own, apyReward: 5, apy: own.apy + 5 };
+    assert.equal(renewed(rewarded, now), rewarded);
+    // one number of another day is enough to look again
+    for (const other of [{ tvlUsd: now.tvlUsd * 3 }, { volumeUsd1d: now.volumeUsd1d + 50_000 }, { fee: now.fee * 2 }]) assert.notEqual(renewed(own, { ...now, hook: undefined, ...other }), own, JSON.stringify(other));
+  }
+  // a hook whose fee was read later than the directory's
+  const later = pool({ dex: 'uniswap-v4', share: undefined, fee: 3_000, hook: { ...hook, lpPips: 3_000 } });
+  assert.equal(renewed({ ...directoryEntry(later)!, hook }, later).fee, 1_800);
+  const own = solanaDirectoryEntry(onRaydium())!;
+  assert.equal(renewedOnSolana(own, onRaydium()), own);
+  assert.notEqual(renewedOnSolana(own, onRaydium({ feesUsd1d: 30 })), own);
 });
 
 const answer = (body: unknown, status = 200) => ({ status, body: typeof body === 'string' ? body : JSON.stringify(body) });

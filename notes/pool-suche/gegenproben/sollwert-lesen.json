@@ -1,0 +1,5 @@
+[
+["Sollwert nie", " ?? par(token);", ";"],
+["Sollwert vor dem Markt", "const usd = market.get(token) ?? (await usdOf(chainId, token).catch(() => undefined)) ?? par(token);", "const usd = par(token) ?? market.get(token) ?? (await usdOf(chainId, token).catch(() => undefined));"],
+["Sollwert vor den Pools der Chain", "market.get(token) ?? (await usdOf(chainId, token).catch(() => undefined)) ?? par(token)", "market.get(token) ?? par(token) ?? (await usdOf(chainId, token).catch(() => undefined))"]
+]

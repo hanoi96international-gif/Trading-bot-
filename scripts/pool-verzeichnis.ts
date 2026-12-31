@@ -3,9 +3,9 @@
 // Which pools there are the chains say themselves: every DEX keeps a list of its pools there, and what lies in each the
 // chain knows too (pool-scan/lesen.ts). Whose the tokens in them are that no list of the app has, the contracts of the
 // issuers say (neue-token.ts). A pool those lists miss (nobody used the DEX's own position manager for it) comes from
-// DexScreener, the factories, the logs, GeckoTerminal and the finder's usual sources. DexScreener says what was traded,
-// GeckoTerminal where that says nothing. Each pool is checked on its chain (src/pool-verify.ts). On Solana the DEXes keep
-// full lists of theirs with all numbers (solana-verzeichnis.ts).
+// DexScreener, asked for every token, from GeckoTerminal where DexScreener is blind, from the logs and from the finder's
+// usual sources. DexScreener says what was traded, GeckoTerminal where that says nothing. Each pool is checked on its
+// chain (src/pool-verify.ts). On Solana the DEXes keep full lists of theirs with all numbers (solana-verzeichnis.ts).
 // Writes pools.json (the app reads it) and zustand.json (what the next run need not ask again).
 //   NODE_USE_ENV_PROXY=1 node --max-old-space-size=6000 --import tsx scripts/pool-verzeichnis.ts <out folder> [folder of the last run]
 // With DETAILS=1 also herkunft.json: which source named which pool, and why one is not listed.
@@ -15,10 +15,11 @@ import { CHAINS } from '../src/chains.ts';
 import { currencyAt } from '../src/currencies.ts';
 import { CURRENCY_TOKENS } from '../src/currency-data.ts';
 import { type DexId, keyedByTickSpacing, onePoolPerPair } from '../src/dexes.ts';
+import { readRates } from '../src/exchange-rates.ts';
 import { fundAddresses, trustedToken } from '../src/fund-tokens.ts';
 import { type LearnedToken, learnTokens, learnedTokens } from '../src/learned-tokens.ts';
 import { DIRECTORY_OLD_MS, type DirectoryPool, type OtherPool, type PoolDirectory, type SolanaDirectoryPool, packDirectory, readDirectory } from '../src/pool-directory.ts';
-import { GECKO_POOLS, PoolPurse, factoryPools, geckoPoolsPath, everyToken, partnersOn, readGeckoPools, v4Numbers } from '../src/pool-factories.ts';
+import { GECKO_POOLS, PoolPurse, factoryPools, geckoDexPath, geckoPoolsPath, everyToken, readGeckoPools, v4Numbers } from '../src/pool-factories.ts';
 import { DEXSCREENER_API, DEXSCREENER_CHAINS, GECKO_API } from '../src/pool-sources.ts';
 import { KNOWN_POOL_USD, LEAST_POOL_USD, type PoolNumbers, listedPool, pricedAs, screenedPool, withHeld } from '../src/pool-numbers.ts';
 import { type KeptVerdict, PoolVerifier, guessV4Key, keptVerdict, verdictCounts } from '../src/pool-verify.ts';
@@ -31,7 +32,7 @@ import { finderList, providerOf as nodeOf, usdOf } from './finder-list.ts';
 import { type Node, namesOf } from './herausgeber.ts';
 import { newOnSolana, newTokensOn, readSources } from './neue-token.ts';
 import { type PastNode, keyFromPast, pastNodesOf } from './pool-keys.ts';
-import { Tally, amountsIn, countedNumbers, demandsOf, isAlive, largeEnough, rateIn, unfitBecause } from './pool-scan/auswahl.ts';
+import { AGAINST_FUND, TURNS, Tally, amountsIn, countedNumbers, demandsOf, isAlive, isTurnOf, largeEnough, parOf, rateIn, unfitBecause } from './pool-scan/auswahl.ts';
 import { type Coin, type ScannedPool, coinsOn, depthsV4, knownWorth, marketPrices, scanPools } from './pool-scan/lesen.ts';
 import { type Reach, poolsFromLogs, widestSpan } from './pool-logs.ts';
 import { type KeptAccount, solanaDirectory } from './solana-verzeichnis.ts';
@@ -66,6 +67,8 @@ interface State {
   tokens?: LearnedToken[];
   /** Who made a token, by "chain:address" (neue-token.ts). */
   makers?: Record<string, string>;
+  /** Which part of the coins only others list this run asks DexScreener for (isTurnOf). */
+  turn?: number;
 }
 const read = <T>(file: string): T | undefined => {
   try {
@@ -75,7 +78,7 @@ const read = <T>(file: string): T | undefined => {
   }
 };
 const before = read<State>('zustand.json');
-const state: State = { at: started, checked: before?.checked ?? {}, located: before?.located ?? {}, days: before?.days ?? {}, solana: before?.solana, solanaAt: before?.solanaAt, accounts: before?.accounts ?? {}, reach: before?.reach ?? {}, logged: before?.logged ?? {}, tokens: before?.tokens ?? [], makers: before?.makers ?? {} };
+const state: State = { at: started, checked: before?.checked ?? {}, located: before?.located ?? {}, days: before?.days ?? {}, solana: before?.solana, solanaAt: before?.solanaAt, accounts: before?.accounts ?? {}, reach: before?.reach ?? {}, logged: before?.logged ?? {}, tokens: before?.tokens ?? [], makers: before?.makers ?? {}, turn: ((before?.turn ?? -1) + 1) % TURNS };
 let earlier: PoolDirectory | undefined;
 try {
   earlier = readDirectory(read('pools.json'));
@@ -129,7 +132,7 @@ const node = (chainId: string) => nodes.get(chainId) ?? nodes.set(chainId, nodeO
 
 // ------------------------------------------------------------------ the pools the sources name
 
-type Source = 'Listen der DEXe' | 'DexScreener' | 'Factorys' | 'Logs' | 'GeckoTerminal' | 'Quellen der App' | 'letztes Verzeichnis';
+type Source = 'Listen der DEXe' | 'DexScreener' | 'DexScreener, fremd gelistet' | 'Factorys' | 'Logs' | 'GeckoTerminal' | 'Quellen der App' | 'letztes Verzeichnis';
 interface Found {
   chainId: string;
   address: string;
@@ -141,6 +144,8 @@ interface Found {
   held?: Map<string, number>;
   /** … and its price there (Uniswap V4): so many of the second token for one of the first. */
   rate?: number;
+  /** The pool's own contract holds none of its tokens: empty, or a DEX that keeps them elsewhere. */
+  bare?: boolean;
   /** They are those of the last run: nobody answered this time. */
   stayed?: boolean;
   /** Who names it. */
@@ -148,7 +153,6 @@ interface Found {
 }
 const found = new Map<string, Found>();
 const lower = (value: unknown) => String(value ?? '').toLowerCase();
-const number = (value: unknown) => (Number.isFinite(Number(value)) ? Number(value) : 0);
 const add = (by: Source, entry: Omit<Found, 'by'>) => {
   const key = `${entry.chainId}:${entry.address}`;
   const known = found.get(key);
@@ -173,7 +177,6 @@ function screened(by: Source, chainId: string, pair: unknown): void {
 learnTokens(state.tokens!);
 let funds = fundAddresses();
 const isFund = (chainId: string, tokens: readonly string[]) => tokens.some((token) => funds.has(`${chainId}:${token}`) || currencyAt(chainId, token) !== undefined);
-const currencies = Object.values(CURRENCY_TOKENS).flatMap((chains) => Object.entries(chains).flatMap(([chainId, tokens]) => (chainId === RWA_SOLANA ? [] : tokens.map((address) => ({ chainId, address })))));
 
 // 1. the chains themselves (30.12.2026: 1,326 pools of tokens the app knows were missing in all other sources, among them
 // USDG/USDC on X Layer with 3 million $, and those of Uniswap V4 on Polygon, Arbitrum, OP Mainnet and Avalanche altogether)
@@ -186,11 +189,16 @@ interface Scan {
 }
 const scans = new Map<string, Scan>();
 const sources = readSources(node, state.makers!, say);
+const rates = readRates((feed, data) => node(feed.chainId).call({ to: feed.address, data }));
 const fresh: LearnedToken[] = [];
+/** The coins others list (CoinGecko) and the app does not know, in the pools of the lists; so many this run asks DexScreener for. */
+let [foreignSeen, foreignAsked] = [0, 0];
 async function askChain(chainId: string, name: string): Promise<void> {
+  let theirs: string[] = [];
   try {
     const provider = node(chainId);
-    const coins = await coinsOn(chainId, provider, usdOf, await marketPrices(chainId, everyToken(chainId), (url) => screener.json(url)));
+    const market = await marketPrices(chainId, everyToken(chainId), (url) => screener.json(url));
+    const coins = await coinsOn(chainId, provider, usdOf, market, parOf(chainId, await rates));
     const lines: string[] = [];
     const { pools } = await scanPools({ chainId, provider, coins, leastUsd: KNOWN_POOL_USD, keep: (pool) => knownWorth(pool, coins) >= KNOWN_POOL_USD, say: (text) => void lines.push(text) });
     say(`Listen der DEXe, ${name}: ${pools.length} Pools mit mindestens ${KNOWN_POOL_USD} $ in bekannten Token; ${coins.size} Token, ${[...coins.values()].filter(({ usd }) => usd).length} mit Kurs; ${lines.join('; ')}`);
@@ -206,33 +214,76 @@ async function askChain(chainId: string, name: string): Promise<void> {
     const [{ tokens, named, open, mute }, own] = await Promise.all([newTokensOn(chainId, provider as unknown as Node, strangers, await sources), namesOf(provider as unknown as Node, [...seen])]);
     fresh.push(...tokens);
     scans.set(chainId, { pools, coins, said: new Map([...named, ...own.named].map((token) => [token.address, token])) });
+    const { listed } = await sources;
+    const known = new Set(tokens.map(({ address }) => address));
+    theirs = [...strangers.keys()].filter((token) => listed.has(`${chainId}:${token}`) && !known.has(token));
     const names = (list: readonly { symbol: string }[]) => list.slice(0, 40).map(({ symbol }) => symbol).join(', ');
     if (strangers.size) say(`Token, ${name}: ${strangers.size} unbekannte, davon ${tokens.length} eines Herausgebers${tokens.length ? ` (${names(tokens)})` : ''}${open.length ? `, ${open.length} mit seinem Bauplan, für die niemand bürgt (${open.slice(0, 20).map(({ issuer, symbol, address }) => `${issuer} ${symbol} ${address}`).join(', ')})` : ''}${mute + own.mute ? `, ${mute + own.mute} Fragen ohne Antwort` : ''}`);
   } catch (error) {
     say(`Listen der DEXe, ${name}: nicht gelesen, ${(error as Error).message.slice(0, 200)}`);
   }
+  // (a pool of such a coin another contract made is in no list of a position manager either)
+  const turn = theirs.filter((token) => isTurnOf(token, state.turn!)).map((address) => ({ chainId, address }));
+  [foreignSeen, foreignAsked] = [foreignSeen + theirs.length, foreignAsked + turn.length];
+  await pairsOf(turn, 'DexScreener, fremd gelistet');
 }
 
-// 2. meanwhile every pool DexScreener knows of each fund, stock, metal and currency; it names 30 at most
-const cut: { chainId: string; address: string }[] = [];
-async function askScreener(tokens: readonly { chainId: string; address: string }[]): Promise<void> {
+// 2. meanwhile every pool DexScreener knows of each token of the app; it names 30 at most
+/** Asks for the pools of these tokens: how many calls got no answer, and how many lists were cut off. */
+async function pairsOf(tokens: readonly { chainId: string; address: string }[], by: Source = 'DexScreener'): Promise<{ asked: number; silent: number; cut: number }> {
   const askable = tokens.filter((token) => DEXSCREENER_CHAINS[token.chainId]);
-  let silent = 0;
+  let [silent, cut] = [0, 0];
   await each(askable, 8, async (token) => {
     try {
       const pairs = (await screener.json(`${DEXSCREENER_API}/token-pairs/v1/${DEXSCREENER_CHAINS[token.chainId]}/${token.address}`)) as unknown[];
       if (!Array.isArray(pairs)) return;
-      for (const pair of pairs) screened('DexScreener', token.chainId, pair);
-      if (pairs.length >= 30) cut.push(token);
+      for (const pair of pairs) screened(by, token.chainId, pair);
+      if (pairs.length >= 30) cut++;
     } catch {
       silent++;
     }
   });
-  say(`DexScreener: ${askable.length} Token gefragt, ${silent} ohne Antwort, ${screener.refused}-mal gebremst, ${found.size} Pools, ${cut.length} Listen abgeschnitten`);
-  if (silent > askable.length / 4 && askable.length > 100) throw new Error('DexScreener antwortet kaum: Das alte Verzeichnis bleibt.');
+  return { asked: askable.length, silent, cut };
+}
+async function askScreener(tokens: readonly { chainId: string; address: string }[]): Promise<void> {
+  const { asked, silent, cut } = await pairsOf([...new Map(tokens.map((token) => [`${token.chainId}:${token.address}`, token])).values()]);
+  say(`DexScreener: ${asked} Token gefragt, ${silent} ohne Antwort, ${screener.refused}-mal gebremst, ${found.size} Pools, ${cut} Listen abgeschnitten`);
+  if (silent > asked / 4 && asked > 100) throw new Error('DexScreener antwortet kaum: Das alte Verzeichnis bleibt.');
+}
+/**
+ * Where DexScreener names no pool of a DEX: Uniswap V4 on three chains and all of X Layer (90 million $ a day together on
+ * 31.12.2026; step 8 says so aloud where a run finds another). GeckoTerminal has pages of each DEX, the busiest pools first.
+ */
+const UNSEEN = [['42161', 'uniswap-v4-arbitrum'], ['137', 'uniswap-v4-polygon'], ['196', 'uniswap-v3-x-layer'], ['196', 'uniswap-v4-x-layer'], ['10', 'uniswap-v4-optimism']] as const;
+async function askGeckoPages(): Promise<void> {
+  const open = new Set<(typeof UNSEEN)[number]>(UNSEEN);
+  let [pages, silent, named] = [0, 0, 0];
+  for (let page = 1; page <= 10; page++) {
+    for (const list of [...open]) {
+      const [chainId, dex] = list;
+      const raw = await gecko.json(`${GECKO_API}${geckoDexPath(chainId, dex, page)}`).catch(() => undefined);
+      pages++;
+      if (!raw) {
+        silent++;
+        continue;
+      }
+      let busy = false;
+      for (const [address, numbers] of readGeckoPools(chainId, raw)) {
+        const tokens = [...numbers.symbols.keys()].sort() as [string, string];
+        if (tokens.length !== 2) continue;
+        busy ||= numbers.volumeUsd1d >= AGAINST_FUND.volumeUsd1d;
+        named++;
+        add('GeckoTerminal', { chainId, address, fund: isFund(chainId, tokens), tokens, numbers });
+      }
+      // (the quiet ones the lists of the chain name)
+      if (!busy) open.delete(list);
+    }
+  }
+  say(`GeckoTerminal, wo DexScreener blind ist: ${pages} Seiten, ${silent} ohne Antwort, ${named} Pools`);
 }
 await Promise.all([
-  askScreener([...funds.values(), ...currencies]),
+  askScreener(CHAINS.flatMap(({ id }) => everyToken(id).map((address) => ({ chainId: id, address })))),
+  askGeckoPages(),
   newOnSolana((url) => screener.json(url), LEAST_POOL_USD).then(
     (tokens) => {
       fresh.push(...tokens);
@@ -243,6 +294,7 @@ await Promise.all([
   ...CHAINS.map(({ id, name }) => askChain(id, name)),
 ]);
 
+say(`Fremd gelistete Coins: ${foreignSeen} in den Pools, ${foreignAsked} davon in diesem Lauf gefragt`);
 // from here on the new tokens are the app's own
 learnTokens([...new Map([...state.tokens!, ...fresh].map((token) => [`${token.chainId}:${token.address}`, token])).values()]);
 funds = fundAddresses();
@@ -280,7 +332,9 @@ for (const [chainId, { pools, coins, said }] of scans) {
   say(`${CHAINS.find(({ id }) => id === chainId)!.name}: ${own} Pools aus bekannten Token, ${others} mit einem unbekannten`);
 }
 
-// 3. the pools of the cut lists the factories know: among these tokens, and with the coins most pools are made of
+// 3. the logs of the chains name every pool ever made of the funds' tokens (with another token the app knows: thousands of
+// meme coins are paired with a stock, of which DexScreener names the largest). The first runs read the past piece by
+// piece, the later ones what is new
 const verifier = new PoolVerifier(node, (chainId, poolId, tokens) => keyFromLog(chainId, poolId, tokens));
 const managers = new Map<string, Promise<string>>();
 /** Uniswap V4's pool manager on a chain. */
@@ -305,62 +359,38 @@ async function keyFromLog(chainId: string, poolId: string, tokens?: readonly [st
   const created = found.get(`${chainId}:${poolId}`)?.numbers?.createdAt;
   return keyFromPast({ poolId, manager: await managerOn(chainId), nodes: await pastOn(chainId), ...(created ? { since: created / 1000 } : {}) });
 }
-const partners = new Map<string, Map<string, number>>();
-for (const { chainId, tokens } of found.values()) {
-  const own = partners.get(chainId) ?? partners.set(chainId, new Map()).get(chainId)!;
-  for (const token of (tokens ?? []).map((side) => pricedAs(chainId, side))) if (trustedToken(chainId, token)) own.set(token, (own.get(token) ?? 0) + 1);
-}
-/** The pools the factories name that no source did; pairs a busy node did not answer for are asked for again later. */
-async function askFactories(what: string, asks: readonly (readonly [chainId: string, tokens: readonly string[], partners: readonly string[]])[]): Promise<void> {
+/**
+ * Chains whose logs are not searched: those without Uniswap V4, and HyperEVM (its node let two to five searches of 1,000
+ * blocks a minute through, while the chain makes 60 blocks). There the factories are asked for every pair of a fund with a
+ * token of the app instead: 22 seconds, and the past is in it.
+ */
+const isLogless = (chainId: string): boolean => chainId === '999' || !verifier.v4On(chainId);
+async function askFactories(chains: readonly string[]): Promise<void> {
   let more = 0;
   const mute: string[] = [];
-  await each(asks, 6, async ([chainId, tokens, others]) => {
-    const { pools, silent: pairs } = await factoryPools(verifier, chainId, tokens, others, 40, [5_000, 20_000, 45_000]);
-    if (pairs) mute.push(`${chainId}: ${pairs}`);
+  await each(chains, 6, async (chainId) => {
+    const tokens = [...funds.values()].filter((token) => token.chainId === chainId).map(({ address }) => address);
+    // (pairs a busy node did not answer for are asked for again later)
+    const { pools, silent } = await factoryPools(verifier, chainId, tokens, everyToken(chainId), 40, [5_000, 20_000, 45_000]);
+    if (silent) mute.push(`${chainId}: ${silent}`);
     for (const [address, pair] of pools) {
-      if (found.has(`${chainId}:${address}`)) continue;
-      more++;
+      if (!found.has(`${chainId}:${address}`)) more++;
       add('Factorys', { chainId, address, fund: isFund(chainId, pair), tokens: pair });
     }
   });
-  say(`Factorys, ${what}: ${more} weitere Pools${mute.length ? `; Paare ohne Antwort je Chain: ${mute.join(', ')}` : ''}`);
+  say(`Factorys statt Logs (${chains.join(', ')}): ${more} weitere Pools${mute.length ? `; Paare ohne Antwort je Chain: ${mute.join(', ')}` : ''}`);
 }
-await askFactories(
-  'abgeschnittene Listen',
-  [...new Set(cut.map((token) => token.chainId))].map((chainId) => {
-    const hubs = [...partners.get(chainId)!].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([token]) => token);
-    const own = cut.filter((token) => token.chainId === chainId).map((token) => token.address);
-    return [chainId, own, [...new Set([...hubs, ...own])]] as const;
-  }),
-);
-
-// … and of every other token with the coins of its chain: DexScreener leaves out a pool in which nobody traded for a day
-// or two, however much lies in it, and does not know X Layer (27.12.2026: 90 pools, wTSLAx/USDC there with 1.5 million $)
-const byFund = new Map<string, string[]>();
-for (const { chainId, address } of funds.values()) byFund.set(chainId, [...(byFund.get(chainId) ?? []), address]);
-await askFactories(
-  'alle Token',
-  [...byFund].map(([chainId, tokens]) => {
-    const seen = [...(partners.get(chainId) ?? [])].filter(([token]) => !funds.has(`${chainId}:${token}`)).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([token]) => token);
-    // (without Uniswap V4 the factories know every pool there is, so all pairs are asked for: the node of HyperEVM lets two to
-    // five searches of its logs through a minute, of 1,000 blocks each, and never got to the end of them)
-    return [chainId, tokens, verifier.v4On(chainId) ? partnersOn(chainId, seen) : everyToken(chainId)] as const;
-  }),
-);
-
-// 4. the logs of the chains name every pool ever made of these tokens (with another token the app knows: thousands of
-// meme coins are paired with a stock, of which DexScreener names the largest). The first runs read the past piece by
-// piece, the later ones what is new
 /** How many blocks a node lets one search. */
 const spans = new Map<string, number>();
 const fromLogs: string[] = [];
 async function searchLogs(): Promise<void> {
   const LOG_CALLS_MS = 4 * 60_000;
   const searched: string[] = [];
-  const chains = [...new Set([...funds.values()].map((token) => token.chainId))];
-  const paired = chains.filter((chainId) => !verifier.v4On(chainId));
-  for (const chainId of paired) delete state.reach![chainId];
-  await each(chains.filter((chainId) => !paired.includes(chainId)), 6, async (chainId) => {
+  const chains = [...new Set([...funds.values()].map((token) => token.chainId))].filter((chainId) => CHAINS.some(({ id }) => id === chainId));
+  const logless = chains.filter(isLogless);
+  for (const chainId of logless) delete state.reach![chainId];
+  const asking = askFactories(logless);
+  await each(chains.filter((chainId) => !logless.includes(chainId)), 6, async (chainId) => {
     const tokens = [...funds.values()].filter((token) => token.chainId === chainId).map((token) => token.address);
     try {
       const provider = node(chainId);
@@ -391,6 +421,7 @@ async function searchLogs(): Promise<void> {
       say(`Logs auf ${chainId}: nicht gelesen, ${(error as Error).message.slice(0, 200)}`);
     }
   });
+  await asking;
   // an empty one is asked for after 1, 2, 4 … days again
   for (const [key, { tokens, small: [times, at] = [0, 0] }] of Object.entries(state.logged!)) {
     if (found.has(key) || started - at < (times ? Math.min(30, 2 ** (times - 1)) * DAY - HOUR : 0)) continue;
@@ -398,55 +429,13 @@ async function searchLogs(): Promise<void> {
     add('Logs', { chainId, address, fund: isFund(chainId, tokens), tokens });
     fromLogs.push(key);
   }
-  say(`Logs der Chains: ${fromLogs.length} weitere Pools; ${searched.join(', ')}${paired.length ? `; ohne Logs, weil die Factorys nach jedem Paar gefragt sind: ${paired.join(', ')}` : ''}`);
+  say(`Logs der Chains: ${fromLogs.length} weitere Pools; ${searched.join(', ')}`);
 }
 
-// 5. GeckoTerminal's pools of the tokens DexScreener cuts off, and of X Layer, which it does not know: a few minutes at most
-async function askGecko(): Promise<void> {
-  const GECKO: Record<string, string> = { '1': 'eth', '10': 'optimism', '56': 'bsc', '137': 'polygon_pos', '8453': 'base', '42161': 'arbitrum', '43114': 'avax', '4663': 'robinhood', '999': 'hyperevm', '130': 'unichain', '57073': 'ink', '196': 'x-layer', '5000': 'mantle', '5042': 'arc' };
-  const geckoUntil = Date.now() + 6 * 60_000;
-  let [geckoNew, geckoPages] = [0, 0];
-  const geckoTokens = [...[...funds.values()].filter((token) => token.chainId === '196'), ...cut];
-  for (const page of [1, 2, 3, 4]) {
-    for (const token of geckoTokens) {
-      if (Date.now() > geckoUntil) break;
-      try {
-        const raw = await gecko.json(`${GECKO_API}/networks/${GECKO[token.chainId]}/tokens/${token.address}/pools?page=${page}`);
-        geckoPages++;
-        const numbers = readGeckoPools(token.chainId, raw);
-        for (const pool of (raw?.data ?? []) as any[]) {
-          const tokens = [pool.relationships?.base_token?.data?.id, pool.relationships?.quote_token?.data?.id].map((id) => lower(String(id ?? '').split('_').pop())) as [string, string];
-          const [chainId, address, tvlUsd] = [token.chainId, lower(pool.attributes?.address), number(pool.attributes?.reserve_in_usd)];
-          if (!address || tvlUsd < LEAST_POOL_USD || !tokens[0] || !tokens[1]) continue;
-          if (!found.has(`${chainId}:${address}`)) geckoNew++;
-          const own = numbers.get(address);
-          add('GeckoTerminal', {
-            chainId,
-            address,
-            fund: isFund(chainId, tokens),
-            tokens,
-            // DexScreener's numbers are asked for below where it knows the chain
-            ...(DEXSCREENER_CHAINS[chainId] || !own ? {} : { numbers: own }),
-          });
-        }
-      } catch {
-        // the next run asks again
-      }
-    }
-  }
-  say(`GeckoTerminal: ${geckoPages} Seiten, ${geckoNew} weitere Pools`);
-}
+// (the chains answer beside the other services; GeckoTerminal's pages above are read by now, which the finder's list asks for too)
+const [list] = await Promise.all([finderList(), searchLogs()]);
 
-// (the chains answer beside the other services; the finder's list asks GeckoTerminal too, so that waits for it)
-const [list] = await Promise.all([
-  finderList().then(async (read) => {
-    await askGecko();
-    return read;
-  }),
-  searchLogs(),
-]);
-
-// 6. the finder's usual list; most of its entries name no address, the chain does
+// 4. the finder's usual list; most of its entries name no address, the chain does
 const usual = list.pools.filter((pool) => pool.chainId && pool.bot && pool.tokens?.length === 2 && !(pool.gauge && pool.sources?.[0] === 'chain'));
 say(`Liste der App: ${list.pools.length} Pools, davon ${usual.length} zum Nachlesen; ${list.sources.map((source) => `${source.source} ${source.count ?? source.error}`).join(', ')}`);
 const locateKey = (pool: FinderPool) => `${pool.chainId}|${pool.bot}|${pool.tokens!.map(lower).sort().join('|')}|${keyedByTickSpacing(pool.bot) ? pool.tickSpacing : onePoolPerPair(pool.bot) ? (pool.feePool ? 1 : 0) : pool.fee}`;
@@ -488,7 +477,7 @@ say(`${located} Adressen auf der Chain gefunden`);
 // pools an earlier run found stay asked for: a source can leave one out for a day
 for (const pool of earlier?.pools ?? []) add('letztes Verzeichnis', { chainId: pool.chainId, address: pool.address, fund: isFund(pool.chainId, pool.tokens), tokens: pool.tokens });
 
-// 7. DexScreener's numbers of the pools without any
+// 5. DexScreener's numbers of the pools without any
 const bare = new Map<string, string[]>();
 for (const { chainId, address, numbers } of found.values()) if (!numbers && DEXSCREENER_CHAINS[chainId]) bare.set(chainId, [...(bare.get(chainId) ?? []), address]);
 const calls = [...bare].flatMap(([chainId, addresses]) => Array.from({ length: Math.ceil(addresses.length / 30) }, (_, turn) => ({ chainId, part: addresses.slice(turn * 30, turn * 30 + 30) })));
@@ -510,52 +499,92 @@ await each(calls, 8, async ({ chainId, part }) => {
 });
 say(`Zahlen: ${calls.length} Abfragen, ${[...bare.values()].flat().length - unanswered.size} Pools gefragt, ${[...bare].reduce((sum, [chainId, list]) => sum + list.filter((address) => found.get(`${chainId}:${address}`)!.numbers).length, 0)} mit Zahlen${unanswered.size ? `, ${unanswered.size} ohne Antwort` : ''}`);
 
-// 8. what lies in them says the chain: DexScreener's money is wrong for some (withHeld), and a pool in which nobody trades
-// it forgets after a day or two. What was traded in those, and on X Layer, says GeckoTerminal
+// 6. what lies in them says the chain: DexScreener's money is wrong for some (withHeld), and a pool in which nobody trades
+// it forgets after a day or two. What was traded in those, and where it is blind, says GeckoTerminal
+/** The kinds of pools DexScreener names on a chain: those with a contract of their own, those of Uniswap V4. */
+const kindOf = ({ chainId, address }: Pick<Found, 'chainId' | 'address'>) => `${chainId} ${address.length === 66 ? 'V4' : 'V3'}`;
+/** So many of the pools in the chain's own lists DexScreener has numbers of, by their kind: [those, all]. */
+const shares = new Map<string, [number, number]>();
+for (const entry of found.values()) {
+  if (!entry.by.has('Listen der DEXe')) continue;
+  const [there, all] = shares.get(kindOf(entry)) ?? [0, 0];
+  shares.set(kindOf(entry), [there + (entry.numbers && !entry.numbers.gecko ? 1 : 0), all + 1]);
+}
+/** It names hardly any of a kind: that it is silent about a pool says nothing there. */
+const isBlind = (kind: string): boolean => (([there, all]) => there * 10 < all)(shares.get(kind) ?? [0, 0]);
+{
+  const read = new Set(UNSEEN.map(([chainId, dex]) => `${chainId} ${/v4/.test(dex) ? 'V4' : 'V3'}`));
+  const kinds = [...shares].sort(([a], [b]) => a.localeCompare(b, 'de', { numeric: true }));
+  say(`DexScreener kennt von den Pools der Listen: ${kinds.map(([kind, [there, all]]) => `${kind} ${there} von ${all}${isBlind(kind) ? (read.has(kind) ? ' (blind)' : ' (BLIND, und keine Seiten von GeckoTerminal: UNSEEN ergänzen)') : ''}`).join(', ')}`);
+}
 /** What a pool needs to be listed, if one of its tokens is unknown (scripts/pool-scan/auswahl.ts). */
 const wantedOf = ({ chainId, tokens }: Found) => (tokens ? demandsOf(chainId, tokens, listed) : undefined);
 /** A token nobody lists, and by DexScreener too little money or trading: nothing more is asked about it. */
 const isIdle = (entry: Found): boolean => {
   const [wanted, { numbers }] = [wantedOf(entry), entry];
   if (!wanted?.volumeUsd1d || unanswered.has(`${entry.chainId}:${entry.address}`)) return false;
-  if (!numbers) return DEXSCREENER_CHAINS[entry.chainId] !== undefined;
+  if (!numbers) return !isBlind(kindOf(entry)) && DEXSCREENER_CHAINS[entry.chainId] !== undefined;
   // (of the two only its count of the money is ever wrong)
   const most = numbers.volumeUsd1d >= wanted.volumeUsd1d ? Infinity : numbers.tvlUsd;
   return !isAlive({ ...numbers, tvlUsd: most, knownUsd: most }, wanted, started);
 };
+const symbolOf = (chainId: string) => (token: string) => scans.get(chainId)?.said.get(token)?.symbol;
+const priceOf = (chainId: string) => (token: string) => scans.get(chainId)?.coins.get(token)?.usd;
+/** What lies in a pool of Uniswap V4 its ticks say, all pools share one contract; `tokens` in the pool's order. Nothing is set where no node answered. */
+async function weighV4(chainId: string, open: readonly { entry: Found; spacing: number; tokens: readonly [string, string] }[]): Promise<void> {
+  if (!open.length) return;
+  const held = await depthsV4(node(chainId), await managerOn(chainId), open.map(({ entry, spacing }) => ({ address: entry.address, spacing, sides: [true, true] as const }))).catch(() => new Map<string, [bigint, bigint]>());
+  const { coins, said } = scans.get(chainId) ?? {};
+  for (const { entry, tokens } of open) entry.held = amountsIn({ tokens: [...tokens], held: held.get(entry.address) }, (token) => coins?.get(token)?.decimals ?? said?.get(token)?.decimals);
+}
 {
   const before = new Map(earlier?.pools.map((pool) => [`${pool.chainId}:${pool.address}`, pool]));
-  const symbolOf = (chainId: string) => (token: string) => scans.get(chainId)?.said.get(token)?.symbol;
-  const priceOf = (chainId: string) => (token: string) => scans.get(chainId)?.coins.get(token)?.usd;
-  // pools of Uniswap V4 with an unknown token: how much of that lies in them (the ticks are gone through once more)
+  // whoever names a pool of Uniswap V4: DexScreener goes on naming the money of one everybody left (withHeld)
+  let [weighed, unknown] = [0, 0];
   await Promise.all(
-    [...scans].map(async ([chainId, { pools, coins, said }]) => {
-      const open = pools.flatMap((pool) => {
-        const entry = pool.dex === 'uniswap-v4' ? found.get(`${chainId}:${pool.address}`) : undefined;
-        return entry && !entry.held && !isIdle(entry) ? [{ pool, entry }] : [];
+    CHAINS.map(async ({ id: chainId }) => {
+      const v4 = verifier.v4On(chainId);
+      const entries = [...found].filter(([, entry]) => entry.chainId === chainId && entry.address.length === 66 && !entry.held && entry.tokens && !isIdle(entry));
+      if (!v4 || !entries.length) return;
+      const scanned = new Map(scans.get(chainId)?.pools.map((pool) => [pool.address, pool]));
+      const open: Parameters<typeof weighV4>[1][number][] = [];
+      await each(entries, 40, async ([key, entry]) => {
+        const own = scanned.get(entry.address);
+        const checked = state.checked[key]?.pool;
+        // (the numbers of the tokens are in the order of their addresses, the pool's own)
+        const tokens = own?.tokens ?? checked?.tokens ?? ([...entry.tokens!].sort() as [string, string]);
+        const spacing = own?.spacing ?? checked?.tickSpacing ?? state.logged![key]?.spacing ?? (await v4.poolKey(entry.address).catch(() => guessV4Key(entry.address, tokens)))?.tickSpacing;
+        if (spacing) open.push({ entry, spacing, tokens });
+        else unknown++;
       });
-      if (!open.length || !verifier.v4On(chainId)) return;
-      const held = await depthsV4(node(chainId), await managerOn(chainId), open.map(({ pool }) => ({ address: pool.address, spacing: pool.spacing!, sides: [true, true] as const }))).catch(() => new Map<string, [bigint, bigint]>());
-      for (const { pool, entry } of open) entry.held = amountsIn({ tokens: pool.tokens, held: held.get(pool.address) ?? undefined }, (token) => coins.get(token)?.decimals ?? said.get(token)?.decimals);
+      await weighV4(chainId, open);
+      weighed += open.length;
     }),
   );
+  say(`Uniswap V4: ${weighed} Pools nach ihren Ticks gezählt${unknown ? `, ${unknown} mit noch unbekanntem Tick-Abstand` : ''}`);
   let [money, corrected] = [0, 0];
   const mute: string[] = [];
   const purses = new Map<string, PoolPurse>();
-  const purseOn = (chainId: string) => purses.get(chainId) ?? purses.set(chainId, new PoolPurse(node(chainId), chainId, (token) => usdOf(chainId, token))).get(chainId)!;
+  const purseOn = (chainId: string) =>
+    purses.get(chainId) ?? purses.set(chainId, new PoolPurse(node(chainId), chainId, async (token) => priceOf(chainId)(token.toLowerCase()) ?? (await usdOf(chainId, token)) ?? parOf(chainId, await rates)(token.toLowerCase()))).get(chainId)!;
+  /** The names the tokens have on the chain, where it was asked for them. */
+  const namesOfBoth = (counted: PoolNumbers, other: PoolNumbers) => new Map([...counted.symbols].map(([token, symbol]) => [token, symbol || (other.symbols.get(token) ?? '')]));
   const wanted: Found[] = [];
   const ofChain = new Map<string, Found[]>();
   for (const [key, entry] of found) {
     if (!entry.tokens || isIdle(entry)) continue;
     if (entry.held) {
+      // (GeckoTerminal's money counts no more than DexScreener's, and it does not say which of the two tokens holds it)
+      const counted = entry.numbers && !entry.numbers.gecko ? undefined : countedNumbers(entry.chainId, entry.held, priceOf(entry.chainId), symbolOf(entry.chainId), entry.rate);
       if (entry.numbers) {
-        const real = withHeld(entry.chainId, entry.numbers, entry.held);
+        const real = counted ? { ...entry.numbers, symbols: namesOfBoth(counted, entry.numbers), tvlUsd: counted.tvlUsd, knownUsd: counted.knownUsd, prices: counted.prices } : withHeld(entry.chainId, entry.numbers, entry.held, entry.address.length === 66);
         if (real !== entry.numbers) corrected++;
         entry.numbers = real;
         continue;
       }
-      entry.numbers = countedNumbers(entry.chainId, entry.held, priceOf(entry.chainId), symbolOf(entry.chainId), entry.rate);
-      if (entry.numbers) {
+      if (counted) {
+        entry.numbers = counted;
+        if (counted.tvlUsd < LEAST_POOL_USD) continue;
         money++;
         wanted.push(entry);
         continue;
@@ -577,9 +606,11 @@ const isIdle = (entry: Found): boolean => {
         }
         const [a, b] = entry.tokens!;
         if (entry.numbers) {
-          const held = withHeld(chainId, entry.numbers, await purse.amounts(entry.address, [a, b]));
+          const amounts = await purse.amounts(entry.address, [a, b]);
+          const held = withHeld(chainId, entry.numbers, amounts);
           if (held !== entry.numbers) corrected++;
           entry.numbers = held;
+          entry.bare = [...amounts.values()].every((amount) => amount === 0);
           return;
         }
         entry.numbers = await purse.look(entry.address, funds.has(`${chainId}:${a}`) ? [a, b] : [b, a]);
@@ -609,11 +640,8 @@ const isIdle = (entry: Found): boolean => {
     }),
   );
   say(`Auf der Chain nachgesehen: ${looked} Pools einzeln, ${money} mit Geld, die DexScreener nicht kennt, ${corrected} mit anderem Bestand als dort${mute.length ? `, ohne Antwort: ${mute.join(', ')}` : ''}`);
-  // where DexScreener is blind first, then the largest: what is left when the time is up counts as not traded (it knows
-  // no pool of X Layer, and none of Uniswap V4 on Arbitrum, Polygon and OP Mainnet: 90 million $ a day on 31.12.2026)
-  const kindOf = ({ chainId, address }: Found) => `${chainId} ${address.length}`;
-  const seen = new Set([...found.values()].filter(({ numbers }) => numbers && !numbers.gecko).map(kindOf));
-  const worth = (entry: Found) => (seen.has(kindOf(entry)) ? 0 : 1e15) + (entry.numbers?.tvlUsd ?? 1e12);
+  // where DexScreener is blind first, then the largest: what is left when the time is up counts as not traded
+  const worth = (entry: Found) => (isBlind(kindOf(entry)) ? 1e15 : 0) + (entry.numbers?.tvlUsd ?? 1e12);
   const waiting = new Map<string, Found[]>();
   for (const entry of wanted.sort((a, b) => worth(b) - worth(a))) waiting.set(entry.chainId, [...(waiting.get(entry.chainId) ?? []), entry]);
   const parts = [...waiting].flatMap(([chainId, entries]) => Array.from({ length: Math.ceil(entries.length / GECKO_POOLS) }, (_, turn) => ({ chainId, part: entries.slice(turn * GECKO_POOLS, (turn + 1) * GECKO_POOLS) })));
@@ -682,15 +710,17 @@ const tally = new Tally();
 const rich = [...found.entries()].filter(([, entry]) => (entry.numbers?.tvlUsd ?? 0) >= LEAST_POOL_USD);
 /** Why a pool with money does not even get to the chain, by its key (`DETAILS`). */
 const unfit = new Map<string, string>();
-const judged = { listed, market: (chainId: string, token: string) => market.get(`${chainId}:${token}`)?.usd, now: started };
-const large = rich.filter(([key, entry]) => {
+const pars = await rates;
+const judged = { listed, market: (chainId: string, token: string) => market.get(`${chainId}:${token}`)?.usd ?? parOf(chainId, pars)(token), now: started };
+const isFit = ([key, entry]: [string, Found]): boolean => {
   const reason = unfitBecause({ ...entry, numbers: entry.numbers! }, judged);
   if (reason) {
     tally.out(entry.chainId, reason, entry.numbers!.tvlUsd);
     unfit.set(key, reason);
   }
   return !reason;
-});
+};
+const large = rich.filter(isFit);
 for (const { chainId, usd } of small) tally.out(chainId, 'unbekannter Token', usd);
 let [asked, corrected] = [0, 0];
 const now = Date.now();
@@ -729,6 +759,27 @@ await Promise.all(
   }),
 );
 say(`${asked} Pools auf ihrer Chain geprüft${corrected ? `, ${corrected} davon waren vorher abgelehnt` : ''}`);
+// the tick spacing of some pools of Uniswap V4 only this check found: now their ticks say what lies in them, too
+/** Listed after all? Not one that turned out to be empty, or with too little in it. */
+const gone = new Set<string>();
+{
+  const late = large.filter(([key, entry]) => entry.address.length === 66 && !entry.held && !entry.stayed && state.checked[key]?.pool?.tickSpacing !== undefined);
+  await Promise.all(
+    CHAINS.map(({ id }) => weighV4(id, late.filter(([, entry]) => entry.chainId === id).map(([key, entry]) => ({ entry, spacing: state.checked[key]!.pool!.tickSpacing!, tokens: state.checked[key]!.pool!.tokens })))),
+  );
+  let less = 0;
+  for (const [key, entry] of late) {
+    if (!entry.held) continue;
+    const real = withHeld(entry.chainId, entry.numbers!, entry.held, true);
+    if (real === entry.numbers) continue;
+    less++;
+    entry.numbers = real;
+    if (real.tvlUsd < LEAST_POOL_USD || !isFit([key, entry])) gone.add(key);
+  }
+  // (a pool of a DEX the app knows keeps its tokens in its own contract: with nothing in it, nothing is there)
+  for (const [key, entry] of large) if (entry.bare && state.checked[key]?.pool) gone.add(key);
+  if (late.length || gone.size) say(`Uniswap V4: ${late.length} Pools mit erst jetzt bekanntem Tick-Abstand gezählt, ${less} mit anderem Bestand; ${gone.size} Pools leer oder zu klein`);
+}
 
 // ------------------------------------------------------------------ the directory
 
@@ -746,6 +797,7 @@ function weekOf(key: string, volumeUsd1d: number): { weekUsd?: number } {
 }
 let fundPools = 0;
 for (const [key, entry] of large) {
+  if (gone.has(key)) continue;
   const { chainId, address, fund, tokens, numbers } = entry;
   const { pool, refused = 'stumm' } = state.checked[key] ?? { refused: 'stumm' as const };
   const usd = numbers!.tvlUsd;

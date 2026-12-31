@@ -435,20 +435,23 @@ export type UnmanagedPool = FinderPool & Pick<OtherPool, 'reason'>;
  */
 export function renewed(pool: FinderPool, now: DirectoryPool): FinderPool {
   if (pool.sources?.[0] === 'chain' && pool.gauge) return pool;
+  // (the finder reads what a hook takes itself, later than the directory did)
+  const fee = (pool.hook ?? now.hook)?.lpPips ?? now.fee;
+  // (most of the list are the directory's own entries: their numbers are these already)
+  if (pool.tvlUsd === now.tvlUsd && pool.volumeUsd1d === now.volumeUsd1d && pool.feesUsd1d === now.volumeUsd1d * keptOf(now) && pool.fee === fee) return pool;
   const { check, ...rest } = checkedPool(pool, {
     heldUsd: now.tvlUsd,
     fee: now.fee,
     lpFeeShare: now.dex === 'uniswap-v4' ? 1 : now.share,
     live: { volumeUsd1d: now.volumeUsd1d, tvlUsd: now.tvlUsd, ...(now.recent !== undefined ? { recent: now.recent } : {}) },
   });
-  // (the finder reads what a hook takes itself, later than the directory did)
-  const fee = (pool.hook ?? now.hook)?.lpPips ?? now.fee;
   return { ...rest, fee, ...(check?.emptied ? { check } : {}) };
 }
 
 /** The same on Solana, where the DEXes say themselves what their positions got of the day's fees. */
 export function renewedOnSolana(pool: FinderPool, now: SolanaDirectoryPool): FinderPool {
   const { tvlUsd, volumeUsd1d, feesUsd1d } = now;
+  if (pool.tvlUsd === tvlUsd && pool.volumeUsd1d === volumeUsd1d && pool.feesUsd1d === feesUsd1d && pool.fee === now.fee) return pool;
   const { check, ...rest } = checkedPool(pool, { heldUsd: tvlUsd, live: { volumeUsd1d, tvlUsd, ...(feesUsd1d !== undefined ? { feesUsd1d } : {}) } });
   return { ...rest, fee: pool.fee ?? now.fee, ...(check?.emptied ? { check } : {}) };
 }

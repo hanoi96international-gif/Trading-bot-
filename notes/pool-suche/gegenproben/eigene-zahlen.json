@@ -1,0 +1,8 @@
+[
+["nie abgekürzt", "  if (pool.tvlUsd === now.tvlUsd && pool.volumeUsd1d === now.volumeUsd1d && pool.feesUsd1d === now.volumeUsd1d * keptOf(now) && pool.fee === fee) return pool;\n", ""],
+["abgekürzt trotz anderem Geld", "if (pool.tvlUsd === now.tvlUsd && pool.volumeUsd1d === now.volumeUsd1d && pool.feesUsd1d === now.volumeUsd1d", "if (pool.volumeUsd1d === now.volumeUsd1d && pool.feesUsd1d === now.volumeUsd1d"],
+["abgekürzt trotz anderer Gebühr des Hooks", "keptOf(now) && pool.fee === fee) return pool;", "keptOf(now) && pool.fee === now.fee) return pool;"],
+["abgekürzt trotz anderem Handel", "pool.tvlUsd === now.tvlUsd && pool.volumeUsd1d === now.volumeUsd1d && pool.feesUsd1d === now.volumeUsd1d * keptOf(now) && pool.fee === fee", "pool.tvlUsd === now.tvlUsd && pool.fee === fee"],
+["Solana nie abgekürzt", "  if (pool.tvlUsd === tvlUsd && pool.volumeUsd1d === volumeUsd1d && pool.feesUsd1d === feesUsd1d && pool.fee === now.fee) return pool;\n", ""],
+["Solana trotz anderer Gebühren", "pool.volumeUsd1d === volumeUsd1d && pool.feesUsd1d === feesUsd1d && pool.fee === now.fee", "pool.volumeUsd1d === volumeUsd1d && pool.fee === now.fee"]
+]

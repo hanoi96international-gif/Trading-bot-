@@ -1,7 +1,7 @@
 // Which of the pools a chain has go into the app's directory, what lies in them, and how many stay out for which reason:
 // the rules of scripts/pool-verzeichnis.ts that need neither a node nor a service.
 import { currencyAt } from '../../src/currencies.ts';
-import { famousName, fundAddresses, fundNamed, trustedToken } from '../../src/fund-tokens.ts';
+import { famousName, fundAddresses, fundNamed, isDollarAt, trustedToken } from '../../src/fund-tokens.ts';
 import { KNOWN_POOL_USD, LEAST_POOL_USD, type PoolNumbers, fairlyPriced } from '../../src/pool-numbers.ts';
 import { plainLine } from '../../src/readable.ts';
 import { type Coin, type ScannedPool, knownWorth } from './lesen.ts';
@@ -9,6 +9,22 @@ import { type Coin, type ScannedPool, knownWorth } from './lesen.ts';
 const DAY = 86_400_000;
 const NATIVE = /^0x0{40}$/;
 const NONE: ReadonlySet<string> = new Set();
+
+/**
+ * What a coin nobody trades is meant to be worth: a dollar coin a dollar, one of another currency its rate. On 31.12.2026
+ * EURe, eMXN and eUSD counted as nothing on Polygon, and with them every pool that holds only such coins. (A coin that lost
+ * its worth is traded, so the market names its price first; the known ones are no dollars, isBrokenDollar.)
+ */
+export const parOf =
+  (chainId: string, rates: ReadonlyMap<string, { usd: number }>) =>
+  (token: string): number | undefined => {
+    const code = currencyAt(chainId, token);
+    return code ? rates.get(code)?.usd : isDollarAt(chainId, token, '') ? 1 : undefined;
+  };
+
+/** The thousands of coins only others list are asked for in turns, all of them once in so many runs: what one finds stays in the directory. */
+export const TURNS = 3;
+export const isTurnOf = (token: string, turn: number): boolean => Number.parseInt(token.slice(-6), 16) % TURNS === turn % TURNS;
 
 /** What it takes to be listed for a pool with a token the app does not know: in all, of the known one, traded a day, days since it was made. */
 export interface Demands {

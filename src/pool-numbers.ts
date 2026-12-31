@@ -77,8 +77,13 @@ export function screenedPool(chainId: string, raw: unknown): NamedPool | undefin
  * deposits and withdrawals and loses count where the owner takes everything out and puts it back every hour
  * (27.12.2026: 323 $ for the pool of GMEc on Aero, which held 210,203 $; 423 thousand for USDC/cbZEC, which held 1.63
  * million). `amounts`: how much of each token lies in the pool (PoolPurse.amounts), here at DexScreener's prices.
+ * `whole`: that is all there is of it (what the ticks of a Uniswap V4 pool say, the contract of a DEX the app knows). Then
+ * nothing means that everybody left, however long DexScreener goes on naming what lay there: on 31.12.2026 180,304 $ for
+ * USD3/USDC on Ethereum without one position, and 2.1 million for USDC/QUADRA on Base, whose hook lends its money to the
+ * pool only while somebody trades.
  */
-export function withHeld(chainId: string, named: PoolNumbers, amounts: ReadonlyMap<string, number>): PoolNumbers {
+export function withHeld(chainId: string, named: PoolNumbers, amounts: ReadonlyMap<string, number>, whole = false): PoolNumbers {
+  if (whole && [...amounts.values()].every((amount) => amount === 0)) return { ...named, tvlUsd: 0, knownUsd: 0 };
   const worth = [...amounts].map(([token, amount]) => ({ token, usd: amount * (named.prices?.get(token) ?? NaN) }));
   const sum = (list: typeof worth) => list.reduce((total, { usd }) => total + usd, 0);
   const tvlUsd = sum(worth);

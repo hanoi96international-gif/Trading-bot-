@@ -86,6 +86,21 @@ test('market keys: a pool the PositionManager does not know comes from its creat
   assert.deepEqual(await wrong.trader.marketKeys(CHAIN, wrong.v4, WETH, NBIS, []), []);
 });
 
+test('market keys: a usual pool nobody knows the key of is worked out, also where the list writes the wrapped coin', async () => {
+  // (Arc, X Layer, Ink: KyberSwap has no Uniswap V4 there, and the PositionManager none made by others)
+  const native = pairKey(ZeroAddress, NBIS, 500, 10, ZeroAddress);
+  const plain = pairKey(NBIS, USDG, 10_000, 200, ZeroAddress);
+  const ids = [native, plain].map((key) => poolIdOf(key).toLowerCase());
+  const world = makeTrader({ [NBIS]: [poolOf(ids[0]!, NBIS, WETH, 50_000), poolOf(ids[1]!, NBIS, USDG, 40_000)] });
+  const v4 = Object.assign(world.v4, { weth: WETH });
+  assert.deepEqual(await world.trader.marketKeys(CHAIN, v4, WETH, NBIS, []), [native]);
+  assert.deepEqual(await world.trader.marketKeys(CHAIN, v4, USDG, NBIS, []), [plain]);
+  // KyberSwap names the parts of an unusual one; the pool has the native coin, the list the wrapped one
+  const odd = pairKey(ZeroAddress, NBIS, 7500, 75, ZeroAddress);
+  const other = makeTrader({ [NBIS]: [poolOf(poolIdOf(odd).toLowerCase(), NBIS, WETH, 50_000)] }, new Set(), odd);
+  assert.deepEqual(await other.trader.marketKeys(CHAIN, Object.assign(other.v4, { weth: WETH }), WETH, NBIS, []), [odd]);
+});
+
 test('between two pools: what the largest pools of the token trade against; the hook of a way is the dearest', async () => {
   const world = makeTrader({ [NBIS]: [poolOf(`0x${'44'.repeat(20)}`, NBIS, USDG, 2_000), poolOf(`0x${'45'.repeat(20)}`, SPY, NBIS, 60_000), poolOf(`0x${'46'.repeat(20)}`, NBIS, HOOK, 10), poolOf(`0x${'47'.repeat(20)}`, NBIS, ZeroAddress, 9_000)] });
   assert.deepEqual(await world.trader.marketBetween(CHAIN, USDG, NBIS), [SPY, USDG]);

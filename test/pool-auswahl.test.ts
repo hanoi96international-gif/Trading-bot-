@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AGAINST_COIN, AGAINST_FUND, AGAINST_LISTED, type Candidate, MOST_OF_KNOWN, Tally, amountsIn, countedNumbers, demandsOf, isAlive, isHollow, largeEnough, plainName, rateIn, unfitBecause } from '../scripts/pool-scan/auswahl.ts';
-import type { Coin, ScannedPool } from '../scripts/pool-scan/lesen.ts';
+import { AGAINST_COIN, AGAINST_FUND, AGAINST_LISTED, type Candidate, MOST_OF_KNOWN, TURNS, Tally, amountsIn, countedNumbers, demandsOf, isAlive, isHollow, isTurnOf, largeEnough, parOf, plainName, rateIn, unfitBecause } from '../scripts/pool-scan/auswahl.ts';
+import { type Coin, type ScannedPool, coinsOn, knownWorth } from '../scripts/pool-scan/lesen.ts';
+import { BROKEN_DOLLARS, CURRENCY_TOKENS } from '../src/currency-data.ts';
+import { everyToken } from '../src/pool-factories.ts';
 import type { PoolNumbers } from '../src/pool-numbers.ts';
 import { fundAddresses } from '../src/fund-tokens.ts';
 import { listedTokens } from '../src/token-list.ts';
@@ -34,6 +36,34 @@ test('two known tokens: money is enough, nobody has to trade; one without a pric
   // (nobody says what the euro costs: the dollars count, and the euros are worth about the same)
   assert.equal(largeEnough('8453', pool([EURO, USDC], [usd(9_000), usd(499)]), coins), false);
   assert.equal(largeEnough('8453', pool([EURO, USDC], [usd(9_000), usd(501)]), coins), true);
+});
+
+test('a coin nobody trades counts what it is meant to be worth: a dollar, or its currency at its rate; never one that lost its dollar', async () => {
+  const rates = new Map([['EUR', { usd: 1.18 }], ['MXN', { usd: 0.055 }]]);
+  const par = parOf('137', rates);
+  const [eure, emxn, ejpy] = ['EUR', 'MXN', 'JPY'].map((code) => CURRENCY_TOKENS[code]!['137']![0]!);
+  const dollar = listedTokens('137').find(({ symbol }) => symbol === 'USDT0' || symbol === 'USDT')!.address;
+  assert.deepEqual([par(eure!), par(emxn!), par(ejpy!), par(dollar), par(dollar.toLowerCase()), par(NOBODY), par(WETH)], [1.18, 0.055, undefined, 1, 1, undefined, undefined]);
+  for (const [chainId, tokens] of Object.entries(BROKEN_DOLLARS)) for (const token of tokens) assert.equal(parOf(chainId, rates)(token), undefined, `${chainId} ${token}`);
+
+  // the market comes first, then the pools of the chain, then that
+  const mute = { call: async () => assert.fail('keine Antwort') } as never;
+  const usdOf = async (_chain: string, token: string) => (token === emxn ? 0.05 : undefined);
+  const read = await coinsOn('137', mute, usdOf, new Map([[eure!, 1.2]]), par);
+  assert.deepEqual([read.get(eure!)?.usd, read.get(emxn!)?.usd, read.get(dollar.toLowerCase())?.usd, read.get(ejpy!)?.usd], [1.2, 0.05, 1, undefined]);
+  assert.equal(read.size >= everyToken('137').length, true);
+  // a pool of two such coins was worth nothing
+  const both: ScannedPool = { dex: 'uniswap-v3', address: NOBODY, tokens: [eure!, emxn!], key: 500, held: [10n ** BigInt(read.get(eure!)!.decimals) * 1_000n, 0n] };
+  assert.deepEqual([knownWorth(both, await coinsOn('137', mute, async () => undefined, new Map(), par)), knownWorth(both, await coinsOn('137', mute, async () => undefined))], [1_180, 0]);
+});
+
+test('the coins only others list are asked for in turns: every one of them once in three runs', () => {
+  const tokens = Array.from({ length: 300 }, (_, at) => `0x${(at * 7_919).toString(16).padStart(40, '0')}`);
+  const turns = tokens.map((token) => Array.from({ length: TURNS }, (_, turn) => isTurnOf(token, turn)).filter(Boolean).length);
+  assert.deepEqual([...new Set(turns)], [1]);
+  const first = tokens.filter((token) => isTurnOf(token, 0)).length;
+  assert.equal(first > 60 && first < 140, true, `${first} von 300`);
+  assert.deepEqual(tokens.filter((token) => isTurnOf(token, TURNS)), tokens.filter((token) => isTurnOf(token, 0)));
 });
 
 test('an unknown token: less is asked of a pool with a fund, a stock, a metal or a currency than of one with a coin', () => {

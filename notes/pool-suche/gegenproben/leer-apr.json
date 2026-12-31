@@ -1,0 +1,3 @@
+[
+["leerer Pool nach den Büchern", "!(active > 0 && active * perUnit(10)", "!(active * perUnit(10)"]
+]

@@ -155,6 +155,9 @@ test('the APR by range from the books: what a small position got, a larger one s
   // on average twice as much lay there over the day: a unit earned half of 100 $ / 1e24
   const growth = { growth0: 2.5e-5, growth1: 2.5e-5 };
   assert.equal(rangeApr(poolDepthGauge({ ...depth, liquidity: 0n }, pool, { farm: false })!, 3.5, 1_000, false), undefined, 'niemand am Kurs: keine Zahl');
+  // nor in a pool nobody is in any more (0 $), whatever its books say of the day
+  const left = poolDepthGauge({ ...depth, liquidity: 0n, growth }, { tvlUsd: 0, apy: 0, apyBase: 0, feesUsd1d: 0 } as never, { farm: false })!;
+  assert.deepEqual([emptyAtPrice(left), rangeApr(left, 3.5, 1_000, false)], [true, undefined]);
   // a dollar of a million at the price: as good as nobody; the same dollars in a small pool are what there is
   const crumbs = plain.ranges.map(({ activeUsd }) => activeUsd);
   assert.equal(emptyAtPrice(poolDepthGauge(depth, { ...numbers, tvlUsd: crumbs.at(-1)! * 20_000 }, { farm: false })!), true);

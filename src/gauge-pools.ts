@@ -1171,7 +1171,7 @@ export interface PoolDepth {
   /** Dollar prices where the app knows them (one is enough: the other follows from the pool's price). */
   usd0?: number;
   usd1?: number;
-  /** What the pool holds now, raw (undefined where its tokens do not lie at the pool: Uniswap V4). */
+  /** What the pool holds now, raw (undefined where its tokens do not lie at the pool: Uniswap V4 with liquidity at the price). */
   held0?: bigint;
   held1?: bigint;
   /** The pool's address (Uniswap V4: its id) and its swap fee now, in millionths. */
@@ -1247,7 +1247,7 @@ export function poolDepthGauge(depth: PoolDepth, pool: EarningPool, rewards: Pla
     const { tickLower, tickUpper } = rangeFromPercent(depth.tick, depth.tickSpacing, percent, percent);
     return unitValue(sqrtP, tickLower, tickUpper, usd0, usd1, depth.decimals0, depth.decimals1);
   };
-  const nobody = !(active * perUnit(10) >= pool.tvlUsd * LEAST_AT_PRICE);
+  const nobody = !(active > 0 && active * perUnit(10) >= pool.tvlUsd * LEAST_AT_PRICE);
   const booked = depth.growth ? growthUsd(depth.growth, usd0, usd1, depth.decimals0, depth.decimals1) * 365 : undefined;
   // (where nobody is at the price there is nothing to hold the books against: only those that looked at the ticks count)
   const grown = booked !== undefined && (nobody ? depth.growth!.near === true : believable(depth.growth!, booked, Number.isFinite(fees) && active > 0 ? fees / active : undefined)) ? booked : undefined;

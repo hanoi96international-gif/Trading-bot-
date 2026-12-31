@@ -1,0 +1,8 @@
+[
+["Dollar ohne Sollwert", "isDollarAt(chainId, token, '') ? 1 : undefined", "undefined"],
+["Währung ohne Sollwert", "return code ? rates.get(code)?.usd : ", "return code ? undefined : "],
+["Währung als Dollar", "return code ? rates.get(code)?.usd : ", "return code ? 1 : "],
+["reihum: jeder Lauf alle", "Number.parseInt(token.slice(-6), 16) % TURNS === turn % TURNS", "turn >= 0 && token !== ''"],
+["reihum: nur die ersten Läufe", "=== turn % TURNS", "=== turn"],
+["reihum: immer dieselben", "=== turn % TURNS", "=== 0"]
+]
