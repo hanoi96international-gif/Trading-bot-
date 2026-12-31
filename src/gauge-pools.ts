@@ -1171,6 +1171,8 @@ export interface PoolDepth {
   /** Dollar prices where the app knows them (one is enough: the other follows from the pool's price). */
   usd0?: number;
   usd1?: number;
+  /** What everybody but this pool says they cost, where that was asked: it is no witness to its own price. */
+  elsewhere?: [number | undefined, number | undefined];
   /** What the pool holds now, raw (undefined where its tokens do not lie at the pool: Uniswap V4 with liquidity at the price). */
   held0?: bigint;
   held1?: bigint;

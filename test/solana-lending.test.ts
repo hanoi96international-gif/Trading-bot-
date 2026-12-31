@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { parseLend } from '../src/solana/lending.ts';
-import { SOLANA_DOLLARS } from '../src/app/solana-positions.ts';
+import { SOLANA_DOLLARS } from '../src/solana/programs.ts';
 
 // the real answer of lite-api.jup.ag/lend/v1/earn/tokens (22.12.2026, shortened to the fields read)
 const answer = JSON.parse(readFileSync(new URL('./fixtures/jupiter-lend.json', import.meta.url), 'utf8')) as Record<string, unknown>[];

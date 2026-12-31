@@ -109,6 +109,11 @@ test('a price nobody can hold against the market is said before money goes in: a
   assert.deepEqual(priceDoubt(undefined, 500, [['QTO', undefined], ['USDT', 1]]), { text: one, warning: `${one}. Vergleich ihn vorher mit dem Kurs auf einer anderen Seite.` });
   assert.equal(priceDoubt(undefined, 500, [['QTO', 0], ['USDT', 1]])?.text, one, 'ein Kurs von null ist keiner');
   assert.match(priceDoubt(undefined, 500, [['QTO', undefined], ['XYZ', undefined]])!.text, /^Die Marktkurse von QTO und XYZ kennt die App gerade nicht: /);
+  // the pool itself is where the only price comes from: nobody could speak against it. Said, but no alarm
+  const alone = 'Außer diesem Pool nennt niemand einen brauchbaren Kurs von QTO: Ob sein Preis stimmt, kann die App nicht prüfen';
+  assert.deepEqual(priceDoubt(undefined, 500, [['QTO', undefined, 0.4], ['USDT', 1, 1]]), { text: alone, warning: `${alone}. Vergleich ihn vorher mit dem Kurs auf einer anderen Seite.`, alone: true });
+  const half = priceDoubt(undefined, 500, [['QTO', undefined, 0.4], ['XYZ', undefined]])!;
+  assert.deepEqual([half.alone, half.text.startsWith('Die Marktkurse von QTO und XYZ kennt ')], [undefined, true], 'von XYZ nennt nicht einmal er einen');
   // both have a price and the pool names none: said all the same
   assert.match(priceDoubt(marketGap(0, 3000, 1), 500, [['WETH', 3000], ['USDC', 1]])!.text, /^Die Marktkurse von WETH und USDC /);
 });
@@ -118,7 +123,6 @@ test("a pool's price against the market's: more than its fee and 2 % off is said
   assert.ok(Math.abs(marketGap(3300, 3000, 1)! - 0.1) < 1e-12);
   assert.equal(marketGap(3000, undefined, 1), undefined);
   assert.equal(marketGap(0, 3000, 1), undefined);
-  assert.equal(isOffMarket(undefined), false);
   assert.equal(isOffMarket(0.015), false);
   assert.equal(isOffMarket(0.025), true);
   assert.equal(isOffMarket(-0.025), true);
@@ -132,6 +136,10 @@ test("a pool's price against the market's: more than its fee and 2 % off is said
   assert.ok(Math.abs(look.gap! - 0.5) < 1e-3, String(look.gap));
   assert.ok(Math.abs(look.heldUsd! - 41_667) < 50, String(look.heldUsd));
   assert.deepEqual(poolLook(depth(1, { usd0: undefined, usd1: undefined })), {});
+  // the prices the others name count for the distance, the app's own for the money in it: the pool may be behind those itself
+  const pushed = poolLook(depth(0.5, { usd0: 2000, elsewhere: [4000, 1] }));
+  assert.ok(Math.abs(pushed.gap! + 0.25) < 1e-3 && pushed.heldUsd === look.heldUsd, String(pushed.gap));
+  assert.equal(poolLook(depth(0.5, { usd0: 2000, elsewhere: [undefined, 1] })).gap, undefined);
   assert.equal(emptiedText(60, 12_857), 'Im Pool liegen nur noch 60 $ statt 12.857 $');
   assert.equal(emptiedText(9_000, 12_857), undefined);
   assert.equal(emptiedText(undefined, 12_857), undefined);

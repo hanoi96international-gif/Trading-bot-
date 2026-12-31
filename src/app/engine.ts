@@ -1004,6 +1004,11 @@ export class Engine {
       : 'Vorschau angefordert. Sie erscheint gleich im Protokoll, es wird nichts gesendet.';
   }
 
+  /** How far the price of a position's pool is off the market now (Rebalancer.offMarket). */
+  async offMarket(id: string): Promise<number | undefined> {
+    return this.slot(id).bot?.offMarket();
+  }
+
   requestCompound(id: string): string {
     const slot = this.activeSlot(id);
     try {

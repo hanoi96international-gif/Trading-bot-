@@ -14,6 +14,14 @@ export const MEMO_PROGRAM_V1 = 'Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo';
 export const WSOL_MINT = 'So11111111111111111111111111111111111111112';
 export const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 export const USDT_MINT = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB';
+/** Dollar stablecoins on Solana: worth a dollar when Jupiter names no price (USDC, USDT, USDG, PYUSD, USD1). */
+export const SOLANA_DOLLARS: ReadonlySet<string> = new Set([
+  USDC_MINT,
+  USDT_MINT,
+  '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH',
+  '2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo',
+  'USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB',
+]);
 /** Native SOL in the app (same as Relay): the address of the system program. */
 export const NATIVE_SOL = SYSTEM_PROGRAM;
 export const SOL_DECIMALS = 9;

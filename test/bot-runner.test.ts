@@ -168,7 +168,7 @@ interface World {
   /** "Meine Vaults". */
   saved: SavedVault[];
   /** What the pool a switcher wants to move to holds and what its first token costs; an error: no answer. */
-  targetPool?: { heldUsd?: number; usd0?: number | undefined } | Error;
+  targetPool?: { heldUsd?: number; usd0?: number | undefined; elsewhere?: [number | undefined, number | undefined] } | Error;
   /** What the plan of a new position has against its pool's price. */
   priceDoubt?: string;
   /** What DexScreener says was traded in it. */
@@ -328,10 +328,12 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
       };
     },
     // the look at the pool before a move: 2 million $ at 3.000 $, what the finder says (a test may change it)
-    poolDepth: async () => {
+    poolDepth: async (_target: unknown, doubted?: boolean) => {
+      assert.equal(doubted, true, 'was kosten die Token bei allen anderen als diesem Pool');
       if (world.targetPool instanceof Error) throw world.targetPool;
-      const { heldUsd, usd0 } = { heldUsd: 2_000_000, usd0: 3000, ...world.targetPool };
+      const { heldUsd, usd0, elsewhere } = { heldUsd: 2_000_000, usd0: 3000, elsewhere: undefined, ...world.targetPool };
       return {
+        ...(elsewhere ? { elsewhere } : {}),
         tick: 0,
         tickSpacing: 10,
         liquidity: 1n,
@@ -2650,6 +2652,15 @@ test('bot runner: the pool switcher stays where it is when the better pool was e
   world.targetPool = { usd0: undefined };
   await world.runner.run();
   assert.match(state.note ?? '', /Dorthin zieht er nicht um: Den Marktkurs von WETH\/USDC kennt die App gerade nicht: Ob der Preis im Pool stimmt, kann sie nicht prüfen\.$/);
+  // … nor where only that pool itself says what a token costs, or where all the others say something else
+  now += 31 * 60_000;
+  world.targetPool = { elsewhere: [undefined, 1] };
+  await world.runner.run();
+  assert.match(state.note ?? '', /Dorthin zieht er nicht um: Den Marktkurs von WETH\/USDC kennt die App gerade nicht: /);
+  now += 31 * 60_000;
+  world.targetPool = { elsewhere: [4_000, 1] };
+  await world.runner.run();
+  assert.match(state.note ?? '', /Dorthin zieht er nicht um: Der Preis im Pool liegt etwa 25 % unter dem Marktpreis\.$/);
   now += 31 * 60_000;
   world.targetPool = new Error('HTTP 429');
   await world.runner.run();
@@ -2729,6 +2740,7 @@ test('bot runner: the pool switcher moves a Solana position over its own bot, wi
     refused: '',
     refusedCause: undefined as Error | undefined,
     broken: '',
+    doubt: undefined as { text: string } | undefined,
     asked: [] as unknown[],
     moves: [] as unknown[],
   };
@@ -2755,6 +2767,10 @@ test('bot runner: the pool switcher moves a Solana position over its own bot, wi
         assert.deepEqual([id, target], [slotId, { dex: 'meteora', pool: 'new' }]);
         if (solana.refused) throw new SolanaPositionError(solana.refused, { cause: solana.refusedCause });
         return { move: { ...target, mintA: SOL, name: 'Meteora 0,1 %' }, back: { dex: 'raydium', pool: 'old', mintA: SOL, name: 'Raydium 0,04 %' }, lamports: solana.lamports, feePips: 1000 };
+      },
+      priceDoubt: async (...args: unknown[]) => {
+        assert.deepEqual(args, ['meteora', 'new', 1000]);
+        return solana.doubt;
       },
       requestMove: async (id: string, look: { move: { dex: string; pool: string } }, reason: string) => {
         solana.moves.push([id, look.move.pool, reason]);
@@ -2801,6 +2817,13 @@ test('bot runner: the pool switcher moves a Solana position over its own bot, wi
   assert.match(state.note!, /^Keine Verbindung \(seit [^)]*\): Orca antwortet gerade nicht\./);
   assert.equal(state.failures ?? 0, 0);
   solana.refused = '';
+  // the price of the new pool is off the market, or only that pool names one: no money goes there by itself
+  solana.doubt = { text: 'Der Preis im Pool liegt etwa 20 % über dem Marktpreis' };
+  now += 31 * 60_000;
+  await world.runner.run();
+  assert.match(state.note!, /\. Dorthin zieht er nicht um: Der Preis im Pool liegt etwa 20 % über dem Marktpreis\.$/);
+  assert.deepEqual([solana.moves.length, state.failures ?? 0], [0, 0]);
+  solana.doubt = undefined;
   // the rents of new arrays count: a month brings 125 $, it must cover the costs three times
   solana.lamports = 400_000_000n;
   now += 31 * 60_000;

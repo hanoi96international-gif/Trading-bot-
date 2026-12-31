@@ -126,6 +126,8 @@ async function main(): Promise<void> {
       // the start is tried again like any round: right after a server reboot the RPC is often not reachable yet
       if (!started) {
         await bot.init();
+        // a start of the bot ends a pause of its last run, as the message about the pause says
+        bot.resume(false);
         started = true;
       }
       await bot.tick();

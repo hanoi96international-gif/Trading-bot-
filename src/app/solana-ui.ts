@@ -4,12 +4,13 @@
 import { amountHint } from '../numbers.ts';
 import { formatUnits } from 'ethers';
 import type { PostFn } from '../http.ts';
+import type { MarketPrice } from '../market-price.ts';
 import type { FinderPool, SolanaPoolRef } from '../pools.ts';
 import { RWA_TOKENS } from '../rwa.ts';
 import { isSolanaAddress } from '../solana/base.ts';
 import { exportPrivateKey, newSolanaKeypair, solanaFromMnemonic, solanaFromPrivateKey, type SolanaKeypair } from '../solana/keys.ts';
 import { NATIVE } from '../bots.ts';
-import { NATIVE_SOL, SOL_DECIMALS, USDC_MINT, USDT_MINT, WSOL_MINT } from '../solana/programs.ts';
+import { NATIVE_SOL, SOLANA_DOLLARS, SOL_DECIMALS, USDC_MINT, USDT_MINT, WSOL_MINT } from '../solana/programs.ts';
 import { SolanaRpc } from '../solana/rpc.ts';
 import type { SolLend } from '../solana/lending.ts';
 import { SOL_STAKE_TOKENS, type SolStaking } from '../solana/staking.ts';
@@ -29,7 +30,7 @@ import { type RelayClient, type Requester, SOLANA_CHAIN_ID } from './relay.ts';
 import type { TaxToken } from './tax-ui.ts';
 import type { KeyValueStorage } from './platform.ts';
 import { SolanaBotWallet } from './solana-bot.ts';
-import { SOLANA_DOLLARS, SolanaPositions } from './solana-positions.ts';
+import { SolanaPositions } from './solana-positions.ts';
 import type { Proven } from './unproven.ts';
 import { SolanaPositionsView } from './solana-positions-ui.ts';
 import { SOURCE_NAMES, SolanaRefusedError, type SolanaSwapPlan, type SolanaSwapSource, SolanaTrader, takenQuote } from './solana-swap.ts';
@@ -88,6 +89,8 @@ export interface SolanaViewHooks {
   /** What worked with real money already (src/app/unproven.ts). */
   proven?: Proven;
   requester: Requester | undefined;
+  /** DexScreener's prices of Solana's tokens (src/market-price.ts). */
+  market?: MarketPrice;
   /** Relay's client of the app (one of the sources of a swap), with the user's API key. */
   relay: RelayClient;
   post: PostFn;
@@ -370,6 +373,7 @@ export class SolanaView {
       succeeded: (before, slot) => hooks.succeeded(before, slot.id, this.positions.label(slot)),
       notify: (text) => hooks.notify(text),
       volatility: (a, b) => hooks.volatility(a, b),
+      ...(hooks.market ? { market: hooks.market } : {}),
     });
     this.botWallet = new SolanaBotWallet(() => (this.wallet && this.trader ? { wallet: this.wallet, trader: this.trader } : undefined), this.positions);
     this.positionsView = new SolanaPositionsView({

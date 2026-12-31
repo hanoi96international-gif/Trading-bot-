@@ -121,7 +121,8 @@ import type { PositionResult } from '../pnl.ts';
 import { HYPERCORE_ID, SOLANA_RELAY_ID, chainInfo, chainLabel } from '../chains.ts';
 import { type SolanaBotWallet, SolanaShort, type SolanaSigned } from './solana-bot.ts';
 import { SolanaSendError } from '../solana/rpc.ts';
-import { SOLANA_DOLLARS, SolanaPositionError, type SolanaPositions, solanaPoolRef, solanaRangeText } from './solana-positions.ts';
+import { SOLANA_DOLLARS } from '../solana/programs.ts';
+import { SolanaPositionError, type SolanaPositions, solanaPoolRef, solanaRangeText } from './solana-positions.ts';
 import { SOURCE_NAMES, SolanaSwapError, type SolanaSwapPlan } from './solana-swap.ts';
 import {
   type CorePair,
@@ -576,7 +577,7 @@ export interface BotRunnerHooks {
 /** What the protection of a position needs of the Solana positions (src/app/solana-positions.ts). */
 export type BotSolana = Pick<
   SolanaPositions,
-  'list' | 'endedList' | 'view' | 'result' | 'guardLook' | 'requestExit' | 'exitPending' | 'holdRebalance' | 'look' | 'moving' | 'findPool' | 'lookAtMove' | 'requestMove' | 'askUnchecked'
+  'list' | 'endedList' | 'view' | 'result' | 'guardLook' | 'requestExit' | 'exitPending' | 'holdRebalance' | 'look' | 'moving' | 'findPool' | 'lookAtMove' | 'priceDoubt' | 'requestMove' | 'askUnchecked'
 >;
 
 /** What the portfolio trader needs of the bridge (src/app/bridge.ts). */
@@ -2575,14 +2576,18 @@ export class BotRunner {
     const [mintA, mintB] = ref.mints;
     const hint = { feeRate: better.fee, tvlUsd: better.tvlUsd, binStep: meteoraBinStep(better), ...(better.address ? { address: better.address } : {}) };
     let look: Awaited<ReturnType<BotSolana['lookAtMove']>>;
+    let doubt: Awaited<ReturnType<BotSolana['priceDoubt']>>;
     try {
       const pool = await solana.findPool(better.solana, mintA, mintB, hint);
       look = await solana.lookAtMove(bot.slotId, { dex: better.solana, pool });
+      doubt = await solana.priceDoubt(better.solana, pool, look.feePips);
     } catch (error) {
       if (!(error instanceof SolanaPositionError) || isSilence(error)) throw new BotNoAnswer(error instanceof SolanaPositionError ? error.message : `Solana antwortet gerade nicht (${errorText(error)}).`);
       // the pool does not take this position: looked at again with the next check
       return skip(`${compare}. Umziehen geht dort nicht: ${error.message}`);
     }
+    // its price is off the market or cannot be held against it: never moved to by itself (poorTarget on the EVM chains)
+    if (doubt) return skip(`${compare}. Dorthin zieht er nicht um: ${doubt.text}.`);
     const sol = await this.usd(SOLANA_RELAY_ID, NATIVE);
     if (sol === undefined) throw new BotSkip('Kein Kurs für SOL: die Kosten des Umzugs sind nicht bekannt.');
     const economics = switchEconomics(valueUsd, currentApr, betterApr, (Number(look.lamports) / 1e9) * sol, look.feePips);
@@ -2625,7 +2630,7 @@ export class BotRunner {
    */
   private async poorTarget(target: MoveTarget, pool: FinderPool, minApr: number, pair: string): Promise<string | undefined> {
     const depth = await this.hooks.trader
-      .poolDepth({ chainId: target.chainId, dex: target.dex as DexId, tokens: target.tokens, fee: target.fee, tickSpacing: target.tickSpacing, feePool: target.feePool, address: target.address })
+      .poolDepth({ chainId: target.chainId, dex: target.dex as DexId, tokens: target.tokens, fee: target.fee, tickSpacing: target.tickSpacing, feePool: target.feePool, address: target.address }, true)
       .catch(() => undefined);
     if (!depth) return 'Der Pool antwortet gerade nicht';
     // what a hook takes of swaps has to be seen before money goes in: never moved to by itself

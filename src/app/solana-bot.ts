@@ -3,8 +3,8 @@
 // swap is found again by its signature if the app ends while it runs.
 import { NATIVE as NATIVE_TOKEN } from '../bots.ts';
 import type { SolLend } from '../solana/lending.ts';
-import { NATIVE_SOL, SOL_DECIMALS, WSOL_MINT } from '../solana/programs.ts';
-import { SOLANA_DOLLARS, type SolanaPositions } from './solana-positions.ts';
+import { NATIVE_SOL, SOLANA_DOLLARS, SOL_DECIMALS, WSOL_MINT } from '../solana/programs.ts';
+import type { SolanaPositions } from './solana-positions.ts';
 import { OWN_SIGNATURE, SOURCE_NAMES, type SolanaSwapPlan, type SolanaTrader } from './solana-swap.ts';
 import type { SolanaHolding, SolanaWallet } from './solana-wallet.ts';
 

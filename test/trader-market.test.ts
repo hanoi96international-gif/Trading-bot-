@@ -170,10 +170,17 @@ test('a pool somebody bought out takes no position, and the plan of one says wha
   await assert.rejects(trader.poolInfo(target), (error: Error) => error instanceof TradeError && error.message === SOLD_OUT);
   trader.locate = async () => ({ pool: WETH, sqrtPriceX96: 2n ** 96n, address0: WETH, address1: USDG });
   await assert.rejects(trader.poolInfo(target), /weiter gelesen/);
-  const info = (more: Partial<PoolInfo>) => ({ price: 3_000, fee: 500, token0: { symbol: 'WETH' }, token1: { symbol: 'USDG' }, usd0: 3_000, usd1: 1, ...more }) as PoolInfo;
+  const info = (more: Partial<PoolInfo>) => ({ price: 3_000, fee: 500, token0: { symbol: 'WETH' }, token1: { symbol: 'USDG' }, usd0: 3_000, usd1: 1, elsewhere: { usd0: 3_000, usd1: 1, silent: false }, ...more }) as PoolInfo;
   assert.equal(poolDoubt(info({})), undefined);
   assert.match(poolDoubt(info({ price: 3_600 }))!.text, /^Der Preis im Pool liegt etwa 20 % über dem Marktpreis$/);
-  assert.match(poolDoubt(info({ usd0: undefined }))!.text, /^Den Marktkurs von WETH kennt die App gerade nicht: /);
+  // against what the others say, not against the app's own price, which may be the one of this very pool
+  assert.match(poolDoubt(info({ usd0: 3_600, price: 3_600 }))!.text, /^Der Preis im Pool liegt etwa 20 % über dem Marktpreis$/);
+  assert.match(poolDoubt(info({ usd0: undefined, elsewhere: { usd1: 1, silent: false } }))!.text, /^Den Marktkurs von WETH kennt die App gerade nicht: /);
+  const alone = poolDoubt(info({ elsewhere: { usd1: 1, silent: false } }))!;
+  assert.deepEqual([alone.alone, alone.text.slice(0, 63)], [true, 'Außer diesem Pool nennt niemand einen brauchbaren Kurs von WETH']);
+  // no answer is not "nobody else has a price"
+  const mute = poolDoubt(info({ elsewhere: { usd1: 1, silent: true } }))!;
+  assert.deepEqual([mute.alone, mute.text.slice(0, 49)], [undefined, 'Den Marktkurs von WETH kennt die App gerade nicht']);
   // what a hook takes of a swap counts like the fee: no arbitrage pays below that
   assert.equal(poolDoubt(info({ price: 3_200, hook: { hook: HOOK, lpPips: 3_000, hookPips: 57_000, totalPips: 60_000 } })), undefined);
 });
@@ -184,9 +191,9 @@ test('the plan of a new position says it to a person and to a bot: the price is 
   const trader = new Trader(wallet, {} as never) as unknown as { planCreate(request: unknown): Promise<CreatePlan>; poolInfo(): Promise<PoolInfo>; heldBalance(): Promise<bigint>; planRatio(): Promise<undefined> };
   trader.heldBalance = async () => 10n ** 24n;
   trader.planRatio = async () => undefined;
-  const plan = async (usd0: number | undefined, usd1: number | undefined) => {
+  const plan = async (usd0: number | undefined, usd1: number | undefined, elsewhere: object = { usd0, usd1, silent: false }) => {
     const token = (symbol: string, address: string) => ({ symbol, address, decimals: 18 });
-    const info = { chainId: '8453', dex: 'uniswap-v3', pool: HOOK, key: 500, fee: 500, tickSpacing: 10, tick: 0, sqrtPriceX96: 2n ** 96n, price: 1, balance0: 10n ** 24n, balance1: 10n ** 24n, token0: token('AAA', NBIS), token1: token('BBB', SPY), usd0, usd1 } as unknown as PoolInfo;
+    const info = { chainId: '8453', dex: 'uniswap-v3', pool: HOOK, key: 500, fee: 500, tickSpacing: 10, tick: 0, sqrtPriceX96: 2n ** 96n, price: 1, balance0: 10n ** 24n, balance1: 10n ** 24n, token0: token('AAA', NBIS), token1: token('BBB', SPY), usd0, usd1, elsewhere } as unknown as PoolInfo;
     trader.poolInfo = async () => info;
     return await trader.planCreate({ info, amount0: '1', amount1: '1', rangePercent: 5, stake: false });
   };
@@ -198,4 +205,8 @@ test('the plan of a new position says it to a person and to a bot: the price is 
   const blind = await plan(2, undefined);
   assert.equal(blind.priceDoubt, 'Den Marktkurs von BBB kennt die App gerade nicht: Ob der Preis im Pool stimmt, kann sie nicht prüfen');
   assert.equal(blind.warnings.length, 1);
+  // the only market of BBB: a bot reads it in the plan and leaves the pool alone, a person sees a line and no alarm
+  const alone = await plan(2, 2, { usd0: 2, silent: false });
+  assert.equal(alone.priceDoubt, 'Außer diesem Pool nennt niemand einen brauchbaren Kurs von BBB: Ob sein Preis stimmt, kann die App nicht prüfen');
+  assert.deepEqual([alone.warnings, alone.lines.at(-1)], [[], `${alone.priceDoubt}.`]);
 });

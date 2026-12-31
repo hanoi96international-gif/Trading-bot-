@@ -88,7 +88,7 @@ import type { PoolFinderState } from './pool-finder.ts';
 import { type AppSettings, knownChainIds } from './settings.ts';
 import { carryBlock } from './carry-ui.ts';
 import { trustedToken } from '../fund-tokens.ts';
-import { SOLANA_DOLLARS } from './solana-positions.ts';
+import { SOLANA_DOLLARS } from '../solana/programs.ts';
 import type { Proven } from './unproven.ts';
 import type { SolanaBotChoice } from './solana-ui.ts';
 import type { SolanaTokenInfo } from './solana-wallet.ts';

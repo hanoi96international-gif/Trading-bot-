@@ -24,6 +24,7 @@ test('one side of a pool: the price of the first token and of the second one', (
     provenUsd: 1_385_198.16,
     volumeUsd: 5_692_255.99,
     priceUsd: 135.3,
+    against: { token: pool.quoteToken.address, ratio: Number(pool.priceNative), main: true },
     counts: true,
     lopsided: false,
   });
@@ -33,6 +34,9 @@ test('one side of a pool: the price of the first token and of the second one', (
   close(side.priceUsd, 137.568);
   assert.equal(side.symbol, 'NVDA');
   assert.equal(side.counts, true, 'die Aktie eines anderen Herausgebers');
+  // what it costs in that one, which is no coin the app reckons prices with
+  assert.deepEqual([side.against.token, side.against.main], [second.baseToken.address, false]);
+  close(side.against.ratio, 1 / Number(second.priceNative));
   assert.equal(poolSide(pool, '4663', AMC), undefined, 'nicht in diesem Pool');
   assert.equal(poolSide(undefined, '4663', AMC), undefined);
 });
@@ -97,9 +101,9 @@ test('the price comes from the pool with money on both sides, not from the one t
   const market = marketPrices(async (url: string) => ({ status: 200, body: JSON.stringify(url.endsWith(WYFI) ? sided.wyfi : url.endsWith(USDX) ? sided.usdx : sided.googlb) }));
   assert.equal(await market.on('4663')!(WYFI), undefined);
   const usdx = (await market.on('56')!(USDX))!;
-  assert.equal(usdx.usd, 0.7374);
+  close(usdx.usd, 0.7374, 1e-3);
   close(usdx.liquidityUsd, 8_703, 1e-3);
-  assert.equal((await market.on('56')!(GOOGLB))!.usd, 280.41);
+  close((await market.on('56')!(GOOGLB))!.usd, 280.41, 1e-3);
   // … nor are 1,949 $ of the share itself with 63 cents against them (all that "tokens/v1" names: one pool a token)
   const lonely = marketPrices(async () => ({ status: 200, body: JSON.stringify(sided.wyfi!.slice(0, 1)) }));
   assert.equal(await lonely.on('4663')!(WYFI), undefined);

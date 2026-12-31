@@ -69,9 +69,11 @@ import { type Holding,
   windowApy,
   staysOut,
 } from '../pools.ts';
-import { DEX_NAMES as SOLANA_DEX_NAMES, SOLANA_DOLLARS, SOLANA_USDC, type SolanaDex, type SolanaPlace, solanaPoolRef } from './solana-positions.ts';
+import { SOLANA } from '../screener.ts';
+import { SOLANA_DOLLARS } from '../solana/programs.ts';
+import { DEX_NAMES as SOLANA_DEX_NAMES, SOLANA_USDC, type SolanaDex, type SolanaPlace, solanaPoolRef } from './solana-positions.ts';
 import { pipsText } from '../uniswap-v4.ts';
-import { falseDollarText, falseDollars, feeStrips, hookFeeBox, hookFeeOfPlan, uncheckedText } from './hook-fee-ui.ts';
+import { doubtLine, falseDollarText, falseDollars, feeStrips, hookFeeBox, hookFeeOfPlan, uncheckedText } from './hook-fee-ui.ts';
 import { EMPTY_AT_PRICE, aprSplit, bigPercent, hasBooks, liveRangeStrip, rangeAprBox, rangeChoice, rangeStrip } from './range-apr-ui.ts';
 import { SOLANA_DEXES, poolUrl as solanaPoolUrl } from './solana-positions-ui.ts';
 import { DEXES, type DexId, type DexInfo, SHOWN_DEX_IDS, dexInfo, firstSlipstream, isDexId, keyedByTickSpacing, onePoolPerPair, setsOf, shownDex } from '../dexes.ts';
@@ -132,7 +134,8 @@ import { later, stages } from './stages.ts';
 import { showOut } from './swap-boxes.ts';
 import { type Engine, type EngineStatus, type FoundPosition, type LogBuffer, type LogEntry, type PositionPayout, type SlotStatus, isGone } from './engine.ts';
 import { ZAP_MAX_LOSS_PERCENT, ZapQueue } from './zap.ts';
-import { countedBefore, dollars, emptiedWarning, poolLook } from '../pool-health.ts';
+import { countedBefore, dollars, emptiedWarning, offMarketText, poolLook } from '../pool-health.ts';
+import { DEPOSIT_LOSS, PRICE_LOSS } from '../price-trust.ts';
 import { MerklRewardsBook } from './merkl-rewards.ts';
 import { MerklView } from './merkl-ui.ts';
 import { MERKL_DISTRIBUTOR } from '../merkl.ts';
@@ -1014,6 +1017,7 @@ export class AppUi {
     this.solanaView = new SolanaView({
       proven,
       requester,
+      market: market?.on(SOLANA),
       relay,
       post: platform.post,
       storage: platform.storage,
@@ -1329,7 +1333,8 @@ export class AppUi {
       const view = slot.bot?.position;
       if (view) view.inRange ? inRange++ : outOfRange++;
       const label = `${pairName(slot)} (${slot.chainName})`;
-      const reason = slot.bot?.rebalance?.retryReason ?? slot.bot?.paused ?? slot.lastError;
+      const doubt = slot.settings.mode === 'automatisch' ? slot.bot?.priceDoubt : undefined;
+      const reason = slot.bot?.rebalance?.retryReason ?? slot.bot?.paused ?? slot.lastError ?? (doubt && `wartet mit dem Rebalance. ${doubt}`);
       if (reason) problems.push(`${label}: ${reason}`);
     }
     for (const slot of positions.list) {
@@ -5286,7 +5291,7 @@ export class AppUi {
           );
         }
         const doubt = poolDoubt(read);
-        if (doubt) health.appendChild(h('p', { class: 'warning small' }, `⚠ ${doubt.warning}`));
+        if (doubt) health.appendChild(doubtLine(doubt));
         void this.trader
           .poolDepth({ chainId, dex, tokens: pool.tokens!, fee: pool.fee, tickSpacing: pool.tickSpacing, feePool: pool.feePool, address: pool.address })
           .then((depth) => {
@@ -6775,7 +6780,7 @@ export class AppUi {
               'p',
               { class: 'alert warn small out-of-range' },
               icon('info'),
-              h('span', {}, slot.settings.mode === 'automatisch' ? `${state.text.replace(': verdient nichts', '')}: verdient gerade nichts, der Bot stellt sie neu auf.` : `${state.text.replace(': verdient nichts', '')}: verdient gerade nichts.`),
+              h('span', {}, `${state.text.replace(': verdient nichts', '')}: verdient gerade nichts${this.whatNow(slot)}`),
             )
           : null,
         // (what is not here any more earns nothing for this wallet)
@@ -6816,8 +6821,31 @@ export class AppUi {
     if (slot.error || bot?.paused) return [opButton('resume-position', 'Fortsetzen', () => this.act(() => this.engine!.resume(slot.id), 'Fortgesetzt.'), true)];
     if (bot?.rebalance?.retryAt) return [opButton('resume-position', 'Jetzt weiter', () => this.act(() => this.engine!.resume(slot.id), 'Geht weiter.'), true)];
     if (!view || !bot || !this.changeable(slot)) return [];
-    if (!view.inRange && slot.settings.mode !== 'automatisch') return [opButton('rebalance-now', 'Neu aufstellen', () => this.rebalanceNow(slot), true)];
+    if (this.waitsForUser(slot, view)) return [opButton('rebalance-now', 'Neu aufstellen', () => this.rebalanceNow(slot), true)];
     return [opButton('claim-position', 'Abholen', () => this.claimDialog(slot, view)), opButton('increase-position', 'Erhöhen', () => this.increaseDialog(slot, view))];
+  }
+
+  /** Outside its range, and the bot does not put it up anew by itself: switched off, only watching, or the pool's price is in doubt. */
+  private waitsForUser(slot: SlotStatus, view: PositionView): boolean {
+    return !view.inRange && (slot.settings.mode !== 'automatisch' || slot.bot?.priceDoubt !== undefined);
+  }
+
+  /** What happens next with a position outside its range, after "verdient gerade nichts". */
+  private whatNow(slot: SlotStatus): string {
+    const doubt = slot.bot?.priceDoubt;
+    if (slot.settings.mode !== 'automatisch') return doubt ? `. ${doubt}.` : '.';
+    return doubt ? `. Der Bot wartet: ${doubt}. ${PRICE_LOSS}.` : ', der Bot stellt sie neu auf.';
+  }
+
+  /** In a question about a position: its pool's price is off the market right now (said as soon as that is read). */
+  private offMarketNote(slot: SlotStatus, loss: string): HTMLElement {
+    const note = h('div', { class: 'off-market' });
+    const show = (text: string) => note.replaceChildren(h('p', { class: 'warning small' }, `⚠ ${text}. ${loss}`));
+    if (slot.bot?.priceDoubt) show(slot.bot.priceDoubt);
+    void this.engine!.offMarket(slot.id).then((gap) => {
+      if (gap !== undefined) show(offMarketText(gap));
+    }, () => undefined);
+    return note;
   }
 
   /** Its liquidity can be changed now: in the wallet, nothing under way. */
@@ -6829,13 +6857,24 @@ export class AppUi {
 
   private rebalanceNow(slot: SlotStatus): void {
     if (!this.botRunning()) return;
-    this.confirm(
+    const acts = slot.settings.mode === 'automatisch';
+    this.openDialog(
       'Jetzt neu aufstellen?',
-      slot.settings.mode === 'automatisch'
-        ? 'Der Bot zieht die Liquidität ab und legt die Position mit der eingestellten Range um den aktuellen Preis neu an, auch wenn sie gerade im Bereich ist.'
-        : 'Im Modus „Nur beobachten“ zeigt der Bot im Protokoll nur, was er tun würde.',
+      [
+        h(
+          'p',
+          {},
+          acts
+            ? 'Der Bot zieht die Liquidität ab und legt die Position mit der eingestellten Range um den aktuellen Preis neu an, auch wenn sie gerade im Bereich ist.'
+            : 'Im Modus „Nur beobachten“ zeigt der Bot im Protokoll nur, was er tun würde.',
+        ),
+        acts ? this.offMarketNote(slot, `${PRICE_LOSS}.`) : null,
+      ],
       'Neu aufstellen',
-      () => this.act(() => this.engine!.requestRebalance(slot.id)),
+      () => {
+        this.act(() => this.engine!.requestRebalance(slot.id));
+        return true;
+      },
     );
   }
 
@@ -6851,8 +6890,8 @@ export class AppUi {
       add(
         change
           ? opsRow(
-              view.inRange || slot.settings.mode === 'automatisch' ? null : opButton('claim-position', 'Abholen', () => this.claimDialog(slot, view)),
-              view.inRange || slot.settings.mode === 'automatisch' ? null : opButton('increase-position', 'Erhöhen', () => this.increaseDialog(slot, view)),
+              this.waitsForUser(slot, view) ? opButton('claim-position', 'Abholen', () => this.claimDialog(slot, view)) : null,
+              this.waitsForUser(slot, view) ? opButton('increase-position', 'Erhöhen', () => this.increaseDialog(slot, view)) : null,
               opButton('decrease-position', 'Verringern', () => this.decreaseDialog(slot, view)),
               opButton('exit-position', 'Auflösen', () => this.exitDialog(slot, view)),
             )
@@ -8015,6 +8054,7 @@ export class AppUi {
         view.inRange
           ? null
           : h('p', { class: 'small warning' }, `Die Position ist gerade außerhalb der Range und nimmt nur ${only}: der Bot tauscht alles dorthin. Besser erst neu aufstellen.`),
+        this.offMarketNote(slot, DEPOSIT_LOSS),
         penalty.element,
         h(
           'p',

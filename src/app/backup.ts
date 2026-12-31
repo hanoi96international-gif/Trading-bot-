@@ -164,7 +164,7 @@ export function summaryText({ positions, bots, transactions }: BackupSummary): s
 export function settledState(text: string): string {
   const state = parse(text) as Record<string, unknown> | null;
   if (!state || typeof state !== 'object') return text;
-  const { rebalance: _open, payout: _payout, exited: _exited, outOfRangeSince: _since, rewardCarry: _carry, ...rest } = state;
+  const { rebalance: _open, payout: _payout, exited: _exited, outOfRangeSince: _since, doubt: _doubt, rewardCarry: _carry, ...rest } = state;
   return JSON.stringify({ ...rest, leftover0: '0', leftover1: '0' });
 }
 
@@ -175,7 +175,7 @@ export function settledSolana(text: string): string {
   return JSON.stringify(
     (slots as Record<string, unknown>[])
       .filter((slot) => slot && typeof slot === 'object' && slot.mint)
-      .map(({ job: _job, exitAsked: _asked, leftoverA: _a, leftoverB: _b, retryAt: _retry, failures: _failures, lastError: _error, flowFrom: _flow, flowEarned: _earned, costs: _costs, ...slot }) => slot),
+      .map(({ job: _job, exitAsked: _asked, leftoverA: _a, leftoverB: _b, retryAt: _retry, failures: _failures, lastError: _error, flowFrom: _flow, flowEarned: _earned, costs: _costs, doubt: _doubt, ...slot }) => slot),
   );
 }
 

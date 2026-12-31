@@ -1,5 +1,6 @@
 import type { Earnings } from './earnings.ts';
 import type { KeptStreamLeaf } from './fables.ts';
+import type { KeptDoubt } from './price-trust.ts';
 
 export type Step = 'unstake' | 'withdraw' | 'collect' | 'swapReward' | 'swap' | 'mint' | 'increase' | 'stake' | 'claim';
 /**
@@ -98,6 +99,13 @@ export interface RebalanceState {
   budget1: string;
   tickLower?: number;
   tickUpper?: number;
+  /**
+   * Rebalance: the pool's price (token1 per token0, whole tokens) it may put money around: the one it began at, or one
+   * further off that somebody else confirmed (src/price-trust.ts). Unset: the next one it looks at.
+   */
+  price?: number;
+  /** The pool has a price others do not confirm: the rebalance waits. */
+  doubt?: KeptDoubt;
   /** How often the range had to be planned again because the price moved between swap and mint. */
   replans?: number;
   /** Times the planned range was placed again around a price that had moved next to its bound before the mint. */
@@ -283,6 +291,8 @@ export interface BotState {
   leftover0: string;
   leftover1: string;
   outOfRangeSince?: number;
+  /** The pool's price is far beyond the range and others do not confirm it: the bot leaves the position as it is. */
+  doubt?: KeptDoubt;
   rebalance?: RebalanceState;
   /**
    * The position was closed by the bot (exit): it stays empty, the app takes it out of its list. `paid`: the tokens the

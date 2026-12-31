@@ -4,6 +4,7 @@
 import { isBrokenDollar, isDoubtfulDollar } from '../currencies.ts';
 import { type FalseDollar, type FinderPool, MAX_TRANSFER_FEE_BPS, type TransferFeeNote, transferFeeRefuses } from '../pools.ts';
 import { type HookFee, hookFeeLines, pipsText } from '../uniswap-v4.ts';
+import type { PoolDoubt } from '../pool-health.ts';
 import type { CreatePlan } from './trader.ts';
 import { type VaultCost, costEarnedIn, roundTrip, vaultCostText } from './vault-trader.ts';
 import { formatUnits } from 'ethers';
@@ -94,6 +95,11 @@ export function transferFeeStrip(fee: TransferFeeNote, refusal = ''): HTMLElemen
     h('strong', {}, `${pipsText(fee.bps * 100)} je Bewegung`),
     h('span', {}, `behält der Herausgeber von ${fee.symbol}${refusal}`),
   );
+}
+
+/** What speaks against a pool's price, in a form before money goes in: an alarm, or where nobody could speak a plain note. */
+export function doubtLine({ warning, alone }: Pick<PoolDoubt, 'warning' | 'alone'>): HTMLElement {
+  return alone ? h('p', { class: 'small muted pool-alone' }, warning) : h('p', { class: 'small warning' }, `⚠ ${warning}`);
 }
 
 /**

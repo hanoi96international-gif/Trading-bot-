@@ -36,7 +36,7 @@ import {
   rangeShare,
 } from '../math.ts';
 import { tokenText } from '../numbers.ts';
-import { knownStables, knownWeth } from '../prices.ts';
+import { type PricesElsewhere, knownStables, knownWeth } from '../prices.ts';
 import {
   PERMIT2_EXPIRY_SECONDS,
   PERMIT2_SIGNATURE_SECONDS,
@@ -73,7 +73,7 @@ import { NoConnectionError } from '../no-connection.ts';
 import { FEE_TIER_DEXES } from '../pool-check.ts';
 import { BESIDE_WORDS, v4Held } from '../pool-factories.ts';
 import { guessV4Key } from '../pool-verify.ts';
-import { SOLD_OUT, marketGap, priceDoubt } from '../pool-health.ts';
+import { type PoolDoubt, SOLD_OUT, marketGap, priceDoubt } from '../pool-health.ts';
 import { reasonOf } from '../readable.ts';
 import { OWN_DEXES_CHAINS } from '../screener.ts';
 import { type AggregatorId, type AggregatorRoute, type SwapAggregator, sourceName } from './aggregator.ts';
@@ -383,6 +383,8 @@ export interface PoolInfo {
   /** Dollar prices, where known. */
   usd0?: number;
   usd1?: number;
+  /** … as everybody but this pool names them. */
+  elsewhere: PricesElsewhere;
 }
 
 /** Where a pool of the finder is, and its price. */
@@ -437,8 +439,13 @@ export interface CreatePlan {
 }
 
 /** What speaks against the price of a pool that was just read (priceDoubt, src/pool-health.ts). */
-export const poolDoubt = ({ price, usd0, usd1, hook, fee, token0, token1 }: PoolInfo): { text: string; warning: string } | undefined =>
-  priceDoubt(marketGap(price, usd0, usd1), hook?.totalPips ?? fee, [[token0.symbol, usd0], [token1.symbol, usd1]]);
+export const poolDoubt = ({ price, usd0, usd1, elsewhere, hook, fee, token0, token1 }: PoolInfo): PoolDoubt | undefined =>
+  priceDoubt(
+    marketGap(price, elsewhere.usd0, elsewhere.usd1),
+    hook?.totalPips ?? fee,
+    // (no answer is not "nobody else has a price of it")
+    [[token0.symbol, elsewhere.usd0, elsewhere.silent ? undefined : usd0], [token1.symbol, elsewhere.usd1, elsewhere.silent ? undefined : usd1]],
+  );
 
 export interface CreateResult {
   tokenId: string;
@@ -1627,7 +1634,10 @@ export class Trader {
         : { farm: undefined, feesToVoters: undefined };
     const sqrtPriceX96 = found.sqrtPriceX96;
     const sqrtP = sqrtPriceX96ToNumber(sqrtPriceX96);
-    const [usd0, usd1] = await this.poolPrices(chainId, dex, found, token0.address, token1.address);
+    const [[usd0, usd1], elsewhere] = await Promise.all([
+      this.poolPrices(chainId, dex, found, token0.address, token1.address),
+      this.pricesElsewhere(chainId, found.pool, token0.address, token1.address),
+    ]);
     return {
       chainId,
       dex,
@@ -1651,14 +1661,15 @@ export class Trader {
       feesToVoters,
       usd0,
       usd1,
+      elsewhere,
     };
   }
 
   /**
    * The pool a source named (found like for "Im Bot anlegen") with its price, tick spacing and the liquidity at the
-   * price, for the finder's APR by range. Reads nothing of the wallet.
+   * price, for the finder's APR by range. Reads nothing of the wallet. `doubted`: also what the others say of its price.
    */
-  async poolDepth(target: PoolTarget): Promise<PoolDepth> {
+  async poolDepth(target: PoolTarget, doubted = false): Promise<PoolDepth> {
     const { chainId, dex } = target;
     const contracts = dexContractsOn(dex, chainId, this.contracts);
     if (!contracts.positionManager) throw new TradeError(`${dexInfo(dex).name} gibt es für den Bot auf ${chainLabel(chainId)} nicht.`);
@@ -1690,8 +1701,9 @@ export class Trader {
       feeShare,
       dex === 'fables' ? [] : this.books.growth(chainId, this.wallet.provider(chainId), [{ address: found.pool, style: bookStyle(dex), stateView: contracts.stateView, tickSpacing: found.tickSpacing }]),
     ]);
-    const [[usd0, usd1], beside] = await Promise.all([
+    const [[usd0, usd1], elsewhere, beside] = await Promise.all([
       this.poolPrices(chainId, dex, found, token0.address, token1.address),
+      doubted ? this.pricesElsewhere(chainId, found.pool, token0.address, token1.address) : undefined,
       // DexScreener goes on naming what lay in a Uniswap V4 pool everybody left (31.12.2026: 2.1 million $ in USDC/QUADRA
       // on Base, whose hook lends its money only while somebody trades): with nothing at the price, its ticks tell
       dex === 'uniswap-v4' && active === 0n && contracts.stateView
@@ -1708,6 +1720,7 @@ export class Trader {
       decimals1: token1.decimals,
       ...(usd0 !== undefined ? { usd0 } : {}),
       ...(usd1 !== undefined ? { usd1 } : {}),
+      ...(elsewhere ? { elsewhere: [elsewhere.usd0, elsewhere.usd1] } : {}),
       ...(in0 !== undefined && in1 !== undefined ? { held0: in0, held1: in1 } : {}),
       address: found.pool,
       fee: found.fee,
@@ -2056,7 +2069,8 @@ export class Trader {
     lines.push(stakeLine(fresh, stake, positionReward));
     lines.push(`Gas: ${mostText(gas * maxFee, gasSymbol, true)}`);
     const doubt = poolDoubt(fresh);
-    if (doubt) warnings.push(doubt.warning);
+    if (doubt?.alone) lines.push(`${doubt.text}.`);
+    else if (doubt) warnings.push(doubt.warning);
     if (request.rangePercent < 1) warnings.push('Sehr enge Range: der Preis verlässt sie oft, jeder Rebalance kostet Gas und Tauschgebühren.');
     if (impact >= 1) {
       warnings.push(`Wenig Liquidität: Der Tausch ins Verhältnis bewegt den Preis im Pool ${impactText(impact)}; das kostet entsprechend.`);
@@ -2643,6 +2657,12 @@ export class Trader {
       if (stateView) oracle?.learnPool({ v4: found.pool, stateView, token0, token1 });
     }
     return Promise.all([this.usd(chainId, token0), this.usd(chainId, token1)]);
+  }
+
+  /** The same by everybody but the pool, whose own price is in question. */
+  private async pricesElsewhere(chainId: string, pool: string, token0: string, token1: string): Promise<PricesElsewhere> {
+    const oracle = await this.wallet.oracle(chainId).catch(() => undefined);
+    return oracle ? oracle.elsewhere(pool, token0, token1) : { silent: true };
   }
 
   /** At the block of the wallet's last transaction while it is recent: a lagging node would show the amount before it. */

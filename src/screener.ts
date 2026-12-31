@@ -9,6 +9,7 @@ import { lazyInterface } from './lazy-interface.ts';
 import { MULTICALL3, aggregate3Data, decodeAggregate3 } from './multicall.ts';
 import { knownTokens } from './prices.ts';
 import { rwaTokenAt } from './rwa.ts';
+import { SOLANA_DOLLARS, WSOL_MINT } from './solana/programs.ts';
 import { stockTokenAt } from './stock-tokens.ts';
 import { listedToken } from './token-list.ts';
 
@@ -78,6 +79,8 @@ export interface PoolSide {
   counts: boolean;
   /** Nearly all of the money is in one of the two tokens: `provenUsd` is less than the pool has. */
   lopsided: boolean;
+  /** The other token as the answer writes it, how many of it one token costs there, and whether it is one of the chain's main coins. */
+  against: { token: string; ratio?: number; main: boolean };
 }
 
 const finite = (value: unknown): number | undefined => {
@@ -144,15 +147,23 @@ export async function withReserves(raw: unknown, call: (to: string, data: string
   return raw.map((pair) => (held.has(pair) ? { ...pair, liquidity: held.get(pair) } : pair));
 }
 
-const common = new Map<string, ReadonlySet<string>>();
+/** DexScreener's name of Solana. */
+export const SOLANA = 'solana';
+/** What the pools of Solana are counted against: SOL and its dollars (small letters, as everything is compared here). */
+const common = new Map<string, ReadonlySet<string>>([[SOLANA, new Set([WSOL_MINT, ...SOLANA_DOLLARS].map((mint) => mint.toLowerCase()))]]);
 
-/** The gas coin, a stablecoin, a coin or asset of the app's lists, or one of Coinbase's tokens. */
-function knownToken(chainId: string, address: string): boolean {
+/** The gas coin, a stablecoin, or one of the other coins the app's own prices are read with (prices.ts). */
+function mainToken(chainId: string, address: string): boolean {
   if (/^0x0{40}$/.test(address)) return true;
   let tokens = common.get(chainId);
   if (!tokens) common.set(chainId, (tokens = new Set(knownTokens(chainId).map((token) => token.toLowerCase()))));
+  return tokens.has(address);
+}
+
+/** One of those, a coin or asset of the app's lists, or one of Coinbase's tokens. */
+function knownToken(chainId: string, address: string): boolean {
   return (
-    tokens.has(address) ||
+    mainToken(chainId, address) ||
     listedToken(chainId, address) !== undefined ||
     rwaTokenAt(chainId, address) !== undefined ||
     stockTokenAt(chainId, address) !== undefined ||
@@ -196,6 +207,8 @@ export function poolSide(pair: unknown, chainId: string, address: string): PoolS
   const price = prices[base ? 0 : 1];
   const proven = provenUsd(pool);
   const volume = finite(pool.volume?.h24);
+  const against = typeof other?.address === 'string' ? other.address : '';
+  const inSecond = finite(pool.priceNative);
   const text = (value: unknown): string => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '');
   return {
     symbol: text(token.symbol),
@@ -205,9 +218,13 @@ export function poolSide(pair: unknown, chainId: string, address: string): PoolS
     ...(volume ? { volumeUsd: volume } : {}),
     ...(price !== undefined && price > 0 ? { priceUsd: price } : {}),
     lopsided: proven < totalUsd,
+    against: {
+      token: against,
+      ...(inSecond !== undefined && inSecond > 0 ? { ratio: base ? inSecond : 1 / inSecond } : {}),
+      main: mainToken(chainId, against.toLowerCase()),
+    },
     counts:
-      typeof other?.address === 'string' &&
-      knownToken(chainId, other.address.toLowerCase()) &&
+      knownToken(chainId, against.toLowerCase()) &&
       (!OWN_DEXES_CHAINS.has(chainId) || appDex(String(pool.dexId), Array.isArray(pool.labels) ? pool.labels : [])) &&
       !isUnpriced(pool) &&
       !priceUnknown(pool),

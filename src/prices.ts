@@ -6,6 +6,7 @@ import { contractSaysNo, isDefinite } from './apr.ts';
 import { isNoAnswer } from './chain.ts';
 import { chainInfo } from './chains.ts';
 import type { DexAdapter } from './dex-adapter.ts';
+import { V4_UNLISTED } from './gecko-networks.ts';
 import type { MarketPrice, MarketQuote } from './market-price.ts';
 import { isSilentService } from './no-connection.ts';
 import { listedToken, listedTokens } from './token-list.ts';
@@ -43,6 +44,12 @@ const THIN_USD = 250_000;
  * the market: the only wrong ones, one by a factor of 1.9, had 73 and 0 dollars there, the others from 2,900 on).
  */
 const DUST_USD = 500;
+/**
+ * Against another pool, whose price is in doubt, a pool speaks from this much on, or where the market names its price as
+ * well: a gap of 2 % is worth 5 $ there, and somebody takes them. In a thinner one an old price stands for days. One the
+ * market knows and has no word of (nobody trades there, or it is small against the other one) needs THIN_USD.
+ */
+export const WORD_USD = 50_000;
 /**
  * That depth is reckoned from the liquidity at the price, and at an absurd price it costs nothing: on Avalanche KET stood
  * at 10,210 $ instead of 0.00016 in a pool with 1.43 USDT in it and a depth of 44,000 $. So where the market says nothing,
@@ -248,10 +255,20 @@ const poolKey = (pool: FoundPool): string => ('v4' in pool ? pool.v4 : pool.addr
 /** Two tokens in any order. */
 const pairOf = (a: string, b: string): string => [a, b].sort().join('/');
 
+/** Under what a price is kept: one asked for while a pool of the token is in doubt is another one. */
+const priceId = (token: string, doubted?: string): string => (doubted ? `${token} ${doubted}` : token);
+
 /** A pool the app holds a position in or shows: it prices its tokens whatever its fee (the keys of `sources` are the usual ones). */
 export type KnownPool = { token0: string; token1: string } & ({ address: string; dex?: Pick<DexAdapter, 'pool'> } | { v4: string; stateView: string });
 
 /** A price with what stands behind it: dollars (or units of the quote token) on one side of the pool. */
+/** Dollar prices of a pool's two tokens without that pool; `silent`: one who may know a missing one gave no answer. */
+export interface PricesElsewhere {
+  usd0?: number;
+  usd1?: number;
+  silent: boolean;
+}
+
 interface Quote {
   price: number;
   depth: number;
@@ -434,20 +451,22 @@ export class PriceOracle {
    * wrapped ETH are asked together (the provider batches the reads); the one with the most money at its price counts,
    * so a forgotten little pool does not set the price of a token that trades elsewhere. Then the pools the app knows
    * (learnPool) against any other token, and for a price with little behind it the market. A price read less than
-   * `maxAgeMs` ago is used again (the price orders of the bots ask for fresher ones, from pools only).
+   * `maxAgeMs` ago is used again (the price orders of the bots ask for fresher ones, from pools only). `doubted`: a pool
+   * (address or V4 id, small letters) whose own price is in question: what the others say of the token (MarketPrice).
    */
-  async usd(address: string, maxAgeMs = PRICE_TTL_MS): Promise<number | undefined> {
+  async usd(address: string, maxAgeMs = PRICE_TTL_MS, doubted?: string): Promise<number | undefined> {
     const token = getAddress(address);
     if (this.stables.has(token)) return this.stablePrice(token);
-    const market = maxAgeMs >= PRICE_TTL_MS ? this.market : undefined;
-    const cached = this.prices.get(token);
+    const market: MarketPrice | undefined = maxAgeMs >= PRICE_TTL_MS && this.market ? (asked, maxAge) => this.market!(asked, maxAge, doubted) : undefined;
+    const id = priceId(token, doubted);
+    const cached = this.prices.get(id);
     if (cached && Date.now() - cached.at < maxAgeMs && (market || !cached.market)) return cached.usd;
-    const key = market ? token : `${token} pools`;
+    const key = market ? id : `${id} pools`;
     const pending = this.pendingPrices.get(key);
     if (pending) return pending;
     const { anchors } = this;
-    const work = this.price(token, maxAgeMs, market).then((price) => {
-      if (price.usd !== undefined || anchors === this.anchors) this.prices.set(token, { ...price, at: Date.now() });
+    const work = this.price(token, maxAgeMs, market, doubted).then((price) => {
+      if (price.usd !== undefined || anchors === this.anchors) this.prices.set(id, { ...price, at: Date.now() });
       return price.usd;
     });
     this.pendingPrices.set(key, work);
@@ -462,9 +481,28 @@ export class PriceOracle {
    * Who kept silent as `usd` found no price last time: the market, a node, one of the DEXes. Undefined: they all answered,
    * and there is none. (Where not even the first DEX answers, `usd` throws.)
    */
-  unanswered(address: string): unknown {
-    const cached = this.prices.get(getAddress(address));
+  unanswered(address: string, doubted?: string): unknown {
+    const cached = this.prices.get(priceId(getAddress(address), doubted));
     return cached?.usd === undefined ? cached?.silent : undefined;
+  }
+
+  /** What the two tokens of a pool cost by everybody but that pool: it is no witness to its own price. */
+  async elsewhere(pool: string, token0: string, token1: string): Promise<PricesElsewhere> {
+    const doubted = pool.toLowerCase();
+    let silent = false;
+    const [usd0, usd1] = await Promise.all(
+      [token0, token1].map(async (token) => {
+        try {
+          const usd = await this.usd(token, undefined, doubted);
+          if (usd === undefined && this.unanswered(token, doubted) !== undefined) silent = true;
+          return usd;
+        } catch {
+          silent = true;
+          return undefined;
+        }
+      }),
+    );
+    return { usd0, usd1, silent };
   }
 
   /**
@@ -477,9 +515,9 @@ export class PriceOracle {
   }
 
   /** The price of a pool with money in it: one found with next to nothing is left out, and the next deepest counts. */
-  private async price(token: string, maxAgeMs: number, market: MarketPrice | undefined): Promise<{ usd: number | undefined; market?: boolean; silent?: unknown }> {
+  private async price(token: string, maxAgeMs: number, market: MarketPrice | undefined, doubted?: string): Promise<{ usd: number | undefined; market?: boolean; silent?: unknown }> {
     for (let left = HOLLOW_MAX; left > 0; left--) {
-      const { from, ...price } = await this.look(token, maxAgeMs, market);
+      const { from, ...price } = await this.look(token, maxAgeMs, market, doubted);
       if (!from || (await this.hasMoney(from))) return price;
     }
     return { usd: undefined };
@@ -521,7 +559,8 @@ export class PriceOracle {
   }
 
   /** `from`: the pool behind the price, where nobody but itself speaks for it. */
-  private async look(token: string, maxAgeMs: number, market: MarketPrice | undefined): Promise<{ usd: number | undefined; market?: boolean; from?: Quote['from']; silent?: unknown }> {
+  private async look(token: string, maxAgeMs: number, market: MarketPrice | undefined, doubted?: string): Promise<{ usd: number | undefined; market?: boolean; from?: Quote['from']; silent?: unknown }> {
+    const own = [...this.own].flatMap(([id, pool]) => (id === doubted ? [] : [pool]));
     // (who gave no answer is told with a price that is missing, never with one that was found)
     let silent: unknown;
     const quiet = (error: unknown) => {
@@ -532,14 +571,15 @@ export class PriceOracle {
     const ask = (address: string, maxAge?: number) => (market ? market(address, maxAge).catch(quiet) : Promise.resolve(undefined));
     let failure: unknown;
     let confirmed = false;
-    let best = await this.anchored(token, maxAgeMs).catch((error: unknown) => {
+    let wordless = false;
+    let best = await this.anchored(token, maxAgeMs, true, doubted).catch((error: unknown) => {
       failure = error;
       return undefined;
     });
     if ((!best || best.depth < THIN_USD) && !this.hubs.includes(token)) {
       const quotes = await Promise.all(
         this.hubs.map(async (hub): Promise<Quote | undefined> => {
-          const [usd, quote] = await Promise.all([this.anchored(hub, maxAgeMs).catch(quiet), this.bestPrice(token, hub).catch(quiet)]);
+          const [usd, quote] = await Promise.all([this.anchored(hub, maxAgeMs, true, doubted).catch(quiet), this.bestPrice(token, hub, doubted).catch(quiet)]);
           return usd && quote && inDollars(quote, usd.price);
         }),
       );
@@ -547,21 +587,21 @@ export class PriceOracle {
     }
     if (!best || best.depth < THIN_USD) {
       const quotes = await Promise.all(
-        [...this.own.values()].map(async ({ found, token1 }): Promise<Quote | undefined> => {
+        own.map(async ({ found, token1 }): Promise<Quote | undefined> => {
           const other = found.token0 === token ? token1 : token1 === token ? found.token0 : undefined;
           // against a stablecoin or wrapped ETH it is among the pools asked above
           if (!other || this.isAnchor(other)) return undefined;
           // the price of wrapped ETH itself does not wait for one that is found over wrapped ETH
-          const usd = (await this.anchored(other, maxAgeMs, token !== this.weth).catch(quiet))?.price ?? (await ask(other))?.usd;
+          const usd = (await this.anchored(other, maxAgeMs, token !== this.weth, doubted).catch(quiet))?.price ?? (await ask(other))?.usd;
           if (usd === undefined) return undefined;
-          const quote = await this.bestPrice(token, other).catch(quiet);
+          const quote = await this.bestPrice(token, other, doubted).catch(quiet);
           return quote && inDollars(quote, usd);
         }),
       );
       best = deeper([best, ...quotes]);
     }
     if (!best || best.depth < THIN_USD) {
-      const quote = await ask(token);
+      const quote = await (market ? market(token).then((named) => ((wordless = !named), named), quiet) : undefined);
       if (quote && (!best || apart(quote.usd, best.price) > MARKET_AGREES)) return { usd: quote.usd, market: true };
       confirmed = quote !== undefined;
     } else if (!this.main.has(token)) {
@@ -576,8 +616,10 @@ export class PriceOracle {
     // no answer is not "no price": asked again
     if (!best && failure !== undefined) throw failure;
     // a forgotten pool and a market that is silent: no number is better than a wrong one (the app's own positions do count)
-    const mine = [...this.own.values()].some(({ found, token1 }) => found.token0 === token || token1 === token);
-    if (!best || (best.depth < DUST_USD && !mine)) return { usd: undefined, silent: silent ?? this.silentDex(token) };
+    const mine = !doubted && own.some(({ found, token1 }) => found.token0 === token || token1 === token);
+    const listed = wordless && best?.from && !('v4' in best.from.pool && V4_UNLISTED.has(`${this.chainId}`));
+    const least = mine ? 0 : !doubted || confirmed ? DUST_USD : listed ? THIN_USD : WORD_USD;
+    if (!best || best.depth < least) return { usd: undefined, silent: silent ?? this.silentDex(token) };
     return { usd: best.price, ...(best.from && !confirmed && !mine && !this.main.has(token) ? { from: best.from } : {}) };
   }
 
@@ -618,15 +660,15 @@ export class PriceOracle {
   }
 
   /** Price and depth in dollars over the pools against the stablecoins and wrapped ETH; an error if one was missing and the rest is thin. */
-  private async anchored(token: string, maxAgeMs: number, overWeth = true): Promise<Quote | undefined> {
+  private async anchored(token: string, maxAgeMs: number, overWeth = true, doubted?: string): Promise<Quote | undefined> {
     if (this.stables.has(token)) return { price: this.stablePrice(token), depth: Infinity };
     const { weth } = this;
     const ways: Promise<Quote | undefined>[] = [...this.stables].map((stable) =>
-      this.bestPrice(token, stable).then((quote) => quote && inDollars(quote, this.stablePrice(stable))),
+      this.bestPrice(token, stable, doubted).then((quote) => quote && inDollars(quote, this.stablePrice(stable))),
     );
     if (overWeth && weth && token !== weth) {
       ways.push(
-        Promise.all([this.bestPrice(token, weth), this.usd(weth, maxAgeMs)]).then(([quote, usd]) =>
+        Promise.all([this.bestPrice(token, weth, doubted), this.usd(weth, maxAgeMs, doubted)]).then(([quote, usd]) =>
           quote && usd !== undefined ? inDollars(quote, usd) : undefined,
         ),
       );
@@ -638,8 +680,8 @@ export class PriceOracle {
     return best;
   }
 
-  /** Price of `token` in units of `quote` from the pool of the pair with the most liquidity, and what stands behind it. */
-  private async bestPrice(token: string, quote: string): Promise<Quote | undefined> {
+  /** Price of `token` in units of `quote` from the pool of the pair with the most liquidity (`doubted`: not this one), and what stands behind it. */
+  private async bestPrice(token: string, quote: string, doubted?: string): Promise<Quote | undefined> {
     const [base, other, pools] = await Promise.all([this.token(token), this.token(quote), this.poolsOf(token, quote)]);
     if (!base || !other) return undefined;
     const mine = [...this.own.values()].flatMap(({ found, token1 }) =>
@@ -648,7 +690,7 @@ export class PriceOracle {
     const key = poolKey;
     const seen = new Set(pools.map(key));
     const states = await Promise.all(
-      [...pools.filter((found) => !this.isHollow(found)), ...mine.filter((found) => !seen.has(key(found)))].map(async (found) => {
+      [...pools.filter((found) => !this.isHollow(found)), ...mine.filter((found) => !seen.has(key(found)))].filter((found) => key(found) !== doubted).map(async (found) => {
         if ('v4' in found) {
           const [slot0, active] = await Promise.all([found.stateView.getSlot0(found.v4), found.stateView.getLiquidity(found.v4)]);
           return { sqrtPriceX96: slot0.sqrtPriceX96 as bigint, liquidity: active as bigint, pool: found };

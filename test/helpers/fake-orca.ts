@@ -49,10 +49,13 @@ export function fakeOrca(options: { inRange?: boolean } = {}) {
   const position = parseOrcaPosition(orcaPosition.address, positionData);
   // the price falls 150 ticks below the position: all of it is token A now (or it sits in the middle of the range)
   const tick = options.inRange ? Math.floor((position.tickLower + position.tickUpper) / 2) : position.tickLower - 150;
-  const sqrt = sqrtPriceAtTick(tick, 'orca');
-  const poolView = new DataView(poolData.buffer);
-  for (let i = 0; i < 16; i++) poolData[65 + i] = Number((sqrt >> BigInt(8 * i)) & 0xffn);
-  poolView.setInt32(81, tickAtSqrtPrice(sqrt, 'orca'), true);
+  /** Somebody trades: the pool's price is at this tick from now on. */
+  const moveTo = (to: number) => {
+    const sqrt = sqrtPriceAtTick(to, 'orca');
+    for (let i = 0; i < 16; i++) poolData[65 + i] = Number((sqrt >> BigInt(8 * i)) & 0xffn);
+    new DataView(poolData.buffer).setInt32(81, tickAtSqrtPrice(sqrt, 'orca'), true);
+  };
+  moveTo(tick);
   const pool = parseOrcaPool(orcaPool.address, poolData);
   /** Position accounts by address (the fixture's and the ones the bot opens) and the NFTs in the wallet. */
   const positions = new Map<string, Uint8Array>([[orcaPosition.address, positionData]]);
@@ -282,7 +285,7 @@ export function fakeOrca(options: { inRange?: boolean } = {}) {
     state.signatures.unshift(`tx-${state.signatures.length + 1}`);
     return mint;
   };
-  return { owner, pool, position, state, wallet, trader, effects, positionData, positions, nfts, sentAway, openedElsewhere, priceRaw, priceUsd, prices };
+  return { owner, pool, position, state, wallet, trader, effects, positionData, positions, nfts, sentAway, openedElsewhere, moveTo, priceRaw, priceUsd, prices };
 }
 
 /** The transactions in order: `first`, then at most two top-ups (swap the rest into the ratio, put it in). */
@@ -301,7 +304,7 @@ export function botOn(
   fake: ReturnType<typeof fakeOrca>,
   storage: ReturnType<typeof memoryStorage>,
   clock: { now: number },
-  hooks: Partial<Pick<SolanaPositionsHooks, 'requester' | 'dailyLimit' | 'volatility' | 'succeeded'>> = {},
+  hooks: Partial<Pick<SolanaPositionsHooks, 'requester' | 'dailyLimit' | 'volatility' | 'succeeded' | 'market'>> = {},
 ) {
   const logs: string[] = [];
   const notes: string[] = [];
