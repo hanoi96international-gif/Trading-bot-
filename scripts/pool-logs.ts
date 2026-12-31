@@ -28,11 +28,11 @@ export const INITIALIZE = new Interface([
 const TOPIC = INITIALIZE.getEvent('Initialize')!.topicHash;
 const SPANS = [100_000, 50_000, 10_000, 1_000, 100];
 const message = (error: unknown): string => `${error instanceof Error ? error.message : String(error)}`;
-const tooFar = (error: unknown): boolean => /block range|spans \d+ blocks|range (is )?too|limited to a|exceed|too many (results|logs)|query returned more/i.test(message(error));
+const tooFar = (error: unknown): boolean => /block range|spans \d+ blocks|ranges? over \d+ blocks|range (is )?too|limited to a|exceed|too many (results|logs)|query returned more/i.test(message(error));
 /** The node no longer has what so old a block is asked for. */
 export const noHistory = (error: unknown): boolean => /archive|pruned|missing trie|history|not available/i.test(message(error));
 /** The node counts the requests of this address. */
-const limited = (error: unknown): boolean => /rate.?limit|too many requests|\b429\b/i.test(message(error));
+const limited = (error: unknown): boolean => /rate.?limit|(request|usage) limit|too many requests|\b429\b/i.test(message(error));
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** Lets every request through until the node says that it counts them, then one at a time with a pause between, longer if it still does. */
@@ -69,9 +69,9 @@ class Pace {
  * stands in for a moment and gives none (29.12.2026: BNB Chain was left out of a run without a word). So it is asked
  * again after a while, longer in all than the app leaves a busy node alone (two minutes).
  */
-export async function widestSpan(provider: Provider, address: string, waitMs = 1_000): Promise<number> {
+export async function widestSpan(provider: Provider, address: string, waitMs = 1_000, rounds = 3): Promise<number> {
   let last: unknown;
-  for (let round = 1; round <= 3; round++) {
+  for (let round = 1; round <= rounds; round++) {
     if (round > 1) await pause(45 * waitMs * (round - 1));
     const head = await provider.getBlockNumber();
     for (const span of SPANS) {
@@ -90,6 +90,18 @@ export async function widestSpan(provider: Provider, address: string, waitMs = 1
     }
   }
   throw new Error(`der Knoten gibt keine Logs her: ${message(last)}`);
+}
+
+/**
+ * The one node of a chain whose logs are searched, and how far one search reaches there: each of `alone` is asked by
+ * itself, the widest counts (the first of equals). Asked in turns like everything else, a chain gave what the busy one
+ * and its stand-ins had in common: of Base 100 blocks a search on 31.12.2026, so nothing of the day was read, while one
+ * of its nodes allows 50,000. Where none answers at once, `usual` is asked with patience.
+ */
+export async function logNodeOf(usual: Provider, alone: readonly Provider[], address: string, waitMs = 1_000): Promise<{ provider: Provider; span: number }> {
+  const answers = await Promise.all(alone.map((provider) => widestSpan(provider, address, waitMs, 1).then((span) => ({ provider, span }), () => undefined)));
+  const best = answers.reduce((most, answer) => (answer && answer.span > (most?.span ?? 0) ? answer : most), undefined);
+  return best ?? { provider: usual, span: await widestSpan(usual, address, waitMs) };
 }
 
 export interface LogSearch {

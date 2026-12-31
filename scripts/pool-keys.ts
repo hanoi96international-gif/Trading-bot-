@@ -6,8 +6,8 @@ import { Contract, type Provider, getAddress, isError, toQuantity } from 'ethers
 import { PostRpcProvider } from '../src/app/platform.ts';
 import { dexContracts } from '../src/dexes.ts';
 import { type PoolKey, pairKey } from '../src/uniswap-v4.ts';
-import { post, providerOf } from './finder-list.ts';
-import { INITIALIZE, noHistory, widestSpan } from './pool-logs.ts';
+import { nodesOf, post, providerOf } from './finder-list.ts';
+import { INITIALIZE, logNodeOf, noHistory } from './pool-logs.ts';
 
 const TOPIC = INITIALIZE.getEvent('Initialize')!.topicHash;
 /** Public nodes that know more of the past than a chain's usual one, asked after it, and the span they allow (27.12.2026). */
@@ -29,27 +29,30 @@ type PlainLog = { address: string; topics: readonly string[]; data: string };
 
 /** The nodes to ask for the past of a chain. They are their own: one that refuses an old block is left alone for a while. */
 export async function pastNodesOf(chainId: string, manager: string): Promise<PastNode[]> {
+  const usual = providerOf(chainId);
   const past = PAST_NODES[chainId];
-  const providers = [{ provider: providerOf(chainId) }, ...(past ? [{ provider: new PostRpcProvider(past.url, post as never, BigInt(chainId)), known: past.span }] : [])];
-  return Promise.all(
-    providers.map(async ({ provider, known }: { provider: PostRpcProvider; known?: number }) => {
-      const view = new Contract(dexContracts('uniswap-v4', chainId)!.stateView!, ['function getSlot0(bytes32) view returns (uint160 sqrtPriceX96, int24, uint24, uint24)'], provider);
-      return {
-        provider,
-        span: known ?? (await widestSpan(provider, manager).catch(() => undefined)) ?? 900,
-        liveAt: async (poolId, block) => {
-          try {
-            return ((await view.getSlot0!(poolId, { blockTag: block })).sqrtPriceX96 as bigint) > 0n;
-          } catch (error) {
-            // before this contract was there, there was no pool either
-            if (isError(error, 'BAD_DATA') && error.value === '0x') return false;
-            throw error;
-          }
-        },
-        logsOf: async (block) => ((await provider.send('eth_getBlockReceipts', [toQuantity(block)])) as { logs: PlainLog[] }[]).flatMap(({ logs }) => logs),
-      } satisfies PastNode;
-    }),
-  );
+  const older = past && new PostRpcProvider(past.url, post as never, BigInt(chainId));
+  const readers = [
+    // (what a chain's nodes say of its state they say in turns, its logs the one that gives most of them)
+    { provider: usual, logs: await logNodeOf(usual, nodesOf(chainId), manager).catch(() => ({ provider: usual, span: 900 })) },
+    ...(older ? [{ provider: older, logs: { provider: older, span: past.span } }] : []),
+  ];
+  return readers.map(({ provider, logs }) => {
+    const view = new Contract(dexContracts('uniswap-v4', chainId)!.stateView!, ['function getSlot0(bytes32) view returns (uint160 sqrtPriceX96, int24, uint24, uint24)'], provider);
+    return {
+      ...logs,
+      liveAt: async (poolId, block) => {
+        try {
+          return ((await view.getSlot0!(poolId, { blockTag: block })).sqrtPriceX96 as bigint) > 0n;
+        } catch (error) {
+          // before this contract was there, there was no pool either
+          if (isError(error, 'BAD_DATA') && error.value === '0x') return false;
+          throw error;
+        }
+      },
+      logsOf: async (block) => ((await provider.send('eth_getBlockReceipts', [toQuantity(block)])) as { logs: PlainLog[] }[]).flatMap((receipt) => receipt.logs),
+    } satisfies PastNode;
+  });
 }
 
 export interface KeySearch {

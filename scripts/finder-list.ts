@@ -40,6 +40,8 @@ export const settings = defaultSettings();
 export const contracts = DEFAULT_CONTRACTS;
 export const wallet = new WalletHome({ engine: () => undefined, settings, contracts, post: post as never });
 export const providerOf = (chainId: string) => new PostRpcProvider(rpcUrlOf(settings, chainId), post as never, BigInt(chainId), { fallbacks: rpcFallbacksOf(settings, chainId) });
+/** Each public node of a chain by itself, none standing in for another. */
+export const nodesOf = (chainId: string) => [rpcUrlOf(settings, chainId), ...rpcFallbacksOf(settings, chainId)].map((url) => new PostRpcProvider(url, post as never, BigInt(chainId)));
 export const usdOf = async (chainId: string, token: string) => (await wallet.oracle(chainId))?.usd(token);
 
 /** `listing`: the pool directory, as in the app (the program that makes it does without). Reads all sources and waits for the pages that come later (about 90 s: GeckoTerminal's pages pause). */

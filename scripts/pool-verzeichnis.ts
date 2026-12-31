@@ -27,14 +27,15 @@ import type { FinderPool } from '../src/pools.ts';
 import { knownWeth } from '../src/prices.ts';
 import { RWA_SOLANA, RWA_TOKENS, type RwaSolanaPool } from '../src/rwa.ts';
 import { solanaStocks } from '../src/stock-tokens.ts';
+import { listedToken } from '../src/token-list.ts';
 import { type PoolKey, keysForPair, poolIdOf } from '../src/uniswap-v4.ts';
-import { finderList, providerOf as nodeOf, usdOf } from './finder-list.ts';
+import { finderList, providerOf as nodeOf, nodesOf, usdOf } from './finder-list.ts';
 import { type Node, namesOf } from './herausgeber.ts';
 import { newOnSolana, newTokensOn, readSources } from './neue-token.ts';
 import { type PastNode, keyFromPast, pastNodesOf } from './pool-keys.ts';
 import { AGAINST_FUND, TURNS, Tally, amountsIn, countedNumbers, demandsOf, isAlive, isTurnOf, largeEnough, marketOf, parOf, rateIn, unfitBecause } from './pool-scan/auswahl.ts';
 import { type Coin, type ScannedPool, coinsOn, depthsV4, knownWorth, marketPrices, scanPools } from './pool-scan/lesen.ts';
-import { type Reach, poolsFromLogs, widestSpan } from './pool-logs.ts';
+import { type Reach, logNodeOf, poolsFromLogs } from './pool-logs.ts';
 import { type KeptAccount, solanaDirectory } from './solana-verzeichnis.ts';
 
 const [out = 'dist/pool-daten', last] = process.argv.slice(2);
@@ -380,8 +381,6 @@ async function askFactories(chains: readonly string[]): Promise<void> {
   });
   say(`Factorys statt Logs (${chains.join(', ')}): ${more} weitere Pools${mute.length ? `; Paare ohne Antwort je Chain: ${mute.join(', ')}` : ''}`);
 }
-/** How many blocks a node lets one search. */
-const spans = new Map<string, number>();
 const fromLogs: string[] = [];
 async function searchLogs(): Promise<void> {
   const LOG_CALLS_MS = 4 * 60_000;
@@ -393,11 +392,9 @@ async function searchLogs(): Promise<void> {
   await each(chains.filter((chainId) => !logless.includes(chainId)), 6, async (chainId) => {
     const tokens = [...funds.values()].filter((token) => token.chainId === chainId).map((token) => token.address);
     try {
-      const provider = node(chainId);
       const manager = await managerOn(chainId);
       const factories = [...(await verifier.factoriesOn(chainId)).keys()];
-      const span = await widestSpan(provider, manager);
-      spans.set(chainId, span);
+      const { provider, span } = await logNodeOf(node(chainId), nodesOf(chainId), manager);
       const until = Date.now() + LOG_CALLS_MS;
       let lostBlocks = 0;
       let behind = 0;
@@ -416,7 +413,8 @@ async function searchLogs(): Promise<void> {
       searched.push(`${chainId} ${state.reach![chainId]!.done ? 'so weit der Knoten zurückreicht' : `ab Block ${state.reach![chainId]!.low}`}`);
       // (said aloud: two chains stood still for two days, and every run looked fine)
       if (lostBlocks) say(`Logs auf ${chainId}: ${lostBlocks} Blöcke seit dem letzten Lauf hat der Knoten nicht mehr`);
-      if (behind) say(`Logs auf ${chainId}: ${behind} neue Blöcke noch nicht gelesen${problem ? `: ${problem.slice(0, 160)}` : ''}`);
+      // (less than one search is what the chain made while its past was read)
+      if (behind && (problem || behind > span)) say(`Logs auf ${chainId}: ${behind} neue Blöcke noch nicht gelesen${problem ? `: ${problem.slice(0, 160)}` : ''}`);
     } catch (error) {
       say(`Logs auf ${chainId}: nicht gelesen, ${(error as Error).message.slice(0, 200)}`);
     }
@@ -698,6 +696,15 @@ for (const key of fromLogs) {
 // ------------------------------------------------------------------ on the chain
 
 const market = marketOf(found.values());
+{
+  // which pools were looked at was decided at the prices known before: where those were far off, some are missing
+  const off = [...market].flatMap(([key, usd]) => {
+    const [chainId, token] = key.split(':') as [string, string];
+    const before = scans.get(chainId)?.coins.get(token)?.usd;
+    return before && Math.max(before / usd, usd / before) > 1.5 ? [`${listedToken(chainId, token)?.symbol ?? token} (${chainId}) ${before.toPrecision(3)} $ statt ${usd.toPrecision(3)} $`] : [];
+  });
+  say(`Kurse: ${market.size} Token gehandelt, ${off.length} davon vorher um mehr als die Hälfte anders geschätzt${off.length ? `: ${off.slice(0, 40).join(', ')}` : ''}`);
+}
 const tally = new Tally();
 const rich = [...found.entries()].filter(([, entry]) => (entry.numbers?.tvlUsd ?? 0) >= LEAST_POOL_USD);
 /** Why a pool with money does not even get to the chain, by its key (`DETAILS`). */
