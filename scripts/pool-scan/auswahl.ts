@@ -177,7 +177,7 @@ const QUIET_USD = 100;
 /**
  * Whether a pool nobody trades in stands far from what its two tokens cost elsewhere (`usd`): everybody left, and the price
  * is where the last one put it. Who deposits there loses the difference to the first who comes along. On 31.12.2026 that
- * were 100 pools, one of them with 7.7 million $ of OHM at the end of the scale. `rate`: so many of the second token for
+ * were 111 pools, one of them with 7.7 million $ of OHM at the end of the scale. `rate`: so many of the second token for
  * one of the first (undefined: nobody said).
  */
 export function isForsaken(rate: number | undefined, usd: readonly [number | undefined, number | undefined], volumeUsd1d: number): boolean {

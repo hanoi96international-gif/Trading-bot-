@@ -6,7 +6,7 @@
 
 **Neu in 2.3.3: gut doppelt so viele Pools, auch gegen Franken, Pfund und Yen, und kein Geld mehr, das es nicht gibt.**
 - **Die Pools kommen jetzt von den DEXen selbst.** Bisher ging die Suche von Token aus, die die App kennt. Jetzt liest das Programm in den Verträgen jedes DEX nach, welche Pools es dort gibt und wie viel darin liegt, auf Solana in den
-  Listen von Orca, Raydium und Meteora. Im letzten Probelauf (31.12.2026) waren das 8.621 Pools auf den EVM-Chains (vorher 4.133) und 2.689 auf Solana (vorher 533).
+  Listen von Orca, Raydium und Meteora. In den letzten Probeläufen (31.12.2026) waren das 8.477 Pools auf den EVM-Chains (vorher 4.182) und 2.689 auf Solana (vorher 533).
 - **„Was auf jeder Chain gefunden wurde“** steht aufklappbar unter der Liste: wie viele Pools ab 1.000 $ das Programm je Chain fand, wie viele davon in der Liste stehen und warum die übrigen fehlen. Meistens kennt niemand einen der beiden Token.
 - **Neue DEXe:** CommunityV3 auf Ethereum (vor allem Ondo-Aktien), Agni auf Mantle, das alte Aerodrome auf Base und das alte Velodrome auf OP Mainnet, Ink und Unichain, dazu Uniswap auf HyperEVM und Arc und SushiSwap auf der Robinhood Chain.
   Was die App dort kann und worauf du achten musst, steht unter [DEXe](dexe.md).

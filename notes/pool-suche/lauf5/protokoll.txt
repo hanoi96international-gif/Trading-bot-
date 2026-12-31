@@ -1,0 +1,116 @@
+(node:678) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:678) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+    2 s  Herausgeber: 224 Token aus der Fabrik von Robinhood, 11297 Verträge bei CoinGecko mit einem Herausgeber im Namen
+   11 s  Listen der DEXe, X Layer: 169 Pools mit mindestens 500 $ in bekannten Token; 72 Token, 44 mit Kurs; uniswap-v3: 7661 Pools, 139 mit Geld (1 s); uniswap-v4: 49323 Positionen, 66 mit Geld (6 s); uniswap-v4: 3506 Pools mit Liquidität am Kurs, nach ihren Ticks gezählt in 4 s
+   15 s  Token, X Layer: 83 unbekannte, davon 9 eines Herausgebers (wMC.FRx, wRR.GBx, wICEx, wMRNAx, wBABAx, wNTESx, wJDx, wPDDx, BMNRx)
+   19 s  Listen der DEXe, Mantle: 40 Pools mit mindestens 500 $ in bekannten Token; 38 Token, 19 mit Kurs; fluxion: 96 Pools, 21 mit Geld (3 s); agni: 465 Pools, 24 mit Geld (4 s)
+   20 s  Token, Mantle: 13 unbekannte, davon 1 eines Herausgebers (wUSPXx)
+   23 s  Listen der DEXe, OP Mainnet: 293 Pools mit mindestens 500 $ in bekannten Token; 80 Token, 57 mit Kurs; aero: 61 Pools, 21 mit Geld (1 s); uniswap-v3: 12733 Pools, 141 mit Geld (1 s); sushi-v3: 355 Pools, 6 mit Geld (1 s); velodrome: 136 Pools, 26 mit Geld (2 s); uniswap-v4: 655776 Positionen, 110 mit Geld (11 s); uniswap-v4: 909 Pools mit Liquidität am Kurs, nach ihren Ticks gezählt in 1 s
+   26 s  Token, OP Mainnet: 87 unbekannte, davon 0 eines Herausgebers
+   29 s  Listen der DEXe, Ink: 114 Pools mit mindestens 500 $ in bekannten Token; 45 Token, 23 mit Kurs; aero: 31 Pools, 8 mit Geld (1 s); uniswap-v3: 2185 Pools, 28 mit Geld (5 s); velodrome: Liste nicht gefunden; uniswap-v4: 308101 Positionen, 78 mit Geld (10 s); uniswap-v4: 4325 Pools mit Liquidität am Kurs, nach ihren Ticks gezählt in 5 s
+   29 s  Listen der DEXe, HyperEVM: 383 Pools mit mindestens 500 $ in bekannten Token; 78 Token, 45 mit Kurs; uniswap-v3: 8 Pools, 2 mit Geld (1 s); ramses-v3: 319 Pools, 28 mit Geld (1 s); project-x: 3593 Pools, 139 mit Geld (2 s); hyperswap-v3: 6797 Pools, 133 mit Geld (2 s); nest-cl: 82 Pools, 49 mit Geld (3 s); kittenswap: 479 Pools, 16 mit Geld (3 s); hybra: 156 Pools, 24 mit Geld (2 s); uniswap-v4: 208 Positionen, 1 mit Geld (1 s); uniswap-v4: 29 Pools mit Liquidität am Kurs, nach ihren Ticks gezählt in 0 s
+   30 s  Token, Ink: 62 unbekannte, davon 0 eines Herausgebers
+   32 s  Token, HyperEVM: 172 unbekannte, davon 2 eines Herausgebers (wANTx, EQMSFT)
+   38 s  Listen der DEXe, Polygon: 782 Pools mit mindestens 500 $ in bekannten Token; 121 Token, 88 mit Kurs; uniswap-v3: 38440 Pools, 657 mit Geld (11 s); sushi-v3: 3886 Pools, 131 mit Geld (2 s); quickswap-v3: 7921 Pools, 120 mit Geld (5 s); uniswap-v4: 197392 Positionen, 220 mit Geld (10 s); uniswap-v4: 2263 Pools mit Liquidität am Kurs, nach ihren Ticks gezählt in 2 s
+   42 s  Listen der DEXe, Avalanche: 188 Pools mit mindestens 500 $ in bekannten Token; 136 Token, 42 mit Kurs; uniswap-v3: 1886 Pools, 40 mit Geld (7 s); pharaoh-v3: 736 Pools, 49 mit Geld (4 s); blackhole-clmm: 64 Pools, 26 mit Geld (3 s); uniswap-v4: 13345 Positionen, 76 mit Geld (7 s); uniswap-v4: 708 Pools mit Liquidität am Kurs, nach ihren Ticks gezählt in 6 s
+   44 s  Token, Avalanche: 93 unbekannte, davon 0 eines Herausgebers
+   45 s  Token, Polygon: 382 unbekannte, davon 0 eines Herausgebers
+   52 s  Listen der DEXe, Unichain: 93 Pools mit mindestens 500 $ in bekannten Token; 14 Token, 14 mit Kurs; uniswap-v3: 5277 Pools, 20 mit Geld (5 s); velodrome: Liste nicht gefunden; uniswap-v4: 2505596 Positionen, 73 mit Geld (36 s); uniswap-v4: 1940 Pools mit Liquidität am Kurs, nach ihren Ticks gezählt in 3 s
+   53 s  Token, Unichain: 36 unbekannte, davon 0 eines Herausgebers
+   60 s  Listen der DEXe, Arbitrum: 946 Pools mit mindestens 500 $ in bekannten Token; 324 Token, 87 mit Kurs; aero: 57 Pools, 15 mit Geld (2 s); uniswap-v3: 17918 Pools, 491 mit Geld (13 s); pancake-v3: 962 Pools, 62 mit Geld (1 s); sushi-v3: 1382 Pools, 25 mit Geld (1 s); camelot-v3: 1062 Pools, 85 mit Geld (1 s); uniswap-v4: 278145 Positionen, 293 mit Geld (10 s); uniswap-v4: 3195 Pools mit Liquidität am Kurs, nach ihren Ticks gezählt in 4 s
+   62 s  Listen der DEXe, Arc: 372 Pools mit mindestens 500 $ in bekannten Token; 15 Token, 14 mit Kurs; aero: 14 Pools, 6 mit Geld (1 s); uniswap-v3: 40232 Pools, 150 mit Geld (8 s); uniswap-v4: 353364 Positionen, 216 mit Geld (42 s); uniswap-v4: 98361 Pools mit Liquidität am Kurs, nach ihren Ticks gezählt in 5 s
+   62 s  Token, Arc: 338 unbekannte, davon 0 eines Herausgebers
+   88 s  Token, Arbitrum: 426 unbekannte, davon 0 eines Herausgebers, 12 Fragen ohne Antwort
+  126 s  Listen der DEXe, Ethereum: 5932 Pools mit mindestens 500 $ in bekannten Token; 927 Token, 599 mit Kurs; aero: 112 Pools, 41 mit Geld (0 s); uniswap-v3: 74288 Pools, 2890 mit Geld (14 s); pancake-v3: 1756 Pools, 73 mit Geld (1 s); sushi-v3: 994 Pools, 33 mit Geld (1 s); supernova-cl: 52 Pools, 19 mit Geld (1 s); community-v3: 359 Pools, 132 mit Geld (0 s); uniswap-v4: 601704 Positionen, 2846 mit Geld (33 s); uniswap-v4: 38744 Pools mit Liquidität am Kurs, nach ihren Ticks gezählt in 11 s
+  130 s  Token, Ethereum: 3226 unbekannte, davon 16 eines Herausgebers (MSTRx, TSLAx, COINx, AMZNx, CRCLx, HOODon, GMEon, BACon, BTGOon, ETNon, KEYSon, OUSTon, SNAPon, OPENon, PLUGon, RGTIon)
+  144 s  Listen der DEXe, BNB Chain: 5789 Pools mit mindestens 500 $ in bekannten Token; 629 Token, 397 mit Kurs; uniswap-v3: 19317 Pools, 483 mit Geld (5 s); pancake-v3: 125768 Pools, 4755 mit Geld (30 s); sushi-v3: 1324 Pools, 3 mit Geld (1 s); thena-integral: 327 Pools, 27 mit Geld (1 s); uniswap-v4: 1962678 Positionen, 755 mit Geld (62 s); uniswap-v4: 32311 Pools mit Liquidität am Kurs, nach ihren Ticks gezählt in 15 s
+  178 s  Token, BNB Chain: 4247 unbekannte, davon 13 eines Herausgebers (BRK.Bx, MCDx, aWDH, oANTHROPIC, oOPENAI, NVDLB, CRWDB, ORCLB, ASTSB, AVGOB, WENB, INTWB, NOKB), 2 mit seinem Bauplan, für die niemand bürgt (reserve FQI 0xf9973eb58045da17066bc8fc4807602852547777, reserve FMUSK 0xfe1049935c793a8ba171ea5f2e2c5562bed07777)
+  310 s  Token, Solana: 0 bei Jupiter geprüfte, die den Listen fehlen ()
+  324 s  GeckoTerminal, wo DexScreener blind ist: 38 Seiten, 2 ohne Antwort, 720 Pools
+  534 s  Listen der DEXe, Base: 5650 Pools mit mindestens 500 $ in bekannten Token; 433 Token, 266 mit Kurs; aero: 879 Pools, 283 mit Geld (1 s); uniswap-v3: 1072695 Pools, 3489 mit Geld (161 s); pancake-v3: 3907 Pools, 95 mit Geld (2 s); sushi-v3: 4570 Pools, 48 mit Geld (2 s); aerodrome: 3127 Pools, 198 mit Geld (2 s); aerodrome-2: 2222 Pools, 73 mit Geld (2 s); aerodrome-3: 6340 Pools, 173 mit Geld (1 s); uniswap-v4: 3491244 Positionen, 1451 mit Geld (330 s); uniswap-v4: 427103 Pools mit Liquidität am Kurs, nach ihren Ticks gezählt in 180 s
+  537 s  Token, Base: 4353 unbekannte, davon 1 eines Herausgebers (wtNVDA)
+  656 s  Listen der DEXe, Robinhood Chain: 13954 Pools mit mindestens 500 $ in bekannten Token; 238 Token, 154 mit Kurs; aero: 128 Pools, 40 mit Geld (0 s); uniswap-v3: 446632 Pools, 1601 mit Geld (139 s); pancake-v3: 584 Pools, 6 mit Geld (3 s); sushi-v3: 11259 Pools, 51 mit Geld (7 s); up: 1942 Pools, 90 mit Geld (2 s); ramses-v3: 679 Pools, 67 mit Geld (2 s); alandale: 65 Pools, 14 mit Geld (2 s); uniswap-v4: 4622101 Positionen, 12209 mit Geld (480 s); uniswap-v4: 142587 Pools mit Liquidität am Kurs, nach ihren Ticks gezählt in 254 s
+  662 s  Token, Robinhood Chain: 12807 unbekannte, davon 2 eines Herausgebers (GOOGLon, GMEon)
+ 1000 s  DexScreener: 3066 Token gefragt, 0 ohne Antwort, 52-mal gebremst, 17931 Pools, 196 Listen abgeschnitten
+ 1000 s  Fremd gelistete Coins: 3397 in den Pools, 1135 davon in diesem Lauf gefragt
+ 1007 s  DexScreener: 35 Token gefragt, 0 ohne Antwort, 52-mal gebremst, 17998 Pools, 1 Listen abgeschnitten
+ 1007 s  X Layer: 76 Pools aus bekannten Token, 55 mit einem unbekannten
+ 1007 s  Mantle: 23 Pools aus bekannten Token, 16 mit einem unbekannten
+ 1007 s  OP Mainnet: 167 Pools aus bekannten Token, 55 mit einem unbekannten
+ 1007 s  Ink: 44 Pools aus bekannten Token, 38 mit einem unbekannten
+ 1007 s  HyperEVM: 177 Pools aus bekannten Token, 110 mit einem unbekannten
+ 1007 s  Avalanche: 76 Pools aus bekannten Token, 36 mit einem unbekannten
+ 1007 s  Polygon: 282 Pools aus bekannten Token, 297 mit einem unbekannten
+ 1007 s  Unichain: 52 Pools aus bekannten Token, 17 mit einem unbekannten
+ 1007 s  Arc: 23 Pools aus bekannten Token, 97 mit einem unbekannten
+ 1007 s  Arbitrum: 402 Pools aus bekannten Token, 267 mit einem unbekannten
+ 1007 s  Ethereum: 1722 Pools aus bekannten Token, 2322 mit einem unbekannten
+ 1007 s  BNB Chain: 1010 Pools aus bekannten Token, 2647 mit einem unbekannten
+ 1007 s  Base: 917 Pools aus bekannten Token, 1931 mit einem unbekannten
+ 1007 s  Robinhood Chain: 764 Pools aus bekannten Token, 4960 mit einem unbekannten
+ 1018 s  Solana: keine Liste von Meteora DLMM: HTTP ohne Antwort: https://dlmm.datapi.meteora.ag/pools?page=1&page_size=1000&sort_by=tvl%3Adesc&filter_by=tvl%3E100
+ 1027 s  Logs auf 56: 3726 Blöcke seit dem letzten Lauf hat der Knoten nicht mehr
+ 1046 s  Factorys statt Logs (5000, 999): 107 weitere Pools
+ 1087 s  Solana: 2599 Pools bei Orca, 8000 bei Raydium, 0 bei Meteora (380 Token gefragt)
+ 1177 s  Solana: 542 ungeprüfte Token bei Jupiter gefragt, 343 Konten von Token gelesen
+ 1339 s  Logs der Chains: 489 weitere Pools; 42161 so weit der Knoten zurückreicht, 1 so weit der Knoten zurückreicht, 8453 so weit der Knoten zurückreicht, 56 so weit der Knoten zurückreicht, 137 so weit der Knoten zurückreicht, 10 so weit der Knoten zurückreicht, 57073 ab Block 6485474, 196 ab Block 79428551, 43114 ab Block 90091785, 5042 ab Block 38815026, 4663 ab Block 59882568
+ 1339 s  Liste der App: 6852 Pools, davon 4572 zum Nachlesen; defillama 6172, kyberswap 426, merkl 27, geckoterminal 160, chain 494
+ 1340 s  5 Adressen auf der Chain gefunden, 219 Einträge ohne Pool
+ 1443 s  Zahlen: 491 Abfragen, 14569 Pools gefragt, 3336 mit Zahlen
+ 1443 s  DexScreener kennt von den Pools der Listen: 1 V3 1169 von 2093, 1 V4 908 von 1951, 10 V3 136 von 158, 10 V4 0 von 64 (blind), 56 V3 1235 von 3166, 56 V4 308 von 491, 130 V3 12 von 13, 130 V4 51 von 56, 137 V3 317 von 415, 137 V4 0 von 164 (blind), 196 V3 0 von 92 (blind), 196 V4 0 von 39 (blind), 999 V3 234 von 287, 4663 V3 571 von 774, 4663 V4 1307 von 4950, 5000 V3 26 von 39, 5042 V3 28 von 37, 5042 V4 51 von 83, 8453 V3 1147 von 2068, 8453 V4 536 von 780, 42161 V3 336 von 467, 42161 V4 0 von 202 (blind), 43114 V3 65 von 78, 43114 V4 20 von 34, 57073 V3 25 von 27, 57073 V4 50 von 55
+ 1497 s  Uniswap V4: 5421 Pools nach ihren Ticks gezählt, 648 mit noch unbekanntem Tick-Abstand
+ 1542 s  Auf der Chain nachgesehen: 8072 Pools einzeln, 3031 mit Geld, die DexScreener nicht kennt, 860 mit anderem Bestand als dort
+ 2044 s  GeckoTerminal: 3113 Pools, 63 Abfragen, 9 ohne Antwort, 1517 Pools dort bekannt, 241 davon gehandelt, 1338 nicht mehr gefragt; 13 Pools von Uniswap V4 einzeln nach ihren Ticks gezählt
+ 2044 s  Kurse: 1967 Token gehandelt, 1 davon vorher um mehr als die Hälfte anders geschätzt: cbETH (1) 1.89e+3 $ statt 2.99e+3 $
+ 2180 s  56: 2 Pools ohne Antwort der Chain
+ 2215 s  1: 3 Pools ohne Antwort der Chain
+ 2215 s  9115 Pools auf ihrer Chain geprüft, 5 davon waren vorher abgelehnt
+ 2215 s  Uniswap V4: 1 Pools mit erst jetzt bekanntem Tick-Abstand gezählt, 1 mit anderem Bestand; 0 Pools leer oder zu klein
+ 2217 s  Kurs gegen den Markt: 5053 Pools gelesen, 111 verlassen und weit daneben: OHM/sUSDS 1:0x0858e2b0f9d75f7300b38d64482ac2c8df06a755 (2.42e-49-fach, 7765694 $ darin, 0 $ am Tag), USDC/ANVL 1:0x7b1d3760713e83fa5655089269d5c4100d712a1ae12a2203325bd05aaa36bd48 (0.417-fach, 153871 $ darin, 0 $ am Tag), 0x000000/FOOM 1:0x49e3fdfe3f1060315f5493010a900c90bd623b5b5f6b8ef93638e1750c4dd64b (0.478-fach, 149490 $ darin, 0 $ am Tag), USDC/FOOM 1:0x29d81883c2ddf2ed8c1a47af6b9f06e5c63a716ed413ad300eb09e3c73127ba1 (0.291-fach, 146771 $ darin, 0 $ am Tag), USDC/ENS 1:0x5f7e8408e573e934b0df49ba5b569c30f1ebbad4 (0.488-fach, 137931 $ darin, 0 $ am Tag), WETH/wPE 1:0x4a80e5796794153f3f3b5c5ed45a15ab4c548738 (2.02e+36-fach, 123234 $ darin, 0 $ am Tag), HUNT/USDC 1:0xa11186a90eef1876a55c95b46c4d6e4e0897872a557aafb4b6572eb7c31090ce (4.43e-26-fach, 99458 $ darin, 0 $ am Tag), BLUR/WETH 1:0x824a30f2984f9013f2c8d0a29c0a3cc5fd5c0673 (0.00597-fach, 93085 $ darin, 0 $ am Tag), DOG/wstETH 8453:0x5197195ac878741b192f84ff6d7da5a85b9e634b (7.19-fach, 46220 $ darin, 0 $ am Tag), BTRST/USDC 1:0x0170915a0a6de6eb8dfc4e0f7415ad5a5a2be180 (6.21e-26-fach, 33659 $ darin, 0 $ am Tag), wMSTRx/USDG 57073:0x169f2ab4d25aba4f9b2743658f8549641c9d069d (4.40e-29-fach, 32288 $ darin, 0 $ am Tag), ENS/USDT 1:0x09aa63b7a22eefc372196aacd5b53441ed390bfb (2.07-fach, 31085 $ darin, 0 $ am Tag), BLUR/WETH 1:0x6f41040b9e098c2ac4b88e27b50d4e9ab486781b (0.00664-fach, 26059 $ darin, 0 $ am Tag), USDC/OSAK 1:0x898d3ddeab8e28d75e15d0ecf5da156b829e63088a98081f6f31eb592e289c35 (0.0759-fach, 23699 $ darin, 0 $ am Tag), CVX/USDC 1:0x504f87814a415d160655a8729133e59054f1c43fd4e95959167fccb37fc147ee (2.98-fach, 23026 $ darin, 0 $ am Tag), WAAC/USDC 1:0x8baca50cd0f8f68d759d588c4b7652c2047d4aba (12.9-fach, 22892 $ darin, 0 $ am Tag), WHYPE/LINK0 999:0xbfeb02b5ca22aa52a29113e0181678dbe71468e5 (3.67e+37-fach, 22540 $ darin, 0 $ am Tag), WETH/FOOM 1:0x658303724f569cd2459709c98db66fefb62e606a (7.47e+27-fach, 21580 $ darin, 0 $ am Tag), FF/USDf 56:0x9462377cb61af50154bd255ed00fa07d92b44510 (4.56-fach, 20806 $ darin, 0 $ am Tag), EURQ/DUSK 1:0xc66b47f35fc31308a0c414eda3de8389eecbb563 (0.212-fach, 16960 $ darin, 0 $ am Tag), EL/WETH 1:0xdceb026bdbeabef09b823de8cb76aacb899cf576 (4.40e-33-fach, 13547 $ darin, 0 $ am Tag), HEX/WETH 1:0xa06fc67e6fe3c34736d295fff71a358c3bb83476 (1.30e-42-fach, 13043 $ darin, 0 $ am Tag), USDC/PSP 1:0xb4bbb0d88631d843b344892c24e3123f25801705 (0.00153-fach, 12389 $ darin, 0 $ am Tag), USDG/WYFI 4663:0xade8f03250521f174360017d003aac3b30df3633ca31769e23a7906bb3c6262d (6.33-fach, 12327 $ darin, 2 $ am Tag), USDC/EIGEN 1:0xe05ec2479702e814247a339f936b7839cb99c7f5 (2.41e+25-fach, 11750 $ darin, 0 $ am Tag), TONCOIN/USDT 1:0x6a9c4fc2b35ee398e7a0e75d982872466ba93cb8 (4.90-fach, 11725 $ darin, 0 $ am Tag), WHYPE/LINK0 999:0x01465fa026711e98b15e00604d15cf7a7a8e0ab6 (3.67e+37-fach, 11280 $ darin, 0 $ am Tag), wQUIL/USDC 1:0xe9a3685b01aedafbdfeede070e5b02a0b8042569 (5.50e-35-fach, 11278 $ darin, 0 $ am Tag), WETH/OMI 1:0x71c1d309dea75c5a2feea55dbee68aac6768c12e (2.77e+31-fach, 10680 $ darin, 0 $ am Tag), WXRP/USDT 1:0xcfe500c7c74217c78bfefb3f0780fe5b9e388d0750263aec7d4b9af016b316a8 (2.39-fach, 10612 $ darin, 0 $ am Tag)
+ 2217 s  Solana: 1563 Pools, 517 davon mit einem Fonds, einer Aktie, einem Metall oder einer Währung
+ 2217 s  Token außerhalb der Listen: 108, davon neu 19: wMC.FRx (196), wRR.GBx (196), wICEx (196), wMRNAx (196), wBABAx (196), wNTESx (196), wJDx (196), wPDDx (196), BMNRx (196), wUSPXx (5000), MSTRx (1), TSLAx (1), BRK.Bx (56), aWDH (56), oANTHROPIC (56), oOPENAI (56), NOKB (56), GOOGLon (4663), GMEon (4663)
+ 2217 s  Von den 4572 Einträgen der anderen Quellen 393 leer, erfunden oder nicht zu verwalten
+
+8477 Pools im Verzeichnis, 1526 davon mit einem Fonds, einer Aktie, einem Metall oder einer Währung, dazu 1563 auf Solana; 1697 KB
+ 20722   3915967 Tsd. $  nicht: unbekannter Token
+   137    936799 Tsd. $  nicht: Geld nur in unbekannten Token
+    96     91870 Tsd. $  nicht: Nachahmer
+   415     67162 Tsd. $  nicht: Hook redet mit
+   576     23724 Tsd. $  nicht: Hook zu teuer
+  1191     10254 Tsd. $  nicht: Gebühr zu hoch
+   156      9947 Tsd. $  nicht: Kurs neben dem Markt
+     7      2017 Tsd. $  nicht: ohne Namen
+    19      1813 Tsd. $  nicht: Hook nicht messbar
+    13       676 Tsd. $  nicht: Token mit Abzug
+     5       570 Tsd. $  nicht: stumm
+    31       219 Tsd. $  nicht: keine Range
+   161     16631 Tsd. $  mit einem Fonds, einer Aktie, einem Metall oder einer Währung, nicht verwaltbar: V2
+   155      8050 Tsd. $  mit einem Fonds, einer Aktie, einem Metall oder einer Währung, nicht verwaltbar: andere Bauart
+    63      1420 Tsd. $  mit einem Fonds, einer Aktie, einem Metall oder einer Währung, nicht verwaltbar: anderer DEX
+     1         3 Tsd. $  mit einem Fonds, einer Aktie, einem Metall oder einer Währung, nicht verwaltbar: V4 nicht auf der Chain
+Arbitrum           516 im Verzeichnis; nicht: 233 unbekannter Token, 40 Gebühr zu hoch, 5 Geld nur in unbekannten Token, 5 Hook redet mit, 3 Nachahmer, 3 Hook nicht messbar, 2 Kurs neben dem Markt, 1 Hook zu teuer
+Base              1744 im Verzeichnis; nicht: 2100 unbekannter Token, 168 Hook redet mit, 65 Gebühr zu hoch, 18 Geld nur in unbekannten Token, 10 Hook zu teuer, 8 Kurs neben dem Markt, 7 Nachahmer, 5 Hook nicht messbar
+X Layer             82 im Verzeichnis; nicht: 269 unbekannter Token, 4 Hook redet mit, 1 Gebühr zu hoch, 1 Hook zu teuer
+Mantle              37 im Verzeichnis; nicht: 9 unbekannter Token
+OP Mainnet         195 im Verzeichnis; nicht: 45 unbekannter Token, 11 Gebühr zu hoch
+Polygon            452 im Verzeichnis; nicht: 215 unbekannter Token, 12 Gebühr zu hoch, 5 Geld nur in unbekannten Token, 2 Kurs neben dem Markt, 1 Nachahmer, 1 Hook redet mit, 1 Hook zu teuer
+HyperEVM           246 im Verzeichnis; nicht: 74 unbekannter Token, 4 Geld nur in unbekannten Token, 4 Kurs neben dem Markt, 1 Gebühr zu hoch
+Avalanche           91 im Verzeichnis; nicht: 41 unbekannter Token, 7 Gebühr zu hoch, 2 Geld nur in unbekannten Token, 1 Hook zu teuer
+Arc                 55 im Verzeichnis; nicht: 148 unbekannter Token, 22 Hook zu teuer, 3 Hook redet mit, 3 Gebühr zu hoch
+Ethereum          2283 im Verzeichnis; nicht: 1690 unbekannter Token, 661 Gebühr zu hoch, 80 Hook redet mit, 73 Kurs neben dem Markt, 45 Geld nur in unbekannten Token, 9 Hook zu teuer, 8 Nachahmer, 7 Hook nicht messbar, 3 stumm, 1 ohne Namen
+BNB Chain         1567 im Verzeichnis; nicht: 3693 unbekannter Token, 153 Gebühr zu hoch, 41 Geld nur in unbekannten Token, 13 Kurs neben dem Markt, 5 Hook redet mit, 3 Nachahmer, 2 stumm, 2 Hook zu teuer
+Robinhood Chain   1088 im Verzeichnis; nicht: 11210 unbekannter Token, 527 Hook zu teuer, 202 Gebühr zu hoch, 129 Hook redet mit, 11 Geld nur in unbekannten Token, 10 Nachahmer, 8 Kurs neben dem Markt, 3 ohne Namen, 3 Hook nicht messbar
+Ink                 64 im Verzeichnis; nicht: 75 unbekannter Token, 18 Hook redet mit, 6 Gebühr zu hoch, 1 Kurs neben dem Markt, 1 Hook zu teuer, 1 Hook nicht messbar
+Unichain            57 im Verzeichnis; nicht: 21 unbekannter Token, 2 Hook redet mit, 1 Nachahmer, 1 Hook zu teuer
+Solana            1563 im Verzeichnis; nicht: 899 unbekannter Token, 63 Nachahmer, 45 Kurs neben dem Markt, 31 keine Range, 29 Gebühr zu hoch, 13 Token mit Abzug, 6 Geld nur in unbekannten Token, 3 ohne Namen
+GeckoTerminal: 718 Pools genannt, 280 davon im Verzeichnis, 2 nur von dort
+Listen der DEXe: 18583 Pools genannt, 8416 davon im Verzeichnis, 2306 nur von dort
+Quellen der App: 4347 Pools genannt, 3688 davon im Verzeichnis, 5 nur von dort
+DexScreener: 14161 Pools genannt, 4175 davon im Verzeichnis, 46 nur von dort
+letztes Verzeichnis: 4182 Pools genannt, 3810 davon im Verzeichnis, 1 nur von dort
+DexScreener, fremd gelistet: 3299 Pools genannt, 729 davon im Verzeichnis, 2 nur von dort
+Factorys: 157 Pools genannt, 40 davon im Verzeichnis, 0 nur von dort
+Logs: 489 Pools genannt, 0 davon im Verzeichnis, 0 nur von dort
+ENDE exit 0

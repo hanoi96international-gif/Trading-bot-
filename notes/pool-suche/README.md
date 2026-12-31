@@ -258,7 +258,7 @@ Danach zweiter Probelauf, Vergleich (`verzeichnis-vergleich.py`, `verzeichnis-wa
 
 ## Vier Probeläufe später: was jetzt gilt (31.12.2026 abends)
 
-Alles auf dem Branch `claude/practical-babbage-b8064s`, **noch nicht auf `main`** (dort läuft weiter das alte Programm). Die Änderungen A bis F oben sind gebaut.
+Alles auf dem Branch `claude/dreamy-curie-4b9gp5`, **noch nicht auf `main`** (dort läuft weiter das alte Programm). Die Änderungen A bis F oben sind gebaut.
 
 **Vierter Probelauf** (2.434 s): **8.621 EVM-Pools** (veröffentlicht am selben Tag: 4.133), 1.550 davon mit Fonds, Aktie, Metall oder Währung, dazu 2.689 auf Solana (648), 1.861 KB, 110 gelernte Token, 385 leere Einträge fremder Listen (`blanks`, siehe unten).
 Je Chain: Ethereum 2.357, Base 1.762, BNB Chain 1.581, Robinhood Chain 1.099, Arbitrum 523, Polygon 457, HyperEVM 251, OP Mainnet 193, X Layer 93, Avalanche 91, Ink 65, Unichain 57, Arc 55, Mantle 37.
@@ -357,4 +357,53 @@ Suche nach einer eingefügten Adresse an 14 echten Beispielen: 55 bis 1.400 ms, 
   HyperEVM wANTx, EQMSFT, Solana GOOGLon, Base wtNVDA, Robinhood Chain GOOGLon und GMEon.
 - **Wie FRAX zu Unrecht als Dollar geführt und berichtigt:** deUSD und sUSD auf Ethereum, TUSD auf BNB Chain (dort 1,25 $), MIM auf Base. Echt ist dagegen „Wormhole Wrapped USDT“ auf BNB Chain (1,00 $).
 - **Idee:** Das Protokoll des Verzeichnisses könnte Namensvettern nennen, deren Kurs zum echten Coin passt: Unter ihnen sind die echten, die nur nirgends gelistet sind.
-- **Kleinigkeit:** Der Kommentar an `isForsaken` (`scripts/pool-scan/auswahl.ts`) nennt noch die Zahl aus dem Entwurf („100 pools“): nach dem fünften Lauf berichtigen.
+
+## Fünfter Probelauf (31.12.2026 mittags): was hält und was offen ist
+
+Auf b15ebf0, 2.217 s, keine Zeile `FALSCH GEZÄHLT`. **Gesichert in `lauf5/`** (gepackt, nur öffentliche Daten der Chains): `pools.json.xz` ist das Verzeichnis, `stand-des-laufs.json.xz` gehört als `zustand.json` daneben, `protokoll.txt` ist die Ausgabe.
+Auspacken: `mkdir -p $S/verzeichnis/neu5 && xz -dc notes/pool-suche/lauf5/pools.json.xz > $S/verzeichnis/neu5/pools.json && xz -dc notes/pool-suche/lauf5/stand-des-laufs.json.xz > $S/verzeichnis/neu5/zustand.json`. Der Ordner geht mit dem nächsten ganzen Lauf wieder weg.
+
+**8.477 Pools auf den EVM-Chains,** 1.526 davon mit Fonds, Aktie, Metall oder Währung; veröffentlicht sind am selben Tag 4.182, 3.810 stehen in beiden. 108 gelernte Token (19 neu), 393 leere Einträge fremder Listen, 111 verlassene Pools weit neben dem Markt ausgelassen.
+Je Chain: Ethereum 2.283, Base 1.744, BNB Chain 1.567, Robinhood Chain 1.088, Arbitrum 516, Polygon 452, HyperEVM 246, OP Mainnet 195, Avalanche 91, X Layer 82, Ink 64, Unichain 57, Arc 55, Mantle 37.
+**Solana nur 1.563 (517), denn `dlmm.datapi.meteora.ag` ist aus dieser Umgebung gesperrt.** Es gilt weiter die Zahl des vierten Laufs (2.689); der Teil muss noch einmal laufen, sobald der Host frei ist.
+
+**Weg gegenüber dem veröffentlichten (372), alle nachgesehen:** 277 „unbekannter Token“, 49 „Geld nur in unbekannten Token“, 38 „nicht gefunden“ (einzeln an der Chain gelesen: ausgeräumt, oder unbekannte Token, die niemand handelt), 3 „Kurs neben dem Markt“, 3 Nachahmer, 2 ohne Namen (WDAY: ein Fehler, behoben).
+
+**Durch diesen Lauf gefunden und behoben:**
+- **Pools ohne Namen:** Einen Pool, den nur die Chain kennt, ließ das Programm als „ohne Namen“ weg, obwohl beide Token in den Listen der App stehen (zwei USDG/WDAY auf der Robinhood Chain, IEMGon/EEMon auf Ethereum). Jetzt nennt `symbolAt` (`fund-tokens.ts`) den Namen.
+- **Liste des alten Velodrome auf Ink und Unichain:** Die jüngere Fassung des Vertrags zählt ihre Pools einen Speicherplatz später. `listOf` (`scripts/pool-scan/lesen.ts`) sieht jetzt an beiden Stellen nach: Ink 81 Pools, 17 davon mit Geld (größter 248 Tsd. $), Unichain 15 und 3.
+- **Eine stumme Börse auf Solana** nimmt die Pools der beiden anderen nicht mehr mit (vor dem Lauf behoben).
+- cbETH stand im Protokoll mit 2.990 statt 1.890 $: nur die Schätzung vor dem Lauf, aus einem leer gekauften V4-Pool. Der Kurs danach und der Kursleser der App stimmen.
+
+### Offen 1: Dollar-Coins ohne Beleg
+
+Die App zählt 218 Coins als Dollar, weil ihre Liste sie `stable` nennt. Die Einstufung kommt aus **CoinGeckos Kategorien** (`STABLE_CATEGORIES` in `scripts/token-liste.mjs`), `listedDollar` (`src/prices.ts`) glaubt ihr. 135 stehen mit ihrer Adresse auch bei DefiLlama, die meisten übrigen sind bekannte Brücken-Fassungen (USDT0, axlUSDC, DAI …) mit viel Geld dahinter.
+Messen: `dollar-belege.ts <ordner von DefiLlama/peggedassets-server>` (rund 60 s, das Repo ist öffentlich). **Ohne Beleg oder falsch, einzeln angesehen:**
+
+| Coin | Adresse | Befund |
+|---|---|---|
+| USAD „Lydia USAD“, Base | `0x3d66e6fe9a3cf698db5af3d70830b299c9235151` | wirbt mit „34,69 Milliarden Dollar in den stärksten US-Banken“, 29,9 Mrd. Stück; echtes Geld in allen Pools rund 5.800 $. **Kein Dollar.** |
+| AIUSD, Base | `0x409e79c96389c00fb5a46586ace2615c6d09c76e` | Gebühren-Token der Plattform BridgeAxis, ein Pool, 33.600 $ dahinter. **Kein Dollar.** |
+| AXD „Aesyx Dollar“, Avalanche | `0x67ea3abd5cee0b99d743155051c191b09135f93c` | 12.861 Stück, kein Pool |
+| BtcUSD, Base | `0xe4b20925d9e9a62f1e492e15a81dc0de62804dd4` | bei DefiLlama gibt es einen Coin dieses Namens nur auf Bifrosts eigener Chain; ein Pool nennt 2,77 Mio. $, dahinter 11.500 $. Zusammenhang nicht belegt |
+| FEI, Ethereum | `0x956f47f50a910163d8bf957cf5846d573e7f87ca` | aufgegeben (DefiLlama: Seite tot) |
+| hyUSD, Base | `0xcc7ff230365bd730ee4b352cc2492cedac49383e` | wächst mit Zinsen, am Markt 1,13 $ (82.800 $ dahinter) |
+| alUSD, Ethereum | `0xbc6da0fe9ad5f3b0d58160288917aa56653660e9` | am Markt 0,962 $ (3,5 Mio. $ dahinter) |
+
+Für die letzten zwei fand der Kursleser der App (`usdOf`) in einer Messung keinen eigenen Kurs; dann gilt vermutlich 1 $: nachsehen. Dreimal weiter als 3 % daneben, aber mit so wenig Geld dahinter, dass es nichts sagt: apxUSD (Base), FUSD (Arbitrum), USDe (Ink).
+**Vorschlag:** Als Dollar zählt nur, was DefiLlama mit der Adresse führt, was von Hand belegt ist (`scripts/waehrungen-hand.ts`) oder was mit genug Geld dahinter nah an 1 $ steht; der Rest wird in der Liste ein gewöhnlicher Coin. Danach `offene-listen.ts` laufen lassen und alt gegen neu vergleichen. Das nimmt die Entscheidung zugleich CoinGecko ab (Auftrag D).
+
+### Offen 2: Geld, das nur auf einer Seite liegt
+
+Nach Geld sortiert stehen drei Pools oben, in denen es das nicht gibt: USAD/USDT auf Base `0x9a993fc0eec60faaa0c391ff11b840ce16685150` (51,0 Mio. $, drin 51 Mio. USAD gegen 320 USDT), USDT/USDX auf BNB Chain `0xe3c0ab725a2c193f70b9b5a12742c7f7b80ac69c` (49,3 Mio. $; 50 Mio. USDX gegen 0,084 USDT) und USDX/USDC `0x7fe072e58bbb2f237461883cf8e98a8351785613` (22,1 Mio. $; 30 Mio. USDX gegen 0,92 USDC).
+`MOST_OF_KNOWN` greift nicht, weil die App beide Token kennt. **Idee:** Von einem Token zählt in einem Pool höchstens das 10- bis 20-Fache dessen, was in allen seinen Pools zusammen an echtem Geld dahintersteht (Summe von `provenUsd`); ausgenommen Hauptmünzen, belegte Dollar, Währungen und Fonds. Einzubauen bei `marketOf`/`withHeld` im Programm.
+**Zuerst an den echten Pools ausprobieren** und zählen, wie viele es trifft: WHITE/WETH auf Ethereum (8.402 WETH) und USDM/USDT `0x4a25dbdf9629b1782c3e2c7de3bdce41f1c7f801` (11,6 Mio. USDT) enthalten wirklich so viel, ebenso USDT/UUSD.
+
+### Offen 3: USDX kostet in der App 1 $
+
+`usdOf('56', '0x69633de1d26d6fbe7cf47b96bc12c410d50618d8')` nennt 1 $, obwohl der Coin in `BROKEN_DOLLARS` steht und dort, wo auf beiden Seiten Geld lag, 0,74 $ kostete. Ansehen: `hasMoney`, `MARKET_FAR` und `MARKET_LIQUIDITY_USD` in `src/prices.ts`.
+
+### Noch nicht ausgewertet
+
+Von den 111 „verlassen und weit daneben“ sind die ersten 15 angesehen (alle zu Recht draußen). Es fehlen eine Stichprobe aus `blanks` und die Läufe von `kurs-gegen-markt.ts`, `ohne-verzeichnis.ts` und `fremde-dexe.ts` auf dieses Ergebnis. Nach Handel und nach APR sortiert steht oben nichts Auffälliges.
+Für `listOf` und `symbolAt` gibt es Tests, aber noch keine Liste mit Gegenproben.
