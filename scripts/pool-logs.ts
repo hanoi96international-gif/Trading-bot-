@@ -4,7 +4,8 @@
 // each run reads what is new since the last one and then goes further back, as far as its number of calls reaches. What a
 // node threw away between two runs (BNB Chain keeps 75 minutes) is left behind and counted, a node that counts the requests
 // (HyperEVM) is asked slowly.
-import { Interface, type Provider, zeroPadValue } from 'ethers';
+import { type Provider, zeroPadValue } from 'ethers';
+import { INITIALIZE, noHistory } from '../src/pool-birth.ts';
 
 /** The blocks a chain was searched in. */
 export interface Reach {
@@ -22,15 +23,10 @@ export interface LoggedPool {
   spacing?: number;
 }
 
-export const INITIALIZE = new Interface([
-  'event Initialize(bytes32 indexed id, address indexed currency0, address indexed currency1, uint24 fee, int24 tickSpacing, address hooks, uint160 sqrtPriceX96, int24 tick)',
-]);
 const TOPIC = INITIALIZE.getEvent('Initialize')!.topicHash;
 const SPANS = [100_000, 50_000, 10_000, 1_000, 100];
 const message = (error: unknown): string => `${error instanceof Error ? error.message : String(error)}`;
 const tooFar = (error: unknown): boolean => /block range|spans \d+ blocks|ranges? over \d+ blocks|range (is )?too|limited to a|exceed|too many (results|logs)|query returned more/i.test(message(error));
-/** The node no longer has what so old a block is asked for. */
-export const noHistory = (error: unknown): boolean => /archive|pruned|missing trie|history|not available/i.test(message(error));
 /** The node counts the requests of this address. */
 const limited = (error: unknown): boolean => /rate.?limit|(request|usage) limit|too many requests|\b429\b/i.test(message(error));
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));

@@ -1,6 +1,8 @@
 // The market's dollar price of a token from DexScreener (price of the pool with the most money behind it), for tokens the
 // pools the app looks at itself (prices.ts) do not price, or only with next to no money in them.
+import { GECKO_API } from './gecko-networks.ts';
 import { NoConnectionError, busyCause } from './no-connection.ts';
+import { geckoTokenPath, readGeckoPools } from './pool-factories.ts';
 import { bestPools, isUnpriced } from './screener.ts';
 import { DEXSCREENER_API, DEXSCREENER_CHAINS } from './pool-sources.ts';
 import { sleep } from './timers.ts';
@@ -17,13 +19,15 @@ export interface MarketQuote {
  */
 export type MarketPrice = (address: string, maxAgeMs?: number) => Promise<MarketQuote | undefined>;
 
-/** A pool of a token as DexScreener lists it. */
+/** A pool of a token as DexScreener lists it, or GeckoTerminal on a chain DexScreener does not know. */
 export interface MarketPool {
   /** Pool contract, at Uniswap V4 the pool's id (small letters). */
   address: string;
   /** Its two tokens in small letters (Uniswap V4's native coin: the zero address). */
   tokens: [string, string];
   liquidityUsd: number;
+  /** When it was created or, as DexScreener sees it, first traded (ms). */
+  createdAt?: number;
 }
 
 type Get = (url: string) => Promise<{ status: number; body: string }>;
@@ -56,6 +60,9 @@ export class MarketPrices {
   private readonly known = new Map<string, { at: number; quote?: MarketQuote }>();
   private readonly asking = new Map<string, Promise<MarketQuote | undefined>>();
   private readonly pools = new Map<string, { at: number; pools: MarketPool[] }>();
+  private readonly geckoAsked = new Map<string, { at: number; pools: Promise<readonly MarketPool[]>; silent?: boolean }>();
+  /** Tokens whose pools DexScreener was asked for. */
+  private readonly asked = new Set<string>();
   private pausedUntil = 0;
   private pauseMs = PAUSE_MS;
 
@@ -71,14 +78,46 @@ export class MarketPrices {
 
   /** The pools of a token, the one with the most money first (at most 30); none where the market does not answer. */
   async poolsOf(chainId: string, token: string): Promise<readonly MarketPool[]> {
-    if (!DEXSCREENER_CHAINS[chainId]) return [];
     const address = token.toLowerCase();
+    if (!DEXSCREENER_CHAINS[chainId]) return this.geckoPools(chainId, address);
     const key = `${chainId}:${address}`;
     const kept = this.pools.get(key);
     if (kept && this.now() - kept.at < POOLS_MS) return kept.pools;
     // the same answer has the price: it is kept with it
+    this.asked.add(key);
     await this.quote(chainId, address, 0).catch(() => undefined);
     return this.pools.get(key)?.pools ?? [];
+  }
+
+  /** Nobody knows which pools a token has: the service that names them did not answer when it was asked last. */
+  silentAbout(chainId: string, token: string): boolean {
+    const key = `${chainId}:${token.toLowerCase()}`;
+    return DEXSCREENER_CHAINS[chainId] ? !this.pools.has(key) && this.asked.has(key) : this.geckoAsked.get(key)?.silent === true;
+  }
+
+  /** The same on a chain DexScreener does not know (X Layer) from GeckoTerminal; asked again soon where it does not answer. */
+  private geckoPools(chainId: string, token: string): Promise<readonly MarketPool[]> {
+    const path = geckoTokenPath(chainId, token);
+    if (!path) return Promise.resolve([]);
+    const key = `${chainId}:${token}`;
+    const last = this.geckoAsked.get(key);
+    if (last && this.now() - last.at < POOLS_MS) return last.pools;
+    const entry: { at: number; pools: Promise<readonly MarketPool[]>; silent?: boolean } = { at: this.now(), pools: Promise.resolve([]) };
+    entry.pools = this.readGecko(chainId, `${GECKO_API}${path}`).catch(() => {
+      entry.at = this.now() - POOLS_MS + PAUSE_MS;
+      entry.silent = !last || last.silent === true;
+      return last?.pools ?? [];
+    });
+    this.geckoAsked.set(key, entry);
+    return entry.pools;
+  }
+
+  private async readGecko(chainId: string, url: string): Promise<MarketPool[]> {
+    const answer = await Promise.race([this.get(url), sleep(ANSWER_MS).then(() => undefined)]);
+    if (answer?.status !== 200) throw new NoConnectionError('GeckoTerminal antwortet nicht');
+    return [...readGeckoPools(chainId, parsed(answer.body))]
+      .map(([address, { symbols, tvlUsd, createdAt }]): MarketPool => ({ address, tokens: [...symbols.keys()] as [string, string], liquidityUsd: tvlUsd, ...(createdAt ? { createdAt } : {}) }))
+      .sort((a, b) => b.liquidityUsd - a.liquidityUsd);
   }
 
   private quote(chainId: string, address: string, maxAgeMs = PRICE_MS): Promise<MarketQuote | undefined> {
@@ -125,12 +164,12 @@ export class MarketPrices {
   }
 }
 
-/** An answer that is no JSON comes from something on the way there (a login page of a hotel's network), not from DexScreener. */
+/** An answer that is no JSON comes from something on the way there (a login page of a hotel's network), not from the service. */
 function parsed(body: string): unknown {
   try {
     return JSON.parse(body);
   } catch {
-    throw new NoConnectionError('DexScreener antwortet mit etwas anderem als Kursen');
+    throw new NoConnectionError('Der Kursdienst antwortet mit etwas anderem als Kursen');
   }
 }
 
@@ -144,13 +183,14 @@ export function mergedPools(first: readonly MarketPool[], second: readonly Marke
 export function marketPools(raw: unknown): MarketPool[] {
   if (!Array.isArray(raw)) return [];
   const pools: MarketPool[] = [];
-  for (const pair of raw as { pairAddress?: unknown; baseToken?: { address?: unknown }; quoteToken?: { address?: unknown }; liquidity?: { usd?: unknown } }[]) {
+  for (const pair of raw as { pairAddress?: unknown; baseToken?: { address?: unknown }; quoteToken?: { address?: unknown }; liquidity?: { usd?: unknown }; pairCreatedAt?: unknown }[]) {
     const [address, base, quote] = [pair?.pairAddress, pair?.baseToken?.address, pair?.quoteToken?.address].map((value) => (typeof value === 'string' ? value.toLowerCase() : ''));
     const liquidityUsd = Number(pair?.liquidity?.usd);
     // (the money in one it has no price for says the directory)
     if (isUnpriced(pair)) continue;
     if (!/^0x([0-9a-f]{40}|[0-9a-f]{64})$/.test(address!) || !/^0x[0-9a-f]{40}$/.test(base!) || !/^0x[0-9a-f]{40}$/.test(quote!)) continue;
-    pools.push({ address: address!, tokens: [base!, quote!], liquidityUsd: Number.isFinite(liquidityUsd) ? liquidityUsd : 0 });
+    const createdAt = Number(pair.pairCreatedAt);
+    pools.push({ address: address!, tokens: [base!, quote!], liquidityUsd: Number.isFinite(liquidityUsd) ? liquidityUsd : 0, ...(createdAt > 0 ? { createdAt } : {}) });
   }
   return pools.sort((a, b) => b.liquidityUsd - a.liquidityUsd);
 }

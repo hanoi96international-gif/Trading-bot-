@@ -1,0 +1,12 @@
+[
+ [
+  "Einziger Knoten: nach der ersten Absage keine zweite Frage",
+  "        if (last) {\n          waited = true;\n",
+  "        waited = true;\n        if (last) {\n"
+ ],
+ [
+  "Einziger Knoten: ohne Pause",
+  "          await sleep(this.options.retryPauseMs ?? RETRY_PAUSE_MS);\n        }\n        endpoint =",
+  "        }\n        endpoint ="
+ ]
+]

@@ -1,0 +1,32 @@
+[
+ [
+  "Pools eines Token: X Layer bleibt leer",
+  "if (!DEXSCREENER_CHAINS[chainId]) return this.geckoPools(chainId, address);",
+  "if (!DEXSCREENER_CHAINS[chainId]) return [];"
+ ],
+ [
+  "Pools eines Token: Schweigen gilt zehn Minuten",
+  "      entry.at = this.now() - POOLS_MS + PAUSE_MS;\n",
+  ""
+ ],
+ [
+  "Pools eines Token: Schweigen loescht den alten Stand",
+  "      return last?.pools ?? [];\n",
+  "      return [];\n"
+ ],
+ [
+  "Pools eines Token: nicht nach Geld sortiert",
+  "(createdAt ? { createdAt } : {}) }))\n      .sort((a, b) => b.liquidityUsd - a.liquidityUsd);",
+  "(createdAt ? { createdAt } : {}) }));"
+ ],
+ [
+  "Pools eines Token: ohne Datum (GeckoTerminal)",
+  "liquidityUsd: tvlUsd, ...(createdAt ? { createdAt } : {}) }",
+  "liquidityUsd: tvlUsd }"
+ ],
+ [
+  "Pools eines Token: ohne Datum (DexScreener)",
+  ", ...(createdAt > 0 ? { createdAt } : {}) });",
+  " });"
+ ]
+]

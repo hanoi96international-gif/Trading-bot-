@@ -1,0 +1,47 @@
+[
+ [
+  "Falle: fast nichts zurueck zaehlt nicht",
+  " || (sale?.kind === 'sells' && sale.back < LEAST_BACK);",
+  ";"
+ ],
+ [
+  "Falle: die App nimmt den Weg von selbst",
+  "byHand && (isDear(each) || isTrap(each.sale)) ? 2",
+  "byHand && (isDear(each) || each.sale?.kind === 'fails') ? 2"
+ ],
+ [
+  "Falle: nach einem Fehlschlag hinein",
+  "&& !quote.caution && !isTrap(quote.sale));",
+  "&& !quote.caution && quote.sale?.kind !== 'fails');"
+ ],
+ [
+  "Falle: ein anderer Pool mit gutem Preis zaehlt nicht",
+  "  if (!own || !isTrap(own)) return own;\n",
+  "  if (own?.kind !== 'fails') return own;\n"
+ ],
+ [
+  "Falle: 99,9 % heissen 100 %",
+  "Math.floor((1 - back) * 100)",
+  "Math.round((1 - back) * 100)"
+ ],
+ [
+  "Koeder: weit mehr wert als bezahlt bleibt ungesagt",
+  "} else if (valueIn > 0 && valueOut > valueIn * TOO_GOOD) {",
+  "} else if (valueIn < 0) {"
+ ],
+ [
+  "Zwei Schritte: der Hook, der den Quoter abweist, faellt weg",
+  "        return silent[0] ? {",
+  "        return silent[0] && !byHand ? {"
+ ],
+ [
+  "Zwei Schritte: gewoehnlich fragen statt von Hand",
+  "await this.poolQuotes(chainId, mid, tokenOut, first.amountOut, missed, byHand);",
+  "await this.poolQuotes(chainId, mid, tokenOut, first.amountOut, missed);"
+ ],
+ [
+  "Markt stumm: heisst kein Weg",
+  "      if (unnamed) {\n",
+  "      if (unnamed && !chainId) {\n"
+ ]
+]

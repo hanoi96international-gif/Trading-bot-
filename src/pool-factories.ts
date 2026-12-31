@@ -283,6 +283,12 @@ export function geckoPoolsPath(chainId: string, addresses: readonly string[]): s
   return network && `/networks/${network}/pools/multi/${addresses.slice(0, GECKO_POOLS).join(',')}`;
 }
 
+/** The call for the 20 largest pools of a token there; undefined for a chain it lacks. */
+export function geckoTokenPath(chainId: string, token: string): string | undefined {
+  const network = geckoNetwork(chainId);
+  return network && `/networks/${network}/tokens/${token.toLowerCase()}/pools?page=1`;
+}
+
 /** The call for 20 pools of one DEX there, those with the most trading of the last 24 hours first. */
 export const geckoDexPath = (chainId: string, dex: string, page: number): string => `/networks/${geckoNetwork(chainId)}/dexes/${dex}/pools?page=${page}&sort=h24_volume_usd_desc`;
 

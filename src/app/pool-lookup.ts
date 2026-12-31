@@ -9,7 +9,7 @@ import type { Provider } from 'ethers';
 import { CHAINS } from '../chains.ts';
 import { type FundAddress, fundsMeant } from '../fund-tokens.ts';
 import { type DirectoryPool, directoryEntry, solanaDirectoryEntry } from '../pool-directory.ts';
-import { GECKO_POOLS, PoolPurse, factoryPools, geckoPoolsPath, partnersOn, readGeckoPools, v4Numbers } from '../pool-factories.ts';
+import { GECKO_POOLS, PoolPurse, factoryPools, geckoPoolsPath, geckoTokenPath, partnersOn, readGeckoPools, v4Numbers } from '../pool-factories.ts';
 import { KNOWN_POOL_USD, LEAST_POOL_USD, type NamedPool, fairlyPriced, listedPool, loneToken, pricedAs, screenedPool, venueName } from '../pool-numbers.ts';
 import { GECKO_API } from '../gecko-networks.ts';
 import { DEXSCREENER_API, DEXSCREENER_CHAINS, MIN_SOURCE_TVL_USD } from '../pool-sources.ts';
@@ -64,6 +64,8 @@ export interface LookupChains {
 const NOTHING: LookupState = { query: '', running: false, added: 0 };
 const chainName = (chainId: string) => CHAINS.find((chain) => chain.id === chainId)?.name ?? chainId;
 const CHAIN_OF = new Map(Object.entries(DEXSCREENER_CHAINS).map(([chainId, slug]) => [slug, chainId]));
+/** Chains of the app DexScreener does not know (X Layer): there GeckoTerminal names the pools of a token. */
+const UNSEEN = CHAINS.map(({ id }) => id).filter((id) => !DEXSCREENER_CHAINS[id]);
 
 export class PoolLookup {
   private state: LookupState = NOTHING;
@@ -236,18 +238,21 @@ export class PoolLookup {
 
   /** What lies at a pasted address: a pool, or the pools of a token, on whichever chain. */
   private async lookAt(address: string): Promise<{ added: number; note?: string }> {
-    const raw = (await this.ask(`/latest/dex/search?q=${address}`)) as { pairs?: unknown[] } | undefined;
-    if (!raw) return { added: 0, note: 'DexScreener antwortet gerade nicht: Suche in ein paar Minuten noch einmal.' };
-    const pairs = (raw.pairs ?? []).flatMap((pair): [string, NamedPool][] => {
+    const [raw, unseen] = await Promise.all([this.ask(`/latest/dex/search?q=${address}`) as Promise<{ pairs?: unknown[] } | undefined>, this.unseenPools(address)]);
+    if (!raw && !unseen.pools.length) return { added: 0, note: 'DexScreener antwortet gerade nicht: Suche in ein paar Minuten noch einmal.' };
+    const seen = raw?.pairs ?? [];
+    const pairs = seen.flatMap((pair): [string, NamedPool][] => {
       const chainId = CHAIN_OF.get(String((pair as { chainId?: unknown } | undefined)?.chainId ?? ''));
       const pool = chainId && screenedPool(chainId, pair);
       return pool ? [[chainId, pool]] : [];
     });
-    const elsewhere = [...new Set((raw.pairs ?? []).map((pair) => String((pair as { chainId?: unknown } | undefined)?.chainId ?? '')))].filter((slug) => slug && !CHAIN_OF.has(slug));
+    pairs.push(...unseen.pools);
+    const elsewhere = [...new Set(seen.map((pair) => String((pair as { chainId?: unknown } | undefined)?.chainId ?? '')))].filter((slug) => slug && !CHAIN_OF.has(slug));
     if (!pairs.length) {
       const own = elsewhere.length ? undefined : await this.onChains(address);
       if (own) return own;
     }
+    if (!pairs.length && unseen.silent) return { added: 0, note: `Bisher kein Pool gefunden, aber auf ${UNSEEN.map(chainName).join(' und ')} ließ sich gerade nicht nachsehen: Suche in ein paar Minuten noch einmal.` };
     if (!pairs.length) return { added: 0, note: elsewhere.length ? `Diese Adresse gibt es nur auf ${elsewhere.slice(0, 3).join(', ')}: Diese Chain hat die App nicht.` : 'Unter dieser Adresse gibt es auf den Chains der App keinen Pool, den die App kennt.' };
     const named = pairs.find(([, pool]) => pool.address === address);
     if (named) {
@@ -273,6 +278,20 @@ export class PoolLookup {
     const reasons = [...new Set(refused.values())];
     const best = priced.reduce((sum, [, pool]) => Math.max(sum, pool.numbers.tvlUsd), 0);
     return { added, note: best < LEAST_POOL_USD ? 'Dieser Token hat keinen Pool mit nennenswertem Geld.' : reasons.length === 1 ? `Keinen Pool dieses Tokens kann der Bot verwalten. ${REFUSAL_TEXT[reasons[0]!][0]}.` : 'Keinen Pool dieses Tokens kann der Bot verwalten.' };
+  }
+
+  /** The pools of a pasted token on the chains DexScreener does not know; `silent`: GeckoTerminal did not say. */
+  private async unseenPools(token: string): Promise<{ pools: [string, NamedPool][]; silent: boolean }> {
+    if (!ADDRESS.test(token)) return { pools: [], silent: false };
+    let silent = false;
+    const found = await Promise.all(
+      UNSEEN.map(async (chainId): Promise<[string, NamedPool][]> => {
+        const raw = await this.ask(geckoTokenPath(chainId, token)!, GECKO_API, true);
+        if (!raw) silent = true;
+        return [...readGeckoPools(chainId, raw)].map(([address, numbers]) => [chainId, { address, tokens: [...numbers.symbols.keys()] as [string, string], numbers }]);
+      }),
+    );
+    return { pools: found.flat(), silent };
   }
 
   /** The same on Solana: a pool of Orca, Raydium or Meteora, or a token with its pools there. */
@@ -330,7 +349,7 @@ export class PoolLookup {
       fresh.map(async ([chainId, { address, tokens, numbers }]): Promise<DirectoryPool | undefined> => {
         const key = `${chainId}:${address}`;
         const known = this.refused.get(key);
-        const verdict = known && this.now() - known.at < GOOD_FOR_MS ? { refused: known.refusal } : await this.verifier.verify(chainId, address, tokens);
+        const verdict = known && this.now() - known.at < GOOD_FOR_MS ? { refused: known.refusal } : await this.verifier.verify(chainId, address, tokens, numbers.createdAt);
         if (verdict.refused) {
           refused.set(key, verdict.refused);
           if (verdict.refused !== 'stumm') this.refused.set(key, { at: this.now(), refusal: verdict.refused });
@@ -346,9 +365,11 @@ export class PoolLookup {
     return { added: entries.length, refused };
   }
 
-  private async ask(path: string, at = DEXSCREENER_API): Promise<unknown> {
+  /** The answer of a service, undefined where it gives none (`orNone`: "not found" is an answer, too). */
+  private async ask(path: string, at = DEXSCREENER_API, orNone = false): Promise<unknown> {
     try {
       const response = await this.platform.request!({ method: 'GET', url: `${at}${path}` }, TIMEOUT_MS);
+      if (orNone && response.status === 404) return {};
       return response.status === 200 ? JSON.parse(response.body) : undefined;
     } catch {
       return undefined;

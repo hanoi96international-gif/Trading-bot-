@@ -2,7 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { type Provider, id, zeroPadValue } from 'ethers';
-import { INITIALIZE, type Reach, logNodeOf, poolsFromLogs, widestSpan } from '../scripts/pool-logs.ts';
+import { type Reach, logNodeOf, poolsFromLogs, widestSpan } from '../scripts/pool-logs.ts';
+import { INITIALIZE } from '../src/pool-birth.ts';
 
 const TOKEN = '0xe7e553cd128f0011777323a0b44a7b96ea1cb540';
 const USDG = '0xe343167631d89b6ffc58b88d6b7fb0228795491d';

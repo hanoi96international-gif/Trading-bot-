@@ -107,4 +107,14 @@ run src/app/pool-listing.ts pool-directory.test.ts zaehlung-app.json
 run src/pool-directory.ts pool-directory.test.ts zaehlung-datei.json
 run scripts/pool-scan/auswahl.ts pool-auswahl.test.ts zaehlung-lauf.json
 run src/app/refusal-text.ts pool-directory.test.ts zaehlung-worte.json
+run src/pool-birth.ts pool-keys.test.ts gruendung.json
+run src/app/v4-keys.ts v4-keys.test.ts v4-suche.json
+run src/market-price.ts prices.test.ts gecko-markt.json
+run src/app/pool-lookup.ts pool-lookup.test.ts gecko-suche.json
+run src/app/trader.ts trader-market.test.ts schluessel-warten.json
+run src/uniswap-v4.ts trader-market.test.ts,v4-keys.test.ts schluessel-teile.json
+run src/app/trader.ts swap-choice.test.ts falle.json
+run src/app/swap-ways-ui.ts swap-list.test.ts falle-liste.json
+run src/market-price.ts prices.test.ts stumm-markt.json
+run src/app/platform.ts http.test.ts knoten-allein.json
 echo "Ende"

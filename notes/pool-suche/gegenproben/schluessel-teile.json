@@ -1,0 +1,12 @@
+[
+ [
+  "nur wie die Liste schreibt",
+  "  return [[a, b], [native(a), native(b)]];",
+  "  return [[a, b]];"
+ ],
+ [
+  "Schlüssel aus Teilen ohne Probe",
+  ".find((key) => poolIdOf(key).toLowerCase() === poolId);\n}\n\n/** Two tokens",
+  ".find((key) => key);\n}\n\n/** Two tokens"
+ ]
+]

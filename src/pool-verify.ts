@@ -158,7 +158,7 @@ export class PoolVerifier {
   constructor(
     private readonly providerOf: (chainId: string) => Provider,
     /** Finds the key of a Uniswap V4 pool its position manager does not know; what it names is checked by its hash. */
-    private readonly keyOf?: (chainId: string, poolId: string, tokens?: readonly [string, string]) => Promise<PoolKey | undefined>,
+    private readonly keyOf?: (chainId: string, poolId: string, tokens?: readonly [string, string], createdAt?: number) => Promise<PoolKey | undefined>,
   ) {}
 
   /** The factory of each V3-style DEX of the app on a chain. Throws where one did not answer (its pools would seem foreign). */
@@ -185,11 +185,11 @@ export class PoolVerifier {
     return v4;
   }
 
-  /** `tokens`: the pool's as the source names them (helps to find the key of a V4 pool). Never throws. */
-  async verify(chainId: string, address: string, tokens?: readonly [string, string]): Promise<Verdict> {
+  /** `tokens` and `createdAt` (ms): the pool's as the source names them (they help to find the key of a V4 pool). Never throws. */
+  async verify(chainId: string, address: string, tokens?: readonly [string, string], createdAt?: number): Promise<Verdict> {
     const id = address.toLowerCase();
     try {
-      if (POOL_ID.test(id)) return await this.verifyV4(chainId, id, tokens);
+      if (POOL_ID.test(id)) return await this.verifyV4(chainId, id, tokens, createdAt);
       return ADDRESS.test(id) ? await this.verifyV3(chainId, id) : { refused: 'andere Bauart' };
     } catch (error) {
       return { refused: 'stumm', detail: error instanceof Error ? error.message.slice(0, 80) : String(error) };
@@ -248,7 +248,7 @@ export class PoolVerifier {
     return listed.toLowerCase() === address;
   }
 
-  private async verifyV4(chainId: string, poolId: string, tokens?: readonly [string, string]): Promise<Verdict> {
+  private async verifyV4(chainId: string, poolId: string, tokens?: readonly [string, string], createdAt?: number): Promise<Verdict> {
     const v4 = this.v4On(chainId);
     if (!v4) return { refused: 'V4 nicht auf der Chain' };
     let key: PoolKey;
@@ -259,7 +259,7 @@ export class PoolVerifier {
       if (!/unbekannt/.test(error instanceof Error ? error.message : '')) throw error;
       // (the pools of other DEXes built like Uniswap V4 have such ids too, as Calamari's on Ink)
       if (!(await v4.slot0(poolId)).sqrtPriceX96) return { refused: 'anderer DEX', detail: 'nicht bei Uniswap V4' };
-      found = (tokens && guessV4Key(poolId, tokens)) ?? (await this.keyOf?.(chainId, poolId, tokens));
+      found = (tokens && guessV4Key(poolId, tokens)) ?? (await this.keyOf?.(chainId, poolId, tokens, createdAt));
       if (!found || poolIdOf(found) !== poolId) return { refused: 'Schlüssel unbekannt' };
       key = found;
       v4.rememberKey(key);

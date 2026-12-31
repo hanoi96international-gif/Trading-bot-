@@ -34,6 +34,8 @@ test('a line of the list: what the way brings, how far it is behind the best one
       way('doubt', 1800, { gasUsd: 1, doubt: true }),
       way('trap', 1700, { gasUsd: 1, tried: true, sale: { kind: 'fails', reason: 'x', sure: true } }),
       way('lock', 1700, { gasUsd: 1, tried: true, sale: { kind: 'fails', reason: 'x', sure: false } }),
+      way('crumbs', 1700, { gasUsd: 1, tried: true, sale: { kind: 'sells', back: 0.0047 } }),
+      way('taxed', 1700, { gasUsd: 1, tried: true, sale: { kind: 'sells', back: 0.8 } }),
       way('refused', undefined, { error: 'würde scheitern: abgelehnt (paused)' }),
       way('silent', undefined),
     ]),
@@ -48,6 +50,8 @@ test('a line of the list: what the way brings, how far it is behind the best one
       ['doubt', '1.800', '200,00 $ weniger (10 %) · Gas 1,00 $', 'in der Probe gescheitert'],
       ['trap', '1.700', '300,00 $ weniger (15 %) · Gas 1,00 $ · geprobt', 'danach nicht wieder verkäuflich'],
       ['lock', '1.700', '300,00 $ weniger (15 %) · Gas 1,00 $ · geprobt', 'gleich danach nicht wieder verkäuflich'],
+      ['crumbs', '1.700', '300,00 $ weniger (15 %) · Gas 1,00 $ · geprobt', 'beim Verkauf wären 99 % weg'],
+      ['taxed', '1.700', '300,00 $ weniger (15 %) · Gas 1,00 $ · geprobt', ''],
       ['refused', undefined, 'würde scheitern: abgelehnt (paused)', ''],
       ['silent', undefined, 'kein Angebot', ''],
     ],
@@ -133,6 +137,9 @@ test('the sheet leaves out the line that names the other ways; before one is cho
   const [first, second] = planWarnings(planOf([way('a', 2000, trap), way('b', undefined)], { mustChoose: true }));
   assert.match(first!, /^USDC ließ sich .* sehr wahrscheinlich eine Falle/);
   assert.equal(second, NO_WAY_CHOSEN);
+  const crumbs = { sale: { kind: 'sells', back: 0.001 } } as const;
+  assert.match(planWarnings(planOf([way('a', 2000, trap), way('b', 1990, crumbs)], { mustChoose: true }))[0]!, /eine Falle/);
+  assert.match(planWarnings(planOf([way('b', 1990, crumbs)], { mustChoose: true }))[0]!, /99 % deines Geldes weg/);
   assert.deepEqual(planWarnings(planOf([way('a', 2000, trap), way('b', 1990, { hookPips: 90_000 })], { mustChoose: true })), [NO_WAY_CHOSEN]);
 });
 

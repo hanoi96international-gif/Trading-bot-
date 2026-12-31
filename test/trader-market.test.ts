@@ -22,7 +22,7 @@ interface Inner {
   v4(chainId: string): Promise<UniswapV4 | undefined>;
 }
 
-function makeTrader(pools: Record<string, MarketPool[]>, unknown: ReadonlySet<string> = new Set(), lookup?: PoolKey) {
+function makeTrader(pools: Record<string, MarketPool[]>, unknown: ReadonlySet<string> = new Set(), lookup?: PoolKey | ((...asked: unknown[]) => Promise<PoolKey | undefined>)) {
   const asked: string[] = [];
   const keys = new Map<string, PoolKey>();
   const trader = new Trader({} as WalletHome, {} as never, [], {
@@ -32,7 +32,7 @@ function makeTrader(pools: Record<string, MarketPool[]>, unknown: ReadonlySet<st
       if (!found) throw new Error('DexScreener antwortet nicht');
       return found;
     },
-    v4KeyLookup: async () => lookup && { fee: lookup.fee, tickSpacing: lookup.tickSpacing, hooks: lookup.hooks },
+    v4KeyLookup: typeof lookup === 'function' ? lookup : async () => lookup,
   }) as unknown as Inner;
   const v4 = {
     // the native coin is booked as WETH
@@ -84,6 +84,22 @@ test('market keys: a pool the PositionManager does not know comes from its creat
   assert.deepEqual(await world.trader.marketKeys(CHAIN, world.v4, WETH, NBIS, []), [native], 'der Coin der Chain steht für WETH');
   const wrong = makeTrader(pools, new Set([id]), pairKey(ZeroAddress, NBIS, 7600, 75, ZeroAddress));
   assert.deepEqual(await wrong.trader.marketKeys(CHAIN, wrong.v4, WETH, NBIS, []), []);
+});
+
+test('market keys: the lookup hears what the market says of the pool, and an offer does not wait for it for long', async () => {
+  const waited: number[] = [];
+  const { useDelay } = await import('../src/timers.ts');
+  useDelay(async (ms) => void waited.push(ms));
+  try {
+    const native = pairKey(ZeroAddress, NBIS, 7500, 75, HOOK);
+    const pool = { ...poolOf(poolIdOf(native).toLowerCase(), NBIS, ZeroAddress, 50_000), createdAt: 1_798_387_239_000 };
+    const told: unknown[][] = [];
+    const slow = makeTrader({ [NBIS]: [pool] }, new Set(), (...asked) => (told.push(asked), new Promise(() => undefined)));
+    assert.deepEqual(await slow.trader.marketKeys(CHAIN, slow.v4, WETH, NBIS, []), [], 'das Angebot wartet ohne Ende');
+    assert.deepEqual([told, waited], [[[CHAIN, pool.address, pool.tokens, pool.createdAt]], [4_000]]);
+  } finally {
+    useDelay(undefined);
+  }
 });
 
 test('market keys: a usual pool nobody knows the key of is worked out, also where the list writes the wrapped coin', async () => {

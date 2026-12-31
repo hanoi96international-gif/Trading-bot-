@@ -55,7 +55,7 @@ import {
   depositData,
   isNativeCurrency,
   keysForPair,
-  pairKey,
+  nativePairs,
   DEPOSIT_PRICE_TOLERANCE_PERCENT,
   liquidityWithinBand,
   poolIdOf,
@@ -75,7 +75,6 @@ import { guessV4Key } from '../pool-verify.ts';
 import { isOffMarket, marketGap, offMarketWarning } from '../pool-health.ts';
 import { reasonOf } from '../readable.ts';
 import { OWN_DEXES_CHAINS } from '../screener.ts';
-import type { V4KeyParts } from '../pool-sources.ts';
 import { type AggregatorId, type AggregatorRoute, type SwapAggregator, sourceName } from './aggregator.ts';
 import { mintedPositions } from './browser-wallet.ts';
 import { refusal, shortError, silence } from './chain-error.ts';
@@ -127,6 +126,8 @@ const MAX_BETWEEN_MARKET = 3;
 /** Uniswap V4 pools of a pair tried besides the usual keys, and the least money in one. */
 const MAX_MARKET_KEYS = 4;
 const MIN_MARKET_POOL_USD = 1_000;
+/** An offer waits no longer than this for the key of such a pool (ms). */
+const KEY_WAIT_MS = 4_000;
 /** Direct pools offered beside each other: by hand, and for a bot (which only needs another if the first one fails). */
 const POOLS_BY_HAND = 5;
 const POOLS_FOR_BOTS = 3;
@@ -142,6 +143,10 @@ const COMPARED_SHOWN = 4;
 const LAST_TRIAL_MS = 12_000;
 /** Buying a token and selling it at once may cost this part before the app says so. */
 const ROUND_TRIP_LOSS = 0.1;
+/** Where a sale brings back less than this part, buying is as good as giving the money away. */
+const LEAST_BACK = 0.5;
+/** What is bought is worth this many times what is paid only where a price is wrong, or as a bait. */
+const TOO_GOOD = 1.2;
 /** The slippage an aggregator is asked for where a token keeps part of what it brings, to measure what arrives. */
 const TAXED_SLIPPAGE = 20;
 /** For a trial: it is played now, whatever the clock of the node says. */
@@ -330,14 +335,16 @@ export interface PoolTarget {
 }
 
 export interface TraderOptions {
-  /** Key of a Uniswap V4 pool by its id, where the PositionManager does not know it (KyberSwap's pool details). */
-  v4KeyLookup?: (chainId: string, poolId: string) => Promise<V4KeyParts | undefined>;
+  /** Key of a Uniswap V4 pool the PositionManager does not know, from whoever names it (V4Keys); `tokens` and `createdAt` as the market has them. */
+  v4KeyLookup?: (chainId: string, poolId: string, tokens: readonly [string, string], createdAt?: number) => Promise<PoolKey | undefined>;
   /** Nest: a new position is reported to Nest's server like its app does (the server counts the NEST from it). */
   apiGet?: ApiGet;
   /** The node of a chain for states of yesterday, if not the usual one (src/pool-books.ts). */
   pastNode?: (chainId: string) => Provider | undefined;
   /** The pools the market and the app's directory know of a token, the largest first. */
   marketPools?: (chainId: string, token: string) => Promise<readonly MarketPool[]>;
+  /** The market did not answer which pools a token has, and nobody knows it from before. */
+  marketSilent?: (chainId: string, token: string) => boolean;
   /** Remembers the pools' books where no node knows those of yesterday. */
   bookMemory?: BookMemory;
 }
@@ -502,6 +509,8 @@ interface TwoStep {
   first: PoolQuote;
   second: PoolQuote;
   mid: TokenRef;
+  /** The hook of the second pool refuses the quoter (`second` has no amount): only a trial tells what comes out. */
+  silent?: boolean;
 }
 
 /** "Uniswap V3 0,05 %", "Aero CL100". */
@@ -645,14 +654,14 @@ export class Trader {
         gasPrice(),
       ]),
       directIn && directOut && (!aggregators.length || OWN_DEXES_CHAINS.has(chainId))
-        ? this.twoSteps(chainId, directIn.address, directOut.address, amountIn, weth?.address, missed)
+        ? this.twoSteps(chainId, directIn.address, directOut.address, amountIn, weth?.address, missed, byHand)
         : Promise.resolve(undefined),
     ]);
     // elsewhere two direct pools are the way out only where nothing else found a way
     const twoSteps =
       twoStepsFirst ??
       (!pools?.quotes.length && directIn && directOut && aggregators.length && !OWN_DEXES_CHAINS.has(chainId) && routes.every((found) => !found)
-        ? await this.twoSteps(chainId, directIn.address, directOut.address, amountIn, weth?.address, missed)
+        ? await this.twoSteps(chainId, directIn.address, directOut.address, amountIn, weth?.address, missed, byHand)
         : []);
     const way = (id: string, via: Way['via'], label: string, more: Partial<Way>): Way => ({ id, via, label, best: false, chosen: false, ...more });
     const ways: Way[] = [];
@@ -670,7 +679,7 @@ export class Trader {
       ways.push(
         way(`mid:${twoStep.mid.address.toLowerCase()}`, 'pool', `Über ${twoStep.mid.symbol}: ${poolLabel(twoStep.first)} → ${poolLabel(twoStep.second)}`, {
           legs: [legOf(twoStep.first), legOf(twoStep.second)],
-          amountOut: twoStep.second.amountOut,
+          amountOut: twoStep.silent ? undefined : twoStep.second.amountOut,
           twoStep,
         }),
       );
@@ -726,7 +735,7 @@ export class Trader {
     // the app takes by itself: what brings the most; one that failed in the trial only where there is no other; never one
     // that costs more than a bot may pay, and none to a token that could not be sold again
     // (nobody chooses for a bot: the quotes left out what is too dear for it)
-    const rank = (each: Way) => (each.amountOut === undefined ? 3 : byHand && (isDear(each) || each.sale?.kind === 'fails') ? 2 : each.state === 'doubt' ? 1 : 0);
+    const rank = (each: Way) => (each.amountOut === undefined ? 3 : byHand && (isDear(each) || isTrap(each.sale)) ? 2 : each.state === 'doubt' ? 1 : 0);
     const brings = (each: Way) => (offer.weighGas ? each.net : each.amountOut) ?? 0n;
     ways.sort((a, b) => rank(a) - rank(b) || cmp(brings(b), brings(a)));
     const first = ways[0];
@@ -741,10 +750,18 @@ export class Trader {
           silence(missed[0]),
         );
       }
+      // the pools of a token that is in no list come from the market alone (X Layer: GeckoTerminal takes 30 questions a minute)
+      const unnamed = [outRef, inRef].find((ref) => ref && this.options.marketSilent?.(chainId, ref.address));
       const refused = ways.find((each) => each.legs && each.error);
       if (refused) {
-        const unknown = silent.cause ? ` ${[...failures.values()].join(' ')}` : '';
+        const unknown = silent.cause ? ` ${[...failures.values()].join(' ')}` : unnamed ? ` Welche Pools es für ${unnamed.symbol} sonst gibt, ließ sich gerade nicht nachsehen.` : '';
         throw new TradeError(`${symbols} geht auf ${chainLabel(chainId)} gerade nicht: ${refused.label} ${refused.error}.${unknown}`, silent);
+      }
+      if (unnamed) {
+        throw new TradeError(
+          `Welche Pools es für ${unnamed.symbol} auf ${chainLabel(chainId)} gibt, ließ sich gerade nicht nachsehen. Ob es einen Weg für ${symbols} gibt, weiß die App deshalb nicht. Versuch es in einer Minute noch einmal.`,
+          { cause: new NoConnectionError('Der Kursdienst antwortet gerade nicht') },
+        );
       }
       const asked = aggregators.length ? ` (weder ein direkter Pool noch über ${aggregators.map((aggregator) => aggregator.name).join(' oder ')})` : '';
       const reason = pools?.dear[0] ?? [...failures.values()][0];
@@ -774,7 +791,7 @@ export class Trader {
    */
   async besides(plan: SwapPlan, failed: string | undefined): Promise<SwapPlan> {
     const fresh = await this.prepareSwap({ ...this.offerOf(plan).request, byHand: true, way: undefined });
-    const other = fresh.quotes.find((quote) => quote.id !== failed && quote.amountOut !== undefined && !quote.caution && quote.sale?.kind !== 'fails');
+    const other = fresh.quotes.find((quote) => quote.id !== failed && quote.amountOut !== undefined && !quote.caution && !isTrap(quote.sale));
     return other ? this.chooseWay(fresh, other.id) : fresh;
   }
 
@@ -993,6 +1010,8 @@ export class Trader {
       const valueOut = Number(formatUnits(quoteOut, decimalsOut)) * usdOut;
       if (valueIn > 0 && valueOut < valueIn * 0.97) {
         warnings.push(`Du bekommst etwa ${Math.round((1 - valueOut / valueIn) * 100)} % weniger Wert, als du gibst (${isDear(taken) ? 'vor allem durch den Hook des Pools' : 'wenig Liquidität oder ein großer Betrag'}).`);
+      } else if (valueIn > 0 && valueOut > valueIn * TOO_GOOD) {
+        warnings.push(`Nach den Kursen wäre das weit mehr wert, als du gibst. Geschenkt gibt es nichts: Ein Kurs stimmt nicht, oder ${symbolOut} ist ein Köder. Verlass dich nicht auf den angezeigten Wert.`);
       }
     }
     const impact =
@@ -1302,9 +1321,9 @@ export class Trader {
   /**
    * Direct ways through one token between, the wrapped gas coin or a stablecoin of the chain, the best first: the best
    * pool to it, then the best pool from it for what the first one brings. For tokens that trade against one of them only
-   * (the stock tokens of Robinhood Chain against USDG or WETH).
+   * (the stock tokens of Robinhood Chain against USDG or WETH). `byHand`: see poolQuotes.
    */
-  private async twoSteps(chainId: string, tokenIn: string, tokenOut: string, amountIn: bigint, weth: string | undefined, missed: unknown[]): Promise<TwoStep[]> {
+  private async twoSteps(chainId: string, tokenIn: string, tokenOut: string, amountIn: bigint, weth: string | undefined, missed: unknown[], byHand = false): Promise<TwoStep[]> {
     const exclude = new Set([getAddress(tokenIn), getAddress(tokenOut)]);
     // the oracle's stablecoins: the chain's known ones and those it learned from the wallet (test chains)
     const oracle = await this.wallet.oracle(chainId).catch(() => undefined);
@@ -1321,17 +1340,19 @@ export class Trader {
       between.map(async (mid) => {
         const first = await this.bestQuote(chainId, tokenIn, mid, amountIn, missed);
         if (!first || first.amountOut === 0n) return undefined;
-        const second = await this.bestQuote(chainId, mid, tokenOut, first.amountOut, missed);
-        return second && second.amountOut > 0n ? { first, second, mid } : undefined;
+        const { quotes, silent } = await this.poolQuotes(chainId, mid, tokenOut, first.amountOut, missed, byHand);
+        const second = quotes.find(({ tooDear }) => !tooDear) ?? quotes[0];
+        if (second && second.amountOut > 0n) return { first, second, mid };
+        return silent[0] ? { first, second: { ...silent[0], amountOut: 0n }, mid, silent: true } : undefined;
       }),
     );
     const found = tries.filter((each) => each !== undefined).sort((a, b) => cmp(b.second.amountOut, a.second.amountOut));
     const most = Number(found[0]?.second.amountOut ?? 0n);
     const steps = await Promise.all(
       found
-        .filter(({ second }) => Number(second.amountOut) >= most * WORTH_SHOWING)
+        .filter(({ second, silent }) => silent || Number(second.amountOut) >= most * WORTH_SHOWING)
         .slice(0, BETWEEN_SHOWN)
-        .map(async ({ first, second, mid }) => this.tokenRef(chainId, mid).then((ref): TwoStep => ({ first, second, mid: ref }), () => undefined)),
+        .map(async ({ mid, ...way }) => this.tokenRef(chainId, mid).then((ref): TwoStep => ({ ...way, mid: ref }), () => undefined)),
     );
     return steps.filter((step) => step !== undefined);
   }
@@ -1510,7 +1531,8 @@ export class Trader {
         .sort((a, b) => b.liquidityUsd - a.liquidityUsd)
         .slice(0, MAX_MARKET_KEYS)
         .map(async (pool): Promise<PoolKey | undefined> => {
-          return v4.poolKey(pool.address).catch(() => this.unlistedKey(chainId, v4, pool.address, pool.tokens));
+          // (an offer waits for others only so long: what they say later the next one has)
+          return v4.poolKey(pool.address).catch(() => Promise.race([this.unlistedKey(chainId, v4, pool), sleep(KEY_WAIT_MS).then(() => undefined)]));
         }),
     );
     return keys.filter((key): key is PoolKey => key !== undefined);
@@ -1518,18 +1540,15 @@ export class Trader {
 
   /**
    * The key of a Uniswap V4 pool its PositionManager does not know (its positions were made by others): one of the usual
-   * ones, else what KyberSwap says, which knows no V4 pools of the younger chains. Its hash proves it either way.
+   * ones, else what KyberSwap or the log of its creation says (V4Keys). Its hash proves it either way.
    */
-  private async unlistedKey(chainId: string, v4: UniswapV4, id: string, [a, b]: readonly [string, string]): Promise<PoolKey | undefined> {
-    // (a list may write the wrapped coin where the pool has the native one)
-    const native = (token: string) => (v4.weth && token.toLowerCase() === v4.weth.toLowerCase() ? ZeroAddress : token);
-    const pairs = [[a, b], [native(a), native(b)]] as const;
-    for (const pair of pairs) {
+  private async unlistedKey(chainId: string, v4: UniswapV4, { address: id, tokens, createdAt }: Pick<MarketPool, 'address' | 'tokens' | 'createdAt'>): Promise<PoolKey | undefined> {
+    for (const pair of nativePairs(...tokens, v4.weth)) {
       const guessed = guessV4Key(id, pair);
       if (guessed) return guessed;
     }
-    const parts = await this.options.v4KeyLookup?.(chainId, id).catch(() => undefined);
-    return parts && pairs.map(([x, y]) => pairKey(x, y, parts.fee, parts.tickSpacing, parts.hooks)).find((key) => poolIdOf(key).toLowerCase() === id);
+    const key = await this.options.v4KeyLookup?.(chainId, id, tokens, createdAt).catch(() => undefined);
+    return key && poolIdOf(key).toLowerCase() === id ? key : undefined;
   }
 
   /** Tokens the largest pools of two tokens trade against, to go through them. */
@@ -1909,7 +1928,7 @@ export class Trader {
    */
   private async v4KeyOf(target: PoolTarget, v4: UniswapV4): Promise<PoolKey> {
     const id = target.address!.toLowerCase();
-    const key = await v4.poolKey(id).catch(() => this.unlistedKey(target.chainId, v4, id, target.tokens as [string, string]));
+    const key = await v4.poolKey(id).catch(() => this.unlistedKey(target.chainId, v4, { address: id, tokens: target.tokens as [string, string] }));
     if (!key || poolIdOf(key) !== id) throw new TradeError('Diesen Uniswap-V4-Pool findet die App nicht (sein Schlüssel ist unbekannt).');
     if (!hookLeavesLiquidityAlone(key.hooks)) {
       throw new HookedPoolError(
@@ -2825,16 +2844,27 @@ export function behindText(chosen: SwapQuote, best: SwapQuote, afterGas: boolean
  * pool alone: where another way of the offer brings the token back into money, it can be sold there.
  */
 export function saleAnywhere(own: SaleResult | undefined, bought: bigint, ways: readonly { bought: bigint; sale?: SaleResult }[]): SaleResult | undefined {
-  if (own?.kind !== 'fails') return own;
-  let best: Extract<SaleResult, { kind: 'sells' }> | undefined;
+  if (!own || !isTrap(own)) return own;
+  let best = own.kind === 'sells' ? own : undefined;
   for (const { bought: there, sale } of ways) {
     if (sale?.kind !== 'sells') continue;
     const back = Math.min(1, (sale.back * Number(bought)) / Number(there));
     if (!best || back > best.back) best = { ...sale, back };
   }
   // (another way that gave no answer: nobody knows whether it goes there)
-  return best ?? (ways.some(({ sale }) => !sale || sale.kind === 'unknown') ? { ...own, sure: false } : own);
+  return best ?? (own.kind === 'fails' && ways.some(({ sale }) => !sale || sale.kind === 'unknown') ? { ...own, sure: false } : own);
 }
+
+/**
+ * A token nobody can sell again, or only for next to nothing: the app never buys one by itself. (Ink, 31.12.2026: a pool
+ * with 1.9 million $ of trading a day whose hook lets everybody buy at its price and keeps 99.9 % of a sale.)
+ */
+export function isTrap(sale: SaleResult | undefined): boolean {
+  return sale?.kind === 'fails' || (sale?.kind === 'sells' && sale.back < LEAST_BACK);
+}
+
+/** The part of the money lost by buying and selling at once, in whole percent; 100 only where nothing at all comes back. */
+export const lostPercent = (back: number): number => Math.floor((1 - back) * 100);
 
 /** What to say of selling the token bought again; undefined where nothing speaks against it. */
 export function saleWarning(sale: SaleResult, symbol: string): string | undefined {
@@ -2844,6 +2874,7 @@ export function saleWarning(sale: SaleResult, symbol: string): string | undefine
       : `${symbol} ließ sich in der Probe an der Chain gleich nach dem Kauf nicht wieder verkaufen (${sale.reason}). Manche Token sperren das nur für kurze Zeit, bei einer Falle geht es nie.`;
   }
   if (sale.kind !== 'sells') return undefined;
+  if (isTrap(sale)) return `Verkaufst du ${symbol} gleich wieder, sind ${lostPercent(sale.back)} % deines Geldes weg. So war es in der Probe an der Chain. Das ist sehr wahrscheinlich eine Falle.`;
   if (1 - sale.back > ROUND_TRIP_LOSS) return `Kaufen und gleich wieder verkaufen kostet bei ${symbol} zusammen etwa ${Math.round((1 - sale.back) * 100)} % (Gebühren, Hook und was der Token selbst einbehält).`;
   return sale.later ? `${symbol} lässt sich direkt nach dem Kauf nicht verkaufen, eine Stunde später ging es in der Probe an der Chain.` : undefined;
 }

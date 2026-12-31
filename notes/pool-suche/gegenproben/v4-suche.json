@@ -1,0 +1,37 @@
+[
+ [
+  "Schluesselsuche: auch fuer Pools anderer DEXe",
+  "if (!v4 || !(await v4.slot0(poolId)).sqrtPriceX96) return undefined;",
+  "if (!v4) return undefined;"
+ ],
+ [
+  "Schluesselsuche: KyberSwap auch, wo es keine V4-Pools hat",
+  "if (!this.request || !KYBER_V4.has(chainId)) return undefined;",
+  "if (!this.request) return undefined;"
+ ],
+ [
+  "Schluesselsuche: jede Frage neu",
+  "    if (known && this.now() < known.until) return known.key;\n",
+  ""
+ ],
+ [
+  "Schluesselsuche: Fund bleibt fuer sich",
+  "if (key) listV4Keys(",
+  "if (key && poolId === '') listV4Keys("
+ ],
+ [
+  "Schluesselsuche: ohne Datum keine Suche",
+  "const born = createdAt ?? (await this.bornAt(chainId, poolId));",
+  "const born = createdAt;"
+ ],
+ [
+  "Schluesselsuche: nichts gefunden gilt fuer immer",
+  "entry.until = key ? Infinity : this.now() + AGAIN_MS;",
+  "entry.until = Infinity;"
+ ],
+ [
+  "Schluesselsuche: Schweigen gilt so lang wie eine Absage",
+  "entry.until = this.now() + SILENT_MS;",
+  "entry.until = this.now() + AGAIN_MS;"
+ ]
+]

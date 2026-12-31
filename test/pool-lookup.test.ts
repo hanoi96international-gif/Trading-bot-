@@ -189,6 +189,34 @@ test('lookup: a pasted pool joins the list, or the user hears why the bot cannot
   assert.match(silent.looked.of(POOL).note!, /antwortet gerade nicht/);
 });
 
+test('lookup: a pasted token of X Layer, which DexScreener does not know: its pools come from GeckoTerminal', async () => {
+  const XENO = '0x69d144e18322b8e128c881f0947c76d4001fc9e9';
+  const { gecko } = JSON.parse(readFileSync(new URL('./fixtures/v4-schluessel.json', import.meta.url), 'utf8')) as { gecko: { data: { attributes: { address: string } }[] } };
+  const told: unknown[][] = [];
+  const ask = async (screener: unknown, terminal: unknown | number) => {
+    const list = new Map<string, FinderPool>();
+    const looked = new PoolLookup(
+      { request: async ({ url }) => {
+        const body = url.includes('geckoterminal') ? (url.includes(`/networks/x-layer/tokens/${XENO}/pools`) ? terminal : assert.fail(url)) : screener;
+        return typeof body === 'number' || body === undefined ? { status: (body as number) ?? 503, body: '{"errors":[{"status":"404"}]}' } : { status: 200, body: JSON.stringify(body) };
+      } },
+      { verify: async (chainId: string, address: string, tokens: string[], createdAt: number) => (told.push([chainId, address, tokens, createdAt]), { pool: { chainId, address, dex: 'uniswap-v4', fee: 3_000, tickSpacing: 60, tokens } }) } as unknown as PoolVerifier,
+      { has: (chainId, address) => list.has(`${chainId}:${address}`), add: (pools) => pools.forEach((pool) => list.set(pool.id, pool)) },
+      () => undefined,
+    );
+    await looked.search(XENO);
+    return { list, ...looked.of(XENO) };
+  };
+  const found = await ask({ pairs: [] }, gecko);
+  assert.deepEqual([found.added, found.note, [...found.list.values()].map(({ pair: name, chainId }) => `${name} ${chainId}`).sort()], [3, undefined, ['XENO/OKB 196', 'XENO/USD₮0 196', 'XENO/USD₮0 196']]);
+  assert.deepEqual(told[0], ['196', gecko.data[0]!.attributes.address, [XENO, `0x${'0'.repeat(40)}`], Date.parse('2026-12-27T16:00:39Z')], 'wann er entstand, führt zum Schlüssel');
+  // DexScreener silent, too: what there is comes all the same
+  assert.equal((await ask(undefined, gecko)).added, 3);
+  assert.match((await ask(undefined, 404)).note!, /DexScreener antwortet gerade nicht/);
+  assert.equal((await ask({ pairs: [] }, 404)).note, 'Unter dieser Adresse gibt es auf den Chains der App keinen Pool, den die App kennt.');
+  assert.equal((await ask({ pairs: [] }, 503)).note, 'Bisher kein Pool gefunden, aber auf X Layer ließ sich gerade nicht nachsehen: Suche in ein paar Minuten noch einmal.');
+});
+
 const [SPYX, SOL] = ['XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W', 'So11111111111111111111111111111111111111112'];
 const METEORA_POOL = 'Ad36eQiYRSJEKdTjCYR1UhFBKkWWr9MUf3iG4zM5pwHB';
 const solanaPool = (more: Partial<SolanaPoolFound['pool']> = {}, refused?: SolanaPoolFound['refused']): SolanaPoolFound => ({

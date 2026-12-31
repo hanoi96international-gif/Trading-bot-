@@ -2,14 +2,14 @@
 // log of the pool's creation. Where that is, the time of its first trade says roughly; else the state of the chain does:
 // halving the blocks between those that know the pool and those that do not takes some 20 to 27 calls. Public nodes
 // differ in what they still know of the past, so several are asked. For scripts/pool-verzeichnis.ts.
-import { Contract, type Provider, getAddress, isError, toQuantity } from 'ethers';
+import { Contract, type Provider, isError, toQuantity } from 'ethers';
 import { PostRpcProvider } from '../src/app/platform.ts';
 import { dexContracts } from '../src/dexes.ts';
-import { type PoolKey, pairKey } from '../src/uniswap-v4.ts';
+import { BIRTH, LAG, birthKey, blockThen, newestBlock } from '../src/pool-birth.ts';
+import type { PoolKey } from '../src/uniswap-v4.ts';
 import { nodesOf, post, providerOf } from './finder-list.ts';
-import { INITIALIZE, logNodeOf, noHistory } from './pool-logs.ts';
+import { logNodeOf } from './pool-logs.ts';
 
-const TOPIC = INITIALIZE.getEvent('Initialize')!.topicHash;
 /** Public nodes that know more of the past than a chain's usual one, asked after it, and the span they allow (27.12.2026). */
 const PAST_NODES: Record<string, { url: string; span: number }> = {
   '1': { url: 'https://rpc.mevblocker.io', span: 10_000 },
@@ -65,41 +65,6 @@ export interface KeySearch {
   since?: number;
 }
 
-/**
- * The block of a time (seconds), to half a minute. Narrowed from both sides: the pace of a chain changes (Base went from
- * 2 seconds a block to a fifth of that), an estimate from today's pace alone jumps to and fro. A block the node no longer
- * has counts as too old.
- */
-export async function blockAt(provider: Pick<Provider, 'getBlock' | 'getBlockNumber'>, time: number): Promise<number> {
-  const head = await provider.getBlockNumber();
-  const read = (block: number): Promise<number | undefined> =>
-    provider.getBlock(block).then(
-      (found) => found?.timestamp,
-      (error) => {
-        if (noHistory(error)) return undefined;
-        throw error;
-      },
-    );
-  const now = await read(head);
-  if (now === undefined || time >= now) return head;
-  let above = { block: head, time: now };
-  let below: { block: number; time?: number } = { block: 0 };
-  let next = Math.max(1, head - 100_000);
-  for (let step = 0; step < 60 && above.block - below.block > 1; step++) {
-    const guess = Math.min(above.block - 1, Math.max(below.block + 1, next));
-    const at = await read(guess);
-    if (at !== undefined && Math.abs(at - time) <= 30) return guess;
-    if (at !== undefined && at > time) {
-      const pace = (above.time - at) / (above.block - guess);
-      above = { block: guess, time: at };
-      next = guess - Math.ceil((at - time) / Math.max(pace, 0.01));
-    } else below = { block: guess, time: at };
-    // every other step in the middle: straight lines alone creep along where the pace changed
-    if (below.block > 0 || next < 1) next = step % 2 || below.time === undefined ? Math.floor((above.block + below.block) / 2) : below.block + Math.round(((time - below.time) / (above.time - below.time)) * (above.block - below.block));
-  }
-  return above.block;
-}
-
 /** The blocks (more than `after`, no more than `width`) in which `liveAt` turns true; undefined where it is not true at the head. */
 export async function birthOf(liveAt: (block: number) => Promise<boolean>, head: number, width: number, after = 0): Promise<{ from: number; to: number } | undefined> {
   if (!(await liveAt(head))) return undefined;
@@ -129,16 +94,13 @@ export async function keyFromPast({ poolId, manager, nodes, since }: KeySearch):
     return undefined;
   };
   const search = async (provider: PastNode['provider'], from: number, to: number): Promise<PoolKey | undefined> =>
-    keyIn(await provider.getLogs({ address: manager, topics: [TOPIC, poolId], fromBlock: Math.max(1, from), toBlock: to }));
-  const keyIn = (logs: readonly PlainLog[]): PoolKey | undefined => {
-    const log = logs.find(({ address, topics }) => address.toLowerCase() === manager.toLowerCase() && topics[0] === TOPIC && topics[1]?.toLowerCase() === poolId);
-    const event = log && INITIALIZE.parseLog(log);
-    return event ? pairKey(getAddress(event.args.currency0), getAddress(event.args.currency1), Number(event.args.fee), Number(event.args.tickSpacing), event.args.hooks) : undefined;
-  };
+    keyIn(await provider.getLogs({ address: manager, topics: [BIRTH, poolId], fromBlock: Math.max(1, from), toBlock: to }));
+  const keyIn = (logs: readonly PlainLog[]): PoolKey | undefined => birthKey(poolId, manager, logs);
   // around the first trade; the creation comes before it, so rather in the blocks before
   const around = (turns: readonly number[]): Promise<PoolKey | undefined> =>
     first(async ({ provider, span }) => {
-      const [head, block] = [await provider.getBlockNumber(), await blockAt(provider, since!)];
+      const newest = await newestBlock(provider);
+      const [head, block] = [newest.number - LAG, await blockThen(provider, since!, newest)];
       for (const turn of turns) {
         const from = block + turn * span - Math.floor(span * 0.8);
         if (from > head || from + span <= 1) continue;

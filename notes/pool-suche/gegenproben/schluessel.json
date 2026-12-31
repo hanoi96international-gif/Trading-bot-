@@ -1,5 +1,12 @@
 [
-["nie errechnet", "      if (guessed) return guessed;\n", ""],
-["nur wie die Liste schreibt", "const pairs = [[a, b], [native(a), native(b)]] as const;", "const pairs = [[a, b]] as const;"],
-["Kennung nicht geprüft", ".find((key) => poolIdOf(key).toLowerCase() === id)", "[0]"]
+ [
+  "nie errechnet",
+  "      if (guessed) return guessed;\n",
+  ""
+ ],
+ [
+  "Kennung nicht geprüft",
+  "return key && poolIdOf(key).toLowerCase() === id ? key : undefined;",
+  "return key;"
+ ]
 ]

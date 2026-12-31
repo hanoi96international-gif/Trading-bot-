@@ -85,7 +85,7 @@ import { KyberClient } from './aggregator.ts';
 import { VeloraClient } from './velora.ts';
 import { type TokenSafety, tokenSafety } from './token-safety.ts';
 import { BookMemory } from '../pool-books.ts';
-import { dexPoolUrl, kyberPoolUrl, parseKyberV4Key } from '../pool-sources.ts';
+import { dexPoolUrl } from '../pool-sources.ts';
 import { isWalletOrigin } from './browser-wallet.ts';
 import { PoolDetailsClient } from './pool-details.ts';
 import { VaultBook } from './my-vaults.ts';
@@ -190,6 +190,7 @@ import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos, pairSymbols, protocolL
 import type { PoolFinder, PoolFinderState } from './pool-finder.ts';
 import type { PoolLookup } from './pool-lookup.ts';
 import type { PoolListing } from './pool-listing.ts';
+import type { V4Keys } from './v4-keys.ts';
 import type { UnmanagedPool } from '../pool-directory.ts';
 import { unmanagedBox } from './unmanaged-ui.ts';
 import { famousName, isDollarAt, isStranger, movesAsNamed, poolWords, strangers, trustedToken, watchedDollar } from '../fund-tokens.ts';
@@ -341,6 +342,8 @@ export interface UiHooks {
   /** Looks for more pools of what the user searches for. */
   poolLookup: PoolLookup;
   poolListing: PoolListing;
+  /** The keys of Uniswap V4 pools their position manager does not know. */
+  v4Keys: V4Keys;
   /** The pools the app was made with, for the time without the directory. */
   catalogPools: CatalogPools;
   /** Prices of the tokenized funds, metals and stocks, and the money in their pools (the ETF finder). */
@@ -563,15 +566,10 @@ export class AppUi {
       const trader = new Trader(wallet, hooks.contracts, [new KyberClient(requester), new VeloraClient(requester)], {
         pastNode: pastNodes(hooks.settings, hooks.platform.post),
         bookMemory: new BookMemory(hooks.platform.storage, 'poolBooks'),
-        // a Uniswap V4 pool the PositionManager does not know yet: its key from KyberSwap's pool details
-        v4KeyLookup: requester
-          ? async (chainId, poolId) => {
-              const response = await requester({ method: 'GET', url: kyberPoolUrl(chainId, poolId), headers: { accept: 'application/json' } }, 20_000);
-              return response.status === 200 ? parseKyberV4Key(JSON.parse(response.body)) : undefined;
-            }
-          : undefined,
+        v4KeyLookup: (chainId, poolId, tokens, createdAt) => hooks.v4Keys.of(chainId, poolId, tokens, createdAt),
         // (the app's own directory has the pools DexScreener leaves out because nobody traded there lately)
         marketPools: async (chainId, token) => mergedPools(...(await Promise.all([market?.poolsOf(chainId, token) ?? [], hooks.poolListing.poolsOf(chainId, token)]))),
+        marketSilent: (chainId, token) => market?.silentAbout(chainId, token) ?? false,
         apiGet: requester
           ? async (url) => {
               const response = await requester({ method: 'GET', url }, 30_000);

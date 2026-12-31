@@ -638,16 +638,19 @@ export class PostRpcProvider extends JsonRpcApiProvider {
   async postRaw(body: string, sending = false): Promise<HttpResponse & { url: string }> {
     let last: Unanswered | undefined;
     let failed: Endpoint | undefined;
-    let retried = false;
+    let waited = false;
     for (let attempt = 0; attempt <= this.endpoints.length; attempt++) {
       const now = Date.now();
       let endpoint = this.pick(now);
       if (!endpoint) {
-        // every RPC failed a moment ago: one more try (after a short pause if this request failed already) with
-        // the one that is free again first
-        if (retried) break;
-        retried = true;
-        if (last) await sleep(this.options.retryPauseMs ?? RETRY_PAUSE_MS);
+        // every RPC failed a moment ago: the one that is free again first is asked all the same, at once where this
+        // request has not been refused yet, and once more after a short pause (Robinhood Chain's only node takes about
+        // 25 requests a second and answers again half a second later)
+        if (waited) break;
+        if (last) {
+          waited = true;
+          await sleep(this.options.retryPauseMs ?? RETRY_PAUSE_MS);
+        }
         endpoint = this.endpoints.filter((each) => each.checked).sort((a, b) => a.pausedUntil - b.pausedUntil)[0];
         if (!endpoint) break;
       }

@@ -365,13 +365,53 @@ test('the pools of a token: from the answer that has its price, the largest firs
   // a market that does not answer: what it said before
   time += 11 * 60_000;
   answer = { status: 429, body: '' };
+  assert.equal(market.silentAbout('4663', OTHER), false, 'danach hat noch niemand gefragt');
   assert.deepEqual(await market.poolsOf('4663', TOKEN), expected);
   assert.deepEqual(await market.poolsOf('4663', OTHER), []);
+  // … which is no "there are none" where nothing is known from before
+  assert.deepEqual([TOKEN, OTHER, OTHER.toLowerCase()].map((token) => market.silentAbout('4663', token)), [false, true, true]);
   assert.deepEqual(await market.poolsOf('31337', TOKEN), []);
   assert.deepEqual(marketPools('kein JSON'), []);
   // one without a price is no pool of 0 $: the money in it says the app's directory
   const { pairs } = JSON.parse(readFileSync(new URL('./fixtures/dexscreener-ohne-preis.json', import.meta.url), 'utf8'));
   assert.deepEqual([marketPools(pairs), marketPools([{ ...pairs[0], priceUsd: '1' }]).length], [[], 1]);
+  assert.equal(marketPools([{ ...pairs[0], priceUsd: '1', pairCreatedAt: 1_792_000_000_000 }])[0]!.createdAt, 1_792_000_000_000);
+});
+
+test('the pools of a token of X Layer, which DexScreener does not know, from GeckoTerminal', async () => {
+  const XENO = '0x69d144e18322b8e128c881f0947c76d4001fc9e9';
+  const { gecko } = JSON.parse(readFileSync(new URL('./fixtures/v4-schluessel.json', import.meta.url), 'utf8'));
+  const urls: string[] = [];
+  let answer: { status: number; body: string } = { status: 200, body: JSON.stringify(gecko) };
+  let time = 1_000_000;
+  const market = new MarketPrices(async (url) => (urls.push(url), answer), () => time);
+  const [pools, again] = await Promise.all([market.poolsOf('196', XENO.toUpperCase().replace('0X', '0x')), market.poolsOf('196', XENO)]);
+  assert.deepEqual(urls, [`https://api.geckoterminal.com/api/v2/networks/x-layer/tokens/${XENO}/pools?page=1`], 'zwei Fragen zugleich, eine Anfrage');
+  assert.deepEqual(again, pools);
+  assert.deepEqual(pools.map(({ address, liquidityUsd }) => [address.slice(0, 10), Math.round(liquidityUsd)]), [['0xddc86f4f', 89_263], ['0xea917435', 61_755], ['0x5a8e0ea8', 39_049], ['0xcecccec6', 715]]);
+  // (the coin of the chain itself has address zero there, as DexScreener writes it elsewhere)
+  assert.deepEqual([pools[0]!.tokens, pools[0]!.createdAt], [[XENO, `0x${'0'.repeat(40)}`], Date.parse('2026-12-27T16:00:39Z')]);
+  // silent: what it said before, and asked again soon
+  time += 10 * 60_000;
+  answer = { status: 429, body: '' };
+  assert.deepEqual(await market.poolsOf('196', XENO), pools);
+  assert.equal(urls.length, 2);
+  await market.poolsOf('196', XENO);
+  assert.equal(urls.length, 2, 'sofort wieder gefragt');
+  time += 31_000;
+  answer = { status: 200, body: '{"data":[]}' };
+  assert.deepEqual([await market.poolsOf('196', XENO), urls.length], [[], 3]);
+  assert.equal(market.silentAbout('196', XENO), false, 'eine leere Antwort ist eine');
+  // one it never told anything about: that stays unknown until it answers
+  const other = address(0xc4);
+  answer = { status: 503, body: '' };
+  assert.deepEqual([await market.poolsOf('196', other), market.silentAbout('196', other)], [[], true]);
+  time += 31_000;
+  assert.deepEqual([await market.poolsOf('196', other), market.silentAbout('196', other)], [[], true]);
+  time += 31_000;
+  answer = { status: 200, body: '{"data":[]}' };
+  assert.deepEqual([await market.poolsOf('196', other), market.silentAbout('196', other)], [[], false]);
+  assert.equal(market.on('196'), undefined);
 });
 
 test('prices: a share of X Layer over the coin it trades against (xBTC), not over a little pool with a stablecoin', async () => {

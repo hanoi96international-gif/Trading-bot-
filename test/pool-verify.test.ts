@@ -182,6 +182,13 @@ test('verify: a pool id Uniswap V4 has no pool of belongs to another DEX', async
   const verifier = new PoolVerifier(() => node);
   assert.equal((await verifier.verify(INK, calamari)).refused, 'anderer DEX');
   assert.equal((await verifier.verify(INK, unknown)).refused, 'Schlüssel unbekannt');
+  // whoever may know the key hears what the source says of the pool; a key that is another pool's does not count
+  const asked: unknown[][] = [];
+  const wrong = pairKey(ZeroAddress, v4.stateView!, 500, 10, ZeroAddress);
+  const helped = new PoolVerifier(() => node, async (...said) => (asked.push(said), wrong));
+  assert.equal((await helped.verify(INK, unknown, [ZeroAddress, v4.stateView!], 1_798_387_239_000)).refused, 'Schlüssel unbekannt');
+  assert.equal((await helped.verify(INK, calamari, undefined, 1)).refused, 'anderer DEX');
+  assert.deepEqual(asked, [[INK, unknown, [ZeroAddress, v4.stateView!], 1_798_387_239_000]]);
 });
 
 test('verify: the key of a V4 pool is guessed from its tokens and proves itself by its hash', () => {

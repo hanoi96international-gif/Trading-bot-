@@ -3,7 +3,7 @@
 // another token), after a swap that failed, and on Solana.
 import { MAX_HOOK_SWAP_COST_PIPS, pipsText } from '../uniswap-v4.ts';
 import { type Child, append, clear, h, money, percent } from './dom.ts';
-import { type Brings, type SwapPlan, gapText, saleWarning } from './trader.ts';
+import { type Brings, type SwapPlan, gapText, isTrap, lostPercent, saleWarning } from './trader.ts';
 import { formatAmount } from './wallet-home.ts';
 
 /** One way as the list writes it. */
@@ -46,6 +46,7 @@ export function wayLines(plan: Pick<SwapPlan, 'quotes' | 'nativeOut' | 'tokenOut
       dear ? `Hook: ein Tausch kostet ${pipsText(hookPips)}` : '',
       quote.doubt ? 'in der Probe gescheitert' : '',
       quote.sale?.kind === 'fails' ? (quote.sale.sure ? 'danach nicht wieder verkäuflich' : 'gleich danach nicht wieder verkäuflich') : '',
+      quote.sale?.kind === 'sells' && isTrap(quote.sale) ? `beim Verkauf wären ${lostPercent(quote.sale.back)} % weg` : '',
     ];
     return { id, label, out: formatAmount(amountOut, decimals), facts: facts.filter(Boolean), warnings: warnings.filter(Boolean), best: quote.best && id !== failed, chosen: quote.chosen };
   });
@@ -219,7 +220,7 @@ export function planLines(plan: SwapPlan): string[] {
 export function planWarnings(plan: SwapPlan): string[] {
   if (!plan.mustChoose) return plan.warnings;
   const goes = plan.quotes.filter((quote) => quote.amountOut !== undefined);
-  const trap = goes.every((quote) => quote.sale?.kind === 'fails') ? goes[0]?.sale : undefined;
+  const trap = goes.every((quote) => isTrap(quote.sale)) ? goes[0]?.sale : undefined;
   const warning = trap && saleWarning(trap, plan.symbolOut);
   return [...(warning ? [warning] : []), NO_WAY_CHOSEN];
 }

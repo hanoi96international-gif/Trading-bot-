@@ -180,7 +180,8 @@ function lookup(listed: boolean, others: (chainId: string) => Verdict = () => ({
     {
       request: async ({ url }) => {
         urls.push(url);
-        // (DexScreener has the chain and the token, and names no pool unless told to)
+        // (DexScreener has the chain and the token, and names no pool unless told to; the token is none of X Layer's)
+        if (url.includes('/networks/x-layer/tokens/')) return { status: 404, body: '{"errors":[{"status":"404","title":"Not Found"}]}' };
         return { status: 200, body: JSON.stringify(url.includes('geckoterminal') ? GECKO : url.includes('/search') ? { pairs: named.length ? named : null } : url.includes('/mantle/') ? named : []) };
       },
     },

@@ -73,6 +73,22 @@ function listedKey(poolId: string): PoolKey | undefined {
   return poolIdOf(key) === poolId ? key : undefined;
 }
 
+/**
+ * The key of a pool from its parts and its two tokens, of which a list may name the wrapped coin (`weth`) where the pool
+ * has the native one; undefined where neither hashes to its id.
+ */
+export function keyOfParts(poolId: string, [a, b]: readonly [string, string], { fee, tickSpacing, hooks }: { fee: number; tickSpacing: number; hooks: string }, weth?: string): PoolKey | undefined {
+  return nativePairs(a, b, weth)
+    .map(([x, y]) => pairKey(x, y, fee, tickSpacing, hooks))
+    .find((key) => poolIdOf(key).toLowerCase() === poolId);
+}
+
+/** Two tokens as a list names them, and with the native coin where it names the wrapped one. */
+export function nativePairs(a: string, b: string, weth?: string): [string, string][] {
+  const native = (token: string) => (weth && token.toLowerCase() === weth.toLowerCase() ? ZeroAddress : token);
+  return [[a, b], [native(a), native(b)]];
+}
+
 export function keyFromResult(value: { currency0: string; currency1: string; fee: bigint | number; tickSpacing: bigint | number; hooks: string }): PoolKey {
   return {
     currency0: getAddress(value.currency0),
@@ -630,6 +646,15 @@ export class UniswapV4 {
     return undefined;
   }
 
+  /** The contract that holds the money of all pools; asked again where it was not answered. */
+  poolManager(): Promise<string> {
+    this.manager ??= (this.npm.poolManager() as Promise<string>).catch((error: unknown) => {
+      this.manager = undefined;
+      throw error;
+    });
+    return this.manager;
+  }
+
   /** The token the wallet holds for a currency of a pool: WETH for the native coin. */
   bookToken(currency: string): string {
     return isNativeCurrency(currency) ? this.weth : getAddress(currency);
@@ -776,8 +801,7 @@ export class UniswapV4 {
     const stored = Number(slot0.lpFee);
     if ((BigInt(key.hooks) & HOOK_BEFORE_SWAP_FLAG) === 0n) return stored;
     try {
-      this.manager ??= this.npm.poolManager() as Promise<string>;
-      const manager = await this.manager;
+      const manager = await this.poolManager();
       const data = BEFORE_SWAP_ABI.encodeFunctionData('beforeSwap', [manager, keyTuple(key), [true, -1_000_000n, MIN_SQRT_PRICE + 1n], '0x']);
       const answer = await this.provider.call({ to: key.hooks, from: manager, data });
       const fee = Number(BEFORE_SWAP_ABI.decodeFunctionResult('beforeSwap', answer)[2]);

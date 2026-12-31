@@ -34,6 +34,7 @@ import { PoolFinder } from './pool-finder.ts';
 import { DexPages } from './dex-pages.ts';
 import { PoolListing } from './pool-listing.ts';
 import { PoolLookup } from './pool-lookup.ts';
+import { V4Keys } from './v4-keys.ts';
 import { PoolVerifier } from '../pool-verify.ts';
 import { CatalogPools } from './catalog-pools.ts';
 import { StockMarket } from './stock-market.ts';
@@ -326,7 +327,9 @@ function run(root: HTMLElement, platform: AppPlatform): void {
   );
   const poolFinder = new PoolFinder(platform, (inTurn) => (inTurn ? ui.updateInTurn() : ui.update()), catalogPools, chainPools, v4Pool, dexPages, fablesPools, undefined, poolListing);
   // the pools of a token or an address the user searches for, looked up and checked by the app itself
-  const poolLookup = new PoolLookup(platform, new PoolVerifier(chainReader), poolFinder, () => ui.update(), {
+  const verifier = new PoolVerifier(chainReader, (chainId, poolId, tokens, createdAt) => v4Keys.of(chainId, poolId, tokens, createdAt));
+  const v4Keys: V4Keys = new V4Keys(platform.request && ((request, timeoutMs) => platform.request!(request, timeoutMs)), (chainId) => verifier.v4On(chainId));
+  const poolLookup = new PoolLookup(platform, verifier, poolFinder, () => ui.update(), {
     provider: chainReader,
     usd: (chainId, token) => ui.tokenUsd(chainId, token),
     listed: () => poolListing.fresh(),
@@ -336,6 +339,7 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     poolFinder,
     poolLookup,
     poolListing,
+    v4Keys,
     catalogPools,
     hlFunds,
     stockMarket,

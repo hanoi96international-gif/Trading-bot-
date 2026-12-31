@@ -5,7 +5,7 @@ import test from 'node:test';
 import { getAddress, makeError } from 'ethers';
 import { AggregatorError, type AggregatorRoute, type SwapAggregator } from '../src/app/aggregator.ts';
 import { DEFAULT_CONTRACTS } from '../src/app/settings.ts';
-import { NotSentError, type SwapPlan, type SwapQuote, TradeError, Trader, WayRefusedError, behindText, saleAnywhere, saleWarning } from '../src/app/trader.ts';
+import { NotSentError, type SwapPlan, type SwapQuote, TradeError, Trader, type TraderOptions, WayRefusedError, behindText, isTrap, saleAnywhere, saleWarning } from '../src/app/trader.ts';
 import type { WalletHome } from '../src/app/wallet-home.ts';
 import { SendLock } from '../src/chain.ts';
 import { NoConnectionError, isSilentService } from '../src/no-connection.ts';
@@ -46,16 +46,16 @@ interface Inner {
 }
 
 /** Base with WETH to sell: `quoted` pools (by fee) and what a swap there really does at the chain. `silent`: what the node did not answer. */
-function base(quoted: Partial<Quote>[], played: (swap: PlayedSwap) => bigint | string, { kyber, simulates = true, silent = [] }: { kyber?: Partial<SwapAggregator>; simulates?: boolean; silent?: unknown[] } = {}) {
+function base(quoted: Partial<Quote>[], played: (swap: PlayedSwap) => bigint | string, { kyber, simulates = true, silent = [], stables = [], options }: { kyber?: Partial<SwapAggregator>; simulates?: boolean; silent?: unknown[]; stables?: string[]; options?: TraderOptions } = {}) {
   const chain = trialChain({ [WETH]: 5n * ETH, coin: 5n * ETH }, played, { simulates });
   const wallet = {
     requireEngine: () => ({ address: ME, sendLock: () => new SendLock() }),
     provider: () => ({ ...chain.node, getBalance: async () => 5n * ETH, getCode: async () => '0x', getBlock: async () => ({ timestamp: 1 }) }),
-    oracle: async () => ({ gasWethAddress: WETH, stableAddresses: () => [], usd: async (address: string) => (address === WETH ? 2000 : address === USDC ? 1 : undefined) }),
+    oracle: async () => ({ gasWethAddress: WETH, stableAddresses: () => stables, usd: async (address: string) => (address === WETH ? 2000 : address === USDC ? 1 : undefined) }),
     token: async (_chainId: string, address: string) => (address === WETH ? { symbol: 'WETH', decimals: 18 } : address === USDC ? { symbol: 'USDC', decimals: 6 } : { symbol: 'COIN', decimals: 18 }),
     fees: async () => ({ tip: 0n, maxFee: 10n ** 7n }),
   } as unknown as WalletHome;
-  const trader = new Trader(wallet, DEFAULT_CONTRACTS, kyber ? [{ id: 'kyberswap', name: 'KyberSwap', supports: () => true, ...kyber } as SwapAggregator] : []);
+  const trader = new Trader(wallet, DEFAULT_CONTRACTS, kyber ? [{ id: 'kyberswap', name: 'KyberSwap', supports: () => true, ...kyber } as SwapAggregator] : [], options);
   const inner = trader as unknown as Inner;
   const asked: boolean[] = [];
   const sent: Sent[] = [];
@@ -251,6 +251,70 @@ test('a token on no list: can it be sold again? A trap is named as one, for a li
   assert.equal(listed.chain.calls.compare, 1);
 });
 
+test('a pool that takes the coin back for next to nothing is a trap like one that bars the sale', async () => {
+  // (Ink, 31.12.2026: bought at the price of the pool, sold for 0.1 % of it)
+  const quoted = [{ key: 3000, amountOut: 1000n * ETH }];
+  const world = base(quoted, (swap) => (swap.tokenIn === WETH ? swap.amountIn * 1000n : swap.amountIn / 1_000_000n));
+  const plan = await world.trader.prepareSwap({ ...request, tokenOut: COIN });
+  assert.deepEqual(plan.quotes[0]!.sale, { kind: 'sells', back: 0.001 });
+  assert.deepEqual([plan.mustChoose, ways(plan)], [true, [['v3:bb8', 1000n * ETH]]]);
+  const taken = await world.trader.chooseWay(plan, plan.quotes[0]!.id);
+  assert.match(taken.warnings.join('\n'), /Verkaufst du COIN gleich wieder, sind 99 % deines Geldes weg\. .* sehr wahrscheinlich eine Falle/);
+  assert.equal((await world.trader.besides(taken, undefined)).mustChoose, true, 'nach einem Fehlschlag nimmt die App ihn auch nicht');
+  // half of it is dear, but some tokens keep that much in their first minutes
+  const dear = await base(quoted, (swap) => (swap.tokenIn === WETH ? swap.amountIn * 1000n : (swap.amountIn * 6n) / 10_000n)).trader.prepareSwap({ ...request, tokenOut: COIN });
+  assert.deepEqual([dear.mustChoose, dear.quotes[0]!.best], [undefined, true]);
+  assert.match(dear.warnings.join('\n'), /kostet bei COIN zusammen etwa 40 %/);
+});
+
+test('what is bought is worth far more than what is paid: a price is wrong or it is a bait, and the app says so', async () => {
+  const at = async (price: number) => (await base([{ key: 500, amountOut: BigInt(price) * 1_000_000n }], (swap) => dollars(swap, price)).trader.prepareSwap(request)).warnings.join('\n');
+  assert.match(await at(9_400), /Nach den Kursen wäre das weit mehr wert, als du gibst\. .*Ein Kurs stimmt nicht, oder USDC ist ein Köder/);
+  assert.doesNotMatch(await at(2_300), /Köder/);
+});
+
+test('through a token between, where the hook of the second pool refuses the quoter: the trial tells what comes out, or why it does not go', async () => {
+  const buy = { ...request, tokenOut: COIN };
+  const world = (played: (swap: PlayedSwap) => bigint | string) => {
+    const { trader } = base([], played, { stables: [USDC] });
+    const inner = trader as unknown as Inner;
+    const asked: unknown[][] = [];
+    inner.twoSteps = (Trader.prototype as unknown as Inner).twoSteps;
+    inner.poolQuotes = async (...[, from, to, , , byHand]) => {
+      asked.push([from, to, byHand]);
+      const leg = { dex: 'uniswap-v3' as const, pool: pool(3000), key: 3000 };
+      if (from === WETH && to === USDC) return { quotes: [{ ...leg, pool: pool(500), key: 500, amountOut: 2_000_000_000n }], silent: [], dear: [] };
+      return { quotes: [], silent: from === USDC && to === COIN && byHand ? [leg] : [], dear: [] };
+    };
+    return { trader, asked };
+  };
+  const step = (swap: PlayedSwap) => (swap.tokenIn === WETH ? dollars(swap, 2000) : undefined);
+  const goes = world((swap) => step(swap) ?? (swap.tokenIn === USDC ? swap.amountIn * 5n * 10n ** 11n : (swap.amountIn * 2n) / 10n ** 12n));
+  const plan = await goes.trader.prepareSwap(buy);
+  assert.deepEqual(ways(plan).filter(([id]) => id !== 'pool'), [[`mid:${USDC.toLowerCase()}`, 1000n * ETH, 'best', 'chosen']]);
+  assert.match(plan.lines.join('\n'), /in zwei Schritten über USDC auf Base/);
+  const refuses = world((swap) => step(swap) ?? 'not from here');
+  await assert.rejects(refuses.trader.prepareSwap(buy), /^Error: WETH → COIN geht auf Base gerade nicht: Über USDC: Uniswap V3 0,05 % → Uniswap V3 0,3 % würde scheitern: abgelehnt \(not from here\)\./);
+  // a bot does not try what the quoter could not tell
+  const bot = world(() => 'nie');
+  await assert.rejects(bot.trader.prepareSwap({ ...buy, byHand: false }), /Kein Weg für WETH → COIN/);
+});
+
+test('nobody could say which pools a token has: that is no "there is no way"', async () => {
+  const asked: string[][] = [];
+  const options = { marketSilent: (chainId: string, token: string) => (asked.push([chainId, token]), token === COIN) };
+  const none = base([], honest, { options });
+  await assert.rejects(none.trader.prepareSwap({ ...request, tokenOut: COIN }), (error: Error) => {
+    assert.match(error.message, /^Welche Pools es für COIN auf Base gibt, ließ sich gerade nicht nachsehen\. Ob es einen Weg für WETH → COIN gibt, weiß die App deshalb nicht\./);
+    return isSilentService(error);
+  });
+  assert.deepEqual(asked, [['8453', COIN]]);
+  await assert.rejects(none.trader.prepareSwap(request), /^Error: Kein Weg für WETH → USDC auf Base gefunden/);
+  // a pool it does know refuses: both is said
+  const refuses = base([{ key: 3000, amountOut: 1000n * ETH }], () => 'closed', { options });
+  await assert.rejects(refuses.trader.prepareSwap({ ...request, tokenOut: COIN }), /Uniswap V3 0,3 % würde scheitern: abgelehnt \(closed\)\. Welche Pools es für COIN sonst gibt, ließ sich gerade nicht nachsehen\.$/);
+});
+
 test('a pool that bars the sale of what it sells: the token can go back through another one, else no way is taken by itself', async () => {
   const quoted = [
     { key: 500, amountOut: 1010n * ETH },
@@ -287,6 +351,11 @@ test('what is known of a sale: another pool that takes the token counts, one tha
   // of several the one that gives back the most, never more than was paid; an hour of waiting stays said
   assert.deepEqual(saleAnywhere(fails, 100n, [{ bought: 200n, sale: { kind: 'sells', back: 0.8, later: true } }, { bought: 100n, sale: { kind: 'sells', back: 0.3 } }]), { kind: 'sells', back: 0.4, later: true });
   assert.deepEqual(saleAnywhere(fails, 200n, [{ bought: 100n, sale: sells }]), { kind: 'sells', back: 1 });
+  // one that gives back next to nothing: elsewhere there may be more, and where there is not it stays what it is
+  const crumbs = { kind: 'sells', back: 0.001 } as const;
+  assert.deepEqual(saleAnywhere(crumbs, 100n, [{ bought: 100n, sale: crumbs }, { bought: 100n, sale: sells }]), sells);
+  assert.deepEqual(saleAnywhere(crumbs, 100n, [{ bought: 100n, sale: crumbs }, { bought: 100n, sale: fails }, { bought: 100n, sale: undefined }]), crumbs);
+  assert.deepEqual([undefined, { kind: 'unknown' } as const, sells, { kind: 'sells', back: 0.5 } as const, { kind: 'sells', back: 0.499 } as const, crumbs, fails].map(isTrap), [false, false, false, false, true, true, true]);
 });
 
 test('an aggregator\'s transaction is played before it goes out; nothing is approved for one that would fail', async () => {
@@ -412,4 +481,7 @@ test('what is said of a chosen way and of selling again', () => {
   assert.match(saleWarning({ kind: 'sells', back: 0.7 }, 'COIN')!, /kostet bei COIN zusammen etwa 30 %/);
   assert.match(saleWarning({ kind: 'sells', back: 0.95, later: true }, 'COIN')!, /direkt nach dem Kauf nicht verkaufen, eine Stunde später ging es/);
   assert.match(saleWarning({ kind: 'fails', reason: 'x', sure: false }, 'COIN')!, /bei einer Falle geht es nie/);
+  // 99.9 % are not "100 %", and nothing at all is
+  assert.match(saleWarning({ kind: 'sells', back: 0.000999 }, 'COIN')!, /sind 99 % deines Geldes weg/);
+  assert.match(saleWarning({ kind: 'sells', back: 0, later: true }, 'COIN')!, /sind 100 % deines Geldes weg/);
 });
