@@ -731,6 +731,8 @@ function qrFilm(text: string): Buffer {
   return Buffer.concat([Buffer.from(`YUV4MPEG2 W${width} H${height} F10:1 Ip A1:1 C420\n`), frame, frame, frame]);
 }
 const LOGO_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAA5klEQVR42u2aQQ6EIAxF6T+uC08wS0/gYq47riaZTBQLFvnFdqvS9+ATE1SSYc2v90dz37pMYtVT7oJuJSM9oC1lwAJfO7YwgF9ZDTDCl/QEI3xJb7DCaxnADK9hATv8GRM8wOfYkJwXvMz+ESM8we+xjhUhtwKe4vMfo4hQ7xKP8Rn3RRYCIRACIRACzxOwPGi9u9ZlkogQhYDHGH2ZI0I0Ap5i9MuKowse4MfcA8yrsMcG7Y2M8NkIMUnkWFD7IAO8ahP3lND0htVAPeBTqvhS3/ogrHSy0LpB67Gf+bPHVRnLVdwA5cVx2qDMFasAAAAASUVORK5CYII=', 'base64');
+/** An address of the app without the app in it: opening it closes the app, and its storage stays. */
+const CLOSED = '/zu';
 const logoRequests: string[] = [];
 const pictureRequests: string[] = [];
 await context.route(`${ORIGIN}/**`, (route: any) => {
@@ -746,6 +748,8 @@ await context.route(`${ORIGIN}/**`, (route: any) => {
     return route.fulfill({ status: 200, body: LOGO_PNG, contentType: 'image/png' });
   }
   const file = join(WEB, path === '/' ? 'index.html' : path.slice(1));
+  // (the app is closed: a page of its address without the app in it)
+  if (path === CLOSED) return route.fulfill({ status: 200, body: '<!doctype html><title>zu</title>', contentType: 'text/html' });
   if (!existsSync(file) || path.includes('..')) return route.fulfill({ status: 404, body: '' });
   const type = file.endsWith('.html') ? 'text/html' : file.endsWith('.js') ? 'text/javascript' : 'text/css';
   return route.fulfill({ status: 200, body: readFileSync(file), contentType: type });
@@ -8432,7 +8436,7 @@ console.log('\n=== Zwei Geräte, ein Stand ===');
   // the app is closed here, as on an iPhone; on the other device its bot rebalances: everything out, a new position from it
   // (closed: a page of the same address without the app in it; on about:blank the Java part of the test has no storage)
   const address = page.url();
-  await page.goto(new URL('/zu', address).href);
+  await page.goto(new URL(CLOSED, address).href);
   const npmBot = d.npm.connect(bot) as Contract;
   const was = await d.npm.positions(old);
   if (getAddress(await d.npm.ownerOf(old)) === gaugeAddress) await (await (gauge.connect(bot) as Contract).withdraw(old)).wait();

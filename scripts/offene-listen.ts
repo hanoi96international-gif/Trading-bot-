@@ -208,7 +208,7 @@ for (const [chainId, chain] of [...Object.entries(DEXSCREENER_CHAINS), [SOLANA, 
           const key = keyOf(chainId, String(side?.address ?? ''));
           if (!byToken.has(key)) continue;
           const pool = chainId === SOLANA ? { counts: true, liquidityUsd: Number(pair.liquidity?.usd) || 0, priceUsd: undefined } : poolSide(pair, chainId, key.split(':')[1]!);
-          if (!pool.counts) continue;
+          if (!pool?.counts) continue;
           most(key, pool.liquidityUsd);
           if (pool.priceUsd && pool.liquidityUsd > (prices.get(key)?.from ?? 0)) prices.set(key, { usd: pool.priceUsd, from: pool.liquidityUsd });
         }

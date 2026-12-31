@@ -17,25 +17,27 @@ export type Node = Pick<AbstractProvider, 'call' | 'getTransactionCount'> & { se
 const chunks = <T>(list: readonly T[], size: number): T[][] => Array.from({ length: Math.ceil(list.length / size) }, (_, at) => list.slice(at * size, (at + 1) * size));
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/** Runs `ask` for each part, so many at once; a node that turns one away is asked again, slower each time. */
+/**
+ * Runs `ask` for each part, so many at once; how many of the list got no answer. A node that turns a part away is asked
+ * again, slower each time, and from the third time on for half of it: Polygon's says no to 600 calls in one, not to 450.
+ */
 async function inParts<T>(list: readonly T[], size: number, atOnce: number, waitMs: number, ask: (part: T[]) => Promise<void>): Promise<number> {
-  const parts = chunks(list, size);
-  let [next, mute] = [0, 0];
+  const parts = chunks(list, size).map((part) => ({ part, attempt: 1 }));
+  let mute = 0;
   await Promise.all(
     Array.from({ length: Math.min(atOnce, parts.length) }, async () => {
-      while (next < parts.length) {
-        const part = parts[next++]!;
-        for (let attempt = 1; ; attempt++) {
-          try {
-            await ask(part);
-            break;
-          } catch {
-            if (attempt >= 6) {
-              mute += part.length;
-              break;
-            }
-            await pause(waitMs * attempt);
+      for (let next = parts.shift(); next; next = parts.shift()) {
+        const { part, attempt } = next;
+        try {
+          await ask(part);
+        } catch {
+          if (attempt >= 6) {
+            mute += part.length;
+            continue;
           }
+          await pause(waitMs * attempt);
+          const pieces = attempt >= 2 && part.length > 1 ? chunks(part, Math.ceil(part.length / 2)) : [part];
+          parts.unshift(...pieces.map((piece) => ({ part: piece, attempt: attempt + 1 })));
         }
       }
     }),
@@ -51,14 +53,21 @@ const text = (hex: string): string => {
   try { return hex.length === 66 ? toUtf8String(hex.replace(/(00)+$/, '')) : ''; } catch { return ''; }
 };
 
-/** Name and symbol of each token as its contract writes them; how many got no answer. */
+/** name(), symbol(), decimals() */
+const SAYS = ['0x06fdde03', '0x95d89b41', '0x313ce567'];
+
+/** Name, symbol and decimals of each token as its contract says them; how many got no answer. */
 export async function namesOf(node: Node, tokens: readonly string[], waitMs = 1_500): Promise<{ named: NamedToken[]; mute: number }> {
   const named: NamedToken[] = [];
   const mute = await inParts(tokens, 200, 4, waitMs, async (part) => {
-    const raw = await node.call({ to: MULTICALL3, data: aggregate3Data(part.flatMap((to) => [{ to, data: '0x06fdde03' }, { to, data: '0x95d89b41' }])) });
-    const answers = decodeAggregate3(raw, part.length * 2);
+    const raw = await node.call({ to: MULTICALL3, data: aggregate3Data(part.flatMap((to) => SAYS.map((data) => ({ to, data })))) });
+    const answers = decodeAggregate3(raw, part.length * SAYS.length);
     if (!answers) throw new Error('unerwartete Antwort');
-    part.forEach((address, at) => named.push({ address, name: text(answers[at * 2]!.returnData), symbol: text(answers[at * 2 + 1]!.returnData) }));
+    part.forEach((address, at) => {
+      const [name, symbol, digits] = SAYS.map((_, turn) => answers[at * SAYS.length + turn]!);
+      const decimals = digits!.success && digits!.returnData.length === 66 ? Number(BigInt(digits!.returnData)) : undefined;
+      named.push({ address, name: text(name!.returnData), symbol: text(symbol!.returnData), ...(decimals !== undefined && decimals <= 77 ? { decimals } : {}) });
+    });
   });
   return { named, mute };
 }

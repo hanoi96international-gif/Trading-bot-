@@ -4,7 +4,7 @@
 // of the catalog (src/rwa.ts). Matched by address only: anyone can make a token with a company's name.
 import { COINBASE_CHAIN } from './coinbase-tokens.ts';
 import { learnedTokens, onLearned, provenToken } from './learned-tokens.ts';
-import { type RwaIssuer, type RwaToken, RWA_ISSUERS, RWA_SOLANA, RWA_TOKENS, rwaKey, rwaLogoUrl, rwaTokenAt, stockTicker } from './rwa.ts';
+import { type RwaIssuer, type RwaToken, RWA_ISSUERS, RWA_SOLANA, RWA_TOKENS, rwaKey, rwaLogoUrl, rwaTokenAt, sellsBeforeListing, stockTicker } from './rwa.ts';
 import { SOLANA_STOCKS } from './solana-list-data.ts';
 import { TOKEN_LIST } from './token-list-data.ts';
 
@@ -31,7 +31,7 @@ const plainOf = (symbol: string, other: string): string => (symbol === `w${other
 export function stockTokens(): readonly RwaToken[] {
   if (tokens) return tokens;
   const byStock = new Map<string, RwaToken>();
-  const entry = (issuer: string, symbol: string, name: string, kind: 'stock' | 'preipo'): RwaToken => {
+  const entry = (issuer: string, symbol: string, name: string, kind: 'stock' | 'preipo' = sellsBeforeListing(issuer) ? 'preipo' : 'stock'): RwaToken => {
     const ticker = stockTicker(symbol, issuer);
     // the shares before the listing go by the company's name, not by a ticker
     const key = `${issuerOf(issuer)}:${ticker}`;
@@ -55,7 +55,7 @@ export function stockTokens(): readonly RwaToken[] {
     for (const [address, symbol, name, , kind, issuer, logo, liquidityUsd] of rows) {
       // a fund of the catalog that the list counts as a stock is in the tab already
       if (kind !== 'stock' || rwaTokenAt(chainId, address)) continue;
-      const token = entry(issuer, symbol, name, 'stock');
+      const token = entry(issuer, symbol, name);
       token.chains.push({ chainId, address: address.toLowerCase(), liquidityUsd, symbol });
       if (logo && !token.image) token.image = logo;
     }
@@ -72,7 +72,7 @@ export function stockTokens(): readonly RwaToken[] {
   const listed = new Set([...byStock.values()].flatMap((token) => [...token.chains.map((chain) => rwaKey(chain.chainId, chain.address)), ...(token.solana ? [rwaKey(RWA_SOLANA, token.solana.address)] : [])]));
   for (const { chainId, address, symbol, name, issuer, fund, liquidityUsd } of learnedTokens()) {
     if (fund || listed.has(rwaKey(chainId, address)) || rwaTokenAt(chainId, address)) continue;
-    const token = entry(issuer, symbol, name, 'stock');
+    const token = entry(issuer, symbol, name);
     if (chainId !== RWA_SOLANA) token.chains.push({ chainId, address, liquidityUsd, symbol, ...(provenToken(chainId, address) ? {} : { learned: true as const }) });
     else token.solana ??= { address, liquidityUsd, learned: true };
   }
@@ -92,7 +92,7 @@ let mints: Map<string, SolanaStockRow> | undefined;
 export function solanaStock(mint: string | undefined): SolanaStockRow | undefined {
   if (!mint) return undefined;
   mints ??= new Map<string, SolanaStockRow>([
-    ...learnedTokens().flatMap(({ chainId, address, symbol, name, issuer, fund, liquidityUsd }) => (chainId === RWA_SOLANA && !fund ? [[address, [address, symbol, name, 'stock', issuer, liquidityUsd, '']] as const] : [])),
+    ...learnedTokens().flatMap(({ chainId, address, symbol, name, issuer, fund, liquidityUsd }) => (chainId === RWA_SOLANA && !fund ? [[address, [address, symbol, name, sellsBeforeListing(issuer) ? 'preipo' : 'stock', issuer, liquidityUsd, '']] as const] : [])),
     ...SOLANA_STOCKS.map((row) => [row[0], row] as const),
   ]);
   return mints.get(mint);

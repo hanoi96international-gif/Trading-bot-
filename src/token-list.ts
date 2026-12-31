@@ -62,6 +62,7 @@ const ISSUER_NAMES: Readonly<Record<string, string>> = {
   backpack: 'Backpack',
   eqx: 'EQX',
   stove: 'Stove',
+  openstocks: 'OpenStocks',
 };
 
 /** "Robinhood" for "robinhood"; undefined for coins and unknown issuers. */

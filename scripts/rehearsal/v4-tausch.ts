@@ -4,7 +4,7 @@
 //   NODE_USE_ENV_PROXY=1 npx tsx scripts/rehearsal/v4-tausch.ts <chainId> [hooks] [plain]
 // Results and what they mean: notes/tausch/README.md.
 import { readFileSync, writeFileSync } from 'node:fs';
-import { AbiCoder, Interface, JsonRpcProvider, Network, ZeroAddress, getAddress, formatUnits } from 'ethers';
+import { Interface, JsonRpcProvider, Network, ZeroAddress, getAddress } from 'ethers';
 import { chainInfo } from '../../src/chains.ts';
 import { dexContracts } from '../../src/dexes.ts';
 import { PERMIT2 } from '../../src/dexes.ts';
@@ -15,7 +15,7 @@ const S = process.env.POOLS ?? 'dist/pool-scan';
 const chain = chainInfo(chainId)!;
 const provider = new JsonRpcProvider(process.env.RPC ?? chain.rpcUrl, Network.from(Number(chainId)), { staticNetwork: true, batchMaxCount: 10, batchStallTime: 5 });
 const contracts = dexContracts('uniswap-v4', chainId)!;
-const v4 = new UniswapV4({ positionManager: contracts.positionManager, stateView: contracts.factory ?? (contracts as any).stateView, quoter: contracts.quoter, swapRouter: contracts.swapRouter } as any, provider);
+const v4 = new UniswapV4({ positionManager: contracts.positionManager, stateView: contracts.stateView, quoter: contracts.quoter, swapRouter: contracts.swapRouter } as any, provider);
 const problem = await v4.init();
 if (problem) throw new Error(problem);
 const manager = getAddress(await v4.npm.poolManager());

@@ -54,6 +54,7 @@ const ISSUER_NAMES = [
   ['backpack', /\(backpack securities\)$/i, /./],
   ['eqx', /\(eqx tokeni[sz]ed[^)]*\)$/i, /^eq/i],
   ['stove', /\(stove tokeni[sz]ed[^)]*\)$/i, /s$/i],
+  ['openstocks', /\(openstocks tokeni[sz]ed[^)]*\)$/i, /^o/i],
   // (no Securitize: its shares move only between wallets whose owner showed an identity card there)
 ];
 
@@ -63,17 +64,20 @@ export function issuerOfCoin({ name, symbol }) {
   return ISSUER_NAMES.find(([, mark, form]) => mark.test(plain) && form.test(symbol.trim()))?.[0];
 }
 
-/** "NVIDIA (Robinhood Tokenized Stock)" -> "NVIDIA". */
+/** "NVIDIA (Robinhood Tokenized Stock)" -> "NVIDIA", "Wrapped Apple Inc. - Dinari" -> "Apple Inc.". */
 export function shortName(name) {
-  return name
-    .replace(/&amp;/g, '&')
+  const plain = name.replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+  const short = plain
     .replace(/\s*\((?:[^)]*\b(?:tokeni[sz]ed|robinhood|ondo|xstocks?|bstocks?|dinari|anchored|backed|reality|astocks?|rstocks?|coinbase|backpack|eqx|st0x|stove|securitize)\b[^)]*)\)/gi, ' ')
-    .replace(/\b(?:robinhood (?:tokenized )?(?:stock|token)s?|ondo tokenized (?:stock|etf)s?|tokeni[sz]ed (?:stocks?|etfs?|equity)|xstocks?|astocks?|bstocks?)\b/gi, ' ')
+    .replace(/\b(?:robinhood (?:tokenized )?(?:stock|token)s?|ondo tokenized (?:stock|etf)s?|eqx tokeni[sz]ed|tokeni[sz]ed (?:stocks?|etfs?|equity)|xstocks?|astocks?|bstocks?)\b/gi, ' ')
     .replace(/\s+/g, ' ')
-    // "NVIDIA • Robinhood Token", "Coinbase Global Inc ST0x", "Wrapped Tesla xStock"
-    .replace(/\s+st0x$/i, '')
+    // "NVIDIA • Robinhood Token", "Coinbase Global Inc ST0x", "Apple Inc. - Dinari"
+    .replace(/\s+(?:st0x|- dinari)$/i, '')
+    .replace(/\s+(?:class [a-c] )?(?:common stock|ordinary shares)$/i, '')
     .replace(/[\s,•-]+$/, '')
     .trim();
+  // (a wrapped token of an issuer: "Wrapped Tesla xStock"; other coins keep the word, "Wrapped Bitcoin")
+  return short === plain ? short : short.replace(/^wrapped\s+/i, '');
 }
 
 /** A fund by its name (the rules of the ETF catalog): no company such as "Northern Trust", but leveraged ones too. */

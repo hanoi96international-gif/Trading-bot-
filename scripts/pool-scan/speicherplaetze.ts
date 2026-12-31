@@ -1,7 +1,7 @@
 // Where each V3-style position manager keeps its numbered list of pools (storage slots), on every chain of the app.
 // For a new DEX: NODE_USE_ENV_PROXY=1 npx tsx scripts/pool-scan/speicherplaetze.ts
 import { AbiCoder, keccak256, toBeHex } from 'ethers';
-import { DEX_IDS, dexContracts, isDexId } from '../../src/dexes.ts';
+import { DEX_IDS, dexContracts } from '../../src/dexes.ts';
 import { isV3Style } from '../../src/dex-adapter.ts';
 import { CHAINS } from '../../src/chains.ts';
 import { providerOf } from '../finder-list.ts';

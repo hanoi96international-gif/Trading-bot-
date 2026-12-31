@@ -117,6 +117,14 @@ test('a node that turns questions away is asked again, one that stays silent is 
   assert.deepEqual(await namesOf(issuerChain(contracts, 2), [NOKIA.address, at('00')], 1), { named: [NOKIA, { address: at('00'), name: '', symbol: '' }], mute: 0 });
 });
 
+test('a node that cannot work out so many calls in one gets fewer: nobody goes unnamed', async () => {
+  const tokens = Array.from({ length: 210 }, (_, number): NamedToken => ({ address: `0x${number.toString(16).padStart(40, '0')}`, name: `Token ${number}`, symbol: `T${number}` }));
+  const node = issuerChain(Object.fromEntries(tokens.map((token) => [token.address, token])), 0, 400);
+  const { named, mute } = await namesOf(node, tokens.map(({ address }) => address), 1);
+  assert.equal(mute, 0);
+  assert.deepEqual(named.sort((a, b) => a.address.localeCompare(b.address)), tokens);
+});
+
 test('Base\'s built-in tokens have no code to look into: they do not spoil the look at the others', async () => {
   const node = issuerChain({ [KNOWN[0]!]: { beacon: BSTOCKS, logic: at('77') } });
   const builtIn = coinbaseTokenAddress(3);

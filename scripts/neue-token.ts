@@ -1,177 +1,138 @@
-// For scripts/pool-verzeichnis.ts: the tokens of the known issuers of tokenized funds and stocks that have a pool by now
-// and that the lists of the app do not have (src/learned-tokens.ts): on 27.12.2026 those were 90, a month after the lists
-// were made anew. What an issuer's token is says CoinGecko's whole list (its address on every chain), Robinhood's factory
-// and Coinbase's contract; a wrapped xStock is one if its asset() is an xStock. Never the name alone: DexScreener has
-// dozens of "(Ondo Tokenized)" nobody at Ondo has ever seen.
-import { Contract, type AbstractProvider } from 'ethers';
-import { fundAddresses, trustedToken } from '../src/fund-tokens.ts';
+// For scripts/pool-verzeichnis.ts: the tokens of the known issuers of tokenized funds and stocks that lie in a pool and
+// that the lists of the app do not have (src/learned-tokens.ts). Which tokens there are the pools say themselves (from the
+// lists the DEXes keep on their chains, pool-scan/lesen.ts), whose they are the issuers' own contracts (herausgeber.ts).
+// Never the name alone: there are dozens of "(Ondo Tokenized)" nobody at Ondo has ever seen. CoinGecko is only heard
+// where nobody else can say it, and for Solana Jupiter's list of verified tokens is read (jupiter.mjs).
+import type { AbstractProvider } from 'ethers';
+import { trustedToken } from '../src/fund-tokens.ts';
 import type { LearnedToken } from '../src/learned-tokens.ts';
-import { MULTICALL3, aggregate3Data, decodeAggregate3 } from '../src/multicall.ts';
-import { DEXSCREENER_API, DEXSCREENER_CHAINS, GECKO_API } from '../src/pool-sources.ts';
-import { RWA_ISSUERS, RWA_SOLANA, RWA_TOKENS, rwaTokenOnSolana, stockTicker } from '../src/rwa.ts';
-import { poolSide } from '../src/screener.ts';
-import { solanaStock } from '../src/stock-tokens.ts';
-import { coinbaseTokens } from './coinbase-tokens.mjs';
+import { everyToken } from '../src/pool-factories.ts';
+import { RWA_ISSUERS, RWA_SOLANA, RWA_TOKENS, rwaTokenAt, rwaTokenOnSolana, stockTicker } from '../src/rwa.ts';
+import { solanaStock, stockName, stockTokenAt } from '../src/stock-tokens.ts';
+import { type Findings, type Node, namesOf, tokensOfIssuers } from './herausgeber.ts';
+import { jupiterAssets } from './jupiter.mjs';
 import { robinhoodTokens } from './robinhood-tokens.mjs';
 import { isFund, issuerOfCoin, leverageOf, shortName } from './rwa-namen.mjs';
-import { SOLANA_PARTNERS } from './solana-pools.ts';
+import { type NamedToken, XstockMakers } from './xstocks.ts';
 
 const COINS_URL = 'https://api.coingecko.com/api/v3/coins/list?include_platform=true';
 /** CoinGecko's platforms of the app's chains. */
 const PLATFORMS: Record<string, string> = {
   ethereum: '1', base: '8453', 'arbitrum-one': '42161', 'optimistic-ethereum': '10', 'binance-smart-chain': '56', 'polygon-pos': '137', avalanche: '43114',
-  unichain: '130', ink: '57073', robinhood: '4663', arc: '5042', 'x-layer': '196', mantle: '5000', hyperevm: '999', solana: RWA_SOLANA,
+  unichain: '130', ink: '57073', robinhood: '4663', arc: '5042', 'x-layer': '196', mantle: '5000', hyperevm: '999',
 };
-/** Where wrapped xStocks are traded. */
-const WRAPPER_CHAINS = ['196', '57073', '5000', '999', '1', '56', '42161', '8453'];
-/** So many tickers of xStocks are searched for a wrapper in one run. */
-const SEARCHES = 120;
-const ASSET = '0x38d52e0f';
+const SAFETY_URL = 'https://api.gopluslabs.io/api/v1/token_security';
+/** GoPlus lets nobody ask faster. */
+const SAFETY_GAP_MS = 2_300;
 
-interface Coin {
-  name: string;
-  symbol: string;
-  platforms?: Record<string, string>;
-}
-export interface Asking {
-  screener: (url: string) => Promise<any>;
-  gecko: (url: string) => Promise<any>;
-  node: (chainId: string) => AbstractProvider;
-  each: <T>(list: readonly T[], atOnce: number, run: (entry: T) => Promise<void>) => Promise<void>;
-  say: (...text: unknown[]) => void;
-}
-
-const chunks = <T>(list: readonly T[], size: number): T[][] => Array.from({ length: Math.ceil(list.length / size) }, (_, at) => list.slice(at * size, (at + 1) * size));
-const known = (chainId: string, address: string): boolean => (chainId === RWA_SOLANA ? rwaTokenOnSolana(address) !== undefined || solanaStock(address) !== undefined : trustedToken(chainId, address));
-const small = (chainId: string, address: string): string => (chainId === RWA_SOLANA ? address : address.toLowerCase());
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** What a token of an issuer is, from its name and symbol. */
 export function assetOf(chainId: string, address: string, symbol: string, fullName: string, issuer: string): LearnedToken {
-  const name = shortName(fullName) || symbol;
   const ticker = stockTicker(symbol, issuer);
+  const plain = shortName(fullName) || symbol;
+  // ("EQX Tokenized MSFT" names nothing but the ticker)
+  const name = plain.toUpperCase() === ticker ? (stockName(ticker) ?? plain) : plain;
   const leverage = leverageOf(name, ticker);
   const fund = isFund(name) || RWA_TOKENS.some((token) => token.ticker === ticker && token.kind !== 'stock');
-  return { chainId, address: small(chainId, address), symbol: symbol.trim(), name: name.slice(0, 90), issuer, fund, ...(fund && leverage !== undefined ? { leverage } : {}), liquidityUsd: 0 };
+  return { chainId, address: chainId === RWA_SOLANA ? address : address.toLowerCase(), symbol: symbol.trim(), name: name.slice(0, 90), issuer, fund, ...(fund && leverage !== undefined ? { leverage } : {}), liquidityUsd: 0 };
 }
 
-async function coins(): Promise<Coin[]> {
-  for (let attempt = 1; attempt <= 4; attempt++) {
-    const list = await fetch(COINS_URL, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(60_000) }).then(async (answer) => (answer.ok ? ((await answer.json()) as Coin[]) : undefined)).catch(() => undefined);
-    if (Array.isArray(list) && list.length > 5_000) return list;
-    if (attempt < 4) await new Promise((resolve) => setTimeout(resolve, 30_000 * attempt));
-  }
-  return [];
+/** What the issuers and others say of their tokens, read once a run. */
+export interface Sources {
+  xstocks?: XstockMakers;
+  /** Every token Robinhood's factory announced. */
+  robinhood: ReadonlySet<string>;
+  /** The issuer in CoinGecko's name of a contract, by "chain:address". */
+  coins: ReadonlyMap<string, string>;
+  /** Who made a contract, by "chain:address", as GoPlus said once: that never changes, so the runs hand it on. */
+  makers: Record<string, string>;
 }
 
-/** The tokens at these addresses whose asset() is an xStock, with the name of that. */
-async function wrapped(chainId: string, addresses: readonly string[], xstocks: ReadonlyMap<string, Coin>, node: Asking['node']): Promise<LearnedToken[]> {
-  const out: LearnedToken[] = [];
-  for (const part of chunks(addresses, 90)) {
-    const answer = await node(chainId).call({ to: MULTICALL3, data: aggregate3Data(part.map((to) => ({ to, data: ASSET }))) });
-    for (const [at, { success, returnData }] of (decodeAggregate3(answer, part.length) ?? []).entries()) {
-      const coin = success && returnData.length === 66 ? xstocks.get(`0x${returnData.slice(26).toLowerCase()}`) : undefined;
-      if (!coin) continue;
-      const symbol = (await new Contract(part[at]!, ['function symbol() view returns (string)'], node(chainId)).symbol!().catch(() => undefined));
-      if (symbol) out.push(assetOf(chainId, part[at]!, symbol, coin.name, 'xstocks'));
-    }
-  }
-  return out;
-}
-
-/** `turn` counts the runs: the search for wrappers goes on where the last one ended. */
-export async function newTokens({ screener, gecko, node, each, say }: Asking, turn: number): Promise<LearnedToken[]> {
-  const candidates = new Map<string, LearnedToken>();
-  const add = (token: LearnedToken) => {
-    if (!known(token.chainId, token.address)) candidates.set(`${token.chainId}:${token.address}`, token);
-  };
-  const list = await coins();
-  const xstocks = new Map<string, Coin>();
-  for (const coin of list) {
-    const issuer = issuerOfCoin(coin);
-    if (!issuer || !Object.hasOwn(RWA_ISSUERS, issuer)) continue;
-    for (const [platform, address] of Object.entries(coin.platforms ?? {})) {
-      const chainId = PLATFORMS[platform];
-      if (!chainId || !(chainId === RWA_SOLANA ? /^[1-9A-HJ-NP-Za-km-z]{32,44}$/ : /^0x[0-9a-fA-F]{40}$/).test(address)) continue;
-      if (issuer === 'xstocks' && chainId !== RWA_SOLANA) xstocks.set(address.toLowerCase(), coin);
-      add(assetOf(chainId, address, coin.symbol.toUpperCase(), coin.name, issuer));
-    }
-  }
-  const [hood, base] = await Promise.all([robinhoodTokens().catch(() => []), coinbaseTokens().catch(() => [])]);
-  for (const { address, symbol, name } of hood) add(assetOf('4663', address, symbol, name, 'robinhood'));
-  for (const { address, symbol, name, supply } of base) if (supply > 0) add(assetOf('8453', address, symbol, name, 'coinbase'));
-
-  // wrapped xStocks: those of one chain tried on the others, and what DexScreener finds under their names
-  const wrappers = new Map<string, Set<string>>(WRAPPER_CHAINS.map((chainId) => [chainId, new Set()]));
-  for (const { address, symbol } of fundAddresses().values()) if (/^w[A-Z.]+x$/.test(symbol)) for (const own of wrappers.values()) own.add(address);
-  const tickers = [...new Set([...xstocks.values()].map((coin) => stockTicker(coin.symbol, 'xstocks')))].sort();
-  const from = tickers.length ? (turn * SEARCHES) % tickers.length : 0;
-  await each([...tickers, ...tickers].slice(from, from + Math.min(SEARCHES, tickers.length)), 8, async (ticker) => {
-    const raw = await screener(`${DEXSCREENER_API}/latest/dex/search?q=${encodeURIComponent(`w${ticker}x`)}`).catch(() => undefined);
-    for (const pair of raw?.pairs ?? []) {
-      const chainId = Object.keys(DEXSCREENER_CHAINS).find((id) => DEXSCREENER_CHAINS[id] === pair.chainId);
-      for (const side of [pair.baseToken, pair.quoteToken]) if (chainId && /^w[A-Z.]+x$/.test(side?.symbol ?? '')) wrappers.get(chainId)?.add(String(side.address).toLowerCase());
-    }
-  });
-  await Promise.all(
-    [...wrappers].map(async ([chainId, addresses]) => {
-      const open = [...addresses].filter((address) => !known(chainId, address));
-      for (const token of await wrapped(chainId, open, xstocks, node).catch(() => [])) add(token);
-    }),
-  );
-
-  // which of them are traded at all
-  const traded = new Map<string, LearnedToken>();
-  const byChain = new Map<string, LearnedToken[]>();
-  for (const token of candidates.values()) byChain.set(token.chainId, [...(byChain.get(token.chainId) ?? []), token]);
-  // (a pool against a coin nobody knows is none: any price stands there, src/pool-numbers.ts)
-  const partners = new Set(SOLANA_PARTNERS);
-  const [counting, unsure] = [new Set<string>(), new Map<string, LearnedToken>()];
-  const read = (chainId: string, pairs: unknown, wanted: readonly LearnedToken[]) => {
-    for (const pair of Array.isArray(pairs) ? pairs : []) {
-      const sides = [pair.baseToken, pair.quoteToken].map((side) => small(chainId, String(side?.address ?? '')));
-      for (const [at, address] of sides.entries()) {
-        const token = wanted.find((entry) => entry.address === address);
-        if (!token) continue;
-        const side = chainId === RWA_SOLANA ? undefined : poolSide(pair, chainId, address);
-        const key = `${chainId}:${address}`;
-        if (side ? !side.counts : !partners.has(sides[1 - at]!)) {
-          unsure.set(key, token);
-          continue;
-        }
-        counting.add(key);
-        keep(token, side ? side.liquidityUsd : Number(pair.liquidity?.usd) || 0, String((at ? pair.quoteToken : pair.baseToken).symbol ?? ''));
+async function coinNames(): Promise<Map<string, string>> {
+  const names = new Map<string, string>();
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const list = await fetch(COINS_URL, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(60_000) }).then(async (answer) => (answer.ok ? ((await answer.json()) as unknown) : undefined)).catch(() => undefined);
+    if (Array.isArray(list) && list.length > 5_000) {
+      for (const coin of list as { name: string; symbol: string; platforms?: Record<string, string> }[]) {
+        const issuer = issuerOfCoin(coin);
+        if (!issuer) continue;
+        for (const [platform, address] of Object.entries(coin.platforms ?? {})) if (PLATFORMS[platform] && /^0x[0-9a-fA-F]{40}$/.test(address)) names.set(`${PLATFORMS[platform]}:${address.toLowerCase()}`, issuer);
       }
+      return names;
     }
-  };
-  const calls = [...byChain].flatMap(([chainId, tokens]) => chunks(tokens, 30).map((part) => ({ chainId, part })));
-  let silent = 0;
-  const keep = (token: LearnedToken, usd: number, symbol?: string) => {
-    const key = `${token.chainId}:${token.address}`;
-    const before = traded.get(key);
-    if (usd > (before?.liquidityUsd ?? 0)) traded.set(key, { ...token, symbol: symbol?.trim() || before?.symbol || token.symbol, liquidityUsd: Math.round(usd) });
-  };
-  await each(calls.filter(({ chainId }) => chainId === RWA_SOLANA || DEXSCREENER_CHAINS[chainId]), 8, async ({ chainId, part }) => {
-    const addresses = part.map((token) => token.address);
-    const pairs = await screener(`${DEXSCREENER_API}/tokens/v1/${chainId === RWA_SOLANA ? 'solana' : DEXSCREENER_CHAINS[chainId]}/${addresses.join(',')}`).catch(() => undefined);
-    if (!Array.isArray(pairs)) silent++;
-    read(chainId, pairs, part);
-  });
-  // (that answer names one pool of a token, not always the best)
-  const again = [...unsure].filter(([key]) => !counting.has(key)).map(([, token]) => token);
-  await each(again, 8, async (token) => {
-    const pairs = await screener(`${DEXSCREENER_API}/token-pairs/v1/${token.chainId === RWA_SOLANA ? 'solana' : DEXSCREENER_CHAINS[token.chainId]}/${token.address}`).catch(() => undefined);
-    if (!Array.isArray(pairs)) silent++;
-    read(token.chainId, pairs, [token]);
-  });
-  // (DexScreener does not know X Layer)
-  for (const { part } of calls.filter((call) => call.chainId === '196')) {
-    const raw = await gecko(`${GECKO_API}/networks/x-layer/tokens/multi/${part.map((token) => token.address).join(',')}`).catch(() => undefined);
-    if (!raw) silent++;
-    for (const { attributes } of raw?.data ?? []) {
-      const token = part.find(({ address }) => address === String(attributes?.address ?? '').toLowerCase());
-      if (token) keep(token, Number(attributes.total_reserve_in_usd) || 0, String(attributes.symbol ?? ''));
-    }
+    if (attempt < 3) await pause(20_000 * attempt);
   }
-  say(`Neue Token: ${list.length} Coins bei CoinGecko, ${candidates.size} Verträge der Emittenten nicht in den Listen, ${traded.size} davon gehandelt, ${again.filter((token) => !counting.has(`${token.chainId}:${token.address}`)).length} nur gegen fremde Token; ${calls.length + again.length} Abfragen, ${silent} ohne Antwort`);
-  return [...traded.values()];
+  return names;
+}
+
+/** One that does not answer is missing for this run: its new tokens come with the next. */
+export async function readSources(node: (chainId: string) => AbstractProvider, makers: Record<string, string>, say: (text: string) => void): Promise<Sources> {
+  const missing: string[] = [];
+  const or = <T>(name: string, read: Promise<T>, instead: T): Promise<T> => read.catch(() => (missing.push(name), instead));
+  const [xstocks, hood, coins] = await Promise.all([or('Fabriken der xStocks', XstockMakers.read(node('1')), undefined), or('Fabrik von Robinhood', robinhoodTokens() as Promise<{ address: string }[]>, []), coinNames()]);
+  if (!coins.size) missing.push('CoinGecko');
+  say(`Herausgeber: ${hood.length} Token aus der Fabrik von Robinhood, ${coins.size} Verträge bei CoinGecko mit einem Herausgeber im Namen${missing.length ? `; ohne Antwort: ${missing.join(', ')}` : ''}`);
+  return { ...(xstocks ? { xstocks } : {}), robinhood: new Set(hood.map(({ address }) => address)), coins, makers };
+}
+
+let nextAsk = 0;
+/** The wallet or contract that made a token; undefined where GoPlus does not know it. */
+async function makerOf(makers: Record<string, string>, chainId: string, address: string): Promise<string | undefined> {
+  const key = `${chainId}:${address}`;
+  if (makers[key]) return makers[key];
+  // (it does not know HyperEVM)
+  if (chainId === '999') return undefined;
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    const at = Math.max(nextAsk, Date.now());
+    nextAsk = at + SAFETY_GAP_MS;
+    await pause(at - Date.now());
+    const answer = await fetch(`${SAFETY_URL}/${chainId}?contract_addresses=${address}`, { signal: AbortSignal.timeout(20_000) }).then((response) => response.json() as Promise<{ code?: number; result?: Record<string, { creator_address?: string }> }>).catch(() => undefined);
+    if (answer?.code === 1) {
+      const maker = answer.result?.[address]?.creator_address?.toLowerCase();
+      if (maker) makers[key] = maker;
+      return maker;
+    }
+    nextAsk = Math.max(nextAsk, Date.now() + 5_000 * attempt);
+  }
+  return undefined;
+}
+
+const issuerAt = (chainId: string, address: string): string | undefined => (rwaTokenAt(chainId, address) ?? stockTokenAt(chainId, address))?.issuer;
+
+export interface NewTokens extends Pick<Findings, 'open' | 'mute'> {
+  tokens: LearnedToken[];
+  /** What the contracts of all of them say, whoever made them. */
+  named: NamedToken[];
+}
+
+/** Which of the tokens in the pools of a chain that the app does not know are those of a known issuer (`seen`: with the money in their pools). */
+export async function newTokensOn(chainId: string, node: Node, seen: ReadonlyMap<string, number>, sources: Sources): Promise<NewTokens> {
+  const strangers = [...seen.keys()].filter((address) => !/^0x0{40}$/.test(address) && !trustedToken(chainId, address));
+  const { named, mute: nameless } = await namesOf(node, strangers);
+  const { proven, open, mute } = await tokensOfIssuers(chainId, node, named, {
+    known: everyToken(chainId),
+    issuerOf: (address) => issuerAt(chainId, address),
+    ...(sources.xstocks ? { xstocks: sources.xstocks } : {}),
+    ...(chainId === '4663' ? { robinhood: sources.robinhood } : {}),
+    makerOf: (chain, address) => makerOf(sources.makers, chain, address),
+    coinAt: (chain, address) => sources.coins.get(`${chain}:${address}`),
+  });
+  const worth = (address: string) => Math.round(seen.get(address) ?? 0);
+  return {
+    tokens: proven
+      .filter(({ issuer, symbol }) => symbol && Object.hasOwn(RWA_ISSUERS, issuer))
+      .map(({ address, symbol, name, issuer, plain }) => ({ ...assetOf(chainId, address, symbol, plain?.name ?? name, issuer), liquidityUsd: worth(address) })),
+    named,
+    open: open.sort((a, b) => worth(b.address) - worth(a.address)),
+    mute: mute + nameless,
+  };
+}
+
+/** The same for Solana: what Jupiter has checked and no list of the app has. */
+export async function newOnSolana(ask: (url: string) => Promise<unknown>, leastUsd: number): Promise<LearnedToken[]> {
+  const assets = await jupiterAssets((_name, url) => ask(url), leastUsd);
+  return assets
+    .filter(({ mint, issuer }) => issuer !== 'other' && Object.hasOwn(RWA_ISSUERS, issuer) && !rwaTokenOnSolana(mint) && !solanaStock(mint))
+    .map(({ mint, symbol, fullName, issuer, liquidityUsd }) => ({ ...assetOf(RWA_SOLANA, mint, symbol, fullName, issuer), liquidityUsd }));
 }

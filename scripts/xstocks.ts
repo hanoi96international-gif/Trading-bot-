@@ -109,6 +109,8 @@ export interface NamedToken {
   /** Exactly as the contract writes them. */
   name: string;
   symbol: string;
+  /** Missing where the contract says none. */
+  decimals?: number;
 }
 const text = (hex: string): string => {
   try { return String(coder.decode(['string'], hex)[0]); } catch {}

@@ -34,8 +34,11 @@ export interface IssuerChain extends Node {
   asked: Map<string, number>;
 }
 
-/** `busy`: so many of the first questions are turned away, as nodes do that are asked too fast. */
-export function issuerChain(contracts: Record<string, ChainContract>, busy = 0): IssuerChain {
+/**
+ * `busy`: so many of the first questions are turned away, as nodes do that are asked too fast; `most`: how many calls in
+ * one the node still works out.
+ */
+export function issuerChain(contracts: Record<string, ChainContract>, busy = 0, most = Infinity): IssuerChain {
   const asked = new Map<string, number>();
   let left = busy;
   const count = (what: string) => void asked.set(what, (asked.get(what) ?? 0) + 1);
@@ -54,6 +57,7 @@ export function issuerChain(contracts: Record<string, ChainContract>, busy = 0):
   };
   const batch = (data: string, reply: (to: string, data: string) => string | undefined): string => {
     const [calls] = aggregate.decodeFunctionData('aggregate3', data) as unknown as [[string, boolean, string][]];
+    if (calls.length > most) throw new Error('missing revert data');
     return aggregate.encodeFunctionResult('aggregate3', [calls.map(([to, , inner]) => {
       const back = reply(to, inner);
       return [back !== undefined, back ?? '0x'];

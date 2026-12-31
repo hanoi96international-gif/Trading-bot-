@@ -105,6 +105,11 @@ export function stockTicker(symbol: string, issuer: string): string {
       return s.replace(/^eq/i, '').toUpperCase();
     case 'stove':
       return s.replace(/s$/, '').toUpperCase();
+    case 'openstocks':
+      return s.replace(/^o(?=[A-Z])/, '').toUpperCase();
+    // the wrapped form of its shares
+    case 'dinari':
+      return s.replace(/\.dw$/i, '').toUpperCase();
     case 'tessera':
       return s.replace(/^t(?=[A-Z])/, '').toUpperCase();
     default:
@@ -176,6 +181,9 @@ export type RwaKind =
   | 'preipo'
   | 'other';
 
+/** Issuers of shares in companies that are on no exchange yet. */
+export const sellsBeforeListing = (issuer: string): boolean => issuer === 'prestocks' || issuer === 'tessera' || issuer === 'openstocks';
+
 export type RwaIssuer =
   | 'ondo'
   | 'xstocks'
@@ -190,6 +198,7 @@ export type RwaIssuer =
   | 'backpack'
   | 'eqx'
   | 'stove'
+  | 'openstocks'
   | 'paxos'
   | 'tether'
   | 'matrixdock'
@@ -642,6 +651,15 @@ export const RWA_ISSUERS: Record<RwaIssuer, RwaIssuerInfo> = {
     note: 'Token von Theo auf einen Fonds mit kurz laufenden US-Staatsanleihen; der Zins steckt im Kurs. Deckung und Einlösung beim Anbieter prüfen.',
     url: 'https://www.theo.xyz',
     fund: true,
+  },
+  openstocks: {
+    name: 'OpenStocks',
+    note:
+      'Token von OpenStocks auf BNB Chain, der dem Wert einer Firma vor deren Börsengang folgen soll. Du besitzt keine Aktie. Der ' +
+      'Anbieter kann neue Stücke ausgeben, den Handel anhalten, einzelne Wallets sperren und den Vertrag austauschen (drei von fünf ' +
+      'Schlüsseln genügen, nachgesehen am 31.12.2026). Sehr spekulativ: Deckung und Einlösung selbst prüfen.',
+    fund: true,
+    warning: 'Kleiner, junger Anbieter ohne bekannte Prüfung seiner Verträge: nur Beträge, deren Verlust du verkraftest.',
   },
   prestocks: {
     name: 'PreStocks',
