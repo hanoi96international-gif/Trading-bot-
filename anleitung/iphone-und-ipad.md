@@ -75,13 +75,12 @@ Face ID / Touch ID bzw. das Passwort braucht die App beim Öffnen, nach der eing
   hoch, setzt die App es zurück, sobald kein Feld mehr gewählt ist.
 - Dienste, die keine Anfragen aus dem Browser zulassen, fehlen in der Web-App; das Tauschen nimmt dann die direkten
   Pools.
-- **Positionen (ab 1.22.0, bei jedem Start ab 1.25.0):** Bei jedem Start (und nach mehr als einer halben Stunde im
-  Hintergrund) sucht die App alle Positionen der Wallet auf allen DEXen und Chains, auch die gestakten, und übernimmt
-  neue im Modus „Nur beobachten“ (bis 1.24.2 nur beim ersten Start ohne Positionen, bis 1.21.1 nur von Hand). Ab
-  1.23.0 erscheinen gefundene Positionen gleich je DEX (Aero zuerst), und der Knopf nennt den DEX, den die Suche
-  gerade fragt. Die Positionen der Solana-Wallet sucht die App ab 1.25.0 über Jupiter (der Solana-Knoten der
+- **Positionen (ab 2.3.3 immer auf dem Stand der Wallet):** Beim Öffnen, beim Zurückkommen, beim Ziehen zum Neuladen und
+  jede Minute vergleicht die App ihre Positionen mit den Chains: Neue kommen im Modus „Nur beobachten“ dazu, geschlossene
+  verschwinden (siehe „Zwei Geräte, ein Stand“ in [Positionen](positionen.md)). Bis 2.3.2 zeigte die Web-App nach dem Öffnen oft noch
+  Positionen, die es nicht mehr gab: iOS startet sie jedes Mal neu, und die Zählung der Prüfungen begann dabei von vorn. Die Positionen der Solana-Wallet sucht die App ab 1.25.0 über Jupiter (der Solana-Knoten der
   Web-App liefert die Token-Konten nicht); sonst fügst du sie über ihre Adresse hinzu.
 
-Positionen, Einstellungen und Protokoll liegen nur auf dem Gerät (IndexedDB von Safari). Eine Wallet, die schon in
-der Android-App läuft, kannst du zusätzlich auf dem iPhone eintragen. Lass aber nicht beide Bots dieselben
-Positionen verwalten: Stelle sie auf einem der beiden auf „Beobachten“.
+Einstellungen, Bots, Verlauf, Protokoll und der Gewinn seit Beginn liegen nur auf dem Gerät (IndexedDB von Safari). Eine Wallet, die schon in
+der Android-App läuft, kannst du zusätzlich auf dem iPhone eintragen: Die Positionen und Guthaben zeigen beide gleich. Lass aber nicht beide Bots
+dieselben Positionen verwalten: Stelle sie auf einem der beiden auf „Nur beobachten“.

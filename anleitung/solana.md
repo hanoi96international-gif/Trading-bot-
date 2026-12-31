@@ -30,9 +30,10 @@ gehandelt, die es auf den anderen Chains kaum gibt (Nasdaq xStock QQQx mit 2,3 M
 - **Tauschen** (Reiter „Swap“ → „Solana“, oder „Tauschen“ an der Solana-Karte): „Von“ ein Token der Wallet, „Zu“ ein
   bekannter Token oder einer aus der Suche (Name, Symbol, Adresse), Betrag, höchste Slippage (0,1 bis 3 %, Standard
   0,5 %). **„Angebote holen“** fragt gleichzeitig **Jupiter** (Aggregator über die meisten DEXe von Solana: Orca,
-  Raydium, Meteora …), **Raydium** (eigener Router) und **Relay**. Das Angebot mit den meisten Token gewinnt, die
-  anderen stehen zum Vergleich darunter, auch mit dem Grund, wenn eine Quelle keinen Weg hat. Ein Angebot gilt 30
-  Sekunden, danach rechnet die App neu.
+  Raydium, Meteora …), **Raydium** (eigener Router) und **Relay**. Das Angebot mit den meisten Token ist vorgewählt, **ab
+  2.3.3** kannst du unter „Weg wählen“ jedes andere antippen; daneben steht, was es weniger bringt. Was gerade nicht geht, steht mit dem Grund
+  darunter. Von einem Weg, den du gewählt hast, weicht die App nie ab: Besteht er die Prüfung vor dem Senden nicht, geht nichts
+  hinaus, und sie zeigt dir die anderen. Ein Angebot gilt 30 Sekunden, danach rechnet die App neu.
 - **Geprüft vor dem Signieren** (Senden, Tauschen und Bridge): Die Transaktion muss von dieser Wallet bezahlt werden,
   darf keine weitere Unterschrift brauchen und nur die bekannten Programme ihrer Quelle aufrufen (System, Token,
   Token-2022, Token-Konten, Compute-Budget, Memo und den Router der Quelle; die Gebühr für schnellere Aufnahme

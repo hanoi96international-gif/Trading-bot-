@@ -3,7 +3,7 @@
 // another token), after a swap that failed, and on Solana.
 import { MAX_HOOK_SWAP_COST_PIPS, pipsText } from '../uniswap-v4.ts';
 import { type Child, append, clear, h, money, percent } from './dom.ts';
-import { type Brings, type SwapPlan, gapText } from './trader.ts';
+import { type Brings, type SwapPlan, gapText, saleWarning } from './trader.ts';
 import { formatAmount } from './wallet-home.ts';
 
 /** One way as the list writes it. */
@@ -84,8 +84,8 @@ export function waysList(lines: readonly WayLine[], { symbol, pick, fold }: Ways
       ...warnings.map((warning) => h('span', { class: 'swap-way-warning' }, `⚠ ${warning}`)),
     ];
     if (out === undefined) return h('div', { class: 'swap-way failed', 'data-id': id }, ...words);
-    // (nothing to choose where only one goes)
-    const button = goes.length > 1 ? h('input', { type: 'radio', name, value: id, checked: chosen, onchange: () => pick(id) }) : null;
+    // (nothing to choose where only one goes and the app took it; one it does not take by itself wants a tap)
+    const button = goes.length > 1 || !chosen ? h('input', { type: 'radio', name, value: id, checked: chosen, onchange: () => pick(id) }) : null;
     return h('label', { class: `swap-way${best ? ' best' : ''}${chosen ? ' chosen' : ''}${button ? '' : ' only'}`, 'data-id': id }, button, ...words);
   };
   const first = goes.length <= SHOWN + 1 ? goes : goes.filter((line, index) => index < SHOWN || line.chosen);
@@ -94,7 +94,7 @@ export function waysList(lines: readonly WayLine[], { symbol, pick, fold }: Ways
   return h(
     'div',
     { class: 'swap-ways' },
-    h('div', { class: 'swap-ways-head' }, h('span', {}, goes.length > 1 ? 'Weg wählen' : 'Weg'), h('span', {}, symbol)),
+    h('div', { class: 'swap-ways-head' }, h('span', {}, goes.length > 1 || goes.some(({ chosen }) => !chosen) ? 'Weg wählen' : 'Weg'), h('span', {}, symbol)),
     h(
       'div',
       { role: 'radiogroup', 'aria-label': 'Weg des Tauschs' },
@@ -212,7 +212,11 @@ export function planLines(plan: SwapPlan): string[] {
   return plan.mustChoose ? plan.lines.slice(0, 1) : plan.lines.filter((line) => line !== plan.compared);
 }
 
-/** What to be careful about with the way chosen, or that one has to be chosen first. */
+/** What to be careful about with the way chosen, or that one has to be chosen first: a token nobody can sell again is said at once. */
 export function planWarnings(plan: SwapPlan): string[] {
-  return plan.mustChoose ? [NO_WAY_CHOSEN] : plan.warnings;
+  if (!plan.mustChoose) return plan.warnings;
+  const goes = plan.quotes.filter((quote) => quote.amountOut !== undefined);
+  const trap = goes.every((quote) => quote.sale?.kind === 'fails') ? goes[0]?.sale : undefined;
+  const warning = trap && saleWarning(trap, plan.symbolOut);
+  return [...(warning ? [warning] : []), NO_WAY_CHOSEN];
 }

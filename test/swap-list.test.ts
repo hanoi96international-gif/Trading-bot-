@@ -112,6 +112,12 @@ test('a tap takes the way; where only one goes there is nothing to choose, and e
   const only = drawn([line('a', { chosen: true, best: true }), line('b', { out: undefined, facts: ['kein Weg'] })]);
   assert.equal(only.list.all('input').length, 0);
   assert.equal(plain(only.list.all('.swap-ways-head')[0]!.textContent), 'WegUSDC');
+  // … unless the app did not take it by itself (a hook that is too dear): then it wants a tap, and there is one to give
+  const dear = drawn([line('a'), line('b', { out: undefined, facts: ['kein Weg'] })], picked);
+  assert.equal(plain(dear.list.all('.swap-ways-head')[0]!.textContent), 'Weg wählenUSDC');
+  assert.equal(dear.list.all('.swap-way.only').length, 0);
+  dear.list.all('input')[0]!.fire('change');
+  assert.deepEqual(picked, ['b', 'a']);
   assert.equal(only.folds['swap-ways-refused']![0], 'Ein Weg geht gerade nicht');
   assert.notEqual(list.all('input')[0]!.attributes.name, drawn([line('a'), line('b')]).list.all('input')[0]!.attributes.name);
 });
@@ -122,6 +128,12 @@ test('the sheet leaves out the line that names the other ways; before one is cho
   assert.deepEqual(planWarnings(plan), ['dünner Pool']);
   assert.deepEqual(planLines({ ...plan, mustChoose: true }), ['1 WETH tauschen']);
   assert.deepEqual(planWarnings({ ...plan, mustChoose: true }), [NO_WAY_CHOSEN]);
+  // a token nobody can sell again is said before anything is chosen; where one way of several says so, its line does
+  const trap = { sale: { kind: 'fails', reason: 'x', sure: true } } as const;
+  const [first, second] = planWarnings(planOf([way('a', 2000, trap), way('b', undefined)], { mustChoose: true }));
+  assert.match(first!, /^USDC ließ sich .* sehr wahrscheinlich eine Falle/);
+  assert.equal(second, NO_WAY_CHOSEN);
+  assert.deepEqual(planWarnings(planOf([way('a', 2000, trap), way('b', 1990, { hookPips: 90_000 })], { mustChoose: true })), [NO_WAY_CHOSEN]);
 });
 
 /** A sheet whose answers come when the test says so. */

@@ -957,11 +957,26 @@ console.log('\n=== V10: Wege zum Auswählen: Hooks, die nehmen, schweigen oder a
   await (await trap.setNoSaleTo(pmAddress)).wait();
   await open(trap, 2, 3000, 60);
   const buyTrap = await trader.prepareSwap({ ...buy, tokenOut: getAddress(await trap.getAddress()) });
-  assert.equal(buyTrap.quotes[0]!.sale?.kind, 'fails');
-  assert.ok(buyTrap.warnings.some((line) => /nicht wieder verkaufen/.test(line)), buyTrap.warnings.join('\n'));
+  assert.deepEqual(buyTrap.quotes[0]!.sale, { kind: 'fails', reason: 'der Token lehnt die Überweisung ab', sure: true });
+  assert.equal(buyTrap.mustChoose, true, 'von selbst geht die App dort nicht hinein');
+  assert.ok(buyTrap.warnings.some((line) => /nicht wieder verkaufen, auch eine Stunde später nicht/.test(line)), buyTrap.warnings.join('\n'));
+  // a pool whose hook lets everybody buy and nobody sell: the same trap, as long as it is the only one
+  const caught = await deploy(deployer, 'Mocks', ['Caught', 'CATCH', 18], {}, 'TestToken');
+  const caughtAddress = getAddress(await caught.getAddress());
+  await (await caught.mint(lp.address, eth('100000000'))).wait();
+  const oneWay = await hookAt(getAddress('0x40000000000000000000000000000000000000c4'));
+  await (await oneWay.setOnlyBuys(caughtAddress)).wait();
+  const oneWayKey = await open(caught, 1.9, 3000, 60, await oneWay.getAddress());
+  const alone = await trader.prepareSwap({ ...buy, tokenOut: caughtAddress });
+  assert.deepEqual([alone.mustChoose, alone.quotes[0]!.sale?.kind], [true, 'fails']);
+  // with a second pool that takes the token back it is none
+  await open(caught, 2, 3000, 60);
+  const free = await trader.prepareSwap({ ...buy, tokenOut: caughtAddress });
+  assert.equal(free.quotes.find((quote) => quote.chosen)?.id, idOf(oneWayKey));
+  assert.ok(free.quotes.every((quote) => quote.sale?.kind === 'sells') && !free.warnings.some((line) => /verkaufen/.test(line)), free.warnings.join('\n'));
   await assertNoStandingAllowances(user.address, [usdcAddress, hookedAddress, taxedAddress]);
   await assertSignedPermits(user.address, v10Start);
-  ok('V10: Token mit 5 % Steuer gekauft und verkauft (erst eingezahlt, dann getauscht), beides mit dem Betrag, der ankam; ein Token, den niemand verkaufen kann, wird vor dem Kauf genannt');
+  ok('V10: Token mit 5 % Steuer gekauft und verkauft (erst eingezahlt, dann getauscht), beides mit dem Betrag, der ankam; ein Token, den niemand verkaufen kann, wird vor dem Kauf genannt und nie von selbst genommen, außer ein anderer Pool nimmt ihn zurück');
 }
 
 console.log(`\nAlle Uniswap-V4-Szenarien bestanden:\n${results.join('\n')}`);

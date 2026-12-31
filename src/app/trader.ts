@@ -720,9 +720,9 @@ export class Trader {
       if (usdGas !== undefined) each.gasUsd = Number(formatUnits(each.units! * perGas, 18)) * usdGas;
     });
     // the app takes by itself: what brings the most; one that failed in the trial only where there is no other; never one
-    // that costs more than a bot may pay
+    // that costs more than a bot may pay, and none to a token that could not be sold again
     // (nobody chooses for a bot: the quotes left out what is too dear for it)
-    const rank = (each: Way) => (each.amountOut === undefined ? 3 : byHand && isDear(each) ? 2 : each.state === 'doubt' ? 1 : 0);
+    const rank = (each: Way) => (each.amountOut === undefined ? 3 : byHand && (isDear(each) || each.sale?.kind === 'fails') ? 2 : each.state === 'doubt' ? 1 : 0);
     const brings = (each: Way) => (offer.weighGas ? each.net : each.amountOut) ?? 0n;
     ways.sort((a, b) => rank(a) - rank(b) || cmp(brings(b), brings(a)));
     const first = ways[0];
@@ -770,7 +770,7 @@ export class Trader {
    */
   async besides(plan: SwapPlan, failed: string | undefined): Promise<SwapPlan> {
     const fresh = await this.prepareSwap({ ...this.offerOf(plan).request, byHand: true, way: undefined });
-    const other = fresh.quotes.find((quote) => quote.id !== failed && quote.amountOut !== undefined && !quote.caution);
+    const other = fresh.quotes.find((quote) => quote.id !== failed && quote.amountOut !== undefined && !quote.caution && quote.sale?.kind !== 'fails');
     return other ? this.chooseWay(fresh, other.id) : fresh;
   }
 
@@ -868,11 +868,10 @@ export class Trader {
     // could it be sold again? Asked for a token no list knows, of the ways that go
     if (request.byHand && outRef && !listed(outRef)) {
       const goes = ways.filter((way) => trials.has(way));
-      await Promise.all(
-        goes.map(async (way) => {
-          way.sale = await this.saleOf(offer, way, trials.get(way)!, goes).catch(() => undefined);
-        }),
-      );
+      const sales = await Promise.all(goes.map((way) => this.saleOf(offer, way, trials.get(way)!, goes).catch(() => undefined)));
+      goes.forEach((way, index) => {
+        way.sale = saleAnywhere(sales[index], way.amountOut!, goes.map((other, at) => ({ bought: other.amountOut!, sale: sales[at] })));
+      });
     }
   }
 
@@ -2803,6 +2802,22 @@ export function gapText(way: Brings, other: Brings, afterGas: boolean, decimalsO
 export function behindText(chosen: SwapQuote, best: SwapQuote, afterGas: boolean, decimalsOut: number, usdOut: number | undefined): string {
   const gap = gapText(chosen, best, afterGas, decimalsOut, usdOut);
   return gap ? ` (${gap} ${gap === 'gleich viel' ? 'wie' : 'als'} ${best.label}${afterGas ? ', nach Gas' : ''})` : '';
+}
+
+/**
+ * Could a token be sold again that one way bought? `own` is the answer of its own pool. A hook can bar the sale in its
+ * pool alone: where another way of the offer brings the token back into money, it can be sold there.
+ */
+export function saleAnywhere(own: SaleResult | undefined, bought: bigint, ways: readonly { bought: bigint; sale?: SaleResult }[]): SaleResult | undefined {
+  if (own?.kind !== 'fails') return own;
+  let best: Extract<SaleResult, { kind: 'sells' }> | undefined;
+  for (const { bought: there, sale } of ways) {
+    if (sale?.kind !== 'sells') continue;
+    const back = Math.min(1, (sale.back * Number(bought)) / Number(there));
+    if (!best || back > best.back) best = { ...sale, back };
+  }
+  // (another way that gave no answer: nobody knows whether it goes there)
+  return best ?? (ways.some(({ sale }) => !sale || sale.kind === 'unknown') ? { ...own, sure: false } : own);
 }
 
 /** What to say of selling the token bought again; undefined where nothing speaks against it. */

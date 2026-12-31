@@ -1,8 +1,16 @@
-# Tauschen: alle Wege zur Auswahl, Pools von Uniswap V4 und Hooks (in Arbeit, Stand 30.12.2026)
+# Tauschen: alle Wege zur Auswahl, Pools von Uniswap V4 und Hooks (gebaut, Stand 31.12.2026)
 
 Auftrag des Nutzers (30.12.2026): „Bei den swap wird zwar der beste Weg vorverlegt aber es müssen auch die Alternativen ausgewählt werden können / Ich hatte oft Probleme beim swap mit hooks oder v4 Pools“.
 
-## Wie die App heute tauscht (2.3.2)
+## Wie die App jetzt tauscht (2.3.3)
+
+- Alle Wege stehen zur Auswahl, jeder eigene Pool vorher an der Chain geprobt. Aufbau: `notes/entwickler.md`, „Neu in 2.3.3 (Tauschen)“; für den Nutzer: `anleitung/wallet.md`.
+- **Gegen echte Uniswap-Verträge geprüft** (`e2e:uniswap-v4`, V10): ein Hook, der nur die Preisabfrage ablehnt, einer, der zumacht, einer, der 1 und dann 8 % nimmt, ein Token mit 5 % Steuer, einer, den niemand verkaufen kann, und ein Pool, der nur Käufe zulässt. Was die Probe sagte, kam auf die letzte Stelle an.
+- **Bridge und HyperCore** haben nichts zu wählen: Die Bridge kennt nur Relay, HyperCore nur sein eigenes Orderbuch.
+- **Gefunden beim Schreiben der Anleitung,** nicht durch einen Test: Ein Weg, den die App nicht von selbst nimmt, war nicht antippbar, wenn er der einzige war. Und ein Token, der sich nicht wieder verkaufen ließ, stand zwar mit Warnung da, aber vorgewählt.
+- **Noch offen (braucht Netz):** `scripts/rehearsal/v4-tausch.ts` noch einmal gegen die sechs gemessenen und die fehlenden Chains, jetzt mit dem Weg der App (`prepareSwap` statt eigener Rechnung), und wie lange die Proben an echten Knoten dauern.
+
+## Wie die App bis 2.3.2 tauschte
 
 `Trader.prepareSwap` (`src/app/trader.ts`) fragt gleichzeitig: den **einen** besten Pool über alle DEXe (`bestQuote`: V3-Bauarten und Uniswap V4), KyberSwap und Velora, dazu zwei Schritte über einen Zwischen-Token (nur wo es keinen Vermittler gibt oder sonst nichts gefunden wurde).
 Es gewinnt, was nach Gas am meisten bringt. Die Tabelle im Formular zeigt die anderen Wege nur, antippen kann man sie nicht. Gesendet wird: Freigabe, bei V4 Permit2, dann der Tausch; geprüft wird jede Transaktion erst kurz vor ihrem Absenden (`sendAndWait`), also nach der Freigabe.
@@ -35,7 +43,7 @@ Es gewinnt, was nach Gas am meisten bringt. Die Tabelle im Formular zeigt die an
 - `eth_simulateV1` (mehrere Transaktionen hintereinander): Base, Ethereum, Robinhood, Arbitrum, Optimism, Ink, BNB Chain, Polygon, Unichain, Mantle. **Nicht:** Avalanche, X Layer, HyperEVM, Arc.
 - **Code an der Adresse der Wallet für einen einzelnen `eth_call`** (Überschreiben des Zustands): **alle 14 Chains.** Deshalb die Generalprobe darauf bauen; `eth_simulateV1` nur als Gegenprobe, wo ein Token oder Hook Verträge als Käufer ablehnt.
 
-## Plan
+## Der Plan, wie er war (Punkte 1 bis 5 und 7 gebaut, 6 nachgesehen)
 
 1. **`src/rehearsal.ts`** mit `scripts/rehearsal/Rehearsal.sol` (geschrieben, übersetzt mit solc 0.7.6, noch nicht benutzt): Die Wallet bekommt für einen Aufruf diesen Code. `compare(ways)` rechnet mehrere Wege aus, jeden vom Stand von jetzt; `run(steps)` macht die Schritte eines Weges und
    gibt das Ergebnis als Fehlerdaten zurück, das macht alles ungeschehen. `isValidSignature` sagt zu jeder Unterschrift ja (Permit2 fragt Wallets mit Code danach). Schritte je Weg: Guthaben, Freigabe (`soft`), Permit2, Tausch, Guthaben; auf Wunsch der Rückweg.

@@ -4289,7 +4289,7 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   assert.ok([id50, id100].includes(bestWay), bestWay);
   const otherWay = bestWay === id50 ? id100 : id50;
   const otherRow = dialog.locator(`.swap-way[data-id="${otherWay}"]`);
-  assert.match((await otherRow.innerText()).replace(/[\u00a0\u202f]/g, ' '), /^Aero CL(50|100)\n0,0\d+\n(0,\d\d \$|[\d,]+ %|weniger als \S+ \$) weniger/, 'was der andere Weg weniger bringt');
+  assert.match((await otherRow.innerText()).replace(/[\u00a0\u202f]/g, ' '), /^Aero CL(50|100)\n0,0\d+\n(weniger als )?[\d.,]+ (\$|%) weniger/, 'was der andere Weg weniger bringt');
   const kyberAsked = () => apiCalls.filter((call) => call.url.startsWith('https://aggregator-api.kyberswap.com/')).length;
   const askedBefore = kyberAsked();
   const outText = () => dialog.locator('.swap-out').innerText();

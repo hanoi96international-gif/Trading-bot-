@@ -5,7 +5,7 @@ import test from 'node:test';
 import { getAddress, makeError } from 'ethers';
 import { AggregatorError, type AggregatorRoute, type SwapAggregator } from '../src/app/aggregator.ts';
 import { DEFAULT_CONTRACTS } from '../src/app/settings.ts';
-import { NotSentError, type SwapPlan, type SwapQuote, TradeError, Trader, WayRefusedError, behindText, saleWarning } from '../src/app/trader.ts';
+import { NotSentError, type SwapPlan, type SwapQuote, TradeError, Trader, WayRefusedError, behindText, saleAnywhere, saleWarning } from '../src/app/trader.ts';
 import type { WalletHome } from '../src/app/wallet-home.ts';
 import { SendLock } from '../src/chain.ts';
 import { NoConnectionError, isSilentService } from '../src/no-connection.ts';
@@ -241,12 +241,52 @@ test('a token on no list: can it be sold again? A trap is named as one, for a li
   const trap = await base(quoted, (swap) => paid(swap) ?? 'not today').trader.prepareSwap({ ...request, tokenOut: COIN });
   assert.match(trap.warnings.join('\n'), /COIN ließ sich in der Probe an der Chain nach dem Kauf nicht wieder verkaufen, auch eine Stunde später nicht \(abgelehnt \(not today\)\)\. Das ist sehr wahrscheinlich eine Falle/);
   assert.deepEqual(trap.quotes[0]!.sale, { kind: 'fails', reason: 'abgelehnt (not today)', sure: true });
+  // the app does not walk into it by itself: somebody has to tap the way first
+  assert.deepEqual([trap.mustChoose, ways(trap)], [true, [['v3:bb8', 1000n * ETH]]]);
   const fair = await base(quoted, (swap) => paid(swap) ?? (swap.amountIn * 99n) / 100_000n).trader.prepareSwap({ ...request, tokenOut: COIN });
   assert.deepEqual(fair.quotes[0]!.sale, { kind: 'sells', back: 0.99 });
   assert.ok(!fair.warnings.some((line) => /verkauf/.test(line)));
   const listed = base(QUOTED, honest);
   assert.equal((await listed.trader.prepareSwap(request)).quotes[0]!.sale, undefined);
   assert.equal(listed.chain.calls.compare, 1);
+});
+
+test('a pool that bars the sale of what it sells: the token can go back through another one, else no way is taken by itself', async () => {
+  const quoted = [
+    { key: 500, amountOut: 1010n * ETH },
+    { key: 3000, amountOut: 1000n * ETH },
+  ];
+  const buys = (swap: PlayedSwap) => (swap.tokenIn === WETH ? swap.amountIn * (swap.fee === 500 ? 1010n : 1000n) : undefined);
+  const buy = { ...request, tokenOut: COIN };
+  const one = await base(quoted, (swap) => buys(swap) ?? (swap.fee === 500 ? 'sales are closed' : (swap.amountIn * 96n) / 100_000n)).trader.prepareSwap(buy);
+  assert.deepEqual(ways(one), [
+    ['v3:1f4', 1010n * ETH, 'best', 'chosen'],
+    ['v3:bb8', 1000n * ETH],
+  ]);
+  // (1 % more bought there, sold at the price of the other pool)
+  assert.deepEqual(one.quotes.map(({ sale }) => sale?.kind === 'sells' && Number(sale.back.toFixed(4))), [0.9696, 0.96]);
+  assert.ok(!one.warnings.some((line) => /verkaufen/.test(line)), one.warnings.join('\n'));
+  // both bar it: nothing is chosen, and after a way that failed the app does not walk into the other one either
+  const both = base(quoted, (swap) => buys(swap) ?? 'sales are closed');
+  const none = await both.trader.prepareSwap(buy);
+  assert.deepEqual([none.mustChoose, none.quotes.some(({ best, chosen }) => best || chosen)], [true, false]);
+  const taken = await both.trader.chooseWay(none, none.quotes[0]!.id);
+  assert.match(taken.warnings.join('\n'), /sehr wahrscheinlich eine Falle/);
+  assert.equal((await both.trader.besides(taken, none.quotes[0]!.id)).mustChoose, true);
+});
+
+test('what is known of a sale: another pool that takes the token counts, one that gave no answer leaves it open', () => {
+  const fails = { kind: 'fails', reason: 'x', sure: true } as const;
+  const sells = { kind: 'sells', back: 0.9 } as const;
+  assert.equal(saleAnywhere(undefined, 1n, [{ bought: 1n, sale: sells }]), undefined);
+  assert.deepEqual(saleAnywhere(sells, 1n, [{ bought: 1n, sale: fails }]), sells);
+  assert.deepEqual(saleAnywhere({ kind: 'unknown' }, 1n, [{ bought: 1n, sale: sells }]), { kind: 'unknown' });
+  assert.deepEqual(saleAnywhere(fails, 100n, [{ bought: 100n, sale: fails }]), fails);
+  assert.deepEqual(saleAnywhere(fails, 100n, [{ bought: 100n, sale: fails }, { bought: 90n, sale: undefined }]), { ...fails, sure: false });
+  assert.deepEqual(saleAnywhere(fails, 100n, [{ bought: 90n, sale: { kind: 'unknown' } }]), { ...fails, sure: false });
+  // of several the one that gives back the most, never more than was paid; an hour of waiting stays said
+  assert.deepEqual(saleAnywhere(fails, 100n, [{ bought: 200n, sale: { kind: 'sells', back: 0.8, later: true } }, { bought: 100n, sale: { kind: 'sells', back: 0.3 } }]), { kind: 'sells', back: 0.4, later: true });
+  assert.deepEqual(saleAnywhere(fails, 200n, [{ bought: 100n, sale: sells }]), { kind: 'sells', back: 1 });
 });
 
 test('an aggregator\'s transaction is played before it goes out; nothing is approved for one that would fail', async () => {

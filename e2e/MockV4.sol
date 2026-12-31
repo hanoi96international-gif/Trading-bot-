@@ -37,7 +37,7 @@ interface ITakes {
 }
 
 /// A Uniswap V4 hook for an address with the right bits (anvil_setCode). It wants nothing, until it is told to take a
-/// share of what a swap brings, to turn a caller away (the quoter), or to let nobody swap.
+/// share of what a swap brings, to turn a caller away (the quoter), to let nobody swap, or nobody sell a token.
 contract MockHook {
   bytes4 private constant BEFORE_SWAP =
     bytes4(keccak256('beforeSwap(address,(address,address,uint24,int24,address),(bool,int256,uint160),bytes)'));
@@ -47,6 +47,11 @@ contract MockHook {
   uint256 public takeBps;
   address public barred;
   bool public shut;
+  address public onlyBuys;
+
+  function setOnlyBuys(address token) external {
+    onlyBuys = token;
+  }
 
   function set(uint256 takeBps_, address barred_, bool shut_) external {
     takeBps = takeBps_;
@@ -61,6 +66,7 @@ contract MockHook {
     if (selector == BEFORE_SWAP || selector == AFTER_SWAP) {
       require(!shut, 'Trading not open');
       require(barred == address(0) || address(word(0)) != barred, 'No quotes here');
+      require(onlyBuys == address(0) || address(word(word(6) != 0 ? 1 : 2)) != onlyBuys, 'Only buys here');
     }
     if (selector == AFTER_SWAP && takeBps > 0) {
       // (an exact amount in: the share is taken from the token that comes out, the upper half of the delta is currency0)
