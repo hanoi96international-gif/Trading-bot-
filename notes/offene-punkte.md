@@ -5,49 +5,45 @@ Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 
 ## 0. Aufträge des Nutzers, die gerade laufen
 
-**Aufträge vom 30.12.2026, in Arbeit auf dem Branch `claude/magical-fermi-924d9i`** (weiter als `main`; nichts davon ist veröffentlicht, nächste Version: 2.3.3, versionCode 112). Gesichert am 31.12.2026, 04:33 UTC; alle Messungen und Werkzeuge liegen im Repo, nichts nur im Arbeitsordner der Session.
-A und B sind gebaut (B von einer anderen Session auf `claude/tender-darwin-srty8i`, hier übernommen; die übrigen Branches enthalten nichts Neues). **Hier weitermachen: C1, dann C2 bis C5, dann der Rest von B und A, dann Release.**
+**Aufträge vom 30.12.2026, in Arbeit auf dem Branch `claude/practical-babbage-b8064s`** (enthält `claude/magical-fermi-924d9i` und `claude/tender-darwin-srty8i` ganz; weiter als `main`; nichts davon ist veröffentlicht, nächste Version: 2.3.3, versionCode 112). Stand vom 31.12.2026, abends.
+Alle vier Aufträge sind im Code fertig bis auf Reste. Messungen, Zahlen und Gründe: `notes/pool-suche/README.md` (letzter Abschnitt), `notes/tausch/README.md`, `notes/herausgeber/README.md`; Aufbau: `notes/entwickler.md`, „Neu in 2.3.3“.
+
+**Was noch fehlt, in dieser Reihenfolge:**
+1. [ ] **Fünfter Probelauf des Verzeichnisses** (`scripts/pool-verzeichnis.ts <neu> <alt>`, rund 40 min, `DETAILS=1`; nie neben einem anderen Skript, das GeckoTerminal fragt). Er prüft die neuen Regeln für Kurse und Geld. Danach: keine Zeile `FALSCH GEZÄHLT`; die Liste „verlassen und weit daneben“ mit den Augen ansehen; Stichprobe aus `blanks`;
+   `kurs-gegen-markt.ts`, `ohne-verzeichnis.ts`, `fremde-dexe.ts` und `verzeichnis-vergleich.py` gegen den vierten; einmal nach Geld, nach Handel und nach APR sortiert oben nachsehen.
+2. [ ] **Gegenproben** für die neuen Regeln (`provenUsd`, `withHeld`/`isFair`, `marketOf`, `hasTwins`, `lookV4`, `isForsaken`, `rate` auf Solana), für „Geld in der gewählten Währung“ und für `SwapChoice.taken` (Listen in `notes/pool-suche/gegenproben/`).
+3. [ ] **Die Listen der App erneuern,** mit dem Verzeichnis aus Punkt 1, eins nach dem anderen: `VERZEICHNIS=<pools.json> npx tsx scripts/token-liste.mjs --nur-neue`, `rwa-katalog.mjs --nur-neue`, `solana-liste.mjs`. Nach jedem alt gegen neu vergleichen: Es darf nichts verloren gehen. Dann Logos (`scripts/token-logos.ts`), Namen der verpackten xStocks prüfen,
+   die Dollar-Namen aus `notes/pool-suche/README.md` durchgehen, USDz auf Base in `BROKEN_DOLLARS`.
+4. [ ] **App-Test ganz,** er lief zuletzt auf 185bdac (bestanden, 230 schmale Ansichten). Seitdem neu: DEX-Kacheln, gebündelte Tausch-Angebote, Gruppen im Finder, Steuer-Hinweise, Beträge in Euro, Stablecoin-Wächter. Danach die Bilder ansehen: `13s2-pools-gefunden`, `13t2-pool-adresse-solana`, `13t3-token-adresse-solana`, `42-solana-pools`, `41a-zwei-geraete`, `10-position-verschwunden`, `23j` bis `23l`.
+5. [ ] **Anleitung:** „Neu in 2.3.3“ in `anleitung/pools-und-vaults.md` (Verzeichnis von den DEXen selbst, „Was auf jeder Chain gefunden wurde“, leere und verlassene Pools, Suche nach einer Solana-Adresse, Währungen), `anleitung/solana.md` (eigenes Verzeichnis, Meteora), `anleitung/etf-aktien.md` (Quelle der Pools). Nie „vollständig“.
+6. [ ] **Release 2.3.3:** alle Tests, Forks, Zufallsklicker, Lint, Java-Tests, Update-Probe auf dem virtuellen Handy, Version, Zertifikat, Push auf `main`. Die Workflow-Datei des Verzeichnisses geht zusammen damit auf `main`; danach zwei Läufe ansehen. Der Keystore liegt der heutigen Session vor, eine neue braucht ihn wieder.
 
 **C. Alle Pools, alle Währungen, Aktien, ETFs, Rohstoffe, Metalle, Körbe** („Es fehlen so viele Pools / Bei stables fehlen die ganzen ausländischen Währungen / CHF, gbp, ausd etc etc. / … / Gib dieses Mal dein bestes und löse das“, „Sind die ganzen Pools und alle Fremdwährungen eingebaut ?“,
 „ETFs und Aktien fehlen ebenso noch / Stelll bitte endlich sicher dass wirklich alle Pools gefunden werden / Und wenn ich alle sagen meine ich alle / Fremdwöhrngen, Aktien, Rohstoffe, Edelmetall, krypto baskets. Etf etc / Wirklich alles !“)
 
-*C1. Pools auf den EVM-Chains* (Regeln, Zahlen und die Änderungen A bis F im Einzelnen: `notes/pool-suche/README.md`, letzter Abschnitt)
-- [x] Jeder Pool jedes DEX der App direkt aus dessen Vertrag gezählt (`scripts/pool-scan/`). Rund 1.830 von 4.315 Pools aus lauter bekannten Token fehlten.
-- [x] `scripts/pool-verzeichnis.ts` umgebaut, erster ganzer Probelauf: 5.554 statt 4.068 Pools. Danach die Regel für anderswo gelistete Coins und gegen eingebildete Beträge, geprüft mit 33 Gegenproben.
-- [x] Fehler dabei behoben: ETH in V4-Pools (Adresse null) hatte keinen Kurs; Orcas Warnung sperrte seit 2.1.1 Pools echter Token.
-- [x] Uniswap V3 und V4 auf Arc und HyperEVM: fehlten ganz, darunter cirBTC/USDC auf Arc mit 11 Mio. $. Eingebaut; Anlegen, Tauschen und Auflösen auf Arc am echten Knoten durchgespielt.
-- [ ] Dasselbe auf HyperEVM durchspielen (`scripts/rehearsal/position.ts 999 uniswap-v3 <pool>`; volle Adresse des Pools `0x22703c882e78…` nötig). Texte im Reiter DEXe, Anleitung (`anleitung/dexe.md`, Tabelle der Chains), README und `notes/entwickler.md` („Neu in 2.3.3“), Logos, GeckoTerminals Namen (`GECKO_DEXES`, `GECKO_V4`), Unit-Test für `isUnwrappable` mit Gegenprobe.
-- [ ] Avalanche: StateView, Quoter und Router von Uniswap V4 stehen nicht in Uniswaps Liste. Nachsehen, ob sie noch gelten.
-- [ ] **Neuer DEX auf Ethereum, voll mit Ondo-Aktien** (gefunden am 31.12.2026; `communityv3`; die App zeigt die Pools als „anderer DEX“, anlegen kann sie dort nicht): 20 Pools, 14,4 Mio. $, darunter SOFIon/HIMSon 3,2 Mio. $, CRCLon/USDC 2,06 Mio. $ (134 Tsd. $ Umsatz am Tag), MUon/USDC 1,76 Mio. $, NVDAon/TSLAon 1,75 Mio. $ (178 Tsd. $), SOFIon/USDC 1,06 Mio. $, TSLAon/USDC, NVDAon/USDC, spcxon/USDC, HIMSon/USDC, PLTRon/METAon.
-  Nachbau von Uniswap V3 (gleiche Abfragen), Fabrik `0x00a38533c68327aBE0Cc265436e036066E2D6B38` ohne Eigentümer, Gebühren 0,6 bis 4 %. **Zuerst:** Position-Manager, Router, Quoter und Betreiber finden (in den letzten 10.000 Blöcken zahlte in den größten vier Pools niemand ein, die Tausche kamen über Vermittler), dann als DEX einbauen.
-- [ ] Fehlen auf einer Chain noch DEXe der Arten, die die App kann? `notes/pool-suche/dexe-je-chain.ts` zeigt es, rund drei Minuten je Chain. Durchgesehen sind erst Base (die App kennt nicht: Hydrex Integral 879 Tsd. $ und 225 Tsd. $ Umsatz am Tag, QuickSwap V4 1,07 Mio. $ und 384 Tsd. $, Alien Base V3 394 Tsd. $; die alten Slipstream-Verträge bewusst nicht, ihre Gauges sind tot) und Ethereum (dort noch Ekubo, 3,7 Mio. $, eine andere Bauart). **Die übrigen zwölf Chains fehlen noch.**
-- [ ] Änderungen A bis F ins Programm schreiben, zweiter Probelauf im Hintergrund, Vergleich mit dem alten Verzeichnis.
-- [ ] Die zwei Vereinfachungen in der App (`compose`, `mergePools`), dem Nutzer zugesagt („Das gleiche ich mit zwei Vereinfachungen wieder aus“), dann das Tempo gebremst messen.
-- [ ] Unit-Tests: `counts` hin und zurück; `isStranger`, `strangers`, `fundNamed` mit den echten Adressen von MCD, MSFT und ON (`notes/herausgeber/README.md`).
-- [ ] Workflow-Datei (mehr Speicher, neue Pfade), dann auf `main` zusammen mit der App 2.3.3, zwei Läufe abwarten und nachsehen.
+*C1. Pools auf den EVM-Chains*
+- [x] Jeder Pool jedes DEX der App direkt aus dessen Vertrag (`scripts/pool-scan/`); Änderungen A bis F im Programm. **Vierter Probelauf: 8.621 Pools, veröffentlicht sind 4.133.**
+- [x] Neue DEXe: Uniswap V3 und V4 auf Arc und HyperEVM, CommunityV3 (Ethereum), SushiSwap (Robinhood Chain), Agni (Mantle), das alte Aerodrome (Base, drei Verträge) und Velodrome (OP Mainnet, Ink, Unichain). Jeder am echten Knoten durchgespielt (Anlegen, Tauschen, Gebühren, Auflösen; nichts gesendet). Alle 14 Chains nach fremden DEXen durchgesehen, auch nach der Fabrik.
+- [x] Die zwei zugesagten Vereinfachungen im Finder: 51 statt 90 ms.
+- [x] Fehler bei Kursen und Geld: Kurse aus einseitigen Pools (WYFI 7,41 statt 46,88 $), Pools mit erfundenen Milliarden, leere V4-Pools, verlassene Pools weit neben dem Markt.
+- [ ] Avalanche: StateView, Quoter und Router von Uniswap V4 stehen nicht in Uniswaps Liste. Nachsehen, ob sie noch gelten (`uni-vergleich.ts` braucht das Repo Uniswap/contracts, mit `add_repo`).
+- [ ] Zweifelhafte Pools nachsehen: BTC.b/cbBTC auf Ethereum `0x9c25d738109f…`, USDM/USDT auf Ethereum, USAD/USDT und PRIME/USAT; ein V4-Pool mit Geld am Kurs zeigt auf der Karte DexScreeners Betrag, im Verzeichnis den der Ticks: vergleichen.
 
 *C2. Solana*
-- [x] Alle Pools von Orca und Raydium mit ihren eigenen Zahlen im Programm (`scripts/solana-verzeichnis.ts`): 1.678 statt 533.
-- [ ] Meteoras eigene Liste (`dlmm.datapi.meteora.ag/pools`): Der Host ist aus der Cloud gesperrt. Mit `get_environment` und `update_environment` vorschlagen (`dlmm.datapi.meteora.ag`, `dlmm-api.meteora.ag`, `docs.meteora.ag`), dann einbauen.
-- [ ] Suche nach einer eingefügten Solana-Adresse (`src/app/pool-lookup.ts` schreibt alles klein und kennt nur `0x…`), dem Nutzer zugesagt.
-- [ ] `meteoraOffers` in `solana-positions.ts` über die Adresse; Tests mit Gegenprobe für `newOnSolana`, `findSolanaPool`, `pairName`, `gone`.
-- [ ] Nachsehen: warum 11 der alten 533 Pools fehlen; ANTFUN/USDT (Meteora, 7,28 Mio. $); Raydium-Pools mit Gebühr nur in einem Token; ist tGBP/USDC der echte; wie viel bei Byreal und PancakeSwap auf Solana liegt; was PreStocks-Token einbehalten.
+- [x] Alle Pools von Orca, Raydium und Meteora mit ihren eigenen Zahlen: 2.689 statt 533. Suche nach einer eingefügten Solana-Adresse. Leere Einträge von DefiLlama fallen weg.
+- [ ] Warum 11 der alten 533 Pools fehlen; ist tGBP/USDC der echte; Raydium-Pools mit Gebühr nur in einem Token; wie viel bei Byreal und PancakeSwap auf Solana liegt.
 
 *C3. Fremdwährungen*
-- [x] 283 Verträge in 25 Währungen an der Adresse erkannt, mit Wechselkurs von Chainlink; Gruppe „Stables“ mit Auswahl der Währung (Commit 6968b00). Auf Solana gelten sie in Pools jetzt als geprüft.
-- [ ] `offene-listen.ts`: frühere Einträge von `BROKEN_DOLLARS` beim nächsten Lauf behalten; Gegenproben der neuen Tests; Hilfetexte, die noch CoinGecko als Quelle nennen (`src/app/ui.ts`, Hilfe des Pool-Finders und Auswahl der Token); Reihe der Währungen im App-Test; Bilder auf 344, 360 und 412; Test, dass ein entkoppelter Dollar-Coin nirgends als 1 $ zählt.
-- [ ] Offene Kandidaten ohne Nachweis: `notes/herausgeber/README.md`, „Währungen ohne Nachweis“.
+- [x] 283 Verträge in 25 Währungen an der Adresse erkannt, mit Wechselkurs; Gruppe „Stables“ mit Auswahl der Währung.
+- [x] **Was ein Dollar ist, sagt überall nur noch die Adresse** (Kurse, Bots, Wächter, Steuer, Vaults, Finder, Solana). Vorher galt FRAX auf Ethereum, wirklich 0,24 $, als 1 $: Guthaben zu hoch, Bots hielten es für einen Stablecoin, die Steuer-Übersicht ließ den Verkauf aus.
+- [ ] Hilfetexte, die noch CoinGecko als Quelle nennen (`src/app/ui.ts`); Reihe der Währungen im App-Test; Bilder auf 344, 360 und 412. Kandidaten ohne Nachweis: `notes/herausgeber/README.md`, „Währungen ohne Nachweis“.
 
 *C4. Aktien, ETFs, Metalle, Rohstoffe, Körbe* (`notes/herausgeber/README.md`)
-- [x] Alle 24.575 unbekannten Token am Bauplan geprüft; `scripts/herausgeber.ts` erkennt sie an den Büchern, Fabriken und Wallets der Herausgeber (14 Gegenproben), `scripts/neue-token.ts` nutzt es: 35 neue Token im Probelauf.
-- [x] OpenStocks als Herausgeber eingetragen. Flap ist keiner: Seine zwei Körbe laufen bei Reserve.
-- [ ] FQI und FMUSK von Hand in den Fonds-Katalog, mit Hinweis auf den jungen Anbieter.
-- [ ] Unit-Tests für `neue-token.ts` und `xstocks.ts`; die bewiesenen Token auch in die festen Listen der App; die auf Solana über Jupiters geprüfte Liste.
+- [x] Neue Token an den Büchern, Fabriken und Wallets der Herausgeber erkannt (`scripts/herausgeber.ts`, `neue-token.ts`): 110 gelernte Token im Verzeichnis. FQI und FMUSK mit Hinweis auf den jungen Anbieter. Die Listen-Skripte übernehmen gelernte Token (`scripts/gelernte-token.ts`), **gelaufen sind sie noch nicht** (oben Punkt 3).
 - [ ] Metalle, Rohstoffe und Krypto-Körbe beweisen oder weglassen.
 
 *C5. Nachweis statt „vollständig“*
-- [x] Das Programm zählt je Chain, wie viele Pools mit Geld es gibt, wie viele in der Liste stehen und warum der Rest fehlt (`counts`).
-- [ ] In der App zeigen (Hilfe des Pool-Finders), mit deutschen Texten für „unbekannter Token“, „Nachahmer“, „Kurs nur aus diesem Pool“, „Geld nur in unbekannten Token“, „ohne Namen“.
+- [x] „Was auf jeder Chain gefunden wurde“ in der Hilfe des Finders: wie viele Pools es gibt, wie viele in der Liste stehen, warum der Rest fehlt.
 
 **D. Weg von CoinGecko, alle Quellen** („Wir verlassen uns zu sehr auf coingecko und das halte ich für keine gute Lösung“, „21shares hat meiner Meinung nach auch ETFs und Aktien Token auf DEX genauso wie Robin hood und Coinbase etc / Ich bin mir sicher du hast immer noch nicht alle Quellen“): Quellen sind die Chains und die Herausgeber, CoinGecko und GeckoTerminal nur noch Gegenprobe.
 - [x] 21Shares nachgesehen: gibt selbst keine Aktien- oder ETF-Token aus, nur verpackte Coins; sein Bitcoin-ETF ist als Dinari-Token in der App. Die acht größten Herausgeber sind alle dabei.
@@ -55,20 +51,19 @@ A und B sind gebaut (B von einer anderen Session auf `claude/tender-darwin-srty8
 - [ ] Hängt noch daran: `scripts/token-liste.mjs`, `scripts/weitere-token.mjs` (Liste der Coins), GeckoTerminals Seiten in `src/pool-sources.ts` und `src/app/dex-pages.ts` (dort, wo DexScreener blind ist, gibt es keine andere Quelle für den Umsatz).
 
 **B. Tauschen: Alternativen wählen, V4 und Hooks** („Bei den swap wird zwar der beste Weg vorverlegt aber es müssen auch die Alternativen ausgewählt werden können / Ich hatte oft Probleme beim swap mit hooks oder v4 Pools“). `notes/tausch/README.md`.
-- [x] Gebaut: alle Wege wählbar, jeder vorher an der Chain geprobt, nächster Weg nach einem Fehlschlag, Warnung vor Token, die man nicht mehr verkaufen kann. Gegen echte Uniswap-Verträge geprüft (`e2e:uniswap-v4`, V10).
-- [ ] Den Rest des übernommenen Codes gegenlesen: `trader.ts` ab der Mitte, `swap-ways-ui.ts`, die Änderungen in `ui.ts`, `bot-runner.ts`, `solana-*.ts`, `prices.ts`, `market-price.ts`, `uniswap-v4.ts`. (`rehearsal.ts`, `swap-trial.ts` und die erste Hälfte von `trader.ts` sind gelesen, ohne Fund.)
+- [x] Alle Wege wählbar, jeder vorher an der Chain geprobt, nächster Weg nach einem Fehlschlag, Warnung vor Token, die man nicht mehr verkaufen kann. Ganz gegengelesen. Ein Angebot auf Base dauert 1,5 statt 5 s.
 - [ ] An echten Chains messen (`scripts/rehearsal/v4-tausch.ts` mit dem Weg der App): die sechs gemessenen, dazu Arbitrum, Robinhood Chain, Polygon, X Layer, Avalanche, Mantle, Arc und HyperEVM, und wie lange die Proben dauern.
+- [ ] Vielleicht noch schneller: das erste Angebot nach dem Start (3 bis 7 s) und HyperEVM (2,2 bis 3,6 s).
 
 **A. Zwei Geräte, ein Stand** („Wenn ich die selbe wallet auf der iOS Web App und auf einem android Gerät verwenden müssen beide den selben Stand anzeigen / Wenn ich die Web os App auf dem iPhone öffne werden alte Positionen angezeigt und es wird nicht korrekt synchronisiert“)
-- [x] Die App vergleicht beim Start, beim Zurückkommen, beim Ziehen und jede Minute mit den Chains (`src/app/wallet-look.ts`, `Engine.compare`): Verschwundenes geht nach zwei übereinstimmenden Zeugen, Neues kommt dazu, eine Nachfolgerin übernimmt die Aufzeichnung, Bots folgen ihr. EVM und Solana.
-- [x] Unit-Tests, Abschnitt im App-Test, Anleitung und `notes/entwickler.md`.
-- [ ] App-Test einmal ganz durch: zuletzt 143 ✔, dann Abbruch nur, weil eine eigene Testseite (`/zu`) mit 404 antwortete (behoben, noch nicht wiederholt). Deshalb liefen die Bildprüfung und `scripts/narrow.mjs` nicht. Bilder `41a-zwei-geraete` und `10-position-verschwunden` ansehen.
+- [x] Die App vergleicht beim Start, beim Zurückkommen, beim Ziehen und jede Minute mit den Chains (`src/app/wallet-look.ts`, `Engine.compare`): Verschwundenes geht nach zwei übereinstimmenden Zeugen, Neues kommt dazu, eine Nachfolgerin übernimmt die Aufzeichnung, Bots folgen ihr. EVM und Solana. App-Test auf 185bdac ganz bestanden.
+- [ ] Im App-Test nach `shot('41a-zwei-geraete')` prüfen, dass auf der Karte der neuen Position nicht „letzter vor …“ steht.
 - [ ] Dem Nutzer sagen, was die Chain nicht weiß und deshalb je Gerät verschieden bleibt: Gewinn seit Beginn, Bots, Verlauf, Favoriten, Einstellungen. Fragen, ob er dafür einen eigenen verschlüsselten Abgleich will (Daten gingen dann über fremde Server: seine Entscheidung) oder ob die Sicherungsdatei reicht. Nicht von selbst bauen.
 
-**Geprüft am 31.12.2026:** Commit d51fa75: `npm test` 1.366 von 1.366, Typprüfung sauber. Stand nach der Übernahme (fc21574): `e2e`, `uniswap`, `pancake`, `sushi`, `uniswap-v4`, `algebra` und `test:guard` bestanden.
-**Noch nicht gelaufen auf dem heutigen Stand:** App-Test ganz, `test:web`, `e2e:solana`, Java-Tests und Lint, Forks, virtuelles Handy, Zufallsklicker.
+**Branches** (31.12.2026 alle 45 angesehen, Auftrag des Nutzers): Neuer als `main` waren nur `claude/magical-fermi-924d9i` und `claude/tender-darwin-srty8i`, beide stecken in diesem Branch. Alle anderen sind in `main` enthalten, bis auf die fünf bekannten alten Zwischenstände (CLAUDE.md, „Releases und Branches“).
 
-**Danach (Release 2.3.3):** alle Tests, Zufallsklicker, Anleitung und Notizen, Version, Zertifikat, Push auf `main` (braucht den Keystore vom Nutzer, falls die Session neu ist). **Nicht „vollständig“ melden.**
+**Geprüft auf dem heutigen Stand:** `npm test` 1.445 von 1.445, Typprüfung sauber. `e2e:uniswap`, `pancake`, `sushi` und `uniswap-v4` bestanden vor der Bündelung der Kursfragen: **vor dem Release noch einmal.**
+**Noch nicht gelaufen:** App-Test auf dem heutigen Stand, `test:web`, `e2e`, `algebra`, `e2e:solana`, Java-Tests und Lint, Forks, virtuelles Handy, Zufallsklicker. **Nicht „vollständig“ melden.**
 
 **2.3.2 ist seit dem 30.12.2026 veröffentlicht** (Punkte 22 bis 30 unten). **2.3.1 seit demselben Tag** (alles unten ab „Nachgesehen am 29.12.2026“, das die App betrifft). **2.3.0 seit dem 27.12.2026** („1-4 umsetzen“, Nutzer, 27.12.2026).
 

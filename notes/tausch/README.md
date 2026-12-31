@@ -8,7 +8,19 @@ Auftrag des Nutzers (30.12.2026): „Bei den swap wird zwar der beste Weg vorver
 - **Gegen echte Uniswap-Verträge geprüft** (`e2e:uniswap-v4`, V10): ein Hook, der nur die Preisabfrage ablehnt, einer, der zumacht, einer, der 1 und dann 8 % nimmt, ein Token mit 5 % Steuer, einer, den niemand verkaufen kann, und ein Pool, der nur Käufe zulässt. Was die Probe sagte, kam auf die letzte Stelle an.
 - **Bridge und HyperCore** haben nichts zu wählen: Die Bridge kennt nur Relay, HyperCore nur sein eigenes Orderbuch.
 - **Gefunden beim Schreiben der Anleitung,** nicht durch einen Test: Ein Weg, den die App nicht von selbst nimmt, war nicht antippbar, wenn er der einzige war. Und ein Token, der sich nicht wieder verkaufen ließ, stand zwar mit Warnung da, aber vorgewählt.
+- **Ganz gegengelesen** (31.12.2026), auch die Teile einer anderen Session. Gefunden und behoben: Beträge in Anlegen und Bridge standen in Dollar, auch wenn jemand Euro eingestellt hat; „Umwandeln“ nannte auf jeder Chain ETH; ein Tipp, während die App noch rechnete, tat nichts und sagte nichts (`SwapChoice.taken`).
 - **Noch offen (braucht Netz):** `scripts/rehearsal/v4-tausch.ts` noch einmal gegen die sechs gemessenen und die fehlenden Chains, jetzt mit dem Weg der App (`prepareSwap` statt eigener Rechnung), und wie lange die Proben an echten Knoten dauern.
+
+## Das Tempo eines Angebots (31.12.2026)
+
+Das Handy schickt höchstens **vier Anfragen zugleich** (`NativeBridge.java`); was auf dem Rechner parallel geht, wartet dort. Ein Angebot auf Base brauchte rund 240 Anfragen: im Mittel 5,0 s, mit den neuen DEXen 6,7 s. Deshalb zählt die Zahl der Anfragen, nicht nur ihre Dauer.
+- **Kursfragen gehen gebündelt** über Multicall3 (`src/quoters.ts`, `platform.ts`): Was ein Quoter antwortet, hängt vom Pool ab, nicht davon, wer fragt. Ausnahme: V4-Pools mit Hook, die gehen einzeln (ein Hook darf nach dem Absender fragen).
+- **Höchstens 10 Kursfragen je Bündel** (`MAX_QUOTES`): An allen Knoten der 14 Chains gemessen, 10 gehen überall; 20 lehnen publicnode auf BNB Chain und Mantles eigener Knoten ab, 50 auch beide Knoten von Avalanche, der von Ethereum, der Robinhood Chain, rpc-gel auf Ink und publicnode auf OP Mainnet (Grenze: 50 Millionen Gas je Aufruf). Sagt ein Knoten trotzdem „zu viel“ (`TOO_MUCH`), teilt die App das Bündel.
+- **Die Pools eines Paars** merkt sich die App (`pool-map.ts`), statt sie bei jedem Angebot neu zu suchen.
+- **Ergebnis auf Base:** rund 35 statt 240 Anfragen, 1,45 bis 1,5 s statt 5 bis 6,7 s, dieselben Angebote.
+- **Noch langsam:** das erste Angebot nach dem Start der App (3 bis 7 s) und HyperEVM (7,3 s, danach 2,2 bis 3,6 s): Dort gehen rund 32 Fragen an Pools mit Hook einzeln.
+
+Messen: 4 Bahnen und 40 ms je Anfrage dazu, sonst sieht der Rechner schneller aus als das Handy. Tests: `quotes-together`, Gegenproben in `gegenproben/`.
 
 ## Wie die App bis 2.3.2 tauschte
 

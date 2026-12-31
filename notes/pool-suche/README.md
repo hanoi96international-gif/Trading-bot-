@@ -108,8 +108,7 @@ Ein neuer Lauf neben dem alten verglichen (3.523 gegen 3.417 Pools): 16 Pools fe
 
 ## Nicht verwaltbar, und warum
 
-- **Altes Aerodrome Slipstream auf Base** (zwei frühere Factorys): 18 Aktien-Pools, zusammen etwa 9.400 $ Umsatz am Tag. Die Gauges zahlen seit dem 22.10.2026 nichts mehr, neue Liquidität geht in die neuen Pools. Steht als
-  „Aerodrome (alt)“ mit Grund da.
+- **Altes Aerodrome und Velodrome:** seit 2.3.3 verwaltbar, siehe letzter Abschnitt („DEXe“).
 - **Metric** (BNB, Robinhood, Ethereum): Den Preis macht ein Orakel, es gibt keine Range.
 - **Calamari** (Ink): sieht aus wie Uniswap V4, hat aber seinen eigenen Vertrag (wAAPLx, wNVDAx und wSPYx gegen ETH).
 - **V2-Pools, andere Bauarten, Hooks,** die beim Ein- oder Auszahlen mitreden oder den Tausch über 3 % verteuern.
@@ -195,7 +194,7 @@ Keine Rubel-Coins (A7A5 und andere: für Nutzer in der EU durch Sanktionen gespe
 
 ## Das neue Verzeichnis-Programm: Regeln, erster Probelauf, was noch fehlt (31.12.2026)
 
-`scripts/pool-verzeichnis.ts` ist umgebaut (Branch `claude/magical-fermi-924d9i`, **noch nicht auf `main`**, dort läuft weiter das alte): Hauptquelle sind die Listen der DEXe auf den Chains, dazu DexScreener, das vorige Verzeichnis und die Quellen der App. Solana steht in `scripts/solana-verzeichnis.ts`, neue Token in `scripts/neue-token.ts`
+`scripts/pool-verzeichnis.ts` ist umgebaut (Branch `claude/practical-babbage-b8064s`, **noch nicht auf `main`**, dort läuft weiter das alte): Hauptquelle sind die Listen der DEXe auf den Chains, dazu DexScreener, das vorige Verzeichnis und die Quellen der App. Solana steht in `scripts/solana-verzeichnis.ts`, neue Token in `scripts/neue-token.ts`
 (am Vertrag des Herausgebers, `scripts/herausgeber.ts`), die Regeln ohne Netz in `scripts/pool-scan/auswahl.ts` mit `test/pool-auswahl.test.ts`. Probelauf: `DETAILS=1 node --max-old-space-size=6000 --import tsx scripts/pool-verzeichnis.ts <neuer ordner> <ordner mit dem alten pools.json und zustand.json>`; `DETAILS=1` schreibt `herkunft.json` (wer den Pool nannte, warum er fehlt).
 
 **Regeln, welche Pools hineinkommen** (`auswahl.ts`):
@@ -230,7 +229,7 @@ Arcs eigene Münze ist USDC; Pools damit (Adresse null) lässt die App aus (`isU
 Fabrik `0x00a38533c68327aBE0Cc265436e036066E2D6B38` ohne Besitzer (niemand kann Gebühren abzweigen oder Stufen ändern), Position-Manager `0xDd2B…987a`, Router `0xd53b…4C1E`, Quoter `0xCC1c…e90A`: angelegt am 03.09.2026 von einer Wallet nacheinander, Byte für Byte Uniswaps Verträge (verschieden ist nur die Adresse der Fabrik darin). 25 Gebührenstufen von 0,01 bis 5 %. Wer die Seite betreibt, steht nirgends.
 So gefunden: Zeit der ersten Pools (DexScreener) → Block → die Transaktion, die den Pool anlegte. Für den nächsten Fall macht das `dex-vertraege.ts`: aus einem Pool die Fabrik, ihr Besitzer, der Position-Manager (Mint-Ereignisse) und die Router (Absender der Tausche mit derselben Fabrik).
 
-**DEXe der Arten, die die App kann, je Chain nachgesehen (31.12.2026, `dexe-je-chain.ts`; HyperEVM, Mantle und Arc fehlen noch; Geld und Umsatz am Tag aus den 20 größten Pools bei GeckoTerminal):**
+**DEXe der Arten, die die App kann, je Chain nachgesehen (31.12.2026, `dexe-je-chain.ts`; HyperEVM, Mantle und Arc stehen im letzten Abschnitt; Geld und Umsatz am Tag aus den 20 größten Pools bei GeckoTerminal):**
 - **Eingebaut:** SushiSwap V3 auf der Robinhood Chain (0,3 Mio. $; HYPE, META und SUSHI; ohne Quoter, also mit dem eigenen der App). Probe am echten Knoten bestanden, ebenso Uniswap V3 auf HyperEVM (USDC/XMRn).
 - **Nicht eingebaut, mit Grund:** Ramses V3 auf Polygon (0,45 Mio. $, 2 Mio. $ Umsatz): Der Pool behält 80 % der Gebühren für das Protokoll, Rewards gibt es nicht (Voter null), ein Position-Manager ist nicht eingetragen. Giga V3 auf der Robinhood Chain (Bauart PancakeSwap V3, 0,4 Mio. $): kaum Geld in echten Paaren, bei DexScreener fast kein Handel, der Besitzer der Fabrik ist ein unbekannter Vertrag.
   Pangolin V3 auf Avalanche (82 Tsd. $), PotatoSwap V3 auf X Layer (65 Tsd. $), QuickSwap V4 auf Polygon (45 Tsd. $), Velodrome Slipstream auf Unichain (32 Tsd. $) und SquadSwap auf BNB Chain (102 Tsd. $): zu klein. Biswap V3 auf BNB Chain meldet 22 Mio. $ und 66 Milliarden $ Umsatz: Das kommt von Pools mit erfundenen Kursen.
@@ -240,9 +239,9 @@ So gefunden: Zeit der ersten Pools (DexScreener) → Block → die Transaktion, 
 **Solana** (`scripts/solana-verzeichnis.ts`, 25 s für alles): 2.580 Pools von Orca, 8.000 von Raydium, 186 von Meteora; davon 1.678 im Verzeichnis (bisher 533), 621 mit Fonds oder Währung. Draußen: 881 „unbekannter Token“, 60 „Nachahmer“, 31 „keine Range“ (Splash), 31 „Token mit Abzug“, 29 „Gebühr zu hoch“, 6 „Geld nur in unbekannten Token“, 3 „ohne Namen“.
 Meteora hat einen neuen Dienst, der alle Pools nennt: `https://dlmm.datapi.meteora.ag/pools` (Beschreibung: docs.meteora.ag, „dlmm/overview“). Aus der Cloud gesperrt, auf GitHub nicht; bis er freigegeben ist, kommen Meteoras Pools über DexScreener, also nicht alle. 195 von 1.382 Pools weichen vom Kurs bei Jupiter um mehr als 5 % ab, fast alle ohne Handel; davor warnt die App schon.
 
-**Tempo der App mit dem längeren Verzeichnis** (`finder-tempo.ts`, Rechner, ungebremst; Pools / KB / ein Zusammenführen): 5.554 / 984 / 27 ms, 7.120 / 1.166 / 30, 10.120 / 1.687 / 57, 13.120 / 2.208 / 58. Zwei Vereinfachungen gleichen es aus (noch zu bauen): in `compose` (`src/app/pool-finder.ts`) `renewed` nicht für Einträge aufrufen, die aus dem Verzeichnis selbst kommen; in `mergePools` `pairKey` je Pool einmal rechnen.
+**Tempo der App mit dem längeren Verzeichnis** (`finder-tempo.ts`, Rechner, ungebremst; Pools / KB / ein Zusammenführen): 5.554 / 984 / 27 ms, 7.120 / 1.166 / 30, 10.120 / 1.687 / 57, 13.120 / 2.208 / 58. Zwei Vereinfachungen gleichen es aus (gebaut): in `compose` (`src/app/pool-finder.ts`) `renewed` nicht für Einträge aufrufen, die aus dem Verzeichnis selbst kommen; in `mergePools` `pairKey` je Pool einmal rechnen.
 
-**Noch zu ändern in `scripts/pool-verzeichnis.ts`** (beschlossen, nicht geschrieben):
+**Geändert in `scripts/pool-verzeichnis.ts`** (A bis F, alle gebaut; was dabei herauskam: nächster Abschnitt):
 - A. Kurs für Token ohne Marktkurs (EURe, eMXN, eUSD auf Polygon zählten als 0, ihre Pools fielen still weg): erst Markt, dann der Wechselkurs der Währung (`readRates`, `currencyAt`), dann 1 $ bei `isDollarAt`; an `coinsOn` und `PoolPurse` geben.
 - B. DexScreener nach **jedem** Token fragen, den die App kennt (`everyToken`: 2.866, rund 250 s neben den Listen der Chains): findet, was dem Position-Manager fehlt. `ds-alle.ts` macht das schon einmal für alle.
 - C. Gelistete, der App unbekannte Token aus den Pools (3.630) auf drei Läufe verteilt ebenso fragen; Gefundenes bleibt über das vorige Verzeichnis.
@@ -256,3 +255,94 @@ Danach zweiter Probelauf, Vergleich (`verzeichnis-vergleich.py`, `verzeichnis-wa
 
 **Neue Werkzeuge:** `ds-alle.ts` (jedes Paar jedes bekannten Token), `v4-ausserhalb.ts`, `v4-im-manager.ts`, `v4-fremd.ts` und `warum-nicht.ts` (V4-Pools, die der Zählung fehlen), `gecko-seiten.ts`, `dexe-je-chain.ts`, `uni-vergleich.ts`, `uni-neu-scan.ts`, `arc-null.ts`, `null-adresse.ts`, `bezeugt.ts`, `offener.ts`, `verhaeltnis.ts`, `namensvettern.ts`, `vettern-evm.ts`, `solana-probe.ts`, `orca-risk.mjs`, `namen.ts`,
 `finder-tempo.ts`, `finder-profil.ts`; Listen von Änderungen, die ein Test bemerken muss, in `gegenproben/` (für `scripts/gegenprobe.py`).
+
+## Vier Probeläufe später: was jetzt gilt (31.12.2026 abends)
+
+Alles auf dem Branch `claude/practical-babbage-b8064s`, **noch nicht auf `main`** (dort läuft weiter das alte Programm). Die Änderungen A bis F oben sind gebaut.
+
+**Vierter Probelauf** (2.434 s): **8.621 EVM-Pools** (veröffentlicht am selben Tag: 4.133), 1.550 davon mit Fonds, Aktie, Metall oder Währung, dazu 2.689 auf Solana (648), 1.861 KB, 110 gelernte Token, 385 leere Einträge fremder Listen (`blanks`, siehe unten).
+Je Chain: Ethereum 2.357, Base 1.762, BNB Chain 1.581, Robinhood Chain 1.099, Arbitrum 523, Polygon 457, HyperEVM 251, OP Mainnet 193, X Layer 93, Avalanche 91, Ink 65, Unichain 57, Arc 55, Mantle 37.
+Draußen: 20.989 „unbekannter Token“, 1.275 „Gebühr zu hoch“ (10,6 Mio. $), 582 „Hook zu teuer“ (23,8 Mio.), 428 „Hook redet mit“ (72,2 Mio.), 146 „Geld nur in unbekannten Token“, 111 „Nachahmer“ (91,8 Mio.), 69 „Token mit Abzug“, 30 „keine Range“, 19 „Hook nicht messbar“, 5 „Kurs nur aus diesem Pool“, 4 „ohne Namen“, 2 stumm (BNB Chain).
+Mit einem Fonds, aber nicht verwaltbar: 164 V2-Pools (16,8 Mio. $), 154 anderer Bauart (8,3 Mio.), 65 bei einem fremden DEX (1,6 Mio.).
+Nur von einer Quelle genannt: Listen der DEXe 2.402, DexScreener 31, GeckoTerminal 11, voriges Verzeichnis 10, Quellen der App 4, Logs 1, Factorys 0.
+Gegen das veröffentlichte: 3.783 in beiden; weg sind 226 mit unbekanntem Token, 75 „nicht gefunden“ (einzeln an der Chain nachgesehen: leer oder unter der Grenze), 46 mit Geld nur in unbekannten Token, 3 Nachahmer (kommen wieder, sobald die Listen-Skripte liefen).
+**In diesem Lauf standen drei Pools mit erfundenem Geld,** siehe „Geld, das es nicht gibt“. Danach geändert, der fünfte Lauf prüft es.
+
+### Kurse: was ein Preis wert ist
+
+- **Ein Kurs zählt nur so weit, wie Geld auf beiden Seiten steht** (`provenUsd` in `src/screener.ts`: höchstens das Zehnfache der kleineren Seite). Ein Pool mit 88.000 $ in einem Token und 1.200 $ im anderen sagt über den Preis nur so viel wie die 1.200 $. WYFI stand deshalb mit 7,41 statt 46,88 $ da, USDX (BNB Chain) mit 0,985 statt 0,737 $.
+  Gemessen an allen 3.013 Token der App auf den EVM-Chains (`kurs-einseitig.ts`): 269 unsicher, davon 179 gleicher Kurs, 63 vorher auch ohne, **6 ein anderer** (USDX, GOOGLB auf BNB Chain 320,12 → 280,41, BLUR, DMT, ID, POWER), 21 verlieren DexScreeners Kurs (meist Aktien auf der Robinhood Chain, dann gilt der eigene Pool): „keine Zahl ist besser als eine falsche“.
+- **DexScreeners `priceUsd` in Pools von Metric ist oft erfunden** (das Verhältnis der beiden Mengen; dort macht ein Orakel den Preis): `priceUnknown`. METAB stand so mit einem Bruchteil da.
+- **Ein Pool am Ende seiner Preisskala** bekommt von DexScreener `priceUsd` 10²⁶ und kein `liquidity`: `isUnpriced`.
+- **Ein großer Pool mit falschem Kurs zog 821 Pools auf Ethereum aus der Liste** (60 Mio. $): In Curves TriCrypto-Pool `0xf5f5b97624542d72a9e06f04804bf81baa15e2b4` nennt DexScreener für WETH einen falschen Preis. `marketOf` nimmt deshalb den Preis nach dem mittleren gehandelten Dollar, nicht den des größten Pools; wird kaum gehandelt (unter 1.000 $), gilt der Kurs, den schon jemand kennt.
+- **Der Pool und der Markt** (`kurs-gegen-markt.ts`, liest `slot0` jedes Pools): 4.902 Pools gelesen, 131 weichen um mehr als das Eineinhalbfache ab, fast alle ohne Handel (OHM/sUSDS `0x0858e2b0f9d75f7300b38d64482ac2c8df06a755` mit 7,7 Mio. $, USDC/ANVL, ETH/FOOM, WETH/wPE, DOG/wstETH …). Auf Solana 286 von 2.701.
+  **Regel „verlassen“** (`isForsaken`): mehr als das Doppelte neben dem Markt **und** unter 100 $ Handel am Tag → draußen, Grund „Kurs neben dem Markt“. Wer dort einzahlt, gibt dem Nächsten Geld. Wird gehandelt, bleibt der Pool drin (ETH/cbETH V4 mit 26 Tsd. $ am Tag). Auf Solana erklärt der Faktor aufgeteilter Aktien (SNDK ×8, SPACEX ×5, TQQQx ×2) den Rest.
+
+### Geld, das es nicht gibt
+
+1. slisBNB/WBNB „2·10²⁶ $“ (`56:0x4fa74f7346a8dde3f02e03abcb527a71829a0ab4`): Preis am Ende der Skala.
+2. ETH/noice „12 Mrd. $“, wirklich 157 $ (`8453:0x663c709a765297e8dc71ef8cd112aad38705c3fe3cf4316b04fb5a849c46fae4`): KyberSwap nannte den Pool „ETH/ETH“, gezählt wurde also ETH statt NOICE. **Welche Token ein V4-Pool hält und in welcher Reihenfolge, sagt nur die Chain;** Einträge mit zweimal demselben Token übergeht `sourceEntry` (`hasTwins`).
+3. GOLDV/PAXG „3,85 Mrd. $“ (`8453:0xb4172e7359a8a028cfebb27d4702f48ac46cb40e26a835706df680dbaab27181`): falsches Gold, und GeckoTerminals Betrag galt als bekanntes Geld. Bekannt ist er nur noch, wenn **jeder** Token bekannt ist.
+Dazu eine Grenze für alles, was durchrutscht: Kein Pool hält über eine Milliarde $ (`MOST_POOL_USD`; der größte echte hat 100 Mio.). Das Protokoll meldet so etwas als `FALSCH GEZÄHLT`. Beträge zählen zum Kurs des Marktes, wenn der des Pools fehlt oder mehr als das Doppelte daneben liegt (`withHeld`, `isFair`).
+
+### Leere und halbe Einträge fremder Listen
+
+- **20 von rund 870 veröffentlichten V4-Pools halten nichts** (USDC/QUADRA auf Base „2,09 Mio. $“): DefiLlama und KyberSwap zählen Geld, das neben dem Kurs lag oder längst weg ist. Die Ticks der Chain entscheiden. Punkt F damit gelöst: USD3/USDC, USDP/USDC, STRK/USDC und XTEN/USDC auf Ethereum sind wirklich leer.
+- **`blanks` in `pools.json`:** was fremde Listen als Pool mit Geld führen und die Chain als leer kennt. Die App blendet es aus, solange das Verzeichnis frisch ist (`PoolListing.gone`). Gemessen an 9.427 Einträgen der Quellen auf EVM-Chains (`ohne-verzeichnis.ts`): 8.553 im Verzeichnis, 874 nicht, davon 459 von DefiLlama mit einem unbekannten Token ohne Handel („54 Mio. $“).
+- **Solana, DefiLlama gegen die Listen der DEXe:** 2.080 Einträge, 845 ohne Gegenstück: 418 gibt es beim DEX nicht mehr (gezeigt wurden 29 bis 85 % APR), 253 unbekannter Token, 21 mit Abzug, 20 Nachahmer, 16 unter 1.000 $. Alle draußen, solange das Verzeichnis frisch ist; über die eingefügte Adresse findet man sie weiter.
+
+### Solana: jede Liste vom DEX selbst
+
+Meteora: `GET https://dlmm.datapi.meteora.ag/pools?page=&page_size=(bis 1000)&sort_by=tvl:desc&filter_by=…`, einzeln `/pools/<adresse>`, CORS offen, seit dem 31.12.2026 für die Umgebung freigegeben. Alle 3.517 Pools über 100 $ stimmen mit ihren Konten überein, 493 der 500 größten bis auf 2 % mit dem Geld auf der Chain. Anteil des Protokolls 5, 10 oder 20 %.
+Antworten auf Unbekanntes: Raydium `data:{count:0}` bzw. `data:[null]`, Fehler als HTTP 500; Orca `data:[]` bzw. 404; Meteora `total:0` bzw. 404. 365 Pools zahlen die Gebühr nur in einem Token (`collect_fee_mode` 1). Programm 0.13.1 lehnt Einzahlungen ab, deren Anteil in einem leeren Fach unter einer Einheit liegt: in `e2e:solana` beobachten.
+Zu Recht draußen: eUSD/USDC `c84u6RqY…`, GLDY/USDC `7z9ijqqa…`, Tesseras tKalshi, tSpaceX, tOpenAI (0,2 % je Überweisung). PreStocks behält je Überweisung ein: OPENAI und ANTHROPIC 5 %, NEURALINK 3 %, SPACEX und XAI 1 %.
+
+### Chains und ihre Knoten
+
+- **Mantle:** vier Pools fehlten wegen eines stummen Knotens; ein Pool ohne Antwort gilt jetzt nirgends mehr als leer.
+- **Logs, höchste Weite einer Suche:** Robinhood Chain und Arbitrum 100.000 Blöcke, Base (publicnode) und Avalanche 50.000, Ethereum, BNB Chain, OP Mainnet, Polygon, Unichain, Arc und Ink (rpc-qnd) 10.000, HyperEVM 1.000, X Layer 100. `logNodeOf` nimmt je Chain den Knoten mit der weitesten. BNB Chain gibt Logs nur der letzten rund 250 Blöcke her: `isLogless`, dort sucht niemand mehr.
+- **Schlüssel unbekannter V4-Pools** rechnet `guessV4Key` aus den üblichen Stufen nach, statt im Log zu suchen.
+- **Eine Absage „anderer DEX“ gilt 30 Tage,** außer die App lernt einen DEX dazu (`dexesOn`).
+
+### DEXe: suchen nach der Fabrik, nicht nach dem Namen
+
+`fremde-dexe.ts` nimmt jeden Pool, den das Verzeichnis als „anderer DEX“ weglässt, und fragt ihn nach seiner Fabrik. **Eine Suche nach Namen fand nie, was der Name verschweigt:** DexScreener nennt das alte Aerodrome genauso „aerodrome“ wie das neue. Alle 14 Chains sind damit durchgesehen.
+
+| Neu in der App | Fabrik | im vierten Lauf |
+|---|---|---|
+| Aerodrome (alt) auf Base, erste (2024) | `0x5e7BB104d84c7CB9B682AaC2F3d509f5F406809A` | 162 Pools, 22,5 Mio. $, 13,0 Mio. $ Umsatz am Tag |
+| … zweite (17.10.2025) | `0xaDe65c38CD4849aDBA595a4323a8C7DdfE89716a` | 54 Pools, 6,9 Mio. $ |
+| … dritte (07.04.2026) | `0xf8f2eB4940CFe7d13603DDDD87f123820Fc061Ef` | 109 Pools, 6,7 Mio. $, 3,9 Mio. $ am Tag |
+| Velodrome (alt), OP Mainnet | `0xCc0bDDB707055e04e497aB22a59c2aF4391cd12F` | 24 Pools, 866 Tsd. $ |
+| Velodrome (alt), Ink und Unichain | `0x04625B046C69577EfC40e6c0Bb83CDBAfab5a55F` | 12 Pools, 428 Tsd. $; 2 Pools, 29 Tsd. $ |
+| Agni auf Mantle | `0x25780dc8Fc3cfBD75F33bFDAB65e969b603b2035` | 16 Pools, 12,9 Mio. $, 1,5 Mio. $ am Tag |
+| CommunityV3 auf Ethereum | siehe oben | 87 Pools, 29,4 Mio. $ |
+| SushiSwap V3, Robinhood Chain | | 18 Pools, 2,5 Mio. $ |
+| Uniswap V3 auf Arc | | 19 Pools, 12,2 Mio. $, 16,2 Mio. $ am Tag |
+
+- **Aerodrome und Velodrome (alt):** Die Gauges sind seit dem 22.10.2026 zu Ende, die Pools zahlen ihre Gebühren den Anbietern (`unstakedFee()` ist 0). Verwaltung, Router und Quoter sind bis auf die eingebauten Adressen Byte für Byte gleich; `fee()` ist dynamisch. KyberSwaps `aerodromecl`, `aerodromecl2`, `aerodromecl3` sind die drei Fabriken (45 von 45 richtig).
+  Im Gauge des WETH/USDC-Pools (`0xF33a96b5932D9E9B9A0eDA447AbD8C9d48d2e0c8`) liegen noch 2.690 Positionen, die nichts verdienen: Die App erkennt so eine Position (`inDeadGauge`). DefiLlamas APR dafür ist viel zu niedrig (1,4 statt 13,5 %).
+- **Agni:** Das Protokoll nimmt 32 bis 34 % der Gebühr (an allen 16 Pools gelesen). Bei DefiLlamas Zinsen steht es nicht, GeckoTerminals Seite (`agni-finance`) fragt das Programm nicht: Die Liste der Chain reicht.
+- **Nicht eingebaut, mit Grund:** Lista DAOs V3 auf BNB Chain (`0xcb010ed…`; 15 Positionen, die Verwaltung ist vermutlich austauschbar). Topaz auf BNB Chain (`0x73dc984d…`, Slipstream-Bauart, 5 Pools, 242 Tsd. $, 1,6 Mio. $ am Tag, 10 % Abzug ohne Gauge): vielleicht später. Zu klein: Arc `0xc481038c…`, `0xb89df768…`, `0xaa5865dc…` (auch Robinhood Chain), Robinhood Chain `0x5481864d…`,
+  OP Mainnet `0xe13dd1fb…`, `0x548118c7…`, Ethereum `0x956920f9…`, BNB Chain tiktokfun `0xad18ed8d…`, unchain-x `0x82fa7b2c…`, `0x571521f8…`, Base Alien Base `0x0fd83557…`, Solidly V3 `0x70fe4a44…`, HyperEVM `0x2e08f5ff…`, `0x2dc0ec0f…` und ultrasolid (120 Tsd. $), Mantle FusionX (`0x530d2766…`, 65 Tsd. $).
+- **Andere Bauart:** Curve und Verwandte auf Ethereum (209 Pools ohne Fabrik, 374 Mio. $, einer allein 178,5 Mio.), LFJ auf Avalanche (44 Pools, 7,75 Mio. $), Merchant Moe auf Mantle (3,5 Mio. $), PancakeSwap Infinity auf BNB Chain (21 Mio. $, 166 Mio. $ Umsatz am Tag). Bauen ginge nur als eigene neue Art von Position: dem Nutzer als Möglichkeit nennen.
+
+### Token, die heißen wie ein Dollar
+
+Im Finder stehen unbekannte „Dollar“ unter „Krypto“, bis eine Liste sie kennt. Aus dem dritten Lauf, noch zu prüfen, wenn `token-liste.mjs` gelaufen ist:
+- **Echt nach CoinGeckos Liste:** USDfr `1:0xcc07e7c4e5e35affd47b351e420a22c667d7f83d`, syrupUSDG `42161:0xe1b0dc5a21b10f1634fbfbe9976fba2ee2e1c762`, syrupUSDC `42161:0x41ca7586cc1311807b4605fbb748a3b8862b42b5` (und `196:0xd503b0581aa504e75b345bf4cb8c359d8d1a042f`), reUSDe `1:0xddc0f880…`, sUSD1+ `56:0x4f2760b3…`, DFiUSD `1:0xdf100b8a…`, aptUSD `1:0x093df218…`, VUSD `1:0xca83dde9…`, USDM1 `1:0x90a1717e…`,
+  sUSDD `56:0x8ba9da75…`/`1:0xc5d6a7b6…`, USDHL `999:0xb50a96253abdf803d85efcdce07ad8becbc52bd5`, USDRIF `42161:0x8eef5ed3…`, sUSDS `8453:0x5875eee11cf8398102fdad704c9e96607675467a`/`10:0xb5b2dc7fd34c249f4be7fb1fcea07950784229e0`, SPUSD `137:0xe979926c…`, eUSD (alt) `1:0x97de57ec…`, iUSD `1:0x0a3bb08b…`, USDX `137:0x1ff2a62d…`, USDat `56:0x0bb150df…`,
+  USDA „Atlantis USD“ `0x36c51c465f5f8f25dc201f0152357cca394d2510` (Robinhood Chain, Arc, Base, BNB Chain), srUSDe `1:0x3d7d6fdf…`, reUSD `43114:0x180af87b…`, USDFI `56:0xc9f5955f…`, sUSDe `0x211cc4dd073734da055fbf44a2b4667d5e5fe5d2` (Base, Arbitrum …), frxUSD `0x80eede496655fb9047dd39d9f418d5483ed600df` (Unichain, Ink, Polygon …), limUSD `999:0x1822bd33…`, sUSD `56:0xbe192275…`, USDX (Stables Labs) `56:0xf3527ef8…`,
+  USDe auf Mantle `0x5d3a1ff2b6bab83b63cd9ad0787074081a52ef34`, YUSD auf Avalanche `0x111111111111ed1d73f860f57b2798b683f2d325`, DUSD (Alto) `1:0x63d74d22…`. Nicht in dessen Liste: RLUSD auf Base `0x3ea828723d70b406041f055d007e39fe302e0715`.
+- **Kein Dollar mehr:** USDz auf Base `0x04D5ddf5f3a8939889F11E97f8c4BB48317F1938` (0,337 $): Kandidat für `BROKEN_DOLLARS`.
+- **Zweifelhaft oder falsch:** USDM „USD Mapped Token“ `1:0xbbaec992fc2d637151daf40451f160bf85f3c8c1`, enUSD `1:0x00f04529…`, bUSDT `56:0x00f5bf58…`, USDX „USDBox“ `56:0x181c07b8…`, USDT.z `56:0x4be35ec3…`, TFUSD `56:0x1794f2bb…`, USDi `1:0xaf115714…`, USDx `1:0xddf73eac…`, omUSD `1:0xd3043d66…`, USDm `8453:0x30ca9d6be6a5e0a52aa74112e3508feaaba99596`, USAD „Lydia USAD“ auf Base `0x3d66e6fe9a3cf698db5af3d70830b299c9235151` (51 Mio. gegen 312 USDT).
+
+**Namensvettern, die echt sind** (`HAND_COINS` in `scripts/weitere-token.mjs`, Brücke oder Eigentümer nachgesehen): HYPE auf der Robinhood Chain `0xd6adce5eac5f40d29e2101436c38cf1cee8f4856`, auf Arbitrum `0x0e867974275cd31c25015c2753c9d75f9f355379` (LayerZero) und auf BNB Chain `0xaed86a53a8f3dbba4fb6ae7a5f65f337c606bf28` (Celer), TRX `0xfa1df3f6108db461fd89437f320fe50c125af5f0` und WBNB `0x7fdaa50d7399ac436943028eda6ed9a1bd89509f`
+auf Base (Wormhole), PAXG auf Arbitrum `0xfeb4dfc8c4cf7ed305bb08065d08ec6ee6728429` (Arbitrums eigene Brücke), XRP auf Unichain `0x2615a94df961278dcbc41fb0a54fec5f10a693ae` (Universal). Zu Recht draußen: TRX auf Ethereum `0xd4f1baec…`, HOOD auf der Robinhood Chain `0x32ac8c1d…`, GME `0xc2362aff…`.
+
+### Tempo
+
+Die zwei zugesagten Vereinfachungen sind gebaut: die Liste zusammenzustellen dauert mit 10.117 Pools 51 statt 90 ms. Im App-Test auf ein Sechstel gebremst: Übersicht 73 ms, Positionen 59, Pools 103, DEXe 83, Swap 66, Bots 62.
+Suche nach einer eingefügten Adresse an 14 echten Beispielen: 55 bis 1.400 ms, höchstens 7 Anfragen.
+
+**Werkzeuge, neu:** `kurs-einseitig.ts` (jeder Token der App: alter gegen neuer Kurs), `kurs-gegen-markt.ts <lauf> [1.5] [chains]` (Preis im Pool gegen den Markt), `ohne-verzeichnis.ts <lauf> 30` (was die Quellen der App nennen und das Verzeichnis nicht), `ohne-preis.ts`, `fremde-dexe.ts <lauf>` (Fabriken der weggelassenen Pools), `dex-vertraege.ts <chain> <pool>` (alle Verträge eines DEX aus einem Pool). `S` ist der Ordner, in dem `verzeichnis/<lauf>/` liegt.
