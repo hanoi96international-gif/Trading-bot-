@@ -1,0 +1,42 @@
+[
+ [
+  "Nie",
+  "    return pool.solana !== undefined && !pool.address && this.freshOnSolana();",
+  "    return false;"
+ ],
+ [
+  "Meteora nicht",
+  "    return pool.solana !== undefined && !pool.address",
+  "    return pool.solana !== undefined && pool.solana !== 'meteora' && !pool.address"
+ ],
+ [
+  "Raydium nicht",
+  "    return pool.solana !== undefined && !pool.address",
+  "    return pool.solana !== undefined && pool.solana !== 'raydium' && !pool.address"
+ ],
+ [
+  "Orca nicht",
+  "    return pool.solana !== undefined && !pool.address",
+  "    return pool.solana !== undefined && pool.solana !== 'orca' && !pool.address"
+ ],
+ [
+  "Auch mit Adresse",
+  "!pool.address && this.freshOnSolana()",
+  "this.freshOnSolana()"
+ ],
+ [
+  "Auch nach einem alten Verzeichnis",
+  "!pool.address && this.freshOnSolana();",
+  "!pool.address && this.onSolana.size > 0;"
+ ],
+ [
+  "Auch nach einem Verzeichnis ohne Solana",
+  "!pool.address && this.freshOnSolana();",
+  "!pool.address && this.fresh();"
+ ],
+ [
+  "Auch auf den EVM-Chains",
+  "    return pool.solana !== undefined && !pool.address",
+  "    return !pool.address"
+ ]
+]

@@ -3,7 +3,7 @@
 // says what a buy costs before the bot exists: the loss of the swap, the gas, what a hook or the token itself keeps.
 import { SOLANA_CHAIN } from '../bots.ts';
 import { BUY_KINDS, BUY_KIND_NAMES, BUY_THIN_USD, type BuyKind, type BuyableToken, searchBuyable, usMarketOpen } from '../buyable.ts';
-import { RWA_ISSUERS, RWA_SOLANA, type RwaToken, leverageNote, rwaLogoUrl } from '../rwa.ts';
+import { RWA_SOLANA, type RwaToken, leverageNote, rwaLogoUrl, warningOf } from '../rwa.ts';
 import { assetLogoUrl } from '../stock-tokens.ts';
 import type { BuyProbe } from './bot-runner.ts';
 import { type Child, append, clear, dollarMoney as money, glue, h, num } from './dom.ts';
@@ -171,7 +171,7 @@ export function assetNotes(asset: RwaToken | undefined, startsAt?: number): HTML
   if (!asset) return [];
   const notes: HTMLElement[] = [];
   if (asset.leverage !== undefined) notes.push(h('p', { class: 'small etf-lever' }, icon('info'), leverageNote(asset.leverage)));
-  const warning = RWA_ISSUERS[asset.issuer].warning;
+  const warning = warningOf(asset);
   if (warning) notes.push(h('p', { class: 'small etf-lever etf-warning' }, icon('info'), warning));
   if (startsAt !== undefined && asset.ticker !== undefined && !usMarketOpen(startsAt)) {
     notes.push(

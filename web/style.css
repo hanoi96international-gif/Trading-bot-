@@ -9963,6 +9963,72 @@ button.unmanaged-pool {
   overflow-wrap: anywhere;
 }
 
+/* ------------------------------------------------------------------ what was found on each chain (2.3.3) */
+.found-chains,
+.found-why {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+}
+
+.found-chains > li + li {
+  border-top: 1px solid var(--line);
+}
+
+.found-chains details {
+  margin: 0;
+}
+
+/* logo, chain, how many are listed, how many are not: the numbers one below the other */
+:not(details).found-chain,
+.found-chain > summary {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) 5.6em 3.6em 11px;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 0;
+  color: var(--text);
+  font-size: 14px;
+}
+
+li.found-chain {
+  min-height: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* the arrow to the right of the numbers */
+.found-chain > summary::after {
+  margin: 0;
+}
+
+.found-listed,
+.found-out,
+.found-count {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.found-why > li {
+  display: grid;
+  grid-template-columns: 4.5em minmax(0, 1fr);
+  gap: 10px;
+  padding: 3px 0;
+}
+
+.found-reasons dl {
+  margin: 8px 0;
+}
+
+.found-reasons dt {
+  font-weight: 600;
+}
+
+.found-reasons dd {
+  margin: 0 0 10px;
+}
+
 /* ------------------------------------------------------------------ what a sale means for the tax (2.3.0) */
 .tax-hint {
   display: flex;

@@ -1,0 +1,62 @@
+[
+ [
+  "bekannte Token nicht aussortiert",
+  "filter((address) => !trustedToken(chainId, address))",
+  "filter((address) => !/^0x0{40}$/.test(address))"
+ ],
+ [
+  "Robinhoods Fabrik auf jeder Chain vergessen",
+  "...(chainId === '4663' ? { robinhood: sources.robinhood } : {}),",
+  ""
+ ],
+ [
+  "Name des umhuellenden Token statt des inneren",
+  "plain?.name ?? name, issuer)",
+  "name, issuer)"
+ ],
+ [
+  "Geld der Pools vergessen",
+  "issuer), liquidityUsd: worth(address) })),\n    named,",
+  "issuer) })),\n    named,"
+ ],
+ [
+  "Offene nicht nach Geld sortiert",
+  "open.sort((a, b) => worth(b.address) - worth(a.address))",
+  "open"
+ ],
+ [
+  "Offene falsch herum sortiert",
+  "open.sort((a, b) => worth(b.address) - worth(a.address))",
+  "open.sort((a, b) => worth(a.address) - worth(b.address))"
+ ],
+ [
+  "Hersteller jedes Mal neu gefragt",
+  "  if (makers[key]) return makers[key];\n",
+  ""
+ ],
+ [
+  "Solana: unbekannter Herausgeber auch",
+  "issuer !== 'other' && Object.hasOwn(RWA_ISSUERS, issuer) && !rwa",
+  "!rwa"
+ ],
+ [
+  "Solana: Fonds der App noch einmal",
+  "&& !rwaTokenOnSolana(mint) ",
+  ""
+ ],
+ [
+  "Solana: Aktien der App noch einmal",
+  " && !solanaStock(mint))",
+  ")"
+ ],
+ [
+  "Solana: Geld vergessen",
+  "fullName, issuer), liquidityUsd }));",
+  "fullName, issuer) }));"
+ ],
+ [
+  "Faktor eines gehebelten Fonds vergessen",
+  "...(fund && leverage !== undefined ? { leverage } : {}), ",
+  ""
+ ]
+]

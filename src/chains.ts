@@ -219,7 +219,8 @@ export const HYPERCORE_ID = '1337';
 
 export function chainLabel(id: bigint | string): string {
   const key = String(id);
-  return chainInfo(id)?.name ?? (key === SOLANA_RELAY_ID ? 'Solana' : key === HYPERCORE_ID ? 'HyperCore' : `Chain ${id}`);
+  // ('solana': as the lists of funds and pools write it, RWA_SOLANA)
+  return chainInfo(id)?.name ?? (key === SOLANA_RELAY_ID || key === 'solana' ? 'Solana' : key === HYPERCORE_ID ? 'HyperCore' : `Chain ${id}`);
 }
 
 /** Block explorer of a chain of the app, or Solscan for Solana. */

@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import { dexInfo } from '../src/dexes.ts';
 import { FINDER_RANGES, type GaugeAprs, bestRangeAprs, emptyAtPrice, hourApr, rangeApr, reclassify } from '../src/pools.ts';
 import {
+  type FinderPool,
+  type SolanaPoolRef,
   type YieldPool,
   assetPair,
   betterPool,
@@ -14,10 +16,12 @@ import {
   dailyPer1000,
   dexName,
   findPool,
+  findSolanaPool,
   finderPools,
   isSpike,
   meanDistorted,
   keepBest,
+  pairName,
   poolKeyOf,
   poolTags,
   poolVenue,
@@ -422,6 +426,35 @@ test('a better pool on Solana: the same pair on another DEX, only against a pool
   assert.equal(betterSolanaPool(pools, { dex: 'orca', mints, feeRate: 400, rangePercent: 3 }), undefined);
   const wide = finderPools([orca, step2, pool('m20', 'meteora-dlmm', '0.2% - binStep 20', 95, 500_000)]);
   assert.equal(betterSolanaPool(wide, { dex: 'orca', mints, feeRate: 400, rangePercent: 3 })?.better.id, 'm20');
+});
+
+test('the position\'s own pool on Solana: by its address, else only where fee or bin step leave no doubt', () => {
+  const mints = ['So11111111111111111111111111111111111111112', 'cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij'] as const;
+  const at = (id: string, solana: FinderPool['solana'], more: Partial<FinderPool> = {}) => ({ id, solana, tokens: [...mints], tvlUsd: 1, ...more }) as FinderPool;
+  const of = (pools: FinderPool[], ref: Omit<SolanaPoolRef, 'mints'>) => findSolanaPool(pools, { mints, ...ref })?.id;
+  // the directory names the addresses: that one is it, whatever else fits
+  const pools = [at('a', 'orca', { address: 'A', fee: 400 }), at('b', 'orca', { address: 'B', fee: 400 }), at('c', 'orca', { fee: 400 })];
+  assert.equal(of(pools, { dex: 'orca', address: 'B', feeRate: 400 }), 'b');
+  // the position's own is missing: one with another address is another pool, one without may be it
+  assert.equal(of(pools, { dex: 'orca', address: 'X', feeRate: 400 }), 'c');
+  assert.equal(of(pools.slice(0, 1), { dex: 'orca', address: 'X', feeRate: 400 }), undefined);
+  // two that fit are none
+  assert.equal(of(pools, { dex: 'orca', feeRate: 400 }), undefined);
+  assert.equal(of([at('a', 'raydium', { fee: 500 }), at('b', 'raydium', { fee: 2_500 })], { dex: 'raydium', feeRate: 2_500 }), 'b');
+  // Meteora by the bin step alone: neither another one nor one that says none is taken for it
+  const meteora = (step?: number) => at(`m${step ?? ''}`, 'meteora', { poolMeta: step ? `0.1% - binStep ${step}` : undefined });
+  assert.equal(of([meteora(4), meteora(10)], { dex: 'meteora', binStep: 10 }), 'm10');
+  assert.equal(of([meteora(4)], { dex: 'meteora', binStep: 10 }), undefined);
+  assert.equal(of([meteora()], { dex: 'meteora', binStep: 10 }), undefined);
+  assert.equal(of([meteora(10)], { dex: 'meteora' }), undefined);
+});
+
+test('the name of a pair: two names, one slash, whatever the tokens call themselves', () => {
+  assert.equal(pairName(['WETH', 'USDC']), 'WETH/USDC');
+  // (a token named "A/B" would look like a pair of its own, a line of advertising like a text of the app)
+  assert.equal(pairName(['A/B', 'USDC']), 'A-B/USDC');
+  assert.equal(pairName(['claim your reward at example.com now', 'USDC']).length <= 'claim your reward at exa…/USDC'.length, true);
+  assert.equal(pairName(['X\n<b>Y</b>', 'USDC']).includes('\n'), false);
 });
 
 test('HyperEVM: DefiLlama\'s "Hyperliquid L1" shows by the app\'s name, the search finds it as Hyperliquid', () => {

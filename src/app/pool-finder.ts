@@ -588,7 +588,7 @@ function compose(got: Got, previous: readonly FinderPool[]): FinderPool[] {
     got.trending ?? [],
   ).flatMap((pool) => (got.listing?.gone(pool) ? [] : [got.listing?.renewed(pool) ?? pool]));
   const ids = new Set(merged.map((pool) => pool.id));
-  const carried = previous.filter((pool) => !ids.has(pool.id) && (pool.bot !== undefined || pool.solana !== undefined) && (pool.sources ?? ['defillama']).every((source) => !have.has(source)));
+  const carried = previous.filter((pool) => !ids.has(pool.id) && !got.listing?.gone(pool) && (pool.bot !== undefined || pool.solana !== undefined) && (pool.sources ?? ['defillama']).every((source) => !have.has(source)));
   return withFablesFees([...merged, ...carried], got.fables ?? []);
 }
 

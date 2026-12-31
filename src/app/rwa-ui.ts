@@ -37,6 +37,7 @@ import {
   rwaLogoUrl,
   rwaProviders,
   rwaTokenAt,
+  warningOf,
 } from '../rwa.ts';
 import { RWA_SNAPSHOT_DATE } from '../rwa-data.ts';
 import { HL_FUND_TYPE_NAMES, type HlMarket, type HlUnit, hlChange, hlFundingYearly, hlTradeUrl, rankHlMarkets } from '../hyperliquid-funds.ts';
@@ -114,8 +115,6 @@ const sortNames: Record<RwaSort, string> = { liquidity: 'Liquidität', apr: 'APR
 const SHOWN_STEP = 25;
 /** Below this a token has a pool in name only: no buying, and the card says so. */
 const MIN_POOL_USD = 1_000;
-/** "Solana" too, which is no chain of the EVM kind. */
-const placeLabel = (chainId: string): string => (chainId === RWA_SOLANA ? 'Solana' : chainLabel(chainId));
 /** Pools that earn shown at first, above the tokens. */
 const POOLS_FIRST = 5;
 /** Markets of Hyperliquid shown at first … */
@@ -257,7 +256,7 @@ export class EtfView {
     );
     const tokens = this.tokens();
     const chains = [RWA_SOLANA, ...new Set(tokens.flatMap((token) => token.chains.map((chain) => chain.chainId)))].sort((a, b) =>
-      placeLabel(a).localeCompare(placeLabel(b)),
+      chainLabel(a).localeCompare(chainLabel(b)),
     );
     const issuers = [...new Set(tokens.map((token) => token.issuer))].sort((a, b) => RWA_ISSUERS[a].name.localeCompare(RWA_ISSUERS[b].name));
     const providers = rwaProviders();
@@ -305,7 +304,7 @@ export class EtfView {
           'Chain',
           filter.chain && chainLogoUrl(filter.chain) ? inlineLogo(chainLogoUrl(filter.chain)) : icon('globe'),
           filter.chain ?? '',
-          [['', 'Alle Chains'], ...chains.map((chain): [string, string] => [chain, placeLabel(chain)])],
+          [['', 'Alle Chains'], ...chains.map((chain): [string, string] => [chain, chainLabel(chain)])],
           (chain) => set({ chain: chain || undefined }),
         ),
         finderPick(
@@ -398,9 +397,9 @@ export class EtfView {
 
   private results(): HTMLElement {
     const live = this.live();
-    const listed = rankRwa(this.filter, live, placeLabel, this.tokens(), this.aprOf);
+    const listed = rankRwa(this.filter, live, chainLabel, this.tokens(), this.aprOf);
     const box = h('div', { class: 'etf-results' });
-    const hidden = hiddenIlliquid(this.filter, live, placeLabel, this.aprOf, this.tokens());
+    const hidden = hiddenIlliquid(this.filter, live, chainLabel, this.aprOf, this.tokens());
     if (this.filter.withYield && this.hooks.poolsLoading() && !listed.length) {
       box.appendChild(h('p', { class: 'muted empty-list' }, 'Die Pool-Listen werden geladen …'));
       return box;
@@ -1036,7 +1035,7 @@ export class EtfView {
             ? h(
                 'button',
                 { type: 'button', class: 'link', onclick: () => this.hooks.openUrl(explorer) },
-                `${placeLabel(place)} (Vertrag)`,
+                `${chainLabel(place)} (Vertrag)`,
               )
             : h('button', { type: 'button', class: 'link', onclick: () => this.hooks.openUrl(`https://www.coingecko.com/de/munze/${token.id}`) }, 'CoinGecko'),
           issuer.url ? ' · ' : '',
@@ -1067,7 +1066,7 @@ export class EtfView {
       ),
       // what makes it dangerous stays in sight
       token.leverage !== undefined ? h('p', { class: 'small etf-lever' }, icon('info'), leverageNote(token.leverage)) : null,
-      issuer.warning ? h('p', { class: 'small etf-lever etf-warning' }, icon('info'), issuer.warning) : null,
+      warningOf(token) ? h('p', { class: 'small etf-lever etf-warning' }, icon('info'), warningOf(token)!) : null,
       more.body,
     );
   }

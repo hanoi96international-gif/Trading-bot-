@@ -1,0 +1,67 @@
+[
+ [
+  "Adresse des Pools nicht beachtet",
+  "  if (named) return named;\n",
+  ""
+ ],
+ [
+  "Pool mit anderer Adresse gilt auch",
+  "const same = ref.address ? all.filter((pool) => !pool.address) : all;",
+  "const same = all;"
+ ],
+ [
+  "DEX nicht beachtet",
+  "solanaPairPools(pools, ref).filter((pool) => pool.solana === ref.dex)",
+  "solanaPairPools(pools, ref)"
+ ],
+ [
+  "Meteoras Bin-Schritt egal",
+  "ref.binStep !== undefined && meteoraBinStep(pool) === ref.binStep",
+  "true"
+ ],
+ [
+  "Gebuehr egal",
+  "pool.fee !== undefined && ref.feeRate !== undefined && pool.fee === ref.feeRate",
+  "pool.fee !== undefined"
+ ],
+ [
+  "Pool ohne Gebuehr nie der eigene",
+  "  return own.length === 1 ? own[0] : unnamed;",
+  "  return own.length === 1 ? own[0] : undefined;"
+ ],
+ [
+  "Zwei gleiche: der erste",
+  "  return own.length === 1 ? own[0] : unnamed;",
+  "  return own.length ? own[0] : unnamed;"
+ ],
+ [
+  "Zwei ohne Gebuehr: der erste",
+  "const unnamed = nameless.length === 1 ? nameless[0] : undefined;",
+  "const unnamed = nameless[0];"
+ ],
+ [
+  "Bei Meteora ohne Bin-Schritt geraten",
+  "const nameless = ref.dex === 'meteora' ? [] : same",
+  "const nameless = same"
+ ],
+ [
+  "Paar in anderer Reihenfolge nicht erkannt",
+  "  const want = [...ref.mints].sort().join();",
+  "  const want = [...ref.mints].join();"
+ ],
+ [
+  "Schraegstrich im Namen eines Tokens",
+  "tokenName(symbol).replaceAll('/', '-')",
+  "tokenName(symbol)"
+ ],
+ [
+  "Name eines Tokens ungeprueft",
+  "tokenName(symbol).replaceAll('/', '-')",
+  "symbol.replaceAll('/', '-')"
+ ],
+ [
+  "WSOL bleibt WSOL",
+  "(symbol === 'WSOL' ? 'SOL' : symbol)",
+  "symbol"
+ ]
+]

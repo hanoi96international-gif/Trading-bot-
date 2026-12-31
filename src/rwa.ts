@@ -712,6 +712,14 @@ export const RWA_ISSUERS: Record<RwaIssuer, RwaIssuerInfo> = {
   other: { name: 'Andere', note: 'Kleiner oder wenig bekannter Emittent: Deckung und Einlösung selbst prüfen.', fund: false },
 };
 
+/** Who puts a basket together where that is not the issuer itself: anyone may make one at Reserve. */
+const PROVIDER_WARNINGS: Readonly<Record<string, string>> = {
+  Flap: 'Den Korb stellt Flap zusammen, eine junge, kleine Plattform auf BNB Chain, nicht Reserve selbst: nur Beträge, deren Verlust du verkraftest.',
+};
+
+/** What a holder of the token should know about those behind it, whatever it follows. */
+export const warningOf = (token: Pick<RwaToken, 'issuer' | 'provider'>): string | undefined => RWA_ISSUERS[token.issuer].warning ?? PROVIDER_WARNINGS[token.provider ?? ''];
+
 /** What every token of a fund is, shown in the tab once. */
 export const RWA_FUND_NOTE =
   'Ein tokenisierter ETF ist kein Anteil am ETF: Du hältst eine Forderung gegen den Emittenten, der die Anteile verwahrt ' +

@@ -1,0 +1,7 @@
+[
+ [
+  "Zaehlung nicht aus dem Verzeichnis",
+  "return this.directory?.counts ?? [];",
+  "return [];"
+ ]
+]

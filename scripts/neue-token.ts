@@ -114,7 +114,7 @@ export interface NewTokens extends Pick<Findings, 'open' | 'mute'> {
 
 /** Which of the tokens in the pools of a chain that the app does not know are those of a known issuer (`seen`: with the money in their pools). */
 export async function newTokensOn(chainId: string, node: Node, seen: ReadonlyMap<string, number>, sources: Sources): Promise<NewTokens> {
-  const strangers = [...seen.keys()].filter((address) => !/^0x0{40}$/.test(address) && !trustedToken(chainId, address));
+  const strangers = [...seen.keys()].filter((address) => !trustedToken(chainId, address));
   const { named, mute: nameless } = await namesOf(node, strangers);
   const { proven, open, mute } = await tokensOfIssuers(chainId, node, named, {
     known: everyToken(chainId),

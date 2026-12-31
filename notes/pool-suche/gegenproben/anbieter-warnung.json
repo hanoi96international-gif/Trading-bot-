@@ -1,0 +1,12 @@
+[
+ [
+  "Warnung vor dem Anbieter weg",
+  "RWA_ISSUERS[token.issuer].warning ?? PROVIDER_WARNINGS[token.provider ?? '']",
+  "RWA_ISSUERS[token.issuer].warning"
+ ],
+ [
+  "Warnung vor dem Herausgeber weg",
+  "RWA_ISSUERS[token.issuer].warning ?? PROVIDER_WARNINGS[token.provider ?? '']",
+  "PROVIDER_WARNINGS[token.provider ?? '']"
+ ]
+]

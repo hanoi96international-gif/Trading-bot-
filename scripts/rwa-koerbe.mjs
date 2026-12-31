@@ -23,6 +23,8 @@ export const BASKET_CONTRACTS = {
   'reserve-ai-photonics-dtf': 'folio',
   'reserve-robotics-dtf': 'folio',
   'reserve-ai-capacity-and-neocloud-dtf': 'folio',
+  'flap-quantum-index': 'folio',
+  'flap-elon-musk-index': 'folio',
   'defipulse-index': 'set',
   'metaverse-index': 'set',
   'bankless-bed-index': 'set',

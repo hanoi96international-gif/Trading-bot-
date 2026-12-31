@@ -74,7 +74,7 @@ import { pipsText } from '../uniswap-v4.ts';
 import { feeStrips, hookFeeBox, hookFeeOfPlan, uncheckedText } from './hook-fee-ui.ts';
 import { EMPTY_AT_PRICE, aprSplit, bigPercent, hasBooks, liveRangeStrip, rangeAprBox, rangeChoice, rangeStrip } from './range-apr-ui.ts';
 import { SOLANA_DEXES, poolUrl as solanaPoolUrl } from './solana-positions-ui.ts';
-import { DEXES, type DexId, type DexInfo, OTHER_DEX_IDS, dexInfo, keyedByTickSpacing, onePoolPerPair, isDexId } from '../dexes.ts';
+import { DEXES, DEX_IDS, type DexId, type DexInfo, OTHER_DEX_IDS, dexInfo, keyedByTickSpacing, onePoolPerPair, isDexId } from '../dexes.ts';
 import { AUTO_RANGE_WIDTHS, type AprRange, type AprView, type BotStatus, type OperationKind, type PositionView } from '../rebalancer.ts';
 import { bestNetRange, earningApr as rangeEarningApr, netRange, rebalanceCosts } from '../range-economics.ts';
 import { PairVolatility } from './pair-volatility.ts';
@@ -141,6 +141,7 @@ import { minedOf, neverOut, sendAndWait } from './tx.ts';
 import { WORTH_KEY, WORTH_SPANS, type WorthHistory, type WorthNow, addWorth, parseWorth, withUnread, worthChange } from './worth-history.ts';
 import { historyView } from './apy-chart.ts';
 import { type ActiveFilter, FilterPanel, currencyChips, earnsPick, finderField, finderPick, listHead, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
+import { foundBox } from './found-ui.ts';
 import { type IconName, icon } from './icons.ts';
 import { logParts, readableAmounts } from './log-text.ts';
 import { type HomeRow, type HomeToken, homeRow, homeRows, rowsUsd } from './home-tokens.ts';
@@ -2746,6 +2747,7 @@ export class AppUi {
       this.poolResults(state.pools),
       h('p', { class: 'small muted finder-state' }, reading['finder-state']),
       reading['finder-sources'] ? h('p', { class: 'small muted finder-sources' }, reading['finder-sources']) : null,
+      foundBox(this.hooks.poolListing.counts(), this.hooks.poolListing.at),
       h(
         'details',
         { class: 'finder-help' },
@@ -2754,8 +2756,10 @@ export class AppUi {
           'p',
           { class: 'small muted' },
           'Quellen: DefiLlama, KyberSwap Earn, Merkl (Reward-Kampagnen), GeckoTerminal und das Pool-Verzeichnis der App: Ein ' +
-            'Programm sucht mehrmals am Tag bei DexScreener, GeckoTerminal und in den Verträgen der DEXe nach allen Pools ' +
-            'mit tokenisierten ETFs, Aktien und Metallen und liest den Umsatz der letzten 24 Stunden. Fehlt dir ein Pool, füge oben seine Adresse ' +
+            'Programm liest dafür mehrmals am Tag die Verträge der DEXe und auf Solana die Listen von Orca, Raydium und Meteora, ' +
+            'dazu den Umsatz der letzten 24 Stunden bei DexScreener und GeckoTerminal. ' +
+            (this.hooks.poolListing.counts().length ? 'Was es gefunden und was es ausgelassen hat, steht oben unter „Was auf jeder Chain gefunden wurde“. ' : '') +
+            'Fehlt dir ein Pool, füge oben seine Adresse ' +
             'oder die des Tokens ein: Die App prüft ihn auf seiner Chain. Gezeigt werden nur Pools, die der Bot verwalten kann (er kann in jeden davon einzahlen), ' +
             'ohne Mindest-TVL (im Filter neben der Suche einstellbar). Die APR ist ein ' +
             'Durchschnitt über alle Positionen im Pool: Gebühren für die ganze Liquidität, Rewards (z. B. AERO) für die ' +
@@ -2778,9 +2782,8 @@ export class AppUi {
         h(
           'p',
           { class: 'small muted' },
-          'Der Bot verwaltet Aero (neue Pools), Uniswap V3 und V4 (mit Hook nur, wenn er bei Ein- und Auszahlungen nichts zu sagen hat), PancakeSwap V3, SushiSwap V3, QuickSwap V3, ' +
-            'Camelot V3, Pharaoh V3, Ramses V3, Blackhole CLMM, Thena Integral, KittenSwap und Supernova (Pools mit Farm), Hybra, Nest, Fables und ' +
-            'Alandale auf den Chains der App. Gebühren ' +
+          `Der Bot verwaltet ${DEX_IDS.map((id) => (id === 'aero' ? 'Aero (neue Pools)' : DEXES[id].name)).join(', ')}, auf Solana ${Object.values(SOLANA_DEX_NAMES).join(', ')}; auf welcher Chain welchen, steht unter „DEXe“. ` +
+            'Bei Uniswap V4 geht ein Hook nur, wenn er bei Ein- und Auszahlungen nichts zu sagen hat. Gebühren ' +
             'über 3 % und APR über 100.000 % werden nicht gezeigt. Merkl-Rewards bekommt eine Position in der Wallet, ' +
             'solange der Preis in ihrer Range ist.',
         ),

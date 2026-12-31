@@ -73,6 +73,9 @@ export const DIRECTORY_REFUSALS = [
   'keine Range',
 ] as const satisfies readonly Refusal[];
 
+/** Why the program that makes the directory (scripts/pool-scan/auswahl.ts) leaves out a pool the bot could manage. */
+export type Omission = 'unbekannter Token' | 'Nachahmer' | 'Kurs nur aus diesem Pool' | 'Geld nur in unbekannten Token' | 'ohne Namen';
+
 /** A pool of a fund, stock or metal the bot cannot manage: the app names it with the reason, so that nobody has to wonder. */
 export interface OtherPool {
   /** An EVM chain, or RWA_SOLANA. */
@@ -104,7 +107,7 @@ export interface ChainCount {
   /** An EVM chain, or RWA_SOLANA. */
   chainId: string;
   listed: number;
-  /** The reasons in words (src/app/refusal-text.ts), the most frequent first. */
+  /** The reasons, the most frequent first: a Refusal, an Omission, or one a later program came up with. */
   out: { reason: string; count: number; tvlUsd: number }[];
 }
 

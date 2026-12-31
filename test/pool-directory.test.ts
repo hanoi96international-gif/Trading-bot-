@@ -4,6 +4,7 @@ import { checkedPool } from '../src/pool-check.ts';
 import { type DirectoryPool, type OtherPool, type SolanaDirectoryPool, directoryEntry, keptOf, otherEntry, packDirectory, readDirectory, renewed, renewedOnSolana, solanaDirectoryEntry } from '../src/pool-directory.ts';
 import { RWA_SOLANA } from '../src/rwa.ts';
 import { PoolListing } from '../src/app/pool-listing.ts';
+import { reasonText } from '../src/app/refusal-text.ts';
 import { PoolFinder } from '../src/app/pool-finder.ts';
 import { RwaMarket } from '../src/app/rwa-market.ts';
 import type { AppPlatform } from '../src/app/device.ts';
@@ -189,6 +190,18 @@ test('directory: how many pools of a chain are listed, and why the others are no
   assert.deepEqual(readDirectory(torn).counts, counts);
 });
 
+test('listing: what was found on each chain comes with the directory, and every reason has words', async () => {
+  const counts = [{ chainId: '1', listed: 2, out: [{ reason: 'Hook redet mit', count: 3, tvlUsd: 0 }, { reason: 'Nachahmer', count: 1, tvlUsd: 9 }] }];
+  const { platform } = platformOf((url) => (url.endsWith('/pools.json') ? answer(packDirectory({ at: Date.now(), pools: [], others: [], onSolana: [], solana: [], tokens: [], counts })) : answer('', 503)));
+  const listing = new PoolListing(platform);
+  assert.deepEqual(listing.counts(), [], 'vor dem ersten Lesen');
+  await listing.refresh();
+  assert.deepEqual(listing.counts(), counts);
+  // one of the bot's own reasons, one of the program's, and one a later program came up with
+  assert.deepEqual(['Hook redet mit', 'Nachahmer', 'etwas Neues'].map((reason) => reasonText(reason)[1]), ['Hook könnte dein Geld festhalten', 'Nachahmer', 'etwas Neues']);
+  assert.match(reasonText('Nachahmer')[0], /^Einer seiner Token heißt nur so/);
+});
+
 test("directory: its own entries have these numbers already and are not reckoned again (the finder puts its list together many times)", () => {
   const hook = { hook: `0x${'8'.repeat(40)}`, lpPips: 1_800, hookPips: 200, totalPips: 2_000 };
   for (const now of [pool(), pool({ volumeUsd1d: 0, recent: 0 }), pool({ dex: 'uniswap-v4', share: undefined }), pool({ dex: 'uniswap-v4', share: undefined, fee: 1_800, hook })]) {
@@ -243,12 +256,16 @@ test('listing: the pools on Solana come with their numbers, nobody else is asked
   const other = { address: '7qbRF6YsyGuLUVs6Y1q64bdVrfe4ZcUUz1JRdoVNUJnm', symbols: ['SOL', 'USDC'] as [string, string], tokens: [SOL, SOLANA_USDC] as [string, string] };
   const orca = onRaydium({ ...other, dex: 'orca', fee: 400, tvlUsd: 100_000, volumeUsd1d: 50_000, feesUsd1d: 17.4 });
   const file = (at: number, onSolana: SolanaDirectoryPool[]) => packDirectory({ at, pools: [], others: [], onSolana, solana: [{ address: onRaydium().address, dex: 'raydium', fee: 2_500, tokens: [SOL, QUANTUM] }], tokens: [] });
-  const llama = (pool: string, tokens: string[], symbol: string, tvlUsd: number) => ({ pool, chain: 'Solana', project: 'orca-dex', symbol, underlyingTokens: tokens, tvlUsd, apyBase: 80, apyReward: 0, apy: 80, apyMean30d: 33, volumeUsd1d: 40_000, exposure: 'multi', count: 90 });
+  const llama = (pool: string, tokens: string[], symbol: string, tvlUsd: number, project = 'orca-dex', poolMeta?: string) => ({ pool, chain: 'Solana', project, ...(poolMeta ? { poolMeta } : {}), symbol, underlyingTokens: tokens, tvlUsd, apyBase: 80, apyReward: 0, apy: 80, apyMean30d: 33, volumeUsd1d: 40_000, exposure: 'multi', count: 90 });
   const yields = [
     llama('lebt', [SOLANA_USDC, SOL], 'USDC-SOL', 90_000),
-    // DefiLlama counted money that is no longer there; the third has a token the DEXes' lists were not read for
+    // DefiLlama counted money that is no longer there, at each of the DEXes; the last one's token nobody vouches for
     llama('leer', [SOL, QUANTUM], 'SOL-QUANTUM', 48_000),
-    llama('offen', [SOL, 'XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W'], 'SOL-SPYx', 48_000),
+    llama('leer-raydium', [SOL, QUANTUM], 'SOL-QUANTUM', 48_000, 'raydium-amm', 'Concentrated - 0.05%'),
+    llama('leer-meteora', [SOL, QUANTUM], 'SOL-QUANTUM', 48_000, 'meteora-dlmm', '0.2% - binStep 20'),
+    llama('leer-fremd', [SOL, '36AZNsJTtKTsE4jU7VPvvKwFX5x7LLAsbvcchoBxNUSD'], 'SOL-TRC20', 289_974, 'raydium-amm', 'Concentrated - 0.01%'),
+    // (on the EVM chains the chain itself says what lies in a pool, once its row is shown)
+    { ...llama('base', ['0x4200000000000000000000000000000000000006', '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'], 'WETH-USDC', 500_000, 'uniswap-v3', '0.05%'), chain: 'Base' },
   ];
   const run = async (packed: unknown) => {
     const { platform, calls } = platformOf((url) => (url.endsWith('/pools.json') ? answer(packed) : answer('', 503)));
@@ -261,7 +278,7 @@ test('listing: the pools on Solana come with their numbers, nobody else is asked
   };
   const { listing, calls, pools } = await run(file(Date.now() - 3_600_000, [orca, onRaydium()]));
   assert.equal(calls.filter((url) => url.includes('dexscreener.com')).length, 0);
-  assert.deepEqual(pools.map(({ id }) => id).sort(), ['lebt', 'offen', `solana:${onRaydium().address}`]);
+  assert.deepEqual(pools.map(({ id }) => id).sort(), ['base', 'lebt', `solana:${onRaydium().address}`]);
   const alive = pools.find(({ id }) => id === 'lebt')!;
   assert.deepEqual([alive.address, alive.fee, alive.volumeUsd1d], [orca.address, 400, 50_000]);
   assert.ok(Math.abs(alive.apyMean30d! - 33 * 0.87) < 1e-9, 'der Verlauf von DefiLlama bleibt, ohne den Anteil, den Orca behält');
@@ -269,10 +286,26 @@ test('listing: the pools on Solana come with their numbers, nobody else is asked
   assert.equal(listing.has('solana', orca.address.toLowerCase()), false);
   // a directory of the program before this one knows Solana by the funds' pools alone: all stay, and DexScreener is asked
   const before = await run(file(Date.now() - 3_600_000, []));
-  assert.deepEqual(before.pools.map(({ id }) => id).sort(), ['lebt', 'leer', 'offen']);
+  assert.deepEqual(before.pools.map(({ id }) => id).sort(), ['base', 'lebt', 'leer', 'leer-fremd', 'leer-meteora', 'leer-raydium']);
   const asked = () => before.calls.some((url) => url.includes('/pairs/solana/') && url.includes(onRaydium().address));
   for (let turn = 0; turn < 50 && !asked(); turn++) await new Promise((resolve) => setTimeout(resolve, 10));
   assert.ok(asked());
+  // … and what one of the day before yesterday did not have may be there by now
+  const old = await run(file(Date.now() - 48 * 3_600_000, [orca, onRaydium()]));
+  assert.deepEqual(old.pools.map(({ id }) => id).filter((id) => id.startsWith('leer')).sort(), ['leer', 'leer-fremd', 'leer-meteora', 'leer-raydium']);
+  // … nor do they come back with the list of the last start of the app, when DefiLlama does not answer this time
+  let [llamaUp, listed] = [true, false];
+  const { platform } = platformOf((url) => (url.endsWith('/pools.json') && listed ? answer(file(Date.now() - 3_600_000, [orca, onRaydium()])) : answer('', 503)));
+  const turning = { ...platform, yieldPools: async () => (llamaUp ? answer(yields) : answer('', 503)) } as unknown as AppPlatform;
+  const started = async () => {
+    const listing = new PoolListing(turning);
+    const finder = new PoolFinder(turning, () => undefined, new RwaMarket(turning, () => undefined, 0, [], undefined, undefined, listing), undefined, undefined, undefined, undefined, 0, listing);
+    await finder.refresh();
+    return finder.state().pools.map(({ id }) => id).sort();
+  };
+  assert.deepEqual(await started(), ['base', 'lebt', 'leer', 'leer-fremd', 'leer-meteora', 'leer-raydium']);
+  [llamaUp, listed] = [false, true];
+  assert.deepEqual(await started(), ['base', `solana:${orca.address}`, `solana:${onRaydium().address}`].sort());
 });
 
 test('listing: an old directory still names the pools, their numbers come from DexScreener', async () => {

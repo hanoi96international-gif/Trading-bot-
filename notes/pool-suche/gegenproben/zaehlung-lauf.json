@@ -1,0 +1,57 @@
+[
+ [
+  "Gelistete nicht gezaehlt",
+  "    this.at(chainId).listed++;",
+  "    this.at(chainId);"
+ ],
+ [
+  "Geld nicht gezaehlt",
+  "    entry.count++;\n    entry.usd += usd;\n",
+  "    entry.count++;\n"
+ ],
+ [
+  "Pools nicht gezaehlt",
+  "    entry.count++;\n",
+  ""
+ ],
+ [
+  "Je Chain nicht nach Anzahl",
+  "sort((a, b) => b.count - a.count) };",
+  "sort((a, b) => a.count - b.count) };"
+ ],
+ [
+  "Ueber alle Chains nur eine gezaehlt",
+  "        entry.count += count;\n",
+  "        entry.count = count;\n"
+ ],
+ [
+  "Ueber alle Chains nicht nach Geld",
+  "return [...all.values()].sort((a, b) => b.usd - a.usd);",
+  "return [...all.values()].sort((a, b) => a.usd - b.usd);"
+ ],
+ [
+  "Nachahmer nicht erkannt",
+  "    if (names.some(([token, symbol]) => isCopy(chainId, token, symbol, listed))) return 'Nachahmer';\n",
+  ""
+ ],
+ [
+  "Nachahmer auch, wenn jemand den Coin fuehrt",
+  "!trustedToken(chainId, token) && !listed.has(`${chainId}:${token}`) && (famous",
+  "!trustedToken(chainId, token) && (famous"
+ ],
+ [
+  "Nachahmer nur von grossen Coins",
+  "(famousName(symbol) || fundNamed(symbol));\n\n/** Why",
+  "famousName(symbol);\n\n/** Why"
+ ],
+ [
+  "Nachahmer nur von Fonds",
+  "(famousName(symbol) || fundNamed(symbol));\n\n/** Why",
+  "fundNamed(symbol) !== undefined;\n\n/** Why"
+ ],
+ [
+  "Bekannte gelten als Nachahmer",
+  "!trustedToken(chainId, token) && !listed.has(`${chainId}:${token}`) && (famous",
+  "!listed.has(`${chainId}:${token}`) && (famous"
+ ]
+]

@@ -2,7 +2,9 @@
 // the rules of scripts/pool-verzeichnis.ts that need neither a node nor a service.
 import { currencyAt } from '../../src/currencies.ts';
 import { famousName, fundAddresses, fundNamed, isDollarAt, trustedToken } from '../../src/fund-tokens.ts';
+import type { Omission } from '../../src/pool-directory.ts';
 import { KNOWN_POOL_USD, LEAST_POOL_USD, type PoolNumbers, fairlyPriced, pricedAs } from '../../src/pool-numbers.ts';
+import type { Refusal } from '../../src/pool-verify.ts';
 import { plainLine } from '../../src/readable.ts';
 import { type Coin, type ScannedPool, knownWorth } from './lesen.ts';
 
@@ -119,7 +121,7 @@ const isCopy = (chainId: string, token: string, symbol: string, listed: Readonly
   !trustedToken(chainId, token) && !listed.has(`${chainId}:${token}`) && (famousName(symbol) || fundNamed(symbol));
 
 /** Why a pool with money is not listed, whatever the chain says of it (undefined: nothing speaks against it). */
-export function unfitBecause({ chainId, tokens, fund, numbers, stayed }: Candidate, { listed, market, now }: Judged): string | undefined {
+export function unfitBecause({ chainId, tokens, fund, numbers, stayed }: Candidate, { listed, market, now }: Judged): Omission | undefined {
   const wanted = tokens && demandsOf(chainId, tokens, listed);
   const names = (tokens ?? []).map((token) => [token, numbers.symbols.get(token) ?? ''] as const);
   if (wanted) {
@@ -192,7 +194,7 @@ export class Tally {
   listed(chainId: string): void {
     this.at(chainId).listed++;
   }
-  out(chainId: string, reason: string, usd: number): void {
+  out(chainId: string, reason: Refusal | Omission, usd: number): void {
     const { out } = this.at(chainId);
     const entry = out.get(reason) ?? out.set(reason, { count: 0, usd: 0 }).get(reason)!;
     entry.count++;

@@ -1174,6 +1174,13 @@ let pagesLive = false;
 /** The app's own directory of pools is on GitHub (before: 404, as until its program ran for the first time), and DexScreener answers a search. */
 let directoryLive = false;
 const NEW_STOCK = `0x${'7e'.repeat(20)}`;
+/** What the program that makes it counted on some of the chains on 31.12.2026, with a reason no app knows yet. */
+const DIRECTORY_COUNTS = [
+  { chainId: '8453', listed: 1_391, out: [{ reason: 'unbekannter Token', count: 1_450, tvlUsd: 2_917_152_800 }, { reason: 'Hook redet mit', count: 163, tvlUsd: 9_758_319 }, { reason: 'Gebühr zu hoch', count: 66, tvlUsd: 275_794 }, { reason: 'Geld nur in unbekannten Token', count: 21, tvlUsd: 5_365_396_435 }] },
+  { chainId: '4663', listed: 1_086, out: [{ reason: 'unbekannter Token', count: 7_200, tvlUsd: 36_866_373 }, { reason: 'Hook zu teuer', count: 528, tvlUsd: 11_190_773 }] },
+  { chainId: 'solana', listed: 1_752, out: [{ reason: 'unbekannter Token', count: 879, tvlUsd: 7_126_994 }, { reason: 'Nachahmer', count: 60, tvlUsd: 560_334 }, { reason: 'keine Range', count: 31, tvlUsd: 220_667 }, { reason: 'Token mit Abzug', count: 31, tvlUsd: 2_853_980 }, { reason: 'Gebühr zu hoch', count: 30, tvlUsd: 713_108 }, { reason: 'ohne Namen', count: 3, tvlUsd: 2_006_952 }, { reason: 'etwas ganz Neues', count: 2, tvlUsd: 9_000 }] },
+  { chainId: '5000', listed: 12, out: [] },
+];
 /** A wallet other than the test's own was made in the app. */
 let walletMade = false;
 /** Orca, Raydium and Meteora name the pools of SPYx, and one of each by its address (before: only Orca's of GLDx). */
@@ -1589,7 +1596,7 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
     const model = listed.pools.find((pool) => pool.chainId === '57073' && pool.dex !== 'uniswap-v4')!;
     const pool = { ...model, address: `0x${'ed'.repeat(20)}`, tokens: [model.tokens[0], NEW_STOCK] as [string, string], symbols: [model.symbols[0], 'ZZZTx'] as [string, string], tvlUsd: 90_000 };
     const token = { chainId: '57073', address: NEW_STOCK, symbol: 'ZZZTx', name: 'Neue Testfirma', issuer: 'xstocks', fund: false, liquidityUsd: 90_000 };
-    return { status: 200, body: JSON.stringify(packDirectory({ ...listed, pools: [...listed.pools, pool], tokens: [token], at: Date.now() - 3_600_000 })) };
+    return { status: 200, body: JSON.stringify(packDirectory({ ...listed, pools: [...listed.pools, pool], tokens: [token], counts: DIRECTORY_COUNTS, at: Date.now() - 3_600_000 })) };
   }
   if (directoryLive && url.startsWith('https://api.dexscreener.com/')) {
     // real answers of 27.12.2026: a pasted Uniswap V4 pool, a V2 pool, an address nobody knows; the pools of wSPYx on Ink
@@ -2827,6 +2834,8 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
     });
     assert.ok(swiped > 0, `die Gruppen lassen sich seitlich schieben (${swiped} px)`);
     await finder.locator('details.finder-help summary').click();
+    const help = (await finder.locator('details.finder-help').innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    assert.ok(['Up', 'Fluxion', 'Project X', 'CommunityV3', 'Alandale', 'Orca, Raydium, Meteora'].every((dex) => help.includes(dex)), 'die Hilfe nennt jeden DEX des Bots');
     await mark();
     await page.waitForTimeout(800);
     await redraw();
@@ -6270,6 +6279,26 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
     assert.ok(why.length >= 3 && why.includes('V2: keine Range') && why.every((text) => text.trim().length > 5), why.join(' | '));
     await scrollTo(others);
     await shot('13s-pools-nicht-verwaltbar');
+    // what was found on each chain, how much of it is listed, and why the rest is not
+    const seen = finder.locator('details.finder-found');
+    assert.equal(await seen.locator('.found-chains').count(), 0, 'erst beim Öffnen gebaut');
+    await seen.locator(':scope > summary').click();
+    const plain = async (part: import('playwright').Locator) => (await part.innerText()).replace(/[\u00a0\u202f]/g, ' ').replace(/\s+/g, ' ').trim();
+    await until('Zählung je Chain', async () => (await seen.locator('.found-chains > li').count()) === DIRECTORY_COUNTS.length + 1);
+    assert.match(await plain(seen.locator('p').first()), /Es fand 14\.705 Pools ab 1\.000 \$ auf den DEXen, die der Bot verwaltet: 4\.241 stehen in der Liste, 10\.464 nicht\./);
+    assert.deepEqual(await seen.locator('.found-chains strong').allInnerTexts(), ['Solana', 'Base', 'Robinhood Chain', 'Mantle'], 'die meisten Pools zuerst');
+    const solanaCounts = seen.locator('[data-key="gefunden-solana"]');
+    await solanaCounts.locator('summary').click();
+    assert.match(await plain(solanaCounts), /^Solana 1\.752 1\.036 879 unbekannter Token 60 Nachahmer .* 2 etwas ganz Neues$/, 'einen Grund, den diese App noch nicht kennt, sagt das Verzeichnis selbst');
+    // (it stays open while the page is drawn anew)
+    await earns.nth(1).click();
+    await earns.nth(0).click();
+    assert.equal(await solanaCounts.locator('.found-why').isVisible(), true);
+    await seen.locator('.found-reasons > summary').click();
+    assert.match(await plain(seen.locator('.found-reasons')), /Nachahmer Einer seiner Token heißt nur so wie ein bekannter Coin/);
+    await scrollTo(seen);
+    await shot('13s2-pools-gefunden');
+    await seen.locator(':scope > summary').click();
     // a pool nobody listed yet: its address is pasted, DexScreener names it, the chain confirms it
     const [v2] = (JSON.parse(readFileSync(join(ROOT, 'test', 'fixtures', 'dexscreener-lookup.json'), 'utf8')) as { v2Pool: { pairs: { pairAddress: string }[] } }).v2Pool.pairs;
     V2_PAIRS.set(`4663:${v2!.pairAddress.toLowerCase()}`, { reserve0: weth('6.6516'), reserve1: usdc('4930.3187') });

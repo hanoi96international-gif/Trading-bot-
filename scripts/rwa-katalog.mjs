@@ -2,7 +2,8 @@
 // on the chains of the app, with their contract addresses and a snapshot of their liquidity on DEXes. Sources:
 // CoinGecko's categories and its whole list of coins (with the addresses of each coin on every chain: the categories
 // miss many funds of the issuers), Robinhood's token factory on Robinhood Chain and Coinbase's contract on Base (their
-// funds CoinGecko does not list yet; scripts/robinhood-tokens.mjs, scripts/coinbase-tokens.mjs),
+// funds CoinGecko does not list yet; scripts/robinhood-tokens.mjs, scripts/coinbase-tokens.mjs), the directory of pools
+// (the funds of every issuer it has learned, proven at the issuers' contracts; scripts/gelernte-token.ts),
 // DexScreener (price, liquidity and volume of the tokens on DEXes, every pool of each token, the liquidity on Solana;
 // scripts/dexscreener.mjs), the pools' own contracts (which of them the bot can manage, scripts/rwa-pools.ts) and the
 // index tokens' own contracts (what their basket holds: Reserve's folios, Index Coop's sets), read over public RPCs, and
@@ -28,6 +29,7 @@ import { RWA_POOLS as LAST_POOLS, RWA_TOKENS as LAST_TOKENS } from '../src/rwa-d
 import { SOLANA_STOCKS } from '../src/solana-list-data.ts';
 import { coinbaseTokens } from './coinbase-tokens.mjs';
 import { dexscreenerTokens } from './dexscreener.mjs';
+import { directoryTokens, fundsForCatalog } from './gelernte-token.ts';
 import { jupiterAssets } from './jupiter.mjs';
 import { robinhoodTokens } from './robinhood-tokens.mjs';
 import { FUND, PHYSICAL, isCompany, issuerOfCoin, leverageOf } from './rwa-namen.mjs';
@@ -541,17 +543,32 @@ const handBaskets = new Map();
   const before = [...(ONLY_NEW ? LAST_TOKENS : []), ...entries];
   const known = new Set(before.flatMap((entry) => entry.chains.map((row) => `${row.chainId}:${row.address}`)));
   const ids = new Set(before.map((entry) => entry.id ?? entry.coin.id));
-  for (const { id, symbol, name, issuer, chains: contracts, solana, solanaIcon, group, basket } of HAND_TOKENS.filter((token) => token.kind !== 'stock')) {
+  for (const { id, symbol, name, issuer, provider: by, chains: contracts, solana, solanaIcon, group, basket } of HAND_TOKENS.filter((token) => token.kind !== 'stock')) {
     const chains = Object.entries(contracts).map(([chainId, address]) => ({ ...Object.values(CHAINS).find((chain) => chain.chainId === chainId), address }));
     if (ids.has(id) || chains.some((row) => known.has(`${row.chainId}:${row.address}`))) continue;
     // the symbol as the contract says it ("deHYB")
     const coin = { id, symbol, name, exact: true, ...(solana ? { solana } : {}), ...(solanaIcon ? { solanaIcon } : {}) };
     // a basket follows no fund ("MAG7", "GTA6" are no tickers)
     const ticker = basket ? undefined : tickerOf(coin, issuer);
-    const provider = basket ? undefined : providerOf(coin, ticker, issuer);
+    const provider = by ?? (basket ? undefined : providerOf(coin, ticker, issuer));
     entries.push({ coin, issuer, kind: group ?? kindOf(coin, ticker), ticker, name, provider, ucits: false, leverage: basket ? undefined : leverageOf(name, ticker), fromChain: true, chains });
     if (basket) handBaskets.set(id, { basket, basketAt: HAND_BASKETS_AT });
   }
+}
+
+// ------------------------------------------------------------------ what the directory of pools has learned since
+
+{
+  const rows = [...entries].map((entry) => ({ entry, symbol: entry.coin.symbol, issuer: entry.issuer, ticker: entry.ticker, chains: entry.chains.map(({ chainId, address }) => ({ chainId, address, liquidityUsd: 0 })) }));
+  const { joined, fresh } = fundsForCatalog(await directoryTokens(), [...rows, ...LAST_TOKENS]);
+  // (the catalog's own rows are written from: they get the chain, and its liquidity is read below like that of the others)
+  for (const { fund, chain } of joined) (fund.entry?.chains ?? fund.chains).push(fund.entry ? { ...Object.values(CHAINS).find(({ chainId }) => chainId === chain.chainId), address: chain.address, symbol: chain.symbol } : chain);
+  for (const { chainId, address, symbol, name, issuer, leverage } of fresh) {
+    const coin = { id: `${issuer}-${symbol.toLowerCase()}`, symbol, name, exact: true };
+    const ticker = tickerOf(coin, issuer);
+    entries.push({ coin, issuer, kind: kindOf(coin, ticker), ticker, name, provider: providerOf(coin, ticker, issuer), ucits: false, leverage: leverage ?? leverageOf(name, ticker), fromChain: true, chains: [{ ...Object.values(CHAINS).find((chain) => chain.chainId === chainId), address }] });
+  }
+  console.log(`Pool-Verzeichnis: ${joined.length} Fonds auf einer Chain mehr, ${fresh.length} neu${[...joined.map(({ chain, fund }) => ` ${chain.symbol ?? fund.symbol} (${chain.chainId})`), ...fresh.map(({ symbol, chainId }) => ` ${symbol} (${chainId})`)].join()}`);
 }
 
 // ------------------------------------------------------------------ Solana: funds and metals only Jupiter lists

@@ -1,0 +1,17 @@
+[
+ [
+  "Gruende des Programms ohne Worte",
+  " ?? (OMISSION_TEXT as Record<string, [string, string]>)[reason]",
+  ""
+ ],
+ [
+  "Gruende des Bots ohne Worte",
+  "(REFUSAL_TEXT as Record<string, [string, string]>)[reason] ?? ",
+  ""
+ ],
+ [
+  "Unbekannter Grund stumm",
+  "?? [reason, reason]",
+  "?? ['', '']"
+ ]
+]

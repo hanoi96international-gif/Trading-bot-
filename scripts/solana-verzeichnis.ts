@@ -7,8 +7,9 @@
 import { meteoraListUrl, mintInfoOf, parseMeteoraPools, parseOrcaPools, parseRaydiumPools, type SolanaPoolOffer } from '../src/app/solana-positions.ts';
 import { currencyAt } from '../src/currencies.ts';
 import { famousName, fundNamed } from '../src/fund-tokens.ts';
-import type { OtherPool, SolanaDirectoryPool } from '../src/pool-directory.ts';
+import type { Omission, OtherPool, SolanaDirectoryPool } from '../src/pool-directory.ts';
 import { KNOWN_POOL_USD, LEAST_POOL_USD, venueName } from '../src/pool-numbers.ts';
+import type { Refusal } from '../src/pool-verify.ts';
 import { DEXSCREENER_API } from '../src/pool-sources.ts';
 import { MAX_FEE, MAX_TRANSFER_FEE_BPS } from '../src/pools.ts';
 import { RWA_SOLANA, rwaTokenOnSolana } from '../src/rwa.ts';
@@ -50,7 +51,7 @@ export interface SolanaToken {
 export type SolanaVerdict =
   | { pool: SolanaDirectoryPool; tvlUsd: number; fund: boolean; out?: undefined }
   /** `other`: what the app says of it, for a pool of a fund, a stock, a metal or a currency. */
-  | { pool?: undefined; tvlUsd: number; out: string; other?: OtherPool };
+  | { pool?: undefined; tvlUsd: number; out: Refusal | Omission; other?: OtherPool };
 
 /** People must trade this part of what a pool with an unknown token has to have traded (demandsOf): programs buy the rest. */
 const BY_PEOPLE = 0.1;
@@ -243,7 +244,7 @@ export interface SolanaReading {
   funds: Set<string>;
   others: OtherPool[];
   /** Every pool that stays out, with the reason. */
-  out: { address: string; reason: string; tvlUsd: number }[];
+  out: { address: string; reason: Refusal | Omission; tvlUsd: number }[];
 }
 
 export interface SolanaAsk {

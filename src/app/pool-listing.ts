@@ -3,6 +3,7 @@
 // traded in it in the last 24 hours. The pool finder takes its pools and its numbers (pool-finder.ts). Not kept between
 // starts: it is read again in a second. Without it the app reads the pools it was made with one by one (rwa-market.ts).
 import {
+  type ChainCount,
   type DirectoryPool,
   type PoolDirectory,
   type SolanaDirectoryPool,
@@ -41,7 +42,6 @@ export class PoolListing {
   private byAddress = new Map<string, DirectoryPool>();
   private onSolana = new Map<string, SolanaDirectoryPool>();
   /** The tokens of those: ones somebody vouches for. */
-  private solanaMints: ReadonlySet<string> = new Set();
   private finderEntries: FinderPool[] = [];
   private otherEntries: UnmanagedPool[] = [];
   private readAt?: number;
@@ -94,6 +94,11 @@ export class PoolListing {
     return this.fresh() ? this.finderEntries : [];
   }
 
+  /** What was found on each chain, and why some of it is not in the list. */
+  counts(): readonly ChainCount[] {
+    return this.directory?.counts ?? [];
+  }
+
   /** Pools of the funds, stocks and metals the bot cannot manage, with the reason. */
   others(): readonly UnmanagedPool[] {
     return this.fresh() ? this.otherEntries : [];
@@ -111,12 +116,14 @@ export class PoolListing {
   }
 
   /**
-   * A pool of Orca or Raydium that DefiLlama still lists though there is hardly any money in it: the DEXes' own lists,
-   * read to the end for the directory, do not have it, and its tokens are ones they would have it for. (On 31.12.2026
-   * DefiLlama counted 48,002 $ in a pool of JLP and WETH that held 42 $.)
+   * A pool on Solana that DefiLlama lists and the directory does not, which read the DEXes' own lists to the end: nothing
+   * lies in it any more, the bot cannot manage it, or it is one of a token nobody vouches for (the token's address in the
+   * search brings those that are left, with the warning). On 31.12.2026 these were 845 of DefiLlama's 2,080. The DEXes did
+   * not have 418 of them any more, most of a "TRC20" or a "MONERO" whose maker had taken the money out; in the others lay
+   * tokens nobody trades, or ones their makers trade with themselves ("TRC20/USDC, 53 %").
    */
   gone(pool: FinderPool): boolean {
-    return (pool.solana === 'orca' || pool.solana === 'raydium') && !pool.address && this.freshOnSolana() && pool.tokens !== undefined && pool.tokens.every((mint) => this.solanaMints.has(mint));
+    return pool.solana !== undefined && !pool.address && this.freshOnSolana();
   }
 
   /**
@@ -167,7 +174,6 @@ export class PoolListing {
     if (learnTokens(directory.tokens)) this.platform.storage.set(TOKENS_KEY, JSON.stringify(packTokens(directory.tokens)));
     this.byAddress = new Map(directory.pools.map((pool) => [`${pool.chainId}:${pool.address}`, pool]));
     this.onSolana = new Map(directory.onSolana.map((pool) => [pool.address, pool]));
-    this.solanaMints = new Set(directory.onSolana.flatMap((pool) => pool.tokens));
     this.finderEntries = [...directory.pools.map(directoryEntry), ...directory.onSolana.map(solanaDirectoryEntry)].filter((entry): entry is FinderPool => entry !== undefined);
     this.otherEntries = directory.others.map(otherEntry).filter((entry): entry is UnmanagedPool => entry !== undefined);
     listV4Keys(directory.pools.flatMap((pool) => (pool.key ? [[pool.address, { tokens: pool.tokens, ...pool.key }] as const] : [])));
