@@ -315,10 +315,11 @@ import {
   signedWeight,
 } from '../trading/portfolio.ts';
 import type { BridgeInput, BridgePlan } from './bridge.ts';
+import { isSilence, refusal, shortError, silence } from './chain-error.ts';
 import { type BridgeQuote, type BridgeRequest, type BridgeStatus, isNativeToken } from './relay.ts';
 import { type HookFee, pipsText } from '../uniswap-v4.ts';
 import { type VaultInfo, type VaultTrader, costEarnedIn, roundTrip, sharesIn, vaultCostText } from './vault-trader.ts';
-import { type WalletHome, formatAmount, shortError } from './wallet-home.ts';
+import { type WalletHome, formatAmount } from './wallet-home.ts';
 import type { WalletHistory } from './wallet-history.ts';
 
 type Requester = (request: ApiRequest, timeoutMs: number) => Promise<HttpResponse>;
@@ -763,6 +764,8 @@ export class BotRunner {
   /** Bots the last pass did not reach within its time (they go first in the next one). */
   private leftOut = new Set<string>();
   private readonly states = new Map<string, BotState>();
+  /** Who kept silent as a price was missing last ("chain:address", noPrice). */
+  private readonly unpriced = new Map<string, unknown>();
   /** The portfolio traders' free money in the wallet (`workOutReserve`), until the next pass or transaction. */
   private reserve?: Promise<Map<string, BotReserve>>;
   /** The last one worked out, for the cards and the wallet (they draw without waiting). */
@@ -1111,8 +1114,9 @@ export class BotRunner {
       try {
         await this.step(bot, state, Date.now(), { mode: 'auto', force: true, confirmed: true, ...(park ? { park } : {}), progress });
       } catch (error) {
-        if (!(error instanceof BotSkip)) this.failed(bot, state, error, Date.now());
-        throw error instanceof BotSkip ? new BotError(error.message) : error;
+        if (error instanceof BotSkip) throw new BotError(error.message);
+        await this.wentWrong(bot, state, error, Date.now());
+        throw error;
       }
       state.failures = 0;
       state.lastError = undefined;
@@ -1152,7 +1156,7 @@ export class BotRunner {
           await this.stepPortfolioPerps(bot, state, Date.now(), { mode: 'auto', force: true, confirmed: true, progress });
         } catch (error) {
           if (error instanceof BotSkip) break;
-          this.failed(bot, state, error, Date.now());
+          await this.wentWrong(bot, state, error, Date.now());
           throw error;
         }
       }
@@ -1264,11 +1268,7 @@ export class BotRunner {
         state.note = error.message;
         this.tellOnce(bot, state, error.message, now);
         this.online(bot, state);
-      } else if (await this.noConnection(bot, error)) this.offline(bot, state, error, now);
-      else {
-        this.online(bot, state);
-        this.failed(bot, state, error, now);
-      }
+      } else await this.wentWrong(bot, state, error, now);
     }
     this.saveState(bot.id, state);
   }
@@ -1335,7 +1335,7 @@ export class BotRunner {
       state.lastPrice = priceOut;
     }
     if (bot.maxPriceUsd > 0) {
-      if (priceOut === undefined) throw new BotError(`Kein Kurs für ${outMeta.symbol}: die Kaufgrenze lässt sich nicht prüfen.`);
+      if (priceOut === undefined) throw await this.noPrice(chainId, bot.tokenOut, `Kein Kurs für ${outMeta.symbol}: die Kaufgrenze lässt sich nicht prüfen.`);
       if (priceOut > bot.maxPriceUsd) {
         advance();
         state.note = `${outMeta.symbol} kostet ${priceUsdText(priceOut)}, mehr als die Kaufgrenze ${priceUsdText(bot.maxPriceUsd)}: Kauf ausgelassen, nächster am ${exactWhenText(state.nextAt!)}.`;
@@ -1591,7 +1591,10 @@ export class BotRunner {
         const meta = await this.meta(chainId, part.token);
         const priceOut = await this.usd(chainId, part.token);
         // without both prices nobody can tell what the buy loses
-        if (!confirmed && (priceOut === undefined || priceIn === undefined)) throw new BotError(`Kein Kurs für ${priceOut === undefined ? meta.symbol : inMeta.symbol}: Automatisch kauft der Sparplan nur, wenn er prüfen kann, was der Kauf kostet.`);
+        if (!confirmed && (priceOut === undefined || priceIn === undefined)) {
+          const [token, { symbol }] = priceOut === undefined ? [part.token, meta] : [bot.tokenIn, inMeta];
+          throw await this.noPrice(chainId, token, `Kein Kurs für ${symbol}: Automatisch kauft der Sparplan nur, wenn er prüfen kann, was der Kauf kostet.`);
+        }
         const usd = priceIn !== undefined ? shownAmount(amount, inMeta) * priceIn : part.usd;
         const plan = await this.patient(() => this.botSwap(chainId, inMeta, meta, amount, bot.slippagePercent, priceIn, priceOut, BOT_KIND_NAMES.dca));
         const gotUsd = priceOut !== undefined ? shownAmount(plan.quoteOut, meta) * priceOut : undefined;
@@ -1916,7 +1919,7 @@ export class BotRunner {
     if (price === undefined) {
       // Jupiter prices every token that trades: none is an answer that never came
       if (chainId === SOLANA_RELAY_ID) throw new BotNoAnswer(`Kein Kurs für ${meta.symbol} auf Solana.`);
-      throw new BotError(`Kein Kurs für ${meta.symbol} auf ${chainLabel(chainId)}.`);
+      throw await this.noPrice(chainId, bot.token, `Kein Kurs für ${meta.symbol} auf ${chainLabel(chainId)}.`);
     }
     if (ctx.park) return this.parkWaiting(bot, state, now, ctx);
     state.lastPrice = price;
@@ -2085,7 +2088,7 @@ export class BotRunner {
       }
       ({ check, why } = loss);
     } else {
-      if (price === undefined) throw new BotError(`Kein Kurs für ${symbol} auf ${chainLabel(bot.chainId)}.`);
+      if (price === undefined) throw await this.noPrice(bot.chainId, bot.token, `Kein Kurs für ${symbol} auf ${chainLabel(bot.chainId)}.`);
       state.lastPrice = price;
       samplePrice(state, price, now);
       check = checkGuard(bot, state, price, now);
@@ -2574,7 +2577,7 @@ export class BotRunner {
       const pool = await solana.findPool(better.solana, mintA, mintB, hint);
       look = await solana.lookAtMove(bot.slotId, { dex: better.solana, pool });
     } catch (error) {
-      if (!(error instanceof SolanaPositionError)) throw new BotNoAnswer(`Solana antwortet gerade nicht (${errorText(error)}).`);
+      if (!(error instanceof SolanaPositionError) || isSilence(error)) throw new BotNoAnswer(error instanceof SolanaPositionError ? error.message : `Solana antwortet gerade nicht (${errorText(error)}).`);
       // the pool does not take this position: looked at again with the next check
       return skip(`${compare}. Umziehen geht dort nicht: ${error.message}`);
     }
@@ -2642,7 +2645,7 @@ export class BotRunner {
     try {
       return await read();
     } catch (error) {
-      throw error instanceof SolanaPositionError ? new BotError(error.message) : new BotNoAnswer(`Solana antwortet gerade nicht (${errorText(error)}).`);
+      throw error instanceof SolanaPositionError ? new BotError(error.message, silence(error)) : new BotNoAnswer(`Solana antwortet gerade nicht (${errorText(error)}).`);
     }
   }
 
@@ -2712,7 +2715,7 @@ export class BotRunner {
           slippagePercent: bot.slippagePercent,
         });
       } catch (error) {
-        return `Relay findet gerade keinen Weg für ${from.symbol} nach ${where} (${errorText(error)}).`;
+        return isSilence(error) ? `Ob Relay ${from.symbol} nach ${where} bringt, ist gerade offen (${errorText(error)}).` : `Relay findet gerade keinen Weg für ${from.symbol} nach ${where} (${errorText(error)}).`;
       }
       const fee = quote.usdIn !== undefined && quote.usdOut !== undefined ? Math.max(0, quote.usdIn - quote.usdOut) : value * CROSS_BRIDGE_SHARE;
       bridgeUsd += fee;
@@ -2944,7 +2947,7 @@ export class BotRunner {
             slippagePercent: bot.slippagePercent,
           });
         } catch (error) {
-          throw new BotError(`Bridge nach ${where}: ${errorText(error)}`);
+          throw new BotError(`Bridge nach ${where}: ${errorText(error)}`, silence(error));
         }
         const before = await this.balance(toChain, item.to.address);
         const asCoin = plan.quote?.refund !== undefined && plan.quote.refund.chainId === fromChain && isNativeToken(plan.quote.refund) && item.from.address !== NATIVE;
@@ -3048,7 +3051,7 @@ export class BotRunner {
         } catch (error) {
           const text = errorText(error);
           const open = /Keine Bestätigung/.test(text);
-          throw new BotError(`Anlegen in ${target.name} ${open ? `noch ohne Ergebnis (${text}). Der Bot sieht nach, ob die Position trotzdem da ist.` : `hat nicht geklappt (${text}). Die Token liegen im Wallet; der Bot versucht es wieder.`}`);
+          throw new BotError(`Anlegen in ${target.name} ${open ? `noch ohne Ergebnis (${text}). Der Bot sieht nach, ob die Position trotzdem da ist.` : `hat nicht geklappt (${text}). Die Token liegen im Wallet; der Bot versucht es wieder.`}`, silence(error));
         }
         // from here on nothing may throw: the position exists, a second try would open another one
         const id = positionLabel(result.tokenId);
@@ -3279,7 +3282,7 @@ export class BotRunner {
     state.nextAt = now + YIELD_CHECK_MS;
     const meta = await this.meta(chainId, bot.token);
     const price = await this.usd(chainId, bot.token);
-    if (price === undefined) throw new BotError(`Kein Kurs für ${meta.symbol} auf ${chainLabel(chainId)}.`);
+    if (price === undefined) throw await this.noPrice(chainId, bot.token, `Kein Kurs für ${meta.symbol} auf ${chainLabel(chainId)}.`);
     const skip = (state.skip ??= {});
     for (const [id, until] of Object.entries(skip)) if (until <= now) delete skip[id];
     // what lies idle in the wallet, and in the vault the bot parks in
@@ -3308,7 +3311,7 @@ export class BotRunner {
       const current = this.vaultChoices(bot, state).find((choice) => choice.id === state.vault!.id);
       if (current) state.vault.apy = round2(current.apy);
     }
-    const moveGasUsd = (await this.gasUsd(chainId, MOVE_GAS)) ?? 0;
+    const moveGasUsd = (await this.gasToWeigh(chainId, MOVE_GAS)) ?? 0;
     for (let attempt = 0; attempt < 3; attempt++) {
       const choices = this.vaultChoices(bot, state);
       const step = yieldStep({ bot, state, choices, idleUsd, parkedUsd, moveGasUsd, now });
@@ -3321,6 +3324,8 @@ export class BotRunner {
       try {
         info = await this.vaultInfo(chainId, target.vault, meta.address!);
       } catch (error) {
+        // (nobody answered: the vault is no worse for it, the bot looks again in a few minutes)
+        if (isSilence(error)) throw error;
         skip[target.id] = now + YIELD_SKIP_MS;
         this.log(bot, 'info', `${target.name} (${target.protocol}) übersprungen: ${shortError(error)}`);
         continue;
@@ -3440,7 +3445,8 @@ export class BotRunner {
     }
     if (!lend) throw new BotSkip(`Jupiter Lend nimmt ${meta.symbol} gerade nicht.`);
     const price = await this.usd(bot.chainId, bot.token);
-    if (price === undefined) throw new BotSkip(`Kein Kurs für ${meta.symbol} auf Solana.`);
+    // (Jupiter prices every token that trades: none is an answer that never came)
+    if (price === undefined) throw new BotNoAnswer(`Kein Kurs für ${meta.symbol} auf Solana.`);
     const share = await this.meta(bot.chainId, lend.mint);
     const shareUsd = lend.sharePrice * price;
     if (state.vault) {
@@ -3680,7 +3686,7 @@ export class BotRunner {
             this.log(bot, 'warnung', `${chainLabel(chainId)}: ${passed.refused.map((reward) => reward.symbol).join(', ')} lässt sich gerade nicht abholen, die übrigen Rewards schon.`);
           }
         } catch (error) {
-          throw new BotError(`Merkl nimmt das Abholen nicht an: ${shortError(error)}`);
+          throw new BotError(...refusal('Merkl nimmt das Abholen nicht an', 'ob Merkl es annimmt', error));
         }
         if (usd < bot.minUsd) {
           notes.push(`${chainLabel(chainId)}: ${dollarText(usd)} abholbar, holt ab ${dollarText(bot.minUsd)}`);
@@ -3819,7 +3825,9 @@ export class BotRunner {
       try {
         plan = await this.planSwap(chainId, meta, target, amount, bot.slippagePercent, price, await this.usd(chainId, target.token));
       } catch (error) {
-        if (reward.tries >= MAX_SWAP_TRIES) drop(`${reward.symbol} lässt sich nicht tauschen (${shortError(error)}): bleibt im Wallet.`);
+        // (nobody answered: that was no try)
+        if (isSilence(error)) reward.tries--;
+        else if (reward.tries >= MAX_SWAP_TRIES) drop(`${reward.symbol} lässt sich nicht tauschen (${shortError(error)}): bleibt im Wallet.`);
         throw error;
       }
       let result: Awaited<ReturnType<BotRunner['swap']>>;
@@ -3836,7 +3844,8 @@ export class BotRunner {
         if (!/Keine Bestätigung/.test(errorText(error)) && !(error instanceof HalfwayError)) delete reward.sent;
         // a swap that keeps failing (reverts, no route at the moment of sending) leaves the reward in the wallet after
         // a few tries, like one without a route (else the bot fails on it until it switches off)
-        if (reward.tries >= MAX_SWAP_TRIES && !reward.sent) drop(`${reward.symbol} lässt sich nicht tauschen (${shortError(error)}): bleibt im Wallet.`);
+        if (isSilence(error)) reward.tries--;
+        else if (reward.tries >= MAX_SWAP_TRIES && !reward.sent) drop(`${reward.symbol} lässt sich nicht tauschen (${shortError(error)}): bleibt im Wallet.`);
         throw error;
       }
       const usdValue = price !== undefined ? toNumber(plan.amountIn, reward.decimals) * price : undefined;
@@ -6134,7 +6143,7 @@ export class BotRunner {
     try {
       plan = await bridge.prepare({ from, to, amount: formatUnits(amount, source.stable.decimals), slippagePercent: bot.slippagePercent });
     } catch (error) {
-      throw new BotError(`Bridge nach ${where}: ${errorText(error)}`);
+      throw new BotError(`Bridge nach ${where}: ${errorText(error)}`, silence(error));
     }
     const fromChain = source.chainId;
     await this.act(bot, state, ctx, {
@@ -6312,13 +6321,18 @@ export class BotRunner {
       );
     }
     const { chainId, stable, vault, usd } = option;
-    const gas = (await this.gasUsd(chainId, MOVE_GAS)) ?? 0;
     const month = (usd * vault.counted) / 100 / 12;
-    if (month < 3 * gas) return later(`${dollarText(month)} Zinsen im Monat lohnen das Gas (${dollarText(gas)} rein und raus) nicht.`);
     let info: VaultInfo;
     try {
+      const gas = (await this.gasToWeigh(chainId, MOVE_GAS)) ?? 0;
+      if (month < 3 * gas) return later(`${dollarText(month)} Zinsen im Monat lohnen das Gas (${dollarText(gas)} rein und raus) nicht.`);
       info = await this.vaultInfo(chainId, vault, stable.address!);
     } catch (error) {
+      // (nobody answered: the vault is no worse for it, the next look asks again)
+      if (isSilence(error)) {
+        book.parkNote = { at: now, text: `Gerade nicht prüfbar, ob ${vault.name} (${vault.protocol}) das freie Geld nimmt (${errorText(error)}). Der Bot fragt beim nächsten Blick wieder.` };
+        return false;
+      }
       (state.skip ??= {})[vault.id] = now + YIELD_SKIP_MS;
       this.log(bot, 'info', `${vault.name} (${vault.protocol}) übersprungen: ${shortError(error)}`);
       return false;
@@ -6511,11 +6525,16 @@ export class BotRunner {
     return chainId === SOLANA_RELAY_ID ? SOLANA_PARK_GAS_USD : this.gasUsd(chainId, MOVE_GAS);
   }
 
+  /** The same to decide with: a silent chain throws, it is not free. */
+  private async parkGasToWeigh(chainId: string): Promise<number> {
+    return chainId === SOLANA_RELAY_ID ? SOLANA_PARK_GAS_USD : ((await this.gasToWeigh(chainId, MOVE_GAS)) ?? 0);
+  }
+
   /** What the waiting money would bring and cost, for the form: worked out before anything is sent. Throws with a sentence where there is no vault. */
   async parkPreview(question: { id: string; chainId: string; token: BotToken; amount?: string; buyAmount?: string; everyHours?: number }): Promise<ParkPreview> {
     const { id, chainId, token } = question;
     const [meta, price] = await Promise.all([this.meta(chainId, token), this.usd(chainId, token)]);
-    if (price === undefined) throw new BotError(`Kein Kurs für ${meta.symbol}.`);
+    if (price === undefined) throw await this.noPrice(chainId, token, `Kein Kurs für ${meta.symbol}.`);
     if (!meta.address) throw new BotError(`${meta.symbol} selbst nimmt kein Vault an.`);
     const whole = question.amount ? Number(storedAmount(question.amount)) || 0 : undefined;
     const free = await this.spendable(chainId, meta);
@@ -6525,7 +6544,7 @@ export class BotRunner {
     const amount = Math.min(whole ?? loose, loose, room);
     const place = await this.parkPlace(chainId, meta);
     if (typeof place === 'string') throw new BotError(place);
-    const gasUsd = (await this.parkGasUsd(chainId)) ?? 0;
+    const gasUsd = await this.parkGasToWeigh(chainId);
     const buyUsd = question.buyAmount ? (Number(storedAmount(question.buyAmount)) || 0) * price : undefined;
     return { ...place, symbol: meta.symbol, amount, loose, forecast: parkForecast({ usd: amount * price, apy: place.apy, gasUsd, ...(buyUsd ? { buyUsd, everyHours: question.everyHours } : {}) }) };
   }
@@ -6551,7 +6570,7 @@ export class BotRunner {
         why = this.tooDear(info, vault.counted);
         if (!why) return { name: vault.name, protocol: vault.protocol, apy: vault.counted, tvlUsd: vault.tvlUsd, vault, info };
       } catch (error) {
-        if (isNoAnswer(error)) throw error;
+        if (isSilence(error)) throw error;
         why = shortError(error);
       }
       (skipped.skip ??= {})[vault.id] = now + YIELD_SKIP_MS;
@@ -6635,7 +6654,7 @@ export class BotRunner {
     const { chainId } = bot;
     const meta = await this.meta(chainId, payToken(bot));
     const price = await this.usd(chainId, meta.token);
-    if (price === undefined) throw new BotError(`Kein Kurs für ${meta.symbol}.`);
+    if (price === undefined) throw await this.noPrice(chainId, meta.token, `Kein Kurs für ${meta.symbol}.`);
     const loose = await this.spendable(chainId, meta);
     const parked = await this.parkedNow(bot, state, now);
     const first = state.parkLoose === undefined || ctx.force;
@@ -6667,7 +6686,7 @@ export class BotRunner {
       if (!parked) this.log(bot, 'info', `Geld wartet im Wallet: ${place}`);
       return;
     }
-    const gasUsd = (await this.parkGasUsd(chainId)) ?? 0;
+    const gasUsd = await this.parkGasToWeigh(chainId);
     const plan = (usd: number, apy: number) => parkForecast({ usd, apy, gasUsd, ...(bot.kind === 'dca' ? { buyUsd: shownAmount(buy!, meta) * price, everyHours: bot.everyHours } : {}) });
     if (parked && place.vault && place.vault.id !== state.vault!.id) {
       const current = this.hooks.finder().vaults.find((vault) => vault.id === state.vault!.id);
@@ -6804,7 +6823,7 @@ export class BotRunner {
     try {
       out = await this.hooks.vaults.planWithdraw(info, all, all ? '' : formatUnits(need as bigint, meta.decimals), false, parked.own);
     } catch (error) {
-      if (isNoAnswer(error) || !(error instanceof TradeError)) throw error;
+      if (isSilence(error) || !(error instanceof TradeError)) throw error;
       state.retryAt = now + PARK_RETRY_MS;
       throw new BotSkip(`${name} gibt das Geld gerade nicht heraus (${error.message}). Der Bot versucht es weiter; der Kauf behält seinen Termin.`);
     }
@@ -7348,7 +7367,7 @@ export class BotRunner {
         throw new BotSkip(error.message);
       }
       if (error instanceof SolanaSwapError && error.closed) throw new BotClosed(`${error.message} Der Bot holt es nach, sobald sie wieder handeln.`);
-      throw error instanceof SolanaSwapError ? new BotError(error.message) : error;
+      throw error instanceof SolanaSwapError ? new BotError(error.message, silence(error)) : error;
     }
     const { transferFeeBps } = await solana.token(tokenOut.token);
     if (transferFeeBps && transferFeeBps > MAX_TRANSFER_FEE_BPS) {
@@ -7464,7 +7483,7 @@ export class BotRunner {
         onShortage?.();
         throw new BotSkip(error.message);
       }
-      throw error instanceof TradeError ? new BotError(error.message) : error;
+      throw error instanceof TradeError ? new BotError(error.message, silence(error)) : error;
     }
     this.checkLoss(toNumber(plan.amountIn, plan.tokenIn.decimals), toNumber(plan.quoteOut, plan.tokenOut.decimals), slippagePercent, usdIn, usdOut);
     this.checkImpact(plan.impact ?? 0, slippagePercent);
@@ -7518,7 +7537,7 @@ export class BotRunner {
   private async weighGas(chainId: string, valueUsd: number | undefined, share: number, onSkip?: () => void): Promise<void> {
     // a swap on Solana costs a few cents at most
     if (valueUsd === undefined || !(valueUsd > 0) || chainId === SOLANA_RELAY_ID) return;
-    const gas = await this.gasUsd(chainId, SWAP_GAS);
+    const gas = await this.gasToWeigh(chainId, SWAP_GAS);
     if (gas === undefined || gas <= valueUsd * share) return;
     onSkip?.();
     throw new BotSkip(`Das Gas (≈ ${dollarText(gas)}) wäre ${percentText((gas / valueUsd) * 100)} des Betrags von ${dollarText(valueUsd)}: ausgelassen.`);
@@ -7865,19 +7884,45 @@ export class BotRunner {
     // (without an answer of Jupiter it throws: the bot tries again soon, solanaStep)
     if (chainId === SOLANA_RELAY_ID) return this.solana().usd(token, maxAgeMs);
     if (token === NATIVE) {
-      const oracle = await this.hooks.wallet.oracle(chainId).catch(() => undefined);
-      const weth = oracle?.gasWethAddress;
+      const weth = await this.gasWeth(chainId);
       return weth ? this.usdOfAddress(chainId, weth, maxAgeMs) : undefined;
     }
     return this.usdOfAddress(chainId, token, maxAgeMs);
   }
 
+  private async gasWeth(chainId: string): Promise<string | undefined> {
+    return (await this.hooks.wallet.oracle(chainId).catch(() => undefined))?.gasWethAddress;
+  }
+
   private async usdOfAddress(chainId: string, address: string, maxAgeMs?: number): Promise<number | undefined> {
+    const key = `${chainId}:${address.toLowerCase()}`;
     try {
-      return await (await this.hooks.wallet.oracle(chainId))?.usd(getAddress(address), maxAgeMs);
-    } catch {
+      const oracle = await this.hooks.wallet.oracle(chainId);
+      const usd = await oracle?.usd(getAddress(address), maxAgeMs);
+      this.unpriced.set(key, usd === undefined ? oracle?.unanswered(address) : undefined);
+      return usd;
+    } catch (error) {
+      this.unpriced.set(key, error);
       return undefined;
     }
+  }
+
+  /**
+   * "Kein Kurs", just after `usd` had none. Where a node or the market kept silent about it, that is no connection and no
+   * failure: a price order or the protection of a position must not switch itself off for it after five looks.
+   */
+  private async noPrice(chainId: string, token: BotToken, text: string): Promise<BotError> {
+    const address = token === NATIVE ? await this.gasWeth(chainId) : token;
+    return new BotError(text, silence(address && this.unpriced.get(`${chainId}:${address.toLowerCase()}`)));
+  }
+
+  /** The gas in dollars for a decision about money. Undefined where the gas coin has no price; throws where nobody told it. */
+  private async gasToWeigh(chainId: string, units: bigint): Promise<number | undefined> {
+    const gas = await this.gasUsd(chainId, units);
+    if (gas !== undefined) return gas;
+    const unknown = await this.noPrice(chainId, NATIVE, `Kein Kurs für ${chainInfo(chainId)?.gasSymbol ?? 'ETH'}: Was das Gas auf ${chainLabel(chainId)} kostet, lässt sich gerade nicht prüfen.`);
+    if (isSilence(unknown)) throw unknown;
+    return undefined;
   }
 
   /** Stablecoins the app knows on the chain (and the positions' and bots' tokens that are stablecoins). */
@@ -7943,14 +7988,21 @@ export class BotRunner {
 
   // ---------------------------------------------------------------- telling and failing
 
+  /** A look that threw: one more of the five failures, or none where nobody answered (then it looks again soon). */
+  private async wentWrong(bot: BotSettings, state: BotState, error: unknown, now: number): Promise<void> {
+    if (await this.noConnection(bot, error)) return this.offline(bot, state, error, now);
+    this.online(bot, state);
+    this.failed(bot, state, error, now);
+  }
+
   private failed(bot: BotSettings, state: BotState, error: unknown, now: number): void {
     const text = errorText(error);
     state.failures++;
     state.lastError = text;
-    state.retryAt = now + backoffMs(state.failures);
+    lookAgainAt(bot, state, now + backoffMs(state.failures));
     const last = state.history[0];
     if (!(last && !last.ok && last.text === `Fehler: ${text}`)) recordAction(state, { at: now, test: bot.mode === 'test', ok: false, text: `Fehler: ${text}` });
-    this.log(bot, 'warnung', `${text} (Fehler ${state.failures} von ${MAX_FAILURES}, nächster Versuch ${whenText(state.retryAt, now)})`);
+    this.log(bot, 'warnung', `${text} (Fehler ${state.failures} von ${MAX_FAILURES}, nächster Versuch ${whenText(state.retryAt!, now)})`);
     if (state.failures >= MAX_FAILURES) {
       bot.enabled = false;
       state.retryAt = undefined;
@@ -7987,9 +8039,10 @@ export class BotRunner {
     state.offlineTries = (state.offlineTries ?? 0) + 1;
     // (a real failure before keeps its own text: "Fehler 2 von 5" must not name the silent service)
     if (state.failures === 0) state.lastError = text;
-    state.retryAt = now + OFFLINE_RETRY_MS[Math.min(state.offlineTries, OFFLINE_RETRY_MS.length) - 1]!;
-    state.note = `Keine Verbindung (seit ${pointText(state.offlineSince, now)}): ${text} Nächster Versuch ${whenText(state.retryAt, now)}.`;
-    if (state.offlineTries === 1) this.log(bot, 'info', `keine Antwort aus dem Netz: ${text} Nächster Versuch ${whenText(state.retryAt, now)}.`);
+    lookAgainAt(bot, state, now + OFFLINE_RETRY_MS[Math.min(state.offlineTries, OFFLINE_RETRY_MS.length) - 1]!);
+    const next = `Nächster Versuch ${whenText(state.retryAt!, now)}.`;
+    state.note = `Keine Verbindung (seit ${pointText(state.offlineSince, now)}): ${text} ${next}`;
+    if (state.offlineTries === 1) this.log(bot, 'info', `keine Antwort aus dem Netz: ${text} ${next}`);
     if (now - state.offlineSince >= OFFLINE_TELL_MS && !state.offlineTold) {
       state.offlineTold = true;
       this.tell(bot, `Seit ${pointText(state.offlineSince, now)} keine Verbindung: Der Bot kann gerade nichts prüfen und versucht es alle paar Minuten wieder. Letzte Meldung: ${text}`);
@@ -8303,6 +8356,17 @@ export function whenText(at: number, now = Date.now()): string {
 /** The same after "seit" and "bis": "14:35", "20.12. 09:00" (it said "seit um 14:35"). */
 export function pointText(at: number, now = Date.now()): string {
   return whenText(at, now).replace(/^(?:um|am) /, '');
+}
+
+/**
+ * When a look that went wrong is done again. The bots that look only every so often set that time before they work, so it
+ * comes forward too: until 2.3.2 the next look found nothing due, did nothing and counted as one that went well. The yield
+ * optimizer stood still for six hours after one silent node, said "Verbindung wieder da" meanwhile, and could never reach
+ * the five failures that switch a bot off.
+ */
+function lookAgainAt(bot: BotSettings, state: BotState, at: number): void {
+  state.retryAt = at;
+  if (state.nextAt !== undefined && (bot.kind === 'gas' || bot.kind === 'yield' || bot.kind === 'switch')) state.nextAt = Math.min(state.nextAt, at);
 }
 
 /**

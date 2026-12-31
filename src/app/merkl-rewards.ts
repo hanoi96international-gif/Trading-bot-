@@ -7,6 +7,7 @@ import { type MerklClaimable, claimSelection, valueUsd } from '../bots.ts';
 import { chainLabel } from '../chains.ts';
 import type { HttpResponse } from '../http.ts';
 import { type MerklLog, type MerklNode, type MerklPending, claimedTokens, merklClaimData, merklRewardsUrl, openMerklRewards, parseMerklRewards, simulateMerklClaim } from '../merkl.ts';
+import { busyCause } from '../no-connection.ts';
 import type { ApiRequest } from './device.ts';
 import type { KeyValueStorage } from './platform.ts';
 import { TradeError } from './trader.ts';
@@ -220,7 +221,7 @@ export class MerklRewardsBook {
     const { requester } = this.host;
     if (!requester) throw new TradeError('Diese Version der App kann Merkl nicht abfragen. Bitte die App aktualisieren.');
     const response = await requester({ method: 'GET', url: merklRewardsUrl(address, chainIds), headers: { accept: 'application/json' } }, TIMEOUT_MS);
-    if (response.status !== 200) throw new TradeError(`Merkl antwortet nicht (${response.status ? `HTTP ${response.status}` : 'keine Verbindung'}).`);
+    if (response.status !== 200) throw new TradeError(`Merkl antwortet nicht (${response.status ? `HTTP ${response.status}` : 'keine Verbindung'}).`, busyCause(response.status));
     try {
       return JSON.parse(response.body) as unknown;
     } catch {

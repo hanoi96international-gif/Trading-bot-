@@ -53,6 +53,7 @@ import {
 import { sha256 } from '@noble/hashes/sha256';
 import { bytesToHex } from '@noble/hashes/utils';
 import { NO_LOGO, famousName } from '../fund-tokens.ts';
+import { NoConnectionError, busyCause } from '../no-connection.ts';
 import { pendingEarnings } from '../solana/clmm.ts';
 import { amountsForLiquidity, priceOfSqrt, sqrtPriceAtTick, tickArrayStart } from '../solana/clmm-math.ts';
 import {
@@ -120,6 +121,7 @@ import {
 import { isStableSymbol, movedAway } from '../prices.ts';
 import { isDollarToken } from '../pegs.ts';
 import { sleep } from '../timers.ts';
+import { silence } from './chain-error.ts';
 import type { Requester } from './relay.ts';
 import { GECKO_TRADING, LIVE_SOLANA, LiveTradingReader } from './live-trading.ts';
 import { wholeDay } from '../pool-check.ts';
@@ -2317,65 +2319,55 @@ export class SolanaPositions {
     if (!requester) throw new SolanaPositionError('Diese App-Version kann keine Pools abfragen. Bitte die App aktualisieren.');
     return async (url: string) => {
       const response = await requester({ method: 'GET', url }, 20_000);
-      if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
+      if (response.status !== 200) throw new Error(`HTTP ${response.status}`, busyCause(response.status));
       return JSON.parse(response.body) as unknown;
     };
   }
 
-  /** Pools of a token on Raydium and Orca (both APIs at once), the largest first. */
-  async poolsFor(mint: string): Promise<SolanaPoolOffer[]> {
-    const requester = this.hooks.requester;
-    if (!requester) throw new SolanaPositionError('Diese App-Version kann keine Pools abfragen. Bitte die App aktualisieren.');
-    const get = async (url: string) => {
-      const response = await requester({ method: 'GET', url }, 20_000);
-      if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
-      return JSON.parse(response.body) as unknown;
-    };
+  /** Pools of a token on Raydium and Orca (both APIs at once), the largest first; `silent`: the one whose pools are missing. */
+  async poolsFor(mint: string): Promise<{ pools: SolanaPoolOffer[]; silent?: ClmmDex }> {
+    const get = this.apiGet();
     const [raydium, orca] = await Promise.allSettled([
       get(`https://api-v3.raydium.io/pools/info/mint?mint1=${mint}&poolType=concentrated&poolSortField=liquidity&sortType=desc&pageSize=10&page=1`).then(parseRaydiumPools),
       get(`https://api.orca.so/v2/solana/pools?token=${mint}&sortBy=tvl&sortDirection=desc&size=10`).then(parseOrcaPools),
     ]);
-    const pools = [...(raydium.status === 'fulfilled' ? raydium.value : []), ...(orca.status === 'fulfilled' ? orca.value : [])];
-    if (!pools.length && raydium.status === 'rejected' && orca.status === 'rejected') {
-      throw new SolanaPositionError('Weder Raydium noch Orca antworten gerade.');
+    if (raydium.status === 'rejected' && orca.status === 'rejected') {
+      throw new SolanaPositionError('Weder Raydium noch Orca antworten gerade.', silence(raydium.reason));
     }
-    return pools.filter((pool) => pool.tvlUsd >= 1_000 && !pool.warned).sort((a, b) => b.tvlUsd - a.tvlUsd);
+    const pools = [raydium, orca].flatMap((answer) => (answer.status === 'fulfilled' ? answer.value : []));
+    return {
+      pools: pools.filter((pool) => pool.tvlUsd >= 1_000 && !pool.warned).sort((a, b) => b.tvlUsd - a.tvlUsd),
+      ...(raydium.status === 'rejected' ? { silent: 'raydium' } : orca.status === 'rejected' ? { silent: 'orca' } : {}),
+    };
   }
 
   /**
-   * Pools of a pair on one DEX (or both), the one most like `like` first: the same fee tier (and bin step), then the
+   * Pools of a pair on one DEX, the one most like `like` first: the same fee tier (and bin step), then the
    * closest TVL (DefiLlama names Raydium's fee but not Orca's, and no pool address). Pools with less than MIN_OFFER_USD
    * are left out, but never the one asked for: the finder shows it, so the app says what is left in it. Pools the DEX
    * warns of are never among them (WarnedPoolError where one was asked for).
    */
-  async poolsForPair(mintA: string, mintB: string, dex?: SolanaDex, like?: SolanaPoolHint): Promise<SolanaPoolOffer[]> {
+  async poolsForPair(mintA: string, mintB: string, dex: SolanaDex, like?: SolanaPoolHint): Promise<SolanaPoolOffer[]> {
     const pools = await this.offersOf(mintA, mintB, dex, like);
     if (pools[0]?.wanted && pools[0].warned) throw new WarnedPoolError(pools[0].dex);
     return pools.filter((pool) => !pool.warned && (pool.wanted || pool.tvlUsd >= MIN_OFFER_USD));
   }
 
   /** All pools of a pair the DEX names, also nearly empty ones and those it warns of, sorted and marked by `like`. */
-  private async offersOf(mintA: string, mintB: string, dex?: SolanaDex, like?: SolanaPoolHint): Promise<SolanaPoolOffer[]> {
+  private async offersOf(mintA: string, mintB: string, dex: SolanaDex, like?: SolanaPoolHint): Promise<SolanaPoolOffer[]> {
     const pair = new Set([mintA, mintB]);
     let offers: SolanaPoolOffer[];
     if (dex === 'meteora') {
       offers = await this.meteoraOffers(mintA, mintB, like);
     } else {
       const get = this.apiGet();
-      const asks: Promise<SolanaPoolOffer[]>[] = [];
-      if (dex === undefined || dex === 'raydium') {
-        asks.push(
-          get(`https://api-v3.raydium.io/pools/info/mint?mint1=${mintA}&mint2=${mintB}&poolType=concentrated&poolSortField=liquidity&sortType=desc&pageSize=20&page=1`).then(parseRaydiumPools),
-        );
+      try {
+        offers = await (dex === 'raydium'
+          ? get(`https://api-v3.raydium.io/pools/info/mint?mint1=${mintA}&mint2=${mintB}&poolType=concentrated&poolSortField=liquidity&sortType=desc&pageSize=20&page=1`).then(parseRaydiumPools)
+          : get(`https://api.orca.so/v2/solana/pools?tokensBothOf=${mintA},${mintB}&sortBy=tvl&sortDirection=desc&size=20`).then(parseOrcaPools));
+      } catch (error) {
+        throw new SolanaPositionError(`${DEX_NAMES[dex]} antwortet gerade nicht.`, silence(error));
       }
-      if (dex === undefined || dex === 'orca') {
-        asks.push(get(`https://api.orca.so/v2/solana/pools?tokensBothOf=${mintA},${mintB}&sortBy=tvl&sortDirection=desc&size=20`).then(parseOrcaPools));
-      }
-      const answers = await Promise.allSettled(asks);
-      if (answers.every((answer) => answer.status === 'rejected')) {
-        throw new SolanaPositionError(dex ? `${DEX_NAMES[dex]} antwortet gerade nicht.` : 'Weder Raydium noch Orca antworten gerade.');
-      }
-      offers = answers.flatMap((answer) => (answer.status === 'fulfilled' ? answer.value : []));
     }
     const pools = offers.filter((pool) => pair.has(pool.mintA) && pair.has(pool.mintB) && pool.mintA !== pool.mintB);
     if (!like) return pools.sort((a, b) => b.tvlUsd - a.tvlUsd);
@@ -2412,14 +2404,14 @@ export class SolanaPositions {
         routed(mintA, mintB),
         routed(mintB, mintA),
       ]);
-      // without a bin step Jupiter alone names the pairs
-      if (!like?.binStep && !there && !back) throw new SolanaPositionError('Jupiter antwortet gerade nicht: Die Meteora-Pools des Paars sind nicht zu finden.');
+      // where the chain has none like the one asked for (or no bin step was named), Jupiter alone names the pairs
+      if (!own.length && !there && !back) throw new SolanaPositionError('Jupiter antwortet gerade nicht: Die Meteora-Pools des Paars sind nicht zu finden.', { cause: new NoConnectionError('Jupiter') });
       const keys = [...new Set([...(there ?? []), ...(back ?? [])])].filter((key) => !own.some((pair) => pair.address === key));
       const accounts = keys.length ? await rpc.accounts(keys) : [];
       pairs = [...own, ...keys.flatMap((key, i) => (accounts[i]?.owner === METEORA_DLMM_PROGRAM ? [parseDlmmPair(key, accounts[i]!.data)] : []))];
     } catch (error) {
       if (error instanceof SolanaPositionError) throw error;
-      throw new SolanaPositionError(`Solana antwortet gerade nicht (${error instanceof Error ? error.message : String(error)}). Bitte gleich noch einmal versuchen.`);
+      throw new SolanaPositionError(`Solana antwortet gerade nicht (${error instanceof Error ? error.message : String(error)}). Bitte gleich noch einmal versuchen.`, silence(error));
     }
     if (!pairs.length) return [];
     const mintList = [...new Set(pairs.flatMap((pair) => [pair.mintX, pair.mintY]))];

@@ -23,7 +23,8 @@ import {
 } from '../chain.ts';
 import { sleep } from '../timers.ts';
 import type { PostRpcProvider } from './platform.ts';
-import { type WalletHome, shortError } from './wallet-home.ts';
+import { shortError, silence } from './chain-error.ts';
+import type { WalletHome } from './wallet-home.ts';
 
 const erc20 = lazyInterface(ERC20_ABI);
 
@@ -103,13 +104,14 @@ const MAX_SPEED_UPS = 4;
 
 /**
  * Throws `fail(message)` when the transaction would revert, cannot be sent, failed or was not mined in time. One that
- * waits for its block longer than usual goes out again with higher fees (same nonce and content).
+ * waits for its block longer than usual goes out again with higher fees (same nonce and content). `refused`: the chain
+ * said no to what the transaction does (before it went out, or in its block), so nothing of it happened.
  */
 export async function sendAndWait(
   wallet: WalletHome,
   chainId: string,
   tx: TxRequest,
-  fail: (message: string) => Error,
+  fail: (message: string, refused?: boolean) => Error,
   timeoutMs = 10 * 60_000,
   /** Tests: wait this long (ms) for a block before the transaction goes out again with higher fees. */
   speedUpAfterMs?: number,
@@ -128,10 +130,14 @@ export async function sendAndWait(
     );
     gasLimit = fitGasLimit(chainId, estimate, (estimate * 13n) / 10n + 20_000n, await usesBigBlocks(provider, chainId, engine.address));
   } catch (error) {
-    if (error instanceof BlockGasError) throw fail(error.message);
-    // (nobody said it would fail: the chain just did not answer)
-    if (isNoAnswer(error)) throw fail(`Die Chain antwortet gerade nicht, nichts gesendet: ${shortError(error)}`);
-    throw fail(`Die Transaktion würde fehlschlagen: ${shortError(error)}`);
+    if (error instanceof BlockGasError) throw fail(error.message, true);
+    // (nobody said it would fail: the chain just did not answer, and a bot waits for it instead of counting a fault)
+    if (isNoAnswer(error)) {
+      const silent = fail(`Die Chain antwortet gerade nicht, nichts gesendet: ${shortError(error)}`);
+      silent.cause = silence(error).cause;
+      throw silent;
+    }
+    throw fail(`Die Transaktion würde fehlschlagen: ${shortError(error)}`, true);
   }
   let [fees, nonce, balance] = await Promise.all([
     wallet.fees(provider),
@@ -183,7 +189,7 @@ export async function sendAndWait(
     const receipt = receipts.find((each) => each !== null);
     if (receipt) {
       lock.settled(receipt.blockNumber, nonce, receipt.hash);
-      if (receipt.status !== 1) throw fail(`Transaktion fehlgeschlagen: ${receipt.hash}`);
+      if (receipt.status !== 1) throw fail(`Transaktion fehlgeschlagen: ${receipt.hash}`, true);
       return receipt;
     }
     if (hashes.length <= MAX_SPEED_UPS && Date.now() - lastSent >= speedUpMs) {

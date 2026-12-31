@@ -1,5 +1,6 @@
 // The market's dollar price of a token from DexScreener (price of its best pool), for tokens the pools the app looks at
 // itself (prices.ts) do not price, or only with next to no money in them. Used for display and cost estimates only.
+import { NoConnectionError, busyCause } from './no-connection.ts';
 import { bestPools } from './screener.ts';
 import { DEXSCREENER_API, DEXSCREENER_CHAINS } from './pool-sources.ts';
 import { sleep } from './timers.ts';
@@ -102,15 +103,16 @@ export class MarketPrices {
   }
 
   private async read(chainId: string, address: string): Promise<MarketQuote | undefined> {
-    if (this.now() < this.pausedUntil) throw new Error('DexScreener antwortet gerade nicht');
+    if (this.now() < this.pausedUntil) throw new NoConnectionError('DexScreener antwortet gerade nicht');
     let raw: unknown;
     try {
       const answer = await Promise.race([
         this.get(`${DEXSCREENER_API}/token-pairs/v1/${DEXSCREENER_CHAINS[chainId]}/${address}`),
         sleep(ANSWER_MS).then(() => undefined),
       ]);
-      if (answer?.status !== 200) throw new Error(answer ? `DexScreener antwortet mit HTTP ${answer.status}` : 'DexScreener antwortet nicht');
-      raw = JSON.parse(answer.body);
+      if (!answer) throw new NoConnectionError('DexScreener antwortet nicht');
+      if (answer.status !== 200) throw new Error(`DexScreener antwortet mit HTTP ${answer.status}`, busyCause(answer.status));
+      raw = parsed(answer.body);
       this.pauseMs = PAUSE_MS;
     } catch (error) {
       this.pausedUntil = this.now() + this.pauseMs;
@@ -120,6 +122,15 @@ export class MarketPrices {
     this.pools.set(`${chainId}:${address}`, { at: this.now(), pools: marketPools(raw) });
     const side = bestPools(raw, chainId, [address]).best.get(address);
     return side?.priceUsd !== undefined && side.liquidityUsd >= MIN_LIQUIDITY_USD ? { usd: side.priceUsd, liquidityUsd: side.liquidityUsd } : undefined;
+  }
+}
+
+/** An answer that is no JSON comes from something on the way there (a login page of a hotel's network), not from DexScreener. */
+function parsed(body: string): unknown {
+  try {
+    return JSON.parse(body);
+  } catch {
+    throw new NoConnectionError('DexScreener antwortet mit etwas anderem als Kursen');
   }
 }
 

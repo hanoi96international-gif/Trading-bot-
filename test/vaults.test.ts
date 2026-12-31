@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { makeError } from 'ethers';
 import { VaultBook } from '../src/app/my-vaults.ts';
 import { memoryStorage } from '../src/app/platform.ts';
-import { costEarnedIn, roundTrip, vaultCostOf, vaultCostText, withdrawError } from '../src/app/vault-trader.ts';
+import { costEarnedIn, roundTrip, vaultCostOf, vaultCostText, vaultRefusal, withdrawError } from '../src/app/vault-trader.ts';
+import { isSilentService } from '../src/no-connection.ts';
 import type { YieldPool } from '../src/pools.ts';
 import { finderVaults, keepBestVaults, rankVaults, vaultScore } from '../src/vaults.ts';
 
@@ -114,6 +116,18 @@ test('withdrawError: the lock after a deposit with its end, else the reason', ()
   assert.match(withdrawError({ data: `0xa592703b${until}` }).message, /sperrt das Abheben nach dem Einzahlen noch bis 15\.12\.|bis 14\.12\./);
   assert.match(withdrawError(new Error(`execution reverted: custom error 0xa592703b: ${until}`)).message, /Sperrfrist/);
   assert.match(withdrawError(new Error('execution reverted: liquidity')).message, /zahlt gerade nicht aus.*liquidity/);
+});
+
+test('vaultRefusal: what the vault said, or that nobody answered; only that is a silence', () => {
+  const silent = makeError('RPC nicht erreichbar', 'NETWORK_ERROR', { event: 'request' });
+  const no = vaultRefusal('Der Vault nimmt die Einzahlung nicht an', new Error('execution reverted: cap reached'));
+  assert.match(no.message, /^Der Vault nimmt die Einzahlung nicht an: .*cap reached/);
+  assert.equal(isSilentService(no), false);
+  for (const error of [vaultRefusal('Der Vault nimmt die Einzahlung nicht an', silent), withdrawError(silent)]) {
+    assert.match(error.message, /^Die Chain antwortet gerade nicht, was der Vault dazu sagt, weiß die App nicht: /);
+    assert.ok(!/nimmt|zahlt gerade nicht aus/.test(error.message), error.message);
+    assert.equal(isSilentService(error), true);
+  }
 });
 
 test('Vaults: Was der Vault beim Einzahlen und Abheben behält, kommt aus seinen eigenen Angaben', () => {

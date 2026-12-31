@@ -1044,11 +1044,11 @@ export class SolanaPositionsView {
     this.hooks.openDialog(`${symbol}: Pools auf Solana`, [list], 'Schließen', () => true, undefined, '');
     this.hooks.positions
       .poolsFor(mint)
-      .then((pools) => {
+      .then(({ pools, silent }) => {
+        const answered = silent === 'raydium' ? 'Orca' : silent === 'orca' ? 'Raydium' : 'Raydium oder Orca';
         list.replaceChildren(
-          ...(pools.length
-            ? pools.slice(0, 12).map((pool) => this.poolRow(pool))
-            : [h('p', { class: 'small muted' }, 'Kein Pool mit mindestens 1.000 $ Liquidität bei Raydium oder Orca.')]),
+          ...(silent ? [h('p', { class: 'small warning' }, `${DEX_NAMES[silent]} antwortet gerade nicht: Diese Pools fehlen hier.`)] : []),
+          ...(pools.length ? pools.slice(0, 12).map((pool) => this.poolRow(pool)) : [h('p', { class: 'small muted' }, `Kein Pool mit mindestens 1.000 $ Liquidität bei ${answered}.`)]),
         );
       })
       .catch((error: unknown) => {

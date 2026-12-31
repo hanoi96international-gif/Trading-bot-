@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { Contract, Interface, ZeroAddress, getAddress } from 'ethers';
 import { COMMON_POOL_ABI, ERC20_ABI, FACTORY_ABI, V4_STATE_VIEW_ABI } from '../src/abis.ts';
 import { type MarketPrice, MarketPrices, marketPools } from '../src/market-price.ts';
+import { NoConnectionError, isSilentService } from '../src/no-connection.ts';
 import { PriceOracle, isStableSymbol, knownStables, movedAway, setStablePrice } from '../src/prices.ts';
 import { listedTokens } from '../src/token-list.ts';
 import { pairKey, poolIdOf } from '../src/uniswap-v4.ts';
@@ -273,6 +274,20 @@ test('prices: the market where the pools have no price or next to no money, neve
   // a forgotten pool with next to nothing in it is no price: not while the market is silent, not for a price order
   assert.equal(await small([[TKN, USDC, 5, 10n ** 9n]], market).oracle.usd(TKN), undefined);
   assert.equal(await small([[TKN, USDC, 5, 10n ** 9n]]).oracle.usd(TKN, 5_000), undefined);
+  // who did not answer is told with it, and only where the price is missing for it
+  const silent = new NoConnectionError('DexScreener antwortet nicht');
+  const asks = async (oracle: PriceOracle) => [await oracle.usd(TKN), oracle.unanswered(TKN)];
+  assert.deepEqual(await asks(small([], () => Promise.reject(silent)).oracle), [undefined, silent]);
+  assert.deepEqual(await asks(small([[TKN, USDC, 5, 10n ** 9n]], () => Promise.reject(silent)).oracle), [undefined, silent]);
+  assert.deepEqual((await asks(small([[TKN, USDC, 5, 10n ** 15n]], () => Promise.reject(silent)).oracle))[1], undefined);
+  assert.deepEqual(await asks(small([], async () => undefined).oracle), [undefined, undefined]);
+  assert.deepEqual(await asks(small([], () => Promise.reject(new Error('HTTP 400'))).oracle), [undefined, undefined], 'eine Absage');
+  // a further DEX that is silent: its pools may have the price
+  const further = small([]).oracle;
+  const refused = Object.assign(new Error('zu viele Anfragen'), { code: 'SERVER_ERROR' });
+  const other = { factory: new Contract(address(0x77), FACTORY_ABI), keys: () => Promise.reject(refused) };
+  further.addSource(other);
+  assert.deepEqual(await asks(further), [undefined, refused]);
   // unless the app holds a position in it
   const mine = small([[TKN, USDC, 5, 10n ** 9n]], market);
   mine.know(0);
@@ -310,11 +325,18 @@ test("the market's price: DexScreener's best pool against a token the app knows;
   answer = { status: 429, body: '' };
   assert.equal((await ink(KHYPE))?.usd, 66.35);
   assert.equal(urls.length, 2);
-  await assert.rejects(ink(address(0x78)), /DexScreener/);
+  await assert.rejects(ink(address(0x78)), (error: Error) => /DexScreener/.test(error.message) && isSilentService(error));
   assert.equal(urls.length, 2, 'Pause');
   // after an hour without an answer there is no price any more
   time += 61 * 60_000;
-  await assert.rejects(ink(KHYPE), /429/);
+  await assert.rejects(ink(KHYPE), (error: Error) => /429/.test(error.message) && isSilentService(error));
+  // a page of somebody else in its place (the login of a hotel's network); a no of DexScreener stays one
+  time += 61 * 60_000;
+  answer = { status: 200, body: '<html>Bitte anmelden</html>' };
+  await assert.rejects(ink(KHYPE), isSilentService);
+  time += 61 * 60_000;
+  answer = { status: 400, body: '' };
+  await assert.rejects(ink(KHYPE), (error: Error) => /400/.test(error.message) && !isSilentService(error));
   // next to no money in the pool: no price
   time += 61 * 60_000;
   answer = { status: 200, body: JSON.stringify([pair(INK_USDC, '66.35', 500)]) };

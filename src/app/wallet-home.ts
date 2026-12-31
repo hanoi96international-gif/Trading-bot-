@@ -7,7 +7,7 @@ import { Contract, Signature, Transaction, ZeroAddress, formatUnits, getAddress,
 import { lazyInterface } from '../lazy-interface.ts';
 import { ERC20_ABI } from '../abis.ts';
 import { contractSaysNo, isDefinite } from '../apr.ts';
-import { TRANSFER_TOPIC, broadcast, fasterFees, nextNonce, revertMeaning } from '../chain.ts';
+import { TRANSFER_TOPIC, broadcast, fasterFees, nextNonce } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { dexAdapter, factoryOf } from '../dex-adapter.ts';
 import { type DexId, dexContracts } from '../dexes.ts';
@@ -18,6 +18,7 @@ import { sleep } from '../timers.ts';
 import { listedTokens } from '../token-list.ts';
 import { trustedToken } from '../fund-tokens.ts';
 import type { WalletSigner } from './accounts.ts';
+import { refusal, shortError } from './chain-error.ts';
 import { type PostFn, PostRpcProvider } from './platform.ts';
 import { type AppSettings, type ContractSettings, pastRpcOf, privateRouteFor, publicRpcsOnly, rpcFallbacksOf, rpcUrlOf } from './settings.ts';
 
@@ -451,7 +452,7 @@ export class WalletHome {
       try {
         gasLimit = (BigInt(await provider.send('eth_estimateGas', [{ from: engine.address, to: token, data }])) * 13n) / 10n;
       } catch (error) {
-        throw new SendError(`Die Überweisung würde fehlschlagen: ${shortError(error)}`);
+        throw new SendError(...refusal('Die Überweisung würde fehlschlagen', 'ob die Überweisung durchginge', error));
       }
       if (gasLimit * maxFee > native) {
         throw new SendError(`Zu wenig ${gasSymbol} für das Gas auf ${chainLabel(chainId)}.`);
@@ -542,7 +543,7 @@ export class WalletHome {
       gasLimit = (BigInt(await provider.send('eth_estimateGas', [{ from: engine.address, to: contract, data }])) * 13n) / 10n;
     } catch (error) {
       if (code !== '0x' && isDefinite(error)) throw new SendError('Der Empfänger ist ein Vertrag und nimmt dieses NFT nicht an.');
-      throw new SendError(`Das NFT lässt sich nicht senden: ${shortError(error)}`);
+      throw new SendError(...refusal('Das NFT lässt sich nicht senden', 'ob sich das NFT senden lässt', error));
     }
     if (gasLimit * maxFee > native) throw new SendError(`Zu wenig ${gasSymbol} für das Gas auf ${chainLabel(chainId)}.`);
     const what = amount > 1n ? `${amount}-mal ${title}` : title;
@@ -612,7 +613,7 @@ export class WalletHome {
     } catch (error) {
       // (a wallet takes every transfer: the node did not answer, the usual gas will do)
       if (code === '0x') return PLAIN_GAS;
-      throw new SendError(`Der Vertrag nimmt die Überweisung nicht an: ${shortError(error)}`);
+      throw new SendError(...refusal('Der Vertrag nimmt die Überweisung nicht an', 'ob der Vertrag die Überweisung annimmt', error));
     }
   }
 
@@ -906,13 +907,6 @@ export function formatAmount(value: bigint, decimals: number): string {
   const number = Number(formatUnits(value, decimals));
   if (number !== 0 && Math.abs(number) < 0.000001) return '< 0,000001';
   return tokenText(number);
-}
-
-export function shortError(error: unknown): string {
-  const e = error as { shortMessage?: string; message?: string; info?: { error?: { message?: string } }; error?: { message?: string } };
-  const text = e?.info?.error?.message ?? e?.error?.message ?? e?.shortMessage ?? e?.message ?? String(error);
-  const meaning = revertMeaning(error);
-  return meaning ? `${text} (${meaning})` : text;
 }
 
 /** Providers of the nodes to ask for states of yesterday, kept; undefined: the chain's usual node does it well. */

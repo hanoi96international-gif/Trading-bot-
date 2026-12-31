@@ -19,7 +19,7 @@ import {
   associatedTokenAddress,
   parseTokenAccount,
 } from '../solana/programs.ts';
-import { sendAndConfirm } from '../solana/rpc.ts';
+import { SolanaSendError, sendAndConfirm } from '../solana/rpc.ts';
 import { type RfqDeal, type RfqOrder, SolanaRfqError, checkRfqMessage, parseRfqOrder, withAmountOut } from '../solana/rfq.ts';
 import {
   type Instruction,
@@ -35,6 +35,7 @@ import {
 import { sleep } from '../timers.ts';
 import { NoConnectionError, busyCause, isSilentService } from '../no-connection.ts';
 import { reasonOf } from '../readable.ts';
+import { isSilence, silence } from './chain-error.ts';
 import type { Requester } from './relay.ts';
 import { type RelayClient, type RelaySolanaStep, relaySolanaStep } from './relay.ts';
 import { JUPITER_API, type SolanaHolding, type SolanaWallet, simulationText } from './solana-wallet.ts';
@@ -75,6 +76,17 @@ export class SolanaSwapError extends Error {
   closed?: boolean;
 }
 
+/** No way passed its check, the chain refused the swap, or the trader's offer did not come about: nothing was swapped. `sources`: those that were tried. */
+export class SolanaRefusedError extends SolanaSwapError {
+  constructor(
+    message: string,
+    readonly sources: readonly SolanaSwapSource[],
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+  }
+}
+
 export interface SolanaSwapQuote {
   source: SolanaSwapSource;
   outAmount: bigint;
@@ -95,9 +107,14 @@ export interface SolanaSwapPlan {
   slippageBps: number;
   /** Successful quotes, the most tokens first. */
   quotes: SolanaSwapQuote[];
+  /** The way somebody chose instead of the best one: it alone is taken then. */
+  chosen?: SolanaSwapSource;
   failed: { source: SolanaSwapSource; reason: string }[];
   at: number;
 }
+
+/** The way a plan takes: the one chosen, else the best. */
+export const takenQuote = (plan: Pick<SolanaSwapPlan, 'quotes' | 'chosen'>): SolanaSwapQuote => plan.quotes.find((quote) => quote.source === plan.chosen) ?? plan.quotes[0]!;
 
 export interface SolanaSwapResult {
   signature: string;
@@ -167,15 +184,18 @@ export class SolanaTrader {
   private async api(method: 'GET' | 'POST', url: string, body?: unknown): Promise<unknown> {
     if (!this.requester) throw new SolanaSwapError('Diese App-Version kann nicht tauschen. Bitte die App aktualisieren.');
     const response = await this.requester({ method, url, body: body === undefined ? undefined : JSON.stringify(body) }, TIMEOUT_MS);
+    // (busy or in trouble: its own words are English and say no more than the code)
+    const trouble = busyCause(response.status);
+    if (trouble.cause) throw new SolanaSwapError(`HTTP ${response.status}`, trouble);
     let json: unknown;
     try {
       json = JSON.parse(response.body);
     } catch {
-      throw new SolanaSwapError(`HTTP ${response.status}`, busyCause(response.status));
+      throw new SolanaSwapError(`HTTP ${response.status}`);
     }
     if (response.status !== 200) {
       const message = (json as { message?: string; error?: string; msg?: string }) ?? {};
-      throw new SolanaSwapError(message.message ?? message.error ?? message.msg ?? `HTTP ${response.status}`, busyCause(response.status));
+      throw new SolanaSwapError(message.message ?? message.error ?? message.msg ?? `HTTP ${response.status}`);
     }
     return json;
   }
@@ -223,8 +243,8 @@ export class SolanaTrader {
         closed
           ? 'Diesen Token kaufen und verkaufen auf Solana nur Händler, und die handeln gerade nicht (nur zu den Zeiten der US-Börse, Mo–Fr etwa 15:30 bis 22 Uhr).'
           : `Kein Angebot. ${failed.map((f) => reasonOf(SOURCE_NAMES[f.source], f.reason)).join(' · ')}`,
-        // (all of them silent: that is no "no")
-        results.every((result) => result.status === 'rejected' && isSilentService(result.reason)) ? { cause: new NoConnectionError('kein Dienst antwortet') } : {},
+        // (one that is silent may have one: nobody knows whether there is a way)
+        !closed && results.some((result) => result.status === 'rejected' && isSilentService(result.reason)) ? { cause: new NoConnectionError('nicht jeder Dienst antwortet') } : {},
       );
       if (closed) error.closed = true;
       throw error;
@@ -287,8 +307,8 @@ export class SolanaTrader {
     try {
       return parseRfqOrder(await this.api('GET', `${JUPITER_API}/ultra/v1/order?${query}`));
     } catch (error) {
-      // an error status names the same reasons as an answer without an offer
-      if (error instanceof SolanaSwapError && !(error instanceof SolanaRfqError)) return parseRfqOrder({ error: error.message });
+      // an error status names the same reasons as an answer without an offer (busy or in trouble is no reason)
+      if (error instanceof SolanaSwapError && !(error instanceof SolanaRfqError) && !isSilentService(error)) return parseRfqOrder({ error: error.message });
       throw error;
     }
   }
@@ -574,7 +594,7 @@ export class SolanaTrader {
 
   /**
    * Swaps with the best quote; if its transaction cannot be built or fails the check, the next source whose
-   * offer still reaches the shown minimum takes over.
+   * offer still reaches the shown minimum takes over. A way somebody chose is never changed behind their back.
    */
   async swap(
     plan: SolanaSwapPlan,
@@ -582,16 +602,22 @@ export class SolanaTrader {
     /** Called with the signed transaction's id just before it goes out (a bot saves it to find it after a restart). */
     onSigned?: (sent: { signature: string; lastValidBlockHeight: number; received: bigint }) => void,
   ): Promise<SolanaSwapResult> {
-    const shownMinimum = plan.quotes[0].minOut;
+    const taken = takenQuote(plan);
+    const shownMinimum = taken.minOut;
     const reasons: string[] = [];
-    for (const quote of plan.quotes) {
+    const tried: SolanaSwapSource[] = [];
+    // nobody said no to these: the one that builds the transaction, or the chain, did not answer
+    const unasked: unknown[] = [];
+    for (const quote of taken.source === plan.chosen ? [taken] : plan.quotes) {
       if (quote.outAmount < shownMinimum) break;
+      tried.push(quote.source);
       onStatus?.(`Prüfe die Transaktion von ${SOURCE_NAMES[quote.source]} …`);
       let checked: Awaited<ReturnType<SolanaTrader['check']>>;
       try {
         checked = await this.check(quote, plan);
       } catch (error) {
         reasons.push(reasonOf(SOURCE_NAMES[quote.source], shortReason(error)));
+        if (isSilence(error)) unasked.push(error);
         continue;
       }
       onStatus?.(`Sende über ${SOURCE_NAMES[quote.source]} …`);
@@ -606,16 +632,21 @@ export class SolanaTrader {
       }
       const signed = this.wallet.sign(checked.transaction);
       onSigned?.({ signature: transactionId(signed), lastValidBlockHeight: checked.lastValidBlockHeight, received: checked.received });
-      const signature = await sendAndConfirm(this.wallet.rpc, signed, checked.lastValidBlockHeight, onStatus);
+      const signature = await sendAndConfirm(this.wallet.rpc, signed, checked.lastValidBlockHeight, onStatus).catch((error: unknown) => {
+        // (it cost its fee: the next one goes out only when somebody or the bot has looked at it again)
+        throw error instanceof SolanaSendError && error.refused ? new SolanaRefusedError(`${error.message} Getauscht ist nichts.`, tried) : error;
+      });
       return { signature, source: quote.source, received: checked.received, costLamports: checked.costLamports };
     }
-    throw new SolanaSwapError(`Kein Weg hat die Prüfung bestanden. ${reasons.join(' · ')}`);
+    const open = unasked.length === tried.length;
+    const what = tried.length > 1 ? (open ? 'Kein Weg ließ sich prüfen' : 'Kein Weg hat die Prüfung bestanden') : open ? 'Der Weg ließ sich nicht prüfen' : 'Der Weg hat die Prüfung nicht bestanden';
+    throw new SolanaRefusedError(`${what}, getauscht ist nichts. ${reasons.join(' · ')}`, tried, silence(unasked[0]));
   }
 }
 
 export function shortReason(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
   // what the services call it, in words
-  if (/ROUTE_NOT_FOUND|NO_ROUTES?_FOUND|COULD_NOT_FIND_ANY_ROUTE|not find any route/i.test(text)) return 'kein Weg';
+  if (/ROUTE_NOT_FOUND|NO_ROUTES?_FOUND|COULD_NOT_FIND_ANY_ROUTE|no routes? found|not find any route/i.test(text)) return 'kein Weg';
   return text.length > 160 ? `${text.slice(0, 160)}…` : text;
 }

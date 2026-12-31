@@ -3,8 +3,10 @@
 import { Contract, type Provider, ZeroAddress, getAddress } from 'ethers';
 import { COMMON_POOL_ABI, ERC20_ABI, FACTORY_ABI, V4_STATE_VIEW_ABI } from './abis.ts';
 import { isDefinite } from './apr.ts';
+import { isNoAnswer } from './chain.ts';
 import type { DexAdapter } from './dex-adapter.ts';
 import type { MarketPrice, MarketQuote } from './market-price.ts';
+import { isSilentService } from './no-connection.ts';
 import { listedToken, listedTokens } from './token-list.ts';
 import { candidateKeys, isNativeCurrency, poolIdOf } from './uniswap-v4.ts';
 
@@ -215,6 +217,9 @@ interface Token {
 
 const poolKey = (pool: FoundPool): string => ('v4' in pool ? pool.v4 : pool.address).toLowerCase();
 
+/** Two tokens in any order. */
+const pairOf = (a: string, b: string): string => [a, b].sort().join('/');
+
 /** A pool the app holds a position in or shows: it prices its tokens whatever its fee (the keys of `sources` are the usual ones). */
 export type KnownPool = { token0: string; token1: string } & ({ address: string; dex?: Pick<DexAdapter, 'pool'> } | { v4: string; stateView: string });
 
@@ -262,10 +267,11 @@ export class PriceOracle {
   /** When "no token" was the answer (a node that stumbled must not take its price away until the next start). */
   private readonly noToken = new Map<string, number>();
   private readonly pendingTokens = new Map<string, Promise<Token | undefined>>();
-  private readonly pools = new Map<string, { found: Promise<FoundPool[]>; until: number }>();
+  /** `silent`: a further DEX did not answer, its pools are not among them. */
+  private readonly pools = new Map<string, { found: Promise<FoundPool[]>; until: number; silent?: unknown }>();
   /** Counts the price anchors learned: a price worked out without the newest one may be none at all. */
   private anchors = 0;
-  private readonly prices = new Map<string, { usd: number | undefined; at: number; market?: boolean }>();
+  private readonly prices = new Map<string, { usd: number | undefined; at: number; market?: boolean; silent?: unknown }>();
   private readonly pendingPrices = new Map<string, Promise<number | undefined>>();
   private readonly stables = new Set<string>();
   private weth?: string;
@@ -421,6 +427,15 @@ export class PriceOracle {
   }
 
   /**
+   * Who kept silent as `usd` found no price last time: the market, a node, one of the DEXes. Undefined: they all answered,
+   * and there is none. (Where not even the first DEX answers, `usd` throws.)
+   */
+  unanswered(address: string): unknown {
+    const cached = this.prices.get(getAddress(address));
+    return cached?.usd === undefined ? cached?.silent : undefined;
+  }
+
+  /**
    * The price read again because a pool of the token just moved away from the kept one (that lives for a minute). One the
    * market gave stays: the pools have none worth taking.
    */
@@ -430,7 +445,7 @@ export class PriceOracle {
   }
 
   /** The price of a pool with money in it: one found with next to nothing is left out, and the next deepest counts. */
-  private async price(token: string, maxAgeMs: number, market: MarketPrice | undefined): Promise<{ usd: number | undefined; market?: boolean }> {
+  private async price(token: string, maxAgeMs: number, market: MarketPrice | undefined): Promise<{ usd: number | undefined; market?: boolean; silent?: unknown }> {
     for (let left = HOLLOW_MAX; left > 0; left--) {
       const { from, ...price } = await this.look(token, maxAgeMs, market);
       if (!from || (await this.hasMoney(from))) return price;
@@ -454,9 +469,15 @@ export class PriceOracle {
   }
 
   /** `from`: the pool behind the price, where nobody but itself speaks for it. */
-  private async look(token: string, maxAgeMs: number, market: MarketPrice | undefined): Promise<{ usd: number | undefined; market?: boolean; from?: Quote['from'] }> {
+  private async look(token: string, maxAgeMs: number, market: MarketPrice | undefined): Promise<{ usd: number | undefined; market?: boolean; from?: Quote['from']; silent?: unknown }> {
+    // (who gave no answer is told with a price that is missing, never with one that was found)
+    let silent: unknown;
+    const quiet = (error: unknown) => {
+      if (isNoAnswer(error) || isSilentService(error)) silent = error;
+      return undefined;
+    };
     // a market that does not answer changes nothing
-    const ask = (address: string, maxAge?: number) => (market ? market(address, maxAge).catch(() => undefined) : Promise.resolve(undefined));
+    const ask = (address: string, maxAge?: number) => (market ? market(address, maxAge).catch(quiet) : Promise.resolve(undefined));
     let failure: unknown;
     let confirmed = false;
     let best = await this.anchored(token, maxAgeMs).catch((error: unknown) => {
@@ -466,7 +487,7 @@ export class PriceOracle {
     if ((!best || best.depth < THIN_USD) && !this.hubs.includes(token)) {
       const quotes = await Promise.all(
         this.hubs.map(async (hub): Promise<Quote | undefined> => {
-          const [usd, quote] = await Promise.all([this.anchored(hub, maxAgeMs).catch(() => undefined), this.bestPrice(token, hub).catch(() => undefined)]);
+          const [usd, quote] = await Promise.all([this.anchored(hub, maxAgeMs).catch(quiet), this.bestPrice(token, hub).catch(quiet)]);
           return usd && quote && inDollars(quote, usd.price);
         }),
       );
@@ -479,9 +500,9 @@ export class PriceOracle {
           // against a stablecoin or wrapped ETH it is among the pools asked above
           if (!other || this.isAnchor(other)) return undefined;
           // the price of wrapped ETH itself does not wait for one that is found over wrapped ETH
-          const usd = (await this.anchored(other, maxAgeMs, token !== this.weth).catch(() => undefined))?.price ?? (await ask(other))?.usd;
+          const usd = (await this.anchored(other, maxAgeMs, token !== this.weth).catch(quiet))?.price ?? (await ask(other))?.usd;
           if (usd === undefined) return undefined;
-          const quote = await this.bestPrice(token, other).catch(() => undefined);
+          const quote = await this.bestPrice(token, other).catch(quiet);
           return quote && inDollars(quote, usd);
         }),
       );
@@ -504,8 +525,17 @@ export class PriceOracle {
     if (!best && failure !== undefined) throw failure;
     // a forgotten pool and a market that is silent: no number is better than a wrong one (the app's own positions do count)
     const mine = [...this.own.values()].some(({ found, token1 }) => found.token0 === token || token1 === token);
-    if (best && best.depth < DUST_USD && !mine) return { usd: undefined };
-    return { usd: best?.price, ...(best?.from && !confirmed && !mine && !this.main.has(token) ? { from: best.from } : {}) };
+    if (!best || (best.depth < DUST_USD && !mine)) return { usd: undefined, silent: silent ?? this.silentDex(token) };
+    return { usd: best.price, ...(best.from && !confirmed && !mine && !this.main.has(token) ? { from: best.from } : {}) };
+  }
+
+  /** The error of a DEX that did not say which pools it has of the token (against what prices are read with). */
+  private silentDex(token: string): unknown {
+    for (const other of [...this.stables, ...(this.weth ? [this.weth] : []), ...this.hubs]) {
+      const silent = this.pools.get(pairOf(token, other))?.silent;
+      if (silent !== undefined) return silent;
+    }
+    return undefined;
   }
 
   /** A dollar, unless the stablecoin watch found that it lost it. */
@@ -599,14 +629,15 @@ export class PriceOracle {
    * and a DEX that did not answer must not be missing until the next start. While a new search fails, the old list stays.
    */
   private poolsOf(a: string, b: string): Promise<FoundPool[]> {
-    const key = [a, b].sort().join('/');
+    const key = pairOf(a, b);
     const known = this.pools.get(key);
     if (known && Date.now() < known.until) return known.found;
-    const entry = { found: Promise.resolve([] as FoundPool[]), until: Infinity };
+    const entry: { found: Promise<FoundPool[]>; until: number; silent?: unknown } = { found: Promise.resolve([]), until: Infinity };
     entry.found = this.findPools(a, b).then(
-      async ({ pools, complete }) => {
-        entry.until = Date.now() + (complete && pools.length ? POOLS_TTL_MS : POOLS_RETRY_MS);
-        if (complete || !known) return pools;
+      async ({ pools, silent }) => {
+        entry.silent = silent;
+        entry.until = Date.now() + (silent === undefined && pools.length ? POOLS_TTL_MS : POOLS_RETRY_MS);
+        if (silent === undefined || !known) return pools;
         // a DEX was silent: its pools of last time still count, or a small pool of another one would make the price
         const found = new Set(pools.map(poolKey));
         return [...pools, ...(await known.found.catch(() => [])).filter((pool) => !found.has(poolKey(pool)))];
@@ -617,6 +648,7 @@ export class PriceOracle {
           throw error;
         }
         entry.until = Date.now() + POOLS_RETRY_MS;
+        entry.silent = error;
         return known.found;
       },
     );
@@ -624,7 +656,7 @@ export class PriceOracle {
     return entry.found;
   }
 
-  private async findPools(a: string, b: string): Promise<{ pools: FoundPool[]; complete: boolean }> {
+  private async findPools(a: string, b: string): Promise<{ pools: FoundPool[]; silent?: unknown }> {
     // the factories of V3-style DEXes sort the two tokens of a pool
     const token0 = BigInt(a) < BigInt(b) ? getAddress(a) : getAddress(b);
     const perSource = await Promise.allSettled(
@@ -656,9 +688,10 @@ export class PriceOracle {
     );
     // a further source that does not answer is left out; the first one must
     if (perSource[0]?.status === 'rejected') throw perSource[0].reason;
+    const failed = perSource.find((result) => result.status === 'rejected');
     return {
       pools: perSource.flatMap((result) => (result.status === 'fulfilled' ? result.value : [])),
-      complete: perSource.every((result) => result.status === 'fulfilled'),
+      ...(failed ? { silent: failed.reason as unknown } : {}),
     };
   }
 

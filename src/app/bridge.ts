@@ -7,6 +7,7 @@ import { chainInfo, chainLabel } from '../chains.ts';
 import { isSolanaAddress } from '../solana/base.ts';
 import { NATIVE_SOL } from '../solana/programs.ts';
 import { sleep } from '../timers.ts';
+import { silence } from './chain-error.ts';
 import { type BridgeQuote, type BridgeStatus, NATIVE, RelayClient, RelayError, type RelayToken, SOLANA_CHAIN_ID, isFinal } from './relay.ts';
 import type { SolanaTrader } from './solana-swap.ts';
 import type { SolanaWallet } from './solana-wallet.ts';
@@ -165,7 +166,7 @@ export class Bridge {
         slippagePercent: input.slippagePercent,
       });
     } catch (error) {
-      throw new BridgeError(error instanceof RelayError ? error.message : String((error as Error).message ?? error));
+      throw new BridgeError(error instanceof RelayError ? error.message : String((error as Error).message ?? error), silence(error));
     }
     return { quote, input, at: Date.now(), otherRecipient: !ownRecipient, ...describe(quote, !ownRecipient, mostText(gasCost * 2n, gasSymbol, true)) };
   }
@@ -193,7 +194,7 @@ export class Bridge {
         slippagePercent: input.slippagePercent,
       });
     } catch (error) {
-      throw new BridgeError(error instanceof RelayError ? error.message : String((error as Error).message ?? error));
+      throw new BridgeError(error instanceof RelayError ? error.message : String((error as Error).message ?? error), silence(error));
     }
     return { quote, input, at: Date.now(), otherRecipient: !ownRecipient, ...describe(quote, !ownRecipient, 'meist unter 0,001 SOL (ein neues Konto bei Relay einmalig etwas mehr)') };
   }

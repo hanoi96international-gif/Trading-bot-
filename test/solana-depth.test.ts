@@ -7,6 +7,7 @@ import { DEPTH_FRESH_MS, RangeReader, depthReadable } from '../src/app/range-rea
 import { SolanaPositions, WarnedPoolError, parseOrcaPools } from '../src/app/solana-positions.ts';
 import type { SolanaTokenInfo, SolanaTokens } from '../src/app/solana-wallet.ts';
 import { type BinDepth, type PoolDepth, binDepthGauge, poolDepthGauge } from '../src/gauge-pools.ts';
+import { isSilentService } from '../src/no-connection.ts';
 import { checkedPool } from '../src/pool-check.ts';
 import { type FinderPool, earningPools, emptyAtPrice, meteoraBinStep, rangeApr, staysOut } from '../src/pools.ts';
 import { decodeBase64 } from '../src/solana/base.ts';
@@ -282,6 +283,8 @@ test("Meteora's pools of a pair when Jupiter knows no route: the finder's pool c
   assert.deepEqual(await none.positions.poolsForPair(SPYX, WSOL_MINT, 'meteora', { tvlUsd: 140_000 }), []);
   const down = positionsWith({ storage: withPresets(), tokens: prices, status: 500 });
   await assert.rejects(() => down.positions.poolsForPair(SPYX, WSOL_MINT, 'meteora'), /Jupiter antwortet gerade nicht/);
+  // the chain has none of this bin step: without Jupiter nobody knows about others of the pair
+  await assert.rejects(() => down.positions.poolsForPair(SPYX, WSOL_MINT, 'meteora', { ...card, binStep: 1 }), (error: Error) => /Jupiter antwortet gerade nicht/.test(error.message) && isSilentService(error));
   // a route in only one direction is enough
   const one = positionsWith({
     storage: withPresets(),
@@ -343,6 +346,19 @@ test("the price of a Solana pool against Jupiter's: the pool switcher stays out 
   const ray = (usd: number) => positionsWith({ tokens: fakeTokens({ [WSOL_MINT]: usd }) }).positions.marketGap('raydium', r.pool);
   assert.ok(Math.abs((await ray(price))!) < 1e-6);
   assert.ok(Math.abs((await ray(price / 2))! - 1) < 1e-6);
+});
+
+test('the pools of a token: a DEX that does not answer is named, its pools are not said to be none', async () => {
+  const orca = { data: [{ address: SPYX, feeRate: 10_000, tvlUsdc: '90000', tokenA: { address: WSOL_MINT, symbol: 'SOL' }, tokenB: { address: USDC_MINT, symbol: 'USDC' }, stats: { '24h': { yieldOverTvl: '0.001' } } }] };
+  const of = (orcaSays: unknown, raydiumSays: unknown, status = 503) =>
+    positionsWith({ status, api: (url) => (url.startsWith('https://api.orca.so/') ? orcaSays : url.startsWith('https://api-v3.raydium.io/') ? raydiumSays : undefined) }).positions.poolsFor(WSOL_MINT);
+  const none = { data: { data: [] } };
+  assert.deepEqual((await of(orca, undefined)).silent, 'raydium');
+  assert.deepEqual((await of(orca, undefined)).pools.map((pool) => pool.address), [SPYX]);
+  assert.deepEqual(await of({ data: [] }, undefined), { pools: [], silent: 'raydium' });
+  assert.deepEqual(await of(undefined, none), { pools: [], silent: 'orca' });
+  assert.deepEqual(await of({ data: [] }, none), { pools: [] });
+  await assert.rejects(of(undefined, undefined), (error: Error) => /Weder Raydium noch Orca antworten gerade/.test(error.message) && isSilentService(error));
 });
 
 test('a pool Orca warns of: the finder says so and offers no position, its card never says "not readable"', async () => {

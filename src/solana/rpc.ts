@@ -1,6 +1,7 @@
 // JSON-RPC of Solana over the app's POST (Java side or fetch), with a second node when one does not answer.
 import type { PostFn } from '../http.ts';
 import { hostOf } from '../http.ts';
+import { NoConnectionError } from '../no-connection.ts';
 import { sleep } from '../timers.ts';
 import { decodeBase64, encodeBase64 } from './base.ts';
 import { TOKEN_2022_PROGRAM, TOKEN_PROGRAM, WSOL_MINT, mintTransferFeeBps, mintUiMultiplier } from './programs.ts';
@@ -146,7 +147,8 @@ export class SolanaRpc {
       }
     }
     this.next = (this.next + 1) % this.urls.length;
-    throw lastError ?? new Error('Kein Solana-Knoten erreichbar.');
+    // (told apart from a no: a bot looks again later instead of counting a fault, isSilentService)
+    throw new NoConnectionError(lastError?.message ?? 'Kein Solana-Knoten erreichbar.', { cause: lastError });
   }
 
   /**
@@ -415,10 +417,14 @@ const NO_ANSWER_MS = 10 * 60_000;
 
 /** The transaction failed on the chain or expired (text for the user). */
 export class SolanaSendError extends Error {
-  /** It expired without a status: it did not land, unless the node that answered lags (the chain then tells). */
+  /**
+   * `expired`: without a status, so it did not land, unless the node that answered lags (the chain then tells).
+   * `refused`: the chain said no to what it does, before or in its block, so nothing of it happened.
+   */
   constructor(
     message: string,
     readonly expired = false,
+    readonly refused = false,
   ) {
     super(message);
   }
@@ -469,7 +475,7 @@ export async function sendAndConfirm(
     // (no answer: it may have arrived; keep checking and sending below)
     await offer(rpc, signed);
   } catch (error) {
-    throw new SolanaSendError(`Der Knoten lehnt die Transaktion ab: ${(error as Error).message}`);
+    throw new SolanaSendError(`Der Knoten lehnt die Transaktion ab: ${(error as Error).message}`, false, true);
   }
   onStatus?.('Wartet auf Bestätigung …');
   let answeredAt = Date.now();
@@ -486,7 +492,7 @@ export async function sendAndConfirm(
       }
       continue;
     }
-    if (state?.err) throw new SolanaSendError(`Die Transaktion ist gescheitert (${JSON.stringify(state.err)}).`);
+    if (state?.err) throw new SolanaSendError(`Die Transaktion ist gescheitert (${JSON.stringify(state.err)}).`, false, true);
     if (state?.confirmed) {
       rpc.report?.(signature);
       return signature;

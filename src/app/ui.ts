@@ -222,16 +222,19 @@ import { APP_PROJECT_ID, WalletConnectView, type WalletConnectViewHooks } from '
 import type { JupiterAccess } from './jupiter.ts';
 import { Proven } from './unproven.ts';
 import { NATIVE, RELAY_KEY_HELP, RelayClient, SOLANA_CHAIN_ID, isFinal } from './relay.ts';
+import { SwapChoice, planWarnings, wayLines, waysList } from './swap-ways-ui.ts';
 import {
   DEFAULT_SLIPPAGE,
   type CreatePlan,
   type CreateRequest,
   type CreateResult,
+  NotSentError,
   type PoolInfo,
   type SwapPlan,
   type TokenRef,
   TradeError,
   Trader,
+  WayRefusedError,
   keyLabel,
   parseAmount,
 } from './trader.ts';
@@ -491,7 +494,7 @@ export class AppUi {
   /** The token "Kaufen" in the ETF finder chose: the swap form takes it as the target. */
   private swapPreset?: { chainId: string; address: string; symbol: string };
   /** What is chosen and typed in the swap form: it outlives the form, which is built anew when the balances change. */
-  private swapDraft?: { account: string; chainId: string; from?: string; to: string; toLabel: string; custom: string; amount: string; slippage: string };
+  private swapDraft?: { account: string; chainId: string; from?: string; to: string; toLabel: string; custom: string; amount: string; slippage: string; way?: string };
   /** The app's bots (savings plan, price orders, gas guard, yield optimizer, harvest), run after each pass. */
   private readonly bots: BotRunner;
   /** Zap out: what a position paid out, swapped into the token the user chose (kept until done). */
@@ -4499,6 +4502,12 @@ export class AppUi {
     const out = h('div', { class: 'swap-out', 'aria-label': 'Du bekommst', role: 'status' }, '0');
     const outUsd = h('span', { class: 'swap-usd swap-out-usd' });
     const route = h('div', { class: 'swap-route' });
+    // the way somebody chose for these two tokens (SwapQuote.id); undefined: the app takes the best one
+    let way: string | undefined;
+    const whoChooses = h('span', { class: 'swap-box-side muted' });
+    const showWho = (found?: SwapPlan) => {
+      whoChooses.textContent = found?.mustChoose ? 'Weg wählen' : way !== undefined && !found?.quotes.some((quote) => quote.chosen && quote.best) ? 'Weg selbst gewählt' : 'bester Weg, automatisch';
+    };
     const button = h('button', { type: 'button', class: 'primary swap-next' }, 'Tauschen');
     const targetSymbol = () => (to.value === 'custom' ? '?' : (to.selectedOptions[0]?.textContent ?? ''));
     const targetAddress = () => (to.value === 'native' ? undefined : to.value === 'custom' ? custom.value.trim() : to.value);
@@ -4542,6 +4551,16 @@ export class AppUi {
       h('div', { class: 'swap-route-row' }, h('span', { class: 'muted' }, label), h('span', {}, ...value));
     const showPlan = (found: SwapPlan) => {
       const decimalsOut = found.tokenOut.decimals;
+      showWho(found);
+      clear(route);
+      const ways = waysList(wayLines(found), { symbol: found.symbolOut, pick: choose, fold: (key, summary, ...rows) => this.details(key, summary, ...rows) });
+      if (found.mustChoose) {
+        // (no way taken yet: no numbers of one)
+        showOut(out, '–', false);
+        outUsd.textContent = '';
+        append(route, [ways, ...planWarnings(found).map((warning) => h('p', { class: 'warning small' }, `⚠ ${warning}`)), this.tokenCaution(found)]);
+        return;
+      }
       showOut(out, formatAmount(found.quoteOut, decimalsOut), true);
       // both sides in dollars from the same prices, and what the swap costs in value (fees, price impact)
       const valueIn = swapDollars(found.amountIn, found.tokenIn.decimals, found.usdIn);
@@ -4554,9 +4573,7 @@ export class AppUi {
       );
       const minUsd = swapDollars(found.minOut, decimalsOut, found.usdOut);
       const rate = Number(found.quoteOut) / 10 ** decimalsOut / (Number(found.amountIn) / 10 ** found.tokenIn.decimals);
-      const taken = found.quotes.find((quote) => quote.best);
-      const withGas = found.quotes.some((quote) => quote.gasUsd !== undefined);
-      clear(route);
+      const taken = found.quotes.find((quote) => quote.chosen);
       append(route, [
         routeRow('Kurs', `1 ${found.symbolIn} = ${amount(rate)} ${found.symbolOut}`),
         routeRow(
@@ -4565,32 +4582,37 @@ export class AppUi {
           minUsd !== undefined ? h('span', { class: 'muted' }, ` ≈ ${money(minUsd)}`) : null,
         ),
         taken?.gasUsd !== undefined ? routeRow('Gas (geschätzt)', `≈ ${money(taken.gasUsd)}`) : null,
-        h('div', { class: 'swap-route-row' }, h('span', { class: 'muted' }, 'Bester Weg'), h('strong', {}, found.wayLabel)),
-        found.quotes.length > 1
-          ? h(
-              'table',
-              { class: 'swap-quotes', 'aria-label': 'Verglichene Wege' },
-              h('thead', {}, h('tr', {}, h('th', {}, 'Weg'), h('th', {}, found.symbolOut), withGas ? h('th', {}, 'Gas') : null)),
-              h(
-                'tbody',
-                {},
-                ...found.quotes.map((quote) =>
-                  h(
-                    'tr',
-                    { class: `swap-quote${quote.best ? ' best' : ''}${quote.amountOut === undefined ? ' failed' : ''}` },
-                    h('td', {}, quote.best ? icon('check') : null, quote.label),
-                    h('td', {}, quote.amountOut !== undefined ? formatAmount(quote.amountOut, decimalsOut) : 'kein Angebot'),
-                    withGas ? h('td', {}, quote.amountOut !== undefined && quote.gasUsd !== undefined ? money(quote.gasUsd) : '–') : null,
-                  ),
-                ),
-              ),
-            )
-          : null,
+        ways,
         found.wayNote ? h('p', { class: 'small muted swap-way-note' }, found.wayNote) : null,
         ...found.warnings.map((warning) => h('p', { class: 'warning small' }, `⚠ ${warning}`)),
         this.tokenCaution(found),
         this.swapTax(purse, found),
       ]);
+    };
+    // a tap on another way: worked out from the answers already there, nothing is asked again
+    const choose = (id: string) => {
+      const before = plan;
+      if (!before) return;
+      way = before.plan.quotes.find((quote) => quote.id === id)?.best ? undefined : id;
+      keep();
+      message.textContent = '';
+      // (nothing to confirm until its numbers stand there)
+      plan = undefined;
+      const mine = ++asked;
+      const done = (found: SwapPlan, text = '') => {
+        if (mine !== asked || before.key !== requestKey()) return;
+        plan = { ...before, plan: found };
+        const focused = route.contains(document.activeElement);
+        showPlan(found);
+        // (chosen with the arrow keys: the next one goes on from here)
+        if (focused) route.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.focus();
+        message.textContent = text;
+      };
+      void purse.trader.chooseWay(before.plan, id).then(done, (error: unknown) => {
+        way = before.plan.quotes.find((quote) => quote.chosen && !quote.best)?.id;
+        keep();
+        done(before.plan, tradeErrorText(error));
+      });
     };
     const keep = () => {
       const token = chosen();
@@ -4603,6 +4625,7 @@ export class AppUi {
         custom: custom.value,
         amount: amountInput.value,
         slippage: slippage.value,
+        way,
       };
     };
     const quote = () => {
@@ -4611,7 +4634,10 @@ export class AppUi {
       message.textContent = '';
       const typed = amountInput.value.trim();
       message.textContent = amountHint(typed);
+      showWho();
       if (!typed || message.textContent || (to.value === 'custom' && !/^0x[0-9a-fA-F]{40}$/.test(custom.value.trim()))) {
+        // (an answer still on its way is for what stood there before)
+        asked++;
         resetQuote();
         return;
       }
@@ -4627,6 +4653,8 @@ export class AppUi {
             tokenOut: targetAddress(),
             amount: typedAmount(typed),
             slippagePercent: Number(slippage.value),
+            byHand: true,
+            way,
           })
           .then((found) => {
             if (mine !== asked || key !== requestKey()) return;
@@ -4711,6 +4739,7 @@ export class AppUi {
       if (from.value === shownFrom) return;
       shownFrom = from.value;
       amountInput.value = '';
+      way = undefined;
       fillTargets();
       showUsd();
       quote();
@@ -4722,6 +4751,7 @@ export class AppUi {
       to.addEventListener(event, () => {
         if (to.value === shownTo) return;
         shownTo = to.value;
+        way = undefined;
         syncCustom();
         showTokens();
         quote();
@@ -4731,7 +4761,10 @@ export class AppUi {
       showUsd();
       quote();
     });
-    custom.addEventListener('input', quote);
+    custom.addEventListener('input', () => {
+      way = undefined;
+      quote();
+    });
     slippage.addEventListener('change', quote);
     const max = h('button', { type: 'button', class: 'swap-max' }, 'Max');
     max.addEventListener('click', async () => {
@@ -4762,6 +4795,7 @@ export class AppUi {
       from.value = String(index);
       shownFrom = from.value;
       amountInput.value = '';
+      way = undefined;
       fillTargets();
       if ([...to.options].some((option) => option.value === back)) to.value = back;
       shownTo = to.value;
@@ -4788,23 +4822,32 @@ export class AppUi {
       custom.value = draft.custom;
       slippage.value = draft.slippage;
       amountInput.value = draft.amount;
+      way = draft.way;
       syncCustom();
       showTokens();
       showUsd();
       if (draft.amount) quote();
     }
+    showWho();
     let busy = false;
     const submit = (): boolean => {
       if (busy) return false;
       message.textContent = amountHint(amountInput.value);
       if (message.textContent) return false;
+      const confirm = (found: SwapPlan) => {
+        if (found.mustChoose) message.textContent = 'Tippe erst einen Weg an.';
+        else this.confirmSwap(purse, found);
+      };
       // the quote on the screen if it is fresh and for these inputs, else a new one
       if (plan && plan.key === requestKey() && Date.now() - plan.at < 30_000) {
-        this.confirmSwap(purse, plan.plan);
+        confirm(plan.plan);
         return false;
       }
       busy = true;
       button.disabled = true;
+      clearTimeout(timer);
+      const mine = ++asked;
+      const key = requestKey();
       const token = chosen();
       void purse.trader
         .prepareSwap({
@@ -4813,14 +4856,20 @@ export class AppUi {
           tokenOut: targetAddress(),
           amount: typedAmount(amountInput.value),
           slippagePercent: Number(slippage.value),
+          byHand: true,
+          way,
         })
         .then((found) => {
-          plan = { plan: found, at: Date.now(), key: requestKey() };
+          // (typed on meanwhile, or another way chosen: this answer is for something else)
+          if (mine !== asked || key !== requestKey()) return;
+          plan = { plan: found, at: Date.now(), key };
           showPlan(found);
           // (another tab meanwhile: no question pops up there)
-          if (this.tab === 'swap') this.confirmSwap(purse, found);
+          if (this.tab === 'swap') confirm(found);
         })
         .catch((error) => {
+          if (mine !== asked || key !== requestKey()) return;
+          resetQuote();
           message.textContent = tradeErrorText(error);
         })
         .finally(() => {
@@ -4843,7 +4892,7 @@ export class AppUi {
         h(
           'div',
           { class: 'swap-box get' },
-          h('div', { class: 'swap-box-head' }, h('span', {}, 'Du bekommst'), h('span', { class: 'swap-box-side muted' }, 'bester Weg, automatisch')),
+          h('div', { class: 'swap-box-head' }, h('span', {}, 'Du bekommst'), whoChooses),
           h('div', { class: 'swap-box-main' }, out, h('span', { class: 'swap-token picks' }, getLogo, getSymbol, icon('unfold'), to, pickButton)),
           h('div', { class: 'swap-box-foot' }, outUsd),
         ),
@@ -4855,7 +4904,7 @@ export class AppUi {
         h(
           'p',
           { class: 'small muted' },
-          'Bei jedem Tausch fragt die App die direkten Pools aller ihrer DEXe und die Aggregatoren KyberSwap und Velora und nimmt automatisch den Weg, der nach Abzug des Gases am meisten bringt. Auf den jüngeren Chains (z. B. Robinhood Chain) und wo sonst nichts geht, rechnet sie auch zwei Schritte über WETH oder einen Stablecoin mit, z. B. ETH → USDG → NVDA. Die Dollarwerte kommen aus den Kursen der Wallet. Vor dem Senden siehst du alles noch einmal und bestätigst mit Fingerabdruck oder PIN.',
+          'Bei jedem Tausch fragt die App die direkten Pools aller ihrer DEXe und die Aggregatoren KyberSwap und Velora. Von selbst nimmt sie den Weg, der nach Abzug des Gases am meisten bringt; tippst du einen anderen an, nimmt sie den. „Geprobt“ heißt: Die App hat den Tausch mit deiner Wallet an der Chain durchgespielt, ohne etwas zu senden, der Betrag ist also der, der wirklich ankommt. Kurz vor dem Senden probt sie jeden Weg noch einmal; ginge er schief, sendet sie nichts und zeigt dir die anderen. Auf den jüngeren Chains (z. B. Robinhood Chain) und wo sonst nichts geht, rechnet sie auch zwei Schritte über WETH oder einen Stablecoin mit, z. B. ETH → USDG → NVDA. Die Dollarwerte kommen aus den Kursen der Wallet. Vor dem Senden siehst du alles noch einmal und bestätigst mit Fingerabdruck oder PIN.',
         ),
       ],
       submit,
@@ -4902,39 +4951,92 @@ export class AppUi {
   }
 
   private confirmSwap(purse: Purse, plan: SwapPlan): void {
-    let trap = false;
-    const refusal = h('p', { class: 'error small', role: 'alert' });
-    this.openDialog(
-      'Tausch bestätigen',
-      [
-        ...plan.lines.map((line, index) => h('p', { class: index === 0 ? 'big' : 'small break' }, line)),
-        ...plan.warnings.map((warning) => h('p', { class: 'warning small' }, `⚠ ${warning}`)),
-        this.tokenCaution(plan, () => (trap = true)),
-        this.swapTax(purse, plan),
-        h('p', { class: 'small muted' }, 'Bekommt der Tausch weniger als das Minimum, bricht die Chain ihn ab: dann kostet er nur das Gas.'),
-        refusal,
-      ],
-      'Jetzt tauschen',
-      () => {
-        // as when a position is opened: no money into a token that cannot be sold
-        if (trap) {
-          refusal.textContent = 'Die App kauft diesen Token nicht.';
-          return false;
-        }
-        const typed = this.swapDraft?.amount;
-        void this.runTrade('Tausch bestätigen', async (progress) => {
-          const { swapHash, title, note } = await this.swapOnRecord(purse, plan, plan.wayLabel, progress);
+    this.swapSheet(
+      {
+        purse,
+        title: 'Tausch bestätigen',
+        action: 'Jetzt tauschen',
+        label: 'Tausch bestätigen',
+        // (the form behind it has the list)
+        list: false,
+        notes: (now, trapped) => [this.tokenCaution(now, trapped), this.swapTax(purse, now)],
+        foot: [h('p', { class: 'small muted' }, 'Bekommt der Tausch weniger als das Minimum, bricht die Chain ihn ab: dann kostet er nur das Gas.')],
+        go: async (now, swap) => {
+          const typed = this.swapDraft?.amount;
+          const { swapHash, title, note } = await swap(now.wayLabel);
           // done with this amount (unless the next one is typed already); the tokens stay chosen
           if (this.swapDraft && this.swapDraft.amount === typed) {
             this.swapDraft.amount = '';
+            this.swapDraft.way = undefined;
             this.swapCard = undefined;
           }
           // the wallet shows the token bought from now on, also one that is on no list
-          if (!plan.nativeOut) purse.wallet.remember(plan.chainId, plan.tokenOut.address);
-          this.hooks.log.push('meldung', undefined, `Getauscht auf ${chainLabel(plan.chainId)}: ${title} (${plan.wayLabel}): ${swapHash}`);
+          if (!now.nativeOut) purse.wallet.remember(now.chainId, now.tokenOut.address);
+          this.hooks.log.push('meldung', undefined, `Getauscht auf ${chainLabel(now.chainId)}: ${title} (${now.wayLabel}): ${swapHash}`);
           this.toast(`Getauscht: ${title}.${note ? ` ${note}` : ''}`);
           if (!purse.account.bot) purse.reload();
-        });
+        },
+      },
+      plan,
+    );
+  }
+
+  /**
+   * The question before a swap, alone or as the first step of something. If the way chosen does not go (its last trial
+   * says so, or the chain stops it), nothing was swapped: the same question comes again, with the reason and the other
+   * ways, asked for anew (`refused`).
+   */
+  private swapSheet(sheet: SwapSheet, plan: SwapPlan | Promise<SwapPlan>, refused?: { text: string; way?: string }): void {
+    const { purse } = sheet;
+    let trap = false;
+    const choice = new SwapChoice(
+      plan,
+      {
+        choose: (from, id) => purse.trader.chooseWay(from, id),
+        renew: (from) => purse.trader.renew(from),
+        errorText: tradeErrorText,
+        fold: (key, summary, ...rows) => this.details(key, summary, ...rows),
+        notes: (now) => sheet.notes?.(now, () => (trap = true)) ?? [],
+      },
+      { list: sheet.list || refused !== undefined, failed: refused?.way },
+    );
+    const { tab } = this;
+    this.openDialog(
+      refused ? 'Der Tausch ging nicht' : sheet.title,
+      [refused ? h('p', { class: 'error small break swap-refused', role: 'alert' }, refused.text) : null, ...(sheet.head ?? []), choice.element, ...sheet.foot],
+      sheet.action,
+      () => {
+        // as when a position is opened: no money into a token that cannot be sold
+        if (trap) {
+          choice.say('Die App kauft diesen Token nicht.');
+          return false;
+        }
+        const now = choice.taken();
+        if (!now) return false;
+        let no: WayRefusedError | undefined;
+        void this.runTrade(
+          sheet.label,
+          (progress) =>
+            sheet.go(
+              now,
+              async (detail) => {
+                try {
+                  return await this.swapOnRecord(purse, now, detail, progress);
+                } catch (error) {
+                  if (error instanceof WayRefusedError) no = error;
+                  throw error;
+                }
+              },
+              progress,
+            ),
+          () => {
+            // (somebody who went on to something else gets the message at the edge of the screen only)
+            if (!no || this.tab !== tab || this.dialog) return undefined;
+            const way = now.quotes.find((quote) => quote.chosen)?.id;
+            const text = refusedText(no);
+            return () => this.swapSheet(sheet, purse.trader.besides(now, way), { text, way });
+          },
+        );
         return true;
       },
     );
@@ -4944,7 +5046,7 @@ export class AppUi {
    * A swap that stands in the history from the moment it goes out: first with what it should bring, then with what it
    * brought. If it fails or the app is closed before the block, `settlePending` finds out what became of it.
    */
-  private async swapOnRecord(purse: Purse, plan: SwapPlan, detail: string, progress: (text: string) => void): Promise<{ received: bigint; swapHash: string; title: string; note?: string }> {
+  private async swapOnRecord(purse: Purse, plan: SwapPlan, detail: string, progress: (text: string) => void): Promise<Swapped> {
     const titled = (out: string) => `${formatAmount(plan.amountIn, plan.nativeIn ? 18 : plan.tokenIn.decimals)} ${plan.symbolIn} → ${out} ${plan.symbolOut}`;
     const amountOut = (amount: bigint) => formatAmount(amount, plan.nativeOut ? 18 : plan.tokenOut.decimals);
     let number: number | undefined;
@@ -5138,7 +5240,7 @@ export class AppUi {
         if (pay && typedValue(payAmount.value) !== undefined) {
           const target = zapTarget(chosen);
           void this.trader
-            .prepareSwap({ chainId: chosen.chainId, tokenIn: pay.address, tokenOut: target.address, amount: typedAmount(payAmount.value) })
+            .prepareSwap({ chainId: chosen.chainId, tokenIn: pay.address, tokenOut: target.address, amount: typedAmount(payAmount.value), byHand: true })
             .then(this.whileOpen((swap) => this.confirmZap(swap, { info: chosen, ...amounts, rangePercent: range, stake: stake.checked })))
             .catch((error) => {
               message.textContent = tradeErrorText(error);
@@ -5306,15 +5408,17 @@ export class AppUi {
   }
 
   /** A swap into one of the pool's tokens, then the new position with everything (asked once for both). */
-  private confirmZap(swap: SwapPlan, request: CreateRequest): void {
+  private confirmZap(first: SwapPlan, request: CreateRequest): void {
     const { info } = request;
-    const target = swap.tokenOut;
-    this.openDialog(
-      'Tauschen und Position anlegen?',
-      [
-        h('h3', {}, `1. Tauschen in ${target.symbol}`),
-        ...swap.lines.map((line, index) => h('p', { class: index === 0 ? 'big' : 'small break' }, line)),
-        ...swap.warnings.map((warning) => h('p', { class: 'warning small' }, `⚠ ${warning}`)),
+    const target = first.tokenOut;
+    this.swapSheet({
+      purse: this.botPurse(),
+      title: 'Tauschen und Position anlegen?',
+      action: 'Jetzt anlegen',
+      label: 'Position anlegen',
+      list: true,
+      head: [h('h3', {}, `1. Tauschen in ${target.symbol}`)],
+      foot: [
         h('h3', {}, '2. Position anlegen'),
         info.hook ? hookFeeBox(info.hook) : null,
         h(
@@ -5324,34 +5428,30 @@ export class AppUi {
         ),
         h('p', { class: 'small muted' }, 'Bekommt ein Schritt weniger als sein Minimum, bricht die Chain ihn ab. Bricht etwas ab, bleiben die Token im Wallet.'),
       ],
-      'Jetzt anlegen',
-      () => {
-        void this.runTrade('Position anlegen', async (progress) => {
-          const at = Date.now();
-          const spent = await this.trader
-            .watchSpending(info.chainId, [info.token0.address, info.token1.address, ...(swap.nativeIn ? [] : [swap.tokenIn.address])])
-            .catch(() => undefined);
-          const swapped = await this.swapOnRecord(this.botPurse(), swap, swap.wayLabel, progress);
-          this.hooks.log.push('meldung', undefined, `Getauscht für eine neue Position auf ${chainLabel(info.chainId)}: ${swapped.title} (${swap.wayLabel}): ${swapped.swapHash}`);
-          // the amounts typed plus what the swap brought, with the pool and the wallet read again
-          const add = (typed: string, token: TokenRef) =>
-            token.address === target.address ? addAmounts(typed, swapped.received, token.decimals) : typed;
-          const fresh = await this.trader.poolInfo({
-            chainId: info.chainId,
-            dex: info.dex,
-            tokens: [info.token0.address, info.token1.address],
-            fee: info.key,
-            tickSpacing: info.key,
-            v4Key: info.v4Key,
-          });
-          progress('Plane die Position …');
-          const plan = await this.trader.planCreate({ ...request, info: fresh, amount0: add(request.amount0, info.token0), amount1: add(request.amount1, info.token1) });
-          const result = await this.createOnRecord(plan, progress);
-          await this.afterCreate(plan, result, { at, usd: await spent?.() });
+      go: async (now, swap, progress) => {
+        const at = Date.now();
+        const spent = await this.trader
+          .watchSpending(info.chainId, [info.token0.address, info.token1.address, ...(now.nativeIn ? [] : [now.tokenIn.address])])
+          .catch(() => undefined);
+        const swapped = await swap(now.wayLabel);
+        this.hooks.log.push('meldung', undefined, `Getauscht für eine neue Position auf ${chainLabel(info.chainId)}: ${swapped.title} (${now.wayLabel}): ${swapped.swapHash}`);
+        // the amounts typed plus what the swap brought, with the pool and the wallet read again
+        const add = (typed: string, token: TokenRef) =>
+          token.address === target.address ? addAmounts(typed, swapped.received, token.decimals) : typed;
+        const fresh = await this.trader.poolInfo({
+          chainId: info.chainId,
+          dex: info.dex,
+          tokens: [info.token0.address, info.token1.address],
+          fee: info.key,
+          tickSpacing: info.key,
+          v4Key: info.v4Key,
         });
-        return true;
+        progress('Plane die Position …');
+        const plan = await this.trader.planCreate({ ...request, info: fresh, amount0: add(request.amount0, info.token0), amount1: add(request.amount1, info.token1) });
+        const result = await this.createOnRecord(plan, progress);
+        await this.afterCreate(plan, result, { at, usd: await spent?.() });
       },
-    );
+    }, first);
   }
 
   /** Opens the position, in the history from just before it goes out (its end is looked up if the app is closed meanwhile). */
@@ -5404,8 +5504,11 @@ export class AppUi {
     this.newPosition(slot.id);
   }
 
-  /** Runs a swap or a new position after fingerprint/PIN: one at a time, each step as a message. */
-  private async runTrade(title: string, run: (progress: (text: string) => void) => Promise<void>): Promise<void> {
+  /**
+   * Runs a swap or a new position after fingerprint/PIN: one at a time, each step as a message. `instead`: asked after a
+   * failure, what to show when all is put away, in place of the message.
+   */
+  private async runTrade(title: string, run: (progress: (text: string) => void) => Promise<void>, instead?: () => (() => void) | undefined): Promise<void> {
     if (this.trading) {
       this.toast('Es läuft schon ein Tausch oder eine neue Position.', true);
       return;
@@ -5415,11 +5518,14 @@ export class AppUi {
       return;
     }
     this.trading = true;
+    let next: (() => void) | undefined;
     try {
       await run((text) => this.toast(text));
     } catch (error) {
       const text = tradeErrorText(error);
-      this.toast(text, true);
+      next = instead?.();
+      if (next) this.nothingGoing();
+      else this.toast(text, true);
       this.hooks.log.push('warnung', undefined, `${title}: ${text}`);
     } finally {
       this.trading = false;
@@ -5427,6 +5533,7 @@ export class AppUi {
       this.loadBalances(0);
       this.drawWhenDone();
     }
+    next?.();
   }
 
   /**
@@ -7934,7 +8041,7 @@ export class AppUi {
       );
       return;
     }
-    const request = (side: TokenChoice) => this.trader.prepareSwap({ chainId, tokenIn: token.address, tokenOut: side.value, amount: typed });
+    const request = (side: TokenChoice) => this.trader.prepareSwap({ chainId, tokenIn: token.address, tokenOut: side.value, amount: typed, byHand: true });
     const results = await Promise.allSettled(pair.map(request));
     const plans = results.map((result) => (result.status === 'fulfilled' ? result.value : undefined));
     const worth = (plan: SwapPlan | undefined) =>
@@ -7946,29 +8053,30 @@ export class AppUi {
     else throw (results[0] as PromiseRejectedResult).reason;
     const plan = plans[best]!;
     if (this.dialog !== sheet) return;
-    this.openDialog(
-      'Tauschen und Position erhöhen?',
-      [
-        h('h3', {}, `1. Tauschen in ${plan.symbolOut}`),
-        ...plan.lines.map((line, index) => h('p', { class: index === 0 ? 'big' : 'small break' }, line)),
-        ...plan.warnings.map((warning) => h('p', { class: 'warning small' }, `⚠ ${warning}`)),
-        h('h3', {}, '2. Position erhöhen'),
-        h(
-          'p',
-          { class: 'small' },
-          `Der Bot zahlt das Getauschte in ${view.token0}/${view.token1} ein und tauscht dabei im Pool den passenden Teil ins Verhältnis der Range. ${this.stakeNote(view, 'erhöhen')}`,
-        ),
-        h('p', { class: 'small muted' }, 'Bekommt der Tausch weniger als sein Minimum, bricht die Chain ihn ab; dann bleibt alles im Wallet.'),
-      ],
-      'Jetzt erhöhen',
-      () => {
-        void this.runTrade('Position erhöhen', async (progress) => {
-          const swapped = await this.swapOnRecord(this.botPurse(), plan, `${plan.wayLabel} · zum Erhöhen`, progress);
-          this.hooks.log.push('meldung', undefined, `Getauscht, um ${view.token0}/${view.token1} #${positionLabel(view.tokenId)} zu erhöhen: ${swapped.title} (${plan.wayLabel}): ${swapped.swapHash}`);
-          this.requestAfterSwap(slot.id, best === 0 ? swapped.received : 0n, best === 1 ? swapped.received : 0n, now, plan.symbolOut);
-        });
-        return true;
+    this.swapSheet(
+      {
+        purse: this.botPurse(),
+        title: 'Tauschen und Position erhöhen?',
+        action: 'Jetzt erhöhen',
+        label: 'Position erhöhen',
+        list: true,
+        head: [h('h3', {}, `1. Tauschen in ${plan.symbolOut}`)],
+        foot: [
+          h('h3', {}, '2. Position erhöhen'),
+          h(
+            'p',
+            { class: 'small' },
+            `Der Bot zahlt das Getauschte in ${view.token0}/${view.token1} ein und tauscht dabei im Pool den passenden Teil ins Verhältnis der Range. ${this.stakeNote(view, 'erhöhen')}`,
+          ),
+          h('p', { class: 'small muted' }, 'Bekommt der Tausch weniger als sein Minimum, bricht die Chain ihn ab; dann bleibt alles im Wallet.'),
+        ],
+        go: async (taken, swap) => {
+          const swapped = await swap(`${taken.wayLabel} · zum Erhöhen`);
+          this.hooks.log.push('meldung', undefined, `Getauscht, um ${view.token0}/${view.token1} #${positionLabel(view.tokenId)} zu erhöhen: ${swapped.title} (${taken.wayLabel}): ${swapped.swapHash}`);
+          this.requestAfterSwap(slot.id, best === 0 ? swapped.received : 0n, best === 1 ? swapped.received : 0n, now, taken.symbolOut);
+        },
       },
+      plan,
     );
   }
 
@@ -9377,6 +9485,12 @@ export class AppUi {
     return h('button', { type: 'button', class: 'link', onclick: () => this.hooks.platform.openUrl(url) }, ` ${text}`);
   }
 
+  /** What a trade was doing last ("Probiere … aus …") goes: it is over, and a sheet says how. */
+  private nothingGoing(): void {
+    for (const shown of [...this.toastBox.children]) if (shown.classList.contains('going')) shown.remove();
+    this.hooks.platform.haptic?.('error');
+  }
+
   toast(text: string, error = false): void {
     // the same words again: the one on screen goes, the new one starts its time
     const words = glue(readable(text));
@@ -9484,8 +9598,35 @@ function qrSvg(text: string): SVGSVGElement {
   return svg;
 }
 
-/** Whole units without grouping, for an input field ("0.5", not "0,5"). */
-/** The pool token a zap swaps into: wrapped ETH or a stablecoin where the pool has one (the deepest routes). */
+/** What a swap brought. */
+interface Swapped {
+  received: bigint;
+  swapHash: string;
+  title: string;
+  /** The swap is through, but a step after it is not. */
+  note?: string;
+}
+
+/** The question before a swap: the words around it, and what follows when it is confirmed (`swapSheet`). */
+interface SwapSheet {
+  /** Whose swap it is. */
+  purse: Purse;
+  title: string;
+  /** Its button. */
+  action: string;
+  /** What the fingerprint and the protocol call it. */
+  label: string;
+  /** Its ways can be chosen on the sheet. */
+  list: boolean;
+  /** Under the numbers of the way chosen; `trapped`: the token bought is a trap, the app stays out. */
+  notes?(plan: SwapPlan, trapped: () => void): Child[];
+  /** Above and below the swap. */
+  head?: Child[];
+  foot: Child[];
+  /** Does it: `swap` sends the swap (with these words in the history), the rest is what it was for. */
+  go(plan: SwapPlan, swap: (detail: string) => Promise<Swapped>, progress: (text: string) => void): Promise<void>;
+}
+
 /** A token to pay out in or in with: its address (checksummed) or "native" for the gas coin, and its symbol. */
 interface TokenChoice {
   value: string;
@@ -9506,6 +9647,7 @@ function zapSideOf(pair: readonly TokenChoice[]): number {
   return 1;
 }
 
+/** The pool token a zap swaps into: wrapped ETH or a stablecoin where the pool has one (the deepest routes). */
 function zapTarget(info: PoolInfo): TokenRef {
   const stable = /^(USDC|USDBC|USDT|USDT0|USD₮0|DAI|USDS|EURC)$/i;
   const weth = /^W(ETH|BNB|POL|AVAX)$/i;
@@ -9527,6 +9669,7 @@ function addAmounts(typed: string, add: bigint, decimals: number): string {
   return formatUnitsPlain((base > 0n ? base : 0n) + add, decimals);
 }
 
+/** Whole units without grouping, for an input field ("0.5", not "0,5"). */
 function formatUnitsPlain(value: bigint, decimals: number): string {
   const text = value.toString().padStart(decimals + 1, '0');
   const whole = text.slice(0, text.length - decimals);
@@ -9960,6 +10103,14 @@ function isEditing(element: Element | null, container: HTMLElement): boolean {
 
 function near(a: number, b: number): boolean {
   return Math.abs(a - b) < 1e-6;
+}
+
+/** Why a swap did not happen, for the sheet with the other ways: with what became of the money. */
+function refusedText(error: WayRefusedError): string {
+  if (error instanceof NotSentError) return error.message;
+  const stopped = /^Transaktion fehlgeschlagen: (0x[0-9a-f]+)/i.exec(error.message);
+  const why = stopped ? `Die Chain hat den Tausch abgebrochen (Transaktion ${shortAddress(stopped[1]!)}).${error.message.slice(stopped[0].length)}` : error.message;
+  return `${/[.!?]$/.test(why) ? why : `${why}.`} Getauscht ist nichts, bezahlt höchstens das Gas.`;
 }
 
 function tradeErrorText(error: unknown): string {

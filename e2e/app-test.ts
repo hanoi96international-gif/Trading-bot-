@@ -1657,7 +1657,10 @@ for (const name of ['innerText', 'textContent', 'allInnerTexts', 'allTextContent
 const pageErrors: string[] = [];
 page.on('pageerror', (error: Error) => pageErrors.push(error.message));
 page.on('console', (message: any) => {
-  if (message.type() === 'error') pageErrors.push(message.text());
+  if (message.type() !== 'error') return;
+  // (a request that failed: which one, the text alone does not say)
+  const { url } = message.location() as { url?: string };
+  pageErrors.push(`${message.text()}${url && !message.text().includes(url) ? ` (${url})` : ''}`);
 });
 /**
  * What no page may show, whatever it is about: values that are no values, an icon above its words instead of before them,

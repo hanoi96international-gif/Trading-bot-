@@ -7,9 +7,11 @@ import { SolanaGuardError } from '../src/solana/guard.ts';
 import { newSolanaKeypair } from '../src/solana/keys.ts';
 import { ASSOCIATED_TOKEN_PROGRAM, SYSTEM_PROGRAM, TOKEN_2022_PROGRAM, TOKEN_PROGRAM, USDC_MINT, associatedTokenAddress } from '../src/solana/programs.ts';
 import { RFQ_PROGRAM, type RfqExpectation, SolanaRfqError, checkRfqMessage, parseRfqOrder, withAmountOut } from '../src/solana/rfq.ts';
-import type { RawAccount } from '../src/solana/rpc.ts';
+import { type RawAccount, SolanaRpcError } from '../src/solana/rpc.ts';
 import { type Instruction, compileV0Message, parseLookupTable, parseTransaction, unsignedTransaction } from '../src/solana/tx.ts';
-import { OWN_SIGNATURE, SolanaTrader } from '../src/app/solana-swap.ts';
+import { NoConnectionError, isSilentService } from '../src/no-connection.ts';
+import { useDelay } from '../src/timers.ts';
+import { JUPITER_PROGRAM, OWN_SIGNATURE, SolanaRefusedError, type SolanaSwapError, type SolanaSwapPlan, SolanaTrader, takenQuote } from '../src/app/solana-swap.ts';
 
 const TAKER = '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM';
 const SPYX = 'XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W';
@@ -107,8 +109,25 @@ test('Eine zusätzliche Anweisung mit der Wallet darin wird abgelehnt, eine des 
   assert.throws(() => check([{ programId: RFQ_PROGRAM, keys: [at(MAKER.address, true)], data: Uint8Array.from(FILL) }]), /Programm/);
 });
 
+/** What the wallet signs for Jupiter's way over pools. */
+const poolSwap = encodeBase64(unsignedTransaction(compileV0Message(OWNER.address, [{ programId: JUPITER_PROGRAM, keys: [at(OWNER.address, true), at(paysFrom), at(paysTo)], data: Uint8Array.from([1]) }], encodeBase58(new Uint8Array(32).fill(7)), [])));
+
+interface Played {
+  stock?: bigint;
+  answer?: 'ok' | 'none' | 'refused';
+  expireIn?: number;
+  lands?: boolean;
+  steals?: boolean;
+  /** Jupiter has a way over pools, too (it brings a little more), and this becomes of its transaction. */
+  pool?: 'ok' | 'refused' | 'fails';
+  /** These are in trouble (HTTP 503); "build": Jupiter names a price but does not write the transaction. */
+  down?: ('jupiter' | 'raydium' | 'relay' | 'traders' | 'build')[];
+  /** The traders are closed. */
+  closed?: boolean;
+}
+
 /** A node and Jupiter as far as a trade with a trader needs them. */
-function world(options: { stock?: bigint; answer?: 'ok' | 'none' | 'refused'; expireIn?: number; lands?: boolean; steals?: boolean } = {}) {
+function world(options: Played = {}) {
   const amount = 100_000_000n;
   const out = 13_000_000n;
   const usdcBefore = 250_000_000n;
@@ -126,17 +145,17 @@ function world(options: { stock?: bigint; answer?: 'ok' | 'none' | 'refused'; ex
     return account;
   };
   const sol = (lamports: bigint): RawAccount => ({ lamports, owner: SYSTEM_PROGRAM, data: new Uint8Array(0), executable: false });
-  const seen = { executed: [] as string[], simulated: [] as bigint[], own: '' };
+  const seen = { executed: [] as string[], simulated: [] as bigint[], own: '', sent: 0 };
   const rpc = {
     blockHeight: async () => 1_000,
     mintInfo: async (mint: string) => ({ program: mint === USDC_MINT ? TOKEN_PROGRAM : TOKEN_2022_PROGRAM, decimals: mint === USDC_MINT ? 6 : 8 }),
     accounts: async (addresses: string[]) => addresses.map((address) => (address === OWNER.address ? sol(10n ** 9n) : address === paysFrom ? tokenAccount(USDC_MINT, usdcBefore) : address === stock ? stockAccount() : undefined)),
     simulate: async (bytes: Uint8Array, addresses: string[]) => {
       const { message } = parseTransaction(bytes);
-      const fill = message.instructions.find((entry) => message.staticKeys[entry.programIdIndex] === RFQ_PROGRAM)!;
-      const brings = new DataView(fill.data.buffer, fill.data.byteOffset).getBigUint64(16, true);
+      const fill = message.instructions.find((entry) => message.staticKeys[entry.programIdIndex] === RFQ_PROGRAM);
+      const brings = fill ? new DataView(fill.data.buffer, fill.data.byteOffset).getBigUint64(16, true) : out + POOL_BRINGS_MORE;
       seen.simulated.push(brings);
-      if (brings > (options.stock ?? 10n ** 12n)) return { err: { InstructionError: [3, { Custom: 1 }] }, logs: ['insufficient funds'], accounts: [] };
+      if (fill && brings > (options.stock ?? 10n ** 12n)) return { err: { InstructionError: [3, { Custom: 1 }] }, logs: ['insufficient funds'], accounts: [] };
       return {
         err: null,
         logs: [],
@@ -145,6 +164,11 @@ function world(options: { stock?: bigint; answer?: 'ok' | 'none' | 'refused'; ex
         ),
       };
     },
+    send: async () => {
+      seen.sent++;
+      if (options.pool === 'refused') throw new SolanaRpcError('Blockhash not found', -32002);
+    },
+    status: async () => (options.pool === 'fails' ? { confirmed: false, err: { InstructionError: [1, { Custom: 6001 }] } } : { confirmed: true, err: null }),
     landed: async (signature: string) => (signature === 'händler-sig' && options.lands !== false ? { err: null } : undefined),
     signedBy: async (_address: string, own: string) => {
       seen.own = own;
@@ -162,11 +186,18 @@ function world(options: { stock?: bigint; answer?: 'ok' | 'none' | 'refused'; ex
       const signed = Uint8Array.from([2, ...new Uint8Array(64), ...new Uint8Array(64).fill(9), ...transaction.messageBytes]);
       return signed;
     },
-    sign: () => {
-      throw new Error('allein unterschreiben geht hier nicht');
+    sign: (transaction: ReturnType<typeof parseTransaction>) => {
+      if (!options.pool) throw new Error('allein unterschreiben geht hier nicht');
+      return Uint8Array.from([1, ...new Uint8Array(64).fill(8), ...transaction.messageBytes]);
     },
   };
+  const down = (what: NonNullable<Played['down']>[number]) => options.down?.includes(what);
   const requester = async (request: { method: string; url: string; body?: string }) => {
+    const asked = request.url.includes('/ultra/v1/order') ? 'traders' : request.url.includes('/swap/v1/quote') ? 'jupiter' : request.url.endsWith('/swap/v1/swap') ? 'build' : request.url.includes('raydium') ? 'raydium' : undefined;
+    if (asked && down(asked)) return { status: 503, body: '{"message":"Service Unavailable"}' };
+    if (options.closed && asked === 'traders') return { status: 400, body: JSON.stringify({ error: 'Trading is not available outside of market hours' }) };
+    if (options.pool && asked === 'jupiter') return { status: 200, body: JSON.stringify({ outAmount: String(out + POOL_BRINGS_MORE), otherAmountThreshold: String((out * 99n) / 100n), routePlan: [{ swapInfo: { label: 'Orca' } }] }) };
+    if (options.pool && asked === 'build') return { status: 200, body: JSON.stringify({ swapTransaction: poolSwap, lastValidBlockHeight: 2_000 }) };
     if (request.url.includes('/ultra/v1/order')) {
       const expireAt = Math.floor(Date.now() / 1000) + (options.expireIn ?? 50);
       const taker = new URL(request.url).searchParams.get('taker');
@@ -179,13 +210,30 @@ function world(options: { stock?: bigint; answer?: 'ok' | 'none' | 'refused'; ex
     }
     return { status: 400, body: JSON.stringify({ error: 'No routes found' }) };
   };
-  const relay = { rawQuote: async () => Promise.reject(new Error('kein Weg')) };
+  const relay = { rawQuote: async () => Promise.reject(down('relay') ? new Error('Relay ist gerade nicht erreichbar (timeout).', { cause: new NoConnectionError('timeout') }) : new Error('kein Weg')) };
   const trader = new SolanaTrader(wallet as never, requester as never, relay as never, 1);
   const holding = { mint: USDC_MINT, symbol: 'USDC', decimals: 6, amount: usdcBefore, uiAmount: 250, accounts: [], verified: true };
   return { trader, holding, seen, amount, out };
 }
 
 const decodeBase58Key = (address: string): Uint8Array => decodeBase58(address);
+const POOL_BRINGS_MORE = 1_000n;
+
+/** What a swap says that did not come about. */
+const failureOf = (work: Promise<unknown>): Promise<SolanaRefusedError> =>
+  work.then(
+    () => assert.fail('getauscht, obwohl nichts ging'),
+    (error: SolanaRefusedError) => error,
+  );
+/** No waiting between the looks at a sent transaction. */
+const quick = async (work: () => Promise<void>) => {
+  useDelay(() => Promise.resolve());
+  try {
+    await work();
+  } finally {
+    useDelay(undefined);
+  }
+};
 
 test('Tausch beim Händler: fester Preis, eigene Unterschrift, die Kennung kommt erst danach', async () => {
   const { trader, holding, seen, amount, out } = world();
@@ -236,4 +284,72 @@ test('Keine Antwort nach dem Absenden: die Chain entscheidet; abgelehnt heißt n
   } finally {
     Date.now = now;
   }
+});
+
+test('Selbst gewählter Weg: nur er wird versucht; ohne Wahl springt der nächste ein', () =>
+  quick(async () => {
+    const all = world({ pool: 'ok' });
+    const plan = await all.trader.prepare(all.holding, SPYX, all.amount, 50, { traders: true });
+    assert.deepEqual(plan.quotes.map((quote) => quote.source), ['jupiter', 'traders']);
+    const taken = (chosen?: SolanaSwapPlan['chosen']) => takenQuote({ ...plan, chosen }).source;
+    assert.deepEqual([taken(), taken('traders'), taken('jupiter'), taken('raydium')], ['jupiter', 'traders', 'jupiter', 'jupiter'], 'ein Weg, den es nicht gibt, zählt nicht als Wahl');
+    // the best one by itself, the other one only because somebody chose it
+    assert.equal((await all.trader.swap(plan)).source, 'jupiter');
+    assert.deepEqual([all.seen.sent, all.seen.executed.length], [1, 0]);
+    const chosen = await all.trader.swap({ ...plan, chosen: 'traders' });
+    assert.deepEqual([chosen.source, chosen.received, all.seen.sent, all.seen.executed.length], ['traders', all.out, 1, 1]);
+    // Jupiter does not write its transaction: the traders' offer still reaches the minimum that was shown
+    const silent = world({ pool: 'ok', down: ['build'] });
+    const other = await silent.trader.prepare(silent.holding, SPYX, silent.amount, 50, { traders: true });
+    assert.equal((await silent.trader.swap(other)).source, 'traders');
+    // chosen by hand it stays with that one, and nothing is swapped
+    const alone = await failureOf(silent.trader.swap({ ...other, chosen: 'jupiter' }));
+    assert.ok(alone instanceof SolanaRefusedError);
+    assert.deepEqual([...alone.sources], ['jupiter']);
+    assert.equal(silent.seen.executed.length, 1, 'nur der Tausch von eben');
+  }));
+
+test('Die Chain lehnt den Tausch ab: Es steht da, welcher Weg es war und dass nichts getauscht ist; kein zweiter geht von selbst hinaus', () =>
+  quick(async () => {
+    for (const [pool, said] of [['refused', /^Der Knoten lehnt die Transaktion ab: Blockhash not found Getauscht ist nichts\.$/], ['fails', /^Die Transaktion ist gescheitert \(.*6001.*\)\. Getauscht ist nichts\.$/]] as const) {
+      const { trader, holding, seen, amount } = world({ pool });
+      const plan = await trader.prepare(holding, SPYX, amount, 50, { traders: true });
+      const error = await failureOf(trader.swap(plan));
+      assert.ok(error instanceof SolanaRefusedError, pool);
+      assert.match(error.message, said);
+      assert.deepEqual([[...error.sources], seen.sent, seen.executed.length, isSilentService(error)], [['jupiter'], 1, 0, false]);
+    }
+  }));
+
+test('Ein stummer Dienst hat nicht nein gesagt: daran erkennen es die Bots', async () => {
+  const asked = async (options: Played) => {
+    const { trader, holding, amount } = world(options);
+    return (await failureOf(trader.prepare(holding, SPYX, amount, 50, { traders: true }))) as SolanaSwapError;
+  };
+  // all of them said no (the traders have nothing in this one, either)
+  const no = world();
+  const none = await failureOf(no.trader.prepare(no.holding, SPYX, no.amount, 50));
+  assert.match(none.message, /^Kein Angebot\. Jupiter: kein Weg · Raydium: kein Weg · Relay: kein Weg$/);
+  assert.equal(isSilentService(none), false);
+  // one of them did not answer: whether it has a way is open
+  const relay = await asked({ down: ['relay', 'traders'] });
+  assert.match(relay.message, /Raydium: kein Weg · Relay ist gerade nicht erreichbar \(timeout\)\. · Händler: HTTP 503$/);
+  assert.equal(isSilentService(relay), true);
+  // the traders in trouble are no "kein Angebot"
+  const traders = await asked({ down: ['traders'] });
+  assert.match(traders.message, /Händler: HTTP 503$/);
+  assert.equal(isSilentService(traders), true);
+  // closed is an answer, whoever else is silent: the bot waits for the opening hours then
+  const closed = await asked({ closed: true, down: ['relay'] });
+  assert.deepEqual([closed.closed, isSilentService(closed)], [true, false]);
+  // the way that nobody could check, and the one that did not pass
+  const build = world({ pool: 'ok', down: ['build', 'traders'] });
+  const plan = await build.trader.prepare(build.holding, SPYX, build.amount, 50, { traders: true });
+  const open = await failureOf(build.trader.swap(plan));
+  assert.match(open.message, /^Der Weg ließ sich nicht prüfen, getauscht ist nichts\. Jupiter: HTTP 503$/);
+  assert.equal(isSilentService(open), true);
+  const thief = world({ steals: true });
+  const bad = await failureOf(thief.trader.swap(await thief.trader.prepare(thief.holding, SPYX, thief.amount, 50, { traders: true })));
+  assert.match(bad.message, /^Der Weg hat die Prüfung nicht bestanden, getauscht ist nichts\. Händler: /);
+  assert.equal(isSilentService(bad), false);
 });

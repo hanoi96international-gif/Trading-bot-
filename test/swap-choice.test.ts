@@ -2,12 +2,13 @@
 // answers here, and what is still held back in the moment of sending.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { getAddress } from 'ethers';
-import type { AggregatorRoute, SwapAggregator } from '../src/app/aggregator.ts';
+import { getAddress, makeError } from 'ethers';
+import { AggregatorError, type AggregatorRoute, type SwapAggregator } from '../src/app/aggregator.ts';
 import { DEFAULT_CONTRACTS } from '../src/app/settings.ts';
-import { NotSentError, type SwapPlan, type SwapQuote, TradeError, Trader, behindText, saleWarning } from '../src/app/trader.ts';
+import { NotSentError, type SwapPlan, type SwapQuote, TradeError, Trader, WayRefusedError, behindText, saleWarning } from '../src/app/trader.ts';
 import type { WalletHome } from '../src/app/wallet-home.ts';
 import { SendLock } from '../src/chain.ts';
+import { NoConnectionError, isSilentService } from '../src/no-connection.ts';
 import { useDelay } from '../src/timers.ts';
 import { type PlayedSwap, atLeast, swapCall, trialChain } from './helpers/trial-chain.ts';
 
@@ -44,8 +45,8 @@ interface Inner {
   swapInPool(...input: unknown[]): Promise<{ hash: string; received: bigint }>;
 }
 
-/** Base with WETH to sell: `quoted` pools (by fee) and what a swap there really does at the chain. */
-function base(quoted: Partial<Quote>[], played: (swap: PlayedSwap) => bigint | string, { kyber, simulates = true }: { kyber?: Partial<SwapAggregator>; simulates?: boolean } = {}) {
+/** Base with WETH to sell: `quoted` pools (by fee) and what a swap there really does at the chain. `silent`: what the node did not answer. */
+function base(quoted: Partial<Quote>[], played: (swap: PlayedSwap) => bigint | string, { kyber, simulates = true, silent = [] }: { kyber?: Partial<SwapAggregator>; simulates?: boolean; silent?: unknown[] } = {}) {
   const chain = trialChain({ [WETH]: 5n * ETH, coin: 5n * ETH }, played, { simulates });
   const wallet = {
     requireEngine: () => ({ address: ME, sendLock: () => new SendLock() }),
@@ -60,6 +61,7 @@ function base(quoted: Partial<Quote>[], played: (swap: PlayedSwap) => bigint | s
   const sent: Sent[] = [];
   inner.poolQuotes = async (...input) => {
     asked.push(input[5] as boolean);
+    (input[4] as unknown[]).push(...silent);
     const quotes = quoted.map((each) => ({ dex: 'uniswap-v3' as const, pool: pool(each.key!), key: each.key!, amountOut: 0n, ...each })).sort((a, b) => Number(b.amountOut - a.amountOut));
     return { quotes, silent: [], dear: [] };
   };
@@ -267,6 +269,94 @@ test('an aggregator\'s transaction is played before it goes out; nothing is appr
   assert.equal(next.key, 500);
   await world.trader.swap(next, () => undefined);
   assert.equal(world.sent.length, 1);
+});
+
+test('the same swap with the numbers of now: by the way somebody chose, else by the best one of now', async () => {
+  const prices: Record<number, number> = { ...PRICES };
+  const quoted = QUOTED.map((each) => ({ ...each }));
+  const world = base(quoted, (swap) => atLeast(dollars(swap, prices[swap.fee!]!), swap.minOut));
+  const plan = await world.trader.prepareSwap(request);
+  assert.ok(Date.now() - plan.at! < 10_000, 'das Angebot trägt seine Uhrzeit');
+  const third = await world.trader.chooseWay(plan, plan.quotes[2]!.id);
+  assert.equal(third.at, plan.at, 'die Wahl macht ein Angebot nicht jünger');
+  // the market moved: the pool that was second is the best one now
+  prices[3000] = 2010;
+  quoted[1]!.amountOut = 2_010_000_000n;
+  const fresh = await world.trader.renew(plan);
+  assert.deepEqual(ways(fresh), [
+    ['v3:bb8', 2_010_000_000n, 'best', 'chosen'],
+    ['v3:1f4', 2_000_000_000n],
+    ['v3:2710', 1_960_000_000n],
+  ]);
+  const kept = await world.trader.renew(third);
+  assert.deepEqual([kept.key, kept.quoteOut, kept.quotes[0]!.best, kept.quotes[0]!.chosen], [10000, 1_960_000_000n, true, false], 'der selbst gewählte Weg bleibt');
+  assert.deepEqual(world.asked, [true, true, true], 'auch das neue Angebot sieht alle Wege an');
+  await assert.rejects(base(QUOTED, honest).trader.renew(plan), /kennt die App nicht mehr/);
+});
+
+test('after a way that did not go: the best of the others, and that way again only where the app has no other', async () => {
+  const world = base(QUOTED, honest);
+  const plan = await world.trader.prepareSwap(request);
+  const next = await world.trader.besides(plan, plan.quotes[0]!.id);
+  assert.deepEqual([next.key, next.quotes[0]!.best, next.quotes[1]!.chosen], [3000, true, true]);
+  // the second one failed too, chosen by hand: the best one again
+  assert.equal((await world.trader.besides(next, next.quotes[1]!.id)).key, 500);
+  // nothing but the one that failed, and one the app never takes by itself
+  const dear = { key: 100, amountOut: 1_999_000_000n, costPips: 100_000, tooDear: true };
+  const lonely = base([QUOTED[0]!, dear], (swap) => atLeast(dollars(swap, swap.fee === 100 ? 1999 : 2000), swap.minOut));
+  const only = await lonely.trader.prepareSwap(request);
+  const again = await lonely.trader.besides(only, only.quotes[0]!.id);
+  assert.deepEqual([again.key, again.mustChoose], [500, undefined]);
+  assert.equal(again.quotes.length, 2, 'der teure steht trotzdem zur Wahl');
+});
+
+test('a service or a node that says nothing: no fault of the bot that asked, it looks again later', async () => {
+  const down = () => new AggregatorError('KyberSwap antwortet mit HTTP 503.', { cause: new NoConnectionError('HTTP 503') });
+  const no = () => new AggregatorError('KyberSwap kennt keinen Weg.');
+  const kyber = (route: () => Error, build?: () => Error): Partial<SwapAggregator> => ({
+    route: async (chainId, _in, _out, amountIn) => {
+      if (!build) throw route();
+      return { aggregator: 'kyberswap', chainId, amountIn, amountOut: 2_010_000_000n, gas: 200_000n, sources: [], summary: {} } as unknown as AggregatorRoute;
+    },
+    build: async () => {
+      throw build!();
+    },
+  });
+  const failure = async (run: Promise<unknown>): Promise<Error> => run.then(() => assert.fail('ging durch'), (error: Error) => error);
+  const askedOf = (quoted: Partial<Quote>[], played: Parameters<typeof base>[1], options: Parameters<typeof base>[2]) => failure(base(quoted, played, options).trader.prepareSwap(request));
+  // no pool, and KyberSwap silent or without a way
+  const silent = await askedOf([], honest, { kyber: kyber(down) });
+  assert.match(silent.message, /^Kein Weg für WETH → USDC auf Base gefunden \(weder ein direkter Pool noch über KyberSwap\)\. KyberSwap antwortet mit HTTP 503\.$/);
+  assert.ok(isSilentService(silent));
+  const none = await askedOf([], honest, { kyber: kyber(no) });
+  assert.match(none.message, /KyberSwap kennt keinen Weg/);
+  assert.ok(!isSilentService(none), 'ein Nein bleibt eins');
+  // the only pool refuses: whether KyberSwap had a way is open, and that is said
+  const refused = await askedOf([QUOTED[0]!], () => 'paused', { kyber: kyber(down) });
+  assert.match(plain(refused.message), /geht auf Base gerade nicht: Uniswap V3 0,05 % würde scheitern: abgelehnt \(paused\)\. KyberSwap antwortet mit HTTP 503\.$/);
+  assert.ok(isSilentService(refused));
+  const both = await askedOf([QUOTED[0]!], () => 'paused', { kyber: kyber(no) });
+  assert.match(both.message, /abgelehnt \(paused\)\.$/);
+  assert.ok(!isSilentService(both));
+  // the chain itself
+  const node = await askedOf([], honest, { silent: [makeError('RPC nicht erreichbar', 'NETWORK_ERROR', { event: 'request' })] });
+  assert.match(node.message, /^Base antwortet gerade nicht auf alle Fragen\./);
+  assert.ok(isSilentService(node));
+  // it named a way and is silent when its transaction is asked for: nothing went out, another way may go
+  for (const [answer, quiet] of [[down, true], [no, false]] as const) {
+    const { trader, sent } = base([], honest, { kyber: kyber(down, answer) });
+    const error = await failure(trader.swap(await trader.prepareSwap(request), () => undefined));
+    assert.ok(error instanceof NotSentError && error instanceof WayRefusedError);
+    assert.equal(isSilentService(error), quiet, error.message);
+    assert.equal(sent.length, 0);
+  }
+});
+
+test('Uniswap V4 without an answer of the chain is a silence too', async () => {
+  const world = base([], honest);
+  const { needV4 } = world.trader as unknown as { needV4(chainId: string): Promise<unknown> };
+  await assert.rejects(needV4.call({ v4: async () => undefined }, '8453'), (error: Error) => error instanceof TradeError && isSilentService(error) && /^Uniswap V4 antwortet auf Base gerade nicht\.$/.test(error.message));
+  assert.equal(await needV4.call({ v4: async () => 'da' }, '8453'), 'da');
 });
 
 test('what is said of a chosen way and of selling again', () => {

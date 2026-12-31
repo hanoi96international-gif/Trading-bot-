@@ -3842,57 +3842,99 @@ table.range-apr-table tr.range-apr-bins th {
   color: var(--text);
 }
 
-/* the ways compared: name, what each brings, its gas */
-table.swap-quotes {
-  width: 100%;
-  margin-top: 2px;
-  border-collapse: collapse;
-  font-size: 12px;
+/* the ways of a swap: the name with what it brings, under it how it compares; a tap takes one */
+.swap-ways {
+  margin: 8px 0 2px;
   font-variant-numeric: tabular-nums;
 }
 
-table.swap-quotes th {
-  padding: 0 0 4px 10px;
+.swap-ways-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 10px 4px;
   color: var(--muted);
-  font-weight: 500;
-  text-align: right;
+  font-size: 12px;
 }
 
-table.swap-quotes td {
-  padding: 6px 0 6px 10px;
-  border-top: 1px solid var(--line);
+.swap-way {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  column-gap: 10px;
+  row-gap: 2px;
+  align-items: baseline;
+  margin: 0 0 4px;
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--card2);
+  font-size: 14px;
+}
+
+.swap-way.only,
+.swap-way.failed {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.swap-way.chosen {
+  background: var(--accent-soft);
+}
+
+.swap-way > input {
+  align-self: start;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 1px 0 0;
+  accent-color: var(--accent);
+}
+
+.swap-way-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.swap-way-name .badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  font-size: 11px;
+  vertical-align: 1px;
+}
+
+.swap-way-out {
   text-align: right;
   white-space: nowrap;
 }
 
-table.swap-quotes th:first-child,
-table.swap-quotes td:first-child {
-  padding-left: 0;
-  text-align: left;
-  white-space: normal;
-}
-
-/* the check mark has its place before the name of its way (in a narrow column it stood on a line of its own above it) */
-table.swap-quotes .swap-quote.best td:first-child {
-  position: relative;
-  padding-left: 18px;
-}
-
-.swap-quote td:first-child .icon-svg {
-  position: absolute;
-  top: 7px;
-  left: 0;
-  width: 14px;
-  height: 14px;
-}
-
-.swap-quote.best td {
-  color: var(--accent-ink);
-  font-weight: 600;
-}
-
-.swap-quote.failed td {
+.swap-way-facts,
+.swap-way-warning {
+  grid-column: 2 / -1;
   color: var(--muted);
+  font-size: 12px;
+}
+
+.swap-way.only > .swap-way-facts,
+.swap-way.only > .swap-way-warning,
+.swap-way.failed > .swap-way-facts {
+  grid-column: 1 / -1;
+}
+
+.swap-way-warning {
+  color: var(--warn);
+}
+
+.swap-way.failed {
+  color: var(--muted);
+}
+
+.swap-ways details {
+  margin: 0;
+}
+
+.swap-ways summary {
+  padding: 8px 10px;
+  color: var(--muted);
+  font-size: 13px;
 }
 
 .swap-way-note {
@@ -8004,11 +8046,6 @@ p.alert:has(> .icon-svg),
     position: absolute;
     inset: -6px -2px;
   }
-}
-
-/* why a source has no way is a sentence, not a number */
-table.swap-quotes .swap-quote.failed td {
-  white-space: normal;
 }
 
 /* ================================================================== the pages since 2.1.0 */
