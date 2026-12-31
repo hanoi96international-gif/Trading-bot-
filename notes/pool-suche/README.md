@@ -375,23 +375,47 @@ Je Chain: Ethereum 2.283, Base 1.744, BNB Chain 1.567, Robinhood Chain 1.088, Ar
 - **Eine stumme Börse auf Solana** nimmt die Pools der beiden anderen nicht mehr mit (vor dem Lauf behoben).
 - cbETH stand im Protokoll mit 2.990 statt 1.890 $: nur die Schätzung vor dem Lauf, aus einem leer gekauften V4-Pool. Der Kurs danach und der Kursleser der App stimmen.
 
-### Offen 1: Dollar-Coins ohne Beleg
+### Offen 1: Dollar-Coins ohne Beleg (halb fertig, Stand 31.12.2026, 15 Uhr UTC)
 
-Die App zählt 218 Coins als Dollar, weil ihre Liste sie `stable` nennt. Die Einstufung kommt aus **CoinGeckos Kategorien** (`STABLE_CATEGORIES` in `scripts/token-liste.mjs`), `listedDollar` (`src/prices.ts`) glaubt ihr. 135 stehen mit ihrer Adresse auch bei DefiLlama, die meisten übrigen sind bekannte Brücken-Fassungen (USDT0, axlUSDC, DAI …) mit viel Geld dahinter.
-Messen: `dollar-belege.ts <ordner von DefiLlama/peggedassets-server>` (rund 60 s, das Repo ist öffentlich). **Ohne Beleg oder falsch, einzeln angesehen:**
+Die App zählt 218 Coins als Dollar, weil ihre Liste sie `stable` nennt. Die Einstufung kommt aus **CoinGeckos Kategorien** (`STABLE_CATEGORIES` in `scripts/token-liste.mjs`), `listedDollar` (`src/prices.ts`) glaubt ihr.
 
-| Coin | Adresse | Befund |
-|---|---|---|
-| USAD „Lydia USAD“, Base | `0x3d66e6fe9a3cf698db5af3d70830b299c9235151` | wirbt mit „34,69 Milliarden Dollar in den stärksten US-Banken“, 29,9 Mrd. Stück; echtes Geld in allen Pools rund 5.800 $. **Kein Dollar.** |
-| AIUSD, Base | `0x409e79c96389c00fb5a46586ace2615c6d09c76e` | Gebühren-Token der Plattform BridgeAxis, ein Pool, 33.600 $ dahinter. **Kein Dollar.** |
-| AXD „Aesyx Dollar“, Avalanche | `0x67ea3abd5cee0b99d743155051c191b09135f93c` | 12.861 Stück, kein Pool |
-| BtcUSD, Base | `0xe4b20925d9e9a62f1e492e15a81dc0de62804dd4` | bei DefiLlama gibt es einen Coin dieses Namens nur auf Bifrosts eigener Chain; ein Pool nennt 2,77 Mio. $, dahinter 11.500 $. Zusammenhang nicht belegt |
-| FEI, Ethereum | `0x956f47f50a910163d8bf957cf5846d573e7f87ca` | aufgegeben (DefiLlama: Seite tot) |
-| hyUSD, Base | `0xcc7ff230365bd730ee4b352cc2492cedac49383e` | wächst mit Zinsen, am Markt 1,13 $ (82.800 $ dahinter) |
-| alUSD, Ethereum | `0xbc6da0fe9ad5f3b0d58160288917aa56653660e9` | am Markt 0,962 $ (3,5 Mio. $ dahinter) |
+**Die Regel** (`scripts/dollar-nachweis.ts`, getestet, 23 Gegenproben, **noch nicht eingebaut**): Einen Dollar belegt nur, dass eine offene Liste den Vertrag nennt, oder ein Nachweis von Hand (`HAND_DOLLARS` in `scripts/waehrungen-hand.ts`). In dieser Reihenfolge:
+1. DefiLlama nennt den Vertrag, in seiner Liste (`peggedData.ts`) oder in einem seiner Programme (`src/adapters/peggedAssets/<module oder gecko_id>/*.ts`: dort stehen USDC, USDT, DAI, GHO und die Brücken-Fassungen). Aufgegebene Coins (`delisted`, `deadFrom`, `deadUrl`) zählen nicht, verzinste (`yieldBearing`) auch nicht.
+2. Die Superchain-Liste nennt ihn die Fassung eines so belegten Coins (gleiche `opTokenId`; sie prüft die Brücke).
+3. Von Hand, 4. fest in der App (`knownStables`),
+5. dieselbe Adresse auf einer anderen Chain, wenn er auch so heißt (nur der Ersteller kann dort einen Vertrag hinlegen; so sind USD₮0 auf Base über Zora und axlUSDC über Kava belegt).
 
-Für die letzten zwei fand der Kursleser der App (`usdOf`) in einer Messung keinen eigenen Kurs; dann gilt vermutlich 1 $: nachsehen. Dreimal weiter als 3 % daneben, aber mit so wenig Geld dahinter, dass es nichts sagt: apxUSD (Base), FUSD (Arbitrum), USDe (Ink).
-**Vorschlag:** Als Dollar zählt nur, was DefiLlama mit der Adresse führt, was von Hand belegt ist (`scripts/waehrungen-hand.ts`) oder was mit genug Geld dahinter nah an 1 $ steht; der Rest wird in der Liste ein gewöhnlicher Coin. Danach `offene-listen.ts` laufen lassen und alt gegen neu vergleichen. Das nimmt die Entscheidung zugleich CoinGecko ab (Auftrag D).
+An den echten Listen: **204 von 218 belegt** (189 DefiLlama, 5 Superchain, 10 dieselbe Adresse), 14 nicht; davon 7 von Hand:
+
+| Coin | Befund |
+|---|---|
+| FEI, Ethereum | aufgegeben, aber `0x7842186C…49ce` gibt für 1 FEI genau 1 DAI, 2,77 Mio. DAI liegen darin: **Dollar** |
+| axlUSDC, BNB Chain | Axelars Gateway nennt den Vertrag selbst (`tokenAddresses`): **Dollar** |
+| USAT, Avalanche | derselbe Eigner wie der Vertrag auf Ethereum, den DefiLlama führt: **Dollar** |
+| oUSDT, Base und OP Mainnet | Hyperlanes Register; 300.242 USDT liegen dafür auf Ethereum: **Dollar** |
+| thUSD „Theo USD“, Ethereum | DefiLlama-Adapters nennt die Reserven: **Dollar** |
+| miMATIC „MAI“, Polygon | der Dollar von QiDao, 694.000 $ hinter 0,997 $: **Dollar** |
+| USAD „Lydia USAD“, Base `0x3d66e6fe…` | wirbt mit „34,69 Milliarden Dollar in den stärksten US-Banken“; echtes Geld in allen Pools rund 5.800 $: **keiner** |
+| AIUSD, Base `0x409e79c9…` | Gebühren-Token der Plattform BridgeAxis, ein Pool mit 16.300 USDC: **keiner** |
+| BtcUSD, Base `0xe4b20925…` | die Brücke hat am 14.12.2026 rund 2,89 Mio. BtcUSD ausgezahlt, ohne dass auf Base etwas vernichtet wurde: das meiste ist ungedeckt (steht in DefiLlamas Programm als Kommentar): **keiner** |
+| AXD „Aesyx Dollar“, Avalanche `0x67ea3abd…` | 12.863 Stück, ein Pool mit 31.300 USDC zu 1,032 $, niemand steht dafür ein: **keiner** |
+| USDR „Ring USD“, Ethereum `0x4ea40dce…` | 100,4 Mio. Stück, 380.000 $ echtes Geld in vier Pools; DefiLlama lässt ihn bei Ring ausdrücklich weg: **keiner** |
+| USD3 „Web 3 Dollar“, Ethereum `0x0d86883f…` | verzinst, 1,148 Dollar je Stück; DefiLlama hat ihn deshalb auskommentiert: **kein** Coin zu 1 $ |
+| altes USDD, Ethereum `0x0c10bf8f…` | nur in der Superchain-Liste, 7.200 $ zu 0,992 $: **noch zu entscheiden** (von Hand oder heraus) |
+
+**Der Kurs spricht dagegen** (`offDollar`: 3 % darunter ab 25.000 $ dahinter, 5 % ab 2.500 $, 5 % darüber): hyUSD auf Base (1,13 $, verzinst), alUSD auf Ethereum (0,962 $, 3,5 Mio. $ dahinter; auf OP Mainnet mit 0,984 $ bleibt er einer), FUSD auf Arbitrum (0,938 $). Zu wenig Geld für ein Urteil: apxUSD (Base), USDe (Ink).
+**Der Markt beweist nichts:** Hinter thUSD lagen 20.600 $ fremdes Geld, hinter AIUSD 16.300 $. Und **eine Adresse im Text eines Programms ist kein Beleg:** Eine einfache Suche nannte BtcUSD belegt, dabei steht er dort nur im Kommentar. Deshalb liest `programContracts` nur, was das Programm selbst zählt.
+**Ausgeraubte Brücken:** DefiLlama führt die Fassungen von Multichain (`hackedBridges.ts`, `bridgeData.ts`, 41 Verträge); sie gelten nie als Dollar. Von den 218 ist keine dabei.
+
+**Was noch zu tun ist:**
+- a. `scripts/offene-listen.ts` auf das Modul umstellen (sein eigenes `llamaCoins` und `plain` fallen weg), Programme und ausgeraubte Brücken lesen, für alle Währungen. Fehlt die Superchain-Liste, abbrechen statt warnen: Sonst verlöre USDT auf Base seinen Beleg.
+- b. Ohne Beleg, oder wenn der Kurs dagegen spricht: in der Liste `crypto` statt `stable`. Dafür den Kurs aus **allen** Pools (`token-pairs/v1`, Summe von `provenUsd`), aber nur für Coins ohne Kurs oder mehr als 1,5 % daneben (rund 30 Anfragen).
+- c. Wer keinen Beleg hat oder darunter steht, kommt in die Tabelle der App, die heute `BROKEN_DOLLARS` heißt; besser umbenennen (`DOUBTFUL_DOLLARS`, `isDoubtfulDollar`). Dann passt der Stablecoin-Wächter weiter auf ihn auf, und der Sparplan bietet ihn nicht an. Verzinste (USD3, hyUSD) gehören nicht hinein.
+- d. Die Belege in eine erzeugte Datei `scripts/dollar-belege.ts` („chain:adresse“ mit Grund) und ein Unit-Test: Jede Zeile `stable` ohne Währung braucht einen, und keiner bleibt übrig. Das Messprogramm `notes/pool-suche/dollar-belege.ts` ist damit überflüssig.
+- e. `scripts/token-liste.mjs`: Was schon in der Liste steht, behält seine Einstufung (`stable`/`crypto`), sonst dreht jeder volle Lauf die Berichtigung zurück. Neue kommen mit CoinGeckos Wort herein; der Test aus d schlägt an, bis `offene-listen.ts` gelaufen ist.
+- f. Sicherung: Verlieren mehr als 10 % der Dollar ihren Beleg, nichts schreiben.
+- g. Laufen lassen, erst ohne `--schreiben`: `NODE_USE_ENV_PROXY=1 npx tsx scripts/offene-listen.ts <listen> <leerer ordner>`; `<listen>` enthält die Klone `defillama/peggedassets-server`, `ethereum-optimism/ethereum-optimism.github.io`, `pancakeswap/token-list`, `ondoprotocol/ondo-global-markets-token-list` (öffentlich, vorher `add_repo` mit Lesezugriff). Erwartet: rund 9 weniger als 218. Dabei EURR ansehen (StablR wurde ausgeraubt).
+- h. Tests, Gegenproben, alt gegen neu, dann die Ketten-Tests.
 
 ### Offen 2: Geld, das nur auf einer Seite liegt
 

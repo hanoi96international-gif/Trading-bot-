@@ -1,0 +1,117 @@
+[
+ [
+  "Kommentare/Listen: nur issued und bridgedFrom zählen",
+  "const WAYS = /^(issued|bridgedFrom\\w*)$/;",
+  "const WAYS = /./;"
+ ],
+ [
+  "eigene Adresse des Eintrags",
+  "    ...(own.address ? [own] : []),\n",
+  ""
+ ],
+ [
+  "Brücke der Liste geht verloren",
+  "[{ chain, address, ...(typeof ways.bridge === 'string' ? { bridge: ways.bridge } : {}) }]",
+  "[{ chain, address }]"
+ ],
+ [
+  "Konstanten im Programm",
+  "      if (typeof value === 'string') names.set(node.name.text, value);\n",
+  ""
+ ],
+ [
+  "LayerZero-Listen",
+  "      if (typeof values.chain === 'string' && typeof values.address === 'string') found.push({ chain: values.chain, address: values.address });\n",
+  ""
+ ],
+ [
+  "ausgeraubt nach dem Vertrag",
+  "robbed.contracts.has(address.toLowerCase()) || robbed.bridges.has(bridge ?? '')",
+  "robbed.bridges.has(bridge ?? '')"
+ ],
+ [
+  "ausgeraubt nach der Brücke",
+  "robbed.contracts.has(address.toLowerCase()) || robbed.bridges.has(bridge ?? '')",
+  "robbed.contracts.has(address.toLowerCase())"
+ ],
+ [
+  "verzinste Coins",
+  "coin.pegType !== 'peggedUSD' || coin.yieldBearing || isGivenUp(coin)",
+  "coin.pegType !== 'peggedUSD' || isGivenUp(coin)"
+ ],
+ [
+  "aufgegebene Coins",
+  "coin.pegType !== 'peggedUSD' || coin.yieldBearing || isGivenUp(coin)",
+  "coin.pegType !== 'peggedUSD' || coin.yieldBearing"
+ ],
+ [
+  "andere Währung",
+  "coin.pegType !== 'peggedUSD' || coin.yieldBearing || isGivenUp(coin)",
+  "coin.yieldBearing || isGivenUp(coin)"
+ ],
+ [
+  "Superchain ohne belegten Coin",
+  "    if (keys.some((key) => named.has(key))) for",
+  "    for"
+ ],
+ [
+  "Superchain gar nicht",
+  "    if (keys.some((key) => named.has(key))) for",
+  "    if (keys.length < 0) for"
+ ],
+ [
+  "von Hand",
+  "named.get(key) ?? hand[key] ??",
+  "named.get(key) ??"
+ ],
+ [
+  "ausgeraubt schlägt von Hand",
+  "    if (wasRobbed({ address }, robbed)) return undefined;\n",
+  ""
+ ],
+ [
+  "dieselbe Adresse ohne Namen",
+  "(same && names.some((name) => alike(name, same.symbol)) ?",
+  "(same ?"
+ ],
+ [
+  "fest in der App",
+  "(isMain(chainId, address) ? 'fest in der App' : undefined)",
+  "undefined"
+ ],
+ [
+  "Grenze mit viel Geld",
+  "  [25_000, 0.03],\n",
+  ""
+ ],
+ [
+  "Grenze mit wenig Geld",
+  "  [2_500, 0.05],\n",
+  "  [2_500, 0.07],\n"
+ ],
+ [
+  "ohne Geld sagt ein Kurs nichts",
+  "  [2_500, 0.05],\n",
+  "  [0, 0.03],\n"
+ ],
+ [
+  "darüber",
+  "const ABOVE = 0.05;",
+  "const ABOVE = 0.02;"
+ ],
+ [
+  "leerer Name passt zu allem",
+  "Boolean(plain(a) && plain(b)) && ",
+  ""
+ ],
+ [
+  "keine Liste gefunden",
+  "  if (!list) throw new Error('DefiLlamas Datei sieht anders aus als gedacht: keine Liste gefunden');\n  return list;",
+  "  return list ?? [];"
+ ],
+ [
+  "keine Brücken gefunden",
+  "  if (!bridges.size || !contracts.size) throw",
+  "  if (bridges.size < 0) throw"
+ ]
+]

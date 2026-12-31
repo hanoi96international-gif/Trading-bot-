@@ -79,3 +79,18 @@ export const NOT_DOLLARS: Readonly<Record<string, string>> = {
   '56:0xe48a3d7d0bc88d552f730b62c006bc925eadb9ee': 'FRAX: wie oben',
   '42161:0x9d2f299715d94d8a7e6f5eaa8e654e8c74a988a7': 'FRAX: wie oben',
 };
+
+/**
+ * Dollars no open list names on their chain, by "chain:address", and what proves them (scripts/dollar-nachweis.ts), each
+ * read on its chain on 31.12.2026. Looked at that day and left out, because nobody answers for them: USAD, AIUSD and BtcUSD
+ * on Base, AXD on Avalanche, USDR "Ring USD" on Ethereum (DefiLlama leaves it out of Ring's own money on purpose).
+ */
+export const HAND_DOLLARS: Readonly<Record<string, string>> = {
+  '1:0x956f47f50a910163d8bf957cf5846d573e7f87ca': 'FEI: aufgegeben, aber 0x7842186CDd11270C4Af8C0A99A5E0589c7F249ce gibt für 1 FEI 1 DAI (2,77 Mio. DAI lagen darin, 4,1 Mio. FEI sind ausgegeben)',
+  '1:0xa3fe5c7596024e6811e14f029937d5bd8ae485b3': 'thUSD (Theo): DefiLlama-Adapters, projects/theo-network-thusd nennt die Reserven (thBILL, USDC, abgesichertes Gold)',
+  '10:0x1217bfe6c773eec6cc4a38b5dc45b92292b6e189': 'oUSDT: Hyperlanes Register (warp_routes/oUSDT), hinterlegt mit USDT auf Ethereum (300.242) und Celo',
+  '56:0x4268b8f0b87b6eae5d897996e6b845ddbd99adf3': 'axlUSDC: Axelars Gateway 0x304acf330bbE08d1e512eefaa92F6a57871fD895 nennt den Vertrag (tokenAddresses)',
+  '137:0xa3fa99a148fa48d14ed51d610c367c61876997f1': 'miMATIC (MAI): der Dollar von QiDao, DefiLlama-Adapters, projects/qidao (mit Umtausch-Vertrag)',
+  '8453:0x1217bfe6c773eec6cc4a38b5dc45b92292b6e189': 'oUSDT: wie auf OP Mainnet',
+  '43114:0x9a5926fd88f747c357738b1e82afb46ab80f0a6b': 'USAT: derselbe Eigner (0x62b3a0f6ffc5efd7692053A9040fE44F9AC8c5Cb) wie beim Vertrag auf Ethereum, den DefiLlama führt',
+};
