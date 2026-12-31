@@ -128,6 +128,8 @@ test('Ungeprüfte Token in Pools: erst wenn Jupiter geantwortet hat, nie ein Fon
   // the fake and the one Jupiter does not know
   assert.deepEqual(await positions.askUnchecked(mints), { unchecked: [0, 3], silent: [] });
   assert.deepEqual(positions.uncheckedOf([USDC_MINT, fake]), [1]);
+  // the pound of Tokenised stands in the app's own list of currencies, whatever Jupiter says or does not say of it
+  assert.deepEqual(await positions.askUnchecked(['2zMqyX4AYCk6mgy5UZ2S7zUaLxwERhK5WjqDzkPPbSpW']), { unchecked: [], silent: [] });
   // what the protection may sell into: a known dollar, or one Jupiter has checked; never by the name alone
   const dollars = [USDC_MINT, fake, unknown, checked].map((mint) => positions.isDollar({ mint, symbol: 'USDC' }));
   assert.deepEqual(dollars, [true, false, false, true]);

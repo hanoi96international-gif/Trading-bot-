@@ -361,24 +361,34 @@ test('the pools of a token: a DEX that does not answer is named, its pools are n
   await assert.rejects(of(undefined, undefined), (error: Error) => /Weder Raydium noch Orca antworten gerade/.test(error.message) && isSilentService(error));
 });
 
-test('a pool Orca warns of: the finder says so and offers no position, its card never says "not readable"', async () => {
+test('a pool whose tokens Orca has not rated is one like the others: its warning is no word about the pool', async () => {
   const [a, b] = [WSOL_MINT, USDC_MINT];
-  const offer = (address: string, tvl: number, hasWarning: boolean) => ({
+  const offer = (address: string, tvl: number, hasWarning: boolean) => ({ address, feeRate: 10_000, protocolFeeRate: 1_300, tvlUsdc: String(tvl), hasWarning, tokenA: { address: a, symbol: 'SOL' }, tokenB: { address: b, symbol: 'USDC' } });
+  const list = [offer(SPYX, 90_000, false), offer(SPYX_SOL, 20_500, true)];
+  const { positions } = positionsWith({ api: (url) => (url.startsWith('https://api.orca.so/') ? { data: list } : undefined) });
+  assert.deepEqual(parseOrcaPools({ data: list }).map((pool) => pool.unrated), [undefined, true]);
+  assert.deepEqual((await positions.poolsForPair(a, b, 'orca')).map(({ address, unrated }) => [address, unrated]), [[SPYX, undefined], [SPYX_SOL, true]]);
+  assert.equal(await positions.findPool('orca', a, b, { tvlUsd: 20_000 }), SPYX_SOL);
+  assert.deepEqual((await positions.poolsFor(a)).pools.map((pool) => pool.address), [SPYX, SPYX_SOL]);
+});
+
+test('a pool the app puts no money into: the finder says why and offers no position, its card never says "not readable"', async () => {
+  const [a, b] = [WSOL_MINT, USDC_MINT];
+  const offer = (address: string, tvl: number, poolType: string) => ({
     address,
     feeRate: 10_000,
     protocolFeeRate: 1_300,
     tvlUsdc: String(tvl),
-    hasWarning,
+    poolType,
     tokenA: { address: a, symbol: 'SOL' },
     tokenB: { address: b, symbol: 'USDC' },
     stats: { '24h': { yieldOverTvl: '0.001' } },
   });
-  // (two of the same fee: the finder's 20,000 $ are the one Orca warns of)
-  const list = [offer(SPYX, 90_000, false), offer(SPYX_SOL, 20_500, true)];
+  // (two of the same fee: the finder's 20,000 $ are the one without a range)
+  const list = [offer(SPYX, 90_000, 'whirlpool'), offer(SPYX_SOL, 20_500, 'splashpool')];
   const { positions } = positionsWith({ api: (url) => (url.startsWith('https://api.orca.so/') ? { data: list } : undefined) });
-  assert.deepEqual(parseOrcaPools({ data: list }).map((pool) => pool.warned), [undefined, true]);
-  const warned = /^Orca warnt vor diesem Pool\. Die App zahlt dort nicht ein\.$/;
-  await assert.rejects(() => positions.poolDepth('orca', a, b, { tvlUsd: 20_000 }), (error: Error) => error instanceof ShutPoolError && warned.test(error.message));
+  const why = 'In einem Splash-Pool von Orca gilt jede Position für alle Preise: Eine Range gibt es dort nicht.';
+  await assert.rejects(() => positions.poolDepth('orca', a, b, { tvlUsd: 20_000 }), (error: Error) => error instanceof ShutPoolError && error.message === `${why} Die App zahlt dort nicht ein.`);
   await assert.rejects(() => positions.findPool('orca', a, b, { tvlUsd: 20_000 }), ShutPoolError);
   await assert.rejects(() => positions.poolsForPair(a, b, 'orca', { tvlUsd: 20_000 }), ShutPoolError);
   // the others of the pair without it
@@ -397,19 +407,19 @@ test('a pool Orca warns of: the finder says so and offers no position, its card 
   reader.want([card]);
   await reader.settled();
   const [shown] = reader.checkedAll([card]);
-  assert.equal(shown?.shut, 'Orca warnt vor diesem Pool.');
+  assert.equal(shown?.shut, why);
   assert.equal(reader.checkedAll([card])[0], shown, 'dieselbe Karte, nicht jedes Mal eine neue');
   assert.equal(reader.checked(shown!), shown);
   assert.equal(staysOut(shown!), true);
   assert.deepEqual(earningPools([shown!]), []);
   assert.equal(earningPools([card]).length, 1);
-  // Orca is silent later: the warning stays, and nothing is drawn again
+  // Orca is silent later: the reason stays, and nothing is drawn again
   const version = reader.version;
   answers = false;
   now += DEPTH_FRESH_MS;
   reader.want([card]);
   await reader.settled();
-  assert.equal(reader.checked(card).shut, 'Orca warnt vor diesem Pool.');
+  assert.equal(reader.checked(card).shut, why);
   assert.equal(reader.version, version);
 });
 

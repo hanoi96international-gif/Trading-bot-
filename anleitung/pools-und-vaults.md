@@ -56,8 +56,9 @@
 - **Fables** zeigt eine Zahl für jede Range („bis zu …“): Dort zählt jeder Dollar in der Range gleich viel, und die Fee Credits deiner Wallet begrenzen die Auszahlung.
 - Kann die App die Liquidität am Preis gerade nicht lesen, steht das in der Zeile, statt einer Zahl. Sie versucht es nach 45 Sekunden von selbst noch einmal, danach immer seltener, und was sie schon gelesen hat, bleibt bis zu einer
   halben Stunde stehen.
-- **Orca warnt vor manchen Pools selbst** (am 26.12.2026 vor 21 der 250 größten, zum Beispiel UNI/USDC; einen Grund nennt Orca nicht). Das steht jetzt gelb auf der Karte, und „Im Bot anlegen“ fehlt dort. Bisher brach das Anlegen mit
-  „Den Pool gibt es nicht (mehr)“ ab.
+- **Orca zeigt bei manchen Pools eine Warnung.** Sie heißt nur, dass Orca einen der beiden Token selbst nicht eingestuft hat, und trifft auch echte wie TAO, LINK, UNI oder AAVE. Bis 2.3.2 ließ die App dort nichts anlegen; jetzt geht es, und das Formular sagt es
+  dazu. Ob ein Token echt ist, prüft die App weiter bei Jupiter: Ungeprüfte nennt sie gelb.
+- **Splash-Pools von Orca** haben keine Range, jede Position gilt dort für alle Preise. Das steht gelb auf der Karte, und „Im Bot anlegen“ fehlt.
 - **Vaults:** Die APY steht neben dem Namen, darunter Protokoll und Chain in ganzer Länge, dann TVL, Art und Ø 30 Tage.
 
 **Neu in 1.66.3:**

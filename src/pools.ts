@@ -368,7 +368,7 @@ export interface FinderPool {
   transferFee?: TransferFeeNote;
   /** The pool's tokens (as the pair names them) Jupiter has not checked (Solana), or that carry a famous name and are in no list (EVM), as last read for the card. */
   unchecked?: string[];
-  /** Why the app opens no position in it, in a sentence (Orca warns of the pool, or it knows no range), as last read for the card. */
+  /** Why the app opens no position in it, in a sentence (it knows no range), as last read for the card. */
   shut?: string;
   /** The sources that list the pool; the first is the one whose numbers are shown. Undefined: DefiLlama only. */
   sources?: PoolSource[];

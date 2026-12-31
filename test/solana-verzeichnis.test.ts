@@ -84,6 +84,21 @@ test('Solana: against a token nobody vouches for people have to trade, not progr
   assert.equal(judge({ mintA: SPYX, mintB: NOBODY, held: [0.8, 2_000], volumeUsd1d: 90 }), undefined, 'unter 1.000 $ bekanntes Geld nicht gezählt');
 });
 
+test('Solana: a coin somebody else lists needs only money, however it is called', () => {
+  const listed = (more: Partial<SolanaPoolSeen> = {}, change: Partial<SolanaToken> = {}) => judge({ mintB: NOBODY, symbolB: 'IDLE', held: [5, 1_000], volumeUsd1d: 0, ...more }, { [NOBODY]: { listed: true, organicUsd1d: 0, since: undefined, ...change } });
+  assert.deepEqual([listed()!.pool?.symbols, listed()!.tvlUsd], [['SOL', 'IDLE'], 1_000], 'niemand handelt, niemand weiß, seit wann es ihn gibt');
+  assert.equal(listed({ held: [4.99, 1_100] }), undefined, 'unter 500 $ des bekannten');
+  assert.ok(listed({}, { symbol: 'XMR' })!.pool, 'an genau dieser Adresse gelistet');
+  assert.equal(listed({ held: [20, 1_000] }, { suspect: true })!.out, 'unbekannter Token', 'Jupiter hält ihn für verdächtig');
+  // no price of its own: the DEX's count, but no more than twice what lies against it
+  assert.equal(listed({ tvlUsd: 1_300 }, { usd: undefined })!.tvlUsd, 1_000);
+  assert.equal(listed({ tvlUsd: 5_000_000, held: [10, 1] }, { usd: undefined })!.tvlUsd, 2_000);
+  assert.equal(listed({ tvlUsd: 900 }, { usd: undefined }), undefined);
+  // mostly a price somebody made up
+  assert.deepEqual(listed({ held: [10, 60_000] }), { out: 'Geld nur in unbekannten Token', tvlUsd: 1_000 });
+  assert.ok(listed({ held: [10, 38_000] })!.pool);
+});
+
 test('Solana: a copy of a big coin, a stock or a currency is none of them, however much is traded', () => {
   for (const symbol of ['USDT', 'XMR', 'SPYx', 'nvdax', 'EURC', 'TSLAon', 'GOLD']) {
     assert.deepEqual(judge({ mintB: NOBODY, held: [50, 20_000], volumeUsd1d: 50_000 }, { [NOBODY]: { symbol } }), { out: 'Nachahmer', tvlUsd: 5_000 }, symbol);
@@ -100,7 +115,8 @@ test('Solana: a copy of a big coin, a stock or a currency is none of them, howev
 
 test('Solana: what the app does not deposit into is named with its reason, for a fund also where it lies', () => {
   assert.deepEqual(judge({ splash: true, dex: 'orca' }), { out: 'keine Range', tvlUsd: 1_500 });
-  assert.equal(judge({ warned: true, dex: 'orca' })!.out, 'DEX warnt');
+  // (Orca has not rated one of the tokens: the app knows both)
+  assert.ok(judge({ unrated: true, dex: 'orca' })!.pool);
   assert.equal(judge({ feeRate: 40_000 })!.out, 'Gebühr zu hoch');
   assert.ok(judge({ feeRate: 30_000 })!.pool);
   assert.equal(judge({}, { [SOL]: { refused: true } })!.out, 'Token mit Abzug');
@@ -197,7 +213,7 @@ function world(more: { verified?: object[]; found?: object[]; orca?: object[]; r
   return {
     calls,
     jup,
-    ask: (kept: Record<string, KeptAccount>, mints: readonly string[] = [SPYX]) =>
+    ask: (kept: Record<string, KeptAccount>, mints: readonly string[] = [SPYX], listed: readonly string[] = []) =>
       solanaDirectory({
         get: more.raydium ? get : async (url) => (url.includes('raydium.io') ? { data: { data: [raydiumRow(OTHER, 400, { mintAmountA: 1 })], hasNextPage: false } } : get(url)),
         screener: async (url) => {
@@ -209,6 +225,7 @@ function world(more: { verified?: object[]; found?: object[]; orca?: object[]; r
           return url.includes('/tag?') ? verified : (more.found ?? []);
         },
         mints,
+        listed: new Set(listed),
         kept,
         now: NOW,
         say: () => undefined,
@@ -251,17 +268,23 @@ test('Solana: Jupiter is asked for the unknown tokens of the pools worth it only
   const { pools, out } = await ask({ [SPYX]: { at: NOW } });
   assert.deepEqual(calls.filter((url) => url.includes('/search?')), [`https://lite-api.jup.ag/tokens/v2/search?query=${NOBODY}`]);
   assert.deepEqual(pools.map(({ address, tvlUsd }) => [address, tvlUsd]), [[SPYX, 3_000], [POOL, 10_500]]);
-  assert.deepEqual(out, [{ reason: 'unbekannter Token', tvlUsd: 6_000 }], 'der andere wird gezählt');
+  assert.deepEqual(out, [{ address: OTHER, reason: 'unbekannter Token', tvlUsd: 6_000 }], 'der andere wird gezählt');
   // programs trading among themselves
   const bots = world({ raydium: [strange(POOL, NOBODY)], found: [{ ...known, stats24h: {} }] });
-  assert.deepEqual((await bots.ask({ [SPYX]: { at: NOW } })).out, [{ reason: 'unbekannter Token', tvlUsd: 6_000 }]);
+  assert.deepEqual((await bots.ask({ [SPYX]: { at: NOW } })).out, [{ address: POOL, reason: 'unbekannter Token', tvlUsd: 6_000 }]);
+  // one that is listed elsewhere is asked for though nobody trades it, unless next to nothing lies against it
+  const quiet = { ...known, id: COIN, stats24h: {}, firstPool: undefined };
+  const quietly = world({ raydium: [idle, strange(POOL, NOBODY, { day: { volume: 0, volumeFee: 0 }, mintAmountA: 0.4 })], found: [quiet] });
+  const read = await quietly.ask({ [SPYX]: { at: NOW } }, [SPYX], [COIN, NOBODY]);
+  assert.deepEqual(quietly.calls.filter((url) => url.includes('/search?')), [`https://lite-api.jup.ag/tokens/v2/search?query=${COIN}`]);
+  assert.deepEqual(read.pools.map(({ address, tvlUsd, symbols }) => [address, tvlUsd, symbols[1]]), [[OTHER, 10_500, 'IDLE']]);
 });
 
 test('Solana: a service that is silent leaves the last directory in place', async () => {
   await assert.rejects(world({ verified: [] }).ask({}), /Jupiter/);
   await assert.rejects(world({ orca: [] }).ask({}), /Orca/);
   const { ask } = world();
-  const failing = solanaDirectory({ get: async (url) => (url.includes('raydium.io') ? { data: { data: [raydiumRow(OTHER, 400)] } } : { data: [orcaRow(POOL, 3_000)] }), screener: async () => { throw new Error('HTTP 429'); }, jupiter: async () => [{ id: SOL, isVerified: true }], mints: [SPYX], kept: {}, now: NOW, say: () => undefined });
+  const failing = solanaDirectory({ get: async (url) => (url.includes('raydium.io') ? { data: { data: [raydiumRow(OTHER, 400)] } } : { data: [orcaRow(POOL, 3_000)] }), screener: async () => { throw new Error('HTTP 429'); }, jupiter: async () => [{ id: SOL, isVerified: true }], mints: [SPYX], listed: new Set(), kept: {}, now: NOW, say: () => undefined });
   await assert.rejects(failing, /DexScreener antwortet kaum/);
   assert.equal((await ask({ [SPYX]: { at: NOW } })).pools.length, 1);
 });

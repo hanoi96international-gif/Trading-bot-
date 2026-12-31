@@ -1503,6 +1503,10 @@ export class SolanaPositionsView {
         const say = (text: string) => health.appendChild(h('p', { class: 'small warning pool-unchecked' }, `⚠ ${text}`));
         if (unchecked.length) say(`${uncheckedText(names(unchecked), true)} Vergleiche vorher die Adresse.`);
         if (silent.length) say(`Jupiter antwortet gerade nicht: Ob ${names(silent).join(' und ')} geprüft ${silent.length > 1 ? 'sind' : 'ist'}, ist offen.`);
+        if (!pool.unrated) return;
+        const why = 'Orca zeigt bei diesem Pool eine Warnung, weil es einen der beiden Token selbst nicht eingestuft hat.';
+        if (unchecked.length || silent.length) say(why);
+        else health.appendChild(h('p', { class: 'small muted pool-unrated' }, `${why} Jupiter hat beide geprüft.`));
       });
     void positions
       .transferFees(pool.mintA, pool.mintB)

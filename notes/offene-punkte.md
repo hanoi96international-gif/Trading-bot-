@@ -149,7 +149,7 @@ Erledigt:
 - Kopien der Chains: `fork:vaults`, `fork:anlegen` (8453, 56, 137, 43114, 130 und in Stücken 4663), `e2e:uniswap-v4-fork`, `e2e:hook-fork`, `e2e:pharaoh-fork` und `e2e:integral-fork` (43114 und 56) bestanden, alle mit `FORK_DEAL=1`.
 - **Pools und Design** (Nutzer: „Die Darstellung der Pools muss optimiert werden / Ich will die echten apr je Range sehen / So muss ich es erst über mehr öffnen“, „Finde beim Design nach der Umstellung auf 2.1 weiter Verbesserungen“,
   „Die DEX soll auf individuell ausgewählt werden nicht nur blockchain“): APR je Range auf jeder Zeile und auf den Range-Tasten beim Anlegen, Chain und DEX als zwei Auswahlfelder, dazu die Liste in `notes/design-2.1/README.md`.
-- **Orcas eigene Warnung** (etwa jeder zwölfte größere Orca-Pool) steht auf der Karte, statt „APR je Range gerade nicht lesbar“; angelegt wird dort nicht mehr.
+- **Orcas eigene Warnung** (etwa jeder zwölfte größere Orca-Pool) steht auf der Karte, statt „APR je Range gerade nicht lesbar“; angelegt wird dort nicht mehr. (Am 31.12.2026 berichtigt: Sie sagt nur, dass Orca einen Token nicht eingestuft hat; ab 2.3.3 wird dort angelegt.)
 
 - **Update-Probe 2.1.0 → 2.1.1** auf dem virtuellen Android 14 bestanden (`notes/virtuelles-handy/README.md`). Alle Tests bestanden, Zahlen in CLAUDE.md („2.1.1“).
 

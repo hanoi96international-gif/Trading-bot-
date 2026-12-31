@@ -1,9 +1,9 @@
 // The pools on Solana for the app's directory (scripts/pool-verzeichnis.ts). Orca and Raydium keep full lists of theirs,
 // with what lies in each and what was traded there; Meteora's come from DexScreener, asked for the funds, the currencies
 // and the coins most pools are made of, and from their accounts. Which tokens are real says Jupiter's list of checked
-// ones, as in the app. A pool with another token is listed where people trade that token: on 31.12.2026 221 such pools
-// held at least 2,500 $ of a checked token and had 1,000 $ traded in a day, 159 of them by programs alone (a "MONERO"
-// that counted 46 million $).
+// ones, as in the app. A pool with another token is listed where somebody else lists that coin, or where people trade it:
+// on 31.12.2026 221 such pools held at least 2,500 $ of a checked token and had 1,000 $ traded in a day, 159 of them by
+// programs alone (a "MONERO" that counted 46 million $).
 import { mintInfoOf, parseOrcaPools, parseRaydiumPools, type SolanaPoolOffer } from '../src/app/solana-positions.ts';
 import { currencyAt } from '../src/currencies.ts';
 import { famousName, fundNamed } from '../src/fund-tokens.ts';
@@ -16,7 +16,7 @@ import { decodeBase64 } from '../src/solana/base.ts';
 import { METEORA_DLMM_PROGRAM, baseFeeRate, parseDlmmPair } from '../src/solana/meteora-dlmm.ts';
 import { TOKEN_PROGRAM } from '../src/solana/programs.ts';
 import { solanaStock } from '../src/stock-tokens.ts';
-import { AGAINST_COIN, AGAINST_FUND, plainName } from './pool-scan/auswahl.ts';
+import { AGAINST_COIN, AGAINST_FUND, AGAINST_LISTED, isHollow, plainName } from './pool-scan/auswahl.ts';
 import { SOLANA_PARTNERS, accounts } from './solana-pools.ts';
 
 const DAY = 86_400_000;
@@ -32,6 +32,8 @@ export interface SolanaToken {
   usd?: number;
   /** The app's lists or Jupiter vouch for it. */
   known: boolean;
+  /** Not that, but somebody else lists it as a coin of its own. */
+  listed?: boolean;
   /** A fund, stock, metal or currency. */
   fund?: boolean;
   /** What people (not programs) traded in it in a day, since when it can be bought, and whether Jupiter suspects it. */
@@ -64,25 +66,27 @@ export function judgeSolana(pool: SolanaPoolSeen, tokenOf: (mint: string) => Sol
   if (tokens.every((token) => !token?.known)) return undefined;
   const worth = tokens.map((token, at) => (pool.held && token?.usd ? pool.held[at]! * (token.factor ?? 1) * token.usd : undefined));
   const [a, b] = worth;
-  // (at the prices of the market, as the app counts it when it reads the pool; the DEX's own count where one has none)
-  const tvlUsd = a !== undefined && b !== undefined ? a + b : stranger < 0 ? pool.tvlUsd : 0;
+  // (at the prices of the market, as the app counts it when it reads the pool; where one has none the DEX's own count, with
+  // a token that is only listed at most twice what lies against it)
+  const known = worth[1 - stranger] ?? 0;
+  const tvlUsd = a !== undefined && b !== undefined ? a + b : stranger < 0 ? pool.tvlUsd : tokens[stranger]?.listed ? Math.min(pool.tvlUsd, 2 * known) : 0;
   const volumeUsd1d = pool.volumeUsd1d ?? 0;
   if (stranger >= 0) {
-    const [knownUsd, token] = [worth[1 - stranger] ?? 0, tokens[stranger]];
+    const [knownUsd, token] = [known, tokens[stranger]];
     if (knownUsd < KNOWN_POOL_USD) return undefined;
     const symbol = token?.symbol ?? (stranger ? pool.symbolB : pool.symbolA);
     // ("GPRO/GPRO": the stock against a copy of it)
-    if (famousName(symbol) || fundNamed(symbol)) return knownUsd >= LEAST_POOL_USD ? { out: 'Nachahmer', tvlUsd: knownUsd } : undefined;
-    const wanted = tokens[1 - stranger]!.fund ? AGAINST_FUND : AGAINST_COIN;
+    if (!token?.listed && (famousName(symbol) || fundNamed(symbol))) return knownUsd >= LEAST_POOL_USD ? { out: 'Nachahmer', tvlUsd: knownUsd } : undefined;
+    const wanted = token?.listed ? AGAINST_LISTED : tokens[1 - stranger]!.fund ? AGAINST_FUND : AGAINST_COIN;
     const alive =
       tvlUsd >= wanted.tvlUsd &&
       knownUsd >= wanted.knownUsd &&
       volumeUsd1d >= wanted.volumeUsd1d &&
       (token?.organicUsd1d ?? 0) >= wanted.volumeUsd1d * BY_PEOPLE &&
-      token?.since !== undefined &&
-      now - token.since >= wanted.days * DAY &&
-      !token.suspect;
+      (!wanted.days || (token?.since !== undefined && now - token.since >= wanted.days * DAY)) &&
+      !token?.suspect;
     if (!alive) return knownUsd >= LEAST_POOL_USD ? { out: 'unbekannter Token', tvlUsd: knownUsd } : undefined;
+    if (isHollow({ tvlUsd, knownUsd })) return { out: 'Geld nur in unbekannten Token', tvlUsd: knownUsd };
   }
   if (tvlUsd < LEAST_POOL_USD) return undefined;
   const symbols = [tokens[0]?.symbol ?? pool.symbolA, tokens[1]?.symbol ?? pool.symbolB].map((symbol) => symbol.trim()) as [string, string];
@@ -122,7 +126,6 @@ function refusalOf(pool: SolanaPoolSeen, tokens: readonly (SolanaToken | undefin
   const kept = Math.max(...tokens.map((token) => token?.keptBps ?? 0));
   // (Meteora's deposits by bins do not know such a fee)
   if (tokens.some((token) => token?.refused) || kept > MAX_TRANSFER_FEE_BPS || (kept > 0 && pool.dex === 'meteora')) return 'Token mit Abzug';
-  if (pool.warned) return 'DEX warnt';
   return pool.feeRate > MAX_FEE ? 'Gebühr zu hoch' : undefined;
 }
 
@@ -273,7 +276,7 @@ export interface SolanaReading {
   funds: Set<string>;
   others: OtherPool[];
   /** Every pool that stays out, with the reason. */
-  out: { reason: string; tvlUsd: number }[];
+  out: { address: string; reason: string; tvlUsd: number }[];
 }
 
 export interface SolanaAsk {
@@ -283,6 +286,8 @@ export interface SolanaAsk {
   jupiter: Get;
   /** The mints DexScreener is asked for, beside the coins most pools are made of. */
   mints: readonly string[];
+  /** The mints of the coins somebody else lists. */
+  listed: ReadonlySet<string>;
   /** Read before (part of the state of the runs). */
   kept: Kept;
   now: number;
@@ -290,7 +295,7 @@ export interface SolanaAsk {
 }
 
 /** Reads the pools of all three DEXes; throws where Jupiter or a DEX does not answer (the last directory's stay then). */
-export async function solanaDirectory({ get, screener, jupiter, mints, kept, now, say }: SolanaAsk): Promise<SolanaReading> {
+export async function solanaDirectory({ get, screener, jupiter, mints, listed, kept, now, say }: SolanaAsk): Promise<SolanaReading> {
   const asked = [...new Set([...mints, ...SOLANA_PARTNERS])];
   const pairs = new Map<string, ScreenedPair>();
   let silent = 0;
@@ -317,8 +322,8 @@ export async function solanaDirectory({ get, screener, jupiter, mints, kept, now
   const known = (mint: string) => isFund(mint) || told.get(mint)?.isVerified === true || SOLANA_PARTNERS.includes(mint);
   // (without the factor of a scaled token, which is not read yet: ten times as much may lie in the pool)
   const worthIt = (pool: SolanaPoolSeen, at: 0 | 1): boolean => {
-    const mint = at ? pool.mintB : pool.mintA;
-    const [usd, wanted] = [number(told.get(mint)?.usdPrice), isFund(mint) ? AGAINST_FUND : AGAINST_COIN];
+    const [mint, other] = at ? [pool.mintB, pool.mintA] : [pool.mintA, pool.mintB];
+    const [usd, wanted] = [number(told.get(mint)?.usdPrice), listed.has(other) ? AGAINST_LISTED : isFund(mint) ? AGAINST_FUND : AGAINST_COIN];
     return (pool.volumeUsd1d ?? 0) >= wanted.volumeUsd1d && (usd === undefined || (pool.held?.[at] ?? 0) * usd >= wanted.knownUsd / 10);
   };
   const nameless = new Set<string>();
@@ -348,6 +353,7 @@ export async function solanaDirectory({ get, screener, jupiter, mints, kept, now
       ...(typeof token?.symbol === 'string' ? { symbol: token.symbol } : {}),
       ...(number(token?.usdPrice) ? { usd: Number(token!.usdPrice) } : {}),
       known: known(mint),
+      ...(listed.has(mint) ? { listed: true } : {}),
       ...(isFund(mint) ? { fund: true } : {}),
       organicUsd1d: (number(day?.buyOrganicVolume) ?? 0) + (number(day?.sellOrganicVolume) ?? 0),
       ...(Number.isFinite(since) ? { since } : {}),
@@ -365,7 +371,7 @@ export async function solanaDirectory({ get, screener, jupiter, mints, kept, now
       reading.pools.push(verdict.pool);
       if (verdict.fund) reading.funds.add(verdict.pool.address);
     } else {
-      reading.out.push({ reason: verdict.out, tvlUsd: verdict.tvlUsd });
+      reading.out.push({ address: pool.address, reason: verdict.out, tvlUsd: verdict.tvlUsd });
       if (verdict.other) reading.others.push(verdict.other);
     }
   }

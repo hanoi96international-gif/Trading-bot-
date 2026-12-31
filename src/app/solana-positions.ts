@@ -683,8 +683,11 @@ export interface SolanaPoolOffer {
   unpriced?: boolean;
   /** The pool that was asked for (`SolanaPoolHint`): its fee and bin step, and no other pool closer to its TVL. */
   wanted?: boolean;
-  /** The DEX warns of it (Orca): never offered for a new position. */
-  warned?: boolean;
+  /**
+   * Orca shows a warning at it because it has not rated one of the tokens: said in the form. It is no word about the pool:
+   * on 31.12.2026 it stood at those of the real TAO, LINK, UNI and AAVE, too, and at 443 of 1,352.
+   */
+  unrated?: boolean;
   /** Orca's "Splash" pools: every position there is for all prices, the program takes no other. Never offered either. */
   splash?: boolean;
   /** What the last day's fees (the LPs' part) and Raydium's rewards bring over the TVL, per year (%). */
@@ -721,10 +724,9 @@ export class ShutPoolError extends SolanaPositionError {
   }
 }
 
-/** Why the app opens no position in a pool, whatever else speaks for it: the DEX warns of it (Orca names no reason), or it knows no range. */
-export function shutBecause({ dex, warned, splash }: Pick<SolanaPoolOffer, 'dex' | 'warned' | 'splash'>): string | undefined {
-  if (splash) return `In einem Splash-Pool von ${DEX_NAMES[dex]} gilt jede Position für alle Preise: Eine Range gibt es dort nicht.`;
-  return warned ? `${DEX_NAMES[dex]} warnt vor diesem Pool.` : undefined;
+/** Why the app opens no position in a pool, whatever else speaks for it: it knows no range. */
+export function shutBecause({ dex, splash }: Pick<SolanaPoolOffer, 'dex' | 'splash'>): string | undefined {
+  return splash ? `In einem Splash-Pool von ${DEX_NAMES[dex]} gilt jede Position für alle Preise: Eine Range gibt es dort nicht.` : undefined;
 }
 
 /** The wallet has too little SOL for the next transaction: no failure, the job waits until SOL is there. */
@@ -983,7 +985,7 @@ export function parseOrcaPools(json: unknown): SolanaPoolOffer[] {
       ...holdings([whole(entry.tokenBalanceA, a), whole(entry.tokenBalanceB, b)], [a, b]),
       logoA: typeof a.imageUrl === 'string' ? a.imageUrl : undefined,
       logoB: typeof b.imageUrl === 'string' ? b.imageUrl : undefined,
-      ...(entry.hasWarning ? { warned: true } : {}),
+      ...(entry.hasWarning ? { unrated: true } : {}),
       ...(entry.poolType === 'splashpool' || Number(entry.tickSpacing) >= ORCA_ALL_PRICES ? { splash: true } : {}),
     });
   }
@@ -2386,7 +2388,7 @@ export class SolanaPositions {
     return pools.filter((pool) => !shutBecause(pool) && (pool.wanted || pool.tvlUsd >= MIN_OFFER_USD));
   }
 
-  /** All pools of a pair the DEX names, also nearly empty ones and those it warns of, sorted and marked by `like`. */
+  /** All pools of a pair the DEX names, also nearly empty ones and those without a range, sorted and marked by `like`. */
   private async offersOf(mintA: string, mintB: string, dex: SolanaDex, like?: SolanaPoolHint): Promise<SolanaPoolOffer[]> {
     const pair = new Set([mintA, mintB]);
     let offers: SolanaPoolOffer[];

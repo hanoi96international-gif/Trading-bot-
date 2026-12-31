@@ -1,30 +1,41 @@
 // Which of the pools a chain has go into the app's directory, what lies in them, and how many stay out for which reason:
 // the rules of scripts/pool-verzeichnis.ts that need neither a node nor a service.
 import { currencyAt } from '../../src/currencies.ts';
-import { fundAddresses, trustedToken } from '../../src/fund-tokens.ts';
-import { KNOWN_POOL_USD, LEAST_POOL_USD, type PoolNumbers } from '../../src/pool-numbers.ts';
+import { famousName, fundAddresses, fundNamed, trustedToken } from '../../src/fund-tokens.ts';
+import { KNOWN_POOL_USD, LEAST_POOL_USD, type PoolNumbers, fairlyPriced } from '../../src/pool-numbers.ts';
 import { plainLine } from '../../src/readable.ts';
 import { type Coin, type ScannedPool, knownWorth } from './lesen.ts';
 
 const DAY = 86_400_000;
 const NATIVE = /^0x0{40}$/;
+const NONE: ReadonlySet<string> = new Set();
 
-/** What it takes to be listed for a pool with a token nobody vouches for: in all, of the known one, traded a day, days since it was made. */
+/** What it takes to be listed for a pool with a token the app does not know: in all, of the known one, traded a day, days since it was made. */
 export interface Demands {
   tvlUsd: number;
   knownUsd: number;
   volumeUsd1d: number;
   days: number;
 }
-/** A coin against it: thousands of such pools are made every day, most are dead the next one. */
+/** A coin against one nobody lists: thousands of such pools are made every day, most are dead the next one. */
 export const AGAINST_COIN: Demands = { tvlUsd: 10_000, knownUsd: 2_500, volumeUsd1d: 1_000, days: 3 };
 /** A fund, stock, metal or currency against it: there are few of those. */
 export const AGAINST_FUND: Demands = { tvlUsd: LEAST_POOL_USD, knownUsd: KNOWN_POOL_USD, volumeUsd1d: 100, days: 3 };
+/** Any token against one that is listed elsewhere, a coin like those of the app's own list, which is never complete (31.12.2026: SAN, MOR, SDL): only money. */
+export const AGAINST_LISTED: Demands = { tvlUsd: LEAST_POOL_USD, knownUsd: KNOWN_POOL_USD, volumeUsd1d: 0, days: 0 };
+/** With so much of the known token in it a pool is listed though nobody trades, and with as much trading on its first day. */
+const PLENTY_USD = 25_000;
+/**
+ * In all a pool holds at most so many times what of it lies in tokens the app knows. The rest has any price its owner
+ * likes: on 31.12.2026 "50 million $" of POO lay against 27,053 $.
+ */
+export const MOST_OF_KNOWN = 20;
 
-/** Undefined for a pool of two tokens the app knows, else what is asked of it. */
-export function demandsOf(chainId: string, tokens: readonly string[]): Demands | undefined {
+/** Undefined for a pool of two tokens the app knows, else what is asked of it. `listed`: the coins somebody else lists, by "chain:address". */
+export function demandsOf(chainId: string, tokens: readonly string[], listed: ReadonlySet<string> = NONE): Demands | undefined {
   const known = tokens.filter((token) => trustedToken(chainId, token));
   if (known.length === tokens.length) return undefined;
+  if (known.length && tokens.every((token) => known.includes(token) || listed.has(`${chainId}:${token}`))) return AGAINST_LISTED;
   return known.some((token) => fundAddresses().has(`${chainId}:${token}`) || currencyAt(chainId, token) !== undefined) ? AGAINST_FUND : AGAINST_COIN;
 }
 
@@ -32,14 +43,59 @@ export function demandsOf(chainId: string, tokens: readonly string[]): Demands |
 export const plainName = (symbol: string): boolean =>
   symbol.trim() !== '' && symbol.length <= 24 && symbol === plainLine(symbol) && !/https?:|www\.|t\.me\b|\w\.(?:com|net|org|io|xyz|app|fi|gg|me|site|online|live|link|vip|top)\b/i.test(symbol);
 
-/** Whether there is enough going on in a pool with an unknown token. */
-export const isAlive = ({ tvlUsd, knownUsd, volumeUsd1d, createdAt }: PoolNumbers, wanted: Demands, now: number): boolean =>
-  tvlUsd >= wanted.tvlUsd && knownUsd >= wanted.knownUsd && volumeUsd1d >= wanted.volumeUsd1d && !(createdAt && now - createdAt < wanted.days * DAY);
+/** Whether there is enough in a pool with an unknown token, and enough going on. */
+export function isAlive({ tvlUsd, knownUsd, volumeUsd1d, createdAt }: Pick<PoolNumbers, 'tvlUsd' | 'knownUsd' | 'volumeUsd1d' | 'createdAt'>, wanted: Demands, now: number): boolean {
+  const [plenty, young] = [knownUsd >= PLENTY_USD, createdAt !== undefined && now - createdAt < wanted.days * DAY];
+  return tvlUsd >= wanted.tvlUsd && knownUsd >= wanted.knownUsd && (plenty || volumeUsd1d >= wanted.volumeUsd1d) && (!young || (plenty && volumeUsd1d >= PLENTY_USD));
+}
+/** Whether its money is mostly a price somebody made up. */
+export const isHollow = ({ tvlUsd, knownUsd }: Pick<PoolNumbers, 'tvlUsd' | 'knownUsd'>): boolean => tvlUsd > knownUsd * MOST_OF_KNOWN;
+
+/** A pool with its numbers, before the chain is asked about it. */
+export interface Candidate {
+  chainId: string;
+  tokens?: [string, string];
+  /** A pool of a tokenized fund, stock or metal, or of a coin of another currency than the dollar. */
+  fund: boolean;
+  numbers: PoolNumbers;
+  /** They are those of the last run: nobody answered this time. */
+  stayed?: boolean;
+}
+export interface Judged {
+  /** The coins somebody else lists, by "chain:address". */
+  listed: ReadonlySet<string>;
+  /** What a token costs elsewhere (`pricedAs`). */
+  market: (chainId: string, token: string) => number | undefined;
+  now: number;
+}
+
+/**
+ * Whether an unknown token has the name of a big coin, or of a fund, a stock or a metal of the app, and nobody lists it: on
+ * 31.12.2026 a "TRX" of which there are a hundred billion counted 28.7 million $ on Ethereum, and a pool "MSFT/MSFT" had one
+ * of each kind. (Real coins have such names, too: OPEN, ANT, DIA.)
+ */
+const isCopy = (chainId: string, token: string, symbol: string, listed: ReadonlySet<string>): boolean =>
+  !trustedToken(chainId, token) && !listed.has(`${chainId}:${token}`) && (famousName(symbol) || fundNamed(symbol));
+
+/** Why a pool with money is not listed, whatever the chain says of it (undefined: nothing speaks against it). */
+export function unfitBecause({ chainId, tokens, fund, numbers, stayed }: Candidate, { listed, market, now }: Judged): string | undefined {
+  const wanted = tokens && demandsOf(chainId, tokens, listed);
+  const names = (tokens ?? []).map((token) => [token, numbers.symbols.get(token) ?? ''] as const);
+  if (wanted) {
+    if (!stayed && !isAlive(numbers, wanted, now)) return 'unbekannter Token';
+    if (isHollow(numbers)) return 'Geld nur in unbekannten Token';
+    if (names.some(([token, symbol]) => isCopy(chainId, token, symbol, listed))) return 'Nachahmer';
+    if (names.some(([token, symbol]) => !trustedToken(chainId, token) && !plainName(symbol))) return 'ohne Namen';
+  }
+  // (a coin of one's own costs whatever its pool says)
+  if ((fund || wanted) && tokens && !stayed && !fairlyPriced(chainId, { tokens, numbers }, (token) => market(chainId, token))) return 'Kurs nur aus diesem Pool';
+  return undefined;
+}
 
 /** Whether a pool of a DEX's list is large enough to ask the services about it. */
-export function largeEnough(chainId: string, pool: ScannedPool, coins: ReadonlyMap<string, Coin>): boolean {
+export function largeEnough(chainId: string, pool: ScannedPool, coins: ReadonlyMap<string, Coin>, listed?: ReadonlySet<string>): boolean {
   const usd = knownWorth(pool, coins);
-  const wanted = demandsOf(chainId, pool.tokens);
+  const wanted = demandsOf(chainId, pool.tokens, listed);
   if (wanted) return usd >= wanted.knownUsd;
   // (one of the two without a price: half of the money counts)
   return usd >= (pool.tokens.every((token) => coins.get(token)?.usd) ? LEAST_POOL_USD : KNOWN_POOL_USD);
@@ -53,17 +109,37 @@ export function amountsIn({ tokens, held }: Pick<ScannedPool, 'tokens' | 'held'>
   return new Map(tokens.map((token, at) => [token, Number(held[at]) / 10 ** digits[at]!]));
 }
 
-/** The numbers of a pool nobody else has any of: the money in it, at the prices of the market. Undefined where one of the two has none. */
-export function countedNumbers(amounts: ReadonlyMap<string, number>, priceOf: (token: string) => number | undefined, symbolOf: (token: string) => string | undefined): PoolNumbers | undefined {
-  const prices = new Map<string, number>();
-  let tvlUsd = 0;
-  for (const [token, amount] of amounts) {
-    const usd = priceOf(token);
-    if (!usd) return undefined;
-    prices.set(token, usd);
-    tvlUsd += amount * usd;
+/**
+ * The numbers of a pool nobody else has any of: the money in it, at the prices of the market. A token without one costs
+ * what the pool says (`rate`: so many of the second token for one of the first), and all of it at most as much as what
+ * lies against it: a pool with next to nothing on the other side can name any price. Undefined where nothing has a price.
+ */
+export function countedNumbers(chainId: string, amounts: ReadonlyMap<string, number>, priceOf: (token: string) => number | undefined, symbolOf: (token: string) => string | undefined, rate?: number): PoolNumbers | undefined {
+  const [first, second] = [...amounts.keys()] as [string, string];
+  const prices = new Map([first, second].flatMap((token) => ((usd) => (usd ? [[token, usd] as const] : []))(priceOf(token))));
+  const made = !prices.has(first) ? first : !prices.has(second) ? second : undefined;
+  if (made) {
+    const usd = prices.get(made === first ? second : first);
+    if (!usd || !rate) return undefined;
+    prices.set(made, made === first ? usd * rate : usd / rate);
   }
-  return { symbols: new Map([...amounts.keys()].map((token) => [token, symbolOf(token) ?? ''])), tvlUsd, knownUsd: tvlUsd, prices, volumeUsd1d: 0, gecko: true };
+  const worth = new Map([...amounts].map(([token, amount]) => [token, amount * prices.get(token)!]));
+  if (made) worth.set(made, Math.min(worth.get(made)!, worth.get(made === first ? second : first)!));
+  const sum = (tokens: readonly string[]) => tokens.reduce((total, token) => total + worth.get(token)!, 0);
+  return {
+    symbols: new Map([first, second].map((token) => [token, symbolOf(token) ?? ''])),
+    tvlUsd: sum([first, second]),
+    knownUsd: sum([first, second].filter((token) => trustedToken(chainId, token))),
+    prices,
+    volumeUsd1d: 0,
+    gecko: true,
+  };
+}
+
+/** The price a pool of Uniswap V4 has in its `slot0`: so many of the second token for one of the first, in whole tokens. */
+export function rateIn(slot0: bigint | undefined, decimals: readonly [number | undefined, number | undefined]): number | undefined {
+  const root = Number((slot0 ?? 0n) & ((1n << 160n) - 1n)) / 2 ** 96;
+  return root > 0 && decimals[0] !== undefined && decimals[1] !== undefined ? root ** 2 * 10 ** (decimals[0] - decimals[1]) : undefined;
 }
 
 /** How many pools with money there are on each chain, how many are listed, and why the others are not. */

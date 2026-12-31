@@ -59,6 +59,7 @@ async function coinNames(): Promise<Pick<Sources, 'coins' | 'listed'>> {
       for (const coin of list as { name: string; symbol: string; platforms?: Record<string, string> }[]) {
         const issuer = issuerOfCoin(coin);
         for (const [platform, address] of Object.entries(coin.platforms ?? {})) {
+          if (platform === RWA_SOLANA) listed.add(`${RWA_SOLANA}:${address}`);
           if (!PLATFORMS[platform] || !/^0x[0-9a-fA-F]{40}$/.test(address)) continue;
           listed.add(`${PLATFORMS[platform]}:${address.toLowerCase()}`);
           if (issuer) coins.set(`${PLATFORMS[platform]}:${address.toLowerCase()}`, issuer);

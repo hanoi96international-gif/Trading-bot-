@@ -47,7 +47,6 @@ export type Refusal =
   | 'Hook zu teuer'
   | 'Gebühr zu hoch'
   // (on Solana, scripts/solana-verzeichnis.ts)
-  | 'DEX warnt'
   | 'Token mit Abzug'
   | 'keine Range';
 export type Verdict = { pool: VerifiedPool; refused?: undefined } | { pool?: undefined; refused: Refusal; detail?: string };
@@ -65,7 +64,6 @@ const REFUSED_FOR: Record<Refusal, number> = {
   'Hook nicht messbar': DAY,
   'Hook zu teuer': DAY,
   'Gebühr zu hoch': DAY,
-  'DEX warnt': DAY,
   'Token mit Abzug': DAY,
   'keine Range': 90 * DAY,
 };

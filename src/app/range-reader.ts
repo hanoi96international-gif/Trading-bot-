@@ -67,7 +67,7 @@ interface Read {
   failed?: { at: number; times: number };
   /** The bot cannot open a position in it (a Uniswap V4 pool whose hook has a say in withdrawals or takes too much). */
   closed?: boolean;
-  /** Why the app puts no money into it (Orca warns of it, or it knows no range): its card says so and offers no position. */
+  /** Why the app puts no money into it (it knows no range): its card says so and offers no position. */
   shut?: string;
 }
 

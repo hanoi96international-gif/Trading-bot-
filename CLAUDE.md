@@ -231,7 +231,8 @@ Aufbau in `notes/entwickler.md` („Neu in 2.1.1“). Gefunden und behoben, was 
 - **Der App-Test fand beim zweiten Umbau, was die Vorschau nicht zeigte:** (1) `loadBalances` zeichnete mit `update(true)` jede Seite neu, auch die Pool-Liste. `update(true)` nur nach einem Tippen; was im Hintergrund fertig wird, `update()`.
   (2) Ein Pool, dessen Lesen einmal scheiterte, blieb 10 Minuten ohne APR je Range (`RangeReader.retry`), und schwieg nur DexScreener, fehlte die Pool-Prüfung genauso lang (`liveMissing`). (3) Der Kasten „Pools mit Ertrag“ lief aus
   dem Bild: Wer ein Bauteil in eine andere Karte setzt, sieht sich alle Stellen aufgeklappt an, nicht nur die Liste.
-- **„Gerade nicht lesbar“, das nie vergeht, hat einen Grund:** Orca warnt selbst vor manchen Pools (`hasWarning`, 21 der 250 größten). Die App ließ sie still weg und meldete „gibt es nicht (mehr)“. Jetzt `warnedBy`/`staysOut`.
+- **„Gerade nicht lesbar“, das nie vergeht, hat einen Grund:** Orca warnt selbst vor manchen Pools (`hasWarning`, 21 der 250 größten). Die App ließ sie still weg und meldete „gibt es nicht (mehr)“. (Am 31.12.2026 gemessen: Die Warnung
+  gilt nie dem Pool, sondern heißt, dass Orca einen Token nicht eingestuft hat, auch den echten TAO, LINK oder AAVE. Seit 2.3.3 wird dort angelegt, `unrated`; gesperrt bleiben nur Splash-Pools, `shut`.)
 - **Robinhood-Kopie (4663):** Der öffentliche Knoten hält alte Stände nur wenige Minuten. In einem Stück bricht `fork:anlegen` ab, je DEX (`FORK_DEXES=…`) und je Tausch (`FORK_SWAPS=…`) einzeln mit `FORK_DEAL=1` geht alles durch. Aero geht auf
   einer Kopie dort nie (`fee()` fragt Arbitrum-Systemverträge), an der echten Chain schon.
 - **Fallstrick beim Prüfen:** Endet ein Befehl auf `; echo …`, ist sein Rückgabewert der von `echo`. Einmal deshalb zu früh „durch“ gemeldet; seitdem zählt das Ende des Protokolls.

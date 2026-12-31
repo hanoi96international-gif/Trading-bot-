@@ -69,7 +69,6 @@ export const DIRECTORY_REFUSALS = [
   'Hook nicht messbar',
   'Hook zu teuer',
   'Gebühr zu hoch',
-  'DEX warnt',
   'Token mit Abzug',
   'keine Range',
 ] as const satisfies readonly Refusal[];

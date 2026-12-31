@@ -55,7 +55,7 @@ test('directory: what is written is read again, with everything of a pool', () =
     { address: solana[0]!.address, dex: 'meteora', fee: 2_000, binStep: 20, tokens: [SOL, SOLANA_USDC], symbols: ['SOL', 'USDC'], tvlUsd: 800_000, volumeUsd1d: 90_000, createdAt: 1_798_300_800_000 },
     onRaydium({ transferBps: [0, 50], weekUsd: 3_000 }),
   ];
-  others.push({ chainId: 'solana', address: SOLANA_USDC, venue: 'Orca', tokens: [SOL, QUANTUM], symbols: ['SOL', 'QUANTUM'], tvlUsd: 2_000, volumeUsd1d: 0, reason: 'DEX warnt' });
+  others.push({ chainId: 'solana', address: SOLANA_USDC, venue: 'Orca', tokens: [SOL, QUANTUM], symbols: ['SOL', 'QUANTUM'], tvlUsd: 2_000, volumeUsd1d: 0, reason: 'keine Range' });
   const read = readDirectory(JSON.parse(JSON.stringify(packDirectory({ at: 1_798_355_000_000, pools, others, onSolana: [onSolana[1]!, onSolana[0]!], solana, tokens: [] }))));
   assert.equal(read.at, 1_798_355_000_000);
   // the largest first

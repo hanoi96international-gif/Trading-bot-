@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AGAINST_COIN, AGAINST_FUND, Tally, amountsIn, countedNumbers, demandsOf, isAlive, largeEnough } from '../scripts/pool-scan/auswahl.ts';
+import { AGAINST_COIN, AGAINST_FUND, AGAINST_LISTED, type Candidate, MOST_OF_KNOWN, Tally, amountsIn, countedNumbers, demandsOf, isAlive, isHollow, largeEnough, plainName, rateIn, unfitBecause } from '../scripts/pool-scan/auswahl.ts';
 import type { Coin, ScannedPool } from '../scripts/pool-scan/lesen.ts';
 import type { PoolNumbers } from '../src/pool-numbers.ts';
 import { fundAddresses } from '../src/fund-tokens.ts';
@@ -9,7 +9,11 @@ import { listedTokens } from '../src/token-list.ts';
 const WETH = '0x4200000000000000000000000000000000000006';
 const USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
 const NATIVE = `0x${'0'.repeat(40)}`;
+const NOW = Date.UTC(2026, 11, 31);
 const NOBODY = `0x${'ab'.repeat(20)}`;
+const ELSEWHERE = `0x${'cd'.repeat(20)}`;
+/** What somebody else lists: a coin of its own the app's list does not have. */
+const listed = new Set([`8453:${ELSEWHERE}`]);
 const FUND = [...fundAddresses().values()].find(({ chainId }) => chainId === '8453')!.address;
 const EURO = listedTokens('8453').find(({ symbol }) => symbol === 'EURC')!.address.toLowerCase();
 const coins = new Map<string, Coin>([
@@ -43,8 +47,82 @@ test('an unknown token: less is asked of a pool with a fund, a stock, a metal or
   assert.equal(largeEnough('8453', pool([FUND, NOBODY], [eth(4.99), 1n]), coins), false);
 });
 
-test('a pool with an unknown token is alive with money, trading and some days behind it', () => {
-  const now = Date.UTC(2026, 11, 31);
+test('a coin somebody else lists: only money is asked for, against a token the app knows', () => {
+  assert.equal(demandsOf('8453', [WETH, ELSEWHERE], listed), AGAINST_LISTED);
+  assert.equal(demandsOf('8453', [FUND, ELSEWHERE], listed), AGAINST_LISTED);
+  assert.equal(demandsOf('8453', [WETH, ELSEWHERE]), AGAINST_COIN, 'ohne die Liste kennt ihn niemand');
+  assert.equal(demandsOf('10', [WETH, ELSEWHERE], listed), AGAINST_COIN, 'nur auf seiner Chain');
+  assert.equal(demandsOf('8453', [NOBODY, ELSEWHERE], listed), AGAINST_COIN, 'gegen einen, den niemand kennt');
+  assert.equal(demandsOf('8453', [ELSEWHERE, ELSEWHERE], listed), AGAINST_COIN, 'keinen davon kennt die App');
+  assert.equal(largeEnough('8453', pool([USDC, ELSEWHERE], [usd(501), 1n]), coins, listed), true);
+  assert.equal(largeEnough('8453', pool([USDC, ELSEWHERE], [usd(499), 1n]), coins, listed), false);
+  assert.equal(largeEnough('8453', pool([USDC, ELSEWHERE], [usd(501), 1n]), coins), false);
+  const quiet = { tvlUsd: 1_000, knownUsd: 500, volumeUsd1d: 0, createdAt: NOW };
+  assert.equal(isAlive(quiet, AGAINST_LISTED, NOW), true, 'niemand handelt, heute angelegt');
+  assert.equal(isAlive({ ...quiet, tvlUsd: 999 }, AGAINST_LISTED, NOW), false);
+  assert.equal(isAlive({ ...quiet, knownUsd: 499 }, AGAINST_LISTED, NOW), false);
+});
+
+test('with a lot of the known token in it a pool is listed though nobody trades, and on its first day with as much trading', () => {
+  const day = 86_400_000;
+  assert.equal(isAlive({ tvlUsd: 50_000, knownUsd: 25_000, volumeUsd1d: 0, createdAt: NOW - 3 * day }, AGAINST_COIN, NOW), true);
+  assert.equal(isAlive({ tvlUsd: 50_000, knownUsd: 24_999, volumeUsd1d: 0, createdAt: NOW - 3 * day }, AGAINST_COIN, NOW), false);
+  assert.equal(isAlive({ tvlUsd: 50_000, knownUsd: 25_000, volumeUsd1d: 25_000, createdAt: NOW }, AGAINST_COIN, NOW), true);
+  assert.equal(isAlive({ tvlUsd: 50_000, knownUsd: 25_000, volumeUsd1d: 24_999, createdAt: NOW }, AGAINST_COIN, NOW), false);
+  assert.equal(isAlive({ tvlUsd: 50_000, knownUsd: 24_999, volumeUsd1d: 1e6, createdAt: NOW }, AGAINST_COIN, NOW), false);
+});
+
+test('what a pool holds counts up to twenty times what of it lies in tokens the app knows', () => {
+  assert.equal(MOST_OF_KNOWN, 20);
+  assert.equal(isHollow({ tvlUsd: 10_000, knownUsd: 500 }), false);
+  assert.equal(isHollow({ tvlUsd: 10_001, knownUsd: 500 }), true);
+  assert.equal(isHollow({ tvlUsd: 50_031_000, knownUsd: 27_053 }), true, 'POO/USDT');
+});
+
+test('a name is a name, not a line of advertising', () => {
+  for (const good of ['SAN', 'uniBTC', '比特币', 'BRK.B', 'USD₮0', 'Unishop.ai', 'SPX 500']) assert.equal(plainName(good), true, good);
+  for (const bad of ['', '  ', 'https://claim', 'www.gift', 'Visit gift.com', 't.me/coin', 'claim.xyz', 'x'.repeat(25), 'USD\u202ePOC']) assert.equal(plainName(bad), false, bad);
+});
+
+test('why a pool with money is not listed', () => {
+  const day = 86_400_000;
+  const prices = (first: string, second: string): Map<string, number> => new Map([[first, first === FUND ? 100 : 1], [second, second === FUND ? 100 : 1]]);
+  const made = (tokens: [string, string], symbol: string, more: Partial<PoolNumbers> = {}, rest: Partial<Candidate> = {}): Candidate => ({
+    chainId: '8453',
+    tokens,
+    fund: false,
+    numbers: { symbols: new Map([[tokens[0], 'USDC'], [tokens[1], symbol]]), prices: prices(...tokens), tvlUsd: 20_000, knownUsd: 10_000, volumeUsd1d: 5_000, createdAt: NOW - 9 * day, ...more },
+    ...rest,
+  });
+  const market = (chainId: string, token: string) => (chainId === '8453' ? ({ [USDC]: 1, [FUND]: 100 } as Record<string, number>)[token] : undefined);
+  const why = (candidate: Candidate) => unfitBecause(candidate, { listed, market, now: NOW });
+  assert.equal(why(made([USDC, NOBODY], 'NEW')), undefined);
+  assert.equal(why(made([USDC, NOBODY], 'NEW', { volumeUsd1d: 10 })), 'unbekannter Token');
+  assert.equal(why(made([USDC, ELSEWHERE], 'SAN', { volumeUsd1d: 0 })), undefined, 'anderswo gelistet');
+  assert.equal(why(made([USDC, NOBODY], 'NEW', { tvlUsd: 1e6 })), 'Geld nur in unbekannten Token');
+  assert.equal(why(made([USDC, ELSEWHERE], 'SAN', { tvlUsd: 1e6 })), 'Geld nur in unbekannten Token', 'auch bei einem gelisteten Coin');
+  // the names of big coins and of funds, at an address nobody lists
+  assert.equal(why(made([USDC, NOBODY], 'TRX')), 'Nachahmer');
+  assert.equal(why(made([USDC, NOBODY], 'NVDAx')), 'Nachahmer');
+  assert.equal(why(made([USDC, ELSEWHERE], 'TRX')), undefined, 'ein echter Coin, der so heißt');
+  assert.equal(why(made([USDC, NOBODY], '')), 'ohne Namen');
+  assert.equal(why(made([USDC, NOBODY], 'NEW', { symbols: new Map([[USDC, ''], [NOBODY, 'NEW']]) })), undefined, 'den bekannten kennt die App selbst');
+  assert.equal(why(made([USDC, NOBODY], 'claim.xyz')), 'ohne Namen');
+  assert.equal(why(made([USDC, ELSEWHERE], 'claim.xyz')), 'ohne Namen');
+  // the known one must cost there what it costs elsewhere
+  assert.equal(why(made([USDC, NOBODY], 'NEW', { prices: new Map([[USDC, 3], [NOBODY, 1]]) })), 'Kurs nur aus diesem Pool');
+  assert.equal(why(made([USDC, NOBODY], 'NEW', { prices: undefined })), 'Kurs nur aus diesem Pool');
+  // two tokens the app knows: money is enough, except that a fund may not have a price of its own
+  assert.equal(why(made([USDC, WETH], 'WETH', { tvlUsd: 1e9, knownUsd: 1, volumeUsd1d: 0, prices: undefined })), undefined);
+  assert.equal(why(made([USDC, FUND], 'NVDAc', { volumeUsd1d: 0 }, { fund: true })), undefined);
+  // … and the numbers of the last run are not judged a second time, but the names are
+  assert.equal(why(made([USDC, NOBODY], 'NEW', { volumeUsd1d: 0, prices: undefined }, { stayed: true })), undefined);
+  assert.equal(why(made([USDC, NOBODY], 'TRX', { volumeUsd1d: 0, prices: undefined }, { stayed: true })), 'Nachahmer');
+  assert.equal(why({ ...made([USDC, NOBODY], 'NEW'), tokens: undefined }), undefined, 'die Token nennt erst die Chain');
+});
+
+test('a pool with a token nobody lists is alive with money, trading and some days behind it', () => {
+  const now = NOW;
   const numbers: PoolNumbers = { symbols: new Map(), tvlUsd: 10_000, knownUsd: 2_500, volumeUsd1d: 1_000, createdAt: now - 3 * 86_400_000 };
   assert.equal(isAlive(numbers, AGAINST_COIN, now), true);
   for (const less of [{ tvlUsd: 9_999 }, { knownUsd: 2_499 }, { volumeUsd1d: 999 }, { createdAt: now - 2.9 * 86_400_000 }]) assert.equal(isAlive({ ...numbers, ...less }, AGAINST_COIN, now), false, JSON.stringify(less));
@@ -61,13 +139,31 @@ test('what lies in a pool: in whole tokens, the own coin of the chain by the add
   assert.equal(amountsIn({ tokens: [USDC, NOBODY] }, digits), undefined, 'kein Knoten hat es gesagt');
 });
 
-test('numbers of a pool only the chain knows: at the prices of the market, nothing where one is missing', () => {
+test('numbers of a pool only the chain knows: at the prices of the market', () => {
   const [priceOf, symbolOf] = [(token: string) => coins.get(token)?.usd, (token: string) => (token === WETH ? 'WETH' : undefined)];
-  const numbers = countedNumbers(new Map([[WETH, 1.5], [USDC, 20]]), priceOf, symbolOf)!;
+  const numbers = countedNumbers('8453', new Map([[WETH, 1.5], [USDC, 20]]), priceOf, symbolOf)!;
   assert.deepEqual([numbers.tvlUsd, numbers.knownUsd, numbers.volumeUsd1d, numbers.gecko], [3_020, 3_020, 0, true]);
   assert.deepEqual([...numbers.symbols], [[WETH, 'WETH'], [USDC, '']]);
   assert.deepEqual([...numbers.prices!], [[WETH, 2_000], [USDC, 1]]);
-  assert.equal(countedNumbers(new Map([[EURO, 5], [USDC, 20]]), priceOf, symbolOf), undefined);
+  // no price for one of them: the pool's own (`rate`), and no more than lies against it
+  assert.equal(countedNumbers('8453', new Map([[EURO, 5], [USDC, 20]]), priceOf, symbolOf), undefined, 'und der Pool nennt keinen');
+  assert.equal(countedNumbers('8453', new Map([[EURO, 5], [NOBODY, 20]]), priceOf, symbolOf, 1), undefined, 'für keinen von beiden');
+  const euro = countedNumbers('8453', new Map([[EURO, 5], [USDC, 20]]), priceOf, symbolOf, 1.06)!;
+  assert.deepEqual([euro.tvlUsd, euro.knownUsd, euro.prices!.get(EURO)], [25.3, 25.3, 1.06]);
+  const second = countedNumbers('8453', new Map([[WETH, 1], [NOBODY, 4]]), priceOf, symbolOf, 5)!;
+  assert.deepEqual([second.tvlUsd, second.knownUsd, second.prices!.get(NOBODY)], [3_600, 2_000, 400], '5 davon für einen Ether');
+  const madeUp = countedNumbers('8453', new Map([[USDC, 600], [NOBODY, 1e9]]), priceOf, symbolOf, 1)!;
+  assert.deepEqual([madeUp.tvlUsd, madeUp.knownUsd], [1_200, 600], 'eine Milliarde zum selbst gemachten Kurs');
+});
+
+test('the price of a pool of Uniswap V4 in its slot0: in whole tokens, of the second for one of the first', () => {
+  const slot0 = (price: number) => BigInt(Math.round(Math.sqrt(price) * 2 ** 48)) << 48n;
+  // 2,000 USDC (6 decimals) for one ether (18): the raw price is 2,000 * 10^6 / 10^18
+  assert.ok(Math.abs(rateIn(slot0(2_000e-12), [18, 6])! - 2_000) < 0.01);
+  assert.ok(Math.abs(rateIn(slot0(2_000e-12) | (0xffffn << 160n), [18, 6])! - 2_000) < 0.01, 'dahinter stehen Tick und Gebühr');
+  assert.equal(rateIn(0n, [18, 6]), undefined);
+  assert.equal(rateIn(undefined, [18, 6]), undefined);
+  assert.equal(rateIn(slot0(1), [18, undefined]), undefined);
 });
 
 test('the count of a chain: what is listed and why the rest is not', () => {

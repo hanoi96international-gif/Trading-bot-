@@ -45,7 +45,8 @@ import {
   unsignedTransaction,
   writableAccounts,
 } from '../solana/tx.ts';
-import { rwaTokenOnSolana } from '../rwa.ts';
+import { RWA_SOLANA, rwaTokenOnSolana } from '../rwa.ts';
+import { currencyAt } from '../currencies.ts';
 import { solanaStock } from '../stock-tokens.ts';
 import { busyCause } from '../no-connection.ts';
 import type { Requester } from './relay.ts';
@@ -293,10 +294,10 @@ export class SolanaTokens {
 
   /**
    * Jupiter has answered for this mint and not checked it, or does not know it (fakes); undefined while nothing is known.
-   * Funds and stocks of the app's own catalog are none of them.
+   * Funds, stocks and coins of a currency in the app's own lists are none of them.
    */
   unchecked(mint: string): boolean | undefined {
-    if (rwaTokenOnSolana(mint) || solanaStock(mint)) return false;
+    if (rwaTokenOnSolana(mint) || solanaStock(mint) || currencyAt(RWA_SOLANA, mint)) return false;
     const entry = this.cache.get(mint);
     return entry && !entry.info?.verified;
   }
