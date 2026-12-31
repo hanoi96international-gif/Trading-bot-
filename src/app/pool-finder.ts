@@ -213,8 +213,9 @@ export class PoolFinder {
     listing?.onLoaded(() => this.takeLatePools());
   }
 
-  /** The list has this pool (by its chain and address, or its Uniswap V4 id). */
+  /** The list has this pool (by its chain and address, or its Uniswap V4 id; on Solana by RWA_SOLANA). */
   has(chainId: string, address: string): boolean {
+    if (chainId === RWA_SOLANA) return this.pools.some((pool) => pool.solana && pool.address === address);
     return this.pools.some((pool) => pool.chainId === chainId && pool.address?.toLowerCase() === address);
   }
 

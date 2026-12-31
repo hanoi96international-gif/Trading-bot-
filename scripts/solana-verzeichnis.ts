@@ -1,10 +1,10 @@
-// The pools on Solana for the app's directory (scripts/pool-verzeichnis.ts). Orca and Raydium keep full lists of theirs,
-// with what lies in each and what was traded there; Meteora's come from DexScreener, asked for the funds, the currencies
-// and the coins most pools are made of, and from their accounts. Which tokens are real says Jupiter's list of checked
-// ones, as in the app. A pool with another token is listed where somebody else lists that coin, or where people trade it:
+// The pools on Solana for the app's directory (scripts/pool-verzeichnis.ts). Orca, Raydium and Meteora keep full lists of
+// theirs, with what lies in each and what was traded there. DexScreener, asked for the funds, the currencies and the coins
+// most pools are made of, names the pools of other DEXes. Which tokens are real says Jupiter's list of checked ones, as in
+// the app. A pool with another token is listed where somebody else lists that coin, or where people trade it:
 // on 31.12.2026 221 such pools held at least 2,500 $ of a checked token and had 1,000 $ traded in a day, 159 of them by
 // programs alone (a "MONERO" that counted 46 million $).
-import { mintInfoOf, parseOrcaPools, parseRaydiumPools, type SolanaPoolOffer } from '../src/app/solana-positions.ts';
+import { meteoraListUrl, mintInfoOf, parseMeteoraPools, parseOrcaPools, parseRaydiumPools, type SolanaPoolOffer } from '../src/app/solana-positions.ts';
 import { currencyAt } from '../src/currencies.ts';
 import { famousName, fundNamed } from '../src/fund-tokens.ts';
 import type { OtherPool, SolanaDirectoryPool } from '../src/pool-directory.ts';
@@ -13,7 +13,6 @@ import { DEXSCREENER_API } from '../src/pool-sources.ts';
 import { MAX_FEE, MAX_TRANSFER_FEE_BPS } from '../src/pools.ts';
 import { RWA_SOLANA, rwaTokenOnSolana } from '../src/rwa.ts';
 import { decodeBase64 } from '../src/solana/base.ts';
-import { METEORA_DLMM_PROGRAM, baseFeeRate, parseDlmmPair } from '../src/solana/meteora-dlmm.ts';
 import { TOKEN_PROGRAM } from '../src/solana/programs.ts';
 import { solanaStock } from '../src/stock-tokens.ts';
 import { AGAINST_COIN, AGAINST_FUND, AGAINST_LISTED, isHollow, plainName } from './pool-scan/auswahl.ts';
@@ -48,8 +47,6 @@ export interface SolanaToken {
   refused?: boolean;
 }
 
-export type SolanaPoolSeen = SolanaPoolOffer & { createdAt?: number };
-
 export type SolanaVerdict =
   | { pool: SolanaDirectoryPool; tvlUsd: number; fund: boolean; out?: undefined }
   /** `other`: what the app says of it, for a pool of a fund, a stock, a metal or a currency. */
@@ -59,12 +56,12 @@ export type SolanaVerdict =
 const BY_PEOPLE = 0.1;
 
 /** Whether a pool goes into the directory, else why not; undefined for one too small to be counted, or of tokens nobody knows. */
-export function judgeSolana(pool: SolanaPoolSeen, tokenOf: (mint: string) => SolanaToken | undefined, now: number): SolanaVerdict | undefined {
+export function judgeSolana(pool: SolanaPoolOffer, tokenOf: (mint: string) => SolanaToken | undefined, now: number): SolanaVerdict | undefined {
   const mints: [string, string] = [pool.mintA, pool.mintB];
   const tokens = mints.map(tokenOf);
   const stranger = tokens.findIndex((token) => !token?.known);
   if (tokens.every((token) => !token?.known)) return undefined;
-  const worth = tokens.map((token, at) => (pool.held && token?.usd ? pool.held[at]! * (token.factor ?? 1) * token.usd : undefined));
+  const worth = tokens.map((token, at) => (pool.held && token?.usd ? pool.held[at]! * (pool.heldAsShown ? 1 : (token.factor ?? 1)) * token.usd : undefined));
   const [a, b] = worth;
   // (at the prices of the market, as the app counts it when it reads the pool; where one has none the DEX's own count, with
   // a token that is only listed at most twice what lies against it)
@@ -121,7 +118,7 @@ export function judgeSolana(pool: SolanaPoolSeen, tokenOf: (mint: string) => Sol
 const VENUES: Record<SolanaPoolOffer['dex'], string> = { orca: 'Orca', raydium: 'Raydium CLMM', meteora: 'Meteora DLMM' };
 
 /** Why the app opens no position in it. */
-function refusalOf(pool: SolanaPoolSeen, tokens: readonly (SolanaToken | undefined)[]): OtherPool['reason'] | undefined {
+function refusalOf(pool: SolanaPoolOffer, tokens: readonly (SolanaToken | undefined)[]): OtherPool['reason'] | undefined {
   if (pool.splash) return 'keine Range';
   const kept = Math.max(...tokens.map((token) => token?.keptBps ?? 0));
   // (Meteora's deposits by bins do not know such a fee)
@@ -135,8 +132,8 @@ function refusalOf(pool: SolanaPoolSeen, tokens: readonly (SolanaToken | undefin
 const LEAST_COUNTED_USD = 100;
 
 /** All of Orca's pools with some money in them. */
-export async function orcaPools(get: Get): Promise<SolanaPoolSeen[]> {
-  const out = new Map<string, SolanaPoolSeen>();
+export async function orcaPools(get: Get): Promise<SolanaPoolOffer[]> {
+  const out = new Map<string, SolanaPoolOffer>();
   for (let next = ''; ; ) {
     const answer = await get(`https://api.orca.so/v2/solana/pools?size=1000&sortBy=tvl&sortDirection=desc&minTvl=${LEAST_COUNTED_USD}${next ? `&next=${encodeURIComponent(next)}` : ''}`);
     const [before, page] = [out.size, parseOrcaPools(answer)];
@@ -149,8 +146,8 @@ export async function orcaPools(get: Get): Promise<SolanaPoolSeen[]> {
 }
 
 /** All of Raydium's concentrated pools with some money in them. */
-export async function raydiumPools(get: Get): Promise<SolanaPoolSeen[]> {
-  const out = new Map<string, SolanaPoolSeen>();
+export async function raydiumPools(get: Get): Promise<SolanaPoolOffer[]> {
+  const out = new Map<string, SolanaPoolOffer>();
   for (let page = 1; ; page++) {
     const answer = await get(`https://api-v3.raydium.io/pools/info/list?poolType=concentrated&poolSortField=liquidity&sortType=desc&pageSize=1000&page=${page}`);
     const [before, pools] = [out.size, parseRaydiumPools(answer)];
@@ -158,6 +155,19 @@ export async function raydiumPools(get: Get): Promise<SolanaPoolSeen[]> {
     if (out.size === before || !answer?.data?.hasNextPage || pools[pools.length - 1]!.tvlUsd < LEAST_COUNTED_USD) break;
   }
   if (!out.size) throw new Error('Raydium nennt keine Pools');
+  return [...out.values()];
+}
+
+/** All of Meteora's DLMM pools with some money in them. */
+export async function meteoraPools(get: Get): Promise<SolanaPoolOffer[]> {
+  const out = new Map<string, SolanaPoolOffer>();
+  for (let page = 1; ; page++) {
+    const answer = await get(meteoraListUrl(`tvl>${LEAST_COUNTED_USD}`, 1000, page));
+    const [before, pools] = [out.size, parseMeteoraPools(answer)];
+    for (const pool of pools) out.set(pool.address, pool);
+    if (out.size === before || page >= Number(answer?.pages)) break;
+  }
+  if (!out.size) throw new Error('Meteora nennt keine Pools');
   return [...out.values()];
 }
 
@@ -198,69 +208,26 @@ export function screenedPairs(raw: unknown): ScreenedPair[] {
   });
 }
 
-/** What the last runs read of accounts, by address; asked for again after a few days. */
+/** What the last runs read of tokens' accounts, by address (factor, part kept, refused); asked for again after a few days. */
 export interface KeptAccount {
   at: number;
-  /** A token: factor, part kept, refused. */
   factor?: number;
   keptBps?: number;
   refused?: true;
-  /** A pair of Meteora: tokens in its order, bin step, fee; none for one that is switched off. */
-  pair?: { tokens: [string, string]; binStep: number; fee: number };
 }
 const ACCOUNT_FOR = 3 * DAY;
 type Kept = Record<string, KeptAccount>;
 
-/** Reads those of the accounts that are not known, or not for days, into `kept`. */
-async function readAccounts(addresses: Iterable<string>, kept: Kept, now: number, parse: (address: string, account: { owner: string; data: Uint8Array }) => Omit<KeptAccount, 'at'> | undefined): Promise<number> {
+/** Reads those of the tokens' accounts that are not known, or not for days, into `kept`. */
+async function readMints(addresses: Iterable<string>, kept: Kept, now: number): Promise<number> {
   const asked = [...new Set(addresses)].filter((address) => !kept[address] || now - kept[address].at > ACCOUNT_FOR);
   const read = await accounts(asked);
   for (const [at, address] of asked.entries()) {
     const account = read[at];
-    const parsed = account ? parse(address, { owner: account.owner, data: decodeBase64(account.data[0]) }) : undefined;
-    kept[address] = { at: now, ...parsed };
+    const info = account ? mintInfoOf({ owner: account.owner, data: decodeBase64(account.data[0]) } as never) : undefined;
+    kept[address] = { at: now, ...(info?.uiMultiplier !== undefined ? { factor: info.uiMultiplier } : {}), ...(info?.transferFee ? { keptBps: info.transferFee.bps } : {}), ...(info?.blocked ? { refused: true as const } : {}) };
   }
   return asked.length;
-}
-
-const readMint = (_address: string, account: { owner: string; data: Uint8Array }): Omit<KeptAccount, 'at'> | undefined => {
-  const info = mintInfoOf({ ...account } as never);
-  if (!info) return undefined;
-  return { ...(info.uiMultiplier !== undefined ? { factor: info.uiMultiplier } : {}), ...(info.transferFee ? { keptBps: info.transferFee.bps } : {}), ...(info.blocked ? { refused: true as const } : {}) };
-};
-const readPair = (address: string, account: { owner: string; data: Uint8Array }): Omit<KeptAccount, 'at'> | undefined => {
-  if (account.owner !== METEORA_DLMM_PROGRAM) return undefined;
-  const pair = parseDlmmPair(address, account.data);
-  return pair.status === 0 ? { pair: { tokens: [pair.mintX, pair.mintY], binStep: pair.binStep, fee: Number(baseFeeRate(pair)) / 1000 } } : undefined;
-};
-
-/** Meteora's pairs of DexScreener's list as the DEXes' own lists name theirs. */
-async function meteoraPools(pairs: readonly ScreenedPair[], kept: Kept, now: number): Promise<SolanaPoolSeen[]> {
-  const wanted = pairs.filter((pair) => pair.dex === 'meteora' && pair.labels.some((label) => /^DLMM/i.test(label)) && pair.tvlUsd >= KNOWN_POOL_USD);
-  await readAccounts(wanted.map(({ address }) => address), kept, now, readPair);
-  return wanted.flatMap(({ address, tokens, symbols, held, tvlUsd, volumeUsd1d, createdAt }) => {
-    const pair = kept[address]?.pair;
-    if (!pair) return [];
-    const turned = pair.tokens[0] !== tokens[0];
-    const inOrder = <T>([first, second]: readonly [T, T]): [T, T] => (turned ? [second, first] : [first, second]);
-    const [symbolA, symbolB] = inOrder(symbols);
-    return [
-      {
-        dex: 'meteora' as const,
-        address,
-        mintA: pair.tokens[0],
-        mintB: pair.tokens[1],
-        symbolA,
-        symbolB,
-        feeRate: pair.fee,
-        binStep: pair.binStep,
-        tvlUsd,
-        volumeUsd1d,
-        ...(held ? { held: inOrder(held) } : {}),
-        ...(createdAt !== undefined ? { createdAt } : {}),
-      },
-    ];
-  });
 }
 
 // ------------------------------------------------------------------ all together
@@ -310,10 +277,9 @@ export async function solanaDirectory({ get, screener, jupiter, mints, listed, k
       }),
     );
   };
-  const [checked, orca, raydium] = await Promise.all([jupiter(`${JUPITER}/tag?query=verified`), orcaPools(get), raydiumPools(get), screen()]);
+  const [checked, orca, raydium, meteora] = await Promise.all([jupiter(`${JUPITER}/tag?query=verified`), orcaPools(get), raydiumPools(get), meteoraPools(get), screen()]);
   if (!Array.isArray(checked) || !checked.length) throw new Error('Jupiter: unerwartete Antwort');
   if (silent > asked.length / 4) throw new Error('DexScreener antwortet kaum');
-  const meteora = await meteoraPools([...pairs.values()], kept, now);
   const seen = [...new Map([...orca, ...raydium, ...meteora].map((pool) => [pool.address, pool])).values()];
   say(`Solana: ${orca.length} Pools bei Orca, ${raydium.length} bei Raydium, ${meteora.length} bei Meteora (${asked.length} Token gefragt${silent ? `, ${silent} ohne Antwort` : ''})`);
 
@@ -321,7 +287,7 @@ export async function solanaDirectory({ get, screener, jupiter, mints, listed, k
   const told = new Map<string, Record<string, any>>(checked.map((token: Record<string, any>) => [token.id, token]));
   const known = (mint: string) => isFund(mint) || told.get(mint)?.isVerified === true || SOLANA_PARTNERS.includes(mint);
   // (without the factor of a scaled token, which is not read yet: ten times as much may lie in the pool)
-  const worthIt = (pool: SolanaPoolSeen, at: 0 | 1): boolean => {
+  const worthIt = (pool: SolanaPoolOffer, at: 0 | 1): boolean => {
     const [mint, other] = at ? [pool.mintB, pool.mintA] : [pool.mintA, pool.mintB];
     const [usd, wanted] = [number(told.get(mint)?.usdPrice), listed.has(other) ? AGAINST_LISTED : isFund(mint) ? AGAINST_FUND : AGAINST_COIN];
     return (pool.volumeUsd1d ?? 0) >= wanted.volumeUsd1d && (usd === undefined || (pool.held?.[at] ?? 0) * usd >= wanted.knownUsd / 10);
@@ -341,7 +307,7 @@ export async function solanaDirectory({ get, screener, jupiter, mints, listed, k
   // what a token keeps of a transfer stands in its account, and only the newer token program knows such a thing
   const both = seen.filter((pool) => (known(pool.mintA) || known(pool.mintB)) && (told.has(pool.mintA) || isFund(pool.mintA)) && (told.has(pool.mintB) || isFund(pool.mintB)));
   const newer = both.flatMap((pool) => [pool.mintA, pool.mintB].filter((mint) => told.get(mint)?.tokenProgram !== TOKEN_PROGRAM));
-  const read = await readAccounts(newer, kept, now, readMint);
+  const read = await readMints(newer, kept, now);
   say(`Solana: ${strange.length} ungeprüfte Token bei Jupiter gefragt, ${read} Konten von Token gelesen`);
 
   const tokenOf = (mint: string): SolanaToken | undefined => {

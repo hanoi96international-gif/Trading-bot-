@@ -157,6 +157,13 @@ export function mintTransferFeeBps(owner: string, data: Uint8Array): number {
   return 0;
 }
 
+/** A token's own account (its mint), not one that holds some of it: those of Token-2022 say which they are after the base account. */
+export const isMintAccount = ({ owner, data }: { owner: string; data: Uint8Array }): boolean =>
+  isTokenProgram(owner) && (data.length === 82 || (owner === TOKEN_2022_PROGRAM && data.length > 165 && data[165] === 1));
+
+/** A single piece that cannot be divided: an NFT, such as a position of Orca or Raydium. */
+export const isNftMint = (data: Uint8Array): boolean => data[44] === 0 && new DataView(data.buffer, data.byteOffset, data.byteLength).getBigUint64(36, true) === 1n;
+
 /** Fields of a token account (165 bytes, also the base of a Token-2022 account). */
 export interface TokenAccountData {
   mint: string;

@@ -1,14 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { type KeptAccount, type SolanaPoolSeen, type SolanaToken, judgeSolana, orcaPools, raydiumPools, screenedPairs, solanaDirectory } from '../scripts/solana-verzeichnis.ts';
+import { type KeptAccount, type SolanaToken, judgeSolana, meteoraPools, orcaPools, raydiumPools, screenedPairs, solanaDirectory } from '../scripts/solana-verzeichnis.ts';
 import { plainName } from '../scripts/pool-scan/auswahl.ts';
-import { METEORA_DLMM_PROGRAM, baseFeeRate, parseDlmmPair } from '../src/solana/meteora-dlmm.ts';
+import type { SolanaPoolOffer } from '../src/app/solana-positions.ts';
 import { TOKEN_PROGRAM } from '../src/solana/programs.ts';
 import { RAYDIUM_CLMM_PROGRAM } from '../src/solana/raydium-clmm.ts';
 import { rwaTokenOnSolana } from '../src/rwa.ts';
 
-const METEORA = JSON.parse(readFileSync(new URL('./fixtures/meteora-sol-usdc.json', import.meta.url), 'utf8')) as { pair: { address: string; data: string } };
 const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 11, 31);
 const SOL = 'So11111111111111111111111111111111111111112';
@@ -27,7 +25,7 @@ const tokens: Record<string, SolanaToken> = {
   [COIN]: { symbol: 'Bonk', usd: 0.00002, known: true },
   [NOBODY]: { symbol: 'IDLE', usd: 0.5, known: false, organicUsd1d: 5_000, since: NOW - 30 * DAY },
 };
-const seen = (more: Partial<SolanaPoolSeen> = {}): SolanaPoolSeen => ({
+const seen = (more: Partial<SolanaPoolOffer> = {}): SolanaPoolOffer => ({
   dex: 'raydium',
   address: POOL,
   mintA: SOL,
@@ -40,7 +38,7 @@ const seen = (more: Partial<SolanaPoolSeen> = {}): SolanaPoolSeen => ({
   held: [10, 500],
   ...more,
 });
-const judge = (more: Partial<SolanaPoolSeen> = {}, change: Record<string, Partial<SolanaToken>> = {}) =>
+const judge = (more: Partial<SolanaPoolOffer> = {}, change: Record<string, Partial<SolanaToken>> = {}) =>
   judgeSolana(seen(more), (mint) => (tokens[mint] ? { ...tokens[mint], ...change[mint] } : undefined), NOW);
 
 test('Solana: two tokens somebody vouches for need only money, counted at the prices of the market', () => {
@@ -62,7 +60,7 @@ test('Solana: two tokens somebody vouches for need only money, counted at the pr
 });
 
 test('Solana: against a token nobody vouches for people have to trade, not programs, and longer than since yesterday', () => {
-  const strange = (more: Partial<SolanaPoolSeen> = {}, change: Partial<SolanaToken> = {}) => judge({ mintB: NOBODY, symbolB: 'IDLE', held: [50, 20_000], volumeUsd1d: 2_000, ...more }, { [NOBODY]: change });
+  const strange = (more: Partial<SolanaPoolOffer> = {}, change: Partial<SolanaToken> = {}) => judge({ mintB: NOBODY, symbolB: 'IDLE', held: [50, 20_000], volumeUsd1d: 2_000, ...more }, { [NOBODY]: change });
   assert.deepEqual([strange()!.pool?.symbols, strange()!.tvlUsd], [['SOL', 'IDLE'], 15_000]);
   const out = { out: 'unbekannter Token', tvlUsd: 5_000 };
   assert.deepEqual(strange({}, { organicUsd1d: 99 }), out, 'Programme handeln unter sich');
@@ -85,7 +83,7 @@ test('Solana: against a token nobody vouches for people have to trade, not progr
 });
 
 test('Solana: a coin somebody else lists needs only money, however it is called', () => {
-  const listed = (more: Partial<SolanaPoolSeen> = {}, change: Partial<SolanaToken> = {}) => judge({ mintB: NOBODY, symbolB: 'IDLE', held: [5, 1_000], volumeUsd1d: 0, ...more }, { [NOBODY]: { listed: true, organicUsd1d: 0, since: undefined, ...change } });
+  const listed = (more: Partial<SolanaPoolOffer> = {}, change: Partial<SolanaToken> = {}) => judge({ mintB: NOBODY, symbolB: 'IDLE', held: [5, 1_000], volumeUsd1d: 0, ...more }, { [NOBODY]: { listed: true, organicUsd1d: 0, since: undefined, ...change } });
   assert.deepEqual([listed()!.pool?.symbols, listed()!.tvlUsd], [['SOL', 'IDLE'], 1_000], 'niemand handelt, niemand weiß, seit wann es ihn gibt');
   assert.equal(listed({ held: [4.99, 1_100] }), undefined, 'unter 500 $ des bekannten');
   assert.ok(listed({}, { symbol: 'XMR' })!.pool, 'an genau dieser Adresse gelistet');
@@ -164,7 +162,21 @@ const raydiumRow = (id: string, tvl: number, more: object = {}) => ({
   ...more,
 });
 
-test('Solana: the lists of Orca and Raydium are read to their end, a list that turns in circles is left', async () => {
+const meteoraRow = (address: string, tvl: number, more: object = {}) => ({
+  address,
+  token_x: { address: SOL, symbol: 'SOL', decimals: 9 },
+  token_y: { address: USDC, symbol: 'USDC', decimals: 6 },
+  token_x_amount: 10,
+  token_y_amount: 500,
+  created_at: 1_700_000_000_000,
+  pool_config: { bin_step: 10, base_fee_pct: 0.1 },
+  tvl,
+  volume: { '24h': 40 },
+  fees: { '24h': 0.05 },
+  ...more,
+});
+
+test('Solana: the lists of the DEXes are read to their end, a list that turns in circles is left', async () => {
   const asked: string[] = [];
   const orca = await orcaPools(async (url) => {
     asked.push(url);
@@ -185,6 +197,16 @@ test('Solana: the lists of Orca and Raydium are read to their end, a list that t
   // (sorted by money: below 100 $ nothing can be worth 1,000)
   assert.deepEqual([pages.join(), raydium.length], ['1,2,3', 3]);
   assert.ok(Math.abs(raydium[0]!.feesUsd1d! - 1.75 * 0.84) < 1e-9);
+  // (Meteora says how many pages there are)
+  const sheets: string[] = [];
+  const meteora = await meteoraPools(async (url) => {
+    const { searchParams } = new URL(url);
+    sheets.push([searchParams.get('page'), searchParams.get('page_size'), searchParams.get('sort_by'), searchParams.get('filter_by')].join(' '));
+    return { pages: 2, data: [meteoraRow(sheets.length === 1 ? POOL : OTHER, 9_000)] };
+  });
+  assert.deepEqual([sheets, meteora.map(({ address }) => address)], [['1 1000 tvl:desc tvl>100', '2 1000 tvl:desc tvl>100'], [POOL, OTHER]]);
+  assert.equal((await meteoraPools(async () => ({ pages: 9, data: [meteoraRow(POOL, 9_000)] }))).length, 1, 'dieselbe Seite noch einmal: Schluss');
+  await assert.rejects(meteoraPools(async () => ({ message: 'Too many requests' })), /Meteora nennt keine Pools/);
   await assert.rejects(orcaPools(async () => ({ data: [] })), /Orca nennt keine Pools/);
   await assert.rejects(raydiumPools(async () => undefined), /Raydium nennt keine Pools/);
   // a DEX that breaks off in the middle has not said what else there is
@@ -200,7 +222,7 @@ test('Solana: DexScreener\'s pairs, without what is none', () => {
 });
 
 /** The services of a run, with what each of them was asked. */
-function world(more: { verified?: object[]; found?: object[]; orca?: object[]; raydium?: object[]; pairs?: Record<string, object[]> } = {}) {
+function world(more: { verified?: object[]; found?: object[]; orca?: object[]; raydium?: object[]; meteora?: object[]; pairs?: Record<string, object[]> } = {}) {
   const calls: string[] = [];
   const jup = (id: string, symbol: string, usdPrice: number, rest: object = {}) => ({ id, symbol, usdPrice, tokenProgram: TOKEN_PROGRAM, isVerified: true, ...rest });
   const verified = more.verified ?? [jup(SOL, 'SOL', 100), jup(USDC, 'USDC', 1), jup(SPYX, 'SPYx', 700, { tokenProgram: 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb' })];
@@ -208,6 +230,8 @@ function world(more: { verified?: object[]; found?: object[]; orca?: object[]; r
     calls.push(url);
     if (url.includes('orca.so')) return { data: more.orca ?? [orcaRow(POOL, 3_000)] };
     if (url.includes('raydium.io')) return { data: { data: more.raydium ?? [], hasNextPage: false } };
+    // (one of next to nothing, where a test is not about them)
+    if (url.includes('meteora.ag')) return { pages: 1, data: more.meteora ?? [meteoraRow('BVmtS5jS6S6rPT1zqGBNeSh9Y1pd1Ce7FGi9kWpE1LZk', 200, { token_x_amount: 1, token_y_amount: 100 })] };
     throw new Error(url);
   };
   return {
@@ -242,16 +266,18 @@ test('Solana: the three DEXes together, each pool once, the funds\' ones marked 
   const { ask, calls } = world({
     orca: [orcaRow(POOL, 3_000)],
     raydium: [raydiumRow(OTHER, 9_000), raydiumRow(NOBODY, 900, { mintAmountA: 4 })],
+    // (what it holds counted as wallets show it: 3 SPYx after the dividends, whose factor the account names)
+    meteora: [meteoraRow(AT.meteora, 5_000, { token_x: { address: USDC, symbol: 'USDC' }, token_y: { address: SPYX, symbol: 'SPYx' }, token_x_amount: 2_900, token_y_amount: 3 })],
     pairs: {
       [SPYX]: [dlmm(AT.meteora, 5_000), dlmm(AT.off, 5_000), dlmm(AT.amm, 8_000, { dexId: 'raydium', labels: ['CPMM'] }), dlmm(AT.splash, 6_000, { dexId: 'pumpswap', labels: [] }), dlmm(POOL, 9e9, { dexId: 'orca', labels: ['wp'] })],
       [SOL]: [coin],
     },
   });
-  // (the pair's own order: USDC first; the other one is switched off)
-  const kept: Record<string, KeptAccount> = { [AT.meteora]: { at: NOW - DAY, pair: { tokens: [USDC, SPYX], binStep: 10, fee: 1_000 } }, [AT.off]: { at: NOW - DAY }, [SPYX]: { at: NOW - DAY, factor: 1.5 } };
+  // (Meteora's own list does not name the one that is switched off)
+  const kept: Record<string, KeptAccount> = { [SPYX]: { at: NOW - DAY, factor: 1.5 } };
   const { pools, funds, others, out } = await ask(kept);
-  assert.deepEqual(pools.map(({ address, dex, tvlUsd }) => [address, dex, tvlUsd]), [[POOL, 'orca', 3_000], [OTHER, 'raydium', 1_500], [AT.meteora, 'meteora', 2_900 + 3 * 1.5 * 700]]);
-  assert.deepEqual(pools[2], { address: AT.meteora, dex: 'meteora', fee: 1_000, binStep: 10, tokens: [USDC, SPYX], symbols: ['USDC', 'SPYx'], tvlUsd: 6_050, volumeUsd1d: 40 });
+  assert.deepEqual(pools.map(({ address, dex, tvlUsd }) => [address, dex, tvlUsd]), [[POOL, 'orca', 3_000], [OTHER, 'raydium', 1_500], [AT.meteora, 'meteora', 2_900 + 3 * 700]]);
+  assert.deepEqual(pools[2], { address: AT.meteora, dex: 'meteora', fee: 1_000, binStep: 10, tokens: [USDC, SPYX], symbols: ['USDC', 'SPYx'], tvlUsd: 5_000, volumeUsd1d: 40, feesUsd1d: 0.05, createdAt: 1_700_000_000_000 });
   assert.deepEqual([...funds], [AT.meteora]);
   assert.deepEqual(others.map(({ address, venue, reason }) => [address, venue, reason]), [[AT.off, 'Meteora DLMM', 'keine Range'], [AT.amm, 'Raydium CPMM', 'keine Range'], [AT.splash, 'Pumpswap', 'anderer DEX']]);
   assert.deepEqual(out, []);
@@ -283,8 +309,9 @@ test('Solana: Jupiter is asked for the unknown tokens of the pools worth it only
 test('Solana: a service that is silent leaves the last directory in place', async () => {
   await assert.rejects(world({ verified: [] }).ask({}), /Jupiter/);
   await assert.rejects(world({ orca: [] }).ask({}), /Orca/);
+  await assert.rejects(world({ meteora: [] }).ask({}), /Meteora/);
   const { ask } = world();
-  const failing = solanaDirectory({ get: async (url) => (url.includes('raydium.io') ? { data: { data: [raydiumRow(OTHER, 400)] } } : { data: [orcaRow(POOL, 3_000)] }), screener: async () => { throw new Error('HTTP 429'); }, jupiter: async () => [{ id: SOL, isVerified: true }], mints: [SPYX], listed: new Set(), kept: {}, now: NOW, say: () => undefined });
+  const failing = solanaDirectory({ get: async (url) => (url.includes('raydium.io') ? { data: { data: [raydiumRow(OTHER, 400)] } } : { data: [url.includes('meteora.ag') ? meteoraRow(NOBODY, 200) : orcaRow(POOL, 3_000)] }), screener: async () => { throw new Error('HTTP 429'); }, jupiter: async () => [{ id: SOL, isVerified: true }], mints: [SPYX], listed: new Set(), kept: {}, now: NOW, say: () => undefined });
   await assert.rejects(failing, /DexScreener antwortet kaum/);
   assert.equal((await ask({ [SPYX]: { at: NOW } })).pools.length, 1);
 });
@@ -301,22 +328,6 @@ function node(t: { after(done: () => void): void }, there: Record<string, { owne
   t.after(() => void (globalThis.fetch = real));
   return asked;
 }
-
-test('Solana: a pair of Meteora is what its account says, and one that is switched off is no place for money', async (t) => {
-  const { address, data } = METEORA.pair;
-  const bytes = Buffer.from(data, 'base64');
-  const off = Buffer.from(bytes);
-  off[82] = 1;
-  const real = parseDlmmPair(address, new Uint8Array(bytes));
-  const seenAs = (at: string) => ({ pairAddress: at, dexId: 'meteora', labels: ['DLMM'], baseToken: { address: real.mintY, symbol: 'Y' }, quoteToken: { address: real.mintX, symbol: 'X' }, liquidity: { usd: 5_000, base: 3_000, quote: 40 }, volume: { h24: 40 } });
-  const account = (value: Buffer, owner = METEORA_DLMM_PROGRAM) => ({ owner, data: [value.toString('base64'), 'base64'] as [string, string] });
-  node(t, { [address]: account(bytes), [OTHER]: account(off), [NOBODY]: account(bytes, TOKEN_PROGRAM) });
-  const { ask } = world({ pairs: { [SPYX]: [seenAs(address), seenAs(OTHER), seenAs(NOBODY)] } });
-  const kept: Record<string, KeptAccount> = {};
-  await ask(kept);
-  assert.deepEqual(kept[address], { at: NOW, pair: { tokens: [real.mintX, real.mintY], binStep: real.binStep, fee: Number(baseFeeRate(real)) / 1_000 } });
-  assert.deepEqual([kept[OTHER], kept[NOBODY]], [{ at: NOW }, { at: NOW }]);
-});
 
 test('Solana: an account is read once in three days', async (t) => {
   const asked = node(t);

@@ -9,7 +9,7 @@ import { decodeBase58, decodeBase64, publicKeyBytes } from '../src/solana/base.t
 import { amountsForLiquidity, sqrtPriceAtTick } from '../src/solana/clmm-math.ts';
 import { depositAmounts, openPlan, rangeAround, swapForRange, withdrawPlan, collectPlan } from '../src/solana/clmm-plan.ts';
 import { newSolanaKeypair } from '../src/solana/keys.ts';
-import { TOKEN_2022_PROGRAM, TOKEN_PROGRAM, USDC_MINT, associatedTokenAddress, mintTransferFeeBps, mintUiMultiplier } from '../src/solana/programs.ts';
+import { TOKEN_2022_PROGRAM, TOKEN_PROGRAM, USDC_MINT, WSOL_MINT, associatedTokenAddress, mintTransferFeeBps, mintUiMultiplier } from '../src/solana/programs.ts';
 import type { RawAccount } from '../src/solana/rpc.ts';
 import { MAX_TRANSACTION_BYTES, compileLegacyMessage, unsignedTransaction, type Instruction } from '../src/solana/tx.ts';
 import { WHIRLPOOL_PROGRAM, orcaPositionAddress, parseOrcaPool, parseOrcaPosition } from '../src/solana/whirlpool.ts';
@@ -24,6 +24,7 @@ import {
   loadSlots,
   afterTransferFee,
   mintInfoOf,
+  parseMeteoraPools,
   parseOrcaPools,
   parseRaydiumPools,
   withdrawMinimums,
@@ -66,6 +67,28 @@ test('Pool-Listen von Raydium und Orca (echte Antworten): Adresse, Paar, Gebühr
   }
   assert.deepEqual(parseRaydiumPools({ data: { data: [{ programId: 'x', id: 'y' }] } }), [], 'fremde Programme fallen weg');
   assert.deepEqual(parseOrcaPools({}), []);
+});
+
+test('Pool-Liste von Meteora (echte Antwort): Bin-Schritt, Grundgebühr, was die Anleger bekamen, Mengen wie im Wallet', () => {
+  const answer = JSON.parse(readFileSync(new URL('./fixtures/meteora-dlmm-pools.json', import.meta.url), 'utf8')) as { data: any[] };
+  const pools = parseMeteoraPools(answer);
+  const [sol, spyx, ant, hidden] = pools;
+  assert.deepEqual([sol!.dex, sol!.address, sol!.symbolA, sol!.symbolB, sol!.feeRate, sol!.binStep], ['meteora', '5rCf1DM8LjKTw4YqhnoLcngyZYeNnQqztScTogYHAS6', 'SOL', 'USDC', 400, 4]);
+  assert.deepEqual([sol!.mintA, sol!.mintB, sol!.createdAt, sol!.held], [WSOL_MINT, USDC_MINT, 1_711_766_862_000, [26_424.551612138, 1_314_884.019558]]);
+  // its fees are without the protocol's tenth: 5,917 $ of 14.97 million $ at 0.04 %
+  assert.ok(Math.abs(sol!.feesUsd1d! / (sol!.volumeUsd1d! * 0.0004) - 0.99) < 0.02, `${sol!.feesUsd1d}`);
+  assert.ok(Math.abs(sol!.apr! - (sol!.feesUsd1d! / sol!.tvlUsd) * 36_500) < 1e-9);
+  // amounts with the factor of a scaled token in them (Orca's and Raydium's are without)
+  assert.deepEqual([spyx!.symbolA, spyx!.heldAsShown], ['SPYx', true]);
+  assert.deepEqual([ant!.symbolA, ant!.feeRate, Math.round(ant!.tvlUsd / 1e6)], ['ANTFUN', 300, 7]);
+  // one Meteora hides counts no money there; what lies in it is still said
+  assert.deepEqual([hidden!.tvlUsd, hidden!.apr, Math.round(hidden!.held![1])], [0, undefined, 5_021]);
+  // what is broken is left out
+  const [entry] = answer.data;
+  const broken = [null, {}, { ...entry, address: '0x12' }, { ...entry, token_y: {} }, { ...entry, pool_config: undefined }, { ...entry, pool_config: { ...entry.pool_config, bin_step: 0 } }, { ...entry, tvl: 'viel' }];
+  assert.deepEqual([parseMeteoraPools({ data: broken }), parseMeteoraPools({ data: 7 }), parseMeteoraPools(undefined)], [[], [], []]);
+  const bare = parseMeteoraPools({ data: [{ ...entry, fees: undefined, volume: null, token_x_amount: null, created_at: null }] })[0]!;
+  assert.deepEqual([bare.feesUsd1d, bare.volumeUsd1d, bare.held, bare.apr, bare.createdAt], [undefined, undefined, undefined, undefined, undefined]);
 });
 
 test('Mints: xStock (Token-2022, Transfer-Hook ohne Programm) geht, ein Hook mit Programm nicht; eine Transfergebühr bis 3 %', () => {

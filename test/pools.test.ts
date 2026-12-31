@@ -377,6 +377,9 @@ test('Solana in the finder: Orca whirlpools and Raydium concentrated pools, fund
   ]);
   assert.equal(meteora?.solana, 'meteora');
   assert.equal(orca?.solana, 'orca');
+  // DefiLlama counts Orca's whole fee, but at Meteora what the positions get already
+  assert.ok(Math.abs(orca!.apyBase! / meteora!.apyBase! - 0.87) < 1e-9, `${orca!.apyBase} ${meteora!.apyBase}`);
+  assert.equal(meteora!.apyBase, base({}).apyBase);
   assert.equal(orca?.chain, 'Solana');
   assert.equal(orca?.chainId, undefined);
   assert.equal(orca?.bot, undefined);

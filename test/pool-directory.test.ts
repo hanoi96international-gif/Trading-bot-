@@ -162,6 +162,8 @@ test('directory: on Solana the DEX says itself what its positions got, and a poo
   assert.equal(entry.volumeUsd7d, 21_000);
   // without the DEX's own word: volume, fee and share
   assert.ok(Math.abs(solanaDirectoryEntry(onRaydium({ feesUsd1d: undefined }))!.apy - (4_000 * 0.0025 * 0.84 * 36_500) / 6_000) < 1e-9);
+  // (where nobody names the fees, Meteora keeps a tenth of them)
+  assert.ok(Math.abs(solanaDirectoryEntry(onRaydium({ dex: 'meteora', binStep: 10, feesUsd1d: undefined }))!.apy - (4_000 * 0.0025 * 0.9 * 36_500) / 6_000) < 1e-9);
   assert.equal(solanaDirectoryEntry(onRaydium({ tvlUsd: 90 })), undefined, 'zu klein');
   const llama: FinderPool = { ...entry, id: 'llama', sources: ['defillama'], address: undefined, fee: undefined, tvlUsd: 7_000, volumeUsd1d: 9_000, feesUsd1d: 25, apy: 130, apyBase: 130, apyMean30d: 42 };
   const now = renewedOnSolana(llama, onRaydium());

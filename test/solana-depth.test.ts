@@ -52,6 +52,7 @@ function fakeTokens(prices: Record<string, number>): SolanaTokens {
     info: async (mints: string[]) =>
       new Map(mints.filter((mint) => prices[mint] !== undefined).map((mint) => [mint, { mint, symbol: '', usdPrice: prices[mint] } as SolanaTokenInfo])),
     known: () => undefined,
+    unchecked: () => false,
   } as unknown as SolanaTokens;
 }
 
@@ -161,7 +162,12 @@ test('a Meteora pair read for the finder: found by its preset, the median of the
   const pair = parseDlmmPair(SPYX_SOL, account(SPYX_SOL)!.data);
   assert.ok(depth.binUsd > 0 && depth.binUsd < 2_000_000, `binUsd ${depth.binUsd}`);
   assert.ok(asked.includes(SPYX_SOL));
-  assert.equal(urls.length, 0, 'found without Jupiter');
+  assert.deepEqual(urls, [`https://dlmm.datapi.meteora.ag/pools/${SPYX_SOL}`], 'found without Jupiter; Meteora is asked for the fees of the day alone');
+  assert.equal(depth.live, undefined);
+  // what Meteora says its positions got in the last 24 hours (the part of the fee that moves with the market in it)
+  const meteora = (JSON.parse(readFileSync(new URL('./fixtures/meteora-dlmm-pools.json', import.meta.url), 'utf8')) as { data: { address: string; fees: Record<string, number> }[] }).data.find((entry) => entry.address === SPYX_SOL)!;
+  const paid = (await positionsWith({ storage, tokens: fakeTokens({ [WSOL_MINT]: 130 }), api: (url) => (url.endsWith(`/pools/${SPYX_SOL}`) ? meteora : undefined) }).positions.poolDepth('meteora', SPYX, WSOL_MINT, { feeRate: 2_000, binStep: 20 })) as BinDepth;
+  assert.deepEqual(paid.live, { feesUsd1d: meteora.fees['24h'] });
   // the same dollars when only SPYx had a price (derived from the active bin's price)
   const solPerSpyx = 130; // any price: SOL from SPYx at the bin's price
   const price = Math.pow(1 + 20 / 10_000, pair.activeId) * 10 ** (8 - 9);
@@ -350,15 +356,15 @@ test("the price of a Solana pool against Jupiter's: the pool switcher stays out 
 
 test('the pools of a token: a DEX that does not answer is named, its pools are not said to be none', async () => {
   const orca = { data: [{ address: SPYX, feeRate: 10_000, tvlUsdc: '90000', tokenA: { address: WSOL_MINT, symbol: 'SOL' }, tokenB: { address: USDC_MINT, symbol: 'USDC' }, stats: { '24h': { yieldOverTvl: '0.001' } } }] };
-  const of = (orcaSays: unknown, raydiumSays: unknown, status = 503) =>
-    positionsWith({ status, api: (url) => (url.startsWith('https://api.orca.so/') ? orcaSays : url.startsWith('https://api-v3.raydium.io/') ? raydiumSays : undefined) }).positions.poolsFor(WSOL_MINT);
-  const none = { data: { data: [] } };
-  assert.deepEqual((await of(orca, undefined)).silent, 'raydium');
-  assert.deepEqual((await of(orca, undefined)).pools.map((pool) => pool.address), [SPYX]);
-  assert.deepEqual(await of({ data: [] }, undefined), { pools: [], silent: 'raydium' });
-  assert.deepEqual(await of(undefined, none), { pools: [], silent: 'orca' });
-  assert.deepEqual(await of({ data: [] }, none), { pools: [] });
-  await assert.rejects(of(undefined, undefined), (error: Error) => /Weder Raydium noch Orca antworten gerade/.test(error.message) && isSilentService(error));
+  const of = (orcaSays: unknown, raydiumSays: unknown, meteoraSays: unknown, status = 503) =>
+    positionsWith({ status, api: (url) => (url.startsWith('https://api.orca.so/') ? orcaSays : url.startsWith('https://api-v3.raydium.io/') ? raydiumSays : meteoraSays) }).positions.poolsFor(WSOL_MINT);
+  const [none, empty] = [{ data: { data: [] } }, { data: [] }];
+  assert.deepEqual((await of(orca, undefined, empty)).silent, ['raydium']);
+  assert.deepEqual((await of(orca, undefined, empty)).pools.map((pool) => pool.address), [SPYX]);
+  assert.deepEqual(await of(empty, undefined, empty), { pools: [], silent: ['raydium'] });
+  assert.deepEqual(await of(undefined, none, undefined), { pools: [], silent: ['orca', 'meteora'] });
+  assert.deepEqual(await of(empty, none, empty), { pools: [], silent: [] });
+  await assert.rejects(of(undefined, undefined, undefined), (error: Error) => /Orca, Raydium und Meteora antworten gerade nicht/.test(error.message) && isSilentService(error));
 });
 
 test('a pool whose tokens Orca has not rated is one like the others: its warning is no word about the pool', async () => {

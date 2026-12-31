@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { filterYields } from '../src/app/web-platform.ts';
+import { API_HOSTS, filterYields } from '../src/app/web-platform.ts';
 import {
   VaultError,
   checkPassword,
@@ -113,4 +114,16 @@ test('devices without PRF: the device key opens the vault, it cannot be read out
   const prf = await withPasskey(withDevice, 'cred-2', new Uint8Array(32), new Uint8Array(32).fill(7));
   assert.equal(prf.record.device, undefined);
   assert.equal(withoutPasskey(withDevice).record.device, undefined);
+});
+
+test('the web app asks the same services as the Android app, but those that allow no other page', () => {
+  const java = (name: string) => readFileSync(new URL(`../android/app/src/main/java/de/aerobot/rebalancer/${name}.java`, import.meta.url), 'utf8');
+  const http = java('Http');
+  const list = http.slice(http.indexOf('API_HOSTS = '), http.indexOf('MAX_BODY'));
+  const gateways = [...java('Gateways').matchAll(/static final String (IPFS|ARWEAVE) = "([^"]+)"/g)].map((match) => match[2]!);
+  assert.equal(gateways.length, 2);
+  const android = new Set([...[...list.matchAll(/"([^"]+)"/g)].map((match) => match[1]!), ...gateways]);
+  assert.ok(android.size > 20 && android.has('dlmm.datapi.meteora.ag'), [...android].join(' '));
+  assert.deepEqual([...API_HOSTS].filter((host) => !android.has(host)), []);
+  assert.deepEqual([...android].filter((host) => !API_HOSTS.has(host)).sort(), ['app.alandale.xyz', 'fables-proofs.s3.amazonaws.com', 'www.fables.fi']);
 });

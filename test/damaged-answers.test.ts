@@ -48,6 +48,7 @@ const parsers: [string, (raw: any) => unknown][] = [
   ['finderPools', (x) => pools.finderPools(Array.isArray(x) ? x : Array.isArray(x?.data) ? x.data : [])],
   ['parseOrcaPools', (x) => (orders as any).parseOrcaPools(x)],
   ['parseRaydiumPools', (x) => (orders as any).parseRaydiumPools(x)],
+  ['parseMeteoraPools', (x) => (orders as any).parseMeteoraPools(x)],
   ['loadBots', (x) => bots.loadBots(x)],
   ['parseState', (x) => bots.parseState(JSON.stringify(x))],
   ['parseWorth', (x) => worth.parseWorth(JSON.stringify(x))],

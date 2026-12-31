@@ -3,19 +3,23 @@
 // checked on its chain (src/pool-verify.ts) before it joins the list; for a pasted address the finder says why the bot
 // cannot manage what lies there. DexScreener leaves out pools nobody traded in for a day or two and does not know every
 // chain: what it lacks the chains themselves are asked for (src/pool-factories.ts), a token's only while the app's
-// directory is not there, which has asked for all of them.
+// directory is not there, which has asked for all of them. On Solana the account at a pasted address says what lies
+// there, and Orca, Raydium and Meteora name their pools themselves (SolanaPositions.placeAt).
 import type { Provider } from 'ethers';
 import { CHAINS } from '../chains.ts';
 import { type FundAddress, fundsMeant } from '../fund-tokens.ts';
-import { type DirectoryPool, directoryEntry } from '../pool-directory.ts';
+import { type DirectoryPool, directoryEntry, solanaDirectoryEntry } from '../pool-directory.ts';
 import { GECKO_POOLS, PoolPurse, factoryPools, geckoPoolsPath, partnersOn, readGeckoPools, v4Numbers } from '../pool-factories.ts';
-import { KNOWN_POOL_USD, LEAST_POOL_USD, type NamedPool, fairlyPriced, listedPool, loneToken, pricedAs, screenedPool } from '../pool-numbers.ts';
-import { DEXSCREENER_API, DEXSCREENER_CHAINS, GECKO_API } from '../pool-sources.ts';
+import { KNOWN_POOL_USD, LEAST_POOL_USD, type NamedPool, fairlyPriced, listedPool, loneToken, pricedAs, screenedPool, venueName } from '../pool-numbers.ts';
+import { DEXSCREENER_API, DEXSCREENER_CHAINS, GECKO_API, MIN_SOURCE_TVL_USD } from '../pool-sources.ts';
 import { PoolVerifier, type Refusal } from '../pool-verify.ts';
 import type { FinderPool } from '../pools.ts';
+import { RWA_SOLANA } from '../rwa.ts';
+import { isSolanaAddress } from '../solana/base.ts';
 import { listV4Keys } from '../uniswap-v4.ts';
 import type { AppPlatform } from './device.ts';
 import { REFUSAL_TEXT } from './refusal-text.ts';
+import { DEX_NAMES, type SolanaPlace } from './solana-positions.ts';
 
 /** What was looked up counts this long. */
 const GOOD_FOR_MS = 10 * 60_000;
@@ -52,6 +56,8 @@ export interface LookupChains {
   usd(chainId: string, token: string): Promise<number | undefined>;
   /** The app's directory of pools is there and up to date. */
   listed(): boolean;
+  /** What lies at an address on Solana; throws where the chain does not answer. */
+  solana?(address: string): Promise<SolanaPlace>;
 }
 
 const NOTHING: LookupState = { query: '', running: false, added: 0 };
@@ -83,13 +89,14 @@ export class PoolLookup {
   async search(query: string | undefined): Promise<void> {
     const wanted = cleaned(query);
     if (!this.platform.request || wanted === this.state.query) return;
-    const pasted = ADDRESS.test(wanted) || POOL_ID.test(wanted);
+    const onSolana = isSolanaAddress(wanted);
+    const pasted = onSolana || ADDRESS.test(wanted) || POOL_ID.test(wanted);
     const tokens = pasted ? [] : fundsMeant(wanted);
     this.state = NOTHING;
     if (!pasted && !tokens.length) return;
     this.state = { query: wanted, running: true, added: 0 };
     this.onChange();
-    const done = pasted ? await this.lookAt(wanted) : { added: await this.ofTokens(tokens, true) };
+    const done = onSolana ? await this.lookOnSolana(wanted) : pasted ? await this.lookAt(wanted) : { added: await this.ofTokens(tokens, true) };
     if (this.state.query !== wanted) return;
     this.state = { query: wanted, running: false, ...done };
     this.onChange();
@@ -247,6 +254,50 @@ export class PoolLookup {
     return { added, note: best < LEAST_POOL_USD ? 'Dieser Token hat keinen Pool mit nennenswertem Geld.' : reasons.length === 1 ? `Keinen Pool dieses Tokens kann der Bot verwalten. ${REFUSAL_TEXT[reasons[0]!][0]}.` : 'Keinen Pool dieses Tokens kann der Bot verwalten.' };
   }
 
+  /** The same on Solana: a pool of Orca, Raydium or Meteora, or a token with its pools there. */
+  private async lookOnSolana(address: string): Promise<{ added: number; note?: string }> {
+    if (this.list.has(RWA_SOLANA, address)) return { added: 0 };
+    const place = await this.chains?.solana?.(address).catch(() => undefined);
+    if (!place) return { added: 0, note: 'Solana antwortet gerade nicht: Suche in ein paar Minuten noch einmal.' };
+    const { kind, dex, pools } = place;
+    const mute = `${place.silent.map((id) => DEX_NAMES[id]).join(' und ')} ${place.silent.length > 1 ? 'antworten' : 'antwortet'} gerade nicht`;
+    if (kind === 'nothing') return { added: 0, note: 'Unter dieser Adresse gibt es auf Solana weder einen Pool noch einen Token.' };
+    if (kind === 'account') return { added: 0, note: `Unter dieser Adresse liegt ${dex ? `etwas von ${DEX_NAMES[dex]}, aber` : 'ein NFT und'} kein Pool. Eine Position fügst du unter „Positionen“ hinzu.` };
+    if (kind === 'other') return this.elsewhereOnSolana(address);
+    const refusal = (names: string, reason: Refusal) => `${names} kann der Bot nicht verwalten. ${REFUSAL_TEXT[reason][0]}.`;
+    if (kind === 'pool') {
+      const [found] = pools;
+      if (!found) return { added: 0, note: place.silent.length ? `Der Pool liegt auf Solana, aber ${mute}: Suche in ein paar Minuten noch einmal.` : 'Der Pool liegt auf Solana, aber einer seiner Token ist nicht lesbar.' };
+      const name = `${found.pool.symbols.join('/')} (${DEX_NAMES[found.pool.dex]}, Solana)`;
+      if (found.refused) return { added: 0, note: refusal(name, found.refused) };
+      const entry = solanaDirectoryEntry(found.pool);
+      if (!entry) return { added: 0, note: found.pool.tvlUsd < MIN_SOURCE_TVL_USD ? `In ${name} liegt kaum Geld.` : `${name} lässt sich gerade nicht einordnen.` };
+      this.list.add([entry]);
+      return { added: 1 };
+    }
+    // a token: its pools, whatever it is (the user asked for this very one)
+    const worth = pools.filter(({ pool }) => pool.tvlUsd >= LEAST_POOL_USD);
+    const open = worth.filter(({ refused }) => !refused);
+    const fresh = open.filter(({ pool }) => !this.list.has(RWA_SOLANA, pool.address)).flatMap(({ pool }) => solanaDirectoryEntry(pool) ?? []);
+    if (fresh.length) this.list.add(fresh);
+    if (place.silent.length) return { added: fresh.length, note: open.length ? `${mute}: Pools von dort können hier fehlen.` : `${mute}: Suche in ein paar Minuten noch einmal.` };
+    if (open.length) return { added: fresh.length };
+    const reasons = [...new Set(worth.map(({ refused }) => refused!))];
+    return { added: 0, note: !worth.length ? 'Dieser Token hat bei Orca, Raydium und Meteora keinen Pool mit nennenswertem Geld.' : reasons.length === 1 ? `Keinen Pool dieses Tokens kann der Bot verwalten. ${REFUSAL_TEXT[reasons[0]!][0]}.` : 'Keinen Pool dieses Tokens kann der Bot verwalten.' };
+  }
+
+  /** An address of a program the app does not know: DexScreener says whether it is a pool of another DEX. */
+  private async elsewhereOnSolana(address: string): Promise<{ added: number; note: string }> {
+    const answer = (await this.ask(`/latest/dex/pairs/solana/${address}`)) as { pairs?: unknown } | undefined;
+    if (!answer) return { added: 0, note: 'DexScreener antwortet gerade nicht: Suche in ein paar Minuten noch einmal.' };
+    const pair = (Array.isArray(answer.pairs) ? answer.pairs : [])[0] as { dexId?: unknown; labels?: unknown; baseToken?: { symbol?: unknown }; quoteToken?: { symbol?: unknown } } | undefined;
+    if (!pair) return { added: 0, note: 'Unter dieser Adresse liegt auf Solana kein Pool und kein Token, den die App kennt.' };
+    const names = [pair.baseToken, pair.quoteToken].map((token) => String(token?.symbol ?? '?').slice(0, 20)).join('/');
+    // (the three DEXes of the app have pools without a range too)
+    const reason: Refusal = Object.keys(DEX_NAMES).includes(String(pair.dexId)) ? 'keine Range' : 'anderer DEX';
+    return { added: 0, note: `${names} (${venueName(pair.dexId, pair.labels)}, Solana) kann der Bot nicht verwalten. ${REFUSAL_TEXT[reason][0]}.` };
+  }
+
   /** Pools the list lacks are checked on their chain; the good ones join it. */
   private async check(pools: readonly [string, NamedPool][], leastUsd = LEAST_POOL_USD): Promise<{ added: number; refused: Map<string, Refusal> }> {
     const refused = new Map<string, Refusal>();
@@ -288,4 +339,8 @@ export class PoolLookup {
 const saysPool = (refusal: Refusal, address: string): boolean =>
   refusal !== 'stumm' && refusal !== 'andere Bauart' && refusal !== 'V4 nicht auf der Chain' && !(refusal === 'anderer DEX' && POOL_ID.test(address));
 
-const cleaned = (query: string | undefined): string => (query ?? '').trim().toLowerCase();
+/** (An address of Solana says something else in other letters.) */
+const cleaned = (query: string | undefined): string => {
+  const text = (query ?? '').trim();
+  return isSolanaAddress(text) ? text : text.toLowerCase();
+};

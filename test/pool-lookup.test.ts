@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { fundWords, fundsMeant, trustedToken } from '../src/fund-tokens.ts';
+import { PoolFinder } from '../src/app/pool-finder.ts';
 import { type LookupChains, PoolLookup } from '../src/app/pool-lookup.ts';
+import type { SolanaPlace, SolanaPoolFound } from '../src/app/solana-positions.ts';
 import { fairlyPriced, listedPool, pricedAs, screenedPool, withHeld } from '../src/pool-numbers.ts';
 import type { PoolVerifier, Verdict } from '../src/pool-verify.ts';
 import { type FinderPool, earnsText, paysRewards, rankPools } from '../src/pools.ts';
@@ -151,6 +154,83 @@ test('lookup: a pasted pool joins the list, or the user hears why the bot cannot
   const silent = lookup(() => undefined);
   await silent.looked.search(POOL);
   assert.match(silent.looked.of(POOL).note!, /antwortet gerade nicht/);
+});
+
+const [SPYX, SOL] = ['XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W', 'So11111111111111111111111111111111111111112'];
+const METEORA_POOL = 'Ad36eQiYRSJEKdTjCYR1UhFBKkWWr9MUf3iG4zM5pwHB';
+const solanaPool = (more: Partial<SolanaPoolFound['pool']> = {}, refused?: SolanaPoolFound['refused']): SolanaPoolFound => ({
+  pool: { address: METEORA_POOL, dex: 'meteora', fee: 2_000, binStep: 20, tokens: [SPYX, SOL], symbols: ['SPYx', 'SOL'], tvlUsd: 60_000, volumeUsd1d: 149_000, feesUsd1d: 273, ...more },
+  ...(refused ? { refused } : {}),
+});
+
+test('lookup: a pasted address of Solana, in its own letters: its pool joins the list, or the user hears what lies there', async () => {
+  const asked: string[] = [];
+  const chains = (place: Partial<SolanaPlace> | undefined) =>
+    ({ solana: async (address: string) => (asked.push(address), place ? { kind: 'pool', pools: [], silent: [], ...place } : Promise.reject(new Error('HTTP 503'))) }) as unknown as LookupChains;
+  const found = async (place: Partial<SolanaPlace> | undefined, screener: unknown = undefined, address = METEORA_POOL) => {
+    const { looked, list, calls } = lookup(() => screener, undefined, chains(place));
+    await looked.search(` ${address} `);
+    return { state: looked.of(address), list, calls };
+  };
+
+  const one = await found({ dex: 'meteora', pools: [solanaPool()] });
+  assert.deepEqual(asked, [METEORA_POOL], 'Groß und klein bleiben, wie sie sind');
+  assert.deepEqual([one.state.added, one.state.note, one.state.running], [1, undefined, false]);
+  assert.deepEqual(one.calls, [], 'DexScreener wird nicht gefragt');
+  const entries = [...one.list.values()];
+  assert.equal(rankPools(entries, { group: 'all', query: METEORA_POOL })[0]?.pair, 'SPYx/SOL', 'die Liste findet ihn unter seiner Adresse');
+  assert.equal(rankPools(entries, { group: 'all', query: SPYX }).length, 1, 'und unter der seines Token');
+  assert.equal(rankPools(entries, { group: 'all', query: 'Bztq1RwZmU4L7cCnkh5pVz4LnRZ2YUMBzQ5VC2ETg789' }).length, 0);
+
+  const note = async (place: Partial<SolanaPlace> | undefined, screener?: unknown) => {
+    const { state, list } = await found(place, screener);
+    assert.deepEqual([state.added, list.size], [0, 0]);
+    return state.note;
+  };
+  assert.equal(await note({ dex: 'orca', pools: [solanaPool({ dex: 'orca' }, 'keine Range')] }), 'SPYx/SOL (Orca, Solana) kann der Bot nicht verwalten. Jede Position gilt dort für alle Preise: Es gibt keine Range, die der Bot nachführen könnte.');
+  assert.equal(await note({ dex: 'meteora', pools: [solanaPool({ tvlUsd: 99 })] }), 'In SPYx/SOL (Meteora, Solana) liegt kaum Geld.');
+  assert.equal(await note({ dex: 'meteora', silent: ['meteora'] }), 'Der Pool liegt auf Solana, aber Meteora antwortet gerade nicht: Suche in ein paar Minuten noch einmal.');
+  assert.equal(await note({ dex: 'raydium' }), 'Der Pool liegt auf Solana, aber einer seiner Token ist nicht lesbar.');
+  assert.equal(await note({ kind: 'nothing' }), 'Unter dieser Adresse gibt es auf Solana weder einen Pool noch einen Token.');
+  assert.equal(await note({ kind: 'account', dex: 'orca' }), 'Unter dieser Adresse liegt etwas von Orca, aber kein Pool. Eine Position fügst du unter „Positionen“ hinzu.');
+  assert.equal(await note({ kind: 'account' }), 'Unter dieser Adresse liegt ein NFT und kein Pool. Eine Position fügst du unter „Positionen“ hinzu.');
+  assert.equal(await note(undefined), 'Solana antwortet gerade nicht: Suche in ein paar Minuten noch einmal.');
+  // pools of other programs, as DexScreener names them
+  const { screener } = JSON.parse(readFileSync(new URL('./fixtures/solana-place.json', import.meta.url), 'utf8')) as { screener: { cpmm: { pairs: object[] }; none: unknown } };
+  assert.match((await note({ kind: 'other' }, screener.cpmm))!, /^Memestonk\/SPYx \(Raydium CPMM, Solana\) kann der Bot nicht verwalten\. Jede Position gilt dort für alle Preise/);
+  assert.match((await note({ kind: 'other' }, { pairs: [{ ...screener.cpmm.pairs[0], dexId: 'pumpswap', labels: undefined }] }))!, /\(Pumpswap, Solana\) kann der Bot nicht verwalten\. Er gehört zu einem DEX, den die App nicht verwaltet\.$/);
+  assert.equal(await note({ kind: 'other' }, screener.none), 'Unter dieser Adresse liegt auf Solana kein Pool und kein Token, den die App kennt.');
+  assert.match((await note({ kind: 'other' }))!, /DexScreener antwortet gerade nicht/);
+});
+
+test('lookup: a token of Solana brings its pools, and what is missing is said', async () => {
+  const other = 'Bztq1RwZmU4L7cCnkh5pVz4LnRZ2YUMBzQ5VC2ETg789';
+  const ask = async (pools: SolanaPoolFound[], silent: SolanaPlace['silent'] = []) => {
+    const { looked, list } = lookup(() => undefined, undefined, { solana: async () => ({ kind: 'token', pools, silent }) } as unknown as LookupChains);
+    await looked.search(SPYX);
+    return { ...looked.of(SPYX), list };
+  };
+  const all = await ask([solanaPool(), solanaPool({ address: other, dex: 'orca' }), solanaPool({ address: SOL, tvlUsd: 900 }), solanaPool({ address: USDG }, 'Gebühr zu hoch')]);
+  assert.deepEqual([all.added, all.note, [...all.list.keys()]], [2, undefined, [`solana:${METEORA_POOL}`, `solana:${other}`]]);
+  assert.deepEqual([(await ask([solanaPool()], ['orca', 'raydium'])).added, (await ask([solanaPool()], ['orca', 'raydium'])).note], [1, 'Orca und Raydium antworten gerade nicht: Pools von dort können hier fehlen.']);
+  assert.equal((await ask([], ['meteora'])).note, 'Meteora antwortet gerade nicht: Suche in ein paar Minuten noch einmal.');
+  assert.equal((await ask([solanaPool({ tvlUsd: 900 })])).note, 'Dieser Token hat bei Orca, Raydium und Meteora keinen Pool mit nennenswertem Geld.');
+  assert.equal((await ask([solanaPool({}, 'Gebühr zu hoch')])).note, 'Keinen Pool dieses Tokens kann der Bot verwalten. Seine Gebühr liegt über 3 %.');
+  assert.equal((await ask([solanaPool({}, 'Gebühr zu hoch'), solanaPool({ address: other }, 'keine Range')])).note, 'Keinen Pool dieses Tokens kann der Bot verwalten.');
+});
+
+test('lookup: a pool of Solana that is in the list is not asked for', async () => {
+  const platform = { storage: { get: () => undefined, set: () => undefined, remove: () => undefined }, request: async () => ({ status: 503, body: '' }) } as unknown as ConstructorParameters<typeof PoolFinder>[0];
+  const finder = new PoolFinder(platform, () => undefined);
+  let asked = 0;
+  const looked = new PoolLookup({ request: async () => ({ status: 503, body: '' }) }, {} as PoolVerifier, finder, () => undefined, { solana: async () => (asked++, { kind: 'pool', dex: 'meteora', pools: [solanaPool()], silent: [] }) } as unknown as LookupChains);
+  assert.equal(finder.has('solana', METEORA_POOL), false);
+  await looked.search(METEORA_POOL);
+  assert.deepEqual([asked, looked.of(METEORA_POOL).added, finder.has('solana', METEORA_POOL)], [1, 1, true]);
+  assert.equal(finder.has('solana', METEORA_POOL.toLowerCase()), false, 'andere Buchstaben sind eine andere Adresse');
+  await looked.search('');
+  await looked.search(METEORA_POOL);
+  assert.deepEqual([asked, looked.of(METEORA_POOL)], [1, { query: METEORA_POOL, running: false, added: 0 }]);
 });
 
 test('lookup: general words ask nobody', async () => {

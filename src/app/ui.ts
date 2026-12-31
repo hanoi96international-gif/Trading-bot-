@@ -69,7 +69,7 @@ import { type Holding,
   windowApy,
   staysOut,
 } from '../pools.ts';
-import { DEX_NAMES as SOLANA_DEX_NAMES, SOLANA_DOLLARS, SOLANA_USDC, type SolanaDex, solanaPoolRef } from './solana-positions.ts';
+import { DEX_NAMES as SOLANA_DEX_NAMES, SOLANA_DOLLARS, SOLANA_USDC, type SolanaDex, type SolanaPlace, solanaPoolRef } from './solana-positions.ts';
 import { pipsText } from '../uniswap-v4.ts';
 import { feeStrips, hookFeeBox, hookFeeOfPlan, uncheckedText } from './hook-fee-ui.ts';
 import { EMPTY_AT_PRICE, aprSplit, bigPercent, hasBooks, liveRangeStrip, rangeAprBox, rangeChoice, rangeStrip } from './range-apr-ui.ts';
@@ -2905,7 +2905,8 @@ export class AppUi {
       this.lookupTimer = setTimeout(() => void this.hooks.poolLookup.search(query), 700);
     }
     const { running, added, note } = this.hooks.poolLookup.of(query);
-    const text = running ? 'Sucht bei DexScreener nach weiteren Pools …' : (note ?? (added && listed ? `${num(added, 0)} ${added === 1 ? 'weiterer Pool' : 'weitere Pools'} bei DexScreener gefunden und auf der Chain geprüft.` : ''));
+    const [asks, found] = isSolanaAddress((query ?? '').trim()) ? ['Sucht auf Solana, was unter dieser Adresse liegt …', 'bei Orca, Raydium und Meteora gefunden'] : ['Sucht bei DexScreener nach weiteren Pools …', 'bei DexScreener gefunden und auf der Chain geprüft'];
+    const text = running ? asks : (note ?? (added && listed ? `${num(added, 0)} ${added === 1 ? 'weiterer Pool' : 'weitere Pools'} ${found}.` : ''));
     return text ? h('p', { class: `small pool-lookup${note ? ' warning' : ' muted'}` }, text) : null;
   }
 
@@ -6210,6 +6211,11 @@ export class AppUi {
   /** Dollar price of a token from the wallet's price oracle of its chain (undefined if it has none). */
   async tokenUsd(chainId: string, token: string): Promise<number | undefined> {
     return (await this.wallet.oracle(chainId))?.usd(token);
+  }
+
+  /** What lies at an address of Solana, for the search of the pool finder. */
+  solanaPlace(address: string): Promise<SolanaPlace> {
+    return this.solanaView.positions.placeAt(address);
   }
 
   /** Solana positions the bot has a transaction or tokens of under way ("Rebalance SOL/USDC (Orca, Solana)"). */

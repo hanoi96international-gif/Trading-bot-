@@ -1,14 +1,15 @@
-// The Solana part of the directory alone (scripts/solana-verzeichnis.ts), about 25 seconds. S: a folder with the
-// counts of scripts/pool-scan ($S/ketten2/<chain>.json), runs of the directory program ($S/verzeichnis/<run>/) and
-// CoinGecko's coin list with platforms ($S/arten/cg-liste.json).
-import { writeFileSync, readFileSync, existsSync } from 'node:fs';
+// The Solana part of the directory alone (scripts/solana-verzeichnis.ts), about 25 seconds and, the first time, as long
+// as DexScreener takes for the tokens. S: a folder with a directory ($S/verzeichnis/$ALT/pools.json, "alt" by default) and
+// CoinGecko's coin list with platforms ($S/arten/cg-liste.json, api.coingecko.com/api/v3/coins/list?include_platform=true).
+// OHNE_DS=1 leaves DexScreener out: then only the pools of other DEXes are missing. Writes $S/solana/neu2.json.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { RWA_TOKENS } from '../../src/rwa.ts';
 import { SOLANA_STOCKS } from '../../src/solana-list-data.ts';
 import { solanaDirectory } from '../../scripts/solana-verzeichnis.ts';
 import { learnTokens } from '../../src/learned-tokens.ts';
 import { readDirectory } from '../../src/pool-directory.ts';
 const S = process.env.S!;
-const dir = readDirectory(JSON.parse(readFileSync(`${S}/verzeichnis/alt2/pools.json`, 'utf8')));
+const dir = readDirectory(JSON.parse(readFileSync(`${S}/verzeichnis/${process.env.ALT ?? 'alt'}/pools.json`, 'utf8')));
 learnTokens(dir.tokens);
 const pace = (gap: number) => {
   let next = 0;
@@ -27,6 +28,7 @@ const pace = (gap: number) => {
   };
 };
 const mints = [...new Set([...RWA_TOKENS.map((t) => t.solana?.address), ...SOLANA_STOCKS.map((r) => r[0]), ...dir.tokens.flatMap((t) => (t.chainId === 'solana' ? [t.address] : []))].filter((m): m is string => !!m))];
+mkdirSync(`${S}/solana`, { recursive: true });
 const keptFile = `${S}/solana/kept.json`;
 const kept = existsSync(keptFile) ? JSON.parse(readFileSync(keptFile, 'utf8')) : {};
 const t = Date.now();
@@ -34,7 +36,7 @@ const listed = new Set<string>((JSON.parse(readFileSync(`${S}/arten/cg-liste.jso
 const cacheFile = `${S}/solana/ds.json`;
 const cache: Record<string, unknown> = existsSync(cacheFile) ? JSON.parse(readFileSync(cacheFile, 'utf8')) : {};
 const ds = pace(Number(process.env.DS_MS ?? 420));
-const screener = async (url: string) => (cache[url] ??= (await ds(url)) ?? null);
+const screener = async (url: string) => (process.env.OHNE_DS ? [] : (cache[url] ??= (await ds(url)) ?? null));
 try {
   const r = await solanaDirectory({ get: pace(100), screener, jupiter: pace(2_300), mints, listed, kept, now: Date.now(), say: (x) => console.log(Math.round((Date.now() - t) / 1000), 's', x) });
   writeFileSync(`${S}/solana/neu2.json`, JSON.stringify({ ...r, funds: [...r.funds] }));

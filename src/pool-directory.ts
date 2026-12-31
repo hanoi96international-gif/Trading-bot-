@@ -87,7 +87,7 @@ export interface OtherPool {
   reason: (typeof DIRECTORY_REFUSALS)[number];
 }
 
-/** A pool on Solana the app can open a position in, with what Orca and Raydium themselves (Meteora: DexScreener) say of its day. */
+/** A pool on Solana the app can open a position in, with what its DEX itself says of its day. */
 export interface SolanaDirectoryPool extends RwaSolanaPool {
   symbols: [string, string];
   tvlUsd: number;

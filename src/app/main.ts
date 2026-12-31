@@ -324,6 +324,7 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     provider: chainReader,
     usd: (chainId, token) => ui.tokenUsd(chainId, token),
     listed: () => poolListing.fresh(),
+    solana: (address) => ui.solanaPlace(address),
   });
   const ui: AppUi = new AppUi(root, {
     poolFinder,

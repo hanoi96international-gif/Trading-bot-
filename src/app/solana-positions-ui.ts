@@ -1034,21 +1034,30 @@ export class SolanaPositionsView {
 
   // ---------------------------------------------------------------- opening a position
 
-  /** Pools of a token on Raydium and Orca, each with "Anlegen". */
+  /** The first pools of a list, and a button for the next ones. */
+  private poolRows(pools: readonly SolanaPoolOffer[], step: number, row = (pool: SolanaPoolOffer) => this.poolRow(pool)): HTMLElement[] {
+    const rest = pools.slice(step);
+    if (!rest.length) return pools.map(row);
+    const more = h('button', { type: 'button', class: 'secondary more-pools', onclick: () => more.replaceWith(...this.poolRows(rest, step, row)) }, `Mehr anzeigen (${num(rest.length, 0)} weitere)`);
+    return [...pools.slice(0, step).map(row), more];
+  }
+
+  /** Pools of a token on Orca, Raydium and Meteora, each with "Anlegen". */
   poolsDialog(mint: string, symbol: string): void {
     if (!this.hooks.hasWallet()) {
       this.hooks.setupWallet();
       return;
     }
-    const list = h('div', { class: 'solana-pools' }, h('p', { class: 'small muted' }, 'Lese Pools von Raydium und Orca …'));
+    const list = h('div', { class: 'solana-pools' }, h('p', { class: 'small muted' }, 'Lese Pools von Orca, Raydium und Meteora …'));
     this.hooks.openDialog(`${symbol}: Pools auf Solana`, [list], 'Schließen', () => true, undefined, '');
     this.hooks.positions
       .poolsFor(mint)
       .then(({ pools, silent }) => {
-        const answered = silent === 'raydium' ? 'Orca' : silent === 'orca' ? 'Raydium' : 'Raydium oder Orca';
+        const names = (dexes: readonly SolanaDex[]) => dexes.map((dex) => DEX_NAMES[dex]);
+        const answered = names((Object.keys(DEX_NAMES) as SolanaDex[]).filter((dex) => !silent.includes(dex)));
         list.replaceChildren(
-          ...(silent ? [h('p', { class: 'small warning' }, `${DEX_NAMES[silent]} antwortet gerade nicht: Diese Pools fehlen hier.`)] : []),
-          ...(pools.length ? pools.slice(0, 12).map((pool) => this.poolRow(pool)) : [h('p', { class: 'small muted' }, `Kein Pool mit mindestens 1.000 $ Liquidität bei ${answered}.`)]),
+          ...(silent.length ? [h('p', { class: 'small warning' }, `${names(silent).join(' und ')} ${silent.length > 1 ? 'antworten' : 'antwortet'} gerade nicht: Diese Pools fehlen hier.`)] : []),
+          ...(pools.length ? this.poolRows(pools, 12) : [h('p', { class: 'small muted' }, `Kein Pool mit mindestens 1.000 $ Liquidität bei ${answered.join(', ').replace(/, ([^,]*)$/, ' oder $1')}.`)]),
         );
       })
       .catch((error: unknown) => {
@@ -1097,7 +1106,7 @@ export class SolanaPositionsView {
                       ? 'Das ist der Pool aus dem Pool-Finder.'
                       : 'Der erste ist der Pool aus dem Pool-Finder; die anderen sind weitere Pools des Paars.',
                 ),
-                ...pools.slice(0, 8).map((pool) => this.poolRow(pool, pool.wanted ? { expectedApr: pair.expectedApr, countedUsd: pair.countedUsd } : undefined)),
+                ...this.poolRows(pools, 8, (pool) => this.poolRow(pool, pool.wanted ? { expectedApr: pair.expectedApr, countedUsd: pair.countedUsd } : undefined)),
               ]
             : [h('p', { class: 'small muted' }, `Kein Pool des Paars mit mindestens 1.000 $ Liquidität bei ${DEX_NAMES[pair.dex]}.`)]),
         );

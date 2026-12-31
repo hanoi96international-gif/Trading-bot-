@@ -818,8 +818,8 @@ export function finderPools(list: readonly YieldPool[]): FinderPool[] {
     if (!onSolana && (!isEvm(pool) || !isDex(pool.project))) continue;
     const tvl = finite(pool.tvlUsd);
     if (tvl === undefined || tvl < MIN_TVL_USD) continue;
-    // Orca, Raydium: DefiLlama counts the whole swap fee, the liquidity gets a part of it (SOLANA_LP_SHARE)
-    const lpPart = onSolana ? SOLANA_LP_SHARE[onSolana] : 1;
+    // Orca, Raydium: DefiLlama counts the whole swap fee, the liquidity gets a part of it (Meteora's are that part)
+    const lpPart = onSolana && onSolana !== 'meteora' ? SOLANA_LP_SHARE[onSolana] : 1;
     const apyBase = scaled(finite(pool.apyBase), lpPart);
     // Hybra: the rewards at what redeeming the rHYBR gives (HYBRA_REDEEM_SHARE)
     const hybra = pool.project.toLowerCase() === 'hybra-v4';
@@ -882,10 +882,11 @@ export function finderPools(list: readonly YieldPool[]): FinderPool[] {
 
 /**
  * What the liquidity gets of the swap fee on Solana, read from the DEXes' APIs on 23.12.2026: Orca keeps 13 %, Raydium
- * 16 % (12 % protocol, 4 % fund). DefiLlama's fee APRs there are the whole fee over the TVL (volume times fee gives them
- * exactly in the median of 200 and 523 pools); Meteora's are already without its protocol's part.
+ * 16 % (12 % protocol, 4 % fund), Meteora a tenth (31.12.2026). DefiLlama's fee APRs are the whole fee over the TVL at
+ * the first two (volume times fee gives them exactly in the median of 200 and 523 pools); Meteora's are already without
+ * its part.
  */
-export const SOLANA_LP_SHARE: Record<SolanaClmmDex, number> = { orca: 0.87, raydium: 0.84, meteora: 1 };
+export const SOLANA_LP_SHARE: Record<SolanaClmmDex, number> = { orca: 0.87, raydium: 0.84, meteora: 0.9 };
 
 /**
  * Hybra pays rHYBR, which the bot redeems for HYBR at rHYBR's conversion rate (fixedConversionRate, 80 % since the
@@ -1119,10 +1120,12 @@ function matches(pool: FinderPool, words: readonly string[], also: string): bool
   const text = `${pool.dex} ${pool.project} ${pool.chain} ${CHAIN_SEARCH_WORDS[pool.chainId ?? ''] ?? ''} ${pool.kind} ${pool.poolMeta ?? ''}`.toUpperCase();
   const addresses = [...(pool.tokens ?? []), pool.address ?? ''].map((address) => address.toUpperCase());
   return words.every((word) =>
-    // the address of a token or of the pool (or its start, at least 0x and 6 characters)
+    // the address of a token or of the pool (or its start, at least 0x and 6 characters; on Solana the whole one)
     /^0X[0-9A-F]{6,64}$/.test(word)
       ? addresses.some((address) => address.startsWith(word))
-      : tokens.some((token) => token.includes(word)) || text.includes(word) || (also !== '' && matchesWords(also, [word.toLowerCase()])),
+      : /^[1-9A-Z]{32,44}$/.test(word)
+        ? addresses.includes(word)
+        : tokens.some((token) => token.includes(word)) || text.includes(word) || (also !== '' && matchesWords(also, [word.toLowerCase()])),
   );
 }
 
