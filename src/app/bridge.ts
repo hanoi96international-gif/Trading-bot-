@@ -3,7 +3,9 @@
 // until it arrived. Nothing is sent before the user confirmed the quote.
 import { Contract, formatUnits, getAddress, isAddress, parseUnits } from 'ethers';
 import { ERC20_ABI } from '../abis.ts';
+import { causeOfSilence } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
+import { silentCause } from '../no-connection.ts';
 import { isSolanaAddress } from '../solana/base.ts';
 import { NATIVE_SOL } from '../solana/programs.ts';
 import { sleep } from '../timers.ts';
@@ -165,7 +167,7 @@ export class Bridge {
         slippagePercent: input.slippagePercent,
       });
     } catch (error) {
-      throw new BridgeError(error instanceof RelayError ? error.message : String((error as Error).message ?? error));
+      throw new BridgeError(error instanceof RelayError ? error.message : String((error as Error).message ?? error), causeOfSilence(error));
     }
     return { quote, input, at: Date.now(), otherRecipient: !ownRecipient, ...describe(quote, !ownRecipient, mostText(gasCost * 2n, gasSymbol, true)) };
   }
@@ -173,7 +175,7 @@ export class Bridge {
   private async prepareFromSolana(input: BridgeInput, side: SolanaSide, amount: bigint, recipient: string, ownRecipient: boolean): Promise<BridgePlan> {
     const { from, to } = input;
     const held = await this.solanaBalance(from);
-    if (!held) throw new BridgeError('Die Solana-Wallet ist nicht lesbar.');
+    if (!held) throw new BridgeError('Die Solana-Wallet ist nicht lesbar.', silentCause());
     if (from.address === NATIVE_SOL) {
       if (amount + SOL_RESERVE > held.lamports) throw new BridgeError(`So viel SOL hat die Wallet nicht, mit Gebühren (${formatAmount(held.lamports, 9)} SOL).`);
     } else {
@@ -193,7 +195,7 @@ export class Bridge {
         slippagePercent: input.slippagePercent,
       });
     } catch (error) {
-      throw new BridgeError(error instanceof RelayError ? error.message : String((error as Error).message ?? error));
+      throw new BridgeError(error instanceof RelayError ? error.message : String((error as Error).message ?? error), causeOfSilence(error));
     }
     return { quote, input, at: Date.now(), otherRecipient: !ownRecipient, ...describe(quote, !ownRecipient, 'meist unter 0,001 SOL (ein neues Konto bei Relay einmalig etwas mehr)') };
   }

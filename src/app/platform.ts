@@ -186,7 +186,8 @@ function troubleOf(response: HttpResponse, body: string): string | undefined {
     const contract = error.code === 3 || typeof error.data === 'string' || /revert/i.test(error.message);
     return !contract && NODE_OWN_TROUBLE.test(error.message) ? `meldet „${error.message.trim().slice(0, 100)}“` : undefined;
   }
-  if (!answer || !('result' in answer || 'error' in answer)) return ok ? 'antwortet ohne Ergebnis' : `antwortet mit HTTP ${response.status}`;
+  // (also a bare word or number: "Forbidden")
+  if (!answer || typeof answer !== 'object' || !('result' in answer || 'error' in answer)) return ok ? 'antwortet ohne Ergebnis' : `antwortet mit HTTP ${response.status}`;
   // Unichain's own node, 30.12.2026: "no backend is currently healthy" (HTTP 503) to everything, but HTTP 200 and block 0 here
   if (/^0x0*$/.test(String(answer.result)) && body.includes('"method":"eth_blockNumber"')) return 'nennt keinen Block';
   return undefined;

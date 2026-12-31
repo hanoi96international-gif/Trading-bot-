@@ -130,7 +130,7 @@ export class SolanaRpc {
           }
           throw new SolanaRpcError(json.error.message, json.error.code, json.error.data, silent);
         }
-        if (!json || !('result' in json)) throw new Error(`${hostOf(url)} antwortet ohne Ergebnis`);
+        if (!json || typeof json !== 'object' || !('result' in json)) throw new Error(`${hostOf(url)} antwortet ohne Ergebnis`);
         if (fits && !fits(json.result as T)) throw new Error(`${hostOf(url)} antwortet unvollständig`);
         const slot = (json.result as { context?: { slot?: unknown } } | null)?.context?.slot;
         if (typeof slot === 'number' && !isStill(index) && (await this.standsStill(url, slot))) {

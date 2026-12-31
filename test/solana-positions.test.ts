@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { silentCause } from '../src/no-connection.ts';
 import { useDelay } from '../src/timers.ts';
 import { decodeBase58, decodeBase64, publicKeyBytes } from '../src/solana/base.ts';
 import { amountsForLiquidity, sqrtPriceAtTick } from '../src/solana/clmm-math.ts';
@@ -311,7 +312,8 @@ test('Bot: Orca-Position außerhalb der Range wird nach der Wartezeit rebalanced
   assert.deepEqual([next.view(slot.id), next.label(next.list[0]!)], [undefined, name]);
 });
 
-test('Bot: Rewards in einem anderen Token tauscht der Rebalance in den Token des Paars; kleine bleiben im Wallet', async () => {
+/** A rebalance whose withdraw brings two rewards; `offer` plays the best way for them (undefined: nobody answers). */
+async function rebalanceWithRewards(offer: () => number | undefined) {
   const fake = fakeOrca();
   const storage = memoryStorage();
   const clock = { now: 1_800_000_000_000 };
@@ -355,10 +357,17 @@ test('Bot: Rewards in einem anderen Token tauscht der Rebalance in den Token des
     }
   };
   const swapped: { mint: string; out: string; amount: bigint }[] = [];
+  const asked = { times: 0 };
+  const rewardOffer = (amount: bigint) => {
+    asked.times++;
+    const share = offer();
+    if (share === undefined) throw new Error('Kein Angebot: Jupiter antwortet nicht', silentCause());
+    return (amount * 2n * BigInt(Math.round(share * 1000))) / 1000n;
+  };
   const prepare = fake.trader.prepare;
   const swap = fake.trader.swap;
   fake.trader.prepare = (async (holding: { mint: string }, out: string, amount: bigint) =>
-    prices.has(holding.mint) ? { amount, reward: holding.mint, out } : prepare(holding, out, amount)) as typeof prepare;
+    prices.has(holding.mint) ? { amount, reward: holding.mint, out, quotes: [{ outAmount: rewardOffer(amount) }] } : prepare(holding, out, amount)) as typeof prepare;
   fake.trader.swap = (async (plan: { amount: bigint; sellA: boolean; reward?: string; out?: string }, status: unknown, onSigned?: (sent: { signature: string; lastValidBlockHeight: number; received: bigint }) => void) => {
     if (!plan.reward) return swap(plan, status, onSigned);
     // 2 $ a token into USDC (6 decimals) less 0.3 %
@@ -377,6 +386,34 @@ test('Bot: Rewards in einem anderen Token tauscht der Rebalance in den Token des
   await positions.run();
   clock.now += DEFAULT_WAIT_SECONDS * 1000 + 1_000;
   await positions.run();
+  return { fake, clock, positions, slot, swapped, asked, rwd, dust };
+}
+
+test('Bot: Rewards, für die es keinen guten Preis gibt, bleiben im Wallet; schweigt der Tauschdienst, fragt er nach einer Pause noch einmal', async () => {
+  const bad = await rebalanceWithRewards(() => 0.5);
+  assert.equal(bad.slot.job, undefined, bad.slot.lastError);
+  assertSent(bad.fake.state.sent, ['decrease', 'swap', 'reset', 'increase']);
+  assert.equal(bad.fake.state.rewards.get(bad.rwd), 5_000_000n, 'RWD bleibt');
+  assert.ok(bad.slot.history.some((entry) => /RWD-Reward: Der Tausch von RWD läge 50 % unter dem Marktkurs und unterblieb; er bleibt im Wallet\./.test(entry.text)), bad.slot.history.map((entry) => entry.text).join('\n'));
+  // nobody answers at first: the reward is not given up for it
+  let answers = false;
+  const quiet = await rebalanceWithRewards(() => (answers ? 0.997 : undefined));
+  assert.equal(quiet.slot.job?.step, 'reward');
+  answers = true;
+  quiet.clock.now += 3_600_000;
+  await quiet.positions.run();
+  assert.equal(quiet.slot.job, undefined, quiet.slot.lastError);
+  assert.equal(quiet.swapped.length, 1);
+  // it stays silent: the position does not wait for ever
+  const gone = await rebalanceWithRewards(() => undefined);
+  gone.clock.now += 3_600_000;
+  await gone.positions.run();
+  assert.equal(gone.slot.job, undefined, gone.slot.lastError);
+  assert.deepEqual([gone.asked.times, gone.swapped.length], [6, 0]);
+});
+
+test('Bot: Rewards in einem anderen Token tauscht der Rebalance in den Token des Paars; kleine bleiben im Wallet', async () => {
+  const { fake, slot, swapped, rwd, dust } = await rebalanceWithRewards(() => 0.997);
   assert.equal(slot.job, undefined, `fertig (${slot.lastError ?? ''})`);
   assertSent(fake.state.sent, ['decrease', 'reward-swap', 'swap', 'reset', 'increase']);
   assert.deepEqual(swapped, [{ mint: rwd, out: USDC_MINT, amount: 5_000_000n }], 'nur RWD getauscht, ganz');

@@ -7,7 +7,9 @@ import { Contract, type TransactionReceipt, getAddress } from 'ethers';
 import { lazyInterface } from '../lazy-interface.ts';
 import { ERC20_ABI } from '../abis.ts';
 import { contractSaysNo } from '../apr.ts';
+import { causeOfSilence } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
+import { silentCause } from '../no-connection.ts';
 import { isStranger } from '../fund-tokens.ts';
 import { isDollarToken } from '../pegs.ts';
 import { knownWeth } from '../prices.ts';
@@ -165,7 +167,7 @@ export class VaultTrader {
       if (contractSaysNo(error)) {
         throw new TradeError(`Das ist kein Vault nach ERC-4626, die App kann hier nicht selbst einzahlen (${shortError(error)}).`);
       }
-      throw new TradeError(`Der Vault ist gerade nicht lesbar: ${shortError(error)}`);
+      throw new TradeError(`Der Vault ist gerade nicht lesbar: ${shortError(error)}`, silentCause());
     }
     if (expectedAsset && assetAddress.toLowerCase() !== expectedAsset.toLowerCase()) {
       throw new TradeError(`Der Vault verwaltet ${assetAddress}, nicht den Token aus der Liste (${expectedAsset}). Die App zahlt nicht ein.`);
@@ -249,7 +251,7 @@ export class VaultTrader {
     try {
       [shares, fair] = await Promise.all([vault.previewDeposit(amount) as Promise<bigint>, vault.convertToShares(amount) as Promise<bigint>]);
     } catch (error) {
-      throw new TradeError(`Der Vault nimmt gerade keine Einzahlung an: ${shortError(error)}`);
+      throw new TradeError(`Der Vault nimmt gerade keine Einzahlung an: ${shortError(error)}`, causeOfSilence(error));
     }
     if (shares === 0n) throw new TradeError('Für diesen Betrag gäbe der Vault keine Anteile.');
     if (shares * 10_000n < fair * (10_000n - MAX_DEPOSIT_LOSS_BPS)) {
@@ -303,7 +305,7 @@ export class VaultTrader {
         const result = await provider.call({ from: engine.address, to: info.address, data });
         simulated = vaultIface.decodeFunctionResult('deposit', result)[0] as bigint;
       } catch (error) {
-        throw new TradeError(`Der Vault nimmt die Einzahlung nicht an: ${shortError(error)}`);
+        throw new TradeError(`Der Vault nimmt die Einzahlung nicht an: ${shortError(error)}`, causeOfSilence(error));
       }
       if (simulated * 10_000n < plan.shares * (10_000n - MAX_DEPOSIT_LOSS_BPS)) {
         throw new TradeError(`Der Vault gäbe jetzt nur ${formatAmount(simulated, info.decimals)} statt ${formatAmount(plan.shares, info.decimals)} Anteile. Nichts eingezahlt.`);

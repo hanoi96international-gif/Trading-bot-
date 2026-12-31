@@ -59,6 +59,10 @@ test('a node that says with HTTP 200 (or 401, 403) that it is in trouble: the ne
     { body: '<!doctype html><title>This domain is for sale</title>' },
     { body: '' },
     { body: '{}' },
+    // JSON, but no answer: a bare word or number
+    { body: '"Forbidden"' },
+    { body: '5' },
+    { body: 'null' },
     { body: `{"jsonrpc":"2.0","id":1,"result":"0x${'0'.repeat(5000)}` },
   ];
   for (const trouble of troubles) {

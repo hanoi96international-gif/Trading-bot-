@@ -206,7 +206,15 @@ export function buyCostBox(probe: BuyProbe, symbol: string, order = false): HTML
         }`),
       (probe.impact ?? 0) * 100 > probe.maxLossPercent
         ? h('p', { class: 'small buy-cost-refused' }, glue(`So kauft der Bot nicht: Es wären ${num(probe.impact! * 100, 0)} % weniger, als es für einen kleinen Betrag gäbe. Dafür ist zu wenig Liquidität da.`))
-        : null,
+        : probe.unmeasured
+          ? h(
+              'p',
+              { class: 'small buy-cost-refused' },
+              probe.unmeasured === 'silent'
+                ? 'So kauft der Bot nicht: Was der Kauf durch seine Größe verliert, ließ sich gerade nicht nachrechnen (keine Antwort). In ein paar Minuten geht es meist wieder.'
+                : 'So kauft der Bot nicht: Was der Kauf durch seine Größe verliert, lässt sich nicht nachrechnen.',
+            )
+          : null,
       ...strips,
     );
   }

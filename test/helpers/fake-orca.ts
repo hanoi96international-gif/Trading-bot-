@@ -144,7 +144,12 @@ export function fakeOrca(options: { inRange?: boolean } = {}) {
         const dollars = BigInt(Math.floor(((sellA ? (Number(amount) / 1e8) * priceUsd() : Number(amount) / 1e6) * 0.997) * 1e6));
         return { amount, sellA, dollars, quotes: [{ outAmount: dollars }] };
       }
-      return { amount, sellA, ...(out === NATIVE_SOL ? { sol: true } : {}), quotes: [{ outAmount }] };
+      // SOL at its price
+      if (out === NATIVE_SOL) {
+        const usd = sellA ? (Number(amount) / 1e8) * priceUsd() : Number(amount) / 1e6;
+        return { amount, sellA, sol: true, quotes: [{ outAmount: BigInt(Math.floor((usd / prices.get(WSOL_MINT)!) * 1e9 * 0.997)) }] };
+      }
+      return { amount, sellA, quotes: [{ outAmount }] };
     },
     swap: async (
       plan: { amount: bigint; sellA: boolean; sol?: boolean; dollars?: bigint },

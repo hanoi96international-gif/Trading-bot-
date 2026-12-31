@@ -3,6 +3,8 @@
 // done, so an app closed in between finishes them at its next start.
 import { formatAmount } from './wallet-home.ts';
 import { formatUnits, getAddress } from 'ethers';
+import { isNoAnswer } from '../chain.ts';
+import { isSilentService, silentCause } from '../no-connection.ts';
 import { dollarText, percentText } from '../bots.ts';
 import type { PositionPayout } from './engine.ts';
 import type { KeyValueStorage } from './platform.ts';
@@ -32,6 +34,8 @@ export interface ZapToken {
   /** Swapped, skipped or given up: nothing more to do. */
   done?: boolean;
   tries?: number;
+  /** Nobody answered at the last look (said once in the log; no try is counted). */
+  silent?: boolean;
   /**
    * Its swap was signed and goes out (every version of it, and the first of two swaps) and nobody has seen its outcome
    * yet: an app closed at that moment looks it up instead of swapping again, which would take other money of the wallet.
@@ -124,7 +128,9 @@ export class ZapQueue {
     for (const job of this.list()) {
       if (now - job.at > MAX_AGE_MS) {
         this.update(job.id, () => undefined);
-        this.host.log('warnung', `Tausch nach ${job.position} verworfen: älter als 7 Tage, die Token bleiben im Wallet.`);
+        const text = `Tausch nach ${job.position} verworfen: älter als 7 Tage, die Token bleiben im Wallet.`;
+        this.host.log('warnung', text);
+        this.host.notify('Conan Money: Tausch nicht möglich', text);
         continue;
       }
       // between the steps of an operation its tokens lie in the wallet: the swap waits until it is done
@@ -141,8 +147,17 @@ export class ZapQueue {
           delete token.sent;
           if (result) done.push(result);
         } catch (error) {
-          token.tries = (token.tries ?? 0) + 1;
           const message = (error as Error).message;
+          if (isNoAnswer(error) || isSilentService(error)) {
+            // no network, or a service that is out: that says nothing about the swap, it is tried again until it is
+            // older than MAX_AGE_MS
+            if (!token.silent) this.host.log('info', `Tausch von ${token.symbol} aus ${job.position} wartet: ${message} Die App versucht es weiter.`);
+            token.silent = true;
+            keep();
+            continue;
+          }
+          delete token.silent;
+          token.tries = (token.tries ?? 0) + 1;
           if (token.tries >= ZAP_MAX_TRIES) {
             token.done = true;
             this.host.notify(
@@ -236,6 +251,7 @@ export class ZapQueue {
       amount: formatUnits(amount, token.decimals),
       slippagePercent: ZAP_SLIPPAGE,
     });
+    if (plan.unmeasured === 'silent') throw new Error('Für einen der Token fehlt der Kurs, und was der Tausch kostet, ließ sich gerade nicht nachrechnen.', silentCause());
     const problem = zapProblem(plan, amount, token.decimals);
     if (problem) {
       this.host.log('warnung', `${human} aus ${job.position} bleibt im Wallet: ${problem}.`);
@@ -293,6 +309,7 @@ export function zapProblem(plan: SwapPlan, amount: bigint, decimals: number): st
   if ((plan.impact ?? 0) > ZAP_MAX_LOSS_PERCENT / 100) {
     return `der beste Weg (${plan.wayLabel}) brächte ${percentText(Math.round(plan.impact! * 1000) / 10)} weniger, als es für einen kleinen Betrag gäbe`;
   }
+  if (plan.unmeasured) return 'für einen der Token fehlt der Kurs, und was der Tausch kostet, lässt sich nicht nachrechnen';
   return undefined;
 }
 

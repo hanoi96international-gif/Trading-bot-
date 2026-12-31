@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { destinationNote, shortDestination } from '../src/app/bridge.ts';
-import { SOLANA_CHAIN_ID } from '../src/app/relay.ts';
+import { Bridge, BridgeError, type BridgeInput, destinationNote, shortDestination } from '../src/app/bridge.ts';
+import { NATIVE, RelayClient, SOLANA_CHAIN_ID } from '../src/app/relay.ts';
+import type { WalletHome } from '../src/app/wallet-home.ts';
+import { NoConnectionError, isSilentService } from '../src/no-connection.ts';
 
 const EVM = '0x1111111111111111111111111111111111111111';
 const SOL = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';
@@ -32,4 +34,21 @@ test('warns without a Solana wallet and for another recipient', () => {
   // an address of the wrong kind is left to the check of the quote
   assert.equal(destinationNote({ fromChain: '8453', toChain: SOLANA_CHAIN_ID, recipient: EVM, solanaAddress: SOL }), undefined);
   assert.equal(shortDestination(EVM), '0x1111…1111');
+});
+
+test('a quote Relay did not give for lack of an answer is told apart from its no', async () => {
+  const wallet = {
+    requireEngine: () => ({ address: EVM }),
+    provider: () => ({ getBalance: async () => 10n ** 18n }),
+    fees: async () => ({ tip: 0n, maxFee: 10n ** 7n }),
+  } as unknown as WalletHome;
+  const coin = (chainId: string) => ({ chainId, address: NATIVE, symbol: 'ETH', decimals: 18 });
+  const input = { from: coin('8453'), to: coin('42161'), amount: '0.1', slippagePercent: 0.5 } as BridgeInput;
+  for (const [answer, silent] of [
+    [async () => ({ status: 503, body: '' }), true],
+    [async () => Promise.reject(new NoConnectionError('Zeitüberschreitung')), true],
+    [async () => ({ status: 400, body: JSON.stringify({ message: 'no routes found', errorCode: 'NO_SWAP_ROUTES_FOUND' }) }), false],
+  ] as const) {
+    await assert.rejects(new Bridge(wallet, new RelayClient(answer, () => undefined)).prepare(input), (error) => error instanceof BridgeError && isSilentService(error) === silent, String(silent));
+  }
 });

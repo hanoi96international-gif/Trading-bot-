@@ -5,11 +5,11 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { AbiCoder, Wallet, formatUnits, parseUnits, verifyTypedData } from 'ethers';
 import { AGENT_TYPES, L1_DOMAIN, actionHash } from '../src/hypercore.ts';
 import { type BotSettings, type BotState, type CarryBot, type DcaBot, type GuardBot, type OrderBot, type PortfolioBot, type SwitchBot, type TraderBot, NATIVE, checkBot, emptyState, isFailing, traderCapital } from '../src/bots.ts';
-import { NoConnectionError } from '../src/no-connection.ts';
+import { NoConnectionError, silentCause } from '../src/no-connection.ts';
 import type { LiveTrading } from '../src/pool-check.ts';
 import { type YieldPool, finderPools } from '../src/pools.ts';
 import { BotRunner, type BotRunnerHooks, botStateKey, candlesKey, learnerKey } from '../src/app/bot-runner.ts';
-import type { BridgeInput, BridgePlan } from '../src/app/bridge.ts';
+import { BridgeError, type BridgeInput, type BridgePlan } from '../src/app/bridge.ts';
 import type { BridgeRequest, BridgeStatus } from '../src/app/relay.ts';
 import type { ApiRequest } from '../src/app/device.ts';
 import type { Engine } from '../src/app/engine.ts';
@@ -68,6 +68,7 @@ interface World {
   balancesFail?: boolean;
   /** The trader played by the test. */
   hooksTrader: Trader;
+  hooksBridge: NonNullable<BotRunnerHooks['bridge']>;
   followed: [string, string][];
   runner: BotRunner;
   settings: AppSettings;
@@ -110,8 +111,10 @@ interface World {
   relayRefund?: { chainId: string; address: string; symbol: string; decimals: number };
   quotes: BridgeRequest[];
   /** Relay refuses the next bridges with this; `relayHolds`: deposits are taken but nothing arrives; the state Relay tells. */
-  relayRefuse?: string;
+  relayRefuse?: string | Error;
   relayHolds?: boolean;
+  /** Share of the value Relay's offer loses beside its fee (0.2: a fifth). */
+  relayLoses?: number;
   relayState?: BridgeStatus['state'];
   /** Deposits move the balances (the portfolio trader's tests move them themselves). */
   relayMoves?: boolean;
@@ -565,11 +568,13 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
   hooks.bridge = {
     prepare: async (input) => {
       world.bridged.push(input);
-      if (world.relayRefuse) throw new Error(world.relayRefuse);
+      if (world.relayRefuse) throw typeof world.relayRefuse === 'string' ? new Error(world.relayRefuse) : world.relayRefuse;
       const amount = parseUnits(input.amount, input.from.decimals);
       const n = world.bridged.length;
       // (the portfolio trader's tests count what arrives without Relay's fee)
-      const quote = world.relayMoves ? { amountIn: amount, amountOut: relayOut(amount, input.from.decimals, input.to.decimals), requestId: `req-${n}`, statusPath: `/intents/status/v3?requestId=req-${n}`, ...(world.relayRefund ? { refund: world.relayRefund } : {}) } : {};
+      const all = (amount * 10n ** BigInt(input.to.decimals)) / 10n ** BigInt(input.from.decimals);
+      const share = BigInt(Math.round((1 - (world.relayLoses ?? 0)) * 1_000));
+      const quote = !world.relayMoves ? { amountIn: amount, amountOut: (all * share) / 1_000n } : { amountIn: amount, amountOut: (relayOut(amount, input.from.decimals, input.to.decimals) * share) / 1_000n, requestId: `req-${n}`, statusPath: `/intents/status/v3?requestId=req-${n}`, ...(world.relayRefund ? { refund: world.relayRefund } : {}) };
       return { quote: quote as unknown as BridgePlan['quote'], input, at: Date.now(), lines: ['Über Relay'], warnings: [], otherRecipient: false };
     },
     execute: async (plan) => {
@@ -593,6 +598,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     },
   };
   world.hooksTrader = trader;
+  world.hooksBridge = hooks.bridge!;
   world.runner = new BotRunner(hooks);
   return world;
 }
@@ -1547,6 +1553,46 @@ test('bot runner: never the rest a position keeps in the wallet, and never a swa
   assert.match(thin.runner.state('bot-dca-1').lastError!, /brächte 91,5\s% weniger, als es für einen kleinen Betrag gäbe \(erlaubt sind 2\s%\)\. Der Bot tauscht nicht/);
   thin.hooksTrader.prepareSwap = async (request) => ({ ...(await prepareSwap(request)), usdOut: undefined, impact: 0.01 });
   assert.equal((await thin.runner.probeBuy('8453', USDC, WETH, '50', 0.5)).impact, 0.01);
+});
+
+test('bot runner: without a price, a swap nobody could measure is not made; a silent service is no failure of the bot', async () => {
+  for (const unmeasured of ['silent', 'small'] as const) {
+    const world = makeWorld([dca()]);
+    const { prepareSwap } = world.hooksTrader;
+    world.hooksTrader.prepareSwap = async (request) => ({ ...(await prepareSwap(request)), usdOut: undefined, unmeasured });
+    for (let look = 0; look < 6; look++) {
+      await world.runner.run();
+      now += 5 * 3_600_000;
+    }
+    const state = world.runner.state('bot-dca-1');
+    assert.equal(world.sent.length, 0, unmeasured);
+    assert.match(state.lastError ?? '', unmeasured === 'silent' ? /ließ sich gerade nicht nachrechnen/ : /lässt sich nicht nachrechnen\. Der Bot tauscht so nicht/);
+    // five failures switch a bot off: silence never does
+    assert.equal(world.runner.find('bot-dca-1')!.enabled, unmeasured === 'silent', unmeasured);
+    assert.equal(state.failures, unmeasured === 'silent' ? 0 : 5);
+    // the form says before that the bot would not buy like this
+    assert.equal((await world.runner.probeBuy('8453', USDC, WETH, '50', 0.5)).unmeasured, unmeasured);
+  }
+});
+
+test('bot runner: an error of the app around a silent service stays "no answer"', async () => {
+  for (const error of [new TradeError('Kein Weg für USDC → WETH auf Base gefunden.', silentCause()), Object.assign(new Error('RPC base nicht erreichbar'), { code: 'NETWORK_ERROR' })]) {
+    const world = makeWorld([dca()]);
+    world.failWith = error;
+    for (let look = 0; look < 7; look++) {
+      await world.runner.run();
+      now += 5 * 3_600_000;
+    }
+    assert.equal(world.runner.find('bot-dca-1')!.enabled, true, error.message);
+    assert.equal(world.runner.state('bot-dca-1').failures, 0);
+  }
+  const refused = makeWorld([dca()]);
+  refused.failWith = new TradeError('Kein Weg für USDC → WETH auf Base gefunden.');
+  for (let look = 0; look < 7; look++) {
+    await refused.runner.run();
+    now += 5 * 3_600_000;
+  }
+  assert.equal(refused.runner.find('bot-dca-1')!.enabled, false, 'ein echtes Nein zählt weiter');
 });
 
 test('bot runner: five failures in a row switch a bot off and say so', async () => {
@@ -2705,6 +2751,68 @@ test('bot runner: a move to another chain stays off without the switch, and goes
   assert.deepEqual(world.planned, [{ amount0: '0.5', amount1: '1500.0', rangePercent: 3.5, stake: false }]);
   assert.equal(state.move, undefined);
   assert.ok(world.messages.some((message) => /Die Bridge nach Arbitrum ging nicht: WETH\/USDC kommt zurück in Uniswap V3 0,3 % auf Base\./.test(message)));
+});
+
+test('bot runner: money goes over Relay only if about as much of it arrives', async () => {
+  // the portfolio trader: Relay's offer loses a fifth
+  const world = makeWorld([portfolioBot({ coins: ['ARB'], chains: ['8453', '42161'] })]);
+  world.prices.set(ARB.toLowerCase(), 0.5);
+  world.daily.set('ARB', dailyTo(500, 0.5, 0.003));
+  world.relayLoses = 0.2;
+  let deposits = 0;
+  const { execute } = world.hooksBridge;
+  world.hooksBridge.execute = async (...args: Parameters<typeof execute>) => {
+    deposits++;
+    return execute(...args);
+  };
+  await world.runner.run();
+  const state = world.runner.state('bot-portfolio-1');
+  assert.deepEqual([world.bridged.length, deposits], [1, 0], 'gefragt, nichts geschickt');
+  assert.match(state.lastError ?? '', /Die Bridge brächte 20\s% weniger Wert \(.*; erlaubt sind 2\s% und 1,00\s\$\)\. Der Bot schickt so nichts\./);
+  world.relayLoses = 0;
+  state.retryAt = undefined;
+  now += 21 * 60_000;
+  await world.runner.run();
+  assert.equal(deposits, 1);
+
+  // Relay does not answer: no failure of the bot
+  const quiet = makeWorld([portfolioBot({ coins: ['ARB'], chains: ['8453', '42161'] })]);
+  quiet.prices.set(ARB.toLowerCase(), 0.5);
+  quiet.daily.set('ARB', dailyTo(500, 0.5, 0.003));
+  quiet.relayRefuse = new BridgeError('Relay ist gerade nicht erreichbar.', silentCause());
+  await quiet.runner.run();
+  assert.equal(quiet.bridged.length, 1);
+  assert.equal(quiet.runner.state('bot-portfolio-1').failures, 0);
+
+  // the pool switcher: the tokens stay on the old chain
+  for (const priced of [true, false]) {
+    const move = makeWorld([switchBot({ crossChain: true })]);
+    move.relayMoves = true;
+    move.relayLoses = 0.2;
+    if (priced) move.prices.set(ARB_WETH.toLowerCase(), 3000);
+    else move.prices.delete(WETH.toLowerCase());
+    const moving = move.runner.state('bot-switch-1');
+    moving.move = {
+      phase: 'bridge',
+      at: now - 60_000,
+      slotId: 'pos-uniswap-v3-8453-7',
+      title: 'Uniswap V3 0,3 % → Uniswap V3 0,05 % auf Arbitrum',
+      target: { chainId: '42161', dex: 'uniswap-v3', tokens: [ARB_WETH, ARB_USDC], fee: 500, poolId: 'arb05', name: 'Uniswap V3 0,05 % auf Arbitrum', apr: 60 },
+      rangePercent: 3.5,
+      stake: false,
+      settings: {},
+      usd: 3000,
+      fromChainId: '8453',
+      fromTokens: [WETH, USDC],
+      paid: PAID,
+      bridges: [{ from: { ...PAID[0]! }, to: { address: ARB_WETH, symbol: 'WETH', decimals: 18 } }],
+    };
+    const before = move.balances.get(WETH.toLowerCase());
+    await move.runner.run();
+    assert.equal(move.balances.get(WETH.toLowerCase()), before, 'nichts geschickt');
+    assert.equal(moving.move.bridges![0]!.state, undefined);
+    assert.match(moving.note ?? '', priced ? /20,1\s?% weniger Wert \(1\.500\s\$ → 1\.199\s\$; / : /20,1\s?% weniger Wert \(0,5 → 0,3996 WETH; erlaubt sind 2\s?%\)/, moving.note);
+  }
 });
 
 test('bot runner: a deposit whose answer got lost is not sent again, and a refund stays on the old chain', async () => {
@@ -4690,6 +4798,31 @@ test('bot runner: the swap of a reward whose app ended is found by its receipt a
     assert.equal(state.toSwap?.length ?? 0, 0, how);
     if (how === 'mined') assert.ok(state.history.some((entry) => entry.ok && /ging durch/.test(entry.text)));
     if (how === 'half') assert.ok(world.messages.some((text) => /erste von zwei Schritten/.test(text)));
+  }
+});
+
+test('bot runner: a reward is not given up because nobody answers, only after a no', async () => {
+  const bot = { id: 'bot-harvest-1', kind: 'harvest', enabled: true, mode: 'auto', chainId: '8453', chains: ['8453'], target: 'stable', minUsd: 1, everyHours: 24, maxTradeUsd: 5000, maxDayUsd: 10_000, slippagePercent: 0.5, createdAt: START } as unknown as BotSettings;
+  for (const silent of [true, false]) {
+    const world = makeWorld([bot]);
+    world.balances.set(AERO.toLowerCase(), parseUnits('1000', 18));
+    world.prices.set(AERO.toLowerCase(), 1.5);
+    const state = world.runner.state(bot.id);
+    state.toSwap = [{ chainId: '8453', token: AERO, symbol: 'AERO', decimals: 18, amount: parseUnits('20', 18).toString(), price: 1.5, tries: 0 }];
+    world.failWith = new TradeError('Kein Weg für AERO → USDC auf Base gefunden.', silent ? silentCause() : {});
+    const look = async () => {
+      now += 5 * 3_600_000;
+      state.retryAt = undefined;
+      state.nextAt = now - 1;
+      await world.runner.run();
+    };
+    for (let i = 0; i < 4; i++) await look();
+    assert.equal(state.toSwap?.length ?? 0, silent ? 1 : 0, String(silent));
+    if (!silent) continue;
+    assert.equal(state.toSwap![0]!.tries, 0);
+    world.failWith = undefined;
+    await look();
+    assert.deepEqual([world.sent.length, state.toSwap?.length ?? 0], [1, 0], 'getauscht, sobald wieder jemand antwortet');
   }
 });
 

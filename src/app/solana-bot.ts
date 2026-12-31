@@ -2,6 +2,7 @@
 // over the best of Jupiter, Raydium and Relay (solana-swap.ts, checked and simulated like every swap on Solana). A
 // swap is found again by its signature if the app ends while it runs.
 import { NATIVE as NATIVE_TOKEN } from '../bots.ts';
+import { silentCause } from '../no-connection.ts';
 import type { SolLend } from '../solana/lending.ts';
 import { NATIVE_SOL, SOL_DECIMALS, WSOL_MINT } from '../solana/programs.ts';
 import { SOLANA_DOLLARS, type SolanaPositions } from './solana-positions.ts';
@@ -78,7 +79,7 @@ export class SolanaBotWallet {
     const mint = token === NATIVE_TOKEN ? WSOL_MINT : token;
     const info = (await this.need().wallet.tokens.info([mint], maxAgeMs)).get(mint);
     // Jupiter is out: no price is no failure of the bot, it asks again soon
-    if (info && (info.rescued || (info.usdPrice === undefined && info.lastUsd !== undefined))) throw new Error('Jupiter antwortet gerade nicht.');
+    if (info && (info.rescued || (info.usdPrice === undefined && info.lastUsd !== undefined))) throw new Error('Jupiter antwortet gerade nicht.', silentCause());
     return info?.usdPrice;
   }
 

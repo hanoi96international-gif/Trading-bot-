@@ -6,7 +6,8 @@ import { Contract, type Provider, type TransactionReceipt, ZeroAddress, formatUn
 import { lazyInterface } from '../lazy-interface.ts';
 import { ERC20_ABI, GAUGE_ABI } from '../abis.ts';
 import { AlgebraFarming, type IncentiveKey, approveForFarmingData, enterFarmingData, feesToVoters as poolFeesToVoters } from '../algebra-farming.ts';
-import { isNoAnswer, nativeBalanceChange } from '../chain.ts';
+import { causeOfSilence, isNoAnswer, nativeBalanceChange } from '../chain.ts';
+import { isSilentService, silentCause } from '../no-connection.ts';
 import { sleep } from '../timers.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { dexAdapter, factoryOf, isV3Style } from '../dex-adapter.ts';
@@ -107,8 +108,10 @@ const GAS = { wrap: 60_000n, approve: 70_000n, swap: 260_000n, unwrap: 60_000n, 
 const TYPICAL_GAS = { direct: 150_000n, directV4: 180_000n, aggregator: 250_000n, approve: 46_000n, permit: 35_000n, wrap: 45_000n, unwrap: 40_000n };
 /** Tokens tried between two direct pools (the wrapped gas coin and stablecoins): each costs the quotes of two pools. */
 const MAX_BETWEEN = 5;
-/** Where a price is missing, this part of the amount is asked for as well: it tells what the size costs. */
-const IMPACT_PARTS = 100n;
+/** Where a price is missing, a part of the amount is asked for as well (one of so many): it tells what the size costs. */
+const IMPACT_PARTS = [100n, 10n];
+/** Fewer units than this are too coarse to compare (1 % steps). */
+const LEAST_UNITS = 100n;
 /** Besides them, tokens the largest pools of the bought or sold token trade against (Ink: wMSTRx against wSPYx). */
 const MAX_BETWEEN_MARKET = 3;
 /** Uniswap V4 pools of a pair tried besides the usual keys, and the least money in one. */
@@ -227,9 +230,15 @@ export interface SwapPlan {
   usdOut?: number;
   /**
    * Where one of the two prices is missing: the share this amount brings less than a hundredth of it would by the same
-   * kind of way (0.9: a tenth of the rate). Undefined with both prices, or if it could not be asked.
+   * kind of way (0.9: a tenth of the rate). Undefined with both prices, or if it could not be measured (`unmeasured`).
    */
   impact?: number;
+  /**
+   * A price is missing and `impact` could not be measured either: somebody was `silent` (asked again it may work), or
+   * the amount is too `small` to compare it with a part of itself. Nobody has checked this offer then: the app's own
+   * swaps (bots, payouts) stay undone.
+   */
+  unmeasured?: 'silent' | 'small';
   /** A Uniswap V4 pool of the way has a hook: what a swap costs there, and what of it the hook keeps. */
   hook?: HookFee;
   /** Short name of the way, for the history ("Aero CL100", "KyberSwap"). */
@@ -465,6 +474,8 @@ export class Trader {
     // (ETH → USDG → NVDA)
     const aggregators = this.aggregators.filter((aggregator) => aggregator.supports(chainId));
     const failures = new Map<AggregatorId, string>();
+    // aggregators that gave no answer (no network, busy, in trouble)
+    const quiet = new Set<AggregatorId>();
     // pools that gave no answer (which is not the same as no way)
     const missed: unknown[] = [];
     const twoStepAsked =
@@ -477,6 +488,7 @@ export class Trader {
         aggregators.map((aggregator) =>
           aggregator.route(chainId, inRef?.address, outRef?.address, amountIn, { in: decimalsIn, out: decimalsOut }).catch((error: unknown) => {
             failures.set(aggregator.id, (error as Error).message);
+            if (isSilentService(error)) quiet.add(aggregator.id);
             return undefined;
           }),
         ),
@@ -550,11 +562,11 @@ export class Trader {
       }
       const symbols = `${inRef?.symbol ?? gasSymbol} → ${outRef?.symbol ?? gasSymbol}`;
       if (missed.length) {
-        throw new TradeError(`${chainLabel(chainId)} antwortet gerade nicht auf alle Fragen. Ob es einen Weg für ${symbols} gibt, weiß die App deshalb nicht. Versuch es in einer Minute noch einmal.`);
+        throw new TradeError(`${chainLabel(chainId)} antwortet gerade nicht auf alle Fragen. Ob es einen Weg für ${symbols} gibt, weiß die App deshalb nicht. Versuch es in einer Minute noch einmal.`, silentCause());
       }
       const asked = aggregators.length ? ` (weder ein direkter Pool noch über ${aggregators.map((aggregator) => aggregator.name).join(' oder ')})` : '';
       const reason = [...failures.values()][0];
-      throw new TradeError(`Kein Weg für ${symbols} auf ${chainLabel(chainId)} gefunden${asked}.${reason ? ` ${reason}` : ''}`);
+      throw new TradeError(`Kein Weg für ${symbols} auf ${chainLabel(chainId)} gefunden${asked}.${reason ? ` ${reason}` : ''}`, quiet.size ? silentCause() : {});
     }
     best.best = true;
     const useRoute = best.via !== 'pool';
@@ -585,8 +597,9 @@ export class Trader {
         warnings.push(`Du bekommst etwa ${Math.round((1 - valueOut / valueIn) * 100)} % weniger Wert, als du gibst (wenig Liquidität oder ein großer Betrag).`);
       }
     }
-    const impact =
+    const bySize =
       usdIn === undefined || usdOut === undefined ? await this.impactOf(chainId, best, { inRef, outRef, directIn, directOut, decimalsIn, decimalsOut }, amountIn) : undefined;
+    const impact = typeof bySize === 'number' ? bySize : undefined;
     if (usdIn === undefined || usdOut === undefined) {
       if (impact !== undefined && impact > 0.03) {
         warnings.push(`Du bekommst etwa ${Math.round(impact * 100)} % weniger, als es für einen kleinen Betrag gäbe: Für so viel ist zu wenig Liquidität da.`);
@@ -661,6 +674,7 @@ export class Trader {
       usdIn,
       usdOut,
       ...(impact !== undefined ? { impact } : {}),
+      ...(typeof bySize === 'string' ? { unmeasured: bySize } : {}),
       ...(hook ? { hook } : {}),
       wayLabel: best.label,
       quotes,
@@ -819,30 +833,39 @@ export class Trader {
     }
   }
 
-  /** What a swap loses by its size, from a hundredth of it by the same way (undefined: no answer, or too little to split). */
+  /**
+   * What a swap loses by its size, from a hundredth of it by the same way (a tenth where a hundredth is too little to
+   * tell); else why it could not be measured.
+   */
   private async impactOf(
     chainId: string,
     way: { via: SwapQuote['via']; amountOut?: bigint; twoStep?: TwoStep },
     pair: { inRef?: TokenRef; outRef?: TokenRef; directIn?: TokenRef; directOut?: TokenRef; decimalsIn: number; decimalsOut: number },
     amountIn: bigint,
-  ): Promise<number | undefined> {
-    const part = amountIn / IMPACT_PARTS;
-    if (part < IMPACT_PARTS || !way.amountOut) return undefined;
-    try {
+  ): Promise<number | 'silent' | 'small'> {
+    const aggregator = this.aggregators.find((candidate) => candidate.id === way.via);
+    const missed: unknown[] = [];
+    let silent = false;
+    for (const parts of IMPACT_PARTS) {
+      const part = amountIn / parts;
+      if (part < LEAST_UNITS || !way.amountOut) continue;
       let small: bigint | undefined;
-      const aggregator = this.aggregators.find((candidate) => candidate.id === way.via);
-      if (aggregator) {
-        const { inRef, outRef, decimalsIn, decimalsOut } = pair;
-        small = (await aggregator.route(chainId, inRef?.address, outRef?.address, part, { in: decimalsIn, out: decimalsOut }))?.amountOut;
-      } else if (pair.directIn && pair.directOut) {
-        const between = way.twoStep?.mid.address;
-        const first = await this.bestQuote(chainId, pair.directIn.address, between ?? pair.directOut.address, part, []);
-        small = between && first ? (await this.bestQuote(chainId, between, pair.directOut.address, first.amountOut, []))?.amountOut : first?.amountOut;
+      try {
+        if (aggregator) {
+          const { inRef, outRef, decimalsIn, decimalsOut } = pair;
+          small = (await aggregator.route(chainId, inRef?.address, outRef?.address, part, { in: decimalsIn, out: decimalsOut }))?.amountOut;
+        } else if (pair.directIn && pair.directOut) {
+          const between = way.twoStep?.mid.address;
+          const first = await this.bestQuote(chainId, pair.directIn.address, between ?? pair.directOut.address, part, missed);
+          small = between && first ? (await this.bestQuote(chainId, between, pair.directOut.address, first.amountOut, missed))?.amountOut : first?.amountOut;
+        }
+      } catch (error) {
+        silent ||= isSilentService(error) || isNoAnswer(error);
+        continue;
       }
-      return small === undefined || small < IMPACT_PARTS ? undefined : lostBySize(amountIn, way.amountOut, part, small);
-    } catch {
-      return undefined;
+      if (small !== undefined && small >= LEAST_UNITS) return lostBySize(amountIn, way.amountOut, part, small);
     }
+    return silent || missed.length ? 'silent' : 'small';
   }
 
   /**
@@ -1167,7 +1190,7 @@ export class Trader {
     const liquidity = isV3Style(dex)
       ? dexAdapter(dex).pool(found.pool, this.wallet.provider(chainId)).liquidity()
       : this.v4(chainId).then((v4) => {
-          if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(chainId)} gerade nicht.`);
+          if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(chainId)} gerade nicht.`, silentCause());
           return v4.stateView.getLiquidity(found.pool) as Promise<bigint>;
         });
     // what the pool holds now (Uniswap V4 keeps the tokens of all its pools in one place: not known there)
@@ -1338,7 +1361,7 @@ export class Trader {
    */
   private async locateFables(target: PoolTarget): Promise<LocatedPool> {
     const v4 = await this.v4(target.chainId);
-    if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(target.chainId)} gerade nicht.`);
+    if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(target.chainId)} gerade nicht.`, silentCause());
     const ledger = this.fablesLedger(target.chainId);
     const wanted = target.v4Key ? poolIdOf(target.v4Key) : target.address?.toLowerCase();
     const listed = (await ledger.poolsFor(target.tokens[0]!, target.tokens[1]!, v4.weth)).filter((pool) => !wanted || pool.poolId === wanted);
@@ -1370,7 +1393,7 @@ export class Trader {
 
   private async locateV4(target: PoolTarget): Promise<LocatedPool> {
     const v4 = await this.v4(target.chainId);
-    if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(target.chainId)} gerade nicht.`);
+    if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(target.chainId)} gerade nicht.`, silentCause());
     const keys = target.v4Key
       ? [target.v4Key]
       : target.address
@@ -1414,7 +1437,7 @@ export class Trader {
       fee = await v4.hookFee(key);
     } catch (error) {
       if (isNoAnswer(error)) throw error;
-      throw new HookedPoolError(`Was der Hook dieses Pools bei einem Tausch nimmt, lässt sich nicht messen (${shortError(error)}). Dort legt die App keine Position an.`);
+      throw new HookedPoolError(`Was der Hook dieses Pools bei einem Tausch nimmt, lässt sich nicht messen (${shortError(error)}). Dort legt die App keine Position an.`, causeOfSilence(error));
     }
     if (fee && fee.totalPips > MAX_HOOK_SWAP_COST_PIPS) {
       throw new HookedPoolError(
@@ -1650,7 +1673,7 @@ export class Trader {
           `Im Pool ${info.token0.symbol}/${info.token1.symbol} (${keyLabel(info.dex, info.key)}) von ${dexInfo(info.dex).name} liegt am aktuellen Kurs keine Liquidität: Ein Tausch dort geht nicht. Nimm eine andere Gebührenstufe oder einen anderen DEX mit Liquidität.`,
         );
       }
-      throw new TradeError(`Der Quoter von ${dexInfo(info.dex).name} antwortet nicht: ${shortError(error)}`);
+      throw new TradeError(`Der Quoter von ${dexInfo(info.dex).name} antwortet nicht: ${shortError(error)}`, causeOfSilence(error));
     }
   }
 
@@ -1828,7 +1851,7 @@ export class Trader {
     try {
       expected = await adapter.mintStatic(npm, params, me);
     } catch (error) {
-      throw new TradeError(`Die Position ließe sich so nicht anlegen: ${shortError(error)}`);
+      throw new TradeError(`Die Position ließe sich so nicht anlegen: ${shortError(error)}`, causeOfSilence(error));
     }
     // a narrow range takes a different share of the tokens at the slightest price move: the minimums allow a price
     // move up to the slippage, not only that much less of each token
@@ -1859,7 +1882,7 @@ export class Trader {
     const contracts = dexContractsOn(info.dex, chainId, this.contracts);
     const me = this.wallet.requireEngine().address;
     const v4 = await this.v4(chainId);
-    if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(chainId)} gerade nicht.`);
+    if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(chainId)} gerade nicht.`, silentCause());
     const permit0 = (await this.approveV4(chainId, info.token0, contracts.positionManager, amount0, progress)).permit;
     const permit1 = (await this.approveV4(chainId, info.token1, contracts.positionManager, amount1, progress)).permit;
     const { sqrtPriceX96 } = await v4.slot0(info.pool);
@@ -1889,7 +1912,7 @@ export class Trader {
     try {
       await this.wallet.provider(chainId).call({ to: contracts.positionManager, data, from: me });
     } catch (error) {
-      throw new TradeError(`Die Position ließe sich so nicht anlegen: ${shortError(error)}`);
+      throw new TradeError(`Die Position ließe sich so nicht anlegen: ${shortError(error)}`, causeOfSilence(error));
     }
     progress('Position anlegen …');
     return this.sendForReceipt(chainId, contracts.positionManager, data, 0n, watch);
@@ -1906,7 +1929,7 @@ export class Trader {
     const key = info.v4Key!;
     const me = this.wallet.requireEngine().address;
     const v4 = await this.v4(chainId);
-    if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(chainId)} gerade nicht.`);
+    if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(chainId)} gerade nicht.`, silentCause());
     const native = isNativeCurrency(key.currency0);
     if (!native) await this.approve(chainId, info.token0, key.hooks, amount0, progress);
     await this.approve(chainId, info.token1, key.hooks, amount1, progress);
@@ -1930,7 +1953,7 @@ export class Trader {
       await this.wallet.provider(chainId).call({ to: key.hooks, data, from: me, value });
     } catch (error) {
       if (value > 0n) await this.send(chainId, info.token0.address, weth9.encodeFunctionData('deposit'), value);
-      throw new TradeError(`Die Position ließe sich so nicht anlegen: ${shortError(error)}`);
+      throw new TradeError(`Die Position ließe sich so nicht anlegen: ${shortError(error)}`, causeOfSilence(error));
     }
     progress('Position anlegen …');
     const receipt = await this.sendForReceipt(chainId, key.hooks, data, value, watch);
@@ -1982,7 +2005,7 @@ export class Trader {
     permit?: SignedPermit,
   ): Promise<string> {
     const v4 = await this.v4(chainId);
-    if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(chainId)} gerade nicht.`);
+    if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(chainId)} gerade nicht.`, silentCause());
     const zeroForOne = v4.bookToken(key.currency0) === getAddress(tokenIn);
     return v4SwapData({ key, zeroForOne, amountIn, amountOutMinimum: minOut, weth: v4.weth, deadline, hopPrice: v4.hopPrice, permit });
   }
@@ -2003,7 +2026,7 @@ export class Trader {
     const first = await this.approve(chainId, token, PERMIT2, amount, progress);
     if (first) hashes.push(first);
     const v4 = await this.v4(chainId);
-    if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(chainId)} gerade nicht.`);
+    if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(chainId)} gerade nicht.`, silentCause());
     const engine = this.wallet.requireEngine();
     const deadline = await this.deadline(chainId);
     const now = Number(deadline) - 600;

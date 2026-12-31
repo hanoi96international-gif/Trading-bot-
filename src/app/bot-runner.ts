@@ -10,7 +10,7 @@ import type { Proven } from './unproven.ts';
 import type { SolLend } from '../solana/lending.ts';
 import { Contract, type TransactionReceipt, formatUnits, getAddress, parseUnits } from 'ethers';
 import { ERC20_ABI } from '../abis.ts';
-import { isNoAnswer } from '../chain.ts';
+import { causeOfSilence, isNoAnswer } from '../chain.ts';
 import {
   emptyState,
   BOT_KIND_NAMES,
@@ -208,7 +208,7 @@ import {
 import { compactDollars, num } from './dom.ts';
 import { asShown } from './page-memory.ts';
 import type { HttpResponse } from '../http.ts';
-import { isSilentService } from '../no-connection.ts';
+import { isSilentService, silentCause } from '../no-connection.ts';
 import {
   MERKL_DISTRIBUTOR,
   claimedTokens,
@@ -326,6 +326,11 @@ type Requester = (request: ApiRequest, timeoutMs: number) => Promise<HttpRespons
 /** A failure of a bot, readable for the user: counts towards the failures in a row. */
 export class BotError extends Error {}
 
+/** The same as a failure of the bot; one that was only silence stays that (noConnection). */
+function sameError(error: Error): BotError {
+  return new BotError(error.message, isSilentService(error) ? silentCause() : {});
+}
+
 /** Hyperliquid answered and refused an action: nothing of it happened (unlike an answer that never came). */
 class CoreRefusal extends BotError {}
 
@@ -401,6 +406,8 @@ const BRIDGE_TX_GAS = 400_000n;
 const MOVE_BRIDGE_WAIT_MS = 60 * 60_000;
 /** After this many failed sends a token of a move stays on the old chain. */
 const MOVE_BRIDGE_TRIES = 5;
+/** Relay's fee has a fixed part: a bot's transfer may lose this much more than its share of the value. */
+const BRIDGE_FEE_ROOM_USD = 1;
 /** Less than this is not worth Relay's fee: it stays in the wallet. */
 const MOVE_BRIDGE_MIN_USD = 1;
 /** The gas coin a bot never sells: this many typical transactions stay in the wallet (for the positions too). */
@@ -724,6 +731,8 @@ export interface BuyProbe {
   gotUsd?: number;
   /** Without both prices: the share the amount brings less than a small one would (above `maxLossPercent` the bot refuses). */
   impact?: number;
+  /** Without both prices, and what the size costs could not be measured either: the bot refuses. */
+  unmeasured?: SwapPlan['unmeasured'];
   /** The token's price does not fit the pool: nobody can tell what the buy loses. */
   doubtful: boolean;
   /** What the gas costs, in dollars. */
@@ -2491,7 +2500,7 @@ export class BotRunner {
           engine.requestExit(bot.slotId, undefined, `Pool-Wechsler: Umzug nach ${toName}`);
         } catch (error) {
           state.move = undefined;
-          throw new BotError(`Auflösen ging nicht: ${errorText(error)}`);
+          throw new BotError(`Auflösen ging nicht: ${errorText(error)}`, causeOfSilence(error));
         }
         this.saveState(bot.id, state);
         return {
@@ -2643,7 +2652,7 @@ export class BotRunner {
     try {
       return await read();
     } catch (error) {
-      throw error instanceof SolanaPositionError ? new BotError(error.message) : new BotNoAnswer(`Solana antwortet gerade nicht (${errorText(error)}).`);
+      throw error instanceof SolanaPositionError ? sameError(error) : new BotNoAnswer(`Solana antwortet gerade nicht (${errorText(error)}).`);
     }
   }
 
@@ -2945,8 +2954,9 @@ export class BotRunner {
             slippagePercent: bot.slippagePercent,
           });
         } catch (error) {
-          throw new BotError(`Bridge nach ${where}: ${errorText(error)}`);
+          throw new BotError(`Bridge nach ${where}: ${errorText(error)}`, causeOfSilence(error));
         }
+        this.checkBridge(plan, bot.slippagePercent, price, await this.usd(toChain, item.to.address).catch(() => undefined));
         const before = await this.balance(toChain, item.to.address);
         const asCoin = plan.quote?.refund !== undefined && plan.quote.refund.chainId === fromChain && isNativeToken(plan.quote.refund) && item.from.address !== NATIVE;
         const coin = asCoin ? await this.balance(fromChain, NATIVE) : undefined;
@@ -3049,7 +3059,7 @@ export class BotRunner {
         } catch (error) {
           const text = errorText(error);
           const open = /Keine Bestätigung/.test(text);
-          throw new BotError(`Anlegen in ${target.name} ${open ? `noch ohne Ergebnis (${text}). Der Bot sieht nach, ob die Position trotzdem da ist.` : `hat nicht geklappt (${text}). Die Token liegen im Wallet; der Bot versucht es wieder.`}`);
+          throw new BotError(`Anlegen in ${target.name} ${open ? `noch ohne Ergebnis (${text}). Der Bot sieht nach, ob die Position trotzdem da ist.` : `hat nicht geklappt (${text}). Die Token liegen im Wallet; der Bot versucht es wieder.`}`, causeOfSilence(error));
         }
         // from here on nothing may throw: the position exists, a second try would open another one
         const id = positionLabel(result.tokenId);
@@ -3637,7 +3647,7 @@ export class BotRunner {
             this.log(bot, 'warnung', `${chainLabel(chainId)}: ${passed.refused.map((reward) => reward.symbol).join(', ')} lässt sich gerade nicht abholen, die übrigen Rewards schon.`);
           }
         } catch (error) {
-          throw new BotError(`Merkl nimmt das Abholen nicht an: ${shortError(error)}`);
+          throw new BotError(`Merkl nimmt das Abholen nicht an: ${shortError(error)}`, causeOfSilence(error));
         }
         if (usd < bot.minUsd) {
           notes.push(`${chainLabel(chainId)}: ${dollarText(usd)} abholbar, holt ab ${dollarText(bot.minUsd)}`);
@@ -3772,11 +3782,17 @@ export class BotRunner {
       }
       if (await this.gasCapProblem(chainId)) return acted;
       reward.tries++;
+      // nobody answered: that says nothing about the reward, the try does not count
+      const silent = (error: unknown) => {
+        if (!isNoAnswer(error) && !isSilentService(error)) return false;
+        reward.tries--;
+        return true;
+      };
       let plan: SwapPlan;
       try {
         plan = await this.planSwap(chainId, meta, target, amount, bot.slippagePercent, price, await this.usd(chainId, target.token));
       } catch (error) {
-        if (reward.tries >= MAX_SWAP_TRIES) drop(`${reward.symbol} lässt sich nicht tauschen (${shortError(error)}): bleibt im Wallet.`);
+        if (!silent(error) && reward.tries >= MAX_SWAP_TRIES) drop(`${reward.symbol} lässt sich nicht tauschen (${shortError(error)}): bleibt im Wallet.`);
         throw error;
       }
       let result: Awaited<ReturnType<BotRunner['swap']>>;
@@ -3793,7 +3809,7 @@ export class BotRunner {
         if (!/Keine Bestätigung/.test(errorText(error)) && !(error instanceof HalfwayError)) delete reward.sent;
         // a swap that keeps failing (reverts, no route at the moment of sending) leaves the reward in the wallet after
         // a few tries, like one without a route (else the bot fails on it until it switches off)
-        if (reward.tries >= MAX_SWAP_TRIES && !reward.sent) drop(`${reward.symbol} lässt sich nicht tauschen (${shortError(error)}): bleibt im Wallet.`);
+        if (!silent(error) && reward.tries >= MAX_SWAP_TRIES && !reward.sent) drop(`${reward.symbol} lässt sich nicht tauschen (${shortError(error)}): bleibt im Wallet.`);
         throw error;
       }
       const usdValue = price !== undefined ? toNumber(plan.amountIn, reward.decimals) * price : undefined;
@@ -6091,8 +6107,9 @@ export class BotRunner {
     try {
       plan = await bridge.prepare({ from, to, amount: formatUnits(amount, source.stable.decimals), slippagePercent: bot.slippagePercent });
     } catch (error) {
-      throw new BotError(`Bridge nach ${where}: ${errorText(error)}`);
+      throw new BotError(`Bridge nach ${where}: ${errorText(error)}`, causeOfSilence(error));
     }
+    this.checkBridge(plan, bot.slippagePercent, 1, 1);
     const fromChain = source.chainId;
     await this.act(bot, state, ctx, {
       chainId: fromChain,
@@ -7303,7 +7320,7 @@ export class BotRunner {
         throw new BotSkip(error.message);
       }
       if (error instanceof SolanaSwapError && error.closed) throw new BotClosed(`${error.message} Der Bot holt es nach, sobald sie wieder handeln.`);
-      throw error instanceof SolanaSwapError ? new BotError(error.message) : error;
+      throw error instanceof SolanaSwapError ? sameError(error) : error;
     }
     const { transferFeeBps } = await solana.token(tokenOut.token);
     if (transferFeeBps && transferFeeBps > MAX_TRANSFER_FEE_BPS) {
@@ -7313,7 +7330,7 @@ export class BotRunner {
     // (a trader's offer brings the market's value of both sides: a token without a pool has only an old price)
     const got = shownAmount(best.outAmount, tokenOut);
     this.checkLoss(shownAmount(amount, tokenIn), got, slippagePercent, best.usd ? best.usd.in / shownAmount(amount, tokenIn) : usdIn, best.usd ? best.usd.out / got : usdOut);
-    if (!best.usd && (usdIn === undefined || usdOut === undefined)) this.checkImpact((best.priceImpactPct ?? 0) / 100, slippagePercent);
+    if (!best.usd && (usdIn === undefined || usdOut === undefined)) this.checkImpact(...solanaImpact(plan), slippagePercent);
     return {
       amountIn: amount,
       quoteOut: best.outAmount,
@@ -7360,7 +7377,8 @@ export class BotRunner {
     if (chainId === SOLANA_RELAY_ID) {
       const [plan, { transferFeeBps }] = await Promise.all([this.solana().probe(tokenIn, tokenOut, raw, slippagePercent), this.solana().token(tokenOut)]);
       const best = plan.quotes[0]!;
-      const impact = best.usd || (usdIn !== undefined && usdOut !== undefined) || best.priceImpactPct === undefined ? {} : { impact: best.priceImpactPct / 100 };
+      const [bySize, unmeasured] = best.usd || (usdIn !== undefined && usdOut !== undefined) ? [] : solanaImpact(plan);
+      const impact = { ...(bySize !== undefined ? { impact: bySize } : {}), ...(unmeasured ? { unmeasured } : {}) };
       return { ...(await known(shownAmount(best.outAmount, outMeta), best.usd)), ...impact, gasTooHigh: false, way: `${SOURCE_NAMES[best.source]}${best.route ? ` (${best.route})` : ''}`, ...(transferFeeBps ? { transferFeeBps } : {}), note: 'Dazu kommt auf Solana weniger als 1 Cent Gebühr, beim ersten Kauf eines Tokens einmal etwa 0,002 SOL Pfand für sein Konto.' };
     }
     const plan = await this.hooks.trader.prepareSwap({
@@ -7379,6 +7397,7 @@ export class BotRunner {
       gasTooHigh: usualGas !== undefined && paidUsd !== undefined && usualGas > paidUsd * MAX_GAS_SHARE,
       way: plan.wayLabel,
       ...(plan.impact !== undefined ? { impact: plan.impact } : {}),
+      ...(plan.unmeasured ? { unmeasured: plan.unmeasured } : {}),
       ...(plan.hook ? { hook: plan.hook } : {}),
     };
   }
@@ -7419,20 +7438,45 @@ export class BotRunner {
         onShortage?.();
         throw new BotSkip(error.message);
       }
-      throw error instanceof TradeError ? new BotError(error.message) : error;
+      throw error instanceof TradeError ? sameError(error) : error;
     }
     this.checkLoss(toNumber(plan.amountIn, plan.tokenIn.decimals), toNumber(plan.quoteOut, plan.tokenOut.decimals), slippagePercent, usdIn, usdOut);
-    this.checkImpact(plan.impact ?? 0, slippagePercent);
+    this.checkImpact(plan.impact, plan.unmeasured, slippagePercent);
     return plan;
   }
 
-  /** Where a price is missing: refuses a swap that is too large for its pools (the share it brings less than a small one). */
-  private checkImpact(impact: number, slippagePercent: number): void {
+  /**
+   * Where a price is missing: refuses a swap that is too large for its pools (the share it brings less than a small
+   * one), and one nobody could measure: a number that is missing must not switch the check off.
+   */
+  private checkImpact(impact: number | undefined, unmeasured: SwapPlan['unmeasured'], slippagePercent: number): void {
+    if (unmeasured === 'silent') throw new BotNoAnswer('Für einen der Token fehlt der Kurs, und was der Tausch kostet, ließ sich gerade nicht nachrechnen (keine Antwort). Der Bot tauscht so nicht.');
+    if (unmeasured) throw new BotError('Für einen der Token fehlt der Kurs, und was der Tausch kostet, lässt sich nicht nachrechnen. Der Bot tauscht so nicht.');
     const maxLoss = maxLossPercent(slippagePercent);
-    if (impact * 100 <= maxLoss) return;
+    if (impact === undefined || impact * 100 <= maxLoss) return;
     throw new BotError(
       `Der Tausch brächte ${percentText(Math.round(impact * 1000) / 10)} weniger, als es für einen kleinen Betrag gäbe (erlaubt sind ${percentText(maxLoss)}). Der Bot tauscht nicht.`,
     );
+  }
+
+  /**
+   * Refuses a transfer over Relay that loses clearly more value than the slippage allows: by the app's prices, else by
+   * Relay's own. It is always the same asset on two chains, so one price does for both, and without any the amounts
+   * themselves are compared. Relay's fee has a fixed part: a dollar more is allowed.
+   */
+  private checkBridge(plan: BridgePlan, slippagePercent: number, usdIn: number | undefined, usdOut: number | undefined): void {
+    const { quote, input } = plan;
+    const amountIn = toNumber(quote.amountIn, input.from.decimals);
+    const amountOut = toNumber(quote.amountOut, input.to.decimals);
+    const both = usdIn !== undefined && usdOut !== undefined;
+    const relays = quote.usdIn !== undefined && quote.usdIn > 0 && quote.usdOut !== undefined;
+    const one = usdIn ?? usdOut;
+    const [valueIn, valueOut] = both ? [amountIn * usdIn, amountOut * usdOut] : relays ? [quote.usdIn!, quote.usdOut!] : [amountIn * (one ?? 1), amountOut * (one ?? 1)];
+    const inDollars = both || relays || one !== undefined;
+    const maxLoss = maxLossPercent(slippagePercent);
+    if (valueOut >= valueIn * (1 - maxLoss / 100) - (inDollars ? BRIDGE_FEE_ROOM_USD : 0)) return;
+    const values = inDollars ? `${dollarText(valueIn)} → ${dollarText(valueOut)}` : `${amountLabelOf(amountIn)} → ${amountLabelOf(amountOut)} ${input.to.symbol}`;
+    throw new BotError(`Die Bridge brächte ${percentText(Math.round((1 - valueOut / valueIn) * 1000) / 10)} weniger Wert (${values}; erlaubt sind ${percentText(maxLoss)}${inDollars ? ` und ${dollarText(BRIDGE_FEE_ROOM_USD)}` : ''}). Der Bot schickt so nichts.`);
   }
 
   /** Refuses a swap that loses clearly more value than the slippage allows (whole tokens, dollars per token). */
@@ -8209,6 +8253,15 @@ function solanaError(error: unknown): unknown {
   if (error instanceof BotError || error instanceof BotSkip || error instanceof BotSettingsError || error instanceof SolanaSendError) return error;
   if (isSilentService(error) || /antwortet|HTTP (?:0|429|5\d\d)|Kein Solana-Knoten/.test(errorText(error))) return new BotNoAnswer(`Solana antwortet gerade nicht (${errorText(error)}).`);
   return error;
+}
+
+/**
+ * What a swap on Solana moves its price, where a price is missing. The best offer may not say (Relay); one that brings
+ * less moves it at least as much. Else why nobody can tell.
+ */
+function solanaImpact(plan: Pick<SolanaSwapPlan, 'quotes' | 'failed'>): [number | undefined, SwapPlan['unmeasured']] {
+  const said = plan.quotes.find((quote) => quote.priceImpactPct !== undefined)?.priceImpactPct;
+  return said !== undefined ? [Math.abs(said) / 100, undefined] : [undefined, plan.failed.some((source) => source.silent) ? 'silent' : 'small'];
 }
 
 /** Whole tokens as wallets show them (Solana's scaled tokens by their factor). */

@@ -21,6 +21,7 @@ import {
   usesBigBlocks,
   waitForBlock,
 } from '../chain.ts';
+import { silentCause } from '../no-connection.ts';
 import { sleep } from '../timers.ts';
 import type { PostRpcProvider } from './platform.ts';
 import { type WalletHome, shortError } from './wallet-home.ts';
@@ -130,7 +131,7 @@ export async function sendAndWait(
   } catch (error) {
     if (error instanceof BlockGasError) throw fail(error.message);
     // (nobody said it would fail: the chain just did not answer)
-    if (isNoAnswer(error)) throw fail(`Die Chain antwortet gerade nicht, nichts gesendet: ${shortError(error)}`);
+    if (isNoAnswer(error)) throw Object.assign(fail(`Die Chain antwortet gerade nicht, nichts gesendet: ${shortError(error)}`), silentCause());
     throw fail(`Die Transaktion würde fehlschlagen: ${shortError(error)}`);
   }
   let [fees, nonce, balance] = await Promise.all([

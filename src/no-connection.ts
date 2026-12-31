@@ -16,6 +16,11 @@ export function isSilentService(error: unknown): boolean {
   return error instanceof NoConnectionError || (error as { cause?: unknown } | null)?.cause instanceof NoConnectionError;
 }
 
+/** What to hang on an error of the app as its `cause` where it says that somebody gave no answer. */
+export function silentCause(what = 'keine Antwort'): { cause: NoConnectionError } {
+  return { cause: new NoConnectionError(what) };
+}
+
 /** What to hang on an error of a service as its `cause` when the answer was only "not now" (busy, or in trouble). */
 export function busyCause(status: number): { cause?: NoConnectionError } {
   return !status || status === 408 || status === 429 || status >= 500 ? { cause: new NoConnectionError(`HTTP ${status}`) } : {};

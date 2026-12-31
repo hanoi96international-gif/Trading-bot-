@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { parseUnits } from 'ethers';
 import type { PositionPayout } from '../src/app/engine.ts';
 import { memoryStorage } from '../src/app/platform.ts';
+import { silentCause } from '../src/no-connection.ts';
 import type { SwapPlan, SwapRequest, TokenRef } from '../src/app/trader.ts';
 import { ZAP_MAX_TRIES, type ZapHost, type ZapJob, ZapQueue, zapProblem } from '../src/app/zap.ts';
 
@@ -247,6 +248,48 @@ test('the swap waits while an operation of a position runs on the chain, and is 
   old.add(payout(USDC, [{ address: WETH, amount: '1' }], Date.now() - 8 * 24 * 60 * 60_000));
   await old.run();
   assert.deepEqual(old.list(), []);
+});
+
+test('nobody answers: that is no failed try, the swap is made once somebody does, and giving up after a week is said', async () => {
+  const f = fake();
+  const { prepareSwap } = f.host;
+  let trouble: Error | undefined = new Error('Kein Weg gefunden: KyberSwap antwortet nicht', silentCause());
+  f.host.prepareSwap = async (request) => {
+    if (trouble) throw trouble;
+    return prepareSwap(request);
+  };
+  const queue = new ZapQueue(f.host);
+  queue.add(payout(USDC, [{ address: WETH, amount: parseUnits('0.5', 18).toString() }]));
+  for (let i = 0; i < ZAP_MAX_TRIES + 2; i++) await queue.run();
+  trouble = Object.assign(new Error('RPC base nicht erreichbar'), { code: 'NETWORK_ERROR' });
+  await queue.run();
+  assert.equal(queue.list()[0]?.tokens[0]?.tries ?? 0, 0);
+  assert.equal(f.logs.filter((text) => /wartet:/.test(text)).length, 1, 'einmal im Protokoll');
+  assert.deepEqual([f.notes.length, f.swaps.length], [0, 0]);
+  trouble = undefined;
+  await queue.run();
+  assert.deepEqual([queue.list().length, f.swaps.length], [0, 1]);
+
+  const old = fake();
+  const late = new ZapQueue(old.host);
+  late.add(payout(USDC, [{ address: WETH, amount: '1' }], Date.now() - 8 * 24 * 60 * 60_000));
+  await late.run();
+  assert.match(old.notes[0]!.text, /verworfen: älter als 7 Tage, die Token bleiben im Wallet/);
+});
+
+test('without a price, a payout is not swapped as long as nobody could measure what the swap costs', async () => {
+  for (const unmeasured of ['silent', 'small'] as const) {
+    const f = fake();
+    const { prepareSwap } = f.host;
+    f.host.prepareSwap = async (request) => ({ ...(await prepareSwap(request)), usdOut: undefined, unmeasured });
+    const queue = new ZapQueue(f.host);
+    queue.add(payout(USDC, [{ address: WETH, amount: parseUnits('0.5', 18).toString() }]));
+    await queue.run();
+    assert.equal(f.swaps.length, 0, unmeasured);
+    // silent: asked again later; too small to measure: it stays in the wallet
+    assert.equal(queue.list().length, unmeasured === 'silent' ? 1 : 0);
+    if (unmeasured === 'small') assert.match(f.logs.join('\n'), /bleibt im Wallet: für einen der Token fehlt der Kurs, und was der Tausch kostet, lässt sich nicht nachrechnen/);
+  }
 });
 
 test('two runs at once swap each token only once', async () => {

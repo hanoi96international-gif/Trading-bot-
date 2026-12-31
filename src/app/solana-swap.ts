@@ -95,7 +95,8 @@ export interface SolanaSwapPlan {
   slippageBps: number;
   /** Successful quotes, the most tokens first. */
   quotes: SolanaSwapQuote[];
-  failed: { source: SolanaSwapSource; reason: string }[];
+  /** `silent`: it gave no answer (not a "no"). */
+  failed: { source: SolanaSwapSource; reason: string; silent?: true }[];
   at: number;
 }
 
@@ -215,7 +216,7 @@ export class SolanaTrader {
     const failed: SolanaSwapPlan['failed'] = [];
     results.forEach((result, i) => {
       if (result.status === 'fulfilled') quotes.push(result.value);
-      else failed.push({ source: sources[i][0], reason: shortReason(result.reason) });
+      else failed.push({ source: sources[i][0], reason: shortReason(result.reason), ...(isSilentService(result.reason) ? { silent: true as const } : {}) });
     });
     if (!quotes.length) {
       const closed = results.some((result) => result.status === 'rejected' && result.reason instanceof SolanaRfqError && result.reason.closed);
@@ -223,8 +224,8 @@ export class SolanaTrader {
         closed
           ? 'Diesen Token kaufen und verkaufen auf Solana nur Händler, und die handeln gerade nicht (nur zu den Zeiten der US-Börse, Mo–Fr etwa 15:30 bis 22 Uhr).'
           : `Kein Angebot. ${failed.map((f) => reasonOf(SOURCE_NAMES[f.source], f.reason)).join(' · ')}`,
-        // (all of them silent: that is no "no")
-        results.every((result) => result.status === 'rejected' && isSilentService(result.reason)) ? { cause: new NoConnectionError('kein Dienst antwortet') } : {},
+        // (the way may be with the one that did not answer: that is no "no")
+        results.some((result) => result.status === 'rejected' && isSilentService(result.reason)) ? { cause: new NoConnectionError('ein Dienst antwortet nicht') } : {},
       );
       if (closed) error.closed = true;
       throw error;

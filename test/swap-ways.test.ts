@@ -6,6 +6,7 @@ import { type SwapQuote, Trader, leadText, lostBySize } from '../src/app/trader.
 import type { WalletHome } from '../src/app/wallet-home.ts';
 import { zapProblem } from '../src/app/zap.ts';
 import { SendLock } from '../src/chain.ts';
+import { isSilentService, silentCause } from '../src/no-connection.ts';
 
 const TOKEN = '0x0dc6b79f3c3854e4d74514fd4d29be6c96beee39';
 const TEN = 10n ** 18n;
@@ -53,9 +54,33 @@ test('Tausch ohne Dollarkurs: Die App misst an einem kleinen Teil, was der Betra
   assert.equal(deep.warnings.length, 1);
   assert.equal(zapProblem(deep, deep.amountIn, 18), undefined);
   // the small part has no answer: said is what is known
-  const silent = await arc(undefined, (amountIn) => (amountIn < 100n * TEN ? undefined : thin(amountIn))).trader.prepareSwap(request);
-  assert.equal(silent.impact, undefined);
-  assert.equal(silent.warnings.length, 1);
+  const none = await arc(undefined, (amountIn) => (amountIn < 100n * TEN ? undefined : thin(amountIn))).trader.prepareSwap(request);
+  assert.deepEqual([none.impact, none.unmeasured], [undefined, 'small']);
+  assert.equal(none.warnings.length, 1);
+  assert.match(zapProblem(none, none.amountIn, 18)!, /fehlt der Kurs, und was der Tausch kostet, lässt sich nicht nachrechnen/);
+  assert.equal(deep.unmeasured, undefined);
+});
+
+test('Tausch ohne Dollarkurs: Ist ein Hundertstel zu wenig zum Vergleichen, misst ein Zehntel; schweigt der Dienst, steht das dabei', async () => {
+  // a hundredth would bring less than 100 units: too coarse
+  const coarse = arc(undefined, (amountIn) => (amountIn >= 100n * TEN ? 900n : amountIn / (10n ** 17n)));
+  const plan = await coarse.trader.prepareSwap(request);
+  assert.deepEqual(coarse.asked, [100n * TEN, TEN, 10n * TEN]);
+  assert.ok(Math.abs(plan.impact! - 0.1) < 1e-9, String(plan.impact));
+  assert.equal(plan.unmeasured, undefined);
+  // the service answers the amount itself and then nothing more
+  const world = arc(undefined, (amountIn) => {
+    if (amountIn < 100n * TEN) throw new Error('KyberSwap antwortet nicht', silentCause());
+    return thin(amountIn);
+  });
+  const quiet = await world.trader.prepareSwap(request);
+  assert.deepEqual([quiet.impact, quiet.unmeasured], [undefined, 'silent']);
+  // nobody answers at all: no "there is no way", but "no answer"
+  const dead = arc(undefined, () => {
+    throw new Error('KyberSwap antwortet nicht', silentCause());
+  });
+  await assert.rejects(dead.trader.prepareSwap(request), (error) => isSilentService(error));
+  await assert.rejects(arc(1, () => undefined).trader.prepareSwap(request), (error) => !isSilentService(error));
 });
 
 test('Arc: Das Gas ist USDC und ein Dollar, damit warnt die App in Dollar, ohne zweite Frage', async () => {

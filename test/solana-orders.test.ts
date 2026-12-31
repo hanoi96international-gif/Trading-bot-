@@ -64,6 +64,11 @@ function makeWorld(bots: BotSettings[], storage = memoryStorage()) {
     traders: undefined as 'open' | 'closed' | undefined,
     /** Jupiter refuses ("too many requests") while this says so. */
     busyFor: undefined as ((mint: string) => boolean) | undefined,
+    /** Tokens nobody names a price of. */
+    unpriced: new Set<string>(),
+    /** What the offer says it moves the price by (percent), and the sources that gave no offer. */
+    impact: undefined as number | undefined,
+    failed: [] as { source: string; error: string; silent?: true }[],
     /** Tokens only traders sell that are closed now. */
     closed: new Set<string>(),
     /** What the chain knows of trades with a trader, by the wallet's own signature. */
@@ -87,7 +92,7 @@ function makeWorld(bots: BotSettings[], storage = memoryStorage()) {
     },
     tokens: {
       lend: () => answer(world.lend === undefined ? [] : [{ mint: JLUSDC, symbol: 'jlUSDC', asset: USDC_MINT, assetSymbol: 'USDC', apy: world.lend, rewardApy: 0, total: 3e8, withdrawable: 5e7, sharePrice: 1.05 }]),
-      info: (mints: string[]) => answer(new Map(mints.filter((mint) => world.prices.has(mint)).map((mint) => [mint, { mint, symbol: COINS[mint]?.symbol ?? 'SOL', usdPrice: world.prices.get(mint) }]))),
+      info: (mints: string[]) => answer(new Map(mints.filter((mint) => world.prices.has(mint) && !world.unpriced.has(mint)).map((mint) => [mint, { mint, symbol: COINS[mint]?.symbol ?? 'SOL', usdPrice: world.prices.get(mint) }]))),
     },
     balances: () => answer({ holdings: [...world.balances].map(([mint, amount]) => ({ mint, amount, ...COINS[mint]! })) }),
   } as unknown as SolanaWallet;
@@ -98,7 +103,7 @@ function makeWorld(bots: BotSettings[], storage = memoryStorage()) {
       if (world.busyFor?.(outMint)) throw new SolanaSwapError('Kein Angebot: Jupiter HTTP 429; Raydium HTTP 429');
       if (world.traders === 'closed' || world.closed.has(outMint)) throw Object.assign(new SolanaSwapError('Nur Händler, und die handeln gerade nicht.'), { closed: true });
       const out = BigInt(Math.floor(((Number(amount) / 10 ** a.decimals) * priceOf(holding.mint) * 10 ** b.decimals * 0.999) / priceOf(outMint)));
-      const plan = { input: { mint: holding.mint, ...a, amount }, output: { mint: outMint, ...b, program: 'p' }, slippageBps, quotes: [{ source: 'jupiter', outAmount: out, minOut: (out * 995n) / 1000n, route: 'Orca', data: 0 }], failed: [], at: now } as unknown as SolanaSwapPlan;
+      const plan = { input: { mint: holding.mint, ...a, amount }, output: { mint: outMint, ...b, program: 'p' }, slippageBps, quotes: [{ source: 'jupiter', outAmount: out, minOut: (out * 995n) / 1000n, route: 'Orca', data: 0, ...(world.impact === undefined ? {} : { priceImpactPct: world.impact }) }], failed: world.failed, at: now } as unknown as SolanaSwapPlan;
       // (the price of a token without a pool is an old one: the offer brings the market's value)
       if (world.traders === 'open') Object.assign(plan.quotes[0]!, { source: 'traders', outAmount: (out * 9n) / 10n, usd: { in: 70, out: 69.8 } });
       world.plans.push(plan);
@@ -178,6 +183,34 @@ test('savings plan on Solana: buys a fund the wallet does not hold yet, in its s
   assert.equal(world.swaps, 1, world.runner.state('dca').lastError);
   // 70 $ at 700 $ less 0.1 %
   assert.match(world.runner.state('dca').history[0]!.text, /^70 USDC → 0,0999 SPYx \(Jupiter\)$/);
+});
+
+test('savings plan on Solana: without a price it proposes and buys only what somebody could measure; silence is no failure', async () => {
+  for (const [impact, failed, bought, says] of [
+    [0.4, [], true, /^$/],
+    [-7, [], false, /brächte 7\s% weniger, als es für einen kleinen Betrag gäbe/],
+    [undefined, [{ source: 'jupiter', error: 'keine Antwort', silent: true }], false, /ließ sich gerade nicht nachrechnen \(keine Antwort\)/],
+    [undefined, [], false, /lässt sich nicht nachrechnen\. Der Bot tauscht so nicht/],
+  ] as const) {
+    const world = makeWorld([dca({ tokenOut: SPYX, amount: '70' })]);
+    world.unpriced.add(SPYX);
+    world.impact = impact;
+    world.failed = [...failed];
+    // on its own the plan waits for the price
+    await world.runner.run();
+    assert.deepEqual([world.swaps, world.runner.find('dca')!.enabled], [0, true]);
+    const probe = await world.runner.probeBuy(SOLANA_RELAY_ID, USDC_MINT, SPYX, '70', 0.5);
+    assert.deepEqual([probe.impact, probe.unmeasured], [impact === undefined ? undefined : Math.abs(impact) / 100, impact !== undefined ? undefined : failed.length ? 'silent' : 'small']);
+    // asked first, it proposes such a buy only if it is measured
+    world.runner.find('dca')!.mode = 'ask';
+    await world.runner.checkNow('dca').catch(() => undefined);
+    const state = world.runner.state('dca');
+    assert.equal(state.pending !== undefined, bought, `${impact}: ${state.lastError}`);
+    if (bought) await world.runner.confirm('dca', () => undefined);
+    assert.equal(world.swaps, bought ? 1 : 0, `${impact}: ${state.lastError}`);
+    assert.match(state.lastError ?? '', says);
+    assert.equal(state.failures, bought || failed.length ? 0 : 1);
+  }
 });
 
 test('a token on Solana that keeps a part of every transfer: said before, refused above 3 %, its fee read each time', async () => {

@@ -78,3 +78,12 @@ test('sendSigned (for a page): looks for it and sends the same again; a refusal 
     assert.equal(await sendSigned(dead.rpc, signed, 3), false);
     await assert.rejects(sendSigned(rpcWith(() => ({ error: { code: -32602, message: 'invalid transaction' } })).rpc, signed), /invalid transaction/);
   }));
+
+test('JSON without an answer in it (a bare word or number): the next node is asked', async () => {
+  for (const body of ['"Forbidden"', '5', 'null', '{}']) {
+    const rpc = new SolanaRpc(async (url) => ({ status: 200, body: url.includes('//a.') ? body : '{"jsonrpc":"2.0","id":1,"result":7}' }), ['https://a.test', 'https://b.test']);
+    assert.equal(await rpc.call('getBlockHeight', []), 7, body);
+    const alone = new SolanaRpc(async () => ({ status: 200, body }), ['https://a.test']);
+    await assert.rejects(alone.call('getBlockHeight', []), /a\.test antwortet ohne Ergebnis/, body);
+  }
+});
