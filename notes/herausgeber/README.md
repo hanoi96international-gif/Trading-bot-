@@ -180,6 +180,11 @@ Bleiben ganz draußen: EURT, CJPY, XCHF, alter JPYC, AUDF auf Avalanche.
 JPMx `XsMAqkcKsUewDrzVkait4e5u4y8REgtyS7jWgCpLV2C`, ONyc `5Y8NV33Vv7WbnLfq3zBcKSdYPrk7g2KoiQoe7M2tcxp5`, CAKE `CAKEcebDN4vqwAHBgj4ApzBvYCXsLWdsqCfFHNfW6Rui` und 3056.HK `FtUCRrJPCAXs3hJksduogAPbdjUH4PekdjyAHEjU6izr` (Backpack), KAG `8psBMSjPsyoNkgftQCDGAPtJtVto5Stzknk5W1rcdrVX`, Republic preOPAI `8jo8yuaQj2t48rKKUy5V7txxVihDo1Ayb2HvuBwSisS3`.
 Nur bei Orca eingestuft: wECX/USDC (615 Tsd. $), GLDY/USDC (300 Tsd. $). GOLD `GoLDppdjB1vDTPSGxyMJFqdnj134yH6Prg9eqsGDiw6A` ist ein Token für Gold, SPDR `SPDRqi64yCd5seujmhHs6sdzCkkS5BqgJ4BN3arDDWA` nur ein Coin.
 
+## Gelernte Token im fünften Probelauf (31.12.2026)
+
+108 Token kennt das Verzeichnis zusätzlich zu den Listen der App, 19 davon neu: X Layer wMC.FRx, wRR.GBx, wICEx, wMRNAx, wBABAx, wNTESx, wJDx, wPDDx und BMNRx, Mantle wUSPXx, Ethereum MSTRx und TSLAx, BNB Chain BRK.Bx, aWDH, oANTHROPIC, oOPENAI und NOKB, Robinhood Chain GOOGLon und GMEon.
+In die Listen der App kommen sie mit dem nächsten Lauf der Listen-Skripte (`notes/offene-punkte.md`, Teil 0, Punkt 5).
+
 ## Nächste Schritte
 
 1. Unit-Tests für `scripts/neue-token.ts` (OpenStocks, Dinaris verpackte `.dw`, Namen, Art „vor dem Börsengang“, `newTokensOn` mit nachgespieltem Knoten), mit Gegenproben (`scripts/gegenprobe.py`).

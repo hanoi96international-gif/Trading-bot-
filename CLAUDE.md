@@ -31,17 +31,20 @@ aktualisieren.
 
 ## Stand und offene Punkte (31.12.2026, released ist 2.3.2)
 
-### Übergabe (31.12.2026, vierundfünfzigster Stand): hier anfangen
+### Übergabe (31.12.2026, fünfundfünfzigster Stand): hier anfangen
 
-**Stand:** Auf `main` ist 2.3.2 (versionCode 111). **Weitergearbeitet wird auf `claude/practical-babbage-b8064s`** (`git fetch origin claude/practical-babbage-b8064s`): Dort liegen vier Aufträge vom 30.12.2026, im Code fertig bis auf Reste, noch nichts davon veröffentlicht, nächste Version 2.3.3 (versionCode 112).
-Der Branch enthält `claude/magical-fermi-924d9i` und `claude/tender-darwin-srty8i` ganz; alle 45 Branches sind am 31.12.2026 angesehen, sonst hat keiner etwas Neues.
-**Seit dem 31.12.2026 mittags Pause auf Wunsch des Nutzers („Alles sichern und Pause“).** Alles ist auf dem Branch; zwei Läufe wurden dafür angehalten (fünfter Probelauf des Verzeichnisses, weicher App-Test) und sind neu zu starten.
-**Was fehlt und in welcher Reihenfolge, steht in `notes/offene-punkte.md`, Teil 0 (sechs Punkte): dort weitermachen.** Nach jedem fertigen Stück committen und pushen, und zu Beginn nach neueren Branches sehen (`git for-each-ref --sort=-committerdate`): Am 30./31.12.2026 arbeiteten zwei Sessions nebeneinander.
-Auftrag des Nutzers: „Weiter mit Übergabe / Claude.md und to do Liste / Alles abarbeiten“, „Du hast alle Freigaben“ (Umgebung, Push, Release auf `main`; nicht: Pull Requests, Branches löschen).
+**Stand:** Auf `main` ist 2.3.2 (versionCode 111). **Weitergearbeitet wird auf `claude/dreamy-curie-4b9gp5`** (`git fetch origin claude/dreamy-curie-4b9gp5`): Dort liegen vier Aufträge vom 30.12.2026, im Code fertig bis auf Reste, noch nichts davon veröffentlicht, nächste Version 2.3.3 (versionCode 112).
+Der Branch enthält `claude/practical-babbage-b8064s`, `claude/magical-fermi-924d9i` und `claude/tender-darwin-srty8i` ganz; alle 48 Branches sind am 31.12.2026 angesehen, sonst hat keiner etwas Neues.
+**Gesichert am 31.12.2026, 13:20 Uhr UTC, auf Wunsch des Nutzers („Alles sichern und Übergabe und to do aktualisieren“).** Alles ist auf dem Branch, auch das Ergebnis des fünften Probelaufs (`notes/pool-suche/lauf5/`); 1.459 Unit-Tests bestanden.
+**Was fehlt und in welcher Reihenfolge, steht in `notes/offene-punkte.md`, Teil 0 (zehn Punkte): dort weitermachen, bei Punkt 1** (Dollar-Coins ohne Beleg). Nach jedem fertigen Stück committen und pushen, und zu Beginn nach neueren Branches sehen (`git for-each-ref --sort=-committerdate`): Am 30./31.12.2026 arbeiteten zwei Sessions nebeneinander.
+Auftrag des Nutzers: „Weiter mit Übergabe / Claude.md und to do Liste / Alles abarbeiten“, „Du hast alles Berechtigungen die du brauchst“ (Umgebung, Push, Release auf `main`; nicht: Pull Requests), „Alles was nicht übernommen wird löschen“ (fünf alte Branches, siehe „Releases und Branches“: aus der Cloud abgelehnt).
+- **Eine Kategorie ist kein Beleg:** Die App zählt USAD „Lydia USAD“ als Dollar, weil CoinGecko ihn unter „Stablecoins“ führt; dahinter liegen rund 5.800 $ echtes Geld. Noch offen, mit sechs weiteren (`notes/pool-suche/README.md`, „Fünfter Probelauf“).
+- **Ergebnisse langer Läufe sofort ins Repo:** Der vierte Probelauf (40 Minuten) lag nur in der Sandbox und war mit ihr weg, vergleichen ließ sich der fünfte nur noch mit dem veröffentlichten Verzeichnis.
+- **Schweigt ein Teil, darf nicht alles ausfallen:** Antwortete DexScreener auf eine von vielen Anfragen einer Chain nicht, fehlte die ganze Chain, und eine stumme Börse auf Solana nahm die beiden anderen mit. Wer in Teilen fragt, fängt jeden Teil einzeln ab, meldet ihn und behält dessen alten Stand.
 - **A Abgleich zweier Geräte** ist fertig. Zwei Regeln daraus: Eine Position verschwindet nur nach **zwei Zeugen** (zwei Knoten oder zwei Blicke im Abstand von 20 Sekunden), nie weil ein Knoten schweigt.
   Und was über das Schließen der App hinweg gelten soll, gehört in den Speicher, nicht in eine Variable: iOS startet die Web-App bei jedem Öffnen neu. **Dem Nutzer noch nicht gesagt:** was je Gerät verschieden bleibt.
 - **B Tauschen:** alle Wege wählbar, jeder vorher an der Chain geprobt; ganz gegengelesen. Ein Angebot brauchte 5 s, weil das Handy höchstens vier Anfragen zugleich schickt und die App 240 stellte. **Bei allem, was die App liest, die Zahl der Anfragen zählen, nicht nur die Dauer am Rechner** (`notes/tausch/README.md`, „Das Tempo eines Angebots“).
-- **C und D Pools und Token** („Wirklich alles !“, „Wir verlassen uns zu sehr auf coingecko“): Das Verzeichnis-Programm liest jeden Pool aus den Verträgen der DEXe (vierter Probelauf 8.621 statt 4.133), Solana aus den Listen von Orca, Raydium und Meteora (2.689 statt 533), neue Fonds-Token aus den Verträgen der Herausgeber.
+- **C und D Pools und Token** („Wirklich alles !“, „Wir verlassen uns zu sehr auf coingecko“): Das Verzeichnis-Programm liest jeden Pool aus den Verträgen der DEXe (fünfter Probelauf 8.477 statt 4.182), Solana aus den Listen von Orca, Raydium und Meteora (2.689 statt 533), neue Fonds-Token aus den Verträgen der Herausgeber. Die Fonds-Seite nimmt Kurse von DexScreener und Jupiter, das Geld aus dem Verzeichnis; GeckoTerminal nur noch für X Layer.
   **Es läuft noch nicht auf `main`**, erst zusammen mit der App 2.3.3. Regeln, Zahlen, alle Fallen: `notes/pool-suche/README.md`, letzter Abschnitt.
 - **Was wie ein Dollar heißt, ist keiner,** bis eine Adresse es beweist: FRAX auf Ethereum (wirklich 0,24 $) galt überall als 1 $, auch in den Bots und der Steuer. Was ein Dollar ist, fragt nur `isDollarAt` (`fund-tokens.ts`), welche Währung ein Coin hat, nur `currencyAt` (`currencies.ts`), beides nach der Adresse, nie nach dem Symbol.
   `src/currency-data.ts` ist erzeugt (`scripts/offene-listen.ts`), Nachweise von Hand in `scripts/waehrungen-hand.ts`. Keine Rubel-Coins (Sanktionen).
@@ -102,10 +105,9 @@ dort `node_modules` und die Artefakte aus `e2e/` als Symlinks (`.soldeps`, `meta
 die Symlinks), Vorfahren-Prüfung, Push auf Branch und `main`. Während ein App-Test läuft, in dessen Ordner kein
 `build:web`, auch nicht über Gradle (das baut die Seite selbst neu). Ketten-Tests und App-Test laufen gut nebeneinander.
 
-**Umgebung (31.12.2026):** `env_01PqbSQQu9g4NWyDkwmrhwnh`, „Trading-bot-“, persönlich und mit dem Repo verknüpft, 60 Hosts frei (Liste mit `get_environment`), darunter die Knoten aller 14 Chains, dlmm.datapi.meteora.ag, api.llama.fi, api.jup.ag und api.relay.link. Das Setup-Skript ist gespeichert, aber noch in keiner frischen Session gelaufen: beim ersten Mal nachsehen, ob `/opt/conan-tools` und `node_modules` da sind.
-Nicht frei: aerodrome.finance, velodrome.finance, aero.xyz, agni.finance, defillama.com, www.coingecko.com, api.mainnet-beta.solana.com, api.routescan.io, ipfs.filebase.io, arweave.net. Die übrigen Absätze gelten für frühere Umgebungen.
-Seit dem 29.12.2026 gab es unter diesem Namen nur noch die ältere (`env_017UvjgaNP1eUXaP1VAJ9LDp`, 15.12.2026) mit kürzerer Freigabe: gesperrt sind dort ganz meteora.ag, api.llama.fi, api.routescan.io, api.hyperliquid.xyz, api.relay.link, api.jup.ag, rpc.mevblocker.io,
-rpc.flashbots.net, rpc.48.club, bscrpc.pancakeswap.finance und rpc.hypurrscan.io, also gehen `check:hyperliquid`, `check:privat` und `fork:relay` nicht. Mit `get_environment` nachsehen, welche es ist. Die folgende Liste galt für
+**Umgebung (31.12.2026, 13 Uhr UTC):** Es gibt wieder nur `env_017UvjgaNP1eUXaP1VAJ9LDp`, „Trading-bot-“, persönlich, mit dem Repo verknüpft; die mit der längeren Freigabe (`env_01PqbSQQu9g4NWyDkwmrhwnh`) ist weg. Das Setup-Skript läuft (Werkzeuge in `/opt/conan-tools`, `node_modules` und die e2e-Artefakte waren da), ein Keystore ist nicht dabei.
+Frei: DexScreener, GeckoTerminal, CoinGecko, Orca, Raydium, lite-api.jup.ag, GoPlus, KyberSwap, Velora, Merkl, yields.llama.fi, solana-rpc.publicnode.com und Knoten aller 14 Chains. **Gesperrt und gebraucht:** dlmm.datapi.meteora.ag (Meteora: Verzeichnis und App), rpc.mevblocker.io, rpc.flashbots.net, rpc.48.club und bscrpc.pancakeswap.finance (`check:privat`),
+api.relay.link (`fork:relay`), api.hyperliquid.xyz (`check:hyperliquid`), rpc.hypurrscan.io, api.jup.ag, api.llama.fi, api.routescan.io, ipfs.filebase.io, arweave.net, token-icons.llamao.fi (Logos), xstocks.com, app.rwa.xyz, api.avax.network. Freigeben lässt sich das mit `update_environment` (der Nutzer bestätigt); vorher mit `get_environment` nachsehen, welche Umgebung es ist. Die folgende Liste galt für
 `env_013qUU7gmuiNfVY6Vp3pkHne` (23.12.2026). Frei waren neben Paketquellen und GitHub die Knoten der
 Chains, DefiLlama, Relay, KyberSwap (auch earn-service), Hyperliquid und seit dem 23.12.2026 solana-rpc.publicnode.com,
 lite-api.jup.ag, api.orca.so, api-v3.raydium.io, api.geckoterminal.com, api.dexscreener.com, api.merkl.xyz,
@@ -284,9 +286,10 @@ misst. Verweise unten wie „siehe 1.9.0“ meinen Abschnitte dort.
   anderer Branch Commits hat, die hier fehlen (parallele Sessions haben schon dieselbe Versionsnummer gebaut):
   `git fetch origin; for b in $(git branch -r | grep -v HEAD); do n=$(git rev-list --count HEAD..$b); [ "$n" -gt 0 ] && echo
   "$b $n"; done`.
-- Bekannt und **bewusst nicht** übernommen (alte Zwischenstände, Inhalt später anders released):
-  `claude/festive-ramanujan-5i6cty` (3 Commits), `claude/hopeful-euler-lexxz8` (1), `claude/lucid-hawking-861ivi` (1),
-  `wip-mehrere-chains` (1), `claude/peaceful-darwin-288356` (1, Zwischenstand zu 1.68.0). `fables-daten` ist der Daten-Spiegel für die Web-App (`fables-spiegel.yml`), kein Code.
+- Bekannt und **bewusst nicht** übernommen (alte Zwischenstände, Inhalt später anders released; letzter Commit in Klammern):
+  `claude/festive-ramanujan-5i6cty` (958e23f, 3 Commits), `claude/hopeful-euler-lexxz8` (0a0cdc3), `claude/lucid-hawking-861ivi` (ad304eb),
+  `wip-mehrere-chains` (262048b), `claude/peaceful-darwin-288356` (a8dab54, Zwischenstand zu 1.68.0). **Der Nutzer will sie gelöscht haben** (31.12.2026); aus der Cloud lehnt GitHub das Löschen ab (403), er kann es auf der Seite „Branches“ selbst.
+- **Nie löschen:** `pool-daten` ist das veröffentlichte Pool-Verzeichnis, `fables-daten` der Daten-Spiegel für die Web-App (`fables-spiegel.yml`): beide lesen die installierten Apps.
 
 ## Umgebung einrichten (Cloud-Sandbox)
 
