@@ -2,11 +2,11 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AbiCoder, keccak256, toBeHex } from 'ethers';
-import { AGAINST_COIN, AGAINST_FUND, AGAINST_LISTED, type Candidate, MOST_OF_KNOWN, TURNS, Tally, amountsIn, countedNumbers, demandsOf, isAlive, isBlank, isForsaken, isHollow, isIdle, isTurnOf, largeEnough, lastNumbers, marketOf, parOf, plainName, rateIn, unfitBecause } from '../scripts/pool-scan/auswahl.ts';
+import { AGAINST_COIN, AGAINST_FUND, AGAINST_LISTED, type Candidate, MOST_OF_KNOWN, TURNS, Tally, amountsIn, countedNumbers, demandsOf, isAlive, isBlank, isForsaken, isHollow, isIdle, isTurnOf, largeEnough, lastNumbers, marketOf, parOf, plainName, rateIn, unfitBecause, withAmounts } from '../scripts/pool-scan/auswahl.ts';
 import { type Coin, type ScannedPool, coinsOn, knownWorth, listOf, marketPrices, slotsOn, tableOf } from '../scripts/pool-scan/lesen.ts';
 import { BROKEN_DOLLARS, CURRENCY_TOKENS, UNPROVEN_DOLLARS } from '../src/currency-data.ts';
 import { dexContracts } from '../src/dexes.ts';
-import { everyToken } from '../src/pool-factories.ts';
+import { everyToken, readGeckoPools } from '../src/pool-factories.ts';
 import { type PoolNumbers, fairlyPriced, screenedPool, withHeld } from '../src/pool-numbers.ts';
 import { fundAddresses, isMoney, trustedToken } from '../src/fund-tokens.ts';
 import { listedTokens } from '../src/token-list.ts';
@@ -417,6 +417,26 @@ test('numbers of a pool only the chain knows: at the prices of the market', () =
   assert.deepEqual([second.tvlUsd, second.knownUsd, second.prices!.get(NOBODY)], [3_600, 2_000, 400], '5 davon für einen Ether');
   const madeUp = countedNumbers('8453', new Map([[USDC, 600], [NOBODY, 1e9]]), priceOf, symbolOf, 1)!;
   assert.deepEqual([madeUp.tvlUsd, madeUp.knownUsd], [1_200, 600], 'eine Milliarde zum selbst gemachten Kurs');
+});
+
+test('a pool only GeckoTerminal names: in which of its two tokens the money lies the chain says', () => {
+  // its answer of 31.12.2026 for USDG against syrupUSDG, a coin nobody lists
+  const [[address, named] = assert.fail()] = readGeckoPools('42161', JSON.parse(readFileSync(new URL('./fixtures/gecko-syrupusdg.json', import.meta.url), 'utf8')));
+  const [usdg, syrup] = [...named.symbols.keys()] as [string, string];
+  assert.deepEqual([Math.round(named.tvlUsd), named.knownUsd], [958_767, 0]);
+  const priceOf = (token: string) => (token === usdg ? 1 : undefined);
+  const nameless = () => undefined;
+  const held = new Map([[usdg, 654_847], [syrup, 325_600]]);
+  const real = withAmounts('42161', { address, numbers: named, rate: 0.945 }, held, priceOf, nameless)!;
+  assert.deepEqual([Math.round(real.tvlUsd), Math.round(real.knownUsd)], [999_397, 654_847]);
+  assert.deepEqual([real.volumeUsd1d, real.createdAt, [...real.symbols.values()]], [named.volumeUsd1d, named.createdAt, ['USDG', 'syrupUSDG']]);
+  // all of it in the coin nobody knows is no money, and where no node says the price of the pool nothing is known of it
+  assert.deepEqual([withAmounts('42161', { address, numbers: named, rate: 0.945 }, new Map([[usdg, 0], [syrup, 900_000]]), priceOf, nameless)!.tvlUsd], [0]);
+  assert.equal(withAmounts('42161', { address, numbers: named }, held, priceOf, nameless), named);
+  // DexScreener says itself what lies where: its numbers stay as long as they are about right
+  const { gecko: _gecko, ...screener } = { ...named, knownUsd: 600_000 };
+  assert.equal(withAmounts('42161', { address, numbers: screener, rate: 0.945 }, held, priceOf, nameless), screener);
+  assert.equal(withAmounts('42161', { address, rate: 0.945 }, held, priceOf, nameless)?.knownUsd, 654_847, 'niemand nennt Zahlen');
 });
 
 test('the price of a pool of Uniswap V4 in its slot0: in whole tokens, of the second for one of the first', () => {

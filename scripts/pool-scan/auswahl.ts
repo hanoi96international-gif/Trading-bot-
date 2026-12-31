@@ -3,7 +3,7 @@
 import { currencyAt, isDoubtfulDollar } from '../../src/currencies.ts';
 import { famousName, fundAddresses, fundNamed, isDollarAt, isMoney, trustedToken } from '../../src/fund-tokens.ts';
 import type { DirectoryPool, Omission } from '../../src/pool-directory.ts';
-import { KNOWN_POOL_USD, LEAST_POOL_USD, MOST_CLAIMED, type PoolNumbers, fairlyPriced, isFair, pricedAs } from '../../src/pool-numbers.ts';
+import { KNOWN_POOL_USD, LEAST_POOL_USD, MOST_CLAIMED, type PoolNumbers, fairlyPriced, isFair, pricedAs, withHeld } from '../../src/pool-numbers.ts';
 import type { Refusal } from '../../src/pool-verify.ts';
 import { plainLine } from '../../src/readable.ts';
 import { MOST_POOL_USD } from '../../src/screener.ts';
@@ -239,6 +239,27 @@ export function countedNumbers(chainId: string, amounts: ReadonlyMap<string, num
     volumeUsd1d: 0,
     gecko: true,
   };
+}
+
+/** GeckoTerminal's numbers with the money the chain counted, and the names the tokens have there, where it was asked for them. */
+export const withCounted = (named: PoolNumbers, { symbols, tvlUsd, knownUsd, prices }: PoolNumbers): PoolNumbers => ({
+  ...named,
+  symbols: new Map([...symbols].map(([token, symbol]) => [token, symbol || (named.symbols.get(token) ?? '')])),
+  tvlUsd,
+  knownUsd,
+  prices,
+});
+
+/**
+ * The numbers of a pool with what the chain says lies in it (`held`, in whole tokens). DexScreener's stay where the two are
+ * about the same (withHeld). GeckoTerminal's money counts no more than that, and it does not say which of the two tokens
+ * it lies in: on 31.12.2026 654,847 USDG against a coin nobody lists passed for a pool without any known money, and with it
+ * every such pool where only GeckoTerminal names them (X Layer, Uniswap V4 on Arbitrum, Polygon and OP Mainnet).
+ */
+export function withAmounts(chainId: string, { address, numbers, rate }: { address: string; numbers?: PoolNumbers; rate?: number }, held: ReadonlyMap<string, number>, priceOf: (token: string) => number | undefined, symbolOf: (token: string) => string | undefined): PoolNumbers | undefined {
+  const counted = numbers && !numbers.gecko ? undefined : countedNumbers(chainId, held, priceOf, symbolOf, rate);
+  if (!numbers) return counted;
+  return counted ? withCounted(numbers, counted) : withHeld(chainId, numbers, held, address.length === 66, priceOf);
 }
 
 /** The price a pool of Uniswap V4 has in its `slot0`: so many of the second token for one of the first, in whole tokens. */

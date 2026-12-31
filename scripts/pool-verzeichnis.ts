@@ -35,7 +35,7 @@ import { finderList, providerOf as nodeOf, nodesOf, usdOf } from './finder-list.
 import { type Node, namesOf } from './herausgeber.ts';
 import { newOnSolana, newTokensOn, readSources } from './neue-token.ts';
 import { type PastNode, keyFromPast, pastNodesOf } from './pool-keys.ts';
-import { AGAINST_FUND, TURNS, Tally, amountsIn, countedNumbers, demandsOf, isBlank, isForsaken, isIdle, isTurnOf, largeEnough, lastNumbers, marketOf, parOf, rateIn, unfitBecause } from './pool-scan/auswahl.ts';
+import { AGAINST_FUND, TURNS, Tally, amountsIn, demandsOf, isBlank, isForsaken, isIdle, isTurnOf, largeEnough, lastNumbers, marketOf, parOf, rateIn, unfitBecause, withAmounts, withCounted } from './pool-scan/auswahl.ts';
 import { type Coin, type ScannedPool, coinsOn, depthsV4, knownWorth, marketPrices, scanPools, slotsOn } from './pool-scan/lesen.ts';
 import { type Reach, logNodeOf, poolsFromLogs } from './pool-logs.ts';
 import { type KeptAccount, SOLANA_DEXES, type SolanaReadAt, solanaDirectory, stayingOf } from './solana-verzeichnis.ts';
@@ -68,6 +68,8 @@ interface State {
   reach?: Record<string, Reach>;
   /** The pools those logs named: their tokens, and how often in a row and when last they held next to nothing. */
   logged?: Record<string, { tokens: [string, string]; small?: [number, number]; spacing?: number }>;
+  /** What the log of its creation said of a pool of Uniswap V4 against a coin nobody lists, which only GeckoTerminal names. */
+  keys?: Record<string, { tokens: [string, string]; spacing: number }>;
   /** The tokens of the issuers with a pool that some list of the app did not have: kept, as an older app may not have them. */
   tokens?: LearnedToken[];
   /** Who made a token, by "chain:address" (neue-token.ts). */
@@ -83,7 +85,7 @@ const read = <T>(file: string): T | undefined => {
   }
 };
 const before = read<State>('zustand.json');
-const state: State = { at: started, checked: lastVerdicts(before?.checked ?? {}, before?.dexes ?? {}), dexes: Object.fromEntries(CHAINS.map(({ id }) => [id, dexesOn(id)])), located: Object.fromEntries(Object.entries(before?.located ?? {}).filter(([, address]) => address)), days: before?.days ?? {}, solana: before?.solana, solanaRead: before?.solanaRead ?? {}, accounts: before?.accounts ?? {}, reach: before?.reach ?? {}, logged: before?.logged ?? {}, tokens: before?.tokens ?? [], makers: before?.makers ?? {}, turn: ((before?.turn ?? -1) + 1) % TURNS };
+const state: State = { at: started, checked: lastVerdicts(before?.checked ?? {}, before?.dexes ?? {}), dexes: Object.fromEntries(CHAINS.map(({ id }) => [id, dexesOn(id)])), located: Object.fromEntries(Object.entries(before?.located ?? {}).filter(([, address]) => address)), days: before?.days ?? {}, solana: before?.solana, solanaRead: before?.solanaRead ?? {}, accounts: before?.accounts ?? {}, reach: before?.reach ?? {}, logged: before?.logged ?? {}, keys: before?.keys ?? {}, tokens: before?.tokens ?? [], makers: before?.makers ?? {}, turn: ((before?.turn ?? -1) + 1) % TURNS };
 let earlier: PoolDirectory | undefined;
 try {
   earlier = readDirectory(read('pools.json'));
@@ -147,7 +149,7 @@ interface Found {
   numbers?: PoolNumbers;
   /** What the chain says lies in it, in whole tokens, by address. */
   held?: Map<string, number>;
-  /** … and its price there (Uniswap V4): so many of the second token for one of the first. */
+  /** … and its price there: so many of the second token for one of the first. */
   rate?: number;
   /** What of it lies in tokens the app knows, as the chain's own list counted it, in dollars. */
   countedUsd?: number;
@@ -547,22 +549,27 @@ const pars = await rates;
 const priced = (chainId: string, token: string) => scans.get(chainId)?.coins.get(token)?.usd ?? parOf(chainId, pars)(token);
 let market = marketOf(found.values(), priced);
 const priceOf = (chainId: string) => (token: string) => market.get(`${chainId}:${pricedAs(chainId, token)}`) ?? priced(chainId, token);
-/** What lies in a pool of Uniswap V4 its ticks say, all pools share one contract; `tokens` in the pool's order. Nothing is set where no node answered. */
+/** What lies in a pool of Uniswap V4 its ticks say, all pools share one contract, and what it trades at; `tokens` in the pool's order. Nothing is set where no node answered. */
 async function weighV4(chainId: string, open: readonly { entry: Found; spacing: number; tokens: readonly [string, string] }[]): Promise<void> {
   if (!open.length) return;
   // (the decimals of a token no pool of the lists holds: 3.85 billion $ of false gold went through unweighed)
   const bare = [...new Set(open.flatMap(({ tokens }) => tokens.filter((token) => digitsOf(chainId)(token) === undefined)))];
-  const [held, { named }] = await Promise.all([
+  const [held, slots, { named }] = await Promise.all([
     depthsV4(node(chainId), await managerOn(chainId), open.map(({ entry, spacing }) => ({ address: entry.address, spacing, sides: [true, true] as const }))).catch(() => new Map<string, [bigint, bigint]>()),
+    slotsOn(chainId, node(chainId), open.map(({ entry }) => entry.address)),
     bare.length ? namesOf(node(chainId) as unknown as Node, bare) : { named: [] },
   ]);
   const digits = new Map(named.map(({ address, decimals }) => [address, decimals]));
-  for (const { entry, tokens } of open) entry.held = amountsIn({ tokens: [...tokens], held: held.get(entry.address) }, (token) => digitsOf(chainId)(token) ?? digits.get(token));
+  const decimalsOf = (token: string) => digitsOf(chainId)(token) ?? digits.get(token);
+  for (const { entry, tokens } of open) {
+    entry.held = amountsIn({ tokens: [...tokens], held: held.get(entry.address) }, decimalsOf);
+    entry.rate ??= rateIn(slots.get(entry.address), [decimalsOf(tokens[0]), decimalsOf(tokens[1])]);
+  }
 }
 {
   const before = new Map(earlier?.pools.map((pool) => [`${pool.chainId}:${pool.address}`, pool]));
   // whoever names a pool of Uniswap V4: DexScreener goes on naming the money of one everybody left (withHeld)
-  let [weighed, unknown] = [0, 0];
+  let [weighed, unknown, fromLog] = [0, 0, 0];
   await Promise.all(
     CHAINS.map(async ({ id: chainId }) => {
       const v4 = verifier.v4On(chainId);
@@ -570,48 +577,68 @@ async function weighV4(chainId: string, open: readonly { entry: Found; spacing: 
       if (!v4 || !entries.length) return;
       const scanned = new Map(scans.get(chainId)?.pools.map((pool) => [pool.address, pool]));
       const open: Parameters<typeof weighV4>[1][number][] = [];
+      const keyless: typeof entries = [];
       await each(entries, 40, async ([key, entry]) => {
         const own = scanned.get(entry.address);
         const checked = state.checked[key]?.pool;
         const noted = state.logged![key];
         // which tokens it holds, and in which order, the chain says: a source may name WETH where the pool holds the coin itself
-        let known = own?.spacing ? { spacing: own.spacing, tokens: own.tokens } : checked?.tickSpacing ? { spacing: checked.tickSpacing, tokens: checked.tokens } : noted?.spacing ? { spacing: noted.spacing, tokens: noted.tokens } : undefined;
+        let known = own?.spacing ? { spacing: own.spacing, tokens: own.tokens } : checked?.tickSpacing ? { spacing: checked.tickSpacing, tokens: checked.tokens } : noted?.spacing ? { spacing: noted.spacing, tokens: noted.tokens } : state.keys![key];
         if (!known) {
           const made = await v4.poolKey(entry.address).catch(() => entry.tokens && guessV4Key(entry.address, entry.tokens));
           if (made) known = { spacing: made.tickSpacing, tokens: [lower(made.currency0), lower(made.currency1)] };
         }
-        if (!known) return void unknown++;
+        if (!known) {
+          // (in which of its tokens the money GeckoTerminal names lies, the ticks alone say)
+          if (entry.numbers?.gecko && wantedOf(entry)) keyless.push([key, entry]);
+          else unknown++;
+          return;
+        }
         entry.tokens = known.tokens;
         open.push({ entry, ...known });
+      });
+      await each(keyless, 8, async ([key, entry]) => {
+        const made = await keyFromLog(chainId, entry.address, entry.tokens).catch(() => undefined);
+        if (!made) return void unknown++;
+        const known = { spacing: made.tickSpacing, tokens: [lower(made.currency0), lower(made.currency1)] as [string, string] };
+        state.keys![key] = known;
+        entry.tokens = known.tokens;
+        open.push({ entry, ...known });
+        fromLog++;
       });
       await weighV4(chainId, open);
       weighed += open.length;
     }),
   );
-  say(`Uniswap V4: ${weighed} Pools nach ihren Ticks gezählt${unknown ? `, ${unknown} mit noch unbekanntem Tick-Abstand` : ''}`);
+  for (const key of Object.keys(state.keys!)) if (!found.has(key)) delete state.keys![key];
+  say(`Uniswap V4: ${weighed} Pools nach ihren Ticks gezählt${fromLog ? `, ${fromLog} mit einem Schlüssel aus den Logs` : ''}${unknown ? `, ${unknown} mit noch unbekanntem Tick-Abstand` : ''}`);
   let [money, corrected] = [0, 0];
   const mute: string[] = [];
   const purses = new Map<string, PoolPurse>();
   const purseOn = (chainId: string) =>
     purses.get(chainId) ?? purses.set(chainId, new PoolPurse(node(chainId), chainId, async (token) => priceOf(chainId)(token.toLowerCase()) ?? (await usdOf(chainId, token)))).get(chainId)!;
-  /** GeckoTerminal's numbers with the money the chain counted, and the names the tokens have there, where it was asked for them. */
-  const withCounted = (named: PoolNumbers, { symbols, tvlUsd, knownUsd, prices }: PoolNumbers): PoolNumbers => ({ ...named, symbols: new Map([...symbols].map(([token, symbol]) => [token, symbol || (named.symbols.get(token) ?? '')])), tvlUsd, knownUsd, prices });
+  // (a coin nobody names a price of costs what its pool says; those of Uniswap V4 have theirs from weighV4)
+  await Promise.all(
+    CHAINS.map(async ({ id }) => {
+      const open = [...found.values()].filter((entry) => entry.chainId === id && entry.address.length === 42 && entry.held && !entry.rate && entry.numbers?.gecko && !dropped(entry) && [...entry.held.keys()].some((token) => !priceOf(id)(token)));
+      const slots = await slotsOn(id, node(id), open.map(({ address }) => address));
+      for (const entry of open) entry.rate = rateIn(slots.get(entry.address), [...entry.held!.keys()].map(digitsOf(id)) as [number | undefined, number | undefined]);
+    }),
+  );
   const wanted: Found[] = [];
   const ofChain = new Map<string, Found[]>();
   for (const [key, entry] of found) {
     if (!entry.tokens || (dropped(entry) && !unsaid(entry))) continue;
     if (entry.held) {
-      // (GeckoTerminal's money counts no more than DexScreener's, and it does not say which of the two tokens holds it)
-      const counted = entry.numbers && !entry.numbers.gecko ? undefined : countedNumbers(entry.chainId, entry.held, priceOf(entry.chainId), symbolOf(entry.chainId), entry.rate);
-      if (entry.numbers) {
-        const real = counted ? withCounted(entry.numbers, counted) : withHeld(entry.chainId, entry.numbers, entry.held, entry.address.length === 66, priceOf(entry.chainId));
-        if (real !== entry.numbers) corrected++;
-        entry.numbers = real;
+      const named = entry.numbers;
+      const real = withAmounts(entry.chainId, entry, entry.held, priceOf(entry.chainId), symbolOf(entry.chainId));
+      if (real) entry.numbers = real;
+      if (named) {
+        if (real !== named) corrected++;
         continue;
       }
-      if (counted) {
-        entry.numbers = counted;
-        if (quiet(entry, counted)) continue;
+      if (real) {
+        if (quiet(entry, real)) continue;
         money++;
         wanted.push(entry);
         continue;
@@ -719,6 +746,13 @@ async function weighV4(chainId: string, open: readonly { entry: Found; spacing: 
       entry.numbers = entry.numbers ? { ...entry.numbers, volumeUsd1d: numbers.volumeUsd1d, ...(numbers.createdAt ? { createdAt: numbers.createdAt } : {}) } : numbers;
     }
   });
+  // no node said in which of its two tokens the money lies that GeckoTerminal names: what the last run counted stays
+  for (const [key, entry] of found) {
+    const [last, now] = [before.get(key), entry.numbers];
+    if (!last || !now?.gecko || now.knownUsd || !now.tvlUsd || entry.bare || !wantedOf(entry) || dropped(entry)) continue;
+    [entry.numbers, entry.stayed] = [lastNumbers(last), true];
+    stayed++;
+  }
   say(`GeckoTerminal: ${wanted.length} Pools, ${asked} Abfragen, ${silent} ohne Antwort, ${named} Pools dort bekannt, ${wanted.filter(({ numbers }) => numbers?.volumeUsd1d).length} davon gehandelt${unasked ? `, ${unasked} nicht mehr gefragt` : ''}; ${counted} Pools von Uniswap V4 einzeln nach ihren Ticks gezählt${keyless ? `, ${keyless} mit unbekanntem Tick-Abstand` : ''}${stayed ? `, ${stayed} mit den Zahlen vom letzten Mal` : ''}`);
 }
 for (const key of fromLogs) {
