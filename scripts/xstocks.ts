@@ -4,7 +4,7 @@
 // can call them, so a token whose address comes out right can only be theirs, and a name alone never gets one in:
 // DexScreener has dozens of "Tesla xStock" nobody at Backed has ever seen. For scripts/pool-verzeichnis.ts.
 import { keccak_256 } from '@noble/hashes/sha3';
-import { AbiCoder, type AbstractProvider, getBytes, getCreate2Address, hexlify, solidityPackedKeccak256, toUtf8String } from 'ethers';
+import { AbiCoder, type AbstractProvider, getBytes, getCreate2Address, solidityPackedKeccak256, toUtf8String } from 'ethers';
 import { MULTICALL3, aggregate3Data, decodeAggregate3 } from '../src/multicall.ts';
 
 const coder = AbiCoder.defaultAbiCoder();
@@ -13,7 +13,7 @@ const PLAIN = {
   factory: '0x9768d3956a850913fb74594ebf40dff9b5b576f3',
   admin: '0x696c685a02a1fc6e2aacbe26cd6695f4f4a6a085',
   /** The logic contracts so far; the one of today is read from the factory. */
-  logics: ['0x767c5ce691107e14a17c522fde50f31b3923edeb', '0xd865ce1b07540b5ede20e8298f48da69770fe22e', '0x65c40d624af3b18c109fbf87b7deff34cdc5f19b'],
+  logics: ['0x767c5ce691107e14a17c522fde50f31b3923edeb', '0xd865ce1b07540b5ede20e8298f48da69770fe22e', '0x65c40d624af3b18c109fbf87b7deff34cdc5f19b', '0x5027afed284620ff196a6fed1a608a5258900df9'],
   /** Where its code holds that of the proxy (in hex digits after 0x). */
   codeAt: 5674,
 };
@@ -30,16 +30,18 @@ const PERIODS = [DAY, 7 * DAY];
 const FIRST_DAY = Date.UTC(2025, 3, 1) / 1000;
 
 /** The hash of the proxy's code with what follows it. The code is the same each time, so it is hashed only once. */
-const codeHasher = (code: string): ((rest: string) => string) => {
+const codeHasher = (code: string): ((rest: Uint8Array) => Uint8Array) => {
   const begun = keccak_256.create().update(getBytes(`0x${code}`));
-  return (rest) => hexlify(begun.clone().update(getBytes(rest)).digest());
+  return (rest) => begun.clone().update(rest).digest();
 };
 const packed = (...texts: string[]): string => solidityPackedKeccak256(texts.map(() => 'string'), texts);
-const at = (factory: string, salt: string, codeHash: string): string => getCreate2Address(factory, salt, codeHash).toLowerCase();
+const at = (factory: string, salt: string, codeHash: Uint8Array): string => getCreate2Address(factory, salt, codeHash).toLowerCase();
+/** In what a plain token is made with, the day stands behind so many bytes. */
+const DAY_AT = 228;
 
 export class XstockMakers {
-  readonly #plain: (rest: string) => string;
-  readonly #older: (rest: string) => string;
+  readonly #plain: (rest: Uint8Array) => Uint8Array;
+  readonly #older: (rest: Uint8Array) => Uint8Array;
   readonly #logics: readonly string[];
   /** What was found out already: a token has the same address on every chain. */
   readonly #days = new Map<string, number | undefined>();
@@ -59,10 +61,10 @@ export class XstockMakers {
     const today = `0x${logic.slice(26).toLowerCase()}`;
     return new XstockMakers(cut(plain, PLAIN.codeAt), cut(older, OLDER.codeAt), [...new Set([...PLAIN.logics, today])]);
   }
-  /** Where the plain token of that name lies if it was made on that day. */
-  plain(name: string, symbol: string, logic: string, day: number, period = DAY): string {
-    const data = `0x7544e6b3${coder.encode(['string', 'string', 'uint256', 'uint256', 'uint256'], [name, symbol, period, day, 0]).slice(2)}`;
-    return at(PLAIN.factory, packed(name, symbol), this.#plain(coder.encode(['address', 'address', 'bytes'], [logic, PLAIN.admin, data])));
+  /** What a plain token of that name is made with, the day left open. */
+  #making(name: string, symbol: string, logic: string, period: number): Uint8Array {
+    const data = `0x7544e6b3${coder.encode(['string', 'string', 'uint256', 'uint256', 'uint256'], [name, symbol, period, 0, 0]).slice(2)}`;
+    return getBytes(coder.encode(['address', 'address', 'bytes'], [logic, PLAIN.admin, data]));
   }
   /** The day the token was made, if Backed made it. */
   made(address: string, name: string, symbol: string, now = Date.now() / 1000): number | undefined {
@@ -73,14 +75,32 @@ export class XstockMakers {
   #search(address: string, name: string, symbol: string, now: number): number | undefined {
     const found = new Set([...this.#days.values()].filter((day) => day !== undefined));
     const days = [...found, ...Array.from({ length: Math.max(0, Math.ceil((now - FIRST_DAY) / DAY)) }, (_, at) => FIRST_DAY + at * DAY).filter((day) => !found.has(day))];
-    for (const period of PERIODS) for (const logic of this.#logics) for (const day of days) if (this.plain(name, symbol, logic, day, period) === address) return day;
+    // (thousands of days, logics and periods: written out, only the day changes from one try to the next)
+    const wanted = getBytes(address);
+    const making = new Uint8Array(85);
+    making[0] = 0xff;
+    making.set(getBytes(PLAIN.factory), 1);
+    making.set(getBytes(packed(name, symbol)), 21);
+    for (const period of PERIODS) {
+      for (const logic of this.#logics) {
+        const rest = this.#making(name, symbol, logic, period);
+        const word = new DataView(rest.buffer, rest.byteOffset + DAY_AT, 32);
+        for (const day of days) {
+          if (day > now) continue;
+          word.setUint32(28, day);
+          making.set(this.#plain(rest), 53);
+          const made = keccak_256(making);
+          if (wanted.every((byte, index) => byte === made[index + 12])) return day;
+        }
+      }
+    }
     return undefined;
   }
   /** Whether this is the wrapped form of the xStock inside (which has to be genuine itself). */
   wraps(address: string, name: string, symbol: string, inside: string): boolean {
-    if (at(WRAPPED.factory, solidityPackedKeccak256(['string', 'string', 'address'], [name, symbol, inside]), WRAPPED.codeHash) === address.toLowerCase()) return true;
+    if (at(WRAPPED.factory, solidityPackedKeccak256(['string', 'string', 'address'], [name, symbol, inside]), getBytes(WRAPPED.codeHash)) === address.toLowerCase()) return true;
     const data = `0x077f224a${coder.encode(['string', 'string', 'address'], [name, symbol, inside]).slice(2)}`;
-    return at(OLDER.factory, packed(name, symbol), this.#older(coder.encode(['address', 'address', 'bytes'], [OLDER.logic, OLDER.admin, data]))) === address.toLowerCase();
+    return at(OLDER.factory, packed(name, symbol), this.#older(getBytes(coder.encode(['address', 'address', 'bytes'], [OLDER.logic, OLDER.admin, data])))) === address.toLowerCase();
   }
 }
 
@@ -96,7 +116,7 @@ const text = (hex: string): string => {
 };
 
 /** Those of the tokens Backed made; a wrapped one with the xStock inside. */
-export async function genuineXstocks(node: AbstractProvider, makers: XstockMakers, tokens: readonly NamedToken[]): Promise<(NamedToken & { inside?: NamedToken })[]> {
+export async function genuineXstocks(node: Pick<AbstractProvider, 'call'>, makers: XstockMakers, tokens: readonly NamedToken[]): Promise<(NamedToken & { inside?: NamedToken })[]> {
   const out: (NamedToken & { inside?: NamedToken })[] = [];
   const genuine = ({ address, name, symbol }: NamedToken): boolean => makers.made(address, name, symbol) !== undefined;
   const wrapped = tokens.filter(({ name, symbol }) => /^wrapped /i.test(name) && symbol.startsWith('w'));
