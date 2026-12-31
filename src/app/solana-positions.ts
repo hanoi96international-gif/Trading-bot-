@@ -8,7 +8,7 @@ import { MAX_FEE, MAX_TRANSFER_FEE_BPS, SOLANA_LP_SHARE, type SolanaPoolRef } fr
 import type { SolanaDirectoryPool } from '../pool-directory.ts';
 import type { Refusal } from '../pool-verify.ts';
 import { shownSign } from '../currency.ts';
-import { dollars, isOffMarket, marketGap, offMarketText } from '../pool-health.ts';
+import { dollars, marketGap, priceDoubt } from '../pool-health.ts';
 import type { ClmmDex, ClmmPool, ClmmPosition, TickGrowth } from '../solana/clmm.ts';
 import {
   BIN_ARRAY_BYTES,
@@ -150,7 +150,7 @@ import { type KnownPair, type Stats, knownPair } from '../state.ts';
 import { signed } from '../signed.ts';
 import { SolanaCandles, type SolanaRange, type SolanaRangeTable, solanaRangeTable } from './solana-market.ts';
 import type { SolanaTrader } from './solana-swap.ts';
-import { money } from './dom.ts';
+import { money, shortAddress } from './dom.ts';
 import { asShown } from './page-memory.ts';
 import { type SolanaTokenInfo, type SolanaTokens, type SolanaWallet, formatSol, simulationText } from './solana-wallet.ts';
 import { type ChainMark, marked, searchDue } from './wallet-look.ts';
@@ -2807,13 +2807,13 @@ export class SolanaPositions {
     if (hint.tvlUsd && heldUsd !== undefined && heldUsd * DEPTH_TVL_FACTOR < hint.tvlUsd) {
       throw new SolanaPositionError(`Im Pool liegen nur noch ${dollars(heldUsd)} statt ${dollars(hint.tvlUsd)}.`);
     }
-    const gap = await this.marketGap(dex, address).catch(() => undefined);
-    if (isOffMarket(gap, hint.feeRate)) throw new SolanaPositionError(`${offMarketText(gap!)}.`);
+    const doubt = await this.priceDoubt(dex, address, hint.feeRate);
+    if (doubt) throw new SolanaPositionError(`${doubt.text}.`);
     return address;
   }
 
-  /** How far a pool's price is from Jupiter's prices of its tokens (0.05: A is 5 % dearer there); undefined without them. */
-  async marketGap(dex: SolanaDex, address: string): Promise<number | undefined> {
+  /** What speaks against a pool's price, held against Jupiter's prices of its tokens (src/pool-health.ts). */
+  async priceDoubt(dex: SolanaDex, address: string, feeRate?: number): Promise<{ text: string; warning: string } | undefined> {
     const { rpc, tokens } = this.reader();
     const pool = await this.readPool(rpc, dex, address);
     const mints = await this.mintInfos(rpc, [pool.mintA, pool.mintB]);
@@ -2821,7 +2821,8 @@ export class SolanaPositions {
     const decimalsA = mints.get(pool.mintA)!.decimals;
     const decimalsB = mints.get(pool.mintB)!.decimals;
     const price = pool.dex === 'meteora' ? binPrice(pool.pair.activeId, pool.pair.binStep) * 10 ** (decimalsA - decimalsB) : priceOfSqrt(pool.sqrtPrice, decimalsA, decimalsB);
-    return marketGap(price, usd.get(pool.mintA), usd.get(pool.mintB));
+    const usds = [pool.mintA, pool.mintB].map((mint) => [tokens?.known(mint)?.symbol || shortAddress(mint), usd.get(mint)] as const);
+    return priceDoubt(marketGap(price, usds[0]![1], usds[1]![1]), feeRate, usds);
   }
 
   /** Orca's or Raydium's pool of the pair with the fee and about the TVL of the finder's (or less: emptied since). */

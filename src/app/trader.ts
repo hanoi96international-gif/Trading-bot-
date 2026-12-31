@@ -25,6 +25,7 @@ import {
   depositMinimums,
   estimateSwap,
   minimumAmounts,
+  atScaleEnd,
   gridRangeNote,
   rangeFromPercent,
   refineSwap,
@@ -72,7 +73,7 @@ import { NoConnectionError } from '../no-connection.ts';
 import { FEE_TIER_DEXES } from '../pool-check.ts';
 import { BESIDE_WORDS, v4Held } from '../pool-factories.ts';
 import { guessV4Key } from '../pool-verify.ts';
-import { isOffMarket, marketGap, offMarketWarning } from '../pool-health.ts';
+import { SOLD_OUT, marketGap, priceDoubt } from '../pool-health.ts';
 import { reasonOf } from '../readable.ts';
 import { OWN_DEXES_CHAINS } from '../screener.ts';
 import { type AggregatorId, type AggregatorRoute, type SwapAggregator, sourceName } from './aggregator.ts';
@@ -431,7 +432,13 @@ export interface CreatePlan {
   rangePercent: number;
   lines: string[];
   warnings: string[];
+  /** Why the pool's price is off the market's or cannot be told (also a warning): a bot waits then. */
+  priceDoubt?: string;
 }
+
+/** What speaks against the price of a pool that was just read (priceDoubt, src/pool-health.ts). */
+export const poolDoubt = ({ price, usd0, usd1, hook, fee, token0, token1 }: PoolInfo): { text: string; warning: string } | undefined =>
+  priceDoubt(marketGap(price, usd0, usd1), hook?.totalPips ?? fee, [[token0.symbol, usd0], [token1.symbol, usd1]]);
 
 export interface CreateResult {
   tokenId: string;
@@ -1580,6 +1587,7 @@ export class Trader {
     if (target.tokens.length !== 2) throw new TradeError('Die Token-Adressen des Pools sind nicht bekannt.');
     const provider = this.wallet.provider(chainId);
     const found = await this.locate(target, contracts.positionManager);
+    if (atScaleEnd(found.sqrtPriceX96)) throw new TradeError(SOLD_OUT);
     const { address0, address1 } = found;
     const [token0, token1] = await Promise.all([this.tokenRef(chainId, address0), this.tokenRef(chainId, address1)]);
     const [raw0, raw1, native, weth, { maxFee }] = await Promise.all([
@@ -2047,8 +2055,8 @@ export class Trader {
     const positionReward = dexContractsOn(fresh.dex, chainId, this.contracts).rewardToken ? dexInfo(fresh.dex).positionRewards : undefined;
     lines.push(stakeLine(fresh, stake, positionReward));
     lines.push(`Gas: ${mostText(gas * maxFee, gasSymbol, true)}`);
-    const gap = marketGap(fresh.price, fresh.usd0, fresh.usd1);
-    if (isOffMarket(gap, fresh.hook?.totalPips ?? fresh.fee)) warnings.push(offMarketWarning(gap!));
+    const doubt = poolDoubt(fresh);
+    if (doubt) warnings.push(doubt.warning);
     if (request.rangePercent < 1) warnings.push('Sehr enge Range: der Preis verlässt sie oft, jeder Rebalance kostet Gas und Tauschgebühren.');
     if (impact >= 1) {
       warnings.push(`Wenig Liquidität: Der Tausch ins Verhältnis bewegt den Preis im Pool ${impactText(impact)}; das kostet entsprechend.`);
@@ -2068,6 +2076,7 @@ export class Trader {
       rangePercent: request.rangePercent,
       lines,
       warnings,
+      ...(doubt ? { priceDoubt: doubt.text } : {}),
     };
   }
 

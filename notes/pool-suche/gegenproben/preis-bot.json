@@ -1,0 +1,22 @@
+[
+ [
+  "Ein Pool, der nicht antwortet, ist ein Ziel",
+  "if (!depth) return 'Der Pool antwortet gerade nicht';",
+  "if (!depth) return undefined;"
+ ],
+ [
+  "Ohne Marktkurs zieht er um",
+  "return priceDoubt(look.gap, target.fee, [[pair, undefined]])?.text;",
+  "return look.gap === undefined ? undefined : priceDoubt(look.gap, target.fee, [[pair, undefined]])?.text;"
+ ],
+ [
+  "Neben dem Markt zahlt er trotzdem ein",
+  "        if (plan.priceDoubt) {\n",
+  "        if (false) {\n"
+ ],
+ [
+  "Er sieht nach jedem Durchlauf wieder nach",
+  "          state.retryAt = Date.now() + MOVE_WAIT_MS;\n",
+  ""
+ ]
+]

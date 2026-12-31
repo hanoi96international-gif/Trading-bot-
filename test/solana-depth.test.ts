@@ -337,21 +337,24 @@ test("the price of a Solana pool against Jupiter's: the pool switcher stays out 
   const solPerSpyx = Math.pow(1 + 20 / 10_000, pair.activeId) * 10 ** (8 - 9);
   const card = { feeRate: 2_000, tvlUsd: 140_000, binStep: 20 };
   const at = (factor: number) => positionsWith({ storage: withPresets(), tokens: fakeTokens({ [WSOL_MINT]: 130, [SPYX]: 130 * solPerSpyx * factor }), status: 400 }).positions;
-  assert.ok(Math.abs((await at(1).marketGap('meteora', SPYX_SOL))!) < 0.02);
+  assert.equal(await at(1).priceDoubt('meteora', SPYX_SOL), undefined);
   assert.equal(await at(1).findPool('meteora', SPYX, WSOL_MINT, card), SPYX_SOL);
-  assert.ok(Math.abs((await at(0.8).marketGap('meteora', SPYX_SOL))! - 0.25) < 0.03);
+  assert.match((await at(0.8).priceDoubt('meteora', SPYX_SOL))!.warning, /^Der Preis im Pool liegt etwa 2\d % über dem Marktpreis\. Was du hier einzahlst, /);
   await assert.rejects(() => at(0.8).findPool('meteora', SPYX, WSOL_MINT, card), /Der Preis im Pool liegt etwa 2\d % über dem Marktpreis\./);
-  // no price of a token: nothing to compare with, no reason to stay out
+  // no price of a token: nobody can say whether the pool's is right, so the position stays where it is
   const { positions } = positionsWith({ storage: withPresets(), tokens: fakeTokens({ [WSOL_MINT]: 130 }), status: 400 });
-  assert.equal(await positions.marketGap('meteora', SPYX_SOL), undefined);
-  assert.equal(await positions.findPool('meteora', SPYX, WSOL_MINT, card), SPYX_SOL);
+  assert.match((await positions.priceDoubt('meteora', SPYX_SOL))!.text, /^Den Marktkurs von \S+ kennt die App gerade nicht: Ob der Preis im Pool stimmt, kann sie nicht prüfen$/);
+  await assert.rejects(() => positions.findPool('meteora', SPYX, WSOL_MINT, card), /Den Marktkurs von \S+ kennt die App gerade nicht: .* nicht prüfen\./);
   // Raydium's by its square root price: SOL at the pool's own price fits, at half of it it does not
   const r = fixture.raydium;
   const solUsd = ((await positionsWith({ storage: withPresets(), api: () => ({ data: { data: [{ programId: 'CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK', id: r.pool, mintA: { address: r.mintA }, mintB: { address: r.mintB }, feeRate: r.feeRate / 1e6, tvl: r.tvlUsd }] } }) }).positions.poolDepth('raydium', WSOL_MINT, USDC_MINT, { feeRate: r.feeRate, tvlUsd: r.tvlUsd })) as PoolDepth);
   const price = (Number(solUsd.sqrtPriceX96) / 2 ** 96) ** 2 * 1e3;
-  const ray = (usd: number) => positionsWith({ tokens: fakeTokens({ [WSOL_MINT]: usd }) }).positions.marketGap('raydium', r.pool);
-  assert.ok(Math.abs((await ray(price))!) < 1e-6);
-  assert.ok(Math.abs((await ray(price / 2))! - 1) < 1e-6);
+  const ray = (usd: number, feeRate?: number) => positionsWith({ tokens: fakeTokens({ [WSOL_MINT]: usd }) }).positions.priceDoubt('raydium', r.pool, feeRate);
+  assert.equal(await ray(price), undefined);
+  assert.equal((await ray(price / 2))!.text, 'Der Preis im Pool liegt etwa 100 % über dem Marktpreis');
+  // 2.5 % off: too much for a cheap pool, nothing to earn from in one that takes 1 %
+  assert.equal((await ray(price / 1.025))!.text, 'Der Preis im Pool liegt etwa 2,5 % über dem Marktpreis');
+  assert.equal(await ray(price / 1.025, 10_000), undefined);
 });
 
 test('the pools of a token: a DEX that does not answer is named, its pools are not said to be none', async () => {
@@ -374,6 +377,8 @@ test('a pool whose tokens Orca has not rated is one like the others: its warning
   const { positions } = positionsWith({ api: (url) => (url.startsWith('https://api.orca.so/') ? { data: list } : undefined) });
   assert.deepEqual(parseOrcaPools({ data: list }).map((pool) => pool.unrated), [undefined, true]);
   assert.deepEqual((await positions.poolsForPair(a, b, 'orca')).map(({ address, unrated }) => [address, unrated]), [[SPYX, undefined], [SPYX_SOL, true]]);
+  // (the account at this address is Meteora's: what its price is has a test of its own)
+  positions.priceDoubt = async () => undefined;
   assert.equal(await positions.findPool('orca', a, b, { tvlUsd: 20_000 }), SPYX_SOL);
   assert.deepEqual((await positions.poolsFor(a)).pools.map((pool) => pool.address), [SPYX, SPYX_SOL]);
 });

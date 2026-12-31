@@ -77,3 +77,22 @@ export function emptiedWarning(heldUsd: number | undefined, countedUsd: number |
 export function offMarketWarning(gap: number): string {
   return `${offMarketText(gap)}. Was du hier einzahlst, tauschen andere zu diesem Preis heraus, und du verlierst die Differenz. Besser einen anderen Pool nehmen.`;
 }
+
+/** A pool at the end of the scale (atScaleEnd, src/math.ts): no range there has a price in it. */
+export const SOLD_OUT = 'Dieser Pool ist leer gekauft: Einen der beiden Token hat jemand ganz herausgetauscht, einen Kurs hat er nicht mehr. Dort legt die App keine Position an.';
+
+/** `names`: the tokens without a price of the market, or the pair. */
+export function unpricedText(names: readonly string[]): string {
+  return `${names.length > 1 ? 'Die Marktkurse' : 'Den Marktkurs'} von ${names.join(' und ')} kennt die App gerade nicht: Ob der Preis im Pool stimmt, kann sie nicht prüfen`;
+}
+
+/**
+ * What speaks against the price of a pool before money goes in: it is off the market's, or a token has no price there (a
+ * gap nobody can tell must not pass for none). `text` for a bot, which waits; `warning` for a person.
+ */
+export function priceDoubt(gap: number | undefined, feePips: number | undefined, tokens: readonly (readonly [symbol: string, usd: number | undefined])[]): { text: string; warning: string } | undefined {
+  if (gap !== undefined) return isOffMarket(gap, feePips) ? { text: offMarketText(gap), warning: offMarketWarning(gap) } : undefined;
+  const without = tokens.filter(([, usd]) => !(usd !== undefined && usd > 0));
+  const text = unpricedText((without.length ? without : tokens).map(([symbol]) => symbol));
+  return { text, warning: `${text}. Vergleich ihn vorher mit dem Kurs auf einer anderen Seite.` };
+}

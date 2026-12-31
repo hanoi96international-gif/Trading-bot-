@@ -223,7 +223,7 @@ import { type DexId, FEE_POOL_KEY, dexInfo, hasFeePools, isDexId, keyedByTickSpa
 import { positionLabel } from '../fables.ts';
 import { type FinderPool, MAX_TRANSFER_FEE_BPS, betterSolanaPool, comparableApy as comparableApyOf, findPool, findSolanaPool, meteoraBinStep, poolVenue, solanaPoolName } from '../pools.ts';
 import { type LiveTrading, checkedPool } from '../pool-check.ts';
-import { emptiedText, isOffMarket, offMarketText, poolLook } from '../pool-health.ts';
+import { emptiedText, poolLook, priceDoubt } from '../pool-health.ts';
 import type { PositionView } from '../rebalancer.ts';
 import { CROSS_BRIDGE_SHARE, SWITCH_GAS, SWITCH_HOLD_MS, SWITCH_MIN_TVL_USD, chooseSwitch, moveAmounts, moveTokenPairs, switchEconomics, switchHeld } from '../pool-switch.ts';
 import { type FinderVault, vaultSteadyApy } from '../vaults.ts';
@@ -398,6 +398,8 @@ const SUCCESSOR_WAIT_MS = 10 * 60_000;
 const SWITCH_FINDER_MAX_AGE_MS = 60 * 60_000;
 /** While its exit runs, a move looks again this soon. */
 const MOVE_LOOK_MS = 15_000;
+/** So long the new position of a move waits before the next look, while its pool's price is off the market's or cannot be told. */
+const MOVE_WAIT_MS = 2 * 60_000;
 /** Gas of one token's way with Relay (approval and deposit). */
 const BRIDGE_TX_GAS = 400_000n;
 /** A token on its way with Relay this long is told about (the bot keeps waiting). */
@@ -2431,7 +2433,7 @@ export class BotRunner {
       name: toName,
       apr: candidate.betterApr,
     };
-    const poor = await this.poorTarget(target, better, candidate.currentApr + bot.minAdvantage);
+    const poor = await this.poorTarget(target, better, candidate.currentApr + bot.minAdvantage, bot.pair);
     if (poor) {
       state.note = `${compare}. Dorthin zieht er nicht um: ${poor}.`;
       if (ctx.confirmed) throw new BotSkip(state.note);
@@ -2618,14 +2620,14 @@ export class BotRunner {
 
   /**
    * Why a pool is no place to move to although its source counts more there: most of its money is gone, with its money
-   * and trading of now it earns less than `minApr`, or its price is off the market. Asked right before the move; no
-   * answer is no reason (the source's numbers then stand).
+   * and trading of now it earns less than `minApr`, or its price is off the market or cannot be held against it. Asked
+   * right before the move; a pool nobody can read now is no place for money either (the position goes on where it is).
    */
-  private async poorTarget(target: MoveTarget, pool: FinderPool, minApr: number): Promise<string | undefined> {
+  private async poorTarget(target: MoveTarget, pool: FinderPool, minApr: number, pair: string): Promise<string | undefined> {
     const depth = await this.hooks.trader
       .poolDepth({ chainId: target.chainId, dex: target.dex as DexId, tokens: target.tokens, fee: target.fee, tickSpacing: target.tickSpacing, feePool: target.feePool, address: target.address })
       .catch(() => undefined);
-    if (!depth) return undefined;
+    if (!depth) return 'Der Pool antwortet gerade nicht';
     // what a hook takes of swaps has to be seen before money goes in: never moved to by itself
     if (depth.hook && depth.hook.hookPips > 0) return `Der Hook des Pools nimmt ${pipsText(depth.hook.hookPips)} von jedem Tausch, dorthin zieht der Bot nicht von selbst`;
     const look = poolLook(depth);
@@ -2637,7 +2639,7 @@ export class BotRunner {
       const apr = comparableApyOf(pool) * Math.min(1, now.apy / pool.apy);
       if (apr < minApr) return `Nachgeprüft bringt er nur etwa ${percentText(apr)}`;
     }
-    return isOffMarket(look.gap, target.fee) ? offMarketText(look.gap!) : undefined;
+    return priceDoubt(look.gap, target.fee, [[pair, undefined]])?.text;
   }
 
   /** A read of a Solana position: gone or unreadable for good is a failure, no answer of a node is tried again. */
@@ -3045,6 +3047,11 @@ export class BotRunner {
           stake: move.stake,
           ...(typeof move.settings.slippagePercent === 'number' ? { slippagePercent: move.settings.slippagePercent } : {}),
         });
+        // the look at the pool before the exit may be minutes old (over a bridge, or after a restart, hours)
+        if (plan.priceDoubt) {
+          state.retryAt = Date.now() + MOVE_WAIT_MS;
+          throw new BotSkip(`Umzug ${move.title}: Die neue Position wartet, ihre Token liegen im Wallet. ${plan.priceDoubt}.`);
+        }
         let result: Awaited<ReturnType<Trader['create']>>;
         try {
           result = await trader.create(plan, progress, keepTx(signed));

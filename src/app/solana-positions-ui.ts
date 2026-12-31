@@ -2,7 +2,7 @@
 // buttons; adding by address or by searching the wallet) and the dialogs to open a position in a pool of Orca or
 // Raydium (from the ETF tab: "Pools auf Solana").
 import type { FinderPool, SolanaPoolRef } from '../pools.ts';
-import { emptiedWarning, isOffMarket, offMarketWarning } from '../pool-health.ts';
+import { emptiedWarning } from '../pool-health.ts';
 import { formatUnits } from 'ethers';
 import { NATIVE_SOL, WSOL_MINT } from '../solana/programs.ts';
 import { knownPair } from '../state.ts';
@@ -1488,22 +1488,22 @@ export class SolanaPositionsView {
 
     const auto = h('input', { type: 'checkbox', 'aria-label': 'Automatisch rebalancen' });
     // the money goes in right after "Anlegen" (no second look as on the EVM chains): the pool's price is compared with
-    // the market's first, and one that is off needs a second tap
+    // the market's first, and one that is off, or that nobody can compare, needs a second tap
     const emptied = emptiedWarning(heldUsd(pool), card?.countedUsd);
     const health = h('div', { class: 'pool-health' }, emptied ? h('p', { class: 'small warning' }, `⚠ ${emptied}`) : null);
     const taken = h('div', { class: 'hook-fee-place' });
     let checking = true;
-    let offMarket: string | undefined;
+    let doubtful = false;
     let warned = false;
     void positions
-      .marketGap(pool.dex, pool.address)
-      .catch(() => undefined)
-      .then((gap) => {
+      .priceDoubt(pool.dex, pool.address, pool.feeRate)
+      .catch(() => ({ warning: 'Der Preis im Pool ließ sich gerade nicht mit dem Markt vergleichen. Vergleich ihn vorher mit dem Kurs auf einer anderen Seite.' }))
+      .then((doubt) => {
         checking = false;
         if (message.textContent === PRICE_CHECK) message.textContent = '';
-        if (!isOffMarket(gap, pool.feeRate)) return;
-        offMarket = offMarketWarning(gap!);
-        health.appendChild(h('p', { class: 'small warning' }, `⚠ ${offMarket}`));
+        if (!doubt) return;
+        doubtful = true;
+        health.appendChild(h('p', { class: 'small warning' }, `⚠ ${doubt.warning}`));
       });
     void positions
       .askUnchecked([pool.mintA, pool.mintB])
@@ -1560,9 +1560,9 @@ export class SolanaPositionsView {
           message.textContent = PRICE_CHECK;
           return false;
         }
-        if (offMarket && !warned) {
+        if (doubtful && !warned) {
           warned = true;
-          message.textContent = 'Der Preis dieses Pools liegt neben dem Markt (siehe oben). Willst du trotzdem anlegen, tippe noch einmal auf „Anlegen“.';
+          message.textContent = 'Mit dem Preis dieses Pools stimmt etwas nicht, oder er ließ sich nicht prüfen (siehe oben). Willst du trotzdem anlegen, tippe noch einmal auf „Anlegen“.';
           return false;
         }
         this.trade('Solana-Position anlegen', async (progress) => {

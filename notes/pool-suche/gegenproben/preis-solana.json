@@ -1,0 +1,17 @@
+[
+ [
+  "Ein Pool neben dem Markt ist ein Ziel",
+  "    if (doubt) throw new SolanaPositionError(`${doubt.text}.`);\n",
+  ""
+ ],
+ [
+  "Die Gebühr zählt nicht",
+  "priceDoubt(marketGap(price, usds[0]![1], usds[1]![1]), feeRate, usds)",
+  "priceDoubt(marketGap(price, usds[0]![1], usds[1]![1]), undefined, usds)"
+ ],
+ [
+  "Ohne Marktkurs ist der Preis gut",
+  "return priceDoubt(marketGap(price, usds[0]![1], usds[1]![1]), feeRate, usds);",
+  "const gap = marketGap(price, usds[0]![1], usds[1]![1]);\n    return gap === undefined ? undefined : priceDoubt(gap, feeRate, usds);"
+ ]
+]

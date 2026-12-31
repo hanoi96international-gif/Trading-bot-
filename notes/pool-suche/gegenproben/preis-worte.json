@@ -1,0 +1,27 @@
+[
+ [
+  "Ein Preis neben dem Markt gilt als guter",
+  "isOffMarket(gap, feePips) ? { text: offMarketText(gap), warning: offMarketWarning(gap) } : undefined;",
+  "undefined;"
+ ],
+ [
+  "Die Gebühr zählt nicht",
+  "return isOffMarket(gap, feePips) ? {",
+  "return isOffMarket(gap) ? {"
+ ],
+ [
+  "Ein Kurs von null gilt als Kurs",
+  "!(usd !== undefined && usd > 0)",
+  "usd === undefined"
+ ],
+ [
+  "Ohne Kurs wird niemand genannt",
+  "(without.length ? without : tokens)",
+  "without"
+ ],
+ [
+  "Es werden immer beide Token genannt",
+  "(without.length ? without : tokens)",
+  "tokens"
+ ]
+]

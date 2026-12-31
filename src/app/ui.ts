@@ -132,7 +132,7 @@ import { later, stages } from './stages.ts';
 import { showOut } from './swap-boxes.ts';
 import { type Engine, type EngineStatus, type FoundPosition, type LogBuffer, type LogEntry, type PositionPayout, type SlotStatus, isGone } from './engine.ts';
 import { ZAP_MAX_LOSS_PERCENT, ZapQueue } from './zap.ts';
-import { countedBefore, dollars, emptiedWarning, isOffMarket, marketGap, offMarketWarning, poolLook } from '../pool-health.ts';
+import { countedBefore, dollars, emptiedWarning, poolLook } from '../pool-health.ts';
 import { MerklRewardsBook } from './merkl-rewards.ts';
 import { MerklView } from './merkl-ui.ts';
 import { MERKL_DISTRIBUTOR } from '../merkl.ts';
@@ -240,6 +240,7 @@ import {
   WayRefusedError,
   keyLabel,
   parseAmount,
+  poolDoubt,
 } from './trader.ts';
 import { SendError, type WalletBalances, type WalletToken, WalletHome, formatAmount, pastNodes, shownTotal, withoutText } from './wallet-home.ts';
 import { type WalletTx, WalletHistory, onRecord } from './wallet-history.ts';
@@ -5284,8 +5285,8 @@ export class AppUi {
             hookFeeBox(read.hook, 'Beim Anlegen tauscht die App meist etwa die Hälfte deines Einsatzes in diesem Pool. Bringst du beide Token im passenden Verhältnis mit, fällt der Tausch weg.'),
           );
         }
-        const gap = marketGap(read.price, read.usd0, read.usd1);
-        if (isOffMarket(gap, read.hook?.totalPips ?? read.fee)) health.appendChild(h('p', { class: 'warning small' }, `⚠ ${offMarketWarning(gap!)}`));
+        const doubt = poolDoubt(read);
+        if (doubt) health.appendChild(h('p', { class: 'warning small' }, `⚠ ${doubt.warning}`));
         void this.trader
           .poolDepth({ chainId, dex, tokens: pool.tokens!, fee: pool.fee, tickSpacing: pool.tickSpacing, feePool: pool.feePool, address: pool.address })
           .then((depth) => {

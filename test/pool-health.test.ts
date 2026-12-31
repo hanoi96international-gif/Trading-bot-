@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { CHECK_FRESH_MS, DEPTH_FRESH_MS, RangeReader } from '../src/app/range-reader.ts';
 import { HookedPoolError } from '../src/app/trader.ts';
 import { type PoolDepth, depthDollars, heldDollars } from '../src/gauge-pools.ts';
-import { countedBefore, emptiedText, emptiedWarning, isOffMarket, marketGap, offMarketText, poolLook } from '../src/pool-health.ts';
+import { countedBefore, emptiedText, emptiedWarning, isOffMarket, marketGap, offMarketText, offMarketWarning, poolLook, priceDoubt } from '../src/pool-health.ts';
 import { type FinderPool, rankPools } from '../src/pools.ts';
 
 const pool = (extra: Partial<FinderPool> = {}): FinderPool =>
@@ -99,6 +99,18 @@ test('a pool is read with the numbers of its source again, and one only a hook o
   reader.want(checked);
   await reader.settled();
   assert.deepEqual(asked, [100_000, 100_000, 100_000], 'nicht mit dem berichtigten TVL');
+});
+
+test('a price nobody can hold against the market is said before money goes in: a missing number switches no check off', () => {
+  assert.equal(priceDoubt(0.015, 0, [['WETH', 3000], ['USDC', 1]]), undefined);
+  assert.equal(priceDoubt(0.025, 10_000, [['WETH', 3000], ['USDC', 1]]), undefined, 'so weit wie seine Gebühr');
+  assert.deepEqual(priceDoubt(0.12, 500, [['WETH', 3000], ['USDC', 1]]), { text: offMarketText(0.12), warning: offMarketWarning(0.12) });
+  const one = 'Den Marktkurs von QTO kennt die App gerade nicht: Ob der Preis im Pool stimmt, kann sie nicht prüfen';
+  assert.deepEqual(priceDoubt(undefined, 500, [['QTO', undefined], ['USDT', 1]]), { text: one, warning: `${one}. Vergleich ihn vorher mit dem Kurs auf einer anderen Seite.` });
+  assert.equal(priceDoubt(undefined, 500, [['QTO', 0], ['USDT', 1]])?.text, one, 'ein Kurs von null ist keiner');
+  assert.match(priceDoubt(undefined, 500, [['QTO', undefined], ['XYZ', undefined]])!.text, /^Die Marktkurse von QTO und XYZ kennt die App gerade nicht: /);
+  // both have a price and the pool names none: said all the same
+  assert.match(priceDoubt(marketGap(0, 3000, 1), 500, [['WETH', 3000], ['USDC', 1]])!.text, /^Die Marktkurse von WETH und USDC /);
 });
 
 test("a pool's price against the market's: more than its fee and 2 % off is said, either way", () => {

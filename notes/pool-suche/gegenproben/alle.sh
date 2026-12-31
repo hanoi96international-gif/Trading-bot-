@@ -123,4 +123,10 @@ run src/app/pool-finder.ts pool-directory.test.ts hoerensagen.json
 run src/pool-sources.ts pool-directory.test.ts,pool-sources.test.ts hoerensagen-quellen.json
 run scripts/pool-scan/auswahl.ts pool-auswahl.test.ts behauptet.json
 run scripts/pool-scan/auswahl.ts pool-auswahl.test.ts gecko-seiten.json
+run src/math.ts pool-auswahl.test.ts leergekauft.json
+run scripts/pool-scan/auswahl.ts pool-auswahl.test.ts leergekauft-lauf.json
+run src/pool-health.ts pool-health.test.ts preis-worte.json
+run src/app/trader.ts trader-market.test.ts preis-plan.json
+run src/app/bot-runner.ts bot-runner.test.ts preis-bot.json
+run src/app/solana-positions.ts solana-depth.test.ts preis-solana.json
 echo "Ende"

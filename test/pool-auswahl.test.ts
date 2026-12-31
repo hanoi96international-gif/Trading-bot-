@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AbiCoder, keccak256, toBeHex } from 'ethers';
-import { AGAINST_COIN, AGAINST_FUND, AGAINST_LISTED, type Candidate, MOST_OF_KNOWN, TURNS, Tally, amountsIn, countedNumbers, demandsOf, isAlive, isBlank, isForsaken, isHollow, isIdle, isTurnOf, largeEnough, lastNumbers, marketOf, parOf, plainName, rateIn, unfitBecause, withAmounts } from '../scripts/pool-scan/auswahl.ts';
+import { AGAINST_COIN, AGAINST_FUND, AGAINST_LISTED, type Candidate, MOST_OF_KNOWN, TURNS, Tally, amountsIn, countedNumbers, demandsOf, isAlive, isBlank, isForsaken, isHollow, isIdle, isSoldOut, isTurnOf, largeEnough, lastNumbers, marketOf, parOf, plainName, rateIn, unfitBecause, withAmounts } from '../scripts/pool-scan/auswahl.ts';
 import { type Coin, type ScannedPool, coinsOn, knownWorth, listOf, marketPrices, slotsOn, tableOf } from '../scripts/pool-scan/lesen.ts';
 import { BROKEN_DOLLARS, CURRENCY_TOKENS, UNPROVEN_DOLLARS } from '../src/currency-data.ts';
 import { dexContracts } from '../src/dexes.ts';
@@ -337,6 +337,18 @@ test('a pool everybody left stands anywhere: far from the market and nobody trad
   assert.deepEqual([isForsaken(100, [22, 1], 99), isForsaken(100, [22, 1], 100)], [true, false]);
   // without a price of both, or an answer of the chain, nothing speaks against it
   assert.deepEqual([isForsaken(undefined, [22, 1], 0), isForsaken(100, [undefined, 1], 0), isForsaken(100, [22, undefined], 0)], [false, false, false]);
+});
+
+test('a pool somebody bought out stands at the end of the scale: there is no price to deposit at', () => {
+  const root = (tick: number) => BigInt(Math.round(1.0001 ** (tick / 2) * 2 ** 40)) << 56n;
+  // WDOGE/WETH on Ethereum with 487 WETH nobody collected, sUSDS/USDC on Base (31.12.2026)
+  assert.deepEqual([isSoldOut(4_295_128_740n), isSoldOut(1_461_446_703_485_210_103_287_273_052_203_988_822_378_723_970_341n)], [true, true]);
+  assert.deepEqual([isSoldOut(4_295_128_740n | (0xf2764n << 160n)), isSoldOut(1_461_446_703_485_210_103_287_273_052_203_988_822_378_723_970_341n | (0xd89e7n << 160n))], [true, true], 'Uniswap V4: dahinter steht der Tick');
+  // whoever left one unit there stands a hair beside it
+  assert.deepEqual([isSoldOut(root(887_200)), isSoldOut(4_295_128_739n + 40_000_000n)], [true, true]);
+  // the cheapest coins people really trade: FOOM against WBTC, ERBB against USDT, and two dollars
+  assert.deepEqual([isSoldOut(root(505_166)), isSoldOut(BigInt(Math.round(1.0001 ** (-490_006 / 2) * 2 ** 96))), isSoldOut(root(0))], [false, false, false]);
+  assert.deepEqual([isSoldOut(undefined), isSoldOut(0n)], [false, false], 'keine Antwort sagt nichts');
 });
 
 test('the first price of a token is one with money on both sides of its pool, or none', async () => {

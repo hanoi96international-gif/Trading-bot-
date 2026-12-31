@@ -2,6 +2,7 @@
 // the rules of scripts/pool-verzeichnis.ts that need neither a node nor a service.
 import { currencyAt, isDoubtfulDollar } from '../../src/currencies.ts';
 import { famousName, fundAddresses, fundNamed, isDollarAt, isMoney, trustedToken } from '../../src/fund-tokens.ts';
+import { atScaleEnd } from '../../src/math.ts';
 import type { DirectoryPool, Omission } from '../../src/pool-directory.ts';
 import { KNOWN_POOL_USD, LEAST_POOL_USD, MOST_CLAIMED, type PoolNumbers, fairlyPriced, isFair, pricedAs, withHeld } from '../../src/pool-numbers.ts';
 import type { Refusal } from '../../src/pool-verify.ts';
@@ -262,11 +263,20 @@ export function withAmounts(chainId: string, { address, numbers, rate }: { addre
   return counted ? withCounted(numbers, counted) : withHeld(chainId, numbers, held, address.length === 66, priceOf);
 }
 
+/** The square root of the price in a `slot0` (or Algebra's globalState), whose first word may hold more behind it. */
+const rootIn = (slot0: bigint | undefined): bigint => (slot0 ?? 0n) & ((1n << 160n) - 1n);
+
 /** The price a pool of Uniswap V4 has in its `slot0`: so many of the second token for one of the first, in whole tokens. */
 export function rateIn(slot0: bigint | undefined, decimals: readonly [number | undefined, number | undefined]): number | undefined {
-  const root = Number((slot0 ?? 0n) & ((1n << 160n) - 1n)) / 2 ** 96;
+  const root = Number(rootIn(slot0)) / 2 ** 96;
   return root > 0 && decimals[0] !== undefined && decimals[1] !== undefined ? root ** 2 * 10 ** (decimals[0] - decimals[1]) : undefined;
 }
+
+/**
+ * Whether a pool was bought out: its price stands at an end of the scale (atScaleEnd). On 31.12.2026 that were 44 listed
+ * pools, one of them with 487 WETH in it. isForsaken says nothing of a token nobody else names a price for.
+ */
+export const isSoldOut = (slot0: bigint | undefined): boolean => atScaleEnd(rootIn(slot0));
 
 /** How many pools with money there are on each chain, how many are listed, and why the others are not. */
 export class Tally {

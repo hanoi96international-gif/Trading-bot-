@@ -168,7 +168,9 @@ interface World {
   /** "Meine Vaults". */
   saved: SavedVault[];
   /** What the pool a switcher wants to move to holds and what its first token costs; an error: no answer. */
-  targetPool?: { heldUsd?: number; usd0?: number } | Error;
+  targetPool?: { heldUsd?: number; usd0?: number | undefined } | Error;
+  /** What the plan of a new position has against its pool's price. */
+  priceDoubt?: string;
   /** What DexScreener says was traded in it. */
   live?: LiveTrading;
 }
@@ -345,7 +347,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     openedIn: () => '99',
     planCreate: async (request: { info: unknown; amount0: string; amount1: string; rangePercent: number; stake: boolean }) => {
       world.planned.push({ amount0: request.amount0, amount1: request.amount1, rangePercent: request.rangePercent, stake: request.stake });
-      return { ...request, budget0: request.amount0 ? parseUnits(request.amount0, 18) : 0n, budget1: request.amount1 ? parseUnits(request.amount1, 6) : 0n };
+      return { ...request, budget0: request.amount0 ? parseUnits(request.amount0, 18) : 0n, budget1: request.amount1 ? parseUnits(request.amount1, 6) : 0n, ...(world.priceDoubt ? { priceDoubt: world.priceDoubt } : {}) };
     },
     create: async (plan: { budget0: bigint; budget1: bigint; stake: boolean; info: { token0: { address: string }; token1: { address: string } } }, _progress?: unknown, watch?: TxWatch) => {
       if (world.createFails) {
@@ -2643,11 +2645,60 @@ test('bot runner: the pool switcher stays where it is when the better pool was e
   assert.match(state.note ?? '', /Dorthin zieht er nicht um: Der Preis im Pool liegt etwa 20 % über dem Marktpreis\.$/);
   assert.equal(world.exits.length, 0);
   assert.equal(state.failures ?? 0, 0);
-  // no answer is no reason to stay: the finder's numbers stand
+  // without a price of the market, or while nobody can read the pool, no money goes there either
+  now += 31 * 60_000;
+  world.targetPool = { usd0: undefined };
+  await world.runner.run();
+  assert.match(state.note ?? '', /Dorthin zieht er nicht um: Den Marktkurs von WETH\/USDC kennt die App gerade nicht: Ob der Preis im Pool stimmt, kann sie nicht prüfen\.$/);
   now += 31 * 60_000;
   world.targetPool = new Error('HTTP 429');
   await world.runner.run();
+  assert.match(state.note ?? '', /Dorthin zieht er nicht um: Der Pool antwortet gerade nicht\.$/);
+  assert.deepEqual([world.exits.length, state.failures ?? 0], [0, 0]);
+  // read again and at the market: the move goes on
+  now += 31 * 60_000;
+  world.targetPool = undefined;
+  await world.runner.run();
   assert.equal(world.exits.length, 1);
+});
+
+test('bot runner: the new position of a move waits while its pool stands beside the market', async () => {
+  const world = makeWorld([switchBot()]);
+  world.slots = [switchSlot()];
+  world.finderPools = switchPools();
+  await world.runner.run();
+  now += 24 * 3_600_000;
+  await world.runner.run();
+  const state = world.runner.state('bot-switch-1');
+  assert.equal(state.move?.phase, 'exit');
+  world.exits = [];
+  world.slots = [];
+  world.ended = [{ id: 'pos-uniswap-v3-8453-7', endedAt: now, paid: [{ address: WETH, symbol: 'WETH', decimals: 18, amount: String(5n * 10n ** 17n) }, { address: USDC, symbol: 'USDC', decimals: 6, amount: String(1500n * 10n ** 6n) }], reason: 'Umzug' } as never];
+  world.balances.set(WETH.toLowerCase(), 5n * 10n ** 17n);
+  world.balances.set(USDC.toLowerCase(), parseUnits('1500', 6));
+  // the price moved while the old position was closed
+  world.priceDoubt = 'Der Preis im Pool liegt etwa 20 % über dem Marktpreis';
+  now += 20_000;
+  await world.runner.run();
+  assert.equal(world.created, 0);
+  assert.match(state.note ?? '', /^Umzug .*: Die neue Position wartet, ihre Token liegen im Wallet\. Der Preis im Pool liegt etwa 20 % über dem Marktpreis\.$/);
+  assert.deepEqual([state.move?.phase, state.failures ?? 0, state.inFlight], ['create', 0, undefined], 'kein Fehler, der Umzug bleibt offen');
+  const told = () => world.messages.filter((message) => message.includes('Die neue Position wartet')).length;
+  assert.equal(told(), 1);
+  // looked at again after two minutes, not every few seconds, and told once
+  world.planned.length = 0;
+  now += 60_000;
+  await world.runner.run();
+  assert.equal(world.planned.length, 0);
+  now += 61_000;
+  await world.runner.run();
+  assert.deepEqual([world.planned.length, world.created, told()], [1, 0, 1]);
+  // back at the market
+  world.priceDoubt = undefined;
+  now += 121_000;
+  await world.runner.run();
+  assert.equal(world.created, 1);
+  assert.equal(state.move, undefined);
 });
 
 test('bot runner: the pool switcher moves a Solana position over its own bot, with the same rules and the rents counted', async () => {

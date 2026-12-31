@@ -1,0 +1,22 @@
+[
+ [
+  "Pools am unteren Ende der Skala zählen",
+  "sqrtPriceX96 * 100n < SCALE_ENDS[0] * NEAR_END_PERCENT || ",
+  ""
+ ],
+ [
+  "Pools am oberen Ende der Skala zählen",
+  " || sqrtPriceX96 * NEAR_END_PERCENT > SCALE_ENDS[1] * 100n",
+  ""
+ ],
+ [
+  "Ein Haar neben dem Ende gilt als Kurs",
+  "const NEAR_END_PERCENT = 102n;",
+  "const NEAR_END_PERCENT = 100n;"
+ ],
+ [
+  "Keine Antwort zählt als leer gekauft",
+  "return sqrtPriceX96 > 0n && (",
+  "return ("
+ ]
+]

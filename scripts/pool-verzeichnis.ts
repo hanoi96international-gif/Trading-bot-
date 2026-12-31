@@ -35,7 +35,7 @@ import { finderList, providerOf as nodeOf, nodesOf, usdOf } from './finder-list.
 import { type Node, namesOf } from './herausgeber.ts';
 import { newOnSolana, newTokensOn, readSources } from './neue-token.ts';
 import { type PastNode, keyFromPast, pastNodesOf } from './pool-keys.ts';
-import { AGAINST_FUND, TURNS, Tally, amountsIn, demandsOf, isBlank, isForsaken, isIdle, isTurnOf, largeEnough, lastNumbers, marketOf, parOf, rateIn, unfitBecause, withAmounts, withCounted } from './pool-scan/auswahl.ts';
+import { AGAINST_FUND, TURNS, Tally, amountsIn, demandsOf, isBlank, isForsaken, isIdle, isSoldOut, isTurnOf, largeEnough, lastNumbers, marketOf, parOf, rateIn, unfitBecause, withAmounts, withCounted } from './pool-scan/auswahl.ts';
 import { type Coin, type ScannedPool, coinsOn, depthsV4, knownWorth, marketPrices, scanPools, slotsOn } from './pool-scan/lesen.ts';
 import { type Reach, logNodeOf, poolsFromLogs } from './pool-logs.ts';
 import { type KeptAccount, SOLANA_DEXES, type SolanaReadAt, solanaDirectory, stayingOf } from './solana-verzeichnis.ts';
@@ -866,7 +866,7 @@ const gone = new Set<string>();
   for (const [key, entry] of large) if (entry.bare && state.checked[key]?.pool) gone.add(key);
   if (late.length || gone.size) say(`Uniswap V4: ${late.length} Pools mit erst jetzt bekanntem Tick-Abstand gezählt, ${less} mit anderem Bestand; ${gone.size} Pools leer oder zu klein`);
 }
-// a pool everybody left can stand at any price (isForsaken)
+// a pool everybody left can stand at any price (isForsaken), one that was bought out at none (isSoldOut)
 {
   let read = 0;
   const [left, alive]: { text: string; usd: number }[][] = [[], []];
@@ -875,17 +875,19 @@ const gone = new Set<string>();
       const open = entries.flatMap(([key, entry]) => {
         const tokens = gone.has(key) ? undefined : state.checked[key]?.pool?.tokens;
         const [usd, digits] = [tokens?.map(priceOf(chainId)), tokens?.map(digitsOf(chainId))];
-        return usd?.[0] && usd[1] ? [{ key, entry, usd: [usd[0], usd[1]] as const, digits: [digits![0], digits![1]] as const }] : [];
+        return usd && digits ? [{ key, entry, usd: [usd[0], usd[1]] as const, digits: [digits[0], digits[1]] as const }] : [];
       });
       const slots = await slotsOn(chainId, node(chainId), open.map(({ entry }) => entry.address));
       for (const { key, entry, usd, digits } of open) {
-        const rate = rateIn(slots.get(entry.address), digits);
-        if (rate) read++;
+        const [slot, rate] = [slots.get(entry.address), rateIn(slots.get(entry.address), digits)];
+        if (slot) read++;
         const { symbols, tvlUsd, volumeUsd1d } = entry.numbers!;
-        if (!isForsaken(rate, usd, 0)) continue;
+        const soldOut = isSoldOut(slot);
+        if (!soldOut && !isForsaken(rate, usd, 0)) continue;
         const names = state.checked[key]!.pool!.tokens.map((token) => symbols.get(token) || token.slice(0, 8)).join('/');
-        const text = { usd: tvlUsd, text: `${names} ${key} (${((rate! * usd[1]) / usd[0]).toPrecision(3)}-fach, ${Math.round(tvlUsd)} $ darin, ${Math.round(volumeUsd1d)} $ am Tag)` };
-        if (!isForsaken(rate, usd, volumeUsd1d)) {
+        const apart = soldOut ? 'am Ende der Skala' : `${((rate! * usd[1]!) / usd[0]!).toPrecision(3)}-fach`;
+        const text = { usd: tvlUsd, text: `${names} ${key} (${apart}, ${Math.round(tvlUsd)} $ darin, ${Math.round(volumeUsd1d)} $ am Tag)` };
+        if (!soldOut && !isForsaken(rate, usd, volumeUsd1d)) {
           alive!.push(text);
           continue;
         }

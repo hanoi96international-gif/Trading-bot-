@@ -2,9 +2,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ZeroAddress, getAddress, makeError } from 'ethers';
-import { Trader } from '../src/app/trader.ts';
+import { type CreatePlan, type PoolInfo, TradeError, Trader, poolDoubt } from '../src/app/trader.ts';
 import type { WalletHome } from '../src/app/wallet-home.ts';
 import type { MarketPool } from '../src/market-price.ts';
+import { SOLD_OUT } from '../src/pool-health.ts';
 import { knownStables, knownWeth } from '../src/prices.ts';
 import { type HookFee, type PoolKey, type UniswapV4, pairKey, poolIdOf } from '../src/uniswap-v4.ts';
 
@@ -155,4 +156,46 @@ test('a node that refuses is asked again; still silent, it is not taken for "no 
   refused = 2;
   assert.equal(await trader.bestQuote(CHAIN, USDG, NBIS, 100n, missed), undefined);
   assert.equal(missed.length, 1);
+});
+
+test('a pool somebody bought out takes no position, and the plan of one says what is wrong with its price', async () => {
+  const wallet = { requireEngine: () => ({ address: WETH }), provider: () => ({}) } as unknown as WalletHome;
+  const trader = new Trader(wallet, {} as never) as unknown as { poolInfo(target: unknown): Promise<PoolInfo>; locate(): Promise<unknown>; tokenRef(): Promise<never> };
+  const target = { chainId: '8453', dex: 'uniswap-v3', tokens: [WETH, USDG], fee: 500 };
+  trader.tokenRef = async () => {
+    throw new Error('weiter gelesen');
+  };
+  // sUSDS/USDC on Base (31.12.2026): 3,526 USDC that belong to no range, the price at the end of the scale
+  trader.locate = async () => ({ pool: WETH, sqrtPriceX96: 1_461_446_703_485_210_103_287_273_052_203_988_822_378_723_970_341n, address0: WETH, address1: USDG });
+  await assert.rejects(trader.poolInfo(target), (error: Error) => error instanceof TradeError && error.message === SOLD_OUT);
+  trader.locate = async () => ({ pool: WETH, sqrtPriceX96: 2n ** 96n, address0: WETH, address1: USDG });
+  await assert.rejects(trader.poolInfo(target), /weiter gelesen/);
+  const info = (more: Partial<PoolInfo>) => ({ price: 3_000, fee: 500, token0: { symbol: 'WETH' }, token1: { symbol: 'USDG' }, usd0: 3_000, usd1: 1, ...more }) as PoolInfo;
+  assert.equal(poolDoubt(info({})), undefined);
+  assert.match(poolDoubt(info({ price: 3_600 }))!.text, /^Der Preis im Pool liegt etwa 20 % über dem Marktpreis$/);
+  assert.match(poolDoubt(info({ usd0: undefined }))!.text, /^Den Marktkurs von WETH kennt die App gerade nicht: /);
+  // what a hook takes of a swap counts like the fee: no arbitrage pays below that
+  assert.equal(poolDoubt(info({ price: 3_200, hook: { hook: HOOK, lpPips: 3_000, hookPips: 57_000, totalPips: 60_000 } })), undefined);
+});
+
+test('the plan of a new position says it to a person and to a bot: the price is off the market, or nobody can tell', async () => {
+  const engine = { address: WETH };
+  const wallet = { requireEngine: () => engine, provider: () => ({ getBalance: async () => 10n ** 18n }), fees: async () => ({ maxFee: 1n }) } as unknown as WalletHome;
+  const trader = new Trader(wallet, {} as never) as unknown as { planCreate(request: unknown): Promise<CreatePlan>; poolInfo(): Promise<PoolInfo>; heldBalance(): Promise<bigint>; planRatio(): Promise<undefined> };
+  trader.heldBalance = async () => 10n ** 24n;
+  trader.planRatio = async () => undefined;
+  const plan = async (usd0: number | undefined, usd1: number | undefined) => {
+    const token = (symbol: string, address: string) => ({ symbol, address, decimals: 18 });
+    const info = { chainId: '8453', dex: 'uniswap-v3', pool: HOOK, key: 500, fee: 500, tickSpacing: 10, tick: 0, sqrtPriceX96: 2n ** 96n, price: 1, balance0: 10n ** 24n, balance1: 10n ** 24n, token0: token('AAA', NBIS), token1: token('BBB', SPY), usd0, usd1 } as unknown as PoolInfo;
+    trader.poolInfo = async () => info;
+    return await trader.planCreate({ info, amount0: '1', amount1: '1', rangePercent: 5, stake: false });
+  };
+  const fine = await plan(2, 2);
+  assert.deepEqual([fine.priceDoubt, fine.warnings], [undefined, []]);
+  const off = await plan(2, 3);
+  assert.equal(off.priceDoubt, 'Der Preis im Pool liegt etwa 50 % über dem Marktpreis');
+  assert.match(off.warnings[0]!, /^Der Preis im Pool liegt etwa 50 % über dem Marktpreis\. Was du hier einzahlst, tauschen andere /);
+  const blind = await plan(2, undefined);
+  assert.equal(blind.priceDoubt, 'Den Marktkurs von BBB kennt die App gerade nicht: Ob der Preis im Pool stimmt, kann sie nicht prüfen');
+  assert.equal(blind.warnings.length, 1);
 });
