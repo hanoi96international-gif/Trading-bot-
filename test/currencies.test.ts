@@ -7,6 +7,7 @@ import { BROKEN_DOLLARS, CURRENCY_TOKENS, UNPROVEN_DOLLARS } from '../src/curren
 import { getAddress } from 'ethers';
 import { type RateFeed, RATE_FEEDS, rateOf, readRates } from '../src/exchange-rates.ts';
 import { famousName, fundWords, isDollarAt, isStranger, movesAsNamed, poolWords, trustedToken, watchedDollar } from '../src/fund-tokens.ts';
+import { falseDollarText, falseDollars } from '../src/app/hook-fee-ui.ts';
 import { partnersOn } from '../src/pool-factories.ts';
 import { type FinderPool, assetOf, assetOfToken, classify, currenciesOf, currencyCounts, keepBest, rankPools, reclassify } from '../src/pools.ts';
 import { PriceOracle, knownStables, knownTokens, listedDollar } from '../src/prices.ts';
@@ -111,6 +112,15 @@ test('two tables of coins that call themselves a dollar: those that cost less, a
   assert.ok(isDoubtfulDollar('8453', '0x3d66e6fe9a3cf698db5af3d70830b299c9235151') && !isBrokenDollar('8453', '0x3d66e6fe9a3cf698db5af3d70830b299c9235151'), 'USAD steht bei 1 $, nur bürgt niemand für ihn');
   assert.ok(!isDoubtfulDollar('1', '0x0d86883faf4ffd7aeb116390af37746f45b6f378'), 'USD3 ist verzinst, an ihm ist nichts zweifelhaft');
   assert.ok(!isDoubtfulDollar(undefined, USDC) && !isDoubtfulDollar('1', undefined) && !isDoubtfulDollar('1', USDC));
+});
+
+test('before money goes into it the app says of a coin that it is no dollar, whatever it calls itself', () => {
+  const [USDX, USDT, USAD] = ['0x69633dE1d26d6FbE7cf47b96bc12c410d50618D8', '0x55d398326f99059fF775485246999027B3197955', '0x3d66E6fE9a3cF698DB5AF3D70830B299c9235151'];
+  const [lost, never] = [falseDollars('56', [USDT, USDX], ['USDT', 'USDX']), falseDollars('8453', [USAD], ['USAD'])];
+  assert.deepEqual([lost, never], [[{ symbol: 'USDX', broken: true }], [{ symbol: 'USAD', broken: false }]]);
+  assert.deepEqual([falseDollars('1', [USDX], ['USDX']), falseDollars('1', [USDC, ZCHF, WETH], ['USDC', 'ZCHF', 'WETH'])], [[], []], 'nur an seiner Adresse, auf seiner Chain');
+  assert.deepEqual(falseDollars('56', [USDX], []).map(falseDollarText), ['Einer der Token hat seinen Dollarwert verloren und ist weniger wert, als der Name sagt.']);
+  assert.equal(falseDollarText(never[0]!), 'USAD nennt sich Dollar, aber niemand Bekanntes steht dafür ein: Der Coin kann wertlos sein.');
 });
 
 test('the stablecoin watch: a coin the lists call a dollar, or did, at once; one that only calls itself so from when it was seen at one', () => {

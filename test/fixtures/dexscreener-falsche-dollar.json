@@ -1,0 +1,157 @@
+{
+ "note": "DexScreener's own answers on 31 December 2026 (tokens/pairs), pools of coins that call themselves a dollar and are none: 51 million USAD against 320 USDT on Base, 12.5 million $ of USDX against 1.4 WBNB on BNB Chain, 2.8 million BtcUSD against 1,152 USDC on Base, and two with real money on both sides: msUSD/USDC on Base, USDR/USDS on Ethereum.",
+ "usad": {
+  "chainId": "base",
+  "dexId": "uniswap",
+  "pairAddress": "0x9a993fC0Eec60faAA0c391ff11B840Ce16685150",
+  "labels": [
+   "v3"
+  ],
+  "baseToken": {
+   "address": "0x3d66E6fE9a3cF698DB5AF3D70830B299c9235151",
+   "name": "Lydia",
+   "symbol": "USAD"
+  },
+  "quoteToken": {
+   "address": "0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2",
+   "name": "Tether USD",
+   "symbol": "USDT"
+  },
+  "priceNative": "1.0009963",
+  "priceUsd": "0.9999",
+  "volume": {
+   "h24": 713.11,
+   "h6": 43.92
+  },
+  "liquidity": {
+   "base": 51015336,
+   "quote": 320.5858,
+   "usd": 51011126.18
+  },
+  "fdv": 3397192291,
+  "marketCap": 4713410421,
+  "pairCreatedAt": 1770825609000
+ },
+ "usdx": {
+  "chainId": "bsc",
+  "dexId": "pancakeswap",
+  "pairAddress": "0x8F286d8C73886bc9b2dF98a7cD539D59F06d382e",
+  "labels": [
+   "v3"
+  ],
+  "baseToken": {
+   "address": "0x69633dE1D26d6fBe7cf47b96Bc12c410d50618d8",
+   "name": "USDX",
+   "symbol": "USDX"
+  },
+  "quoteToken": {
+   "address": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
+   "name": "Wrapped BNB",
+   "symbol": "WBNB"
+  },
+  "priceNative": "0.001551",
+  "priceUsd": "0.7374",
+  "volume": {
+   "h24": 6.02,
+   "h6": 0.05
+  },
+  "liquidity": {
+   "base": 16956440,
+   "quote": 1.8306,
+   "usd": 12504673.23
+  },
+  "fdv": 73740732,
+  "marketCap": 73740732,
+  "pairCreatedAt": 1774145051000
+ },
+ "btcusd": {
+  "chainId": "base",
+  "dexId": "aerodrome",
+  "pairAddress": "0x516025F6ED7895b33754E131A09dA83355a9Ba1b",
+  "baseToken": {
+   "address": "0xe4b20925D9E9a62F1E492e15a81dC0de62804dd4",
+   "name": "Bitcoin USD",
+   "symbol": "BtcUSD"
+  },
+  "quoteToken": {
+   "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+   "name": "USD Coin",
+   "symbol": "USDC"
+  },
+  "priceNative": "0.9975",
+  "priceUsd": "0.9975",
+  "volume": {
+   "h24": 68.61,
+   "h6": 2.55
+  },
+  "liquidity": {
+   "base": 2772369,
+   "quote": 1151.6685,
+   "usd": 2766614.16
+  },
+  "fdv": 3724956,
+  "marketCap": 3724956
+ },
+ "msusd": {
+  "chainId": "base",
+  "dexId": "aero",
+  "pairAddress": "0xbAC7394c3C4b2D188d4180275ef6Dd629f4C56fF",
+  "baseToken": {
+   "address": "0x526728DBc96689597F85ae4cd716d4f7fCcBAE9d",
+   "name": "Metronome Synth USD",
+   "symbol": "msUSD"
+  },
+  "quoteToken": {
+   "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+   "name": "USD Coin",
+   "symbol": "USDC"
+  },
+  "priceNative": "0.8325",
+  "priceUsd": "0.8325",
+  "volume": {
+   "h24": 76837.1,
+   "h6": 10725.43,
+   "h1": 1008.48
+  },
+  "liquidity": {
+   "base": 191572,
+   "quote": 259097,
+   "usd": 418596.18
+  },
+  "fdv": 9681283,
+  "marketCap": 38179196
+ },
+ "usdr": {
+  "chainId": "ethereum",
+  "dexId": "uniswap",
+  "pairAddress": "0x88918ae75c91ff4f647743c1ff4ecb2ceded279355e8ca9b392bc63f75f44d05",
+  "labels": [
+   "v4"
+  ],
+  "baseToken": {
+   "address": "0x4EA40dcee961675683e0a2e1721Bd49CB9bca913",
+   "name": "Ring USD",
+   "symbol": "USDR"
+  },
+  "quoteToken": {
+   "address": "0xdC035D45d973E3EC169d2276DDab16f1e407384F",
+   "name": "USDS Stablecoin",
+   "symbol": "USDS"
+  },
+  "priceNative": "0.9993",
+  "priceUsd": "1.00045",
+  "volume": {
+   "h24": 2029.52,
+   "h6": 649.68,
+   "h1": 649.68
+  },
+  "liquidity": {
+   "base": 101221,
+   "quote": 94905,
+   "usd": 196274.7
+  },
+  "fdv": 100445894,
+  "marketCap": 100445894,
+  "pairCreatedAt": 1757698739000
+ }
+}

@@ -71,7 +71,7 @@ import { type Holding,
 } from '../pools.ts';
 import { DEX_NAMES as SOLANA_DEX_NAMES, SOLANA_DOLLARS, SOLANA_USDC, type SolanaDex, type SolanaPlace, solanaPoolRef } from './solana-positions.ts';
 import { pipsText } from '../uniswap-v4.ts';
-import { feeStrips, hookFeeBox, hookFeeOfPlan, uncheckedText } from './hook-fee-ui.ts';
+import { falseDollarText, falseDollars, feeStrips, hookFeeBox, hookFeeOfPlan, uncheckedText } from './hook-fee-ui.ts';
 import { EMPTY_AT_PRICE, aprSplit, bigPercent, hasBooks, liveRangeStrip, rangeAprBox, rangeChoice, rangeStrip } from './range-apr-ui.ts';
 import { SOLANA_DEXES, poolUrl as solanaPoolUrl } from './solana-positions-ui.ts';
 import { DEXES, type DexId, type DexInfo, SHOWN_DEX_IDS, dexInfo, firstSlipstream, isDexId, keyedByTickSpacing, onePoolPerPair, setsOf, shownDex } from '../dexes.ts';
@@ -2973,14 +2973,17 @@ export class AppUi {
 
   /**
    * The pool with what the app knows of its tokens and the lists of pools do not tell: on Solana the transfer fee one of
-   * them takes and those Jupiter has not checked, on the EVM chains those that only carry a famous name.
+   * them takes and those Jupiter has not checked, on the EVM chains those that only carry a famous name or call themselves
+   * a dollar.
    */
   private withTokenNotes(pool: FinderPool): FinderPool {
     if (!pool.tokens) return pool;
     const names = pairSymbols(pool.pair);
     if (pool.chain !== 'Solana') {
-      const unknown = pool.chainId ? strangers(pool.chainId, pool.tokens, names).map((index) => names[index]!) : [];
-      return unknown.length ? { ...pool, unchecked: unknown } : pool;
+      const { chainId, tokens } = pool;
+      const unknown = chainId ? strangers(chainId, tokens, names).map((index) => names[index]!) : [];
+      const none = chainId ? falseDollars(chainId, tokens, names) : [];
+      return unknown.length || none.length ? { ...pool, ...(unknown.length ? { unchecked: unknown } : {}), ...(none.length ? { falseDollars: none } : {}) } : pool;
     }
     const fee = this.solanaView.positions.transferFeeOf(pool.tokens);
     const unchecked = this.solanaView.positions.uncheckedOf(pool.tokens).map((index) => names[index] ?? shortAddress(pool.tokens![index]!));
@@ -2998,7 +3001,7 @@ export class AppUi {
     const dex = pool.bot ? dexInfo(pool.bot) : undefined;
     const favorite = this.hooks.poolFinder.isFavorite(pool.id);
     const tags = poolTags(pool);
-    const { transferFee, unchecked } = this.withTokenNotes(pool);
+    const { transferFee, unchecked, falseDollars: noDollars } = this.withTokenNotes(pool);
     // the APR by the width of a new position: read from the chain with the pool (gauges), else from the liquidity at
     // the price the app reads for the cards on screen
     const gauge = pool.gauge ?? this.rangeReader.gauge(pool);
@@ -3192,7 +3195,7 @@ export class AppUi {
         ),
       ),
       // what costs money or is no longer true stays in sight, whether the pool is opened or not
-      ...feeStrips({ hook, transferFee, solana: pool.solana, unchecked }),
+      ...feeStrips({ hook, transferFee, solana: pool.solana, unchecked, falseDollars: noDollars }),
       pool.shut ? h('p', { class: 'small warning pool-note pool-warned' }, `${pool.shut} Die App zahlt dort nicht ein.`) : null,
       check && emptied
         ? h('p', { class: 'small pool-check warning' }, glue(`Fast leer: Im Pool liegen nur noch ${dollars(pool.tvlUsd)} statt ${dollars(check.countedUsd)}. Das Geld, das die ${percent(check.countedApy)} verdient hat, ist abgezogen.`))
@@ -4938,15 +4941,19 @@ export class AppUi {
 
   /**
    * Said before a token is bought that no list of the app has (chosen by its address): that, with the address, and the
-   * traps GoPlus finds. Null for a token the app knows. `trapped`: a fake, or it could not be sold again.
+   * traps GoPlus finds; and of a coin that calls itself a dollar that it is none. Null for any other the app knows.
+   * `trapped`: a fake, or it could not be sold again.
    */
   private tokenCaution(plan: SwapPlan, trapped?: () => void): HTMLElement | null {
     const { chainId, symbolOut } = plan;
     const { address } = plan.tokenOut;
-    if (plan.nativeOut || trustedToken(chainId, address)) return null;
-    const box = h('div', { class: 'token-safety' }, h('p', { class: 'warning small token-unlisted' }, `⚠ ${uncheckedText([`${symbolOut} (${shortAddress(address)})`], false)} Vergleiche vorher die Adresse.`));
+    const known = trustedToken(chainId, address);
+    const none = falseDollars(chainId, [address], [symbolOut]);
+    if (plan.nativeOut || (known && !none.length)) return null;
+    const box = h('div', { class: 'token-safety' }, ...none.map((coin) => h('p', { class: 'warning small token-false-dollar' }, `⚠ ${falseDollarText(coin)}`)));
+    if (!known) box.appendChild(h('p', { class: 'warning small token-unlisted' }, `⚠ ${uncheckedText([`${symbolOut} (${shortAddress(address)})`], false)} Vergleiche vorher die Adresse.`));
     const request = this.hooks.platform.request;
-    if (!request) return box;
+    if (!request || known) return box;
     const key = `${chainId}:${address.toLowerCase()}`;
     const verdict = this.verdicts.get(key) ?? tokenSafety((req, ms) => request(req, ms), chainId, address, symbolOut);
     this.verdicts.set(key, verdict);
@@ -5293,6 +5300,9 @@ export class AppUi {
         if (unknown.length) {
           const names = unknown.map((index) => `${both[index]!.symbol} (${shortAddress(both[index]!.address)})`);
           health.appendChild(h('p', { class: 'warning small pool-unchecked' }, `⚠ ${uncheckedText(names, false)} Vergleiche vorher die Adresse.`));
+        }
+        for (const coin of falseDollars(read.chainId, both.map(({ address }) => address), both.map(({ symbol }) => symbol))) {
+          health.appendChild(h('p', { class: 'warning small pool-false-dollar' }, `⚠ ${falseDollarText(coin)}`));
         }
         const known = new Set(knownTokens(read.chainId));
         const request = this.hooks.platform.request;

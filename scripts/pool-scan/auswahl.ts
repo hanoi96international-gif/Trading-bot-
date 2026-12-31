@@ -1,8 +1,8 @@
 // Which of the pools a chain has go into the app's directory, what lies in them, and how many stay out for which reason:
 // the rules of scripts/pool-verzeichnis.ts that need neither a node nor a service.
-import { currencyAt } from '../../src/currencies.ts';
+import { currencyAt, isDoubtfulDollar } from '../../src/currencies.ts';
 import { famousName, fundAddresses, fundNamed, isDollarAt, isMoney, trustedToken } from '../../src/fund-tokens.ts';
-import type { Omission } from '../../src/pool-directory.ts';
+import type { DirectoryPool, Omission } from '../../src/pool-directory.ts';
 import { KNOWN_POOL_USD, LEAST_POOL_USD, type PoolNumbers, fairlyPriced, isFair, pricedAs } from '../../src/pool-numbers.ts';
 import type { Refusal } from '../../src/pool-verify.ts';
 import { plainLine } from '../../src/readable.ts';
@@ -159,9 +159,11 @@ const isCopy = (chainId: string, token: string, symbol: string, listed: Readonly
 /** Why a pool with money is not listed, whatever the chain says of it (undefined: nothing speaks against it). */
 export function unfitBecause({ chainId, tokens, fund, numbers, stayed }: Candidate, { listed, market, now }: Judged): Omission | undefined {
   const wanted = tokens && demandsOf(chainId, tokens, listed);
+  // (of a coin that calls itself a dollar and is none nobody asks who made it)
+  const unnamed = wanted && tokens.some((token) => !trustedToken(chainId, token));
   const names = (tokens ?? []).map((token) => [token, numbers.symbols.get(token) ?? ''] as const);
   if (wanted) {
-    if (!stayed && !isAlive(numbers, wanted, now)) return 'unbekannter Token';
+    if (!stayed && !isAlive(numbers, wanted, now)) return unnamed ? 'unbekannter Token' : 'Geld nur in unbekannten Token';
     if (isHollow(numbers)) return 'Geld nur in unbekannten Token';
     if (names.some(([token, symbol]) => isCopy(chainId, token, symbol, listed))) return 'Nachahmer';
     if (names.some(([token, symbol]) => !trustedToken(chainId, token) && !plainName(symbol))) return 'ohne Namen';
@@ -170,6 +172,15 @@ export function unfitBecause({ chainId, tokens, fund, numbers, stayed }: Candida
   if (numbers.tvlUsd > MOST_POOL_USD) return 'Kurs nur aus diesem Pool';
   if ((fund || wanted) && tokens && !stayed && !fairlyPriced(chainId, { tokens, numbers }, (token) => market(chainId, token))) return 'Kurs nur aus diesem Pool';
   return undefined;
+}
+
+/**
+ * What the last directory says of a pool no node and no service says anything of this time: all of it was looked at then. Not
+ * so of a coin that only calls itself a dollar: a directory made before that was known has millions of it (isMoney).
+ */
+export function lastNumbers({ chainId, tokens, symbols, tvlUsd, volumeUsd1d, createdAt }: Pick<DirectoryPool, 'chainId' | 'tokens' | 'symbols' | 'tvlUsd' | 'volumeUsd1d' | 'createdAt'>): PoolNumbers {
+  const none = tokens.some((token) => isDoubtfulDollar(chainId, token));
+  return { symbols: new Map([[tokens[0], symbols[0]], [tokens[1], symbols[1]]]), tvlUsd, knownUsd: none ? 0 : tvlUsd, volumeUsd1d, gecko: true, ...(createdAt ? { createdAt } : {}) };
 }
 
 /** Traded for less than this in a day, nobody pays the price of a pool. */

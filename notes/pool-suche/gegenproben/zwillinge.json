@@ -8,5 +8,10 @@
   "Zwillinge nur bei gleicher Schreibweise",
   "new Set(tokens.map((token) => token.toLowerCase())).size",
   "new Set(tokens).size"
+ ],
+ [
+  "GeckoTerminals Geld neben einem Dollar, der keiner ist, gilt",
+  "!tokens.some((token) => isMoney(chainId, token));",
+  "!tokens.some((token) => trustedToken(chainId, token));"
  ]
 ]

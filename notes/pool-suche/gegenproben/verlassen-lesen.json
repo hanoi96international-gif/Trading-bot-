@@ -33,5 +33,20 @@
   "… und niemand erfährt davon",
   "return silent(part.length);",
   "return;"
+ ],
+ [
+  "Ein Dollar, der keiner ist, zählt in den Listen der DEXe als Geld",
+  "...(isMoney(chainId, token) ? {} : { hollow: true })",
+  "...{}"
+ ],
+ [
+  "… wird vermerkt, zählt aber doch",
+  "    if (!coin?.usd || coin.hollow) return undefined;",
+  "    if (!coin?.usd) return undefined;"
+ ],
+ [
+  "… und der Vertrag sucht nach ihm",
+  "    if (hollow || (token === NATIVE && !native)) continue;",
+  "    void hollow;\n    if (token === NATIVE && !native) continue;"
  ]
 ]

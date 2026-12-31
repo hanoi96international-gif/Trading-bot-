@@ -1,13 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { fundWords, fundsMeant, trustedToken } from '../src/fund-tokens.ts';
+import { fundWords, fundsMeant, symbolAt, trustedToken } from '../src/fund-tokens.ts';
 import { PoolFinder } from '../src/app/pool-finder.ts';
 import { type LookupChains, PoolLookup } from '../src/app/pool-lookup.ts';
 import type { SolanaPlace, SolanaPoolFound } from '../src/app/solana-positions.ts';
 import { fairlyPriced, listedPool, pricedAs, screenedPool, withHeld } from '../src/pool-numbers.ts';
 import type { PoolVerifier, Verdict } from '../src/pool-verify.ts';
 import { type FinderPool, earnsText, paysRewards, rankPools } from '../src/pools.ts';
+import { listedToken } from '../src/token-list.ts';
 
 const USDG = '0xe343167631d89b6ffc58b88d6b7fb0228795491d';
 const WSPYX = '0xe7e553cd128f0011777323a0b44a7b96ea1cb540';
@@ -118,6 +119,9 @@ test('a pool only the chain knows comes without names: those of the app\'s lists
   assert.deepEqual(listedPool(pool([USDG, WDAY]), numbers([[USDG, ''], [WDAY, '']]))!.symbols, ['USDG', 'WDAY']);
   assert.deepEqual(listedPool(pool([USDG, WDAY]), numbers([[USDG, 'Global Dollar']]))!.symbols, ['Global Dollar', 'WDAY'], 'was die Quelle sagt, geht vor');
   assert.equal(listedPool(pool([USDG, `0x${'ab'.repeat(20)}`]), numbers([[USDG, 'USDG']])), undefined);
+  // most funds stand in the catalog only: the list of coins has those DexScreener traded a lot of
+  const SPYX = '0x90a2a4c76b5d8c0bc892a69ea28aa775a8f2dd48';
+  assert.deepEqual([listedToken('1', SPYX), symbolAt('1', SPYX), symbolAt('8453', SPYX)], [undefined, 'SPYx', undefined]);
 });
 
 test('the chain has the last word on the money in a pool, DexScreener on its trading and the prices', () => {

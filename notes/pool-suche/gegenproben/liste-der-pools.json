@@ -1,0 +1,32 @@
+[
+ [
+  "Der Zähler steht immer zwei Plätze weiter",
+  "    for (const on of [2, 3]) {",
+  "    for (const on of [2]) {"
+ ],
+ [
+  "Der Zähler steht immer drei Plätze weiter",
+  "    for (const on of [2, 3]) {",
+  "    for (const on of [3]) {"
+ ],
+ [
+  "Ein Zähler ohne Liste davor genügt",
+  "      if (isAddress(b)) return { slot,",
+  "      if (b >= 0n) return { slot,"
+ ],
+ [
+  "Nach dem Ersteller eines Pools fragt niemand",
+  "deployers: isAddress(c) && b >> 160n === 0n && (a === 0n || isAddress(a)) };",
+  "deployers: false };"
+ ],
+ [
+  "Jeder Pool nennt seinen Ersteller",
+  "deployers: isAddress(c) && b >> 160n === 0n && (a === 0n || isAddress(a)) };",
+  "deployers: true };"
+ ],
+ [
+  "Nur Pools mit einem Ersteller zählen zu dieser Bauart",
+  "b >> 160n === 0n && (a === 0n || isAddress(a)) };",
+  "b >> 160n === 0n && isAddress(a) };"
+ ]
+]

@@ -35,7 +35,7 @@ import { finderList, providerOf as nodeOf, nodesOf, usdOf } from './finder-list.
 import { type Node, namesOf } from './herausgeber.ts';
 import { newOnSolana, newTokensOn, readSources } from './neue-token.ts';
 import { type PastNode, keyFromPast, pastNodesOf } from './pool-keys.ts';
-import { AGAINST_FUND, TURNS, Tally, amountsIn, countedNumbers, demandsOf, isBlank, isForsaken, isIdle, isTurnOf, largeEnough, marketOf, parOf, rateIn, unfitBecause } from './pool-scan/auswahl.ts';
+import { AGAINST_FUND, TURNS, Tally, amountsIn, countedNumbers, demandsOf, isBlank, isForsaken, isIdle, isTurnOf, largeEnough, lastNumbers, marketOf, parOf, rateIn, unfitBecause } from './pool-scan/auswahl.ts';
 import { type Coin, type ScannedPool, coinsOn, depthsV4, knownWorth, marketPrices, scanPools, slotsOn } from './pool-scan/lesen.ts';
 import { type Reach, logNodeOf, poolsFromLogs } from './pool-logs.ts';
 import { type KeptAccount, SOLANA_DEXES, type SolanaReadAt, solanaDirectory, stayingOf } from './solana-verzeichnis.ts';
@@ -705,8 +705,7 @@ async function weighV4(chainId: string, open: readonly { entry: Found; spacing: 
       // (no answer is no empty pool: the chain said there is liquidity at its price, so the last numbers stay)
       const last = entry.numbers || (answer && !mute.has(entry)) ? undefined : before.get(`${chainId}:${entry.address}`);
       if (last) {
-        const { tokens, symbols, tvlUsd, volumeUsd1d, createdAt } = last;
-        entry.numbers = { symbols: new Map([[tokens[0], symbols[0]], [tokens[1], symbols[1]]]), tvlUsd, knownUsd: tvlUsd, volumeUsd1d, gecko: true, ...(createdAt ? { createdAt } : {}) };
+        entry.numbers = lastNumbers(last);
         entry.stayed = true;
         stayed++;
       }
@@ -980,5 +979,5 @@ for (const [key, { by }] of found) {
   }
 }
 for (const [source, { named, listed, alone }] of bySource) console.log(`${source}: ${named} Pools genannt, ${listed} davon im Verzeichnis, ${alone.length} nur von dort`);
-if (process.env.DETAILS) writeFileSync(`${out}/herkunft.json`, JSON.stringify([...found].filter(([key, { numbers }]) => (numbers?.tvlUsd ?? 0) >= LEAST_POOL_USD || unfit.has(key)).map(([key, { by, tokens, numbers, countedUsd = 0, fund }]) => ({ key, by: [...by], in: inIt.has(key), fund, tokens, tvl: Math.round(numbers?.tvlUsd ?? countedUsd), known: Math.round(numbers?.knownUsd ?? countedUsd), vol: Math.round(numbers?.volumeUsd1d ?? 0), created: numbers?.createdAt, why: unfit.get(key) ?? state.checked[key]?.refused }))));
+if (process.env.DETAILS) writeFileSync(`${out}/herkunft.json`, JSON.stringify([...found].filter(([key, { numbers }]) => (numbers?.tvlUsd ?? 0) >= LEAST_POOL_USD || unfit.has(key)).map(([key, { by, tokens, numbers, countedUsd = 0, fund, chainId, held }]) => ({ key, by: [...by], in: inIt.has(key), fund, tokens, ...(held ? { sides: [...held].map(([token, amount]) => Math.round(amount * (priceOf(chainId)(token) ?? numbers?.prices?.get(token) ?? 0))) } : {}), tvl: Math.round(numbers?.tvlUsd ?? countedUsd), known: Math.round(numbers?.knownUsd ?? countedUsd), vol: Math.round(numbers?.volumeUsd1d ?? 0), created: numbers?.createdAt, why: unfit.get(key) ?? state.checked[key]?.refused }))));
 process.exit(0);

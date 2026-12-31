@@ -33,5 +33,25 @@
   "Das Doppelte ist erst das Zwanzigfache",
   "const FAIR_TIMES = 2;",
   "const FAIR_TIMES = 20;"
+ ],
+ [
+  "Ein Dollar, der keiner ist, zählt in DexScreeners Zahlen als bekanntes Geld (erster Token)",
+  "knownUsd: (isMoney(chainId, base) ? baseUsd : 0)",
+  "knownUsd: (trustedToken(chainId, base) ? baseUsd : 0)"
+ ],
+ [
+  "… als zweiter Token",
+  "(isMoney(chainId, quote) ? tvlUsd - baseUsd : 0),",
+  "(trustedToken(chainId, quote) ? tvlUsd - baseUsd : 0),"
+ ],
+ [
+  "… und in dem, was auf der Chain liegt",
+  "  const known = worth.filter(({ token }) => isMoney(chainId, token));",
+  "  const known = worth.filter(({ token }) => trustedToken(chainId, token));"
+ ],
+ [
+  "Neben ihm darf der andere Token kosten, was der Pool will",
+  "  const known = tokens.filter((token) => isMoney(chainId, token));\n  return known.length === 1",
+  "  const known = tokens.filter((token) => trustedToken(chainId, token));\n  return known.length === 1"
  ]
 ]

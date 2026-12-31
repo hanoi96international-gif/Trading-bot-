@@ -227,7 +227,7 @@ export async function slotsOn(chainId: string, provider: Pick<PostRpcProvider, '
 }
 
 /** The table of the tokens whose money counts, as the contract reads it. */
-function tableOf(coins: ReadonlyMap<string, Coin>, leastUsd: number, native: boolean): string {
+export function tableOf(coins: ReadonlyMap<string, Coin>, leastUsd: number, native: boolean): string {
   const rows: bigint[] = [];
   for (const [token, { usd, decimals, hollow }] of coins) {
     if (hollow || (token === NATIVE && !native)) continue;

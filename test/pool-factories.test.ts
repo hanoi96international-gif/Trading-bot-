@@ -70,6 +70,17 @@ test('a pool cannot make itself rich with a price of its own', async () => {
   assert.equal(await new PoolPurse(odd, MANTLE, async () => undefined).look(POOL, [WSPYX, USDC]), undefined);
 });
 
+test('what lies in a pool of a coin that only calls itself a dollar counts, but not as known money', async () => {
+  const [USDT, USDX] = ['0x55d398326f99059ff775485246999027b3197955', '0x69633de1d26d6fbe7cf47b96bc12c410d50618d8'];
+  const cents = (value: number) => Math.round(value * 100) / 100;
+  // 71.24 of each, a USDX at 0.74 $ (in so small a pool the first of the two counts at most what lies against it)
+  const purse = new PoolPurse(chain({ price: 1e12 * 0.74 }), '56', async (token) => (token === USDX ? 0.74 : 1));
+  const [besideIt, ofIt] = [(await purse.look(POOL, [USDT, USDX]))!, (await purse.look(POOL, [USDX, USDT]))!];
+  assert.deepEqual([besideIt, ofIt].map(({ tvlUsd, knownUsd }) => [cents(tvlUsd), cents(knownUsd)]), [[105.44, 52.72], [123.96, 71.24]]);
+  const answer = (base: string, quote: string) => readGeckoPools('56', { data: [{ attributes: { address: POOL, name: 'A / B 0.3%', reserve_in_usd: '49255636', volume_usd: { h24: '1' } }, relationships: { base_token: { data: { id: `bsc_${base}` } }, quote_token: { data: { id: `bsc_${quote}` } } } }] }).get(POOL)!.knownUsd;
+  assert.deepEqual([answer(USDT, USDX), answer(USDT, '0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c')], [0, 49_255_636]);
+});
+
 test('a pool whose partner nobody prices counts by the fund in it', async () => {
   const unpriced = (await new PoolPurse(chain(), MANTLE, async (token) => (token === WSPYX ? 765 : undefined)).look(POOL, [WSPYX, USDC]))!;
   const usual = (await new PoolPurse(chain(), MANTLE, async (token) => (token === USDC ? 1 : 765)).look(POOL, [WSPYX, USDC]))!;

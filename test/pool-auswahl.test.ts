@@ -2,13 +2,13 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AbiCoder, keccak256, toBeHex } from 'ethers';
-import { AGAINST_COIN, AGAINST_FUND, AGAINST_LISTED, type Candidate, MOST_OF_KNOWN, TURNS, Tally, amountsIn, countedNumbers, demandsOf, isAlive, isBlank, isForsaken, isHollow, isIdle, isTurnOf, largeEnough, marketOf, parOf, plainName, rateIn, unfitBecause } from '../scripts/pool-scan/auswahl.ts';
-import { type Coin, type ScannedPool, coinsOn, knownWorth, listOf, marketPrices, slotsOn } from '../scripts/pool-scan/lesen.ts';
+import { AGAINST_COIN, AGAINST_FUND, AGAINST_LISTED, type Candidate, MOST_OF_KNOWN, TURNS, Tally, amountsIn, countedNumbers, demandsOf, isAlive, isBlank, isForsaken, isHollow, isIdle, isTurnOf, largeEnough, lastNumbers, marketOf, parOf, plainName, rateIn, unfitBecause } from '../scripts/pool-scan/auswahl.ts';
+import { type Coin, type ScannedPool, coinsOn, knownWorth, listOf, marketPrices, slotsOn, tableOf } from '../scripts/pool-scan/lesen.ts';
 import { BROKEN_DOLLARS, CURRENCY_TOKENS, UNPROVEN_DOLLARS } from '../src/currency-data.ts';
 import { dexContracts } from '../src/dexes.ts';
 import { everyToken } from '../src/pool-factories.ts';
-import { type PoolNumbers, screenedPool, withHeld } from '../src/pool-numbers.ts';
-import { fundAddresses } from '../src/fund-tokens.ts';
+import { type PoolNumbers, fairlyPriced, screenedPool, withHeld } from '../src/pool-numbers.ts';
+import { fundAddresses, isMoney, trustedToken } from '../src/fund-tokens.ts';
 import { listedTokens } from '../src/token-list.ts';
 
 const WETH = '0x4200000000000000000000000000000000000006';
@@ -48,6 +48,9 @@ test('the list of a position manager is found by its counter, two slots on or th
   const ink = manager({ 15: counter(82n, 1_796_924n), ...firstPool('0xf1815bd50389c46847f0bda824ec8da914045d14') });
   assert.deepEqual(await listOf(ink, NOBODY), { slot: 12, end: 82, deployers: false }, 'hieß bis zum 31.12.2026 „Liste nicht gefunden“');
   assert.equal(await listOf(manager({ 15: counter(82n, 1_796_924n) }), NOBODY), undefined, 'ein Zähler ohne Liste davor');
+  // Algebra Integral writes who made a pool before its tokens, or nothing for the usual one (Blackhole, Thena)
+  const integral = (maker: string) => manager({ 13: counter(907n, 55_000n), [entry(11)]: toBeHex(maker, 32), [entry(11, 1n)]: toBeHex(WETH, 32), [entry(11, 2n)]: toBeHex('0xc40f949f8a4e094d1b49a23ea9241d289b7b2819', 32) });
+  for (const maker of [NATIVE, NOBODY]) assert.deepEqual(await listOf(integral(maker), NOBODY), { slot: 11, end: 907, deployers: true }, maker);
 });
 
 test('a pool with an unknown token DexScreener has forgotten: the known money the chain counted decides, not its silence', () => {
@@ -270,6 +273,54 @@ test('three pools that held billions on 31.12.2026: a price at the end of its sc
   const numbers = (tvlUsd: number): PoolNumbers => ({ symbols: new Map(), tvlUsd, knownUsd: tvlUsd, volumeUsd1d: 1e6 });
   const why = (tvlUsd: number) => unfitBecause({ chainId: '56', tokens: [slis, wbnb], fund: false, numbers: numbers(tvlUsd) }, { listed, market: () => 1, now: NOW });
   assert.deepEqual([why(1e9), why(1.01e9)], [undefined, 'Kurs nur aus diesem Pool']);
+});
+
+test('what a pool holds of a coin that only calls itself a dollar is no known money: it takes real money on the other side', async () => {
+  const answers = JSON.parse(readFileSync(new URL('./fixtures/dexscreener-falsche-dollar.json', import.meta.url), 'utf8')) as Record<string, unknown>;
+  const read = (name: string, chainId: string) => ({ chainId, fund: false, ...screenedPool(chainId, answers[name])! });
+  const pools = [read('usad', '8453'), read('usdx', '56'), read('btcusd', '8453'), read('msusd', '8453'), read('usdr', '1')];
+  // 51 million "Lydia USAD" against 320 USDT led the list of the largest pools
+  assert.deepEqual(pools.map(({ numbers }) => [Math.round(numbers.tvlUsd), Math.round(numbers.knownUsd)]), [[51_011_126, 892], [12_504_673, 994], [2_766_614, 1_176], [418_596, 259_112], [196_275, 95_008]]);
+  // (whichever of the two it names first)
+  const { baseToken, quoteToken, liquidity } = answers.usad as { baseToken: object; quoteToken: object; liquidity: { base: number; quote: number; usd: number } };
+  const turned = screenedPool('8453', { ...(answers.usad as object), baseToken: quoteToken, quoteToken: baseToken, priceNative: '0.9990047', priceUsd: '0.9989', liquidity: { base: liquidity.quote, quote: liquidity.base, usd: liquidity.usd } })!;
+  assert.deepEqual([Math.round(turned.numbers.tvlUsd), Math.round(turned.numbers.knownUsd)], [51_011_126, 320]);
+  const market = marketOf(pools);
+  const why = (pool: Candidate) => unfitBecause(pool, { listed: new Set(), market: (chainId, token) => market.get(`${chainId}:${token}`), now: NOW });
+  assert.deepEqual(pools.map(why), ['Geld nur in unbekannten Token', 'Geld nur in unbekannten Token', 'Geld nur in unbekannten Token', undefined, undefined]);
+  // (too little of it, or none that is real: the same reason, and "nobody knows the token" for a coin that is in no list)
+  const small = (pool: Candidate, tokens = pool.tokens!): string | undefined => why({ ...pool, tokens, numbers: { ...pool.numbers, tvlUsd: 1_200, knownUsd: 499 } });
+  assert.deepEqual([small(pools[3]!), small(pools[3]!, [pools[3]!.tokens[0], NOBODY]), small(pools[3]!, [pools[3]!.tokens[1], NOBODY])], ['Geld nur in unbekannten Token', 'unbekannter Token', 'unbekannter Token']);
+  // … and the app hides them, whoever else names them
+  assert.deepEqual(pools.map((pool) => isBlank({ numbers: pool.numbers, why: why(pool) })), [true, true, true, false, false]);
+
+  // what the chain says of them: 50 million USDX against eight cents, and the same with a coin nobody knows
+  const [USDX, USDT, USAD] = ['0x69633de1d26d6fbe7cf47b96bc12c410d50618d8', '0x55d398326f99059ff775485246999027b3197955', '0x3d66e6fe9a3cf698db5af3d70830b299c9235151'];
+  const costs = (token: string) => (token === USDX ? 0.74 : token === USDT ? 1 : undefined);
+  const counted = countedNumbers('56', new Map([[USDT, 0.084], [USDX, 5e7]]), costs, () => 'X')!;
+  assert.deepEqual([counted.tvlUsd, counted.knownUsd], [37_000_000.084, 0.084]);
+  const held = (dollars: number, coins: number) => withHeld('56', { ...counted, tvlUsd: 50, knownUsd: 50 }, new Map([[USDT, dollars], [USDX, coins]]), true, costs);
+  assert.deepEqual([held(0.084, 5e7).tvlUsd, held(10, 10).knownUsd], [50, 10], 'mehr nur, wenn alles davon Geld ist');
+  // the other token must cost there what it costs elsewhere, as beside a coin nobody knows
+  const priced = (usd: number) => fairlyPriced('56', { tokens: [USDT, USDX], numbers: { ...counted, prices: new Map([[USDT, usd], [USDX, 1]]) } }, costs);
+  assert.deepEqual([priced(1), priced(2.1)], [true, false]);
+
+  // … and where nobody says anything of it this time, the millions of the last directory do not count for it
+  const last = (tokens: [string, string]) => lastNumbers({ chainId: '56', tokens, symbols: ['USDT', 'X'], tvlUsd: 49_255_636, volumeUsd1d: 1 });
+  assert.deepEqual([last([USDT, USDX]).knownUsd, last([USDT, NOBODY]).knownUsd, last([USDT, USDX]).tvlUsd, last([USDT, USDX]).symbols.get(USDT)], [0, 49_255_636, 49_255_636, 'USDT']);
+  const stays = (tokens: [string, string]) => unfitBecause({ chainId: '56', tokens, fund: false, numbers: last(tokens), stayed: true }, { listed: new Set(), market: costs, now: NOW });
+  assert.deepEqual([stays([USDT, USDX]), stays([USDT, NOBODY])], ['Geld nur in unbekannten Token', undefined]);
+
+  // so a pool of one is asked for as much as that of a coin somebody lists, and its own money does not count in the lists of the DEXes
+  assert.ok(trustedToken('56', USDX) && !isMoney('56', USDX) && !isMoney('8453', USAD) && isMoney('56', USDT) && isMoney('8453', EURO) && isMoney('8453', FUND) && !isMoney('8453', NOBODY));
+  assert.deepEqual([demandsOf('56', [USDT, USDX]), demandsOf('56', [USDX, NOBODY]), demandsOf('8453', [USDC, WETH])], [AGAINST_LISTED, AGAINST_COIN, undefined]);
+  const there = await coinsOn('56', { call: async () => assert.fail('keine Antwort') } as never, async (_chain, token) => costs(token), new Map());
+  assert.deepEqual([there.get(USDX), there.get(USDT)], [{ usd: 0.74, decimals: 18, hollow: true }, { usd: 1, decimals: 18 }]);
+  const on56 = (dollars: number, coins: number): ScannedPool => ({ ...pool([USDT, USDX], [eth(dollars), eth(coins)]) });
+  assert.deepEqual([knownWorth(on56(500, 5e7), there), largeEnough('56', on56(499, 5e7), there), largeEnough('56', on56(500, 5e7), there)], [500, false, true]);
+  // (the contract that goes through a DEX's list does not ask for them either)
+  const two = new Map([[USDT, there.get(USDT)!], [USDX, there.get(USDX)!]]);
+  assert.deepEqual([tableOf(two, 500, true).includes(USDT.slice(2)), tableOf(two, 500, true).includes(USDX.slice(2))], [true, false]);
 });
 
 test('a pool everybody left stands anywhere: far from the market and nobody trades', () => {

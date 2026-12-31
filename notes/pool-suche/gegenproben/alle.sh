@@ -38,4 +38,7 @@ run scripts/waehrungen-stand.ts currencies.test.ts,dollar-nachweis.test.ts waehr
 run src/fund-tokens.ts currencies.test.ts dollar-namen.json
 run src/vaults.ts currencies.test.ts dollar-vault.json
 run src/prices.ts prices.test.ts kurs-v4-geld.json
+run src/fund-tokens.ts pool-auswahl.test.ts,pool-lookup.test.ts geld-namen.json
+run src/app/hook-fee-ui.ts currencies.test.ts falsche-dollar.json
+run scripts/pool-scan/lesen.ts pool-auswahl.test.ts liste-der-pools.json
 echo "Ende"

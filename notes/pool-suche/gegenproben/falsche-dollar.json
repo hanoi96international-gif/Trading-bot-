@@ -1,0 +1,27 @@
+[
+ [
+  "Jeder Dollar, der keiner ist, hat ihn verloren",
+  "broken: isBrokenDollar(chainId, token) }]",
+  "broken: true }]"
+ ],
+ [
+  "Kein Dollar gilt als falsch",
+  "(isDoubtfulDollar(chainId, token) ? [",
+  "(!chainId && isDoubtfulDollar(chainId, token) ? ["
+ ],
+ [
+  "Nur verlorene werden genannt",
+  "(isDoubtfulDollar(chainId, token) ? [",
+  "(isBrokenDollar(chainId, token) ? ["
+ ],
+ [
+  "Ohne Namen steht nichts da",
+  "names[index] || 'Einer der Token'",
+  "names[index]!"
+ ],
+ [
+  "Die Sätze sind vertauscht",
+  "  broken ? `${symbol} hat seinen",
+  "  !broken ? `${symbol} hat seinen"
+ ]
+]

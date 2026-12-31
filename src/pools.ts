@@ -297,6 +297,12 @@ export interface TransferFeeNote {
   bps: number;
 }
 
+/** A coin that calls itself a dollar and is none (src/currencies.ts); `broken`: it was one and costs less now. */
+export interface FalseDollar {
+  symbol: string;
+  broken: boolean;
+}
+
 /** Above this transfer fee (hundredths of a percent) the app puts no money into a pool. */
 export const MAX_TRANSFER_FEE_BPS = 300;
 
@@ -368,6 +374,8 @@ export interface FinderPool {
   transferFee?: TransferFeeNote;
   /** The pool's tokens (as the pair names them) Jupiter has not checked (Solana), or that carry a famous name and are in no list (EVM), as last read for the card. */
   unchecked?: string[];
+  /** The tokens of the pool that call themselves a dollar and are none (falseDollars), as last read for the card. */
+  falseDollars?: FalseDollar[];
   /** Why the app opens no position in it, in a sentence (it knows no range), as last read for the card. */
   shut?: string;
   /** The sources that list the pool; the first is the one whose numbers are shown. Undefined: DefiLlama only. */
