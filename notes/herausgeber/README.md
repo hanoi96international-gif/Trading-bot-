@@ -187,7 +187,7 @@ In die Listen der App kommen sie mit dem nächsten Lauf der Listen-Skripte (`not
 
 ## Nächste Schritte
 
-1. Unit-Tests für `scripts/neue-token.ts` (OpenStocks, Dinaris verpackte `.dw`, Namen, Art „vor dem Börsengang“, `newTokensOn` mit nachgespieltem Knoten), mit Gegenproben (`scripts/gegenprobe.py`).
+1. Unit-Tests für `scripts/neue-token.ts`: die meisten gibt es (`test/neue-token.test.ts`, `test/herausgeber.test.ts`, Gegenproben in `neue-token.json`), es fehlen Fälle für OpenStocks, Dinaris verpackte `.dw`, die Art „vor dem Börsengang“.
 2. FQI und FMUSK in den Fonds-Katalog (siehe oben); die bewiesenen Token der Tabelle und die auf Solana in die festen Listen der App.
 3. Metalle, Rohstoffe und Krypto-Körbe aus „Braucht noch einen Beweis“ nachweisen (Controller von Set Protocol, `isSet`) oder weglassen.
 4. Ondo, EQX und Dinari auf HyperEVM: GoPlus kennt die Chain nicht, dort bleibt CoinGecko der Zeuge.

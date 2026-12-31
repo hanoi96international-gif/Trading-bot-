@@ -20,7 +20,7 @@ Stand vom 31.12.2026, 13:20 Uhr UTC, gesichert auf Wunsch des Nutzers („Alles 
 6. [ ] **Fonds-Seite an echten Daten messen** (im Code fertig, b7182ae): wie viele Token einzeln gefragt werden, wie lange es bis zum vollen ersten Bildschirm dauert, Kurse von DexScreener gegen GeckoTerminal, Token mit Geld im Verzeichnis, aber ohne Kurs, und Token mit Pool ab 1.000 $ bei DexScreener, die das Verzeichnis nicht hat.
 7. [ ] **App-Test.** Weicher Lauf (meldet nur) auf f94f856: 290 ✔, keine Meldung. Auf b7182ae (mit der neuen Fonds-Seite) lief er beim Sichern noch: bis dahin 128 ✔, keine Meldung. Es fehlt der strenge Lauf auf dem letzten Stand samt `narrow.mjs`. Danach die Bilder ansehen: `13s2-pools-gefunden`, `13t2-pool-adresse-solana`, `13t3-token-adresse-solana`, `42-solana-pools`, `41a-zwei-geraete`, `10-position-verschwunden`, `23j` bis `23l`, die Fonds-Seite (`13f`, `13i`, `13k`, `13m`) und die Reihe der Währungen auf 344, 360 und 412.
 8. [ ] **Gegenproben:** alle 20 Listen in `alle.sh` bemerkt (31.12.2026). Es fehlt eine für `listOf` (`scripts/pool-scan/lesen.ts`), `symbolAt` und die Regeln aus 1 bis 3.
-9. [ ] **Vor dem Release:** `test:web`, `test:guard`, `e2e:solana`, Java-Tests, Lint, Forks, Zufallsklicker, Update-Probe auf dem virtuellen Handy; die sechs Ketten-Tests bestanden auf b7182ae und sind nach 1 bis 3 zu wiederholen. Zahlen in `anleitung/pools-und-vaults.md` und `anleitung/etf-aktien.md` („Warum so viele ohne Pool?“) nach dem sechsten Lauf berichtigen.
+9. [ ] **Vor dem Release:** `test:web`, `test:guard`, `e2e:solana`, Java-Tests, Lint, Forks, `check:wege`, Zufallsklicker, Update-Probe auf dem virtuellen Handy; dazu `check:privat`, `check:hyperliquid` und `fork:relay`, sobald ihre Hosts frei sind (CLAUDE.md, „Umgebung“); die sechs Ketten-Tests bestanden auf b7182ae und sind nach 1 bis 3 zu wiederholen. Zahlen in `anleitung/pools-und-vaults.md` und `anleitung/etf-aktien.md` („Warum so viele ohne Pool?“) nach dem sechsten Lauf berichtigen.
 10. [ ] **Release 2.3.3:** braucht den Keystore vom Nutzer. Die Workflow-Datei des Verzeichnisses geht zusammen damit auf `main`; danach zwei Läufe ansehen.
 
 **In dieser Session erledigt (31.12.2026 mittags):** die neun fehlenden Tests zu den Gegenproben; Bridge und Anlegen zeigen Beträge in der gewählten Währung; schweigt DexScreener bei einem Teil der Token oder eine Börse auf Solana, fällt nicht mehr alles andere mit aus; Fonds-Seite mit Kursen von DexScreener und Jupiter statt GeckoTerminal, das Geld aus dem eigenen Verzeichnis; fünfter Probelauf;
@@ -53,7 +53,7 @@ Er kann sie auf der Seite „Branches“ des Repos selbst löschen. Dort fehlt d
 
 *C4. Aktien, ETFs, Metalle, Rohstoffe, Körbe* (`notes/herausgeber/README.md`)
 - [x] Neue Token an den Büchern, Fabriken und Wallets der Herausgeber erkannt (`scripts/herausgeber.ts`, `neue-token.ts`): 108 gelernte Token im Verzeichnis. FQI und FMUSK mit Hinweis auf den jungen Anbieter. Die Listen-Skripte übernehmen gelernte Token (`scripts/gelernte-token.ts`), **gelaufen sind sie noch nicht** (oben Punkt 5).
-- [ ] Metalle, Rohstoffe und Krypto-Körbe beweisen oder weglassen.
+- [ ] Metalle, Rohstoffe und Krypto-Körbe beweisen oder weglassen; Tests für OpenStocks, Dinaris verpackte `.dw`, die Art „vor dem Börsengang“ (`notes/herausgeber/README.md`, „Nächste Schritte“).
 
 *C5. Nachweis statt „vollständig“*
 - [x] „Was auf jeder Chain gefunden wurde“ in der Hilfe des Finders: wie viele Pools es gibt, wie viele in der Liste stehen, warum der Rest fehlt.
