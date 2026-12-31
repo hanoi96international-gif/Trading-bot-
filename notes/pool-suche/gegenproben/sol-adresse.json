@@ -1,0 +1,87 @@
+[
+ [
+  "nichts da: als Token gemeldet",
+  "if (!account) return { kind: 'nothing', pools: [], silent: [] };",
+  "if (!account) return { kind: 'token', pools: [], silent: [] };"
+ ],
+ [
+  "Konto eines DEX als Pool",
+  "return { kind: 'account', dex, pools: [], silent: [] };",
+  "return { kind: 'pool', dex, pools: [], silent: [] };"
+ ],
+ [
+  "stummer DEX als leer gemeldet",
+  "return { kind: 'pool', dex, pools: [], silent: [dex] };",
+  "return { kind: 'pool', dex, pools: [], silent: [] };"
+ ],
+ [
+  "Pool ohne Namen nicht gelesen",
+  "await this.found(named ?? [await this.readOffer(rpc, pool)])",
+  "await this.found(named ?? [])"
+ ],
+ [
+  "Konto eines Token als Token",
+  "if (!isMintAccount(account)) return { kind: 'other', pools: [], silent: [] };",
+  ""
+ ],
+ [
+  "NFT als Token",
+  "if (isNftMint(account.data)) return { kind: 'account', pools: [], silent: [] };",
+  ""
+ ],
+ [
+  "404 als Störung",
+  "if (/^HTTP 404$/.test((error as Error).message)) return undefined;",
+  ""
+ ],
+ [
+  "fremde Antwort angenommen",
+  "return pool?.address === address ? [pool] : undefined;",
+  "return pool ? [pool] : undefined;"
+ ],
+ [
+  "Splash angeboten",
+  "const refused: Refusal | undefined = shutBecause(pool)\n        ? 'keine Range'\n        : own",
+  "const refused: Refusal | undefined = own"
+ ],
+ [
+  "Token mit Abzug über 3 % angeboten",
+  "own.some((mint) => mints.get(mint)!.blocked) || (pool.dex === 'meteora' && kept.some(Boolean))",
+  "(pool.dex === 'meteora' && kept.some(Boolean))"
+ ],
+ [
+  "Abzug bei Meteora angeboten",
+  "own.some((mint) => mints.get(mint)!.blocked) || (pool.dex === 'meteora' && kept.some(Boolean))",
+  "own.some((mint) => mints.get(mint)!.blocked)"
+ ],
+ [
+  "Gebühr über 3 % angeboten",
+  "pool.feeRate > MAX_FEE",
+  "pool.feeRate > MAX_FEE * 10"
+ ],
+ [
+  "Gebühr von genau 3 % abgelehnt",
+  "pool.feeRate > MAX_FEE",
+  "pool.feeRate >= MAX_FEE"
+ ],
+ [
+  "unlesbarer Token nimmt alle mit",
+  "offers.filter(({ mintA, mintB }) => mints.has(mintA) && mints.has(mintB))",
+  "(offers.every(({ mintA, mintB }) => mints.has(mintA) && mints.has(mintB)) ? offers : [])"
+ ],
+ [
+  "Name der Token fehlt",
+  "symbol.trim() || (mint === WSOL_MINT ? 'SOL' : tokens?.known(mint)?.symbol.trim())",
+  "symbol.trim()"
+ ],
+ [
+  "Gebühr von Meteora falsch",
+  "Number(baseFeeRate(pool.pair)) / 1000 : this.feePips",
+  "Number(baseFeeRate(pool.pair)) : this.feePips"
+ ],
+ [
+  "was der Token behält verschwiegen",
+  "...(kept.some(Boolean) ? { transferBps: kept } : {}),",
+  ""
+ ]
+]

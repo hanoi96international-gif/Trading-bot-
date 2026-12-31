@@ -1174,9 +1174,11 @@ let pagesLive = false;
 /** The app's own directory of pools is on GitHub (before: 404, as until its program ran for the first time), and DexScreener answers a search. */
 let directoryLive = false;
 const NEW_STOCK = `0x${'7e'.repeat(20)}`;
-/** DexScreener's pools on Solana (src/app/live-trading.ts). */
 /** A wallet other than the test's own was made in the app. */
 let walletMade = false;
+/** Orca, Raydium and Meteora name the pools of SPYx, and one of each by its address (before: only Orca's of GLDx). */
+let placesLive = false;
+/** DexScreener's pools on Solana (src/app/live-trading.ts). */
 let solanaPairs: { pairAddress: string; volume: { h24: number; h6: number; h1?: number }; liquidity: { usd: number } }[] = [];
 /** Uniswap V3's GLD/USDG pool on Robinhood Chain (in the catalog's RWA_POOLS). */
 const GLD_POOL = '0x7a6a053eccf1446a2633e05aa6d40d09381997ec';
@@ -1467,15 +1469,36 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
     }
     return { status: 404, body: '{"error":"not found"}' };
   }
-  if (url.startsWith('https://api-v3.raydium.io/pools/info/mint')) {
-    // Raydium has no concentrated pool of GLDx (the catalog lists only Orca)
-    return { status: 200, body: JSON.stringify({ id: 'test', success: true, data: { count: 0, data: [], hasNextPage: false } }) };
-  }
-  if (url.startsWith('https://api.orca.so/v2/solana/pools')) {
-    // Orca's real answer for GLDx (17.12.2026, the two largest pools); asked for a pair, the same list
-    const query = new URL(url).searchParams;
-    const gldx = query.get('token') === GLDX_SOL || (query.get('tokensBothOf') ?? '').split(',').includes(GLDX_SOL);
-    return { status: 200, body: gldx ? fixture('orca-pools-gldx.json') : JSON.stringify({ data: [], meta: { cursor: { previous: null, next: null } } }) };
+  if (/^https:\/\/(api\.orca\.so|api-v3\.raydium\.io|dlmm\.datapi\.meteora\.ag)\//.test(url)) {
+    // the DEXes of Solana name their pools themselves. Real answers: Orca's two largest of GLDx (17.12.2026; Raydium and
+    // Meteora have none), and from placesLive on the largest of SPYx at all three (31.12.2026)
+    const { host, searchParams } = new URL(url);
+    const place = JSON.parse(fixture('solana-place.json')) as { of: { orca: any; raydium: any; meteoraX: any; meteoraY: any } };
+    const last = pathname.split('/').at(-1)!;
+    const found = (one: unknown) => (one ? { status: 200, body: JSON.stringify(one) } : { status: 404, body: '{"message":"not found"}' });
+    const both = (searchParams.get('tokensBothOf') ?? searchParams.get('token') ?? '').split(',');
+    if (host === 'api.orca.so') {
+      const gldx = (JSON.parse(fixture('orca-pools-gldx.json')) as { data: { address: string }[] }).data;
+      const spyx = (placesLive ? place.of.orca.data : []) as { address: string; tokenA: { address: string }; tokenB: { address: string } }[];
+      if (last !== 'pools') {
+        const one = [...gldx, ...spyx].find(({ address }) => address === last);
+        return found(one && { data: one });
+      }
+      // (asked for a pair, the same list of GLDx)
+      const list = both.includes(GLDX_SOL) ? gldx : spyx.filter(({ tokenA, tokenB }) => both.every((mint) => mint === tokenA.address || mint === tokenB.address));
+      return found({ data: list, meta: { cursor: { previous: null, next: null } } });
+    }
+    if (host === 'api-v3.raydium.io') {
+      const list = (placesLive ? place.of.raydium.data.data : []) as { id: string; mintA: { address: string }; mintB: { address: string } }[];
+      if (last === 'ids') return found({ id: 'test', success: true, data: [list.find(({ id }) => id === searchParams.get('ids')) ?? null] });
+      const pools = list.filter(({ mintA, mintB }) => [searchParams.get('mint1'), searchParams.get('mint2')].every((mint) => !mint || mint === mintA.address || mint === mintB.address));
+      return found({ id: 'test', success: true, data: { count: pools.length, data: pools, hasNextPage: false } });
+    }
+    const list = (placesLive ? [...place.of.meteoraX.data, ...place.of.meteoraY.data] : []) as { address: string; token_x: { address: string }; token_y: { address: string } }[];
+    if (last !== 'pools') return found(list.find(({ address }) => address === last));
+    const wanted = searchParams.get('filter_by')!.split(' && ').map((part) => part.split('=') as ['token_x' | 'token_y', string]);
+    const pools = list.filter((pool) => wanted.every(([side, mint]) => pool[side].address === mint));
+    return found({ total: pools.length, pages: 1, current_page: 1, page_size: 50, data: pools });
   }
   if (url.startsWith('https://transaction-v1.raydium.io/')) {
     if (raydiumOffers && pathname === '/compute/swap-base-in') {
@@ -1579,6 +1602,8 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
   }
   if (url.startsWith('https://api.dexscreener.com/latest/dex/pairs/solana/')) {
     // what was traded up to now in Solana's pools of the finder (the check of a card's numbers)
+    const { screener } = JSON.parse(fixture('solana-place.json')) as { screener: { cpmm: { pairs: { pairAddress: string }[] } } };
+    if (placesLive && url.endsWith(`/${screener.cpmm.pairs[0]!.pairAddress}`)) return { status: 200, body: JSON.stringify(screener.cpmm) };
     return { status: 200, body: JSON.stringify({ schemaVersion: '1.0.0', pairs: solanaPairs.filter((pair) => url.includes(pair.pairAddress)) }) };
   }
   if (url.startsWith('https://api.dexscreener.com/latest/dex/pairs/')) {
@@ -5663,6 +5688,8 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   assert.match(poolRows[0]!, /GLDx\/USDC[\s\S]*Orca · 0,04 % · Pool-Schnitt \d[\s\S]*±0,5 %[\s\S]*±10 %[\s\S]*TVL \d/, poolRows[0]);
   assert.match(poolRows[1]!, /GLDx\/PAXG[\s\S]*Orca · 0,01 %/, poolRows[1]);
   assert.ok(apiCalls.some((call) => call.url.includes(`mint1=${GLDX_SOL}`)), 'Raydium gefragt');
+  assert.equal(apiCalls.filter((call) => call.url.startsWith('https://dlmm.datapi.meteora.ag/') && call.url.includes(GLDX_SOL)).length, 2, 'Meteora gefragt, GLDx als erster und als zweiter Token');
+  assert.equal(await poolsDialog.getByText(/antwortet gerade nicht|antworten gerade nicht/).count(), 0);
   // the APR of each range right in the row, once the pool is read (the same numbers as in the finder)
   await until('APR je Range im Dialog', async () => !/liest die Liquidität/.test(await poolsDialog.locator('.solana-pool').first().innerText()), 30);
   console.log(`  ${(await poolsDialog.locator('.solana-pool').first().innerText()).replace(/\s+/g, ' ')}`);
@@ -5707,7 +5734,7 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   await page.getByLabel('ETFs suchen').fill('');
   await page.getByLabel('ETFs suchen').press('Enter');
   await page.locator('.segmented.finder-modes').getByRole('button', { name: /Pools/ }).click();
-  ok('Pools auf Solana: der ETF-Reiter fragt Raydium und Orca (echte Antwort von Orca für GLDx), „Anlegen“ öffnet das Formular mit den Token der Wallet');
+  ok('Pools auf Solana: der ETF-Reiter fragt Orca, Raydium und Meteora (echte Antwort von Orca für GLDx), „Anlegen“ öffnet das Formular mit den Token der Wallet');
 
   // the wallet's search finds the position (its NFT is in the wallet) and adds it in "Nur beobachten"
   await gotoTab('Positionen');
@@ -6253,6 +6280,42 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
     // (the test plays only some of the chains: the others may not answer, and the app says so)
     await finder.getByLabel('Pools suchen').fill(`0x${'12'.repeat(20)}`);
     await until('unbekannte Adresse erklärt', async () => (await line.count()) === 1 && /^(Unter dieser Adresse gibt es auf den Chains der App keinen Pool|Bisher kein Pool gefunden, aber )/.test(await line.innerText()), 40);
+    // the same on Solana, whose addresses say nothing in small letters: a pool of Orca's joins the list and opens as the
+    // one asked for, a token brings its pools of all three DEXes, and what the bot cannot manage says why
+    {
+      placesLive = true;
+      const place = JSON.parse(readFileSync(join(ROOT, 'test', 'fixtures', 'solana-place.json'), 'utf8')) as {
+        accounts: Record<string, { owner: string; lamports: number; data: string }>;
+        one: { orca: { data: { address: string } } };
+        of: { orca: { data: { address: string }[] }; raydium: { data: { data: object[] } }; meteoraX: { data: object[] }; meteoraY: { data: object[] } };
+        screener: { cpmm: { pairs: { pairAddress: string }[] } };
+      };
+      for (const [address, entry] of Object.entries(place.accounts)) solana.setAccount(address, { lamports: BigInt(entry.lamports), owner: entry.owner, data: decodeBase64(entry.data) });
+      const said = async () => ((await line.count()) === 1 ? (await line.innerText()).replace(/[\u00a0\u202f]/g, ' ') : '');
+      const orcaPool = place.one.orca.data.address;
+      await finder.getByLabel('Pools suchen').fill(`${orcaPool} `);
+      await until('Orca-Pool per Adresse', async () => /^1 weiterer Pool bei Orca, Raydium und Meteora gefunden\.$/.test(await said()), 40);
+      assert.equal(await count(), 1);
+      const onOrca = (await rows.first().innerText()).replace(/[\u00a0\u202f]/g, ' ');
+      assert.ok(onOrca.includes('SPYx/USDC') && /Orca/.test(onOrca) && /Solana/.test(onOrca) && /0,02 %/.test(onOrca), onOrca);
+      await shot('13t2-pool-adresse-solana');
+      await rows.first().getByRole('button', { name: 'Im Bot anlegen' }).click();
+      const asked = page.getByRole('dialog', { name: 'SPYx/USDC auf Orca' });
+      await until('der gesuchte Pool im Dialog', async () => (await asked.locator('.solana-pool.chosen').count()) === 1, 30);
+      assert.match(await asked.innerText(), /Das ist der Pool aus dem Pool-Finder\./);
+      await asked.getByRole('button', { name: 'Schließen' }).last().click();
+      const spyx = 'XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W';
+      await finder.getByLabel('Pools suchen').fill(spyx);
+      await until('Pools von SPYx bei allen dreien', async () => /^\d+ weitere Pools bei Orca, Raydium und Meteora gefunden\.$/.test(await said()), 40);
+      const venues = (await rows.locator('.pool-venue').allInnerTexts()).join(' | ');
+      assert.ok(['Orca', 'Raydium', 'Meteora'].every((dex) => venues.includes(dex)), venues);
+      await shot('13t3-token-adresse-solana');
+      await finder.getByLabel('Pools suchen').fill(place.screener.cpmm.pairs[0]!.pairAddress);
+      await until('Pool ohne Range auf Solana erklärt', async () => /^Memestonk\/SPYx \(Raydium CPMM, Solana\) kann der Bot nicht verwalten\. Jede Position gilt dort für alle Preise/.test(await said()), 40);
+      await finder.getByLabel('Pools suchen').fill(encodeBase58(new Uint8Array(32).fill(7)));
+      await until('leere Adresse auf Solana erklärt', async () => (await said()) === 'Unter dieser Adresse gibt es auf Solana weder einen Pool noch einen Token.', 40);
+      ok('Pool-Finder: eingefügte Adressen von Solana: ein Pool von Orca kommt in die Liste und geht als der gesuchte auf, ein Token bringt seine Pools bei Orca, Raydium und Meteora, ein Pool ohne Range und eine leere Adresse sind erklärt');
+    }
     // from the tab with the funds: all pools of one of them, on all chains, until the choice is taken away
     await finder.getByLabel('Pools suchen').fill('');
     await page.locator('.segmented.finder-modes').getByRole('button', { name: /ETF/ }).click();

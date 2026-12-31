@@ -1,0 +1,87 @@
+[
+ [
+  "Meteora nur mit dem Token vorn",
+  "this.meteoraNamed([`token_x=${mint}`, `token_y=${mint}`])",
+  "this.meteoraNamed([`token_x=${mint}`])"
+ ],
+ [
+  "Paar nur in einer Reihenfolge",
+  "[`token_x=${mintA} && token_y=${mintB}`, `token_x=${mintB} && token_y=${mintA}`]",
+  "[`token_x=${mintA} && token_y=${mintB}`]"
+ ],
+ [
+  "Antwort ohne Liste gilt",
+  "if (!Array.isArray((json as { data?: unknown } | undefined)?.data)) throw new Error('Meteora: unerwartete Antwort');",
+  ""
+ ],
+ [
+  "stumme DEXe verschwiegen",
+  "answers[at]!.status === 'rejected' ? [dex] : []",
+  "answers[at]!.status === 'rejected' ? [] : []"
+ ],
+ [
+  "Fehler schon bei einem stummen",
+  "silent.length === asked.length ?",
+  "silent.length ?"
+ ],
+ [
+  "nicht zu Marktpreisen",
+  "return { pools: (await this.counted(pools)).filter((pool) => pool.tvlUsd >= MIN_OFFER_USD",
+  "return { pools: pools.filter((pool) => pool.tvlUsd >= MIN_OFFER_USD"
+ ],
+ [
+  "Splash angeboten",
+  "pool.tvlUsd >= MIN_OFFER_USD && !shutBecause(pool)).sort",
+  "pool.tvlUsd >= MIN_OFFER_USD).sort"
+ ],
+ [
+  "Faktor bei Meteora doppelt",
+  "(pool.heldAsShown ? 1 : (mints.get(mint)!.uiMultiplier ?? 1)) * usd : undefined",
+  "(mints.get(mint)!.uiMultiplier ?? 1) * usd : undefined"
+ ],
+ [
+  "Faktor nie",
+  "(pool.heldAsShown ? 1 : (mints.get(mint)!.uiMultiplier ?? 1)) * usd : undefined",
+  "usd : undefined"
+ ],
+ [
+  "ungeprüfter Token zählt ganz",
+  "tokens.unchecked(mint) !== false",
+  "tokens.unchecked(mint) === undefined"
+ ],
+ [
+  "APR bleibt bei anderem Geld",
+  "...(pool.apr !== undefined && tvlUsd > 0 ? { apr: (pool.apr * pool.tvlUsd) / tvlUsd } : {})",
+  ""
+ ],
+ [
+  "ohne Kurse kein Pool",
+  "    } catch {\n      return pools;\n    }\n    return pools.map((pool) => {\n      const own",
+  "    } catch {\n      return [];\n    }\n    return pools.map((pool) => {\n      const own"
+ ],
+ [
+  "ohne Adresse nicht nachgefragt (Meteora)",
+  "if (named && like?.address && !named.some(wanted)) named.push",
+  "if (false) named!.push"
+ ],
+ [
+  "ohne Adresse nicht nachgefragt (Orca)",
+  "if (like?.address && dex !== 'meteora' && !offers",
+  "if (false && like?.address && !offers"
+ ],
+ [
+  "Liste stumm: nicht an der Chain gesucht",
+  "    try {\n      const read = await this.meteoraRead(mintA, mintB, like);",
+  "    if (named) return named;\n    try {\n      const read = await this.meteoraRead(mintA, mintB, like);"
+ ],
+ [
+  "gezählt nicht bei Pools eines Paars",
+  "return (await this.counted(pools)).filter((pool) => !shutBecause(pool) && (pool.wanted",
+  "return pools.filter((pool) => !shutBecause(pool) && (pool.wanted"
+ ],
+ [
+  "Meteoras Gebühren nicht in der Karte",
+  "...(feesUsd1d !== undefined ? { live: { feesUsd1d } } : {}) };",
+  "};"
+ ]
+]

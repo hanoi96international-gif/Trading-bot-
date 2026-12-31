@@ -92,7 +92,8 @@ test('the pools of a token on Solana: those of all three DEXes, each worth what 
   assert.equal(urls.filter((url) => url.includes('meteora')).length, 2);
   assert.ok(pools.some(({ dex, mintB }) => dex === 'meteora' && mintB === SPYX) && pools.some(({ dex, mintA }) => dex === 'meteora' && mintA === SPYX));
   // Meteora names what lies there with the factor of a scaled token in it: not counted twice (its own count: 60,634 $)
-  near(pools.find(({ address }) => address === METEORA_POOL)!.tvlUsd, 60_634);
+  // (that of SPYx is 1.0098)
+  near(pools.find(({ address }) => address === METEORA_POOL)!.tvlUsd, 60_634, 0.005);
   // the pool without a range is not offered, but the search by address counts it: Orca has TQQQx at half its worth
   // (53,661 $), DexScreener named 72,293 $ at the same moment
   assert.ok(!pools.some(({ address }) => address === TQQQX_POOL));
@@ -137,7 +138,7 @@ test("Meteora's pools of a pair come from its own list, the finder's one first, 
   // not among the pair's largest
   const without = world({ api: (url) => (url.includes('filter_by') ? { data: [] } : dexes(url)) });
   const [named] = await without.positions.poolsForPair(WSOL_MINT, SPYX, 'meteora', { address: METEORA_POOL, binStep: 20 });
-  assert.deepEqual([named!.address, named!.wanted], [METEORA_POOL, true]);
+  assert.deepEqual([named!.address, named!.wanted, named!.feesUsd1d], [METEORA_POOL, true, place.one.meteora.fees['24h']]);
   const orca = world({ api: (url) => (url.includes('tokensBothOf') ? { data: [] } : dexes(url)) });
   assert.deepEqual((await orca.positions.poolsForPair(SPYX, USDC_MINT, 'orca', { address: ORCA_POOL })).map(({ address, wanted }) => [address, wanted]), [[ORCA_POOL, true]]);
   // neither list nor address: the chain knows it all the same
@@ -180,6 +181,10 @@ test('what lies at an address: a token with its pools, an NFT, something of a DE
   });
   assert.deepEqual(await positions.placeAt(NFT), { kind: 'account', pools: [], silent: [] });
   assert.deepEqual(await positions.placeAt(POSITION), { kind: 'account', dex: 'orca', pools: [], silent: [] });
+  // two pieces that cannot be divided are a token
+  const pieces = Uint8Array.from(nft);
+  new DataView(pieces.buffer).setBigUint64(36, 2n, true);
+  assert.equal((await world({ more: { [NFT]: { ...usdc, data: pieces } }, api: () => ({ data: [] }) }).positions.placeAt(NFT)).kind, 'token');
   assert.equal((await positions.placeAt(CPMM_POOL)).kind, 'other');
   assert.equal((await positions.placeAt(WALLET)).kind, 'other');
   // an account that holds a token is none (the reserve of a Meteora pool, 165 bytes or marked as such by Token-2022)
@@ -198,6 +203,9 @@ test('a pool whose DEX is silent is not said to be empty, one its DEX does not n
   assert.deepEqual([pool.fee, pool.binStep, pool.symbols, pool.volumeUsd1d, refused], [2_000, 20, ['SPYx', 'SOL'], 0, undefined]);
   // (its accounts are of 19.12.2026: 28.4 SPYx and 670.6 SOL)
   near(pool.tvlUsd, 28.4 * 1.0098 * 729 + 670.6 * 61.27);
+  // an answer about another pool is none
+  const other = await world({ api: (url) => (url.endsWith(METEORA_POOL) ? place.of.meteoraX.data[1] : dexes(url)) }).positions.placeAt(METEORA_POOL);
+  assert.deepEqual(other.pools.map((found) => [found.pool.address, found.pool.symbols]), [[METEORA_POOL, ['SPYx', 'SOL']]]);
 });
 
 test('what the app puts no money into on Solana, with the reason', async () => {
