@@ -106,7 +106,7 @@ import {
 } from './pnl.ts';
 import { type MarketPrice, marketPrices } from './market-price.ts';
 import { PriceOracle, type PriceSource, type PricesElsewhere, movedAway } from './prices.ts';
-import { PRICE_LOSS, PRICE_WAIT_MS, type PriceDoubt, farPriceDoubt, nextDoubt, sameDoubt, strayed } from './price-trust.ts';
+import { PRICE_LOSS, PRICE_WAIT_MS, type PriceDoubt, type TrustedPrices, afterOwnSwap, farPriceDoubt, nextDoubt, sameDoubt, strayed } from './price-trust.ts';
 import { isOffMarket, marketGap, offMarketText } from './pool-health.ts';
 import { tokenText } from './numbers.ts';
 import { signed } from './signed.ts';
@@ -1405,7 +1405,7 @@ export class Rebalancer {
       budget1: '0',
       manual: manual || undefined,
       inRange: inRangeSeconds === undefined ? undefined : Math.round(inRangeSeconds),
-      price: this.poolPrice(meta, pool),
+      prices: [this.poolPrice(meta, pool), this.poolPrice(meta, pool)],
     };
     this.failures = 0;
     this.noAnswer = 0;
@@ -1599,7 +1599,7 @@ export class Rebalancer {
     const rb = this.state.rebalance;
     if (rb?.retryAt) {
       rb.retryAt = undefined;
-      if (anyPrice && rb.doubt) rb.price = undefined;
+      if (anyPrice && rb.doubt) rb.prices = undefined;
       this.save();
     }
   }
@@ -2497,6 +2497,15 @@ export class Rebalancer {
     stats.samples.push(this.lastValue);
   }
 
+  /** The operation's own swap moved the pool's price: that is nothing to wait out (src/price-trust.ts). */
+  private trustOwnSwap(rb: RebalanceState, meta: PoolMeta, delta0: bigint, delta1: bigint): void {
+    const { prices, swapPrice, swapTo } = rb;
+    rb.swapTo = undefined;
+    if (!prices || !swapPrice || delta0 === 0n || delta1 === 0n) return;
+    const average = Math.abs(Number(formatUnits(delta1, meta.token1.decimals)) / Number(formatUnits(delta0, meta.token0.decimals)));
+    rb.prices = afterOwnSwap(prices, swapPrice, average, delta0 > 0n, swapTo);
+  }
+
   /** What a swap in the position's pool cost: what went in against what came out, at the pool's price right before it. */
   private async recordSwapCost(rb: RebalanceState, meta: PoolMeta, delta0: bigint, delta1: bigint): Promise<void> {
     const price = rb.swapPrice;
@@ -2604,7 +2613,7 @@ export class Rebalancer {
           })
         : this.dex.swapData(params),
     };
-    rb.swapPrice = humanPrice(sqrtPriceX96ToNumber(pool.sqrtPriceX96), meta.token0.decimals, meta.token1.decimals);
+    rb.swapPrice = this.poolPrice(meta, pool);
     const receipt = await this.sendSwap(rb, 'swap', label, request);
     await this.complete(rb, 'swap', receipt);
   }
@@ -3352,7 +3361,8 @@ export class Rebalancer {
           })
         : this.dex.swapData(params),
     };
-    rb.swapPrice = humanPrice(sqrtPriceX96ToNumber(pool.sqrtPriceX96), meta.token0.decimals, meta.token1.decimals);
+    rb.swapPrice = this.poolPrice(meta, pool);
+    rb.swapTo = swap.sqrtPriceX96After ? this.poolPrice(meta, { ...pool, sqrtPriceX96: swap.sqrtPriceX96After }) : undefined;
     const receipt = await this.sendSwap(rb, 'swap', label, request);
     await this.complete(rb, 'swap', receipt);
   }
@@ -3901,6 +3911,7 @@ export class Rebalancer {
         rb.pendingTx = undefined;
         rb.budget0 = max0(BigInt(rb.budget0) + delta0).toString();
         rb.budget1 = max0(BigInt(rb.budget1) + delta1).toString();
+        this.trustOwnSwap(rb, meta, delta0, delta1);
         await this.recordSwapCost(rb, meta, delta0, delta1);
         if (rb.kind === 'exit' || rb.kind === 'decrease') {
           this.out.log(`Getauscht: ${this.fmtSigned(delta0, meta.token0)}, ${this.fmtSigned(delta1, meta.token1)}`);
@@ -4630,11 +4641,14 @@ export class Rebalancer {
     return this.oracle!.elsewhere(meta.address, meta.token0.address, meta.token1.address);
   }
 
-  /** What speaks against the pool's price of now (src/price-trust.ts): it is far from `lower` … `upper`, and others do not name it. */
-  private async priceDoubt(meta: PoolMeta, pool: PoolView, lower: number, upper: number): Promise<PriceDoubt | undefined> {
+  /**
+   * What speaks against the pool's price of now (src/price-trust.ts): others name another one, or it is far beyond
+   * `lower` … `upper` and nobody confirms it. Others are asked once it is far, or `anyway`.
+   */
+  private async priceDoubt(meta: PoolMeta, pool: PoolView, [lower, upper]: TrustedPrices, anyway = false): Promise<PriceDoubt | undefined> {
     const price = this.poolPrice(meta, pool);
     const share = strayed(price, lower, upper, pool.fee);
-    if (share === undefined) return undefined;
+    if (share === undefined && !anyway) return undefined;
     const { usd0, usd1, silent } = await this.elsewhere(meta);
     const doubt = farPriceDoubt({ price, share, feePips: pool.fee, tokens: [[meta.token0.symbol, usd0], [meta.token1.symbol, usd1]], silent });
     // a test chain has no market, and mostly one pool
@@ -4644,7 +4658,7 @@ export class Rebalancer {
   /** Outside its range, but the pool's price is one to wait out: the position stays; a message says so when it goes on. */
   private async waitsOutside(position: PositionData, meta: PoolMeta, pool: PoolView, now: number): Promise<boolean> {
     const price = (tick: number) => humanPrice(sqrtPriceAtTick(tick), meta.token0.decimals, meta.token1.decimals);
-    const { kept, text, tell } = nextDoubt(this.state.doubt, await this.priceDoubt(meta, pool, price(position.tickLower), price(position.tickUpper)), now);
+    const { kept, text, tell } = nextDoubt(this.state.doubt, await this.priceDoubt(meta, pool, [price(position.tickLower), price(position.tickUpper)], true), now);
     const same = sameDoubt(this.state.doubt, kept);
     this.state.doubt = kept;
     if (!same) this.save();
@@ -4659,11 +4673,11 @@ export class Rebalancer {
   private async waitsForPrice(rb: RebalanceState, meta: PoolMeta, pool: PoolView): Promise<boolean> {
     const price = this.poolPrice(meta, pool);
     const now = Date.now();
-    const from = rb.price ?? price;
-    const { kept, text, tell } = nextDoubt(rb.doubt, await this.priceDoubt(meta, pool, from, from), now);
+    const prices = rb.prices ?? [price, price];
+    const { kept, text, tell } = nextDoubt(rb.doubt, await this.priceDoubt(meta, pool, prices), now);
     if (!text) {
       // (the one it began at stays the measure while the price is close to it: many small steps are a far one)
-      if (rb.price === undefined || strayed(price, from, from, pool.fee) !== undefined) rb.price = price;
+      if (!rb.prices || strayed(price, ...prices, pool.fee) !== undefined) rb.prices = [price, price];
       rb.doubt = undefined;
       return false;
     }
@@ -4972,7 +4986,8 @@ export class Rebalancer {
         await this.deadline(),
       );
       await this.ensureAllowance(rb, tokenIn, tx.to, amountIn, aggregator.name);
-      rb.swapPrice = humanPrice(sqrtPriceX96ToNumber(pool.sqrtPriceX96), meta.token0.decimals, meta.token1.decimals);
+      rb.swapPrice = this.poolPrice(meta, pool);
+      rb.swapTo = undefined;
       const more = Number.isFinite(way.gain) ? ` (${formatNumber(Math.round(way.gain * 100_000) / 1000)} % mehr als im eigenen Pool)` : '';
       receipt = await this.sendSwap(
         rb,

@@ -66,12 +66,15 @@ test('Solana: out of its range at a price others do not name, the bot leaves the
   assert.deepEqual([later.positions.list[0]!.doubt, later.positions.holdOf(slot.id)], [undefined, undefined]);
 });
 
-test('Solana: just out of the range nobody is asked; back in it, or left to itself, the bot forgets what it waited for', async () => {
-  const near = bench();
-  near.world.usd = 1;
-  const slot = await outOfRange(near, 150);
-  await near.bot.positions.run();
-  assert.deepEqual([near.asked.length, slot.job, near.fake.state.sent[0]], [0, undefined, 'decrease']);
+test('Solana: just out of the range only a contradiction counts; back in it, or left to itself, the bot forgets what it waited for', async () => {
+  for (const [says, goesOn] of [[1.01, true], [undefined, true], ['nothing', true], [1.06, false]] as const) {
+    const near = bench();
+    const slot = await outOfRange(near, 150);
+    if (says === 'nothing') near.world.silent = true;
+    else if (says) near.world.usd = near.fake.priceUsd() * says;
+    await near.bot.positions.run();
+    assert.deepEqual([near.asked.length > 0, near.fake.state.sent[0], slot.doubt?.text], [true, ...(goesOn ? ['decrease', undefined] : [undefined, 'Der Preis im Pool liegt etwa 5,7 % unter dem Marktpreis'])], `${says}`);
+  }
   const far = bench();
   far.world.usd = far.fake.priceUsd();
   const held = await outOfRange(far, 3_000);
@@ -195,6 +198,33 @@ test('Solana: the price jumps in the middle of a rebalance: the tokens wait in t
   assertSent(second.fake.state.sent, ['decrease', 'swap', 'reset', 'increase']);
   const after = parseOrcaPosition(orcaPosition.address, second.fake.positionData);
   assert.ok(after.tickLower < second.honest + 7_000 && second.honest + 7_000 < after.tickUpper);
+});
+
+test('Solana: what the own swap of a rebalance does to the price of a thin pool is nothing to wait out', async () => {
+  // it leaves the pool 3.4 % lower, while others still name the price from before
+  const play = async (paid: bigint) => {
+    const all = bench();
+    const { fake, world, bot } = all;
+    const slot = await outOfRange(all, 150);
+    world.usd = fake.priceUsd();
+    const { swap } = fake.trader;
+    fake.trader.swap = (async (plan: Parameters<typeof swap>[0], status: unknown, onSigned: Parameters<typeof swap>[2]) => {
+      const done = await swap(plan, status, (sent) => onSigned?.({ ...sent, received: (sent.received * paid) / 1_000n }));
+      if (plan.sellA) fake.state.b -= done.received - (done.received * paid) / 1_000n;
+      fake.moveTo(fake.position.tickLower - 150 - 350);
+      return done;
+    }) as typeof swap;
+    await bot.positions.run();
+    return { slot, sent: fake.state.sent };
+  };
+  // 2 % less than the pool's price on average: its own doing
+  const thin = await play(980n);
+  assertSent(thin.sent, ['decrease', 'swap', 'reset', 'increase']);
+  assert.equal(thin.slot.job, undefined);
+  // it got a good price: then somebody else pushed the pool
+  const pushed = await play(1_000n);
+  assert.deepEqual(pushed.sent, ['decrease', 'swap']);
+  assert.match(pushed.slot.job!.doubt!.text!, /^Der Preis im Pool liegt etwa 3,4 % unter dem Marktpreis$/);
 });
 
 test('Solana: a move and a new position wait too when the price of their pool jumps meanwhile', async () => {

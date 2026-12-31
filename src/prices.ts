@@ -489,6 +489,8 @@ export class PriceOracle {
   /** What the two tokens of a pool cost by everybody but that pool: it is no witness to its own price. */
   async elsewhere(pool: string, token0: string, token1: string): Promise<PricesElsewhere> {
     const doubted = pool.toLowerCase();
+    // read anew with each question: held against the pool's price of now, one of a minute ago speaks against any quick move
+    for (const id of this.prices.keys()) if (id.endsWith(` ${doubted}`)) this.prices.delete(id);
     let silent = false;
     const [usd0, usd1] = await Promise.all(
       [token0, token1].map(async (token) => {

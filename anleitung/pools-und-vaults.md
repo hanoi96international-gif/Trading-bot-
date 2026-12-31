@@ -162,6 +162,10 @@ meist mehr als das Doppelte, die echte APR ist dort höher.
 - **Preis im Pool gegen den Marktpreis:** In fast leeren Pools handelt kaum jemand, ihr Preis kann weit neben dem Markt
   liegen; wer dort einzahlt, verliert die Differenz an den nächsten Händler. Die App vergleicht vor dem Anlegen und warnt ab
   2 % (dazu die Gebühr des Pools). Auf Solana braucht es dann ein zweites Tippen auf „Anlegen“.
+  **Ab 2.3.3** zählt der Pool selbst dabei nicht mehr mit. Kennt die App gerade keinen Marktpreis, sagt sie auch das und warnt
+  (vorher fiel der Vergleich still weg). Ist der Pool der einzige brauchbare Markt eines Tokens, steht das als Hinweis da:
+  Niemand kann seinen Preis bestätigen. Pools, die jemand leer gekauft hat (einer der beiden Token ist ganz weg), nimmt die
+  App nicht mehr an und führt sie nicht mehr im Verzeichnis.
 - **„Meteora antwortet gerade nicht.“ beim Anlegen** ist behoben: Die App fragte Jupiter nach dem Pool, und Jupiter kennt
   durch manche Pools nur in einer Richtung einen Weg. Jetzt findet sie den Pool über Bin-Schritt und Gebühr direkt auf der
   Chain.

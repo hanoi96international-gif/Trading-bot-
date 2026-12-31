@@ -1,6 +1,6 @@
 import type { Earnings } from './earnings.ts';
 import type { KeptStreamLeaf } from './fables.ts';
-import type { KeptDoubt } from './price-trust.ts';
+import type { KeptDoubt, TrustedPrices } from './price-trust.ts';
 
 export type Step = 'unstake' | 'withdraw' | 'collect' | 'swapReward' | 'swap' | 'mint' | 'increase' | 'stake' | 'claim';
 /**
@@ -100,10 +100,11 @@ export interface RebalanceState {
   tickLower?: number;
   tickUpper?: number;
   /**
-   * Rebalance: the pool's price (token1 per token0, whole tokens) it may put money around: the one it began at, or one
-   * further off that somebody else confirmed (src/price-trust.ts). Unset: the next one it looks at.
+   * Rebalance: the pool's prices (token1 per token0, whole tokens) it may put money around: the one it began at, or one
+   * further off that somebody else confirmed, up to where its own swaps moved it (src/price-trust.ts). Unset: the next
+   * one it looks at.
    */
-  price?: number;
+  prices?: TrustedPrices;
   /** The pool has a price others do not confirm: the rebalance waits. */
   doubt?: KeptDoubt;
   /** How often the range had to be planned again because the price moved between swap and mint. */
@@ -122,6 +123,8 @@ export interface RebalanceState {
   failurePauses?: number;
   /** Price of the pool (token1 per token0, whole tokens) right before the swap that is out: what it cost (see Earnings.swaps). */
   swapPrice?: number;
+  /** Where that swap leaves the pool's price by its quote (a swap in the own pool). */
+  swapTo?: number;
   /** An aggregator was tried for the swap into the ratio (one try per swap): the next try goes through the own pool. */
   routeTried?: boolean;
   /** The swap did not get in with the minimal priority fee, use the node's suggestion. */

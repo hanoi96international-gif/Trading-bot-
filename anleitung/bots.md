@@ -191,6 +191,8 @@ sobald sich das klar lohnt:
   Scheitert das Anlegen, versucht er es wieder (die Token liegen solange im Wallet, du bekommst eine Meldung); fehlen
   die Token danach (ein früherer Versuch hat die Position doch angelegt, die Antwort ging verloren), legt er keine
   zweite an, sondern sagt es (die Suche „Positionen der Wallet suchen“ findet sie).
+- **Preis des neuen Pools (ab 2.3.3, auch auf Solana):** Liegt er neben dem Markt, kennt gerade niemand einen Marktpreis oder
+  ist der Pool der einzige Markt eines Tokens, zieht er dorthin nicht um; die Notiz des Bots nennt den Grund.
 - **Wo:** im Reiter Bots als Vorlage, oder am Hinweis „Besserer Pool“ einer Position mit „Von selbst umziehen“.
   Testmodus meldet nur, wann und wohin er umgezogen wäre; „Vorher fragen“ schlägt den Umzug vor.
 - **Auf Solana (ab 1.62.0)** gelten dieselben Regeln für die Pools eines Paars auf Orca, Raydium und Meteora. Vor dem

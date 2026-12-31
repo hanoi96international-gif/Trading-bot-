@@ -122,7 +122,8 @@ Orca. Sie stehen im Reiter „Positionen“ nach denen der EVM-Chains.
   Position einstellbar, neue 30 Sekunden; vorher fest 10 Minuten, die bestehende automatische Positionen behalten):
   Er zieht alles ab (mit
   Gebühren und Rewards), tauscht ins Verhältnis einer neuen Range um den Preis (Breite wie unter „Range“
-  eingestellt) und zahlt wieder ein. Bei **Orca** bleibt es dieselbe Position (dasselbe NFT, nur die Range wird
+  eingestellt) und zahlt wieder ein. Nennen andere Pools einen anderen Preis als dieser, wartet er vorher
+  (ab 2.3.3, siehe „Weggesprungener Preis“ in [Was der Bot genau macht](ablauf.md)). Bei **Orca** bleibt es dieselbe Position (dasselbe NFT, nur die Range wird
   verschoben), bei **Raydium** schließt er sie und legt eine neue an (neues NFT). Die Erträge zahlt er automatisch
   wieder ein, sobald es sich lohnt (siehe unten), oder nach festen Stunden (ab 1 $), oder nie. Rewards in anderen Token als denen des Paars (z. B. ORCA,
   RAY oder ein Token des Projekts) tauscht er ab 1.53.0 bei Rebalance und Compound in den Token des Paars, von dem

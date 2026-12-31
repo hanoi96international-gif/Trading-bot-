@@ -106,3 +106,6 @@ Rebalance offen ist.
 
 Du bekommst dann Meldungen, wenn die Position aus dem Bereich läuft, wenn ein Rebalance oder Compound
 startet und fertig ist, und wenn etwas schiefgeht.
+
+Ab 2.3.3 wartet auch der Bot auf dem Rechner, wenn andere Pools einen anderen Preis nennen als der Pool der Position (siehe
+„Weggesprungener Preis“ in [Was der Bot genau macht](ablauf.md)). Den Preis trotzdem nehmen, „Neu aufstellen“, geht nur in der App.

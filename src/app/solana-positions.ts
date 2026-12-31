@@ -9,7 +9,7 @@ import type { SolanaDirectoryPool } from '../pool-directory.ts';
 import type { Refusal } from '../pool-verify.ts';
 import { shownSign } from '../currency.ts';
 import { type PoolDoubt, dollars, isOffMarket, marketGap, priceDoubt } from '../pool-health.ts';
-import { type KeptDoubt, PRICE_LOSS, PRICE_WAIT_MS, type PriceDoubt, farPriceDoubt, nextDoubt, sameDoubt, strayed } from '../price-trust.ts';
+import { type KeptDoubt, PRICE_LOSS, PRICE_WAIT_MS, type PriceDoubt, type TrustedPrices, afterOwnSwap, farPriceDoubt, nextDoubt, sameDoubt, strayed } from '../price-trust.ts';
 import type { MarketPrice } from '../market-price.ts';
 import type { ClmmDex, ClmmPool, ClmmPosition, TickGrowth } from '../solana/clmm.ts';
 import {
@@ -372,6 +372,8 @@ export interface SolanaOutgoing {
   forSol?: boolean;
   /** An exit's swap into a dollar token the pair does not have: what it brings (dollars), beside the budget. */
   dollars?: number;
+  /** A swap into the ratio of a new range: the pool's price right before it (raw B per raw A). */
+  price?: number;
   /** Other tokens the transaction brings into the wallet (rewards not in the pair; raw, as text). */
   gained?: Record<string, string>;
   /**
@@ -455,10 +457,11 @@ export interface SolanaJob {
   /** The pool the position came from: if the new one does not take it, it goes back in there (once). */
   back?: SolanaMove;
   /**
-   * What opens a new range: the pool's price it may put money around, the one it began at or one further off that others
-   * confirmed (src/price-trust.ts). Unset: the next one it looks at. `doubt`: they do not confirm it, the job waits.
+   * What opens a new range: the pool's prices it may put money around, the one it began at or one further off that others
+   * confirmed, up to where its own swaps moved it (src/price-trust.ts). Unset: the next one it looks at. `doubt`: they do
+   * not confirm it, the job waits.
    */
-  price?: number;
+  prices?: TrustedPrices;
   doubt?: KeptDoubt;
 }
 
@@ -2881,14 +2884,16 @@ export class SolanaPositions {
     return { tokens: named(usd), own, silent };
   }
 
-  /** What speaks against the pool's price of now (src/price-trust.ts): it is far from `lower` … `upper`, and others do not confirm it. */
-  private async farDoubt(pool: SolanaPool, mints: Map<string, MintInfo>, lower: number, upper: number): Promise<PriceDoubt | undefined> {
+  /**
+   * What speaks against the pool's price of now (src/price-trust.ts): others name another one, or it is far beyond
+   * `lower` … `upper` and nobody confirms it. Others are asked once it is far, or `anyway`.
+   */
+  private async farDoubt(pool: SolanaPool, mints: Map<string, MintInfo>, [lower, upper]: TrustedPrices, anyway = false): Promise<PriceDoubt | undefined> {
     const price = this.storedPrice(pool, mints);
-    // (nearly every time that is all, and nobody is asked for anything)
-    if (strayed(price, lower, upper) === undefined) return undefined;
+    if (!anyway && strayed(price, lower, upper) === undefined) return undefined;
     const feePips = await this.feePips(this.need().rpc, pool);
     const share = strayed(price, lower, upper, feePips);
-    if (share === undefined) return undefined;
+    if (share === undefined && !anyway) return undefined;
     const { tokens, silent } = await this.elsewhere(pool, mints, feePips);
     return farPriceDoubt({ price, share, feePips, tokens, silent });
   }
@@ -3516,7 +3521,7 @@ export class SolanaPositions {
         compoundAuto: true,
         addedAt: this.now(),
         history: [],
-        job: { kind: 'create', step: 'swap', startedAt: this.now(), budgetA: input.amountA.toString(), budgetB: input.amountB.toString(), price: this.storedPrice(pool, mints) },
+        job: { kind: 'create', step: 'swap', startedAt: this.now(), budgetA: input.amountA.toString(), budgetB: input.amountB.toString(), prices: [this.storedPrice(pool, mints), this.storedPrice(pool, mints)] },
       };
       if (input.range) setRange(slot, input.range);
       this.slots.push(slot);
@@ -3613,7 +3618,7 @@ export class SolanaPositions {
     if (!slot?.job) return;
     slot.retryAt = undefined;
     // it waited for another price: the user goes on with the one there is
-    if (slot.job.doubt) slot.job.price = undefined;
+    if (slot.job.doubt) slot.job.prices = undefined;
     this.save();
     this.bump();
     void this.run();
@@ -3828,7 +3833,7 @@ export class SolanaPositions {
   /** Out of range, but the pool's price is one to wait out: the position stays; a message says so when it goes on. */
   private async waitsOutside(slot: SolanaSlot, pool: SolanaPool, { tickLower, tickUpper }: SolanaPosition): Promise<boolean> {
     const mints = await this.mintInfos(this.need().rpc, [pool.mintA, pool.mintB]);
-    const doubt = await this.farDoubt(pool, mints, this.storedPrice(pool, mints, tickLower), this.storedPrice(pool, mints, tickUpper));
+    const doubt = await this.farDoubt(pool, mints, [this.storedPrice(pool, mints, tickLower), this.storedPrice(pool, mints, tickUpper)], true);
     const before = slot.doubt;
     const { kept, text, tell } = nextDoubt(before, doubt, this.now());
     slot.doubt = kept;
@@ -3845,12 +3850,12 @@ export class SolanaPositions {
   /** Pauses a job that opens a new range while its pool has such a price since it began (its tokens lie in the wallet). */
   private async waitsForPrice(slot: SolanaSlot, job: SolanaJob, pool: SolanaPool, mints: Map<string, MintInfo>): Promise<boolean> {
     const price = this.storedPrice(pool, mints);
-    const from = job.price ?? price;
+    const prices = job.prices ?? [price, price];
     const first = !job.doubt;
-    const { kept, text, tell } = nextDoubt(job.doubt, await this.farDoubt(pool, mints, from, from), this.now());
+    const { kept, text, tell } = nextDoubt(job.doubt, await this.farDoubt(pool, mints, prices), this.now());
     if (!text) {
       // (the one it began at stays the measure while the price is close to it: many small steps are a far one)
-      if (job.price === undefined || strayed(price, from, from) !== undefined) job.price = price;
+      if (!job.prices || strayed(price, ...prices) !== undefined) job.prices = [price, price];
       if (!first) {
         slot.retryAt = undefined;
         slot.lastError = undefined;
@@ -3921,7 +3926,7 @@ export class SolanaPositions {
   }
 
   private startJob(slot: SolanaSlot, kind: 'rebalance' | 'compound', price?: number): void {
-    slot.job = { kind, step: 'withdraw', startedAt: this.now(), budgetA: slot.leftoverA ?? '0', budgetB: slot.leftoverB ?? '0', ...(price !== undefined ? { price } : {}) };
+    slot.job = { kind, step: 'withdraw', startedAt: this.now(), budgetA: slot.leftoverA ?? '0', budgetB: slot.leftoverB ?? '0', ...(price !== undefined ? { prices: [price, price] } : {}) };
     slot.doubt = undefined;
     slot.leftoverA = undefined;
     slot.leftoverB = undefined;
@@ -4135,6 +4140,10 @@ export class SolanaPositions {
       if (out.dollars !== undefined) job.dollars = (job.dollars ?? 0) + out.dollars;
       else job.step = 'deposit';
     } else {
+      // (what the job's own swap did to the pool's price is nothing to wait out)
+      if (job.prices && out.price && changeA !== 0n && changeB !== 0n) {
+        job.prices = afterOwnSwap(job.prices, out.price, Math.abs(Number(changeB) / Number(changeA)), changeA > 0n);
+      }
       this.note(slot, 'Getauscht ins Verhältnis der Range.', out.signature);
       job.step = 'deposit';
     }
@@ -4448,6 +4457,7 @@ export class SolanaPositions {
     const refused = refuse?.(plan);
     if (refused) return refused;
     const balance = swap.sell === 'A' ? held.a : held.b;
+    const price = pool.dex === 'meteora' ? binPrice(pool.pair.activeId, pool.pair.binStep) : (Number(pool.sqrtPrice) / 2 ** 64) ** 2;
     try {
       await this.trader.swap(plan, progress, (sent) => {
         const sold = (-swap.amount).toString();
@@ -4462,6 +4472,7 @@ export class SolanaPositions {
           // bought from the budget and still the position's money: what it pays later counts then
           ...(forSol ? { forSol: true, sol: sent.received.toString() } : {}),
           ...(dollars ? { dollars: dollars.usdOf(sent.received) } : {}),
+          ...(job.prices && !forSol ? { price } : {}),
           at: this.now(),
         };
         this.save();
@@ -4474,7 +4485,6 @@ export class SolanaPositions {
     }
     if (!job.out) throw new SolanaPositionError('Der Tausch hat keine Transaktion gemeldet.');
     if (job.kind === 'rebalance' && !forSol) {
-      const price = pool.dex === 'meteora' ? binPrice(pool.pair.activeId, pool.pair.binStep) : (Number(pool.sqrtPrice) / 2 ** 64) ** 2;
       const worth = swap.sell === 'A' ? Number(swap.amount) * price : Number(swap.amount) / price;
       slot.swapShare = learnSwapShare(slot.swapShare, worth - Number(swap.sell === 'A' ? big(job.out.changeB) : big(job.out.changeA)), worth);
     }
@@ -4615,7 +4625,7 @@ export class SolanaPositions {
       move: into,
       // back into the old pool only once: if that fails too, it goes on trying there
       ...(job.kind === 'exit' && job.back ? { back: job.back } : {}),
-      ...(into.price !== undefined ? { price: into.price } : {}),
+      ...(into.price !== undefined ? { prices: [into.price, into.price] } : {}),
       lastSignature: job.lastSignature,
     };
     this.save();

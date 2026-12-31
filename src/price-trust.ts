@@ -2,9 +2,10 @@
 //
 // Once the price left a position's range, next to nobody else may have money in a small pool. Then anybody moves its price
 // as far as they like for next to nothing, and a new position around that price pays them the difference: at ten times the
-// real price nearly half of the money. So a price beyond the range, or away from the one the operation began at, is held
-// against what the tokens cost elsewhere, and waited out while others say it is wrong. One close by is simply taken: that
-// is nearly every one, it costs no question, and a wrong one could cost little there.
+// real price nearly half of the money. At the bound of a wide range the price is far from the one it was set up around
+// already. So before a rebalance takes the position apart, the pool's price is held against what the tokens cost elsewhere,
+// and waited out while others say it is wrong. Where nobody else names one, it counts how far it jumped beyond the range.
+// In the middle of the operation others are asked again only once it strayed from the price it began at.
 import { OFF_MARKET, isOffMarket, marketGap, offMarketText } from './pool-health.ts';
 
 /**
@@ -27,17 +28,31 @@ export const PRICE_TELL_MS = 5 * 60_000;
 export const PRICE_LOSS = 'Eine neue Position dort verlöre die Differenz an andere';
 export const DEPOSIT_LOSS = 'Was du jetzt einzahlst, tauschen andere zu diesem Preis heraus, und du verlierst die Differenz. Besser warten, bis er wieder passt.';
 
-/** How far a price stands beyond a range, as a share of its nearer bound; undefined where it is simply taken. */
+/** How far a price stands beyond a range, as a share of its nearer bound; undefined where that is next to nothing. */
 export function strayed(price: number, lower: number, upper: number, feePips = 0): number | undefined {
   const share = price > upper ? price / upper - 1 : price < lower ? lower / price - 1 : 0;
   const fee = feePips > 0 && feePips < 1_000_000 ? feePips / 1_000_000 : 0;
   return share > OFF_MARKET + fee ? share : undefined;
 }
 
+/** The prices of its pool an operation may put money around: the one it began at, up to where its own swaps moved it. */
+export type TrustedPrices = [lower: number, upper: number];
+
+/**
+ * After a swap of the operation itself: it moves the price of a thin pool further than one may stray, and that is no
+ * doubt. `to`: where its quote saw the pool's price then. Without one (it went another way, or no quoter answered) the
+ * `average` it got tells how far it can have moved it at most: a pool whose money lies evenly ends at average² / before.
+ */
+export function afterOwnSwap([lower, upper]: TrustedPrices, before: number, average: number, up: boolean, to?: number): TrustedPrices {
+  const factor = (to ?? average ** 2 / before) / before;
+  if (!(factor > 0) || !Number.isFinite(factor)) return [lower, upper];
+  return up ? [lower, upper * Math.max(1, factor)] : [lower * Math.min(1, factor), upper];
+}
+
 export interface FarPrice {
   /** Whole B per whole A in the pool, how far that is beyond the range (strayed), and the pool's fee in millionths. */
   price: number;
-  share: number;
+  share?: number;
   feePips?: number;
   /** The two tokens, with what the others say they cost. */
   tokens: readonly (readonly [symbol: string, usd: number | undefined])[];
@@ -51,11 +66,11 @@ export interface PriceDoubt {
   forMs?: number;
 }
 
-/** What speaks against a far price; undefined if others name it too, or nobody else could. */
+/** What speaks against a price; undefined if others name it too, or nobody else could and it is close enough. */
 export function farPriceDoubt({ price, share, feePips, tokens, silent }: FarPrice): PriceDoubt | undefined {
   const gap = marketGap(price, tokens[0]?.[1], tokens[1]?.[1]);
   if (gap !== undefined) return isOffMarket(gap, feePips) ? { text: offMarketText(gap) } : undefined;
-  if (share <= FAR_ALONE && !silent) return undefined;
+  if (share === undefined || (share <= FAR_ALONE && !silent)) return undefined;
   const names = tokens.filter(([, usd]) => !usd).map(([symbol]) => symbol);
   const percent = share * 100;
   const far = percent >= 1_000 ? 'mehr als 1.000' : percent.toLocaleString('de-DE', { maximumFractionDigits: percent < 10 ? 1 : 0 });

@@ -315,7 +315,7 @@ function appTrader(user: Wallet, options: TraderOptions = {}): Trader {
     provider: () => provider,
     requireEngine: () => ({ address: user.address, sendLock: () => lock, signerOn: () => user }),
     fees: async () => ({ tip: 1_000_000n, maxFee: 5_000_000_000n }),
-    oracle: async () => ({ gasWethAddress: wethAddress, usd: async () => undefined, stableAddresses: () => [usdcAddress], learnPool: () => undefined }),
+    oracle: async () => ({ gasWethAddress: wethAddress, usd: async () => undefined, elsewhere: async () => ({ silent: false }), stableAddresses: () => [usdcAddress], learnPool: () => undefined }),
     token: async (_chain: string, address: string) => {
       const token = new Contract(address, ERC20_ABI, provider);
       return { symbol: (await token.symbol()) as string, decimals: Number(await token.decimals()) };

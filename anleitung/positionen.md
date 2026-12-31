@@ -22,6 +22,8 @@ zu der, von der sie kam, und dann zur Übersicht.
 **Eine Position** zeigt ohne Antippen das Wichtigste: Paar, DEX, Chain und Modus, Wert und Gewinn, die Range als Balken
 mit unterem Ende, Preis und oberem Ende, was offen ist, die APR und den Ertrag pro Tag, dazu „Abholen“ und „Erhöhen“.
 Liegt der Preis außerhalb, wird der Punkt gelb, es steht da, auf welcher Seite, und „Neu aufstellen“ ist der erste Knopf.
+Nennen andere Pools einen anderen Preis als der Pool der Position (mehr als 2 % und seine Gebühr daneben), wartet der Bot, und dort steht, warum (ab 2.3.3,
+siehe „Weggesprungener Preis“ in [Was der Bot genau macht](ablauf.md)). Auch vor „Erhöhen“ und „Neu aufstellen“ steht es da.
 Alles Weitere liegt hinter **„Mehr“**: Verringern, Auflösen, Gewinn und Verlust genauer, Range, Modus, Staken oder
 Gebühren, Auto-Compound, besserer Pool, Zusammensetzung, Verlauf, Schutz und Einstellungen.
 
