@@ -31,7 +31,7 @@ import { SolanaRpc, sendAndConfirm } from '../src/solana/rpc.ts';
 import { compileLegacyMessage, parseTransaction, transactionId, unsignedTransaction } from '../src/solana/tx.ts';
 import { orcaPositionAddress, parseOrcaPool, parseOrcaPosition } from '../src/solana/whirlpool.ts';
 import { useDelay } from '../src/timers.ts';
-import { poolSwap } from './solana-swaps.ts';
+import { poolSwap, swapStops } from './solana-swaps.ts';
 import { METEORA_TEST_PAIRS, SOLANA_PROGRAMS, SvmChain, TEST_POOLS } from './solana-svm.ts';
 
 let passed = 0;
@@ -181,17 +181,17 @@ function strangerSwap(poolAddress: string, dex: 'orca' | 'raydium', aToB: boolea
   }
 }
 
-/** Pushes the price below the position's range (a sale of token A that stops three tick spacings under it). */
+/** Pushes the price below the position's range (sales of token A, the last one stops three tick spacings under it). */
 function priceBelow(slotPool: string, dex: 'orca' | 'raydium', tickLower: number): void {
   const pool = readPool(slotPool, dex);
-  strangerSwap(slotPool, dex, true, chain.tokenAmount(pool.vaultA) * 10n, sqrtPriceAtTick(tickLower - 3 * pool.tickSpacing, dex));
+  for (const stop of swapStops(pool, sqrtPriceAtTick(tickLower - 3 * pool.tickSpacing, dex))) strangerSwap(slotPool, dex, true, chain.tokenAmount(pool.vaultA) * 10n, stop);
   assert.ok(readPool(slotPool, dex).tickCurrent < tickLower, 'Preis unter der Range');
 }
 
 /** The other way: strangers buy until the price is above the range. */
 function priceAbove(slotPool: string, dex: 'orca' | 'raydium', tickUpper: number): void {
   const pool = readPool(slotPool, dex);
-  strangerSwap(slotPool, dex, false, chain.tokenAmount(pool.vaultB) * 100n, sqrtPriceAtTick(tickUpper + 3 * pool.tickSpacing, dex));
+  for (const stop of swapStops(pool, sqrtPriceAtTick(tickUpper + 3 * pool.tickSpacing, dex))) strangerSwap(slotPool, dex, false, chain.tokenAmount(pool.vaultB) * 100n, stop);
   assert.ok(readPool(slotPool, dex).tickCurrent >= tickUpper, 'Preis über der Range');
 }
 

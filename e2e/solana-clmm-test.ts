@@ -26,7 +26,7 @@ import {
 } from '../src/solana/raydium-clmm.ts';
 import { type Instruction, addSignature, compileLegacyMessage, parseTransaction, signTransaction, unsignedTransaction } from '../src/solana/tx.ts';
 import { ORCA_TICKS_PER_ARRAY, orcaTickArrayAddress, orcaTickGrowth, parseOrcaPool, parseOrcaPosition } from '../src/solana/whirlpool.ts';
-import { poolSwap } from './solana-swaps.ts';
+import { poolSwap, swapStops } from './solana-swaps.ts';
 import { afterTransferFee, mintInfoOf } from '../src/app/solana-positions.ts';
 import { SOLANA_PROGRAMS, SvmChain, TEST_POOLS } from './solana-svm.ts';
 
@@ -199,8 +199,8 @@ async function scenario(name: string, dex: 'orca' | 'raydium', address: string):
   assert.equal(after.b - before.b, more.needB);
   ok(`${label}: erhöht, Beträge genau wie berechnet`);
 
-  // a large sale moves the price below the range
-  swap(true, vault().a * 5n, sqrtPriceAtTick(position.tickLower - 3 * pool.tickSpacing, dex));
+  // large sales move the price below the range
+  for (const stop of swapStops(pool, sqrtPriceAtTick(position.tickLower - 3 * pool.tickSpacing, dex))) swap(true, vault().a * 5n, stop);
   assert.ok(pool.tickCurrent < position.tickLower, 'Preis unter dem Bereich');
   pool = readPool(address, dex);
   position = readPosition(opened.position, dex);

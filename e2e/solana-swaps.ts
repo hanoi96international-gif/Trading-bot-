@@ -1,7 +1,7 @@
 // Swaps of a stranger in the tests: they earn the test position fees and move the price out of its range. Only the
 // tests trade directly in a pool (the app swaps over Jupiter, Raydium's router and Relay).
 import type { ClmmPool } from '../src/solana/clmm.ts';
-import { tickArrayStart } from '../src/solana/clmm-math.ts';
+import { sqrtPriceAtTick, tickArrayStart, tickAtSqrtPrice } from '../src/solana/clmm-math.ts';
 import { Writer, anchorDiscriminator } from '../src/solana/layout.ts';
 import { MEMO_PROGRAM, TOKEN_2022_PROGRAM, TOKEN_PROGRAM, associatedTokenAddress } from '../src/solana/programs.ts';
 import { RAYDIUM_CLMM_PROGRAM, RAYDIUM_TICKS_PER_ARRAY, raydiumBitmapExtension, raydiumTickArrayAddress } from '../src/solana/raydium-clmm.ts';
@@ -104,4 +104,17 @@ export function raydiumSwap(input: SwapInput): Instruction {
 
 export function poolSwap(input: SwapInput): Instruction {
   return input.pool.dex === 'orca' ? orcaSwap(input) : raydiumSwap(input);
+}
+
+/**
+ * Where one trade after the other stops on the way to a price: a trade gets through three tick arrays at most (Orca), and
+ * a pool full of positions costs it more than the 1.4 million units a transaction may use (Raydium's SOL/USDC, 31.12.2026).
+ */
+export function swapStops(pool: ClmmPool, target: bigint): bigint[] {
+  const step = (pool.dex === 'orca' ? ORCA_TICKS_PER_ARRAY : RAYDIUM_TICKS_PER_ARRAY) * pool.tickSpacing;
+  const end = tickAtSqrtPrice(target, pool.dex);
+  const way = Math.sign(end - pool.tickCurrent);
+  const stops: bigint[] = [];
+  for (let tick = pool.tickCurrent + way * step; way * (end - tick) > 0; tick += way * step) stops.push(sqrtPriceAtTick(tick, pool.dex));
+  return [...stops, target];
 }
