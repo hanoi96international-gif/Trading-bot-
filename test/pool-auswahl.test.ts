@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AGAINST_COIN, AGAINST_FUND, AGAINST_LISTED, type Candidate, MOST_OF_KNOWN, TURNS, Tally, amountsIn, countedNumbers, demandsOf, isAlive, isHollow, isTurnOf, largeEnough, parOf, plainName, rateIn, unfitBecause } from '../scripts/pool-scan/auswahl.ts';
+import { AGAINST_COIN, AGAINST_FUND, AGAINST_LISTED, type Candidate, MOST_OF_KNOWN, TURNS, Tally, amountsIn, countedNumbers, demandsOf, isAlive, isHollow, isTurnOf, largeEnough, marketOf, parOf, plainName, rateIn, unfitBecause } from '../scripts/pool-scan/auswahl.ts';
 import { type Coin, type ScannedPool, coinsOn, knownWorth } from '../scripts/pool-scan/lesen.ts';
 import { BROKEN_DOLLARS, CURRENCY_TOKENS } from '../src/currency-data.ts';
 import { everyToken } from '../src/pool-factories.ts';
@@ -149,6 +149,34 @@ test('why a pool with money is not listed', () => {
   assert.equal(why(made([USDC, NOBODY], 'NEW', { volumeUsd1d: 0, prices: undefined }, { stayed: true })), undefined);
   assert.equal(why(made([USDC, NOBODY], 'TRX', { volumeUsd1d: 0, prices: undefined }, { stayed: true })), 'Nachahmer');
   assert.equal(why({ ...made([USDC, NOBODY], 'NEW'), tokens: undefined }), undefined, 'die Token nennt erst die Chain');
+});
+
+test('what a token costs elsewhere is what the middle dollar traded of it was traded at, not the word of the largest pool', () => {
+  const [ether, tether, dollar] = ['0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', '0xdac17f958d2ee523a2206206994597c13d831ec7', '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48'];
+  const named = (tokens: string[], prices: [string, number][], volumeUsd1d: number, tvlUsd: number, chainId = '1') => ({ chainId, tokens, numbers: { symbols: new Map(), tvlUsd, knownUsd: tvlUsd, volumeUsd1d, gecko: false, prices: new Map(prices) } as unknown as PoolNumbers });
+  // DexScreener on 31.12.2026: three coins on Curve, "2.3 billion $" in it at another price of ETH, and the pools ETH is traded in
+  const curve = named([ether, tether], [[ether, 0.031], [tether, 1]], 322_507, 2_322_044_706);
+  const pools = [
+    curve,
+    named([ether, dollar], [[ether, 1_648.97], [dollar, 1]], 24_591_839, 74_416_889),
+    named([ether, dollar], [[ether, 1_650.26], [dollar, 0.9996]], 43_348_633, 60_768_828),
+    named([ether, tether], [[ether, 1_651.98], [tether, 0.9989]], 41_472_874, 14_979_968),
+  ];
+  const market = marketOf(pools);
+  assert.equal(market.get(`1:${ether}`), 1_650.26);
+  assert.ok(market.get(`1:${tether}`)! > 0.99);
+  // the coin of the chain costs what the wrapped one does, and a token against one the app does not know says nothing
+  assert.equal(marketOf([named([NATIVE, dollar], [[NATIVE, 1_700], [dollar, 1]], 10, 10)]).get(`1:${ether}`), 1_700);
+  assert.equal(marketOf([named([ether, NOBODY], [[ether, 9], [NOBODY, 9]], 1e6, 1e6), { chainId: '1', tokens: [ether, dollar] }]).size, 0);
+  // where nobody trades the money in the pools counts, and one of three does not outweigh the others
+  const idle = [named([ether, dollar], [[ether, 1_600]], 0, 500), named([ether, dollar], [[ether, 1_640]], 0, 400), named([ether, dollar], [[ether, 9]], 0, 600)];
+  assert.equal(marketOf(idle).get(`1:${ether}`), 1_600);
+  // each chain has its own price
+  assert.deepEqual([...marketOf([named([WETH, USDC], [[WETH, 2_000]], 1, 1, '8453'), ...idle]).keys()].sort(), [`1:${ether}`, `8453:${WETH}`]);
+  // so CULT against ETH is as fair as it was
+  const cult = { chainId: '1', tokens: [ether, NOBODY] as [string, string], fund: false, numbers: { ...named([], [[ether, 1_655], [NOBODY, 0.0000002]], 10_964, 2_762_443).numbers, symbols: new Map([[ether, 'WETH'], [NOBODY, 'CULT']]), knownUsd: 1_844_154 } };
+  const because = (at: ReadonlyMap<string, number>) => unfitBecause(cult, { listed: new Set([`1:${NOBODY}`]), market: (chainId, token) => at.get(`${chainId}:${token}`), now: NOW });
+  assert.deepEqual([because(market), because(new Map([[`1:${ether}`, 0.031]]))], [undefined, 'Kurs nur aus diesem Pool']);
 });
 
 test('a pool with a token nobody lists is alive with money, trading and some days behind it', () => {

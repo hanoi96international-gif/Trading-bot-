@@ -21,7 +21,7 @@ import { type LearnedToken, learnTokens, learnedTokens } from '../src/learned-to
 import { DIRECTORY_OLD_MS, type DirectoryPool, type OtherPool, type PoolDirectory, type SolanaDirectoryPool, packDirectory, readDirectory } from '../src/pool-directory.ts';
 import { GECKO_POOLS, PoolPurse, factoryPools, geckoDexPath, geckoPoolsPath, everyToken, readGeckoPools, v4Numbers } from '../src/pool-factories.ts';
 import { DEXSCREENER_API, DEXSCREENER_CHAINS, GECKO_API } from '../src/pool-sources.ts';
-import { KNOWN_POOL_USD, LEAST_POOL_USD, type PoolNumbers, listedPool, pricedAs, screenedPool, withHeld } from '../src/pool-numbers.ts';
+import { KNOWN_POOL_USD, LEAST_POOL_USD, type PoolNumbers, listedPool, screenedPool, withHeld } from '../src/pool-numbers.ts';
 import { type KeptVerdict, PoolVerifier, guessV4Key, keptVerdict, verdictCounts } from '../src/pool-verify.ts';
 import type { FinderPool } from '../src/pools.ts';
 import { knownWeth } from '../src/prices.ts';
@@ -32,7 +32,7 @@ import { finderList, providerOf as nodeOf, usdOf } from './finder-list.ts';
 import { type Node, namesOf } from './herausgeber.ts';
 import { newOnSolana, newTokensOn, readSources } from './neue-token.ts';
 import { type PastNode, keyFromPast, pastNodesOf } from './pool-keys.ts';
-import { AGAINST_FUND, TURNS, Tally, amountsIn, countedNumbers, demandsOf, isAlive, isTurnOf, largeEnough, parOf, rateIn, unfitBecause } from './pool-scan/auswahl.ts';
+import { AGAINST_FUND, TURNS, Tally, amountsIn, countedNumbers, demandsOf, isAlive, isTurnOf, largeEnough, marketOf, parOf, rateIn, unfitBecause } from './pool-scan/auswahl.ts';
 import { type Coin, type ScannedPool, coinsOn, depthsV4, knownWorth, marketPrices, scanPools } from './pool-scan/lesen.ts';
 import { type Reach, poolsFromLogs, widestSpan } from './pool-logs.ts';
 import { type KeptAccount, solanaDirectory } from './solana-verzeichnis.ts';
@@ -697,21 +697,13 @@ for (const key of fromLogs) {
 
 // ------------------------------------------------------------------ on the chain
 
-/** What a token costs elsewhere: in its largest pool of two tokens the app knows (fairlyPriced). */
-const market = new Map<string, { usd: number; tvlUsd: number }>();
-for (const { chainId, tokens, numbers } of found.values()) {
-  if (!numbers?.prices || !tokens?.every((token) => trustedToken(chainId, token))) continue;
-  for (const [token, usd] of numbers.prices) {
-    const key = `${chainId}:${pricedAs(chainId, token)}`;
-    if (numbers.tvlUsd > (market.get(key)?.tvlUsd ?? 0)) market.set(key, { usd, tvlUsd: numbers.tvlUsd });
-  }
-}
+const market = marketOf(found.values());
 const tally = new Tally();
 const rich = [...found.entries()].filter(([, entry]) => (entry.numbers?.tvlUsd ?? 0) >= LEAST_POOL_USD);
 /** Why a pool with money does not even get to the chain, by its key (`DETAILS`). */
 const unfit = new Map<string, string>();
 const pars = await rates;
-const judged = { listed, market: (chainId: string, token: string) => market.get(`${chainId}:${token}`)?.usd ?? parOf(chainId, pars)(token), now: started };
+const judged = { listed, market: (chainId: string, token: string) => market.get(`${chainId}:${token}`) ?? parOf(chainId, pars)(token), now: started };
 const isFit = ([key, entry]: [string, Found]): boolean => {
   const reason = unfitBecause({ ...entry, numbers: entry.numbers! }, judged);
   if (reason) {

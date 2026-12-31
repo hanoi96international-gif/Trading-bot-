@@ -2453,14 +2453,14 @@ ok('Übersicht: Knopf „Browser“ statt „aero.xyz“ mit allen Seiten mit Wa
 // the Aero card is in the tab DEXe (Aero picked)
 await gotoTab('DEXe');
 // the DEXes as tiles with their logos, Aero picked; positions of a DEX counted on its tile
-assert.equal(await page.locator('.dex-grid .dex-tile').count(), 24, 'alle DEXe als Kacheln (mit Ramses V3, Fluxion, Project X, HyperSwap, Fables, Nest, KittenSwap, Hybra, Supernova, Alandale, Orca, Raydium und Meteora)');
+assert.equal(await page.locator('.dex-grid .dex-tile').count(), 25, 'alle DEXe als Kacheln (mit Ramses V3, Fluxion, Project X, HyperSwap, Fables, Nest, KittenSwap, Hybra, Supernova, Alandale, CommunityV3, Orca, Raydium und Meteora)');
 assert.equal(await page.locator('.dex-tile.active').getAttribute('aria-label'), 'Aero');
 assert.ok(Number(await page.locator('.dex-tile.active .dex-tile-count').innerText()) >= 1, 'Zahl der Aero-Positionen');
 // every tile's logo is built in (before, up., Ramses, Fluxion, Project X, HyperSwap, Fables, Orca and Raydium came
 // over the network and stayed grey when that failed)
 {
   const logos = await page.locator('.dex-grid .dex-tile img').evaluateAll((images) => images.map((image) => [image.closest('.dex-tile')?.getAttribute('aria-label'), (image as HTMLImageElement).src.slice(0, 5)]));
-  assert.equal(logos.length, 24, `ein Logo je Kachel (${JSON.stringify(logos)})`);
+  assert.equal(logos.length, 25, `ein Logo je Kachel (${JSON.stringify(logos)})`);
   assert.deepEqual(logos.filter(([, src]) => src !== 'data:'), [], 'alle DEX-Logos eingebaut');
 }
 await shot('22-dexe');

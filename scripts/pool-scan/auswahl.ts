@@ -2,7 +2,7 @@
 // the rules of scripts/pool-verzeichnis.ts that need neither a node nor a service.
 import { currencyAt } from '../../src/currencies.ts';
 import { famousName, fundAddresses, fundNamed, isDollarAt, trustedToken } from '../../src/fund-tokens.ts';
-import { KNOWN_POOL_USD, LEAST_POOL_USD, type PoolNumbers, fairlyPriced } from '../../src/pool-numbers.ts';
+import { KNOWN_POOL_USD, LEAST_POOL_USD, type PoolNumbers, fairlyPriced, pricedAs } from '../../src/pool-numbers.ts';
 import { plainLine } from '../../src/readable.ts';
 import { type Coin, type ScannedPool, knownWorth } from './lesen.ts';
 
@@ -83,6 +83,31 @@ export interface Judged {
   /** What a token costs elsewhere (`pricedAs`). */
   market: (chainId: string, token: string) => number | undefined;
   now: number;
+}
+
+/**
+ * What the tokens cost elsewhere (`fairlyPriced`), by "chain:address": the price of the middle dollar traded in a day in
+ * the pools of two tokens the app knows; where nobody traded, of the middle dollar that lies in them. The largest pool
+ * alone does not say it: on 31.12.2026 DexScreener named 2.3 billion $ for a pool of three coins on Curve and a price of
+ * ETH to go with them, and 821 pools of Ethereum counted as priced by themselves alone.
+ */
+export function marketOf(pools: Iterable<{ chainId: string; tokens?: readonly string[]; numbers?: PoolNumbers }>): Map<string, number> {
+  const named = new Map<string, { usd: number; traded: number; held: number }[]>();
+  for (const { chainId, tokens, numbers } of pools) {
+    if (!numbers?.prices || !tokens?.every((token) => trustedToken(chainId, token))) continue;
+    for (const [token, usd] of numbers.prices) {
+      const key = `${chainId}:${pricedAs(chainId, token)}`;
+      if (usd > 0) (named.get(key) ?? named.set(key, []).get(key)!).push({ usd, traded: numbers.volumeUsd1d, held: numbers.tvlUsd });
+    }
+  }
+  return new Map(
+    [...named].map(([key, list]) => {
+      const weight = list.some(({ traded }) => traded > 0) ? 'traded' : 'held';
+      const all = list.sort((a, b) => a.usd - b.usd).reduce((sum, entry) => sum + entry[weight], 0);
+      let sum = 0;
+      return [key, (list.find((entry) => (sum += entry[weight]) >= all / 2) ?? list[0]!).usd];
+    }),
+  );
 }
 
 /**
