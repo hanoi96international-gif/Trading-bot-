@@ -1,0 +1,47 @@
+[
+ [
+  "Ein Kurs ohne Geld dahinter zählt",
+  "!numbers?.prices || numbers.provenUsd === 0 ||",
+  "!numbers?.prices ||"
+ ],
+ [
+  "Ohne Handel zählt das ganze Geld",
+  "held: numbers.provenUsd ?? numbers.tvlUsd });",
+  "held: numbers.tvlUsd });"
+ ],
+ [
+  "Was die App weiß, zählt nie",
+  "const said = traded < ENOUGH_TRADED_USD ? known(...(key.split(':') as [string, string])) : undefined;",
+  "const said = undefined;"
+ ],
+ [
+  "Was die App weiß, zählt immer",
+  "const said = traded < ENOUGH_TRADED_USD ? known(",
+  "const said = true ? known("
+ ],
+ [
+  "Kein Handel und nichts bekannt: der erste beste",
+  "const weight = traded > 0 ? 'traded' : 'held';",
+  "const weight = 'traded';"
+ ],
+ [
+  "Milliarden kommen hinein",
+  "if (numbers.tvlUsd > MOST_POOL_USD) return 'Kurs nur aus diesem Pool';\n",
+  ""
+ ],
+ [
+  "Auch gehandelte Pools gelten als verlassen",
+  "volumeUsd1d < QUIET_USD && !isFair(",
+  "!isFair("
+ ],
+ [
+  "Verlassen ist jeder stille Pool",
+  "volumeUsd1d < QUIET_USD && !isFair(rate * usd[1], usd[0]));",
+  "volumeUsd1d < QUIET_USD);"
+ ],
+ [
+  "Der Kurs wird andersherum gerechnet",
+  "!isFair(rate * usd[1], usd[0])",
+  "!isFair(rate * usd[0], usd[1])"
+ ]
+]

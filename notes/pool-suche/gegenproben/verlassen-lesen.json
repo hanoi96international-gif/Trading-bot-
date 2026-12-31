@@ -1,0 +1,27 @@
+[
+ [
+  "Der erste beste Kurs von DexScreener gilt",
+  "side.priceUsd && side.provenUsd >= LEAST_POOL_USD",
+  "side.priceUsd && side.liquidityUsd >= LEAST_POOL_USD"
+ ],
+ [
+  "Pools von Algebra fehlen",
+  "const PRICE_CALLS = ['slot0()', 'globalState()']",
+  "const PRICE_CALLS = ['slot0()']"
+ ],
+ [
+  "Pools von Uniswap V4 fehlen",
+  "address.length === 66 ? (view ? [{ address, to: view, data: `${V4_PRICE_CALL}${address.slice(2)}` }] : [])",
+  "address.length === 66 ? []"
+ ],
+ [
+  "Eine Ablehnung zählt als Kurs",
+  "answer?.success && answer.returnData.length >= 66 ?",
+  "answer && answer.returnData.length >= 66 ?"
+ ],
+ [
+  "Kurs null zählt",
+  "if (first > 0n && !slots.has(address))",
+  "if (!slots.has(address))"
+ ]
+]

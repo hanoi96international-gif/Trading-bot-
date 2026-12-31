@@ -1,0 +1,22 @@
+[
+ [
+  "Raydium ohne Kurs",
+  "...holdings([entry.mintAmountA, entry.mintAmountB], [a, b]),\n      ...priceIn(entry.price),",
+  "...holdings([entry.mintAmountA, entry.mintAmountB], [a, b]),"
+ ],
+ [
+  "Orca ohne Kurs",
+  "...holdings([whole(entry.tokenBalanceA, a), whole(entry.tokenBalanceB, b)], [a, b]),\n      ...priceIn(entry.price),",
+  "...holdings([whole(entry.tokenBalanceA, a), whole(entry.tokenBalanceB, b)], [a, b]),"
+ ],
+ [
+  "Meteora ohne Kurs",
+  "      ...priceIn(entry.current_price),\n",
+  ""
+ ],
+ [
+  "Kurs null ist ein Kurs",
+  "(Number(raw) > 0 && Number.isFinite(Number(raw)) ? { rate: Number(raw) } : {})",
+  "({ rate: Number(raw) })"
+ ]
+]

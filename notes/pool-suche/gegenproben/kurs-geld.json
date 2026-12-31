@@ -1,0 +1,32 @@
+[
+ [
+  "Das Geld hinter dem Kurs ist alles, was im Pool liegt",
+  "return Math.max(0, Math.min(totalUsd, ...most));",
+  "return Math.max(0, totalUsd);"
+ ],
+ [
+  "Nur die erste Seite zählt",
+  "return Math.max(0, Math.min(totalUsd, ...most));",
+  "return Math.max(0, Math.min(totalUsd, most[0]));"
+ ],
+ [
+  "Der beste Pool ist wieder der größte",
+  "if (side.counts && isSurer(side, best.get(address))) best.set(address, side);",
+  "if (side.counts && side.liquidityUsd >= (best.get(address)?.liquidityUsd ?? 0)) best.set(address, side);"
+ ],
+ [
+  "Einseitig nur nach der eigenen Seite",
+  "lopsided: proven < totalUsd,",
+  "lopsided: most[base ? 0 : 1] < totalUsd,"
+ ],
+ [
+  "Milliarden gelten",
+  "|| (finite(liquidity?.usd) ?? 0) > MOST_POOL_USD;",
+  ";"
+ ],
+ [
+  "Zehn Milliarden sind die Grenze",
+  "export const MOST_POOL_USD = 1_000_000_000;",
+  "export const MOST_POOL_USD = 10_000_000_000_000;"
+ ]
+]

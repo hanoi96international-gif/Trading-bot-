@@ -2929,6 +2929,14 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   assert.equal(await finder.locator('.finder-panel').isVisible(), false, 'ein zweiter Tipp schließt das Feld');
   await finder.getByRole('button', { name: 'Stables' }).click();
   await until('Stables', async () => (await finder.innerText()).includes('EURC/USDC') && (await rows.count()) === 1, 10);
+  // the currencies of these coins, each with its number of pools: one tap shows one alone, the next all again
+  const euro = finder.locator('.currency-chip', { hasText: 'Euro' });
+  assert.deepEqual(await finder.locator('.currency-chip').evaluateAll((chips) => chips.map((chip) => chip.getAttribute('aria-label'))), ['Euro (EUR): 1 Pool']);
+  await euro.click();
+  await until('nur Euro', async () => (await euro.getAttribute('aria-pressed')) === 'true' && (await rows.count()) === 1, 10);
+  await shot('13b2-pools-euro');
+  await euro.click();
+  await until('wieder alle Währungen', async () => (await euro.getAttribute('aria-pressed')) === 'false', 10);
   // one group for all crypto (BTC, ETH, XRP and the rest): every pool but the stable one
   await finder.getByRole('button', { name: 'Krypto', exact: true }).click();
   await until('Krypto', async () => (await rows.count()) === ALL_POOLS - 1 && !(await finder.innerText()).includes('EURC/USDC'), 10);
@@ -4772,7 +4780,8 @@ console.log('\n=== Bridge: Relay-API-Schlüssel wird beim Speichern geprüft ===
   let calls = apiCalls.length;
   const offer = await ask();
   assert.ok(/5 USDC auf Base/.test(offer) && /etwa 0,00349\d* ETH auf Arbitrum/.test(offer), offer);
-  assert.match(offer, /Relay-Gebühr: 0,0243/);
+  // (below one dollar two digits that count: a small fee is never "0,00 $")
+  assert.match(offer, /Relay-Gebühr: 0,024\s\$/);
   assert.deepEqual(apiCalls.slice(calls).filter((call) => call.url.includes('/quote/')).map((call) => [new URL(call.url).pathname, call.headers['x-api-key']]), [['/quote/v3', relayKey]]);
   assert.equal(await page.locator('section.relay-key-notice').count(), 0, 'mit gültigem Schlüssel kein Hinweis');
 
@@ -8601,6 +8610,9 @@ console.log('\n=== Zwei Geräte, ein Stand ===');
   assert.equal(now.mode, 'beobachten');
   await until('Aufzeichnung fortgeführt', async () => (await recordOf(now.id))?.samples[0]?.t === since, 60);
   await until('Zeile zum Abgleich', async () => /^Mit der Wallet abgeglichen: \d\d:\d\d Uhr/.test(await page.locator('main .compare-line').first().innerText()), 60);
+  // (the new one took over the clock of the old one, but was never rebalanced or compounded by this app)
+  const cardText = (await cardOf(anew).innerText()).replace(/[\u00a0\u202f]/g, ' ');
+  assert.ok(!/letzte[rs]? (Compound |Rebalance )?vor/i.test(cardText), cardText);
   await shot('41a-zwei-geraete');
   ok(`Zwei Geräte, ein Stand: Auf dem anderen Gerät neu aufgestellt (#${old} → #${anew}); beim nächsten Öffnen ist die alte von selbst heraus, die neue da, mit dem Ergebnis der alten`);
 }

@@ -9345,7 +9345,7 @@ export class AppUi {
       h(
         'p',
         { class: 'small muted' },
-        `Die Liste kommt von CoinGecko (Adressen) und GeckoTerminal (Liquidität, Stand ${TOKEN_LIST_DATE.split('-').reverse().join('.')}): nur die echten Verträge, Token mit gleichem Namen an anderen Adressen sind Fälschungen. Aktien- und Fonds-Token handeln rund um die Uhr, die Börse nicht: Nach Wochenenden springt der Kurs oft.`,
+        `Hier stehen nur Verträge, die ein Herausgeber oder CoinGecko nennt, mit der Liquidität von DexScreener (Stand ${TOKEN_LIST_DATE.split('-').reverse().join('.')}). Ein Token mit gleichem Namen an einer anderen Adresse ist meist eine Fälschung. Aktien- und Fonds-Token handeln rund um die Uhr, die Börse nicht: Nach Wochenenden springt der Kurs oft.`,
       ),
     ]);
   }

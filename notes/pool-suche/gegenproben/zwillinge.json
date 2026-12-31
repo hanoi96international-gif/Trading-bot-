@@ -1,0 +1,12 @@
+[
+ [
+  "Zweimal derselbe Token ist ein Pool",
+  "if (hasTwins(fields.tokens)) return undefined;\n",
+  ""
+ ],
+ [
+  "Zwillinge nur bei gleicher Schreibweise",
+  "new Set(tokens.map((token) => token.toLowerCase())).size",
+  "new Set(tokens).size"
+ ]
+]

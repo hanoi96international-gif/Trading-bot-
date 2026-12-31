@@ -99,8 +99,10 @@ Orca. Sie stehen im Reiter „Positionen“ nach denen der EVM-Chains.
 - **Seite „DEXe“ (ab 1.24.1):** Orca und Raydium haben dort eigene Kacheln (Chain Solana, Zahl deiner Positionen) mit
   einer Karte: Seite des DEX (öffnet sich ohne die Wallet der App), was eine Position dort tut, „Pools im Finder“
   (Chain Solana und der DEX vorgewählt) und Hinzufügen einer bestehenden Position über ihre Adresse.
-- **Anlegen:** Im **Pool-Finder** („Finden“, ab 1.23.0; Chain „Solana“) stehen die Pools von Orca und die
-  konzentrierten Pools von Raydium aus DefiLlama; **„Im Bot anlegen“** zeigt die Pools des Paars bei diesem DEX (der
+- **Anlegen:** Im **Pool-Finder** („Finden“, ab 1.23.0; Chain „Solana“) stehen die Pools von Orca, die
+  konzentrierten von Raydium und die DLMM-Pools von Meteora. **Ab 2.3.3** kommen sie aus den Listen der drei DEXe selbst
+  (über das Pool-Verzeichnis der App), bis dahin vor allem aus DefiLlama. Fehlt dir einer, füge im Finder seine Adresse oder
+  die des Token in die Suche ein (ab 2.3.3): Die App fragt den DEX direkt. **„Im Bot anlegen“** zeigt die Pools des Paars bei diesem DEX (der
   aus dem Finder zuerst, markiert). Oder „Finden“ → „ETFs, Aktien“ → beim Token **„Pools auf Solana“**. Die App fragt Raydium und Orca nach den
   Pools des Tokens (ab 1.000 $ Liquidität, die größten zuerst, mit Gebühr, TVL und APR der letzten 24 Stunden). Bei
   einem Pool **„Anlegen“**: Beträge, Range (siehe oben) und

@@ -1,0 +1,12 @@
+[
+ [
+  "Im Wallet zählt wieder das ganze Geld",
+  "const [usd, liquidity] = [Number(pair?.priceUsd), provenUsd(pair)];",
+  "const [usd, liquidity] = [Number(pair?.priceUsd), Number((pair as any)?.liquidity?.usd)];"
+ ],
+ [
+  "Der letzte Pool gewinnt",
+  "if (liquidity > (best.get(mint)?.liquidity ?? 0)) best.set(mint, { usd, liquidity });",
+  "best.set(mint, { usd, liquidity });"
+ ]
+]

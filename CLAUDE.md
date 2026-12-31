@@ -31,10 +31,11 @@ aktualisieren.
 
 ## Stand und offene Punkte (31.12.2026, released ist 2.3.2)
 
-### Übergabe (31.12.2026, dreiundfünfzigster Stand): hier anfangen
+### Übergabe (31.12.2026, vierundfünfzigster Stand): hier anfangen
 
 **Stand:** Auf `main` ist 2.3.2 (versionCode 111). **Weitergearbeitet wird auf `claude/practical-babbage-b8064s`** (`git fetch origin claude/practical-babbage-b8064s`): Dort liegen vier Aufträge vom 30.12.2026, im Code fertig bis auf Reste, noch nichts davon veröffentlicht, nächste Version 2.3.3 (versionCode 112).
 Der Branch enthält `claude/magical-fermi-924d9i` und `claude/tender-darwin-srty8i` ganz; alle 45 Branches sind am 31.12.2026 angesehen, sonst hat keiner etwas Neues.
+**Seit dem 31.12.2026 mittags Pause auf Wunsch des Nutzers („Alles sichern und Pause“).** Alles ist auf dem Branch; zwei Läufe wurden dafür angehalten (fünfter Probelauf des Verzeichnisses, weicher App-Test) und sind neu zu starten.
 **Was fehlt und in welcher Reihenfolge, steht in `notes/offene-punkte.md`, Teil 0 (sechs Punkte): dort weitermachen.** Nach jedem fertigen Stück committen und pushen, und zu Beginn nach neueren Branches sehen (`git for-each-ref --sort=-committerdate`): Am 30./31.12.2026 arbeiteten zwei Sessions nebeneinander.
 Auftrag des Nutzers: „Weiter mit Übergabe / Claude.md und to do Liste / Alles abarbeiten“, „Du hast alle Freigaben“ (Umgebung, Push, Release auf `main`; nicht: Pull Requests, Branches löschen).
 - **A Abgleich zweier Geräte** ist fertig. Zwei Regeln daraus: Eine Position verschwindet nur nach **zwei Zeugen** (zwei Knoten oder zwei Blicke im Abstand von 20 Sekunden), nie weil ein Knoten schweigt.

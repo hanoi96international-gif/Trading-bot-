@@ -346,3 +346,15 @@ Die zwei zugesagten Vereinfachungen sind gebaut: die Liste zusammenzustellen dau
 Suche nach einer eingefügten Adresse an 14 echten Beispielen: 55 bis 1.400 ms, höchstens 7 Anfragen.
 
 **Werkzeuge, neu:** `kurs-einseitig.ts` (jeder Token der App: alter gegen neuer Kurs), `kurs-gegen-markt.ts <lauf> [1.5] [chains]` (Preis im Pool gegen den Markt), `ohne-verzeichnis.ts <lauf> 30` (was die Quellen der App nennen und das Verzeichnis nicht), `ohne-preis.ts`, `fremde-dexe.ts <lauf>` (Fabriken der weggelassenen Pools), `dex-vertraege.ts <chain> <pool>` (alle Verträge eines DEX aus einem Pool). `S` ist der Ordner, in dem `verzeichnis/<lauf>/` liegt.
+
+### Noch anzusehen (31.12.2026, vor der Pause)
+
+- **Zweifelhafte stille Pools:** USAD/USDT auf Base `0x9a993fc0eec60faaa0c391ff11b840ce16685150` (51 Mio. USAD gegen 312 USDT), PRIME/USAT auf Avalanche `0x9257a6cf…`, COMP auf Ethereum `0x5598931bfbb43eec686fa4b5b92b5152ebadc2f6` (62.390 COMP gegen 0,06 WETH), BTC.b/cbBTC auf Ethereum `0x9c25d738109f…`,
+  USDM/USDT auf Ethereum („20,1 Mio. $“, 8 Mio. $ am Tag: nachsehen, wie viel echtes USDT darin liegt), USDT/USDX auf BNB Chain (49,3 Mio. $, USDX hat seinen Kurs verloren).
+- **Uniswap V3 auf HyperEVM** hat wirklich nur 8 Pools, zwei davon ab 500 $: einer gegen den Namensvetter „HYPE“ `0x0220be70f9ad72d943e34d56d4fa892608d5033d`, einer mit 2.141 USDC gegen den unbekannten `0xcb0e319f9e21221083023e3bc46bddee77c69b8f`. Das ist kein Fehler der Suche.
+- **Der vierte Probelauf nach Handel und Ertrag sortiert:** am meisten Handel WETH/cbBTC bei Aero auf Base (201 Mio. $ am Tag), höchste APR 5.000 bis 9.500 % (Meme-Coins bei Meteora), 88 Pools über 1.000 %, 910 über 100 %; größter echter Pool PYUSD/USDS in V4 auf Ethereum (100 Mio. $). Oben stand nichts Erfundenes mehr.
+- **Neue Token der Herausgeber,** die ein Lauf wieder melden sollte: Ethereum 16 (darunter MSTRx, TSLAx, COINx, AMZNx, CRCLx, HOODon, GMEon, BACon), BNB Chain 13 (BRK.Bx, MCDx, aWDH, oANTHROPIC, oOPENAI, NOKB, NVDLB, CRWDB, ORCLB, ASTSB, AVGOB, WENB, INTWB), X Layer 10 verpackte xStocks und BMNRx, Mantle wUSPXx,
+  HyperEVM wANTx, EQMSFT, Solana GOOGLon, Base wtNVDA, Robinhood Chain GOOGLon und GMEon.
+- **Wie FRAX zu Unrecht als Dollar geführt und berichtigt:** deUSD und sUSD auf Ethereum, TUSD auf BNB Chain (dort 1,25 $), MIM auf Base. Echt ist dagegen „Wormhole Wrapped USDT“ auf BNB Chain (1,00 $).
+- **Idee:** Das Protokoll des Verzeichnisses könnte Namensvettern nennen, deren Kurs zum echten Coin passt: Unter ihnen sind die echten, die nur nirgends gelistet sind.
+- **Kleinigkeit:** Der Kommentar an `isForsaken` (`scripts/pool-scan/auswahl.ts`) nennt noch die Zahl aus dem Entwurf („100 pools“): nach dem fünften Lauf berichtigen.

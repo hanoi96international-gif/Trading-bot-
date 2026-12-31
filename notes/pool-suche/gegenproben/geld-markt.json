@@ -1,0 +1,37 @@
+[
+ [
+  "Beträge zählen immer zum Kurs des Pools",
+  "(elsewhere && !(here && isFair(here, elsewhere)) ? elsewhere : here) ?? NaN",
+  "here ?? NaN"
+ ],
+ [
+  "Beträge zählen immer zum Kurs des Marktes",
+  "(elsewhere && !(here && isFair(here, elsewhere)) ? elsewhere : here) ?? NaN",
+  "(elsewhere ?? here) ?? NaN"
+ ],
+ [
+  "Auch ein Token, den niemand kennt, hat einen Marktkurs",
+  "trustedToken(chainId, token) ? market(pricedAs(chainId, token)) : undefined];",
+  "market(pricedAs(chainId, token))];"
+ ],
+ [
+  "Milliarden gelten beim Nachzählen",
+  "if (!(tvlUsd > 0 && tvlUsd <= MOST_POOL_USD) ||",
+  "if (!(tvlUsd > 0) ||"
+ ],
+ [
+  "Ein erfundener Preis zählt als Preis",
+  "first > 0 && inSecond > 0 && !priceUnknown(pair)",
+  "first > 0 && inSecond > 0"
+ ],
+ [
+  "Das Geld hinter dem Kurs fehlt",
+  ", provenUsd: provenUsd(pair) } : {}),",
+  " } : {}),"
+ ],
+ [
+  "Das Doppelte ist erst das Zwanzigfache",
+  "const FAIR_TIMES = 2;",
+  "const FAIR_TIMES = 20;"
+ ]
+]
