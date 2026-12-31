@@ -78,8 +78,8 @@ Oben auf der Übersicht steht die **Wallet** wie in einer Wallet-App:
 - **Vor jedem Senden probt die App noch einmal,** auch vor der Freigabe. Ginge der Tausch schief, sendet sie nichts und bezahlt nichts. Dann öffnet sich
   „Der Tausch ging nicht“ mit dem Grund und den übrigen Wegen, der nächstbeste ist vorgewählt. Vorher kostete ein solcher Versuch oft schon das
   Gas der Freigabe.
-- **Lässt sich der Token wieder verkaufen?** Bei Token, die keine Liste der App kennt, spielt sie auch den Rückweg durch. Geht er nicht, steht
-  das groß da, und die App nimmt keinen Weg von selbst: Das ist sehr wahrscheinlich eine Falle.
+- **Lässt sich der Token wieder verkaufen?** Bei Token, die keine Liste der App kennt, spielt sie auch den Rückweg durch. Geht er nicht, oder
+  brächte er weniger als die Hälfte zurück, steht das groß da, und die App nimmt keinen Weg von selbst: Das ist sehr wahrscheinlich eine Falle.
 - **Schneller:** Ein Angebot auf Base steht nach etwa 1,5 Sekunden da, vorher waren es 5 bis 7. Nur das erste nach dem Öffnen der App dauert noch einige Sekunden.
 - **Dieselbe Auswahl** hast du bei „Mit einem anderen Token bezahlen“ und auf [Solana](solana.md). Auf HyperCore gibt es nur einen Weg
   (das Orderbuch) und bei der Bridge nur Relay.

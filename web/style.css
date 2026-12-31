@@ -9893,7 +9893,7 @@ main:has(input:not([type='checkbox']):not([type='radio']):focus, textarea:focus)
 
 .currency-chip.active {
   background: var(--accent-fill);
-  color: var(--accent-ink);
+  color: #fff;
 }
 
 .currency-chip.active span {
