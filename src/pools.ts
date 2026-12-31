@@ -7,7 +7,7 @@ import { COINBASE_CHAIN, coinbaseTokenNumber } from './coinbase-tokens.ts';
 import { CURRENCY_CODES, currencyAt, currencyNamed, isCurrency } from './currencies.ts';
 import { type DexId, dexContracts, dexInfo, hasFeePools, keyedByTickSpacing, onePoolPerPair } from './dexes.ts';
 import { isStranger, trustedToken } from './fund-tokens.ts';
-import { knownWeth } from './prices.ts';
+import { knownWeth, listedDollar } from './prices.ts';
 import { tokenName } from './readable.ts';
 import { type RwaKind, rwaPoolCategory, rwaTokenAt, rwaTokenOnSolana } from './rwa.ts';
 import { matchesWords, meaningWords } from './search.ts';
@@ -494,7 +494,8 @@ export function assetOf(symbol: string): Asset {
 
 /**
  * The same by its address where the app knows that, for anyone can call a token USDC or EURC: a coin of a currency and
- * what the list of tokens says of it. A token no list has goes by its name, unless that is one everybody knows.
+ * what the list of tokens says of it. A token no list has goes by its name, unless that is one everybody knows or that of
+ * a dollar.
  */
 export function assetOfToken(chainId: string | undefined, address: string | undefined, symbol: string): Asset {
   if (!address) return assetOf(symbol);
@@ -509,8 +510,9 @@ export function assetOfToken(chainId: string | undefined, address: string | unde
   }
   if (isStranger(chainId, address, symbol)) return 'other';
   const asset = assetOf(symbol);
-  // (Solana: every coin of a currency is known by its mint, the dollars are too many)
-  return asset === 'USD' || !isCurrency(asset) ? asset : 'other';
+  // no name makes a currency: a coin called USDM had a pool of 20 million dollars on Ethereum, 6.5 billion pieces of one
+  // wallet (on Solana every other currency is known by its mint, but the dollars are too many for a list)
+  return !isCurrency(asset) || (asset === 'USD' && listedDollar(chainId, address) !== false) ? asset : 'other';
 }
 
 /** Tokens of a DefiLlama symbol ("WETH-USDC", sometimes with spaces or "/"). */

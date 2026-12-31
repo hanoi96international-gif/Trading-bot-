@@ -1,0 +1,12 @@
+[
+ [
+  "Solana: jeder Name zählt",
+  "mint === WSOL_MINT || SOLANA_DOLLARS.has(mint) || tokens?.unchecked(mint) === false);",
+  "mint.length > 0);"
+ ],
+ [
+  "Solana: nur bekannte Dollar und SOL",
+  "mint === WSOL_MINT || SOLANA_DOLLARS.has(mint) || tokens?.unchecked(mint) === false);",
+  "mint === WSOL_MINT || SOLANA_DOLLARS.has(mint));"
+ ]
+]

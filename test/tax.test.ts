@@ -131,6 +131,19 @@ test('Kauf unbekannt: getrennt ausgewiesen, mit dem Kaufkurs des Nutzers gerechn
   near(taxReport(entries, 2026, { usdPerEur: 1, known: { ETH: { price: 2000, long: true } } }).longGain, 2000);
 });
 
+test('Ein Dollar ohne bekannten Kauf hat einen Dollar gekostet, aber nur, wenn er auch für einen verkauft wurde', () => {
+  const sale = (symbol: string, usd: number, extra: Partial<LedgerEntry> = {}) => entry('2026-05-01T10:00', 'Tausch', '', [`−1000 ${symbol}@${usd}`, `+${1000 * usd} USDC@1`], extra);
+  for (const usd of [1, 0.98, 1.004]) assert.deepEqual(taxReport([sale('DAI', usd)], 2026, ONE).unknown, [], `DAI zu ${usd} $`);
+  // the shares FXS are called FRAX now, and any coin can be called CASH: what they had cost nobody knows
+  assert.deepEqual(taxReport([sale('FRAX', 0.24)], 2026, ONE).unknown, [{ asset: 'FRAX', amount: 1000, proceeds: 240 }]);
+  assert.deepEqual(taxReport([sale('CASH', 4)], 2026, ONE).unknown, [{ asset: 'CASH', amount: 1000, proceeds: 4000 }]);
+  near(taxReport([sale('FRAX', 0.24)], 2026, { usdPerEur: 1, known: { FRAX: { price: 0.5 } } }).shortGain, -260, 'mit dem Kaufkurs des Nutzers');
+  // counted in dollars, whatever the euro cost on the day
+  assert.deepEqual(taxReport([sale('DAI', 1, { eur: 1.25 })], 2026, ONE).unknown, []);
+  assert.deepEqual(taxReport([sale('DAI', 1)], 2026, { usdPerEur: 1.25 }).unknown, []);
+  assert.deepEqual(taxReport([sale('CASH', 1.25, { eur: 1.25 })], 2026, ONE).unknown, [{ asset: 'CASH', amount: 1000, proceeds: 1000 }], 'ein Euro ist kein Dollar');
+});
+
 test('Gesendet, Bridge, Freigaben, ohne Kurs und nur eine Richtung', () => {
   const entries = [
     entry('2026-05-01T10:00', 'Tausch', 'a', ['−2000 USDC@1', '+1 ETH@2000']),

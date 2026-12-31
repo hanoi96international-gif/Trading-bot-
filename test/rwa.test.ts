@@ -84,7 +84,7 @@ test('pools of tokenized metals, commodities and funds: by address only, never b
   // fund and oil on Robinhood Chain
   const spy = RWA_TOKENS.find((token) => token.symbol === 'SPY' && token.issuer === 'robinhood')!;
   const uso = RWA_TOKENS.find((token) => token.symbol === 'USO' && token.issuer === 'robinhood')!;
-  const usdg = '0x5fc5360d0400a0fd4f2af552add042d716c1d168';
+  const usdg = '0x5fc5360d0400a0fd4f2af552add042d716f1d168';
   assert.deepEqual(classify('SPY-USDG', '4663', [spy.chains[0]!.address, usdg]), { categories: ['etf'], kind: 'ETF/Stable' });
   assert.deepEqual(classify('USO-USDG', '4663', [uso.chains[0]!.address, usdg]), { categories: ['commodity'], kind: 'Öl/Stable' });
   // gold against ETH: both groups

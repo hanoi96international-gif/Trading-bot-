@@ -477,8 +477,10 @@ test('HyperEVM: DefiLlama\'s "Hyperliquid L1" shows by the app\'s name, the sear
 
 test('tokenized stocks by their address: group "Aktien"', () => {
   const NVDA = '0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec';
-  const USDG = '0x5fc5b4a3b9c1a2f4b6cad5e1f0bde24fc2b1d168';
+  const USDG = '0x5fc5360d0400a0fd4f2af552add042d716f1d168';
   assert.deepEqual(classify('NVDA-USDG', '4663', [NVDA, USDG]), { categories: ['stock'], kind: 'Aktie/Stable' });
+  // (nor does a dollar's name make a dollar, on a chain whose tokens the app has a list of)
+  for (const symbol of ['USDG', 'CASH', 'USDM']) assert.deepEqual(classify(`NVDA-${symbol}`, '4663', [NVDA, '0x0000000000000000000000000000000000000001']), { categories: ['crypto', 'stock'], kind: 'Aktie/Andere' });
   assert.deepEqual(classify('NVDA-WETH', '4663', [NVDA, '0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73']), { categories: ['crypto', 'stock'], kind: 'ETH/Aktie' });
   // (nor is a "WETH" at any other address ether)
   assert.deepEqual(classify('NVDA-WETH', '4663', [NVDA, '0x0000000000000000000000000000000000000001']), { categories: ['crypto', 'stock'], kind: 'Aktie/Andere' });

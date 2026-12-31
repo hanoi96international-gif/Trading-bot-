@@ -4639,12 +4639,14 @@ export class SolanaPositions {
     const valueUsd = of.valueUsd ?? (of.budget ? Number(formatUnits(of.budget.a, decimals(pool.mintA))) * usdA + Number(formatUnits(of.budget.b, decimals(pool.mintB))) * usdB : 0);
     const infos = await (tokens?.info([pool.mintA, pool.mintB]) ?? Promise.resolve(new Map<string, SolanaTokenInfo>())).catch(() => new Map<string, SolanaTokenInfo>());
     const symbol = (mint: string) => (mint === WSOL_MINT ? 'SOL' : (infos.get(mint)?.symbol ?? ''));
+    // (the volatility goes by the names: those of tokens Jupiter has not checked say nothing)
+    const named = [pool.mintA, pool.mintB].every((mint) => mint === WSOL_MINT || SOLANA_DOLLARS.has(mint) || tokens?.unchecked(mint) === false);
     const feePips = of.feeRate ?? (await this.feePips(rpc, pool));
     const [feesUsdDay, sigma, rewardsUsdYear, depth] = await Promise.all([
       this.feesOf(pool, feePips),
       this.candles
         .volatility(pool.address, pool.mintA, pool.mintB, SOLANA_DOLLARS.has(pool.mintA), SOLANA_DOLLARS.has(pool.mintB))
-        .then((value) => value ?? this.hooks.volatility?.(symbol(pool.mintA), symbol(pool.mintB)))
+        .then((value) => value ?? (named ? this.hooks.volatility?.(symbol(pool.mintA), symbol(pool.mintB)) : undefined))
         .catch(() => undefined),
       this.rewardsOf(rpc, pool, (mint) => ({ decimals: decimals(mint), usd: mint === pool.mintA ? usdA : mint === pool.mintB ? usdB : usd.get(mint) })).catch(() => undefined),
       pool.dex === 'meteora'

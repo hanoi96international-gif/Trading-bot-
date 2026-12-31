@@ -1,0 +1,17 @@
+[
+ [
+  "Steuer: jeder „Dollar“ zählt als Dollar",
+  "    if (isDollarToken(asset) && Math.abs((rest * rateOf(entry)) / missing - 1) <= DOLLAR_BAND) return;",
+  "    if (isDollarToken(asset)) return;"
+ ],
+ [
+  "Steuer: in Euro statt in Dollar gemessen",
+  "Math.abs((rest * rateOf(entry)) / missing - 1)",
+  "Math.abs(rest / missing - 1)"
+ ],
+ [
+  "Steuer: zu enges Band",
+  "const DOLLAR_BAND = 0.05;",
+  "const DOLLAR_BAND = 0.01;"
+ ]
+]

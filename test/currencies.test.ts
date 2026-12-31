@@ -4,11 +4,12 @@ import { test } from 'node:test';
 import { CHAINS } from '../src/chains.ts';
 import { CURRENCIES, CURRENCY_CODES, currencyAt, currencyLabel, currencyNamed, currencyWords, isBrokenDollar, isCurrency, isNoDollar } from '../src/currencies.ts';
 import { BROKEN_DOLLARS, CURRENCY_TOKENS } from '../src/currency-data.ts';
+import { getAddress } from 'ethers';
 import { type RateFeed, RATE_FEEDS, rateOf, readRates } from '../src/exchange-rates.ts';
 import { famousName, fundWords, isDollarAt, isStranger, movesAsNamed, poolWords, trustedToken } from '../src/fund-tokens.ts';
 import { partnersOn } from '../src/pool-factories.ts';
 import { type FinderPool, assetOf, assetOfToken, classify, currenciesOf, currencyCounts, keepBest, rankPools, reclassify } from '../src/pools.ts';
-import { knownStables, knownTokens, listedDollar } from '../src/prices.ts';
+import { PriceOracle, knownStables, knownTokens, listedDollar } from '../src/prices.ts';
 import { listedTokens, searchListed } from '../src/token-list.ts';
 import { TOKEN_LIST } from '../src/token-list-data.ts';
 import { finderVaults } from '../src/vaults.ts';
@@ -89,6 +90,28 @@ test('a coin counts as a dollar by its address: not one of another currency, non
   assert.ok(isDollarAt('1', quiet.address, quiet.symbol), quiet.symbol);
 });
 
+test('no coin that lost its dollar, stands for another currency or only bears the name is ever the measure of other prices', () => {
+  for (const { id } of CHAINS) {
+    const oracle = () => new PriceOracle({} as never, undefined, BigInt(id));
+    const own = oracle().stableAddresses().length;
+    const wrong = [...(BROKEN_DOLLARS[id] ?? []), ...Object.values(CURRENCY_TOKENS).flatMap((chains) => chains[id] ?? []), ...(TOKEN_LIST[id]?.length ? [NOBODY] : [])];
+    // whatever dollar's name it takes
+    for (const symbol of ['USDC', 'FRAX', 'DAI', 'USD1']) {
+      const asked = oracle();
+      asked.learn(wrong.map((address) => ({ address: getAddress(address), symbol, decimals: 18 })));
+      assert.equal(asked.stableAddresses().length, own, `${symbol} auf ${id}`);
+    }
+  }
+  const frax = getAddress('0x3432b6a60d23ca0dfca7761b7ab56459d9c964d0');
+  const ethereum = new PriceOracle({} as never, undefined, 1n);
+  ethereum.learn([{ address: frax, symbol: 'FRAX', decimals: 18 }]);
+  assert.ok(!ethereum.stableAddresses().includes(frax), 'FRAX stand auf Ethereum als 1 $ da und kostete 0,24');
+  // a chain of the tests has a dollar no list knows
+  const test = new PriceOracle({} as never, undefined, 31337n);
+  test.learn([{ address: getAddress(NOBODY), symbol: 'USDC', decimals: 6 }]);
+  assert.deepEqual(test.stableAddresses(), [getAddress(NOBODY)]);
+});
+
 test('a price moves as the name says only where the name is true: the range a bot chooses hangs on it', () => {
   assert.ok(movesAsNamed('1', USDC, 'USDC') && movesAsNamed('1', WETH, 'WETH') && movesAsNamed('1', EURC, 'EURC'));
   assert.ok(!movesAsNamed('1', NOBODY, 'WETH') && !movesAsNamed('1', NOBODY, 'EURC'), 'ein Nachahmer');
@@ -111,6 +134,11 @@ test('pools of stablecoins are in the currencies of their coins', () => {
   // (Unit's Solana stood among the dollars until 2.3.2)
   assert.equal(assetOf('USOL'), 'other');
   assert.equal(assetOfToken('8453', NOBODY, 'EURC'), 'other');
+  // a dollar by its address too: any coin can be called USDM, and what lost its dollar keeps its name
+  for (const symbol of ['USDC', 'USDM', 'CASH', 'SUSDE']) assert.equal(assetOfToken('1', NOBODY, symbol), 'other', symbol);
+  for (const [chainId, tokens] of Object.entries(BROKEN_DOLLARS)) for (const token of tokens) assert.equal(assetOfToken(chainId, token, 'USDX'), 'other', token);
+  for (const { id } of CHAINS) for (const stable of knownStables(id)) assert.equal(assetOfToken(id, stable, 'USDC'), 'USD', `${stable} auf ${id}`);
+  assert.equal(assetOfToken('31337', NOBODY, 'USDC'), 'USD', 'eine Test-Chain hat keine Liste');
   // Solana: by the mint
   const eurc = CURRENCY_TOKENS.EUR!.solana!.find((mint) => mint.startsWith('Hzwqb'))!;
   assert.equal(assetOfToken(undefined, eurc, 'EURC'), 'EUR');
@@ -183,6 +211,9 @@ test('a vault for francs or euros stands among the stablecoins, by the contract 
   assert.equal(vault?.group, 'stable');
   const [other] = finderVaults([entry({ underlyingTokens: [NOBODY] })] as never);
   assert.equal(other?.group, 'other', 'nur der Name');
+  // a dollar that lost its dollar is none, though DefiLlama still calls it stable
+  for (const token of BROKEN_DOLLARS['1']!) assert.equal(finderVaults([entry({ symbol: 'USDX', stablecoin: true, underlyingTokens: [token] })] as never)[0]?.group, 'other', token);
+  assert.equal(finderVaults([entry({ symbol: 'USDC', stablecoin: true, underlyingTokens: [USDC] })] as never)[0]?.group, 'stable');
 });
 
 test('what a franc is worth comes from the chain; an old or senseless answer says nothing', async () => {

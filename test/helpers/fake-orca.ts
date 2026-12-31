@@ -82,6 +82,8 @@ export function fakeOrca(options: { inRange?: boolean } = {}) {
     silent: false as boolean | 'accounts',
     /** How often the token accounts were listed: one search each. */
     searches: 0,
+    /** Mints Jupiter has not checked. */
+    unchecked: new Set<string>(),
   };
   /** Dollar prices Jupiter names (a token without one has none). */
   const prices = new Map([[USDC_MINT, 1]]);
@@ -137,6 +139,7 @@ export function fakeOrca(options: { inRange?: boolean } = {}) {
     },
     tokens: {
       known: () => undefined,
+      unchecked: (mint: string) => state.unchecked.has(mint),
       info: async () =>
         new Map([...prices].map(([mint, usdPrice]) => [mint, { mint, symbol: mint === USDC_MINT ? 'USDC' : mint.slice(0, 4), decimals: decimals(mint), program: TOKEN_PROGRAM, usdPrice, verified: true }])),
     },

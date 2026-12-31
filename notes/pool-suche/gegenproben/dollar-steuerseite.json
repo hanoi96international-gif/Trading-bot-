@@ -1,0 +1,17 @@
+[
+ [
+  "Seite: Dollar nach dem Namen",
+  "    if (this.hooks.isDollar(chainId, token, symbol) || currencyAt(chainId, token)) return false;",
+  "    if (/^(USDC|FRAX|CASH)$/.test(symbol) || currencyAt(chainId, token)) return false;"
+ ],
+ [
+  "Seite: Euro nach dem Namen",
+  "    if (this.hooks.isDollar(chainId, token, symbol) || currencyAt(chainId, token)) return false;",
+  "    if (this.hooks.isDollar(chainId, token, symbol) || /^EUR/i.test(symbol)) return false;"
+ ],
+ [
+  "Seite: Euro-Coin zählt",
+  "|| currencyAt(chainId, token)) return false;",
+  ") return false;"
+ ]
+]

@@ -644,6 +644,8 @@ export class AppUi {
         ...(this.balances?.tokens ?? []).map((token) => ({ chainId: token.chainId, token: token.address, symbol: token.symbol, amount: Number(token.amount) / 10 ** token.decimals, usd: token.usd })),
         ...this.solanaView.held(),
       ],
+      isDollar: (chainId, token, symbol) =>
+        token === undefined ? isDollarToken(symbol) : chainId === SOLANA_CHAIN_ID ? this.solanaView.positions.isDollar({ mint: token, symbol }) : this.isDollar(chainId, token, symbol),
       saveFile: platform.saveFile ? (name, type, text) => platform.saveFile!(name, type, text) : undefined,
       openDialog: (title, content, action, onAction) => this.openDialog(title, content, action, onAction),
       toast: (text, error) => this.toast(text, error),

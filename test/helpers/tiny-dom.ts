@@ -76,7 +76,7 @@ export class TinyElement {
 /** Puts the tiny page in place for this test file. */
 export function useTinyDom(): void {
   Object.assign(globalThis, {
-    document: { createElement: (tag: string) => new TinyElement(tag), createTextNode: (text: string) => new TinyElement('#text', text) },
+    document: { createElement: (tag: string) => new TinyElement(tag), createElementNS: (_: string, tag: string) => new TinyElement(tag), createTextNode: (text: string) => new TinyElement('#text', text) },
     SVGElement: class {},
   });
 }

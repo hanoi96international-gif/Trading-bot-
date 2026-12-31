@@ -110,6 +110,8 @@ const EXIT_MS = 60 * 60_000;
 const PLAUSIBLE = 1.5;
 /** A sale of this little more than was bought is rounding (share of the amount). */
 const ROUNDING = 0.002;
+/** A token called like a dollar and sold within this share of one was a dollar (small ones trade up to 2 % below it). */
+const DOLLAR_BAND = 0.05;
 
 const SWAPS = new Set(['Tausch', 'Rewards getauscht', 'Tausch für Gas', 'Umgewandelt', 'Verzinsung']);
 const QUIET = new Set(['Freigabe', 'Freigabe entzogen', 'Gestakt']);
@@ -195,6 +197,7 @@ function workOut(entries: readonly LedgerEntry[], year: number, options: TaxOpti
     else report.shortGain += gain;
     if (position) report.positionGain += gain;
   };
+  const rateOf = (entry: LedgerEntry): number => (entry.eur && entry.eur > 0 ? entry.eur : options.usdPerEur);
   const sell = (entry: LedgerEntry, asset: string, amount: number, proceeds: number) => {
     const { parts, missing } = take(asset, amount);
     const held = amount - missing;
@@ -205,8 +208,8 @@ function workOut(entries: readonly LedgerEntry[], year: number, options: TaxOpti
     if (!(missing > 0)) return;
     const rest = (proceeds * missing) / amount;
     const known = options.known?.[asset];
-    // a dollar the app did not see coming in cost a dollar
-    if (isDollarToken(asset)) return;
+    // a dollar the app did not see coming in cost a dollar; what is only called so tells by its price (FRAX at 0.24, a "CASH")
+    if (isDollarToken(asset) && Math.abs((rest * rateOf(entry)) / missing - 1) <= DOLLAR_BAND) return;
     if (known && known.price > 0) book(entry, { asset, amount: missing, proceeds: rest, cost: missing * known.price, long: Boolean(known.long) });
     else if (inYear(entry.at)) {
       const line = unknown.get(asset) ?? { asset, amount: 0, proceeds: 0 };
@@ -228,7 +231,7 @@ function workOut(entries: readonly LedgerEntry[], year: number, options: TaxOpti
 
   for (const entry of entries) {
     if (entry.at >= end) break;
-    const rate = entry.eur && entry.eur > 0 ? entry.eur : options.usdPerEur;
+    const rate = rateOf(entry);
     const counted = inYear(entry.at);
     if (counted) {
       report.count++;
