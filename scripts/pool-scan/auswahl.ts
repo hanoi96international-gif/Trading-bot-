@@ -3,9 +3,10 @@
 import { currencyAt } from '../../src/currencies.ts';
 import { famousName, fundAddresses, fundNamed, isDollarAt, trustedToken } from '../../src/fund-tokens.ts';
 import type { Omission } from '../../src/pool-directory.ts';
-import { KNOWN_POOL_USD, LEAST_POOL_USD, type PoolNumbers, fairlyPriced, pricedAs } from '../../src/pool-numbers.ts';
+import { KNOWN_POOL_USD, LEAST_POOL_USD, type PoolNumbers, fairlyPriced, isFair, pricedAs } from '../../src/pool-numbers.ts';
 import type { Refusal } from '../../src/pool-verify.ts';
 import { plainLine } from '../../src/readable.ts';
+import { MOST_POOL_USD } from '../../src/screener.ts';
 import { type Coin, type ScannedPool, knownWorth } from './lesen.ts';
 
 const DAY = 86_400_000;
@@ -113,24 +114,33 @@ export interface Judged {
   now: number;
 }
 
+/** So much must be traded of a token in a day before that says what it costs. */
+const ENOUGH_TRADED_USD = 1_000;
+
 /**
  * What the tokens cost elsewhere (`fairlyPriced`), by "chain:address": the price of the middle dollar traded in a day in
- * the pools of two tokens the app knows; where nobody traded, of the middle dollar that lies in them. The largest pool
- * alone does not say it: on 31.12.2026 DexScreener named 2.3 billion $ for a pool of three coins on Curve and a price of
- * ETH to go with them, and 821 pools of Ethereum counted as priced by themselves alone.
+ * the pools of two tokens the app knows. The largest pool alone does not say it: on 31.12.2026 DexScreener named 2.3
+ * billion $ for a pool of three coins on Curve and a price of ETH to go with them, and 821 pools of Ethereum counted as
+ * priced by themselves alone. Where next to nobody traded, what the app itself says of it counts first (`known`, coinsOn:
+ * a yen coin cost a third of a yen in pools with 55 $ in them); then the little trading, then the middle dollar that lies
+ * in the pools and stands behind their price.
  */
-export function marketOf(pools: Iterable<{ chainId: string; tokens?: readonly string[]; numbers?: PoolNumbers }>): Map<string, number> {
+export function marketOf(pools: Iterable<{ chainId: string; tokens?: readonly string[]; numbers?: PoolNumbers }>, known: (chainId: string, token: string) => number | undefined = () => undefined): Map<string, number> {
   const named = new Map<string, { usd: number; traded: number; held: number }[]>();
   for (const { chainId, tokens, numbers } of pools) {
-    if (!numbers?.prices || !tokens?.every((token) => trustedToken(chainId, token))) continue;
+    // (with nothing on one side a price is where the last one left it: 6 * 10^26 $ for a slisBNB)
+    if (!numbers?.prices || numbers.provenUsd === 0 || !tokens?.every((token) => trustedToken(chainId, token))) continue;
     for (const [token, usd] of numbers.prices) {
       const key = `${chainId}:${pricedAs(chainId, token)}`;
-      if (usd > 0) (named.get(key) ?? named.set(key, []).get(key)!).push({ usd, traded: numbers.volumeUsd1d, held: numbers.tvlUsd });
+      if (usd > 0) (named.get(key) ?? named.set(key, []).get(key)!).push({ usd, traded: numbers.volumeUsd1d, held: numbers.provenUsd ?? numbers.tvlUsd });
     }
   }
   return new Map(
     [...named].map(([key, list]) => {
-      const weight = list.some(({ traded }) => traded > 0) ? 'traded' : 'held';
+      const traded = list.reduce((sum, entry) => sum + entry.traded, 0);
+      const said = traded < ENOUGH_TRADED_USD ? known(...(key.split(':') as [string, string])) : undefined;
+      if (said) return [key, said];
+      const weight = traded > 0 ? 'traded' : 'held';
       const all = list.sort((a, b) => a.usd - b.usd).reduce((sum, entry) => sum + entry[weight], 0);
       let sum = 0;
       return [key, (list.find((entry) => (sum += entry[weight]) >= all / 2) ?? list[0]!).usd];
@@ -156,9 +166,22 @@ export function unfitBecause({ chainId, tokens, fund, numbers, stayed }: Candida
     if (names.some(([token, symbol]) => isCopy(chainId, token, symbol, listed))) return 'Nachahmer';
     if (names.some(([token, symbol]) => !trustedToken(chainId, token) && !plainName(symbol))) return 'ohne Namen';
   }
-  // (a coin of one's own costs whatever its pool says)
+  // (a coin of one's own costs whatever its pool says, and no pool holds a billion)
+  if (numbers.tvlUsd > MOST_POOL_USD) return 'Kurs nur aus diesem Pool';
   if ((fund || wanted) && tokens && !stayed && !fairlyPriced(chainId, { tokens, numbers }, (token) => market(chainId, token))) return 'Kurs nur aus diesem Pool';
   return undefined;
+}
+
+/** Traded for less than this in a day, nobody pays the price of a pool. */
+const QUIET_USD = 100;
+/**
+ * Whether a pool nobody trades in stands far from what its two tokens cost elsewhere (`usd`): everybody left, and the price
+ * is where the last one put it. Who deposits there loses the difference to the first who comes along. On 31.12.2026 that
+ * were 100 pools, one of them with 7.7 million $ of OHM at the end of the scale. `rate`: so many of the second token for
+ * one of the first (undefined: nobody said).
+ */
+export function isForsaken(rate: number | undefined, usd: readonly [number | undefined, number | undefined], volumeUsd1d: number): boolean {
+  return Boolean(rate && usd[0] && usd[1] && volumeUsd1d < QUIET_USD && !isFair(rate * usd[1], usd[0]));
 }
 
 /** Whether a pool of a DEX's list is large enough to ask the services about it. */

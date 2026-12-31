@@ -186,7 +186,7 @@ export class PoolLookup {
     return [...pools.filter(([, { numbers }]) => !numbers.unpriced), ...looked.flat()];
   }
 
-  /** The money in pools without numbers from the chain, their trading from GeckoTerminal; those with neither are left out (`silent`: the chain did not say what lies in one). */
+  /** The money in pools without numbers from the chain, their trading from GeckoTerminal, whose word on the money counts where the chain says nothing; those with neither are left out (`silent`: the chain did not say what lies in one). */
   private async looked(chainId: string, pools: readonly (readonly [string, readonly [string, string]])[], silent: () => void = () => undefined): Promise<[string, NamedPool][]> {
     const { provider, usd } = this.chains!;
     const purse = new PoolPurse(provider(chainId), chainId, (token) => usd(chainId, token));
@@ -196,14 +196,14 @@ export class PoolLookup {
     const asked = held.filter(({ address, numbers }) => (POOL_ID.test(address) ? true : (numbers?.tvlUsd ?? 0) >= LEAST_POOL_USD)).slice(0, GECKO_POOLS);
     const path = asked.length ? geckoPoolsPath(chainId, asked.map(({ address }) => address)) : undefined;
     const traded = readGeckoPools(chainId, path && (await this.ask(path, GECKO_API)));
-    // (Uniswap V4: what no source knows is counted by its ticks)
+    // (what lies in a pool of Uniswap V4 its ticks say)
     const counted = new Map(
-      await Promise.all(asked.filter(({ address, numbers }) => !numbers && !traded.has(address)).map(async ({ address, tokens }) => [address, await v4Numbers(this.verifier, purse, chainId, address, tokens).catch(silent) || undefined] as const)),
+      await Promise.all(asked.filter(({ numbers }) => !numbers).map(async ({ address, tokens }) => [address, await v4Numbers(this.verifier, purse, chainId, address, tokens).catch(() => (traded.has(address) ? undefined : silent())) || undefined] as const)),
     );
     return asked.flatMap(({ address, tokens, numbers }): [string, NamedPool][] => {
-      const gecko = traded.get(address) ?? counted.get(address);
-      const both = numbers ? { ...numbers, ...(gecko ? { volumeUsd1d: gecko.volumeUsd1d, createdAt: gecko.createdAt } : {}) } : gecko;
-      return both ? [[chainId, { address, tokens: [...tokens], numbers: both }]] : [];
+      const [gecko, own] = [traded.get(address), numbers ?? counted.get(address)];
+      const both = own && gecko ? { ...own, volumeUsd1d: gecko.volumeUsd1d, createdAt: gecko.createdAt } : (own ?? gecko);
+      return both && both.tvlUsd >= LEAST_POOL_USD ? [[chainId, { address, tokens: [...tokens], numbers: both }]] : [];
     });
   }
 

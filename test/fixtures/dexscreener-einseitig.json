@@ -1,0 +1,743 @@
+{
+ "note": "token-pairs/v1 of DexScreener, 31.12.2026: tokens whose largest pool holds next to nothing but them",
+ "wyfi": [
+  {
+   "chainId": "robinhood",
+   "dexId": "uniswap",
+   "labels": [
+    "v4"
+   ],
+   "pairAddress": "0xade8f03250521f174360017d003aac3b30df3633ca31769e23a7906bb3c6262d",
+   "baseToken": {
+    "address": "0x9e7ABD3C9139D14E4c86DcE0e455AAB7A0C2FB3E",
+    "name": "WhiteFiber, Inc. • Robinhood Token",
+    "symbol": "WYFI"
+   },
+   "quoteToken": {
+    "address": "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168",
+    "name": "Global Dollar",
+    "symbol": "USDG"
+   },
+   "priceNative": "7.4103",
+   "priceUsd": "7.41",
+   "liquidity": {
+    "base": 262.8712,
+    "quote": 0.6292,
+    "usd": 1948.59
+   },
+   "volume": {
+    "h24": 1.86,
+    "h6": 1.86,
+    "h1": 0.63
+   }
+  },
+  {
+   "chainId": "robinhood",
+   "dexId": "uniswap",
+   "labels": [
+    "v4"
+   ],
+   "pairAddress": "0x96df23399c96548a5943a9daa4bac373c0087eaae6a00184617af18a331b1fcd",
+   "baseToken": {
+    "address": "0x9e7ABD3C9139D14E4c86DcE0e455AAB7A0C2FB3E",
+    "name": "WhiteFiber, Inc. • Robinhood Token",
+    "symbol": "WYFI"
+   },
+   "quoteToken": {
+    "address": "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168",
+    "name": "Global Dollar",
+    "symbol": "USDG"
+   },
+   "priceNative": "46.8845",
+   "priceUsd": "46.88",
+   "liquidity": {
+    "base": 8.03559,
+    "quote": 376.7448,
+    "usd": 753.48
+   },
+   "volume": {
+    "h24": 46.19,
+    "h6": 46.19
+   }
+  },
+  {
+   "chainId": "robinhood",
+   "dexId": "uniswap",
+   "labels": [
+    "v4"
+   ],
+   "pairAddress": "0xc9eab76cdc00931cacae35be0a1f084f3288c9d13f18d3be1625d1152aa4f345",
+   "baseToken": {
+    "address": "0x9e7ABD3C9139D14E4c86DcE0e455AAB7A0C2FB3E",
+    "name": "WhiteFiber, Inc. • Robinhood Token",
+    "symbol": "WYFI"
+   },
+   "quoteToken": {
+    "address": "0x0000000000000000000000000000000000000000",
+    "name": "Ether",
+    "symbol": "ETH"
+   },
+   "priceNative": "0.004254",
+   "priceUsd": "7.016",
+   "liquidity": {
+    "base": 25.703,
+    "quote": 2.997e-09,
+    "usd": 180.34
+   },
+   "volume": {
+    "h24": 0.2,
+    "h6": 0.2
+   }
+  },
+  {
+   "chainId": "robinhood",
+   "dexId": "uniswap",
+   "labels": [
+    "v4"
+   ],
+   "pairAddress": "0x4e70f675945581cc8a0c767ba41649734a3afeebd8aa7d523f4991222d16ac5e",
+   "baseToken": {
+    "address": "0x9e7ABD3C9139D14E4c86DcE0e455AAB7A0C2FB3E",
+    "name": "WhiteFiber, Inc. • Robinhood Token",
+    "symbol": "WYFI"
+   },
+   "quoteToken": {
+    "address": "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168",
+    "name": "Global Dollar",
+    "symbol": "USDG"
+   },
+   "priceNative": "7.01047",
+   "priceUsd": "7.010",
+   "liquidity": {
+    "base": 4.5247,
+    "quote": 0.8775,
+    "usd": 32.59
+   },
+   "volume": {}
+  },
+  {
+   "chainId": "robinhood",
+   "dexId": "uniswap",
+   "labels": [
+    "v4"
+   ],
+   "pairAddress": "0x1ca711426d1bb0cbc015fc563fdb2083400e1d52324da010480bd06cf0e16dd9",
+   "baseToken": {
+    "address": "0x9e7ABD3C9139D14E4c86DcE0e455AAB7A0C2FB3E",
+    "name": "WhiteFiber, Inc. • Robinhood Token",
+    "symbol": "WYFI"
+   },
+   "quoteToken": {
+    "address": "0x0000138E741416D9369B2cd9ADbEA8BE3b1F78f2",
+    "name": "DDD",
+    "symbol": "DDD"
+   },
+   "priceNative": "6.7801",
+   "priceUsd": "6.77",
+   "volume": {}
+  },
+  {
+   "chainId": "robinhood",
+   "dexId": "uniswap",
+   "labels": [
+    "v4"
+   ],
+   "pairAddress": "0x1684d2d3fd510dfbf60a3899fa948da695b481ab4796ae28176df2f675a3e269",
+   "baseToken": {
+    "address": "0xCD1cca2B3d0A11b295c42fe765ea8f895c2D0901",
+    "name": "Quantum White Fiber Rabbit",
+    "symbol": "Rabbit"
+   },
+   "quoteToken": {
+    "address": "0x9e7ABD3C9139D14E4c86DcE0e455AAB7A0C2FB3E",
+    "name": "WhiteFiber, Inc. • Robinhood Token",
+    "symbol": "WYFI"
+   },
+   "priceNative": "0.0000008498",
+   "priceUsd": "0.000005311",
+   "liquidity": {
+    "base": 410439388,
+    "quote": 205.6556,
+    "usd": 3465.39
+   },
+   "volume": {
+    "h24": 65.91,
+    "h6": 65.91,
+    "h1": 0.52
+   }
+  },
+  {
+   "chainId": "robinhood",
+   "dexId": "uniswap",
+   "labels": [
+    "v4"
+   ],
+   "pairAddress": "0xad5bc61772bd2e1825ed8d9fb3fd6b9d2acbffea6623325858ef7f2ec334bda9",
+   "baseToken": {
+    "address": "0x5b185165b800EF8910B486fF37b0C979EfE4Cd2B",
+    "name": "Birds Arent Real",
+    "symbol": "PIGEON"
+   },
+   "quoteToken": {
+    "address": "0x9e7ABD3C9139D14E4c86DcE0e455AAB7A0C2FB3E",
+    "name": "WhiteFiber, Inc. • Robinhood Token",
+    "symbol": "WYFI"
+   },
+   "priceNative": "0.0000002046",
+   "priceUsd": "0.000002084",
+   "liquidity": {
+    "base": 235786379,
+    "quote": 2.7429,
+    "usd": 519.38
+   },
+   "volume": {}
+  }
+ ],
+ "usdx": [
+  {
+   "chainId": "bsc",
+   "dexId": "pancakeswap",
+   "labels": [
+    "v3"
+   ],
+   "pairAddress": "0x8F286d8C73886bc9b2dF98a7cD539D59F06d382e",
+   "baseToken": {
+    "address": "0x69633dE1D26d6fBe7cf47b96Bc12c410d50618d8",
+    "name": "USDX",
+    "symbol": "USDX"
+   },
+   "quoteToken": {
+    "address": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
+    "name": "Wrapped BNB",
+    "symbol": "WBNB"
+   },
+   "priceNative": "0.001551",
+   "priceUsd": "0.7374",
+   "liquidity": {
+    "base": 16956440,
+    "quote": 1.8306,
+    "usd": 12504673.23
+   },
+   "volume": {
+    "h24": 6.6,
+    "h6": 0.33,
+    "h1": 0.05
+   }
+  },
+  {
+   "chainId": "bsc",
+   "dexId": "pancakeswap",
+   "labels": [
+    "v3"
+   ],
+   "pairAddress": "0xe3c0aB725a2c193F70B9b5A12742c7f7b80aC69c",
+   "baseToken": {
+    "address": "0x69633dE1D26d6fBe7cf47b96Bc12c410d50618d8",
+    "name": "USDX",
+    "symbol": "USDX"
+   },
+   "quoteToken": {
+    "address": "0x55d398326f99059fF775485246999027B3197955",
+    "name": "Tether USD",
+    "symbol": "USDT"
+   },
+   "priceNative": "0.9851",
+   "priceUsd": "0.9851",
+   "liquidity": {
+    "base": 50000002,
+    "quote": 0.08426,
+    "usd": 49255636.04
+   },
+   "volume": {
+    "h24": 1.38
+   }
+  },
+  {
+   "chainId": "bsc",
+   "dexId": "pancakeswap",
+   "labels": [
+    "v3"
+   ],
+   "pairAddress": "0xc8B3981728C8C01AD66553FAd3f80D25e51522C4",
+   "baseToken": {
+    "address": "0xa99806B4f5d28C269aABe8C46f68Cb092092a0d7",
+    "name": "MoneyHub",
+    "symbol": "MYHUB"
+   },
+   "quoteToken": {
+    "address": "0x69633dE1D26d6fBe7cf47b96Bc12c410d50618d8",
+    "name": "USDX",
+    "symbol": "USDX"
+   },
+   "priceNative": "0.06000",
+   "priceUsd": "0.04425",
+   "liquidity": {
+    "base": 9999993,
+    "quote": 0.3823,
+    "usd": 442511.87
+   },
+   "volume": {
+    "h24": 0.06,
+    "h6": 0.05,
+    "h1": 0.05
+   }
+  },
+  {
+   "chainId": "bsc",
+   "dexId": "pancakeswap",
+   "labels": [
+    "v3"
+   ],
+   "pairAddress": "0x886c1EeA98586dc4CacA05587397E08e63D80736",
+   "baseToken": {
+    "address": "0x2170Ed0880ac9A755fd29B2688956BD959F933F8",
+    "name": "Ethereum Token",
+    "symbol": "ETH"
+   },
+   "quoteToken": {
+    "address": "0x69633dE1D26d6fBe7cf47b96Bc12c410d50618d8",
+    "name": "USDX",
+    "symbol": "USDX"
+   },
+   "priceNative": "2228.4386",
+   "priceUsd": "1643.26",
+   "liquidity": {
+    "base": 0.3793,
+    "quote": 1108.0006406,
+    "usd": 1440.35
+   },
+   "volume": {
+    "h24": 1977.83,
+    "h6": 245.37,
+    "h1": 15.35
+   }
+  },
+  {
+   "chainId": "bsc",
+   "dexId": "pancakeswap",
+   "labels": [
+    "v3"
+   ],
+   "pairAddress": "0xe9463c0c25E5A9E45D5F3Db1225047CA8911F180",
+   "baseToken": {
+    "address": "0xaBd834A7823567673e1Ac07635d5D9857b34A8d3",
+    "name": "AIFlow Token",
+    "symbol": "AFT"
+   },
+   "quoteToken": {
+    "address": "0x69633dE1D26d6fBe7cf47b96Bc12c410d50618d8",
+    "name": "USDX",
+    "symbol": "USDX"
+   },
+   "priceNative": "0.00002480",
+   "priceUsd": "0.00001837",
+   "liquidity": {
+    "base": 1725790,
+    "quote": 1.9947,
+    "usd": 33.18
+   },
+   "volume": {
+    "h24": 8.16,
+    "h6": 6.76
+   }
+  },
+  {
+   "chainId": "bsc",
+   "dexId": "pancakeswap",
+   "labels": [
+    "v3"
+   ],
+   "pairAddress": "0x98cc330a818b24D4BF3a93dFE74CfD42F53020D6",
+   "baseToken": {
+    "address": "0x390f9d132514fbe98d8DA12C7195d12548Cb1120",
+    "name": "Rad City USD",
+    "symbol": "RCUSD"
+   },
+   "quoteToken": {
+    "address": "0x69633dE1D26d6fBe7cf47b96Bc12c410d50618d8",
+    "name": "USDX",
+    "symbol": "USDX"
+   },
+   "priceNative": "1.0001000",
+   "priceUsd": "0.7400",
+   "liquidity": {
+    "base": 999999999,
+    "quote": 0.2236,
+    "usd": 740023582.87
+   },
+   "volume": {
+    "h24": 0.16,
+    "h6": 0.16
+   }
+  },
+  {
+   "chainId": "bsc",
+   "dexId": "pancakeswap",
+   "labels": [
+    "v3"
+   ],
+   "pairAddress": "0xf2d8a02186e4De9A83e0a2eE38dcB40c28e615eE",
+   "baseToken": {
+    "address": "0x6F069A603F661e8019E186dDBAf72f047a0FCd2F",
+    "name": "Tether Classic USD T ",
+    "symbol": "ClassicUSDT"
+   },
+   "quoteToken": {
+    "address": "0x69633dE1D26d6fBe7cf47b96Bc12c410d50618d8",
+    "name": "USDX",
+    "symbol": "USDX"
+   },
+   "priceNative": "1.0001000",
+   "priceUsd": "0.7079",
+   "liquidity": {
+    "base": 7999999999,
+    "quote": 0.007069,
+    "usd": 5663316538.14
+   },
+   "volume": {
+    "h24": 0.05
+   }
+  },
+  {
+   "chainId": "bsc",
+   "dexId": "pancakeswap",
+   "labels": [
+    "v3"
+   ],
+   "pairAddress": "0x83B51C8D789cF65Be629338e627301F06e72eA9D",
+   "baseToken": {
+    "address": "0x6F069A603F661e8019E186dDBAf72f047a0FCd2F",
+    "name": "Tether Classic USD T ",
+    "symbol": "ClassicUSDT"
+   },
+   "quoteToken": {
+    "address": "0x69633dE1D26d6fBe7cf47b96Bc12c410d50618d8",
+    "name": "USDX",
+    "symbol": "USDX"
+   },
+   "priceNative": "0.9899",
+   "priceUsd": "0.7007",
+   "liquidity": {
+    "base": 0.698,
+    "quote": 1e-18,
+    "usd": 0.48
+   },
+   "volume": {
+    "h24": 0.48
+   }
+  },
+  {
+   "chainId": "bsc",
+   "dexId": "pancakeswap",
+   "labels": [
+    "v3"
+   ],
+   "pairAddress": "0x003F7d6ab22aBF0E64F53C24eBd831d014C05c17",
+   "baseToken": {
+    "address": "0x06f828b0E9FeA675c825Fca2C77f462486b9Bcb9",
+    "name": "SwiftBNB",
+    "symbol": "SWIFTBNB"
+   },
+   "quoteToken": {
+    "address": "0x69633dE1D26d6fBe7cf47b96Bc12c410d50618d8",
+    "name": "USDX",
+    "symbol": "USDX"
+   },
+   "priceNative": "0.01000",
+   "priceUsd": "0.007467",
+   "liquidity": {
+    "base": 99995,
+    "quote": 0.06737,
+    "usd": 746.78
+   },
+   "volume": {
+    "h24": 2.25
+   }
+  },
+  {
+   "chainId": "bsc",
+   "dexId": "pancakeswap",
+   "labels": [
+    "v3"
+   ],
+   "pairAddress": "0xD1Ff4aA2202aB0ba45bc82F5BB7d0aF5A272e50E",
+   "baseToken": {
+    "address": "0xcf3232B85b43BCa90E51D38cc06Cc8bB8C8A3E36",
+    "name": "Beat Token",
+    "symbol": "Beat"
+   },
+   "quoteToken": {
+    "address": "0x69633dE1D26d6fBe7cf47b96Bc12c410d50618d8",
+    "name": "USDX",
+    "symbol": "USDX"
+   },
+   "priceNative": "0.07136",
+   "priceUsd": "0.05262",
+   "liquidity": {
+    "base": 12039,
+    "quote": 46.6491,
+    "usd": 667.99
+   },
+   "volume": {
+    "h24": 1973.94,
+    "h6": 238.73,
+    "h1": 15.35
+   }
+  }
+ ],
+ "googlb": [
+  {
+   "chainId": "bsc",
+   "dexId": "pancakeswap",
+   "labels": [
+    "v3"
+   ],
+   "pairAddress": "0x89001D846f7CA36EE089F73eEFC25657E1798144",
+   "baseToken": {
+    "address": "0x3F53De71c126BdaBAe20f9cD64848d317f6C3238",
+    "name": "Alphabet",
+    "symbol": "GOOGLB"
+   },
+   "quoteToken": {
+    "address": "0x55d398326f99059fF775485246999027B3197955",
+    "name": "Tether USD",
+    "symbol": "USDT"
+   },
+   "priceNative": "280.4199",
+   "priceUsd": "280.41",
+   "liquidity": {
+    "base": 2308.6554,
+    "quote": 62462,
+    "usd": 709855.8
+   },
+   "volume": {
+    "h24": 21451.14,
+    "h6": 8140.71,
+    "h1": 61.77
+   }
+  },
+  {
+   "chainId": "bsc",
+   "dexId": "uniswap",
+   "pairAddress": "0xebf6E16Dcc834B714b991cD21E551130B35E74FA",
+   "baseToken": {
+    "address": "0x3F53De71c126BdaBAe20f9cD64848d317f6C3238",
+    "name": "Alphabet",
+    "symbol": "GOOGLB"
+   },
+   "quoteToken": {
+    "address": "0x55d398326f99059fF775485246999027B3197955",
+    "name": "Tether USD",
+    "symbol": "USDT"
+   },
+   "priceNative": "320.1250",
+   "priceUsd": "320.12",
+   "liquidity": {
+    "base": 2925.5144,
+    "quote": 3.5947,
+    "usd": 936533.91
+   },
+   "volume": {}
+  },
+  {
+   "chainId": "bsc",
+   "dexId": "metric",
+   "pairAddress": "0x33299e5499A33bb122a6d6FE5214CDAD9dc19478",
+   "baseToken": {
+    "address": "0x3F53De71c126BdaBAe20f9cD64848d317f6C3238",
+    "name": "Alphabet (bStocks Tokenized Stock)",
+    "symbol": "GOOGLB"
+   },
+   "quoteToken": {
+    "address": "0x55d398326f99059fF775485246999027B3197955",
+    "name": "Bridged USDT",
+    "symbol": "USDT"
+   },
+   "priceNative": "280.06487",
+   "priceUsd": "280.064",
+   "liquidity": {
+    "base": 62.6977,
+    "quote": 56844,
+    "usd": 74403.51
+   },
+   "volume": {
+    "h24": 145828.6,
+    "h6": 21468.64,
+    "h1": 216.87
+   }
+  },
+  {
+   "chainId": "bsc",
+   "dexId": "pancakeswap",
+   "labels": [
+    "v3"
+   ],
+   "pairAddress": "0x998591C364e46da28B2972f4b271ac74dd02300F",
+   "baseToken": {
+    "address": "0x3F53De71c126BdaBAe20f9cD64848d317f6C3238",
+    "name": "Alphabet",
+    "symbol": "GOOGLB"
+   },
+   "quoteToken": {
+    "address": "0x55d398326f99059fF775485246999027B3197955",
+    "name": "Tether USD",
+    "symbol": "USDT"
+   },
+   "priceNative": "280.06751",
+   "priceUsd": "280.067",
+   "liquidity": {
+    "base": 74.4301,
+    "quote": 4202.9789,
+    "usd": 25048.43
+   },
+   "volume": {
+    "h24": 30234.81,
+    "h6": 3730.89,
+    "h1": 324.88
+   }
+  },
+  {
+   "chainId": "bsc",
+   "dexId": "pancakeswap",
+   "labels": [
+    "v3"
+   ],
+   "pairAddress": "0x0d268e5abaC7a2b4D3AE86670B4C6511955e6af9",
+   "baseToken": {
+    "address": "0x3F53De71c126BdaBAe20f9cD64848d317f6C3238",
+    "name": "Alphabet",
+    "symbol": "GOOGLB"
+   },
+   "quoteToken": {
+    "address": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
+    "name": "Wrapped BNB",
+    "symbol": "WBNB"
+   },
+   "priceNative": "0.5952",
+   "priceUsd": "283.56",
+   "liquidity": {
+    "base": 0.05527,
+    "quote": 60.3817,
+    "usd": 28781.52
+   },
+   "volume": {
+    "h24": 0.02
+   }
+  },
+  {
+   "chainId": "bsc",
+   "dexId": "metric",
+   "pairAddress": "0x72598995Be6F3842567A0Ec6FAbA0d556346C630",
+   "baseToken": {
+    "address": "0x3F53De71c126BdaBAe20f9cD64848d317f6C3238",
+    "name": "Alphabet (bStocks Tokenized Stock)",
+    "symbol": "GOOGLB"
+   },
+   "quoteToken": {
+    "address": "0x55d398326f99059fF775485246999027B3197955",
+    "name": "Bridged USDT",
+    "symbol": "USDT"
+   },
+   "priceNative": "280.3926",
+   "priceUsd": "280.39",
+   "liquidity": {
+    "base": 46.3437,
+    "quote": 6000.4841,
+    "usd": 18994.92
+   },
+   "volume": {
+    "h24": 11764.19,
+    "h6": 319.98
+   }
+  },
+  {
+   "chainId": "bsc",
+   "dexId": "uniswap",
+   "labels": [
+    "v4"
+   ],
+   "pairAddress": "0x8a15480b2abb4b22c68dc224de19c193c335d3a03a08294cd8828c10a360225d",
+   "baseToken": {
+    "address": "0x3F53De71c126BdaBAe20f9cD64848d317f6C3238",
+    "name": "Alphabet (bStocks Tokenized Stock)",
+    "symbol": "GOOGLB"
+   },
+   "quoteToken": {
+    "address": "0x55d398326f99059fF775485246999027B3197955",
+    "name": "Bridged USDT",
+    "symbol": "USDT"
+   },
+   "priceNative": "280.01744",
+   "priceUsd": "280.017",
+   "liquidity": {
+    "base": 37.9805,
+    "quote": 5042.942,
+    "usd": 15678.15
+   },
+   "volume": {
+    "h24": 1889.76,
+    "h6": 237.67,
+    "h1": 21.86
+   }
+  },
+  {
+   "chainId": "bsc",
+   "dexId": "pancakeswap",
+   "labels": [
+    "v2"
+   ],
+   "pairAddress": "0x17759deE839565285E62ba5Aa418a3b65D139A8C",
+   "baseToken": {
+    "address": "0x3F53De71c126BdaBAe20f9cD64848d317f6C3238",
+    "name": "Alphabet",
+    "symbol": "GOOGLB"
+   },
+   "quoteToken": {
+    "address": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
+    "name": "Wrapped BNB",
+    "symbol": "WBNB"
+   },
+   "priceNative": "0.5910",
+   "priceUsd": "279.86",
+   "liquidity": {
+    "base": 16.0604,
+    "quote": 9.4927,
+    "usd": 8989.47
+   },
+   "volume": {
+    "h24": 442.41,
+    "h6": 172.92,
+    "h1": 2.28
+   }
+  },
+  {
+   "chainId": "bsc",
+   "dexId": "pancakeswap",
+   "labels": [
+    "v3"
+   ],
+   "pairAddress": "0xF5A91043817EC002B8892688A25Afb281Ab06F4b",
+   "baseToken": {
+    "address": "0x3F53De71c126BdaBAe20f9cD64848d317f6C3238",
+    "name": "Alphabet",
+    "symbol": "GOOGLB"
+   },
+   "quoteToken": {
+    "address": "0x55d398326f99059fF775485246999027B3197955",
+    "name": "Tether USD",
+    "symbol": "USDT"
+   },
+   "priceNative": "282.7087",
+   "priceUsd": "282.70",
+   "liquidity": {
+    "base": 7.4903,
+    "quote": 1021.7073,
+    "usd": 3139.3
+   },
+   "volume": {
+    "h24": 177.44,
+    "h6": 39.31
+   }
+  }
+ ]
+}

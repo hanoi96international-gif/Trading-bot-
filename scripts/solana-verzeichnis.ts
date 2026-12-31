@@ -16,7 +16,7 @@ import { RWA_SOLANA, rwaTokenOnSolana } from '../src/rwa.ts';
 import { decodeBase64 } from '../src/solana/base.ts';
 import { TOKEN_PROGRAM } from '../src/solana/programs.ts';
 import { solanaStock } from '../src/stock-tokens.ts';
-import { AGAINST_COIN, AGAINST_FUND, AGAINST_LISTED, isHollow, plainName } from './pool-scan/auswahl.ts';
+import { AGAINST_COIN, AGAINST_FUND, AGAINST_LISTED, isForsaken, isHollow, plainName } from './pool-scan/auswahl.ts';
 import { SOLANA_PARTNERS, accounts } from './solana-pools.ts';
 
 const DAY = 86_400_000;
@@ -62,7 +62,9 @@ export function judgeSolana(pool: SolanaPoolOffer, tokenOf: (mint: string) => So
   const tokens = mints.map(tokenOf);
   const stranger = tokens.findIndex((token) => !token?.known);
   if (tokens.every((token) => !token?.known)) return undefined;
-  const worth = tokens.map((token, at) => (pool.held && token?.usd ? pool.held[at]! * (pool.heldAsShown ? 1 : (token.factor ?? 1)) * token.usd : undefined));
+  // (dollars of one of each, counted the way the DEX does)
+  const usd = tokens.map((token) => (token?.usd ? token.usd * (pool.heldAsShown ? 1 : (token.factor ?? 1)) : undefined)) as [number | undefined, number | undefined];
+  const worth = usd.map((one, at) => (pool.held && one ? pool.held[at]! * one : undefined));
   const [a, b] = worth;
   // (at the prices of the market, as the app counts it when it reads the pool; where one has none the DEX's own count, with
   // a token that is only listed at most twice what lies against it)
@@ -95,6 +97,7 @@ export function judgeSolana(pool: SolanaPoolOffer, tokenOf: (mint: string) => So
     const other: OtherPool = { chainId: RWA_SOLANA, address: pool.address, venue: VENUES[pool.dex], tokens: mints, symbols, tvlUsd, volumeUsd1d, reason };
     return { out: reason, tvlUsd, ...(fund ? { other } : {}) };
   }
+  if (isForsaken(pool.rate, usd, volumeUsd1d)) return { out: 'Kurs neben dem Markt', tvlUsd };
   const transferBps = tokens.map((token) => token?.keptBps ?? 0) as [number, number];
   return {
     fund,

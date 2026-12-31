@@ -23,6 +23,7 @@ export const OMISSION_TEXT: Record<Omission, [string, string]> = {
   'unbekannter Token': ['Einen seiner Token kennt niemand: weder die Listen der App noch CoinGecko noch ein Herausgeber, und gehandelt wird er kaum. Solche Token macht jeder in einer Minute', 'unbekannter Token'],
   Nachahmer: ['Einer seiner Token heißt nur so wie ein bekannter Coin, Fonds oder eine Aktie, kommt aber von jemand anderem', 'Nachahmer'],
   'Kurs nur aus diesem Pool': ['Was einer seiner Token kostet, sagt nur dieser Pool selbst. Kein anderer Handel bestätigt es, also ist auch sein TVL nicht nachprüfbar', 'Kurs nicht nachprüfbar'],
+  'Kurs neben dem Markt': ['Sein Kurs liegt weit neben dem Markt, und niemand handelt dort. Wer einzahlt, verliert den Unterschied an den Ersten, der es bemerkt', 'Kurs weit neben dem Markt'],
   'Geld nur in unbekannten Token': ['Sein angebliches Geld steckt in einem Token, den niemand kennt. Von dem bekannten liegt fast nichts darin', 'fast nichts Bekanntes darin'],
   'ohne Namen': ['Einer seiner Token nennt keinen lesbaren Namen, oder er wirbt darin', 'Token ohne lesbaren Namen'],
 };

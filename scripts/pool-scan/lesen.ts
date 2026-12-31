@@ -9,6 +9,7 @@ import type { PostRpcProvider } from '../../src/app/platform.ts';
 import { contractSaysNo } from '../../src/apr.ts';
 import { dexAdapter, factoryOf, isV3Style } from '../../src/dex-adapter.ts';
 import { DEX_IDS, type DexId, dexContracts } from '../../src/dexes.ts';
+import { MULTICALL3, aggregate3Data, decodeAggregate3 } from '../../src/multicall.ts';
 import { everyToken } from '../../src/pool-factories.ts';
 import { LEAST_POOL_USD } from '../../src/pool-numbers.ts';
 import { DEXSCREENER_API, DEXSCREENER_CHAINS } from '../../src/pool-sources.ts';
@@ -68,13 +69,13 @@ async function each<T>(list: readonly T[], atOnce: number, run: (entry: T) => Pr
   );
 }
 
-/** What DexScreener says the tokens of a chain cost, 30 a call: the price of a token's largest pool, if that holds enough. */
+/** What DexScreener says the tokens of a chain cost, 30 a call: the price of the pool it names for each, if enough stands behind it. */
 export async function marketPrices(chainId: string, tokens: readonly string[], ask: (url: string) => Promise<unknown>): Promise<Map<string, number>> {
   const prices = new Map<string, number>();
   if (!DEXSCREENER_CHAINS[chainId]) return prices;
   await each(Array.from({ length: Math.ceil(tokens.length / 30) }, (_, turn) => tokens.slice(turn * 30, turn * 30 + 30)), 4, async (part) => {
     const raw = await ask(`${DEXSCREENER_API}/tokens/v1/${DEXSCREENER_CHAINS[chainId]}/${part.join(',')}`).catch(() => undefined);
-    for (const [token, side] of bestPools(raw, chainId, part).best) if (side.priceUsd && side.liquidityUsd >= LEAST_POOL_USD) prices.set(token.toLowerCase(), side.priceUsd);
+    for (const [token, side] of bestPools(raw, chainId, part).best) if (side.priceUsd && side.provenUsd >= LEAST_POOL_USD) prices.set(token.toLowerCase(), side.priceUsd);
   });
   return prices;
 }
@@ -192,6 +193,30 @@ export async function depthsV4(provider: PostRpcProvider, manager: string, pools
   const parts = Array.from({ length: Math.ceil(pools.length / DEPTHS_A_CALL) }, (_, turn) => pools.slice(turn * DEPTHS_A_CALL, (turn + 1) * DEPTHS_A_CALL));
   await each(parts, atOnce, read);
   return held;
+}
+
+/** slot0() and, on DEXes built on Algebra, globalState(), whose first word is the price; Uniswap V4's pools share one contract, whose reader says it. */
+const PRICE_CALLS = ['slot0()', 'globalState()'].map((call) => hashOf(call).slice(0, 10));
+const V4_PRICE_CALL = hashOf('getSlot0(bytes32)').slice(0, 10);
+const PRICES_A_CALL = 200;
+
+/** Where the price of each pool stands at this moment (`rateIn`), by address; missing where no node or no pool said it. */
+export async function slotsOn(chainId: string, provider: Pick<PostRpcProvider, 'call'>, addresses: readonly string[]): Promise<Map<string, bigint>> {
+  const slots = new Map<string, bigint>();
+  const view = dexContracts('uniswap-v4', chainId)?.stateView;
+  const calls = addresses.flatMap((address) =>
+    address.length === 66 ? (view ? [{ address, to: view, data: `${V4_PRICE_CALL}${address.slice(2)}` }] : []) : PRICE_CALLS.map((data) => ({ address, to: address, data })),
+  );
+  const parts = Array.from({ length: Math.ceil(calls.length / PRICES_A_CALL) }, (_, turn) => calls.slice(turn * PRICES_A_CALL, (turn + 1) * PRICES_A_CALL));
+  await each(parts, 4, async (part) => {
+    const answers = await patiently(async () => decodeAggregate3(await provider.call({ to: MULTICALL3, data: aggregate3Data(part) }), part.length)).catch(() => undefined);
+    for (const [at, { address }] of part.entries()) {
+      const answer = answers?.[at];
+      const first = answer?.success && answer.returnData.length >= 66 ? BigInt(answer.returnData.slice(0, 66)) : 0n;
+      if (first > 0n && !slots.has(address)) slots.set(address, first);
+    }
+  });
+  return slots;
 }
 
 /** The table of the tokens whose money counts, as the contract reads it. */

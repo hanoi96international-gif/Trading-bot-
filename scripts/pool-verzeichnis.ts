@@ -20,12 +20,13 @@ import { fundAddresses, trustedToken } from '../src/fund-tokens.ts';
 import { type LearnedToken, learnTokens, learnedTokens } from '../src/learned-tokens.ts';
 import { DIRECTORY_OLD_MS, type DirectoryPool, type Omission, type OtherPool, type PoolDirectory, type SolanaDirectoryPool, entryKey, packDirectory, readDirectory } from '../src/pool-directory.ts';
 import { GECKO_POOLS, PoolPurse, factoryPools, geckoDexPath, geckoPoolsPath, everyToken, readGeckoPools, v4Numbers } from '../src/pool-factories.ts';
-import { DEXSCREENER_API, DEXSCREENER_CHAINS, GECKO_API } from '../src/pool-sources.ts';
-import { KNOWN_POOL_USD, LEAST_POOL_USD, type PoolNumbers, listedPool, screenedPool, withHeld } from '../src/pool-numbers.ts';
+import { DEXSCREENER_API, DEXSCREENER_CHAINS, GECKO_API, hasTwins } from '../src/pool-sources.ts';
+import { KNOWN_POOL_USD, LEAST_POOL_USD, type PoolNumbers, listedPool, pricedAs, screenedPool, withHeld } from '../src/pool-numbers.ts';
 import { type KeptVerdict, PoolVerifier, type Refusal, dexesOn, guessV4Key, keptVerdict, lastVerdicts, verdictCounts } from '../src/pool-verify.ts';
 import type { FinderPool } from '../src/pools.ts';
 import { knownWeth } from '../src/prices.ts';
 import { RWA_SOLANA, RWA_TOKENS, type RwaSolanaPool } from '../src/rwa.ts';
+import { MOST_POOL_USD } from '../src/screener.ts';
 import { solanaStocks } from '../src/stock-tokens.ts';
 import { listedToken } from '../src/token-list.ts';
 import { type PoolKey, keysForPair, poolIdOf } from '../src/uniswap-v4.ts';
@@ -33,8 +34,8 @@ import { finderList, providerOf as nodeOf, nodesOf, usdOf } from './finder-list.
 import { type Node, namesOf } from './herausgeber.ts';
 import { newOnSolana, newTokensOn, readSources } from './neue-token.ts';
 import { type PastNode, keyFromPast, pastNodesOf } from './pool-keys.ts';
-import { AGAINST_FUND, TURNS, Tally, amountsIn, countedNumbers, demandsOf, isBlank, isIdle, isTurnOf, largeEnough, marketOf, parOf, rateIn, unfitBecause } from './pool-scan/auswahl.ts';
-import { type Coin, type ScannedPool, coinsOn, depthsV4, knownWorth, marketPrices, scanPools } from './pool-scan/lesen.ts';
+import { AGAINST_FUND, TURNS, Tally, amountsIn, countedNumbers, demandsOf, isBlank, isForsaken, isIdle, isTurnOf, largeEnough, marketOf, parOf, rateIn, unfitBecause } from './pool-scan/auswahl.ts';
+import { type Coin, type ScannedPool, coinsOn, depthsV4, knownWorth, marketPrices, scanPools, slotsOn } from './pool-scan/lesen.ts';
 import { type Reach, logNodeOf, poolsFromLogs } from './pool-logs.ts';
 import { type KeptAccount, solanaDirectory } from './solana-verzeichnis.ts';
 
@@ -160,7 +161,9 @@ interface Found {
 }
 const found = new Map<string, Found>();
 const lower = (value: unknown) => String(value ?? '').toLowerCase();
-const add = (by: Source, entry: Omit<Found, 'by'>) => {
+const add = (by: Source, named: Omit<Found, 'by'>) => {
+  // (who names one token twice does not know the other)
+  const entry = named.tokens && hasTwins(named.tokens) ? { ...named, tokens: undefined } : named;
   const key = `${entry.chainId}:${entry.address}`;
   const known = found.get(key);
   if (!known) found.set(key, { ...entry, by: new Set([by]) });
@@ -532,13 +535,23 @@ const wantedOf = ({ chainId, tokens }: Found) => (tokens ? demandsOf(chainId, to
 const dropped = (entry: Found): boolean =>
   isIdle({ ...entry, silent: unanswered.has(`${entry.chainId}:${entry.address}`) || (!entry.numbers && (entry.unpriced || isBlind(kindOf(entry)) || !DEXSCREENER_CHAINS[entry.chainId])) }, wantedOf(entry), started);
 const symbolOf = (chainId: string) => (token: string) => scans.get(chainId)?.said.get(token)?.symbol;
-const priceOf = (chainId: string) => (token: string) => scans.get(chainId)?.coins.get(token)?.usd;
+const digitsOf = (chainId: string) => (token: string) => (/^0x0{40}$/.test(token) ? 18 : (scans.get(chainId)?.coins.get(token)?.decimals ?? scans.get(chainId)?.said.get(token)?.decimals));
+/** What a token costs: what is traded says it (marketOf), else what the app and its currency do. */
+const pars = await rates;
+const priced = (chainId: string, token: string) => scans.get(chainId)?.coins.get(token)?.usd ?? parOf(chainId, pars)(token);
+let market = marketOf(found.values(), priced);
+const priceOf = (chainId: string) => (token: string) => market.get(`${chainId}:${pricedAs(chainId, token)}`) ?? priced(chainId, token);
 /** What lies in a pool of Uniswap V4 its ticks say, all pools share one contract; `tokens` in the pool's order. Nothing is set where no node answered. */
 async function weighV4(chainId: string, open: readonly { entry: Found; spacing: number; tokens: readonly [string, string] }[]): Promise<void> {
   if (!open.length) return;
-  const held = await depthsV4(node(chainId), await managerOn(chainId), open.map(({ entry, spacing }) => ({ address: entry.address, spacing, sides: [true, true] as const }))).catch(() => new Map<string, [bigint, bigint]>());
-  const { coins, said } = scans.get(chainId) ?? {};
-  for (const { entry, tokens } of open) entry.held = amountsIn({ tokens: [...tokens], held: held.get(entry.address) }, (token) => coins?.get(token)?.decimals ?? said?.get(token)?.decimals);
+  // (the decimals of a token no pool of the lists holds: 3.85 billion $ of false gold went through unweighed)
+  const bare = [...new Set(open.flatMap(({ tokens }) => tokens.filter((token) => digitsOf(chainId)(token) === undefined)))];
+  const [held, { named }] = await Promise.all([
+    depthsV4(node(chainId), await managerOn(chainId), open.map(({ entry, spacing }) => ({ address: entry.address, spacing, sides: [true, true] as const }))).catch(() => new Map<string, [bigint, bigint]>()),
+    bare.length ? namesOf(node(chainId) as unknown as Node, bare) : { named: [] },
+  ]);
+  const digits = new Map(named.map(({ address, decimals }) => [address, decimals]));
+  for (const { entry, tokens } of open) entry.held = amountsIn({ tokens: [...tokens], held: held.get(entry.address) }, (token) => digitsOf(chainId)(token) ?? digits.get(token));
 }
 {
   const before = new Map(earlier?.pools.map((pool) => [`${pool.chainId}:${pool.address}`, pool]));
@@ -547,18 +560,23 @@ async function weighV4(chainId: string, open: readonly { entry: Found; spacing: 
   await Promise.all(
     CHAINS.map(async ({ id: chainId }) => {
       const v4 = verifier.v4On(chainId);
-      const entries = [...found].filter(([, entry]) => entry.chainId === chainId && entry.address.length === 66 && !entry.held && entry.tokens && !dropped(entry));
+      const entries = [...found].filter(([, entry]) => entry.chainId === chainId && entry.address.length === 66 && !entry.held && !dropped(entry));
       if (!v4 || !entries.length) return;
       const scanned = new Map(scans.get(chainId)?.pools.map((pool) => [pool.address, pool]));
       const open: Parameters<typeof weighV4>[1][number][] = [];
       await each(entries, 40, async ([key, entry]) => {
         const own = scanned.get(entry.address);
         const checked = state.checked[key]?.pool;
-        // (the numbers of the tokens are in the order of their addresses, the pool's own)
-        const tokens = own?.tokens ?? checked?.tokens ?? ([...entry.tokens!].sort() as [string, string]);
-        const spacing = own?.spacing ?? checked?.tickSpacing ?? state.logged![key]?.spacing ?? (await v4.poolKey(entry.address).catch(() => guessV4Key(entry.address, tokens)))?.tickSpacing;
-        if (spacing) open.push({ entry, spacing, tokens });
-        else unknown++;
+        const noted = state.logged![key];
+        // which tokens it holds, and in which order, the chain says: a source may name WETH where the pool holds the coin itself
+        let known = own?.spacing ? { spacing: own.spacing, tokens: own.tokens } : checked?.tickSpacing ? { spacing: checked.tickSpacing, tokens: checked.tokens } : noted?.spacing ? { spacing: noted.spacing, tokens: noted.tokens } : undefined;
+        if (!known) {
+          const made = await v4.poolKey(entry.address).catch(() => entry.tokens && guessV4Key(entry.address, entry.tokens));
+          if (made) known = { spacing: made.tickSpacing, tokens: [lower(made.currency0), lower(made.currency1)] };
+        }
+        if (!known) return void unknown++;
+        entry.tokens = known.tokens;
+        open.push({ entry, ...known });
       });
       await weighV4(chainId, open);
       weighed += open.length;
@@ -569,9 +587,9 @@ async function weighV4(chainId: string, open: readonly { entry: Found; spacing: 
   const mute: string[] = [];
   const purses = new Map<string, PoolPurse>();
   const purseOn = (chainId: string) =>
-    purses.get(chainId) ?? purses.set(chainId, new PoolPurse(node(chainId), chainId, async (token) => priceOf(chainId)(token.toLowerCase()) ?? (await usdOf(chainId, token)) ?? parOf(chainId, await rates)(token.toLowerCase()))).get(chainId)!;
-  /** The names the tokens have on the chain, where it was asked for them. */
-  const namesOfBoth = (counted: PoolNumbers, other: PoolNumbers) => new Map([...counted.symbols].map(([token, symbol]) => [token, symbol || (other.symbols.get(token) ?? '')]));
+    purses.get(chainId) ?? purses.set(chainId, new PoolPurse(node(chainId), chainId, async (token) => priceOf(chainId)(token.toLowerCase()) ?? (await usdOf(chainId, token)))).get(chainId)!;
+  /** GeckoTerminal's numbers with the money the chain counted, and the names the tokens have there, where it was asked for them. */
+  const withCounted = (named: PoolNumbers, { symbols, tvlUsd, knownUsd, prices }: PoolNumbers): PoolNumbers => ({ ...named, symbols: new Map([...symbols].map(([token, symbol]) => [token, symbol || (named.symbols.get(token) ?? '')])), tvlUsd, knownUsd, prices });
   const wanted: Found[] = [];
   const ofChain = new Map<string, Found[]>();
   for (const [key, entry] of found) {
@@ -580,7 +598,7 @@ async function weighV4(chainId: string, open: readonly { entry: Found; spacing: 
       // (GeckoTerminal's money counts no more than DexScreener's, and it does not say which of the two tokens holds it)
       const counted = entry.numbers && !entry.numbers.gecko ? undefined : countedNumbers(entry.chainId, entry.held, priceOf(entry.chainId), symbolOf(entry.chainId), entry.rate);
       if (entry.numbers) {
-        const real = counted ? { ...entry.numbers, symbols: namesOfBoth(counted, entry.numbers), tvlUsd: counted.tvlUsd, knownUsd: counted.knownUsd, prices: counted.prices } : withHeld(entry.chainId, entry.numbers, entry.held, entry.address.length === 66);
+        const real = counted ? withCounted(entry.numbers, counted) : withHeld(entry.chainId, entry.numbers, entry.held, entry.address.length === 66, priceOf(entry.chainId));
         if (real !== entry.numbers) corrected++;
         entry.numbers = real;
         continue;
@@ -608,15 +626,21 @@ async function weighV4(chainId: string, open: readonly { entry: Found; spacing: 
           return;
         }
         const [a, b] = entry.tokens!;
-        if (entry.numbers) {
-          const amounts = await purse.amounts(entry.address, [a, b]);
-          const held = withHeld(chainId, entry.numbers, amounts);
+        const amounts = await purse.amounts(entry.address, [a, b]);
+        entry.bare = [...amounts.values()].every((amount) => amount === 0);
+        if (entry.numbers && !entry.numbers.gecko) {
+          const held = withHeld(chainId, entry.numbers, amounts, false, priceOf(chainId));
           if (held !== entry.numbers) corrected++;
           entry.numbers = held;
-          entry.bare = [...amounts.values()].every((amount) => amount === 0);
           return;
         }
-        entry.numbers = await purse.look(entry.address, funds.has(`${chainId}:${a}`) ? [a, b] : [b, a]);
+        // (GeckoTerminal does not say which of the two tokens its money lies in)
+        const counted = entry.bare ? undefined : await purse.look(entry.address, funds.has(`${chainId}:${a}`) ? [a, b] : [b, a]);
+        if (entry.numbers) {
+          if (counted) entry.numbers = withCounted(entry.numbers, counted);
+          return;
+        }
+        entry.numbers = counted;
         if ((entry.numbers?.tvlUsd ?? 0) < LEAST_POOL_USD) return;
         money++;
         wanted.push(entry);
@@ -663,7 +687,7 @@ async function weighV4(chainId: string, open: readonly { entry: Found; spacing: 
     const read = readGeckoPools(chainId, answer);
     const mute = new Set<Found>();
     await each(part, 6, async (entry) => {
-      if (entry.numbers || read.has(entry.address) || entry.address.length !== 66) return;
+      if (entry.numbers || entry.address.length !== 66) return;
       const at = `${chainId}:${entry.address}`;
       const noted = state.logged![at];
       entry.numbers = await v4Numbers(verifier, purseOn(chainId), chainId, entry.address, entry.tokens!, state.checked[at]?.pool?.tickSpacing ?? noted?.spacing, async () => {
@@ -672,11 +696,11 @@ async function weighV4(chainId: string, open: readonly { entry: Found; spacing: 
         else if (noted) noted.spacing = spacing;
         return spacing;
       }).catch(() => void mute.add(entry));
-      if (entry.numbers) counted++;
+      if (entry.numbers?.tvlUsd) counted++;
     });
     for (const entry of part) {
       const numbers = read.get(entry.address);
-      // (no answer is no empty pool: the chain said there is liquidity in it, so the last numbers stay)
+      // (no answer is no empty pool: the chain said there is liquidity at its price, so the last numbers stay)
       const last = entry.numbers || (answer && !mute.has(entry)) ? undefined : before.get(`${chainId}:${entry.address}`);
       if (last) {
         const { tokens, symbols, tvlUsd, volumeUsd1d, createdAt } = last;
@@ -700,7 +724,7 @@ for (const key of fromLogs) {
 
 // ------------------------------------------------------------------ on the chain
 
-const market = marketOf(found.values());
+market = marketOf(found.values(), priced);
 {
   // which pools were looked at was decided at the prices known before: where those were far off, some are missing
   const off = [...market].flatMap(([key, usd]) => {
@@ -714,12 +738,13 @@ const tally = new Tally();
 const rich = [...found.entries()].filter(([, entry]) => (entry.numbers?.tvlUsd ?? 0) >= LEAST_POOL_USD);
 /** Why a pool with money does not even get to the chain, by its key (`DETAILS`). */
 const unfit = new Map<string, Omission | Refusal>();
-const pars = await rates;
-const judged = { listed, market: (chainId: string, token: string) => market.get(`${chainId}:${token}`) ?? parOf(chainId, pars)(token), now: started };
+const judged = { listed, market: (chainId: string, token: string) => priceOf(chainId)(token), now: started };
 const isFit = ([key, entry]: [string, Found]): boolean => {
   const reason = unfitBecause({ ...entry, numbers: entry.numbers! }, judged);
+  // (a sum no pool holds is an error of this program: every way to it so far led to one)
+  if (entry.numbers!.tvlUsd > MOST_POOL_USD) say(`FALSCH GEZÄHLT: ${key} mit ${entry.numbers!.tvlUsd.toPrecision(3)} $, genannt von ${[...entry.by].join(', ')}`);
   if (reason) {
-    tally.out(entry.chainId, reason, entry.numbers!.tvlUsd);
+    tally.out(entry.chainId, reason, Math.min(entry.numbers!.tvlUsd, MOST_POOL_USD));
     unfit.set(key, reason);
   }
   return !reason;
@@ -769,18 +794,30 @@ await Promise.all(
   }),
 );
 say(`${asked} Pools auf ihrer Chain geprüft${corrected ? `, ${corrected} davon waren vorher abgelehnt` : ''}`);
-// the tick spacing of some pools of Uniswap V4 only this check found: now their ticks say what lies in them, too
-/** Listed after all? Not one that turned out to be empty, or with too little in it. */
+/** Listed after all? Not one that turned out to be empty, with too little in it, or another one than its source said. */
 const gone = new Set<string>();
 {
-  const late = large.filter(([key, entry]) => entry.address.length === 66 && !entry.held && !entry.stayed && state.checked[key]?.pool?.tickSpacing !== undefined);
+  let other = 0;
+  for (const [key, entry] of large) {
+    const tokens = state.checked[key]?.pool?.tokens;
+    if (!tokens || (entry.tokens && tokens.every((token) => entry.tokens!.includes(token)))) continue;
+    // (which tokens a pool holds the chain has said now: no source that had it wrong gets one past the rules)
+    other++;
+    entry.tokens = tokens;
+    if (!isFit([key, entry])) gone.add(key);
+  }
+  if (other) say(`${other} Pools mit anderen Token als genannt, ${gone.size} davon fallen damit heraus`);
+}
+// the tick spacing of some pools of Uniswap V4 only this check found: now their ticks say what lies in them, too
+{
+  const late = large.filter(([key, entry]) => entry.address.length === 66 && !gone.has(key) && !entry.held && !entry.stayed && state.checked[key]?.pool?.tickSpacing !== undefined);
   await Promise.all(
     CHAINS.map(({ id }) => weighV4(id, late.filter(([, entry]) => entry.chainId === id).map(([key, entry]) => ({ entry, spacing: state.checked[key]!.pool!.tickSpacing!, tokens: state.checked[key]!.pool!.tokens })))),
   );
   let less = 0;
   for (const [key, entry] of late) {
     if (!entry.held) continue;
-    const real = withHeld(entry.chainId, entry.numbers!, entry.held, true);
+    const real = withHeld(entry.chainId, entry.numbers!, entry.held, true, priceOf(entry.chainId));
     if (real === entry.numbers) continue;
     less++;
     entry.numbers = real;
@@ -789,6 +826,40 @@ const gone = new Set<string>();
   // (a pool of a DEX the app knows keeps its tokens in its own contract: with nothing in it, nothing is there)
   for (const [key, entry] of large) if (entry.bare && state.checked[key]?.pool) gone.add(key);
   if (late.length || gone.size) say(`Uniswap V4: ${late.length} Pools mit erst jetzt bekanntem Tick-Abstand gezählt, ${less} mit anderem Bestand; ${gone.size} Pools leer oder zu klein`);
+}
+// a pool everybody left can stand at any price (isForsaken)
+{
+  let read = 0;
+  const [left, alive]: { text: string; usd: number }[][] = [[], []];
+  await Promise.all(
+    [...byChain].map(async ([chainId, entries]) => {
+      const open = entries.flatMap(([key, entry]) => {
+        const tokens = gone.has(key) ? undefined : state.checked[key]?.pool?.tokens;
+        const [usd, digits] = [tokens?.map(priceOf(chainId)), tokens?.map(digitsOf(chainId))];
+        return usd?.[0] && usd[1] ? [{ key, entry, usd: [usd[0], usd[1]] as const, digits: [digits![0], digits![1]] as const }] : [];
+      });
+      const slots = await slotsOn(chainId, node(chainId), open.map(({ entry }) => entry.address));
+      for (const { key, entry, usd, digits } of open) {
+        const rate = rateIn(slots.get(entry.address), digits);
+        if (rate) read++;
+        const { symbols, tvlUsd, volumeUsd1d } = entry.numbers!;
+        if (!isForsaken(rate, usd, 0)) continue;
+        const names = state.checked[key]!.pool!.tokens.map((token) => symbols.get(token) || token.slice(0, 8)).join('/');
+        const text = { usd: tvlUsd, text: `${names} ${key} (${((rate! * usd[1]) / usd[0]).toPrecision(3)}-fach, ${Math.round(tvlUsd)} $ darin, ${Math.round(volumeUsd1d)} $ am Tag)` };
+        if (!isForsaken(rate, usd, volumeUsd1d)) {
+          alive!.push(text);
+          continue;
+        }
+        left!.push(text);
+        tally.out(chainId, 'Kurs neben dem Markt', tvlUsd);
+        unfit.set(key, 'Kurs neben dem Markt');
+        gone.add(key);
+      }
+    }),
+  );
+  const largest = (list: { text: string; usd: number }[]) => (list.length ? `: ${list.sort((a, b) => b.usd - a.usd).slice(0, 30).map(({ text }) => text).join(', ')}` : '');
+  say(`Kurs gegen den Markt: ${read} Pools gelesen, ${left!.length} verlassen und weit daneben${largest(left!)}`);
+  if (alive!.length) say(`Weit neben dem Markt und trotzdem gehandelt, bleiben drin: ${alive!.length}${largest(alive!)}`);
 }
 
 // ------------------------------------------------------------------ the directory

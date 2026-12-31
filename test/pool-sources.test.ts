@@ -66,6 +66,12 @@ test('KyberSwap Earn: pools of the bot DEXes on app chains, native ETH as addres
   assert.equal(ethereum!.apyBase, 0.234814);
   assert.ok(Math.abs(ethereum!.apyReward! - 5.845141454291203) < 1e-9);
   assert.ok(poolTags(ethereum!).includes('farming'));
+  // the coin of the chain against itself: KyberSwap does not know the second token (31.12.2026: ETH/NOICE as "ETH/ETH")
+  const answer = fixture('kyber-earn-pools.json') as { data: { pools: any[] } };
+  const native = pools.find((pool) => pool.project === 'uniswap-v4')!;
+  const twins = structuredClone(answer);
+  for (const pool of twins.data.pools) if (pool.address?.toLowerCase() === native.address) pool.tokens[1] = pool.tokens[0];
+  assert.deepEqual(pools.filter(({ address }) => !parseKyberPools(twins).some((left) => left.address === address)).map(({ address }) => address), [native.address]);
   assert.throws(() => parseKyberPools({ code: 4000, message: 'error' }), /unerwartete Antwort/);
 });
 

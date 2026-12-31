@@ -15,6 +15,7 @@ import { LEAST_POOL_USD, type PoolNumbers } from './pool-numbers.ts';
 import { GECKO_NETWORKS } from './pool-sources.ts';
 import { type PoolVerifier, guessV4Key } from './pool-verify.ts';
 import { knownTokens, knownWeth } from './prices.ts';
+import { MOST_POOL_USD } from './screener.ts';
 import { sleep } from './timers.ts';
 import { listedTokens } from './token-list.ts';
 import { keysForPair, poolIdOf } from './uniswap-v4.ts';
@@ -213,16 +214,27 @@ export class PoolPurse {
     return this.worth(tokens, Number(held), Number(paired), () => this.rate(pool));
   }
 
-  /** The same for a pool of Uniswap V4 with this tick spacing: the money that earns, by its ticks (v4Held). */
+  /**
+   * The same for a pool of Uniswap V4 with this tick spacing: the money that earns, by its ticks (v4Held). 0 $ where next to
+   * nothing does; undefined only where nobody can count it (no tick spacing, no price of either token).
+   */
   async lookV4(stateView: string, poolId: string, tokens: readonly [string, string], spacing: Spacing): Promise<PoolNumbers | undefined> {
     const [first, second] = [...tokens].map((token) => token.toLowerCase()).sort() as [string, string];
-    const inDollars = async (token: string, amount: number) => ((await this.price(token)) ?? 0) * (amount / 10 ** (await this.token(token)).decimals);
-    const enough = async (most0: number, most1: number) => {
-      const usd = await Promise.all([inDollars(first, most0), inDollars(second, most1)]);
+    let unknown = false;
+    const stepOf = async () => {
+      const step = typeof spacing === 'number' ? spacing : await spacing();
+      unknown ||= !step;
+      return step;
+    };
+    const enough = async (...most: [number, number]) => {
+      const usd = await Promise.all([first, second].map(async (token, at) => ((await this.price(token)) ?? 0) * (most[at]! / 10 ** (await this.token(token)).decimals)));
+      unknown = !(usd[0] || usd[1]);
       return 2 * Math.max(...usd) >= LEAST_POOL_USD;
     };
-    const held = await v4Held(stateView, this.provider, poolId, spacing, { enough });
-    return held && this.worth([first, second], held.held0, held.held1, async () => held.root ** 2);
+    const held = await v4Held(stateView, this.provider, poolId, stepOf, { enough });
+    if (unknown) return undefined;
+    if (!held?.held0 && !held?.held1) return { symbols: new Map(), tvlUsd: 0, knownUsd: 0, volumeUsd1d: 0, gecko: true };
+    return this.worth([first, second], held.held0, held.held1, async () => held.root ** 2);
   }
 
   /** `held` and `paired`: what lies in the pool of both tokens, in their smallest unit; `rateOf`: its price. */
@@ -252,8 +264,8 @@ export class PoolPurse {
 }
 
 /**
- * What the ticks of a Uniswap V4 pool say lies in it, for one neither DexScreener nor GeckoTerminal knows (nobody trades
- * in it for long). `spacing`: its tick spacing where that is known; `search` finds it where neither the position manager
+ * What the ticks of a Uniswap V4 pool say lies in it: 0 $ where that is next to nothing, undefined where nobody can count it
+ * (`lookV4`). `spacing`: its tick spacing where that is known; `search` finds it where neither the position manager
  * nor the usual keys say it (dear, so last, and only for a pool that may hold enough). Throws where the chain does not answer.
  */
 export async function v4Numbers(verifier: Pick<PoolVerifier, 'v4On'>, purse: Pick<PoolPurse, 'lookV4'>, chainId: string, poolId: string, tokens: readonly [string, string], spacing?: number, search?: () => Promise<number | undefined>): Promise<PoolNumbers | undefined> {
@@ -275,7 +287,11 @@ export function geckoPoolsPath(chainId: string, addresses: readonly string[]): s
 /** The call for 20 pools of one DEX there, those with the most trading of the last 24 hours first. */
 export const geckoDexPath = (chainId: string, dex: string, page: number): string => `/networks/${NETWORK_OF.get(chainId)}/dexes/${dex}/pools?page=${page}&sort=h24_volume_usd_desc`;
 
-/** Its answer: what was traded in each pool in the last 24 hours, by address, with the money and the names it knows. */
+/**
+ * Its answer: what was traded in each pool in the last 24 hours, by address, with the money and the names it knows. In which
+ * of the two tokens the money lies it does not say: beside one nobody knows none of it counts as known (31.12.2026: a
+ * billion pieces of false gold against a little PAXG, "3.85 billion $").
+ */
 export function readGeckoPools(chainId: string, raw: unknown): Map<string, PoolNumbers> {
   const list = (raw as { data?: unknown } | undefined)?.data;
   const pools = new Map<string, PoolNumbers>();
@@ -284,14 +300,14 @@ export function readGeckoPools(chainId: string, raw: unknown): Map<string, PoolN
     const address = String(at?.address ?? '').toLowerCase();
     const tokens = ['base_token', 'quote_token'].map((side) => String(item?.relationships?.[side]?.data?.id ?? '').split('_').pop()!.toLowerCase());
     const [tvlUsd, volumeUsd1d] = [Number(at?.reserve_in_usd), Number(at?.volume_usd?.h24)];
-    if (!address || !tokens[0] || !tokens[1] || !(tvlUsd >= 0)) continue;
+    if (!address || !tokens[0] || !tokens[1] || !(tvlUsd >= 0 && tvlUsd <= MOST_POOL_USD)) continue;
     const names = String(at!.name ?? '').split(' / ');
     const created = Date.parse(at!.pool_created_at ?? '');
     const prices = [at!.base_token_price_usd, at!.quote_token_price_usd].map(Number) as [number, number];
     pools.set(address, {
       symbols: new Map([[tokens[0], names[0] ?? ''], [tokens[1], (names[1] ?? '').replace(/\s+[\d.]+%$/, '')]]),
       tvlUsd,
-      knownUsd: tokens.some((token) => trustedToken(chainId, token)) ? tvlUsd : 0,
+      knownUsd: tokens.every((token) => trustedToken(chainId, token)) ? tvlUsd : 0,
       ...(prices[0] > 0 && prices[1] > 0 ? { prices: new Map([[tokens[0], prices[0]], [tokens[1], prices[1]]]) } : {}),
       volumeUsd1d: volumeUsd1d >= 0 ? volumeUsd1d : 0,
       gecko: true,

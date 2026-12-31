@@ -132,7 +132,7 @@ export function parseJupiterTokens(raw: unknown): Map<string, RwaLive> {
   return out;
 }
 
-const NO_POOL: PoolSide = { symbol: '', name: '', liquidityUsd: 0, counts: false, lopsided: false };
+const NO_POOL: PoolSide = { symbol: '', name: '', liquidityUsd: 0, provenUsd: 0, counts: false, lopsided: false };
 
 const liveOf = ({ liquidityUsd, priceUsd, volumeUsd }: PoolSide): RwaLive => ({
   liquidityUsd,

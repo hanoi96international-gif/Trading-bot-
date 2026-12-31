@@ -1,8 +1,9 @@
 // What a pool in DexScreener's answers says about one of its two tokens. Anyone can make a pool: on 22.12.2026 seven of
 // 244 tokenized stocks had their "largest" pool against a token made just for it ("wUSDC", "DDD"), with 10,000 $ of
 // that token and next to nothing of the stock; one named a price of 18,895 $ for a share. So a pool counts only against
-// a token the app knows, and no more than ten times what it holds of the token itself. Used by the app
-// (app/stock-market.ts) and by the scripts that write its lists (scripts/dexscreener.mjs).
+// a token the app knows, and no more than ten times what it holds of the token itself. And its price only as much as what
+// lies on both sides (PoolSide.provenUsd): one that holds nothing but the token can stand anywhere. Used by the app
+// (app/stock-market.ts, market-price.ts) and by the scripts that write its lists (scripts/dexscreener.mjs).
 import { COINBASE_CHAIN, coinbaseTokenNumber } from './coinbase-tokens.ts';
 import { lazyInterface } from './lazy-interface.ts';
 import { MULTICALL3, aggregate3Data, decodeAggregate3 } from './multicall.ts';
@@ -11,7 +12,7 @@ import { rwaTokenAt } from './rwa.ts';
 import { stockTokenAt } from './stock-tokens.ts';
 import { listedToken } from './token-list.ts';
 
-/** A pool counts at most this many times the value of what it holds of the token. */
+/** A pool counts at most this many times the value of what it holds of the token, and its price at most this many times its smaller side. */
 const OWN_SIDE_TIMES = 10;
 
 /**
@@ -33,13 +34,20 @@ export function appDex(dexId: string, labels: readonly string[]): boolean {
 }
 
 /**
+ * No pool holds this much (the largest of the directory held 100 million $ on 31.12.2026): whoever names more has a price
+ * that is none. A pool of slisBNB with 1,200 $ in it, whose price stood at the end of the scale, had 2 * 10^26 $ that day.
+ */
+export const MOST_POOL_USD = 1_000_000_000;
+
+/**
  * True if DexScreener has no price for a pool: then it does not say what lies in it either, and of the trading only what
  * fell into the hours it had one. On 31.12.2026 it named 42,829 $ a day for USDT0/WETH on Mantle and nothing of the 3.97
- * million $ in it; GeckoTerminal counted 446,206 $ a day. None of its numbers count for such a pool.
+ * million $ in it; GeckoTerminal counted 446,206 $ a day. None of its numbers count for such a pool, nor for one with
+ * more money than any has.
  */
 export function isUnpriced(pair: unknown): boolean {
-  const { priceUsd, liquidity } = (pair ?? {}) as { priceUsd?: unknown; liquidity?: unknown };
-  return !priceUsd && !liquidity;
+  const { priceUsd, liquidity } = (pair ?? {}) as { priceUsd?: unknown; liquidity?: { usd?: unknown } | null };
+  return (!priceUsd && !liquidity) || (finite(liquidity?.usd) ?? 0) > MOST_POOL_USD;
 }
 
 /**
@@ -47,7 +55,7 @@ export function isUnpriced(pair: unknown): boolean {
  * DexScreener's is just the ratio of the two amounts in it, it is made up (22.12.2026: 7,875 $ for a share worth 136 $,
  * so in 7 of 43 pools; all others fit the other pools of the share).
  */
-function priceUnknown(pool: Record<string, any>): boolean {
+export function priceUnknown(pool: Record<string, any>): boolean {
   const [first, second, inSecond] = [finite(pool.liquidity?.base), finite(pool.liquidity?.quote), finite(pool.priceNative)];
   return pool.dexId === 'metric' && (!first || !second || !inSecond || Math.abs(second / first / inSecond - 1) < 0.01);
 }
@@ -58,6 +66,8 @@ export interface PoolSide {
   name: string;
   /** The money in the pool, as far as it counts for the token. */
   liquidityUsd: number;
+  /** … and as far as it stands behind the price (provenUsd). */
+  provenUsd: number;
   volumeUsd?: number;
   priceUsd?: number;
   /**
@@ -65,7 +75,7 @@ export interface PoolSide {
    * gets there (on a chain without an aggregator only in pools of its own DEXes).
    */
   counts: boolean;
-  /** Nearly all of the money is in the other token: `liquidityUsd` is less than the pool has. */
+  /** Nearly all of the money is in one of the two tokens: `provenUsd` is less than the pool has. */
   lopsided: boolean;
 }
 
@@ -149,6 +159,31 @@ function knownToken(chainId: string, address: string): boolean {
   );
 }
 
+/** The two tokens of a pool, the first and the second: their price there in dollars, and what the pool counts by each at most. */
+function sidesOf(pool: Record<string, any>): { totalUsd: number; prices: [number | undefined, number | undefined]; most: [number, number] } {
+  // DexScreener prices the first token, in dollars and in the second one
+  const first = finite(pool.priceUsd);
+  const inSecond = finite(pool.priceNative);
+  const prices: [number | undefined, number | undefined] = [first, first !== undefined && inSecond ? first / inSecond : undefined];
+  const totalUsd = finite(pool.liquidity?.usd) ?? 0;
+  const most = [pool.liquidity?.base, pool.liquidity?.quote].map((held, side) => {
+    const [amount, price] = [finite(held), prices[side]];
+    return amount !== undefined && price !== undefined ? amount * price * OWN_SIDE_TIMES : totalUsd;
+  }) as [number, number];
+  return { totalUsd, prices, most };
+}
+
+/**
+ * So much money stands behind the price a pool names: all that is in it, but at most ten times its smaller side. Where a
+ * coin breaks down everybody sells it into its largest pool, which ends up with nothing else in it and with a price nobody
+ * pays any more: on 31.12.2026 USDX stood at 0.985 $ there (50 million of it against 8 cents) and at 0.74 $ where both
+ * sides held money, a share of WYFI at 7.41 $ (against 63 cents) instead of 46.88 $.
+ */
+export function provenUsd(pair: unknown): number {
+  const { totalUsd, most } = sidesOf((pair ?? {}) as Record<string, any>);
+  return Math.max(0, Math.min(totalUsd, ...most));
+}
+
 /** What a pool says about the token at `address` (small letters); undefined if the pool does not hold it. */
 export function poolSide(pair: unknown, chainId: string, address: string): PoolSide | undefined {
   const pool = pair as Record<string, any> | null | undefined;
@@ -156,22 +191,19 @@ export function poolSide(pair: unknown, chainId: string, address: string): PoolS
   const base = isToken(pool?.baseToken);
   if (!pool || (!base && !isToken(pool.quoteToken))) return undefined;
   const [token, other] = base ? [pool.baseToken, pool.quoteToken] : [pool.quoteToken, pool.baseToken];
-  // DexScreener prices the first token, in dollars and in the second one
-  const first = finite(pool.priceUsd);
-  const inSecond = finite(pool.priceNative);
-  const price = base ? first : first !== undefined && inSecond ? first / inSecond : undefined;
-  const total = finite(pool.liquidity?.usd) ?? 0;
-  const own = finite(pool.liquidity?.[base ? 'base' : 'quote']);
-  const most = own !== undefined && price !== undefined ? own * price * OWN_SIDE_TIMES : total;
+  const { totalUsd, prices, most } = sidesOf(pool);
+  const price = prices[base ? 0 : 1];
+  const proven = provenUsd(pool);
   const volume = finite(pool.volume?.h24);
   const text = (value: unknown): string => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '');
   return {
     symbol: text(token.symbol),
     name: text(token.name) || text(token.symbol),
-    liquidityUsd: Math.min(total, most),
+    liquidityUsd: Math.min(totalUsd, most[base ? 0 : 1]),
+    provenUsd: proven,
     ...(volume ? { volumeUsd: volume } : {}),
     ...(price !== undefined && price > 0 ? { priceUsd: price } : {}),
-    lopsided: most < total,
+    lopsided: proven < totalUsd,
     counts:
       typeof other?.address === 'string' &&
       knownToken(chainId, other.address.toLowerCase()) &&
@@ -181,10 +213,14 @@ export function poolSide(pair: unknown, chainId: string, address: string): PoolS
   };
 }
 
+/** More money stands behind the price of the first; where it is the same, more lies in it. */
+export const isSurer = (a: Pick<PoolSide, 'provenUsd' | 'liquidityUsd'>, b: Pick<PoolSide, 'provenUsd' | 'liquidityUsd'> | undefined): boolean =>
+  !b || a.provenUsd > b.provenUsd || (a.provenUsd === b.provenUsd && a.liquidityUsd >= b.liquidityUsd);
+
 /**
  * The best pool of each asked token in an answer of DexScreener ("tokens/v1": one pool per token, not always the best;
- * "token-pairs/v1": all of one token). `unsure` are those that may have a better pool than the answer tells: theirs
- * does not count, or is lopsided. A token in neither has no pool.
+ * "token-pairs/v1": all of one token): the one whose price has the most money behind it. `unsure` are those that may have
+ * a better pool than the answer tells: theirs does not count, or is lopsided. A token in neither has no pool.
  */
 export function bestPools(raw: unknown, chainId: string, asked: readonly string[]): { best: Map<string, PoolSide>; unsure: ReadonlySet<string> } {
   if (!Array.isArray(raw)) throw new Error('unerwartete Antwort');
@@ -195,7 +231,7 @@ export function bestPools(raw: unknown, chainId: string, asked: readonly string[
       const side = asked.includes(address) ? poolSide(pair, chainId, address) : undefined;
       if (!side) continue;
       if (!side.counts || side.lopsided) unsure.add(address);
-      if (side.counts && side.liquidityUsd >= (best.get(address)?.liquidityUsd ?? 0)) best.set(address, side);
+      if (side.counts && isSurer(side, best.get(address))) best.set(address, side);
     }
   }
   return { best, unsure };

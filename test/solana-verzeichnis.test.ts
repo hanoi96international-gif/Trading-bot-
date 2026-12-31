@@ -127,6 +127,18 @@ test('Solana: what the app does not deposit into is named with its reason, for a
   assert.deepEqual(fund, { out: 'keine Range', tvlUsd: 2_400, other: { chainId: 'solana', address: POOL, venue: 'Orca', tokens: [SOL, SPYX], symbols: ['SOL', 'SPYx'], tvlUsd: 2_400, volumeUsd1d: 9_000, reason: 'keine Range' } });
 });
 
+test('Solana: a pool nobody trades in that stands far from the market is one everybody left', () => {
+  // (arc/USDC on Meteora, 31.12.2026: 7.8 million $ at 1.8 times the price, USD1/WLFI on Raydium 4.5 million at a sixteenth)
+  const out = { out: 'Kurs neben dem Markt', tvlUsd: 1_500 };
+  assert.deepEqual(judge({ rate: 210, volumeUsd1d: 0 }), out);
+  assert.deepEqual(judge({ rate: 49, volumeUsd1d: 99 }), out);
+  for (const real of [{ rate: 199, volumeUsd1d: 0 }, { rate: 51, volumeUsd1d: 0 }, { rate: 210, volumeUsd1d: 100 }, { rate: undefined, volumeUsd1d: 0 }]) assert.ok(judge(real)!.pool, JSON.stringify(real));
+  assert.ok(judge({ rate: 210, volumeUsd1d: 0 }, { [SOL]: { usd: undefined } })!.pool, 'niemand kennt den Kurs');
+  // a stock after a split: one of the pool is ten in the wallet, and Meteora says what the wallet shows
+  const split = (rate: number, more: Partial<SolanaPoolOffer> = {}) => judge({ mintA: SPYX, symbolA: 'SPYx', held: [1, 500], volumeUsd1d: 0, rate, ...more }, { [SPYX]: { factor: 10 } })!.out;
+  assert.deepEqual([split(7_000), split(700), split(700, { dex: 'meteora', binStep: 10, heldAsShown: true }), split(7_000, { dex: 'meteora', binStep: 10, heldAsShown: true })], [undefined, 'Kurs neben dem Markt', undefined, 'Kurs neben dem Markt']);
+});
+
 test('Solana: a name is a token\'s name, not a web address or a paragraph', () => {
   assert.deepEqual(['IDLE', 'USD₮0', 'S&P 500', 'the 6900'].map(plainName), [true, true, true, true]);
   assert.deepEqual(['', '  ', 'https://x', 'visit t.me/abc', 'WIN.com', 'a'.repeat(25), 'X\nY', 'A\u202eB'].map(plainName), [false, false, false, false, false, false, false, false]);

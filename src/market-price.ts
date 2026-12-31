@@ -1,5 +1,5 @@
-// The market's dollar price of a token from DexScreener (price of its best pool), for tokens the pools the app looks at
-// itself (prices.ts) do not price, or only with next to no money in them. Used for display and cost estimates only.
+// The market's dollar price of a token from DexScreener (price of the pool with the most money behind it), for tokens the
+// pools the app looks at itself (prices.ts) do not price, or only with next to no money in them.
 import { NoConnectionError, busyCause } from './no-connection.ts';
 import { bestPools, isUnpriced } from './screener.ts';
 import { DEXSCREENER_API, DEXSCREENER_CHAINS } from './pool-sources.ts';
@@ -7,7 +7,7 @@ import { sleep } from './timers.ts';
 
 export interface MarketQuote {
   usd: number;
-  /** The money in the pool the price comes from. */
+  /** The money behind it in the pool it comes from (PoolSide.provenUsd). */
   liquidityUsd: number;
 }
 
@@ -121,7 +121,7 @@ export class MarketPrices {
     }
     this.pools.set(`${chainId}:${address}`, { at: this.now(), pools: marketPools(raw) });
     const side = bestPools(raw, chainId, [address]).best.get(address);
-    return side?.priceUsd !== undefined && side.liquidityUsd >= MIN_LIQUIDITY_USD ? { usd: side.priceUsd, liquidityUsd: side.liquidityUsd } : undefined;
+    return side?.priceUsd !== undefined && side.provenUsd >= MIN_LIQUIDITY_USD ? { usd: side.priceUsd, liquidityUsd: side.provenUsd } : undefined;
   }
 }
 

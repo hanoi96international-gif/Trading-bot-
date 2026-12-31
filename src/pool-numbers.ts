@@ -8,7 +8,7 @@ import { paceOf } from './pool-check.ts';
 import type { DirectoryPool } from './pool-directory.ts';
 import type { VerifiedPool } from './pool-verify.ts';
 import { knownWeth } from './prices.ts';
-import { isUnpriced } from './screener.ts';
+import { MOST_POOL_USD, isUnpriced, priceUnknown, provenUsd } from './screener.ts';
 
 /** Pools with less in them are left out: a deposit of a hundred dollars would be a tenth of them. */
 export const LEAST_POOL_USD = 1_000;
@@ -21,7 +21,9 @@ export interface PoolNumbers {
   tvlUsd: number;
   /** … of it in tokens the app knows. */
   knownUsd: number;
-  /** What each token costs in this pool, in dollars, by address. */
+  /** … and behind its price (screener.ts), where the source says how much lies on each side. */
+  provenUsd?: number;
+  /** What each token costs in this pool, in dollars, by address; missing where the source does not know it. */
   prices?: ReadonlyMap<string, number>;
   volumeUsd1d: number;
   /** Trading of the last 6 hours over the day's average. */
@@ -67,7 +69,7 @@ export function screenedPool(chainId: string, raw: unknown): NamedPool | undefin
       symbols: new Map([[base, String(pair.baseToken.symbol ?? '')], [quote, String(pair.quoteToken.symbol ?? '')]]),
       tvlUsd,
       knownUsd: (trustedToken(chainId, base) ? baseUsd : 0) + (trustedToken(chainId, quote) ? tvlUsd - baseUsd : 0),
-      ...(first > 0 && inSecond > 0 ? { prices: new Map([[base, first], [quote, first / inSecond]]) } : {}),
+      ...(first > 0 && inSecond > 0 && !priceUnknown(pair) ? { prices: new Map([[base, first], [quote, first / inSecond]]), provenUsd: provenUsd(pair) } : {}),
       volumeUsd1d,
       ...(volumeUsd1d > 0 ? { recent: paceOf(number(pair.volume?.h6), volumeUsd1d) } : {}),
       ...(createdAt ? { createdAt } : {}),
@@ -81,19 +83,24 @@ export function screenedPool(chainId: string, raw: unknown): NamedPool | undefin
  * DexScreener's numbers of a pool with the money that lies in it on the chain, where the two are apart: it adds up
  * deposits and withdrawals and loses count where the owner takes everything out and puts it back every hour
  * (27.12.2026: 323 $ for the pool of GMEc on Aero, which held 210,203 $; 423 thousand for USDC/cbZEC, which held 1.63
- * million). `amounts`: how much of each token lies in the pool (PoolPurse.amounts), here at DexScreener's prices.
- * `whole`: that is all there is of it (what the ticks of a Uniswap V4 pool say, the contract of a DEX the app knows). Then
+ * million). `amounts`: how much of each token lies in the pool (PoolPurse.amounts), at the prices of the pool, and where
+ * one is far from what the token costs elsewhere (`market`, by `pricedAs`), at that: the price of a pool everybody left can
+ * stand anywhere. `whole`: that is all there is of it (what the ticks of a Uniswap V4 pool say, the contract of a DEX the app knows). Then
  * nothing means that everybody left, however long DexScreener goes on naming what lay there: on 31.12.2026 180,304 $ for
  * USD3/USDC on Ethereum without one position, and 2.1 million for USDC/QUADRA on Base, whose hook lends its money to the
  * pool only while somebody trades.
  */
-export function withHeld(chainId: string, named: PoolNumbers, amounts: ReadonlyMap<string, number>, whole = false): PoolNumbers {
+export function withHeld(chainId: string, named: PoolNumbers, amounts: ReadonlyMap<string, number>, whole = false, market: (token: string) => number | undefined = () => undefined): PoolNumbers {
   if (whole && [...amounts.values()].every((amount) => amount === 0)) return { ...named, tvlUsd: 0, knownUsd: 0 };
-  const worth = [...amounts].map(([token, amount]) => ({ token, usd: amount * (named.prices?.get(token) ?? NaN) }));
+  const priceOf = (token: string): number => {
+    const [here, elsewhere] = [named.prices?.get(token), trustedToken(chainId, token) ? market(pricedAs(chainId, token)) : undefined];
+    return (elsewhere && !(here && isFair(here, elsewhere)) ? elsewhere : here) ?? NaN;
+  };
+  const worth = [...amounts].map(([token, amount]) => ({ token, usd: amount * priceOf(token) }));
   const sum = (list: typeof worth) => list.reduce((total, { usd }) => total + usd, 0);
   const tvlUsd = sum(worth);
-  // (no price, or nothing in the pool's own contract: some DEXes keep the tokens elsewhere)
-  if (!(tvlUsd > 0) || (tvlUsd < named.tvlUsd * APART && named.tvlUsd < tvlUsd * APART)) return named;
+  // (no price or one that is none, or nothing in the pool's own contract: some DEXes keep the tokens elsewhere)
+  if (!(tvlUsd > 0 && tvlUsd <= MOST_POOL_USD) || (tvlUsd < named.tvlUsd * APART && named.tvlUsd < tvlUsd * APART)) return named;
   // (more only of tokens the app knows: a coin of one's own costs whatever its pool says, 524 billion $ in one)
   const known = worth.filter(({ token }) => trustedToken(chainId, token));
   if (tvlUsd > named.tvlUsd && known.length < worth.length) return named;
@@ -104,6 +111,7 @@ const APART = 1.5;
 
 /** A token may cost this many times more or less in a pool than elsewhere (nobody traded in some for days). */
 const FAIR_TIMES = 2;
+export const isFair = (here: number, elsewhere: number): boolean => here < elsewhere * FAIR_TIMES && here > elsewhere / FAIR_TIMES;
 
 /**
  * Whether the money in the pool is worth what its price says. Who makes a pool of a stock and a coin of his own names
@@ -115,7 +123,7 @@ export function fairlyPriced(chainId: string, { tokens, numbers }: Pick<NamedPoo
   const lone = loneToken(chainId, tokens);
   if (!lone) return true;
   const [here, elsewhere] = [numbers.prices?.get(lone), market(pricedAs(chainId, lone))];
-  return Boolean(here && elsewhere && here < elsewhere * FAIR_TIMES && here > elsewhere / FAIR_TIMES);
+  return Boolean(here && elsewhere && isFair(here, elsewhere));
 }
 
 /** The token the app knows, where it knows only one of the two. */

@@ -78,6 +78,9 @@ export function feeInName(name: string): number | undefined {
   return Number.isFinite(fee) ? fee : undefined;
 }
 
+/** One token named twice: whoever says so does not know the pool. */
+export const hasTwins = (tokens: readonly string[]): boolean => new Set(tokens.map((token) => token.toLowerCase())).size < tokens.length;
+
 /** The finder's entry of a pool a source names by its address. */
 export function sourceEntry(fields: {
   source: PoolSource;
@@ -103,6 +106,9 @@ export function sourceEntry(fields: {
   url: string;
 }): FinderPool | undefined {
   const chain = chainInfo(fields.chainId)?.name;
+  // (on 31.12.2026 KyberSwap named four pools of Uniswap V4 on Base as "ETH/ETH", both tokens the coin of the chain: their
+  // second one was NOICE or H420, and 157 $ in one of them became 12 billion where an amount of it counted as ETH)
+  if (hasTwins(fields.tokens)) return undefined;
   const kind = classify(fields.symbols.join('-'), fields.chainId, fields.tokens);
   if (!chain || !kind || !(fields.tvlUsd >= MIN_SOURCE_TVL_USD) || !(fields.apy <= MAX_APY)) return undefined;
   return {

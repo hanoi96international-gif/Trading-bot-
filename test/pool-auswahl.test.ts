@@ -1,10 +1,13 @@
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AGAINST_COIN, AGAINST_FUND, AGAINST_LISTED, type Candidate, MOST_OF_KNOWN, TURNS, Tally, amountsIn, countedNumbers, demandsOf, isAlive, isBlank, isHollow, isIdle, isTurnOf, largeEnough, marketOf, parOf, plainName, rateIn, unfitBecause } from '../scripts/pool-scan/auswahl.ts';
-import { type Coin, type ScannedPool, coinsOn, knownWorth } from '../scripts/pool-scan/lesen.ts';
+import { AbiCoder } from 'ethers';
+import { AGAINST_COIN, AGAINST_FUND, AGAINST_LISTED, type Candidate, MOST_OF_KNOWN, TURNS, Tally, amountsIn, countedNumbers, demandsOf, isAlive, isBlank, isForsaken, isHollow, isIdle, isTurnOf, largeEnough, marketOf, parOf, plainName, rateIn, unfitBecause } from '../scripts/pool-scan/auswahl.ts';
+import { type Coin, type ScannedPool, coinsOn, knownWorth, slotsOn } from '../scripts/pool-scan/lesen.ts';
 import { BROKEN_DOLLARS, CURRENCY_TOKENS } from '../src/currency-data.ts';
+import { dexContracts } from '../src/dexes.ts';
 import { everyToken } from '../src/pool-factories.ts';
-import type { PoolNumbers } from '../src/pool-numbers.ts';
+import { type PoolNumbers, screenedPool, withHeld } from '../src/pool-numbers.ts';
 import { fundAddresses } from '../src/fund-tokens.ts';
 import { listedTokens } from '../src/token-list.ts';
 
@@ -212,6 +215,79 @@ test('what a token costs elsewhere is what the middle dollar traded of it was tr
   const cult = { chainId: '1', tokens: [ether, NOBODY] as [string, string], fund: false, numbers: { ...named([], [[ether, 1_655], [NOBODY, 0.0000002]], 10_964, 2_762_443).numbers, symbols: new Map([[ether, 'WETH'], [NOBODY, 'CULT']]), knownUsd: 1_844_154 } };
   const because = (at: ReadonlyMap<string, number>) => unfitBecause(cult, { listed: new Set([`1:${NOBODY}`]), market: (chainId, token) => at.get(`${chainId}:${token}`), now: NOW });
   assert.deepEqual([because(market), because(new Map([[`1:${ether}`, 0.031]]))], [undefined, 'Kurs nur aus diesem Pool']);
+});
+
+test('what hardly anybody trades costs what the app says of it, else what the money behind the prices does', () => {
+  // GYEN on Ethereum, 31.12.2026: 0.00174 $ in pools with 55 $ in them, 0.00616 $ by the rate of the yen
+  const [gyen, dollar] = ['0xc08512927d12348f6620a698105e1baac6ecd911', '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48'];
+  const pool = (usd: number, volumeUsd1d: number, provenUsd?: number, tvlUsd = 55) => ({ chainId: '1', tokens: [gyen, dollar], numbers: { symbols: new Map(), tvlUsd, knownUsd: tvlUsd, volumeUsd1d, prices: new Map([[gyen, usd], [dollar, 1]]), ...(provenUsd === undefined ? {} : { provenUsd }) } as PoolNumbers });
+  const known = (_chain: string, token: string) => (token === gyen ? 0.00616 : undefined);
+  const costs = (pools: ReturnType<typeof pool>[], said: Parameters<typeof marketOf>[1] = known) => marketOf(pools, said).get(`1:${gyen}`);
+  assert.equal(costs([pool(0.00174, 999)]), 0.00616);
+  assert.equal(costs([pool(0.00174, 1_000)]), 0.00174, 'ab 1.000 $ am Tag sagt es der Handel');
+  assert.equal(costs([pool(0.00174, 600), pool(0.0018, 600)]), 0.00174, 'zusammen');
+  assert.equal(costs([pool(0.00174, 999)], () => undefined), 0.00174, 'niemand sonst weiß etwas');
+  // where nobody trades the money that stands behind a price counts, not all that lies there
+  assert.equal(costs([pool(0.001, 0, 6, 9_000), pool(0.006, 0, 700, 800)], () => undefined), 0.006);
+  assert.equal(costs([pool(0.001, 0, undefined, 9_000), pool(0.006, 0, 700, 800)], () => undefined), 0.001, 'ohne Mengen zählt, was darin liegt');
+  assert.equal(costs([pool(0.001, 5_000, 0)], () => undefined), undefined, 'auf einer Seite liegt nichts');
+});
+
+test('three pools that held billions on 31.12.2026: a price at the end of its scale, one that is made up, one nobody knows', () => {
+  const answers = JSON.parse(readFileSync(new URL('./fixtures/dexscreener-falsche-kurse.json', import.meta.url), 'utf8')) as Record<'slis' | 'noice' | 'metab', unknown[]>;
+  const [slis, wbnb, metab] = ['0xb0b84d294e0c75a6abe60171b70edeb2efd14a1b', '0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c', '0x7425889fe94f9d693e8daefe88bcced6acfef4c0'];
+  const far = screenedPool('56', answers.slis[0])!;
+  assert.ok(far.numbers.prices!.get(slis)! > 1e26 && far.numbers.provenUsd === 0);
+  assert.equal(marketOf([{ chainId: '56', ...far }]).size, 0);
+  // 0.337 slisBNB and 1.46 WBNB lie in it: at the price of the market 1,200 $
+  const amounts = new Map([[slis, 0.337], [wbnb, 1.46]]);
+  const real = withHeld('56', far.numbers, amounts, false, (token) => (token === slis ? 640 : token === wbnb ? 615 : undefined));
+  assert.deepEqual([Math.round(real.tvlUsd), Math.round(real.knownUsd)], [1_114, 1_114]);
+  assert.equal(withHeld('56', far.numbers, amounts), far.numbers, 'ohne Marktpreis lieber gar keine Zahl als eine unmögliche');
+  // Metric's price of METAB is the ratio of what lies in the pool, 46,139 $ for a share worth 701 $
+  const four = answers.metab.map((pair) => ({ chainId: '56', ...screenedPool('56', pair)! }));
+  assert.deepEqual([four[0]!.numbers.prices, four[0]!.numbers.volumeUsd1d > 100_000], [undefined, true]);
+  assert.equal(marketOf(four).get(`56:${metab}`), 700.89);
+  // no pool holds a billion, whoever says so
+  const numbers = (tvlUsd: number): PoolNumbers => ({ symbols: new Map(), tvlUsd, knownUsd: tvlUsd, volumeUsd1d: 1e6 });
+  const why = (tvlUsd: number) => unfitBecause({ chainId: '56', tokens: [slis, wbnb], fund: false, numbers: numbers(tvlUsd) }, { listed, market: () => 1, now: NOW });
+  assert.deepEqual([why(1e9), why(1.01e9)], [undefined, 'Kurs nur aus diesem Pool']);
+});
+
+test('a pool everybody left stands anywhere: far from the market and nobody trades', () => {
+  // OHM/sUSDS on Ethereum, 7.7 million $ of OHM at the end of the scale
+  assert.equal(isForsaken(3.4e38, [22, 1.08], 0), true);
+  assert.equal(isForsaken(20, [22, 1.08], 0), false, 'am Markt');
+  assert.deepEqual([isForsaken(10.9, [22, 1], 0), isForsaken(11.1, [22, 1], 0), isForsaken(43.9, [22, 1], 0), isForsaken(44.1, [22, 1], 0)], [true, false, false, true]);
+  // where people trade, somebody pays that price
+  assert.deepEqual([isForsaken(100, [22, 1], 99), isForsaken(100, [22, 1], 100)], [true, false]);
+  // without a price of both, or an answer of the chain, nothing speaks against it
+  assert.deepEqual([isForsaken(undefined, [22, 1], 0), isForsaken(100, [undefined, 1], 0), isForsaken(100, [22, undefined], 0)], [false, false, false]);
+});
+
+test('where the price of each pool stands: slot0, the globalState of Algebra, the reader of Uniswap V4', async () => {
+  const [v3, algebra, silent, v4] = [`0x${'11'.repeat(20)}`, `0x${'22'.repeat(20)}`, `0x${'33'.repeat(20)}`, `0x${'44'.repeat(32)}`];
+  const view = dexContracts('uniswap-v4', '8453')!.stateView!.toLowerCase();
+  const coder = AbiCoder.defaultAbiCoder();
+  const words = (...values: bigint[]) => coder.encode(values.map(() => 'uint256'), values);
+  let sent = 0;
+  const provider = {
+    call: async ({ data }: { data?: string | null }) => {
+      sent++;
+      const [calls] = coder.decode(['tuple(address to, bool may, bytes data)[]'], `0x${data!.slice(10)}`) as unknown as [{ to: string; data: string }[]];
+      return coder.encode(['tuple(bool ok, bytes data)[]'], [calls.map(({ to, data: asked }) => {
+        const at = `${to.toLowerCase()} ${asked.slice(0, 10)}`;
+        if (at === `${v3} 0x3850c7bd`) return [true, words(7n, 1n, 2n)];
+        if (at === `${algebra} 0xe76c01e4`) return [true, words(8n, 1n)];
+        if (at === `${view} 0xc815641c` && asked.slice(10) === v4.slice(2)) return [true, words(9n, 0n)];
+        return [false, '0x'];
+      })]);
+    },
+  };
+  assert.deepEqual([...(await slotsOn('8453', provider as never, [v3, algebra, silent, v4]))].sort(), [[v3, 7n], [algebra, 8n], [v4, 9n]].sort());
+  assert.equal(sent, 1, 'alle auf einmal gefragt');
+  // (Mantle has no Uniswap V4: such an id cannot be asked for there)
+  assert.equal((await slotsOn('5000', provider as never, [v4])).size, 0);
 });
 
 test('a pool with a token nobody lists is alive with money, trading and some days behind it', () => {

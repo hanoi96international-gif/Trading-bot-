@@ -49,6 +49,15 @@ test('Jupiter fällt aus: Namen bleiben (auch nach einem Neustart), der Kurs kom
   assert.deepEqual([...parseScreenerPrices('Unsinn')], []);
 });
 
+test('ein Kurs von DexScreener kommt nicht aus einem Pool, der fast nur den Token selbst hält', () => {
+  const MINT = '58QyXQ1UDgHh64EiTsCeevVM9cLPqBDNf3qZE6EdfUhZ';
+  const pool = (priceUsd: string, liquidity: object) => ({ baseToken: { address: MINT }, quoteToken: { address: USDC_MINT }, priceUsd, priceNative: priceUsd, liquidity });
+  const alone = pool('7.41', { base: 26_287, quote: 0.6, usd: 194_787 });
+  const both = pool('46.88', { base: 100, quote: 4_700, usd: 9_388 });
+  assert.deepEqual([...parseScreenerPrices([alone, both])], [[MINT, 46.88]]);
+  assert.deepEqual([...parseScreenerPrices([alone, null])], []);
+});
+
 test('Jupiter fällt aus: Wer einen frischen Kurs will, bekommt den Fehler, und reißt niemanden mit, der auf dieselbe Antwort wartet', async () => {
   const { state, make } = world();
   await make().info([WSOL_MINT, USDC_MINT]);

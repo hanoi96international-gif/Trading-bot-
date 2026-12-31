@@ -707,7 +707,9 @@ export interface SolanaPoolOffer {
   weekUsd?: number;
   /** What lies in it, in whole tokens (before the factor of a scaled one), where the DEX says so. */
   held?: [number, number];
-  /** Meteora counts `held` as wallets show it, with that factor (31.12.2026: NVDAx, SPYx, MU, SKHY). */
+  /** Its price: so many of B for one of A, counted the way `held` is. */
+  rate?: number;
+  /** Meteora counts `held` and `rate` as wallets show them, with that factor (31.12.2026: NVDAx, SPYx, MU, SKHY). */
   heldAsShown?: boolean;
   /** When the pool was made (ms), where the DEX says so. */
   createdAt?: number;
@@ -954,6 +956,7 @@ export function parseRaydiumPools(json: unknown): SolanaPoolOffer[] {
       volumeUsd1d: finiteOf(entry.day?.volume),
       weekUsd: overWeek(entry.week?.volume),
       ...holdings([entry.mintAmountA, entry.mintAmountB], [a, b]),
+      ...priceIn(entry.price),
       logoA: typeof a.logoURI === 'string' ? a.logoURI : undefined,
       logoB: typeof b.logoURI === 'string' ? b.logoURI : undefined,
     });
@@ -963,6 +966,7 @@ export function parseRaydiumPools(json: unknown): SolanaPoolOffer[] {
 
 const finiteOf = (value: unknown): number | undefined => (value !== undefined && value !== null && Number.isFinite(Number(value)) ? Number(value) : undefined);
 const overWeek = (volume: unknown): number | undefined => (finiteOf(volume) === undefined ? undefined : Number(volume) / 7);
+const priceIn = (raw: unknown): Pick<SolanaPoolOffer, 'rate'> => (Number(raw) > 0 && Number.isFinite(Number(raw)) ? { rate: Number(raw) } : {});
 /** What the DEX says lies in a pool, and whose programs move it. */
 function holdings(amounts: readonly [unknown, unknown], tokens: readonly [{ programId?: unknown }, { programId?: unknown }]): Pick<SolanaPoolOffer, 'held' | 'programs'> {
   const [a, b] = amounts.map(finiteOf);
@@ -1012,6 +1016,7 @@ export function parseOrcaPools(json: unknown): SolanaPoolOffer[] {
       volumeUsd1d: finiteOf(entry.stats?.['24h']?.volume ?? undefined),
       weekUsd: overWeek(entry.stats?.['7d']?.volume ?? undefined),
       ...holdings([whole(entry.tokenBalanceA, a), whole(entry.tokenBalanceB, b)], [a, b]),
+      ...priceIn(entry.price),
       logoA: typeof a.imageUrl === 'string' ? a.imageUrl : undefined,
       logoB: typeof b.imageUrl === 'string' ? b.imageUrl : undefined,
       ...(entry.hasWarning ? { unrated: true } : {}),
@@ -1070,6 +1075,7 @@ export function parseMeteoraPools(json: unknown): SolanaPoolOffer[] {
       feesUsd1d,
       volumeUsd1d: finiteOf(entry.volume?.['24h'] ?? undefined),
       ...holdings([entry.token_x_amount ?? undefined, entry.token_y_amount ?? undefined], [a, b]),
+      ...priceIn(entry.current_price),
       heldAsShown: true,
       ...(createdAt ? { createdAt } : {}),
     });

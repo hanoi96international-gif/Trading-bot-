@@ -151,6 +151,14 @@ test('GeckoTerminal tells what was traded in a quiet pool', () => {
   assert.deepEqual(numbers, { tvlUsd: 96808.1294, knownUsd: 96808.1294, volumeUsd1d: 12.5, gecko: true });
   assert.deepEqual([symbols.get(WSPYX), symbols.get(USDC), createdAt], ['wSPYx', 'USDC', Date.parse('2026-02-11T09:12:44Z')]);
   for (const broken of [undefined, {}, { data: 'x' }, { data: [{}] }]) assert.equal(readGeckoPools(MANTLE, broken).size, 0);
+  // it does not say which of the two tokens the money lies in: beside one nobody knows none of it is known (31.12.2026: a
+  // billion pieces of false gold against a little PAXG, "3.85 billion $"), and more than any pool holds is no number at all
+  const [entry] = GECKO.data as [any, ...unknown[]];
+  const strange = { ...entry, relationships: { ...entry.relationships, base_token: { data: { id: `mantle_0x${'ab'.repeat(20)}`, type: 'token' } } } };
+  const known = readGeckoPools(MANTLE, { data: [strange] }).get(POOL)!;
+  assert.deepEqual([known.tvlUsd, known.knownUsd], [96808.1294, 0]);
+  const worth = (reserve_in_usd: string) => readGeckoPools(MANTLE, { data: [{ ...entry, attributes: { ...entry.attributes, reserve_in_usd } }] }).size;
+  assert.deepEqual([worth('999999999'), worth('1000000001')], [1, 0]);
 });
 
 function lookup(listed: boolean, others: (chainId: string) => Verdict = () => ({ refused: 'andere Bauart' }), there = POOL, named: readonly unknown[] = [], provider = chain) {
@@ -305,8 +313,13 @@ test('Uniswap V4: what lies in a pool comes from its ticks, for its pools share 
   assert.deepEqual([nothing.held0, nothing.held1], [0, 0]);
   assert.deepEqual(await beside(POSITIONS), held, 'mit Geld am Kurs dieselbe Zählung');
   read.calls = 0;
-  assert.equal(await purse(poolOf([[-196_300, -196_200, 10n ** 9n]])).lookV4(VIEW, ID, [USDC, NATIVE], spacing), undefined);
+  const crumbs = (await purse(poolOf([[-196_300, -196_200, 10n ** 9n]])).lookV4(VIEW, ID, [USDC, NATIVE], spacing))!;
+  assert.deepEqual([crumbs.tvlUsd, crumbs.knownUsd], [0, 0], 'fast nichts zählt als nichts');
   assert.ok(read.calls <= 4, `${read.calls} Fragen`);
+  assert.equal((await purse(poolOf([above])).lookV4(VIEW, ID, [USDC, NATIVE], spacing))!.tvlUsd, 0, 'alles neben dem Kurs');
+  // nobody can count it: no tick spacing, or no price of either token
+  assert.equal(await purse(poolOf(POSITIONS)).lookV4(VIEW, ID, [USDC, NATIVE], async () => undefined), undefined);
+  assert.equal(await new PoolPurse(poolOf(POSITIONS), MANTLE, async () => undefined).lookV4(VIEW, ID, [USDC, NATIVE], spacing), undefined);
   read.silent = true;
   await assert.rejects(purse(poolOf(POSITIONS)).lookV4(VIEW, ID, [USDC, NATIVE], spacing), 'keine Antwort ist nicht „leer“');
 });
@@ -327,7 +340,37 @@ test('Uniswap V4: a pool no source knows is counted by its ticks, also without i
   assert.equal((await v4Numbers(verifier(), purse, '1', ID, [NATIVE, USDC], undefined, search))!.tvlUsd, full.tvlUsd);
   await v4Numbers(verifier(spacing), purse, '1', ID, [NATIVE, USDC], undefined, search);
   assert.equal(searched, 1);
-  assert.equal(await v4Numbers(verifier(), crumbs, '1', ID, [NATIVE, USDC], undefined, search), undefined);
+  assert.equal((await v4Numbers(verifier(), crumbs, '1', ID, [NATIVE, USDC], undefined, search))!.tvlUsd, 0);
   assert.equal(searched, 1);
   assert.equal(await v4Numbers({ v4On: () => undefined }, purse, '1', ID, [NATIVE, USDC], spacing), undefined, 'eine Chain ohne Uniswap V4');
+});
+
+test("lookup: what lies in a pool of Uniswap V4 its ticks say, not GeckoTerminal, whose word counts only where nobody can count it", async () => {
+  const WETH = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
+  const DOLLAR = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48';
+  const found = async (positions: readonly (readonly [number, number, bigint])[], { silent = false, key = true, gecko = true } = {}) => {
+    const list = new Map<string, FinderPool>();
+    const read = { calls: 0, silent };
+    const said = { data: [{ id: `eth_${ID}`, attributes: { address: ID, name: 'ETH / USDC', reserve_in_usd: '3846109794'.slice(0, 9), volume_usd: { h24: '640' } }, relationships: { base_token: { data: { id: `eth_${NATIVE}` } }, quote_token: { data: { id: `eth_${DOLLAR}` } } } }] };
+    const looked = new PoolLookup(
+      { request: async ({ url }) => ({ status: 200, body: JSON.stringify(url.includes('geckoterminal') ? (gecko ? said : { data: [] }) : { pairs: null }) }) },
+      {
+        verify: async (chainId: string, address: string): Promise<Verdict> => (chainId === '1' ? { pool: { chainId, address, dex: 'uniswap-v4', fee: 500, tickSpacing: spacing, tokens: [NATIVE, DOLLAR] } } : { refused: 'anderer DEX' }),
+        v4On: () => ({ poolKey: async () => { if (!key) throw new Error('kein Eintrag'); return { tickSpacing: spacing }; } }),
+        poolsOfPair: async () => [],
+      } as unknown as PoolVerifier,
+      { has: (chainId, address) => list.has(`${chainId}:${address}`), add: (pools) => pools.forEach((pool) => list.set(`${pool.chainId}:${pool.address}`, pool)) },
+      () => undefined,
+      { provider: () => v4Chain(read)(positions), usd: async (_chain, token) => (token.toLowerCase() === DOLLAR ? 1 : token.toLowerCase() === WETH ? 3_000 : undefined), listed: () => true },
+    );
+    await looked.search(ID);
+    const pool = list.get(`1:${ID}`);
+    return [pool && Math.round(pool.tvlUsd), pool?.volumeUsd1d, looked.of(ID).note];
+  };
+  const [money, traded] = await found(POSITIONS);
+  assert.ok(Number(money) > 1_000 && Number(money) < 100e6, `${money} $, nicht 385 Mio. $`);
+  assert.equal(traded, 640, 'gehandelt, wie es GeckoTerminal sagt');
+  assert.deepEqual(await found([]), [undefined, undefined, 'Der Pool liegt auf Ethereum, am Kurs liegt dort aber kaum Geld.']);
+  assert.deepEqual(await found(POSITIONS, { silent: true, gecko: false }), [undefined, undefined, 'Der Pool liegt auf Ethereum. Wie viel Geld darin liegt, sagt die Chain gerade nicht: Suche in ein paar Minuten noch einmal.']);
+  for (const nobody of [{ silent: true }, { key: false }]) assert.deepEqual(await found(POSITIONS, nobody), [384_610_979, 640, undefined], JSON.stringify(nobody));
 });

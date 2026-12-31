@@ -129,6 +129,12 @@ test('the chain has the last word on the money in a pool, DexScreener on its tra
   assert.equal(withHeld('57073', { ...odd, tvlUsd: 9_000 }, new Map([[strange, 10], [tokens[1], 5]])).knownUsd, 5);
   const unpriced = { ...named, prices: undefined };
   assert.equal(withHeld('57073', unpriced, new Map([[tokens[0], 150], [tokens[1], 90_000]])), unpriced);
+  // … where the market has one, that counts; and it does where the pool's own is more than twice off
+  const market = (usd: number) => (token: string) => (token === tokens[0] ? usd : 1);
+  const at = (from: typeof named, usd: number) => withHeld('57073', from, new Map([[tokens[0], 150], [tokens[1], 90_000]]), false, market(usd));
+  assert.deepEqual([at(unpriced, 600).tvlUsd, at(named, 390).tvlUsd, at(named, 410).tvlUsd, at(named, 1_590).tvlUsd, at(named, 1_610).tvlUsd], [180_000, 148_500, 210_000, 210_000, 331_500]);
+  // (a coin nobody knows costs what its pool says: its maker may have named any price elsewhere)
+  assert.equal(withHeld('57073', { ...odd, tvlUsd: 9_000 }, new Map([[strange, 10], [tokens[1], 5]]), false, () => 1_000).tvlUsd, 5_010);
 });
 
 test('where DexScreener has no price for a pool none of its numbers count: it names 10 % of the trading and no money', () => {

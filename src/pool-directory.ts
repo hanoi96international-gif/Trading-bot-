@@ -74,7 +74,7 @@ export const DIRECTORY_REFUSALS = [
 ] as const satisfies readonly Refusal[];
 
 /** Why the program that makes the directory (scripts/pool-scan/auswahl.ts) leaves out a pool the bot could manage. */
-export type Omission = 'unbekannter Token' | 'Nachahmer' | 'Kurs nur aus diesem Pool' | 'Geld nur in unbekannten Token' | 'ohne Namen';
+export type Omission = 'unbekannter Token' | 'Nachahmer' | 'Kurs nur aus diesem Pool' | 'Kurs neben dem Markt' | 'Geld nur in unbekannten Token' | 'ohne Namen';
 
 /** A pool of a fund, stock or metal the bot cannot manage: the app names it with the reason, so that nobody has to wonder. */
 export interface OtherPool {

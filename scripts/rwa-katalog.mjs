@@ -4,7 +4,7 @@
 // miss many funds of the issuers), Robinhood's token factory on Robinhood Chain and Coinbase's contract on Base (their
 // funds CoinGecko does not list yet; scripts/robinhood-tokens.mjs, scripts/coinbase-tokens.mjs), the directory of pools
 // (the funds of every issuer it has learned, proven at the issuers' contracts; scripts/gelernte-token.ts),
-// DexScreener (price, liquidity and volume of the tokens on DEXes, every pool of each token, the liquidity on Solana;
+// DexScreener (liquidity and volume of the tokens on DEXes, every pool of each token, the liquidity on Solana;
 // scripts/dexscreener.mjs), the pools' own contracts (which of them the bot can manage, scripts/rwa-pools.ts) and the
 // index tokens' own contracts (what their basket holds: Reserve's folios, Index Coop's sets), read over public RPCs, and
 // Jupiter's list of verified tokens (funds and metals that exist on Solana only; scripts/jupiter.mjs), DefiLlama's
@@ -618,7 +618,7 @@ for (const [address, reserve] of ONLY_NEW ? [] : await llamaLiquidity(cached, 'X
 const screenedPairs = [];
 for (const [chainId, addresses] of byChain) {
   for (const [address, token] of await dexscreenerTokens(cached, chainId, addresses)) {
-    market.set(`${chainId}:${address}`, { symbol: token.symbol, reserve: token.known, volume: token.volume, price: token.price });
+    market.set(`${chainId}:${address}`, { symbol: token.symbol, reserve: token.known, volume: token.volume });
     for (const pair of token.pairs ?? []) if (pair.liquidityUsd >= POOL_MIN_USD) screenedPairs.push({ chainId, ...pair });
   }
 }

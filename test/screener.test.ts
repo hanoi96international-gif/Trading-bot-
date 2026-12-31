@@ -4,7 +4,8 @@ import { test } from 'node:test';
 import { KyberClient } from '../src/app/aggregator.ts';
 import { VeloraClient } from '../src/app/velora.ts';
 import { CHAINS } from '../src/chains.ts';
-import { OWN_DEXES_CHAINS, appDex, bestPools, poolSide, withReserves } from '../src/screener.ts';
+import { marketPrices } from '../src/market-price.ts';
+import { OWN_DEXES_CHAINS, appDex, bestPools, isSurer, isUnpriced, poolSide, provenUsd, withReserves } from '../src/screener.ts';
 import { tokenChain } from './helpers/token-chain.ts';
 
 // answers of DexScreener on 22.12.2026: "tokens/v1" for some stocks on Robinhood Chain, "token-pairs/v1" for AMC
@@ -20,6 +21,7 @@ test('one side of a pool: the price of the first token and of the second one', (
     symbol: 'NVDA',
     name: pool.baseToken.name,
     liquidityUsd: 1_385_198.16,
+    provenUsd: 1_385_198.16,
     volumeUsd: 5_692_255.99,
     priceUsd: 135.3,
     counts: true,
@@ -70,7 +72,37 @@ test('the best pool of each token; doubtful ones are named, to be asked for alon
   const { pairs } = JSON.parse(readFileSync(new URL('./fixtures/dexscreener-ohne-preis.json', import.meta.url), 'utf8'));
   const usdt0 = '0x779ded0c9e1022225f8e0630b35a9b54be713736';
   assert.deepEqual([bestPools(pairs, '5000', [usdt0]).best.size, [...bestPools(pairs, '5000', [usdt0]).unsure]], [0, [usdt0]]);
+  // … nor one with more money than any pool has (31.12.2026: 2.3 billion $ in three coins on Curve)
+  const [much] = answers.amc;
+  const rich = (usd: number) => [{ ...much, liquidity: { ...much.liquidity, usd } }];
+  assert.deepEqual([1e9, 1.01e9].map((usd) => isUnpriced(rich(usd)[0])), [false, true]);
   assert.throws(() => bestPools({ pairs: null }, '4663', [AMC]), /unerwartete Antwort/);
+});
+
+test('the price comes from the pool with money on both sides, not from the one that holds nothing but the token', async () => {
+  const sided = JSON.parse(readFileSync(new URL('./fixtures/dexscreener-einseitig.json', import.meta.url), 'utf8')) as Record<string, any[]>;
+  const [WYFI, USDX, GOOGLB] = ['0x9e7abd3c9139d14e4c86dce0e455aab7a0c2fb3e', '0x69633de1d26d6fbe7cf47b96bc12c410d50618d8', '0x3f53de71c126bdabae20f9cd64848d317f6c3238'];
+  // 262.9 shares against 63 cents: the pool holds 1,949 $ at a price of 7.41 $ that 6 $ stand behind
+  const alone = poolSide(sided.wyfi![0], '4663', WYFI)!;
+  assert.deepEqual([alone.liquidityUsd, alone.counts, alone.lopsided], [1948.59, true, true]);
+  close(alone.provenUsd, 6.292, 1e-3);
+  // … seen from the dollar in it the same money stands behind the price
+  close(poolSide(sided.wyfi![0], '4663', '0x5fc5360d0400a0fd4f2af552add042d716f1d168')!.provenUsd, 6.292, 1e-3);
+  const best = (name: string, chainId: string, token: string) => bestPools(sided[name], chainId, [token]).best.get(token)!;
+  assert.deepEqual([best('wyfi', '4663', WYFI).priceUsd, best('usdx', '56', USDX).priceUsd, best('googlb', '56', GOOGLB).priceUsd], [46.88, 0.7374, 280.41]);
+  assert.ok(best('usdx', '56', USDX).provenUsd < 10_000 && best('usdx', '56', USDX).liquidityUsd > 12e6);
+  // what the wallet, the bots and the watch of the stablecoins are told: 753 $ are not enough for a price
+  const market = marketPrices(async (url: string) => ({ status: 200, body: JSON.stringify(url.endsWith(WYFI) ? sided.wyfi : url.endsWith(USDX) ? sided.usdx : sided.googlb) }));
+  assert.equal(await market.on('4663')!(WYFI), undefined);
+  const usdx = (await market.on('56')!(USDX))!;
+  assert.equal(usdx.usd, 0.7374);
+  close(usdx.liquidityUsd, 8_703, 1e-3);
+  assert.equal((await market.on('56')!(GOOGLB))!.usd, 280.41);
+  // without amounts in the answer nothing speaks against a pool; an answer that is none has nothing in it
+  assert.equal(provenUsd({ priceUsd: '2', priceNative: '2', liquidity: { usd: 5_000 } }), 5_000);
+  assert.deepEqual([provenUsd(undefined), provenUsd({ priceUsd: '2' }), provenUsd({ liquidity: null })], [0, 0, 0]);
+  // two with the same behind them: the one that holds more
+  assert.deepEqual([isSurer({ provenUsd: 1, liquidityUsd: 5 }, { provenUsd: 1, liquidityUsd: 9 }), isSurer({ provenUsd: 2, liquidityUsd: 5 }, { provenUsd: 1, liquidityUsd: 9 }), isSurer({ provenUsd: 0, liquidityUsd: 0 }, undefined)], [false, true, true]);
 });
 
 test('a pool counts where the app gets there and DexScreener knows its price', () => {
