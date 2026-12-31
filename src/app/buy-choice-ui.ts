@@ -6,7 +6,7 @@ import { BUY_KINDS, BUY_KIND_NAMES, BUY_THIN_USD, type BuyKind, type BuyableToke
 import { RWA_SOLANA, type RwaToken, leverageNote, rwaLogoUrl, warningOf } from '../rwa.ts';
 import { assetLogoUrl } from '../stock-tokens.ts';
 import type { BuyProbe } from './bot-runner.ts';
-import { type Child, append, clear, dollarMoney as money, glue, h, num } from './dom.ts';
+import { type Child, append, clear, compactDollars, dollarMoney as money, glue, h, num } from './dom.ts';
 import { hookFeeStrip, transferFeeStrip } from './hook-fee-ui.ts';
 import { icon } from './icons.ts';
 import { tokenAvatar } from './logos.ts';
@@ -19,9 +19,6 @@ const MORE_LETTERS = 2;
 const MORE_WAIT_MS = 600;
 /** Up to this part of the money a buy counts as cheap (percent). */
 const CHEAP_PERCENT = 1;
-
-const compact = (usd: number): string =>
-  usd >= 1_000_000 ? `${num(usd / 1_000_000, 1)} Mio. $` : usd >= 1_000 ? `${num(usd / 1_000, 0)} Tsd. $` : `${num(usd, 0)} $`;
 
 /** The entry goes by the ticker of a share or fund: no coin's logo for it. */
 const isShare = (asset: RwaToken | undefined): boolean => asset !== undefined && (asset.ticker !== undefined || asset.kind === 'stock' || asset.kind === 'preipo');
@@ -114,7 +111,7 @@ export function buySearch(tokens: () => readonly BuyableToken[], place: () => st
       },
       h('span', { class: 'nav-icon' }, many?.has(token.address) ? h('span', { class: 'basket-check' }, icon('check')) : buyAvatar(token)),
       h('span', { class: 'nav-main' }, h('strong', {}, token.symbol), h('span', { class: 'small muted' }, notes.join(' · '))),
-      token.traders ? h('span', { class: 'token-pick-side small' }, token.traders.hours ? 'Händler, Börsenzeit' : 'Händler') : token.liquidityUsd > 0 ? h('span', { class: `token-pick-side small${token.liquidityUsd < BUY_THIN_USD ? ' warning' : ''}` }, `Liq. ${compact(token.liquidityUsd)}`) : null,
+      token.traders ? h('span', { class: 'token-pick-side small' }, token.traders.hours ? 'Händler, Börsenzeit' : 'Händler') : token.liquidityUsd > 0 ? h('span', { class: `token-pick-side small${token.liquidityUsd < BUY_THIN_USD ? ' warning' : ''}` }, `Liq. ${compactDollars(token.liquidityUsd)}`) : null,
     );
   };
   const draw = () => {

@@ -4,6 +4,8 @@ import { euroShown, fromShown, inShown, showEuros, shownSign } from '../src/curr
 import { compactDollars, compactUsd, dollarMoney, money, priceMoney } from '../src/app/dom.ts';
 import { reportText } from '../src/app/daily-report.ts';
 import { dollars } from '../src/pool-health.ts';
+import { describe } from '../src/app/bridge.ts';
+import { readFileSync, readdirSync } from 'node:fs';
 
 afterEach(() => showEuros(undefined));
 
@@ -33,6 +35,28 @@ test('Beträge: Bots, Grenzen und Filter bleiben in Dollar', () => {
   showEuros(1.25);
   assert.equal(dollarMoney(1234.5), '1.234,50 $');
   assert.equal(compactDollars(250_000), '250 Tsd. $');
+});
+
+test('Bridge: Beträge und Gebühr in der gewählten Währung', () => {
+  const token = (chainId: string, symbol: string) => ({ chainId, symbol, decimals: 6, address: '0x1', name: symbol });
+  const quote = {
+    tokenIn: token('8453', 'USDC'), tokenOut: token('1', 'USDC'), amountIn: 100_000_000n, amountOut: 99_000_000n, minOut: 98_000_000n,
+    usdIn: 100, usdOut: 99, fees: [{ label: 'Relay (gesamt)', amount: '1', symbol: 'USDC', usd: 1 }], txs: [{}], request: { recipient: '0x2' },
+  } as unknown as Parameters<typeof describe>[0];
+  const lines = () => describe(quote, false, 'höchstens 0,0001 ETH').lines.map((line) => line.replace(/\s/g, ' '));
+  assert.deepEqual([lines()[0], lines()[1], lines().find((line) => line.startsWith('Relay'))], ['100 USDC auf Base (≈ 100,00 $)', '→ etwa 99 USDC auf Ethereum (≈ 99,00 $)', 'Relay-Gebühr: 1,00 $']);
+  showEuros(1.25);
+  assert.deepEqual([lines()[0], lines()[1], lines().find((line) => line.startsWith('Relay'))], ['100 USDC auf Base (≈ 80,00 €)', '→ etwa 99 USDC auf Ethereum (≈ 79,20 €)', 'Relay-Gebühr: 0,80 €']);
+});
+
+test('Geld schreibt nur money und seine Verwandten, sonst bliebe es bei Euro in Dollar stehen', () => {
+  let read = 0;
+  for (const file of readdirSync(new URL('../src/', import.meta.url), { recursive: true, encoding: 'utf8' })) {
+    if (!file.endsWith('.ts')) continue;
+    read++;
+    assert.ok(!/style: 'currency'/.test(readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8')), file);
+  }
+  assert.ok(read > 150, String(read));
 });
 
 test('Tagesbericht in Euro', () => {

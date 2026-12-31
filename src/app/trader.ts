@@ -2013,7 +2013,7 @@ export class Trader {
         : undefined;
     const lines = [
       `${dexInfo(fresh.dex).name} ${t0.symbol}/${t1.symbol} ${keyLabel(fresh.dex, fresh.key)} auf ${chainLabel(chainId)}`,
-      `Einsatz: ${formatAmount(budget0, t0.decimals)} ${t0.symbol} + ${formatAmount(budget1, t1.decimals)} ${t1.symbol}${valueUsd !== undefined ? ` (≈ ${valueUsd.toLocaleString('de-DE', { style: 'currency', currency: 'USD' })})` : ''}`,
+      `Einsatz: ${formatAmount(budget0, t0.decimals)} ${t0.symbol} + ${formatAmount(budget1, t1.decimals)} ${t1.symbol}${valueUsd !== undefined ? ` (≈ ${money(valueUsd)})` : ''}`,
       `Range ±${request.rangePercent.toLocaleString('de-DE')} %: ${formatPrice(priceLower)} – ${formatPrice(priceUpper)} ${t1.symbol} je ${t0.symbol} (jetzt ${formatPrice(fresh.price)})`,
       ...(gridNote ? [gridNote] : []),
     ];
@@ -2153,7 +2153,7 @@ export class Trader {
       let budget1 = plan.budget1;
       if (plan.wrap > 0n) {
         const weth = info.ethFor === 0 ? info.token0 : info.token1;
-        progress(`${formatAmount(plan.wrap, 18)} ETH in ${weth.symbol} umwandeln …`);
+        progress(`${formatAmount(plan.wrap, 18)} ${chainInfo(chainId)?.gasSymbol ?? 'ETH'} in ${weth.symbol} umwandeln …`);
         await this.send(chainId, weth.address, weth9.encodeFunctionData('deposit'), plan.wrap);
       }
       if (plan.swap) {
@@ -2666,8 +2666,6 @@ export class Trader {
   }
 }
 
-/** "0.3 %" for a fee tier, "CL100" for a tick spacing, "dyn. Gebühr" for Algebra's one pool per pair. */
-/** What the new position earns: in the gauge or farm, or not staked. */
 /**
  * The range a Fables deposit gave the wallet shares of: its hook's Deposited event for this wallet, checked against
  * the range the plan asked for (the id is the hash of pool and ticks).
@@ -2690,6 +2688,7 @@ function fablesDeposited(logs: readonly { address: string; topics: readonly stri
   return [];
 }
 
+/** What the new position earns: in the gauge or farm, or not staked. */
 function stakeLine(info: PoolInfo, stake: boolean, positionReward?: string): string {
   if (info.dex === 'fables') {
     if (stake) return 'Danach staken: verdient FABLES statt Handelsgebühren (die Anteile bleiben in deinem Wallet, abziehen geht jederzeit)';
@@ -2722,6 +2721,7 @@ function stakeLine(info: PoolInfo, stake: boolean, positionReward?: string): str
   return stake ? 'Danach im Gauge staken: verdient Rewards statt Gebühren' : info.gauge ? 'Nicht staken: verdient Handelsgebühren' : 'Verdient Handelsgebühren (kein Gauge)';
 }
 
+/** "0.3 %" for a fee tier, "CL100" for a tick spacing, "dyn. Gebühr" for Algebra's one pool per pair. */
 export function keyLabel(dex: DexId, key: number): string {
   // Fables: every pool has a dynamic fee (the key holds V4's marker 0x800000)
   // Thena, KittenSwap: the pair's fee pool next to its farm pool
@@ -2760,7 +2760,6 @@ function min(a: bigint, b: bigint): bigint {
 function impactText(percent: number): string {
   return percent > 100 ? 'um über 100 %' : `um etwa ${formatPercent(percent)}`;
 }
-
 
 /** 1.234 -> "1,2 %". */
 function formatPercent(value: number): string {
