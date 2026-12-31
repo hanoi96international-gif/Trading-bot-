@@ -1,12 +1,5 @@
 [
- [
-  "Kopie einer Bridge wird angeboten",
-  " || (isStableSymbol(token.symbol) && !isNoDollar(token.address))",
-  ""
- ],
- [
-  "FRAX fehlt wieder",
-  "(isStableSymbol(token.symbol) && !isNoDollar(token.address))",
-  "isStableSymbol(token.symbol)"
- ]
+ ["Ein Coin, der sich nur Dollar nennt, steht zum Kauf", " || isDoubtfulDollar(chainId, token.address);", ";"],
+ ["FRAX fehlt wieder", "isDoubtfulDollar(chainId, token.address);", "isDoubtfulDollar(chainId, token.address) || token.symbol === 'FRAX';"],
+ ["Auch Dollar stehen zum Kauf", "const dollar = isDollarAt(chainId, token.address, token.symbol) || ", "const dollar = "]
 ]

@@ -76,6 +76,8 @@ test('the best pool of each token; doubtful ones are named, to be asked for alon
   const [much] = answers.amc;
   const rich = (usd: number) => [{ ...much, liquidity: { ...much.liquidity, usd } }];
   assert.deepEqual([1e9, 1.01e9].map((usd) => isUnpriced(rich(usd)[0])), [false, true]);
+  // … but what was traded counts where it has a price and only does not say what lies in the pool (118 of 3,262 that day)
+  assert.deepEqual([{ priceUsd: '0.4096', volume: { h24: 19_201.12 } }, { priceUsd: '0.4096', liquidity: null }, { liquidity: null }, undefined].map(isUnpriced), [false, false, true, true]);
   assert.throws(() => bestPools({ pairs: null }, '4663', [AMC]), /unerwartete Antwort/);
 });
 

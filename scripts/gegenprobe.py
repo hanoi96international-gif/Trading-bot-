@@ -8,8 +8,9 @@ from concurrent.futures import ThreadPoolExecutor
 def copy():
     base=tempfile.mkdtemp(prefix='gegen-', dir=os.environ.get('S'))
     for part in ('src','test','scripts'): shutil.copytree(f'{repo}/{part}', f'{base}/{part}', symlinks=True)
-    # what some tests only read (the manual, the Java part, the web app): the file to change is copied, the rest linked
-    for part in ('anleitung','android','web','docs','notes','node_modules'):
+    # what some tests only read (the manual, the Java part, the web app, a mock of the chain tests): the file to change is
+    # copied, the rest linked
+    for part in ('anleitung','android','web','docs','e2e','notes','node_modules'):
         if path.startswith(part+'/'): shutil.copytree(f'{repo}/{part}', f'{base}/{part}', symlinks=True)
         elif os.path.exists(f'{repo}/{part}'): os.symlink(f'{repo}/{part}', f'{base}/{part}')
     for f in ('package.json','tsconfig.json','README.md'): shutil.copy(f'{repo}/{f}', base)

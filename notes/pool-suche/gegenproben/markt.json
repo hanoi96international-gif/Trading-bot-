@@ -1,8 +1,8 @@
 [
  ["größter Pool entscheidet", "find((entry) => (sum += entry[weight]) >= all / 2)", "find((entry) => entry.held === Math.max(...list.map(({ held }) => held)))"],
- ["nach dem Geld statt nach dem Handel", "list.some(({ traded }) => traded > 0) ? 'traded' : 'held'", "'held' as 'traded' | 'held'"],
- ["ohne Handel keiner", "list.some(({ traded }) => traded > 0) ? 'traded' : 'held'", "'traded' as 'traded' | 'held'"],
- ["auch gegen unbekannte Token", "if (!numbers?.prices || !tokens?.every((token) => trustedToken(chainId, token))) continue;", "if (!numbers?.prices) continue;"],
+ ["nach dem Geld statt nach dem Handel", "const weight = traded > 0 ? 'traded' : 'held';", "const weight = 'held' as 'traded' | 'held';"],
+ ["ohne Handel keiner", "const weight = traded > 0 ? 'traded' : 'held';", "const weight = 'traded' as 'traded' | 'held';"],
+ ["auch gegen unbekannte Token", " || !tokens?.every((token) => trustedToken(chainId, token))) continue;", ") continue;"],
  ["Coin der Chain für sich", "const key = `${chainId}:${pricedAs(chainId, token)}`;", "const key = `${chainId}:${token}`;"],
  ["nicht nach dem Kurs geordnet", "const all = list.sort((a, b) => a.usd - b.usd).reduce(", "const all = list.reduce("]
 ]

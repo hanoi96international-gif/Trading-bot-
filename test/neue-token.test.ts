@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { everyToken } from '../src/pool-factories.ts';
 import { rwaTokenAt } from '../src/rwa.ts';
-import { stockTokenAt } from '../src/stock-tokens.ts';
-import { type Sources, newOnSolana, newTokensOn } from '../scripts/neue-token.ts';
+import { learnTokens } from '../src/learned-tokens.ts';
+import { solanaStock, stockTokenAt } from '../src/stock-tokens.ts';
+import { createdAddress } from '../scripts/herausgeber.ts';
+import { type Sources, assetOf, newOnSolana, newTokensOn } from '../scripts/neue-token.ts';
 import type { XstockMakers } from '../scripts/xstocks.ts';
 import { type ChainContract, issuerChain } from './helpers/issuer-chain.ts';
 
@@ -65,6 +67,41 @@ test('whom nobody vouches for is not learned but named, the most money first; wh
   } finally {
     globalThis.fetch = asked;
   }
+});
+
+test('OpenStocks: its wallet vouches for a token on its blueprint, and the app calls it a company before its listing', async () => {
+  const logic = '0xf00c955954d1f59c671c24d8b3f840c6c65a788c';
+  // (addresses no list of the app will ever have; the blueprint is known although no token on it is)
+  const [real, forged] = [at('0a'), at('0b')];
+  const node = chain({ [real]: { name: 'OpenAI', symbol: 'oOPENAI', logic }, [forged]: { name: 'OpenAI', symbol: 'oOPENAI', logic } });
+  const makers = { [`56:${real}`]: '0x0b35796712976e0457d2f6050bb4466737b9cf60', [`56:${forged}`]: at('99') };
+  const { tokens, open } = await newTokensOn('56', node, new Map([[real, 12_551.2], [forged, 1_610]]), sources({ makers }));
+  assert.deepEqual(tokens, [{ chainId: '56', address: real, symbol: 'oOPENAI', name: 'OpenAI', issuer: 'openstocks', fund: false, liquidityUsd: 12_551 }]);
+  assert.deepEqual(open.map(({ address, issuer }) => [address, issuer]), [[forged, 'openstocks']]);
+  // no exchange has a price for it: it goes by the company, without a ticker, on Solana as well
+  const onSolana = assetOf('solana', `So${'n'.repeat(42)}`, 'tKalshi', 'Kalshi (Tessera)', 'tessera');
+  try {
+    learnTokens([...tokens, onSolana]);
+    const { kind, ticker, issuer } = stockTokenAt('56', real)!;
+    assert.deepEqual([kind, ticker, issuer], ['preipo', undefined, 'openstocks']);
+    assert.equal(solanaStock(onSolana.address)![3], 'preipo');
+  } finally {
+    learnTokens([]);
+  }
+});
+
+test('Dinari: the factory made the wrapped share too, of which its register knows nothing; both follow the same company', async () => {
+  const factory = '0xb4ca72ea4d072c779254269fd56093d3adf603b8';
+  // (numbers the factory has not reached in the app's lists: 433 on 31.12.2026)
+  const [share, wrapped, forged] = [createdAddress(factory, 5_001), createdAddress(factory, 5_002), at('0c')];
+  const says = { name: 'Wrapped Nowhere Steel ETF - Dinari', symbol: 'NWST.dw' };
+  const node = issuerChain({ [factory]: { made: 5_003, yes: { '0x25f28f16': [share] } }, [share]: { name: 'Nowhere Steel ETF - Dinari', symbol: 'NWST' }, [wrapped]: says, [forged]: says });
+  const { tokens, open } = await newTokensOn('42161', node, new Map([[share, 700], [wrapped, 5_120], [forged, 9_000]]), sources());
+  assert.deepEqual(tokens.map(({ address, symbol, name, issuer, fund, liquidityUsd }) => [address, symbol, name, issuer, fund, liquidityUsd]), [
+    [share, 'NWST', 'Nowhere Steel ETF', 'dinari', true, 700],
+    [wrapped, 'NWST.dw', 'Nowhere Steel ETF', 'dinari', true, 5_120],
+  ]);
+  assert.deepEqual(open, []);
 });
 
 /** Real answers, but four of the mints are ones no list of the app will ever have. */

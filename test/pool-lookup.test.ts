@@ -159,9 +159,8 @@ test('where DexScreener has no price for a pool none of its numbers count: it na
   assert.equal(address, '0xa7c728c4be834ddaf5c49ee4ced678d8aff49de6');
   assert.deepEqual([numbers.unpriced, numbers.volumeUsd1d, numbers.tvlUsd, numbers.recent, numbers.prices], [true, 0, 0, undefined, undefined]);
   assert.deepEqual([...numbers.symbols], [[tokens[0], 'USDT0'], [tokens[1], 'WETH']]);
-  // with a price, or with money, it is the usual answer
+  // with a price it is the usual answer
   assert.equal('unpriced' in screenedPool('5000', { ...raw, priceUsd: '0.9968' })!.numbers, false);
-  assert.equal('unpriced' in screenedPool('5000', { ...raw, liquidity: { usd: 1 } })!.numbers, false);
   assert.equal(screenedPool('5000', { ...raw, priceUsd: '0.9968' })!.numbers.volumeUsd1d, 42_829.16);
 });
 

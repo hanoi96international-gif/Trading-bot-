@@ -108,7 +108,7 @@ test('APR: ohne GeckoTerminal der Umsatz von DexScreener; nennt ihn niemand, ste
     requester: async ({ url }) => {
       asked.push(new URL(url).hostname);
       if (!url.includes('api.dexscreener.com') || !screener) return { status: 429, body: '' };
-      return { status: 200, body: JSON.stringify({ pairs: [{ pairAddress: fake.pool.address, volume: { h24: 400_000, h6: 100_000 }, liquidity: { usd: 500_000 } }] }) };
+      return { status: 200, body: JSON.stringify({ pairs: [{ pairAddress: fake.pool.address, priceUsd: '150', volume: { h24: 400_000, h6: 100_000 }, liquidity: { usd: 500_000 } }] }) };
     },
   });
   const { positions } = bot;
@@ -144,7 +144,7 @@ test('APR gleich nach dem Rebalance: eine Zahl aus der Rechnung davor, nie „ni
     const bot = botOn(fake, memoryStorage(), clock, {
       requester: async ({ url }) =>
         url.includes('api.dexscreener.com')
-          ? { status: 200, body: JSON.stringify({ pairs: [{ pairAddress: fake.pool.address, volume: { h24: 400_000, h6: 100_000 }, liquidity: { usd: 500_000 } }] }) }
+          ? { status: 200, body: JSON.stringify({ pairs: [{ pairAddress: fake.pool.address, priceUsd: '150', volume: { h24: 400_000, h6: 100_000 }, liquidity: { usd: 500_000 } }] }) }
           : { status: 429, body: '' },
     });
     const { positions } = bot;

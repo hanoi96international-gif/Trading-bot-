@@ -144,13 +144,13 @@ export function blueprintOwners(chainId: string, known: ReadonlyMap<string, Blue
 // ------------------------------------------------------------------ who can say so
 
 /** Contracts of an issuer that say of an address whether it is one of his tokens. */
-const REGISTERS: readonly { chainId: string; issuer: string; at: string; asks: readonly string[] }[] = [
+const REGISTERS: readonly { chainId: string; issuer: string; at: string; ask: string }[] = [
   // gmTokenAccepted(address)
-  { chainId: '1', issuer: 'ondo', at: '0x2c158bc456e027b2affccadf1bdbd9f5fc4c5c8c', asks: ['0x5c0478d1'] },
-  { chainId: '56', issuer: 'ondo', at: '0x91f8aff3738825e8eb16fc6f6b1a7a4647bdb299', asks: ['0x5c0478d1'] },
-  // isTokenDShare(address), isTokenWrappedDShare(address)
-  { chainId: '42161', issuer: 'dinari', at: '0xb4ca72ea4d072c779254269fd56093d3adf603b8', asks: ['0x25f28f16', '0x858ef0a6'] },
-  { chainId: '1', issuer: 'dinari', at: '0x60b5e7eecb2aee0382db86491b8cffa39347c747', asks: ['0x25f28f16', '0x858ef0a6'] },
+  { chainId: '1', issuer: 'ondo', at: '0x2c158bc456e027b2affccadf1bdbd9f5fc4c5c8c', ask: '0x5c0478d1' },
+  { chainId: '56', issuer: 'ondo', at: '0x91f8aff3738825e8eb16fc6f6b1a7a4647bdb299', ask: '0x5c0478d1' },
+  // isTokenDShare(address): it says no to the wrapped form of a share, which the same contract makes (FACTORIES)
+  { chainId: '42161', issuer: 'dinari', at: '0xb4ca72ea4d072c779254269fd56093d3adf603b8', ask: '0x25f28f16' },
+  { chainId: '1', issuer: 'dinari', at: '0x60b5e7eecb2aee0382db86491b8cffa39347c747', ask: '0x25f28f16' },
 ];
 
 /** Contracts that make an issuer's tokens and nothing else: the address of each follows from the maker's and its number. */
@@ -212,13 +212,13 @@ export async function factoryTokens(chainId: string, node: Node): Promise<Map<st
 export async function inRegisters(chainId: string, node: Node, tokens: readonly string[], waitMs = 1_500): Promise<{ found: Map<string, string>; mute: number }> {
   const found = new Map<string, string>();
   let mute = 0;
-  for (const { issuer, at, asks } of REGISTERS.filter((register) => register.chainId === chainId)) {
-    const asked = tokens.flatMap((token) => asks.map((ask) => ({ token, data: `${ask}${token.slice(2).toLowerCase().padStart(64, '0')}` })));
-    mute += await inParts(asked, 400, 3, waitMs, async (part) => {
-      const answers = decodeAggregate3(await node.call({ to: MULTICALL3, data: aggregate3Data(part.map(({ data }) => ({ to: at, data }))) }), part.length);
+  for (const { issuer, at, ask } of REGISTERS.filter((register) => register.chainId === chainId)) {
+    mute += await inParts(tokens, 400, 3, waitMs, async (part) => {
+      const calls = part.map((token) => ({ to: at, data: `${ask}${token.slice(2).toLowerCase().padStart(64, '0')}` }));
+      const answers = decodeAggregate3(await node.call({ to: MULTICALL3, data: aggregate3Data(calls) }), part.length);
       // (a register that has nothing to say is another contract by now)
       if (!answers?.some(({ success }) => success)) throw new Error('unerwartete Antwort');
-      part.forEach(({ token }, index) => {
+      part.forEach((token, index) => {
         const { success, returnData } = answers[index]!;
         if (success && /^0x0{63}1$/.test(returnData)) found.set(token, issuer);
       });

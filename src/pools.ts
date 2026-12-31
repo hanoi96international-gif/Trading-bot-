@@ -520,7 +520,7 @@ export function assetOfToken(chainId: string | undefined, address: string | unde
   const asset = assetOf(symbol);
   // no name makes a currency: a coin called USDM had a pool of 20 million dollars on Ethereum, 6.5 billion pieces of one
   // wallet (on Solana every other currency is known by its mint, but the dollars are too many for a list)
-  return !isCurrency(asset) || (asset === 'USD' && listedDollar(chainId, address) !== false) ? asset : 'other';
+  return !isCurrency(asset) || (asset === 'USD' && listedDollar(chainId, address) === undefined) ? asset : 'other';
 }
 
 /** Tokens of a DefiLlama symbol ("WETH-USDC", sometimes with spaces or "/"). */

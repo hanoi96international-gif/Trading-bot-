@@ -229,7 +229,7 @@ test('Range automatisch ohne Kerzen des Pools: die Schwankung nach dem Namen, ab
       // DexScreener knows the pool's volume, GeckoTerminal has no candles of it
       requester: async ({ url }) =>
         url.includes('api.dexscreener.com')
-          ? { status: 200, body: JSON.stringify({ pairs: [{ pairAddress: fake.pool.address, volume: { h24: 9_600_000, h6: 2_400_000 }, liquidity: { usd: 500_000 } }] }) }
+          ? { status: 200, body: JSON.stringify({ pairs: [{ pairAddress: fake.pool.address, priceUsd: '150', volume: { h24: 9_600_000, h6: 2_400_000 }, liquidity: { usd: 500_000 } }] }) }
           : { status: 503, body: '' },
       volatility: async (a, b) => (asked.push([a, b]), 0.5),
     });

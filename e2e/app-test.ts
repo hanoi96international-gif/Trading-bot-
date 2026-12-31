@@ -484,6 +484,10 @@ function fakeNative({ contractsJson, finderTokensJson }: { contractsJson: string
         ...(localStorage.getItem('__uniPool')
           ? [{ ...pool('uni-base', 'Base', 'uniswap-v3', 'WETH-USDC', 24, 20, 4_000_000), underlyingTokens: local, poolMeta: '0.3%', apyBase: 24, apyReward: 0 }]
           : []),
+        // a pool of a coin that only calls itself a dollar (its tokens; only where the test asks for it)
+        ...(localStorage.getItem('__falseDollar')
+          ? [{ ...pool('usad', 'Base', 'aero-slipstream', 'USAD-USDC', 9, 8, 100_000), underlyingTokens: JSON.parse(localStorage.getItem('__falseDollar')!) as string[], poolMeta: 'CL50 - dynamic fee' }]
+          : []),
         // a pool of the Solana position's pair that pays more (the hint at its card)
         ...(localStorage.getItem('__gldxMeteora')
           ? [
@@ -4564,6 +4568,82 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   await until('alle Pools', async () => (await finder.locator('li.pool').count()) === 7, 10); // ALL_POOLS of the pool finder block
   assert.equal(await finder.locator('li.pool', { hasText: 'Arbitrum' }).getByRole('button', { name: 'Im Bot anlegen' }).count(), 1, 'Uniswap auf Arbitrum auch');
   ok('Pool-Finder: „Im Bot anlegen“ an Bot-fähigen Pools öffnet den Dialog für genau diesen Pool');
+
+  // a coin that only calls itself a dollar (Lydia USAD, at its real address on Base): said on the card of its pool, in the
+  // form before money goes in, and before it is bought; everything else goes on
+  {
+    const USAD = getAddress('0x3d66e6fe9a3cf698db5af3d70830b299c9235151');
+    const model = await (await deploy(d.deployer, 'Mocks', ['Lydia USAD', 'USAD', 18], {}, 'TestToken')).getAddress();
+    await provider.send('anvil_setCode', [USAD, await provider.getCode(model)]);
+    for (const slot of [3, 4, 5]) await provider.send('anvil_setStorageAt', [USAD, toBeHex(slot, 32), await provider.getStorage(model, slot)]);
+    const usad = new Contract(USAD, d.weth.interface, d.deployer);
+    await (await usad.mint(lp.address, weth('20000'))).wait();
+    const first = BigInt(USAD) < BigInt(usdcAddress);
+    const pair: [Contract, Contract] = first ? [usad, d.usdc] : [d.usdc, usad];
+    const raw = first ? 1e-12 : 1e12;
+    await (await d.factory['createPool(address,address,int24,uint160)'](await pair[0].getAddress(), await pair[1].getAddress(), 50, BigInt(Math.floor(Math.sqrt(raw) * 2 ** 48)) * 2n ** 48n)).wait();
+    const middle = Math.floor(Math.log(raw) / Math.log(1.0001) / 50) * 50;
+    await mint(lp, pair, 50, middle - 1000, middle + 1000, first ? [weth('20000'), usdc('20000')] : [usdc('20000'), weth('20000')]);
+    const said = 'USAD nennt sich Dollar, aber niemand Bekanntes steht dafür ein: Der Coin kann wertlos sein.';
+    const yieldCalls = async () => Number(await page.evaluate(() => localStorage.getItem('__yieldCalls') ?? '0'));
+    const before = await yieldCalls();
+    await page.evaluate((tokens) => localStorage.setItem('__falseDollar', tokens), JSON.stringify([USAD, usdcAddress]));
+    await refreshFinder(finder);
+    const row = finder.locator('li.pool', { hasText: 'USAD/USDC' });
+    await until('Pool mit USAD im Finder', async () => (await yieldCalls()) === before + 1 && (await row.count()) === 1, 30);
+    assert.equal(await row.locator('.pool-false-dollar').innerText(), said);
+    assert.equal(await finder.locator('.pool-false-dollar').count(), 1, 'nur an diesem Pool');
+    await showClosed(true);
+    const toggle = row.locator('.head-toggle');
+    if ((await toggle.getAttribute('aria-expanded')) === 'true') await toggle.click();
+    assert.equal(await row.locator('.pool-false-dollar').isVisible(), true, 'auch an der zugeklappten Zeile');
+    await scrollTo(row);
+    await shot('22b-kein-dollar-karte');
+    await toggle.click();
+    await showClosed(false);
+    await row.getByRole('button', { name: 'Im Bot anlegen' }).click();
+    dialog = page.locator('.dialog', { hasText: 'Position anlegen · USAD/USDC' });
+    await dialog.getByText('Preis jetzt').waitFor({ timeout: 60_000 });
+    assert.equal(await dialog.locator('.pool-false-dollar').innerText(), `⚠ ${said}`);
+    // (USAD itself the app knows: only the test chain's USDC stands in no list)
+    assert.match(await dialog.locator('.pool-unchecked').innerText(), /^⚠ USDC \(0x\S+\) steht in keiner Token-Liste der App/);
+    await shot('22c-kein-dollar-anlegen');
+    await dialog.getByRole('button', { name: 'Abbrechen' }).click();
+    await page.evaluate(() => localStorage.removeItem('__falseDollar'));
+    await refreshFinder(finder);
+    await until('ohne den Pool mit USAD', async () => (await yieldCalls()) === before + 2 && (await row.count()) === 0, 30);
+
+    // bought in the wallet: before the amount is confirmed, and again in the question itself
+    await gotoTab('Swap');
+    const form = page.locator('section.swap-card');
+    const pick = async (symbol: string, search: string) => {
+      await form.getByRole('button', { name: 'Ziel-Token wählen' }).click();
+      const list = page.locator('.dialog.picker');
+      await list.getByLabel('Token suchen').fill(search);
+      await until(`Suche nach ${symbol}`, async () => (await list.locator('.token-pick').first().getAttribute('aria-label')) === `${symbol} wählen`);
+      await list.locator('.token-pick').first().click();
+      await list.waitFor({ state: 'detached' });
+    };
+    const chosen = await form.getByLabel('Zu').inputValue();
+    await pick('USAD', 'lydia');
+    await form.getByLabel('Betrag', { exact: true }).fill('5');
+    await until('Angebot für USAD', async () => (await form.locator('.swap-out.quoted').count()) === 1, 60);
+    assert.equal(await form.locator('.token-false-dollar').innerText(), `⚠ ${said}`);
+    assert.equal(await form.locator('.token-unlisted').count(), 0, 'in der Liste steht er ja');
+    await scrollTo(form.locator('.token-false-dollar'));
+    await shot('22d-kein-dollar-tausch');
+    await form.getByRole('button', { name: 'Tauschen', exact: true }).click();
+    const ask = page.locator('.dialog', { hasText: 'Tausch bestätigen' });
+    await ask.waitFor();
+    assert.equal(await ask.locator('.token-false-dollar').innerText(), `⚠ ${said}`);
+    await ask.getByRole('button', { name: 'Abbrechen' }).click();
+    await ask.waitFor({ state: 'detached' });
+    await form.getByLabel('Betrag', { exact: true }).fill('');
+    await pick('WETH', 'weth');
+    assert.equal(await form.getByLabel('Zu').inputValue(), chosen, 'wieder WETH');
+    await gotoTab('Pools');
+  }
+  ok('Coin, der sich nur Dollar nennt (USAD): Hinweis an der Zeile des Pools (auch zugeklappt), beim Anlegen und vor dem Kauf');
 
   // DEXe: the gauges of Aero as the pool finder read them (1.33.0): how many, AERO of a day, the best APR ±1.5 %
   await gotoTab('DEXe');

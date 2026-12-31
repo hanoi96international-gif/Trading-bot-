@@ -80,7 +80,11 @@ export const TEST_POOLS = {
   solUsdc: { dex: 'raydium', address: '3ucNos4NbumPLZNWztqGHNFFgkHeRMBQAVemeeomsUxv' },
   /** QUANTUM/SOL, Raydium CLMM: a Token-2022 token that keeps 0.5 % of every transfer. */
   quantumSol: { dex: 'raydium', address: 'Br1S43TBmmsutYZJrcXHAHovZyeWEB9bvgwBSRhEd9pS' },
-} as const;
+  /** SPCX/USDC, Raydium CLMM, 0.25 %: a swap pays its fee in USDC whichever way it goes (30 % of Raydium's pools, 12/2026). */
+  spcx: { dex: 'raydium', address: 'FjuBy7jjf9DXj9d3R7cHpvcnoFW2iQxf7F7P3vqx4Jza', feesIn: 'B' },
+  /** SPY/USDC, Raydium CLMM, 0.8 %: the same, and the fee rises while the price moves. */
+  spyRising: { dex: 'raydium', address: 'GhUirLuWhXoHfyTGadP8R6BUJXVqQPvq6VankLmiHAKv', feesIn: 'B' },
+} as const satisfies Record<string, { dex: 'orca' | 'raydium'; address: string; feesIn?: 'A' | 'B' }>;
 
 /** Meteora DLMM pairs of their snapshot. */
 export const METEORA_TEST_PAIRS = {

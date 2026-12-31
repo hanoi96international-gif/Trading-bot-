@@ -43,11 +43,12 @@ export const MOST_POOL_USD = 1_000_000_000;
  * True if DexScreener has no price for a pool: then it does not say what lies in it either, and of the trading only what
  * fell into the hours it had one. On 31.12.2026 it named 42,829 $ a day for USDT0/WETH on Mantle and nothing of the 3.97
  * million $ in it; GeckoTerminal counted 446,206 $ a day. None of its numbers count for such a pool, nor for one with
- * more money than any has.
+ * more money than any has. (With a price but no money, as it names some V4 pools, the trading counts: M/USDT on BNB
+ * Chain, 19,201 $ that day.)
  */
 export function isUnpriced(pair: unknown): boolean {
   const { priceUsd, liquidity } = (pair ?? {}) as { priceUsd?: unknown; liquidity?: { usd?: unknown } | null };
-  return (!priceUsd && !liquidity) || (finite(liquidity?.usd) ?? 0) > MOST_POOL_USD;
+  return !priceUsd || (finite(liquidity?.usd) ?? 0) > MOST_POOL_USD;
 }
 
 /**

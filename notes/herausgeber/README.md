@@ -6,7 +6,7 @@ Aufträge des Nutzers (30.12.2026): „ETFs und Aktien fehlen ebenso noch / Stel
 Ein Name beweist nichts: Jeder kann einen Token „Tesla xStock“ nennen. Hier steht, woran man an der Chain selbst sieht, dass ein Token vom Herausgeber kommt, was der App noch fehlt und welche Token sie nie zeigen darf.
 
 **Im Code seit dem 31.12.2026** (Branch, noch nicht auf `main`): `scripts/herausgeber.ts` (Bücher, Fabriken, Bauplan und Wallet als Zeugen; 14 Gegenproben) und `scripts/xstocks.ts`; `scripts/neue-token.ts` sieht damit bei jedem Lauf des Pool-Verzeichnisses die Token aus den gefundenen Pools nach, statt CoinGecko zu fragen.
-Im ersten Probelauf kamen so 35 Token dazu (124 statt 89), darunter fast alle aus der Tabelle unten. OpenStocks ist als Herausgeber eingetragen (`src/rwa.ts`). **Es fehlen noch** die Unit-Tests für `neue-token.ts` und die festen Einträge in den Listen der App (nur was dort steht, kaufen die Bots).
+Im ersten Probelauf kamen so 35 Token dazu (124 statt 89), darunter fast alle aus der Tabelle unten. OpenStocks ist als Herausgeber eingetragen (`src/rwa.ts`). **Es fehlen noch** die festen Einträge in den Listen der App (nur was dort steht, kaufen die Bots).
 
 ## Ergebnis
 
@@ -19,7 +19,7 @@ Alle 24.575 Token, die auf den 14 Chains in Pools ab 500 $ liegen und die die Ap
    (Überschreiben des Zustands, nichts wird gesendet), 250 Token je Aufruf. Auf allen 14 Chains gemessen, keiner blieb stumm.
    **Das allein ist kein Beweis:** Jeder kann einen eigenen Token auf den Bauplan eines anderen zeigen lassen.
 2. **Ein Zeuge bestätigt.** In dieser Reihenfolge:
-   - **Der Herausgeber führt selbst Buch** (ein Aufruf, ja oder nein): Ondo `gmTokenAccepted(address)` auf Ethereum `0x2c158bc456e027b2affccadf1bdbd9f5fc4c5c8c` und BNB Chain `0x91f8aff3738825e8eb16fc6f6b1a7a4647bdb299`; Dinari `isTokenDShare(address)` auf Arbitrum `0xb4ca72ea4d072c779254269fd56093d3adf603b8` (74 von 78 bekannten) und
+   - **Der Herausgeber führt selbst Buch** (ein Aufruf, ja oder nein): Ondo `gmTokenAccepted(address)` auf Ethereum `0x2c158bc456e027b2affccadf1bdbd9f5fc4c5c8c` und BNB Chain `0x91f8aff3738825e8eb16fc6f6b1a7a4647bdb299`; Dinari `isTokenDShare(address)` auf Arbitrum `0xb4ca72ea4d072c779254269fd56093d3adf603b8` (74 von 78 bekannten; zur verpackten Form `.dw` sagt es nein, die beweist die Fabrik: 216 dort, 165 auf Ethereum) und
      Ethereum `0x60b5e7eecb2aee0382db86491b8cffa39347c747` (50 von 78; neuere macht dort eine Wallet direkt).
    - **Die Adresse verrät die Fabrik:** Der n-te Vertrag, den eine Fabrik mit CREATE macht, hat eine Adresse, die sich ausrechnen lässt, und ihr Zähler sagt, wie viele es gibt. Anchored `0x500769f4544c5cc75436a615101f27ff4350469a` (Ethereum, BNB Chain, Base, Arbitrum, Robinhood Chain; Zähler 122), Reality
      `0x3e3d9bab75179713792be8a39c3ec28d135a4130` (Arbitrum, 756), Dinaris zwei Verträge oben (433). **Ondo auf Robinhood Chain** `0x834932218bc3ccc9fca0c774635f8d093875b3e7` (Zähler 18; alle 11 bekannten sind ihre Kinder). xStocks: `scripts/xstocks.ts`. Coinbase: `src/coinbase-tokens.ts`.
@@ -145,6 +145,9 @@ Die größten Herausgeber nach Marktwert Ende Dezember 2026: bStocks 1,21 Mrd. $
 
 ## Braucht noch einen Beweis
 
+**Entschieden am 31.12.2026: Metalle, Rohstoffe und Krypto-Körbe dieser Liste bleiben draußen.** Nur drei Metalle haben einen Pool im Verzeichnis: AYNI/USDT (98 Tsd. $; der Coin einer Goldmine in Peru, kein Gold), XAUt/XAUE (41 Tsd. $, kein Handel; „XAU Reward Token“, ein Topf über Tether Gold) und USDC/PASS (25 Tsd. $; „Passive Silver“, 5.000 Stück einer Wallet, niemand bürgt), dazu USDT/CXGT („CoinX Gold Token“, 1 Mrd. Stück, niemand bürgt).
+Die übrigen Metalle und alle Körbe haben gar keinen, der etwas taugt. Bekommt einer später einen Pool mit Geld und Handel, steht der als „unbekannter Token“ in der Liste. MPS sind echte Anteile von Mt Pelerin (CoinGecko nennt den Vertrag), aber keine Aktie einer Börse: Er zählt als Coin.
+
 - **Metalle und Rohstoffe:** AGL Apex Gold Ledger `0x63401cdd577478f9389a1683e866a937f072d1c2` (158 Tsd. $, 950 Mio. Stück), AYNI Gold `0x9d70bae2944ffa477f37bae227fd981e6eb31982`, XAUE `0xd5d6840ed95f58faf537865dca15d5f99195f87a`, PASG `0x083a96c390c942def68b6343d1c651eeae604b50`, PASS `0xfe75b71b348165f60b5be7f356b42da9b333b2b7` (alle Ethereum);
   PAXG Arbitrum `0xfeb4dfc8c4cf7ed305bb08065d08ec6ee6728429`; GOLD Base `0xf991c4de9e88a05a3c46f0faeda6540d17081de6`, XAUG Base `0x08c5dd8b64ec620aa31914bba13984b57e40c30b`; CXGT BNB Chain `0x9ea46e6cef7595e72e9bb30b4b3287c9fb85b889`; dazu GGBR und xU3O8.
 - **Krypto-Körbe:** icETH `0x7c07f7abe10ce8e33dc6c5ad68fe033085256a84`, BED `0x4e3b170dcbe704b248df5f56d488114ace01b1c5`, DATA `0x33d63ba1e57e54779f7ddaeaa7109349344cf5f1`, BTC2X `0xd2ac55ca3bbd2dd1e9936ec640dcb4b745fde759`, JPG `0x02e7ac540409d32c90bfb51114003a9e1ff0249c`, GMI `0xaad4187a81689af72d91966c8119756e425cd7cf` (Ethereum),
@@ -187,9 +190,9 @@ In die Listen der App kommen sie mit dem nächsten Lauf der Listen-Skripte (`not
 
 ## Nächste Schritte
 
-1. Unit-Tests für `scripts/neue-token.ts`: die meisten gibt es (`test/neue-token.test.ts`, `test/herausgeber.test.ts`, Gegenproben in `neue-token.json`), es fehlen Fälle für OpenStocks, Dinaris verpackte `.dw`, die Art „vor dem Börsengang“.
+1. Unit-Tests für `scripts/neue-token.ts`: erledigt (`test/neue-token.test.ts`, `test/herausgeber.test.ts`, Gegenproben in `neue-token.json`), auch OpenStocks, Dinaris verpackte `.dw` und die Art „vor dem Börsengang“.
 2. FQI und FMUSK in den Fonds-Katalog (siehe oben); die bewiesenen Token der Tabelle und die auf Solana in die festen Listen der App.
-3. Metalle, Rohstoffe und Krypto-Körbe aus „Braucht noch einen Beweis“ nachweisen (Controller von Set Protocol, `isSet`) oder weglassen.
+3. Metalle, Rohstoffe und Krypto-Körbe aus „Braucht noch einen Beweis“: weggelassen, Gründe dort.
 4. Ondo, EQX und Dinari auf HyperEVM: GoPlus kennt die Chain nicht, dort bleibt CoinGecko der Zeuge.
 
 ## Werkzeuge in diesem Ordner

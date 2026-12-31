@@ -411,11 +411,15 @@ Aufruf, erst ohne `--schreiben`: `NODE_USE_ENV_PROXY=1 npx tsx scripts/offene-li
 **Ausgeraubte Brücken:** DefiLlama führt die Fassungen von Multichain (`hackedBridges.ts`, `bridgeData.ts`, 41 Verträge); sie gelten nie als Dollar. Von den 218 ist keine dabei.
 **Vorher und nachher verglichen:** keine Zeile der Token-Liste verloren, 53 dazu, 11 anders eingestuft, 0 doppelt. Aus den Währungen fielen CNH₮ (heißt nur so) und IBEUR (verzinst), dazu kam KRW1 auf Polygon.
 
-### Offen 2: Geld, das nur auf einer Seite liegt
+### Geld, das nur auf einer Seite liegt (erledigt am 31.12.2026)
 
-Nach Geld sortiert stehen drei Pools oben, in denen es das nicht gibt: USAD/USDT auf Base `0x9a993fc0eec60faaa0c391ff11b840ce16685150` (51,0 Mio. $, drin 51 Mio. USAD gegen 320 USDT), USDT/USDX auf BNB Chain `0xe3c0ab725a2c193f70b9b5a12742c7f7b80ac69c` (49,3 Mio. $; 50 Mio. USDX gegen 0,084 USDT) und USDX/USDC `0x7fe072e58bbb2f237461883cf8e98a8351785613` (22,1 Mio. $; 30 Mio. USDX gegen 0,92 USDC).
-`MOST_OF_KNOWN` greift nicht, weil die App beide Token kennt. **Idee:** Von einem Token zählt in einem Pool höchstens das 10- bis 20-Fache dessen, was in allen seinen Pools zusammen an echtem Geld dahintersteht (Summe von `provenUsd`); ausgenommen Hauptmünzen, belegte Dollar, Währungen und Fonds. Einzubauen bei `marketOf`/`withHeld` im Programm.
-**Zuerst an den echten Pools ausprobieren** und zählen, wie viele es trifft: WHITE/WETH auf Ethereum (8.402 WETH) und USDM/USDT `0x4a25dbdf9629b1782c3e2c7de3bdce41f1c7f801` (11,6 Mio. USDT) enthalten wirklich so viel, ebenso USDT/UUSD.
+Nach Geld sortiert standen drei Pools oben, in denen es das nicht gibt: USAD/USDT auf Base `0x9a993fc0eec60faaa0c391ff11b840ce16685150` (51,0 Mio. $, drin 51 Mio. USAD gegen 320 USDT), USDT/USDX auf BNB Chain `0xe3c0ab725a2c193f70b9b5a12742c7f7b80ac69c` (49,3 Mio. $; 50 Mio. USDX gegen 0,084 USDT) und USDX/USDC `0x7fe072e58bbb2f237461883cf8e98a8351785613` (22,1 Mio. $; 30 Mio. USDX gegen 0,92 USDC).
+`MOST_OF_KNOWN` griff nicht, weil die App beide Token kannte. **Regel jetzt:** Was ein Pool an einem Coin hält, der sich nur Dollar nennt (`isDoubtfulDollar`: hat ihn verloren oder keinen Beleg), ist kein bekanntes Geld (`isMoney`, `src/fund-tokens.ts`). Sie gilt überall, wo „bekannt“ gezählt wird: DexScreeners Zahlen (`screenedPool`, `withHeld`), Fabriken (`PoolPurse`, `readGeckoPools`), KyberSwaps Einträge (`outOfThinAir`), das Verzeichnis (`demandsOf`, `countedNumbers`, `knownWorth`).
+Als Token bleibt er bekannt (`trustedToken`): Sein Name ist kein Nachahmer, und seinen Kurs sagt der Markt (`marketOf`), sonst hätte er gar keinen mehr. Verlangt wird von so einem Pool, was ein gelisteter Coin auch bringen muss: 1.000 $ auf der bekannten Seite. Die Zahlen des letzten Verzeichnisses gelten für ihn nicht weiter, wenn einmal niemand antwortet (`lastNumbers`).
+
+**Zuerst war eine Grenze für alle gedacht** (von einem Token zählt höchstens das 10- bis 20-Fache dessen, was in allen seinen Pools dagegensteht). An den 8.477 Pools ausprobiert, hätte sie echte Coins klein gerechnet: NEXO, FET, WLFI, rsETH, ZIG, SOL auf Unichain liegen wirklich einseitig in ihren Pools. Deshalb nur die Coins, die nachweislich keine Dollar sind.
+**Gemessen am fünften Lauf:** 45 Pools mit so einem Coin. Hohl sind 6 (66,6 Mio. $: USAD/USDT, USDX/WBNB, USDC/BtcUSD, dreimal msUSD/USDC), 23 nennt DexScreener nicht oder nicht mit beiden Seiten (79,9 Mio. $, darin USDT/USDX und USDX/USDC), 16 bleiben zu Recht (1,76 Mio. $): msUSD/USDC auf Base mit 259.000 USDC, vier Pools mit USDR gegen je rund 95.000 $ echtes Geld. WHITE/WETH, USDM/USDT und USDT/UUSD stehen unverändert.
+**In der App** stehen solche Pools nur noch, wenn auf der anderen Seite Geld liegt. Karte, Formular zum Anlegen und Tausch sagen dann, dass der Coin kein Dollar ist (`falseDollars`, `falseDollarText` in `hook-fee-ui.ts`).
 
 ### USDX kostete in der App 1 $ (erledigt am 31.12.2026)
 
@@ -426,4 +430,4 @@ Auf Arc ist die Münze der Chain ein Dollar und kein WETH: V4-Pools mit ihr zäh
 ### Noch nicht ausgewertet
 
 Von den 111 „verlassen und weit daneben“ sind die ersten 15 angesehen (alle zu Recht draußen). Es fehlen eine Stichprobe aus `blanks` und die Läufe von `kurs-gegen-markt.ts`, `ohne-verzeichnis.ts` und `fremde-dexe.ts` auf dieses Ergebnis. Nach Handel und nach APR sortiert steht oben nichts Auffälliges.
-Für `listOf` und `symbolAt` gibt es Tests, aber noch keine Liste mit Gegenproben.
+

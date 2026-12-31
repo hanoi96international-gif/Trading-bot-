@@ -1,17 +1,5 @@
 [
- [
-  "Finder: Dollar nach dem Namen",
-  "(asset === 'USD' && listedDollar(chainId, address) !== false) ? asset : 'other';",
-  "asset === 'USD' ? asset : 'other';"
- ],
- [
-  "Finder: ohne Liste kein Dollar",
-  "listedDollar(chainId, address) !== false)",
-  "listedDollar(chainId, address) === true)"
- ],
- [
-  "Finder: nur wo keine Liste spricht",
-  "listedDollar(chainId, address) !== false)",
-  "listedDollar(chainId, address) === undefined)"
- ]
+ ["Finder: Dollar nach dem Namen", "(asset === 'USD' && listedDollar(chainId, address) === undefined) ? asset : 'other';", "asset === 'USD' ? asset : 'other';"],
+ ["Finder: ohne Liste kein Dollar", "|| (asset === 'USD' && listedDollar(chainId, address) === undefined) ?", "?"],
+ ["Finder: ein Dollar der Liste ist keiner", "if (listed?.kind === 'stable') return 'USD';", ""]
 ]

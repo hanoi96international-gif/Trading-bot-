@@ -174,9 +174,9 @@ export function knownStables(chainId: string): string[] {
  */
 export function listedDollar(chainId: string | undefined, address: string | undefined): boolean | undefined {
   if (!chainId || !address || !/^0x[0-9a-fA-F]{40}$/.test(address) || !listedTokens(chainId).length) return undefined;
+  // (the ones the app is built with stand in them, too: test/currencies.test.ts)
   const listed = listedToken(chainId, address);
-  if (listed) return listed.kind === 'stable' && !listed.currency;
-  return (KNOWN[chainId]?.stables ?? []).some((stable) => stable.toLowerCase() === address.toLowerCase());
+  return listed?.kind === 'stable' && !listed.currency;
 }
 
 /** Wrapped gas coin, dollar stablecoins and common tokens the app knows on a chain (the wallet's balance list). */

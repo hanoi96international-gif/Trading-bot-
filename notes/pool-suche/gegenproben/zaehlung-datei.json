@@ -1,27 +1,7 @@
 [
- [
-  "Zaehlung nicht geschrieben",
-  "...(counts?.length ? { counts } : {}) };",
-  "};"
- ],
- [
-  "Zaehlung nicht gelesen",
-  "    ...(Array.isArray(packed.counts) ? { counts: readCounts(packed.counts) } : {}),\n",
-  ""
- ],
- [
-  "Kaputte Zeile angenommen",
-  "if (typeof chainId !== 'string' || !count(listed) || !Array.isArray(out)) return [];",
-  "if (typeof chainId !== 'string' || !Array.isArray(out)) return [];"
- ],
- [
-  "Kaputter Grund angenommen",
-  "text(entry[0], 40) && count(entry[1])",
-  "count(entry[1])"
- ],
- [
-  "Alte Datei bekommt eine leere Zaehlung",
-  "...(Array.isArray(packed.counts) ? { counts: readCounts(packed.counts) } : {}),",
-  "counts: Array.isArray(packed.counts) ? readCounts(packed.counts) : [],"
- ]
+ ["Zaehlung nicht geschrieben", "...(counts?.length ? { counts } : {}), ...(directory.blanks", "...(directory.blanks"],
+ ["Zaehlung nicht gelesen", "    ...(Array.isArray(packed.counts) ? { counts: readCounts(packed.counts) } : {}),\n", ""],
+ ["Kaputte Zeile angenommen", "if (typeof chainId !== 'string' || !count(listed) || !Array.isArray(out)) return [];", "if (typeof chainId !== 'string' || !Array.isArray(out)) return [];"],
+ ["Kaputter Grund angenommen", "text(entry[0], 40) && count(entry[1])", "count(entry[1])"],
+ ["Alte Datei bekommt eine leere Zaehlung", "...(Array.isArray(packed.counts) ? { counts: readCounts(packed.counts) } : {}),", "counts: Array.isArray(packed.counts) ? readCounts(packed.counts) : [],"]
 ]

@@ -1,42 +1,10 @@
 [
- [
-  "Nie",
-  "    return pool.solana !== undefined && !pool.address && this.freshOnSolana();",
-  "    return false;"
- ],
- [
-  "Meteora nicht",
-  "    return pool.solana !== undefined && !pool.address",
-  "    return pool.solana !== undefined && pool.solana !== 'meteora' && !pool.address"
- ],
- [
-  "Raydium nicht",
-  "    return pool.solana !== undefined && !pool.address",
-  "    return pool.solana !== undefined && pool.solana !== 'raydium' && !pool.address"
- ],
- [
-  "Orca nicht",
-  "    return pool.solana !== undefined && !pool.address",
-  "    return pool.solana !== undefined && pool.solana !== 'orca' && !pool.address"
- ],
- [
-  "Auch mit Adresse",
-  "!pool.address && this.freshOnSolana()",
-  "this.freshOnSolana()"
- ],
- [
-  "Auch nach einem alten Verzeichnis",
-  "!pool.address && this.freshOnSolana();",
-  "!pool.address && this.onSolana.size > 0;"
- ],
- [
-  "Auch nach einem Verzeichnis ohne Solana",
-  "!pool.address && this.freshOnSolana();",
-  "!pool.address && this.fresh();"
- ],
- [
-  "Auch auf den EVM-Chains",
-  "    return pool.solana !== undefined && !pool.address",
-  "    return !pool.address"
- ]
+ ["Nie", "if (pool.solana) return !pool.address && this.freshOnSolana();", "if (pool.solana) return false;"],
+ ["Meteora nicht", "if (pool.solana) return !pool.address && this.freshOnSolana();", "if (pool.solana) return pool.solana !== 'meteora' && !pool.address && this.freshOnSolana();"],
+ ["Raydium nicht", "if (pool.solana) return !pool.address && this.freshOnSolana();", "if (pool.solana) return pool.solana !== 'raydium' && !pool.address && this.freshOnSolana();"],
+ ["Orca nicht", "if (pool.solana) return !pool.address && this.freshOnSolana();", "if (pool.solana) return pool.solana !== 'orca' && !pool.address && this.freshOnSolana();"],
+ ["Auch mit Adresse", "!pool.address && this.freshOnSolana()", "this.freshOnSolana()"],
+ ["Auch nach einem alten Verzeichnis", "!pool.address && this.freshOnSolana();", "!pool.address && this.onSolana.size > 0;"],
+ ["Auch nach einem Verzeichnis ohne Solana", "!pool.address && this.freshOnSolana();", "!pool.address && this.fresh();"],
+ ["Auch auf den EVM-Chains", "if (pool.solana) return !pool.address && this.freshOnSolana();", "if (!pool.address) return this.freshOnSolana();"]
 ]

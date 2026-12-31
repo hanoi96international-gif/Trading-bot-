@@ -60,7 +60,7 @@ test('a token that only bears the name is never even asked about', async () => {
 test('the issuer\'s own register comes before anybody else', async () => {
   const token: NamedToken = { address: at('0d'), name: 'GameStop (Ondo Tokenized)', symbol: 'GMEon' };
   const other: NamedToken = { ...token, address: at('0e') };
-  const node = issuerChain({ '0x2c158bc456e027b2affccadf1bdbd9f5fc4c5c8c': { yes: { '0x5c0478d1': [token.address] } }, '0x60b5e7eecb2aee0382db86491b8cffa39347c747': { yes: { '0x25f28f16': [], '0x858ef0a6': [] } } });
+  const node = issuerChain({ '0x2c158bc456e027b2affccadf1bdbd9f5fc4c5c8c': { yes: { '0x5c0478d1': [token.address] } }, '0x60b5e7eecb2aee0382db86491b8cffa39347c747': { yes: { '0x25f28f16': [] } } });
   assert.deepEqual(await ask(node, [token, other], {}, '1'), { proven: [{ ...token, issuer: 'ondo', by: 'Register' }], open: [], mute: 0 });
 });
 
