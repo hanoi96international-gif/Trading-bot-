@@ -261,6 +261,8 @@ test('lookup: without the directory the app asks the factories itself, with it t
 const ID = `0x${'ab'.repeat(32)}`;
 const VIEW = `0x${'7'.repeat(40)}`;
 const NATIVE = `0x${'0'.repeat(40)}`;
+/** USDC on Ethereum. */
+const DOLLAR = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48';
 const view = new Interface(['function getSlot0(bytes32) view returns (uint160, int24, uint24, uint24)', 'function getLiquidity(bytes32) view returns (uint128)', 'function getTickBitmap(bytes32, int16) view returns (uint256)', 'function getTickLiquidity(bytes32, int24) view returns (uint128, int128)']);
 // ETH/USDC around 3,000 $: one narrow, one wide, one over (nearly) every price
 const [spacing, tick] = [10, -196_257];
@@ -277,7 +279,7 @@ function v4Chain(read = { calls: 0, silent: false }) {
         read.calls++;
         if (read.silent) throw makeError('timeout', 'TIMEOUT', { operation: 'x', reason: 'x' } as never);
         const named = calls.parseTransaction({ data });
-        if (named) return named.name === 'decimals' ? coder.encode(['uint8'], [to.toLowerCase() === USDC ? 6 : 18]) : coder.encode(['string'], ['USDC']);
+        if (named) return named.name === 'decimals' ? coder.encode(['uint8'], [[USDC, DOLLAR].includes(to.toLowerCase()) ? 6 : 18]) : coder.encode(['string'], ['USDC']);
         const { name, args } = view.parseTransaction({ data })!;
         assert.equal(args[0], ID);
         if (name === 'getSlot0') return coder.encode(['uint160', 'int24', 'uint24', 'uint24'], [BigInt(Math.floor(root * 2 ** 80)) * 2n ** 16n, tick, 0, 500]);
@@ -347,7 +349,6 @@ test('Uniswap V4: a pool no source knows is counted by its ticks, also without i
 
 test("lookup: what lies in a pool of Uniswap V4 its ticks say, not GeckoTerminal, whose word counts only where nobody can count it", async () => {
   const WETH = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
-  const DOLLAR = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48';
   const found = async (positions: readonly (readonly [number, number, bigint])[], { silent = false, key = true, gecko = true } = {}) => {
     const list = new Map<string, FinderPool>();
     const read = { calls: 0, silent };
