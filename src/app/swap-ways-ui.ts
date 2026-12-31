@@ -151,7 +151,10 @@ export class SwapChoice {
 
   /** The swap to send; undefined after saying what is missing. */
   taken(): SwapPlan | undefined {
-    if (this.waiting) return undefined;
+    if (this.waiting) {
+      this.say('Einen Moment, die App rechnet noch.');
+      return undefined;
+    }
     const plan = this.shown;
     if (!plan) return undefined;
     if (plan.mustChoose) {

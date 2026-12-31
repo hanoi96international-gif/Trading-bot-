@@ -164,7 +164,9 @@ test('the sheet: what is taken is what stands there; between a tap and its numbe
   assert.equal(world.choice.taken(), first);
   world.element.all('input')[1]!.fire('change');
   assert.equal(world.waiting[0]!.what, 'choose b');
+  assert.equal(world.message(), '');
   assert.equal(world.choice.taken(), undefined);
+  assert.equal(world.message(), 'Einen Moment, die App rechnet noch.', 'ein Tipp bleibt nie ohne Antwort');
   // another tap before the answer: the older answer comes last and changes nothing
   world.element.all('input')[0]!.fire('change');
   const [toB, toA] = [two('b', 'über b'), two('a', 'wieder a')];
@@ -172,6 +174,7 @@ test('the sheet: what is taken is what stands there; between a tap and its numbe
   await world.settle();
   world.waiting[0]!.answer(toB);
   await world.settle();
+  assert.equal(world.message(), '', 'mit den Zahlen ist der Hinweis weg');
   assert.equal(world.choice.taken(), toA);
   assert.equal(world.element.all('.big')[0]!.textContent, 'wieder a');
   // a way that is gone meanwhile: what was chosen stays, with the reason
