@@ -18,7 +18,7 @@ import { type DexId, keyedByTickSpacing, onePoolPerPair } from '../src/dexes.ts'
 import { readRates } from '../src/exchange-rates.ts';
 import { fundAddresses, trustedToken } from '../src/fund-tokens.ts';
 import { type LearnedToken, learnTokens, learnedTokens } from '../src/learned-tokens.ts';
-import { DIRECTORY_OLD_MS, type DirectoryPool, type Omission, type OtherPool, type PoolDirectory, type SolanaDirectoryPool, entryKey, packDirectory, readDirectory } from '../src/pool-directory.ts';
+import { type DirectoryPool, type Omission, type OtherPool, type PoolDirectory, type SolanaDirectoryPool, entryKey, packDirectory, readDirectory } from '../src/pool-directory.ts';
 import { GECKO_POOLS, PoolPurse, factoryPools, geckoDexPath, geckoPoolsPath, everyToken, readGeckoPools, v4Numbers } from '../src/pool-factories.ts';
 import { DEXSCREENER_API, DEXSCREENER_CHAINS, GECKO_API, hasTwins } from '../src/pool-sources.ts';
 import { KNOWN_POOL_USD, LEAST_POOL_USD, type PoolNumbers, listedPool, pricedAs, screenedPool, withHeld } from '../src/pool-numbers.ts';
@@ -37,7 +37,7 @@ import { type PastNode, keyFromPast, pastNodesOf } from './pool-keys.ts';
 import { AGAINST_FUND, TURNS, Tally, amountsIn, countedNumbers, demandsOf, isBlank, isForsaken, isIdle, isTurnOf, largeEnough, marketOf, parOf, rateIn, unfitBecause } from './pool-scan/auswahl.ts';
 import { type Coin, type ScannedPool, coinsOn, depthsV4, knownWorth, marketPrices, scanPools, slotsOn } from './pool-scan/lesen.ts';
 import { type Reach, logNodeOf, poolsFromLogs } from './pool-logs.ts';
-import { type KeptAccount, solanaDirectory } from './solana-verzeichnis.ts';
+import { type KeptAccount, SOLANA_DEXES, type SolanaReadAt, solanaDirectory, stayingOf } from './solana-verzeichnis.ts';
 
 const [out = 'dist/pool-daten', last] = process.argv.slice(2);
 mkdirSync(out, { recursive: true });
@@ -59,9 +59,9 @@ interface State {
   located: Record<string, string>;
   /** The volume of up to 7 days before, one a day: [time, dollars]. */
   days: Record<string, [number, number][]>;
-  /** The funds' pools on Solana without numbers (for apps up to 2.3.2), when that chain was read last, and what was read of accounts there. */
+  /** The funds' pools on Solana without numbers (for apps up to 2.3.2), when the list of each DEX there came last, and what was read of accounts there. */
   solana?: RwaSolanaPool[];
-  solanaAt?: number;
+  solanaRead?: SolanaReadAt;
   accounts?: Record<string, KeptAccount>;
   /** The blocks of each chain that were searched for new pools (pool-logs.ts). */
   reach?: Record<string, Reach>;
@@ -82,7 +82,7 @@ const read = <T>(file: string): T | undefined => {
   }
 };
 const before = read<State>('zustand.json');
-const state: State = { at: started, checked: lastVerdicts(before?.checked ?? {}, before?.dexes ?? {}), dexes: Object.fromEntries(CHAINS.map(({ id }) => [id, dexesOn(id)])), located: Object.fromEntries(Object.entries(before?.located ?? {}).filter(([, address]) => address)), days: before?.days ?? {}, solana: before?.solana, solanaAt: before?.solanaAt, accounts: before?.accounts ?? {}, reach: before?.reach ?? {}, logged: before?.logged ?? {}, tokens: before?.tokens ?? [], makers: before?.makers ?? {}, turn: ((before?.turn ?? -1) + 1) % TURNS };
+const state: State = { at: started, checked: lastVerdicts(before?.checked ?? {}, before?.dexes ?? {}), dexes: Object.fromEntries(CHAINS.map(({ id }) => [id, dexesOn(id)])), located: Object.fromEntries(Object.entries(before?.located ?? {}).filter(([, address]) => address)), days: before?.days ?? {}, solana: before?.solana, solanaRead: before?.solanaRead ?? {}, accounts: before?.accounts ?? {}, reach: before?.reach ?? {}, logged: before?.logged ?? {}, tokens: before?.tokens ?? [], makers: before?.makers ?? {}, turn: ((before?.turn ?? -1) + 1) % TURNS };
 let earlier: PoolDirectory | undefined;
 try {
   earlier = readDirectory(read('pools.json'));
@@ -908,29 +908,27 @@ for (const [key, entry] of large) {
   pools.push({ ...listed, ...weekOf(key, numbers!.volumeUsd1d) });
 }
 
-// Solana
-let onSolana: SolanaDirectoryPool[] = [];
+// Solana: a DEX whose list did not come keeps its pools of the last run for a day
 const solana = await solanaRead;
+const stay = stayingOf(earlier, solana?.silent ?? SOLANA_DEXES, state.solanaRead!, started);
+const onSolana: SolanaDirectoryPool[] = [...(solana?.pools ?? []).map((pool) => (pool.weekUsd !== undefined ? pool : { ...pool, ...weekOf(`${RWA_SOLANA}:${pool.address}`, pool.volumeUsd1d) })), ...stay.pools];
+others.push(...(solana?.others ?? []), ...stay.others);
+for (const _ of onSolana) tally.listed(RWA_SOLANA);
 if (solana) {
-  onSolana = solana.pools.map((pool) => (pool.weekUsd !== undefined ? pool : { ...pool, ...weekOf(`${RWA_SOLANA}:${pool.address}`, pool.volumeUsd1d) }));
-  others.push(...solana.others);
-  state.solana = solana.pools.filter(({ address }) => solana.funds.has(address)).map(({ address, dex, fee, binStep, tokens, transferBps }) => ({ address, dex, fee, ...(binStep !== undefined ? { binStep } : {}), tokens, ...(transferBps ? { transferBps } : {}) }));
-  state.solanaAt = started;
-  for (const _ of onSolana) tally.listed(RWA_SOLANA);
+  state.solana = [
+    ...solana.pools.filter(({ address }) => solana.funds.has(address)).map(({ address, dex, fee, binStep, tokens, transferBps }) => ({ address, dex, fee, ...(binStep !== undefined ? { binStep } : {}), tokens, ...(transferBps ? { transferBps } : {}) })),
+    ...(state.solana ?? []).filter(({ dex }) => solana.silent.includes(dex)),
+  ];
+  for (const dex of SOLANA_DEXES) if (!solana.silent.includes(dex)) state.solanaRead![dex] = started;
   for (const { address, reason, tvlUsd } of solana.out) {
     tally.out(RWA_SOLANA, reason, tvlUsd);
     unfit.set(`${RWA_SOLANA}:${address}`, reason);
   }
-  say(`Solana: ${onSolana.length} Pools, ${solana.funds.size} davon mit einem Fonds, einer Aktie, einem Metall oder einer Währung`);
-} else if (earlier && started - (state.solanaAt ?? 0) < DIRECTORY_OLD_MS) {
-  onSolana = earlier.onSolana;
-  others.push(...earlier.others.filter(({ chainId }) => chainId === RWA_SOLANA));
-  for (const _ of onSolana) tally.listed(RWA_SOLANA);
-  say(`Solana: ${onSolana.length} Pools vom letzten Mal`);
 }
+say(`Solana: ${onSolana.length} Pools${solana ? `, ${solana.funds.size} davon mit einem Fonds, einer Aktie, einem Metall oder einer Währung` : ''}${stay.pools.length ? `; ${stay.pools.length} vom letzten Mal` : ''}`);
 {
   const there = new Set([...found.keys(), ...onSolana.map(({ address }) => `${RWA_SOLANA}:${address}`)]);
-  for (const key of Object.keys(state.days)) if (!there.has(key) && !(key.startsWith(`${RWA_SOLANA}:`) && !solana)) delete state.days[key];
+  for (const key of Object.keys(state.days)) if (!there.has(key) && !(key.startsWith(`${RWA_SOLANA}:`) && (!solana || solana.silent.length))) delete state.days[key];
 }
 
 if (earlier && pools.length < earlier.pools.length * 0.6) throw new Error(`Nur ${pools.length} Pools statt ${earlier.pools.length}: Das alte Verzeichnis bleibt.`);

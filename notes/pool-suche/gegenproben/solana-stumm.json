@@ -1,0 +1,37 @@
+[
+ [
+  "Eine stumme Börse nimmt die beiden anderen mit",
+  "      return [];\n    });\n  const [checked",
+  "      throw error;\n    });\n  const [checked"
+ ],
+ [
+  "Die stumme Börse wird nicht genannt",
+  "      mute.push(dex);\n",
+  ""
+ ],
+ [
+  "Pools der stummen Börse gelten als nicht verwaltbar",
+  " || mute.some((dex) => dex === pair.dex)",
+  ""
+ ],
+ [
+  "Schweigen alle drei, gilt Solana als leer",
+  "  if (mute.length === SOLANA_DEXES.length) throw new Error('keine der drei Börsen antwortet');\n",
+  ""
+ ],
+ [
+  "Alte Pools bleiben für immer",
+  "silent.filter((dex) => now - (readAt[dex] ?? 0) < DIRECTORY_OLD_MS)",
+  "silent.filter(() => true)"
+ ],
+ [
+  "Alle alten Pools bleiben, auch die der Börsen, die geantwortet haben",
+  ".filter(({ dex }) => young.includes(dex)),\n    others",
+  ".filter(() => young.length > 0),\n    others"
+ ],
+ [
+  "Was die App nicht verwalten kann, bleibt von allen",
+  "return dex ? young.includes(dex) : silent.length === SOLANA_DEXES.length && young.length > 0;",
+  "return true;"
+ ]
+]

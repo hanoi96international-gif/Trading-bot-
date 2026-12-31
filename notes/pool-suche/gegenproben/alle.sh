@@ -22,6 +22,7 @@ run src/app/pool-lookup.ts pool-factories.test.ts,pool-lookup.test.ts geld-suche
 run scripts/pool-scan/auswahl.ts pool-auswahl.test.ts markt-regel.json
 run scripts/pool-scan/lesen.ts pool-auswahl.test.ts,screener.test.ts verlassen-lesen.json
 run scripts/solana-verzeichnis.ts solana-verzeichnis.test.ts verlassen-solana.json
+run scripts/solana-verzeichnis.ts solana-verzeichnis.test.ts solana-stumm.json
 run src/app/solana-positions.ts solana-positions.test.ts kurs-solana.json
 run src/app/solana-wallet.ts solana-tokens.test.ts,solana-wallet.test.ts kurs-solana-wallet.json
 run src/app/bridge.ts currency.test.ts geld-bruecke.json

@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { type KeptAccount, type SolanaToken, judgeSolana, meteoraPools, orcaPools, raydiumPools, screenedPairs, solanaDirectory } from '../scripts/solana-verzeichnis.ts';
+import { type KeptAccount, SOLANA_DEXES, type SolanaToken, judgeSolana, meteoraPools, orcaPools, raydiumPools, screenedPairs, solanaDirectory, stayingOf } from '../scripts/solana-verzeichnis.ts';
 import { plainName } from '../scripts/pool-scan/auswahl.ts';
 import type { SolanaPoolOffer } from '../src/app/solana-positions.ts';
+import type { OtherPool, PoolDirectory, SolanaDirectoryPool } from '../src/pool-directory.ts';
 import { TOKEN_PROGRAM } from '../src/solana/programs.ts';
 import { RAYDIUM_CLMM_PROGRAM } from '../src/solana/raydium-clmm.ts';
 import { rwaTokenOnSolana } from '../src/rwa.ts';
@@ -318,14 +319,43 @@ test('Solana: Jupiter is asked for the unknown tokens of the pools worth it only
   assert.deepEqual(read.pools.map(({ address, tvlUsd, symbols }) => [address, tvlUsd, symbols[1]]), [[OTHER, 10_500, 'IDLE']]);
 });
 
-test('Solana: a service that is silent leaves the last directory in place', async () => {
+test('Solana: a DEX that is silent takes the two others not with it; where nothing can be said the reading fails', async () => {
+  const amm = { pairAddress: NOBODY, dexId: 'raydium', labels: ['CPMM'], baseToken: { address: SPYX, symbol: 'SPYx' }, quoteToken: { address: USDC, symbol: 'USDC' }, liquidity: { usd: 8_000, base: 3, quote: 2_900 }, volume: { h24: 40 } };
+  const kept = () => ({ [SPYX]: { at: NOW } });
+  const here = { orca: [orcaRow(POOL, 3_000)], raydium: [raydiumRow(OTHER, 9_000)], pairs: { [SPYX]: [amm] } };
+  const all = await world(here).ask(kept());
+  assert.deepEqual([all.pools.map(({ address }) => address), all.others.map(({ venue }) => venue), all.silent], [[POOL, OTHER], ['Raydium CPMM'], []]);
+  const withoutMeteora = await world({ ...here, meteora: [] }).ask(kept());
+  assert.deepEqual([withoutMeteora.pools.map(({ address }) => address), withoutMeteora.silent], [[POOL, OTHER], ['meteora']]);
+  // (whether the app can manage a pool of Raydium says Raydium's list alone: nothing is said of them then)
+  const withoutRaydium = await world({ ...here, raydium: [] }).ask(kept());
+  assert.deepEqual([withoutRaydium.pools.map(({ address }) => address), withoutRaydium.others, withoutRaydium.silent], [[POOL], [], ['raydium']]);
+  assert.deepEqual((await world({ ...here, orca: [] }).ask(kept())).silent, ['orca']);
+  await assert.rejects(world({ orca: [], raydium: [], meteora: [] }).ask({}), /keine der drei Börsen antwortet/);
   await assert.rejects(world({ verified: [] }).ask({}), /Jupiter/);
-  await assert.rejects(world({ orca: [] }).ask({}), /Orca/);
-  await assert.rejects(world({ meteora: [] }).ask({}), /Meteora/);
   const { ask } = world();
   const failing = solanaDirectory({ get: async (url) => (url.includes('raydium.io') ? { data: { data: [raydiumRow(OTHER, 400)] } } : { data: [url.includes('meteora.ag') ? meteoraRow(NOBODY, 200) : orcaRow(POOL, 3_000)] }), screener: async () => { throw new Error('HTTP 429'); }, jupiter: async () => [{ id: SOL, isVerified: true }], mints: [SPYX], listed: new Set(), kept: {}, now: NOW, say: () => undefined });
   await assert.rejects(failing, /DexScreener antwortet kaum/);
   assert.equal((await ask({ [SPYX]: { at: NOW } })).pools.length, 1);
+});
+
+test('Solana: the pools of a silent DEX stay those of the last run, for a day', () => {
+  const pool = (address: string, dex: SolanaDirectoryPool['dex']): SolanaDirectoryPool => ({ address, dex, fee: 2_500, tokens: [SOL, USDC], symbols: ['SOL', 'USDC'], tvlUsd: 5_000, volumeUsd1d: 10 });
+  const other = (venue: string, chainId = 'solana'): OtherPool => ({ chainId, address: POOL, venue, tokens: [SOL, USDC], symbols: ['SOL', 'USDC'], tvlUsd: 5_000, volumeUsd1d: 10, reason: 'keine Range' });
+  const last = { at: NOW - DAY / 4, onSolana: [pool(POOL, 'orca'), pool(OTHER, 'raydium'), pool(NOBODY, 'meteora')], others: [other('Raydium CPMM'), other('Meteora DLMM'), other('Pumpswap'), other('Uniswap V2', '1')] } as unknown as PoolDirectory;
+  const readAt = { orca: NOW - DAY / 4, raydium: NOW - DAY / 4, meteora: NOW - DAY / 4 };
+  const kept = (silent: readonly SolanaDirectoryPool['dex'][], more: object = {}) => {
+    const { pools, others } = stayingOf(last, silent, { ...readAt, ...more }, NOW);
+    return [pools.map(({ dex }) => dex), others.map(({ venue }) => venue)];
+  };
+  assert.deepEqual(kept([]), [[], []]);
+  assert.deepEqual(kept(['raydium']), [['raydium'], ['Raydium CPMM']]);
+  assert.deepEqual(kept(['raydium', 'meteora'], { raydium: NOW - DAY }), [['meteora'], ['Meteora DLMM']], 'seit einem Tag stumm');
+  // (nothing was read at all: those of the DEXes the app does not read stay as well)
+  assert.deepEqual(kept(SOLANA_DEXES), [['orca', 'raydium', 'meteora'], ['Raydium CPMM', 'Meteora DLMM', 'Pumpswap']]);
+  assert.deepEqual(kept(SOLANA_DEXES, { orca: 0, raydium: 0, meteora: 0 }), [[], []]);
+  assert.deepEqual(stayingOf(undefined, SOLANA_DEXES, readAt, NOW), { pools: [], others: [] }, 'der erste Lauf');
+  assert.deepEqual(stayingOf(last, ['orca'], {}, NOW).pools, [], 'nie gelesen');
 });
 
 /** The node, with these accounts; answers which it was asked for. */
