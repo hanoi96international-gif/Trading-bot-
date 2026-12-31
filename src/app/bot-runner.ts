@@ -7417,7 +7417,7 @@ export class BotRunner {
       probe: true,
     });
     const usualGas = paidUsd !== undefined ? await this.gasUsd(chainId, SWAP_GAS).catch(() => undefined) : undefined;
-    const gasUsd = plan.quotes.find((quote) => quote.best)?.gasUsd;
+    const gasUsd = plan.quotes.find((quote) => quote.chosen)?.gasUsd;
     return {
       ...(await known(shownAmount(plan.quoteOut, outMeta))),
       ...(gasUsd !== undefined ? { gasUsd } : {}),

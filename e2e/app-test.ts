@@ -52,6 +52,7 @@ import {
   setComputeUnitPrice,
 } from '../src/solana/programs.ts';
 import { SOLANA_RPCS } from '../src/solana/rpc.ts';
+import { V2_PAIRS, emptyChainPost } from './leere-chains.ts';
 import { MULTICALL3_CODE } from '../src/multicall3-code.ts';
 import { AGENT_TYPES, HLP_VAULT, HYPE_SYSTEM_ADDRESS, L1_DOMAIN, SPOT_SEND_FIELDS, USD_CLASS_TRANSFER_FIELDS, actionHash, systemAddress } from '../src/hypercore.ts';
 import { RFQ_PROGRAM } from '../src/solana/rfq.ts';
@@ -520,7 +521,8 @@ function fakeNative({ contractsJson, finderTokensJson }: { contractsJson: string
               })),
             ]
           : []),
-        { ...pool('lend', 'Base', 'aave-v3', 'USDC', 5, 5, 1e9), exposure: 'single' },
+        // (DefiLlama says itself what is a stablecoin; the local USDC is none by its address)
+        { ...pool('lend', 'Base', 'aave-v3', 'USDC', 5, 5, 1e9), exposure: 'single', stablecoin: true },
         // staked SOL (the Solana card's "SOL staken")
         { ...pool('lst-jito', 'Solana', 'jito-liquid-staking', 'JITOSOL', 4.9, 4.97, 566_000_000), exposure: 'single' },
         { ...pool('lst-jup', 'Solana', 'jupiter-staked-sol', 'JUPSOL', 5.2, 5.22, 278_000_000), exposure: 'single' },
@@ -528,6 +530,7 @@ function fakeNative({ contractsJson, finderTokensJson }: { contractsJson: string
         {
           ...pool('vault-usdc', 'Base', 'morpho-blue', 'STEAKUSDC', 7.5, 6.8, 50_000_000),
           exposure: 'single',
+          stablecoin: true,
           underlyingTokens: [local[1]],
           poolMeta: 'Steakhouse USDC',
           apyBase: 7.5,
@@ -1032,6 +1035,9 @@ const nodePost = async (url: string, body: string) => {
   // the backup nodes of Base know another chain than the test's: with its own node disturbed (e2e/suche, `stoerung`) the app
   // read there that the wallet holds nothing
   if (BASE_RPCS.includes(url)) return { status: 0, body: '', error: 'Netzwerkfehler' };
+  // the chains the test does not play: never the real nodes, or what it sees hangs on the network of this machine
+  const empty = emptyChainPost(url, body);
+  if (empty) return empty;
   while (nodesHang) await sleep(100);
   // (what of the gas coin can be spent: the only direct question for a balance, the others go through Multicall3)
   if (gasBalance !== 'now' && body.includes('"eth_getBalance"')) {
@@ -6151,6 +6157,7 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
     await shot('13s-pools-nicht-verwaltbar');
     // a pool nobody listed yet: its address is pasted, DexScreener names it, the chain confirms it
     const [v2] = (JSON.parse(readFileSync(join(ROOT, 'test', 'fixtures', 'dexscreener-lookup.json'), 'utf8')) as { v2Pool: { pairs: { pairAddress: string }[] } }).v2Pool.pairs;
+    V2_PAIRS.set(`4663:${v2!.pairAddress.toLowerCase()}`, { reserve0: weth('6.6516'), reserve1: usdc('4930.3187') });
     await finder.getByLabel('Pools suchen').fill(v2!.pairAddress);
     const line = finder.locator('.pool-lookup');
     await until('V2-Pool erklärt', async () => (await line.count()) === 1 && /V2-Pool: Dort gibt es keine Range/.test(await line.innerText()), 40);
