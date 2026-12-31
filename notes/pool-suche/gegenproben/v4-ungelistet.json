@@ -1,0 +1,27 @@
+[
+ [
+  "Markt: V4 auf Arbitrum bleibt unbekannt",
+  "    if (!V4_UNLISTED.has(chainId)) return this.listedPools(chainId, address);\n",
+  "    if (chainId) return this.listedPools(chainId, address);\n"
+ ],
+ [
+  "Markt: GeckoTerminal auf jeder Chain gefragt",
+  "    if (!V4_UNLISTED.has(chainId)) return this.listedPools(chainId, address);\n",
+  ""
+ ],
+ [
+  "Markt: auf ein langsames GeckoTerminal ganz gewartet",
+  "Promise.race([this.geckoPools(chainId, address), sleep(BESIDE_MS).then(() => [])])",
+  "this.geckoPools(chainId, address)"
+ ],
+ [
+  "Markt: noch keine Antwort heisst keine Pools",
+  "silent: last?.silent ?? true };",
+  "silent: last?.silent ?? false };"
+ ],
+ [
+  "Markt: nach der Antwort weiter stumm",
+  "        entry.silent = false;\n",
+  ""
+ ]
+]

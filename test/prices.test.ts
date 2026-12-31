@@ -414,6 +414,44 @@ test('the pools of a token of X Layer, which DexScreener does not know, from Gec
   assert.equal(market.on('196'), undefined);
 });
 
+test('the pools of a token of Arbitrum: DexScreener lists none of Uniswap V4 there, GeckoTerminal adds them', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const FORA = '0x2f368d553f220e17357fbb20d0ff69bcb26e77db';
+  const { arbitrum } = JSON.parse(readFileSync(new URL('./fixtures/v4-schluessel.json', import.meta.url), 'utf8'));
+  const V3 = `0x${'a3'.repeat(20)}`;
+  const listed = JSON.stringify([{ chainId: 'arbitrum', pairAddress: V3, baseToken: { address: FORA }, quoteToken: { address: '0xaf88d065e77c8cc2239327c5edb3a432268e5831' }, priceUsd: '2.18', liquidity: { usd: 90_000, base: 20_000, quote: 45_000 } }]);
+  const urls: string[] = [];
+  let gecko: Promise<{ status: number; body: string }> = Promise.resolve({ status: 200, body: JSON.stringify(arbitrum) });
+  let time = 1_000_000;
+  const reader = () => new MarketPrices((url) => (urls.push(new URL(url).host), url.includes('geckoterminal') ? gecko : Promise.resolve({ status: 200, body: listed })), () => time);
+  const market = reader();
+  assert.deepEqual((await market.poolsOf('42161', FORA)).map(({ address, liquidityUsd }) => [address.slice(0, 10), Math.round(liquidityUsd)]), [['0x71743469', 580_497], [V3.slice(0, 10), 90_000], ['0xd12c8425', 2], ['0xb08e76e9', 0]]);
+  assert.deepEqual([urls.sort(), market.silentAbout('42161', FORA)], [['api.dexscreener.com', 'api.geckoterminal.com'], false]);
+  // everywhere else DexScreener lists them: nobody else is asked
+  urls.length = 0;
+  await market.poolsOf('8453', FORA);
+  assert.deepEqual(urls, ['api.dexscreener.com']);
+  // it takes its time: nobody waits long for it, and what comes later is there for the next question
+  let answer!: (value: { status: number; body: string }) => void;
+  gecko = new Promise((resolve) => (answer = resolve));
+  const slow = reader();
+  const first = slow.poolsOf('42161', FORA);
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  t.mock.timers.tick(2_500);
+  assert.deepEqual([(await first).map(({ address }) => address), slow.silentAbout('42161', FORA)], [[V3], true]);
+  answer({ status: 200, body: JSON.stringify(arbitrum) });
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  assert.equal(slow.silentAbout('42161', FORA), false);
+  assert.equal((await slow.poolsOf('42161', FORA)).length, 4);
+  // silent, then: that is known of it, too
+  gecko = Promise.resolve({ status: 429, body: '' });
+  const mute = reader();
+  assert.deepEqual([(await mute.poolsOf('42161', FORA)).length, mute.silentAbout('42161', FORA)], [1, true]);
+  time += 31_000;
+  gecko = Promise.resolve({ status: 200, body: JSON.stringify(arbitrum) });
+  assert.deepEqual([(await mute.poolsOf('42161', FORA)).length, mute.silentAbout('42161', FORA)], [4, false]);
+});
+
 test('prices: a share of X Layer over the coin it trades against (xBTC), not over a little pool with a stablecoin', async () => {
   const XL_USDC = getAddress('0xb6ceceab302e2e4948951ee7843fc24e92933061');
   const XBTC = getAddress('0xb7c00000bcdeef966b20b3d884b98e64d2b06b4f');

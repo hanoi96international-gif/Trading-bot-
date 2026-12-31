@@ -1,0 +1,17 @@
+[
+ [
+  "Suche: V4 auf Arbitrum bleibt unbekannt",
+  "!DEXSCREENER_CHAINS[id] || V4_UNLISTED.has(id));",
+  "!DEXSCREENER_CHAINS[id]);"
+ ],
+ [
+  "Suche: die Zahlen von GeckoTerminal verdraengen die von DexScreener",
+  "const pairs = [...unseen.pools, ...screened];",
+  "const pairs = [...screened, ...unseen.pools];"
+ ],
+ [
+  "Suche: nennt die stummen Chains nicht",
+  "mute.length > 3 ? `${mute.length} Chains` : mute.map(chainName).join(' und ')",
+  "mute.map(chainName)[0]"
+ ]
+]

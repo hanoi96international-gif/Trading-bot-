@@ -400,6 +400,307 @@
    }
   ]
  },
+ "arbitrum": {
+  "data": [
+   {
+    "id": "arbitrum_0x71743469b7da4a69271a6705481cde70ddc6f15ca66c836bbbd55cf7b7ea2dec",
+    "type": "pool",
+    "attributes": {
+     "base_token_price_usd": "2.1850829637",
+     "base_token_price_native_currency": "0.00135573760100441",
+     "quote_token_price_usd": "1.00027659397778",
+     "quote_token_price_native_currency": "0.00062062292938506",
+     "base_token_price_quote_token": "2.18447875",
+     "quote_token_price_base_token": "0.45777511",
+     "address": "0x71743469b7da4a69271a6705481cde70ddc6f15ca66c836bbbd55cf7b7ea2dec",
+     "name": "FORA / USDC 0.3%",
+     "pool_created_at": "2026-06-25T03:21:17Z",
+     "token_price_usd": "2.1850829637",
+     "fdv_usd": "2653040.0676078",
+     "market_cap_usd": null,
+     "price_change_percentage": {
+      "m5": "0",
+      "m15": "0",
+      "m30": "0",
+      "h1": "0",
+      "h6": "-1.36",
+      "h24": "-4.57"
+     },
+     "transactions": {
+      "m5": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": 0
+      },
+      "m15": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": 0
+      },
+      "m30": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": 0
+      },
+      "h1": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": 0
+      },
+      "h6": {
+       "buys": 0,
+       "sells": 18,
+       "buyers": 0,
+       "sellers": 17,
+       "unique_traders": 17
+      },
+      "h24": {
+       "buys": 0,
+       "sells": 75,
+       "buyers": 0,
+       "sellers": 63,
+       "unique_traders": 63
+      }
+     },
+     "volume_usd": {
+      "m5": "0.0",
+      "m15": "0.0",
+      "m30": "0.0",
+      "h1": "0.0",
+      "h6": "1990.9636806617",
+      "h24": "6945.2043511809"
+     },
+     "reserve_in_usd": "580496.6507"
+    },
+    "relationships": {
+     "base_token": {
+      "data": {
+       "id": "arbitrum_0x2f368d553f220e17357fbb20d0ff69bcb26e77db",
+       "type": "token"
+      }
+     },
+     "quote_token": {
+      "data": {
+       "id": "arbitrum_0xaf88d065e77c8cc2239327c5edb3a432268e5831",
+       "type": "token"
+      }
+     },
+     "dex": {
+      "data": {
+       "id": "uniswap-v4-arbitrum",
+       "type": "dex"
+      }
+     }
+    }
+   },
+   {
+    "id": "arbitrum_0xd12c84253a303c7d632db8912b17e8bffddf6e5f524fb767767ef143e9b1a1de",
+    "type": "pool",
+    "attributes": {
+     "base_token_price_usd": "4.4543102693",
+     "base_token_price_native_currency": "0.00274061752563111",
+     "quote_token_price_usd": "0.9987476181",
+     "quote_token_price_native_currency": "0.000572600871490613",
+     "base_token_price_quote_token": "4.7862615341",
+     "quote_token_price_base_token": "0.2089313325",
+     "address": "0xd12c84253a303c7d632db8912b17e8bffddf6e5f524fb767767ef143e9b1a1de",
+     "name": "FORA / USDC 1%",
+     "pool_created_at": "2026-07-05T17:24:14Z",
+     "token_price_usd": "4.4543102693",
+     "fdv_usd": "4166910.64778256",
+     "market_cap_usd": null,
+     "price_change_percentage": {
+      "m5": "0",
+      "m15": "0",
+      "m30": "0",
+      "h1": "0",
+      "h6": "0",
+      "h24": "0"
+     },
+     "transactions": {
+      "m5": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": null
+      },
+      "m15": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": null
+      },
+      "m30": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": null
+      },
+      "h1": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": null
+      },
+      "h6": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": null
+      },
+      "h24": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": null
+      }
+     },
+     "volume_usd": {
+      "m5": "0.0",
+      "m15": "0.0",
+      "m30": "0.0",
+      "h1": "0.0",
+      "h6": "0.0",
+      "h24": "0.0"
+     },
+     "reserve_in_usd": "2.4301"
+    },
+    "relationships": {
+     "base_token": {
+      "data": {
+       "id": "arbitrum_0x2f368d553f220e17357fbb20d0ff69bcb26e77db",
+       "type": "token"
+      }
+     },
+     "quote_token": {
+      "data": {
+       "id": "arbitrum_0xaf88d065e77c8cc2239327c5edb3a432268e5831",
+       "type": "token"
+      }
+     },
+     "dex": {
+      "data": {
+       "id": "uniswap-v4-arbitrum",
+       "type": "dex"
+      }
+     }
+    }
+   },
+   {
+    "id": "arbitrum_0xb08e76e9fd4a36deac586e15014b791f1d5cf36a35bce14f7d33fcea8b84fd99",
+    "type": "pool",
+    "attributes": {
+     "base_token_price_usd": "6.310123506",
+     "base_token_price_native_currency": "0.00405462837463726",
+     "quote_token_price_usd": "0.9996562503",
+     "quote_token_price_native_currency": "0.000535325563231713",
+     "base_token_price_quote_token": "7.5741355413",
+     "quote_token_price_base_token": "0.1320282684",
+     "address": "0xb08e76e9fd4a36deac586e15014b791f1d5cf36a35bce14f7d33fcea8b84fd99",
+     "name": "FORA / USDC 0.3%",
+     "pool_created_at": "2026-07-10T07:45:39Z",
+     "token_price_usd": "6.310123506",
+     "fdv_usd": "6015165.19095121",
+     "market_cap_usd": null,
+     "price_change_percentage": {
+      "m5": "0",
+      "m15": "0",
+      "m30": "0",
+      "h1": "0",
+      "h6": "0",
+      "h24": "0"
+     },
+     "transactions": {
+      "m5": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": null
+      },
+      "m15": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": null
+      },
+      "m30": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": null
+      },
+      "h1": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": null
+      },
+      "h6": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": null
+      },
+      "h24": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": null
+      }
+     },
+     "volume_usd": {
+      "m5": "0.0",
+      "m15": "0.0",
+      "m30": "0.0",
+      "h1": "0.0",
+      "h6": "0.0",
+      "h24": "0.0"
+     },
+     "reserve_in_usd": "0.1924"
+    },
+    "relationships": {
+     "base_token": {
+      "data": {
+       "id": "arbitrum_0x2f368d553f220e17357fbb20d0ff69bcb26e77db",
+       "type": "token"
+      }
+     },
+     "quote_token": {
+      "data": {
+       "id": "arbitrum_0xaf88d065e77c8cc2239327c5edb3a432268e5831",
+       "type": "token"
+      }
+     },
+     "dex": {
+      "data": {
+       "id": "uniswap-v4-arbitrum",
+       "type": "dex"
+      }
+     }
+    }
+   }
+  ]
+ },
  "kyber": {
   "code": 0,
   "message": "Succeeded",

@@ -1,13 +1,8 @@
 [
  [
-  "Markt: Schweigen bleibt unbemerkt (GeckoTerminal)",
-  "      entry.silent = !last || last.silent === true;\n",
-  ""
- ],
- [
   "Markt: einmal stumm, beim zweiten Mal vergessen",
-  "entry.silent = !last || last.silent === true;",
-  "entry.silent = !last;"
+  "silent: last?.silent ?? true };",
+  "silent: !last };"
  ],
  [
   "Markt: Schweigen bleibt unbemerkt (DexScreener)",
@@ -16,7 +11,7 @@
  ],
  [
   "Markt: alter Stand gilt als Schweigen",
-  "? !this.pools.has(key) && this.asked.has(key) :",
-  "? this.asked.has(key) :"
+  "return (!this.pools.has(key) && this.asked.has(key)) ||",
+  "return this.asked.has(key) ||"
  ]
 ]

@@ -31,24 +31,34 @@ const chain = chainInfo(chainId)!;
 const AMOUNT: Record<string, string> = { HYPE: '0.4', USDC: '25', ETH: '0.016', BNB: '0.04', POL: '225', AVAX: '4.5', MNT: '140', OKB: '0.28' };
 const amount = AMOUNT[chain.gasSymbol ?? 'ETH'] ?? '0.016';
 const RICH = '0x3635c9adc5dea00000';
+/** An offer that takes longer is slow: the probe tells what it waited for. */
+const SLOW_MS = 4_000;
 
 // ---- the phone's road to the net: four requests at once
 let [busy, asked] = [0, 0];
 const waiting: (() => void)[] = [];
-const turn = async <T>(work: () => Promise<T>): Promise<T> => {
+/** The requests of an offer: whom, when it was asked for and went out, how long it took. */
+let took: { what: string; from: number; waited: number; ms: number; status?: number }[] = [];
+const turn = async <T extends { status: number }>(what: string, work: () => Promise<T>): Promise<T> => {
+  const from = Date.now();
   if (busy >= 4) await new Promise<void>((go) => waiting.push(go));
   busy++;
   asked++;
+  const entry: (typeof took)[number] = { what, from, waited: Date.now() - from, ms: 0 };
+  took.push(entry);
   try {
     await new Promise((go) => setTimeout(go, 40));
-    return await work();
+    const answer = await work();
+    entry.status = answer.status;
+    return answer;
   } finally {
+    entry.ms = Date.now() - from - entry.waited;
     busy--;
     waiting.shift()?.();
   }
 };
 const requester = (request: ApiRequest) =>
-  turn(async () => {
+  turn(new URL(request.url).host + new URL(request.url).pathname.slice(0, 40), async () => {
     const response = await fetch(request.url, { method: request.method, headers: { 'content-type': 'application/json', ...(request.headers ?? {}) }, body: request.body, signal: AbortSignal.timeout(30_000) });
     return { status: response.status, body: await response.text() };
   });
@@ -80,7 +90,7 @@ const rpc = async (url: string, body: string) => {
 const engine = { get address() { return me; }, sendLock: () => lock } as unknown as Engine;
 const lock = new SendLock();
 const market = marketPrices((url) => requester({ method: 'GET', url }));
-const wallet = new WalletHome({ engine: () => engine, settings: defaultSettings(), contracts: DEFAULT_CONTRACTS, market: (id) => market.on(id), post: (url, body) => turn(() => rpc(url, body)) });
+const wallet = new WalletHome({ engine: () => engine, settings: defaultSettings(), contracts: DEFAULT_CONTRACTS, market: (id) => market.on(id), post: (url, body) => turn(`${new URL(url).host} ${body.match(/"method":"(\w+)"/)?.[1]} ${body.length}`, () => rpc(url, body)) });
 const pools = new MarketPrices((url) => requester({ method: 'GET', url }));
 // (the directory of the run, not the published one: what the app will find with it)
 const directory = readFileSync(`${folder}/pools.json`, 'utf8');
@@ -191,6 +201,7 @@ const out: any[] = [];
 const one = async (label: string, request: { tokenIn?: string; tokenOut?: string; amount: string }, pool: string, holder?: string): Promise<SwapPlan | undefined> => {
   me = holder ?? Wallet.createRandom().address;
   const [began, before] = [Date.now(), asked];
+  took = [];
   const record: any = { chainId, label, pool, ...(holder ? { holder } : {}) };
   out.push(record);
   try {
@@ -207,6 +218,19 @@ const one = async (label: string, request: { tokenIn?: string; tokenOut?: string
   } catch (error) {
     Object.assign(record, { ms: Date.now() - began, asked: asked - before, none: (error as Error).message });
     return undefined;
+  } finally {
+    // where the time of a slow one went: what took a second or more, and when nothing was on its way (the app waited)
+    if (record.ms > SLOW_MS) {
+      const its = took.filter(({ from }) => from - began < record.ms);
+      const long = its.filter(({ ms, waited }) => ms + waited >= 1_000).map(({ what, from, waited, ms, status }) => ({ from: from - began, text: `${what}${waited > 200 ? `, ${waited} ms angestanden` : ''}, ${ms} ms${status === 200 ? '' : `, ${status ?? 'keine Antwort'}`}` }));
+      let [end, last] = [0, ''];
+      for (const { what, from, waited, ms } of [...its].sort((a, b) => a.from - b.from)) {
+        if (from - began - end >= 300) long.push({ from: end, text: `${from - began - end} ms lang nichts unterwegs, davor ${last || 'nichts'}, danach ${what}` });
+        if (from - began + waited + ms > end) [end, last] = [from - began + waited + ms, what];
+      }
+      if (record.ms - end >= 300) long.push({ from: end, text: `${record.ms - end} ms lang nichts unterwegs bis zum Angebot, davor ${last}` });
+      record.slow = long.sort((a, b) => a.from - b.from).map(({ from, text }) => `${from} ms: ${text}`);
+    }
   }
 };
 for (const { pool, kind, token, money, vol, why } of picked) {
@@ -231,6 +255,7 @@ for (const record of out) {
   console.log(`${record.label}\n   ${record.skipped ?? record.none ?? `${ways.filter(({ ok }) => ok).length} Wege, bester ${record.best ?? 'keiner'}${record.usd === undefined ? '' : ` (${record.usd.toFixed(2)} $)`}; dieser Pool: ${record.own}${record.second ? `, ohne die App gerechnet ${record.second}` : ''}`} | ${record.ms ?? 0} ms, ${record.asked ?? 0} Anfragen`);
   for (const { name, error } of ways.filter(({ ok }) => !ok)) console.log(`      ✘ ${name}: ${error}`);
   for (const { name } of ways.filter(({ doubt }) => doubt)) console.log(`      ? ${name}: in der Probe gescheitert, nicht sicher`);
+  for (const line of record.slow ?? []) console.log(`      … ${line}`);
 }
 const offers = out.filter(({ ways }) => ways);
 const times = offers.map(({ ms }) => ms).sort((a, b) => a - b);

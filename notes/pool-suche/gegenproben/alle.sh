@@ -117,4 +117,6 @@ run src/app/trader.ts swap-choice.test.ts falle.json
 run src/app/swap-ways-ui.ts swap-list.test.ts falle-liste.json
 run src/market-price.ts prices.test.ts stumm-markt.json
 run src/app/platform.ts http.test.ts knoten-allein.json
+run src/market-price.ts prices.test.ts v4-ungelistet.json
+run src/app/pool-lookup.ts pool-lookup.test.ts v4-ungelistet-suche.json
 echo "Ende"

@@ -768,6 +768,11 @@ export const DEXSCREENER_CHAINS: Record<string, string> = {
   '5000': 'mantle',
   '999': 'hyperevm',
 };
+/**
+ * Chains it knows, but none of their pools of Uniswap V4 (31.12.2026: of the 30 with the most trading not one on each of
+ * these, all 30 everywhere else): GeckoTerminal names them.
+ */
+export const V4_UNLISTED: ReadonlySet<string> = new Set(['10', '137', '42161']);
 
 /** DefiLlama's project of each DEX (the finder names DEXes by it). */
 export const DEX_PROJECTS: Record<DexId, string> = {

@@ -197,7 +197,10 @@ test('lookup: a pasted token of X Layer, which DexScreener does not know: its po
     const list = new Map<string, FinderPool>();
     const looked = new PoolLookup(
       { request: async ({ url }) => {
-        const body = url.includes('geckoterminal') ? (url.includes(`/networks/x-layer/tokens/${XENO}/pools`) ? terminal : assert.fail(url)) : screener;
+        // (GeckoTerminal is asked for the chains whose V4 pools DexScreener does not list, too: a token it does not know is "404")
+        const [, network, token] = /geckoterminal.*\/networks\/([\w-]+)\/tokens\/(0x\w+)\/pools/.exec(url) ?? [];
+        if (network) assert.ok(token === XENO && ['x-layer', 'arbitrum', 'polygon_pos', 'optimism'].includes(network), url);
+        const body = !network ? screener : network === 'x-layer' || terminal === 503 ? terminal : 404;
         return typeof body === 'number' || body === undefined ? { status: (body as number) ?? 503, body: '{"errors":[{"status":"404"}]}' } : { status: 200, body: JSON.stringify(body) };
       } },
       { verify: async (chainId: string, address: string, tokens: string[], createdAt: number) => (told.push([chainId, address, tokens, createdAt]), { pool: { chainId, address, dex: 'uniswap-v4', fee: 3_000, tickSpacing: 60, tokens } }) } as unknown as PoolVerifier,
@@ -214,7 +217,38 @@ test('lookup: a pasted token of X Layer, which DexScreener does not know: its po
   assert.equal((await ask(undefined, gecko)).added, 3);
   assert.match((await ask(undefined, 404)).note!, /DexScreener antwortet gerade nicht/);
   assert.equal((await ask({ pairs: [] }, 404)).note, 'Unter dieser Adresse gibt es auf den Chains der App keinen Pool, den die App kennt.');
-  assert.equal((await ask({ pairs: [] }, 503)).note, 'Bisher kein Pool gefunden, aber auf X Layer ließ sich gerade nicht nachsehen: Suche in ein paar Minuten noch einmal.');
+  assert.equal((await ask({ pairs: [] }, 503)).note, 'Bisher kein Pool gefunden, aber auf 4 Chains ließ sich gerade nicht alles nachsehen: Suche in ein paar Minuten noch einmal.');
+});
+
+test('lookup: a pasted token of Arbitrum: DexScreener lists no pool of Uniswap V4 there, GeckoTerminal does', async () => {
+  const [FORA, USDC] = ['0x2f368d553f220e17357fbb20d0ff69bcb26e77db', '0xaf88d065e77c8cc2239327c5edb3a432268e5831'];
+  const { arbitrum } = JSON.parse(readFileSync(new URL('./fixtures/v4-schluessel.json', import.meta.url), 'utf8')) as { arbitrum: { data: { attributes: { address: string } }[] } };
+  const [large] = arbitrum.data.map(({ attributes }) => attributes.address);
+  const V3 = `0x${'a3'.repeat(20)}`;
+  const listed = { chainId: 'arbitrum', dexId: 'uniswap', labels: ['v3'], pairAddress: V3, baseToken: { address: FORA, symbol: 'FORA' }, quoteToken: { address: USDC, symbol: 'USDC' }, priceUsd: '2.18', liquidity: { usd: 90_000, base: 20_000, quote: 45_000 }, volume: { h24: 1_000 } };
+  const ask = async (screener: unknown[], silent: string[] = []) => {
+    const list = new Map<string, FinderPool>();
+    const checked: string[] = [];
+    const looked = new PoolLookup(
+      { request: async ({ url }) => {
+        const network = /geckoterminal.*\/networks\/([\w-]+)\/tokens/.exec(url)?.[1];
+        if (!network) return { status: 200, body: JSON.stringify({ pairs: screener }) };
+        if (silent.includes(network)) return { status: 429, body: '' };
+        return network === 'arbitrum' ? { status: 200, body: JSON.stringify(arbitrum) } : { status: 404, body: '{"errors":[{"status":"404"}]}' };
+      } },
+      { verify: async (chainId: string, address: string, tokens: string[]) => (checked.push(address), { pool: { chainId, address, dex: address.length === 66 ? 'uniswap-v4' : 'uniswap-v3', fee: 3_000, tickSpacing: 60, tokens } }) } as unknown as PoolVerifier,
+      { has: (chainId, address) => list.has(`${chainId}:${address}`), add: (pools) => pools.forEach((pool) => list.set(pool.id, pool)) },
+      () => undefined,
+    );
+    await looked.search(FORA);
+    return { list, checked, ...looked.of(FORA) };
+  };
+  const only = await ask([]);
+  assert.deepEqual([only.added, only.checked, [...only.list.values()].map(({ pair, chainId }) => `${pair} ${chainId}`)], [1, [large], ['FORA/USDC 42161']]);
+  // beside one DexScreener does list; a pool both know counts once, with DexScreener's numbers
+  const both = await ask([listed, { ...listed, labels: ['v4'], pairAddress: large }]);
+  assert.deepEqual([both.added, [...both.checked].sort(), [...both.list.values()].map(({ tvlUsd }) => tvlUsd)], [2, [large, V3].sort(), [90_000, 90_000]]);
+  assert.equal((await ask([], ['arbitrum', 'optimism'])).note, 'Bisher kein Pool gefunden, aber auf Arbitrum und OP Mainnet ließ sich gerade nicht alles nachsehen: Suche in ein paar Minuten noch einmal.');
 });
 
 const [SPYX, SOL] = ['XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W', 'So11111111111111111111111111111111111111112'];

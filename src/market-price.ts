@@ -4,7 +4,7 @@ import { GECKO_API } from './gecko-networks.ts';
 import { NoConnectionError, busyCause } from './no-connection.ts';
 import { geckoTokenPath, readGeckoPools } from './pool-factories.ts';
 import { bestPools, isUnpriced } from './screener.ts';
-import { DEXSCREENER_API, DEXSCREENER_CHAINS } from './pool-sources.ts';
+import { DEXSCREENER_API, DEXSCREENER_CHAINS, V4_UNLISTED } from './pool-sources.ts';
 import { sleep } from './timers.ts';
 
 export interface MarketQuote {
@@ -19,7 +19,7 @@ export interface MarketQuote {
  */
 export type MarketPrice = (address: string, maxAgeMs?: number) => Promise<MarketQuote | undefined>;
 
-/** A pool of a token as DexScreener lists it, or GeckoTerminal on a chain DexScreener does not know. */
+/** A pool of a token as DexScreener lists it, or GeckoTerminal where DexScreener is blind. */
 export interface MarketPool {
   /** Pool contract, at Uniswap V4 the pool's id (small letters). */
   address: string;
@@ -42,6 +42,8 @@ const PAUSE_MS = 30_000;
 const MAX_PAUSE_MS = 10 * 60_000;
 /** The bot waits for these prices: no longer than this. */
 const ANSWER_MS = 6_000;
+/** So long for what GeckoTerminal adds to DexScreener's pools; what comes later is there for the next question. */
+const BESIDE_MS = 2_500;
 /** A price that cannot be read again stays this long: better than none, or than the one of a pool with nothing in it. */
 const KEEP_MS = 60 * 60_000;
 /** A pool with less money in it than this says nothing about a price. */
@@ -60,7 +62,7 @@ export class MarketPrices {
   private readonly known = new Map<string, { at: number; quote?: MarketQuote }>();
   private readonly asking = new Map<string, Promise<MarketQuote | undefined>>();
   private readonly pools = new Map<string, { at: number; pools: MarketPool[] }>();
-  private readonly geckoAsked = new Map<string, { at: number; pools: Promise<readonly MarketPool[]>; silent?: boolean }>();
+  private readonly geckoAsked = new Map<string, { at: number; pools: Promise<readonly MarketPool[]>; silent: boolean }>();
   /** Tokens whose pools DexScreener was asked for. */
   private readonly asked = new Set<string>();
   private pausedUntil = 0;
@@ -76,10 +78,16 @@ export class MarketPrices {
     return DEXSCREENER_CHAINS[chainId] ? (address, maxAgeMs) => this.quote(chainId, address.toLowerCase(), maxAgeMs) : undefined;
   }
 
-  /** The pools of a token, the one with the most money first (at most 30); none where the market does not answer. */
+  /** The pools of a token, the one with the most money first (at most 50); none where the market does not answer. */
   async poolsOf(chainId: string, token: string): Promise<readonly MarketPool[]> {
     const address = token.toLowerCase();
     if (!DEXSCREENER_CHAINS[chainId]) return this.geckoPools(chainId, address);
+    if (!V4_UNLISTED.has(chainId)) return this.listedPools(chainId, address);
+    return mergedPools(...(await Promise.all([this.listedPools(chainId, address), Promise.race([this.geckoPools(chainId, address), sleep(BESIDE_MS).then(() => [])])])));
+  }
+
+  /** What DexScreener lists. */
+  private async listedPools(chainId: string, address: string): Promise<readonly MarketPool[]> {
     const key = `${chainId}:${address}`;
     const kept = this.pools.get(key);
     if (kept && this.now() - kept.at < POOLS_MS) return kept.pools;
@@ -89,25 +97,30 @@ export class MarketPrices {
     return this.pools.get(key)?.pools ?? [];
   }
 
-  /** Nobody knows which pools a token has: the service that names them did not answer when it was asked last. */
+  /** Nobody knows which pools a token has: a service that names them did not answer when it was asked last, or not yet. */
   silentAbout(chainId: string, token: string): boolean {
     const key = `${chainId}:${token.toLowerCase()}`;
-    return DEXSCREENER_CHAINS[chainId] ? !this.pools.has(key) && this.asked.has(key) : this.geckoAsked.get(key)?.silent === true;
+    return (!this.pools.has(key) && this.asked.has(key)) || this.geckoAsked.get(key)?.silent === true;
   }
 
-  /** The same on a chain DexScreener does not know (X Layer) from GeckoTerminal; asked again soon where it does not answer. */
+  /** The same from GeckoTerminal where DexScreener is blind (X Layer, V4_UNLISTED); asked again soon where it does not answer. */
   private geckoPools(chainId: string, token: string): Promise<readonly MarketPool[]> {
     const path = geckoTokenPath(chainId, token);
     if (!path) return Promise.resolve([]);
     const key = `${chainId}:${token}`;
     const last = this.geckoAsked.get(key);
     if (last && this.now() - last.at < POOLS_MS) return last.pools;
-    const entry: { at: number; pools: Promise<readonly MarketPool[]>; silent?: boolean } = { at: this.now(), pools: Promise.resolve([]) };
-    entry.pools = this.readGecko(chainId, `${GECKO_API}${path}`).catch(() => {
-      entry.at = this.now() - POOLS_MS + PAUSE_MS;
-      entry.silent = !last || last.silent === true;
-      return last?.pools ?? [];
-    });
+    const entry = { at: this.now(), pools: Promise.resolve<readonly MarketPool[]>([]), silent: last?.silent ?? true };
+    entry.pools = this.readGecko(chainId, `${GECKO_API}${path}`).then(
+      (pools) => {
+        entry.silent = false;
+        return pools;
+      },
+      () => {
+        entry.at = this.now() - POOLS_MS + PAUSE_MS;
+        return last?.pools ?? [];
+      },
+    );
     this.geckoAsked.set(key, entry);
     return entry.pools;
   }

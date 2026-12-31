@@ -181,7 +181,7 @@ function lookup(listed: boolean, others: (chainId: string) => Verdict = () => ({
       request: async ({ url }) => {
         urls.push(url);
         // (DexScreener has the chain and the token, and names no pool unless told to; the token is none of X Layer's)
-        if (url.includes('/networks/x-layer/tokens/')) return { status: 404, body: '{"errors":[{"status":"404","title":"Not Found"}]}' };
+        if (/geckoterminal.*\/tokens\//.test(url)) return { status: 404, body: '{"errors":[{"status":"404","title":"Not Found"}]}' };
         return { status: 200, body: JSON.stringify(url.includes('geckoterminal') ? GECKO : url.includes('/search') ? { pairs: named.length ? named : null } : url.includes('/mantle/') ? named : []) };
       },
     },
@@ -369,7 +369,7 @@ test("lookup: what lies in a pool of Uniswap V4 its ticks say, not GeckoTerminal
     const read = { calls: 0, silent };
     const said = { data: [{ id: `eth_${ID}`, attributes: { address: ID, name: 'ETH / USDC', reserve_in_usd: '3846109794'.slice(0, 9), volume_usd: { h24: '640' } }, relationships: { base_token: { data: { id: `eth_${NATIVE}` } }, quote_token: { data: { id: `eth_${DOLLAR}` } } } }] };
     const looked = new PoolLookup(
-      { request: async ({ url }) => (asked.push(url), { status: 200, body: JSON.stringify(url.includes('geckoterminal') ? (gecko ? said : { data: [] }) : !named ? { pairs: null } : url.includes('/search') ? { pairs: [bare] } : [bare]) }) },
+      { request: async ({ url }) => (asked.push(url), /geckoterminal.*\/tokens\//.test(url)) ? { status: 404, body: '{"errors":[{"status":"404","title":"Not Found"}]}' } : ({ status: 200, body: JSON.stringify(url.includes('geckoterminal') ? (gecko ? said : { data: [] }) : !named ? { pairs: null } : url.includes('/search') ? { pairs: [bare] } : [bare]) }) },
       {
         verify: async (chainId: string, address: string): Promise<Verdict> => (chainId === '1' ? { pool: { chainId, address, dex: 'uniswap-v4', fee: 500, tickSpacing: spacing, tokens: [NATIVE, DOLLAR] } } : { refused: 'anderer DEX' }),
         v4On: () => ({ poolKey: async () => { if (!key) throw new Error('kein Eintrag'); return { tickSpacing: spacing }; } }),

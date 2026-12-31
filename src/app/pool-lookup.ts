@@ -12,7 +12,7 @@ import { type DirectoryPool, directoryEntry, solanaDirectoryEntry } from '../poo
 import { GECKO_POOLS, PoolPurse, factoryPools, geckoPoolsPath, geckoTokenPath, partnersOn, readGeckoPools, v4Numbers } from '../pool-factories.ts';
 import { KNOWN_POOL_USD, LEAST_POOL_USD, type NamedPool, fairlyPriced, listedPool, loneToken, pricedAs, screenedPool, venueName } from '../pool-numbers.ts';
 import { GECKO_API } from '../gecko-networks.ts';
-import { DEXSCREENER_API, DEXSCREENER_CHAINS, MIN_SOURCE_TVL_USD } from '../pool-sources.ts';
+import { DEXSCREENER_API, DEXSCREENER_CHAINS, MIN_SOURCE_TVL_USD, V4_UNLISTED } from '../pool-sources.ts';
 import { PoolVerifier, type Refusal } from '../pool-verify.ts';
 import type { FinderPool } from '../pools.ts';
 import { RWA_SOLANA } from '../rwa.ts';
@@ -64,8 +64,8 @@ export interface LookupChains {
 const NOTHING: LookupState = { query: '', running: false, added: 0 };
 const chainName = (chainId: string) => CHAINS.find((chain) => chain.id === chainId)?.name ?? chainId;
 const CHAIN_OF = new Map(Object.entries(DEXSCREENER_CHAINS).map(([chainId, slug]) => [slug, chainId]));
-/** Chains of the app DexScreener does not know (X Layer): there GeckoTerminal names the pools of a token. */
-const UNSEEN = CHAINS.map(({ id }) => id).filter((id) => !DEXSCREENER_CHAINS[id]);
+/** Chains of the app DexScreener does not know (X Layer), or not their pools of Uniswap V4: GeckoTerminal names the pools of a token there. */
+const UNSEEN = CHAINS.map(({ id }) => id).filter((id) => !DEXSCREENER_CHAINS[id] || V4_UNLISTED.has(id));
 
 export class PoolLookup {
   private state: LookupState = NOTHING;
@@ -241,18 +241,20 @@ export class PoolLookup {
     const [raw, unseen] = await Promise.all([this.ask(`/latest/dex/search?q=${address}`) as Promise<{ pairs?: unknown[] } | undefined>, this.unseenPools(address)]);
     if (!raw && !unseen.pools.length) return { added: 0, note: 'DexScreener antwortet gerade nicht: Suche in ein paar Minuten noch einmal.' };
     const seen = raw?.pairs ?? [];
-    const pairs = seen.flatMap((pair): [string, NamedPool][] => {
+    const screened = seen.flatMap((pair): [string, NamedPool][] => {
       const chainId = CHAIN_OF.get(String((pair as { chainId?: unknown } | undefined)?.chainId ?? ''));
       const pool = chainId && screenedPool(chainId, pair);
       return pool ? [[chainId, pool]] : [];
     });
-    pairs.push(...unseen.pools);
+    // (of a pool both name, `check` takes the later numbers: DexScreener's)
+    const pairs = [...unseen.pools, ...screened];
     const elsewhere = [...new Set(seen.map((pair) => String((pair as { chainId?: unknown } | undefined)?.chainId ?? '')))].filter((slug) => slug && !CHAIN_OF.has(slug));
     if (!pairs.length) {
       const own = elsewhere.length ? undefined : await this.onChains(address);
       if (own) return own;
     }
-    if (!pairs.length && unseen.silent) return { added: 0, note: `Bisher kein Pool gefunden, aber auf ${UNSEEN.map(chainName).join(' und ')} ließ sich gerade nicht nachsehen: Suche in ein paar Minuten noch einmal.` };
+    const mute = unseen.silent;
+    if (!pairs.length && mute.length) return { added: 0, note: `Bisher kein Pool gefunden, aber auf ${mute.length > 3 ? `${mute.length} Chains` : mute.map(chainName).join(' und ')} ließ sich gerade nicht alles nachsehen: Suche in ein paar Minuten noch einmal.` };
     if (!pairs.length) return { added: 0, note: elsewhere.length ? `Diese Adresse gibt es nur auf ${elsewhere.slice(0, 3).join(', ')}: Diese Chain hat die App nicht.` : 'Unter dieser Adresse gibt es auf den Chains der App keinen Pool, den die App kennt.' };
     const named = pairs.find(([, pool]) => pool.address === address);
     if (named) {
@@ -280,14 +282,14 @@ export class PoolLookup {
     return { added, note: best < LEAST_POOL_USD ? 'Dieser Token hat keinen Pool mit nennenswertem Geld.' : reasons.length === 1 ? `Keinen Pool dieses Tokens kann der Bot verwalten. ${REFUSAL_TEXT[reasons[0]!][0]}.` : 'Keinen Pool dieses Tokens kann der Bot verwalten.' };
   }
 
-  /** The pools of a pasted token on the chains DexScreener does not know; `silent`: GeckoTerminal did not say. */
-  private async unseenPools(token: string): Promise<{ pools: [string, NamedPool][]; silent: boolean }> {
-    if (!ADDRESS.test(token)) return { pools: [], silent: false };
-    let silent = false;
+  /** The pools of a pasted token on the chains where DexScreener is blind; `silent`: those GeckoTerminal did not say anything of. */
+  private async unseenPools(token: string): Promise<{ pools: [string, NamedPool][]; silent: string[] }> {
+    if (!ADDRESS.test(token)) return { pools: [], silent: [] };
+    const silent: string[] = [];
     const found = await Promise.all(
       UNSEEN.map(async (chainId): Promise<[string, NamedPool][]> => {
         const raw = await this.ask(geckoTokenPath(chainId, token)!, GECKO_API, true);
-        if (!raw) silent = true;
+        if (!raw) silent.push(chainId);
         return [...readGeckoPools(chainId, raw)].map(([address, numbers]) => [chainId, { address, tokens: [...numbers.symbols.keys()] as [string, string], numbers }]);
       }),
     );
