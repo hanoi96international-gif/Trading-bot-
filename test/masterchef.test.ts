@@ -114,6 +114,7 @@ function chefChain(options: {
       const list = Array.isArray(parsed) ? parsed : [parsed];
       const answers = list.map(({ id, method, params }) => {
         if (method === 'eth_getCode') return { jsonrpc: '2.0', id, result: options.chefCode ?? '0x6000' };
+        if (method === 'eth_blockNumber') return { jsonrpc: '2.0', id, result: '0x10' };
         if (method !== 'eth_call') throw new Error(`unexpected ${method}`);
         const call = params[0] as { to: string; data: string };
         const to = getAddress(call.to);

@@ -64,6 +64,11 @@ export class Bridge {
     private readonly solana: () => SolanaSide | undefined = () => undefined,
   ) {}
 
+  /** Before a bot sends money on its own (see RelayClient.checkCalm). */
+  checkCalm(fromChainId: string, toChainId: string): Promise<void> {
+    return this.relay.checkCalm(fromChainId, toChainId);
+  }
+
   /** The Solana wallet, if the app has one. */
   get solanaSide(): SolanaSide | undefined {
     return this.solana();

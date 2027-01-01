@@ -584,6 +584,8 @@ export type BotSolana = Pick<
 
 /** What the portfolio trader needs of the bridge (src/app/bridge.ts). */
 export interface BotBridge {
+  /** Asked before a bot sends money on its own: throws (nobody answered) while Relay has one of the chains, or many, switched off. */
+  checkCalm(fromChainId: string, toChainId: string): Promise<void>;
   prepare(input: BridgeInput): Promise<BridgePlan>;
   /** `out`: each version of the deposit, before it goes out. */
   execute(plan: BridgePlan, progress: (text: string) => void, out?: (deposit: { hash: string }) => void): Promise<{ depositHash: string }>;
@@ -2715,6 +2717,7 @@ export class BotRunner {
       if (amount <= 0n || value < MOVE_BRIDGE_MIN_USD) continue;
       let quote: BridgeQuote;
       try {
+        await this.hooks.bridge!.checkCalm(fromChain, toChain);
         quote = await relay.quote({
           user: engine.address,
           recipient: engine.address,
@@ -2951,6 +2954,7 @@ export class BotRunner {
       run: async (progress) => {
         let plan: BridgePlan;
         try {
+          await bridge.checkCalm(fromChain, toChain);
           plan = await bridge.prepare({
             from: { chainId: fromChain, address: item.from.address, symbol: item.from.symbol, decimals: item.from.decimals },
             to: { chainId: toChain, address: item.to.address, symbol: item.to.symbol, decimals: item.to.decimals },
@@ -6158,6 +6162,7 @@ export class BotRunner {
     const to = { chainId: toChain, address: target.address, symbol: target.symbol, decimals: target.decimals };
     let plan: BridgePlan;
     try {
+      await bridge.checkCalm(from.chainId, toChain);
       plan = await bridge.prepare({ from, to, amount: formatUnits(amount, source.stable.decimals), slippagePercent: bot.slippagePercent });
     } catch (error) {
       throw new BotError(`Bridge nach ${where}: ${errorText(error)}`, silence(error));

@@ -263,6 +263,14 @@ export class PendingError extends Error {
 /** The RPC answered with a state from before the wallet's last transaction: asking again shortly will do. */
 export class LaggingNodeError extends Error {}
 
+/**
+ * A node finds no code at a contract that is known to be there: it shows the chain as it was before the contract. No
+ * reason to halt a position (Ink, 1 January 2027: its gateway had lost its nodes and read at block 0).
+ */
+export function contractNotYet(chain: string, contract: string): LaggingNodeError {
+  return new LaggingNodeError(`Der Knoten von ${chain} ist gestört: Er zeigt einen alten Stand, in dem es ${contract} noch nicht gibt. Es geht von selbst weiter, sobald er wieder richtig antwortet.`);
+}
+
 export class RevertedError extends Error {
   constructor(
     readonly hash: string,

@@ -117,6 +117,9 @@ interface World {
   relayRefuse?: string | Error;
   /** Relay's quote for a plan ends with this. */
   quoteFails?: Error;
+  /** The ways ("8453>42161") asked about before money goes over Relay, and what speaks against it now. */
+  calmAsked: string[];
+  relayTrouble?: Error;
   /** A swap that was planned ends with this, before anything goes out. */
   swapFails?: Error;
   relayHolds?: boolean;
@@ -211,6 +214,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     api: [],
     daily: new Map(),
     bridged: [],
+    calmAsked: [],
     wrapped: [],
     quotes: [],
     finderVaults: [],
@@ -587,6 +591,10 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
   // Relay: 0,1 % comes off; a deposit leaves the wallet and (unless held) arrives on the other chain at once
   const relayOut = (amount: bigint, fromDecimals: number, toDecimals: number) => (amount * 999n * 10n ** BigInt(toDecimals)) / (1000n * 10n ** BigInt(fromDecimals));
   hooks.bridge = {
+    checkCalm: async (from, to) => {
+      world.calmAsked.push(`${from}>${to}`);
+      if (world.relayTrouble) throw world.relayTrouble;
+    },
     prepare: async (input) => {
       world.bridged.push(input);
       if (world.relayRefuse) throw typeof world.relayRefuse === 'string' ? new Error(world.relayRefuse) : world.relayRefuse;
@@ -3052,13 +3060,18 @@ test('bot runner: the pool switcher moves a position to another chain with Relay
   assert.match(state.note ?? '', /^Uniswap V3 0,05 % auf Arbitrum bringt Ø 30 Tage 60 % statt 20 % in Uniswap V3 0,3 %\. Besser seit /);
   // a day later: Relay is asked before anything is closed. A no is a no, and without an answer nobody knows
   now += 24 * 3_600_000;
-  for (const [error, said] of [
+  for (const [error, said, trouble] of [
+    // (Relay has chains switched off: the position stays open, and nobody is asked for a price)
+    [undefined, /Ob Relay WETH nach Arbitrum bringt, ist gerade offen \(Relay hat Arbitrum gerade abgeschaltet\.\)/, unanswered('Relay hat Arbitrum gerade abgeschaltet.')],
     [unanswered('Relay antwortet mit HTTP 503'), /Ob Relay WETH nach Arbitrum bringt, ist gerade offen \(Relay antwortet mit HTTP 503\)/],
     [new Error('Der Betrag ist zu klein'), /Relay findet gerade keinen Weg für WETH nach Arbitrum \(Der Betrag ist zu klein\)/],
   ] as const) {
     world.quoteFails = error;
+    world.relayTrouble = trouble;
+    world.quotes.length = 0;
     await world.runner.run();
     assert.match(state.note ?? '', said);
+    assert.equal(world.quotes.length, trouble ? 0 : 1);
     assert.deepEqual([world.exits, state.failures ?? 0], [[], 0]);
     now += 31 * 60_000;
   }
@@ -4419,11 +4432,33 @@ test('bot runner: the portfolio trader brings stablecoins over Relay to a coin\'
   const state = world.runner.state('bot-portfolio-1');
   assert.equal(state.portfolio!.bridge?.toChain, '42161');
   assert.ok(world.history.some((entry) => entry.kind === 'bridge'));
+  assert.deepEqual(world.calmAsked, ['8453>42161']);
   // while the money is on its way it does not bridge again
   state.retryAt = undefined;
   await world.runner.run();
   assert.equal(world.bridged.length, 1);
   assert.match(world.runner.state('bot-portfolio-1').portfolio!.blocked?.ARB ?? '', /unterwegs/);
+});
+
+test('bot runner: while Relay has many chains switched off the portfolio trader sends nothing over it, waits and stays on', async () => {
+  const world = makeWorld([portfolioBot({ coins: ['ARB'], chains: ['8453', '42161'] })]);
+  world.prices.set(ARB.toLowerCase(), 0.5);
+  world.daily.set('ARB', dailyTo(500, 0.5, 0.003));
+  world.relayTrouble = unanswered('Relay hat gerade 7 Chains abgeschaltet (Base, Ethereum …).');
+  const state = world.runner.state('bot-portfolio-1');
+  for (let look = 0; look < 7; look++) {
+    state.retryAt = undefined;
+    await world.runner.run();
+    now += 3_600_000;
+  }
+  assert.equal(world.bridged.length, 0, 'not even asked for a price');
+  assert.equal(state.failures ?? 0, 0);
+  assert.equal(world.settings.bots![0]!.enabled, true, 'not switched off for it');
+  world.relayTrouble = undefined;
+  state.retryAt = undefined;
+  state.nextAt = undefined;
+  await world.runner.run();
+  assert.equal(world.bridged.length, 1, 'goes on by itself');
 });
 
 test('bot runner: the portfolio trader\'s kill switch sells even after the actions of the day', async () => {

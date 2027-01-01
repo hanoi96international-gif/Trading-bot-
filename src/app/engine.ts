@@ -5,8 +5,8 @@ import { savedEntries } from '../saved.ts';
 import { Contract, type JsonRpcApiProvider, type Result, Wallet, ZeroAddress, formatEther, getAddress, parseEther } from 'ethers';
 import { ERC20_ABI, GAUGE_ABI, V4_POSITION_MANAGER_ABI } from '../abis.ts';
 import { dexAdapter, factoryOf } from '../dex-adapter.ts';
-import { BOT_DEX_IDS, type DexId, dexInfo, isDexId, setsOf } from '../dexes.ts';
-import { type BigBlockSwitch, Chain, SendLock, describeError, gasAmountText, isNoAnswer } from '../chain.ts';
+import { BOT_DEX_IDS, type DexId, dexInfo, isDexId, isOwnManager, setsOf } from '../dexes.ts';
+import { type BigBlockSwitch, Chain, SendLock, contractNotYet, describeError, gasAmountText, isNoAnswer } from '../chain.ts';
 import { CHAINS, chainInfo, chainLabel } from '../chains.ts';
 import { readable } from '../readable.ts';
 import { type Config, ConfigError } from '../config.ts';
@@ -1294,7 +1294,12 @@ export class Engine {
     const provider = await this.providerOn(chainId);
     const contracts = dexContractsOn(dex, chainId, this.opts.contracts);
     const npmAddress = contracts.positionManager;
-    if (!npmAddress || (await provider.getCode(npmAddress)) === '0x') return { found: [], complete: true };
+    if (!npmAddress) return { found: [], complete: true };
+    if ((await provider.getCode(npmAddress)) === '0x') {
+      // (only a test's chain lacks a contract the app names)
+      if (!this.opts.contracts.rewardToken && isOwnManager(dex, chainId, npmAddress)) throw contractNotYet(chainLabel(chainId), `den ${dexInfo(dex).name}-Position-Manager`);
+      return { found: [], complete: true };
+    }
     // the reads below go out together (the provider batches them): one round per kind, not one per position
     const symbols = new Map<string, Promise<string>>();
     const symbol = (address: string): Promise<string> => {
@@ -1351,7 +1356,7 @@ export class Engine {
       // Aero and up.: a staked position's NFT lies in the gauge, every gauge lists its depositors' ids; PancakeSwap: a
       // farmed one lies in the MasterChef, which lists them per wallet
       adapter.masterChef && contracts.masterChef
-        ? farmedPositions(contracts.masterChef, provider, this.address).then((ids) => ids.map((tokenId) => ({ tokenId })))
+        ? farmedPositions(contracts.masterChef, provider, this.address, this.opts.contracts.rewardToken ? undefined : chainLabel(chainId)).then((ids) => ids.map((tokenId) => ({ tokenId })))
         : adapter.hybraGauges
           ? // Hybra: the gauges do not list their depositors; the NFTs they hold, asked as this wallet (src/hybra.ts)
             hybraStakedPositions((data) => provider.call({ to: MULTICALL3, data }), provider, getAddress(factoryAddress), npmAddress, this.address, this.poolLists)

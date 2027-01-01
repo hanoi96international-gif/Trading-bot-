@@ -34,14 +34,105 @@ test('Unichain, 30.12.2026: nothing behind the gateway, but HTTP 200 and block 0
   );
   assert.equal(await provider.getBlockNumber(), 16, 'nie Block 0');
   assert.deepEqual(calls, ['a eth_blockNumber', 'b eth_blockNumber']);
-  assert.deepEqual(notes, ['RPC a.example nennt keinen Block: Ich frage vorübergehend über b.example und später wieder über a.example.']);
+  assert.deepEqual(notes, ['RPC a.example ist gestört (nennt keinen Block): Ich frage vorübergehend über b.example und später wieder über a.example.']);
   provider.destroy();
 
   const alone = pair(() => ({ result: '0x0' }), { fallbacks: [] });
-  await assert.rejects(alone.provider.getBlockNumber(), (error) => isNoAnswer(error) && /a\.example nennt keinen Block/.test(String(error)));
-  // 0 is a fine answer to any other question
-  assert.equal(await alone.provider.getBalance('0x00000000000000000000000000000000000000a1'), 0n);
+  await assert.rejects(alone.provider.getBlockNumber(), (error) => isNoAnswer(error) && /a\.example ist gestört \(nennt keinen Block\)/.test(String(error)));
+  // and no balance of 0 either: it is the one of the chain's first block
+  const empty = '0x00000000000000000000000000000000000000a1';
+  await assert.rejects(alone.provider.getBalance(empty), (error) => isNoAnswer(error) && /nennt keinen Block/.test(String(error)));
   alone.provider.destroy();
+  // from a node that has the chain 0 is a fine answer
+  const well = pair((method) => ({ result: method === 'eth_blockNumber' ? '0x3e4c764' : '0x0' }));
+  assert.equal(await well.provider.getBalance(empty), 0n);
+  assert.deepEqual(well.calls, ['a eth_getBalance', 'a eth_blockNumber']);
+  well.provider.destroy();
+});
+
+// ------------------------------------------------------------------ a gateway that has lost its nodes
+
+/** What Ink's node says of the chain's first block (rpc-gel.inkonchain.com, 1 January 2027): Multicall3 is there, nothing else is. */
+const INK_GENESIS = 0x6753162b;
+const INK_NPM = '0xC0836E5B058BBE22ae2266e1AC488A1A0fD8DCE8';
+
+/** Nodes of Ink; `lost()`: the gateway has no nodes behind it and answers at block 0. */
+function ink(lost: Record<string, () => boolean>, options: { multicallAtGenesis?: boolean } = {}) {
+  const calls: string[] = [];
+  const notes: string[] = [];
+  const urls = Object.keys(lost);
+  const post: PostFn = async (url, body) => {
+    const { id, method, params } = JSON.parse(body) as { id: number; method: string; params: [{ to: string; data: string }] };
+    const reply = (result: unknown) => ({ status: 200, body: JSON.stringify({ jsonrpc: '2.0', result, id }) });
+    if (method === 'eth_chainId') return reply('0xdef1');
+    calls.push(`${new URL(url).host[0]} ${method}`);
+    const genesis = lost[url]!();
+    const time = BigInt(genesis ? INK_GENESIS : now() - 1);
+    if (method === 'eth_blockNumber') return reply(genesis ? '0x0' : '0x3e4c764');
+    if (method === 'eth_getBlockByNumber') return reply({ number: genesis ? '0x0' : '0x3e4c764', timestamp: `0x${time.toString(16)}` });
+    if (method === 'eth_getCode') return reply(genesis ? '0x' : '0x6080604052');
+    if (method === 'eth_getBalance' || method === 'eth_getTransactionCount') return reply(genesis ? '0x0' : '0x5');
+    if (genesis && options.multicallAtGenesis === false) return reply('0x');
+    const [list] = multicall.decodeFunctionData('aggregate3', params[0].data) as unknown as [[string, boolean, string][]];
+    // a call to an address without code goes through and says nothing
+    return reply(multicall.encodeFunctionResult('aggregate3', [list.map(([to]) => [true, to.toLowerCase() === MULTICALL3.toLowerCase() ? coder.encode(['uint256'], [time]) : genesis ? '0x' : coder.encode(['uint256'], [7n])])]));
+  };
+  const provider = new PostRpcProvider(urls[0]!, post, 57073n, { fallbacks: urls.slice(1), onSwitch: (note) => notes.push(note), retryPauseMs: 1 });
+  const balance = (address: string) => new Contract(address, token, provider).balanceOf(MULTICALL3) as Promise<bigint>;
+  const read = () => Promise.all([balance('0x00000000000000000000000000000000000000a1'), balance('0x00000000000000000000000000000000000000b2')]);
+  return { provider, calls, notes, read };
+}
+
+test('Ink, 01.01.2027: a gateway without nodes reads at block 0: no contract, no money and no transaction is not the truth', async () => {
+  const alone = ink({ [A]: () => true });
+  for (const ask of [() => alone.provider.getCode(INK_NPM), () => alone.provider.getBalance(INK_NPM), () => alone.provider.getTransactionCount(INK_NPM), () => alone.provider.getBlock('latest')]) {
+    await assert.rejects(ask(), (error) => isNoAnswer(error) && /a\.example ist gestört \(nennt keinen Block\)/.test(String(error)), String(ask));
+  }
+  alone.provider.destroy();
+
+  const two = ink({ [A]: () => true, [B]: () => false });
+  assert.equal(await two.provider.getCode(INK_NPM), '0x6080604052');
+  assert.deepEqual(two.calls, ['a eth_getCode', 'a eth_blockNumber', 'b eth_getCode']);
+  assert.deepEqual(two.notes, ['RPC a.example ist gestört (nennt keinen Block): Ich frage vorübergehend über b.example und später wieder über a.example.']);
+  two.provider.destroy();
+});
+
+test('Ink, 01.01.2027: reads asked together at block 0 are no answer (an empty one would count as „no such contract“)', async () => {
+  const alone = ink({ [A]: () => true });
+  await assert.rejects(alone.read(), (error) => isNoAnswer(error) && !isDefinite(error) && /nennt keinen Block/.test(String(error)));
+  alone.provider.destroy();
+
+  const two = ink({ [A]: () => true, [B]: () => false });
+  assert.deepEqual(await two.read(), [7n, 7n]);
+  assert.deepEqual(two.calls, ['a eth_call', 'a eth_blockNumber', 'b eth_call']);
+  two.provider.destroy();
+
+  // its nodes come back between the answer and the question for the block: asked again all the same
+  let answers = 0;
+  const back = ink({ [A]: () => ++answers === 1 });
+  assert.deepEqual(await back.read(), [7n, 7n]);
+  assert.deepEqual(back.calls, ['a eth_call', 'a eth_blockNumber', 'a eth_call']);
+  back.provider.destroy();
+});
+
+test('a chain whose first block had no Multicall3: the node is at fault, and the reads go together again once it is back', async () => {
+  let lost = true;
+  const { provider, calls, read } = ink({ [A]: () => lost }, { multicallAtGenesis: false });
+  await assert.rejects(read(), (error) => isNoAnswer(error));
+  lost = false;
+  calls.length = 0;
+  assert.deepEqual(await read(), [7n, 7n]);
+  assert.deepEqual(calls, ['a eth_call']);
+  provider.destroy();
+});
+
+test('a phone whose clock is half a year ahead: the chain counts, asked about once', async () => {
+  const { provider, calls, read } = clocks({ [A]: 180 * 86_400 });
+  assert.equal(await read(), 'a');
+  calls.length = 0;
+  assert.equal(await read(), 'a');
+  assert.deepEqual(calls, ['a eth_call']);
+  provider.destroy();
 });
 
 test('a node that says with HTTP 200 (or 401, 403) that it is in trouble: the next one is asked', async () => {
@@ -130,6 +221,7 @@ function clocks(ages: Record<string, number | (() => number) | 'silent'>, urls =
     const age = ages[url]!;
     if (age === 'silent') return { status: 503, body: '' };
     const time = BigInt(now() - (typeof age === 'function' ? age() : age));
+    if (method === 'eth_blockNumber') return reply('0x10');
     if (method === 'eth_getBlockByNumber') return reply({ timestamp: `0x${time.toString(16)}` });
     const [list] = multicall.decodeFunctionData('aggregate3', params[0].data) as unknown as [[string, boolean, string][]];
     const rows = list.map(([to]) => [true, coder.encode(['uint256'], [to.toLowerCase() === MULTICALL3.toLowerCase() ? time : BigInt(name.charCodeAt(0))])]);

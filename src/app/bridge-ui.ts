@@ -10,6 +10,7 @@ import { icon } from './icons.ts';
 import { chainLogoUrl, remoteLogoUrl, tokenAvatar } from './logos.ts';
 import {
   type BridgeStatus,
+  MANY_OFF,
   NATIVE,
   RELAY_KEY_HELP,
   type RelayChain,
@@ -21,6 +22,7 @@ import {
   isFinal,
   isNativeToken,
   nativeOf,
+  ownOff,
   sameAddress,
 } from './relay.ts';
 import { readableAmounts } from './log-text.ts';
@@ -106,6 +108,9 @@ interface Transfer {
   startedAt: number;
 }
 
+/** Where Relay says what is wrong. */
+const RELAY_STATUS_URL = 'https://status.relay.link';
+
 const SLIPPAGES = ['auto', '0.5', '1', '2', '3'];
 
 /** Chains and tokens that did not come are asked for again after this long (the app runs for weeks without a new start). */
@@ -151,17 +156,51 @@ export class BridgeView {
       return [h('section', { class: 'card' }, h('p', {}, 'Diese Version der App kann Relay nicht erreichen. Bitte die App aktualisieren.'))];
     }
     if (!this.chains) {
-      this.loadChains();
+      void this.loadChains();
       return [
         h(
           'section',
           { class: 'card' },
           h('p', { class: this.chainsError ? 'error' : 'muted' }, this.chainsError ?? 'Lade die Chains von Relay …'),
-          this.chainsError ? h('button', { type: 'button', class: 'secondary', onclick: () => this.loadChains(true) }, 'Noch einmal versuchen') : null,
+          this.chainsError ? h('button', { type: 'button', class: 'secondary', onclick: () => void this.loadChains(true) }, 'Noch einmal versuchen') : null,
         ),
       ];
     }
-    return [this.keyNoticeCard(), this.transfersCard(), this.formCard(), this.planCard(), this.recentCard(), this.aboutCard()];
+    // (with every chain off there is nothing to choose)
+    const form = this.fromChains().length ? [this.formCard(), this.planCard()] : [];
+    return [this.offCard(), this.keyNoticeCard(), this.transfersCard(), ...form, this.recentCard(), this.aboutCard()];
+  }
+
+  /** Chains Relay has switched off: said here, for the app cannot change it, and they are missing in no list without a word. */
+  private offCard(): HTMLElement | null {
+    const off = ownOff(this.chains ?? []);
+    if (!off.length) return null;
+    const all = !this.fromChains().length;
+    const names = this.ordered(off).map((chain) => chainName(chain.id, chain.name)).join(', ');
+    return h(
+      'section',
+      { class: 'card relay-off' },
+      h('p', { class: 'alert warn small' }, `Relay hat gerade ${all ? 'alle Chains' : off.length === 1 ? 'eine Chain' : `${off.length} Chains`} abgeschaltet: ${names}.`),
+      off.length >= MANY_OFF
+        ? h('p', { class: 'small' }, 'So viele auf einmal heißt meist: Bei Relay ist etwas passiert. Warte mit der Bridge lieber, bis alles wieder läuft. Auch deine Bots schicken so lange nichts über Relay.')
+        : null,
+      h('p', { class: 'small muted' }, 'Das entscheidet Relay, nicht die App. Dein Guthaben auf diesen Chains ist da und lässt sich dort wie immer benutzen. Die App fragt alle paar Minuten nach und bietet die Chains wieder an, sobald Relay sie einschaltet.'),
+      h(
+        'div',
+        { class: 'actions' },
+        h('button', { type: 'button', class: 'secondary small-button', onclick: () => void this.lookAgain() }, 'Jetzt nachsehen'),
+        h('button', { type: 'button', class: 'secondary small-button', onclick: () => this.hooks.openUrl(RELAY_STATUS_URL) }, 'Seite von Relay'),
+      ),
+    );
+  }
+
+  /** Asked for by hand: are the chains back? Says so either way. */
+  private async lookAgain(): Promise<void> {
+    if (this.chainsLoading) return;
+    this.hooks.bridge.relay.forgetChains();
+    await this.loadChains(true, true);
+    const off = ownOff(this.chains ?? []).length;
+    this.hooks.toast(this.chainsError ?? (off ? `Bei Relay ${off === 1 ? 'ist noch eine Chain' : `sind noch ${off} Chains`} aus.` : 'Bei Relay sind alle Chains wieder an.'), this.chainsError !== undefined);
   }
 
   private keyNoticeCard(): HTMLElement | null {
@@ -182,29 +221,34 @@ export class BridgeView {
 
   /** What did not come the last time is asked for again, with what stands there now left in place meanwhile. */
   keepFresh(): void {
-    if (this.chainsError && Date.now() - this.chainsFailedAt >= RETRY_MS) this.loadChains(true, true);
+    if (this.chainsError ? Date.now() - this.chainsFailedAt >= RETRY_MS : this.chains && !this.hooks.bridge.relay.chainsFresh) void this.loadChains(true, true);
     if (!this.chains) return;
     for (const chainId of new Set([this.form.fromChain, this.form.toChain])) if (!this.tokens.has(chainId)) this.loadTokens(chainId);
   }
 
-  private loadChains(force = false, quiet = false): void {
+  private async loadChains(force = false, quiet = false): Promise<void> {
     if (this.chainsLoading || (this.chainsError && !force)) return;
     this.chainsLoading = true;
     if (!quiet) this.chainsError = undefined;
-    this.hooks.bridge.relay
+    await this.hooks.bridge.relay
       .chains()
       .then((chains) => {
+        const open = (list: readonly RelayChain[] = []) => list.filter((chain) => chain.depositEnabled).map((chain) => chain.id).join();
+        const same = this.chains !== undefined && !this.chainsError && open(chains) === open(this.chains);
         this.chains = chains;
         this.chainsError = undefined;
-        this.ensureValidForm();
+        // (a list read again that says the same is not drawn again, and no offer on the page is lost)
+        if (!same) this.ensureValidForm();
+        return !same;
       })
       .catch((error) => {
         this.chainsFailedAt = Date.now();
         this.chainsError = error instanceof RelayError ? error.message : `Relay ist nicht erreichbar: ${(error as Error).message}`;
+        return !this.chains;
       })
-      .finally(() => {
+      .then((changed) => {
         this.chainsLoading = false;
-        this.bump();
+        if (changed) this.bump();
       });
   }
 
@@ -218,13 +262,21 @@ export class BridgeView {
     return (this.chains ?? []).filter((chain) => chain.depositEnabled && this.canSend(chain.id));
   }
 
-  /** Every EVM chain of Relay and Solana; the app's own first, then Solana. */
+  /** Every EVM chain of Relay that is on, and Solana; the app's own first, then Solana. */
   private toChains(): RelayChain[] {
-    const all = this.chains ?? [];
+    return this.ordered((this.chains ?? []).filter((chain) => !chain.off));
+  }
+
+  private ordered(all: readonly RelayChain[]): RelayChain[] {
     const own = all.filter((chain) => chainInfo(chain.id));
     const solana = all.filter((chain) => chain.id === SOLANA_CHAIN_ID);
     const other = all.filter((chain) => !chainInfo(chain.id) && chain.id !== SOLANA_CHAIN_ID).sort((a, b) => a.name.localeCompare(b.name));
     return [...own, ...solana, ...other];
+  }
+
+  /** The app's own chains that are off, for the end of a list: seen, but not to be chosen. */
+  private offChoices(sending: boolean): RelayChain[] {
+    return this.ordered(ownOff(this.chains ?? [])).filter((chain) => !sending || this.canSend(chain.id));
   }
 
   private chain(id: string): RelayChain | undefined {
@@ -233,9 +285,13 @@ export class BridgeView {
 
   private ensureValidForm(): void {
     const from = this.fromChains();
+    const before = `${this.form.fromChain}>${this.form.toChain}`;
     // (an amount belongs to its token: it never stays when another one takes its place)
     if (!from.some((chain) => chain.id === this.form.fromChain) && from[0]) [this.form.fromChain, this.form.amount] = [from[0].id, ''];
-    if (!this.chain(this.form.toChain)) this.form.toChain = this.toChains().find((chain) => chain.id !== this.form.fromChain)?.id ?? this.form.fromChain;
+    const to = this.chain(this.form.toChain);
+    if (!to || to.off) this.form.toChain = this.toChains().find((chain) => chain.id !== this.form.fromChain)?.id ?? this.form.fromChain;
+    // (an offer for a chain that went off meanwhile is none any more)
+    if (before !== `${this.form.fromChain}>${this.form.toChain}`) this.changedForm();
   }
 
   /** Tokens to choose on a chain: the gas coin, the wallet's (on the start chain), Relay's list and found ones. */
@@ -305,7 +361,7 @@ export class BridgeView {
     const fromToken = this.token(form.fromChain, form.fromToken, true)!;
     const toToken = this.token(form.toChain, form.toToken, false)!;
 
-    const fromChainSelect = chainSelect('Von Chain', fromChains, form.fromChain, (id) => {
+    const fromChainSelect = chainSelect('Von Chain', fromChains, this.offChoices(true), form.fromChain, (id) => {
       form.fromChain = id;
       form.fromToken = nativeOf(id);
       form.amount = '';
@@ -315,7 +371,7 @@ export class BridgeView {
       this.changedForm();
       this.bump();
     });
-    const toChainSelect = chainSelect('Nach Chain', this.toChains(), form.toChain, (id) => {
+    const toChainSelect = chainSelect('Nach Chain', this.toChains(), this.offChoices(false), form.toChain, (id) => {
       form.toChain = id;
       form.toToken = nativeOf(id);
       // an address of the other kind of chain cannot receive here
@@ -801,7 +857,7 @@ function chainBadge(chain: RelayChain | undefined): HTMLElement {
   return box;
 }
 
-function chainSelect(label: string, chains: readonly RelayChain[], value: string, onChange: (id: string) => void): HTMLSelectElement {
+function chainSelect(label: string, chains: readonly RelayChain[], off: readonly RelayChain[], value: string, onChange: (id: string) => void): HTMLSelectElement {
   const select = h('select', { 'aria-label': label });
   // Solana counts as the app's own (it has a Solana wallet, or can get one)
   const isOwn = (chain: RelayChain) => chainInfo(chain.id) !== undefined || chain.id === SOLANA_CHAIN_ID;
@@ -819,6 +875,7 @@ function chainSelect(label: string, chains: readonly RelayChain[], value: string
   } else {
     append(select, chains.map(option));
   }
+  append(select, off.map((chain) => h('option', { value: chain.id, disabled: true, selected: chain.id === value }, `${chainName(chain.id, chain.name)} (bei Relay gerade aus)`)));
   onChoice(select, onChange);
   return select;
 }

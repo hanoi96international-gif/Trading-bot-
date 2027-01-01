@@ -934,3 +934,8 @@ export function dexChainIds(id: DexId): string[] {
 export function dexContracts(id: DexId, chainId: string): DexContracts | undefined {
   return DEXES[id].chains[chainId];
 }
+
+/** The position manager the app itself names for this DEX on this chain: it is there, whatever a node says. */
+export function isOwnManager(id: DexId, chainId: string, address: string): boolean {
+  return dexContracts(id, chainId)?.positionManager.toLowerCase() === address.toLowerCase();
+}

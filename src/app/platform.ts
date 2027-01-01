@@ -58,6 +58,16 @@ const NEWER_S = 60;
 /** Nobody has a newer block: the next look at the others comes after this pause; nobody answered: after this one. */
 const LOOK_AGAIN_MS = 5 * 60_000;
 const LOOK_SOON_MS = 30_000;
+/**
+ * A block this old (s) is the first one of the chain: what a gateway answers from that has lost its nodes. On 1 January
+ * 2027 Ink's read everything at block 0, where no contract of the app exists and every balance is 0, and the bot took
+ * "no position manager there" for the truth and halted.
+ */
+const ANCIENT_S = 30 * 86_400;
+/** A node that has just named a block is believed for so long when it says that there is nothing at an address. */
+const BLOCKS_PROVEN_MS = 2_000;
+/** A chain that seemed to have no Multicall3 is asked again after this: every chain of the app has one. */
+const MULTICALL_AGAIN_MS = 10 * 60_000;
 /** With no other RPC to ask, one more try after this pause. */
 const RETRY_PAUSE_MS = 1000;
 /** A switch to the same backup RPC is reported at most this often. */
@@ -161,6 +171,9 @@ interface Endpoint {
   fineUntil?: number;
   /** Its chain id is being asked for. */
   checking?: Promise<boolean>;
+  /** When it last named a block, and the question under way. */
+  provenAt?: number;
+  proving?: Promise<Unanswered | undefined>;
 }
 
 /** The parameters of a queued call that goes out on its own. */
@@ -217,8 +230,15 @@ function troubleOf(response: HttpResponse, body: string): string | undefined {
   // (also a bare word or number: "Forbidden")
   if (!answer || typeof answer !== 'object' || !('result' in answer || 'error' in answer)) return ok ? 'antwortet ohne Ergebnis' : `antwortet mit HTTP ${response.status}`;
   // Unichain's own node, 30.12.2026: "no backend is currently healthy" (HTTP 503) to everything, but HTTP 200 and block 0 here
-  if (/^0x0*$/.test(String(answer.result)) && body.includes('"method":"eth_blockNumber"')) return 'nennt keinen Block';
+  if (/^0x0*$/.test(String(answer.result)) && body.includes('"method":"eth_blockNumber"')) return 'ist gestört (nennt keinen Block)';
+  const number = (answer.result as { number?: unknown } | null | undefined)?.number;
+  if (number === '0x0' && body.includes('"method":"eth_getBlockByNumber"') && body.includes('"latest"')) return 'ist gestört (nennt keinen Block)';
   return undefined;
+}
+
+/** Reads of the newest state that find nothing: no code, no money, no transaction, a call that reached no contract. */
+function foundNothing(body: string, answer: string): boolean {
+  return answer.length < 300 && /"result"\s*:\s*"0x0?"/.test(answer) && body.includes('"latest"') && /"method":"eth_(?:getCode|getBalance|getTransactionCount|call)"/.test(body);
 }
 
 /** The parameters of eth_call for a request of nothing but addresses, data and a block; undefined: ethers must look at it. */
@@ -245,8 +265,9 @@ export class PostRpcProvider extends JsonRpcApiProvider {
   private nextRequestId = 1;
   private readonly endpoints: Endpoint[];
   private readonly timeoutMs: number;
-  /** Multicall3 answers on this chain: unknown until the first batch, false (no contract) for good. */
+  /** Multicall3 answers on this chain: unknown until the first batch, false (no contract) until `multicallAgainAt`. */
   private multicall: boolean | undefined;
+  private multicallAgainAt = 0;
   /**
    * block.number inside a call is the chain's block number (false: it counts other blocks, as on Arbitrum and the
    * chains built on it, where it is Ethereum's).
@@ -403,6 +424,7 @@ export class PostRpcProvider extends JsonRpcApiProvider {
    * sender as the one who starts the transaction.
    */
   private batchable(params: unknown[] | Record<string, unknown>): Omit<QueuedCall, 'resolve' | 'reject'> | undefined {
+    if (this.multicall === false && Date.now() >= this.multicallAgainAt) this.multicall = undefined;
     if (this.options.batchCalls === false || this.multicall === false || !Array.isArray(params) || params.length > 3) return undefined;
     const [tx, block, override] = params as [unknown, unknown, unknown];
     if (block !== undefined && block !== 'latest') return undefined;
@@ -471,6 +493,7 @@ export class PostRpcProvider extends JsonRpcApiProvider {
     const sent: BatchCall[] = [...calls, ...(checkTime ? [{ to: MULTICALL3, data: GET_BLOCK_TIME }] : []), ...(checkBlock ? [{ to: MULTICALL3, data: GET_BLOCK_NUMBER }] : [])];
     let results: ReturnType<typeof decodeAggregate3>;
     let old = 0;
+    let ancient = 0;
     for (let attempt = 0; ; attempt++) {
       let answer: unknown;
       let url: string | undefined;
@@ -495,7 +518,19 @@ export class PostRpcProvider extends JsonRpcApiProvider {
       results = decodeAggregate3(answer as string, sent.length);
       if (!results) break;
       const time = checkTime ? results[calls.length]! : undefined;
-      if (time?.success && time.returnData.length === 66 && old < this.endpoints.length && (await this.standsStill(url, Number(BigInt(time.returnData)), old > 0))) {
+      const blockTime = time?.success && time.returnData.length === 66 ? Number(BigInt(time.returnData)) : undefined;
+      if (blockTime !== undefined && this.isAncient(blockTime)) {
+        // from the chain's first block, where nothing is: asked again, whatever the node says about its newest one now
+        const nothing = await this.behindNothing(this.endpoints.find((each) => each.url === url));
+        if (ancient++ < this.endpoints.length) continue;
+        if (nothing) {
+          for (const call of calls) call.reject(nothing.error);
+          return;
+        }
+        // it names its blocks and stays with the time: the phone's clock is wrong
+        this.lead ??= blockTime - Date.now() / 1000;
+      }
+      if (blockTime !== undefined && old < this.endpoints.length && (await this.standsStill(url, blockTime, old > 0))) {
         old++;
         continue;
       }
@@ -514,6 +549,7 @@ export class PostRpcProvider extends JsonRpcApiProvider {
     if (!results) {
       // no Multicall3 on this chain
       this.multicall = false;
+      this.multicallAgainAt = Date.now() + MULTICALL_AGAIN_MS;
       await Promise.all(calls.map((call) => this.sendAlone(call)));
       return;
     }
@@ -529,6 +565,30 @@ export class PostRpcProvider extends JsonRpcApiProvider {
         call.reject(this.getRpcError(payload, { id: 0, error: { code: 3, message: 'execution reverted', data: returnData } }));
       }),
     );
+  }
+
+  /** The time of a block (s) is from long ago: by the phone's clock, or by the newest block seen if that clock is wrong. */
+  private isAncient(blockTime: number): boolean {
+    return blockTime > 0 && blockTime - Date.now() / 1000 < (this.lead ?? 0) - ANCIENT_S;
+  }
+
+  /**
+   * Why a node's "there is nothing" is worth nothing: it names no block either (its gateway has lost the nodes behind it and
+   * reads at block 0). It is left alone for a while then. Undefined: it has the chain, its answer counts.
+   */
+  private behindNothing(endpoint: Endpoint | undefined): Promise<Unanswered | undefined> {
+    if (!endpoint || Date.now() - (endpoint.provenAt ?? -Infinity) < BLOCKS_PROVEN_MS) return Promise.resolve(undefined);
+    endpoint.proving ??= this.postTo(endpoint, JSON.stringify({ jsonrpc: '2.0', id: this.nextRequestId++, method: 'eth_blockNumber', params: [] }))
+      .then((result) => {
+        if (result instanceof Unanswered) {
+          endpoint.pausedUntil = Date.now() + FAILURE_PAUSE_MS;
+          return result;
+        }
+        endpoint.provenAt = Date.now();
+        return undefined;
+      })
+      .finally(() => (endpoint.proving = undefined));
+    return endpoint.proving;
   }
 
   /**
@@ -685,7 +745,9 @@ export class PostRpcProvider extends JsonRpcApiProvider {
         if (!endpoint) break;
       }
       if (!endpoint.checked && !(await this.check(endpoint))) continue;
-      const result = await this.postTo(endpoint, body, sending);
+      const answer = await this.postTo(endpoint, body, sending);
+      const nothing = !(answer instanceof Unanswered) && !sending && foundNothing(body, answer.body) ? await this.behindNothing(endpoint) : undefined;
+      const result = nothing ?? answer;
       if (!(result instanceof Unanswered)) {
         if (failed && last && failed !== endpoint) this.note(failed, endpoint, last);
         if (sending && this.options.relayTransactions) this.relay(body, endpoint);

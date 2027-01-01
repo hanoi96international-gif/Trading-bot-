@@ -20,6 +20,7 @@ function setup() {
   const state = { owner: ME, cards: 5n, gas: 90_000n, native: 10n ** 18n, silent: false };
   const answer = (method: string, params: any[]): unknown => {
     if (method === 'eth_chainId') return '0x2105';
+    if (method === 'eth_blockNumber') return '0x10';
     if (method === 'eth_getBalance') return `0x${state.native.toString(16)}`;
     if (method === 'eth_getCode') return params[0].toLowerCase() === VAULT ? '0x60' : '0x';
     if (method === 'eth_maxPriorityFeePerGas') return '0x64';

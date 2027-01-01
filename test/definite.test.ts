@@ -9,8 +9,8 @@ import { RevertedError, isNoAnswer } from '../src/chain.ts';
 /** A contract call against a node that answers every eth_call with `answer` (the JSON-RPC result or error part). */
 async function callError(answer: Record<string, unknown>): Promise<unknown> {
   const provider = new PostRpcProvider('https://rpc.example', async (_url, body) => {
-    const { id } = JSON.parse(body) as { id: number };
-    return { status: 200, body: JSON.stringify({ jsonrpc: '2.0', id, ...answer }) };
+    const { id, method } = JSON.parse(body) as { id: number; method: string };
+    return { status: 200, body: JSON.stringify({ jsonrpc: '2.0', id, ...(method === 'eth_blockNumber' ? { result: '0x10' } : answer) }) };
   }, 8453n);
   try {
     await new Contract('0x0000000000000000000000000000000000001234', ERC20_ABI, provider).decimals();

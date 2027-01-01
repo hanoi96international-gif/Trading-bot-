@@ -7,6 +7,7 @@
 import { Contract, type Provider, ZeroAddress, getAddress } from 'ethers';
 import { lazyInterface } from './lazy-interface.ts';
 import { FeeGrowthReader, type GaugeRatesReader, type PoolRates } from './apr.ts';
+import { contractNotYet } from './chain.ts';
 import { PANCAKE_MASTERCHEFS } from './dexes.ts';
 
 export const MASTERCHEF_V3_ABI = [
@@ -115,9 +116,15 @@ async function readFarm(chef: Contract, pool: string): Promise<ChefFarm> {
   return { pid, allocPoint: info.allocPoint as bigint };
 }
 
-/** Ids of the positions `owner` has farmed in the MasterChef at `address` (none where it has no code: a test chain). */
-export async function farmedPositions(address: string, provider: Provider, owner: string): Promise<bigint[]> {
-  if ((await provider.getCode(address)) === '0x') return [];
+/**
+ * Ids of the positions `owner` has farmed in the MasterChef at `address` (none where it has no code: a test chain).
+ * `chain`: the name of the chain it is known to be on, so a node without it is at fault (thrown).
+ */
+export async function farmedPositions(address: string, provider: Provider, owner: string, chain?: string): Promise<bigint[]> {
+  if ((await provider.getCode(address)) === '0x') {
+    if (chain) throw contractNotYet(chain, 'den MasterChef von PancakeSwap');
+    return [];
+  }
   return new MasterChef(address, provider).positionsOf(owner);
 }
 

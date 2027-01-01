@@ -4,11 +4,11 @@
 // deposit goes to, no more coin than the amount, and the money arrives at the address the user chose.
 import { formatUnits, getAddress, getBytes, isAddress } from 'ethers';
 import { lazyInterface } from '../lazy-interface.ts';
-import { SOLANA_RELAY_ID } from '../chains.ts';
+import { SOLANA_RELAY_ID, chainInfo, chainLabel } from '../chains.ts';
 import { isSolanaAddress } from '../solana/base.ts';
 import type { Instruction } from '../solana/tx.ts';
 import type { ApiRequest } from './device.ts';
-import { busyCause } from '../no-connection.ts';
+import { busyCause, silentCause } from '../no-connection.ts';
 import type { HttpResponse } from './platform.ts';
 
 export const RELAY_API = 'https://api.relay.link';
@@ -27,7 +27,14 @@ export function isNativeToken(token: { chainId: string; address: string }): bool
   return token.address === nativeOf(token.chainId);
 }
 const TIMEOUT_MS = 25_000;
-const CHAINS_TTL_MS = 6 * 3600_000;
+const CHAINS_TTL_MS = 30 * 60_000;
+/** While Relay has chains of the app switched off it is asked this often whether they are back. */
+const OFF_TTL_MS = 5 * 60_000;
+/**
+ * With so many of the app's own chains off at once something has happened at Relay itself (1 January 2027: all of them, after
+ * an attack on its own money, then one after the other back on): the app's bots send nothing over it until they are back.
+ */
+export const MANY_OFF = 3;
 const approveIface = lazyInterface(['function approve(address spender, uint256 amount)']);
 const APPROVE_SELECTOR = '0x095ea7b3';
 
@@ -70,6 +77,8 @@ export interface RelayChain {
   explorerUrl?: string;
   /** Money can leave from this chain (Relay takes deposits there). */
   depositEnabled: boolean;
+  /** Relay has switched the chain off for now, both ways. */
+  off: boolean;
   /** Tokens Relay shows first on this chain. */
   featured: RelayToken[];
 }
@@ -151,7 +160,7 @@ export interface BridgeStatus {
 
 /** Talks to the Relay API through the device (the page itself may not connect anywhere). */
 export class RelayClient {
-  private chainList?: { at: number; chains: Promise<RelayChain[]> };
+  private chainList?: { at: number; chains: Promise<RelayChain[]>; ttlMs: number };
   /** The key Relay refused last, and why (another key saved starts anew). */
   private refused?: { key: string; problem: RelayKeyProblem };
 
@@ -184,16 +193,41 @@ export class RelayClient {
     return result;
   }
 
-  /** EVM chains and Solana as Relay serves them (cached for hours). */
+  /** EVM chains and Solana as Relay serves them, also those it has switched off (cached for a while). */
   chains(): Promise<RelayChain[]> {
-    if (!this.chainList || Date.now() - this.chainList.at > CHAINS_TTL_MS) {
+    if (!this.chainsFresh) {
       const chains = this.get('/chains').then((raw) => parseChains(raw));
-      chains.catch(() => {
-        if (this.chainList?.chains === chains) this.chainList = undefined;
-      });
-      this.chainList = { at: Date.now(), chains };
+      const list = { at: Date.now(), chains, ttlMs: CHAINS_TTL_MS };
+      chains.then(
+        (all) => {
+          if (ownOff(all).length) list.ttlMs = OFF_TTL_MS;
+        },
+        () => {
+          if (this.chainList === list) this.chainList = undefined;
+        },
+      );
+      this.chainList = list;
     }
-    return this.chainList.chains;
+    return this.chainList!.chains;
+  }
+
+  /** The list of chains is young enough: `chains()` does not ask Relay again. */
+  get chainsFresh(): boolean {
+    return this.chainList !== undefined && Date.now() - this.chainList.at <= this.chainList.ttlMs;
+  }
+
+  /** The next `chains()` asks Relay again. */
+  forgetChains(): void {
+    this.chainList = undefined;
+  }
+
+  /** Before a bot sends money on its own: throws (as for a service that does not answer) while Relay has trouble. */
+  async checkCalm(fromChainId: string, toChainId: string): Promise<void> {
+    const off = ownOff(await this.chains());
+    const names = off.map((chain) => ownLabel(chain.id)).join(', ');
+    if (off.length >= MANY_OFF) throw new RelayError(`Relay hat gerade ${off.length} Chains abgeschaltet (${names}): Dort ist wohl etwas passiert, deshalb schickt der Bot so lange nichts über Relay.`, silentCause('abgeschaltet'));
+    const hit = off.find((chain) => chain.id === fromChainId || chain.id === toChainId);
+    if (hit) throw new RelayError(`Relay hat ${ownLabel(hit.id)} gerade abgeschaltet.`, silentCause('abgeschaltet'));
   }
 
   /** Tokens on a chain: Relay's list, or those matching a name, symbol or address. */
@@ -283,7 +317,10 @@ export class RelayClient {
     const json = jsonOf(body);
     if (status < 200 || status >= 300) {
       const problem = key && (status === 401 || status === 403) ? (status === 401 ? 'unknown' : 'forbidden') : undefined;
-      throw new RelayError(relayMessage(status, json, Boolean(key)), { status, key: problem, ...busyCause(status) });
+      // (a chain that is off is like a service that does not answer: no failure of a bot, and the list is read again)
+      const off = (json as { errorCode?: unknown } | undefined)?.errorCode === 'CHAIN_DISABLED';
+      if (off) this.forgetChains();
+      throw new RelayError(relayMessage(status, json, Boolean(key)), { status, key: problem, ...(off ? silentCause('abgeschaltet') : busyCause(status)) });
     }
     if (json === undefined) throw new RelayError('Relay hat keine lesbare Antwort geschickt.');
     return json;
@@ -321,6 +358,7 @@ export function relayMessage(status: number, json: unknown, withKey = false): st
   if (status === 429) {
     return 'Relay bekommt gerade zu viele Anfragen (ohne API-Schlüssel drosselt Relay seit dem 11. Dezember 2026; ein kostenloser Schlüssel unter Optionen → Bridge hilft). Bitte gleich noch einmal versuchen.';
   }
+  if (/CHAIN_DISABLED|chain disabled/i.test(code + message)) return 'Relay hat eine der beiden Chains gerade abgeschaltet. Bis Relay sie wieder einschaltet, geht dieser Weg nicht.';
   if (/AMOUNT_TOO_LOW|too low/i.test(code + message)) return 'Der Betrag ist zu klein für diesen Weg (die Gebühren wären höher).';
   if (/INSUFFICIENT_FUNDS|insufficient/i.test(code + message)) return 'Dafür reicht das Guthaben nicht (mit Gebühren).';
   if (/NO_SWAP_ROUTES|NO_QUOTES|ROUTE|no routes/i.test(code + message)) return 'Für dieses Paar hat Relay gerade keinen Weg.';
@@ -328,12 +366,20 @@ export function relayMessage(status: number, json: unknown, withKey = false): st
   return `Relay: ${message || code || `Fehler ${status}`}`;
 }
 
+/** The app's own chains (its networks and Solana) Relay has switched off. */
+export function ownOff(chains: readonly RelayChain[]): RelayChain[] {
+  return chains.filter((chain) => chain.off && (chainInfo(chain.id) !== undefined || chain.id === SOLANA_CHAIN_ID));
+}
+
+const ownLabel = (chainId: string): string => (chainId === SOLANA_CHAIN_ID ? 'Solana' : chainLabel(chainId));
+
+/** EVM chains and Solana in Relay's list, switched off or not. */
 export function parseChains(raw: unknown): RelayChain[] {
   const list = (raw as { chains?: unknown })?.chains;
   if (!Array.isArray(list)) throw new RelayError('Relay hat keine Liste der Chains geschickt.');
   const out: RelayChain[] = [];
   for (const entry of list as Record<string, unknown>[]) {
-    if (entry?.disabled === true || typeof entry.id !== 'number') continue;
+    if (typeof entry?.id !== 'number') continue;
     const id = String(entry.id);
     // EVM chains and Solana; Relay's other chains (Bitcoin, Tron, Eclipse …) need wallets the app does not have
     const vm = entry.vmType === 'evm' ? 'evm' : entry.vmType === 'svm' && id === SOLANA_CHAIN_ID ? 'svm' : undefined;
@@ -359,7 +405,8 @@ export function parseChains(raw: unknown): RelayChain[] {
       gas: featured.find((token) => token.address === gas.address) ?? gas,
       iconUrl: typeof entry.iconUrl === 'string' ? entry.iconUrl : undefined,
       explorerUrl: typeof entry.explorerUrl === 'string' ? entry.explorerUrl : undefined,
-      depositEnabled: entry.depositEnabled !== false,
+      depositEnabled: entry.depositEnabled !== false && entry.disabled !== true,
+      off: entry.disabled === true,
       featured,
     });
   }

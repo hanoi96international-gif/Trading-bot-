@@ -20,6 +20,7 @@ import {
   V4_QUOTER_ABI,
   V4_STATE_VIEW_ABI,
 } from './abis.ts';
+import { contractNotYet } from './chain.ts';
 import { chainInfo } from './chains.ts';
 import { PERMIT2 } from './dexes.ts';
 
@@ -622,11 +623,15 @@ export class UniswapV4 {
     this.permit2 = new Contract(PERMIT2, PERMIT2_ABI, provider);
   }
 
-  /** Checks that all contracts belong to the same PoolManager; returns a German error text or undefined. */
-  async init(): Promise<string | undefined> {
+  /**
+   * Checks that all contracts belong to the same PoolManager; returns a German error text or undefined. `chain`: the name of
+   * the chain these contracts are known to be on, so a node without them is at fault (thrown).
+   */
+  async init(chain?: string): Promise<string | undefined> {
     const { positionManager, stateView, quoter, swapRouter } = this.addresses;
     if (!stateView || !quoter || !swapRouter) return 'Für Uniswap V4 fehlen StateView, Quoter oder Universal Router.';
     if ((await this.provider.getCode(positionManager)) === '0x') {
+      if (chain) throw contractNotYet(chain, 'den Uniswap V4-Position-Manager');
       return `Unter ${positionManager} gibt es keinen Uniswap-V4-Position-Manager. Stimmt die RPC-URL?`;
     }
     const [manager, viewManager, quoterManager, routerManager, permit2, weth, routerCode] = await Promise.all([

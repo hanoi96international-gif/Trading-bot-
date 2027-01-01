@@ -30,6 +30,7 @@ import {
   LaggingNodeError,
   PendingError,
   RevertedError,
+  contractNotYet,
   describeError,
   gasAmountText,
   incomingTransfers,
@@ -56,7 +57,7 @@ import { AUTO_RANGE_WIDTHS, bestNetRange, earningApr, learnSwapShare, netRange, 
 import { AlgebraFarming, type IncentiveKey, claimTokens, feesToVoters } from './algebra-farming.ts';
 import { type DexAdapter, UNISWAP_V3_ADAPTER, dexAdapter, factoryOf } from './dex-adapter.ts';
 import { movesAsNamed } from './fund-tokens.ts';
-import { FEE_POOL_KEY, PERMIT2, dexContracts, dexInfo, farmingDex, firstSlipstream } from './dexes.ts';
+import { FEE_POOL_KEY, PERMIT2, dexContracts, dexInfo, farmingDex, firstSlipstream, isOwnManager } from './dexes.ts';
 import { convertEarnings, observe, paidIn, takenOut } from './earnings.ts';
 import {
   ChefRatesReader,
@@ -922,7 +923,7 @@ export class Rebalancer {
   async init(): Promise<void> {
     const provider = this.chain.provider;
     if (this.v4) {
-      const problem = await this.v4.init();
+      const problem = await this.v4.init(this.knownContracts ? this.chain.chainName : undefined);
       if (problem) throw new ConfigError(problem);
       this.oracle = await this.v4Oracle();
       this.feeReader = new FeeGrowthReader(provider, undefined, (poolId, blockTag) => this.v4!.feeGrowth(poolId, blockTag));
@@ -932,6 +933,11 @@ export class Rebalancer {
     if (this.cfg.testChain) this.oracle?.useNames();
     if (this.wrappedGas) this.oracle?.useWrappedGas(this.wrappedGas);
     await this.initState();
+  }
+
+  /** The position manager is the one the app names for the DEX on this chain, and this is that chain (not a test's). */
+  private get knownContracts(): boolean {
+    return !this.cfg.testChain && this.cfg.rewardToken === undefined && isOwnManager(this.dex.id, this.chain.chainId.toString(), this.cfg.positionManager);
   }
 
   /** Aero, Uniswap V3 and their forks: position manager and router of one factory, prices from that factory. */
@@ -945,6 +951,7 @@ export class Rebalancer {
     ]);
     if (code.status === 'rejected') throw code.reason;
     if (code.value === '0x') {
+      if (this.knownContracts) throw contractNotYet(this.chain.chainName, `den ${this.dex.name}-Position-Manager`);
       throw new ConfigError(
         `Auf ${this.chain.chainName} gibt es unter ${this.cfg.positionManager} keinen ${this.dex.name}-Position-Manager. Stimmt die RPC-URL?`,
       );
@@ -1000,7 +1007,10 @@ export class Rebalancer {
     const address = dexContracts(this.dex.id, chainId)?.masterChef;
     if (!address) return undefined;
     try {
-      if ((await provider.getCode(address)) === '0x') return undefined;
+      if ((await provider.getCode(address)) === '0x') {
+        if (this.knownContracts) throw contractNotYet(this.chain.chainName, `den MasterChef von ${this.dex.name}`);
+        return undefined;
+      }
       return await MasterChef.connect(chainId, this.cfg.positionManager, provider, address);
     } catch (error) {
       if (isNoAnswer(error)) throw error;
