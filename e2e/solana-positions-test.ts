@@ -54,7 +54,10 @@ function readPool(address: string, dex: 'orca' | 'raydium'): ClmmPool {
   return dex === 'orca' ? parseOrcaPool(address, data) : parseRaydiumPool(address, data);
 }
 
-const SOL_USD = priceOfSqrt(readPool(TEST_POOLS.solUsdc.address, 'raydium').sqrtPrice, 9, 6);
+const poolSolUsd = () => priceOfSqrt(readPool(TEST_POOLS.solUsdc.address, 'raydium').sqrtPrice, 9, 6);
+const SOL_USD = poolSolUsd();
+/** What SOL costs elsewhere: a scenario that moves its pool lets the market follow, else the bot waits for the two to agree. */
+let solMarket = SOL_USD;
 
 /** Jupiter's token list as the wallet sees it: prices of USDC and SOL (the bot derives the other side from the pool). */
 const tokens = {
@@ -67,7 +70,7 @@ const tokens = {
   info: async (mints: string[]) =>
     new Map(
       mints.flatMap((mint): [string, SolanaTokenInfo][] => {
-        const price = mint === USDC_MINT ? 1 : mint === WSOL_MINT ? SOL_USD : undefined;
+        const price = mint === USDC_MINT ? 1 : mint === WSOL_MINT ? solMarket : undefined;
         if (price === undefined) return [];
         const symbol = mint === USDC_MINT ? 'USDC' : 'SOL';
         return [[mint, { mint, symbol, decimals: mint === USDC_MINT ? 6 : 9, program: chain.get(mint)!.owner, usdPrice: price, verified: true } as SolanaTokenInfo]];
@@ -513,9 +516,16 @@ async function raydiumSolScenario(): Promise<void> {
 
   // out of range: closed and opened again (SOL wrapped and unwrapped in the same transactions)
   const oldMint = slot.mint;
+  const { liquidity } = position;
   priceBelow(address, 'raydium', position.tickLower);
   await bot.positions.run();
   advance(DEFAULT_WAIT_SECONDS * 1000 + 1_000);
+  await bot.positions.run();
+  // somebody moved only this pool, SOL costs elsewhere what it did: the position stays as it is
+  assert.match(slot.doubt?.text ?? '', /unter dem Marktpreis/);
+  assert.deepEqual([slot.job, slot.mint, positionOf(slot)!.liquidity], [undefined, oldMint, liquidity], 'der Bot wartet, bis der Preis passt');
+  // the market goes there, too: on with it
+  solMarket = poolSolUsd();
   await bot.positions.run();
   assert.equal(slot.job, undefined, `Rebalance fertig (${slot.lastError ?? ''})`);
   assert.notEqual(slot.mint, oldMint);
@@ -525,7 +535,7 @@ async function raydiumSolScenario(): Promise<void> {
   assertBotRest(slot, owner.address, user, 'Rebalance');
   assert.equal(chain.get(associatedTokenAddress(owner.address, WSOL_MINT)), undefined, 'kein Wrapped-SOL-Konto übrig');
   await bot.positions.exit(slot.id, () => undefined);
-  ok('Raydium SOL/USDC: Rebalance (neue Position), aufgelöst');
+  ok('Raydium SOL/USDC: nur der Pool weggeschoben: der Bot wartet; mit dem Markt: Rebalance (neue Position), aufgelöst');
 
   // a wide range (±20 %): both of its tick arrays are new; their rent is asked at the chain, allowed and paid
   const rent = chain.svm.minimumBalanceForRentExemption(10_240n);
@@ -701,13 +711,14 @@ async function transferFeeScenario(): Promise<void> {
  * opening with a swap, rebalances over new accounts, compound, increase, decrease, collect, exit.
  */
 async function resultScenario(): Promise<void> {
+  const OWN_SOL = 20_000_000_000n;
   for (const [name, dex, address] of [
     ['Raydium SOL/USDC', 'raydium', TEST_POOLS.solUsdc.address],
     ['Orca GLDx/USDC', 'orca', TEST_POOLS.gldx.address],
     ['Raydium QQQx/USDC', 'raydium', TEST_POOLS.qqqx.address],
   ] as const) {
     const owner = newSolanaKeypair();
-    chain.airdrop(owner.address, 20_000_000_000n);
+    chain.airdrop(owner.address, OWN_SOL);
     chain.fund(owner, USDC_MINT, chain.get(USDC_MINT)!.owner, 3_000_000_000n);
     const bot = startBot(owner, address, dex);
     const first = readPool(address, dex);
@@ -730,7 +741,8 @@ async function resultScenario(): Promise<void> {
       // the rent of token accounts that stay open is the user's as well
       for (const mint of [first.mintA, first.mintB]) if (mint !== WSOL_MINT) sol += chain.get(associatedTokenAddress(owner.address, mint, chain.get(mint)?.owner ?? program))?.lamports ?? 0n;
       const held = other === WSOL_MINT ? 0 : (Number(walletAmount(owner.address, other)) / 10 ** chain.get(other)!.data[44]!) * otherUsd;
-      return (Number(sol) / 1e9) * SOL_USD + Number(walletAmount(owner.address, USDC_MINT)) / 1e6 + held + (view ? view.valueUsd! + view.earnedUsd! : 0);
+      // (only what came or went counts at the price of now: that the user's own SOL costs less is no result of the position)
+      return (Number(sol - OWN_SOL) / 1e9) * solMarket + Number(walletAmount(owner.address, USDC_MINT)) / 1e6 + held + (view ? view.valueUsd! + view.earnedUsd! : 0);
     };
     const start = await wealth();
     // what the form says before anything is sent, with more room above the price than below
@@ -758,6 +770,7 @@ async function resultScenario(): Promise<void> {
     for (let round = 1; round <= 3; round++) {
       if (worthA > 4) priceAbove(address, dex, positionOf(slot)!.tickUpper);
       else priceBelow(address, dex, positionOf(slot)!.tickLower);
+      if (other === WSOL_MINT) solMarket = poolSolUsd();
       // the range is planned around the price before the bot's own swap: how far that swap moves the price depends on how
       // deep the pool was on the day of the snapshot
       const { price: planned } = await bot.positions.read(slot);

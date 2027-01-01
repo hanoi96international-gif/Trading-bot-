@@ -31,11 +31,11 @@ aktualisieren.
 
 ## Stand und offene Punkte (01.01.2027, released ist 2.3.2)
 
-### Übergabe (01.01.2027, achtundfünfzigster Stand): hier anfangen
+### Übergabe (01.01.2027, neunundfünfzigster Stand): hier anfangen
 
 **Zuerst nach neueren Branches sehen** (`git fetch origin; git for-each-ref --sort=-committerdate refs/remotes | head`): Eine neue Session beginnt bei `main`, die neueste Übergabe liegt oft auf einem Branch. Am 31.12.2026 übersah ich das und merkte es erst vor dem Release; der Nutzer fand es zu Recht „ärgerlich“.
 **Stand:** Auf `main` ist 2.3.2 (versionCode 111). **Alles andere liegt auf `claude/optimistic-pasteur-8b8kwk`** („Alles zusammenführen“, Nutzer, 01.01.2027): `claude/confident-albattani-56h6z0` mit den vier Aufträgen vom 30.12.2026 und allen Branches davor, dazu die Prüfung jedes Tauschs der Bots (Abschnitt „2.3.3“). Nächste Version 2.3.3 (versionCode 112), ein gemeinsames Release, sobald alles geprüft ist; kein Teil-Release vorab.
-**Zuerst `notes/offene-punkte.md`, Teil 0, „Hier weitermachen“:** Der Code ist zusammengeführt, aber außer Typprüfung und Unit-Tests ist darauf noch nichts gelaufen. Den Keystore braucht die nächste Session wieder vom Nutzer (die alte Sandbox ist dann weg).
+**Zuerst `notes/offene-punkte.md`, Teil 0, „Hier weitermachen“:** Der Code ist zusammengeführt; Unit-Tests, alle sechs Ketten-Tests, `e2e:solana`, `test:web` und `test:guard` bestehen darauf. Es fehlen App-Test (im ersten Drittel ohne Meldung), Java-Tests, Lint, Zufallsklicker, Update-Probe und die Reste der großen Arbeit. Den Keystore braucht die nächste Session wieder vom Nutzer (die alte Sandbox ist dann weg).
 **Was fehlt und in welcher Reihenfolge, steht in `notes/offene-punkte.md`, Teil 0 (zehn Punkte, 1, 2, 3 und 8 erledigt).** Nach jedem fertigen Stück committen und pushen.
 Auftrag des Nutzers: „Weiter mit Übergabe / Claude.md und to do Liste / Alles abarbeiten“, „Du hast alles Berechtigungen die du brauchst“ (Umgebung, Push, Release auf `main`; nicht: Pull Requests), „Alles was nicht übernommen wird löschen“ (fünf alte Branches, siehe „Releases und Branches“: aus der Cloud abgelehnt).
 - **Was ein Dollar ist, braucht einen Beleg an der Adresse** (`scripts/dollar-nachweis.ts`): eine offene Liste, die den Vertrag nennt, oder die Chain (Umtausch 1:1, derselbe Eigner wie beim Original, hinterlegtes Geld). Eine Kategorie bei CoinGecko ist keiner, ein Kurs auch nicht: Hinter einem echten Dollar (thUSD) lagen 20.600 $, hinter einem ohne jeden Bürgen 16.300 $; der Markt kann nur widerlegen.
@@ -129,6 +129,8 @@ Auftrag: „Weiter mit Übergabe und to do Liste“. Aufbau in `notes/entwickler
 - **Zwei Stände zusammenführen:** Git meldete 47 Konflikte; die gefährlicheren Stellen meldete es nicht (zwei Fassungen derselben Idee nebeneinander, zwei Schutzregeln, die sich gegenseitig aufhalten). Nach dem Auflösen den Unterschied zu **beiden** Ständen lesen.
 - **Geprüft am 31.12.2026, vor dem Zusammenführen:** `npm test` 1251, App-Test ganz bestanden samt 221 schmalen Ansichten auf fünf Breiten, `test:web` 17, `test:guard` 19, `e2e`, `uniswap`, `pancake`, `sushi`, `uniswap-v4`, `algebra` und `e2e:solana` (98) bestanden, 20 Java-Tests, Lint 0, Warnungen 0. Zufallsklicker: fünf Läufe normal, vier schmal, vier mit
   gestörten Antworten (866 gestört), ohne Fund. Update-Probe 2.3.2 → 2.3.3 im Browser bestanden; am Java-Teil hat sich nichts geändert, das virtuelle Handy lief deshalb nicht. Forks nicht wiederholt.
+- **Ein Test, der nur einen Pool bewegt, hält den Bot an:** Seit 2.3.3 vergleicht er vor jedem automatischen Rebalance mit den anderen Pools des Paars und dem Marktkurs. In Tests den „Markt“ mitziehen (`besides`, `solMarket`, `moveTo(…, 50)`), nicht den Schutz abschalten.
+- **Scheitert nach dem Zusammenführen ein Test, zuerst denselben Test auf dem unveränderten Stand** laufen lassen (Worktree, 20 Sekunden): So war klar, dass es nicht am Zusammenführen lag.
 - **Gegenprobe als Skript:** Jede Änderung einzeln in einer Kopie zurücknehmen, mindestens ein Test muss scheitern (29 von 29). Dauert mit den betroffenen Testdateien eine Minute.
 
 ### 2.3.2 (released 30.12.2026, Branch `claude/magical-fermi-924d9i`, versionCode 111): Knoten, die nur so tun, Vermittler auf jungen Chains, Tausch ohne Kurs
