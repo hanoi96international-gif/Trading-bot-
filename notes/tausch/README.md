@@ -33,6 +33,30 @@ Wo der Knoten `eth_simulateV1` kann, rechnet ein zweiter Zeuge V4-Wege ohne die 
 | Arc | 30 | 23 | 0 | 7 | 1,7 s | 26 (56) |
 | Mantle | 8 | 8 | 0 | 0 | 3,6 s | 16 (27) |
 
+**Noch einmal am 01.01.2027, auf dem Stand des Releases** (mit Velora; vier Chains zugleich, deshalb etwas langsamer):
+
+| Chain | Tausche | Angebot | kein Weg | kein Halter gefunden | Mitte | Anfragen (höchstens) |
+|---|---|---|---|---|---|---|
+| Ethereum | 34 | 34 | 0 | 0 | 0,9 s | 16 (45) |
+| BNB Chain | 24 | 23 | 0 | 1 | 1,3 s | 13 (28) |
+| Base | 34 | 33 | 0 | 1 | 1,3 s | 16 (32) |
+| Arbitrum | 26 | 21 | 3 | 2 | 1,2 s | 15 (30) |
+| OP Mainnet | 18 | 18 | 0 | 0 | 1,6 s | 14 (33) |
+| Polygon | 20 | 20 | 0 | 0 | 0,9 s | 12 (29) |
+| Avalanche | 18 | 16 | 0 | 2 | 0,9 s | 15 (32) |
+| Unichain | 12 | 12 | 0 | 0 | 0,6 s | 11 (24) |
+| Ink | 34 | 24 | 1 | 9 | 3,5 s | 37 (55) |
+| Robinhood Chain | 34 | 28 | 0 | 6 | 2,0 s | 48 (75) |
+| X Layer | 34 | 14 | 10 | 10 | 3,7 s | 21 (48) |
+| HyperEVM | 8 | 8 | 0 | 0 | 3,2 s | 31 (51) |
+| Arc | 28 | 23 | 0 | 5 | 1,7 s | 24 (49) |
+| Mantle | 8 | 8 | 0 | 0 | 3,5 s | 16 (27) |
+
+- **Der zweite Zeuge** kam 45-mal von 45 auf dieselbe Menge.
+- **Die 14 ohne Weg, jeder nachgesehen:** sechs lehnt der Hook ab (v4MSTR, v4CRCL, v4COIN und v4HOOD auf X Layer, AEON auf Arbitrum beim Kauf und beim Verkauf; beim Verkauf stand nur „Kein Weg gefunden“, jetzt steht der Grund dabei). Bei sieben konnte der Kursdienst gerade nicht gefragt werden (X Layer, FORA auf Arbitrum): GeckoTerminal nimmt 30 Fragen je Minute, und die Probe fragt für jeden Token; die App sagt genau das und rät, es in einer Minute noch einmal zu versuchen. **Einer war ein Fehler der App:** SIPHON auf Ink ließ sich kaufen (ETH → HKT → SIPHON), der Verkauf hieß „Kein Weg gefunden“.
+- **Der Fehler:** Liegt der Pool mit dem teuren Hook im ersten der zwei Schritte, ließ die App ihn auch von Hand weg (`twoSteps` in `trader.ts` fragte den ersten Schritt wie für einen Bot). Beim Kauf ist er der zweite Schritt, da galt er. Jetzt gilt er in beiden. Dabei aufgefallen: Ein Weg über zwei Schritte mit so einem Hook war vorgewählt und trug die Warnung nicht; jetzt muss man ihn selbst wählen.
+
+Aus dem ersten Lauf (31.12.2026):
 - **Der zweite Zeuge** kam überall auf dieselbe Menge (0,000 %), außer bei RUBBO auf Ink, dessen Kurs sich sekündlich verschiebt.
 - **Die fünf ohne Weg** sind richtig: Aus dem Pool von QUADRA auf Base war um 16:52 Uhr UTC alles Geld abgezogen worden (die Ticks sind leer, DexScreener nannte eine halbe Stunde später noch 91.000 $); v4MSTR und v4CRCL auf X Layer und FORA auf Arbitrum liegen in Pools, deren Hook jeden fremden Router ablehnt. Die App nennt jetzt diesen Grund statt „Kein Weg gefunden“.
 - **Langsame Angebote** (6 bis 8,6 s, je Chain eins oder zwei) lagen an der Probe selbst: So viele Angebote hintereinander bremst KyberSwap („zu viele Anfragen“), dann wartet die App 3 Sekunden (`Turns`). Eine einzelne Person kommt da nicht hin.

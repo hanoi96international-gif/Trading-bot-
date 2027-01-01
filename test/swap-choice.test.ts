@@ -323,6 +323,12 @@ test('through a token between, where the hook of the second pool refuses the quo
   assert.match(plan.lines.join('\n'), /in zwei Schritten über USDC auf Base/);
   const refuses = world((swap) => step(swap) ?? 'not from here');
   await assert.rejects(refuses.trader.prepareSwap(buy), /^Error: WETH → COIN geht auf Base gerade nicht: Über USDC: Uniswap V3 0,05 % → Uniswap V3 0,3 % würde scheitern: abgelehnt \(not from here\)\./);
+  // the other way round nobody knows what would go into the second step: the reason is said at least (AEON on Arbitrum)
+  const sells = base([], () => 'nie', { stables: [USDC] }).trader;
+  const inner = sells as unknown as Inner;
+  inner.twoSteps = (Trader.prototype as unknown as Inner).twoSteps;
+  inner.poolQuotes = async (...[, , to, , , byHand]) => ({ quotes: [], silent: to === USDC && byHand ? [{ dex: 'uniswap-v4', pool: pool(3000), key: 3000 }] : [], dear: [] });
+  await assert.rejects(sells.prepareSwap(buy), /^Error: Kein Weg für WETH → COIN auf Base gefunden\. Der Hook des Pools \(Uniswap V4 0,3 %\) lehnt die Preisabfrage ab\.$/);
   // a bot does not try what the quoter could not tell
   const bot = world(() => 'nie');
   await assert.rejects(bot.trader.prepareSwap({ ...buy, byHand: false }), /Kein Weg für WETH → COIN/);

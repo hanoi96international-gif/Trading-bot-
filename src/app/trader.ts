@@ -663,6 +663,7 @@ export class Trader {
     let silent: { cause?: NoConnectionError } = {};
     // pools that gave no answer (which is not the same as no way)
     const missed: unknown[] = [];
+    const mute: PoolLeg[] = [];
     const [pools, routes, [usdIn, usdOut, usdGas], twoStepsFirst] = await Promise.all([
       directIn && directOut ? this.poolQuotes(chainId, directIn.address, directOut.address, amountIn, missed, byHand) : Promise.resolve(undefined),
       Promise.all(
@@ -680,14 +681,14 @@ export class Trader {
         gasPrice(),
       ]),
       directIn && directOut && (!aggregators.length || OWN_DEXES_CHAINS.has(chainId))
-        ? this.twoSteps(chainId, directIn.address, directOut.address, amountIn, weth?.address, missed, byHand)
+        ? this.twoSteps(chainId, directIn.address, directOut.address, amountIn, weth?.address, missed, byHand, mute)
         : Promise.resolve(undefined),
     ]);
     // elsewhere two direct pools are the way out only where nothing else found a way
     const twoSteps =
       twoStepsFirst ??
       (!pools?.quotes.length && directIn && directOut && aggregators.length && !OWN_DEXES_CHAINS.has(chainId) && routes.every((found) => !found)
-        ? await this.twoSteps(chainId, directIn.address, directOut.address, amountIn, weth?.address, missed, byHand)
+        ? await this.twoSteps(chainId, directIn.address, directOut.address, amountIn, weth?.address, missed, byHand, mute)
         : []);
     const way = (id: string, via: Way['via'], label: string, more: Partial<Way>): Way => ({ id, via, label, best: false, chosen: false, ...more });
     const ways: Way[] = [];
@@ -791,7 +792,7 @@ export class Trader {
         );
       }
       const asked = aggregators.length ? ` (weder ein direkter Pool noch über ${aggregators.map((aggregator) => aggregator.name).join(' oder ')})` : '';
-      const reason = pools?.dear[0] ?? [...failures.values()][0];
+      const reason = pools?.dear[0] ?? (mute[0] ? `Der Hook des Pools (${poolLabel(mute[0])}) lehnt die Preisabfrage ab.` : [...failures.values()][0]);
       throw new TradeError(`Kein Weg für ${symbols} auf ${chainLabel(chainId)} gefunden${asked}.${reason ? ` ${reason}` : ''}`, silent);
     }
     if (rank(first) < 2) first.best = true;
@@ -1361,9 +1362,10 @@ export class Trader {
   /**
    * Direct ways through one token between, the wrapped gas coin or a stablecoin of the chain, the best first: the best
    * pool to it, then the best pool from it for what the first one brings. For tokens that trade against one of them only
-   * (the stock tokens of Robinhood Chain against USDG or WETH). `byHand`: see poolQuotes.
+   * (the stock tokens of Robinhood Chain against USDG or WETH). `byHand`: see poolQuotes. `mute` gets the pools of a first
+   * step whose hook refused the quoter: what would go into the second is not known then.
    */
-  private async twoSteps(chainId: string, tokenIn: string, tokenOut: string, amountIn: bigint, weth: string | undefined, missed: unknown[], byHand = false): Promise<TwoStep[]> {
+  private async twoSteps(chainId: string, tokenIn: string, tokenOut: string, amountIn: bigint, weth: string | undefined, missed: unknown[], byHand = false, mute: PoolLeg[] = []): Promise<TwoStep[]> {
     const exclude = new Set([getAddress(tokenIn), getAddress(tokenOut)]);
     // the oracle's stablecoins: the chain's known ones and those it learned from the wallet (test chains)
     const oracle = await this.wallet.oracle(chainId).catch(() => undefined);
@@ -1379,8 +1381,12 @@ export class Trader {
     const tries = await Promise.all(
       between.map(async (mid) => {
         // (by hand a pool with a dear hook goes here too: what was bought there over two steps could not be sold otherwise)
-        const first = affordable((await this.poolQuotes(chainId, tokenIn, mid, amountIn, missed, byHand)).quotes);
-        if (!first || first.amountOut === 0n) return undefined;
+        const begin = await this.poolQuotes(chainId, tokenIn, mid, amountIn, missed, byHand);
+        const first = affordable(begin.quotes);
+        if (!first || first.amountOut === 0n) {
+          mute.push(...begin.silent);
+          return undefined;
+        }
         const { quotes, silent } = await this.poolQuotes(chainId, mid, tokenOut, first.amountOut, missed, byHand);
         const second = affordable(quotes);
         if (second && second.amountOut > 0n) return { first, second, mid };

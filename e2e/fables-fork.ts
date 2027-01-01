@@ -183,22 +183,29 @@ const trader = new Trader(wallet, DEFAULT_CONTRACTS);
 const log = (text: string) => console.log(`  … ${text}`);
 
 /** „Position anlegen“ of the app: 300 USDG into the pool of USDG and `other`, ±3 % (`poolId`: that pool of the pair). */
+/**
+ * Narrow, so that a push of a good percent leaves it: at a price more than 2 % off the market the bot does not rebalance
+ * (src/price-trust.ts), and the market does not move with the copy.
+ */
+const RANGE_PERCENT = 1;
+
 async function create(other: string, stake: boolean, poolId?: string): Promise<{ info: PoolInfo; range: FablesRange }> {
   const info = await trader.poolInfo({ chainId: CHAIN_ID, dex: DEX, tokens: [other, USDG], address: poolId });
   assert.ok(info.v4Key && info.v4Key.hooks !== '0x0000000000000000000000000000000000000000', 'Pool mit Hook');
   if (stake) assert.equal(info.gauge, info.v4Key.hooks, 'Markt verdient FABLES: staken im Hook');
   const usdgIs0 = getAddress(info.token0.address) === USDG;
-  const plan = await trader.planCreate({ info, amount0: usdgIs0 ? '300' : '', amount1: usdgIs0 ? '' : '300', rangePercent: 3, stake });
+  const plan = await trader.planCreate({ info, amount0: usdgIs0 ? '300' : '', amount1: usdgIs0 ? '' : '300', rangePercent: RANGE_PERCENT, stake });
   console.log(`\n=== Anlegen ${info.token0.symbol}/${info.token1.symbol} (Hook ${info.v4Key.hooks}) ===\n${plan.lines.join('\n')}`);
   const before = (await erc20(USDG).balanceOf(bot.address)) as bigint;
   const result = await trader.create(plan, log);
   const used = before - ((await erc20(USDG).balanceOf(bot.address)) as bigint);
   assert.ok(used > parseUnits('290', 6) && used <= parseUnits('300', 6), `USDG eingesetzt ${used}`);
-  // what the position did not take stays in the wallet: under 3 % of the 300 USDG
+  // what the position did not take stays in the wallet: under 6 % of the 300 USDG (so narrow a range wants another ratio
+  // after a move of a few hundredths of a percent, and the own swap moves the price as much)
   const rest0 = Number(formatUnits(result.rest0, info.token0.decimals));
   const rest1 = Number(formatUnits(result.rest1, info.token1.decimals));
   const restUsd = usdgIs0 ? rest0 + rest1 / plan.info.price : rest1 + rest0 * plan.info.price;
-  assert.ok(restUsd < 9, `Rest ${restUsd.toFixed(2)} USDG`);
+  assert.ok(restUsd < 18, `Rest ${restUsd.toFixed(2)} USDG`);
   console.log(`  Rest im Wallet ≈ ${restUsd.toFixed(2)} USDG`);
   assert.equal(result.staked, stake, stake ? 'gestakt' : 'nicht gestakt');
   const range = await ledger.range(BigInt(result.tokenId));
@@ -216,8 +223,8 @@ async function create(other: string, stake: boolean, poolId?: string): Promise<{
  * side, the price runs to the end of the scale and no bot could rebalance: then it goes to the other side (`back`).
  */
 async function pushOut(range: FablesRange, tokenIn: string, start: bigint, back?: { token: string; start: bigint }): Promise<number> {
-  let amount = start / 8n;
-  for (let i = 0; i < 30; i++) {
+  let amount = start / 20n;
+  for (let i = 0; i < 60; i++) {
     await swap(range.key, tokenIn, amount);
     const { tick } = await v4.slot0(range.poolId);
     if (tick < range.tickLower - range.key.tickSpacing || tick >= range.tickUpper + range.key.tickSpacing) {
@@ -227,7 +234,7 @@ async function pushOut(range: FablesRange, tokenIn: string, start: bigint, back?
       console.log('  (auf dieser Seite hat der Pool keine Liquidität: der Preis geht auf die andere)');
       return pushOut(range, back.token, back.start);
     }
-    amount = (amount * 13n) / 10n;
+    amount = (amount * 115n) / 100n;
   }
   throw new Error('Preis bleibt in der Range');
 }
@@ -610,7 +617,7 @@ if (runs('eth')) {
   // (little: since December 2026 there is not enough in the pool for 0.05 ETH, which the app refuses)
   assert.ok(info.v4Key && isNativeCurrency(info.v4Key.currency0), 'ETH/PONS mit nativem ETH');
   assert.ok(FABLES_CURRENT_HOOKS.map((hook) => getAddress(hook)).includes(getAddress(info.v4Key.hooks)), 'Hook des aktuellen Builds');
-  const plan = await trader.planCreate({ info, amount0: '0.015', amount1: '', rangePercent: 3, stake: info.gauge !== undefined });
+  const plan = await trader.planCreate({ info, amount0: '0.015', amount1: '', rangePercent: RANGE_PERCENT, stake: info.gauge !== undefined });
   console.log(`\n=== Anlegen ETH/PONS (Hook ${info.v4Key.hooks}) ===\n${plan.lines.join('\n')}`);
   const wethBefore = (await erc20(v4.weth).balanceOf(bot.address)) as bigint;
   const result = await trader.create(plan, log);

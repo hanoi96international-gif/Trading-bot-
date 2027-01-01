@@ -181,6 +181,15 @@ Folge für die Listen: SPYSHIELDon, YLD8on, XGLD, MAG7Xon, BNOon und XAUt0 auf P
 Base mit 56 $. Zehn Aktien haben weniger als 1.000 $ in echten Pools (AAPLon und andere von Ondo auf BNB Chain, RGTI, SOUN …) und
 bleiben mit dem Hinweis „Noch kein DEX-Pool“ in der Liste.
 
+## Die Fonds-Seite an echten Daten gemessen (01.01.2027)
+
+`notes/aktien-etf/fonds-seite-messen.ts` öffnet die Seite wie das Handy (Verzeichnis geladen, sonst nichts) und fragt zum Vergleich GeckoTerminal (`GECKO=1`).
+- **Alle Kurse des ersten Bildschirms (8 Karten) nach 4,2 statt 14,7 Sekunden.** Die Karten selbst waren schnell, aber XAUt und TSLAon warteten: Die Sammelantwort von DexScreener nennt für sie einen Pool mit wenig Geld, deshalb fragt die App sie einzeln nach, und diese Fragen standen am Ende der Schlange, hinter 33 anderen. Jetzt stehen sie dort, wo das Geld des Token sie hinstellt, und die Reihenfolge richtet sich nach dem Verzeichnis von heute statt nach der mitgelieferten Liste.
+- Eine ganze Runde: 45 Sekunden, 89 Anfragen, keine blieb ohne Antwort.
+- **Kurse gegen GeckoTerminal:** 70 verglichen, 60 bis 2 % gleich, 69 bis 5 %. Der eine darüber ist ANTx (7,7 %), ein Token ohne Börsenkurs (Firma vor dem Börsengang), der in jedem Pool anders steht. Gemessen am Feiertag: Die Börsen hatten zu, Aktien-Token laufen dann je Pool um 1 bis 3 % auseinander.
+- **34 Token mit Geld, aber ohne Kurs, die 25 größten nachgesehen:** In ihren Pools handelt niemand (Umsatz 0), oder ein Hook redet mit, oder es ist ein Pool von Metric mit erfundenem Preis (Regel 4 oben: AAPLx auf Ethereum zu 1.610 $, MUx zu 4.168 $). Die Karte sagt „kein Kurs“ und nennt das Geld.
+- **57 Token mit einem Pool ab 1.000 $ bei DexScreener, aber nicht im Verzeichnis, die 25 größten nachgesehen:** 24-mal „Gebühr zu hoch“, also mit Absicht draußen; der Pool von PGOLD auf Arbitrum liegt neben dem Markt.
+
 ## Hyperliquid
 
 `POST /info {"type":"perpConciseAnnotations"}` nennt zu jedem HIP-3-Markt Kategorie, Anzeigename und Stichwörter. Die Karte

@@ -106,7 +106,7 @@ assert.deepEqual([token0, token1], [WETH, USDG]);
 const erc20 = (address: string, signer: Wallet = bot) =>
   new Contract(
     address,
-    ['function balanceOf(address) view returns (uint256)', 'function approve(address,uint256) returns (bool)', 'function deposit() payable'],
+    ['function balanceOf(address) view returns (uint256)', 'function decimals() view returns (uint8)', 'function approve(address,uint256) returns (bool)', 'function deposit() payable'],
     signer,
   );
 const router = (signer: Wallet) => new Contract(contracts.swapRouter, ALGEBRA_ROUTER_ABI, signer);
@@ -159,7 +159,8 @@ console.log(`Position #${id} im echten Pool ${poolAddress} (Tick ${tick}, Bereic
 
 // someone sells a lot: the price leaves the range over its near bound (the swap stops at the limit price)
 const [sold, bought] = down ? [token0, token1] : [token1, token0];
-const sell = 10n ** 27n;
+// (not the same number for every token: USDG keeps balances in fewer bits than WETH)
+const sell = 10n ** (9n + BigInt(await erc20(sold).decimals()));
 await provider.send('anvil_setBalance', [whale.address, `0x${parseEther('10').toString(16)}`]);
 await deal(provider, sold, whale.address, sell);
 await mined(erc20(sold, whale).approve(contracts.swapRouter, sell));
