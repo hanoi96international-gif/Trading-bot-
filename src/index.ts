@@ -14,6 +14,9 @@ import { KyberClient, type Requester } from './app/aggregator.ts';
 import { VeloraClient } from './app/velora.ts';
 import { PairVolatility } from './app/pair-volatility.ts';
 
+/** Two stop signals within this time come from one Ctrl+C. */
+const SAME_SIGNAL_MS = 500;
+
 function loadEnvFile(path = process.env.ENV_DATEI ?? '.env'): void {
   if (existsSync(path)) process.loadEnvFile(path);
 }
@@ -110,9 +113,13 @@ async function main(): Promise<void> {
 
   let stopping = false;
   let wake: (() => void) | undefined;
+  let stoppedAt = 0;
   const stop = () => {
+    // tsx hands the signal of one Ctrl+C on a second time where the bot is busy: not yet the second Ctrl+C
+    if (stopping && Date.now() - stoppedAt < SAME_SIGNAL_MS) return;
     if (stopping) process.exit(130);
     stopping = true;
+    stoppedAt = Date.now();
     out.log('Beende nach dem laufenden Durchlauf (nochmal Strg+C erzwingt das Beenden).');
     wake?.();
   };

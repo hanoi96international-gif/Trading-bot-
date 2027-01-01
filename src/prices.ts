@@ -604,7 +604,8 @@ export class PriceOracle {
     }
     if (!best || best.depth < THIN_USD) {
       const quote = await (market ? market(token).then((named) => ((wordless = !named), named), quiet) : undefined);
-      if (quote && (!best || apart(quote.usd, best.price) > MARKET_AGREES)) return { usd: quote.usd, market: true };
+      // (with dust behind it the pool's price is none, also where it is the market's)
+      if (quote && (!best || best.depth < DUST_USD || apart(quote.usd, best.price) > MARKET_AGREES)) return { usd: quote.usd, market: true };
       confirmed = quote !== undefined;
     } else if (!this.main.has(token)) {
       const far = (quote?: MarketQuote) => quote !== undefined && quote.liquidityUsd >= MARKET_LIQUIDITY_USD && apart(quote.usd, best!.price) > MARKET_FAR;

@@ -268,6 +268,8 @@ test('prices: the market where the pools have no price or next to no money, neve
   close(await thin.oracle.usd(TKN), 7);
   quote = { usd: 5.1, liquidityUsd: 50_000 };
   close(await small([[TKN, USDC, 5, 10n ** 15n]], market).oracle.usd(TKN), 5);
+  // dust that says the same as the market: that is no reason to have no price (BLACK on Avalanche, NOVA on Ethereum)
+  close(await small([[TKN, USDC, 5, 10n ** 9n]], market).oracle.usd(TKN), 5.1);
   // deep at an absurd price: the market counts if real money stands behind it
   quote = { usd: 7, liquidityUsd: 50_000 };
   close(await small([[TKN, USDC, 168, 10n ** 18n]], market).oracle.usd(TKN), 7);

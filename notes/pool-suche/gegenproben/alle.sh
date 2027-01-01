@@ -136,4 +136,5 @@ run src/app/trader.ts swap-ways.test.ts tausch-probe.json
 run src/app/platform.ts node-trouble.test.ts antwort-evm.json
 run src/solana/rpc.ts solana-send.test.ts antwort-solana.json
 run src/rebalancer.ts reward-offer.test.ts reward-angebot.json
+run src/prices.ts prices.test.ts staub-markt.json
 echo "Ende"
