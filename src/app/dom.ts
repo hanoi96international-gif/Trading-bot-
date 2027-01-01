@@ -1,6 +1,6 @@
 // Small DOM helpers for the app. Text always goes in as text (never as HTML), so data from the chain cannot
 // inject markup.
-import { inShown, shownSign } from '../currency.ts';
+import { fromShown, inShown, shownSign } from '../currency.ts';
 import { parseDecimal, tokenText } from '../numbers.ts';
 import { readable } from '../readable.ts';
 
@@ -147,6 +147,11 @@ export function amount(value: number | undefined): string {
  */
 export function money(value: number | undefined, unit = 'USD', signed = false): string {
   return unit === 'USD' ? written(value === undefined ? undefined : inShown(value), shownSign(), signed) : written(value, unit, signed);
+}
+
+/** What 1,000 in a pool or vault earn a day, `value` in what is shown: below a cent nobody wants the digits, and a narrow phone cuts them off. */
+export function dailyText(value: number): string {
+  return value > 0 && value < 0.01 ? `< 0,01 ${shownSign()}` : `≈ ${money(fromShown(value))}`;
 }
 
 /** Money of the bots and their limits: always dollars. */

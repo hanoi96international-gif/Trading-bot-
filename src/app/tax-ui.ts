@@ -2,10 +2,10 @@
 // asked for instead of guessed, and a table for the tax adviser. And the euro's price, kept with every transaction.
 import { currencyAt } from '../currencies.ts';
 import { fundWords } from '../fund-tokens.ts';
-import { FREE_INCOME_EUR, FREE_SALES_EUR, type KnownCost, type OpenLot, type TaxReport, assetOf, openLots, taxCsv, taxReport, taxYears } from '../tax.ts';
+import { FREE_INCOME_EUR, FREE_SALES_EUR, type KnownCost, type OpenLot, type TaxReport, assetOf, costProblem, openLots, taxCsv, taxReport, taxYears } from '../tax.ts';
 import { type HeldAsset, losses, saleHint } from '../tax-hint.ts';
-import { type Child, dateTime, exactInput, glue, h, num, onChoice, parseNumber } from './dom.ts';
-import { amountHint } from '../numbers.ts';
+import { type Child, dateTime, exactInput, glue, h, num, onChoice } from './dom.ts';
+import { parseDecimal } from '../numbers.ts';
 import { icon } from './icons.ts';
 import type { Ledger } from './ledger.ts';
 import type { KeyValueStorage } from './platform.ts';
@@ -362,14 +362,10 @@ export class TaxView {
       ],
       'Speichern',
       () => {
-        const unclear = amountHint(price.value);
-        const value = parseNumber(price.value);
-        if (unclear) {
-          this.hooks.toast(unclear, true);
-          return false;
-        }
-        if (price.value.trim() && !(value > 0)) {
-          this.hooks.toast('Bitte einen Kurs über 0 eingeben oder das Feld leeren.', true);
+        const wrong = costProblem(price.value);
+        const value = parseDecimal(price.value);
+        if (wrong) {
+          this.hooks.toast(wrong, true);
           return false;
         }
         const next = { ...settings.known };

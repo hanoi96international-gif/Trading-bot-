@@ -103,7 +103,7 @@ import { type GuardBot, type SwitchBot, botSummary } from '../bots.ts';
 import { signed } from '../signed.ts';
 import { readable, reasonOf } from '../readable.ts';
 import { currencyAt, currencyLabel } from '../currencies.ts';
-import { euroShown, fromShown, showEuros, shownSign } from '../currency.ts';
+import { euroShown, showEuros, shownSign } from '../currency.ts';
 import { amountHint, typedAmount, typedValue } from '../numbers.ts';
 import { isSolanaAddress } from '../solana/base.ts';
 import { sendTelegram } from '../notify.ts';
@@ -115,6 +115,7 @@ import {
   clock,
   compactDollars,
   compactUsd,
+  dailyText,
   dateTime,
   glue,
   dotted,
@@ -3132,7 +3133,7 @@ export class AppUi {
         { class: 'pool-stats' },
         stat(check && check.countedUsd !== pool.tvlUsd ? 'TVL jetzt' : 'TVL', compactUsd(pool.tvlUsd)),
         stat('Vol. 24 h', pool.volumeUsd1d ? compactUsd(pool.volumeUsd1d) : '–'),
-        stat(`Tag je 1.000 ${shownSign()}`, `≈ ${money(fromShown(dailyPer1000(pool, window)))}`, 'earn'),
+        stat(`Tag je 1.000 ${shownSign()}`, dailyText(dailyPer1000(pool, window)), 'earn'),
         distorted
           ? h(
               'div',

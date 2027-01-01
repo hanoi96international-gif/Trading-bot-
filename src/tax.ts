@@ -4,6 +4,7 @@
 // sells both tokens at their price then, taking it out buys them anew. What cannot be told is listed, never guessed.
 import { csvCell } from './csv.ts';
 import { chainInfo } from './chains.ts';
+import { amountHint, parseDecimal } from './numbers.ts';
 import { isDollarToken } from './pegs.ts';
 import type { LedgerEntry, LedgerMove } from './app/ledger.ts';
 
@@ -376,4 +377,17 @@ export function taxCsv(report: TaxReport): string {
   total('Summe Netzwerkgebühren', report.feesEur);
   total('Noch in Positionen', report.inPositionsEur);
   return `\ufeff${rows.map((row) => row.map(csvCell).join(';')).join('\r\n')}\r\n`;
+}
+
+/** No coin, stock or bar of gold costs this much a piece: whoever types it slipped, or meant all of it together. */
+const MOST_PER_PIECE = 10_000_000;
+
+/** What is wrong with a purchase price per piece as it was typed; undefined: nothing (an empty field takes it back). */
+export function costProblem(text: string): string | undefined {
+  if (!text.trim()) return undefined;
+  const unclear = amountHint(text);
+  if (unclear) return unclear;
+  const value = parseDecimal(text);
+  if (!(value > 0)) return 'Bitte einen Kurs über 0 eingeben oder das Feld leeren.';
+  return value > MOST_PER_PIECE ? 'So viel kostet kein Token. Bitte den Kurs für ein einzelnes Stück eingeben.' : undefined;
 }

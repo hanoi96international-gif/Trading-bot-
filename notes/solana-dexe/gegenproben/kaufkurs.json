@@ -1,0 +1,12 @@
+[
+ [
+  "Kaufkurs: jede Zahl gilt",
+  "return value > MOST_PER_PIECE ?",
+  "return value < 0 ?"
+ ],
+ [
+  "Kaufkurs: Rückfrage entfällt",
+  "  if (unclear) return unclear;\n",
+  ""
+ ]
+]

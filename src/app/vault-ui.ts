@@ -16,8 +16,8 @@ import {
   vaultDailyPer1000,
   vaultSteadyApy,
 } from '../vaults.ts';
-import { type Child, append, compactDollars, compactUsd, dateTime, h, money, num, percent } from './dom.ts';
-import { fromShown, shownSign } from '../currency.ts';
+import { type Child, append, compactDollars, compactUsd, dailyText, dateTime, h, money, num, percent } from './dom.ts';
+import { shownSign } from '../currency.ts';
 import { vaultCostBox } from './hook-fee-ui.ts';
 import { headButton, moreSection } from './position-card.ts';
 import { later } from './stages.ts';
@@ -451,7 +451,7 @@ export class VaultView {
         { class: 'pool-stats' },
         stat('TVL', compactUsd(vault.tvlUsd)),
         stat('Ø 30 Tage', vault.apyMean30d !== undefined ? percent(steady) : '–'),
-        stat(`Tag je 1.000 ${shownSign()}`, `≈ ${money(fromShown(vaultDailyPer1000(vault)))}`, 'earn'),
+        stat(`Tag je 1.000 ${shownSign()}`, dailyText(vaultDailyPer1000(vault)), 'earn'),
         stat('Token', vault.assetSymbol ?? '–'),
         stat('Art', VAULT_KIND_NAMES[vault.kind]),
         stat('Daten', vault.days !== undefined ? `${num(vault.days, 0)} Tage` : '–'),

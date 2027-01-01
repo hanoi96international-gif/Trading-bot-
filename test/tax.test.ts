@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { LedgerEntry, LedgerMove } from '../src/app/ledger.ts';
 import { EuroRate } from '../src/app/tax-ui.ts';
-import { assetOf, overAYear, taxCsv, taxReport, taxYears } from '../src/tax.ts';
+import { assetOf, costProblem, overAYear, taxCsv, taxReport, taxYears } from '../src/tax.ts';
 
 const BASE = '8453';
 const at = (text: string) => new Date(text).getTime();
@@ -197,4 +197,12 @@ test('Euro-Kurs: alle sechs Stunden gelesen, ohne Antwort gilt der letzte, Unsin
   now += 7 * 3_600_000;
   second = undefined;
   assert.equal(await new EuroRate(storage, [], () => now).now(), 1.12);
+});
+
+test('Kaufkurs: was nicht stimmen kann, wird gesagt, bevor es in der Rechnung steht', () => {
+  for (const fine of ['', '  ', '0,82', '95000', '1.234,5', '10000000']) assert.equal(costProblem(fine), undefined, fine);
+  assert.match(costProblem('1.000')!, /kann zweierlei heißen/);
+  for (const none of ['0', '-5', '1e99', 'abc']) assert.match(costProblem(none)!, /über 0/, none);
+  // (the random clicker on 1 January 2027: minus 29 quadrillion euros, wider than the screen)
+  assert.match(costProblem('99999999999999')!, /So viel kostet kein Token/);
 });

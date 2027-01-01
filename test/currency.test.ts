@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { euroShown, fromShown, inShown, showEuros, shownSign } from '../src/currency.ts';
-import { compactDollars, compactUsd, dollarMoney, money, priceMoney } from '../src/app/dom.ts';
+import { compactDollars, compactUsd, dailyText, dollarMoney, money, priceMoney } from '../src/app/dom.ts';
 import { reportText } from '../src/app/daily-report.ts';
 import { dollars } from '../src/pool-health.ts';
 import { describe, feeLine } from '../src/app/bridge.ts';
@@ -30,6 +30,14 @@ test('Beträge: Dollar, bis der Nutzer Euro will und ein Kurs da ist', () => {
   assert.equal(priceMoney(0.0125, 4), '0,01 €');
   assert.equal(dollars(100), '80 €');
   assert.equal(inShown(fromShown(1000)), 1000);
+});
+
+test('Tag je 1.000: weniger als ein Cent steht als das da, nicht mit sechs Nachkommastellen', () => {
+  // (360 points wide the card cut "≈ 0,000018 $" off)
+  assert.deepEqual([0, 0.000018, 0.0099, 0.01, 0.16, 2.5].map(dailyText), ['≈ 0,00 $', '< 0,01 $', '< 0,01 $', '≈ 0,01 $', '≈ 0,16 $', '≈ 2,50 $']);
+  // 1,000 euros earn as many euros as 1,000 dollars earn dollars
+  showEuros(1.25);
+  assert.deepEqual([0.000018, 2.5].map(dailyText), ['< 0,01 €', '≈ 2,50 €']);
 });
 
 test('Beträge: Bots, Grenzen und Filter bleiben in Dollar', () => {

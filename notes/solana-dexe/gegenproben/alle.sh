@@ -12,5 +12,7 @@ run scripts/solana-verzeichnis.ts solana-verzeichnis.test.ts verzeichnis.json
 run src/solana/rpc.ts solana-program-accounts.test.ts knoten.json
 run src/pool-sources.ts pool-directory.test.ts quelle.json
 run src/pools.ts solana-clmm-programs.test.ts namen.json
+run src/app/dom.ts currency.test.ts tag.json
+run src/tax.ts tax.test.ts kaufkurs.json
 run src/app/solana-positions-ui.ts solana-clmm-programs.test.ts karte.json
 echo "Ende"
