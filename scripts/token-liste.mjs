@@ -27,6 +27,7 @@ import { join } from 'node:path';
 import { Interface, id as ethersId } from 'ethers';
 import { MULTICALL3, aggregate3Data, decodeAggregate3 } from '../src/multicall.ts';
 import { OWN_DEXES_CHAINS, appDex } from '../src/screener.ts';
+import { currencyAt } from '../src/currencies.ts';
 import { knownTokens } from '../src/prices.ts';
 import { stockTicker } from '../src/stock-tokens.ts';
 import { coinbaseTokens } from './coinbase-tokens.mjs';
@@ -164,6 +165,7 @@ const found = (coin, kind) => {
 for (const id of STABLE_CATEGORIES) for (const coin of await category(id)) found(coin, 'stable');
 const earning = new Set((await category('yield-bearing-stablecoins')).map((coin) => coin.id));
 for (const coin of await category(ALL_STABLE)) if (!earning.has(coin.id)) found(coin, 'stable');
+const rubles = new Set((await category('rub-stablecoin')).map((coin) => coin.id));
 for (const [id, kind] of Object.entries(METAL_CATEGORIES)) for (const coin of await category(id)) found(coin, isFund(coin.name) && kind === 'commodity' ? 'fund' : kind);
 for (const id of FUND_CATEGORIES) for (const coin of await category(id)) found(coin, 'fund');
 for (const id of STOCK_CATEGORIES) for (const coin of await category(id)) found(coin, isFund(coin.name) ? 'fund' : 'stock');
@@ -328,6 +330,18 @@ const nameless = [...candidates.values()].filter((entry) => !entry.stays && !ent
 for (const entry of nameless) entry.kind = 'crypto';
 if (nameless.length) console.log(`Ohne bekannten Emittenten, deshalb keine Aktien oder Fonds: ${[...new Set(nameless.map(({ coin }) => coin.name))].join(', ')}`);
 
+// The app takes a stablecoin without another currency for a dollar (listedDollar in src/prices.ts): a new one must cost
+// one. On 1 January 2027 CoinGecko's category had pmUSD at 0.31 $, Basis Cash at 0.0008 $ and a "Deutsche Mark" of
+// somebody's. Coins of other currencies come from offene-listen.ts, each with its proof.
+const isOffDollar = ({ stays, row, byHand, kind, coin, chain, address }) =>
+  !stays && !row && !byHand && kind === 'stable' && !(Math.abs((coin.current_price ?? 0) - 1) <= 0.1) && !currencyAt(chain.chainId, address);
+// coins of the ruble: A7A5 may not be traded in the EU (sanctions), and the others stand close to it
+for (const [key, { coin, stays }] of candidates) {
+  if (!rubles.has(coin.id) && !/^w?A7A5$/i.test(coin.symbol)) continue;
+  candidates.delete(key);
+  if (stays) console.log(`gestrichen (Rubel, Sanktionen): ${coin.symbol}`);
+}
+
 /** The rows by chain as the last run wrote them (plain JSON arrays in the file). */
 function lastList() {
   const out = {};
@@ -356,7 +370,7 @@ for (const [chainId, addresses] of byChain) {
     ...(await dexscreenerTokens(cached, chainId, coinsHere, direct, 0, Math.max(...Object.values(MIN_LIQUIDITY)))),
   ];
   for (const [address, token] of tokens) {
-    market.set(`${chainId}:${address}`, { symbol: token.symbol, liquidity: direct ? token.directLiquidity : token.liquidity, counted: token.counted });
+    market.set(`${chainId}:${address}`, { symbol: token.symbol, liquidity: direct ? token.directProven : token.proven, counted: token.counted });
   }
   process.stdout.write(`${chainId} `);
 }
@@ -404,7 +418,9 @@ for (const entry of candidates.values()) {
   // DexScreener names no pool of it (it knows all of these chains): none is left
   if (entry.row && DEXSCREENER_CHAINS[entry.chain.chainId]) entry.row[7] = Math.round(liquidityOf(entry) ?? 0);
 }
-const listed = [...candidates.values()].filter((entry) => !entry.row && (entry.stays || entry.byHand || (liquidityOf(entry) ?? 0) >= MIN_LIQUIDITY[entry.kind]));
+const traded = [...candidates.values()].filter((entry) => !entry.row && (entry.stays || entry.byHand || (liquidityOf(entry) ?? 0) >= MIN_LIQUIDITY[entry.kind]));
+const listed = traded.filter((entry) => !isOffDollar(entry));
+for (const { coin, chain, address } of traded.filter(isOffDollar)) console.log(`kostet keinen Dollar, deshalb nicht aufgenommen: ${coin.name} auf ${chain.chainId} (${coin.current_price ?? 'kein Kurs'}) ${address}`);
 // the logos of the coins that came from the whole list
 const bare = [...new Set(listed.filter(({ coin }) => coin.bare).map(({ coin }) => coin.id))].sort();
 for (let start = 0; start < bare.length; start += 100) {

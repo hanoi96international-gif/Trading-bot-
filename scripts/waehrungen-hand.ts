@@ -60,6 +60,11 @@ export const HAND_CURRENCIES: readonly HandCurrency[] = [
   { currency: 'KRW', symbol: 'KRW1', name: 'KRW1', chains: { 137: '0xa5a7b3933b89d386f1cc2efb9c932cc1dd08ed45', 5042: '0x303dbb88ba14626c7a927e983b73267c575315f7', 43114: '0x45617d14ff85f0f93ac9ab33f4344e87ea6669fd' } },
   { currency: 'MXN', symbol: 'eMXN', name: 'Telcoin MXN', chains: { 137: '0x68727e573d21a49c767c3c86a92d9f24bd933c99' } },
   { currency: 'MXN', symbol: 'wMXN', name: 'Mexican Peso (Ripio)', chains: { 999: '0x337e7456b420bd3481e7fa61fa9850343d610d34', 5042: '0x337e7456b420bd3481e7fa61fa9850343d610d34' } },
+  { currency: 'ARS', symbol: 'wARS', name: 'Argentine Peso (Ripio)', chains: { 999: '0x0dc4f92879b7670e5f4e4e6e3c801d229129d90d', 5042: '0x0dc4f92879b7670e5f4e4e6e3c801d229129d90d' } },
+  { currency: 'BRL', symbol: 'wBRL', name: 'Brazilian Real (Ripio)', chains: { 999: '0xd76f5faf6888e24d9f04bf92a0c8b921fe4390e0', 5042: '0xd76f5faf6888e24d9f04bf92a0c8b921fe4390e0' } },
+  { currency: 'CLP', symbol: 'wCLP', name: 'Chilean Peso (Ripio)', chains: { 999: '0x61d450a098b6a7f69fc4b98ce68198fe59768651', 5042: '0x61d450a098b6a7f69fc4b98ce68198fe59768651' } },
+  { currency: 'COP', symbol: 'wCOP', name: 'Colombian Peso (Ripio)', chains: { 999: '0x8a1d45e102e886510e891d2ec656a708991e2d76', 5042: '0x8a1d45e102e886510e891d2ec656a708991e2d76' } },
+  { currency: 'PEN', symbol: 'wPEN', name: 'Peruvian Sol (Ripio)', chains: { 999: '0x4f34c8b3b5fb6d98da888f0fea543d4d9c9f2ebe', 5042: '0x4f34c8b3b5fb6d98da888f0fea543d4d9c9f2ebe' } },
   // wUYU: CoinGecko's page of the coin (uruguayan-peso); made like wARS, wBRL, wMXN … of the same issuer, on the same chains
   { currency: 'UYU', symbol: 'wUYU', name: 'Uruguayan Peso (Ripio)', chains: { 1: '0x0b16f64948468a54ab3736a5da1a8eb83d46d602', 8453: '0x0b16f64948468a54ab3736a5da1a8eb83d46d602', 56: '0x0b16f64948468a54ab3736a5da1a8eb83d46d602', 137: '0x0b16f64948468a54ab3736a5da1a8eb83d46d602', 999: '0x0b16f64948468a54ab3736a5da1a8eb83d46d602', 5042: '0x0b16f64948468a54ab3736a5da1a8eb83d46d602' } },
   { currency: 'SGD', symbol: 'XSGD', name: 'XSGD (StraitsX)', chains: { 42161: '0xe333e7754a2dc1e020a162ecab019254b9dab653' } },

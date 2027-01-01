@@ -165,6 +165,8 @@ export function buyableTokens(chainId: string, assets: readonly RwaToken[] = ass
   for (const token of assets) {
     const place = placeOn(token, chainId, live);
     if (!place || (place.liquidityUsd < BUY_MIN_USD && !place.traders) || seen.has(key(place.address))) continue;
+    // (a stablecoin that broke and goes on as an "index": Neutrino's USDN, 0.015 $)
+    if (isDoubtfulDollar(chainId, place.address)) continue;
     seen.add(key(place.address));
     out.push({
       ...(place.traders ? { traders: place.traders } : {}),

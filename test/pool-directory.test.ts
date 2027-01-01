@@ -272,7 +272,7 @@ test('listing: the pools on Solana come with their numbers, nobody else is asked
     const { platform, calls } = platformOf((url) => (url.endsWith('/pools.json') ? answer(packed) : answer('', 503)));
     const withYields = { ...platform, yieldPools: async () => answer(yields) } as unknown as AppPlatform;
     const listing = new PoolListing(withYields);
-    const finder = new PoolFinder(withYields, () => undefined, new CatalogPools(withYields, [], undefined, undefined, listing), undefined, undefined, undefined, undefined, 60_000, listing);
+    const finder = new PoolFinder(withYields, () => undefined, new CatalogPools(withYields, [], [], undefined, listing), undefined, undefined, undefined, undefined, 60_000, listing);
     await finder.refresh();
     return { listing, calls, pools: finder.state().pools };
   };

@@ -25,6 +25,13 @@ Dabei gefunden und behoben:
 43. **Fonds-Seite:** Der erste volle Bildschirm brauchte 14,7 Sekunden, weil die einzelnen Nachfragen am Ende der Schlange standen; jetzt 4,2.
 44. **Proben mit leeren Häkchen:** Einige Proben an Kopien meldeten „bestanden“, ohne bei dem genannten DEX etwas angelegt zu haben. Jetzt scheitern sie dann.
 45. **Rechner-Bot:** Ein doppelt zugestelltes Strg+C galt als „sofort abbrechen“. Und vier Skripte importierten Namen, die es nicht mehr gibt (`test/script-imports.test.ts` prüft das jetzt).
+46. **Token-Liste mit blinden Flecken:** USDfr (2,7 Mio. $ in einem Pool) fehlte, weil CoinGecko den Coin in keiner der abgefragten Kategorien führt. Jetzt liest das Skript alle Stablecoins und nimmt das Geld auch aus dem Verzeichnis: DexScreener kannte von syrupUSDG auf Arbitrum (989 Tsd. $) und SolvBTC auf Ink keinen Pool. Dazu der uruguayische Peso (wUYU).
+47. **Ein Dollar für 97 $:** FDUSD stand auf Ethereum an einem Tag mit 97 $ da und hätte damit seinen Status als Dollar verloren. Ein Kurs ab 2 $ sagt etwas über den Pool, nicht über den Coin (`NO_INTEREST`).
+48. **Keine Aktie ohne Emittent:** StoxFi und andere Projekte aus CoinGeckos Kategorie „Aktien“ kamen als Aktie in die Liste; ohne bekannten Emittenten gelten sie als Krypto und stehen im Protokoll.
+49. **Fonds-Katalog und die Grenze von 30:** DexScreener nennt höchstens 30 Pools je Token, der Rest fiel still weg (auf Solana einer mit 36.700 $). Der Katalog liest jetzt auch das Verzeichnis: 378 statt 315 Pools, auf Solana 114 statt 96.
+50. **„1e99“ im Sparplan** (Zufallsklicker): galt neben dem Feld als Zahl und lief aus dem Bild. Speichern ließ es sich nie.
+51. **Die weite Suche brachte Müll mit:** Ein zweiter Lauf hätte USDA („500 Mio. $“ gegen 4 USDC), pmUSD (0,31 $), Basis Cash (0,0008 $) und den Rubel-Coin A7A5 als 1 $ aufgenommen. Jetzt zählt nur Geld auf beiden Seiten des Pools, ein neuer Dollar muss 0,90 bis 1,10 $ kosten, und Rubel-Coins sind draußen, auch wA7A5, das schon in der Liste stand.
+52. **Ein kaputter Dollar als „Index“:** Neutrinos USDN (0,015 $) heißt bei CoinGecko jetzt „Index Token“ und stand nach dem neuen Katalog bei den Bots zur Wahl. Was seinen Dollar verloren hat, bieten sie nicht mehr an.
 
 **Nach 2.3.3:** Byreal und PancakeSwap auf Solana (unten, C2).
 

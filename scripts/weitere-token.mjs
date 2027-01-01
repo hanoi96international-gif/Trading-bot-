@@ -99,5 +99,7 @@ export const HAND_COINS = [
   { symbol: 'XRP', name: 'XRP (Universal)', kind: 'crypto', image: logo('51658/small/UA-XRP_1.png'), chains: { 130: '0x2615a94df961278dcbc41fb0a54fec5f10a693ae' } },
   { symbol: 'USD1', name: 'USD1', kind: 'stable', image: logo('54977/small/USD1_1000x1000_transparent.png'), chains: { 5000: '0x111111d2bf19e43c34263401e0cad979ed1cdb61' } },
   { symbol: 'DOGE', name: 'Dogecoin', kind: 'crypto', image: logo('5/small/dogecoin.png'), chains: { 43114: '0x846e52d0dd71c2fdc891538b2d37ff84345c7b9f' } },
+  // CoinGecko lists it in no category of stablecoins; its home page is usdhl.xyz. Whether it is a dollar, offene-listen.ts says
+  { symbol: 'USDHL', name: 'Hyper USD', kind: 'crypto', image: logo('66679/small/usdhl.jpg'), chains: { 999: '0xb50a96253abdf803d85efcdce07ad8becbc52bd5' } },
   { symbol: 'SOL', name: 'Solana', kind: 'crypto', image: logo('4128/small/solana.png'), chains: { 43114: '0x634608ed64c61ca9e741f8095193c0bfa0fa19cc' } },
 ];

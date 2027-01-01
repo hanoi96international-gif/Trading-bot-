@@ -432,8 +432,10 @@ test('numbers of a pool only the chain knows: at the prices of the market', () =
 });
 
 test('a pool only GeckoTerminal names: in which of its two tokens the money lies the chain says', () => {
-  // its answer of 31.12.2026 for USDG against syrupUSDG, a coin nobody lists
-  const [[address, named] = assert.fail()] = readGeckoPools('42161', JSON.parse(readFileSync(new URL('./fixtures/gecko-syrupusdg.json', import.meta.url), 'utf8')));
+  // its answer of 31.12.2026 for USDG against syrupUSDG, which no list had then (the list of the app has it since: another
+  // address stands for a coin nobody lists)
+  const answer = readFileSync(new URL('./fixtures/gecko-syrupusdg.json', import.meta.url), 'utf8').replaceAll('0xe1b0dc5a21b10f1634fbfbe9976fba2ee2e1c762', '0x00000000000000000000000000000000000c0143');
+  const [[address, named] = assert.fail()] = readGeckoPools('42161', JSON.parse(answer));
   const [usdg, syrup] = [...named.symbols.keys()] as [string, string];
   assert.deepEqual([Math.round(named.tvlUsd), named.knownUsd], [958_767, 0]);
   const priceOf = (token: string) => (token === usdg ? 1 : undefined);

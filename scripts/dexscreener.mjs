@@ -36,7 +36,8 @@ const held = async (chainId, pairs) => (String(chainId) === COINBASE_CHAIN ? wit
  * Liquidity of tokens on one chain: per address (small letters) the sum over its pools, the volume of a day, its symbol
  * and name as the contract writes them, and its pools (`pairs`: address, DexScreener's DEX id and labels, liquidity). `known` is the sum over the pools that count (src/screener.ts),
  * each as far as it holds the token (hundreds of meme coins are launched against stocks, some pools are bait, and one
- * held 201,304 $ against 6 $ of the fund), `counted` the liquidity the app shows for a stock: that of its best pool (bestPools). `direct` keeps only pools of DEXes the app swaps in itself (chains without an aggregator): it gets
+ * held 201,304 $ against 6 $ of the fund), `proven` that sum as far as it lies on both sides ("USDA" on Base: 500 million
+ * of its maker's coins against 4 USDC), `directProven` in the app's own DEXes, `counted` the liquidity the app shows for a stock: that of its best pool (bestPools). `direct` keeps only pools of DEXes the app swaps in itself (chains without an aggregator): it gets
  * DexScreener's DEX id and labels ("v3").
  * Tokens whose pool of the first pass has less than `minFirstUsd` are not asked for further; without `direct`, those
  * with `enoughUsd` in that pool neither (its numbers stand for the token). `cached(name, url, waitMs)` is the script's
@@ -76,7 +77,8 @@ export async function dexscreenerTokens(cached, chainId, addresses, direct, minF
         liquidity: first.liquidity,
         known: first.liquidity,
         counted: first.liquidity,
-        directLiquidity: 0,
+        proven: first.liquidity,
+        directProven: 0,
         volume: first.volume,
         top: undefined,
         pairs: [],
@@ -84,7 +86,7 @@ export async function dexscreenerTokens(cached, chainId, addresses, direct, minF
       continue;
     }
     const pairs = await held(chainId, await cached(`ds-pairs-${chain}-${address}.json`, `https://api.dexscreener.com/token-pairs/v1/${chain}/${address}`, PAUSE_MS));
-    const token = { symbol: undefined, name: undefined, liquidity: 0, known: 0, counted: 0, directLiquidity: 0, volume: 0, top: undefined, pairs: [] };
+    const token = { symbol: undefined, name: undefined, liquidity: 0, known: 0, counted: 0, proven: 0, directProven: 0, volume: 0, top: undefined, pairs: [] };
     let best;
     for (const pair of Array.isArray(pairs) ? pairs : []) {
       const base = pair.baseToken?.address?.toLowerCase() === address;
@@ -96,10 +98,11 @@ export async function dexscreenerTokens(cached, chainId, addresses, direct, minF
       token.liquidity += liquidity;
       token.volume += Number(pair.volume?.h24) || 0;
       const inApp = direct?.(pair.dexId ?? '', pair.labels ?? []) ?? false;
-      if (inApp) token.directLiquidity += liquidity;
       const pool = poolSide(pair, String(chainId), address);
       if (pool.counts) {
         token.known += pool.liquidityUsd;
+        token.proven += pool.provenUsd;
+        if (inApp) token.directProven += pool.provenUsd;
         if (isSurer(pool, best)) best = pool;
       }
       if (typeof pair.pairAddress === 'string') token.pairs.push({ address: pair.pairAddress, dexId: pair.dexId ?? '', labels: pair.labels ?? [], liquidityUsd: liquidity });

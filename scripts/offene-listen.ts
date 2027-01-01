@@ -368,6 +368,8 @@ for (const [key, token] of byToken) {
 }
 const kept = Object.entries(CURRENCY_TOKENS).flatMap(([code, chains]) => keepEarlier(tableOf(code), chains, refused).map((key) => `${code} ${key}`));
 kept.push(...keepEarlier(broken, BROKEN_DOLLARS, recovered).map((key) => `kaputter Dollar ${key}`));
+// (broken once and without a price today it stands in the first table alone: nobody says that it came back)
+for (const [chainId, tokens] of broken) for (const token of tokens) unproven.get(chainId)?.delete(token);
 kept.push(...keepEarlier(unproven, UNPROVEN_DOLLARS, settled).map((key) => `Dollar ohne Beleg ${key}`));
 
 // the list as it would be, and what proves each of its dollars
