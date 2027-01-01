@@ -131,7 +131,9 @@ Meldungen des Nutzers: ein Foto („Angehalten: Auf Ink gibt es unter … keinen
 - **Der Lauf mit gestörten Antworten lohnt vor jedem Release,** und ein Fund darin ist erst erledigt, wenn die Stelle im Code bekannt ist. Hinter „die Antwort war unvollständig“ stand ein `null` statt des Gaspreises, das als eigener Fehler des Bots zählte; daneben galt eine **ausgeführte** Order bei Hyperliquid als abgelehnt, weil in der Antwort ein Feld fehlte.
   Was in einer Antwort zu einem Auftrag weder ja noch nein heißt, ist immer „unklar“ (`lost`, `NoConnectionError`), nie eine Absage. Um die Stelle zu finden: `e2e/suche/auftraege/spur.job.ts` (nennt jeden Fehler der Maschine mit seinem Weg durch den Code).
 - **`text()` im App-Test liest nur `main`:** Meldungen am Bildrand stehen in `.toasts`.
-- **Geprüft am 01.01.2027:** (läuft, wird vor dem Release eingetragen)
+- **Geprüft am 01.01.2027, auf dem veröffentlichten Stand:** `npm test` 1626, App-Test ganz (295 ✔) samt 238 schmalen Ansichten auf fünf Breiten, `test:web` 17, `test:guard` 19, `e2e` 80, `uniswap`, `pancake`, `sushi` je 22, `uniswap-v4` 38, `algebra` 4, `e2e:solana` 150, 24 Java-Tests, Lint 0, Warnungen 0, `check:privat`, `check:hyperliquid`, Gegenproben `stoerung-*` und `order-*`; alle Knoten der App (`knoten-pruefen.ts`).
+  Zufallsklicker normal (5 Läufe) und gestört (4 Läufe, 760 gestörte Antworten) ohne Fund, danach `spur` mit den Klickfolgen, die vorher etwas fanden. Update-Probe 2.4.0 → 2.4.1 im Browser: Tresor gleich, nichts weg, jede Seite offen. Kurz davor, auf fast demselben Stand: Klicker schmal (4 Läufe), `kreis`, `check:wege`, 57 Positionssuchen an den echten Chains.
+  Nicht wiederholt: das virtuelle Handy (am Java-Teil änderte sich nur die Versionsnummer) und die Fork-Proben.
 
 ### 2.4.0 (released 01.01.2027, Branch `claude/nifty-lovelace-vqaopp`, versionCode 114): Byreal und PancakeSwap auf Solana, erstes Angebot in einer halben Sekunde
 
