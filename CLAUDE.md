@@ -128,6 +128,9 @@ Meldungen des Nutzers: ein Foto („Angehalten: Auf Ink gibt es unter … keinen
 - **Was ein Dienst weglässt, fällt niemandem auf, bis es fehlt.** Die App warf abgeschaltete Chains beim Lesen heraus und las die Liste danach bis zum Neustart nicht mehr. Wer etwas aus einer fremden Liste streicht, das der Nutzer kennt, sagt warum.
 - **Nach einem Vorfall bei einem Dienst zuerst dessen eigene Statusseite lesen** (`status.relay.link/api/v2/incidents.json`): Dort stand, dass niemand Freigaben widerrufen muss; die Zeitungen schrieben zum Teil das Gegenteil. Die App selbst gibt Relay ohnehin nur den genauen Betrag frei.
 - **Eine frische Test-Chain steht am Block 0** und gilt jetzt zu Recht als gestört: In neuen Tests erst einen Block machen (`anvil_mine`). Nachgespielte Knoten müssen `eth_blockNumber` und die Blockzeit (`0x0f28c97d`) beantworten, sonst gilt ihre leere Antwort nicht.
+- **Der Lauf mit gestörten Antworten lohnt vor jedem Release,** und ein Fund darin ist erst erledigt, wenn die Stelle im Code bekannt ist. Hinter „die Antwort war unvollständig“ stand ein `null` statt des Gaspreises, das als eigener Fehler des Bots zählte; daneben galt eine **ausgeführte** Order bei Hyperliquid als abgelehnt, weil in der Antwort ein Feld fehlte.
+  Was in einer Antwort zu einem Auftrag weder ja noch nein heißt, ist immer „unklar“ (`lost`, `NoConnectionError`), nie eine Absage. Um die Stelle zu finden: `e2e/suche/auftraege/spur.job.ts` (nennt jeden Fehler der Maschine mit seinem Weg durch den Code).
+- **`text()` im App-Test liest nur `main`:** Meldungen am Bildrand stehen in `.toasts`.
 - **Geprüft am 01.01.2027:** (läuft, wird vor dem Release eingetragen)
 
 ### 2.4.0 (released 01.01.2027, Branch `claude/nifty-lovelace-vqaopp`, versionCode 114): Byreal und PancakeSwap auf Solana, erstes Angebot in einer halben Sekunde

@@ -18,6 +18,7 @@ cp e2e/suche/auftraege/normal.job.ts e2e/suche/laeuft/                          
 | `kreis` | Seiten, die sich im Kreis neu zeichnen: Die Uhr geht vor (2 min, 25 min, 3 h), einmal mit Netz, einmal ohne, einmal mit lauter Ablehnungen (knapp 1 h). Zählt die Zeichnungen und misst die Rechenzeit: Eine Seite, die niemand anfasst, hat Ruhe. Geteilt mit `TEIL=1/2`, einzelne Durchgänge mit `MODI=ohne Netz,Bot an` |
 | `leck` | Speicher, Elemente und Lauscher über Hunderte Reiterwechsel, Fenster und Durchläufe |
 | `update` | die alte Fassung (`ALT=<ordner>/dist/web`) arbeitet auf den Daten, dann startet die neue darauf: Tresor, Einstellungen, Bots, Verlauf, jede Seite. Ohne den Java-Teil |
+| `spur` | wo der Code über Antworten mit Lücken stolpert: jeder Fehler der Maschine mit seinem Weg durch den Code, und welche davon beim Nutzer als „die Antwort war unvollständig“ ankommen. Braucht eine eigens gebaute Seite (`SPUR=<app.js>`, steht oben im Auftrag); bremst die Seite, also nicht neben Messungen |
 | `profil` | womit die ersten Sekunden vergehen, normal und wenn alle Verträge fehlen |
 
 Eine leere Datei `ende` im Ordner beendet das Warten: Der App-Test läuft dann normal zu Ende (Tempo, schmale Ansichten). So reicht ein Lauf für Suche und strengen Test.
