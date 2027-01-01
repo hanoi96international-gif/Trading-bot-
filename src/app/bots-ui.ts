@@ -26,6 +26,7 @@ import {
   type OrderType,
   TRADER_TIMEFRAMES,
   amountInput,
+  amountSoFar,
   botExplanation,
   type DcaBot,
   dcaCovers,
@@ -1241,7 +1242,7 @@ export class BotsView {
         last = question;
         const mine = ++asked;
         clearTimeout(timer);
-        if (!paid || !bought || paid === bought || !(Number(value) > 0)) {
+        if (!paid || !bought || paid === bought || !amountSoFar(amount.value)) {
           box.replaceChildren();
           return;
         }
@@ -1277,8 +1278,8 @@ export class BotsView {
         const symbol = token ? select.selectedOptions[0]?.textContent : undefined;
         title.textContent = symbol ? `${label} in ${symbol}` : label;
         const mine = ++asked;
-        const value = Number(normalizeAmount(input.value));
-        if (!token || !(value > 0) || !Number.isFinite(value)) {
+        const value = amountSoFar(input.value);
+        if (!token || !value) {
           usd.textContent = '';
           return;
         }
@@ -1323,7 +1324,7 @@ export class BotsView {
         let many = dca?.basket !== undefined;
         const paid = () => {
           const symbol = tokenIn.selectedOptions[0]?.textContent ?? '';
-          const value = Number(normalizeAmount(amount.value)) || 0;
+          const value = amountSoFar(amount.value);
           // the bot buys for at most its limit per action at once
           const limit = parseNumber(maxTrade.value);
           return { token: tokenIn.value, symbol, amount: this.paysInDollars(chainSelect.value, tokenIn.value, symbol) && limit > 0 ? Math.min(value, limit) : value };
@@ -1390,7 +1391,7 @@ export class BotsView {
             chainSelect.value === SOLANA_RELAY_ID
               ? undefined
               : this.hooks.walletTokens().find((token) => token.chainId === chainSelect.value && (tokenIn.value === NATIVE ? token.address === undefined : token.address !== undefined && sameToken(tokenIn.value, token.address)));
-          const per = Number(normalizeAmount(amount.value));
+          const per = amountSoFar(amount.value);
           if (!tokenIn.value || !(per > 0)) {
             cover.textContent = '';
             return;

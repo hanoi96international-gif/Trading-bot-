@@ -60,6 +60,8 @@ export const HAND_CURRENCIES: readonly HandCurrency[] = [
   { currency: 'KRW', symbol: 'KRW1', name: 'KRW1', chains: { 137: '0xa5a7b3933b89d386f1cc2efb9c932cc1dd08ed45', 5042: '0x303dbb88ba14626c7a927e983b73267c575315f7', 43114: '0x45617d14ff85f0f93ac9ab33f4344e87ea6669fd' } },
   { currency: 'MXN', symbol: 'eMXN', name: 'Telcoin MXN', chains: { 137: '0x68727e573d21a49c767c3c86a92d9f24bd933c99' } },
   { currency: 'MXN', symbol: 'wMXN', name: 'Mexican Peso (Ripio)', chains: { 999: '0x337e7456b420bd3481e7fa61fa9850343d610d34', 5042: '0x337e7456b420bd3481e7fa61fa9850343d610d34' } },
+  // wUYU: CoinGecko's page of the coin (uruguayan-peso); made like wARS, wBRL, wMXN … of the same issuer, on the same chains
+  { currency: 'UYU', symbol: 'wUYU', name: 'Uruguayan Peso (Ripio)', chains: { 1: '0x0b16f64948468a54ab3736a5da1a8eb83d46d602', 8453: '0x0b16f64948468a54ab3736a5da1a8eb83d46d602', 56: '0x0b16f64948468a54ab3736a5da1a8eb83d46d602', 137: '0x0b16f64948468a54ab3736a5da1a8eb83d46d602', 999: '0x0b16f64948468a54ab3736a5da1a8eb83d46d602', 5042: '0x0b16f64948468a54ab3736a5da1a8eb83d46d602' } },
   { currency: 'SGD', symbol: 'XSGD', name: 'XSGD (StraitsX)', chains: { 42161: '0xe333e7754a2dc1e020a162ecab019254b9dab653' } },
   { currency: 'TRY', symbol: 'TRYB', name: 'BiLira', chains: { 5042: '0xfb0705023603dc86325b83d9ff6b0da7921fec17' } },
   { currency: 'TRY', symbol: 'wiTRY', name: 'Wrapped iTRY (verzinste Lira)', grows: true, chains: { 1: '0xe346c29b5b60ef870b9724c57ccfbbc631e47dee', 4663: '0x15b271d9012b5820fc42b1c495b4c1e206547de5' } },

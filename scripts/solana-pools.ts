@@ -1,7 +1,8 @@
 // For scripts/rwa-katalog.mjs: the pools of the catalog's tokens on Solana the app can open a position in (Orca
 // whirlpools, Raydium's concentrated pools, Meteora's DLMM pairs). DefiLlama, the pool finder's source there, lists
-// pools from 10,000 $ on only, and a fund's pool is often smaller. DexScreener names every pool of a token; the DEX,
-// the tokens and the fee come from the pool's own account. In the app DexScreener brings the live numbers
+// pools from 10,000 $ on only, and a fund's pool is often smaller. DexScreener names the 30 largest pools of a token (on
+// 1 January 2027 GLDx/XAUt0 on Raydium with 36,700 $ was not among them), the directory has the rest from the DEXes' own
+// lists; the DEX, the tokens and the fee come from the pool's own account. In the app DexScreener brings the live numbers
 // (src/app/catalog-pools.ts), and the fee read here makes the APR.
 import { mintInfoOf } from '../src/app/solana-positions.ts';
 import { decodeBase64 } from '../src/solana/base.ts';
@@ -72,15 +73,27 @@ export async function accounts(addresses: readonly string[]): Promise<Json[]> {
   return out;
 }
 
-/** `mints`: the catalog's tokens; `partners`: the other tokens a pool may hold (no coins with a made-up price). */
+type Listed = { address: string; tokens: readonly [string, string]; tvlUsd: number };
+
+/** Of the directory's pools on Solana those of `mints` against one of them or a partner, with enough in them. */
+export const poolsOfMints = (listed: readonly Listed[], mints: ReadonlySet<string>, partners: ReadonlySet<string>, minUsd: number): string[] =>
+  listed
+    .filter(({ tokens, tvlUsd }) => tvlUsd >= minUsd && tokens.some((token) => mints.has(token)) && tokens.every((token) => mints.has(token) || partners.has(token)))
+    .map(({ address }) => address);
+
+/**
+ * `mints`: the catalog's tokens; `partners`: the other tokens a pool may hold (no coins with a made-up price); `listed`:
+ * the directory's pools on Solana.
+ */
 export async function solanaPools(
   mints: readonly string[],
   partners: ReadonlySet<string>,
   minUsd: number,
   cached: (name: string, url: string, pauseMs: number) => Promise<unknown>,
+  listed: readonly Listed[] = [],
 ): Promise<SolanaCatalogPool[]> {
   type Pair = { dexId?: string; labels?: string[]; pairAddress?: string; baseToken?: { address?: string }; quoteToken?: { address?: string }; liquidity?: { usd?: number } };
-  const found = new Set<string>();
+  const found = new Set(poolsOfMints(listed, new Set(mints), partners, minUsd));
   for (const mint of [...new Set(mints)].sort()) {
     const pairs = await cached(`ds-pairs-solana-${mint}.json`, `https://api.dexscreener.com/token-pairs/v1/solana/${mint}`, 250);
     for (const pair of Array.isArray(pairs) ? (pairs as Pair[]) : []) {

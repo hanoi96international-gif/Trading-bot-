@@ -1720,6 +1720,12 @@ export function storedAmount(text: string): string {
   return t.includes(',') || t.indexOf('.') !== t.lastIndexOf('.') ? normalizeAmount(t) : t;
 }
 
+/** The amount in a form's field as a number while it is typed ("12,"), for what stands beside it; 0: none ("1e99", "-5"). */
+export function amountSoFar(text: string): number {
+  const amount = normalizeAmount(text);
+  return /^(\d+\.?\d*|\.\d+)$/.test(amount) ? Number(amount) : 0;
+}
+
 /** A stored amount to read ("45403.5" → "45.403,5"), digit for digit. */
 export function amountLabel(text: string): string {
   const amount = storedAmount(text);

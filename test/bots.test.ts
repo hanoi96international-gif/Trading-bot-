@@ -46,6 +46,7 @@ import {
   meanPrice,
   modeExplanation,
   nextSchedule,
+  amountSoFar,
   normalizeAmount,
   storedAmount,
   orderNote,
@@ -379,6 +380,12 @@ test('bots: amounts typed in German are read as in the rest of the app', () => {
   assert.deepEqual(['45403', '1234.5', '0.001', '1000000'].map(amountLabel), ['45.403', '1.234,5', '0,001', '1.000.000']);
   assert.equal(amountLabel('viel'), 'viel');
   assert.deepEqual(['45403', '1234.5', ''].map(amountInput), ['45403', '1234,5', '']);
+});
+
+test('what stands beside a field of a form reads only what the bot would take', () => {
+  assert.deepEqual(['1.234,5', '12,', ',5', '1 000', '0,5'].map(amountSoFar), [1234.5, 12, 0.5, 1000, 0.5]);
+  // "1e99" was worth 1.000.000.000.000… there, far out of the picture, and no bot could be saved with it
+  assert.deepEqual(['', '1e99', '-5', 'abc', '0x10', 'Infinity', '1,000,000'].map(amountSoFar), [0, 0, 0, 0, 0, 0, 0]);
 });
 
 test('an amount of a bot means the same at every reading, however often it is read, shown and saved again', () => {

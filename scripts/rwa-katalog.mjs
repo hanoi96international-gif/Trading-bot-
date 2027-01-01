@@ -29,7 +29,7 @@ import { RWA_POOLS as LAST_POOLS, RWA_TOKENS as LAST_TOKENS } from '../src/rwa-d
 import { SOLANA_STOCKS } from '../src/solana-list-data.ts';
 import { coinbaseTokens } from './coinbase-tokens.mjs';
 import { dexscreenerTokens } from './dexscreener.mjs';
-import { directoryTokens, fundsForCatalog } from './gelernte-token.ts';
+import { directoryOnSolana, directoryPools, directoryTokens, fundsForCatalog } from './gelernte-token.ts';
 import { jupiterAssets } from './jupiter.mjs';
 import { robinhoodTokens } from './robinhood-tokens.mjs';
 import { FUND, PHYSICAL, isCompany, issuerOfCoin, leverageOf } from './rwa-namen.mjs';
@@ -645,6 +645,16 @@ await Promise.all(
   }),
 );
 
+// … and those it leaves out because a token has more than the 30 pools it names (SPY on Robinhood Chain)
+const named = new Set(screenedPairs.map(({ chainId, address }) => `${chainId}:${address.toLowerCase()}`));
+let beyond = 0;
+for (const { chainId, address, tokens, tvlUsd } of await directoryPools()) {
+  if (tvlUsd < POOL_MIN_USD || named.has(`${chainId}:${address}`) || !tokens.some((token) => byChain.get(chainId)?.includes(token.toLowerCase()))) continue;
+  screenedPairs.push({ chainId, address, dexId: '', labels: [], liquidityUsd: tvlUsd });
+  beyond += 1;
+}
+console.log(`${beyond} Pools dazu aus dem Verzeichnis`);
+
 /** The app reads the live numbers of tokens from this liquidity on (RWA_LIVE_MIN_USD in src/rwa.ts). */
 const LIVE_MIN_USD = 1_000;
 if (ONLY_NEW) {
@@ -857,7 +867,7 @@ const PARTNERS = [
   'J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn',
 ];
 const solanaMints = out.map((token) => token.solana?.address).filter(Boolean);
-const solanaCatalogPools = await solanaPools(solanaMints, new Set([...PARTNERS, ...solanaMints, ...SOLANA_STOCKS.map((row) => row[0])]), POOL_MIN_USD, cached);
+const solanaCatalogPools = await solanaPools(solanaMints, new Set([...PARTNERS, ...solanaMints, ...SOLANA_STOCKS.map((row) => row[0])]), POOL_MIN_USD, cached, await directoryOnSolana());
 console.log(`Solana: ${solanaCatalogPools.length} Pools von ${solanaMints.length} Token`);
 
 writeFileSync(

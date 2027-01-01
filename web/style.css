@@ -4495,6 +4495,11 @@ button.bots-template .icon-svg {
   gap: 0 10px;
 }
 
+/* (a long number breaks, it never widens the form) */
+.bots-amount-usd {
+  overflow-wrap: anywhere;
+}
+
 .bots-form-body .field,
 .bots-limits .field {
   margin: 8px 0;

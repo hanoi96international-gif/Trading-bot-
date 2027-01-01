@@ -110,6 +110,7 @@ test('the market only speaks against a dollar, and only with enough money behind
   assert.equal(offDollar(0.9619, 3_515_706), 'below', 'alUSD auf Ethereum');
   assert.equal(offDollar(0.9382, 4_780), 'below', 'FUSD auf Arbitrum');
   assert.equal(offDollar(1.13, 82_789), 'above', 'hyUSD wächst mit Zinsen');
+  assert.equal(offDollar(97.03, 15_000), undefined, 'FDUSD auf Ethereum am 01.01.2027: so viel Zins gibt es nicht, der Pool ist verstellt');
   for (const [usd, from, name] of [[0.9835, 823_382, 'alUSD auf OP Mainnet'], [1.0273, 12_920_792, 'LUSD'], [0.9826, 25_981, 'DOLA auf OP Mainnet'], [0.9859, 19_976, 'MUSD'], [0.9612, 1_751, 'USDe auf Ink: zu wenig Geld'], [0.5, 100, 'ein leerer Pool'], [0.96, 5_000, 'bis 25.000 $ sind 5 % erlaubt']] as const)
     assert.equal(offDollar(usd, from), undefined, name);
 });
@@ -138,6 +139,8 @@ test('a dollar needs a proof and no price that speaks against it; one that costs
   assert.equal(judgeDollar({ proof, price: { usd: 1.13, from: 80_000 } }), 'grows');
   assert.equal(judgeDollar({ price: { usd: 1.15, from: 80_000 } }), 'grows', 'USD3 hat keinen Beleg und ist trotzdem in Ordnung');
   assert.equal(judgeDollar({ proof, grows: true }), 'grows', 'eine Liste nennt ihn verzinst');
+  assert.equal(judgeDollar({ proof, price: { usd: 97.03, from: 15_000 } }), 'dollar');
+  assert.equal(judgeDollar({ price: { usd: 97.03, from: 15_000 } }), 'unproven', 'ohne Beleg bleibt er keiner');
   assert.equal(judgeDollar({ grows: true, price: { usd: 0.4, from: 1e5 } }), 'broken', 'verzinst hilft nicht, wenn er seinen Dollar verlor');
 });
 

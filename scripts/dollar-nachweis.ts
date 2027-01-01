@@ -200,12 +200,17 @@ const BELOW: readonly (readonly [number, number])[] = [
 ];
 /** Above 1 $: LUSD stands at 1.027 $ (12.9 million $ behind it), one that earns interest further away (hyUSD 1.13 $). */
 const ABOVE = 0.05;
+/**
+ * From here on a price tells of the pool, not of the coin: the highest of those that earn interest stood at 1.19 $ on
+ * 1 January 2027, and FDUSD on Ethereum, a dollar by every list, at 97 $ in the one pool left to it.
+ */
+const NO_INTEREST = 2;
 
 /** Does the market say a coin is no dollar, whatever its proof? "above": it earns interest, and there is nothing wrong with it. */
 export function offDollar(usd: number, from: number): 'below' | 'above' | undefined {
   const [, most] = BELOW.find(([least]) => from >= least) ?? [];
   if (most === undefined) return undefined;
-  return usd < 1 - most ? 'below' : usd > 1 + ABOVE ? 'above' : undefined;
+  return usd < 1 - most ? 'below' : usd > 1 + ABOVE && usd < NO_INTEREST ? 'above' : undefined;
 }
 
 /** A price, and the money behind it (provenUsd). */

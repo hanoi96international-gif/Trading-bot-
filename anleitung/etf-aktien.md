@@ -116,9 +116,9 @@ HyperSwap V3 und Ramses V3 (siehe [Weitere Chains](dexe.md)).
   Uniswaps Liste, an der Chain geprüft); der Bot kann dort Positionen anlegen und rebalancen.
 - **Solana im Pool-Finder** (siehe dort): auch die Pools der xStocks bei Orca und Raydium (QQQx/USDC 2,3 Mio. $,
   SPYx/USDC 1,9 Mio. $, GLDx/USDC 0,6 Mio. $ …).
-- **Warum so viele ohne Pool?** Von 540 Fonds, Metallen und Körben des Katalogs hatten am 31.12.2026 nur 121 einen Pool, in dem der Bot
-  Positionen verwalten kann, 87 davon mit zusammen mindestens 10 Tsd. $. Je Emittent ab 10 Tsd. $: Ondo 7 von 138, Reality 0 von 99, Dinari 0 von 78,
-  xStocks 4 von 34, Robinhood 8 von 24, bStocks 7 von 21, Backpack 10 von 11, Backed 0 von 9. Bei den Aktien ist es umgekehrt: 387 von 445 haben einen.
+- **Warum so viele ohne Pool?** Von 542 Fonds, Metallen und Körben des Katalogs hatten am 01.01.2027 nur 126 einen Pool, in dem der Bot
+  Positionen verwalten kann, 90 davon mit zusammen mindestens 10 Tsd. $. Je Emittent ab 10 Tsd. $: Ondo 8 von 138, Reality 0 von 99, Dinari 0 von 78,
+  xStocks 4 von 34, Robinhood 8 von 24, bStocks 7 von 21, Backpack 11 von 11, Backed 0 von 9. Bei den Aktien ist es umgekehrt: 387 von 445 haben einen.
   Die meisten Fonds-Token werden beim
   Emittenten zum Fondspreis ausgegeben und zurückgenommen (mit KYC, nicht für US-Personen) und an Börsen wie Kraken,
   Bybit oder Bitget gehandelt; eine DEX-Liquidität gibt es nur, wo ein Market-Maker oder Anreize sie stellen. Für

@@ -39,6 +39,7 @@ export const CURRENCIES: Readonly<Record<string, Currency>> = {
   COP: { name: 'Kolumb. Peso', sign: 'C$', words: 'kolumbianischer kolumbien' },
   CLP: { name: 'Chilen. Peso', sign: 'C$', words: 'chilenischer chile' },
   PEN: { name: 'Peruan. Sol', sign: 'S/', words: 'peruanischer peru' },
+  UYU: { name: 'Urug. Peso', sign: '$U', words: 'uruguayischer uruguay' },
   BOB: { name: 'Boliviano', sign: 'Bs', words: 'bolivien' },
   TRY: { name: 'Türk. Lira', sign: '₺', words: 'türkische türkei' },
   PLN: { name: 'Złoty', sign: 'zł', words: 'zloty polnischer polen' },
@@ -97,7 +98,7 @@ const SYMBOLS: ReadonlyMap<string, string> = new Map(
   (
     'EUR:EURC,EURCV,EURE,EURS,EURI,EURQ,EUROP,EURA,EURR,EUR0,EURAU,EUROE,EUROC,AGEUR,CEUR,DEURO,VEUR,JEUR CHF:ZCHF,VCHF,XCHF,CHFAU GBP:TGBP,GBPA,GBPE,VGBP JPY:JPYC,GYEN,JPYSC ' +
     'AUD:AUDD,AUDF,AUDM,AUDX CAD:CADC,CADD,QCAD SGD:XSGD HKD:HKDAP CNY:CNHT,AXCNH KRW:KRW1,KRWQ IDR:IDRX,IDRT,XIDR MYR:MYRC PHP:PHPC VND:VNDC ' +
-    'BRL:BRZ,BRLA,BRLV,WBRL MXN:MXNB,MXNT,MXNE,WMXN ARS:WARS COP:COPM,WCOP CLP:WCLP PEN:WPEN TRY:TRYB ZAR:ZARP,ZARU NGN:CNGN'
+    'BRL:BRZ,BRLA,BRLV,WBRL MXN:MXNB,MXNT,MXNE,WMXN ARS:WARS COP:COPM,WCOP CLP:WCLP PEN:WPEN UYU:WUYU TRY:TRYB ZAR:ZARP,ZARU NGN:CNGN'
   )
     .split(' ')
     .flatMap((part) => {

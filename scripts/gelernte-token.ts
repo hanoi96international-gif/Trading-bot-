@@ -4,20 +4,35 @@
 // app the bots may buy them too. Read from the published directory, or from a file made here (VERZEICHNIS=<pools.json>).
 import { readFileSync } from 'node:fs';
 import type { LearnedToken } from '../src/learned-tokens.ts';
-import { readDirectory } from '../src/pool-directory.ts';
+import { type DirectoryPool, type PoolDirectory, type SolanaDirectoryPool, readDirectory } from '../src/pool-directory.ts';
 import { stockTicker } from '../src/rwa.ts';
 
 const PUBLISHED = 'https://raw.githubusercontent.com/hanoi96international-gif/Trading-bot-/pool-daten/pools.json';
 
-let reading: Promise<readonly LearnedToken[]> | undefined;
+let reading: Promise<PoolDirectory> | undefined;
 /** Throws where the directory is not to be had: a list made without it would look as if there were nothing new. */
-export const directoryTokens = (file = process.env.VERZEICHNIS): Promise<readonly LearnedToken[]> =>
+const directory = (file = process.env.VERZEICHNIS): Promise<PoolDirectory> =>
   (reading ??= (async () => {
-    if (file) return readDirectory(JSON.parse(readFileSync(file, 'utf8'))).tokens;
+    if (file) return readDirectory(JSON.parse(readFileSync(file, 'utf8')));
     const answer = await fetch(PUBLISHED, { signal: AbortSignal.timeout(60_000) });
     if (!answer.ok) throw new Error(`Pool-Verzeichnis: HTTP ${answer.status}`);
-    return readDirectory(await answer.json()).tokens;
+    return readDirectory(await answer.json());
   })());
+export const directoryTokens = async (file?: string): Promise<readonly LearnedToken[]> => (await directory(file)).tokens;
+
+/** Its pools on the EVM chains that the bot can manage. */
+export const directoryPools = async (file?: string): Promise<readonly DirectoryPool[]> => (await directory(file)).pools;
+/** Its pools on Solana, of all tokens, with what lies in them. */
+export const directoryOnSolana = async (file?: string): Promise<readonly SolanaDirectoryPool[]> => (await directory(file)).onSolana;
+
+/** What lies in the pools of each token that the bot can manage, in dollars, by "chain:address". */
+export async function directoryMoney(file?: string): Promise<Map<string, number>> {
+  const money = new Map<string, number>();
+  for (const { chainId, tokens, tvlUsd } of await directoryPools(file)) {
+    for (const token of tokens) money.set(`${chainId}:${token.toLowerCase()}`, (money.get(`${chainId}:${token.toLowerCase()}`) ?? 0) + tvlUsd);
+  }
+  return money;
+}
 
 /** One chain of a fund in the catalog. */
 interface FundChain {

@@ -31,7 +31,7 @@ import { knownTokens } from '../src/prices.ts';
 import { stockTicker } from '../src/stock-tokens.ts';
 import { coinbaseTokens } from './coinbase-tokens.mjs';
 import { DEXSCREENER_CHAINS, dexscreenerTokens } from './dexscreener.mjs';
-import { directoryTokens } from './gelernte-token.ts';
+import { directoryMoney, directoryTokens } from './gelernte-token.ts';
 import { robinhoodTokens } from './robinhood-tokens.mjs';
 import { ethCall } from './rpc.mjs';
 import { isFund, issuerOfCoin, shortName } from './rwa-namen.mjs';
@@ -85,6 +85,11 @@ const FUND_CATEGORIES = [
 const METAL_CATEGORIES = { 'tokenized-gold': 'metal', 'tokenized-silver': 'metal', 'tokenized-commodities': 'commodity' };
 const STABLE_CATEGORIES = ['usd-stablecoin', 'eur-stablecoin', 'bridged-usdc', 'bridged-usdt', 'bridged-dai'];
 /**
+ * Every stablecoin of CoinGecko, whatever its currency: USDfr (2.7 million $ in one pool), USDM1 and the Peso Uruguayo are
+ * in none of those above. Which of them is a dollar, offene-listen.ts decides afterwards.
+ */
+const ALL_STABLE = 'stablecoins';
+/**
  * Wrapped, bridged and staked coins (WETH, WBTC, cbBTC, wstETH …): CoinGecko leaves them out of its ranking by market
  * value. (Until 29.12.2026 only the first three were read: BTCB and ETH on BNB Chain, UBTC on HyperEVM, rETH, stETH, LBTC
  * and sUSDe were missing, tokens of pools with 100 million $.)
@@ -101,6 +106,7 @@ const WRAPPED_CATEGORIES = [
   'liquid-restaking-tokens',
   'hyperunit-ecosystem',
   'yield-bearing-stablecoins',
+  'yield-bearing-tokens',
   'asset-backed-tokens',
 ];
 /** Liquidity a token needs on the chain, in dollars: coins and stablecoins have deep pools, stocks (from what a pool of the app's directory needs on) smaller ones. */
@@ -156,6 +162,8 @@ const found = (coin, kind) => {
   kindsOf.set(coin.id, new Set([...(kindsOf.get(coin.id) ?? []), kind]));
 };
 for (const id of STABLE_CATEGORIES) for (const coin of await category(id)) found(coin, 'stable');
+const earning = new Set((await category('yield-bearing-stablecoins')).map((coin) => coin.id));
+for (const coin of await category(ALL_STABLE)) if (!earning.has(coin.id)) found(coin, 'stable');
 for (const [id, kind] of Object.entries(METAL_CATEGORIES)) for (const coin of await category(id)) found(coin, isFund(coin.name) && kind === 'commodity' ? 'fund' : kind);
 for (const id of FUND_CATEGORIES) for (const coin of await category(id)) found(coin, 'fund');
 for (const id of STOCK_CATEGORIES) for (const coin of await category(id)) found(coin, isFund(coin.name) ? 'fund' : 'stock');
@@ -314,6 +322,11 @@ for (const [chainId, rows] of Object.entries(ONLY_NEW ? {} : last)) {
     else candidates.set(key, { last: row, stays: row, coin: { symbol: row[1], name: row[2] }, kind: row[4], chain, address: row[0] });
   }
 }
+// CoinGecko's categories of stocks and funds also hold the coins of projects around them (StoxFi on Robinhood Chain): one
+// whose issuer nobody knows is a coin like any other, and named here, as an issuer may be new
+const nameless = [...candidates.values()].filter((entry) => !entry.stays && !entry.row && !entry.byHand && isAsset(entry.kind) && !entry.issuer && !issuerOf(entry.coin, entry.kind));
+for (const entry of nameless) entry.kind = 'crypto';
+if (nameless.length) console.log(`Ohne bekannten Emittenten, deshalb keine Aktien oder Fonds: ${[...new Set(nameless.map(({ coin }) => coin.name))].join(', ')}`);
 
 /** The rows by chain as the last run wrote them (plain JSON arrays in the file). */
 function lastList() {
@@ -377,10 +390,15 @@ await Promise.all(
 // ------------------------------------------------------------------ write
 
 const rowsByChain = ONLY_NEW ? last : {};
+// DexScreener drops pools nobody traded in for a day and does not know the V4 pools of some chains: what lies in those of
+// a coin, the directory counted on the chain (1 January 2027: syrupUSDG, 989,000 $ on Arbitrum, and SolvBTC on Ink)
+const counted = await directoryMoney();
 /** What counts of a token's liquidity; undefined where nobody knows it (X Layer: DefiLlama tells only the sum). */
 const liquidityOf = ({ chain, address, kind }) => {
   const live = market.get(`${chain.chainId}:${address}`);
-  return live && isAsset(kind) ? (live.counted ?? live.liquidity) : live?.liquidity;
+  if (isAsset(kind)) return live && (live.counted ?? live.liquidity);
+  const held = counted.get(`${chain.chainId}:${address}`);
+  return held === undefined ? live?.liquidity : Math.max(held, live?.liquidity ?? 0);
 };
 for (const entry of candidates.values()) {
   // DexScreener names no pool of it (it knows all of these chains): none is left
@@ -416,7 +434,7 @@ for (const entry of listed) {
     (kind === 'stock' ? shortName(coin.name).replace(/^wrapped\s+/i, '') : shortName(coin.name)) || symbol,
     decimals,
     kind,
-    issuer ?? issuerOf(coin, kind),
+    issuer ?? (issuerOf(coin, kind) || stays?.[5] || ''),
     image ? `${image[1]}small/${image[2]}` : '',
     Math.round(live.liquidity),
   ];

@@ -1,6 +1,6 @@
 // "Geld arbeitet bis zum Kauf" (since 2.3.0) at savings plans and at orders that buy: the switch of the form with what
 // it costs and brings, and the box on the bot's page.
-import { type BotSettings, type BotState, type DcaBot, NATIVE, type OrderBot, parks, payToken, percentText, tokenLabel } from '../bots.ts';
+import { type BotSettings, type BotState, type DcaBot, NATIVE, type OrderBot, amountSoFar, parks, payToken, percentText, tokenLabel } from '../bots.ts';
 import { PARK_MIN_USD } from '../park.ts';
 import { readable } from '../readable.ts';
 import { type BotRunner, type ParkPreview, daysText } from './bot-runner.ts';
@@ -97,7 +97,7 @@ export function parkSwitch(runner: BotRunner, bot: DcaBot | OrderBot | undefined
     last = key;
     const mine = ++asked;
     clearTimeout(timer);
-    if (!input.checked || !possible() || !question.token || !(Number(question.amount) > 0)) {
+    if (!input.checked || !possible() || !question.token || !amountSoFar(question.amount)) {
       box.replaceChildren(input.checked && possible() ? h('p', { class: 'small muted' }, 'Was es kostet und bringt, steht hier, sobald Token und Betrag gewählt sind.') : '');
       return;
     }
