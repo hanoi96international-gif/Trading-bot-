@@ -77,7 +77,21 @@ Das Handy schickt höchstens **vier Anfragen zugleich an einen Host** (`Lanes.ja
 - **Höchstens 10 Kursfragen je Bündel** (`MAX_QUOTES`): An allen Knoten der 14 Chains gemessen, 10 gehen überall; 20 lehnen publicnode auf BNB Chain und Mantles eigener Knoten ab, 50 auch beide Knoten von Avalanche, der von Ethereum, der Robinhood Chain, rpc-gel auf Ink und publicnode auf OP Mainnet (Grenze: 50 Millionen Gas je Aufruf). Sagt ein Knoten trotzdem „zu viel“ (`TOO_MUCH`), teilt die App das Bündel.
 - **Die Pools eines Paars** merkt sich die App (`pool-map.ts`), statt sie bei jedem Angebot neu zu suchen.
 - **Ergebnis auf Base:** rund 35 statt 240 Anfragen, 1,45 bis 1,5 s statt 5 bis 6,7 s, dieselben Angebote.
-- **Noch langsam:** das erste Angebot nach dem Start der App (3 bis 7 s) und HyperEVM (7,3 s, danach 2,2 bis 3,6 s): Dort gehen rund 32 Fragen an Pools mit Hook einzeln.
+- Langsam blieben das erste Angebot nach dem Start der App und HyperEVM; seit 2.4.0:
+
+| erstes Angebot nach dem Start | bis 2.3.4 | ab 2.4.0 | jedes weitere |
+|---|---|---|---|
+| Base | 1,1 bis 1,7 s | 0,4 bis 0,5 s | 0,5 → 0,4 s |
+| Ethereum | 1,2 bis 4,8 s | 0,5 s | 0,5 s |
+| Arbitrum | 1,7 bis 2,0 s | 0,7 bis 1,3 s | 0,7 s |
+| Robinhood Chain | 2,5 bis 3,2 s | 1,3 s | 1,2 s |
+| HyperEVM | 5,9 bis 7,5 s | 2,8 bis 4,3 s | 1,8 → 1,6 s |
+
+Gemessen am 01.01.2027 mit `scripts/rehearsal/erstes-angebot.ts` (Gas-Münze gegen Dollar, 25 $; `TRACE=1` zeigt jede Anfrage). Zwei Dinge machten es aus:
+- **`Trader.readAhead`:** Stehen beide Token im Formular, liest die App die Pools des Paars, die Zwischen-Token und die Kurse, während der Nutzer den Betrag tippt (gemessen mit 2 Sekunden). Nichts hängt davon ab; was scheitert, fragt das Angebot selbst.
+- **Guthaben und Gaspreis laufen neben den Kursfragen,** nicht davor (zwei Runden zum Knoten). Fehlt Guthaben, steht das trotzdem zuerst da.
+HyperEVM bleibt langsamer: Jede Runde zu seinen Knoten dauert 210 bis 350 ms, und ein Angebot braucht fünf.
+- **Dabei gefunden:** HyperEVMs Knoten findet manchmal seinen eigenen neuesten Block nicht („invalid block height“, 2 von 24 Angeboten), und das Angebot brach mit „could not coalesce error“ ab. Jetzt fragt die App den nächsten Knoten (`troubleOf`), und ohne ihn gilt der Gaspreis (`latestBaseFee`).
 
 Messen: 4 Bahnen und 40 ms je Anfrage dazu, sonst sieht der Rechner schneller aus als das Handy. Tests: `quotes-together`, Gegenproben in `gegenproben/`.
 

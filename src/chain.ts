@@ -309,16 +309,7 @@ export class Chain {
   }
 
   async baseFee(): Promise<bigint> {
-    let base: bigint;
-    try {
-      const block = await this.provider.getBlock('latest');
-      base = block?.baseFeePerGas ?? 0n;
-    } catch (error) {
-      // a node without the block it has just named ("invalid block height" on HyperEVM): the gas price instead (the
-      // base fee plus a tip at most, so the fee cap only comes out a little higher)
-      if (!isNoAnswer(error)) throw error;
-      base = BigInt(await this.provider.send('eth_gasPrice', []));
-    }
+    let base = await latestBaseFee(this.provider);
     // HyperEVM: the big blocks have a base fee of their own; a wallet on them must pay that one
     if (this.wallet && (await usesBigBlocks(this.provider, this.chainId, this.wallet.address))) {
       try {
@@ -937,6 +928,18 @@ export function isNoAnswer(error: unknown): boolean {
   // connection errors of Node.js on the command line: ECONNREFUSED, ENOTFOUND, ECONNRESET, EAI_AGAIN, ...
   const code = (error as { code?: unknown } | null)?.code;
   return typeof code === 'string' && /^E[A-Z_]+$/.test(code);
+}
+
+/** The base fee of the newest block. */
+export async function latestBaseFee(provider: Pick<JsonRpcApiProvider, 'getBlock' | 'send'>): Promise<bigint> {
+  try {
+    return (await provider.getBlock('latest'))?.baseFeePerGas ?? 0n;
+  } catch (error) {
+    // a node without the block it has just named ("invalid block height" on HyperEVM): the gas price instead (the
+    // base fee plus a tip at most, so the fee cap only comes out a little higher)
+    if (!isNoAnswer(error)) throw error;
+    return BigInt(await provider.send('eth_gasPrice', []));
+  }
 }
 
 /** How long a signed transaction nobody answered to is asked for and offered again before its outcome counts as open. */

@@ -2,9 +2,9 @@
 // those of the real nodes (30.12.2026).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AbiCoder, Contract, Interface } from 'ethers';
+import { AbiCoder, Contract, Interface, makeError } from 'ethers';
 import { isDefinite } from '../src/apr.ts';
-import { isNoAnswer } from '../src/chain.ts';
+import { isNoAnswer, latestBaseFee } from '../src/chain.ts';
 import { type PostFn, PostRpcProvider } from '../src/app/platform.ts';
 import { MULTICALL3 } from '../src/multicall.ts';
 
@@ -202,4 +202,33 @@ test('one of many machines behind the same address is old: asked again, the addr
   assert.deepEqual(notes, []);
   assert.equal(new URL(provider.currentUrl).host, 'a.example');
   provider.destroy();
+});
+
+test('HyperEVM, 01.01.2027: a node that does not find its own newest block is passed over; for a block by its number it is only behind', async () => {
+  const lost = { error: { code: -32603, message: 'invalid block height: 55452717' } };
+  const { provider, calls } = pair((method) => (method === 'eth_chainId' ? undefined : lost));
+  assert.equal(await provider.send('eth_getBlockByNumber', ['latest', false]), '0x7');
+  assert.deepEqual(calls, ['a eth_getBlockByNumber', 'b eth_getBlockByNumber']);
+  provider.destroy();
+  const pinned = pair(() => lost);
+  await assert.rejects(pinned.provider.send('eth_getBlockByNumber', ['0x34e23ed', false]), /invalid block height/);
+  assert.ok(pinned.calls.every((call) => call.startsWith('a ')), pinned.calls.join());
+  pinned.provider.destroy();
+  // a contract may say the same words
+  const contract = pair(() => ({ error: { code: 3, message: 'execution reverted: unknown block', data: '0x' } }));
+  await assert.rejects(contract.provider.send('eth_call', [{ to: MULTICALL3, data: '0x12345678' }, 'latest']), /unknown block|reverted/);
+  assert.ok(contract.calls.every((call) => call.startsWith('a ')));
+  contract.provider.destroy();
+});
+
+test('the base fee, where nobody finds the newest block: the gas price; a real refusal is none', async () => {
+  const lost = makeError('could not coalesce error', 'UNKNOWN_ERROR', { error: { code: -32603, message: 'invalid block height: 55452717' } } as never);
+  const asked: string[] = [];
+  const node = (block: () => Promise<unknown>) => ({ getBlock: block, send: async (method: string) => (asked.push(method), '0x64') }) as never;
+  assert.equal(await latestBaseFee(node(async () => Promise.reject(lost))), 100n);
+  assert.deepEqual(asked, ['eth_gasPrice']);
+  assert.equal(await latestBaseFee(node(async () => ({ baseFeePerGas: 7n }))), 7n);
+  assert.equal(await latestBaseFee(node(async () => null)), 0n);
+  await assert.rejects(latestBaseFee(node(async () => Promise.reject(new Error('method not supported')))), /not supported/);
+  assert.equal(asked.length, 1);
 });

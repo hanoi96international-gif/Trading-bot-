@@ -1,0 +1,7 @@
+[
+ [
+  "Wege erst nach dem Guthaben",
+  "    const asking = Promise.all([\n      directIn && directOut ? this.poolQuotes(",
+  "    await provider.getBalance(engine.address);\n    const asking = Promise.all([\n      directIn && directOut ? this.poolQuotes("
+ ]
+]

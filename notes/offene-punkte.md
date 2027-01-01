@@ -91,7 +91,7 @@ Er kann sie auf der Seite „Branches“ des Repos selbst löschen. Dort fehlt d
 **B. Tauschen: Alternativen wählen, V4 und Hooks** („Bei den swap wird zwar der beste Weg vorverlegt aber es müssen auch die Alternativen ausgewählt werden können / Ich hatte oft Probleme beim swap mit hooks oder v4 Pools“). `notes/tausch/README.md`.
 - [x] Alle Wege wählbar, jeder vorher an der Chain geprobt, nächster Weg nach einem Fehlschlag, Warnung vor Token, die man nicht mehr verkaufen kann. Ganz gegengelesen. Ein Angebot auf Base dauert 1,5 statt 5 s.
 - [x] An echten Chains gemessen (alle 14, Zahlen: `notes/tausch/README.md`, oben) (`scripts/rehearsal/v4-tausch.ts` mit dem Weg der App).
-- [ ] Vielleicht noch schneller: das erste Angebot nach dem Start (3 bis 7 s) und HyperEVM (2,2 bis 3,6 s).
+- [x] Das erste Angebot nach dem Start: auf Base und Ethereum 0,5 statt 1 bis 5 s, HyperEVM 3 bis 4 statt 6 bis 7 s (ab 2.4.0, `notes/tausch/README.md`).
 
 **A. Zwei Geräte, ein Stand** („Wenn ich die selbe wallet auf der iOS Web App und auf einem android Gerät verwenden müssen beide den selben Stand anzeigen / Wenn ich die Web os App auf dem iPhone öffne werden alte Positionen angezeigt und es wird nicht korrekt synchronisiert“)
 - [x] Die App vergleicht beim Start, beim Zurückkommen, beim Ziehen und jede Minute mit den Chains (`src/app/wallet-look.ts`, `Engine.compare`): Verschwundenes geht nach zwei übereinstimmenden Zeugen, Neues kommt dazu, eine Nachfolgerin übernimmt die Aufzeichnung, Bots folgen ihr. EVM und Solana. App-Test auf 185bdac ganz bestanden.

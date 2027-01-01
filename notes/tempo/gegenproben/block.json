@@ -1,0 +1,12 @@
+[
+ [
+  "Knoten ohne seinen neuesten Block gilt als Antwort",
+  "(lost || NODE_OWN_TROUBLE.test(error.message))",
+  "NODE_OWN_TROUBLE.test(error.message)"
+ ],
+ [
+  "auch bei einem festen Block weitergereicht",
+  "BLOCK_MISSING.test(error.message) && body.includes('\"latest\"')",
+  "BLOCK_MISSING.test(error.message)"
+ ]
+]

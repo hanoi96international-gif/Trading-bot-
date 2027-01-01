@@ -2,7 +2,7 @@
  [
   "in einem Stück gelesen",
   "await inPieces(readingDirectory(raw))",
-  "readDirectory(raw)"
+  "(() => {\n      const reading = readingDirectory(raw);\n      for (;;) {\n        const step = reading.next();\n        if (step.done) return step.value;\n      }\n    })()"
  ],
  [
   "Einträge in einem Stück",

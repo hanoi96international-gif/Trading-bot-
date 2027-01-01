@@ -115,8 +115,9 @@ const BLOCK_PARAM: Record<string, number> = {
 
 /** The node's answer says it does not have the block (yet): a node behind the others. */
 function lacksBlock(error: unknown): boolean {
-  return /header not found|block not found|unknown block|block .{0,40}not (?:found|available)|invalid block (?:height|number)/i.test(nodeText(error));
+  return BLOCK_MISSING.test(nodeText(error));
 }
+const BLOCK_MISSING = /header not found|block not found|unknown block|block .{0,40}not (?:found|available)|invalid block (?:height|number)/i;
 
 /** A simulation that failed on a node behind the wallet's last transaction is asked again at most this often. */
 const LAG_RETRIES = 6;
@@ -208,7 +209,10 @@ function troubleOf(response: HttpResponse, body: string): string | undefined {
   if (typeof error?.message === 'string') {
     // (a contract may refuse with the same words: "execution reverted: Unauthorized")
     const contract = error.code === 3 || typeof error.data === 'string' || /revert/i.test(error.message);
-    return !contract && NODE_OWN_TROUBLE.test(error.message) ? `meldet „${error.message.trim().slice(0, 100)}“` : undefined;
+    // (HyperEVM's own node does not find its newest block now and then: "invalid block height". A block asked for by its
+    // number is another matter: a node may be behind, see untilNodeKnows)
+    const lost = BLOCK_MISSING.test(error.message) && body.includes('"latest"');
+    return !contract && (lost || NODE_OWN_TROUBLE.test(error.message)) ? `meldet „${error.message.trim().slice(0, 100)}“` : undefined;
   }
   // (also a bare word or number: "Forbidden")
   if (!answer || typeof answer !== 'object' || !('result' in answer || 'error' in answer)) return ok ? 'antwortet ohne Ergebnis' : `antwortet mit HTTP ${response.status}`;

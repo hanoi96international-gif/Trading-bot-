@@ -108,3 +108,25 @@ test('lostBySize: what an amount brings less than its small part promises', () =
   assert.equal(lostBySize(1000n, 1000n, 10n, 10n), 0);
   assert.equal(lostBySize(1000n, 1100n, 10n, 10n), 0, 'mehr ist kein Verlust');
 });
+
+test('an offer asks for the ways while it looks at the wallet, and still says first what the wallet lacks', async () => {
+  const world = arc(1, (amountIn) => amountIn / 10n ** 12n);
+  const wallet = (world.trader as unknown as { wallet: { provider: () => { getBalance: () => Promise<bigint> } } }).wallet;
+  const provider = wallet.provider();
+  // the node answers only once the way was asked for: one after the other would wait for ever
+  let held = 500n * TEN;
+  provider.getBalance = async () => {
+    for (let turns = 0; !world.asked.length; turns++) {
+      assert.ok(turns < 50, 'der Weg wurde nicht gefragt, solange das Guthaben fehlt');
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    return held;
+  };
+  assert.equal((await world.trader.prepareSwap({ ...request, probe: true })).quoteOut, 100_000_000n);
+  held = TEN;
+  await assert.rejects(world.trader.prepareSwap({ ...request, probe: false }), /So viel USDC hat die Wallet nicht/);
+  // not even where nobody has a way
+  const none = arc(1, () => undefined, undefined);
+  (none.trader as unknown as { wallet: { provider: () => { getBalance: () => Promise<bigint> } } }).wallet.provider().getBalance = async () => TEN;
+  await assert.rejects(none.trader.prepareSwap({ ...request, probe: false }), /So viel USDC hat die Wallet nicht/);
+});

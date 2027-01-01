@@ -1,0 +1,12 @@
+[
+ [
+  "ohne Ausweg über den Gaspreis",
+  "    if (!isNoAnswer(error)) throw error;\n    return BigInt(await provider.send('eth_gasPrice', []));",
+  "    throw error;"
+ ],
+ [
+  "jeder Fehler gilt als stumm",
+  "    if (!isNoAnswer(error)) throw error;\n    return BigInt(await provider.send('eth_gasPrice', []));",
+  "    return BigInt(await provider.send('eth_gasPrice', []));"
+ ]
+]

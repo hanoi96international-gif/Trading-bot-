@@ -15,4 +15,7 @@ run src/app/range-reader.ts range-reader.test.ts karten.json
 run src/pools.ts pools.test.ts speichern.json
 run src/app/pool-listing.ts pool-directory.test.ts verzeichnis.json
 run src/app/trader.ts trader-market.test.ts voraus.json
+run src/app/trader.ts swap-ways.test.ts zugleich.json
+run src/app/platform.ts node-trouble.test.ts block.json
+run src/chain.ts node-trouble.test.ts grundpreis.json
 echo "Ende"

@@ -642,23 +642,6 @@ export class Trader {
     const decimalsOut = outRef?.decimals ?? 18;
     const amountIn = parseAmount(request.amount, decimalsIn);
     const slippage = request.slippagePercent ?? DEFAULT_SLIPPAGE;
-    const [native, balanceIn, { tip, maxFee }] = await Promise.all([
-      provider.getBalance(engine.address),
-      inRef && !request.probe ? this.heldBalance(chainId, inRef.address, engine.address) : Promise.resolve(0n),
-      this.wallet.fees(provider),
-    ]);
-    const gas = (inRef ? 0n : GAS.wrap) + GAS.approve + GAS.swap + (outRef ? 0n : GAS.unwrap);
-    const gasCost = gas * maxFee;
-    if (request.probe) {
-      // nothing is sent: what the wallet holds does not matter
-    } else if (inRef) {
-      if (amountIn > balanceIn) {
-        throw new TradeError(`So viel ${inRef.symbol} hat die Wallet nicht (${formatAmount(balanceIn, decimalsIn)} ${inRef.symbol}).`);
-      }
-      if (gasCost > native) throw new TradeError(`Zu wenig ${gasSymbol} für das Gas auf ${chainLabel(chainId)}.`);
-    } else if (amountIn + gasCost > native) {
-      throw new TradeError(`So viel ${gasSymbol} hat die Wallet nicht, mit Gas (${formatAmount(native, 18)} ${gasSymbol}).`);
-    }
     // all ways at once: the app's direct pools and every aggregator of the chain, with the prices to weigh the gas;
     // where there is no aggregator, or a new one (Robinhood Chain), also two direct pools through a token between
     // (ETH → USDG → NVDA)
@@ -668,7 +651,7 @@ export class Trader {
     // pools that gave no answer (which is not the same as no way)
     const missed: unknown[] = [];
     const mute: PoolLeg[] = [];
-    const [pools, routes, [usdIn, usdOut, usdGas], twoStepsFirst] = await Promise.all([
+    const asking = Promise.all([
       directIn && directOut ? this.poolQuotes(chainId, directIn.address, directOut.address, amountIn, missed, byHand) : Promise.resolve(undefined),
       Promise.all(
         aggregators.map((aggregator) =>
@@ -688,6 +671,26 @@ export class Trader {
         ? this.twoSteps(chainId, directIn.address, directOut.address, amountIn, weth?.address, missed, byHand, mute)
         : Promise.resolve(undefined),
     ]);
+    // (asked while the wallet is looked at, which alone takes two rounds to the node; what it lacks is said first)
+    asking.catch(() => undefined);
+    const [native, balanceIn, { tip, maxFee }] = await Promise.all([
+      provider.getBalance(engine.address),
+      inRef && !request.probe ? this.heldBalance(chainId, inRef.address, engine.address) : Promise.resolve(0n),
+      this.wallet.fees(provider),
+    ]);
+    const gas = (inRef ? 0n : GAS.wrap) + GAS.approve + GAS.swap + (outRef ? 0n : GAS.unwrap);
+    const gasCost = gas * maxFee;
+    if (request.probe) {
+      // nothing is sent: what the wallet holds does not matter
+    } else if (inRef) {
+      if (amountIn > balanceIn) {
+        throw new TradeError(`So viel ${inRef.symbol} hat die Wallet nicht (${formatAmount(balanceIn, decimalsIn)} ${inRef.symbol}).`);
+      }
+      if (gasCost > native) throw new TradeError(`Zu wenig ${gasSymbol} für das Gas auf ${chainLabel(chainId)}.`);
+    } else if (amountIn + gasCost > native) {
+      throw new TradeError(`So viel ${gasSymbol} hat die Wallet nicht, mit Gas (${formatAmount(native, 18)} ${gasSymbol}).`);
+    }
+    const [pools, routes, [usdIn, usdOut, usdGas], twoStepsFirst] = await asking;
     // elsewhere two direct pools are the way out only where nothing else found a way
     const twoSteps =
       twoStepsFirst ??

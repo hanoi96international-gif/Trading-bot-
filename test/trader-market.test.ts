@@ -244,8 +244,8 @@ test('read ahead: the pools of a pair and of the tokens between are asked for on
   await trader.readAhead(CHAIN, undefined, NBIS);
   assert.deepEqual([...pairs].sort(), ['SPY/NBIS', 'USDG/NBIS', 'WETH/NBIS', 'WETH/SPY', 'WETH/USDG']);
   assert.deepEqual([[...new Set(priced)].sort(), fees], [['NBIS', 'WETH'], 1]);
-  // read a moment ago: not again, whatever case the address is written in
-  await trader.readAhead(CHAIN, undefined, NBIS.toLowerCase());
+  // read a moment ago: not again
+  await trader.readAhead(CHAIN, undefined, NBIS);
   assert.equal(pairs.length, 5);
   // twice the same token is no pair
   await trader.readAhead(CHAIN, WETH, undefined);
@@ -260,7 +260,7 @@ test('read ahead: where others offer swaps, only the pools of the pair itself', 
   };
   Object.assign(trader, {
     v4: async () => undefined,
-    wallet: { provider: () => ({}), fees: async () => undefined },
+    wallet: { provider: () => ({}), fees: async () => undefined, oracle: async () => ({ stableAddresses: () => [USDG] }) },
     wrappedGas: async () => ({ address: WETH, symbol: 'WETH', decimals: 18 }),
     tokenRef: async (_chain: string, address: string) => ({ address: getAddress(address), symbol: '?', decimals: 18 }),
     usd: async () => undefined,
@@ -268,4 +268,8 @@ test('read ahead: where others offer swaps, only the pools of the pair itself', 
   });
   await trader.readAhead('8453', USDG, NBIS);
   assert.deepEqual(pairs, [[USDG, NBIS].join()]);
+  // (read a moment ago, however the address is written)
+  assert.notEqual(USDG, USDG.toLowerCase());
+  await trader.readAhead('8453', USDG.toLowerCase(), NBIS);
+  assert.equal(pairs.length, 1);
 });

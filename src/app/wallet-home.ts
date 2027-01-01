@@ -7,7 +7,7 @@ import { Contract, Signature, Transaction, ZeroAddress, formatUnits, getAddress,
 import { lazyInterface } from '../lazy-interface.ts';
 import { ERC20_ABI } from '../abis.ts';
 import { contractSaysNo, isDefinite } from '../apr.ts';
-import { TRANSFER_TOPIC, broadcast, fasterFees, nextNonce } from '../chain.ts';
+import { TRANSFER_TOPIC, broadcast, fasterFees, latestBaseFee, nextNonce } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { dexAdapter, factoryOf } from '../dex-adapter.ts';
 import { type DexId, dexContracts } from '../dexes.ts';
@@ -590,14 +590,14 @@ export class WalletHome {
 
   /** Tip and highest fee per gas: twice the base fee of the last block plus the tip the node suggests. */
   async fees(provider: PostRpcProvider): Promise<{ tip: bigint; maxFee: bigint }> {
-    const block = await provider.getBlock('latest');
+    const base = await latestBaseFee(provider);
     let tip: bigint;
     try {
       tip = BigInt(await provider.send('eth_maxPriorityFeePerGas', []));
     } catch {
       tip = 1_000_000n; // 0.001 gwei
     }
-    return { tip, maxFee: (block?.baseFeePerGas ?? 0n) * 2n + tip };
+    return { tip, maxFee: base * 2n + tip };
   }
 
   /**
