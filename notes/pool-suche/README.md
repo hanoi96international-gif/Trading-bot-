@@ -359,10 +359,18 @@ Suche nach einer eingefügten Adresse an 14 echten Beispielen: 55 bis 1.400 ms, 
 - **Wie FRAX zu Unrecht als Dollar geführt und berichtigt:** deUSD und sUSD auf Ethereum, TUSD auf BNB Chain (dort 1,25 $), MIM auf Base. Echt ist dagegen „Wormhole Wrapped USDT“ auf BNB Chain (1,00 $).
 - **Idee:** Das Protokoll des Verzeichnisses könnte Namensvettern nennen, deren Kurs zum echten Coin passt: Unter ihnen sind die echten, die nur nirgends gelistet sind.
 
+## Siebter Probelauf (01.01.2027, 1 Uhr UTC): nichts verloren
+
+Auf f6e8fcf, 2.383 s, keine Zeile `FALSCH GEZÄHLT`, alle 14 Chains im Protokoll. **Gesichert in `lauf7/`** (gepackt, nur öffentliche Daten der Chains): `pools.json.xz` ist das Verzeichnis, `stand-des-laufs.json.xz` gehört als `zustand.json` daneben, `protokoll.txt` ist die Ausgabe.
+Auspacken: `mkdir -p $S/verzeichnis/neu7 && xz -dc notes/pool-suche/lauf7/pools.json.xz > $S/verzeichnis/neu7/pools.json && xz -dc notes/pool-suche/lauf7/stand-des-laufs.json.xz > $S/verzeichnis/neu7/zustand.json`. Der Ordner geht mit dem nächsten ganzen Lauf wieder weg.
+
+**8.376 Pools auf den EVM-Chains** (1.519 mit Fonds, Aktie, Metall oder Währung) **und 2.538 auf Solana** (645). Je Chain: Ethereum 2.247, Base 1.712, BNB Chain 1.548, Robinhood Chain 1.084, Arbitrum 511, Polygon 447, HyperEVM 245, OP Mainnet 189, Avalanche 90, X Layer 88, Ink 65, Unichain 57, Arc 56, Mantle 37.
+**Gegen den sechsten Lauf** (8.449): 8.319 stehen in beiden, 57 sind neu, 130 weg. Jeder davon ist erklärt: 47 stehen neben dem Markt und niemand handelt dort, 35 haben einen Token, den niemand mehr nennt, bei 5 liegt das Geld nur in unbekannten Token, und die 43 „nicht gefundenen“ sind einzeln an der Chain gelesen: geleert (UTY auf Avalanche, vier Pools mit 5,8 Mio. $) oder knapp unter 1.000 $ gefallen.
+**Oben nachgesehen** (nach Geld, Handel, APR und Umschlag sortiert): keine Zahl, die es nicht geben kann. Die höchsten APR haben Meme-Coins von heute mit 2 bis 3 % Gebühr.
+
 ## Sechster Probelauf (31.12.2026, 16 Uhr UTC): was hält und was offen ist
 
-Auf 7f30638, 2.500 s, keine Zeile `FALSCH GEZÄHLT`. **Gesichert in `lauf6/`** (gepackt, nur öffentliche Daten der Chains): `pools.json.xz` ist das Verzeichnis, `stand-des-laufs.json.xz` gehört als `zustand.json` daneben, `protokoll.txt` ist die Ausgabe.
-Auspacken: `mkdir -p $S/verzeichnis/neu6 && xz -dc notes/pool-suche/lauf6/pools.json.xz > $S/verzeichnis/neu6/pools.json && xz -dc notes/pool-suche/lauf6/stand-des-laufs.json.xz > $S/verzeichnis/neu6/zustand.json`. Der Ordner geht mit dem nächsten ganzen Lauf wieder weg.
+Auf 7f30638, 2.500 s, keine Zeile `FALSCH GEZÄHLT`. Seine Dateien stehen in der Geschichte des Repos (`notes/pool-suche/lauf6/`).
 
 **8.449 Pools auf den EVM-Chains,** 1.525 davon mit Fonds, Aktie, Metall oder Währung, **und 2.541 auf Solana** (645); veröffentlicht sind am selben Tag 4.182 und 533. 2.262 Pools nennen nur die Verträge der DEXe selbst. Ohne Antwort der Chain blieben 14, 111 verlassene weit neben dem Markt fehlen.
 Je Chain: Ethereum 2.285, Base 1.732, BNB Chain 1.556, Robinhood Chain 1.083, Arbitrum 508, Polygon 451, HyperEVM 246, OP Mainnet 193, Avalanche 94, X Layer 84, Ink 67, Unichain 57, Arc 56, Mantle 37.

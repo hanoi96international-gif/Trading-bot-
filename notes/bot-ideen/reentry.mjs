@@ -2,6 +2,7 @@
 // range that is placed one-sided and widened towards the price. Net of a constant 50/50 holding (directional luck out).
 // node reentry.mjs 15m   (reads data/<COIN>-<int>.json, see fetch.mjs)
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { holdings, pathOf, value } from './lp.mjs';
 const YEAR = 365 * 864e5, sq = Math.sqrt;
 const MS = { '5m': 3e5, '15m': 9e5, '1h': 36e5 };
@@ -46,16 +47,19 @@ export function run(candles, ms, { w, mode, waitMs = 30e3, dayCap = 6, swapCost 
   const years = (candles.at(-1)[0] + ms - candles[0][0]) / YEAR;
   return { F: F / years, loss: (bench - pnl) / years, n: n / years / 365, inT: inT / years / YEAR, cost: cost / years };
 }
-const iv = process.argv[2] ?? '15m';
-const pct = (x) => `${(x * 100).toFixed(0)}%`.padStart(7);
-for (const w of [0.005, 0.015, 0.035, 0.1]) {
-  for (const coin of ['BTC', 'ETH', 'SOL', 'HYPE']) {
-    const candles = JSON.parse(readFileSync(`data/${coin}-${iv}.json`));
-    const cells = ['centre', 'edge'].map((mode) => { const r = run(candles, MS[iv], { w, mode }), v = run(candles, MS[iv], { w, mode, vol: true }); return { be: r.loss / r.F, bev: v.loss / v.F, ...r }; });
-    // cheaper swaps (0.02 % instead of 0.07 %): what the aggregator route brings
-    const cheap = run(candles, MS[iv], { w, mode: 'centre', swapCost: 0.0002 });
-    const at = (r, apr) => pct(apr * r.F - r.loss);
-    const apr = 1.5 * cells[0].be;
-    console.log(`±${w * 100}% ${coin.padEnd(4)} BE mitte ${pct(cells[0].be)} einseitig ${pct(cells[1].be)} billiger Tausch ${pct(cheap.loss / cheap.F)} | nach Volumen ${pct(cells[0].bev)} ${pct(cells[1].bev)} | im Bereich ${pct(cells[0].inT)} ${pct(cells[1].inT)} | Netto bei 1,5×BE ${at(cells[0], apr)} ${at(cells[1], apr)} ${at(cheap, apr)} | je Tag ${cells[0].n.toFixed(1)} ${cells[1].n.toFixed(1)}`);
+// only when started itself: years.mjs takes `run` from here
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const iv = process.argv[2] ?? '15m';
+  const pct = (x) => `${(x * 100).toFixed(0)}%`.padStart(7);
+  for (const w of [0.005, 0.015, 0.035, 0.1]) {
+    for (const coin of ['BTC', 'ETH', 'SOL', 'HYPE']) {
+      const candles = JSON.parse(readFileSync(`data/${coin}-${iv}.json`));
+      const cells = ['centre', 'edge'].map((mode) => { const r = run(candles, MS[iv], { w, mode }), v = run(candles, MS[iv], { w, mode, vol: true }); return { be: r.loss / r.F, bev: v.loss / v.F, ...r }; });
+      // cheaper swaps (0.02 % instead of 0.07 %): what the aggregator route brings
+      const cheap = run(candles, MS[iv], { w, mode: 'centre', swapCost: 0.0002 });
+      const at = (r, apr) => pct(apr * r.F - r.loss);
+      const apr = 1.5 * cells[0].be;
+      console.log(`±${w * 100}% ${coin.padEnd(4)} BE mitte ${pct(cells[0].be)} einseitig ${pct(cells[1].be)} billiger Tausch ${pct(cheap.loss / cheap.F)} | nach Volumen ${pct(cells[0].bev)} ${pct(cells[1].bev)} | im Bereich ${pct(cells[0].inT)} ${pct(cells[1].inT)} | Netto bei 1,5×BE ${at(cells[0], apr)} ${at(cells[1], apr)} ${at(cheap, apr)} | je Tag ${cells[0].n.toFixed(1)} ${cells[1].n.toFixed(1)}`);
+    }
   }
 }

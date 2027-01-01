@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { run } from './reentry-lib.mjs';
+import { run } from './reentry.mjs';
 const [coin] = process.argv.slice(2);
 const pct = (x) => `${(x * 100).toFixed(0)}`.padStart(5);
 for (const w of [0.005, 0.015, 0.035, 0.1]) {

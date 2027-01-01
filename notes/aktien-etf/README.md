@@ -175,7 +175,7 @@ Regeln in `src/screener.ts`, für App und Skripte gleich. Alle Zahlen vom 22.12.
 4. **Metric nennt manchmal einen erfundenen Preis** (7 von 43 Pools: das Verhältnis der Bestände, NVDAB zu 7.875 $ statt
    136 $). Solche Pools zählen nicht (`priceUnknown`).
 5. **Chains ohne Aggregator** (Robinhood Chain, HyperEVM, Mantle, Ink, Arc): Es zählen nur Pools der DEXe, in denen die App
-   selbst tauscht (`DIRECT_ONLY_CHAINS`, `appDex`). Sonst stünde „Kaufen“ an einem Token, den der Swap nicht kaufen kann.
+   selbst tauscht (`OWN_DEXES_CHAINS`, `appDex`). Sonst stünde „Kaufen“ an einem Token, den der Swap nicht kaufen kann.
 
 Folge für die Listen: SPYSHIELDon, YLD8on, XGLD, MAG7Xon, BNOon und XAUt0 auf Polygon stehen jetzt ohne Liquidität da, deJAAA auf
 Base mit 56 $. Zehn Aktien haben weniger als 1.000 $ in echten Pools (AAPLon und andere von Ondo auf BNB Chain, RGTI, SOUN …) und

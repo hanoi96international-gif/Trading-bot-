@@ -26,7 +26,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Interface, id as ethersId } from 'ethers';
 import { MULTICALL3, aggregate3Data, decodeAggregate3 } from '../src/multicall.ts';
-import { DIRECT_ONLY_CHAINS, appDex } from '../src/screener.ts';
+import { OWN_DEXES_CHAINS, appDex } from '../src/screener.ts';
 import { knownTokens } from '../src/prices.ts';
 import { stockTicker } from '../src/stock-tokens.ts';
 import { coinbaseTokens } from './coinbase-tokens.mjs';
@@ -333,7 +333,7 @@ for (const entry of candidates.values()) byChain.set(entry.chain.chainId, [...(b
 const market = new Map();
 for (const [address, liquidity] of ONLY_NEW ? [] : await llamaLiquidity(cached, 'Xlayer')) market.set(`196:${address}`, { liquidity });
 for (const [chainId, addresses] of byChain) {
-  const direct = DIRECT_ONLY_CHAINS.has(chainId) ? appDex : undefined;
+  const direct = OWN_DEXES_CHAINS.has(chainId) ? appDex : undefined;
   // of a stock or fund every pool is looked at: the first pass names one of them, not always the best (AMZNc: 29,150 $
   // instead of 1,794,075 $); a coin with enough in the named pool is listed anyway
   const assets = new Set(addresses.filter((address) => isAsset(candidates.get(`${chainOf(chainId).network}:${address}`)?.kind)));

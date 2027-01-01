@@ -2,9 +2,7 @@
 // one-sided re-entry gains there comes from the model or from saved costs, what it gains beyond that from real prices.
 // node reentry-random.mjs 15m 24
 import { readFileSync } from 'node:fs';
-const src = readFileSync(new URL('./reentry.mjs', import.meta.url), 'utf8').split("const iv = process.argv[2]")[0];
-const { writeFileSync } = await import('node:fs'); writeFileSync('reentry-lib.mjs', src);
-const { run } = await import('./reentry-lib.mjs');
+import { run } from './reentry.mjs';
 const MS = { '5m': 3e5, '15m': 9e5, '1h': 36e5 }, iv = process.argv[2] ?? '15m', seeds = Number(process.argv[3] ?? 24), ms = MS[iv];
 let state = 1; const rnd = () => { state = (state * 1664525 + 1013904223) >>> 0; return (state + 0.5) / 4294967296; };
 const gauss = () => Math.sqrt(-2 * Math.log(rnd())) * Math.cos(2 * Math.PI * rnd());

@@ -1014,7 +1014,7 @@ eigenen Verzeichnis: `PoolListing.counted`, `withCounted` in `src/rwa.ts`. Einma
 das Verzeichnis fehlt, erste Pools der Fonds ohne Pool (`askQuiet`)), `src/screener.ts` (welcher Pool zählt: `poolSide`, `bestPools`; `tokens/v1` nennt je Token nur einen Pool,
 oft nicht den besten: zweifelhafte und solche mit weniger als der Hälfte der bekannten Liquidität fragt die App mit
 `token-pairs/v1` einzeln nach; `withReserves` liest auf Base, was die Pools wirklich halten; `appDex` und
-`DIRECT_ONLY_CHAINS`: wo die App selbst tauscht) und `src/coinbase-tokens.ts` (Adresse aus Coinbases Vertrag und der
+`OWN_DEXES_CHAINS`, bis 2.3.1 `DIRECT_ONLY_CHAINS`: wo nur Pools der eigenen DEXe zählen) und `src/coinbase-tokens.ts` (Adresse aus Coinbases Vertrag und der
 laufenden Nummer, `newestCoinbaseNumber` liest die höchste an der Chain). Dieselben Regeln gelten in den Skripten
 (`scripts/dexscreener.mjs`, `scripts/coinbase-tokens.mjs`, `scripts/robinhood-tokens.mjs`). Nur neue Token von Coinbase und
 Robinhood nachtragen, ohne CoinGecko (Minuten statt einer Stunde; die Token-Liste liest dabei auch die Liquidität neu):
