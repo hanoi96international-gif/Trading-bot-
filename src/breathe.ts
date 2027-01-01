@@ -2,7 +2,14 @@
 
 /** Longest piece of work in one go (ms): a frame at 60 pictures a second has 16. */
 const PIECE_MS = 8;
+/**
+ * The same while the page is busy with other things: a piece may take as long as it had to wait for its turn, up to
+ * this (a finger does not notice it). With 8 ms every time, the pool directory took a minute on a slow phone: each piece
+ * stood in line behind the answers of all the nodes.
+ */
+const MOST_PIECE_MS = 50;
 let since = 0;
+let piece = PIECE_MS;
 let channel: MessageChannel | undefined;
 const waiting: (() => void)[] = [];
 
@@ -21,9 +28,11 @@ function nextTurn(): Promise<void> {
 
 /** Call it in every round of a long loop: it lets the page have its turn when this piece took long enough. */
 export async function breathe(): Promise<void> {
-  if (performance.now() - since < PIECE_MS) return;
+  const asked = performance.now();
+  if (asked - since < piece) return;
   await nextTurn();
   since = performance.now();
+  piece = Math.min(MOST_PIECE_MS, Math.max(PIECE_MS, since - asked));
 }
 
 /** Does the whole of a piece of work that stops for a moment wherever it may be interrupted (a generator), in pieces. */

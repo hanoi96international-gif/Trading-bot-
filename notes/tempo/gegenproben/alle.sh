@@ -18,4 +18,5 @@ run src/app/trader.ts trader-market.test.ts voraus.json
 run src/app/trader.ts swap-ways.test.ts zugleich.json
 run src/app/platform.ts node-trouble.test.ts block.json
 run src/chain.ts node-trouble.test.ts grundpreis.json
+run src/breathe.ts breathe.test.ts portionen.json
 echo "Ende"

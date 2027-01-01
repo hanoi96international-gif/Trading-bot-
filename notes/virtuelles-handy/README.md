@@ -101,3 +101,6 @@ Bots, die Kurse von dort brauchen, sagen „Keine Verbindung“. (3) Ein Hinterg
 Die einzige Änderung am Java-Teil (`Http.java` darf Meteora fragen) mit `anfrage.mjs` geprüft: Meteora antwortet, eine fremde Adresse lehnt er ab. Vom Einschalten bis fertig eine Stunde und 20 Minuten.
 Gelernt: (1) Keine PIN setzen, wenn es nicht um die Sperre geht: Davor lag der Sperrbildschirm, die Seite galt als verdeckt (`document.visibilityState` „hidden“) und zeichnete nicht neu; es sah aus, als rechne der Bot nicht. `locksettings clear --old 2468; locksettings set-disabled true; svc power stayon true`.
 (2) Als Netz genügt der Proxy der Session: `settings put global http_proxy 10.0.2.2:<port aus HTTPS_PROXY>`. (3) Geänderte WebView ohne zweiten Start: nach dem ersten Lebenszeichen von adb `stop`, `webview.apk` holen, Byte 142796665 auf `eb`, beides einhängen, `start`.
+
+**01.01.2027, Update 2.3.4 → 2.4.0** (dasselbe Android 14, `start.sh`, `update-240.sh`, zusammen 32 Minuten): Adresse, Einstellungen, Bots und Verlauf wie vorher, alle Seiten offen, keine Fehler. Beim Vergleich mit dem Protokoll vom Mal davor fiel auf, dass „Finden“ weniger Pools hatte:
+das Verzeichnis kam auf dem langsamen Gerät nicht mehr an die Reihe (behoben, `notes/tempo/README.md`).

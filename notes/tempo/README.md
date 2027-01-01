@@ -32,10 +32,12 @@ Alle und Krypto ähnlich (17 bis 20 von 25 nach 3 s). Abgewiesene Anfragen der C
 
 Der Emulator rechnet etwa vierzigmal langsamer als ein Rechner und zeigt dadurch, was sonst untergeht: Beim Start las die App ihr Verzeichnis (1,9 MB, rund 11.000 Pools) in einem einzigen Stück ein, 35 von 158 Sekunden. Am Rechner 0,24 s, am Handy also etwa eine Sekunde, in der kein Tippen ankommt.
 Jetzt in Portionen (`inPieces`, `mapInPieces` in `breathe.ts`): dieselbe Zeit, längstes Stück 34 statt 241 ms. Übernommen wird erst das fertige Verzeichnis. Messen: `npx tsx scripts/rehearsal/verzeichnis-zeit.ts <pools.json>`.
+**Feste kleine Portionen verhungern:** Mit 8 ms je Portion stellte sich das Verzeichnis nach jeder wieder hinten an, hinter die Antworten aller Knoten. Auf einem Vierzehntel des Prozessors war es erst nach 44 Sekunden da, und bis dahin las die App die APR für Karten, die gleich wieder verschwanden (letzte APR nach 51 statt 28 s in 2.3.4). Jetzt darf eine Portion so lange dauern, wie sie warten musste, höchstens 50 ms (`breathe`): Verzeichnis nach 6 Sekunden.
+Aufgefallen ist es nur, weil die Liste auf dem virtuellen Handy beim Update kürzer war als beim Mal davor. Nach jeder Änderung am Tempo auch mit `finden.ts Alle 14` messen und gegen die veröffentlichte Fassung (`git archive <commit> docs`, als `dist/pwa`), nicht nur mit 4.
 **Falle beim Messen im Emulator:** Fragen über die Entwickler-Schnittstelle stehen hinter der Arbeit der Seite an und warten bis zu 90 Sekunden, auch wenn kein Stück lang ist. Das sieht aus wie ein Hänger; 2.3.3 und 2.3.4 verhalten sich gleich. Erst das Profil sagt es (`Profiler` über dieselbe Schnittstelle, Namen über eine Quellkarte desselben Baus).
 
 ## Was noch Zeit braucht
 
 - Kurse: Für jeden Token sucht `PriceOracle` alle Pools gegen alle Dollar über alle DEXe (rund 9.000 `getPool`). Idee, nicht gebaut: den Kurs aus dem Pool selbst nehmen, wenn er tief genug ist.
 
-Gegenproben: `S=<ordner> bash notes/tempo/gegenproben/alle.sh` (56 Änderungen, jede bemerkt ein Test).
+Gegenproben: `S=<ordner> bash notes/tempo/gegenproben/alle.sh` (59 Änderungen, jede bemerkt ein Test).

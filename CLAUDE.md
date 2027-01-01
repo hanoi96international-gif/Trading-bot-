@@ -129,7 +129,11 @@ Aufbau in `notes/entwickler.md` („Neu in 2.4.0“), Messungen in `notes/tausch
 - **Oben in einer Liste nach Geld stehen bei PancakeSwap auf Solana die Nachahmer** (16 der 20 größten Pools, „ՍЅᎠТ“ mit fremden Buchstaben). Jede neue Quelle einmal nach jeder Spalte sortieren und oben nachsehen.
 - **Jeden neuen Dienst auch als Webseite fragen** (`curl -H "Origin: …"`, Antwort ohne `access-control-allow-origin` heißt: in der Web-App stumm). PancakeSwap lässt keine zu; gefunden erst kurz vor dem Release.
 - **Was die Chain antwortet, hängt vom Knoten ab:** „invalid block height“ hieß auf HyperEVM nur, dass der eine Knoten seinen neuesten Block selbst nicht kennt (`troubleOf`).
-- PRUEFUNG
+- **Der letzte Lauf findet noch etwas:** Kurz vor dem Push meldete der Zufallsklicker mit gestörten Antworten einen Kaufkurs von 99 Billionen Euro je Stück (die Steuer-Übersicht nahm ihn an) und `narrow.mjs` eine abgeschnittene Zahl auf 360 Punkten. Beides behoben, danach App-Test und APK vom neuen Stand noch einmal.
+- **Gleich lang ist auch ein Ergebnis:** Die Update-Probe auf dem virtuellen Handy bestand, aber die Liste in „Finden“ war kürzer als beim Mal davor. Dahinter: In festen Portionen von 8 ms verhungerte das Verzeichnis auf einem langsamen Handy (erst nach 44 Sekunden da). Protokolle zweier Proben nebeneinander legen, auch wenn beide ✔ sagen; Tempo immer auch mit `finden.ts Alle 14` gegen die veröffentlichte Fassung messen (`notes/tempo/README.md`).
+- **Geprüft am 01.01.2027:** `npm test` 1593, App-Test ganz bestanden samt schmalen Ansichten auf fünf Breiten, `test:web` 16, `test:guard`, `e2e`, `uniswap`, `pancake`, `sushi`, `uniswap-v4`, `algebra`, `e2e:solana`, `check:wege`, `check:privat` und `fork:aggregator` bestanden, 24 Java-Tests, Lint 0, Warnungen 0, 107 Gegenproben.
+  Zufallsklicker normal (5), schmal (4) und gestört (4 Läufe, 932 gestörte Antworten). Update-Probe 2.3.4 → 2.4.0 im Browser: nichts verloren, jede Seite offen, keine Seitenfehler. Auf dem virtuellen Android 14 ebenso bestanden (Adresse, Einstellungen, Bots, Verlauf gleich, alle Seiten offen, keine Fehler); danach änderte sich nur noch `breathe.ts`.
+  Alle 69 Pools der beiden DEXe ab 5.000 $ an der echten Chain gelesen (Liquidität am Preis). Anlegen und Auflösen mit echtem Geld hat dort noch niemand probiert; geprüft ist es mit den echten Programmen in LiteSVM.
 
 ### 2.3.4 (released 01.01.2027, Branch `claude/nifty-lovelace-vqaopp`, versionCode 113): „Finden“ reagiert sofort, APR je Range in Sekunden
 

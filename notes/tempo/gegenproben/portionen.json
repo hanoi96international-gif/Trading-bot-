@@ -1,0 +1,17 @@
+[
+ [
+  "Portionen: immer 8 ms, auch hinter langen Antworten",
+  "piece = Math.min(MOST_PIECE_MS, Math.max(PIECE_MS, since - asked));",
+  ""
+ ],
+ [
+  "Portionen: ohne Obergrenze",
+  "Math.min(MOST_PIECE_MS, Math.max(PIECE_MS, since - asked))",
+  "Math.max(PIECE_MS, since - asked)"
+ ],
+ [
+  "Portionen: bleiben lang",
+  "piece = Math.min(MOST_PIECE_MS, Math.max(PIECE_MS, since - asked));",
+  "piece = Math.min(MOST_PIECE_MS, Math.max(piece, since - asked));"
+ ]
+]

@@ -24,6 +24,47 @@ test('breathe: long work lets others have their turn, short work does not wait',
   }
 });
 
+test('breathe: while the page is busy a piece takes as long as it had to wait, and no longer than a finger bears', async (t) => {
+  // a clock of its own, and others that take `others` ms of every turn
+  let now = 1_000_000;
+  let others = 0;
+  let worked = 0;
+  let pieces: number[] = [];
+  t.mock.method(performance, 'now', () => now);
+  t.mock.method(globalThis, 'setImmediate', (go: () => void) => {
+    pieces.push(worked);
+    worked = 0;
+    now += others;
+    queueMicrotask(go);
+  });
+  /** How long all of it took, and the longest piece of work between two turns of the others. */
+  const run = async (ms: number) => {
+    await breathe();
+    const began = now;
+    worked = 0;
+    pieces = [];
+    for (let done = 0; done < ms; done++) {
+      now += 1;
+      worked += 1;
+      await breathe();
+    }
+    return { took: now - began, longest: Math.max(...pieces) };
+  };
+  assert.deepEqual(await run(400), { took: 400, longest: 8 }, 'nobody waits: short pieces');
+  others = 30;
+  now += 1_000;
+  const shared = await run(900);
+  assert.ok(shared.longest <= 30 && shared.took < 2_000, `half of the time each, not one piece of eight behind every answer: ${JSON.stringify(shared)}`);
+  others = 500;
+  now += 1_000;
+  const slow = await run(1_000);
+  assert.ok(slow.longest <= 50, JSON.stringify(slow));
+  others = 0;
+  now += 1_000;
+  await run(60);
+  assert.equal((await run(400)).longest, 8, 'short again as soon as nobody waits');
+});
+
 test('single values of an answer are read as ethers does, garbage is none', () => {
   const lower = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
   const word = `0x${'0'.repeat(24)}${lower.slice(2)}`;

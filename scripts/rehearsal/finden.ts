@@ -137,6 +137,7 @@ async function watch(name: string, before?: string): Promise<void> {
   let changed: number | undefined;
   const marks: string[] = [];
   let last = '';
+  let most = 0;
   while (Date.now() - from < MOST_MS) {
     const now = await look();
     const at = ((Date.now() - from) / 1000).toFixed(1);
@@ -147,6 +148,10 @@ async function watch(name: string, before?: string): Promise<void> {
     const state = `${now.ready}/${now.rows}`;
     if (changed !== undefined && state !== last) marks.push(`${at}s:${state}`);
     last = state;
+    // (the sources come in one after the other, the directory with its ten thousand pools among them)
+    const pools = Number(now.count.replace(/\D/g, ''));
+    if (pools > most * 1.3) marks.push(`[${at}s: ${pools} Pools]`);
+    most = Math.max(most, pools);
     if (changed !== undefined && now.rows && !now.reading) break;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
