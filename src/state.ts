@@ -127,6 +127,8 @@ export interface RebalanceState {
   swapTo?: number;
   /** An aggregator was tried for the swap into the ratio (one try per swap): the next try goes through the own pool. */
   routeTried?: boolean;
+  /** Offers of aggregators for the reward that did not go through, one after the other. */
+  rewardOffers?: number;
   /** The swap did not get in with the minimal priority fee, use the node's suggestion. */
   normalSwapTip?: boolean;
   newTokenId?: string;

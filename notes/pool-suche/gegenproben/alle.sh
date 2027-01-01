@@ -129,10 +129,11 @@ run src/pool-health.ts pool-health.test.ts preis-worte.json
 run src/app/trader.ts trader-market.test.ts preis-plan.json
 run src/app/bot-runner.ts bot-runner.test.ts preis-bot.json
 run src/app/solana-positions.ts solana-depth.test.ts preis-solana.json
-echo "Ende"
 run src/app/solana-positions.ts solana-loss.test.ts,solana-positions.test.ts,solana-price-doubt.test.ts tausch-solana.json
 run src/app/bot-runner.ts bot-runner.test.ts,solana-orders.test.ts tausch-bots.json
 run src/app/zap.ts zap.test.ts,swap-ways.test.ts tausch-zap.json
 run src/app/trader.ts swap-ways.test.ts tausch-probe.json
 run src/app/platform.ts node-trouble.test.ts antwort-evm.json
 run src/solana/rpc.ts solana-send.test.ts antwort-solana.json
+run src/rebalancer.ts reward-offer.test.ts reward-angebot.json
+echo "Ende"

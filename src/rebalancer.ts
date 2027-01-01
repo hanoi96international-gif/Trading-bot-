@@ -106,6 +106,7 @@ import {
 } from './pnl.ts';
 import { type MarketPrice, marketPrices } from './market-price.ts';
 import { PriceOracle, type PriceSource, type PricesElsewhere, movedAway } from './prices.ts';
+import { isSilentService } from './no-connection.ts';
 import { PRICE_LOSS, PRICE_WAIT_MS, type PriceDoubt, type TrustedPrices, afterOwnSwap, farPriceDoubt, nextDoubt, sameDoubt, strayed } from './price-trust.ts';
 import { isOffMarket, marketGap, offMarketText } from './pool-health.ts';
 import { tokenText } from './numbers.ts';
@@ -422,6 +423,14 @@ export const REWARD_HUB_EDGE = 0.05;
 export const AGGREGATOR_REWARD_EDGE = 0.01;
 
 /**
+ * An aggregator's offer for the reward did not go through (a market maker took his price back, its server fell silent):
+ * the DEX's own pools take the reward if they pay at most this much less. Else the aggregators are asked anew, up to
+ * REWARD_OFFERS times in a row; then the reward stays in the wallet and the operation goes on, whose money lies idle.
+ */
+export const REWARD_OWN_LOSS = 0.05;
+export const REWARD_OFFERS = 3;
+
+/**
  * The swap into the new range's ratio goes over an aggregator (all pools of the chain, market makers) instead of the
  * position's own pool when it brings more. Measured with live quotes for 500 and 5,000 $ (22.12.2026): cbBTC/USDC on
  * Base +0.07 and +0.45 %, WETH/USDC on Base +0.04 and +0.23 %, WBTC/USDC on Polygon +0.13 and +0.40 %; nothing in
@@ -457,6 +466,8 @@ interface RewardAggregatorRoute {
   aggregator: SwapAggregator;
   route: AggregatorRoute;
   tokenOut: TokenInfo;
+  /** The DEX's own pools pay nearly as much (REWARD_OWN_LOSS): they do it where this offer does not go through. */
+  ownDoes: boolean;
 }
 
 /** A range with its bounds as human prices (token1 per token0). */
@@ -3124,8 +3135,15 @@ export class Rebalancer {
     if (amount > 0n && rb.kind === undefined && !(await this.rewardWorthSwapping(rb, reward, amount))) return;
     const direct = amount > 0n ? await this.rewardRoute(reward, amount, meta) : undefined;
     const hub = amount > 0n ? await this.hubRewardRoute(reward, amount, meta, direct) : undefined;
-    const better = amount > 0n ? await this.aggregatorRewardRoute(reward, amount, meta, hub ?? direct) : undefined;
-    if (better && (await this.swapRewardWith(rb, reward, amount, better))) return;
+    const { best: better, silent } = amount > 0n ? await this.aggregatorRewardRoute(reward, amount, meta, hub ?? direct) : {};
+    if (better) {
+      const failure = await this.swapRewardWith(rb, reward, amount, better);
+      if (!failure) return;
+      if (!better.ownDoes) return this.retryReward(rb, reward, amount, failure);
+      this.out.warn(`Tausch über ${better.aggregator.name} ging nicht (${describeError(failure)}). Ich tausche in den Pools von ${this.dex.name}.`);
+    } else if (silent && !direct && !hub) {
+      return this.retryReward(rb, reward, amount, silent);
+    }
     if (hub) {
       // first of two swaps: the reward into the hub token, the second follows in the same step
       rb.rewardHub = hub.hub.address;
@@ -3899,6 +3917,7 @@ export class Rebalancer {
         rb.budget0 = (BigInt(rb.budget0) + max0(delta0)).toString();
         rb.budget1 = (BigInt(rb.budget1) + max0(delta1)).toString();
         rb.rewardAmount = undefined;
+        rb.rewardOffers = undefined;
         if (rb.rewardToken) this.dropCarry(rb.rewardToken);
         rb.step = 'swap';
         this.out.log(`${this.rewardSymbol()} getauscht: ${this.fmtSigned(delta0, meta.token0)}, ${this.fmtSigned(delta1, meta.token1)}`);
@@ -5007,45 +5026,46 @@ export class Rebalancer {
 
   /**
    * The best way of an aggregator from the reward token to token0 or token1 (compared by value in token1), if it brings
-   * at least AGGREGATOR_REWARD_EDGE more than the DEX's own pool or the DEX has none. An aggregator that does not answer
-   * or knows no way is left out.
+   * at least AGGREGATOR_REWARD_EDGE more than the DEX's own pool or the DEX has none. An aggregator that knows no way is
+   * left out, and one that does not answer (`silent`: what it failed with).
    */
   private async aggregatorRewardRoute(
     reward: TokenInfo,
     amount: bigint,
     meta: PoolMeta,
     direct: { tokenOut: TokenInfo; amountOut: bigint } | undefined,
-  ): Promise<RewardAggregatorRoute | undefined> {
-    if (!this.aggregators.length) return undefined;
+  ): Promise<{ best?: RewardAggregatorRoute; silent?: unknown }> {
+    if (!this.aggregators.length) return {};
     const pool = await this.readPool(meta.address);
     const sqrtP = sqrtPriceX96ToNumber(pool.sqrtPriceX96);
     const valueOf = (tokenOut: TokenInfo, amountOut: bigint) => (tokenOut === meta.token1 ? Number(amountOut) : Number(amountOut) * sqrtP * sqrtP);
     const chainId = this.chain.chainId.toString();
+    let silent: unknown;
     const found = await Promise.all(
       this.aggregators.flatMap((aggregator) =>
         [meta.token0, meta.token1].map(async (tokenOut) => {
           try {
             const route = await aggregator.route(chainId, reward.address, tokenOut.address, amount, { in: reward.decimals, out: tokenOut.decimals });
             return route && route.amountOut > 0n ? { aggregator, route, tokenOut, value: valueOf(tokenOut, route.amountOut) } : undefined;
-          } catch {
+          } catch (error) {
+            if (isSilentService(error)) silent = error;
             return undefined;
           }
         }),
       ),
     );
-    let best: (RewardAggregatorRoute & { value: number }) | undefined;
+    let best: (Omit<RewardAggregatorRoute, 'ownDoes'> & { value: number }) | undefined;
     for (const option of found) if (option && Number.isFinite(option.value) && (!best || option.value > best.value)) best = option;
-    if (!best) return undefined;
+    if (!best) return { silent };
     const directValue = direct ? valueOf(direct.tokenOut, direct.amountOut) : 0;
-    return best.value > directValue * (1 + AGGREGATOR_REWARD_EDGE) ? best : undefined;
+    return best.value > directValue * (1 + AGGREGATOR_REWARD_EDGE) ? { best: { ...best, ownDoes: directValue >= best.value * (1 - REWARD_OWN_LOSS) } } : {};
   }
 
   /**
    * Swaps the reward token over an aggregator: the transaction from its API is checked (router, tokens, amount, this
-   * wallet as the receiver, the minimum) before it is signed. False if the aggregator gives no transaction now (the
-   * reward then goes the DEX's own way).
+   * wallet as the receiver, the minimum) before it is signed. Returns why it did not go through: nothing was swapped then.
    */
-  private async swapRewardWith(rb: RebalanceState, reward: TokenInfo, amount: bigint, way: RewardAggregatorRoute): Promise<boolean> {
+  private async swapRewardWith(rb: RebalanceState, reward: TokenInfo, amount: bigint, way: RewardAggregatorRoute): Promise<Error | undefined> {
     const { aggregator, route, tokenOut } = way;
     const minOut = applySlippage(route.amountOut, this.cfg.slippagePercent);
     let tx: { to: string; data: string; value: bigint; minOut: bigint };
@@ -5057,18 +5077,46 @@ export class Rebalancer {
         await this.deadline(),
       );
     } catch (error) {
-      this.out.warn(`${aggregator.name} hat keinen Tausch für ${this.fmt(amount, reward)} gebaut (${describeError(error)}).`);
-      return false;
+      if (isNoAnswer(error)) throw error;
+      return error as Error;
     }
-    if (tx.value !== 0n || tx.minOut < minOut) {
-      this.out.warn(`${aggregator.name} hat einen anderen Tausch gebaut als angefragt. Nichts gesendet.`);
-      return false;
+    if (tx.value !== 0n || tx.minOut < minOut) return new Error(`${aggregator.name} hat einen anderen Tausch gebaut als angefragt`);
+    let receipt: TransactionReceipt;
+    try {
+      await this.ensureAllowance(rb, reward, tx.to, amount, aggregator.name);
+      const label = `Tausche ${this.fmt(amount, reward)} über ${aggregator.name} gegen mindestens ${this.fmt(tx.minOut, tokenOut)}`;
+      receipt = await this.sendSwap(rb, 'swapReward', label, { to: tx.to, data: tx.data });
+    } catch (error) {
+      // a transaction that may still get in decides first; a silent node, or too little gas, is no word about the offer
+      if (rb.pendingTx || isNoAnswer(error) || error instanceof GasShortError || error instanceof SaveError) throw error;
+      return error as Error;
     }
-    await this.ensureAllowance(rb, reward, tx.to, amount, aggregator.name);
-    const label = `Tausche ${this.fmt(amount, reward)} über ${aggregator.name} gegen mindestens ${this.fmt(tx.minOut, tokenOut)}`;
-    const receipt = await this.sendSwap(rb, 'swapReward', label, { to: tx.to, data: tx.data });
     await this.complete(rb, 'swapReward', receipt);
-    return true;
+    return undefined;
+  }
+
+  /**
+   * No offer for the reward went through, and the DEX's own pools are no way: asked anew with the next try of the step, but
+   * the position does not wait for it for long. Then the reward stays in the wallet, for the next one's swap if there is one.
+   */
+  private async retryReward(rb: RebalanceState, reward: TokenInfo, amount: bigint, failure: unknown): Promise<void> {
+    rb.rewardOffers = (rb.rewardOffers ?? 0) + 1;
+    if (rb.rewardOffers < REWARD_OFFERS) {
+      this.save();
+      throw failure;
+    }
+    rb.rewardOffers = undefined;
+    const said = `${this.fmt(amount, reward)} ließen sich gerade nicht tauschen (${describeError(failure)}).`;
+    if (rb.kind === undefined || rb.kind === 'compound') {
+      this.keepReward(rb, reward, amount, `${said} Ich behalte sie im Wallet und tausche sie mit den nächsten Rewards.`);
+      return;
+    }
+    this.dropCarry(reward.address);
+    await this.recordPayout(reward, amount);
+    this.out.warn(`${said} Die Rewards bleiben in deinem Wallet.`);
+    rb.rewardAmount = undefined;
+    rb.step = 'swap';
+    this.save();
   }
 
   /**

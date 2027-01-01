@@ -37,10 +37,12 @@ for (let i = 0; ; i++) {
 
 // see fork-aggregator.ts: market makers whose prices are only good for one block refuse on a fork
 const POOLS_ONLY = 'includeDEXS=UniswapV3,UniswapV2,PancakeswapV3,SushiSwapV3,CurveV1';
+const KYBER_POOLS_ONLY = 'includedSources=uniswap,uniswapv3,pancake-v3,sushiswap-v3,aerodrome,aerodrome-cl,curve-stable-ng,curve-tricrypto-ng';
 /** Aggregators whose server answered at all. */
 const answered = new Set<string>();
 const requester = async (request: ApiRequest) => {
   if (request.url.startsWith('https://api.paraswap.io/prices')) request = { ...request, url: `${request.url}&${POOLS_ONLY}` };
+  if (/kyberswap\.com\/[^?]+\/routes\?/.test(request.url)) request = { ...request, url: `${request.url}&${KYBER_POOLS_ONLY}` };
   const response = await fetch(request.url, { method: request.method, headers: { 'content-type': 'application/json', ...(request.headers ?? {}) }, body: request.body, signal: AbortSignal.timeout(20_000) });
   answered.add(request.url.includes('paraswap') ? 'velora' : 'kyberswap');
   return { status: response.status, body: await response.text() };

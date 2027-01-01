@@ -22,14 +22,14 @@ import { MULTICALL3 } from '../src/multicall.ts';
 import type { BotState } from '../src/state.ts';
 import { sqrtPriceX96AtTick } from '../src/uniswap-v4.ts';
 import { KEYS, TestWallet } from './deploy.ts';
+import { deal, rangeWithNearBound } from './fork-hilfe.ts';
 
 const CHAIN_ID = '999';
 const WHYPE = '0x5555555555555555555555555555555555555555';
 const USDC = '0xb88339CB7199b77E23DB6E890353E22632Ba630f';
 const TICK_SPACING = 50;
-/** WHYPE for the position (half swapped to USDC first) and what the whale sells to push the price out of the range. */
+/** WHYPE for the position (half swapped to USDC first). */
 const AMOUNT = parseEther('15');
-const WHALE = parseEther('200000');
 /**
  * The position manager's next token id (uint176 _nextId in slot 14, below uint80 _nextPoolId). HyperEVM's RPCs answer
  * every block with the newest state: positions minted on the chain meanwhile would get the fork's next ids. The fork's
@@ -161,8 +161,7 @@ await mined(
 
 // a narrow position around the price (three tick spacings)
 const { tick } = await pool.slot0();
-const lower = Math.floor(Number(tick) / TICK_SPACING) * TICK_SPACING - TICK_SPACING;
-const upper = lower + 3 * TICK_SPACING;
+const { lower, upper, down, target } = rangeWithNearBound(Number(tick), TICK_SPACING, 3 * TICK_SPACING);
 const balance0 = (await erc20(token0).balanceOf(bot.address)) as bigint;
 const balance1 = (await erc20(token1).balanceOf(bot.address)) as bigint;
 await mined(erc20(token0).approve(contracts.positionManager, MaxUint256));
@@ -230,23 +229,22 @@ await mined(new Contract(hybr, ['function transfer(address,uint256) returns (boo
 await provider.send('evm_increaseTime', [3600]);
 await provider.send('evm_mine', []);
 
-// someone sells a lot of WHYPE: the price leaves the range (the swap stops at the limit price)
-const down = getAddress(WHYPE) === token0;
-const margin = 2 * TICK_SPACING;
-const limit = sqrtPriceX96AtTick(down ? lower - margin : upper + margin);
-await provider.send('anvil_setBalance', [whale.address, `0x${(WHALE + parseEther('10')).toString(16)}`]);
-await mined(erc20(WHYPE, whale).deposit({ value: WHALE }));
-await mined(erc20(WHYPE, whale).approve(contracts.swapRouter, WHALE));
+// someone sells a lot: the price leaves the range over its near bound (the swap stops at the limit price)
+const [sold, bought] = down ? [token0, token1] : [token1, token0];
+const sell = 10n ** 27n;
+await provider.send('anvil_setBalance', [whale.address, `0x${parseEther('10').toString(16)}`]);
+await deal(provider, sold, whale.address, sell);
+await mined(erc20(sold, whale).approve(contracts.swapRouter, sell));
 await mined(
   router(whale).exactInputSingle({
-    tokenIn: WHYPE,
-    tokenOut: USDC,
+    tokenIn: sold,
+    tokenOut: bought,
     tickSpacing: TICK_SPACING,
     recipient: whale.address,
     deadline: 2n ** 40n,
-    amountIn: WHALE,
+    amountIn: sell,
     amountOutMinimum: 0n,
-    sqrtPriceLimitX96: limit,
+    sqrtPriceLimitX96: sqrtPriceX96AtTick(target),
   }),
 );
 const moved = Number((await pool.slot0()).tick);

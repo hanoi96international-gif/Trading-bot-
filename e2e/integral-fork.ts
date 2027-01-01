@@ -24,6 +24,7 @@ import { type DexId, dexContracts, dexInfo } from '../src/dexes.ts';
 import type { BotState } from '../src/state.ts';
 import { sqrtPriceX96AtTick } from '../src/uniswap-v4.ts';
 import { KEYS, TestWallet } from './deploy.ts';
+import { deal, rangeWithNearBound } from './fork-hilfe.ts';
 
 interface ForkSetup {
   dex: DexId;
@@ -37,8 +38,6 @@ interface ForkSetup {
   deployer: string;
   /** Gas coin wrapped for the position; half of it is swapped to the other token first. */
   amount: string;
-  /** Gas coin the whale sells to push the price out of the range (the swap stops at the limit price). */
-  whale: string;
   /**
    * Hours in the farm before the compound (default 1): the rewards have to be worth more than the bot's dust share of
    * the position (0.1 %), else it keeps them as rest (KITTEN: about 1 $ an hour for this position).
@@ -62,7 +61,6 @@ const SETUPS: Record<string, ForkSetup> = {
     key: 200,
     deployer: '0x5D433A94A4a2aA8f9AA34D8D15692Dc2E9960584',
     amount: '40',
-    whale: '200000',
   },
   '56': {
     dex: 'thena-integral',
@@ -72,7 +70,6 @@ const SETUPS: Record<string, ForkSetup> = {
     key: 0,
     deployer: ZeroAddress,
     amount: '4',
-    whale: '20000',
   },
   '999': {
     dex: 'kittenswap',
@@ -84,7 +81,6 @@ const SETUPS: Record<string, ForkSetup> = {
     key: 0,
     deployer: ZeroAddress,
     amount: '15',
-    whale: '200000',
     compoundHours: 12,
     nextIdSlot: 16,
   },
@@ -96,7 +92,6 @@ const SETUPS: Record<string, ForkSetup> = {
     key: 10,
     deployer: '0x1C798614ef4C6A8F8a1aaB25785714933E59E963',
     amount: '0.5',
-    whale: '2000',
   },
 };
 
@@ -246,8 +241,7 @@ await mined(
 // a narrow position around the price (three tick spacings, at least the farm's minimal width)
 const { tick } = await pool.slot0();
 const step = Math.max(spacing, Math.ceil(farm.minimalPositionWidth / 3 / spacing) * spacing);
-const lower = Math.floor(Number(tick) / step) * step - step;
-const upper = lower + 3 * step;
+const { lower, upper, down, target } = rangeWithNearBound(Number(tick), spacing, 3 * step);
 const balance0 = (await erc20(token0).balanceOf(bot.address)) as bigint;
 const balance1 = (await erc20(token1).balanceOf(bot.address)) as bigint;
 await mined(erc20(token0).approve(contracts.positionManager, MaxUint256));
@@ -306,24 +300,22 @@ const earned = await farming.earned(farm.key, id, bot.address);
 assert.ok(earned.reward > 0n, `${symbol} nach ${EARN_HOURS} Stunden im Bereich`);
 console.log(`Offene ${symbol} nach ${EARN_HOURS} Stunden: ${Number(earned.reward) / 1e18}`);
 
-// someone sells a lot of the gas coin: the price leaves the range (the swap stops at the limit price)
-const down = getAddress(setup.wrapped) === token0;
-const margin = 2 * step;
-const limit = sqrtPriceX96AtTick(down ? lower - margin : upper + margin);
-const sell = parseEther(setup.whale);
-await provider.send('anvil_setBalance', [whale.address, `0x${(sell + parseEther('10')).toString(16)}`]);
-await mined(erc20(setup.wrapped, whale).deposit({ value: sell }));
-await mined(erc20(setup.wrapped, whale).approve(contracts.swapRouter, sell));
+// someone sells a lot: the price leaves the range over its near bound (the swap stops at the limit price)
+const [sold, bought] = down ? [token0, token1] : [token1, token0];
+const sell = 10n ** 27n;
+await provider.send('anvil_setBalance', [whale.address, `0x${parseEther('10').toString(16)}`]);
+await deal(provider, sold, whale.address, sell);
+await mined(erc20(sold, whale).approve(contracts.swapRouter, sell));
 await mined(
   router(whale).exactInputSingle({
-    tokenIn: setup.wrapped,
-    tokenOut: setup.other,
+    tokenIn: sold,
+    tokenOut: bought,
     deployer: setup.deployer,
     recipient: whale.address,
     deadline: 2n ** 40n,
     amountIn: sell,
     amountOutMinimum: 0n,
-    limitSqrtPrice: limit,
+    limitSqrtPrice: sqrtPriceX96AtTick(target),
   }),
 );
 const moved = Number((await pool.slot0()).tick);

@@ -1,0 +1,52 @@
+[
+[
+"eigener Pool auch weit darunter",
+"ownDoes: directValue >= best.value * (1 - REWARD_OWN_LOSS)",
+"ownDoes: directValue > 0"
+],
+[
+"eigener Pool nie",
+"ownDoes: directValue >= best.value * (1 - REWARD_OWN_LOSS)",
+"ownDoes: false"
+],
+[
+"stummer Dienst ist kein Weg",
+"if (isSilentService(error)) silent = error;",
+"void error;"
+],
+[
+"jede Absage heißt stumm",
+"if (isSilentService(error)) silent = error;",
+"silent = error;"
+],
+[
+"offene Transaktion zählt als Absage",
+"if (rb.pendingTx || isNoAnswer(error) || error instanceof GasShortError",
+"if (isNoAnswer(error) || error instanceof GasShortError"
+],
+[
+"stummer Knoten zählt als Absage",
+"if (rb.pendingTx || isNoAnswer(error) || error instanceof GasShortError",
+"if (rb.pendingTx || error instanceof GasShortError"
+],
+[
+"ohne Ende neu fragen",
+"if (rb.rewardOffers < REWARD_OFFERS) {",
+"if (rb.rewardOffers < 99) {"
+],
+[
+"sofort aufgeben",
+"if (rb.rewardOffers < REWARD_OFFERS) {",
+"if (rb.rewardOffers < 0) {"
+],
+[
+"beim Auflösen aufheben",
+"if (rb.kind === undefined || rb.kind === 'compound') {\n      this.keepReward",
+"if (rb.step) {\n      this.keepReward"
+],
+[
+"Scheitern wirft wie bisher",
+"      return error as Error;\n    }\n    await this.complete(rb, 'swapReward', receipt);",
+"      throw error;\n    }\n    await this.complete(rb, 'swapReward', receipt);"
+]
+]

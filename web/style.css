@@ -8504,6 +8504,11 @@ button.link.card-more {
 
 /* ------------------------------------------------------------------ tab Positionen */
 
+/* in line with the title and the total below it */
+.compare-line {
+  padding: 0 4px;
+}
+
 .pnl-card {
   margin: 0 0 12px;
 }

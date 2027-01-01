@@ -25,6 +25,7 @@ import { Rebalancer } from '../src/rebalancer.ts';
 import { type BotState, StateStore } from '../src/state.ts';
 import { sqrtPriceX96AtTick } from '../src/uniswap-v4.ts';
 import { KEYS } from './deploy.ts';
+import { deal, rangeWithNearBound } from './fork-hilfe.ts';
 
 const CHAIN_ID = '999';
 const DEX = 'nest-cl';
@@ -128,8 +129,7 @@ await mined(
 );
 // a narrow position around the price (four tick spacings)
 const { tick } = await pool.slot0();
-const lower = Math.floor(Number(tick) / spacing) * spacing - 2 * spacing;
-const upper = lower + 4 * spacing;
+const { lower, upper, down, target } = rangeWithNearBound(Number(tick), spacing, 4 * spacing);
 await mined(erc20(token0).approve(contracts.positionManager, MaxUint256));
 await mined(erc20(token1).approve(contracts.positionManager, MaxUint256));
 const minted = await mined(
@@ -156,24 +156,25 @@ const id = BigInt(minted.logs.find((l) => getAddress(l.address) === getAddress(c
 assert.equal(adapter.positionKey(await npm.positions(id)), 0, 'positions() von Algebra 1.x gelesen');
 console.log(`Position #${id} im echten Pool ${poolAddress} (Tick ${tick}, Bereich ${lower}..${upper})`);
 
-// someone sells a lot of WHYPE: the price leaves the range (the swap stops at the limit price)
-const sell = parseEther('20000');
-await provider.send('anvil_setBalance', [whale.address, `0x${(sell + parseEther('10')).toString(16)}`]);
-await mined(erc20(WHYPE, whale).deposit({ value: sell }));
-await mined(erc20(WHYPE, whale).approve(contracts.swapRouter, sell));
+// someone sells a lot: the price leaves the range over its near bound (the swap stops at the limit price)
+const [sold, bought] = down ? [token0, token1] : [token1, token0];
+const sell = 10n ** 27n;
+await provider.send('anvil_setBalance', [whale.address, `0x${parseEther('10').toString(16)}`]);
+await deal(provider, sold, whale.address, sell);
+await mined(erc20(sold, whale).approve(contracts.swapRouter, sell));
 await mined(
   router(whale).exactInputSingle({
-    tokenIn: WHYPE,
-    tokenOut: USDC,
+    tokenIn: sold,
+    tokenOut: bought,
     recipient: whale.address,
     deadline: 2n ** 40n,
     amountIn: sell,
     amountOutMinimum: 0n,
-    limitSqrtPrice: sqrtPriceX96AtTick(lower - 4 * spacing),
+    limitSqrtPrice: sqrtPriceX96AtTick(target),
   }),
 );
 const moved = Number((await pool.slot0()).tick);
-assert.ok(moved < lower, `Preis außerhalb des Bereichs (Tick ${moved})`);
+assert.ok(down ? moved < lower : moved >= upper, `Preis außerhalb des Bereichs (Tick ${moved})`);
 
 // the stand-in for Nest's server: the wallet's total NEST, signed for an hour; reports are noted
 let earnedTotal = parseEther('1000');
