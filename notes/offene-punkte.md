@@ -26,7 +26,7 @@ Messungen, Zahlen und Gründe: `notes/pool-suche/README.md`, `notes/tausch/READM
 - [x] **Release 2.3.3.** Der erste Lauf des neuen Verzeichnis-Programms auf `main` (01.01.2027, 05:46 UTC) brauchte 45 Minuten und fand, was der siebte Probelauf fand: 8.369 Pools auf den EVM-Chains und 2.537 auf Solana, jede Chain dabei, mit dem Code der App gelesen.
 - [x] Auch ein geplanter Lauf ist von selbst durchgelaufen (01.01.2027, 13:24 UTC, 43 Minuten, auf dem neuen Zwischenstand): 8.379 Pools auf den EVM-Chains, alle 14 dabei, 2.553 auf Solana, obenauf nur echtes Geld.
 - [x] Der erste Lauf mit Byreal und PancakeSwap (gestartet durch das Release 2.4.0, fertig 14:20 UTC): PancakeSwap mit 38 Pools drin, **Byreal fehlte**, weil GeckoTerminal eine von fünf Fragen abwies. Jetzt fragt das Programm jeden Teil einzeln nach (acht Runden, je eine Minute Abstand), und ein stummer Teil lässt nur seine Pools beim alten Stand (`PartlySilent`, `scripts/solana-verzeichnis.ts`).
-- [ ] Der Lauf danach (gestartet durch den Push dieser Änderung): Steht Byreal drin? Messung vorher: 59 Pools.
+- [x] Der Lauf danach (01.01.2027, 15:07 UTC, 41 Minuten): Byreal mit 59 und PancakeSwap mit 39 Pools drin, keine Nachahmer obenauf; 8.375 Pools auf den EVM-Chains, 2.649 auf Solana, alle 14 Chains dabei.
 - [x] **Ketten-Tests, `e2e:solana`, `test:web`, `test:guard`, `check:privat`, `check:hyperliquid`, `check:wege`** bestanden.
 - [x] **Verzeichnis ausgewertet** (`ohne-verzeichnis.ts`, `fremde-dexe.ts`, Stichprobe aus `blanks`), siebter Lauf: 8.376 Pools auf den EVM-Chains, 2.538 auf Solana, gesichert in `notes/pool-suche/lauf7/`.
 - [x] **Fonds-Seite und Tausch an echten Daten gemessen** (`notes/aktien-etf/README.md`, `notes/tausch/README.md`).
