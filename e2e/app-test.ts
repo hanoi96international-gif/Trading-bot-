@@ -6520,6 +6520,7 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
       await until('Pools von SPYx bei den Börsen', async () => /^\d+ weitere Pools bei Orca, Raydium, Meteora, Byreal und PancakeSwap gefunden\.$/.test(await said()), 40);
       const venues = (await rows.locator('.pool-venue').allInnerTexts()).join(' | ');
       assert.ok(['Orca', 'Raydium', 'Meteora', 'Byreal', 'PancakeSwap'].every((dex) => venues.includes(dex)), venues);
+      assert.match(await rows.filter({ hasText: 'Byreal' }).first().innerText(), /Quelle: GeckoTerminal/, 'DexScreener kennt Byreal nicht');
       await shot('13t3-token-adresse-solana');
       await finder.getByLabel('Pools suchen').fill(place.screener.cpmm.pairs[0]!.pairAddress);
       await until('Pool ohne Range auf Solana erklärt', async () => /^Memestonk\/SPYx \(Raydium CPMM, Solana\) kann der Bot nicht verwalten\. Jede Position gilt dort für alle Preise/.test(await said()), 40);

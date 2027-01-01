@@ -1,0 +1,7 @@
+[
+ [
+  "Byreal: Link auf eine leere Seite von DexScreener",
+  "const elsewhere = pool.dex === 'byreal';",
+  "const elsewhere = false;"
+ ]
+]

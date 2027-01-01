@@ -973,6 +973,8 @@ export function solanaEntry(pool: RwaSolanaPool, { symbols, tvlUsd, volumeUsd1d,
   const percent = `${pool.fee / 10_000}%`;
   const project = SOLANA_PROJECTS[pool.dex];
   const taker = pool.transferBps ? pool.transferBps.indexOf(Math.max(...pool.transferBps)) : -1;
+  // (DexScreener does not know Byreal: its page of such a pool is empty)
+  const elsewhere = pool.dex === 'byreal';
   return {
     id: `solana:${pool.address}`,
     chain: 'Solana',
@@ -994,9 +996,9 @@ export function solanaEntry(pool: RwaSolanaPool, { symbols, tvlUsd, volumeUsd1d,
     createdAt,
     ...(taker >= 0 ? { transferFee: { symbol: symbols[taker]!, bps: pool.transferBps![taker]! } } : {}),
     solana: pool.dex,
-    url: `https://dexscreener.com/solana/${pool.address}`,
+    url: elsewhere ? `https://www.geckoterminal.com/solana/pools/${pool.address}` : `https://dexscreener.com/solana/${pool.address}`,
     address: pool.address,
-    sources: ['dexscreener'],
+    sources: [elsewhere ? 'geckoterminal' : 'dexscreener'],
   };
 }
 
