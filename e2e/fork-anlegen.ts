@@ -4,7 +4,7 @@
 // FORK_SWAPS=NBIS,gAIX (or 1 for all) only swaps and opens no position: the way comes from the real chain (reads only; a
 // fork loads every storage slot of all the pools one by one, 11 min on the Robinhood Chain), the swap is sent on the fork.
 // FORK_DEAL=1 puts 2000 USDC into the wallet instead of swapping (fewer requests to the public RPC).
-// FORK_CHAIN=8453 (Base, default), 56 (BNB Chain), 137 (Polygon), 42161 (Arbitrum), 43114 (Avalanche), 196 (X Layer), 5000 (Mantle), 999 (HyperEVM), 57073 (Ink), 4663
+// FORK_CHAIN=8453 (Base, default), 1 (Ethereum), 10 (OP Mainnet), 56 (BNB Chain), 137 (Polygon), 42161 (Arbitrum), 43114 (Avalanche), 196 (X Layer), 5000 (Mantle), 999 (HyperEVM), 57073 (Ink), 4663
 // (Robinhood Chain) or 130 (Unichain); FORK_URL overrides the RPC, FORK_DEXES=aero,uniswap-v3 picks DEXes. npm run fork:anlegen
 // FORK_REBALANCE=1 then also rebalances with the computer bot (src/index.ts): a position of 300 of the stablecoin just
 // outside the price in the pool of the first plain V3 DEX (no gauge, farm or wallet rewards) is out of range at once;
@@ -64,7 +64,24 @@ const FORK_CHAINS: Record<string, ForkChain> = {
     stable: '0xdAC17F958D2ee523a2206206994597C13D831ec7',
     stableSymbol: 'USDT',
     swapIn: '0.5',
-    targets: [{ dex: 'supernova-cl', keys: [10] }],
+    targets: process.env.FORK_STABLE
+      ? // CommunityV3 (since 2.3.3), its largest pool: USDC/TSLAon 2 %, 4.7 million $ on 1 January 2027. With
+        // FORK_STABLE=0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48 FORK_STABLE_SYMBOL=USDC
+        [{ dex: 'community-v3', keys: [20000], other: '0xf6b1117ec07684d3958cad8beb1b302bfd21103f' }]
+      : [{ dex: 'supernova-cl', keys: [10] }],
+  },
+  // OP Mainnet: the old Velodrome (since 2.3.3; key = tick spacing), USDC/WETH, 35,000 $ on 1 January 2027
+  '10': {
+    rpc: 'https://optimism-rpc.publicnode.com',
+    wrapped: '0x4200000000000000000000000000000000000006',
+    stable: '0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85',
+    stableSymbol: 'USDC',
+    swapIn: '1',
+    targets: [
+      { dex: 'velodrome', keys: [100], amount: '30' },
+      { dex: 'aero', keys: [100] },
+      { dex: 'uniswap-v3', keys: [500, 3000] },
+    ],
   },
   '8453': {
     rpc: 'https://base-rpc.publicnode.com',
@@ -77,6 +94,10 @@ const FORK_CHAINS: Record<string, ForkChain> = {
       { dex: 'uniswap-v3', keys: [500, 3000, 100] },
       { dex: 'pancake-v3', keys: [100, 500, 2500] },
       { dex: 'sushi-v3', keys: [500, 3000, 100] },
+      // the old Aerodrome (three factories, no gauges any more; since 2.3.3): keys are tick spacings
+      { dex: 'aerodrome', keys: [100] },
+      { dex: 'aerodrome-2', keys: [1], other: '0x8210c0634ab8f273806e4b7866e9db353773c44b' },
+      { dex: 'aerodrome-3', keys: [50] },
     ],
   },
   '56': {
@@ -103,7 +124,9 @@ const FORK_CHAINS: Record<string, ForkChain> = {
     swapIn: '25000',
     targets: [
       { dex: 'uniswap-v3', keys: [500, 3000, 100] },
-      { dex: 'sushi-v3', keys: [500, 3000, 100] },
+      // SushiSwap's pools with the native USDC are thin; with the bridged one there is money (WETH 0.3 %, January 2027):
+      // FORK_STABLE=0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174 FORK_STABLE_SYMBOL=USDC.e FORK_DEXES=sushi-v3
+      process.env.FORK_STABLE ? { dex: 'sushi-v3', keys: [3000], other: '0x7ceB23fD6bC0adD59E62ac25578270cFf1b9f619' } : { dex: 'sushi-v3', keys: [500, 3000, 100] },
       // Algebra: one pool per pair, the key is always 0
       { dex: 'quickswap-v3', keys: [0] },
     ],
@@ -147,15 +170,18 @@ const FORK_CHAINS: Record<string, ForkChain> = {
       { dex: 'ramses-v3', keys: [1], other: '0x117cc2133c37b721f49de2a7a74833232b3b4c0c' },
       // Alandale: built like Nest (one pool per pair, LUTE for the wallet), WETH/USDG; no quoter on the chain either
       { dex: 'alandale', keys: [0] },
+      // SushiSwap V3 (since 2.3.3): USDG/META 1 %. (Its largest pool, WETH/USDG 0.05 % with 1.9 million $, has nothing at
+      // the price: all its WETH waits at 2,000 to 3,000 $. The app refuses it, as it should.)
+      { dex: 'sushi-v3', keys: [10000], other: '0xc0d6457c16cc70d6790dd43521c899c87ce02f35', amount: '30' },
       // PancakeSwap V3: no QuoterV2 on the chain (the app's own, pancakeV3SwapCallback); WETH/USDG 0.05 %, a thin pool
       // (December 2026): 10 USDG
       { dex: 'pancake-v3', keys: [500, 100], amount: '10' },
-      // Uniswap V4: a pool of a Merkl campaign by its id, USDG/DKNG 0.05 % with tick spacing 5 (December 2026)
+      // Uniswap V4 without a hook: SPY/USDG 0.01 % by its id (until January 2027 USDG/DKNG, which has run dry)
       {
         dex: 'uniswap-v4',
-        keys: [500],
-        other: '0x0ef754390ff70ee1f2326b3be86f3e51bd0e425c',
-        address: '0x3cff9094ae0ac58c18a3600aa13ba2668c5b6ab49f48037d49a5c5b55e9dd803',
+        keys: [100],
+        other: '0x117cc2133c37b721f49de2a7a74833232b3b4c0c',
+        address: '0xe1ae6a4c6ccc9f037389a8d50a4f577bde1a9fe01d85d88ecbbd39955ce53288',
       },
       // Uniswap V4 with a hook that takes a part of every swap (0.3 % to the positions, 0.7 % to the hook) and has no say
       // in deposits and withdrawals: Goldstein's gAIX/USDG (December 2026)
@@ -209,7 +235,11 @@ const FORK_CHAINS: Record<string, ForkChain> = {
     stableSymbol: 'USDC',
     // the WMNT/USDC pool of Fluxion is thin (December 2026): run with FORK_DEAL=1
     swapIn: '600',
-    targets: [{ dex: 'fluxion', keys: [3000], other: '0xc88FcD8B874fDb3256E8B55b3decB8c24EAb4c02' }],
+    targets: [
+      { dex: 'fluxion', keys: [3000], other: '0xc88FcD8B874fDb3256E8B55b3decB8c24EAb4c02' },
+      // Agni (since 2.3.3): USDC/USDe 0.01 %, 1.4 million $ on 1 January 2027
+      { dex: 'agni', keys: [100], other: '0x5d3a1ff2b6bab83b63cd9ad0787074081a52ef34' },
+    ],
     swaps: [{ token: '0xdbD9232fee15351068Fe02F0683146e16D9f2cEa', symbol: 'wQQQx', amount: '30', dex: 'fluxion' }],
   },
   // HyperEVM: Project X, HyperSwap V3, Ramses V3 (RAM rewards to the position) and Nest CL (NEST for the wallet, the
@@ -249,6 +279,8 @@ const FORK_CHAINS: Record<string, ForkChain> = {
       { dex: 'aero', keys: [100, 50] },
       { dex: 'uniswap-v4', keys: [500, 3000, 100] },
       { dex: 'uniswap-v3', keys: [500, 3000] },
+      // the old Velodrome (since 2.3.3; key = tick spacing): USD₮0/USDG, a thin pool (29,000 $ on 1 January 2027)
+      { dex: 'velodrome', keys: [1], other: '0x0200c29006150606b650577bbe7b6248f58470c1', amount: '30' },
     ],
   },
 };
@@ -390,6 +422,8 @@ const planner = new Trader(
 );
 const erc20 = (address: string) => new Contract(address, ['function balanceOf(address) view returns (uint256)'], provider);
 const results: string[] = [];
+/** DEXes one of whose pools of the table took no position. Asked for by name (FORK_DEXES), that is no pass. */
+const untried = new Set<string>();
 /** Pools the app refused as too thin for the amount (shown at the end). */
 const refused: string[] = [];
 const log = (text: string) => console.log(`  … ${text}`);
@@ -443,6 +477,8 @@ for (const swap of process.env.FORK_DEXES ? [] : (chain.swaps ?? []).filter((one
 
 // ------------------------------------------------------------------ positions: 300 of the stablecoin each, ±5 %
 const targets = process.env.FORK_SWAPS ? [] : (process.env.FORK_DEXES ? chain.targets.filter((t) => process.env.FORK_DEXES!.split(',').includes(t.dex)) : chain.targets);
+// a DEX without a pool in the table above would pass without anything checked
+for (const dex of process.env.FORK_SWAPS ? [] : (process.env.FORK_DEXES?.split(',') ?? [])) assert.ok(targets.some((target) => target.dex === dex), `${dex} auf ${NAME}: kein Pool in der Liste dieser Probe`);
 /** Pools the app put a position into (for FORK_REBALANCE). */
 const created: PoolInfo[] = [];
 for (const { dex, keys, other, nextIdSlot, amount: put = AMOUNT, address, feePool } of targets) {
@@ -483,6 +519,7 @@ for (const { dex, keys, other, nextIdSlot, amount: put = AMOUNT, address, feePoo
   }
   if (!info || !plan) {
     results.push(`– ${dex}: kein passender Pool Gas-Coin/${chain.stableSymbol} auf ${NAME}`);
+    untried.add(dex);
     continue;
   }
   console.log(`\n=== ${dex} (Schlüssel ${info.key}) ===\n${plan.lines.join('\n')}`);
@@ -669,4 +706,5 @@ if (process.env.FORK_REBALANCE) {
 if (LAG) results.push(`${lagged} Antworten vom Stand des Blocks davor (Node hinterher), trotzdem durchgelaufen`);
 console.log(`\nFork-Prüfung bestanden:\n${results.map((line) => (line.startsWith('–') ? line : `✔ ${line}`)).join('\n')}`);
 if (refused.length) console.log(`Abgelehnt (zu dünn):\n${refused.map((line) => `• ${line}`).join('\n')}`);
+if (process.env.FORK_DEXES) assert.equal([...untried].join(', '), '', 'auf diesen DEXen wurde nichts angelegt: anderen Pool in die Liste dieser Probe');
 process.exit(0);

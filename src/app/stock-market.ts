@@ -60,6 +60,8 @@ export interface StockCall {
   addresses: readonly string[];
   /** All pools of its one token, instead of one pool of each. */
   alone?: boolean;
+  /** The most money one of its tokens has, as far as known: the calls go out in this order. */
+  usd?: number;
 }
 
 const chunks = <T>(list: readonly T[], size: number): T[][] =>
@@ -73,12 +75,13 @@ function chainCalls(chainId: string, tokens: readonly string[]): StockCall[] {
   return chunks(tokens, PER_CALL[service]).map((addresses) => ({ service, chainId, url: `${path}/${addresses.join(',')}`, addresses }));
 }
 
-const aloneCall = (chainId: string, address: string): StockCall => ({
+const aloneCall = (chainId: string, address: string, usd: number): StockCall => ({
   service: 'dexscreener',
   chainId,
   url: `${DEXSCREENER_API}/token-pairs/v1/${DEXSCREENER_CHAINS[chainId]}/${address}`,
   addresses: [address],
   alone: true,
+  usd,
 });
 
 /** The funds, metals and baskets without a pool when the catalog was made, by chain. */
@@ -95,9 +98,10 @@ export function quietFunds(): Map<string, string[]> {
 /**
  * The calls for the numbers of everything the tab lists: Jupiter's first (most of the trading in stocks is on Solana),
  * then those for the tokens with the most money, so that the top of the list has its prices first. `more` are tokens the
- * lists do not have or had no pool of (by chain), `wanted` leaves out what need not be asked for.
+ * lists do not have or had no pool of (by chain), `wanted` leaves out what need not be asked for, `held` is the money of
+ * today, where the directory of pools knows it (the lists say what it was when they were made).
  */
-export function stockCalls(more: ReadonlyMap<string, readonly string[]> = new Map(), wanted: (key: string) => boolean = () => true): StockCall[] {
+export function stockCalls(more: ReadonlyMap<string, readonly string[]> = new Map(), wanted: (key: string) => boolean = () => true, held: (key: string) => number = () => 0): StockCall[] {
   const mints = new Set([...stockTokens(), ...RWA_TOKENS].flatMap(({ solana }) => (solana && wanted(rwaKey(RWA_SOLANA, solana.address)) ? [solana.address] : [])));
   const onSolana = chunks([...mints].sort(), PER_CALL.jupiter).map(
     (addresses): StockCall => ({ service: 'jupiter', chainId: RWA_SOLANA, url: `https://lite-api.jup.ag/tokens/v2/search?query=${addresses.join(',')}`, addresses }),
@@ -106,7 +110,7 @@ export function stockCalls(more: ReadonlyMap<string, readonly string[]> = new Ma
   const want = (chainId: string, address: string, usd: number): void => {
     if (!wanted(rwaKey(chainId, address))) return;
     const tokens = byChain.get(chainId) ?? new Map<string, number>();
-    byChain.set(chainId, tokens.set(address, Math.max(usd, tokens.get(address) ?? 0)));
+    byChain.set(chainId, tokens.set(address, Math.max(usd, held(rwaKey(chainId, address)), tokens.get(address) ?? 0)));
   };
   for (const { chains } of stockTokens()) for (const { chainId, address, liquidityUsd } of chains) want(chainId, address, liquidityUsd);
   // (X Layer's few without a pool fit into the calls for the others)
@@ -114,9 +118,9 @@ export function stockCalls(more: ReadonlyMap<string, readonly string[]> = new Ma
   for (const [chainId, addresses] of more) for (const address of addresses) want(chainId, address, 0);
   const onChains = [...byChain].flatMap(([chainId, tokens]) => {
     const richest = [...tokens].sort(([a, first], [b, second]) => second - first || a.localeCompare(b)).map(([address]) => address);
-    return chainCalls(chainId, richest).map((call) => ({ call, usd: tokens.get(call.addresses[0]!)! }));
+    return chainCalls(chainId, richest).map((call) => ({ ...call, usd: tokens.get(call.addresses[0]!)! }));
   });
-  return [...onSolana, ...onChains.sort((a, b) => b.usd - a.usd).map(({ call }) => call)];
+  return [...onSolana, ...onChains.sort((a, b) => b.usd - a.usd)];
 }
 
 /** Addresses of Coinbase's tokens up to this number that neither the catalog nor the list of stocks holds. */
@@ -356,7 +360,7 @@ export class StockMarket {
     return { read: call.service === 'jupiter' ? parseJupiterTokens(raw) : parseGeckoTokens(raw, call.chainId), doubtful: [] };
   }
 
-  /** Makes the calls one after the other, at last those for the doubtful tokens. */
+  /** Makes the calls one after the other, those for the doubtful tokens where their money puts them. */
   private async read(calls: readonly StockCall[], pass: Pass): Promise<Outcome> {
     const queue = [...calls];
     const heard = new Set<string>();
@@ -370,7 +374,13 @@ export class StockMarket {
       try {
         const { read, doubtful } = await this.answer(call, pass);
         for (const address of call.addresses) if (!doubtful.includes(address)) heard.add(rwaKey(call.chainId, address));
-        for (const address of doubtful) if (alone++ < MOST_ALONE) queue.push(aloneCall(call.chainId, address));
+        for (const address of doubtful) {
+          if (alone++ >= MOST_ALONE) break;
+          // not at the end: a card at the top of the list would wait for its price until all others have theirs
+          const usd = pass.expected(rwaKey(call.chainId, address), false);
+          const at = queue.findIndex((next, place) => place > index && (next.usd ?? 0) < usd);
+          queue.splice(at < 0 ? queue.length : at, 0, aloneCall(call.chainId, address, usd));
+        }
         asked.set(call.service, undefined);
         inVain.delete(call.service);
         pass.take(read);
@@ -424,10 +434,10 @@ export class StockMarket {
     if (!this.platform.request || (maxAgeMs > 0 && this.triedAt !== undefined && now - this.triedAt < RETRY_AFTER_MS)) return Promise.resolve();
     this.triedAt = now;
     const young = this.heard.size > 0 && this.updatedAt !== undefined && now - this.updatedAt < maxAgeMs;
-    const calls = stockCalls(this.more(), young ? (key) => !this.heard.has(key) : undefined);
+    const counted = this.counted();
+    const calls = stockCalls(this.more(), young ? (key) => !this.heard.has(key) : undefined, (key) => counted.get(key)?.pool?.tvlUsd ?? 0);
     if (!calls.length) return Promise.resolve();
     const listed = new Map([...stockTokens(), ...RWA_TOKENS].flatMap(({ chains }) => chains.map(({ chainId, address, liquidityUsd }) => [rwaKey(chainId, address), liquidityUsd] as const)));
-    const counted = this.counted();
     const pass: Pass = {
       expected: (key) => counted.get(key)?.pool?.tvlUsd ?? Math.max(listed.get(key) ?? 0, this.live.get(key)?.liquidityUsd ?? 0),
       take: (read) => this.keep(livesOf(read)),

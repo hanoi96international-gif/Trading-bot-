@@ -472,6 +472,35 @@ test('the answer for many tokens names one pool of each, not always the best: wi
   }
 });
 
+test('a doubtful token is asked for alone where its money puts it: the top of the list does not wait for all others', async () => {
+  useDelay(async () => undefined);
+  try {
+    // XAUt on 1 January 2027: the third card of the tab had its price after 14 seconds, when the last call was through
+    const onEthereum = stockCalls().filter(({ service, chainId }) => service === 'dexscreener' && chainId === '1');
+    const [top, last] = [onEthereum[0]!.addresses[0]!, onEthereum.at(-1)!.addresses[0]!];
+    const { platform, calls } = phone((url) => {
+      if (!url.includes('dexscreener')) return undefined;
+      const named = [top, last].filter((address) => url.includes(address));
+      return { status: 200, body: JSON.stringify(named.map((address) => pairOf(address, 'XAUt', 'Tether Gold', url.includes('/token-pairs/') ? 90_000_000 : 1_500))) };
+    });
+    await new StockMarket(platform, () => undefined, 0).refresh();
+    const asked = calls.filter((url) => url.includes('dexscreener'));
+    const alone = asked.findIndex((url) => url.includes('/token-pairs/') && url.endsWith(top));
+    const named = asked.findIndex((url) => url.includes('/tokens/v1/') && url.includes(top));
+    assert.ok(alone > named && alone - named <= 3, `${alone - named} Anfragen nach der ersten`);
+    assert.ok(alone < asked.length - 10, 'nicht erst am Ende');
+  } finally {
+    useDelay(undefined);
+  }
+});
+
+test('the calls go by the money of today where the directory knows it', () => {
+  const calls = stockCalls().filter(({ service, chainId }) => service === 'dexscreener' && chainId === '1');
+  const late = calls.at(-1)!.addresses.at(-1)!;
+  const held = stockCalls(undefined, undefined, (key) => (key === rwaKey('1', late) ? 1e9 : 0)).find(({ service }) => service === 'dexscreener')!;
+  assert.deepEqual([held.chainId, held.addresses[0]], ['1', late]);
+});
+
 test('what the pools on Base hold comes from the chain: a token DexScreener names too little for is found', async () => {
   useDelay(async () => undefined);
   try {
