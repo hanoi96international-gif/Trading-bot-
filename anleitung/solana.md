@@ -125,7 +125,15 @@ Orca. Sie stehen im Reiter „Positionen“ nach denen der EVM-Chains.
   RAY oder ein Token des Projekts) tauscht er ab 1.53.0 bei Rebalance und Compound in den Token des Paars, von dem
   gerade weniger da ist (über Jupiter, Raydium oder Relay wie beim Tauschen), und zahlt sie mit ein. Ein Reward unter
   1 $, ohne Preis bei Jupiter oder ohne Weg zum Tauschen bleibt im Wallet; der Verlauf der Position nennt den Grund.
+  Schweigen nur gerade alle Tausch-Dienste, wartet er damit ab 2.3.3 ein paar Minuten, statt den Reward gleich aufzugeben.
   „Abholen“ und „Auflösen“ lassen die Rewards wie bisher im Wallet.
+- **Kein Tausch um jeden Preis (ab 2.3.3):** Bringt das beste Angebot mehr als 5 % weniger, als der Token am Markt wert ist, nimmt
+  der Bot es nicht. Das galt bisher nur beim Auflösen und beim Schutz, jetzt bei jedem Tausch, den er von selbst macht. Kennt niemand einen
+  Marktkurs, zählt der Kurs des Pools. Was er dann tut:
+  - **Rebalance und Umzug** warten. Die Token liegen so lange im Wallet, du bekommst eine Meldung, und auf der Karte kannst du abbrechen.
+    Sind sich nur Pool und Markt nicht einig, zählt nach einer Stunde der Kurs des Pools, sonst läge das Geld womöglich für immer da.
+  - **Compound und Erhöhen** zahlen ein, was ohne Tausch passt. Der Rest bleibt im Wallet und geht beim nächsten Mal mit hinein.
+  - **Anlegen** bricht ab, dein Geld bleibt im Wallet. Rewards bleiben ebenfalls dort.
 - **Knöpfe an der Karte:** „Abholen“ (Gebühren und Rewards ins Wallet), „Jetzt neu aufstellen“ (sofort, auch in „Nur
   beobachten“), „Auflösen“ (alles abziehen und die Position schließen; Token und Miete kommen ins Wallet, ab 1.58.0
   auf Wunsch gleich alles in einem der beiden Token), „Schutz“ (Positions-Schutz, ab 1.58.0) und „Entfernen“ (nur aus der App);

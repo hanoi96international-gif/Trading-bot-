@@ -209,7 +209,7 @@ sobald sich das klar lohnt:
   gegen OP wechselte es öfter. Deshalb verlangt er für eine andere Chain mehr: anderthalbmal und mindestens 10 Punkte
   mehr als der beste Pool, den die Position auf ihrer eigenen Chain haben könnte, und mindestens 1 Mio. $ TVL. Die
   Bridge ist billig (echte Angebote von Relay am 21.12.2026: USDC 0,01 %, ETH 0,08 %, WBTC → cbBTC 0,29 %); ihre
-  Gebühren zählen zu den Kosten. **Vor dem Auflösen** prüft er den Weg: Jeder Token der Position findet seinen Gegenpart
+  Gebühren zählen zu den Kosten. Käme drüben zu wenig an (mehr als 2 % und 1 $ Verlust bei 0,5 % Slippage), schickt der Bot ab 2.3.3 nichts. **Vor dem Auflösen** prüft er den Weg: Jeder Token der Position findet seinen Gegenpart
   im neuen Pool (WETH → WETH, WBTC → cbBTC, USDC.e → USDC), die Wallet hat dort Gas für die neue Position, und Relay
   nennt für beide Token einen Weg mit seinen Gebühren. Dann löst er auf und schickt jeden Token einzeln mit Relay
   hinüber (nur, was das Auflösen ausgezahlt hat); erst wenn beide angekommen sind, legt er die neue Position an.
@@ -352,7 +352,8 @@ Du weist ihm ein Budget zu, er verteilt es selbst auf die gewählten Coins und C
   Base“ (vorgewählt ist der Stablecoin mit den meisten Dollar auf den gewählten Chains; „Automatisch“ verteilt wie bis
   1.30.1 auf die Stablecoins seiner Chains, die größten zuerst). Sein freies Geld legt er dort für sich zurück, kauft
   nur damit und bringt nur das über Relay auf die Chain eines Coins; was er hingebracht oder für verkaufte Coins
-  bekommen hat, bleibt dort seins (`PortfolioBook.spots`). Andere Stablecoins des Wallets fasst er nicht an.
+  bekommen hat, bleibt dort seins (`PortfolioBook.spots`). Andere Stablecoins des Wallets fasst er nicht an. **Ab 2.3.3** prüft
+  er vorher, was die Bridge kostet: bei mehr als 2 % und 1 $ Verlust (bei 0,5 % Slippage) schickt er nichts.
 - **Was im Wallet für ihn liegt (ab 1.32.0):** Die Karte zeigt im Block „Im Wallet für den Bot“, welcher Stablecoin
   auf welcher Chain für ihn zurückgelegt ist (für die anderen Bots gesperrt, für dich nicht), was im Vault und was in
   Coins steckt, und warnt, wenn im Wallet ein Teil seines Budgets fehlt. In der Wallet-Liste auf der Übersicht steht
@@ -547,6 +548,11 @@ So schützen sich die Bots:
   geht, „Verbindung wieder da“. Vorher schaltete sich jeder Bot (auch der Positions-Schutz) nach gut 5 Stunden ohne
   Netz ab, z. B. nachts im Flugmodus. **Ab 2.3.2** gilt das auch, wenn von einem Dienst (Hyperliquid, Merkl, Relay,
   KyberSwap, Jupiter) gar nichts kommt, während die Chain antwortet: Auf Android zählte das bis 2.3.1 als Fehler.
+  **Ab 2.3.3** auch dort, wo die App den Fehler in eigene Worte fasst („Kein Weg zum Tauschen“, „Anlegen ging nicht“); bis 2.3.2
+  zählte er dann doch.
+- **Kein Tausch ohne Prüfung (ab 2.3.3):** Fehlt ein Dollarkurs und lässt sich auch nicht nachrechnen, was ein Tausch verliert (der
+  Dienst schweigt, oder der Betrag ist zu klein für eine Probe), tauscht kein Bot. Schweigt nur der Dienst, versucht er es später
+  noch einmal. Das Formular sagt vorher „So kauft der Bot nicht“.
 - **Je Chain getrennt (ab 1.53.0):** Gas-Wächter und Ernte-Bot prüfen jede Chain für sich. Scheitert eine (kein Weg
   zum Tauschen, ihr Knoten oder Merkl antwortet nicht), steht der Grund in der Karte und die anderen Chains kommen
   trotzdem dran; ein Fehler des Bots ist es nur, wenn keine Chain ging. Vorher hielt eine Chain alle an.

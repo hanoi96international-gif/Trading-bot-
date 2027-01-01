@@ -1,4 +1,4 @@
-# Offene Punkte (Stand 30.12.2026, released ist 2.3.2)
+# Offene Punkte (Stand 31.12.2026, released ist 2.3.2; 2.3.3 siehe CLAUDE.md, „Übergabe“)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
@@ -73,6 +73,18 @@ Fertig, released mit 2.3.0:
 29. **Probe auf dem virtuellen Handy, 2.3.0 → 2.3.2** (30.12.2026): Zeigte, dass die Seite eines Bots „Startet beim nächsten Durchlauf“ sagt, obwohl der Bot im Hintergrund aus ist und keiner kommt; der Hinweis samt Knopf stand nur auf der Liste. Jetzt steht er (wie der Not-Aus) auf jeder Bot-Seite. Dort hieß es außerdem „gekauft wird erst, wenn die App läuft“; richtig ist: erst, wenn der Hintergrund an ist.
 30. **Bots schalteten sich aus, obwohl nur ein Dienst schwieg** (gefunden auf dem virtuellen Handy, seit es die Bots gibt): Kam auf Android von Hyperliquid, Merkl, Relay, KyberSwap oder Jupiter gar keine Antwort, zählte das als „Fehler 1 von 5“, und nach fünfen ging der Bot aus. Jetzt heißt es „Keine Verbindung (seit …)“, und er versucht es weiter. Kein Test hatte es gezeigt, weil sie „keine Antwort“ als Status 0 nachspielten; der Java-Teil der App lässt die Anfrage aber scheitern.
     Dazu: Fehlertexte aus dem Java-Teil auf Deutsch statt „IOException: Unexpected response code …“; die Portfolio-Trader nennen den Grund, statt „Noch keine Kursdaten“ zu wiederholen; „Fehler 2 von 5“ steht nicht mehr neben „Keine Verbindung“, und die Liste der Bots zeigt eine stumme Leitung auch; „Empfangen“ öffnet sich mit der Adresse auch, wenn der QR-Code nicht gezeichnet werden kann; „seit um 14:35“ heißt „seit 14:35“.
+
+**Nachgesehen und behoben nach 2.3.2** (31.12.2026, „Weiter mit Übergabe und to do Liste“), für 2.3.3:
+31. **Tausch auf Solana um jeden Preis:** Beim Rebalance, Compound, Erhöhen und Umzug, bei Rewards und beim Kauf von SOL für die Gebühren nahm der Bot auf Solana das beste Angebot, gleich wie schlecht es war; nur Auflösen und Schutz hatten eine Grenze. Jetzt gilt überall höchstens 5 % unter dem Marktkurs.
+   Dass je ein Bot so getauscht hätte, ist nicht bekannt.
+32. **Fehlender Kurs, zweiter Teil** (zu 25): Schwieg der Dienst bei der Probe mit einem Hundertstel des Betrags, oder war der Betrag dafür zu klein, tauschten die Bots ohne jede Prüfung. Jetzt lassen sie es.
+33. **Bridge der Bots:** Portfolio-Trader und Pool-Wechsler prüften nicht, was am Ziel ankommt. Jetzt höchstens 2 % und 1 $ Verlust (bei 0,5 % Slippage).
+34. **Stumme Dienste, zweiter Teil** (zu 30): Fasste die App den Fehler neu in Worte („Kein Weg …“, „Anlegen in … ging nicht“), ging die Ursache verloren, und er zählte doch als Fehler des Bots. Behoben an allen gefundenen Stellen. Ein Reward auf Solana galt nach 13 Sekunden Stille als unverkäuflich, jetzt wartet der Bot ein paar Minuten.
+35. **`npm audit`:** vier Meldungen mit Stufe „hoch“ in Hilfspaketen (ws, es-toolkit), jetzt 0.
+36. **`e2e:solana`** scheiterte an der frischen Chain: Fremde Tausche im Test schoben den Kurs weiter, als eine Transaktion reicht. Jetzt in Etappen (`swapStops`).
+37. **Verzeichnis auf `main`** (zu 3 und 17): Fünf geplante Läufe zwischen dem 30.12., 16:37 und dem 31.12., 18:15 UTC ohne Fehler, alle 5 bis 8 Stunden einer; 4.234 Pools, 1.175 davon mit Fonds, Aktie oder Metall, jede Chain im Protokoll. „1 ohne Antwort“ bei „Neue Token“ stand fast in jedem Lauf: Beim Nachstellen war es eine der rund 25 Abfragen für X Layer bei GeckoTerminal, abgewiesen mit 429. Jetzt fragt das Skript am Ende noch einmal, und was dann fehlt, steht mit Grund im Protokoll.
+38. An echten Diensten bestanden (31.12.2026): `check:hyperliquid`, `check:wege` (ohne Velora), `fork:relay` Base → Arbitrum. Nicht möglich, weil gesperrt: `check:privat`, Velora, GoPlus.
+39. **„Alle Transaktionen als Tabelle“ vergaß das gewählte Jahr:** Zeichnete sich die Seite „Verlauf“ zwischen Auswählen und Speichern neu, stand wieder das neueste da, und gespeichert wurde das falsche Jahr. Behoben. Aufgefallen, weil der App-Test über den Jahreswechsel lief; alle anderen Auswahlfelder merken sich ihre Wahl.
 
 **„1-8 außer 6 umsetzen / Verstehe den usecase vom auszahlbot nicht wirklich / Weitere bot Vorschläge analysiere. Und die anderen Punkte der Reihe nach umsetzen“** (Nutzer, 26.12.2026), released mit 2.2.0:
 1. Browser minimieren statt schließen, 2. mehrere Tabs, 3. auf der Seite suchen, Ziehen zum Neuladen, Schriftgröße, Rechner-Ansicht, 4. Gewinnmitnahme für Positionen, 5. Sparplan (auch Korb) verkaufen, 7. Beträge in Euro,
@@ -250,7 +262,7 @@ Netz nicht mehr ständig neu. CLAUDE.md gekürzt (31 statt 480 KB, Rest in `note
 Geprüft, nicht nötig: Ernte-Bot auf Solana (Merkl hat kein Solana; Rewards der DEXe hängen an der Position).
 
 0. **Steuerreform beobachten:** Ein Entwurf des Finanzministeriums vom 30.09.2026 will Gewinne aus Coins, die ab dem 01.01.2027 gekauft werden, mit 25 % besteuern; die Jahresfrist gälte dann nur noch für ältere Käufe. Wird er Gesetz,
-   müssen die Texte „in Deutschland steuerfrei“ in `src/app/tax-ui.ts` und die Anleitung geändert werden. Stand 29.12.2026: nicht beschlossen, auch nicht in der letzten Sitzung des Kabinetts am 16.12.2026; ein neuer Termin ist nicht bekannt (nur Suchergebnisse gelesen). Ein Gesetz von 2027 könnte trotzdem für Käufe ab dem 01.01.2027 gelten: Der Satz in der App („könnte … wegfallen, Entwurf, nicht beschlossen“) stimmt weiter.
+   müssen die Texte „in Deutschland steuerfrei“ in `src/app/tax-ui.ts` und die Anleitung geändert werden. Stand 31.12.2026: nicht beschlossen, auch nicht in der letzten Sitzung des Kabinetts am 16.12.2026; ein neuer Termin ist nicht bekannt (nur Suchergebnisse gelesen). Ein Gesetz von 2027 könnte trotzdem für Käufe ab dem 01.01.2027 gelten: Der Satz in der App („könnte … wegfallen, Entwurf, nicht beschlossen“) stimmt weiter.
 1. **Web-App:** LUTE von Alandale nicht abholbar (Server ohne CORS, ohne eigenen Server nicht lösbar).
 2. **Reste der APR-Prüfung** (`notes/apr-pruefung/README.md`): am 24.12.2026 noch einmal geprüft (84 Pools, Median 1,03; über 24 h auf Base und Ink fast genau).
    Der ganze Tag auf Chains ohne alte Stände ist seit dem 27.12.2026 geprüft (193 Pools, Median 1,01). Am 29.12.2026 noch die Zähler von 152 Pools gegen den Umsatz: Median 1,00. Bekannt und so gelassen: Bei Token ohne verlässlichen Kurs (GROW, GULD, RALLY) nennt DexScreener einen viel zu hohen

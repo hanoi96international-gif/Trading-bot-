@@ -29,10 +29,13 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (30.12.2026, released ist 2.3.2)
+## Stand und offene Punkte (31.12.2026, released ist 2.3.2)
 
-### Übergabe (30.12.2026, neunundvierzigster Stand): hier anfangen
+### Übergabe (31.12.2026, fünfzigster Stand): hier anfangen
 
+**Zuerst nach neueren Branches sehen** (`git fetch origin; git for-each-ref --sort=-committerdate refs/remotes | head`): Eine neue Session beginnt bei `main`, die neueste Übergabe liegt oft auf einem Branch. Am 31.12.2026 übersah ich das und merkte es erst vor dem Release.
+**Der große Stand liegt auf `claude/confident-albattani-56h6z0`** (73 Commits über 2.3.2, alle Branches vom 30./31.12. ganz darin, nicht released): Pools aus den Verträgen der DEXe, Fremdwährungen, alle Wege beim Tauschen, Abgleich zweier Geräte. Seine eigene Übergabe und To-do-Liste (zehn Punkte) gelten dafür weiter.
+Dieser Branch (`claude/optimistic-pasteur-8b8kwk`, siehe „2.3.3“) ging von `main` aus und muss dort hinein: 42 Konflikte in 11 Dateien, die meisten in `trader.ts` (15) und `bot-runner.ts` (9). Nichts davon ist dort schon behoben. Wer zuletzt released, nimmt die nächste Nummer; „2.3.3“ steht in beiden Anleitungen.
 **Stand:** Auf `main` ist 2.3.2 (versionCode 111): Knoten, die nur so tun, als antworteten sie; KyberSwap und Velora auf den jungen Chains; Tausch ohne Dollarkurs wird geprüft; ein stummer Dienst schaltet keinen Bot mehr aus. Siehe „2.3.2“ unten, davor 2.3.1 (Nachahmer, richtige APR) und 2.3.0 (alle Pools suchen, Geld arbeitet bis zum Kauf).
 Was erledigt ist, was noch läuft und was auf den Nutzer wartet, steht in `notes/offene-punkte.md`, Teil 0: **dort weitermachen.**
 - **Volle Läufe der Listen-Skripte** (`token-liste.mjs`, `rwa-katalog.mjs`) ergänzen seit dem 27.12.2026 nur noch. Vorher hätte einer 100 Token und 12 Fonds gestrichen, bloß weil an dem Tag kein Pool gemeldet war. Nach jedem Lauf alt gegen neu vergleichen.
@@ -84,7 +87,9 @@ dort `node_modules` und die Artefakte aus `e2e/` als Symlinks (`.soldeps`, `meta
 die Symlinks), Vorfahren-Prüfung, Push auf Branch und `main`. Während ein App-Test läuft, in dessen Ordner kein
 `build:web`, auch nicht über Gradle (das baut die Seite selbst neu). Ketten-Tests und App-Test laufen gut nebeneinander.
 
-**Umgebung:** Am 29.12.2026 gab es unter diesem Namen nur noch die ältere (`env_017UvjgaNP1eUXaP1VAJ9LDp`, 15.12.2026) mit kürzerer Freigabe: gesperrt sind dort api.hyperliquid.xyz, api.relay.link, api.jup.ag, rpc.mevblocker.io,
+**Umgebung (31.12.2026):** `env_013qUU7gmuiNfVY6Vp3pkHne`, aber mit kürzerer Freigabe als unten beschrieben. Gesperrt: api.jup.ag, rpc.mevblocker.io, rpc.flashbots.net, rpc.48.club, bscrpc.pancakeswap.finance, api.paraswap.io, api.gopluslabs.io, api.routescan.io, ipfs.filebase.io, arweave.net und die eigene
+Web-App. Frei: api.hyperliquid.xyz, api.relay.link, lite-api.jup.ag, KyberSwap, DexScreener, Merkl und die Knoten der Chains.
+**Davor:** Am 29.12.2026 gab es unter diesem Namen nur noch die ältere (`env_017UvjgaNP1eUXaP1VAJ9LDp`, 15.12.2026) mit kürzerer Freigabe: gesperrt sind dort api.hyperliquid.xyz, api.relay.link, api.jup.ag, rpc.mevblocker.io,
 rpc.flashbots.net, rpc.48.club, bscrpc.pancakeswap.finance und rpc.hypurrscan.io, also gehen `check:hyperliquid`, `check:privat` und `fork:relay` nicht. Mit `get_environment` nachsehen, welche es ist. Die folgende Liste galt für
 `env_013qUU7gmuiNfVY6Vp3pkHne` (23.12.2026). Frei waren neben Paketquellen und GitHub die Knoten der
 Chains, DefiLlama, Relay, KyberSwap (auch earn-service), Hyperliquid und seit dem 23.12.2026 solana-rpc.publicnode.com,
@@ -97,6 +102,18 @@ nicht, dann nach dem Datum der Branches sehen (`git for-each-ref --sort=-committ
 Der **Keystore** liegt nirgends in der Cloud: Für ein Release braucht jede Session ihn wieder vom Nutzer. Seit dem 26.12.2026 frei: api.jup.ag, api.gopluslabs.io und die eigene Web-App (hanoi96international-gif.github.io), dazu aggregator-api.kyberswap.com, api.paraswap.io, rpc.mevblocker.io,
 rpc.flashbots.net, für NFTs api.routescan.io (dort aus der Cloud oft 429: geteilte Adresse), ipfs.filebase.io und arweave.net (nicht `*.arweave.net`), dazu bscrpc.pancakeswap.finance, rpc.48.club und die publicnode-Knoten für Base, Polygon und Avalanche, mainnet.optimism.io, mainnet.unichain.org. Mit
 dem Code der App geprüft: GoPlus antwortet, ein falscher Jupiter-Schlüssel wird erkannt, ohne Schlüssel gibt api.jup.ag nur 5 Anfragen je 10 Sekunden.
+
+### 2.3.3 (fertig 31.12.2026, Branch `claude/optimistic-pasteur-8b8kwk`): Kein Tausch der Bots ohne Prüfung
+
+Auftrag: „Weiter mit Übergabe und to do Liste“. Aufbau in `notes/entwickler.md` („Neu in 2.3.3“), Liste in `notes/offene-punkte.md` (Punkte 31 bis 39). Was nicht im Code steht:
+- **Code vom Vortag noch einmal lesen lohnt sich:** Alles hier fand sich beim Lesen von 2.3.2, kein Test hatte es gezeigt. Gesucht wurde nach derselben Lücke an den Nachbarstellen: „Die Prüfung gilt beim Auflösen“ hieß, dass sie beim Rebalance fehlte.
+- **Wer einen Fehler neu verpackt, verliert die Ursache.** `new XError(text)` ohne `cause` macht aus einem stummen Dienst einen Fehlschlag. Immer `silentCause(...)` oder `causeOfSilence(error)` mitgeben.
+- **Eine Grenze braucht einen Ausweg:** Die erste Fassung ließ einen Rebalance ohne Ende warten, wenn der Marktkurs eines seltenen Token nicht stimmt. Wer etwas anhält, das Geld aus dem Pool genommen hat, sagt es dem Nutzer und legt fest, wann es weitergeht.
+- **Nachgespielte Angebote waren unmöglich gut oder schlecht** (Unit-Tests und `e2e:solana`), weil bisher niemand auf sie sah. Ein Test, der nach einer neuen Prüfung bricht, kann eine falsche Attrappe haben: erst nachrechnen, dann entscheiden.
+- **App-Test über den Jahreswechsel:** Er brach zweimal ab, weil das neue Jahr begann und weil der Test in UTC rechnete, der Browser in Berliner Zeit. Jetzt haben beide dieselbe Uhr (`ZONE`). Beim Nachsehen fiel ein Fehler der App daneben auf (gewähltes Jahr der Tabelle ging beim Neuzeichnen verloren).
+- **Geprüft am 31.12.2026:** `npm test` 1251, App-Test ganz bestanden samt 221 schmalen Ansichten auf fünf Breiten, `test:web` 17, `test:guard` 19, `e2e`, `uniswap`, `pancake`, `sushi`, `uniswap-v4`, `algebra` und `e2e:solana` (98) bestanden, 20 Java-Tests, Lint 0, Warnungen 0. Zufallsklicker: fünf Läufe normal, vier schmal, vier mit
+  gestörten Antworten (866 gestört), ohne Fund. Update-Probe 2.3.2 → 2.3.3 im Browser bestanden; am Java-Teil hat sich nichts geändert, das virtuelle Handy lief deshalb nicht. Forks nicht wiederholt.
+- **Gegenprobe als Skript:** Jede Änderung einzeln in einer Kopie zurücknehmen, mindestens ein Test muss scheitern (29 von 29). Dauert mit den betroffenen Testdateien eine Minute.
 
 ### 2.3.2 (released 30.12.2026, Branch `claude/magical-fermi-924d9i`, versionCode 111): Knoten, die nur so tun, Vermittler auf jungen Chains, Tausch ohne Kurs
 

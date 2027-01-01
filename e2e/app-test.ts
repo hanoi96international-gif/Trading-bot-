@@ -83,6 +83,9 @@ const PORT = Number(process.env.E2E_PORT ?? 8547);
 const RPC = `http://127.0.0.1:${PORT}`;
 const ORIGIN = 'https://appassets.androidplatform.net';
 const AERO = 'https://aero.xyz';
+/** The clock of the page. The test reads the same one: around midnight the two had different days, months and years. */
+const ZONE = 'Europe/Berlin';
+process.env.TZ = ZONE;
 /** Page of the BTC pool of the finder, as DefiLlama's details give it (see __apiRequest). */
 const BTC_POOL_PAGE = `https://app.aero.xyz/pools/8453-0x${'11'.repeat(20)}`;
 const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
@@ -700,7 +703,7 @@ const context = await browser.newContext({
   viewport: { width: 412, height: 915 },
   deviceScaleFactor: 2,
   locale: 'de-DE',
-  timezoneId: 'Europe/Berlin',
+  timezoneId: ZONE,
   // the sheets and pages stand at once: nothing to wait for before a tap
   reducedMotion: 'reduce',
   hasTouch: true,

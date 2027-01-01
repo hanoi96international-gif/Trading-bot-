@@ -52,6 +52,7 @@ Oben auf der Übersicht steht die **Wallet** wie in einer Wallet-App:
   es. **Ab 2.3.2** prüft die App auch einen Tausch, dessen Dollarkurs sie nicht kennt: Sie rechnet ihn zusätzlich mit einem
   Hundertstel des Betrags. Bekäme der kleine Betrag einen deutlich besseren Kurs, warnt sie (für so viel ist zu wenig
   Liquidität da). Dass sie den Kurs nicht kennt, steht dann ebenfalls dabei: Vergleich ihn vorher auf einer anderen Seite.
+  Ist ein Hundertstel zu klein für ein Angebot, nimmt sie ab 2.3.3 ein Zehntel.
 - **Logos** (ab 1.7.1): Token (ETH, USDC, USDT, DAI, EURC, cbBTC, WBTC, AERO, CAKE, UNI, OP, ARB, XRP und weitere),
   Chains (Base, Ethereum, Arbitrum, OP Mainnet, Ink, Robinhood Chain, Arc und die übrigen Chains des Pool-Finders) und
   DEXe (Aero, Uniswap, PancakeSwap …) stehen in der Wallet (mit kleinem Chain-Logo am Token), bei den Positionen, im
