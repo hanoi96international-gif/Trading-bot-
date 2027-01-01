@@ -14,6 +14,9 @@ der Range alle 15 Sekunden. Ist die Position die Wartezeit lang **ohne Unterbrec
    **Ab 1.57.0** tauscht er sie nur, wenn sie mindestens dreimal so viel wert sind wie das Gas für Freigabe und
    Tausch. Sonst (bei engen Ranges mit häufigen Rebalances oft nur wenige Cent) bleiben sie im Wallet, gehören
    weiter zur Position und gehen beim nächsten Rebalance mit den neuen Rewards in einem Tausch.
+   Kommt ein Angebot von KyberSwap oder Velora nicht durch, nimmt er die Pools des DEX (ab 2.3.3); zahlen die deutlich
+   weniger, fragt er bis zu dreimal neu. Danach bleiben die Rewards bis zum nächsten Mal im Wallet, und es geht ohne sie
+   weiter. Vorher hielt ein solches Angebot den ganzen Rebalance auf.
    **Gas (ab 1.57.0):** Sobald die Tokens im Wallet sind, prüft er, ob das ETH (bzw. BNB, POL …) für den Rest des
    Rebalance und die ersten Schritte des nächsten reicht. Wenn nicht, kauft er Gas aus dem Budget nach: WETH des
    Paars wandelt er um, sonst tauscht er einen Teil des Tokens mit dem größeren Anteil im Pool des DEX gegen WETH
