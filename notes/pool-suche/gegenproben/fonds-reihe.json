@@ -1,0 +1,5 @@
+[
+  ["einzelne Fragen am Ende", "queue.splice(at < 0 ? queue.length : at, 0, aloneCall(call.chainId, address, usd));", "queue.push(aloneCall(call.chainId, address, usd));"],
+  ["das Geld von heute zählt nicht", "tokens.set(address, Math.max(usd, held(rwaKey(chainId, address)), tokens.get(address) ?? 0))", "tokens.set(address, Math.max(usd, tokens.get(address) ?? 0))"],
+  ["ohne Grenze einzeln fragen", "if (alone++ >= MOST_ALONE) break;", "if (alone++ >= 9e9) break;"]
+]

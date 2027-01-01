@@ -133,6 +133,8 @@ run src/app/solana-positions.ts solana-loss.test.ts,solana-positions.test.ts,sol
 run src/app/bot-runner.ts bot-runner.test.ts,solana-orders.test.ts tausch-bots.json
 run src/app/zap.ts zap.test.ts,swap-ways.test.ts tausch-zap.json
 run src/app/trader.ts swap-ways.test.ts tausch-probe.json
+run src/app/trader.ts swap-choice.test.ts tausch-zweischritt.json
+run src/app/stock-market.ts stock-market.test.ts fonds-reihe.json
 run src/app/platform.ts node-trouble.test.ts antwort-evm.json
 run src/solana/rpc.ts solana-send.test.ts antwort-solana.json
 run src/rebalancer.ts reward-offer.test.ts reward-angebot.json

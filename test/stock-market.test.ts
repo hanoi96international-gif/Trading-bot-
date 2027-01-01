@@ -489,6 +489,8 @@ test('a doubtful token is asked for alone where its money puts it: the top of th
     const named = asked.findIndex((url) => url.includes('/tokens/v1/') && url.includes(top));
     assert.ok(alone > named && alone - named <= 3, `${alone - named} Anfragen nach der ersten`);
     assert.ok(alone < asked.length - 10, 'nicht erst am Ende');
+    // (here hundreds are doubtful: no more than 60 of them are asked for alone, so that a pass comes to its end)
+    assert.equal(asked.filter((url) => url.includes('/token-pairs/')).length, 60);
   } finally {
     useDelay(undefined);
   }

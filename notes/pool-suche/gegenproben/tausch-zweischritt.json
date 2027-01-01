@@ -1,0 +1,7 @@
+[
+  ["erster Schritt wie für einen Bot", "const begin = await this.poolQuotes(chainId, tokenIn, mid, amountIn, missed, byHand);", "const begin = await this.poolQuotes(chainId, tokenIn, mid, amountIn, missed);"],
+  ["der teure Pool geht vor", "quotes.find(({ tooDear }) => !tooDear) ?? quotes[0];", "quotes[0];"],
+  ["Kosten des Hooks fehlen am Weg", "          hookPips: dearest([twoStep.first.costPips, twoStep.second.costPips]),\n", ""],
+  ["nur die Kosten des zweiten", "dearest([twoStep.first.costPips, twoStep.second.costPips])", "twoStep.second.costPips"],
+  ["der stumme Hook bleibt ungenannt", "          mute.push(...begin.silent);\n", ""]
+]
