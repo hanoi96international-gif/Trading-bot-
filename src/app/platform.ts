@@ -493,10 +493,10 @@ export class PostRpcProvider extends JsonRpcApiProvider {
       await Promise.all(calls.map((call) => this.sendAlone(call)));
       return;
     }
-    // and the time of that block: a node that stands still would show old prices and balances for hours
-    const checkTime = this.endpoints.length > 1 || this.options.onSwitch !== undefined;
+    // and the time of that block: a node that stands still would show old prices and balances for hours, and one whose
+    // gateway reads at block 0 the chain before there was anything on it
     const { from, override } = calls[0]!;
-    const sent: BatchCall[] = [...calls, ...(checkTime ? [{ to: MULTICALL3, data: GET_BLOCK_TIME }] : []), ...(checkBlock ? [{ to: MULTICALL3, data: GET_BLOCK_NUMBER }] : [])];
+    const sent: BatchCall[] = [...calls, { to: MULTICALL3, data: GET_BLOCK_TIME }, ...(checkBlock ? [{ to: MULTICALL3, data: GET_BLOCK_NUMBER }] : [])];
     let results: ReturnType<typeof decodeAggregate3>;
     let old = 0;
     let ancient = 0;
@@ -523,8 +523,8 @@ export class PostRpcProvider extends JsonRpcApiProvider {
       }
       results = decodeAggregate3(answer as string, sent.length);
       if (!results) break;
-      const time = checkTime ? results[calls.length]! : undefined;
-      const blockTime = time?.success && time.returnData.length === 66 ? Number(BigInt(time.returnData)) : undefined;
+      const time = results[calls.length]!;
+      const blockTime = time.success && time.returnData.length === 66 ? Number(BigInt(time.returnData)) : undefined;
       if (blockTime !== undefined && this.isAncient(blockTime)) {
         // from the chain's first block, where nothing is: asked again, whatever the node says about its newest one now
         const nothing = await this.behindNothing(this.endpoints.find((each) => each.url === url));
@@ -535,6 +535,9 @@ export class PostRpcProvider extends JsonRpcApiProvider {
         }
         // it names its blocks and stays with the time: the phone's clock is wrong
         this.lead ??= blockTime - Date.now() / 1000;
+      } else if (blockTime !== undefined) {
+        const endpoint = this.endpoints.find((each) => each.url === url);
+        if (endpoint) endpoint.provenAt = Date.now();
       }
       if (blockTime !== undefined && old < this.endpoints.length && (await this.standsStill(url, blockTime, old > 0))) {
         old++;

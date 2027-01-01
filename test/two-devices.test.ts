@@ -118,7 +118,8 @@ test('weg ist eine Position erst, wenn zwei Knoten es sagen oder einer zweimal, 
 });
 
 test('der Blick auf die Wallet: da, leer, geschlossen, unbekannt; ein Knoten einer anderen Chain zählt nicht', async () => {
-  const chains = walletChains(() => START);
+  const now = Math.floor(Date.now() / 1000) * 1000;
+  const chains = walletChains(() => now);
   const base = chains.on(BASE);
   base.nonce = 7;
   base.positions.set('5', { dex: 'uniswap-v3', owner: ME, liquidity: 9n });
@@ -133,7 +134,7 @@ test('der Blick auf die Wallet: da, leer, geschlossen, unbekannt; ein Knoten ein
   const none = { dex: 'camelot-v3' as const, address: '0x00000000000000000000000000000000000000c3' };
   const look = await lookAtWallet(provider, BASE, ME, [v3, v4, none], known);
   assert.deepEqual(look.sights, ['there', 'empty', 'closed', 'there', 'empty', 'closed', 'unknown']);
-  assert.deepEqual([look.mark, look.used, look.at], ['7 uniswap-v3:2 uniswap-v4:2 camelot-v3:-', true, START]);
+  assert.deepEqual([look.mark, look.used, look.at], ['7 uniswap-v3:2 uniswap-v4:2 camelot-v3:-', true, now]);
   assert.equal(chains.requests.length, 2, 'zwei Anfragen je Chain');
   chains.node(url, { chainId: '1' });
   await assert.rejects(lookAtWallet(provider, BASE, ME, [v3], []), /gehört zu Chain 1, nicht zu 8453/);

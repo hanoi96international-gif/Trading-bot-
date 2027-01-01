@@ -147,7 +147,7 @@ test('a batch of reads right after the wallet’s transaction is asked again whi
     batches++;
     const block = lagging-- > 0 ? 99n : 100n;
     const rows = calls.map(([, , data]) =>
-      data === '0x42cbb15c' ? [true, coder.encode(['uint256'], [block])] : [true, coder.encode(['uint256'], [block === 100n ? 9n : 7n])],
+      data === '0x0f28c97d' ? [true, coder.encode(['uint256'], [BigInt(Math.floor(Date.now() / 1000))])] : data === '0x42cbb15c' ? [true, coder.encode(['uint256'], [block])] : [true, coder.encode(['uint256'], [block === 100n ? 9n : 7n])],
     );
     return { status: 200, body: JSON.stringify({ jsonrpc: '2.0', id, result: multicall.encodeFunctionResult('aggregate3', [rows]) }) };
   };
@@ -170,7 +170,7 @@ test('block numbers inside calls that count other blocks (Arbitrum) switch the c
     const { id, params } = JSON.parse(body) as { id: number; params: [{ to: string; data: string }] };
     const [calls] = multicall.decodeFunctionData('aggregate3', params[0].data) as unknown as [[string, boolean, string][]];
     batches++;
-    const rows = calls.map(([, , data]) => [true, coder.encode(['uint256'], [data === '0x42cbb15c' ? 21_000_000n : 5n])]);
+    const rows = calls.map(([, , data]) => [true, coder.encode(['uint256'], [data === '0x42cbb15c' ? 21_000_000n : data === '0x0f28c97d' ? BigInt(Math.floor(Date.now() / 1000)) : 5n])]);
     return { status: 200, body: JSON.stringify({ jsonrpc: '2.0', id, result: multicall.encodeFunctionResult('aggregate3', [rows]) }) };
   };
   const provider = new PostRpcProvider('https://rpc.example', post, 10n, { retryPauseMs: 1, ownTxBlock: () => 400_000_000 });

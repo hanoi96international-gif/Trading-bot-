@@ -57,7 +57,7 @@ const INK_GENESIS = 0x6753162b;
 const INK_NPM = '0xC0836E5B058BBE22ae2266e1AC488A1A0fD8DCE8';
 
 /** Nodes of Ink; `lost()`: the gateway has no nodes behind it and answers at block 0. */
-function ink(lost: Record<string, () => boolean>, options: { multicallAtGenesis?: boolean } = {}) {
+function ink(lost: Record<string, () => boolean>, options: { multicallAtGenesis?: boolean; quiet?: boolean; poor?: boolean } = {}) {
   const calls: string[] = [];
   const notes: string[] = [];
   const urls = Object.keys(lost);
@@ -71,13 +71,13 @@ function ink(lost: Record<string, () => boolean>, options: { multicallAtGenesis?
     if (method === 'eth_blockNumber') return reply(genesis ? '0x0' : '0x3e4c764');
     if (method === 'eth_getBlockByNumber') return reply({ number: genesis ? '0x0' : '0x3e4c764', timestamp: `0x${time.toString(16)}` });
     if (method === 'eth_getCode') return reply(genesis ? '0x' : '0x6080604052');
-    if (method === 'eth_getBalance' || method === 'eth_getTransactionCount') return reply(genesis ? '0x0' : '0x5');
+    if (method === 'eth_getBalance' || method === 'eth_getTransactionCount') return reply(genesis || options.poor ? '0x0' : '0x5');
     if (genesis && options.multicallAtGenesis === false) return reply('0x');
     const [list] = multicall.decodeFunctionData('aggregate3', params[0].data) as unknown as [[string, boolean, string][]];
     // a call to an address without code goes through and says nothing
     return reply(multicall.encodeFunctionResult('aggregate3', [list.map(([to]) => [true, to.toLowerCase() === MULTICALL3.toLowerCase() ? coder.encode(['uint256'], [time]) : genesis ? '0x' : coder.encode(['uint256'], [7n])])]));
   };
-  const provider = new PostRpcProvider(urls[0]!, post, 57073n, { fallbacks: urls.slice(1), onSwitch: (note) => notes.push(note), retryPauseMs: 1 });
+  const provider = new PostRpcProvider(urls[0]!, post, 57073n, { fallbacks: urls.slice(1), ...(options.quiet ? {} : { onSwitch: (note: string) => notes.push(note) }), retryPauseMs: 1 });
   const balance = (address: string) => new Contract(address, token, provider).balanceOf(MULTICALL3) as Promise<bigint>;
   const read = () => Promise.all([balance('0x00000000000000000000000000000000000000a1'), balance('0x00000000000000000000000000000000000000b2')]);
   return { provider, calls, notes, read };
@@ -113,6 +113,18 @@ test('Ink, 01.01.2027: reads asked together at block 0 are no answer (an empty o
   assert.deepEqual(await back.read(), [7n, 7n]);
   assert.deepEqual(back.calls, ['a eth_call', 'a eth_blockNumber', 'a eth_call']);
   back.provider.destroy();
+});
+
+test('Ink, 01.01.2027: also with one node only, and nobody to tell, a bundle from block 0 is no answer', async () => {
+  const alone = ink({ [A]: () => true }, { quiet: true });
+  await assert.rejects(alone.read(), (error) => isNoAnswer(error) && /nennt keinen Block/.test(String(error)));
+  alone.provider.destroy();
+  // and a node that has just answered from a new block is not asked for its number as well
+  const well = ink({ [A]: () => false }, { quiet: true, poor: true });
+  await well.read();
+  assert.equal(await well.provider.getBalance(INK_NPM), 0n);
+  assert.deepEqual(well.calls, ['a eth_call', 'a eth_getBalance']);
+  well.provider.destroy();
 });
 
 test('a chain whose first block had no Multicall3: the node is at fault, and the reads go together again once it is back', async () => {

@@ -39,12 +39,14 @@ function chain({ most = 1000, refuses, behind = 0 }: { most?: number; refuses?: 
     const [tx, block, override] = params;
     const bundle = tx.to.toLowerCase() === MULTICALL3.toLowerCase() && tx.data.startsWith('0x82ad56cb');
     const calls = bundle ? (multicall.decodeFunctionData('aggregate3', tx.data)[0] as [string, boolean, string][]) : [];
-    asked.push({ method, to: getAddress(tx.to), from: tx.from && getAddress(tx.from), calls: bundle ? calls.length : 1, override, block });
+    // (each bundle also asks the time of its block)
+    const reads = calls.filter(([, , data]) => data !== '0x0f28c97d').length;
+    asked.push({ method, to: getAddress(tx.to), from: tx.from && getAddress(tx.from), calls: bundle ? reads : 1, override, block });
     if (!bundle) {
       const one = answer(getAddress(tx.to), tx.data);
       return one.ok ? reply({ result: one.data }) : reply({ error: { code: 3, message: 'execution reverted', data: one.data } });
     }
-    if (calls.length > most) return reply({ error: { code: -32000, message: 'out of gas: gas required exceeds: 50000000' } });
+    if (reads > most) return reply({ error: { code: -32000, message: 'out of gas: gas required exceeds: 50000000' } });
     return reply({ result: multicall.encodeFunctionResult('aggregate3', [calls.map(([to, , data]) => { const one = answer(getAddress(to), data); return [one.ok, one.data]; })]) });
   };
   return { post, asked };

@@ -14,6 +14,7 @@ const A = '0x00000000000000000000000000000000000000a1';
 const B = '0x00000000000000000000000000000000000000b2';
 const C = '0x00000000000000000000000000000000000000c3';
 const OWNER = '0x00000000000000000000000000000000000000ee';
+const BLOCK_TIME = '0x0f28c97d';
 
 /**
  * A chain: A answers 7, B reverts with a custom error, C reverts without data inside the batch (as if it ran out of
@@ -34,10 +35,13 @@ function chain(options: { multicall?: boolean; fail?: boolean } = {}) {
     const [tx] = params;
     if (tx.to.toLowerCase() === MULTICALL3.toLowerCase()) {
       const [calls] = multicall.decodeFunctionData('aggregate3', tx.data) as unknown as [[string, boolean, string][]];
-      requests.push({ method, to: 'multicall', calls: calls.length });
+      // (each bundle also asks the time of its block, as the last call)
+      assert.deepEqual([calls.at(-1)![0].toLowerCase(), calls.at(-1)![2]], [MULTICALL3.toLowerCase(), BLOCK_TIME]);
+      requests.push({ method, to: 'multicall', calls: calls.length - 1 });
       if (options.multicall === false) return reply({ result: '0x' });
       const rows = calls.map(([target]) => {
         const to = target.toLowerCase();
+        if (to === MULTICALL3.toLowerCase()) return [true, coder.encode(['uint256'], [BigInt(Math.floor(Date.now() / 1000))])];
         if (to === C) return [false, '0x'];
         const answer = single(to);
         return answer.result ? [true, answer.result] : [false, (answer.error as { data: string }).data];

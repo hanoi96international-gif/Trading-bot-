@@ -233,7 +233,7 @@ export class BridgeView {
     await this.hooks.bridge.relay
       .chains()
       .then((chains) => {
-        const open = (list: readonly RelayChain[] = []) => list.filter((chain) => chain.depositEnabled).map((chain) => chain.id).join();
+        const open = (list: readonly RelayChain[] = []) => list.map((chain) => `${chain.id}${chain.off ? '-' : chain.depositEnabled ? '' : '<'}`).join();
         const same = this.chains !== undefined && !this.chainsError && open(chains) === open(this.chains);
         this.chains = chains;
         this.chainsError = undefined;
