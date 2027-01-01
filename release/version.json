@@ -1,13 +1,14 @@
 {
-  "versionCode": 113,
-  "versionName": "2.3.4",
-  "apk": "aero-bot-2.3.4.apk",
-  "size": 3455428,
-  "sha256": "0374f292b3e644191ab4eb74ea7a48efb239c04843e6b8b72c4edcfd04c21c08",
+  "versionCode": 114,
+  "versionName": "2.4.0",
+  "apk": "aero-bot-2.4.0.apk",
+  "size": 3462580,
+  "sha256": "e5703c48da05ee57f4b969b7182e937f38f5438ac89be211fdf2e02085ae284c",
   "minSdk": 26,
   "notes": [
-    "Finden: Eine andere Reihenfolge (APR 24 h, TVL …) erscheint sofort. Bisher blieb die Seite stehen, bis du woanders hingetippt hast",
-    "APR je Range: Die Karten auf dem Bildschirm sind in 3 bis 10 Sekunden gelesen statt in 20 bis 35",
-    "Die App fragt mehrere Chains und Dienste gleichzeitig und rechnet dabei viel weniger. Auf älteren Handys fällt das am meisten auf"
+    "Neu: Byreal und PancakeSwap auf Solana. Ihre Pools stehen in „Finden“, und der Bot kann dort dasselbe wie bei Raydium: Anlegen, Rebalance, Compound, Abholen, Auflösen und Schutz",
+    "Tauschen: Das erste Angebot kommt auf Base und Ethereum nach etwa einer halben Sekunde statt nach 1 bis 5, auf HyperEVM in rund der halben Zeit. Die App liest die Pools schon, während du den Betrag tippst",
+    "Beim Start bleibt die App nicht mehr kurz stehen, während sie ihr Verzeichnis der Pools einliest",
+    "Solana: Pools mit einem unbekannten Token zählen höchstens das Geld, das wirklich dagegen liegt. Nachahmer mit erfundenen Millionen stehen nicht mehr oben"
   ]
 }
