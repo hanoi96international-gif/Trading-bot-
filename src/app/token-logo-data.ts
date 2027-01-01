@@ -1,4 +1,4 @@
-// Written by scripts/token-logos.ts (2026-12-26): pictures of tokens the other sources of the app lack, by chain and
+// Written by scripts/token-logos.ts (2027-01-01): pictures of tokens the other sources of the app lack, by chain and
 // address, from CoinGecko. The logos are the trademarks of their projects; the app shows them only to name the token.
 export const TOKEN_LOGO_PREFIX = 'https://coin-images.coingecko.com/coins/images/';
 export const TOKEN_LOGO_PATHS: Readonly<Record<string, string>> = {
@@ -13,6 +13,9 @@ export const TOKEN_LOGO_PATHS: Readonly<Record<string, string>> = {
   '1:0xda31d0d1bc934fc34f7189e38a413ca0a5e8b44f': '33545/large/07LKCLMU_400x400.jpg',
   '1:0xe90fe2de4a415ad48b6dcec08ba6ae98231948ac': '70151/large/TREVEE.png',
   '1:0xf6ccfd6ef2850e84b73adeace9a075526c5910d4': '37294/large/logo-withText-whiteOnBlack.png',
+  '56:0x9a70815dfb644a24b57358e1041f8d0324c8f6e1': '55464/large/BOOP_coin_UI_4x.png',
+  '56:0xc08cd26474722ce93f4d0c34d16201461c10aa8c': '37689/large/CARV_%281%29.png',
+  '56:0xd5df4d260d7a0145f655bcbf3b398076f21016c7': '69315/large/aop.png',
   '196:0x4ebf5fd25b02022afad96e2fa25da54a246fded0': '102178940/large/wpopmtx.png',
   '196:0x6c6494fd9962eb98b94ffa48f6679058f820700e': '102178902/large/paxgy.png',
   '196:0x8de0f3295b9e42b29e7617bada7c603277420451': '102175872/large/Centrifuge_Token_from_SVG_to_PNG.png',
@@ -58,6 +61,7 @@ export const TOKEN_LOGO_PATHS: Readonly<Record<string, string>> = {
   '999:0xd8fc8f0b03eba61f64d08b0bef69d80916e5dda9': '69089/large/behype.png',
   '999:0xddfed493a114d610c5709fefd22baef40dc23428': '102175777/large/chameleon.jpg',
   '999:0xe2d2959f89b6389deb624bf076fe7d9e5401f377': '102174243/large/monetrix.png',
+  '999:0xe12f47589a272665203ce727854cf3fef8a8ed94': '102180368/large/ensemble.jpg',
   '999:0xfd739d4e423301ce9385c1fb8850539d657c296d': '67388/large/khype.png',
   '999:0xfdd22ce6d1f66bc0ec89b20bf16ccb6670f55a5a': '67650/large/thBILL.png',
   '999:0xfde5b0626fc80e36885e2fa9cd5ad9d7768d725c': '67796/large/HMN_Logo_-_Square_-_Light_%281%29.png',
@@ -77,6 +81,7 @@ export const TOKEN_LOGO_PATHS: Readonly<Record<string, string>> = {
   '8453:0x5d559ea7bb2dae4b694a079cb8328a2145fd32f6': '39575/large/0x5d559ea7bb2dae4b694a079cb8328a2145fd32f6.png',
   '8453:0x7c101a0e141517009d3138743213e3e835a809de': '38759/large/Base_Cosmic.PNG',
   '8453:0x26fb8f2f3b26c750ee34005c1930deb232940cfe': '38735/large/Refund.png',
+  '8453:0x76baa16ff15d61d32e6b3576c3a8c83a25c2f180': '36464/large/Logo_200x200.png',
   '8453:0x97b959385dfdcaf252223838746beb232ac601aa': '39363/large/AIM_%282%29.jpg',
   '8453:0x911abc29f0dbdec68c01d58d67877887b5e651d8': '68763/large/sample.png',
   '8453:0x5698bba26d8668d781cdcfd2d6d6881226dd0f52': '36367/large/vM_6qNMg_400x400.jpg',
@@ -90,4 +95,5 @@ export const TOKEN_LOGO_PATHS: Readonly<Record<string, string>> = {
   '42161:0x54bdbf3ce36f451ec61493236b8e6213ac87c0f6': '34052/large/Radpie_token_3_2.png',
   '42161:0x66ba30d5d7c66afd4ed41c3498ec9e20a03a1368': '21379/thumb/bUkl8AZ4vHxogFQ.png',
   '42161:0x9500ba777560daf9d3ab148ea1cf1ed39df9ebdb': '37507/large/STYLE_Icon_200x200.png',
+  '43114:0x4f3c5c53279536ffcfe8bcafb78e612e933d53c6': '37667/large/IMG_20240506_181047_087.jpg',
 };
