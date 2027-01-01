@@ -3066,7 +3066,8 @@ export class SolanaPositions {
   private async offerLike(dex: ClmmDex, mintA: string, mintB: string, hint: SolanaPoolHint): Promise<SolanaPoolOffer> {
     const offer = (await this.offersOf(mintA, mintB, dex, hint))[0];
     if (!offer) throw new SolanaPositionError(`Den Pool gibt es bei ${DEX_NAMES[dex]} nicht (mehr).`);
-    if (hint.feeRate !== undefined && offer.feeRate !== hint.feeRate) throw new SolanaPositionError(`Kein Pool dieser Gebühr bei ${DEX_NAMES[dex]}.`);
+    // (its address says which one it is: the mean of a fee that moves is another one tomorrow)
+    if (hint.feeRate !== undefined && offer.feeRate !== hint.feeRate && offer.address !== hint.address) throw new SolanaPositionError(`Kein Pool dieser Gebühr bei ${DEX_NAMES[dex]}.`);
     if (!offer.wanted) throw new SolanaPositionError(`Kein Pool mit ähnlichem TVL bei ${DEX_NAMES[dex]}.`);
     const shut = shutBecause(offer);
     if (shut) throw new ShutPoolError(shut);

@@ -63,5 +63,10 @@
   "Nachahmer mit dem Geld, das der DEX nennt",
   "      if (tvlUsd === undefined) return this.uncounted(pool);",
   "      if (tvlUsd === undefined) return pool;"
+ ],
+ [
+  "Byreal: eine gewanderte Gebühr macht einen Pool unauffindbar",
+  " && offer.address !== hint.address) throw",
+  ") throw"
  ]
 ]

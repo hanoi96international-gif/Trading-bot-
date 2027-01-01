@@ -1,8 +1,8 @@
 [
  [
   "eigene Gebühr von Byreal",
-  "const ownFee = dex === 'byreal' ? l.u32(393) : 0;",
-  "const ownFee = 0;"
+  "((movingFee && meanFee(l)) || l.u32(393))",
+  "((movingFee && meanFee(l)) || 0)"
  ],
  [
   "Byreals bewegliche Gebühr",

@@ -327,6 +327,13 @@ test('a fee of Byreal that moves with the market counts as it was in the mean: w
   assert.equal(foreign.feeRate, 261);
 });
 
+test('a pool the finder names by its address is that one, whatever its fee has become since', async () => {
+  const { positions } = world();
+  (positions as unknown as { priceDoubt: unknown }).priceDoubt = async () => undefined;
+  assert.equal(await positions.findPool('byreal', SPYX, USDC_MINT, { address: BYREAL_POOL, feeRate: 79 }), BYREAL_POOL);
+  await assert.rejects(positions.findPool('byreal', SPYX, USDC_MINT, { feeRate: 79 }), /Kein Pool dieser Gebühr bei Byreal/);
+});
+
 test("PancakeSwap's pools: its own form, so many of A for one of B, and coins their makers named after a dollar", async () => {
   const pools = parseRaydiumPools(answers.list);
   assert.deepEqual(pools.map(({ dex, symbolA, symbolB, feeRate }) => [dex, symbolA, symbolB, feeRate]), [['pancake', 'YLDSC', 'USDT', 100], ['pancake', 'USDC', 'USDT', 100], ['pancake', 'SOL', 'USDC', 100]]);
