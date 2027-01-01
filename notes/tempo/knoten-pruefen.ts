@@ -2,7 +2,7 @@
 // bundled by Multicall3, logs, an old block, 20 requests at once, and CORS (the web app). Sends nothing.
 //   NODE_USE_ENV_PROXY=1 npx tsx notes/tempo/knoten-pruefen.ts [chain url]…    without arguments: all nodes of the app
 import { CHAINS } from '../../src/chains.ts';
-import { dexContracts } from '../../src/dexes.ts';
+import { BOT_DEX_IDS, dexContracts } from '../../src/dexes.ts';
 import { MULTICALL3, aggregate3Data } from '../../src/multicall.ts';
 
 interface Answer {
@@ -37,7 +37,7 @@ const nodes = args.length ? args.flatMap((each, at) => (at % 2 ? [] : [[each, ar
 const lines = await Promise.all(
   nodes.map(async ([id, url]) => {
     const chain = CHAINS.find((each) => each.id === id)!;
-    const manager = (['uniswap-v3', 'uniswap-v4', 'aero'] as const).map((dex) => dexContracts(dex, id)?.positionManager).find(Boolean) ?? MULTICALL3;
+    const manager = BOT_DEX_IDS.map((dex) => dexContracts(dex, id)?.positionManager).find(Boolean)!;
     const [chainId, block, first, code] = await Promise.all([ask(url, 'eth_chainId', []), ask(url, 'eth_blockNumber', []), ask(chain.rpcUrl, 'eth_blockNumber', []), ask(url, 'eth_getCode', [manager, 'latest'])]);
     const newest = Number(block.result);
     const one = [{ to: manager, data: '0xc45a0155' }, 'latest'];
