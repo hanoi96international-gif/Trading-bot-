@@ -9,7 +9,7 @@ Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 Stand vom 31.12.2026, 18 Uhr UTC. Alle vier Aufträge sind im Code fertig bis auf Reste; weiter mit dem ersten offenen Punkt. Messungen, Zahlen und Gründe: `notes/pool-suche/README.md` (letzter Abschnitt „Sechster Probelauf“), `notes/tausch/README.md`, `notes/herausgeber/README.md`; Aufbau: `notes/entwickler.md`, „Neu in 2.3.3“.
 
 **Hier weitermachen (Stand 01.01.2027, nachts; die Session endete am Nutzungslimit):**
-- [x] Beide Stände zusammengeführt: 47 Konflikte gelöst, Typprüfung ohne Fehler. Unit-Tests auf dem zusammengeführten Code: 1.544 von 1.545, der eine Fehlschlag ist behoben (sein Test und die Nachbarn bestehen einzeln, 210 und 16 Tests). Ob ein ganzer Lauf danach durchging, steht im letzten Commit; sonst zuerst `npm test`.
+- [x] Beide Stände zusammengeführt: 47 Konflikte gelöst, Typprüfung ohne Fehler. Unit-Tests auf dem zusammengeführten Code (efccb73): 1.546 von 1.546 bestanden.
 - [x] `job.ownPrice` (Solana): Wer von Hand neu aufstellt oder „Jetzt weiter“ tippt, wird von der Prüfung des Angebots nicht mehr aufgehalten. Zwei Tests, beide mit Gegenprobe.
 - [ ] `notes/pool-suche/gegenproben/alle.sh` einmal laufen lassen: Die Listen suchen nach genauem Text, das Zusammenführen kann welche verfehlen lassen. Für die Änderungen der Punkte 31 bis 39 gibt es dort noch keine Listen.
 - [ ] Auf dem zusammengeführten Stand ist **noch nichts davon gelaufen**: die sechs Ketten-Tests, `e2e:solana`, `test:web`, `test:guard`, Java-Tests, Lint, App-Test, Zufallsklicker, Update-Probe. Was vorher auf den einzelnen Ständen bestand, zählt dafür nicht.
