@@ -200,6 +200,9 @@ class Unanswered {
 const GATEWAY_REFUSALS = new Set([401, 402, 403, 404, 405, 410, 451]);
 const LIMITED = /rate|too many|request limit|quota|usage limit|capacity|compute units/i;
 
+/** Reads no node is without. */
+const EVERY_NODE_HAS = /"method":"eth_(?:blockNumber|call|getCode|getBalance|getTransactionCount|getBlockByNumber|getTransactionReceipt|gasPrice)"/;
+
 /**
  * What a reply says about the node instead of answering: its gateway sent a page of its own, or it says in words, often
  * with HTTP 200, that it is limited or has nothing behind it. Undefined: a real answer, also a revert or a refusal of
@@ -207,8 +210,11 @@ const LIMITED = /rate|too many|request limit|quota|usage limit|capacity|compute 
  */
 function troubleOf(response: HttpResponse, body: string): string | undefined {
   const ok = response.status >= 200 && response.status < 300;
-  if (!ok && !GATEWAY_REFUSALS.has(response.status)) return undefined;
   const text = response.body.trim();
+  // dRPC while it has no node for a chain (Ink, 1 January 2027), with HTTP 400: "the method eth_call does not exist/is not
+  // available", the same for eth_blockNumber. Every node has these: it is the one at fault, not the request
+  if (text.length < 500 && /"code"\s*:\s*-32601\b/.test(text) && /method \w+ (?:does not exist|is not available)/.test(text) && EVERY_NODE_HAS.test(body)) return 'hat gerade keinen Knoten für diese Chain';
+  if (!ok && !GATEWAY_REFUSALS.has(response.status)) return undefined;
   // (a large answer is not read twice: it only has to be whole)
   if (text.length > 4000) return /^[[{][^]*[\]}]$/.test(text) ? undefined : 'antwortet unlesbar';
   let answer: { result?: unknown; error?: { code?: unknown; message?: unknown; data?: unknown } } | null;

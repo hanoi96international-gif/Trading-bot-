@@ -1122,6 +1122,8 @@ let nodesHang = false;
 let gasBalance: 'now' | 'silent' | 'held' = 'now';
 /** Paths of Relay that do not answer, and how often it gave a chain's tokens. */
 const relayDown = new Set<string>();
+/** Chains Relay has switched off until the bridge scene asks it again; so long it names two more that are on. */
+const relayOff = new Set<number>([1, 8453, 42161]);
 let relayLists = 0;
 let relayKey = '0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0';
 /** Price of ETH the test's Hyperliquid candles end at (the learning trader compares them with the wallet's price). */
@@ -1563,7 +1565,12 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
   }
   if (url.startsWith('https://api.relay.link/')) {
     if (relayDown.has(pathname)) return { status: 503, body: '' };
-    if (pathname === '/chains') return { status: 200, body: fixture('relay-chains.json') };
+    if (pathname === '/chains') {
+      const list = JSON.parse(fixture('relay-chains.json')) as { chains: { id: number; name: string; displayName: string; disabled?: boolean; depositEnabled?: boolean }[] };
+      const like = list.chains.find((chain) => chain.id === 42161)!;
+      const more = relayOff.size ? [{ ...like, id: 10, name: 'optimism', displayName: 'Optimism' }, { ...like, id: 57073, name: 'ink', displayName: 'Ink' }] : [];
+      return { status: 200, body: JSON.stringify({ chains: [...more, ...list.chains].map((chain) => (relayOff.has(chain.id) ? { ...chain, disabled: true, depositEnabled: false } : chain)) }) };
+    }
     if (pathname === '/currencies/v2') {
       relayLists++;
       return { status: 200, body: '[]' };
@@ -4799,6 +4806,24 @@ console.log('\n=== Bridge (Relay, gespielt) ===');
   const fromChain = page.getByLabel('Von Chain');
   await fromChain.waitFor({ timeout: 30_000 });
   ok('Bridge: Relay war beim ersten Öffnen weg, die Chains kommen von selbst nach');
+  // 1 January 2027: Relay had switched most chains off. The page names them instead of only leaving them out
+  {
+    const note = page.locator('section.relay-off');
+    await note.waitFor();
+    const words = (await note.innerText()).replace(/\s+/g, ' ');
+    assert.match(words, /^Relay hat gerade 3 Chains abgeschaltet: .*Base/);
+    assert.match(words, /Warte mit der Bridge lieber/);
+    const base = fromChain.locator('option', { hasText: 'Base (bei Relay gerade aus)' });
+    assert.equal(await base.isDisabled(), true);
+    await note.scrollIntoViewIfNeeded();
+    await shot('27a-bridge-relay-aus');
+    await note.getByRole('button', { name: 'Jetzt nachsehen' }).click();
+    await until('noch aus', async () => /Bei Relay sind noch \d+ Chains aus/.test((await text()).replace(/\s+/g, ' ')), 10);
+    relayOff.clear();
+    await note.getByRole('button', { name: 'Jetzt nachsehen' }).click();
+    await until('alle Chains wieder an', async () => (await note.count()) === 0 && (await fromChain.locator('option[value="8453"]:not([disabled])').count()) === 1, 10);
+    ok('Bridge: abgeschaltete Chains stehen mit Namen da und lassen sich nicht wählen; „Jetzt nachsehen“ bringt sie zurück');
+  }
   await fromChain.selectOption('8453');
   await until('USDC zum Senden', async () => (await page.getByLabel('Token senden').locator(`option[value="${usdcAddress}"]`).count()) === 1, 30);
   await page.getByLabel('Token senden').selectOption(usdcAddress);

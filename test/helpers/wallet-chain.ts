@@ -3,7 +3,7 @@
 // Uniswap V3's and V4's kind and those of the first Aerodrome and Velodrome (whose old gauges may hold a position).
 import { Interface } from 'ethers';
 import { CHAINS } from '../../src/chains.ts';
-import { dexContracts, type DexId } from '../../src/dexes.ts';
+import { DEX_IDS, dexContracts, type DexId } from '../../src/dexes.ts';
 import { MULTICALL3 } from '../../src/multicall.ts';
 
 const views = new Interface([
@@ -48,6 +48,14 @@ export interface HeldPosition {
 /** The DEXes whose positions the search finds here (the others have farms and storage of their own to read). */
 const SEARCHED: readonly DexId[] = ['uniswap-v3', 'aerodrome', 'aerodrome-2', 'aerodrome-3', 'velodrome'];
 
+/** The factory of those others: it has no pools. */
+const EMPTY_FACTORY = '0x00000000000000000000000000000000000000fb';
+const FACTORY_CALL = '0xc45a0155';
+const NEXT_TOKEN_CALL = '0x75794a3c';
+/** The contracts of the DEXes the search asks first: all of them stand on every chain the app names them for. */
+const ownContract = (address: string, chainId: string) =>
+  DEX_IDS.some((id) => [dexContracts(id, chainId)?.positionManager, dexContracts(id, chainId)?.masterChef].some((each) => each?.toLowerCase() === address));
+
 /** What one node says about its chain. */
 export interface ChainState {
   /** Transactions the wallet sent there. */
@@ -73,7 +81,12 @@ export function walletChains(now: () => number) {
   /** Called with every request, before its answer (a test stops the app right then). */
   const hooks: { onRequest?: (count: number) => void } = {};
 
+  const searched = (address: string, chainId: string) => [...SEARCHED, 'uniswap-v4' as const].some((id) => dexContracts(id, chainId)?.positionManager.toLowerCase() === address);
   const answer = (chainId: string, state: ChainState, to: string, data: string): { ok: boolean; data: string } => {
+    // the other DEXes are there as well, the wallet holds nothing at any of them
+    if (to.toLowerCase() === EMPTY_FACTORY || (ownContract(to.toLowerCase(), chainId) && !searched(to.toLowerCase(), chainId))) return { ok: true, data: `0x${(data === FACTORY_CALL ? EMPTY_FACTORY.slice(2) : '').padStart(64, '0')}` };
+    // (Uniswap V4 gives the next position its number: none was opened yet)
+    if (data === NEXT_TOKEN_CALL) return { ok: true, data: `0x${'1'.padStart(64, '0')}` };
     const call = views.parseTransaction({ data });
     if (!call) return { ok: false, data: '0x' };
     const { name, args } = call;
@@ -122,11 +135,11 @@ export function walletChains(now: () => number) {
     if (state.silent) return { status: 503, body: '' };
     const reply = (result: unknown) => ({ status: 200, body: JSON.stringify({ jsonrpc: '2.0', id, ...(result as object) }) });
     if (method === 'eth_chainId') return reply({ result: `0x${BigInt(state.chainId ?? chainId).toString(16)}` });
+    if (method === 'eth_blockNumber') return reply({ result: `0x${Math.floor((now() - (state.behind ?? 0)) / 2000).toString(16)}` });
     if (method === 'eth_getTransactionCount') return reply({ result: `0x${state.nonce.toString(16)}` });
     if (method === 'eth_getBlockByNumber') return reply({ result: { timestamp: `0x${Math.floor((now() - (state.behind ?? 0)) / 1000).toString(16)}`, number: '0x1' } });
     if (method === 'eth_getCode') {
-      const address = String((params as unknown[])[0]).toLowerCase();
-      return reply({ result: SEARCHED.some((id) => dexContracts(id, chainId)?.positionManager.toLowerCase() === address) ? '0x60' : '0x' });
+      return reply({ result: ownContract(String((params as unknown[])[0]).toLowerCase(), chainId) ? '0x60' : '0x' });
     }
     if (method !== 'eth_call') return reply({ error: { code: -32601, message: `the method ${method} does not exist` } });
     const { ok, data } = answer(chainId, state, params[0].to, params[0].data);

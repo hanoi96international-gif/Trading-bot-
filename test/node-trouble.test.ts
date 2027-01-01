@@ -155,6 +155,8 @@ test('a node that says with HTTP 200 (or 401, 403) that it is in trouble: the ne
     { body: '5' },
     { body: 'null' },
     { body: `{"jsonrpc":"2.0","id":1,"result":"0x${'0'.repeat(5000)}` },
+    // dRPC for Ink, 1 January 2027, as long as it had no node for the chain
+    { status: 400, body: '{"id":1,"jsonrpc":"2.0","error":{"message":"the method eth_gasPrice does not exist/is not available","code":-32601}}' },
   ];
   for (const trouble of troubles) {
     const { provider, calls } = pair(() => trouble);
