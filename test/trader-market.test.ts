@@ -133,7 +133,7 @@ test('a node that refuses is asked again; still silent, it is not taken for "no 
   let asked = 0;
   const wallet = { requireEngine: () => ({ address: HOOK }), provider: () => ({ getCode: async () => '0x', call: async () => Promise.reject(makeError('kein Vertrag', 'CALL_EXCEPTION', { action: 'call', data: '0x', reason: null, transaction: {} as never, invocation: null, revert: null })) }) };
   const trader = new Trader(wallet as never, {} as never, [], { marketPools: async () => [poolOf(poolIdOf(key).toLowerCase(), NBIS, USDG, 50_000)] }) as unknown as Inner & {
-    bestQuote(chainId: string, a: string, b: string, amount: bigint, missed: unknown[]): Promise<{ amountOut: bigint } | undefined>;
+    poolQuotes(chainId: string, a: string, b: string, amount: bigint, missed: unknown[]): Promise<{ quotes: { amountOut: bigint }[] }>;
   };
   trader.v4 = async () =>
     ({
@@ -150,11 +150,11 @@ test('a node that refuses is asked again; still silent, it is not taken for "no 
   // refused once: the second answer counts
   refused = 1;
   const missed: unknown[] = [];
-  assert.equal((await trader.bestQuote(CHAIN, USDG, NBIS, 100n, missed))?.amountOut, 97n);
+  assert.equal((await trader.poolQuotes(CHAIN, USDG, NBIS, 100n, missed)).quotes[0]?.amountOut, 97n);
   assert.deepEqual([asked, missed.length], [2, 0]);
   // refused twice: no pool found, but known to be no answer
   refused = 2;
-  assert.equal(await trader.bestQuote(CHAIN, USDG, NBIS, 100n, missed), undefined);
+  assert.deepEqual((await trader.poolQuotes(CHAIN, USDG, NBIS, 100n, missed)).quotes, []);
   assert.equal(missed.length, 1);
 });
 

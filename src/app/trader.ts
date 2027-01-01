@@ -552,6 +552,9 @@ function tellTwinsApart(ways: Way[]): void {
 
 /** What a swap costs there is more than the app pays by itself. */
 const isDear = (way: Pick<Way, 'hookPips'>): boolean => (way.hookPips ?? 0) > MAX_HOOK_SWAP_COST_PIPS;
+const dearest = (costs: readonly (number | undefined)[]): number | undefined => costs.reduce((most, cost) => (cost !== undefined && cost > (most ?? -1) ? cost : most), undefined);
+/** The best of these quotes (sorted) a bot would take, else the best of those that are too dear for one. */
+const affordable = (quotes: readonly PoolQuote[]): PoolQuote | undefined => quotes.find(({ tooDear }) => !tooDear) ?? quotes[0];
 
 /**
  * Gas of all transactions of a way, to compare it: its swaps as measured in the trial, else as such a swap usually takes;
@@ -703,6 +706,7 @@ export class Trader {
         way(`mid:${twoStep.mid.address.toLowerCase()}`, 'pool', `Über ${twoStep.mid.symbol}: ${poolLabel(twoStep.first)} → ${poolLabel(twoStep.second)}`, {
           legs: [legOf(twoStep.first), legOf(twoStep.second)],
           amountOut: twoStep.silent ? undefined : twoStep.second.amountOut,
+          hookPips: dearest([twoStep.first.costPips, twoStep.second.costPips]),
           twoStep,
         }),
       );
@@ -1323,7 +1327,7 @@ export class Trader {
    */
   private async impactOf(
     chainId: string,
-    way: { via: SwapQuote['via']; amountOut?: bigint; twoStep?: TwoStep },
+    way: { via: SwapQuote['via']; amountOut?: bigint; hookPips?: number; twoStep?: TwoStep },
     pair: { inRef?: TokenRef; outRef?: TokenRef; directIn?: TokenRef; directOut?: TokenRef; decimalsIn: number; decimalsOut: number },
     amountIn: bigint,
   ): Promise<number | 'silent' | 'small'> {
@@ -1340,8 +1344,10 @@ export class Trader {
           small = (await aggregator.route(chainId, inRef?.address, outRef?.address, part, { in: decimalsIn, out: decimalsOut }))?.amountOut;
         } else if (pair.directIn && pair.directOut) {
           const between = way.twoStep?.mid.address;
-          const first = await this.bestQuote(chainId, pair.directIn.address, between ?? pair.directOut.address, part, missed);
-          small = between && first ? (await this.bestQuote(chainId, between, pair.directOut.address, first.amountOut, missed))?.amountOut : first?.amountOut;
+          // (a way over a dear hook is measured there as well)
+          const best = async (from: string, to: string, amount: bigint) => affordable((await this.poolQuotes(chainId, from, to, amount, missed, isDear(way))).quotes);
+          const first = await best(pair.directIn.address, between ?? pair.directOut.address, part);
+          small = between && first ? (await best(between, pair.directOut.address, first.amountOut))?.amountOut : first?.amountOut;
         }
       } catch (error) {
         silent ||= isSilentService(error) || isNoAnswer(error);
@@ -1372,10 +1378,11 @@ export class Trader {
     const between = [...usual, ...more.slice(0, MAX_BETWEEN_MARKET)];
     const tries = await Promise.all(
       between.map(async (mid) => {
-        const first = await this.bestQuote(chainId, tokenIn, mid, amountIn, missed);
+        // (by hand a pool with a dear hook goes here too: what was bought there over two steps could not be sold otherwise)
+        const first = affordable((await this.poolQuotes(chainId, tokenIn, mid, amountIn, missed, byHand)).quotes);
         if (!first || first.amountOut === 0n) return undefined;
         const { quotes, silent } = await this.poolQuotes(chainId, mid, tokenOut, first.amountOut, missed, byHand);
-        const second = quotes.find(({ tooDear }) => !tooDear) ?? quotes[0];
+        const second = affordable(quotes);
         if (second && second.amountOut > 0n) return { first, second, mid };
         return silent[0] ? { first, second: { ...silent[0], amountOut: 0n }, mid, silent: true } : undefined;
       }),
@@ -1450,11 +1457,6 @@ export class Trader {
     const [native, { maxFee }] = await Promise.all([provider.getBalance(engine.address), this.wallet.fees(provider)]);
     const reserve = ((GAS.wrap + GAS.approve + GAS.swap) * maxFee * 3n) / 2n;
     return native > reserve ? native - reserve : 0n;
-  }
-
-  /** Best direct pool for a pair among the DEXes of the chain, by the quoted output. `missed`: see poolQuotes. */
-  private async bestQuote(chainId: string, tokenIn: string, tokenOut: string, amountIn: bigint, missed: unknown[]): Promise<PoolQuote | undefined> {
-    return (await this.poolQuotes(chainId, tokenIn, tokenOut, amountIn, missed)).quotes[0];
   }
 
   /**

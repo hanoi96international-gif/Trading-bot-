@@ -273,6 +273,34 @@ test('what is bought is worth far more than what is paid: a price is wrong or it
   assert.doesNotMatch(await at(2_300), /Köder/);
 });
 
+test('what was bought over two steps in a pool with a dear hook can be sold the same way: the dear pool is the first step then', async () => {
+  // SIPHON on Ink, 1 January 2027: ETH → HKT → SIPHON was offered, SIPHON → HKT → ETH was "no way"
+  const sell = { ...request, tokenIn: WETH, tokenOut: COIN };
+  const world = (cheaper?: bigint) => {
+    const { trader } = base([], (swap) => (swap.tokenIn === WETH ? dollars(swap, 2000) : swap.tokenIn === USDC ? swap.amountIn * 5n * 10n ** 11n : 0n), { stables: [USDC] });
+    const inner = trader as unknown as Inner;
+    inner.twoSteps = (Trader.prototype as unknown as Inner).twoSteps;
+    inner.poolQuotes = async (...[, from, to, , , byHand]) => {
+      const leg = { dex: 'uniswap-v3' as const, pool: pool(3000), key: 3000 };
+      const first = [{ ...leg, amountOut: 2_000_000_000n, costPips: 100_000, tooDear: true }, ...(cheaper ? [{ ...leg, pool: pool(500), key: 500, amountOut: cheaper }] : [])];
+      // (as the app's own: what is too dear is among the quotes only for who swaps by hand)
+      if (from === WETH && to === USDC) return { quotes: first.filter(({ tooDear }: Partial<Quote>) => byHand || !tooDear), silent: [], dear: [] };
+      return { quotes: from === USDC && to === COIN ? [{ ...leg, pool: pool(100), key: 100, amountOut: 1000n * ETH }] : [], silent: [], dear: [] };
+    };
+    return trader;
+  };
+  const plan = await world().prepareSwap(sell);
+  const [id] = ways(plan).find(([way]) => way !== 'pool')!;
+  assert.equal(id, `mid:${USDC.toLowerCase()}`);
+  // never taken by itself, and with its price before the eyes
+  assert.equal(plan.mustChoose, true);
+  assert.match(plan.quotes!.find((way) => way.id === id)!.caution ?? '', /kostet 10 %, das bestimmt sein Hook/);
+  // a pool a bot would take goes before one that is too dear, for a bot there is no other
+  const both = await world(1_900_000_000n).prepareSwap(sell);
+  assert.match(both.quotes!.find((way) => way.id === id)!.label, /^Über USDC: Uniswap V3 0,05 %/);
+  await assert.rejects(world().prepareSwap({ ...sell, byHand: false }), /Kein Weg für WETH → COIN/);
+});
+
 test('through a token between, where the hook of the second pool refuses the quoter: the trial tells what comes out, or why it does not go', async () => {
   const buy = { ...request, tokenOut: COIN };
   const world = (played: (swap: PlayedSwap) => bigint | string) => {
