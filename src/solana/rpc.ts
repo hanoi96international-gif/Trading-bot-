@@ -203,6 +203,22 @@ export class SolanaRpc {
     }
   }
 
+  /** All accounts of a program that are `bytes` long: like `ask`, only the official node answers it, and not in a browser. */
+  async programAccounts(program: string, bytes: number): Promise<{ address: string; data: Uint8Array }[]> {
+    const { next } = this;
+    try {
+      const found = await this.call<{ pubkey: string; account: RpcAccountJson }[]>(
+        'getProgramAccounts',
+        [program, { encoding: 'base64', commitment: 'confirmed', filters: [{ dataSize: bytes }] }],
+        // (none at all is the answer of a node without an index)
+        (r) => Array.isArray(r) && r.length > 0 && r.every((entry) => typeof entry?.pubkey === 'string' && Array.isArray(entry.account?.data)),
+      );
+      return found.map(({ pubkey, account }) => ({ address: pubkey, data: rawAccount(account)!.data }));
+    } finally {
+      this.next = next;
+    }
+  }
+
   async balance(address: string): Promise<bigint> {
     const result = await this.call<{ value: number }>('getBalance', [address, { commitment: 'confirmed' }], (r) => Number.isSafeInteger(r?.value));
     return BigInt(result.value);

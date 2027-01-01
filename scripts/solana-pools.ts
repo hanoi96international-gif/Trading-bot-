@@ -8,6 +8,7 @@ import { mintInfoOf } from '../src/app/solana-positions.ts';
 import { decodeBase64 } from '../src/solana/base.ts';
 import { METEORA_DLMM_PROGRAM, baseFeeRate, parseDlmmPair } from '../src/solana/meteora-dlmm.ts';
 import { parseRaydiumFeeRate, parseRaydiumPool, raydiumDexOf } from '../src/solana/raydium-clmm.ts';
+import { SolanaRpc } from '../src/solana/rpc.ts';
 import type { SolanaClmmDex } from '../src/pools.ts';
 import { WHIRLPOOL_PROGRAM, parseOrcaPool } from '../src/solana/whirlpool.ts';
 
@@ -40,6 +41,23 @@ const RPC = 'https://solana-rpc.publicnode.com';
 const DEXES: Record<string, RegExp> = { raydium: /^CLMM$/, orca: /^wp$/i, meteora: /^DLMM/ };
 
 type Json = { owner: string; data: [string, string] } | null;
+
+/** All accounts of a program that are `bytes` long. Of the nodes without a key only the official one answers this. */
+export async function programAccounts(program: string, bytes: number): Promise<{ address: string; data: Uint8Array }[]> {
+  const post = async (url: string, body: string, timeoutMs: number) => {
+    const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(timeoutMs) });
+    return { status: response.status, body: await response.text() };
+  };
+  const rpc = new SolanaRpc(post, ['https://api.mainnet-beta.solana.com']);
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await rpc.programAccounts(program, bytes);
+    } catch (error) {
+      if (attempt >= 4) throw error;
+      await new Promise<void>((resolve) => setTimeout(resolve, 5_000 * attempt));
+    }
+  }
+}
 
 /** The accounts of these addresses, in their order; null for one that does not exist. */
 export async function accounts(addresses: readonly string[]): Promise<Json[]> {

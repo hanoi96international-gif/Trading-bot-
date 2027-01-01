@@ -1,12 +1,13 @@
 // The pools of a token or a pair on Solana as the DEXes name them, and what lies at an address there (the
-// search of the pool finder). Answers and accounts were captured on 31.12.2026 (test/fixtures/solana-place.json); those of
-// Byreal and PancakeSwap are made up in the form their own code reads, around a real pool of Byreal's.
+// search of the pool finder). Answers and accounts were captured on 31.12.2026 (test/fixtures/solana-place.json), those of
+// Byreal and PancakeSwap a day later (solana-byreal-pancake.json, solana-pancake-antworten.json).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { SolanaPositions } from '../src/app/solana-positions.ts';
+import { SolanaPositions, parseRaydiumPools } from '../src/app/solana-positions.ts';
 import type { SolanaTokenInfo, SolanaTokens } from '../src/app/solana-wallet.ts';
 import { NoConnectionError } from '../src/no-connection.ts';
+import type { SolanaDirectoryPool } from '../src/pool-directory.ts';
 import { decodeBase64, encodeBase64, publicKeyBytes, u64Bytes } from '../src/solana/base.ts';
 import type { ClmmPool } from '../src/solana/clmm.ts';
 import { clmmProgram, parseClmmPool } from '../src/solana/clmm-programs.ts';
@@ -38,7 +39,9 @@ const raw = (entry: { owner: string; lamports: number; data: string }): RawAccou
 // Byreal's pool of SPYx against USDC as it stands on the chain; its vaults hold 30 SPYx and 20,000 USDC here
 const spyx = read<Record<'spyxPool' | 'spyxConfig' | 'byrealPool', { address: string; owner: string; lamports: string; data: string }>>('solana-byreal-pancake');
 const BYREAL_POOL = spyx.spyxPool.address;
-const PANCAKE_POOL = 'BVmtS5jS6S6rPT1zqGBNeSh9Y1pd1Ce7FGi9kWpE1LZk';
+/** PancakeSwap's answers as they came: its pool of SPYx against USDC holds 1,646 $. GeckoTerminal's of Byreal's. */
+const answers = read<Record<'list' | 'mint' | 'one' | 'none', { data: { id: string }[] }> & { gecko: object }>('solana-pancake-antworten');
+const PANCAKE_POOL = answers.one.data[0]!.id;
 const vault = (mint: string, amount: bigint): string => {
   const data = new Uint8Array(165);
   data.set(publicKeyBytes(mint), 0);
@@ -51,9 +54,6 @@ const HELD = { [SPYX]: 30, [USDC_MINT]: 20_000, [WSOL_MINT]: 100 } as Record<str
 const [byreal, foreign] = [spyx.spyxPool, spyx.byrealPool].map(({ address, data }) => parseClmmPool('byreal', address, decodeBase64(data))) as [ClmmPool, ClmmPool];
 for (const [address, mint, decimals] of [byreal, foreign].flatMap((pool) => [[pool.vaultA, pool.mintA, pool.decimalsA!], [pool.vaultB, pool.mintB, pool.decimalsB!]] as const)) accounts[address] = { owner: TOKEN_PROGRAM, lamports: 2_039_280, data: vault(mint, BigInt(HELD[mint]! * 10 ** decimals)) };
 for (const { address, owner, lamports, data } of [spyx.spyxPool, spyx.byrealPool]) accounts[address] = { owner, lamports: Number(lamports), data };
-const byrealRow = { poolAddress: BYREAL_POOL, mintA: { mintInfo: { address: byreal.mintA, symbol: 'SPYx', decimals: byreal.decimalsA } }, mintB: { mintInfo: { address: byreal.mintB, symbol: 'USDC', decimals: byreal.decimalsB } }, feeRate: { fixFeeRate: 500 }, tvl: '99999', feeUsd24h: '10', volumeUsd24h: '20000' };
-const foreignRow = { ...byrealRow, poolAddress: foreign.address, mintA: { mintInfo: { address: WSOL_MINT } } };
-const pancakeRow = { programId: clmmProgram('pancake'), id: PANCAKE_POOL, mintA: { address: SPYX, symbol: 'SPYx', decimals: 8 }, mintB: { address: USDC_MINT, symbol: 'USDC', decimals: 6 }, mintAmountA: 2, mintAmountB: 1_500, feeRate: 0.0025, tvl: 3_000, day: { volume: 1_000, volumeFee: 2.5 } };
 
 /** The DEXes as they answered; `undefined`: not known there (404). */
 function dexes(url: string): unknown {
@@ -61,8 +61,9 @@ function dexes(url: string): unknown {
   const last = pathname.split('/').at(-1)!;
   if (host === 'api.orca.so') return last === ORCA_POOL ? place.one.orca : last === 'pools' ? place.of.orca : undefined;
   if (host === 'api-v3.raydium.io') return last === 'ids' ? (searchParams.get('ids') === RAYDIUM_POOL ? place.one.raydium : place.one.raydiumUnknown) : place.of.raydium;
-  if (host === 'api.byreal.io') return pathname.endsWith('/list') ? { result: { data: { records: [foreignRow, byrealRow] } } } : { result: { data: searchParams.get('poolAddress') === BYREAL_POOL ? byrealRow : {} } };
-  if (host === 'sol-explorer.pancakeswap.com') return { data: last === 'ids' ? (searchParams.get('ids') === PANCAKE_POOL ? [pancakeRow] : [null]) : { data: [pancakeRow] } };
+  // (GeckoTerminal says what was traded in Byreal's pools)
+  if (host === 'api.geckoterminal.com') return pathname.includes('/pools/multi/') ? answers.gecko : undefined;
+  if (host === 'sol-explorer.pancakeswap.com') return last === 'ids' ? (searchParams.get('ids') === PANCAKE_POOL ? answers.one : answers.none) : answers.mint;
   if (host !== 'dlmm.datapi.meteora.ag') return undefined;
   if (last !== 'pools') return last === METEORA_POOL ? place.one.meteora : undefined;
   const wanted = searchParams.get('filter_by')!.split(' && ').map((part) => part.split('=') as ['token_x' | 'token_y', string]);
@@ -70,8 +71,9 @@ function dexes(url: string): unknown {
   return { data: all.filter((entry) => wanted.every(([side, mint]) => entry[side].address === mint)) };
 }
 
-function world(options: { api?: (url: string) => unknown; silent?: string[]; more?: Record<string, RawAccount>; prices?: Record<string, number>; unchecked?: string[]; chainSilent?: boolean } = {}) {
+function world(options: { api?: (url: string) => unknown; silent?: string[]; more?: Record<string, RawAccount>; prices?: Record<string, number>; unchecked?: string[]; chainSilent?: boolean; listed?: SolanaDirectoryPool[] } = {}) {
   const urls: string[] = [];
+  const asked: string[] = [];
   const known = (mint: string): SolanaTokenInfo | undefined => {
     const token = place.jupiter.find(({ id }) => id === mint);
     return token && ({ mint, symbol: token.symbol, name: token.symbol, decimals: token.decimals, usdPrice: options.prices?.[mint] ?? token.usdPrice, verified: !options.unchecked?.includes(mint) } as SolanaTokenInfo);
@@ -85,6 +87,12 @@ function world(options: { api?: (url: string) => unknown; silent?: string[]; mor
     accounts: async (addresses: string[]) => {
       if (options.chainSilent) throw new NoConnectionError('HTTP 503');
       return addresses.map((address) => options.more?.[address] ?? (accounts[address] && raw(accounts[address]!)));
+    },
+    // ("byreal" among the silent: no node tells all accounts of its program, as in a browser)
+    programAccounts: async (program: string) => {
+      asked.push(program);
+      if (options.chainSilent || options.silent?.includes('byreal')) throw new NoConnectionError('access forbidden');
+      return program === clmmProgram('byreal') ? [spyx.byrealPool, spyx.spyxPool].map(({ address, data }) => ({ address, data: decodeBase64(data) })) : [];
     },
   } as unknown as SolanaRpc;
   const kept = new Map<string, string>();
@@ -100,8 +108,9 @@ function world(options: { api?: (url: string) => unknown; silent?: string[]; mor
     changed: () => undefined,
     rpc,
     tokens,
+    ...(options.listed ? { listed: (dex) => options.listed!.filter((pool) => pool.dex === dex) } : {}),
   });
-  return { positions, urls };
+  return { positions, urls, asked };
 }
 
 const near = (value: number, wanted: number, part = 0.02) => assert.ok(Math.abs(value / wanted - 1) < part, `${value} statt ${wanted}`);
@@ -111,7 +120,7 @@ test('the pools of a token on Solana: those of all the DEXes, each worth what li
   const { pools, silent } = await positions.poolsFor(SPYX);
   assert.deepEqual(silent, []);
   assert.deepEqual(new Set(pools.map(({ dex }) => dex)), new Set(['orca', 'raydium', 'meteora', 'byreal', 'pancake']));
-  // (Byreal's own count, 99,999 $, is not taken: its list does not say what lies there, the chain does)
+  // (what lies in Byreal's pool and its price says the chain, what was traded there GeckoTerminal)
   near(pools.find(({ dex }) => dex === 'byreal')!.tvlUsd, 20_000 + 30 * 729 * 1.0098);
   assert.deepEqual(pools.filter(({ dex }) => dex === 'byreal').map(({ address }) => address), [BYREAL_POOL], 'nur die des Tokens');
   assert.deepEqual(pools.map(({ tvlUsd }) => tvlUsd), pools.map(({ tvlUsd }) => tvlUsd).sort((a, b) => b - a), 'die größten zuerst');
@@ -143,7 +152,7 @@ test('a token nobody vouches for counts at most as much as lies against it', asy
 });
 
 test('the pools of a token: DEXes that are silent are named, and an error is one only where all are', async () => {
-  const [orca, raydium, meteora, byreals, pancake] = ['api.orca.so', 'api-v3.raydium.io', 'dlmm.datapi.meteora.ag', 'api.byreal.io', 'sol-explorer.pancakeswap.com'];
+  const [orca, raydium, meteora, byreals, pancake] = ['api.orca.so', 'api-v3.raydium.io', 'dlmm.datapi.meteora.ag', 'byreal', 'sol-explorer.pancakeswap.com'];
   const of = (...silent: string[]) => world({ silent }).positions.poolsFor(SPYX);
   assert.deepEqual((await of(orca)).silent, ['orca']);
   assert.deepEqual((await of(raydium, meteora)).silent, ['raydium', 'meteora']);
@@ -153,8 +162,6 @@ test('the pools of a token: DEXes that are silent are named, and an error is one
   // an answer without a list is none
   const odd = world({ api: (url) => (url.includes(meteora) ? { message: 'busy' } : dexes(url)) });
   assert.deepEqual((await odd.positions.poolsFor(SPYX)).silent, ['meteora']);
-  const empty = world({ api: (url) => (url.includes(byreals) ? { result: { data: { records: [] } } } : dexes(url)) });
-  assert.deepEqual((await empty.positions.poolsFor(SPYX)).silent, ['byreal'], 'Byreal ohne einen einzigen Pool gibt es nicht');
   // without prices the DEXes' own count stays
   const { pools } = await world({ chainSilent: true }).positions.poolsFor(SPYX);
   assert.equal(pools.find(({ address }) => address === METEORA_POOL)!.tvlUsd, place.of.meteoraX.data[0].tvl);
@@ -214,7 +221,7 @@ test('what lies at an address: a token with its pools, an NFT, something of a DE
   assert.deepEqual(await positions.placeAt(POSITION), { kind: 'account', dex: 'orca', pools: [], silent: [] });
   // a pool of each of the two DEXes the app came to know last, with what its own DEX says of it
   const { kind, dex, pools } = await world().positions.placeAt(BYREAL_POOL);
-  assert.deepEqual([kind, dex, pools.map(({ pool, refused }) => [pool.address, pool.fee, pool.volumeUsd1d, refused])], ['pool', 'byreal', [[BYREAL_POOL, 500, 20_000, undefined]]]);
+  assert.deepEqual([kind, dex, pools.map(({ pool, refused }) => [pool.address, pool.fee, pool.volumeUsd1d, refused])], ['pool', 'byreal', [[BYREAL_POOL, 80, 361_089.478028889, undefined]]]);
   near(pools[0]!.pool.tvlUsd, 20_000 + 30 * 729 * 1.0098);
   // two pieces that cannot be divided are a token
   const pieces = Uint8Array.from(nft);
@@ -278,16 +285,60 @@ test('a token the chain has no account for takes its own pools from the list, no
   assert.equal((await gone.positions.poolsFor(SPYX)).pools.find(({ address }) => address === METEORA_POOL)!.tvlUsd, place.of.meteoraX.data[0].tvl);
 });
 
-test("Byreal: what a fee that moves with the market brought says its own list only, a volume alone gives no APR", async () => {
+test("Byreal: its pools come from the chain, asked once in a while; what was traded says the directory, else GeckoTerminal", async () => {
+  const { positions, asked, urls } = world();
+  const [pool] = await positions.poolsForPair(SPYX, USDC_MINT, 'byreal');
+  assert.deepEqual([pool!.address, pool!.symbolA, pool!.symbolB, pool!.feeRate, Math.round(pool!.volumeUsd1d!)], [BYREAL_POOL, 'SPYx', 'USDC', 80, 361_089]);
+  // (its fee is 0.008 %, its liquidity gets 80 % of it)
+  near(pool!.feesUsd1d!, 361_089 * 0.00008 * 0.8, 1e-5);
+  near(pool!.apr!, (pool!.feesUsd1d! / pool!.tvlUsd) * 36_500, 1e-9);
+  await positions.poolsFor(SPYX);
+  assert.deepEqual(asked, [clmmProgram('byreal')], 'nicht für jede Suche neu');
+  assert.ok(!urls.some((url) => url.includes('byreal')), 'der Server von Byreal wird nicht gefragt');
+  const listed: SolanaDirectoryPool[] = [{ address: BYREAL_POOL, dex: 'byreal', fee: 80, tokens: [SPYX, USDC_MINT], symbols: ['SPYx', 'USDC'], tvlUsd: 1, volumeUsd1d: 200_000, weekUsd: 190_000 }];
+  const known = world({ listed });
+  const [same] = await known.positions.poolsForPair(SPYX, USDC_MINT, 'byreal');
+  assert.deepEqual([same!.volumeUsd1d, same!.weekUsd, known.urls.some((url) => url.includes('/multi/'))], [200_000, 190_000, false]);
+  // in a browser no node tells the accounts of a program: the directory's pools are read then
+  const web = world({ silent: ['byreal'], listed });
+  assert.deepEqual((await web.positions.poolsFor(SPYX)).silent, []);
+  assert.deepEqual((await web.positions.poolsForPair(SPYX, USDC_MINT, 'byreal')).map(({ address }) => address), [BYREAL_POOL]);
+  // nobody says what was traded: no APR rather than one of 0
+  const [quiet] = await world({ silent: ['geckoterminal.com'] }).positions.poolsForPair(SPYX, USDC_MINT, 'byreal');
+  assert.deepEqual([quiet!.volumeUsd1d, quiet!.apr], [undefined, undefined]);
+  // (a failure is not kept)
+  let down = true;
+  const again = world({ silent: ['byreal'] });
+  await assert.rejects(again.positions.poolsForPair(SPYX, USDC_MINT, 'byreal'), /Byreal antwortet gerade nicht/);
+  Object.assign((again.positions as unknown as { hooks: { rpc: object } }).hooks.rpc, { programAccounts: async () => (down = false, [{ address: BYREAL_POOL, data: decodeBase64(spyx.spyxPool.data) }]) });
+  assert.equal((await again.positions.poolsForPair(SPYX, USDC_MINT, 'byreal')).length, 1);
+  assert.equal(down, false);
+});
+
+test('a fee of Byreal that moves with the market counts as it was in the mean: what stays fixed of it says nothing', async () => {
   const hour = 3_600;
   const now = Math.floor(Date.now() / 1000 / hour) * hour;
   const ohlcv_list = Array.from({ length: 200 }, (_, i) => [now - i * hour, 100, 101, 99, 100 + (i % 2), 50_000]);
-  const asked = async (address: string, more: object = {}) => {
-    const row = { ...(address === BYREAL_POOL ? byrealRow : foreignRow), feeUsd24h: undefined, ...more };
-    const api = (url: string) => (url.includes('api.byreal.io') ? { result: { data: row } } : url.includes('/ohlcv/') ? { data: { attributes: { ohlcv_list } } } : undefined);
-    return (await world({ api }).positions.rangesOf('byreal', address, 1_000))?.rows.map(({ apr }) => apr)[0];
-  };
-  assert.ok((await asked(BYREAL_POOL))! > 0, 'SPYx/USDC hat eine feste Gebühr: Umsatz mal Gebühr');
-  assert.ok(!(await asked(foreign.address)), 'SOL/USDC: nur ein Zehntausendstel Prozent der Gebühr steht fest');
-  assert.ok((await asked(foreign.address, { feeUsd24h: '500' }))! > 0, 'seine Liste sagt, was die Gebühren brachten');
+  const api = (url: string) => (url.includes('/ohlcv/') ? { data: { attributes: { ohlcv_list } } } : undefined);
+  const apr = async (address: string) => (await world({ api }).positions.rangesOf('byreal', address, 1_000))?.rows.map((row) => row.apr)[0];
+  assert.ok((await apr(BYREAL_POOL))! > 0);
+  // SOL/USDC: 0.0001 % stay, traders paid 0.026 % in the mean
+  assert.ok((await apr(foreign.address))! > 0);
+  assert.equal(foreign.feeRate, 261);
+});
+
+test("PancakeSwap's pools: its own form, so many of A for one of B, and coins their makers named after a dollar", async () => {
+  const pools = parseRaydiumPools(answers.list);
+  assert.deepEqual(pools.map(({ dex, symbolA, symbolB, feeRate }) => [dex, symbolA, symbolB, feeRate]), [['pancake', 'YLDSC', 'USDT', 100], ['pancake', 'USDC', 'USDT', 100], ['pancake', 'SOL', 'USDC', 100]]);
+  const sol = pools[2]!;
+  assert.ok(sol.rate! > 50 && sol.rate! < 70, `SOL kostet ${sol.rate} USDC`);
+  near(sol.held![0] * sol.rate! + sol.held![1], sol.tvlUsd, 0.001);
+  near(sol.feesUsd1d!, sol.volumeUsd1d! * 0.0001 * 0.84, 1e-9);
+  // 6 million of a coin of somebody's own against 3 cents are worth 6 cents
+  const fake = pools[0]!;
+  assert.ok(fake.tvlUsd > 5_000_000 && fake.held![1] < 1);
+  const { positions } = world({ api: (url) => (url.includes('pancakeswap.com') ? answers.list : { data: [] }), prices: {} });
+  const { pools: shown } = await positions.poolsFor(USDC_MINT);
+  assert.ok(!shown.some(({ address }) => address === fake.address));
+  assert.deepEqual((await world().positions.placeAt(PANCAKE_POOL)).kind, 'nothing', 'das Konto gibt es in dieser Chain nicht');
 });

@@ -1,28 +1,18 @@
 [
  [
   "Byreal: ganze Gebühr statt des Teils der Positionen",
-  "fees * LP_FEE_SHARE.byreal",
-  "fees"
- ],
- [
-  "Byreal: Konto eines anderen Programms",
-  "clmmDexOf(account.owner) === dex ? parseClmmPool",
-  "true ? parseClmmPool"
+  "feesUsd1d: (volumeUsd1d * feeRate * LP_FEE_SHARE.byreal) / 1_000_000,",
+  "feesUsd1d: (volumeUsd1d * feeRate) / 1_000_000,"
  ],
  [
   "Byreal: unlesbare Vaults zählen als leer",
-  "if (!state || a === undefined || b === undefined ||",
-  "if (!state ||"
+  "    if (a === undefined || b === undefined || pool.decimalsA",
+  "    if (pool.decimalsA"
  ],
  [
   "Byreal: Vault ohne Token-Programm",
-  "vaults[at] && isTokenProgram(vaults[at]!.owner) ? parseTokenAccount",
-  "vaults[at] ? parseTokenAccount"
- ],
- [
-  "Byreal: eigene Zählung in der Suche nach Adresse",
-  "if (named && dex === 'byreal') named =",
-  "if (false) named ="
+  "account && isTokenProgram(account.owner) ? parseTokenAccount(account.data)?.amount : undefined;\n    return amount",
+  "account ? parseTokenAccount(account.data)?.amount : undefined;\n    return amount"
  ],
  [
   "Byreal: alle Pools statt der des Tokens",
@@ -30,13 +20,48 @@
   "this.byrealNamed(() => true)"
  ],
  [
-  "Byreal: leere Liste gilt als Antwort",
-  "if (!pools.length) throw new Error('Byreal: unerwartete Antwort');",
+  "Byreal: bei jeder Suche neu gelesen",
+  "if (kept && this.now() - kept.at < BYREAL_FOR_MS) return kept.pools;",
   ""
  ],
  [
-  "bewegliche Gebühr mal Umsatz",
-  "if (usd === undefined && !('movingFee' in pool)) {",
-  "if (usd === undefined) {"
+  "Byreal: ein Fehlschlag wird gemerkt",
+  "      if (this.byreals === read) this.byreals = undefined;",
+  ""
+ ],
+ [
+  "Byreal: im Browser ohne das Verzeichnis",
+  "      if (!listed.length) throw error;",
+  "      throw error;"
+ ],
+ [
+  "Byreal: Umsatz des Verzeichnisses nicht genommen",
+  "listed?.volumeUsd1d ?? (await",
+  "undefined ?? (await"
+ ],
+ [
+  "Byreal: unbekannter Umsatz als 0",
+  "    if (volumeUsd1d === undefined) return {};",
+  "    if (volumeUsd1d === undefined) return { volumeUsd1d: 0, feesUsd1d: 0 };"
+ ],
+ [
+  "Byreal: ohne Namen der Token",
+  "symbol || (mint === WSOL_MINT ? 'SOL' : infos.get(mint)?.symbol.trim()) || `${mint.slice(0, 4)}…`;\n      return {\n        ...pool,",
+  "symbol;\n      return {\n        ...pool,"
+ ],
+ [
+  "PancakeSwap: Liste eine Ebene tiefer gesucht",
+  "const list = Array.isArray(data) ? data : data?.data;",
+  "const list = Array.isArray(data) ? undefined : data?.data;"
+ ],
+ [
+  "PancakeSwap: Preis andersherum",
+  "dex === 'pancake' ? 1 / Number(entry.price) : entry.price",
+  "entry.price"
+ ],
+ [
+  "Nachahmer mit dem Geld, das der DEX nennt",
+  "      if (tvlUsd === undefined) return this.uncounted(pool);",
+  "      if (tvlUsd === undefined) return pool;"
  ]
 ]

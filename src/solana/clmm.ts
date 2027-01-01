@@ -30,7 +30,7 @@ export interface ClmmPool {
   tickSpacing: number;
   /** Swap fee in millionths (3000 = 0.3 %); that of Raydium's kind comes from the pool's config, unless Byreal's pool has one of its own. */
   feeRate?: number;
-  /** Byreal: the fee moves with the market and the size of a trade, `feeRate` is only the part that stays (SOL/USDC: 0.0001 %). */
+  /** Byreal: the fee moves with the market and the size of a trade; `feeRate` is what it was in the mean so far (`meanFee`). */
   movingFee?: true;
   liquidity: bigint;
   sqrtPrice: bigint;

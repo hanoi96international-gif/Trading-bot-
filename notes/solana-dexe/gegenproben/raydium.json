@@ -8,5 +8,15 @@
   "Byreals bewegliche Gebühr",
   "const movingFee = dex === 'byreal' && (l.u8(1096) & (1 << 4)) !== 0;",
   "const movingFee = false;"
+ ],
+ [
+  "Byreal: bewegliche Gebühr nur mit dem festen Teil",
+  "((movingFee && meanFee(l)) || l.u32(393))",
+  "l.u32(393)"
+ ],
+ [
+  "Byreal: nur eine Seite der Gebühren",
+  "const fees = both(l.u64(1032), l.u64(1048));",
+  "const fees = both(l.u64(1032), 0n);"
  ]
 ]

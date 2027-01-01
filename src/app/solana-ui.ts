@@ -30,7 +30,7 @@ import { type RelayClient, type Requester, SOLANA_CHAIN_ID } from './relay.ts';
 import type { TaxToken } from './tax-ui.ts';
 import type { KeyValueStorage } from './platform.ts';
 import { SolanaBotWallet } from './solana-bot.ts';
-import { SolanaPositions } from './solana-positions.ts';
+import { SolanaPositions, type SolanaPositionsHooks } from './solana-positions.ts';
 import type { Proven } from './unproven.ts';
 import { SolanaPositionsView } from './solana-positions-ui.ts';
 import { SOURCE_NAMES, SolanaRefusedError, type SolanaSwapPlan, type SolanaSwapSource, SolanaTrader, takenQuote } from './solana-swap.ts';
@@ -91,6 +91,8 @@ export interface SolanaViewHooks {
   requester: Requester | undefined;
   /** DexScreener's prices of Solana's tokens (src/market-price.ts). */
   market?: MarketPrice;
+  /** The directory's pools of a DEX on Solana, with today's numbers. */
+  listed?: SolanaPositionsHooks['listed'];
   /** Relay's client of the app (one of the sources of a swap), with the user's API key. */
   relay: RelayClient;
   post: PostFn;
@@ -374,6 +376,7 @@ export class SolanaView {
       notify: (text) => hooks.notify(text),
       volatility: (a, b) => hooks.volatility(a, b),
       ...(hooks.market ? { market: hooks.market } : {}),
+      ...(hooks.listed ? { listed: hooks.listed } : {}),
     });
     this.botWallet = new SolanaBotWallet(() => (this.wallet && this.trader ? { wallet: this.wallet, trader: this.trader } : undefined), this.positions);
     this.positionsView = new SolanaPositionsView({

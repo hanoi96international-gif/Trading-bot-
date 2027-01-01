@@ -38,8 +38,8 @@ test('Solana: each DEX by its program, its pools read from real accounts', () =>
   const spyx = parseClmmPool('byreal', real.spyxPool.address, data(real.spyxPool));
   assert.deepEqual([spyx.config, spyx.feeRate, parseRaydiumFeeRate(data(real.spyxConfig))], [real.spyxConfig.address, 80, 2_000]);
   assert.deepEqual([poolOf('pancake').feeRate, poolOf('raydium').feeRate], [undefined, undefined]);
-  // (that of SOL/USDC moves with the market, next to nothing of it stays; no other DEX has such a thing)
-  assert.deepEqual([poolOf('byreal'), spyx, poolOf('pancake'), poolOf('raydium')].map(({ feeRate, movingFee }) => [feeRate, movingFee]), [[1, true], [80, undefined], [undefined, undefined], [undefined, undefined]]);
+  // (that of SOL/USDC moves with the market: it counts as it was in the mean, 0.026 %; no other DEX has such a thing)
+  assert.deepEqual([poolOf('byreal'), spyx, poolOf('pancake'), poolOf('raydium')].map(({ feeRate, movingFee }) => [feeRate, movingFee]), [[261, true], [80, undefined], [undefined, undefined], [undefined, undefined]]);
   assert.deepEqual([poolOf('byreal').config, poolOf('pancake').config], [real.byrealConfig.address, real.pancakeConfig.address]);
 });
 
@@ -106,7 +106,8 @@ test('Solana: every DEX has its name, logo, page and card', () => {
   const pool = pools.byreal.address;
   for (const dex of SOLANA_DEX_IDS) {
     assert.match(dexLogoUrl(SOLANA_DEX_NAMES[dex]) ?? '', /^(data:|logo)/, dex);
-    assert.match(poolUrl({ dex, pool }), new RegExp(`^https://.*${pool}$`));
+    // (Byreal's address for a single pool is not known: its front page)
+    assert.match(poolUrl({ dex, pool }), dex === 'byreal' ? /^https:\/\/www\.byreal\.io$/ : new RegExp(`^https://.*${pool}$`));
     assert.ok(SOLANA_DEXES[dex].text.includes(SOLANA_DEX_NAMES[dex]));
   }
   for (const dex of CLMM_DEXES) assert.ok(programName(clmmProgram(dex)).startsWith(SOLANA_DEX_NAMES[dex]), dex);

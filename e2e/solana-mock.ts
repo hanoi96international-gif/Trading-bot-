@@ -154,6 +154,10 @@ export class SolanaMock {
         if (list.length > 10) throw new SolanaMockError('A maximum of 10 accounts is allowed');
         return { ...context, value: list.map((address) => this.json(this.accounts.get(address))) };
       }
+      case 'getProgramAccounts': {
+        const [program, { filters }] = params as [string, { filters: { dataSize: number }[] }];
+        return [...this.accounts.entries()].flatMap(([pubkey, account]) => (account.owner === program && account.data.length === filters[0]!.dataSize ? [{ pubkey, account: this.json(account) }] : []));
+      }
       case 'getLatestBlockhash':
         return { ...context, value: { blockhash: encodeBase58(new Uint8Array(32).fill(7)), lastValidBlockHeight: this.height + 150 } };
       case 'getMinimumBalanceForRentExemption':

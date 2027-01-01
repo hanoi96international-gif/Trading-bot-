@@ -103,7 +103,7 @@ import {
   transactionId,
   unsignedTransaction,
 } from '../solana/tx.ts';
-import { parseRaydiumFeeRate, type RaydiumPoolAction, raydiumAllows, raydiumDexOf } from '../solana/raydium-clmm.ts';
+import { RAYDIUM_POOL_BYTES, parseRaydiumFeeRate, type RaydiumPoolAction, raydiumAllows, raydiumDexOf } from '../solana/raydium-clmm.ts';
 import {
   CLMM_DEXES,
   clmmDexOf,
@@ -333,6 +333,8 @@ const DEPTH_TVL_FACTOR = 4;
 const MIN_OFFER_USD = 1_000;
 /** Pools of a token (or a pair) asked for at each DEX, its largest. */
 const POOLS_OF_TOKEN = 50;
+/** Which pools Byreal has is asked again after so long. */
+const BYREAL_FOR_MS = 5 * 60_000;
 /** Bins each side of the active one whose median liquidity counts as the liquidity at the price. */
 const DEPTH_BINS_EACH_SIDE = 2;
 /** USDC: what a pair without a dollar token is sold into. */
@@ -947,9 +949,10 @@ function min(a: bigint, b: bigint): bigint {
   return a < b ? a : b;
 }
 
-/** Pool offers of Raydium's API (concentrated pools of a mint), and of PancakeSwap's, which answers in the same shape. */
+/** Pool offers of Raydium's API (concentrated pools of a mint), and of PancakeSwap's, which writes them as Raydium does but names so many of A for one of B. */
 export function parseRaydiumPools(json: unknown): SolanaPoolOffer[] {
-  const list = (json as { data?: { data?: unknown[] } })?.data?.data;
+  const data = (json as { data?: { data?: unknown } | unknown[] } | undefined)?.data;
+  const list = Array.isArray(data) ? data : data?.data;
   if (!Array.isArray(list)) return [];
   const out: SolanaPoolOffer[] = [];
   for (const entry of list as Record<string, any>[]) {
@@ -981,7 +984,7 @@ export function parseRaydiumPools(json: unknown): SolanaPoolOffer[] {
       volumeUsd1d: finiteOf(entry.day?.volume),
       weekUsd: overWeek(entry.week?.volume),
       ...holdings([entry.mintAmountA, entry.mintAmountB], [a, b]),
-      ...priceIn(entry.price),
+      ...priceIn(dex === 'pancake' ? 1 / Number(entry.price) : entry.price),
       logoA: typeof a.logoURI === 'string' ? a.logoURI : undefined,
       logoB: typeof b.logoURI === 'string' ? b.logoURI : undefined,
     });
@@ -989,7 +992,9 @@ export function parseRaydiumPools(json: unknown): SolanaPoolOffer[] {
   return out;
 }
 
-/** A page of the list of Raydium's pools, or of PancakeSwap's, which answers as Raydium does; the most money first. */
+/** PancakeSwap answers with at most so many pools at once. */
+export const PANCAKE_PAGE = 100;
+/** A page of the list of Raydium's pools, or of PancakeSwap's; the most money first. */
 export const raydiumListUrl = (dex: 'raydium' | 'pancake', size: number, page = 1): string =>
   `${dex === 'pancake' ? PANCAKE_API : 'https://api-v3.raydium.io'}/pools/info/list?poolType=concentrated&poolSortField=${dex === 'pancake' ? 'default&order' : 'liquidity&sortType'}=desc&pageSize=${size}&page=${page}`;
 const PANCAKE_API = 'https://sol-explorer.pancakeswap.com/api/cached/v1';
@@ -1000,64 +1005,51 @@ const raydiumMintUrl = (dex: 'raydium' | 'pancake', mints: readonly string[], si
     ? `${PANCAKE_API}/pools/info/mint?${mints.map((mint, at) => `token${at}=${mint}&`).join('')}poolType=concentrated&poolSortField=default&order=desc&pageSize=${size}&page=1`
     : `https://api-v3.raydium.io/pools/info/mint?${mints.map((mint, at) => `mint${at + 1}=${mint}&`).join('')}poolType=concentrated&poolSortField=liquidity&sortType=desc&pageSize=${size}&page=1`;
 
-const BYREAL_POOLS = 'https://api.byreal.io/byreal/api/dex/v2/pools';
-/** A page of Byreal's list of its pools, the most money first. */
-export const byrealListUrl = (size: number, page = 1): string => `${BYREAL_POOLS}/info/list?page=${page}&pageSize=${size}&sortField=tvl&sortType=desc`;
-
-/** Pool offers of Byreal's list, or the one of its page of a pool. It does not say what lies in them (`held`). */
-export function parseByrealPools(json: unknown): SolanaPoolOffer[] {
-  const data = (json as { result?: { data?: unknown } } | undefined)?.result?.data as Record<string, any> | undefined;
-  const list: unknown[] = Array.isArray(data?.records) ? data.records : data?.poolAddress ? [data] : [];
-  const out: SolanaPoolOffer[] = [];
-  for (const entry of list as Record<string, any>[]) {
-    const [a, b] = [entry?.mintA?.mintInfo ?? {}, entry?.mintB?.mintInfo ?? {}];
-    if (!isSolanaAddress(entry?.poolAddress) || !isSolanaAddress(a.address) || !isSolanaAddress(b.address)) continue;
-    const [feeRate, tvlUsd] = [Number(entry.feeRate?.fixFeeRate), Number(entry.tvl ?? 0)];
-    if (!Number.isFinite(feeRate) || !Number.isFinite(tvlUsd)) continue;
-    // (the whole swap fee; the protocol keeps a part of it)
-    const fees = finiteOf(entry.feeUsd24h ?? entry.feeUsd1d);
-    const feesUsd1d = fees === undefined ? undefined : fees * LP_FEE_SHARE.byreal;
-    out.push({
-      dex: 'byreal',
-      address: entry.poolAddress,
-      mintA: a.address,
-      mintB: b.address,
-      symbolA: coinName(a),
-      symbolB: coinName(b),
-      feeRate,
-      tvlUsd,
-      apr: feesUsd1d !== undefined && tvlUsd > 0 ? (feesUsd1d / tvlUsd) * 36_500 : undefined,
-      feesUsd1d,
-      volumeUsd1d: finiteOf(entry.volumeUsd24h ?? entry.volumeUsd1d),
-      weekUsd: overWeek(entry.volumeUsd7d),
-      ...holdings([undefined, undefined], [a, b]),
-      ...priceIn(entry.price),
-      logoA: typeof a.logoURI === 'string' ? a.logoURI : undefined,
-      logoB: typeof b.logoURI === 'string' ? b.logoURI : undefined,
-    });
-  }
-  return out;
+type ReadAccounts = (addresses: string[]) => Promise<({ owner: string; data: Uint8Array } | undefined)[]>;
+/**
+ * Pools as the chain describes them: what lies in them, their price and their fee, but not what was traded and nobody's
+ * count of the money (`tvlUsd` is 0). One whose vaults or fee are not readable is left out: nothing is known of it.
+ */
+export async function chainOffers(pools: readonly ClmmPool[], read: ReadAccounts): Promise<SolanaPoolOffer[]> {
+  const wanted = [...new Set(pools.flatMap(({ vaultA, vaultB, config, feeRate }) => [vaultA, vaultB, ...(feeRate === undefined ? [config] : [])]))];
+  const accounts = wanted.length ? await read(wanted) : [];
+  const at = new Map(wanted.map((address, index) => [address, accounts[index]]));
+  const held = (vault: string): number | undefined => {
+    const account = at.get(vault);
+    const amount = account && isTokenProgram(account.owner) ? parseTokenAccount(account.data)?.amount : undefined;
+    return amount === undefined ? undefined : Number(amount);
+  };
+  return pools.flatMap((pool) => {
+    const [a, b, config] = [held(pool.vaultA), held(pool.vaultB), at.get(pool.config)];
+    if (a === undefined || b === undefined || pool.decimalsA === undefined || pool.decimalsB === undefined || (pool.feeRate === undefined && !config)) return [];
+    return [
+      {
+        dex: pool.dex,
+        address: pool.address,
+        mintA: pool.mintA,
+        mintB: pool.mintB,
+        symbolA: '',
+        symbolB: '',
+        feeRate: pool.feeRate ?? parseRaydiumFeeRate(config!.data),
+        tvlUsd: 0,
+        held: [a / 10 ** pool.decimalsA, b / 10 ** pool.decimalsB],
+        ...priceIn(priceOfSqrt(pool.sqrtPrice, pool.decimalsA, pool.decimalsB)),
+      },
+    ];
+  });
 }
 
 /**
- * Byreal's pools with what lies in them and their price, read on the chain: its list does not say. One whose account is
- * not there, or whose vaults are not readable, is left out: nothing is known of it.
+ * Byreal's pools among the accounts of its program. Its own server turns some countries away (the United States, where the
+ * directory is made), and DexScreener does not know it: so which pools there are says the chain itself.
  */
-export async function withHeld(pools: readonly SolanaPoolOffer[], read: (addresses: string[]) => Promise<({ owner: string; data: Uint8Array } | undefined)[]>): Promise<SolanaPoolOffer[]> {
-  if (!pools.length) return [];
-  const accounts = await read(pools.map(({ address }) => address));
-  const states = pools.map(({ dex, address }, at) => {
-    const account = accounts[at];
-    return account && dex !== 'meteora' && clmmDexOf(account.owner) === dex ? parseClmmPool(dex, address, account.data) : undefined;
-  });
-  const there = states.flatMap((state) => (state ? [state.vaultA, state.vaultB] : []));
-  const vaults = there.length ? await read(there) : [];
-  const held = new Map(there.map((address, at) => [address, vaults[at] && isTokenProgram(vaults[at]!.owner) ? parseTokenAccount(vaults[at]!.data)?.amount : undefined]));
-  return pools.flatMap((pool, at) => {
-    const state = states[at];
-    const [a, b] = state ? [held.get(state.vaultA), held.get(state.vaultB)] : [];
-    if (!state || a === undefined || b === undefined || state.decimalsA === undefined || state.decimalsB === undefined) return [];
-    return [{ ...pool, held: [Number(a) / 10 ** state.decimalsA, Number(b) / 10 ** state.decimalsB] as [number, number], rate: priceOfSqrt(state.sqrtPrice, state.decimalsA, state.decimalsB) }];
+export function byrealPoolsIn(accounts: readonly { address: string; data: Uint8Array }[]): ClmmPool[] {
+  return accounts.flatMap(({ address, data }) => {
+    try {
+      return [parseClmmPool('byreal', address, data)];
+    } catch {
+      return [];
+    }
   });
 }
 
@@ -1132,11 +1124,10 @@ const METEORA_POOLS = 'https://dlmm.datapi.meteora.ag/pools';
 export const meteoraListUrl = (filter: string, size: number, page = 1): string => `${METEORA_POOLS}?page=${page}&page_size=${size}&sort_by=${encodeURIComponent('tvl:desc')}&filter_by=${encodeURIComponent(filter)}`;
 
 /** What each DEX says of one pool. */
-const POOL_URL: Record<SolanaDex, (address: string) => string> = {
+const POOL_URL: Record<Exclude<SolanaDex, 'byreal'>, (address: string) => string> = {
   orca: (address) => `https://api.orca.so/v2/solana/pools/${address}`,
   raydium: (address) => `https://api-v3.raydium.io/pools/info/ids?ids=${address}`,
   meteora: (address) => `${METEORA_POOLS}/${address}`,
-  byreal: (address) => `${BYREAL_POOLS}/details?poolAddress=${address}`,
   pancake: (address) => `${PANCAKE_API}/pools/info/ids?ids=${address}`,
 };
 
@@ -1203,6 +1194,8 @@ export interface SolanaPositionsHooks {
   tokens?: SolanaTokens;
   /** DexScreener's prices, per stored token (src/market-price.ts). */
   market?: MarketPrice;
+  /** The directory's pools of a DEX with their numbers, while they are of today. */
+  listed?(dex: SolanaDex): readonly SolanaDirectoryPool[];
   /** Asked right before an automatic rebalance: a protection of the position is about to close it. */
   guarded?(id: string): boolean;
   /** A position goes on as another one, opened anew on another device or the DEX's page: what belongs to it follows. */
@@ -1235,6 +1228,7 @@ export class SolanaPositions {
   private readonly views = new Map<string, SolanaPositionView>();
   private readonly errors = new Map<string, string>();
   private readonly mints = new Map<string, MintInfo>();
+  private byreals?: { at: number; pools: Promise<ClmmPool[]> };
   /** Addresses a list called a token and the chain does not (warmMints asks once). */
   private readonly noMints = new Set<string>();
   private readonly mintsReading = new Set<string>();
@@ -2560,18 +2554,43 @@ export class SolanaPositions {
       ['raydium', get(raydiumMintUrl('raydium', [mint], POOLS_OF_TOKEN)).then(parseRaydiumPools)],
       ['meteora', this.meteoraNamed([`token_x=${mint}`, `token_y=${mint}`])],
       ['byreal', this.byrealNamed((pool) => pool.mintA === mint || pool.mintB === mint)],
-      ['pancake', get(raydiumMintUrl('pancake', [mint], POOLS_OF_TOKEN)).then(parseRaydiumPools)],
+      // (all it gives at once: half of its largest pools are of coins their makers named after a dollar)
+      ['pancake', get(raydiumMintUrl('pancake', [mint], PANCAKE_PAGE)).then(parseRaydiumPools)],
     ];
     const answers = await Promise.allSettled(asked.map(([, pools]) => pools));
     const silent = asked.flatMap(([dex], at) => (answers[at]!.status === 'rejected' ? [dex] : []));
     return { pools: answers.flatMap((answer) => (answer.status === 'fulfilled' ? answer.value : [])), silent, ...(silent.length === asked.length ? { error: (answers[0] as PromiseRejectedResult).reason } : {}) };
   }
 
-  /** Byreal's list takes no token to look for: its pools with money, a hundred of them, come in one answer. */
-  private async byrealNamed(fits: (pool: SolanaPoolOffer) => boolean): Promise<SolanaPoolOffer[]> {
-    const pools = parseByrealPools(await this.apiGet()(byrealListUrl(100)));
-    if (!pools.length) throw new Error('Byreal: unerwartete Antwort');
-    return withHeld(pools.filter(fits), (addresses) => this.reader().rpc.accounts(addresses));
+  /** Byreal's pools that fit, as the chain describes them and at the market's prices. */
+  private async byrealNamed(fits: (pool: ClmmPool) => boolean): Promise<SolanaPoolOffer[]> {
+    const { rpc } = this.reader();
+    return this.counted(await chainOffers((await this.byrealPools()).filter(fits), (addresses) => rpc.accounts(addresses)));
+  }
+
+  /** All pools of Byreal, read at most every few minutes (one answer, 100 KB). */
+  private byrealPools(): Promise<ClmmPool[]> {
+    const kept = this.byreals;
+    if (kept && this.now() - kept.at < BYREAL_FOR_MS) return kept.pools;
+    const read = { at: this.now(), pools: this.readByreal() };
+    this.byreals = read;
+    read.pools.catch(() => {
+      if (this.byreals === read) this.byreals = undefined;
+    });
+    return read.pools;
+  }
+
+  private async readByreal(): Promise<ClmmPool[]> {
+    const { rpc } = this.reader();
+    try {
+      return byrealPoolsIn(await rpc.programAccounts(clmmProgram('byreal'), RAYDIUM_POOL_BYTES));
+    } catch (error) {
+      // (no node tells a browser all accounts of a program: the web app takes the pools of the directory)
+      const listed = (this.hooks.listed?.('byreal') ?? []).map(({ address }) => address);
+      if (!listed.length) throw error;
+      const accounts = await rpc.accounts(listed);
+      return byrealPoolsIn(listed.flatMap((address, at) => (accounts[at] ? [{ address, data: accounts[at]!.data }] : [])));
+    }
   }
 
   /** Pools of Meteora's own list: those that fit one of the filters. */
@@ -2582,6 +2601,11 @@ export class SolanaPositions {
 
   /** What a DEX itself says of one pool, as a list of one; undefined where it does not know it. */
   private async namedAt(dex: SolanaDex, address: string): Promise<[SolanaPoolOffer] | undefined> {
+    if (dex === 'byreal') {
+      const { rpc } = this.reader();
+      const [pool] = await chainOffers([await this.readClmmPool(rpc, dex, address)], (addresses) => rpc.accounts(addresses));
+      return pool && [pool];
+    }
     let answer: unknown;
     try {
       answer = await this.apiGet()(POOL_URL[dex](address));
@@ -2591,7 +2615,7 @@ export class SolanaPositions {
     }
     // (each writes one pool as it writes those of its list)
     const one = (answer as { data?: unknown } | undefined)?.data;
-    const [pool] = dex === 'orca' ? parseOrcaPools({ data: [one] }) : dex === 'meteora' ? parseMeteoraPools({ data: [answer] }) : dex === 'byreal' ? parseByrealPools(answer) : parseRaydiumPools({ data: { data: one } });
+    const [pool] = dex === 'orca' ? parseOrcaPools({ data: [one] }) : dex === 'meteora' ? parseMeteoraPools({ data: [answer] }) : parseRaydiumPools({ data: one });
     return pool?.address === address ? [pool] : undefined;
   }
 
@@ -2599,9 +2623,39 @@ export class SolanaPositions {
    * The pools with what lies in them at the market's prices. The DEXes' own count misses the factor of a scaled token at
    * Orca and Raydium (NFLXx: a tenth of its worth), stays at old prices where nobody trades, and takes a coin of
    * somebody's own for whatever its pool says: of one nobody vouches for counts at most as much as lies against it. Their
-   * count stays where a price or an amount is missing.
+   * count stays where a price or an amount is missing. What was traded in Byreal's comes along (`tradeOf`).
    */
   private async counted(pools: SolanaPoolOffer[]): Promise<SolanaPoolOffer[]> {
+    return Promise.all(
+      (await this.atMarket(pools)).map(async (pool) => {
+        if (pool.dex !== 'byreal' || pool.volumeUsd1d !== undefined || pool.tvlUsd < MIN_OFFER_USD) return pool;
+        const trade = await this.tradeOf(pool);
+        return { ...pool, ...trade, ...(trade.feesUsd1d !== undefined ? { apr: (trade.feesUsd1d / pool.tvlUsd) * 36_500 } : {}) };
+      }),
+    );
+  }
+
+  /** What was traded in a pool of Byreal on the last day: the directory says it, or GeckoTerminal. */
+  private async tradeOf({ address, feeRate }: SolanaPoolOffer): Promise<Pick<SolanaPoolOffer, 'volumeUsd1d' | 'feesUsd1d' | 'weekUsd'>> {
+    const listed = this.hooks.listed?.('byreal').find((pool) => pool.address === address);
+    const volumeUsd1d = listed?.volumeUsd1d ?? (await this.gecko.of(LIVE_SOLANA, address))?.volumeUsd1d;
+    if (volumeUsd1d === undefined) return {};
+    return { volumeUsd1d, feesUsd1d: (volumeUsd1d * feeRate * LP_FEE_SHARE.byreal) / 1_000_000, ...(listed?.weekUsd !== undefined ? { weekUsd: listed.weekUsd } : {}) };
+  }
+
+  /**
+   * A pool whose money could not be counted at the market's prices: with a token nobody vouches for it counts at most twice
+   * what lies on its poorer side, at its own price. On 1 January 2027 PancakeSwap named 5.5 million $ for 3 cents against a
+   * coin of somebody's own, and such pools were 16 of its 20 largest.
+   */
+  private uncounted(pool: SolanaPoolOffer): SolanaPoolOffer {
+    const sure = (mint: string) => mint === WSOL_MINT || SOLANA_DOLLARS.has(mint) || this.reader().tokens?.unchecked(mint) === false;
+    if (!pool.held || !pool.rate || (sure(pool.mintA) && sure(pool.mintB))) return pool;
+    const [a, b] = [pool.held[0] * pool.rate, pool.held[1]];
+    return { ...pool, tvlUsd: a + b > 0 ? pool.tvlUsd * Math.min(1, (2 * Math.min(a, b)) / (a + b)) : 0 };
+  }
+
+  private async atMarket(pools: SolanaPoolOffer[]): Promise<SolanaPoolOffer[]> {
     const { rpc, tokens } = this.reader();
     const list = [...new Set(pools.flatMap(({ mintA, mintB }) => [mintA, mintB]))];
     if (!tokens || !list.length) return pools;
@@ -2610,7 +2664,7 @@ export class SolanaPositions {
     try {
       [mints, infos] = await Promise.all([this.mintsThere(rpc, list), tokens.info(list)]);
     } catch {
-      return pools;
+      return pools.map((pool) => this.uncounted(pool));
     }
     return pools.map((pool) => {
       const own = [pool.mintA, pool.mintB] as const;
@@ -2627,7 +2681,15 @@ export class SolanaPositions {
           : strangeA
             ? b && b + Math.min(a ?? b, b)
             : a && a + Math.min(b ?? a, a);
-      return tvlUsd === undefined ? pool : { ...pool, tvlUsd, ...(pool.apr !== undefined && tvlUsd > 0 ? { apr: (pool.apr * pool.tvlUsd) / tvlUsd } : {}) };
+      if (tvlUsd === undefined) return this.uncounted(pool);
+      const named = (symbol: string, mint: string) => symbol || (mint === WSOL_MINT ? 'SOL' : infos.get(mint)?.symbol.trim()) || `${mint.slice(0, 4)}…`;
+      return {
+        ...pool,
+        symbolA: named(pool.symbolA, pool.mintA),
+        symbolB: named(pool.symbolB, pool.mintB),
+        tvlUsd,
+        ...(pool.apr !== undefined && tvlUsd > 0 ? { apr: (pool.apr * pool.tvlUsd) / tvlUsd } : {}),
+      };
     });
   }
 
@@ -2647,7 +2709,6 @@ export class SolanaPositions {
       let named: SolanaPoolOffer[] | undefined;
       try {
         named = await this.namedAt(dex, address);
-        if (named && dex === 'byreal') named = await withHeld(named, (addresses) => rpc.accounts(addresses));
       } catch {
         return { kind: 'pool', dex, pools: [], silent: [dex] };
       }
@@ -5038,7 +5099,7 @@ export class SolanaPositions {
 
   /** What was traded in a pool on the last day and what its liquidity got of it: Raydium's own count misses a part. */
   private async dayOf(offer: SolanaPoolOffer): Promise<Pick<SolanaPoolOffer, 'feesUsd1d' | 'volumeUsd1d'>> {
-    return offer.dex === 'raydium' ? wholeDay(offer, await this.gecko.of(LIVE_SOLANA, offer.address)) : offer;
+    return offer.dex === 'raydium' ? wholeDay(offer, await this.gecko.of(LIVE_SOLANA, offer.address)) : offer.dex === 'byreal' ? this.tradeOf(offer) : offer;
   }
 
   /** Dollars a day the pool's fees bring its liquidity: from the DEX's API, else from GeckoTerminal's volume. */
@@ -5048,8 +5109,7 @@ export class SolanaPositions {
     if (kept && this.now() - kept.at < (kept.usd === undefined ? RANGE_RETRY_MS / 2 : RANGE_TABLE_MS)) return kept.usd;
     const [own] = (await this.namedAt(pool.dex, pool.address).catch(() => undefined)) ?? [];
     let usd = own && (await this.dayOf(own)).feesUsd1d;
-    // (what a fee that moves brought nobody can say but the DEX: no number then, rather than one of the part that stays)
-    if (usd === undefined && !('movingFee' in pool)) {
+    if (usd === undefined) {
       const share = pool.dex === 'meteora' ? 1 - pool.pair.protocolShare / 10_000 : LP_FEE_SHARE[pool.dex];
       // GeckoTerminal answers only some 30 questions a minute and does not know every pool: DexScreener then
       const volume =

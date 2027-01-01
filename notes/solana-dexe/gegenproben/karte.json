@@ -5,8 +5,8 @@
   ""
  ],
  [
-  "Seite des Pools bei Byreal",
-  "https://www.byreal.io/en/liquidity/${slot.pool}",
-  "https://www.byreal.io/en/liquidity"
+  "Seite des Pools bei PancakeSwap",
+  "https://pancakeswap.finance/liquidity/pool/solana/${slot.pool}",
+  "https://pancakeswap.finance/liquidity/pool/solana"
  ]
 ]

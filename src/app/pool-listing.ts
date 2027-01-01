@@ -202,6 +202,11 @@ export class PoolListing {
       .sort((a, b) => b.liquidityUsd - a.liquidityUsd);
   }
 
+  /** Its pools of a DEX on Solana with today's numbers; none while they are older. */
+  onSolanaDex(dex: string): SolanaDirectoryPool[] {
+    return this.fresh() ? [...this.onSolana.values()].filter((pool) => pool.dex === dex) : [];
+  }
+
   has(chainId: string, address: string): boolean {
     return chainId === RWA_SOLANA ? this.onSolana.has(address) : this.byAddress.has(`${chainId}:${address.toLowerCase()}`);
   }

@@ -1023,6 +1023,7 @@ export class AppUi {
       proven,
       requester,
       market: market?.on(SOLANA),
+      listed: (dex) => hooks.poolListing.onSolanaDex(dex),
       relay,
       post: platform.post,
       storage: platform.storage,

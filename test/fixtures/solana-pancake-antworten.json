@@ -1,0 +1,737 @@
+{
+ "//": "Answers of 1 January 2027: PancakeSwap (sol-explorer.pancakeswap.com: three pools of the first of 18 pages of its list, the pools of SPYx, one pool, one it does not know) and GeckoTerminal for two pools of Byreal; long texts left out.",
+ "list": {
+  "success": true,
+  "data": [
+   {
+    "type": "Concentrated",
+    "programId": "HpNfyc2Saw7RKkQd8nEL4khUcuPhQ7WwY1B2qjx8jxFq",
+    "id": "HDEbbTJtP3m4TMvcEeSmWmLXekNZH84aMQWmLsJT1hDk",
+    "mintA": {
+     "chainId": 101,
+     "address": "259kk8hbYByAmViG2d4RsZmEpWWypMyF723k2Gsk15Vx",
+     "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+     "logoURI": "https://tokens.pancakeswap.finance/images/solana/259kk8hbYByAmViG2d4RsZmEpWWypMyF723k2Gsk15Vx.png",
+     "symbol": "YLDSC",
+     "name": "YLDSC",
+     "decimals": 9
+    },
+    "mintB": {
+     "chainId": 101,
+     "address": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+     "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+     "logoURI": "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB/logo.svg",
+     "symbol": "USDT",
+     "name": "USDT",
+     "decimals": 6
+    },
+    "price": 1.0992260187227925,
+    "mintAmountA": 6000020.373380584,
+    "mintAmountB": 0.029978,
+    "feeRate": 0.0001,
+    "openTime": "1773410805000",
+    "tvl": 5458404.644847014,
+    "vault": {
+     "A": "DnxwCEPcWK5cosLtrMQ7kPPFuFZ3Usqn2cDF5kvGLmt7",
+     "B": "2CQx6TrSKkgvhH34rj637TR4NU4aV5MQFsKjZbLFhyZd"
+    },
+    "rewardDefaultPoolInfos": "Clmm",
+    "rewardDefaultInfos": [],
+    "day": {
+     "volume": 0,
+     "volumeQuote": 0,
+     "volumeFee": 0,
+     "feeApr": 0,
+     "apr": 0,
+     "priceMin": 0,
+     "priceMax": 0,
+     "rewardApr": []
+    },
+    "week": {
+     "volume": 0,
+     "volumeQuote": 0,
+     "volumeFee": 0,
+     "feeApr": 0,
+     "apr": 0,
+     "priceMin": 0,
+     "priceMax": 0,
+     "rewardApr": []
+    },
+    "config": {
+     "id": "HZzqEWHEvSiqYt6PxxLs7zXETmqGuryqfmvggjAkqisp",
+     "index": 0,
+     "protocolFeeRate": 160000,
+     "tradeFeeRate": 100,
+     "tickSpacing": 10,
+     "fundFeeRate": 0,
+     "defaultRange": 0.1,
+     "defaultRangePoint": [
+      0.01,
+      0.05,
+      0.1,
+      0.2,
+      0.5
+     ]
+    },
+    "poolType": "concentrated"
+   },
+   {
+    "type": "Concentrated",
+    "programId": "HpNfyc2Saw7RKkQd8nEL4khUcuPhQ7WwY1B2qjx8jxFq",
+    "id": "4sC7TFsmHodm4sfFFBcKXKbL1K2V5pav52zAiokufnQy",
+    "mintA": {
+     "chainId": 101,
+     "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+     "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+     "logoURI": "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v/logo.png",
+     "symbol": "USDC",
+     "name": "USD Coin",
+     "decimals": 6
+    },
+    "mintB": {
+     "chainId": 101,
+     "address": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+     "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+     "logoURI": "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB/logo.svg",
+     "symbol": "USDT",
+     "name": "USDT",
+     "decimals": 6
+    },
+    "price": 1,
+    "mintAmountA": 996307.686561,
+    "mintAmountB": 1207220.26633,
+    "feeRate": 0.0001,
+    "openTime": "1798792282041",
+    "tvl": 2203527.952891,
+    "vault": {
+     "A": "G3V3RCKKLuK5k3DSwuA8hnakufyubAcd89rh2WNeXK8C",
+     "B": "C6boreystyantZEbCdUeXdQm21YdKpEffiH1yfs7hLbq"
+    },
+    "rewardDefaultPoolInfos": "Clmm",
+    "rewardDefaultInfos": [],
+    "day": {
+     "volume": 342300.345258,
+     "volumeQuote": 342300.345258,
+     "volumeFee": 34.2300345258,
+     "feeApr": 0.5669981442951556,
+     "apr": 0.5669981442951556,
+     "priceMin": 0.9979035639412999,
+     "priceMax": 1.0013011309282893,
+     "rewardApr": []
+    },
+    "week": {
+     "volume": 1798533.8927699993,
+     "volumeQuote": 1798533.8927699993,
+     "volumeFee": 179.85338927699993,
+     "feeApr": 0.4255934022268869,
+     "apr": 0.4255934022268869,
+     "priceMin": 0.9979035639412999,
+     "priceMax": 1.004040404040404,
+     "rewardApr": []
+    },
+    "config": {
+     "id": "HZzqEWHEvSiqYt6PxxLs7zXETmqGuryqfmvggjAkqisp",
+     "index": 0,
+     "protocolFeeRate": 160000,
+     "tradeFeeRate": 100,
+     "tickSpacing": 10,
+     "fundFeeRate": 0,
+     "defaultRange": 0.1,
+     "defaultRangePoint": [
+      0.01,
+      0.05,
+      0.1,
+      0.2,
+      0.5
+     ]
+    },
+    "poolType": "concentrated"
+   },
+   {
+    "type": "Concentrated",
+    "programId": "HpNfyc2Saw7RKkQd8nEL4khUcuPhQ7WwY1B2qjx8jxFq",
+    "id": "DJNtGuBGEQiUCWE8F981M2C3ZghZt2XLD8f2sQdZ6rsZ",
+    "mintA": {
+     "chainId": 101,
+     "address": "So11111111111111111111111111111111111111112",
+     "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+     "logoURI": "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png",
+     "symbol": "SOL",
+     "name": "Wrapped SOL",
+     "decimals": 9
+    },
+    "mintB": {
+     "chainId": 101,
+     "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+     "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+     "logoURI": "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v/logo.png",
+     "symbol": "USDC",
+     "name": "USD Coin",
+     "decimals": 6
+    },
+    "price": 0.016421010428205096,
+    "mintAmountA": 6202.016489563,
+    "mintAmountB": 86412.403172,
+    "feeRate": 0.0001,
+    "openTime": "1798801381730",
+    "tvl": 464100.27546701283,
+    "vault": {
+     "A": "bHHnvxhkzBebvqxpnzVaXSdQ1GdFeZFg8yi9YKgL7zE",
+     "B": "CRKZr6Y9t2hzVNWY4gJk5eig8uznyykB4RTuGSqJDw7n"
+    },
+    "rewardDefaultPoolInfos": "Clmm",
+    "rewardDefaultInfos": [
+     {
+      "mint": {
+       "chainId": 101,
+       "address": "4qQeZ5LwSz6HuupUu8jCtgXyW1mYQcNbFAW1sWZp89HL",
+       "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+       "logoURI": "https://tokens.pancakeswap.finance/images/solana/4qQeZ5LwSz6HuupUu8jCtgXyW1mYQcNbFAW1sWZp89HL.png",
+       "symbol": "Cake",
+       "name": "PancakeSwap Token",
+       "decimals": 9,
+       "tags": [],
+       "extensions": {}
+      },
+      "perSecond": "115741",
+      "startTime": "1757656800",
+      "endTime": "1795759200"
+     }
+    ],
+    "day": {
+     "volume": 3855202.8980489993,
+     "volumeQuote": 3855202.8980489993,
+     "volumeFee": 385.52028980489996,
+     "feeApr": 30.319935845155555,
+     "apr": 30.319935845155555,
+     "priceMin": 58.82352941176471,
+     "priceMax": 63.01192381465187,
+     "rewardApr": [
+      0
+     ]
+    },
+    "week": {
+     "volume": 17441779.008823,
+     "volumeQuote": 17441779.008823,
+     "volumeFee": 1744.1779008823,
+     "feeApr": 19.596286390030052,
+     "apr": 19.596286390030052,
+     "priceMin": 41.666666666666664,
+     "priceMax": 63.01192381465187,
+     "rewardApr": [
+      0
+     ]
+    },
+    "config": {
+     "id": "HZzqEWHEvSiqYt6PxxLs7zXETmqGuryqfmvggjAkqisp",
+     "index": 0,
+     "protocolFeeRate": 160000,
+     "tradeFeeRate": 100,
+     "tickSpacing": 10,
+     "fundFeeRate": 0,
+     "defaultRange": 0.1,
+     "defaultRangePoint": [
+      0.01,
+      0.05,
+      0.1,
+      0.2,
+      0.5
+     ]
+    },
+    "poolType": "concentrated"
+   }
+  ],
+  "pagination": {
+   "page": 1,
+   "limit": 100,
+   "total": 1734,
+   "totalPages": 18
+  }
+ },
+ "mint": {
+  "success": true,
+  "data": [
+   {
+    "type": "Concentrated",
+    "programId": "HpNfyc2Saw7RKkQd8nEL4khUcuPhQ7WwY1B2qjx8jxFq",
+    "id": "Ph2aw6fSKja9MT39L27gwJcZi3F8hZL4xMnuVh36h8a",
+    "mintA": {
+     "chainId": 101,
+     "address": "XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W",
+     "programId": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+     "logoURI": "https://xstocks-metadata.backed.fi/logos/tokens/SPYx.png",
+     "symbol": "SPYx",
+     "name": "SP500 xStock",
+     "decimals": 8
+    },
+    "mintB": {
+     "chainId": 101,
+     "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+     "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+     "logoURI": "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v/logo.png",
+     "symbol": "USDC",
+     "name": "USD Coin",
+     "decimals": 6
+    },
+    "price": 0.0013686953297438807,
+    "mintAmountA": 2.20686985,
+    "mintAmountB": 33.874337,
+    "feeRate": 0.0001,
+    "openTime": "1798798868970",
+    "tvl": 1646.2637432040556,
+    "vault": {
+     "A": "8gkg3zLZAvx49M5bPXoAup8v4iSppLCV4DckBhrVPCX5",
+     "B": "J1aAkLsEteJBu3uc1tXMg4aBz84zLkgxJpRifjXYb7YV"
+    },
+    "rewardDefaultPoolInfos": "Clmm",
+    "rewardDefaultInfos": [
+     {
+      "mint": {
+       "chainId": 101,
+       "address": "4qQeZ5LwSz6HuupUu8jCtgXyW1mYQcNbFAW1sWZp89HL",
+       "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+       "logoURI": "https://tokens.pancakeswap.finance/images/solana/4qQeZ5LwSz6HuupUu8jCtgXyW1mYQcNbFAW1sWZp89HL.png",
+       "symbol": "Cake",
+       "name": "PancakeSwap Token",
+       "decimals": 9,
+       "tags": [],
+       "extensions": {}
+      },
+      "perSecond": "11574",
+      "startTime": "1782392400",
+      "endTime": "1795759200"
+     }
+    ],
+    "day": {
+     "volume": 949.2620820000001,
+     "volumeQuote": 949.2620820000001,
+     "volumeFee": 0.09492620820000001,
+     "feeApr": 2.104648549543216,
+     "apr": 2.104648549543216,
+     "priceMin": 726.2466590301642,
+     "priceMax": 736.1902871171721,
+     "rewardApr": [
+      0
+     ]
+    },
+    "week": {
+     "volume": 7592.329539999997,
+     "volumeQuote": 7592.329539999997,
+     "volumeFee": 0.7592329539999997,
+     "feeApr": 2.4047529213953163,
+     "apr": 2.4047529213953163,
+     "priceMin": 726.2466590301642,
+     "priceMax": 772.2222222222222,
+     "rewardApr": [
+      0
+     ]
+    },
+    "config": {
+     "id": "HZzqEWHEvSiqYt6PxxLs7zXETmqGuryqfmvggjAkqisp",
+     "index": 0,
+     "protocolFeeRate": 160000,
+     "tradeFeeRate": 100,
+     "tickSpacing": 10,
+     "fundFeeRate": 0,
+     "defaultRange": 0.1,
+     "defaultRangePoint": [
+      0.01,
+      0.05,
+      0.1,
+      0.2,
+      0.5
+     ]
+    },
+    "poolType": "concentrated"
+   },
+   {
+    "type": "Concentrated",
+    "programId": "HpNfyc2Saw7RKkQd8nEL4khUcuPhQ7WwY1B2qjx8jxFq",
+    "id": "8W7Zf7JEzVaekYEXvrgZdQoFwJXkdpNmUUX8FvWqF2XH",
+    "mintA": {
+     "chainId": 101,
+     "address": "So11111111111111111111111111111111111111112",
+     "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+     "logoURI": "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png",
+     "symbol": "SOL",
+     "name": "Wrapped SOL",
+     "decimals": 9
+    },
+    "mintB": {
+     "chainId": 101,
+     "address": "XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W",
+     "programId": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+     "logoURI": "https://xstocks-metadata.backed.fi/logos/tokens/SPYx.png",
+     "symbol": "SPYx",
+     "name": "SP500 xStock",
+     "decimals": 8
+    },
+    "price": 11.974466347360242,
+    "mintAmountA": 9.309566266,
+    "mintAmountB": 0.00287283,
+    "feeRate": 0.0016,
+    "openTime": "1798757615740",
+    "tvl": 570.1227048041442,
+    "vault": {
+     "A": "6iE9nXbeawPnwtcCQLrQVDQzq9dRaLmp52xk4RV74b1K",
+     "B": "Cj3y7ixuKH5FR5xKBLbLDk9Mze33jrwWUvHbZL6qyaPn"
+    },
+    "rewardDefaultPoolInfos": "Clmm",
+    "rewardDefaultInfos": [
+     {
+      "mint": {
+       "chainId": 101,
+       "address": "4qQeZ5LwSz6HuupUu8jCtgXyW1mYQcNbFAW1sWZp89HL",
+       "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+       "logoURI": "https://tokens.pancakeswap.finance/images/solana/4qQeZ5LwSz6HuupUu8jCtgXyW1mYQcNbFAW1sWZp89HL.png",
+       "symbol": "Cake",
+       "name": "PancakeSwap Token",
+       "decimals": 9,
+       "tags": [],
+       "extensions": {}
+      },
+      "perSecond": "11574",
+      "startTime": "1753423200",
+      "endTime": "1771567200"
+     }
+    ],
+    "day": {
+     "volume": 0.03154829205713745,
+     "volumeQuote": 4.318e-05,
+     "volumeFee": 5.0477267291419925e-05,
+     "feeApr": 0.0032316205627519416,
+     "apr": 0.0032316205627519416,
+     "priceMin": 0.08097884717803056,
+     "priceMax": 0.08408590215764425,
+     "rewardApr": [
+      0
+     ]
+    },
+    "week": {
+     "volume": 0.1296782389351859,
+     "volumeQuote": 0.00017749,
+     "volumeFee": 0.00020748518229629745,
+     "feeApr": 0.001897638899235235,
+     "apr": 0.001897638899235235,
+     "priceMin": 0.07841861809771611,
+     "priceMax": 0.08408590215764425,
+     "rewardApr": [
+      0
+     ]
+    },
+    "config": {
+     "id": "5B9wMiyqe7maHxAKACrTiGYwTeSX3ZmpmxRgALUMTcdZ",
+     "index": 12,
+     "protocolFeeRate": 160000,
+     "tradeFeeRate": 1600,
+     "tickSpacing": 10,
+     "fundFeeRate": 0,
+     "defaultRange": 0.1,
+     "defaultRangePoint": [
+      0.01,
+      0.05,
+      0.1,
+      0.2,
+      0.5
+     ]
+    },
+    "poolType": "concentrated"
+   },
+   {
+    "type": "Concentrated",
+    "programId": "HpNfyc2Saw7RKkQd8nEL4khUcuPhQ7WwY1B2qjx8jxFq",
+    "id": "7QHiB19FZmwDwsYe2xj4pDXKH9qy66UDcXgax5bjhGS2",
+    "mintA": {
+     "chainId": 101,
+     "address": "XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W",
+     "programId": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+     "logoURI": "https://xstocks-metadata.backed.fi/logos/tokens/SPYx.png",
+     "symbol": "SPYx",
+     "name": "SP500 xStock",
+     "decimals": 8
+    },
+    "mintB": {
+     "chainId": 101,
+     "address": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+     "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+     "logoURI": "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB/logo.svg",
+     "symbol": "USDT",
+     "name": "USDT",
+     "decimals": 6
+    },
+    "price": 0.0013686953297438807,
+    "mintAmountA": 0.00074434,
+    "mintAmountB": 25.82895,
+    "feeRate": 0.001,
+    "openTime": "1797519485853",
+    "tvl": 26.372781767248952,
+    "vault": {
+     "A": "uvfZZsbpSJTovF1ZiNQa9cseM3y5crhKxw2Bvu9d6JD",
+     "B": "35EKFDfUF1hP1WU9kL95XbHqW8yGYHzXnWA3BVBUsTXR"
+    },
+    "rewardDefaultPoolInfos": "Clmm",
+    "rewardDefaultInfos": [],
+    "day": {
+     "volume": 0,
+     "volumeQuote": 0,
+     "volumeFee": 0,
+     "feeApr": 0,
+     "apr": 0,
+     "priceMin": 0,
+     "priceMax": 0,
+     "rewardApr": []
+    },
+    "week": {
+     "volume": 0,
+     "volumeQuote": 0,
+     "volumeFee": 0,
+     "feeApr": 0,
+     "apr": 0,
+     "priceMin": 0,
+     "priceMax": 0,
+     "rewardApr": []
+    },
+    "config": {
+     "id": "5szFcjKA7UU93nhgb3fE1o1cfcurwpFQEzywZyb2qAYF",
+     "index": 10,
+     "protocolFeeRate": 160000,
+     "tradeFeeRate": 1000,
+     "tickSpacing": 10,
+     "fundFeeRate": 0,
+     "defaultRange": 0.1,
+     "defaultRangePoint": [
+      0.01,
+      0.05,
+      0.1,
+      0.2,
+      0.5
+     ]
+    },
+    "poolType": "concentrated"
+   },
+   {
+    "type": "Concentrated",
+    "programId": "HpNfyc2Saw7RKkQd8nEL4khUcuPhQ7WwY1B2qjx8jxFq",
+    "id": "3HccPAmMCsGViP22GvUSmKBT8A5YgGkemsN6aETeEQTg",
+    "mintA": {
+     "chainId": 101,
+     "address": "XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W",
+     "programId": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+     "logoURI": "https://xstocks-metadata.backed.fi/logos/tokens/SPYx.png",
+     "symbol": "SPYx",
+     "name": "SP500 xStock",
+     "decimals": 8
+    },
+    "mintB": {
+     "chainId": 101,
+     "address": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+     "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+     "logoURI": "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB/logo.svg",
+     "symbol": "USDT",
+     "name": "USDT",
+     "decimals": 6
+    },
+    "price": 0.0013686953297438807,
+    "mintAmountA": 0.00031723,
+    "mintAmountB": 0.204443,
+    "feeRate": 0.0025,
+    "openTime": "1761146599000",
+    "tvl": 0.43621846756104016,
+    "vault": {
+     "A": "DqPDqcRQMnMjaC8g8y71U6i7NskWYcGk3VcstRzQJyjP",
+     "B": "56pPUHUu8nPxt41TRtnyNc9L7uFgicnSSfBL6Ngg8s19"
+    },
+    "rewardDefaultPoolInfos": "Clmm",
+    "rewardDefaultInfos": [],
+    "day": {
+     "volume": 0,
+     "volumeQuote": 0,
+     "volumeFee": 0,
+     "feeApr": 0,
+     "apr": 0,
+     "priceMin": 0,
+     "priceMax": 0,
+     "rewardApr": []
+    },
+    "week": {
+     "volume": 0,
+     "volumeQuote": 0,
+     "volumeFee": 0,
+     "feeApr": 0,
+     "apr": 0,
+     "priceMin": 0,
+     "priceMax": 0,
+     "rewardApr": []
+    },
+    "config": {
+     "id": "He4brjK7TRKiqJ8szpRmhuueDwC4837BFRRBmWfmjo14",
+     "index": 1,
+     "protocolFeeRate": 160000,
+     "tradeFeeRate": 2500,
+     "tickSpacing": 60,
+     "fundFeeRate": 0,
+     "defaultRange": 0.1,
+     "defaultRangePoint": [
+      0.01,
+      0.05,
+      0.1,
+      0.2,
+      0.5
+     ]
+    },
+    "poolType": "concentrated"
+   }
+  ],
+  "count": 4,
+  "pagination": {
+   "page": 1,
+   "limit": 100,
+   "total": 4,
+   "totalPages": 1
+  }
+ },
+ "one": {
+  "id": "92740e1a-83b1-4965-9851-edb2e6aa2970",
+  "success": true,
+  "data": [
+   {
+    "type": "Concentrated",
+    "programId": "HpNfyc2Saw7RKkQd8nEL4khUcuPhQ7WwY1B2qjx8jxFq",
+    "id": "Ph2aw6fSKja9MT39L27gwJcZi3F8hZL4xMnuVh36h8a",
+    "mintA": {
+     "chainId": 101,
+     "address": "XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W",
+     "programId": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+     "logoURI": "https://xstocks-metadata.backed.fi/logos/tokens/SPYx.png",
+     "symbol": "SPYx",
+     "name": "SP500 xStock",
+     "decimals": 8
+    },
+    "mintB": {
+     "chainId": 101,
+     "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+     "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+     "logoURI": "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v/logo.png",
+     "symbol": "USDC",
+     "name": "USD Coin",
+     "decimals": 6
+    },
+    "price": 0.0013686953297438807,
+    "mintAmountA": 2.20686985,
+    "mintAmountB": 33.874337,
+    "feeRate": 0.0001,
+    "openTime": "1798798868970",
+    "tvl": 1646.2637432040556,
+    "vault": {
+     "A": "8gkg3zLZAvx49M5bPXoAup8v4iSppLCV4DckBhrVPCX5",
+     "B": "J1aAkLsEteJBu3uc1tXMg4aBz84zLkgxJpRifjXYb7YV"
+    },
+    "rewardDefaultPoolInfos": "Clmm",
+    "rewardDefaultInfos": [
+     {
+      "mint": {
+       "chainId": 101,
+       "address": "4qQeZ5LwSz6HuupUu8jCtgXyW1mYQcNbFAW1sWZp89HL",
+       "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+       "logoURI": "https://tokens.pancakeswap.finance/images/solana/4qQeZ5LwSz6HuupUu8jCtgXyW1mYQcNbFAW1sWZp89HL.png",
+       "symbol": "Cake",
+       "name": "PancakeSwap Token",
+       "decimals": 9,
+       "tags": [],
+       "extensions": {}
+      },
+      "perSecond": "11574",
+      "startTime": "1782392400",
+      "endTime": "1795759200"
+     }
+    ],
+    "day": {
+     "volume": 949.2620820000001,
+     "volumeQuote": 949.2620820000001,
+     "volumeFee": 0.09492620820000001,
+     "feeApr": 2.104648549543216,
+     "apr": 2.104648549543216,
+     "priceMin": 726.2466590301642,
+     "priceMax": 736.1902871171721,
+     "rewardApr": [
+      0
+     ]
+    },
+    "week": {
+     "volume": 7592.329539999997,
+     "volumeQuote": 7592.329539999997,
+     "volumeFee": 0.7592329539999997,
+     "feeApr": 2.4047529213953163,
+     "apr": 2.4047529213953163,
+     "priceMin": 726.2466590301642,
+     "priceMax": 772.2222222222222,
+     "rewardApr": [
+      0
+     ]
+    },
+    "config": {
+     "id": "HZzqEWHEvSiqYt6PxxLs7zXETmqGuryqfmvggjAkqisp",
+     "index": 0,
+     "protocolFeeRate": 160000,
+     "tradeFeeRate": 100,
+     "tickSpacing": 10,
+     "fundFeeRate": 0,
+     "defaultRange": 0.1,
+     "defaultRangePoint": [
+      0.01,
+      0.05,
+      0.1,
+      0.2,
+      0.5
+     ]
+    },
+    "poolType": "concentrated"
+   }
+  ]
+ },
+ "none": {
+  "id": "92740e1a-83b1-4965-9851-edb2e6aa2970",
+  "success": true,
+  "data": []
+ },
+ "gecko": {
+  "data": [
+   {
+    "id": "solana_27x6aSxcAm6SoazoxmmTtFg6fWMQuNmdKJmHagq1DUZy",
+    "type": "pool",
+    "attributes": {
+     "address": "27x6aSxcAm6SoazoxmmTtFg6fWMQuNmdKJmHagq1DUZy",
+     "name": "SPYx / USDC",
+     "pool_fee_percentage": null,
+     "volume_usd": {
+      "m5": "623.0865366037",
+      "m15": "1350.0035970732",
+      "m30": "1620.3029544526",
+      "h1": "2601.9312164695",
+      "h6": "15999.3292074708",
+      "h24": "361089.478028889"
+     },
+     "reserve_in_usd": "208650.5619"
+    }
+   },
+   {
+    "id": "solana_23XoPQqGw9WMsLoqTu8HMzJLD6RnXsufbKyWPLJywsCT",
+    "type": "pool",
+    "attributes": {
+     "address": "23XoPQqGw9WMsLoqTu8HMzJLD6RnXsufbKyWPLJywsCT",
+     "name": "USDT / USDC",
+     "pool_fee_percentage": null,
+     "volume_usd": {
+      "m5": "10806.3879579098",
+      "m15": "60961.7081061399",
+      "m30": "100424.140848058",
+      "h1": "225619.524148989",
+      "h6": "987080.029429916",
+      "h24": "6063243.65903096"
+     },
+     "reserve_in_usd": "1075936.2384"
+    }
+   }
+  ]
+ }
+}

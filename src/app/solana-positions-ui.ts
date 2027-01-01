@@ -238,7 +238,8 @@ export function poolUrl(slot: Pick<SolanaSlot, 'dex' | 'pool'>): string {
     case 'orca':
       return `https://www.orca.so/pools/${slot.pool}`;
     case 'byreal':
-      return `https://www.byreal.io/en/liquidity/${slot.pool}`;
+      // (the address of its pages for single pools could not be seen: the site turns some countries away)
+      return 'https://www.byreal.io';
     case 'pancake':
       return `https://pancakeswap.finance/liquidity/pool/solana/${slot.pool}`;
     default:

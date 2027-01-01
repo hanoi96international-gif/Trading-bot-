@@ -5,18 +5,43 @@
   ""
  ],
  [
-  "Byreal ohne Blick auf die Chain",
-  "  return withHeld(pools, async",
-  "  if (read) return pools;\n  return withHeld(pools, async"
+  "PancakeSwap: tausend auf einmal",
+  "dex === 'pancake' ? PANCAKE_PAGE : 1000",
+  "1000"
  ],
  [
-  "Byreal: leere Liste gilt als Antwort",
-  "if (!out.size) throw new Error('Byreal nennt keine Pools');",
+  "PancakeSwap: nur die erste Seite",
+  " || page < Number(answer?.pagination?.totalPages)",
   ""
  ],
  [
+  "PancakeSwap: eine Seite zu viel",
+  "page < Number(answer?.pagination?.totalPages)",
+  "page <= Number(answer?.pagination?.totalPages)"
+ ],
+ [
+  "Byreal: leere Liste gilt als Antwort",
+  "  if (!offers.length) throw new Error('Byreal nennt keine Pools');",
+  ""
+ ],
+ [
+  "Byreal: leere Pools mit gezählt",
+  "    held!.some((amount) => amount > 0),",
+  "    true || held,"
+ ],
+ [
+  "Byreal: ohne Umsatz statt stumm",
+  "  if (!traded.size) throw new Error('GeckoTerminal kennt keinen Pool von Byreal');",
+  ""
+ ],
+ [
+  "Byreal: ganze Gebühr statt des Teils der Positionen",
+  " * SOLANA_LP_SHARE.byreal) / 1_000_000",
+  ") / 1_000_000"
+ ],
+ [
   "PancakeSwap fehlt in der Liste",
-  "pancake: (get) => raydiumPools(get, 'pancake')",
+  "pancake: ({ get }) => raydiumPools(get, 'pancake')",
   "pancake: async () => [{}] as never"
  ]
 ]

@@ -3,6 +3,7 @@
 // Raydium's source (raydium-io/raydium-clmm, programs/amm); those of the other two are the same by their IDLs on the chain
 // and Byreal's source (byreal-git/byreal-clmm), looked up on 1 January 2027. What differs is in `KINDS` and
 // `raydiumTickGrowth`. Raydium calls the tokens 0 and 1; the app's shapes call them A and B.
+import { SOLANA_LP_SHARE } from '../pools.ts';
 import { findProgramAddress, publicKeyBytes } from './base.ts';
 import type { ClmmDex, ClmmPool, ClmmPosition, TickGrowth } from './clmm.ts';
 import { MAX_TICK, MIN_TICK, tickArrayStart } from './clmm-math.ts';
@@ -84,8 +85,8 @@ export function parseRaydiumPool(dex: RaydiumDex, address: string, data: Uint8Ar
   const l = new Layout(data);
   if (!l.is(ACCOUNT.pool)) throw new Error('Kein Pool mit Range (CLMM).');
   // (Byreal: a fee of the pool's own counts instead of its config's, SPYx/USDC on 1 January 2027: 0.008 instead of 0.2 %)
-  const ownFee = dex === 'byreal' ? l.u32(393) : 0;
   const movingFee = dex === 'byreal' && (l.u8(1096) & (1 << 4)) !== 0;
+  const ownFee = dex === 'byreal' ? ((movingFee && meanFee(l)) || l.u32(393)) : 0;
   const rewards = [0, 1, 2]
     .map((index) => {
       const at = 397 + index * 169;
@@ -125,6 +126,22 @@ export function parseRaydiumPool(dex: RaydiumDex, address: string, data: Uint8Ar
     rewards,
   };
 }
+
+/**
+ * The fee a pool with a moving one took in the mean since it was made, in millionths: the pool counts what came in and what
+ * its liquidity got of it. What stays fixed of such a fee says next to nothing (USDC/USDT on 1 January 2027: 0.0001 of the
+ * 0.0033 % traders paid). Undefined where nobody has traded yet.
+ */
+function meanFee(l: Layout): number | undefined {
+  const price = (Number(l.u128(253)) / 2 ** 64) ** 2;
+  const both = (a: bigint, b: bigint) => Number(a) * price + Number(b);
+  const traded = both(l.u128(325), l.u128(357));
+  const fees = both(l.u64(1032), l.u64(1048));
+  return traded > 0 ? Math.round((fees / traded / SOLANA_LP_SHARE.byreal) * 1_000_000) : undefined;
+}
+
+/** Length of a pool's account: what tells it from the other accounts of the program. */
+export const RAYDIUM_POOL_BYTES = 1544;
 
 /** Actions the operator can switch off for a pool: the bit of each in the pool's `status` (set = off). */
 const POOL_STATUS_BITS = { open: 0, decrease: 1, collectFee: 2, collectReward: 3, swap: 4 } as const;

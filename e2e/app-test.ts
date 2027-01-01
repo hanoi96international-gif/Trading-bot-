@@ -1192,18 +1192,8 @@ const DIRECTORY_COUNTS = [
 ];
 /** A wallet other than the test's own was made in the app. */
 let walletMade = false;
-/** Byreal's pool of SPYx against USDC, in the form of its list (the account itself: test/fixtures/solana-byreal-pancake.json). */
+/** Byreal's pool of SPYx against USDC as it stands on the chain. */
 const byrealSpyx = (JSON.parse(readFileSync(join(ROOT, 'test', 'fixtures', 'solana-byreal-pancake.json'), 'utf8')) as Record<'spyxPool' | 'spyxConfig', { address: string; owner: string; lamports: string; data: string }>);
-const BYREAL_ROW = {
-  poolAddress: byrealSpyx.spyxPool.address,
-  mintA: { mintInfo: { address: 'XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W', symbol: 'SPYx', decimals: 8 } },
-  mintB: { mintInfo: { address: USDC_MINT, symbol: 'USDC', decimals: 6 } },
-  feeRate: { fixFeeRate: 80 },
-  tvl: '41000',
-  feeUsd24h: '12',
-  volumeUsd24h: '150000',
-  volumeUsd7d: '900000',
-};
 /** Orca, Raydium and Meteora name the pools of SPYx, and one of each by its address (before: only Orca's of GLDx). */
 let placesLive = false;
 /** DexScreener's pools on Solana (src/app/live-trading.ts). */
@@ -1512,7 +1502,7 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
     }
     return { status: 404, body: '{"error":"not found"}' };
   }
-  if (/^https:\/\/(api\.orca\.so|api-v3\.raydium\.io|dlmm\.datapi\.meteora\.ag|api\.byreal\.io|sol-explorer\.pancakeswap\.com)\//.test(url)) {
+  if (/^https:\/\/(api\.orca\.so|api-v3\.raydium\.io|dlmm\.datapi\.meteora\.ag|sol-explorer\.pancakeswap\.com)\//.test(url)) {
     // the DEXes of Solana name their pools themselves. Real answers: Orca's two largest of GLDx (17.12.2026; Raydium and
     // Meteora have none), and from placesLive on the largest of SPYx at all three (31.12.2026)
     const { host, searchParams } = new URL(url);
@@ -1531,9 +1521,12 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
       const list = both.includes(GLDX_SOL) ? gldx : spyx.filter(({ tokenA, tokenB }) => both.every((mint) => mint === tokenA.address || mint === tokenB.address));
       return found({ data: list, meta: { cursor: { previous: null, next: null } } });
     }
-    // (Byreal names all its pools at once: SPYx/USDC; PancakeSwap answers like Raydium and has none of these tokens)
-    if (host === 'api.byreal.io') return pathname.endsWith('/list') ? found({ result: { success: true, data: { total: 1, pages: 1, records: [BYREAL_ROW] } } }) : found({ result: { success: true, data: searchParams.get('poolAddress') === BYREAL_ROW.poolAddress ? BYREAL_ROW : null } });
-    if (host === 'sol-explorer.pancakeswap.com') return found({ id: 'test', success: true, data: last === 'ids' ? [null] : { count: 0, data: [], hasNextPage: false } });
+    // (PancakeSwap's as they came: its pools of SPYx. Byreal's are read from the chain)
+    if (host === 'sol-explorer.pancakeswap.com') {
+      const answers = JSON.parse(fixture('solana-pancake-antworten.json')) as Record<'mint' | 'one' | 'none', { data: { id: string }[] }>;
+      const spyx = searchParams.get('token0') === 'XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W' || searchParams.get('token1') === 'XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W';
+      return found(last === 'ids' ? (placesLive && searchParams.get('ids') === answers.one.data[0]!.id ? answers.one : answers.none) : placesLive && spyx ? answers.mint : { success: true, data: [], count: 0, pagination: { page: 1, limit: 100, total: 0, totalPages: 0 } });
+    }
     if (host === 'api-v3.raydium.io') {
       const list = (placesLive ? place.of.raydium.data.data : []) as { id: string; mintA: { address: string }; mintB: { address: string } }[];
       if (last === 'ids') return found({ id: 'test', success: true, data: [list.find(({ id }) => id === searchParams.get('ids')) ?? null] });
@@ -1606,6 +1599,10 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
       apyReward: 10 + 10 * Math.sin(n / 9),
     }));
     return { status: 200, body: JSON.stringify({ status: 'success', data }) };
+  }
+  // (what was traded in Byreal's pools)
+  if (placesLive && url.startsWith('https://api.geckoterminal.com/api/v2/networks/solana/pools/multi/') && url.includes(byrealSpyx.spyxPool.address)) {
+    return { status: 200, body: JSON.stringify((JSON.parse(fixture('solana-pancake-antworten.json')) as { gecko: object }).gecko) };
   }
   if (url.startsWith('https://api.geckoterminal.com/api/v2/networks/solana/pools/') && url.includes('/ohlcv/hour')) {
     // hourly candles of a Solana pool: the price goes 0.2 % up and down each hour (some 19 % a year), 20,000 $ an hour

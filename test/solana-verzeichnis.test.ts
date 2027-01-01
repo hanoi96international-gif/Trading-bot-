@@ -238,23 +238,14 @@ test('Solana: DexScreener\'s pairs, without what is none', () => {
   assert.deepEqual([{ priceUsd: undefined }, { liquidity: { usd: 2.3e9, base: 3, quote: 2_900 } }].flatMap((more) => screenedPairs([{ ...pair, ...more }])), [], 'ohne Preis, mehr Geld als es gibt');
 });
 
+/** GeckoTerminal's answer for Byreal's pool. */
+const traded = (usd: number) => ({ data: [{ attributes: { address: TINY.byreal, volume_usd: { h24: String(usd), h6: '0' } } }] as (object | null)[] });
+
 /** The services of a run, with what each of them was asked. */
-// PancakeSwap answers in the form of Raydium's list, Byreal in one of its own, without what lies in a pool: that is read
-// on the chain. SOL/USDC of both, as they stood there.
+// Byreal's pools are read from the chain: SOL/USDC as it stood there. PancakeSwap writes a pool as Raydium does.
 const real = JSON.parse(readFileSync(new URL('./fixtures/solana-byreal-pancake.json', import.meta.url), 'utf8')) as Record<'byrealPool' | 'pancakePool', { address: string; data: string }>;
 const TINY = { byreal: real.byrealPool.address, pancake: real.pancakePool.address };
 const pancakeRow = (id: string, tvl: number, more: object = {}) => raydiumRow(id, tvl, { programId: clmmProgram('pancake'), mintAmountA: 1, mintAmountB: 100, ...more });
-const byrealRow = (poolAddress: string, tvl: number, more: object = {}) => ({
-  poolAddress,
-  mintA: { mintInfo: { address: SOL, symbol: 'WSOL', decimals: 9, programId: TOKEN_PROGRAM } },
-  mintB: { mintInfo: { address: USDC, symbol: 'USDC', decimals: 6, programId: TOKEN_PROGRAM } },
-  feeRate: { fixFeeRate: 400 },
-  tvl,
-  feeUsd24h: '5',
-  volumeUsd24h: '12500',
-  volumeUsd7d: '70000',
-  ...more,
-});
 /** The node for Byreal's pool: the pool itself as it is, its vaults with so many SOL and USDC. */
 const vaultsWith = (sol: number, usdc: number) => {
   const pool = parseClmmPool('byreal', TINY.byreal, decodeBase64(real.byrealPool.data));
@@ -274,7 +265,7 @@ const vaultsWith = (sol: number, usdc: number) => {
   return Object.assign(async (addresses: readonly string[]) => addresses.map((address) => there[address] ?? null), { there, pool });
 };
 
-function world(more: { verified?: object[]; found?: object[]; orca?: object[]; raydium?: object[]; meteora?: object[]; byreal?: object[]; pancake?: object[]; pairs?: Record<string, object[]> } = {}) {
+function world(more: { verified?: object[]; found?: object[]; orca?: object[]; raydium?: object[]; meteora?: object[]; byreal?: [sol: number, usdc: number] | 'silent'; pancake?: object[]; pairs?: Record<string, object[]> } = {}) {
   const calls: string[] = [];
   const jup = (id: string, symbol: string, usdPrice: number, rest: object = {}) => ({ id, symbol, usdPrice, tokenProgram: TOKEN_PROGRAM, isVerified: true, ...rest });
   const verified = more.verified ?? [jup(SOL, 'SOL', 100), jup(USDC, 'USDC', 1), jup(SPYX, 'SPYx', 700, { tokenProgram: 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb' })];
@@ -282,8 +273,7 @@ function world(more: { verified?: object[]; found?: object[]; orca?: object[]; r
     calls.push(url);
     if (url.includes('orca.so')) return { data: more.orca ?? [orcaRow(POOL, 3_000)] };
     if (url.includes('raydium.io')) return { data: { data: more.raydium ?? [], hasNextPage: false } };
-    if (url.includes('pancakeswap.com')) return { data: { data: more.pancake ?? [pancakeRow(TINY.pancake, 200)], hasNextPage: false } };
-    if (url.includes('byreal.io')) return { result: { data: { pages: 1, records: more.byreal ?? [byrealRow(TINY.byreal, 200)] } } };
+    if (url.includes('pancakeswap.com')) return { success: true, data: more.pancake ?? [pancakeRow(TINY.pancake, 200)], pagination: { page: 1, limit: 100, total: 1, totalPages: 1 } };
     // (one of next to nothing, where a test is not about them)
     if (url.includes('meteora.ag')) return { pages: 1, data: more.meteora ?? [meteoraRow('BVmtS5jS6S6rPT1zqGBNeSh9Y1pd1Ce7FGi9kWpE1LZk', 200, { token_x_amount: 1, token_y_amount: 100 })] };
     throw new Error(url);
@@ -307,7 +297,9 @@ function world(more: { verified?: object[]; found?: object[]; orca?: object[]; r
         kept,
         now: NOW,
         say: () => undefined,
-        read: vaultsWith(1, 100),
+        gecko: async (url) => (calls.push(url), traded(12_500)),
+        program: async () => (more.byreal === 'silent' ? [] : [{ address: TINY.byreal, data: decodeBase64(real.byrealPool.data) }]),
+        read: Array.isArray(more.byreal) ? vaultsWith(...more.byreal) : vaultsWith(1, 100),
       }),
   };
 }
@@ -373,31 +365,51 @@ test('Solana: a DEX that is silent does not take the others with it; where nothi
   const withoutRaydium = await world({ ...here, raydium: [] }).ask(kept());
   assert.deepEqual([withoutRaydium.pools.map(({ address }) => address), withoutRaydium.others, withoutRaydium.silent], [[POOL], [], ['raydium']]);
   assert.deepEqual((await world({ ...here, orca: [] }).ask(kept())).silent, ['orca']);
-  await assert.rejects(world({ orca: [], raydium: [], meteora: [], byreal: [], pancake: [] }).ask({}), /keine der Börsen antwortet/);
+  await assert.rejects(world({ orca: [], raydium: [], meteora: [], pancake: [], byreal: 'silent' }).ask({}), /keine der Börsen antwortet/);
   await assert.rejects(world({ verified: [] }).ask({}), /Jupiter/);
   const { ask } = world();
-  const failing = solanaDirectory({ get: async (url) => (url.includes('raydium.io') ? { data: { data: [raydiumRow(OTHER, 400)] } } : { data: [url.includes('meteora.ag') ? meteoraRow(NOBODY, 200) : orcaRow(POOL, 3_000)] }), screener: async () => { throw new Error('HTTP 429'); }, jupiter: async () => [{ id: SOL, isVerified: true }], mints: [SPYX], listed: new Set(), kept: {}, now: NOW, say: () => undefined });
+  const failing = solanaDirectory({ get: async (url) => (url.includes('raydium.io') ? { data: { data: [raydiumRow(OTHER, 400)] } } : { data: [url.includes('meteora.ag') ? meteoraRow(NOBODY, 200) : orcaRow(POOL, 3_000)] }), screener: async () => { throw new Error('HTTP 429'); }, jupiter: async () => [{ id: SOL, isVerified: true }], gecko: async () => traded(0), program: async () => [], mints: [SPYX], listed: new Set(), kept: {}, now: NOW, say: () => undefined });
   await assert.rejects(failing, /DexScreener antwortet kaum/);
   assert.equal((await ask({ [SPYX]: { at: NOW } })).pools.length, 1);
 });
 
-test("Solana: Byreal's list does not say what lies in a pool: the chain does, with its price", async () => {
-  const get = (rows: object[], pages = 1) => async (url: string) => ({ result: { data: { pages, records: url.includes('page=1') ? rows : [] } } });
+test("Solana: Byreal's pools come from the chain, what was traded in them from GeckoTerminal", async () => {
   const read = vaultsWith(20, 1_500);
-  const [pool, ...others] = await byrealPools(get([byrealRow(TINY.byreal, 9_999), byrealRow(POOL, 5_000)]), read);
-  assert.equal(others.length, 0, 'ein Konto, das es nicht gibt, ist kein Pool');
-  assert.deepEqual([pool!.dex, pool!.held, pool!.feeRate, pool!.volumeUsd1d, pool!.feesUsd1d], ['byreal', [20, 1_500], 400, 12_500, 4]);
+  const account = { address: TINY.byreal, data: decodeBase64(real.byrealPool.data) };
+  const urls: string[] = [];
+  const ask = (more: object = {}) => byrealPools({ gecko: async (url) => (urls.push(url), traded(12_500)), read, program: async () => [account, { address: POOL, data: new Uint8Array(1544) }], ...more });
+  const [pool, ...others] = await ask();
+  assert.equal(others.length, 0, 'ein Konto, das kein Pool ist');
+  assert.deepEqual([pool!.dex, pool!.held, pool!.feeRate, pool!.volumeUsd1d], ['byreal', [20, 1_500], 261, 12_500]);
+  assert.ok(Math.abs(pool!.feesUsd1d! - 12_500 * 0.000261 * 0.8) < 1e-9);
   assert.ok(pool!.rate! > 50 && pool!.rate! < 500, `SOL kostet ${pool!.rate} USDC`);
-  // another program's account, or vaults nobody can read, say nothing
-  const foreign = { ...read.there, [TINY.byreal]: { ...read.there[TINY.byreal]!, owner: RAYDIUM_CLMM_PROGRAM } };
+  assert.deepEqual(urls, [`https://api.geckoterminal.com/api/v2/networks/solana/pools/multi/${TINY.byreal}`]);
+  // nobody traded in it, as far as GeckoTerminal knows
+  assert.equal((await ask({ gecko: async () => ({ data: [...traded(0).data, null] }) }))[0]!.volumeUsd1d, 0);
+  // vaults nobody can read, or empty ones: no pool; and none at all is no answer, nor is one without what was traded
   const robbed = { ...read.there, [read.pool.vaultB]: { ...read.there[read.pool.vaultB]!, owner: SOL } };
-  for (const there of [foreign, robbed] as (typeof read.there)[]) assert.deepEqual(await byrealPools(get([byrealRow(TINY.byreal, 9_999)]), async (addresses) => addresses.map((address) => there[address] ?? null)), []);
-  await assert.rejects(byrealPools(get([]), read), /Byreal nennt keine Pools/);
+  await assert.rejects(ask({ read: async (addresses: readonly string[]) => addresses.map((address) => robbed[address] ?? null) }), /Byreal nennt keine Pools/);
+  await assert.rejects(ask({ read: vaultsWith(0, 0) }), /Byreal nennt keine Pools/);
+  await assert.rejects(ask({ program: async () => [] }), /Byreal nennt keine Pools/);
+  await assert.rejects(ask({ gecko: async () => ({ errors: [{ status: '429' }] }) }), /GeckoTerminal/);
+});
+
+test("Solana: PancakeSwap's list comes a hundred at a time, and its pages end where little lies", async () => {
+  const answer = JSON.parse(readFileSync(new URL('./fixtures/solana-pancake-antworten.json', import.meta.url), 'utf8')).list;
+  const urls: string[] = [];
+  const poor = { ...answer, data: [{ ...answer.data[2], id: OTHER, tvl: 50 }] };
+  const pools = await raydiumPools(async (url) => (urls.push(url), urls.length === 1 ? answer : poor), 'pancake');
+  assert.equal(pools.length, 4);
+  // (it answers "Internal Server Error" to more than a hundred)
+  assert.deepEqual(urls.map((url) => [new URL(url).searchParams.get('pageSize'), new URL(url).searchParams.get('page')]), [['100', '1'], ['100', '2']]);
+  urls.length = 0;
+  await raydiumPools(async (url) => (urls.push(url), { ...answer, pagination: { ...answer.pagination, totalPages: 1 } }), 'pancake');
+  assert.equal(urls.length, 1);
 });
 
 test('Solana: Byreal and PancakeSwap stand in the directory; a pool of theirs is never called one without a range', async () => {
   const pair = { pairAddress: NOBODY, dexId: 'pancakeswap', baseToken: { address: SPYX, symbol: 'SPYx' }, quoteToken: { address: USDC, symbol: 'USDC' }, priceUsd: '690', liquidity: { usd: 8_000, base: 3, quote: 2_900 }, volume: { h24: 900 } };
-  const { ask } = world({ byreal: [byrealRow(TINY.byreal, 9_999)], pancake: [pancakeRow(TINY.pancake, 4_000, { mintAmountA: 20, mintAmountB: 2_000 })], pairs: { [SPYX]: [pair] } });
+  const { ask } = world({ pancake: [pancakeRow(TINY.pancake, 4_000, { mintAmountA: 20, mintAmountB: 2_000 })], pairs: { [SPYX]: [pair] } });
   const { pools, others, silent } = await ask({ [SPYX]: { at: NOW } });
   assert.deepEqual(pools.map(({ address, dex, tvlUsd }) => [address, dex, tvlUsd]), [[POOL, 'orca', 3_000], [TINY.pancake, 'pancake', 4_000]], 'bei Byreal liegen wirklich nur 200 $');
   assert.deepEqual([others, silent], [[], []]);

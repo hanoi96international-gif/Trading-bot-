@@ -322,7 +322,7 @@ const listed = await sources.then((said) =>
 const listedMints = new Set([...listed].flatMap((key) => (key.startsWith(`${RWA_SOLANA}:`) ? [key.slice(RWA_SOLANA.length + 1)] : [])));
 // (beside all that follows; where a DEX there is silent its pools stay those of the last run for a day)
 const mints = [...new Set([...RWA_TOKENS.flatMap((token) => token.solana?.address ?? []), ...solanaStocks().map(([mint]) => mint), ...learnedTokens().flatMap((token) => (token.chainId === RWA_SOLANA ? [token.address] : [])), ...Object.values(CURRENCY_TOKENS).flatMap((chains) => chains[RWA_SOLANA] ?? [])])];
-const solanaRead = solanaDirectory({ get: (url) => dexes.json(url), screener: (url) => screener.json(url), jupiter: (url) => jupiter.json(url), mints, listed: listedMints, kept: state.accounts!, now: started, say }).catch(
+const solanaRead = solanaDirectory({ get: (url) => dexes.json(url), screener: (url) => screener.json(url), jupiter: (url) => jupiter.json(url), gecko: (url) => gecko.json(url), mints, listed: listedMints, kept: state.accounts!, now: started, say }).catch(
   (error: Error) => void say(`Solana: ${error.message.slice(0, 200)}`),
 );
 for (const entry of found.values()) if (entry.tokens) entry.fund ||= isFund(entry.chainId, entry.tokens);

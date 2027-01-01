@@ -1,0 +1,17 @@
+[
+ [
+  "Alle Konten eines Programms: leere Antwort gilt",
+  "r.length > 0 && r.every((entry) => typeof entry?.pubkey",
+  "r.every((entry) => typeof entry?.pubkey"
+ ],
+ [
+  "Alle Konten eines Programms: der Knoten bleibt gewechselt",
+  "      return found.map(({ pubkey, account }) => ({ address: pubkey, data: rawAccount(account)!.data }));\n    } finally {\n      this.next = next;",
+  "      return found.map(({ pubkey, account }) => ({ address: pubkey, data: rawAccount(account)!.data }));\n    } finally {\n      void next;"
+ ],
+ [
+  "Alle Konten eines Programms: ohne die Länge",
+  "filters: [{ dataSize: bytes }]",
+  "filters: []"
+ ]
+]

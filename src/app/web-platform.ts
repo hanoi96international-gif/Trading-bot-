@@ -67,7 +67,6 @@ export const API_HOSTS = new Set([
   'transaction-v1.raydium.io',
   'api-v3.raydium.io',
   'api.orca.so',
-  'api.byreal.io',
   'sol-explorer.pancakeswap.com',
   'dlmm.datapi.meteora.ag',
   'api.hyperliquid.xyz',
