@@ -477,11 +477,12 @@ test('a doubtful token is asked for alone where its money puts it: the top of th
   try {
     // XAUt on 1 January 2027: the third card of the tab had its price after 14 seconds, when the last call was through
     const onEthereum = stockCalls().filter(({ service, chainId }) => service === 'dexscreener' && chainId === '1');
-    const [top, last] = [onEthereum[0]!.addresses[0]!, onEthereum.at(-1)!.addresses[0]!];
+    const top = onEthereum[0]!.addresses[0]!;
     const { platform, calls } = phone((url) => {
       if (!url.includes('dexscreener')) return undefined;
-      const named = [top, last].filter((address) => url.includes(address));
-      return { status: 200, body: JSON.stringify(named.map((address) => pairOf(address, 'XAUt', 'Tether Gold', url.includes('/token-pairs/') ? 90_000_000 : 1_500))) };
+      // (each answer names its first token alone, with little money: all others with money are doubtful too)
+      const [first] = url.split('/').at(-1)!.split(',');
+      return { status: 200, body: JSON.stringify([pairOf(first!, 'XAUt', 'Tether Gold', url.includes('/token-pairs/') ? 90_000_000 : 1_500)]) };
     });
     await new StockMarket(platform, () => undefined, 0).refresh();
     const asked = calls.filter((url) => url.includes('dexscreener'));

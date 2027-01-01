@@ -164,6 +164,13 @@ async function swap(key: FablesRange['key'], tokenIn: string, amountIn: bigint) 
   await mined(whale.sendTransaction({ to: contracts.swapRouter, data }));
 }
 
+/** Buys `token` for `usdg` and sells just that again: the pool earns two fees and its price is where it was. */
+async function thereAndBack(key: FablesRange['key'], token: string, usdg: bigint) {
+  const before = (await erc20(token).balanceOf(whale.address)) as bigint;
+  await swap(key, USDG, usdg);
+  await swap(key, token, ((await erc20(token).balanceOf(whale.address)) as bigint) - before);
+}
+
 // the app's wallet part, with an engine that only signs; every request goes to the fork, never to the real chain
 const settings = defaultSettings();
 settings.chains[CHAIN_ID] = { rpcUrl: RPC };
@@ -327,9 +334,9 @@ async function checkRebalanced(
 }
 const balances = async (tokens: string[]) => Promise.all(tokens.map(async (token) => (await erc20(token).balanceOf(bot.address)) as bigint));
 const results: string[] = [];
-/** FABLES_TEIL=cbbtc | gld | stream | eth: only that part (each on its own fork, E2E_PORT: they can run side by side). */
+/** FABLES_TEIL=cbbtc | gld | stream | eth | pons: only that part (each on its own fork, E2E_PORT: they can run side by side). */
 const part = process.env.FABLES_TEIL;
-const runs = (name: 'cbbtc' | 'gld' | 'stream' | 'eth') => !part || part === name;
+const runs = (name: 'cbbtc' | 'gld' | 'stream' | 'eth' | 'pons') => !part || part === name;
 /** The first range of USDG/GLD: the start command keeps its POSITION_ID (its state names the current one). */
 let gldFirstId: string | undefined;
 
@@ -368,8 +375,7 @@ if (runs('gld')) {
   const gldDecimals = Number(await erc20(GLD).decimals());
   await give(GLD, whale.address, parseUnits('400', gldDecimals));
   for (let i = 0; i < 10; i++) {
-    await swap(range.key, USDG, parseUnits('5000', 6));
-    await swap(range.key, GLD, parseUnits('15', gldDecimals));
+    await thereAndBack(range.key, GLD, parseUnits('5000', 6));
   }
   const sharesBefore = (await ledger.holding(range, bot.address)).shares;
   const compound = startBot('gld', range.id.toString(), 'nein', { AUTO_COMPOUND_STUNDEN: '0.001', STAKEN: 'nein' });
@@ -508,8 +514,7 @@ if (runs('eth')) {
   const tokens = [info.token0.address, info.token1.address];
   // enough fees that a compound is worth twice its gas (the bot waits below that); the pool's dynamic fee varies
   for (let i = 0; i < 10; i++) {
-    await swap(range.key, USDG, parseUnits('12000', 6));
-    await swap(range.key, v4.weth, parseEther('3.6'));
+    await thereAndBack(range.key, v4.weth, parseUnits('12000', 6));
   }
   const fees = await ledger.holding(range, bot.address);
   const sharesBefore = fees.shares;
@@ -611,13 +616,13 @@ if (runs('eth')) {
   results.push('ETH/USDG: Verringern um 50 % (WETH und USDG ins Wallet) und Erhöhen mit 100 USDG (wieder gestakt) über die Aufträge der App; ETH nur ums Gas geändert');
 }
 // ETH/PONS (a hook of the current build): created from ETH, rebalanced
-if (runs('eth')) {
+if (runs('pons')) {
   const start = await mark();
   const info = await trader.poolInfo({ chainId: CHAIN_ID, dex: DEX, tokens: [v4.weth, PONS], address: ETH_PONS_POOL });
-  // (little: since December 2026 there is not enough in the pool for 0.05 ETH, which the app refuses)
+  // (little: on 1 January 2027 there was not enough in the pool for 0.015 ETH in so narrow a range, which the app refuses)
   assert.ok(info.v4Key && isNativeCurrency(info.v4Key.currency0), 'ETH/PONS mit nativem ETH');
   assert.ok(FABLES_CURRENT_HOOKS.map((hook) => getAddress(hook)).includes(getAddress(info.v4Key.hooks)), 'Hook des aktuellen Builds');
-  const plan = await trader.planCreate({ info, amount0: '0.015', amount1: '', rangePercent: RANGE_PERCENT, stake: info.gauge !== undefined });
+  const plan = await trader.planCreate({ info, amount0: '0.004', amount1: '', rangePercent: RANGE_PERCENT, stake: info.gauge !== undefined });
   console.log(`\n=== Anlegen ETH/PONS (Hook ${info.v4Key.hooks}) ===\n${plan.lines.join('\n')}`);
   const wethBefore = (await erc20(v4.weth).balanceOf(bot.address)) as bigint;
   const result = await trader.create(plan, log);
@@ -629,7 +634,8 @@ if (runs('eth')) {
   assert.equal(start.eth - (await provider.getBalance(bot.address)), plan.wrap + paid, `ETH: ${formatUnits(plan.wrap, 18)} umgewandelt plus Gas`);
   console.log(`  WETH vorher ${formatUnits(wethBefore, 18)}, nachher ${formatUnits((await erc20(v4.weth).balanceOf(bot.address)) as bigint, 18)}`);
   const tokens = [info.token0.address, info.token1.address];
-  const moved = await pushOut(range, v4.weth, parseEther('0.2'));
+  // (small steps: the pool is thin, and more than 2 % beside the market the bot rightly waits)
+  const moved = await pushOut(range, v4.weth, parseEther('0.02'));
   const before = await balances(tokens);
   const rebalanceStart = await mark();
   const run = startBot('pons', range.id.toString(), 'nein', { STAKEN: info.gauge ? 'ja' : 'nein' });
@@ -638,7 +644,7 @@ if (runs('eth')) {
   const next = await checkRebalanced(range, state, before, tokens, !!info.gauge);
   await onlyGas(rebalanceStart, 'Rebalance ETH/PONS');
   results.push(
-    `ETH/PONS (natives ETH, aktueller Hook ${range.hook.slice(0, 8)}…): aus 0,015 ETH angelegt${info.gauge ? ' und gestakt' : ''}, Preis auf Tick ` +
+    `ETH/PONS (natives ETH, aktueller Hook ${range.hook.slice(0, 8)}…): aus 0,004 ETH angelegt${info.gauge ? ' und gestakt' : ''}, Preis auf Tick ` +
       `${moved}, Rebalance in Range ${next.tickLower}..${next.tickUpper}; ETH nur ums Gas geändert`,
   );
 }
