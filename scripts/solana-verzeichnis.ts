@@ -172,26 +172,63 @@ export async function raydiumPools(get: Get, dex: 'raydium' | 'pancake' = 'raydi
   return [...out.values()];
 }
 
+/** A DEX of which only a part was read: its other pools stay as they were (stayingOf). */
+export class PartlySilent extends Error {
+  constructor(
+    message: string,
+    readonly pools: SolanaPoolOffer[],
+  ) {
+    super(message);
+  }
+}
+
+/** So often GeckoTerminal is asked for what it did not answer, a minute apart: it counts the questions of a minute, and the finder's sources ask it at the same time. */
+const GECKO_ROUNDS = 8;
+
 /**
  * All of Byreal's pools with something in them, from the chain. What was traded in them says GeckoTerminal (DexScreener does
- * not know Byreal); where it does not answer nothing is said of any: pools without trade would be a mistake.
+ * not know Byreal); of those it does not answer for nothing is said: pools without trade would be a mistake. (On 1 January
+ * 2027 one refused question of five left the whole DEX out of the directory.)
  */
-export async function byrealPools({ gecko, read = accounts, program = programAccounts }: Pick<SolanaAsk, 'gecko' | 'read' | 'program'>): Promise<SolanaPoolOffer[]> {
+export async function byrealPools({
+  gecko,
+  read = accounts,
+  program = programAccounts,
+  wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+}: Pick<SolanaAsk, 'gecko' | 'read' | 'program' | 'wait'>): Promise<SolanaPoolOffer[]> {
   const pools = byrealPoolsIn(await program(raydiumProgram('byreal'), RAYDIUM_POOL_BYTES));
   const offers = (await chainOffers(pools, async (addresses) => (await read(addresses)).map((account) => (account ? { owner: account.owner, data: decodeBase64(account.data[0]) } : undefined)))).filter(({ held }) =>
     held!.some((amount) => amount > 0),
   );
   if (!offers.length) throw new Error('Byreal nennt keine Pools');
   const traded = new Map<string, LiveTrading>();
-  for (let at = 0; at < offers.length; at += GECKO_POOLS) {
-    const answer = await gecko(GECKO_TRADING.url(LIVE_SOLANA, offers.slice(at, at + GECKO_POOLS).map(({ address }) => address).join(',')));
-    for (const [address, live] of GECKO_TRADING.parse(answer)) traded.set(address, live);
+  let open = Array.from({ length: Math.ceil(offers.length / GECKO_POOLS) }, (_, part) => offers.slice(part * GECKO_POOLS, (part + 1) * GECKO_POOLS));
+  const said: SolanaPoolOffer[] = [];
+  let trouble = '';
+  for (let round = 0; open.length && round < GECKO_ROUNDS; round++) {
+    if (round) await wait(60_000);
+    const silent: SolanaPoolOffer[][] = [];
+    for (const part of open) {
+      try {
+        const answer = await gecko(GECKO_TRADING.url(LIVE_SOLANA, part.map(({ address }) => address).join(',')));
+        // (an answer that is none: an excuse in place of the list)
+        if (!Array.isArray((answer as { data?: unknown } | undefined)?.data)) throw new Error('unerwartete Antwort');
+        for (const [address, live] of GECKO_TRADING.parse(answer)) traded.set(address, live);
+        said.push(...part);
+      } catch (error) {
+        trouble = (error as Error).message;
+        silent.push(part);
+      }
+    }
+    open = silent;
   }
-  if (!traded.size) throw new Error('GeckoTerminal kennt keinen Pool von Byreal');
-  return offers.map((offer) => {
+  if (!traded.size) throw new Error(`GeckoTerminal kennt keinen Pool von Byreal${trouble ? `: ${trouble}` : ''}`);
+  const told = said.map((offer) => {
     const volumeUsd1d = traded.get(offer.address.toLowerCase())?.volumeUsd1d ?? 0;
     return { ...offer, volumeUsd1d, feesUsd1d: (volumeUsd1d * offer.feeRate * SOLANA_LP_SHARE.byreal) / 1_000_000 };
   });
+  if (open.length) throw new PartlySilent(`${open.flat().length} von ${offers.length} Pools ohne Umsatz von GeckoTerminal: ${trouble}`, told);
+  return told;
 }
 
 /** All of Meteora's DLMM pools with some money in them. */
@@ -280,15 +317,20 @@ export interface SolanaReading {
   others: OtherPool[];
   /** Every pool that stays out, with the reason. */
   out: { address: string; reason: Refusal | Omission; tvlUsd: number }[];
-  /** The DEXes whose list did not come: what stays of theirs says stayingOf. */
+  /** The DEXes whose list did not come, or not all of it: what stays of theirs says stayingOf. */
   silent: SolanaDex[];
+  /** Every pool that was read, whatever became of it. */
+  seen: ReadonlySet<string>;
 }
 
 /** When the list of each DEX came last (ms). */
 export type SolanaReadAt = Partial<Record<SolanaDex, number>>;
 
-/** What of the last directory stays: the pools of the DEXes that are silent this time, for a day (all of them: nothing was read at all). */
-export function stayingOf(last: PoolDirectory | undefined, silent: readonly SolanaDex[], readAt: SolanaReadAt, now: number): { pools: SolanaDirectoryPool[]; others: OtherPool[] } {
+/**
+ * What of the last directory stays: the pools of the DEXes that are silent this time, for a day (all of them: nothing was
+ * read at all), less those `seen` this time all the same.
+ */
+export function stayingOf(last: PoolDirectory | undefined, silent: readonly SolanaDex[], readAt: SolanaReadAt, now: number, seen: ReadonlySet<string> = new Set()): { pools: SolanaDirectoryPool[]; others: OtherPool[] } {
   const young = silent.filter((dex) => now - (readAt[dex] ?? 0) < DIRECTORY_OLD_MS);
   // ("Raydium CPMM" is a pool of Raydium the app cannot manage, "Pumpswap" one of a DEX it does not read)
   const stays = (venue: string): boolean => {
@@ -296,8 +338,8 @@ export function stayingOf(last: PoolDirectory | undefined, silent: readonly Sola
     return dex ? young.includes(dex) : silent.length === SOLANA_DEXES.length && young.length > 0;
   };
   return {
-    pools: (last?.onSolana ?? []).filter(({ dex }) => young.includes(dex)),
-    others: (last?.others ?? []).filter(({ chainId, venue }) => chainId === RWA_SOLANA && stays(venue)),
+    pools: (last?.onSolana ?? []).filter(({ dex, address }) => young.includes(dex) && !seen.has(address)),
+    others: (last?.others ?? []).filter(({ chainId, venue, address }) => chainId === RWA_SOLANA && stays(venue) && !seen.has(address)),
   };
 }
 
@@ -319,6 +361,8 @@ export interface SolanaAsk {
   /** Read Byreal's pools and what lies in them (the tests play them). */
   program?: typeof programAccounts;
   read?: typeof accounts;
+  /** Waits so many ms (the tests do not). */
+  wait?: (ms: number) => Promise<void>;
 }
 
 /** The list of each DEX. */
@@ -352,8 +396,9 @@ export async function solanaDirectory(ask: SolanaAsk): Promise<SolanaReading> {
   const listOf = (dex: SolanaDex, list: (typeof LISTS)[SolanaDex]): Promise<SolanaPoolOffer[]> =>
     list(ask).catch((error: Error) => {
       mute.push(dex);
-      say(`Solana: keine Liste von ${VENUES[dex]}: ${error.message.slice(0, 160)}`);
-      return [];
+      const some = error instanceof PartlySilent ? error.pools : [];
+      say(`Solana: ${some.length ? 'nicht alles' : 'keine Liste'} von ${VENUES[dex]}: ${error.message.slice(0, 160)}`);
+      return some;
     });
   const [checked, lists] = await Promise.all([jupiter(`${JUPITER}/tag?query=verified`), Promise.all(SOLANA_DEXES.map((dex) => listOf(dex, LISTS[dex]))), screen()]);
   if (!Array.isArray(checked) || !checked.length) throw new Error('Jupiter: unerwartete Antwort');
@@ -408,7 +453,7 @@ export async function solanaDirectory(ask: SolanaAsk): Promise<SolanaReading> {
       ...(account?.refused ? { refused: true } : {}),
     };
   };
-  const reading: SolanaReading = { pools: [], funds: new Set(), others: [], out: [], silent: mute };
+  const reading: SolanaReading = { pools: [], funds: new Set(), others: [], out: [], silent: mute, seen: new Set(seen.map(({ address }) => address)) };
   for (const pool of seen) {
     const verdict = judgeSolana(pool, tokenOf, now);
     if (!verdict) continue;
@@ -421,12 +466,11 @@ export async function solanaDirectory(ask: SolanaAsk): Promise<SolanaReading> {
     }
   }
   // … and what the app cannot manage at all: the funds' pools of other DEXes and without a range
-  const own = new Set(seen.map(({ address }) => address));
   for (const pair of pairs.values()) {
     // (every pool of PancakeSwap has a range there: one its list leaves out is none the app could not manage)
     if (SCREENED[pair.dex] === 'pancake') continue;
     // (which of its pools the app can manage says the list of a DEX only)
-    if (own.has(pair.address) || (SCREENED[pair.dex] && mute.includes(SCREENED[pair.dex]!)) || !pair.tokens.some(isFund) || !pair.symbols.every(plainName)) continue;
+    if (reading.seen.has(pair.address) || (SCREENED[pair.dex] && mute.includes(SCREENED[pair.dex]!)) || !pair.tokens.some(isFund) || !pair.symbols.every(plainName)) continue;
     const knownUsd = pair.tokens.reduce((sum, mint, at) => sum + (known(mint) ? (pair.held?.[at] ?? 0) * (kept[mint]?.factor ?? 1) * (number(told.get(mint)?.usdPrice) ?? 0) : 0), 0);
     if (pair.tvlUsd < LEAST_POOL_USD || knownUsd < KNOWN_POOL_USD) continue;
     reading.others.push({ chainId: RWA_SOLANA, address: pair.address, venue: venueName(pair.dex, pair.labels), tokens: pair.tokens, symbols: pair.symbols, tvlUsd: pair.tvlUsd, volumeUsd1d: pair.volumeUsd1d, reason: SCREENED[pair.dex] ? 'keine Range' : 'anderer DEX' });

@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { type KeptAccount, SOLANA_DEXES, type SolanaToken, byrealPools, judgeSolana, meteoraPools, orcaPools, raydiumPools, screenedPairs, solanaDirectory, stayingOf } from '../scripts/solana-verzeichnis.ts';
+import { type KeptAccount, PartlySilent, SOLANA_DEXES, type SolanaAsk, type SolanaToken, byrealPools, judgeSolana, meteoraPools, orcaPools, raydiumPools, screenedPairs, solanaDirectory, stayingOf } from '../scripts/solana-verzeichnis.ts';
 import { plainName } from '../scripts/pool-scan/auswahl.ts';
 import type { SolanaPoolOffer } from '../src/app/solana-positions.ts';
 import type { OtherPool, PoolDirectory, SolanaDirectoryPool } from '../src/pool-directory.ts';
 import { TOKEN_PROGRAM } from '../src/solana/programs.ts';
-import { decodeBase64, encodeBase64, publicKeyBytes, u64Bytes } from '../src/solana/base.ts';
+import { decodeBase64, encodeBase58, encodeBase64, publicKeyBytes, u64Bytes } from '../src/solana/base.ts';
 import { clmmProgram, parseClmmPool } from '../src/solana/clmm-programs.ts';
 import { RAYDIUM_CLMM_PROGRAM } from '../src/solana/raydium-clmm.ts';
 import { rwaTokenOnSolana } from '../src/rwa.ts';
@@ -281,7 +281,7 @@ function world(more: { verified?: object[]; found?: object[]; orca?: object[]; r
   return {
     calls,
     jup,
-    ask: (kept: Record<string, KeptAccount>, mints: readonly string[] = [SPYX], listed: readonly string[] = []) =>
+    ask: (kept: Record<string, KeptAccount>, mints: readonly string[] = [SPYX], listed: readonly string[] = [], own: Partial<SolanaAsk> = {}) =>
       solanaDirectory({
         get: more.raydium ? get : async (url) => (url.includes('raydium.io') ? { data: { data: [raydiumRow(OTHER, 400, { mintAmountA: 1 })], hasNextPage: false } } : get(url)),
         screener: async (url) => {
@@ -300,6 +300,8 @@ function world(more: { verified?: object[]; found?: object[]; orca?: object[]; r
         gecko: async (url) => (calls.push(url), traded(12_500)),
         program: async () => (more.byreal === 'silent' ? [] : [{ address: TINY.byreal, data: decodeBase64(real.byrealPool.data) }]),
         read: Array.isArray(more.byreal) ? vaultsWith(...more.byreal) : vaultsWith(1, 100),
+        wait: async () => undefined,
+        ...own,
       }),
   };
 }
@@ -391,7 +393,65 @@ test("Solana: Byreal's pools come from the chain, what was traded in them from G
   await assert.rejects(ask({ read: async (addresses: readonly string[]) => addresses.map((address) => robbed[address] ?? null) }), /Byreal nennt keine Pools/);
   await assert.rejects(ask({ read: vaultsWith(0, 0) }), /Byreal nennt keine Pools/);
   await assert.rejects(ask({ program: async () => [] }), /Byreal nennt keine Pools/);
-  await assert.rejects(ask({ gecko: async () => ({ errors: [{ status: '429' }] }) }), /GeckoTerminal/);
+  await assert.rejects(ask({ gecko: async () => ({ errors: [{ status: '429' }] }), wait: async () => undefined }), /GeckoTerminal kennt keinen Pool von Byreal: unerwartete Antwort/);
+});
+
+test("Solana: a refused question for what was traded at Byreal is asked again, and never takes the whole DEX along", async () => {
+  // 31 pools, one more than GeckoTerminal names at once: the real one, each with an address and vaults of its own
+  const { there, pool } = vaultsWith(20, 1_500);
+  const data = decodeBase64(real.byrealPool.data);
+  const name = (kind: number, number: number) => encodeBase58(Uint8Array.from({ length: 32 }, (_, at) => (at === 0 ? kind : at === 1 ? number : 7)));
+  const put = (bytes: Uint8Array, old: string, now: string) => bytes.set(publicKeyBytes(now), Buffer.from(bytes).indexOf(publicKeyBytes(old)));
+  const accounts: Record<string, { owner: string; data: [string, string] }> = {};
+  const program = Array.from({ length: 31 }, (_, number) => {
+    const [address, vaultA, vaultB] = [name(1, number), name(2, number), name(3, number)];
+    const own = data.slice();
+    put(own, pool.vaultA, vaultA);
+    put(own, pool.vaultB, vaultB);
+    for (const [vault, like] of [[vaultA, pool.vaultA], [vaultB, pool.vaultB]] as const) {
+      const account = decodeBase64(there[like]!.data[0]);
+      account.set(publicKeyBytes(address), 32);
+      accounts[vault] = { owner: TOKEN_PROGRAM, data: [encodeBase64(account), 'base64'] };
+    }
+    return { address, data: own };
+  });
+  const run = async (refuse: (part: number, round: number) => boolean) => {
+    const waits: number[] = [];
+    const asked: number[] = [];
+    const gecko = async (url: string) => {
+      const named = url.split('/').pop()!.split(',');
+      const part = named.length === 30 ? 0 : 1;
+      asked.push(part);
+      if (refuse(part, waits.length)) throw new Error('HTTP 429');
+      return { data: named.map((address) => ({ attributes: { address, volume_usd: { h24: '100' } } })) };
+    };
+    const read = async (addresses: readonly string[]) => addresses.map((address) => accounts[address] ?? null);
+    const pools = await byrealPools({ gecko, read, program: async () => program, wait: async (ms) => void waits.push(ms) }).catch((error: Error) => error);
+    return { pools, waits, asked };
+  };
+  // refused twice: a minute later each time only what is missing
+  const late = await run((part, round) => part === 0 && round < 2);
+  assert.ok(Array.isArray(late.pools));
+  assert.deepEqual([late.pools.length, late.pools.every(({ volumeUsd1d }) => volumeUsd1d === 100), late.waits, late.asked], [31, true, [60_000, 60_000], [0, 1, 0, 0]]);
+  // refused to the end: the others stand, and it says how many are missing
+  const part = await run((number) => number === 1);
+  assert.ok(part.pools instanceof PartlySilent);
+  assert.match(part.pools.message, /^1 von 31 Pools ohne Umsatz von GeckoTerminal: HTTP 429$/);
+  assert.deepEqual([part.pools.pools.length, part.waits.length], [30, 7]);
+  // … and the directory keeps the ones it had of them
+  const { ask } = world();
+  const reading = await ask({ [SPYX]: { at: NOW } }, [SPYX], [], { program: async () => program, read: async (addresses: readonly string[]) => addresses.map((address) => accounts[address] ?? null), gecko: async (url: string) => {
+    const named = url.split('/').pop()!.split(',');
+    if (named.length < 30) throw new Error('HTTP 429');
+    return { data: named.map((address) => ({ attributes: { address, volume_usd: { h24: '100' } } })) };
+  } });
+  assert.deepEqual([reading.silent, reading.pools.filter(({ dex }) => dex === 'byreal').length], [['byreal'], 30]);
+  const before = (address: string): SolanaDirectoryPool => ({ address, dex: 'byreal', fee: 261, tokens: [SOL, USDC], symbols: ['SOL', 'USDC'], tvlUsd: 5_000, volumeUsd1d: 10 });
+  const last = { at: NOW - DAY / 4, onSolana: program.map(({ address }) => before(address)), others: [] } as unknown as PoolDirectory;
+  const stays = stayingOf(last, reading.silent, { byreal: NOW - DAY / 4 }, NOW, reading.seen).pools.map(({ address }) => address);
+  assert.equal(stays.length, 1, 'nur der, zu dem nichts gesagt wurde, und keiner zweimal');
+  assert.ok(!reading.pools.some(({ address }) => address === stays[0]));
+  assert.deepEqual(stayingOf(last, reading.silent, { byreal: NOW - DAY }, NOW, reading.seen).pools, [], 'und nur einen Tag lang');
 });
 
 test("Solana: PancakeSwap's list comes a hundred at a time, and its pages end where little lies", async () => {

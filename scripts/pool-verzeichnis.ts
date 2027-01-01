@@ -950,14 +950,14 @@ for (const [key, entry] of large) {
 
 // Solana: a DEX whose list did not come keeps its pools of the last run for a day
 const solana = await solanaRead;
-const stay = stayingOf(earlier, solana?.silent ?? SOLANA_DEXES, state.solanaRead!, started);
+const stay = stayingOf(earlier, solana?.silent ?? SOLANA_DEXES, state.solanaRead!, started, solana?.seen);
 const onSolana: SolanaDirectoryPool[] = [...(solana?.pools ?? []).map((pool) => (pool.weekUsd !== undefined ? pool : { ...pool, ...weekOf(`${RWA_SOLANA}:${pool.address}`, pool.volumeUsd1d) })), ...stay.pools];
 others.push(...(solana?.others ?? []), ...stay.others);
 for (const _ of onSolana) tally.listed(RWA_SOLANA);
 if (solana) {
   state.solana = [
     ...solana.pools.filter(({ address }) => solana.funds.has(address)).map(({ address, dex, fee, binStep, tokens, transferBps }) => ({ address, dex, fee, ...(binStep !== undefined ? { binStep } : {}), tokens, ...(transferBps ? { transferBps } : {}) })),
-    ...(state.solana ?? []).filter(({ dex }) => solana.silent.includes(dex)),
+    ...(state.solana ?? []).filter(({ dex, address }) => solana.silent.includes(dex) && !solana.seen.has(address)),
   ];
   for (const dex of SOLANA_DEXES) if (!solana.silent.includes(dex)) state.solanaRead![dex] = started;
   for (const { address, reason, tvlUsd } of solana.out) {

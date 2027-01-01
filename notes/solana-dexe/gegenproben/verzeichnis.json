@@ -30,11 +30,6 @@
   "    true || held,"
  ],
  [
-  "Byreal: ohne Umsatz statt stumm",
-  "  if (!traded.size) throw new Error('GeckoTerminal kennt keinen Pool von Byreal');",
-  ""
- ],
- [
   "Byreal: ganze Gebühr statt des Teils der Positionen",
   " * SOLANA_LP_SHARE.byreal) / 1_000_000",
   ") / 1_000_000"
@@ -43,5 +38,40 @@
   "PancakeSwap fehlt in der Liste",
   "pancake: ({ get }) => raydiumPools(get, 'pancake')",
   "pancake: async () => [{}] as never"
+ ],
+ [
+  "Byreal: ohne Umsatz statt stumm",
+  "  if (!traded.size) throw new Error(`GeckoTerminal kennt keinen Pool von Byreal${trouble ? `: ${trouble}` : ''}`);",
+  ""
+ ],
+ [
+  "Byreal: nur einmal gefragt",
+  "const GECKO_ROUNDS = 8;",
+  "const GECKO_ROUNDS = 1;"
+ ],
+ [
+  "Byreal: ohne Pause nachgefragt",
+  "    if (round) await wait(60_000);\n",
+  ""
+ ],
+ [
+  "Byreal: ein stummer Teil bleibt ungenannt",
+  "  if (open.length) throw new PartlySilent(",
+  "  if (open.length < 0) throw new PartlySilent("
+ ],
+ [
+  "Byreal: ein stummer Teil nimmt alles mit",
+  "error instanceof PartlySilent ? error.pools : []",
+  "[]"
+ ],
+ [
+  "Byreal: eine Ausrede gilt als Antwort",
+  "        if (!Array.isArray((answer as { data?: unknown } | undefined)?.data)) throw new Error('unerwartete Antwort');\n",
+  ""
+ ],
+ [
+  "Pools vom letzten Mal stehen zweimal da",
+  "young.includes(dex) && !seen.has(address)",
+  "young.includes(dex)"
  ]
 ]
